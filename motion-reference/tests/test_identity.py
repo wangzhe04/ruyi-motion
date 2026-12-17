@@ -115,6 +115,17 @@ class IdentityTests(unittest.TestCase):
             self.assertEqual(result["projectionCrossings"], 1)
             self.assertLess(poses[-1, 3, 0], poses[-1, 6, 0])
 
+    def test_a_single_flip_anywhere_across_a_turn_cannot_erase_it(self):
+        for fps in (24, 25, 30, 60):
+            for start, hint in ((0., "front"), (180., "back")):
+                original, conf = subject(np.linspace(start, start + 180., fps + 1))
+                for at in range(len(original)):
+                    poses = original.copy()
+                    poses[at] = poses[at, SWAP]
+                    result = stabilize(poses, conf.copy(), hint, fps)
+                    self.assertEqual(result["projectionCrossings"], 1, (fps, hint, at))
+                    np.testing.assert_allclose(poses[[0, -1]], original[[0, -1]])
+
     def test_wrist_crossing_is_not_a_label_exchange(self):
         poses, conf = subject(np.zeros(40))
         poses[:, 5, 0] -= np.linspace(0., 1.6, 40)

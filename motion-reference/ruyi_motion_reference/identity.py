@@ -44,11 +44,20 @@ def _regions(observed, shoulder, hip, weight, fps):
     narrow = observed & (abs(shoulder) < .23) & (abs(hip) < .14)
     candidates = []
     minimum = max(1.5, min(len(observed) * .18, fps * .1))
+    # Use an odd local majority on each side. The last readable landmark
+    # before a profile is especially vulnerable to a detector label flip.
+    window = max(3, round(.15 * fps))
+    if window % 2 == 0:
+        window += 1
     for first, end in np.flatnonzero(np.diff(np.r_[False, narrow | ~observed, False])).reshape(-1, 2):
         if first == 0 or end == len(observed):
             continue
         left, right = np.flatnonzero(weight[:first]), np.flatnonzero(weight[end:])
-        if not left.size or not right.size or shoulder[left[-1]] * shoulder[end + right[0]] >= 0:
+        if not left.size or not right.size:
+            continue
+        before = np.sign(shoulder[left[-window:]]).sum()
+        after = np.sign(shoulder[end + right[:window]]).sum()
+        if before * after >= 0:
             continue
         if end - first < max(2, round(.08 * fps)) or not narrow[first:end].any():
             # A fast turn can have just one profile sample, even a missing
@@ -94,11 +103,13 @@ def stabilize_video(poses, confidence, facing="auto", *, fps=30, evidence=None):
         support = vote[part].sum()
         # When depth is missing, unreliable, or inconsistent with itself,
         # broad shoulder/hip consensus still determines the projection.
-        signed = broad if abs(broad) >= .7 * total or abs(support) <= .05 * total else support
+        undecided = abs(support) <= .05 * total
+        signed = broad if abs(broad) >= .7 * total or undecided else support
         direction = int(np.sign(signed))
-        weak = total < min(3., .25 * (b - a)) or abs(broad) < .5 * total or abs(support) < .25 * total
+        mixed = abs(broad) < .5 * total
+        weak = total < min(3., .25 * (b - a)) or mixed or abs(support) < .25 * total
         ambiguous |= weak
-        if total < 1.5 or direction == 0:
+        if total < 1.5 or direction == 0 or (previous and mixed and undecided):
             direction = previous or (int(side[anchors[0]]) if anchors.size else 0)
         target[part] = direction
         previous = direction
