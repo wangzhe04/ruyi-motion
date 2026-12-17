@@ -65,6 +65,20 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 
 `rlink.editor.targetRig.footLock` 包含 `status`、`reason`、实际调整的帧数和支撑区间数、修正位移与角度上界。仅 `applied` 表示应用。证据不足或无需处理时为 `skipped`，提案未通过复评为 `rejected`。`beforeDriftMetres` 取未修正的目标规划，`afterDriftMetres` 取最终引擎回读，可有数值舍入差异。没有持续接触时两者留空。
 
+### 可选的目标角色循环校正
+
+角色映射会将若干源骨骼的旋转组合到一条目标轨道上。即使源片的首尾角速度已经连续，组合后的局部轨道仍可能出现细小差异。若要精密复查并校正这种差异，用单独的本地写入授权启用 `--cycle-closure`。保留原授权，不更改现有资产。此选项与脚锁互斥。角色用 `travel` 保留根轨迹，可接收原地或行进循环主片。
+
+```powershell
+& $python -I -X utf8 motion_editor.py grant hero_cycle godot "D:\Game\project.godot" --editor "D:\Godot\Godot_v4.7.2-stable_win64.exe" --character res://Characters/Hero.tscn --root-motion travel --cycle-closure --trust-and-write
+```
+
+`motion_editor_inspect` 会显示 `targetRig.cycleClosureEnabled=true`。角色配置摘要随选项改变，MCP 请求无法改变授权或跨授权恢复。导入时核对原交付凭据、清单、编辑报告与主片边界。只对已闭合的 30 fps `motion_loop` 生效。含估计姿态、场景、空间、人体检查、目标和拼接接缝的片段保留原结果。
+
+校正只触及受影响的脊柱、胸、颈、头部轨道的第二和倒数第二键，每键最多 0.01°，保留首尾姿态、根路径和腿部。超限、涉及腿部祖先或其他轨道时整批放弃。修正后通过独立的 Godot 回读核对全部映射骨骼首尾四个键，原生局部旋转与计划偏差不超过 0.001°，边界局部角速度差不超过 0.05°/秒。后者仅是这项精密回读的验收值，不能据此判断人眼可见度或动作自然度。
+
+`rlink.editor.targetRig.cycleClosure` 记录状态、原因、周期、实际校正轨道数、最大规划修正角、前后角速度差和原生边界回读偏差。仅 `applied` 表示校正成功。无需处理或受保护时为 `skipped`，不满足校正条件时为 `rejected`，二者均保留原轨道。非循环片和源片未闭合时周期与误差为空。原生回读缺失或不匹配会让导入失败，文件已经保存时，按第 2 节在原授权下只回读复核，勿重新导入。
+
 ## 2. 在如意中使用
 
 > 把刚才确认的完整动作拼接成片导入 game 工程。先核对工程版本和主文件，再创建一个新的原生动画。结束后检查真实回读结果，记录抽查帧和生成的资产名。

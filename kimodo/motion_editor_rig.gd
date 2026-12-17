@@ -230,6 +230,7 @@ func verify(rig: Node3D) -> Dictionary:
 	# worker consumes them from its temporary directory, never the journal.
 	if request.phase == "reload" and request.has("comparisonBones"):
 		var rows := []
+		var cycle := []
 		for t in int(request.frames):
 			player.seek(t / 30.0, true)
 			bones.force_update_all_bone_transforms()
@@ -240,7 +241,17 @@ func verify(rig: Node3D) -> Dictionary:
 					return {}
 				row.append([point.x, point.y, point.z])
 			rows.append(row)
+			if request.has("cycleBones") and (t < 2 or t >= int(request.frames) - 2):
+				var local := []
+				for index in request.cycleBones:
+					var q := bones.get_bone_pose_rotation(int(index))
+					if not q.is_finite():
+						return {}
+					local.append([q.x, q.y, q.z, q.w])
+				cycle.append(local)
 		response.comparisonPoints = rows
+		if request.has("cycleBones"):
+			response.cyclePoints = cycle
 	return response
 
 

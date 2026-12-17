@@ -313,6 +313,50 @@ class NativeEditors(unittest.TestCase):
             self.tool("motion_editor_inspect", project="walker")
         self.assertEqual(self.tool("kimodo_status", id=first["id"])["state"], "failed")
 
+    @unittest.skipUnless(GODOT, "No test Godot executable")
+    def test_cycle_readback_failure_recovers_without_rewriting_the_asset(self):
+        marker = self.game("cycles")
+        editor.bind("cycled", "godot", marker, binary=Path(GODOT), writable=True,
+                    character="res://Walker.tscn", cycle_closure=True)
+        state = self.tool("motion_editor_inspect", project="cycled")
+        self.assertTrue(state["targetRig"]["cycleClosureEnabled"])
+        job = self.wait(self.tool("motion_loop", source=self.source, expectedSources={self.source: self.sha},
+                                  loopMode="travel", blendFrames=6, blender=True, unreal=False))
+        master = next(a for a in job["rlink"]["artifacts"] if a["role"] == "master")
+        output = self.studio / "jobs" / uuid.uuid4().hex
+        output.mkdir()
+        real = editor.invoke
+
+        def lose_evidence(tmp, request, grant, mode):
+            report = real(tmp, request, grant, mode)
+            if mode == "reload":
+                del report["cyclePoints"]
+            return report
+
+        args = dict(project="cycled", source=master["path"], expectedRevision=state["revision"])
+        with patch.object(editor, "invoke", side_effect=lose_evidence), self.assertRaisesRegex(
+                ValueError, "Missing native target cycle"):
+            editor.deliver(output, args, lambda _: None)
+        self.assertFalse((output / "editor.json").exists())
+        asset = "Ruyi_" + output.name
+        path = marker.parent / "RuyiMotion" / (asset + ".tscn")
+        stamp = link.sha256(path), path.stat().st_mtime_ns
+        current = self.tool("motion_editor_inspect", project="cycled", asset=asset)
+        self.assertNotIn("verifiedAsset", current)
+        recovery = current["recovery"]
+        self.assertTrue(recovery.pop("canVerify"))
+        self.assertEqual(recovery.pop("state"), "written_unverified")
+        self.assertEqual(recovery["verifyOnlyId"], output.name)
+        result = self.wait(self.tool("motion_editor_import", idempotencyKey=uuid.uuid4().hex, **recovery))
+        report = result["rlink"]["editor"]
+        self.assertNotIn("cyclePoints", json.dumps(result))
+        self.assertEqual(report["verifyOnlyId"], output.name)
+        proof = report["targetRig"]["cycleClosure"]
+        self.assertEqual(proof["periodFrames"], report["frames"] - 1)
+        self.assertLessEqual(proof["nativeBoundaryErrorDegrees"], .001)
+        self.assertEqual(stamp, (link.sha256(path), path.stat().st_mtime_ns))
+        self.assertEqual(self.tool("motion_editor_inspect", project="cycled")["count"], 1)
+
     @unittest.skipUnless(BLENDER, "No test Blender runtime")
     def test_blender_recovery(self):
         marker = self.base / "blender" / "shot.blend"

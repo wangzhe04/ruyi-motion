@@ -118,7 +118,7 @@ def indices(names, parents, mapping):
     return by_role
 
 
-def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False):
+def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False, cycle_closure=False):
     """Capture an immutable local profile. Re-probe only when the owner grants it again."""
     if root_motion not in ("travel", "inPlace") or not isinstance(overrides, dict):
         raise ValueError("Choose travel or inPlace and a role-to-bone JSON object")
@@ -150,11 +150,18 @@ def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False
         if foot_lock is not True or root_motion != "travel":
             raise ValueError("Foot lock is only available on traveling characters")
         values["footLock"] = True
+    if cycle_closure:
+        if cycle_closure is not True or foot_lock or root_motion != "travel":
+            raise ValueError("Use a separate travel profile for cycle closure")
+        values["cycleClosure"] = True
     frame(rest_pose(values)[0], idx, values["up"])
     return dict(values, profile=rlink.delivery_digest(values))
 
 
 def validate(marker, rig):
+    if "cycleClosure" in rig and (rig["cycleClosure"] is not True or "footLock" in rig
+                                  or rig["rootMotion"] != "travel"):
+        raise ValueError("Invalid cycle closure profile")
     if "footLock" in rig and (rig["footLock"] is not True or rig["rootMotion"] != "travel"):
         raise ValueError("Invalid foot lock profile")
     if (rig.get("profile") != rlink.delivery_digest({k: v for k, v in rig.items() if k != "profile"})
@@ -327,10 +334,14 @@ def retarget(data, sk, rig, samples, *, source=None):
     if parent >= 0:
         delta = (delta @ bind[parent]) / scales[parent]
     origin = np.asarray(rig["positions"][hip]) + delta
-    lock = None
+    lock, closure = None, None
     if rig.get("footLock"):
         from motion_editor_foot_lock import stabilize
         tracks, lock = stabilize(data, sk, rig, source, dst, p, bind, poses, origin, tracks)
+    elif rig.get("cycleClosure"):
+        from motion_editor_cycle import edges, plan
+        original = tracks
+        tracks, closure = plan(original, targets, parents, data, source)
 
     # This FK is computed in Python against the probed rig. Godot re-evaluates the
     # native tracks on the real scene and compares positions and rotations after reload.
@@ -355,6 +366,10 @@ def retarget(data, sk, rig, samples, *, source=None):
                   origin=origin.tolist(), expected=expected, targetRig=report)
     if lock is not None:
         result["footLock"] = lock
+    if closure is not None:
+        result["cycleClosure"] = closure
+        if closure["periodFrames"] is not None:
+            result["cycleEdges"] = (edges(tracks), edges(original))
     return result
 
 
