@@ -74,6 +74,8 @@ def assemble(stream, stage, rev, output):
         fresh.extend(sorted(p for p in (stage / folder).rglob("*") if p.is_file()))
     payload = {p.relative_to(stage).as_posix(): p for p in fresh}
     needed = {"app/server.js", "app/public/js/hyperlink-project.js", "app/src/04jv-hyperlink-index.js",
+              "app/public/js/hyperlink-set.js", "app/public/js/hyperlink-set-model.js",
+              "app/src/04jyb-motion-coach.js", "app/src/04jyc-motion-set.js", "app/src/04jyz-hyperlink-brief.js",
               "app/src/04jw-hyperlink-transfer.js", "app/src/04jz-hyperlink-plans.js", "Ruyi.exe"}
     if not needed <= payload.keys():
         raise ValueError(f"Missing required Workbench files: {needed-payload.keys()}")

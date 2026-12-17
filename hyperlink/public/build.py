@@ -63,10 +63,12 @@ def build(out, workbench, motion, asr, host_source):
                  "RuyiMotion/motion_space.py","RuyiMotion/motion_carried_box.py",
                  "RuyiMotion/motion_reference_profile.py","RuyiMotion/motion_intent.py",
                  "RuyiMotion/motion_editor_comparison.py","RuyiMotion/motion_editor_foot_lock.py",
-                 "RuyiMotion/motion_trajectory.py"], names)
+                 "RuyiMotion/motion_trajectory.py","tools/wheels/ruyi_motion_reference-0.2.0-py3-none-any.whl"], names)
         copy_zip(z, asr, "Online/ASR", ["Prepare.cmd","RuyiASR/Register.cmd",
                  "RuyiASR/ruyi_asr_shim/ruyi_compute.py"], names)
         copy_zip(z, workbench, "Offline/Workbench", ["app/server.js","Start-Workbench.cmd",
+                 "app/public/js/hyperlink-set.js","app/public/js/hyperlink-set-model.js",
+                 "app/src/04jyb-motion-coach.js","app/src/04jyc-motion-set.js","app/src/04jyz-hyperlink-brief.js",
                  "app/public/js/hyperlink-project.js","app/src/04jz-hyperlink-plans.js","app/src/04jw-hyperlink-transfer.js",
                  "resources/native-video-read.py","RuyiDesktop.exe","mcp/ai-computer-control/install.py"], names)
     with zipfile.ZipFile(temp) as archive:

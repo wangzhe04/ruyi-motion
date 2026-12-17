@@ -1,11 +1,14 @@
 """Local package contract. No model, installed registration or network access."""
 import ast
+import base64
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
+import tomllib
 import unittest
 import zipfile
 
@@ -22,6 +25,44 @@ def module(name, file):
 
 
 class Distribution(unittest.TestCase):
+    def test_only_the_reviewed_video_reference_wheel_can_replace_the_old_seed(self):
+        build = module("motion_public", HERE / "public/build.py")
+        project = tomllib.loads((build.REFERENCE / "pyproject.toml").read_text("utf8"))["project"]
+        registry = ast.parse((HERE / "install.py").read_text("utf8"))
+        versions = [ast.literal_eval(s.value) for s in registry.body if isinstance(s, ast.Assign)
+                    and getattr(s.targets[0], "id", None) == "REFERENCE_VERSION"]
+        self.assertEqual(versions, [project["version"]])
+        self.assertIn("ruyi_motion_reference-" + project["version"] + "-py3-none-any.whl", build.WHEELS)
+        self.assertFalse(any("reference-0.1.0" in name for name in build.WHEELS))
+        info = "ruyi_motion_reference-" + project["version"] + ".dist-info/"
+        files = {"ruyi_motion_reference/" + p.name: p.read_bytes()
+                 for p in (build.REFERENCE / "ruyi_motion_reference").glob("*.py")}
+        files[info + "WHEEL"] = b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+        metadata = (f"Name: {project['name']}\nVersion: {project['version']}\n" +
+                    "".join("Requires-Dist: " + dep + "\n" for dep in project["dependencies"]))
+        files[info + "METADATA"] = metadata.encode()
+
+        def build_wheel(changes=None, bad_record=False):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as z:
+                lines = []
+                for name, raw in {**files, **(changes or {})}.items():
+                    z.writestr(name, raw)
+                    digest = base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).rstrip(b"=").decode("ascii")
+                    lines.append(f"{name},sha256={digest},{len(raw)}\n")
+                lines.append(info + "RECORD,,\n")
+                z.writestr(info + "RECORD", "".join(lines[1:] if bad_record else lines))
+            return data.getvalue()
+
+        build.verify_reference(build_wheel())
+        for overrides in ({"ruyi_motion_reference/identity.py": b"# stale"},
+                          {"../escape.py": b""}, {"ruyi_motion_reference/.env": b""},
+                          {info + "METADATA": metadata.replace("0.2.0", "0.1.0").encode()}):
+            with self.assertRaises(ValueError):
+                build.verify_reference(build_wheel(overrides))
+        with self.assertRaises(ValueError):
+            build.verify_reference(build_wheel(bad_record=True))
+
     def test_runtime_is_complete_and_source_only(self):
         self.assertEqual(version(), "2.0.0")
         self.assertEqual(len(RUNTIME), len(set(s.lower() for s in RUNTIME)))

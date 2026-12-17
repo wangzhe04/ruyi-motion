@@ -1,11 +1,16 @@
 """Build the public installer with a fixed allowlist. Never package a runtime or a model cache."""
 from hashlib import file_digest
+from email.parser import BytesParser
+import base64
+import csv
+import hashlib
 import argparse
 import io
 from importlib.metadata import distribution
 import json
 from pathlib import Path
 import sys
+import tomllib
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -14,9 +19,11 @@ sys.path.insert(0, str(SRC))
 from runtime_payload import RUNTIME, version
 
 PUBLIC_120 = "9d2f93dfea3cd99511d248ac94781b975fa4885e9885f46000c368c897f20256"
+REFERENCE = SRC.parent / "motion-reference"
+REFERENCE_WHEEL = "ruyi_motion_reference-0.2.0-py3-none-any.whl"
 WHEELS = (
     "kimodo-1.0.0-cp311-cp311-win_amd64.whl", "py_soma_x-0.3.6-py3-none-any.whl",
-    "ruyi_motion_reference-0.1.0-py3-none-any.whl", "viser-1.0.16-py3-none-any.whl",
+    REFERENCE_WHEEL, "viser-1.0.16-py3-none-any.whl",
 )
 
 
@@ -47,6 +54,42 @@ def verified_dependencies(source):
                     or key.startswith(("RuyiMotion/notices/", "RuyiMotion/benchmark/", "RuyiMotion/docs/source/"))}
 
 
+def verify_reference(data):
+    """The seed supplies third-party files only. Bind our pure wheel to this checkout."""
+    spec = tomllib.loads((REFERENCE / "pyproject.toml").read_text("utf8"))["project"]
+    base = "ruyi_motion_reference-" + spec["version"]
+    if REFERENCE_WHEEL != base + "-py3-none-any.whl":
+        raise ValueError("Motion reference version mismatch")
+    info = base + ".dist-info/"
+    src = REFERENCE / "ruyi_motion_reference"
+    names = ("__init__", "__main__", "blender", "identity", "reference", "timeline")
+    sources = {"ruyi_motion_reference/" + stem + ".py": src / (stem + ".py") for stem in names}
+    required = set(sources) | {info + name for name in ("METADATA", "RECORD", "WHEEL")}
+    allowed = required | {info + "top_level.txt"}
+    with zipfile.ZipFile(io.BytesIO(data)) as wheel:
+        files = set(wheel.namelist())
+        if (len(files) != len(wheel.namelist()) or not required <= files <= allowed
+                or any(e.file_size > 2_000_000 for e in wheel.infolist())):
+            raise ValueError("Unexpected reference wheel contents")
+        for name, path in sources.items():
+            if path.is_symlink() or wheel.read(name) != path.read_bytes():
+                raise ValueError("Stale reference wheel: " + name)
+        meta = BytesParser().parsebytes(wheel.read(info + "METADATA"))
+        if (meta["Name"] != spec["name"] or meta["Version"] != spec["version"]
+                or sorted(meta.get_all("Requires-Dist", [])) != sorted(spec["dependencies"])):
+            raise ValueError("Unexpected reference package metadata")
+        record = info + "RECORD"
+        rows = list(csv.reader(io.StringIO(wheel.read(record).decode("utf8"))))
+        if len(rows) != len(files) or {row[0] for row in rows if len(row) == 3} != files:
+            raise ValueError("Missing or repeated reference RECORD entry")
+        for name, fingerprint, size in rows:
+            blob = wheel.read(name)
+            digest = base64.urlsafe_b64encode(hashlib.sha256(blob).digest()).rstrip(b"=").decode("ascii")
+            expected = ("", "") if name == record else ("sha256=" + digest, str(len(blob)))
+            if (fingerprint, size) != expected:
+                raise ValueError("Incorrect reference RECORD: " + name)
+
+
 def third_party(z, out, prefix, uv, payload):
     if payload:
         for name, data in payload.items():
@@ -61,7 +104,11 @@ def third_party(z, out, prefix, uv, payload):
     if "tools/uv.exe" not in z.namelist():
         raise ValueError("Missing uv")
     for name in WHEELS:
-        data = payload["tools/wheels/" + name] if payload else (out / "wheels" / name).read_bytes()
+        if name == REFERENCE_WHEEL:
+            data = (out / "wheels" / name).read_bytes()
+            verify_reference(data)
+        else:
+            data = payload["tools/wheels/" + name] if payload else (out / "wheels" / name).read_bytes()
         with zipfile.ZipFile(io.BytesIO(data)) as w:
             for file in w.namelist():
                 if file.lower().endswith((".safetensors", ".pt", ".ckpt", ".bin", "smplx_neutral.npz",

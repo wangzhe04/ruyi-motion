@@ -1,6 +1,7 @@
 """In-place Windows installer. Offline and relocatable. Run via the included Python."""
 from datetime import datetime, timezone
 import hashlib
+from importlib.metadata import version as installed_version
 import json
 import os
 from pathlib import Path
@@ -13,10 +14,13 @@ sys.path.insert(0, str(ROOT))
 from plugin import BASE, HOME, HUB, LOCK, MODELS, VERSION, offline, ready_models
 
 REGISTRY = Path(os.environ.get("RUYI_TOOLBOX_HOME") or Path.home() / ".ruyi-toolbox") / "components"
+REFERENCE_VERSION = "0.2.0"
 
 
 def selfcheck():
     offline()
+    if installed_version("ruyi-motion-reference") != REFERENCE_VERSION:
+        raise RuntimeError("Ruyi Motion Reference " + REFERENCE_VERSION + " required. Prepare this release again.")
     if Path(sys.executable).resolve() != BASE / "runtime/python.exe":
         raise RuntimeError("Run using the bundled runtime")
     if ready_models() != MODELS:
@@ -80,7 +84,7 @@ def entries():
                                        ["-m", "ruyi_motion_reference", "run"])
         item = dict(schema=1, id=name, kind="mcp" if mcp else "worker",
                     name="如意动作引擎 · Ruyi Motion Engine" if mcp else "参考动作 · Blender",
-                    version=VERSION if mcp else "0.1.0",
+                    version=VERSION if mcp else REFERENCE_VERSION,
                     run=dict(command=sys.executable, args=args, cwd=str(BASE), env={}),
                     registeredAt=datetime.now(timezone.utc).isoformat())
         if mcp:
