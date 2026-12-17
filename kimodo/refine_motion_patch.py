@@ -355,6 +355,8 @@ def stage(game, project, hashes):
         shutil.copyfile(direct(project / target.name), target)
         require(digest(target) == expected, "Native scene changed while copying")
         source = target.read_text("utf8").lower()
+        if name == "Walker":
+            source = source.replace('skeleton = nodepath("../../characterrig")', '')
         links = [line for line in source.splitlines() if "[ext_resource" in line]
         require("script" not in source and "user://" not in source
                 and ".." not in source.replace('nodepath("../character")', '')

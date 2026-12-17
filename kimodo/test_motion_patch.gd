@@ -23,6 +23,10 @@ func digest(data: PackedByteArray) -> String:
 
 func read_clip(actor: Node3D, spec: Dictionary) -> Dictionary:
 	var bones := actor.get_node("Character/Body/CharacterRig") as Skeleton3D
+	var mesh := bones.get_node("OriginalMesh") as MeshInstance3D
+	if mesh.skin == null or mesh.get_node_or_null(mesh.skeleton) != bones or mesh.get_skin_reference() == null:
+		push_error("Walker skin is not bound to CharacterRig in this Godot build")
+		return {}
 	var player := actor.get_node("RuyiMotionPlayer") as AnimationPlayer
 	var anim := player.get_animation("RuyiMotion")
 	var count := int(spec.frames)

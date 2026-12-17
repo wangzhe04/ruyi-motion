@@ -147,13 +147,25 @@ func generate() -> bool:
 	instance.name = "OriginalMesh"
 	instance.mesh = mesh
 	instance.skin = skin
-	instance.skeleton = NodePath("..")
+	# Older 4.x builds omit ".." when saving. Newer builds can load an
+	# omitted path as empty, leaving an animated skeleton with a static mesh.
+	# Resolve the same parent explicitly and verify the serialized resource.
+	instance.skeleton = NodePath("../../CharacterRig")
 	bones.add_child(instance)
 	instance.owner = character
 	var packed := PackedScene.new()
 	var result := packed.pack(character) == OK and ResourceSaver.save(packed, "res://Walker.tscn") == OK
 	character.free()
-	return result
+	if not result:
+		return false
+	var saved := ResourceLoader.load("res://Walker.tscn", "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	if saved == null:
+		return false
+	var reloaded := saved.instantiate()
+	var bound := reloaded.get_node("Body/CharacterRig/OriginalMesh") as MeshInstance3D
+	var ok := bound.skin != null and bound.get_node_or_null(bound.skeleton) == bound.get_parent()
+	reloaded.free()
+	return ok
 
 
 func _initialize() -> void:

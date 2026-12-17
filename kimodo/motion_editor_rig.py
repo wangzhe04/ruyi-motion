@@ -125,8 +125,10 @@ def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False
     names = probe["names"]
     if not 14 <= len(names) <= 1024 or not all(isinstance(n, str) and n for n in names):
         raise ValueError("Use a humanoid skeleton with named bones")
-    if probe["skinnedMeshes"] < 1:
-        raise ValueError("The character must have a skinned mesh bound to this skeleton")
+    if type(probe.get("skinnedMeshes")) is not int or probe["skinnedMeshes"] < 1:
+        raise ValueError("No weighted skinned mesh resolves to the selected Skeleton3D. "
+                         "In Godot, verify the MeshInstance3D Skeleton path, Skin and bone weights, "
+                         "including when opening an older scene, then grant the character again.")
     mapped = autodetect(names)
     for role, name in overrides.items():
         if role not in ROLES or name is not None and not isinstance(name, str):

@@ -52,6 +52,11 @@ class RigTests(unittest.TestCase):
     def transfer(self):
         return rig.retarget(self.data, self.sk, self.rig, [0, 1, 2])
 
+    def test_missing_or_unresolved_mesh_binding_explains_how_to_repair(self):
+        for count in (None, False, True, -1, 0, 1.5):
+            with self.assertRaisesRegex(ValueError, "MeshInstance3D Skeleton path, Skin and bone weights"):
+                rig.profile(Path("unused"), "res://Walker.tscn", dict(self.rig, skinnedMeshes=count), {}, "travel")
+
     def test_identity_fk_and_input_unchanged(self):
         output = self.transfer()
         expected = self.data["root_positions"] - [3., 0., 4.]

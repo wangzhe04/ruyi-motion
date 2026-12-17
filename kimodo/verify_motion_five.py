@@ -210,6 +210,8 @@ def verify_archive(bundle, editors, frames):
                 unpacked = Path(directory)
                 archive.extractall(unpacked)
                 check_engine(editor, unpacked, ["--import"])
+                check_engine(editor, unpacked, ["--script", BASE / "test_motion_editor_binding.gd"],
+                             "Character skin binding verified")
                 check_engine(editor, unpacked, ["--quit-after", "12"],
                              f"Ruyi motion review loaded {frames} native frames, 5 actions")
                 check_engine(editor, unpacked, ["--script", BASE / "test_motion_editor_showcase.gd"],
