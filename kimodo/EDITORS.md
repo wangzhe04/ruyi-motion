@@ -206,3 +206,13 @@ $frames = (Get-Content -Raw "$game\review.json" | ConvertFrom-Json).framesChecke
 Godot 原生 Walk 动作在正面、44° 和 88° 机位分别生成无信息层的 960×540、30 fps 视频。每帧同步记录 15 个投影点。髋和胸取两侧关节中点，头部取机器人双耳和面罩中心的近似均值。脚本用 `kimodo_review` 追踪各段，另以 `facing=front` 复测正面。遮挡拒绝会进入 `metrics.json`。
 
 测量前逐帧平移对齐髋中点，整段使用一个投影躯干中位长度比例。其余 14 点包括低置信度补点，时间、旋转、左右标签保持原始结果。`meanErrorPx` 是这 14 点相对真实角色投影的平均误差，`pck20Torso` 是偏差不超过躯干长度 20% 的点占比。`reversedFrames` 只在真值肩和髋的横向间距都足够明确时，统计两对关节同时反向的帧。它不表示所有遮挡错误。`blenderFitPx` 则比较 Blender 与估计姿态。单目试验无法测出绝对三维位置精度。
+
+## 8. 逐帧对照两条路线
+
+开发用例 `verify_motion_route.py` 针对两条 30 fps、60 帧的 2 米直行动作。输入顺序保持与普通试镜一致，原件只读。
+
+```powershell
+& $python -I -B -X utf8 verify_motion_route.py --editor $godot --output 'D:\Review\Route' $firstNpz $secondNpz
+```
+
+这个特定回归样例要求普通试镜和仅首尾检查均推荐 01，改为逐帧位置验收后只有 02 合格，最大偏差不超过图表量程 30 厘米。条件不符时脚本报错，不会生成结论相反的演示。生成目录中的 `Ruyi-Motion-2.0-Route-Godot.zip` 为独立工程。用数字 1、2 跳到峰值帧，用鼠标拖动任意误差图定位两边对应动作。录制演示时设置 `--fixed-fps 30 --quit-after 330 -- --capture`。一般项目的自定义位置验收使用 `motion_audition` 的 `criteria.trajectoryXZ`。
