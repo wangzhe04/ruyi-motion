@@ -296,6 +296,17 @@ for operation in ("motion_compose", "motion_loop"):
     TOOLS[operation]["inputSchema"].update({
         "if": {"required": ["repairScene"], "properties": {"repairScene": {"const": True}}},
         "then": {"required": ["scene"]}})
+if (BASE / "motion_time_map.py").is_file():
+    from motion_time_map import SCHEMA as TIME_MAP, ALLOWED as TIME_MAP_OPTIONS
+    schema = TOOLS["motion_compose"]["inputSchema"]
+    schema["properties"]["timeMap"] = TIME_MAP
+    schema["dependentSchemas"] = {
+        "timeMap": {"required": ["groundMetres", "expectedSources"],
+                    "propertyNames": {"enum": [*TIME_MAP_OPTIONS, "expectedSources", "idempotencyKey"]},
+                    "properties": {"expectedSources": {"minProperties": 1, "maxProperties": 1},
+                                   "clips": {"maxItems": 1,
+                                             "items": {"propertyNames": {"enum": ["source", "sourceFps"]},
+                                                       "properties": {"sourceFps": {"const": 30}}}}}}}
 tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns relative artifact names. "
      "Only for recovery, scope=masters derives a separate receipt for all motion NPZ masters. Other outputs "
      "remain unverified. Rebuild previews using kimodo_review with expectedSources.",
@@ -515,6 +526,9 @@ def submit(name, args, expected, job):
         if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
             raise ValueError("Supply groundMetres to measure penetration")
     elif name == "motion_compose":
+        if "timeMap" in args:
+            from motion_time_map import validate as validate_time_map
+            validate_time_map(args, expected)
         if args.get("repairSeams") and len(args["clips"]) < 2:
             raise ValueError("repairSeams requires at least one transition")
         if args.get("loopBlendFrames") and "loopMode" not in args:

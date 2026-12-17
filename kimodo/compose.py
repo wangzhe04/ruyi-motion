@@ -280,6 +280,14 @@ def compose(job, args, progress):
         seams.append(seam)
     sk = skeleton(r.shape[1])
     ground = args.get("groundMetres")
+    time_map = None
+    if "timeMap" in args:
+        from motion_time_map import apply
+        from motion_quality import estimated_source
+        if estimated_source(edits[0]["source"]):
+            raise ValueError("Use a native motion NPZ for timeMap")
+        progress("checking local timing, support and motion peaks against the source")
+        r, p, time_map = apply(r, p, sk, args)
     mode = args.get("loopMode")
     automatic = args.get("repair", False)
     lock_feet = args.get("lockFeet", False)
@@ -349,7 +357,8 @@ def compose(job, args, progress):
     if frames < 5:
         r = np.concatenate((r, np.repeat(r[-1:], 5-frames, axis=0)))
         p = np.concatenate((p, np.repeat(p[-1:], 5-frames, axis=0)))
-    motion = complete_motion_dict(torch.tensor(r, dtype=torch.float32), torch.tensor(p, dtype=torch.float32), sk, FPS)
+    dtype = torch.float64 if time_map is not None and r.dtype == np.float64 else torch.float32
+    motion = complete_motion_dict(torch.tensor(r, dtype=dtype), torch.tensor(p, dtype=dtype), sk, FPS)
     motion = {key: value[:frames] for key, value in motion.items()}
     if not all(torch.isfinite(x).all() for x in motion.values()):
         raise ValueError("Invalid derived channels")
@@ -373,6 +382,8 @@ def compose(job, args, progress):
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))
+    if time_map is not None:
+        report["timeMap"] = time_map
     if loop:
         loop["after"] = cycle_evidence(values, sk, FPS, mode)
         report["loop"] = loop

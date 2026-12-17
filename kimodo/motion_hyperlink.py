@@ -43,6 +43,7 @@ def capabilities():
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
                                   motionAnalysis=True, phaseSearch=True, motionLoop=True, masterIntegrity=True,
+                                  timeMap=Path(__file__).with_name("motion_time_map.py").is_file(),
                                   effectorTargets=True, footLock=True, motionRepair=True, seamRepair=True,
                                   timing=True, cpuLane=True, motionV2=True, candidateProfile=True,
                                   promptBatch=Path(__file__).with_name("motion_prompt_batch.py").is_file(),
@@ -95,6 +96,9 @@ def sources(args):
 def verify_inputs(args, expected, source):
     if expected.keys() - set(sources(args)):
         raise ValueError("expectedSources contains an undeclared source")
+    if "timeMap" in args:
+        from motion_time_map import validate
+        validate(args, expected)
     reference = args.get("reference")
     if reference is not None and (reference not in expected or reference in args["motions"]):
         raise ValueError("Bind a separate reference NPZ in expectedSources")
@@ -169,7 +173,7 @@ def master_receipt(job, status, digest):
             raise ValueError("Master changed")
     checks = [c for c in manifest["checks"] if c["name"] in (
         "seam_sliding", "numerical_quality", "outside_unchanged", "unselected_unchanged", "effector_targets",
-        "preview_unavailable", "scene_constraints", "space_constraints", "biomechanics_limits")]
+        "preview_unavailable", "scene_constraints", "space_constraints", "biomechanics_limits", "time_map_guard")]
     checks.extend([dict(name="artifact_integrity", status="passed"),
                    dict(name="master_integrity", status="passed"),
                    dict(name="auxiliary_integrity", status="not_verified")])
@@ -401,6 +405,14 @@ def describe(job, operation, args, result, hashes):
             if operation in ("motion_compose", "motion_loop"):
                 from compose import skeleton
                 item.update(metrics=result["metrics"], profile=result["profile"])
+                if "timeMap" in args:
+                    from motion_time_map import verify
+                    outcome = verify(data, result.get("timeMap"), args, hashes)
+                    item.update(timeMap=result["timeMap"], sourceSha256=hashes[args["clips"][0]["source"]])
+                    checks.extend([dict(name="outside_unchanged", status="passed"),
+                                   dict(name="time_map_guard", status=outcome)])
+                elif "timeMap" in result:
+                    raise ValueError("Unexpected time map")
                 if "scene" in result:
                     item["scene"] = result["scene"]
                 if "space" in result:
@@ -546,6 +558,6 @@ def describe(job, operation, args, result, hashes):
                                                      "loopBlendFrames", "blendFrames", "searchFrames",
                                                      "expectedFrames", "targets", "lockFeet", "repair",
                                                      "repairSeams", "scene", "repairScene", "space",
-                                                     "biomechanics", "repairBiomechanics") if k in args}
+                                                     "biomechanics", "repairBiomechanics", "timeMap") if k in args}
         manifest["settings"]["unreal"] = result["unreal"]
     return manifest

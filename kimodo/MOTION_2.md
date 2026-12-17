@@ -271,6 +271,42 @@
 
 对连续 300 帧的右手挥手样片及仅在 `[246,294)` 修改右臂的示停样片，可运行 `python -I -B -X utf8 verify_motion_gestures.py --source <原片.npz> --revision <修订片.npz> --output <新目录>`。该专用验收脚本核实原定五段中的两次落脚、跑动速度、制动降速、左转和末段手势，并测试左手误选、窗口不全、跨段落脚和急停意图。原片制动段虽然降速超过 70%，但末段仍在移动，因此严格要求停稳时不会自动推荐。
 
+## 原片等长局部变速与停驻
+
+确认 `kimodo_info.rlink.capabilities.timeMap` 为 true 后，`motion_compose` 可在单条原片内调整节奏。默认关闭。适用于已经具备正确动作与接触、只需延长或缩短其中一段的镜头。下例对 130 帧动作的 `[10,120)` 做试算，输出 59 至 64 帧共用源片第 60.5 帧的插值姿态。执行时将示例文件名和摘要换成经过核验的主件与 SHA-256，并据项目填写地面高度。
+
+```json
+{
+  "clips": [{"source": "inbox/gesture.npz", "sourceFps": 30}],
+  "expectedSources": {"inbox/gesture.npz": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+  "expectedFrames": 130,
+  "groundMetres": 0,
+  "timeMap": {
+    "startFrame": 10,
+    "endFrame": 120,
+    "keys": [
+      {"frame": 55, "sourceFrame": 58},
+      {"frame": 59, "sourceFrame": 60.5},
+      {"frame": 64, "sourceFrame": 60.5},
+      {"frame": 70, "sourceFrame": 62}
+    ]
+  },
+  "blender": false,
+  "unreal": false
+}
+```
+
+- 输入须为单条完整的 30 fps 人形 NPZ，支持 SOMA 30、77 和 SMPL-X 22。必须绑定 `expectedSources` 并显式提供 `groundMetres`。不可混用裁切、拼接、循环、足锁、关节目标或其他修复。可另给 `scene`、`space` 和 `biomechanics` 做只读复核。已知来自 15 点估计的片段不参与。
+- 所有帧号均为主件绝对帧，窗口左闭右开且至少 5 帧。`startFrame` 和 `endFrame−1` 自动固定为源片同帧。内部提供 1 至 16 个控制点，输出 `frame` 为递增整数，对应的 `sourceFrame` 可带小数，允许相邻点相同，禁止倒放。两类坐标都须位于固定端点之间。全片帧数不变，增加的时间在授权窗内消化。
+- 内部切线采用 PCHIP 单调三次插值，两端速率为 1。逐段检查连续导数，允许 0 至 2 倍速，包含采样之间的极值。位移做线性插值，局部旋转沿最短弧插值。固定端点和窗外的 `root_positions`、`local_rot_mats` 逐帧保留。派生的平滑根轨迹和接触等由完整姿态重新计算。
+- 试算前后从正向运动学重建支撑。守卫覆盖时间映射实际变化范围，前后各多检查最多两帧，包含边界速度与加速度。对照根步长、根加速度及水平分量、单帧关节角位移、接触步长、接触漂移、接触路程与穿地深度的峰值。任一峰值增量超过 `1e-6`，或原支撑投影出现丢帧或连续支撑消失，均会回退。支撑证据稀疏、停驻时缺少原有足部支撑、动画未发生实际改变时，不能签收为有效修改。
+
+`rlink.settings.timeMap` 保留原映射。主件的 `sourceSha256` 绑定输入，`timeMap.before` 和 `timeMap.trial` 提供同一检查窗内的原动作与试算结果。`guardStartFrame` 和 `guardEndFrame` 表示检查窗，可以各越过授权窗一帧读取邻帧。`holdFrames` 是参与停驻的总帧数，`minRate`、`maxRate` 为曲线的速率极值，`maxShiftFrames` 是最大源帧偏移，`maxRootOffsetMetres` 是同一输出帧上根位置变化的三维距离峰值。即使发生回退，这些字段仍描述试算。
+
+先检查 `outside_unchanged` 和 `time_map_guard`。仅在后者为 `passed` 且 `timeMap.status` 为 `applied` 时采用变速结果。`reverted` 交付原姿态，`regression` 通过 `regressions` 列出退化指标，`missing_evidence` 或 `no_change` 对应 `inconclusive`。已通过守卫也应复查原定时间窗、路径、互动目标、场景与手势。停驻会冻结整个人体，不能创造缺失的平衡过渡或呼吸细节。
+
+开发验收可运行 `python -I -B -X utf8 verify_motion_time_map.py --source <300帧挥手生成作业/01/motion.npz> --output <新目录>`。该脚本在隔离 MCP 服务上检查局部停驻、穿地回退、来源摘要和窗外逐帧一致性，再按原五段试镜原片与两个输出。示例中的两步、跑动速度、制动、左转和挥手条件保持不变。检查角度与接触证据后仍需审片。
+
 ## 双手握距
 
 `motion_audition` 支持 `"criteria":{"grip":{"distanceMetres":0.42,"toleranceMetres":0.03,"startFrame":12,"endFrame":48}}`，在右端不含的帧窗内检查双腕间距。该例要求间距保持在 0.39 至 0.45 米。缺少任一腕的可靠坐标或帧窗未完整覆盖时，握距结果为未知。
