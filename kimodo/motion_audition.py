@@ -40,7 +40,8 @@ CRITERIA = dict(
     type="object", additionalProperties=False, minProperties=1,
     description="Optional hard bounds over full source clips. Speed and velocity in m/s. Path and displacement "
                 "are horizontal. Rise is signed end minus start Y. Loop gates require loopMode. "
-                "grip measures wrist separation only, over [startFrame,endFrame), in metres.",
+                "grip checks wrist separation over [startFrame,endFrame) in metres, including linear "
+                "motion between adjacent samples. It cannot verify hand orientation or grasp.",
     properties={key: dict(type="integer" if key.startswith("frames") or key == "maxLoopContactMismatch"
                          else "number", minimum=lo, maximum=hi) for key, (lo, hi, *_) in _RULES.items()})
 if _INTENT_RULES:
@@ -117,7 +118,7 @@ def validate(args):
 
 
 def _measure(data, sk, grip, carried_box=None, trajectory=None):
-    from motion_quality import effector_index
+    from motion_quality import closest_approach, effector_index
     import numpy as np
     roots = data["root_positions"]
     delta = roots[-1] - roots[0]
@@ -129,7 +130,7 @@ def _measure(data, sk, grip, carried_box=None, trajectory=None):
         values.update(measure(data, sk, carried_box))
     if grip:
         start, end = grip.get("startFrame", 0), grip.get("endFrame", len(roots))
-        values.update(gripErrorMetres=None, gripPeakFrame=None)
+        values.update(gripErrorMetres=None, gripPeakFrame=None, gripPeakFraction=None)
         xyz = data.get("posed_joints")
         if (xyz is not None and xyz.ndim == 3 and xyz.shape[0] == len(roots)
                 and xyz.shape[-1] == 3 and start < end <= len(roots)):
@@ -139,10 +140,21 @@ def _measure(data, sk, grip, carried_box=None, trajectory=None):
                 return values
             if left == right or not (0 <= left < xyz.shape[1] and 0 <= right < xyz.shape[1]):
                 return values
-            distance = np.linalg.norm(xyz[start:end, left] - xyz[start:end, right], axis=-1)
+            separation = xyz[start:end, left].astype(float) - xyz[start:end, right].astype(float)
+            distance = np.linalg.norm(separation, axis=-1)
             errors = np.abs(distance - grip["distanceMetres"])
             if np.isfinite(errors).all():
-                values.update(gripErrorMetres=float(errors.max()), gripPeakFrame=int(errors.argmax())+start)
+                index = int(errors.argmax())
+                peak, fraction = float(errors[index]), 0.
+                if len(errors) > 1:
+                    # Maximum distance is at a key. A closer approach can
+                    # occur strictly inside an interval, even for equal keys.
+                    nearest, at = closest_approach(separation[:-1], separation[1:])
+                    shortfall = np.where((at > 0.) & (at < 1.), grip["distanceMetres"]-nearest, -1.)
+                    i = int(shortfall.argmax())
+                    if shortfall[i] > peak:
+                        index, peak, fraction = i, float(shortfall[i]), float(at[i])
+                values.update(gripErrorMetres=peak, gripPeakFrame=index+start, gripPeakFraction=fraction)
     return values
 
 
@@ -159,6 +171,8 @@ def _gates(report, criteria):
             prefix = "grip" if key == "grip" else "trajectory"
             value = report["measurements"][prefix+"ErrorMetres"]
             peak = report["measurements"][prefix+"PeakFrame"]
+            if key == "grip" and report["measurements"].get("gripPeakFraction"):
+                width = 2
             limit, direction = limit["toleranceMetres"], "max"
         else:
             _, _, metric, section, direction = _RULES[key]

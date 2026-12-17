@@ -182,6 +182,53 @@ class Geometry(unittest.TestCase):
         actual = motion_scene.measure(data, sk, [dict(rows[1], mode="contact")])
         self.assertEqual(actual["status"], "failed")
 
+    def test_reach_sweeps_inner_radius_and_deep_box_centers(self):
+        data, sk = translate((-.25, .5))
+        req = dict(joint="right-hand", mode="reach")
+        point = dict(req, position=[0., 0., 0.])
+        small = dict(req, boxMin=[-.01]*3, boxMax=[.01]*3)
+        large = dict(req, boxMin=[-1.]*3, boxMax=[1.]*3)
+        report = space.measure(data, sk, [point, small, large, dict(point, endFrame=12),
+                                           dict(point, toleranceMetres=.1)], offset=11)
+        self.assertTrue(link.capabilities()["capabilities"]["reachSweep"])
+        self.assertEqual(report["failedCount"], 3)
+        for row, error in zip(report["constraints"][:3], [.1, .1-np.sqrt(3.)*.01, .1]):
+            self.assertEqual((row["status"], row["reason"]), ("failed", "out_of_reach"))
+            self.assertEqual((row["violatedFrames"], row["violatedIntervals"], row["peakFrame"]), (0, 1, 11))
+            self.assertAlmostEqual(row["peakFraction"], 1./3.)
+            self.assertAlmostEqual(row["maxReachErrorMetres"], error)
+        self.assertEqual([i["frames"] for i in space.issues(report)], [[11, 13]]*3)
+        self.assertTrue(all(row["status"] == "passed" for row in report["constraints"][3:]))
+        safe, _ = translate((.25, .5))
+        self.assertEqual(space.guard(safe, data, sk, [point]), "space_conflict")
+
+    def test_reach_does_not_interpolate_across_gaps_or_changing_bone_length(self):
+        req = dict(joint="right-hand", mode="reach", position=[0., 0., 0.])
+        data, sk = translate((-.25, 0., .25))
+        data["posed_joints"][1, 19] = np.nan
+        row = space.measure(data, sk, [req])["constraints"][0]
+        self.assertEqual((row["status"], row["missingFrames"], row["violatedIntervals"]), ("inconclusive", 1, 0))
+        data, sk = translate((-.25, .25))
+        data["posed_joints"][1, 19, 0] += .01
+        row = space.measure(data, sk, [req])["constraints"][0]
+        self.assertEqual((row["status"], row["unresolvedIntervals"], row["reason"]),
+                         ("inconclusive", 1, "sweep_uncertain"))
+
+    def test_reach_corner_projection_agrees_with_independent_convex_minimization(self):
+        rng = np.random.default_rng(317)
+        a, b = rng.normal(size=(2, 240, 3))
+        a[:40, 2] = b[:40, 2]
+        b[40:64] = a[40:64]
+        lo, hi = np.array([-.13, -.37, -.08]), np.array([.15, .17, .3])
+        distances, times = space._nearest_farthest_corner(a, b, lo, hi)
+        for x, y, actual, t in zip(a, b, distances, times):
+            def far(at):
+                p = x*(1.-at) + y*at
+                return np.linalg.norm(np.maximum(np.abs(lo-p), np.abs(hi-p)))
+            numeric = minimize_scalar(far, method="bounded", bounds=(0., 1.), options=dict(xatol=1e-12))
+            self.assertAlmostEqual(actual, far(t), places=10)
+            self.assertAlmostEqual(actual, min(far(0.), far(1.), numeric.fun), delta=1e-7)
+
     def test_gaps_do_not_create_a_fictitious_crossing_or_hide_known_failure(self):
         data, sk = translate((-1., 0., 1.))
         data["posed_joints"][1, 0] = np.nan

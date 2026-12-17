@@ -46,6 +46,8 @@ def capabilities():
                                   generationFingerprint=True, contactEvidence=True,
                                   sceneConstraints=scene, sceneRepair=scene,
                                   sceneSweep=scene and Path(__file__).with_name("motion_space.py").is_file(),
+                                  reachSweep=Path(__file__).with_name("motion_space.py").is_file(),
+                                  gripSweep="motion_audition" in SUBMIT,
                                   spaceConstraints=Path(__file__).with_name("motion_space.py").is_file(),
                                   biomechanics=Path(__file__).with_name("motion_biomechanics.py").is_file(),
                                   biomechanicsRepair=Path(__file__).with_name("motion_biomechanics.py").is_file(),

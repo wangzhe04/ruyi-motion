@@ -95,6 +95,55 @@ class AuditionTests(unittest.TestCase):
                                              riseMinMetres=.2, riseMaxMetres=.31))
         self.assertEqual((report["recommendedIndex"], report["eligibleCount"]), (3, 1))
 
+    def test_grip_checks_closest_approach_without_extending_the_window(self):
+        from types import SimpleNamespace
+        sk = SimpleNamespace(bone_order_names=["a", "b"], left_hand_joint_names=["a"], right_hand_joint_names=["b"])
+        xyz = np.zeros((5, 2, 3))
+        xyz[:, 0, 0] = [3., 1., -2., -2., 3.]
+        xyz[:, 0, 1] = .2
+        data = dict(root_positions=np.zeros((5, 3)), posed_joints=xyz)
+        grip = dict(distanceMetres=1.5, toleranceMetres=.55, startFrame=1, endFrame=4)
+        values = audition._measure(data, sk, grip)
+        self.assertAlmostEqual(values["gripErrorMetres"], 1.3)
+        self.assertEqual(values["gripPeakFrame"], 1)
+        self.assertAlmostEqual(values["gripPeakFraction"], 1./3.)
+        issue = next(audition._gates(dict(measurements=values), dict(grip=grip)))
+        self.assertEqual(issue["frames"], [1, 3])
+        for start, end in ((1, 2), (2, 4)):
+            window = dict(grip, startFrame=start, endFrame=end)
+            row = audition._measure(data, sk, window)
+            self.assertEqual(row["gripPeakFraction"], 0.)
+            self.assertEqual(list(audition._gates(dict(measurements=row), dict(grip=window))), [])
+        xyz[2, 1] = np.nan
+        self.assertIsNone(audition._measure(data, sk, grip)["gripPeakFraction"])
+        self.assertTrue(rlink.capabilities()["capabilities"]["gripSweep"])
+
+    def test_grip_is_checked_between_real_fk_samples_and_reported_by_worker(self):
+        import compose
+        import motion_biomechanics as bio
+        from motion_quality import effector_index, pose_tracks
+        from scipy.spatial.transform import Rotation
+        sk = compose.skeleton(77)
+        p = np.tile([0., .85, 0.], (5, 1))
+        r = np.tile(np.eye(3), (5, 77, 1, 1))
+        for arm in ("leftUpperArm", "rightUpperArm"):
+            r[2:, bio._references(sk)[arm][0]] = Rotation.from_euler("y", 180., degrees=True).as_matrix()
+        xyz = pose_tracks(r, p, sk, 30.)["posed_joints"]
+        span = xyz[:, effector_index(sk, "left-hand")] - xyz[:, effector_index(sk, "right-hand")]
+        d1, d2 = map(float, np.linalg.norm(span[1:3], axis=1))
+        gate = dict(distanceMetres=.5*(d1+d2), toleranceMetres=.5*abs(d1-d2)+.01)
+        self.sources = self.sources[:1]
+        name = self.sources[0]
+        np.savez(self.home/name, root_positions=p, local_rot_mats=r)
+        self.expected = {name: rlink.sha256(self.home/name)}
+        result = self.exercise(criteria=dict(grip=gate))
+        self.assertEqual((result["status"], result["recommendedIndex"]), ("failed", None))
+        row = result["candidates"][0]
+        self.assertEqual(row["issues"][0]["frames"], [1, 3])
+        self.assertTrue(0. < row["metrics"]["gripPeakFraction"] < 1.)
+        self.assertEqual(self.exercise(criteria=dict(grip=dict(gate, endFrame=2)))["status"], "passed")
+        self.assertEqual(self.exercise(criteria=dict(grip=dict(gate, endFrame=6)))["status"], "inconclusive")
+
     def test_scene_and_loop_conditions(self):
         report = self.exercise(loopMode="inPlace", criteria=dict(maxLoopRootGapMetres=.001),
                                scene=[dict(joint="pelvis", mode="avoid", radiusMetres=.025, toleranceMetres=0,

@@ -336,6 +336,16 @@ def target_evidence(data, sk, targets, *, offset=0):
     return rows
 
 
+def closest_approach(a, b):
+    """Minimum norm and witness fraction along each straight relative displacement."""
+    import numpy as np
+    delta = b-a
+    length2 = np.sum(delta*delta, axis=1)
+    fraction = np.divide(-np.sum(a*delta, axis=1), length2, out=np.zeros(len(a)), where=length2 > 0)
+    fraction.clip(0., 1., out=fraction)
+    return np.linalg.norm(a+fraction[:, None]*delta, axis=1), fraction
+
+
 def heading_tracks(data, sk):
     """Projected left-minus-right hip axis and signed, unwrapped +Y heading in degrees."""
     import numpy as np

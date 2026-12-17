@@ -196,6 +196,12 @@
 
 走跑的高置信提示还需要两脚在身体前后方向都有摆幅。在低脚持续接近自身最低高度、根部有移动的区间内，至少半数区间需要有一只低脚的相对移动抵消至少 30% 的根位移。腾空区间不计入分母。单腿反复摆动、整身平移与脚步方向不符、待机时显著抬腿，都会降低相应的偏好分。只有显式指定 `groundMetres` 时，才对全片双脚最低点始终离地或沉入地面超过 0.2 腿长的情况降低置信度。以上为选片提示，不增加硬性拒绝，也不修改原接触标签或足锁。
 
+## 双手握距
+
+`motion_audition` 支持 `"criteria":{"grip":{"distanceMetres":0.42,"toleranceMetres":0.03,"startFrame":12,"endFrame":48}}`，在右端不含的帧窗内检查双腕间距。该例要求间距保持在 0.39 至 0.45 米。缺少任一腕的可靠坐标或帧窗未完整覆盖时，握距结果为未知。
+
+当 `kimodo_info.rlink.capabilities.gripSweep` 为 true 时，除采样帧外还会计算两腕沿各自直线轨迹运动时的最近距离。这样可以检出前后两帧腕间距合格、中间却相交的片段。`metrics.gripErrorMetres` 是最大绝对误差，`gripPeakFrame + gripPeakFraction` 给出峰值时刻，非零小数部分代表帧间峰值。腕间距不代表手掌朝向、手指握持或物体实际受力。
+
 ## 实测角色是否沿路径到达指定位置
 
 确认 `kimodo_info.rlink.capabilities.trajectoryXZ` 为 true 后，可在 `motion_audition` 的 `criteria.trajectoryXZ` 指定位置硬条件。下例要求在第 12、30、59 帧经过三个位置，并在这段时间内始终贴近按帧号插值得到的折线。角色可以沿任意方向移动。
@@ -425,7 +431,8 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `inside` 要求体积留在轴对齐盒内，`avoid` 要求避开盒体。每个 `boxMin` 坐标都要小于对应的 `boxMax`。显式指定半径 `radiusMetres`，大于 0 且不超过 0.5。允许误差 `toleranceMetres` 默认为 0，最大 0.25。刚好相切可以通过。
 - `pelvis`、`left-hand`、`right-hand`、`left-foot`、`right-foot` 分别使用骨盆、腕、踝的球形体积。`body` 沿躯干、头、双臂至腕部、双腿至脚趾的主要骨段放置等半径胶囊。可用 `torso`、`head`、`left-arm`、`right-arm`、`left-leg`、`right-leg` 分开指定不同半径。没有指定的衣物、道具和手指外形不在测量范围内。
 - 连续避障按相邻两帧的关节世界坐标做线性插值。`violatedFrames` 计入采样帧，`violatedIntervals` 另计两个端点合格但中间穿入的帧间区间。证据中的 `peakFrame + peakFraction` 对应实测峰值时刻，`peakSegment` 给出该骨段两个端点在源骨架中的序号。碰撞深度是已测到的最大值。接近边界且无法确认安全的区间记入 `unresolvedIntervals`。游戏内使用其他插值、重定向或碰撞体时还需在目标角色上验证。
-- `reach` 用当前肩或髋的位置和各段长度，检查腕或踝在几何上能否够到指定点或盒子表面。固定锚点下超出距离范围会失败。`maxReachErrorMetres` 给出最坏一帧的差距。即使在范围内，关节角度、抓握方向或遮挡仍可能限制动作。验证已发生的接触请另加 `scene` 的 `contact`。
+- `reach` 用当前肩或髋的位置和各段长度，检查腕或踝在几何上能否够到指定点或盒子表面。最大距离为各段长度之和，最小距离为最长段减去其余各段长度之和，结果至少为零。`maxReachErrorMetres` 给出最坏时刻的差距。即使在范围内，关节角度、抓握方向或遮挡仍可能限制动作。验证已发生的接触请另加 `scene` 的 `contact`。
+- 当 `kimodo_info.rlink.capabilities.reachSweep` 为 true 时，相邻帧间固定各段骨长，肩髋锚点在世界空间做直线移动，复核是否曾经离目标过近，或深入盒内而够不到任一表面。若任意一段相邻帧骨长差超过 0.000001 米，且两端均合格，则该区间记为 `unresolvedIntervals`。不在缺失帧之间补造轨迹。帧间峰值和问题定位方式与连续避障相同。
 - 窗口使用从零起算的 `[startFrame,endFrame)`。只要观察到违反即为 `failed`，缺帧、骨架不支持或路径未能判定时为 `inconclusive`。硬性筛选只接受 `passed`。测量本身不会改写姿势。编辑或修复后可绑定新主件摘要，按相同条件重新检查。
 
 ## 足锁与自动修复

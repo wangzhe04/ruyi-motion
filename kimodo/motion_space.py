@@ -5,8 +5,8 @@ JOINTS = ("body", *PARTS, "pelvis", *EFFECTORS)
 XYZ = dict(type="array", minItems=3, maxItems=3, items=dict(type="number", minimum=-10000, maximum=10000))
 SPACE = dict(type="array", minItems=1, maxItems=24,
              description="Static Y-up world, metres. Avoid AABBs or stay inside them with explicit capsule "
-                         "radii. Reach checks a hand/foot's geometric range from its current shoulder/hip, "
-                         "not contact. Use scene.contact for actual contact. Windows are [startFrame,endFrame).",
+                         "radii. Reach checks wrist/ankle range with fixed bone lengths and straight shoulder/hip "
+                         "travel between samples. Use scene.contact for actual contact. Windows are [startFrame,endFrame).",
              items=dict(type="object", additionalProperties=False, required=["joint", "mode"],
                         properties=dict(joint=dict(type="string", enum=list(JOINTS)),
                                         mode=dict(type="string", enum=["avoid", "inside", "reach"]),
@@ -299,6 +299,74 @@ def _reach(row, a, b):
     return error, minimum, maximum
 
 
+def _nearest_farthest_corner(a, b, lo, hi):
+    """Minimum over time of the distance to the farthest box corner.
+
+    The farthest corner changes only at a center plane. Each of the at
+    most four pieces can therefore be solved by one point projection.
+    """
+    import numpy as np
+    center = .5*(lo+hi)
+    v = b-a
+    length2 = np.sum(v*v, axis=1)
+    times = np.zeros((len(a), 5))
+    times[:, -1] = 1.
+    np.divide(center-a, v, out=times[:, 1:4], where=v != 0.)
+    times.clip(0., 1., out=times)
+    times.sort(axis=1)
+    best, at = np.full(len(a), np.inf), np.zeros(len(a))
+    for left, right in zip(times.T[:-1], times.T[1:]):
+        midpoint = a+(.5*(left+right))[:, None]*v
+        corner = np.where(midpoint < center, hi, lo)
+        t = np.divide(np.sum((corner-a)*v, axis=1), length2,
+                      out=np.zeros(len(a)), where=length2 > 0.)
+        np.clip(t, left, right, out=t)
+        p = a+t[:, None]*v
+        distance = np.linalg.norm(np.maximum(np.abs(lo-p), np.abs(hi-p)), axis=1)
+        keep = distance < best
+        best[keep], at[keep] = distance[keep], t[keep]
+    return best, at
+
+
+def _reach_sweep(row, a, b, minimum, maximum, valid, failed):
+    """Find reach deficits missed between source samples, retaining a time witness."""
+    import numpy as np
+    from motion_quality import closest_approach
+    complete = valid[1:] & valid[:-1]
+    # A moving shoulder/hip is interpolated directly. Interpolating the
+    # elbow as well would shorten the arm during a turn. Allow sub-micron
+    # roundoff in FK, but do not guess how a changing-length limb deforms.
+    lengths = np.linalg.norm(a-b, axis=2)
+    fixed = (np.abs(np.diff(lengths, axis=0)) <= 1e-6).all(axis=1)
+    row["unresolvedIntervals"] = int((complete & ~fixed & ~failed[:-1] & ~failed[1:]).sum())
+    i = np.flatnonzero(complete & fixed)
+    if not len(i):
+        return None
+    left, right = a[i, 0], a[i+1, 0]
+    inner, outer = (minimum[i]+minimum[i+1])*.5, (maximum[i]+maximum[i+1])*.5
+    if "position" in row:
+        nearest, at = closest_approach(left-row["position"], right-row["position"])
+        error = inner-nearest
+    else:
+        lo, hi = np.asarray(row["boxMin"]), np.asarray(row["boxMax"])
+        # Within a box the nearest surface can be too far away. Outside,
+        # the largest distance to the box is attained at an endpoint.
+        signed, at = _segment_distance(left, right, lo, hi)
+        error = -signed-outer
+        far, when = _nearest_farthest_corner(left, right, lo, hi)
+        shortfall = inner-far
+        replace = shortfall > error
+        error[replace], at[replace] = shortfall[replace], when[replace]
+    inside = (at > 0.) & (at < 1.)
+    bad = inside & (error > row["toleranceMetres"]+_EPS)
+    row["violatedIntervals"] = int((bad & ~failed[i] & ~failed[i+1]).sum())
+    j = int(np.where(inside, error, -1.).argmax())
+    if not inside[j] or error[j] <= 0.:
+        return None
+    value = float(error[j]) if bad[j] else min(float(error[j]), row["toleranceMetres"])
+    return value, int(i[j]), float(at[j]), float(inner[j]), float(outer[j])
+
+
 def _measure_row(row, sk, xyz, low, high, offset, *, edges=None):
     import numpy as np
     start, end = row["startFrame"], row["endFrame"]
@@ -357,9 +425,13 @@ def _measure_row(row, sk, xyz, low, high, offset, *, edges=None):
     if not failed[f]:
         value = min(value, tolerance)
     if reach:
-        row.update(minReachMetres=float(minimum[f]), maxReachMetres=float(maximum[f]), maxReachErrorMetres=value,
+        inner, outer = float(minimum[f]), float(maximum[f])
+        peak = _reach_sweep(row, a, b, minimum, maximum, valid, failed)
+        if peak and peak[0] > value:
+            value, f, fraction, inner, outer = peak
+        row.update(minReachMetres=inner, maxReachMetres=outer, maxReachErrorMetres=value,
                    peakSegment=[edges[0][0], edges[-1][1]])
-        if failed.any():
+        if failed.any() or row["violatedIntervals"]:
             row["reason"] = "out_of_reach"
     else:
         s = int(depths[f].argmax())
@@ -460,7 +532,7 @@ def guard(before, candidate, sk, space):
             if not changed.any():
                 continue
             boundaries = np.flatnonzero(np.diff(np.r_[False, changed, False])) + start
-            extra = 1 if raw["mode"] == "avoid" else 0
+            extra = 1 if raw["mode"] in ("avoid", "reach") else 0
             for left, right in boundaries.reshape(-1, 2):
                 lo = max(start, int(left)-extra)
                 hi = min(end, int(right)+extra)
