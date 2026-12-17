@@ -437,6 +437,13 @@ def check_rig_report(rig, result):
         raise ValueError("Target rig verification failed")
     for name in ("mapped", "skinnedMeshes"):
         evidence[name] = int(evidence[name])
+    if "supportFrames" in evidence or "metresPerUnit" in rig:
+        count = evidence.get("supportFrames", -1)
+        if (type(count) not in (float, int) or not 0 <= count <= result["frames"] or int(count) != count
+                or not math.isfinite(evidence.get("heightOffsetMetres", math.nan))
+                or count and not 0 <= evidence.get("supportHeightP95Metres", math.nan) < math.inf):
+            raise ValueError("Invalid target support evidence")
+        evidence["supportFrames"] = int(count)
 
 
 def deliver(job, args, progress):

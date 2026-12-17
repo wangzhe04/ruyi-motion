@@ -144,8 +144,9 @@ def profile(marker, character, probe, overrides, root_motion):
             files[file + ".import"] = rlink.sha256(project_path(marker, file + ".import"))
     values = {key: probe[key] for key in ("names", "parents", "positions", "rotations", "scales",
                                          "skeleton", "skinnedMeshes")}
-    values.update(mapping=mapped, character=character, resources=files, rootMotion=root_motion)
-    frame(rest_pose(values)[0], idx)
+    values.update(mapping=mapped, character=character, resources=files, rootMotion=root_motion,
+                  up=probe.get("up", [0., 1., 0.]), metresPerUnit=probe.get("metresPerUnit", 1.))
+    frame(rest_pose(values)[0], idx, values["up"])
     return dict(values, profile=rlink.delivery_digest(values))
 
 
@@ -179,18 +180,19 @@ def rest_pose(rig):
     return pos, rotation, size, local
 
 
-def frame(rest, idx):
-    """Anatomical basis from hips and spine, independent of DCC up/forward conventions."""
+def frame(rest, idx, vertical=(0., 1., 0.)):
+    """World up is fixed by gravity. A forward-leaning spine must never tilt root travel."""
     import numpy as np
     def unit(v):
         length = np.linalg.norm(v)
         if not np.isfinite(length) or length < 1e-6:
             raise ValueError("Degenerate reference pose")
         return v / length
-    x = unit(rest[idx["leftupperleg"]] - rest[idx["rightupperleg"]])
-    up = rest[idx["head"]] - rest[idx["hips"]]
-    z = unit(np.cross(x, up))
-    y = np.cross(z, x)
+    y = unit(np.asarray(vertical, dtype=float))
+    if y.shape != (3,) or np.dot(rest[idx["head"]] - rest[idx["hips"]], y) <= 0:
+        raise ValueError("Check the target skeleton's vertical axis")
+    z = unit(np.cross(rest[idx["leftupperleg"]] - rest[idx["rightupperleg"]], y))
+    x = np.cross(y, z)
     leg = np.mean([np.linalg.norm(rest[idx[s + "upperleg"]] - rest[idx[s + "lowerleg"]]) +
                    np.linalg.norm(rest[idx[s + "lowerleg"]] - rest[idx[s + "foot"]]) for s in SIDES])
     if not np.isfinite(leg) or leg < 1e-6:
@@ -214,6 +216,45 @@ def align(u, v):
     return Rotation.from_rotvec(axis * (np.arctan2(n, dot) / n)).as_matrix()
 
 
+def support_height(labels, dst, parents, rest, bind, poses, delta, up, metres):
+    """One constant height correction from target ankle/toe support, never a frame-wise foot pin."""
+    import numpy as np
+    n = len(delta)
+    if labels is None:
+        return 0., dict(supportFrames=0, heightOffsetMetres=0.)
+    contacts = np.asarray(labels)
+    if contacts.shape not in ((n, 4), (n, 6)) or not np.isfinite(contacts).all():
+        raise ValueError("Invalid ankle/toe contact channels")
+    # Sum displacements of the moving segments, skipping static helper bones.
+    hip = dst["hips"]
+    def clearance(j):
+        value = delta @ up
+        while j != hip:
+            parent = parents[j]
+            while parent >= 0 and parent not in poses:
+                parent = parents[parent]
+            if parent < 0:
+                raise ValueError("Foot is outside the hip chain")
+            segment = rest[j] - rest[parent]
+            value += (poses[parent] @ (bind[parent].T @ segment) - segment) @ up
+            j = parent
+        return value
+
+    lowest = np.full(n, np.inf)
+    for side, channels in zip(SIDES, np.split(contacts, 2, axis=1)):
+        active = np.any(channels[:, :2] > .5, axis=1)
+        for role in ("foot", "toes"):
+            if side + role in dst:
+                h = clearance(dst[side + role])
+                lowest[active] = np.minimum(lowest[active], h[active])
+    samples = lowest[np.isfinite(lowest)]
+    offset = -float(np.median(samples)) if len(samples) else 0.
+    evidence = dict(supportFrames=len(samples), heightOffsetMetres=offset * metres)
+    if len(samples):
+        evidence["supportHeightP95Metres"] = float(np.percentile(np.abs(samples + offset), 95)) * metres
+    return offset, evidence
+
+
 def retarget(data, sk, rig, samples):
     """Transfer global rotations, then solve target local tracks and independent sample poses."""
     import numpy as np
@@ -225,7 +266,7 @@ def retarget(data, sk, rig, samples):
     rest = np.asarray(sk["rest"], dtype=float)
     p, bind, scales, local = rest_pose(rig)
     src_axes, src_length = frame(rest, src)
-    dst_axes, dst_length = frame(p, dst)
+    dst_axes, dst_length = frame(p, dst, rig.get("up", (0., 1., 0.)))
     change, ratio = dst_axes @ src_axes.T, dst_length / src_length
     movement = np.asarray(data["root_positions"], dtype=float)
     world = np.array(data["local_rot_mats"], dtype=float)
@@ -247,15 +288,11 @@ def retarget(data, sk, rig, samples):
 
     parents = rig["parents"]
     hip = dst["hips"]
-    parent = parents[hip]
     # Anchor horizontal translation at the target; preserve vertical deltas and turns.
     delta = (movement - movement[0]) @ change.T * ratio
+    up = dst_axes[:, 1]
     if rig["rootMotion"] == "inPlace":
-        up = dst_axes[:, 1]
         delta = (delta @ up)[:, None] * up
-    if parent >= 0:
-        delta = (delta @ bind[parent]) / scales[parent]
-    origin = np.asarray(rig["positions"][hip]) + delta
 
     targets = {dst[role]: role for role in common}
     poses, tracks = {}, {}
@@ -277,6 +314,14 @@ def retarget(data, sk, rig, samples):
         quats[1:] *= np.cumprod(np.where(sign < 0, -1., 1.))[:, None]
         tracks[i] = quats
 
+    offset, height = support_height(data.get("foot_contacts"), dst, parents, p, bind, poses, delta,
+                                    up, rig.get("metresPerUnit", 1.))
+    delta += offset * up
+    parent = parents[hip]
+    if parent >= 0:
+        delta = (delta @ bind[parent]) / scales[parent]
+    origin = np.asarray(rig["positions"][hip]) + delta
+
     # This FK is computed in Python against the probed rig. Godot re-evaluates the
     # native tracks on the real scene and compares positions and rotations after reload.
     expected = []
@@ -294,7 +339,7 @@ def retarget(data, sk, rig, samples):
         expected.append({"positions": positions.tolist(),
                          "rotations": Rotation.from_matrix(rotations).as_quat().tolist()})
     report = dict(profile=rig["profile"], mapped=len(tracks), scale=ratio, rootMotion=rig["rootMotion"],
-                  skinnedMeshes=rig["skinnedMeshes"])
+                  skinnedMeshes=rig["skinnedMeshes"], **height)
     return dict(character=rig["character"], skeleton=rig["skeleton"], names=rig["names"], parents=parents,
                 tracks=[dict(index=i, rotations=q.tolist()) for i, q in tracks.items()], root=hip,
                 origin=origin.tolist(), expected=expected, targetRig=report)
@@ -305,7 +350,7 @@ def playback_axes(rig):
     import numpy as np
     idx = indices(rig["names"], rig["parents"], rig["mapping"])
     rest, basis, _, _ = rest_pose(rig)
-    axes, _ = frame(rest, idx)
+    axes, _ = frame(rest, idx, rig.get("up", (0., 1., 0.)))
     hip = idx["hips"]
     parent = rig["parents"][hip]
     up = axes[:, 1] if parent < 0 else basis[parent].T @ axes[:, 1]

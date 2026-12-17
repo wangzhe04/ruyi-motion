@@ -90,6 +90,49 @@ class RigTests(unittest.TestCase):
         np.testing.assert_allclose(axes["up"], [0, 1, 0], atol=1e-6)
         np.testing.assert_allclose(axes["forward"], [0, 0, 1], atol=1e-6)
 
+    def test_leaning_spines_and_uneven_hips_never_raise_forward_motion(self):
+        # SOMA's reference head sits ahead of the hip centre. The head-hip line
+        # used as vertical would turn a 100 m sprint into a several-metre climb.
+        self.sk["rest"][self.sk["names"].index("Head")][2] += .028
+        self.sk["rest"][self.sk["names"].index("LeftUpperLeg")][1] += .002
+        self.data["root_positions"] = np.asarray([[0., 1., 0.], [15., 1., 50.], [30., 1., 100.]])
+        target_lean = self.rig["names"].index("Head")
+        self.rig["positions"][target_lean][2] -= .12
+        output = self.transfer()
+        np.testing.assert_allclose(np.asarray(output["origin"])[:, 1], 1., atol=1e-9)
+        self.rig["rootMotion"] = "inPlace"
+        np.testing.assert_allclose(self.transfer()["origin"], [[0., 1., 0.]] * 3, atol=1e-9)
+
+    def test_rotated_skeleton_space_uses_real_scene_vertical(self):
+        # A DCC import may have a +Z up local skeleton and a rotated parent.
+        self.data["root_positions"][2, 1] = 1.2
+        self.rig["rotations"][0] = Rotation.from_euler("x", 90, degrees=True).as_quat().tolist()
+        self.rig["up"] = [0., 0., 1.]
+        self.rig["positions"][0] = [0., 0., 1.]
+        result = self.transfer()
+        np.testing.assert_allclose(result["origin"], [[0., 0., 1.], [.5, -1., 1.1], [1., -2., 1.2]], atol=1e-7)
+        np.testing.assert_allclose(rig.playback_axes(self.rig)["up"], [0., 0., 1.], atol=1e-7)
+        self.rig["up"] = [0., 0., -1.]
+        with self.assertRaisesRegex(ValueError, "vertical"):
+            self.transfer()
+
+    def test_contact_height_shift_is_constant_and_does_not_pin_airborne_feet(self):
+        self.data["root_positions"][2, 1] = 1.2
+        initial = self.transfer()
+        self.data["foot_contacts"] = np.zeros((3, 6))
+        self.data["foot_contacts"][1, 4] = 1.
+        self.data["foot_contacts"][2, 2] = 1.  # SOMA toe end is not the ankle or toe.
+        output = self.transfer()
+        self.assertEqual(output["targetRig"]["supportFrames"], 1)
+        self.assertAlmostEqual(output["targetRig"]["heightOffsetMetres"], -.1)
+        np.testing.assert_allclose(np.diff(output["origin"], axis=0), np.diff(initial["origin"], axis=0))
+        np.testing.assert_allclose(np.asarray(output["origin"])[:, 1], [.9, 1., 1.1])
+        self.data["foot_contacts"] = np.zeros((3, 4))
+        self.assertEqual(self.transfer(), initial)
+        self.data["foot_contacts"] = np.ones((3, 3))
+        with self.assertRaisesRegex(ValueError, "contact"):
+            self.transfer()
+
     def test_overlap_rejects_unplayable_sequences(self):
         clips = [dict(frames=n, tracks=22) for n in [12, 20, 12]]
         editor.validate_clips(clips, 10)
@@ -181,6 +224,14 @@ class RigTests(unittest.TestCase):
                       dict(maxPositionErrorMetres=.003), dict(maxRotationErrorDegrees=float("nan"))):
             with self.assertRaises(ValueError):
                 editor.check_rig_report(self.rig, dict(tracks=expected, targetRig={**evidence, **patch}))
+        info = dict(evidence, supportFrames=7., heightOffsetMetres=-.1, supportHeightP95Metres=.01)
+        result = dict(tracks=expected, frames=9, targetRig=info)
+        editor.check_rig_report(self.rig, result)
+        self.assertIs(type(info["supportFrames"]), int)
+        for patch in (dict(supportFrames=10), dict(supportFrames=2.2), dict(supportHeightP95Metres=-.1),
+                      dict(heightOffsetMetres=float("nan"))):
+            with self.assertRaisesRegex(ValueError, "support"):
+                editor.check_rig_report(self.rig, dict(result, targetRig={**info, **patch}))
 
     def test_sampling_hits_peak_and_contact_cut(self):
         data = dict(local_rot_mats=np.tile(np.eye(3), (120, 30, 1, 1)), foot_contacts=np.zeros((120, 4)))

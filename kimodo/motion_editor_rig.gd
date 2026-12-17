@@ -97,8 +97,25 @@ func probe() -> Dictionary:
 	if not bones:
 		character.free()
 		return {}
+	# This PackedScene is intentionally outside the tree. Resolve the scene's vertical
+	# in skeleton space without activating scripts or relying on global_transform.
+	var at: Node = bones
+	var world := Basis.IDENTITY
+	while at is Node3D:
+		world = at.transform.basis * world
+		if at.top_level:
+			break
+		at = at.get_parent()
+	var size := world.get_scale()
+	if not world.is_finite() or world.determinant() <= 0 or not size.is_equal_approx(Vector3.ONE * size.x) or \
+			not world.is_equal_approx(world.orthonormalized().scaled(size)):
+		push_error("Invalid, mirrored, sheared or non-uniform skeleton space")
+		character.free()
+		return {}
+	var up := (world.inverse() * Vector3.UP).normalized()
 	var info := {
 		"phase": "probe", "skeleton": String(character.get_path_to(bones)),
+		"up": [up.x, up.y, up.z], "metresPerUnit": size.x,
 		"names": [], "parents": [], "rotations": [], "positions": [], "scales": [],
 		"skinnedMeshes": skinned_meshes(character, bones),
 		"dependencies": dependencies(request.character),
@@ -196,7 +213,7 @@ func verify(rig: Node3D) -> Dictionary:
 			var actual := bones.get_bone_global_pose(j)
 			if not actual.is_finite():
 				return {}
-			var delta := actual.origin.distance_to(vector(expected.positions[j]))
+			var delta := (bones.global_basis * (actual.origin - vector(expected.positions[j]))).length()
 			var q := actual.basis.orthonormalized().get_rotation_quaternion()
 			var angle := rad_to_deg(q.angle_to(rotation(expected.rotations[j])))
 			if not is_finite(angle) or delta > 0.002 or angle > 0.25:
@@ -370,7 +387,7 @@ func playback(output: String) -> Dictionary:
 		if abs(player.current_animation_position * 30.0 - t) > 0.1:
 			return {}
 		bones.force_update_all_bone_transforms()
-		var point := bones.get_bone_global_pose(request.hip).origin
+		var point := bones.to_global(bones.get_bone_global_pose(request.hip).origin)
 		var step := 0.0 if t == 0 else previous.distance_to(point)
 		var angle := 0.0
 		for j in bones.get_bone_count():
