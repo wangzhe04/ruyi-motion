@@ -260,6 +260,8 @@ class CandidateChecks(unittest.TestCase):
         first = error.exception.report["attempts"][0]
         self.assertEqual(first["failedLimits"], [["scene", "space"]])
         self.assertEqual(first["decisions"][0]["sceneSummary"]["status"], "inconclusive")
+        self.assertEqual(first["decisions"][0]["sceneSummary"]["issues"][0]["action"], "missing_evidence")
+        self.assertTrue(first["decisions"][0]["spaceSummary"]["issues"])
 
     def test_worker_uses_rank_without_renumbering_or_overriding_preview(self):
         import torch
@@ -304,6 +306,19 @@ class CandidateChecks(unittest.TestCase):
         self.assertNotIn("ranking", independent["rlink"])
         self.assertEqual(len(independent["rlink"]["quality"]["attempts"]), 1)
         self.assertEqual(len(independent["rlink"]["quality"]["attempts"][0]["decisions"]), 2)
+        soft = self.run_worker(4, "kimodo_generate", samples=3, segments=[dict(text="Wave", seconds=1)],
+                               biomechanics={"limits":[rule(self.metric, kind="soft", maxDegrees=10.)]})
+        self.assertEqual(len(soft["timing"]["rounds"]), 1)
+        self.assertGreater(soft["timing"]["analysisMs"], 0.)
+        self.assertEqual(len(soft["rlink"]["ranking"]), 3)
+        self.assertNotIn("quality", soft["rlink"])
+        self.assertNotIn("numerical_quality", [c["name"] for c in soft["rlink"]["checks"]])
+        self.assertNotIn("biomechanics_limits", [c["name"] for c in soft["rlink"]["checks"]])
+        soft_prompts = self.run_worker(5, "kimodo_generate", **batch_args, biomechanics={})
+        self.assertEqual(len(soft_prompts["timing"]["rounds"]), 2)
+        self.assertNotIn("quality", soft_prompts["rlink"])
+        self.assertNotIn("ranking", soft_prompts["rlink"])
+        self.assertEqual(soft_prompts["result"]["candidates"][0]["biomechanics"]["status"], "measured")
 
     def test_analysis_reuses_fk_and_separates_published_limits(self):
         import motion_quality

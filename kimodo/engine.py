@@ -203,8 +203,20 @@ def run_model(args, progress, run, *, role="motion", estimate=2048):
 
 
 def generate(job, args, progress):
+    from motion_quality import candidate_checks, requirements, selection_gates
     draft = run_model(args, progress, lambda device: _generate(args, progress, device))
     # All returned channels are CPU arrays. Release the GPU before CPU-only conversion and review.
+    if "biomechanics" in args and not selection_gates(args):
+        draft["scores"] = []
+        with timed(progress, "analysisMs"):
+            for i, sample in enumerate(draft["batch"], 1):
+                progress(f"measuring motion preferences {i}/{len(draft['batch'])}")
+                evidence, failed = candidate_checks(sample, requirements(args), draft["fps"],
+                                                     edit=args.get("replaceRange"))
+                if failed:
+                    raise ValueError("A deferred preference unexpectedly rejected a motion")
+                draft["scores"].append(evidence)
+            del sample
     progress("exporting")
     with timed(progress, "exportMs"):
         if "promptBatch" in args:
@@ -255,7 +267,7 @@ def _generate_clip(args, progress, device, model):
     model_name = args.get("model", DEFAULT)
     texts = [s["text"] for s in args["segments"]]
     from motion_revise import frame_count, validate
-    from motion_quality import requirements
+    from motion_quality import selection_gates
     fps = model.fps
     frames = [frame_count(s["seconds"], fps) for s in args["segments"]]
     span = args.get("replaceRange")
@@ -304,7 +316,7 @@ def _generate_clip(args, progress, device, model):
 
     try:
         batch, seed, quality = search(render, args.get("quality"), seed, span, samples=samples,
-                                      requested=requirements(args), fps=fps)
+                                      requested=selection_gates(args), fps=fps)
     finally:
         # An interrupted nested callback retains closure cells even after its
         # ordinary frame locals have been cleared.
@@ -388,6 +400,8 @@ def _publish_generated(job, draft, args, *, progress=None):
             decisions = quality["attempts"][provenance["batch"]-1].get("decisions")
             if decisions is not None:
                 candidate.update(decisions[provenance["sample"]-1])
+        elif "scores" in draft:
+            candidate.update(draft["scores"][i])
         candidates.append(candidate)
         save(folder / "meta.json", {**current["meta"], **candidate, "generationConfig": config,
                                     "num_samples": 1 if prompts else provenance["batchSize"]})

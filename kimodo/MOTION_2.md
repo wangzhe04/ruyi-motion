@@ -148,6 +148,7 @@
 ```
 
 - 批次内优先保留满足要求的候选，`rlink.ranking` 在同提示内按偏好分由高到低列出发布编号。等分按原顺序排列。排名不改动主件编号、文件名或 `reviewCandidate`。每轮 `quality.attempts[].decisions` 保存简要评价，`failedLimits` 可含 `biomechanics`、`space` 或 `scene`。启用此类检查时，`quality` 允许只指定采样策略和预算。默认仍为整批严格验收。预算耗尽且零份合格时，不自动重复生成。
+- 仅传 `biomechanics` 的风格或软偏好时，默认只采一批，释放模型后再用 CPU 打分，计入 `analysisMs`。不添加数值验收通过记录。被场景或空间约束拒绝的样本在 `decisions` 摘要中保留最多两条 `issues`，便于定位。
 - `biomechanics` 检查局部重做时，范围为修改区间和前后各一帧。`scene` 与 `space` 仍遵循用户明确给出的完整输出帧坐标。任何硬条件缺乏证据均不能计作生成通过。分析与编辑仍交付实测结果，检查 `biomechanics_limits`、`scene_constraints` 和 `space_constraints` 后再决定是否使用。
 
 ## 关节角度、支撑时序与风格偏好

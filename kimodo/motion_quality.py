@@ -12,6 +12,15 @@ def requirements(args):
     return {k: args[k] for k in ("biomechanics", "scene", "space") if k in args}
 
 
+def selection_gates(args):
+    """Only retain the device lease during checks which can affect sampling."""
+    checks = requirements(args)
+    if ("quality" in args or "scene" in checks or "space" in checks
+            or any(row["kind"] == "hard" for row in checks.get("biomechanics", {}).get("limits", ()))):
+        return checks
+    return {}
+
+
 def estimated_source(name):
     """A fitted 15-point source does not identify the original local twist of each bone."""
     if name.lower().endswith(".json"):
@@ -251,9 +260,9 @@ def candidate_checks(data, requested, fps, *, edit=None, ground=None):
         if key not in requested:
             continue
         if key == "scene":
-            from motion_scene import measure
+            from motion_scene import issues, measure
         else:
-            from motion_space import measure
+            from motion_space import issues, measure
         report = measure(tracks, sk, requested[key])
         summary = {k: report[k] for k in ("status", "failedCount", "unknownCount", "maxPenetrationMetres",
                                            "maxContactErrorMetres", "maxHoverMetres", "maxReachErrorMetres")
@@ -261,6 +270,10 @@ def candidate_checks(data, requested, fps, *, edit=None, ground=None):
         result[key+"Summary"] = summary
         if report["status"] != "passed":
             failed.append(key)
+            # Rejected samples have no published file for later inspection.
+            # Retain a small location and cause rather than a full report per draw.
+            from itertools import islice
+            summary["issues"] = list(islice(issues(report), 2))
     return result, failed
 
 

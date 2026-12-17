@@ -31,7 +31,7 @@ def summary(args, fps):
 def generate(args, progress, device, model, render):
     """Use the same single-prompt path including RNG reset, with one strict group decision."""
     from motion_revise import search
-    from motion_quality import requirements
+    from motion_quality import requirements, selection_gates
     fps = model.fps
     report = summary(args, fps)
     checks = requirements(args)
@@ -53,7 +53,7 @@ def generate(args, progress, device, model, render):
 
     try:
         batch, _, quality = search(render_all, args.get("quality"), args.get("seed", 42), samples=count,
-                                   requested=checks, fps=fps)
+                                   requested=selection_gates(args), fps=fps)
     finally:
         # render_all can outlive this call via a traceback's function reference.
         del model
