@@ -22,7 +22,7 @@ class PipelineTests(unittest.TestCase):
                          "motion_space.py", "motion_biomechanics.py", "motion_audition.py", "motion_prompt_batch.py",
                          "motion_carried_box.py", "motion_reference_profile.py", "motion_intent.py",
                          "motion_trajectory.py", "motion_phases.py", "motion_gestures.py", "motion_time_map.py",
-                         "motion_time_suggestion.py", "ruyi_compute.py", "models.json"):
+                         "motion_time_suggestion.py", "motion_step.py", "ruyi_compute.py", "models.json"):
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
         self.server = subprocess.Popen([*self.cmd, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -155,6 +155,33 @@ class PipelineTests(unittest.TestCase):
         first, second = report["candidates"][0]["phases"]
         self.assertEqual(first["metrics"]["steps"], 0)
         self.assertEqual(second["metrics"]["trajectoryPeakFrame"], 60)
+        self.assertEqual(len(list((self.home/"jobs").iterdir())), 1)
+
+    def test_single_step_phase_cli_and_stdio_match_without_changing_walk(self):
+        import hashlib
+        from test_motion_step import rule, transfer
+        _, r, p = transfer(foot="left", yaw=170., travel=(0., -.36))
+        np.savez(self.clip, local_rot_mats=r, root_positions=p)
+        tool = "motion_audition"
+        name = "inbox/pose.npz"
+        command = [*self.cmd, "cli", tool]
+        schema = json.loads(subprocess.check_output([*command, "--help"], cwd=self.base, timeout=20))
+        self.assertEqual(schema, next(t for t in self.rpc("tools/list")["tools"] if t["name"] == tool))
+        self.assertTrue(self.call("kimodo_info")["rlink"]["capabilities"]["singleStepIntent"])
+        props = schema["inputSchema"]["properties"]
+        self.assertNotIn("step", props["intent"]["enum"])
+        self.assertIn("step", props["phases"]["items"]["properties"]["intent"]["enum"])
+        args = dict(motions=[name], expectedSources={name: hashlib.sha256(self.clip.read_bytes()).hexdigest()},
+                    phases=[dict(startFrame=0, endFrame=10, criteria=dict(stepsMax=0)), rule(forwardMaxFraction=-.5)],
+                    criteria=dict(stepsMin=1, stepsMax=1), idempotencyKey="5"*32)
+        job = json.loads(subprocess.check_output(command, input=json.dumps(args).encode(), cwd=self.base, timeout=30))
+        done = self.terminal(job)
+        self.assertEqual(done, self.call(tool, **args))
+        self.assertEqual((done["timing"]["modelLoadMs"], done["timing"]["gpuQueueMs"]), (0, 0))
+        result = done["rlink"]["audition"]
+        self.assertEqual((result["status"], result["recommendedIndex"], result["reviewRequired"]), ("passed", 1, True))
+        cue = result["candidates"][0]["phases"][1]["intent"]
+        self.assertEqual((cue["status"], cue["signals"]["stepFoot"]), ("supported", "left"))
         self.assertEqual(len(list((self.home/"jobs").iterdir())), 1)
 
     def test_loop_and_recompose(self):

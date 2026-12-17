@@ -188,7 +188,10 @@ def _probe(data, sk, rate, criteria, intent, *, estimated, ground, offset=0, sou
     if intent or names:
         evidence = motion_intent.measure(data, sk, rate, estimated=estimated, ground=ground)
         values.update({key: evidence["signals"][key] for key in names})
-        if intent:
+        if intent == "step":
+            from motion_step import assess
+            values["intent"] = assess(data, sk, rate, evidence, values, ground=ground, offset=offset)
+        elif intent:
             values["intent"] = motion_intent.assess(intent, evidence)
     return values
 

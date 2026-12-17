@@ -267,6 +267,32 @@
 
 当 `kimodo_info.rlink.capabilities.phaseStepContext` 为 true，且已请求阶段步数时，完整阶段的 `metrics.stepContext` 为 `source_2off_2on_v1`。仅为核对支撑变化，可读取主件中阶段起点前两帧及终点后的第一个采样。首次支撑帧归入包含它的左闭右开窗口，相邻阶段只计一次。主件开头只有一帧离地后着地，或末帧刚着地而缺少下一帧时，相应阶段无法确认步数。全片计数保持原口径。旧回执没有此标记，仅在阶段内部验证完整的两帧离地与两帧支撑，边界事件可能缺失。
 
+### 对白里只迈一步
+
+检查 `kimodo_info.rlink.capabilities.singleStepIntent` 为 true 后，可单独设置某一段的 `intent` 为 `step`，并在同段明确设置 `stepsMin`、`stepsMax` 都为 1。全片的 `intent` 不接收 `step`。持续走路仍用 `walk`，其评估依赖领脚交替，无法可靠评估从双脚并排起步的一次迈步。下例还在全片限制一次落脚，避免其余台词期间多走几步。若只关心这一句，省略全片步数限制即可。
+
+```json
+{
+  "motions": ["inbox/actor.npz"],
+  "criteria": {"framesMin": 270, "framesMax": 270, "stepsMin": 1, "stepsMax": 1},
+  "phases": [
+    {"startFrame": 0, "endFrame": 45, "gesture": "stop-hand", "hand": "right"},
+    {"startFrame": 45, "endFrame": 99, "intent": "step", "criteria": {"stepsMin": 1, "stepsMax": 1}},
+    {"startFrame": 99, "endFrame": 144, "gesture": "lower-hand", "hand": "right"},
+    {"startFrame": 144, "endFrame": 270, "gesture": "look-up"}
+  ]
+}
+```
+
+- `step` 检查近似平地上的单脚迈步，前进、后退和侧迈都可提供支持证据。若对白要求向前，另设 `forwardMinFraction`。方向根据髋部朝向计算。方向和步数仍由硬条件独立判定。
+- `intent.signals` 增加 `stepFoot`（left 或 right）、`takeoffFrame`（首次离地）、`landingFrame`（重新支撑并计数的绝对帧）、`swingLiftMetres`（摆动侧较低测点高于两端较高基准的最大值）、`swingTravelMetres`（该脚踝趾中点起落间的水平距离）和 `stanceDriftMetres`（另一脚中点相对初始支撑的最大水平漂移）。距离以米计。不能确认完整单脚起落时这六项均为 null。旧 `footLiftMetres` 反映双脚同时抬离的幅度，故单步时它可接近零。
+- 判为 `supported` 需见到起落前后双支撑、另一脚全程有支撑、摆动脚离地时的实际水平行程和同期骨盆跟随。双支撑需各不少于两帧和 0.08 秒。以该骨架平均腿长为单位，明确迈步至少移动 0.16，连续两帧抬高至少 0.012，支撑脚漂移最多 0.04。还要排除单帧大跳变。以上是选片线索，不能据此推断受力、平衡或表演效果。
+- `intent.reasons` 给出一项理由。单步证据充分为 `single_step`，分值 90。动作轻微、接近原地、支撑不稳分别为 `subtle_step`、`in_place`、`stance_unsteady`，分值为 55、45、35。计数矛盾、双脚同时离地、明显滑动、与显式地面冲突为 `step_count`、`two_foot_takeoff`、`sliding_foot`、`ground_conflict`，分值 0。缺证据、支撑不清、起落不在同一完整窗口为 `missing_evidence`、`support_uncertain`、`step_window`，分值 null。分值用于排序，不代表概率。
+- 跨段落脚可计在后段，但该段看不到完整起步时保留 `inconclusive`。明显不同高度的台阶、支撑稀疏和未知地面请人工核查。低抬脚在最高点短暂停顿也可能被速度和高度估计为支撑，导致同脚多计一次。
+- 若实测多于一次，且前 12 个落脚事件里存在可疑的抬脚顶点，`apex_contact` 会替代 `step_count`，仍为冲突、0 分。查看原片与 `stepFrames` 再决定是否重做。该提示只比较同一只脚在本段内连续三段支撑，中间一段全程高于两端局部支撑基准至少 0.015 腿长，进入时上升、离开时下降，各两帧内的高度差均需大于 0.003 腿长。踩上小台阶后再次抬脚一般有相反的高度变化。仅凭低速和离地距离无法可靠区分这两类动作。原始 `steps`、`stepFrames`、硬条件、全片计数及原有 `walk` 均保持原义。
+
+源码目录中用 Motion Python 运行 `python -I -B -X utf8 test_motion_step.py --apex-study` 可复现 210 组合成双抬脚试验。每组以 30 fps 在 SOMA 77 上用双腿 IK 做同侧的两次抬脚。7 种摆动时长为 9 至 40 帧，10 种高度为 1.5 至 16.5 厘米，落地停留 2、4 或 7 帧。原口径准确 75 组、少计 54 组、多计 81 组。仅在试验中假设舍去顶点疑点，分别为 156、54、0 组。这些数字反映固定骨架和脚轨迹下的敏感度，无法外推为真实动作识别准确率。轻缓抬脚未离开速度和高度阈值、或二次落脚只停一帧，都可能被漏计。实际工具不自动扣减步数。
+
 开发环境可在 `kimodo` 源码目录用 Motion Python 运行 `python -I -B -X utf8 verify_motion_phases.py --source <五动作282帧主件.npz> --output <新目录>`。该脚本只适用于上述五段验收素材，会通过隔离的 MCP 服务复核正常、路线与转向偏差、稀疏支撑、超出片长和意图冲突五组结果，并检查每次重试能取回原作业。输出目录含测试动作副本、请求和回执。
 
 对连续 300 帧的右手挥手样片及仅在 `[246,294)` 修改右臂的示停样片，可运行 `python -I -B -X utf8 verify_motion_gestures.py --source <原片.npz> --revision <修订片.npz> --output <新目录>`。该专用验收脚本核实原定五段中的两次落脚、跑动速度、制动降速、左转和末段手势，并测试左手误选、窗口不全、跨段落脚和急停意图。原片制动段虽然降速超过 70%，但末段仍在移动，因此严格要求停稳时不会自动推荐。

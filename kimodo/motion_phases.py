@@ -26,6 +26,13 @@ def schema(inputs, criteria):
         choices.append("gesture")
         optional = {"dependentRequired": {"hand": ["gesture"]},
                     "not": {"required": ["hand", "gesture"], "properties": {"gesture": {"const": "look-up"}}}}
+    if audition_support("singleStepIntent"):
+        options["intent"] = dict(inputs["intent"], enum=[*inputs["intent"]["enum"], "step"],
+                                 description="Use step for one complete single-foot transfer between double "
+                                             "stances. Requires stepsMin and stepsMax both 1. Use walk for cycles.")
+        optional["if"] = {"required": ["intent"], "properties": {"intent": {"const": "step"}}}
+        optional["then"] = {"required": ["criteria"], "properties": {"criteria": {
+            "required": ["stepsMin", "stepsMax"], "properties": {"stepsMin": {"const": 1}, "stepsMax": {"const": 1}}}}}
     return dict(type="array", minItems=2, maxItems=MAX_PHASES,
                 description="Ordered non-overlapping [startFrame,endFrame) windows, at least 3 frames each. "
                             "All nested frame numbers are absolute source frames. Omitted subwindows use "
@@ -73,6 +80,14 @@ def validate(args):
             raise ValueError("Phases must be ordered, non-overlapping and at least three frames long")
         previous = end
         rules = {k: v for k, v in phase.items() if k not in ("startFrame", "endFrame")}
+        if rules.get("intent") == "step":
+            bounds = rules.get("criteria")
+            if (not audition_support("singleStepIntent") or not isinstance(bounds, dict)
+                    or any(type(bounds.get(k)) is not int or bounds[k] != 1 for k in ("stepsMin", "stepsMax"))):
+                raise ValueError("Single-step evidence needs a supported phase with stepsMin and stepsMax both 1")
+            # The phase-only cue is not a whole-clip activity. All criteria
+            # still go through the normal audition validation below.
+            del rules["intent"]
         if "groundMetres" in args:
             rules["groundMetres"] = args["groundMetres"]
         validate_candidate(dict(rules, motions=args["motions"]))
@@ -144,6 +159,8 @@ def evaluate(data, sk, rate, phases, *, estimated, ground, progress):
         progress(f"checking phase {index}/{len(phases)}")
         start, end = phase["startFrame"], phase["endFrame"]
         activity = phase.get("intent")
+        if activity == "step":
+            import motion_step
         kind = phase.get("gesture")
         if kind:
             import motion_gestures
@@ -156,7 +173,7 @@ def evaluate(data, sk, rate, phases, *, estimated, ground, progress):
                        issues=[dict(phaseIndex=index, metric="phaseWindow", value=None,
                                     action="missing_evidence", frames=None)])
             if activity:
-                row["intent"] = missing(activity)
+                row["intent"] = motion_step.missing() if activity == "step" else missing(activity)
             if kind:
                 row["gesture"] = motion_gestures.missing(kind, hand, "window_outside_motion")
             continue
@@ -271,6 +288,9 @@ def verify(args, result):
                     or any(issue.get("phaseIndex") != i for issue in row["issues"])):
                 raise ValueError("Inconsistent audition phase evidence")
             _verify_measurements(row, phase, incomplete, item["frames"])
+            if phase.get("intent") == "step":
+                from motion_step import verify as verify_step
+                verify_step(row, incomplete)
             if "gesture" in phase:
                 from motion_gestures import verify as verify_gesture
                 verify_gesture(row.get("gesture"), phase, incomplete)

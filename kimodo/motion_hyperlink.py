@@ -32,6 +32,8 @@ def audition_support(key):
                                        "motion_intent.py", "motion_scene.py", "motion_space.py"),
                     "phaseGestures": ("motion_phases.py", "motion_gestures.py", "motion_intent.py",
                                       "motion_scene.py", "motion_space.py"),
+                    "singleStepIntent": ("motion_phases.py", "motion_step.py", "motion_intent.py",
+                                         "motion_scene.py", "motion_space.py"),
                     "motionIntent": ("motion_intent.py",)}
     return "motion_audition" in SUBMIT and all(Path(__file__).with_name(name).is_file()
                                                for name in dependencies[key])
@@ -66,6 +68,7 @@ def capabilities():
                                   stepEvents=audition_support("motionIntent"),
                                   motionPhases=audition_support("motionPhases"),
                                   phaseStepContext=audition_support("motionPhases"),
+                                  singleStepIntent=audition_support("singleStepIntent"),
                                   phaseGestures=audition_support("phaseGestures"),
                                   trajectoryXZ=audition_support("trajectoryXZ"),
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
