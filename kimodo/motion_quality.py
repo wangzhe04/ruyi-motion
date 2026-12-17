@@ -1,5 +1,6 @@
 """Common generation and seam evidence. Frame indices refer to the original clip."""
 import math
+from pathlib import Path
 
 
 # Kept import-light for JSON schema discovery and preflight in the stdio process.
@@ -468,6 +469,14 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None):
     """Shared measurements on an already evaluated full motion or source-frame window."""
     p, ground = data["root_positions"], args.get("groundMetres")
     metrics = evidence(data, sk, fps=rate, ground=ground)
+    # Auditions request six-point evidence explicitly in their shared probe.
+    # Only standalone analyses include this descriptive supplement by default.
+    standalone = probe is None and "source" in args and Path(__file__).with_name("motion_footprint.py").is_file()
+    needs_fidelity = standalone and sk.name == "somaskel77" or "biomechanics" in args
+    estimated = estimated_source(args["source"]) if needs_fidelity else False
+    if standalone:
+        from motion_footprint import measure
+        metrics["footClearance"] = measure(data, sk, ground=ground, offset=offset, estimated=estimated)
     for key, value in tuple(metrics.items()):
         if value is not None and key.endswith(("Pair", "Window")):
             metrics[key] = [i+offset for i in value]
@@ -498,7 +507,7 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None):
             import motion_biomechanics as bio
             report["biomechanics"] = bio.evaluate(data, sk, rate, args["biomechanics"],
                                                    offset=offset, detail=True, ground=ground, fk=True,
-                                                   estimated=estimated_source(args["source"]))
+                                                   estimated=estimated)
             report["issues"].extend(bio.issues(report["biomechanics"]))
             statuses.append(report["biomechanics"]["status"])
         report["status"] = next(key for key in ("failed", "inconclusive", "passed", "measured") if key in statuses)

@@ -4,6 +4,7 @@ The returned shortlist is for review. Geometric and numerical feasibility do
 not establish prompt fidelity, acting quality or contact on a retargeted mesh.
 """
 import math
+from pathlib import Path
 import re
 
 from motion_hyperlink import audition_support
@@ -31,6 +32,9 @@ _RULES = {
     "maxLoopContactMismatch": (0, 4, "contactMismatchChannels", "loop", "max"),
 }
 _STEP_RULES = frozenset(("stepsMin", "stepsMax"))
+SIX_POINT = "maxSixPointPenetrationMetres"
+if Path(__file__).with_name("motion_footprint.py").is_file():
+    _RULES[SIX_POINT] = (0, 10, SIX_POINT, "measurements", "max")
 if audition_support("motionIntent"):
     import motion_intent
     _RULES.update(motion_intent.RULES)
@@ -54,6 +58,10 @@ if _INTENT_RULES:
         CRITERIA["properties"][key]["description"] = (
             "Count stable new foot support events, excluding initial stance. Both feet landing together count "
             "once. Uncertain support is inconclusive. This is distinct from changes of the leading foot.")
+if SIX_POINT in _RULES:
+    CRITERIA["properties"][SIX_POINT]["description"] = (
+        "Maximum ground penetration in metres at both ankles, toe bases and toe ends. Requires explicit "
+        "groundMetres and six independently observed FK landmarks. Unavailable evidence is inconclusive.")
 CRITERIA["properties"]["grip"] = dict(
     type="object", required=["distanceMetres", "toleranceMetres"], additionalProperties=False,
     properties=dict(distanceMetres=dict(type="number", minimum=0, maximum=5),
@@ -111,6 +119,10 @@ def validate(args):
     criteria = args.get("criteria", {})
     if not isinstance(criteria, dict) or "criteria" in args and not criteria:
         raise ValueError("Expected nonempty criteria")
+    if SIX_POINT in criteria:
+        ground = args.get("groundMetres")
+        if type(ground) not in (int, float) or not -10000 <= ground <= 10000:
+            raise ValueError("Supply groundMetres for the six-point foot clearance check")
     for key, bound in criteria.items():
         if key == "trajectoryXZ" and key in CRITERIA["properties"]:
             motion_trajectory.validate(bound)
@@ -184,6 +196,11 @@ def _probe(data, sk, rate, criteria, intent, *, estimated, ground, offset=0, sou
                 values[key] = value+offset
     if criteria.keys() & _STEP_RULES:
         values.update(motion_intent.step_events(data, sk, estimated=estimated, offset=offset, source=source))
+    if SIX_POINT in criteria:
+        from motion_footprint import measure
+        proof = measure(data, sk, ground=ground, offset=offset, estimated=estimated)
+        values["footClearance"] = proof
+        values[SIX_POINT] = proof["maxPenetrationMetres"]
     names = [_RULES[key][2] for key in criteria if key in _INTENT_RULES]
     if intent or names:
         evidence = motion_intent.measure(data, sk, rate, estimated=estimated, ground=ground)
@@ -199,7 +216,11 @@ def _probe(data, sk, rate, criteria, intent, *, estimated, ground, offset=0, sou
 def _gates(report, criteria):
     for key, limit in criteria.items():
         peak, width = None, 1
-        if key == "carriedBox":
+        if key == SIX_POINT:
+            proof = report["measurements"]["footClearance"]
+            value, peak = report["measurements"][key], proof["firstPeakFrame"]
+            direction = "max"
+        elif key == "carriedBox":
             values = report["measurements"]
             value, peak = values["carriedBoxPenetrationMetres"], values["carriedBoxPeakFrame"]
             limit, direction = limit.get("toleranceMetres", 0.), "max"
@@ -218,13 +239,16 @@ def _gates(report, criteria):
         if value is None or not math.isfinite(value):
             yield dict(metric=key, value=None, limit=limit, action="missing_evidence", frames=None)
         elif (value < limit if direction == "min" else value > limit):
-            action = {"trajectoryXZ": "review_trajectory", "carriedBox": "review_carried_box",
-                      "grip": "review_grip"}.get(key)
+            action = {SIX_POINT: "review_foot_clearance", "trajectoryXZ": "review_trajectory",
+                      "carriedBox": "review_carried_box", "grip": "review_grip"}.get(key)
             if not action:
                 action = ("review_intent" if key in _INTENT_RULES or key in _STEP_RULES else
                           "review_loop" if key.startswith("maxLoop") else "review_path")
-            yield dict(metric=key, value=value, limit=limit, action=action,
-                       frames=None if peak is None else [peak, peak+width])
+            issue = dict(metric=key, value=value, limit=limit, action=action,
+                         frames=None if peak is None else [peak, peak+width])
+            if key == SIX_POINT:
+                issue["joint"] = proof["joint"]
+            yield issue
 
 
 def _failure(statuses, issues):
@@ -312,7 +336,8 @@ def audition(job, args, progress):
     if phases:
         import motion_phases
         from motion_quality import analysis_input, analyze_tracks
-    use_fidelity = bool(intent or phases or "reference" in args or criteria.keys() & (_INTENT_RULES | _STEP_RULES))
+    use_fidelity = bool(intent or phases or "reference" in args or SIX_POINT in criteria
+                        or criteria.keys() & (_INTENT_RULES | _STEP_RULES))
     params = {k: args[k] for k in ("sourceFps", "groundMetres", "targets", "scene", "space", "limits",
                                     "biomechanics", "loopMode") if k in args}
     ref = None

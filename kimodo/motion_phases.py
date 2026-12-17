@@ -126,7 +126,7 @@ def _summary(statuses):
 
 def _metrics(report, phase):
     """Keep only requested measurements, never copy the raw trajectory, pose or room into a receipt."""
-    from motion_audition import _RULES
+    from motion_audition import _RULES, SIX_POINT
     metrics = {}
     values = report["measurements"]
     for key in phase.get("criteria", {}):
@@ -136,6 +136,8 @@ def _metrics(report, phase):
             if metric == "steps":
                 metrics.update(stepFrames=values["stepFrames"], stepSupportStatus=values["stepSupportStatus"],
                                stepContext=values["stepContext"])
+            if metric == SIX_POINT:
+                metrics["footClearance"] = values["footClearance"]
         else:
             prefix = "trajectory" if key == "trajectoryXZ" else key
             metrics.update({name: value for name, value in values.items() if name.startswith(prefix)})
@@ -229,8 +231,8 @@ def attach(candidate, rows):
             candidate[field] = cue
 
 
-def _verify_measurements(row, phase, incomplete, frames):
-    from motion_audition import _failure, _gates, _RULES
+def _verify_measurements(row, phase, incomplete, frames, *, ground=None, joints=None):
+    from motion_audition import _failure, _gates, _RULES, SIX_POINT
     metrics = row["metrics"]
     start, end = phase["startFrame"], phase["endFrame"]
     if incomplete:
@@ -247,6 +249,9 @@ def _verify_measurements(row, phase, incomplete, frames):
     for key, value in metrics.items():
         if key.endswith("PeakFrame") and value is not None and not start <= value < end:
             raise ValueError("Phase peak outside its window")
+    if SIX_POINT in required:
+        from motion_footprint import verify_metrics
+        verify_metrics(metrics, ground=ground, start=start, end=end, joints=joints)
     if "steps" in required:
         from motion_intent import STEP_CONTEXT
         count, events = metrics.get("steps"), metrics.get("stepFrames")
@@ -287,7 +292,8 @@ def verify(args, result):
                     or len(row["issues"]) != min(row["issueCount"], 2)
                     or any(issue.get("phaseIndex") != i for issue in row["issues"])):
                 raise ValueError("Inconsistent audition phase evidence")
-            _verify_measurements(row, phase, incomplete, item["frames"])
+            _verify_measurements(row, phase, incomplete, item["frames"],
+                                 ground=args.get("groundMetres"), joints=item.get("joints"))
             if phase.get("intent") == "step":
                 from motion_step import verify as verify_step
                 verify_step(row, incomplete)

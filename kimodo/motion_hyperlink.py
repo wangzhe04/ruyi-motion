@@ -69,6 +69,7 @@ def capabilities():
                                   motionPhases=audition_support("motionPhases"),
                                   phaseStepContext=audition_support("motionPhases"),
                                   singleStepIntent=audition_support("singleStepIntent"),
+                                  footClearance=Path(__file__).with_name("motion_footprint.py").is_file(),
                                   phaseGestures=audition_support("phaseGestures"),
                                   trajectoryXZ=audition_support("trajectoryXZ"),
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
@@ -483,6 +484,9 @@ def describe(job, operation, args, result, hashes):
                 or any(row["sha256"] != hashes[name] for row, name in zip(rows, motions))
                 or ("reference" in args) != ("reference" in result)):
             raise ValueError("Invalid audition receipt")
+        if "maxSixPointPenetrationMetres" in args.get("criteria", {}):
+            from motion_footprint import verify_candidates
+            verify_candidates(args, rows)
         if "reference" in args:
             digest = hashes[args["reference"]]
             if (result["reference"]["sourceSha256"] != digest or len(hashes) != len(motions)+1
