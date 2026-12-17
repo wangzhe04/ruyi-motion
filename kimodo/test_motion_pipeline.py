@@ -20,7 +20,8 @@ class PipelineTests(unittest.TestCase):
         for filename in ("engine.py", "plugin.py", "compose.py", "motion_hyperlink.py", "motion_revise.py",
                          "motion_quality.py", "motion_edit.py", "motion_editor.py", "motion_scene.py",
                          "motion_space.py", "motion_biomechanics.py", "motion_audition.py", "motion_prompt_batch.py",
-                         "motion_carried_box.py", "motion_reference_profile.py", "ruyi_compute.py", "models.json"):
+                         "motion_carried_box.py", "motion_reference_profile.py", "motion_intent.py",
+                         "ruyi_compute.py", "models.json"):
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
         self.server = subprocess.Popen([*self.cmd, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -99,7 +100,8 @@ class PipelineTests(unittest.TestCase):
         approved[:, 68] = Rotation.from_euler("x", np.linspace(0., 1., 61)[:, None]).as_matrix()
         np.savez(reference, local_rot_mats=approved, root_positions=np.tile([0., .88, 0.], (61, 1)))
         digest = hashlib.sha256(reference.read_bytes()).hexdigest()
-        checks = dict(motions=["inbox/pose.npz"], briefId="a"*64, criteria=dict(speedMin=.01),
+        checks = dict(motions=["inbox/pose.npz"], briefId="a"*64, criteria=dict(speedMin=.01, endSpeedMax=.09),
+                      intent="walk",
                       reference="inbox/approved.npz", expectedSources={"inbox/approved.npz": digest},
                       biomechanics=dict(activity="walk", limits=[
                           dict(metric="leftElbowFlexion", kind="hard", maxDegrees=100.)]),
@@ -107,7 +109,10 @@ class PipelineTests(unittest.TestCase):
                                   boxMin=[-3.,-3.,-3.], boxMax=[3.,3.,3.])])
         audition = self.terminal(self.call("motion_audition", **checks))
         self.assertEqual(audition["result"], audition["rlink"]["audition"])
-        self.assertEqual(audition["result"]["recommendedIndex"], 1)
+        self.assertEqual(audition["result"]["eligibleCount"], 1)
+        self.assertEqual(audition["result"]["intent"], "walk")
+        self.assertEqual(audition["result"]["candidates"][0]["intent"]["status"], "conflict")
+        self.assertIsNone(audition["result"]["recommendedIndex"])
         self.assertEqual(audition["rlink"]["sources"], ["inbox/pose.npz", "inbox/approved.npz"])
         self.assertEqual(audition["result"]["reference"]["sourceSha256"], digest)
         self.assertEqual(audition["result"]["reference"]["status"], "ready")

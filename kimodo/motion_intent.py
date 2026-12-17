@@ -1,0 +1,221 @@
+"""Optional CPU audition cues. Only caller-provided numerical criteria are hard gates.
+
+These are ranking heuristics in a canonical rig, not action recognition. Never
+infer author intent, ground reaction forces or a universal speed for a gait.
+"""
+ACTIVITIES = ("idle", "walk", "run", "turn", "stop", "jump", "slide")
+ORDER = ("supported", "weak", "inconclusive", "conflict")
+RULES = {
+    "startSpeedMin": (0, 1000, "startSpeedMetresPerSecond", "measurements", "min"),
+    "endSpeedMax": (0, 1000, "endSpeedMetresPerSecond", "measurements", "max"),
+    "brakingMinFraction": (0, 1, "brakingFraction", "measurements", "min"),
+    "sidewaysMinFraction": (0, 1, "sidewaysFraction", "measurements", "min"),
+    "apexMinMetres": (0, 1000, "apexMetres", "measurements", "min"),
+    "absTurnMinDegrees": (0, 36000, "absTurnDegrees", "measurements", "min"),
+}
+_SIGNALS = ("startSpeedMetresPerSecond", "middleSpeedMetresPerSecond", "endSpeedMetresPerSecond",
+            "brakingFraction", "apexMetres", "sidewaysFraction", "absTurnDegrees", "footLiftMetres",
+            "stepAlternations", "doubleSupportFraction")
+DESCRIPTIONS = {
+    "startSpeedMin": "Minimum mean horizontal root speed over the first 20% of elapsed time, in m/s.",
+    "endSpeedMax": "Maximum mean horizontal root speed over the last 20% of elapsed time, in m/s.",
+    "brakingMinFraction": "Minimum fraction lost between those speeds, clamped to 0–1. Undefined at zero start.",
+    "sidewaysMinFraction": "Minimum absolute net sideways travel in the moving hip frame divided by horizontal path.",
+    "apexMinMetres": "Minimum root elevation above the higher of the first and last root positions.",
+    "absTurnMinDegrees": "Minimum absolute net change of unwrapped hip heading in degrees, either direction.",
+}
+
+
+def _blank():
+    return dict.fromkeys(_SIGNALS) | {"supportStatus": "unavailable"}
+
+
+def missing(activity, signals=None):
+    return dict(activity=activity, status="inconclusive", score=None, signals=signals or _blank(),
+                reasons=["missing_evidence"])
+
+
+def _ramp(value, low, high):
+    """Smooth preference band, never an acceptance limit."""
+    return float(max(0., min(1., (value-low)/(high-low))))
+
+
+def _leg_length(sk):
+    import numpy as np
+    if sk.name not in ("smplx22", "somaskel30", "somaskel77"):
+        return None
+    rest = sk.neutral_joints.numpy().astype(float)
+    lengths = []
+    for group in (sk.left_foot_joint_idx, sk.right_foot_joint_idx):
+        ankle = int(group[0])
+        knee = int(sk.joint_parents[ankle])
+        hip = int(sk.joint_parents[knee])
+        lengths.append(np.linalg.norm(rest[ankle]-rest[knee])+np.linalg.norm(rest[knee]-rest[hip]))
+    return float(np.mean(lengths)) if np.isfinite(lengths).all() and min(lengths) > 1e-5 else None
+
+
+def _fifths(speed):
+    """Equal elapsed time, including partial boundary intervals. Avoid rounding bias at odd lengths."""
+    import numpy as np
+    if len(speed) < 10:
+        return None
+    distance = np.r_[0., np.cumsum(speed, dtype=float)]
+    grid = np.linspace(0., len(speed), 6)
+    return np.diff(np.interp(grid, np.arange(len(distance)), distance))*5./len(speed)
+
+
+def _alternations(lead):
+    """Count persistent changes in which foot leads. Ignore chatter around a narrow neutral band."""
+    import numpy as np
+    signs = np.where(abs(lead) > .12, np.sign(lead), 0.)
+    stable = signs[1:][(signs[1:] == signs[:-1]) & (signs[1:] != 0)]
+    return int(np.count_nonzero(np.diff(stable)))
+
+
+def measure(data, sk, fps, *, estimated=False):
+    """Read the same immutable, source-rate FK as scene, grip and reference checks."""
+    import numpy as np
+    from motion_quality import contact_evidence, contact_tracks
+    p = data["root_positions"]
+    feet, labels = contact_tracks(data, sk)
+    n = len(p)
+    seconds = (n-1)/fps
+    delta = np.diff(p[:, [0, 2]], axis=0)
+    step = np.linalg.norm(delta, axis=1)
+    path = float(step.sum())
+    windows = _fifths(step*fps)
+    signals = _blank()
+    result = dict(signals=signals, ready=False)
+    if windows is not None:
+        start, middle, end = (float(windows[i]) for i in (0, 2, 4))
+        signals.update(startSpeedMetresPerSecond=start, middleSpeedMetresPerSecond=middle,
+                       endSpeedMetresPerSecond=end,
+                       brakingFraction=max(0., min(1., 1.-end/start)) if start > 1e-6 else None)
+    y = p[:, 1]
+    apex = y.max()-max(y[0], y[-1])
+    signals["apexMetres"] = float(apex)
+    support = contact_evidence(labels, "fk_velocity_height")["status"]
+    signals["supportStatus"] = support
+    if support == "estimated":
+        signals["doubleSupportFraction"] = float(np.mean(labels[:, :2].any(axis=1) & labels[:, 2:].any(axis=1)))
+    length = _leg_length(sk)
+    if length is None or estimated:
+        return result
+    bottom = feet[:, :, 1].min(axis=1)
+    lifted = bottom-max(bottom[0], bottom[-1])
+    signals["footLiftMetres"] = float(lifted.max())
+    left, right = sk.hip_joint_idx[:2]
+    hip = (data["posed_joints"][:, left]-data["posed_joints"][:, right])[:, [0, 2]]
+    width = np.linalg.norm(hip, axis=1)
+    if not np.isfinite(width).all() or np.min(width) < .01*length:
+        return result
+    side = hip/width[:, None]
+    yaw = np.degrees(np.unwrap(np.arctan2(side[:, 1], -side[:, 0])))
+    if np.max(abs(np.diff(yaw))) >= 90.:
+        return result  # direction ambiguous at this sample rate
+    turn = float(abs(yaw[-1]-yaw[0]))
+    signals["absTurnDegrees"] = turn
+    lateral = np.sum(delta*side[:-1], axis=1)
+    if path > 1e-6:
+        signals["sidewaysFraction"] = min(1., float(abs(lateral.sum())/path))
+    if windows is None or seconds < .35:
+        return result
+    # Foot lead in a moving heading frame stays comparable across world yaw.
+    centers = feet.reshape(n, 2, 2, 3).mean(axis=2)[:, :, [0, 2]]
+    lead = np.sum((centers[:, 0]-centers[:, 1])*np.column_stack((side[:, 1], -side[:, 0])), axis=1)
+    changes = _alternations(lead/length)
+    signals["stepAlternations"] = changes
+    # Lateral translation must be accompanied by at least one low moving foot.
+    # The estimate describes direction and height, not actual floor friction.
+    heights = feet[:, :, 1].reshape(n, 2, 2).min(axis=2)
+    low = heights < np.percentile(bottom, 5)+.09*length
+    dx = np.sum(np.diff(centers, axis=0)*side[:-1, None], axis=-1)
+    follows = np.maximum(0., dx*np.sign(lateral[:, None]))*(low[:-1] & low[1:])
+    glide = np.minimum(abs(lateral), follows.max(axis=1)).sum()/max(path, 1e-6)
+    # Corroborate an upward excursion with feet lifting at the same time and
+    # supported samples on either side. A single discontinuous frame is weak.
+    airborne = ((y-max(y[0], y[-1]) > .06*length) & (lifted > .05*length))
+    span = np.flatnonzero(airborne[1:] & airborne[:-1])
+    landed = (support == "estimated" and len(span) > 0 and bool(labels[:span[0]].any())
+              and bool(labels[span[-1]+2:].any()))
+    entry = step[:max(2, (n-1)//5)]*fps
+    sustained = (start > 1e-6 and np.mean(entry >= .35*start) >= .5)
+    excursion = float(np.linalg.norm(p[:, [0, 2]]-p[0, [0, 2]], axis=1).max())
+    return dict(signals=signals, ready=True, length=length, path=path, duration=seconds,
+                windows=windows, cadence=changes/seconds, glide=float(glide), landed=landed,
+                sustained=bool(sustained), excursion=excursion,
+                verticalRange=float(np.ptp(y)), yawTravel=float(abs(np.diff(yaw)).sum()))
+
+
+def assess(activity, evidence):
+    """Separate movement cues from actor-specific requirements and human approval."""
+    if activity not in ACTIVITIES:
+        raise ValueError("Unknown motion intent")
+    s = evidence["signals"]
+    compact = {k: round(v, 6) if type(v) is float else v for k, v in s.items()}
+    if not evidence["ready"]:
+        return missing(activity, compact)
+    length = evidence["length"]
+    distance = evidence["path"]/length
+    pace = distance/evidence["duration"]
+    windows = evidence["windows"]/length
+    start, end = float(windows[0]), float(windows[-1])
+    # Soft widths in leg lengths and seconds. They affect ranking only. A high
+    # cue requires agreement of several observations, never one velocity test.
+    travel = min(_ramp(distance, .18, 1.), _ramp(pace, .08, .45))
+    cycle = _ramp(s["stepAlternations"], 0., 2.)
+    quick = min(_ramp(pace, 1.8, 3.5), _ramp(evidence["cadence"], 1.7, 3.))
+    braking = min(_ramp(s["brakingFraction"] or 0., .2, .8), _ramp(start, .25, 1.),
+                  1.-_ramp(end, .3, 1.4), _ramp((start-end)/max(.01, float(max(windows))), .2, .75))
+    turn = min(_ramp(s["absTurnDegrees"], 10., 60.),
+               _ramp(s["absTurnDegrees"]/max(evidence["yawTravel"], .1), .2, .8))
+    arc = min(_ramp(s["apexMetres"]/length, .035, .2), _ramp(s["footLiftMetres"]/length, .04, .2))
+    sideways = _ramp(s["sidewaysFraction"] or 0., .45, .8)
+    support = s["supportStatus"] == "estimated"
+    if activity == "idle":
+        value = min(1.-travel, 1.-turn, 1.-cycle, 1.-_ramp(evidence["verticalRange"]/length, .06, .25),
+                    1.-_ramp(evidence["excursion"]/length, .2, .7))
+        reasons = ["quiet_root" if value >= .7 else "travelling" if travel > .5 else "weak_cues"]
+        if not support:
+            value = min(value, .6)
+    elif activity in ("walk", "run"):
+        value = min(travel, cycle, quick if activity == "run" else 1.-quick, 1.-braking, 1.-arc)
+        reasons = ["alternating_steps" if cycle else "no_alternation",
+                   "travelling" if travel >= .5 else "little_travel"]
+        if braking >= .5:
+            reasons.append("slowing")
+        elif travel >= .5:
+            reasons.append("fast_pace" if quick >= .5 else "steady_pace")
+        # A treadmill cycle could be appropriate in place. Do not reject that
+        # interpretation outright when root travel is the only missing cue.
+        if cycle >= .5 and travel < .25 and not arc:
+            value = .35
+    elif activity == "stop":
+        value = min(travel, braking)
+        reasons = ["travelling" if travel >= .5 else "little_travel",
+                   "slowing" if braking >= .5 else "still_moving" if end > .3 else "weak_cues"]
+        if not evidence["sustained"] or (not cycle and evidence["verticalRange"] < .01*length):
+            # A one-frame jump in position or a perfectly rigid sliding rig
+            # gives little evidence of performed braking.
+            if value >= .7:
+                reasons.append("weak_cues")
+            value = min(value, .6)
+    elif activity == "turn":
+        value = turn
+        reasons = ["clear_turn" if turn >= .7 else "little_turn" if s["absTurnDegrees"] < 20. else "weak_cues"]
+    elif activity == "jump":
+        value = arc if evidence["landed"] else min(arc, .6)
+        reasons = ["lift_and_land" if value >= .7 else "little_lift" if arc < .25 else "weak_cues"]
+    else:
+        value = min(travel, sideways, _ramp(evidence["glide"], .05, .45), 1.-arc)
+        reasons = ["travelling" if travel >= .5 else "little_travel",
+                   "lateral_motion" if sideways >= .5 else "little_lateral"]
+        if travel >= .5 and sideways >= .5 and value < .7:
+            reasons.append("weak_cues")
+        if not support:
+            value = min(value, .6)
+    if not support:
+        reasons.append("support_uncertain")
+    score = round(float(value)*100., 3)
+    status = "supported" if score >= 70. else "weak" if score >= 25. else "conflict"
+    return dict(activity=activity, status=status, score=score, signals=compact, reasons=reasons)

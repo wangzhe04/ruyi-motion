@@ -4,8 +4,9 @@ The returned shortlist is for review. Geometric and numerical feasibility do
 not establish prompt fidelity, acting quality or contact on a retargeted mesh.
 """
 import math
-from pathlib import Path
 import re
+
+from motion_hyperlink import audition_support
 
 
 # (low, high, measured field, section, direction). Do not infer natural limits
@@ -29,6 +30,12 @@ _RULES = {
     "maxLoopRotationDegrees": (0, 180, "rotationGapDegrees", "loop", "max"),
     "maxLoopContactMismatch": (0, 4, "contactMismatchChannels", "loop", "max"),
 }
+if audition_support("motionIntent"):
+    import motion_intent
+    _RULES.update(motion_intent.RULES)
+    _INTENT_RULES = frozenset(motion_intent.RULES)
+else:
+    _INTENT_RULES = frozenset()
 CRITERIA = dict(
     type="object", additionalProperties=False, minProperties=1,
     description="Optional hard bounds over full source clips. Speed and velocity in m/s. Path and displacement "
@@ -36,13 +43,16 @@ CRITERIA = dict(
                 "grip measures wrist separation only, over [startFrame,endFrame), in metres.",
     properties={key: dict(type="integer" if key.startswith("frames") or key == "maxLoopContactMismatch"
                          else "number", minimum=lo, maximum=hi) for key, (lo, hi, *_) in _RULES.items()})
+if _INTENT_RULES:
+    for name, description in motion_intent.DESCRIPTIONS.items():
+        CRITERIA["properties"][name]["description"] = description
 CRITERIA["properties"]["grip"] = dict(
     type="object", required=["distanceMetres", "toleranceMetres"], additionalProperties=False,
     properties=dict(distanceMetres=dict(type="number", minimum=0, maximum=5),
                     toleranceMetres=dict(type="number", minimum=0, maximum=1),
                     startFrame=dict(type="integer", minimum=0, maximum=9599),
                     endFrame=dict(type="integer", minimum=1, maximum=9600)))
-if Path(__file__).with_name("motion_carried_box.py").is_file():
+if audition_support("carriedBox"):
     from motion_carried_box import SCHEMA as CARRIED_BOX
     CRITERIA["properties"]["carriedBox"] = CARRIED_BOX
 
@@ -63,6 +73,10 @@ def validate(args):
         name = args["reference"]
         if not isinstance(name, str) or not name.lower().endswith(".npz") or name in motions:
             raise ValueError("Reference must be a separate NPZ outside the candidate list")
+    if "intent" in args:
+        if (not _INTENT_RULES or args["intent"] not in motion_intent.ACTIVITIES
+                or args.get("biomechanics", {}).get("activity", "general") not in ("general", args["intent"])):
+            raise ValueError("Select one motion intent consistent with the biomechanics activity")
     if "briefId" in args and (not isinstance(args["briefId"], str)
                               or not re.fullmatch("[0-9a-f]{64}", args["briefId"])):
         raise ValueError("Invalid briefId")
@@ -143,7 +157,8 @@ def _gates(report, criteria):
         if value is None or not math.isfinite(value):
             yield dict(metric=key, value=None, limit=limit, action="missing_evidence", frames=None)
         elif (value < limit if direction == "min" else value > limit):
-            action = ("review_carried_box" if key == "carriedBox" else "review_grip" if key == "grip"
+            action = ("review_intent" if key in _INTENT_RULES else
+                      "review_carried_box" if key == "carriedBox" else "review_grip" if key == "grip"
                       else "review_loop" if key.startswith("maxLoop") else "review_path")
             yield dict(metric=key, value=value, limit=limit, action=action,
                        frames=None if peak is None else [peak, peak+width])
@@ -192,9 +207,11 @@ def _rank(item):
     # Soft scores only break ties inside the same feasibility tier. Keep a
     # stable input order for exact ties, including clips with the same hash.
     score = item.get("selectionScore", item["score"])
+    intent = item.get("intent")
     return ({"passed": 0, "measured": 1, "inconclusive": 2, "failed": 3}[item["status"]],
+            motion_intent.ORDER.index(intent["status"]) if intent else 0,
             item.get("reference", {}).get("status") == "inconclusive",
-            score is None, -(score or 0), item["index"])
+            score is None, -(score or 0), -(intent and intent["score"] or 0), item["index"])
 
 
 def _reference(args):
@@ -218,6 +235,8 @@ def audition(job, args, progress):
     from plugin import save, source
     validate(args)
     criteria = args.get("criteria", {})
+    intent = args.get("intent")
+    signal_names = [_RULES[key][2] for key in criteria if key in _INTENT_RULES]
     params = {k: args[k] for k in ("sourceFps", "groundMetres", "targets", "scene", "space", "limits",
                                     "biomechanics", "loopMode") if k in args}
     ref = None
@@ -230,13 +249,19 @@ def audition(job, args, progress):
         # Use the same source-rate FK as the hard checks. Curves stay in the
         # worker and are discarded immediately after comparing each clip.
         values = _measure(data, sk, criteria.get("grip"), criteria.get("carriedBox"))
+        estimated = estimated_source(path) if intent or signal_names or ref is not None else False
+        if intent or signal_names:
+            evidence = motion_intent.measure(data, sk, rate, estimated=estimated)
+            values.update({key: evidence["signals"][key] for key in signal_names})
+            if intent:
+                values["intent"] = motion_intent.assess(intent, evidence)
         if ref is not None:
             if ref["reason"]:
                 comparison = style.unavailable("reference_unavailable")
             elif ref["skeleton"] != sk.name:
                 comparison = style.unavailable("skeleton_mismatch")
             else:
-                comparison = style.compare(ref, style.measure(data, sk, rate, estimated=estimated_source(path)))
+                comparison = style.compare(ref, style.measure(data, sk, rate, estimated=estimated))
             values["comparison"] = comparison
         return values
 
@@ -257,27 +282,39 @@ def audition(job, args, progress):
                                                 value=None, frames=None)]))
             if ref is not None:
                 style.attach(candidates[-1], style.unavailable("insufficient_evidence"))
+            if intent:
+                candidates[-1]["intent"] = motion_intent.missing(intent)
             continue
         if (any(name in params and name not in report for name in ("biomechanics", "scene", "space"))
                 or "loopMode" in params and "loop" not in report):
             raise ValueError("Missing audition evidence")
         if ref is not None:
             comparison = report["measurements"].pop("comparison")
+        if intent:
+            cues = report["measurements"].pop("intent")
         row = _compact(report, criteria, index, digest)
+        if intent:
+            row["intent"] = cues
         if ref is not None:
             style.attach(row, comparison)
         candidates.append(row)
     candidates.sort(key=_rank)
     accepted = [row for row in candidates if row["eligible"]]
+    # Keep numerical feasibility intact. An explicit movement conflict may
+    # still disqualify a recommendation, including an otherwise perfect match.
+    recommended = next((row["index"] for row in accepted
+                        if row.get("intent", {}).get("status") != "conflict"), None)
     # A shortlist without a requested hard check is measurement only.
     status = ("passed" if accepted and accepted[0]["status"] == "passed" else "inconclusive"
               if accepted or any(row["status"] == "inconclusive" for row in candidates) else "failed")
     report = dict(schema="ruyi.motion.audition.v1", status=status, count=len(candidates),
-                  eligibleCount=len(accepted), recommendedIndex=accepted[0]["index"] if accepted else None,
+                  eligibleCount=len(accepted), recommendedIndex=recommended,
                   reviewRequired=True, candidates=candidates)
     if "briefId" in args:
         report["briefId"] = args["briefId"]
     if ref is not None:
         report["reference"] = description
+    if intent:
+        report["intent"] = intent
     save(job / "audition.json", report)
     return report

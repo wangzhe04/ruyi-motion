@@ -23,6 +23,14 @@ def cpu_task(operation, args):
         operation in ("motion_compose", "motion_loop") and not args.get("blender", True))
 
 
+def audition_support(key):
+    dependencies = {"carriedBox": ("motion_carried_box.py", "motion_space.py"),
+                    "referenceProfile": ("motion_reference_profile.py", "motion_biomechanics.py"),
+                    "motionIntent": ("motion_intent.py",)}
+    return "motion_audition" in SUBMIT and all(Path(__file__).with_name(name).is_file()
+                                               for name in dependencies[key])
+
+
 def capabilities():
     import motion_editor
     scene = Path(__file__).with_name("motion_scene.py").is_file()
@@ -40,10 +48,9 @@ def capabilities():
                                   biomechanics=Path(__file__).with_name("motion_biomechanics.py").is_file(),
                                   biomechanicsRepair=Path(__file__).with_name("motion_biomechanics.py").is_file(),
                                   motionAudition="motion_audition" in SUBMIT,
-                                  carriedBox=("motion_audition" in SUBMIT and
-                                              Path(__file__).with_name("motion_carried_box.py").is_file()),
-                                  referenceProfile=("motion_audition" in SUBMIT and
-                                                    Path(__file__).with_name("motion_reference_profile.py").is_file()),
+                                  carriedBox=audition_support("carriedBox"),
+                                  referenceProfile=audition_support("referenceProfile"),
+                                  motionIntent=audition_support("motionIntent"),
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
@@ -446,6 +453,17 @@ def describe(job, operation, args, result, hashes):
             if (result["reference"]["sourceSha256"] != digest or len(hashes) != len(motions)+1
                     or any(row["sha256"] == digest or "reference" not in row for row in rows)):
                 raise ValueError("Invalid reference identity")
+        if args.get("intent") != result.get("intent"):
+            raise ValueError("Invalid audition intent")
+        if "intent" in args:
+            from motion_intent import ORDER
+            if any(row["intent"]["activity"] != args["intent"] or row["intent"]["status"] not in ORDER
+                   for row in rows):
+                raise ValueError("Missing intent evidence")
+            recommended = next((r["index"] for r in result["candidates"] if r["eligible"]
+                                and r["intent"]["status"] != "conflict"), None)
+            if result["recommendedIndex"] != recommended:
+                raise ValueError("Audition recommendation conflicts with movement evidence")
         manifest["audition"] = result
         checks.append(dict(name="audition_constraints", status=result["status"]))
     if operation in ("motion_analyze", "motion_compose", "motion_loop", "kimodo_generate"):

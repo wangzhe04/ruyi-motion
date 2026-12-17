@@ -151,6 +151,44 @@
 - 仅传 `biomechanics` 的风格或软偏好时，默认只采一批，释放模型后再用 CPU 打分，计入 `analysisMs`。不添加数值验收通过记录。被场景或空间约束拒绝的样本在 `decisions` 摘要中保留最多两条 `issues`，便于定位。
 - `biomechanics` 检查局部重做时，范围为修改区间和前后各一帧。`scene` 与 `space` 仍遵循用户明确给出的完整输出帧坐标。任何硬条件缺乏证据均不能计作生成通过。分析与编辑仍交付实测结果，检查 `biomechanics_limits`、`scene_constraints` 和 `space_constraints` 后再决定是否使用。
 
+## 先看动作意图，再比风格
+
+确认 `kimodo_info.rlink.capabilities.motionIntent` 为 true 后，`motion_audition` 可显式请求一项 `intent`。例如项目需要角色快速跑入、在镜头末端停住，可以先筛查已有素材。这里的起始速度、末段速度和降速比例只用于演示，实际值应按镜头长度、场景比例和动作要求确定。
+
+```json
+{
+  "motions":["inbox/run.npz","inbox/brake.npz","inbox/walk.npz"],
+  "intent":"stop",
+  "biomechanics":{"activity":"stop"},
+  "criteria":{"startSpeedMin":1,"endSpeedMax":0.5,"brakingMinFraction":0.75}
+}
+```
+
+`intent` 会读当前 CPU 复评已经重建的关节轨迹，不再调用模型。若同时指定 `biomechanics.activity`，该值可为 `general` 或与 `intent` 相同。舞蹈、特定表演或自定义动作可省略 `intent`，沿用原有比较方式。
+
+| 意图 | 可解释线索与局限 |
+| --- | --- |
+| `idle` | 根部位移、转向、升降和换步都小。上半身仍可能在做手势 |
+| `walk`、`run` | 按腿长归一的水平速度、双脚前后交替和节奏。原地踏步可能是游戏内原地循环，保留为弱线索。快速跑步时足部支撑常稀疏，不能据此推断长时间腾空 |
+| `turn` | 水平面上髋部净转角与连续转动方向。转回原朝向会抵消净转角 |
+| `stop` | 进入时有持续移动，随后减速且末段趋缓。单帧位置跳变或僵直滑行无法单独证明完成了制动表演 |
+| `jump` | 根部和双脚同时升高，起跳前和落地后均有估计支撑。缺少落地片段会降低证据强度 |
+| `slide` | 在髋部横轴方向移动，同时有较低的脚沿该方向移动。侧向换步也可能出现类似信号，无法判断道具、鞋底摩擦或滑步意图 |
+
+每个候选的 `intent` 给出 `activity`、`status`、`score`、`signals` 和 `reasons`。分数为 0 至 100 的运动学偏好值，不能解释为识别概率。`supported` 表示多项线索一致（分数至少 70），`weak` 表示线索较弱（25 至 70，不含 70），`conflict` 表示与请求明显偏离（低于 25）。不足 11 帧、时长小于 0.35 秒、可追溯的 15 点估计、不支持的人体骨架或朝向不可靠时给出 `inconclusive` 和 null 分数。上述分段只服务于候选排序和审片提示。
+
+先按技术验收状态分组，再依 `supported`、`weak`、`inconclusive`、`conflict` 排列。组内继续比较项目参考和原有偏好分，分数相同时再看意图分，最后按输入顺序。`eligibleCount` 只计技术可选候选，即使大于零，若全部可选候选都与意图冲突，`recommendedIndex` 也会为 null。`weak` 和 `inconclusive` 需要明确复核。所有状态都保留 `reviewRequired=true`。
+
+以下 `criteria` 才会引入相应的数值硬门，可单独使用。`intent.signals` 便于阅读，浮点值最多保留六位小数。硬门按未舍入的 `metrics` 实测值判断，未能测量时返回 `missing_evidence`。
+
+| 条件 | 口径 |
+| --- | --- |
+| `startSpeedMin`、`endSpeedMax` | 起始和末尾各 20% 时长内的根部水平平均速度，单位 m/s。中间 20% 的速度另见 `middleSpeedMetresPerSecond`。按实际时间分配跨窗采样间隔，少于 10 个间隔时速度分窗未知 |
+| `brakingMinFraction` | 1 减去末速与首速之比，限制在 0 到 1。首速接近零时无法测量 |
+| `apexMinMetres` | 根部最高 Y 坐标减去起止两端较高的 Y 坐标，单位米。`footLiftMetres` 还会报告双脚四个测点中最低点按同样口径的抬升 |
+| `sidewaysMinFraction` | 逐帧将水平位移投影到当前髋部横轴，取有向和的绝对值除以总水平路径长度，范围 0 到 1。没有水平路径时未知 |
+| `absTurnMinDegrees` | 展开髋部水平朝向后的净转角绝对值，单位度，左右均可。指定方向请使用原有 `turnMinDegrees` 或 `turnMaxDegrees` |
+
 ## 带道具通过狭窄空间
 
 确认 `kimodo_info.rlink.capabilities.carriedBox` 为 true 后，`motion_audition` 的 `criteria.carriedBox` 可测量搬运道具经过障碍的情况。下例检查双腕中点前方沿世界 +Z 偏移 0.3 米的箱子通过两侧门柱。角色本身的碰撞需另设 `space`。
