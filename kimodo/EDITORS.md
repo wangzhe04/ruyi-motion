@@ -25,6 +25,7 @@ $python = ".\runtime\python.exe"
 省略 `--trust-and-write` 仅允许读取已授权的工程概要，不会启动编辑器。授权别名使用小写字母开头，最多 32 个小写英文字母、数字、下划线或连字符。授权留在本安装下的所有 MCP 会话中。Agent 无法通过这两个 MCP 工具创建授权或传入程序、脚本、工程路径。工作台仍按执行权限管控导入。
 
 需要更换工程、调整写权限或升级编辑器时，先撤销旧授权，再按上面的步骤重新授权。
+Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录实际执行的主程序。如果旧登记提示 `Godot executable changed or not pinned`，请核实程序来源后重新授权。重新授权会更换本地授权标识，旧授权下尚未验证的输出需要人工检查。
 
 ```powershell
 & $python -I -X utf8 motion_editor.py revoke game
@@ -54,12 +55,32 @@ $python = ".\runtime\python.exe"
 }
 ```
 
-## 3. 验证
+## 3. 恢复已写入但未验证的资产
+
+先通过 `kimodo_status` 查询原作业。原作业仍在运行时继续查询，避免抢先发起验证。对于已停止的任务，调用 `motion_editor_inspect`，传项目别名和 `asset: "Ruyi_<原导入作业ID>"`。该查询只读取本地记录和磁盘，不启动编辑器。
+
+- 已有 `verifiedAsset` 时，本次检查找到了通过独立回读且文件仍匹配的报告。
+- `recovery.state` 为 `written_unverified` 且 `canVerify` 为 true 时，可以只回读。先确认 `kimodo_info.rlink.capabilities.editorVerifyOnly` 为 true。将返回的 `project`、`source`、`expectedSources`、`expectedRevision` 和 `verifyOnlyId` 交给 `motion_editor_import`，为这次回读新建一个请求键。重试同一次回读时保持所有参数和请求键不变。
+- `not_written` 表示有写入意图、未发现目标文件。`unknown` 表示有文件但缺乏可信的创建证据。文件、工程或授权改变时也可能直接报错。请检查原始工程，禁止凭文件名自动认领、覆盖或删除。
+
+只回读仍需要本机执行权限。它不会创建第二份动画，报告里的 `verifyOnlyId` 指向原导入作业，`asset` 沿用原名。查询新作业确认 `editor_asset_reload=passed`。原作业状态保持不变。只回读也可用在已验证且未改动的旧资产上，前提是本版本的原始创建记录仍存在。
+
+本机在 `editor-projects/deliveries` 保存写入意图和创建后的内容摘要、抽查信息与验证作业号。记录用于恢复和识别意外改动，不能防御可改写整套本地文件的程序。勿随模型复制这份目录。旧版没有创建记录的资产无法自动恢复。
+
+## 4. 验证
 
 安装目录的命令会实际执行 MCP 提交、回读、校验和重复请求测试。每个别名新建一个资产，请使用已授权的临时工程。
 
 ```powershell
 & $python -I -X utf8 verify_editors.py <源作业ID> anim game ue5
+```
+
+在源码目录运行隔离回归时使用包含 bpy 和 Kimodo 的运行库。以下命令自动创建临时项目和合成动作，真实保存资产后模拟中断，通过新的 MCP 验证作业回读并检查同键重试。无需已有工程授权或模型权重。
+
+```powershell
+$env:RUYI_TEST_GODOT = 'D:\Godot\Godot_v4.7.2-stable_win64.exe'
+$env:RUYI_TEST_BLENDER = '1'
+& $python -I -B -X utf8 -c "import os,sys,unittest; sys.path.insert(0,os.getcwd()); unittest.main(module=None,argv=['unittest','test_motion_editor','test_motion_editor_native'],verbosity=2)"
 ```
 
 工作台仓库的联调命令另测权限、缺失授权、错误版本和回执存储。请将占位符替换为**测试注册目录**和该安装里的实际 ID。

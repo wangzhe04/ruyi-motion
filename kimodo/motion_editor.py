@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 BASE = Path(__file__).resolve().parent
@@ -16,6 +17,8 @@ if __name__ == "__main__":
 import motion_hyperlink as rlink
 
 GRANTS = BASE / "editor-projects"  # Outside the MCP studio.
+VERIFY_ONLY = True
+JOB = re.compile("[0-9a-f]{32}")
 ALIASES = re.compile("[a-z][a-z0-9_-]{0,31}")
 SOURCE = re.compile(r"jobs/([0-9a-f]{32})/motion\.npz")
 TYPES = {"ue": ".uasset", "godot": ".tscn", "blender": ".blend"}
@@ -43,6 +46,53 @@ def grant_file(alias):
     return direct(GRANTS / ("project-" + alias + ".json"))
 
 
+def journal_file(ident):
+    """The ownership evidence lives with the local grant, outside the editable studio."""
+    if not isinstance(ident, str) or not JOB.fullmatch(ident):
+        raise ValueError("Invalid original editor job ID")
+    return direct(GRANTS / "deliveries" / (ident + ".json"))
+
+
+def journal(ident, record, *, create=False):
+    """Claim the name before creating a native asset. Never replace a partial claim."""
+    path = journal_file(ident)
+    path.parent.mkdir(exist_ok=True)
+    tmp = path if create else path.with_name(uuid.uuid4().hex + ".tmp")
+    try:
+        with tmp.open("x", encoding="utf8") as stream:
+            json.dump(dict(record=record, sha256=rlink.delivery_digest(record)), stream, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if not create:
+            for attempt in range(50):
+                try:
+                    tmp.replace(path)
+                    break
+                except PermissionError:
+                    if attempt == 49:
+                        raise
+                    time.sleep(.02)
+    finally:
+        if not create:
+            tmp.unlink(missing_ok=True)
+
+
+def claim_for(ident, alias, grant):
+    value = read(journal_file(ident))
+    claim = value["record"]
+    if (value.get("sha256") != rlink.delivery_digest(claim) or claim.get("id") != ident
+            or claim.get("project") != alias or claim.get("target") != target_revision(grant)):
+        raise ValueError("Editor grant, target or ownership record changed")
+    return claim
+
+
+def fingerprint_asset(path):
+    path = direct(path)
+    if not path.is_file() or path.stat().st_size <= 0 or path.stat().st_nlink != 1:
+        raise ValueError("Missing or redirected editor asset")
+    return dict(bytes=path.stat().st_size, sha256=rlink.sha256(path))
+
+
 def validate(grant):
     marker = direct(Path(grant["marker"]))
     engine = grant["engine"]
@@ -58,6 +108,11 @@ def validate(grant):
                 (engine == "godot" and not re.fullmatch(r"godot[\w.-]*\.exe", binary.name, re.I)) or
                 rlink.sha256(binary) != grant["binarySha"]):
             raise ValueError("Invalid or changed editor binary. Regrant locally.")
+        # The small Windows console executable delegates to its sibling binary.
+        if engine == "godot" and binary.name.lower().endswith("_console.exe"):
+            main = direct(binary.with_name(binary.name[:-12] + ".exe"))
+            if not main.is_file() or rlink.sha256(main) != grant.get("godotSha"):
+                raise ValueError("Godot executable changed or not pinned. Regrant locally.")
     directory = marker.parent
     if engine == "ue":
         if not MESH.fullmatch(grant["mesh"]):
@@ -79,6 +134,8 @@ def bind(alias, engine, marker, *, binary=None, mesh=None, writable=False):
             raise ValueError("Use --editor with a trusted local editor executable")
         exe = binary.resolve(strict=True)
         grant.update(binary=str(exe), binarySha=rlink.sha256(exe))
+        if engine == "godot" and exe.name.lower().endswith("_console.exe"):
+            grant["godotSha"] = rlink.sha256(direct(exe.with_name(exe.name[:-12] + ".exe")))
     validate(grant)
     path = grant_file(alias)
     path.parent.mkdir(exist_ok=True)
@@ -86,13 +143,19 @@ def bind(alias, engine, marker, *, binary=None, mesh=None, writable=False):
         json.dump(grant, stream)
 
 
-def project_state(alias, grant, ignore=None):
-    folder = validate(grant)
+def target_revision(grant):
+    """Hash grant nonce and target contents independently of unrelated asset additions."""
     marker = Path(grant["marker"])
     stamp = dict(grant=grant, marker=rlink.sha256(marker))
-    engine = grant["engine"]
-    if engine == "ue":
+    if grant["engine"] == "ue":
         stamp["mesh"] = rlink.sha256(marker.parent / "Content" / (grant["mesh"][6:] + ".uasset"))
+    return rlink.delivery_digest(stamp)
+
+
+def project_state(alias, grant, ignore=None):
+    folder = validate(grant)
+    engine = grant["engine"]
+    stamp = dict(target=target_revision(grant))
     pattern = re.compile(r"Ruyi_[0-9a-f]{32}" + re.escape(TYPES[engine]))
     files = []
     if folder.exists():
@@ -118,17 +181,41 @@ def inspect_project(alias, asset=None):
                     grant = read(grant_file(name))
                     rows.append(dict(project=name, engine=grant["engine"], writable=grant["write"]))
             return {"projects": rows}
-        state = project_state(alias, read(grant_file(alias)))
+        grant = read(grant_file(alias))
+        state = project_state(alias, grant)
         if asset is not None:
             from plugin import HOME
             if not re.fullmatch("Ruyi_[a-f0-9]{32}", asset):
                 raise ValueError("Invalid asset")
-            job = direct(HOME / "jobs" / asset[5:])
-            status = read(direct(job / "status.json"))
-            if (status.get("id") != job.name or status.get("rlink", {}).get("editor", {}).get("project") != alias
-                    or rlink.checked_status(job, status).get("state") != "done"):
+            ident = asset[5:]
+            claim = claim_for(ident, alias, grant) if journal_file(ident).exists() else None
+            # A verification retry has its own job ID. Never rewrite the failed job's status.
+            for job_id in dict.fromkeys([ident, *(claim or {}).get("verificationJobs", [])]):
+                if not job_id or not JOB.fullmatch(job_id):
+                    continue
+                job = direct(HOME / "jobs" / job_id)
+                path = direct(job / "status.json")
+                if not path.is_file():
+                    continue
+                status = read(path)
+                report = status.get("rlink", {}).get("editor", {})
+                if (status.get("id") == job.name and report.get("project") == alias
+                        and report.get("asset") == asset and status.get("state") == "done"
+                        and rlink.checked_status(job, status).get("state") == "done"):
+                    state["verifiedAsset"] = report
+                    return state
+            if not claim or not grant["write"]:
                 raise ValueError("No current verified delivery for this project and asset")
-            state["verifiedAsset"] = status["rlink"]["editor"]
+            output = direct(validate(grant) / (asset + TYPES[grant["engine"]]))
+            if "created" not in claim:
+                # An orphan observed after a crash is not proof of ownership.
+                state["recovery"] = dict(state="unknown" if output.exists() else "not_written", canVerify=False)
+            elif fingerprint_asset(output) != claim["file"]:
+                raise ValueError("Editor asset changed. Inspect manually.")
+            else:
+                state["recovery"] = dict(state="written_unverified", canVerify=True, verifyOnlyId=ident,
+                                         source=claim["source"], expectedSources=claim["expectedSources"],
+                                         expectedRevision=state["revision"], project=alias)
         return state
     except (OSError, KeyError) as e:
         raise ValueError("Unknown or unavailable editor project") from e
@@ -138,7 +225,13 @@ def authorize(args, expected, home):
     data = inspect_project(args["project"])
     if not data["writable"] or data["revision"] != args["expectedRevision"]:
         raise ValueError("Project read-only or changed. Inspect the authorized project before editing.")
-    path = args["source"]
+    hashes = source_manifest(args["source"], expected, home)
+    if "verifyOnlyId" in args:
+        verify_claim(args, expected, hashes, read(grant_file(args["project"])))
+    return hashes
+
+
+def source_manifest(path, expected, home):
     match = SOURCE.fullmatch(path)
     if not match or set(expected) != {path}:
         raise ValueError("Pin exactly one jobs/<id>/motion.npz in expectedSources")
@@ -156,15 +249,29 @@ def authorize(args, expected, home):
         raise ValueError("Invalid source job") from e
 
 
+def verify_claim(args, expected, hashes, grant):
+    ident = args["verifyOnlyId"]
+    claim = claim_for(ident, args["project"], grant)
+    if ("created" not in claim or not grant["write"] or claim["source"] != args["source"]
+            or claim["expectedSources"] != expected or claim["manifest"] != rlink.delivery_digest(hashes)):
+        raise ValueError("Missing or mismatched creation evidence. Inspect the original job.")
+    output = validate(grant) / ("Ruyi_" + ident + TYPES[grant["engine"]])
+    if fingerprint_asset(output) != claim["file"]:
+        raise ValueError("Editor asset changed. Do not verify altered output.")
+    return claim
+
+
 def check_asset(editor, ident):
-    if not re.fullmatch("[0-9a-f]{32}", ident) or editor["asset"] != "Ruyi_" + ident:
+    original = editor.get("verifyOnlyId", ident)
+    if not JOB.fullmatch(ident) or not JOB.fullmatch(original) or editor["asset"] != "Ruyi_" + original:
         raise ValueError("Invalid editor asset")
     grant = read(grant_file(editor["project"]))
-    if grant["engine"] != editor["engine"] or not grant["write"]:
+    folder = validate(grant)
+    if (grant["engine"] != editor["engine"] or not grant["write"] or
+            "targetRevision" in editor and editor["targetRevision"] != target_revision(grant)):
         raise ValueError("Editor grant changed")
-    path = direct(validate(grant) / (editor["asset"] + TYPES[grant["engine"]]))
-    if (not editor["reloaded"] or path.stat().st_size != editor["bytes"] or
-            rlink.sha256(path) != editor["sha256"]):
+    path = direct(folder / (editor["asset"] + TYPES[grant["engine"]]))
+    if not editor["reloaded"] or fingerprint_asset(path) != dict(bytes=editor["bytes"], sha256=editor["sha256"]):
         raise ValueError("Editor asset changed")
 
 
@@ -241,40 +348,68 @@ def deliver(job, args, progress):
     expected = {path: rlink.sha256(master)}
     grant = read(grant_file(alias))
     hashes = authorize(args, expected, home)
-    engine, asset = grant["engine"], "Ruyi_" + job.name
+    verify_only = "verifyOnlyId" in args
+    ident = args.get("verifyOnlyId", job.name)
+    engine, asset = grant["engine"], "Ruyi_" + ident
     folder = validate(grant)
     output = direct(folder / (asset + TYPES[engine]))
-    if output.exists():
+    if not verify_only and output.exists():
         raise ValueError("Destination is occupied")
     request = dict(sourceJob=SOURCE.fullmatch(path)[1], marker=grant["marker"], mesh=grant.get("mesh"),
                    engine=engine, asset=asset, output=str(output))
+
+    def unchanged():
+        if (read(grant_file(alias)) != grant or
+                project_state(alias, grant, ignore=None if verify_only else output)["revision"] != args["expectedRevision"]):
+            raise ValueError("Editor grant or target changed")
+
     with tempfile.TemporaryDirectory(dir=job) as work:
         tmp = Path(work)
         prepare(tmp, request, hashes, master, job)
-        progress("creating editor asset")
-        if (read(grant_file(alias)) != grant or
-                project_state(alias, grant)["revision"] != args["expectedRevision"]):
-            raise ValueError("Project changed while queued")
-        folder.mkdir(exist_ok=True)
-        if direct(output).exists():
-            raise ValueError("Destination is occupied")
-        created = invoke(tmp, request, grant, "create")
+        if verify_only:
+            claim = verify_claim(args, expected, hashes, grant)
+            if claim["samples"] != request["samples"]:
+                raise ValueError("Editor sampling changed. Review the original asset manually.")
+            created = claim["created"]
+            # UE compares the reloaded poses with those measured during the original creation.
+            write(tmp / "create.json", created)
+        else:
+            progress("creating editor asset")
+            unchanged()
+            folder.mkdir(exist_ok=True)
+            if direct(output).exists():
+                raise ValueError("Destination is occupied")
+            claim = dict(id=ident, project=alias, target=target_revision(grant), revision=args["expectedRevision"],
+                         source=path, expectedSources=expected, manifest=rlink.delivery_digest(hashes),
+                         samples=request["samples"])
+            journal(ident, claim, create=True)
+            created = invoke(tmp, request, grant, "create")
+            unchanged()
+            if not created or created.get("posesVerified") is not True:
+                raise ValueError("Editor did not verify native animation")
+            # Record the actual bytes before any interruptible progress update or second launch.
+            claim.update(created=created, file=fingerprint_asset(output))
+            journal(ident, claim)
         progress("reloading editor asset")
-        if (read(grant_file(alias)) != grant or
-                project_state(alias, grant, ignore=output)["revision"] != args["expectedRevision"]):
-            raise ValueError("Editor grant or target changed")
-        digest = rlink.sha256(direct(output))
+        unchanged()
+        if fingerprint_asset(output) != claim["file"]:
+            raise ValueError("Editor asset changed before reload")
         reloaded = invoke(tmp, request, grant, "reload")
         if created["tracks"] != reloaded["tracks"] or reloaded.get("posesVerified") is not True:
             raise ValueError("Editor did not verify native animation")
-    if (read(grant_file(alias)) != grant or
-            project_state(alias, grant, ignore=output)["revision"] != args["expectedRevision"]):
-        raise ValueError("Editor grant revoked or target changed")
-    editor = dict(project=alias, engine=engine, asset=asset, sha256=digest, bytes=output.stat().st_size,
+    unchanged()
+    if source_manifest(path, expected, home) != hashes:
+        raise ValueError("Motion source changed during editor delivery")
+    editor = dict(project=alias, engine=engine, asset=asset, **claim["file"], targetRevision=claim["target"],
                   frames=request["frames"], fps=30, tracks=int(reloaded["tracks"]), reloaded=True,
                   revision=project_state(alias, grant)["revision"], sampledFrames=request["samples"])
+    if verify_only:
+        editor["verifyOnlyId"] = ident
     check_asset(editor, job.name)
     write(job / "editor.json", editor)
+    if verify_only:
+        # Preserve a previous verified result if this job stops before publishing status.json.
+        journal(ident, dict(claim, verificationJobs=[job.name, *claim.get("verificationJobs", [])][:8]))
     return editor
 
 

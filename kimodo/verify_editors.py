@@ -47,6 +47,18 @@ def exercise(server, job, aliases):
               after["revision"] == report["revision"], "Native project verification failed")
         replay = tool("motion_editor_import", **args)
         check(replay == task, "Duplicate import on identical retry")
+        if tool("kimodo_info")["rlink"]["capabilities"].get("editorVerifyOnly"):
+            verify = dict(args, expectedRevision=after["revision"], verifyOnlyId=task["id"],
+                          idempotencyKey=uuid.uuid4().hex)
+            verified = tool("motion_editor_import", **verify)
+            while verified["state"] == "running":
+                verified = tool("kimodo_status", id=verified["id"], wait=10)
+            check(verified["state"] == "done", verified.get("error", verified["state"]))
+            repeat = verified["rlink"]["editor"]
+            check(repeat["asset"] == report["asset"] and repeat["sha256"] == report["sha256"] and
+                  repeat["verifyOnlyId"] == task["id"] and repeat["revision"] == after["revision"] and
+                  tool("motion_editor_inspect", project=alias)["count"] == after["count"],
+                  "Verification created or changed a native asset")
         print("PASS", json.dumps(report), flush=True)
 
 

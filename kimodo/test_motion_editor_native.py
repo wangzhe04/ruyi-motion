@@ -1,0 +1,149 @@
+"""Optional real-editor test. Uses disposable projects and a synthetic SOMA motion."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import uuid
+
+import numpy as np
+
+import motion_editor as editor
+import motion_hyperlink as link
+import plugin
+
+
+GODOT = os.getenv("RUYI_TEST_GODOT")
+BLENDER = os.getenv("RUYI_TEST_BLENDER") == "1"
+PYTHON = [sys.executable, "-I", "-B", "-X", "utf8"]
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+@unittest.skipUnless(GODOT or BLENDER, "Set RUYI_TEST_GODOT or RUYI_TEST_BLENDER=1")
+class NativeEditors(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory(prefix="ruyi-editor-native-")
+        cls.addClassCleanup(temp.cleanup)
+        cls.base = Path(temp.name).resolve()
+        cls.studio = cls.base / "studio"
+        for pattern in ("*.py", "*.gd", "models.json"):
+            for file in editor.BASE.glob(pattern):
+                shutil.copyfile(file, cls.base / file.name)
+        for module, name, value in ((plugin, "HOME", cls.studio), (editor, "BASE", cls.base),
+                                    (editor, "GRANTS", cls.base / "editor-projects")):
+            item = patch.object(module, name, value)
+            item.start()
+            cls.addClassCleanup(item.stop)
+        cls.server = subprocess.Popen([*PYTHON, cls.base / "plugin.py", "serve"], cwd=cls.base,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                      encoding="utf8", creationflags=HIDDEN)
+        cls.addClassCleanup(cls.stop)
+        cls.rpc("initialize", protocolVersion="2025-11-25")
+        from scipy.spatial.transform import Rotation
+        count = 31
+        rotations = np.tile(np.eye(3), (count, 30, 1, 1))
+        t = np.linspace(0, 1, count)
+        rotations[:, 0] = Rotation.from_euler("y", t[:, None] * .3).as_matrix()
+        rotations[:, 11] = Rotation.from_euler("z", -.5 * np.sin(t[:, None] * np.pi)).as_matrix()
+        root = np.column_stack((t * .08, 1 + np.sin(t * np.pi) * .04, t * .4))
+        np.savez(cls.studio / "inbox" / "test.npz", local_rot_mats=rotations, root_positions=root)
+        job = cls.wait(cls.tool("motion_compose", clips=[{"source": "inbox/test.npz"}],
+                                blender=True, unreal=False))
+        master = next(a for a in job["rlink"]["artifacts"] if a["role"] == "master")
+        cls.source = master["path"]
+        cls.sha = master["sha256"]
+
+    @classmethod
+    def stop(cls):
+        cls.server.stdin.close()
+        cls.server.wait(timeout=60)
+        cls.server.stdout.close()
+
+    @classmethod
+    def rpc(cls, method, **params):
+        request = dict(jsonrpc="2.0", id=1, method=method, params=params)
+        cls.server.stdin.write(json.dumps(request) + "\n")
+        cls.server.stdin.flush()
+        response = json.loads(cls.server.stdout.readline())["result"]
+        if response.get("isError"):
+            raise RuntimeError(response["content"][0]["text"])
+        return response
+
+    @classmethod
+    def tool(cls, name, **args):
+        return cls.rpc("tools/call", name=name, arguments=args)["structuredContent"]
+
+    @classmethod
+    def wait(cls, job):
+        deadline = time.monotonic() + 600
+        while job["state"] == "running" and time.monotonic() < deadline:
+            job = cls.tool("kimodo_status", id=job["id"], wait=2)
+        if job["state"] != "done":
+            log = cls.studio / "jobs" / job["id"] / "log.txt"
+            raise RuntimeError(str(job) + "\n" + log.read_text(encoding="utf8", errors="replace")[-4096:])
+        return job
+
+    def check_recovery(self, alias, marker, binary=None):
+        editor.bind(alias, alias, marker, binary=binary, writable=True)
+        before = self.tool("motion_editor_inspect", project=alias)
+        job = self.studio / "jobs" / uuid.uuid4().hex
+        job.mkdir()
+        args = dict(source=self.source, project=alias, expectedRevision=before["revision"])
+        marker_sha = link.sha256(marker)
+
+        def stop_after_save(stage):
+            if stage == "reloading editor asset":
+                raise InterruptedError()
+
+        with self.assertRaises(InterruptedError):
+            editor.deliver(job, args, stop_after_save)
+        asset = "Ruyi_" + job.name
+        path = marker.parent / "RuyiMotion" / (asset + editor.TYPES[alias])
+        digest = link.sha256(path)
+        state = self.tool("motion_editor_inspect", project=alias, asset=asset)
+        self.assertNotIn("verifiedAsset", state)
+        self.assertEqual(state["count"], 1)
+        recovery = state["recovery"]
+        self.assertTrue(recovery.pop("canVerify"))
+        self.assertEqual(recovery.pop("state"), "written_unverified")
+        self.assertEqual(recovery["expectedSources"], {self.source: self.sha})
+        recovery["idempotencyKey"] = uuid.uuid4().hex
+        result = self.wait(self.tool("motion_editor_import", **recovery))
+        self.assertEqual(result, self.tool("motion_editor_import", **recovery))
+        self.assertEqual(link.sha256(path), digest)
+        self.assertEqual(link.sha256(marker), marker_sha)
+        report = result["rlink"]["editor"]
+        self.assertEqual(report["asset"], asset)
+        self.assertEqual(report["verifyOnlyId"], job.name)
+        current = self.tool("motion_editor_inspect", project=alias, asset=asset)
+        self.assertEqual(current["count"], 1)
+        self.assertEqual(current["verifiedAsset"], report)
+        self.assertEqual(current["revision"], state["revision"])
+        self.assertTrue(report["reloaded"])
+        self.assertEqual(report["frames"], 31)
+
+    @unittest.skipUnless(GODOT, "No test Godot executable")
+    def test_godot_recovery(self):
+        marker = self.base / "game" / "project.godot"
+        marker.parent.mkdir()
+        marker.write_text('config_version=5\n[application]\nconfig/name="Ruyi Test"\n', "utf8")
+        self.check_recovery("godot", marker, Path(GODOT))
+
+    @unittest.skipUnless(BLENDER, "No test Blender runtime")
+    def test_blender_recovery(self):
+        marker = self.base / "blender" / "shot.blend"
+        marker.parent.mkdir()
+        subprocess.run([*PYTHON, "-c", 'import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); '
+                        'bpy.ops.wm.save_as_mainfile(filepath="shot.blend")'],
+                       cwd=marker.parent, timeout=120, check=True, creationflags=HIDDEN)
+        self.check_recovery("blender", marker)
+
+
+if __name__ == "__main__":
+    unittest.main()
