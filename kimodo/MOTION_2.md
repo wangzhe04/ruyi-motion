@@ -119,3 +119,20 @@
 - `joint` 取 `left-hand`、`right-hand`、`left-foot`、`right-foot`。同一帧的同一关节只能指定一次。最多 32 个目标。`falloffFrames` 控制两侧平滑衰减距离，默认 6 帧。手脚目标约束的是位置，保持腕部或脚踝在世界空间的旋转，影响相应的肘肩或膝髋。适用于 SOMA 和 SMPL-X，G1 不支持人体双骨骼 IK。
 - 目标太远或过近时按骨段长度限制可达距离，`reachClamped` 记录是否触及该限制。不会移动根来强行实现目标。循环边界发生冲突时仍优先保持闭环。检查主动作 `targets` 中每个目标的 `beforeMetres`、`errorMetres` 和 `passed`，以及回执里的 `effector_targets`。即使有目标未达到容差，也会交付带实测误差的新动作。此时应重新调整目标位置或修改姿势。
 - 可用 `motion_analyze` 在生成后的主动作上复核同一组目标。分析工具使用源帧，仅测量，不进行 IK。旋转求解保留骨长，尚未施加角色专属关节角限位或碰撞约束。
+
+## 足锁与自动修复
+
+在 `motion_compose` 和 `motion_loop` 中使用 `"lockFeet":true` 或 `"repair":true`。建议先运行 `motion_analyze`，核对实际地面高度后再启用穿地修复。以下请求将测量地面、检测根轨迹的孤立反向尖峰，并尝试用腿部 IK 减少足部滑移。
+
+```json
+{
+  "clips":[{"source":"inbox/walk.npz"}],
+  "repair":true,"groundMetres":0,"blender":false,"unreal":false
+}
+```
+
+- 默认不触发自动修复或额外足锁。原接缝参数 `stabilizeFeet` 只对重叠段做小幅根位置校正。`lockFeet` 在完整成片上分别使用脚踝和趾部连续支撑区间，至少 3 帧，单次水平修正最多 8 厘米，保留脚踝的世界朝向。支撑由速度和高度推算，找不到有效支撑时不执行锁足。
+- `repair` 默认包含人体足锁，可用 `"lockFeet":false` 关闭。G1 只支持根轨迹修复。根尖峰处理局限于单帧大幅反向的 15 至 80 毫米偏差。只有指定 `groundMetres` 才尝试垂直抬升根轨迹，抬升上限 8 厘米。长时间穿地或过大的偏差可能需要人工修订。
+- 主件与 `edit.json` 的 `repair.stages` 记录每项 `accepted`、`skipped` 或 `rejected`，包括拒绝原因和候选测量值。原接触区间固定，逐步检查目标改善情况，并限制新出现的旋转、加速度、滑移和穿地峰值。改善不足或超过护栏时回退该步。`status=unchanged` 表示所有修正均未采用。
+- `before`、`after` 分别为修复前后数据，`delivered` 包含最终量化和用户显式手脚目标覆盖后的实测结果。闭环时先满足闭环，再判断修正是否仍有效。`inPlace` 在还原 `removedTravelMetres` 的移动坐标下评估着地效果。主件 `metrics` 和另行执行的 `motion_analyze` 始终检查实际保存轨迹，按最终姿势和速度重新估计接触区间。两种接触统计不能直接相减。
+- 修复只会写入新作业。保留原动作及原始摘要，比较输出片段和实际目标角色后再采纳。

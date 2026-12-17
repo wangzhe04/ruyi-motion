@@ -290,3 +290,165 @@ def fit_targets(data, sk, targets):
         for i in ids:
             before[i]["reachClamped"] = bool(clamped[targets[i]["frame"]])
     return output, before
+
+
+def _lock_feet(data, sk):
+    """Anchor ankles and toe-only stances without changing ankle world rotation."""
+    from motion_quality import contact_tracks, support_runs
+    feet, labels = contact_tracks(data, sk)
+    result = data["local_rot_mats"].copy()
+    n = len(result)
+    runs = adjusted = clamped = 0
+    largest = 0.
+    for side, start in (("left-foot", 0), ("right-foot", 2)):
+        # A plantar roll may transfer support from heel to toe. Combine the two
+        # independent anchors smoothly and never join across an airborne interval.
+        changes = np.zeros((n, 3))
+        weights = np.zeros((n, 1))
+        peak = np.zeros((n, 1))
+        for channel, a, b in support_runs(labels[:, start:start+2]):
+            if b-a < 3:
+                continue
+            runs += 1
+            track = feet[a:b, start+channel]
+            anchor = np.median(track[:, [0, 2]], axis=0)
+            landing = np.zeros_like(track)
+            landing[:, [0, 2]] = anchor - track[:, [0, 2]]
+            # Ease into and out of the stance over a three-frame margin.
+            lo, hi = max(0, a-3), min(n, b+3)
+            window = np.arange(lo, hi)
+            frame = np.clip(window, a, b-1)
+            t = 1. - np.abs(frame-window)/4.
+            w = (t*t*(3.-2.*t))[:, None]
+            # A different support interval owns its own planted frames.
+            w[(frame != window) & labels[window, start+channel]] = 0.
+            changes[lo:hi] += landing[frame-a]*w
+            weights[lo:hi] += w
+            peak[lo:hi] = np.maximum(peak[lo:hi], w)
+        delta = changes * peak / np.maximum(weights, 1e-9)
+        distance = _norm(delta)
+        delta *= np.minimum(1., .08 / np.maximum(distance, 1e-9))
+        limited = solve_limb(result, data, sk, side, delta)
+        clamped += int((limited | (distance[:, 0] > .08)).sum())
+        adjusted += int((distance[:, 0] > 1e-6).sum())
+        largest = max(largest, float(_norm(delta).max()))
+    return result, dict(supportRuns=runs, affectedFootFrames=adjusted, clampedFootFrames=clamped,
+                        maxCorrectionMetres=largest)
+
+
+def _root_spikes(p):
+    """Remove a single-sample reversal, leaving endpoints and sustained travel intact."""
+    result = p.copy()
+    a, b = np.diff(p, axis=0)[:-1], np.diff(p, axis=0)[1:]
+    change = .5*(b-a)
+    amplitude = _norm(change)
+    # A sharp reversal must reverse most of the preceding movement. Restrict
+    # to 15–80 mm so a ballistic arc or a large action is not quietly removed.
+    active = ((np.sum(a*b, axis=1, keepdims=True) < -.88*_norm(a)*_norm(b))
+              & (amplitude >= .015) & (amplitude <= .08)
+              & (_norm(a+b) < .65*amplitude))[:, 0]
+    isolated = active & ~np.r_[False, active[:-1]] & ~np.r_[active[1:], False]
+    ids = np.flatnonzero(isolated)
+    result[ids+1] += change[ids]
+    return result, dict(affectedFrames=len(ids), maxCorrectionMetres=float(amplitude[ids].max(initial=0.)))
+
+
+def _ground_lift(p, data, sk, ground):
+    """Bounded smooth vertical envelope over measured foot penetration."""
+    from motion_quality import contact_tracks
+    feet, _ = contact_tracks(data, sk)
+    needed = np.clip(ground-feet[..., 1].min(axis=1), 0., .08)
+    width = 5
+    lift = needed.copy()
+    for i in range(1, width):
+        t = 1. - i/width
+        w = t*t*(3.-2.*t)
+        lift[i:] = np.maximum(lift[i:], w*needed[:-i])
+        lift[:-i] = np.maximum(lift[:-i], w*needed[i:])
+    result = p.copy()
+    result[:, 1] += lift
+    return result, dict(affectedFrames=int((lift > 1e-6).sum()), maxCorrectionMetres=float(lift.max()))
+
+
+def repair_metrics(data, sk, support, ground):
+    """Score a candidate on the original contact intervals, even if a foot is lifted."""
+    from motion_quality import evidence
+    measured = evidence(dict(data, foot_contacts=support), sk, ground=ground)
+    return {key: measured[key] for key in (
+        "maxRootStepMetres", "maxRootAcceleration", "peakRotationDegrees", "minFootHeightMetres",
+        "maxContactStepMetres", "maxContactDriftMetres", "maxContactPathMetres", "maxPenetrationMetres")}
+
+
+def _reject_change(stage, before, proposed):
+    # Permit a small increase in angular velocity when solving a formerly straight
+    # leg, but reject a new large knee pop. All units here are at the fixed output rate.
+    guard = {"peakRotationDegrees": 7., "maxRootStepMetres": .012,
+             "maxRootAcceleration": 10., "maxContactStepMetres": .003,
+             "maxContactDriftMetres": .001, "maxContactPathMetres": .004,
+             "maxPenetrationMetres": .001}
+    for key, allowance in guard.items():
+        if before[key] is not None and proposed[key] > before[key] + allowance:
+            return "regressed_" + key
+    if (before["maxPenetrationMetres"] is None and
+            proposed["minFootHeightMetres"] < before["minFootHeightMetres"] - .001):
+        return "regressed_minFootHeightMetres"
+    key = {"ground_lift": "maxPenetrationMetres", "root_spike": "maxRootAcceleration",
+           "foot_lock": "maxContactDriftMetres"}[stage]
+    if before[key] is None:
+        return "missing_evidence"
+    if proposed[key] >= before[key] - (1e-4 if stage != "root_spike" else 1e-2):
+        return "no_measured_improvement"
+    return None
+
+
+def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None):
+    """Try bounded changes one at a time and discard any that fail the guard.
+
+    For a loop, the input is already closed in the travel frame. Match the
+    closure again on every proposal *before* counting an improvement.
+    """
+    from motion_quality import pose_tracks
+    if lock_feet and sk.name == "g1skel34":
+        raise ValueError("Human foot locking is unavailable for G1")
+    data = pose_tracks(r, p, sk, 30, ground)
+    fixed = data["foot_contacts"]
+    metrics = repair_metrics(data, sk, fixed, ground)
+    report = dict(evaluationSpace="travel", fixedSupport=True, contactSource="fk_velocity_height",
+                  before=metrics, stages=[])
+    stages = ["root_spike", "ground_lift"] if automatic else []
+    if lock_feet:
+        stages.append("foot_lock")
+    for stage in stages:
+        row = dict(stage=stage, status="skipped")
+        report["stages"].append(row)
+        v, q = r, p
+        if stage == "root_spike":
+            q, details = _root_spikes(p)
+        elif stage == "ground_lift":
+            if ground is None:
+                row["reason"] = "missing_ground"
+                continue
+            q, details = _ground_lift(p, data, sk, ground)
+        else:
+            if metrics["maxContactDriftMetres"] is None:
+                row["reason"] = "missing_evidence"
+                continue
+            v, details = _lock_feet(dict(data, foot_contacts=fixed), sk)
+        row.update(details)
+        if details["maxCorrectionMetres"] < 1e-5:
+            row["reason"] = "no_correction"
+            continue
+        if blend:
+            v, q = close_cycle(v, q, "travel", blend)
+        changed = pose_tracks(v, q, sk, 30, ground)
+        score = repair_metrics(changed, sk, fixed, ground)
+        row["proposed"] = score
+        rejected = _reject_change(stage, metrics, score)
+        if rejected:
+            row.update(status="rejected", reason=rejected)
+            continue
+        row.update(status="accepted")
+        r, p, data, metrics = v, q, changed, score
+    report.update(after=metrics, status="applied" if any(s["status"] == "accepted"
+                                                       for s in report["stages"]) else "unchanged")
+    return r, p, report, fixed

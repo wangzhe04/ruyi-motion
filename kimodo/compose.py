@@ -248,7 +248,7 @@ def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=
 
 
 def compose(job, args, progress):
-    from motion_edit import close_cycle, cycle_window, fit_targets
+    from motion_edit import close_cycle, cycle_window, fit_targets, repair_metrics, repair_motion
     from motion_quality import cycle_evidence, evidence, motion_profile, pose_tracks, target_evidence
     edits, seams = [], []
     for i, spec in enumerate(args["clips"]):
@@ -275,6 +275,9 @@ def compose(job, args, progress):
     sk = skeleton(r.shape[1])
     ground = args.get("groundMetres")
     mode = args.get("loopMode")
+    automatic = args.get("repair", False)
+    lock_feet = args.get("lockFeet", automatic and sk.name != "g1skel34")
+    repair = None
     loop = None
     if mode:
         progress("checking cyclic pose and velocity")
@@ -292,9 +295,20 @@ def compose(job, args, progress):
         blend = args.get("loopBlendFrames", min(12, len(r)//2))
         loop = dict(search=selected, blendFrames=blend, periodFrames=len(r)-1, terminalClosureKey=True,
                     before=cycle_evidence(pose_tracks(r, p, sk, FPS, ground), sk, FPS, mode))
-        r, p = close_cycle(r, p, mode, blend)
+        r, p = close_cycle(r, p, "travel" if automatic or lock_feet else mode, blend)
     if "expectedFrames" in args and args["expectedFrames"] != len(r):
         raise ValueError(f"Expected {args['expectedFrames']} frames after blending, got {len(r)}")
+    if automatic or lock_feet:
+        progress("checking bounded repairs against the original support intervals")
+        r, p, repair, support = repair_motion(r, p, sk, ground=ground, automatic=automatic,
+                                               lock_feet=lock_feet, blend=blend if mode else None)
+        # Check support in the travelling frame. A stationary loop intentionally
+        # moves its stance feet relative to world space.
+        ramp = np.zeros_like(p)
+        if mode == "inPlace":
+            ramp = np.linspace(0., 1., len(r))[:, None]*(p[-1]-p[0])
+            p = p-ramp
+            p[-1] = p[0]
     targets = args.get("targets")
     if targets:
         progress("solving wrist and ankle targets")
@@ -315,9 +329,10 @@ def compose(job, args, progress):
     motion = {key: value[:frames] for key, value in motion.items()}
     if not all(torch.isfinite(x).all() for x in motion.values()):
         raise ValueError("Invalid derived channels")
-    if ground is not None and ground != 0:
-        # Use the same reference plane for the saved channels, reported evidence and seam checks.
-        contact = pose_tracks(r[:frames], p[:frames], sk, FPS, ground)["foot_contacts"]
+    if frames < 5 or ground is not None and ground != 0:
+        # Keep the reported reference plane and exclude the temporary smoothing padding.
+        contact = pose_tracks(motion["local_rot_mats"].numpy(), motion["root_positions"].numpy(),
+                              sk, FPS, ground)["foot_contacts"]
         motion["foot_contacts"] = torch.as_tensor(contact, dtype=motion["foot_contacts"].dtype)
     save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {key: value.numpy() for key, value in motion.items()}
@@ -331,6 +346,12 @@ def compose(job, args, progress):
         report["targets"] = target_evidence(values, sk, targets)
         for row, initial in zip(report["targets"], original):
             row.update(beforeMetres=initial["errorMetres"], reachClamped=initial["reachClamped"])
+    if repair:
+        # Include the final quantized result and any explicit target overrides.
+        delivered = pose_tracks(values["local_rot_mats"], values["root_positions"]+ramp, sk, FPS, ground)
+        repair["delivered"] = repair_metrics(delivered, sk, support, ground)
+        repair["removedTravelMetres"] = ramp[-1].tolist()
+        report["repair"] = repair
     save(job / "edit.json", report)
     if unreal:
         progress("preparing UE animation")

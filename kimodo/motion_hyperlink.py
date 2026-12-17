@@ -22,7 +22,7 @@ def capabilities():
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
                                   motionAnalysis=True, phaseSearch=True, motionLoop=True, masterIntegrity=True,
-                                  effectorTargets=True,
+                                  effectorTargets=True, footLock=True, motionRepair=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
@@ -329,6 +329,8 @@ def describe(job, operation, args, result, hashes):
                 item.update(metrics=result["metrics"], profile=result["profile"])
                 if "loop" in result:
                     item["loop"] = result["loop"]
+                if "repair" in result:
+                    item["repair"] = result["repair"]
                 if "targets" in result:
                     item["targets"] = result["targets"]
                     passed = all(row["passed"] for row in result["targets"])
@@ -387,6 +389,6 @@ def describe(job, operation, args, result, hashes):
         manifest["settings"] = {k: args[k] for k in ("alignHeading", "stabilizeFeet", "rootMotion", "blender",
                                                      "phaseSearchFrames", "groundMetres", "loopMode",
                                                      "loopBlendFrames", "blendFrames", "searchFrames",
-                                                     "expectedFrames", "targets") if k in args}
+                                                     "expectedFrames", "targets", "lockFeet", "repair") if k in args}
         manifest["settings"]["unreal"] = result["unreal"]
     return manifest

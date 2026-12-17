@@ -103,8 +103,11 @@ def evidence(data, sk, start=0, end=None, *, fps=30, ground=None):
             or np.max(np.abs(p)) > 1e5 or np.max(np.abs(r)) > 1.01):
         raise ValueError("Invalid evidence interval")
     step = np.linalg.norm(np.diff(p, axis=0), axis=-1)
-    trace = np.sum(r[:-1] * r[1:], axis=(-2, -1))
-    angles = np.degrees(np.arccos(np.clip((trace - 1) / 2, -1, 1)))
+    # atan2 avoids spurious motion on a constant, float32-quantized orientation.
+    delta = r[:-1].swapaxes(-1, -2) @ r[1:]
+    trace = np.trace(delta, axis1=-2, axis2=-1)
+    twist = delta[..., (2, 0, 1), (1, 2, 0)] - delta[..., (1, 2, 0), (2, 0, 1)]
+    angles = np.degrees(np.arctan2(np.linalg.norm(twist, axis=-1), trace-1.))
     def pair(i):
         a = start + int(i)
         return [a, a + 1]

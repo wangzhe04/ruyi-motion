@@ -113,6 +113,10 @@ def string(description):
 
 
 BOOL = {"type": "boolean"}
+REPAIR = dict(BOOL, description="Try guarded root spike smoothing, floor correction with groundMetres "
+              "and human foot locking. Inspect the repair report for accepted, skipped and rejected stages.")
+FOOT_LOCK = dict(BOOL, description="Human ankle and toe stance IK. Default false, true for human repair. "
+                 "Set false explicitly for root-only repair.")
 FILE = string("Relative path from kimodo_info, e.g. inbox/a.npz or jobs/<id>/01/motion.npz")
 ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
 TYPES = ("root2d", "fullbody", "left-hand", "right-hand", "left-foot", "right-foot", "end-effector")
@@ -189,6 +193,7 @@ tool("motion_loop", "Create a 30 fps loop from one Kimodo NPZ. Matches endpoint 
      "Includes one terminal closure key. inPlace removes horizontal drift. travel keeps it. "
      "Optional source window search at 30 fps only. Poll kimodo_status.", {
          **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND,
+         "repair": REPAIR, "lockFeet": FOOT_LOCK,
          "blendFrames": number(3, 120), "searchFrames": number(0, 60), "expectedFrames": number(6, 3600),
          "unreal": BOOL, "blender": BOOL, "rootMotion": enum("travel", "inPlace", "pelvis")}, ["source", "loopMode"])
 tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer original Kimodo motion.npz "
@@ -203,6 +208,7 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
              required=["source"], additionalProperties=False), 24),
          "blendFrames": number(3, 120), "alignHeading": BOOL, "stabilizeFeet": BOOL,
          "phaseSearchFrames": dict(number(0, 30), description="Search within the overlap for a better fade phase. Preserves length."),
+         "repair": REPAIR, "lockFeet": FOOT_LOCK,
          "targets": dict(TARGETS, description="Human wrist and ankle IK targets. Output frames at 30 fps. "
                          "World coordinates in metres, Y up. Inspect final errors and effector_targets."),
          "groundMetres": GROUND,
