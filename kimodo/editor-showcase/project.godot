@@ -1,0 +1,20 @@
+; Generated showcase template for verify_editor_showcase.py.
+config_version=5
+
+[application]
+config/name="Ruyi Motion | Character Review"
+run/main_scene="res://main.tscn"
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0.052, 0.09, 0.14, 1)
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+
+[rendering]
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+anti_aliasing/quality/msaa_3d=2
+environment/defaults/default_clear_color=Color(0.05, 0.09, 0.14, 1)

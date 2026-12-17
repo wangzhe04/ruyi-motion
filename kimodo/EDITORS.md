@@ -144,3 +144,20 @@ node dev-harness/ruyi-hyperlink-editors.e2e.js <测试注册目录> <源作业ID
 ```
 
 旧版原生导入的本机测试覆盖 UE5.5 的 Manny、Quinn，Godot 4.5.1、4.7.2 及 bpy 4.5.3。回读确认原生骨骼、时间与抽样姿态。默认 Godot 和 Blender 输出保留导入骨架。使用 Godot 的 `--character` 时改用已有的角色实例。仍需实际检查蒙皮变形、碰撞、足部接触质量、项目内控制器和艺术观感。
+
+## 6. 用本机动作生成可运行的 Godot 审片工程
+
+在源码的 `kimodo` 目录使用带 Kimodo、bpy 的 Motion Python 运行库。准备至少两段你有权使用的完整人形 NPZ，指定两个独立且尚未创建的目录。命令会先构造一套原创蒙皮角色，再通过隔离的 MCP 进程逐段拼接、重定向、导入、组装，检查重试和回读，最后独立加载输出工程，测试时间线、逐帧定位、信息层及镜头。
+
+```powershell
+$godot = 'D:\Godot\Godot_v4.7.2-stable_win64.exe'
+& $python -I -B -X utf8 verify_editor_showcase.py --editor $godot --stage 'D:\Temp\ReviewStage' --output 'D:\Review\Godot' --blend-frames 8 'Idle=D:\Actions\idle.npz' 'Walk=D:\Actions\walk.npz' 'Return=D:\Actions\idle.npz'
+```
+
+`--stage` 保留测试项目、源动作副本、授权和本机作业记录，切勿分发。确认素材权限后只分享 `--output` 里的独立工程。工程中的 `README.md` 说明复用方式。交互审片时可以拖动时间线、暂停和逐帧检查、环绕观察角色。录制时加 `-- --capture` 让每个渲染帧对应一个动作帧。
+
+```powershell
+$game = 'D:\Review\Godot'
+$frames = (Get-Content -Raw "$game\review.json" | ConvertFrom-Json).framesChecked
+& $godot --path $game --resolution 1920x1080 --fixed-fps 30 --write-movie 'D:\Review\frame.png' --quit-after $frames -- --capture
+```
