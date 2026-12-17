@@ -103,6 +103,37 @@ class FootLock(unittest.TestCase):
         self.assertEqual(result["footLock"]["reason"], "no_extra_drift")
         self.assertEqual(result["tracks"], self.plain()["tracks"])
 
+    def test_compose_and_hyperlink_seams_protect_only_the_transition_and_neighbours(self):
+        for boundary in (dict(frames=4), dict(endExclusive=21), dict(frames=4, endExclusive=21)):
+            self.status["result"]["seams"] = [dict(startFrame=17, **boundary)]
+            protected = lock._protected(self.status, 41)
+            self.assertEqual(np.flatnonzero(protected).tolist(), [0, 16, 17, 18, 19, 20, 21, 40])
+            for start, end, applied in ((0, 14, True), (7, 28, False), (24, 40, True)):
+                with self.subTest(boundary=boundary, start=start, end=end):
+                    self.data["foot_contacts"][:] = 0
+                    self.data["foot_contacts"][start:end, 2] = 1
+                    result = self.corrected()
+                    self.assertEqual(result["footLock"]["status"], "applied" if applied else "skipped")
+                    for old, new in zip(self.plain()["tracks"], result["tracks"]):
+                        self.assertEqual(old["rotations"][16:22], new["rotations"][16:22])
+        self.status["result"]["seams"] = [dict(startFrame=0, frames=2), dict(startFrame=39, endExclusive=41)]
+        self.assertEqual(np.flatnonzero(lock._protected(self.status, 41)).tolist(), [0, 1, 2, 38, 39, 40])
+
+    def test_invalid_seam_evidence_disables_corrections(self):
+        for seams in (None, {}, [None], [{}], [dict(startFrame=-1, frames=1)], [dict(startFrame=1)],
+                      [dict(startFrame=1, frames=0)], [dict(startFrame=True, frames=4)],
+                      [dict(startFrame=1, frames=False)], [dict(startFrame=1, frames=2.)],
+                      [dict(startFrame=1, frames=-2)], [dict(startFrame=40, frames=2)],
+                      [dict(startFrame=17, endExclusive=16)], [dict(startFrame=19, endExclusive=42)],
+                      [dict(startFrame=1, frames=2, endExclusive=5)], [dict(startFrame=1, endExclusive=None)],
+                      [dict(startFrame=2, frames=2), dict(startFrame=41, frames=1)]):
+            with self.subTest(seams=seams):
+                self.status["result"]["seams"] = seams
+                self.assertTrue(lock._protected(self.status, 41).all())
+        result = self.corrected()
+        self.assertEqual(result["footLock"]["reason"], "protected")
+        self.assertEqual(result["tracks"], self.plain()["tracks"])
+
     def test_no_out_of_window_corrections_on_an_adjacent_singleton(self):
         self.data["foot_contacts"][28, 3] = 1
         self.assertEqual(self.corrected()["footLock"]["status"], "applied")

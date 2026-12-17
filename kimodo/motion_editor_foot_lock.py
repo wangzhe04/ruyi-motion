@@ -24,6 +24,27 @@ def _metrics(points, runs, up):
     return np.asarray(out)
 
 
+def _seam_window(seam, frames):
+    """Compose saves a length. HyperLink records the equivalent exclusive end."""
+    if not isinstance(seam, dict):
+        return None
+    start = seam.get("startFrame")
+    if type(start) is not int or not 0 <= start < frames:
+        return None
+    end = seam.get("endExclusive")
+    if "frames" in seam:
+        length = seam["frames"]
+        if type(length) is not int or length <= 0:
+            return None
+        if "endExclusive" not in seam:
+            end = start + length
+        elif end != start + length:
+            return None
+    if type(end) is not int or not start < end <= frames:
+        return None
+    return slice(max(0, start-1), min(frames, end+1))
+
+
 def _protected(status, frames):
     protected = np.zeros(frames, bool)
     protected[[0, -1]] = True
@@ -40,8 +61,14 @@ def _protected(status, frames):
         protected[[1, -2]] = True
     for target in data.get("targets", ()):
         protected[target["frame"]] = True
-    for seam in data.get("seams", ()):
-        protected[max(0, seam["startFrame"]-1):seam.get("endExclusive", frames)+1] = True
+    seams = data.get("seams", ())
+    if not isinstance(seams, (tuple, list)):
+        return np.ones(frames, bool)
+    for seam in seams:
+        window = _seam_window(seam, frames)
+        if window is None:
+            return np.ones(frames, bool)
+        protected[window] = True
     for family in ("space", "scene"):
         if family in data:
             rows = data[family].get("constraints")
