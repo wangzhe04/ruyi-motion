@@ -31,6 +31,7 @@ def capabilities():
                                   effectorTargets=True, footLock=True, motionRepair=True, seamRepair=True,
                                   timing=True, cpuLane=True, motionV2=True, candidateProfile=True,
                                   generationFingerprint=True, contactEvidence=True,
+                                  sceneConstraints=True, sceneRepair=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
@@ -123,7 +124,7 @@ def master_receipt(job, status, digest):
             raise ValueError("Master changed")
     checks = [c for c in manifest["checks"] if c["name"] in (
         "seam_sliding", "numerical_quality", "outside_unchanged", "unselected_unchanged", "effector_targets",
-        "preview_unavailable")]
+        "preview_unavailable", "scene_constraints")]
     checks.extend([dict(name="artifact_integrity", status="passed"),
                    dict(name="master_integrity", status="passed"),
                    dict(name="auxiliary_integrity", status="not_verified")])
@@ -340,6 +341,8 @@ def describe(job, operation, args, result, hashes):
             if operation in ("motion_compose", "motion_loop"):
                 from compose import skeleton
                 item.update(metrics=result["metrics"], profile=result["profile"])
+                if "scene" in result:
+                    item["scene"] = result["scene"]
                 if "loop" in result:
                     item["loop"] = result["loop"]
                 if "repair" in result:
@@ -383,8 +386,15 @@ def describe(job, operation, args, result, hashes):
         manifest["timeline"] = timeline(result)
     if operation == "motion_analyze":
         manifest["analysis"] = result
-        if result["status"] != "measured":
-            checks.append(dict(name="analysis_limits", status=result["status"]))
+        numeric_status = result.get("numericStatus", result["status"])
+        if numeric_status != "measured":
+            checks.append(dict(name="analysis_limits", status=numeric_status))
+    if operation in ("motion_analyze", "motion_compose", "motion_loop") and "scene" in args:
+        scene = result["scene"]
+        if (len(scene["constraints"]) != len(args["scene"])
+                or scene["status"] not in ("passed", "failed", "inconclusive")):
+            raise ValueError("Missing scene constraint measurements")
+        checks.append(dict(name="scene_constraints", status=scene["status"]))
     if operation in ("motion_editor_import", "motion_editor_playback"):
         manifest["editor"] = result
         checks.append(dict(name="editor_asset_reload", status="passed"))
@@ -409,6 +419,6 @@ def describe(job, operation, args, result, hashes):
                                                      "phaseSearchFrames", "groundMetres", "loopMode",
                                                      "loopBlendFrames", "blendFrames", "searchFrames",
                                                      "expectedFrames", "targets", "lockFeet", "repair",
-                                                     "repairSeams") if k in args}
+                                                     "repairSeams", "scene", "repairScene") if k in args}
         manifest["settings"]["unreal"] = result["unreal"]
     return manifest
