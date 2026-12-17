@@ -20,6 +20,11 @@ def _vector(value):
 def _constraint(raw, index, offset, stop):
     start, end = raw.get("startFrame", offset), raw.get("endFrame", stop)
     radius, tolerance = raw.get("radiusMetres", 0.), raw.get("toleranceMetres", .005)
+    if (type(start) is int and type(end) is int and 0 <= start < 9600 and 0 < end <= 9600
+            and start >= end and ("startFrame" not in raw or "endFrame" not in raw)):
+        from motion_quality import TargetWindowError
+        metric = "sceneContactErrorMetres" if raw["mode"] == "contact" else "scenePenetrationMetres"
+        raise TargetWindowError("Scene window outside selected clip", metric=metric)
     if (type(start) is not int or type(end) is not int or not 0 <= start < end <= 9600
             or raw["joint"] not in JOINTS or raw["mode"] not in ("contact", "avoid")
             or not 0 <= radius <= .25 or not 0 <= tolerance <= .25):
@@ -270,6 +275,9 @@ def repair_scene(r, p, sk, args, *, support=None):
             clamped = solve_limb(proposal, original, sk, joint, scale*delta)
             actual = tracks(proposal)
             reason = _guard(original, actual, sk, constraints, ground)
+            if not reason and "space" in args:
+                from motion_space import guard
+                reason = guard(original, actual, sk, args["space"])
             if reason:
                 continue
             moved = np.linalg.norm(points-actual["posed_joints"][:, idx], axis=1)
