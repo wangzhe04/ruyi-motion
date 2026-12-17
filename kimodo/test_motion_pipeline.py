@@ -84,6 +84,22 @@ class PipelineTests(unittest.TestCase):
         self.assertAlmostEqual(done["result"]["metrics"]["maxContactDriftMetres"], .12)
         self.assertEqual(done["result"]["issues"][0]["frames"], [0, 61])
 
+    def test_loop_and_recompose(self):
+        loop = self.terminal(self.call("motion_loop", source="inbox/pose.npz", loopMode="inPlace",
+                                       unreal=False, blender=False, expectedFrames=61))
+        item = next(a for a in loop["rlink"]["artifacts"] if a["role"] == "master")
+        self.assertEqual(item["loop"]["periodFrames"], 60)
+        self.assertAlmostEqual(item["loop"]["after"]["rootGapMetres"], 0.)
+        self.assertEqual(loop["rlink"]["timeline"]["ranges"][0]["sourceEnd"], 61)
+        source = dict(source=item["path"])
+        join = self.terminal(self.call("motion_compose", clips=[source, source], blendFrames=15,
+                                       phaseSearchFrames=6, blender=False, unreal=False,
+                                       expectedSources={item["path"]:item["sha256"]}))
+        seam = join["rlink"]["seams"][0]
+        self.assertEqual((seam["startFrame"], seam["endExclusive"]), (46, 61))
+        self.assertIn("phase", seam)
+        self.assertEqual(join["rlink"]["settings"]["phaseSearchFrames"], 6)
+
 
 if __name__ == "__main__":
     unittest.main()

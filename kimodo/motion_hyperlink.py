@@ -8,7 +8,7 @@ import tempfile
 
 SCHEMA = "ruyi.hyperlink.v1"
 SUBMIT = ("kimodo_generate", "kimodo_review", "kimodo_convert", "kimodo_score", "motion_compose", "motion_analyze",
-          "motion_editor_import")
+          "motion_editor_import", "motion_loop")
 SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 
 # Each worker owns exactly one job and one private copy of its named inputs.
@@ -21,7 +21,7 @@ def capabilities():
                 capabilities=dict(idempotencyKey=True, expectedSources=True, artifactHashes="sha256",
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
-                                  motionAnalysis=True,
+                                  motionAnalysis=True, phaseSearch=True, motionLoop=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
                                   editorGrants="local", cancel="cooperative"),
@@ -122,15 +122,22 @@ def checked_status(job, status):
     return status
 
 
-def seam_evidence(data, sk, seams):
+def seam_evidence(data, sk, seams, *, ground=None):
     from motion_quality import evidence
     result = []
     for seam in seams:
         start = seam["startFrame"]
         end = start + seam["frames"]
-        result.append(dict(startFrame=start, endExclusive=end,
-                           contactCorrectionMetres=seam["contactCorrectionMetres"],
-                           **evidence(data, sk, start, end)))
+        row = dict(startFrame=start, endExclusive=end,
+                   contactCorrectionMetres=seam["contactCorrectionMetres"],
+                   **evidence(data, sk, start, end, ground=ground))
+        if "phase" in seam:
+            row["phase"] = seam["phase"]
+        # Check the two transition boundaries as well as the interior overlap.
+        edge = evidence(data, sk, max(0, start-1), min(len(data["root_positions"]), end+1), ground=ground)
+        row["boundary"] = {k: edge[k] for k in ("maxRootAcceleration", "accelerationFrame", "peakPair",
+                                               "maxRootStepMetres", "peakRotationDegrees", "rotationPeakPair")}
+        result.append(row)
     return result
 
 
@@ -142,7 +149,7 @@ def outputs(operation, args, result):
         for index in range(result["samples"]):
             for name in ("motion.npz", "meta.json", "constraints.json", "motion_" + suffix):
                 yield f"{index+1:02d}/{name}"
-    elif operation == "motion_compose":
+    elif operation in ("motion_compose", "motion_loop"):
         yield from ("motion.npz", "edit.json")
         if result["unreal"]:
             yield from ("motion.ue.json", "Import_Ruyi.py")
@@ -220,7 +227,11 @@ def timeline(result):
         start = result["seams"][i-1]["startFrame"] if i else 0
         ranges.append(dict(source=clip["source"], sourceStart=clip["startFrame"], sourceEnd=clip["endFrame"],
                            sourceFps=clip["sourceFps"], startFrame=start, endExclusive=start+clip["frames"]))
-    return dict(fps=result["fps"], frameBase=0, endExclusive=True, blend="smoothstep", ranges=ranges)
+    info = dict(fps=result["fps"], frameBase=0, endExclusive=True, blend="smoothstep", ranges=ranges)
+    requested = [c["requestedRange"] for c in result["clips"] if "requestedRange" in c]
+    if requested:
+        info["requestedRanges"] = requested
+    return info
 
 def describe(job, operation, args, result, hashes):
     home = job.parent.parent
@@ -271,9 +282,12 @@ def describe(job, operation, args, result, hashes):
                     if candidate["candidate"] != index:
                         raise ValueError("Generated sample identity changed")
                     item.update({k: candidate[k] for k in ("seed", "batch", "sample", "batchSize", "metrics")})
-            if operation == "motion_compose":
+            if operation in ("motion_compose", "motion_loop"):
                 from compose import skeleton
-                seams = seam_evidence(data, skeleton(joints), result["seams"])
+                item.update(metrics=result["metrics"], profile=result["profile"])
+                if "loop" in result:
+                    item["loop"] = result["loop"]
+                seams = seam_evidence(data, skeleton(joints), result["seams"], ground=args.get("groundMetres"))
         elif review and role in ("proxy", "preview"):
             item.update(frames=review["frameCount"], fps=review["fps"],
                         skeleton="ruyi.motion.v1", joints=15, fidelity="proxy")
@@ -304,7 +318,7 @@ def describe(job, operation, args, result, hashes):
         checks.append(dict(name="ue_asset_reload", status="not_verified"))
     manifest = dict(schema=SCHEMA, profile="motion", operation=operation, sources=list(hashes), sourceHashes=hashes,
                     artifacts=items, checks=checks, seams=seams)
-    if operation == "motion_compose":
+    if operation in ("motion_compose", "motion_loop"):
         manifest["timeline"] = timeline(result)
     if operation == "motion_analyze":
         manifest["analysis"] = result
@@ -323,7 +337,10 @@ def describe(job, operation, args, result, hashes):
         checks.append(dict(name="outside_unchanged", status="passed"))
         if result["replaceRange"].get("bodyPart", "fullbody") != "fullbody":
             checks.append(dict(name="unselected_unchanged", status="passed"))
-    if operation == "motion_compose":
-        manifest["settings"] = {k: args[k] for k in ("alignHeading","stabilizeFeet","rootMotion","blender") if k in args}
+    if operation in ("motion_compose", "motion_loop"):
+        manifest["settings"] = {k: args[k] for k in ("alignHeading", "stabilizeFeet", "rootMotion", "blender",
+                                                     "phaseSearchFrames", "groundMetres", "loopMode",
+                                                     "loopBlendFrames", "blendFrames", "searchFrames",
+                                                     "expectedFrames") if k in args}
         manifest["settings"]["unreal"] = result["unreal"]
     return manifest

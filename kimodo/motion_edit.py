@@ -75,3 +75,112 @@ def verify_mask(source, output, spec):
             interval = slice(spec["startFrame"], spec["endFrame"])
             if original[interval, protected].tobytes() != output[key][interval, protected].tobytes():
                 raise ValueError("Protected joints changed: " + key)
+
+
+def transition(r, p, v, q, x, y, search, ground):
+    """Choose a smoothstep fade inside an existing overlap. Source intervals stay fixed."""
+    n = len(r)
+    frames = np.arange(n)
+    def confidence(feet):
+        speed = np.linalg.norm(np.gradient(feet, axis=0), axis=-1) * 30.
+        return np.clip(1-speed/.25, 0., 1.) * np.clip((ground+.16-feet[..., 1])/.08, 0., 1.)
+    mismatch = np.abs(confidence(x) - confidence(y)).mean(axis=1)
+    # Compare poses and velocities after heading alignment. The largest orientation error
+    # keeps a single hand or leg from disappearing in the 77-joint average.
+    trace = np.sum(r * v, axis=(-1, -2))
+    angle = np.arccos(np.clip((trace-1.)/2., -1., 1.))
+    velocity = np.linalg.norm(np.gradient(p-q, axis=0), axis=1) * 30.
+    cost = (2.*mismatch + .5*angle.max(axis=1) + .5*angle.mean(axis=1) +
+            np.minimum(2., velocity) + np.linalg.norm(x-y, axis=-1).mean(axis=1))
+    # A phase mismatch matters most at high blend speed. Penalize abrupt transitions.
+    def candidate(start, end):
+        t = np.clip((frames-start)/(end-1-start), 0., 1.)
+        w = t*t*(3-2*t)
+        score = float(np.dot(np.diff(w), .5*(cost[1:]+cost[:-1])) + .12*(n/(end-start)-1.))
+        return score, w, start, end
+    baseline = best = candidate(0, n)
+    minimum = max(3, (n+1)//2)
+    for left in range(min(search, n-minimum)+1):
+        for right in range(min(search, n-minimum-left)+1):
+            option = candidate(left, n-right)
+            if option[0] < best[0] - 1e-8:
+                best = option
+    return best[1][:,None], dict(offset=best[2], frames=best[3]-best[2],
+                                 scoreBefore=baseline[0], scoreAfter=best[0],
+                                 meanSupportMismatch=float(mismatch.mean()))
+
+
+def cycle_window(r, p, sk, fps, search, expected=None, ground=None, minimum=6):
+    """Search only the explicitly permitted start/end margins and honor an exact duration."""
+    from motion_quality import pose_tracks
+    from scipy.spatial.transform import Rotation
+    n = len(r)
+    if n < minimum:
+        raise ValueError("Loop too short for two disjoint boundary fades")
+    if not search:
+        return 0, n, None
+    data = pose_tracks(r, p, sk, fps, ground)
+    starts, ends = np.meshgrid(np.arange(min(search+1, n-minimum+1)),
+                               n-1-np.arange(min(search+1, n-minimum+1)), indexing="ij")
+    valid = ends-starts+1 >= minimum
+    if expected is not None:
+        valid &= ends-starts+1 == expected
+    if not valid.any():
+        raise ValueError("No permitted loop window matches expectedFrames")
+    first, last = starts[valid], ends[valid]
+    # Search in chunks rather than constructing one rotation matrix per window and bone.
+    dr = r[:-1].swapaxes(-1, -2) @ r[1:]
+    spin = Rotation.from_matrix(dr.reshape(-1, 3, 3)).as_rotvec().reshape(len(dr), r.shape[1], 3)
+    vel = np.diff(p, axis=0)*fps
+    contacts = data["foot_contacts"]
+    mismatch = (contacts[first] != contacts[last]).mean(axis=1)
+    score = mismatch + 3.*np.abs(p[first, 1]-p[last, 1]) + .25*np.linalg.norm(vel[first]-vel[last-1], axis=1)
+    score += .15*(first + n-1-last)/search
+    for index in range(0, len(score), 128):
+        s = slice(index, index+128)
+        a, b = first[s], last[s]
+        angle = np.arccos(np.clip((np.sum(r[a]*r[b], axis=(-1,-2))-1.)/2., -1., 1.))
+        spin_delta = np.linalg.norm(spin[a]-spin[b-1], axis=-1)
+        score[s] += angle.max(axis=1) + .5*angle.mean(axis=1) + .5*spin_delta.max(axis=1)
+    i = int(score.argmin())
+    a, b = int(first[i]), int(last[i]+1)
+    return a, b, dict(startTrim=a, endTrim=n-b, checked=len(score), score=float(score[i]),
+                      supportMismatch=float(mismatch[i]))
+
+
+def close_cycle(r, p, mode, blend):
+    """Keep one terminal closure key and match discrete angular and root velocities."""
+    from compose import mix, rotation_delta
+    from scipy.spatial.transform import Rotation
+    if mode not in ("travel", "inPlace") or not 3 <= blend <= len(r)//2:
+        raise ValueError("Loop needs two non-overlapping fades of at least 3 frames")
+    rots, root = r.copy(), p.copy()
+    travel = p[-1]-p[0]
+    travel[1] = 0.
+    ramp = np.linspace(0., 1., len(root))[:, None] * travel
+    root -= ramp
+    center = .5*(root[0]+root[-1])
+    speed = .5*((root[1]-root[0])+(root[-1]-root[-2]))
+    seam = mix(r[0], r[-1], .5)
+    angular = .5*(Rotation.from_matrix(r[0].swapaxes(-1,-2) @ r[1]).as_rotvec() +
+                  Rotation.from_matrix(r[-2].swapaxes(-1,-2) @ r[-1]).as_rotvec())
+    steps = np.arange(blend)
+    x = np.clip((steps-1)/(blend-2), 0., 1.)
+    influence = 1.-x*x*(3.-2.*x)
+    # The slope correction is exact on the first neighbor and saturates farther from the seam.
+    offset = np.where(steps == 0, 0., 2.-np.exp(-.7*(steps-1)))
+    for direction in (1, -1):
+        idx = steps if direction > 0 else len(root)-1-steps
+        segment = root[idx]
+        correction = center - segment[0] + offset[:,None] * (direction*speed - (segment[1]-segment[0]))
+        root[idx] = segment + influence[:,None]*correction
+        # Interpolate the residual, leaving an already closed, curved cycle untouched.
+        near = seam @ Rotation.from_rotvec(direction*angular).as_matrix()
+        e0, e1 = rotation_delta(r[idx[:2]], np.stack((seam, near)), continuous=True)
+        error = (e0 + offset[:, None, None]*(e1-e0)) * influence[:, None, None]
+        rots[idx] = r[idx] @ Rotation.from_rotvec(error.reshape(-1, 3)).as_matrix().reshape(r[idx].shape)
+    if mode == "travel":
+        root += ramp
+    rots[0] = rots[-1] = seam
+    root[-1] = root[0] + (travel if mode == "travel" else 0.)
+    return rots, root

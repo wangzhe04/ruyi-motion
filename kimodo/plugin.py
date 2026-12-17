@@ -185,17 +185,26 @@ tool("motion_analyze", "Measure a Kimodo NPZ without changing it. CPU only. Opti
          **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND, "targets": TARGETS,
          "limits": dict(type="object", minProperties=1, additionalProperties=False,
                         properties={k: number(0, upper, "number") for k, upper in LIMITS.items()})}, ["source"])
+tool("motion_loop", "Create a 30 fps loop from one Kimodo NPZ. Matches endpoint poses and velocities. "
+     "Includes one terminal closure key. inPlace removes horizontal drift. travel keeps it. "
+     "Optional source window search at 30 fps only. Poll kimodo_status.", {
+         **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND,
+         "blendFrames": number(3, 120), "searchFrames": number(0, 60), "expectedFrames": number(6, 3600),
+         "unreal": BOOL, "blender": BOOL, "rootMotion": enum("travel", "inPlace", "pelvis")}, ["source", "loopMode"])
 tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer original Kimodo motion.npz "
      "over 15-point motion.json from kimodo_review (video pose estimate). One clip exports, 2+ crossfade "
      "with quaternion blending. Source frames zero-based, endFrame exclusive. Output motion.npz at 30 fps, "
-     "full.blend and source.fbx. UE5 Manny/Quinn: run Import_Ruyi.py beside motion.ue.json on the selected "
-     "Skeletal Mesh. G1 only combines with G1, without UE. Poll kimodo_status.", {
+     "full.blend and source.fbx. For native assets use motion_editor_import after local authorization. "
+     "G1 only combines with G1, without UE. Poll kimodo_status.", {
          "clips": array(dict(type="object", properties={
              "source": FILE, "startFrame": number(0, 9599), "endFrame": number(3, 9600),
              "sourceFps": number(1, 240, "number"),
              "blendFrames": dict(number(3, 120), description="Override overlap into this clip after resampling.")},
              required=["source"], additionalProperties=False), 24),
          "blendFrames": number(3, 120), "alignHeading": BOOL, "stabilizeFeet": BOOL,
+         "phaseSearchFrames": dict(number(0, 30), description="Search within the overlap for a better fade phase. Preserves length."),
+         "groundMetres": GROUND,
+         "loopMode": LOOP_MODE, "loopBlendFrames": number(3, 120),
          "expectedFrames": dict(number(3, 3600), description="Reject if the output duration changes (30 fps)."),
          "unreal": BOOL, "blender": BOOL,
          "rootMotion": dict(enum("travel", "inPlace", "pelvis"),
@@ -339,11 +348,15 @@ def submit(name, args, expected, job):
     elif name == "kimodo_score":
         for path in args["motions"]:
             source(path, {".npz"})
-    elif name == "motion_analyze":
+    elif name in ("motion_analyze", "motion_loop"):
         source(args["source"], {".npz"})
+        if args.get("searchFrames") and args.get("sourceFps", 30) != 30:
+            raise ValueError("searchFrames requires a 30 fps source")
         if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
             raise ValueError("Supply groundMetres to measure penetration")
     elif name == "motion_compose":
+        if args.get("loopBlendFrames") and "loopMode" not in args:
+            raise ValueError("loopBlendFrames requires a loopMode")
         if "blendFrames" in args["clips"][0]:
             raise ValueError("First clip has no incoming transition")
         for clip in args["clips"]:

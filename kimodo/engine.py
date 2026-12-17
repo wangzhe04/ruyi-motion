@@ -311,9 +311,15 @@ def execute(job, operation, args, progress):
     elif operation == "motion_analyze":
         from motion_quality import analyze
         result = analyze(job, args, progress)
-    elif operation == "motion_compose":
+    elif operation in ("motion_compose", "motion_loop"):
         from compose import compose
-        result = compose(job, args, progress)
+        edit = args
+        if operation == "motion_loop":
+            source_spec = {k: args[k] for k in ("source", "sourceFps", "startFrame", "endFrame") if k in args}
+            edit = dict(args, clips=[source_spec])
+            if "blendFrames" in args:
+                edit["loopBlendFrames"] = args["blendFrames"]
+        result = compose(job, edit, progress)
     elif operation == "motion_editor_import":
         from motion_editor import deliver
         result = deliver(job, args, progress)

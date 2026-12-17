@@ -30,8 +30,8 @@ def skeleton(n):
     return build_skeleton(n)
 
 
-def mix(a, b, weight, *, continuous=False):
-    """Interpolate rotations. Across a seam keep the relative quaternion branch continuous."""
+def rotation_delta(a, b, *, continuous=False):
+    """Relative rotation vectors on an optional continuous branch across the seam."""
     relative = a.swapaxes(-1, -2) @ b
     delta = Rotation.from_matrix(relative.reshape(-1, 3, 3))
     axis = delta.as_rotvec().reshape(*a.shape[:-2], 3)
@@ -44,6 +44,11 @@ def mix(a, b, weight, *, continuous=False):
             direction = direction / np.maximum(np.linalg.norm(direction, axis=1, keepdims=True), 1e-12)
             turns = np.rint(np.sum((prev-current)*direction, axis=1, keepdims=True)/(2*np.pi))
             current += direction * (2*np.pi*turns)
+    return axis
+
+
+def mix(a, b, weight, *, continuous=False):
+    axis = rotation_delta(a, b, continuous=continuous)
     return a @ Rotation.from_rotvec((axis * weight).reshape(-1, 3)).as_matrix().reshape(a.shape)
 
 
@@ -179,7 +184,7 @@ def fk(r, p):
     return s.fk(torch.as_tensor(r, dtype=torch.float32), torch.zeros(len(r), 3))[1].numpy() + p[:, None, :]
 
 
-def stitch(a, b, overlap, align=True, stabilize=True):
+def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=0.):
     r, p = a
     v, q = b
     if not 3 <= overlap < min(len(p), len(q)):
@@ -199,18 +204,28 @@ def stitch(a, b, overlap, align=True, stabilize=True):
     q = q @ rot.T
     # Match the middle of both overlapping trajectories without flattening jumps.
     q[:, [0, 2]] += (p[mid-overlap] - q[mid])[[0, 2]]
-    t = np.linspace(0, 1, overlap)
-    w = (t*t*(3-2*t))[:, None]
-    blended = mix(r[-overlap:], v[:overlap], w[:, None], continuous=True)
-    root = p[-overlap:] * (1-w) + q[:overlap] * w
     feet = [s.bone_order_names.index(n) for n in s.foot_joint_names]
-    pos = fk(blended, root)[:, feet]
     y = fk(v[:overlap], q[:overlap])[:, feet]
     x = x[:, feet]
+    phase = None
+    if phase_search:
+        from motion_edit import transition
+        w, phase = transition(r[-overlap:], p[-overlap:], v[:overlap], q[:overlap], x, y, phase_search, ground)
+    else:
+        t = np.linspace(0, 1, overlap)
+        w = (t*t*(3-2*t))[:, None]
+    # Unwrap only the active fade, so a turn before the fade cannot force an extra rotation.
+    start, stop = (phase["offset"], phase["offset"]+phase["frames"]) if phase else (0, overlap)
+    blended = r[-overlap:].copy()
+    active = slice(start, stop)
+    blended[active] = mix(blended[active], v[active], w[active, None], continuous=True)
+    blended[stop-1:] = v[stop-1:overlap]
+    root = p[-overlap:] * (1-w) + q[:overlap] * w
+    pos = fk(blended, root)[:, feet]
     # Fit a bounded horizontal correction to planted contacts. Preserve endpoint velocities.
     def planted(f):
         speed = np.linalg.norm(np.gradient(f, axis=0), axis=-1) * FPS
-        return np.clip(1-speed/.25, 0, 1) * np.clip((.16-f[..., 1])/.08, 0, 1)
+        return np.clip(1-speed/.25, 0, 1) * np.clip((ground+.16-f[..., 1])/.08, 0, 1)
     ca, cb = planted(x)*(1-w), planted(y)*w
     displacement = ((x-pos)*ca[..., None] + (y-pos)*cb[..., None]).sum(1)
     correction = displacement / np.maximum((ca+cb).sum(1, keepdims=True), 1.)
@@ -224,11 +239,17 @@ def stitch(a, b, overlap, align=True, stabilize=True):
         np.degrees(np.arctan2(np.sin(angle), np.cos(angle)))), 3),
         maxRootStepMetres=float(np.linalg.norm(np.diff(root, axis=0), axis=1).max()),
         contactCorrectionMetres=float(np.linalg.norm(correction, axis=1).max()) if stabilize else 0.)
+    if phase:
+        phase["startFrame"] = seam["startFrame"] + phase.pop("offset")
+        phase["endExclusive"] = phase["startFrame"] + phase.pop("frames")
+        seam["phase"] = phase
     return (np.concatenate((r[:-overlap], blended, v[overlap:])),
             np.concatenate((p[:-overlap], root, q[overlap:]))), seam
 
 
 def compose(job, args, progress):
+    from motion_edit import close_cycle, cycle_window
+    from motion_quality import cycle_evidence, evidence, motion_profile, pose_tracks
     edits, seams = [], []
     for i, spec in enumerate(args["clips"]):
         progress(f"reading clip {i+1}")
@@ -248,11 +269,32 @@ def compose(job, args, progress):
         if len(p) + len(q) - overlap > MAX_FRAMES:
             raise ValueError("Maximum length is 3600 output frames")
         (r, p), seam = stitch((r, p), (v, q), overlap, args.get("alignHeading", True),
-                              args.get("stabilizeFeet", True))
+                              args.get("stabilizeFeet", True), phase_search=args.get("phaseSearchFrames", 0),
+                              ground=args.get("groundMetres", 0.))
         seams.append(seam)
+    sk = skeleton(r.shape[1])
+    ground = args.get("groundMetres")
+    mode = args.get("loopMode")
+    loop = None
+    if mode:
+        progress("checking cyclic pose and velocity")
+        search = args.get("searchFrames", 0)
+        if search and (len(edits) != 1 or edits[0]["sourceFps"] != FPS):
+            raise ValueError("searchFrames needs one native 30 fps clip")
+        begin, stop, selected = cycle_window(r, p, sk, FPS, search, args.get("expectedFrames"), ground,
+                                             2 * args.get("loopBlendFrames", 3))
+        if selected:
+            edits[0]["requestedRange"] = dict(source=edits[0]["source"], sourceFps=FPS,
+                                               sourceStart=edits[0]["startFrame"], sourceEnd=edits[0]["endFrame"])
+            edits[0].update(startFrame=edits[0]["startFrame"]+begin, endFrame=edits[0]["startFrame"]+stop,
+                            frames=stop-begin)
+            r, p = r[begin:stop], p[begin:stop]
+        blend = args.get("loopBlendFrames", min(12, len(r)//2))
+        loop = dict(search=selected, blendFrames=blend, periodFrames=len(r)-1, terminalClosureKey=True,
+                    before=cycle_evidence(pose_tracks(r, p, sk, FPS, ground), sk, FPS, mode))
+        r, p = close_cycle(r, p, mode, blend)
     if "expectedFrames" in args and args["expectedFrames"] != len(r):
         raise ValueError(f"Expected {args['expectedFrames']} frames after blending, got {len(r)}")
-    sk = skeleton(r.shape[1])
     unreal = args.get("unreal", r.shape[1] != 34)
     if unreal and r.shape[1] == 34:
         raise ValueError("G1 is not a UE humanoid. Use unreal=false.")
@@ -266,9 +308,18 @@ def compose(job, args, progress):
     motion = {key: value[:frames] for key, value in motion.items()}
     if not all(torch.isfinite(x).all() for x in motion.values()):
         raise ValueError("Invalid derived channels")
+    if ground is not None and ground != 0:
+        # Use the same reference plane for the saved channels, reported evidence and seam checks.
+        contact = pose_tracks(r[:frames], p[:frames], sk, FPS, ground)["foot_contacts"]
+        motion["foot_contacts"] = torch.as_tensor(contact, dtype=motion["foot_contacts"].dtype)
     save_kimodo_npz(str(job / "motion.npz"), motion)
+    values = {key: value.numpy() for key, value in motion.items()}
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
-                  rootMotion=args.get("rootMotion", "travel"), unreal=unreal)
+                  rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
+                  metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))
+    if loop:
+        loop["after"] = cycle_evidence(values, sk, FPS, mode)
+        report["loop"] = loop
     save(job / "edit.json", report)
     if unreal:
         progress("preparing UE animation")

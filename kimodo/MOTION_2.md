@@ -70,3 +70,22 @@
 '{"source":"inbox/walk.npz","loopMode":"travel"}' | & .\runtime\python.exe -I -X utf8 plugin.py cli motion_analyze
 '{"id":"0123456789abcdef0123456789abcdef","wait":5}' | & .\runtime\python.exe -I -X utf8 plugin.py cli kimodo_status
 ```
+
+## 步态对齐与循环制作
+
+`motion_compose` 支持在原本的重叠段内设置 `phaseSearchFrames`（默认 0，上限 30）。根据双方预测支撑脚、姿势和速度差挑选淡入淡出时段，保留区间长度和源映射。接缝的 `phase.startFrame`、`phase.endExclusive` 记录实际混合区间，`scoreBefore`、`scoreAfter` 仅用来比较同一接缝内的窗口。另有 `boundary` 包含接缝外各一帧的峰值，便于定位边界抖动。可以用 `expectedFrames` 锁定整段输出长度。
+
+`motion_loop` 对单个 NPZ 制作循环。以下示例要求 61 帧成片，允许在两侧各去掉不超过 8 帧，保留水平移动。可配合 `expectedSources` 固定原始动作版本。
+
+```json
+{
+  "source":"inbox/walk.npz","startFrame":0,"endFrame":72,
+  "loopMode":"travel","searchFrames":8,"blendFrames":10,
+  "expectedFrames":61,"blender":false,"unreal":false
+}
+```
+
+- `searchFrames` 仅支持 30 fps 输入，省略时不裁剪。检索比较首尾姿势、支撑、速度和高度，报告列出裁剪和候选窗口数。`rlink.timeline.requestedRanges` 保留搜索前源区间，`ranges` 为实际取用的部分。搜索范围无法满足长度时会拒绝生成。
+- `blendFrames` 指每端的平滑范围（至少 3 帧，两端不可相交）。采用相对旋转校正并匹配首尾速度。也可直接在 `motion_compose` 传 `loopMode` 和 `loopBlendFrames` 制作整段循环，此时普通的 `blendFrames` 仍代表接缝重叠范围。
+- `loopMode` 选 `travel` 保留水平位移，`inPlace` 按时间从根轨迹减去水平行程。后者的支撑脚会相对世界地面移动，应配合角色移动速度检查。UE 导出的 `rootMotion` 另行设置。
+- 循环包含一个终止关键帧。61 帧在 30 fps 下的周期为 60 帧，即 2 秒，串联时应去掉重复边界。检查 `loop.before` 和 `loop.after` 的旋转、脚部位置、接触和速度差。端点匹配无法排除过渡区内的扭曲，应复查前后若干帧。
