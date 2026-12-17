@@ -224,8 +224,24 @@ func verify(rig: Node3D) -> Dictionary:
 	var result: Dictionary = motion.targetRig
 	result["maxPositionErrorMetres"] = position_error
 	result["maxRotationErrorDegrees"] = rotation_error
-	return {"phase": request.phase, "frames": request.frames, "tracks": animation.get_track_count(),
+	var response := {"phase": request.phase, "frames": request.frames, "tracks": animation.get_track_count(),
 		"posesVerified": true, "targetRig": result}
+	# Return just the small set of requested positions on reload. The Python
+	# worker consumes them from its temporary directory, never the journal.
+	if request.phase == "reload" and request.has("comparisonBones"):
+		var rows := []
+		for t in int(request.frames):
+			player.seek(t / 30.0, true)
+			bones.force_update_all_bone_transforms()
+			var row := []
+			for index in request.comparisonBones:
+				var point := bones.get_bone_global_pose(int(index)).origin
+				if not point.is_finite():
+					return {}
+				row.append([point.x, point.y, point.z])
+			rows.append(row)
+		response.comparisonPoints = rows
+	return response
 
 
 func source_animation(clip: Dictionary) -> Animation:

@@ -170,6 +170,13 @@ class NativeEditors(unittest.TestCase):
         self.assertLessEqual(report["targetRig"]["maxRotationErrorDegrees"], .25)
         self.assertGreater(report["targetRig"]["scale"], 1.02)
         self.assertGreater(len(report["sampledFrames"]), 3)
+        comparison = report["targetRig"]["comparison"]
+        self.assertEqual(comparison["schema"], "ruyi.motion.rig-comparison.v1")
+        self.assertEqual(comparison["framesChecked"], report["frames"])
+        self.assertLessEqual(comparison["nativePositionMaxMetres"], .002)
+        self.assertGreater(comparison["wristOffsetP95Metres"], 0.)
+        self.assertNotIn("comparisonPoints", json.dumps(result))
+        self.assertNotIn("comparisonBones", json.dumps(result))
         self.assertEqual(self.tool("motion_editor_inspect", project=alias, asset=report["asset"])["verifiedAsset"],
                          report)
         print("Retarget", report["targetRig"], flush=True)
@@ -280,6 +287,7 @@ class NativeEditors(unittest.TestCase):
                     mapping=mapping, root_motion="inPlace")
         third = self.import_character("stationary")
         self.assertEqual(third["rlink"]["editor"]["targetRig"]["rootMotion"], "inPlace")
+        self.assertIsNone(third["rlink"]["editor"]["targetRig"]["comparison"]["targetDriftMetres"])
         other = self.tool("motion_editor_inspect", project="stationary")
         with self.assertRaises(RuntimeError):
             self.tool("motion_editor_playback", project="stationary", expectedRevision=other["revision"],

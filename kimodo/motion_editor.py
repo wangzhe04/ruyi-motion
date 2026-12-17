@@ -442,13 +442,15 @@ def prepare(tmp, request, hashes, master, job, grant):
     sk = read(tmp / "skeleton.json")
     if "rig" in grant:
         import motion_editor_rig as character
+        from motion_editor_comparison import Comparison
         rig = grant["rig"]
         if joints == 34:
             raise ValueError("Cannot retarget G1 to a humanoid character")
         result = character.retarget(data, sk, rig, request["samples"])
-        request.update(character=rig["character"], skeleton=rig["skeleton"])
+        comparison = Comparison(data, sk, rig, result)
+        request.update(character=rig["character"], skeleton=rig["skeleton"], comparisonBones=comparison.bones)
         write(tmp / "retarget.json", result)
-        return
+        return comparison
     posed = data["posed_joints"][request["samples"]]
     if request["engine"] == "blender":
         snapshot("full.blend")
@@ -540,7 +542,7 @@ def deliver(job, args, progress):
 
     with delivery_lock(ident), tempfile.TemporaryDirectory(dir=job) as work:
         tmp = Path(work)
-        prepare(tmp, request, hashes, master, job, grant)
+        comparison = prepare(tmp, request, hashes, master, job, grant)
         if verify_only:
             claim = verify_claim(args, expected, hashes, grant)
             if claim["samples"] != request["samples"]:
@@ -581,6 +583,7 @@ def deliver(job, args, progress):
             editor["verifyOnlyId"] = ident
         if "rig" in grant:
             editor["targetRig"] = reloaded["targetRig"]
+            editor["targetRig"]["comparison"] = comparison.report(reloaded.pop("comparisonPoints", None))
         check_asset(editor, job.name)
         write(job / "editor.json", editor)
         if verify_only:

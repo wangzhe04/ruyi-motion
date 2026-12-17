@@ -124,6 +124,19 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 & $python -I -X utf8 motion_editor.py playback hero "Idle=Ruyi_<待机资产ID>" "Walk=Ruyi_<行走资产ID>" --blend-frames 6
 ```
 
+### 角色导入后如何看足部和手腕
+
+带 `--character` 的 Godot 单动作导入与 `verifyOnlyId` 复核会在 `rlink.editor.targetRig.comparison` 返回只读诊断。旧版或未使用目标角色的回执可能没有此字段。各项距离单位为米，帧号从导入母片的第 0 帧起算。每段单独统计，重叠过渡需要另外审片。
+
+| 想确认的问题 | 读哪些字段 | 如何判断 |
+| --- | --- | --- |
+| 编辑器是否正确保存 | `framesChecked`、`nativePositionMaxMetres`、`nativePeakFrame` | 在重新打开的原生动画上逐帧读取髋、双腕、双踝及可用的脚趾。和目标骨架计划轨迹相比，任何位置误差大于 2 毫米都会阻止交付。全骨架旋转与位置仍在 `sampledFrames` 记录的至多 12 个关键时刻检查。 |
+| 人物比例对手脚的影响 | `wristOffsetP95Metres`、`ankleOffsetP95Metres` 和对应的 `OffsetMaxMetres`、`PeakSide`、`PeakFrame` | 源轨迹由局部旋转重算，统一朝向并按目标与源腿长之比缩放。比较两者相对各自髋骨的手腕、脚踝位置，便于发现够不到道具等问题。角色本身的身材差异也会影响读数。 |
+| 支撑期水平漂移 | `scaledSourceDriftMetres`、`targetDriftMetres`、`driftWindow`、`driftPeakFrame`、`driftPeakJoint` | 分别取源与目标在所有持续接触区间内相对该区间起点的最大水平偏移。两侧峰值可能落在不同窗口。回执给出目标峰值的关节和左闭右开区间。原地动作或没有连续两帧同一关节支撑时留空。 |
+| 支撑时高度变化 | `supportFrames`、`supportRuns`、`supportHeightP95Metres`、`supportHeightMaxMetres`、`supportPeakFrame`、`supportPeakJoint` | 依据源接触标签，在对应的目标踝或脚趾处计算相对自身静止姿势高度的绝对偏差。缺少该通道或映射时跳过。没有可用支撑时留空。 |
+
+接触标签是估计值。只有真实鞋底网格与场景地面才能确定穿透或悬空。历史 `targetRig.supportHeightP95Metres` 使用每个支撑帧最低点辅助整段高度校准，和新诊断逐通道的高度统计不同。诊断不改姿势、权重、动画或接触标签。
+
 ## 5. 验证
 
 安装目录的命令会实际执行 MCP 提交、回读、校验和重复请求测试。每个别名新建一个资产，请使用已授权的临时工程。
@@ -137,7 +150,7 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 ```powershell
 $env:RUYI_TEST_GODOT = 'D:\Godot\Godot_v4.7.2-stable_win64.exe'
 $env:RUYI_TEST_BLENDER = '1'
-& $python -I -B -X utf8 -c "import os,sys,unittest; sys.path.insert(0,os.getcwd()); unittest.main(module=None,argv=['unittest','test_motion_editor','test_motion_editor_rig','test_motion_editor_native'],verbosity=2)"
+& $python -I -B -X utf8 -c "import os,sys,unittest; sys.path.insert(0,os.getcwd()); unittest.main(module=None,argv=['unittest','test_motion_editor','test_motion_editor_rig','test_motion_editor_comparison','test_motion_editor_native'],verbosity=2)"
 ```
 
 工作台仓库的联调命令另测权限、缺失授权、错误版本和回执存储。请将占位符替换为**测试注册目录**和该安装里的实际 ID。
