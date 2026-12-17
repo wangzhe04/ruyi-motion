@@ -82,6 +82,10 @@ func _draw() -> void:
 	if transitioning:
 		panel(Rect2(48, 327, 91, 26), GOLD, 5)
 		text_at("过渡区间", 48, 346, bold, 15, Color("132130"), 91, HORIZONTAL_ALIGNMENT_CENTER)
+	if stage.details.get("loopAction", "") == action:
+		var offset := 151 if transitioning else 48
+		panel(Rect2(offset, 327, 91, 26), AQUA, 5)
+		text_at("循环修复", offset, 346, bold, 15, Color("132130"), 91, HORIZONTAL_ALIGNMENT_CENTER)
 	text_at("髋部水平速度", 51, 398, regular, 16, LIGHT)
 	text_at("%4.2f" % stage.speed(0, current), 48, 442, mono, 36, WHITE)
 	text_at("m/s", 148, 441, mono, 17, LIGHT)
