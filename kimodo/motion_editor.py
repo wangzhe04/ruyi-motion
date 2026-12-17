@@ -1,5 +1,6 @@
 """Local editor grants and guarded HyperLink project delivery. No CLI paths come from MCP."""
 import argparse
+from contextlib import contextmanager, suppress
 import json
 import math
 import os
@@ -93,6 +94,65 @@ def claim_for(ident, alias, grant, collection=False):
             or claim.get("project") != alias or claim.get("target") != target_revision(grant)):
         raise ValueError("Editor grant, target or ownership record changed")
     return claim
+
+
+@contextmanager
+def delivery_lock(ident, *, collection=False):
+    """Single writer per native destination, across MCP workers and local CLI invocations."""
+    from filelock import FileLock, Timeout
+    path = direct(journal_file(ident, collection).with_suffix(".lock"))
+    path.parent.mkdir(exist_ok=True)
+    if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
+        raise ValueError("Redirected delivery lock")
+    lock = FileLock(str(path))
+    try:
+        lock.acquire(timeout=0)
+    except Timeout as e:
+        raise ValueError("Editor delivery in progress. Inspect its status before retrying.") from e
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def invoke_creation(tmp, request, grant, output, claim, *, collection=False):
+    """Called under delivery_lock. Only a confirmed pre-write failure can reopen an intent."""
+    ident, alias = claim["id"], claim["project"]
+    initial = not journal_file(ident, collection).exists()
+    if not initial:
+        prior = claim_for(ident, alias, grant, collection)
+        # A crash, an unowned output or a previously fingerprinted file that
+        # later disappeared must never be treated as an invitation to create.
+        if prior.pop("noOutput", None) is not True or prior != claim:
+            raise FileExistsError("Existing delivery has no confirmed pre-write failure. Inspect the project.")
+    if direct(output).exists():
+        raise ValueError("Destination is occupied")
+    journal(ident, claim, create=initial, collection=collection)
+    try:
+        return invoke(tmp, request, grant, "assemble" if collection else "create")
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        # invoke is synchronous and waits for the child to exit. An interrupted
+        # worker (no return) leaves the original unconfirmed intent intact.
+        # The Godot console launcher may still have a live child after a timeout.
+        if any(isinstance(e, (InterruptedError, subprocess.TimeoutExpired)) for e in (exc, exc.__cause__)):
+            raise
+        # If confirmation fails, leave the protected intent and preserve the editor error.
+        with suppress(OSError, ValueError, KeyError):
+            try:
+                direct(output).lstat()
+            except FileNotFoundError:
+                if read(grant_file(alias)) == grant and claim_for(ident, alias, grant, collection) == claim:
+                    journal(ident, dict(claim, noOutput=True), collection=collection)
+        raise
+
+
+def pending_recovery(output, claim):
+    if output.exists():
+        return dict(state="unknown", canVerify=False)
+    result = dict(state="not_written", canVerify=False)
+    if claim.get("noOutput") is True:
+        result["canRetryCreate"] = True
+    return result
 
 
 def fingerprint_asset(path):
@@ -246,9 +306,16 @@ def inspect_project(alias, asset=None):
                 path = direct(job / "status.json")
                 if not path.is_file():
                     continue
-                status = read(path)
-                report = status.get("rlink", {}).get("editor", {})
-                if (status.get("id") == job.name and report.get("project") == alias
+                # A damaged status cannot attest the asset. Also do not let it
+                # hide an independent recovery receipt or the local creation record.
+                try:
+                    status = read(path)
+                    manifest = status["rlink"]
+                    report = manifest["editor"]
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if (status.get("id") == job.name and manifest.get("operation") == "motion_editor_import"
+                        and isinstance(report, dict) and report.get("project") == alias
                         and report.get("asset") == asset and status.get("state") == "done"
                         and rlink.checked_status(job, status).get("state") == "done"):
                     state["verifiedAsset"] = report
@@ -258,7 +325,7 @@ def inspect_project(alias, asset=None):
             output = direct(validate(grant) / (asset + TYPES[grant["engine"]]))
             if "created" not in claim:
                 # An orphan observed after a crash is not proof of ownership.
-                state["recovery"] = dict(state="unknown" if output.exists() else "not_written", canVerify=False)
+                state["recovery"] = pending_recovery(output, claim)
             elif fingerprint_asset(output) != claim["file"]:
                 raise ValueError("Editor asset changed. Inspect manually.")
             else:
@@ -424,7 +491,8 @@ def invoke(tmp, request, grant, mode):
             check_rig_report(grant["rig"], result)
         return result
     except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as e:
-        raise RuntimeError(f"Editor {mode} failed. Inspect project before retrying. See the local job log.") from e
+        target = " for " + request["asset"] if "asset" in request else ""
+        raise RuntimeError(f"Editor {mode} failed{target}. Inspect project before retrying. See the local job log.") from e
 
 
 def check_rig_report(rig, result):
@@ -470,7 +538,7 @@ def deliver(job, args, progress):
                 project_state(alias, grant, ignore=None if verify_only else output)["revision"] != args["expectedRevision"]):
             raise ValueError("Editor grant or target changed")
 
-    with tempfile.TemporaryDirectory(dir=job) as work:
+    with delivery_lock(ident), tempfile.TemporaryDirectory(dir=job) as work:
         tmp = Path(work)
         prepare(tmp, request, hashes, master, job, grant)
         if verify_only:
@@ -489,8 +557,7 @@ def deliver(job, args, progress):
             claim = dict(id=ident, project=alias, target=target_revision(grant), revision=args["expectedRevision"],
                          source=path, expectedSources=expected, manifest=rlink.delivery_digest(hashes),
                          samples=request["samples"])
-            journal(ident, claim, create=True)
-            created = invoke(tmp, request, grant, "create")
+            created = invoke_creation(tmp, request, grant, output, claim)
             unchanged()
             if not created or created.get("posesVerified") is not True:
                 raise ValueError("Editor did not verify native animation")
@@ -504,21 +571,21 @@ def deliver(job, args, progress):
         reloaded = invoke(tmp, request, grant, "reload")
         if created["tracks"] != reloaded["tracks"] or reloaded.get("posesVerified") is not True:
             raise ValueError("Editor did not verify native animation")
-    unchanged()
-    if source_manifest(path, expected, home) != hashes:
-        raise ValueError("Motion source changed during editor delivery")
-    editor = dict(project=alias, engine=engine, asset=asset, **claim["file"], targetRevision=claim["target"],
-                  frames=request["frames"], fps=30, tracks=int(reloaded["tracks"]), reloaded=True,
-                  revision=project_state(alias, grant)["revision"], sampledFrames=request["samples"])
-    if verify_only:
-        editor["verifyOnlyId"] = ident
-    if "rig" in grant:
-        editor["targetRig"] = reloaded["targetRig"]
-    check_asset(editor, job.name)
-    write(job / "editor.json", editor)
-    if verify_only:
-        # Preserve a previous verified result if this job stops before publishing status.json.
-        journal(ident, dict(claim, verificationJobs=[job.name, *claim.get("verificationJobs", [])][:8]))
+        unchanged()
+        if source_manifest(path, expected, home) != hashes:
+            raise ValueError("Motion source changed during editor delivery")
+        editor = dict(project=alias, engine=engine, asset=asset, **claim["file"], targetRevision=claim["target"],
+                      frames=request["frames"], fps=30, tracks=int(reloaded["tracks"]), reloaded=True,
+                      revision=project_state(alias, grant)["revision"], sampledFrames=request["samples"])
+        if verify_only:
+            editor["verifyOnlyId"] = ident
+        if "rig" in grant:
+            editor["targetRig"] = reloaded["targetRig"]
+        check_asset(editor, job.name)
+        write(job / "editor.json", editor)
+        if verify_only:
+            # Preserve a previous verified result if this job stops before publishing status.json.
+            journal(ident, dict(claim, verificationJobs=[job.name, *claim.get("verificationJobs", [])][:8]))
     return editor
 
 
@@ -627,7 +694,7 @@ def inspect_collection(state, grant, asset):
     claim = claim_for(asset[8:], alias, grant, collection=True)
     output = direct(validate(grant) / (asset + ".tscn"))
     if not claim.get("file"):
-        state["recovery"] = dict(state="unknown" if output.exists() else "not_written", canVerify=False)
+        state["recovery"] = pending_recovery(output, claim)
     elif fingerprint_asset(output) != claim["file"]:
         raise ValueError("Animation library changed. Inspect manually.")
     elif claim.get("playback"):
@@ -701,7 +768,7 @@ def playback(alias, labels, blend_frames, *, expected_revision=None, bound=None,
                        dict(sha256=clip["sha256"], bytes=clip["bytes"]) for clip in clips)):
             raise ValueError("Target or source changed. Inspect the character again.")
 
-    with tempfile.TemporaryDirectory(prefix="ruyi-playback-") as directory:
+    with delivery_lock(ident, collection=True), tempfile.TemporaryDirectory(prefix="ruyi-playback-") as directory:
         tmp = Path(directory)
         unchanged()
         if output.exists():
@@ -713,8 +780,7 @@ def playback(alias, labels, blend_frames, *, expected_revision=None, bound=None,
             progress("creating animation library " + asset)
             unchanged()
             claim = dict(id=ident, project=alias, target=spec["target"], spec=spec, recipe=recipe or {})
-            journal(ident, claim, create=True, collection=True)
-            assembled = invoke(tmp, request, grant, "assemble")
+            assembled = invoke_creation(tmp, request, grant, output, claim, collection=True)
             if assembled.get("frames") != frames or assembled.get("tracks") != clips[0]["tracks"]:
                 raise ValueError("Invalid sequence creation")
             unchanged()
@@ -729,7 +795,7 @@ def playback(alias, labels, blend_frames, *, expected_revision=None, bound=None,
         if fingerprint_asset(output) != claim["file"]:
             raise ValueError("Animation library changed during playback")
         validate_runtime(result, clips, blend_frames, frames, rig["skinnedMeshes"])
-    journal(ident, dict(claim, playback=result), collection=True)
+        journal(ident, dict(claim, playback=result), collection=True)
     return dict(asset=asset, project=alias, engine="godot", resource="res://RuyiMotion/" + output.name,
                 profile=rig["profile"], sourceAssets=[dict(asset=c["asset"], sha256=c["sha256"]) for c in clips],
                 revision=project_state(alias, grant)["revision"], reloaded=True,

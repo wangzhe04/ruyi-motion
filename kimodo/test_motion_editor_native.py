@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -91,11 +92,11 @@ class NativeEditors(unittest.TestCase):
         return cls.rpc("tools/call", name=name, arguments=args)["structuredContent"]
 
     @classmethod
-    def wait(cls, job):
+    def wait(cls, job, expected="done"):
         deadline = time.monotonic() + 600
         while job["state"] == "running" and time.monotonic() < deadline:
             job = cls.tool("kimodo_status", id=job["id"], wait=2)
-        if job["state"] != "done":
+        if job["state"] != expected:
             log = cls.studio / "jobs" / job["id"] / "log.txt"
             raise RuntimeError(str(job) + "\n" + log.read_text(encoding="utf8", errors="replace")[-4096:])
         return job
@@ -207,8 +208,29 @@ class NativeEditors(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
                 self.tool("motion_editor_playback", **{**args, "expectedSources": pins, **invalid})
         self.assertEqual(self.tool("motion_editor_inspect", project="walker")["collections"], [])
+        # Make the real headless process fail before creating anything. This
+        # test edits only the disposable stage's copy of the editor script.
+        adapter = self.base / "motion_editor_rig.gd"
+        before = adapter.read_bytes()
+        request = dict(args, expectedSources=pins, idempotencyKey=uuid.uuid4().hex)
+        try:
+            adapter.write_text("extends SceneTree\nfunc _initialize():\n    quit(2)\n", "utf8")
+            failure = self.wait(self.tool("motion_editor_playback", **request), expected="failed")
+        finally:
+            adapter.write_bytes(before)
+        self.assertEqual(self.tool("motion_editor_playback", **request), failure)
+        match = re.search(r"RuyiSet_[0-9a-f]{32}", failure["error"])
+        self.assertIsNotNone(match, failure)
+        attempted = match.group()
+        pending = self.tool("motion_editor_inspect", project="walker", asset=attempted)
+        self.assertEqual(pending["collections"], [])
+        self.assertEqual(pending["recovery"], dict(state="not_written", canVerify=False, canRetryCreate=True))
+        # Retry as a different worker/job, still writing the exact same deterministic native destination.
         stage = self.studio / "jobs" / uuid.uuid4().hex
         stage.mkdir()
+        with editor.delivery_lock(attempted[8:], collection=True), self.assertRaisesRegex(ValueError, "in progress"):
+            editor.deliver_playback(stage, args, lambda _: None)
+
         def cancel_after_create(phase):
             if phase.startswith("reloading animation library"):
                 raise InterruptedError()
@@ -217,6 +239,7 @@ class NativeEditors(unittest.TestCase):
         pending = self.tool("motion_editor_inspect", project="walker")
         self.assertEqual(len(pending["collections"]), 1)
         asset = pending["collections"][0]
+        self.assertEqual(asset, attempted)
         collection = marker.parent / "RuyiMotion" / (asset + ".tscn")
         recorded = collection.stat().st_mtime_ns
         recovery = self.tool("motion_editor_inspect", project="walker", asset=asset)["recovery"]

@@ -166,6 +166,14 @@ class EditorTests(unittest.TestCase):
 
     def test_persistent_verify_only_after_interruption(self):
         args = self.interrupted()
+        # A broken original status can neither verify an orphan nor mask a sound
+        # creation record and a later independent verification receipt.
+        status = self.job / "status.json"
+        for raw in (b"{", b"null", b'{"rlink":[]}', b'{"rlink":{"editor":false}}'):
+            status.write_bytes(raw)
+            pending = editor.inspect_project("show", self.asset.stem)
+            self.assertTrue(pending["recovery"]["canVerify"])
+            self.assertNotIn("verifiedAsset", pending)
         other = self.job.with_name("c" * 32)
         other.mkdir()
         original = self.asset.stat()
@@ -186,11 +194,79 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(self.asset.stat().st_mtime_ns, original.st_mtime_ns)
         self.assertEqual(list(self.asset.parent.iterdir()), [self.asset])
         self.assertEqual(editor.inspect_project("show", self.asset.stem)["verifiedAsset"], report)
+        self.assertEqual(status.read_bytes(), raw)
         self.assertFalse((self.job / "editor.json").exists())
         self.asset.write_bytes(b"edited")
         self.assertEqual(plugin.call("kimodo_status", {"id": other.name})["state"], "failed")
         with self.assertRaisesRegex(ValueError, "changed"):
             editor.inspect_project("show", self.asset.stem)
+
+    def test_confirmed_prewrite_error_allows_only_a_matching_retry(self):
+        with patch.object(editor.subprocess, "run", side_effect=FileNotFoundError("editor unavailable")):
+            with self.assertRaisesRegex(RuntimeError, self.asset.stem):
+                editor.deliver(self.job, self.args, lambda _: None)
+        self.assertFalse(self.asset.exists())
+        recovery = editor.inspect_project("show", self.asset.stem)["recovery"]
+        self.assertEqual(recovery, dict(state="not_written", canVerify=False, canRetryCreate=True))
+        with self.assertRaisesRegex(ValueError, "creation evidence"):
+            editor.authorize(dict(self.args, verifyOnlyId=self.job.name), self.hashes, self.home)
+
+        # Even a valid new revision does not authorize recycling the old ID for another request.
+        other = self.asset.with_name("Ruyi_" + "a" * 32 + ".blend")
+        other.write_bytes(b"other")
+        changed = dict(self.args, expectedRevision=editor.inspect_project("show")["revision"])
+        with patch.object(editor, "invoke") as run, self.assertRaises(FileExistsError):
+            editor.deliver(self.job, changed, lambda _: None)
+        run.assert_not_called()
+        other.unlink()
+
+        def create(tmp, request, grant, mode):
+            if mode == "create":
+                self.assertNotIn("noOutput", editor.claim_for(self.job.name, "show", grant))
+                self.asset.write_bytes(b"native")
+            return dict(tracks=22, posesVerified=True)
+
+        with patch.object(editor, "invoke", side_effect=create) as run:
+            report = editor.deliver(self.job, self.args, lambda _: None)
+        self.assertEqual([c.args[3] for c in run.call_args_list], ["create", "reload"])
+        self.assertEqual(report["asset"], self.asset.stem)
+        self.assertEqual(self.asset.read_bytes(), b"native")
+        self.asset.unlink()
+        with patch.object(editor, "invoke") as run, self.assertRaises(FileExistsError):
+            editor.deliver(self.job, self.args, lambda _: None)
+        run.assert_not_called()
+
+    def test_interrupted_worker_cannot_reopen_an_intent(self):
+        with patch.object(editor, "invoke", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            editor.deliver(self.job, self.args, lambda _: None)
+        recovery = editor.inspect_project("show", self.asset.stem)["recovery"]
+        self.assertEqual(recovery, dict(state="not_written", canVerify=False))
+        with patch.object(editor, "invoke") as run, self.assertRaises(FileExistsError):
+            editor.deliver(self.job, self.args, lambda _: None)
+        run.assert_not_called()
+
+    def test_revoke_during_prewrite_error_does_not_open_retry(self):
+        def revoke(*args):
+            editor.grant_file("show").unlink()
+            raise RuntimeError("editor unavailable")
+        with patch.object(editor, "invoke", side_effect=revoke), self.assertRaisesRegex(RuntimeError, "unavailable"):
+            editor.deliver(self.job, self.args, lambda _: None)
+        self.assertNotIn("noOutput", editor.read(editor.journal_file(self.job.name))["record"])
+
+    def test_editor_launch_timeout_does_not_open_retry(self):
+        timeout = editor.subprocess.TimeoutExpired("editor", 600)
+        with patch.object(editor.subprocess, "run", side_effect=timeout), self.assertRaises(RuntimeError):
+            editor.deliver(self.job, self.args, lambda _: None)
+        recovery = editor.inspect_project("show", self.asset.stem)["recovery"]
+        self.assertEqual(recovery, dict(state="not_written", canVerify=False))
+
+    def test_native_destination_has_a_single_writer(self):
+        with editor.delivery_lock(self.job.name), patch.object(editor, "invoke") as run:
+            with self.assertRaisesRegex(ValueError, "in progress"):
+                editor.deliver(self.job, self.args, lambda _: None)
+        run.assert_not_called()
+        self.assertFalse(editor.journal_file(self.job.name).exists())
+        self.assertFalse(self.asset.exists())
 
     def test_pending_claim_is_not_authority_to_adopt_an_orphan(self):
         def crash(tmp, request, grant, mode):

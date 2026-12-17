@@ -73,17 +73,18 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 }
 ```
 
-## 3. 恢复已写入但未验证的资产
+## 3. 检查写入状态与恢复资产
 
 先通过 `kimodo_status` 查询原作业。原作业仍在运行时继续查询，避免抢先发起验证。对于已停止的任务，调用 `motion_editor_inspect`，传项目别名和 `asset: "Ruyi_<原导入作业ID>"`。该查询只读取本地记录和磁盘，不启动编辑器。
 
 - 已有 `verifiedAsset` 时，本次检查找到了通过独立回读且文件仍匹配的报告。
 - `recovery.state` 为 `written_unverified` 且 `canVerify` 为 true 时，可以只回读。先确认 `kimodo_info.rlink.capabilities.editorVerifyOnly` 为 true。将返回的 `project`、`source`、`expectedSources`、`expectedRevision` 和 `verifyOnlyId` 交给 `motion_editor_import`，为这次回读新建一个请求键。重试同一次回读时保持所有参数和请求键不变。
-- `not_written` 表示有写入意图、未发现目标文件。`unknown` 表示有文件但缺乏可信的创建证据。文件、工程或授权改变时也可能直接报错。请检查原始工程，禁止凭文件名自动认领、覆盖或删除。
+- `not_written` 表示有写入意图、当前未发现目标文件。只有 `recovery.canRetryCreate` 为 true 才表示编辑器已报错退出且当时未生成目标。检查工程后，使用新请求键重新提交原操作。单段导入会有新的作业号和资产名。旧请求键仍指向原作业。
+- 缺少上述重试标志时，进程可能在写入途中中断。`unknown` 表示有文件但缺乏可信的创建证据。文件、工程或授权改变时也可能直接报错。请检查原始工程，禁止凭文件名自动认领、覆盖或删除。
 
 只回读仍需要本机执行权限。它不会创建第二份动画，报告里的 `verifyOnlyId` 指向原导入作业，`asset` 沿用原名。查询新作业确认 `editor_asset_reload=passed`。原作业状态保持不变。只回读也可用在已验证且未改动的旧资产上，前提是本版本的原始创建记录仍存在。
 
-本机在 `editor-projects/deliveries` 保存写入意图和创建后的内容摘要、抽查信息与验证作业号。记录用于恢复和识别意外改动，不能防御可改写整套本地文件的程序。勿随模型复制这份目录。旧版没有创建记录的资产无法自动恢复。
+本机在 `editor-projects/deliveries` 保存单段写入意图、创建后的内容摘要、抽查信息与验证作业号。动作库记录保存在 `editor-projects/collections`。同一目标同时只允许一个本地进程写入或回读。记录用于恢复和识别意外改动，不能防御可改写整套本地文件的程序。勿随模型复制这份目录。旧版没有创建记录的资产无法自动恢复。
 
 ## 4. 在同一 Godot 角色上连续播放
 
@@ -114,6 +115,8 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 新的 Godot 进程会切换所有命名动作，再逐帧播放整段，检查时间、关节有限值和蒙皮绑定。`rlink.editor` 记录 `framesChecked`、`transitions`、`seams`、最大单帧髋部位移 `maxRootStepMetres`、最大单帧局部旋转差 `peakRotationDegrees` 和峰值帧。过渡峰值计入从末尾重叠帧到下一帧的一步，零重叠时检查切点。需要另行审看脚滑和节奏。
 
 同一请求重试时保持请求键和全部参数不变。也可以用 `motion_editor_inspect` 检查 `collections` 中的资产。已验收会返回 `verifiedCollection`。中断后，若发现 `recovery.state` 为 `written_unverified`、`canVerify` 为 true 且有 `actions`，把回执中的 `actions`、`project`、`expectedRevision`、`expectedSources`、`blendFrames` 和新请求键提交给 `motion_editor_playback`。同一角色、片段、顺序、名称及重叠参数确定唯一文件名。已有文件只回读，缺少创建证据或摘要改变时拒绝认领。
+
+若创建时报错且磁盘上没有动作库，可用报错中的 `RuyiSet_<摘要>` 名称调用 `motion_editor_inspect`。仅当 `recovery.canRetryCreate` 为 true 时，检查工程版本、角色和原报告摘要，保留所有原动作参数，用新请求键重新发起。这样可以创建同名库。未知中断或已记录摘要的文件丢失时，仍禁止重建同名库。
 
 本地主机也可以通过命令行创建和复核库。中断后复用原命令和 `recovery.names` 中的参数。
 
