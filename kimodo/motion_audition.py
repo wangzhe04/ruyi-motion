@@ -4,6 +4,7 @@ The returned shortlist is for review. Geometric and numerical feasibility do
 not establish prompt fidelity, acting quality or contact on a retargeted mesh.
 """
 import math
+from pathlib import Path
 import re
 
 
@@ -41,6 +42,9 @@ CRITERIA["properties"]["grip"] = dict(
                     toleranceMetres=dict(type="number", minimum=0, maximum=1),
                     startFrame=dict(type="integer", minimum=0, maximum=9599),
                     endFrame=dict(type="integer", minimum=1, maximum=9600)))
+if Path(__file__).with_name("motion_carried_box.py").is_file():
+    from motion_carried_box import SCHEMA as CARRIED_BOX
+    CRITERIA["properties"]["carriedBox"] = CARRIED_BOX
 
 
 def _number(value, rule):
@@ -69,6 +73,10 @@ def validate(args):
     if not isinstance(criteria, dict) or "criteria" in args and not criteria:
         raise ValueError("Expected nonempty criteria")
     for key, bound in criteria.items():
+        if key == "carriedBox" and key in CRITERIA["properties"]:
+            from motion_carried_box import validate as validate_box
+            validate_box(bound)
+            continue
         if key == "grip":
             properties = CRITERIA["properties"]["grip"]["properties"]
             if (not isinstance(bound, dict) or not {"distanceMetres", "toleranceMetres"} <= bound.keys()
@@ -84,18 +92,27 @@ def validate(args):
             raise ValueError("Reversed audition range")
 
 
-def _measure(data, sk, grip):
+def _measure(data, sk, grip, carried_box=None):
     from motion_quality import effector_index
     import numpy as np
     roots = data["root_positions"]
     delta = roots[-1] - roots[0]
     values = dict(displacementMetres=float(np.linalg.norm(delta[[0, 2]])), riseMetres=float(delta[1]))
+    if carried_box is not None:
+        from motion_carried_box import measure
+        values.update(measure(data, sk, carried_box))
     if grip:
         start, end = grip.get("startFrame", 0), grip.get("endFrame", len(roots))
         values.update(gripErrorMetres=None, gripPeakFrame=None)
         xyz = data.get("posed_joints")
-        if xyz is not None and start < end <= len(roots):
-            left, right = (effector_index(sk, hand) for hand in ("left-hand", "right-hand"))
+        if (xyz is not None and xyz.ndim == 3 and xyz.shape[0] == len(roots)
+                and xyz.shape[-1] == 3 and start < end <= len(roots)):
+            try:
+                left, right = (effector_index(sk, hand) for hand in ("left-hand", "right-hand"))
+            except (KeyError, AttributeError, IndexError, TypeError, ValueError):
+                return values
+            if left == right or not (0 <= left < xyz.shape[1] and 0 <= right < xyz.shape[1]):
+                return values
             distance = np.linalg.norm(xyz[start:end, left] - xyz[start:end, right], axis=-1)
             errors = np.abs(distance - grip["distanceMetres"])
             if np.isfinite(errors).all():
@@ -105,8 +122,14 @@ def _measure(data, sk, grip):
 
 def _gates(report, criteria):
     for key, limit in criteria.items():
-        peak = None
-        if key == "grip":
+        peak, width = None, 1
+        if key == "carriedBox":
+            values = report["measurements"]
+            value, peak = values["carriedBoxPenetrationMetres"], values["carriedBoxPeakFrame"]
+            limit, direction = limit.get("toleranceMetres", 0.), "max"
+            if values.get("carriedBoxPeakFraction"):
+                width = 2
+        elif key == "grip":
             value = report["measurements"]["gripErrorMetres"]
             peak = report["measurements"]["gripPeakFrame"]
             limit, direction = limit["toleranceMetres"], "max"
@@ -116,9 +139,10 @@ def _gates(report, criteria):
         if value is None or not math.isfinite(value):
             yield dict(metric=key, value=None, limit=limit, action="missing_evidence", frames=None)
         elif (value < limit if direction == "min" else value > limit):
-            action = "review_grip" if key == "grip" else "review_loop" if key.startswith("maxLoop") else "review_path"
+            action = ("review_carried_box" if key == "carriedBox" else "review_grip" if key == "grip"
+                      else "review_loop" if key.startswith("maxLoop") else "review_path")
             yield dict(metric=key, value=value, limit=limit, action=action,
-                       frames=None if peak is None else [peak, peak+1])
+                       frames=None if peak is None else [peak, peak+width])
 
 
 def _failure(statuses, issues):
@@ -181,7 +205,8 @@ def audition(job, args, progress):
         digest = sha256(source(path, {".npz"}))
         try:
             report = analyze(job, dict(params, source=path), progress, persist=False,
-                             probe=lambda data, sk, rate: _measure(data, sk, criteria.get("grip")))
+                             probe=lambda data, sk, rate: _measure(data, sk, criteria.get("grip"),
+                                                                  criteria.get("carriedBox")))
         except TargetWindowError as exc:
             # Out-of-range target keys are candidate-specific. Never drop the
             # constraint or convert malformed input/rotation errors into a pass.

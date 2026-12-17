@@ -40,6 +40,8 @@ def capabilities():
                                   biomechanics=Path(__file__).with_name("motion_biomechanics.py").is_file(),
                                   biomechanicsRepair=Path(__file__).with_name("motion_biomechanics.py").is_file(),
                                   motionAudition="motion_audition" in SUBMIT,
+                                  carriedBox=("motion_audition" in SUBMIT and
+                                              Path(__file__).with_name("motion_carried_box.py").is_file()),
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),

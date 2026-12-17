@@ -20,7 +20,7 @@ class PipelineTests(unittest.TestCase):
         for filename in ("engine.py", "plugin.py", "compose.py", "motion_hyperlink.py", "motion_revise.py",
                          "motion_quality.py", "motion_edit.py", "motion_editor.py", "motion_scene.py",
                          "motion_space.py", "motion_biomechanics.py", "motion_audition.py", "motion_prompt_batch.py",
-                         "ruyi_compute.py", "models.json"):
+                         "motion_carried_box.py", "ruyi_compute.py", "models.json"):
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
         self.server = subprocess.Popen([*self.cmd, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

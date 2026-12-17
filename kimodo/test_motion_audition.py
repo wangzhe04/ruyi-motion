@@ -104,6 +104,18 @@ class AuditionTests(unittest.TestCase):
         report = self.exercise(loopMode="travel", criteria=dict(maxLoopRootGapMetres=.001, framesMin=50))
         self.assertEqual((report["status"], report["recommendedIndex"]), ("passed", 2))
 
+    def test_missing_or_aliased_wrist_cannot_satisfy_zero_grip(self):
+        from types import SimpleNamespace
+        data = dict(root_positions=np.zeros((8, 3)), posed_joints=np.zeros((8, 2, 3)))
+        grip = dict(distanceMetres=0., toleranceMetres=0.)
+        sk = SimpleNamespace(bone_order_names=["a", "b"], left_hand_joint_names=["a"])
+        for right in ([], ["missing"], ["a"]):
+            sk.right_hand_joint_names = right
+            values = audition._measure(data, sk, grip)
+            self.assertIsNone(values["gripErrorMetres"])
+            gate = next(audition._gates(dict(measurements=values), dict(grip=grip)))
+            self.assertEqual(gate["action"], "missing_evidence")
+
     def test_short_source_does_not_discard_entire_batch(self):
         report = self.exercise(targets=[dict(joint="left-hand", frame=36, position=[0, 1, 0], toleranceMetres=5)])
         self.assertEqual(report["eligibleCount"], 2)
