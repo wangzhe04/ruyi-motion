@@ -144,6 +144,11 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
              "seconds": number(1, 10, "number")},
              required=["text", "seconds"], additionalProperties=False), 32),
          "samples": number(1, 8), "seed": number(0, 4294967295), "steps": number(1, 1000),
+         "promptBatch": dict(type="object", additionalProperties=False,
+             description="Opt in with {} for 2–8 independent segments in one model load. One clip per prompt, "
+                         "same seed, no constraints or transitions. Optional single strict quality pass. "
+                         "maxSeconds is a cooperative budget including queue time.",
+             properties=dict(maxSeconds=dict(number(1, 3600), default=900))),
          "transition": number(1, 29), "postprocess": BOOL, "standardTPose": BOOL,
          "heading": number(-6.284, 6.284, "number"), "rootMargin": number(0, 1, "number"),
          "guidance": enum("nocfg", "regular", "separated"),
@@ -382,6 +387,10 @@ def call(name, args):
 def submit(name, args, expected, job):
     if name == "kimodo_generate":
         samples = args.get("samples", 1)
+        if "promptBatch" in args:
+            from motion_prompt_batch import validate
+            validate(args)
+            samples = len(args["segments"])
         if "quality" in args:
             settings = quality_policy(args["quality"], samples)
             samples = max(samples, settings["targetAccepted"])

@@ -19,12 +19,17 @@ from plugin import DEFAULT, HOME, LOCK, TYPES, VERSION, read, save, source
 EXT = {"kimodo": ".npz", "amass": ".npz", "g1-csv": ".csv", "soma-bvh": ".bvh"}
 
 
+class PromptBatchTimeout(TimeoutError):
+    """Cooperative deadline, checked on queue, diffusion, export and publication boundaries."""
+
+
 class JobProgress:
     """Monotonic spans for one isolated worker. Start-up precedes this process's timer."""
 
     def __init__(self, job):
         self.job = job
         self.start = time.perf_counter_ns()
+        self.deadline = None
         try:
             startup = max(0, time.time_ns() - (job / "request.json").stat().st_mtime_ns)
         except OSError:
@@ -46,6 +51,8 @@ class JobProgress:
     def check_cancel(self):
         if (self.job / "cancel").exists():
             raise InterruptedError()
+        if self.deadline is not None and time.perf_counter_ns() >= self.deadline:
+            raise PromptBatchTimeout("Prompt batch exceeded its soft time budget.")
 
     def __call__(self, stage):
         self.check_cancel()
@@ -127,6 +134,17 @@ def convert(path, target, args):
                          bvh_standard_tpose=args.get("standardTPose", False))
 
 
+def clear_model_frames(error):
+    """Drop tensors and model references held by tracebacks, keeping diagnostic stack locations."""
+    pending, seen = [error], set()
+    while pending:
+        current = pending.pop()
+        if current is not None and id(current) not in seen:
+            seen.add(id(current))
+            traceback.clear_frames(current.__traceback__)
+            pending.extend((current.__cause__, current.__context__))
+
+
 def run_model(args, progress, run, *, role="motion", estimate=2048):
     """Own CUDA until the model has left scope, even after the stdio client exits."""
     import gc
@@ -166,7 +184,13 @@ def run_model(args, progress, run, *, role="motion", estimate=2048):
         if report["device"] == "cpu":
             os.environ["TEXT_ENCODER_DEVICE"] = "cpu"
         report["encoder"] = os.environ.get("TEXT_ENCODER_DEVICE", "cpu")
-        result = run(report["device"])
+        try:
+            result = run(report["device"])
+        except BaseException as exc:
+            # A cancelled diffusion can otherwise retain its model through
+            # exception frame locals past empty_cache() and GPU lease release.
+            clear_model_frames(exc)
+            raise
         result["compute"] = report
         return result
     finally:
@@ -183,7 +207,10 @@ def generate(job, args, progress):
     # All returned channels are CPU arrays. Release the GPU before CPU-only conversion and review.
     progress("exporting")
     with timed(progress, "exportMs"):
-        result = _publish_generated(job, draft, args)
+        if "promptBatch" in args:
+            result = _publish_generated(job, draft, args, progress=progress)
+        else:
+            result = _publish_generated(job, draft, args)
     del draft
     if args.get("review"):
         index = args.get("reviewCandidate", 1)
@@ -191,7 +218,7 @@ def generate(job, args, progress):
             result["reviewUnavailable"] = dict(candidate=index, reason="candidate_not_accepted")
         else:
             progress("Blender")
-            texts = [s["text"] for s in args["segments"]]
+            texts = ([f"Motion {index}"] if "promptBatch" in args else [s["text"] for s in args["segments"]])
             master = job / f"{index:02d}/motion.npz"
             digest = rlink.sha256(master)
             try:
@@ -210,17 +237,26 @@ def generate(job, args, progress):
 
 
 def _generate(args, progress, device):
-    import numpy as np
     from kimodo import load_model
-    from kimodo.tools import seed_everything
-    from kimodo.constraints import load_constraints_lst
     model_name = args.get("model", DEFAULT)
     progress("loading " + model_name + " / " + device)
     with timed(progress, "modelLoadMs"):
         model = load_model(model_name, device=device)
+    if "promptBatch" in args:
+        from motion_prompt_batch import generate as generate_prompts
+        return generate_prompts(args, progress, device, model, _generate_clip)
+    return _generate_clip(args, progress, device, model)
+
+
+def _generate_clip(args, progress, device, model):
+    import numpy as np
+    from kimodo.tools import seed_everything
+    from kimodo.constraints import load_constraints_lst
+    model_name = args.get("model", DEFAULT)
     texts = [s["text"] for s in args["segments"]]
     from motion_revise import frame_count, validate
-    frames = [frame_count(s["seconds"], model.fps) for s in args["segments"]]
+    fps = model.fps
+    frames = [frame_count(s["seconds"], fps) for s in args["segments"]]
     span = args.get("replaceRange")
     length = span["endFrame"]-span["startFrame"] if span else sum(frames)
     tracks = constraints(args, length)
@@ -265,9 +301,14 @@ def _generate(args, progress, device):
             batch.append(candidate)
         return batch
 
-    batch, seed, quality = search(render, args.get("quality"), seed, span, samples=samples)
+    try:
+        batch, seed, quality = search(render, args.get("quality"), seed, span, samples=samples)
+    finally:
+        # An interrupted nested callback retains closure cells even after its
+        # ordinary frame locals have been cleared.
+        del model, conditions
     samples = len(batch)
-    meta = dict(texts=texts, durations=[f / model.fps for f in frames], diffusion_steps=steps,
+    meta = dict(texts=texts, durations=[f / fps for f in frames], diffusion_steps=steps,
                 num_samples=samples, seed=seed, model=model_name)
     if mode:
         w = args.get("weights", [0])
@@ -276,7 +317,7 @@ def _generate(args, progress, device):
         meta["replaceRange"] = span
     # This boundary must not retain the model, a tensor, or a callback referencing either.
     return dict(batch=batch, quality=quality, original=original, meta=meta, tracks=tracks, segmentFrames=frames,
-                fps=model.fps, device=device)
+                fps=fps, device=device)
 
 
 def generation_config(draft, args):
@@ -303,7 +344,7 @@ def generation_config(draft, args):
     return config
 
 
-def _publish_generated(job, draft, args):
+def _publish_generated(job, draft, args, *, progress=None):
     from kimodo.exports.motion_io import save_kimodo_npz
     from compose import skeleton
     from motion_quality import motion_profile
@@ -312,9 +353,15 @@ def _publish_generated(job, draft, args):
     samples, model_name, seed = len(batch), meta["model"], meta["seed"]
     span, original = meta.get("replaceRange"), draft["original"]
     fmt = "g1-csv" if "-G1-" in model_name else "amass" if "-SMPLX-" in model_name else "soma-bvh"
-    base_config = generation_config(draft, args)
+    prompts = draft.get("prompts")
+    base_config = None if prompts else generation_config(draft, args)
     candidates = []
     for i in range(samples):
+        current = prompts[i] if prompts else draft
+        if prompts:
+            if progress:
+                progress(f"exporting prompt {i+1}/{samples}")
+            base_config = generation_config(dict(current, compute=draft.get("compute", {})), args)
         folder = job / f"{i+1:02d}"
         folder.mkdir()
         single = batch[i]
@@ -325,18 +372,24 @@ def _publish_generated(job, draft, args):
         else:
             provenance = dict(seed=seed, batch=1, sample=i+1, batchSize=samples)
             metrics = measure(single, span)
+        digest = rlink.sha256(folder / "motion.npz")
         config = dict(base_config, **provenance)
+        if prompts:
+            config.update(promptIndex=i+1, outputSha256=digest)
         profile = motion_profile(single, skeleton(single["local_rot_mats"].shape[1]), draft["fps"])
-        candidate = dict(candidate=i+1, sha256=rlink.sha256(folder / "motion.npz"), metrics=metrics, profile=profile,
+        candidate = dict(candidate=i+1, sha256=digest, metrics=metrics, profile=profile,
                          generationFingerprint=rlink.delivery_digest(config), **provenance)
         candidates.append(candidate)
-        save(folder / "meta.json", {**meta, **candidate, "generationConfig": config,
-                                    "num_samples": provenance["batchSize"]})
-        save(folder / "constraints.json", draft["tracks"])
+        save(folder / "meta.json", {**current["meta"], **candidate, "generationConfig": config,
+                                    "num_samples": 1 if prompts else provenance["batchSize"]})
+        save(folder / "constraints.json", current["tracks"])
         convert(folder / "motion.npz", folder / ("motion_" + fmt + EXT[fmt]),
                 {"to": fmt, "standardTPose": args.get("standardTPose", False)})
     result = dict(frames=len(batch[0]["posed_joints"]), fps=draft["fps"], samples=samples, model=model_name,
                   device=draft["device"], seed=seed, candidates=candidates)
+    if prompts:
+        del result["frames"]
+        result["promptBatch"] = draft["promptBatch"]
     if "compute" in draft:
         result["compute"] = draft["compute"]
     if span:
@@ -538,6 +591,9 @@ def work(job):
         progress.check_cancel()
         req = read(job / "request.json")
         args = req["args"]
+        if req["name"] == "kimodo_generate" and "promptBatch" in args:
+            from motion_prompt_batch import validate
+            progress.deadline = progress.start + validate(args) * 1_000_000_000
         with ExitStack() as locks:
             with timed(progress, "workerQueueMs"):
                 acquire_worker(locks, progress, req)
@@ -565,8 +621,14 @@ def work(job):
             save(status, done)
     except InterruptedError:
         save(status, dict(id=job.name, state="cancelled", timing=progress.snapshot()))
+    except PromptBatchTimeout as exc:
+        save(status, dict(id=job.name, state="failed", code="motion.prompt_batch_timeout",
+                          error=str(exc), timing=progress.snapshot()))
     except Exception as exc:
         traceback.print_exc()
         report = {"quality": exc.report} if type(exc).__name__ == "QualityRejected" else {}
-        save(status, dict(id=job.name, state="failed", error=str(exc)[:800], log=f"jobs/{job.name}/log.txt",
+        # Upstream encoder errors can include their raw text input.
+        error = ("Prompt batch failed. Inspect the local job log."
+                 if progress.deadline is not None and not report else str(exc)[:800])
+        save(status, dict(id=job.name, state="failed", error=error, log=f"jobs/{job.name}/log.txt",
                           timing=progress.snapshot(), **report))

@@ -23,6 +23,7 @@ def cpu_task(operation, args):
 
 def capabilities():
     import motion_editor
+    scene = Path(__file__).with_name("motion_scene.py").is_file()
     return dict(schema=SCHEMA, profile="motion", operations=list(SUBMIT),
                 capabilities=dict(idempotencyKey=True, expectedSources=True, artifactHashes="sha256",
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
@@ -30,14 +31,16 @@ def capabilities():
                                   motionAnalysis=True, phaseSearch=True, motionLoop=True, masterIntegrity=True,
                                   effectorTargets=True, footLock=True, motionRepair=True, seamRepair=True,
                                   timing=True, cpuLane=True, motionV2=True, candidateProfile=True,
+                                  promptBatch=Path(__file__).with_name("motion_prompt_batch.py").is_file(),
                                   generationFingerprint=True, contactEvidence=True,
-                                  sceneConstraints=True, sceneRepair=True,
+                                  sceneConstraints=scene, sceneRepair=scene,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
                                   verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
                                   editorGrants="local", cancel="cooperative"),
-                limits=dict(composeFrames=3600, reviewFrames=240, reviewSourceFrames=9600, samples=8, clips=24),
+                limits=dict(composeFrames=3600, reviewFrames=240, reviewSourceFrames=9600,
+                            samples=8, promptBatch=8, clips=24, scene=24),
                 timeline=dict(fps=30, frameBase=0, endExclusive=True))
 
 
@@ -289,6 +292,10 @@ def timeline(result):
 
 def describe(job, operation, args, result, hashes):
     home = job.parent.parent
+    prompt_batch = None
+    if operation == "kimodo_generate" and "promptBatch" in args:
+        from motion_prompt_batch import check_candidate, checked_summary
+        prompt_batch = checked_summary(args, result)
     paths = [job / rel for rel in outputs(operation, args, result)]
     review = result if operation == "kimodo_review" else result.get("review")
     if review:
@@ -322,9 +329,11 @@ def describe(job, operation, args, result, hashes):
             data = arrays(path)
             rotations = data["local_rot_mats"]
             frames, joints = rotations.shape[:2]
+            expected_frames = (prompt_batch["frames"][item["candidate"]-1] if prompt_batch
+                               else result.get("frames", frames))
             if (not frames or rotations.shape != (frames, joints, 3, 3)
                     or data["root_positions"].shape != (frames, 3)
-                    or frames != result.get("frames", frames) or joints != result.get("joints", joints)
+                    or frames != expected_frames or joints != result.get("joints", joints)
                     or not np.isfinite(rotations).all() or not np.isfinite(data["root_positions"]).all()):
                 raise ValueError("Invalid motion artifact")
             item.update(skeleton=SKELETONS[joints], joints=joints, frames=frames, fps=result.get("fps", 30),
@@ -336,6 +345,8 @@ def describe(job, operation, args, result, hashes):
                     if (candidate["candidate"] != index
                             or candidate.get("sha256", item["sha256"]) != item["sha256"]):
                         raise ValueError("Generated sample identity changed")
+                    if prompt_batch:
+                        check_candidate(path.parent, item, candidate)
                     item.update({k: candidate[k] for k in ("seed", "batch", "sample", "batchSize", "metrics")})
                     item.update({k: candidate[k] for k in ("profile", "generationFingerprint") if k in candidate})
             if operation in ("motion_compose", "motion_loop"):
@@ -398,6 +409,8 @@ def describe(job, operation, args, result, hashes):
     if operation in ("motion_editor_import", "motion_editor_playback"):
         manifest["editor"] = result
         checks.append(dict(name="editor_asset_reload", status="passed"))
+    if prompt_batch:
+        manifest["promptBatch"] = prompt_batch
     if operation == "kimodo_generate" and "quality" in result:
         manifest["quality"] = result["quality"]
         checks.append(dict(name="numerical_quality", status="passed" if result["quality"]["passed"] else "partial"))
