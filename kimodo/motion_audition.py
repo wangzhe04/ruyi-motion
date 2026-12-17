@@ -170,7 +170,7 @@ def _measure(data, sk, grip, carried_box=None, trajectory=None):
     return values
 
 
-def _probe(data, sk, rate, criteria, intent, *, estimated, ground, offset=0):
+def _probe(data, sk, rate, criteria, intent, *, estimated, ground, offset=0, source=None):
     """Whole-source or per-phase measurements on the same reconstructed pose."""
     values = _measure(data, sk, criteria.get("grip"), criteria.get("carriedBox"), criteria.get("trajectoryXZ"))
     if offset:
@@ -178,7 +178,7 @@ def _probe(data, sk, rate, criteria, intent, *, estimated, ground, offset=0):
             if key.endswith("PeakFrame") and value is not None:
                 values[key] = value+offset
     if criteria.keys() & _STEP_RULES:
-        values.update(motion_intent.step_events(data, sk, estimated=estimated, offset=offset))
+        values.update(motion_intent.step_events(data, sk, estimated=estimated, offset=offset, source=source))
     names = [_RULES[key][2] for key in criteria if key in _INTENT_RULES]
     if intent or names:
         evidence = motion_intent.measure(data, sk, rate, estimated=estimated, ground=ground)
@@ -258,12 +258,18 @@ def _compact(report, criteria, index, digest):
                 issueCount=len(decisive), issues=decisive[:3], metrics=metrics)
 
 
+def _cue_status(item):
+    tiers = [value for value in (item.get("intent", {}).get("status"), item.get("phaseIntentStatus"),
+                                 item.get("phaseGestureStatus")) if value]
+    return max(tiers, key=motion_intent.ORDER.index) if tiers else None
+
+
 def _rank(item):
     # Soft scores only break ties inside the same feasibility tier. Keep a
     # stable input order for exact ties, including clips with the same hash.
     score = item.get("selectionScore", item["score"])
     intent = item.get("intent")
-    intent_status = intent["status"] if intent else item.get("phaseIntentStatus")
+    intent_status = _cue_status(item)
     cue_score = intent["score"] if intent else min(
         (row["intent"]["score"] or 0 for row in item.get("phases", ()) if "intent" in row), default=0)
     return ({"passed": 0, "measured": 1, "inconclusive": 2, "failed": 3}[item["status"]],
@@ -370,8 +376,7 @@ def audition(job, args, progress):
     accepted = [row for row in candidates if row["eligible"]]
     # Keep numerical feasibility intact. An explicit movement conflict may
     # still disqualify a recommendation, including an otherwise perfect match.
-    recommended = next((row["index"] for row in accepted
-                        if row.get("intent", {}).get("status", row.get("phaseIntentStatus")) != "conflict"), None)
+    recommended = next((row["index"] for row in accepted if _cue_status(row) != "conflict"), None)
     # A shortlist without a requested hard check is measurement only.
     status = ("passed" if accepted and accepted[0]["status"] == "passed" else "inconclusive"
               if accepted or any(row["status"] == "inconclusive" for row in candidates) else "failed")

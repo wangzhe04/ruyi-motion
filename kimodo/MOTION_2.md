@@ -200,7 +200,7 @@
 | `forwardMinFraction`、`forwardMaxFraction` | 可选范围为 −1 至 1。朝角色前方走取正，后退取负，纯侧移或前后抵消为 0。仅需允许某一方向时可只给一个边界 |
 | `absTurnMinDegrees` | 展开髋部水平朝向后的净转角绝对值，单位度，左右均可。指定方向请使用 `turnMinDegrees` 或 `turnMaxDegrees`，按 Y 轴右手定则，+Z 转向 +X 为正 |
 
-确认 `kimodo_info.rlink.capabilities.directionalTravel` 为 true 后，可给普通走路指定 `"criteria":{"forwardMinFraction":0.6}`，或给后退指定 `"criteria":{"forwardMaxFraction":-0.6}`。阈值由项目选择。每个采样帧取左髋减右髋的水平单位向量 (x,z)，前方为 (z,−x)。将到下一帧的水平根位移向前投影，求和后除以总水平路程，得到 `forwardFraction`。试镜请求 `intent` 时在 `signals` 提供该值，指定方向硬门时另在 `metrics` 提供实测值。省略方向硬门时，前进和后退均可作为走跑的运动证据。
+确认 `kimodo_info.rlink.capabilities.directionalTravel` 为 true 后，可给普通走路指定 `"criteria":{"forwardMinFraction":0.6}`，或给后退指定 `"criteria":{"forwardMaxFraction":-0.6}`。阈值由项目选择。每个采样帧取右髋减左髋的水平单位向量 (x,z)，前方为 (z,−x)。将到下一帧的水平根位移向前投影，求和后除以总水平路程，得到 `forwardFraction`。试镜请求 `intent` 时在 `signals` 提供该值，指定方向硬门时另在 `metrics` 提供实测值。省略方向硬门时，前进和后退均可作为走跑的运动证据。
 
 腿长按静止骨架两侧髋膝踝链长取平均。总路程不足 0.1 腿长，或距起点的最大水平半径不足 0.05 腿长时，方向占比记为未知。游戏原地步态可仅检查步态线索和循环，不建议要求净前进。髋横轴的水平投影小于或等于自身长度的 10%、退化至 0.01 毫米以内，或单步朝向变化达到 90° 时，方向占比和有符号、无符号转角均缺乏可靠证据。
 
@@ -226,12 +226,38 @@
 
 每条候选只做一次正向运动学重建，全片和所有阶段复用同一套世界坐标。普通试镜仍可单独使用。分段输入遵循以下约定。
 
-- 支持 2 至 8 段，按起始帧递增，各段可相邻或留空，不能重叠。每段至少 3 帧。候选数乘以段数最多为 24。全片 `intent` 与 `phases` 二选一。每段至少提供一项 `intent`、`criteria`、`limits`、`targets`、`scene` 或 `space`。
+- 支持 2 至 8 段，按起始帧递增，各段可相邻或留空，不能重叠。每段至少 3 帧。候选数乘以段数最多为 24。全片 `intent` 与 `phases` 二选一。每段至少提供一项 `intent`、`gesture`、`criteria`、`limits`、`targets`、`scene` 或 `space`。
 - 使用从 0 起算的 `[startFrame,endFrame)`。子窗口、目标帧和 `trajectoryXZ.points` 都是主件绝对帧号。子窗口省略起止时使用阶段边界，不能越界。路径坐标不平移、不旋转。接触速度估计仅使用该段内的采样，不借用下一段的动作。
 - 每段可单独复核速度、步数、制动、转向、路径、双手握距、搬运物体和关节接触。`sourceFps`、`groundMetres`、`reference`、`biomechanics`、`loopMode` 和 `maxLoop*` 只在顶层指定。分段不会覆盖全片硬条件。跨接缝持续生效的场景或道具条件须放在顶层，分段之间的空白区间不会自动检查。
 - 回执中 `phaseCount` 和 `phasesSha256` 绑定有序阶段配置。摘要将配置的数值编码为 `@` 加大端双精度 IEEE 754 的 16 位小写十六进制字符串，负零归正零。按键递归排序、保留数组顺序，使用无空格 JSON 做 UTF-8 SHA-256。每个候选的 `phases` 逐段保留从 1 起的 `index`、原帧窗、`status`、`checks`、实测 `metrics`、`issueCount`、前两项 `issues` 和所请求的 `intent`。问题中的 `phaseIndex` 和源帧号可用于局部重做。
 - 硬条件按 `failed`、`inconclusive`、`passed`、`measured` 的优先级汇总。缺少整段或某一部分时该段为 `inconclusive`，不按缩短后的片段放行。无硬门的完整阶段仅为 `measured`。候选的 `checks.phases` 记录各段硬条件汇总。任一硬条件未通过或证据不足均不能入选。
-- `phaseIntentStatus` 取已请求阶段中最弱的动作线索。任一 `conflict` 会阻止自动推荐。弱线索或证据不足应保留人工审片。排序先看硬条件和最弱动作线索，再看参考可比性、综合分、最低阶段意图分，最后按输入顺序打破平手。只有意图、没有任何硬条件时，仍可给审片建议，整次复评为 `inconclusive`。
+- `phaseIntentStatus` 与 `phaseGestureStatus` 分别汇总已请求阶段中最弱的动作与手势线索，从强到弱依次为 `supported`、`weak`、`inconclusive`、`conflict`。任一线索冲突会阻止自动推荐，同时保留硬条件得出的 `eligible`。弱线索或证据不足时，即使有推荐编号也需人工审片。排序先看硬条件与两类线索中较弱的一项，再看参考可比性、综合分、最低阶段意图分，最后按输入顺序打破平手。只要求动作或手势线索时，仍可给审片建议，整次复评为 `inconclusive`。
+
+### 分段手势与抬头
+
+确认 `kimodo_info.rlink.capabilities.phaseGestures` 为 true 后，以下 `motion_audition` 示例先检查两次落脚，再比较末段的右手挥手。执行前仍需绑定来源摘要。
+
+```json
+{
+  "motions": ["inbox/sequence.npz", "inbox/revision.npz"],
+  "groundMetres": 0,
+  "phases": [
+    {"startFrame": 0, "endFrame": 60, "criteria": {"stepsMin": 2, "stepsMax": 2}},
+    {"startFrame": 240, "endFrame": 300, "gesture": "wave", "hand": "right"}
+  ]
+}
+```
+
+手臂动作可选 `hand` 为 `left` 或 `right`，默认检查角色右手。抬头省略 `hand`。每段可同时指定 `intent` 和 `gesture`。从同一次正向运动学计算得到肩、髋、颈和手臂位置，使用随躯干转动的参考系，以同侧中立上臂与前臂的总长为单位。以下经验值用于筛选镜头，不代表人体极限。
+
+- `wave` 要求连续抬手至少 0.38 秒、横摆跨度至少 0.24 个臂长，经过中值滤波后至少两次换向，每次有效行程至少 0.15 个臂长。分散的脉冲不能累加。具备中立手轴的骨架可计入转腕引起的横摆。
+- `stop-hand` 要求抬起前臂或手轴，手腕前伸至少 0.32 个臂长，且有稳定停留。连续挥动的手不会同时作为静止示停证据。
+- `point` 检查接近伸直的手臂，肩腕距离至少 0.9 个臂长，向前伸出至少 0.55 个臂长。`lower-hand` 检查首尾相对肩高的下降量至少 0.48 个臂长、过程连贯且末段较低并稳定。
+- `look-up` 只检查有可靠头部朝向参考的 SOMA 骨架。中立双眼位置用于校准头部局部前向轴，同时要求头部相对躯干上仰至少 18°、相对世界水平面上仰至少 8°。缺少有效头部旋转或中立参考时返回未知。头部位置不能证明抬头。
+
+示停、前伸、放手和抬头要求连续保持至少 4 帧、0.23 秒且覆盖阶段的 18%。手势至少需 8 帧，挥手与放手的采样时间跨度至少 0.45 秒，其余至少 0.32 秒。窗口不全、样本过少、15 点估计源、无可靠骨架参考时返回 `inconclusive`，`metrics` 为空。仅对侧满足时返回 `conflict/opposite_hand`。这些线索无法确认掌形、手指所指目标、视线、台词含义或情绪，应结合场景约束与预览复核。
+
+回执中 `phases[i].gesture` 提供 `kind`、`hand`、`status`、`reason` 和 `metrics`。其中 `peakFrame` 是绝对源帧，优先定位匹配的保持区间，`holdFrames` 是连续帧数。头部提供 `peakPitchDegrees`。手臂提供腕相对肩的最高位置 `maxHeight`、最远前伸 `maxForward`、最大肩腕距离 `maxReach`、首尾下降量 `heightDrop`、横摆跨度 `lateralSpan` 和换向次数 `reversals`。`handUp` 是定位帧上随腕刚性旋转的中立腕至中指末端单位向量与躯干向上的点积，范围为 −1 至 1，缺少可靠手轴时为 null。
 
 ### 步数与支撑事件
 
@@ -239,7 +265,11 @@
 
 `metrics.steps` 给出估计总数，`stepFrames` 列出前 12 个事件的绝对源帧，`stepSupportStatus` 给出支撑证据状态。少于 4 帧、15 点估计源、非人体骨架、支撑稀疏或缺失时，步数为 null，不能按零步放行。快速跑动的着地时间可能很短，若缺少稳定支撑，可优先用速度、方向及步态线索选片，另行复核准确落脚次数。
 
+当 `kimodo_info.rlink.capabilities.phaseStepContext` 为 true，且已请求阶段步数时，完整阶段的 `metrics.stepContext` 为 `source_2off_2on_v1`。仅为核对支撑变化，可读取主件中阶段起点前两帧及终点后的第一个采样。首次支撑帧归入包含它的左闭右开窗口，相邻阶段只计一次。主件开头只有一帧离地后着地，或末帧刚着地而缺少下一帧时，相应阶段无法确认步数。全片计数保持原口径。旧回执没有此标记，仅在阶段内部验证完整的两帧离地与两帧支撑，边界事件可能缺失。
+
 开发环境可在 `kimodo` 源码目录用 Motion Python 运行 `python -I -B -X utf8 verify_motion_phases.py --source <五动作282帧主件.npz> --output <新目录>`。该脚本只适用于上述五段验收素材，会通过隔离的 MCP 服务复核正常、路线与转向偏差、稀疏支撑、超出片长和意图冲突五组结果，并检查每次重试能取回原作业。输出目录含测试动作副本、请求和回执。
+
+对连续 300 帧的右手挥手样片及仅在 `[246,294)` 修改右臂的示停样片，可运行 `python -I -B -X utf8 verify_motion_gestures.py --source <原片.npz> --revision <修订片.npz> --output <新目录>`。该专用验收脚本核实原定五段中的两次落脚、跑动速度、制动降速、左转和末段手势，并测试左手误选、窗口不全、跨段落脚和急停意图。原片制动段虽然降速超过 70%，但末段仍在移动，因此严格要求停稳时不会自动推荐。
 
 ## 双手握距
 

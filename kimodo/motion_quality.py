@@ -374,12 +374,12 @@ def closest_approach(a, b):
 
 
 def heading_tracks(data, sk):
-    """Projected left-minus-right hip axis and signed, unwrapped +Y heading in degrees."""
+    """Projected right-minus-left hip axis and signed, unwrapped +Y heading in degrees."""
     import numpy as np
     if sk is None or data.get("posed_joints") is None:
         return None
-    left, right = sk.hip_joint_idx[:2]
-    hip = (data["posed_joints"][:, left] - data["posed_joints"][:, right]).astype(float)
+    right, left = sk.hip_joint_idx[:2]
+    hip = (data["posed_joints"][:, right] - data["posed_joints"][:, left]).astype(float)
     flat = hip[:, [0, 2]]
     width = np.linalg.norm(flat, axis=1)
     if (not np.isfinite(hip).all()

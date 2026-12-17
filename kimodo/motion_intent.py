@@ -78,19 +78,40 @@ def _alternations(lead):
     return int(np.count_nonzero(np.diff(stable)))
 
 
-def step_events(data, sk, *, estimated=False, offset=0):
+STEP_CONTEXT = "source_2off_2on_v1"
+
+
+def step_events(data, sk, *, estimated=False, offset=0, source=None):
     """Stable support onsets, excluding opening stance. Simultaneous footfalls count once."""
     import numpy as np
     from motion_quality import contact_evidence, contact_tracks
     _, labels = contact_tracks(data, sk)
     status = contact_evidence(labels, "fk_velocity_height")["status"]
     result = dict(steps=None, stepFrames=[], stepSupportStatus=status)
+    if source is not None:
+        result["stepContext"] = STEP_CONTEXT
     if (status != "estimated" or estimated or len(labels) < 4
             or sk.name not in ("smplx22", "somaskel30", "somaskel77")):
         return result
+    begin, end = offset, offset+len(labels)
+    if source is not None:
+        # Use only the neighbouring support samples needed for a 2-off,
+        # 2-on transition. Its first contact frame owns the event.
+        begin = max(0, offset-2)
+        _, labels = contact_tracks(source, sk, begin, end+1)
+        if labels is None or begin+len(labels) < end:
+            return dict(result, stepSupportStatus="unavailable")
     contact = labels.reshape(len(labels), 2, 2).any(axis=2)
     onset = ~contact[:-3] & ~contact[1:-2] & contact[2:-1] & contact[3:]
-    frames = np.flatnonzero(onset.any(axis=1))+2+offset
+    frames = np.flatnonzero(onset.any(axis=1))+2+begin
+    if source is not None:
+        # A partial change at the physical source edge cannot prove zero
+        # steps. Opening stance by itself is still excluded as before.
+        if ((begin == 0 and offset <= 1 and (~contact[0] & contact[1] & contact[2]).any())
+                or (end == len(source["root_positions"]) and
+                    (~contact[-3] & ~contact[-2] & contact[-1]).any())):
+            return dict(result, stepSupportStatus="unavailable")
+        frames = frames[(frames >= offset) & (frames < end)]
     result.update(steps=len(frames), stepFrames=frames[:12].tolist())
     return result
 

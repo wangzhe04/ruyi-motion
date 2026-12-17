@@ -185,6 +185,38 @@ class PhaseWorker(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["candidates"][0]["phases"][0]["status"], "failed")
 
+    def test_gesture_ranking_respects_sides_intent_and_incomplete_windows(self):
+        from test_motion_gestures import sequence
+        wave = self.publish("wave", *sequence("wave")[1:])
+        stop = self.publish("stop", *sequence("stop-hand")[1:])
+        plan = [window(0, 10, criteria=dict(framesMin=10)), window(10, 60, gesture="wave")]
+        result = self.work([stop, wave], plan)
+        self.assertEqual((result["recommendedIndex"], result["eligibleCount"]), (2, 2))
+        row = result["candidates"][0]
+        self.assertEqual((row["index"], row["phaseGestureStatus"]), (2, "supported"))
+        cue = row["phases"][1]["gesture"]
+        self.assertEqual(cue["hand"], "right")
+        for key, bad in (("hand", "left"), ("reason", "no_match"),
+                         ("metrics", dict(cue["metrics"], peakFrame=60)),
+                         ("metrics", dict(cue["metrics"], handUp=1.5))):
+            altered = deepcopy(result)
+            altered["candidates"][0]["phases"][1]["gesture"][key] = bad
+            with self.assertRaises(ValueError):
+                link.describe(self.job, "motion_audition", self.args, altered, self.expected)
+        plan[1]["hand"] = "left"
+        result = self.work([stop, wave], plan)
+        self.assertEqual((result["status"], result["recommendedIndex"]), ("passed", None))
+        self.assertTrue(all(r["phaseGestureStatus"] == "conflict" for r in result["candidates"]))
+        plan[1] = window(10, 60, gesture="wave", intent="run")
+        result = self.work([wave], plan)
+        row = result["candidates"][0]
+        self.assertEqual((row["phaseGestureStatus"], row["phaseIntentStatus"]), ("supported", "conflict"))
+        self.assertIsNone(result["recommendedIndex"])
+        plan[1] = window(10, 61, gesture="wave")
+        result = self.work([wave], plan)
+        self.assertEqual((result["status"], result["recommendedIndex"]), ("inconclusive", None))
+        self.assertEqual(result["candidates"][0]["phases"][1]["gesture"]["reason"], "window_outside_motion")
+
     def test_nested_route_grip_target_box_and_scene_retain_source_frame_coordinates(self):
         body = quality.pose_tracks(self.r, self.p, self.sk, 30.)
         wrist = body["posed_joints"][33, quality.effector_index(self.sk, "left-hand")].tolist()
@@ -240,7 +272,11 @@ class PhaseWorker(unittest.TestCase):
             altered["candidates"][0]["phases"][0][key] = bad
             with self.assertRaises(ValueError):
                 link.describe(self.job, "motion_audition", self.args, altered, self.expected)
-        for key, bad in (("stepFrames", [1]), ("steps", None), ("steps", -1)):
+        self.assertEqual(result["candidates"][0]["phases"][1]["metrics"]["stepContext"], "source_2off_2on_v1")
+        legacy = deepcopy(result)
+        del legacy["candidates"][0]["phases"][1]["metrics"]["stepContext"]
+        link.describe(self.job, "motion_audition", self.args, legacy, self.expected)
+        for key, bad in (("stepFrames", [1]), ("steps", None), ("steps", -1), ("stepContext", "guessed")):
             altered = deepcopy(result)
             altered["candidates"][0]["phases"][1]["metrics"][key] = bad
             with self.assertRaises(ValueError):

@@ -3,11 +3,12 @@ import hashlib
 import json
 import math
 import struct
+from motion_hyperlink import audition_support
 
 MAX_PHASES = 8
 MAX_EVALUATIONS = 24
 HARD = ("criteria", "limits", "targets", "scene", "space")
-FIELDS = ("startFrame", "endFrame", "intent", *HARD)
+FIELDS = ("startFrame", "endFrame", "intent", "gesture", "hand", *HARD)
 STATUS = ("failed", "inconclusive", "passed", "measured")
 
 
@@ -17,13 +18,21 @@ def schema(inputs, criteria):
     options.update(startFrame=dict(type="integer", minimum=0, maximum=9597),
                    endFrame=dict(type="integer", minimum=3, maximum=9600),
                    criteria=dict(type="object", additionalProperties=False, minProperties=1, properties=numeric))
+    choices = ["intent", *HARD]
+    optional = {}
+    if audition_support("phaseGestures"):
+        from motion_gestures import GESTURE, HAND
+        options.update(gesture=GESTURE, hand=HAND)
+        choices.append("gesture")
+        optional = {"dependentRequired": {"hand": ["gesture"]},
+                    "not": {"required": ["hand", "gesture"], "properties": {"gesture": {"const": "look-up"}}}}
     return dict(type="array", minItems=2, maxItems=MAX_PHASES,
                 description="Ordered non-overlapping [startFrame,endFrame) windows, at least 3 frames each. "
                             "All nested frame numbers are absolute source frames. Omitted subwindows use "
                             "the phase bounds. Up to 24 phase/candidate pairs. Use whole-clip scene or space "
                             "checks across boundaries. Choose phase intents or one whole-clip intent.",
                 items=dict(type="object", required=["startFrame", "endFrame"], additionalProperties=False,
-                           properties=options, anyOf=[dict(required=[k]) for k in ("intent", *HARD)]))
+                           properties=options, anyOf=[dict(required=[k]) for k in choices], **optional))
 
 
 def digest(phases):
@@ -52,8 +61,13 @@ def validate(args):
     previous = 0
     for phase in phases:
         if (not isinstance(phase, dict) or set(phase)-set(FIELDS)
-                or not any(key in phase for key in ("intent", *HARD))):
-            raise ValueError("Each phase needs an intent or explicit checks")
+                or not any(key in phase for key in ("intent", "gesture", *HARD))):
+            raise ValueError("Each phase needs a gesture, intent or explicit checks")
+        if "gesture" in phase or "hand" in phase:
+            if not audition_support("phaseGestures"):
+                raise ValueError("Gesture evidence is unavailable")
+            from motion_gestures import validate as validate_gesture
+            validate_gesture(phase)
         start, end = phase.get("startFrame"), phase.get("endFrame")
         if (type(start) is not int or type(end) is not int or not previous <= start <= end-3 or end > 9600):
             raise ValueError("Phases must be ordered, non-overlapping and at least three frames long")
@@ -105,7 +119,8 @@ def _metrics(report, phase):
             _, _, metric, section, _ = _RULES[key]
             metrics[metric] = (report[section] if section else report)[metric]
             if metric == "steps":
-                metrics.update(stepFrames=values["stepFrames"], stepSupportStatus=values["stepSupportStatus"])
+                metrics.update(stepFrames=values["stepFrames"], stepSupportStatus=values["stepSupportStatus"],
+                               stepContext=values["stepContext"])
         else:
             prefix = "trajectory" if key == "trajectoryXZ" else key
             metrics.update({name: value for name, value in values.items() if name.startswith(prefix)})
@@ -129,6 +144,10 @@ def evaluate(data, sk, rate, phases, *, estimated, ground, progress):
         progress(f"checking phase {index}/{len(phases)}")
         start, end = phase["startFrame"], phase["endFrame"]
         activity = phase.get("intent")
+        kind = phase.get("gesture")
+        if kind:
+            import motion_gestures
+            hand = phase.get("hand", "right")
         row = dict(index=index, startFrame=start, endFrame=end)
         rows.append(row)
         if end > len(data["root_positions"]):
@@ -138,11 +157,14 @@ def evaluate(data, sk, rate, phases, *, estimated, ground, progress):
                                     action="missing_evidence", frames=None)])
             if activity:
                 row["intent"] = missing(activity)
+            if kind:
+                row["gesture"] = motion_gestures.missing(kind, hand, "window_outside_motion")
             continue
         window = {k: v[start:end] for k, v in data.items() if k != "foot_contacts"}
         window["foot_contacts"] = contact_mask(window["posed_joints"], sk, rate, ground)
         criteria = _local_criteria(phase.get("criteria", {}), start, end)
-        values = _probe(window, sk, rate, criteria, activity, estimated=estimated, ground=ground, offset=start)
+        values = _probe(window, sk, rate, criteria, activity, estimated=estimated, ground=ground, offset=start,
+                        source=data)
         report = analyze_tracks(window, sk, rate, dict(phase, groundMetres=ground), start)
         report["measurements"] = values
         gates = list(_gates(report, criteria))
@@ -163,12 +185,14 @@ def evaluate(data, sk, rate, phases, *, estimated, ground, progress):
                    issueCount=len(issues), issues=details)
         if activity:
             row["intent"] = values["intent"]
+        if kind:
+            row["gesture"] = motion_gestures.measure(window, sk, rate, kind, hand=hand, start=start, estimated=estimated)
     return rows
 
 
-def _worst_intent(rows):
+def _worst(rows, key):
     from motion_intent import ORDER
-    return max((r["intent"]["status"] for r in rows if "intent" in r), key=ORDER.index, default=None)
+    return max((r[key]["status"] for r in rows if key in r), key=ORDER.index, default=None)
 
 
 def attach(candidate, rows):
@@ -182,12 +206,13 @@ def attach(candidate, rows):
     candidate["issues"] = (candidate["issues"]+[i for row in rows for i in row["issues"]])[:3]
     for row in rows:
         row["issues"] = row["issues"][:2]
-    cue = _worst_intent(rows)
-    if cue:
-        candidate["phaseIntentStatus"] = cue
+    for key, field in (("intent", "phaseIntentStatus"), ("gesture", "phaseGestureStatus")):
+        cue = _worst(rows, key)
+        if cue:
+            candidate[field] = cue
 
 
-def _verify_measurements(row, phase, incomplete):
+def _verify_measurements(row, phase, incomplete, frames):
     from motion_audition import _failure, _gates, _RULES
     metrics = row["metrics"]
     start, end = phase["startFrame"], phase["endFrame"]
@@ -206,9 +231,11 @@ def _verify_measurements(row, phase, incomplete):
         if key.endswith("PeakFrame") and value is not None and not start <= value < end:
             raise ValueError("Phase peak outside its window")
     if "steps" in required:
+        from motion_intent import STEP_CONTEXT
         count, events = metrics.get("steps"), metrics.get("stepFrames")
-        if (not isinstance(events, list) or events != sorted(set(events))
-                or any(type(f) is not int or not start+2 <= f < end-1 for f in events)
+        low, high = (max(2, start), min(end, frames-1)) if "stepContext" in metrics else (start+2, end-1)
+        if (metrics.get("stepContext", STEP_CONTEXT) != STEP_CONTEXT or not isinstance(events, list)
+                or events != sorted(set(events)) or any(type(f) is not int or not low <= f < high for f in events)
                 or count is None and events or count is not None and (
                     type(count) is not int or count < 0 or len(events) != min(count, 12)
                     or metrics.get("stepSupportStatus") != "estimated")):
@@ -222,7 +249,7 @@ def _verify_measurements(row, phase, incomplete):
 
 def verify(args, result):
     """Validate phase identity and selection before publishing an immutable receipt."""
-    from motion_audition import _rank
+    from motion_audition import _rank, _cue_status
     phases = args["phases"]
     candidates = result["candidates"]
     if result.get("phaseCount") != len(phases) or result.get("phasesSha256") != digest(phases):
@@ -243,14 +270,20 @@ def verify(args, result):
                     or len(row["issues"]) != min(row["issueCount"], 2)
                     or any(issue.get("phaseIndex") != i for issue in row["issues"])):
                 raise ValueError("Inconsistent audition phase evidence")
-            _verify_measurements(row, phase, incomplete)
+            _verify_measurements(row, phase, incomplete, item["frames"])
+            if "gesture" in phase:
+                from motion_gestures import verify as verify_gesture
+                verify_gesture(row.get("gesture"), phase, incomplete)
+            elif "gesture" in row:
+                raise ValueError("Unexpected gesture evidence")
         status = _summary(row["status"] for row in rows)
-        if (item["checks"].get("phases") != status or item.get("phaseIntentStatus") != _worst_intent(rows)
+        if (item["checks"].get("phases") != status or item.get("phaseIntentStatus") != _worst(rows, "intent")
+                or item.get("phaseGestureStatus") != _worst(rows, "gesture")
                 or item["status"] != _summary([item["status"], status])
                 or item["eligible"] != (item["status"] in ("passed", "measured"))):
             raise ValueError("Inconsistent phase eligibility")
     eligible = [row for row in candidates if row["eligible"]]
-    recommendation = next((r["index"] for r in eligible if r.get("phaseIntentStatus") != "conflict"), None)
+    recommendation = next((r["index"] for r in eligible if _cue_status(r) != "conflict"), None)
     status = ("passed" if any(r["status"] == "passed" for r in eligible) else "inconclusive"
               if eligible or any(r["status"] == "inconclusive" for r in candidates) else "failed")
     if (result.get("recommendedIndex") != recommendation or candidates != sorted(candidates, key=_rank)

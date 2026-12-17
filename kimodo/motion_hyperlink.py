@@ -28,6 +28,8 @@ def audition_support(key):
                     "referenceProfile": ("motion_reference_profile.py", "motion_biomechanics.py"),
                     "trajectoryXZ": ("motion_trajectory.py",),
                     "motionPhases": ("motion_phases.py", "motion_intent.py", "motion_scene.py", "motion_space.py"),
+                    "phaseGestures": ("motion_phases.py", "motion_gestures.py", "motion_intent.py",
+                                      "motion_scene.py", "motion_space.py"),
                     "motionIntent": ("motion_intent.py",)}
     return "motion_audition" in SUBMIT and all(Path(__file__).with_name(name).is_file()
                                                for name in dependencies[key])
@@ -59,6 +61,8 @@ def capabilities():
                                   directionalTravel=audition_support("motionIntent"),
                                   stepEvents=audition_support("motionIntent"),
                                   motionPhases=audition_support("motionPhases"),
+                                  phaseStepContext=audition_support("motionPhases"),
+                                  phaseGestures=audition_support("phaseGestures"),
                                   trajectoryXZ=audition_support("trajectoryXZ"),
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
@@ -478,7 +482,7 @@ def describe(job, operation, args, result, hashes):
             from motion_phases import verify as verify_phases
             verify_phases(args, result)
         elif ("phaseCount" in result or "phasesSha256" in result
-              or any("phases" in row or "phaseIntentStatus" in row for row in rows)):
+              or any("phases" in row or "phaseIntentStatus" in row or "phaseGestureStatus" in row for row in rows)):
             raise ValueError("Unexpected audition phase evidence")
         manifest["audition"] = result
         checks.append(dict(name="audition_constraints", status=result["status"]))
