@@ -151,6 +151,56 @@
 - 仅传 `biomechanics` 的风格或软偏好时，默认只采一批，释放模型后再用 CPU 打分，计入 `analysisMs`。不添加数值验收通过记录。被场景或空间约束拒绝的样本在 `decisions` 摘要中保留最多两条 `issues`，便于定位。
 - `biomechanics` 检查局部重做时，范围为修改区间和前后各一帧。`scene` 与 `space` 仍遵循用户明确给出的完整输出帧坐标。任何硬条件缺乏证据均不能计作生成通过。分析与编辑仍交付实测结果，检查 `biomechanics_limits`、`scene_constraints` 和 `space_constraints` 后再决定是否使用。
 
+## 带道具通过狭窄空间
+
+确认 `kimodo_info.rlink.capabilities.carriedBox` 为 true 后，`motion_audition` 的 `criteria.carriedBox` 可测量搬运道具经过障碍的情况。下例检查双腕中点前方沿世界 +Z 偏移 0.3 米的箱子通过两侧门柱。角色本身的碰撞需另设 `space`。
+
+```json
+{
+  "motions":["inbox/carry-a.npz","inbox/carry-b.npz"],
+  "criteria":{"carriedBox":{
+    "anchor":"both-hands",
+    "sizeMetres":[1.18,0.28,0.36],
+    "offsetMetres":[0,0,0.3],
+    "startFrame":2,
+    "endFrame":58,
+    "obstacles":[
+      {"boxMin":[-0.95,0,1.75],"boxMax":[-0.23,2.1,1.95]},
+      {"boxMin":[0.73,0,1.75],"boxMax":[1.45,2.1,1.95]}
+    ]
+  }}
+}
+```
+
+- `anchor` 可用 `left-hand`、`right-hand` 或 `both-hands`。道具中心为所选腕部或双腕中点加世界坐标偏移。`sizeMetres` 为轴对齐盒的全尺寸，`offsetMetres` 和 `toleranceMetres` 默认为零。`obstacles` 接受 1 至 24 个静态轴对齐盒。时间窗使用源帧 `[startFrame,endFrame)`，省略时检查整片。
+- 固定道具朝向，检查采样帧和相邻帧之间的直线平移轨迹。`metrics.carriedBoxPenetrationMetres` 超过容差会触发 `review_carried_box`，由 `carriedBoxPeakFrame + carriedBoxPeakFraction` 定位碰撞。`carriedBoxObstacle` 对应从 1 开始的障碍编号。手腕位置或时间窗证据不足时保留未知。可另设 `criteria.grip` 核对双腕间距。此检查未模拟手指抓握、旋转道具或网格形状。
+
+开发侧可用本轮经验证的 60 帧 SOMA 77 走路样本运行 `python verify_carried_box.py --editor <Godot> --source <NPZ> --output <新目录>`。脚本的路径和门柱断言针对该样本，换用其他动作后应按实际场景重设。
+
+## 用项目已认可的同骨架动作辅助选片
+
+确认 `kimodo_info.rlink.capabilities.referenceProfile` 为 true 后，可在 `motion_audition` 中传一份项目内已审过的 `reference`。这份 NPZ 独立于 1 至 12 份候选。参考与全部候选共用 `sourceFps`（默认 30）和地面高度。将示例的摘要替换成实际参考主件的 SHA-256。生产复评建议同时绑定所有候选的摘要。
+
+```json
+{
+  "motions":["inbox/walk-a.npz","inbox/walk-b.npz"],
+  "reference":"inbox/approved-walk.npz",
+  "expectedSources":{"inbox/approved-walk.npz":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  "sourceFps":30,
+  "groundMetres":0,
+  "criteria":{"speedMin":0.4,"speedMax":1.6},
+  "biomechanics":{"activity":"walk","style":"neutral"}
+}
+```
+
+- 参考路径须在已授权的本地工作区内，提交时和排队完成后各核验一次。参考不能同时作为候选，同一内容改名也会拒绝。回执的 `sources` 先列所有候选，最后列参考。复评仅计算特征和排序，不会生成动作、复制参考姿势、写回主件或触发另一次采样。
+- 先检查 `audition_constraints` 和各候选的 `eligible`。参考不改变任何硬门的结果。同一验收状态内优先列出可比候选，然后按 `selectionScore` 降序排列，平分按原顺序。`score` 保留原风格分。两种分数齐全时，`selectionScore` 为原分的 65% 加参考相似度的 35%。仅有一种分数时沿用该分，两项都未知时为 null。没有指定参考时沿用原有回执和排序。
+- `rlink.audition.reference` 给出参考身份、`status` 和 `angles`。一个关节一行，按下节的角度定义，`p05Degrees`、`p50Degrees`、`p95Degrees` 分别是第 5、50、95 百分位，`spanDegrees` 是前后两个百分位之间的连续跨度。扭转在连续角度上取分位后再折回，首值大于末值表示区间跨越 ±180°。缺证据的角度省略。不要把这种跨界区间直接写入单段关节限值。
+- 每个候选的 `reference.components` 各项均为 0 至 100，越高越接近参考。`pose` 比较关节角度分布（24%），`dynamics` 比较活动范围和角速度（26%），`tempo` 比较时长、髋部参考系内按腿长归一的速度、转向和升降（22%）。`phase` 比较动作进程（20%），把时长归一到 49 个时点，各关节共用同一时间偏移，不循环补帧。`phaseOffsetFraction` 为候选相对参考的延迟占比，取值 −0.125 至 0.125，正值表示候选较晚。`support` 比较双脚支撑顺序和占比（8%），缺少持续支撑时返回 null 并按其余权重重新归一。
+- 起点和世界朝向不参与姿态相似度。只比较相同的 SMPL-X 22 或 SOMA 30、77 骨架，检查关节顺序、拓扑和中立骨段比例。采用 Kimodo 标准骨架，无法证明重定向后角色的体型与原动作一致。已知来自 15 点估计、缺少关键测量、少于 6 帧或所有可测关节的分位跨度都小于 1° 时，风格参考给出 `inconclusive` 和 `reason`，不会把平移中的静止姿势当作高分动作。
+
+Agent 应先确认角色、动作意图和场景任务一致，再读取少量相关关节分位数。例如某份已审核的走路样本，左肘屈曲第 5 至 95 百分位约为 22.3° 至 38.5°，肩带相对骨盆偏航约为 −9.6° 至 8.9°。可根据表演要求把这些观察转成下一轮的 `kind=soft` 偏好。分位数本来就略过两端的少数帧，不能自动推断解剖极限、关节硬门或剧情是否达标。需要接触、停止、转身或安全间距时仍应写明任务条件，最终审片确认。
+
 ## 关节角度、支撑时序与风格偏好
 
 确认 `kimodo_info.rlink.capabilities.biomechanics` 为 true 后，传 `"biomechanics":{}` 即可启用测量。`motion_analyze`、`motion_compose`、`motion_loop` 的结果包含 `biomechanics.angles`，生成和编辑的主件带精简摘要。所有位置均为 Y 向上的主件世界坐标。角度单位为度，帧号从 0 开始，分析定位到源文件的绝对帧。

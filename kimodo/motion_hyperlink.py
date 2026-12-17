@@ -42,6 +42,8 @@ def capabilities():
                                   motionAudition="motion_audition" in SUBMIT,
                                   carriedBox=("motion_audition" in SUBMIT and
                                               Path(__file__).with_name("motion_carried_box.py").is_file()),
+                                  referenceProfile=("motion_audition" in SUBMIT and
+                                                    Path(__file__).with_name("motion_reference_profile.py").is_file()),
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
@@ -60,6 +62,8 @@ def sha256(path):
 def sources(args):
     names = [args[key] for key in ("source", "constraintFile") if key in args]
     names.extend(args.get("motions", []))
+    if "reference" in args:
+        names.append(args["reference"])
     if "replaceRange" in args:
         names.append(args["replaceRange"]["source"])
     for group in ("clips", "pins", "actions"):
@@ -70,10 +74,19 @@ def sources(args):
 def verify_inputs(args, expected, source):
     if expected.keys() - set(sources(args)):
         raise ValueError("expectedSources contains an undeclared source")
+    reference = args.get("reference")
+    if reference is not None and (reference not in expected or reference in args["motions"]):
+        raise ValueError("Bind a separate reference NPZ in expectedSources")
     for name, digest in expected.items():
         path = source(name, {".json", ".npz", ".bvh", ".csv", ".webm", ".mp4"}, 128)
         if sha256(path) != digest:
             raise ValueError("Source version changed. Refresh the artifact before editing.")
+    if reference is not None:
+        # Recheck on the worker's immutable copies too. This catches aliases,
+        # hard links and a candidate replaced after admission.
+        for name in args["motions"]:
+            if (expected.get(name) or sha256(source(name, {".npz"}))) == expected[reference]:
+                raise ValueError("A reference cannot also be a candidate, including duplicate content")
 
 
 @contextmanager
@@ -421,8 +434,18 @@ def describe(job, operation, args, result, hashes):
         if numeric_status != "measured":
             checks.append(dict(name="analysis_limits", status=numeric_status))
     if operation == "motion_audition":
-        if result["status"] not in ("passed", "failed", "inconclusive") or set(hashes) != set(args["motions"]):
+        motions = args["motions"]
+        rows = sorted(result["candidates"], key=lambda row: row["index"])
+        if (result["status"] not in ("passed", "failed", "inconclusive") or list(hashes) != sources(args)
+                or result["count"] != len(motions) or [row["index"] for row in rows] != list(range(1, len(motions)+1))
+                or any(row["sha256"] != hashes[name] for row, name in zip(rows, motions))
+                or ("reference" in args) != ("reference" in result)):
             raise ValueError("Invalid audition receipt")
+        if "reference" in args:
+            digest = hashes[args["reference"]]
+            if (result["reference"]["sourceSha256"] != digest or len(hashes) != len(motions)+1
+                    or any(row["sha256"] == digest or "reference" not in row for row in rows)):
+                raise ValueError("Invalid reference identity")
         manifest["audition"] = result
         checks.append(dict(name="audition_constraints", status=result["status"]))
     if operation in ("motion_analyze", "motion_compose", "motion_loop", "kimodo_generate"):

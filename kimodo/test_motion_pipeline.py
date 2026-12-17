@@ -20,7 +20,7 @@ class PipelineTests(unittest.TestCase):
         for filename in ("engine.py", "plugin.py", "compose.py", "motion_hyperlink.py", "motion_revise.py",
                          "motion_quality.py", "motion_edit.py", "motion_editor.py", "motion_scene.py",
                          "motion_space.py", "motion_biomechanics.py", "motion_audition.py", "motion_prompt_batch.py",
-                         "motion_carried_box.py", "ruyi_compute.py", "models.json"):
+                         "motion_carried_box.py", "motion_reference_profile.py", "ruyi_compute.py", "models.json"):
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
         self.server = subprocess.Popen([*self.cmd, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -92,7 +92,15 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(done["result"]["issues"][0]["frames"], [0, 61])
         self.assertEqual(done["result"]["scene"]["status"], "failed")
         self.assertIn(dict(name="scene_constraints", status="failed"), done["rlink"]["checks"])
+        import hashlib
+        from scipy.spatial.transform import Rotation
+        reference = self.clip.with_name("approved.npz")
+        approved = np.tile(np.eye(3), (61, 77, 1, 1))
+        approved[:, 68] = Rotation.from_euler("x", np.linspace(0., 1., 61)[:, None]).as_matrix()
+        np.savez(reference, local_rot_mats=approved, root_positions=np.tile([0., .88, 0.], (61, 1)))
+        digest = hashlib.sha256(reference.read_bytes()).hexdigest()
         checks = dict(motions=["inbox/pose.npz"], briefId="a"*64, criteria=dict(speedMin=.01),
+                      reference="inbox/approved.npz", expectedSources={"inbox/approved.npz": digest},
                       biomechanics=dict(activity="walk", limits=[
                           dict(metric="leftElbowFlexion", kind="hard", maxDegrees=100.)]),
                       space=[dict(mode="inside", joint="body", radiusMetres=.05,
@@ -100,6 +108,10 @@ class PipelineTests(unittest.TestCase):
         audition = self.terminal(self.call("motion_audition", **checks))
         self.assertEqual(audition["result"], audition["rlink"]["audition"])
         self.assertEqual(audition["result"]["recommendedIndex"], 1)
+        self.assertEqual(audition["rlink"]["sources"], ["inbox/pose.npz", "inbox/approved.npz"])
+        self.assertEqual(audition["result"]["reference"]["sourceSha256"], digest)
+        self.assertEqual(audition["result"]["reference"]["status"], "ready")
+        self.assertEqual(audition["result"]["candidates"][0]["reference"]["reason"], "static_motion")
         self.assertEqual(audition["rlink"]["artifacts"][0]["type"], "motion.audition")
         self.assertEqual(audition["files"], [f"jobs/{audition['id']}/audition.json"])
         self.assertFalse((self.home/"jobs"/audition["id"]/"analysis.json").exists())

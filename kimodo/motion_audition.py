@@ -59,6 +59,10 @@ def validate(args):
             not isinstance(p, str) or not p.lower().endswith(".npz") for p in motions)
             or len(set(motions)) != len(motions)):
         raise ValueError("Audition needs 1–12 distinct NPZ sources")
+    if "reference" in args:
+        name = args["reference"]
+        if not isinstance(name, str) or not name.lower().endswith(".npz") or name in motions:
+            raise ValueError("Reference must be a separate NPZ outside the candidate list")
     if "briefId" in args and (not isinstance(args["briefId"], str)
                               or not re.fullmatch("[0-9a-f]{64}", args["briefId"])):
         raise ValueError("Invalid briefId")
@@ -187,26 +191,63 @@ def _compact(report, criteria, index, digest):
 def _rank(item):
     # Soft scores only break ties inside the same feasibility tier. Keep a
     # stable input order for exact ties, including clips with the same hash.
+    score = item.get("selectionScore", item["score"])
     return ({"passed": 0, "measured": 1, "inconclusive": 2, "failed": 3}[item["status"]],
-            item["score"] is None, -(item["score"] or 0), item["index"])
+            item.get("reference", {}).get("status") == "inconclusive",
+            score is None, -(score or 0), item["index"])
+
+
+def _reference(args):
+    from compose import load_clip, skeleton
+    from motion_hyperlink import sha256
+    from motion_quality import estimated_source, pose_tracks
+    from motion_reference_profile import describe, measure
+    from plugin import source
+    name = args["reference"]
+    fps = args.get("sourceFps", 30)
+    r, p, _ = load_clip(dict(source=name, sourceFps=fps), retain_rate=True)
+    sk = skeleton(r.shape[1])
+    data = pose_tracks(r, p, sk, fps, args.get("groundMetres"))
+    features = measure(data, sk, fps, estimated=estimated_source(name))
+    return features, describe(features, sha256(source(name, {".npz"})))
 
 
 def audition(job, args, progress):
     from motion_hyperlink import sha256
-    from motion_quality import analyze, TargetWindowError
+    from motion_quality import analyze, estimated_source, TargetWindowError
     from plugin import save, source
     validate(args)
     criteria = args.get("criteria", {})
     params = {k: args[k] for k in ("sourceFps", "groundMetres", "targets", "scene", "space", "limits",
                                     "biomechanics", "loopMode") if k in args}
+    ref = None
+    if "reference" in args:
+        import motion_reference_profile as style
+        progress("measuring reference motion")
+        ref, description = _reference(args)
+
+    def probe(data, sk, rate):
+        # Use the same source-rate FK as the hard checks. Curves stay in the
+        # worker and are discarded immediately after comparing each clip.
+        values = _measure(data, sk, criteria.get("grip"), criteria.get("carriedBox"))
+        if ref is not None:
+            if ref["reason"]:
+                comparison = style.unavailable("reference_unavailable")
+            elif ref["skeleton"] != sk.name:
+                comparison = style.unavailable("skeleton_mismatch")
+            else:
+                comparison = style.compare(ref, style.measure(data, sk, rate, estimated=estimated_source(path)))
+            values["comparison"] = comparison
+        return values
+
     candidates = []
     for index, path in enumerate(args["motions"], 1):
         progress(f"checking motion {index}/{len(args['motions'])}")
         digest = sha256(source(path, {".npz"}))
+        if ref is not None and digest == description["sourceSha256"]:
+            raise ValueError("A reference cannot also be a candidate")
         try:
-            report = analyze(job, dict(params, source=path), progress, persist=False,
-                             probe=lambda data, sk, rate: _measure(data, sk, criteria.get("grip"),
-                                                                  criteria.get("carriedBox")))
+            report = analyze(job, dict(params, source=path), progress, persist=False, probe=probe)
         except TargetWindowError as exc:
             # Out-of-range target keys are candidate-specific. Never drop the
             # constraint or convert malformed input/rotation errors into a pass.
@@ -214,11 +255,18 @@ def audition(job, args, progress):
                                    score=None, checks={}, metrics={}, issueCount=1,
                                    issues=[dict(metric=getattr(exc, "metric", "targetErrorMetres"), action="missing_evidence",
                                                 value=None, frames=None)]))
+            if ref is not None:
+                style.attach(candidates[-1], style.unavailable("insufficient_evidence"))
             continue
         if (any(name in params and name not in report for name in ("biomechanics", "scene", "space"))
                 or "loopMode" in params and "loop" not in report):
             raise ValueError("Missing audition evidence")
-        candidates.append(_compact(report, criteria, index, digest))
+        if ref is not None:
+            comparison = report["measurements"].pop("comparison")
+        row = _compact(report, criteria, index, digest)
+        if ref is not None:
+            style.attach(row, comparison)
+        candidates.append(row)
     candidates.sort(key=_rank)
     accepted = [row for row in candidates if row["eligible"]]
     # A shortlist without a requested hard check is measurement only.
@@ -229,5 +277,7 @@ def audition(job, args, progress):
                   reviewRequired=True, candidates=candidates)
     if "briefId" in args:
         report["briefId"] = args["briefId"]
+    if ref is not None:
+        report["reference"] = description
     save(job / "audition.json", report)
     return report

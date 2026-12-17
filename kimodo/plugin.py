@@ -272,10 +272,16 @@ if "motion_audition" in rlink.SUBMIT:
     from motion_audition import CRITERIA
     audition_inputs = {k: value for k, value in TOOLS["motion_analyze"]["inputSchema"]["properties"].items()
                        if k not in ("source", "startFrame", "endFrame", "idempotencyKey", "expectedSources")}
+    if (BASE / "motion_reference_profile.py").is_file():
+        audition_inputs["reference"] = dict(
+            FILE, description="Optional separate approved NPZ on the same rig and sourceFps. Bind its SHA-256 "
+                              "in expectedSources. Advisory style comparison only, never a hard gate or edit.")
     tool("motion_audition", "Compare 1–12 existing Kimodo NPZ clips on CPU, without inference or edits. "
          "Use the same analysis requirements for all clips. Poll kimodo_status. Check audition_constraints "
          "before selecting a clip.", dict(audition_inputs, motions=array(FILE, 12), criteria=CRITERIA,
          briefId=dict(type="string", pattern="^[a-f0-9]{64}$")), ["motions"])
+    if "reference" in audition_inputs:
+        TOOLS["motion_audition"]["inputSchema"]["dependentRequired"] = {"reference": ["expectedSources"]}
 for operation in ("motion_compose", "motion_loop"):
     TOOLS[operation]["inputSchema"].update({
         "if": {"required": ["repairScene"], "properties": {"repairScene": {"const": True}}},
@@ -485,6 +491,8 @@ def submit(name, args, expected, job):
             source(path, {".npz"})
         if name == "motion_audition":
             from motion_audition import validate
+            if "reference" in args:
+                source(args["reference"], {".npz"})
             if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
                 raise ValueError("Supply groundMetres to measure penetration")
             validate(args)
