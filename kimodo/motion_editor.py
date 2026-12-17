@@ -22,6 +22,7 @@ VERIFY_ONLY = True
 JOB = re.compile("[0-9a-f]{32}")
 ALIASES = re.compile("[a-z][a-z0-9_-]{0,31}")
 SOURCE = re.compile(r"jobs/([0-9a-f]{32})/motion\.npz")
+REPORT = re.compile(r"jobs/([0-9a-f]{32})/editor\.json")
 TYPES = {"ue": ".uasset", "godot": ".tscn", "blender": ".blend"}
 MESH = re.compile(r"/Game/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+")
 
@@ -54,16 +55,16 @@ def grant_file(alias):
     return direct(GRANTS / ("project-" + alias + ".json"))
 
 
-def journal_file(ident):
+def journal_file(ident, collection=False):
     """The ownership evidence lives with the local grant, outside the editable studio."""
     if not isinstance(ident, str) or not JOB.fullmatch(ident):
         raise ValueError("Invalid original editor job ID")
-    return direct(GRANTS / "deliveries" / (ident + ".json"))
+    return direct(GRANTS / ("collections" if collection else "deliveries") / (ident + ".json"))
 
 
-def journal(ident, record, *, create=False):
+def journal(ident, record, *, create=False, collection=False):
     """Claim the name before creating a native asset. Never replace a partial claim."""
-    path = journal_file(ident)
+    path = journal_file(ident, collection)
     path.parent.mkdir(exist_ok=True)
     tmp = path if create else path.with_name(uuid.uuid4().hex + ".tmp")
     try:
@@ -85,8 +86,8 @@ def journal(ident, record, *, create=False):
             tmp.unlink(missing_ok=True)
 
 
-def claim_for(ident, alias, grant):
-    value = read(journal_file(ident))
+def claim_for(ident, alias, grant, collection=False):
+    value = read(journal_file(ident, collection))
     claim = value["record"]
     if (value.get("sha256") != rlink.delivery_digest(claim) or claim.get("id") != ident
             or claim.get("project") != alias or claim.get("target") != target_revision(grant)):
@@ -193,14 +194,17 @@ def project_state(alias, grant, ignore=None):
     folder = validate(grant)
     engine = grant["engine"]
     stamp = dict(target=target_revision(grant))
-    pattern = re.compile(r"Ruyi_[0-9a-f]{32}" + re.escape(TYPES[engine]))
-    files = []
+    pattern = re.compile(r"Ruyi(?:Set)?_[0-9a-f]{32}" + re.escape(TYPES[engine]))
+    files, sets = [], []
     if folder.exists():
         for path in folder.iterdir():
             if pattern.fullmatch(path.name) and path != ignore and direct(path).is_file():
                 stat = path.stat()
-                files.append((stat.st_mtime_ns, path.name, stat.st_size))
+                items = sets if path.name.startswith("RuyiSet_") else files
+                items.append((stat.st_mtime_ns, path.name, stat.st_size))
     stamp["outputs"] = sorted(files, reverse=True)
+    if sets:
+        stamp["sets"] = sorted(sets, reverse=True)
     result = dict(project=alias, engine=engine, writable=grant["write"], revision=rlink.delivery_digest(stamp),
                   target=grant.get("mesh", TYPES[engine]), count=len(files),
                   recent=[dict(asset=Path(name).stem, bytes=size) for _, name, size in stamp["outputs"][:16]])
@@ -208,6 +212,7 @@ def project_state(alias, grant, ignore=None):
         rig = grant["rig"]
         result["targetRig"] = dict(profile=rig["profile"], mapped=len(rig["mapping"]),
                                    rootMotion=rig["rootMotion"], skinnedMeshes=rig["skinnedMeshes"])
+        result["collections"] = [Path(name).stem for _, name, _ in stamp.get("sets", [])[:16]]
     return result
 
 
@@ -227,6 +232,8 @@ def inspect_project(alias, asset=None):
         state = project_state(alias, grant)
         if asset is not None:
             from plugin import HOME
+            if re.fullmatch("RuyiSet_[0-9a-f]{32}", asset):
+                return inspect_collection(state, grant, asset)
             if not re.fullmatch("Ruyi_[a-f0-9]{32}", asset):
                 raise ValueError("Invalid asset")
             ident = asset[5:]
@@ -408,7 +415,7 @@ def invoke(tmp, request, grant, mode):
         subprocess.run(command, cwd=tmp, stdin=subprocess.DEVNULL, env=env, check=True, timeout=600,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         result = read(tmp / (mode + ".json"))
-        if mode == "probe" and result.get("phase") == mode:
+        if mode in ("probe", "assemble", "playback") and result.get("phase") == mode:
             return result
         if (result["phase"] != mode or not 1 <= result["tracks"] <= 4096 or
                 int(result["tracks"]) != result["tracks"] or result["frames"] != request["frames"]):
@@ -508,6 +515,220 @@ def deliver(job, args, progress):
     return editor
 
 
+def bound_actions(args, expected, home, grant):
+    """Bind each action to an intact, project-specific native delivery and its report."""
+    if grant.get("engine") != "godot" or "rig" not in grant or not grant["write"]:
+        raise ValueError("A writable Godot character grant is required")
+    names, sources, bound = {"RuyiSequence"}, set(), []
+    for action in args["actions"]:
+        asset, source, name = action["asset"], action["source"], action["name"]
+        match = REPORT.fullmatch(source)
+        if not match or name in names or not re.fullmatch("[A-Za-z][A-Za-z0-9_-]{0,47}", name):
+            raise ValueError("Name each action once and pin its editor delivery report")
+        names.add(name)
+        sources.add(source)
+        job = direct(home / "jobs" / match[1])
+        status = rlink.checked_status(job, read(direct(job / "status.json")))
+        manifest = status.get("rlink", {})
+        files = manifest.get("artifacts", [])
+        editor = manifest.get("editor", {})
+        if (status.get("state") != "done" or status["id"] != job.name
+                or manifest.get("operation") != "motion_editor_import" or len(files) != 1
+                or files[0]["type"] != "editor.report" or files[0]["path"] != source
+                or files[0]["sha256"] != expected.get(source)
+                or editor.get("project") != args["project"] or editor.get("asset") != asset
+                or editor.get("targetRig", {}).get("profile") != grant["rig"]["profile"]
+                or editor != read(direct(job / "editor.json"))):
+            raise ValueError("Use intact verified editor reports for the same project and character")
+        bound.append(dict(name=name, asset=asset, frames=editor["frames"], tracks=editor["tracks"],
+                          bytes=editor["bytes"], sha256=editor["sha256"]))
+    if sources != set(expected):
+        raise ValueError("Pin exactly the referenced editor reports")
+    validate_clips(bound, args.get("blendFrames", 6))
+    return bound
+
+
+def authorize_playback(args, expected, home):
+    grant = read(grant_file(args["project"]))
+    if project_state(args["project"], grant)["revision"] != args["expectedRevision"]:
+        raise ValueError("Project changed. Inspect the project before playback.")
+    return bound_actions(args, expected, home, grant)
+
+
+def deliver_playback(job, args, progress):
+    from plugin import source
+    expected = {a["source"]: rlink.sha256(source(a["source"], {".json"})) for a in args["actions"]}
+    home = job.parent.parent
+    bound = authorize_playback(args, expected, home)
+    recipe = dict(actions=args["actions"], expectedSources=expected)
+    labels = [a["name"] + "=" + a["asset"] for a in args["actions"]]
+    result = playback(args["project"], labels, args.get("blendFrames", 6), progress=progress,
+                      expected_revision=args["expectedRevision"], bound=bound, recipe=recipe)
+    if bound_actions(args, expected, home, read(grant_file(args["project"]))) != bound:
+        raise ValueError("Editor reports changed during playback")
+    check_playback(result)
+    write(job / "editor.json", result)
+    return result
+
+
+def validate_clips(clips, blend_frames):
+    if not 2 <= len(clips) <= 24 or type(blend_frames) is not int or not 0 <= blend_frames <= 120:
+        raise ValueError("Use 2–24 named assets and a 0–120 frame blend")
+    if (any(c["frames"] < 2 or c["frames"] <= blend_frames or c["tracks"] != clips[0]["tracks"] for c in clips)
+            or any(c["frames"] < blend_frames * 2 for c in clips[1:-1])):
+        raise ValueError("Incompatible tracks or overlapping transitions. Use a shorter blend.")
+
+
+def validate_runtime(result, clips, blend_frames, frames, meshes):
+    """Validate all runtime evidence, including exact (zero-based, half-open) overlap windows."""
+    def integer(name, expected=None):
+        value = result.get(name)
+        if (type(value) not in (float, int) or not math.isfinite(value) or value != int(value)
+                or (expected is not None and value != expected)):
+            raise ValueError("Invalid runtime count")
+        result[name] = int(value)
+        return result[name]
+
+    def measurements(item):
+        for key, limit in (("maxRootStepMetres", math.inf), ("peakRotationDegrees", 180.001)):
+            value = item.get(key)
+            if type(value) not in (int, float) or not 0 <= value < limit or value > result[key]:
+                raise ValueError("Invalid runtime movement measurement")
+
+    integer("framesChecked", frames)
+    integer("skinnedMeshes", meshes)
+    integer("transitions", len(clips) - 1)
+    if (result.get("phase") != "playback" or result.get("names") != [c["name"] for c in clips]
+            or len(result.get("seams", [])) != len(clips) - 1
+            or not 0 <= integer("rootPeakFrame") < frames
+            or not 0 <= integer("rotationPeakFrame") < frames):
+        raise ValueError("Godot did not verify the animation library and runtime poses")
+    measurements(result)
+    end = clips[0]["frames"]
+    for marker, following in zip(result["seams"], clips[1:]):
+        if (marker.get("name") != following["name"] or marker.get("startFrame") != end - blend_frames
+                or marker.get("endFrame") != end):
+            raise ValueError("Invalid runtime transition boundary")
+        measurements(marker)
+        end += following["frames"] - blend_frames
+
+
+def inspect_collection(state, grant, asset):
+    alias = state["project"]
+    if "rig" not in grant or not grant.get("write"):
+        raise ValueError("Invalid collection grant")
+    claim = claim_for(asset[8:], alias, grant, collection=True)
+    output = direct(validate(grant) / (asset + ".tscn"))
+    if not claim.get("file"):
+        state["recovery"] = dict(state="unknown" if output.exists() else "not_written", canVerify=False)
+    elif fingerprint_asset(output) != claim["file"]:
+        raise ValueError("Animation library changed. Inspect manually.")
+    elif claim.get("playback"):
+        state["verifiedCollection"] = dict(asset=asset, **claim["file"], **claim["playback"])
+    else:
+        state["recovery"] = dict(state="written_unverified", canVerify=True, project=alias,
+                                 expectedRevision=state["revision"], blendFrames=claim["spec"]["blendFrames"],
+                                 names=[c["name"] + "=" + c["asset"] for c in claim["spec"]["clips"]],
+                                 **claim.get("recipe", {}))
+    return state
+
+
+def check_playback(report):
+    if (not re.fullmatch(r"RuyiSet_[0-9a-f]{32}", report["asset"]) or report["engine"] != "godot"
+            or report.get("reloaded") is not True):
+        raise ValueError("Invalid animation library report")
+    alias = report["project"]
+    grant = read(grant_file(alias))
+    if grant.get("rig", {}).get("profile") != report["profile"]:
+        raise ValueError("Animation library target changed")
+    info = inspect_collection(dict(project=alias, revision=report["revision"]), grant, report["asset"])
+    actual = info.get("verifiedCollection", {})
+    if not actual or any(report.get(k) != v for k, v in actual.items()):
+        raise ValueError("Animation library could not be verified")
+
+
+def playback(alias, labels, blend_frames, *, expected_revision=None, bound=None, recipe=None, progress=lambda _: None):
+    """Create a named Godot animation library and replay it in an independent process."""
+    import motion_editor_rig as character
+    grant = read(grant_file(alias))
+    if "rig" not in grant or not grant["write"] or grant["engine"] != "godot":
+        raise ValueError("A writable Godot character grant is required")
+    if not 2 <= len(labels) <= 24 or type(blend_frames) is not int or not 0 <= blend_frames <= 120:
+        raise ValueError("Use 2–24 named assets and a 0–120 frame blend")
+    rig = grant["rig"]
+    folder = validate(grant)
+    base = project_state(alias, grant)["revision"]
+    if expected_revision is not None and base != expected_revision:
+        raise ValueError("Project changed before assembly")
+    clips, seen = [], {"RuyiSequence"}
+    for spec in labels:
+        match = re.fullmatch(r"([A-Za-z][A-Za-z0-9_-]{0,47})=(Ruyi_[a-f0-9]{32})", spec)
+        if not match or match[1] in seen:
+            raise ValueError("Provide distinct Name=Ruyi_<id> clips. RuyiSequence is reserved.")
+        name, asset = match.groups()
+        seen.add(name)
+        info = inspect_project(alias, asset)
+        report = info.get("verifiedAsset", {})
+        if (info["revision"] != base or report.get("targetRig", {}).get("profile") != rig["profile"]
+                or report.get("asset") != asset or not report.get("reloaded")):
+            raise ValueError("Use verified assets from the same target character and grant")
+        clips.append(dict(name=name, asset=asset, frames=report["frames"], sha256=report["sha256"],
+                          tracks=report["tracks"], bytes=report["bytes"]))
+    validate_clips(clips, blend_frames)
+    if bound is not None and bound != clips:
+        raise ValueError("Editor reports changed before assembly")
+    frames = sum(c["frames"] for c in clips) - (len(clips) - 1) * blend_frames
+    spec = dict(format=1, clips=clips, blendFrames=blend_frames, target=target_revision(grant))
+    ident = rlink.delivery_digest(spec)[:32]
+    asset = "RuyiSet_" + ident
+    output = direct(folder / (asset + ".tscn"))
+    request = dict(asset=asset, character=rig["character"], skeleton=rig["skeleton"],
+                   frames=frames, skinnedMeshes=rig["skinnedMeshes"], **character.playback_axes(rig), **spec)
+    revision = project_state(alias, grant, ignore=output)["revision"]
+    if project_state(alias, grant)["revision"] != base:
+        raise ValueError("Project changed while preparing assembly")
+
+    def unchanged():
+        if (read(grant_file(alias)) != grant or project_state(alias, grant, ignore=output)["revision"] != revision
+                or any(fingerprint_asset(folder / (clip["asset"] + ".tscn")) !=
+                       dict(sha256=clip["sha256"], bytes=clip["bytes"]) for clip in clips)):
+            raise ValueError("Target or source changed. Inspect the character again.")
+
+    with tempfile.TemporaryDirectory(prefix="ruyi-playback-") as directory:
+        tmp = Path(directory)
+        unchanged()
+        if output.exists():
+            # Repeating the same sequence only verifies. Never adopt an unowned existing file.
+            claim = claim_for(ident, alias, grant, collection=True)
+            if claim.get("spec") != spec or claim.get("file") != fingerprint_asset(output):
+                raise ValueError("Stored sequence changed or ownership is uncertain.")
+        else:
+            progress("creating animation library " + asset)
+            unchanged()
+            claim = dict(id=ident, project=alias, target=spec["target"], spec=spec, recipe=recipe or {})
+            journal(ident, claim, create=True, collection=True)
+            assembled = invoke(tmp, request, grant, "assemble")
+            if assembled.get("frames") != frames or assembled.get("tracks") != clips[0]["tracks"]:
+                raise ValueError("Invalid sequence creation")
+            unchanged()
+            claim.update(file=fingerprint_asset(output))
+            journal(ident, claim, collection=True)
+        progress("reloading animation library " + asset)
+        unchanged()
+        if fingerprint_asset(output) != claim["file"]:
+            raise ValueError("Animation library changed before playback")
+        result = invoke(tmp, request, grant, "playback")
+        unchanged()
+        if fingerprint_asset(output) != claim["file"]:
+            raise ValueError("Animation library changed during playback")
+        validate_runtime(result, clips, blend_frames, frames, rig["skinnedMeshes"])
+    journal(ident, dict(claim, playback=result), collection=True)
+    return dict(asset=asset, project=alias, engine="godot", resource="res://RuyiMotion/" + output.name,
+                profile=rig["profile"], sourceAssets=[dict(asset=c["asset"], sha256=c["sha256"]) for c in clips],
+                revision=project_state(alias, grant)["revision"], reloaded=True,
+                blendFrames=blend_frames, **claim["file"], **result)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Authorize only trusted, closed editor projects. "
                                      "Editor startup may execute their plugins and scripts.")
@@ -528,6 +749,10 @@ def main():
     export = sub.add_parser("mapping", help="Print the role-to-bone map for a locally granted character")
     export.add_argument("alias")
     export.add_argument("--output", type=Path)
+    assemble = sub.add_parser("playback", help="Create or verify a named animation set on a granted Godot character")
+    assemble.add_argument("alias")
+    assemble.add_argument("clips", nargs="+", metavar="Name=Ruyi_<id>")
+    assemble.add_argument("--blend-frames", type=int, default=6)
     args = parser.parse_args()
     if args.action == "grant":
         bind(args.alias, args.engine, args.marker, binary=args.editor, mesh=args.mesh, writable=args.trust_and_write,
@@ -544,6 +769,9 @@ def main():
             with args.output.open("x", encoding="utf8") as stream:
                 stream.write(payload + "\n")
         print(payload)
+        return
+    elif args.action == "playback":
+        print(json.dumps(playback(args.alias, args.clips, args.blend_frames), ensure_ascii=False, indent=2))
         return
     print(json.dumps(inspect_project(None), indent=2))
 

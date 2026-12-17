@@ -298,3 +298,18 @@ def retarget(data, sk, rig, samples):
     return dict(character=rig["character"], skeleton=rig["skeleton"], names=rig["names"], parents=parents,
                 tracks=[dict(index=i, rotations=q.tolist()) for i, q in tracks.items()], root=hip,
                 origin=origin.tolist(), expected=expected, targetRig=report)
+
+
+def playback_axes(rig):
+    """Local channels for the hips position and the facing direction in the hip's rest frame."""
+    import numpy as np
+    idx = indices(rig["names"], rig["parents"], rig["mapping"])
+    rest, basis, _, _ = rest_pose(rig)
+    axes, _ = frame(rest, idx)
+    hip = idx["hips"]
+    parent = rig["parents"][hip]
+    up = axes[:, 1] if parent < 0 else basis[parent].T @ axes[:, 1]
+    forward = basis[hip].T @ axes[:, 2]
+    if not np.isfinite(up).all() or not np.isfinite(forward).all():
+        raise ValueError("Invalid hips orientation")
+    return dict(hip=hip, hipName=rig["names"][hip], up=up.tolist(), forward=forward.tolist())

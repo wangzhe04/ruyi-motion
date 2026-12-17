@@ -187,6 +187,68 @@ class NativeEditors(unittest.TestCase):
         second = self.import_character("walker")
         self.assertNotEqual(report["asset"], second["rlink"]["editor"]["asset"])
         self.assertEqual(report["targetRig"], second["rlink"]["editor"]["targetRig"])
+        clips = ["Start=" + report["asset"], "Continue=" + second["rlink"]["editor"]["asset"],
+                 "Finish=" + report["asset"]]
+        actions, pins = [], {}
+        for label, job in zip(clips, (first, second, first)):
+            name, asset = label.split("=")
+            artifact = job["rlink"]["artifacts"][0]
+            actions.append(dict(name=name, asset=asset, source=artifact["path"]))
+            pins[artifact["path"]] = artifact["sha256"]
+        args = dict(project="walker", expectedRevision=self.tool("motion_editor_inspect", project="walker")["revision"],
+                    actions=actions, blendFrames=6)
+        denied = dict(args, expectedSources={**pins, actions[0]["source"]: "f" * 64})
+        with self.assertRaises(RuntimeError):
+            self.tool("motion_editor_playback", **denied)
+        for invalid in (dict(expectedRevision="1" * 64), dict(blendFrames=16),
+                        dict(actions=[actions[0], actions[0], actions[1]]),
+                        dict(actions=[dict(actions[0], asset=actions[1]["asset"]), *actions[1:]]),
+                        dict(actions=[dict(actions[0], name="RuyiSequence"), *actions[1:]])):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                self.tool("motion_editor_playback", **{**args, "expectedSources": pins, **invalid})
+        self.assertEqual(self.tool("motion_editor_inspect", project="walker")["collections"], [])
+        stage = self.studio / "jobs" / uuid.uuid4().hex
+        stage.mkdir()
+        def cancel_after_create(phase):
+            if phase.startswith("reloading animation library"):
+                raise InterruptedError()
+        with self.assertRaises(InterruptedError):
+            editor.deliver_playback(stage, args, cancel_after_create)
+        pending = self.tool("motion_editor_inspect", project="walker")
+        self.assertEqual(len(pending["collections"]), 1)
+        asset = pending["collections"][0]
+        collection = marker.parent / "RuyiMotion" / (asset + ".tscn")
+        recorded = collection.stat().st_mtime_ns
+        recovery = self.tool("motion_editor_inspect", project="walker", asset=asset)["recovery"]
+        self.assertEqual(recovery["expectedSources"], pins)
+        self.assertEqual(recovery["state"], "written_unverified")
+        self.assertTrue(recovery["canVerify"])
+        self.assertEqual(recovery["actions"], actions)
+        args.update(expectedRevision=recovery["expectedRevision"], expectedSources=pins,
+                    idempotencyKey=uuid.uuid4().hex)
+        verification = self.wait(self.tool("motion_editor_playback", **args))
+        self.assertEqual(self.tool("motion_editor_playback", **args), verification)
+        self.assertEqual(verification["rlink"]["sourceHashes"], pins)
+        result = verification["rlink"]["editor"]
+        self.assertEqual(result["asset"], asset)
+        self.assertEqual(collection.stat().st_mtime_ns, recorded)
+        self.assertEqual(result["framesChecked"], 31 * 3 - 12)
+        self.assertEqual(result["names"], ["Start", "Continue", "Finish"])
+        self.assertEqual(result["transitions"], 2)
+        self.assertLess(result["maxRootStepMetres"], .035)
+        self.assertEqual(result["skinnedMeshes"], 1)
+        self.assertTrue(result["reloaded"])
+        self.assertEqual(len(result["seams"]), 2)
+        self.assertEqual(result, editor.playback("walker", clips, 6))
+        self.assertEqual(self.tool("motion_editor_inspect", project="walker",
+                                   asset=asset)["verifiedCollection"]["sha256"], result["sha256"])
+        state = self.tool("motion_editor_inspect", project="walker")
+        self.assertEqual(state["collections"], [result["asset"]])
+        self.assertEqual(state["count"], 2)
+        collection.write_bytes(collection.read_bytes() + b"\n; user change\n")
+        self.assertEqual(self.tool("kimodo_status", id=verification["id"])["state"], "failed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            editor.playback("walker", clips, 6)
         scene = marker.parent / "RuyiMotion" / (report["asset"] + ".tscn")
         self.assertIn("res://Walker.tscn", scene.read_text("utf8"))
         mapping = editor.read(editor.grant_file("walker"))["rig"]["mapping"]
@@ -195,6 +257,12 @@ class NativeEditors(unittest.TestCase):
                     mapping=mapping, root_motion="inPlace")
         third = self.import_character("stationary")
         self.assertEqual(third["rlink"]["editor"]["targetRig"]["rootMotion"], "inPlace")
+        other = self.tool("motion_editor_inspect", project="stationary")
+        with self.assertRaises(RuntimeError):
+            self.tool("motion_editor_playback", project="stationary", expectedRevision=other["revision"],
+                      actions=actions, blendFrames=6, expectedSources=pins)
+        with self.assertRaises(RuntimeError):
+            self.tool("motion_editor_inspect", project="stationary", asset=asset)
         self.assertEqual(link.sha256(original), digest)
         original.write_text(original.read_text("utf8") + "\n; changed profile\n", encoding="utf8")
         with self.assertRaisesRegex(RuntimeError, "profile changed"):

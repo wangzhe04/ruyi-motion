@@ -211,11 +211,200 @@ func verify(rig: Node3D) -> Dictionary:
 		"posesVerified": true, "targetRig": result}
 
 
+func source_animation(clip: Dictionary) -> Animation:
+	var source := load_rig("res://RuyiMotion/" + clip.asset + ".tscn")
+	if not source:
+		return null
+	var player: AnimationPlayer = source.get_node("RuyiMotionPlayer")
+	var animation := player.get_animation("RuyiMotion").duplicate(true) as Animation
+	source.free()
+	if animation.get_track_count() != clip.tracks or abs(animation.length * 30 - clip.frames + 1) > 0.01:
+		return null
+	for i in animation.get_track_count():
+		if animation.track_get_key_count(i) != clip.frames:
+			return null
+	return animation
+
+
+func append_motion(sequence: Animation, clip: Animation, size: int, overlap: int) -> bool:
+	# Align heading and horizontal root at the middle of the blend, preserving vertical travel.
+	var previous := sequence.track_get_key_count(0)
+	var root_path := NodePath(request.skeleton + ":" + request.hipName)
+	var pos := clip.find_track(root_path, Animation.TYPE_POSITION_3D)
+	var rot := clip.find_track(root_path, Animation.TYPE_ROTATION_3D)
+	if pos < 0 or rot < 0 or sequence.get_track_count() != clip.get_track_count():
+		return false
+	for i in clip.get_track_count():
+		if clip.track_get_type(i) != sequence.track_get_type(i) or clip.track_get_path(i) != sequence.track_get_path(i):
+			return false
+	var before := mini(previous - 1, previous - overlap + (overlap >> 1))
+	var after := overlap >> 1
+	var q0: Quaternion = sequence.track_get_key_value(rot, before)
+	var q1: Quaternion = clip.track_get_key_value(rot, after)
+	var p0: Vector3 = sequence.track_get_key_value(pos, before)
+	var p1: Vector3 = clip.track_get_key_value(pos, after)
+	var up := vector(request.up).normalized()
+	var forward := vector(request.forward).normalized()
+	var left := (q0 * forward).slide(up)
+	var right := (q1 * forward).slide(up)
+	if minf(left.length_squared(), right.length_squared()) < 0.0001:
+		push_error("Vertical hip facing at transition. Select a different boundary.")
+		return false
+	var yaw := Quaternion(up, right.signed_angle_to(left, up))
+	var shift := (p0 - p1).slide(up)
+	for track in clip.get_track_count():
+		for t in size:
+			var target := previous - overlap + t
+			var w := 1.0
+			if overlap > 1 and t < overlap:
+				w = smoothstep(0.0, float(overlap - 1), float(t))
+			if track == pos:
+				var point: Vector3 = clip.track_get_key_value(track, t)
+				point = yaw * (point - p1) + p1 + shift
+				if t < overlap:
+					var prev: Vector3 = sequence.track_get_key_value(track, target)
+					sequence.track_set_key_value(track, target, prev.lerp(point, w))
+				else:
+					sequence.position_track_insert_key(track, target / 30.0, point)
+			elif clip.track_get_type(track) == Animation.TYPE_ROTATION_3D:
+				var value: Quaternion = clip.track_get_key_value(track, t)
+				if track == rot:
+					value = (yaw * value).normalized()
+				if t < overlap:
+					var previous_q: Quaternion = sequence.track_get_key_value(track, target)
+					sequence.track_set_key_value(track, target, previous_q.slerp(value, w).normalized())
+				else:
+					sequence.rotation_track_insert_key(track, target / 30.0, value)
+			else:
+				return false
+	return true
+
+
+func assemble(output: String) -> Dictionary:
+	var rig := new_rig()
+	if not rig:
+		return {}
+	var player: AnimationPlayer = rig.get_node("RuyiMotionPlayer")
+	var library := AnimationLibrary.new()
+	var sequence: Animation
+	var marks: Array = []
+	for clip in request.clips:
+		var anim := source_animation(clip)
+		if not anim or library.add_animation(clip.name, anim) != OK:
+			return {}
+		if not sequence:
+			sequence = anim.duplicate(true)
+			sequence.length = (request.frames - 1) / 30.0
+		else:
+			var previous := sequence.track_get_key_count(0)
+			marks.append({"name": clip.name, "startFrame": previous - int(request.blendFrames), "endFrame": previous})
+			if not append_motion(sequence, anim, int(clip.frames), int(request.blendFrames)):
+				return {}
+	if sequence.track_get_key_count(0) != request.frames or library.add_animation("RuyiSequence", sequence) != OK:
+		return {}
+	rig.set_meta("ruyi_transitions", marks)
+	player.add_animation_library("", library)
+	player.autoplay = "RuyiSequence"
+	if not save_rig(rig, output):
+		return {}
+	rig.free()
+	return {"phase": "assemble", "frames": request.frames, "tracks": sequence.get_track_count()}
+
+
+func playback(output: String) -> Dictionary:
+	var rig := load_rig(output)
+	if not rig:
+		return {}
+	root.add_child(rig)
+	var character: Node3D = rig.get_node("Character")
+	var bones := find_bones(character)
+	if not bones:
+		return {}
+	var meshes := skinned_meshes(character, bones)
+	var player: AnimationPlayer = rig.get_node("RuyiMotionPlayer")
+	var sequence := player.get_animation("RuyiSequence")
+	if not sequence or player.autoplay != "RuyiSequence" or meshes != request.skinnedMeshes or \
+			abs(sequence.length * 30 - request.frames + 1) > 0.01:
+		return {}
+	for track in sequence.get_track_count():
+		if sequence.track_get_key_count(track) != request.frames:
+			return {}
+	var names: Array = []
+	# Exercise named actions on the same loaded character before evaluating the baked sequence.
+	for clip in request.clips:
+		var named := player.get_animation(clip.name)
+		if not named or named.get_track_count() != clip.tracks or abs(named.length * 30 - clip.frames + 1) > 0.01:
+			return {}
+		player.play(clip.name, request.blendFrames / 30.0)
+		var last := int(clip.frames) - 2
+		var blend := mini(last, int(request.blendFrames))
+		for t in blend + 1:
+			player.advance(0.0 if t == 0 else 1.0 / 30.0)
+			bones.force_update_all_bone_transforms()
+			if player.current_animation != clip.name or not bones.get_bone_global_pose(request.hip).is_finite():
+				return {}
+		player.advance((last - blend) / 30.0)
+		if abs(player.current_animation_position * 30.0 - last) > 0.1:
+			return {}
+		names.append(clip.name)
+	player.stop()
+	player.play("RuyiSequence", 0.0)
+	var step_peak := 0.0
+	var angle_peak := 0.0
+	var step_frame := 0
+	var angle_frame := 0
+	var previous := Vector3.ZERO
+	var previous_rotations: Array[Quaternion] = []
+	previous_rotations.resize(bones.get_bone_count())
+	var marks: Array = rig.get_meta("ruyi_transitions")
+	if marks.size() != request.clips.size() - 1:
+		return {}
+	for i in marks.size():
+		var marker: Dictionary = marks[i]
+		if marker.name != request.clips[i + 1].name:
+			return {}
+		marker["maxRootStepMetres"] = 0.0
+		marker["peakRotationDegrees"] = 0.0
+	for t in int(request.frames):
+		player.advance(0.0 if t == 0 else 1.0 / 30.0)
+		if abs(player.current_animation_position * 30.0 - t) > 0.1:
+			return {}
+		bones.force_update_all_bone_transforms()
+		var point := bones.get_bone_global_pose(request.hip).origin
+		var step := 0.0 if t == 0 else previous.distance_to(point)
+		var angle := 0.0
+		for j in bones.get_bone_count():
+			if not bones.get_bone_global_pose(j).is_finite():
+				return {}
+			var q := bones.get_bone_pose_rotation(j)
+			if t > 0:
+				angle = maxf(angle, rad_to_deg(q.angle_to(previous_rotations[j])))
+			previous_rotations[j] = q
+		if step > step_peak:
+			step_peak = step
+			step_frame = t
+		if angle > angle_peak:
+			angle_peak = angle
+			angle_frame = t
+		for marker in marks:
+			if t >= marker.startFrame and t <= marker.endFrame:
+				marker.maxRootStepMetres = maxf(marker.maxRootStepMetres, step)
+				marker.peakRotationDegrees = maxf(marker.peakRotationDegrees, angle)
+		previous = point
+	return {"phase": "playback", "names": names, "framesChecked": int(request.frames), "skinnedMeshes": meshes,
+		"maxRootStepMetres": step_peak, "rootPeakFrame": step_frame, "peakRotationDegrees": angle_peak,
+		"rotationPeakFrame": angle_frame, "transitions": marks.size(), "seams": marks}
+
+
 func run() -> Dictionary:
 	request = read_json("input.json")
 	if request.phase == "probe":
 		return probe()
 	var output: String = "res://RuyiMotion/" + request.asset + ".tscn"
+	if request.phase == "assemble":
+		return assemble(output)
+	if request.phase == "playback":
+		return playback(output)
 	var rig: Node3D
 	motion = read_json("retarget.json")
 	if request.phase == "create":

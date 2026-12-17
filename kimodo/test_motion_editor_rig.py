@@ -82,6 +82,43 @@ class RigTests(unittest.TestCase):
         np.testing.assert_allclose(out["expected"][1]["positions"][j], [.5, 1.7, .2], atol=1e-7)
         self.assertEqual(len(out["tracks"]), len(self.sk["names"]))
 
+    def test_playback_axes_follow_target(self):
+        self.rig["rotations"][0] = Rotation.from_euler("y", 45, degrees=True).as_quat().tolist()
+        axes = rig.playback_axes(self.rig)
+        self.assertEqual(axes["hip"], 0)
+        self.assertEqual(axes["hipName"], "Hips")
+        np.testing.assert_allclose(axes["up"], [0, 1, 0], atol=1e-6)
+        np.testing.assert_allclose(axes["forward"], [0, 0, 1], atol=1e-6)
+
+    def test_overlap_rejects_unplayable_sequences(self):
+        clips = [dict(frames=n, tracks=22) for n in [12, 20, 12]]
+        editor.validate_clips(clips, 10)
+        editor.validate_clips(clips, 0)
+        for invalid in (11, 12, -1, 10.0, True, 121):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                editor.validate_clips(clips, invalid)
+        with self.assertRaises(ValueError):
+            editor.validate_clips(clips[:1], 2)
+        with self.assertRaises(ValueError):
+            editor.validate_clips(clips + [dict(frames=12, tracks=21)], 2)
+
+    def test_playback_evidence_requires_every_seam_and_valid_peaks(self):
+        clips = [dict(name=label, frames=30) for label in ("Idle", "Walk", "Stop")]
+        seams = [dict(name=label, startFrame=end-8, endFrame=end, maxRootStepMetres=0.04, peakRotationDegrees=15.)
+                 for label, end in [("Walk", 30), ("Stop", 52)]]
+        valid = dict(phase="playback", names=["Idle", "Walk", "Stop"], skinnedMeshes=1, framesChecked=74.0,
+                     transitions=2, seams=seams, maxRootStepMetres=.05, rootPeakFrame=21,
+                     peakRotationDegrees=18., rotationPeakFrame=22)
+        editor.validate_runtime(valid, clips, 8, 74, 1)
+        self.assertIs(type(valid["framesChecked"]), int)
+        for invalid in (dict(phase="create"), dict(framesChecked=73), dict(skinnedMeshes=2),
+                        dict(rootPeakFrame=74), dict(rotationPeakFrame=-1), dict(transitions=3),
+                        dict(seams=seams[:1]), dict(seams=seams[::-1]), dict(maxRootStepMetres=.01),
+                        dict(peakRotationDegrees=181.), dict(rotationPeakFrame=float("inf")),
+                        dict(seams=[dict(seams[0], peakRotationDegrees=float("nan")), seams[1]])):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                editor.validate_runtime({**valid, **invalid}, clips, 8, 74, 1)
+
     def test_spine_and_limb_aliases(self):
         mix = rig.autodetect(["mixamorigHips", "mixamorigLeftUpLeg", "mixamorigLeftLeg", "LeftFoot",
                               "Spine", "Spine1", "Spine2", "upper_arm.R", "forearm.R"])

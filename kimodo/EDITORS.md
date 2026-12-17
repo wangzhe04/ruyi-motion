@@ -83,7 +83,43 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 
 本机在 `editor-projects/deliveries` 保存写入意图和创建后的内容摘要、抽查信息与验证作业号。记录用于恢复和识别意外改动，不能防御可改写整套本地文件的程序。勿随模型复制这份目录。旧版没有创建记录的资产无法自动恢复。
 
-## 4. 验证
+## 4. 在同一 Godot 角色上连续播放
+
+需要用 `--character` 登记的 Godot 4 可写工程，以及在这个别名、角色配置和授权下通过回读的动作。先检查 `kimodo_info.rlink.capabilities.editorPlayback`。收集每份导入报告中的 `rlink.editor.asset` 和 `artifacts` 里的 `editor.report` 路径及 SHA-256。只回读成功时，报告路径中的验证作业号可能与原资产名中的作业号不同。最后用 `motion_editor_inspect` 刷新工程版本，再提交 `motion_editor_playback`。
+
+```json
+{
+  "project": "hero",
+  "expectedRevision": "<当前工程 revision>",
+  "actions": [
+    {"name":"Idle", "asset":"Ruyi_<待机资产ID>", "source":"jobs/<待机验证作业ID>/editor.json"},
+    {"name":"Walk", "asset":"Ruyi_<行走资产ID>", "source":"jobs/<行走验证作业ID>/editor.json"},
+    {"name":"Return", "asset":"Ruyi_<待机资产ID>", "source":"jobs/<待机验证作业ID>/editor.json"}
+  ],
+  "blendFrames": 6,
+  "expectedSources": {
+    "jobs/<待机验证作业ID>/editor.json": "<待机报告 SHA-256>",
+    "jobs/<行走验证作业ID>/editor.json": "<行走报告 SHA-256>"
+  },
+  "idempotencyKey": "<新请求键>"
+}
+```
+
+每次接收 2–24 段。名称以英文字母开头，只允许英文字母、数字、下划线和短横线，最多 48 字符。名称必须唯一，可复用同一份资产。默认重叠 6 帧，可选 0–120 帧。首尾动作要比过渡长，中间动作要容得下两段过渡。帧号从 0 起，30 fps，过渡区间不含结束帧。总帧数等于片段帧数之和减去各段重叠。
+
+成功后，把回执中的 `res://RuyiMotion/RuyiSet_<摘要>.tscn` 实例化。它引用原角色，`RuyiMotionPlayer` 下的原始命名动作可单独播放。默认自动播放 `RuyiSequence`，按过渡中点对齐髋部朝向与水平位置，平滑插值位移并对旋转作四元数球面插值。直接切换原始命名动作时，游戏控制器需要负责位置衔接。这个场景不改写项目主场景和控制器。
+
+新的 Godot 进程会切换所有命名动作，再逐帧播放整段，检查时间、关节有限值和蒙皮绑定。`rlink.editor` 记录 `framesChecked`、`transitions`、`seams`、最大单帧髋部位移 `maxRootStepMetres`、最大单帧局部旋转差 `peakRotationDegrees` 和峰值帧。过渡峰值计入从末尾重叠帧到下一帧的一步，零重叠时检查切点。需要另行审看脚滑和节奏。
+
+同一请求重试时保持请求键和全部参数不变。也可以用 `motion_editor_inspect` 检查 `collections` 中的资产。已验收会返回 `verifiedCollection`。中断后，若发现 `recovery.state` 为 `written_unverified`、`canVerify` 为 true 且有 `actions`，把回执中的 `actions`、`project`、`expectedRevision`、`expectedSources`、`blendFrames` 和新请求键提交给 `motion_editor_playback`。同一角色、片段、顺序、名称及重叠参数确定唯一文件名。已有文件只回读，缺少创建证据或摘要改变时拒绝认领。
+
+本地主机也可以通过命令行创建和复核库。中断后复用原命令和 `recovery.names` 中的参数。
+
+```powershell
+& $python -I -X utf8 motion_editor.py playback hero "Idle=Ruyi_<待机资产ID>" "Walk=Ruyi_<行走资产ID>" --blend-frames 6
+```
+
+## 5. 验证
 
 安装目录的命令会实际执行 MCP 提交、回读、校验和重复请求测试。每个别名新建一个资产，请使用已授权的临时工程。
 
@@ -96,7 +132,7 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 ```powershell
 $env:RUYI_TEST_GODOT = 'D:\Godot\Godot_v4.7.2-stable_win64.exe'
 $env:RUYI_TEST_BLENDER = '1'
-& $python -I -B -X utf8 -c "import os,sys,unittest; sys.path.insert(0,os.getcwd()); unittest.main(module=None,argv=['unittest','test_motion_editor','test_motion_editor_native'],verbosity=2)"
+& $python -I -B -X utf8 -c "import os,sys,unittest; sys.path.insert(0,os.getcwd()); unittest.main(module=None,argv=['unittest','test_motion_editor','test_motion_editor_rig','test_motion_editor_native'],verbosity=2)"
 ```
 
 工作台仓库的联调命令另测权限、缺失授权、错误版本和回执存储。请将占位符替换为**测试注册目录**和该安装里的实际 ID。
