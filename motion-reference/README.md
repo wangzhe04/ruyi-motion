@@ -41,7 +41,7 @@
 
 - `requested` 为用户选择。`initialFacing` 为 `front`、`back` 或 `unknown`，记录片头采用的假设。
 - `status` 为 `estimated` 时采用自动估计，`guided` 时已使用片头提示，`ambiguous` 时证据冲突或较迟，`side_view` 时持续侧身或正背线索不足。若为 `ambiguous`，先对照画面里的单侧动作核实片头朝向，再决定是否改用显式提示。
-- `reviewRequired` 表示应重点复核左右、遮挡或转身。即使为假，仍须人工确认用于交付的素材。`unreliableFrames` 统计无法稳妥读取肩髋方向的帧。`correctionFrames` 与 `sideCorrections` 相同，统计实际交换左右标签的帧。该值不能作为正确率。`projectionCrossings` 统计估计的正背投影过渡次数，不能推导精确转角。
+- `reviewRequired` 表示应重点复核左右、遮挡或转身。即使为假，仍须人工确认用于交付的素材。`unreliableFrames` 统计无法稳妥读取肩髋方向的帧。`correctionFrames` 与 `sideCorrections` 相同，统计最终实际交换左右标签的帧。0.1.0 的计数不包含片头提示触发的整体交换，因此不可跨版本比较该值或把它作为正确率。`projectionCrossings` 统计估计的正背投影过渡次数，不能推导精确转角。
 
 ## 给已有角色套动作
 
@@ -67,3 +67,20 @@ cd motion-reference
 ```
 
 用原创的 22 关节合成动作跑真实 Cycles、MP4 编码、视频检测、动作复用及插件导入。四种 NPZ 骨架的结构测试只使用合成数组。这里不包含 Kimodo 模型、推理代码、训练集或第三方角色。来源与格式见 [Kimodo](https://github.com/nv-tlabs/kimodo)。发布带有第三方二进制包的离线版前请单独核对各项许可。
+
+### 同源视频复评
+
+使用独立安装 0.1.0、0.2.0 的两个运行时。先按 [Godot 校准项目说明](../kimodo/EDITORS.md) 从授权的五段动作生成测试角色，再在仓库根目录运行下列命令。两个输出目录都必须是新目录。第二步从旧目录复制经过摘要核对的同一批 MP4 和投影真值，使用新版工作进程重新提取和渲染，不运行旧目录里的脚本。
+
+```powershell
+& $pythonV1 -I -B -X utf8 kimodo\verify_motion_capture.py --extended --showcase 'D:\Review\Five\Godot' --editor $godot --ffmpeg $ffmpeg --output 'D:\Review\CaptureV1'
+& $pythonV2 -I -B -X utf8 kimodo\verify_motion_capture.py --baseline 'D:\Review\CaptureV1' --output 'D:\Review\CaptureV2'
+```
+
+每版执行 8 次独立作业，覆盖正面、44° 斜面、88° 遮挡侧面和背面走路，两段相反方向穿过侧身的快转，指定正面和重复自动提取。快转使用原始 Turn 动作，以两帧为步长同步采集角色和真值，输出 30 fps。独立重复要求 `motion.json` 摘要一致，同一个请求再重放时要求沿用原回执。
+
+`metrics.json` 逐帧对齐髋中点，整段只校准一次投影躯干尺度。所有 14 个非根关节都参与误差计算，包括低置信度填补点。时序误差为预测与真值之差的一阶和二阶差分向量长度的平均值，分别以像素/帧、像素/帧² 表示。`identitySwitches` 只统计相邻且均可比较的两帧中，肩髋同时反向的判定是否改变。相机投影不明确的转身过渡不会被算作错误切换。
+
+严格复评要求可比较帧中没有肩髋同时反向，正确保留两个方向的转身，持续遮挡仍应被拒绝。正面自动提取的平均误差须至少下降 40%，以躯干长度 20% 为容差的命中率须至少增加 25 个百分点。其余成功片段允许 1 像素平均误差和 3 个百分点命中率的波动，速度、加速度误差都须改善。这组门槛仅用于上述原创角色和固定片段，不能作为真人视频、单个手脚、绝对深度或三维精度的承诺。
+
+`tests/test_identity.py` 另外模拟逐个位置的一帧错误交换，以及固定随机种子的 300 段匀速、400 段变速半圈旋转。每段给坐标叠加噪声并随机交换约十二分之一帧的标签。变速组覆盖 24、25、30、60 fps 和两个转向。任一错过的转身都必须触发人工复核。该压力测试只检查姿态点后处理，不代表摄像头检测成功率。

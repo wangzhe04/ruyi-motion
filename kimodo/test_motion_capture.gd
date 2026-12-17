@@ -18,6 +18,7 @@ func _ready() -> void:
 	shot = JSON.parse_string(FileAccess.get_file_as_string("res://shot.json"))
 	player.play(shot.action)
 	frames = roundi(player.get_animation(shot.action).length * FPS) + 1
+	frames = ceili(frames / float(shot.get("stride", 1)))
 	player.seek(0., true)
 	bones.force_update_all_bone_transforms()
 	forward = (bones.get_bone_global_pose(bones.find_bone("Hips")).basis * Vector3.BACK).slide(Vector3.UP).normalized()
@@ -34,7 +35,7 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if index >= frames:
 		return
-	player.seek(index / FPS, true)
+	player.seek(index * int(shot.get("stride", 1)) / FPS, true)
 	bones.force_update_all_bone_transforms()
 	var poses := []
 	for name in LANDMARKS:

@@ -126,6 +126,33 @@ class IdentityTests(unittest.TestCase):
                     self.assertEqual(result["projectionCrossings"], 1, (fps, hint, at))
                     np.testing.assert_allclose(poses[[0, -1]], original[[0, -1]])
 
+    def test_seeded_noisy_half_turns_in_both_directions(self):
+        # Synthetic perturbations in projected torso units. This checks the
+        # tracker under identity noise, not accuracy on real human subjects.
+        for variable, seed, noise, rates in (
+                (False, 136, .015, (24, 30, 60)), (True, 31079, .023, (24, 25, 30, 60))):
+            rng = np.random.default_rng(seed)
+            for fps in rates:
+                missed = 0
+                for _ in range(100):
+                    if variable:
+                        start = rng.choice([0., 180.])
+                        angle = rng.choice([-180., 180.])
+                        t = np.linspace(0., 1., round(rng.uniform(.8, 1.5) * fps) + 1)
+                        yaw = start + angle * t**2 * (3. - 2. * t)
+                    else:
+                        start, yaw = 0., np.linspace(0., 180., fps + 1)
+                    poses, conf = subject(yaw)
+                    poses += rng.normal(size=poses.shape) * noise
+                    swapped = rng.choice(len(yaw), size=max(1, len(yaw) // 12), replace=False)
+                    poses[swapped] = poses[swapped][:, SWAP]
+                    evidence = stabilize(poses, conf, "back" if start else "front", fps)
+                    widths = poses[:, 3, 0] - poses[:, 6, 0]
+                    if evidence["projectionCrossings"] != 1 or widths[0] * widths[-1] >= 0:
+                        self.assertTrue(evidence["reviewRequired"])
+                        missed += 1
+                self.assertLessEqual(missed, 5 if variable else 0, (seed, fps))
+
     def test_wrist_crossing_is_not_a_label_exchange(self):
         poses, conf = subject(np.zeros(40))
         poses[:, 5, 0] -= np.linspace(0., 1.6, 40)
