@@ -1,0 +1,22 @@
+"""Shared shipping allowlist. Developer fixtures, local jobs and grants stay out."""
+from pathlib import Path
+import ast
+
+RUNTIME = (
+    "ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_quality.py",
+    "motion_edit.py", "motion_hyperlink.py", "motion_scene.py", "motion_prompt_batch.py",
+    "compose.py", "bake.py", "unreal_import.py",
+    "motion_editor.py", "motion_editor_rig.py", "motion_editor_rig.gd",
+    "motion_editor_blender.py", "motion_editor_ue.py", "motion_editor_godot.gd",
+    "EDITORS.md", "MOTION_2.md", "verify_editors.py", "editor.py", "install.py",
+    "test_offline.py", "prepare_runtime.py", "requirements-win.txt", "NOTICE.md",
+)
+
+
+def version():
+    """Read the engine version without importing or starting a model runtime."""
+    source = Path(__file__).with_name("plugin.py").read_text("utf8")
+    for item in ast.parse(source).body:
+        if isinstance(item, ast.Assign) and any(getattr(name, "id", None) == "VERSION" for name in item.targets):
+            return ast.literal_eval(item.value)
+    raise ValueError("Missing Motion version")

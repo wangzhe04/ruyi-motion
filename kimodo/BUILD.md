@@ -15,7 +15,13 @@ foreach ($dir in "upstream","viser","soma","$src/../motion-reference") {
 python "$src/public/build.py" $out
 ```
 
-仅发布输出目录顶层的 RuyiMotionEngine-1.2.0-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无登录、无授权快照时应列出 8 个动作模型。用已获授权的账号运行 Login-HuggingFace.cmd 后再运行 Prepare.cmd，或导入正确的 gated 快照，应列出 9 个。公开版的在线准备和授权测试使用 huggingface-hub 1.26.1，离线运行时保留 Kimodo 依赖的版本。
+依赖版本未变化时，也可从已校验的公开 1.2.0 包提取 uv、四个 wheel、许可和上游文档。构建器固定了输入文件的 SHA-256。运行代码和准备脚本取自当前源码。两种构建方式都使用 runtime_payload.py 的文件清单。
+
+```powershell
+python "$src/public/build.py" $out --verified-seed "D:\input\RuyiMotionEngine-1.2.0-Windows-x64.zip"
+```
+
+仅发布输出目录顶层的 RuyiMotionEngine-2.0.0-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无登录、无授权快照时应列出 8 个动作模型。用已获授权的账号运行 Login-HuggingFace.cmd 后再运行 Prepare.cmd，或导入正确的 gated 快照，应列出 9 个。公开版的在线准备和授权测试使用 huggingface-hub 1.26.1，离线运行时保留 Kimodo 依赖的版本。
 
 ## 内部个人副本
 
@@ -76,7 +82,11 @@ runtime/python.exe -I -m unittest discover -s "$src/../motion-reference/tests" -
 
 第一项将通过真正的 stdio 会话生成九个模型的短片、语义评分、多段约束、转换和 Blender 审片。省略 --full 可仅测试默认模型、双候选、路径约束、Blender 和 BVH 回读。第二项从工作台的 app/src 读取真实扫描与动作模块，测试组件开关以及运动文件发布接口，不启动用户会话。三项产生的测试文件留在测试目录。
 
-## 1.2.0 HyperLink 验收
+## 2.0.0 候选构建验收
+
+在源码根目录用已准备的 3.11 运行时执行 `python -I -B -X utf8 -m unittest discover -s kimodo -p "test*.py"`。真实编辑器和离线模型验收还要分别按 [EDITORS.md](EDITORS.md) 和本页上方的隔离流程运行。检查 [MOTION_2.md](MOTION_2.md) 所列质量负例、缺失辅助文件、1.2 升级、部分完成、循环闭合及自动修复前后数据。带外的验收脚本、模型缓存、项目授权和测试工作区不进入公开安装包。
+
+## 1.2.0 HyperLink 兼容验收
 
 在源码仓库的 kimodo 目录用带依赖的 Python 3.11 运行 `python -m unittest test_hyperlink test_compose test_boundaries`。嵌入式运行库使用 `runtime/python.exe -I -m unittest discover -s "$src" -p test_hyperlink.py`。测试通过临时目录验证幂等并发、输入版本、排队期间替换文件、接缝、来源精度、已交付文件被修改以及四个 MCP 版本的兼容性。旧版作业不追溯补写元数据。
 

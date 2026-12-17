@@ -1,6 +1,6 @@
-# 如意 Ruyi HyperLink 1.0.0 · Windows x64
+# 如意 Ruyi HyperLink 2.0.0 · Windows x64
 
-这份发行包包含集成 HyperLink 的如意工作台 Full、Motion Engine 1.2.0 和 ASR 0.2.0 的准备程序。工作台基于 3.1 Preview 2 的媒体分支，使用本发行包中的工作台才能获得完整的项目功能。已有的 MCP 客户端仍可使用动作工具。
+这份候选包包含集成 HyperLink 2.0 的如意工作台 Full、Motion Engine 2.0.0 和 ASR 0.2.0 的准备程序。工作台基于 3.1 Preview 4 的媒体分支。打开会话里的 HyperLink 项目面板可审片、对比、保存计划、对齐字幕和恢复剪辑。详见 Offline/docs 里的 ruyi-hyperlink-project.md。已有的 MCP 客户端仍可使用动作工具。
 
 ## 在联网电脑准备
 

@@ -1,4 +1,6 @@
-# 如意动作引擎 · Ruyi Motion Engine 1.2.0
+# 如意动作引擎 · Ruyi Motion Engine 2.0.0
+
+准备完成后查看 [动作生成、局部重做、诊断与循环](RuyiMotion/MOTION_2.md) 和 [编辑器授权与回读](RuyiMotion/EDITORS.md)。已有 1.x 工程请保留原工作目录，先在新目录验证工作流和素材，再决定是否更新登记。
 
 联网准备电脑可使用 AMD CPU 或 AMD 显卡。目标电脑建议使用 Windows 10/11 x64、支持 AVX 的处理器、至少 32 GB 内存和支持 CUDA 12.8 的 NVIDIA 显卡及驱动。请先阅读 [使用许可](RuyiMotion/NOTICE.md)。公开压缩包不含权重。首次准备需要访问 GitHub、PyPI、PyTorch、Microsoft 和 Hugging Face，预计下载约 32 GB。请在 NTFS 或 exFAT 磁盘上预留 60 GB 以上空间，目标机预留 45 GB 以上。
 
@@ -12,7 +14,9 @@
 
 ## 升级与使用
 
-1.0.x 和 1.1.x 用户请保留旧版 studio 和原始素材，在新目录准备 1.2.0。目标机上先关闭使用中的工具，执行旧版 Unregister.cmd，再执行新目录的 Register.cmd。如意里仍用 toolbox-kimodo，原 kimodo_* 和 motion_compose 调用继续可用。按需将旧 studio 复制到新版空的 studio 目录。已有独立的 motion-reference 组件会保留。支持 Ruyi HyperLink v1 的工作台可使用新任务提供的内容摘要、版本校验和接缝证据。
+升级 1.x 时请先保留旧目录和素材，在新目录准备 2.0.0。关闭在用工具，将所需的 studio/jobs、studio/motions 和 studio/inbox 复制到新版空目录。不要复制本地工程授权。执行旧版 Unregister.cmd，再执行新版 Register.cmd。如意里仍使用 toolbox-kimodo，原 kimodo_* 和 motion_compose 调用继续可用。更换安装路径后需要按 ID 重新查询旧作业。1.2 已封存的文件会按原凭证核验，更早版本缺少的校验值会保留为未知。
+
+如果丢失审片文件，先查 kimodo_status 的完整作业状态。需要找回主动作时可加 `"scope":"masters"` 单独检查所有主文件，再用 kimodo_review 对指定候选补片。原任务的完整交付状态保持不变。用法和约束见 RuyiMotion/MOTION_2.md。
 
 联网准备机或离线目标机若缺少微软 VC++ 运行库，请先运行 RuyiMotion 内已下载的 VC_redist.x64.exe，再重试。Check.cmd 和 Register.cmd 均校验模型文件哈希。首次检查可能需要几分钟。
 

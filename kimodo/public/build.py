@@ -1,5 +1,7 @@
 """Build the public installer with a fixed allowlist. Never package a runtime or a model cache."""
 from hashlib import file_digest
+import argparse
+import io
 from importlib.metadata import distribution
 import json
 from pathlib import Path
@@ -8,6 +10,10 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent
+sys.path.insert(0, str(SRC))
+from runtime_payload import RUNTIME, version
+
+PUBLIC_120 = "9d2f93dfea3cd99511d248ac94781b975fa4885e9885f46000c368c897f20256"
 WHEELS = (
     "kimodo-1.0.0-cp311-cp311-win_amd64.whl", "py_soma_x-0.3.6-py3-none-any.whl",
     "ruyi_motion_reference-0.1.0-py3-none-any.whl", "viser-1.0.16-py3-none-any.whl",
@@ -29,13 +35,61 @@ def cmd(z, name, script):
     z.writestr(name + ".cmd", script.strip().replace("\n", "\r\n") + "\r\n")
 
 
-def build(out):
-    uv = distribution("uv")
-    if uv.version != "0.12.2":
+def verified_dependencies(source):
+    """Re-use only immutable third-party material from the public 1.2.0 release."""
+    with source.open("rb") as stream:
+        if file_digest(stream, "sha256").hexdigest() != PUBLIC_120:
+            raise ValueError("Expected the exact official public Motion Engine 1.2.0 ZIP")
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as archive:
+            return {key: archive.read(key) for key in archive.namelist()
+                    if key == "tools/uv.exe" or key in {"tools/wheels/" + name for name in WHEELS}
+                    or key.startswith(("RuyiMotion/notices/", "RuyiMotion/benchmark/", "RuyiMotion/docs/source/"))}
+
+
+def third_party(z, out, prefix, uv, payload):
+    if payload:
+        for name, data in payload.items():
+            if not name.startswith("tools/wheels/"):
+                z.writestr(name, data)
+    else:
+        for file in uv.files:
+            if file.name == "uv.exe":
+                z.write(file.locate(), "tools/uv.exe")
+            if file.name in ("LICENSE-APACHE", "LICENSE-MIT"):
+                z.write(file.locate(), prefix + "notices/uv/" + file.name)
+    if "tools/uv.exe" not in z.namelist():
+        raise ValueError("Missing uv")
+    for name in WHEELS:
+        data = payload["tools/wheels/" + name] if payload else (out / "wheels" / name).read_bytes()
+        with zipfile.ZipFile(io.BytesIO(data)) as w:
+            for file in w.namelist():
+                if file.lower().endswith((".safetensors", ".pt", ".ckpt", ".bin", "smplx_neutral.npz",
+                                          ".env", ".log", "direct_url.json")):
+                    raise ValueError(file)
+        z.writestr("tools/wheels/" + name, data, compress_type=zipfile.ZIP_STORED)
+    if payload:
+        return
+    for path in ("upstream/LICENSE", "upstream/ATTRIBUTIONS.MD", "soma/LICENSE", "soma/ATTRIBUTIONS.MD",
+                 "viser/LICENSE", "viser/LICENSE_NV", "upstream/README.md", "upstream/CHANGELOG.md",
+                 "pybind/LICENSE", "eigen/COPYING.MPL2", "eigen/COPYING.BSD", "eigen/COPYING.README"):
+        z.write(path, prefix + "notices/" + path)
+    z.writestr(prefix + "notices/viser/client.txt", "\n".join(client_licenses(Path("viser/src/viser/client"))))
+    for folder in ("upstream/benchmark", "upstream/docs/source"):
+        for path in sorted(Path(folder).rglob("*")):
+            if path.suffix in (".py", ".md"):
+                z.write(path, prefix + path.relative_to("upstream").as_posix())
+
+
+def build(out, seed=None):
+    payload = verified_dependencies(seed) if seed else None
+    uv = None if payload else distribution("uv")
+    if uv and uv.version != "0.12.2":
         raise RuntimeError("Use uv 0.12.2 from PyPI")
     out.mkdir(exist_ok=True, parents=True)
-    package = out / "RuyiMotionEngine-1.2.0-Windows-x64.zip"
-    with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
+    package = out / f"RuyiMotionEngine-{version()}-Windows-x64.zip"
+    temp = package.with_suffix(".zip.partial")
+    with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
         prefix = "RuyiMotion/"
         cmd(z, "Prepare", (HERE / "Prepare.cmd").read_text("ascii"))
         cmd(z, "Install", '@echo off\ncd /d "%~dp0" || exit /b 1\nPrepare.cmd register')
@@ -44,45 +98,22 @@ def build(out):
         z.write(HERE / "prepare.py", "tools/prepare.py")
         for file in ("stage_models.py", "models.json"):
             z.write(SRC / file, "tools/" + file)
-        for file in uv.files:
-            if file.name == "uv.exe":
-                z.write(file.locate(), "tools/uv.exe")
-            if file.name in ("LICENSE-APACHE", "LICENSE-MIT"):
-                z.write(file.locate(), prefix + "notices/uv/" + file.name)
-        if "tools/uv.exe" not in z.namelist():
-            raise ValueError("Missing uv")
-        for name in WHEELS:
-            wheel = out / "wheels" / name
-            with zipfile.ZipFile(wheel) as w:
-                for file in w.namelist():
-                    if file.lower().endswith((".safetensors", ".pt", ".ckpt", ".bin", "smplx_neutral.npz",
-                                              ".env", ".log", "direct_url.json")):
-                        raise ValueError(file)
-            z.write(wheel, "tools/wheels/" + name, compress_type=zipfile.ZIP_STORED)
-        for name in ("ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_hyperlink.py", "compose.py", "bake.py", "unreal_import.py",
-                     "motion_editor.py", "motion_editor_blender.py", "motion_editor_ue.py",
-                     "motion_editor_godot.gd", "EDITORS.md", "verify_editors.py",
-                     "editor.py", "install.py", "test_offline.py",
-                     "prepare_runtime.py", "requirements-win.txt", "NOTICE.md"):
+        third_party(z, out, prefix, uv, payload)
+        for name in RUNTIME:
             z.write(SRC / name, prefix + name)
         z.write(SRC.parent / "motion-reference/blender_import.py", prefix + "blender_import.py")
         z.write(SRC.parent / "LICENSE", prefix + "LICENSE")
         guide = (SRC / "README.md").read_text("utf8")
         guide = guide[:guide.index("## Windows")] + "## 安装\n\n运行 Register.cmd 登记。\n\n" + guide[guide.index("3. 重启"):]
         z.writestr(prefix + "README.md", guide.replace("3. 重启", "1. 重启").replace("4. 可以", "2. 可以"))
-        for path in ("upstream/LICENSE", "upstream/ATTRIBUTIONS.MD", "soma/LICENSE", "soma/ATTRIBUTIONS.MD",
-                     "viser/LICENSE", "viser/LICENSE_NV", "upstream/README.md", "upstream/CHANGELOG.md",
-                     "pybind/LICENSE", "eigen/COPYING.MPL2", "eigen/COPYING.BSD", "eigen/COPYING.README"):
-            z.write(path, prefix + "notices/" + path)
-        z.writestr(prefix + "notices/viser/client.txt", "\n".join(client_licenses(Path("viser/src/viser/client"))))
-        for folder in ("upstream/benchmark", "upstream/docs/source"):
-            for path in sorted(Path(folder).rglob("*")):
-                if path.suffix in (".py", ".md"):
-                    z.write(path, prefix + path.relative_to("upstream").as_posix())
         for command, args in (("Register", "install.py register"), ("Unregister", "install.py unregister"),
                               ("Check", "install.py check"), ("Editor", "plugin.py demo")):
             cmd(z, prefix + command, '@echo off\ncd /d "%~dp0" || exit /b 1\n'
                 'runtime\\python.exe -I -X utf8 ' + args + '\nset "RC=%errorlevel%"\npause\nexit /b %RC%')
+    with zipfile.ZipFile(temp) as check:
+        if len(check.namelist()) != len(set(check.namelist())) or check.testzip():
+            raise ValueError("Corrupt Motion package")
+    temp.replace(package)
     with package.open("rb") as f:
         digest = file_digest(f, "sha256").hexdigest()
     (out / "SHA256SUMS.txt").write_text(f"{digest}  {package.name}\n", "ascii")
@@ -90,4 +121,8 @@ def build(out):
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]).resolve())
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("out", type=Path)
+    cli.add_argument("--verified-seed", type=Path, help="Public Motion Engine 1.2.0 ZIP for third-party files")
+    args = cli.parse_args()
+    build(args.out.resolve(), args.verified_seed)

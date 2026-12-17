@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Ruyi HyperLink v1 — producer delivery receipts",
-  "description": "Successful producer delivery metadata only. Excludes capabilities, job handles, host summaries, legacy receipts and error results. Hashes, timing and file ownership also require semantic checks.",
+  "description": "Producer metadata for completed or explicitly partial deliveries. Excludes capabilities, job handles, host summaries, legacy receipts and failed jobs. Hashes, timing and file ownership also require semantic checks.",
   "type": "object",
   "properties": {
     "schema": {
@@ -42,9 +42,14 @@
             "kimodo_review",
             "kimodo_score",
             "motion_compose",
-            "motion_editor_import"
+            "motion_editor_import",
+            "motion_editor_playback",
+            "motion_analyze",
+            "motion_loop"
           ]
         },
+        "scope": { "const": "masters" },
+        "originDigest": { "$ref": "#/$defs/digest" },
         "sources": {
           "type": "array",
           "items": {
@@ -76,6 +81,32 @@
           "maxItems": 23
         }
       },
+      "if": { "required": ["scope"] },
+      "then": {
+        "required": ["originDigest"],
+        "properties": {
+          "operation": { "enum": ["kimodo_generate", "kimodo_convert", "motion_compose", "motion_loop"] },
+          "artifacts": {
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "properties": {
+                "type": { "const": "motion.clip" },
+                "role": { "const": "master" },
+                "path": { "pattern": "^jobs/[0-9a-f]{32}/([0-9]{2}/)?motion\\.npz$" }
+              }
+            }
+          },
+          "checks": {
+            "allOf": [
+              { "contains": { "properties": { "name": { "const": "artifact_integrity" }, "status": { "const": "passed" } } } },
+              { "contains": { "properties": { "name": { "const": "master_integrity" }, "status": { "const": "passed" } } } },
+              { "contains": { "properties": { "name": { "const": "auxiliary_integrity" }, "status": { "const": "not_verified" } } } }
+            ]
+          }
+        }
+      },
+      "else": { "not": { "required": ["originDigest"] } },
       "required": [
         "profile",
         "operation",
@@ -232,6 +263,17 @@
     "motionFile": {
       "type": "object",
       "properties": {
+        "generationFingerprint": { "$ref": "#/$defs/digest" },
+        "sourceSha256": { "$ref": "#/$defs/digest" },
+        "sourceStart": { "type": "integer", "minimum": 0 },
+        "sourceEnd": { "type": "integer", "minimum": 1 },
+        "sourceFps": { "type": "number", "exclusiveMinimum": 0 },
+        "frameAligned": { "type": "boolean" },
+        "candidate": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "batch": { "type": "integer", "minimum": 1 },
+        "sample": { "type": "integer", "minimum": 1 },
+        "batchSize": { "type": "integer", "minimum": 1, "maximum": 8 },
         "type": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_.-]{0,47}$"

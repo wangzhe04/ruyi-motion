@@ -1,6 +1,14 @@
-# Ruyi HyperLink v1
+# Ruyi HyperLink 2.0 与 v1 协议
 
-Ruyi HyperLink 让如意工作台在一个项目内跟踪长任务、复用有来源的素材、标出实际检查范围。协议标识为 `ruyi.hyperlink.v1`，JSON 字段用 `rlink`。本版适用于 Motion Engine 1.2、文件语音识别 ASR shim 和工作台精确视频取帧。它在现有 MCP、HTTP 和原生 worker 上交换小型 JSON，不要求额外的常驻服务。安装仍沿用[组件登记 schema 1](00-component-registry.md)，15 点 `ruyi.motion.v1` 维持原格式。
+Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.0 沿用 `ruyi.hyperlink.v1` 回执、`rlink` 字段、[组件登记 schema 1](00-component-registry.md) 和 15 点 `ruyi.motion.v1`。可连接 Motion Engine 1.2 或 2.0、ASR shim 与工作台视频取帧。按工具声明和实际回执启用新增功能，旧任务缺少的质量和预览证据保留为未知。
+
+## 从候选到工程
+
+1. 先查 `kimodo_info` 和 `tools/list`。生成时可选 `reviewCandidate` 和 `quality.mode=per_candidate`。接收数、总样本数、轮数、时间预算和部分完成的语义见 [Motion 2.0](../kimodo/MOTION_2.md)。`state=partial` 允许逐一查看通过的主件，仍需明确选择。自动审片失败可单独补审。
+2. 在工作台用 `hyperlink` 的 `library` 和 `compare` 选择候选。评分、预览和质量报告按源路径及 SHA-256 关联。独立的 `kimodo_status` 加 `scope=masters` 只检查主件，原交付记录不被改写。单独验证失败时不得继续复用同一主件。`motion_analyze` 完成后还要检查 `analysis.status`，任务完成允许同时报告质量失败或证据不足。
+3. 局部修改可选身体部位和强度。`rebuild` 给出直接受影响的可执行建议，`hyperlink_select` 携带 `planFrom` 保存多层计划。任何受影响的输入都能阻止复用。旧分支和先前计划的现成结果先按作业 ID 复核。执行、重试、选择和写入工程各自遵循已有权限。
+4. 导出剪辑清单只含指纹、相对素材标识、时间关系和锚点，不含媒体本身。先复制有权使用的素材并在新项目登记，再预检、解决候选歧义、显式保存。清单不授予编辑器权限，也不能覆盖已有工程。
+5. [工程授权与回读](../kimodo/EDITORS.md)区分导出文件、原生资产重载和 Godot 角色播放。遇到创建后中断，先检查原任务与工程状态。只有归属可证且授权仍有效时才仅验证已有资产。
 
 ## 接入方式
 

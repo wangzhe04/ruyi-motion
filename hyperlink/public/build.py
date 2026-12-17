@@ -10,7 +10,7 @@ import stat
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 
 
 def copy_zip(out, source, prefix, required, names):
@@ -51,13 +51,17 @@ def build(out, workbench, motion, asr, host_source):
         z.writestr("Login-HuggingFace.cmd", '@echo off\r\nsetlocal\r\ncd /d "%~dp0Online\\Motion" || exit /b 1\r\ncall Login-HuggingFace.cmd\r\nexit /b %errorlevel%\r\n')
         for doc in ("10-ruyi-hyperlink.md", "ruyi-hyperlink-v1.schema.json", "11-ruyi-compute.md"):
             z.write(HERE.parents[1] / "docs" / doc, "Offline/docs/" + doc)
-        for doc in ("ruyi-hyperlink.md","ruyi-hyperlink-video.md"):
+        for doc in ("ruyi-hyperlink.md","ruyi-hyperlink-video.md","ruyi-hyperlink-project.md"):
             z.write(host_source / "docs" / "architecture" / doc, "Offline/docs/" + doc)
         copy_zip(z, motion, "Online/Motion", ["Prepare.cmd","RuyiMotion/motion_revise.py",
-                 "RuyiMotion/motion_editor.py","RuyiMotion/ruyi_compute.py","RuyiMotion/EDITORS.md"], names)
+                 "RuyiMotion/motion_editor.py","RuyiMotion/ruyi_compute.py","RuyiMotion/EDITORS.md",
+                 "RuyiMotion/motion_editor_rig.gd","RuyiMotion/motion_editor_rig.py","RuyiMotion/MOTION_2.md",
+                 "RuyiMotion/motion_quality.py","RuyiMotion/motion_edit.py","RuyiMotion/motion_hyperlink.py",
+                 "RuyiMotion/motion_scene.py","RuyiMotion/motion_prompt_batch.py"], names)
         copy_zip(z, asr, "Online/ASR", ["Prepare.cmd","RuyiASR/Register.cmd",
                  "RuyiASR/ruyi_asr_shim/ruyi_compute.py"], names)
         copy_zip(z, workbench, "Offline/Workbench", ["app/server.js","Start-Workbench.cmd",
+                 "app/public/js/hyperlink-project.js","app/src/04jz-hyperlink-plans.js","app/src/04jw-hyperlink-transfer.js",
                  "resources/native-video-read.py","RuyiDesktop.exe","mcp/ai-computer-control/install.py"], names)
     with zipfile.ZipFile(temp) as archive:
         failure = archive.testzip()
@@ -67,7 +71,9 @@ def build(out, workbench, motion, asr, host_source):
             raise ValueError("Duplicate entries")
     temp.replace(out / name)
     with (out / name).open("rb") as stream:
-        print(hashlib.file_digest(stream, "sha256").hexdigest(), name, len(names))
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    (out / (name + ".sha256")).write_text(f"{digest}  {name}\n", "ascii")
+    print(digest, name, len(names))
 
 
 if __name__ == "__main__":
