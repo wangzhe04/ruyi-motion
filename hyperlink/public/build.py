@@ -63,6 +63,7 @@ def build(out, workbench, motion, asr, host_source):
                  "RuyiMotion/motion_space.py","RuyiMotion/motion_carried_box.py",
                  "RuyiMotion/motion_reference_profile.py","RuyiMotion/motion_intent.py",
                  "RuyiMotion/motion_editor_comparison.py","RuyiMotion/motion_editor_foot_lock.py",
+                 "RuyiMotion/motion_editor_cycle.py",
                  "RuyiMotion/motion_trajectory.py","tools/wheels/ruyi_motion_reference-0.2.0-py3-none-any.whl"], names)
         copy_zip(z, asr, "Online/ASR", ["Prepare.cmd","RuyiASR/Register.cmd",
                  "RuyiASR/ruyi_asr_shim/ruyi_compute.py"], names)
