@@ -297,6 +297,41 @@
 
 对连续 300 帧的右手挥手样片及仅在 `[246,294)` 修改右臂的示停样片，可运行 `python -I -B -X utf8 verify_motion_gestures.py --source <原片.npz> --revision <修订片.npz> --output <新目录>`。该专用验收脚本核实原定五段中的两次落脚、跑动速度、制动降速、左转和末段手势，并测试左手误选、窗口不全、跨段落脚和急停意图。原片制动段虽然降速超过 70%，但末段仍在移动，因此严格要求停稳时不会自动推荐。
 
+### 六点足底检查
+
+`kimodo_info.rlink.capabilities.footClearance` 为 true 时，`motion_analyze` 在 `analysis.metrics.footClearance` 另列双脚踝、趾根与趾端六个骨骼测点。原有四通道的 `maxPenetrationMetres`、接触估计和步数不会被替换。SOMA 77 实际有左右脚趾端，工具核对名称、索引、父子关系和静止骨长。SOMA 30、SMPL-X 22、G1 34、关节缺失、由简化姿态估算的源均无法给出六点证据。
+
+在 `motion_audition` 中，可以单独要求全片或某一阶段的最大穿入量。显式提供 Y 轴向上的地面高度，单位为米。下例要求全片最多穿入 2 毫米，第二句迈步时六点都不得穿入。
+
+```json
+{
+  "motions": ["inbox/actor.npz"],
+  "groundMetres": 0,
+  "criteria": {"maxSixPointPenetrationMetres": 0.002},
+  "phases": [
+    {"startFrame": 0, "endFrame": 45, "gesture": "stop-hand", "hand": "right"},
+    {"startFrame": 45, "endFrame": 99, "intent": "step",
+     "criteria": {"stepsMin": 1, "stepsMax": 1, "maxSixPointPenetrationMetres": 0}}
+  ]
+}
+```
+
+- 请求该条件才会在对应候选或阶段的 `metrics` 返回 `footClearance` 和 `maxSixPointPenetrationMetres`。阈值为 0 至 10 米，必须给定全片 `groundMetres`。六点缺失时 `status=unavailable`、`points=4`，仅表示保留原四通道口径。六点量测为 null，此条件为 `inconclusive`，不会用四点结果放行。
+- `status=measured`、`points=6` 时，`minimumMetres` 是世界坐标最低 Y 值，`firstPeakFrame` 是首次达到该值的绝对源帧。即便没有穿入，仍返回最低点。相同帧的并列测点先左脚后右脚，依次为踝、趾根和趾端。`side` 为 `left` 或 `right`，`joint` 例如 `right-toe-end`。穿入深度为地面高度减最低 Y 后与 0 取最大值。单独分析未指定地面时，仍给出高度，深度为 null。
+- 检查涵盖相邻帧端点及其位置的线性插值。游戏引擎的旋转插值、鞋底网格和重定向后的角色可能有不同最低点，仍需在目标角色上复查。
+
+### 一条对白的低成本修订样例
+
+在 `kimodo` 源码目录运行以下命令，使用 Motion Python 和自行持有的原始样片。演示脚本与素材不随运行时分发。
+
+```text
+python -I -B -X utf8 verify_motion_dialogue.py --source <原始对白主件.npz> --output <新目录>
+```
+
+脚本限定 SHA-256 为 `6228c5c540cbce762834fa2aa9f9e3088c0f3385e9ee20ef70e4cfcd2052b965` 的 270 帧 SOMA 77 样片。脚本复制原件，提取开头迈步和结尾静止姿态，分别重定时右臂与下身，约束两脚并用双骨骼 IK 解算。起始站姿、落脚坐标、混合曲线、脚趾弯曲和额外抬高均按本片人工设定。该样例改变了原片的空间位移，不能直接套到另一个角色、道具或场景上。可复用的是局部采样、骨架解算、分段试镜和导出复查。脚本不调用模型。
+
+`summary.json` 记录帧映射、全片落脚、双支撑区间、肩肘腕与腿部的局部角速度峰值、各台词边界的角速度及根运动。脚本在本地 MCP 对两片先按原来的 `walk` 条件检查，再用 `step`、全片一次落脚和新增的 Y=0 六点不穿地要求复查。四个对白时窗固定。原片全片 15 次、第二段 3 次，未通过。修订片均为 1 次，重新导出后按主件摘要再次试镜。输出目录中的 `legacy.json`、`strict.json`、`compose.json`、`review.json` 保存每次请求和回执，技术通过后仍需审片。
+
 ## 原片等长局部变速与停驻
 
 确认 `kimodo_info.rlink.capabilities.timeMap` 为 true 后，`motion_compose` 可在单条原片内调整节奏。默认关闭。适用于已经具备正确动作与接触、只需延长或缩短其中一段的镜头。下例对 130 帧动作的 `[10,120)` 做试算，输出 59 至 64 帧共用源片第 60.5 帧的插值姿态。执行时将示例文件名和摘要换成经过核验的主件与 SHA-256，并据项目填写地面高度。
