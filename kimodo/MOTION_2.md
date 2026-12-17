@@ -202,6 +202,27 @@
 - `displacementLimitedFrames` 记录触发末端位移上限的帧数，`reachClampedFrames` 记录触发骨段可达距离限制的帧数。`stages[].peakFrame` 与 `maxCorrectionMetres` 给出实际最大修改及其帧号。
 - 原始动作和摘要保留。将新主件作为 `motion_analyze` 的 `source`，绑定其 `expectedSources`，传同一份 `scene` 可独立复核。对于 15 点估计源，结果仅反映还原骨架的几何关系。若目标要求整段手掌贴合或有场景道具交互，还需检查实际角色与道具。
 
+## 狭窄空间、身体体积与可达范围
+
+用 `space` 复核静态空间，坐标必须和原动作在同一个世界空间，Y 轴向上，长度单位为米。先把引擎的道具、墙体和走廊边界换算到这个坐标系。每次可传 1 至 24 条。下面用 `motion_analyze` 检查移动中的角色是否留在走廊内、左臂是否撞上隔板、右腕的活动范围是否覆盖把手。请根据角色测量半径和位置。
+
+```json
+{
+  "source":"inbox/walk.npz",
+  "space":[
+    {"mode":"inside","joint":"body","boxMin":[-0.70,-0.15,-1],"boxMax":[0.70,2.2,6],"radiusMetres":0.06},
+    {"mode":"avoid","joint":"left-arm","boxMin":[-0.70,0.4,1.2],"boxMax":[-0.25,1.5,1.24],"radiusMetres":0.05},
+    {"mode":"reach","joint":"right-hand","position":[0.52,1.05,1.20],"startFrame":24,"endFrame":30}
+  ]
+}
+```
+
+- `inside` 要求体积留在轴对齐盒内，`avoid` 要求避开盒体。每个 `boxMin` 坐标都要小于对应的 `boxMax`。显式指定半径 `radiusMetres`，大于 0 且不超过 0.5。允许误差 `toleranceMetres` 默认为 0，最大 0.25。刚好相切可以通过。
+- `pelvis`、`left-hand`、`right-hand`、`left-foot`、`right-foot` 分别使用骨盆、腕、踝的球形体积。`body` 沿躯干、头、双臂至腕部、双腿至脚趾的主要骨段放置等半径胶囊。可用 `torso`、`head`、`left-arm`、`right-arm`、`left-leg`、`right-leg` 分开指定不同半径。没有指定的衣物、道具和手指外形不在测量范围内。
+- 连续避障按相邻两帧的关节世界坐标做线性插值。`violatedFrames` 计入采样帧，`violatedIntervals` 另计两个端点合格但中间穿入的帧间区间。证据中的 `peakFrame + peakFraction` 对应实测峰值时刻，`peakSegment` 给出该骨段两个端点在源骨架中的序号。碰撞深度是已测到的最大值。接近边界且无法确认安全的区间记入 `unresolvedIntervals`。游戏内使用其他插值、重定向或碰撞体时还需在目标角色上验证。
+- `reach` 用当前肩或髋的位置和各段长度，检查腕或踝在几何上能否够到指定点或盒子表面。固定锚点下超出距离范围会失败。`maxReachErrorMetres` 给出最坏一帧的差距。即使在范围内，关节角度、抓握方向或遮挡仍可能限制动作。验证已发生的接触请另加 `scene` 的 `contact`。
+- 窗口使用从零起算的 `[startFrame,endFrame)`。只要观察到违反即为 `failed`，缺帧、骨架不支持或路径未能判定时为 `inconclusive`。硬性筛选只接受 `passed`。测量本身不会改写姿势。编辑或修复后可绑定新主件摘要，按相同条件重新检查。
+
 ## 足锁与自动修复
 
 在 `motion_compose` 和 `motion_loop` 中使用 `"lockFeet":true` 或 `"repair":true`。建议先运行 `motion_analyze`，核对实际地面高度后再启用穿地修复。以下请求将测量地面、检测根轨迹的孤立反向尖峰，并尝试用腿部 IK 减少足部滑移。
