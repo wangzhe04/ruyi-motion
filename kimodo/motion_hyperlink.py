@@ -21,7 +21,7 @@ def capabilities():
                 capabilities=dict(idempotencyKey=True, expectedSources=True, artifactHashes="sha256",
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
-                                  motionAnalysis=True, phaseSearch=True, motionLoop=True,
+                                  motionAnalysis=True, phaseSearch=True, motionLoop=True, masterIntegrity=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
@@ -93,18 +93,49 @@ def delivery_digest(status):
     return hashlib.sha256(payload.encode("utf8")).hexdigest()
 
 
-def checked_status(job, status):
+def master_receipt(job, status, digest):
+    """A separate proof over all masters. Never replace the original full receipt."""
+    manifest = status["rlink"]
+    items = [a for a in manifest["artifacts"] if a["role"] == "master"]
+    if manifest["operation"] == "kimodo_generate":
+        count = status["result"]["samples"]
+        if type(count) is not int or not 1 <= count <= 8:
+            raise ValueError("Invalid master count")
+        files = [f"jobs/{job.name}/{i:02d}/motion.npz" for i in range(1, count+1)]
+    elif manifest["operation"] in ("motion_compose", "motion_loop", "kimodo_convert"):
+        files = [f"jobs/{job.name}/motion.npz"]
+    else:
+        raise ValueError("This job has no motion master")
+    if [a["path"] for a in items] != files:
+        raise ValueError("Missing master")
+    for i, a in enumerate(items):
+        if (a["type"] != "motion.clip" or a.get("candidate", i+1) != i+1
+                or fingerprint(job, a["path"]) != dict(bytes=a["bytes"], sha256=a["sha256"])):
+            raise ValueError("Master changed")
+    checks = [c for c in manifest["checks"] if c["name"] in (
+        "seam_sliding", "numerical_quality", "outside_unchanged", "unselected_unchanged", "effector_targets")]
+    checks.extend([dict(name="artifact_integrity", status="passed"),
+                   dict(name="master_integrity", status="passed"),
+                   dict(name="auxiliary_integrity", status="not_verified")])
+    view = dict(manifest, scope="masters", originDigest=digest, artifacts=items, checks=checks)
+    return dict(id=job.name, state=status["state"], scope="masters", rlink=view, files=files,
+                code="motion.partial" if status["state"] == "partial" else "motion.master_verified")
+
+
+def checked_status(job, status, *, masters=False):
     """A delivered file may have been edited outside the engine. Never attest stale bytes."""
     if status["state"] not in ("done", "partial"):
         return status
     try:
         stamp = job / "delivery.json"
-        if not stamp.exists() and "rlink" not in status:
+        if not masters and not stamp.exists() and "rlink" not in status:
             request = job / "request.json"
             if not request.exists() or "expectedSources" not in json.loads(request.read_text("utf8")):
                 # Completed by a pre-HyperLink engine. Do not invent a receipt.
                 return status
-        if json.loads(stamp.read_text("utf8")) != {"sha256": delivery_digest(status)}:
+        digest = delivery_digest(status)
+        if (status["id"] != job.name or stamp.resolve(strict=True) != stamp
+                or json.loads(stamp.read_text("utf8")) != {"sha256": digest}):
             raise ValueError("Delivery receipt changed")
         manifest = status["rlink"]
         items = manifest["artifacts"]
@@ -112,6 +143,8 @@ def checked_status(job, status):
                 or not items and manifest["operation"] != "kimodo_score"
                 or [item["path"] for item in items] != status["files"]):
             raise ValueError("Artifact list changed")
+        if masters:
+            return master_receipt(job, status, digest)
         for item in items:
             if fingerprint(job, item["path"]) != dict(bytes=item["bytes"], sha256=item["sha256"]):
                 raise ValueError("Artifact changed")
@@ -122,8 +155,11 @@ def checked_status(job, status):
             from motion_editor import check_playback
             check_playback(manifest["editor"])
     except (OSError, KeyError, TypeError, ValueError):
-        return dict(id=job.name, state="failed", code="motion.artifact_changed",
-                    error="An artifact is missing or changed. Inspect the original job before reuse.")
+        failure = dict(id=job.name, state="failed", code="motion.artifact_changed",
+                       error="An artifact is missing or changed. Inspect the original job before reuse.")
+        if masters:
+            failure.update(scope="masters", error="No complete set of verified motion masters for this job.")
+        return failure
     return status
 
 

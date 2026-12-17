@@ -209,8 +209,10 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
          "unreal": BOOL, "blender": BOOL,
          "rootMotion": dict(enum("travel", "inPlace", "pelvis"),
                             description="UE only: moving root (default), stationary, or pelvis travel.")}, ["clips"])
-tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns relative artifact names.",
-     {"id": ID, "wait": number(0, 15)}, ["id"])
+tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns relative artifact names. "
+     "Only for recovery, scope=masters derives a separate receipt for all motion NPZ masters. Other outputs "
+     "remain unverified. Rebuild previews using kimodo_review with expectedSources.",
+     {"id": ID, "wait": number(0, 15), "scope": enum("masters")}, ["id"])
 tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["id"])
 PROJECT = {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}
 tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "
@@ -266,6 +268,7 @@ def call(name, args):
         from motion_editor import inspect_project
         return inspect_project(args.get("project"), args.get("asset"))
     if name in ("kimodo_status", "kimodo_cancel"):
+        masters = name == "kimodo_status" and args.get("scope") == "masters"
         job = HOME / "jobs" / args["id"]
         if not re.fullmatch(ID["pattern"], job.name) or job.resolve() != HOME.resolve() / "jobs" / job.name:
             raise ValueError("invalid job")
@@ -275,7 +278,7 @@ def call(name, args):
             if status.get("id") != job.name:
                 raise ValueError("Job identity mismatch")
             if status["state"] != "running":
-                return rlink.checked_status(job, status)
+                return rlink.checked_status(job, status, masters=masters)
             if (job / "process.json").is_file():
                 import psutil
                 owner = read(job / "process.json")
@@ -287,7 +290,7 @@ def call(name, args):
                     status = read(job / "status.json")
                     if status["state"] == "running":
                         return dict(id=job.name, state="failed", error="Worker stopped. See log.txt")
-                    return rlink.checked_status(job, status)
+                    return rlink.checked_status(job, status, masters=masters)
             elif name == "kimodo_status" and time.time() - (job / "status.json").stat().st_mtime > 30:
                 raise ValueError("Submission outcome unknown. Inspect the existing job before retrying.")
             if name == "kimodo_cancel":

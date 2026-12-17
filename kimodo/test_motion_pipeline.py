@@ -99,6 +99,11 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual((seam["startFrame"], seam["endExclusive"]), (46, 61))
         self.assertIn("phase", seam)
         self.assertEqual(join["rlink"]["settings"]["phaseSearchFrames"], 6)
+        (self.home / "jobs" / loop["id"] / "edit.json").unlink()
+        view = self.call("kimodo_status", id=loop["id"], scope="masters")
+        self.assertEqual((view["state"], view["scope"]), ("done", "masters"))
+        self.assertEqual(view["rlink"]["artifacts"], [item])
+        self.assertEqual(self.call("kimodo_status", id=loop["id"])["code"], "motion.artifact_changed")
 
 
 if __name__ == "__main__":

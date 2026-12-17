@@ -139,8 +139,15 @@ class MotionQuality(unittest.TestCase):
                 self.assertEqual(plugin.read(job / "01/meta.json")["sample"], 2)
                 self.assertEqual(link.source_fidelity(root, masters[0]["path"], masters[0]["sha256"]), "generated")
                 self.assertFalse((job / "02").exists())
+                (job / "01/meta.json").write_text("unreadable")
+                self.assertEqual(plugin.call("kimodo_status", dict(id=job.name))["state"], "failed")
+                view = plugin.call("kimodo_status", dict(id=job.name, scope="masters"))
+                self.assertEqual((view["state"], view["code"]), ("partial", "motion.partial"))
+                self.assertEqual(view["rlink"]["artifacts"], masters)
+                self.assertEqual(view["rlink"]["quality"], status["rlink"]["quality"])
                 (job / "01/motion.npz").write_bytes(b"changed")
                 self.assertEqual(plugin.call("kimodo_status", dict(id=job.name))["code"], "motion.artifact_changed")
+                self.assertEqual(plugin.call("kimodo_status", dict(id=job.name, scope="masters"))["state"], "failed")
 
 
 if __name__ == "__main__":

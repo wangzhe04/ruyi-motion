@@ -89,3 +89,15 @@
 - `blendFrames` 指每端的平滑范围（至少 3 帧，两端不可相交）。采用相对旋转校正并匹配首尾速度。也可直接在 `motion_compose` 传 `loopMode` 和 `loopBlendFrames` 制作整段循环，此时普通的 `blendFrames` 仍代表接缝重叠范围。
 - `loopMode` 选 `travel` 保留水平位移，`inPlace` 按时间从根轨迹减去水平行程。后者的支撑脚会相对世界地面移动，应配合角色移动速度检查。UE 导出的 `rootMotion` 另行设置。
 - 循环包含一个终止关键帧。61 帧在 30 fps 下的周期为 60 帧，即 2 秒，串联时应去掉重复边界。检查 `loop.before` 和 `loop.after` 的旋转、脚部位置、接触和速度差。端点匹配无法排除过渡区内的扭曲，应复查前后若干帧。
+
+## 保留主动作并单独重建审片
+
+正常 `kimodo_status` 始终复核所有已发布文件。若预览、交换格式或附属文件缺失，先检查引擎的 `masterIntegrity` 能力，再用原作业编号显式请求下列范围。
+
+```json
+{"id":"0123456789abcdef0123456789abcdef","scope":"masters"}
+```
+
+主动作校验要求原始交付记录完整，并按原文件列表复核全部 NPZ 主件的路径、长度和 SHA-256。只要任一主动作缺失或更改就会失败。返回的 `rlink.scope` 为 `masters`，`originDigest` 指向原回执，`artifact_integrity` 和 `master_integrity` 仅覆盖返回的主件，`auxiliary_integrity` 为 `not_verified`。已完成的作业返回 `motion.master_verified`，部分合格仍为 `partial` 和 `motion.partial`。原始记录不变。
+
+在新作业中用 `kimodo_review` 传入所选主件的 `path` 作为 `source`，在 `expectedSources` 填入同一路径和摘要，按需指定 `start` 和 `seconds`。检查新预览的 `sourceSha256`、候选及覆盖帧范围。只有新预览接受本次检查，原作业中缺少的文件不会被静默替换。
