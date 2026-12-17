@@ -45,6 +45,7 @@
             "motion_editor_import",
             "motion_editor_playback",
             "motion_analyze",
+            "motion_audition",
             "motion_loop"
           ]
         },
@@ -81,6 +82,42 @@
           "maxItems": 23
         }
       },
+      "allOf": [{
+        "if": { "properties": { "operation": { "const": "motion_audition" } }, "required": ["operation"] },
+        "then": {
+          "required": ["audition"],
+          "properties": {
+            "sources": { "minItems": 1, "maxItems": 12, "uniqueItems": true },
+            "artifacts": { "minItems": 1, "maxItems": 1, "items": {
+              "properties": { "type": { "const": "motion.audition" }, "role": { "const": "metadata" } }
+            } },
+            "audition": {
+              "type": "object",
+              "required": ["schema","status","candidates","eligibleCount","count","recommendedIndex","reviewRequired"],
+              "properties": {
+                "schema": { "const":"ruyi.motion.audition.v1" },
+                "briefId": { "$ref":"#/$defs/digest" },
+                "status": { "enum":["passed","failed","inconclusive"] },
+                "reviewRequired": { "const":true },
+                "count": { "type":"integer","minimum":1,"maximum":12 },
+                "eligibleCount": { "type":"integer","minimum":0,"maximum":12 },
+                "recommendedIndex": { "type":["integer","null"],"minimum":1,"maximum":12 },
+                "candidates": { "type":"array","minItems":1,"maxItems":12,"items":{
+                  "type":"object","required":["index","sha256","status","eligible","issues","metrics"],
+                  "properties":{
+                    "index": { "type":"integer","minimum":1,"maximum":12 },
+                    "sha256": { "$ref":"#/$defs/digest" },
+                    "status": { "enum":["passed","measured","failed","inconclusive"] },
+                    "eligible": { "type":"boolean" },
+                    "issues": { "type":"array","maxItems":3 },
+                    "metrics": { "type":"object" }
+                  }
+                } }
+              }
+            }
+          }
+        }
+      }],
       "if": { "required": ["scope"] },
       "then": {
         "required": ["originDigest"],

@@ -1,0 +1,208 @@
+"""Compare whole NPZ candidates with one immutable set of local, CPU-only checks.
+
+The returned shortlist is for review. Geometric and numerical feasibility do
+not establish prompt fidelity, acting quality or contact on a retargeted mesh.
+"""
+import math
+import re
+
+
+# (low, high, measured field, section, direction). Do not infer natural limits
+# from a single clip. An unset condition is deliberately not a hard constraint.
+_RULES = {
+    "framesMin": (3, 9600, "frames", "", "min"),
+    "framesMax": (3, 9600, "frames", "", "max"),
+    "speedMin": (0, 1000, "averageSpeedMetresPerSecond", "profile", "min"),
+    "speedMax": (0, 1000, "averageSpeedMetresPerSecond", "profile", "max"),
+    "turnMinDegrees": (-36000, 36000, "turnDegrees", "profile", "min"),
+    "turnMaxDegrees": (-36000, 36000, "turnDegrees", "profile", "max"),
+    "pathMinMetres": (0, 10000, "horizontalPathMetres", "profile", "min"),
+    "pathMaxMetres": (0, 10000, "horizontalPathMetres", "profile", "max"),
+    "displacementMinMetres": (0, 10000, "displacementMetres", "measurements", "min"),
+    "displacementMaxMetres": (0, 10000, "displacementMetres", "measurements", "max"),
+    "riseMinMetres": (-1000, 1000, "riseMetres", "measurements", "min"),
+    "riseMaxMetres": (-1000, 1000, "riseMetres", "measurements", "max"),
+    "maxLoopRootGapMetres": (0, 100, "rootGapMetres", "loop", "max"),
+    "maxLoopFootGapMetres": (0, 100, "footGapMetres", "loop", "max"),
+    "maxLoopVelocityGap": (0, 1000, "rootVelocityGapMetresPerSecond", "loop", "max"),
+    "maxLoopRotationDegrees": (0, 180, "rotationGapDegrees", "loop", "max"),
+    "maxLoopContactMismatch": (0, 4, "contactMismatchChannels", "loop", "max"),
+}
+CRITERIA = dict(
+    type="object", additionalProperties=False, minProperties=1,
+    description="Optional hard bounds over full source clips. Speed and velocity in m/s. Path and displacement "
+                "are horizontal. Rise is signed end minus start Y. Loop gates require loopMode. "
+                "grip measures wrist separation only, over [startFrame,endFrame), in metres.",
+    properties={key: dict(type="integer" if key.startswith("frames") or key == "maxLoopContactMismatch"
+                         else "number", minimum=lo, maximum=hi) for key, (lo, hi, *_) in _RULES.items()})
+CRITERIA["properties"]["grip"] = dict(
+    type="object", required=["distanceMetres", "toleranceMetres"], additionalProperties=False,
+    properties=dict(distanceMetres=dict(type="number", minimum=0, maximum=5),
+                    toleranceMetres=dict(type="number", minimum=0, maximum=1),
+                    startFrame=dict(type="integer", minimum=0, maximum=9599),
+                    endFrame=dict(type="integer", minimum=1, maximum=9600)))
+
+
+def _number(value, rule):
+    return (type(value) in (int, float) and rule["minimum"] <= value <= rule["maximum"]
+            and (rule["type"] != "integer" or type(value) is int))
+
+
+def validate(args):
+    """Also validate when called directly in a worker, before evaluating any candidate."""
+    motions = args["motions"]
+    if (not isinstance(motions, list) or not 1 <= len(motions) <= 12 or any(
+            not isinstance(p, str) or not p.lower().endswith(".npz") for p in motions)
+            or len(set(motions)) != len(motions)):
+        raise ValueError("Audition needs 1–12 distinct NPZ sources")
+    if "briefId" in args and (not isinstance(args["briefId"], str)
+                              or not re.fullmatch("[0-9a-f]{64}", args["briefId"])):
+        raise ValueError("Invalid briefId")
+    if any(k in args for k in ("source", "startFrame", "endFrame")):
+        raise ValueError("Audition always evaluates the complete source")
+    if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
+        raise ValueError("Use groundMetres for floor penetration")
+    targets = args.get("targets", [])
+    if len({(row["frame"], row["joint"]) for row in targets}) != len(targets):
+        raise ValueError("Duplicate effector target")
+    criteria = args.get("criteria", {})
+    if not isinstance(criteria, dict) or "criteria" in args and not criteria:
+        raise ValueError("Expected nonempty criteria")
+    for key, bound in criteria.items():
+        if key == "grip":
+            properties = CRITERIA["properties"]["grip"]["properties"]
+            if (not isinstance(bound, dict) or not {"distanceMetres", "toleranceMetres"} <= bound.keys()
+                    or any(k not in properties or not _number(v, properties[k]) for k, v in bound.items())
+                    or bound.get("startFrame", 0) >= bound.get("endFrame", 9600)):
+                raise ValueError("Invalid grip distance or source interval")
+            continue
+        if key not in _RULES or not _number(bound, CRITERIA["properties"][key]):
+            raise ValueError("Invalid audition criterion")
+        if key.startswith("maxLoop") and args.get("loopMode") not in ("inPlace", "travel"):
+            raise ValueError("Use loopMode for loop closure criteria")
+        if "Min" in key and bound > criteria.get(key.replace("Min", "Max"), bound):
+            raise ValueError("Reversed audition range")
+
+
+def _measure(data, sk, grip):
+    from motion_quality import effector_index
+    import numpy as np
+    roots = data["root_positions"]
+    delta = roots[-1] - roots[0]
+    values = dict(displacementMetres=float(np.linalg.norm(delta[[0, 2]])), riseMetres=float(delta[1]))
+    if grip:
+        start, end = grip.get("startFrame", 0), grip.get("endFrame", len(roots))
+        values.update(gripErrorMetres=None, gripPeakFrame=None)
+        xyz = data.get("posed_joints")
+        if xyz is not None and start < end <= len(roots):
+            left, right = (effector_index(sk, hand) for hand in ("left-hand", "right-hand"))
+            distance = np.linalg.norm(xyz[start:end, left] - xyz[start:end, right], axis=-1)
+            errors = np.abs(distance - grip["distanceMetres"])
+            if np.isfinite(errors).all():
+                values.update(gripErrorMetres=float(errors.max()), gripPeakFrame=int(errors.argmax())+start)
+    return values
+
+
+def _gates(report, criteria):
+    for key, limit in criteria.items():
+        peak = None
+        if key == "grip":
+            value = report["measurements"]["gripErrorMetres"]
+            peak = report["measurements"]["gripPeakFrame"]
+            limit, direction = limit["toleranceMetres"], "max"
+        else:
+            _, _, metric, section, direction = _RULES[key]
+            value = (report.get(section, {}) if section else report).get(metric)
+        if value is None or not math.isfinite(value):
+            yield dict(metric=key, value=None, limit=limit, action="missing_evidence", frames=None)
+        elif (value < limit if direction == "min" else value > limit):
+            action = "review_grip" if key == "grip" else "review_loop" if key.startswith("maxLoop") else "review_path"
+            yield dict(metric=key, value=value, limit=limit, action=action,
+                       frames=None if peak is None else [peak, peak+1])
+
+
+def _failure(statuses, issues):
+    if "failed" in statuses or any(i.get("value") is not None for i in issues):
+        return "failed"
+    if "inconclusive" in statuses or issues:
+        return "inconclusive"
+    return "passed" if "passed" in statuses else "measured"
+
+
+def _compact(report, criteria, index, digest):
+    gates = list(_gates(report, criteria))
+    components = ["scene", "space", "biomechanics"]
+    statuses = {k: report[k]["status"] for k in components if k in report}
+    if criteria:
+        statuses["criteria"] = _failure(["passed"], gates)
+    status = _failure([report["status"], *statuses.values()], gates)
+    bio = report.get("biomechanics", {})
+    score = bio.get("score")
+    if score is not None and not 0 <= score <= 100:
+        raise ValueError("Invalid biomechanics score")
+    issues = list(report["issues"]) + gates
+    decisive = []
+    for issue in issues:
+        decisive.append({k: issue[k] for k in ("metric", "action", "value", "limit", "joint", "frames")
+                         if k in issue})
+    if status in ("passed", "measured") and (bio.get("eligible") is False or decisive):
+        raise ValueError("Inconsistent audition evidence")
+    metrics = {k: report["metrics"].get(k) for k in (
+        "maxContactDriftMetres", "maxPenetrationMetres", "maxRootAcceleration", "peakAngularSpeedDegrees")}
+    metrics.update(report["measurements"])
+    metrics.update({k: report["profile"].get(k) for k in ("averageSpeedMetresPerSecond", "turnDegrees")})
+    for key in ("scene", "space"):
+        for name in ("maxContactErrorMetres", "maxReachErrorMetres", "maxPenetrationMetres"):
+            if name in report.get(key, {}):
+                metrics[key+name[0].upper()+name[1:]] = report[key][name]
+    return dict(index=index, sha256=digest, frames=report["frames"], fps=report["fps"], joints=report["joints"],
+                status=status, eligible=status in ("passed", "measured"), checks=statuses, score=score,
+                issueCount=len(decisive), issues=decisive[:3], metrics=metrics)
+
+
+def _rank(item):
+    # Soft scores only break ties inside the same feasibility tier. Keep a
+    # stable input order for exact ties, including clips with the same hash.
+    return ({"passed": 0, "measured": 1, "inconclusive": 2, "failed": 3}[item["status"]],
+            item["score"] is None, -(item["score"] or 0), item["index"])
+
+
+def audition(job, args, progress):
+    from motion_hyperlink import sha256
+    from motion_quality import analyze, TargetWindowError
+    from plugin import save, source
+    validate(args)
+    criteria = args.get("criteria", {})
+    params = {k: args[k] for k in ("sourceFps", "groundMetres", "targets", "scene", "space", "limits",
+                                    "biomechanics", "loopMode") if k in args}
+    candidates = []
+    for index, path in enumerate(args["motions"], 1):
+        progress(f"checking motion {index}/{len(args['motions'])}")
+        digest = sha256(source(path, {".npz"}))
+        try:
+            report = analyze(job, dict(params, source=path), progress, persist=False,
+                             probe=lambda data, sk, rate: _measure(data, sk, criteria.get("grip")))
+        except TargetWindowError as exc:
+            # Out-of-range target keys are candidate-specific. Never drop the
+            # constraint or convert malformed input/rotation errors into a pass.
+            candidates.append(dict(index=index, sha256=digest, status="inconclusive", eligible=False,
+                                   score=None, checks={}, metrics={}, issueCount=1,
+                                   issues=[dict(metric=getattr(exc, "metric", "targetErrorMetres"), action="missing_evidence",
+                                                value=None, frames=None)]))
+            continue
+        if (any(name in params and name not in report for name in ("biomechanics", "scene", "space"))
+                or "loopMode" in params and "loop" not in report):
+            raise ValueError("Missing audition evidence")
+        candidates.append(_compact(report, criteria, index, digest))
+    candidates.sort(key=_rank)
+    accepted = [row for row in candidates if row["eligible"]]
+    # A shortlist without a requested hard check is measurement only.
+    status = ("passed" if accepted and accepted[0]["status"] == "passed" else "inconclusive"
+              if accepted or any(row["status"] == "inconclusive" for row in candidates) else "failed")
+    report = dict(schema="ruyi.motion.audition.v1", status=status, count=len(candidates),
+                  eligibleCount=len(accepted), recommendedIndex=accepted[0]["index"] if accepted else None,
+                  reviewRequired=True, candidates=candidates)
+    if "briefId" in args:
+        report["briefId"] = args["briefId"]
+    save(job / "audition.json", report)
+    return report
