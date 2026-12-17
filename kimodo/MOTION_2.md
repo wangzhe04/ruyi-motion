@@ -33,3 +33,17 @@
 - `rlink.quality` 包含 `acceptedCount`、`targetAccepted`、`totalSamples`、`accepted`、每轮指标和各候选的 `failedLimits`。只发布通过数值门槛的样本。未产出指定的审片编号时标明 `preview_unavailable`，不会替换为别的候选。
 - 连续接触由脚踝和脚趾四条通道分别判定。每个连续区间记录相对落点的最大偏移、路径总长、末帧净位移，再分别取各区间的最大值。腾空会断开区间。`maxContactDriftMetres` 检查最大偏移，`maxContactPathMetres` 检查累计移动，`maxContactStepMetres` 检查单步。缺少连续接触时返回 null，请求了相关门槛的样本将判为不合格。
 - 只在提供世界 Y 坐标的 `groundMetres` 时测量 `maxPenetrationMetres`。此处检查足部关节点，尚未覆盖角色鞋底网格。根加速度以 m/s² 表示，峰值关节角速度以度/秒表示。局部改动仅评估变化窗口和前后各一帧。
+
+## 局部修改时锁定身体区域
+
+在 `kimodo_generate.replaceRange` 中指定 `bodyPart` 和 `strength`。例如把角色的一秒钟换成右臂挥手，保留迈步、躯干、左臂和根运动。在外层 `expectedSources` 绑定原始主文件的摘要。文本段长度与修改窗匹配，短于 1 秒使用 1 秒上下文。源为已经登记的完整骨骼。
+
+```json
+{
+  "source":"jobs/0123456789abcdef0123456789abcdef/01/motion.npz",
+  "startFrame":15, "endFrame":45, "blendFrames":5,
+  "bodyPart":"right-arm", "strength":0.8
+}
+```
+
+可选 `fullbody`（默认）、`upper-body`、`lower-body`（仅腿部）、`left-arm`、`right-arm`、`left-hand`、`right-hand`、`left-leg`、`right-leg`、`head`。除全身外，指定局部关节及其子树后在父骨骼坐标系中混合旋转，原根轨迹保持不变。手部从手腕开始，要改变手的位置应选择整条手臂。G1 没有可独立编辑的头部。`strength` 范围为 0.01 至 1，默认取 1。落盘后逐通道检查修改窗外数据，分区修改额外检查未选择的骨骼和根通道，成功时有 `unselected_unchanged` 回执。重算受影响的正向运动学和接触通道，不保证生成手势符合语义或不存在身体碰撞。

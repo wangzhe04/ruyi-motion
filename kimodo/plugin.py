@@ -141,7 +141,10 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
              anyOf=[dict(required=[key]) for key in LIMITS]),
          "replaceRange": dict(type="object", additionalProperties=False,
              description="Regenerate just this span of a matched master, bind expectedSources. Prompt duration must equal the interval at 30 fps, minimum 1s (center trimmed for shorter edits). Pins are relative to the span.",
-             properties=dict(source=FILE, startFrame=number(0, 9599), endFrame=number(1, 9600), blendFrames=number(2, 120)),
+             properties=dict(source=FILE, startFrame=number(0, 9599), endFrame=number(1, 9600), blendFrames=number(2, 120),
+                             bodyPart=enum("fullbody", "upper-body", "lower-body", "head",
+                                           "left-arm", "right-arm", "left-leg", "right-leg", "left-hand", "right-hand"),
+                             strength=number(.01, 1, "number")),
              required=["source", "startFrame", "endFrame"]),
          "review": BOOL,
          "reviewCandidate": dict(number(1, 8), description="With review=true, preview this published 1-based candidate. Default 1.")}, ["segments"])
@@ -296,6 +299,8 @@ def submit(name, args, expected, job):
             source(origin, {".npz"})
             if rlink.source_fidelity(HOME, origin, expected[origin]) not in ("generated", "native_skeleton", "retargeted"):
                 raise ValueError("Patch requires a recorded full skeleton")
+            if "-G1-" in args.get("model", DEFAULT) and span.get("bodyPart") == "head":
+                raise ValueError("G1 has no independent head joints")
             from motion_revise import window, frame_count
             window(span, 9600, sum(frame_count(s["seconds"], 30) for s in args["segments"]))
         if args.get("constraintFile"):

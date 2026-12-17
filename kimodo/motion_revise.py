@@ -35,6 +35,7 @@ def patch(old, new, spec):
     """Align the regenerated root path at both ends. Only recompute the edited window and a halo."""
     import torch
     from compose import mix, skeleton, FPS
+    from motion_edit import channel_mask, edited_indices
     from kimodo.exports.motion_io import complete_motion_dict
     validate(old)
     validate(new)
@@ -49,26 +50,42 @@ def patch(old, new, spec):
         raise ValueError("Patch requires the same skeleton")
     if any(a.dtype.kind not in "fiub" or not a.ndim or len(a) != n or not np.isfinite(a).all() for a in old.values()):
         raise ValueError("Unsupported or non-finite source channels")
+    sk = skeleton(joints)
+    part = spec.get("bodyPart", "fullbody")
+    selected = edited_indices(sk, part)
+    strength = spec.get("strength", 1.)
+    if not .01 <= strength <= 1.:
+        raise ValueError("Invalid patch strength")
     # Keep start/end positions and headings continuous. Preserve all original bytes outside the slice.
     offset = np.linspace(p[start] - q[0], p[end-1] - q[-1], len(q))
     k = np.arange(len(q))
     t = np.minimum(1., np.minimum(k, len(q)-1-k) / (blend-1))
-    w = t*t*(3-2*t)
+    w = t*t*(3-2*t) * strength
     a, b = max(0, start-3), min(n, end+3)
     sl = slice(start-a, end-a)
     if b-a < 5:
         raise ValueError("Source must have at least five frames")
     root = p[a:b].copy()
     rot = r[a:b].copy()
-    root[sl] += (q+offset-root[sl]) * w[:, None]
+    if part == "fullbody":
+        root[sl] += (q+offset-root[sl]) * w[:, None]
     # Unwrap each fade from its untouched boundary. A rotation crossing pi
     # cannot switch quaternion branch half-way through that fade.
     out_rot = rot[sl]
-    indices = np.arange(blend)
-    for idx in (indices, len(v)-1-indices):
-        out_rot[idx] = mix(out_rot[idx].astype(float), v[idx], w[idx,None,None], continuous=True)
-    out_rot[blend:len(v)-blend] = v[blend:len(v)-blend]
-    sk = skeleton(joints)
+    # Partial strength needs one continuous branch through the entire edited span.
+    # At full strength each boundary can choose its own shortest fade.
+    if strength < 1.:
+        out_rot[:, selected] = mix(out_rot[:, selected].astype(float), v[:, selected], w[:,None,None],
+                                   continuous=True)
+    else:
+        indices = np.arange(blend)
+        for idx in (indices, len(v)-1-indices):
+            block = np.ix_(idx, selected)
+            out_rot[block] = mix(out_rot[block].astype(float), v[block], w[idx,None,None], continuous=True)
+        middle = slice(blend, len(v)-blend)
+        out_rot[middle, selected] = v[middle, selected]
+    # Preserve boundary samples exactly, including non-canonical float encodings.
+    out_rot[0], out_rot[-1] = r[start], r[end-1]
     rotations, positions = torch.Tensor(rot), torch.Tensor(root)
     data = complete_motion_dict(rotations, positions, sk, FPS)
     if "smooth_root_pos" in old:
@@ -93,7 +110,12 @@ def patch(old, new, spec):
         if segment.shape != original[start:end].shape or not np.isfinite(segment).all():
             raise ValueError("Incompatible patch channel: " + key)
         out[key] = original.copy()
-        out[key][start:end] = segment
+        if part == "fullbody":
+            out[key][start:end] = segment
+        else:
+            mask = channel_mask(sk, part, key, original.shape)
+            if mask is not None:
+                out[key][start:end, mask] = segment[:, mask]
     return out
 
 

@@ -226,12 +226,14 @@ def _generate(job, args, progress, device):
                   device=device, seed=seed, candidates=candidates)
     if span:
         # The file on disk must retain *all* source channels outside the changed interval.
+        from motion_edit import verify_mask
         a, b = span["startFrame"], span["endFrame"]
         for i in range(samples):
             saved = arrays(job / f"{i+1:02d}/motion.npz")
             for key, data in original.items():
                 if any(saved[key][part].tobytes() != data[part].tobytes() for part in (slice(a), slice(b, None))):
                     raise ValueError("A preserved frame changed")
+            verify_mask(original, saved, span)
         result["replaceRange"] = dict(span, generatedFrames=b-a, preservedFrames=result["frames"]-(b-a))
     if quality:
         result["quality"] = quality

@@ -20,7 +20,7 @@ def capabilities():
     return dict(schema=SCHEMA, profile="motion", operations=list(SUBMIT),
                 capabilities=dict(idempotencyKey=True, expectedSources=True, artifactHashes="sha256",
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
-                                  reviewCandidate=True, contactChannelPairs=True, perCandidate=True,
+                                  reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
                                   editorGrants="local", cancel="cooperative"),
@@ -312,6 +312,8 @@ def describe(job, operation, args, result, hashes):
     if operation == "kimodo_generate" and "replaceRange" in result:
         manifest["replaceRange"] = result["replaceRange"]
         checks.append(dict(name="outside_unchanged", status="passed"))
+        if result["replaceRange"].get("bodyPart", "fullbody") != "fullbody":
+            checks.append(dict(name="unselected_unchanged", status="passed"))
     if operation == "motion_compose":
         manifest["settings"] = {k: args[k] for k in ("alignHeading","stabilizeFeet","rootMotion","blender") if k in args}
         manifest["settings"]["unreal"] = result["unreal"]
