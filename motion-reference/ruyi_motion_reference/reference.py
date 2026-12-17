@@ -8,6 +8,8 @@ import zipfile
 import cv2
 import numpy as np
 
+from ruyi_motion_reference.identity import smooth_tracks, stabilize_video
+
 SIDE = 384
 NAMES = "hips chest head shoulder.L elbow.L wrist.L shoulder.R elbow.R wrist.R hip.L knee.L ankle.L hip.R knee.R ankle.R".split()
 PARENTS = [-1, 0, 1, 1, 3, 4, 1, 6, 7, 0, 9, 10, 0, 12, 13]
@@ -47,33 +49,6 @@ def load_kimodo(path):
     return xyz
 
 
-def stabilize_video(poses, confidence, facing="auto"):
-    # Detector front/back flips exchange all bilateral labels in one frame. Prefer continuity
-    # only for a large, simultaneous discontinuity. A gradual turn keeps its original sides.
-    swap = [0, 1, 2, 6, 7, 8, 3, 4, 5, 12, 13, 14, 9, 10, 11]
-    previous = None
-    corrections = 0
-    for i, points in enumerate(poses):
-        if not np.isfinite(points).all() or confidence[i, 0] < .35:
-            continue
-        relative = (points - points[0])[:, [0, 2]]
-        if previous is not None:
-            direct = np.linalg.norm(relative - previous, axis=1)
-            flipped = np.linalg.norm(relative[swap] - previous, axis=1)
-            if np.median(flipped[3:]) < np.median(direct[3:]) * .45 and (flipped < direct).sum() >= 8:
-                poses[i] = points[swap]
-                confidence[i] = confidence[i, swap]
-                relative = relative[swap]
-                corrections += 1
-        previous = relative
-    if facing in ("front", "back"):
-        first = np.flatnonzero(confidence[:, 0] > .45)[0]
-        if (poses[first, 3, 0] > poses[first, 6, 0]) != (facing == "front"):
-            poses[:] = poses[:, swap]
-            confidence[:] = confidence[:, swap]
-    return corrections
-
-
 def flag_collapsed_tracks(xyz, confidence, fps):
     # If both hips and shoulders suddenly collapse in screen space, then recover on the
     # same side, the tracker probably lost the body. Keep sustained side views and turns.
@@ -90,7 +65,7 @@ def flag_collapsed_tracks(xyz, confidence, fps):
             confidence[start:end, 3:] = np.minimum(confidence[start:end, 3:], .3)
 
 
-def track_video(path, times):
+def track_video(path, times, *, evidence=None):
     import mediapipe as mp
     # The staged inputs are local video files. Forbid nested protocols and external data references.
     os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "protocol_whitelist;ruyi-local|format_whitelist;mov,matroska,webm|max_pixels;8294400"
@@ -145,7 +120,7 @@ def track_video(path, times):
     cap.release()
     xyz, conf = np.asarray(poses), np.asarray(visibility)
     require(len(xyz) >= 2 and (conf[:, 0] > .45).mean() >= .65, "person_not_tracked")
-    corrections = stabilize_video(xyz, conf, options.get("facing", "auto"))
+    corrections = stabilize_video(xyz, conf, options.get("facing", "auto"), fps=options["fps"], evidence=evidence)
     flag_collapsed_tracks(xyz, conf, options["fps"])
     for j in range(15):
         good = (conf[:, j] >= .35) & np.isfinite(xyz[:, j]).all(axis=1)
@@ -153,6 +128,8 @@ def track_video(path, times):
         require(good.mean() >= .5 and max(gaps) <= max(2, round(.45 * options["fps"])), "occluded_body")
         for dim in range(3):
             xyz[:, j, dim] = np.interp(np.arange(len(xyz)), np.flatnonzero(good), xyz[good, j, dim])
+    # Never let smoothing cover a missing landmark before the occlusion checks.
+    smooth_tracks(xyz, conf, options["fps"])
     # Monocular z is relative and can be off by more than a torso on stylized characters.
     # Bound out-of-plane excursions per segment before estimating fixed bone lengths.
     torso = np.median(np.linalg.norm((xyz[:, 1] - xyz[:, 0])[:, [0, 2]], axis=1))
@@ -185,6 +162,7 @@ def extract():
     times = options["start"] + np.arange(round(fps * options["seconds"])) / fps
     images = masks = None
     corrections = 0
+    evidence = {}
     if path.suffix in (".npz", ".json"):
         if path.suffix == ".npz":
             data = load_kimodo(path)
@@ -207,7 +185,7 @@ def extract():
                     and prior.min() >= 0 and prior.max() <= 1, "invalid_confidence")
             conf = prior[i]
     else:
-        xyz, conf, images, masks, corrections = track_video(path, times)
+        xyz, conf, images, masks, corrections = track_video(path, times, evidence=evidence)
         source = "video"
     require(np.isfinite(xyz).all() and abs(xyz).max() < 1e6, "invalid_coordinate")
     torso = np.median(np.linalg.norm(xyz[:, 1] - xyz[:, 0], axis=1))
@@ -234,7 +212,8 @@ def extract():
         cv2.imwrite(f"mask-{i}.png", mask)
     save_json("motion.json", dict(schema="ruyi.motion.v1", source=source, fps=fps, start=options["start"],
               sideCorrections=corrections, joints=NAMES, parents=PARENTS, view=view, positions=xyz.round(6).tolist(),
-              confidence=conf.round(3).tolist(), description=options["description"]))
+              confidence=conf.round(3).tolist(), description=options["description"],
+              **({"facingEvidence": evidence} if evidence else {})))
 
 
 def motion_tags(clip):
@@ -298,6 +277,8 @@ def compare():
                    lowConfidenceFraction=round(float((confidence < .35).mean()), 4),
                    worstFrames=sorted(frames, key=lambda f: f["poseErrorPx"] or 0, reverse=True)[:5],
                    **{k: v for k, v in solve.items() if k != "positions"})
+    if "facingEvidence" in clip:
+        summary["facingEvidence"] = clip["facingEvidence"]
     save_json("report.json", dict(schema="ruyi.motion.report.v1", summary=summary, frames=frames))
 
 

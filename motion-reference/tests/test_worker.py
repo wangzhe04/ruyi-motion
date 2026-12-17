@@ -73,6 +73,7 @@ class WorkerTests(unittest.TestCase):
             np.savez(root / 'input.npz', posed_joints=wave())
             first = run_worker(root)
             self.assertEqual(first['frameCount'], 24)
+            self.assertNotIn('facingEvidence', first)
             self.assertLess(first['afterPx'], first['beforePx'])
             self.assertEqual(first['focusFrame'], 13)
             subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-loglevel', 'error', '-f', 'lavfi', '-i',
@@ -81,10 +82,15 @@ class WorkerTests(unittest.TestCase):
                            cwd=root, check=True, timeout=30)
             second = run_worker(root, source='input.mp4')
             self.assertEqual(second['silhouetteTarget'], 'segmentation')
+            evidence = second['facingEvidence']
+            self.assertEqual(evidence['requested'], 'auto')
+            self.assertEqual(evidence['correctionFrames'], second['sideCorrections'])
+            self.assertEqual(evidence, json.loads((root / 'motion.json').read_text('utf8'))['facingEvidence'])
             self.assertGreater(second['silhouetteIoU'], .3)
             self.assertLessEqual(second['afterPx'], second['beforePx'])
             (root / 'motion.json').rename(root / 'input.json')
             third = run_worker(root, source='input.json', rig='compact', fps=30, passes=0)
+            self.assertNotIn('facingEvidence', third)
             self.assertEqual(third['rig'], 'compact')
             self.assertEqual(third['frameCount'], 30)
             self.assertEqual(third['finalKeys'], third['initialKeys'])

@@ -31,6 +31,18 @@
 
 视频解码按标称帧率定位，变帧率视频可能漂移。最多 240 帧。长时间遮挡、主体置信度不足、输入异常会中断。渲染和输入数据先放在工作台建立的临时目录。组件不执行输入脚本，也不打开来历不明的 .blend 文件。把原始视频和人物动作当作敏感素材管理。
 
+## 视频左右身份与转身
+
+0.2.0 沿用 `ruyi.motion.v1` 和原请求参数。`kimodo_review` 处理单人全身视频时，默认 `facing="auto"`。若片头朝向明确，可指定 `front`（人物面向相机）或 `back`（人物背向相机）。提示只锚定取样片段开始处的左右身份。肩线和髋线连续收窄、再向相反方向展开时，朝向可以随动作改变。片头约 0.25 秒内看不清正背时不会把提示强加到后面的动作。建议裁到正背可辨的起点，或换成四肢清晰的斜前方机位。
+
+自动模式根据整段可见的肩髋投影和时间连续性修正突发的成对标签交换。屈膝的相对深度只用于降低矛盾样本的权重。短缺帧仍先接受原有遮挡检查，再做局部平滑。单目深度、交叉手脚、宽衣服、镜像视频和镜头切换都可能误导左右判断。持续遮挡仍会返回 `occluded_body` 或 `person_not_tracked`，指定朝向不能补出看不见的动作。
+
+视频输出在 `motion.json` 和 `report.json` 的 `summary` 里各记一份 `facingEvidence`。旧任务、NPZ 和复用已有轨迹的 JSON 任务可能没有该字段，不能据此认定左右正确。
+
+- `requested` 为用户选择。`initialFacing` 为 `front`、`back` 或 `unknown`，记录片头采用的假设。
+- `status` 为 `estimated` 时采用自动估计，`guided` 时已使用片头提示，`ambiguous` 时证据冲突或较迟，`side_view` 时持续侧身或正背线索不足。若为 `ambiguous`，先对照画面里的单侧动作核实片头朝向，再决定是否改用显式提示。
+- `reviewRequired` 表示应重点复核左右、遮挡或转身。即使为假，仍须人工确认用于交付的素材。`unreliableFrames` 统计无法稳妥读取肩髋方向的帧。`correctionFrames` 与 `sideCorrections` 相同，统计实际交换左右标签的帧。该值不能作为正确率。`projectionCrossings` 统计估计的正背投影过渡次数，不能推导精确转角。
+
 ## 给已有角色套动作
 
 在 Blender 4.5 的偏好设置中从磁盘安装 [blender_import.py](blender_import.py) 并启用，或者在文本编辑器中运行此脚本一次。在工程副本中选择本地 FK 骨架对象，切到对象模式，使用 File → Import → Ruyi Motion 选择 `motion.json`。插件按肩线和腿长估计朝向与尺度，逐帧烘焙到新 Action，并更新场景帧率及区间。导入的是提取的轨迹，原工程中的稀疏关键帧保存在 animation.blend。
@@ -38,6 +50,16 @@
 支持如意命名和简单 Mixamo FK 命名，允许 `mixamorig:` 前缀。请使用静止姿势、无 Action、无 NLA、无驱动、无约束的副本。复杂控制器、非标准继承、手指和扭转骨需要另行适配。插件只在 Blender 中读取用户手选的 JSON，不会把已有工程交给后台处理。
 
 ## 回归
+
+在干净的 Python 3.11 构建环境安装 setuptools 82 和 pip 后，可在此目录离线生成单独的 worker wheel。以下命令省略运行依赖的下载，离线包仍须另备 `pyproject.toml` 列出的固定依赖。
+
+```powershell
+python -I -m pip wheel --no-build-isolation --no-deps --no-index --wheel-dir .\dist .
+python -I -m pip install --no-index --no-deps --force-reinstall .\dist\ruyi_motion_reference-0.2.0-py3-none-any.whl
+python -I -m ruyi_motion_reference selfcheck
+```
+
+在独立测试环境安装后，按下列命令测试。已安装旧版的用户应在更新后重新登记。
 
 ```powershell
 cd motion-reference
