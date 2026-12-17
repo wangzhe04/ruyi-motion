@@ -75,6 +75,7 @@ def contact_drift(feet, contact, start):
     import numpy as np
     worst = None
     path = net = 0.
+    path_window = None
     count = 0
     for channel, a, b in support_runs(contact):
         count += 1
@@ -84,10 +85,12 @@ def contact_drift(feet, contact, start):
         if worst is None or offsets[peak] > worst["maxContactDriftMetres"]:
             worst = dict(maxContactDriftMetres=float(offsets[peak]), driftPeakFrame=start+a+peak,
                          driftChannel=int(channel), driftWindow=[start+a, start+b])
-        path = max(path, float(np.linalg.norm(np.diff(xz, axis=0), axis=1).sum()))
+        distance = float(np.linalg.norm(np.diff(xz, axis=0), axis=1).sum())
+        if path_window is None or distance > path:
+            path, path_window = distance, [start+a, start+b]
         net = max(net, float(offsets[-1]))
     if worst:
-        worst.update(maxContactPathMetres=path, maxContactNetMetres=net, supportRuns=count)
+        worst.update(maxContactPathMetres=path, pathWindow=path_window, maxContactNetMetres=net, supportRuns=count)
     return worst or {}
 
 
@@ -140,4 +143,157 @@ def evidence(data, sk, start=0, end=None, *, fps=30, ground=None):
         report.update(maxContactStepMetres=float(distances[i, j]), contactPeakPair=pair(i),
                       contactPeakChannel=int(j))
         report.update(contact_drift(feet, contact, start))
+    return report
+
+
+def foot_indices(sk):
+    return list(sk.left_foot_joint_idx[:2]) + list(sk.right_foot_joint_idx[:2])
+
+
+def pose_tracks(r, p, sk, fps, ground=None):
+    """Derive evidence from rotations and root motion. Never trust a stale auxiliary FK channel."""
+    import numpy as np
+    import torch
+    global_r, local_xyz, _ = sk.fk(torch.as_tensor(r, dtype=torch.float64),
+                                   torch.zeros((len(r), 3), dtype=torch.float64))
+    xyz = local_xyz.numpy() + p[:, None]
+    feet = xyz[:, foot_indices(sk)]
+    speed = np.linalg.norm(np.diff(feet, axis=0), axis=-1) * fps
+    speed = np.concatenate((speed, speed[-1:]))
+    # Match Kimodo's ankle/toe classifier. The height prior is not evidence of the actual ground.
+    mask = (feet[..., 1] < (0. if ground is None else ground) + .10) & (speed < .15)
+    return dict(root_positions=p, local_rot_mats=r, global_rot_mats=global_r.numpy(),
+                posed_joints=xyz, foot_contacts=mask)
+
+
+def cycle_evidence(data, sk, fps, mode):
+    """Compare a terminal closure key with the first key and discrete endpoint velocities."""
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+    if mode not in ("travel", "inPlace"):
+        raise ValueError("Unsupported loopMode")
+    p, r = data["root_positions"].astype(float), data["local_rot_mats"].astype(float)
+    travel = p[-1] - p[0]
+    if mode == "inPlace":
+        travel[:] = 0.
+    travel[1] = 0.
+    delta = np.diff(p, axis=0)
+    gap = Rotation.from_matrix(r[0].swapaxes(-1, -2) @ r[-1]).magnitude()
+    first = Rotation.from_matrix(r[0].swapaxes(-1, -2) @ r[1]).as_rotvec()
+    last = Rotation.from_matrix(r[-2].swapaxes(-1, -2) @ r[-1]).as_rotvec()
+    foot, contact = contact_tracks(data, sk)
+    phase = int((contact[0] != contact[-1]).sum()) if contact is not None else None
+    return dict(mode=mode, travelMetres=travel.tolist(), rootGapMetres=float(np.linalg.norm(p[-1]-p[0]-travel)),
+                rootVelocityGapMetresPerSecond=float(np.linalg.norm(delta[0]-delta[-1]) * fps),
+                rotationGapDegrees=float(np.degrees(gap.max())), contactMismatchChannels=phase,
+                angularVelocityGapDegreesPerSecond=float(np.degrees(np.linalg.norm(first-last, axis=1).max()) * fps),
+                footGapMetres=float(np.linalg.norm(foot[-1]-foot[0]-travel, axis=-1).max()))
+
+
+def effector_index(sk, joint):
+    left = joint.startswith("left-")
+    names = ((sk.left_hand_joint_names if left else sk.right_hand_joint_names) if joint.endswith("-hand")
+             else (sk.left_foot_joint_names if left else sk.right_foot_joint_names))
+    return sk.bone_order_names.index(names[0])
+
+
+def target_evidence(data, sk, targets, *, offset=0):
+    import numpy as np
+    xyz = data["posed_joints"]
+    rows, seen = [], set()
+    for target in targets:
+        frame, joint = target["frame"], target["joint"]
+        key = (frame, joint)
+        if not 0 <= frame - offset < len(xyz) or key in seen:
+            raise ValueError("Target frame outside selected clip or duplicate effector at the same frame")
+        seen.add(key)
+        point = xyz[frame-offset, effector_index(sk, joint)]
+        error = float(np.linalg.norm(point - np.asarray(target["position"])))
+        tolerance = target.get("toleranceMetres", .02)
+        rows.append(dict(frame=frame, joint=joint, errorMetres=error, toleranceMetres=tolerance,
+                         passed=error <= tolerance))
+    return rows
+
+
+def motion_profile(data, sk, fps):
+    """Small descriptive fields for local asset search. A planted phase is a prediction."""
+    import numpy as np
+    p = data["root_positions"]
+    _, contact = contact_tracks(data, sk)
+    def phase(i):
+        if contact is None:
+            return "unknown"
+        left, right = contact[i, :2].any(), contact[i, 2:].any()
+        return "both" if left and right else "left" if left else "right" if right else "none"
+    lateral = data["posed_joints"][:, sk.hip_joint_idx[0]] - data["posed_joints"][:, sk.hip_joint_idx[1]]
+    heading = np.unwrap(np.arctan2(lateral[:, 2], -lateral[:, 0]))
+    length = float(np.linalg.norm(np.diff(p[:, [0, 2]], axis=0), axis=1).sum())
+    return dict(startSupport=phase(0), endSupport=phase(-1), horizontalPathMetres=length,
+                averageSpeedMetresPerSecond=length*fps/(len(p)-1),
+                turnDegrees=float(np.degrees(heading[-1]-heading[0])))
+
+
+def assess(metrics, limits, targets):
+    """Separate measurements from checks. A missing signal cannot count as a pass."""
+    markers = {
+        "maxRootStepMetres": ("peakPair", "review_root"),
+        "maxRootAcceleration": ("accelerationFrame", "review_acceleration"),
+        "peakAngularSpeedDegrees": ("rotationPeakPair", "review_rotation"),
+        "peakRotationDegrees": ("rotationPeakPair", "review_rotation"),
+        "maxContactStepMetres": ("contactPeakPair", "review_contact"),
+        "maxContactDriftMetres": ("driftWindow", "review_support"),
+        "maxContactPathMetres": ("pathWindow", "review_support"),
+        "maxPenetrationMetres": ("penetrationFrame", "review_ground"),
+    }
+    issues = []
+    for name, limit in limits.items():
+        value = metrics.get(name)
+        if value is not None and value <= limit:
+            continue
+        key, action = markers[name]
+        marker = metrics.get(key)
+        span = None
+        if marker is not None:
+            if isinstance(marker, list):
+                span = [marker[0], marker[1] + int(key.endswith("Pair"))]
+            else:
+                span = [marker, marker+1]
+        issues.append(dict(metric=name, value=value, limit=limit, frames=span,
+                           action=action if value is not None else "missing_evidence"))
+    for target in targets:
+        if not target["passed"]:
+            issues.append(dict(metric="targetErrorMetres", value=target["errorMetres"],
+                               limit=target["toleranceMetres"], frames=[target["frame"], target["frame"]+1],
+                               action="review_effector", joint=target["joint"]))
+    status = ("measured" if not limits and not targets else "passed" if not issues
+              else "failed" if any(item["value"] is not None for item in issues) else "inconclusive")
+    return dict(status=status, issues=issues)
+
+
+def analyze(job, args, progress):
+    """Read a source-rate interval and publish a separate, non-destructive motion report."""
+    from compose import load_clip, skeleton
+    from plugin import save
+    progress("reading original skeleton")
+    r, p, spec = load_clip(args, retain_rate=True)
+    sk = skeleton(r.shape[1])
+    rate, ground = spec["sourceFps"], args.get("groundMetres")
+    progress("evaluating contacts and constraints")
+    data = pose_tracks(r, p, sk, rate, ground)
+    metrics = evidence(data, sk, fps=rate, ground=ground)
+    offset = spec["startFrame"]
+    for key, value in tuple(metrics.items()):
+        if value is not None and key.endswith(("Pair", "Window")):
+            metrics[key] = [i+offset for i in value]
+        elif value is not None and key.endswith("Frame"):
+            metrics[key] += offset
+    targets = target_evidence(data, sk, args.get("targets", []), offset=offset)
+    limits = args.get("limits", {})
+    report = dict(schema="ruyi.motion.analysis.v1", skeleton=sk.name, frames=len(p), fps=rate,
+                  joints=len(sk.bone_order_names), sourceStart=offset, sourceEnd=spec["endFrame"],
+                  contactSource="fk_velocity_height", metrics=metrics, targets=targets, limits=limits,
+                  profile=motion_profile(data, sk, rate), **assess(metrics, limits, targets))
+    if "loopMode" in args:
+        report["loop"] = cycle_evidence(data, sk, rate, args["loopMode"])
+    save(job / "analysis.json", report)
     return report

@@ -7,7 +7,7 @@ import shutil
 import tempfile
 
 SCHEMA = "ruyi.hyperlink.v1"
-SUBMIT = ("kimodo_generate", "kimodo_review", "kimodo_convert", "kimodo_score", "motion_compose",
+SUBMIT = ("kimodo_generate", "kimodo_review", "kimodo_convert", "kimodo_score", "motion_compose", "motion_analyze",
           "motion_editor_import")
 SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 
@@ -21,6 +21,7 @@ def capabilities():
                 capabilities=dict(idempotencyKey=True, expectedSources=True, artifactHashes="sha256",
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
+                                  motionAnalysis=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
                                   editorGrants="local", cancel="cooperative"),
@@ -149,6 +150,8 @@ def outputs(operation, args, result):
             yield from ("skeleton.json", "source.fbx", "full.blend")
     elif operation == "motion_editor_import":
         yield "editor.json"
+    elif operation == "motion_analyze":
+        yield "analysis.json"
     elif operation == "kimodo_convert":
         from engine import EXT
         yield "motion" + EXT[result["format"]]
@@ -171,7 +174,7 @@ def kind(name, args):
         return "motion.proxy", "proxy"
     if name == "review.mp4":
         return "video", "preview"
-    if name in ("report.json", "edit.json"):
+    if name in ("report.json", "edit.json", "analysis.json"):
         return "report", "metadata"
     if name.endswith(".json"):
         return "metadata", "metadata"
@@ -235,6 +238,8 @@ def describe(job, operation, args, result, hashes):
         item = dict(path=relative, type=typ, role=role, **fingerprint(job, relative))
         if operation == "kimodo_generate" and path.parent.parent == job:
             item["candidate"] = int(path.parent.name)
+        if operation == "motion_analyze":
+            item.update(sourceSha256=hashes[args["source"]], metrics=result["metrics"])
         if typ in ("motion.clip", "motion.export"):
             if operation == "kimodo_generate":
                 item["fidelity"] = "generated"
@@ -301,6 +306,10 @@ def describe(job, operation, args, result, hashes):
                     artifacts=items, checks=checks, seams=seams)
     if operation == "motion_compose":
         manifest["timeline"] = timeline(result)
+    if operation == "motion_analyze":
+        manifest["analysis"] = result
+        if result["status"] != "measured":
+            checks.append(dict(name="analysis_limits", status=result["status"]))
     if operation == "motion_editor_import":
         manifest["editor"] = result
         checks.append(dict(name="editor_asset_reload", status="passed"))

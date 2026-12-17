@@ -115,7 +115,7 @@ def fit_reference(clip):
     return r, p
 
 
-def load_clip(spec):
+def load_clip(spec, *, retain_rate=False):
     path = source(spec["source"], {".npz", ".json"})
     if path.suffix.lower() == ".json":
         clip = read(path)
@@ -140,7 +140,8 @@ def load_clip(spec):
         raise ValueError("Invalid motion values")
     if np.max(abs(r.swapaxes(-1, -2) @ r - np.eye(3))) > .002 or np.min(np.linalg.det(r)) < .998:
         raise ValueError("Expected proper joint rotations")
-    r, p = resample(r, p, rate)
+    if not retain_rate:
+        r, p = resample(r, p, rate)
     return r, p, dict(source=spec["source"], input=kind, sourceFps=rate, startFrame=start,
                       endFrame=end, frames=len(p))
 

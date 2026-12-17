@@ -47,3 +47,26 @@
 ```
 
 可选 `fullbody`（默认）、`upper-body`、`lower-body`（仅腿部）、`left-arm`、`right-arm`、`left-hand`、`right-hand`、`left-leg`、`right-leg`、`head`。除全身外，指定局部关节及其子树后在父骨骼坐标系中混合旋转，原根轨迹保持不变。手部从手腕开始，要改变手的位置应选择整条手臂。G1 没有可独立编辑的头部。`strength` 范围为 0.01 至 1，默认取 1。落盘后逐通道检查修改窗外数据，分区修改额外检查未选择的骨骼和根通道，成功时有 `unselected_unchanged` 回执。重算受影响的正向运动学和接触通道，不保证生成手势符合语义或不存在身体碰撞。
+
+## 从主骨架读取诊断报告
+
+`motion_analyze` 是 CPU 工具，不加载生成模型，不修改输入文件。支持 Kimodo NPZ 中 3 到 3600 帧的源区间，默认 30 fps。给出实际 `sourceFps` 后按源速率计算。关节位置由根轨迹和局部旋转重新计算。脚部接触采用速度和高度估计，标签缺失与脚掌打滑需要结合画面确认。可选的 `loopMode` 检查首尾旋转、位移、接触和速度差。`travel` 允许水平位移，`inPlace` 将首尾水平位置偏差计入结果。可通过 `targets` 按源帧检查双腕和脚踝的世界位置，Y 向上，单位米。区间起点不影响报告里的绝对源帧号。
+
+```json
+{
+  "source":"inbox/walk.npz", "startFrame":0, "endFrame":60, "sourceFps":30,
+  "limits":{"maxContactDriftMetres":0.03, "maxRootAcceleration":20},
+  "loopMode":"travel", "groundMetres":0,
+  "targets":[{"joint":"right-hand","frame":40,"position":[-0.3,1.3,0.8],"toleranceMetres":0.03}]
+}
+```
+
+轮询 `kimodo_status` 后查看 `result`、`rlink.analysis` 或任务中的 `analysis.json`。作业完成只代表报告生成成功。报告的 `status` 分为 `measured`（未设置检查）、`inconclusive`（证据不足）、`passed` 和 `failed`。`issues` 含超限指标、范围或目标帧。无地面坐标不能请求穿地判定。`profile` 给出预测起止支撑脚、平均水平速度、水平路径长度与转向角，便于本地动作检索。
+
+安装目录中也可以通过 CLI 使用完全相同的工具参数和检查。将一份 JSON 对象写至标准输入。命令行示例适用于 PowerShell，输出含作业 ID 后可按 ID 续查。
+
+```powershell
+& .\runtime\python.exe -I -X utf8 plugin.py cli motion_analyze --help
+'{"source":"inbox/walk.npz","loopMode":"travel"}' | & .\runtime\python.exe -I -X utf8 plugin.py cli motion_analyze
+'{"id":"0123456789abcdef0123456789abcdef","wait":5}' | & .\runtime\python.exe -I -X utf8 plugin.py cli kimodo_status
+```

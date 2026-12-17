@@ -54,7 +54,15 @@ def save(path, obj):
 
 
 def read(path):
-    return json.loads(path.read_text("utf8"))
+    # Windows may deny a status read briefly while another process replaces the file.
+    # Retry only this error, and surface persistent access problems to the caller.
+    for attempt in range(10):
+        try:
+            return json.loads(path.read_text("utf8"))
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(.02)
 
 
 def source(name, extensions, limit=64):
@@ -109,6 +117,16 @@ FILE = string("Relative path from kimodo_info, e.g. inbox/a.npz or jobs/<id>/01/
 ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
 TYPES = ("root2d", "fullbody", "left-hand", "right-hand", "left-foot", "right-foot", "end-effector")
 FORMATS = ("kimodo", "soma-bvh", "g1-csv", "amass")
+SOURCE_CLIP = dict(source=FILE, startFrame=number(0, 9599), endFrame=number(3, 9600),
+                   sourceFps=number(1, 240, "number"))
+TARGETS = array(dict(type="object", required=["joint", "frame", "position"], additionalProperties=False,
+                     properties=dict(joint=enum("left-hand", "right-hand", "left-foot", "right-foot"),
+                                     frame=number(0, 9599),
+                                     position=dict(type="array", minItems=3, maxItems=3,
+                                                   items=number(-10000, 10000, "number")),
+                                     toleranceMetres=number(0, 10, "number"), falloffFrames=number(1, 120))), 32)
+GROUND = number(-10000, 10000, "number")
+LOOP_MODE = enum("travel", "inPlace")
 tool("kimodo_info", "List offline models, inbox, recent jobs, constraints and workflow. Start here.", {})
 tool("kimodo_generate", "Create local 3D motion. One English prompt per segment. "
      "Returns a job id. Poll kimodo_status. NPZ + demo examples + skeleton-specific export. "
@@ -161,6 +179,12 @@ tool("kimodo_review", "Retarget video, motion.json or Kimodo NPZ with Blender. P
 tool("kimodo_score", "Rank SOMA NPZ samples by cosine similarity to an English prompt using local TMR. Poll status.",
      {"text": string("One motion description"), "motions": array(FILE, 32),
       "device": enum("auto", "cuda", "cpu")}, ["text", "motions"])
+tool("motion_analyze", "Measure a Kimodo NPZ without changing it. CPU only. Optional limits, loop closure and "
+     "wrist/ankle target checks (metres, Y up, absolute source frames). Poll kimodo_status. "
+     "A done report may contain failed or inconclusive checks.", {
+         **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND, "targets": TARGETS,
+         "limits": dict(type="object", minProperties=1, additionalProperties=False,
+                        properties={k: number(0, upper, "number") for k, upper in LIMITS.items()})}, ["source"])
 tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer original Kimodo motion.npz "
      "over 15-point motion.json from kimodo_review (video pose estimate). One clip exports, 2+ crossfade "
      "with quaternion blending. Source frames zero-based, endFrame exclusive. Output motion.npz at 30 fps, "
@@ -315,6 +339,10 @@ def submit(name, args, expected, job):
     elif name == "kimodo_score":
         for path in args["motions"]:
             source(path, {".npz"})
+    elif name == "motion_analyze":
+        source(args["source"], {".npz"})
+        if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
+            raise ValueError("Supply groundMetres to measure penetration")
     elif name == "motion_compose":
         if "blendFrames" in args["clips"][0]:
             raise ValueError("First clip has no incoming transition")
@@ -351,6 +379,20 @@ def submit(name, args, expected, job):
             save(job / "status.json", dict(id=job.name, state="failed", error="Worker startup failed"))
             raise RuntimeError("Worker startup failed")
     return initial
+
+
+def local_cli(command, options):
+    """Expose exactly the same validated tool contracts to local shell pipelines."""
+    if options == ["--help"]:
+        print(json.dumps(TOOLS[command], indent=2))
+        return
+    if options:
+        raise SystemExit("Supply one JSON argument object on standard input or use --help")
+    raw = sys.stdin.buffer.read(8 * 1024**2 + 1)
+    if len(raw) > 8 * 1024**2:
+        raise SystemExit("Request exceeds 8 MiB")
+    payload = call(command, json.loads(raw) if raw.strip() else {})
+    print(json.dumps(payload, allow_nan=False, ensure_ascii=False), flush=True)
 
 
 def serve():
@@ -412,7 +454,9 @@ if __name__ == "__main__":
         import runpy
         command = sys.argv[2]
         sys.argv = sys.argv[2:]
-        if command in ("generate", "motion_convert", "run_text_encoder_server"):
+        if command in TOOLS:
+            local_cli(command, sys.argv[1:])
+        elif command in ("generate", "motion_convert", "run_text_encoder_server"):
             runpy.run_module("kimodo.scripts." + command, run_name="__main__")
         elif command in ("create_benchmark", "generate_eval", "embed_folder", "evaluate_folder", "parse_folder"):
             runpy.run_path(str(BASE / "benchmark" / (command + ".py")), run_name="__main__")

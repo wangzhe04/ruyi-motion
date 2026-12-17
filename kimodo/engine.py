@@ -308,6 +308,9 @@ def execute(job, operation, args, progress):
         result = review(job, source(args["source"], {".npz", ".mp4", ".webm", ".json"}, 128), args)
     elif operation == "kimodo_score":
         result = score(args, progress)
+    elif operation == "motion_analyze":
+        from motion_quality import analyze
+        result = analyze(job, args, progress)
     elif operation == "motion_compose":
         from compose import compose
         result = compose(job, args, progress)

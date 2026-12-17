@@ -1,0 +1,89 @@
+"""Opt-in real stdio + isolated worker regression. Does not load model weights or open editors."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+import numpy as np
+
+
+class PipelineTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        source = Path(__file__).resolve().parent
+        for filename in ("engine.py", "plugin.py", "compose.py", "motion_hyperlink.py", "motion_revise.py",
+                         "motion_quality.py", "motion_edit.py", "motion_editor.py", "ruyi_compute.py", "models.json"):
+            shutil.copyfile(source / filename, self.base / filename)
+        self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
+        self.server = subprocess.Popen([*self.cmd, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       cwd=self.base, text=True, encoding="utf8")
+        self.addCleanup(self.close_server)
+        self.rpc("initialize", protocolVersion="2025-11-25")
+        self.home = self.base / "studio"
+        self.clip = self.home / "inbox/pose.npz"
+        r = np.tile(np.eye(3), (61, 77, 1, 1))
+        p = np.tile([0., .88, 0.], (61, 1))
+        p[:, 0] = .002 * np.arange(len(r))
+        np.savez(self.clip, local_rot_mats=r, root_positions=p)
+
+    def close_server(self):
+        import psutil
+        self.server.stdin.close()
+        self.server.wait(timeout=30)
+        self.server.stdout.close()
+        # A worker publishes its terminal receipt before interpreter shutdown closes log.txt.
+        for marker in (self.base / "studio/jobs").glob("*/process.json"):
+            owner = json.loads(marker.read_text(encoding="utf8"))
+            try:
+                process = psutil.Process(owner["pid"])
+                if process.create_time() == owner["created"]:
+                    process.wait(timeout=30)
+            except psutil.NoSuchProcess:
+                pass
+
+    def rpc(self, method, **params):
+        request = dict(id=1, method=method, params=params, jsonrpc="2.0")
+        self.server.stdin.write(json.dumps(request) + "\n")
+        self.server.stdin.flush()
+        response = json.loads(self.server.stdout.readline())
+        self.assertNotIn("error", response)
+        result = response["result"]
+        self.assertFalse(result.get("isError"), result)
+        return result
+
+    def call(self, name, **arguments):
+        reply = self.rpc("tools/call", name=name, arguments=arguments)
+        self.assertEqual(json.loads(reply["content"][0]["text"]), reply["structuredContent"])
+        return reply["structuredContent"]
+
+    def terminal(self, job):
+        deadline = time.monotonic() + 180
+        while job["state"] == "running" and time.monotonic() < deadline:
+            job = self.call("kimodo_status", id=job["id"], wait=3)
+        self.assertEqual(job["state"], "done", job)
+        return job
+
+    def test_cli_and_stdio_share_contract(self):
+        command = [*self.cmd, "cli", "motion_analyze"]
+        expected = next(t for t in self.rpc("tools/list")["tools"] if t["name"] == "motion_analyze")
+        schema = subprocess.check_output([*command, "--help"], cwd=self.base, timeout=20)
+        self.assertEqual(json.loads(schema), expected)
+        args = dict(source="inbox/pose.npz", loopMode="inPlace", limits={"maxContactDriftMetres": .02},
+                    idempotencyKey="7"*32)
+        submit = json.loads(subprocess.check_output(command, input=json.dumps(args).encode(),
+                                                    cwd=self.base, timeout=30))
+        done = self.terminal(submit)
+        self.assertEqual(done, self.call("motion_analyze", **args))
+        self.assertEqual(done["result"]["status"], "failed")
+        self.assertAlmostEqual(done["result"]["metrics"]["maxContactDriftMetres"], .12)
+        self.assertEqual(done["result"]["issues"][0]["frames"], [0, 61])
+
+
+if __name__ == "__main__":
+    unittest.main()
