@@ -201,6 +201,8 @@ $frames = (Get-Content -Raw "$game\review.json" | ConvertFrom-Json).framesChecke
 & $python -I -B -X utf8 verify_motion_capture.py --showcase 'D:\Review\Five\Godot' --editor $godot --ffmpeg $ffmpeg --output 'D:\Review\Capture'
 ```
 
+如需同时核对脚锁，在第一个命令加上 `--foot-lock`。脚本在这个新建的测试项目里另登记一个本地授权，不改默认角色或已生成动画。新工程包 `Ruyi-Motion-2.0-Foot-Lock-Godot.zip` 可按 L 在同一帧切换原版和脚锁版。脚本核对每个命名动作的原生轨道、时间戳、支撑帧窗、足部位移和朝向限制，以及连续片段的根轨迹。传两次 `--editor` 可在两个 Godot 版本分别解压回读。只分发生成的独立工程包，`stage` 中有本机授权。
+
 Godot 原生 Walk 动作在正面、44° 和 88° 机位分别生成无信息层的 960×540、30 fps 视频。每帧同步记录 15 个投影点。髋和胸取两侧关节中点，头部取机器人双耳和面罩中心的近似均值。脚本用 `kimodo_review` 追踪各段，另以 `facing=front` 复测正面。遮挡拒绝会进入 `metrics.json`。
 
 测量前逐帧平移对齐髋中点，整段使用一个投影躯干中位长度比例。其余 14 点包括低置信度补点，时间、旋转、左右标签保持原始结果。`meanErrorPx` 是这 14 点相对真实角色投影的平均误差，`pck20Torso` 是偏差不超过躯干长度 20% 的点占比。`reversedFrames` 只在真值肩和髋的横向间距都足够明确时，统计两对关节同时反向的帧。它不表示所有遮挡错误。`blenderFitPx` 则比较 Blender 与估计姿态。单目试验无法测出绝对三维位置精度。

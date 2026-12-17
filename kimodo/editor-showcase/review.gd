@@ -8,6 +8,7 @@ var trail: MeshInstance3D
 var support: Array[MeshInstance3D] = []
 var paths := [PackedVector3Array(), PackedVector3Array(), PackedVector3Array()]
 var details: Dictionary
+var alternate: Dictionary = {}
 var frames := 0
 var frame := 0
 var playhead := 0.0
@@ -24,7 +25,23 @@ func _ready() -> void:
 	details = JSON.parse_string(FileAccess.get_file_as_string("res://review.json"))
 	frames = int(details.framesChecked)
 	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	if details.has("baselineScene"):
+		alternate = JSON.parse_string(FileAccess.get_file_as_string(details.baselineReview))
+		var other := load(details.baselineScene).instantiate() as Node3D
+		var original: AnimationPlayer = other.get_node("RuyiMotionPlayer")
+		player.add_animation_library("Before", original.get_animation_library(""))
+		other.free()
 	player.play("RuyiSequence")
+	sample_paths()
+	build_stage()
+	hud.setup(self)
+	record_mode = OS.get_cmdline_user_args().has("--capture")
+	seek_frame(0)
+	print("Ruyi motion review loaded ", frames, " native frames, ", details.names.size(), " actions")
+
+
+func sample_paths() -> void:
+	paths = [PackedVector3Array(), PackedVector3Array(), PackedVector3Array()]
 	var targets := [bones.find_bone("Hips"), bones.find_bone("LeftFoot"), bones.find_bone("RightFoot")]
 	var floor_samples: Array[float] = []
 	for t in frames:
@@ -44,11 +61,6 @@ func _ready() -> void:
 	for path in paths:
 		for i in path.size():
 			path[i].y -= floor_height
-	build_stage()
-	hud.setup(self)
-	record_mode = OS.get_cmdline_user_args().has("--capture")
-	seek_frame(0)
-	print("Ruyi motion review loaded ", frames, " native frames, ", details.names.size(), " actions")
 
 
 func unlit(color: Color) -> StandardMaterial3D:
@@ -191,6 +203,14 @@ func _input(event: InputEvent) -> void:
 			KEY_Q:
 				show_comparison = not show_comparison
 				hud.queue_redraw()
+			KEY_L:
+				if not alternate.is_empty() and not event.echo:
+					var previous := details
+					details = alternate
+					alternate = previous
+					player.play("RuyiSequence" if details.footLockView else "Before/RuyiSequence", 0.0)
+					sample_paths()
+					seek_frame(frame)
 	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 		orbit += event.relative.x * 0.01
 		seek_frame(frame)

@@ -58,7 +58,10 @@ func comparison(active: int) -> void:
 	if not stage.show_comparison:
 		return
 	panel(Rect2(878, 139, 354, 386), GLASS, 12)
-	text_at("角色诊断     /     单动作", 900, 176, bold, 20, WHITE)
+	var title := "角色诊断     /     单动作"
+	if stage.details.has("footLockView"):
+		title = "脚锁版   ·   L 切换至原版" if stage.details.get("footLockView", false) else "原版   ·   L 切换至脚锁版"
+	text_at(title, 900, 176, bold, 20, WHITE)
 	text_at("已回读 %d 帧     ·     估计支撑 %d 帧" % [report.framesChecked, report.supportFrames],
 			900, 206, regular, 16, AQUA)
 	var labels := ["手腕偏移 P95", "脚踝偏移 P95", "支撑高度偏差 P95", "源足漂移（按腿长缩放）", "目标足漂移"]
@@ -77,6 +80,8 @@ func comparison(active: int) -> void:
 	var lower := "偏移相对髋部，含身体比例差异"
 	if rig.has("footLock") and rig.footLock.status == "applied":
 		lower = "脚锁前后    %s  →  %s" % [mm(rig.footLock.beforeDriftMetres), mm(rig.footLock.afterDriftMetres)]
+	elif rig.has("footLock"):
+		lower = "保留原始关键帧"
 	text_at(lower, 900, 461, regular, 16, AQUA)
 	text_at("接触取自源动作，未测鞋底网格", 900, 492, regular, 16, LIGHT)
 

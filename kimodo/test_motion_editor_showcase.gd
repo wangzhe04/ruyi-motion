@@ -53,6 +53,18 @@ func check() -> void:
 		push_error("Comparison display toggle failed")
 		return
 	key(scene, KEY_Q)
+	if scene.details.has("footLockView"):
+		var point: int = scene.frames - 21
+		scene.go(point)
+		var position: Vector3 = scene.paths[0][point]
+		for mode in ["Before/RuyiSequence", "RuyiSequence"]:
+			key(scene, KEY_L)
+			if scene.frame != point or scene.playing or player.assigned_animation != mode or \
+					scene.details.footLockView != (mode == "RuyiSequence") or \
+					not position.is_equal_approx(scene.paths[0][point]) or \
+					absf(player.current_animation_position * 30. - point) > .1:
+				push_error("Failed to switch both the clip and diagnostic at frame ", point, " ", mode)
+				return
 	var extent := Rect2(Vector2(640, 360), Vector2.ZERO)
 	var support := [0, 0]
 	for t in scene.frames:

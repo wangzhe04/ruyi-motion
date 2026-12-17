@@ -64,12 +64,12 @@ def bound(item):
     return dict(source=item["path"], expectedSources={item["path"]: item["sha256"]})
 
 
-def revision(session):
-    return session.tool("motion_editor_inspect", project="show")["revision"]
+def revision(session, project="show"):
+    return session.tool("motion_editor_inspect", project=project)["revision"]
 
 
-def deliver(session, item):
-    task = session.operation("motion_editor_import", project="show", expectedRevision=revision(session),
+def deliver(session, item, project="show"):
+    task = session.operation("motion_editor_import", project=project, expectedRevision=revision(session, project),
                              **bound(item))
     info = task["rlink"]["editor"]
     require(info["reloaded"] and info["frames"] == item["frames"] and info["targetRig"]["mapped"] == 21,
@@ -77,17 +77,17 @@ def deliver(session, item):
     return task
 
 
-def assemble(session, clips):
+def assemble(session, clips, project="show"):
     actions, expected = [], {}
     for name, task in zip(NAMES, clips):
         link = task["rlink"]
         report = link["artifacts"][0]
         actions.append(dict(name=name, source=report["path"], asset=link["editor"]["asset"]))
         expected[report["path"]] = report["sha256"]
-    result = session.operation("motion_editor_playback", project="show", expectedRevision=revision(session),
+    result = session.operation("motion_editor_playback", project=project, expectedRevision=revision(session, project),
                                actions=actions, expectedSources=expected, blendFrames=OVERLAP)
     info = result["rlink"]["editor"]
-    check = session.tool("motion_editor_inspect", project="show", asset=info["asset"])
+    check = session.tool("motion_editor_inspect", project=project, asset=info["asset"])
     frames = sum(t["rlink"]["editor"]["frames"] for t in clips) - OVERLAP * (len(clips) - 1)
     require(info["reloaded"] and info["names"] == list(NAMES) and info["framesChecked"] == frames
             and check["verifiedCollection"]["sha256"] == info["sha256"], "Playback readback mismatch")
@@ -155,7 +155,9 @@ def execute(session, sources, batch):
                      results={NAMES[row["index"]-1]: row["status"] for row in diagnostic["candidates"]}),
                  walk=dict(before=before, after=after, periodFrames=closure["periodFrames"],
                            search=closure["search"], originalFilesUnchanged=True, retryFilesUnchanged=True))
-    return dict(original=original, final=final, clips=evidence, proof=proof)
+    masters[1] = changed
+    return dict(original=original, final=final, clips=evidence, proof=proof,
+                masters=[{k: item[k] for k in ("path", "frames", "sha256")} for item in masters])
 
 
 def produce(job, root, godot):
@@ -251,6 +253,15 @@ Walk 做了首尾姿势和速度闭合，保留水平行进位移。其周期为
 """)
     names = templates + ("Walker.tscn", "Actions.tscn", "review.json", "verification.json")
     require(digest(output / "Actions.tscn") == final["sha256"], "Export changed on copy")
+    bundle = root / "Ruyi-Motion-2.0-Five-Godot.zip"
+    bundle_project(output, names, bundle)
+    verify_archive(bundle, editors, review["framesChecked"])
+    print(bundle.name, digest(bundle), review["framesChecked"], "frames", flush=True)
+    return bundle
+
+
+def bundle_project(output, names, bundle):
+    """Share the dependency and local-data checks across the standard and A/B archives."""
     for name in names:
         content = (output / name).read_text("utf8")
         require(not re.search(r"(?i)(?:\b[a-z]:[\\/]|file:/|/users/|/home/|/tmp/|\.exe\b|\.safetensors\b|"
@@ -258,13 +269,9 @@ Walk 做了首尾姿势和速度闭合，保留水平行进位移。其周期为
                 f"Potential local reference in {name}")
         for target in re.findall(r'res://([^"]+)"', content):
             require(target in names, f"Undeclared resource dependency in {name}")
-    bundle = root / "Ruyi-Motion-2.0-Five-Godot.zip"
     with zipfile.ZipFile(bundle, "x", compression=zipfile.ZIP_DEFLATED) as archive:
         for name in names:
             archive.write(output / name, name)
-    verify_archive(bundle, editors, review["framesChecked"])
-    print(bundle.name, digest(bundle), review["framesChecked"], "frames", flush=True)
-    return bundle
 
 
 def main():
@@ -272,6 +279,7 @@ def main():
     parser.add_argument("--editor", type=Path, action="append", required=True,
                         help="Godot executable. Repeat for additional fresh-install readback tests.")
     parser.add_argument("--batch", type=Path, required=True, help="Finished job in Idle Walk Run Stop Turn order")
+    parser.add_argument("--foot-lock", action="store_true", help="Also build and compare a second local profile")
     parser.add_argument("--output", type=Path, required=True, help="New directory for the stage and release files")
     args = parser.parse_args()
     editors = [editor.resolve(strict=True) for editor in args.editor]
@@ -280,6 +288,9 @@ def main():
         parser.error("Use a fresh output directory outside the engine and source job")
     delivery = produce(job, root, editors[0])
     finish(root, editors, delivery)
+    if args.foot_lock:
+        from verify_editor_foot_lock import exercise
+        exercise(root, editors, delivery)
 
 
 if __name__ == "__main__":
