@@ -198,6 +198,39 @@
 
 走跑的高置信提示还需要两脚在身体前后方向都有摆幅。在低脚持续接近自身最低高度、根部有移动的区间内，至少半数区间需要有一只低脚的相对移动抵消至少 30% 的根位移。腾空区间不计入分母。单腿反复摆动、整身平移与脚步方向不符、待机时显著抬腿，都会降低相应的偏好分。只有显式指定 `groundMetres` 时，才对全片双脚最低点始终离地或沉入地面超过 0.2 腿长的情况降低置信度。以上为选片提示，不增加硬性拒绝，也不修改原接触标签或足锁。
 
+## 一次复评连续镜头的多个阶段
+
+确认 `kimodo_info.rlink.capabilities.motionPhases` 为 true 后，可给 `motion_audition` 传 `phases`。下例按一条 282 帧镜头的接缝中点划分五段。请根据实际剪辑、角色比例和场景修改帧号与阈值，正式选片时用 `expectedSources` 绑定已有主件的 SHA-256。
+
+```json
+{
+  "motions":["inbox/sequence.npz"],
+  "groundMetres":0,
+  "phases":[
+    {"startFrame":0,"endFrame":56,"intent":"idle","criteria":{"speedMax":0.16,"stepsMax":0}},
+    {"startFrame":56,"endFrame":107,"intent":"walk","criteria":{"speedMin":1,"forwardMinFraction":0.6,"stepsMin":2,"stepsMax":4}},
+    {"startFrame":107,"endFrame":159,"intent":"run","criteria":{"speedMin":3,"forwardMinFraction":0.6}},
+    {"startFrame":159,"endFrame":226,"intent":"stop","criteria":{"brakingMinFraction":0.7,"endSpeedMax":1}},
+    {"startFrame":226,"endFrame":282,"intent":"turn","criteria":{"turnMaxDegrees":-75}}
+  ]
+}
+```
+
+每条候选只做一次正向运动学重建，全片和所有阶段复用同一套世界坐标。普通试镜仍可单独使用。分段输入遵循以下约定。
+
+- 支持 2 至 8 段，按起始帧递增，各段可相邻或留空，不能重叠。每段至少 3 帧。候选数乘以段数最多为 24。全片 `intent` 与 `phases` 二选一。每段至少提供一项 `intent`、`criteria`、`limits`、`targets`、`scene` 或 `space`。
+- 使用从 0 起算的 `[startFrame,endFrame)`。子窗口、目标帧和 `trajectoryXZ.points` 都是主件绝对帧号。子窗口省略起止时使用阶段边界，不能越界。路径坐标不平移、不旋转。接触速度估计仅使用该段内的采样，不借用下一段的动作。
+- 每段可单独复核速度、步数、制动、转向、路径、双手握距、搬运物体和关节接触。`sourceFps`、`groundMetres`、`reference`、`biomechanics`、`loopMode` 和 `maxLoop*` 只在顶层指定。分段不会覆盖全片硬条件。跨接缝持续生效的场景或道具条件须放在顶层，分段之间的空白区间不会自动检查。
+- 回执中 `phaseCount` 和 `phasesSha256` 绑定有序阶段配置。摘要将配置的数值编码为 `@` 加大端双精度 IEEE 754 的 16 位小写十六进制字符串，负零归正零。按键递归排序、保留数组顺序，使用无空格 JSON 做 UTF-8 SHA-256。每个候选的 `phases` 逐段保留从 1 起的 `index`、原帧窗、`status`、`checks`、实测 `metrics`、`issueCount`、前两项 `issues` 和所请求的 `intent`。问题中的 `phaseIndex` 和源帧号可用于局部重做。
+- 硬条件按 `failed`、`inconclusive`、`passed`、`measured` 的优先级汇总。缺少整段或某一部分时该段为 `inconclusive`，不按缩短后的片段放行。无硬门的完整阶段仅为 `measured`。候选的 `checks.phases` 记录各段硬条件汇总。任一硬条件未通过或证据不足均不能入选。
+- `phaseIntentStatus` 取已请求阶段中最弱的动作线索。任一 `conflict` 会阻止自动推荐。弱线索或证据不足应保留人工审片。排序先看硬条件和最弱动作线索，再看参考可比性、综合分、最低阶段意图分，最后按输入顺序打破平手。只有意图、没有任何硬条件时，仍可给审片建议，整次复评为 `inconclusive`。
+
+### 步数与支撑事件
+
+当 `kimodo_info.rlink.capabilities.stepEvents` 为 true 时，可在全片或阶段的 `criteria` 中使用 `stepsMin` 和 `stepsMax`，均为 0 至 9600 的整数。每侧以踝或趾任一测点支撑为准，连续至少 2 帧无支撑后连续至少 2 帧有支撑，计首个接触帧。开头已有的站立支撑不计，两脚同时落地计一次。该值估计新的落脚事件，区别于 `stepAlternations` 的领脚交替次数。跳跃落地、原地踏步也可能出现落脚事件。
+
+`metrics.steps` 给出估计总数，`stepFrames` 列出前 12 个事件的绝对源帧，`stepSupportStatus` 给出支撑证据状态。少于 4 帧、15 点估计源、非人体骨架、支撑稀疏或缺失时，步数为 null，不能按零步放行。快速跑动的着地时间可能很短，若缺少稳定支撑，可优先用速度、方向及步态线索选片，另行复核准确落脚次数。
+
 ## 双手握距
 
 `motion_audition` 支持 `"criteria":{"grip":{"distanceMetres":0.42,"toleranceMetres":0.03,"startFrame":12,"endFrame":48}}`，在右端不含的帧窗内检查双腕间距。该例要求间距保持在 0.39 至 0.45 米。缺少任一腕的可靠坐标或帧窗未完整覆盖时，握距结果为未知。
