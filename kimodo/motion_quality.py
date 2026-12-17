@@ -251,13 +251,18 @@ def pose_tracks(r, p, sk, fps, ground=None):
     global_r, local_xyz, _ = sk.fk(torch.as_tensor(r, dtype=torch.float64),
                                    torch.zeros((len(r), 3), dtype=torch.float64))
     xyz = local_xyz.numpy() + p[:, None]
+    return dict(root_positions=p, local_rot_mats=r, global_rot_mats=global_r.numpy(),
+                posed_joints=xyz, foot_contacts=contact_mask(xyz, sk, fps, ground))
+
+
+def contact_mask(xyz, sk, fps, ground):
+    """Derive support from only the samples in this interval, including the last key."""
+    import numpy as np
     feet = xyz[:, foot_indices(sk)]
     speed = np.linalg.norm(np.diff(feet, axis=0), axis=-1) * fps
     speed = np.concatenate((speed, speed[-1:]))
     # Match Kimodo's ankle/toe classifier. The height prior is not evidence of the actual ground.
-    mask = (feet[..., 1] < (0. if ground is None else ground) + .10) & (speed < .15)
-    return dict(root_positions=p, local_rot_mats=r, global_rot_mats=global_r.numpy(),
-                posed_joints=xyz, foot_contacts=mask)
+    return (feet[..., 1] < (0. if ground is None else ground) + .10) & (speed < .15)
 
 
 def candidate_checks(data, requested, fps, *, edit=None, ground=None):
@@ -447,18 +452,22 @@ def assess(metrics, limits, targets):
     return dict(status=status, issues=issues)
 
 
-def analyze(job, args, progress, *, persist=True, probe=None):
-    """Read a source-rate interval and publish a separate, non-destructive motion report."""
+def analysis_input(args, progress):
+    """Read one master and evaluate its source-rate FK exactly once."""
     from compose import load_clip, skeleton
-    from plugin import save
     progress("reading original skeleton")
     r, p, spec = load_clip(args, retain_rate=True)
     sk = skeleton(r.shape[1])
     rate, ground = spec["sourceFps"], args.get("groundMetres")
     progress("evaluating contacts and constraints")
     data = pose_tracks(r, p, sk, rate, ground)
+    return data, sk, rate, spec["startFrame"]
+
+
+def analyze_tracks(data, sk, rate, args, offset, *, probe=None):
+    """Shared measurements on an already evaluated full motion or source-frame window."""
+    p, ground = data["root_positions"], args.get("groundMetres")
     metrics = evidence(data, sk, fps=rate, ground=ground)
-    offset = spec["startFrame"]
     for key, value in tuple(metrics.items()):
         if value is not None and key.endswith(("Pair", "Window")):
             metrics[key] = [i+offset for i in value]
@@ -467,7 +476,7 @@ def analyze(job, args, progress, *, persist=True, probe=None):
     targets = target_evidence(data, sk, args.get("targets", []), offset=offset)
     limits = args.get("limits", {})
     report = dict(schema="ruyi.motion.analysis.v1", skeleton=sk.name, frames=len(p), fps=rate,
-                  joints=len(sk.bone_order_names), sourceStart=offset, sourceEnd=spec["endFrame"],
+                  joints=len(sk.bone_order_names), sourceStart=offset, sourceEnd=offset+len(p),
                   contactSource="fk_velocity_height", metrics=metrics, targets=targets, limits=limits,
                   profile=motion_profile(data, sk, rate), **assess(metrics, limits, targets))
     if "loopMode" in args:
@@ -495,6 +504,14 @@ def analyze(job, args, progress, *, persist=True, probe=None):
         report["status"] = next(key for key in ("failed", "inconclusive", "passed", "measured") if key in statuses)
     if probe is not None:
         report["measurements"] = probe(data, sk, rate)
+    return report
+
+
+def analyze(job, args, progress, *, persist=True, probe=None):
+    """Read a source-rate interval and publish a separate, non-destructive motion report."""
+    from plugin import save
+    data, sk, rate, offset = analysis_input(args, progress)
+    report = analyze_tracks(data, sk, rate, args, offset, probe=probe)
     if persist:
         save(job / "analysis.json", report)
     return report

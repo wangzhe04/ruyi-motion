@@ -30,9 +30,12 @@ _RULES = {
     "maxLoopRotationDegrees": (0, 180, "rotationGapDegrees", "loop", "max"),
     "maxLoopContactMismatch": (0, 4, "contactMismatchChannels", "loop", "max"),
 }
+_STEP_RULES = frozenset(("stepsMin", "stepsMax"))
 if audition_support("motionIntent"):
     import motion_intent
     _RULES.update(motion_intent.RULES)
+    _RULES.update(stepsMin=(0, 9600, "steps", "measurements", "min"),
+                  stepsMax=(0, 9600, "steps", "measurements", "max"))
     _INTENT_RULES = frozenset(motion_intent.RULES)
 else:
     _INTENT_RULES = frozenset()
@@ -42,11 +45,15 @@ CRITERIA = dict(
                 "are horizontal. Rise is signed end minus start Y. Loop gates require loopMode. "
                 "grip checks wrist separation over [startFrame,endFrame) in metres, including linear "
                 "motion between adjacent samples. It cannot verify hand orientation or grasp.",
-    properties={key: dict(type="integer" if key.startswith("frames") or key == "maxLoopContactMismatch"
+    properties={key: dict(type="integer" if key.startswith("frames") or key in _STEP_RULES or key == "maxLoopContactMismatch"
                          else "number", minimum=lo, maximum=hi) for key, (lo, hi, *_) in _RULES.items()})
 if _INTENT_RULES:
     for name, description in motion_intent.DESCRIPTIONS.items():
         CRITERIA["properties"][name]["description"] = description
+    for key in _STEP_RULES:
+        CRITERIA["properties"][key]["description"] = (
+            "Count stable new foot support events, excluding initial stance. Both feet landing together count "
+            "once. Uncertain support is inconclusive. This is distinct from changes of the leading foot.")
 CRITERIA["properties"]["grip"] = dict(
     type="object", required=["distanceMetres", "toleranceMetres"], additionalProperties=False,
     properties=dict(distanceMetres=dict(type="number", minimum=0, maximum=5),
@@ -86,6 +93,11 @@ def validate(args):
         raise ValueError("Invalid briefId")
     if any(k in args for k in ("source", "startFrame", "endFrame")):
         raise ValueError("Audition always evaluates the complete source")
+    if "phases" in args:
+        if not audition_support("motionPhases"):
+            raise ValueError("Motion phases are unavailable")
+        from motion_phases import validate as validate_phases
+        validate_phases(args)
     if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
         raise ValueError("Use groundMetres for floor penetration")
     targets = args.get("targets", [])
@@ -158,6 +170,24 @@ def _measure(data, sk, grip, carried_box=None, trajectory=None):
     return values
 
 
+def _probe(data, sk, rate, criteria, intent, *, estimated, ground, offset=0):
+    """Whole-source or per-phase measurements on the same reconstructed pose."""
+    values = _measure(data, sk, criteria.get("grip"), criteria.get("carriedBox"), criteria.get("trajectoryXZ"))
+    if offset:
+        for key, value in values.items():
+            if key.endswith("PeakFrame") and value is not None:
+                values[key] = value+offset
+    if criteria.keys() & _STEP_RULES:
+        values.update(motion_intent.step_events(data, sk, estimated=estimated, offset=offset))
+    names = [_RULES[key][2] for key in criteria if key in _INTENT_RULES]
+    if intent or names:
+        evidence = motion_intent.measure(data, sk, rate, estimated=estimated, ground=ground)
+        values.update({key: evidence["signals"][key] for key in names})
+        if intent:
+            values["intent"] = motion_intent.assess(intent, evidence)
+    return values
+
+
 def _gates(report, criteria):
     for key, limit in criteria.items():
         peak, width = None, 1
@@ -183,7 +213,7 @@ def _gates(report, criteria):
             action = {"trajectoryXZ": "review_trajectory", "carriedBox": "review_carried_box",
                       "grip": "review_grip"}.get(key)
             if not action:
-                action = ("review_intent" if key in _INTENT_RULES else
+                action = ("review_intent" if key in _INTENT_RULES or key in _STEP_RULES else
                           "review_loop" if key.startswith("maxLoop") else "review_path")
             yield dict(metric=key, value=value, limit=limit, action=action,
                        frames=None if peak is None else [peak, peak+width])
@@ -233,10 +263,13 @@ def _rank(item):
     # stable input order for exact ties, including clips with the same hash.
     score = item.get("selectionScore", item["score"])
     intent = item.get("intent")
+    intent_status = intent["status"] if intent else item.get("phaseIntentStatus")
+    cue_score = intent["score"] if intent else min(
+        (row["intent"]["score"] or 0 for row in item.get("phases", ()) if "intent" in row), default=0)
     return ({"passed": 0, "measured": 1, "inconclusive": 2, "failed": 3}[item["status"]],
-            motion_intent.ORDER.index(intent["status"]) if intent else 0,
+            motion_intent.ORDER.index(intent_status) if intent_status else 0,
             item.get("reference", {}).get("status") == "inconclusive",
-            score is None, -(score or 0), -(intent and intent["score"] or 0), item["index"])
+            score is None, -(score or 0), -(cue_score or 0), item["index"])
 
 
 def _reference(args):
@@ -261,7 +294,11 @@ def audition(job, args, progress):
     validate(args)
     criteria = args.get("criteria", {})
     intent = args.get("intent")
-    signal_names = [_RULES[key][2] for key in criteria if key in _INTENT_RULES]
+    phases = args.get("phases")
+    if phases:
+        import motion_phases
+        from motion_quality import analysis_input, analyze_tracks
+    use_fidelity = bool(intent or phases or "reference" in args or criteria.keys() & (_INTENT_RULES | _STEP_RULES))
     params = {k: args[k] for k in ("sourceFps", "groundMetres", "targets", "scene", "space", "limits",
                                     "biomechanics", "loopMode") if k in args}
     ref = None
@@ -273,13 +310,7 @@ def audition(job, args, progress):
     def probe(data, sk, rate):
         # Use the same source-rate FK as the hard checks. Curves stay in the
         # worker and are discarded immediately after comparing each clip.
-        values = _measure(data, sk, criteria.get("grip"), criteria.get("carriedBox"), criteria.get("trajectoryXZ"))
-        estimated = estimated_source(path) if intent or signal_names or ref is not None else False
-        if intent or signal_names:
-            evidence = motion_intent.measure(data, sk, rate, estimated=estimated, ground=args.get("groundMetres"))
-            values.update({key: evidence["signals"][key] for key in signal_names})
-            if intent:
-                values["intent"] = motion_intent.assess(intent, evidence)
+        values = _probe(data, sk, rate, criteria, intent, estimated=estimated, ground=args.get("groundMetres"))
         if ref is not None:
             if ref["reason"]:
                 comparison = style.unavailable("reference_unavailable")
@@ -296,8 +327,15 @@ def audition(job, args, progress):
         digest = sha256(source(path, {".npz"}))
         if ref is not None and digest == description["sourceSha256"]:
             raise ValueError("A reference cannot also be a candidate")
+        estimated = estimated_source(path) if use_fidelity else False
+        request = dict(params, source=path)
+        if phases:
+            data, sk, rate, offset = analysis_input(request, progress)
+            phase_rows = motion_phases.evaluate(data, sk, rate, phases, estimated=estimated,
+                                                ground=args.get("groundMetres"), progress=progress)
         try:
-            report = analyze(job, dict(params, source=path), progress, persist=False, probe=probe)
+            report = (analyze_tracks(data, sk, rate, request, offset, probe=probe) if phases
+                      else analyze(job, request, progress, persist=False, probe=probe))
         except TargetWindowError as exc:
             # Out-of-range target keys are candidate-specific. Never drop the
             # constraint or convert malformed input/rotation errors into a pass.
@@ -309,6 +347,9 @@ def audition(job, args, progress):
                 style.attach(candidates[-1], style.unavailable("insufficient_evidence"))
             if intent:
                 candidates[-1]["intent"] = motion_intent.missing(intent)
+            if phases:
+                candidates[-1].update(frames=len(data["root_positions"]), fps=rate, joints=len(sk.bone_order_names))
+                motion_phases.attach(candidates[-1], phase_rows)
             continue
         if (any(name in params and name not in report for name in ("biomechanics", "scene", "space"))
                 or "loopMode" in params and "loop" not in report):
@@ -322,13 +363,15 @@ def audition(job, args, progress):
             row["intent"] = cues
         if ref is not None:
             style.attach(row, comparison)
+        if phases:
+            motion_phases.attach(row, phase_rows)
         candidates.append(row)
     candidates.sort(key=_rank)
     accepted = [row for row in candidates if row["eligible"]]
     # Keep numerical feasibility intact. An explicit movement conflict may
     # still disqualify a recommendation, including an otherwise perfect match.
     recommended = next((row["index"] for row in accepted
-                        if row.get("intent", {}).get("status") != "conflict"), None)
+                        if row.get("intent", {}).get("status", row.get("phaseIntentStatus")) != "conflict"), None)
     # A shortlist without a requested hard check is measurement only.
     status = ("passed" if accepted and accepted[0]["status"] == "passed" else "inconclusive"
               if accepted or any(row["status"] == "inconclusive" for row in candidates) else "failed")
@@ -341,5 +384,7 @@ def audition(job, args, progress):
         report["reference"] = description
     if intent:
         report["intent"] = intent
+    if phases:
+        report.update(phaseCount=len(phases), phasesSha256=motion_phases.digest(phases))
     save(job / "audition.json", report)
     return report

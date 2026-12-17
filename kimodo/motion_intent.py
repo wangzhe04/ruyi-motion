@@ -78,6 +78,23 @@ def _alternations(lead):
     return int(np.count_nonzero(np.diff(stable)))
 
 
+def step_events(data, sk, *, estimated=False, offset=0):
+    """Stable support onsets, excluding opening stance. Simultaneous footfalls count once."""
+    import numpy as np
+    from motion_quality import contact_evidence, contact_tracks
+    _, labels = contact_tracks(data, sk)
+    status = contact_evidence(labels, "fk_velocity_height")["status"]
+    result = dict(steps=None, stepFrames=[], stepSupportStatus=status)
+    if (status != "estimated" or estimated or len(labels) < 4
+            or sk.name not in ("smplx22", "somaskel30", "somaskel77")):
+        return result
+    contact = labels.reshape(len(labels), 2, 2).any(axis=2)
+    onset = ~contact[:-3] & ~contact[1:-2] & contact[2:-1] & contact[3:]
+    frames = np.flatnonzero(onset.any(axis=1))+2+offset
+    result.update(steps=len(frames), stepFrames=frames[:12].tolist())
+    return result
+
+
 def measure(data, sk, fps, *, estimated=False, ground=None):
     """Read the same immutable, source-rate FK as scene, grip and reference checks."""
     import numpy as np

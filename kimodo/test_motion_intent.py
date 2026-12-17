@@ -330,9 +330,9 @@ sys.path.insert(0, os.getcwd())
 import plugin
 cap=plugin.rlink.capabilities()['capabilities']
 assert cap['motionAudition'] and not any(cap[k] for k in ('referenceProfile','motionIntent','carriedBox','trajectoryXZ'))
-assert not cap['directionalTravel'] and not cap['sceneSweep']
+assert not cap['directionalTravel'] and not cap['sceneSweep'] and not cap['motionPhases'] and not cap['stepEvents']
 props=plugin.TOOLS['motion_audition']['inputSchema']['properties']
-assert 'reference' not in props and 'intent' not in props
+assert 'reference' not in props and 'intent' not in props and 'phases' not in props
 assert 'carriedBox' not in props['criteria']['properties'] and 'endSpeedMax' not in props['criteria']['properties']
 assert 'trajectoryXZ' not in props['criteria']['properties']
 assert 'numpy' not in sys.modules and 'torch' not in sys.modules

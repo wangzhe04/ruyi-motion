@@ -27,6 +27,7 @@ def audition_support(key):
     dependencies = {"carriedBox": ("motion_carried_box.py", "motion_space.py"),
                     "referenceProfile": ("motion_reference_profile.py", "motion_biomechanics.py"),
                     "trajectoryXZ": ("motion_trajectory.py",),
+                    "motionPhases": ("motion_phases.py", "motion_intent.py", "motion_scene.py", "motion_space.py"),
                     "motionIntent": ("motion_intent.py",)}
     return "motion_audition" in SUBMIT and all(Path(__file__).with_name(name).is_file()
                                                for name in dependencies[key])
@@ -56,6 +57,8 @@ def capabilities():
                                   referenceProfile=audition_support("referenceProfile"),
                                   motionIntent=audition_support("motionIntent"),
                                   directionalTravel=audition_support("motionIntent"),
+                                  stepEvents=audition_support("motionIntent"),
+                                  motionPhases=audition_support("motionPhases"),
                                   trajectoryXZ=audition_support("trajectoryXZ"),
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
@@ -63,7 +66,8 @@ def capabilities():
                                   verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
                                   editorGrants="local", cancel="cooperative"),
                 limits=dict(composeFrames=3600, reviewFrames=240, reviewSourceFrames=9600,
-                            samples=8, promptBatch=8, clips=24, scene=24, space=24, audition=12),
+                            samples=8, promptBatch=8, clips=24, scene=24, space=24, audition=12,
+                            phases=8, phaseEvaluations=24),
                 timeline=dict(fps=30, frameBase=0, endExclusive=True))
 
 
@@ -470,6 +474,12 @@ def describe(job, operation, args, result, hashes):
                                 and r["intent"]["status"] != "conflict"), None)
             if result["recommendedIndex"] != recommended:
                 raise ValueError("Audition recommendation conflicts with movement evidence")
+        if "phases" in args:
+            from motion_phases import verify as verify_phases
+            verify_phases(args, result)
+        elif ("phaseCount" in result or "phasesSha256" in result
+              or any("phases" in row or "phaseIntentStatus" in row for row in rows)):
+            raise ValueError("Unexpected audition phase evidence")
         manifest["audition"] = result
         checks.append(dict(name="audition_constraints", status=result["status"]))
     if operation in ("motion_analyze", "motion_compose", "motion_loop", "kimodo_generate"):

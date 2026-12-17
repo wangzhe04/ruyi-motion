@@ -281,12 +281,17 @@ if "motion_audition" in rlink.SUBMIT:
         from motion_intent import ACTIVITIES
         audition_inputs["intent"] = dict(enum(*ACTIVITIES), description="Optional movement evidence for ranking. "
                                          "Only explicit criteria are hard requirements. Always review the clip.")
+    if rlink.audition_support("motionPhases") and "space" in audition_inputs:
+        from motion_phases import schema as phase_schema
+        audition_inputs["phases"] = phase_schema(audition_inputs, CRITERIA)
     tool("motion_audition", "Compare 1–12 existing Kimodo NPZ clips on CPU, without inference or edits. "
          "Use the same analysis requirements for all clips. Poll kimodo_status. Check audition_constraints "
          "before selecting a clip.", dict(audition_inputs, motions=array(FILE, 12), criteria=CRITERIA,
          briefId=dict(type="string", pattern="^[a-f0-9]{64}$")), ["motions"])
     if "reference" in audition_inputs:
         TOOLS["motion_audition"]["inputSchema"]["dependentRequired"] = {"reference": ["expectedSources"]}
+    if "phases" in audition_inputs:
+        TOOLS["motion_audition"]["inputSchema"]["not"] = {"required": ["phases", "intent"]}
 for operation in ("motion_compose", "motion_loop"):
     TOOLS[operation]["inputSchema"].update({
         "if": {"required": ["repairScene"], "properties": {"repairScene": {"const": True}}},

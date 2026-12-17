@@ -239,6 +239,8 @@
 
 `metrics.steps` 给出估计总数，`stepFrames` 列出前 12 个事件的绝对源帧，`stepSupportStatus` 给出支撑证据状态。少于 4 帧、15 点估计源、非人体骨架、支撑稀疏或缺失时，步数为 null，不能按零步放行。快速跑动的着地时间可能很短，若缺少稳定支撑，可优先用速度、方向及步态线索选片，另行复核准确落脚次数。
 
+开发环境可在 `kimodo` 源码目录用 Motion Python 运行 `python -I -B -X utf8 verify_motion_phases.py --source <五动作282帧主件.npz> --output <新目录>`。该脚本只适用于上述五段验收素材，会通过隔离的 MCP 服务复核正常、路线与转向偏差、稀疏支撑、超出片长和意图冲突五组结果，并检查每次重试能取回原作业。输出目录含测试动作副本、请求和回执。
+
 ## 双手握距
 
 `motion_audition` 支持 `"criteria":{"grip":{"distanceMetres":0.42,"toleranceMetres":0.03,"startFrame":12,"endFrame":48}}`，在右端不含的帧窗内检查双腕间距。该例要求间距保持在 0.39 至 0.45 米。缺少任一腕的可靠坐标或帧窗未完整覆盖时，握距结果为未知。
