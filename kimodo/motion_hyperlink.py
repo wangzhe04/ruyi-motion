@@ -16,9 +16,12 @@ snapshots = {}
 
 
 def capabilities():
+    import motion_editor
     return dict(schema=SCHEMA, profile="motion", operations=list(SUBMIT),
                 capabilities=dict(idempotencyKey=True, expectedSources=True, artifactHashes="sha256",
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
+                                  reviewCandidate=True, contactChannelPairs=True,
+                                  editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
                                   editorGrants="local", cancel="cooperative"),
                 limits=dict(composeFrames=3600, reviewFrames=240, samples=8, clips=24),
@@ -119,29 +122,14 @@ def checked_status(job, status):
 
 
 def seam_evidence(data, sk, seams):
-    import numpy as np
-    # Match the four Kimodo contact channels (SOMA77 also has toe end joints).
-    indices = sk.left_foot_joint_idx[:2] + sk.right_foot_joint_idx[:2]
+    from motion_quality import evidence
     result = []
     for seam in seams:
         start = seam["startFrame"]
         end = start + seam["frames"]
-        step = np.linalg.norm(np.diff(data["root_positions"][start:end], axis=0), axis=-1)
-        peak = int(step.argmax()) + start
-        foot = data["posed_joints"][start:end, indices].astype(float)
-        contact = data["foot_contacts"][start:end] > .5
-        both = contact[1:] & contact[:-1]
-        drift = np.linalg.norm(np.diff(foot[..., [0, 2]], axis=0), axis=-1)[both]
-        rot = data["local_rot_mats"][start:end].astype(float)
-        # trace(A @ B.T) for neighboring local rotation matrices
-        trace = np.sum(rot[:-1] * rot[1:], axis=(-2, -1))
-        angles = np.degrees(np.arccos(np.clip((trace - 1) / 2, -1, 1)))
-        result.append(dict(
-            startFrame=start, endExclusive=end, maxRootStepMetres=float(step.max()),
-            peakPair=[peak, peak+1], contactCorrectionMetres=seam["contactCorrectionMetres"],
-            contactPairs=int(both.any(axis=1).sum()),
-            maxContactStepMetres=float(drift.max()) if drift.size else None,
-            minFootHeightMetres=float(foot[..., 1].min()), peakRotationDegrees=float(angles.max())))
+        result.append(dict(startFrame=start, endExclusive=end,
+                           contactCorrectionMetres=seam["contactCorrectionMetres"],
+                           **evidence(data, sk, start, end)))
     return result
 
 
@@ -190,29 +178,34 @@ def kind(name, args):
     return "motion.export", "export"
 
 
-def source_fidelity(home, name, digest):
-    """Only inherit known fidelity from a matching parent output, never a path alone."""
+def source_artifact(home, name, digest):
+    """Only inherit properties from a matching parent output, never a path alone."""
     relative = Path(name)
-    if relative.suffix.lower() == ".json":
-        return "contains_estimated_pose"
     if len(relative.parts) < 3 or relative.parts[0] != "jobs":
-        return "untracked"
+        return None
     status_path = home / "jobs" / relative.parts[1] / "status.json"
     try:
         if status_path.resolve(strict=True) != status_path or status_path.stat().st_size > 4 * 1024**2:
-            return "untracked"
+            return None
         status = json.loads(status_path.read_text("utf8"))
         stamp = status_path.with_name("delivery.json")
         if stamp.resolve(strict=True) != stamp or json.loads(stamp.read_text("utf8")) != {"sha256": delivery_digest(status)}:
-            return "untracked"
+            return None
         if status["state"] == "done" and status["id"] == relative.parts[1] and status["rlink"]["schema"] == SCHEMA:
             for item in status["rlink"]["artifacts"]:
                 if item["path"] == name and item["sha256"] == digest:
-                    value = item.get("fidelity")
-                    if value in ("contains_estimated_pose", "retargeted", "generated", "native_skeleton"):
-                        return value
+                    return item
     except (OSError, KeyError, TypeError, ValueError):
         pass
+    return None
+
+
+def source_fidelity(home, name, digest):
+    if Path(name).suffix.lower() == ".json":
+        return "contains_estimated_pose"
+    value = (source_artifact(home, name, digest) or {}).get("fidelity")
+    if value in ("contains_estimated_pose", "retargeted", "generated", "native_skeleton"):
+        return value
     return "untracked"
 
 
@@ -239,6 +232,8 @@ def describe(job, operation, args, result, hashes):
         relative = path.relative_to(home).as_posix()
         typ, role = kind(path.name, args)
         item = dict(path=relative, type=typ, role=role, **fingerprint(job, relative))
+        if operation == "kimodo_generate" and path.parent.parent == job:
+            item["candidate"] = int(path.parent.name)
         if typ in ("motion.clip", "motion.export"):
             if operation == "kimodo_generate":
                 item["fidelity"] = "generated"
@@ -264,7 +259,12 @@ def describe(job, operation, args, result, hashes):
             item.update(skeleton=SKELETONS[joints], joints=joints, frames=frames, fps=result.get("fps", 30),
                         unit="m", up="Y", representation="local_rotation_matrices")
             if operation == "kimodo_generate":
-                item["candidate"] = int(path.parent.name)
+                index = item["candidate"]
+                if result.get("candidates"):
+                    candidate = result["candidates"][index-1]
+                    if candidate["candidate"] != index:
+                        raise ValueError("Generated sample identity changed")
+                    item.update({k: candidate[k] for k in ("seed", "batch", "sample", "metrics")})
             if operation == "motion_compose":
                 from compose import skeleton
                 seams = seam_evidence(data, skeleton(joints), result["seams"])
@@ -272,7 +272,22 @@ def describe(job, operation, args, result, hashes):
             item.update(frames=review["frameCount"], fps=review["fps"],
                         skeleton="ruyi.motion.v1", joints=15, fidelity="proxy")
             if operation == "kimodo_generate":
-                item["candidate"] = 1
+                index = args.get("reviewCandidate", 1)
+                master = next(a for a in items if a["role"] == "master" and a["candidate"] == index)
+                digest = master["sha256"]
+                item["candidate"] = index
+            else:
+                digest = hashes[args["source"]]
+                master = source_artifact(home, args["source"], digest) or {}
+                if master.get("role") == "master" and "candidate" in master:
+                    item["candidate"] = master["candidate"]
+            if digest != review.get("sourceSha256"):
+                raise ValueError("Preview source differs from the reviewed input")
+            item["sourceSha256"] = digest
+            if "sourceStart" in review:
+                item.update({k: review[k] for k in ("sourceStart", "sourceEnd", "sourceFps", "frameAligned")})
+                if master.get("fps", item["sourceFps"]) != item["sourceFps"]:
+                    item["frameAligned"] = False
         items.append(item)
     if items:
         checks.append(dict(name="artifact_integrity", status="passed"))

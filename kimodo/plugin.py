@@ -139,7 +139,8 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
              description="Regenerate just this span of a matched master, bind expectedSources. Prompt duration must equal the interval at 30 fps, minimum 1s (center trimmed for shorter edits). Pins are relative to the span.",
              properties=dict(source=FILE, startFrame=number(0, 9599), endFrame=number(1, 9600), blendFrames=number(2, 120)),
              required=["source", "startFrame", "endFrame"]),
-         "review": BOOL}, ["segments"])
+         "review": BOOL,
+         "reviewCandidate": dict(number(1, 8), description="With review=true, preview this published 1-based candidate. Default 1.")}, ["segments"])
 tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. Poll status.", {
     "source": FILE, "from": enum(*FORMATS), "to": enum(*FORMATS), "sourceFps": number(1, 240, "number"),
     "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL}, ["source", "to"])
@@ -178,8 +179,10 @@ tool("motion_editor_inspect", "List locally granted editors. Supply project alia
 tool("motion_editor_import", "WRITE to a locally authorized Blender/Godot/UE project. Create a NEW native "
      "asset, reload it in a second process and check poses. Source must be jobs/<id>/motion.npz from "
      "motion_compose. Pin its SHA-256 in expectedSources. First call motion_editor_inspect for revision. "
-     "Poll kimodo_status. On interruption inspect project before retrying.", {
+     "Poll kimodo_status. For recovery inspect the current revision, then use verifyOnlyId and a new "
+     "request key to verify an existing import without creating a second asset.", {
          "project": PROJECT, "expectedRevision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+         "verifyOnlyId": dict(ID, description="Original motion_editor_import job id, requires editorVerifyOnly capability."),
          "source": FILE}, ["source", "expectedSources", "project", "expectedRevision"])
 
 
@@ -196,7 +199,7 @@ def info():
                     "constraints": [{"type": "root2d", "frame_indices": [0, 89],
                                      "smooth_root_2d": [[0, 0], [0, 3]]}], "review": True},
                 workflow="Use relative paths under this root. For editing use pins or demo constraints. "
-                         "Default exports SOMA BVH, G1 CSV or SMPL-X AMASS. Review covers first 8 s of sample 01. "
+                         "Default exports SOMA BVH, G1 CSV or SMPL-X AMASS. Review covers first 8 s of reviewCandidate (default 1). "
                          "For other samples/intervals use kimodo_review. Keep NPZ for reuse. "
                          "For stitching, full-fidelity Blender or UE5 call motion_compose on original NPZ files. "
                          "With studio as Ruyi workspace, use motion_search on motions and motion_build on matches.")
@@ -269,6 +272,8 @@ def call(name, args):
 
 def submit(name, args, expected, job):
     if name == "kimodo_generate":
+        if "reviewCandidate" in args and (not args.get("review") or args["reviewCandidate"] > args.get("samples", 1)):
+            raise ValueError("reviewCandidate requires review=true and a requested sample index")
         if args.get("model", DEFAULT) not in ready_models():
             raise ValueError("Missing model in offline package")
         mode = args.get("guidance")
@@ -289,6 +294,8 @@ def submit(name, args, expected, job):
         for pin in args.get("pins", []):
             source(pin["source"], {".npz"})
     elif name == "motion_editor_import":
+        if "verifyOnlyId" in args and not rlink.capabilities()["capabilities"]["editorVerifyOnly"]:
+            raise ValueError("This editor cannot perform verification-only recovery")
         from motion_editor import authorize
         authorize(args, expected, HOME)
     elif name == "kimodo_score":

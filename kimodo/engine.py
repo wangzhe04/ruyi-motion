@@ -130,7 +130,8 @@ def generate(job, args, progress):
     if args.get("review"):
         progress("Blender")
         texts = [s["text"] for s in args["segments"]]
-        result["review"] = review(job, job / "01/motion.npz", {"description": " ".join(texts)[:240]})
+        index = args.get("reviewCandidate", 1)
+        result["review"] = review(job, job / f"{index:02d}/motion.npz", {"description": " ".join(texts)[:240]})
     return result
 
 
@@ -164,7 +165,7 @@ def _generate(job, args, progress, device):
             if index % 5 == 0:
                 progress(f"diffusion {index + 1}/{steps}")
             yield item
-    from motion_revise import search, patch, window
+    from motion_revise import measure, search, patch, window
     original = None
     if span:
         original = arrays(source(span["source"], {".npz"}))
@@ -197,6 +198,7 @@ def _generate(job, args, progress, device):
     if mode:
         w = args.get("weights", [0])
         meta["cfg"] = dict(enabled=mode != "nocfg", text_weight=w[0], constraint_weight=w[-1])
+    candidates = []
     for i in range(samples):
         folder = job / f"{i+1:02d}"
         folder.mkdir()
@@ -204,11 +206,15 @@ def _generate(job, args, progress, device):
         save_kimodo_npz(str(folder / "motion.npz"), single)
         if span:
             meta["replaceRange"] = span
-        save(folder / "meta.json", meta)
+        candidate = dict(candidate=i+1, seed=seed, batch=len(quality["attempts"]) if quality else 1,
+                         sample=i+1, metrics=measure(single, span))
+        candidates.append(candidate)
+        save(folder / "meta.json", {**meta, **candidate})
         save(folder / "constraints.json", tracks)
         convert(folder / "motion.npz", folder / ("motion_" + fmt + EXT[fmt]),
                 {"to": fmt, "standardTPose": args.get("standardTPose", False)})
-    result = dict(frames=len(batch[0]["posed_joints"]), fps=model.fps, samples=samples, model=model_name, device=device, seed=seed)
+    result = dict(frames=len(batch[0]["posed_joints"]), fps=model.fps, samples=samples, model=model_name,
+                  device=device, seed=seed, candidates=candidates)
     if span:
         # The file on disk must retain *all* source channels outside the changed interval.
         a, b = span["startFrame"], span["endFrame"]
@@ -241,6 +247,19 @@ def review(job, path, args):
         target = HOME / "motions" / job.name
         if not target.resolve().is_relative_to(HOME.resolve()):
             raise ValueError("Invalid motion library")
+        report = read(folder / "report.json")
+        summary = report["summary"]
+        summary["sourceSha256"] = rlink.sha256(folder / local)
+        # The proxy worker interpolates NPZ positions at the requested times.
+        # Report all contributing original frames, clamped for the last sample.
+        if path.suffix.lower() == ".npz":
+            rate = options["sourceFps"]
+            count = len(arrays(folder / local)["posed_joints"])
+            first = options["start"] * rate
+            last = (options["start"] + (summary["frameCount"] - 1) / summary["fps"]) * rate
+            summary.update(sourceStart=math.floor(first + 1e-8), sourceEnd=min(count, math.ceil(last - 1e-8) + 1),
+                           sourceFps=rate, frameAligned=rate == summary["fps"] and abs(first-round(first)) < 1e-8)
+        save(folder / "report.json", report)
         # Publish all four files together into the Workbench's default motion_search library.
         staging = folder / "publish"
         staging.mkdir()
@@ -250,7 +269,7 @@ def review(job, path, args):
             raise InterruptedError()
         target.parent.mkdir(exist_ok=True)
         staging.rename(target)
-        return read(target / "report.json")["summary"]
+        return summary
 
 
 def score(args, progress=lambda stage: None):

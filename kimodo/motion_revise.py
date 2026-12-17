@@ -99,29 +99,15 @@ def patch(old, new, spec):
 
 def measure(data, edit=None):
     """Numerical evidence only. Contact channels are predictions, not ground truth."""
+    from motion_quality import evidence
     validate(data)
-    sl = slice(max(0, edit["startFrame"]-1), edit["endFrame"]+1) if edit else slice(None)
-    p = data["root_positions"][sl].astype(float)
-    r = data["local_rot_mats"][sl].astype(float)
-    if len(p) < 2 or not (np.isfinite(r).all() and np.isfinite(p).all()):
-        raise ValueError("Invalid generated rotations or positions")
-    trace = (r[:-1] * r[1:]).sum(axis=(-2, -1))
-    report = dict(maxRootStepMetres=float(np.linalg.norm(np.diff(p, axis=0), axis=-1).max()),
-                  peakRotationDegrees=float(np.degrees(np.arccos(np.clip((trace-1)/2, -1, 1))).max()),
-                  maxContactStepMetres=None, contactPairs=0)
-    if "foot_contacts" in data and "posed_joints" in data:
+    sk = None
+    if "posed_joints" in data:
         from compose import skeleton
-        sk = skeleton(r.shape[1])
-        ids = sk.left_foot_joint_idx[:2] + sk.right_foot_joint_idx[:2]
-        feet = data["posed_joints"][sl][:, ids].astype(float)
-        contact = data["foot_contacts"][sl] > .5
-        if contact.shape[1] == 6:
-            contact = contact[:, [0, 1, 3, 4]]
-        mask = contact[1:] & contact[:-1]
-        drift = np.linalg.norm(np.diff(feet[..., [0, 2]], axis=0), axis=-1)[mask]
-        if drift.size:
-            report.update(maxContactStepMetres=float(drift.max()), contactPairs=int(mask.sum()))
-    return report
+        sk = skeleton(data["local_rot_mats"].shape[1])
+    start = max(0, edit["startFrame"]-1) if edit else 0
+    end = edit["endFrame"]+1 if edit else None
+    return evidence(data, sk, start, end)
 
 
 def search(render, policy, seed, edit=None):
