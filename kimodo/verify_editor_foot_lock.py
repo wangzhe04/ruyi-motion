@@ -115,6 +115,10 @@ def package(root, editors, final, measurements, masters):
 """)
     names = templates + ("Walker.tscn", "Actions.tscn", "Baseline.tscn", "review.json", "baseline.json",
                          "support.json")
+    proof = json.loads((before / "verification.json").read_text("utf8"))
+    if "selection" in proof:
+        save(output / "selection.json", {k: proof[k] for k in ("selection", "inputDigests", "updatedMasters")})
+        names += ("selection.json",)
     bundle = root / "Ruyi-Motion-2.0-Foot-Lock-Godot.zip"
     bundle_project(output, names, bundle)
     verify_archive(bundle, editors, data["framesChecked"])

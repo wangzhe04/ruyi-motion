@@ -1,4 +1,4 @@
-"""Exercise five ordered promptBatch clips on a fresh, disposable Godot character project.
+"""Exercise five ordered promptBatch clips or a verified selection on a fresh Godot character project.
 
 Run with the Motion Python runtime. Only the generated zip is intended for distribution.
 The local stage holds an editor grant, task logs and the five source copies.
@@ -72,7 +72,8 @@ def deliver(session, item, project="show"):
     task = session.operation("motion_editor_import", project=project, expectedRevision=revision(session, project),
                              **bound(item))
     info = task["rlink"]["editor"]
-    require(info["reloaded"] and info["frames"] == item["frames"] and info["targetRig"]["mapped"] == 21,
+    require(info["reloaded"] and info["frames"] == item["frames"] and info["targetRig"]["mapped"] == 21
+            and info["targetRig"]["comparison"]["framesChecked"] == item["frames"],
             "Target rig or frame count mismatch")
     return task
 
@@ -108,9 +109,14 @@ def execute(session, sources, batch):
             all(c["sha256"] == list(sources.values())[c["index"]-1] for c in diagnostic["candidates"]),
             "Audition candidate mismatch")
     clips, masters = [], []
-    for path, sha in sources.items():
+    for i, (path, sha) in enumerate(sources.items()):
         item = master(session.operation("motion_compose", clips=[dict(source=path)], expectedSources={path: sha},
                                         blender=True, unreal=False))
+        if "selection" in batch:
+            chosen = batch["selection"]["actions"][i]
+            require(chosen["name"] == NAMES[i] and sha == chosen["sha256"] and
+                    all(item[key] == chosen[key] for key in ("frames", "fps", "joints")),
+                    "Selected clip no longer matches its input order, SHA-256, frame count or skeleton")
         clips.append(deliver(session, item))
         masters.append(item)
     original = assemble(session, clips)
@@ -147,7 +153,8 @@ def execute(session, sources, batch):
                              **{k: report[k] for k in ("frames", "sampledFrames", "targetRig")}))
     for task in clips + [updated[1]]:
         require(session.tool("kimodo_status", id=task["id"]) == task, "Stale editor import receipt")
-    proof = dict(batch=batch, inputDigests=dict(zip(NAMES, sources.values())),
+    provenance = batch if "selection" in batch else {"batch": batch}
+    proof = dict(**provenance, inputDigests=dict(zip(NAMES, sources.values())),
                  originalMasters=dict(zip(NAMES, (item["sha256"] for item in masters))),
                  updatedMasters={item["name"]: item["sourceDigest"] for item in evidence},
                  narrowRoomDiagnostic=dict(volume=room, passed=[NAMES[row["index"]-1]
@@ -160,12 +167,12 @@ def execute(session, sources, batch):
                 masters=[{k: item[k] for k in ("path", "frames", "sha256")} for item in masters])
 
 
-def produce(job, root, godot):
+def produce(job, root, godot, *, selection=None):
     stage = root / "stage"
     game = stage / "game"
     root.mkdir(parents=True)
     game.mkdir(parents=True)
-    sources, batch = staged_batch(job, stage)
+    sources, batch = staged_batch(job, stage) if selection is None else selection.stage(stage)
     for pattern in ("*.py", "*.gd", "models.json"):
         for file in BASE.glob(pattern):
             shutil.copyfile(file, stage / file.name)
@@ -241,15 +248,18 @@ def finish(root, editors, delivery):
     shutil.copyfile(game / paths[1], output / "Actions.tscn")
     save(output / "review.json", review)
     save(output / "verification.json", proof)
+    selected = "selection" in proof
+    origin = "一份已核验的五动作选片清单" if selected else "一个批任务的五个独立动作"
+    details = "选片清单、原始交付和候选的摘要" if selected else "批量复用计数"
     with (output / "README.md").open("a", encoding="utf8") as guide:
         guide.write(f"""
 ## 五段动作与局部修订
 
-本次验收从一个批任务的五个独立动作开始。先导出完整动作集，再单独修订 Walk。待机、跑步、急停、转身的命名动作保留原始关键帧。连续播放的 RuyiSequence 重新组合了全部片段，每次重叠 {OVERLAP} 帧。
+本次验收从{origin}开始。先导出完整动作集，再单独修订 Walk。待机、跑步、急停、转身的命名动作保留原始关键帧。连续播放的 RuyiSequence 重新组合了全部片段，每次重叠 {OVERLAP} 帧。
 
 Walk 做了首尾姿势和速度闭合，保留水平行进位移。其周期为 {proof['walk']['periodFrames']} 帧，另有一帧闭合键。独立循环使用时要累计每周期位移，并让播放器只采一次边界帧。审片场景只顺播一次 Walk，结束后从待机重放整段。
 
-`verification.json` 保存批量复用计数、原件与修订母片哈希、Walk 闭合误差和两版 Godot 命名动作的关键帧哈希。另做了一次 0.96 米宽盒内的候选检查，结果见 narrowRoomDiagnostic。该检查独立于画面中的开阔舞台，只针对原始动画，在源骨架上评估。
+`verification.json` 保存{details}、原件与修订母片哈希、Walk 闭合误差和 Godot 命名动作的关键帧哈希。另做了一次 0.96 米宽盒内的候选检查，结果见 narrowRoomDiagnostic。该检查独立于画面中的开阔舞台，只针对原始动画，在源骨架上评估。
 """)
     names = templates + ("Walker.tscn", "Actions.tscn", "review.json", "verification.json")
     require(digest(output / "Actions.tscn") == final["sha256"], "Export changed on copy")
@@ -278,19 +288,43 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--editor", type=Path, action="append", required=True,
                         help="Godot executable. Repeat for additional fresh-install readback tests.")
-    parser.add_argument("--batch", type=Path, required=True, help="Finished job in Idle Walk Run Stop Turn order")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--batch", type=Path, help="Finished job in Idle Walk Run Stop Turn order")
+    source.add_argument("--selection", type=Path, help="Read-only ruyi.motion.selection.v1 JSON manifest")
+    parser.add_argument("--source-root", type=Path, help="Local Motion studio folder containing jobs/")
     parser.add_argument("--foot-lock", action="store_true", help="Also build and compare a second local profile")
     parser.add_argument("--output", type=Path, required=True, help="New directory for the stage and release files")
     args = parser.parse_args()
     editors = [editor.resolve(strict=True) for editor in args.editor]
-    root, job = args.output.resolve(), args.batch.resolve(strict=True)
-    if root.exists() or root.is_relative_to(job) or root.is_relative_to(BASE):
+    if bool(args.selection) != bool(args.source_root):
+        parser.error("--selection and --source-root must be supplied together")
+    if args.output.anchor.startswith(("//", "\\\\")) or any(":" in p for p in args.output.absolute().parts[1:]):
+        parser.error("Use a new local output directory")
+    root = args.output.resolve()
+    if args.output.absolute() != root or root.exists() or root.is_relative_to(BASE):
         parser.error("Use a fresh output directory outside the engine and source job")
-    delivery = produce(job, root, editors[0])
+    selection, job = None, None
+    if args.selection:
+        from verify_motion_selection import Selection
+        selection = Selection(args.selection, args.source_root, NAMES)
+        if args.foot_lock and any(item["fidelity"] == "contains_estimated_pose"
+                                  for item in selection.evidence["actions"]):
+            parser.error("Foot-lock comparison requires original motion without estimated video poses")
+        input_root = selection.root
+    else:
+        job = args.batch.resolve(strict=True)
+        input_root = job
+    if root.is_relative_to(input_root):
+        parser.error("The output must be outside the read-only source")
+    delivery = produce(job, root, editors[0], selection=selection)
+    if selection:
+        selection.check()
     finish(root, editors, delivery)
     if args.foot_lock:
         from verify_editor_foot_lock import exercise
         exercise(root, editors, delivery)
+    if selection:
+        selection.check()
 
 
 if __name__ == "__main__":

@@ -216,3 +216,25 @@ Godot 原生 Walk 动作在正面、44° 和 88° 机位分别生成无信息层
 ```
 
 这个特定回归样例要求普通试镜和仅首尾检查均推荐 01，改为逐帧位置验收后只有 02 合格，最大偏差不超过图表量程 30 厘米。条件不符时脚本报错，不会生成结论相反的演示。生成目录中的 `Ruyi-Motion-2.0-Route-Godot.zip` 为独立工程。用数字 1、2 跳到峰值帧，用鼠标拖动任意误差图定位两边对应动作。录制演示时设置 `--fixed-fps 30 --quit-after 330 -- --capture`。一般项目的自定义位置验收使用 `motion_audition` 的 `criteria.trajectoryXZ`。
+
+## 9. 将 HyperLink 的五个已选动作交给独立角色工程
+
+在 Motion 源码目录执行。不同动作可以取自同一任务的不同候选，也可以来自多个任务。指定本机 Motion 的 `studio` 目录、已经确认的清单和新的输出位置。无需打开工作台数据库或用户的游戏工程。
+
+```powershell
+& $python -I -B -X utf8 verify_motion_five.py --source-root 'D:\Motion\studio' --selection 'D:\Review\selected-five.json' --editor $godot --output 'D:\Review\Selected'
+```
+
+清单使用 UTF-8 JSON，顶层只有 `schema` 和 `actions`。`schema` 固定为 `ruyi.motion.selection.v1`。`actions` 为五个不同主件的记录，依次使用 Idle、Walk、Run、Stop、Turn 播放。清单本身的顺序不限。每条记录只有以下三项。
+
+| 字段 | 内容 |
+| --- | --- |
+| `name` | 对应上述动作名，区分大小写，每个名字各一次 |
+| `path` | 相对于 `studio` 的主件路径。生成任务形如 `jobs/<任务号>/02/motion.npz`，独立导出为 `jobs/<任务号>/motion.npz`。任务号由 32 个小写十六进制字符组成 |
+| `sha256` | 选片时确认的该主件的 64 位小写十六进制 SHA-256，不在交付时以磁盘现值替换 |
+
+脚本按主件范围复核已完成任务的原始交付摘要、候选归属及实际内容，辅助预览不参与本次验收。主件需为 30 fps 的人形动画。清单内禁止绝对路径、盘符、反斜杠、回退路径、符号链接和目录联接。来源目录只读。输入发生变化、清单重复、输出已存在或位于来源目录时停止。
+
+新建的演示项目内会生成原创蒙皮角色和独立授权，再依次导入五段、组装播放、修订 Walk 循环和重复组装。独立回读确认另外四段命名动作的原生关键帧哈希均未变化。Walk 应有真实行进位移和足够长的首尾混合区间。这里检验的是交付与修订流程，不能替代对动作意图和场景约束的验收。
+
+分享 `Ruyi-Motion-2.0-Five-Godot.zip` 即可。`verification.json` 中的 `selection` 记录清单摘要、各动作来源摘要、主件保真度、帧数及候选序号，独立主件的序号为空。原始路径、授权和缓存不进入工程包。选片清单使用 `--selection` 和 `--source-root`，原有独立批次使用 `--batch`。两种方式都支持多版本 `--editor` 和第 7 节的 `--foot-lock`。包含视频估计姿态的清单不启用脚锁。
