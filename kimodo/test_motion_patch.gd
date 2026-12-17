@@ -31,6 +31,7 @@ func read_clip(actor: Node3D, spec: Dictionary) -> Dictionary:
 	var names := []
 	var ids := []
 	var channels := {}
+	var detailed := bool(spec.get("details", false))
 	for track in anim.get_track_count():
 		var name := String(anim.track_get_path(track).get_subname(0))
 		var index := bones.find_bone(name)
@@ -48,16 +49,21 @@ func read_clip(actor: Node3D, spec: Dictionary) -> Dictionary:
 			return {}
 		var all_keys := PackedByteArray()
 		var frozen := PackedByteArray()
+		var frame_hashes := []
 		for f in count:
 			var time := anim.track_get_key_time(track, f)
 			if absf(time * FPS - f) > .001:
 				return {}
 			var data := var_to_bytes([time, anim.track_get_key_value(track, f), anim.track_get_key_transition(track, f)])
 			all_keys.append_array(data)
+			if detailed:
+				frame_hashes.append(digest(data))
 			if f <= int(spec.startFrame) or f >= int(spec.endFrame) - 1:
 				frozen.append_array(data)
 		channels[key] = {"all": digest(all_keys), "protected": digest(frozen),
 				"interpolation": anim.track_get_interpolation_type(track)}
+		if detailed:
+			channels[key].frameHashes = frame_hashes
 	var wrist := bones.find_bone("RightHand")
 	if names.size() != 21 or wrist < 0:
 		return {}
@@ -72,13 +78,21 @@ func read_clip(actor: Node3D, spec: Dictionary) -> Dictionary:
 		bones.force_update_all_bone_transforms()
 		var positions := []
 		var rotations := []
+		var global_arm := {}
 		for id in ids:
 			var q := bones.get_bone_pose_rotation(id)
 			rotations.append([q.x, q.y, q.z, q.w])
 			positions.append(xyz(bones.to_global(bones.get_bone_global_pose(id).origin)))
+			if detailed:
+				var name := String(bones.get_bone_name(id))
+				if name in ["RightShoulder", "RightUpperArm", "RightLowerArm", "RightHand"]:
+					var orientation := (bones.global_basis * bones.get_bone_global_pose(id).basis).get_rotation_quaternion()
+					global_arm[name] = [orientation.x, orientation.y, orientation.z, orientation.w]
 		var palm := bones.to_global(bones.get_bone_global_pose(wrist) * PALM)
 		positions.append(xyz(palm))
 		samples.append({"points": positions, "rotations": rotations})
+		if detailed:
+			samples[-1].armWorld = global_arm
 		if f + 1 < count:
 			player.advance(1. / FPS)
 	return {"channels": channels, "names": names, "samples": samples}
@@ -88,7 +102,10 @@ func check() -> void:
 	quit(1)
 	var spec: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://patch.json"))
 	var report := {"engine": Engine.get_version_info().string}
-	for name in ["Original", "Patched"]:
+	var names := ["Original", "Patched"]
+	if spec.sha256.has("Adjusted"):
+		names.append("Adjusted")
+	for name in names:
 		var file: String = "res://" + name + ".tscn"
 		if FileAccess.get_sha256(file) != spec.sha256[name]:
 			push_error("Changed native scene ", name)
@@ -106,5 +123,5 @@ func check() -> void:
 		return
 	output.store_string(JSON.stringify(report, "", true, true))
 	output.close()
-	print("Native patch trace ", int(spec.frames), " frames on both clips")
+	print("Native patch trace ", int(spec.frames), " frames on ", names.size(), " clips")
 	quit(0)
