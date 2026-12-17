@@ -186,16 +186,32 @@ tool("kimodo_review", "Retarget video, motion.json or Kimodo NPZ with Blender. P
 tool("kimodo_score", "Rank SOMA NPZ samples by cosine similarity to an English prompt using local TMR. Poll status.",
      {"text": string("One motion description"), "motions": array(FILE, 32),
       "device": enum("auto", "cuda", "cpu")}, ["text", "motions"])
+XYZ = dict(type="array", minItems=3, maxItems=3, items=number(-10000, 10000, "number"))
+SCENE = dict(array(dict(
+    type="object", required=["joint", "mode"], additionalProperties=False,
+    properties=dict(joint=enum("left-hand", "right-hand", "left-foot", "right-foot", "pelvis"),
+                    mode=enum("contact", "avoid"), startFrame=number(0, 9599), endFrame=number(1, 9600),
+                    position=XYZ, boxMin=XYZ, boxMax=XYZ, radiusMetres=number(0, .25, "number"),
+                    toleranceMetres=number(0, .25, "number")),
+    oneOf=[{"required": ["boxMin", "boxMax"], "not": {"required": ["position"]}},
+           {"required": ["position"], "properties": {"mode": {"const": "contact"}, "radiusMetres": {"const": 0}},
+            "not": {"anyOf": [{"required": ["boxMin"]}, {"required": ["boxMax"]}]}}]), 24),
+    description="Static Y-up metres. Contact a world position, or contact/avoid a box with an optional joint "
+                "radius. Zero-based [startFrame,endFrame) on the source for analysis or output for editing. "
+                "Only named joints are tested. Inspect scene_constraints even for a completed job.")
+REPAIR_SCENE = dict(BOOL, default=False, description="Try bounded human wrist/ankle IK for scene constraints. "
+                    "Corrections up to 8 cm. Pelvis and G1 are diagnostic only. Existing target keys take priority.")
 tool("motion_analyze", "Measure a Kimodo NPZ without changing it. CPU only. Optional limits, loop closure and "
      "wrist/ankle target checks (metres, Y up, absolute source frames). Poll kimodo_status. "
      "A done report may contain failed or inconclusive checks.", {
-         **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND, "targets": TARGETS,
+         **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND, "targets": TARGETS, "scene": SCENE,
          "limits": dict(type="object", minProperties=1, additionalProperties=False,
                         properties={k: number(0, upper, "number") for k, upper in LIMITS.items()})}, ["source"])
 tool("motion_loop", "Create a 30 fps loop from one Kimodo NPZ. Matches endpoint poses and velocities. "
      "Includes one terminal closure key. inPlace removes horizontal drift. travel keeps it. "
      "Optional source window search at 30 fps only. Poll kimodo_status.", {
          **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND,
+         "scene": SCENE, "repairScene": REPAIR_SCENE,
          "repair": REPAIR, "lockFeet": FOOT_LOCK,
          "blendFrames": number(3, 120), "searchFrames": number(0, 60), "expectedFrames": number(6, 3600),
          "unreal": BOOL, "blender": BOOL, "rootMotion": enum("travel", "inPlace", "pelvis")}, ["source", "loopMode"])
@@ -211,6 +227,7 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
              required=["source"], additionalProperties=False), 24),
          "blendFrames": number(3, 120), "alignHeading": BOOL, "stabilizeFeet": BOOL,
          "phaseSearchFrames": dict(number(0, 30), description="Search within the overlap for a better fade phase. Preserves length."),
+         "scene": SCENE, "repairScene": REPAIR_SCENE,
          "repair": REPAIR, "lockFeet": FOOT_LOCK,
          "repairSeams": dict(BOOL, default=False, description="Explicitly reduce excess horizontal acceleration "
                              "inside overlaps. May change root position up to 0.20 m. Protects target windows and support."),
@@ -222,6 +239,10 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
          "unreal": BOOL, "blender": BOOL,
          "rootMotion": dict(enum("travel", "inPlace", "pelvis"),
                             description="UE only: moving root (default), stationary, or pelvis travel.")}, ["clips"])
+for operation in ("motion_compose", "motion_loop"):
+    TOOLS[operation]["inputSchema"].update({
+        "if": {"required": ["repairScene"], "properties": {"repairScene": {"const": True}}},
+        "then": {"required": ["scene"]}})
 tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns relative artifact names. "
      "Only for recovery, scope=masters derives a separate receipt for all motion NPZ masters. Other outputs "
      "remain unverified. Rebuild previews using kimodo_review with expectedSources.",
