@@ -122,7 +122,8 @@ def master_receipt(job, status, digest):
                 or fingerprint(job, a["path"]) != dict(bytes=a["bytes"], sha256=a["sha256"])):
             raise ValueError("Master changed")
     checks = [c for c in manifest["checks"] if c["name"] in (
-        "seam_sliding", "numerical_quality", "outside_unchanged", "unselected_unchanged", "effector_targets")]
+        "seam_sliding", "numerical_quality", "outside_unchanged", "unselected_unchanged", "effector_targets",
+        "preview_unavailable")]
     checks.extend([dict(name="artifact_integrity", status="passed"),
                    dict(name="master_integrity", status="passed"),
                    dict(name="auxiliary_integrity", status="not_verified")])
@@ -331,7 +332,8 @@ def describe(job, operation, args, result, hashes):
                 index = item["candidate"]
                 if result.get("candidates"):
                     candidate = result["candidates"][index-1]
-                    if candidate["candidate"] != index:
+                    if (candidate["candidate"] != index
+                            or candidate.get("sha256", item["sha256"]) != item["sha256"]):
                         raise ValueError("Generated sample identity changed")
                     item.update({k: candidate[k] for k in ("seed", "batch", "sample", "batchSize", "metrics")})
                     item.update({k: candidate[k] for k in ("profile", "generationFingerprint") if k in candidate})
@@ -390,7 +392,13 @@ def describe(job, operation, args, result, hashes):
         manifest["quality"] = result["quality"]
         checks.append(dict(name="numerical_quality", status="passed" if result["quality"]["passed"] else "partial"))
     if result.get("reviewUnavailable"):
-        checks.append(dict(name="preview_unavailable", status="not_verified", **result["reviewUnavailable"]))
+        failure = result["reviewUnavailable"]
+        has_master = any(a["role"] == "master" and a.get("candidate") == failure["candidate"] for a in items)
+        if (operation != "kimodo_generate" or not args.get("review") or review
+                or failure["candidate"] != args.get("reviewCandidate", 1)
+                or failure["reason"] != ("preview_failed" if has_master else "candidate_not_accepted")):
+            raise ValueError("Preview failure does not match the requested candidate")
+        checks.append(dict(name="preview_unavailable", status="not_verified", **failure))
     if operation == "kimodo_generate" and "replaceRange" in result:
         manifest["replaceRange"] = result["replaceRange"]
         checks.append(dict(name="outside_unchanged", status="passed"))

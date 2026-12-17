@@ -192,8 +192,20 @@ def generate(job, args, progress):
         else:
             progress("Blender")
             texts = [s["text"] for s in args["segments"]]
-            with timed(progress, "previewMs"):
-                result["review"] = review(job, job / f"{index:02d}/motion.npz", {"description": " ".join(texts)[:240]})
+            master = job / f"{index:02d}/motion.npz"
+            digest = rlink.sha256(master)
+            try:
+                with timed(progress, "previewMs"):
+                    result["review"] = review(job, master, {"description": " ".join(texts)[:240]})
+            except InterruptedError:
+                raise
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+                # The optional renderer can fail after acceptance and export. Keep its
+                # diagnostics local and still require an intact primary delivery.
+                traceback.print_exc()
+                if rlink.sha256(master) != digest:
+                    raise ValueError("The reviewed master changed during rendering")
+                result["reviewUnavailable"] = dict(candidate=index, reason="preview_failed")
     return result
 
 
@@ -315,7 +327,7 @@ def _publish_generated(job, draft, args):
             metrics = measure(single, span)
         config = dict(base_config, **provenance)
         profile = motion_profile(single, skeleton(single["local_rot_mats"].shape[1]), draft["fps"])
-        candidate = dict(candidate=i+1, metrics=metrics, profile=profile,
+        candidate = dict(candidate=i+1, sha256=rlink.sha256(folder / "motion.npz"), metrics=metrics, profile=profile,
                          generationFingerprint=rlink.delivery_digest(config), **provenance)
         candidates.append(candidate)
         save(folder / "meta.json", {**meta, **candidate, "generationConfig": config,
@@ -363,6 +375,9 @@ def review(job, path, args):
             raise ValueError("Invalid motion library")
         report = read(folder / "report.json")
         summary = report["summary"]
+        if (type(summary["frameCount"]) is not int or not 1 <= summary["frameCount"] <= 240
+                or not 1 <= summary["fps"] <= 240):
+            raise ValueError("Invalid preview frame count or rate")
         summary["sourceSha256"] = rlink.sha256(folder / local)
         # The proxy worker interpolates NPZ positions at the requested times.
         # Report all contributing original frames, clamped for the last sample.
@@ -378,7 +393,10 @@ def review(job, path, args):
         staging = folder / "publish"
         staging.mkdir()
         for name in ("motion.json", "animation.blend", "review.mp4", "report.json"):
-            (folder / name).replace(staging / name)
+            item = folder / name
+            if item.resolve(strict=True) != item or not item.is_file() or item.stat().st_size == 0:
+                raise ValueError("Missing or empty preview output")
+            item.replace(staging / name)
         if (job / "cancel").exists():
             raise InterruptedError()
         target.parent.mkdir(exist_ok=True)
@@ -504,9 +522,15 @@ def work(job):
             preview = any(item["role"] == "preview" for item in manifest["artifacts"])
             manifest["timing"] = progress.snapshot(preview)
             done = dict(id=job.name, state="done", result=result, files=files, rlink=manifest, timing=manifest["timing"])
-            if req["name"] == "kimodo_generate" and result.get("quality", {}).get("passed") is False:
-                done.update(state="partial", code="motion.partial",
-                            message="Quality target not reached. Only accepted candidates were saved. Select explicitly.")
+            if req["name"] == "kimodo_generate":
+                notices = []
+                if result.get("quality", {}).get("passed") is False:
+                    notices.append("Quality target not reached.")
+                if result.get("reviewUnavailable"):
+                    notices.append("Requested preview unavailable. Rebuild it separately with kimodo_review.")
+                if notices:
+                    done.update(state="partial", code="motion.partial",
+                                message=" ".join(notices + ["Select a verified motion master explicitly."]))
             save(job / "delivery.json", dict(sha256=rlink.delivery_digest(done)))
             save(status, done)
     except InterruptedError:

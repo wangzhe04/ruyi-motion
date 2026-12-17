@@ -33,6 +33,7 @@
 
 - 达到目标为 `done`。预算用尽仍有部分合格为 `partial`，错误码 `motion.partial`，须由用户明确挑选。零份合格返回 `failed`。整批严格模式沿用全过才交付的约定。
 - `rlink.quality` 包含 `acceptedCount`、`targetAccepted`、`totalSamples`、`accepted`、每轮指标和各候选的 `failedLimits`。只发布通过数值门槛的样本。未产出指定的审片编号时标明 `preview_unavailable`，不会替换为别的候选。
+- 若已经导出完整主件，但随后自动审片失败，返回 `partial`、`motion.partial`。检查 `preview_unavailable` 的 `candidate` 与 `reason`。其中 `preview_failed` 表示该主件通过完整性核验但未能渲染，`candidate_not_accepted` 表示没有交付该编号。自动审片失败并不改变已测得的数值质量结果。可以明确选择已核验的主件并发起新的 `kimodo_review`。取消、主件变动和独立审片失败不会被当作部分交付。
 - 连续接触由脚踝和脚趾四条通道分别判定。每个连续区间记录相对落点的最大偏移、路径总长、末帧净位移，再分别取各区间的最大值。腾空会断开区间。`maxContactDriftMetres` 检查最大偏移，`maxContactPathMetres` 检查累计移动，`maxContactStepMetres` 检查单步。缺少连续接触时返回 null，请求了相关门槛的样本将判为不合格。
 - 只在提供世界 Y 坐标的 `groundMetres` 时测量 `maxPenetrationMetres`。此处检查足部关节点，尚未覆盖角色鞋底网格。根加速度以 m/s² 表示，峰值关节角速度以度/秒表示。局部改动仅评估变化窗口和前后各一帧。
 
