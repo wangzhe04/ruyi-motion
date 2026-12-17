@@ -118,7 +118,7 @@ def indices(names, parents, mapping):
     return by_role
 
 
-def profile(marker, character, probe, overrides, root_motion):
+def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False):
     """Capture an immutable local profile. Re-probe only when the owner grants it again."""
     if root_motion not in ("travel", "inPlace") or not isinstance(overrides, dict):
         raise ValueError("Choose travel or inPlace and a role-to-bone JSON object")
@@ -146,11 +146,17 @@ def profile(marker, character, probe, overrides, root_motion):
                                          "skeleton", "skinnedMeshes")}
     values.update(mapping=mapped, character=character, resources=files, rootMotion=root_motion,
                   up=probe.get("up", [0., 1., 0.]), metresPerUnit=probe.get("metresPerUnit", 1.))
+    if foot_lock:
+        if foot_lock is not True or root_motion != "travel":
+            raise ValueError("Foot lock is only available on traveling characters")
+        values["footLock"] = True
     frame(rest_pose(values)[0], idx, values["up"])
     return dict(values, profile=rlink.delivery_digest(values))
 
 
 def validate(marker, rig):
+    if "footLock" in rig and (rig["footLock"] is not True or rig["rootMotion"] != "travel"):
+        raise ValueError("Invalid foot lock profile")
     if (rig.get("profile") != rlink.delivery_digest({k: v for k, v in rig.items() if k != "profile"})
             or rig["character"] not in rig["resources"] or
             any(rlink.sha256(project_path(marker, name)) != digest for name, digest in rig["resources"].items())):
@@ -255,7 +261,7 @@ def support_height(labels, dst, parents, rest, bind, poses, delta, up, metres):
     return offset, evidence
 
 
-def retarget(data, sk, rig, samples):
+def retarget(data, sk, rig, samples, *, source=None):
     """Transfer global rotations, then solve target local tracks and independent sample poses."""
     import numpy as np
     from scipy.spatial.transform import Rotation
@@ -321,6 +327,10 @@ def retarget(data, sk, rig, samples):
     if parent >= 0:
         delta = (delta @ bind[parent]) / scales[parent]
     origin = np.asarray(rig["positions"][hip]) + delta
+    lock = None
+    if rig.get("footLock"):
+        from motion_editor_foot_lock import stabilize
+        tracks, lock = stabilize(data, sk, rig, source, dst, p, bind, poses, origin, tracks)
 
     # This FK is computed in Python against the probed rig. Godot re-evaluates the
     # native tracks on the real scene and compares positions and rotations after reload.
@@ -340,9 +350,12 @@ def retarget(data, sk, rig, samples):
                          "rotations": Rotation.from_matrix(rotations).as_quat().tolist()})
     report = dict(profile=rig["profile"], mapped=len(tracks), scale=ratio, rootMotion=rig["rootMotion"],
                   skinnedMeshes=rig["skinnedMeshes"], **height)
-    return dict(character=rig["character"], skeleton=rig["skeleton"], names=rig["names"], parents=parents,
-                tracks=[dict(index=i, rotations=q.tolist()) for i, q in tracks.items()], root=hip,
-                origin=origin.tolist(), expected=expected, targetRig=report)
+    result = dict(character=rig["character"], skeleton=rig["skeleton"], names=rig["names"], parents=parents,
+                  tracks=[dict(index=i, rotations=q.tolist()) for i, q in tracks.items()], root=hip,
+                  origin=origin.tolist(), expected=expected, targetRig=report)
+    if lock is not None:
+        result["footLock"] = lock
+    return result
 
 
 def playback_axes(rig):

@@ -294,6 +294,19 @@ class NativeEditors(unittest.TestCase):
                       actions=actions, blendFrames=6, expectedSources=pins)
         with self.assertRaises(RuntimeError):
             self.tool("motion_editor_inspect", project="stationary", asset=asset)
+        self.assertNotIn("footLock", report["targetRig"])
+        editor.bind("locked", "godot", marker, binary=Path(GODOT), writable=True,
+                    character="res://Walker.tscn", foot_lock=True)
+        locked = self.tool("motion_editor_inspect", project="locked")
+        self.assertTrue(locked["targetRig"]["footLockEnabled"])
+        self.assertNotEqual(locked["targetRig"]["profile"], report["targetRig"]["profile"])
+        with self.assertRaises(RuntimeError):
+            self.tool("motion_editor_import", source=self.source, project="locked",
+                      expectedSources={self.source: self.sha}, expectedRevision=locked["revision"],
+                      verifyOnlyId=first["id"], idempotencyKey=uuid.uuid4().hex)
+        locked_result = self.import_character("locked")["rlink"]["editor"]["targetRig"]
+        self.assertEqual(locked_result["footLock"]["reason"], "no_sustained_contact")
+        self.assertIsNone(locked_result["footLock"]["afterDriftMetres"])
         self.assertEqual(link.sha256(original), digest)
         original.write_text(original.read_text("utf8") + "\n; changed profile\n", encoding="utf8")
         with self.assertRaisesRegex(RuntimeError, "profile changed"):

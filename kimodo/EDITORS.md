@@ -51,6 +51,20 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 
 配置只保存在本机，工程入口、角色、直接引用的本地资源或授权变化可能需要复核。角色或其登记的依赖发生变化时，先核对并重新授权。暂不支持负比例、非均匀缩放或剪切的骨骼参考变换、缺少有效蒙皮权重的角色、G1 机器人和骨骼层级冲突的映射。
 
+### 可选的目标角色脚锁
+
+默认沿用原重定向结果。要试用足部稳定，可在本地给同一角色登记独立的写入别名。它只适用于 `travel` 模式。授权时加入 `--foot-lock` 会产生不同的角色配置摘要。MCP 不能打开此选项，也不能用新授权认领原别名下的文件。再次导入生成新资产，已有授权、角色和动画原件均保留。
+
+```powershell
+& $python -I -X utf8 motion_editor.py grant hero_lock godot "D:\Game\project.godot" --editor "D:\Godot\Godot_v4.7.2-stable_win64.exe" --character res://Characters/Hero.tscn --root-motion travel --foot-lock --trust-and-write
+```
+
+只有同一踝或脚趾连续至少 4 帧有支撑、目标漂移超过 5 毫米且比按腿长缩放的源漂移多出 2 毫米以上时才尝试调整。按源接触期间的每步位移修正目标水平轨迹，保留转身时有意的脚掌活动。双骨 IK 只调整支撑腿大腿、小腿和脚的旋转，保留脚掌朝向、垂直高度和髋部路径。单键修正不超过 3 厘米和 5°，相邻修正差不超过 1 厘米和 2°。
+
+首末帧、循环边界速度、接缝、显式目标与空间和场景约束窗口受到保护。原地、含估计姿态或生物力学检查的源片不主动修正。任何持续支撑段的水平峰值、最大单步偏移或累计路径变差时放弃相关提案。整片最大漂移改善不足 0.5 毫米时恢复原动作。只有原生回读也确认改善后才报告成功。
+
+`rlink.editor.targetRig.footLock` 包含 `status`、`reason`、实际调整的帧数和支撑区间数、修正位移与角度上界。仅 `applied` 表示应用。证据不足或无需处理时为 `skipped`，提案未通过复评为 `rejected`。`beforeDriftMetres` 取未修正的目标规划，`afterDriftMetres` 取最终引擎回读，可有数值舍入差异。没有持续接触时两者留空。
+
 ## 2. 在如意中使用
 
 > 把刚才确认的完整动作拼接成片导入 game 工程。先核对工程版本和主文件，再创建一个新的原生动画。结束后检查真实回读结果，记录抽查帧和生成的资产名。
@@ -150,7 +164,7 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 ```powershell
 $env:RUYI_TEST_GODOT = 'D:\Godot\Godot_v4.7.2-stable_win64.exe'
 $env:RUYI_TEST_BLENDER = '1'
-& $python -I -B -X utf8 -c "import os,sys,unittest; sys.path.insert(0,os.getcwd()); unittest.main(module=None,argv=['unittest','test_motion_editor','test_motion_editor_rig','test_motion_editor_comparison','test_motion_editor_native'],verbosity=2)"
+& $python -I -B -X utf8 -c "import os,sys,unittest; sys.path.insert(0,os.getcwd()); unittest.main(module=None,argv=['unittest','test_motion_editor','test_motion_editor_rig','test_motion_editor_comparison','test_motion_editor_foot_lock','test_motion_editor_capture','test_motion_editor_native'],verbosity=2)"
 ```
 
 工作台仓库的联调命令另测权限、缺失授权、错误版本和回执存储。请将占位符替换为**测试注册目录**和该安装里的实际 ID。

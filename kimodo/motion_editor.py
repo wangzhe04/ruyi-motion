@@ -199,11 +199,14 @@ def validate(grant):
 
 
 def bind(alias, engine, marker, *, binary=None, mesh=None, writable=False, character=None,
-         skeleton=None, mapping=None, root_motion=None):
+         skeleton=None, mapping=None, root_motion=None, foot_lock=False):
     """Only invoked by the owner's local CLI, never routed from MCP."""
     path = grant_file(alias)
     if path.exists():
         raise FileExistsError("Alias exists. Revoke locally before replacing a grant.")
+    if type(foot_lock) is not bool or foot_lock and (
+            engine != "godot" or not character or not writable or root_motion not in (None, "travel")):
+        raise ValueError("Foot lock requires a writable Godot character with travel root motion")
     grant = dict(marker=str(marker.resolve(strict=True)), engine=engine, write=writable, nonce=uuid.uuid4().hex)
     if engine == "ue":
         grant["mesh"] = mesh or "/Game/Characters/Mannequins/Meshes/SKM_Manny"
@@ -232,7 +235,7 @@ def bind(alias, engine, marker, *, binary=None, mesh=None, writable=False, chara
         if before != (rlink.sha256(marker), rlink.sha256(source)):
             raise ValueError("Character changed during profile capture")
         grant["rig"] = rig.profile(marker, character, result, {} if mapping is None else mapping,
-                                   root_motion or "travel")
+                                   root_motion or "travel", foot_lock=foot_lock)
         validate(grant)
     elif any(v is not None for v in (skeleton, mapping, root_motion)):
         raise ValueError("Specify --character for Godot retargeting")
@@ -272,6 +275,8 @@ def project_state(alias, grant, ignore=None):
         rig = grant["rig"]
         result["targetRig"] = dict(profile=rig["profile"], mapped=len(rig["mapping"]),
                                    rootMotion=rig["rootMotion"], skinnedMeshes=rig["skinnedMeshes"])
+        if rig.get("footLock"):
+            result["targetRig"]["footLockEnabled"] = True
         result["collections"] = [Path(name).stem for _, name, _ in stamp.get("sets", [])[:16]]
     return result
 
@@ -446,8 +451,9 @@ def prepare(tmp, request, hashes, master, job, grant):
         rig = grant["rig"]
         if joints == 34:
             raise ValueError("Cannot retarget G1 to a humanoid character")
-        result = character.retarget(data, sk, rig, request["samples"])
+        result = character.retarget(data, sk, rig, request["samples"], source=status)
         comparison = Comparison(data, sk, rig, result)
+        comparison.foot_lock = result.pop("footLock", None)
         request.update(character=rig["character"], skeleton=rig["skeleton"], comparisonBones=comparison.bones)
         write(tmp / "retarget.json", result)
         return comparison
@@ -584,6 +590,9 @@ def deliver(job, args, progress):
         if "rig" in grant:
             editor["targetRig"] = reloaded["targetRig"]
             editor["targetRig"]["comparison"] = comparison.report(reloaded.pop("comparisonPoints", None))
+            if comparison.foot_lock is not None:
+                from motion_editor_foot_lock import verify
+                editor["targetRig"]["footLock"] = verify(comparison.foot_lock, editor["targetRig"]["comparison"])
         check_asset(editor, job.name)
         write(job / "editor.json", editor)
         if verify_only:
@@ -819,6 +828,8 @@ def main():
     grant.add_argument("--skeleton", help="Skeleton3D path relative to the root of the character scene")
     grant.add_argument("--mapping", type=Path, help="Local JSON object overriding role-to-bone matching")
     grant.add_argument("--root-motion", choices=["travel", "inPlace"])
+    grant.add_argument("--foot-lock", action="store_true",
+                       help="Opt in to bounded contact stabilization on a traveling Godot character")
     grant.add_argument("--trust-and-write", action="store_true", help="Allow local editor execution and new assets")
     sub.add_parser("revoke").add_argument("alias")
     sub.add_parser("list")
@@ -833,7 +844,7 @@ def main():
     if args.action == "grant":
         bind(args.alias, args.engine, args.marker, binary=args.editor, mesh=args.mesh, writable=args.trust_and_write,
              character=args.character, skeleton=args.skeleton, mapping=read(args.mapping) if args.mapping else None,
-             root_motion=args.root_motion)
+             root_motion=args.root_motion, foot_lock=args.foot_lock)
     elif args.action == "revoke":
         grant_file(args.alias).unlink()
     elif args.action == "mapping":
