@@ -189,6 +189,33 @@
 | `sidewaysMinFraction` | 逐帧将水平位移投影到当前髋部横轴，取有向和的绝对值除以总水平路径长度，范围 0 到 1。没有水平路径时未知 |
 | `absTurnMinDegrees` | 展开髋部水平朝向后的净转角绝对值，单位度，左右均可。指定方向请使用原有 `turnMinDegrees` 或 `turnMaxDegrees` |
 
+## 实测角色是否沿路径到达指定位置
+
+确认 `kimodo_info.rlink.capabilities.trajectoryXZ` 为 true 后，可在 `motion_audition` 的 `criteria.trajectoryXZ` 指定位置硬条件。下例要求在第 12、30、59 帧经过三个位置，并在这段时间内始终贴近按帧号插值得到的折线。角色可以沿任意方向移动。
+
+```json
+{
+  "motions":["inbox/move-a.npz","inbox/move-b.npz"],
+  "sourceFps":30,
+  "criteria":{"trajectoryXZ":{
+    "mode":"linear",
+    "toleranceMetres":0.08,
+    "points":[
+      {"frame":12,"x":1.5,"z":-0.6},
+      {"frame":30,"x":0.7,"z":-0.6},
+      {"frame":59,"x":0.7,"z":-1.9}
+    ]
+  }}
+}
+```
+
+- `points` 接受 1 至 64 个按源帧号严格递增的目标点，帧号可填 0 至 9599 的整数，实际范围取决于可读取的源片长度。`sourceFps` 声明源片帧率，定位时不重采样。X、Z 为 Y 向上的主件世界坐标，单位米，各取 −10000 至 10000。保留原始起点和坐标轴，不自动对齐、翻转、缩放或假定角色朝 +Z。若场景使用另一原点、方向或单位，请先将目标换算到主件坐标系。
+- `keys` 只检查明确给出的帧。只想检查终点时可只给一个点。`linear` 依相邻点的帧号对 X、Z 分段线性插值，逐帧检查从首点到末点的闭区间，不外推。单点时两种模式等价。此项不检查 Y 高度、帧间曲线或角色各部位的通行空间，可另加 `space`、`scene` 或 `carriedBox`。
+- 验收使用成片 NPZ 的 `root_positions`，即随原始局部旋转一起用于正向运动学（FK）的根平移。`kimodo_generate` 的 `constraints` 中，`type="root2d"` 条目用 `smooth_root_2d` 指定生成条件。NPZ 中保存的 `smooth_root_pos` 也是平滑轨迹。两者均不能证明成片的根节点已准确到位。脚步和重心摆动可能使实测位置偏离平滑目标，即使关键点准确，两点之间也可能绕行。
+- `metrics.trajectoryErrorMetres` 是逐帧实测 XZ 与同帧目标的最大欧氏距离，`trajectoryPeakFrame` 为首个最大误差帧，`trajectoryMeasuredFrames` 是已检查的帧数。误差大于 `toleranceMetres`（允许 0 至 1000 米）时触发 `review_trajectory`，`issues[].frames` 给出峰帧的右开区间。容差为零要求数值严格相等，应考虑文件精度和表演需求。若目标超出片长，此项为 `inconclusive`，误差和峰帧为 null，计数为零，不对残缺路径判合格。
+
+实测一条 60 帧 SOMA 走路样本时，取原始首尾坐标作目标，`keys` 误差为零。相同两点改用 `linear`，第 13 帧相对直线路径偏离约 10.38 厘米。把样本自带的平滑轨迹逐帧作为目标时，实际根平移与其最大差异约 8.68 厘米。示例用于说明不同验收口径，项目容差由具体镜头决定。
+
 ## 带道具通过狭窄空间
 
 确认 `kimodo_info.rlink.capabilities.carriedBox` 为 true 后，`motion_audition` 的 `criteria.carriedBox` 可测量搬运道具经过障碍的情况。下例检查双腕中点前方沿世界 +Z 偏移 0.3 米的箱子通过两侧门柱。角色本身的碰撞需另设 `space`。

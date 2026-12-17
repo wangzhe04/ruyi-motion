@@ -21,7 +21,7 @@ class PipelineTests(unittest.TestCase):
                          "motion_quality.py", "motion_edit.py", "motion_editor.py", "motion_scene.py",
                          "motion_space.py", "motion_biomechanics.py", "motion_audition.py", "motion_prompt_batch.py",
                          "motion_carried_box.py", "motion_reference_profile.py", "motion_intent.py",
-                         "ruyi_compute.py", "models.json"):
+                         "motion_trajectory.py", "ruyi_compute.py", "models.json"):
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
         self.server = subprocess.Popen([*self.cmd, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -100,7 +100,10 @@ class PipelineTests(unittest.TestCase):
         approved[:, 68] = Rotation.from_euler("x", np.linspace(0., 1., 61)[:, None]).as_matrix()
         np.savez(reference, local_rot_mats=approved, root_positions=np.tile([0., .88, 0.], (61, 1)))
         digest = hashlib.sha256(reference.read_bytes()).hexdigest()
-        checks = dict(motions=["inbox/pose.npz"], briefId="a"*64, criteria=dict(speedMin=.01, endSpeedMax=.09),
+        route = dict(mode="linear", toleranceMetres=.0001,
+                     points=[dict(frame=0, x=0., z=0.), dict(frame=60, x=.12, z=0.)])
+        checks = dict(motions=["inbox/pose.npz"], briefId="a"*64,
+                      criteria=dict(speedMin=.01, endSpeedMax=.09, trajectoryXZ=route),
                       intent="walk",
                       reference="inbox/approved.npz", expectedSources={"inbox/approved.npz": digest},
                       biomechanics=dict(activity="walk", limits=[
@@ -110,6 +113,9 @@ class PipelineTests(unittest.TestCase):
         audition = self.terminal(self.call("motion_audition", **checks))
         self.assertEqual(audition["result"], audition["rlink"]["audition"])
         self.assertEqual(audition["result"]["eligibleCount"], 1)
+        metrics = audition["result"]["candidates"][0]["metrics"]
+        self.assertEqual(metrics["trajectoryMeasuredFrames"], 61)
+        self.assertAlmostEqual(metrics["trajectoryErrorMetres"], 0.)
         self.assertEqual(audition["result"]["intent"], "walk")
         self.assertEqual(audition["result"]["candidates"][0]["intent"]["status"], "conflict")
         self.assertIsNone(audition["result"]["recommendedIndex"])

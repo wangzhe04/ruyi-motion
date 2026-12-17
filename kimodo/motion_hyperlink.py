@@ -26,6 +26,7 @@ def cpu_task(operation, args):
 def audition_support(key):
     dependencies = {"carriedBox": ("motion_carried_box.py", "motion_space.py"),
                     "referenceProfile": ("motion_reference_profile.py", "motion_biomechanics.py"),
+                    "trajectoryXZ": ("motion_trajectory.py",),
                     "motionIntent": ("motion_intent.py",)}
     return "motion_audition" in SUBMIT and all(Path(__file__).with_name(name).is_file()
                                                for name in dependencies[key])
@@ -51,6 +52,7 @@ def capabilities():
                                   carriedBox=audition_support("carriedBox"),
                                   referenceProfile=audition_support("referenceProfile"),
                                   motionIntent=audition_support("motionIntent"),
+                                  trajectoryXZ=audition_support("trajectoryXZ"),
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),

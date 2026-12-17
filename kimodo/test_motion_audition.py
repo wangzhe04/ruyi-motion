@@ -121,6 +121,25 @@ class AuditionTests(unittest.TestCase):
         self.assertEqual(report["eligibleCount"], 2)
         self.assertEqual(report["candidates"][-1]["status"], "inconclusive")
 
+    def test_trajectory_uses_whole_source_window_and_localizes_largest_deviation(self):
+        route = dict(points=[dict(frame=10, x=.2, z=0.), dict(frame=60, x=1.2, z=0.)],
+                     toleranceMetres=.0001, mode="linear")
+        report = self.exercise(criteria=dict(trajectoryXZ=route), sourceFps=60)
+        self.assertEqual((report["status"], report["eligibleCount"], report["recommendedIndex"]), ("passed", 1, 2))
+        passed, short, outside = report["candidates"]
+        self.assertEqual(passed["metrics"]["trajectoryMeasuredFrames"], 51)
+        self.assertAlmostEqual(passed["metrics"]["trajectoryErrorMetres"], 0.)
+        self.assertEqual(short["status"], "inconclusive")
+        self.assertIsNone(short["metrics"]["trajectoryErrorMetres"])
+        self.assertEqual(short["issues"][0]["action"], "missing_evidence")
+        self.assertEqual(outside["metrics"]["trajectoryPeakFrame"], 60)
+        self.assertAlmostEqual(outside["issues"][0]["value"], 1.2)
+        self.assertEqual(outside["issues"][0]["frames"], [60, 61])
+        self.assertEqual(outside["issues"][0]["action"], "review_trajectory")
+        unknown = self.exercise(criteria=dict(trajectoryXZ=dict(route, points=[dict(frame=61, x=0., z=0.)])))
+        self.assertEqual((unknown["status"], unknown["eligibleCount"], unknown["recommendedIndex"]),
+                         ("inconclusive", 0, None))
+
     def test_open_ended_source_specific_intervals(self):
         for family in ("space", "scene"):
             blocker = dict(joint="pelvis", mode="avoid", startFrame=36, radiusMetres=.05,

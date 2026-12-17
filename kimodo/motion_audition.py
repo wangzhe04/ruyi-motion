@@ -55,6 +55,9 @@ CRITERIA["properties"]["grip"] = dict(
 if audition_support("carriedBox"):
     from motion_carried_box import SCHEMA as CARRIED_BOX
     CRITERIA["properties"]["carriedBox"] = CARRIED_BOX
+if audition_support("trajectoryXZ"):
+    import motion_trajectory
+    CRITERIA["properties"]["trajectoryXZ"] = motion_trajectory.SCHEMA
 
 
 def _number(value, rule):
@@ -91,6 +94,9 @@ def validate(args):
     if not isinstance(criteria, dict) or "criteria" in args and not criteria:
         raise ValueError("Expected nonempty criteria")
     for key, bound in criteria.items():
+        if key == "trajectoryXZ" and key in CRITERIA["properties"]:
+            motion_trajectory.validate(bound)
+            continue
         if key == "carriedBox" and key in CRITERIA["properties"]:
             from motion_carried_box import validate as validate_box
             validate_box(bound)
@@ -110,12 +116,14 @@ def validate(args):
             raise ValueError("Reversed audition range")
 
 
-def _measure(data, sk, grip, carried_box=None):
+def _measure(data, sk, grip, carried_box=None, trajectory=None):
     from motion_quality import effector_index
     import numpy as np
     roots = data["root_positions"]
     delta = roots[-1] - roots[0]
     values = dict(displacementMetres=float(np.linalg.norm(delta[[0, 2]])), riseMetres=float(delta[1]))
+    if trajectory is not None:
+        values.update(motion_trajectory.measure(data, trajectory))
     if carried_box is not None:
         from motion_carried_box import measure
         values.update(measure(data, sk, carried_box))
@@ -147,9 +155,10 @@ def _gates(report, criteria):
             limit, direction = limit.get("toleranceMetres", 0.), "max"
             if values.get("carriedBoxPeakFraction"):
                 width = 2
-        elif key == "grip":
-            value = report["measurements"]["gripErrorMetres"]
-            peak = report["measurements"]["gripPeakFrame"]
+        elif key in ("grip", "trajectoryXZ"):
+            prefix = "grip" if key == "grip" else "trajectory"
+            value = report["measurements"][prefix+"ErrorMetres"]
+            peak = report["measurements"][prefix+"PeakFrame"]
             limit, direction = limit["toleranceMetres"], "max"
         else:
             _, _, metric, section, direction = _RULES[key]
@@ -157,9 +166,11 @@ def _gates(report, criteria):
         if value is None or not math.isfinite(value):
             yield dict(metric=key, value=None, limit=limit, action="missing_evidence", frames=None)
         elif (value < limit if direction == "min" else value > limit):
-            action = ("review_intent" if key in _INTENT_RULES else
-                      "review_carried_box" if key == "carriedBox" else "review_grip" if key == "grip"
-                      else "review_loop" if key.startswith("maxLoop") else "review_path")
+            action = {"trajectoryXZ": "review_trajectory", "carriedBox": "review_carried_box",
+                      "grip": "review_grip"}.get(key)
+            if not action:
+                action = ("review_intent" if key in _INTENT_RULES else
+                          "review_loop" if key.startswith("maxLoop") else "review_path")
             yield dict(metric=key, value=value, limit=limit, action=action,
                        frames=None if peak is None else [peak, peak+width])
 
@@ -248,7 +259,7 @@ def audition(job, args, progress):
     def probe(data, sk, rate):
         # Use the same source-rate FK as the hard checks. Curves stay in the
         # worker and are discarded immediately after comparing each clip.
-        values = _measure(data, sk, criteria.get("grip"), criteria.get("carriedBox"))
+        values = _measure(data, sk, criteria.get("grip"), criteria.get("carriedBox"), criteria.get("trajectoryXZ"))
         estimated = estimated_source(path) if intent or signal_names or ref is not None else False
         if intent or signal_names:
             evidence = motion_intent.measure(data, sk, rate, estimated=estimated)
