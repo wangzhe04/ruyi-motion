@@ -215,15 +215,26 @@ tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["
 PROJECT = {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}
 tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "
      "target and recent imported assets. Optionally supply asset to recheck a delivered asset's current bytes. "
-     "No editor launched.", {"project": PROJECT, "asset": {"type": "string", "pattern": "^Ruyi_[0-9a-f]{32}$"}})
+     "No editor launched.", {"project": PROJECT, "asset": {"type": "string", "pattern": "^Ruyi(?:Set)?_[0-9a-f]{32}$"}})
 tool("motion_editor_import", "WRITE to a locally authorized Blender/Godot/UE project. Create a NEW native "
      "asset, reload it in a second process and check poses. Source must be jobs/<id>/motion.npz from "
-     "motion_compose. Pin its SHA-256 in expectedSources. First call motion_editor_inspect for revision. "
+     "motion_compose or motion_loop. Pin its SHA-256 in expectedSources. First call motion_editor_inspect for revision. "
      "Poll kimodo_status. For recovery inspect the current revision, then use verifyOnlyId and a new "
      "request key to verify an existing import without creating a second asset.", {
          "project": PROJECT, "expectedRevision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
          "verifyOnlyId": dict(ID, description="Original motion_editor_import job id, requires editorVerifyOnly capability."),
          "source": FILE}, ["source", "expectedSources", "project", "expectedRevision"])
+tool("motion_editor_playback", "WRITE a new action set into a locally granted Godot project. Supply 2–24 "
+     "imported animations in playback order and bind each editor.json to its SHA-256 using expectedSources. "
+     "First call motion_editor_inspect for revision. Poll kimodo_status.", {
+         "project": PROJECT, "expectedRevision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+         "actions": dict(type="array", minItems=2, maxItems=24, items=dict(
+             type="object", additionalProperties=False, required=["name", "asset", "source"], properties={
+                 "name": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,47}$"},
+                 "asset": {"type": "string", "pattern": "^Ruyi_[a-f0-9]{32}$"},
+                 "source": {"type": "string", "pattern": r"^jobs/[a-f0-9]{32}/editor\.json$"}})),
+         "blendFrames": dict(number(0, 120), default=6)},
+     ["project", "expectedRevision", "actions", "expectedSources"])
 
 
 def info():
@@ -345,6 +356,11 @@ def submit(name, args, expected, job):
             raise ValueError("This editor cannot perform verification-only recovery")
         from motion_editor import authorize
         authorize(args, expected, HOME)
+    elif name == "motion_editor_playback":
+        if not rlink.capabilities()["capabilities"]["editorPlayback"]:
+            raise ValueError("Playback requires an updated editor")
+        from motion_editor import authorize_playback
+        authorize_playback(args, expected, HOME)
     elif name == "kimodo_score":
         for path in args["motions"]:
             source(path, {".npz"})

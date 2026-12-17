@@ -323,6 +323,9 @@ def execute(job, operation, args, progress):
     elif operation == "motion_editor_import":
         from motion_editor import deliver
         result = deliver(job, args, progress)
+    elif operation == "motion_editor_playback":
+        from motion_editor import deliver_playback
+        result = deliver_playback(job, args, progress)
     elif operation == "kimodo_convert":
         path = source(args["source"], {".npz", ".bvh", ".csv"})
         if "from" in args and path.suffix.lower() != EXT[args["from"]]:

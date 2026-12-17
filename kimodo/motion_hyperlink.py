@@ -8,7 +8,7 @@ import tempfile
 
 SCHEMA = "ruyi.hyperlink.v1"
 SUBMIT = ("kimodo_generate", "kimodo_review", "kimodo_convert", "kimodo_score", "motion_compose", "motion_analyze",
-          "motion_editor_import", "motion_loop")
+          "motion_editor_import", "motion_loop", "motion_editor_playback")
 SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 
 # Each worker owns exactly one job and one private copy of its named inputs.
@@ -23,6 +23,8 @@ def capabilities():
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
                                   motionAnalysis=True, phaseSearch=True, motionLoop=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
+                                  editorPlayback=all(hasattr(motion_editor, name) for name in
+                                                     ("authorize_playback", "deliver_playback", "check_playback")),
                                   verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
                                   editorGrants="local", cancel="cooperative"),
                 limits=dict(composeFrames=3600, reviewFrames=240, samples=8, clips=24),
@@ -39,7 +41,7 @@ def sources(args):
     names.extend(args.get("motions", []))
     if "replaceRange" in args:
         names.append(args["replaceRange"]["source"])
-    for group in ("clips", "pins"):
+    for group in ("clips", "pins", "actions"):
         names.extend(item["source"] for item in args.get(group, []))
     return list(dict.fromkeys(names))
 
@@ -116,6 +118,9 @@ def checked_status(job, status):
         if manifest["operation"] == "motion_editor_import":
             from motion_editor import check_asset
             check_asset(manifest["editor"], job.name)
+        elif manifest["operation"] == "motion_editor_playback":
+            from motion_editor import check_playback
+            check_playback(manifest["editor"])
     except (OSError, KeyError, TypeError, ValueError):
         return dict(id=job.name, state="failed", code="motion.artifact_changed",
                     error="An artifact is missing or changed. Inspect the original job before reuse.")
@@ -155,7 +160,7 @@ def outputs(operation, args, result):
             yield from ("motion.ue.json", "Import_Ruyi.py")
         if args.get("blender", True):
             yield from ("skeleton.json", "source.fbx", "full.blend")
-    elif operation == "motion_editor_import":
+    elif operation in ("motion_editor_import", "motion_editor_playback"):
         yield "editor.json"
     elif operation == "motion_analyze":
         yield "analysis.json"
@@ -324,7 +329,7 @@ def describe(job, operation, args, result, hashes):
         manifest["analysis"] = result
         if result["status"] != "measured":
             checks.append(dict(name="analysis_limits", status=result["status"]))
-    if operation == "motion_editor_import":
+    if operation in ("motion_editor_import", "motion_editor_playback"):
         manifest["editor"] = result
         checks.append(dict(name="editor_asset_reload", status="passed"))
     if operation == "kimodo_generate" and "quality" in result:
