@@ -176,6 +176,8 @@ def channel_changes(old, new, masks, spec):
             require(changed.any() and not changed[anchors].any(), "Missing edit or changed rotation anchors")
         frames = np.flatnonzero(changed.any(axis=-1))
         result[key] = dict(protectedBytesEqual=True, anchorsEqual=not changed[anchors].any().item(),
+                           firstInnerKeyEqual=not bool(changed[a+1].any()),
+                           lastInnerKeyEqual=not bool(changed[b-2].any()),
                            maxAnchorComponentDelta=boundary, changedFrames=len(frames),
                            changedWindow=[int(frames[0]), int(frames[-1])+1] if len(frames) else None,
                            changedJointIndices=np.flatnonzero(changed.any(axis=0)).tolist())
@@ -198,22 +200,70 @@ def displacement(a, b):
     return dict(frame=f, metres=float(distances[f]), beforeXYZ=a[f].tolist(), afterXYZ=b[f].tolist())
 
 
-def source_check(root, spec):
-    from kimodo.skeleton.registry import build_skeleton
-    old, new = [arrays(root / "stage" / "studio" / "inbox" / (name + ".npz")) for name in NAMES]
+def window_peaks(q, wrist, spec):
+    """Report the largest speed and frame-to-frame velocity change across the whole edit and its seams."""
+    start = max(0, spec["startFrame"]-1)
+    end = min(len(q), spec["endFrame"]+1)
+    rotations = q[start:end]
+    relative = (Rotation.from_quat(rotations[:-1].reshape(-1, 4)).inv()
+                * Rotation.from_quat(rotations[1:].reshape(-1, 4)))
+    omega = np.degrees(relative.as_rotvec()).reshape(len(rotations)-1, -1, 3)*FPS
+    linear = np.diff(wrist[start:end], axis=0)*FPS
+    report = dict(startFrame=start, endFrame=end)
+    for name, values, unit in (("armAngular", omega, "DegreesPerSecond"), ("wrist", linear, "MetresPerSecond")):
+        for suffix, samples, frames in (("Speed", values, 2), ("VelocityGap", np.diff(values, axis=0), 3)):
+            size = np.linalg.norm(samples, axis=-1).reshape(len(samples), -1).max(axis=1)
+            i = int(size.argmax())
+            report[name+suffix+unit] = float(size[i])
+            report[name+suffix+"Frames"] = [start+i, start+i+frames]
+    return report
+
+
+def compact_indices(names):
+    """SOMA 30 retains only thumb and middle endpoints below each wrist, omitting head and toe ends."""
+    indices = [i for i, name in enumerate(names)
+               if name != "HeadEnd" and not name.endswith("ToeEnd")
+               and ("Hand" not in name or name.endswith(("Hand", "HandThumbEnd", "HandMiddleEnd")))]
+    require(len(names) == 77 and len(indices) == 30, "Unknown compact SOMA channel layout")
+    return indices
+
+
+def source_check(root, spec, rows):
+    # The two validated exports already carry the rig definition. Loading the model
+    # runtime and torch again only to identify arm channels would retain unnecessary RAM.
+    studio = root / "stage" / "studio"
+    skeletons, inputs = [], []
+    for name in NAMES:
+        item = rows[name]["master"]
+        match = MASTER.fullmatch(item["path"])
+        require(match and not match[2], "Expected a verified export")
+        job = direct(studio / "jobs" / match[1], directory=True)
+        checked = checked_status(job, json.loads(direct(job / "status.json").read_text("utf8")))
+        path = "inbox/" + name + ".npz"
+        staged = direct(studio / path)
+        require(checked["state"] == "done" and master(checked) == item
+                and item["path"].removesuffix("motion.npz")+"skeleton.json" in checked["files"]
+                and checked["rlink"]["sourceHashes"] == {path: digest(staged)}, "Changed export or staged input")
+        skeletons.append(json.loads(direct(job / "skeleton.json").read_text("utf8")))
+        inputs.append(arrays(staged))
+    require(skeletons[0] == skeletons[1], "Changed source skeleton")
+    old, new = inputs
     width = old["local_rot_mats"].shape[1]
-    masks, names = {}, {}
-    for count in {width, old.get("posed_joints_norootpos", old["local_rot_mats"]).shape[1]}:
-        sk = build_skeleton(count)
-        names[count] = list(sk.bone_order_names)
-        masks[count] = subtree(names[count], sk.joint_parents.tolist())
+    sk = skeletons[0]
+    names = sk["names"]
+    require(len(set(names)) == len(names) == width == len(sk["parents"]), "Invalid skeleton dimensions")
+    masks = {width: subtree(names, sk["parents"])}
+    if width == 77 and "posed_joints_norootpos" in old and old["posed_joints_norootpos"].shape[1] == 30:
+        masks[30] = masks[77][compact_indices(names)]
     channels = channel_changes(old, new, masks, spec)
     quats = [Rotation.from_matrix(x["local_rot_mats"].reshape(-1, 3, 3)).as_quat().reshape(-1, width, 4)
              for x in (old, new)]
-    report = dict(channels=channels, peakLocalRotation=peak_angle(rotation_delta(*quats), names[width]))
+    report = dict(channels=channels, peakLocalRotation=peak_angle(rotation_delta(*quats), names))
     if "posed_joints" in old:
-        hand = names[width].index("right_wrist" if width == 22 else "RightHand")
+        hand = names.index("right_wrist" if width == 22 else "RightHand")
         report["wrist"] = displacement(old["posed_joints"][:, hand], new["posed_joints"][:, hand])
+        report["windowPeaks"] = {label: window_peaks(q[:, masks[width]], data["posed_joints"][:, hand].astype(float),
+                                                   spec) for label, q, data in zip(NAMES, quats, (old, new))}
     return report
 
 
@@ -251,7 +301,7 @@ def native_check(trace, spec, late=False):
     arm = [names.index(j) for j in ARM]
     wrist = names.index("RightHand")
     frozen = [i for i in range(len(names)) if i not in arm]
-    data, seams = [], {}
+    data, seams, peaks = [], {}, {}
     for label, scene in zip(NAMES, (original, patched)):
         xyz = np.array([s["points"] for s in scene["samples"]])
         q = np.array([s["rotations"] for s in scene["samples"]])
@@ -260,6 +310,7 @@ def native_check(trace, spec, late=False):
                 "Invalid native playback evidence")
         data.append((xyz, q))
         seams[label] = [seam(q, xyz, arm, wrist, f) for f in (a, b-1)]
+        peaks[label] = window_peaks(q[:, arm], xyz[:, wrist], spec)
     (x, r), (y, s) = data
     distance = np.linalg.norm(x-y, axis=-1)
     angle = rotation_delta(r, s)
@@ -289,7 +340,7 @@ def native_check(trace, spec, late=False):
     return dict(version=trace["engine"], framesChecked=n, changedTracks=sorted(changes),
                 changedWindow=[int(changed[0]), int(changed[-1])+1], changedFrames=len(changed),
                 protectedTracks=sorted(set(original["channels"])-set(changes)), protectedKeyHashesEqual=True,
-                trackHashes=hashes, seamChanges=differences,
+                trackHashes=hashes, seamChanges=differences, windowPeaks=peaks,
                 maxOutsideOrAnchorDegrees=float(angle[protected].max()),
                 maxOutsideOrAnchorMetres=float(distance[protected].max()), perBone=channels,
                 peakLocalRotation=peak_angle(angle, names), wrist=displacement(x[:, wrist], y[:, wrist]),
@@ -312,7 +363,7 @@ def finish(root, editors, selection, spec, rows, late=False):
         receipt["engines"].append(evidence)
         print(evidence["version"], evidence["changedWindow"], evidence["peakLocalRotation"],
               "wrist delta (m)", evidence["wrist"]["metres"], "seams", evidence["seamChanges"], flush=True)
-    receipt["source"] = source_check(root, spec)
+    receipt["source"] = source_check(root, spec, rows)
     selection.check()
     save(root / "receipt.json", receipt)
     return receipt

@@ -37,6 +37,8 @@ class PatchReadback(unittest.TestCase):
         right["local_rot_mats"][23, 2] = 1
         report = channel_changes(left, right, masks, self.spec)
         self.assertEqual(report["local_rot_mats"]["changedWindow"], [23, 24])
+        self.assertTrue(report["local_rot_mats"]["firstInnerKeyEqual"])
+        self.assertTrue(report["local_rot_mats"]["lastInnerKeyEqual"])
         for key, loc in (("root_positions", (20, 0)), ("local_rot_mats", (22, 0)),
                          ("local_rot_mats", (15, 2)), ("local_rot_mats", (45, 2))):
             bad = copy.deepcopy(right)
@@ -64,6 +66,11 @@ class PatchReadback(unittest.TestCase):
         self.assertEqual(proof["changedWindow"], [241, 242])
         self.assertEqual(proof["after8Seconds"]["framesChecked"], 30)
         self.assertEqual(proof["after8Seconds"]["maxWristMetres"], .12)
+        self.assertAlmostEqual(proof["windowPeaks"]["Patched"]["wristSpeedMetresPerSecond"], 3.6)
+        self.assertAlmostEqual(proof["windowPeaks"]["Patched"]["wristVelocityGapMetresPerSecond"], 7.2)
+        self.assertEqual(proof["windowPeaks"]["Patched"]["wristSpeedFrames"], [240, 242])
+        self.assertAlmostEqual(proof["windowPeaks"]["Patched"]["armAngularSpeedDegreesPerSecond"], 150.)
+        self.assertEqual(proof["windowPeaks"]["Original"]["armAngularSpeedDegreesPerSecond"], 0.)
         changed = trace["Patched"]["samples"]
         changed[239], changed[241] = changed[241], changed[239]
         self.assertEqual(native_check(trace, spec)["after8Seconds"]["editedFrames"], 0)

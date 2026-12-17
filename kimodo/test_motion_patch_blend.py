@@ -143,6 +143,14 @@ class ArmBlend(unittest.TestCase):
                     self.assertEqual(value, revise.ARM_BLEND_PROFILE if enabled else None)
                     self.assertEqual(digest != delivery_digest(config), enabled)
 
+    def test_compact_review_mapping_matches_full_skeleton_and_runtime(self):
+        from verify_motion_patch import compact_indices, subtree
+        full, compact = skeleton(77), skeleton(30)
+        ids = compact_indices(full.bone_order_names)
+        self.assertEqual([full.bone_order_names[i] for i in ids], list(compact.bone_order_names))
+        mask = subtree(full.bone_order_names, full.joint_parents.tolist())
+        np.testing.assert_array_equal(np.flatnonzero(mask[ids]), edited_indices(compact, "right-arm"))
+
 
 if __name__ == "__main__":
     unittest.main()
