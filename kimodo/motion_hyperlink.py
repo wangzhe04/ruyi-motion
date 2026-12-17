@@ -20,7 +20,7 @@ def capabilities():
     return dict(schema=SCHEMA, profile="motion", operations=list(SUBMIT),
                 capabilities=dict(idempotencyKey=True, expectedSources=True, artifactHashes="sha256",
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
-                                  reviewCandidate=True, contactChannelPairs=True,
+                                  reviewCandidate=True, contactChannelPairs=True, perCandidate=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
                                   editorGrants="local", cancel="cooperative"),
@@ -92,7 +92,7 @@ def delivery_digest(status):
 
 def checked_status(job, status):
     """A delivered file may have been edited outside the engine. Never attest stale bytes."""
-    if status["state"] != "done":
+    if status["state"] not in ("done", "partial"):
         return status
     try:
         stamp = job / "delivery.json"
@@ -191,7 +191,8 @@ def source_artifact(home, name, digest):
         stamp = status_path.with_name("delivery.json")
         if stamp.resolve(strict=True) != stamp or json.loads(stamp.read_text("utf8")) != {"sha256": delivery_digest(status)}:
             return None
-        if status["state"] == "done" and status["id"] == relative.parts[1] and status["rlink"]["schema"] == SCHEMA:
+        if (status["state"] in ("done", "partial") and status["id"] == relative.parts[1]
+                and status["rlink"]["schema"] == SCHEMA):
             for item in status["rlink"]["artifacts"]:
                 if item["path"] == name and item["sha256"] == digest:
                     return item
@@ -264,7 +265,7 @@ def describe(job, operation, args, result, hashes):
                     candidate = result["candidates"][index-1]
                     if candidate["candidate"] != index:
                         raise ValueError("Generated sample identity changed")
-                    item.update({k: candidate[k] for k in ("seed", "batch", "sample", "metrics")})
+                    item.update({k: candidate[k] for k in ("seed", "batch", "sample", "batchSize", "metrics")})
             if operation == "motion_compose":
                 from compose import skeleton
                 seams = seam_evidence(data, skeleton(joints), result["seams"])
@@ -305,7 +306,9 @@ def describe(job, operation, args, result, hashes):
         checks.append(dict(name="editor_asset_reload", status="passed"))
     if operation == "kimodo_generate" and "quality" in result:
         manifest["quality"] = result["quality"]
-        checks.append(dict(name="numerical_quality", status="passed"))
+        checks.append(dict(name="numerical_quality", status="passed" if result["quality"]["passed"] else "partial"))
+    if result.get("reviewUnavailable"):
+        checks.append(dict(name="preview_unavailable", status="not_verified", **result["reviewUnavailable"]))
     if operation == "kimodo_generate" and "replaceRange" in result:
         manifest["replaceRange"] = result["replaceRange"]
         checks.append(dict(name="outside_unchanged", status="passed"))

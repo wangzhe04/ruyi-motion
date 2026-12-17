@@ -13,6 +13,7 @@ BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
 import motion_hyperlink as rlink
+from motion_quality import LIMITS, quality_policy
 import ruyi_compute as compute
 
 HOME = BASE / "studio"
@@ -131,10 +132,13 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
              "targetFrames": array(number(0, 9599), 9600)}, required=["source", "type", "frames"],
              additionalProperties=False), 64),
          "quality": dict(type="object", additionalProperties=False,
-             description="Optional numerical gate. Retry with consecutive seeds on failure only. Missing contact evidence fails a contact limit.",
-             properties={"attempts": number(1, 4), "maxRootStepMetres": number(0, 10, "number"),
-                         "peakRotationDegrees": number(0, 180, "number"), "maxContactStepMetres": number(0, 5, "number")},
-             anyOf=[dict(required=[key]) for key in ("maxRootStepMetres", "peakRotationDegrees", "maxContactStepMetres")]),
+             description="Strict batches by default. per_candidate keeps passed samples and refills only the deficit. "
+                         "A partial result requires explicit selection. Missing evidence fails a requested limit.",
+             properties={"mode": enum("strict", "per_candidate"), "attempts": number(1, 4),
+                         "targetAccepted": number(1, 8), "maxTotalSamples": number(1, 32),
+                         "maxSeconds": number(1, 86400, "number"), "groundMetres": number(-10000, 10000, "number"),
+                         **{k: number(0, upper, "number") for k, upper in LIMITS.items()}},
+             anyOf=[dict(required=[key]) for key in LIMITS]),
          "replaceRange": dict(type="object", additionalProperties=False,
              description="Regenerate just this span of a matched master, bind expectedSources. Prompt duration must equal the interval at 30 fps, minimum 1s (center trimmed for shorter edits). Pins are relative to the span.",
              properties=dict(source=FILE, startFrame=number(0, 9599), endFrame=number(1, 9600), blendFrames=number(2, 120)),
@@ -207,6 +211,7 @@ def info():
 
 def call(name, args):
     from jsonschema import validate
+    json.dumps(args, allow_nan=False)
     validate(args, TOOLS[name]["inputSchema"])
     if name == "kimodo_info":
         return info()
@@ -272,7 +277,11 @@ def call(name, args):
 
 def submit(name, args, expected, job):
     if name == "kimodo_generate":
-        if "reviewCandidate" in args and (not args.get("review") or args["reviewCandidate"] > args.get("samples", 1)):
+        samples = args.get("samples", 1)
+        if "quality" in args:
+            settings = quality_policy(args["quality"], samples)
+            samples = max(samples, settings["targetAccepted"])
+        if "reviewCandidate" in args and (not args.get("review") or args["reviewCandidate"] > samples):
             raise ValueError("reviewCandidate requires review=true and a requested sample index")
         if args.get("model", DEFAULT) not in ready_models():
             raise ValueError("Missing model in offline package")

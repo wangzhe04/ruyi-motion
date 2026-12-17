@@ -10,3 +10,26 @@
 - `peakPair`、`rotationPeakPair`、`contactPeakPair` 分别定位最大根位移、最大局部旋转和预测接触期间最大水平位移的相邻帧。无持续接触证据时最后一项为 null。帧号均对应原始主动作，在接缝或局部修订报告中仍可直接定位。
 - `contactPairs` 统计至少一个足部通道持续接触的相邻帧对，`contactChannelPairs` 统计所有接触通道的帧对之和。31 帧四通道全部着地时，分别为 30 和 120。1.2.0 生成指标里的 `contactPairs` 曾按通道计数，应以新字段是否存在区分。足接触由模型或速度、高度估算，需要在角色和实际地面上复查。
 - 旧编辑器包不支持 `editorVerifyOnly`。仅当该能力明确为真时可用 `verifyOnlyId` 恢复既有资产的回读，详见工程说明。
+
+## 只补缺额的生成方式
+
+`kimodo_generate` 默认沿用整批检查。若更看重合格数量，确认服务报告 `perCandidate=true` 后可传入下列请求。示例中的限值用于演示，需结合骨架、地面和动作调整。
+
+```json
+{
+  "segments":[{"text":"Walk forward and stop.","seconds":3}],
+  "samples":4, "seed":42,
+  "quality":{
+    "mode":"per_candidate", "targetAccepted":4, "attempts":3, "maxTotalSamples":8,
+    "maxSeconds":180, "maxContactDriftMetres":0.03, "peakRotationDegrees":90,
+    "groundMetres":0, "maxPenetrationMetres":0.01
+  }
+}
+```
+
+初轮按 `samples` 生成，首轮合格者全部保留。若只通过 3 个，下一轮仅生成 1 个。每轮递增种子。最多 4 轮，每轮最多 8 份，总采样不超过 32，目标合格数上限 8。`maxSeconds` 从第一轮采样开始计时，在轮次之间检查，不会中断正在运行的推理、加载和导出。每轮实际采样数记作 `batchSize`。按发布编号和主文件摘要引用候选，若需要复现某轮采样，使用那一轮的种子、样本数、轮内序号和相同推理环境。
+
+- 达到目标为 `done`。预算用尽仍有部分合格为 `partial`，错误码 `motion.partial`，须由用户明确挑选。零份合格返回 `failed`。整批严格模式沿用全过才交付的约定。
+- `rlink.quality` 包含 `acceptedCount`、`targetAccepted`、`totalSamples`、`accepted`、每轮指标和各候选的 `failedLimits`。只发布通过数值门槛的样本。未产出指定的审片编号时标明 `preview_unavailable`，不会替换为别的候选。
+- 连续接触由脚踝和脚趾四条通道分别判定。每个连续区间记录相对落点的最大偏移、路径总长、末帧净位移，再分别取各区间的最大值。腾空会断开区间。`maxContactDriftMetres` 检查最大偏移，`maxContactPathMetres` 检查累计移动，`maxContactStepMetres` 检查单步。缺少连续接触时返回 null，请求了相关门槛的样本将判为不合格。
+- 只在提供世界 Y 坐标的 `groundMetres` 时测量 `maxPenetrationMetres`。此处检查足部关节点，尚未覆盖角色鞋底网格。根加速度以 m/s² 表示，峰值关节角速度以度/秒表示。局部改动仅评估变化窗口和前后各一帧。

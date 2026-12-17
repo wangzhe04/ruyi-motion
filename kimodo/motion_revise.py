@@ -97,7 +97,7 @@ def patch(old, new, spec):
     return out
 
 
-def measure(data, edit=None):
+def measure(data, edit=None, *, ground=None):
     """Numerical evidence only. Contact channels are predictions, not ground truth."""
     from motion_quality import evidence
     validate(data)
@@ -107,28 +107,56 @@ def measure(data, edit=None):
         sk = skeleton(data["local_rot_mats"].shape[1])
     start = max(0, edit["startFrame"]-1) if edit else 0
     end = edit["endFrame"]+1 if edit else None
-    return evidence(data, sk, start, end)
+    return evidence(data, sk, start, end, ground=ground)
 
 
-def search(render, policy, seed, edit=None):
-    """Retry a batch only if an explicit metric fails. Require every returned sample to pass."""
+def search(render, policy, seed, edit=None, *, samples=1):
+    """Strict batches preserve 1.x semantics. Opt-in per-candidate mode fills only the deficit."""
+    from time import monotonic
+    from motion_quality import quality_policy
     if policy is None:
         return render(seed), seed, None
-    limits = {k: v for k, v in policy.items() if k != "attempts"}
-    attempts = policy.get("attempts", 1)
-    if not limits or not 1 <= attempts <= 4 or any(not np.isfinite(v) for v in limits.values()):
-        raise ValueError("An explicit finite quality threshold and a budget of 1–4 attempts are required")
-    report = dict(limits=limits, attempts=[], passed=False)
-    for i in range(attempts):
+    settings = quality_policy(policy, samples)
+    refill = settings["mode"] == "per_candidate"
+    report = dict(**settings, attempts=[], accepted=[], acceptedCount=0, totalSamples=0, passed=False)
+    accepted = []
+    start = monotonic()
+    for i in range(settings["maxAttempts"]):
+        size = samples
+        if i and refill:
+            size = min(samples, settings["maxTotalSamples"] - report["totalSamples"],
+                       settings["targetAccepted"] - len(accepted))
+            if size <= 0:
+                report["stopReason"] = "sample_budget"
+                break
+            if settings["maxSeconds"] is not None and monotonic() - start >= settings["maxSeconds"]:
+                report["stopReason"] = "time_budget"
+                break
         current = (seed + i) % 2**32
-        samples = render(current)
-        if not samples:
-            raise ValueError("No motion candidates")
-        metrics = [measure(data, edit) for data in samples]
-        passed = all(row[key] is not None and row[key] <= bound for key, bound in limits.items() for row in metrics)
-        report["attempts"].append(dict(seed=current, metrics=metrics, passed=passed))
-        if passed:
-            report["passed"] = True
-            return samples, current, report
-        del samples
-    raise QualityRejected(report)
+        batch = render(current, size) if refill else render(current)
+        if len(batch) != size:
+            raise ValueError("Unexpected number of motion candidates")
+        metrics = [measure(data, edit, ground=settings["groundMetres"]) for data in batch]
+        failures = [[key for key, bound in settings["limits"].items()
+                     if row[key] is None or row[key] > bound] for row in metrics]
+        passed = not any(failures)
+        report["attempts"].append(dict(seed=current, metrics=metrics, passed=passed, failedLimits=failures))
+        report["totalSamples"] += size
+        if passed or refill:
+            for index, sample in enumerate(batch):
+                if failures[index]:
+                    continue
+                # A single sliced view otherwise keeps every rejected tensor in its batch alive.
+                accepted.append(sample if passed else {k: v.copy() for k, v in sample.items()})
+                report["accepted"].append(dict(seed=current, batch=i+1, sample=index+1, batchSize=size))
+            del sample
+            report["acceptedCount"] = len(accepted)
+            if len(accepted) >= settings["targetAccepted"]:
+                report.update(passed=True, stopReason="target_met")
+                break
+        del batch
+    report.setdefault("stopReason", "attempt_budget")
+    report["elapsedMs"] = int((monotonic() - start)*1000)
+    if not accepted:
+        raise QualityRejected(report)
+    return accepted, report["accepted"][0]["seed"], report

@@ -98,7 +98,8 @@ class EvidenceTests(unittest.TestCase):
                 np.savez(folder / "motion.npz", **data)
                 for filename in ("meta.json", "constraints.json", "motion_soma-bvh.bvh"):
                     (folder / filename).write_bytes(b"fixture")
-                result["candidates"].append(dict(candidate=i, seed=37, batch=1, sample=i, metrics=measure(data)))
+                result["candidates"].append(dict(candidate=i, seed=37, batch=1, sample=i, batchSize=2,
+                                                 metrics=measure(data)))
             digest = link.sha256(job / "02/motion.npz")
             review = dict(sourceSha256=digest, sourceStart=0, sourceEnd=31, frameAligned=True,
                           sourceFps=30, frameCount=31, fps=30)

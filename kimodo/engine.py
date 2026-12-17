@@ -128,10 +128,13 @@ def run_model(args, progress, run, *, role="motion", estimate=2048):
 def generate(job, args, progress):
     result = run_model(args, progress, lambda device: _generate(job, args, progress, device))
     if args.get("review"):
-        progress("Blender")
-        texts = [s["text"] for s in args["segments"]]
         index = args.get("reviewCandidate", 1)
-        result["review"] = review(job, job / f"{index:02d}/motion.npz", {"description": " ".join(texts)[:240]})
+        if index > result["samples"]:
+            result["reviewUnavailable"] = dict(candidate=index, reason="candidate_not_accepted")
+        else:
+            progress("Blender")
+            texts = [s["text"] for s in args["segments"]]
+            result["review"] = review(job, job / f"{index:02d}/motion.npz", {"description": " ".join(texts)[:240]})
     return result
 
 
@@ -171,17 +174,17 @@ def _generate(job, args, progress, device):
         original = arrays(source(span["source"], {".npz"}))
         window(span, len(original["root_positions"]), sum(frames))
 
-    def render(current):
+    def render(current, size=samples):
         progress("text encoding and diffusion")
         seed_everything(current)
-        output = model(texts, frames, num_denoising_steps=steps, constraint_lst=conditions, num_samples=samples,
+        output = model(texts, frames, num_denoising_steps=steps, constraint_lst=conditions, num_samples=size,
                        multi_prompt=True, num_transition_frames=args.get("transition", 5),
                        post_processing=args.get("postprocess", True) and "-G1-" not in model_name,
                        root_margin=args.get("rootMargin", .04), first_heading_angle=float(args.get("heading", 0)),
                        progress_bar=report, return_numpy=True, **cfg)
         batch = []
-        for i in range(samples):
-            single = {k: v[i] if isinstance(v, np.ndarray) and v.ndim and len(v) == samples else v
+        for i in range(size):
+            single = {k: v[i] if isinstance(v, np.ndarray) and v.ndim and len(v) == size else v
                       for k, v in output.items()}
             if len(single["posed_joints"]) != sum(frames) or not np.isfinite(single["posed_joints"]).all():
                 raise ValueError("Invalid generated motion")
@@ -190,7 +193,8 @@ def _generate(job, args, progress, device):
             batch.append(candidate)
         return batch
 
-    batch, seed, quality = search(render, args.get("quality"), seed, span)
+    batch, seed, quality = search(render, args.get("quality"), seed, span, samples=samples)
+    samples = len(batch)
     progress("exporting")
     fmt = "g1-csv" if "-G1-" in model_name else "amass" if "-SMPLX-" in model_name else "soma-bvh"
     meta = dict(texts=texts, durations=[f / model.fps for f in frames], diffusion_steps=steps,
@@ -206,10 +210,15 @@ def _generate(job, args, progress, device):
         save_kimodo_npz(str(folder / "motion.npz"), single)
         if span:
             meta["replaceRange"] = span
-        candidate = dict(candidate=i+1, seed=seed, batch=len(quality["attempts"]) if quality else 1,
-                         sample=i+1, metrics=measure(single, span))
+        if quality:
+            provenance = quality["accepted"][i]
+            metrics = quality["attempts"][provenance["batch"]-1]["metrics"][provenance["sample"]-1]
+        else:
+            provenance = dict(seed=seed, batch=1, sample=i+1, batchSize=samples)
+            metrics = measure(single, span)
+        candidate = dict(candidate=i+1, metrics=metrics, **provenance)
         candidates.append(candidate)
-        save(folder / "meta.json", {**meta, **candidate})
+        save(folder / "meta.json", {**meta, **candidate, "num_samples": provenance["batchSize"]})
         save(folder / "constraints.json", tracks)
         convert(folder / "motion.npz", folder / ("motion_" + fmt + EXT[fmt]),
                 {"to": fmt, "standardTPose": args.get("standardTPose", False)})
@@ -344,6 +353,9 @@ def work(job):
         files = [item["path"] for item in manifest["artifacts"]]
         progress("publishing")
         done = dict(id=job.name, state="done", result=result, files=files, rlink=manifest)
+        if req["name"] == "kimodo_generate" and result.get("quality", {}).get("passed") is False:
+            done.update(state="partial", code="motion.partial",
+                        message="Quality target not reached. Only accepted candidates were saved. Select explicitly.")
         save(job / "delivery.json", dict(sha256=rlink.delivery_digest(done)))
         save(status, done)
     except InterruptedError:

@@ -1,0 +1,147 @@
+"""Bounded quality search, support intervals and accepted-sample identity."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+import engine
+import motion_hyperlink as link
+import plugin
+from motion_quality import quality_policy
+from motion_revise import QualityRejected, measure, search
+
+
+def candidate(delta, n=31):
+    values = np.zeros((n, 3))
+    values[1:, 0] = delta
+    return dict(root_positions=values, local_rot_mats=np.tile(np.eye(3), (n, 22, 1, 1)))
+
+
+def foot_motion():
+    return dict(candidate(0), posed_joints=np.zeros((31, 22, 3)), foot_contacts=np.ones((31, 4)))
+
+
+class MotionQuality(unittest.TestCase):
+    def test_slow_slide_fails_drift_not_step(self):
+        clip = foot_motion()
+        clip["posed_joints"][:, 7, 0] = np.arange(31) * .003
+        before = measure(clip)
+        self.assertAlmostEqual(before["maxContactStepMetres"], .003)
+        self.assertAlmostEqual(before["maxContactDriftMetres"], .09)
+        self.assertEqual((before["driftChannel"], before["driftPeakFrame"]), (0, 30))
+        self.assertEqual(before["driftWindow"], [0, 31])
+        with self.assertRaises(QualityRejected) as error:
+            search(lambda _: [clip], dict(maxContactStepMetres=.005, maxContactDriftMetres=.03), 42)
+        self.assertEqual(error.exception.report["attempts"][0]["failedLimits"], [["maxContactDriftMetres"]])
+
+    def test_separate_foot_contacts_do_not_add_an_airborne_gap(self):
+        clip = foot_motion()
+        clip["foot_contacts"][10:16] = 0.
+        clip["posed_joints"][10:, 7, 0] = 2.
+        report = measure(clip)
+        self.assertAlmostEqual(report["maxContactDriftMetres"], 0.)
+        self.assertEqual(report["supportRuns"], 8)
+        self.assertIsNone(report["maxPenetrationMetres"])
+        clip["posed_joints"][22, 7, 0] += .2
+        clip["posed_joints"][20, 8, 1] -= .06
+        report = measure(clip, ground=0.)
+        self.assertEqual(report["driftWindow"], [16, 31])
+        self.assertAlmostEqual(report["maxContactPathMetres"], .4)
+        self.assertAlmostEqual(report["maxContactNetMetres"], 0.)
+        self.assertAlmostEqual(report["maxPenetrationMetres"], .06)
+        self.assertEqual(report["penetrationFrame"], 20)
+        with self.assertRaisesRegex(ValueError, "groundMetres"):
+            quality_policy(dict(maxPenetrationMetres=.01), 1)
+
+    def test_only_missing_candidates_are_generated(self):
+        seen = []
+        def render(seed, size):
+            seen.append((seed, size))
+            return [candidate(step) for step in ([.01, .02, .03, .20] if size == 4 else [.04])]
+        options = dict(mode="per_candidate", maxRootStepMetres=.05, attempts=3)
+        batch, seed, report = search(render, options, 42, samples=4)
+        self.assertEqual((seed, seen), (42, [(42, 4), (43, 1)]))
+        self.assertEqual(report["totalSamples"], 5)
+        self.assertEqual(report["acceptedCount"], 4)
+        self.assertEqual([r["seed"] for r in report["accepted"]], [42, 42, 42, 43])
+        self.assertEqual([r["sample"] for r in report["accepted"]], [1, 2, 3, 1])
+        self.assertEqual([r["root_positions"][1, 0] for r in batch], [.01, .02, .03, .04])
+        seen.clear()
+        batch, _, report = search(render, dict(options, targetAccepted=3), 42, samples=4)
+        self.assertEqual(len(batch), 3)
+        self.assertEqual(seen, [(42, 4)])
+        self.assertTrue(report["passed"])
+        with self.assertRaises(QualityRejected) as strict:
+            search(lambda s: render(s, 4), dict(maxRootStepMetres=.05, attempts=3), 42, samples=4)
+        self.assertEqual(strict.exception.report["acceptedCount"], 0)
+        self.assertEqual(strict.exception.report["totalSamples"], 12)
+
+    def test_budget_preflight_and_partial_results(self):
+        options = dict(mode="per_candidate", maxRootStepMetres=.05, attempts=3)
+        def render(seed, size):
+            return [candidate(.01), candidate(.3)] if size == 2 else [candidate(.4)]
+        for invalid in (dict(targetAccepted=7), dict(maxTotalSamples=1), dict(maxSeconds=0),
+                        dict(mode="strict", targetAccepted=2), dict(maxRootStepMetres=float("inf"))):
+            with self.assertRaises(ValueError):
+                search(render, dict(options, **invalid), 42, samples=2)
+        for limit, expected in ((dict(maxTotalSamples=3), "sample_budget"),
+                                (dict(attempts=1), "attempt_budget")):
+            batch, _, report = search(render, dict(options, **limit), 42, samples=2)
+            self.assertFalse(report["passed"])
+            self.assertEqual((len(batch), report["stopReason"]), (1, expected))
+        with patch("time.monotonic", side_effect=[100, 103, 103]):
+            _, _, report = search(render, dict(options, maxSeconds=1), 42, samples=2)
+            self.assertEqual((report["totalSamples"], report["stopReason"]), (2, "time_budget"))
+
+    def test_partial_publish_and_recheck(self):
+        # Stub only the inference network and BVH converter. Real worker dispatch, NPZ export,
+        # sample provenance, validation, delivery checksum and later rechecks all run.
+        import compose
+        from kimodo.exports.motion_io import complete_motion_dict
+        import torch
+        class Network:
+            fps = 30
+            skeleton = compose.skeleton(77)
+            def __call__(self, texts, lengths, *, num_samples, **kwargs):
+                self_test.assertEqual(num_samples, 2)
+                samples = []
+                for step in (.5, .01):
+                    p = torch.tensor([[0., 1., 0.]]).repeat(30, 1)
+                    p[1:, 0] = step
+                    motion = complete_motion_dict(torch.eye(3).repeat(30, 77, 1, 1), p, self.skeleton, 30)
+                    samples.append({k: v.numpy() for k, v in motion.items()})
+                return {k: np.stack([s[k] for s in samples]) for k in samples[0]}
+        self_test = self
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            job = root / "jobs" / ("a"*32)
+            job.mkdir(parents=True)
+            args = dict(segments=[dict(text="Walk", seconds=1)], samples=2, review=True, reviewCandidate=2,
+                        quality=dict(mode="per_candidate", attempts=1, maxRootStepMetres=.05))
+            plugin.save(job / "request.json", dict(name="kimodo_generate", args=args, expectedSources={}))
+            with patch.object(plugin, "HOME", root), patch.object(engine, "HOME", root), \
+                    patch("kimodo.load_model", return_value=Network()), \
+                    patch.object(engine, "run_model", side_effect=lambda args, progress, fn: fn("cpu")), \
+                    patch.object(engine, "convert", side_effect=lambda src, out, options: out.write_text("test")):
+                engine.work(job)
+                status = plugin.call("kimodo_status", dict(id=job.name))
+                self.assertEqual(status["state"], "partial", status)
+                self.assertEqual(status["code"], "motion.partial")
+                self.assertEqual(status["result"]["reviewUnavailable"]["candidate"], 2)
+                checks = {c["name"]: c["status"] for c in status["rlink"]["checks"]}
+                self.assertEqual(checks["numerical_quality"], "partial")
+                self.assertEqual(checks["preview_unavailable"], "not_verified")
+                masters = [a for a in status["rlink"]["artifacts"] if a["role"] == "master"]
+                self.assertEqual(len(masters), 1)
+                self.assertEqual((masters[0]["candidate"], masters[0]["sample"]), (1, 2))
+                self.assertEqual(plugin.read(job / "01/meta.json")["sample"], 2)
+                self.assertEqual(link.source_fidelity(root, masters[0]["path"], masters[0]["sha256"]), "generated")
+                self.assertFalse((job / "02").exists())
+                (job / "01/motion.npz").write_bytes(b"changed")
+                self.assertEqual(plugin.call("kimodo_status", dict(id=job.name))["code"], "motion.artifact_changed")
+
+
+if __name__ == "__main__":
+    unittest.main()
