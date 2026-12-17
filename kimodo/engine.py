@@ -1,4 +1,5 @@
 """Fixed operations for isolated Motion Studio workers."""
+from contextlib import ExitStack, contextmanager
 import json
 import math
 import os
@@ -7,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 import zipfile
 
@@ -15,6 +17,56 @@ import ruyi_compute as compute
 from plugin import DEFAULT, HOME, TYPES, read, save, source
 
 EXT = {"kimodo": ".npz", "amass": ".npz", "g1-csv": ".csv", "soma-bvh": ".bvh"}
+
+
+class JobProgress:
+    """Monotonic spans for one isolated worker. Start-up precedes this process's timer."""
+
+    def __init__(self, job):
+        self.job = job
+        self.start = time.perf_counter_ns()
+        try:
+            startup = max(0, time.time_ns() - (job / "request.json").stat().st_mtime_ns)
+        except OSError:
+            startup = 0
+        self.lane = "worker"
+        self.totals = dict(startupMs=startup, workerQueueMs=0, gpuQueueMs=0, modelLoadMs=0,
+                           inferenceMs=0, exportMs=0, previewMs=0, analysisMs=0, editorMs=0, validationMs=0)
+        self.rounds = []
+        self.active = {}
+
+    def snapshot(self, preview=False):
+        now = time.perf_counter_ns()
+        total = round((now-self.start+self.totals["startupMs"])/1e6, 3)
+        spans = {name: round((elapsed+now-self.active.get(name, now))/1e6, 3)
+                 for name, elapsed in self.totals.items()}
+        return dict(schema="ruyi.motion.timing.v1", lane=self.lane, **spans, totalMs=total,
+                    firstPreviewMs=total if preview else None, rounds=list(self.rounds))
+
+    def check_cancel(self):
+        if (self.job / "cancel").exists():
+            raise InterruptedError()
+
+    def __call__(self, stage):
+        self.check_cancel()
+        save(self.job / "status.json", dict(id=self.job.name, state="running", stage=stage,
+                                            timing=self.snapshot()))
+
+
+@contextmanager
+def timed(progress, key, **detail):
+    """Allow normal progress callbacks in library callers, including tests."""
+    if not isinstance(progress, JobProgress):
+        yield
+        return
+    progress.active[key] = time.perf_counter_ns()
+    try:
+        yield
+    finally:
+        elapsed = time.perf_counter_ns()-progress.active.pop(key)
+        progress.totals[key] += elapsed
+        if detail:
+            progress.rounds.append(dict(**detail, inferenceMs=round(elapsed/1e6, 3)))
 
 
 def arrays(path):
@@ -87,7 +139,8 @@ def run_model(args, progress, run, *, role="motion", estimate=2048):
     ticket = None
     try:
         if requested != "cpu" and torch.cuda.is_available():
-            ticket = compute.Lease(role).acquire(compute.setting("RUYI_GPU_WAIT_SEC", 300, 1800), progress)
+            with timed(progress, "gpuQueueMs"):
+                ticket = compute.Lease(role).acquire(compute.setting("RUYI_GPU_WAIT_SEC", 300, 1800), progress)
             report["waitedMs"] = ticket.wait_ms
             progress("GPU memory preflight")
             estimate = compute.setting("RUYI_MOTION_ESTIMATE_MIB", estimate, 65536) or estimate
@@ -126,7 +179,12 @@ def run_model(args, progress, run, *, role="motion", estimate=2048):
 
 
 def generate(job, args, progress):
-    result = run_model(args, progress, lambda device: _generate(job, args, progress, device))
+    draft = run_model(args, progress, lambda device: _generate(args, progress, device))
+    # All returned channels are CPU arrays. Release the GPU before CPU-only conversion and review.
+    progress("exporting")
+    with timed(progress, "exportMs"):
+        result = _publish_generated(job, draft, args)
+    del draft
     if args.get("review"):
         index = args.get("reviewCandidate", 1)
         if index > result["samples"]:
@@ -134,19 +192,20 @@ def generate(job, args, progress):
         else:
             progress("Blender")
             texts = [s["text"] for s in args["segments"]]
-            result["review"] = review(job, job / f"{index:02d}/motion.npz", {"description": " ".join(texts)[:240]})
+            with timed(progress, "previewMs"):
+                result["review"] = review(job, job / f"{index:02d}/motion.npz", {"description": " ".join(texts)[:240]})
     return result
 
 
-def _generate(job, args, progress, device):
+def _generate(args, progress, device):
     import numpy as np
     from kimodo import load_model
     from kimodo.tools import seed_everything
     from kimodo.constraints import load_constraints_lst
-    from kimodo.exports.motion_io import save_kimodo_npz
     model_name = args.get("model", DEFAULT)
     progress("loading " + model_name + " / " + device)
-    model = load_model(model_name, device=device)
+    with timed(progress, "modelLoadMs"):
+        model = load_model(model_name, device=device)
     texts = [s["text"] for s in args["segments"]]
     from motion_revise import frame_count, validate
     frames = [frame_count(s["seconds"], model.fps) for s in args["segments"]]
@@ -168,7 +227,7 @@ def _generate(job, args, progress, device):
             if index % 5 == 0:
                 progress(f"diffusion {index + 1}/{steps}")
             yield item
-    from motion_revise import measure, search, patch, window
+    from motion_revise import search, patch, window
     original = None
     if span:
         original = arrays(source(span["source"], {".npz"}))
@@ -177,11 +236,12 @@ def _generate(job, args, progress, device):
     def render(current, size=samples):
         progress("text encoding and diffusion")
         seed_everything(current)
-        output = model(texts, frames, num_denoising_steps=steps, constraint_lst=conditions, num_samples=size,
-                       multi_prompt=True, num_transition_frames=args.get("transition", 5),
-                       post_processing=args.get("postprocess", True) and "-G1-" not in model_name,
-                       root_margin=args.get("rootMargin", .04), first_heading_angle=float(args.get("heading", 0)),
-                       progress_bar=report, return_numpy=True, **cfg)
+        with timed(progress, "inferenceMs", seed=current, samples=size):
+            output = model(texts, frames, num_denoising_steps=steps, constraint_lst=conditions, num_samples=size,
+                           multi_prompt=True, num_transition_frames=args.get("transition", 5),
+                           post_processing=args.get("postprocess", True) and "-G1-" not in model_name,
+                           root_margin=args.get("rootMargin", .04), first_heading_angle=float(args.get("heading", 0)),
+                           progress_bar=report, return_numpy=True, **cfg)
         batch = []
         for i in range(size):
             single = {k: v[i] if isinstance(v, np.ndarray) and v.ndim and len(v) == size else v
@@ -195,21 +255,31 @@ def _generate(job, args, progress, device):
 
     batch, seed, quality = search(render, args.get("quality"), seed, span, samples=samples)
     samples = len(batch)
-    progress("exporting")
-    fmt = "g1-csv" if "-G1-" in model_name else "amass" if "-SMPLX-" in model_name else "soma-bvh"
     meta = dict(texts=texts, durations=[f / model.fps for f in frames], diffusion_steps=steps,
                 num_samples=samples, seed=seed, model=model_name)
     if mode:
         w = args.get("weights", [0])
         meta["cfg"] = dict(enabled=mode != "nocfg", text_weight=w[0], constraint_weight=w[-1])
+    if span:
+        meta["replaceRange"] = span
+    # This boundary must not retain the model, a tensor, or a callback referencing either.
+    return dict(batch=batch, quality=quality, original=original, meta=meta, tracks=tracks,
+                fps=model.fps, device=device)
+
+
+def _publish_generated(job, draft, args):
+    from kimodo.exports.motion_io import save_kimodo_npz
+    from motion_revise import measure
+    batch, quality, meta = draft["batch"], draft["quality"], draft["meta"]
+    samples, model_name, seed = len(batch), meta["model"], meta["seed"]
+    span, original = meta.get("replaceRange"), draft["original"]
+    fmt = "g1-csv" if "-G1-" in model_name else "amass" if "-SMPLX-" in model_name else "soma-bvh"
     candidates = []
     for i in range(samples):
         folder = job / f"{i+1:02d}"
         folder.mkdir()
         single = batch[i]
         save_kimodo_npz(str(folder / "motion.npz"), single)
-        if span:
-            meta["replaceRange"] = span
         if quality:
             provenance = quality["accepted"][i]
             metrics = quality["attempts"][provenance["batch"]-1]["metrics"][provenance["sample"]-1]
@@ -219,11 +289,13 @@ def _generate(job, args, progress, device):
         candidate = dict(candidate=i+1, metrics=metrics, **provenance)
         candidates.append(candidate)
         save(folder / "meta.json", {**meta, **candidate, "num_samples": provenance["batchSize"]})
-        save(folder / "constraints.json", tracks)
+        save(folder / "constraints.json", draft["tracks"])
         convert(folder / "motion.npz", folder / ("motion_" + fmt + EXT[fmt]),
                 {"to": fmt, "standardTPose": args.get("standardTPose", False)})
-    result = dict(frames=len(batch[0]["posed_joints"]), fps=model.fps, samples=samples, model=model_name,
-                  device=device, seed=seed, candidates=candidates)
+    result = dict(frames=len(batch[0]["posed_joints"]), fps=draft["fps"], samples=samples, model=model_name,
+                  device=draft["device"], seed=seed, candidates=candidates)
+    if "compute" in draft:
+        result["compute"] = draft["compute"]
     if span:
         # The file on disk must retain *all* source channels outside the changed interval.
         from motion_edit import verify_mask
@@ -284,14 +356,15 @@ def review(job, path, args):
 
 
 def score(args, progress=lambda stage: None):
-    return run_model(args, progress, lambda device: _score(args, device), estimate=1536)
+    return run_model(args, progress, lambda device: _score(args, device, progress), estimate=1536)
 
 
-def _score(args, device):
+def _score(args, device, progress):
     import torch
     from kimodo import load_model
-    model = load_model("tmr-soma-rp", device=device, default_family="TMR")
-    with torch.inference_mode():
+    with timed(progress, "modelLoadMs"):
+        model = load_model("tmr-soma-rp", device=device, default_family="TMR")
+    with timed(progress, "inferenceMs"), torch.inference_mode():
         text = model.encode_raw_text([args["text"]], unit_vector=True)
         items = []
         for name in args["motions"]:
@@ -305,12 +378,14 @@ def execute(job, operation, args, progress):
     if operation == "kimodo_generate":
         result = generate(job, args, progress)
     elif operation == "kimodo_review":
-        result = review(job, source(args["source"], {".npz", ".mp4", ".webm", ".json"}, 128), args)
+        with timed(progress, "previewMs"):
+            result = review(job, source(args["source"], {".npz", ".mp4", ".webm", ".json"}, 128), args)
     elif operation == "kimodo_score":
         result = score(args, progress)
     elif operation == "motion_analyze":
         from motion_quality import analyze
-        result = analyze(job, args, progress)
+        with timed(progress, "analysisMs"):
+            result = analyze(job, args, progress)
     elif operation in ("motion_compose", "motion_loop"):
         from compose import compose
         edit = args
@@ -322,15 +397,17 @@ def execute(job, operation, args, progress):
         result = compose(job, edit, progress)
     elif operation == "motion_editor_import":
         from motion_editor import deliver
-        result = deliver(job, args, progress)
+        with timed(progress, "editorMs"):
+            result = deliver(job, args, progress)
     elif operation == "motion_editor_playback":
         from motion_editor import deliver_playback
-        result = deliver_playback(job, args, progress)
+        with timed(progress, "editorMs"):
+            result = deliver_playback(job, args, progress)
     elif operation == "kimodo_convert":
         path = source(args["source"], {".npz", ".bvh", ".csv"})
         if "from" in args and path.suffix.lower() != EXT[args["from"]]:
             raise ValueError("Input extension does not match source format")
-        with tempfile.TemporaryDirectory(dir=job) as tmp:
+        with timed(progress, "exportMs"), tempfile.TemporaryDirectory(dir=job) as tmp:
             local = Path(tmp) / ("input" + path.suffix.lower())
             shutil.copyfile(path, local)
             if local.suffix == ".npz":
@@ -342,41 +419,69 @@ def execute(job, operation, args, progress):
     return result
 
 
-def work(job):
-    from filelock import FileLock, Timeout
-    status = job / "status.json"
-    def progress(stage):
-        if (job / "cancel").exists():
-            raise InterruptedError()
-        save(status, dict(id=job.name, state="running", stage=stage))
-    lock = FileLock(str(HOME / "worker.lock"))
+def cpu_headroom():
+    """Leave at most one lightweight CPU operation alongside the existing heavy worker."""
+    if not compute.setting("RUYI_MOTION_CPU_PARALLEL", 1, 1):
+        return False
     try:
+        import psutil
+        return psutil.virtual_memory().available >= 4096 * 1024**2
+    except (ImportError, OSError):
+        return False
+
+
+def acquire_worker(locks, progress, req):
+    """Acquire the CPU gate first if needed. No holder of worker.lock waits for it."""
+    from filelock import FileLock, Timeout
+    def acquire(name):
+        lock = FileLock(str(HOME / name))
         while True:
+            progress.check_cancel()
             try:
                 lock.acquire(timeout=.5)
-                break
+                locks.callback(lock.release)
+                return
             except Timeout:
                 progress("queued")
-        progress("loading")
+    if rlink.cpu_task(req["name"], req["args"]):
+        progress.lane = "cpu"
+        acquire("cpu.lock")
+        if cpu_headroom():
+            return
+        progress.lane = "serial"
+    acquire("worker.lock")
+
+
+def work(job):
+    status = job / "status.json"
+    progress = JobProgress(job)
+    try:
+        progress.check_cancel()
         req = read(job / "request.json")
         args = req["args"]
-        with rlink.capture_inputs(job, args, req.get("expectedSources", {}), source) as hashes:
-            result = execute(job, req["name"], args, progress)
-        progress("finalizing")
-        manifest = rlink.describe(job, req["name"], args, result, hashes)
-        files = [item["path"] for item in manifest["artifacts"]]
-        progress("publishing")
-        done = dict(id=job.name, state="done", result=result, files=files, rlink=manifest)
-        if req["name"] == "kimodo_generate" and result.get("quality", {}).get("passed") is False:
-            done.update(state="partial", code="motion.partial",
-                        message="Quality target not reached. Only accepted candidates were saved. Select explicitly.")
-        save(job / "delivery.json", dict(sha256=rlink.delivery_digest(done)))
-        save(status, done)
+        with ExitStack() as locks:
+            with timed(progress, "workerQueueMs"):
+                acquire_worker(locks, progress, req)
+            progress("loading")
+            with rlink.capture_inputs(job, args, req.get("expectedSources", {}), source) as hashes:
+                result = execute(job, req["name"], args, progress)
+            progress("finalizing")
+            with timed(progress, "validationMs"):
+                manifest = rlink.describe(job, req["name"], args, result, hashes)
+            files = [item["path"] for item in manifest["artifacts"]]
+            progress("publishing")
+            preview = any(item["role"] == "preview" for item in manifest["artifacts"])
+            manifest["timing"] = progress.snapshot(preview)
+            done = dict(id=job.name, state="done", result=result, files=files, rlink=manifest, timing=manifest["timing"])
+            if req["name"] == "kimodo_generate" and result.get("quality", {}).get("passed") is False:
+                done.update(state="partial", code="motion.partial",
+                            message="Quality target not reached. Only accepted candidates were saved. Select explicitly.")
+            save(job / "delivery.json", dict(sha256=rlink.delivery_digest(done)))
+            save(status, done)
     except InterruptedError:
-        save(status, dict(id=job.name, state="cancelled"))
+        save(status, dict(id=job.name, state="cancelled", timing=progress.snapshot()))
     except Exception as exc:
         traceback.print_exc()
         report = {"quality": exc.report} if type(exc).__name__ == "QualityRejected" else {}
-        save(status, dict(id=job.name, state="failed", error=str(exc)[:800], log=f"jobs/{job.name}/log.txt", **report))
-    finally:
-        lock.release()
+        save(status, dict(id=job.name, state="failed", error=str(exc)[:800], log=f"jobs/{job.name}/log.txt",
+                          timing=progress.snapshot(), **report))

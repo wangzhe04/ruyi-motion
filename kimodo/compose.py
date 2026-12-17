@@ -13,7 +13,7 @@ import torch
 from kimodo.exports.motion_io import complete_motion_dict, save_kimodo_npz
 from kimodo.skeleton.registry import build_skeleton
 
-from engine import arrays
+from engine import arrays, timed
 from plugin import read, save, source
 
 FPS = 30
@@ -334,7 +334,8 @@ def compose(job, args, progress):
         contact = pose_tracks(motion["local_rot_mats"].numpy(), motion["root_positions"].numpy(),
                               sk, FPS, ground)["foot_contacts"]
         motion["foot_contacts"] = torch.as_tensor(contact, dtype=motion["foot_contacts"].dtype)
-    save_kimodo_npz(str(job / "motion.npz"), motion)
+    with timed(progress, "exportMs"):
+        save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {key: value.numpy() for key, value in motion.items()}
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
@@ -352,16 +353,17 @@ def compose(job, args, progress):
         repair["delivered"] = repair_metrics(delivered, sk, support, ground)
         repair["removedTravelMetres"] = ramp[-1].tolist()
         report["repair"] = repair
-    save(job / "edit.json", report)
-    if unreal:
-        progress("preparing UE animation")
-        packet(job, motion, sk, report)
-    if args.get("blender", True):
-        progress("baking full skeleton in Blender")
-        save(job / "skeleton.json", dict(names=sk.bone_order_names, parents=sk.joint_parents.tolist(),
-                                         rest=sk.neutral_joints.tolist(), fps=FPS))
-        subprocess.run([sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("bake.py")],
-                       cwd=job, check=True, timeout=600)
+    with timed(progress, "exportMs"):
+        save(job / "edit.json", report)
+        if unreal:
+            progress("preparing UE animation")
+            packet(job, motion, sk, report)
+        if args.get("blender", True):
+            progress("baking full skeleton in Blender")
+            save(job / "skeleton.json", dict(names=sk.bone_order_names, parents=sk.joint_parents.tolist(),
+                                             rest=sk.neutral_joints.tolist(), fps=FPS))
+            subprocess.run([sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("bake.py")],
+                           cwd=job, check=True, timeout=600)
     return report
 
 

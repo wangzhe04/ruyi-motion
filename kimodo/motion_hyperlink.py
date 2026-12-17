@@ -15,6 +15,12 @@ SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 snapshots = {}
 
 
+def cpu_task(operation, args):
+    """Only isolated, non-model, non-editor workers qualify for the separate CPU queue."""
+    return operation == "motion_analyze" or (
+        operation in ("motion_compose", "motion_loop") and not args.get("blender", True))
+
+
 def capabilities():
     import motion_editor
     return dict(schema=SCHEMA, profile="motion", operations=list(SUBMIT),
@@ -22,7 +28,7 @@ def capabilities():
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
                                   motionAnalysis=True, phaseSearch=True, motionLoop=True, masterIntegrity=True,
-                                  effectorTargets=True, footLock=True, motionRepair=True,
+                                  effectorTargets=True, footLock=True, motionRepair=True, timing=True, cpuLane=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),

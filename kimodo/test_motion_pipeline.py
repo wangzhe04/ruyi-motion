@@ -80,6 +80,10 @@ class PipelineTests(unittest.TestCase):
                                                     cwd=self.base, timeout=30))
         done = self.terminal(submit)
         self.assertEqual(done, self.call("motion_analyze", **args))
+        self.assertIn(done["timing"]["lane"], ("cpu", "serial"))
+        self.assertGreater(done["timing"]["analysisMs"], 0.)
+        self.assertEqual(done["timing"]["gpuQueueMs"], 0.)
+        self.assertGreater(done["timing"]["startupMs"], 0.)
         self.assertEqual(done["result"]["status"], "failed")
         self.assertAlmostEqual(done["result"]["metrics"]["maxContactDriftMetres"], .12)
         self.assertEqual(done["result"]["issues"][0]["frames"], [0, 61])
@@ -93,12 +97,18 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(loop["rlink"]["timeline"]["ranges"][0]["sourceEnd"], 61)
         source = dict(source=item["path"])
         join = self.terminal(self.call("motion_compose", clips=[source, source], blendFrames=15,
-                                       phaseSearchFrames=6, blender=False, unreal=False,
+                                       phaseSearchFrames=6, blender=False, unreal=False, repair=True,
+                                       groundMetres=0., targets=[dict(joint="right-hand", frame=42,
+                                                                     position=[-.60, 1.25, .08])],
                                        expectedSources={item["path"]:item["sha256"]}))
         seam = join["rlink"]["seams"][0]
         self.assertEqual((seam["startFrame"], seam["endExclusive"]), (46, 61))
         self.assertIn("phase", seam)
         self.assertEqual(join["rlink"]["settings"]["phaseSearchFrames"], 6)
+        master = next(a for a in join["rlink"]["artifacts"] if a["role"] == "master")
+        self.assertTrue(master["targets"][0]["passed"])
+        self.assertEqual(master["repair"]["status"], "applied")
+        self.assertGreater(join["timing"]["exportMs"], 0.)
         (self.home / "jobs" / loop["id"] / "edit.json").unlink()
         view = self.call("kimodo_status", id=loop["id"], scope="masters")
         self.assertEqual((view["state"], view["scope"]), ("done", "masters"))

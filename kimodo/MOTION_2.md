@@ -136,3 +136,19 @@
 - 主件与 `edit.json` 的 `repair.stages` 记录每项 `accepted`、`skipped` 或 `rejected`，包括拒绝原因和候选测量值。原接触区间固定，逐步检查目标改善情况，并限制新出现的旋转、加速度、滑移和穿地峰值。改善不足或超过护栏时回退该步。`status=unchanged` 表示所有修正均未采用。
 - `before`、`after` 分别为修复前后数据，`delivered` 包含最终量化和用户显式手脚目标覆盖后的实测结果。闭环时先满足闭环，再判断修正是否仍有效。`inPlace` 在还原 `removedTravelMetres` 的移动坐标下评估着地效果。主件 `metrics` 和另行执行的 `motion_analyze` 始终检查实际保存轨迹，按最终姿势和速度重新估计接触区间。两种接触统计不能直接相减。
 - 修复只会写入新作业。保留原动作及原始摘要，比较输出片段和实际目标角色后再采纳。
+
+## CPU 队列、GPU 租约与计时
+
+`motion_analyze` 以及明确设置 `"blender":false` 的 `motion_compose` 和 `motion_loop` 可进入单独的 CPU 队列。每次只允许一个这样的作业执行。它们不加载生成模型，子进程隐藏 CUDA。检查时可用物理内存不足 4 GiB，或设置环境变量 `RUYI_MOTION_CPU_PARALLEL=0` 时，与主队列串行。该值是准入时的判断，不能预留内存。其余模型、编辑器和 Blender 作业仍沿用主工作锁。模型释放 CUDA 租约后再执行 CPU 格式转换和审片，GPU 任务继续按共享队列等待。以上均不保证硬件加速。
+
+作业运行时可以读取 `timing`。交付时同一份字段也写入 `rlink.timing`。时间单位为毫秒。阶段数值未包含全部模块导入、输入快照和中间计算，因此相加通常小于 `totalMs`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `lane` | `worker` 主队列、`cpu` 独立 CPU 队列或 `serial` 串行回退 |
+| `startupMs` | 从本地请求文件落盘到工作进程开始的估算时间 |
+| `workerQueueMs`、`gpuQueueMs` | 进程锁和 GPU 租约各自的等待时间 |
+| `modelLoadMs`、`inferenceMs` | 载入模型和实际调用时间。生成包含文本编码、扩散及模型内后处理。`rounds` 按轮保留种子、样本数和调用时长 |
+| `exportMs`、`previewMs` | CPU 导出与审片渲染时间 |
+| `analysisMs`、`editorMs`、`validationMs` | 独立诊断、外部编辑器流程、发布前核验 |
+| `firstPreviewMs`、`totalMs` | 从提交到首次核验有效预览、到准备发布回执的时长。当前一次性交付，若有已核验预览则二者相同。未审时首次可审时间为 null |

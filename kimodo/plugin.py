@@ -403,10 +403,15 @@ def submit(name, args, expected, job):
     save(job / "request.json", dict(name=name, args=args, expectedSources=expected))
     initial = dict(id=job.name, state="running", stage="queued")
     save(job / "status.json", initial)
+    environment = None
+    if rlink.cpu_task(name, args):
+        environment = dict(os.environ, CUDA_VISIBLE_DEVICES="-1")
+        for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+            environment.setdefault(key, "2")
     try:
         with (job / "log.txt").open("wb") as log:
             proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", __file__, "worker", job.name],
-                                    cwd=job, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                    cwd=job, env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError:
         save(job / "status.json", dict(id=job.name, state="failed", error="Worker startup failed"))

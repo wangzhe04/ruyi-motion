@@ -129,6 +129,13 @@ class MotionQuality(unittest.TestCase):
                 status = plugin.call("kimodo_status", dict(id=job.name))
                 self.assertEqual(status["state"], "partial", status)
                 self.assertEqual(status["code"], "motion.partial")
+                clock = status["timing"]
+                self.assertIsNone(clock["firstPreviewMs"])
+                self.assertEqual(clock["previewMs"], 0.)
+                self.assertEqual(len(clock["rounds"]), 1)
+                self.assertEqual(clock["rounds"][0]["samples"], 2)
+                self.assertGreater(clock["inferenceMs"], 0.)
+                self.assertGreater(clock["exportMs"], 0.)
                 self.assertEqual(status["result"]["reviewUnavailable"]["candidate"], 2)
                 checks = {c["name"]: c["status"] for c in status["rlink"]["checks"]}
                 self.assertEqual(checks["numerical_quality"], "partial")
