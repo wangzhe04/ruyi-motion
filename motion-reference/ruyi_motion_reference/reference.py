@@ -18,7 +18,7 @@ KIMODO = {
     77: [0, 3, 6, 12, 13, 14, 40, 41, 42, 67, 68, 69, 72, 73, 74],
     30: [0, 3, 6, 11, 12, 13, 17, 18, 19, 22, 23, 24, 26, 27, 28],
     22: [0, 9, 15, 16, 18, 20, 17, 19, 21, 1, 4, 7, 2, 5, 8],
-    34: [0, 17, 17, 20, 21, 24, 28, 29, 32, 3, 4, 6, 10, 11, 13],
+    34: [0, 17, 17, 18, 21, 24, 26, 29, 32, 1, 4, 6, 8, 11, 13],
 }
 
 
@@ -44,6 +44,12 @@ def load_kimodo(path):
             data = np.frombuffer(stream.read(), dtype=dtype).reshape(shape, order="F" if order else "C")
     xyz = data[:, KIMODO[shape[1]], :][:, :, [0, 2, 1]].astype(float)
     xyz[:, :, 1] *= -1
+    # The 15-joint proxy uses the same bilateral midpoints as video.
+    # SOMA Chest (3) is a spine pivot well below the shoulder line.
+    # Scaling from it can more than double the apparent distance.
+    xyz[:, 1] = (xyz[:, 3] + xyz[:, 6]) * .5
+    if np.any(xyz[:, 9] != xyz[:, 12]):
+        xyz[:, 0] = (xyz[:, 9] + xyz[:, 12]) * .5
     if shape[1] == 34:  # G1 has no separate head joint
         xyz[:, 2] = xyz[:, 1] + (xyz[:, 1] - xyz[:, 0]) * .4
     return xyz
@@ -141,9 +147,32 @@ def track_video(path, times, *, evidence=None):
     return xyz, conf, images, masks, corrections
 
 
-def pixels(xyz, view):
+def framing(xyz, fixed):
+    """Use a fixed camera for short travel and follow long takes with a
+    shared scale. The original world positions stay in the motion track."""
+    lo, hi = xyz.min(axis=(0, 1)), xyz.max(axis=(0, 1))
+    view = [(hi[0] + lo[0]) / 2, (hi[2] + lo[2]) / 2, max(hi[0] - lo[0], hi[2] - lo[2], 1.5) * 1.31]
+    if fixed or view[2] <= 3.8:
+        return view, None
+    points = xyz[:, :, [0, 2]]
+    root = points[:, 0]
+    local = points - root[:, None, :]
+    offset = (local.min(axis=(0, 1)) + local.max(axis=(0, 1))) / 2
+    # Symmetric temporal smoothing dampens footfall bob. Size the camera
+    # once for all excursions so the subject never triggers a zoom.
+    weights = np.array([1, 2, 3, 4, 5, 4, 3, 2, 1]) / 25
+    padded = np.pad(root, ((4, 4), (0, 0)), mode="edge")
+    centers = sum(w*padded[i:i+len(root)] for i, w in enumerate(weights)) + offset
+    span = max(1.5, 2*float(np.max(np.abs(points-centers[:, None, :])))) * 1.31
+    if span >= view[2] * .85:
+        return view, None
+    return [*centers[0], span], centers.tolist()
+
+
+def pixels(xyz, view, centers=None):
     cx, cz, span = view
-    return ((xyz[..., [0, 2]] - [cx, cz]) * [1, -1] / span + .5) * SIDE
+    origin = [cx, cz] if centers is None else np.asarray(centers)[:, None, :]
+    return ((xyz[..., [0, 2]] - origin) * [1, -1] / span + .5) * SIDE
 
 
 def draw_skeleton(image, points, color, thickness):
@@ -194,9 +223,8 @@ def extract():
     scale = .52 / torso
     xyz = (xyz - origin) * scale
     require(abs(xyz).max() <= 100, "invalid_coordinate")
-    lo, hi = xyz.min(axis=(0, 1)), xyz.max(axis=(0, 1))
-    view = [(hi[0] + lo[0]) / 2, (hi[2] + lo[2]) / 2, max(hi[0] - lo[0], hi[2] - lo[2], 1.5) * 1.31]
-    for i, pts in enumerate(pixels(xyz, view)):
+    view, centers = framing(xyz, fixed=images is not None)
+    for i, pts in enumerate(pixels(xyz, view, centers)):
         if images is None:
             mask = np.zeros((SIDE, SIDE), np.uint8)
             draw_skeleton(mask, pts, 255, max(2, round(SIDE * .116 / view[2])))
@@ -213,6 +241,7 @@ def extract():
     save_json("motion.json", dict(schema="ruyi.motion.v1", source=source, fps=fps, start=options["start"],
               sideCorrections=corrections, joints=NAMES, parents=PARENTS, view=view, positions=xyz.round(6).tolist(),
               confidence=conf.round(3).tolist(), description=options["description"],
+              **({"viewCenters": centers} if centers is not None else {}),
               **({"facingEvidence": evidence} if evidence else {})))
 
 
@@ -239,8 +268,16 @@ def compare():
     import imageio_ffmpeg
     clip = json.loads(Path("motion.json").read_text(encoding="utf-8"))
     solve = json.loads(Path("solve.json").read_text())
-    target = pixels(np.array(clip["positions"]), clip["view"])
-    actual = pixels(np.array(solve["positions"]), clip["view"])
+    centers = clip.get("viewCenters")
+    positions = np.array(clip["positions"])
+    target = pixels(positions, clip["view"], centers)
+    actual = pixels(np.array(solve["positions"]), clip["view"], centers)
+    path = positions[:, 0, :2]
+    span = float(np.ptp(path, axis=0).max())
+    inset = None
+    if clip["source"] != "video" and span > 2:
+        local = (path - (path.min(axis=0) + path.max(axis=0))*.5) * [1, -1]
+        inset = np.rint(local * (54/span) + [48, SIDE-48]).astype(np.int32)
     confidence = np.array(clip["confidence"])
     frames = []
     writer = imageio_ffmpeg.write_frames("review.mp4", (SIDE * 2, SIDE), fps=clip["fps"], codec="libx264", quality=8)
@@ -264,6 +301,13 @@ def compare():
                                deltaToTargetPx=(target[i, worst] - pts[worst]).round(2).tolist() if valid.any() else None,
                                lowConfidenceJoints=[NAMES[j] for j in np.flatnonzero(~valid)]))
             rgb = render[:, :, :3] * alpha + (1 - alpha) * [57, 45, 34]
+            if inset is not None:
+                # Show planar progress even when running toward the camera.
+                # This overlay never enters the silhouette measurements.
+                cv2.rectangle(ref, (12, SIDE-84), (84, SIDE-12), (43, 32, 24), -1)
+                cv2.polylines(ref, [inset], False, (132, 122, 108), 1, cv2.LINE_AA)
+                cv2.polylines(ref, [inset[:i+1]], False, (216, 211, 95), 2, cv2.LINE_AA)
+                cv2.circle(ref, tuple(inset[i]), 3, (255, 249, 211), -1, cv2.LINE_AA)
             pair = np.hstack((ref, rgb.astype(np.uint8)))
             for x, label in [(12, f"REF  {frames[-1]['seconds']:.3f}s"), (SIDE+12, f"BLENDER  F{i+1:03}")]:
                 cv2.putText(pair, label, (x, 25), cv2.FONT_HERSHEY_SIMPLEX, .48, (255, 255, 255), 1, cv2.LINE_AA)
@@ -279,6 +323,8 @@ def compare():
                    **{k: v for k, v in solve.items() if k != "positions"})
     if "facingEvidence" in clip:
         summary["facingEvidence"] = clip["facingEvidence"]
+    summary["framing"] = "tracking" if centers is not None else "fixed"
+    summary["pathInset"] = inset is not None
     save_json("report.json", dict(schema="ruyi.motion.report.v1", summary=summary, frames=frames))
 
 

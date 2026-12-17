@@ -34,16 +34,39 @@ scene.render.image_settings.color_mode = "RGBA"
 scene.render.use_persistent_data = True
 scene.world = bpy.data.worlds.new("Softbox")
 scene.world.color = (.46, .5, .58)
-bpy.ops.object.camera_add(location=(cx, -25, cz + .06), rotation=(math.pi/2, 0, 0))
+# Orthographic scale is independent of depth. Frame the entire swept depth
+# range, including motion toward the camera and an articulated rig margin.
+near_y, far_y = xyz[:, :, 1].min(), xyz[:, :, 1].max()
+camera_y = min(-25., float(near_y)-8.)
+bpy.ops.object.camera_add(location=(cx, camera_y, cz + .06), rotation=(math.pi/2, 0, 0))
 camera = scene.camera = bpy.context.object
 camera.data.type = "ORTHO"
 camera.data.ortho_scale = span
+camera.data.clip_end = max(100., float(far_y)-camera_y+8.)
+centers = clip.get("viewCenters")
+
+
+def follow(obj, positions):
+    for i, point in enumerate(positions, 1):
+        obj.location = point
+        obj.keyframe_insert("location", frame=i)
+    for curve in obj.animation_data.action.fcurves:
+        for key in curve.keyframe_points:
+            key.interpolation = "LINEAR"
+
+
+if centers is not None:
+    follow(camera, ((x, camera_y, z+.06) for x, z in centers))
 for loc, power in [((-3, -4, 4), 520), ((2, 2, 3), 430)]:
     bpy.ops.object.light_add(type="AREA", location=loc)
     light = bpy.context.object
     light.data.energy = power
     light.data.size = 3
     light.rotation_euler = (Vector((cx, 0, cz)) - light.location).to_track_quat("-Z", "Y").to_euler()
+    if clip["source"] != "video" and (centers is not None or far_y-near_y > 3):
+        offset = Vector((loc[0], loc[1], loc[2]-1))
+        light.rotation_euler = (-offset).to_track_quat("-Z", "Y").to_euler()
+        follow(light, (offset + Vector((x, y, z+.06)) for x, y, z in xyz[:, 0]))
 
 
 def material(name, color):
@@ -265,7 +288,8 @@ for screen in bpy.data.screens:
             space = area.spaces.active
             space.region_3d.view_perspective = "ORTHO"
             space.region_3d.view_rotation = camera.rotation_euler.to_quaternion()
-            space.region_3d.view_location = (cx, 0, cz + .06)
+            focus_x, focus_z = centers[focus] if centers is not None else (cx, cz)
+            space.region_3d.view_location = (focus_x, float(xyz[focus, 0, 1]), focus_z + .06)
             space.region_3d.view_distance = span * 1.25
             space.shading.color_type = "MATERIAL"
             space.overlay.show_extras = False

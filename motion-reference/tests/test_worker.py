@@ -9,7 +9,7 @@ import unittest
 
 import numpy as np
 
-from ruyi_motion_reference.reference import load_kimodo, stabilize_video
+from ruyi_motion_reference.reference import SIDE, framing, load_kimodo, pixels, stabilize_video
 
 
 def wave():
@@ -45,6 +45,56 @@ def run_worker(root, **options):
 
 
 class WorkerTests(unittest.TestCase):
+    def test_projection_uses_anatomical_midpoints_not_spine_pivot(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "input.npz"
+            for n, left, right, hip_l, hip_r in [(77, 12, 40, 67, 72), (30, 11, 17, 22, 26),
+                                               (22, 16, 17, 1, 2), (34, 18, 26, 1, 8)]:
+                a = np.zeros((3, n, 3))
+                a[:, 0] = [0, 1.08, 2]
+                a[:, 3] = [0, 1.28, 2]
+                a[:, [left, right]] = [[.17, 1.52, 2], [-.17, 1.52, 2]]
+                a[:, [hip_l, hip_r]] = [[.1, 1, 2], [-.1, 1, 2]]
+                np.savez(path, posed_joints=a)
+                out = load_kimodo(path)
+                np.testing.assert_allclose(out[0, 0], [0, -2, 1])
+                np.testing.assert_allclose(out[0, 1], [0, -2, 1.52])
+                self.assertAlmostEqual(np.linalg.norm(out[0, 1]-out[0, 0]), .52)
+                if n == 34:
+                    self.assertGreater(out[0, 2, 2], out[0, 1, 2])
+
+    def test_tracking_and_reference_share_a_fixed_scale_and_all_frames(self):
+        xyz = np.zeros((240, 15, 3))
+        xyz[:, :, 2] = np.linspace(0, 1.9, 15)
+        self.assertIsNone(framing(xyz, fixed=False)[1])
+        xyz[:, :, 0] += np.linspace(0, 18, 240)[:, None]
+        orig = xyz.copy()
+        self.assertIsNone(framing(xyz, fixed=True)[1])
+        view, centers = framing(xyz, fixed=False)
+        self.assertEqual(len(centers), 240)
+        self.assertLess(view[2], 3.2)
+        projected = pixels(xyz, view, centers)
+        self.assertGreater(projected.min(), 12)
+        self.assertLess(projected.max(), SIDE-12)
+        np.testing.assert_allclose(projected[:, 0, 1]-projected[:, -1, 1], SIDE*1.9/view[2])
+        np.testing.assert_allclose(xyz, orig)
+
+    def test_cross_camera_plane_and_lateral_travel_in_blender(self):
+        with tempfile.TemporaryDirectory(prefix='ruyi-motion-') as d:
+            root = Path(d)
+            clip = wave()
+            clip[:, :, 2] += np.linspace(0, 42, len(clip))[:, None]
+            clip[:, :, 0] += np.linspace(0, 14, len(clip))[:, None]
+            np.savez(root / "input.npz", posed_joints=clip)
+            summary = run_worker(root, fps=30, passes=0, step=1)
+            self.assertEqual(summary["frameCount"], 30)
+            self.assertEqual(summary["framing"], "tracking")
+            self.assertTrue(summary["pathInset"])
+            motion = json.loads((root / "motion.json").read_text(encoding="utf8"))
+            self.assertLess(motion["positions"][-1][0][1], -25)
+            self.assertEqual(len(motion["viewCenters"]), 30)
+            self.assertGreater(summary["silhouetteIoU"], .25)
+
     def test_skeleton_formats(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'input.npz'
