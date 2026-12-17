@@ -38,6 +38,8 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 
 在命令行明确授权可信的角色场景。探测会启动本地 Godot，读取场景的骨骼、参考姿态和蒙皮绑定。默认要求场景只有一个 `Skeleton3D`，有多个时用 `--skeleton` 指定角色根节点下的相对路径。支持项目内的 `.tscn`、`.scn`、已导入的 `.glb` 或 `.gltf` 场景。
 
+跨版本打开角色时，请确认 `MeshInstance3D` 的 `Skeleton` 路径实际指向所选 `Skeleton3D`，同时检查 `Skin`、绑定骨和顶点权重。实测 Godot 4.5.1 保存的父骨架默认路径可能被省略，在 4.7.2 重新打开时变成空路径。此时骨骼仍会动，角色网格却可能保持初始姿态。未找到有效蒙皮时授权会中止，工具不会自动猜测或改写现有角色。修好后请在目标版本重新打开并验证角色，再授权测试副本。开发样例会保存显式路径，并在不同版本运行时检查实际的 `SkinReference`。
+
 ```powershell
 & $python -I -X utf8 motion_editor.py grant hero godot "D:\Game\project.godot" --editor "D:\Godot\Godot_v4.7.2-stable_win64.exe" --character res://Characters/Hero.tscn --skeleton Body/CharacterRig --root-motion travel --trust-and-write
 & $python -I -X utf8 motion_editor.py mapping hero --output "D:\RigProfiles\hero.json"
@@ -308,3 +310,19 @@ Godot 原生 Walk 动作在正面、44° 和 88° 机位分别生成无信息层
 `receipt.json` 中 `entry` 和 `exit` 分别给出处理状态。`forced_peak` 表示仅恢复相邻键就会超出当前峰值，`forced_displacement` 表示必要的校正幅度已超限。`no_safe_curve` 或 `search_budget` 表示此次搜索没找到安全候选。`native_limit` 表示实测越界。`already_preserved` 表示原键已经相同。上下文或区间不足时跳过。没有一端通过则保留原场景，只有一端通过时整体状态为 `partial`。读回异常会报告失败并停止，不发布未验证的场景。
 
 仅通过回读的修正才写入新目录中的 `Godot/Adjusted.tscn`。选择同目录的 `Patched.tscn` 回退到局部重做版本，选择 `Original.tscn` 回到母片。原生成主件、已交付工程和旧回执均保持原样。此步骤不产生新的 Motion 主件或编辑器授权。
+
+## 13. 核对单片变速后的真实角色与足底
+
+以下开发脚本以完成的原生成候选和来自该片的 `timeMap` 主件为输入。可选传入同源的回退主件与分段试镜任务号。试镜的输入顺序应为原生成候选、已采纳的变速片、可选回退片。重复 `--editor` 可在多个 Godot 版本中重新加载及播放同一批原生场景。
+
+```powershell
+& $python -I -B -X utf8 verify_motion_retime.py --source-root 'D:\Motion\studio' --source "jobs/$originalJob/01/motion.npz" --timed "jobs/$accepted/motion.npz" --reverted "jobs/$rejected/motion.npz" --audition $auditionJob --compare-height --editor $godot45 --editor $godot47 --output 'D:\Review\Timing'
+```
+
+使用可信的本机 Motion 任务和新建的独立输出目录。脚本检查原交付、SHA-256、时间曲线、固定键、重新采样的根与旋转及回退结果。隔离目录中生成原创角色、局部授权和两份原生动画，不重新推理。`Original.tscn` 为母片，`Patched.tscn` 为实际变速片的独立导入结果。回执 `receipt.json` 分开列出源运动轨、重新计算的辅助通道、原生 22 轨逐键变化窗和窗后各帧的位置及旋转差。关键帧窗口按左闭右开记录。连续 6 个相同姿势键只有 5 个实际静止间隔。
+
+默认每次导入独立估算支撑高度。支撑样本分布改变时，整段根高度可能有细小差异。显式添加 `--compare-height` 后，脚本重新探测该角色，用相同映射、骨长比例和支撑算法复算两片。两次高度相差最多 1 毫米时可在测试副本对照母片基准，恢复到同一高度的根 Y 后重新读回。通过后另存 `Adjusted.tscn`，不更新任何原生导入。该选项只支持本例直立、单位比例、带位移且未启用脚锁或循环闭合的角色。原片本身可能穿地。应一起查看校正前后支撑高度、最低点及各帧漂移，保留原始两个场景。
+
+脚本从蒙皮绑定与实际播放骨位姿计算左右脚壳每个顶点在世界坐标中的高度，同时记录站立参考值和相对 Y=0 的实测最低点。每个间隔跟踪前一帧最低顶点在下一帧的位置。两端最低点距地面均不超过 30 毫米且该顶点速度低于 0.15 米/秒时，计为该足低速近地。该判据只供这一单骨刚性脚壳测试使用，不能代替物理碰撞、支撑受力、帧间接触或其他网格验收。
+
+复核时分别检查整段、申请窗口、实际改动跨度、急停阶段和各个静止区间。急停减速比例比较该段时长前后各 20% 的平均水平速度。静止区间报告完整姿势偏移、水平路程和低速近地间隔数。源片的骨骼筛查未必能发现目标角色的足底穿地。仅分享已审核的回执或演示工程，勿分享含授权和任务副本的 `stage`。
