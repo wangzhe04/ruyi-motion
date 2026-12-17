@@ -14,6 +14,26 @@
 - `contactPairs` 统计至少一个足部通道持续接触的相邻帧对，`contactChannelPairs` 统计所有接触通道的帧对之和。31 帧四通道全部着地时，分别为 30 和 120。1.2.0 生成指标里的 `contactPairs` 曾按通道计数，应以新字段是否存在区分。足接触由模型或速度、高度估算，需要在角色和实际地面上复查。
 - 旧编辑器包不支持 `editorVerifyOnly`。仅当该能力明确为真时可用 `verifyOnlyId` 恢复既有资产的回读，详见工程说明。
 
+## 一次载入生成多条独立动作
+
+确认 `kimodo_info.rlink.capabilities.promptBatch` 为 true 后，在 `kimodo_generate` 显式指定 `"promptBatch":{}` 即可复用同一次模型载入。以下示例生成 1 秒站立和 2 秒行走各一条。省略该选项时，`segments` 仍按原逻辑组成连续动作。
+
+```json
+{
+  "device":"cpu", "seed":42, "steps":12,
+  "segments":[
+    {"text":"A person stands still.","seconds":1},
+    {"text":"A person walks forward.","seconds":2}
+  ],
+  "promptBatch":{"maxSeconds":900},
+  "quality":{"maxRootStepMetres":0.3}
+}
+```
+
+- 一次指定 2 至 8 条非空英文提示，每条 1 至 10 秒，各用相同种子独立生成一份。可用 `review:true` 和 `reviewCandidate` 指定审片编号。可选 `quality` 对全部动作执行一次严格检查，任一未通过则整批不交付。此模式不支持补采、额外样本、约束、局部重做或过渡设置。
+- 同一作业只获取一次模型及对应设备租约，推理结束即释放，模型默认不常驻。`maxSeconds` 可选 1 至 3600 秒，默认 900 秒，包含排队时间。作业在进度检查点判断是否超时，模型载入或推理调用可能需等待返回。
+- `rlink.promptBatch` 记录条数 `count`、按提示顺序排列的 `frames`、`modelLoads`、`reuses` 和 `maxSeconds`。主件按 `jobs/<id>/01/motion.npz`、`jobs/<id>/02/motion.npz` 顺序发布。各条的指纹额外绑定 `promptIndex` 和输出 NPZ 摘要。提示原文保存在本地 `request.json`，回执和该模式的 `meta.json` 不写入原文。
+
 ## 只补缺额的生成方式
 
 `kimodo_generate` 默认沿用整批检查。若更看重合格数量，确认服务报告 `perCandidate=true` 后可传入下列请求。示例中的限值用于演示，需结合骨架、地面和动作调整。
@@ -53,13 +73,19 @@
 
 ## 局部修改时锁定身体区域
 
-在 `kimodo_generate.replaceRange` 中指定 `bodyPart` 和 `strength`。例如把角色的一秒钟换成右臂挥手，保留迈步、躯干、左臂和根运动。在外层 `expectedSources` 绑定原始主文件的摘要。文本段长度与修改窗匹配，短于 1 秒使用 1 秒上下文。源为已经登记的完整骨骼。
+在 `kimodo_generate.replaceRange` 中指定 `bodyPart` 和 `strength`。例如把角色的一秒钟换成右臂挥手，保留迈步、躯干、左臂和根运动。请将下例两处源路径和 `expectedSources` 中的示例摘要替换为已登记的完整骨骼主件路径和 SHA-256。文本段长度与修改窗匹配，短于 1 秒使用 1 秒上下文。
 
 ```json
 {
-  "source":"jobs/0123456789abcdef0123456789abcdef/01/motion.npz",
-  "startFrame":15, "endFrame":45, "blendFrames":5,
-  "bodyPart":"right-arm", "strength":0.8
+  "segments":[{"text":"A person waves with the right hand.","seconds":1}],
+  "replaceRange":{
+    "source":"jobs/0123456789abcdef0123456789abcdef/01/motion.npz",
+    "startFrame":15, "endFrame":45, "blendFrames":5,
+    "bodyPart":"right-arm", "strength":0.8
+  },
+  "expectedSources":{
+    "jobs/0123456789abcdef0123456789abcdef/01/motion.npz":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
 }
 ```
 
@@ -137,7 +163,44 @@
 
 - `joint` 取 `left-hand`、`right-hand`、`left-foot`、`right-foot`。同一帧的同一关节只能指定一次。最多 32 个目标。`falloffFrames` 控制两侧平滑衰减距离，默认 6 帧。手脚目标约束的是位置，保持腕部或脚踝在世界空间的旋转，影响相应的肘肩或膝髋。适用于 SOMA 和 SMPL-X，G1 不支持人体双骨骼 IK。
 - 目标太远或过近时按骨段长度限制可达距离，`reachClamped` 记录是否触及该限制。不会移动根来强行实现目标。循环边界发生冲突时仍优先保持闭环。检查主动作 `targets` 中每个目标的 `beforeMetres`、`errorMetres` 和 `passed`，以及回执里的 `effector_targets`。即使有目标未达到容差，也会交付带实测误差的新动作。此时应重新调整目标位置或修改姿势。
-- 可用 `motion_analyze` 在生成后的主动作上复核同一组目标。分析工具使用源帧，仅测量，不进行 IK。旋转求解保留骨长，尚未施加角色专属关节角限位或碰撞约束。
+- 可用 `motion_analyze` 在生成后的主动作上复核同一组目标。分析工具使用源帧，仅测量，不进行 IK。旋转求解保留骨长，尚未施加角色专属关节角限位或全身碰撞约束。
+
+## 场景触点、避障与约束复核
+
+确认 `kimodo_info.rlink.capabilities.sceneConstraints` 为 true 后，`motion_analyze`、`motion_compose` 和 `motion_loop` 共用 `scene`，每次 1 至 24 项。先用 `motion_analyze` 和源动作测量。若要尝试修正，确认 `sceneRepair` 能力可用后向另两个工具显式传入 `"repairScene":true`。下例在一条 SOMA 站立动作上让右腕触及指定点，同时让左腕避开静态盒体。请将坐标替换为实际场景中道具的位置。
+
+```json
+{
+  "clips":[{"source":"inbox/idle.npz"}],
+  "scene":[
+    {"joint":"right-hand","mode":"contact","startFrame":23,"endFrame":28,
+     "position":[-0.213789,0.867096,0.004717],"toleranceMetres":0.003},
+    {"joint":"left-hand","mode":"avoid","startFrame":22,"endFrame":29,
+     "boxMin":[0.263677,0.836848,0.110037],"boxMax":[0.311677,0.872848,0.150037],
+     "radiusMetres":0.005,"toleranceMetres":0.0002}
+  ],
+  "repairScene":true,"blender":true,"unreal":false
+}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `joint` | `left-hand`、`right-hand` 测腕，`left-foot`、`right-foot` 测踝，`pelvis` 测骨盆 |
+| `startFrame`、`endFrame` | 从 0 计，含起点不含终点。默认覆盖所选区间。分析使用源文件的绝对帧，拼接和循环使用最终输出的 30 fps 帧，包含实际接缝与闭合末帧 |
+| `position` | Y 轴向上的世界坐标，单位米。仅用于 `contact` 点目标，误差为关节中心到目标的距离 |
+| `boxMin`、`boxMax` | 同一坐标系下的静态轴对齐盒。各维下界必须小于上界。与 `position` 二选一 |
+| `radiusMetres` | 仅适用于盒体，默认 0，可选 0 至 0.25 米。按关节中心的小球计算，`contact` 目标为球面与最近盒面接触，`avoid` 只检查穿透 |
+| `toleranceMetres` | 默认 0.005 米，可选 0 至 0.25 米。逐帧检查，超过容差即计为违反 |
+
+盒体采用有符号距离，内侧为负。减掉关节半径后，负值的绝对值表示穿透深度，正值表示分离距离。足踝指定 `contact` 盒且关节中心在顶面正上方时，额外给出悬空间隙 `maxHoverMetres` 及 `hoverFrame`。没有足够依据时为 null。模型不推断接触意图。检测仅针对指定时窗内的离散帧和指定关节点，未模拟指掌、鞋底、骨段、网格、动态道具、摩擦或连续碰撞。
+
+- 输出见 `analysis.json` 或 `edit.json` 的 `scene`，回执中位于 `rlink.analysis.scene` 或主件的 `scene`。`scene_constraints` 独立表达约束质量。`state=done` 仅表示交付已完成。只要有实测违反即 `failed`，缺帧且没有观察到违反时为 `inconclusive`，所有请求帧均有证据且满足约束才为 `passed`。
+- `constraints` 按请求顺序从 1 编号，列出 `measuredFrames`、`missingFrames`、`violatedFrames`、峰值帧 `peakFrame`、最大穿透 `maxPenetrationMetres` 和接触误差 `maxContactErrorMetres`。未测量或不适用的值为 null。分析的 `issues` 给出可定位的峰值帧及关节，`numericStatus` 保留其他阈值与目标检查结果。
+- 修正只影响 SOMA、SMPL-X 的对应手臂或腿，保持根轨迹和腕踝世界朝向。G1 和骨盆只测量。当同一关节有缺帧约束时跳过该关节。目标关键帧及其衰减范围、显式足锁的支撑帧和循环首尾各两帧优先保留。时窗外可用最多 4 帧平滑过渡。每帧末端位置变动最多 8 厘米。若有显式地面，新增穿地也会阻止该修改。
+- 同时启用 `repairScene`、`repairSeams` 时，接缝水平平滑会避开 `contact` 时窗。仅传 `scene` 时，诊断不改变其他编辑步骤的行为。
+- 求解器按原幅度、一半、四分之一依次尝试。未改善、制造新的约束违反、加重已有超差或造成过大关节突变时回退。`scene.repair` 的 `before` 与 `after` 记录场景修正前后测量，`stages` 按关节列出修改或跳过原因。`applied` 表示采用了有实测改善的改动，仍需复核最终 `scene.status` 和每项残差。`unchanged` 表示无需或无法尝试，`rejected` 表示提案未通过检查，`not_requested` 表示只测量。
+- `displacementLimitedFrames` 记录触发末端位移上限的帧数，`reachClampedFrames` 记录触发骨段可达距离限制的帧数。`stages[].peakFrame` 与 `maxCorrectionMetres` 给出实际最大修改及其帧号。
+- 原始动作和摘要保留。将新主件作为 `motion_analyze` 的 `source`，绑定其 `expectedSources`，传同一份 `scene` 可独立复核。对于 15 点估计源，结果仅反映还原骨架的几何关系。若目标要求整段手掌贴合或有场景道具交互，还需检查实际角色与道具。
 
 ## 足锁与自动修复
 

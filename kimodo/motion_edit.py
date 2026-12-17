@@ -404,7 +404,7 @@ def _reject_change(stage, before, proposed):
     return None
 
 
-def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(), targets=()):
+def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(), targets=(), scene=()):
     """Try bounded changes one at a time and discard any that fail the guard.
 
     For a loop, the input is already closed in the travel frame. Match the
@@ -436,7 +436,7 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
                 continue
             q, details = _ground_lift(p, data, sk, ground)
         elif stage == "seam_root":
-            q, details = _seam_acceleration(p, fixed | data["foot_contacts"], seams, targets)
+            q, details = _seam_acceleration(p, fixed | data["foot_contacts"], seams, targets, scene)
         else:
             if report["contactEvidence"]["status"] != "estimated":
                 row["reason"] = ("sparse_evidence" if report["contactEvidence"]["status"] == "sparse"
@@ -463,7 +463,7 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
     return r, p, report, fixed
 
 
-def _seam_acceleration(p, labels, seams, targets=()):
+def _seam_acceleration(p, labels, seams, targets=(), scene=()):
     """Damp excess horizontal acceleration only inside synthesized transitions.
 
     Fit a regularized discrete path under exact boundary and support constraints.
@@ -474,6 +474,11 @@ def _seam_acceleration(p, labels, seams, targets=()):
     target_frames = np.zeros(len(p), dtype=bool)
     for target in targets:
         target_frames |= np.abs(np.arange(len(p))-target["frame"]) < target.get("falloffFrames", 6)
+    # The root smoother permits larger changes than the scene solver. Preserve
+    # contact windows when both repairs were explicitly requested.
+    for constraint in scene:
+        if constraint["mode"] == "contact":
+            target_frames[constraint.get("startFrame", 0):constraint.get("endFrame", len(p))] = True
     for seam in seams:
         a = seam["startFrame"]
         b = a+seam["frames"]

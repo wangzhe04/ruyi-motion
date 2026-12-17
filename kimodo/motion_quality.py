@@ -331,5 +331,13 @@ def analyze(job, args, progress):
                   profile=motion_profile(data, sk, rate), **assess(metrics, limits, targets))
     if "loopMode" in args:
         report["loop"] = cycle_evidence(data, sk, rate, args["loopMode"])
+    if "scene" in args:
+        from motion_scene import issues, measure
+        scene = measure(data, sk, args["scene"], offset=offset)
+        report.update(scene=scene, numericStatus=report["status"])
+        report["issues"].extend(issues(scene))
+        statuses = (report["numericStatus"], scene["status"])
+        report["status"] = ("failed" if "failed" in statuses else "inconclusive"
+                            if "inconclusive" in statuses else "passed")
     save(job / "analysis.json", report)
     return report

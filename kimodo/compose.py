@@ -311,7 +311,8 @@ def compose(job, args, progress):
         progress("checking bounded repairs against the original support intervals")
         r, p, repair, support = repair_motion(r, p, sk, ground=ground, automatic=automatic,
                                               lock_feet=lock_feet, blend=blend if mode else None,
-                                              seams=seams if repair_seams else (), targets=targets)
+                                              seams=seams if repair_seams else (), targets=targets,
+                                              scene=args.get("scene", ()) if args.get("repairScene") else ())
         # Check support in the travelling frame. A stationary loop intentionally
         # moves its stance feet relative to world space.
         ramp = np.zeros_like(p)
@@ -325,6 +326,11 @@ def compose(job, args, progress):
         if mode:
             # Endpoint constraints can compete with closure. Keep closure, check actual errors below.
             r, p = close_cycle(r, p, mode, blend)
+    scene_repair = None
+    if args.get("repairScene"):
+        from motion_scene import repair_scene
+        progress("checking bounded scene corrections")
+        r, scene_repair = repair_scene(r, p, sk, args, support=support if lock_feet else None)
     unreal = args.get("unreal", r.shape[1] != 34)
     if unreal and r.shape[1] == 34:
         raise ValueError("G1 is not a UE humanoid. Use unreal=false.")
@@ -371,6 +377,11 @@ def compose(job, args, progress):
         repair["delivered"] = repair_metrics(delivered, sk, support, ground)
         repair["removedTravelMetres"] = ramp[-1].tolist()
         report["repair"] = repair
+    if "scene" in args:
+        from motion_scene import measure
+        # Read back FK in the output coordinate system, including in-place loops.
+        delivered = pose_tracks(values["local_rot_mats"], values["root_positions"], sk, FPS, ground)
+        report["scene"] = measure(delivered, sk, args["scene"], repair=scene_repair)
     with timed(progress, "exportMs"):
         save(job / "edit.json", report)
         if unreal:

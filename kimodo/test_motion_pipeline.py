@@ -18,7 +18,8 @@ class PipelineTests(unittest.TestCase):
         self.base = Path(tmp.name).resolve()
         source = Path(__file__).resolve().parent
         for filename in ("engine.py", "plugin.py", "compose.py", "motion_hyperlink.py", "motion_revise.py",
-                         "motion_quality.py", "motion_edit.py", "motion_editor.py", "ruyi_compute.py", "models.json"):
+                         "motion_quality.py", "motion_edit.py", "motion_editor.py", "motion_scene.py",
+                         "ruyi_compute.py", "models.json"):
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
         self.server = subprocess.Popen([*self.cmd, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -75,6 +76,7 @@ class PipelineTests(unittest.TestCase):
         schema = subprocess.check_output([*command, "--help"], cwd=self.base, timeout=20)
         self.assertEqual(json.loads(schema), expected)
         args = dict(source="inbox/pose.npz", loopMode="inPlace", limits={"maxContactDriftMetres": .02},
+                    scene=[dict(joint="pelvis", mode="avoid", boxMin=[-.1,.7,-.1], boxMax=[.1,1.,.1])],
                     idempotencyKey="7"*32)
         submit = json.loads(subprocess.check_output(command, input=json.dumps(args).encode(),
                                                     cwd=self.base, timeout=30))
@@ -87,12 +89,19 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(done["result"]["status"], "failed")
         self.assertAlmostEqual(done["result"]["metrics"]["maxContactDriftMetres"], .12)
         self.assertEqual(done["result"]["issues"][0]["frames"], [0, 61])
+        self.assertEqual(done["result"]["scene"]["status"], "failed")
+        self.assertIn(dict(name="scene_constraints", status="failed"), done["rlink"]["checks"])
 
     def test_loop_and_recompose(self):
+        scene = [dict(joint="left-hand", mode="contact", position=[.7, 1.25, .05],
+                      startFrame=20, endFrame=31)]
         loop = self.terminal(self.call("motion_loop", source="inbox/pose.npz", loopMode="inPlace",
+                                       scene=scene, repairScene=True,
                                        unreal=False, blender=False, expectedFrames=61))
         item = next(a for a in loop["rlink"]["artifacts"] if a["role"] == "master")
         self.assertEqual(item["loop"]["periodFrames"], 60)
+        self.assertTrue(item["scene"]["repair"]["requested"])
+        self.assertEqual(loop["rlink"]["settings"]["scene"], scene)
         self.assertAlmostEqual(item["loop"]["after"]["rootGapMetres"], 0.)
         self.assertEqual(loop["rlink"]["timeline"]["ranges"][0]["sourceEnd"], 61)
         source = dict(source=item["path"])
@@ -116,6 +125,7 @@ class PipelineTests(unittest.TestCase):
         view = self.call("kimodo_status", id=loop["id"], scope="masters")
         self.assertEqual((view["state"], view["scope"]), ("done", "masters"))
         self.assertEqual(view["rlink"]["artifacts"], [item])
+        self.assertIn(dict(name="scene_constraints", status=item["scene"]["status"]), view["rlink"]["checks"])
         self.assertEqual(self.call("kimodo_status", id=loop["id"])["code"], "motion.artifact_changed")
 
 
