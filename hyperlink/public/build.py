@@ -51,7 +51,8 @@ def build(out, workbench, motion, asr, host_source):
         z.writestr("Login-HuggingFace.cmd", '@echo off\r\nsetlocal\r\ncd /d "%~dp0Online\\Motion" || exit /b 1\r\ncall Login-HuggingFace.cmd\r\nexit /b %errorlevel%\r\n')
         for doc in ("10-ruyi-hyperlink.md", "ruyi-hyperlink-v1.schema.json", "11-ruyi-compute.md"):
             z.write(HERE.parents[1] / "docs" / doc, "Offline/docs/" + doc)
-        for doc in ("ruyi-hyperlink.md","ruyi-hyperlink-video.md","ruyi-hyperlink-project.md"):
+        for doc in ("ruyi-hyperlink.md", "ruyi-hyperlink-video.md", "ruyi-hyperlink-project.md",
+                    "ruyi-hyperlink-motion-workflow.md"):
             z.write(host_source / "docs" / "architecture" / doc, "Offline/docs/" + doc)
         copy_zip(z, motion, "Online/Motion", ["Prepare.cmd","RuyiMotion/motion_revise.py",
                  "RuyiMotion/motion_editor.py","RuyiMotion/ruyi_compute.py","RuyiMotion/EDITORS.md",
