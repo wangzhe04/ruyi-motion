@@ -262,7 +262,7 @@ def audition(job, args, progress):
         values = _measure(data, sk, criteria.get("grip"), criteria.get("carriedBox"), criteria.get("trajectoryXZ"))
         estimated = estimated_source(path) if intent or signal_names or ref is not None else False
         if intent or signal_names:
-            evidence = motion_intent.measure(data, sk, rate, estimated=estimated)
+            evidence = motion_intent.measure(data, sk, rate, estimated=estimated, ground=args.get("groundMetres"))
             values.update({key: evidence["signals"][key] for key in signal_names})
             if intent:
                 values["intent"] = motion_intent.assess(intent, evidence)

@@ -187,7 +187,14 @@
 | `brakingMinFraction` | 1 减去末速与首速之比，限制在 0 到 1。首速接近零时无法测量 |
 | `apexMinMetres` | 根部最高 Y 坐标减去起止两端较高的 Y 坐标，单位米。`footLiftMetres` 还会报告双脚四个测点中最低点按同样口径的抬升 |
 | `sidewaysMinFraction` | 逐帧将水平位移投影到当前髋部横轴，取有向和的绝对值除以总水平路径长度，范围 0 到 1。没有水平路径时未知 |
-| `absTurnMinDegrees` | 展开髋部水平朝向后的净转角绝对值，单位度，左右均可。指定方向请使用原有 `turnMinDegrees` 或 `turnMaxDegrees` |
+| `forwardMinFraction`、`forwardMaxFraction` | 可选范围为 −1 至 1。朝角色前方走取正，后退取负，纯侧移或前后抵消为 0。仅需允许某一方向时可只给一个边界 |
+| `absTurnMinDegrees` | 展开髋部水平朝向后的净转角绝对值，单位度，左右均可。指定方向请使用 `turnMinDegrees` 或 `turnMaxDegrees`，按 Y 轴右手定则，+Z 转向 +X 为正 |
+
+确认 `kimodo_info.rlink.capabilities.directionalTravel` 为 true 后，可给普通走路指定 `"criteria":{"forwardMinFraction":0.6}`，或给后退指定 `"criteria":{"forwardMaxFraction":-0.6}`。阈值由项目选择。每个采样帧取左髋减右髋的水平单位向量 (x,z)，前方为 (z,−x)。将到下一帧的水平根位移向前投影，求和后除以总水平路程，得到 `forwardFraction`。试镜请求 `intent` 时在 `signals` 提供该值，指定方向硬门时另在 `metrics` 提供实测值。省略方向硬门时，前进和后退均可作为走跑的运动证据。
+
+腿长按静止骨架两侧髋膝踝链长取平均。总路程不足 0.1 腿长，或距起点的最大水平半径不足 0.05 腿长时，方向占比记为未知。游戏原地步态可仅检查步态线索和循环，不建议要求净前进。髋横轴的水平投影小于或等于自身长度的 10%、退化至 0.01 毫米以内，或单步朝向变化达到 90° 时，方向占比和有符号、无符号转角均缺乏可靠证据。
+
+走跑的高置信提示还需要两脚在身体前后方向都有摆幅。在低脚持续接近自身最低高度、根部有移动的区间内，至少半数区间需要有一只低脚的相对移动抵消至少 30% 的根位移。腾空区间不计入分母。单腿反复摆动、整身平移与脚步方向不符、待机时显著抬腿，都会降低相应的偏好分。只有显式指定 `groundMetres` 时，才对全片双脚最低点始终离地或沉入地面超过 0.2 腿长的情况降低置信度。以上为选片提示，不增加硬性拒绝，也不修改原接触标签或足锁。
 
 ## 实测角色是否沿路径到达指定位置
 
@@ -387,10 +394,13 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 | `radiusMetres` | 仅适用于盒体，默认 0，可选 0 至 0.25 米。按关节中心的小球计算，`contact` 目标为球面与最近盒面接触，`avoid` 只检查穿透 |
 | `toleranceMetres` | 默认 0.005 米，可选 0 至 0.25 米。逐帧检查，超过容差即计为违反 |
 
-盒体采用有符号距离，内侧为负。减掉关节半径后，负值的绝对值表示穿透深度，正值表示分离距离。足踝指定 `contact` 盒且关节中心在顶面正上方时，额外给出悬空间隙 `maxHoverMetres` 及 `hoverFrame`。没有足够依据时为 null。模型不推断接触意图。检测仅针对指定时窗内的离散帧和指定关节点，未模拟指掌、鞋底、骨段、网格、动态道具、摩擦或连续碰撞。
+盒体采用有符号距离，内侧为负。减掉关节半径后，负值的绝对值表示穿透深度，正值表示分离距离。足踝指定 `contact` 盒且关节中心在顶面正上方时，额外给出离散采样帧的悬空间隙 `maxHoverMetres` 及 `hoverFrame`。没有足够依据时为 null。
+
+当 `kimodo_info.rlink.capabilities.sceneSweep` 为 true 时，盒体穿透还检查时窗内相邻两帧的世界坐标直线插值。检查限定为指定的关节点或球体，不外推到时窗之外，不跨缺失帧，不模拟骨骼旋转弧、指掌、鞋底、网格、动态道具或摩擦。固定点接触的直线插值误差峰值必在端点。
 
 - 输出见 `analysis.json` 或 `edit.json` 的 `scene`，回执中位于 `rlink.analysis.scene` 或主件的 `scene`。`scene_constraints` 独立表达约束质量。`state=done` 仅表示交付已完成。只要有实测违反即 `failed`，缺帧且没有观察到违反时为 `inconclusive`，所有请求帧均有证据且满足约束才为 `passed`。
 - `constraints` 按请求顺序从 1 编号，列出 `measuredFrames`、`missingFrames`、`violatedFrames`、峰值帧 `peakFrame`、最大穿透 `maxPenetrationMetres` 和接触误差 `maxContactErrorMetres`。未测量或不适用的值为 null。分析的 `issues` 给出可定位的峰值帧及关节，`numericStatus` 保留其他阈值与目标检查结果。
+- `violatedFrames` 只计不合格采样帧。`violatedIntervals` 另计端点均合格但中途超差的区间。峰值位置为 `peakFrame + peakFraction`，最深穿透另看 `penetrationFrame + penetrationFraction`。小数部分取 0 至 1，含 0、不含 1，0 表示采样帧。帧间峰值的问题区间覆盖两端样帧。若只有帧间碰撞，端点 IK 不自动选取绕行路径，保留 `diagnostic_only` 和未通过的诊断。
 - 修正只影响 SOMA、SMPL-X 的对应手臂或腿，保持根轨迹和腕踝世界朝向。G1 和骨盆只测量。当同一关节有缺帧约束时跳过该关节。目标关键帧及其衰减范围、显式足锁的支撑帧和循环首尾各两帧优先保留。时窗外可用最多 4 帧平滑过渡。每帧末端位置变动最多 8 厘米。若有显式地面，新增穿地也会阻止该修改。
 - 同时启用 `repairScene`、`repairSeams` 时，接缝水平平滑会避开 `contact` 时窗。仅传 `scene` 时，诊断不改变其他编辑步骤的行为。
 - 求解器按原幅度、一半、四分之一依次尝试。未改善、制造新的约束违反、加重已有超差或造成过大关节突变时回退。`scene.repair` 的 `before` 与 `after` 记录场景修正前后测量，`stages` 按关节列出修改或跳过原因。`applied` 表示采用了有实测改善的改动，仍需复核最终 `scene.status` 和每项残差。`unchanged` 表示无需或无法尝试，`rejected` 表示提案未通过检查，`not_requested` 表示只测量。

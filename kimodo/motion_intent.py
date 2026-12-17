@@ -10,17 +10,23 @@ RULES = {
     "endSpeedMax": (0, 1000, "endSpeedMetresPerSecond", "measurements", "max"),
     "brakingMinFraction": (0, 1, "brakingFraction", "measurements", "min"),
     "sidewaysMinFraction": (0, 1, "sidewaysFraction", "measurements", "min"),
+    "forwardMinFraction": (-1, 1, "forwardFraction", "measurements", "min"),
+    "forwardMaxFraction": (-1, 1, "forwardFraction", "measurements", "max"),
     "apexMinMetres": (0, 1000, "apexMetres", "measurements", "min"),
     "absTurnMinDegrees": (0, 36000, "absTurnDegrees", "measurements", "min"),
 }
 _SIGNALS = ("startSpeedMetresPerSecond", "middleSpeedMetresPerSecond", "endSpeedMetresPerSecond",
             "brakingFraction", "apexMetres", "sidewaysFraction", "absTurnDegrees", "footLiftMetres",
-            "stepAlternations", "doubleSupportFraction")
+            "stepAlternations", "doubleSupportFraction", "forwardFraction")
 DESCRIPTIONS = {
     "startSpeedMin": "Minimum mean horizontal root speed over the first 20% of elapsed time, in m/s.",
     "endSpeedMax": "Maximum mean horizontal root speed over the last 20% of elapsed time, in m/s.",
     "brakingMinFraction": "Minimum fraction lost between those speeds, clamped to 0–1. Undefined at zero start.",
     "sidewaysMinFraction": "Minimum absolute net sideways travel in the moving hip frame divided by horizontal path.",
+    "forwardMinFraction": "Minimum signed forward travel in the moving hip frame / horizontal path. "
+                          "+1 forward, -1 backward, 0 lateral or balanced. Inconclusive for tiny motion.",
+    "forwardMaxFraction": "Maximum signed travel fraction. Set a negative limit for backward travel. "
+                          "Ambiguous heading or insufficient motion is inconclusive.",
     "apexMinMetres": "Minimum root elevation above the higher of the first and last root positions.",
     "absTurnMinDegrees": "Minimum absolute net change of unwrapped hip heading in degrees, either direction.",
 }
@@ -72,10 +78,10 @@ def _alternations(lead):
     return int(np.count_nonzero(np.diff(stable)))
 
 
-def measure(data, sk, fps, *, estimated=False):
+def measure(data, sk, fps, *, estimated=False, ground=None):
     """Read the same immutable, source-rate FK as scene, grip and reference checks."""
     import numpy as np
-    from motion_quality import contact_evidence, contact_tracks
+    from motion_quality import contact_evidence, contact_tracks, heading_tracks
     p = data["root_positions"]
     feet, labels = contact_tracks(data, sk)
     n = len(p)
@@ -104,15 +110,15 @@ def measure(data, sk, fps, *, estimated=False):
     bottom = feet[:, :, 1].min(axis=1)
     lifted = bottom-max(bottom[0], bottom[-1])
     signals["footLiftMetres"] = float(lifted.max())
-    left, right = sk.hip_joint_idx[:2]
-    hip = (data["posed_joints"][:, left]-data["posed_joints"][:, right])[:, [0, 2]]
-    width = np.linalg.norm(hip, axis=1)
-    if not np.isfinite(width).all() or np.min(width) < .01*length:
+    heading = heading_tracks(data, sk)
+    if heading is None:
         return result
-    side = hip/width[:, None]
-    yaw = np.degrees(np.unwrap(np.arctan2(side[:, 1], -side[:, 0])))
-    if np.max(abs(np.diff(yaw))) >= 90.:
-        return result  # direction ambiguous at this sample rate
+    side, yaw = heading
+    forward = np.column_stack((side[:, 1], -side[:, 0]))
+    excursion = float(np.linalg.norm(p[:, [0, 2]]-p[0, [0, 2]], axis=1).max())
+    if path >= .1*length and excursion >= .05*length:
+        fraction = float(np.clip(np.sum(delta*forward[:-1])/path, -1., 1.))
+        signals["forwardFraction"] = 0. if abs(fraction) < 1e-12 else fraction
     turn = float(abs(yaw[-1]-yaw[0]))
     signals["absTurnDegrees"] = turn
     lateral = np.sum(delta*side[:-1], axis=1)
@@ -122,13 +128,30 @@ def measure(data, sk, fps, *, estimated=False):
         return result
     # Foot lead in a moving heading frame stays comparable across world yaw.
     centers = feet.reshape(n, 2, 2, 3).mean(axis=2)[:, :, [0, 2]]
-    lead = np.sum((centers[:, 0]-centers[:, 1])*np.column_stack((side[:, 1], -side[:, 0])), axis=1)
+    local = np.sum((centers-p[:, None, [0, 2]])*forward[:, None], axis=-1)
+    lead = local[:, 0]-local[:, 1]
     changes = _alternations(lead/length)
     signals["stepAlternations"] = changes
     # Lateral translation must be accompanied by at least one low moving foot.
     # The estimate describes direction and height, not actual floor friction.
     heights = feet[:, :, 1].reshape(n, 2, 2).min(axis=2)
     low = heights < np.percentile(bottom, 5)+.09*length
+    # Repeatedly crossing one stationary leg can mimic alternating steps.
+    # Also check that a low foot counters some of the current root motion.
+    # The latter works for backward travel and skips airborne intervals.
+    swing = np.ptp(local, axis=0)/length
+    bilateral = min(swing) >= max(.08, .15*max(swing))
+    near = low[:-1] & low[1:]
+    moving = near.any(axis=1) & (step*fps > .03*length)
+    relative = np.diff(centers, axis=0)-delta[:, None, :]
+    counters = (-np.sum(relative*delta[:, None], axis=-1) >= .3*step[:, None]**2) & near
+    traction = moving.sum() >= 2 and counters[moving].any(axis=1).mean() >= .5
+    feet_quiet = (max(swing) <= .35 and np.ptp(heights, axis=0).max() <= .3*length
+                  and abs(heights[:, 0]-heights[:, 1]).max() <= .25*length)
+    # An explicit ground plane is optional. Do not reinterpret floor-free
+    # motion, and do not modify source support tracks used by other stages.
+    floor_conflict = ground is not None and (bottom.min() > ground+.2*length
+                                             or bottom.max() < ground-.2*length)
     dx = np.sum(np.diff(centers, axis=0)*side[:-1, None], axis=-1)
     follows = np.maximum(0., dx*np.sign(lateral[:, None]))*(low[:-1] & low[1:])
     glide = np.minimum(abs(lateral), follows.max(axis=1)).sum()/max(path, 1e-6)
@@ -136,12 +159,14 @@ def measure(data, sk, fps, *, estimated=False):
     # supported samples on either side. A single discontinuous frame is weak.
     airborne = ((y-max(y[0], y[-1]) > .06*length) & (lifted > .05*length))
     span = np.flatnonzero(airborne[1:] & airborne[:-1])
-    landed = (support == "estimated" and len(span) > 0 and bool(labels[:span[0]].any())
-              and bool(labels[span[-1]+2:].any()))
+    contact = labels if ground is None or labels is None else (labels & (feet[:, :, 1] >= ground-.2*length))
+    landed = (support == "estimated" and len(span) > 0 and bool(contact[:span[0]].any())
+              and bool(contact[span[-1]+2:].any()))
     entry = step[:max(2, (n-1)//5)]*fps
     sustained = (start > 1e-6 and np.mean(entry >= .35*start) >= .5)
-    excursion = float(np.linalg.norm(p[:, [0, 2]]-p[0, [0, 2]], axis=1).max())
     return dict(signals=signals, ready=True, length=length, path=path, duration=seconds,
+                plausibleSteps=bool(bilateral and traction), feetQuiet=bool(feet_quiet),
+                floorConflict=bool(floor_conflict),
                 windows=windows, cadence=changes/seconds, glide=float(glide), landed=landed,
                 sustained=bool(sustained), excursion=excursion,
                 verticalRange=float(np.ptp(y)), yawTravel=float(abs(np.diff(yaw)).sum()))
@@ -214,6 +239,10 @@ def assess(activity, evidence):
             reasons.append("weak_cues")
         if not support:
             value = min(value, .6)
+    if value >= .7 and (evidence["floorConflict"] or (activity == "idle" and not evidence["feetQuiet"])
+                        or (activity in ("walk", "run") and not evidence["plausibleSteps"])):
+        value = .6
+        reasons = (reasons[:2] if activity in ("walk", "run") else []) + ["weak_cues"]
     if not support:
         reasons.append("support_uncertain")
     score = round(float(value)*100., 3)

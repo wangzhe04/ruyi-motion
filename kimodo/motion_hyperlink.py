@@ -45,6 +45,7 @@ def capabilities():
                                   promptBatch=Path(__file__).with_name("motion_prompt_batch.py").is_file(),
                                   generationFingerprint=True, contactEvidence=True,
                                   sceneConstraints=scene, sceneRepair=scene,
+                                  sceneSweep=scene and Path(__file__).with_name("motion_space.py").is_file(),
                                   spaceConstraints=Path(__file__).with_name("motion_space.py").is_file(),
                                   biomechanics=Path(__file__).with_name("motion_biomechanics.py").is_file(),
                                   biomechanicsRepair=Path(__file__).with_name("motion_biomechanics.py").is_file(),
@@ -52,6 +53,7 @@ def capabilities():
                                   carriedBox=audition_support("carriedBox"),
                                   referenceProfile=audition_support("referenceProfile"),
                                   motionIntent=audition_support("motionIntent"),
+                                  directionalTravel=audition_support("motionIntent"),
                                   trajectoryXZ=audition_support("trajectoryXZ"),
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in

@@ -12,7 +12,7 @@ import engine
 import motion_hyperlink as link
 import plugin
 from motion_quality import effector_index, pose_tracks
-from motion_scene import issues, measure, repair_scene
+from motion_scene import _guard, issues, measure, repair_scene
 from test_motion_ik import pose
 
 
@@ -82,6 +82,57 @@ class SceneTests(unittest.TestCase):
         outside = measure(pose_tracks(r, p, sk, 30), sk, [req])
         self.assertIsNone(outside["maxHoverMetres"])
         self.assertIsNone(measure(data, sk, [box()])["maxHoverMetres"])
+
+    def test_swept_box_contact_and_avoid_cannot_cross_a_thin_wall(self):
+        sk, r, p = pose(77, frames=3)
+        p[:] = [[-.06, 0., 0.], [.06, 0., 0.], [.06, 0., 0.]]
+        data = pose_tracks(r, p, sk, 30.)
+        wall = box(boxMin=[-.01, -1., -1.], boxMax=[.01, 1., 1.],
+                   radiusMetres=.05, toleranceMetres=1e-6)
+        request = [wall, dict(wall, mode="contact"), dict(wall, startFrame=21),
+                   dict(wall, endFrame=21), dict(wall, endFrame=25, toleranceMetres=.061)]
+        scene = measure(data, sk, request, offset=20)
+        for row in scene["constraints"][:2]:
+            self.assertEqual((row["status"], row["violatedFrames"], row["violatedIntervals"]), ("failed", 0, 1))
+            self.assertEqual((row["peakFrame"], row["penetrationFrame"]), (20, 20))
+            self.assertAlmostEqual(row["peakFraction"], .5, places=6)
+            self.assertAlmostEqual(row["penetrationFraction"], .5, places=6)
+            self.assertAlmostEqual(row["maxPenetrationMetres"], .06)
+        self.assertAlmostEqual(scene["maxContactErrorMetres"], .06)
+        self.assertEqual([row["status"] for row in scene["constraints"][2:]], ["passed", "passed", "inconclusive"])
+        self.assertEqual([i["frames"] for i in issues(scene)], [[20, 22], [20, 22], None])
+        data["posed_joints"][1, 0, 0] = np.nan
+        missing = measure(data, sk, [wall])["constraints"][0]
+        self.assertEqual((missing["status"], missing["peakFraction"], missing["violatedIntervals"]),
+                         ("inconclusive", None, 0))
+        self.assertTrue(link.capabilities()["capabilities"]["sceneSweep"])
+
+    def test_deepest_sweep_and_sample_peaks_are_independent(self):
+        sk, r, p = pose(77, frames=3)
+        p[:] = [[-2., 0., 0.], [.5, 0., 0.], [4., 0., 0.]]
+        row = measure(pose_tracks(r, p, sk, 30.), sk, [box(mode="contact")])["constraints"][0]
+        self.assertEqual((row["violatedFrames"], row["violatedIntervals"]), (3, 0))
+        self.assertEqual((row["maxContactErrorMetres"], row["peakFrame"], row["peakFraction"]), (3., 2, 0.))
+        self.assertEqual((row["maxPenetrationMetres"], row["penetrationFrame"]), (1., 0))
+        self.assertAlmostEqual(row["penetrationFraction"], .8)
+
+    def test_interframe_only_ik_is_diagnostic_and_new_crossings_are_refused(self):
+        sk, r, p = pose(77, frames=3)
+        idx = effector_index(sk, "left-hand")
+        center = pose_tracks(r, p, sk, 30.)["posed_joints"][0, idx]
+        p[0, 0] -= .03
+        p[1:, 0] += .03
+        wall = box(joint="left-hand", boxMin=(center-.005).tolist(), boxMax=(center+.005).tolist(),
+                   toleranceMetres=0.)
+        updated, report = repair_scene(r, p, sk, dict(scene=[wall], repairScene=True))
+        self.assertEqual((report["status"], report["reason"]), ("unchanged", "diagnostic_only"))
+        self.assertEqual(report["before"]["status"], "failed")
+        np.testing.assert_array_equal(updated, r)
+        crossing = pose_tracks(r, p, sk, 30.)
+        rows = measure(crossing, sk, [wall])["constraints"]
+        p[0, 0] += .06
+        safe = pose_tracks(r, p, sk, 30.)
+        self.assertEqual(_guard(safe, crossing, sk, rows, None), "regressed_penetration")
 
     def test_source_offset_missing_windows_and_partial_violations(self):
         sk, r, p = pose(30, frames=6)

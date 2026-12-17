@@ -17,7 +17,7 @@ import motion_audition as audition
 import motion_biomechanics as bio
 import motion_hyperlink as link
 import motion_intent as intent
-from motion_quality import pose_tracks
+from motion_quality import motion_profile, pose_tracks
 import plugin
 from test_motion_ik import pose
 
@@ -100,6 +100,52 @@ class Cues(unittest.TestCase):
         self.assertEqual(check("turn", yaw=170., turn=18.)["status"], "conflict")
         self.assertEqual(check("slide", speed=1.3, cycles=2.)["status"], "conflict")
         self.assertIsNone(check("slide")["signals"]["sidewaysFraction"])
+
+    def test_bilateral_steps_and_counter_motion_guard_against_translated_poses(self):
+        sk, r, p = clip(speed=1.25, cycles=2.)
+        r[:, bio._references(sk)["rightThigh"][0]] = np.eye(3)
+        moving = intent.measure(pose_tracks(r, p, sk, 30.), sk, 30.)
+        self.assertGreaterEqual(moving["signals"]["stepAlternations"], 2)
+        self.assertEqual(intent.assess("walk", moving)["status"], "weak")
+        self.assertEqual(check("walk", speed=1.25, cycles=2., side=True)["status"], "weak")
+        self.assertEqual(check("walk", speed=-1.25, cycles=2.)["status"], "supported")
+        self.assertEqual(check("idle", cycles=0.)["status"], "supported")
+        sk, r, p = clip()
+        swing = 1.2*np.sin(np.linspace(0., np.pi, len(r)))
+        r[:, bio._references(sk)["leftThigh"][0]] = Rotation.from_euler("x", swing[:, None]).as_matrix()
+        raised = intent.measure(pose_tracks(r, p, sk, 30.), sk, 30.)
+        self.assertEqual(intent.assess("idle", raised)["status"], "weak")
+
+    def test_ground_is_opt_in_and_cannot_prove_a_buried_landing(self):
+        for activity, kw, offset in (("walk", dict(speed=1.25, cycles=2.), 2.), ("jump", dict(arc=.3), -1.8)):
+            sk, r, p = clip(offset=(0., offset, 0.), **kw)
+            data = pose_tracks(r, p, sk, 30., 0.)
+            labels = data["foot_contacts"].copy()
+            with_floor = intent.measure(data, sk, 30., ground=0.)
+            self.assertEqual(intent.assess(activity, with_floor)["status"], "weak")
+            self.assertFalse(intent.measure(data, sk, 30.)["floorConflict"])
+            self.assertFalse(intent.measure(data, sk, 30., ground=offset)["floorConflict"])
+            np.testing.assert_array_equal(data["foot_contacts"], labels)
+
+    def test_signed_direction_is_rig_relative_with_a_minimum_baseline(self):
+        for joints in (22, 30, 77):
+            for speed in (-1.2, 1.2):
+                evidence_row = evidence(speed=speed, joints=joints, yaw=123., offset=(50., 7., -20.))
+                # Each neutral rig has its own small hip yaw relative to world +Z.
+                base = evidence(speed=speed, joints=joints)["signals"]["forwardFraction"]
+                self.assertGreater(base*np.sign(speed), .99)
+                self.assertAlmostEqual(evidence_row["signals"]["forwardFraction"], base, places=7)
+        for options in (dict(cycles=2.), dict(speed=1., joints=34), dict(estimated=True, speed=1.),
+                        dict(speed=.01), dict(speed=np.tile([.3, -.3], 30))):
+            self.assertIsNone(evidence(**options)["signals"]["forwardFraction"])
+        for jump in (90., 175., -175.):
+            sk, r, p = clip(speed=1.)
+            r[30:, 0] = Rotation.from_euler("y", jump, degrees=True).as_matrix()
+            data = pose_tracks(r, p, sk, 30.)
+            self.assertIsNone(motion_profile(data, sk, 30.)["turnDegrees"])
+            cues = intent.measure(data, sk, 30.)["signals"]
+            self.assertIsNone(cues["forwardFraction"])
+            self.assertIsNone(cues["absTurnDegrees"])
 
     def test_jump_needs_a_coherent_arc_and_landing(self):
         leap = check("jump", arc=.42)
@@ -241,12 +287,35 @@ class IntentAudition(unittest.TestCase):
 
     def test_inconsistent_intents_and_invalid_limits_are_rejected(self):
         self.assertTrue(link.capabilities()["capabilities"]["motionIntent"])
+        self.assertTrue(link.capabilities()["capabilities"]["directionalTravel"])
         for opts in [dict(intent="dance"), dict(intent="walk", biomechanics=dict(activity="run")),
                      dict(intent=None), dict(criteria=dict(sidewaysMinFraction=1.1)),
+                     dict(criteria=dict(forwardMinFraction=.2, forwardMaxFraction=0.)),
+                     dict(criteria=dict(forwardMaxFraction=1.1)), dict(criteria=dict(forwardMinFraction=-1.1)),
                      dict(criteria=dict(brakingMinFraction=True)), dict(criteria=dict(absTurnMinDegrees=-30.))]:
             with self.subTest(opts=opts), self.assertRaises(ValueError):
                 audition.validate(dict(motions=["inbox/test.npz"], **opts))
         audition.validate(dict(motions=["inbox/test.npz"], intent="jump", biomechanics=dict(activity="general")))
+
+    def test_directional_hard_gate_distinguishes_zero_unknown_and_opposite(self):
+        clips = [self.write("stationary", cycles=2.), self.write("balanced", speed=np.r_[np.ones(30), -np.ones(30)]),
+                 self.write("front", speed=1.2, cycles=2.), self.write("back", speed=-1.2, cycles=2.)]
+        for expected, rule in [(2, dict(forwardMinFraction=0., forwardMaxFraction=0.)),
+                               (3, dict(forwardMinFraction=.5)), (4, dict(forwardMaxFraction=-.5))]:
+            result = self.work(clips, criteria=rule)
+            self.assertEqual((result["eligibleCount"], result["recommendedIndex"]), (1, expected))
+            rows = {row["index"]: row for row in result["candidates"]}
+            self.assertEqual(rows[1]["status"], "inconclusive")
+            self.assertIsNone(rows[1]["metrics"]["forwardFraction"])
+            self.assertEqual(rows[2]["metrics"]["forwardFraction"], 0.)
+            self.assertLess(rows[4]["metrics"]["forwardFraction"], 0.)
+        _, r, p = clip()
+        r[30:, 0] = Rotation.from_euler("y", 175., degrees=True).as_matrix()
+        np.savez(self.home/clips[0], root_positions=p, local_rot_mats=r)
+        broken = self.work(clips[:1], criteria=dict(turnMinDegrees=150., absTurnMinDegrees=150.))
+        self.assertEqual(broken["status"], "inconclusive")
+        self.assertIsNone(broken["recommendedIndex"])
+        self.assertEqual(len(broken["candidates"][0]["issues"]), 2)
 
     def test_partial_install_does_not_advertise_unavailable_derivatives(self):
         source = Path(__file__).resolve().parent
@@ -261,6 +330,7 @@ sys.path.insert(0, os.getcwd())
 import plugin
 cap=plugin.rlink.capabilities()['capabilities']
 assert cap['motionAudition'] and not any(cap[k] for k in ('referenceProfile','motionIntent','carriedBox','trajectoryXZ'))
+assert not cap['directionalTravel'] and not cap['sceneSweep']
 props=plugin.TOOLS['motion_audition']['inputSchema']['properties']
 assert 'reference' not in props and 'intent' not in props
 assert 'carriedBox' not in props['criteria']['properties'] and 'endSpeedMax' not in props['criteria']['properties']

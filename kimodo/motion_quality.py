@@ -336,6 +336,26 @@ def target_evidence(data, sk, targets, *, offset=0):
     return rows
 
 
+def heading_tracks(data, sk):
+    """Projected left-minus-right hip axis and signed, unwrapped +Y heading in degrees."""
+    import numpy as np
+    if sk is None or data.get("posed_joints") is None:
+        return None
+    left, right = sk.hip_joint_idx[:2]
+    hip = (data["posed_joints"][:, left] - data["posed_joints"][:, right]).astype(float)
+    flat = hip[:, [0, 2]]
+    width = np.linalg.norm(flat, axis=1)
+    if (not np.isfinite(hip).all()
+            or (width <= np.maximum(1e-5, .1*np.linalg.norm(hip, axis=1))).any()):
+        return None
+    side = flat/width[:, None]
+    yaw = np.degrees(np.unwrap(np.arctan2(side[:, 1], -side[:, 0])))
+    # An abrupt hip flip cannot be interpreted as a reliable signed turn.
+    if (abs(np.diff(yaw)) >= 90.-1e-7).any():
+        return None
+    return side, yaw
+
+
 def motion_profile(data, sk, fps):
     """Small descriptive fields for local asset search. A planted phase is a prediction."""
     import numpy as np
@@ -346,12 +366,8 @@ def motion_profile(data, sk, fps):
             return "unknown"
         left, right = contact[i, :2].any(), contact[i, 2:].any()
         return "both" if left and right else "left" if left else "right" if right else "none"
-    turn = None
-    if sk is not None and "posed_joints" in data:
-        lateral = data["posed_joints"][:, sk.hip_joint_idx[0]] - data["posed_joints"][:, sk.hip_joint_idx[1]]
-        if np.min(np.linalg.norm(lateral[:, [0, 2]], axis=1)) > 1e-5:
-            heading = np.unwrap(np.arctan2(lateral[:, 2], -lateral[:, 0]))
-            turn = float(np.degrees(heading[-1]-heading[0]))
+    heading = heading_tracks(data, sk)
+    turn = None if heading is None else float(heading[1][-1]-heading[1][0])
     length = float(np.linalg.norm(np.diff(p[:, [0, 2]], axis=0), axis=1).sum())
     return dict(startSupport=phase(0), endSupport=phase(-1), horizontalPathMetres=length,
                 averageSpeedMetresPerSecond=length*fps/(len(p)-1),

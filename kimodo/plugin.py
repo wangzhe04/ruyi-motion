@@ -203,7 +203,8 @@ SCENE = dict(array(dict(
             "not": {"anyOf": [{"required": ["boxMin"]}, {"required": ["boxMax"]}]}}]), 24),
     description="Static Y-up metres. Contact a world position, or contact/avoid a box with an optional joint "
                 "radius. Zero-based [startFrame,endFrame) on the source for analysis or output for editing. "
-                "Only named joints are tested. Inspect scene_constraints even for a completed job.")
+                "Tests named joint points or spheres including linear motion between adjacent source samples. "
+                "Inspect scene_constraints even for a completed job.")
 REPAIR_SCENE = dict(BOOL, default=False, description="Try bounded human wrist/ankle IK for scene constraints. "
                     "Corrections up to 8 cm. Pelvis and G1 are diagnostic only. Existing target keys take priority.")
 tool("motion_analyze", "Measure a Kimodo NPZ without changing it. CPU only. Optional limits, loop closure and "

@@ -80,6 +80,19 @@ def _peak(values, start):
     return float(values[i]), start+i
 
 
+def _sweep(points, row):
+    """Maximum penetration for each interval under straight world-space interpolation.
+
+    Distance to a point or the outside of a convex box cannot exceed both endpoint
+    distances. A deeper *inside* penetration can be missed even with clear endpoints.
+    """
+    from motion_space import _distances
+    radius = row["radiusMetres"]
+    distance, at = _distances(points[:-1], points[1:], np.array(row["boxMin"]),
+                              np.array(row["boxMax"]), radius)
+    return np.maximum(0., radius-distance), at
+
+
 def _row(data, sk, row, offset):
     start, end = row["startFrame"], row["endFrame"]
     low, high = max(start, offset), min(end, offset+len(data["root_positions"]))
@@ -94,21 +107,39 @@ def _row(data, sk, row, offset):
     measured = 0 if points is None else len(points)
     missing = end-start-measured
     row.update(status="inconclusive", measuredFrames=measured, missingFrames=missing,
-               violatedFrames=None, peakFrame=None, maxPenetrationMetres=None,
+               violatedFrames=None, violatedIntervals=0, peakFrame=None, peakFraction=None,
+               maxPenetrationMetres=None, penetrationFraction=None,
                maxContactErrorMetres=None, maxHoverMetres=None)
     if missing:
         row["reason"] = "window_outside_motion" if low > start or high < end else "missing_evidence"
     if points is None:
         return
-    errors, penetration, hover, _ = _signals(points.astype(float), row)
+    points = points.astype(float)
+    errors, penetration, hover, _ = _signals(points, row)
     value, peak = _peak(errors, low)
-    count = int((errors > row["toleranceMetres"]).sum())
-    row.update(violatedFrames=count, peakFrame=peak,
-               status="failed" if count else "inconclusive" if missing else "passed")
+    tolerance = row["toleranceMetres"]
+    failed = errors > tolerance
+    count = int(failed.sum())
+    fraction = 0.
+    if penetration is not None:
+        depth, frame = _peak(penetration, low)
+        row.update(maxPenetrationMetres=depth, penetrationFrame=frame, penetrationFraction=0.)
+        if len(points) > 1:
+            swept, at = _sweep(points, row)
+            interior = (at > 0.) & (at < 1.)
+            # Intervals count only additional violations between two clear samples.
+            # The peak still includes deeper penetration next to failing samples.
+            row["violatedIntervals"] = int((interior & ~failed[:-1] & ~failed[1:] & (swept > tolerance)).sum())
+            i = int(np.where(interior, swept, -1.).argmax())
+            if interior[i] and swept[i] > depth:
+                row.update(maxPenetrationMetres=float(swept[i]), penetrationFrame=low+i,
+                           penetrationFraction=float(at[i]))
+                if swept[i] > value:
+                    value, peak, fraction = float(swept[i]), low+i, float(at[i])
+    row.update(violatedFrames=count, peakFrame=peak, peakFraction=fraction,
+               status="failed" if count or row["violatedIntervals"] else "inconclusive" if missing else "passed")
     if row["mode"] == "contact":
         row.update(maxContactErrorMetres=value, contactPeakFrame=peak)
-    if penetration is not None:
-        row["maxPenetrationMetres"], row["penetrationFrame"] = _peak(penetration, low)
     if hover is not None:
         row["maxHoverMetres"], row["hoverFrame"] = _peak(hover, low)
 
@@ -149,7 +180,8 @@ def issues(scene):
         missing = row["status"] == "inconclusive"
         yield dict(metric="sceneContactErrorMetres" if contact else "scenePenetrationMetres",
                    value=None if missing else value, limit=row["toleranceMetres"],
-                   frames=None if missing else [frame, frame+1], joint=row["joint"], index=row["index"],
+                   frames=None if missing else [frame, frame+(2 if row.get("peakFraction") else 1)],
+                   joint=row["joint"], index=row["index"],
                    action="missing_evidence" if missing else "review_scene_contact" if contact
                    else "review_scene_collision")
 
@@ -230,6 +262,11 @@ def _guard(before, candidate, sk, rows, ground):
         # the surface into the box. Check signed penetration separately.
         if new_depth is not None and (new_depth > np.maximum(limit, old_depth+1e-6)).any():
             return "regressed_penetration"
+        if new_depth is not None and len(new_depth) > 1:
+            old_sweep, _ = _sweep(src[span, idx].astype(float), row)
+            new_sweep, _ = _sweep(dst[span, idx].astype(float), row)
+            if ((new_sweep > limit) & ((old_sweep <= limit) | (new_sweep > old_sweep+1e-6))).any():
+                return "regressed_penetration"
         if ((new > limit) & ((old <= limit) | (new > old+1e-6))).any():
             return "regressed_constraint"
         improved |= bool(((old > limit) & ((new <= limit) | (new < old-1e-6))).any())
@@ -261,6 +298,11 @@ def repair_scene(r, p, sk, args, *, support=None):
             continue
         if any(row["missingFrames"] for row in constraints):
             stage.update(reason="missing_evidence")
+            continue
+        if not any(row["violatedFrames"] for row in constraints):
+            # Endpoint IK cannot recover an interval-only collision without
+            # choosing a route or adding a key. Preserve it as a diagnostic.
+            stage.update(reason="diagnostic_only")
             continue
         idx = effector_index(sk, joint)
         points = original["posed_joints"][:, idx]
