@@ -410,13 +410,14 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
     For a loop, the input is already closed in the travel frame. Match the
     closure again on every proposal *before* counting an improvement.
     """
-    from motion_quality import pose_tracks
+    from motion_quality import contact_evidence, pose_tracks
     if lock_feet and sk.name == "g1skel34":
         raise ValueError("Human foot locking is unavailable for G1")
     data = pose_tracks(r, p, sk, 30, ground)
     fixed = data["foot_contacts"]
     metrics = repair_metrics(data, sk, fixed, ground)
     report = dict(evaluationSpace="travel", fixedSupport=True, contactSource="fk_velocity_height",
+                  contactEvidence=contact_evidence(fixed, "fk_velocity_height"),
                   before=metrics, stages=[], lockFeet=lock_feet, repairSeams=bool(seams))
     stages = ["root_spike", "ground_lift"] if automatic else []
     if lock_feet:
@@ -437,8 +438,9 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
         elif stage == "seam_root":
             q, details = _seam_acceleration(p, fixed | data["foot_contacts"], seams, targets)
         else:
-            if metrics["maxContactDriftMetres"] is None:
-                row["reason"] = "missing_evidence"
+            if report["contactEvidence"]["status"] != "estimated":
+                row["reason"] = ("sparse_evidence" if report["contactEvidence"]["status"] == "sparse"
+                                 else "missing_evidence")
                 continue
             v, details = _lock_feet(dict(data, foot_contacts=fixed), sk)
         row.update(details)

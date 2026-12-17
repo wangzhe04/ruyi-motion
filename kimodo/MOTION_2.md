@@ -6,6 +6,8 @@
 
 - `kimodo_generate` 传 `"samples":4, "review":true, "reviewCandidate":3` 可在生成后审第 3 份。省略索引仍审第 1 份。用 `kimodo_review` 单独读取其他候选、时段和帧率，源文件最好绑定 `expectedSources`。
 - 各候选主动作和相应元数据记录发布编号 `candidate`、生成轮次 `batch`、轮内序号 `sample`（以上从 1 开始）、该轮 `seed` 以及运动指标 `metrics`。同轮种子相同，靠候选编号、样本位置及文件摘要区分。预览未生成或缺少匹配依据时不能推断审片完成。
+- 生成主件与 `result.candidates[]` 带有 `profile`，可检索预测起止支撑 `startSupport`、`endSupport`（left、right、both、none、unknown）、水平路径长度 `horizontalPathMetres`、平均速度 `averageSpeedMetresPerSecond` 和转向角 `turnDegrees`。无法测量转向时为 null。
+- 候选的 `generationFingerprint` 是 `meta.json` 中 `generationConfig` 的 SHA-256。数据按 JSON 键排序、无额外空白，用 UTF-8 编码。参与计算的字段有包版本、模型及锁定修订、实际设备、编码器、批次与样本位置、种子、分段帧数、扩散参数、几何约束摘要，以及局部修订时的源摘要与编辑参数。提示原文和文件路径不进入指纹。核对完整输入还需另行检查提示、来源回执和输入文件。相同配置不能证明结果逐位相同，仍以主件摘要确认身份。
 - 每个新代理和视频预览记录 `sourceSha256`。对 NPZ 记录 `sourceStart`、`sourceEnd`、`sourceFps` 和 `frameAligned`。帧号从 0 开始且右端不包含。重采样时源范围包含参与插值的原帧。只有匹配主动作摘要、候选和帧范围且 `frameAligned=true` 时，才可将预览帧号加 `sourceStart` 映射到主动作。15 点预览无法校验手指和扭转。前 8 秒的自动预览无法证明更长片段均已检查。
 - `peakPair`、`rotationPeakPair`、`contactPeakPair` 分别定位最大根位移、最大局部旋转和预测接触期间最大水平位移的相邻帧。无持续接触证据时最后一项为 null。帧号均对应原始主动作，在接缝或局部修订报告中仍可直接定位。
 - `contactPairs` 统计至少一个足部通道持续接触的相邻帧对，`contactChannelPairs` 统计所有接触通道的帧对之和。31 帧四通道全部着地时，分别为 30 和 120。1.2.0 生成指标里的 `contactPairs` 曾按通道计数，应以新字段是否存在区分。足接触由模型或速度、高度估算，需要在角色和实际地面上复查。
@@ -33,6 +35,19 @@
 - `rlink.quality` 包含 `acceptedCount`、`targetAccepted`、`totalSamples`、`accepted`、每轮指标和各候选的 `failedLimits`。只发布通过数值门槛的样本。未产出指定的审片编号时标明 `preview_unavailable`，不会替换为别的候选。
 - 连续接触由脚踝和脚趾四条通道分别判定。每个连续区间记录相对落点的最大偏移、路径总长、末帧净位移，再分别取各区间的最大值。腾空会断开区间。`maxContactDriftMetres` 检查最大偏移，`maxContactPathMetres` 检查累计移动，`maxContactStepMetres` 检查单步。缺少连续接触时返回 null，请求了相关门槛的样本将判为不合格。
 - 只在提供世界 Y 坐标的 `groundMetres` 时测量 `maxPenetrationMetres`。此处检查足部关节点，尚未覆盖角色鞋底网格。根加速度以 m/s² 表示，峰值关节角速度以度/秒表示。局部改动仅评估变化窗口和前后各一帧。
+
+### 如何阅读接触证据
+
+`metrics.contactEvidence` 给出标签来源 `source` 以及证据范围。生成样本使用 `model_output`，局部修订的保留和重算通道标为 `mixed_patch`，诊断、合成和修复使用 `fk_velocity_height`。处理不同来源时，接触状态可能不同。修复前固定的接触证据另存于 `repair.contactEvidence`。
+
+| `status` | 含义 |
+| --- | --- |
+| `unavailable` | 没有可用支撑通道或足部位置，覆盖率未知 |
+| `no_support` | 检查区间内没有预测到支撑，无法凭此判断是否在滑步 |
+| `sparse` | 有标签，但同一关节连续至少三帧的支撑窗口合计覆盖不足区间的 10%，或不足三帧 |
+| `estimated` | 连续支撑覆盖达到以上门槛。仍然只代表预测，不能证明脚掌没有打滑 |
+
+`supportedFrames` 是至少一个通道接触的帧数，`coverage` 为该帧数除以评估长度。`sustainedFrames` 是至少三帧的连续窗口的帧并集，`longestRunFrames` 为最长单通道支撑长度。10% 是本工具的覆盖筛选值，不代表模型置信度。缺失、无支撑或稀疏的证据均不计作通过接触类门槛。分析会保留已测量值，无法可靠判定达标时返回 `inconclusive`，明确超限仍报 `failed`。修复会跳过证据不足的足锁。腾空、舞蹈滑步和角色在移动平台上的表现需要结合画面及场景参考系人工复核。
 
 ## 局部修改时锁定身体区域
 

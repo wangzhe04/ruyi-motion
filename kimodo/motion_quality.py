@@ -70,6 +70,29 @@ def support_runs(mask):
                 yield channel, int(a), int(b)
 
 
+def contact_evidence(labels, source):
+    """Describe coverage, without interpreting sparse or missing labels as a clean stance."""
+    import numpy as np
+    if labels is None:
+        return dict(source="unavailable", status="unavailable", supportedFrames=None,
+                    sustainedFrames=None, coverage=None, longestRunFrames=None)
+    supported = int(labels.any(axis=1).sum())
+    longest = int(bool(supported))
+    sustained = np.zeros(len(labels), dtype=bool)
+    for _, a, b in support_runs(labels):
+        longest = max(longest, b-a)
+        if b-a >= 3:
+            sustained[a:b] = True
+    count = int(sustained.sum())
+    status = "no_support" if not supported else "sparse" if count < max(3, math.ceil(len(labels)*.1)) else "estimated"
+    return dict(source=source, status=status, supportedFrames=supported, sustainedFrames=count,
+                coverage=supported/len(labels), longestRunFrames=longest)
+
+
+def insufficient_contact(metrics, name):
+    return name.startswith("maxContact") and metrics["contactEvidence"]["status"] != "estimated"
+
+
 def contact_drift(feet, contact, start):
     """A slow, sustained slide can pass a per-frame bound. Never bridge an airborne gap."""
     import numpy as np
@@ -94,7 +117,7 @@ def contact_drift(feet, contact, start):
     return worst or {}
 
 
-def evidence(data, sk, start=0, end=None, *, fps=30, ground=None):
+def evidence(data, sk, start=0, end=None, *, fps=30, ground=None, contact_source="fk_velocity_height"):
     """Continuous frame pairs and per-channel pairs have different denominators."""
     import numpy as np
     p = data["root_positions"][start:end].astype(float)
@@ -121,7 +144,8 @@ def evidence(data, sk, start=0, end=None, *, fps=30, ground=None):
                   maxRootAcceleration=None, accelerationFrame=None,
                   maxContactStepMetres=None, contactPeakPair=None, minFootHeightMetres=None,
                   maxContactDriftMetres=None, maxContactNetMetres=None, maxContactPathMetres=None,
-                  supportRuns=0, groundMetres=ground, maxPenetrationMetres=None)
+                  supportRuns=0, groundMetres=ground, maxPenetrationMetres=None,
+                  contactEvidence=contact_evidence(None, contact_source))
     if len(p) >= 3:
         acceleration = np.linalg.norm(np.diff(p, n=2, axis=0), axis=1) * fps**2
         report.update(maxRootAcceleration=float(acceleration.max()),
@@ -129,6 +153,7 @@ def evidence(data, sk, start=0, end=None, *, fps=30, ground=None):
     if sk is None or "posed_joints" not in data:
         return report
     feet, contact = contact_tracks(data, sk, start, end)
+    report["contactEvidence"] = contact_evidence(contact, contact_source)
     report["minFootHeightMetres"] = float(feet[..., 1].min())
     if ground is not None:
         i, j = np.unravel_index(feet[..., 1].argmin(), feet.shape[:2])
@@ -222,18 +247,22 @@ def motion_profile(data, sk, fps):
     """Small descriptive fields for local asset search. A planted phase is a prediction."""
     import numpy as np
     p = data["root_positions"]
-    _, contact = contact_tracks(data, sk)
+    contact = contact_tracks(data, sk)[1] if sk is not None and "posed_joints" in data else None
     def phase(i):
         if contact is None:
             return "unknown"
         left, right = contact[i, :2].any(), contact[i, 2:].any()
         return "both" if left and right else "left" if left else "right" if right else "none"
-    lateral = data["posed_joints"][:, sk.hip_joint_idx[0]] - data["posed_joints"][:, sk.hip_joint_idx[1]]
-    heading = np.unwrap(np.arctan2(lateral[:, 2], -lateral[:, 0]))
+    turn = None
+    if sk is not None and "posed_joints" in data:
+        lateral = data["posed_joints"][:, sk.hip_joint_idx[0]] - data["posed_joints"][:, sk.hip_joint_idx[1]]
+        if np.min(np.linalg.norm(lateral[:, [0, 2]], axis=1)) > 1e-5:
+            heading = np.unwrap(np.arctan2(lateral[:, 2], -lateral[:, 0]))
+            turn = float(np.degrees(heading[-1]-heading[0]))
     length = float(np.linalg.norm(np.diff(p[:, [0, 2]], axis=0), axis=1).sum())
     return dict(startSupport=phase(0), endSupport=phase(-1), horizontalPathMetres=length,
                 averageSpeedMetresPerSecond=length*fps/(len(p)-1),
-                turnDegrees=float(np.degrees(heading[-1]-heading[0])))
+                turnDegrees=turn)
 
 
 def assess(metrics, limits, targets):
@@ -251,6 +280,10 @@ def assess(metrics, limits, targets):
     issues = []
     for name, limit in limits.items():
         value = metrics.get(name)
+        if insufficient_contact(metrics, name) and (value is None or value <= limit):
+            issues.append(dict(metric=name, value=None, observedValue=value, limit=limit, frames=None,
+                               action="missing_evidence" if value is None else "sparse_evidence"))
+            continue
         if value is not None and value <= limit:
             continue
         key, action = markers[name]

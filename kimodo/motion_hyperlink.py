@@ -29,7 +29,8 @@ def capabilities():
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
                                   motionAnalysis=True, phaseSearch=True, motionLoop=True, masterIntegrity=True,
                                   effectorTargets=True, footLock=True, motionRepair=True, seamRepair=True,
-                                  timing=True, cpuLane=True,
+                                  timing=True, cpuLane=True, motionV2=True, candidateProfile=True,
+                                  generationFingerprint=True, contactEvidence=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
@@ -333,6 +334,7 @@ def describe(job, operation, args, result, hashes):
                     if candidate["candidate"] != index:
                         raise ValueError("Generated sample identity changed")
                     item.update({k: candidate[k] for k in ("seed", "batch", "sample", "batchSize", "metrics")})
+                    item.update({k: candidate[k] for k in ("profile", "generationFingerprint") if k in candidate})
             if operation in ("motion_compose", "motion_loop"):
                 from compose import skeleton
                 item.update(metrics=result["metrics"], profile=result["profile"])

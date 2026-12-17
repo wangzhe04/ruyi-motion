@@ -129,13 +129,14 @@ def measure(data, edit=None, *, ground=None):
         sk = skeleton(data["local_rot_mats"].shape[1])
     start = max(0, edit["startFrame"]-1) if edit else 0
     end = edit["endFrame"]+1 if edit else None
-    return evidence(data, sk, start, end, ground=ground)
+    return evidence(data, sk, start, end, ground=ground,
+                    contact_source="mixed_patch" if edit else "model_output")
 
 
 def search(render, policy, seed, edit=None, *, samples=1):
     """Strict batches preserve 1.x semantics. Opt-in per-candidate mode fills only the deficit."""
     from time import monotonic
-    from motion_quality import quality_policy
+    from motion_quality import insufficient_contact, quality_policy
     if policy is None:
         return render(seed), seed, None
     settings = quality_policy(policy, samples)
@@ -160,7 +161,7 @@ def search(render, policy, seed, edit=None, *, samples=1):
             raise ValueError("Unexpected number of motion candidates")
         metrics = [measure(data, edit, ground=settings["groundMetres"]) for data in batch]
         failures = [[key for key, bound in settings["limits"].items()
-                     if row[key] is None or row[key] > bound] for row in metrics]
+                     if row[key] is None or row[key] > bound or insufficient_contact(row, key)] for row in metrics]
         passed = not any(failures)
         report["attempts"].append(dict(seed=current, metrics=metrics, passed=passed, failedLimits=failures))
         report["totalSamples"] += size

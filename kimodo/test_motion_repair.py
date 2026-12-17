@@ -118,6 +118,7 @@ class RepairTests(unittest.TestCase):
         sk, r, p = pose(30, drift=.001, height=1.7)
         v, q, report, _ = motion_edit.repair_motion(r, p, sk, ground=None, automatic=True, lock_feet=True)
         self.assertEqual(report["status"], "unchanged")
+        self.assertEqual(report["contactEvidence"]["status"], "no_support")
         self.assertEqual([s["reason"] for s in report["stages"]],
                          ["no_correction", "missing_ground", "missing_evidence"])
         np.testing.assert_array_equal(r, v)
@@ -125,6 +126,15 @@ class RepairTests(unittest.TestCase):
         sk, r, p = pose(34)
         with self.assertRaisesRegex(ValueError, "G1"):
             motion_edit.repair_motion(r, p, sk, ground=0., automatic=False, lock_feet=True)
+
+    def test_sparse_support_leaves_requested_lock_unapplied(self):
+        sk, r, p = pose(77, drift=.002, height=1.5, frames=100)
+        p[10:16, 1] = .96
+        v, q, report, _ = motion_edit.repair_motion(r, p, sk, ground=0., automatic=False, lock_feet=True)
+        self.assertEqual(report["contactEvidence"]["status"], "sparse")
+        self.assertEqual(report["stages"][0]["reason"], "sparse_evidence")
+        np.testing.assert_array_equal(v, r)
+        np.testing.assert_array_equal(q, p)
 
     def test_contacts_cannot_be_erased_to_claim_improvement(self):
         sk, r, p = pose(77, drift=.002)

@@ -14,7 +14,7 @@ import zipfile
 
 import motion_hyperlink as rlink
 import ruyi_compute as compute
-from plugin import DEFAULT, HOME, TYPES, read, save, source
+from plugin import DEFAULT, HOME, LOCK, TYPES, VERSION, read, save, source
 
 EXT = {"kimodo": ".npz", "amass": ".npz", "g1-csv": ".csv", "soma-bvh": ".bvh"}
 
@@ -263,17 +263,44 @@ def _generate(args, progress, device):
     if span:
         meta["replaceRange"] = span
     # This boundary must not retain the model, a tensor, or a callback referencing either.
-    return dict(batch=batch, quality=quality, original=original, meta=meta, tracks=tracks,
+    return dict(batch=batch, quality=quality, original=original, meta=meta, tracks=tracks, segmentFrames=frames,
                 fps=model.fps, device=device)
+
+
+def generation_config(draft, args):
+    """Technical inputs only. Prompts and filenames are deliberately outside this digest."""
+    model = draft["meta"]["model"]
+    keys = ("type", "frame_indices", "local_joints_rot", "root_positions", "smooth_root_2d", "global_root_heading")
+    constraints = [{key: row[key] for key in keys if key in row} for row in draft["tracks"]]
+    encoder = draft.get("compute", {}).get("encoder", "cpu" if draft["device"] == "cpu" else "unknown")
+    config = dict(schema="ruyi.motion.generation.v1", engineVersion=VERSION, model=model,
+                  modelRevision=LOCK.get("nvidia/"+model, {}).get("rev"), fps=draft["fps"],
+                  device=draft["device"], requestedDevice=args.get("device", "auto"), encoder=encoder,
+                  segmentFrames=draft["segmentFrames"], steps=draft["meta"]["diffusion_steps"],
+                  transition=args.get("transition", 5), heading=float(args.get("heading", 0)),
+                  rootMargin=float(args.get("rootMargin", .04)), guidance=args.get("guidance", "model_default"),
+                  weights=[float(w) for w in args.get("weights", [])], standardTPose=args.get("standardTPose", False),
+                  postprocess=args.get("postprocess", True) and "-G1-" not in model,
+                  constraintsSha256=rlink.delivery_digest(constraints))
+    if "replaceRange" in args:
+        span = args["replaceRange"]
+        config["replaceRange"] = dict(sourceSha256=rlink.sha256(source(span["source"], {".npz"})),
+                                      startFrame=span["startFrame"], endFrame=span["endFrame"],
+                                      bodyPart=span.get("bodyPart", "fullbody"), blendFrames=span.get("blendFrames", 6),
+                                      strength=float(span.get("strength", 1.)))
+    return config
 
 
 def _publish_generated(job, draft, args):
     from kimodo.exports.motion_io import save_kimodo_npz
+    from compose import skeleton
+    from motion_quality import motion_profile
     from motion_revise import measure
     batch, quality, meta = draft["batch"], draft["quality"], draft["meta"]
     samples, model_name, seed = len(batch), meta["model"], meta["seed"]
     span, original = meta.get("replaceRange"), draft["original"]
     fmt = "g1-csv" if "-G1-" in model_name else "amass" if "-SMPLX-" in model_name else "soma-bvh"
+    base_config = generation_config(draft, args)
     candidates = []
     for i in range(samples):
         folder = job / f"{i+1:02d}"
@@ -286,9 +313,13 @@ def _publish_generated(job, draft, args):
         else:
             provenance = dict(seed=seed, batch=1, sample=i+1, batchSize=samples)
             metrics = measure(single, span)
-        candidate = dict(candidate=i+1, metrics=metrics, **provenance)
+        config = dict(base_config, **provenance)
+        profile = motion_profile(single, skeleton(single["local_rot_mats"].shape[1]), draft["fps"])
+        candidate = dict(candidate=i+1, metrics=metrics, profile=profile,
+                         generationFingerprint=rlink.delivery_digest(config), **provenance)
         candidates.append(candidate)
-        save(folder / "meta.json", {**meta, **candidate, "num_samples": provenance["batchSize"]})
+        save(folder / "meta.json", {**meta, **candidate, "generationConfig": config,
+                                    "num_samples": provenance["batchSize"]})
         save(folder / "constraints.json", draft["tracks"])
         convert(folder / "motion.npz", folder / ("motion_" + fmt + EXT[fmt]),
                 {"to": fmt, "standardTPose": args.get("standardTPose", False)})

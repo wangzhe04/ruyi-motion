@@ -21,7 +21,7 @@ HUB = BASE / "models/hub"
 LOCK = json.loads((BASE / "models.json").read_text("utf8"))
 MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
 DEFAULT = "Kimodo-SOMA-RP-v1.2"
-VERSION = "1.2.0"
+VERSION = "2.0.0"
 TOOLS = {}
 
 
@@ -264,7 +264,9 @@ def info():
                 workflow="Use relative paths under this root. For editing use pins or demo constraints. "
                          "Default exports SOMA BVH, G1 CSV or SMPL-X AMASS. Review covers first 8 s of reviewCandidate (default 1). "
                          "For other samples/intervals use kimodo_review. Keep NPZ for reuse. "
-                         "For stitching, full-fidelity Blender or UE5 call motion_compose on original NPZ files. "
+                         "Use motion_analyze for diagnosis and motion_loop to close one original NPZ. "
+                         "For stitching, wrist/ankle targets, Blender or UE5 call motion_compose on original NPZ files. "
+                         "Foot locks and enhanced seam repair are separate opt-ins. "
                          "With studio as Ruyi workspace, use motion_search on motions and motion_build on matches.")
 
 

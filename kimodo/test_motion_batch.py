@@ -1,4 +1,5 @@
 """Bounded quality search, support intervals and accepted-sample identity."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ import numpy as np
 import engine
 import motion_hyperlink as link
 import plugin
-from motion_quality import quality_policy
+from motion_quality import assess, motion_profile, quality_policy
 from motion_revise import QualityRejected, measure, search
 
 
@@ -24,6 +25,46 @@ def foot_motion():
 
 
 class MotionQuality(unittest.TestCase):
+    def test_absent_brief_and_missing_contacts_do_not_pass_a_slip_limit(self):
+        missing = candidate(.001)
+        self.assertEqual(measure(missing)["contactEvidence"]["status"], "unavailable")
+        profile = motion_profile(missing, None, 30)
+        self.assertEqual(profile["startSupport"], "unknown")
+        self.assertIsNone(profile["turnDegrees"])
+        thresholds = dict(maxContactStepMetres=.01)
+        for count, expected in ((0, "no_support"), (1, "sparse"), (2, "sparse"), (3, "sparse"), (4, "estimated")):
+            with self.subTest(count=count):
+                clip = foot_motion()
+                clip["foot_contacts"][count:] = 0.
+                metric = measure(clip)
+                evidence = metric["contactEvidence"]
+                self.assertEqual(evidence["status"], expected)
+                self.assertEqual(evidence["supportedFrames"], count)
+                self.assertEqual(evidence["longestRunFrames"], count)
+                self.assertAlmostEqual(evidence["coverage"], count/31)
+                if expected == "estimated":
+                    self.assertEqual(assess(metric, thresholds, [])["status"], "passed")
+                else:
+                    self.assertEqual(assess(metric, thresholds, [])["status"], "inconclusive")
+                    with self.assertRaises(QualityRejected):
+                        search(lambda _: [clip], thresholds, 42)
+
+    def test_config_fingerprint_is_technical_only_and_tracks_actual_device(self):
+        meta = dict(model=plugin.DEFAULT, diffusion_steps=30, texts=["private prompt"])
+        draft = dict(meta=meta, tracks=[dict(type="root2d", frame_indices=[0], smooth_root_2d=[[1., 2.]])],
+                     fps=30, segmentFrames=[30], device="cpu")
+        payload = dict(segments=[dict(text="private prompt", seconds=1)], constraintFile="inbox/private.json")
+        cpu = engine.generation_config(draft, payload)
+        self.assertNotIn("private", json.dumps(cpu))
+        self.assertEqual(cpu["modelRevision"], plugin.LOCK["nvidia/"+plugin.DEFAULT]["rev"])
+        self.assertEqual(cpu, engine.generation_config(draft, dict(payload, segments=[], constraintFile="other")))
+        cuda = engine.generation_config(dict(draft, device="cuda", compute=dict(encoder="cpu")), payload)
+        self.assertNotEqual(link.delivery_digest(cpu), link.delivery_digest(cuda))
+        self.assertNotEqual(link.delivery_digest(cpu), link.delivery_digest(engine.generation_config(
+            draft, dict(payload, heading=1.))))
+        self.assertNotEqual(link.delivery_digest(cpu), link.delivery_digest(engine.generation_config(
+            dict(draft, tracks=[]), payload)))
+
     def test_slow_slide_fails_drift_not_step(self):
         clip = foot_motion()
         clip["posed_joints"][:, 7, 0] = np.arange(31) * .003
@@ -143,7 +184,15 @@ class MotionQuality(unittest.TestCase):
                 masters = [a for a in status["rlink"]["artifacts"] if a["role"] == "master"]
                 self.assertEqual(len(masters), 1)
                 self.assertEqual((masters[0]["candidate"], masters[0]["sample"]), (1, 2))
-                self.assertEqual(plugin.read(job / "01/meta.json")["sample"], 2)
+                meta = plugin.read(job / "01/meta.json")
+                self.assertEqual(meta["sample"], 2)
+                config = meta["generationConfig"]
+                self.assertEqual(config["sample"], 2)
+                self.assertEqual(config["batchSize"], 2)
+                self.assertEqual(meta["profile"], masters[0]["profile"])
+                self.assertEqual(masters[0]["generationFingerprint"], link.delivery_digest(config))
+                self.assertEqual(masters[0]["generationFingerprint"], status["result"]["candidates"][0]["generationFingerprint"])
+                self.assertEqual(masters[0]["metrics"]["contactEvidence"]["source"], "model_output")
                 self.assertEqual(link.source_fidelity(root, masters[0]["path"], masters[0]["sha256"]), "generated")
                 self.assertFalse((job / "02").exists())
                 (job / "01/meta.json").write_text("unreadable")

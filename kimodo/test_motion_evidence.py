@@ -60,6 +60,9 @@ class EvidenceTests(unittest.TestCase):
             seam = dict(startFrame=0, frames=31, contactCorrectionMetres=0.)
             report = link.seam_evidence(data, sk, [seam])[0]
             for key, value in result.items():
+                if key == "contactEvidence":
+                    self.assertEqual(value["source"], "model_output")
+                    value = dict(value, source="fk_velocity_height")
                 self.assertEqual(report[key], value)
             short = link.seam_evidence(data, sk, [dict(seam, startFrame=10, frames=18)])[0]
             self.assertEqual(short["contactPeakPair"], [14, 15])
