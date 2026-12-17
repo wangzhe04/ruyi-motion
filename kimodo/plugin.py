@@ -16,7 +16,9 @@ import motion_hyperlink as rlink
 from motion_quality import LIMITS, quality_policy
 import ruyi_compute as compute
 
-HOME = BASE / "studio"
+# An upgraded installation may point its entire studio at the previous data directory.
+# Resolve only that trusted root. Jobs and artifacts beneath it still reject aliases.
+HOME = (BASE / "studio").resolve()
 HUB = BASE / "models/hub"
 LOCK = json.loads((BASE / "models.json").read_text("utf8"))
 MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
@@ -174,7 +176,8 @@ tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SM
     "source": FILE, "from": enum(*FORMATS), "to": enum(*FORMATS), "sourceFps": number(1, 240, "number"),
     "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL}, ["source", "to"])
 tool("kimodo_review", "Retarget video, motion.json or Kimodo NPZ with Blender. Produces .blend, review.mp4, "
-     "motion.json and report.json. At most 240 frames.", {
+     "motion.json and report.json. At most 240 output frames. NPZ sources can be up to 9600 frames. "
+     "start and seconds select a time window.", {
          "source": FILE, "seconds": number(.1, 10, "number"), "start": number(0, 3600, "number"),
          "fps": {"type": "integer", "enum": [24, 25, 30, 60]}, "sourceFps": number(1, 120, "number"),
          "rig": enum("reference", "hero", "compact"), "facing": enum("auto", "front", "back"),
@@ -374,12 +377,20 @@ def submit(name, args, expected, job):
             if origin not in expected or not re.fullmatch(r"jobs/[a-f0-9]{32}/(?:[0-9]{2}/)?motion\.npz", origin):
                 raise ValueError("A hash-bound Motion Engine master is required")
             source(origin, {".npz"})
-            if rlink.source_fidelity(HOME, origin, expected[origin]) not in ("generated", "native_skeleton", "retargeted"):
+            master = rlink.source_artifact(HOME, origin, expected[origin]) or {}
+            if (master.get("role") != "master" or master.get("type") != "motion.clip"
+                    or master.get("fidelity") not in ("generated", "native_skeleton", "retargeted")):
                 raise ValueError("Patch requires a recorded full skeleton")
-            if "-G1-" in args.get("model", DEFAULT) and span.get("bodyPart") == "head":
+            model = args.get("model", DEFAULT)
+            family = (34,) if "-G1-" in model else (22,) if "-SMPLX-" in model else (30, 77)
+            if master.get("joints") not in family or master.get("fps") != 30:
+                raise ValueError("Patch requires a 30 fps source and a model from the same skeleton family")
+            if "-G1-" in model and span.get("bodyPart") == "head":
                 raise ValueError("G1 has no independent head joints")
             from motion_revise import window, frame_count
-            window(span, 9600, sum(frame_count(s["seconds"], 30) for s in args["segments"]))
+            if span["endFrame"] > master["frames"]:
+                raise ValueError("Patch interval exceeds the recorded master duration")
+            window(span, master["frames"], sum(frame_count(s["seconds"], 30) for s in args["segments"]))
         if args.get("constraintFile"):
             source(args["constraintFile"], {".json"}, 32)
         for pin in args.get("pins", []):

@@ -355,6 +355,31 @@ def _publish_generated(job, draft, args):
     return result
 
 
+def prepare_preview_clip(local, options):
+    """Give the proxy renderer at most its 3600-frame limit, keeping interpolation neighbors."""
+    import numpy as np
+    positions = arrays(local).get("posed_joints")
+    if (positions is None or positions.ndim != 3 or positions.shape[1] not in rlink.SKELETONS
+            or positions.shape[2] != 3 or not 2 <= len(positions) <= 9600):
+        raise ValueError("Review needs a Kimodo posed_joints track with 2 to 9600 frames")
+    count = len(positions)
+    original_start, rate = options["start"], options["sourceFps"]
+    first = original_start*rate
+    if first >= count:
+        raise ValueError("Review starts past the end of the source")
+    original_digest = rlink.sha256(local)
+    if count > 3600:
+        requested = round(options["fps"]*options["seconds"])
+        last = (original_start + (requested-1)/options["fps"])*rate
+        offset = max(0, math.floor(first)-1)
+        stop = min(count, math.ceil(last)+2)
+        # local is a private copy. Neither the source nor the job snapshot is rewritten.
+        np.savez(local, posed_joints=positions[offset:stop])
+        options["start"] = (first-offset)/rate
+        return count, original_start, original_digest, rlink.sha256(local)
+    return count, original_start, original_digest, original_digest
+
+
 def review(job, path, args):
     with tempfile.TemporaryDirectory(prefix="ruyi-motion-", dir=job) as tmp:
         folder = Path(tmp)
@@ -364,6 +389,7 @@ def review(job, path, args):
         options = dict(fps=fps, seconds=min(8, 240 / fps), start=0, sourceFps=30, step=6, passes=2,
                        facing="auto", rig="reference", description="")
         options.update(args, source=local)
+        clip = prepare_preview_clip(folder / local, options) if path.suffix.lower() == ".npz" else None
         save(folder / "request.json", options)
         proc = subprocess.run([sys.executable, "-I", "-m", "ruyi_motion_reference", "run"],
                               input=json.dumps({"directory": tmp}).encode(), stdout=subprocess.PIPE,
@@ -381,13 +407,17 @@ def review(job, path, args):
         summary["sourceSha256"] = rlink.sha256(folder / local)
         # The proxy worker interpolates NPZ positions at the requested times.
         # Report all contributing original frames, clamped for the last sample.
-        if path.suffix.lower() == ".npz":
+        if clip is not None:
+            count, original_start, digest, staged_digest = clip
+            if summary["sourceSha256"] != staged_digest:
+                raise ValueError("Preview source changed while rendering")
             rate = options["sourceFps"]
-            count = len(arrays(folder / local)["posed_joints"])
-            first = options["start"] * rate
-            last = (options["start"] + (summary["frameCount"] - 1) / summary["fps"]) * rate
-            summary.update(sourceStart=math.floor(first + 1e-8), sourceEnd=min(count, math.ceil(last - 1e-8) + 1),
-                           sourceFps=rate, frameAligned=rate == summary["fps"] and abs(first-round(first)) < 1e-8)
+            first = original_start*rate
+            last = (original_start + (summary["frameCount"]-1)/summary["fps"])*rate
+            start, stop = math.floor(first+1e-8), min(count, math.ceil(last-1e-8)+1)
+            aligned = rate == summary["fps"] and abs(first-round(first)) < 1e-8 and stop-start == summary["frameCount"]
+            summary.update(sourceSha256=digest, sourceStart=start, sourceEnd=stop,
+                           sourceFps=rate, frameAligned=aligned)
         save(folder / "report.json", report)
         # Publish all four files together into the Workbench's default motion_search library.
         staging = folder / "publish"

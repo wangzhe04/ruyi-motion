@@ -57,6 +57,23 @@ class RepairTests(unittest.TestCase):
         self.assertLess(report["after"]["maxRootAcceleration"], report["before"]["maxRootAcceleration"])
         np.testing.assert_array_equal(path[:23], repaired[:23])
         np.testing.assert_array_equal(path[30:], repaired[30:])
+        with tempfile.TemporaryDirectory() as tmp:
+            import motion_hyperlink as link
+            home = Path(tmp).resolve()
+            self.enterContext(patch.object(plugin, "HOME", home))
+            job = home / "jobs" / ("a"*32)
+            job.mkdir(parents=True)
+            (home / "inbox").mkdir()
+            clips = []
+            for name, track in (("inbox/slow.npz", p), ("inbox/fast.npz", q)):
+                np.savez(home / name, local_rot_mats=r, root_positions=track)
+                clips.append(dict(source=name))
+            args = dict(clips=clips, blender=False, unreal=False, blendFrames=9, repairSeams=True)
+            result = compose.compose(job, args, lambda _: None)
+            manifest = link.describe(job, "motion_compose", args, result, {})
+            saved = plugin.read(job / "edit.json")["seams"][0]
+            self.assertEqual(saved["maxRootStepMetres"], manifest["seams"][0]["maxRootStepMetres"])
+            self.assertGreater(saved["preEditMaxRootStepMetres"], saved["maxRootStepMetres"])
 
     def test_ankle_and_toe_only_stances_on_all_human_skeletons(self):
         for n in (22, 30, 77):

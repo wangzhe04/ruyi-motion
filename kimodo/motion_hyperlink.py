@@ -36,7 +36,7 @@ def capabilities():
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
                                   verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
                                   editorGrants="local", cancel="cooperative"),
-                limits=dict(composeFrames=3600, reviewFrames=240, samples=8, clips=24),
+                limits=dict(composeFrames=3600, reviewFrames=240, reviewSourceFrames=9600, samples=8, clips=24),
                 timeline=dict(fps=30, frameBase=0, endExclusive=True))
 
 

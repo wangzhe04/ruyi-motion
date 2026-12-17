@@ -46,6 +46,11 @@ def patch(old, new, spec):
     # Diffusion has a one second floor. Center-trim its context for shorter edits.
     trim = (len(q)-(end-start))//2
     q, v = q[trim:trim+end-start], v[trim:trim+end-start]
+    if joints == 30 and v.shape[1] == 77:
+        # SOMA returns a 77-joint output even when the input master stores
+        # the native compact joint subset. Keep the source channel layout.
+        full = skeleton(77).bone_order_names
+        v = v[:, [full.index(name) for name in skeleton(30).bone_order_names]]
     if r.shape != (n, joints, 3, 3) or v.shape != (end-start, joints, 3, 3) or p.shape != (n, 3):
         raise ValueError("Patch requires the same skeleton")
     if any(a.dtype.kind not in "fiub" or not a.ndim or len(a) != n or not np.isfinite(a).all() for a in old.values()):

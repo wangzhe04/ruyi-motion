@@ -86,6 +86,19 @@ class MotionEditTests(unittest.TestCase):
         self.assertEqual(out["foot_contacts"].shape, (60, 6))
         self.assertEqual(out["posed_joints_norootpos"].shape, (60, 30, 3))
 
+    def test_compact_master_accepts_native_expanded_soma_output(self):
+        original = clip(30)
+        generated = clip(77, 30, 10)
+        spec = dict(startFrame=15, endFrame=45, blendFrames=5, bodyPart="right-arm")
+        out = patch(original, generated, spec)
+        verify_mask(original, out, spec)
+        self.assertEqual(out["local_rot_mats"].shape, (60, 30, 3, 3))
+        self.assertEqual(out["foot_contacts"].shape, (60, 4))
+        ids = edited_indices(skeleton(30), "right-arm")
+        names = skeleton(77).bone_order_names
+        expected = [names.index(skeleton(30).bone_order_names[i]) for i in ids]
+        np.testing.assert_allclose(out["local_rot_mats"][29, ids], generated["local_rot_mats"][14, expected])
+
 
 if __name__ == "__main__":
     unittest.main()

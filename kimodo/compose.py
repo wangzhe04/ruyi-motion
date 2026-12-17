@@ -346,6 +346,15 @@ def compose(job, args, progress):
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {key: value.numpy() for key, value in motion.items()}
+    # Edit operations may change a seam after stitch(). Report the actual saved motion,
+    # using the same sample window and precision as the checked HyperLink receipt.
+    for seam in seams:
+        a = seam["startFrame"]
+        interval = values["root_positions"][a:a+seam["frames"]].astype(float)
+        peak = float(np.linalg.norm(np.diff(interval, axis=0), axis=1).max())
+        if abs(peak-seam["maxRootStepMetres"]) > 1e-6:
+            seam["preEditMaxRootStepMetres"] = seam["maxRootStepMetres"]
+        seam["maxRootStepMetres"] = peak
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))

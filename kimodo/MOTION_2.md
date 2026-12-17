@@ -9,6 +9,7 @@
 - 生成主件与 `result.candidates[]` 带有 `profile`，可检索预测起止支撑 `startSupport`、`endSupport`（left、right、both、none、unknown）、水平路径长度 `horizontalPathMetres`、平均速度 `averageSpeedMetresPerSecond` 和转向角 `turnDegrees`。无法测量转向时为 null。
 - 候选的 `generationFingerprint` 是 `meta.json` 中 `generationConfig` 的 SHA-256。数据按 JSON 键排序、无额外空白，用 UTF-8 编码。参与计算的字段有包版本、模型及锁定修订、实际设备、编码器、批次与样本位置、种子、分段帧数、扩散参数、几何约束摘要，以及局部修订时的源摘要与编辑参数。提示原文和文件路径不进入指纹。核对完整输入还需另行检查提示、来源回执和输入文件。相同配置不能证明结果逐位相同，仍以主件摘要确认身份。
 - 每个新代理和视频预览记录 `sourceSha256`。对 NPZ 记录 `sourceStart`、`sourceEnd`、`sourceFps` 和 `frameAligned`。帧号从 0 开始且右端不包含。重采样时源范围包含参与插值的原帧。只有匹配主动作摘要、候选和帧范围且 `frameAligned=true` 时，才可将预览帧号加 `sourceStart` 映射到主动作。15 点预览无法校验手指和扭转。前 8 秒的自动预览无法证明更长片段均已检查。
+- `kimodo_review` 可从最多 9600 帧的 NPZ 中提取一段最多 240 帧的预览。用秒指定 `start` 和 `seconds`，如 `"start":122.1,"seconds":0.4`。长源仅向渲染器传递所需窗口及插值邻帧，原件摘要和绝对帧号保持不变。
 - `peakPair`、`rotationPeakPair`、`contactPeakPair` 分别定位最大根位移、最大局部旋转和预测接触期间最大水平位移的相邻帧。无持续接触证据时最后一项为 null。帧号均对应原始主动作，在接缝或局部修订报告中仍可直接定位。
 - `contactPairs` 统计至少一个足部通道持续接触的相邻帧对，`contactChannelPairs` 统计所有接触通道的帧对之和。31 帧四通道全部着地时，分别为 30 和 120。1.2.0 生成指标里的 `contactPairs` 曾按通道计数，应以新字段是否存在区分。足接触由模型或速度、高度估算，需要在角色和实际地面上复查。
 - 旧编辑器包不支持 `editorVerifyOnly`。仅当该能力明确为真时可用 `verifyOnlyId` 恢复既有资产的回读，详见工程说明。
@@ -117,6 +118,8 @@
 主动作校验要求原始交付记录完整，并按原文件列表复核全部 NPZ 主件的路径、长度和 SHA-256。只要任一主动作缺失或更改就会失败。返回的 `rlink.scope` 为 `masters`，`originDigest` 指向原回执，`artifact_integrity` 和 `master_integrity` 仅覆盖返回的主件，`auxiliary_integrity` 为 `not_verified`。已完成的作业返回 `motion.master_verified`，部分合格仍为 `partial` 和 `motion.partial`。原始记录不变。
 
 在新作业中用 `kimodo_review` 传入所选主件的 `path` 作为 `source`，在 `expectedSources` 填入同一路径和摘要，按需指定 `start` 和 `seconds`。检查新预览的 `sourceSha256`、候选及覆盖帧范围。只有新预览接受本次检查，原作业中缺少的文件不会被静默替换。
+
+从 1.2 升级时可沿用原工作目录或指向该目录的整库联接。旧回执、原请求键和候选路径保持有效，缺少的技术指纹、支撑覆盖率及预览来源绑定不会被补造。保留 `jobs`、`motions` 和 `inbox` 的原相对路径。不要把单个作业目录替换成联接。局部重做在创建工作进程前核对原主件时长、30 fps 和模型骨架类型，SOMA 紧凑源保留原 30 关节布局。
 
 ## 用世界空间目标控制手脚
 
