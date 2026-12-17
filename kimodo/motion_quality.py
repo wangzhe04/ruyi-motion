@@ -33,6 +33,14 @@ def estimated_source(name):
     return source_fidelity(HOME, name, digest) == "contains_estimated_pose"
 
 
+def generation_window(args, frames):
+    """Scene and space are always expressed on the whole output timeline."""
+    for group in ("scene", "space"):
+        for row in args.get(group, ()):
+            if row.get("startFrame", 0) >= frames or row.get("endFrame", frames) > frames:
+                raise ValueError(f"{group} constraint lies outside the generated motion")
+
+
 def generation_preflight(args, model):
     """Reject constraints known to be impossible before loading a model or taking a device lease."""
     if "space" in args:
@@ -43,13 +51,27 @@ def generation_preflight(args, model):
         raise ValueError("Human joint limits cannot be verified on G1")
     if "-SMPLX-" in model and any("Wrist" in row["metric"] for row in hard):
         raise ValueError("SMPL-X 22 has no distal reference for local wrist limits")
+    if hard:
+        from motion_biomechanics import check_hard_ranges
+        check_hard_ranges(hard)
+    points = []
+    for row in args.get("scene", ()):
+        if row.get("mode") != "contact" or "position" not in row:
+            continue
+        # A single wrist cannot occupy two disjoint tolerance balls at
+        # once. Do not guess a project-specific IK or anatomical limit.
+        for other in points:
+            if (row["joint"] == other["joint"]
+                    and row.get("startFrame", 0) < other.get("endFrame", 9600)
+                    and other.get("startFrame", 0) < row.get("endFrame", 9600)
+                    and math.dist(row["position"], other["position"])
+                    > row.get("toleranceMetres", .005)+other.get("toleranceMetres", .005)+1e-9):
+                raise ValueError("Disjoint point contacts for the same joint and time")
+        points.append(row)
     if "replaceRange" not in args:
         lengths = [int(segment["seconds"] * 30 + 1e-8) for segment in args["segments"]]
         frames = min(lengths) if "promptBatch" in args else sum(lengths)
-        for group in ("scene", "space"):
-            for row in args.get(group, ()):
-                if row.get("startFrame", 0) >= frames or row.get("endFrame", frames) > frames:
-                    raise ValueError(f"{group} constraint lies outside the generated motion")
+        generation_window(args, frames)
 
 
 def quality_policy(policy, samples, *, external=False):

@@ -56,6 +56,22 @@ def validate(policy):
             raise ValueError("Biomechanics minimum exceeds maximum")
 
 
+def check_hard_ranges(hard):
+    """Reject empty intersections with the measurement's mathematical range at generation only."""
+    for row in hard:
+        name = row["metric"]
+        low, high = row.get("minDegrees", -180.), row.get("maxDegrees", 180.)
+        if name.endswith(("Flexion", "Swing")) or name == "trunkLean":
+            possible, domain = high >= 0., "[0,180]"
+        elif name in ("pelvisTilt", "shoulderTilt"):
+            possible, domain = high >= -90. and low <= 90., "[-90,90]"
+        else:
+            # _wrap maps a positive half-turn to -180.
+            possible, domain = low < 180., "[-180,180)"
+        if not possible:
+            raise ValueError(f"Hard angle range for {name} cannot intersect {domain} degrees")
+
+
 def _references(sk):
     """Static child axes in the joint's neutral coordinates. Never guess a missing hand axis."""
     from motion_quality import effector_index

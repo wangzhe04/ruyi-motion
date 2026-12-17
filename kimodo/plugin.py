@@ -473,6 +473,8 @@ def submit(name, args, expected, job):
                 raise ValueError("Patch requires a 30 fps source and a model from the same skeleton family")
             if "-G1-" in model and span.get("bodyPart") == "head":
                 raise ValueError("G1 has no independent head joints")
+            from motion_quality import generation_window
+            generation_window(args, master["frames"])
             from motion_revise import window, frame_count
             if span["endFrame"] > master["frames"]:
                 raise ValueError("Patch interval exceeds the recorded master duration")

@@ -202,6 +202,35 @@ class Angles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "distal"):
             generation_preflight(dict(args, biomechanics=wrist), "Kimodo-SMPLX-RP-v1.2")
 
+    def test_generation_rejects_only_empty_hard_angle_domains(self):
+        args = dict(segments=[dict(text="Walk", seconds=1.)])
+        for name in bio.METRICS:
+            if name.endswith(("Flexion", "Swing")) or name == "trunkLean":
+                invalid, edge = dict(maxDegrees=-.001), dict(maxDegrees=0.)
+            elif name.endswith("Tilt"):
+                invalid, edge = dict(maxDegrees=-90.1), dict(maxDegrees=-90.)
+            else:
+                invalid, edge = dict(minDegrees=180.), dict(maxDegrees=-180.)
+            policy = dict(limits=[rule(name, **invalid)])
+            bio.validate(policy)  # assessment still accepts the request and can explain a conflict
+            with self.subTest(metric=name), self.assertRaisesRegex(ValueError, "Hard angle range"):
+                generation_preflight(dict(args, biomechanics=policy), plugin.DEFAULT)
+            for bound in (rule(name, **edge), rule(name, kind="soft", **invalid),
+                          rule(name, maxSpeedDegreesPerSecond=0.), rule(name, maxChangeDegreesPerFrame=0.)):
+                generation_preflight(dict(args, biomechanics=dict(limits=[bound])), plugin.DEFAULT)
+
+    def test_point_contact_preflight_respects_tangency_half_open_windows_and_zero(self):
+        target = dict(joint="right-hand", mode="contact", startFrame=1, endFrame=5, position=[0., 0., 0.])
+        other = dict(target, startFrame=4, endFrame=8, position=[.01, 0., 0.])
+        args = dict(segments=[dict(text="Contact", seconds=1.)])
+        for a, b in ((target, other), (target, dict(other, startFrame=5, position=[5., 0., 0.])),
+                     (target, dict(other, joint="left-hand", position=[5., 0., 0.])),
+                     (dict(target, toleranceMetres=0.), dict(other, toleranceMetres=.01)),
+                     (target, dict(other, toleranceMetres=.005-1e-10))):
+            generation_preflight(dict(args, scene=[a, b]), plugin.DEFAULT)
+        with self.assertRaisesRegex(ValueError, "Disjoint point contacts"):
+            generation_preflight(dict(args, scene=[target, dict(other, toleranceMetres=0.)]), plugin.DEFAULT)
+
 
 class CandidateChecks(unittest.TestCase):
     def setUp(self):
@@ -231,6 +260,38 @@ class CandidateChecks(unittest.TestCase):
         result = plugin.call("kimodo_status", dict(id=job.name))
         self.assertEqual(result["state"], "done", result.get("error"))
         return result
+
+    def test_impossible_requests_never_start_a_generation_job_but_can_be_measured(self):
+        policy = dict(limits=[rule("pelvisTilt", minDegrees=130.)])
+        goals = [dict(mode="contact", joint="left-hand", position=[0., 0., z]) for z in (0., 2.)]
+        with patch.object(plugin, "ready_models", side_effect=AssertionError("Unexpected model probe")), \
+                patch.object(plugin.subprocess, "Popen", side_effect=AssertionError("Unexpected worker")):
+            for options, reason in ((dict(biomechanics=policy), "Hard angle range"),
+                                    (dict(scene=goals), "Disjoint point contacts")):
+                with self.assertRaisesRegex(ValueError, reason):
+                    plugin.call("kimodo_generate", dict(segments=[dict(text="Move", seconds=1.)], **options))
+        self.assertFalse(list((self.home/"jobs").iterdir()))
+        np.savez(self.home/"inbox/a.npz", local_rot_mats=self.r, root_positions=self.p)
+        report = self.run_worker(1, "motion_analyze", source="inbox/a.npz", biomechanics=policy, scene=goals)
+        for key in ("biomechanics", "scene"):
+            self.assertEqual(report["rlink"]["analysis"][key]["status"], "failed")
+
+    def test_patch_windows_use_recorded_master_count_before_worker_start(self):
+        name = "jobs/"+"f"*32+"/01/motion.npz"
+        source = self.home/name
+        source.parent.mkdir(parents=True)
+        np.savez(source, local_rot_mats=self.r, root_positions=self.p)
+        master = dict(type="motion.clip", role="master", fidelity="generated", frames=30, joints=77, fps=30)
+        args = dict(segments=[dict(text="Move", seconds=1.)], expectedSources={name: link.sha256(source)},
+                    replaceRange=dict(source=name, startFrame=4, endFrame=26))
+        with patch.object(plugin, "ready_models", return_value=[plugin.DEFAULT]), \
+                patch.object(link, "source_artifact", return_value=master), \
+                patch.object(plugin.subprocess, "Popen", side_effect=AssertionError("Unexpected worker")):
+            for group, row in (("scene", self.obstacle), ("space", self.volume)):
+                for bounds in (dict(startFrame=30), dict(startFrame=29, endFrame=31)):
+                    with self.assertRaisesRegex(ValueError, group+" constraint lies outside"):
+                        plugin.call("kimodo_generate", dict(args, **{group: [dict(row, **bounds)]}))
+        self.assertEqual(list((self.home/"jobs").iterdir()), [source.parent.parent])
 
     def test_combined_selection_and_outside_patch_is_preserved(self):
         bad = self.r.copy()
