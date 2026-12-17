@@ -307,6 +307,37 @@
 
 开发验收可运行 `python -I -B -X utf8 verify_motion_time_map.py --source <300帧挥手生成作业/01/motion.npz> --output <新目录>`。该脚本在隔离 MCP 服务上检查局部停驻、穿地回退、来源摘要和窗外逐帧一致性，再按原五段试镜原片与两个输出。示例中的两步、跑动速度、制动、左转和挥手条件保持不变。检查角度与接触证据后仍需审片。
 
+### 只试算一次制动建议
+
+当 `kimodo_info.rlink.capabilities.suggestTimeMap` 为 true，且已有一条动作正确、制动后仍有移动的候选时，可在 `motion_audition` 请求中显式加入 `suggestTimeMap`。以下示例授权在第 120 至 239 帧内考虑变速，根部同帧位移变化不得超过 0.35 米。此值仅为示例。道具、墙体或机位限制严格的镜头应按实际情况收紧，并将具体约束加入原试镜。
+
+```json
+{
+  "motions": ["inbox/sequence.npz"],
+  "expectedSources": {"inbox/sequence.npz": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+  "groundMetres": 0,
+  "phases": [
+    {"startFrame": 0, "endFrame": 60, "intent": "walk", "criteria": {"stepsMin": 2, "stepsMax": 2}},
+    {"startFrame": 60, "endFrame": 120, "intent": "run"},
+    {"startFrame": 120, "endFrame": 180, "intent": "stop"},
+    {"startFrame": 180, "endFrame": 240, "intent": "turn", "criteria": {"turnMinDegrees": 65, "turnMaxDegrees": 105}},
+    {"startFrame": 240, "endFrame": 300, "gesture": "wave", "hand": "right"}
+  ],
+  "suggestTimeMap": {"startFrame": 120, "endFrame": 240, "maxRootOffsetMetres": 0.35}
+}
+```
+
+- 只检查 1 条完整 30 fps 人体动作和 1 个 `intent` 为 `stop` 的阶段。必须绑定全部来源摘要并提供地面。授权窗至多 240 帧，应完整包含制动阶段并为其后的恢复留出时间。偏移上限必须大于 0、至多 1 米。整片超过 600 帧时仍照常试镜，但不试算额外映射。
+- 为节约计算，起始速度低于 0.6 米/秒、降速不足一半、末段速度低于 0.3 米/秒或制动证据已经充分时不试算。优先处理单一制动问题。若其他阶段已有冲突、目标缺失或另有硬条件未满足，先解决它们。制动阶段自身的 `endSpeedMax` 或 `brakingMinFraction` 未达标时可尝试修正。
+- 只在制动阶段至少 30 帧，结束边界前 8 帧至后 3 帧附近出现唯一一次连续至少 3 帧的双脚支撑时考虑停驻。以落脚首个稳定区间的中点为参考，用 6 帧短停和不同的渐进变速曲线试算。最多评估 6 条映射，沿用原动作骨架数据，每条只重建一次试算姿态，不载入模型。原片中的动作、手臂和身体也会一起暂停。
+- 只有局部守卫通过、根位移在授权内、制动证据升至 `supported`、分数提高至少 10 分、末段速度下降至少 20% 且降速比例不降低时，才做一次完整复评。复评保留所有原始硬条件、阶段和手势要求。任何条件冲突、证据不足或动作与手势等级变差都不给出映射。此处使用经验筛选值，不保证动作自然或物理稳定。
+
+回执 `rlink.audition.timeMapSuggestion` 的 `sourceSha256`、`phaseIndex` 和 `authorization` 绑定原片、阶段与授权。`trialCount` 记录试算次数，`rechecked` 说明是否把原条件完整复评过。仅当 `status` 为 `proposed` 时才有可复现的 `timeMap`、`before`、`after` 和 `trialStatus`。建议只描述预测结果，原片的状态、推荐编号、文件内容都不改变。`reviewRequired` 始终为 true。
+
+若为 `unavailable`，不要自动增加次数或放宽条件。`other_conflict` 表示先处理其他冲突，`constraints_unmet` 表示完整复评未通过，`guard_rejected` 表示局部指标退化或支撑证据不足，`offset_limit` 表示位移超限。只有得到明确建议后，才考虑在相同来源摘要和地面下单独调用一次 `motion_compose`。核实 `outside_unchanged` 与 `time_map_guard`，再对新主件按原条件复评并审片。不要将试算当作完成交付。
+
+在上述 300 帧验收样片上可运行 `python -I -B -X utf8 verify_motion_time_suggestion.py --source <生成作业/01/motion.npz> --output <新目录>`，验证一次建议、三种拒绝、单独执行以及按原阶段再次试镜，比较试算与实际制动数据。
+
 ## 双手握距
 
 `motion_audition` 支持 `"criteria":{"grip":{"distanceMetres":0.42,"toleranceMetres":0.03,"startFrame":12,"endFrame":48}}`，在右端不含的帧窗内检查双腕间距。该例要求间距保持在 0.39 至 0.45 米。缺少任一腕的可靠坐标或帧窗未完整覆盖时，握距结果为未知。

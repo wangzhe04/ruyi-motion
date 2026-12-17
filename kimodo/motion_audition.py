@@ -98,6 +98,11 @@ def validate(args):
             raise ValueError("Motion phases are unavailable")
         from motion_phases import validate as validate_phases
         validate_phases(args)
+    if "suggestTimeMap" in args:
+        if not audition_support("suggestTimeMap"):
+            raise ValueError("Time map proposals are unavailable")
+        from motion_time_suggestion import validate as validate_suggestion
+        validate_suggestion(args)
     if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
         raise ValueError("Use groundMetres for floor penetration")
     targets = args.get("targets", [])
@@ -391,5 +396,25 @@ def audition(job, args, progress):
         report["intent"] = intent
     if phases:
         report.update(phaseCount=len(phases), phasesSha256=motion_phases.digest(phases))
+    if "suggestTimeMap" in args:
+        from motion_time_suggestion import suggest
+
+        def recheck(trial):
+            # Re-evaluate every requested constraint on one trial, without
+            # loading another source, creating a job or changing the ranking.
+            from motion_quality import analyze_tracks
+            analysis = analyze_tracks(trial, sk, rate, request, offset, probe=probe)
+            if ref is not None:
+                comparison = analysis["measurements"].pop("comparison")
+            assessed = _compact(analysis, criteria, index, digest)
+            if ref is not None:
+                style.attach(assessed, comparison)
+            stages = motion_phases.evaluate(trial, sk, rate, phases, estimated=estimated,
+                                            ground=args["groundMetres"], progress=progress)
+            motion_phases.attach(assessed, stages)
+            return assessed
+
+        report["timeMapSuggestion"] = suggest(args, candidates[0], data, sk, estimated=estimated,
+                                               recheck=recheck, progress=progress)
     save(job / "audition.json", report)
     return report

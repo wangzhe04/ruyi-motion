@@ -28,6 +28,8 @@ def audition_support(key):
                     "referenceProfile": ("motion_reference_profile.py", "motion_biomechanics.py"),
                     "trajectoryXZ": ("motion_trajectory.py",),
                     "motionPhases": ("motion_phases.py", "motion_intent.py", "motion_scene.py", "motion_space.py"),
+                    "suggestTimeMap": ("motion_time_map.py", "motion_time_suggestion.py", "motion_phases.py",
+                                       "motion_intent.py", "motion_scene.py", "motion_space.py"),
                     "phaseGestures": ("motion_phases.py", "motion_gestures.py", "motion_intent.py",
                                       "motion_scene.py", "motion_space.py"),
                     "motionIntent": ("motion_intent.py",)}
@@ -44,6 +46,7 @@ def capabilities():
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
                                   motionAnalysis=True, phaseSearch=True, motionLoop=True, masterIntegrity=True,
                                   timeMap=Path(__file__).with_name("motion_time_map.py").is_file(),
+                                  suggestTimeMap=audition_support("suggestTimeMap"),
                                   effectorTargets=True, footLock=True, motionRepair=True, seamRepair=True,
                                   timing=True, cpuLane=True, motionV2=True, candidateProfile=True,
                                   promptBatch=Path(__file__).with_name("motion_prompt_batch.py").is_file(),
@@ -99,6 +102,9 @@ def verify_inputs(args, expected, source):
     if "timeMap" in args:
         from motion_time_map import validate
         validate(args, expected)
+    if "suggestTimeMap" in args:
+        from motion_time_suggestion import validate as validate_suggestion
+        validate_suggestion(args, expected)
     reference = args.get("reference")
     if reference is not None and (reference not in expected or reference in args["motions"]):
         raise ValueError("Bind a separate reference NPZ in expectedSources")
@@ -496,6 +502,11 @@ def describe(job, operation, args, result, hashes):
         elif ("phaseCount" in result or "phasesSha256" in result
               or any("phases" in row or "phaseIntentStatus" in row or "phaseGestureStatus" in row for row in rows)):
             raise ValueError("Unexpected audition phase evidence")
+        if "suggestTimeMap" in args:
+            from motion_time_suggestion import verify as verify_suggestion
+            verify_suggestion(args, rows[0], result.get("timeMapSuggestion"))
+        elif "timeMapSuggestion" in result:
+            raise ValueError("Unexpected timing advice")
         manifest["audition"] = result
         checks.append(dict(name="audition_constraints", status=result["status"]))
     if operation in ("motion_analyze", "motion_compose", "motion_loop", "kimodo_generate"):

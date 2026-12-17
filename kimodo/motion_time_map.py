@@ -166,13 +166,14 @@ def _verdict(report, *, no_change, unsupported_hold):
     return dict(status="applied" if reason == "accepted" else "reverted", reason=reason, regressions=regressions)
 
 
-def apply(r, p, sk, args):
-    """Trial on immutable transforms, evaluate quantized FK and return the source on any failed guard."""
+def trial(before, sk, args):
+    """Reuse the original FK and perform one guarded in-memory resampling."""
     import numpy as np
     from motion_quality import pose_tracks
     validate(args)
     if sk.name not in ("smplx22", "somaskel30", "somaskel77"):
         raise ValueError("A human motion skeleton is required for timeMap")
+    r, p = before["local_rot_mats"], before["root_positions"]
     q, held, report = curve(args["timeMap"], len(r))
     # Native Kimodo masters are float32. Preserve extra precision if present
     # in an imported clip so the outside window remains exactly equal.
@@ -180,7 +181,6 @@ def apply(r, p, sk, args):
     u, v = sample(r.astype(float, copy=False), p.astype(float, copy=False), q)
     u, v = u.astype(dtype), v.astype(dtype)
     ground = args["groundMetres"]
-    before = pose_tracks(r, p, sk, 30., ground)
     after = pose_tracks(u, v, sk, 30., ground)
     start, end = report["guardStartFrame"], report["guardEndFrame"]
     projected, frames, runs = _loss(before["foot_contacts"], after["foot_contacts"], q)
@@ -189,8 +189,17 @@ def apply(r, p, sk, args):
                   lostSupportFrames=frames, lostSupportRuns=runs)
     report.update(_verdict(report, no_change=np.array_equal(u, r) and np.array_equal(v, p),
                            unsupported_hold=not projected[held].any(axis=1).all()))
+    return after, report
+
+
+def apply(r, p, sk, args):
+    """Keep the source when any guard fails."""
+    from motion_quality import pose_tracks
+    before = pose_tracks(r, p, sk, 30., args.get("groundMetres"))
+    after, report = trial(before, sk, args)
+    u, v = after["local_rot_mats"], after["root_positions"]
     if report["status"] == "reverted":
-        return r.astype(dtype, copy=False), p.astype(dtype, copy=False), report
+        return r.astype(u.dtype, copy=False), p.astype(v.dtype, copy=False), report
     return u, v, report
 
 

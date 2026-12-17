@@ -284,6 +284,9 @@ if "motion_audition" in rlink.SUBMIT:
     if rlink.audition_support("motionPhases") and "space" in audition_inputs:
         from motion_phases import schema as phase_schema
         audition_inputs["phases"] = phase_schema(audition_inputs, CRITERIA)
+    if "phases" in audition_inputs and rlink.audition_support("suggestTimeMap"):
+        from motion_time_suggestion import SCHEMA as TIME_SUGGESTION
+        audition_inputs["suggestTimeMap"] = TIME_SUGGESTION
     tool("motion_audition", "Compare 1–12 existing Kimodo NPZ clips on CPU, without inference or edits. "
          "Use the same analysis requirements for all clips. Poll kimodo_status. Check audition_constraints "
          "before selecting a clip.", dict(audition_inputs, motions=array(FILE, 12), criteria=CRITERIA,
@@ -292,6 +295,14 @@ if "motion_audition" in rlink.SUBMIT:
         TOOLS["motion_audition"]["inputSchema"]["dependentRequired"] = {"reference": ["expectedSources"]}
     if "phases" in audition_inputs:
         TOOLS["motion_audition"]["inputSchema"]["not"] = {"required": ["phases", "intent"]}
+    if "suggestTimeMap" in audition_inputs:
+        TOOLS["motion_audition"]["inputSchema"]["dependentSchemas"] = {
+            "suggestTimeMap": {"required": ["groundMetres", "expectedSources", "phases"],
+                               "properties": {"motions": {"maxItems": 1}, "sourceFps": {"const": 30},
+                                              "expectedSources": {"minProperties": 1, "maxProperties": 2},
+                                              "phases": {"minContains": 1, "maxContains": 1,
+                                                         "contains": {"required": ["intent"],
+                                                                      "properties": {"intent": {"const": "stop"}}}}}}}
 for operation in ("motion_compose", "motion_loop"):
     TOOLS[operation]["inputSchema"].update({
         "if": {"required": ["repairScene"], "properties": {"repairScene": {"const": True}}},

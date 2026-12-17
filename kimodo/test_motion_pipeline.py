@@ -22,7 +22,7 @@ class PipelineTests(unittest.TestCase):
                          "motion_space.py", "motion_biomechanics.py", "motion_audition.py", "motion_prompt_batch.py",
                          "motion_carried_box.py", "motion_reference_profile.py", "motion_intent.py",
                          "motion_trajectory.py", "motion_phases.py", "motion_gestures.py", "motion_time_map.py",
-                         "ruyi_compute.py", "models.json"):
+                         "motion_time_suggestion.py", "ruyi_compute.py", "models.json"):
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
         self.server = subprocess.Popen([*self.cmd, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -138,6 +138,7 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(manifest["capabilities"]["phaseGestures"])
         self.assertTrue(manifest["capabilities"]["phaseStepContext"])
         self.assertTrue(manifest["capabilities"]["timeMap"])
+        self.assertTrue(manifest["capabilities"]["suggestTimeMap"])
         phases = [dict(startFrame=0, endFrame=30, criteria=dict(stepsMax=0), intent="idle"),
                   dict(startFrame=30, endFrame=61, intent="idle",
                        criteria=dict(trajectoryXZ=dict(points=[dict(frame=60, x=.12, z=0.)],
