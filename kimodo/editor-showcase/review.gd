@@ -15,6 +15,7 @@ var playing := true
 var orbit := 0.0
 var forward := Vector3.BACK
 var show_data := true
+var show_comparison := true
 var record_mode := false
 const FPS := 30.0
 
@@ -187,6 +188,9 @@ func _input(event: InputEvent) -> void:
 			KEY_D:
 				show_data = not show_data
 				seek_frame(frame)
+			KEY_Q:
+				show_comparison = not show_comparison
+				hud.queue_redraw()
 	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 		orbit += event.relative.x * 0.01
 		seek_frame(frame)

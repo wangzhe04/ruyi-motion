@@ -44,6 +44,43 @@ func panel(rect: Rect2, color: Color, radius: int) -> void:
 	draw_style_box(style, rect)
 
 
+func mm(value) -> String:
+	return "无数据" if value == null else "%.1f mm" % (value * 1000.)
+
+
+func comparison(active: int) -> void:
+	var rig: Dictionary = stage.details.clips[active].targetRig
+	if not rig.has("comparison"):
+		return
+	var report: Dictionary = rig.comparison
+	var hint := "Q    隐藏角色诊断" if stage.show_comparison else "Q    显示角色诊断"
+	text_at(hint, 912, 111, regular, 15, LIGHT, 320, HORIZONTAL_ALIGNMENT_RIGHT)
+	if not stage.show_comparison:
+		return
+	panel(Rect2(878, 139, 354, 386), GLASS, 12)
+	text_at("角色诊断     /     单动作", 900, 176, bold, 20, WHITE)
+	text_at("已回读 %d 帧     ·     估计支撑 %d 帧" % [report.framesChecked, report.supportFrames],
+			900, 206, regular, 16, AQUA)
+	var labels := ["手腕偏移 P95", "脚踝偏移 P95", "支撑高度偏差 P95", "源足漂移（按腿长缩放）", "目标足漂移"]
+	var values := [report.wristOffsetP95Metres, report.ankleOffsetP95Metres, report.supportHeightP95Metres,
+			report.scaledSourceDriftMetres, report.targetDriftMetres]
+	for i in labels.size():
+		text_at(labels[i], 900, 244 + i*33, regular, 16, LIGHT)
+		text_at(mm(values[i]), 1094, 244 + i*33, regular, 17, WHITE, 115, HORIZONTAL_ALIGNMENT_RIGHT)
+	var tip := "没有连续支撑，未计算漂移"
+	if rig.rootMotion == "inPlace":
+		tip = "原地播放，未计算地面漂移"
+	elif report.targetDriftMetres != null:
+		var parts := {"left-foot": "左踝", "right-foot": "右踝", "left-toes": "左脚趾", "right-toes": "右脚趾"}
+		tip = "目标峰值     %s   ·   单动作第 %d 帧" % [parts[report.driftPeakJoint], report.driftPeakFrame]
+	text_at(tip, 900, 416, bold, 16, GOLD)
+	var lower := "偏移相对髋部，含身体比例差异"
+	if rig.has("footLock") and rig.footLock.status == "applied":
+		lower = "脚锁前后    %s  →  %s" % [mm(rig.footLock.beforeDriftMetres), mm(rig.footLock.afterDriftMetres)]
+	text_at(lower, 900, 461, regular, 16, AQUA)
+	text_at("接触取自源动作，未测鞋底网格", 900, 492, regular, 16, LIGHT)
+
+
 func _draw() -> void:
 	if not stage or not stage.show_data:
 		return
@@ -70,6 +107,7 @@ func _draw() -> void:
 	text_at("GODOT  4    /    NATIVE PLAYBACK", 906, 49, mono, 16, LIGHT, 326, HORIZONTAL_ALIGNMENT_RIGHT)
 	text_at("%d joints    •    30 fps" % [int(stage.details.clips[0].targetRig.mapped)], 907, 77,
 			regular, 16, WHITE, 325, HORIZONTAL_ALIGNMENT_RIGHT)
+	comparison(active)
 
 	# Motion label and measurements from the actual skeleton.
 	text_at("ACTION    %02d   /   %02d" % [active + 1, sections.size()], 51, 208, mono, 16, AQUA)

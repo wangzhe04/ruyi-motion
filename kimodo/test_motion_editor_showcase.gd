@@ -48,6 +48,11 @@ func check() -> void:
 		push_error("Home or overlay toggle failed")
 		return
 	key(scene, KEY_D)
+	key(scene, KEY_Q)
+	if scene.show_comparison:
+		push_error("Comparison display toggle failed")
+		return
+	key(scene, KEY_Q)
 	var extent := Rect2(Vector2(640, 360), Vector2.ZERO)
 	var support := [0, 0]
 	for t in scene.frames:
