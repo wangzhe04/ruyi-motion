@@ -86,6 +86,18 @@ class AnalyzeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 plugin.call("motion_analyze", args)
 
+    def test_schema_integer_literals_are_normalized_before_worker_submission(self):
+        args = dict(clips=[dict(source="inbox/clip.npz", startFrame=1., endFrame=36.)], blendFrames=12.,
+                    phaseSearchFrames=3., targets=[dict(joint="left-hand", frame=14., position=[0., 1.2, .3])])
+        with patch.object(plugin, "submit", return_value={}) as submit:
+            plugin.call("motion_compose", args)
+        received = submit.call_args.args[1]
+        self.assertIs(type(received["clips"][0]["startFrame"]), int)
+        self.assertIs(type(received["targets"][0]["frame"]), int)
+        self.assertIs(type(received["phaseSearchFrames"]), int)
+        self.assertIs(type(received["targets"][0]["position"][0]), float)
+        self.assertIs(type(args["clips"][0]["startFrame"]), float)
+
     def test_read_retries_temporary_windows_sharing_failure_only(self):
         status = self.job / "status.json"
         with patch("time.sleep") as sleep, patch.object(Path, "read_text",

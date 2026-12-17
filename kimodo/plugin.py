@@ -270,10 +270,25 @@ def info():
                          "With studio as Ruyi workspace, use motion_search on motions and motion_build on matches.")
 
 
+def typed_arguments(value, schema):
+    """JSON Schema accepts 3.0 as an integer. Normalize validated frame and count fields."""
+    kind = schema.get("type")
+    if kind == "integer" and isinstance(value, float) and value.is_integer():
+        return int(value)
+    if kind == "array" and "items" in schema:
+        return [typed_arguments(item, schema["items"]) for item in value]
+    if kind == "object" and "properties" in schema:
+        props = schema["properties"]
+        return {k: typed_arguments(v, props[k]) if k in props else v for k, v in value.items()}
+    return value
+
+
 def call(name, args):
     from jsonschema import validate
     json.dumps(args, allow_nan=False)
-    validate(args, TOOLS[name]["inputSchema"])
+    schema = TOOLS[name]["inputSchema"]
+    validate(args, schema)
+    args = typed_arguments(args, schema)
     if name == "kimodo_info":
         return info()
     if name == "motion_editor_inspect":
@@ -331,7 +346,10 @@ def call(name, args):
             if not (job / "request.json").exists() or not (job / "status.json").exists():
                 raise ValueError("Submission outcome unknown. Inspect the existing job before retrying.")
             requested = dict(name=name, args=args, expectedSources=expected)
-            if json.dumps(read(job / "request.json"), sort_keys=True) != json.dumps(requested, sort_keys=True):
+            original = read(job / "request.json")
+            if original.get("name") == name:
+                original["args"] = typed_arguments(original["args"], schema)
+            if json.dumps(original, sort_keys=True) != json.dumps(requested, sort_keys=True):
                 raise ValueError("idempotencyKey conflicts with an existing request")
             return call("kimodo_status", dict(id=token))
         return submit(name, args, expected, job)
