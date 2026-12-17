@@ -13,7 +13,7 @@ BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
 import motion_hyperlink as rlink
-from motion_quality import LIMITS, quality_policy
+from motion_quality import LIMITS, quality_policy, requirements
 import ruyi_compute as compute
 
 # An upgraded installation may point its entire studio at the previous data directory.
@@ -167,7 +167,7 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
                          "targetAccepted": number(1, 8), "maxTotalSamples": number(1, 32),
                          "maxSeconds": number(1, 86400, "number"), "groundMetres": number(-10000, 10000, "number"),
                          **{k: number(0, upper, "number") for k, upper in LIMITS.items()}},
-             anyOf=[dict(required=[key]) for key in LIMITS]),
+             minProperties=1),
          "replaceRange": dict(type="object", additionalProperties=False,
              description="Regenerate just this span of a matched master, bind expectedSources. Prompt duration must equal the interval at 30 fps, minimum 1s (center trimmed for shorter edits). Pins are relative to the span.",
              properties=dict(source=FILE, startFrame=number(0, 9599), endFrame=number(1, 9600), blendFrames=number(2, 120),
@@ -244,6 +244,38 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
          "unreal": BOOL, "blender": BOOL,
          "rootMotion": dict(enum("travel", "inPlace", "pelvis"),
                             description="UE only: moving root (default), stationary, or pelvis travel.")}, ["clips"])
+if (BASE / "motion_scene.py").is_file():
+    TOOLS["kimodo_generate"]["inputSchema"]["properties"]["scene"] = SCENE
+if (BASE / "motion_space.py").is_file():
+    from motion_space import SPACE
+    for operation in ("kimodo_generate", "motion_compose", "motion_loop", "motion_analyze"):
+        TOOLS[operation]["inputSchema"]["properties"]["space"] = SPACE
+if (BASE / "motion_biomechanics.py").is_file():
+    from motion_biomechanics import SCHEMA as BIOMECHANICS
+    for operation in ("kimodo_generate", "motion_compose", "motion_loop", "motion_analyze"):
+        TOOLS[operation]["inputSchema"]["properties"]["biomechanics"] = BIOMECHANICS
+    for operation in ("motion_compose", "motion_loop"):
+        schema = TOOLS[operation]["inputSchema"]
+        schema["properties"]["repairBiomechanics"] = dict(
+            BOOL, default=False, description="Explicitly try bounded edits for hard limb angle or isolated "
+                                            "speed violations, protecting targets, support and scene windows.")
+        schema["allOf"] = [{"if": {"required": ["repairBiomechanics"],
+                                   "properties": {"repairBiomechanics": {"const": True}}},
+                            "then": {"required": ["biomechanics"],
+                                     "properties": {"biomechanics": {"required": ["limits"],
+                                         "properties": {"limits": {"contains": {
+                                             "properties": {"kind": {"const": "hard"}}}}}}}}}]
+TOOLS["kimodo_generate"]["inputSchema"].update({
+    "if": {"not": {"anyOf": [dict(required=[k]) for k in ("space", "scene", "biomechanics")]}},
+    "then": {"properties": {"quality": {"anyOf": [dict(required=[k]) for k in LIMITS]}}}})
+if "motion_audition" in rlink.SUBMIT:
+    from motion_audition import CRITERIA
+    audition_inputs = {k: value for k, value in TOOLS["motion_analyze"]["inputSchema"]["properties"].items()
+                       if k not in ("source", "startFrame", "endFrame", "idempotencyKey", "expectedSources")}
+    tool("motion_audition", "Compare 1–12 existing Kimodo NPZ clips on CPU, without inference or edits. "
+         "Use the same analysis requirements for all clips. Poll kimodo_status. Check audition_constraints "
+         "before selecting a clip.", dict(audition_inputs, motions=array(FILE, 12), criteria=CRITERIA,
+         briefId=dict(type="string", pattern="^[a-f0-9]{64}$")), ["motions"])
 for operation in ("motion_compose", "motion_loop"):
     TOOLS[operation]["inputSchema"].update({
         "if": {"required": ["repairScene"], "properties": {"repairScene": {"const": True}}},
@@ -385,6 +417,16 @@ def call(name, args):
 
 
 def submit(name, args, expected, job):
+    for row in args.get("scene", ()):
+        if (row.get("startFrame", 0) >= row.get("endFrame", 9600)
+                or "boxMin" in row and any(a >= b for a, b in zip(row["boxMin"], row["boxMax"]))):
+            raise ValueError("Invalid scene frame window or box bounds")
+    if "space" in args:
+        from motion_space import validate as validate_space
+        validate_space(args["space"])
+    if "biomechanics" in args:
+        from motion_biomechanics import validate as validate_biomechanics
+        validate_biomechanics(args["biomechanics"])
     if name == "kimodo_generate":
         samples = args.get("samples", 1)
         if "promptBatch" in args:
@@ -392,8 +434,11 @@ def submit(name, args, expected, job):
             validate(args)
             samples = len(args["segments"])
         if "quality" in args:
-            settings = quality_policy(args["quality"], samples)
+            settings = quality_policy(args["quality"], samples, external=bool(requirements(args)))
             samples = max(samples, settings["targetAccepted"])
+        if requirements(args):
+            from motion_quality import generation_preflight
+            generation_preflight(args, args.get("model", DEFAULT))
         if "reviewCandidate" in args and (not args.get("review") or args["reviewCandidate"] > samples):
             raise ValueError("reviewCandidate requires review=true and a requested sample index")
         if args.get("model", DEFAULT) not in ready_models():
@@ -435,9 +480,14 @@ def submit(name, args, expected, job):
             raise ValueError("Playback requires an updated editor")
         from motion_editor import authorize_playback
         authorize_playback(args, expected, HOME)
-    elif name == "kimodo_score":
+    elif name in ("kimodo_score", "motion_audition"):
         for path in args["motions"]:
             source(path, {".npz"})
+        if name == "motion_audition":
+            from motion_audition import validate
+            if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
+                raise ValueError("Supply groundMetres to measure penetration")
+            validate(args)
     elif name in ("motion_analyze", "motion_loop"):
         source(args["source"], {".npz"})
         if args.get("searchFrames") and args.get("sourceFps", 30) != 30:

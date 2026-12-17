@@ -19,6 +19,7 @@ class PipelineTests(unittest.TestCase):
         source = Path(__file__).resolve().parent
         for filename in ("engine.py", "plugin.py", "compose.py", "motion_hyperlink.py", "motion_revise.py",
                          "motion_quality.py", "motion_edit.py", "motion_editor.py", "motion_scene.py",
+                         "motion_space.py", "motion_biomechanics.py", "motion_audition.py", "motion_prompt_batch.py",
                          "ruyi_compute.py", "models.json"):
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
@@ -91,6 +92,17 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(done["result"]["issues"][0]["frames"], [0, 61])
         self.assertEqual(done["result"]["scene"]["status"], "failed")
         self.assertIn(dict(name="scene_constraints", status="failed"), done["rlink"]["checks"])
+        checks = dict(motions=["inbox/pose.npz"], briefId="a"*64, criteria=dict(speedMin=.01),
+                      biomechanics=dict(activity="walk", limits=[
+                          dict(metric="leftElbowFlexion", kind="hard", maxDegrees=100.)]),
+                      space=[dict(mode="inside", joint="body", radiusMetres=.05,
+                                  boxMin=[-3.,-3.,-3.], boxMax=[3.,3.,3.])])
+        audition = self.terminal(self.call("motion_audition", **checks))
+        self.assertEqual(audition["result"], audition["rlink"]["audition"])
+        self.assertEqual(audition["result"]["recommendedIndex"], 1)
+        self.assertEqual(audition["rlink"]["artifacts"][0]["type"], "motion.audition")
+        self.assertEqual(audition["files"], [f"jobs/{audition['id']}/audition.json"])
+        self.assertFalse((self.home/"jobs"/audition["id"]/"analysis.json").exists())
 
     def test_loop_and_recompose(self):
         scene = [dict(joint="left-hand", mode="contact", position=[.7, 1.25, .05],

@@ -30,7 +30,7 @@
 }
 ```
 
-- 一次指定 2 至 8 条非空英文提示，每条 1 至 10 秒，各用相同种子独立生成一份。可用 `review:true` 和 `reviewCandidate` 指定审片编号。可选 `quality` 对全部动作执行一次严格检查，任一未通过则整批不交付。此模式不支持补采、额外样本、约束、局部重做或过渡设置。
+- 一次指定 2 至 8 条非空英文提示，每条 1 至 10 秒，各用相同种子独立生成一份。可用 `review:true` 和 `reviewCandidate` 指定审片编号。可选 `quality` 对全部动作执行一次严格检查，任一未通过则整批不交付。此模式不支持补采、额外样本、生成过程中的姿态约束、局部重做或过渡设置。可为整组指定共同的 `biomechanics`、`scene` 和 `space` 生成后检查。不同提示的结果不互相排名。
 - 同一作业只获取一次模型及对应设备租约，推理结束即释放，模型默认不常驻。`maxSeconds` 可选 1 至 3600 秒，默认 900 秒，包含排队时间。作业在进度检查点判断是否超时，模型载入或推理调用可能需等待返回。
 - `rlink.promptBatch` 记录条数 `count`、按提示顺序排列的 `frames`、`modelLoads`、`reuses` 和 `maxSeconds`。主件按 `jobs/<id>/01/motion.npz`、`jobs/<id>/02/motion.npz` 顺序发布。各条的指纹额外绑定 `promptIndex` 和输出 NPZ 摘要。提示原文保存在本地 `request.json`，回执和该模式的 `meta.json` 不写入原文。
 
@@ -113,6 +113,85 @@
 '{"source":"inbox/walk.npz","loopMode":"travel"}' | & .\runtime\python.exe -I -X utf8 plugin.py cli motion_analyze
 '{"id":"0123456789abcdef0123456789abcdef","wait":5}' | & .\runtime\python.exe -I -X utf8 plugin.py cli kimodo_status
 ```
+
+## 先复评已有动作，再决定是否生成
+
+假设已有两份向前走的素材，希望挑出动作速度合适、手臂能通过走廊的片段。确认 `kimodo_info.rlink.capabilities.motionAudition` 为 true 后，可以一次提交以下 `motion_audition` 请求。请把空间、关节半径和偏好改为项目实际要求，用 `expectedSources` 绑定已有主件摘要。
+
+```json
+{
+  "motions":["inbox/walk-a.npz","inbox/walk-b.npz"],
+  "criteria":{"speedMin":0.4,"speedMax":1.6,"displacementMinMetres":0.5},
+  "space":[{"joint":"body","mode":"inside","boxMin":[-0.6,-0.1,-0.6],
+            "boxMax":[0.6,2.2,4.5],"radiusMetres":0.06}],
+  "biomechanics":{"activity":"walk","style":"restrained",
+    "limits":[{"metric":"trunkLean","kind":"soft","maxDegrees":15,"weight":2}]}
+}
+```
+
+1. 先明确必须交付的时长、速度、净位移、目标接触时窗和场景位置。按实际脚底位置指定 `groundMetres`。用 `space` 的 `inside`、`avoid`、`reach` 描述容纳范围、障碍和可达性。需要真正碰到道具时再指定 `scene` 的 `contact`。双手间距可以用 `criteria.grip` 核对，握持角度和手指贴合仍需要审片。
+2. 一次在 CPU 比较 1 至 12 份 NPZ，输出一个 `audition.json`。先读 `rlink.audition` 的 `eligibleCount`、`recommendedIndex` 和候选问题摘要。`index` 始终对应原输入顺序，从 1 开始。需要诊断时只对入围动作调用 `motion_analyze`。没有硬条件的结果仅供审阅，不据此认定已经满足动作要求。
+3. 确实缺少可用素材时再采样。同一动作的变体使用 `samples`。先用一轮小预算，按实测失败原因决定是否增加预算、修改姿态、补充接触约束或局部重做。不同动作可考虑 `promptBatch`。画面审核只选入围主件和关键帧附近的片段。批准后再导出完整 Blender 和引擎资产。
+
+下面的 `kimodo_generate` 示例以左肘动作幅度作为项目硬限制，躯干倾角作为风格提示。示例中的角度来自假设的表演要求，不能替代具体角色的活动范围或美术确认。`scene` 和 `space` 在生成时参与候选验收，不能直接引导扩散模型绕开障碍。若希望从一开始固定姿态，请另用 `pins` 或模型支持的原生约束。
+
+```json
+{
+  "segments":[{"text":"Walk straight ahead with relaxed arm swings.","seconds":2}],
+  "samples":3,
+  "quality":{"mode":"per_candidate","targetAccepted":1,"attempts":1,"maxTotalSamples":3},
+  "biomechanics":{"activity":"walk","style":"neutral","limits":[
+    {"metric":"leftElbowFlexion","kind":"hard","maxDegrees":80},
+    {"metric":"trunkLean","kind":"soft","maxDegrees":15}
+  ]}
+}
+```
+
+- 批次内优先保留满足要求的候选，`rlink.ranking` 在同提示内按偏好分由高到低列出发布编号。等分按原顺序排列。排名不改动主件编号、文件名或 `reviewCandidate`。每轮 `quality.attempts[].decisions` 保存简要评价，`failedLimits` 可含 `biomechanics`、`space` 或 `scene`。启用此类检查时，`quality` 允许只指定采样策略和预算。默认仍为整批严格验收。预算耗尽且零份合格时，不自动重复生成。
+- `biomechanics` 检查局部重做时，范围为修改区间和前后各一帧。`scene` 与 `space` 仍遵循用户明确给出的完整输出帧坐标。任何硬条件缺乏证据均不能计作生成通过。分析与编辑仍交付实测结果，检查 `biomechanics_limits`、`scene_constraints` 和 `space_constraints` 后再决定是否使用。
+
+## 关节角度、支撑时序与风格偏好
+
+确认 `kimodo_info.rlink.capabilities.biomechanics` 为 true 后，传 `"biomechanics":{}` 即可启用测量。`motion_analyze`、`motion_compose`、`motion_loop` 的结果包含 `biomechanics.angles`，生成和编辑的主件带精简摘要。所有位置均为 Y 向上的主件世界坐标。角度单位为度，帧号从 0 开始，分析定位到源文件的绝对帧。
+
+| metric | 测量方式 |
+| --- | --- |
+| `leftElbowFlexion`、`rightElbowFlexion`、`leftKneeFlexion`、`rightKneeFlexion` | 相邻两段骨向量之间的夹角。伸直为 0°，只反映弯曲幅度，不能从该值单独判断反向弯折 |
+| `trunkLean` | 髋部中点至肩部中点的方向与世界向上轴的夹角 |
+| `pelvisTilt`、`shoulderTilt` | 右侧关节到左侧关节的连线相对水平面的有符号仰角。左高为正 |
+| `shoulderPelvisYaw` | 从髋连线到肩连线在水平面上的相对转角，绕世界 +Y 按右手定则计正。投影接近消失时为未知 |
+| `lowerSpine`、`middleSpine`、`upperSpine`、`neck` 加后缀 `Swing` 或 `Twist` | 三段躯干和颈部独立测量，避免上下节反向扭转时总角度互相抵消 |
+| `left` 或 `right` 加 `UpperArm`、`Forearm`、`Wrist`、`Thigh`、`Shin`、`Ankle`，再加 `Swing` 或 `Twist` | 如 `rightForearmTwist`。以中立骨架从该关节指向远端子关节的方向为轴，将局部旋转分解为摆动和绕轴扭转。腕部优先参考中指方向。左右轴朝向不同，正负号不能直接横向比较 |
+
+- 局部旋转满足 `R = swing × twist`，摆动取无符号夹角，扭转在 `[-180°,180°)` 内。`minDegrees` 和 `maxDegrees` 保留有符号值。`spanDegrees` 先在每段连续有效信号上展开角度，再取最大跨度。179° 到 −179° 的相邻变化为 2°。硬限制直接比较有符号值，请避免用一段跨分界的最小最大值表示允许区间。
+- `maxChangeDegreesPerFrame` 为最大相邻角度变化，`peakSpeedDegreesPerSecond` 为其乘采样率，`changePeakFrame` 和 `speedPeakFrame` 对应相邻帧的后一帧。`peakAccelerationDegreesPerSecondSquared` 用相邻两次变化之差衡量角加速度，`peakReversalDegrees` 取方向反转时两侧变化量中的较小值，再取全段峰值。缺帧时不跨缺口计算速度。
+- SMPL-X 22 缺少腕部远端参考，G1 不使用人体角度定义。局部摆动接近 180° 时扭转轴分解可能不唯一。来自可追溯 15 点估计骨架的局部摆动与扭转保留未知，不能据此确认原始角色扭转。检查 `measuredFrames`、`reason` 与 null。`angles` 的基准来自当前骨架的中立姿态，重定向后要重新检查目标角色。
+- `support` 的 `leftFraction`、`rightFraction`、`doubleFraction`、`airFraction` 分别统计独左、独右、双侧、未检测到支撑的帧占比。`runs` 最多列出前 48 个区间，`truncated` 提示是否省略其余区间。支撑根据脚踝和趾部速度、高度推算。无持续或仅稀疏证据时占比为 null。未检测到支撑不能直接证明腾空，跑跳和舞蹈也可能有预期的无支撑阶段。
+
+### 怎样解读硬限制与偏好分
+
+- `limits` 最多 24 项。每项必须明确 `kind` 为 `hard` 或 `soft`，至少指定 `minDegrees`、`maxDegrees`、`maxSpeedDegreesPerSecond`、`maxChangeDegreesPerFrame` 之一。同一指标可各有一项硬限制和一项软偏好。硬限制只按项目设定判定，缺失证据为 `inconclusive`，确定超限为 `failed`。没有硬条件时为 `measured`。`eligible` 表达本项硬门槛资格，其他场景或动作条件要分别检查。
+- 软偏好只影响候选比较。`weight` 取 0.1 至 10。`score` 范围 0 至 100，按运动变化的平顺性、局部反转、表演意图和输入偏好扣分。显式偏好缺少可用证据时不提供分数。`deductions` 列出各部分扣分，`highlights` 最多列出 4 条。应在相同角色、意图和条件下比较。分数没有医学含义，最终表演效果由人工审片确认。
+- `activity` 可选 `general`、`idle`、`walk`、`run`、`turn`、`stop`、`jump`、`slide`、`interaction`、`dance`。`style` 可选 `neutral`、`restrained`、`expressive`。慢走可用 `walk` 加速度条件。`slide`、`interaction` 不强加步态或触点，滑步通常不启用足锁。交互要明确手部目标、空间和道具关系。
+- 评审走路时可以对照左右支撑交替、膝部屈伸、骨盆和肩带的相对转动。检查急停时关注末段速度、支撑转换及转身是否发生在合理位置。检查伸手动作时关注接近目标、接触、保持和离开四个阶段。表演性转身、故意滑动或跳跃需要结合意图判断。在原地循环、跑步机或移动平台上，应先确认测量所用的世界坐标。
+
+### 有界局部关节修正
+
+在 `motion_compose` 或 `motion_loop` 传入至少一项显式硬限制，再设置 `"repairBiomechanics":true`。对已有动作修正用以下请求即可，无需模型推理。
+
+```json
+{
+  "clips":[{"source":"inbox/walk.npz"}],
+  "biomechanics":{"activity":"walk","limits":[
+    {"metric":"leftElbowFlexion","kind":"hard","maxDegrees":42}
+  ]},
+  "repairBiomechanics":true,"blender":false,"unreal":false
+}
+```
+
+修正仅尝试四肢局部摆动、扭转、屈伸和超过速度限制的单帧反向突变。没有唯一局部解的全局角度以及脊柱、颈部只诊断。原有连续运动不会仅因角速度较高而被整体减速。保留根轨迹、循环首尾各两帧、明确的手脚目标及其衰减区间、已知腿部支撑、场景接触窗口及其过渡帧和空间约束帧。单关节修正最多 5°，任一关节点的世界位移最多 8 厘米。算法会逐帧复核硬条件、地面和位移限制，必要时缩小改动或回退。
+
+检查 `biomechanics.repair` 的 `violationsBefore` 和 `violationsAfter`。二者按每个硬边界、每个越界采样分别计数。`affectedFrames` 统计实际修改的帧数。`status=applied` 仅表示存在实测改善。最终资格仍取决于 `biomechanics.status` 与其他约束。应用前可对新主件重新运行 `motion_analyze` 确认峰值和残差。
 
 ## 步态对齐与循环制作
 
@@ -243,7 +322,7 @@
 
 ## CPU 队列、GPU 租约与计时
 
-`motion_analyze` 以及明确设置 `"blender":false` 的 `motion_compose` 和 `motion_loop` 可进入单独的 CPU 队列。每次只允许一个这样的作业执行。它们不加载生成模型，子进程隐藏 CUDA。检查时可用物理内存不足 4 GiB，或设置环境变量 `RUYI_MOTION_CPU_PARALLEL=0` 时，与主队列串行。该值是准入时的判断，不能预留内存。其余模型、编辑器和 Blender 作业仍沿用主工作锁。模型释放 CUDA 租约后再执行 CPU 格式转换和审片，GPU 任务继续按共享队列等待。以上均不保证硬件加速。
+`motion_analyze`、`motion_audition` 以及明确设置 `"blender":false` 的 `motion_compose` 和 `motion_loop` 可进入单独的 CPU 队列。每次只允许一个这样的作业执行。它们不加载生成模型，子进程隐藏 CUDA。检查时可用物理内存不足 4 GiB，或设置环境变量 `RUYI_MOTION_CPU_PARALLEL=0` 时，与主队列串行。该值是准入时的判断，不能预留内存。其余模型、编辑器和 Blender 作业仍沿用主工作锁。模型释放 CUDA 租约后再执行 CPU 格式转换和审片，GPU 任务继续按共享队列等待。以上均不保证硬件加速。
 
 作业运行时可以读取 `timing`。交付时同一份字段也写入 `rlink.timing`。时间单位为毫秒。阶段数值未包含全部模块导入、输入快照和中间计算，因此相加通常小于 `totalMs`。
 

@@ -255,6 +255,7 @@ def _generate_clip(args, progress, device, model):
     model_name = args.get("model", DEFAULT)
     texts = [s["text"] for s in args["segments"]]
     from motion_revise import frame_count, validate
+    from motion_quality import requirements
     fps = model.fps
     frames = [frame_count(s["seconds"], fps) for s in args["segments"]]
     span = args.get("replaceRange")
@@ -302,7 +303,8 @@ def _generate_clip(args, progress, device, model):
         return batch
 
     try:
-        batch, seed, quality = search(render, args.get("quality"), seed, span, samples=samples)
+        batch, seed, quality = search(render, args.get("quality"), seed, span, samples=samples,
+                                      requested=requirements(args), fps=fps)
     finally:
         # An interrupted nested callback retains closure cells even after its
         # ordinary frame locals have been cleared.
@@ -322,6 +324,7 @@ def _generate_clip(args, progress, device, model):
 
 def generation_config(draft, args):
     """Technical inputs only. Prompts and filenames are deliberately outside this digest."""
+    from motion_quality import requirements
     model = draft["meta"]["model"]
     keys = ("type", "frame_indices", "local_joints_rot", "root_positions", "smooth_root_2d", "global_root_heading")
     constraints = [{key: row[key] for key in keys if key in row} for row in draft["tracks"]]
@@ -335,6 +338,8 @@ def generation_config(draft, args):
                   weights=[float(w) for w in args.get("weights", [])], standardTPose=args.get("standardTPose", False),
                   postprocess=args.get("postprocess", True) and "-G1-" not in model,
                   constraintsSha256=rlink.delivery_digest(constraints))
+    if requirements(args):
+        config["evaluationSha256"] = rlink.delivery_digest(dict(requirements(args), quality=args.get("quality")))
     if "replaceRange" in args:
         span = args["replaceRange"]
         config["replaceRange"] = dict(sourceSha256=rlink.sha256(source(span["source"], {".npz"})),
@@ -379,6 +384,10 @@ def _publish_generated(job, draft, args, *, progress=None):
         profile = motion_profile(single, skeleton(single["local_rot_mats"].shape[1]), draft["fps"])
         candidate = dict(candidate=i+1, sha256=digest, metrics=metrics, profile=profile,
                          generationFingerprint=rlink.delivery_digest(config), **provenance)
+        if quality:
+            decisions = quality["attempts"][provenance["batch"]-1].get("decisions")
+            if decisions is not None:
+                candidate.update(decisions[provenance["sample"]-1])
         candidates.append(candidate)
         save(folder / "meta.json", {**current["meta"], **candidate, "generationConfig": config,
                                     "num_samples": 1 if prompts else provenance["batchSize"]})
@@ -390,6 +399,9 @@ def _publish_generated(job, draft, args, *, progress=None):
     if prompts:
         del result["frames"]
         result["promptBatch"] = draft["promptBatch"]
+    elif "biomechanics" in args:
+        from motion_biomechanics import ranking
+        result["ranking"] = ranking(candidates)
     if "compute" in draft:
         result["compute"] = draft["compute"]
     if span:
@@ -518,6 +530,10 @@ def execute(job, operation, args, progress):
         from motion_quality import analyze
         with timed(progress, "analysisMs"):
             result = analyze(job, args, progress)
+    elif operation == "motion_audition":
+        from motion_audition import audition
+        with timed(progress, "analysisMs"):
+            result = audition(job, args, progress)
     elif operation in ("motion_compose", "motion_loop"):
         from compose import compose
         edit = args

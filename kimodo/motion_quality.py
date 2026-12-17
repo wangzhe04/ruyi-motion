@@ -8,7 +8,42 @@ LIMITS = dict(maxRootStepMetres=10, peakRotationDegrees=180, maxContactStepMetre
               maxRootAcceleration=10000, peakAngularSpeedDegrees=5400)
 
 
-def quality_policy(policy, samples):
+def requirements(args):
+    return {k: args[k] for k in ("biomechanics", "scene", "space") if k in args}
+
+
+def estimated_source(name):
+    """A fitted 15-point source does not identify the original local twist of each bone."""
+    if name.lower().endswith(".json"):
+        return True
+    if not name.startswith("jobs/"):
+        return False
+    from plugin import HOME, source
+    from motion_hyperlink import sha256, source_fidelity
+    digest = sha256(source(name, {".npz"}))
+    return source_fidelity(HOME, name, digest) == "contains_estimated_pose"
+
+
+def generation_preflight(args, model):
+    """Reject constraints known to be impossible before loading a model or taking a device lease."""
+    if "space" in args:
+        from motion_space import generation_preflight as check_space
+        check_space(args["space"], model)
+    hard = [row for row in args.get("biomechanics", {}).get("limits", []) if row["kind"] == "hard"]
+    if hard and "-G1-" in model:
+        raise ValueError("Human joint limits cannot be verified on G1")
+    if "-SMPLX-" in model and any("Wrist" in row["metric"] for row in hard):
+        raise ValueError("SMPL-X 22 has no distal reference for local wrist limits")
+    if "replaceRange" not in args:
+        lengths = [int(segment["seconds"] * 30 + 1e-8) for segment in args["segments"]]
+        frames = min(lengths) if "promptBatch" in args else sum(lengths)
+        for group in ("scene", "space"):
+            for row in args.get(group, ()):
+                if row.get("startFrame", 0) >= frames or row.get("endFrame", frames) > frames:
+                    raise ValueError(f"{group} constraint lies outside the generated motion")
+
+
+def quality_policy(policy, samples, *, external=False):
     """Check quality budgets before creating a job or taking an accelerator lease."""
     mode = policy.get("mode", "strict")
     options = {"mode", "attempts", "groundMetres"}
@@ -17,8 +52,8 @@ def quality_policy(policy, samples):
     if mode not in ("strict", "per_candidate") or set(policy) - options - LIMITS.keys():
         raise ValueError("Unknown quality mode or incompatible quality options")
     limits = {k: v for k, v in policy.items() if k in LIMITS}
-    if not limits or any(isinstance(v, bool) or not math.isfinite(v) or not 0 <= v <= LIMITS[k]
-                         for k, v in limits.items()):
+    if (not limits and not external) or any(isinstance(v, bool) or not math.isfinite(v) or not 0 <= v <= LIMITS[k]
+                                           for k, v in limits.items()):
         raise ValueError("An explicit finite quality threshold is required")
     ground = policy.get("groundMetres")
     if "maxPenetrationMetres" in limits and ground is None:
@@ -194,6 +229,41 @@ def pose_tracks(r, p, sk, fps, ground=None):
                 posed_joints=xyz, foot_contacts=mask)
 
 
+def candidate_checks(data, requested, fps, *, edit=None, ground=None):
+    """Check exported transforms on CPU. Keep only compact evidence in a batch receipt."""
+    from compose import skeleton
+    r, p = data["local_rot_mats"], data["root_positions"]
+    sk = skeleton(r.shape[1])
+    tracks = pose_tracks(r, p, sk, fps, ground)
+    result, failed = {}, []
+    if "biomechanics" in requested:
+        import motion_biomechanics as bio
+        a = max(0, edit["startFrame"]-1) if edit else 0
+        b = min(len(r), edit["endFrame"]+1) if edit else len(r)
+        subset = tracks if a == 0 and b == len(r) else pose_tracks(r[a:b], p[a:b], sk, fps, ground)
+        result["biomechanics"] = bio.evaluate(subset, sk, fps, requested["biomechanics"],
+                                                offset=a, ground=ground, fk=True,
+                                                estimated=bool(edit and estimated_source(edit.get("source", ""))))
+        if not result["biomechanics"]["eligible"]:
+            failed.append("biomechanics")
+    # Spatial windows always use absolute output indices, including on a patch.
+    for key in ("scene", "space"):
+        if key not in requested:
+            continue
+        if key == "scene":
+            from motion_scene import measure
+        else:
+            from motion_space import measure
+        report = measure(tracks, sk, requested[key])
+        summary = {k: report[k] for k in ("status", "failedCount", "unknownCount", "maxPenetrationMetres",
+                                           "maxContactErrorMetres", "maxHoverMetres", "maxReachErrorMetres")
+                   if k in report}
+        result[key+"Summary"] = summary
+        if report["status"] != "passed":
+            failed.append(key)
+    return result, failed
+
+
 def cycle_evidence(data, sk, fps, mode):
     """Compare a terminal closure key with the first key and discrete endpoint velocities."""
     import numpy as np
@@ -225,6 +295,14 @@ def effector_index(sk, joint):
     return sk.bone_order_names.index(names[0])
 
 
+class TargetWindowError(ValueError):
+    """A valid key cannot be measured on this particular source interval."""
+
+    def __init__(self, message, metric="targetErrorMetres"):
+        super().__init__(message)
+        self.metric = metric
+
+
 def target_evidence(data, sk, targets, *, offset=0):
     import numpy as np
     xyz = data["posed_joints"]
@@ -232,8 +310,10 @@ def target_evidence(data, sk, targets, *, offset=0):
     for target in targets:
         frame, joint = target["frame"], target["joint"]
         key = (frame, joint)
-        if not 0 <= frame - offset < len(xyz) or key in seen:
-            raise ValueError("Target frame outside selected clip or duplicate effector at the same frame")
+        if not 0 <= frame - offset < len(xyz):
+            raise TargetWindowError("Target frame outside selected clip")
+        if key in seen:
+            raise ValueError("Target has duplicate effector at the same frame")
         seen.add(key)
         point = xyz[frame-offset, effector_index(sk, joint)]
         error = float(np.linalg.norm(point - np.asarray(target["position"])))
@@ -306,7 +386,7 @@ def assess(metrics, limits, targets):
     return dict(status=status, issues=issues)
 
 
-def analyze(job, args, progress):
+def analyze(job, args, progress, *, persist=True, probe=None):
     """Read a source-rate interval and publish a separate, non-destructive motion report."""
     from compose import load_clip, skeleton
     from plugin import save
@@ -331,13 +411,29 @@ def analyze(job, args, progress):
                   profile=motion_profile(data, sk, rate), **assess(metrics, limits, targets))
     if "loopMode" in args:
         report["loop"] = cycle_evidence(data, sk, rate, args["loopMode"])
-    if "scene" in args:
-        from motion_scene import issues, measure
-        scene = measure(data, sk, args["scene"], offset=offset)
-        report.update(scene=scene, numericStatus=report["status"])
-        report["issues"].extend(issues(scene))
-        statuses = (report["numericStatus"], scene["status"])
-        report["status"] = ("failed" if "failed" in statuses else "inconclusive"
-                            if "inconclusive" in statuses else "passed")
-    save(job / "analysis.json", report)
+    if "scene" in args or "space" in args or "biomechanics" in args:
+        report["numericStatus"] = report["status"]
+        statuses = [report["numericStatus"]]
+        if "scene" in args:
+            import motion_scene
+            report["scene"] = motion_scene.measure(data, sk, args["scene"], offset=offset)
+            report["issues"].extend(motion_scene.issues(report["scene"]))
+            statuses.append(report["scene"]["status"])
+        if "space" in args:
+            import motion_space
+            report["space"] = motion_space.measure(data, sk, args["space"], offset=offset)
+            report["issues"].extend(motion_space.issues(report["space"]))
+            statuses.append(report["space"]["status"])
+        if "biomechanics" in args:
+            import motion_biomechanics as bio
+            report["biomechanics"] = bio.evaluate(data, sk, rate, args["biomechanics"],
+                                                   offset=offset, detail=True, ground=ground, fk=True,
+                                                   estimated=estimated_source(args["source"]))
+            report["issues"].extend(bio.issues(report["biomechanics"]))
+            statuses.append(report["biomechanics"]["status"])
+        report["status"] = next(key for key in ("failed", "inconclusive", "passed", "measured") if key in statuses)
+    if probe is not None:
+        report["measurements"] = probe(data, sk, rate)
+    if persist:
+        save(job / "analysis.json", report)
     return report

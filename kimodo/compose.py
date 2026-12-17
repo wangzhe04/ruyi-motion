@@ -331,6 +331,15 @@ def compose(job, args, progress):
         from motion_scene import repair_scene
         progress("checking bounded scene corrections")
         r, scene_repair = repair_scene(r, p, sk, args, support=support if lock_feet else None)
+    joint_repair = None
+    estimated = False
+    if "biomechanics" in args:
+        from motion_quality import estimated_source
+        estimated = any(estimated_source(clip["source"]) for clip in edits)
+    if args.get("repairBiomechanics"):
+        from motion_biomechanics import repair_angles
+        progress("checking bounded local joint corrections")
+        r, joint_repair = repair_angles(r, p, sk, args, support=support if lock_feet else None, estimated=estimated)
     unreal = args.get("unreal", r.shape[1] != 34)
     if unreal and r.shape[1] == 34:
         raise ValueError("G1 is not a UE humanoid. Use unreal=false.")
@@ -377,11 +386,21 @@ def compose(job, args, progress):
         repair["delivered"] = repair_metrics(delivered, sk, support, ground)
         repair["removedTravelMetres"] = ramp[-1].tolist()
         report["repair"] = repair
-    if "scene" in args:
-        from motion_scene import measure
+    if any(key in args for key in ("scene", "space", "biomechanics")):
         # Read back FK in the output coordinate system, including in-place loops.
         delivered = pose_tracks(values["local_rot_mats"], values["root_positions"], sk, FPS, ground)
-        report["scene"] = measure(delivered, sk, args["scene"], repair=scene_repair)
+        if "scene" in args:
+            from motion_scene import measure
+            report["scene"] = measure(delivered, sk, args["scene"], repair=scene_repair)
+        if "space" in args:
+            import motion_space
+            report["space"] = motion_space.measure(delivered, sk, args["space"])
+        if "biomechanics" in args:
+            import motion_biomechanics as bio
+            report["biomechanics"] = bio.evaluate(delivered, sk, FPS, args["biomechanics"],
+                                                   detail=True, ground=ground, fk=True, estimated=estimated)
+            if joint_repair is not None:
+                report["biomechanics"]["repair"] = joint_repair
     with timed(progress, "exportMs"):
         save(job / "edit.json", report)
         if unreal:

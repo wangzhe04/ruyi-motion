@@ -11,8 +11,8 @@ def validate(args):
     if args.get("samples", 1) != 1 or any(key in args for key in incompatible):
         raise ValueError("promptBatch takes one independent sample per prompt, without edits or transitions")
     if "quality" in args:
-        from motion_quality import quality_policy
-        policy = quality_policy(args["quality"], len(segments))
+        from motion_quality import quality_policy, requirements
+        policy = quality_policy(args["quality"], len(segments), external=bool(requirements(args)))
         if policy["mode"] != "strict" or policy["maxAttempts"] != 1:
             raise ValueError("promptBatch allows only a single strict quality pass")
     seconds = options.get("maxSeconds", 900)
@@ -31,10 +31,12 @@ def summary(args, fps):
 def generate(args, progress, device, model, render):
     """Use the same single-prompt path including RNG reset, with one strict group decision."""
     from motion_revise import search
+    from motion_quality import requirements
     fps = model.fps
     report = summary(args, fps)
-    parameters = {k: v for k, v in args.items()
-                  if k not in ("segments", "promptBatch", "quality", "review", "reviewCandidate")}
+    checks = requirements(args)
+    parameters = {k: v for k, v in args.items() if k not in checks
+                  and k not in ("segments", "promptBatch", "quality", "review", "reviewCandidate")}
     prompts = []
     count = report["count"]
 
@@ -50,7 +52,8 @@ def generate(args, progress, device, model, render):
         return [draft["batch"][0] for draft in prompts]
 
     try:
-        batch, _, quality = search(render_all, args.get("quality"), args.get("seed", 42), samples=count)
+        batch, _, quality = search(render_all, args.get("quality"), args.get("seed", 42), samples=count,
+                                   requested=checks, fps=fps)
     finally:
         # render_all can outlive this call via a traceback's function reference.
         del model

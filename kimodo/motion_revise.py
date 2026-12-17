@@ -138,13 +138,13 @@ def measure(data, edit=None, *, ground=None):
                     contact_source="mixed_patch" if edit else "model_output")
 
 
-def search(render, policy, seed, edit=None, *, samples=1):
+def search(render, policy, seed, edit=None, *, samples=1, requested=None, fps=30):
     """Strict batches preserve 1.x semantics. Opt-in per-candidate mode fills only the deficit."""
     from time import monotonic
-    from motion_quality import insufficient_contact, quality_policy
-    if policy is None:
+    from motion_quality import candidate_checks, insufficient_contact, quality_policy
+    if policy is None and not requested:
         return render(seed), seed, None
-    settings = quality_policy(policy, samples)
+    settings = quality_policy(policy or {}, samples, external=bool(requested))
     refill = settings["mode"] == "per_candidate"
     report = dict(**settings, attempts=[], accepted=[], acceptedCount=0, totalSamples=0, passed=False)
     accepted = []
@@ -167,8 +167,17 @@ def search(render, policy, seed, edit=None, *, samples=1):
         metrics = [measure(data, edit, ground=settings["groundMetres"]) for data in batch]
         failures = [[key for key, bound in settings["limits"].items()
                      if row[key] is None or row[key] > bound or insufficient_contact(row, key)] for row in metrics]
+        attempt = dict(seed=current, metrics=metrics, failedLimits=failures)
+        if requested:
+            attempt["decisions"] = []
+            for sample, rejected in zip(batch, failures):
+                decision, gates = candidate_checks(sample, requested, fps, edit=edit, ground=settings["groundMetres"])
+                attempt["decisions"].append(decision)
+                rejected.extend(gates)
+            del sample
         passed = not any(failures)
-        report["attempts"].append(dict(seed=current, metrics=metrics, passed=passed, failedLimits=failures))
+        attempt["passed"] = passed
+        report["attempts"].append(attempt)
         report["totalSamples"] += size
         if passed or refill:
             for index, sample in enumerate(batch):

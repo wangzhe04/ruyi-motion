@@ -9,6 +9,8 @@ import tempfile
 SCHEMA = "ruyi.hyperlink.v1"
 SUBMIT = ("kimodo_generate", "kimodo_review", "kimodo_convert", "kimodo_score", "motion_compose", "motion_analyze",
           "motion_editor_import", "motion_loop", "motion_editor_playback")
+if Path(__file__).with_name("motion_audition.py").is_file():
+    SUBMIT += ("motion_audition",)
 SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 
 # Each worker owns exactly one job and one private copy of its named inputs.
@@ -17,7 +19,7 @@ snapshots = {}
 
 def cpu_task(operation, args):
     """Only isolated, non-model, non-editor workers qualify for the separate CPU queue."""
-    return operation == "motion_analyze" or (
+    return operation in ("motion_analyze", "motion_audition") or (
         operation in ("motion_compose", "motion_loop") and not args.get("blender", True))
 
 
@@ -34,13 +36,17 @@ def capabilities():
                                   promptBatch=Path(__file__).with_name("motion_prompt_batch.py").is_file(),
                                   generationFingerprint=True, contactEvidence=True,
                                   sceneConstraints=scene, sceneRepair=scene,
+                                  spaceConstraints=Path(__file__).with_name("motion_space.py").is_file(),
+                                  biomechanics=Path(__file__).with_name("motion_biomechanics.py").is_file(),
+                                  biomechanicsRepair=Path(__file__).with_name("motion_biomechanics.py").is_file(),
+                                  motionAudition="motion_audition" in SUBMIT,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
                                   verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
                                   editorGrants="local", cancel="cooperative"),
                 limits=dict(composeFrames=3600, reviewFrames=240, reviewSourceFrames=9600,
-                            samples=8, promptBatch=8, clips=24, scene=24),
+                            samples=8, promptBatch=8, clips=24, scene=24, space=24, audition=12),
                 timeline=dict(fps=30, frameBase=0, endExclusive=True))
 
 
@@ -127,7 +133,7 @@ def master_receipt(job, status, digest):
             raise ValueError("Master changed")
     checks = [c for c in manifest["checks"] if c["name"] in (
         "seam_sliding", "numerical_quality", "outside_unchanged", "unselected_unchanged", "effector_targets",
-        "preview_unavailable", "scene_constraints")]
+        "preview_unavailable", "scene_constraints", "space_constraints", "biomechanics_limits")]
     checks.extend([dict(name="artifact_integrity", status="passed"),
                    dict(name="master_integrity", status="passed"),
                    dict(name="auxiliary_integrity", status="not_verified")])
@@ -216,12 +222,16 @@ def outputs(operation, args, result):
         yield "editor.json"
     elif operation == "motion_analyze":
         yield "analysis.json"
+    elif operation == "motion_audition":
+        yield "audition.json"
     elif operation == "kimodo_convert":
         from engine import EXT
         yield "motion" + EXT[result["format"]]
 
 
 def kind(name, args):
+    if name == "audition.json":
+        return "motion.audition", "metadata"
     if name == "editor.json":
         return "editor.report", "metadata"
     if name == "motion.npz" and args.get("to", "kimodo") == "kimodo":
@@ -304,6 +314,8 @@ def describe(job, operation, args, result, hashes):
     checks = []
     items, seams = [], []
     inherited = {source_fidelity(home, path, digest) for path, digest in hashes.items()}
+    patched = args.get("replaceRange", {}).get("source")
+    has_estimated_patch = patched in hashes and source_fidelity(home, patched, hashes[patched]) == "contains_estimated_pose"
     for path in sorted(paths, key=lambda p: p.as_posix()):
         relative = path.relative_to(home).as_posix()
         typ, role = kind(path.name, args)
@@ -314,7 +326,7 @@ def describe(job, operation, args, result, hashes):
             item.update(sourceSha256=hashes[args["source"]], metrics=result["metrics"])
         if typ in ("motion.clip", "motion.export"):
             if operation == "kimodo_generate":
-                item["fidelity"] = "generated"
+                item["fidelity"] = "contains_estimated_pose" if has_estimated_patch else "generated"
             elif "contains_estimated_pose" in inherited:
                 item["fidelity"] = "contains_estimated_pose"
             elif "retargeted" in inherited or len({c["input"] for c in result.get("clips", [])}) > 1:
@@ -348,12 +360,18 @@ def describe(job, operation, args, result, hashes):
                     if prompt_batch:
                         check_candidate(path.parent, item, candidate)
                     item.update({k: candidate[k] for k in ("seed", "batch", "sample", "batchSize", "metrics")})
-                    item.update({k: candidate[k] for k in ("profile", "generationFingerprint") if k in candidate})
+                    item.update({k: candidate[k] for k in ("profile", "generationFingerprint", "biomechanics",
+                                                          "sceneSummary", "spaceSummary") if k in candidate})
             if operation in ("motion_compose", "motion_loop"):
                 from compose import skeleton
                 item.update(metrics=result["metrics"], profile=result["profile"])
                 if "scene" in result:
                     item["scene"] = result["scene"]
+                if "space" in result:
+                    item["space"] = result["space"]
+                if "biomechanics" in result:
+                    from motion_biomechanics import compact
+                    item["biomechanics"] = compact(result["biomechanics"])
                 if "loop" in result:
                     item["loop"] = result["loop"]
                 if "repair" in result:
@@ -400,12 +418,44 @@ def describe(job, operation, args, result, hashes):
         numeric_status = result.get("numericStatus", result["status"])
         if numeric_status != "measured":
             checks.append(dict(name="analysis_limits", status=numeric_status))
-    if operation in ("motion_analyze", "motion_compose", "motion_loop") and "scene" in args:
-        scene = result["scene"]
-        if (len(scene["constraints"]) != len(args["scene"])
-                or scene["status"] not in ("passed", "failed", "inconclusive")):
-            raise ValueError("Missing scene constraint measurements")
-        checks.append(dict(name="scene_constraints", status=scene["status"]))
+    if operation == "motion_audition":
+        if result["status"] not in ("passed", "failed", "inconclusive") or set(hashes) != set(args["motions"]):
+            raise ValueError("Invalid audition receipt")
+        manifest["audition"] = result
+        checks.append(dict(name="audition_constraints", status=result["status"]))
+    if operation in ("motion_analyze", "motion_compose", "motion_loop", "kimodo_generate"):
+        generating = operation == "kimodo_generate"
+        masters = [item for item in items if item["role"] == "master"]
+        for key in ("scene", "space"):
+            if key not in args:
+                continue
+            if generating:
+                if not masters or any(m[key+"Summary"]["status"] != "passed" for m in masters):
+                    raise ValueError(f"Unverified generated {key} constraint")
+                status = "passed"
+            else:
+                status = result[key]["status"]
+                if len(result[key]["constraints"]) != len(args[key]) or status not in ("passed", "failed", "inconclusive"):
+                    raise ValueError(f"Missing {key} constraint measurements")
+            checks.append(dict(name=key+"_constraints", status=status))
+        if "biomechanics" in args:
+            hard = any(row["kind"] == "hard" for row in args["biomechanics"].get("limits", ()))
+            if generating:
+                from motion_biomechanics import ranking
+                status = "passed" if hard else "measured"
+                if not masters or any(not m["biomechanics"]["eligible"] or m["biomechanics"]["status"] != status
+                                      for m in masters):
+                    raise ValueError("Unverified generated joint limits")
+                if not prompt_batch:
+                    if result["ranking"] != ranking(masters):
+                        raise ValueError("Generated ranking does not identify the measured candidates")
+                    manifest["ranking"] = result["ranking"]
+            else:
+                status = result["biomechanics"]["status"]
+            if hard:
+                if status not in ("passed", "failed", "inconclusive"):
+                    raise ValueError("Missing hard joint limit measurements")
+                checks.append(dict(name="biomechanics_limits", status=status))
     if operation in ("motion_editor_import", "motion_editor_playback"):
         manifest["editor"] = result
         checks.append(dict(name="editor_asset_reload", status="passed"))
@@ -432,6 +482,7 @@ def describe(job, operation, args, result, hashes):
                                                      "phaseSearchFrames", "groundMetres", "loopMode",
                                                      "loopBlendFrames", "blendFrames", "searchFrames",
                                                      "expectedFrames", "targets", "lockFeet", "repair",
-                                                     "repairSeams", "scene", "repairScene") if k in args}
+                                                     "repairSeams", "scene", "repairScene", "space",
+                                                     "biomechanics", "repairBiomechanics") if k in args}
         manifest["settings"]["unreal"] = result["unreal"]
     return manifest
