@@ -184,3 +184,109 @@ def close_cycle(r, p, mode, blend):
     rots[0] = rots[-1] = seam
     root[-1] = root[0] + (travel if mode == "travel" else 0.)
     return rots, root
+
+
+def _norm(v):
+    return np.linalg.norm(v, axis=-1, keepdims=True)
+
+
+def _unit(v, fallback):
+    n = _norm(v)
+    return np.where(n > 1e-9, v/np.maximum(n, 1e-12), fallback)
+
+
+def _orthogonal(axis):
+    helper = np.eye(3)[np.argmin(np.abs(axis), axis=-1)]
+    side = np.cross(axis, helper)
+    return side / _norm(side)
+
+
+def _swing(a, b):
+    """Shortest swing, with a deterministic half-turn axis at antipodal directions."""
+    from scipy.spatial.transform import Rotation
+    x = _unit(a, np.array([0., 1., 0.]))
+    y = _unit(b, x)
+    q = np.concatenate((np.cross(x, y), 1.+np.sum(x*y, axis=-1, keepdims=True)), axis=1)
+    reverse = _norm(q)[:, 0] < 1e-8
+    if reverse.any():
+        q[reverse, :3] = _orthogonal(x[reverse])
+        q[reverse, 3] = 0.
+    return Rotation.from_quat(q).as_matrix()
+
+
+def solve_limb(output, data, sk, joint, delta):
+    """Analytic human two-bone IK with preserved world effector orientation.
+
+    All chains have distinct shoulders or hips. Use the original FK pose for each
+    and only write the three local rotations of the affected limb at active frames.
+    """
+    from motion_quality import effector_index
+    if sk.name not in ("smplx22", "somaskel30", "somaskel77"):
+        raise ValueError("Human limb IK is unavailable for G1")
+    end = effector_index(sk, joint)
+    parents = sk.joint_parents.tolist()
+    mid = parents[end]
+    top = parents[mid]
+    parent = parents[top]
+    ids = np.flatnonzero(_norm(delta)[:, 0] > 1e-9)
+    clamped = np.zeros(len(output), dtype=bool)
+    if not len(ids):
+        return clamped
+    xyz, world = data["posed_joints"], data["global_rot_mats"]
+    a, b, c = xyz[ids, top], xyz[ids, mid], xyz[ids, end]
+    upper, lower = b-a, c-b
+    l1, l2 = _norm(upper), _norm(lower)
+    if np.minimum(l1, l2).min() < 1e-6:
+        raise ValueError("Invalid limb length")
+    old_axis = _unit(c-a, upper/l1)
+    target = c-a+delta[ids]
+    axis = _unit(target, old_axis)
+    length = _norm(target)
+    reach = np.clip(length, np.maximum(1e-7, np.abs(l1-l2)), l1+l2)
+    clamped[ids] = np.abs(reach-length)[:, 0] > 1e-7
+
+    # Transport the bend plane with the limb. Fully extended knees/elbows need
+    # a stable preferred direction in their parent's frame.
+    old_bend = upper - old_axis*np.sum(upper*old_axis, axis=1, keepdims=True)
+    preferred = world[ids, parent, :, 2] * (1. if joint.endswith("foot") else -1.)
+    pole = preferred - old_axis*np.sum(old_axis*preferred, axis=1, keepdims=True)
+    old_bend = np.where(_norm(old_bend) > 1e-4, old_bend, pole)
+    bend = (_swing(old_axis, axis) @ _unit(old_bend, _orthogonal(old_axis))[..., None])[..., 0]
+    x = (l1*l1 - l2*l2 + reach*reach)/(2*reach)
+    height = np.sqrt(np.maximum(0., l1*l1-x*x))
+    next_upper = axis*x + bend*height
+    next_lower = axis*reach - next_upper
+    new_a = _swing(upper, next_upper) @ world[ids, top]
+    new_b = _swing(lower, next_lower) @ world[ids, mid]
+    output[ids, top] = world[ids, parent].swapaxes(-1, -2) @ new_a
+    output[ids, mid] = new_a.swapaxes(-1, -2) @ new_b
+    output[ids, end] = new_b.swapaxes(-1, -2) @ world[ids, end]
+    return clamped
+
+
+def fit_targets(data, sk, targets):
+    """Blend overlapping corrections smoothly and honor each exact requested key."""
+    from motion_quality import effector_index, target_evidence
+    before = target_evidence(data, sk, targets)
+    output = data["local_rot_mats"].copy()
+    frames = np.arange(len(output))
+    for joint in dict.fromkeys(t["joint"] for t in targets):
+        points = data["posed_joints"][:, effector_index(sk, joint)]
+        ids = [i for i, t in enumerate(targets) if t["joint"] == joint]
+        weights, offsets = [], []
+        for i in ids:
+            t = targets[i]
+            u = np.minimum(1., np.abs(frames - t["frame"])/t.get("falloffFrames", 6))
+            weights.append(1. - u*u*(3.-2.*u))
+            offsets.append(np.asarray(t["position"]) - points[t["frame"]])
+        w = np.stack(weights, axis=1)
+        # Smooth, bounded union of compact supports with interpolation at each target frame.
+        influence = 1.-np.prod(1.-w, axis=1, keepdims=True)
+        odds = w / np.maximum(1e-10, 1.-w)
+        delta = influence * ((odds @ offsets)/np.maximum(1e-12, odds.sum(axis=1, keepdims=True)))
+        for i, correction in zip(ids, offsets):
+            delta[targets[i]["frame"]] = correction
+        clamped = solve_limb(output, data, sk, joint, delta)
+        for i in ids:
+            before[i]["reachClamped"] = bool(clamped[targets[i]["frame"]])
+    return output, before

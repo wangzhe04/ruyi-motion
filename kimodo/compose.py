@@ -248,8 +248,8 @@ def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=
 
 
 def compose(job, args, progress):
-    from motion_edit import close_cycle, cycle_window
-    from motion_quality import cycle_evidence, evidence, motion_profile, pose_tracks
+    from motion_edit import close_cycle, cycle_window, fit_targets
+    from motion_quality import cycle_evidence, evidence, motion_profile, pose_tracks, target_evidence
     edits, seams = [], []
     for i, spec in enumerate(args["clips"]):
         progress(f"reading clip {i+1}")
@@ -295,6 +295,13 @@ def compose(job, args, progress):
         r, p = close_cycle(r, p, mode, blend)
     if "expectedFrames" in args and args["expectedFrames"] != len(r):
         raise ValueError(f"Expected {args['expectedFrames']} frames after blending, got {len(r)}")
+    targets = args.get("targets")
+    if targets:
+        progress("solving wrist and ankle targets")
+        r, original = fit_targets(pose_tracks(r, p, sk, FPS, ground), sk, targets)
+        if mode:
+            # Endpoint constraints can compete with closure. Keep closure, check actual errors below.
+            r, p = close_cycle(r, p, mode, blend)
     unreal = args.get("unreal", r.shape[1] != 34)
     if unreal and r.shape[1] == 34:
         raise ValueError("G1 is not a UE humanoid. Use unreal=false.")
@@ -320,6 +327,10 @@ def compose(job, args, progress):
     if loop:
         loop["after"] = cycle_evidence(values, sk, FPS, mode)
         report["loop"] = loop
+    if targets:
+        report["targets"] = target_evidence(values, sk, targets)
+        for row, initial in zip(report["targets"], original):
+            row.update(beforeMetres=initial["errorMetres"], reachClamped=initial["reachClamped"])
     save(job / "edit.json", report)
     if unreal:
         progress("preparing UE animation")

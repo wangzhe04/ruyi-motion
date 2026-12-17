@@ -22,6 +22,7 @@ def capabilities():
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
                                   motionAnalysis=True, phaseSearch=True, motionLoop=True, masterIntegrity=True,
+                                  effectorTargets=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
@@ -328,6 +329,10 @@ def describe(job, operation, args, result, hashes):
                 item.update(metrics=result["metrics"], profile=result["profile"])
                 if "loop" in result:
                     item["loop"] = result["loop"]
+                if "targets" in result:
+                    item["targets"] = result["targets"]
+                    passed = all(row["passed"] for row in result["targets"])
+                    checks.append(dict(name="effector_targets", status="passed" if passed else "failed"))
                 seams = seam_evidence(data, skeleton(joints), result["seams"], ground=args.get("groundMetres"))
         elif review and role in ("proxy", "preview"):
             item.update(frames=review["frameCount"], fps=review["fps"],
@@ -382,6 +387,6 @@ def describe(job, operation, args, result, hashes):
         manifest["settings"] = {k: args[k] for k in ("alignHeading", "stabilizeFeet", "rootMotion", "blender",
                                                      "phaseSearchFrames", "groundMetres", "loopMode",
                                                      "loopBlendFrames", "blendFrames", "searchFrames",
-                                                     "expectedFrames") if k in args}
+                                                     "expectedFrames", "targets") if k in args}
         manifest["settings"]["unreal"] = result["unreal"]
     return manifest

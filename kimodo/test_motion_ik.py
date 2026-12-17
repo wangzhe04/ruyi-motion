@@ -1,0 +1,129 @@
+"""Kinematic editing on real human skeletons, including degenerate limb and closure cases."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+import compose
+import engine
+import motion_hyperlink as link
+import plugin
+from motion_edit import fit_targets
+from motion_quality import effector_index, pose_tracks, target_evidence
+
+
+def pose(n, *, drift=0., height=.96, frames=31):
+    sk = compose.skeleton(n)
+    r = np.tile(np.eye(3), (frames, n, 1, 1))
+    r[:, 0] = Rotation.from_euler("y", 43., degrees=True).as_matrix()
+    p = np.tile([0., height, 0.], (frames, 1))
+    p[:, 0] = np.arange(frames)*drift
+    return sk, r, p
+
+
+def goal(data, sk, joint, frame=15, dz=.06):
+    idx = effector_index(sk, joint)
+    orig = data["posed_joints"][frame, idx]
+    center = data["posed_joints"][frame, sk.joint_parents[sk.joint_parents[idx]]]
+    target = .85*orig + .15*center + [0., 0., dz]
+    return dict(frame=frame, joint=joint, position=target.tolist(), toleranceMetres=.00001)
+
+
+class TargetTests(unittest.TestCase):
+    def test_four_simultaneous_targets_and_preserved_effector_orientation(self):
+        for n in (22, 30, 77):
+            with self.subTest(joints=n):
+                sk, r, p = pose(n)
+                data = pose_tracks(r, p, sk, 30)
+                requests = [goal(data, sk, j) for j in ("left-hand", "right-hand", "left-foot", "right-foot")]
+                out, before = fit_targets(data, sk, requests)
+                self.assertFalse(any(item["passed"] for item in before))
+                solved = pose_tracks(out, p, sk, 30)
+                after = target_evidence(solved, sk, requests)
+                self.assertTrue(all(item["passed"] for item in after), after)
+                np.testing.assert_array_equal(r[:10], out[:10])
+                np.testing.assert_array_equal(r[21:], out[21:])
+                np.testing.assert_array_equal(r[:, 0], out[:, 0])
+                np.testing.assert_allclose(np.linalg.det(out), 1., atol=1e-8)
+                for target in requests:
+                    idx = effector_index(sk, target["joint"])
+                    np.testing.assert_allclose(solved["global_rot_mats"][:, idx],
+                                               data["global_rot_mats"][:, idx], atol=1e-8)
+
+    def test_overlap_is_order_independent_and_exact_at_keys(self):
+        sk, r, p = pose(77)
+        data = pose_tracks(r, p, sk, 30)
+        goals = [goal(data, sk, "left-hand", frame=i, dz=z) for i, z in ((12, .03), (17, -.04))]
+        out, _ = fit_targets(data, sk, goals)
+        reverse, _ = fit_targets(data, sk, goals[::-1])
+        np.testing.assert_allclose(out, reverse, atol=1e-9)
+        self.assertTrue(all(t["passed"] for t in target_evidence(pose_tracks(out, p, sk, 30), sk, goals)))
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            fit_targets(data, sk, goals*2)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            fit_targets(data, sk, [dict(goals[0], frame=len(r))])
+
+    def test_human_ik_refuses_robot(self):
+        sk, r, p = pose(34)
+        data = pose_tracks(r, p, sk, 30)
+        with self.assertRaisesRegex(ValueError, "G1"):
+            fit_targets(data, sk, [goal(data, sk, "left-foot")])
+
+    def test_antipodal_and_zero_length_targets_do_not_corrupt_rotations(self):
+        sk, r, p = pose(77)
+        data = pose_tracks(r, p, sk, 30)
+        idx = effector_index(sk, "left-hand")
+        shoulder = data["posed_joints"][15, sk.joint_parents[sk.joint_parents[idx]]]
+        wrist = data["posed_joints"][15, idx]
+        for target in (shoulder, 2*shoulder-wrist, wrist+10):
+            req = dict(joint="left-hand", frame=15, position=target.tolist())
+            out, before = fit_targets(data, sk, [req])
+            np.testing.assert_allclose(np.linalg.det(out), 1., atol=1e-8)
+            result = target_evidence(pose_tracks(out, p, sk, 30), sk, [req])[0]
+            self.assertTrue(np.isfinite(result["errorMetres"]))
+            if target is shoulder:
+                self.assertTrue(before[0]["reachClamped"])
+
+    def test_result_attests_actual_saved_error_and_flags_unreachable_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            job = home / "jobs" / ("a"*32)
+            job.mkdir(parents=True)
+            (home / "inbox").mkdir()
+            self.enterContext(patch.object(plugin, "HOME", home))
+            self.enterContext(patch.object(engine, "HOME", home))
+            sk, r, p = pose(77)
+            data = pose_tracks(r, p, sk, 30)
+            target = goal(data, sk, "right-hand")
+            bad = dict(target, joint="left-hand", position=[99., 90., 80.])
+            source = home / "inbox/pose.npz"
+            np.savez(source, local_rot_mats=r, root_positions=p)
+            digest = link.sha256(source)
+            args = dict(clips=[dict(source="inbox/pose.npz")], targets=[target, bad], unreal=False,
+                        blender=False, loopMode="travel", loopBlendFrames=6, expectedFrames=31)
+            plugin.save(job / "request.json", dict(name="motion_compose", args=args,
+                                                   expectedSources={"inbox/pose.npz": digest}))
+            engine.work(job)
+            status = plugin.call("kimodo_status", dict(id=job.name))
+            self.assertEqual(status["state"], "done", status)
+            self.assertEqual(link.sha256(source), digest)
+            manifest = status["rlink"]
+            master = next(a for a in manifest["artifacts"] if a["role"] == "master")
+            self.assertEqual(master["targets"], status["result"]["targets"])
+            self.assertEqual(manifest["settings"]["targets"], [target, bad])
+            self.assertTrue(master["targets"][0]["passed"])
+            self.assertFalse(master["targets"][1]["passed"])
+            self.assertTrue(master["targets"][1]["reachClamped"])
+            self.assertIn(dict(name="effector_targets", status="failed"), manifest["checks"])
+            self.assertLess(master["loop"]["after"]["angularVelocityGapDegreesPerSecond"], .001)
+            with np.load(job / "motion.npz", allow_pickle=False) as actual:
+                rows = target_evidence(actual, sk, [target, bad])
+            self.assertEqual(rows[0]["errorMetres"], master["targets"][0]["errorMetres"])
+            self.assertEqual(rows[1]["errorMetres"], master["targets"][1]["errorMetres"])
+
+
+if __name__ == "__main__":
+    unittest.main()

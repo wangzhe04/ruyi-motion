@@ -203,6 +203,8 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
              required=["source"], additionalProperties=False), 24),
          "blendFrames": number(3, 120), "alignHeading": BOOL, "stabilizeFeet": BOOL,
          "phaseSearchFrames": dict(number(0, 30), description="Search within the overlap for a better fade phase. Preserves length."),
+         "targets": dict(TARGETS, description="Human wrist and ankle IK targets. Output frames at 30 fps. "
+                         "World coordinates in metres, Y up. Inspect final errors and effector_targets."),
          "groundMetres": GROUND,
          "loopMode": LOOP_MODE, "loopBlendFrames": number(3, 120),
          "expectedFrames": dict(number(3, 3600), description="Reject if the output duration changes (30 fps)."),

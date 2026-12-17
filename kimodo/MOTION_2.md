@@ -101,3 +101,21 @@
 主动作校验要求原始交付记录完整，并按原文件列表复核全部 NPZ 主件的路径、长度和 SHA-256。只要任一主动作缺失或更改就会失败。返回的 `rlink.scope` 为 `masters`，`originDigest` 指向原回执，`artifact_integrity` 和 `master_integrity` 仅覆盖返回的主件，`auxiliary_integrity` 为 `not_verified`。已完成的作业返回 `motion.master_verified`，部分合格仍为 `partial` 和 `motion.partial`。原始记录不变。
 
 在新作业中用 `kimodo_review` 传入所选主件的 `path` 作为 `source`，在 `expectedSources` 填入同一路径和摘要，按需指定 `start` 和 `seconds`。检查新预览的 `sourceSha256`、候选及覆盖帧范围。只有新预览接受本次检查，原作业中缺少的文件不会被静默替换。
+
+## 用世界空间目标控制手脚
+
+给 `motion_compose` 添加 `targets` 可在一个输出动作上同时调整左右手腕和脚踝。例子使用 Y 向上的世界坐标，单位米，帧号是剪辑、重采样和拼接之后的 30 fps 主动作帧号。
+
+```json
+{
+  "clips":[{"source":"inbox/walk.npz"}],
+  "targets":[
+    {"joint":"right-hand","frame":20,"position":[-0.3,1.3,0.5],"falloffFrames":8,"toleranceMetres":0.02}
+  ],
+  "blender":false,"unreal":false
+}
+```
+
+- `joint` 取 `left-hand`、`right-hand`、`left-foot`、`right-foot`。同一帧的同一关节只能指定一次。最多 32 个目标。`falloffFrames` 控制两侧平滑衰减距离，默认 6 帧。手脚目标约束的是位置，保持腕部或脚踝在世界空间的旋转，影响相应的肘肩或膝髋。适用于 SOMA 和 SMPL-X，G1 不支持人体双骨骼 IK。
+- 目标太远或过近时按骨段长度限制可达距离，`reachClamped` 记录是否触及该限制。不会移动根来强行实现目标。循环边界发生冲突时仍优先保持闭环。检查主动作 `targets` 中每个目标的 `beforeMetres`、`errorMetres` 和 `passed`，以及回执里的 `effector_targets`。即使有目标未达到容差，也会交付带实测误差的新动作。此时应重新调整目标位置或修改姿势。
+- 可用 `motion_analyze` 在生成后的主动作上复核同一组目标。分析工具使用源帧，仅测量，不进行 IK。旋转求解保留骨长，尚未施加角色专属关节角限位或碰撞约束。
