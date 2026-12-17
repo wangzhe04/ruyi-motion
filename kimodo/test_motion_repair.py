@@ -27,10 +27,15 @@ class RepairTests(unittest.TestCase):
         q, info = motion_edit._seam_acceleration(p, labels, [seam])
         row = info["seams"][0]
         self.assertLess(row["after"], row["before"]*.5)
+        self.assertEqual(info["peakFrame"], 9)
+        self.assertTrue(any(a <= 9 < b for a, b in info["changedRanges"]))
         self.assertLessEqual(info["maxCorrectionMetres"], .2)
         np.testing.assert_array_equal(q[:8], p[:8])
         np.testing.assert_array_equal(q[15:], p[15:])
         np.testing.assert_array_equal(q[:, 1], p[:, 1])
+        pinned, _ = motion_edit._seam_acceleration(
+            p, labels, [seam], [dict(frame=9, joint="left-hand", falloffFrames=3)])
+        np.testing.assert_array_equal(pinned[7:12], p[7:12])
         # A stronger acceleration already in a source or an entirely planted
         # interval is not permission to change an authored stop.
         for contacts, peak in ((labels, 170.), (np.ones_like(labels), 0.)):
@@ -69,6 +74,26 @@ class RepairTests(unittest.TestCase):
                     np.testing.assert_array_equal(p, q)
                     np.testing.assert_array_equal(r[:, 0], v[:, 0])
                     np.testing.assert_allclose(np.linalg.det(v), 1., atol=1e-8)
+
+    def test_repair_never_implies_foot_lock_or_seam_relocation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            (home / "inbox").mkdir()
+            self.enterContext(patch.object(plugin, "HOME", home))
+            sk, r, p = pose(77, drift=.002)
+            np.savez(home / "inbox/slide.npz", local_rot_mats=r, root_positions=p)
+            options = dict(clips=[dict(source="inbox/slide.npz")]*2, blender=False,
+                           unreal=False, stabilizeFeet=False)
+            compose.compose(home, options, lambda _: None)
+            previous = engine.arrays(home / "motion.npz")
+            edited = compose.compose(home, dict(options, repair=True), lambda _: None)
+            current = engine.arrays(home / "motion.npz")
+            self.assertFalse(edited["repair"]["lockFeet"])
+            self.assertFalse(edited["repair"]["repairSeams"])
+            self.assertEqual([s["stage"] for s in edited["repair"]["stages"]], ["root_spike", "ground_lift"])
+            for key in ("local_rot_mats", "root_positions", "foot_contacts"):
+                np.testing.assert_array_equal(current[key], previous[key])
+            self.assertGreater(edited["metrics"]["maxContactDriftMetres"], .05)
 
     def test_identifies_spike_and_floor_without_lifting_unrelated_airborne_frames(self):
         sk, r, p = pose(77, drift=.002)

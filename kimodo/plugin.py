@@ -113,10 +113,10 @@ def string(description):
 
 
 BOOL = {"type": "boolean"}
-REPAIR = dict(BOOL, description="Try guarded root spike smoothing, floor correction with groundMetres "
-              "and human foot locking. Inspect the repair report for accepted, skipped and rejected stages.")
-FOOT_LOCK = dict(BOOL, description="Human ankle and toe stance IK. Default false, true for human repair. "
-                 "Set false explicitly for root-only repair.")
+REPAIR = dict(BOOL, description="Guarded root spike correction and floor lift with groundMetres. Does not "
+              "enable foot locking or horizontal seam repair. Inspect accepted, skipped and rejected stages.")
+FOOT_LOCK = dict(BOOL, default=False, description="Explicit human ankle and toe stance IK. Leave off for "
+                 "intentional sliding, skating or uncertain contacts.")
 FILE = string("Relative path from kimodo_info, e.g. inbox/a.npz or jobs/<id>/01/motion.npz")
 ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
 TYPES = ("root2d", "fullbody", "left-hand", "right-hand", "left-foot", "right-foot", "end-effector")
@@ -209,6 +209,8 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
          "blendFrames": number(3, 120), "alignHeading": BOOL, "stabilizeFeet": BOOL,
          "phaseSearchFrames": dict(number(0, 30), description="Search within the overlap for a better fade phase. Preserves length."),
          "repair": REPAIR, "lockFeet": FOOT_LOCK,
+         "repairSeams": dict(BOOL, default=False, description="Explicitly reduce excess horizontal acceleration "
+                             "inside overlaps. May change root position up to 0.20 m. Protects target windows and support."),
          "targets": dict(TARGETS, description="Human wrist and ankle IK targets. Output frames at 30 fps. "
                          "World coordinates in metres, Y up. Inspect final errors and effector_targets."),
          "groundMetres": GROUND,
@@ -382,6 +384,8 @@ def submit(name, args, expected, job):
         if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
             raise ValueError("Supply groundMetres to measure penetration")
     elif name == "motion_compose":
+        if args.get("repairSeams") and len(args["clips"]) < 2:
+            raise ValueError("repairSeams requires at least one transition")
         if args.get("loopBlendFrames") and "loopMode" not in args:
             raise ValueError("loopBlendFrames requires a loopMode")
         if "blendFrames" in args["clips"][0]:

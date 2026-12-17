@@ -98,6 +98,7 @@ class PipelineTests(unittest.TestCase):
         source = dict(source=item["path"])
         join = self.terminal(self.call("motion_compose", clips=[source, source], blendFrames=15,
                                        phaseSearchFrames=6, blender=False, unreal=False, repair=True,
+                                       repairSeams=True, lockFeet=True,
                                        groundMetres=0., targets=[dict(joint="right-hand", frame=42,
                                                                      position=[-.60, 1.25, .08])],
                                        expectedSources={item["path"]:item["sha256"]}))
@@ -105,6 +106,8 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual((seam["startFrame"], seam["endExclusive"]), (46, 61))
         self.assertIn("phase", seam)
         self.assertEqual(join["rlink"]["settings"]["phaseSearchFrames"], 6)
+        self.assertTrue(join["rlink"]["settings"]["repairSeams"])
+        self.assertTrue(join["rlink"]["settings"]["lockFeet"])
         master = next(a for a in join["rlink"]["artifacts"] if a["role"] == "master")
         self.assertTrue(master["targets"][0]["passed"])
         self.assertEqual(master["repair"]["status"], "applied")

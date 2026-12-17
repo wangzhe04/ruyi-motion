@@ -28,7 +28,8 @@ def capabilities():
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
                                   motionAnalysis=True, phaseSearch=True, motionLoop=True, masterIntegrity=True,
-                                  effectorTargets=True, footLock=True, motionRepair=True, timing=True, cpuLane=True,
+                                  effectorTargets=True, footLock=True, motionRepair=True, seamRepair=True,
+                                  timing=True, cpuLane=True,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
@@ -397,6 +398,7 @@ def describe(job, operation, args, result, hashes):
         manifest["settings"] = {k: args[k] for k in ("alignHeading", "stabilizeFeet", "rootMotion", "blender",
                                                      "phaseSearchFrames", "groundMetres", "loopMode",
                                                      "loopBlendFrames", "blendFrames", "searchFrames",
-                                                     "expectedFrames", "targets", "lockFeet", "repair") if k in args}
+                                                     "expectedFrames", "targets", "lockFeet", "repair",
+                                                     "repairSeams") if k in args}
         manifest["settings"]["unreal"] = result["unreal"]
     return manifest

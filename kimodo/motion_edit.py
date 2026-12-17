@@ -404,7 +404,7 @@ def _reject_change(stage, before, proposed):
     return None
 
 
-def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=()):
+def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(), targets=()):
     """Try bounded changes one at a time and discard any that fail the guard.
 
     For a loop, the input is already closed in the travel frame. Match the
@@ -417,11 +417,11 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
     fixed = data["foot_contacts"]
     metrics = repair_metrics(data, sk, fixed, ground)
     report = dict(evaluationSpace="travel", fixedSupport=True, contactSource="fk_velocity_height",
-                  before=metrics, stages=[])
+                  before=metrics, stages=[], lockFeet=lock_feet, repairSeams=bool(seams))
     stages = ["root_spike", "ground_lift"] if automatic else []
     if lock_feet:
         stages.append("foot_lock")
-    if automatic and seams:
+    if seams:
         stages.append("seam_root")
     for stage in stages:
         row = dict(stage=stage, status="skipped")
@@ -435,7 +435,7 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
                 continue
             q, details = _ground_lift(p, data, sk, ground)
         elif stage == "seam_root":
-            q, details = _seam_acceleration(p, fixed | data["foot_contacts"], seams)
+            q, details = _seam_acceleration(p, fixed | data["foot_contacts"], seams, targets)
         else:
             if metrics["maxContactDriftMetres"] is None:
                 row["reason"] = "missing_evidence"
@@ -445,7 +445,7 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
         if details["maxCorrectionMetres"] < 1e-5:
             row["reason"] = "no_correction"
             continue
-        if blend:
+        if blend and stage != "seam_root":
             v, q = close_cycle(v, q, "travel", blend)
         changed = pose_tracks(v, q, sk, 30, ground)
         score = repair_metrics(changed, sk, fixed, ground)
@@ -461,7 +461,7 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
     return r, p, report, fixed
 
 
-def _seam_acceleration(p, labels, seams):
+def _seam_acceleration(p, labels, seams, targets=()):
     """Damp excess horizontal acceleration only inside synthesized transitions.
 
     Fit a regularized discrete path under exact boundary and support constraints.
@@ -469,6 +469,9 @@ def _seam_acceleration(p, labels, seams):
     """
     output = p.copy()
     diagnostics = []
+    target_frames = np.zeros(len(p), dtype=bool)
+    for target in targets:
+        target_frames |= np.abs(np.arange(len(p))-target["frame"]) < target.get("falloffFrames", 6)
     for seam in seams:
         a = seam["startFrame"]
         b = a+seam["frames"]
@@ -489,9 +492,10 @@ def _seam_acceleration(p, labels, seams):
         fixed = labels[a-1:b+1].any(axis=1)
         # Keep the next key too, so the measured contact velocity is unchanged.
         fixed[1:] |= fixed[:-1].copy()
+        fixed |= target_frames[a-1:b+1]
         fixed[:2] = fixed[-2:] = True
         if fixed.all():
-            row["reason"] = "protected_support"
+            row["reason"] = "protected_support_or_target"
             continue
         # The exact least-squares solve is small (overlaps have at most 120 keys).
         h = d2[:, ~fixed]
@@ -517,7 +521,12 @@ def _seam_acceleration(p, labels, seams):
                 row.update(after=value, correctionMetres=size)
         if best is not None:
             output[a:b] = best[1:-1]
+            row["peakFrame"] = a-1 + int(_norm(best-track).argmax())
         else:
             row["reason"] = "no_stable_improvement"
-    return output, dict(seams=diagnostics, affectedFrames=int((_norm(output-p) > 1e-6).sum()),
-                        maxCorrectionMetres=float(_norm(output-p).max()))
+    distance = _norm(output-p)[:, 0]
+    changed = distance > 1e-6
+    ranges = np.flatnonzero(np.diff(np.r_[False, changed, False])).reshape(-1, 2).tolist()
+    return output, dict(seams=diagnostics, affectedFrames=int(changed.sum()), changedRanges=ranges,
+                        maxCorrectionMetres=float(distance.max()),
+                        peakFrame=int(distance.argmax()) if changed.any() else None)

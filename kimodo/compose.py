@@ -214,12 +214,15 @@ def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=
     else:
         t = np.linspace(0, 1, overlap)
         w = (t*t*(3-2*t))[:, None]
-    # Unwrap only the active fade, so a turn before the fade cannot force an extra rotation.
-    start, stop = (phase["offset"], phase["offset"]+phase["frames"]) if phase else (0, overlap)
-    blended = r[-overlap:].copy()
-    active = slice(start, stop)
-    blended[active] = mix(blended[active], v[active], w[active, None], continuous=True)
-    blended[stop-1:] = v[stop-1:overlap]
+    if phase and phase["frames"] != overlap:
+        # Unwrap only the active fade, so a turn before the fade cannot force an extra rotation.
+        start, stop = phase["offset"], phase["offset"]+phase["frames"]
+        blended = r[-overlap:].copy()
+        active = slice(start, stop)
+        blended[active] = mix(blended[active], v[active], w[active, None], continuous=True)
+        blended[stop-1:] = v[stop-1:overlap]
+    else:
+        blended = mix(r[-overlap:], v[:overlap], w[:, None], continuous=True)
     root = p[-overlap:] * (1-w) + q[:overlap] * w
     pos = fk(blended, root)[:, feet]
     # Fit a bounded horizontal correction to planted contacts. Preserve endpoint velocities.
@@ -279,7 +282,10 @@ def compose(job, args, progress):
     ground = args.get("groundMetres")
     mode = args.get("loopMode")
     automatic = args.get("repair", False)
-    lock_feet = args.get("lockFeet", automatic and sk.name != "g1skel34")
+    lock_feet = args.get("lockFeet", False)
+    repair_seams = args.get("repairSeams", False)
+    editing = automatic or lock_feet or repair_seams
+    targets = args.get("targets", [])
     repair = None
     loop = None
     if mode:
@@ -298,13 +304,14 @@ def compose(job, args, progress):
         blend = args.get("loopBlendFrames", min(12, len(r)//2))
         loop = dict(search=selected, blendFrames=blend, periodFrames=len(r)-1, terminalClosureKey=True,
                     before=cycle_evidence(pose_tracks(r, p, sk, FPS, ground), sk, FPS, mode))
-        r, p = close_cycle(r, p, "travel" if automatic or lock_feet else mode, blend)
+        r, p = close_cycle(r, p, "travel" if editing else mode, blend)
     if "expectedFrames" in args and args["expectedFrames"] != len(r):
         raise ValueError(f"Expected {args['expectedFrames']} frames after blending, got {len(r)}")
-    if automatic or lock_feet:
+    if editing:
         progress("checking bounded repairs against the original support intervals")
         r, p, repair, support = repair_motion(r, p, sk, ground=ground, automatic=automatic,
-                                               lock_feet=lock_feet, blend=blend if mode else None, seams=seams)
+                                              lock_feet=lock_feet, blend=blend if mode else None,
+                                              seams=seams if repair_seams else (), targets=targets)
         # Check support in the travelling frame. A stationary loop intentionally
         # moves its stance feet relative to world space.
         ramp = np.zeros_like(p)
@@ -312,7 +319,6 @@ def compose(job, args, progress):
             ramp = np.linspace(0., 1., len(r))[:, None]*(p[-1]-p[0])
             p = p-ramp
             p[-1] = p[0]
-    targets = args.get("targets")
     if targets:
         progress("solving wrist and ankle targets")
         r, original = fit_targets(pose_tracks(r, p, sk, FPS, ground), sk, targets)
