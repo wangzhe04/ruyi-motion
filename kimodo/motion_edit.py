@@ -392,6 +392,9 @@ def _reject_change(stage, before, proposed):
     if (before["maxPenetrationMetres"] is None and
             proposed["minFootHeightMetres"] < before["minFootHeightMetres"] - .001):
         return "regressed_minFootHeightMetres"
+    if stage == "seam_root":
+        # A larger, intentional acceleration elsewhere must not mask a local improvement.
+        return None
     key = {"ground_lift": "maxPenetrationMetres", "root_spike": "maxRootAcceleration",
            "foot_lock": "maxContactDriftMetres"}[stage]
     if before[key] is None:
@@ -401,7 +404,7 @@ def _reject_change(stage, before, proposed):
     return None
 
 
-def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None):
+def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=()):
     """Try bounded changes one at a time and discard any that fail the guard.
 
     For a loop, the input is already closed in the travel frame. Match the
@@ -418,6 +421,8 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None):
     stages = ["root_spike", "ground_lift"] if automatic else []
     if lock_feet:
         stages.append("foot_lock")
+    if automatic and seams:
+        stages.append("seam_root")
     for stage in stages:
         row = dict(stage=stage, status="skipped")
         report["stages"].append(row)
@@ -429,6 +434,8 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None):
                 row["reason"] = "missing_ground"
                 continue
             q, details = _ground_lift(p, data, sk, ground)
+        elif stage == "seam_root":
+            q, details = _seam_acceleration(p, fixed | data["foot_contacts"], seams)
         else:
             if metrics["maxContactDriftMetres"] is None:
                 row["reason"] = "missing_evidence"
@@ -452,3 +459,65 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None):
     report.update(after=metrics, status="applied" if any(s["status"] == "accepted"
                                                        for s in report["stages"]) else "unchanged")
     return r, p, report, fixed
+
+
+def _seam_acceleration(p, labels, seams):
+    """Damp excess horizontal acceleration only inside synthesized transitions.
+
+    Fit a regularized discrete path under exact boundary and support constraints.
+    All other keys and the entire vertical trajectory remain as authored.
+    """
+    output = p.copy()
+    diagnostics = []
+    for seam in seams:
+        a = seam["startFrame"]
+        b = a+seam["frames"]
+        track = p[a-1:b+1]
+        n = len(track)
+        horizontal = track[:, [0, 2]]
+        d2 = np.diff(np.eye(n), n=2, axis=0)
+        def peak(x):
+            return float(np.linalg.norm(d2 @ x, axis=1).max()*30**2)
+        original = peak(track)
+        source_peak = seam["sourceHorizontalAcceleration"]
+        row = dict(startFrame=a, endExclusive=b, before=original, after=original,
+                   sourceHorizontalAcceleration=source_peak, correctionMetres=0.)
+        diagnostics.append(row)
+        if peak(horizontal) <= max(20., 1.1*source_peak):
+            row["reason"] = "no_excess_horizontal_acceleration"
+            continue
+        fixed = labels[a-1:b+1].any(axis=1)
+        # Keep the next key too, so the measured contact velocity is unchanged.
+        fixed[1:] |= fixed[:-1].copy()
+        fixed[:2] = fixed[-2:] = True
+        if fixed.all():
+            row["reason"] = "protected_support"
+            continue
+        # The exact least-squares solve is small (overlaps have at most 120 keys).
+        h = d2[:, ~fixed]
+        gram = h.T @ h
+        gradient = h.T @ (d2 @ horizontal)
+        max_step = np.linalg.norm(np.diff(track, axis=0), axis=1).max()
+        best, cost = None, original
+        for weight in (5., 20., 100., 1000.):
+            delta = np.linalg.solve(np.eye(len(gradient))+weight*gram, -weight*gradient)
+            size = float(np.linalg.norm(delta, axis=1).max())
+            bound = min(.20, max_step)
+            if size > bound:
+                delta *= bound/size
+                size = float(bound)
+            candidate = track.copy()
+            candidate[~fixed, 0] += delta[:, 0]
+            candidate[~fixed, 2] += delta[:, 1]
+            if np.linalg.norm(np.diff(candidate, axis=0), axis=1).max() > max_step+1e-6:
+                continue
+            value = peak(candidate)
+            if value < original*.9 and value+20.*size < cost:
+                best, cost = candidate, value+20.*size
+                row.update(after=value, correctionMetres=size)
+        if best is not None:
+            output[a:b] = best[1:-1]
+        else:
+            row["reason"] = "no_stable_improvement"
+    return output, dict(seams=diagnostics, affectedFrames=int((_norm(output-p) > 1e-6).sum()),
+                        maxCorrectionMetres=float(_norm(output-p).max()))

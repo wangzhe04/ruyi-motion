@@ -16,6 +16,43 @@ from test_motion_ik import pose
 
 
 class RepairTests(unittest.TestCase):
+    def test_seam_smoothing_pins_boundary_support_and_vertical_jump(self):
+        p = np.zeros((20, 3))
+        p[:, 2] = .05*np.arange(20)
+        p[:, 1] = .9+.35*np.sin(np.linspace(0., np.pi, 20))
+        p[9, 2] += .09
+        labels = np.zeros((20, 4), dtype=bool)
+        labels[5:7, 1] = True
+        seam = dict(startFrame=4, frames=12, sourceHorizontalAcceleration=7.)
+        q, info = motion_edit._seam_acceleration(p, labels, [seam])
+        row = info["seams"][0]
+        self.assertLess(row["after"], row["before"]*.5)
+        self.assertLessEqual(info["maxCorrectionMetres"], .2)
+        np.testing.assert_array_equal(q[:8], p[:8])
+        np.testing.assert_array_equal(q[15:], p[15:])
+        np.testing.assert_array_equal(q[:, 1], p[:, 1])
+        # A stronger acceleration already in a source or an entirely planted
+        # interval is not permission to change an authored stop.
+        for contacts, peak in ((labels, 170.), (np.ones_like(labels), 0.)):
+            original, result = motion_edit._seam_acceleration(
+                p, contacts, [dict(seam, sourceHorizontalAcceleration=peak)])
+            np.testing.assert_array_equal(p, original)
+            self.assertEqual(result["maxCorrectionMetres"], 0.)
+
+    def test_excess_acceleration_is_repaired_only_inside_the_synthetic_overlap(self):
+        sk, r, p = pose(77, height=1.6)
+        p[:, 2] = .05*np.arange(len(p))
+        q = p.copy()
+        q[:, 2] = .17*np.arange(len(p))
+        (rot, path), seam = compose.stitch((r, p), (r, q), 9)
+        _, repaired, report, _ = motion_edit.repair_motion(rot, path, sk, ground=None,
+                                                           automatic=True, lock_feet=False, seams=[seam])
+        row = report["stages"][-1]
+        self.assertEqual((row["stage"], row["status"]), ("seam_root", "accepted"), report)
+        self.assertLess(report["after"]["maxRootAcceleration"], report["before"]["maxRootAcceleration"])
+        np.testing.assert_array_equal(path[:23], repaired[:23])
+        np.testing.assert_array_equal(path[30:], repaired[30:])
+
     def test_ankle_and_toe_only_stances_on_all_human_skeletons(self):
         for n in (22, 30, 77):
             for toe_only in (True, False):

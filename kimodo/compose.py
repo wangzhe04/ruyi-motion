@@ -235,8 +235,11 @@ def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=
                   + np.pad(correction, ((1, 1), (0, 0)))[2:]) * (w*(1-w))
     if stabilize:
         root += correction
+    def horizontal_peak(path):
+        return float(np.linalg.norm(np.diff(path[:, [0, 2]], n=2, axis=0), axis=1).max()*FPS**2)
     seam = dict(startFrame=len(r)-overlap, frames=overlap, headingDeltaDegrees=round(float(
         np.degrees(np.arctan2(np.sin(angle), np.cos(angle)))), 3),
+        sourceHorizontalAcceleration=max(horizontal_peak(p[-overlap-1:]), horizontal_peak(q[:overlap+1])),
         maxRootStepMetres=float(np.linalg.norm(np.diff(root, axis=0), axis=1).max()),
         contactCorrectionMetres=float(np.linalg.norm(correction, axis=1).max()) if stabilize else 0.)
     if phase:
@@ -301,7 +304,7 @@ def compose(job, args, progress):
     if automatic or lock_feet:
         progress("checking bounded repairs against the original support intervals")
         r, p, repair, support = repair_motion(r, p, sk, ground=ground, automatic=automatic,
-                                               lock_feet=lock_feet, blend=blend if mode else None)
+                                               lock_feet=lock_feet, blend=blend if mode else None, seams=seams)
         # Check support in the travelling frame. A stationary loop intentionally
         # moves its stance feet relative to world space.
         ramp = np.zeros_like(p)

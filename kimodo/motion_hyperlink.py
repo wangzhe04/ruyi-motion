@@ -181,6 +181,8 @@ def seam_evidence(data, sk, seams, *, ground=None):
                    **evidence(data, sk, start, end, ground=ground))
         if "phase" in seam:
             row["phase"] = seam["phase"]
+        if "sourceHorizontalAcceleration" in seam:
+            row["sourceHorizontalAcceleration"] = seam["sourceHorizontalAcceleration"]
         # Check the two transition boundaries as well as the interior overlap.
         edge = evidence(data, sk, max(0, start-1), min(len(data["root_positions"]), end+1), ground=ground)
         row["boundary"] = {k: edge[k] for k in ("maxRootAcceleration", "accelerationFrame", "peakPair",
