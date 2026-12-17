@@ -87,7 +87,7 @@
         "then": {
           "required": ["audition"],
           "properties": {
-            "sources": { "minItems": 1, "maxItems": 12, "uniqueItems": true },
+            "sources": { "minItems": 1, "maxItems": 13, "uniqueItems": true },
             "artifacts": { "minItems": 1, "maxItems": 1, "items": {
               "properties": { "type": { "const": "motion.audition" }, "role": { "const": "metadata" } }
             } },
@@ -97,6 +97,19 @@
               "properties": {
                 "schema": { "const":"ruyi.motion.audition.v1" },
                 "briefId": { "$ref":"#/$defs/digest" },
+                "reference": {
+                  "type": "object",
+                  "required": ["schema","status","sourceSha256","advisoryOnly","weight","angleCount","angles"],
+                  "properties": {
+                    "schema": { "const": "ruyi.motion.reference.v1" },
+                    "status": { "enum": ["ready","inconclusive"] },
+                    "sourceSha256": { "$ref":"#/$defs/digest" },
+                    "advisoryOnly": { "const": true },
+                    "weight": { "const": 0.35 },
+                    "angleCount": { "type":"integer", "minimum":0 },
+                    "angles": { "type":"array" }
+                  }
+                },
                 "status": { "enum":["passed","failed","inconclusive"] },
                 "reviewRequired": { "const":true },
                 "count": { "type":"integer","minimum":1,"maximum":12 },
@@ -115,7 +128,10 @@
                 } }
               }
             }
-          }
+          },
+          "if": { "properties": { "audition": { "required": ["reference"] } } },
+          "then": { "properties": { "sources": { "minItems": 2 } } },
+          "else": { "properties": { "sources": { "maxItems": 12 } } }
         }
       }],
       "if": { "required": ["scope"] },

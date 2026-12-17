@@ -59,7 +59,8 @@ def build(out, workbench, motion, asr, host_source):
                  "RuyiMotion/motion_quality.py","RuyiMotion/motion_edit.py","RuyiMotion/motion_hyperlink.py",
                  "RuyiMotion/motion_scene.py","RuyiMotion/motion_prompt_batch.py",
                  "RuyiMotion/motion_audition.py","RuyiMotion/motion_biomechanics.py",
-                 "RuyiMotion/motion_space.py"], names)
+                 "RuyiMotion/motion_space.py","RuyiMotion/motion_carried_box.py",
+                 "RuyiMotion/motion_reference_profile.py"], names)
         copy_zip(z, asr, "Online/ASR", ["Prepare.cmd","RuyiASR/Register.cmd",
                  "RuyiASR/ruyi_asr_shim/ruyi_compute.py"], names)
         copy_zip(z, workbench, "Offline/Workbench", ["app/server.js","Start-Workbench.cmd",
