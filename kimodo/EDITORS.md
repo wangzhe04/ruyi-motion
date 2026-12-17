@@ -177,3 +177,16 @@ $game = 'D:\Review\Godot'
 $frames = (Get-Content -Raw "$game\review.json" | ConvertFrom-Json).framesChecked
 & $godot --path $game --resolution 1920x1080 --fixed-fps 30 --write-movie 'D:\Review\frame.png' --quit-after $frames -- --capture
 ```
+
+## 7. 用同一角色测视频姿态精度
+
+在源码目录运行以下命令。第一步需要顺序为 Idle、Walk、Run、Stop、Turn 的五条 30 fps 人形批任务，第二步使用这个可信的本地角色工程及带 libx264 的 FFmpeg。两步都要求使用新输出目录。只在支持图形渲染的本机运行。
+
+```powershell
+& $python -I -B -X utf8 verify_motion_five.py --batch $batchJob --editor $godot --output 'D:\Review\Five'
+& $python -I -B -X utf8 verify_motion_capture.py --showcase 'D:\Review\Five\Godot' --editor $godot --ffmpeg $ffmpeg --output 'D:\Review\Capture'
+```
+
+Godot 原生 Walk 动作在正面、44° 和 88° 机位分别生成无信息层的 960×540、30 fps 视频。每帧同步记录 15 个投影点。髋和胸取两侧关节中点，头部取机器人双耳和面罩中心的近似均值。脚本用 `kimodo_review` 追踪各段，另以 `facing=front` 复测正面。遮挡拒绝会进入 `metrics.json`。
+
+测量前逐帧平移对齐髋中点，整段使用一个投影躯干中位长度比例。其余 14 点包括低置信度补点，时间、旋转、左右标签保持原始结果。`meanErrorPx` 是这 14 点相对真实角色投影的平均误差，`pck20Torso` 是偏差不超过躯干长度 20% 的点占比。`reversedFrames` 只在真值肩和髋的横向间距都足够明确时，统计两对关节同时反向的帧。它不表示所有遮挡错误。`blenderFitPx` 则比较 Blender 与估计姿态。单目试验无法测出绝对三维位置精度。
