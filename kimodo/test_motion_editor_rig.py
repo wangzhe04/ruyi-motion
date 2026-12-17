@@ -1,0 +1,159 @@
+"""Target character mapping, retargeting, motion checks and local grant boundaries."""
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+import motion_editor as editor
+import motion_editor_rig as rig
+
+
+def humanoid():
+    names = ["Hips", "Spine", "Chest", "Neck", "Head"]
+    parents = [-1, 0, 1, 2, 3]
+    rest = [[0, 0, 0], [0, .2, 0], [0, .4, 0], [0, .65, 0], [0, .75, 0]]
+    for s, side in [(1., "Left"), (-1., "Right")]:
+        start = len(names)
+        names += [side + part for part in ("Shoulder", "UpperArm", "LowerArm", "Hand", "UpperLeg",
+                                           "LowerLeg", "Foot", "Toes")]
+        parents += [2, start, start + 1, start + 2, 0, start + 4, start + 5, start + 6]
+        rest += [[s * .08, .6, 0], [s * .2, .6, 0], [s * .52, .6, 0], [s * .8, .6, 0],
+                 [s * .11, -.1, 0], [s * .11, -.5, 0], [s * .11, -.95, 0], [s * .11, -1., .15]]
+    return dict(names=names, parents=parents, rest=rest)
+
+
+def target(sk):
+    n = len(sk["names"])
+    local = np.array(sk["rest"])
+    for i, parent in enumerate(sk["parents"]):
+        if parent >= 0:
+            local[i] -= sk["rest"][parent]
+    local[0, 1] = 1.
+    quats = np.tile([0., 0., 0., 1.], (n, 1))
+    return dict(profile="a" * 64, character="res://hero.tscn", skeleton="Root/Bones", skinnedMeshes=1,
+                rootMotion="travel", names=sk["names"], mapping=rig.autodetect(sk["names"]),
+                parents=sk["parents"], positions=local.tolist(), rotations=quats.tolist(), scales=[1.] * n,
+                dependencies=[])
+
+
+def motion(sk):
+    root = np.array([[3., 1., 4.], [3.5, 1.1, 5.], [4., 1., 6.]])
+    return dict(root_positions=root, local_rot_mats=np.tile(np.eye(3), (3, len(sk["names"]), 1, 1)))
+
+
+class RigTests(unittest.TestCase):
+    def setUp(self):
+        self.sk = humanoid()
+        self.rig = target(self.sk)
+        self.data = motion(self.sk)
+
+    def transfer(self):
+        return rig.retarget(self.data, self.sk, self.rig, [0, 1, 2])
+
+    def test_identity_fk_and_input_unchanged(self):
+        output = self.transfer()
+        expected = self.data["root_positions"] - [3., 0., 4.]
+        np.testing.assert_allclose(output["origin"], expected)
+        for t in range(3):
+            np.testing.assert_allclose(output["expected"][t]["positions"], np.array(self.sk["rest"]) + expected[t])
+        np.testing.assert_array_equal(self.data["local_rot_mats"], motion(self.sk)["local_rot_mats"])
+        self.assertEqual(output["targetRig"]["mapped"], len(self.sk["names"]))
+
+    def test_target_facing_proportion_and_inplace(self):
+        self.rig["rotations"][0] = Rotation.from_euler("y", 90, degrees=True).as_quat().tolist()
+        self.rig["scales"][0] = 1.5
+        output = self.transfer()
+        self.assertAlmostEqual(output["targetRig"]["scale"], 1.5)
+        np.testing.assert_allclose(output["origin"][-1], [3., 1., -1.5], atol=1e-7)
+        self.rig["rootMotion"] = "inPlace"
+        fixed = self.transfer()
+        np.testing.assert_allclose(fixed["origin"], [[0, 1., 0], [0, 1.15, 0], [0, 1., 0]], atol=1e-7)
+        self.assertEqual(output["tracks"], fixed["tracks"])
+
+    def test_target_a_pose_and_source_turn(self):
+        i = self.sk["names"].index("LeftUpperArm")
+        j = self.sk["names"].index("LeftHand")
+        self.rig["rotations"][i] = Rotation.from_euler("z", -35, degrees=True).as_quat().tolist()
+        self.data["local_rot_mats"][1, 0] = Rotation.from_euler("y", 90, degrees=True).as_matrix()
+        out = self.transfer()
+        np.testing.assert_allclose(out["expected"][0]["positions"][j], [.8, 1.6, 0], atol=1e-7)
+        np.testing.assert_allclose(out["expected"][1]["positions"][j], [.5, 1.7, .2], atol=1e-7)
+        self.assertEqual(len(out["tracks"]), len(self.sk["names"]))
+
+    def test_spine_and_limb_aliases(self):
+        mix = rig.autodetect(["mixamorigHips", "mixamorigLeftUpLeg", "mixamorigLeftLeg", "LeftFoot",
+                              "Spine", "Spine1", "Spine2", "upper_arm.R", "forearm.R"])
+        self.assertEqual(mix["leftupperleg"], "mixamorigLeftUpLeg")
+        self.assertEqual(mix["leftlowerleg"], "mixamorigLeftLeg")
+        self.assertEqual(mix["chest"], "Spine2")
+        self.assertEqual(mix["spine2"], "Spine1")
+        self.assertEqual(mix["rightupperarm"], "upper_arm.R")
+        smpl = rig.autodetect(["pelvis", "left_collar", "left_shoulder", "left_ankle", "left_foot"])
+        self.assertEqual(smpl["leftupperarm"], "left_shoulder")
+        self.assertEqual(smpl["leftfoot"], "left_ankle")
+        self.assertEqual(smpl["lefttoes"], "left_foot")
+        soma = rig.autodetect(["Hips", "Spine1", "Spine2", "Chest", "LeftLeg", "LeftShin", "LeftArm"])
+        self.assertEqual(soma["leftupperleg"], "LeftLeg")
+        self.assertEqual(soma["leftlowerleg"], "LeftShin")
+        self.assertNotIn("leftupperleg", rig.autodetect(["LeftUpLeg", "Left_Up_Leg"]))
+
+    def test_bad_bone_mapping_and_scale(self):
+        for invalid in ("LeftUpperArm", "RightLowerArm", "Missing"):
+            self.rig["mapping"]["lefthand"] = invalid
+            with self.assertRaisesRegex(ValueError, "Invalid mapping"):
+                self.transfer()
+        self.rig = target(self.sk)
+        self.rig["mapping"].update(lefthand="RightHand", righthand="LeftHand")
+        with self.assertRaisesRegex(ValueError, "hierarchy"):
+            self.transfer()
+        self.rig = target(self.sk)
+        self.rig["scales"][1] = 0.
+        with self.assertRaisesRegex(ValueError, "rest transforms"):
+            self.transfer()
+        with self.assertRaisesRegex(ValueError, "Cyclic"):
+            rig.order([1, 0])
+
+    def test_local_assets_and_profile_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            marker = root / "project.godot"
+            marker.touch()
+            (root / "hero.tscn").write_text("character")
+            other = root / "skin.res"
+            other.write_bytes(b"skin")
+            self.rig["dependencies"] = ["res://skin.res"]
+            profile = rig.profile(marker, "res://hero.tscn", self.rig, {}, "travel")
+            rig.validate(marker, profile)
+            with self.assertRaisesRegex(ValueError, "profile changed"):
+                rig.validate(marker, dict(profile, rootMotion="inPlace"))
+            other.write_bytes(b"edited")
+            with self.assertRaisesRegex(ValueError, "profile changed"):
+                rig.validate(marker, profile)
+            for name in ("../x", "res:///x", "res://../x", "res://C:/a", "res://hero.tscn:stream", "http://x"):
+                with self.assertRaises(ValueError):
+                    rig.project_path(marker, name)
+
+    def test_report_incomplete_or_wrong(self):
+        evidence = dict(profile=self.rig["profile"], mapped=len(self.rig["mapping"]), scale=1., rootMotion="travel",
+                        skinnedMeshes=1, maxPositionErrorMetres=.001, maxRotationErrorDegrees=.1)
+        expected = len(self.rig["mapping"]) + 1
+        editor.check_rig_report(self.rig, dict(tracks=expected, targetRig=evidence))
+        for patch in (dict(profile="b" * 64), dict(mapped=1), dict(scale=float("inf")),
+                      dict(maxPositionErrorMetres=.003), dict(maxRotationErrorDegrees=float("nan"))):
+            with self.assertRaises(ValueError):
+                editor.check_rig_report(self.rig, dict(tracks=expected, targetRig={**evidence, **patch}))
+
+    def test_sampling_hits_peak_and_contact_cut(self):
+        data = dict(local_rot_mats=np.tile(np.eye(3), (120, 30, 1, 1)), foot_contacts=np.zeros((120, 4)))
+        data["foot_contacts"][32:89, :] = 1
+        data["local_rot_mats"][51, 10] = Rotation.from_euler("x", 90, degrees=True).as_matrix()
+        seam = dict(startFrame=17, endExclusive=34, peakPair=[29, 30])
+        frames = editor.inspection_frames(data, {"rlink": {"seams": [seam]}})
+        self.assertLessEqual(len(frames), 12)
+        self.assertTrue({0, 60, 119, 29, 30, 32, 89, 50, 51}.issubset(frames))
+
+
+if __name__ == "__main__":
+    unittest.main()

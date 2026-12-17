@@ -61,9 +61,20 @@ class NativeEditors(unittest.TestCase):
 
     @classmethod
     def stop(cls):
+        import psutil
+
         cls.server.stdin.close()
         cls.server.wait(timeout=60)
         cls.server.stdout.close()
+        # On a failed assertion, do not remove a stage underneath an active editor worker.
+        for path in cls.studio.glob("jobs/*/process.json"):
+            owner = editor.read(path)
+            try:
+                proc = psutil.Process(owner["pid"])
+                if proc.create_time() == owner["created"]:
+                    proc.wait(timeout=600)
+            except psutil.NoSuchProcess:
+                pass
 
     @classmethod
     def rpc(cls, method, **params):
@@ -134,6 +145,61 @@ class NativeEditors(unittest.TestCase):
         marker.parent.mkdir()
         marker.write_text('config_version=5\n[application]\nconfig/name="Ruyi Test"\n', "utf8")
         self.check_recovery("godot", marker, Path(GODOT))
+
+    def game(self, name):
+        marker = self.base / name / "project.godot"
+        marker.parent.mkdir()
+        marker.write_text('config_version=5\n[application]\nconfig/name="Ruyi Hero"\n', "utf8")
+        subprocess.run([GODOT, "--headless", "--path", marker.parent,
+                        "--script", self.base / "test_motion_editor_character.gd"],
+                       timeout=60, check=True, creationflags=HIDDEN)
+        return marker
+
+    def import_character(self, alias):
+        state = self.tool("motion_editor_inspect", project=alias)
+        result = self.wait(self.tool("motion_editor_import", source=self.source, project=alias,
+                                     expectedSources={self.source: self.sha}, expectedRevision=state["revision"],
+                                     idempotencyKey=uuid.uuid4().hex))
+        report = result["rlink"]["editor"]
+        self.assertEqual(report["targetRig"]["profile"], state["targetRig"]["profile"])
+        self.assertEqual(report["tracks"], 22)
+        self.assertEqual(report["targetRig"]["mapped"], 21)
+        self.assertEqual(report["targetRig"]["skinnedMeshes"], 1)
+        self.assertLessEqual(report["targetRig"]["maxPositionErrorMetres"], .002)
+        self.assertLessEqual(report["targetRig"]["maxRotationErrorDegrees"], .25)
+        self.assertGreater(report["targetRig"]["scale"], 1.02)
+        self.assertGreater(len(report["sampledFrames"]), 3)
+        self.assertEqual(self.tool("motion_editor_inspect", project=alias, asset=report["asset"])["verifiedAsset"],
+                         report)
+        print("Retarget", report["targetRig"], flush=True)
+        return result
+
+    @unittest.skipUnless(GODOT, "No test Godot executable")
+    def test_existing_skinned_character(self):
+        marker = self.game("retarget")
+        original = marker.parent / "Walker.tscn"
+        digest = link.sha256(original)
+        editor.bind("walker", "godot", marker, binary=Path(GODOT), writable=True,
+                    character="res://Walker.tscn", root_motion="travel")
+        first = self.import_character("walker")
+        report = first["rlink"]["editor"]
+        self.assertEqual(report["targetRig"]["rootMotion"], "travel")
+        second = self.import_character("walker")
+        self.assertNotEqual(report["asset"], second["rlink"]["editor"]["asset"])
+        self.assertEqual(report["targetRig"], second["rlink"]["editor"]["targetRig"])
+        scene = marker.parent / "RuyiMotion" / (report["asset"] + ".tscn")
+        self.assertIn("res://Walker.tscn", scene.read_text("utf8"))
+        mapping = editor.read(editor.grant_file("walker"))["rig"]["mapping"]
+        editor.bind("stationary", "godot", marker, binary=Path(GODOT), writable=True,
+                    character="res://Walker.tscn", skeleton="Body/CharacterRig",
+                    mapping=mapping, root_motion="inPlace")
+        third = self.import_character("stationary")
+        self.assertEqual(third["rlink"]["editor"]["targetRig"]["rootMotion"], "inPlace")
+        self.assertEqual(link.sha256(original), digest)
+        original.write_text(original.read_text("utf8") + "\n; changed profile\n", encoding="utf8")
+        with self.assertRaisesRegex(RuntimeError, "profile changed"):
+            self.tool("motion_editor_inspect", project="walker")
+        self.assertEqual(self.tool("kimodo_status", id=first["id"])["state"], "failed")
 
     @unittest.skipUnless(BLENDER, "No test Blender runtime")
     def test_blender_recovery(self):

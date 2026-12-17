@@ -1,0 +1,300 @@
+"""Godot humanoid profiles, source-to-target retargeting and independent FK samples."""
+import re
+
+import motion_hyperlink as rlink
+
+
+# Parent-first source semantics. Multiple spine, neck and finger joints are optional.
+TRUNK = ("hips", "spine", "spine2", "chest", "neck", "neck2", "head")
+LIMB = ("shoulder", "upperarm", "lowerarm", "hand", "upperleg", "lowerleg", "foot", "toes")
+SIDES = ("left", "right")
+ROLES = TRUNK + tuple(s + limb for s in SIDES for limb in LIMB)
+REQUIRED = {"hips", "head"} | {s + limb for s in SIDES for limb in LIMB if limb not in ("shoulder", "toes")}
+
+
+def project_path(marker, name):
+    """Only local project resources can be pinned to a grant."""
+    if (not isinstance(name, str) or not name.startswith("res://") or "\\" in name or ":" in name[6:]
+            or any(part in ("", ".", "..") for part in name[6:].split("/"))):
+        raise ValueError("Expected res:// followed by a project-relative resource name")
+    path = marker.parent / name[6:]
+    if (not path.is_relative_to(marker.parent) or not path.is_file()
+            or path.resolve(strict=True) != path):
+        raise ValueError("Missing or redirected character resource")
+    return path
+
+
+def normalized(name):
+    value = re.sub("[^a-z0-9]", "", name.lower())
+    for prefix in ("mixamorig", "bip001", "bip01", "def"):
+        value = value.removeprefix(prefix)
+    return value
+
+
+def autodetect(names):
+    """Reject ambiguous matches. Never infer LeftLeg as a thigh on a Mixamo rig."""
+    index = {}
+    for name in names:
+        index.setdefault(normalized(name), []).append(name)
+    out = {}
+
+    def find(role, *options):
+        for option in options:
+            matches = index.get(option, [])
+            if len(matches) > 1:
+                return
+            if len(matches) == 1 and matches[0] not in out.values():
+                out[role] = matches[0]
+                return
+
+    find("hips", "hips", "pelvis", "hip")
+    find("spine", "spine", "spine1", "spine01")
+    find("chest", "upperchest", "chest", "spine3", "spine03", "spine2")
+    find("spine2", "chest", "spine2", "spine02", "spine1")
+    find("neck", "neck", "neck1", "neck01")
+    find("neck2", "neck2", "neck02")
+    find("head", "head")
+    for side in SIDES:
+        def pair(role, *variants):
+            options = [v for candidate in variants for v in (
+                side + candidate, candidate + side[0], side[0] + candidate)]
+            find(side + role, *options)
+        # SMPL uses shoulder for the upper arm and collar for the clavicle.
+        if side + "collar" in index:
+            pair("shoulder", "collar")
+            pair("upperarm", "shoulder")
+        else:
+            pair("shoulder", "shoulder", "clavicle")
+            pair("upperarm", "upperarm", "arm")
+        pair("lowerarm", "lowerarm", "forearm", "elbow")
+        pair("hand", "hand", "wrist")
+        pair("upperleg", "upperleg", "upleg", "thigh", "hip", "leg")
+        pair("lowerleg", "lowerleg", "shin", "knee", "calf", "leg")
+        if side + "ankle" in index:
+            pair("foot", "ankle")
+            pair("toes", "foot")
+        else:
+            pair("foot", "foot")
+            pair("toes", "toes", "toebase", "toe")
+    return out
+
+
+def order(parents):
+    children = [[] for _ in parents]
+    sequence = []
+    for i, p in enumerate(parents):
+        if type(p) is not int or not -1 <= p < len(parents):
+            raise ValueError("Invalid target skeleton parent")
+        if p == -1:
+            sequence.append(i)
+        else:
+            children[p].append(i)
+    for parent in sequence:
+        sequence.extend(children[parent])
+    if len(sequence) != len(parents):
+        raise ValueError("Cyclic skeleton")
+    return sequence
+
+
+def indices(names, parents, mapping):
+    if len(set(names)) != len(names) or len(names) != len(parents):
+        raise ValueError("Ambiguous skeleton")
+    if not REQUIRED.issubset(mapping):
+        raise ValueError("Missing humanoid bones: " + ", ".join(sorted(REQUIRED - mapping.keys())))
+    if (set(mapping) - set(ROLES) or len(set(mapping.values())) != len(mapping)
+            or not all(n in names for n in mapping.values())):
+        raise ValueError("Invalid mapping. Use distinct existing target bones.")
+    by_role = {role: names.index(name) for role, name in mapping.items()}
+    order(parents)
+    for chain in (TRUNK, *(("hips", *(s + part for part in limb))
+                            for s in SIDES for limb in (LIMB[:4], LIMB[4:]))):
+        selected = [by_role[role] for role in chain if role in by_role]
+        for a, b in zip(selected, selected[1:]):
+            ancestor = parents[b]
+            while ancestor >= 0 and ancestor != a:
+                ancestor = parents[ancestor]
+            if ancestor != a:
+                raise ValueError("Humanoid mapping conflicts with bone hierarchy")
+    return by_role
+
+
+def profile(marker, character, probe, overrides, root_motion):
+    """Capture an immutable local profile. Re-probe only when the owner grants it again."""
+    if root_motion not in ("travel", "inPlace") or not isinstance(overrides, dict):
+        raise ValueError("Choose travel or inPlace and a role-to-bone JSON object")
+    names = probe["names"]
+    if not 14 <= len(names) <= 1024 or not all(isinstance(n, str) and n for n in names):
+        raise ValueError("Use a humanoid skeleton with named bones")
+    if probe["skinnedMeshes"] < 1:
+        raise ValueError("The character must have a skinned mesh bound to this skeleton")
+    mapped = autodetect(names)
+    for role, name in overrides.items():
+        if role not in ROLES or name is not None and not isinstance(name, str):
+            raise ValueError("Use supported roles, exact bone names and null for omitted optional roles")
+        if name is None:
+            mapped.pop(role, None)
+        else:
+            mapped[role] = name
+    idx = indices(names, probe["parents"], mapped)
+    files = {}
+    for file in (character, *probe["dependencies"]):
+        path = project_path(marker, file)
+        files[file] = rlink.sha256(path)
+        if path.with_name(path.name + ".import").exists():
+            files[file + ".import"] = rlink.sha256(project_path(marker, file + ".import"))
+    values = {key: probe[key] for key in ("names", "parents", "positions", "rotations", "scales",
+                                         "skeleton", "skinnedMeshes")}
+    values.update(mapping=mapped, character=character, resources=files, rootMotion=root_motion)
+    frame(rest_pose(values)[0], idx)
+    return dict(values, profile=rlink.delivery_digest(values))
+
+
+def validate(marker, rig):
+    if (rig.get("profile") != rlink.delivery_digest({k: v for k, v in rig.items() if k != "profile"})
+            or rig["character"] not in rig["resources"] or
+            any(rlink.sha256(project_path(marker, name)) != digest for name, digest in rig["resources"].items())):
+        raise ValueError("Character or rig profile changed. Inspect the character and regrant locally.")
+
+
+def rest_pose(rig):
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+    n = len(rig["names"])
+    xyz = np.asarray(rig["positions"], dtype=float)
+    quat = np.asarray(rig["rotations"], dtype=float)
+    scale = np.asarray(rig["scales"], dtype=float)
+    if (xyz.shape != (n, 3) or quat.shape != (n, 4) or scale.shape != (n,)
+            or not all(np.isfinite(v).all() for v in (xyz, quat, scale)) or not (scale > 0).all()):
+        raise ValueError("Invalid Godot rest transforms")
+    local = Rotation.from_quat(quat).as_matrix()
+    pos, rotation, size = xyz.copy(), local.copy(), scale.copy()
+    for i in order(rig["parents"]):
+        parent = rig["parents"][i]
+        if parent >= 0:
+            pos[i] = pos[parent] + rotation[parent] @ (xyz[i] * size[parent])
+            rotation[i] = rotation[parent] @ local[i]
+            size[i] *= size[parent]
+    if not np.isfinite(pos).all() or not np.isfinite(size).all() or not (size > 0).all():
+        raise ValueError("Invalid target bone scale")
+    return pos, rotation, size, local
+
+
+def frame(rest, idx):
+    """Anatomical basis from hips and spine, independent of DCC up/forward conventions."""
+    import numpy as np
+    def unit(v):
+        length = np.linalg.norm(v)
+        if not np.isfinite(length) or length < 1e-6:
+            raise ValueError("Degenerate reference pose")
+        return v / length
+    x = unit(rest[idx["leftupperleg"]] - rest[idx["rightupperleg"]])
+    up = rest[idx["head"]] - rest[idx["hips"]]
+    z = unit(np.cross(x, up))
+    y = np.cross(z, x)
+    leg = np.mean([np.linalg.norm(rest[idx[s + "upperleg"]] - rest[idx[s + "lowerleg"]]) +
+                   np.linalg.norm(rest[idx[s + "lowerleg"]] - rest[idx[s + "foot"]]) for s in SIDES])
+    if not np.isfinite(leg) or leg < 1e-6:
+        raise ValueError("Degenerate leg length")
+    return np.column_stack((x, y, z)), float(leg)
+
+
+def align(u, v):
+    """Minimum swing from a target bind direction to the aligned source rest direction."""
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+    if min(np.linalg.norm(u), np.linalg.norm(v)) < 1e-6:
+        raise ValueError("Coincident limb joints")
+    u, v = u / np.linalg.norm(u), v / np.linalg.norm(v)
+    axis, dot = np.cross(u, v), np.dot(u, v)
+    n = np.linalg.norm(axis)
+    if n < 1e-7:
+        if dot < 0:
+            raise ValueError("Opposing limb directions. Check the left/right bone mapping.")
+        return np.eye(3)
+    return Rotation.from_rotvec(axis * (np.arctan2(n, dot) / n)).as_matrix()
+
+
+def retarget(data, sk, rig, samples):
+    """Transfer global rotations, then solve target local tracks and independent sample poses."""
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+
+    src = indices(sk["names"], sk["parents"], autodetect(sk["names"]))
+    dst = indices(rig["names"], rig["parents"], rig["mapping"])
+    common = [role for role in ROLES if role in src and role in dst]
+    rest = np.asarray(sk["rest"], dtype=float)
+    p, bind, scales, local = rest_pose(rig)
+    src_axes, src_length = frame(rest, src)
+    dst_axes, dst_length = frame(p, dst)
+    change, ratio = dst_axes @ src_axes.T, dst_length / src_length
+    movement = np.asarray(data["root_positions"], dtype=float)
+    world = np.array(data["local_rot_mats"], dtype=float)
+    if (world.shape != (len(movement), len(sk["names"]), 3, 3) or movement.shape != (len(world), 3)
+            or not np.isfinite(movement).all() or not np.isfinite(world).all()):
+        raise ValueError("Invalid master motion")
+    for i in order(sk["parents"]):
+        parent = sk["parents"][i]
+        if parent >= 0:
+            world[:, i] = world[:, parent] @ world[:, i]
+
+    # Compensate A/T-pose differences in the arms and legs without stretching the target.
+    correction = {}
+    for side in SIDES:
+        for a, b in (("upperarm", "lowerarm"), ("lowerarm", "hand"),
+                     ("upperleg", "lowerleg"), ("lowerleg", "foot")):
+            a, b = side + a, side + b
+            correction[a] = align(p[dst[b]] - p[dst[a]], change @ (rest[src[b]] - rest[src[a]]))
+
+    parents = rig["parents"]
+    hip = dst["hips"]
+    parent = parents[hip]
+    # Anchor horizontal translation at the target; preserve vertical deltas and turns.
+    delta = (movement - movement[0]) @ change.T * ratio
+    if rig["rootMotion"] == "inPlace":
+        up = dst_axes[:, 1]
+        delta = (delta @ up)[:, None] * up
+    if parent >= 0:
+        delta = (delta @ bind[parent]) / scales[parent]
+    origin = np.asarray(rig["positions"][hip]) + delta
+
+    targets = {dst[role]: role for role in common}
+    poses, tracks = {}, {}
+    for i in order(parents):
+        role = targets.get(i)
+        if role is None:
+            continue
+        # Follow the nearest animated parent through any unanimated twist/helper bones.
+        parent = ancestor = parents[i]
+        while ancestor >= 0 and ancestor not in poses:
+            ancestor = parents[ancestor]
+        parent_basis = np.eye(3) if parent < 0 else bind[parent]
+        if ancestor >= 0:
+            parent_basis = poses[ancestor] @ (bind[ancestor].T @ parent_basis)
+        poses[i] = change @ world[:, src[role]] @ change.T @ correction.get(role, np.eye(3)) @ bind[i]
+        relative = np.swapaxes(parent_basis, -1, -2) @ poses[i]
+        quats = Rotation.from_matrix(relative).as_quat()
+        sign = (quats[1:] * quats[:-1]).sum(axis=1)
+        quats[1:] *= np.cumprod(np.where(sign < 0, -1., 1.))[:, None]
+        tracks[i] = quats
+
+    # This FK is computed in Python against the probed rig. Godot re-evaluates the
+    # native tracks on the real scene and compares positions and rotations after reload.
+    expected = []
+    for f in samples:
+        positions = np.asarray(rig["positions"], dtype=float).copy()
+        positions[hip] = origin[f]
+        rotations = local.copy()
+        for i in order(parents):
+            if i in targets:
+                rotations[i] = Rotation.from_quat(tracks[i][f]).as_matrix()
+            parent = parents[i]
+            if parent >= 0:
+                positions[i] = positions[parent] + rotations[parent] @ (positions[i] * scales[parent])
+                rotations[i] = rotations[parent] @ rotations[i]
+        expected.append({"positions": positions.tolist(),
+                         "rotations": Rotation.from_matrix(rotations).as_quat().tolist()})
+    report = dict(profile=rig["profile"], mapped=len(tracks), scale=ratio, rootMotion=rig["rootMotion"],
+                  skinnedMeshes=rig["skinnedMeshes"])
+    return dict(character=rig["character"], skeleton=rig["skeleton"], names=rig["names"], parents=parents,
+                tracks=[dict(index=i, rotations=q.tolist()) for i, q in tracks.items()], root=hip,
+                origin=origin.tolist(), expected=expected, targetRig=report)

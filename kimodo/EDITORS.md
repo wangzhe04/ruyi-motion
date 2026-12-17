@@ -1,11 +1,12 @@
 # 在本机编辑器工程中导入动作
 
-Ruyi HyperLink 先核对工程版本和原动作文件，再通过本机编辑器新建一个原生资产。引擎保存后退出，再启动独立进程打开资产，抽查首帧、中间帧和末帧。可以重新查询这份回读记录，并核对当前磁盘文件有没有变化。
+Ruyi HyperLink 先核对工程版本和原动作文件，再通过本机编辑器新建一个原生资产。引擎保存后退出，再启动独立进程打开资产。最多抽查 12 帧，涵盖首帧、中间帧、末帧，并优先选取接缝、接触切换和大幅旋转的位置。可以重新查询这份回读记录，并核对当前磁盘文件有没有变化。
 
 | 目标 | 需要的本机软件和源文件 | 新增内容 | 回读范围 |
 |---|---|---|---|
 | Unreal Engine 5 | 已安装 UE5.5，可信工程启用 Python Editor Script Plugin 和 Editor Scripting Utilities，工程内有 Manny/Quinn 兼容网格。拼接时启用 `unreal` | `/Game/RuyiMotion/Ruyi_<id>` 下对应命名的 AnimSequence，沿用目标 Skeleton | 校验骨架、动画轨、帧数与时长。比对保存前后根骨、骨盆、头、双手、双脚的世界位置，单轴误差上限 0.1 厘米 |
 | Godot 4 | 已安装 Godot 4，工程有 `project.godot`。拼接时启用 `blender` 以生成骨架信息 | `res://RuyiMotion/Ruyi_<id>.tscn`，内含原骨架 Skeleton3D 和 AnimationPlayer，动作名 RuyiMotion | 检查旋转轨、根平移轨和键数，抽样比对全部关节与原动作的世界位置，误差上限 1 毫米 |
+| Godot 4 已有蒙皮角色 | 在本机授权时指定 `--character`，使用同一项目内导入过的角色场景。支持 SOMA 30/77、SMPL-X 22 | 新建场景包含原角色实例和 `RuyiMotionPlayer`，保留原蒙皮与原场景 | 按目标角色骨长计算期望姿态，核对蒙皮、位置与旋转。抽样位置误差上限 2 毫米、旋转误差上限 0.25 度 |
 | Blender | Motion Engine 随附 bpy 4.5，使用相容的 `.blend` 工程。拼接时启用 `blender` | 原工程旁 `RuyiMotion/Ruyi_<id>.blend` 副本，当前场景追加原骨架及可编辑动作，设为 30 fps 和该动作的帧范围 | 检查动作时间和骨骼数，抽样比对所有骨头与原动作的位置，单轴误差上限 0.2 毫米 |
 
 UE 和 Godot 编辑器需自行预装。离线机无需联网下载脚本。授权和工作目录存放在本机，搬运模型时请勿搬运 `editor-projects` 和其他机器的授权。工程入口、引擎二进制和目标网格必须是可访问的本机文件，目标目录不使用符号链接或目录联接。
@@ -33,11 +34,26 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 
 撤销不删除原工程和已有资产，之后不能再通过该别名核验其交付。授权文件和编辑器均须置于信任的本机账户下。此机制无法隔离有本机写权限的软件。
 
+### 在项目现有的 Godot 角色上使用
+
+在命令行明确授权可信的角色场景。探测会启动本地 Godot，读取场景的骨骼、参考姿态和蒙皮绑定。默认要求场景只有一个 `Skeleton3D`，有多个时用 `--skeleton` 指定角色根节点下的相对路径。支持项目内的 `.tscn`、`.scn`、已导入的 `.glb` 或 `.gltf` 场景。
+
+```powershell
+& $python -I -X utf8 motion_editor.py grant hero godot "D:\Game\project.godot" --editor "D:\Godot\Godot_v4.7.2-stable_win64.exe" --character res://Characters/Hero.tscn --skeleton Body/CharacterRig --root-motion travel --trust-and-write
+& $python -I -X utf8 motion_editor.py mapping hero --output "D:\RigProfiles\hero.json"
+```
+
+映射用语义名指向大小写准确的角色骨骼名，例如 `{"hips":"Pelvis","leftupperarm":"upper_arm.L","rightupperarm":"upper_arm.R"}`。识别常见人形、Mixamo 和左右侧后缀。必需项是 `hips`、`head` 和左右两侧的 `upperarm`、`lowerarm`、`hand`、`upperleg`、`lowerleg`、`foot`，侧名前置，例如 `leftupperleg`。可选 `spine`、`spine2`、`chest`、`neck`、`neck2` 及左右 `shoulder`、`toes`。默认匹配不准确时，可修改导出的 JSON，用 null 排除可选映射，再绑定新的别名并传 `--mapping "D:\RigProfiles\hero.json"`。请先确认输出目录存在，导出不会覆盖旧文件。
+
+普通 `motion_editor_import` 使用已登记的角色配置。每次创建新场景，保留人物原件、额外扭转骨和未映射的参考姿势。按髋部朝向、双腿平均长度和手臂参考姿势计算局部旋转，朝向与步幅适配目标骨架。`travel` 从目标髋位置开始保留相对轨迹，`inPlace` 去掉水平平移，保留升降与转身。运动驱动髋骨，未将位移烘焙到角色根节点。这里没有执行地形碰撞求解、手指重定向或面部表情迁移。检查 `rlink.editor.targetRig` 获取配置摘要、映射数、比例、移动模式、蒙皮数量和实测抽样误差。
+
+配置只保存在本机，工程入口、角色、直接引用的本地资源或授权变化可能需要复核。角色或其登记的依赖发生变化时，先核对并重新授权。暂不支持负比例、非均匀缩放或剪切的骨骼参考变换、缺少有效蒙皮权重的角色、G1 机器人和骨骼层级冲突的映射。
+
 ## 2. 在如意中使用
 
 > 把刚才确认的完整动作拼接成片导入 game 工程。先核对工程版本和主文件，再创建一个新的原生动画。结束后检查真实回读结果，记录抽查帧和生成的资产名。
 
-1. 运行 `motion_compose`，可以只提供一个原动作片段。等待 `kimodo_status` 返回 `done`，确认主文件为 `jobs/<源作业ID>/motion.npz` 和它的 SHA-256。默认生成 UE 人形包及 Blender 全骨架。G1 不支持 UE。
+1. 运行 `motion_compose`，可以只提供一个原动作片段。也接受具有相同完整导出清单的 `motion_loop` 结果。等待 `kimodo_status` 返回 `done`，确认主文件为 `jobs/<源作业ID>/motion.npz` 和它的 SHA-256。默认生成 UE 人形包及 Blender 全骨架。G1 不支持 UE。
 2. `motion_editor_inspect {}` 列出可用别名。`motion_editor_inspect {"project":"game"}` 读取当前工程入口和导入目录的版本、目标、写权限、最近 16 个资产名称和大小。版本覆盖授权、工程入口内容、UE 网格内容及工具输出目录里相关资产的名称、大小和修改时间。它不跟踪编辑器中未保存的操作。
 3. 调用 `motion_editor_import`，把下方占位符换成实际值。编辑会新建资产，保留原件。请为每次独立导入生成一个 32 位小写十六进制的请求键。重试同一请求时复用原键及所有原参数。
 4. 用 `kimodo_status` 和返回的导入作业 ID 查询。只有回读通过时才会得到 `rlink.editor.reloaded=true` 和 `editor_asset_reload=passed`。再次查询状态或调用 `motion_editor_inspect {"project":"game","asset":"Ruyi_<导入作业ID>"}` 会重新核对目标磁盘文件的 SHA-256。读取既有报告不会再次启动编辑器。
@@ -89,4 +105,4 @@ $env:RUYI_TEST_BLENDER = '1'
 node dev-harness/ruyi-hyperlink-editors.e2e.js <测试注册目录> <源作业ID> anim game ue5
 ```
 
-本机测试覆盖 UE5.5 的 Manny、Quinn，Godot 4.5.1、4.7.2 及 bpy 4.5.3。回读确认原生骨骼、时间与抽样姿态。Godot 和 Blender 输出保留导入骨架，不自动替换现有角色。蒙皮、碰撞、足部接触质量、游戏运行时行为和艺术观感仍需在目标项目里检查。
+旧版原生导入的本机测试覆盖 UE5.5 的 Manny、Quinn，Godot 4.5.1、4.7.2 及 bpy 4.5.3。回读确认原生骨骼、时间与抽样姿态。默认 Godot 和 Blender 输出保留导入骨架。使用 Godot 的 `--character` 时改用已有的角色实例。仍需实际检查蒙皮变形、碰撞、足部接触质量、项目内控制器和艺术观感。

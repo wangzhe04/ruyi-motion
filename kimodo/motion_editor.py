@@ -1,6 +1,7 @@
 """Local editor grants and guarded HyperLink project delivery. No CLI paths come from MCP."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -26,7 +27,14 @@ MESH = re.compile(r"/Game/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+")
 
 
 def read(path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    for attempt in range(10):
+        try:
+            return json.loads(path.read_text(encoding="utf-8-sig"))
+        except PermissionError:
+            # Transient Windows sharing violations around status and claim publication.
+            if attempt == 9:
+                raise
+            time.sleep(.02)
 
 
 def write(path, data):
@@ -121,11 +129,20 @@ def validate(grant):
         mesh = direct(directory / (grant["mesh"][6:] + ".uasset"))
         if not mesh.is_file():
             raise ValueError("Granted mesh unavailable")
+    if "rig" in grant:
+        import motion_editor_rig as character
+        if engine != "godot" or not grant["write"]:
+            raise ValueError("Target character requires a writable Godot grant")
+        character.validate(marker, grant["rig"])
     return direct(directory / "RuyiMotion")
 
 
-def bind(alias, engine, marker, *, binary=None, mesh=None, writable=False):
+def bind(alias, engine, marker, *, binary=None, mesh=None, writable=False, character=None,
+         skeleton=None, mapping=None, root_motion=None):
     """Only invoked by the owner's local CLI, never routed from MCP."""
+    path = grant_file(alias)
+    if path.exists():
+        raise FileExistsError("Alias exists. Revoke locally before replacing a grant.")
     grant = dict(marker=str(marker.resolve(strict=True)), engine=engine, write=writable, nonce=uuid.uuid4().hex)
     if engine == "ue":
         grant["mesh"] = mesh or "/Game/Characters/Mannequins/Meshes/SKM_Manny"
@@ -137,7 +154,27 @@ def bind(alias, engine, marker, *, binary=None, mesh=None, writable=False):
         if engine == "godot" and exe.name.lower().endswith("_console.exe"):
             grant["godotSha"] = rlink.sha256(direct(exe.with_name(exe.name[:-12] + ".exe")))
     validate(grant)
-    path = grant_file(alias)
+    if character is not None:
+        import motion_editor_rig as rig
+        if engine != "godot" or not writable:
+            raise ValueError("Grant a trusted writable Godot character")
+        marker = Path(grant["marker"])
+        source = rig.project_path(marker, character)
+        if source.suffix.lower() not in (".tscn", ".scn", ".glb", ".gltf"):
+            raise ValueError("Choose an imported Godot character scene")
+        if skeleton and (skeleton != "." and (":" in skeleton or "\\" in skeleton
+                                             or any(p in ("", "..", ".") for p in skeleton.split("/")))):
+            raise ValueError("Expected a skeleton path relative to the character root")
+        before = (rlink.sha256(marker), rlink.sha256(source))
+        with tempfile.TemporaryDirectory(prefix="ruyi-rig-") as directory:
+            result = invoke(Path(directory), dict(character=character, skeleton=skeleton or ""), grant, "probe")
+        if before != (rlink.sha256(marker), rlink.sha256(source)):
+            raise ValueError("Character changed during profile capture")
+        grant["rig"] = rig.profile(marker, character, result, {} if mapping is None else mapping,
+                                   root_motion or "travel")
+        validate(grant)
+    elif any(v is not None for v in (skeleton, mapping, root_motion)):
+        raise ValueError("Specify --character for Godot retargeting")
     path.parent.mkdir(exist_ok=True)
     with path.open("x", encoding="utf8") as stream:
         json.dump(grant, stream)
@@ -164,9 +201,14 @@ def project_state(alias, grant, ignore=None):
                 stat = path.stat()
                 files.append((stat.st_mtime_ns, path.name, stat.st_size))
     stamp["outputs"] = sorted(files, reverse=True)
-    return dict(project=alias, engine=engine, writable=grant["write"], revision=rlink.delivery_digest(stamp),
-                target=grant.get("mesh", TYPES[engine]), count=len(files),
-                recent=[dict(asset=Path(name).stem, bytes=size) for _, name, size in stamp["outputs"][:16]])
+    result = dict(project=alias, engine=engine, writable=grant["write"], revision=rlink.delivery_digest(stamp),
+                  target=grant.get("mesh", TYPES[engine]), count=len(files),
+                  recent=[dict(asset=Path(name).stem, bytes=size) for _, name, size in stamp["outputs"][:16]])
+    if "rig" in grant:
+        rig = grant["rig"]
+        result["targetRig"] = dict(profile=rig["profile"], mapped=len(rig["mapping"]),
+                                   rootMotion=rig["rootMotion"], skinnedMeshes=rig["skinnedMeshes"])
+    return result
 
 
 def inspect_project(alias, asset=None):
@@ -240,10 +282,10 @@ def source_manifest(path, expected, home):
         status = rlink.checked_status(directory, read(direct(directory / "status.json")))
         link = status.get("rlink", {})
         if (status["id"] != directory.name or status["state"] != "done" or
-                link.get("operation") != "motion_compose" or not any(
+                link.get("operation") not in ("motion_compose", "motion_loop") or not any(
                     x["path"] == path and x["sha256"] == expected[path] and x["type"] == "motion.clip"
                     for x in link["artifacts"])):
-            raise ValueError("Expected an intact motion_compose job matching the pinned SHA-256.")
+            raise ValueError("Expected an intact motion_compose or motion_loop job matching the pinned SHA-256.")
         return {x["path"]: x["sha256"] for x in link["artifacts"]}
     except (OSError, KeyError) as e:
         raise ValueError("Invalid source job") from e
@@ -275,7 +317,31 @@ def check_asset(editor, ident):
         raise ValueError("Editor asset changed")
 
 
-def prepare(tmp, request, hashes, master, job):
+def inspection_frames(data, status):
+    """Cover the clip, seam peaks, contact transitions and rapid rotations in <=12 samples."""
+    import numpy as np
+    frames = len(data["local_rot_mats"])
+    picks = [0, frames // 2, frames - 1]
+    seams = status["rlink"].get("seams", [])
+    for seam in sorted(seams, key=lambda s: s.get("maxRootStepMetres", 0), reverse=True)[:2]:
+        picks.extend(seam.get("peakPair", ()))
+    if "foot_contacts" in data:
+        contact = data["foot_contacts"] > .5
+        flips = np.flatnonzero(np.any(contact[1:] != contact[:-1], axis=1)) + 1
+        if len(flips):
+            picks.extend([int(flips[0]), int(flips[-1])])
+    rot = data["local_rot_mats"]
+    velocity = np.sum((rot[1:] - rot[:-1]) ** 2, axis=(2, 3))
+    if velocity.max() > 1e-8:
+        peak = int(np.argmax(velocity.max(axis=1)))
+        picks.extend([peak, peak + 1])
+    for s in seams[:2]:
+        picks.extend([s["startFrame"], s["endExclusive"] - 1])
+    picks.extend([frames // 4, 3 * frames // 4])
+    return sorted(list(dict.fromkeys(i for i in picks if type(i) is int and 0 <= i < frames))[:12])
+
+
+def prepare(tmp, request, hashes, master, job, grant):
     import numpy as np
     from engine import arrays
 
@@ -293,12 +359,22 @@ def prepare(tmp, request, hashes, master, job):
     frames, joints = data["local_rot_mats"].shape[:2]
     if not 3 <= frames <= 3600 or joints not in rlink.SKELETONS:
         raise ValueError("Invalid master dimensions")
-    request.update(frames=frames, joints=joints, samples=[0, frames // 2, frames - 1])
+    status = read(direct(job.parent / request["sourceJob"] / "status.json"))
+    request.update(frames=frames, joints=joints, samples=inspection_frames(data, status))
     if request["engine"] == "ue":
         snapshot("motion.ue.json")
         return
     snapshot("skeleton.json")
     sk = read(tmp / "skeleton.json")
+    if "rig" in grant:
+        import motion_editor_rig as character
+        rig = grant["rig"]
+        if joints == 34:
+            raise ValueError("Cannot retarget G1 to a humanoid character")
+        result = character.retarget(data, sk, rig, request["samples"])
+        request.update(character=rig["character"], skeleton=rig["skeleton"])
+        write(tmp / "retarget.json", result)
+        return
     posed = data["posed_joints"][request["samples"]]
     if request["engine"] == "blender":
         snapshot("full.blend")
@@ -321,8 +397,9 @@ def invoke(tmp, request, grant, mode):
     if grant["engine"] == "blender":
         command = [sys.executable, "-I", "-X", "utf8", BASE / "motion_editor_blender.py"]
     elif grant["engine"] == "godot":
+        script = "motion_editor_rig.gd" if "character" in request else "motion_editor_godot.gd"
         command = [grant["binary"], "--headless", "--path", Path(grant["marker"]).parent,
-                   "--script", BASE / "motion_editor_godot.gd"]
+                   "--script", BASE / script]
     else:
         command = [grant["binary"], grant["marker"], "-run=pythonscript",
                    "-script=" + str(BASE / "motion_editor_ue.py"), "-stdout", "-nullrhi",
@@ -331,12 +408,28 @@ def invoke(tmp, request, grant, mode):
         subprocess.run(command, cwd=tmp, stdin=subprocess.DEVNULL, env=env, check=True, timeout=600,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         result = read(tmp / (mode + ".json"))
+        if mode == "probe" and result.get("phase") == mode:
+            return result
         if (result["phase"] != mode or not 1 <= result["tracks"] <= 4096 or
                 int(result["tracks"]) != result["tracks"] or result["frames"] != request["frames"]):
             raise ValueError("Invalid editor response")
+        if "rig" in grant:
+            check_rig_report(grant["rig"], result)
         return result
     except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as e:
         raise RuntimeError(f"Editor {mode} failed. Inspect project before retrying. See the local job log.") from e
+
+
+def check_rig_report(rig, result):
+    evidence = result["targetRig"]
+    if (not all(rig[key] == evidence[key] for key in ("profile", "skinnedMeshes", "rootMotion"))
+            or not 0 < evidence["mapped"] == result["tracks"] - 1 <= len(rig["mapping"])
+            or not math.isfinite(evidence["scale"]) or evidence["scale"] <= 0
+            or not 0 <= evidence["maxPositionErrorMetres"] <= .002
+            or not 0 <= evidence["maxRotationErrorDegrees"] <= .25):
+        raise ValueError("Target rig verification failed")
+    for name in ("mapped", "skinnedMeshes"):
+        evidence[name] = int(evidence[name])
 
 
 def deliver(job, args, progress):
@@ -365,7 +458,7 @@ def deliver(job, args, progress):
 
     with tempfile.TemporaryDirectory(dir=job) as work:
         tmp = Path(work)
-        prepare(tmp, request, hashes, master, job)
+        prepare(tmp, request, hashes, master, job, grant)
         if verify_only:
             claim = verify_claim(args, expected, hashes, grant)
             if claim["samples"] != request["samples"]:
@@ -405,6 +498,8 @@ def deliver(job, args, progress):
                   revision=project_state(alias, grant)["revision"], sampledFrames=request["samples"])
     if verify_only:
         editor["verifyOnlyId"] = ident
+    if "rig" in grant:
+        editor["targetRig"] = reloaded["targetRig"]
     check_asset(editor, job.name)
     write(job / "editor.json", editor)
     if verify_only:
@@ -423,14 +518,33 @@ def main():
     grant.add_argument("marker", type=Path)
     grant.add_argument("--editor", type=Path)
     grant.add_argument("--mesh")
+    grant.add_argument("--character", help="Godot res:// scene containing the existing skinned character")
+    grant.add_argument("--skeleton", help="Skeleton3D path relative to the root of the character scene")
+    grant.add_argument("--mapping", type=Path, help="Local JSON object overriding role-to-bone matching")
+    grant.add_argument("--root-motion", choices=["travel", "inPlace"])
     grant.add_argument("--trust-and-write", action="store_true", help="Allow local editor execution and new assets")
     sub.add_parser("revoke").add_argument("alias")
     sub.add_parser("list")
+    export = sub.add_parser("mapping", help="Print the role-to-bone map for a locally granted character")
+    export.add_argument("alias")
+    export.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.action == "grant":
-        bind(args.alias, args.engine, args.marker, binary=args.editor, mesh=args.mesh, writable=args.trust_and_write)
+        bind(args.alias, args.engine, args.marker, binary=args.editor, mesh=args.mesh, writable=args.trust_and_write,
+             character=args.character, skeleton=args.skeleton, mapping=read(args.mapping) if args.mapping else None,
+             root_motion=args.root_motion)
     elif args.action == "revoke":
         grant_file(args.alias).unlink()
+    elif args.action == "mapping":
+        data = read(grant_file(args.alias))
+        if "rig" not in data:
+            parser.error("No target character bound to that alias")
+        payload = json.dumps(data["rig"]["mapping"], ensure_ascii=False, indent=2)
+        if args.output:
+            with args.output.open("x", encoding="utf8") as stream:
+                stream.write(payload + "\n")
+        print(payload)
+        return
     print(json.dumps(inspect_project(None), indent=2))
 
 
