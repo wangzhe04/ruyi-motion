@@ -1,6 +1,12 @@
 """Bounded local regeneration. No I/O, prompts, model loads or implicit retries here."""
 import numpy as np
 
+ARM_BLEND_PROFILE = "bounded-arm-v1"
+
+
+def arm_blend(spec, robot):
+    return not robot and spec.get("bodyPart") in ("left-arm", "right-arm")
+
 
 class QualityRejected(ValueError):
     def __init__(self, report):
@@ -29,6 +35,89 @@ def window(spec, count, frames):
     if not (0 <= start < end <= count and 2 <= blend <= (end-start)//2 and max(30,end-start) == frames):
         raise ValueError("Patch duration must match the generated frames with room for both fades")
     return start, end, blend
+
+
+def _arm_fades(blend):
+    """Monotone weights inside the requested fade. Full strength starts at index blend."""
+    k = np.arange(1, blend, dtype=float)
+    t = k[:-1] / (blend-1)
+    curves = [np.r_[0., 0., t*t*(3-2*t)]]
+    # Integrate bounded, tapered increments. Vary the peak width and a small
+    # asymmetry because a moving donor rarely matches both edges equally well.
+    for width in (.32, .36, .42, .5):
+        ramp = np.minimum(np.minimum(k, blend-k), width*blend)
+        for bias in (-.16, 0., .16):
+            step = ramp * (1. + bias*(2*k/blend-1.))
+            curves.append(np.r_[0., 0., np.cumsum(step)[:-1]/step.sum()])
+    return np.unique(curves, axis=0)
+
+
+def _arm_peaks(rotations, root, sk, selected, wrist, offset, blend):
+    """Peak speed and velocity difference per fade including its two adjacent intervals."""
+    import torch
+    from compose import rotation_delta, FPS
+
+    shape = rotations.shape
+    positions = np.tile(root, (shape[0], 1))
+    world, points, _ = sk.fk(torch.Tensor(rotations.reshape(-1, *shape[2:])), torch.Tensor(positions))
+    world = world.numpy().reshape(shape)
+    points = points.numpy().reshape(*shape[:3], 3)
+    scores = []
+    for values in (rotations[:, :, selected], world[:, :, selected], points[:, :, selected], points[:, :, [wrist]]):
+        values = values.astype(float)
+        if values.ndim == 5:
+            velocity = np.degrees(rotation_delta(values[:, :-1], values[:, 1:])) * FPS
+        else:
+            velocity = np.diff(values, axis=1) * FPS
+        # An unrelated fast interval immediately outside the fade must not hide
+        # a new speed peak. Its velocity still contributes to the seam difference.
+        for data in (velocity[:, offset:offset+blend], np.diff(velocity, axis=1)):
+            scores.append(np.linalg.norm(data, axis=-1).max(axis=(1, 2)))
+    return np.stack(scores, axis=1)
+
+
+def _guard_arm(rot, old, root, donor, sl, selected, sk, part, blend, strength):
+    """Try to keep each adjacent original key without pushing a higher peak inside the fade."""
+    from scipy.spatial.transform import Rotation
+    from compose import rotation_delta
+
+    n = len(donor)
+    if blend < 3 or n < 2*blend+2:
+        # Two untouched full-strength samples separate the acceleration checks.
+        return []
+    hand = part.split("-")[0]
+    wrist = sk.bone_order_names.index(hand+"_wrist" if sk.name == "smplx22" else hand.title()+"Hand")
+    original = old[sl][:, selected].astype(float)
+    target = donor[:, selected]
+    continuous = rotation_delta(original, target, continuous=True) if strength < 1. else None
+    fades = _arm_fades(blend)*strength
+    kept = []
+    for first, direction in ((0, 1), (n-1, -1)):
+        keys = first + direction*np.arange(blend)
+        adjacent = int(keys[1])
+        if np.array_equal(rot[sl][adjacent], old[sl][adjacent]):
+            continue
+        start = sl.start+first
+        offset = int(0 <= start-direction < len(rot))
+        window = start + direction*np.arange(-offset, blend+2)
+        trials = np.repeat(rot[None, window], 1+len(fades), axis=0)
+        # Use the same unwrapped branch as the original mix, including across pi.
+        delta = continuous[keys] if continuous is not None else rotation_delta(
+            original[keys], target[keys], continuous=True)
+        vec = fades[:, 2:, None, None]*delta[None, 2:]
+        change = Rotation.from_rotvec(vec.reshape(-1, 3)).as_matrix().reshape(*vec.shape[:-1], 3, 3)
+        trials[1:, offset+1, selected] = original[adjacent]
+        trials[1:, offset+2:offset+blend, selected] = original[None, keys[2:]] @ change
+        peaks = _arm_peaks(trials, root[window], sk, selected, wrist, offset, blend)
+        if not np.isfinite(peaks[0]).all():
+            continue
+        valid = np.flatnonzero(np.isfinite(peaks[1:]).all(axis=1) & (peaks[1:] <= peaks[0]).all(axis=1)) + 1
+        if len(valid):
+            score = (peaks[valid]/np.maximum(peaks[0], 1e-9)).mean(axis=1)
+            best = valid[score.argmin()]
+            rot[sl.start+keys] = trials[best, offset:offset+blend]
+            kept.append(adjacent)
+    return kept
 
 
 def patch(old, new, spec):
@@ -91,6 +180,10 @@ def patch(old, new, spec):
         out_rot[middle, selected] = v[middle, selected]
     # Preserve boundary samples exactly, including non-canonical float encodings.
     out_rot[0], out_rot[-1] = r[start], r[end-1]
+    preserved = []
+    if arm_blend(spec, joints == 34):
+        kept = _guard_arm(rot, r[a:b], root, v, sl, selected, sk, part, blend, strength)
+        preserved = [start, end-1, *(start+i for i in kept)]
     rotations, positions = torch.Tensor(rot), torch.Tensor(root)
     data = complete_motion_dict(rotations, positions, sk, FPS)
     if "smooth_root_pos" in old:
@@ -121,6 +214,9 @@ def patch(old, new, spec):
             mask = channel_mask(sk, part, key, original.shape)
             if mask is not None:
                 out[key][start:end, mask] = segment[:, mask]
+                if preserved:
+                    # Compact auxiliary FK can round differently on recomputation.
+                    out[key][preserved] = original[preserved]
     return out
 
 

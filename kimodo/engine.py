@@ -358,6 +358,9 @@ def generation_config(draft, args):
                                       startFrame=span["startFrame"], endFrame=span["endFrame"],
                                       bodyPart=span.get("bodyPart", "fullbody"), blendFrames=span.get("blendFrames", 6),
                                       strength=float(span.get("strength", 1.)))
+        from motion_revise import ARM_BLEND_PROFILE, arm_blend
+        if arm_blend(span, "-G1-" in model):
+            config["replaceRange"]["blendProfile"] = ARM_BLEND_PROFILE
     return config
 
 
