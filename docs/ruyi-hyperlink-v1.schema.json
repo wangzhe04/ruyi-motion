@@ -97,6 +97,7 @@
               "properties": {
                 "schema": { "const":"ruyi.motion.audition.v1" },
                 "briefId": { "$ref":"#/$defs/digest" },
+                "intent": { "enum":["idle","walk","run","turn","stop","jump","slide"] },
                 "reference": {
                   "type": "object",
                   "required": ["schema","status","sourceSha256","advisoryOnly","weight","angleCount","angles"],
@@ -122,6 +123,18 @@
                     "sha256": { "$ref":"#/$defs/digest" },
                     "status": { "enum":["passed","measured","failed","inconclusive"] },
                     "eligible": { "type":"boolean" },
+                    "intent": {
+                      "type": "object",
+                      "required": ["activity","status","signals","reasons","score"],
+                      "properties": {
+                        "activity": { "enum":["idle","walk","run","turn","stop","jump","slide"] },
+                        "status": { "enum":["supported","weak","inconclusive","conflict"] },
+                        "score": { "type":["number","null"],"minimum":0,"maximum":100 },
+                        "signals": { "type":"object" },
+                        "reasons": { "type":"array","minItems":1,"maxItems":4,"items":{"type":"string"} }
+                      }
+                    },
+                    "selectionScore": { "type":["number","null"],"minimum":0,"maximum":100 },
                     "issues": { "type":"array","maxItems":3 },
                     "metrics": { "type":"object" }
                   }
