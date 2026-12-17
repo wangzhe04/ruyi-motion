@@ -5,7 +5,7 @@ import ast
 RUNTIME = (
     "ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_quality.py",
     "motion_edit.py", "motion_hyperlink.py", "motion_scene.py", "motion_prompt_batch.py",
-    "compose.py", "bake.py", "unreal_import.py",
+    "motion_audition.py", "motion_biomechanics.py", "motion_space.py", "compose.py", "bake.py", "unreal_import.py",
     "motion_editor.py", "motion_editor_rig.py", "motion_editor_rig.gd",
     "motion_editor_blender.py", "motion_editor_ue.py", "motion_editor_godot.gd",
     "EDITORS.md", "MOTION_2.md", "verify_editors.py", "editor.py", "install.py",
