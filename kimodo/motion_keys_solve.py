@@ -810,6 +810,10 @@ class Solver:
         for row, state in pending:
             a, b = row["startFrame"], row["endFrame"]-1
             mode = next((keys[f][1] for f in sorted(original, reverse=True) if a <= f <= b and f in keys), "smooth")
+            # A held foot or hand keeps its place. The knee or elbow still goes where the poses inside ask.
+            inside = [f for f in sorted(original) if a <= f <= b and not original[f][0].free]
+            if len(inside) > 1:
+                state.swivel = seen[2][np.clip(np.arange(self.n), inside[0], inside[-1])]
             for frame in [f for f in keys if a <= f <= b]:
                 del keys[frame]
             keys[a], keys[b] = (state, "smooth"), (state, "smooth" if mode == "hold" else mode)

@@ -174,6 +174,14 @@ class PlanTest(unittest.TestCase):
         self.assertIn("crab_walk", walk("走过去"))
         self.assertNotIn("crab_walk", walk("持枪横移"))
 
+    def test_a_move_on_the_wrong_pose_is_named(self):
+        def advice(first, second):
+            rows = [pose(0, "stand", GROUND, pelvis=[0, .99, 0], **first), pose(90, "arrive", GROUND, pelvis=[0, .99, 3], **second)]
+            return next((g["do"] for g in plan(rows)["gaps"] if g["kind"] == "long_travel"), None)
+        self.assertIn("Put move=walk on 'stand', not on 'arrive'", advice({}, dict(move="walk")))
+        self.assertIn("Set move", advice({}, {}))
+        self.assertIsNone(advice(dict(move="walk"), {}))
+
     def test_getting_up_leaves_no_foot_behind(self):
         def rise(z, height=1.):
             return "limb_left_behind" in kinds(plan([

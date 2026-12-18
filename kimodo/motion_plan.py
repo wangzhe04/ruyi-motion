@@ -179,7 +179,9 @@ def _pair(a, b):
         d = [y-x for x, y in zip(a["pelvis"], b["pelvis"])]
         flat = math.hypot(d[0], d[2])
         if flat > TRAVEL_METRES and not move:
+            late = b.get("move") in ("walk", "run", "slide", "jump")
             add("long_travel", f"The pelvis moves {flat:.2f} m with no steps planned.",
+                f"move says how the body leaves a pose. Put move={b['move']} on '{a['name']}', not on '{b['name']}'." if late else
                 "Set move (walk, run, slide, jump) on the first pose, or add the stepping poses.")
         if move == "walk" and flat > TRAVEL_METRES and "yawDegrees" in a and "yawDegrees" in b:
             heading = math.degrees(math.atan2(d[0], d[2]))

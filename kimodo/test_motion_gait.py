@@ -33,6 +33,12 @@ def slip(tracks, side):
     return float(way[way < 9.].max())
 
 
+def spread(tracks, side, frame):
+    """How far the knee stands outside the straight line from hip to ankle, in metres."""
+    hip, mid, ankle = (tracks["posed_joints"][frame, j, 0] for j in LEG[side])
+    return float(solver.SIDES[side]["sign"]*(mid-(hip+ankle)/2))
+
+
 def heading(tracks, joint):
     """Degrees from +Z to +X, counted on through full turns."""
     ahead = tracks["global_rot_mats"][:, joint, :, 2]
@@ -187,6 +193,25 @@ class WalkTests(KeyTests):
         for side in LEG:
             old, new = (solver.points(t, SK, side+"-foot")[end["frame"]] for t in (before, after))
             self.assertLess(np.linalg.norm(old-new), .002)
+
+    def test_knees_open_after_a_walk_while_the_feet_stay(self):
+        stance = lambda out: {side+"Foot": dict(position=[sign*.36, 0., 1.], swivelDegrees=out)  # noqa: E731
+                              for side, sign in (("left", 1), ("right", -1))}
+        squat = dict(pelvis=dict(position=[0., .5, 1.], yawDegrees=0.), support=BOTH)
+        result, _, tracks = self.author(poses=[
+            pose(0, move="walk"), pose(45, z=1., **stance(0)), dict(frame=70, **squat, **stance(40)), dict(frame=90, **squat, **stance(40))])
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+        for side in LEG:
+            self.assertLess(abs(spread(tracks, side, 45)), .04)
+            self.assertGreater(spread(tracks, side, 80), .12)
+            standing = solver.points(tracks, SK, side+"-foot")[50:]
+            self.assertLess(np.ptp(standing, axis=0).max(), .003)
+
+    def test_a_move_on_the_pose_of_arrival_is_explained(self):
+        result, _, _ = self.author(poses=[pose(0), pose(90, z=3., move="walk"), pose(110, z=3.)])
+        self.assertTrue(any("Put move=walk on frame 0" in note for note in result["keys"]["warnings"]), result["keys"]["warnings"])
+        result, _, _ = self.author(poses=[pose(0, move="walk"), pose(90, z=3., move="turn"), pose(140, z=3., yaw=90.)])
+        self.assertFalse(any("Put move=" in note for note in result["keys"]["warnings"]), result["keys"]["warnings"])
 
     def test_a_journey_without_time_is_told_so_and_still_arrives(self):
         for frames, far in ((1, .4), (2, .4), (4, 1.2), (6, .3), (9, 2.)):

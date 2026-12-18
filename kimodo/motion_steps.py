@@ -498,6 +498,11 @@ def expand(args, scene=None):
         """Where the request itself puts this foot at this pose."""
         state = scene.foot_state(i, poses[i], side)
         return state and standing(state.point[frames[i]], state.rotation[frames[i]])
+    for a, b, p, q in zip(poses, poses[1:], at, at[1:]):
+        if b.get("move") in ("walk", "turn") and not a.get("move") and p and q and math.dist(p[::2], q[::2]) > .5:
+            notes.append(f"No steps from frame {a['frame']} to {b['frame']}, although the body travels "
+                         f"{math.dist(p[::2], q[::2])*args.get('characterScale', 1.):.1f} m. move says how the body leaves a pose. "
+                         f"Put move={b['move']} on frame {a['frame']}, where the way starts.")
     still = {i for i in range(len(poses)-1) if at[i] and at[i+1] and math.dist(at[i][::2], at[i+1][::2]) < 1e-3
              and abs(scene.yaw[frames[i+1]]-scene.yaw[frames[i]]) < 1.}
     # The chest may only turn against the hips if the caller leaves its twist alone.
