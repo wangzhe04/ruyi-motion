@@ -465,14 +465,14 @@ def analysis_input(args, progress):
     return data, sk, rate, spec["startFrame"]
 
 
-def analyze_tracks(data, sk, rate, args, offset, *, probe=None):
+def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
     """Shared measurements on an already evaluated full motion or source-frame window."""
     p, ground = data["root_positions"], args.get("groundMetres")
     metrics = evidence(data, sk, fps=rate, ground=ground)
     # Auditions request six-point evidence explicitly in their shared probe.
     # Only standalone analyses include this descriptive supplement by default.
     standalone = probe is None and "source" in args and Path(__file__).with_name("motion_footprint.py").is_file()
-    needs_fidelity = standalone and sk.name == "somaskel77" or "biomechanics" in args
+    needs_fidelity = standalone and sk.name == "somaskel77" or "biomechanics" in args or "craft" in args
     estimated = estimated_source(args["source"]) if needs_fidelity else False
     if standalone:
         from motion_footprint import measure
@@ -490,6 +490,12 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None):
                   profile=motion_profile(data, sk, rate), **assess(metrics, limits, targets))
     if "loopMode" in args:
         report["loop"] = cycle_evidence(data, sk, rate, args["loopMode"])
+    craft = None
+    if "craft" in args:
+        import motion_craft
+        craft = motion_craft.review(data, sk, rate, args["craft"], offset=offset, ground=ground, scene=args.get("scene"),
+                                    mode=args.get("loopMode"), estimated=estimated)
+        accents = [*accents, *motion_craft.accents(craft)]
     if "scene" in args or "space" in args or "biomechanics" in args:
         report["numericStatus"] = report["status"]
         statuses = [report["numericStatus"]]
@@ -507,10 +513,13 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None):
             import motion_biomechanics as bio
             report["biomechanics"] = bio.evaluate(data, sk, rate, args["biomechanics"],
                                                    offset=offset, detail=True, ground=ground, fk=True,
-                                                   estimated=estimated)
+                                                   estimated=estimated, accents=accents)
             report["issues"].extend(bio.issues(report["biomechanics"]))
             statuses.append(report["biomechanics"]["status"])
         report["status"] = next(key for key in ("failed", "inconclusive", "passed", "measured") if key in statuses)
+    if craft is not None:
+        # Written after every hard status is known, and read by none of them.
+        report["craft"] = motion_craft.finish(craft, report["status"])
     if probe is not None:
         report["measurements"] = probe(data, sk, rate)
     return report

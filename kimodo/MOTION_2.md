@@ -551,6 +551,75 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 检查 `biomechanics.repair` 的 `violationsBefore` 和 `violationsAfter`。二者按每个硬边界、每个越界采样分别计数。`affectedFrames` 统计实际修改的帧数。`status=applied` 仅表示存在实测改善。最终资格仍取决于 `biomechanics.status` 与其他约束。应用前可对新主件重新运行 `motion_analyze` 确认峰值和残差。
 
+## 按动作类型审片
+
+确认 `kimodo_info.rlink.capabilities.motionCraft` 为 true 后，可在 `motion_analyze`、`motion_compose`、`motion_loop` 和 `motion_audition` 中传 `craft`。它像动画师一样按动作类型挑毛病：指出哪几帧、测到什么、为什么难看、可以先试什么。不传 `craft` 时，所有结果与原来逐字节相同。
+
+```json
+{
+  "source":"jobs/0123456789abcdef0123456789abcdef/01/motion.npz",
+  "groundMetres":0,
+  "craft":{"types":["burst","transition"],"cueFrame":0,"impactFrame":34,"approved":"inbox/approved-punch.npz"}
+}
+```
+
+一条动作有几种属性就写几种类型，检查项会合并，不必硬归一类。所有类型都先做一遍通用检查。类型名与动作规划使用的名字一致。
+
+全部选项只在 `motion_analyze` 的参数说明里列出。`motion_compose`、`motion_loop`、`motion_audition` 和 `phases[].craft` 接受同样的对象，参数说明里只写类型名，以免每轮对话都带四份说明。四个工具的校验规则和报错文字完全相同。
+
+**`burst` 和 `functional` 只给真正符合的动作用：**
+
+- `burst` 只用于真正的打击、投掷或踢腿。走路、坐下、开门、下蹲都不是，速度快也不算。
+- `functional` 只用于回应某个提示或传递某个信号的动作，例如受击反应、招手、示意。最好同时给出 `cueFrame`。
+- 写错类型会得到一堆没用的提示。实测把 46 段普通动作全部写成 `burst`，44 段被提示。全部写成 `functional`，19 段被提示。
+- 声明了 `burst` 却找不到明显的打击时，只给一条 `no_accent`，建议去掉 `burst` 或指明发力部位和击中帧，不再逐条挑蓄力、传递和卸力。那 44 段里有 14 段属于这种情况。动作里确实有一下很快的手脚移动时仍会按打击检查，所以不能靠它替你判断类型。
+
+| 类型 `types` | 验收重点 | 现在能测什么 | 仍要用眼看 |
+| --- | --- | --- | --- |
+| 全部类型 | 有没有机器味，重量对不对 | 所有关节同起同停、匀速手脚、直线手路、双臂镜像、整身冻结、单帧跳变、关节猛然打直、手指平板。质心是否落在脚外、冲出去后有没有跟步、腾空是否符合重力、起跳蓄力、落地缓冲、双脚悬空 | 表情、视线、节奏感，目标角色上的变形 |
+| `functional` 功能表达 | 可读性、准确性、反馈速度 | 从 `cueFrame` 到第一个看得出的动作、到关键姿势各用多久。关键姿势停多久，与起始姿势差多少 | 意思对不对，游戏镜头距离下能否一眼看懂 |
+| `everyday` 日常表演 | 自然度、细微变化、耐看 | 是否几乎不动、是否抖动、重心有没有移动、双臂是否对称、同一小段是否反复出现 | 动机、呼吸、性格。连放十遍看哪里烦 |
+| `burst` 高爆发 | 蓄力、发力传递、峰值、卸力 | 反向蓄力（手回收、胸腔回转、重心下沉）、髋到胸到上臂到前臂到手的峰值先后、最快一帧是否对上 `impactFrame`、急停用了几帧、停下后身体有没有吸收余力 | 打击感，要带目标、声音和镜头原速看 |
+| `locomotion` 移动 | 重心、步态、支撑脚、根运动 | 落脚帧、左右步时比、步长估计、身体起伏、行进时有没有站稳的脚、手脚是否同侧摆 | 走路的重量和态度，实际鞋底和地面 |
+| `loop` 循环 | 首尾姿态、速度连续、重复感 | 首尾姿势差、接缝处各部位的速度突变、一圈里特别显眼的那一下、圈内是否藏着更短的重复 | 至少连放五圈 |
+| `interaction` 交互 | 接触建立、保持、释放、目标同步 | 读取 `scene` 里的接触：到达速度、实际保持几帧、保持时滑了多远、离开是否一帧弹开 | 掌心朝向、手指包裹、道具是否跟手。目标只能是静止的点或盒子 |
+| `additive` 叠加 | 实际底层姿态、混合权重、不同状态 | 把动作差值按给定权重叠到一或两个真实底层姿势，报告脚被推走多远、肘膝和躯干是否超出常见范围 | 引擎里的图层遮罩、权重曲线和叠加空间。这里只算父级局部空间 |
+| `transition` 过渡 | 起收姿态、速度连续、衔接自然 | 首尾帧各部位的速度。给出 `previous`、`next` 时逐部位比较姿势差和速度差。合成时还逐条检查真实接缝里的突跳和停顿 | 引擎里从前一动作的不同时刻切入 |
+| `multi` 多角色 | 因果、相对位置、时序 | 两人最近距离、相互穿插、朝向、接触帧，以及对方先动、迟动还是没反应 | 谁主导、视线、反应是否配得上力道。一次只看两人，身体按粗略胶囊体计算 |
+
+常用选项：`effector` 指定发力的手或脚，省略时自动判断。`partner` 是另一角色的 NPZ，`partnerAt` 用 `position`、`yawDegrees`、`startFrame` 把它摆进当前动作的世界坐标。`bases` 给 1 至 2 个底层姿势，`weights` 给 1 至 3 个权重。某个选项没有对应类型会读取时，请求直接报错。`motion_audition` 的 `phases[].craft` 可按阶段声明类型，`loop`、`additive`、`multi` 和其他片段只能写在整片上。一次评选里，候选与 `craft` 引用的其他片段合计最多 12 份。
+
+### 怎样读结果
+
+下面节选自一次真实分析。片段是一段局部重做的下蹲，地面穿透硬检查已通过，但 44 至 86 帧双脚离地约 21 厘米：
+
+```json
+{
+  "reading":"3 craft notes. They are suggestions, and passing numbers would not approve the performance. Watch the listed frames at playback speed.",
+  "hardStatus":"passed","findingCount":3,
+  "general":{"findings":[
+    {"kind":"hovers","frames":[44,86],"value":0.21,"unit":"m",
+     "why":"Both feet hang off the floor and the body does not fall.",
+     "parts":["pelvis","left-leg","right-leg"],
+     "try":"Lower the hips onto the feet or plant the feet again. If something carries the body, add a scene contact."}]},
+  "look":[{"frame":65,"why":"nothing holds the body up"}],
+  "versusApproved":{"decision":"keep_approved_until_a_person_decides","fixes":[],"introduces":["hovers","moves_in_lockstep"]}
+}
+```
+
+- **只给建议，不参与放行。** 各条提示不改变任何硬检查、`eligible`、候选排序和 `recommendedIndex`。硬检查未过时，`reading` 第一句就要求先解决硬问题。回执里的 `craft_review` 永远是 `not_verified`。
+- **没有提示不等于通过。** 每个类型都带 `needsEyes`，写明哪些仍要人或能看图的 Agent 审片。`look` 最多列 8 帧，先看这些帧，再原速看全片。
+- **急停是优点。** 声明 `burst` 后，干脆的急停写进 `keep`，提醒后续不要平滑掉。原有的 `biomechanics.score` 会把急停和回弹当作不平顺扣分，声明后会跳过打击前后最多约 0.6 秒，跳过的帧写在 `biomechanics.accentFrames`。评选同时用了 `biomechanics` 时，排序按这个修正后的分数计算，这是 `craft` 影响排序的唯一途径。硬角度限制和其余时段照常计算。重音不明显时不跳过，不能拿 `burst` 掩盖抖动。
+- **只修坏的部位。** 提示带 `parts` 和 `frames`，用 `bodyPart`、`replaceRange` 或单个部位的目标去改，其他部位不动。传 `approved` 后，`versusApproved` 列出新版修好了什么、新带来了什么、哪些部位和帧变了。结论固定为保留已认可版本，由人决定是否替换。
+- **没测到会写明。** `coverage` 只有 `partial` 和 `not_covered`。缺少 `scene`、`bases` 或 `partner` 时对应类型为 `not_covered` 并说明要补什么。G1、视频估计姿态、少于 8 帧、指定帧不在片内，或 `craft` 引用的其他片段无法使用时，整份结果为 `unavailable` 并附 `reason`，动作编辑照常交付。
+- 每项检查最多 4 条提示，同类最多 2 条，多余的计入 `moreFindings`。评选和主件回执使用更短的版本。
+
+### 阈值的依据和限制
+
+阈值用真实片段调过。46 段生成动作（坐下、起身、开门、上下车、走、跑、跳、急停、跳舞等，其中一段是局部重做）按各自类型检查，41 段没有任何提示，其余 5 段共 7 条。在这些片段内随意划 249 个假接缝，7% 出现接缝提示。把不相关的动作随机交叉淡化 120 次，82% 被指出突跳或停顿。40 次硬切全部被指出。两个姿势之间线性插值、关节完全同步、慢速飘跳、镜像双臂等人为坏例由 `test_motion_craft.py` 锁定。
+
+现有素材里没有真实的出拳、踢腿或投掷，`burst` 的阈值只在人工搭建的出拳动作上验证过。连招一次只认最快的一下，其余请分阶段检查。质心按成人平均体段质量估算，误差有几厘米。生成的 SOMA 77 动作手指保持固定的放松手型，`fingers=constant_pose` 时握持只能在目标角色上看。单纯的手部旋转和面部不在测量范围。
+
 ## 步态对齐与循环制作
 
 `motion_compose` 支持在原本的重叠段内设置 `phaseSearchFrames`（默认 0，上限 30）。根据双方预测支撑脚、姿势和速度差挑选淡入淡出时段，保留区间长度和源映射。接缝的 `phase.startFrame`、`phase.endExclusive` 记录实际混合区间，`scoreBefore`、`scoreAfter` 仅用来比较同一接缝内的窗口。另有 `boundary` 包含接缝外各一帧的峰值，便于定位边界抖动。可以用 `expectedFrames` 锁定整段输出长度。

@@ -63,6 +63,7 @@ def build(out, workbench, motion, asr, host_source):
                  "RuyiMotion/motion_space.py","RuyiMotion/motion_carried_box.py",
                  "RuyiMotion/motion_reference_profile.py","RuyiMotion/motion_intent.py",
                  "RuyiMotion/motion_phases.py","RuyiMotion/motion_gestures.py","RuyiMotion/motion_time_map.py",
+                 "RuyiMotion/motion_craft.py",
                  "RuyiMotion/motion_time_suggestion.py","RuyiMotion/motion_step.py",
                  "RuyiMotion/motion_queue.py","RuyiMotion/motion_footprint.py","RuyiMotion/motion_pose_pins.py",
                  "RuyiMotion/motion_editor_comparison.py","RuyiMotion/motion_editor_foot_lock.py",

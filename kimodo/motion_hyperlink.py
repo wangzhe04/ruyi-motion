@@ -35,6 +35,7 @@ def audition_support(key):
                                       "motion_scene.py", "motion_space.py"),
                     "singleStepIntent": ("motion_phases.py", "motion_step.py", "motion_intent.py",
                                          "motion_scene.py", "motion_space.py"),
+                    "motionCraft": ("motion_craft.py", "motion_biomechanics.py", "motion_scene.py", "motion_intent.py"),
                     "motionIntent": ("motion_intent.py",)}
     return "motion_audition" in SUBMIT and all(Path(__file__).with_name(name).is_file()
                                                for name in dependencies[key])
@@ -62,6 +63,7 @@ def capabilities():
                                   spaceConstraints=Path(__file__).with_name("motion_space.py").is_file(),
                                   biomechanics=Path(__file__).with_name("motion_biomechanics.py").is_file(),
                                   biomechanicsRepair=Path(__file__).with_name("motion_biomechanics.py").is_file(),
+                                  motionCraft=audition_support("motionCraft"),
                                   motionAudition="motion_audition" in SUBMIT,
                                   carriedBox=audition_support("carriedBox"),
                                   referenceProfile=audition_support("referenceProfile"),
@@ -98,6 +100,9 @@ def sources(args):
     if isinstance(criteria, dict) and isinstance(criteria.get("pinTargets"), dict) and "source" in criteria["pinTargets"]:
         # After the candidates and before a reference, which receipts keep last.
         names.append(criteria["pinTargets"]["source"])
+    if "craft" in args:
+        from motion_craft import sources as craft_sources
+        names.extend(name for name in craft_sources(args["craft"]) if name != args.get("reference"))
     if "reference" in args:
         names.append(args["reference"])
     if "replaceRange" in args:
@@ -373,7 +378,9 @@ def describe(job, operation, args, result, hashes):
                      ("animation.blend", "review.mp4", "motion.json", "report.json"))
     checks = []
     items, seams = [], []
-    inherited = {source_fidelity(home, path, digest) for path, digest in hashes.items()}
+    # Clips that craft only looks at add no data to the output, so they cannot change its fidelity.
+    edited = sources({k: v for k, v in args.items() if k != "craft"})
+    inherited = {source_fidelity(home, path, digest) for path, digest in hashes.items() if path in edited}
     patched = args.get("replaceRange", {}).get("source")
     has_estimated_patch = patched in hashes and source_fidelity(home, patched, hashes[patched]) == "contains_estimated_pose"
     for path in sorted(paths, key=lambda p: p.as_posix()):
@@ -440,6 +447,9 @@ def describe(job, operation, args, result, hashes):
                 if "biomechanics" in result:
                     from motion_biomechanics import compact
                     item["biomechanics"] = compact(result["biomechanics"])
+                if "craft" in result:
+                    from motion_craft import compact as compact_craft
+                    item["craft"] = compact_craft(result["craft"])
                 if "loop" in result:
                     item["loop"] = result["loop"]
                 if "repair" in result:
@@ -574,6 +584,18 @@ def describe(job, operation, args, result, hashes):
                 if status not in ("passed", "failed", "inconclusive"):
                     raise ValueError("Missing hard joint limit measurements")
                 checks.append(dict(name="biomechanics_limits", status=status))
+    if operation in ("motion_analyze", "motion_compose", "motion_loop", "motion_audition"):
+        rows = result["candidates"] if operation == "motion_audition" else [result]
+        if "craft" in args:
+            from motion_craft import verify as verify_craft
+            for row in rows:
+                hard = row.get("status") if operation in ("motion_analyze", "motion_audition") else None
+                verify_craft(args["craft"], row.get("craft"), hard)
+        elif any("craft" in row for row in rows):
+            raise ValueError("Unexpected craft notes")
+        if "craft" in args or any("craft" in phase for phase in args.get("phases", ())):
+            # Never "passed": the notes are for a person or agent who still has to watch the clip.
+            checks.append(dict(name="craft_review", status="not_verified", reason="Advisory notes. Watch the clip."))
     if operation in ("motion_editor_import", "motion_editor_playback"):
         manifest["editor"] = result
         checks.append(dict(name="editor_asset_reload", status="passed"))
@@ -601,6 +623,6 @@ def describe(job, operation, args, result, hashes):
                                                      "loopBlendFrames", "blendFrames", "searchFrames",
                                                      "expectedFrames", "targets", "lockFeet", "repair",
                                                      "repairSeams", "scene", "repairScene", "space",
-                                                     "biomechanics", "repairBiomechanics", "timeMap") if k in args}
+                                                     "biomechanics", "repairBiomechanics", "timeMap", "craft") if k in args}
         manifest["settings"]["unreal"] = result["unreal"]
     return manifest

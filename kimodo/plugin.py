@@ -268,6 +268,10 @@ if (BASE / "motion_biomechanics.py").is_file():
                                      "properties": {"biomechanics": {"required": ["limits"],
                                          "properties": {"limits": {"contains": {
                                              "properties": {"kind": {"const": "hard"}}}}}}}}}]
+if (BASE / "motion_craft.py").is_file():
+    from motion_craft import BRIEF as CRAFT_TYPES, SCHEMA as CRAFT
+    for operation in ("motion_compose", "motion_loop", "motion_analyze"):
+        TOOLS[operation]["inputSchema"]["properties"]["craft"] = CRAFT if operation == "motion_analyze" else CRAFT_TYPES
 TOOLS["kimodo_generate"]["inputSchema"].update({
     "if": {"not": {"anyOf": [dict(required=[k]) for k in ("space", "scene", "biomechanics")]}},
     "then": {"properties": {"quality": {"anyOf": [dict(required=[k]) for k in LIMITS]}}}})
@@ -275,6 +279,8 @@ if "motion_audition" in rlink.SUBMIT:
     from motion_audition import CRITERIA
     audition_inputs = {k: value for k, value in TOOLS["motion_analyze"]["inputSchema"]["properties"].items()
                        if k not in ("source", "startFrame", "endFrame", "priority", "idempotencyKey", "expectedSources")}
+    if "craft" in audition_inputs:
+        audition_inputs["craft"] = CRAFT_TYPES
     if rlink.audition_support("referenceProfile"):
         audition_inputs["reference"] = dict(
             FILE, description="Optional separate approved NPZ on the same rig and sourceFps. Bind its SHA-256 "
@@ -376,18 +382,36 @@ def typed_arguments(value, schema):
     kind = schema.get("type")
     if kind == "integer" and isinstance(value, float) and value.is_integer():
         return int(value)
-    if kind == "array" and "items" in schema:
+    if kind == "array" and "items" in schema and isinstance(value, list):
         return [typed_arguments(item, schema["items"]) for item in value]
-    if kind == "object" and "properties" in schema:
+    if kind == "object" and "properties" in schema and isinstance(value, dict):
         props = schema["properties"]
         return {k: typed_arguments(v, props[k]) if k in props else v for k, v in value.items()}
     return value
+
+
+def checked_craft(args):
+    """Most tools list only the craft types. All of them meet the full rules and answer with the same short errors."""
+    from motion_craft import validate as validate_craft
+    def checked(row, phase=None):
+        if not isinstance(row, dict) or "craft" not in row:
+            return row
+        spec = typed_arguments(row["craft"], CRAFT)
+        validate_craft(spec, phase=phase)
+        return dict(row, craft=spec)
+    args = checked(args)
+    if isinstance(args, dict) and isinstance(args.get("phases"), list):
+        # Real phase bounds are checked with the phases themselves.
+        args = dict(args, phases=[checked(row, (0, 9600)) for row in args["phases"]])
+    return args
 
 
 def call(name, args):
     from jsonschema import validate
     json.dumps(args, allow_nan=False)
     schema = TOOLS[name]["inputSchema"]
+    if "craft" in schema["properties"]:
+        args = checked_craft(args)
     validate(args, schema)
     args = typed_arguments(args, schema)
     if name == "kimodo_info":
@@ -470,6 +494,11 @@ def submit(name, args, expected, job, priority="normal"):
     if "biomechanics" in args:
         from motion_biomechanics import validate as validate_biomechanics
         validate_biomechanics(args["biomechanics"])
+    if "craft" in args:
+        from motion_craft import sources as craft_sources, validate as validate_craft
+        validate_craft(args["craft"])
+        for path in craft_sources(args["craft"]):
+            source(path, {".npz"})
     if name == "kimodo_generate":
         samples = args.get("samples", 1)
         if "promptBatch" in args:

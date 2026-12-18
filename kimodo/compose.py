@@ -341,7 +341,7 @@ def compose(job, args, progress):
         r, scene_repair = repair_scene(r, p, sk, args, support=support if lock_feet else None)
     joint_repair = None
     estimated = False
-    if "biomechanics" in args:
+    if "biomechanics" in args or "craft" in args:
         from motion_quality import estimated_source
         estimated = any(estimated_source(clip["source"]) for clip in edits)
     if args.get("repairBiomechanics"):
@@ -397,7 +397,7 @@ def compose(job, args, progress):
         repair["delivered"] = repair_metrics(delivered, sk, support, ground)
         repair["removedTravelMetres"] = ramp[-1].tolist()
         report["repair"] = repair
-    if any(key in args for key in ("scene", "space", "biomechanics")):
+    if any(key in args for key in ("scene", "space", "biomechanics", "craft")):
         # Read back FK in the output coordinate system, including in-place loops.
         delivered = pose_tracks(values["local_rot_mats"], values["root_positions"], sk, FPS, ground)
         if "scene" in args:
@@ -406,12 +406,21 @@ def compose(job, args, progress):
         if "space" in args:
             import motion_space
             report["space"] = motion_space.measure(delivered, sk, args["space"])
+        accents = ()
+        if "craft" in args:
+            import motion_craft
+            report["craft"] = motion_craft.review(delivered, sk, FPS, args["craft"], ground=ground, scene=args.get("scene"),
+                                                  seams=seams, mode=mode, estimated=estimated)
+            accents = motion_craft.accents(report["craft"])
         if "biomechanics" in args:
             import motion_biomechanics as bio
             report["biomechanics"] = bio.evaluate(delivered, sk, FPS, args["biomechanics"],
-                                                   detail=True, ground=ground, fk=True, estimated=estimated)
+                                                   detail=True, ground=ground, fk=True, estimated=estimated,
+                                                   accents=accents)
             if joint_repair is not None:
                 report["biomechanics"]["repair"] = joint_repair
+        if "craft" in args:
+            motion_craft.finish(report["craft"], motion_craft.hard_status(report))
     with timed(progress, "exportMs"):
         save(job / "edit.json", report)
         if unreal:

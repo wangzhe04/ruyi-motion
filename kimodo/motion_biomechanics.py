@@ -244,7 +244,19 @@ def _checks(policy, angles, steps, fps, offset):
     return rows
 
 
-def _style(activity, style, data, sk, fps, rows, steps, checks, support):
+def _skip(delta, change, windows):
+    """Worst reversal outside declared hits, and second differences with those hits set to zero."""
+    import numpy as np
+    hit = np.zeros(len(delta), dtype=bool)
+    for start, end in windows:
+        hit[max(0, start):max(0, end)] = True
+    hit = hit[:-1] | hit[1:]
+    pair = delta[:-1]*delta[1:]
+    reverse = np.where((pair < 0.) & ~hit, np.minimum(abs(delta[:-1]), abs(delta[1:])), 0.)
+    return float(reverse.max()), int(reverse.argmax()) + 1, np.where(hit & np.isfinite(change), 0., change)
+
+
+def _style(activity, style, data, sk, fps, rows, steps, checks, support, *, accents=()):
     """Transparent editing preferences. These signals never impose implicit hard limits."""
     import numpy as np
     from motion_quality import motion_profile
@@ -255,19 +267,22 @@ def _style(activity, style, data, sk, fps, rows, steps, checks, support):
     worst, spike = 0., None
     roughness = []
     for name, delta in steps.items():
-        reverse = by_name[name]["peakReversalDegrees"]
+        reverse, at = (by_name[name][key] for key in ("peakReversalDegrees", "reversalFrame"))
         if reverse is None:
             continue
+        change = abs(np.diff(delta))
+        if accents:
+            # The measured track keeps its real peaks. A skipped hit can only raise the score.
+            reverse, at, change = _skip(delta, change, accents)
         d = np.abs(delta[np.isfinite(delta)])
         reference = max(1., 4.*float(np.median(d)))
         if reverse-reference > worst:
-            worst, spike = reverse-reference, (name, reference)
-        roughness.append(float(np.nanmean(abs(np.diff(delta)))) * (fps/30.)**2)
+            worst, spike = reverse-reference, (name, reference, reverse, at)
+        roughness.append(float(np.nanmean(change)) * (fps/30.)**2)
     if spike is not None:
-        name, reference = spike
-        row = by_name[name]
+        name, reference, reverse, at = spike
         hints.append(dict(metric=name, kind="soft", status="failed", action="review_reversal",
-                          value=row["peakReversalDegrees"], limit=reference, peakFrame=row["reversalFrame"]))
+                          value=reverse, limit=reference, peakFrame=at))
     deductions["reversals"] = min(30., factor*worst)
     deductions["roughness"] = min(15., factor*float(np.mean(roughness))) if roughness else 0.
     profile = motion_profile(data, sk, fps)
@@ -316,7 +331,7 @@ def _style(activity, style, data, sk, fps, rows, steps, checks, support):
 
 def compact(report):
     fields = ("schema", "activity", "style", "status", "eligible", "score", "hardFailures", "unknownCount",
-              "softWarnings", "highlights", "reason", "sourceStart", "sourceEnd", "repair")
+              "softWarnings", "highlights", "reason", "sourceStart", "sourceEnd", "repair", "accentFrames")
     summary = {k: report[k] for k in fields if k in report}
     summary["support"] = {k: v for k, v in report["support"].items() if k not in ("runs", "truncated")}
     return summary
@@ -345,7 +360,7 @@ def issues(report):
                    frames=None if frame is None else [frame-int(pair), frame+1], action=row["action"])
 
 
-def evaluate(data, sk, fps, policy, *, offset=0, detail=False, ground=None, fk=False, estimated=False):
+def evaluate(data, sk, fps, policy, *, offset=0, detail=False, ground=None, fk=False, estimated=False, accents=()):
     """Evaluate fresh master-space FK. Only pass fk=True immediately after pose_tracks."""
     import numpy as np
     from motion_quality import pose_tracks
@@ -376,7 +391,12 @@ def evaluate(data, sk, fps, policy, *, offset=0, detail=False, ground=None, fk=F
     unknown = [row for row in hard if row["status"] == "inconclusive"]
     status = "failed" if failed else "inconclusive" if unknown else "passed" if hard else "measured"
     if supported:
-        score, hints, deductions = _style(activity, style, data, sk, fps, rows, steps, checks, support)
+        score, hints, deductions = _style(activity, style, data, sk, fps, rows, steps, checks, support,
+                                          accents=[(a-offset, b-offset) for a, b in accents])
+        if accents:
+            for hint in hints:
+                if hint["action"] == "review_reversal":
+                    hint["peakFrame"] += offset
     else:
         score, hints, deductions = None, [], {}
     warnings = [row for row in checks if row["kind"] == "soft" and row["status"] != "passed"] + hints
@@ -392,6 +412,8 @@ def evaluate(data, sk, fps, policy, *, offset=0, detail=False, ground=None, fk=F
                                  yaw="hip_to_shoulder_right_to_left_about_world_Y",
                                  swingTwist="local_neutral_bone_axis_swing_times_twist",
                                  twistRange="[-180,180)", velocity="shortest_step_absolute"))
+    if accents:
+        report["accentFrames"] = [list(row) for row in accents]
     if not supported:
         report["reason"] = "unsupported_human_skeleton"
     elif estimated:
