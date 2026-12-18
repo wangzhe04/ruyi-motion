@@ -19,7 +19,7 @@ RUNTIME = (
     "test_offline.py", "prepare_runtime.py", "requirements-win.txt", "NOTICE.md",
     *("guide/actions/" + group + ".json" for group in ("home",)),
     *("guide/" + topic + ".json" for topic in (
-        "method", "performance", "pose-design", "keyframing", "timing", "contact", "joints", "natural", "character",
+        "common-sense", "objects", "body-facts", "durations", "game-style", "method", "performance", "pose-design", "keyframing", "timing", "contact", "joints", "natural", "character",
         "everyday", "props", "burst", "vehicle", "multi", "acceptance", "review")),
 )
 

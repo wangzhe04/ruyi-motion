@@ -11,7 +11,7 @@ TYPES = ("functional", "everyday", "burst", "locomotion", "loop", "interaction",
 MOVES = ("walk", "run", "jump", "turn", "slide", "fall", "ride")
 ROLES = ("start", "anticipation", "breakdown", "contact", "peak", "release", "settle", "hold", "end")
 GUIDE = Path(__file__).with_name("guide")
-TOPICS = ("method", "performance", "pose-design", "keyframing", "timing", "contact", "joints", "natural", "character",
+TOPICS = ("common-sense", "objects", "body-facts", "durations", "game-style", "method", "performance", "pose-design", "keyframing", "timing", "contact", "joints", "natural", "character",
           "everyday", "props", "burst", "vehicle", "multi", "acceptance", "review")
 _VEHICLE = {"car", "door", "seat", "sill", "wheel", "steering-wheel", "vehicle", "handle", "outer-handle", "inner-handle"}
 _PLACE = re.compile(r"(left-foot|right-foot|left-hand|right-hand|pelvis)(@[a-z0-9][a-z0-9_-]{0,31})?")
@@ -223,7 +223,7 @@ def _read(args, poses, method):
     if objects:
         wanted.append("contact")
     wanted += ["everyday"] if "everyday" in types or method["use"] == "text" else []
-    wanted += ["natural", "timing"]
+    wanted += ["common-sense", "natural", "timing"]
     return list(dict.fromkeys(wanted))[:3]
 
 
