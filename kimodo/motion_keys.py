@@ -112,6 +112,10 @@ PROPERTIES = dict(
     layers=_object(
         breath=_object(amplitudeDegrees=_number(0, 5), periodSeconds=_number(1, 12)),
         settle=dict(type="boolean", description="Small damped follow-through where a movement stops.")),
+    characterScale=_number(.4, 2.5, description="Leg length of the target character relative to the reference, from "
+                                                "motion_editor_inspect or an import result. Default 1. Every position "
+                                                "here stays in real metres of the scene, so hands and feet meet objects "
+                                                "of fixed size on that character."),
     groundMetres=_number(-1000, 1000, description="Height of the floor. Default 0."),
     blender=dict(type="boolean", description="Default false. true adds full.blend and source.fbx, which Blender "
                                              "and Godot imports need."),
@@ -177,6 +181,32 @@ def sound(targets, contacts, reach):
     """Every asked place is met, and no limb gave up more than the tolerance anywhere, asked or not."""
     return (all(row["passed"] for row in (*targets, *contacts))
             and all(row["maxShortfallMetres"] <= TARGET for row in reach))
+
+
+def fit(args):
+    """The same scene seen by the reference skeleton. Importing multiplies the motion by the character's scale."""
+    size = args.get("characterScale", 1.)
+    if size == 1:
+        return args
+
+    def small(value):
+        return [v/size for v in value]
+
+    def limb(row):
+        return dict(row, position=small(row["position"])) if "position" in row else row
+    poses = []
+    for pose in args["poses"]:
+        pose = {k: limb(v) if k in LIMBS or k == "pelvis" else v for k, v in pose.items()}
+        if "lookAt" in pose.get("head", {}):
+            pose["head"] = dict(pose["head"], lookAt=small(pose["head"]["lookAt"]))
+        poses.append(pose)
+    args = dict(args, poses=poses)
+    if "objects" in args:
+        args["objects"] = [dict(row, keys=[limb(key) for key in row["keys"]], **(
+            {"origin": small(row["origin"])} if "origin" in row else {})) for row in args["objects"]]
+    if "groundMetres" in args:
+        args["groundMetres"] = args["groundMetres"]/size
+    return args
 
 
 def length(args):
@@ -301,7 +331,7 @@ def keyframe(job, args, progress):
     _require(base is None or frames <= len(base[1]),
              f"base has {clip and clip['frames']} frames, frames asks for {frames}. Shorten the clip.")
     validate(args, frames)
-    asked, (args, notes) = args, motion_steps.expand(args)
+    asked, (args, notes) = args, motion_steps.expand(fit(args))
     sk = skeleton(77)
     progress("solving bodies, hands and contacts")
     sourced = solver.read_poses(args)
@@ -317,7 +347,7 @@ def keyframe(job, args, progress):
     keys = solver.report(args, values, sk, trace)
     read_back(keys, asked, args, notes, values, sk)
     keys["pins"], keys["segments"] = pins(job.name, asked, frames)
-    if spot := placement(values["root_positions"]):
+    if spot := placement(values["root_positions"], args.get("characterScale", 1.)):
         keys["placement"] = spot
     unreal = args.get("unreal", False)
     inputs = sorted({kind for _, _, kind in sourced.values()} | ({clip["input"]} if clip else set()))
@@ -327,7 +357,7 @@ def keyframe(job, args, progress):
                   metrics=evidence(values, sk, ground=ground, contact_source="authored_and_measured"),
                   profile=motion_profile(values, sk, FPS), keys=keys)
     if "objects" in args:
-        save(job / "objects.json", solver.object_report(args["objects"], frames))
+        save(job / "objects.json", solver.object_report(asked["objects"], frames))
     export(job, motion, sk, report, progress, unreal=unreal, blender=args.get("blender", False))
     return report
 
@@ -337,21 +367,28 @@ def overlaps(args, tracks, sk):
     if "obstacles" not in args:
         return []
     moving = solver.object_tracks(args.get("objects", ()), len(tracks["root_positions"]))
-    return motion_readback.clearance(tracks, sk, args["obstacles"], args["poses"], moving)[:24]
+    return motion_readback.clearance(real(args, tracks), sk, args["obstacles"], args["poses"], moving)[:24]
+
+
+def real(args, tracks):
+    """Joint positions as the character has them in the scene."""
+    size = args.get("characterScale", 1.)
+    return tracks if size == 1 else dict(tracks, posed_joints=tracks["posed_joints"]*size)
 
 
 def read_back(keys, asked, args, notes, values, sk):
     """Say where the body is, where it runs into things and which steps it takes."""
     import motion_keys_solve as solver
     tracks, rows = solver.replay(values, sk), asked["poses"]
-    both = lambda limb: {s: solver.points(tracks, sk, f"{s}-{limb}") for s in ("left", "right")}  # noqa: E731
+    size = asked.get("characterScale", 1.)
+    both = lambda limb: {s: solver.points(tracks, sk, f"{s}-{limb}")*size for s in ("left", "right")}  # noqa: E731
     keys["body"] = motion_readback.describe(
-        tracks, sk, [row["frame"] for row in rows], ground=args.get("groundMetres", 0.), soles=both("foot"),
+        real(asked, tracks), sk, [row["frame"] for row in rows], ground=asked.get("groundMetres", 0.), soles=both("foot"),
         palms=both("hand"), supports=[row.get("support") for row in rows])
     keys["steps"] = [dict(foot=side, frame=row["frame"]) for side, row in motion_steps.landings(args["poses"], rows)]
     warnings = notes
     if "obstacles" in args:
-        keys["clearance"] = overlaps(args, tracks, sk)
+        keys["clearance"] = overlaps(asked, tracks, sk)
         warnings = warnings+motion_readback.warn(keys["clearance"])
         keys["passed"] = keys["passed"] and not keys["clearance"]
         keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})
@@ -363,7 +400,7 @@ def verify(data, args, result):
     import motion_keys_solve as solver
     from compose import skeleton
     keys, count = result["keys"], len(args["poses"])
-    args = motion_steps.expand(args)[0]
+    scene, args = args, motion_steps.expand(fit(args))[0]
     targets, contacts = solver.measure(args, data, skeleton(77), keys["contacts"])
     asked = [(c["joint"], c["startFrame"], c["endFrame"], c.get("object", "world"), c.get("toleranceMetres", PIN))
              for c in args.get("contacts", ())]
@@ -372,7 +409,7 @@ def verify(data, args, result):
         raise ValueError("The report leaves out a requested contact")
     if keys["schema"] != SCHEMA_ID or targets != keys["targets"] or contacts != keys["contacts"]:
         raise ValueError("Key pose measurements do not match the delivered motion")
-    hits = overlaps(args, solver.replay(data, skeleton(77)), skeleton(77))
+    hits = overlaps(scene, solver.replay(data, skeleton(77)), skeleton(77))
     if hits != keys.get("clearance", []):
         raise ValueError("Clearance does not match the delivered motion")
     passed = sound(targets, contacts, keys["reach"]) and not hits

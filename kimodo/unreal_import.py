@@ -91,6 +91,11 @@ def reference(mesh):
     return local, world
 
 
+def proportion(bind, ref):
+    """How much longer the legs of the target are. Travel and height are multiplied by it."""
+    return (bind["pelvis"][0][2] - bind["foot_l"][0][2]) / (ref["Hips"][2] - ref["LeftFoot"][2])
+
+
 def solve(data, local, bind):
     """Retarget global rotation deltas, correcting T/A rest directions from the actual mesh."""
     if data["schema"] != "ruyi.ue.motion.v1" or data["fps"] != 30:
@@ -115,7 +120,7 @@ def solve(data, local, bind):
         raise ValueError("Select an Unreal 5 Manny/Quinn compatible Skeletal Mesh")
     left = sub(bind["thigh_l"][0], bind["thigh_r"][0])
     axis = yaw(math.atan2(left[1], left[0]))
-    ratio = (bind["pelvis"][0][2] - bind["foot_l"][0][2]) / (ref["Hips"][2] - ref["LeftFoot"][2])
+    ratio = proportion(bind, ref)
     if not .25 < ratio < 4:
         raise ValueError("Expected a centimetre-scale humanoid reference pose")
     mapping = {}

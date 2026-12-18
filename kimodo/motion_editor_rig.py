@@ -9,6 +9,7 @@ TRUNK = ("hips", "spine", "spine2", "chest", "neck", "neck2", "head")
 LIMB = ("shoulder", "upperarm", "lowerarm", "hand", "upperleg", "lowerleg", "foot", "toes")
 SIDES = ("left", "right")
 ROLES = TRUNK + tuple(s + limb for s in SIDES for limb in LIMB)
+REFERENCE_LEG = .8557915  # Hip to ankle along the bones of the 77-joint reference, in metres.
 REQUIRED = {"hips", "head"} | {s + limb for s in SIDES for limb in LIMB if limb not in ("shoulder", "toes")}
 
 

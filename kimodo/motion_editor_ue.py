@@ -15,10 +15,10 @@ def execute():
     mesh = ue.load_asset(request["mesh"])
     if not isinstance(mesh, ue.SkeletalMesh):
         raise ValueError("Granted UE mesh was not found")
+    trusted = runpy.run_path(str(Path(__file__).with_name("unreal_import.py")))
     if phase == "create":
         if Path(request["output"]).exists():
             raise ValueError("UE output occupied")
-        trusted = runpy.run_path(str(Path(__file__).with_name("unreal_import.py")))
         sequence = trusted["import_motion"](mesh, tmp / "motion.ue.json", asset_name=name)
     else:
         sequence = ue.load_asset("/Game/RuyiMotion/" + name)
@@ -43,7 +43,9 @@ def execute():
         original = json.loads((tmp / "create.json").read_text("utf8"))["points"]
         if len(points) != len(original) or any(abs(x - y) > .1 for x, y in zip(points, original)):
             raise ValueError("UE pose changed on reload")
-    result = dict(phase=phase, frames=frames, tracks=len(tracks), posesVerified=True, points=points)
+    packet = json.loads((tmp / "motion.ue.json").read_text("utf8"))
+    size = trusted["proportion"](trusted["reference"](mesh)[1], dict(zip(packet["names"], packet["referenceCm"])))
+    result = dict(phase=phase, frames=frames, tracks=len(tracks), posesVerified=True, points=points, scale=size)
     (tmp / (phase + ".json")).write_text(json.dumps(result), "utf8")
 
 

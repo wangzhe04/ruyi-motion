@@ -2,9 +2,9 @@
 import numpy as np
 
 
-def placement(roots):
+def placement(roots, size=1.):
     """Where the body stands at frame 0. Unreal and Godot character assets drop this offset, the others keep it."""
-    x, z = (round(float(v), 4) for v in (roots[0][0], roots[0][2]))
+    x, z = (round(float(v)*size, 4) for v in (roots[0][0], roots[0][2]))
     if abs(x) < .01 and abs(z) < .01:
         return None
     return dict(xMetres=x, zMetres=z, note="Y up, same origin as the objects. Unreal and Godot character imports start "

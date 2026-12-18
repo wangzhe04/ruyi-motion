@@ -180,6 +180,38 @@ class GeometryTests(KeyTests):
         self.assertLess(np.ptp(p[30:46, 1]), 1e-5)
         self.assertGreater(p[16, 0]-p[14, 0], .003)
 
+    def test_a_bigger_character_meets_the_same_scene(self):
+        door = dict(name="door", origin=[.9, 0., .5], keys=[dict(frame=0, degrees=0), dict(frame=39, degrees=40)])
+        poses = [dict(frame=0, pelvis=dict(position=[.5, 1.06, -.2])),
+                 dict(frame=20, pelvis=dict(position=[.4, 1.06, 0.]), leftHand=dict(position=[-.3, 1.2, -.05], space="door"),
+                      rightFoot=dict(position=[.3, 0., .1]), head=dict(lookAt=[.5, 1.4, 3.])),
+                 dict(frame=39, pelvis=dict(position=[.4, 1.06, 0.]))]
+        shelf = dict(name="shelf", boxMin=[-1., 1.5, .4], boxMax=[1., 1.55, .8])
+        args = dict(frames=40, poses=poses, objects=[door], characterScale=1.12, obstacles=[shelf],
+                    contacts=[dict(joint="left-hand", object="door", startFrame=20, endFrame=40)])
+        result, data, tracks = self.author(**args)
+        keys = result["keys"]
+        self.assertTrue(keys["passed"], keys["warnings"])
+        # On the character everything is 1.12 times the master. There the palm is on the real door.
+        moving = solver.object_tracks([door], 40)["door"]
+        palm = solver.points(tracks, SK, "left-hand")*1.12
+        for frame in (20, 30, 39):
+            goal = moving[0][frame] @ np.array([-.3, 1.2, -.05])+moving[1][frame]
+            self.assertLess(np.linalg.norm(palm[frame]-goal), .012)
+        np.testing.assert_allclose(tracks["root_positions"][20]*1.12, [.4, 1.06, 0.], atol=1e-3)
+        self.assertAlmostEqual(keys["placement"]["xMetres"], .5, places=3)
+        self.assertIn("pelvis 1.06 high at x 0.40", keys["body"][1]["body"])
+        self.assertTrue(motion_keys.verify(data, args, result)["passed"])
+        same, _, _ = self.author(frames=30, poses=poses[:1], characterScale=1.)
+        plain, _, _ = self.author(frames=30, poses=poses[:1])
+        self.assertEqual(same["keys"]["body"], plain["keys"]["body"])
+
+    def test_reference_leg_is_the_skeleton_the_masters_use(self):
+        from motion_editor_rig import REFERENCE_LEG, autodetect, frame, indices
+        rest = np.asarray(SK.neutral_joints.tolist(), float)
+        ids = indices(list(NAMES), SK.joint_parents.tolist(), autodetect(list(NAMES)))
+        self.assertAlmostEqual(frame(rest, ids)[1], REFERENCE_LEG, places=6)
+
     def test_obstacles_steps_and_words_come_with_the_result(self):
         both = ["left-foot@ground", "right-foot@ground"]
         walk = [dict(frame=0, name="start", move="walk", support=both, pelvis=dict(position=[0., .985, 0.])),

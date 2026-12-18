@@ -278,12 +278,24 @@ def project_state(alias, grant, ignore=None):
         rig = grant["rig"]
         result["targetRig"] = dict(profile=rig["profile"], mapped=len(rig["mapping"]),
                                    rootMotion=rig["rootMotion"], skinnedMeshes=rig["skinnedMeshes"])
+        if size := character_scale(rig):
+            result["characterScale"] = size
         if rig.get("footLock"):
             result["targetRig"]["footLockEnabled"] = True
         if rig.get("cycleClosure"):
             result["targetRig"]["cycleClosureEnabled"] = True
         result["collections"] = [Path(name).stem for _, name, _ in stamp.get("sets", [])[:16]]
     return result
+
+
+def character_scale(rig):
+    """Leg length against the 77-joint reference, so a motion can be authored to this character's size."""
+    from motion_editor_rig import REFERENCE_LEG, frame, indices, rest_pose
+    try:
+        leg = frame(rest_pose(rig)[0], indices(rig["names"], rig["parents"], rig["mapping"]), rig.get("up", (0., 1., 0.)))[1]
+        return round(float(leg)/REFERENCE_LEG, 4)
+    except (KeyError, ValueError, TypeError, IndexError):
+        return None
 
 
 def inspect_project(alias, asset=None):
@@ -537,13 +549,13 @@ def check_rig_report(rig, result):
         evidence["supportFrames"] = int(count)
 
 
-def start_placement(master):
+def start_placement(master, size=1.):
     """Read the start position only. Masters without a root track have none to report."""
     import numpy as np
     from motion_edit import placement
     try:
         with np.load(master, allow_pickle=False) as data:
-            return placement(data["root_positions"]) if "root_positions" in data.files else None
+            return placement(data["root_positions"], size) if "root_positions" in data.files else None
     except (OSError, ValueError):
         return None
 
@@ -611,10 +623,16 @@ def deliver(job, args, progress):
         editor = dict(project=alias, engine=engine, asset=asset, **claim["file"], targetRevision=claim["target"],
                       frames=request["frames"], fps=30, tracks=int(reloaded["tracks"]), reloaded=True,
                       revision=project_state(alias, grant)["revision"], sampledFrames=request["samples"])
-        # Only these two importers subtract the first root position.
-        if (engine == "ue" or "rig" in grant) and (spot := start_placement(master)):
-            editor["placement"] = dict(spot, note="Put the actor here (Y up, same origin as the objects). "
-                                                  "This asset starts at the actor.")
+        # Only these two importers fit the motion to the character and subtract the first root position.
+        size = reloaded.get("targetRig", {}).get("scale") or reloaded.get("scale")
+        if size and (engine == "ue" or "rig" in grant):
+            editor["characterScale"] = round(float(size), 4)
+            if spot := start_placement(master, float(size)):
+                editor["placement"] = dict(spot, note="Put the actor here (Y up, same origin as the objects). This asset "
+                                                      "starts at the actor." + ("" if abs(size-1) < .03 else
+                                           f" The character is {size:.2f} times the reference and so is the motion. To "
+                                           "touch objects of fixed size, author it with characterScale "
+                                           f"{size:.2f}."))
         if verify_only:
             editor["verifyOnlyId"] = ident
         if "rig" in grant:
