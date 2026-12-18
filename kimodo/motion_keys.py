@@ -48,7 +48,8 @@ SPACE = dict(type="string", maxLength=32, description="world (default), pelvis, 
              "measures from its origin at 0 degrees.")
 # How far a foot on the ground or on a thing tips. In the space of the body it may go any way round.
 TIPS = -60, 75
-SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). Default 0 is natural.")
+SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). Default 0 is natural, "
+                 "also after a key with another value: repeat it to keep the turn.")
 HAND = _object(
     description="position is the centre of the palm, so put it on the handle or rim itself.",
     position=XYZ, space=SPACE, swivelDegrees=SWIVEL, palm=dict(type="string", enum=list(PALMS),
@@ -59,8 +60,8 @@ FOOT = _object(
     description="position is the sole under the ankle. On the ground its y equals groundMetres.",
     position=XYZ, space=SPACE, swivelDegrees=SWIVEL,
     yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Default follows the pelvis."),
-    pitchDegrees=_number(-180, 180, description="+ raises the heel, - raises the toes, -60 to 75. In pelvis or chest "
-                         "space any angle: 0 is the foot of a standing body, -90 the toes up along straight legs held "
+    pitchDegrees=_number(-180, 180, description="+ raises the heel, - raises the toes, -60 to 75. A held "
+                         "foot turns over its ball or heel, which stays in place. In pelvis or chest space any angle: 0 is the foot of a standing body, -90 the toes up along straight legs held "
                          "forward. Such a foot turns with a pelvis that tips over."))
 POSE = _object(
     ["frame"],

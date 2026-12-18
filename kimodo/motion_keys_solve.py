@@ -9,7 +9,7 @@ from compose import FPS, load_clip, promote, skeleton
 from motion_edit import _swing, _unit, edited_indices
 from motion_keys import LIMBS, PIN, SCHEMA_ID, TARGET, implied, shared, sound, supports
 from motion_quality import contact_mask, pose_tracks
-from motion_steps import EASY, STRIDE
+from motion_steps import EASY, HEEL, STRIDE, TOE_AHEAD, TOE_UP, rolled
 
 GRAVITY = 9.81
 ANKLE = .071                                  # ankle height of a flat foot on Kimodo ground
@@ -455,7 +455,7 @@ class State:
 
     def __init__(self, point=None, rotation=None, swivel=None, palm=None, fixed="", free=False, body=False, swings=False):
         self.point, self.rotation, self.swivel = point, rotation, swivel
-        self.palm, self.fixed, self.free, self.body, self.swings = palm, fixed, free, body, swings
+        self.palm, self.fixed, self.free, self.body, self.swings, self.tips = palm, fixed, free, body, swings, False
 
 
 # ---------------------------------------------------------------- solver
@@ -477,7 +477,7 @@ class Solver:
         self.holds = [dict(joint=c["joint"], object=c.get("object", "world"), startFrame=c["startFrame"],
                            endFrame=c["endFrame"], toleranceMetres=c.get("toleranceMetres", PIN), declared="contact")
                       for c in args.get("contacts", ())]
-        self.clamps, self.presets, self.gaits = {}, {}, args.get("gait", ())
+        self.clamps, self.presets, self.gaits, self.rolls = {}, {}, args.get("gait", ()), {}
         for i, row in enumerate(args["poses"]):
             pose = row.get("pose")
             if pose is None and i == 0 and not self.based:
@@ -842,8 +842,11 @@ class Solver:
             if rotation is not None:
                 rotation = (np.tile(rotation, (self.n, 1, 1)) if space is None
                             else space[0] @ (space[0][at].T @ rotation))
-            return State(self.place(row["object"], row["anchor"]), rotation, np.full(self.n, swivel),
-                         np.tile(palm, (self.n, 1)), row["object"])
+            state = State(self.place(row["object"], row["anchor"]), rotation, np.full(self.n, swivel),
+                          np.tile(palm, (self.n, 1)), row["object"])
+            if joint.endswith("foot"):
+                state.at, state.stands = at, self.standing(point, rotation[at], row["object"])
+            return state
         pending = []
         for row in self.windows(joint):
             inside = [f for f in sorted(original) if row["startFrame"] <= f < row["endFrame"] and not original[f][0].free]
@@ -862,7 +865,8 @@ class Solver:
             row, state = last if chained else (dict(row, toleranceMetres=PIN, declared="support"), None)
             state = state or anchored(row, a)
             if b in original and (original[b][0].free or
-                                  np.linalg.norm(original[b][0].point[b]-state.point[b])*self.size > 3*PIN):
+                                  np.linalg.norm(original[b][0].point[b]-state.point[b])*self.size > 3*PIN
+                                  and not self.tipped(joint, state, original, b)):
                 last = None
                 continue
             if chained:
@@ -878,6 +882,8 @@ class Solver:
             inside = [f for f in sorted(original) if a <= f <= b and not original[f][0].free]
             if len(inside) > 1:
                 state.swivel = seen[2][np.clip(np.arange(self.n), inside[0], inside[-1])]
+            if joint.endswith("foot") and not any(g["startFrame"] < b and a < g["endFrame"] for g in self.gaits):
+                self.tip(joint, row, state, original, inside)
             for frame in [f for f in keys if a <= f <= b]:
                 del keys[frame]
             keys[a], keys[b] = (state, "smooth"), (state, "smooth" if mode == "hold" else mode)
@@ -890,6 +896,65 @@ class Solver:
                     state = self.arrived(journey, joint, state, row["object"])
                     keys[final], keys[b] = (state, "smooth"), (state, keys[b][1])
         return keys
+
+    def standing(self, point, rotation, name):
+        """The flat foot that this one is when its heel or toes come down where it stands."""
+        yaw, pitch, _ = Rotation.from_matrix(rotation).as_euler("YXZ", degrees=True)
+        x, y, z = rolled(0., 0., 0., yaw, pitch)
+        low = point[1]-y
+        # Who writes a raised heel with a sole at floor height means toes on the floor, not below it.
+        if name == "world" and abs(low-self.ground) < TOE_UP:
+            low = self.ground
+        return np.array([point[0]-x, low, point[2]-z, yaw, pitch])
+
+    def tipped(self, joint, state, keys, frame):
+        """Pitch and yaw that a pose writes for a held foot, if it names the place where the foot stands or the one that its
+        sole has when the foot tips over the ball or the heel there. Otherwise it is a step."""
+        spec = next((row.get(joint.split("-")[0]+"Foot", {}) for row in self.args["poses"] if row["frame"] == frame and "auto" not in row), {})
+        if not joint.endswith("foot") or "position" not in spec or keys[frame][0].body:
+            return None
+        key, space = keys[frame][0], self.space(state.fixed)
+        point, turned = key.point[frame], key.rotation[frame]
+        if space is not None:
+            back = space[0][state.at] @ space[0][frame].T
+            point, turned = space[1][state.at]+back @ (point-space[1][frame]), back @ turned
+        yaw, pitch, _ = Rotation.from_matrix(turned).as_euler("YXZ", degrees=True)
+        x, y, z, facing, was = state.stands
+        yaw = facing+(yaw-facing+180.) % 360.-180.
+        ball = np.array([x, y, z])+TOE_AHEAD*body(facing)[:, 2]
+        flat = ball-TOE_AHEAD*body(yaw)[:, 2] if pitch >= 0 else np.array([x, y, z])
+        for goal in (state.point[state.at], (x, y, z), rolled(x, y, z, facing, pitch), rolled(*flat, yaw, pitch)):
+            # The height of the sole under a raised heel is a matter of millimetres that nobody writes.
+            if math.hypot(goal[0]-point[0], .5*(goal[1]-point[1]), goal[2]-point[2])*self.size <= 3*PIN:
+                return pitch, yaw
+        return None
+
+    def tip(self, joint, row, state, keys, inside):
+        """A held foot follows the pitch of the poses inside its hold. It turns over the ball or the heel, which stays."""
+        _, _, _, facing, was = state.stands
+        asked = {frame: turn for frame in inside if frame != state.at and (turn := self.tipped(joint, state, keys, frame))}
+        if not any(abs(pitch-was) > .5 for pitch, _ in asked.values()):
+            return
+        asked[state.at] = was, facing
+        level = min(pitch for pitch, _ in asked.values()) >= -.5
+        frames, values, modes = Keys({f: (np.array([pitch, yaw if level else facing]), keys[f][1] if f in keys else "smooth")
+                                      for f, (pitch, yaw) in asked.items()}).rows(self.args, self.n)
+        values = np.array(values)
+        i, moved = follow(frames, np.diff(values, axis=0), modes, self.t)
+        pitch, yaw = (values[i]+moved).T
+        flat, turned, ahead = np.array(state.stands[:3]), body(yaw, pitch), body(yaw)[:, :, 2]
+        ball = flat+TOE_AHEAD*body(facing)[:, 2]
+        places = ball-TOE_AHEAD*ahead
+        point = np.array([rolled(*place, y, p) for place, y, p in zip(places, yaw, pitch)])
+        # The joint of the toes carries a raised heel, the edge of the heel carries raised toes.
+        stands = np.where(pitch[:, None] >= 0., ball+[0., TOE_UP, 0.], places-HEEL*ahead)
+        space = self.space(row["object"])
+        if space is not None:
+            carry, at = space[0] @ space[0][state.at].T, space[1][state.at]
+            point, stands, turned = apply(carry, point-at)+space[1], apply(carry, stands-at)+space[1], carry @ turned
+        state.point, state.rotation, state.tips = point, turned, True
+        row["pivot"], row["stands"], row["heel"] = "ball" if level else "heel" if pitch.max() < .5 else "ball and heel", stands, pitch < 0.
+        self.rolls.setdefault(joint, []).append((row["startFrame"], row["endFrame"], {f: point[f] for f in asked}))
 
     def arrived(self, journey, joint, state, name):
         """Where a journey leaves this foot. On an object it rides along from there."""
@@ -942,8 +1007,10 @@ class Solver:
             self.r[active, knee] = (inv(top) @ mid)[active]
             self.r[active, ankle] = (inv(mid) @ turned)[active]
             toe = SIDES[side]["toe"]
-            bent = active & (pitch > .5)
-            self.r[bent, toe] = matrix(np.radians(np.minimum(pitch, 68.))[:, None]*[-1., 0., 0.])[bent] @ self.r[bent, toe]
+            bent, most = active & (pitch > .5), np.full(self.n, 68.)
+            for a, b, _ in self.rolls.get(side+"-foot", ()):
+                most[a:b] = 75.                      # Toes that carry the body stay flat on the floor.
+            self.r[bent, toe] = matrix(np.radians(np.minimum(pitch, most))[:, None]*[-1., 0., 0.])[bent] @ self.r[bent, toe]
 
     def limb_leg(self, side, local, rotation, origin):
         hip, knee, ankle = SIDES[side]["leg"]
@@ -1018,7 +1085,7 @@ class Solver:
         """Intervals in which a foot changes place on the floor, with distance, start and direction."""
         result, order = {}, sorted(keys)
         for a, b in zip(order, order[1:]):
-            if b-a < 12 or keys[a][1] != "smooth" or any(a < end and start < b for start, end in self.flights):
+            if b-a < 12 or keys[a][1] != "smooth" or keys[a][0] is keys[b][0] and keys[a][0].tips or any(a < end and start < b for start, end in self.flights):
                 continue
             p, q = keys[a][0].point[a], keys[b][0].point[b]
             size = float(np.hypot(*(q-p)[[0, 2]]))
@@ -1496,7 +1563,7 @@ def trace(args, base, n, sourced, tracks, detours=()):
     solver = Solver(args, base, n, sourced, tracks, detours)
     _, p = solver.run()
     return dict(contacts=solver.contacts(), clamps=solver.clamps, lowered=solver.lowered, stepped=solver.stepped, gaze=solver.gaze, path=p,
-                yaw=solver.yaw, lean=solver.lean, share=solver.share,
+                yaw=solver.yaw, lean=solver.lean, share=solver.share, rolls=solver.rolls,
                 pulled=solver.pulled, moved=solver.moved if solver.based else np.ones(n, bool), detours=solver.confirmed,
                 base=(solver.base_r, solver.base_p) if solver.based else None)
 
@@ -1546,6 +1613,8 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
                 continue
             frame = row["frame"]
             goal = world(row[key].get("space", "world"), row[key]["position"], [frame])[0]
+            # A held foot with a raised heel is asked for by the place where it stands.
+            goal = next((at[frame] for a, b, at in (trace["rolls"].get(joint, ()) if trace else ()) if a <= frame < b and frame in at), goal)
             # A body that tips over takes the feet and palms of its own space along.
             leans = trace is not None and row[key].get("space") in ("pelvis", "chest") and trace["share"][frame] > 0
             if leans and key.endswith("Foot"):
@@ -1564,8 +1633,15 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
     pinned = []
     for row in contacts:
         span = np.arange(row["startFrame"], row["endFrame"])
-        drift = np.linalg.norm(track[row["joint"]][span]-world(row["object"], row["anchor"], span), axis=1)*size
-        pinned.append(dict({k: row[k] for k in ("joint", "object", "startFrame", "endFrame", "declared", "toleranceMetres")},
+        if "stands" in row:
+            # What stands is the ball under a raised heel, the heel under raised toes.
+            spec = SIDES[row["joint"].split("-")[0]]
+            heel = tracks["posed_joints"][:, spec["leg"][2]]+apply(tracks["global_rot_mats"][:, spec["leg"][2]], SOLE[0])
+            stood = np.where(row["heel"][:, None], heel, tracks["posed_joints"][:, spec["toe"]])
+            drift = np.linalg.norm(stood[span]-row["stands"][span], axis=1)*size
+        else:
+            drift = np.linalg.norm(track[row["joint"]][span]-world(row["object"], row["anchor"], span), axis=1)*size
+        pinned.append(dict({k: row[k] for k in ("joint", "object", "startFrame", "endFrame", "declared", "toleranceMetres", "pivot") if k in row},
                            anchor=[round(v*size, 9) for v in row["anchor"]],
                            maxDriftMetres=round(float(drift.max()), 6), driftFrame=int(span[drift.argmax()]),
                            passed=bool(drift.max() <= row["toleranceMetres"])))
@@ -1758,9 +1834,25 @@ def report(args, values, sk, trace):
         vital.append(peak)
     feet = {side: points(tracks, sk, side+"-foot") for side in SIDES}
     low = (np.minimum(feet["left"][:, 1], feet["right"][:, 1])-ground)*size
+    toes = np.min([tracks["posed_joints"][:, s["toe"], 1]+apply(tracks["global_rot_mats"][:, s["toe"]], TOE)[:, 1]
+                   for s in SIDES.values()], axis=0)*size-ground*size
     if low.min() < -.01:
         warnings.append((-.5, f"A foot is {-low.min():.2f} m below the floor at frame {int(low.argmin())}. "
                          "Raise its position or set groundMetres."))
+    elif toes.min() < -.01:
+        peak = int(toes.argmin())
+        warnings.append((-.5, f"The toes are {-toes.min():.3f} m below the floor at frame {peak}, because a raised heel turns over the "
+                         f"ball. Raise that foot position by {-toes.min():.3f} m, or list the foot in support with its flat place in "
+                         "the poses around it and change only pitchDegrees."))
+    low = np.minimum(low, toes)
+    for side in SIDES:
+        rows = [(row["frame"], row[side+"Foot"]) for row in args["poses"] if "position" in row.get(side+"Foot", {}) and "auto" not in row]
+        for (a, one), (b, other) in zip(rows, rows[1:]):
+            turn = one.get("swivelDegrees", 0.)
+            if "swivelDegrees" not in other and abs(turn) >= 20 and abs(turn) > 3*(b-a):
+                warnings.append((-.2, f"The {side} knee turns back by {abs(turn):.0f} degrees between frames {a} and {b}, because the "
+                                 f"{side}Foot key at frame {b} has no swivelDegrees, which means 0. Repeat {turn:g} to keep the knee."))
+                break
     for side, foot in feet.items():
         frames = [row["frame"] for i, row in enumerate(args["poses"])
                   if "position" in row.get(side+"Foot", {}) or "pose" in row or i == 0 and "base" not in args]

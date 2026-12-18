@@ -106,12 +106,17 @@ def _foot(place, height, yaw, pitch=0., **more):
 
 def _ankle(foot, pitch=None):
     """Where the ankle is on the floor plan and how high the ball is. The toes or the heel stay exactly where they stand."""
-    roll, turn = math.radians(foot["pitch"] if pitch is None else pitch), math.radians(foot["yaw"])
+    return rolled(foot["place"][0], foot["height"], foot["place"][1], foot["yaw"], foot["pitch"] if pitch is None else pitch)
+
+
+def rolled(x, height, z, yaw, pitch):
+    """The sole under the ankle of a foot that stands flat at x, height, z and then rolls over its ball or heel."""
+    roll, turn = math.radians(pitch), math.radians(yaw)
     if roll >= 0:
         ahead, up = TOE_AHEAD*(1-math.cos(roll))+(ANKLE-TOE_UP)*math.sin(roll), TOE_UP*(1-math.cos(roll))
     else:
         ahead, up = ANKLE*math.sin(roll)-HEEL*(1-math.cos(roll)), 0.
-    return foot["place"][0]+ahead*math.sin(turn), foot["height"]+up, foot["place"][1]+ahead*math.cos(turn)
+    return x+ahead*math.sin(turn), height+up, z+ahead*math.cos(turn)
 
 
 def _key(foot, pitch=None):

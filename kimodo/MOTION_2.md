@@ -728,6 +728,8 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `pose` 一次设定全身。`preset` 可选 `stand`、`relaxed`、`seated`、`crouch`。也可写 `"pose":{"source":"jobs/<作业ID>/motion.npz","frame":42,"bodyPart":"right-arm"}`，取已认可动作中某一帧的关节角度。同一姿势里的其他字段会覆盖它。
 - `name` 写明这个姿势表达什么，会原样出现在报告里。`support` 写承重部位和位置，如 `left-foot@ground`、`pelvis@seat`。相邻两个姿势写了同一部位和同一位置时，该部位在两者之间不滑动。后一个姿势给出新位置时按迈步处理。明确写出的 `contacts` 始终优先。
 - `contacts` 把手或脚固定在地面、世界或移动物体上，窗口为 `[startFrame,endFrame)`。固定点取窗口内第一个给了位置的姿势，没有时取起始帧的实际位置。`objects` 是门、箱子等刚体的参考轨迹，用于跟随，不会出现在预览里，同时写入 `objects.json`，引擎可以用它驱动同一扇门。
+- 踩住的脚可以踮脚或抬脚尖。相邻姿势在同一部位同一位置的 `support` 里，或在同一个 `contacts` 窗口里，只改 `pitchDegrees`：正值绕前脚掌抬脚跟，负值绕脚跟抬脚尖，着地点不动。`position` 写放平时的位置，也可以写脚跟抬起后脚踝正下方的位置，两种都认。踮脚时改 `yawDegrees`，脚绕前脚掌转。`support` 的地点名要一致，`ground` 换成别的名字就算迈步。这样的 `contacts` 带 `pivot`，漂移在真正着地的前脚掌或脚跟上量。
+- `swivelDegrees` 每次都要写。后一个脚的姿势没写就是 0，膝盖会转回去，转得快时 `warnings` 会提示。
 - `ease` 控制到下一个姿势的方式。`smooth` 会带着速度穿过姿势，`hold` 先停留间隔的六成，`accelerate` 和 `decelerate` 适合蓄力与收势。
 - `yawDegrees` 取值 -720 至 720，按写的角度转。0 到 270 转 270 度，0 到 360 转一整圈。只有相差 300 到 360 度、明显跨过接缝的两个角度才走短边，如 350 到 10 转 20 度，-179 到 179 转 2 度。转完一圈后接着数，360 之后再写 0 会倒转一圈。脚的朝向始终走短边。
 - 骨盆的 `pitchDegrees` 和 `rollDegrees` 同样取 -720 至 720，接着数就能翻过头顶。前滚翻写 0、90、180、270、360，后滚翻写到 -360。`rollDegrees` 从 0 到 360 是侧手翻方向的一圈。横躺着沿地面滚，写 `rollDegrees` 90 不变，`pitchDegrees` 转一圈，用 `yawDegrees` 决定头朝哪边。95 到 -90 会照写的角度经直立转回去，`warnings` 会指出该写 270。翻滚中没写 `head` 时，脖子在身体倒过来后不再抬头，需要收下巴时写 `head.pitchDegrees`。
@@ -741,7 +743,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `result.keys.warnings` 列出最多 12 条可直接处理的提示，够不到和穿模在前，表演方面的提醒在后，如「leftHand is 0.04 m out of reach at frame 16 (frames 11 to 59). Move the pelvis or the target.」够不到时不会拉长骨骼，会交付最接近的结果并如实报告。手脚被接触窗口或 `support` 留在原处时，提示会写明是哪个窗口或哪几个姿势。
 - 数值合格但仍值得看的情况也会提示：某个关节一帧内转动超过 45 度，骨盆在地面上快于 3 米每秒，脚没动而骨盆已转开 75 度以上，手掌朝向偏离要求 60 度以上。关节突变的前后两帧会列入 `reviewFrames`。这些提示不影响 `passed`。
 - `targets` 是每个手脚目标的误差，容差 0.02 米。`contacts` 是每个固定窗口的最大漂移，默认容差 0.01 米，`declared` 区分明确接触和由 `support` 推出的接触。任何一项未通过，回执的 `effector_targets` 即为 `failed`。数值从落盘后的文件重新计算。写了 `palm` 的手带有 `palmDegrees`，表示手掌实际朝向与要求相差的角度。位置优先，朝向做不到时保留位置。
-- `reach` 给出受臂长或腿长限制的帧段。任何一段超过 0.02 米，即使没有写目标，`passed` 也是 false，回执的 `limb_reach` 为 `failed`，文件仍会交付。`foot_contacts` 只标记实测着地的脚，以及接触通过、位于地面高度或静止物体上的脚，腾空段内不标记。`minFootHeightMetres` 低于 0 表示穿地，`pelvisLoweredMetres` 是为了让支撑脚够到地面而自动降低骨盆的最大量，包括自动脚步自己的起伏（普通走路 0.02 到 0.05 米），上限 0.08 米。写了 `characterScale` 时，这两个数都要乘以它。到了上限腿仍够不到，就记入 `reach`，`passed` 为 false。
+- `reach` 给出受臂长或腿长限制的帧段。任何一段超过 0.02 米，即使没有写目标，`passed` 也是 false，回执的 `limb_reach` 为 `failed`，文件仍会交付。`foot_contacts` 只标记实测着地的脚，以及接触通过、位于地面高度或静止物体上的脚，腾空段内不标记。`minFootHeightMetres` 低于 0 表示穿地，脚尖也算在内（没被踩住的脚把脚跟抬到 60 度、高度仍写 0 时，脚尖会低 0.01 米，按提示抬高即可），`pelvisLoweredMetres` 是为了让支撑脚够到地面而自动降低骨盆的最大量，包括自动脚步自己的起伏（普通走路 0.02 到 0.05 米），上限 0.08 米。写了 `characterScale` 时，这两个数都要乘以它。到了上限腿仍够不到，就记入 `reach`，`passed` 为 false。
 - `placement` 给出第 0 帧角色该站的位置（米）。导入 UE 和按角色骨架授权的 Godot 项目时，动作从角色所在处开始，不带这个起始坐标：有车、门、椅子时，要把角色放到物体坐标系里的这个位置，否则整段会平移，例如坐不到座椅上。导入 Blender 和没有角色骨架授权的 Godot 项目时，起始坐标已经在动画里，角色留在原点即可，不要再加一次。写了 `characterScale` 时，`placement` 是场景里的真实米数，动画文件里存的是除以它之后的参考体型坐标。`motion_editor_import` 的结果只在需要摆放时带 `placement`。带 `yawDegrees` 时还要把角色绕竖直轴转这个角度：有的角色在自己的场景里本来就站歪了，不转的话走得越远偏得越多。起点就在原点时没有这一项。
 - 用 `kimodo_review` 查看预览，优先看 `reviewFrames`。全部通过只说明手脚位置正确、身体没有穿过给出的障碍物，不能说明表演自然。
 

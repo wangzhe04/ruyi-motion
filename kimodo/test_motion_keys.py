@@ -752,6 +752,78 @@ class GeometryTests(KeyTests):
         away = hand-hand[0]-np.outer((hand-hand[0]) @ chord, chord)
         self.assertTrue(.03 < np.linalg.norm(away, axis=1).max() < .3)
 
+    def heels(self, *turns, at=(-.1, 0, 0), swap=None, **more):
+        """Both feet stand. One of them gets these pitches, ten frames apart, at the same place or where `swap` puts it."""
+        both = ["left-foot@ground", "right-foot@ground"]
+        poses = [{"frame": 10*i, "support": both, "pelvis": {"position": [0, .95, .05]}, "leftFoot": {"position": [.1, 0, 0], "yawDegrees": 0},
+                  "rightFoot": dict(position=list(at if swap is None else swap(v)), yawDegrees=0, pitchDegrees=v)} for i, v in enumerate(turns)]
+        return self.author(poses=poses, **more)
+
+    def test_a_held_foot_turns_over_its_ball_or_heel(self):
+        toe, ankle = solver.SIDES["right"]["toe"], LEG["right"][2]
+
+        def heel(tracks):
+            return tracks["posed_joints"][:, ankle]+solver.apply(tracks["global_rot_mats"][:, ankle], solver.SOLE[0])
+
+        def tip(tracks):
+            return tracks["posed_joints"][:, toe]+solver.apply(tracks["global_rot_mats"][:, toe], solver.TOE)
+        under = lambda v: solver.rolled(-.1, 0., 0., 0., v)  # noqa: E731
+        flat = lambda v: (under(v)[0], 0., under(v)[2])  # noqa: E731
+        held = [dict(joint="right-foot", startFrame=0, endFrame=31)]
+        for swap, more in ((None, {}), (under, {}), (flat, {}), (None, dict(contacts=held)), (under, dict(contacts=held))):
+            result, data, tracks = self.heels(0, 50, 72, 0, swap=swap, **more)
+            keys = result["keys"]
+            self.assertTrue(keys["passed"], keys)
+            self.assertFalse([w for w in keys["warnings"] if "misses" in w or "below" in w], keys["warnings"])
+            np.testing.assert_allclose(tracks["posed_joints"][:, toe], np.tile(tracks["posed_joints"][0, toe], (31, 1)), atol=.0015)
+            np.testing.assert_allclose(heel(tracks)[[0, 10, 20, 30], 1], [0., .151, .192, 0.], atol=.004)
+            self.assertGreater(tip(tracks)[:, 1].min(), -.002)
+            self.assertGreater(keys["minFootHeightMetres"], -.002)
+            row = next(c for c in keys["contacts"] if c["joint"] == "right-foot")
+            self.assertEqual((row["pivot"], row["startFrame"], row["endFrame"]), ("ball", 0, 31))
+        # Toes up: the heel stays.
+        result, _, tracks = self.heels(0, -25, 0)
+        np.testing.assert_allclose(heel(tracks), np.tile(heel(tracks)[0], (21, 1)), atol=.0015)
+        self.assertGreater(tip(tracks)[10, 1], .06)
+        self.assertEqual(next(c for c in result["keys"]["contacts"] if "pivot" in c)["pivot"], "heel")
+        # From a raised heel down to a flat foot, and a real step stays a step.
+        result, _, tracks = self.heels(50, 0, at=under(50))
+        self.assertLess(np.ptp(tracks["posed_joints"][:, toe], axis=0).max(), .002)
+        self.assertAlmostEqual(heel(tracks)[-1, 1], 0., delta=.002)
+        stepped = self.heels(0, 50, swap=lambda v: (-.1, 0, .004*v))[2]
+        self.assertGreater(np.ptp(stepped["posed_joints"][:, toe], axis=0).max(), .05)
+
+    def test_a_raised_heel_turns_about_the_ball_and_rides_along(self):
+        toe, poses = solver.SIDES["right"]["toe"], lambda **more: [  # noqa: E731
+            {"frame": 10*i, "support": ["right-foot@deck"], "pelvis": {"position": [0, .95, .05]}, "leftFoot": {"space": "pelvis", "position": [.1, -.6, -.2]},
+             "rightFoot": dict(more, position=[-.1, 0, 0], yawDegrees=yaw, pitchDegrees=pitch)} for i, (yaw, pitch) in enumerate(((0, 0), (0, 45), (30, 45), (30, 0)))]
+        result, _, tracks = self.author(poses=poses())
+        self.assertTrue(result["keys"]["passed"], result["keys"])
+        self.assertLess(np.ptp(tracks["posed_joints"][:, toe], axis=0).max(), .002)
+        self.assertAlmostEqual(Rotation.from_matrix(tracks["global_rot_mats"][20, LEG["right"][2]]).as_euler("YXZ", degrees=True)[0], 30., delta=.1)
+        deck = dict(name="deck", keys=[dict(frame=0, degrees=0, position=[0, 0, 0]), dict(frame=30, degrees=40, position=[.05, 0, .1])])
+        result, _, tracks = self.author(poses=poses(space="deck"), objects=[deck])
+        self.assertTrue(result["keys"]["passed"], result["keys"])
+        turn, at = solver.object_tracks([deck], 31)["deck"]
+        local = solver.apply(solver.inv(turn), tracks["posed_joints"][:, toe]-at)
+        self.assertLess(np.ptp(local, axis=0).max(), .002)
+
+    def test_a_hold_without_a_new_pitch_is_untouched_and_the_toes_count(self):
+        same = self.heels(20, 20, 20)[0]["keys"]
+        self.assertNotIn("pivot", str(same["contacts"]))
+        low = self.author(poses=[{"frame": f, "support": ["left-foot@ground"], "pelvis": {"position": [0, .95, .05]},
+                                  "rightFoot": {"position": [-.1, 0, .1275], "yawDegrees": 0, "pitchDegrees": 60}} for f in (0, 20)])[0]["keys"]
+        self.assertAlmostEqual(low["minFootHeightMetres"], -.0106, delta=.0005)
+        self.assertRegex(" ".join(low["warnings"]), r"The toes are 0\.011 m below the floor at frame \d+")
+
+    def test_a_knee_that_turns_back_for_want_of_a_number_is_told(self):
+        def poses(frames, **last):
+            return [{"frame": 0, "leftFoot": {"position": [.1, 0, 0], "swivelDegrees": 40}},
+                    {"frame": frames, "leftFoot": dict(last, position=[.1, 0, 0])}]
+        for frames, last, told in ((6, {}, True), (6, dict(swivelDegrees=40), False), (6, dict(swivelDegrees=0), False), (40, {}, False)):
+            text = " ".join(self.author(poses=poses(frames, **last))[0]["keys"]["warnings"])
+            self.assertEqual("The left knee turns back by 40 degrees between frames 0 and 6" in text, told, text)
+
     def test_two_feet_step_one_after_the_other(self):
         result, _, tracks = self.author(frames=41, poses=[
             {"frame": 0}, {"frame": 40, "pose": {"preset": "stand"}, "pelvis": {"position": [.1, 1, .5]}}])
