@@ -1,0 +1,9 @@
+{
+  "benches": "D:/Lab",
+  "motion": "D:/Lab/RuyiMotion",
+  "workbench": "D:/code/ruyi-workbench-oss",
+  "godot": "D:/tools/Godot_v4.7.2-stable_win64.exe",
+  "unreal": "D:/Unreal/UE_5.9",
+  "ffmpeg": "ffmpeg",
+  "port": 18931
+}
