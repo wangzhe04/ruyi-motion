@@ -8,6 +8,7 @@ from compose import FPS, load_clip, promote, skeleton
 from motion_edit import _swing, _unit, edited_indices
 from motion_keys import LIMBS, PIN, SCHEMA_ID, TARGET, implied, shared, sound, supports
 from motion_quality import contact_mask, pose_tracks
+from motion_steps import EASY, STRIDE
 
 GRAVITY = 9.81
 ANKLE = .071                                  # ankle height of a flat foot on Kimodo ground
@@ -422,7 +423,7 @@ class State:
 class Solver:
     def __init__(self, args, base, n, sourced, seen=None, detours=()):
         """seen are the tracks of a delivered file. Then no limb is solved, its distance to the wish is measured."""
-        self.seen, self.detours, self.confirmed = seen, list(detours), []
+        self.seen, self.detours, self.confirmed, self.given, self.again = seen, list(detours), [], base, None
         self.args, self.n, self.sourced, self.based = args, n, sourced, base is not None
         # The scene is in real metres, the solver works in those of the reference skeleton.
         self.size = args.get("characterScale", 1.)
@@ -787,7 +788,11 @@ class Solver:
         pending = []
         for row in self.windows(joint):
             inside = [f for f in sorted(original) if row["startFrame"] <= f < row["endFrame"] and not original[f][0].free]
-            pending.append((row, anchored(row, inside[0] if inside else row["startFrame"])))
+            at = inside[0] if inside else row["startFrame"]
+            if joint.endswith("foot"):
+                # What begins during planned steps and outlasts them is meant for the place where they arrive.
+                at = next((g["endFrame"] for g in self.gaits if g["startFrame"] < row["startFrame"] < g["endFrame"] < row["endFrame"]-1), at)
+            pending.append((row, anchored(row, at)))
         # Matching support holds a part until a pose gives it a new place. That is a step, not a slide.
         last = None
         for row in implied(self.args):
@@ -817,7 +822,22 @@ class Solver:
             for frame in [f for f in keys if a <= f <= b]:
                 del keys[frame]
             keys[a], keys[b] = (state, "smooth"), (state, "smooth" if mode == "hold" else mode)
+            for journey in self.gaits if joint.endswith("foot") and row["declared"] == "contact" else ():
+                # Planned steps go on through a contact. After them the foot stands where they left it.
+                first, final = journey["startFrame"], journey["endFrame"]
+                if a < final <= b:
+                    if first > a:
+                        keys[first] = state, "smooth"
+                    state = self.arrived(journey, joint, state, row["object"])
+                    keys[final], keys[b] = (state, "smooth"), (state, keys[b][1])
         return keys
+
+    def arrived(self, journey, joint, state, name):
+        """Where a journey leaves this foot. On an object it rides along from there."""
+        x, low, z, yaw, roll = journey["feet"][joint.split("-")[0]][-1]
+        at, turned, space = journey["endFrame"], body(yaw, roll), self.space(name)
+        turned = np.tile(turned, (self.n, 1, 1)) if space is None else space[0] @ (space[0][at].T @ turned)
+        return State(self.place(name, self.local(name, np.array([x, low, z]), at)), turned, state.swivel, fixed=name)
 
     def legs(self):
         poses = self.args["poses"]
@@ -887,13 +907,15 @@ class Solver:
             turned = np.tile(turned, (self.n, 1, 1)) if space is None else space[0] @ (space[0][frame].T @ turned)
             return State(point, turned, np.full(self.n, -s*np.radians(spec.get("swivelDegrees", 0.))),
                          body=name in ("pelvis", "chest"))
-        if i in self.presets:
-            x, z, yaw = self.presets[i]["feet"][0 if side == "left" else 1]
+        legs = i in self.sourced and self.covers(i, SIDES[side]["leg"][0])
+        if i in self.presets or not (i or self.based or legs):
+            # Without a base, a first pose that says nothing about the legs stands.
+            x, z, yaw = self.presets.get(i, preset("stand"))["feet"][0 if side == "left" else 1]
             point = self.p[frame]+self.heading[frame] @ [x, 0., z]
             point[1] = self.ground
             turned = body(self.yaw[frame]+yaw)
             return State(np.tile(point, (self.n, 1)), np.tile(turned, (self.n, 1, 1)), np.zeros(self.n))
-        if i in self.sourced and self.covers(i, SIDES[side]["leg"][0]):
+        if legs:
             local, origin, _ = self.sourced[i]
             if self.whole(i):
                 turned = Rotation.from_matrix(local[0]).as_euler("YXZ", degrees=True)[0]
@@ -1084,22 +1106,33 @@ class Solver:
         turned = turned @ body(0., pitch)
         tilt = np.degrees(np.arcsin(np.clip(-turned[:, 1, 2], -1., 1.)))
         for journey in self.gaits:
-            # Planned steps know how the foot rolls. Only a contact of the caller keeps it somewhere else.
+            # Planned steps know how the foot rolls. A contact that they cannot keep is measured and fails, the foot never
+            # jumps back and forth between the two.
             x, low, z, yaw, roll = np.array(journey["feet"][side]).T
-            span = np.arange(journey["startFrame"], journey["endFrame"]+1)
-            mine = ~np.any([(row["startFrame"] <= span) & (span < row["endFrame"]) for row in self.windows(side+"-foot")
-                            if row["declared"] == "contact"] or [np.zeros(len(span), bool)], axis=0)
-            point[span[mine]] = np.stack((x, low, z), axis=1)[mine]
-            turned[span[mine]], tilt[span[mine]] = body(yaw, roll)[mine], roll[mine]
+            span = slice(journey["startFrame"], journey["endFrame"]+1)
+            point[span], turned[span], tilt[span] = np.stack((x, low, z), axis=1), body(yaw, roll), roll
         grip = np.array([0. if s.free else 1. for s in states])
         return point, turned, swivel, grip[i]+(grip[after]-grip[i])*w, tilt
 
     def drop(self, plans):
         """Lower the pelvis a little where a planted foot would otherwise pull the knee straight."""
-        self.lowered, self.pulled = np.zeros(self.n), ("", 0)
+        self.lowered, self.pulled, self.stepped = np.zeros(self.n), ("", 0), np.zeros(self.n)
+        for journey in self.gaits:
+            first, final, lowered = journey["startFrame"], journey["endFrame"], journey["lowered"]
+            self.stepped[first:final+1] = np.maximum(self.stepped[first:final+1], lowered)
+            # The body sinks towards the height at which the steps begin, and rises again from the one at which they end.
+            frames = [0, *(row["frame"] for row in self.args["poses"]), self.n-1]
+            before, after = max(f for f in frames if f <= first), min(f for f in frames if f >= final)
+            before = max((f for f in frames if f < first), default=before)
+            after = min((f for f in frames if f > final), default=after)
+            for far, near, depth in ((before, first, lowered[0]), (after, final, lowered[-1])):
+                span = np.arange(min(far, near), max(far, near)+1)
+                if len(span) > 1:
+                    self.stepped[span] = np.maximum(self.stepped[span], depth*ease(np.abs(span-far)/abs(near-far)))
         if self.based:
             return
-        needed = np.zeros(self.n)
+        # The steps have already taken their part of what a body may give up.
+        needed, room = np.zeros(self.n), MAX_DROP-self.stepped
         for side, (point, turned, _, _, pitch) in plans.items():
             hip, knee, ankle = SIDES[side]["leg"]
             target = point.copy()
@@ -1109,7 +1142,7 @@ class Solver:
             full = .99*(np.linalg.norm(self.rest[knee])+np.linalg.norm(self.rest[ankle]))
             gap = start-target
             level = np.sqrt(np.maximum(0., full**2-gap[:, 0]**2-gap[:, 2]**2))
-            pull = np.where(speed < .1, np.clip(gap[:, 1]-level, 0., MAX_DROP), 0.)
+            pull = np.where(speed < .1, np.clip(gap[:, 1]-level, 0., room), 0.)
             for a, b in self.flights:
                 pull[a:b+1] = 0.
             if pull.max() > needed.max():
@@ -1122,6 +1155,7 @@ class Solver:
             drop[:-k] = np.maximum(drop[:-k], weight*needed[k:])
         for a, b in self.flights:
             drop[a:b+1] = 0.
+        drop = np.minimum(drop, room)
         self.p[:, 1] -= drop
         self.lowered = drop
 
@@ -1250,21 +1284,20 @@ class Solver:
         return asked | ~active
 
     def detoured(self, side):
-        """Frames in which the delivered arm really swings over the way the report says. Only those are confirmed."""
-        frames, local, free = np.zeros(self.n, bool), self.seen["local_rot_mats"][:, list(SIDES[side]["arm"])], 0
-        for a, b in sorted((row["startFrame"]-1, row["endFrame"]) for row in self.detours if row["joint"] == side+"-hand"):
-            if not free <= a < b-1 < self.n-1:
-                continue
-            # Whatever speed it left and arrived with, all between lies on one curve that only two speeds bend.
-            u = np.arange(b-a+1)[:, None]/(b-a)
-            bent = (vector(inv(local[a]) @ local[a:b+1])
-                    - vector(inv(local[a]) @ local[b])*(u*u*(3.-2.*u))[:, None]).reshape(b-a+1, -1)
-            ways = np.hstack((u*(1.-u)**2, -u*u*(1.-u)))*(b-a)
-            speeds = np.linalg.lstsq(ways, bent, rcond=None)[0]
-            most = np.degrees(np.linalg.norm(speeds.reshape(-1, 3), axis=1)).max() if b-a > 2 else 0.
-            if np.abs(ways @ speeds-bent).max() < 2e-3 and most < 8.5:
-                frames[a+1:b], free = True, b
-                self.confirmed.append(dict(joint=side+"-hand", startFrame=a+1, endFrame=b))
+        """Frames in which the arm swings over directly, as the report says. Solving the request again decides it: there the
+        straight way has to whirl the arm by the same rule, and the delivered arm has to take the very same way over."""
+        frames, claims = np.zeros(self.n, bool), [row for row in self.detours if row["joint"] == side+"-hand"]
+        if not claims:
+            return frames
+        if self.again is None:
+            self.again = Solver(self.args, self.given, self.n, self.sourced)
+            self.again.run()
+        ids = list(SIDES[side]["arm"])
+        for row in self.again.detours:
+            span = slice(row["startFrame"], row["endFrame"])
+            if row in claims and np.abs(self.seen["local_rot_mats"][span][:, ids]-self.again.r[span][:, ids]).max() < 1e-3:
+                frames[span] = True
+                self.confirmed.append(dict(row))
         return frames
 
     def over(self, local, a, b):
@@ -1388,10 +1421,11 @@ def solve(args, base, n, sourced):
 
 
 def trace(args, base, n, sourced, tracks, detours=()):
-    """What the request wished for and how far the delivered file stays from it. Quick, because nothing is solved."""
+    """What the request wished for and how far the delivered file stays from it. Quick, because nothing is solved,
+    unless the report claims that an arm took a detour."""
     solver = Solver(args, base, n, sourced, tracks, detours)
     _, p = solver.run()
-    return dict(contacts=solver.contacts(), clamps=solver.clamps, lowered=solver.lowered, gaze=solver.gaze, path=p,
+    return dict(contacts=solver.contacts(), clamps=solver.clamps, lowered=solver.lowered, stepped=solver.stepped, gaze=solver.gaze, path=p,
                 pulled=solver.pulled, moved=solver.moved if solver.based else np.ones(n, bool), detours=solver.confirmed,
                 base=(solver.base_r, solver.base_p) if solver.based else None)
 
@@ -1631,6 +1665,12 @@ def report(args, values, sk, trace):
                          f"while the {joint.replace('-', ' ')} still stands at frame {frame}. " + (
                              held+", or lower the pelvis key." if held else
                              "Let it step earlier, shorten the step or lower the pelvis key.")))
+    stepped = trace["stepped"]*size
+    if stepped.max(initial=0.) > EASY*size:
+        peak = int(stepped.argmax())
+        warnings.append((-.15, f"The pelvis sinks {stepped[peak]:.2f} m at frame {peak}, because the planned steps reach far "
+                         f"there. An ordinary walk takes {.02*size:.2f} to {.05*size:.2f} m. Place the feet nearer to the body, or give the way more frames."))
+        vital.append(peak)
     feet = {side: points(tracks, sk, side+"-foot") for side in SIDES}
     low = (np.minimum(feet["left"][:, 1], feet["right"][:, 1])-ground)*size
     if low.min() < -.01:
@@ -1641,7 +1681,8 @@ def report(args, values, sk, trace):
                   if "position" in row.get(side+"Foot", {}) or "pose" in row or i == 0 and "base" not in args]
         for a, b in zip(frames, frames[1:]):
             far = float(np.hypot(*(foot[b]-foot[a])[[0, 2]]))
-            if far > (1.5 if {a, b} & placed else .95) and not any(f["startFrame"] < b and a < f["endFrame"] for f in args.get("ballistic", ())):
+            # A foot passes the other one, so in planned steps it travels twice the length of a step.
+            if far > (2*STRIDE+.1 if {a, b} & placed else .95) and not any(f["startFrame"] < b and a < f["endFrame"] for f in args.get("ballistic", ())):
                 warnings.append((-.3, f"The {side} foot travels {far*size:.2f} m in one step between frames {a} and {b}. "
                                  "Add poses with shorter steps."))
     for i, point in trace["gaze"].items():
@@ -1679,5 +1720,5 @@ def report(args, values, sk, trace):
     named = [{k: row[k] for k in ("frame", "name", "support") if k in row} for row in args["poses"] if "auto" not in row]
     return dict(schema=SCHEMA_ID, poses=named, passed=sound(targets, contacts, clamped),
                 warnings=[text for _, text in warnings[:10]], targets=targets, contacts=contacts, reach=clamped,
-                ballistic=flights, pelvisLoweredMetres=round(float(lowered.max(initial=0.)), 4),
+                ballistic=flights, pelvisLoweredMetres=round(float((lowered+stepped).max(initial=0.)), 4),
                 minFootHeightMetres=round(float(low.min()), 4), reviewFrames=frames)

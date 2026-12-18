@@ -182,6 +182,32 @@ class PlanTest(unittest.TestCase):
         self.assertIn("Set move", advice({}, {}))
         self.assertIsNone(advice(dict(move="walk"), {}))
 
+    def test_advice_on_move_knows_flights_and_the_way_behind(self):
+        def advice(*rows):
+            return next(g["do"] for g in plan(list(rows))["gaps"] if g["kind"] == "long_travel")
+        # The second pose walks on itself, so it needs its move as well.
+        text = advice(pose(0, "start", GROUND, pelvis=[0, 1, 0]), pose(45, "corner", GROUND, pelvis=[0, 1, 1.5], move="walk"),
+                      pose(90, "end", GROUND, pelvis=[1.5, 1, 1.5]))
+        self.assertIn("Put move=walk on 'start' too", text)
+        self.assertNotIn("not on", text)
+        # Nobody walks through the air.
+        text = advice(pose(0, "take off", [], pelvis=[0, 1, 0]), pose(12, "land", GROUND, pelvis=[0, 1, 1.], move="walk"),
+                      pose(70, "end", GROUND, pelvis=[0, 1, 3]))
+        self.assertNotIn("move=walk", text)
+        self.assertIn("move=jump", text)
+        # Both feet may carry at the take-off and at the landing. The ballistic window still says what lies between.
+        rows = [pose(0, "stand", GROUND, pelvis=[0, 1, 0]), pose(10, "take off", GROUND, pelvis=[0, .85, 0]),
+                pose(22, "land", GROUND, pelvis=[0, .85, .8], move="walk"), pose(80, "end", GROUND, pelvis=[0, 1, 2.8])]
+        gap = next(g for g in plan(rows, ballistic=[dict(startFrame=10, endFrame=22)])["gaps"] if g["kind"] == "long_travel")
+        self.assertNotIn("move=walk", gap["do"])
+        # Nobody reads the base here, so it may well walk by itself.
+        gap = next(g for g in plan(rows, base=dict(source="jobs/a/motion.npz"))["gaps"] if g["kind"] == "long_travel")
+        self.assertFalse(gap["must"])
+        self.assertIn("by itself", gap["do"])
+        # What another tool has to refuse does not stop the planner.
+        for odd in (None, 3, [None], [dict(startFrame="a")]):
+            plan(rows, ballistic=odd)
+
     def test_getting_up_leaves_no_foot_behind(self):
         def rise(z, height=1.):
             return "limb_left_behind" in kinds(plan([
@@ -198,6 +224,8 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(stand(.95))
         self.assertFalse(stand(.99))
         self.assertFalse(stand(.95, "屈膝准备"))
+        # The height it recommends itself for the widest point of a step.
+        self.assertFalse(stand(.97))
         self.assertTrue(stand(1.06, characterScale=1.12))
         self.assertFalse(stand(1.11, characterScale=1.12))
 

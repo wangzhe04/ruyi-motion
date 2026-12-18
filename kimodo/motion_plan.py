@@ -149,8 +149,21 @@ def _supports(pose):
     return {t.partition("@")[0] for t in pose["support"]}
 
 
-def _pair(a, b):
-    """Missing poses between two consecutive key poses."""
+def _flights(args):
+    """The ballistic windows of motion_keyframe, as far as they can be read. Its own check names what is wrong in them."""
+    rows = args.get("ballistic")
+    return [f for f in rows if isinstance(f, dict) and all(type(f.get(k)) is int for k in ("startFrame", "endFrame"))] if isinstance(rows, list) else []
+
+
+def _onward(b, c):
+    """Does the body travel or turn after pose b as well?"""
+    way = math.dist(b["pelvis"][::2], c["pelvis"][::2]) if "pelvis" in b and "pelvis" in c else 0.
+    return way >= .1 or abs(c.get("yawDegrees", 0)-b.get("yawDegrees", c.get("yawDegrees", 0))) >= 20
+
+
+def _pair(a, b, onward=False, flies=False, based=False):
+    """Missing poses between two consecutive key poses. onward tells whether the body travels on after the second, flies
+    whether a ballistic window lies between them, based whether they edit a clip that may walk by itself."""
     before, after, span, found = _sets(a), _sets(b), b["frame"]-a["frame"], []
     move = a.get("move")
     travels = move in ("walk", "run", "slide", "ride")
@@ -181,8 +194,12 @@ def _pair(a, b):
         if flat > TRAVEL_METRES and not move:
             late = b.get("move") in ("walk", "run", "slide", "jump")
             add("long_travel", f"The pelvis moves {flat:.2f} m with no steps planned.",
+                f"The body is in the air here. Set move=jump or move=fall on '{a['name']}'." if airborne or flies else
+                "If the base clip walks here by itself, nothing is missing. Otherwise set move=walk on the first pose." if based else
+                f"move says how the body leaves a pose. Put move={b['move']} on '{a['name']}' too. '{b['name']}' keeps its "
+                "own for the way that follows." if late and onward else
                 f"move says how the body leaves a pose. Put move={b['move']} on '{a['name']}', not on '{b['name']}'." if late else
-                "Set move (walk, run, slide, jump) on the first pose, or add the stepping poses.")
+                "Set move (walk, run, slide, jump) on the first pose, or add the stepping poses.", must=not based)
         if move == "walk" and flat > TRAVEL_METRES and "yawDegrees" in a and "yawDegrees" in b:
             heading = math.degrees(math.atan2(d[0], d[2]))
             off = min(abs((heading-y+180) % 360-180) for y in (a["yawDegrees"], b["yawDegrees"]))
@@ -364,7 +381,7 @@ def _half_squat(poses):
     """Upright poses a few centimetres low. 0.95 m bends both knees by 43 degrees, a relaxed stand by 5 to 18."""
     feet = {"left-foot@ground", "right-foot@ground", "left-foot", "right-foot"}
     rows = [p for p in poses if p["support"] and set(p["support"]) <= feet and len(p["support"]) == 2 and "pelvis" in p
-            and .9 <= p["pelvis"][1] < .975 and p.get("move") not in ("walk", "run") and not _LOW.search(p["name"])]
+            and .9 <= p["pelvis"][1] < .965 and p.get("move") not in ("walk", "run") and not _LOW.search(p["name"])]
     if len(rows) < 2:
         return []
     return [dict(kind="half_squat", between=None, frames=[p["frame"] for p in rows][:8], must=False, suggestedFrame=None,
@@ -482,7 +499,9 @@ def plan(args):
     poses = [_plain(p) for p in given]
     args = dict(args, poses=poses)
     validate(args)
-    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_types(args, poses)+_even(args, poses)+_half_squat([dict(p, pelvis=[v/args.get("characterScale", 1.) for v in p["pelvis"]]) if "pelvis" in p else p for p in poses])
+    gaps = [row for i, (a, b) in enumerate(zip(poses, poses[1:])) for row in _pair(
+        a, b, i+2 < len(poses) and _onward(b, poses[i+2]), any(
+            f["startFrame"] < b["frame"] and a["frame"] < f["endFrame"] for f in _flights(args)), "base" in args)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_types(args, poses)+_even(args, poses)+_half_squat([dict(p, pelvis=[v/args.get("characterScale", 1.) for v in p["pelvis"]]) if "pelvis" in p else p for p in poses])
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))

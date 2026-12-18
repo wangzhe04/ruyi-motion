@@ -228,6 +228,296 @@ class WalkTests(KeyTests):
         self.assertFalse([text for text in result["keys"]["warnings"] if "rhythm" in text])
 
 
+def seen(tracks, args, air=()):
+    """What a viewer notices: how far the pelvis sinks below its poses, the fastest joint and the fastest foot."""
+    height, frames = tracks["root_positions"][:, 1], [row["frame"] for row in args["poses"]]
+    sunk = np.interp(np.arange(len(height)), frames, [row["pelvis"]["position"][1] for row in args["poses"]])-height
+    for a, b in air:
+        sunk[a:b+1] = 0.
+    return dict(sunk=float(sunk.max()), joint=float(rotation_steps(tracks["local_rot_mats"][:, solver.BODY]).max()),
+                foot=max(float(np.linalg.norm(np.diff(solver.points(tracks, SK, side+"-foot"), axis=0), axis=1).max()) for side in LEG))
+
+
+class ReviewTests(KeyTests):
+    """Findings of the independent review of the planned steps. Each is judged by what is seen, not by `passed` alone."""
+
+    def walked(self, *poses, upright=.06, joint=40., foot=.25, **more):
+        args = dict(poses=list(poses), **more)
+        result, data, tracks = self.author(**copy.deepcopy(args))
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+        self.assertTrue(motion_keys.verify(data, args, json.loads(json.dumps(result)))["passed"])
+        look = seen(tracks, args, [(row["startFrame"], row["endFrame"]) for row in more.get("ballistic", ())])
+        self.assertLess(look["sunk"], upright)
+        self.assertLess(look["joint"], joint)
+        self.assertLess(look["foot"], foot)
+        for row in args["poses"]:
+            self.assertAlmostEqual(tracks["root_positions"][row["frame"], 1], row["pelvis"]["position"][1], delta=.04)
+        return result["keys"], tracks
+
+    def test_there_and_back_stops_and_stays_upright(self):
+        for name, poses in (("a little back", (pose(0, move="walk"), pose(50, z=1.5, move="walk"), pose(80, z=1.1))),
+                            ("further back", (pose(0, move="walk"), pose(60, z=2., move="walk"), pose(95, z=1.4))),
+                            ("turned home", (pose(0, move="walk"), pose(60, z=2., move="walk"), pose(150, z=0., yaw=180.))),
+                            ("drifts at the turn", (pose(0, move="walk"), pose(60, z=2., move="walk"), pose(90, z=2.05, move="walk"),
+                                                    pose(135, z=1.2))),
+                            ("drifts back", (pose(0, move="walk"), pose(50, z=1.5, move="walk"), pose(58, z=1.45, move="walk"),
+                                             pose(66, z=1.4, move="walk"), pose(90, z=1.)))):
+            with self.subTest(name):
+                keys, tracks = self.walked(*poses)
+                turn = poses[1]["frame"]
+                # Both feet stand where the way turns, and nobody walks on past it.
+                for side in LEG:
+                    foot = solver.points(tracks, SK, side+"-foot")
+                    self.assertLess(np.linalg.norm(foot[turn+1]-foot[turn]), .002)
+                    self.assertAlmostEqual(foot[turn, 2], poses[1]["pelvis"]["position"][2], delta=.02)
+                self.assertFalse([text for text in keys["warnings"] if "in one step" in text or "m/s" in text], keys["warnings"])
+
+    def test_walking_on_sideways_stops_between(self):
+        _, tracks = self.walked(pose(0, move="walk"), pose(50, z=1.5, move="walk"), pose(120, x=1., z=1.5))
+        for side in LEG:
+            foot = solver.points(tracks, SK, side+"-foot")
+            self.assertLess(np.linalg.norm(foot[51]-foot[50]), .002)
+
+    def test_a_foot_on_its_toes_goes_back_without_scraping(self):
+        _, tracks = self.walked(pose(0, move="walk"), pose(50, z=1.5, end="left", move="walk"), pose(90, z=.8))
+        for side in LEG:
+            self.assertLess(slip(tracks, side), .003)
+
+    def test_turning_round_at_the_end_whips_no_leg(self):
+        for frames, far in ((56, 2.), (66, 2.), (118, 4.)):
+            with self.subTest(frames=frames, metres=far):
+                self.walked(pose(0, move="walk"), pose(frames, z=far, yaw=180.), joint=32., upright=solver.MAX_DROP)
+
+    def test_a_turn_back_on_the_spot_stops_between(self):
+        _, tracks = self.walked(pose(0, move="turn"), pose(40, yaw=90., move="turn"), pose(80, yaw=0.))
+        for side in LEG:
+            self.assertAlmostEqual(heading(tracks, LEG[side][2])[40], 90., delta=8.)
+
+    def test_uneven_stretches_get_even_steps(self):
+        for poses in ((pose(0, move="walk"), pose(70, z=1.2, move="walk"), pose(110, z=3.2)),
+                      (pose(0, move="walk"), pose(45, z=1.6, move="walk"), pose(120, z=2.8))):
+            with self.subTest(frames=poses[1]["frame"]):
+                keys, tracks = self.walked(*poses)
+                falls = [solver.points(tracks, SK, row["foot"]+"-foot")[row["frame"], 2] for row in keys["steps"]]
+                self.assertLess(np.diff([0., *falls]).max(), motion_steps.STRIDE)
+        # Around a corner the curve and its progress differ most. No step takes more than its share of the way.
+        keys, tracks = self.walked(pose(0, move="walk"), pose(50, z=1.5, move="walk"), pose(100, 1.5, 1.5, 90.))
+        way = np.r_[0., np.cumsum(np.linalg.norm(np.diff(tracks["root_positions"][:, [0, 2]], axis=0), axis=1))]
+        self.assertLess(np.diff(way[[0, *(row["frame"] for row in keys["steps"])]]).max(), .6)
+
+    def test_feet_that_stand_too_far_away_are_no_pass(self):
+        place = lambda x, z: dict(position=[x, 0., z])  # noqa: E731
+        for name, left, right in (("both ahead", 2.5, 2.5), ("wide stride", 2.45, 1.55)):
+            with self.subTest(name):
+                args = dict(poses=[pose(0, move="walk"), pose(60, z=2., leftFoot=place(.1, left), rightFoot=place(-.1, right))])
+                result, data, tracks = self.author(**args)
+                keys = result["keys"]
+                self.assertFalse(keys["passed"])
+                self.assertFalse(motion_keys.verify(data, args, json.loads(json.dumps(result)))["passed"])
+                self.assertLess(seen(tracks, args)["sunk"], solver.MAX_DROP+.005)
+                self.assertGreater(keys["pelvisLoweredMetres"], .07)
+                self.assertTrue(any("sinks" in text for text in keys["warnings"]), keys["warnings"])
+
+    def test_what_the_walk_takes_still_counts_after_it(self):
+        place = lambda x, z: dict(position=[x, 0., z])  # noqa: E731
+        args = dict(poses=[pose(0, move="walk"), pose(60, z=2., leftFoot=place(.1, 2.3), rightFoot=place(-.1, 1.7)), pose(76, z=2.)])
+        result, _, tracks = self.author(**args)
+        sunk = 1.-tracks["root_positions"][:, 1]
+        self.assertLess(sunk.max(), solver.MAX_DROP+.002)
+        self.assertGreater(sunk[61:70].min(), .02)
+        self.assertAlmostEqual(result["keys"]["pelvisLoweredMetres"], sunk.max(), delta=.004)
+
+    def test_the_report_counts_what_the_steps_take(self):
+        keys, tracks = self.walked(pose(0, move="walk"), pose(60, z=2.))
+        self.assertAlmostEqual(keys["pelvisLoweredMetres"], 1.-tracks["root_positions"][:, 1].min(), delta=.004)
+
+    def test_a_walk_after_a_flight_starts_where_it_landed(self):
+        air = [dict(startFrame=10, endFrame=22)]
+        low = lambda frame, **more: dict(pose(frame, **more), pelvis=dict(position=[0., .85, more.get("z", 0.)], yawDegrees=more.get("yaw", 0.)))  # noqa: E731
+        for name, poses, flights in (
+                ("stand between", (pose(0), low(10), low(22, z=.8), pose(34, z=.8, move="walk"), pose(94, z=2.8)), air),
+                ("straight on", (pose(0), low(10), low(22, z=.8, move="walk"), pose(84, z=2.8)), air),
+                ("twice", (pose(0), low(10), low(22, z=.8), low(30, z=.8), low(42, z=1.6), pose(54, z=1.6, move="walk"),
+                           pose(114, z=3.6)), [*air, dict(startFrame=30, endFrame=42)])):
+            with self.subTest(name):
+                # The take-off and the landing are quicker than any step.
+                keys, tracks = self.walked(*poses, ballistic=flights, joint=45., foot=.32, upright=.09)
+                start = next(row for row in poses if "move" in row)
+                for side in LEG:
+                    foot = solver.points(tracks, SK, side+"-foot")[start["frame"]]
+                    self.assertAlmostEqual(foot[2], start["pelvis"]["position"][2], delta=.06)
+                    self.assertAlmostEqual(foot[1], 0., delta=.005)
+
+    def test_feet_turn_with_the_body_in_the_air(self):
+        low = lambda frame, z, yaw, **more: dict(pose(frame, **more), pelvis=dict(position=[0., .85, z], yawDegrees=yaw))  # noqa: E731
+        poses = (pose(0, leftFoot=dict(position=[.1, 0., .2]), rightFoot=dict(position=[-.1, 0., -.2])), low(10, 0., 0.),
+                 low(24, .5, 180.), pose(36, z=.5, yaw=180., move="walk"), pose(96, z=-1.5, yaw=180.))
+        _, tracks = self.walked(*poses, ballistic=[dict(startFrame=10, endFrame=24)], joint=90., foot=.4, upright=.09)
+        left, right = (solver.points(tracks, SK, side+"-foot")[36] for side in LEG)
+        # The left foot stood ahead. Half a turn later ahead is the other way.
+        self.assertLess(left[2], right[2]-.3)
+        self.assertLess(left[0], right[0])
+
+    def test_a_walk_after_any_other_way_to_travel_starts_under_the_body(self):
+        for move in ("run", "slide", "ride", "jump", "fall"):
+            with self.subTest(move):
+                args = dict(poses=[pose(0, move=move), pose(30, z=1.5, move="walk"), pose(90, z=3.5)])
+                result, _, tracks = self.author(**args)
+                after = {k: v[30:] for k, v in tracks.items()}
+                self.assertLess(1.-after["root_positions"][:, 1].min(), .06)
+                self.assertLess(rotation_steps(after["local_rot_mats"][:, solver.BODY]).max(), 40.)
+                for side in LEG:
+                    self.assertAlmostEqual(solver.points(after, SK, side+"-foot")[0, 2], 1.5, delta=.06)
+
+    def test_a_contact_inside_the_steps_never_tears_the_foot_away(self):
+        walk = [pose(0, move="walk"), pose(60, z=2.), pose(90, z=2.1)]
+        for joint, start, end in (("left", 50, 91), ("left", 55, 91), ("left", 40, 91), ("right", 20, 40), ("right", 0, 30), ("left", 0, 91)):
+            with self.subTest(joint=joint, start=start, end=end):
+                args = dict(poses=walk, contacts=[dict(joint=joint+"-foot", startFrame=start, endFrame=end)])
+                result, data, tracks = self.author(**copy.deepcopy(args))
+                look = seen(tracks, args)
+                self.assertLess(look["foot"], .25)
+                self.assertLess(look["joint"], 40.)
+                self.assertFalse(result["keys"]["passed"])
+                self.assertFalse(motion_keys.verify(data, args, json.loads(json.dumps(result)))["passed"])
+                note = " ".join(result["keys"]["warnings"])
+                if start and end > 60:
+                    self.assertIn(f"Start the {joint}-foot contact at frame 60", note)
+                elif not start:
+                    self.assertRegex(note, rf"End the {joint}-foot contact by frame \d+")
+                if start == 40:
+                    row = next(row for row in result["keys"]["contacts"] if row["declared"] == "contact")
+                    self.assertAlmostEqual(row["anchor"][2], 2., delta=.01)
+        # Over two walks the foot stands still before, between and after them.
+        args = dict(poses=[pose(0), pose(10, move="walk"), pose(50, z=1.), pose(80, z=1., move="walk"), pose(120, z=2.), pose(140, z=2.)],
+                    contacts=[dict(joint="left-foot", startFrame=0, endFrame=141)])
+        result, _, tracks = self.author(**copy.deepcopy(args))
+        self.assertFalse(result["keys"]["passed"])
+        self.assertLess(seen(tracks, args)["foot"], .25)
+        foot = solver.points(tracks, SK, "left-foot")
+        for a, b in ((0, 10), (50, 80), (120, 140)):
+            self.assertLess(np.ptp(foot[a:b+1], axis=0).max(), .003)
+        # Nobody is told to start a contact that would be over at once.
+        for end, told in ((61, "Leave the contact out"), (64, "Start the left-foot contact at frame 60")):
+            result, _, _ = self.author(poses=walk, contacts=[dict(joint="left-foot", startFrame=30, endFrame=end)])
+            self.assertIn(told, " ".join(result["keys"]["warnings"]))
+        # The tolerance is in metres of the scene, the steps are in those of the reference.
+        rise = dict(feet=dict(left=[[0., 0., .15*t/40, 0., 0.] for t in range(41)]))
+        held = dict(contacts=[dict(joint="left-foot", startFrame=0, endFrame=41, toleranceMetres=.1)])
+        self.assertEqual(len(motion_steps._held(held, rise, "left", 0, 40)), 1)
+        self.assertEqual(motion_steps._held(dict(held, characterScale=.4), rise, "left", 0, 40), [])
+        # A contact that fits the steps says nothing: up to the first lift, and from the arrival on.
+        args = dict(poses=[pose(0), pose(20, move="walk"), pose(80, z=2.), pose(110, z=2.1)], contacts=[
+            dict(joint="left-foot", startFrame=0, endFrame=21), dict(joint="right-foot", startFrame=0, endFrame=21),
+            dict(joint="left-foot", startFrame=80, endFrame=111), dict(joint="right-foot", startFrame=80, endFrame=111)])
+        result, _, _ = self.author(**args)
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+        self.assertFalse([text for text in result["keys"]["warnings"] if "contact" in text])
+
+    def test_a_foot_rides_on_what_it_stepped_on(self):
+        belt = dict(name="belt", origin=[0., 0., 2.], keys=[dict(frame=f, position=[0., 0., z]) for f, z in ((0, 2.), (60, 2.), (90, 2.6))])
+        on = lambda side, start: dict(joint=side+"-foot", object="belt", startFrame=start, endFrame=91)  # noqa: E731
+        _, tracks = self.walked(pose(0, move="walk"), pose(60, z=2.), pose(90, z=2.6), objects=[belt], contacts=[on("left", 58), on("right", 60)])
+        for side in LEG:
+            self.assertAlmostEqual(solver.points(tracks, SK, side+"-foot")[90, 2], 2.6, delta=.01)
+
+    def test_move_is_only_asked_for_where_it_helps(self):
+        def asked(poses, **more):
+            return [text for text in self.author(poses=poses, **more)[0]["keys"]["warnings"] if "Put move=" in text]
+        low = lambda frame, z, **more: dict(pose(frame, **more), pelvis=dict(position=[0., .85, z], yawDegrees=0.))  # noqa: E731
+        self.assertFalse(asked([pose(0), low(10, 0.), low(22, .8, move="walk"), pose(84, z=2.8)], ballistic=[dict(startFrame=10, endFrame=22)]))
+        name, _, p = self.walk(120)
+        at = lambda f, **more: dict(frame=f, pelvis=dict(position=[float(v) for v in p[f]]), **more)  # noqa: E731
+        self.assertFalse(asked([at(20), at(70, move="turn"), dict(at(100), pelvis=dict(position=[float(v) for v in p[100]], yawDegrees=40.))], base=dict(source=name)))
+        # A short hop on a long way does not replace the steps.
+        self.assertTrue(asked([pose(0), pose(90, z=3., move="walk"), pose(150, z=5.)], ballistic=[dict(startFrame=60, endFrame=70)]))
+        # The second stretch needs its own move. It is asked for as well, not to be moved.
+        self.assertIn("frame 60 keeps its own", asked([pose(0), pose(60, z=2., move="walk"), pose(120, z=4.)])[0])
+        self.assertNotIn("keeps", asked([pose(0), pose(90, z=3., move="walk"), pose(110, z=3.)])[0])
+
+    def test_a_pose_in_between_chooses_the_standing_foot(self):
+        for side in LEG:
+            with self.subTest(side):
+                keys, tracks = self.walked(pose(0, move="walk"), pose(45, z=1.4, end=side, move="walk"), pose(90, z=2.8))
+                landed = [row["foot"] for row in keys["steps"] if row["frame"] <= 45]
+                self.assertEqual(landed[-1], side)
+                foot = solver.points(tracks, SK, side+"-foot")
+                self.assertLess(np.linalg.norm(foot[46]-foot[45]), .012)
+                self.assertEqual(keys["poses"][1]["support"], ENDS[side])
+
+    def test_a_side_step_never_lifts_the_only_standing_foot(self):
+        for start in LEG:
+            for way in (1.2, -1.2):
+                with self.subTest(start=start, way=way):
+                    keys, _ = self.walked(pose(0, end=start, move="walk"), pose(80, x=way))
+                    self.assertEqual(keys["steps"][0]["foot"], motion_steps.OTHER[start])
+
+    def test_the_engine_does_not_complain_about_its_own_steps(self):
+        for size in (1., 2.5):
+            place = lambda z: dict(position=[0., size, z*size], yawDegrees=0.)  # noqa: E731
+            for far, frames in ((4., 80), (6., 120), (3., 66)):
+                result, _, _ = self.author(characterScale=size, poses=[
+                    dict(pose(0, move="walk"), pelvis=place(0.)), dict(pose(frames), pelvis=place(far))])
+                self.assertFalse([text for text in result["keys"]["warnings"] if "in one step" in text], (size, far))
+
+    def test_a_first_pose_without_legs_still_stands_on_the_floor(self):
+        self.author(poses=[pose(0), pose(40, leftHand=dict(position=[.3, 1.2, .4]))])
+        (self.home/"inbox"/"arm.npz").write_bytes((self.home/"jobs"/f"{1:032x}"/"motion.npz").read_bytes())
+        arm = dict(source="inbox/arm.npz", frame=40, bodyPart="left-arm")
+        for poses in ([pose(0, pose=arm, move="walk"), pose(60, z=2.)], [pose(0, x=1., z=1., yaw=90., pose=arm), pose(30, x=1., z=1., yaw=90.)]):
+            result, _, tracks = self.author(poses=poses)
+            self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+            self.assertGreater(result["keys"]["minFootHeightMetres"], -.002)
+            for side in LEG:
+                foot = solver.points(tracks, SK, side+"-foot")[0]
+                self.assertLess(np.hypot(*(foot-poses[0]["pelvis"]["position"])[[0, 2]]), .13)
+
+    def test_a_real_detour_excuses_no_other_way(self):
+        """The frames are right, but the delivered arm does something else in them."""
+        import torch
+        from compose import derive
+        args = dict(poses=[dict(frame=0), dict(frame=46, rightHand=dict(position=[-.156, .741, 1.81])),
+                           dict(frame=57, pose=dict(preset="seated"))])
+        result, data, _ = self.author(**args)
+        row = result["keys"]["detours"][0]
+        a, b = row["startFrame"], row["endFrame"]
+        base, _ = solver.read_base(args)
+        stepped, notes, sourced = motion_keys.walked(args, base, 58)
+        for degrees in (0., 12.):
+            r = data["local_rot_mats"].astype(float)
+            bump = degrees*np.sin(np.pi*(np.arange(a, b)-a+1)/(b-a+1))
+            r[a:b, 40] = r[a:b, 40] @ solver.matrix(np.outer(np.radians(bump), [0., 0., 1.]))
+            file = {k: v.numpy() for k, v in derive(r, data["root_positions"].astype(float), SK, 0., torch.float32).items()}
+            file["foot_contacts"] = data["foot_contacts"]
+            keys = motion_keys.assess(args, stepped, notes, file, SK, base, sourced, [row])
+            self.assertEqual("detours" in keys, not degrees)
+
+    def test_a_detour_nobody_needs_is_not_believed(self):
+        """The file takes the arm away and back on one smooth curve. Both hand places are met, the way between is made up."""
+        import torch
+        from compose import derive
+        spot = dict(leftHand=dict(position=[.25, 1.1, .45]))
+        args = dict(poses=[pose(0, **spot), pose(60, **spot)])
+        result, data, _ = self.author(**args)
+        u = np.arange(61)/60.
+        swing = solver.matrix(np.outer(60*(u*(1-u)**2+u*u*(1-u))*np.radians(8.), [0., 0., 1.]))
+        r = data["local_rot_mats"].astype(float)
+        r[:, 12] = r[0, 12] @ swing
+        file = {k: v.numpy() for k, v in derive(r, data["root_positions"].astype(float), SK, 0., torch.float32).items()}
+        file["foot_contacts"] = data["foot_contacts"]
+        away = np.linalg.norm(solver.points(solver.replay(file, SK), SK, "left-hand")-[.25, 1.1, .45], axis=1)
+        self.assertGreater(away.max(), .5)
+        base, _ = solver.read_base(args)
+        stepped, notes, sourced = motion_keys.walked(args, base, 61)
+        claim = [dict(joint="left-hand", startFrame=1, endFrame=60)]
+        keys = motion_keys.assess(args, stepped, notes, file, SK, base, sourced, claim)
+        self.assertFalse(keys["passed"])
+        self.assertNotIn("detours", keys)
+        keys.update(pins=result["keys"]["pins"], segments=result["keys"]["segments"], detours=claim, reach=[], passed=True)
+        with self.assertRaises(ValueError):
+            motion_keys.verify(file, args, dict(keys=keys))
+
+
 class RealMetreTests(KeyTests):
     def test_misses_are_told_in_metres_of_the_scene(self):
         for size in (1., 2.5, .4):
