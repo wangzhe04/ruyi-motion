@@ -9,7 +9,7 @@ import unittest
 
 import numpy as np
 
-from ruyi_motion_reference.reference import SIDE, framing, load_kimodo, pixels, stabilize_video
+from ruyi_motion_reference.reference import SIDE, framing, load_kimodo, pixels, stabilize_video, view_basis
 
 
 def wave():
@@ -76,7 +76,8 @@ class WorkerTests(unittest.TestCase):
         projected = pixels(xyz, view, centers)
         self.assertGreater(projected.min(), 12)
         self.assertLess(projected.max(), SIDE-12)
-        np.testing.assert_allclose(projected[:, 0, 1]-projected[:, -1, 1], SIDE*1.9/view[2])
+        up = view_basis(view[3], view[4])[2]
+        np.testing.assert_allclose(projected[:, 0, 1]-projected[:, -1, 1], SIDE*1.9*up[2]/view[2])
         np.testing.assert_allclose(xyz, orig)
 
     def test_cross_camera_plane_and_lateral_travel_in_blender(self):

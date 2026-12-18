@@ -1,5 +1,6 @@
 """Offline pose extraction and rendered-frame diagnostics. Runs only in the opted-in Python environment."""
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -11,6 +12,10 @@ import numpy as np
 from ruyi_motion_reference.identity import smooth_tracks, stabilize_video
 
 SIDE = 384
+VIEW_MARGIN = 1.31
+VIEW_TURN = math.radians(35.)
+VIEW_PITCH = math.radians(15.)
+VIEW_TRAVEL = .35
 NAMES = "hips chest head shoulder.L elbow.L wrist.L shoulder.R elbow.R wrist.R hip.L knee.L ankle.L hip.R knee.R ankle.R".split()
 PARENTS = [-1, 0, 1, 1, 3, 4, 1, 6, 7, 0, 9, 10, 0, 12, 13]
 # Source skeleton orders documented by the Kimodo skeleton registry. Preserve body motion only.
@@ -147,32 +152,128 @@ def track_video(path, times, *, evidence=None):
     return xyz, conf, images, masks, corrections
 
 
-def framing(xyz, fixed):
-    """Use a fixed camera for short travel and follow long takes with a
-    shared scale. The original world positions stay in the motion track."""
-    lo, hi = xyz.min(axis=(0, 1)), xyz.max(axis=(0, 1))
-    view = [(hi[0] + lo[0]) / 2, (hi[2] + lo[2]) / 2, max(hi[0] - lo[0], hi[2] - lo[2], 1.5) * 1.31]
-    if fixed or view[2] <= 3.8:
-        return view, None
-    points = xyz[:, :, [0, 2]]
-    root = points[:, 0]
-    local = points - root[:, None, :]
-    offset = (local.min(axis=(0, 1)) + local.max(axis=(0, 1))) / 2
-    # Symmetric temporal smoothing dampens footfall bob. Size the camera
-    # once for all excursions so the subject never triggers a zoom.
-    weights = np.array([1, 2, 3, 4, 5, 4, 3, 2, 1]) / 25
-    padded = np.pad(root, ((4, 4), (0, 0)), mode="edge")
-    centers = sum(w*padded[i:i+len(root)] for i, w in enumerate(weights)) + offset
-    span = max(1.5, 2*float(np.max(np.abs(points-centers[:, None, :])))) * 1.31
-    if span >= view[2] * .85:
-        return view, None
-    return [*centers[0], span], centers.tolist()
+def view_basis(yaw, pitch):
+    """Orthonormal screen-right, toward-camera and screen-up unit vectors.
+
+    yaw = 0 looks from -Y toward +Y, positive yaw orbits around the subject.
+    A positive pitch raises the camera so the ground plane stays visible.
+    """
+    c, s = math.cos(yaw), math.sin(yaw)
+    sp, cp = math.sin(pitch), math.cos(pitch)
+    right = np.array([c, s, 0.])
+    toward = np.array([s, -c, 0.])
+    up = np.array([-sp * s, sp * c, cp])
+    return right, toward, up
+
+
+def facing_yaw(xyz):
+    """Three-quarter camera yaw from the body facing in the opening frames."""
+    xyz = np.asarray(xyz, dtype=float)
+    start = xyz[:max(1, min(len(xyz), 5))]
+    lateral = ((start[:, 3, :2] - start[:, 6, :2]) + (start[:, 9, :2] - start[:, 12, :2])).mean(axis=0)
+    length = float(np.linalg.norm(lateral))
+    if length < 1e-4:
+        return 0.
+    forward = np.array([lateral[1], -lateral[0]]) / length
+    # Knees bend in front of the hip-ankle chord. Use them to reject mirrored labels.
+    bend = ((start[:, [10, 13], :2] - (start[:, [9, 12], :2] + start[:, [11, 14], :2]) * .5)).mean(axis=(0, 1))
+    if np.linalg.norm(bend) > .04 and float(bend @ forward) < 0:
+        forward = -forward
+    yaw = math.atan2(forward[0], -forward[1]) + VIEW_TURN
+    return (yaw + math.pi) % (2 * math.pi) - math.pi
+
+
+def smooth_path(path):
+    """Centered nine-frame average; edge padding keeps linear travel straight."""
+    path = np.asarray(path, dtype=float)
+    weights = np.array([1, 2, 3, 4, 5, 4, 3, 2, 1]) / 25.
+    padded = np.pad(path, ((4, 4), (0, 0)), mode="edge")
+    return sum(w * padded[i:i + len(path)] for i, w in enumerate(weights))
+
+
+def framing(xyz, fixed, yaw=None, pitch=None):
+    """Return [u, v, span, yaw, pitch] and per-frame world camera targets.
+
+    In-place clips get one fixed view sized from all joints over all frames.
+    Travelling clips follow the smoothed pelvis on the ground plane with a
+    constant camera height; bounds are measured relative to that path so the
+    scale never changes and a raised hand or foot is never cropped.
+    """
+    xyz = np.asarray(xyz, dtype=float)
+    yaw = facing_yaw(xyz) if yaw is None else float(yaw)
+    pitch = VIEW_PITCH if pitch is None else float(pitch)
+    right, toward, up = view_basis(yaw, pitch)
+    u, v = xyz @ right, xyz @ up
+    u0 = float((u.min() + u.max()) / 2)
+    v0 = float((v.min() + v.max()) / 2)
+    fixed_span = max(float(u.max() - u.min()), float(v.max() - v.min()), .25) * VIEW_MARGIN
+    if fixed:
+        return [u0, v0, fixed_span, yaw, pitch], None
+    pan = smooth_path(xyz[:, 0, :2])
+    if float(np.ptp(pan, axis=0).max()) <= VIEW_TRAVEL:
+        return [u0, v0, fixed_span, yaw, pitch], None
+    du = u - (pan @ right[:2])[:, None]
+    dv = v - (pan @ up[:2])[:, None]
+    center_v = float((dv.min() + dv.max()) / 2)
+    span = max(2 * max(float(-du.min()), float(du.max())), float(dv.max() - dv.min()), .25) * VIEW_MARGIN
+    # Fixed world height: no vertical following. The camera only pans with the pelvis.
+    root = np.column_stack((pan, np.full(len(pan), center_v / math.cos(pitch))))
+    start = root[0]
+    return [float(start @ right), float(start @ up), span, yaw, pitch], root.tolist()
 
 
 def pixels(xyz, view, centers=None):
-    cx, cz, span = view
-    origin = [cx, cz] if centers is None else np.asarray(centers)[:, None, :]
-    return ((xyz[..., [0, 2]] - origin) * [1, -1] / span + .5) * SIDE
+    cx, cz, span = view[:3]
+    yaw, pitch = (view[3], view[4]) if len(view) > 4 else (0., 0.)
+    right, _, up = view_basis(yaw, pitch)
+    xyz = np.asarray(xyz, dtype=float)
+    uv = np.stack((xyz @ right, xyz @ up), axis=-1)
+    if centers is None:
+        origin = np.array([cx, cz])
+    else:
+        target = view_targets(centers)
+        origin = np.stack((target @ right, target @ up), axis=-1)[:, None, :]
+    return ((uv - origin) * [1, -1] / span + .5) * SIDE
+
+
+def view_targets(centers):
+    """World camera targets; accept the older [x, z] motion.json centers."""
+    target = np.asarray(centers, dtype=float)
+    if target.shape[-1] == 2:
+        target = np.column_stack((target[:, 0], np.zeros(len(target)), target[:, 1]))
+    return target
+
+
+def floor_grid(view, centers):
+    """World ground-plane lines covering the visible panel over the whole clip."""
+    span = float(view[2])
+    yaw, pitch = (view[3], view[4]) if len(view) > 4 else (0., 0.)
+    right, toward, up = view_basis(yaw, pitch)
+    sp, cp = math.sin(pitch), math.cos(pitch)
+    if sp < 1e-3:
+        return []
+    if centers is None:
+        us, vs = np.array([view[0]]), np.array([view[1]])
+    else:
+        target = view_targets(centers)
+        us, vs = target @ right, target @ up
+    # Blender lifts the rig 6 cm so the soles rest on the world floor.
+    lift = .06
+    half_u, half_d = span / 2, span / (2 * sp)
+    depth = -(vs + cp * lift) / sp
+    u_lo, u_hi = float(us.min() - half_u), float(us.max() + half_u)
+    d_lo, d_hi = float(depth.min() - half_d), float(depth.max() + half_d)
+    step = max(.5, max(u_hi - u_lo, d_hi - d_lo) / 32)
+
+    def point(u, d):
+        return u * right + d * toward + np.array([0., 0., -lift])
+
+    lines = []
+    for u in np.arange(math.ceil(u_lo / step) * step, u_hi + step * .5, step):
+        lines.append((point(u, d_lo), point(u, d_hi)))
+    for d in np.arange(math.ceil(d_lo / step) * step, d_hi + step * .5, step):
+        lines.append((point(u_lo, d), point(u_hi, d)))
+    return lines
 
 
 def draw_skeleton(image, points, color, thickness):
@@ -223,7 +324,13 @@ def extract():
     scale = .52 / torso
     xyz = (xyz - origin) * scale
     require(abs(xyz).max() <= 100, "invalid_coordinate")
-    view, centers = framing(xyz, fixed=images is not None)
+    view, centers = framing(xyz, fixed=False, **(dict(yaw=0., pitch=0.) if images is not None else {}))
+    if images is not None:
+        # The video reference keeps its own camera orientation; only its
+        # translation and scale follow the shared framing.
+        x_mid = float((xyz[:, :, 0].min() + xyz[:, :, 0].max()) / 2)
+        z_mid = float((xyz[:, :, 2].min() + xyz[:, :, 2].max()) / 2)
+        pan_x = None if centers is None else np.asarray(centers)[:, 0]
     for i, pts in enumerate(pixels(xyz, view, centers)):
         if images is None:
             mask = np.zeros((SIDE, SIDE), np.uint8)
@@ -232,8 +339,9 @@ def extract():
             draw_skeleton(frame, pts, (216, 211, 95), 5)
         else:
             a = SIDE * scale / view[2]
-            matrix = np.array([[a, 0, SIDE / 2 - a * (origin[0] + view[0] / scale)],
-                               [0, a, SIDE / 2 + a * (origin[2] + view[1] / scale)]])
+            x_center = x_mid if pan_x is None else float(pan_x[i])
+            matrix = np.array([[a, 0, SIDE / 2 - a * (origin[0] + x_center / scale)],
+                               [0, a, SIDE / 2 + a * (origin[2] + z_mid / scale)]])
             frame = cv2.warpAffine(images[i], matrix, (SIDE, SIDE))
             mask = cv2.warpAffine(masks[i], matrix, (SIDE, SIDE))
         cv2.imwrite(f"ref-{i}.png", frame)
@@ -270,14 +378,25 @@ def compare():
     solve = json.loads(Path("solve.json").read_text())
     centers = clip.get("viewCenters")
     positions = np.array(clip["positions"])
+    view = clip["view"]
     target = pixels(positions, clip["view"], centers)
     actual = pixels(np.array(solve["positions"]), clip["view"], centers)
     path = positions[:, 0, :2]
-    span = float(np.ptp(path, axis=0).max())
+    travel = float(np.ptp(path, axis=0).max())
     inset = None
-    if clip["source"] != "video" and span > 2:
+    if clip["source"] != "video" and travel > 2:
         local = (path - (path.min(axis=0) + path.max(axis=0))*.5) * [1, -1]
-        inset = np.rint(local * (54/span) + [48, SIDE-48]).astype(np.int32)
+        inset = np.rint(local * (54/travel) + [48, SIDE-48]).astype(np.int32)
+    yaw, pitch = (view[3], view[4]) if len(view) > 4 else (0., 0.)
+    right, _, up = view_basis(yaw, pitch)
+    if centers is None:
+        origins = np.tile([view[0], view[1]], (len(positions), 1))
+    else:
+        target_path = view_targets(centers)
+        origins = np.column_stack((target_path @ right, target_path @ up))
+    projected_grid = []
+    for a, b in floor_grid(view, centers):
+        projected_grid.append(((float(a @ right), float(a @ up)), (float(b @ right), float(b @ up))))
     confidence = np.array(clip["confidence"])
     frames = []
     writer = imageio_ffmpeg.write_frames("review.mp4", (SIDE * 2, SIDE), fps=clip["fps"], codec="libx264", quality=8)
@@ -300,7 +419,16 @@ def compare():
                                worstJoint=NAMES[worst] if valid.any() else None,
                                deltaToTargetPx=(target[i, worst] - pts[worst]).round(2).tolist() if valid.any() else None,
                                lowConfidenceJoints=[NAMES[j] for j in np.flatnonzero(~valid)]))
-            rgb = render[:, :, :3] * alpha + (1 - alpha) * [57, 45, 34]
+            bg = np.empty((SIDE, SIDE, 3), np.uint8)
+            bg[:] = (57, 45, 34)
+            u0, v0 = origins[i]
+            for (ua, va), (ub, vb) in projected_grid:
+                a = (round((ua - u0) * SIDE / view[2] + SIDE / 2), round(-(va - v0) * SIDE / view[2] + SIDE / 2))
+                b = (round((ub - u0) * SIDE / view[2] + SIDE / 2), round(-(vb - v0) * SIDE / view[2] + SIDE / 2))
+                if max(a[0], b[0]) < 0 or min(a[0], b[0]) > SIDE or max(a[1], b[1]) < 0 or min(a[1], b[1]) > SIDE:
+                    continue
+                cv2.line(bg, a, b, (96, 84, 68), 1, cv2.LINE_AA)
+            rgb = render[:, :, :3] * alpha + (1 - alpha) * bg
             if inset is not None:
                 # Show planar progress even when running toward the camera.
                 # This overlay never enters the silhouette measurements.
