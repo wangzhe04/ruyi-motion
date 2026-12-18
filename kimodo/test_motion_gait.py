@@ -181,7 +181,10 @@ class WalkTests(KeyTests):
         # Nothing before the walk names a foot that only the first pose placed. It still starts from there.
         example = json.loads(Path(__file__).with_name("guide").joinpath("examples/exit-driver-seat-car.json").read_text("utf8"))
         request = copy.deepcopy(example["request"])
-        out, _, before = self.author(**copy.deepcopy(request))
+        _, _, before = self.author(**copy.deepcopy(request))
+        # The example walks off at its end. Another walk takes over where that one starts.
+        leaves = next(i for i, row in enumerate(request["poses"]) if row.get("move") == "walk")
+        del request["poses"][leaves+1:]
         end = request["poses"][-1]
         request.pop("frames", None), request.pop("obstacles")
         end["move"], a = "walk", math.radians(end["pelvis"]["yawDegrees"])

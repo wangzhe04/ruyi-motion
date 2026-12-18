@@ -3745,7 +3745,7 @@
     "安全带已经解开",
     "门外有一米以上的空地"
    ],
-   "after": "站在车门后沿旁，车门关好，双手空着",
+   "after": "走到车头旁站定，车门关好，双手空着",
    "mistakes": [
     "右脚先出，从左腿前面跨过去",
     "头还在车顶下面就站直",
@@ -3758,7 +3758,7 @@
     "提着包：右手拿包，左手扶门",
     "不关门直接离开：站直后朝前进方向转身再走"
    ],
-   "frames": 164,
+   "frames": 196,
    "objects": [
     {
      "name": "door",
@@ -3948,16 +3948,16 @@
      ]
     },
     {
-     "frame": 81,
+     "frame": 83,
      "name": "右脚落地，站直",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.26,
-      0.97,
-      0.04
+      0.23,
+      0.99,
+      0.08
      ],
      "yawDegrees": 38,
      "contacts": [
@@ -3966,67 +3966,70 @@
      "role": "settle"
     },
     {
-     "frame": 87,
-     "name": "扶着门边向后退，右脚先撤",
+     "frame": 88,
+     "name": "左手还扶着门边，左脚离地",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.24,
+      0.985,
+      0.0
+     ],
+     "yawDegrees": 32,
+     "contacts": [
+      "left-hand@door"
+     ]
+    },
+    {
+     "frame": 96,
+     "name": "左脚退到后方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.37,
+      0.955,
+      -0.22
+     ],
+     "yawDegrees": 16
+    },
+    {
+     "frame": 100,
+     "name": "右脚跟着退，左手搭上门的后沿往回带",
      "support": [
       "left-foot@ground"
      ],
      "pelvis": [
-      0.29,
-      0.97,
-      -0.05
+      0.43,
+      0.965,
+      -0.36
      ],
-     "yawDegrees": 30,
+     "yawDegrees": 8,
      "contacts": [
       "left-hand@door"
      ]
-    },
-    {
-     "frame": 95,
-     "name": "右脚落在后方",
-     "support": [
-      "left-foot@ground",
-      "right-foot@ground"
-     ],
-     "pelvis": [
-      0.34,
-      0.91,
-      -0.15
-     ],
-     "yawDegrees": 20
-    },
-    {
-     "frame": 98,
-     "name": "左脚跟着退离地，左手搭上门的后沿往回带",
-     "support": [
-      "right-foot@ground"
-     ],
-     "pelvis": [
-      0.38,
-      0.91,
-      -0.22
-     ],
-     "yawDegrees": 10
     },
     {
      "frame": 109,
-     "name": "左脚落稳，人已经退到门扫不到的地方",
+     "name": "右脚落稳，人已经退到门扫不到的地方",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.52,
-      0.96,
-      -0.66
+      0.5,
+      0.985,
+      -0.58
      ],
-     "yawDegrees": -2,
+     "yawDegrees": -6,
      "contacts": [
       "left-hand@door"
      ]
     },
     {
-     "frame": 115,
+     "frame": 113,
      "name": "一把带上门，身体跟着向右转",
      "support": [
       "left-foot@ground",
@@ -4034,60 +4037,89 @@
      ],
      "pelvis": [
       0.5,
-      0.95,
+      0.98,
       -0.67
      ],
-     "yawDegrees": -24,
+     "yawDegrees": -18,
      "contacts": [
       "left-hand@door"
      ]
     },
     {
-     "frame": 121,
-     "name": "门关上，手还按在门边",
+     "frame": 117,
+     "name": "手送到底，门自己合上",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.46,
-      0.95,
-      -0.67
+      0.48,
+      0.98,
+      -0.65
      ],
-     "yawDegrees": -46,
+     "yawDegrees": -36,
      "contacts": [
       "left-hand@door"
      ],
      "role": "peak"
     },
     {
-     "frame": 128,
-     "name": "松手，重量回到两脚中间",
+     "frame": 125,
+     "name": "手收回来，听到门关严",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.5,
-      0.97,
+      0.49,
+      0.985,
       -0.67
      ],
-     "yawDegrees": -36,
+     "yawDegrees": -34,
      "role": "release"
     },
     {
-     "frame": 142,
-     "name": "站直，抬头看向前方",
+     "frame": 135,
+     "name": "转头看前方，准备走",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.51,
-      0.985,
+      0.52,
+      0.995,
       -0.66
      ],
-     "yawDegrees": -24,
+     "yawDegrees": -22,
+     "move": "walk"
+    },
+    {
+     "frame": 153,
+     "name": "沿着车身往前走",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.6,
+      0.99,
+      -0.12
+     ],
+     "yawDegrees": 12,
+     "move": "walk"
+    },
+    {
+     "frame": 186,
+     "name": "走到车头旁停下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.78,
+      0.995,
+      1.12
+     ],
+     "yawDegrees": 6,
      "role": "end"
     }
    ],

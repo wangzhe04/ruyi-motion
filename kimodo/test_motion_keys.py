@@ -928,7 +928,9 @@ class ContractTests(KeyTests):
                 keys = result["keys"]
                 self.assertTrue(keys["passed"], keys["warnings"])
                 self.assertFalse([w for w in keys["warnings"] if "sideways" in w or "rhythm" in w or " inside " in w], keys["warnings"])
-                self.assertGreater(keys["rhythm"]["spread"], .4)
+                # Fewer than eleven beats give no reading. The gaps between the poses must be uneven all the same.
+                self.assertGreater(keys.get("rhythm", {"spread": 1.})["spread"], .4)
+                self.assertNotIn("even_timing", [gap["kind"] for gap in plan["gaps"]])
                 self.assertTrue(motion_keys.verify(data, request, result)["passed"])
                 # The left hand opens the door of a left-hand-drive car.
                 self.assertIn("leftHand", next(p for p in request["poses"] if p["frame"] == hand))
@@ -942,6 +944,11 @@ class ContractTests(KeyTests):
                     self.assertTrue(hips < inside["right"][0] < inside["left"][0])
                 else:
                     self.assertLess(inside["left"][-1], inside["right"][-1])
+                # Manny sits taller than the reference. His head went through a roof at 1.40 m.
+                roof = next(row for row in request["obstacles"] if row["name"] == "roof")
+                under = tracks["root_positions"][:, 0] < -.3
+                head = tracks["posed_joints"][under, list(SK.bone_order_names).index("HeadEnd"), 1]
+                self.assertGreater(roof["boxMin"][1]-head.max(), .1)
         with self.assertRaisesRegex(ValueError, "No example called '../method'. Known: enter-driver-seat-car"):
             plugin.call("motion_guide", dict(example="../method"))
 
