@@ -269,7 +269,8 @@ def plan(args):
     return dict(schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
                 recipes=[dict(id=r["id"], title=r["title"], frames=r["frames"]) for r in known],
                 method=method, read=_read(args, poses, method), accept={t: ACCEPT[t] for t in args.get("types", ())},
-                poses=[{k: p[k] for k in keep} | ({"pelvis": {"position": p["pelvis"]}} if "pelvis" in p else {})
+                poses=[{k: p[k] for k in keep} | ({"pelvis": {"position": p["pelvis"]} | (
+                           {"yawDegrees": p["yawDegrees"]} if "yawDegrees" in p else {})} if "pelvis" in p else {})
                        for p in poses],
                 next=("Add the missing poses and call motion_plan again before making anything." if must else
-                      "Fill in pelvis, spine, hands and feet for each pose and call motion_keyframe."))
+                      "Take `poses`, fill in spine, head, hands and feet for each one and call motion_keyframe."))

@@ -214,6 +214,7 @@ def verify(source, output):
     inbox.mkdir(parents=True)
     for filename in (*RUNTIME, "models.json"):
         if filename.endswith((".py", ".gd", ".json")):
+            (stage/filename).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(BASE/filename, stage/filename)
     original, selected = inbox/"original.npz", inbox/"selected.npz"
     shutil.copyfile(source, original)

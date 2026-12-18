@@ -38,6 +38,7 @@ def verify(source, revision, output):
     inbox.mkdir(parents=True)
     for filename in (*RUNTIME, "models.json"):
         if filename.endswith((".py", ".gd", ".json")):
+            (stage/filename).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(BASE/filename, stage/filename)
     names = ["inbox/sequence.npz", "inbox/revision.npz"]
     hashes = {}

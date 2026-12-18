@@ -1,0 +1,582 @@
+"""Key-pose authoring: geometry on the delivered NPZ, admission, receipts and the generate hand-off."""
+from contextlib import redirect_stderr
+import copy
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from jsonschema import Draft202012Validator, ValidationError, validate
+from scipy.spatial.transform import Rotation
+
+import compose
+import engine
+import motion_hyperlink as link
+import motion_keys
+import motion_keys_solve as solver
+import plugin
+from motion_editor import source_manifest
+from motion_quality import pose_tracks
+
+SK = compose.skeleton(77)
+NAMES = SK.bone_order_names
+LEG = dict(left=(67, 68, 69), right=(72, 73, 74))
+ARM = dict(left=(12, 13, 14), right=(40, 41, 42))
+
+
+def rotation_steps(r):
+    delta = (r[:-1].swapaxes(-1, -2) @ r[1:]).reshape(-1, 3, 3)
+    return np.degrees(Rotation.from_matrix(delta).magnitude()).reshape(len(r)-1, -1)
+
+
+class KeyTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        for sub in ("jobs", "inbox", "motions"):
+            (self.home / sub).mkdir()
+        for module in (plugin, engine):
+            self.enterContext(patch.object(module, "HOME", self.home))
+        self.count = 0
+
+    def author(self, **args):
+        """Run the worker entry point and read the published channels back."""
+        schema = plugin.TOOLS["motion_keyframe"]["inputSchema"]
+        validate(args, schema)
+        args = plugin.typed_arguments(args, schema)
+        motion_keys.validate(args)
+        self.count += 1
+        job = self.home / "jobs" / f"{self.count:032x}"
+        job.mkdir()
+        result = motion_keys.keyframe(job, args, lambda stage: None)
+        data = engine.arrays(job / "motion.npz")
+        # Trust the rotations only, never the auxiliary FK channels.
+        tracks = pose_tracks(data["local_rot_mats"].astype(float), data["root_positions"].astype(float), SK, 30)
+        self.assertTrue(np.isfinite(data["local_rot_mats"]).all())
+        np.testing.assert_allclose(np.linalg.det(data["local_rot_mats"]), 1., atol=1e-5)
+        return result, data, tracks
+
+    def walk(self, frames=60, joints=77):
+        """A moving base with rotation on many joints, so an unwanted edit cannot hide."""
+        r = np.tile(solver.preset("stand")["joints"] if joints == 77 else np.tile(np.eye(3), (joints, 1, 1)),
+                    (frames, 1, 1, 1))
+        t = np.arange(frames)
+        if joints == 77:
+            for j, size in ((1, 4), (12, 20), (40, 15), (67, 12), (72, 10)):
+                r[:, j] = Rotation.from_euler("x", size*np.sin(t[:, None]*.2+j), degrees=True).as_matrix() @ r[:, j]
+            for j in (68, 73):
+                r[:, j] = Rotation.from_euler("x", 12+10*np.sin(t[:, None]*.2+j), degrees=True).as_matrix()
+        p = np.tile([0., .95, 0.], (frames, 1))
+        p[:, 2] = .02*t
+        path = self.home / "inbox" / f"base{joints}.npz"
+        np.savez(path, local_rot_mats=r.astype(np.float32), root_positions=p.astype(np.float32))
+        return "inbox/" + path.name, r.astype(np.float32), p.astype(np.float32)
+
+
+class GeometryTests(KeyTests):
+    def test_pinned_foot_and_hand_stay_while_the_body_moves(self):
+        result, _, tracks = self.author(
+            frames=50,
+            poses=[{"frame": 0, "leftHand": {"position": [.35, 1.15, .4]}},
+                   {"frame": 45, "pelvis": {"position": [.12, .78, .08], "yawDegrees": 25},
+                    "spine": {"leanDegrees": 15}}],
+            contacts=[dict(joint=j, startFrame=0, endFrame=50) for j in ("left-hand", "left-foot", "right-foot")],
+            layers=dict(breath={}, settle=True))
+        self.assertTrue(result["keys"]["passed"], result["keys"])
+        for joint, goal in (("left-hand", [.35, 1.15, .4]), ("left-foot", None), ("right-foot", None)):
+            track = solver.points(tracks, SK, joint)
+            drift = np.linalg.norm(track-(track[0] if goal is None else goal), axis=1).max()
+            self.assertLess(drift, .003, joint)
+        for side in LEG:
+            ankle = tracks["posed_joints"][:, LEG[side][2]]
+            self.assertLess(np.ptp(ankle, axis=0).max(), .003)
+            self.assertLess(rotation_steps(tracks["global_rot_mats"][:, [LEG[side][2]]]).max(), .05)
+        self.assertTrue((np.ptp(tracks["root_positions"], axis=0) > .07).all())
+
+    def test_hand_follows_a_turning_door_and_lets_go(self):
+        door = dict(name="door", origin=[.2, 0, .9], keys=[dict(frame=10, degrees=0), dict(frame=40, degrees=-45)])
+        result, _, tracks = self.author(
+            frames=80, objects=[door],
+            poses=[{"frame": 0},
+                   {"frame": 10, "leftHand": {"space": "door", "position": [0, 1.1, -.45], "fingers": "grip"}},
+                   {"frame": 40, "pelvis": {"position": [.1, .97, .14]}}, {"frame": 70, "leftHand": {"relax": True}}],
+            contacts=[dict(joint="left-hand", startFrame=10, endFrame=41, object="door")])
+        self.assertTrue(result["keys"]["passed"], result["keys"])
+        hand = solver.points(tracks, SK, "left-hand")
+        turn, origin = solver.object_tracks([door], 80)["door"]
+        local = np.einsum("nij,ni->nj", turn, hand-origin)
+        self.assertLess(np.linalg.norm(local[10:41]-[0, 1.1, -.45], axis=1).max(), .004)
+        self.assertGreater(np.linalg.norm(hand[40]-hand[10]), .3)
+        # The gripping hand turns with the door until the wrist reaches its limit, then hangs beside the body again.
+        wrist = ARM["left"][2]
+        bend = np.degrees(Rotation.from_matrix(tracks["local_rot_mats"][:, wrist]).magnitude())
+        along = rotation_steps((turn.swapaxes(-1, -2) @ tracks["global_rot_mats"][:, wrist])[:, None])[:, 0]
+        self.assertLess(along[10:40][bend[11:41] < 49.9].max(), .1)
+        self.assertLess(bend.max(), 50.1)
+        self.assertGreater((bend[11:41] < 49.9).sum(), 12)
+        self.assertLess(hand[79, 1], tracks["root_positions"][79, 1]-.05)
+        self.assertLess(np.linalg.norm(np.diff(hand, axis=0), axis=1).max()*30, 3.)
+        saved = json.loads((self.home / "jobs" / f"{1:032x}" / "objects.json").read_text("utf8"))
+        self.assertEqual((saved["frames"], len(saved["objects"][0]["positions"])), (80, 80))
+        np.testing.assert_allclose(Rotation.from_quat(saved["objects"][0]["quaternions"]).as_matrix(), turn, atol=1e-6)
+
+    def test_rotations_take_the_short_way_through_half_a_turn(self):
+        _, _, tracks = self.author(frames=31, poses=[
+            {"frame": 0, "pelvis": {"yawDegrees": 170}, "head": {"yawDegrees": 60}},
+            {"frame": 30, "pelvis": {"yawDegrees": -170}, "head": {"yawDegrees": -60}}])
+        root = tracks["local_rot_mats"][:, 0]
+        self.assertAlmostEqual(rotation_steps(root[:, None]).sum(), 20., delta=.05)
+        self.assertLess(root[15, 2, 2], -.99)
+        self.assertLess(rotation_steps(tracks["local_rot_mats"]).max(), 12.)
+        # A gaze point that passes behind the back cannot spin the neck.
+        _, _, tracks = self.author(frames=61, poses=[
+            {"frame": 0, "head": {"lookAt": [.4, 1.6, -3]}},
+            {"frame": 60, "pelvis": {"yawDegrees": 60}, "head": {"lookAt": [.4, 1.6, -3]}}])
+        self.assertLess(rotation_steps(tracks["local_rot_mats"][:, 4:7]).max(), 6.)
+
+    def test_first_pose_is_complete_and_later_gaps_interpolate(self):
+        _, _, tracks = self.author(frames=61, poses=[
+            {"frame": 0}, {"frame": 30, "head": {"yawDegrees": 20}},
+            {"frame": 60, "pelvis": {"position": [.1, .9, .4], "yawDegrees": 60}}])
+        p, root = tracks["root_positions"], tracks["global_rot_mats"][:, 0]
+        np.testing.assert_allclose(p[0], [0, 1, 0], atol=1e-5)
+        np.testing.assert_allclose(root[0], np.eye(3), atol=1e-5)
+        # Frame 30 says nothing about the pelvis, so it is simply on its way there.
+        np.testing.assert_allclose(p[30], [.05, .95, .2], atol=.011)
+        self.assertAlmostEqual(np.degrees(np.arctan2(root[30, 0, 2], root[30, 2, 2])), 30., delta=.1)
+        self.assertAlmostEqual(np.degrees(np.arctan2(root[60, 0, 2], root[60, 2, 2])), 60., delta=.1)
+
+    def test_eases_shape_the_way_between_two_poses(self):
+        def path(ease):
+            _, _, tracks = self.author(frames=41, poses=[
+                {"frame": 0, "ease": ease, "pelvis": {"position": [0, 1, 0]}},
+                {"frame": 40, "pelvis": {"position": [.4, 1, 0]}}])
+            return tracks["root_positions"][:, 0]
+        hold, linear, fast, slow, smooth = map(path, ("hold", "linear", "accelerate", "decelerate", "smooth"))
+        np.testing.assert_allclose(hold[:25], 0., atol=1e-6)
+        self.assertGreater(hold[32], .1)
+        np.testing.assert_allclose(linear, np.linspace(0, .4, 41), atol=1e-6)
+        np.testing.assert_allclose(fast, .4*(np.arange(41)/40)**2, atol=1e-6)
+        np.testing.assert_allclose(slow, .4-fast[::-1], atol=1e-6)
+        self.assertAlmostEqual(smooth[20], .2, places=5)
+        for track in (hold, linear, fast, slow, smooth):
+            self.assertAlmostEqual(track[-1], .4, places=5)
+            self.assertGreaterEqual(np.diff(track).min(), -1e-6)
+
+    def test_curves_pass_keys_without_stopping_or_overshooting(self):
+        heights = {0: 1., 15: .7, 30: .55, 45: .55, 60: .98}
+        result, _, tracks = self.author(frames=61, poses=[
+            {"frame": f, "pelvis": {"position": [f*.002, y, 0]}} for f, y in heights.items()])
+        p, lowered = tracks["root_positions"], result["keys"]["pelvisLoweredMetres"]
+        for f, y in heights.items():
+            self.assertAlmostEqual(p[f, 1], y, delta=lowered+1e-5)
+        self.assertGreaterEqual(p[:, 1].min(), .55-1e-5)
+        self.assertLess(np.ptp(p[30:46, 1]), 1e-5)
+        self.assertGreater(p[16, 0]-p[14, 0], .003)
+
+    def test_flight_follows_gravity(self):
+        result, data, tracks = self.author(
+            frames=60, ballistic=[dict(startFrame=20, endFrame=33)],
+            poses=[{"frame": 0}, {"frame": 14, "pose": {"preset": "crouch"}},
+                   {"frame": 20, "pelvis": {"position": [0, 1.0, .1]}},
+                   {"frame": 33, "pose": {"preset": "stand"}, "pelvis": {"position": [0, 1.0, .6]}},
+                   {"frame": 42, "pelvis": {"position": [0, .78, .62]}},
+                   {"frame": 59, "pelvis": {"position": [0, 1.0, .62]}}])
+        p = tracks["root_positions"]
+        np.testing.assert_allclose(np.diff(p[20:34, 1], n=2)*900, -9.81, atol=.02)
+        np.testing.assert_allclose(np.diff(p[20:34, [0, 2]], n=2, axis=0), 0., atol=1e-6)
+        flight = result["keys"]["ballistic"][0]
+        self.assertAlmostEqual(flight["riseMetres"], 9.81*(13/30)**2/8, delta=.01)
+        feet = np.minimum(*(solver.points(tracks, SK, side+"-foot")[:, 1] for side in LEG))
+        self.assertGreater(feet[26], .15)
+        self.assertFalse(data["foot_contacts"][23:31].any())
+        self.assertGreater(p[19, 1]-p[18, 1], .02)
+        long = self.author(frames=50, poses=[{"frame": 0}], ballistic=[dict(startFrame=5, endFrame=45)])[0]
+        self.assertIn("rises", " ".join(long["keys"]["warnings"]))
+
+    def test_unreachable_target_is_reported_without_stretching(self):
+        goal = [-.3, 1.4, 1.1]
+        result, _, tracks = self.author(frames=40, poses=[
+            {"frame": 0}, {"frame": 20, "rightHand": {"position": goal}}, {"frame": 39, "rightHand": {"relax": True}}])
+        keys = result["keys"]
+        row, clamp = keys["targets"][0], keys["reach"][0]
+        self.assertFalse(keys["passed"] or row["passed"])
+        self.assertRegex(keys["warnings"][0], r"^rightHand is 0\.\d\d m out of reach at frame \d+ .*"
+                                              r"Move the pelvis or the target\.$")
+        self.assertTrue(clamp["startFrame"] < 20 < clamp["endFrame"])
+        self.assertAlmostEqual(clamp["maxShortfallMetres"], row["errorMetres"], delta=.01)
+        self.assertIn(clamp["peakFrame"], keys["reviewFrames"])
+        xyz, parents, rest = tracks["posed_joints"], SK.joint_parents.tolist(), SK.neutral_joints.numpy()
+        length = np.linalg.norm(xyz[:, 1:]-xyz[:, parents[1:]], axis=-1)
+        np.testing.assert_allclose(length, np.tile(np.linalg.norm(rest[1:]-rest[parents[1:]], axis=1), (40, 1)), atol=1e-5)
+        # The arm still points at the goal.
+        shoulder, hand = xyz[20, ARM["right"][0]], solver.points(tracks, SK, "right-hand")[20]
+        a, b = hand-shoulder, np.array(goal)-shoulder
+        self.assertGreater(a @ b/np.linalg.norm(a)/np.linalg.norm(b), .99)
+
+    def test_joints_bend_the_natural_way_and_do_not_pop(self):
+        _, _, tracks = self.author(frames=121, poses=[
+            {"frame": 0}, {"frame": 25, "pose": {"preset": "crouch"}}, {"frame": 50, "pose": {"preset": "stand"}},
+            {"frame": 75, "pose": {"preset": "seated"}},
+            {"frame": 100, "pose": {"preset": "relaxed"}, "leftHand": {"position": [.2, 1.3, .62]}},
+            {"frame": 120, "leftHand": {"position": [.2, 1.3, .25]}}])
+        xyz, turned = tracks["posed_joints"], tracks["global_rot_mats"]
+        for side in LEG:
+            hip, knee, ankle = LEG[side]
+            middle = xyz[:, knee]-(xyz[:, hip]+xyz[:, ankle])/2
+            self.assertGreater(np.einsum("ni,ni->n", middle, turned[:, 0, :, 2]).min(), 0.)
+            shoulder, elbow, wrist = ARM[side]
+            middle = xyz[:, elbow]-(xyz[:, shoulder]+xyz[:, wrist])/2
+            self.assertLess(np.einsum("ni,ni->n", middle, turned[:, 3, :, 2]+turned[:, 3, :, 1]).max(), .02)
+        self.assertLess(rotation_steps(tracks["local_rot_mats"]).max(), 22.)
+        # Leaving a hanging arm, or coming back to it, does not jerk the elbow.
+        _, _, tracks = self.author(frames=80, poses=[
+            {"frame": 0}, {"frame": 35, "rightHand": {"position": [-.25, 1.25, .45]}},
+            {"frame": 70, "rightHand": {"relax": True}}])
+        elbow = np.diff(tracks["posed_joints"][:, ARM["right"][1]], n=2, axis=0)*900
+        self.assertLess(np.linalg.norm(elbow, axis=1).max(), 12.)
+
+    def test_hands_are_relaxed_by_default_and_travel_on_arcs(self):
+        _, _, tracks = self.author(frames=41, poses=[
+            {"frame": 0}, {"frame": 20, "rightHand": {"position": [-.2, 1.35, .5]}},
+            {"frame": 40, "rightHand": {"position": [-.2, 1.35, .5], "fingers": "grip"}}])
+        finger = tracks["local_rot_mats"][:, NAMES.index("RightHandMiddle3")]
+        curl = np.degrees(Rotation.from_matrix(finger).magnitude())
+        self.assertTrue(8. < curl[0] < 30. and curl[40] > 45.)
+        hand = solver.points(tracks, SK, "right-hand")[:21]
+        chord = (hand[-1]-hand[0])/np.linalg.norm(hand[-1]-hand[0])
+        away = hand-hand[0]-np.outer((hand-hand[0]) @ chord, chord)
+        self.assertTrue(.03 < np.linalg.norm(away, axis=1).max() < .3)
+
+    def test_two_feet_step_one_after_the_other(self):
+        result, _, tracks = self.author(frames=41, poses=[
+            {"frame": 0}, {"frame": 40, "pose": {"preset": "stand"}, "pelvis": {"position": [.1, 1, .5]}}])
+        feet = [solver.points(tracks, SK, side+"-foot") for side in LEG]
+        speed = [np.linalg.norm(np.gradient(foot, axis=0), axis=1)*30 for foot in feet]
+        self.assertFalse(((speed[0] > .5) & (speed[1] > .5)).any())
+        self.assertGreater(min(foot[:, 1].max() for foot in feet), .04)
+        self.assertGreaterEqual(result["keys"]["minFootHeightMetres"], -.002)
+        long = self.author(frames=41, poses=[
+            {"frame": 0}, {"frame": 40, "pose": {"preset": "stand"}, "pelvis": {"position": [0, 1, 1.4]}}])
+        self.assertIn("in one step", " ".join(long[0]["keys"]["warnings"]))
+
+    def test_contact_labels_are_pinned_or_measured(self):
+        box = dict(name="box", keys=[dict(frame=0, position=[0, .3, .45]), dict(frame=40, position=[0, .3, .45]),
+                                     dict(frame=59, position=[0, .3, .6])])
+        _, data, _ = self.author(
+            frames=60, objects=[box],
+            poses=[{"frame": 0}, {"frame": 20, "rightFoot": {"space": "box", "position": [-.12, 0, 0]}}],
+            contacts=[dict(joint="right-foot", startFrame=20, endFrame=60, object="box"),
+                      dict(joint="left-foot", startFrame=0, endFrame=60)])
+        labels = data["foot_contacts"]
+        half = labels.shape[1]//2
+        self.assertTrue(labels[1:59, 0].all())
+        self.assertFalse(labels[9:17, half].any())
+        # A raised floor is support while it stands still. A moving one is not a planted foot.
+        self.assertTrue(labels[22:39, half].all())
+        self.assertFalse(labels[46:54, half].any())
+        seated = self.author(frames=20, poses=[
+            {"frame": 0, "pose": {"preset": "seated"}, "leftFoot": {"position": [.1, .5, .6]},
+             "rightFoot": {"position": [-.1, .5, .6]}}])
+        self.assertFalse(seated[1]["foot_contacts"].any())
+        self.assertTrue(seated[0]["keys"]["passed"])
+
+    def test_base_stays_bit_identical_outside_the_edit(self):
+        source, r, p = self.walk()
+        result, data, tracks = self.author(
+            base=dict(source=source, blendFrames=10), layers=dict(breath={}, settle=True),
+            poses=[{"frame": 25, "rightHand": {"position": [-.35, 1.2, .9]}},
+                   {"frame": 35, "rightHand": {"position": [-.35, 1.25, 1.0]}}])
+        self.assertEqual((result["frames"], result["keys"]["passed"]), (60, True), result["keys"])
+        out = data["local_rot_mats"]
+        outside = np.r_[0:15, 46:60]
+        np.testing.assert_array_equal(out[outside], r[outside])
+        rest = np.r_[0, 11:39, 67:77]
+        np.testing.assert_array_equal(out[:, rest], r[:, rest])
+        np.testing.assert_array_equal(data["root_positions"], p)
+        self.assertGreater(np.abs(out[30, 40]-r[30, 40]).max(), .1)
+        self.assertLess(rotation_steps(tracks["local_rot_mats"]).max(), 20.)
+        self.assertEqual(result["clips"][0]["source"], source)
+        # A pelvis edit keeps both feet on the path they had.
+        _, _, moved = self.author(base=dict(source=source),
+                                  poses=[{"frame": 30, "pelvis": {"position": [.06, .9, .6]}}])
+        original = pose_tracks(r.astype(float), p.astype(float), SK, 30)["posed_joints"]
+        for side in LEG:
+            ankle = LEG[side][2]
+            np.testing.assert_allclose(moved["posed_joints"][:, ankle], original[:, ankle], atol=.012)
+        np.testing.assert_allclose(moved["root_positions"][30], [.06, .9, .6], atol=1e-5)
+
+    def test_an_approved_frame_can_supply_the_joint_angles(self):
+        source, r, p = self.walk()
+        _, _, tracks = self.author(poses=[
+            {"frame": 0},
+            {"frame": 20, "pose": {"source": source, "frame": 12}, "pelvis": {"position": [.3, .95, 0], "yawDegrees": 90}},
+            {"frame": 30, "pose": {"source": source, "frame": 40, "bodyPart": "right-arm"}}])
+        local = tracks["local_rot_mats"]
+        for j in (1, 12, 13, 40, 41):
+            np.testing.assert_allclose(local[20, j], r[12, j], atol=1e-5)
+        np.testing.assert_allclose(local[30, 41], r[40, 41], atol=1e-5)
+        np.testing.assert_allclose(local[30, 13], r[12, 13], atol=1e-5)
+        np.testing.assert_allclose(tracks["root_positions"][20], [.3, .95, 0], atol=.05)
+        np.testing.assert_allclose(tracks["global_rot_mats"][20, 0, :, 2], [1, 0, 0], atol=1e-5)
+        with self.assertRaisesRegex(ValueError, r"poses\[1\]\.pose\.frame is 400, the source has 60 frames"):
+            self.author(poses=[{"frame": 0}, {"frame": 5, "pose": {"source": source, "frame": 400}}])
+        robot, _, _ = self.walk(joints=34)
+        with self.assertRaisesRegex(ValueError, "G1 robot"):
+            self.author(poses=[{"frame": 0}], frames=10, base=dict(source=robot))
+
+    def test_support_holds_a_part_until_a_pose_moves_it(self):
+        both = ["left-foot@ground", "right-foot@ground"]
+        poses = [{"frame": 0, "name": "Stand", "support": both},
+                 {"frame": 20, "name": "Weight left", "support": ["left-foot@ground"],
+                  "pelvis": {"position": [.08, .95, .1]}},
+                 {"frame": 40, "support": ["left-foot@ground", "pelvis"], "pelvis": {"position": [.1, .9, .1]},
+                  "rightFoot": {"position": [-.1, 0, .4]}},
+                 {"frame": 60, "support": [*both, "pelvis"], "leftFoot": {"position": [.1, 0, .5]}},
+                 {"frame": 80, "pelvis": {"position": [0, 1, .5]}}]
+        result, data, tracks = self.author(poses=poses)
+        rows = [(c["joint"], c["startFrame"], c["endFrame"], c["declared"]) for c in result["keys"]["contacts"]]
+        self.assertEqual(rows, [("left-foot", 0, 41, "support")])
+        self.assertTrue(result["keys"]["passed"])
+        foot = solver.points(tracks, SK, "left-foot")
+        self.assertLess(np.linalg.norm(foot[:41]-foot[0], axis=1).max(), .002)
+        self.assertGreater(foot[60, 2]-foot[40, 2], .4)
+        self.assertTrue(data["foot_contacts"][:40, 0].all())
+        self.assertLess(np.ptp(tracks["root_positions"][40:61], axis=0).max(), .002)
+        self.assertEqual(result["keys"]["poses"][0], dict(frame=0, name="Stand", support=both))
+        # The explicit window decides, even where support says more.
+        result, _, _ = self.author(poses=poses[:3], contacts=[dict(joint="left-foot", startFrame=0, endFrame=10)])
+        rows = [(c["startFrame"], c["endFrame"], c["declared"]) for c in result["keys"]["contacts"]]
+        self.assertEqual(rows, [(0, 10, "contact"), (20, 41, "support")])
+
+    def test_offsets_arrive_late_but_never_at_a_contact(self):
+        args = dict(frames=60, poses=[
+            {"frame": 0}, {"frame": 20, "spine": {"leanDegrees": 30}, "rightHand": {"position": [-.3, 1.1, .6]}},
+            {"frame": 50, "spine": {"leanDegrees": 0}, "rightHand": {"position": [-.4, 1.3, .4]}}])
+        plain = self.author(**args)
+        late = self.author(**args, offsets=[dict(part="spine", frames=3), dict(part="right-arm", frames=3)])
+        lean = [np.degrees(np.arcsin(tracks["global_rot_mats"][:, 3, 2, 1])) for tracks in (plain[2], late[2])]
+        self.assertGreater(lean[0][12]-lean[1][12], 1.)
+        self.assertLess(np.abs(lean[0][14]-lean[1][17]), 1.5)
+        self.assertTrue(late[0]["keys"]["passed"], late[0]["keys"])
+        hands = [solver.points(tracks, SK, "right-hand") for tracks in (plain[2], late[2])]
+        self.assertGreater(np.linalg.norm(hands[0][32]-hands[1][32]), .003)
+
+    def test_layers_breathe_without_moving_contacts(self):
+        args = dict(frames=180, poses=[{"frame": 0, "leftHand": {"position": [.3, 1.1, .45]}}],
+                    contacts=[dict(joint="left-hand", startFrame=0, endFrame=180)])
+        still = self.author(**args)
+        alive = self.author(**args, layers=dict(breath=dict(amplitudeDegrees=2, periodSeconds=3)))
+        self.assertLess(rotation_steps(still[2]["local_rot_mats"]).max(), 1e-3)
+        chest = alive[2]["global_rot_mats"][:, 3]
+        self.assertTrue(1. < np.degrees(Rotation.from_matrix(chest[0].T @ chest).magnitude()).max() < 3.)
+        self.assertTrue(alive[0]["keys"]["passed"])
+        np.testing.assert_array_equal(still[1]["root_positions"], alive[1]["root_positions"])
+        _, _, tracks = self.author(frames=60, layers=dict(settle=True), poses=[
+            {"frame": 0}, {"frame": 15, "spine": {"leanDegrees": 30}}])
+        lean = np.degrees(np.arcsin(tracks["global_rot_mats"][:, 3, 2, 1]))
+        self.assertAlmostEqual(lean[15], 30., delta=.2)
+        self.assertTrue(.2 < lean[15:].max()-30. < 2.)
+        self.assertAlmostEqual(lean[-1], 30., delta=.1)
+
+    def test_same_request_gives_the_same_bytes(self):
+        door = dict(name="door", origin=[.2, 0, .9], keys=[dict(frame=10, degrees=0), dict(frame=40, degrees=-45)])
+        args = dict(frames=50, objects=[door], layers=dict(breath={}, settle=True),
+                    poses=[{"frame": 0, "pose": {"preset": "relaxed"}},
+                           {"frame": 10, "leftHand": {"space": "door", "position": [0, 1.1, -.45]}},
+                           {"frame": 45, "pose": {"preset": "seated"}}])
+        before = copy.deepcopy(args)
+        first, second = self.author(**args), self.author(**args)
+        self.assertEqual(args, before)
+        for key, value in first[1].items():
+            self.assertEqual(value.tobytes(), second[1][key].tobytes(), key)
+        for result in (first[0], second[0]):
+            result["keys"].pop("pins")
+        self.assertEqual(first[0], second[0])
+
+
+class ContractTests(KeyTests):
+    def refuse(self, message, **args):
+        with patch.object(plugin.subprocess, "Popen") as spawn, self.assertRaisesRegex(ValueError, message) as caught:
+            plugin.call("motion_keyframe", args)
+        self.assertLess(len(str(caught.exception)), 420)
+        self.assertFalse(spawn.called)
+        self.assertEqual(list((self.home / "jobs").iterdir()), [])
+
+    def test_malformed_requests_get_one_actionable_line(self):
+        hand, start = {"position": [0, 1, .4]}, [{"frame": 0}]
+        still = [dict(frame=0, degrees=0)]
+
+        def foot(a, b):
+            return dict(joint="left-foot", startFrame=a, endFrame=b)
+        for message, args in (
+                (r"^poses\[1\]\.leftHand: Unknown field pos\. Allowed: position, space",
+                 dict(poses=[{"frame": 0}, {"frame": 9, "leftHand": {"pos": [0, 1, 0]}}])),
+                (r"^request: 'poses' is a required property", {}),
+                (r"poses\[1\]\.frame is 5\. Frames must increase", dict(poses=[{"frame": 5}, {"frame": 5}])),
+                (r"poses\[1\]\.frame is 60 but the clip has 60 frames \(0 to 59\)",
+                 dict(frames=60, poses=[{"frame": 0}, {"frame": 60}])),
+                (r"poses\[0\]\.leftHand\.space is 'door'.*\(box\)",
+                 dict(frames=9, poses=[{"frame": 0, "leftHand": dict(hand, space="door")}],
+                      objects=[dict(name="box", keys=still)])),
+                (r"poses\[0\]\.leftHand\.palm needs position",
+                 dict(frames=9, poses=[{"frame": 0, "leftHand": {"palm": "down"}}])),
+                (r"poses\[0\]\.head takes lookAt or angles",
+                 dict(frames=9, poses=[{"frame": 0, "head": {"lookAt": [0, 1, 2], "yawDegrees": 3}}])),
+                (r"Y is up", dict(frames=9, poses=[{"frame": 0, "pelvis": {"position": [0, -.2, 1]}}])),
+                (r"frames must be at least 2", dict(poses=start)),
+                (r"objects\[0\]\.name 'world' is reserved",
+                 dict(frames=9, poses=start, objects=[dict(name="world", keys=still)])),
+                (r"contacts\[0\]\.endFrame is 30, the largest allowed value is 20",
+                 dict(frames=20, poses=start, contacts=[foot(0, 30)])),
+                (r"contacts\[1\] overlaps contacts\[0\] on left-foot",
+                 dict(frames=40, poses=start, contacts=[foot(0, 20), foot(10, 30)])),
+                (r"holds left-foot on the ground during the flight 10 to 20",
+                 dict(frames=40, poses=start, ballistic=[dict(startFrame=10, endFrame=20)], contacts=[foot(0, 20)])),
+                (r"poses\[0\]\.pose needs either preset or source", dict(frames=9, poses=[{"frame": 0, "pose": {}}])),
+                (r"poses\[0\]\.support\[0\]", dict(frames=9, poses=[{"frame": 0, "support": ["tail@ground"]}])),
+                (r"relative inbox", dict(frames=9, poses=[{"frame": 0, "pose": {"source": "../a.npz"}}]))):
+            with self.subTest(message):
+                self.refuse(message, **args)
+        with self.assertRaises(ValidationError) as caught:
+            validate(dict(poses=[{"frame": 0, "ease": "bouncy"}]), plugin.TOOLS["motion_keyframe"]["inputSchema"])
+        self.assertEqual(motion_keys.explain(caught.exception), "poses[0].ease: 'bouncy' is not one of "
+                         "['smooth', 'hold', 'linear', 'accelerate', 'decelerate']")
+
+    def run_job(self, **request):
+        """Admission in the server, then the real worker body in this process."""
+        with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())):
+            job = self.home / "jobs" / plugin.call("motion_keyframe", request)["id"]
+        with redirect_stderr(io.StringIO()):
+            engine.work(job)
+        return job, plugin.call("kimodo_status", dict(id=job.name))
+
+    def test_receipt_binds_sources_and_flags_a_missed_contact(self):
+        source, _, _ = self.walk()
+        digest = link.sha256(self.home / source)
+        # The wheel is 0.9 m ahead of a standing body: delivered, measured, and not passed.
+        args = dict(frames=40, idempotencyKey="a"*32, expectedSources={source: digest},
+                    poses=[{"frame": 0, "pose": {"source": source, "frame": 3}},
+                           {"frame": 20, "leftHand": {"position": [.3, 1.2, 1.1]}}],
+                    contacts=[dict(joint="left-hand", startFrame=20, endFrame=40)])
+        schema = Draft202012Validator(json.loads(
+            (Path(__file__).resolve().parents[1] / "docs/ruyi-hyperlink-v1.schema.json").read_text("utf8")))
+        job, status = self.run_job(**args)
+        self.assertEqual(status["state"], "done", status)
+        manifest = status["rlink"]
+        schema.validate(manifest)
+        self.assertEqual((manifest["operation"], manifest["sourceHashes"]), ("motion_keyframe", {source: digest}))
+        self.assertIn(manifest["timing"]["lane"], ("cpu", "serial"))
+        self.assertIn(dict(name="effector_targets", status="failed"), manifest["checks"])
+        self.assertFalse(status["result"]["keys"]["passed"])
+        self.assertEqual(status["files"], [f"jobs/{job.name}/edit.json", f"jobs/{job.name}/motion.npz"])
+        master = next(a for a in manifest["artifacts"] if a["role"] == "master")
+        self.assertEqual((master["joints"], master["frames"], master["fidelity"], master["keys"]["failedContacts"]),
+                         (77, 40, "untracked", 1))
+        scoped = plugin.call("kimodo_status", dict(id=job.name, scope="masters"))
+        schema.validate(scoped["rlink"])
+        self.assertIn(dict(name="effector_targets", status="failed"), scoped["rlink"]["checks"])
+        accepted = source_manifest(master["path"], {master["path"]: master["sha256"]}, self.home)
+        self.assertEqual(accepted[master["path"]], master["sha256"])
+        self.assertEqual(plugin.call("motion_keyframe", args)["state"], "done")
+        with self.assertRaisesRegex(ValueError, "conflict"):
+            plugin.call("motion_keyframe", dict(args, frames=41))
+        # An estimated pose keeps its label, and a replaced source never reaches the solver.
+        with patch.object(link, "source_fidelity", return_value="contains_estimated_pose"):
+            _, status = self.run_job(**dict(args, idempotencyKey="b"*32))
+        self.assertIn("contains_estimated_pose", [a.get("fidelity") for a in status["rlink"]["artifacts"]])
+        for expected, error in (({"inbox/other.npz": digest}, "undeclared source"),
+                                ({source: "0"*64}, "Source version changed")):
+            with self.assertRaisesRegex(ValueError, error):
+                self.run_job(**dict(args, idempotencyKey="c"*32, expectedSources=expected))
+        with (job / "motion.npz").open("ab") as stream:
+            stream.write(b"x")
+        self.assertEqual(plugin.call("kimodo_status", dict(id=job.name))["code"], "motion.artifact_changed")
+
+    def test_a_job_without_sources_is_a_native_master(self):
+        _, status = self.run_job(poses=[{"frame": 0}, {"frame": 20, "pose": {"preset": "seated"}}], unreal=True)
+        self.assertEqual(status["state"], "done", status)
+        self.assertEqual({Path(f).name for f in status["files"]},
+                         {"motion.npz", "edit.json", "motion.ue.json", "Import_Ruyi.py"})
+        master = next(a for a in status["rlink"]["artifacts"] if a["role"] == "master")
+        self.assertEqual((master["fidelity"], status["rlink"]["sourceHashes"]), ("native_skeleton", {}))
+        self.assertNotIn("effector_targets", [c["name"] for c in status["rlink"]["checks"]])
+        self.assertEqual(status["rlink"]["timeline"]["ranges"], [])
+
+    def test_documented_car_entry_runs_as_written(self):
+        guide = Path(__file__).with_name("MOTION_2.md").read_text("utf8")
+        section = guide.split("## 从关键姿势制作动作\n")[1].split("\n## ")[0]
+        example, hybrid = (json.loads(block.split("```")[0]) for block in section.split("```json\n")[1:])
+        result, _, tracks = self.author(**example)
+        keys, xyz = result["keys"], tracks["posed_joints"]
+        self.assertTrue(keys["passed"], keys)
+        self.assertEqual(keys["warnings"], [])
+        self.assertGreaterEqual(keys["minFootHeightMetres"], -.001)
+        self.assertEqual([row["name"] for row in keys["poses"]], [row["name"] for row in example["poses"]])
+        # Inside the car the head stays below the roof, and no foot crosses the sill too low.
+        head = np.maximum(xyz[:, 7, 1], xyz[:, 6, 1]+.19)[xyz[:, 6, 0] < -.02]
+        self.assertLess(head.max(), 1.40)
+        for side in LEG:
+            foot = solver.points(tracks, SK, side+"-foot")
+            self.assertGreater(foot[(foot[:, 0] > -.12) & (foot[:, 0] < -.02), 1].min(), .36)
+        # The hand-off in the guide is what the report suggests, apart from the job id and the text.
+        self.assertEqual(hybrid["pins"][0]["frames"], keys["pins"][0]["frames"])
+        self.assertEqual([row["seconds"] for row in hybrid["segments"]], [row["seconds"] for row in keys["segments"]])
+
+    def test_receipt_cannot_claim_targets_the_file_misses(self):
+        args = dict(frames=30, poses=[{"frame": 0, "leftHand": {"position": [.3, 1.1, .4]}}],
+                    contacts=[dict(joint="left-foot", startFrame=0, endFrame=30)])
+        result, data, _ = self.author(**args)
+        self.assertTrue(motion_keys.verify(data, args, result)["passed"])
+        for change in (lambda k: k["targets"][0].update(errorMetres=.5), lambda k: k.update(contacts=[]),
+                       lambda k: k["contacts"][0].update(toleranceMetres=1.), lambda k: k.update(passed=False),
+                       lambda k: k["contacts"][0].update(maxDriftMetres=-1.)):
+            forged = copy.deepcopy(result)
+            change(forged["keys"])
+            with self.assertRaises(ValueError):
+                motion_keys.verify(data, args, forged)
+
+    def test_tool_is_advertised_and_runs_in_the_cpu_lane(self):
+        facts = link.capabilities()
+        self.assertTrue(facts["capabilities"]["keyframe"])
+        self.assertIn("motion_keyframe", facts["operations"])
+        self.assertTrue(link.cpu_task("motion_keyframe", {}))
+        self.assertFalse(link.cpu_task("motion_keyframe", dict(blender=True)))
+        Draft202012Validator.check_schema(plugin.TOOLS["motion_keyframe"]["inputSchema"])
+        self.assertEqual(set(link.outputs("motion_keyframe", dict(blender=True, objects=[1]), dict(unreal=True))),
+                         {"motion.npz", "edit.json", "objects.json", "motion.ue.json", "Import_Ruyi.py",
+                          "skeleton.json", "source.fbx", "full.blend"})
+
+    def test_suggested_pins_pass_the_generate_contract(self):
+        from kimodo.constraints import load_constraints_lst
+        from motion_revise import frame_count
+        frames = [0, 40, 100]
+        result, _, tracks = self.author(frames=335, poses=[
+            {"frame": 0}, {"frame": 40, "pose": {"preset": "crouch"}}, {"frame": 100, "pose": {"preset": "seated"}}])
+        keys = result["keys"]
+        request = dict(pins=keys["pins"], segments=[dict(row, text="A person sits down on a chair.")
+                                                    for row in keys["segments"]])
+        validate(request, plugin.TOOLS["kimodo_generate"]["inputSchema"])
+        self.assertEqual(sum(frame_count(s["seconds"], 30) for s in request["segments"]), 335)
+        # Admission with a pretended model, up to the worker start.
+        with patch.object(plugin, "ready_models", return_value=[plugin.DEFAULT]), \
+                patch.object(plugin.subprocess, "Popen", side_effect=OSError("stop here")), \
+                self.assertRaisesRegex(OSError, "stop here"):
+            plugin.call("kimodo_generate", request)
+        rows = engine.constraints(request, 335)
+        self.assertEqual(rows[0]["frame_indices"], frames)
+        for joints, ankle in ((30, compose.skeleton(30).bone_order_names.index("LeftFoot")), (77, 69)):
+            pinned = load_constraints_lst(copy.deepcopy(rows), compose.skeleton(joints))[0].global_joints_positions
+            np.testing.assert_allclose(pinned[:, 0].numpy(), tracks["root_positions"][frames], atol=1e-4)
+            np.testing.assert_allclose(pinned[:, ankle].numpy(), tracks["posed_joints"][frames, 69], atol=.002)
+        self.assertEqual(self.author(frames=20, poses=[{"frame": 0}])[0]["keys"]["pins"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

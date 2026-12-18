@@ -17,7 +17,7 @@ def check_source(status, ident, hashes, stamp, edit):
     link = status.get("rlink", {})
     if (status.get("state") != "done" or status.get("id") != ident
             or stamp != {"sha256": delivery_digest(status)}
-            or link.get("operation") not in ("motion_loop", "motion_compose")
+            or link.get("operation") not in ("motion_loop", "motion_compose", "motion_keyframe")
             or {a["path"]: a["sha256"] for a in link["artifacts"]} != hashes
             or not isinstance(edit, dict) or edit != status.get("result")):
         raise ValueError("Target cycle requires the original verified source receipt and edit report")

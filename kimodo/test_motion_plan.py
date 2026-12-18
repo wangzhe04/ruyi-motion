@@ -157,6 +157,15 @@ class PlanTest(unittest.TestCase):
         self.assertIn("short_time", kinds(report))
         self.assertEqual(report["recipes"][0]["id"], "sit-chair")
 
+    def test_checked_plan_goes_straight_into_key_pose_authoring(self):
+        import motion_keys
+        from jsonschema import validate
+        for row in [dict(frames=150, poses=CAR), *motion_recipes.recipes()]:
+            with self.subTest(row.get("id", "car")):
+                args = dict(frames=row["frames"], poses=plan(row["poses"], frames=row["frames"])["poses"])
+                validate(args, plugin.TOOLS["motion_keyframe"]["inputSchema"])
+                motion_keys.validate(args)
+
     def test_every_shipped_recipe_is_complete(self):
         for row in motion_recipes.recipes():
             with self.subTest(row["id"]):

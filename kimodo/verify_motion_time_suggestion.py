@@ -31,6 +31,7 @@ def verify(source, output):
     stage.mkdir()
     for filename in (*RUNTIME, "models.json"):
         if filename.endswith((".py", ".gd", ".json")):
+            (stage/filename).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(BASE/filename, stage/filename)
     name, fingerprint = prepare(stage, source)
     original = dict(motions=[name], groundMetres=0., phases=phases(), expectedSources={name: fingerprint})

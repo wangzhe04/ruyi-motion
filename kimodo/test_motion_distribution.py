@@ -69,8 +69,12 @@ class Distribution(unittest.TestCase):
         names = {p.stem: p.name for p in HERE.glob("*.py")}
         for entry in RUNTIME:
             file = HERE / entry
-            self.assertEqual(file.name, entry)
             self.assertTrue(file.is_file() and not file.is_symlink(), entry)
+            if entry.startswith("guide/"):
+                self.assertRegex(entry, r"^guide/(actions/)?[a-z0-9-]+\.json$")
+                json.loads(file.read_text("utf8"))
+                continue
+            self.assertEqual(file.name, entry)
             self.assertIn(file.suffix, (".py", ".gd", ".txt", ".md"))
             if file.suffix != ".py":
                 continue

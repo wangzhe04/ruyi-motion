@@ -41,6 +41,7 @@ def verify(source, output):
     target.parent.mkdir(parents=True)
     for filename in (*RUNTIME, "models.json"):
         if filename.endswith((".py", ".gd", ".json")):
+            (stage/filename).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(BASE/filename, stage/filename)
     fingerprint = digest(source)
     shutil.copyfile(source, target)
