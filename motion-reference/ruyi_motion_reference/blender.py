@@ -13,7 +13,10 @@ xyz = np.asarray(clip["positions"])
 confidence = np.asarray(clip["confidence"])
 parents = clip["parents"]
 names = clip["joints"]
-cx, cz, span = clip["view"]
+view = clip["view"]
+cx, cz, span = view[:3]
+yaw, pitch = (view[3], view[4]) if len(view) > 4 else (0., 0.)
+LIFT = .06
 fps, count = clip["fps"], len(xyz)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -34,16 +37,6 @@ scene.render.image_settings.color_mode = "RGBA"
 scene.render.use_persistent_data = True
 scene.world = bpy.data.worlds.new("Softbox")
 scene.world.color = (.46, .5, .58)
-# Orthographic scale is independent of depth. Frame the entire swept depth
-# range, including motion toward the camera and an articulated rig margin.
-near_y, far_y = xyz[:, :, 1].min(), xyz[:, :, 1].max()
-camera_y = min(-25., float(near_y)-8.)
-bpy.ops.object.camera_add(location=(cx, camera_y, cz + .06), rotation=(math.pi/2, 0, 0))
-camera = scene.camera = bpy.context.object
-camera.data.type = "ORTHO"
-camera.data.ortho_scale = span
-camera.data.clip_end = max(100., float(far_y)-camera_y+8.)
-centers = clip.get("viewCenters")
 
 
 def follow(obj, positions):
@@ -55,18 +48,48 @@ def follow(obj, positions):
             key.interpolation = "LINEAR"
 
 
-if centers is not None:
-    follow(camera, ((x, camera_y, z+.06) for x, z in centers))
-for loc, power in [((-3, -4, 4), 520), ((2, 2, 3), 430)]:
-    bpy.ops.object.light_add(type="AREA", location=loc)
+# Camera basis: right / horizontal toward-camera / up. Pitch looks slightly
+# down so the floor and foot contact stay visible. The camera stays at one
+# world height and only pans horizontally with the smoothed pelvis path.
+c, s = math.cos(yaw), math.sin(yaw)
+sp, cp = math.sin(pitch), math.cos(pitch)
+right = np.array([c, s, 0.])
+toward = np.array([s, -c, 0.])
+up = np.array([-sp * s, sp * c, cp])
+view_dir = -(cp * toward + sp * np.array([0., 0., 1.]))
+cam_dir = -view_dir
+centers = clip.get("viewCenters")
+world = xyz + np.array([0., 0., LIFT])
+if centers is None:
+    bounds = (world.min(axis=(0, 1)) + world.max(axis=(0, 1))) * .5
+    target = cx * right + (cz + LIFT * cp) * up + float(bounds @ view_dir) * view_dir
+    targets = None
+else:
+    centers = np.asarray(centers, dtype=float)
+    if centers.shape[-1] == 2:
+        centers = np.column_stack((centers[:, 0], np.zeros(len(centers)), centers[:, 1]))
+    targets = centers + np.array([0., 0., LIFT])
+    target = targets[0]
+relative = world - (target if targets is None else targets[:, None, :])
+depth = relative @ cam_dir
+distance = max(25., float(depth.max()) + 8.)
+bpy.ops.object.camera_add(location=tuple(target + distance * cam_dir),
+                          rotation=(math.pi/2 - pitch, 0., yaw))
+camera = scene.camera = bpy.context.object
+camera.data.type = "ORTHO"
+camera.data.ortho_scale = span
+camera.data.clip_end = max(100., distance - float(depth.min()) + 8.)
+if targets is not None:
+    follow(camera, (tuple(point + distance * cam_dir) for point in targets))
+for r, t, height, power in [(-3., 4., 3.1, 520), (2., -2., 2.15, 430)]:
+    offset = r * right + t * toward + height * np.array([0., 0., 1.])
+    bpy.ops.object.light_add(type="AREA", location=tuple(target + offset))
     light = bpy.context.object
     light.data.energy = power
     light.data.size = 3
-    light.rotation_euler = (Vector((cx, 0, cz)) - light.location).to_track_quat("-Z", "Y").to_euler()
-    if clip["source"] != "video" and (centers is not None or far_y-near_y > 3):
-        offset = Vector((loc[0], loc[1], loc[2]-1))
-        light.rotation_euler = (-offset).to_track_quat("-Z", "Y").to_euler()
-        follow(light, (offset + Vector((x, y, z+.06)) for x, y, z in xyz[:, 0]))
+    light.rotation_euler = (-Vector(offset)).to_track_quat("-Z", "Y").to_euler()
+    if targets is not None:
+        follow(light, (tuple(point + offset) for point in targets))
 
 
 def material(name, color):
@@ -288,8 +311,7 @@ for screen in bpy.data.screens:
             space = area.spaces.active
             space.region_3d.view_perspective = "ORTHO"
             space.region_3d.view_rotation = camera.rotation_euler.to_quaternion()
-            focus_x, focus_z = centers[focus] if centers is not None else (cx, cz)
-            space.region_3d.view_location = (focus_x, float(xyz[focus, 0, 1]), focus_z + .06)
+            space.region_3d.view_location = tuple(target if targets is None else targets[focus])
             space.region_3d.view_distance = span * 1.25
             space.shading.color_type = "MATERIAL"
             space.overlay.show_extras = False
