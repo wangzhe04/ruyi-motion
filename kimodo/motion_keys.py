@@ -52,6 +52,9 @@ HAND = _object(
     position=XYZ, space=SPACE, swivelDegrees=SWIVEL, palm=dict(type="string", enum=list(PALMS),
                                                              description="Where the palm faces, seen from the pelvis."),
     fingers=dict(type="string", enum=list(FINGERS)),
+    wristDegrees=_number(-70, 80, description="+ bends the hand towards its palm, so it droops when the palm faces down. "
+                                              "- bends it back, as in a stop sign. Default 0 is straight."),
+    wristSideDegrees=_number(-35, 25, description="+ towards the thumb, - towards the little finger."),
     relax=dict(type="boolean", const=True, description="Let go. The arm returns to the body."))
 FOOT = _object(
     description="position is the sole under the ankle. On the ground its y equals groundMetres.",
@@ -291,7 +294,7 @@ def validate(args, frames=None):
             if limb is None:
                 continue
             _require(limb, f"{where}.{key} is empty. Give position, or leave it out.")
-            extra = sorted({"space", "swivelDegrees", "palm", "yawDegrees", "pitchDegrees"} & limb.keys())
+            extra = sorted({"space", "swivelDegrees", "palm", "yawDegrees", "pitchDegrees", "wristDegrees", "wristSideDegrees"} & limb.keys())
             _require("position" in limb or not extra, f"{where}.{key}.{(extra or [''])[0]} needs position.")
             _require("relax" not in limb or "position" not in limb, f"{where}.{key} takes relax or position, not both.")
             space = limb.get("space", "world")
