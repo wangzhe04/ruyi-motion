@@ -584,6 +584,73 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 从 1.2 升级时可沿用原工作目录或指向该目录的整库联接。旧回执、原请求键和候选路径保持有效，缺少的技术指纹、支撑覆盖率及预览来源绑定不会被补造。保留 `jobs`、`motions` 和 `inbox` 的原相对路径。不要把单个作业目录替换成联接。局部重做在创建工作进程前核对原主件时长、30 fps 和模型骨架类型，SOMA 紧凑源保留原 30 关节布局。
 
+## 从关键姿势制作动作
+
+确认 `kimodo_info.rlink.capabilities.keyframe` 为 true 后，可用 `motion_keyframe` 在 CPU 上从关键姿势做出完整骨架动作。适合文字生成反复做错的动作，例如上下车、翻越、开门、坐下后伸手。它按手工制作的顺序工作：先定动作意图和关键姿势，再由求解器补身体路径、手脚轨迹、双骨骼 IK 和中间曲线。结果与 `motion_compose` 布局相同，可以继续审片、选片、拼接、循环和导入编辑器。
+
+下例是约 5 秒的上车动作，可以原样提交。车门向外敞开，座面高 0.5 米，门槛顶高 0.36 米，车顶下沿 1.40 米。
+
+```json
+{
+  "frames":160,
+  "objects":[
+    {"name":"door", "origin":[-0.02,0,0.97], "keys":[{"frame":18, "degrees":-50},{"frame":42, "degrees":-64}]}
+  ],
+  "poses":[
+    {"frame":0, "name":"Stand beside the open door", "support":["left-foot@ground", "right-foot@ground"], "pose":{"preset":"relaxed"}, "pelvis":{"position":[0.5,1.0,-0.12], "yawDegrees":-15}, "head":{"lookAt":[0.6,1.0,1.4]}},
+    {"frame":18, "name":"Left hand on the door", "support":["left-foot@ground", "right-foot@ground"], "pelvis":{"position":[0.46,0.97,0.02], "yawDegrees":-8}, "spine":{"leanDegrees":14, "sideDegrees":4}, "leftHand":{"space":"door", "position":[-0.02,0.88,-0.74], "palm":"down", "fingers":"grip"}, "head":{"lookAt":[0.6,0.9,1.0]}},
+    {"frame":44, "name":"Door wide, weight on the left leg", "support":["left-foot@ground"], "pelvis":{"position":[0.34,0.95,0.14], "yawDegrees":0}, "spine":{"leanDegrees":16}, "leftFoot":{"position":[0.36,0,0.16]}, "rightFoot":{"position":[0.14,0,0.02]}, "head":{"lookAt":[-0.5,0.6,0.2]}},
+    {"frame":60, "name":"Right foot over the sill", "support":["left-foot@ground"], "pelvis":{"position":[0.24,0.9,0.04], "yawDegrees":4, "rollDegrees":5}, "spine":{"leanDegrees":24, "sideDegrees":-8}, "rightFoot":{"position":[-0.08,0.46,0.26], "pitchDegrees":12}, "head":{"pitchDegrees":10}},
+    {"frame":74, "name":"Head under the roof", "support":["left-foot@ground", "right-foot@car"], "pelvis":{"position":[0.04,0.74,-0.04], "yawDegrees":10}, "spine":{"leanDegrees":46, "sideDegrees":-12}, "head":{"pitchDegrees":12}, "rightFoot":{"position":[-0.56,0.25,0.46]}, "rightHand":{"position":[-0.44,1.0,0.5], "palm":"down", "fingers":"grip"}},
+    {"frame":92, "name":"On the seat, left foot still outside", "support":["pelvis@seat", "left-foot@ground", "right-foot@car"], "pelvis":{"position":[-0.38,0.61,-0.1], "yawDegrees":18, "pitchDegrees":-4}, "spine":{"leanDegrees":24, "sideDegrees":-4}, "leftHand":{"space":"pelvis", "position":[0.17,0.1,0.34], "palm":"down"}},
+    {"frame":110, "name":"Left foot over the sill", "support":["pelvis@seat", "right-foot@car"], "pelvis":{"position":[-0.46,0.6,-0.1], "yawDegrees":12, "pitchDegrees":-12}, "spine":{"leanDegrees":12}, "leftFoot":{"position":[-0.08,0.45,0.4], "pitchDegrees":12}},
+    {"frame":126, "name":"Both legs in", "support":["pelvis@seat", "left-foot@car", "right-foot@car"], "pelvis":{"position":[-0.5,0.6,-0.1], "yawDegrees":0, "pitchDegrees":-14}, "spine":{"leanDegrees":6}, "head":{"lookAt":[-0.5,1.1,5]}, "leftFoot":{"position":[-0.38,0.25,0.5]}},
+    {"frame":144, "name":"Hands on the wheel", "support":["pelvis@seat", "left-foot@car", "right-foot@car"], "leftHand":{"position":[-0.34,0.92,0.5], "palm":"inward", "fingers":"grip"}, "rightHand":{"position":[-0.66,0.92,0.5], "palm":"inward", "fingers":"grip"}}
+  ],
+  "contacts":[
+    {"joint":"left-hand", "object":"door", "startFrame":18, "endFrame":52},
+    {"joint":"right-hand", "startFrame":74, "endFrame":116}
+  ],
+  "layers":{"breath":{}, "settle":true}
+}
+```
+
+坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。站立时骨盆高约 1.0，坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。这与 `motion_compose.targets` 使用的腕关节、踝关节不同，数值不能互抄。
+
+### 怎样规划姿势
+
+- 先写出每个姿势的重心在哪、哪只脚承重、手碰到什么，再填数值。只给首尾两个姿势时，中间会穿过门槛和车顶。上车至少需要迈过门槛、低头进门、坐下而另一只脚还在车外这几个中间姿势。
+- 每个姿势只写它决定的部位。没写的部位从前后姿势插值，不会归零。没有 `base` 时，第一个姿势里没写的部位取原点处的自然站姿。
+- `pose` 一次设定全身。`preset` 可选 `stand`、`relaxed`、`seated`、`crouch`。也可写 `"pose":{"source":"jobs/<作业ID>/motion.npz","frame":42,"bodyPart":"right-arm"}`，取已认可动作中某一帧的关节角度。同一姿势里的其他字段会覆盖它。
+- `name` 写明这个姿势表达什么，会原样出现在报告里。`support` 写承重部位和位置，如 `left-foot@ground`、`pelvis@seat`。相邻两个姿势写了同一部位和同一位置时，该部位在两者之间不滑动。后一个姿势给出新位置时按迈步处理。明确写出的 `contacts` 始终优先。
+- `contacts` 把手或脚固定在地面、世界或移动物体上，窗口为 `[startFrame,endFrame)`。固定点取窗口内第一个给了位置的姿势，没有时取起始帧的实际位置。`objects` 是门、箱子等刚体的参考轨迹，用于跟随，不会出现在预览里，同时写入 `objects.json`，引擎可以用它驱动同一扇门。
+- `ease` 控制到下一个姿势的方式。`smooth` 会带着速度穿过姿势，`hold` 先停留间隔的六成，`accelerate` 和 `decelerate` 适合蓄力与收势。跳跃的腾空段写在 `ballistic`，按重力计算，起跳和落地速度会接到前后动作上。
+- `offsets` 让躯干、头或手臂晚到 1 至 4 帧。`layers.breath` 加呼吸，`layers.settle` 在动作停下处加少量余势。两者都不移动已经固定的手脚。
+- `base` 在已有动作上改。没有写到的帧和身体部位逐位保持原样，`blendFrames` 控制两侧过渡。
+
+### 怎样读结果
+
+- `result.keys.warnings` 按严重程度列出最多 10 条可直接处理的提示，如「leftHand is 0.04 m out of reach at frame 16 (frames 11 to 59). Move the pelvis or the target.」够不到时不会拉长骨骼，会交付最接近的结果并如实报告。
+- `targets` 是每个手脚目标的误差，容差 0.02 米。`contacts` 是每个固定窗口的最大漂移，默认容差 0.01 米，`declared` 区分明确接触和由 `support` 推出的接触。任何一项未通过，回执的 `effector_targets` 即为 `failed`。数值从落盘后的文件重新计算。
+- `reach` 给出受臂长或腿长限制的帧段，`minFootHeightMetres` 低于 0 表示穿地，`pelvisLoweredMetres` 是为了让支撑脚够到地面而自动降低骨盆的最大量，上限 0.08 米。
+- 用 `kimodo_review` 查看预览，优先看 `reviewFrames`。全部通过只说明手脚位置正确，不能说明表演自然，也没有检查身体与车门、座椅、方向盘的碰撞。需要检查时再对结果运行带 `scene` 的 `motion_analyze`。
+
+常见错误会在排队前用一行说明，例如 `poses[1].frame is 60 but the clip has 60 frames (0 to 59)`。`expectedSources` 和 `idempotencyKey` 的用法与 `motion_compose` 相同。默认只输出 NPZ 主件，导入 Blender 或 Godot 前传 `"blender":true`，导入 UE 传 `"unreal":true`。引用的来源若是从视频估算的姿态，结果会继续标记为估算来源。
+
+### 用关键姿势引导模型补中间
+
+手工姿势准确，模型的中间动作更自然，两者可以组合。先用 `motion_keyframe` 把关键姿势调到通过并审片，再把 `result.keys.pins` 交给 `kimodo_generate`。`result.keys.segments` 给出对应时长，只需填入英文动作描述。
+
+```json
+{
+  "segments":[{"text":"A person gets into a car, sits down on the seat and holds the steering wheel.", "seconds":5.3334}],
+  "pins":[{"source":"jobs/<关键姿势作业ID>/motion.npz", "type":"fullbody", "frames":[0,18,44,60,74,92,110,126,144]}],
+  "samples":4, "review":true
+}
+```
+
+模型只在这些帧靠近给定姿势，两个姿势之间不保证手脚接触，也不知道车门和门槛在哪里。生成后仍要审片。接触必须准确时，把选中的结果作为 `base`，用 `motion_keyframe` 在需要的帧段重新固定手脚。少于 30 帧的动作不提供 `pins`。
+
 ## 用世界空间目标控制手脚
 
 给 `motion_compose` 添加 `targets` 可在一个输出动作上同时调整左右手腕和脚踝。例子使用 Y 向上的世界坐标，单位米，帧号是剪辑、重采样和拼接之后的 30 fps 主动作帧号。

@@ -561,6 +561,9 @@ def execute(job, operation, args, progress):
             if "blendFrames" in args:
                 edit["loopBlendFrames"] = args["blendFrames"]
         result = compose(job, edit, progress)
+    elif operation == "motion_keyframe":
+        from motion_keys import keyframe
+        result = keyframe(job, args, progress)
     elif operation == "motion_editor_import":
         from motion_editor import deliver
         with timed(progress, "editorMs"):

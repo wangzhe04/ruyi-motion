@@ -366,10 +366,11 @@ def source_manifest(path, expected, home):
         status = rlink.checked_status(directory, read(direct(directory / "status.json")))
         link = status.get("rlink", {})
         if (status["id"] != directory.name or status["state"] != "done" or
-                link.get("operation") not in ("motion_compose", "motion_loop") or not any(
+                link.get("operation") not in ("motion_compose", "motion_loop", "motion_keyframe") or not any(
                     x["path"] == path and x["sha256"] == expected[path] and x["type"] == "motion.clip"
                     for x in link["artifacts"])):
-            raise ValueError("Expected an intact motion_compose or motion_loop job matching the pinned SHA-256.")
+            raise ValueError("Expected an intact motion_compose, motion_loop or motion_keyframe job "
+                             "matching the pinned SHA-256.")
         return {x["path"]: x["sha256"] for x in link["artifacts"]}
     except (OSError, KeyError) as e:
         raise ValueError("Invalid source job") from e

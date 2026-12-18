@@ -1,0 +1,334 @@
+"""Author a motion from key poses. Admission uses only the standard library, workers load the solver."""
+import math
+
+SCHEMA_ID = "ruyi.motion.keys.v1"
+MAX_FRAMES = 900
+PRESETS = ("stand", "relaxed", "seated", "crouch")
+EASES = ("smooth", "hold", "linear", "accelerate", "decelerate")
+PARTS = ("fullbody", "upper-body", "lower-body", "head", "left-arm", "right-arm", "left-leg", "right-leg",
+         "left-hand", "right-hand")
+PALMS = ("down", "up", "inward", "outward", "forward", "backward")
+FINGERS = ("relaxed", "open", "grip", "point")
+OFFSETS = ("spine", "head", "left-arm", "right-arm")
+LIMBS = {"leftHand": "left-hand", "rightHand": "right-hand", "leftFoot": "left-foot", "rightFoot": "right-foot"}
+SPACES = ("world", "pelvis", "chest")
+# Measured tolerances of the delivered file. A target is the palm centre or the sole under the ankle.
+TARGET, PIN = .02, .01
+
+
+def _number(low, high, kind="number", **more):
+    return dict(type=kind, minimum=low, maximum=high, **more)
+
+
+def _object(required=(), description=None, **properties):
+    row = dict(type="object", additionalProperties=False, properties=properties)
+    if required:
+        row["required"] = list(required)
+    if description:
+        row["description"] = description
+    return row
+
+
+def _list(item, count, description):
+    return dict(type="array", items=item, minItems=1, maxItems=count, description=description)
+
+
+XYZ = dict(type="array", minItems=3, maxItems=3, items=_number(-1000, 1000), description="[x,y,z] metres")
+FRAME = _number(0, MAX_FRAMES-1, "integer")
+SOURCE = dict(type="string", minLength=1, maxLength=512)
+NAME = dict(type="string", pattern="^[A-Za-z][A-Za-z0-9_-]{0,31}$")
+SPACE = dict(type="string", maxLength=32, description="world (default), pelvis, chest or an object name. The "
+             "point follows that space. pelvis and chest measure [left, up, forward] from the joint. An object "
+             "measures from its origin at 0 degrees.")
+SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). Default 0 is natural.")
+HAND = _object(
+    description="position is the centre of the palm, so put it on the handle or rim itself.",
+    position=XYZ, space=SPACE, swivelDegrees=SWIVEL, palm=dict(type="string", enum=list(PALMS)),
+    fingers=dict(type="string", enum=list(FINGERS)),
+    relax=dict(type="boolean", const=True, description="Let go. The arm returns to the body."))
+FOOT = _object(
+    description="position is the sole under the ankle. On the ground its y equals groundMetres.",
+    position=XYZ, space=SPACE, swivelDegrees=SWIVEL,
+    yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Default follows the pelvis."),
+    pitchDegrees=_number(-60, 75, description="+ raises the heel, - raises the toes."))
+POSE = _object(
+    ["frame"],
+    frame=FRAME,
+    name=dict(type="string", minLength=1, maxLength=60, description="What this pose shows. Echoed in the report."),
+    support=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(
+        type="string", pattern="^(left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?$"),
+        description="Parts that carry weight here, e.g. left-foot@ground, pelvis@seat. A part that two "
+                    "consecutive poses list with the same place does not slide between them. contacts go first."),
+    pose=_object(description="Sets every body part at this key, other fields then override it. Use a preset, or "
+                             "the joint angles of one frame of an approved NPZ.",
+                 preset=dict(type="string", enum=list(PRESETS)), source=SOURCE, frame=_number(0, 3599, "integer"),
+                 bodyPart=dict(type="string", enum=list(PARTS))),
+    pelvis=_object(description="Standing height is about 1.0, seated about 0.55. Yaw 0 faces +Z, 90 faces +X.",
+                   position=XYZ, yawDegrees=_number(-720, 720), pitchDegrees=_number(-100, 100),
+                   rollDegrees=_number(-60, 60)),
+    spine=_object(description="Whole torso relative to the pelvis. + is forward, to the left, turned left.",
+                  leanDegrees=_number(-40, 80), sideDegrees=_number(-45, 45), twistDegrees=_number(-60, 60)),
+    head=_object(description="Either lookAt a world point or angles relative to the chest. + is left, down, left.",
+                 lookAt=XYZ, yawDegrees=_number(-80, 80), pitchDegrees=_number(-60, 60),
+                 rollDegrees=_number(-45, 45)),
+    leftHand=HAND, rightHand=HAND, leftFoot=FOOT, rightFoot=FOOT,
+    ease=dict(type="string", enum=list(EASES), description="Way from this pose to the next. smooth passes through "
+              "keys without stopping. hold waits here for 60 percent of the interval."))
+PROPERTIES = dict(
+    frames=_number(2, MAX_FRAMES, "integer", description="Length at 30 fps. Default ends at the last pose or base."),
+    base=_object(["source"], description="Existing clip to edit. Frames and body parts without keys stay unchanged.",
+                 source=SOURCE, startFrame=_number(0, 9599, "integer"), endFrame=_number(3, 9600, "integer"),
+                 sourceFps=_number(1, 240),
+                 blendFrames=_number(1, 60, "integer", description="Ease in and out of the edit. Default 10.")),
+    objects=_list(_object(
+        ["name", "keys"], name=NAME, origin=XYZ,
+        axis=dict(XYZ, description="Turning axis for degrees. Default [0,1,0]."),
+        keys=_list(_object(["frame"], frame=FRAME, degrees=_number(-3600, 3600), position=XYZ,
+                           ease=dict(type="string", enum=list(EASES))), 64,
+                   "Sorted. degrees turns about origin, position moves the origin there.")),
+        8, "Rigid moving references such as a door or a box. They are not rendered."),
+    poses=_list(POSE, 64, "Sorted key poses. Give only what this pose decides. Everything else moves on between "
+                          "its neighbouring keys. Without a base, what the first pose leaves out is a stand at the "
+                          "origin. World is Y up, metres, character faces +Z, +X is its left."),
+    contacts=_list(_object(
+        ["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(LIMBS.values())),
+        startFrame=FRAME, endFrame=_number(1, MAX_FRAMES, "integer"), object=NAME,
+        toleranceMetres=_number(.001, .1)),
+        24, "Keep a hand or foot fixed to the world or to a moving object in [startFrame,endFrame)."),
+    ballistic=_list(_object(["startFrame", "endFrame"], startFrame=FRAME, endFrame=FRAME), 8,
+                    "Free flight. startFrame is the last frame on the ground, endFrame the landing."),
+    offsets=_list(_object(["part", "frames"], part=dict(type="string", enum=list(OFFSETS)),
+                          frames=_number(1, 4, "integer")), 4,
+                  "Let a part arrive 1 to 4 frames later. Contacts and hand targets keep their timing."),
+    layers=_object(
+        breath=_object(amplitudeDegrees=_number(0, 5), periodSeconds=_number(1, 12)),
+        settle=dict(type="boolean", description="Small damped follow-through where a movement stops.")),
+    groundMetres=_number(-1000, 1000, description="Height of the floor. Default 0."),
+    blender=dict(type="boolean", description="Default false. true adds full.blend and source.fbx, which Blender "
+                                             "and Godot imports need."),
+    unreal=dict(type="boolean", description="Default false. true adds the UE bundle."),
+    rootMotion=dict(type="string", enum=["travel", "inPlace", "pelvis"], description="UE only."))
+DESCRIPTION = ("Author motion from key poses on CPU: key poses, contacts and moving objects become a full skeleton "
+               "master at 30 fps. Use it when text generation misses an action, e.g. getting into a car. Unnamed "
+               "parts interpolate. Poll kimodo_status, read result.keys.warnings and effector_targets, then check "
+               "kimodo_review. result.keys.pins can be passed to kimodo_generate for natural in-betweens.")
+
+
+def explain(error):
+    """One line a chat model can act on, instead of a schema dump."""
+    path = ""
+    for part in error.absolute_path:
+        path += f"[{part}]" if isinstance(part, int) else ("." if path else "") + str(part)
+    message = error.message
+    if error.validator == "additionalProperties" and isinstance(error.instance, dict):
+        allowed = error.schema.get("properties", {})
+        message = (f"Unknown field {', '.join(sorted(set(error.instance)-set(allowed)))}. "
+                   f"Allowed: {', '.join(allowed)}")
+    return f"{path or 'request'}: {message[:300]}"
+
+
+def sources(args):
+    """Every declared file, in receipt order. Called before validation on untrusted arguments."""
+    names = []
+    if isinstance(args.get("base"), dict) and "source" in args["base"]:
+        names.append(args["base"]["source"])
+    for row in args.get("poses", ()):
+        pose = row.get("pose") if isinstance(row, dict) else None
+        if isinstance(pose, dict) and "source" in pose:
+            names.append(pose["source"])
+    return names
+
+
+def supports(row):
+    """Part to place of one pose. A missing place counts as the same unnamed one."""
+    return dict((*item.split("@", 1), "")[:2] for item in row.get("support", ()))
+
+
+def shared(poses, i):
+    """Supports that pose i and the next one keep in the same place."""
+    here, there = supports(poses[i]), supports(poses[i+1])
+    return {part: place for part, place in here.items() if there.get(part) == place}
+
+
+def implied(args):
+    """Pose pairs whose shared support asks a hand or foot to stay. An explicit contact always decides instead."""
+    poses, objects = args["poses"], [row["name"] for row in args.get("objects", ())]
+    for i in range(len(poses)-1):
+        a, b = poses[i]["frame"], poses[i+1]["frame"]
+        for part, place in shared(poses, i).items():
+            foot = part.endswith("foot")
+            if part == "pelvis" or any(c["joint"] == part and c["startFrame"] <= b and a < c["endFrame"]
+                                       for c in args.get("contacts", ())):
+                continue
+            if not foot or not any(f["startFrame"] < b and a < f["endFrame"] for f in args.get("ballistic", ())):
+                yield dict(joint=part, startFrame=a, endFrame=b+1, object=place if place in objects else "world")
+
+
+def length(args):
+    """Output frames, or None while only the base clip knows."""
+    if "frames" in args:
+        return args["frames"]
+    return None if "base" in args else args["poses"][-1]["frame"]+1
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _ordered(rows, where, frames):
+    last = -1
+    for i, row in enumerate(rows):
+        frame = row["frame"]
+        _require(frame > last, f"{where}[{i}].frame is {frame}. Frames must increase, the previous one is {last}.")
+        _require(frames is None or frame < frames, f"{where}[{i}].frame is {frame} but the clip has {frames} frames "
+                 f"(0 to {(frames or 1)-1}). Lower it or raise frames.")
+        last = frame
+
+
+def _windows(rows, where, frames, *, exclusive):
+    for i, row in enumerate(rows):
+        a, b = row["startFrame"], row["endFrame"]
+        _require(b >= a+2, f"{where}[{i}] needs endFrame at least 2 after startFrame, got {a} to {b}.")
+        limit = None if frames is None else frames if exclusive else frames-1
+        _require(limit is None or b <= limit, f"{where}[{i}].endFrame is {b}, the largest allowed value is {limit}.")
+
+
+def validate(args, frames=None):
+    """Refuse contradictions before a job exists. Reach problems are measured and reported later."""
+    frames = length(args) if frames is None else frames
+    ground = args.get("groundMetres", 0.)
+    _require(frames is None or frames >= 2, "frames must be at least 2. Add a later pose or set frames.")
+    objects = args.get("objects", [])
+    names = [row["name"] for row in objects]
+    for i, row in enumerate(objects):
+        _require(row["name"] not in SPACES and names.count(row["name"]) == 1,
+                 f"objects[{i}].name {row['name']!r} is reserved or used twice.")
+        _require(math.hypot(*row.get("axis", (0, 1, 0))) > 1e-6, f"objects[{i}].axis must not be zero.")
+        _ordered(row["keys"], f"objects[{i}].keys", frames)
+        for j, key in enumerate(row["keys"]):
+            _require("degrees" in key or "position" in key, f"objects[{i}].keys[{j}] needs degrees or position.")
+    known = ", ".join(names) or "none"
+    poses = args["poses"]
+    _ordered(poses, "poses", frames)
+    for i, row in enumerate(poses):
+        where = f"poses[{i}]"
+        pose, head, pelvis = row.get("pose"), row.get("head", {}), row.get("pelvis", {})
+        if pose is not None:
+            _require(("preset" in pose) != ("source" in pose), f"{where}.pose needs either preset or source.")
+            _require("source" in pose or not {"frame", "bodyPart"} & pose.keys(),
+                     f"{where}.pose.frame and bodyPart belong to source, not to a preset.")
+            _require("source" not in pose or pose["source"].lower().endswith(".npz"),
+                     f"{where}.pose.source must be a Kimodo NPZ.")
+        _require("lookAt" not in head or len(head) == 1, f"{where}.head takes lookAt or angles, not both.")
+        _require("position" not in pelvis or pelvis["position"][1] > ground,
+                 f"{where}.pelvis.position y is {pelvis.get('position', [0, 0])[1]}, at or below the floor. "
+                 "Y is up, standing height is about 1.0.")
+        for key in LIMBS:
+            limb = row.get(key)
+            if limb is None:
+                continue
+            _require(limb, f"{where}.{key} is empty. Give position, or leave it out.")
+            extra = sorted({"space", "swivelDegrees", "palm", "yawDegrees", "pitchDegrees"} & limb.keys())
+            _require("position" in limb or not extra, f"{where}.{key}.{(extra or [''])[0]} needs position.")
+            _require("relax" not in limb or "position" not in limb, f"{where}.{key} takes relax or position, not both.")
+            space = limb.get("space", "world")
+            _require(space in SPACES or space in names,
+                     f"{where}.{key}.space is {space!r}. Use world, pelvis, chest or an object name ({known}).")
+    contacts = args.get("contacts", [])
+    _windows(contacts, "contacts", frames, exclusive=True)
+    _windows(args.get("ballistic", []), "ballistic", frames, exclusive=False)
+    flights = sorted((row["startFrame"], row["endFrame"]) for row in args.get("ballistic", []))
+    _require(all(a[1] < b[0]+1 for a, b in zip(flights, flights[1:])), "ballistic windows overlap.")
+    for i, row in enumerate(contacts):
+        _require("object" not in row or row["object"] in names,
+                 f"contacts[{i}].object is {row.get('object')!r}. Known objects: {known}.")
+        for j, other in enumerate(contacts[:i]):
+            _require(row["joint"] != other["joint"] or row["startFrame"] >= other["endFrame"]
+                     or other["startFrame"] >= row["endFrame"],
+                     f"contacts[{i}] overlaps contacts[{j}] on {row['joint']}.")
+        if row["joint"].endswith("foot") and "object" not in row:
+            for a, b in flights:
+                _require(row["endFrame"] <= a+1 or row["startFrame"] >= b,
+                         f"contacts[{i}] holds {row['joint']} on the ground during the flight {a} to {b}. "
+                         f"End it at {a+1} or start it at {b}.")
+    parts = [row["part"] for row in args.get("offsets", [])]
+    _require(len(parts) == len(set(parts)), "offsets names the same part twice.")
+    base = args.get("base", {})
+    _require(base.get("startFrame", 0) < base.get("endFrame", 9600), "base.endFrame must be after startFrame.")
+
+
+def pins(name, args, frames):
+    """Fullbody pins at the key frames, with segment lengths that cover exactly this clip."""
+    if frames < 30:
+        return [], []
+    count = math.ceil(frames/300)
+    share = [frames//count + (i < frames % count) for i in range(count)]
+    seconds = [math.ceil(n/30*1e4)/1e4 for n in share]
+    return ([dict(source=f"jobs/{name}/motion.npz", type="fullbody", frames=[row["frame"] for row in args["poses"]])],
+            [dict(text="", seconds=s) for s in seconds])
+
+
+def keyframe(job, args, progress):
+    """Solve, measure the saved channels, then publish the same layout as motion_compose."""
+    import torch
+    from compose import FPS, derive, export, skeleton
+    from engine import arrays, timed
+    from kimodo.exports.motion_io import save_kimodo_npz
+    from motion_quality import evidence, motion_profile
+    from plugin import save
+    import motion_keys_solve as solver
+    progress("reading key poses")
+    base, clip = solver.read_base(args)
+    frames = length(args) if base is None else args.get("frames", len(base[1]))
+    _require(base is None or frames <= len(base[1]),
+             f"base has {clip and clip['frames']} frames, frames asks for {frames}. Shorten the clip.")
+    validate(args, frames)
+    sk = skeleton(77)
+    progress("solving bodies, hands and contacts")
+    sourced = solver.read_poses(args)
+    r, p, trace = solver.solve(args, base, frames, sourced)
+    ground = args.get("groundMetres", 0.)
+    progress("rebuilding joint and contact tracks")
+    motion = derive(r, p, sk, ground, torch.float32)
+    labels = solver.contact_labels(args, {k: v.numpy() for k, v in motion.items()}, sk, trace["contacts"])
+    motion["foot_contacts"] = torch.as_tensor(labels, dtype=motion["foot_contacts"].dtype)
+    with timed(progress, "exportMs"):
+        save_kimodo_npz(str(job / "motion.npz"), motion)
+    values = arrays(job / "motion.npz")
+    keys = solver.report(args, values, sk, trace)
+    keys["pins"], keys["segments"] = pins(job.name, args, frames)
+    unreal = args.get("unreal", False)
+    inputs = sorted({kind for _, _, kind in sourced.values()} | ({clip["input"]} if clip else set()))
+    report = dict(skeleton=sk.name, joints=77, fps=FPS, frames=frames, clips=[clip] if clip else [], seams=[],
+                  inputs=inputs,
+                  rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
+                  metrics=evidence(values, sk, ground=ground, contact_source="authored_and_measured"),
+                  profile=motion_profile(values, sk, FPS), keys=keys)
+    if "objects" in args:
+        save(job / "objects.json", solver.object_report(args["objects"], frames))
+    export(job, motion, sk, report, progress, unreal=unreal, blender=args.get("blender", False))
+    return report
+
+
+def verify(data, args, result):
+    """Measure the published file again. A receipt cannot claim a target that the NPZ misses."""
+    import motion_keys_solve as solver
+    from compose import skeleton
+    keys = result["keys"]
+    targets, contacts = solver.measure(args, data, skeleton(77), keys["contacts"])
+    asked = [(c["joint"], c["startFrame"], c["endFrame"], c.get("object", "world"), c.get("toleranceMetres", PIN))
+             for c in args.get("contacts", ())]
+    stated = [(c["joint"], c["startFrame"], c["endFrame"], c["object"], c["toleranceMetres"]) for c in contacts]
+    if asked != stated[:len(asked)]:
+        raise ValueError("The report leaves out a requested contact")
+    if keys["schema"] != SCHEMA_ID or targets != keys["targets"] or contacts != keys["contacts"]:
+        raise ValueError("Key pose measurements do not match the delivered motion")
+    passed = all(row["passed"] for row in (*targets, *contacts))
+    if keys["passed"] != passed:
+        raise ValueError("Key pose summary disagrees with its measurements")
+    return dict(schema=SCHEMA_ID, passed=passed, poses=len(args["poses"]), targets=len(targets),
+                failedTargets=sum(not row["passed"] for row in targets), contacts=len(contacts),
+                failedContacts=sum(not row["passed"] for row in contacts),
+                maxTargetErrorMetres=max((row["errorMetres"] for row in targets), default=None),
+                maxContactDriftMetres=max((row["maxDriftMetres"] for row in contacts), default=None))

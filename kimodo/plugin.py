@@ -320,6 +320,9 @@ if (BASE / "motion_time_map.py").is_file():
                                    "clips": {"maxItems": 1,
                                              "items": {"propertyNames": {"enum": ["source", "sourceFps"]},
                                                        "properties": {"sourceFps": {"const": 30}}}}}}}
+if "motion_keyframe" in rlink.SUBMIT:
+    import motion_keys
+    tool("motion_keyframe", motion_keys.DESCRIPTION, dict(motion_keys.PROPERTIES), ["poses"])
 tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns relative artifact names. "
      "Only for recovery, scope=masters derives a separate receipt for all motion NPZ masters. Other outputs "
      "remain unverified. Rebuild previews using kimodo_review with expectedSources.",
@@ -385,10 +388,15 @@ def typed_arguments(value, schema):
 
 
 def call(name, args):
-    from jsonschema import validate
+    from jsonschema import ValidationError, validate
     json.dumps(args, allow_nan=False)
     schema = TOOLS[name]["inputSchema"]
-    validate(args, schema)
+    try:
+        validate(args, schema)
+    except ValidationError as exc:
+        if name != "motion_keyframe":
+            raise
+        raise ValueError(motion_keys.explain(exc)) from None
     args = typed_arguments(args, schema)
     if name == "kimodo_info":
         return info()
@@ -558,6 +566,10 @@ def submit(name, args, expected, job, priority="normal"):
             path = source(clip["source"], {".npz", ".json"})
             if path.suffix.lower() == ".json" and "sourceFps" in clip:
                 raise ValueError("motion.json carries its own frame rate")
+    elif name == "motion_keyframe":
+        motion_keys.validate(args)
+        for path in motion_keys.sources(args):
+            source(path, {".npz"})
     elif name == "kimodo_review":
         source(args["source"], {".json", ".npz", ".mp4", ".webm"}, 128)
         if round(args.get("seconds", 2) * args.get("fps", 30)) > 240:

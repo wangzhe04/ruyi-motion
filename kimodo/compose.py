@@ -253,6 +253,41 @@ def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=
             np.concatenate((p[:-overlap], root, q[overlap:]))), seam
 
 
+def derive(r, p, sk, ground, dtype):
+    """Every Kimodo channel of an edited clip, with contacts relative to its ground plane."""
+    from motion_quality import pose_tracks
+    # Kimodo's smoothing matrix is singular with fewer than five samples.
+    frames = len(r)
+    if frames < 5:
+        r = np.concatenate((r, np.repeat(r[-1:], 5-frames, axis=0)))
+        p = np.concatenate((p, np.repeat(p[-1:], 5-frames, axis=0)))
+    motion = complete_motion_dict(torch.tensor(r, dtype=dtype), torch.tensor(p, dtype=dtype), sk, FPS)
+    motion = {key: value[:frames] for key, value in motion.items()}
+    if not all(torch.isfinite(x).all() for x in motion.values()):
+        raise ValueError("Invalid derived channels")
+    if frames < 5 or ground is not None and ground != 0:
+        # Keep the reported reference plane and exclude the temporary smoothing padding.
+        contact = pose_tracks(motion["local_rot_mats"].numpy(), motion["root_positions"].numpy(),
+                              sk, FPS, ground)["foot_contacts"]
+        motion["foot_contacts"] = torch.as_tensor(contact, dtype=motion["foot_contacts"].dtype)
+    return motion
+
+
+def export(job, motion, sk, report, progress, *, unreal, blender):
+    """Write the report and the optional engine companions next to motion.npz."""
+    with timed(progress, "exportMs"):
+        save(job / "edit.json", report)
+        if unreal:
+            progress("preparing UE animation")
+            packet(job, motion, sk, report)
+        if blender:
+            progress("baking full skeleton in Blender")
+            save(job / "skeleton.json", dict(names=sk.bone_order_names, parents=sk.joint_parents.tolist(),
+                                             rest=sk.neutral_joints.tolist(), fps=FPS))
+            subprocess.run([sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("bake.py")],
+                           cwd=job, check=True, timeout=600)
+
+
 def compose(job, args, progress):
     from motion_edit import close_cycle, cycle_window, fit_targets, repair_metrics, repair_motion
     from motion_quality import cycle_evidence, evidence, motion_profile, pose_tracks, target_evidence
@@ -352,21 +387,8 @@ def compose(job, args, progress):
     if unreal and r.shape[1] == 34:
         raise ValueError("G1 is not a UE humanoid. Use unreal=false.")
     progress("rebuilding joint and contact tracks")
-    # Kimodo's smoothing matrix is singular with fewer than five samples.
     frames = len(r)
-    if frames < 5:
-        r = np.concatenate((r, np.repeat(r[-1:], 5-frames, axis=0)))
-        p = np.concatenate((p, np.repeat(p[-1:], 5-frames, axis=0)))
-    dtype = torch.float64 if time_map is not None and r.dtype == np.float64 else torch.float32
-    motion = complete_motion_dict(torch.tensor(r, dtype=dtype), torch.tensor(p, dtype=dtype), sk, FPS)
-    motion = {key: value[:frames] for key, value in motion.items()}
-    if not all(torch.isfinite(x).all() for x in motion.values()):
-        raise ValueError("Invalid derived channels")
-    if frames < 5 or ground is not None and ground != 0:
-        # Keep the reported reference plane and exclude the temporary smoothing padding.
-        contact = pose_tracks(motion["local_rot_mats"].numpy(), motion["root_positions"].numpy(),
-                              sk, FPS, ground)["foot_contacts"]
-        motion["foot_contacts"] = torch.as_tensor(contact, dtype=motion["foot_contacts"].dtype)
+    motion = derive(r, p, sk, ground, torch.float64 if time_map is not None and r.dtype == np.float64 else torch.float32)
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {key: value.numpy() for key, value in motion.items()}
@@ -412,17 +434,7 @@ def compose(job, args, progress):
                                                    detail=True, ground=ground, fk=True, estimated=estimated)
             if joint_repair is not None:
                 report["biomechanics"]["repair"] = joint_repair
-    with timed(progress, "exportMs"):
-        save(job / "edit.json", report)
-        if unreal:
-            progress("preparing UE animation")
-            packet(job, motion, sk, report)
-        if args.get("blender", True):
-            progress("baking full skeleton in Blender")
-            save(job / "skeleton.json", dict(names=sk.bone_order_names, parents=sk.joint_parents.tolist(),
-                                             rest=sk.neutral_joints.tolist(), fps=FPS))
-            subprocess.run([sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("bake.py")],
-                           cwd=job, check=True, timeout=600)
+    export(job, motion, sk, report, progress, unreal=unreal, blender=args.get("blender", True))
     return report
 
 

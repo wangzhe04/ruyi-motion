@@ -73,6 +73,7 @@
 | 工具 | 用法 |
 |---|---|
 | motion_compose | 拼接或导出全骨骼动作。传 clips 数组，使用 kimodo_status 等待任务完成。 |
+| motion_keyframe | 从关键姿势、接触和移动物体制作完整骨架动作，仅用 CPU。适合文字生成做不对的动作，示例见 MOTION_2.md 的「从关键姿势制作动作」。 |
 | kimodo_generate | 生成一段或多段，支持多候选、种子、去噪步数、过渡帧、起始朝向、独立文字与约束引导、足滑校正和标准 T 姿态 BVH。G1 遵循官方默认关闭后处理。 |
 | kimodo_status | 传 id 和可选 wait（0–15 秒），直到 done、failed 或 cancelled。结果 files 相对工作目录，失败详情见任务内 log.txt。 |
 | kimodo_cancel | 请求取消，等待当前加载、推理步或渲染子进程完成。保留已写出的文件。 |
