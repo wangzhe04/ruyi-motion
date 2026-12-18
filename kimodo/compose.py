@@ -468,30 +468,68 @@ def carried_hands(args, edits, seams, frames):
         first = start+(seams[i-1]["frames"] if i else 0)
         for row in checked_status(job, read(job / "status.json")).get("result", {}).get("hands", ()):
             a, b = (start+round((row[key]-clip["startFrame"])*rate) for key in ("startFrame", "endFrame"))
-            rows.append(dict(joint=row["joint"], startFrame=max(first, a), endFrame=min(ends[i], b)))
+            rows.append(dict(row, startFrame=max(first, a), endFrame=min(ends[i], b)))
     return [row for row in rows if row["joint"].endswith("-hand") and row["startFrame"] < row["endFrame"]]
 
 
-def hand_goals(motion, names, windows):
-    """The palms of the master, and how much each frame asks for them: fully in the windows, less and less around them.
+def hand_goals(motion, names, rest, report, axes=(0, 1, 2)):
+    """The palms of the master for an importer, in centimetres, and how much each frame asks for them.
 
-    Between two windows close to each other the palms are followed too, so that the hand does not swing out and back.
+    A place in the scene counts fully in its windows and less and less around them. Between two windows close to each other
+    the palm is followed too, so that the hand does not swing out and back. A place on the body is told as seen from the
+    hips and from the shoulders. A straight arm rests on nothing there, so it keeps its joint angles.
     """
+    windows = report.get("hands")
+    if not windows:
+        return []
     from motion_keys_solve import SIDES, ease
-    rows = []
-    for side, spec in SIDES.items():
-        spans = sorted((w["startFrame"], w["endFrame"]) for w in windows if w["joint"] == side+"-hand")
-        if not spans:
-            continue
-        hand, t = names.index(side.capitalize()+"Hand"), np.arange(len(motion["root_positions"]))
+    turned, xyz = (np.asarray(motion[key], dtype=float) for key in ("global_rot_mats", "posed_joints"))
+    at, t, axes = {name: i for i, name in enumerate(names)}, np.arange(len(xyz)), list(axes)
+    start, rows = xyz[0, 0]*[1., 0., 1.], []
+
+    def middle(name, bone):
+        """The point between two joints, as if it were fixed to a bone."""
+        offset = (rest[at["Left"+name]]+rest[at["Right"+name]])/2-rest[at[bone]]
+        return xyz[:, at[bone]]+turned[:, at[bone]] @ offset
+
+    def flat(points):
+        return (points[..., axes]*100).round(3).tolist()
+
+    def follow(spans):
         weight, until = np.zeros(len(t)), None
         for a, b in spans:
             if until is not None and a-until < 2*HAND_FADE:
-                weight[until:a] = 1.
+                weight[max(0, until):max(0, a)] = 1.
             weight = np.maximum(weight, ease(1.-np.maximum(a-t, t-b+1)/HAND_FADE))
             until = max(b, until or 0)
-        turned = motion["global_rot_mats"][:, hand].numpy().astype(float)
-        rows.append((side, spec["palm"], motion["posed_joints"][:, hand].numpy()+turned @ spec["palm"], weight))
+        return weight
+    for side, spec in SIDES.items():
+        arm = [xyz[:, at[side.capitalize()+name]] for name in ("Arm", "ForeArm", "Hand")]
+        palm = arm[2]+turned[:, at[side.capitalize()+"Hand"]] @ spec["palm"]
+        row = dict(side=side, palmCm=(spec["palm"][axes]*100).tolist())
+        for body in (False, True):
+            spans = sorted((w["startFrame"], w["endFrame"]) for w in windows
+                           if w["joint"] == side+"-hand" and bool(w.get("body")) == body)
+            if not spans:
+                continue
+            if "loop" in report:
+                # What fades out at the end goes on at the start.
+                spans = sorted((a+turn, b+turn) for a, b in spans for turn in (-report["loop"]["periodFrames"], 0, report["loop"]["periodFrames"]))
+            weight = follow(spans)
+            if not body:
+                row.update(weight=weight.round(4).tolist(), goalCm=flat(palm-start))
+                continue
+            long = np.linalg.norm(arm[1]-arm[0], axis=1)+np.linalg.norm(arm[2]-arm[1], axis=1)
+            weight *= ease((.98-np.linalg.norm(arm[2]-arm[0], axis=1)/long)/.18)
+            hips, chest = middle("Leg", "Hips"), middle("Arm", "Chest")
+            trunk = chest-hips
+            high = ((palm-hips)*trunk).sum(1)/(trunk*trunk).sum(1)
+            row["body"] = dict(weight=weight.round(4).tolist(), chest=ease((high-.2)/.6).round(4).tolist(),
+                               trunkCm=float(np.linalg.norm(trunk[0])*100),
+                               hipsCm=flat(((palm-hips)[:, None] @ turned[:, at["Hips"]])[:, 0]),
+                               chestCm=flat(((palm-chest)[:, None] @ turned[:, at["Chest"]])[:, 0]))
+        if len(row) > 2:
+            rows.append(row)
     return rows
 
 
@@ -507,10 +545,7 @@ def packet(job, motion, sk, report):
                 names=SMPL_NAMES if len(rest) == 22 else sk.bone_order_names,
                 referenceCm=((rest-rest[0])*100).tolist(), pelvisCm=(root*100).tolist(),
                 rotations=quat.round(8).tolist())
-    start = motion["root_positions"].numpy()[0]*[1., 0., 1.]
-    if hands := [dict(side=side, palmCm=(palm[axes]*100).tolist(), goalCm=((at-start)[:, axes]*100).round(3).tolist(),
-                      weight=weight.round(4).tolist())
-                 for side, palm, at, weight in hand_goals(motion, data["names"], report.get("hands", ()))]:
+    if hands := hand_goals(motion, data["names"], sk.neutral_joints.numpy(), report, axes):
         data["hands"] = hands
     (job / "motion.ue.json").write_text(json.dumps(data, allow_nan=False, separators=(",", ":")), "utf8")
     shutil.copyfile(Path(__file__).with_name("unreal_import.py"), job / "Import_Ruyi.py")

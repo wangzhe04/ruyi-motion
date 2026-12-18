@@ -7,11 +7,18 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 import torch
 
 import compose
+from motion_editor_comparison import Comparison
+import motion_editor_rig as rig
 import motion_hyperlink as link
+import motion_keys
 import motion_keys_solve as solver
+from motion_quality import pose_tracks
+from test_compose import idle
+import test_motion_editor_rig as characters
 import test_motion_keys as keys
 import unreal_import as ue
 
@@ -126,26 +133,79 @@ class HandTests(unittest.TestCase):
         for name in ("upperarm_l", "lowerarm_l", "hand_l", "spine_05"):
             self.assertEqual(set(tracks[name][0]), {self.local[name][1]})
 
-    def test_only_places_in_the_scene_are_goals(self):
-        near = [0., 1.62, .12]
-        for hand in ({"relax": True}, {"position": [.3, .2, .3], "space": "pelvis"}, {"position": [.2, .1, .3], "space": "chest"},
-                     {"position": near}):
-            with self.subTest(hand):
-                data, result, _ = self.packet(poses=[{"frame": 0}, {"frame": 20, "leftHand": hand}], frames=30)
-                self.assertNotIn("hands", data)
-                self.assertNotIn("hands", result)
-        data, result, _ = self.packet(poses=[{"frame": 0}, {"frame": 20, "leftHand": {"position": [.3, 1.1, .4]}}], frames=41)
-        self.assertEqual(result["hands"], [dict(joint="left-hand", startFrame=20, endFrame=21)])
-        self.assertEqual([row["side"] for row in data["hands"]], ["left"])
-        self.assertEqual([i for i, w in enumerate(data["hands"][0]["weight"]) if w == 1], [20])
+    def test_which_frames_have_a_place(self):
+        """Free and swinging arms have none. A place on the body is told apart from one in the scene."""
+        def ask(*hands, **more):
+            poses = [dict(frame=20*i, **({"leftHand": h} if h else {})) for i, h in enumerate(hands)]
+            data, result, _ = self.packet(poses=poses, frames=20*len(hands), **more)
+            return data.get("hands"), [(w["startFrame"], w["endFrame"], w.get("body", False)) for w in result.get("hands", [])]
+        free, bar = {"relax": True}, {"position": [.3, 1.1, .4]}
+        belt, heart = {"position": [.1, .05, .2], "space": "pelvis"}, {"position": [-.05, 0., .2], "space": "chest"}
+        self.assertEqual(ask(free, None, free), (None, []))
+        rows, spans = ask(free, bar, free)
+        self.assertEqual((spans, [row["side"] for row in rows], "body" in rows[0]), ([(20, 21, False)], ["left"], False))
+        self.assertEqual([i for i, w in enumerate(rows[0]["weight"]) if w == 1], [20])
+        rows, spans = ask(free, belt, None, heart, free)
+        self.assertEqual((spans, "weight" in rows[0]), ([(20, 61, True)], False))
+        self.assertEqual(set(rows[0]["body"]["weight"][20:61]), {1.})
+        self.assertLess(rows[0]["body"]["chest"][20], rows[0]["body"]["chest"][60])
+        # What nobody calls back stays. A hand at the own face goes with the body, however its place is written.
+        self.assertEqual(ask(free, bar)[1], [(20, 40, False)])
+        self.assertEqual(ask(free, {"position": [0., 1.62, .12]}, free)[1], [(20, 21, True)])
+        # An arm that hangs straight down rests on nothing.
+        rows, _ = ask(free, {"position": [.22, -.27, 0.], "space": "pelvis"}, free)
+        self.assertLess(rows[0]["body"]["weight"][20], .2)
+
+    def test_walking_arms_have_no_place(self):
+        poses = [dict(STAND, move="walk", pelvis={"position": [0., .98, 0.]}), dict(frame=90, pelvis={"position": [0., .98, 2.4]})]
+        stepped, _, _ = motion_keys.walked(dict(poses=poses), None, 100)
+        self.assertTrue(any(row.get("leftHand", {}).get("swings") for row in stepped["poses"]))
+        data, result, _ = self.packet(poses=poses, frames=100)
+        self.assertNotIn("hands", result)
+        self.assertNotIn("hands", data)
+
+    def test_hands_on_the_body_follow_the_body(self):
+        """The same spot between hips and shoulders, wherever the body goes and however large it is."""
+        hands = {s+"Hand": {"position": [x, .04, .17], "space": "pelvis", "palm": "backward", "fingers": "grip"}
+                 for s, x in (("left", .08), ("right", -.06))}
+        poses = [dict(hands, frame=f, pelvis={"position": [x, .95, 0.], "yawDegrees": yaw}, spine={"leanDegrees": 12, "twistDegrees": yaw/2})
+                 for f, x, yaw in ((0, 0., 0), (30, .1, 25), (59, -.1, -20))]
+        data, _, want = self.packet(poses=poses, frames=60)
+        tracks = ue.solve(data, self.local, self.bind)
+        free = ue.solve({k: v for k, v in data.items() if k != "hands"}, self.local, self.bind)
+        ref = dict(zip(data["names"], map(np.array, data["referenceCm"])))
+        trunk = np.linalg.norm(np.subtract(*(sum(np.array(self.bind[b+s][0]) for s in ("_l", "_r"))/2 for b in ("upperarm", "thigh"))))
+        trunk /= np.linalg.norm(sum(ref[s+"Arm"]-ref[s+"Leg"] for s in ("Left", "Right"))/2)
+        for frame in (0, 20, 40, 59):
+            hips = data["rotations"][frame][data["names"].index("Hips")]
+            master = np.array([*data["pelvisCm"][frame]])+ue.apply(hips, tuple((ref["LeftLeg"]+ref["RightLeg"])/2-ref["Hips"]))
+            size = ue.proportion(self.bind, dict(zip(data["names"], data["referenceCm"])))
+            for side in BAR:
+                spot = (want[side][frame]/size-master)*trunk
+                far = []
+                for track in (free, tracks):
+                    world = play(self.local, track, frame)
+                    thighs = sum(np.array(world["thigh"+s][0]) for s in ("_l", "_r"))/2
+                    far.append(np.linalg.norm(self.palm(data, world, side)-thighs-spot))
+                with self.subTest(frame=frame, side=side):
+                    self.assertGreater(far[0], 4.)
+                    self.assertLess(far[1], 1.)
+        for name in ("clavicle_l", "spine_03", "foot_l", "head"):
+            self.assertEqual(tracks[name], free[name], name)
 
     def test_hands_stay_at_places_close_in_time(self):
         motion = dict(root_positions=torch.zeros(100, 3), posed_joints=torch.zeros(100, 77, 3),
                       global_rot_mats=torch.eye(3).repeat(100, 77, 1, 1))
         windows = [dict(joint="left-hand", startFrame=a, endFrame=b) for a, b in ((10, 20), (30, 40), (80, 81))]
-        (side, _, _, weight), = compose.hand_goals(motion, keys.NAMES, windows)
-        self.assertEqual((side, set(weight[10:40]), weight[80]), ("left", {1.}, 1.))
+        row, = compose.hand_goals(motion, keys.NAMES, keys.SK.neutral_joints.numpy(), dict(hands=windows))
+        weight = row["weight"]
+        self.assertEqual((row["side"], set(weight[10:40]), weight[80]), ("left", {1.}, 1.))
         self.assertEqual((weight[60], weight[79] < 1, weight[40] < 1), (0., True, True))
+        # A cycle goes on where it ends.
+        for window in (dict(joint="left-hand", startFrame=0, endFrame=5), dict(joint="left-hand", startFrame=95, endFrame=100)):
+            row, = compose.hand_goals(motion, keys.NAMES, keys.SK.neutral_joints.numpy(), dict(hands=[window], loop=dict(periodFrames=99)))
+            self.assertEqual((row["weight"][0], row["weight"][99]), (1., 1.))
+            self.assertLess(max(abs(np.diff(row["weight"]))), .15)
 
     def test_out_of_reach_stays_a_whole_arm(self):
         data, _, _ = self.packet(**self.held())
@@ -194,6 +254,65 @@ class HandTests(unittest.TestCase):
         self.assertLess(left["maxErrorMetres"], .001)
         self.assertEqual((right["joint"], right["missedFrames"]), ("right-hand", 21))
         self.assertAlmostEqual(right["maxErrorMetres"], .03, delta=.001)
+
+    def test_godot_characters_get_the_same_arms(self):
+        """A character with other arms holds the bar and its own belt. Without places in the receipt nothing changes."""
+        hands = {s+"Hand": {"position": [x, .05, .2], "space": "pelvis", "fingers": "grip"} for s, x in (("left", .1), ("right", -.1))}
+        args = self.held()
+        args["poses"] += [dict(hands, frame=130), dict(hands, frame=150)]
+        result, data, tracks = self.author(**dict(args, frames=151))
+        sk = dict(names=keys.NAMES, parents=keys.SK.joint_parents.tolist(), rest=keys.SK.neutral_joints.tolist())
+        for motion in ("travel", "inPlace"):
+            hero = dict(characters.target(characters.humanoid()), rootMotion=motion)
+            free = rig.retarget(data, sk, hero, [0, 40, 140])
+            held = rig.retarget(data, sk, hero, [0, 40, 140], source=dict(result=result))
+            self.assertEqual(rig.retarget(data, sk, hero, [0, 40, 140], source=dict(result={}))["tracks"], free["tracks"])
+            self.assertEqual(free["origin"], held["origin"])
+            comparison = Comparison(data, sk, hero, held)
+            comparison.hands = held["hands"]
+            rows = comparison.hand_errors(comparison.expected)
+            self.assertEqual([(r["joint"], r["on"], r["missedFrames"]) for r in rows],
+                             [(s+"-hand", on, 0) for s in ("left", "right") for on in ("scene", "body")])
+            before = comparison.hand_errors(Comparison(data, sk, hero, free).expected)
+            self.assertGreater(min(r["maxErrorMetres"] for r in before), .03)
+            names = hero["names"]
+            for old, new in zip(free["tracks"], held["tracks"]):
+                name, turned = names[old["index"]], [i for i, (a, b) in enumerate(zip(old["rotations"], new["rotations"])) if not np.allclose(a, b, atol=1e-9)]
+                if "Leg" in name or "Foot" in name or "Toes" in name or name == "Hips":
+                    self.assertEqual(turned, [], name)
+                self.assertFalse({0, 10, 75, 100} & set(turned), name)
+            if motion == "travel":
+                # The held bar is where the scene has it, seen from the actor.
+                wrist = held["expected"][1]
+                places = [np.array(wrist["positions"][names.index(s+"Hand")])+Rotation.from_quat(wrist["rotations"][names.index(s+"Hand")]).apply(
+                    solver.SIDES[s.lower()]["palm"])*held["targetRig"]["scale"] for s in ("Left", "Right")]
+                for side, place in zip(BAR, places):
+                    start = tracks["root_positions"][0]*[1, 0, 1]
+                    goal = (solver.points(tracks, keys.SK, side+"-hand")[40]-start)*held["targetRig"]["scale"]
+                    self.assertLess(np.linalg.norm(place-goal), .002)
+
+    def test_every_human_skeleton_is_served(self):
+        """Wrist targets of motion_compose, also on the two smaller skeletons, whose joints have other names or are fewer."""
+        for n in (22, 30):
+            r, p = idle(40, n)
+            np.savez(self.home / "inbox" / "clip.npz", local_rot_mats=r, root_positions=p)
+            sk, job = compose.skeleton(n), self.home / "jobs" / f"small{n}"
+            job.mkdir()
+            wrist = pose_tracks(r.astype(float), p.astype(float), sk, 30)["posed_joints"][20, (compose.SMPL_NAMES if n == 22 else sk.bone_order_names).index("LeftHand")]
+            report = compose.compose(job, dict(clips=[dict(source="inbox/clip.npz")], blender=False, unreal=True, targets=[
+                dict(joint="left-hand", frame=20, position=(wrist+[0., .15, .15]).tolist())]), lambda stage: None)
+            data = json.loads((job / "motion.ue.json").read_text("utf8"))
+            tracks = ue.solve(data, self.local, self.bind)
+            rows = ue.missed(ue.hand_goals(data, self.bind, ue.correspond(data, self.local, self.bind)[0]),
+                             lambda frame, bone: play(self.local, tracks, frame)[bone])
+            self.assertLess(rows[0][2][20], .01)
+            names = dict(names=sk.bone_order_names, parents=sk.joint_parents.tolist(), rest=sk.neutral_joints.tolist())
+            hero, motion = characters.target(characters.humanoid()), compose.arrays(job / "motion.npz")
+            held = rig.retarget(motion, names, hero, [20], source=dict(result=report))
+            comparison = Comparison(motion, names, hero, held)
+            comparison.hands = held["hands"]
+            self.assertEqual([(r["joint"], r["frames"], r["missedFrames"]) for r in comparison.hand_errors(comparison.expected)],
+                             [("left-hand", 1, 0)])
 
     def test_cut_and_joined_takes_keep_their_places(self):
         self.packet(**self.held())

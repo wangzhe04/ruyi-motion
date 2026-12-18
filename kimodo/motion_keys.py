@@ -378,7 +378,7 @@ def keyframe(job, args, progress):
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground, contact_source="authored_and_measured"),
                   profile=motion_profile(values, sk, FPS), keys=keys)
-    if hands := hand_windows(args, keys["contacts"], values, sk):
+    if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
     if "objects" in args:
         save(job / "objects.json", solver.object_report(args["objects"], frames))
@@ -387,19 +387,36 @@ def keyframe(job, args, progress):
 
 
 def hand_windows(args, contacts, data, sk):
-    """Frames in which a hand touches or holds a place in the scene. Places on the own body go with the body."""
+    """Frames in which a hand has a place: in the scene, or with `body` on the own body, whatever size that has.
+
+    An arm that the engine swings along by itself has none."""
     import numpy as np
-    rows, xyz = [row for row in contacts if row["joint"].endswith("hand")], data["posed_joints"]
-    for row in args["poses"]:
-        for key, joint in LIMBS.items():
-            space = row.get(key, {}).get("space", "world")
-            if not joint.endswith("hand") or "position" not in row.get(key, {}) or space in ("pelvis", "chest"):
+    rows = [{k: row[k] for k in ("joint", "startFrame", "endFrame")} for row in contacts if row["joint"].endswith("hand")]
+    xyz, names = data["posed_joints"], sk.bone_order_names
+    for key, joint in LIMBS.items():
+        if not joint.endswith("hand"):
+            continue
+        last = None
+        for row in args["poses"]:
+            frame, spec = row["frame"], row.get(key, {})
+            if not spec and "pose" not in row:
                 continue
-            frame, names = row["frame"], sk.bone_order_names
-            head, hand = (xyz[frame, names.index(name)] for name in ("Head", key[:-4].capitalize()+"Hand"))
-            if space != "world" or np.linalg.norm(head-hand) > FACE:
-                rows.append(dict(joint=joint, startFrame=frame, endFrame=frame+1))
-    return [{k: row[k] for k in ("joint", "startFrame", "endFrame")} for row in rows]
+            kind = None
+            if "position" in spec and not spec.get("swings"):
+                space = spec.get("space", "world")
+                head, hand = (xyz[frame, names.index(name)] for name in ("Head", key[:-4].capitalize()+"Hand"))
+                kind = "body" if space in ("pelvis", "chest") or space == "world" and np.linalg.norm(head-hand) < FACE else "scene"
+            if last and last["kind"] == kind and "base" not in args:
+                last["endFrame"] = frame+1                              # The hand travels from one place to the next.
+            elif kind:
+                last = dict(joint=joint, startFrame=frame, endFrame=frame+1, kind=kind)
+                rows.append(last)
+            else:
+                last = None
+        if last and "base" not in args:
+            last["endFrame"] = len(xyz)                                 # Nothing calls it back.
+    return [dict({k: row[k] for k in ("joint", "startFrame", "endFrame")}, **({"body": True} if row.get("kind") == "body" else {}))
+            for row in rows]
 
 
 def assess(asked, args, notes, data, sk, base, sourced, detours):

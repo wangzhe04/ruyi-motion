@@ -477,6 +477,7 @@ def prepare(tmp, request, hashes, master, job, grant):
         result = character.retarget(data, sk, rig, request["samples"], source=status)
         comparison = Comparison(data, sk, rig, result)
         comparison.foot_lock = result.pop("footLock", None)
+        comparison.hands = result.pop("hands", None)
         comparison.cycle = result.pop("cycleClosure", None)
         comparison.cycle_expected, comparison.cycle_original = result.pop("cycleEdges", (None, None))
         if comparison.cycle_expected is not None:
@@ -636,14 +637,14 @@ def deliver(job, args, progress):
                                            + ("" if abs(size-1) < .03 else
                                            f" The character is {size:.2f} times the reference. Touching objects of fixed "
                                            f"size needs a master authored with characterScale {size:.2f}."))
-        if engine == "ue" and "hands" in reloaded:
-            # Palms against the places they touch or hold in the master, as the engine plays them.
-            editor["hands"] = [dict(row, passed=row["missedFrames"] == 0) for row in reloaded["hands"]]
         if verify_only:
             editor["verifyOnlyId"] = ident
         if "rig" in grant:
             editor["targetRig"] = reloaded["targetRig"]
-            editor["targetRig"]["comparison"] = comparison.report(reloaded.pop("comparisonPoints", None))
+            points = reloaded.pop("comparisonPoints", None)
+            editor["targetRig"]["comparison"] = comparison.report(points)
+            if getattr(comparison, "hands", None):
+                reloaded["hands"] = comparison.hand_errors(points)
             if comparison.foot_lock is not None:
                 from motion_editor_foot_lock import verify
                 editor["targetRig"]["footLock"] = verify(comparison.foot_lock, editor["targetRig"]["comparison"])
@@ -652,6 +653,9 @@ def deliver(job, args, progress):
                 editor["targetRig"]["cycleClosure"] = verify(
                     comparison.cycle, comparison.cycle_expected, comparison.cycle_original,
                     reloaded.pop("cyclePoints", None))
+        if hands := reloaded.get("hands"):
+            # Palms against the places they touch, hold or rest on in the master, as the engine plays them.
+            editor["hands"] = [dict(row, passed=row["missedFrames"] == 0) for row in hands]
         check_asset(editor, job.name)
         write(job / "editor.json", editor)
         if verify_only:

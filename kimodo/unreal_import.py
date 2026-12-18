@@ -105,33 +105,74 @@ def facing(bind):
     return yaw(math.atan2(left[1], left[0]))
 
 
-def hand_goals(data, bind, mapping):
-    """Where the palms belong while they touch or hold something, in centimetres, and where the palm is on each hand bone.
+def middle(bind, a, b):
+    return scale(add(bind[a][0], bind[b][0]), .5)
 
-    Joint angles alone leave them beside the object, because this character has other arms, shoulders and a longer back.
-    The places are the palms of the master in the size of this character, seen from the actor, as the scene is.
+
+def arm_goals(row, bind, names, turn, base, ratio, grown, back):
+    """One arm, and where its palm belongs while it touches or holds something or rests on the body.
+
+    Joint angles alone leave it beside that, because this character has other arms, shoulders and another back. A place in
+    the scene is the palm of the master in the size of this character, seen from the actor. A place on the body is the same
+    spot of the body, measured by the length from hips to shoulders. bind has position and rotation of each bone, names are
+    the hips, the spine, clavicle, upper and lower arm and hand, and both thighs and upper arms.
     """
-    rows, n = data.get("hands", []), len(data["pelvisCm"])
-    ref, axis, hands = dict(zip(data["names"], data["referenceCm"])), facing(bind), {}
+    hips, spine, bones, hand, thighs, shoulders = names
+
+    def seen(bone, point):
+        return apply(inv(bind[bone][1]), sub(point, bind[bone][0]))
+    chain = [*spine, *bones, hand]
+    links = [seen(a, bind[b][0]) for a, b in zip(chain, chain[1:])]
+    upper, lower = bones[1:]
+    line = unit(sub(bind[hand][0], bind[upper][0]))
+    fold = sub(bind[lower][0], bind[upper][0])
+    fold = sub(fold, scale(line, dot(fold, line)))
+    fold = unit(fold if size(fold) > .002*size(links[-1]) else back)
+    arm = dict(hips=hips, spine=spine, bones=bones, hand=hand, back=links[:len(spine)], offsets=links[len(spine):],
+               palm=apply(inv(base), scale(apply(turn, row["palmCm"]), grown)), hinge=apply(inv(bind[upper][1]), fold))
+    if "weight" in row:
+        arm["scene"] = dict(weights=row["weight"], goals=[scale(apply(turn, p), ratio) for p in row["goalCm"]])
+    if "body" in row:
+        body, low, high = row["body"], middle(bind, *thighs), middle(bind, *shoulders)
+        grown = size(sub(high, low))/body["trunkCm"]
+        arm["body"] = dict(weights=body["weight"], chest=body["chest"], spots=[
+            tuple(seen(bone, add(centre, scale(apply(turn, p), grown))) for bone, centre, p in ((hips, low, a), (spine[-1], high, b)))
+            for a, b in zip(body["hipsCm"], body["chestCm"])])
+    return arm
+
+
+def spot(body, frame, hips, chest):
+    """The place on the body, from the position and rotation of the hips and of the chest."""
+    (low, high), share = body["spots"][frame], body["chest"][frame]
+    low, high = (add(at, apply(rotation, p)) for (at, rotation), p in ((hips, low), (chest, high)))
+    return add(scale(low, 1-share), scale(high, share))
+
+
+def hand_goals(data, bind, mapping):
+    """The arms of the packet that have a place to meet."""
+    rows, n, number = data.get("hands", []), len(data["pelvisCm"]), (int, float)
+    ref, axis, arms = dict(zip(data["names"], data["referenceCm"])), facing(bind), {}
     ratio = proportion(bind, ref)
+
+    def sound(weights, *points):
+        return (len(weights) == n and all(type(w) in number and 0 <= w <= 1 for w in weights) and all(len(p) == n for p in points)
+                and all(len(p) == 3 and all(math.isfinite(x) and abs(x) < 1e6 for x in p) for track in points for p in track))
     for row in rows:
-        hand, source = "hand"+{"left": "_l", "right": "_r"}[row["side"]], row["side"].capitalize()+"Hand"
-        if (hand in hands or len(row["goalCm"]) != n or len(row["weight"]) != n or not all(0 <= w <= 1 for w in row["weight"])
-                or any(len(p) != 3 or not all(math.isfinite(x) and abs(x) < 1e6 for x in p)
-                       for p in (row["palmCm"], *row["goalCm"]))):
+        side, source, body = {"left": "_l", "right": "_r"}[row["side"]], row["side"].capitalize()+"Hand", row.get("body")
+        if (side in arms or not sound([0]*n, [row["palmCm"]]*n) or "weight" in row and not sound(row["weight"], row["goalCm"])
+                or body and not (sound(body["weight"], body["hipsCm"], body["chestCm"]) and sound(body["chest"])
+                                 and 1 < body["trunkCm"] < 1000)):
             raise ValueError("Invalid hand goals")
-        grown, knuckle = ratio, "middle_01"+hand[-2:]
+        if data["rootMotion"] == "inPlace" and "weight" in row:
+            row = dict(row, goalCm=[(p[0]-at[0], p[1]-at[1], p[2]) for p, at in zip(row["goalCm"], data["pelvisCm"])])
+        hand, knuckle, grown = "hand"+side, "middle_01"+side, ratio
         if source+"Middle2" in ref and knuckle in bind:
             # The same spot of the palm on a hand of another length.
             grown = math.dist(bind[knuckle][0], bind[hand][0])/math.dist(ref[source+"Middle2"], ref[source])
-        goals = []
-        for p, root in zip(row["goalCm"], data["pelvisCm"]):
-            if data["rootMotion"] == "inPlace":
-                p = (p[0]-root[0], p[1]-root[1], p[2])
-            goals.append(scale(apply(axis, p), ratio))
-        palm = apply(inv(mapping[hand][1]), scale(apply(axis, row["palmCm"]), grown))
-        hands[hand] = dict(palm=palm, goals=goals, weights=row["weight"])
-    return hands
+        names = ("pelvis", [f"spine_0{i}" for i in range(1, 6)], [part+side for part in ("clavicle", "upperarm", "lowerarm")], hand,
+                 ("thigh_l", "thigh_r"), ("upperarm_l", "upperarm_r"))
+        arms[side] = arm_goals(row, bind, names, axis, mapping[hand][1], ratio, grown, apply(axis, (0., -1., 0.)))
+    return list(arms.values())
 
 
 def within(value, low, high):
@@ -156,55 +197,80 @@ def follow(part, length, away, limit):
     return turning(aside, limit*math.tanh(more*more/(more+.1)/limit))
 
 
-def stretched(rot, arm, start, wrist, weight):
+def stretched(rot, arm, start, places):
     """Shoulder, elbow and wrist, each from the joint before, and how far the wrist has to be from the clavicle."""
     shoulder, elbow, end = (apply(rot[bone], p) for bone, p in zip(arm["bones"], arm["offsets"]))
-    now = add(shoulder, add(elbow, end))
-    return shoulder, elbow, end, add(scale(now, 1-weight), scale(sub(wrist, start), weight))
+    away, palm = add(shoulder, add(elbow, end)), apply(rot[arm["hand"]], arm["palm"])
+    for place, weight in places:
+        away = add(scale(away, 1-weight), scale(sub(sub(place, palm), start), weight))
+    return shoulder, elbow, end, away
 
 
-def stoop(rot, spine, arms, start, wrists):
-    """Bend the back a little if a shoulder alone cannot bring the hand there. Head and arms keep their rotation."""
+def climb(rot, arm, start):
+    """The chest and the clavicle of an arm, from the first bone of the spine."""
+    for bone, link in zip(arm["spine"], arm["back"]):
+        chest, start = start, add(start, apply(rot[bone], link))
+    return chest, start
+
+
+def stoop(rot, arms, frame, start):
+    """Bend the back a little if a shoulder alone cannot bring a hand to its object. Head and arms keep their rotation."""
     turns = []
-    for key, (wrist, weight) in wrists.items():
-        top = ZERO
-        for bone, link in zip(spine, arms[key]["back"]):
-            top = add(top, apply(rot[bone], link))
-        shoulder, elbow, end, away = stretched(rot, arms[key], add(start, top), wrist, weight)
-        length = size(elbow)+size(end)
+    for arm in arms:
+        weight = arm["scene"]["weights"][frame] if "scene" in arm else 0
+        if weight == 0:
+            continue
+        top = climb(rot, arm, start)[1]
+        shoulder, elbow, end, away = stretched(rot, arm, top, [(arm["scene"]["goals"][frame], weight)])
+        length, top = size(elbow)+size(end), sub(top, start)
         shoulder = apply(follow(shoulder, length, away, SHRUG), shoulder)
         turns.append(scale(follow(add(top, shoulder), length*1.03, add(top, away), STOOP)[:3], weight))
     total = sum(map(size, turns))
     if total > 0:
         # Two hands that ask for the same bow get it once.
-        turn = ZERO
+        turn, spine = ZERO, arms[0]["spine"]
         for part in turns:
             turn = add(turn, scale(part, size(part)/total))
-        for bone, share in zip(spine, (1/3, 2/3, 1., 1., 1.)):
-            rot[bone] = mul(unit((*scale(turn, share), 1.)), rot[bone])
+        for i, bone in enumerate(spine, 1):
+            rot[bone] = mul(unit((*scale(turn, min(1., 5/3*i/len(spine))), 1.)), rot[bone])
 
 
-def reach(rot, arm, start, wrist, weight):
-    """Turn the clavicle, upper and lower arm until the wrist is there. The hand keeps its rotation.
+def reach(rot, arm, start, places, help):
+    """Turn the clavicle, upper and lower arm until the palm is there. The hand keeps its rotation.
 
     The whole arm turns first, so the elbow keeps its side. Then it bends in its own plane.
     """
     clavicle, upper, lower = arm["bones"]
-    shoulder, elbow, end, away = stretched(rot, arm, start, wrist, weight)
+    shoulder, elbow, end, away = stretched(rot, arm, start, places)
     a, b, line = size(elbow), size(end), add(elbow, end)
-    turn = blend(IDENTITY, follow(shoulder, a+b, away, SHRUG), weight)
-    rot[clavicle], shoulder = mul(turn, rot[clavicle]), apply(turn, shoulder)
+    if help > 0:
+        turn = blend(IDENTITY, follow(shoulder, a+b, away, SHRUG), help)
+        rot[clavicle], shoulder = mul(turn, rot[clavicle]), apply(turn, shoulder)
     straight = sub(away, shoulder)
     way, turn = unit(straight), swing(line, straight)
     distance = within(size(straight), (a+b)*FOLDED, (a+b)*STRAIGHT)
     elbow, end = apply(turn, elbow), apply(turn, end)
     # An almost straight arm has no plane of its own. It folds the way an elbow does.
-    side = add(elbow, scale(apply(mul(turn, rot[upper]), arm["hinge"]), .2))
+    side = add(elbow, scale(apply(mul(turn, rot[upper]), arm["hinge"]), .004*(a+b)))
     side = unit(sub(side, scale(way, dot(side, way))))
     along = (a*a+distance*distance-b*b)/(2*distance)
     bent = add(scale(way, along), scale(side, math.sqrt(max(0., a*a-along*along))))
     rot[upper] = mul(mul(swing(elbow, bent), turn), rot[upper])
     rot[lower] = mul(mul(swing(end, sub(scale(way, distance), bent)), turn), rot[lower])
+
+
+def hold(rot, arms, frame, hips, start):
+    """Bring the hands of one frame to their places. rot has the rotation of every bone, start is the first bone of the spine."""
+    stoop(rot, arms, frame, start)
+    for arm in arms:
+        chest, top = climb(rot, arm, start)
+        places, help = [], arm["scene"]["weights"][frame] if "scene" in arm else 0
+        if "body" in arm and arm["body"]["weights"][frame] > 0:
+            places.append((spot(arm["body"], frame, hips, (chest, rot[arm["spine"][-1]])), arm["body"]["weights"][frame]))
+        if help > 0:
+            places.append((arm["scene"]["goals"][frame], help))
+        if places:
+            reach(rot, arm, top, places, help)
 
 
 def correspond(data, local, bind):
@@ -309,18 +375,10 @@ def solve(data, local, bind):
     names, axis, ref = data["names"], facing(bind), dict(zip(data["names"], data["referenceCm"]))
     ratio = proportion(bind, ref)
     spine = [f"spine_0{i}" for i in range(1, 6)]
-    arms = {}
-    for hand, goal in hand_goals(data, bind, mapping).items():
-        bones = [part+hand[-2:] for part in ("clavicle", "upperarm", "lowerarm")]
-        if [local[b][0] for b in (*spine[1:], *bones, hand)] != [*spine, *bones]:
+    arms = hand_goals(data, bind, mapping)
+    for arm in arms:
+        if [local[b][0] for b in (*arm["spine"][1:], *arm["bones"], arm["hand"])] != [*arm["spine"], *arm["bones"]]:
             raise ValueError("Select an Unreal 5 Manny/Quinn compatible Skeletal Mesh")
-        line = unit(sub(bind[hand][0], bind[bones[1]][0]))
-        fold = sub(bind[bones[2]][0], bind[bones[1]][0])
-        fold = sub(fold, scale(line, dot(fold, line)))
-        fold = unit(fold if size(fold) > .1 else apply(axis, (0., -1., 0.)))
-        arms[bones[0]] = dict(goal, hand=hand, bones=bones, offsets=[local[b][1] for b in (*bones[1:], hand)],
-                              back=[local[b][1] for b in (*spine[1:], bones[0])],
-                              hinge=apply(inv(bind[bones[1]][1]), fold))
     active = set(mapping) | set(twist) | set(ik) | set(spine) | {"root"}
     tracks = {name: ([], []) for name in local if name in active}
     previous_twist = {}
@@ -351,21 +409,15 @@ def solve(data, local, bind):
         rot["root"] = mul(turn, bind["root"][1])
         targets = {"root": add(bind["root"][0], travel if mode == "travel" else ZERO),
                    "pelvis": add(travel, add(bind["pelvis"][0], (0., 0., (xyz[2]+ref["LeftFoot"][2]-7.5)*ratio)))}
-        world, wrists = {None: (ZERO, IDENTITY)}, {}
+        world = {None: (ZERO, IDENTITY)}
         for name, (parent, p, q) in local.items():
             origin, rotation = world[parent]
             if name in ik:
                 targets[name], rot[name] = world[ik[name]]
             if name in targets:
                 p = apply(inv(rotation), sub(targets[name], origin))
-            if name == spine[0] or name in arms:
-                at = add(origin, apply(rotation, p))
-            if name == spine[0]:
-                wrists = {key: (sub(arm["goals"][frame], apply(rot[arm["hand"]], arm["palm"])), arm["weights"][frame])
-                          for key, arm in arms.items() if arm["weights"][frame] > 0}
-                stoop(rot, spine, arms, at, wrists)
-            elif name in wrists:
-                reach(rot, arms[name], at, *wrists[name])
+            if arms and name == spine[0]:
+                hold(rot, arms, frame, world["pelvis"], add(origin, apply(rotation, p)))
             if name in rot:
                 q = mul(inv(rotation), rot[name])
             if name in twist:
@@ -387,26 +439,48 @@ def solve(data, local, bind):
     return tracks
 
 
+def missed(arms, play):
+    """How far the palms stay from their places. play gives the position and rotation of a bone at a frame."""
+    rows = []
+    for arm in arms:
+        held = arm["scene"]["weights"] if "scene" in arm else None
+        for on in ("scene", "body"):
+            errors = {}
+            for frame, weight in enumerate(arm[on]["weights"] if on in arm else ()):
+                if weight < 1 or on == "body" and held and held[frame] > 0:
+                    continue
+                at, rotation = play(frame, arm["hand"])
+                place = (arm["scene"]["goals"][frame] if on == "scene" else
+                         spot(arm["body"], frame, play(frame, arm["hips"]), play(frame, arm["spine"][-1])))
+                errors[frame] = math.dist(add(at, apply(rotation, arm["palm"])), place)
+            if errors:
+                rows.append((arm["hand"], on, errors))
+    return rows
+
+
+def hand_report(rows, metres, sides):
+    """The same in metres of the scene, one short row for each hand and kind of place."""
+    report = []
+    for hand, on, errors in rows:
+        peak = max(errors, key=errors.get)
+        report.append(dict(joint=sides[hand], on=on, frames=len(errors), missedFrames=sum(v*metres > REACHED for v in errors.values()),
+                           maxErrorMetres=round(errors[peak]*metres, 4), peakFrame=peak))
+    return report
+
+
 def check_hands(sequence, mesh, data):
-    """How far the palms of the saved animation stay from their places, read back from the engine, in metres."""
+    """How far the palms of the saved animation stay from their places, read back from the engine."""
     import unreal as ue
     local, bind = reference(mesh)
-    rows = []
-    for hand, goal in hand_goals(data, bind, correspond(data, local, bind)[0]).items():
-        missed = {}
-        for frame, weight in enumerate(goal["weights"]):
-            if weight == 1:
-                pose = sequence.get_anim_pose_at_frame(frame, ue.AnimPoseEvaluationOptions())
-                at = ue.AnimPoseExtensions.get_bone_pose(pose, hand, ue.AnimPoseSpaces.WORLD)
-                palm = add(at.translation.to_tuple(), apply(unit(at.rotation.to_tuple()), goal["palm"]))
-                missed[frame] = math.dist(palm, goal["goals"][frame])/100
-        if not missed:
-            continue
-        peak = max(missed, key=missed.get)
-        rows.append(dict(joint={"_l": "left-hand", "_r": "right-hand"}[hand[-2:]], frames=len(missed),
-                         missedFrames=sum(v > REACHED for v in missed.values()),
-                         maxErrorMetres=round(missed[peak], 4), peakFrame=peak))
-    return rows
+
+    def play(frame, bone):
+        pose = sequence.get_anim_pose_at_frame(frame, ue.AnimPoseEvaluationOptions())
+        at = ue.AnimPoseExtensions.get_bone_pose(pose, bone, ue.AnimPoseSpaces.WORLD)
+        return at.translation.to_tuple(), unit(at.rotation.to_tuple())
+    if not data.get("hands"):
+        return []
+    arms = hand_goals(data, bind, correspond(data, local, bind)[0])
+    return hand_report(missed(arms, play), .01, dict(hand_l="left-hand", hand_r="right-hand"))
 
 
 def import_motion(mesh, packet, asset_name=None):
@@ -449,7 +523,7 @@ def import_motion(mesh, packet, asset_name=None):
     ue.log(f"Ruyi Motion Engine: {asset.get_path_name()}  {len(tracks)} tracks  {n} keys")
     if asset_name is None:
         for row in check_hands(asset, mesh, data):
-            ue.log("Ruyi Motion Engine: {joint} up to {maxErrorMetres} m from its place, at frame {peakFrame}".format(**row))
+            ue.log("Ruyi Motion Engine: {joint} up to {maxErrorMetres} m from its place ({on}), at frame {peakFrame}".format(**row))
     return asset
 
 

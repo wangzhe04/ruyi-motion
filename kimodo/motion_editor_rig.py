@@ -271,6 +271,66 @@ def support_height(labels, dst, parents, rest, bind, poses, delta, up, metres):
     return offset, evidence
 
 
+def hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, at, change, ratio, report, stays):
+    """Bring the hands that touch something to their places, with the same arms as the Unreal import.
+
+    Changes poses of the arms, and of the back for a far reach. Returns the arms and the planned bones, or None.
+    """
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+    import unreal_import as body
+    from compose import hand_goals
+    xyz, rest = np.empty(world.shape[:3]), np.asarray(sk["rest"], dtype=float)
+    for j in order(sk["parents"]):
+        parent = sk["parents"][j]
+        xyz[:, j] = movement if parent < 0 else xyz[:, parent]+world[:, parent] @ (rest[j]-rest[parent])
+    names = list(sk["names"])                 # Those of SMPL-X are other ones.
+    for role, name in (("hips", "Hips"), ("chest", "Chest"), *((side+limb, side.capitalize()+name) for side in SIDES for limb, name in (
+            ("upperarm", "Arm"), ("lowerarm", "ForeArm"), ("hand", "Hand"), ("upperleg", "Leg")))):
+        names[src[role]] = name
+    rows = hand_goals(dict(global_rot_mats=world, posed_joints=xyz), names, rest, report)
+    if stays:
+        path = (movement-movement[0])*[100., 0., 100.]
+        rows = [dict(row, goalCm=(np.asarray(row["goalCm"])-path).tolist()) if "goalCm" in row else row for row in rows]
+    quat = lambda m: tuple(Rotation.from_matrix(m).as_quat().tolist())  # noqa: E731
+    both = [tuple(s+limb for s in SIDES) for limb in ("upperleg", "upperarm")]
+    known, spine = {i: role for role, i in dst.items() if role in src}, []
+    for row in list(rows):
+        # Only a hand, two arm bones and a shoulder on a spine that ends at the hips can be solved like this.
+        way, joint = [], dst[row["side"]+"hand"]
+        while joint >= 0 and "hips" not in way:
+            way.extend([known[joint]] if joint in known else [])
+            joint = parents[joint]
+        back = way[4:-1][::-1]
+        if way[:4] != [row["side"]+limb for limb in LIMB[:4]][::-1] or way[-1] != "hips" or not back or spine and back != spine:
+            rows.remove(row)
+        else:
+            spine = back
+    if not rows:
+        return None
+    used = ["hips", *spine, *both[0], *(s+limb for s in SIDES for limb in LIMB[:4] if s+limb in dst)]
+    stand = {role: (tuple(p[dst[role]].tolist()), quat(bind[dst[role]])) for role in used}
+    turn, arms = quat(change), []
+    for row in rows:
+        side = row["side"]
+        arms.append(body.arm_goals(row, stand, ("hips", spine, [side+limb for limb in LIMB[:3]], side+"hand", *both), turn,
+                                   stand[side+"hand"][1], ratio/100, ratio/100, tuple((-change[:, 2]).tolist())))
+    moved = [*spine, *(bone for arm in arms for bone in arm["bones"])]
+    turns = {role: Rotation.from_matrix(poses[dst[role]]).as_quat() for role in {"hips", *moved, *(arm["hand"] for arm in arms)}}
+    first = bind[dst["hips"]].T @ (p[dst[spine[0]]]-p[dst["hips"]])
+    starts, plan = at+(poses[dst["hips"]] @ first), []
+    for frame in range(len(at)):
+        rot = {role: tuple(q[frame].tolist()) for role, q in turns.items()}
+        hips, start = (tuple(at[frame].tolist()), rot["hips"]), tuple(starts[frame].tolist())
+        body.hold(rot, arms, frame, hips, start)
+        plan.append(dict({role: (None, q) for role, q in rot.items()}, hips=hips))
+        plan[-1][spine[-1]] = body.climb(rot, arms[0], start)[0], rot[spine[-1]]
+    busy = np.max([row[k] if k == "weight" else row["body"]["weight"] for row in rows for k in ("weight", "body") if k in row], axis=0) > 0
+    for role in moved:
+        poses[dst[role]] = np.where(busy[:, None, None], Rotation.from_quat([row[role][1] for row in plan]).as_matrix(), poses[dst[role]])
+    return arms, plan
+
+
 def retarget(data, sk, rig, samples, *, source=None):
     """Transfer global rotations, then solve target local tracks and independent sample poses."""
     import numpy as np
@@ -312,27 +372,30 @@ def retarget(data, sk, rig, samples, *, source=None):
 
     targets = {dst[role]: role for role in common}
     poses, tracks = {}, {}
+    for i, role in targets.items():
+        poses[i] = change @ world[:, src[role]] @ change.T @ correction.get(role, np.eye(3)) @ bind[i]
+    offset, height = support_height(data.get("foot_contacts"), dst, parents, p, bind, poses, delta,
+                                    up, rig.get("metresPerUnit", 1.))
+    delta += offset * up
+    report = (source or {}).get("result") or {}
+    held = hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, p[hip]+delta, change, ratio, report,
+                      rig["rootMotion"] == "inPlace") if report.get("hands") else None
     for i in order(parents):
-        role = targets.get(i)
-        if role is None:
+        if i not in targets:
             continue
         # Follow the nearest animated parent through any unanimated twist/helper bones.
         parent = ancestor = parents[i]
-        while ancestor >= 0 and ancestor not in poses:
+        while ancestor >= 0 and ancestor not in tracks:
             ancestor = parents[ancestor]
         parent_basis = np.eye(3) if parent < 0 else bind[parent]
         if ancestor >= 0:
             parent_basis = poses[ancestor] @ (bind[ancestor].T @ parent_basis)
-        poses[i] = change @ world[:, src[role]] @ change.T @ correction.get(role, np.eye(3)) @ bind[i]
         relative = np.swapaxes(parent_basis, -1, -2) @ poses[i]
         quats = Rotation.from_matrix(relative).as_quat()
         sign = (quats[1:] * quats[:-1]).sum(axis=1)
         quats[1:] *= np.cumprod(np.where(sign < 0, -1., 1.))[:, None]
         tracks[i] = quats
 
-    offset, height = support_height(data.get("foot_contacts"), dst, parents, p, bind, poses, delta,
-                                    up, rig.get("metresPerUnit", 1.))
-    delta += offset * up
     parent = parents[hip]
     if parent >= 0:
         delta = (delta @ bind[parent]) / scales[parent]
@@ -374,6 +437,8 @@ def retarget(data, sk, rig, samples, *, source=None):
     result = dict(character=rig["character"], skeleton=rig["skeleton"], names=rig["names"], parents=parents,
                   tracks=[dict(index=i, rotations=q.tolist()) for i, q in tracks.items()], root=hip,
                   origin=origin.tolist(), expected=expected, targetRig=report)
+    if held:
+        result["hands"] = held
     if lock is not None:
         result["footLock"] = lock
     if closure is not None:

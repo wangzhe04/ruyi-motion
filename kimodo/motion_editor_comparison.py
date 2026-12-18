@@ -91,6 +91,16 @@ class Comparison:
         report.update(self._support(target))
         return report
 
+    def hand_errors(self, points):
+        """The palms by the wrists that Godot played, against their places."""
+        from unreal_import import hand_report, missed
+        arms, plan = self.hands
+
+        def play(frame, role):
+            at, rotation = plan[frame][role]
+            return (tuple(points[frame][self.roles.index(role)]) if role.endswith("hand") else at), rotation
+        return hand_report(missed(arms, play), self.units, dict(lefthand="left-hand", righthand="right-hand"))
+
     def _support(self, target):
         active = self.mask.any(axis=1)
         runs = list(support_runs(self.mask))
