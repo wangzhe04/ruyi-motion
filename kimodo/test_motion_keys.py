@@ -1198,6 +1198,20 @@ class ContractTests(KeyTests):
         keys = motion_keys.assess(args, stepped, notes, file, SK, None, sourced, [])
         self.assertTrue(any("wrist is at wristDegrees" in text for text in keys["warnings"]), keys["warnings"])
 
+    def test_a_roll_turns_the_way_it_is_written(self):
+        up = lambda frame, **tilt: dict(frame=frame, pelvis=dict(position=[0., 1.2, 0.], **tilt))  # noqa: E731
+        for name in ("pitchDegrees", "rollDegrees"):
+            for goal in (200, 270, -270, 360):
+                for start in ({}, {name: 0}):
+                    with self.subTest(name=name, goal=goal, start=start):
+                        _, _, tracks = self.author(poses=[up(0, **start), up(60, **{name: goal})])
+                        steps = rotation_steps(tracks["global_rot_mats"][:, [0]])
+                        self.assertAlmostEqual(steps.sum(), abs(goal), delta=1.)
+                        # Half way it is half round, on the side the sign says.
+                        turned = tracks["global_rot_mats"][30, 0]
+                        want = solver.body(**{name.replace("Degrees", ""): goal/2})
+                        self.assertLess(np.abs(turned-want).max(), .02)
+
     def test_shipped_examples_are_clean_and_act_like_people(self):
         for name, hand in (("enter-driver-seat-car", 11), ("exit-driver-seat-car", 18)):
             with self.subTest(name):

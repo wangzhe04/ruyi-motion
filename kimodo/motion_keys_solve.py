@@ -618,8 +618,10 @@ class Solver:
         turns = [self.scalar(tilt("yaw", 0), angles[:, [0]], gait=lambda journey: journey["heading"],
                              spin=lambda i: (not self.whole(i)
                                              or "yawDegrees" in self.args["poses"][i].get("pelvis", {}))),
+                 # A first pose that does not mention the tilt stands upright, and a roll counts on from there.
                  *(self.scalar(tilt(name, column), angles[:, [column]], spin=lambda i, name=name: (
-                     name+"Degrees" in self.args["poses"][i].get("pelvis", {}))) for column, name in ((1, "pitch"), (2, "roll")))]
+                     name+"Degrees" in self.args["poses"][i].get("pelvis", {}) or i == 0 and i in self.presets))
+                   for column, name in ((1, "pitch"), (2, "roll")))]
         real = np.concatenate([change-360.*np.round(change/360.) for change in turns], axis=1)
         edited = np.abs(real).max(axis=1) > 1e-9
         goal = angles+np.concatenate(turns, axis=1)
