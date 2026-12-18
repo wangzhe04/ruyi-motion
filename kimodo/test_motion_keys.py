@@ -918,6 +918,40 @@ class ContractTests(KeyTests):
         self.assertEqual(hybrid["pins"][0]["frames"], keys["pins"][0]["frames"])
         self.assertEqual([row["seconds"] for row in hybrid["segments"]], [row["seconds"] for row in keys["segments"]])
 
+    def test_a_wrist_bends_while_the_palm_keeps_its_place(self):
+        goal = {"left": [.55, 1.35, .25], "right": [-.55, 1.35, .25]}
+
+        def flexion(tracks, side, frame):
+            """Degrees from the forearm to the hand: towards the palm, and towards the thumb."""
+            clavicle, upper, lower, hand = solver.SIDES[side]["arm"]
+            x, turned = tracks["posed_joints"][frame], tracks["global_rot_mats"][frame, hand]
+            arm, s = x[hand]-x[lower], solver.SIDES[side]["sign"]
+            arm = turned.T @ (arm/np.linalg.norm(arm))          # the forearm as the hand sees it
+            return np.degrees(np.arcsin(arm[1])), np.degrees(np.arcsin(-arm[2])), s*arm[0]
+        for side in LEG:
+            for palm in ({}, dict(palm="down")):
+                rows = {}
+                for flex, aside in ((0, 0), (60, 0), (-50, 0), (0, 20), (0, -30)):
+                    spec = dict(position=goal[side], **palm, **({"wristDegrees": flex} if flex else {}), **({"wristSideDegrees": aside} if aside else {}))
+                    result, data, tracks = self.author(poses=[dict(frame=0), {"frame": 30, side+"Hand": spec}, dict(frame=60, **{side+"Hand": dict(relax=True)})])
+                    with self.subTest(side=side, flex=flex, aside=aside, **palm):
+                        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+                        self.assertLess(result["keys"]["targets"][0]["errorMetres"], .005)
+                        self.assertLess(rotation_steps(tracks["local_rot_mats"][:, list(ARM[side])]).max(), 30.)
+                        rows[flex, aside] = np.array(flexion(tracks, side, 30)[:2])
+                        np.testing.assert_allclose(rows[flex, aside]-rows[0, 0], [flex, aside], atol=4.)
+                        self.assertLess(np.abs(np.array(flexion(tracks, side, 60)[:2])-flexion(tracks, side, 0)[:2]).max(), 1.)
+        with self.assertRaisesRegex(ValueError, "wristDegrees needs position"):
+            motion_keys.validate(dict(poses=[dict(frame=0), dict(frame=9, leftHand=dict(wristDegrees=20))]))
+
+    def test_a_held_wrist_keeps_its_bend(self):
+        spec = dict(position=[.3, 1.1, .45], palm="down", wristDegrees=40)
+        result, _, tracks = self.author(poses=[dict(frame=0), dict(frame=20, leftHand=spec), dict(frame=50, leftHand=spec)],
+                                        contacts=[dict(joint="left-hand", startFrame=20, endFrame=51)])
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+        turned = tracks["global_rot_mats"][20:51, solver.SIDES["left"]["arm"][3]]
+        self.assertLess(rotation_steps(turned[:, None]).max(), .5)
+
     def test_shipped_examples_are_clean_and_act_like_people(self):
         for name, hand in (("enter-driver-seat-car", 11), ("exit-driver-seat-car", 18)):
             with self.subTest(name):

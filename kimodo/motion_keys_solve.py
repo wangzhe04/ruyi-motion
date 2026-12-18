@@ -246,6 +246,13 @@ def palm_way(side, name):
                          forward=(0., 0., 1.), backward=(0., 0., -1.)).get(name, (0., 0., 0.)))
 
 
+def wrist_bend(side, flex, aside):
+    """A hand bent towards its palm and then towards its thumb, seen from the forearm. Degrees, any matching shapes."""
+    s = SIDES[side]["sign"]
+    angles = np.stack(np.broadcast_arrays(np.multiply(-s, aside), np.multiply(-s, flex)), axis=-1).astype(float)
+    return Rotation.from_euler("YZ", angles.reshape(-1, 2), degrees=True).as_matrix().reshape(*angles.shape[:-1], 3, 3)
+
+
 def preset(name):
     """Joint angles, pelvis height and tilt, and each sole as left, forward, toe-out."""
     rest = skeleton(77).relaxed_hands_rest_pose.numpy().astype(float)
@@ -413,8 +420,8 @@ def foot_height(rotation, pitch):
 class State:
     """What one key asks of an effector, as a function of time."""
 
-    def __init__(self, point=None, rotation=None, swivel=None, palm=None, fixed="", free=False, body=False, swings=False):
-        self.point, self.rotation, self.swivel = point, rotation, swivel
+    def __init__(self, point=None, rotation=None, swivel=None, palm=None, fixed="", free=False, body=False, swings=False, wrist=(0., 0.)):
+        self.point, self.rotation, self.swivel, self.wrist = point, rotation, swivel, wrist
         self.palm, self.fixed, self.free, self.body, self.swings = palm, fixed, free, body, swings
 
 
@@ -784,7 +791,7 @@ class Solver:
                 rotation = (np.tile(rotation, (self.n, 1, 1)) if space is None
                             else space[0] @ (space[0][at].T @ rotation))
             return State(self.place(row["object"], row["anchor"]), rotation, np.full(self.n, swivel),
-                         np.tile(palm, (self.n, 1)), row["object"])
+                         np.tile(palm, (self.n, 1)), row["object"], wrist=original[at][0].wrist if at in original else (0., 0.))
         pending = []
         for row in self.windows(joint):
             inside = [f for f in sorted(original) if row["startFrame"] <= f < row["endFrame"] and not original[f][0].free]
@@ -1173,7 +1180,8 @@ class Solver:
                     state = State(self.place(name, hand_spec["position"]), None,
                                   np.full(self.n, s*np.radians(hand_spec.get("swivelDegrees", 0.))),
                                   apply(self.heading, palm_way(side, hand_spec.get("palm"))),
-                                  "" if name in ("pelvis", "chest") else name, swings=hand_spec.get("swings", False))
+                                  "" if name in ("pelvis", "chest") else name, swings=hand_spec.get("swings", False),
+                                  wrist=(hand_spec.get("wristDegrees", 0.), hand_spec.get("wristSideDegrees", 0.)))
                 elif hand_spec.get("relax") or self.covers(i, upper):
                     state = State(held, None, reference.swivel, np.zeros((self.n, 3)), free=True)
                 else:
@@ -1184,7 +1192,7 @@ class Solver:
                 keys[0] = free, "smooth"
 
             def evaluate(rows, side=side, free=free):
-                point, swivel, palm, _, _ = self.hand_track(side, rows, free)
+                point, swivel, palm, *_ = self.hand_track(side, rows, free)
                 return point, None, swivel, palm
             keys = self.states(keys, side+"-hand", evaluate)
             if not all(state.free for state, _ in keys.values()):
@@ -1228,8 +1236,10 @@ class Solver:
             arc = apply(matrix(angle*x), a/np.maximum(la, 1e-6))*(la+(lb-la)*x)
             point = point+np.where(loose[i] & loose[after], 1., .5)[:, None]*(arc-(a+(b-a)*x))
         pull = grip*~loose
+        wrists = np.array([s.wrist for s in states], float)
         return (point, swivels[i, at]+gap*w, palms[i, at]+(palms[after, at]-palms[i, at])*w[:, None],
-                grip[i]+(grip[after]-grip[i])*w, pull[i]+(pull[after]-pull[i])*w)
+                grip[i]+(grip[after]-grip[i])*w, pull[i]+(pull[after]-pull[i])*w,
+                wrists[i]+(wrists[after]-wrists[i])*w[:, None])
 
     def patient(self, keys):
         """A hanging hand waits and then reaches in under a second. It also comes back at that pace."""
@@ -1244,9 +1254,13 @@ class Solver:
                 result[b-pace if first.free else a+pace] = (first if first.free else last), "smooth"
         return result
 
-    def reach_hand(self, side, point, swivel, palm, grip, pull, windows):
+    def reach_hand(self, side, point, swivel, palm, grip, pull, wrist, windows):
         clavicle, upper, lower, hand = SIDES[side]["arm"]
         active = grip > 1e-6
+        bent = active & (np.abs(wrist).max(axis=1) > 1e-9)
+        if bent.any():
+            # The palm stays where it is asked to be. The forearm makes room for the bent wrist.
+            self.r[bent, hand] = (wrist_bend(side, *wrist.T) @ self.r[:, hand])[bent]
         # The shoulder girdle follows a long reach.
         limb = self.arm(side)
         joint = self.chest[1]+apply(self.chest[0], self.rest[clavicle])
