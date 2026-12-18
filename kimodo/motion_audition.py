@@ -446,7 +446,7 @@ def audition(job, args, progress):
         if phases:
             motion_phases.attach(row, phase_rows)
         if "craft" in args:
-            # Attached last. Nothing above this line and no ranking below it reads these notes.
+            # Attached last. No gate and no ranking reads these notes. Only a declared burst can raise the soft score.
             row["craft"] = motion_craft.compact(motion_craft.finish(report["craft"], row["status"]))
         candidates.append(row)
     candidates.sort(key=_rank)

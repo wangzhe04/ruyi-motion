@@ -630,27 +630,31 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 ### 怎样读结果
 
-下面节选自一次真实分析。片段是一段局部重做的下蹲，地面穿透硬检查已通过，但 44 至 86 帧双脚离地约 21 厘米：
+下面节选自一次真实分析。片段是一段局部重做的下蹲，地面穿透硬检查已通过，但 44 至 86 帧双脚离地约 22 厘米：
 
 ```json
 {
   "reading":"3 craft notes. They are suggestions, and passing numbers would not approve the performance. Watch the listed frames at playback speed.",
   "hardStatus":"passed","findingCount":3,
   "general":{"findings":[
-    {"kind":"hovers","frames":[44,86],"value":0.21,"unit":"m",
+    {"kind":"hovers","frames":[44,86],"value":0.222,"unit":"m",
      "why":"Both feet hang off the floor and the body does not fall.",
      "parts":["pelvis","left-leg","right-leg"],
-     "try":"Lower the hips onto the feet or plant the feet again. If something carries the body, add a scene contact."}]},
+     "try":"Lower the hips onto the feet or plant the feet again. If a seat, step or overhead grip carries the body, add its scene contact."}]},
   "look":[{"frame":65,"why":"nothing holds the body up"}],
   "versusApproved":{"decision":"keep_approved_until_a_person_decides","fixes":[],"introduces":["hovers","moves_in_lockstep"]}
 }
 ```
 
-- **只给建议，不参与放行。** 各条提示不改变任何硬检查、`eligible`、候选排序和 `recommendedIndex`。硬检查未过时，`reading` 第一句就要求先解决硬问题。回执里的 `craft_review` 永远是 `not_verified`。
+- **只给建议，不参与放行。** 提示的条数和内容不改变任何硬检查和 `eligible`，也不直接参与候选排序。唯一的间接影响来自声明 `burst`：它可能提高 `biomechanics.score` 这个软分，见下面「急停是优点」。硬检查未过时，`reading` 第一句就要求先解决硬问题。回执里的 `craft_review` 永远是 `not_verified`。
 - **没有提示不等于通过。** 每个类型都带 `needsEyes`，写明哪些仍要人或能看图的 Agent 审片。`look` 最多列 8 帧，先看这些帧，再原速看全片。
-- **急停是优点。** 声明 `burst` 后，干脆的急停写进 `keep`，提醒后续不要平滑掉。原有的 `biomechanics.score` 会把急停和回弹当作不平顺扣分，声明后会跳过打击前后最多约 0.6 秒，跳过的帧写在 `biomechanics.accentFrames`。评选同时用了 `biomechanics` 时，排序按这个修正后的分数计算，这是 `craft` 影响排序的唯一途径。硬角度限制和其余时段照常计算。重音不明显时不跳过，不能拿 `burst` 掩盖抖动。
+- **急停是优点。** 声明 `burst` 后，干脆的急停写进 `keep`，提醒后续不要平滑掉。原有的 `biomechanics.score` 会把急停和回弹当作不平顺扣分，声明后会跳过打击前后最多约 0.6 秒，跳过的帧写在 `biomechanics.accentFrames`。这个分数只会升不会降。评选同时用了 `biomechanics` 时，硬检查、`eligible` 和 `eligibleCount` 不变，但同一验收状态内按修正后的分数排序，`recommendedIndex` 可能因此改为更干脆的那一版。硬角度限制和其余时段照常计算。重音不明显时不跳过，不能拿 `burst` 掩盖抖动。
 - **只修坏的部位。** 提示带 `parts` 和 `frames`，用 `bodyPart`、`replaceRange` 或单个部位的目标去改，其他部位不动。传 `approved` 后，`versusApproved` 列出新版修好了什么、新带来了什么、哪些部位和帧变了。结论固定为保留已认可版本，由人决定是否替换。
-- **没测到会写明。** `coverage` 只有 `partial` 和 `not_covered`。缺少 `scene`、`bases` 或 `partner` 时对应类型为 `not_covered` 并说明要补什么。G1、视频估计姿态、少于 8 帧、指定帧不在片内，或 `craft` 引用的其他片段无法使用时，整份结果为 `unavailable` 并附 `reason`，动作编辑照常交付。
+- **没测到会写明。** `coverage` 只有 `partial` 和 `not_covered`。缺少 `scene`、`bases` 或 `partner` 时对应类型为 `not_covered` 并说明要补什么。G1、视频估计姿态、短于约 0.27 秒（30 fps 的 8 帧）、含无效数值、指定帧不在片内，或 `craft` 引用的其他片段无法使用时，整份结果为 `unavailable` 并附 `reason`，动作编辑照常交付。
+- **地面和时间。** 传 `groundMetres` 后按真实地面判断脚有没有踩住，整段悬空也会指出。不传时用全片最低的那只脚估计同一个地面，整段悬空就看不出来。座椅、踏脚处或头顶抓握处承重时，用 `scene` 的接触写明，对应帧不再报悬空。手扶门把这类接触只免去重心不稳的提示，不会掩盖悬空。突变类阈值按三十分之一秒计算，所以 60 fps 源文件与 30 fps 的结论基本一致。46 段生成动作插值到 60 fps 后做了 138 组对比，135 组的提示种类完全相同，其余 3 组各差一条，都出在刻意错报的 `loop` 或 `burst` 上。
+- **打击帧。** 最快一帧落在 `impactFrame` 或之前约 0.07 秒内（30 fps 为 2 帧）算对上。写错了 `impactFrame` 时仍会找出片中真正的那一下，并提示 `peak_misses_impact`。
+- **接触。** 只按 `scene` 里写的 `toleranceMetres` 判断是否碰到，不会放宽，所以与 `scene_constraints` 的结论一致。
+- **局部对比。** `motion_analyze` 只分析一段时，`approved` 也只取同样的帧来比较。
 - 每项检查最多 4 条提示，同类最多 2 条，多余的计入 `moreFindings`。评选和主件回执使用更短的版本。
 
 ### 阈值的依据和限制

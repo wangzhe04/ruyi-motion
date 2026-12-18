@@ -24,8 +24,8 @@ _FRAME = dict(type="integer", minimum=0, maximum=9599)
 # Listed once, on motion_analyze. validate() holds every tool to all of it.
 SCHEMA = dict(
     type="object", additionalProperties=False, required=["types"],
-    description="Advisory animator review by motion type. Notes never change a gate, eligibility or ranking, and no "
-                "notes is not an approval. Frames are absolute source frames for analysis, output frames for editing.",
+    description="Advisory animator review by motion type. Notes never change a gate or eligibility, and no notes is "
+                "not an approval. A declared burst can raise the soft biomechanics score. Frames are absolute source frames for analysis, output frames for editing.",
     properties=dict(
         types=dict(type="array", minItems=1, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
                    description="All that apply, checks merge. burst: only a real strike, throw or kick. functional: only "
@@ -100,8 +100,10 @@ def validate(spec, *, phase=None):
     for key in _FRAMES:
         if key in spec and not _whole(spec[key], 0):
             raise ValueError(f"craft.{key} must be an absolute frame from 0 to 9599")
-    if min(spec.get("keyFrame", 9600), spec.get("impactFrame", 9600)) < spec.get("cueFrame", 0):
-        raise ValueError("craft.cueFrame must not be later than keyFrame or impactFrame")
+    # The cue of a signal says nothing about the contact frame of a scene or a partner.
+    answers = min(spec.get("keyFrame", 9600), spec.get("impactFrame", 9600) if "burst" in types else 9600)
+    if answers < spec.get("cueFrame", 0):
+        raise ValueError("craft.cueFrame must not be later than keyFrame, or than impactFrame of a burst")
     if "effector" in spec and spec["effector"] not in EFFECTORS:
         raise ValueError("craft.effector must be one of " + ", ".join(EFFECTORS))
     if ("partnerAt" in spec) > ("partner" in spec):
@@ -168,6 +170,23 @@ def _spin(matrices):
     return np.degrees(np.arctan2(_norm(axis), np.trace(delta, axis1=-2, axis2=-1)-1.))
 
 
+def _beat(b):
+    """Frames in one thirtieth of a second. Limits on sudden change hold for that time, not for one source frame."""
+    return max(1, round(b.fps/30.))
+
+
+def _flow(points, b):
+    """Velocity over one beat, so a 60 fps source reads like its 30 fps twin."""
+    h = _beat(b)
+    return (points[h:]-points[:-h])*(b.fps/h)
+
+
+def _change(v, b):
+    """Change of velocity from one beat to the next, in m/s."""
+    h = _beat(b)
+    return _norm(v[h:]-v[:-h])
+
+
 def _runs(mask, least=1):
     import numpy as np
     edges = np.flatnonzero(np.diff(np.r_[False, np.asarray(mask, dtype=bool), False])).reshape(-1, 2)
@@ -178,6 +197,7 @@ def prepare(data, sk, fps, *, ground=None, offset=0):
     """Named points, body-relative tracks, centre of mass and floor clearance for a complete clip."""
     import numpy as np
     import motion_biomechanics as bio
+    from motion_quality import contact_tracks
     from types import SimpleNamespace
     if sk.name not in HUMANS or data.get("posed_joints") is None:
         return None
@@ -200,7 +220,10 @@ def prepare(data, sk, fps, *, ground=None, offset=0):
     if not good.any():
         return None
     # Lying or somersaulting bodies have no reliable heading. Hold the nearest one.
-    nearest = np.flatnonzero(good)[np.abs(np.arange(len(side))[:, None]-np.flatnonzero(good)).argmin(axis=1)]
+    known, at = np.flatnonzero(good), np.arange(len(side))
+    after = np.searchsorted(known, at).clip(max=len(known)-1)
+    before = np.maximum(after-1, 0)
+    nearest = np.where(at-known[before] <= known[after]-at, known[before], known[after])
     side = side[nearest]/_norm(side[nearest])[:, None]
     up = np.broadcast_to([0., 1., 0.], side.shape)
     frame = np.stack([side, up, np.cross(side, up)], axis=1)
@@ -211,20 +234,22 @@ def prepare(data, sk, fps, *, ground=None, offset=0):
     labels = ["pelvis", "torso", "torso", "torso", "head"]+[
         s+("-arm" if limb in ("UpperArm", "Forearm", "Wrist") else "-leg") for s in bio.SIDES for limb in bio.LIMBS]+["head"]
     feet = np.stack([x[s+p][:, 1] for s in bio.SIDES for p in ("Ankle", "Toe")], axis=1)
-    floor = np.percentile(feet, 5, axis=0)
     rest = sk.neutral_joints.numpy().astype(float)
+    # On clean generated clips a planted toe joint sits 2 cm over the floor, the ankle by the rig above it.
+    over = np.array([rest[joint[s+p], 1] for s in bio.SIDES for p in ("Ankle", "Toe")])
+    over += .02-over.min()
+    # One floor for both feet. Without a given plane the lowest foot names it, so a raised foot never counts as planted.
+    floor = float((np.percentile(feet, 5, axis=0)-over).min() if ground is None else ground)
+    clear = feet-floor-over
     def length(*chain):
         return sum(float(np.linalg.norm(rest[joint[a]]-rest[joint[b]])) for a, b in zip(chain, chain[1:]))
     leg = length("leftHip", "leftKnee", "leftAnkle")
-    contact = data.get("foot_contacts")
-    clear = feet-floor
+    contact = contact_tracks(data, sk)[1]
     reach = {s+"Elbow": length(s+"Shoulder", s+"Elbow", s+"Wrist") for s in bio.SIDES}
     return SimpleNamespace(
         data=data, sk=sk, fps=fps, n=len(xyz), offset=offset, ground=ground, x=x, joint=joint, frame=frame,
         local=local, com=com, labels=labels, joints=parts, turn=_spin(data["local_rot_mats"][:, parts])*fps,
-        contact=None if contact is None else contact[:, :4] > .5, clear=clear, leg=leg, reach=reach,
-        floor=float(floor.min()) if ground is None else float(ground),
-        airborne=(clear.min(axis=1) > .04) if ground is None else (feet.min(axis=1) > ground+.06),
+        contact=contact, clear=clear, leg=leg, reach=reach, floor=floor, airborne=clear.min(axis=1) > .04,
         yaw=np.degrees(np.unwrap(np.arctan2(side[:, 2], -side[:, 0]))))
 
 
@@ -269,23 +294,23 @@ def _mark(b, frame, why):
 
 # ---------------------------------------------------------------- checks shared by every type
 
-def _moves(speed, fps, least=.05):
+def _moves(speed, b, least=.05):
     """Contiguous travel of one point. Each run holds frame intervals."""
     peak = speed.max() if len(speed) else 0.
     if peak < .25:
         return []
-    return _runs(speed > max(least, .08*peak), 5)
+    return _runs(speed > max(least, .08*peak), 5*_beat(b))
 
 
 def _lockstep(b, lo, hi):
-    """Timing spread of the joints in each burst of movement. Posed-to-posed blends score near zero."""
+    """Timing spread of the joints in each burst of movement, in ms. Posed-to-posed blends score near zero."""
     import numpy as np
     turn = b.turn[lo:hi-1]
     activity = np.sqrt((turn**2).mean(axis=1))
     if not len(activity) or activity.max() < 15.:
         return []
     rows = []
-    for a, c in _runs(activity > .08*activity.max(), 5):
+    for a, c in _runs(activity > .08*activity.max(), 5*_beat(b)):
         path = np.cumsum(turn[a:c], axis=0)/b.fps
         used = path[-1] > 8.
         if used.sum() < 6:
@@ -293,7 +318,7 @@ def _lockstep(b, lo, hi):
         share = np.r_[np.zeros((1, used.sum())), path[:, used]/path[-1, used]]
         grid = np.arange(len(share))
         marks = np.array([[np.interp(level, curve, grid) for level in (.1, .25, .5, .75, .9)] for curve in share.T])
-        rows.append((lo+a, lo+c+1, float(marks.std(axis=0).mean()), int(used.sum())))
+        rows.append((lo+a, lo+c+1, float(marks.std(axis=0).mean())*1000./b.fps, int(used.sum())))
     return rows
 
 
@@ -310,26 +335,34 @@ def _mirror(b, lo, hi):
 
 
 def _pops(b, lo, hi):
-    """One joint leaves and returns within a sample, or jumps far faster than both neighbours."""
+    """One joint leaves and returns at once, or jumps far faster than just before and after."""
     import numpy as np
-    turn = b.turn[lo:hi-1]/b.fps
-    if len(turn) < 3:
-        return []
     r = b.data["local_rot_mats"][lo:hi, b.joints]
-    across = _spin(np.stack([r[:-2], r[2:]]))[0]
-    small = np.minimum(turn[:-1], turn[1:])
     # A heel strike reverses knee and ankle by up to 9 degrees at 30 fps on clean generated runs.
-    spike = (small > np.where([part.endswith("-leg") for part in b.labels], 12., 6.)) & (across < .5*small)
-    out = [(lo+t, lo+t+3, float(small[t, j]), b.labels[j], "single_frame_pop") for t, j in np.argwhere(spike)]
-    near = np.maximum(turn[:-2], turn[2:])
-    jump = (turn[1:-1] > 12.) & (turn[1:-1] > 4.*near+1.)
-    out += [(lo+t+1, lo+t+3, float(turn[t+1, j]), b.labels[j], "pose_jump") for t, j in np.argwhere(jump)]
-    return out
+    limit = np.where([part.endswith("-leg") for part in b.labels], 12., 6.)
+    between = lambda s: _spin(np.stack([r[:-s], r[s:]]))[0]
+    rows = []
+    # Single samples, then one beat: above 30 fps a flick of the same length covers several samples.
+    for s in sorted({1, _beat(b)}):
+        turn, across = between(s), between(2*s)
+        small = np.minimum(turn[:-s], turn[s:])
+        near, mid = np.maximum(turn[:-2*s], turn[2*s:]), turn[s:-s]
+        rows += [(int(lo+t), int(lo+t+2*s+1), float(small[t, j]), b.labels[j], "single_frame_pop", j)
+                 for t, j in np.argwhere((small > limit) & (across < .5*small))]
+        rows += [(int(lo+t+s), int(lo+t+2*s+1), float(mid[t, j]), b.labels[j], "pose_jump", j)
+                 for t, j in np.argwhere((mid > 12.) & (mid > 4.*near+1.))]
+    if _beat(b) > 1:
+        # Both readings see the same event. The stronger one stays.
+        rows, found = [], sorted(rows, key=lambda row: -row[2])
+        for row in found:
+            if not any(row[5] == other[5] and row[0] < other[1] and row[1] > other[0] for other in rows):
+                rows.append(row)
+    return [row[:5] for row in rows]
 
 
-def _general(b, lo, hi, types, strike):
+def _general(b, lo, hi, types, strike, scene=()):
     import numpy as np
-    notes, look = [], []
+    notes, look, h = [], [], _beat(b)
     inside = lambda a, c: strike is not None and a < strike["stop"]+2 and c > strike["start"]
     turn = b.turn[lo:hi-1]
     points = np.stack([b.x[key][lo:hi] for key in ("pelvis", *_KEYS)], axis=1)
@@ -347,8 +380,8 @@ def _general(b, lo, hi, types, strike):
     rows = _lockstep(b, lo, hi)
     spread = min((row[2] for row in rows), default=None)
     for a, c, value, count in rows:
-        if value < .35:
-            notes.append(_note(b, "moves_in_lockstep", (a, c), value, "frames",
+        if value < 11.7:
+            notes.append(_note(b, "moves_in_lockstep", (a, c), value, "ms",
                                f"{count} joints start, peak and arrive together. It reads as one pose morphing "
                                "into the next.", "Let the cause lead: weight or hips, then chest, then arms, then "
                                "hands. Offset arrivals by structure, not one equal delay for all.", rank=7))
@@ -357,7 +390,7 @@ def _general(b, lo, hi, types, strike):
         hand = name.endswith("Wrist")
         path = b.local[name][lo:hi] if hand else b.x[name][lo:hi]
         pace = _norm(np.diff(path, axis=0))*b.fps
-        for a, c in _moves(pace, b.fps):
+        for a, c in _moves(pace, b):
             segment, peak = pace[a:c], pace[a:c].max()
             chord = path[c]-path[a]
             length = float(_norm(chord))
@@ -379,7 +412,7 @@ def _general(b, lo, hi, types, strike):
                                    "Add one in-between off the line, or move the shoulder and torso with it.",
                                    parts=[part], rank=4))
     moving, gap = _mirror(b, lo, hi)
-    if moving.sum() >= 6:
+    if moving.sum() >= 6*h:
         share = float((gap[1:][moving] < .025).mean())
         if share >= .85:
             f = np.flatnonzero(moving)
@@ -401,17 +434,17 @@ def _general(b, lo, hi, types, strike):
     for side in ("left", "right"):
         for kind, limb in (("Elbow", "-arm"), ("Knee", "-leg")):
             bend = _bend(b, side, kind)[lo:hi]
-            drop = bend[:-1]-bend[1:]
-            hit = (bend[1:] < 2.5) & (drop > 15.) & (bend[1:] < np.r_[bend[2:], 180.]+1e-9)
+            drop = bend[:-h]-bend[h:]
+            hit = (bend[h:] < 2.5) & (drop > 15.) & (bend[h:] < np.r_[bend[h+1:], 180.]+1e-9)
             for t in np.flatnonzero(hit)[:2]:
-                if not inside(lo+t, lo+t+2):
-                    notes.append(_note(b, "limb_snap", (lo+t, lo+t+2), drop[t], "degrees per frame",
+                if not inside(lo+t, lo+t+h+1):
+                    notes.append(_note(b, "limb_snap", (lo+t, lo+t+h+1), drop[t]*b.fps/h, "degrees per second",
                                        f"{side} {kind.lower()} hits full extension at speed. A real joint slows first.",
                                        "Keep a few degrees of bend: bring the target closer or lower the pelvis.",
                                        parts=[side+limb], rank=6))
-    facts = dict(seconds=round((hi-lo-1)/b.fps, 3), timingSpreadFrames=None if spread is None else round(spread, 2))
+    facts = dict(seconds=round((hi-lo-1)/b.fps, 3), timingSpreadMilliseconds=None if spread is None else round(spread, 1))
     facts.update(_fingers(b, lo, hi, notes))
-    _balance(b, lo, hi, types, strike, facts, notes, look)
+    _balance(b, lo, hi, types, scene, facts, notes, look)
     return facts, notes, look
 
 
@@ -463,7 +496,29 @@ def _outside(b, points, lo, hi):
     return np.where(np.isfinite(value), value, np.nan)
 
 
-def _balance(b, lo, hi, types, strike, facts, notes, look):
+def _carried(b, scene):
+    """Frames with another support: something to lean on, and something that can hold the whole body up."""
+    import numpy as np
+    low = np.stack([b.x[s+p][:, 1] for s in ("left", "right") for p in ("Knee", "Elbow", "Wrist")]+[b.x["head"][:, 1]])
+    down = (low.min(axis=0) < b.floor+.12) | (b.x["pelvis"][:, 1] < b.floor+.25)
+    lean, hold = down.copy(), down.copy()
+    for row in scene:
+        if row.get("mode") == "contact":
+            span = slice(max(0, row.get("startFrame", 0)-b.offset), max(0, row.get("endFrame", 9600)-b.offset))
+            lean[span] = True
+            # A hand on a door handle steadies a body. Only a seat, a foothold or an overhead grip carries it.
+            side, part = row["joint"].split("-") if "-" in row["joint"] else ("", "")
+            hold[span] |= part != "hand" or b.x[side+"Wrist"][span, 1] > b.x[side+"Shoulder"][span, 1]
+    return lean, hold
+
+
+def _gravity(b, y):
+    """Fall of the centre of mass against free fall: 1 is a real flight, 0 hangs in the air."""
+    import numpy as np
+    return float(-2.*np.polyfit(np.arange(len(y))/b.fps, y, 2)[0]/9.81) if len(y) >= 4 else None
+
+
+def _balance(b, lo, hi, types, scene, facts, notes, look):
     import numpy as np
     com = b.com[lo:hi]
     n = len(com)
@@ -471,11 +526,12 @@ def _balance(b, lo, hi, types, strike, facts, notes, look):
         return
     v = np.gradient(com, axis=0)*b.fps
     seated = _seated(b)[lo:hi]
-    air = b.airborne[lo:hi]
+    lean, hold = (mask[lo:hi] for mask in _carried(b, scene))
+    air = b.airborne[lo:hi] & ~hold
     margin = _outside(b, com, lo, hi)
     slow = _norm(v[:, [0, 2]]) < .08
     least = max(3, math.ceil(.2*b.fps))
-    off = [(a, c) for a, c in _runs(slow & (margin > .05) & ~air, least)]
+    off = [(a, c) for a, c in _runs(slow & (margin > .05) & ~air & ~lean, least)]
     facts["massOutsideFeetMetres"] = None
     for a, c in off:
         worst = a+int(np.nanargmax(margin[a:c]))
@@ -489,11 +545,22 @@ def _balance(b, lo, hi, types, strike, facts, notes, look):
                            "Bring the hips over the feet or widen the stance. If a hand, wall or seat carries the "
                            "weight, say so with a scene contact.", parts=["pelvis"], rank=6))
         look.append(_mark(b, lo+worst, "weight outside the feet"))
-    _recovery(b, lo, com, v, air, seated, least, notes)
-    for a, c in _runs(air, 3):
-        if a == 0 or c == n or seated[a:c].any():
+    _recovery(b, lo, com, v, air | lean, seated, least, notes)
+    for a, c in _runs(air, 3*_beat(b)):
+        if seated[a:c].any():
             continue
-        _flight(b, lo, a, c, com, v, facts, notes, look)
+        ratio = _gravity(b, com[a:c, 1])
+        whole = 0 < a and c < n
+        # A jump cut by the clip edge cannot be judged. Hanging over a floor that the request gave can.
+        if (whole or b.ground is not None) and ratio is not None and ratio < .12 and c-a >= max(5, round(.3*b.fps)):
+            # Three times too long for its height. Retiming cannot help, the body never jumped.
+            notes.append(_note(b, "hovers", (lo+a, lo+c), b.clear[lo+a:lo+c].min(axis=1).max(), "m",
+                               "Both feet hang off the floor and the body does not fall.",
+                               "Lower the hips onto the feet or plant the feet again. If a seat, step or overhead grip carries "
+                               "the body, add its scene contact.", parts=["pelvis", "left-leg", "right-leg"], rank=9))
+            look.append(_mark(b, lo+(a+c)//2, "nothing holds the body up"))
+        elif whole:
+            _flight(b, lo, a, c, com, v, ratio, facts, notes, look)
 
 
 def _recovery(b, lo, com, v, air, seated, least, notes):
@@ -514,12 +581,8 @@ def _recovery(b, lo, com, v, air, seated, least, notes):
                                parts=["pelvis"], rank=5))
 
 
-def _flight(b, lo, a, c, com, v, facts, notes, look):
+def _flight(b, lo, a, c, com, v, ratio, facts, notes, look):
     """Only whole flights between two supports. Gravity is fitted to the centre of mass."""
-    import numpy as np
-    t = np.arange(c-a)/b.fps
-    curve = np.polyfit(t, com[a:c, 1], 2) if c-a >= 4 else None
-    ratio = None if curve is None else float(-2.*curve[0]/9.81)
     rise = float(com[a:c, 1].max()-com[a-1, 1])
     apex = a+int(com[a:c, 1].argmax())
     row = dict(takeoffFrame=lo+a+b.offset, landingFrame=lo+c+b.offset,
@@ -530,17 +593,8 @@ def _flight(b, lo, a, c, com, v, facts, notes, look):
         facts["flights"].append(row)
     if rise > .08:
         look.extend([_mark(b, lo+a, "take-off"), _mark(b, lo+apex, "top of the jump"), _mark(b, lo+c, "landing")])
-    if ratio is not None and c-a >= max(5, round(.3*b.fps)) and ratio < .12:
-        # Three times too long for its height. Retiming cannot help, the body never jumped.
-        lift = float(b.clear[lo+a:lo+c].min(axis=1).max())
-        notes.append(_note(b, "hovers", (lo+a, lo+c), lift, "m",
-                           "Both feet hang off the floor and the body does not fall.",
-                           "Lower the hips onto the feet or plant the feet again. If something carries the body, add a "
-                           "scene contact.", parts=["pelvis", "left-leg", "right-leg"], rank=9))
-        look.append(_mark(b, lo+(a+c)//2, "nothing holds the body up"))
-        return
     # The flight phase of a run rises two or three centimetres. Too little to fit gravity at 30 fps.
-    if ratio is not None and c-a >= 5 and rise > .06 and not .6 <= ratio <= 1.6:
+    if ratio is not None and c-a >= 5*_beat(b) and rise > .06 and not .6 <= ratio <= 1.6:
         seconds = (c-a)/b.fps
         fit = seconds*math.sqrt(max(ratio, .05))
         notes.append(_note(b, "floaty_flight" if ratio < .6 else "snapped_flight", (lo+a, lo+c), ratio, "x gravity",
@@ -562,7 +616,7 @@ def _flight(b, lo, a, c, com, v, facts, notes, look):
     if rise > .12 and len(before) >= 5:
         dip = float(before[0]-before.min())
         row["crouchMetres"] = round(dip, 3)
-        if dip < .03 and _norm(v[max(0, a-5):a][:, [0, 2]]).mean() < 1.:
+        if dip < .03 and _norm(v[max(0, a-5*_beat(b)):a][:, [0, 2]]).mean() < 1.:
             notes.append(_note(b, "jump_without_push", (lo+a-len(before), lo+a), dip, "m",
                                "Leaves the ground without gathering first.",
                                "Add a crouch and a faster push before take-off.", parts=["left-leg", "right-leg"],
@@ -572,38 +626,47 @@ def _flight(b, lo, a, c, com, v, facts, notes, look):
 # ---------------------------------------------------------------- burst
 
 def _strike(b, lo, hi, spec):
+    """The hit near impactFrame. A wrong impactFrame must not hide a clear hit elsewhere in the range."""
+    near = _accent(b, lo, hi, spec)
+    if "impactFrame" not in spec or near and near["clear"]:
+        return near
+    other = _accent(b, lo, hi, {k: v for k, v in spec.items() if k != "impactFrame"})
+    return other if other and other["clear"] or near is None else near
+
+
+def _accent(b, lo, hi, spec):
     """Locate the accent: the named effector, or the one with the sharpest body-relative peak."""
     import numpy as np
-    window = slice(lo, hi-1)
+    h = _beat(b)
+    window = slice(lo, hi-h)
     if "impactFrame" in spec:
         hit = spec["impactFrame"]-b.offset
-        window = slice(max(lo, hit-round(.35*b.fps)), min(hi-1, hit+max(2, round(.12*b.fps))))
+        window = slice(max(lo, hit-round(.35*b.fps)), min(hi-h, hit+max(2, round(.12*b.fps))))
     if window.stop-window.start < 3:
         return None
     def peak(name):
-        body = _norm(np.diff(b.x[name]-b.x["pelvis"], axis=0))*b.fps
-        return float(body[window].max())
+        return float(_norm(_flow(b.x[name]-b.x["pelvis"], b))[window].max())
     effector = spec.get("effector")
     if effector is None:
         best = {key: peak(point) for key, point in _END.items()}
         hand = max(EFFECTORS[:2], key=best.get)
         foot = max(EFFECTORS[2:], key=best.get)
         effector = foot if best[foot] > 1.5*best[hand] and "locomotion" not in spec["types"] else hand
-    v = np.diff(b.x[_END[effector]]-b.x["pelvis"], axis=0)*b.fps
+    v = _flow(b.x[_END[effector]]-b.x["pelvis"], b)
     s = _norm(v)
     k = window.start+int(s[window].argmax())
     if s[k] < .5:
         return None
-    way = v[max(lo, k-1):min(hi-1, k+2)].mean(axis=0)
+    way = v[max(lo, k-h):min(hi-h, k+h+1)].mean(axis=0)
     way = way/max(_norm(way), 1e-9)
     along = v @ way
     # The strike begins after the last lull: almost still, or a clear dip between wind-up and hit.
     start = next((t for t in range(k-1, lo-1, -1) if s[t] <= .15*s[k] or t > lo and s[t] < .5*s[k] and s[t-1] > s[t]),
                  lo)
     # A rebound can cross zero between two samples, so reversed travel also counts as stopped.
-    stop = next((t for t in range(k+1, hi-1) if s[t] <= .3*s[k] or along[t] <= .1*along[k]), None)
+    stop = next((t for t in range(k+1, hi-h) if s[t] <= .3*s[k] or along[t] <= .1*along[k]), None)
     left = next((t+1 for t in range(k, lo-1, -1) if s[t] < .5*s[k]), lo)
-    right = next((t for t in range(k, hi-1) if s[t] < .5*s[k]), hi-1)
+    right = next((t for t in range(k, hi-h) if s[t] < .5*s[k]), hi-1)
     stopped, stop = stop is not None, hi-1 if stop is None else stop
     others = np.r_[s[lo:max(lo, start-2)], s[min(hi-1, stop+2):hi-1]]
     ratio = float(s[k])/max(.2, float(np.percentile(others, 90))) if len(others) > 4 else None
@@ -655,7 +718,7 @@ def _burst(b, lo, hi, spec, strike):
                                  "Declared as burst, but no hand or foot makes a hit that stands out. The other strike "
                                  "checks were skipped.",
                                  "Drop burst if this is not a strike, throw or kick. If it is, hold back before the hit and "
-                                 "compress the hit itself, or name its effector and impactFrame.",
+                                 "compress the hit itself. Check effector and impactFrame too.",
                                  parts=None if part is None else [part.replace("hand", "arm").replace("foot", "leg")],
                                  rank=8)])
     k, a, c = strike["peak"], strike["start"], strike["stop"]
@@ -691,7 +754,7 @@ def _burst(b, lo, hi, spec, strike):
     facts["chain"] = [dict(part=name, lagFrames=round(t-times[0], 1), degreesPerSecond=round(w)) for name, t,
                       w in rows]
     spread = max(times)-min(times)
-    late = [(rows[i][0], rows[i+1][0], times[i]-times[i+1]) for i in range(len(rows)-1) if times[i]-times[i+1] > 2.]
+    late = [(rows[i][0], rows[i+1][0], times[i]-times[i+1]) for i in range(len(rows)-1) if times[i]-times[i+1] > b.fps/15.]
     if spread <= .04*b.fps:
         notes.append(_note(b, "force_all_at_once", (a, k+2), spread, "frames",
                            "Hips, chest and arm peak on the same frame. The force does not travel.",
@@ -704,12 +767,13 @@ def _burst(b, lo, hi, spec, strike):
                            f"Advance the {first} or hold back the {second}. Keep the hit frame and the pose on it.",
                            parts=["torso", part], rank=5))
     if "impactFrame" in spec:
-        away = k-(spec["impactFrame"]-b.offset)
+        away, early = k-(spec["impactFrame"]-b.offset), max(1, round(.07*b.fps))
         facts["peakToImpactFrames"] = -away
-        if not -3 <= away <= 1:
+        if not -early <= away <= 0:
             notes.append(_note(b, "peak_misses_impact", (min(k, k-away), max(k, k-away)+1), abs(away), "frames",
                                "Top speed is not at the intended hit frame.",
-                               "Shift the strike so the fastest frame is on the hit or up to two frames before.",
+                               f"Shift the strike so its fastest frame is on the hit or up to {early} frames before, or "
+                               "correct impactFrame. Review each hit of a combination as its own phase.",
                                parts=[part], rank=7))
     if strike["width"] > .3*b.fps:
         notes.append(_note(b, "no_snap", (max(a, k-strike["width"]//2), min(hi, k+strike["width"]//2+1)),
@@ -765,7 +829,7 @@ def _functional(b, lo, hi, spec):
     cue = min(max(lo, spec.get("cueFrame", lo+b.offset)-b.offset), hi-2)
     keys, points, moved, turned = _readable(b, cue, hi)
     notes, look = [], []
-    seen = _runs((moved.max(axis=1) > .05) | (turned > 10.), 3)
+    seen = _runs((moved.max(axis=1) > .05) | (turned > 10.), 3*_beat(b))
     if not seen:
         return dict(facts=dict(cueFrame=cue+b.offset), notes=[_note(b, "nothing_reads", (cue, hi), moved.max(), "m",
                     "No part moves enough after the cue to be seen at game distance.",
@@ -805,12 +869,22 @@ def _functional(b, lo, hi, spec):
     return dict(facts=facts, notes=notes, look=look)
 
 
-def _tremor(points):
-    """Sample-to-sample alternation in metres. Smooth acceleration has one sign and scores zero."""
+def _tremor(points, b):
+    """Median alternation from sample to sample, or beat to beat, in metres. Smooth acceleration scores zero."""
     import numpy as np
-    bend = points[1:-1]-.5*(points[:-2]+points[2:])
-    flip = np.maximum(0., -np.sum(bend[:-1]*bend[1:], axis=-1))
-    return np.sqrt(flip)
+    out = 0.
+    for s in {1, _beat(b)}:
+        bend = points[s:-s]-.5*(points[:-2*s]+points[2*s:])
+        flip = np.maximum(0., -np.sum(bend[:-s]*bend[s:], axis=-1))
+        out = max(out, float(np.median(np.sqrt(flip).max(axis=1))))
+    return out
+
+
+def _sway(points):
+    """Widest extent on the floor in any direction, so the answer does not depend on where the clip faces."""
+    import numpy as np
+    angle = np.arange(0., 180., 2.)*math.pi/180.
+    return float(np.ptp(points[:, [0, 2]] @ np.stack([np.cos(angle), np.sin(angle)]), axis=0).max())
 
 
 def _everyday(b, lo, hi, spec):
@@ -822,11 +896,10 @@ def _everyday(b, lo, hi, spec):
     quiet = speed.max(axis=1) < .012
     longest = max(_runs(quiet), key=lambda r: r[1]-r[0], default=(0, 0))
     planted = (b.clear[lo:hi].reshape(-1, 2, 2).min(axis=2) < .03).all()
-    sway = np.ptp((com-.5*(b.x["leftAnkle"]+b.x["rightAnkle"])[lo:hi])[:, [0, 2]], axis=0)
-    share = _tremor(points) if hi-lo >= 5 else np.zeros((1, 5))
-    noise = float(np.median(share.max(axis=1)))*1000.
+    sway = _sway(com-.5*(b.x["leftAnkle"]+b.x["rightAnkle"])[lo:hi])
+    noise = _tremor(points, b)*1000.
     moving, gap = _mirror(b, lo, hi)
-    facts = dict(weightShiftMetres=round(float(_norm(sway)), 3),
+    facts = dict(weightShiftMetres=round(sway, 3),
                  quietestSeconds=round((longest[1]-longest[0])/b.fps, 2),
                  tremorMillimetres=round(noise, 2), armAsymmetryMetres=round(float(np.median(gap)), 3))
     if longest[1]-longest[0] >= b.fps:
@@ -840,12 +913,12 @@ def _everyday(b, lo, hi, spec):
                            "Parts jitter from frame to frame. It reads as shaking, not as life.",
                            "Filter only the noisy joints and keep the real accents. Then add slow, directed variation.",
                            rank=6))
-    if planted and hi-lo >= 3*b.fps and _norm(sway) < .008:
-        notes.append(_note(b, "weight_never_shifts", (lo, hi), _norm(sway), "m",
+    if planted and hi-lo >= 3*b.fps and sway < .008:
+        notes.append(_note(b, "weight_never_shifts", (lo, hi), sway, "m",
                            "Both feet planted and the weight never moves.",
                            "Let the weight drift slowly, with one small change of support in longer clips.",
                            parts=["pelvis"], rank=4))
-    if (gap < .025).mean() > .85 and moving.sum() < 6:
+    if (gap < .025).mean() > .85 and moving.sum() < 6*_beat(b):
         notes.append(_note(b, "symmetrical_pose", (lo, hi), float((gap < .025).mean()), "share of frames",
                            "Both arms hold mirrored shapes. It reads as a default pose.",
                            "Put the weight on one leg and give each arm its own place.",
@@ -943,19 +1016,25 @@ def _repeats(b, lo, hi, facts, notes, *, loop):
     if size.max() < .01 or n < b.fps:
         return
     first, last = max(6, round(.35*b.fps)), n//2
-    error = np.array([_norm(pose[lag:]-pose[:-lag]).mean(axis=0).sum()/(1.414*size.sum()) for lag in range(first,
-        last+1)])
-    if len(error) < 3:
+    track = np.ascontiguousarray(pose.transpose(1, 2, 0))
+    def differs(lag):
+        gap = track[:, :, lag:]-track[:, :, :-lag]
+        return float(np.sqrt(np.einsum("jct,jct->jt", gap, gap)).mean(axis=1).sum()/(1.414*size.sum()))
+    # The first dip is the shortest cycle. Longer lags only find its multiples, so the search ends there.
+    before, error, lag = None, None, None
+    for trial in range(first, last+1):
+        after = differs(trial)
+        if before is not None and error < before and error <= after and error < .22:
+            lag = trial-1
+            break
+        before, error = error, after
+    if lag is None:
         return
-    dips = [i for i in range(1, len(error)-1) if error[i] < error[i-1] and error[i] <= error[i+1] and error[i] < .22]
-    if not dips:
-        return
-    lag = first+dips[0]
     facts["innerCycleSeconds"] = round(lag/b.fps, 2)
     facts["innerCopies"] = round((n-1)/lag, 1)
     copies = (n-1)/lag
-    if error[dips[0]] < (.10 if loop else .12) and copies > 1.8:
-        notes.append(_note(b, "repeats_itself", (lo, lo+min(n, 2*lag)), error[dips[0]], "share of the motion",
+    if error < (.10 if loop else .12) and copies > 1.8:
+        notes.append(_note(b, "repeats_itself", (lo, lo+min(n, 2*lag)), error, "share of the motion",
                            f"The same {lag/b.fps:.2f} s of movement comes back almost unchanged.",
                            "Trim to one cycle, or make one repeat differ in size, timing or weight.", rank=4))
 
@@ -963,16 +1042,16 @@ def _repeats(b, lo, hi, facts, notes, *, loop):
 def _loop(b, lo, hi, spec, mode):
     import numpy as np
     from motion_quality import cycle_evidence
-    notes, look = [], []
+    notes, look, h = [], [], _beat(b)
     pose, groups = _stack(b, lo, hi)
-    v = np.diff(pose, axis=0)*b.fps
-    root = np.einsum("tij,tj->ti", b.frame[lo:hi-1], np.diff(b.x["pelvis"][lo:hi], axis=0))*b.fps
+    v = _flow(pose, b)
+    root = np.einsum("tij,tj->ti", b.frame[lo:hi-h], _flow(b.x["pelvis"][lo:hi], b))
     v[:, 0, [0, 2]] = root[:, [0, 2]]
     step = _norm(np.diff(pose, axis=0))
     gap = _norm(pose[-1]-pose[0])
     # motion_loop ends on a copy of the first pose. A plain export is one step short of it.
     closed = bool(gap.max() <= max(.01, .5*float(np.median(step.max(axis=1)))))
-    usual = np.percentile(_norm(np.diff(v, axis=0)), 95, axis=0)
+    usual = np.percentile(_change(v, b), 95, axis=0)
     if closed:
         kick = _norm(v[0]-v[-1])
     else:
@@ -986,7 +1065,7 @@ def _loop(b, lo, hi, spec, mode):
                  seamKickMetresPerSecond=round(float(kick[worst]), 2), seamKickPart=groups[worst],
                  rootVelocityGapMetresPerSecond=round(evidence["rootVelocityGapMetresPerSecond"], 3), mode=mode)
     look.append(_mark(b, lo, "loop seam: play last and first frames together"))
-    if gap.max() > max(.04, 3.*float(np.percentile(step.max(axis=1), 95))):
+    if gap.max() > max(.04, 3.*h*float(np.percentile(step.max(axis=1), 95))):
         notes.append(_note(b, "open_loop", (hi-2, hi), gap.max(), "m",
                            f"The last pose does not meet the first, worst at the {groups[int(gap.argmax())]}.",
                            "Close it with motion_loop, or choose a window that ends on the same phase.",
@@ -997,7 +1076,7 @@ def _loop(b, lo, hi, spec, mode):
                            "Match velocity as well as pose. Use more blendFrames, or move the seam to a calmer moment.",
                            parts=[groups[worst]], rank=6))
     # A head turn hardly moves any joint, yet it catches the eye like a moving hand.
-    energy = _norm(v).sum(axis=1)+.35*np.radians(b.turn[lo:hi-1, -1])
+    energy = _norm(v).sum(axis=1)+.35*np.radians(b.turn[lo:hi-h, -1])
     peak = int(energy.argmax())
     facts["accentRatio"] = round(float(energy[peak]/max(np.median(energy), .05)), 2)
     if energy[peak] > 3.5*np.median(energy) and energy[peak] > 1.5 and facts["seconds"] < 8.:
@@ -1062,6 +1141,7 @@ def _transition(b, lo, hi, spec, context):
     return dict(facts=facts, notes=notes, look=look)
 
 
+# Sudden speed change in m/s within one thirtieth of a second, and against the usual one of that part.
 # On 249 windows inside untouched clips 7% draw a seam note, on 120 random crossfades 82%.
 _JOLT = (.35, 2.)
 
@@ -1069,35 +1149,35 @@ _JOLT = (.35, 2.)
 def _seams(b, lo, hi, seams, facts, notes, look):
     """Check each part inside a real crossfade against its own behaviour elsewhere in the clip."""
     import numpy as np
-    rows = []
-    for a, c in [(max(lo, s-1), min(hi, e+1)) for s, e in seams][:8]:
-        if c-a < 4:
+    rows, h = [], _beat(b)
+    for a, c in [(max(lo, s-h), min(hi, e+h)) for s, e in seams][:8]:
+        if c-a < 4*h:
             continue
         for group in GROUPS:
             track = b.x["pelvis"] if group == "pelvis" else b.local[_GROUP_POINT[group]]
-            v = np.diff(track[lo:hi], axis=0)*b.fps
-            change = _norm(np.diff(v, axis=0))
-            i, j = a-lo, c-lo-2
+            v = _flow(track[lo:hi], b)
+            change = _change(v, b)
+            i, j = a-lo, c-lo-2*h
             rest = np.r_[change[:i], change[j:]]
             usual = float(np.percentile(rest, 98)) if len(rest) > 8 else 0.
             peak = float(change[i:j].max())
             at = i+int(change[i:j].argmax())
             if peak > max(_JOLT[0], _JOLT[1]*usual):
                 rows.append((peak/max(usual, .2), _note(
-                    b, "seam_jolt", (lo+at, lo+at+3), peak, "m/s per frame", f"The {group} jolts inside the blend.",
+                    b, "seam_jolt", (lo+at, lo+at+2*h+1), peak, "m/s", f"The {group} jolts inside the blend.",
                     "Move the blend to a calmer phase with phaseSearchFrames, or lengthen it for this part only.",
                     parts=[group], rank=6)))
             pace = _norm(v)
-            mid = pace[i:j+1]
-            before, after = v[max(0, i-6):i], v[j+1:j+7]
-            if len(before) < 4 or len(after) < 4:
+            mid = pace[i:j+h]
+            before, after = v[max(0, i-6*h):i], v[j+h:j+7*h]
+            if len(before) < 4*h or len(after) < 4*h:
                 continue
             before, after = before.mean(axis=0), after.mean(axis=0)
             flow = min(_norm(before), _norm(after))
             # A swing that turns around passes zero speed by nature. Only a halted travel is a stall.
             if flow > .5 and before @ after > .7*_norm(before)*_norm(after) and mid.min() < .25*flow:
                 at = i+int(mid.argmin())
-                rows.append((1., _note(b, "seam_stall", (lo+at-1, lo+at+2), mid.min(), "m/s",
+                rows.append((1., _note(b, "seam_stall", (lo+at-h, lo+at+2*h), mid.min(), "m/s",
                                        f"The {group} nearly stops inside the blend and starts again.",
                                        "Join phases that move the same way, or shorten the blend.", parts=[group],
                                        rank=5)))
@@ -1112,7 +1192,7 @@ def _interaction(b, lo, hi, spec, context):
     import numpy as np
     from motion_scene import _constraint, _signals
     rules = [(i, row) for i, row in enumerate(context.get("scene", ()), 1) if row.get("mode") == "contact"]
-    notes, look, rows = [], [], []
+    notes, look, rows, h = [], [], [], _beat(b)
     for index, raw in rules[:6]:
         rule = _constraint(raw, index, lo+b.offset, hi+b.offset)
         a, c = max(lo, rule["startFrame"]-b.offset), min(hi, rule["endFrame"]-b.offset)
@@ -1124,7 +1204,7 @@ def _interaction(b, lo, hi, spec, context):
             track = b.data["posed_joints"][:, 0].astype(float)
         part = name.replace("hand", "arm").replace("foot", "leg")
         error = _signals(track[lo:hi], rule)[0]
-        touch = error <= max(rule["toleranceMetres"], .01)
+        touch = error <= rule["toleranceMetres"]
         pace = _norm(np.diff(track, axis=0))*b.fps
         held = touch[a-lo:c-lo]
         dwell = max((e-s for s, e in _runs(held)), default=0)
@@ -1139,7 +1219,7 @@ def _interaction(b, lo, hi, spec, context):
             continue
         arrive += lo
         # Speed over the last travel before touching, not the already-resting hand.
-        entry = float(pace[max(lo, arrive-2):arrive].max()) if arrive > lo else None
+        entry = float(pace[max(lo, arrive-2*h):arrive].max()) if arrive > lo else None
         reach = pace[max(lo, arrive-round(.5*b.fps)):arrive]
         # Staying inside the requested tolerance is not sliding. A lost contact has its own note.
         slide = float(_norm(track[arrive:c]-track[arrive]).max())
@@ -1156,7 +1236,7 @@ def _interaction(b, lo, hi, spec, context):
                                f"The {name} arrives near top speed with no aiming phase.",
                                "Give the last third of the reach to slowing down. Keep the touch frame.",
                                parts=[part], rank=6))
-        lost = dwell < min(5, c-a)
+        lost = dwell < min(5*h, c-a)
         if lost:
             notes.append(_note(b, "contact_not_held", (a, c), dwell/b.fps, "s",
                                "The touch is lost again almost at once.",
@@ -1166,9 +1246,10 @@ def _interaction(b, lo, hi, spec, context):
                                f"The {name} drifts along the target while holding it.",
                                "Pin the hand to the target and let the elbow, shoulder and hips absorb the motion.",
                                parts=[part], rank=6))
-        snap = np.diff(pace[max(lo, c-2):min(hi-1, c+3)])
+        away = pace[max(lo, c-2*h):min(hi-1, c+3*h)]
+        snap = away[h:]-away[:-h]
         if soft and leave is not None and len(snap) and snap.max() > 1.5:
-            notes.append(_note(b, "snaps_off_target", (c-1, c+3), snap.max(), "m/s per frame",
+            notes.append(_note(b, "snaps_off_target", (c-h, c+3*h), snap.max(), "m/s",
                                f"The {name} leaves at full speed within one frame.",
                                "Loosen first: fingers, then a few slow frames of hand, then the move away.",
                                parts=[part], rank=5))
@@ -1180,10 +1261,20 @@ def _interaction(b, lo, hi, spec, context):
 
 # ---------------------------------------------------------------- additive and partner
 
+def _bends(points, joint):
+    """The angles an additive layer can overdrive, without the full biomechanics report."""
+    import numpy as np
+    from motion_biomechanics import SIDES, _direction
+    at = lambda name: points[:, joint[name]]
+    rows = {s+name+"Flexion": _direction(at(s+mid)-at(s+top), at(s+end)-at(s+mid)) for s in SIDES
+            for name, top, mid, end in (("Elbow", "Shoulder", "Elbow", "Wrist"), ("Knee", "Hip", "Knee", "Ankle"))}
+    trunk = .5*(at("leftShoulder")+at("rightShoulder")-at("leftHip")-at("rightHip"))
+    return dict(rows, trunkLean=_direction(trunk, np.broadcast_to([0., 1., 0.], trunk.shape)))
+
+
 def _additive(b, lo, hi, spec, context):
     """Parent-space delta, as a UE local-space additive. Other layer setups give other results."""
     import numpy as np
-    import motion_biomechanics as bio
     from scipy.spatial.transform import Rotation
     from motion_quality import pose_tracks
     ref = min(max(lo, spec.get("referenceFrame", lo+b.offset)-b.offset), hi-1)
@@ -1201,14 +1292,14 @@ def _additive(b, lo, hi, spec, context):
     # Ordinary end of range in degrees. Beyond it only a pose that was already there is accepted.
     ranges = dict(leftElbowFlexion=140., rightElbowFlexion=140., leftKneeFlexion=145., rightKneeFlexion=145.,
                   trunkLean=50.)
-    own = bio._angles(b.data, b.sk)
+    own = _bends(b.data["posed_joints"], b.joint)
     for number, base in enumerate(context.get("bases", ()), 1):
         for weight in spec.get("weights", [1.]):
             turn = Rotation.from_rotvec((weight*delta).reshape(-1, 3)).as_matrix().reshape(r.shape)
             pose = turn @ base["rotations"][None]
             root = base["root"]+weight*(p-p[ref-lo])
             data = pose_tracks(pose, root, b.sk, b.fps, b.ground)
-            angles = bio._angles(data, b.sk)
+            angles = _bends(data["posed_joints"], b.joint)
             excess = {key: float(np.nanmax(angles[key])-max(np.nanmax(own[key][lo:hi]), base["angles"][key], limit))
                       for key, limit in ranges.items()}
             tight = max(excess, key=excess.get)
@@ -1317,11 +1408,12 @@ def _reaction(b, other, shift, hit, end, facts, notes, look):
                            "Start a head or chest reaction within 0.05 to 0.2 s, in the direction of the force.",
                            rank=7))
         return
-    start = first+next(iter(_runs(change > .25*change.max(), 2)), (int(change.argmax()), 0))[0]
+    start = first+next(iter(_runs(change > .25*change.max(), 2*_beat(b))), (int(change.argmax()), 0))[0]
     lag = start-h
-    facts.update(reactionFrame=start+shift+b.offset, reactionSeconds=round(lag/b.fps, 3))
+    # The partner may start before this clip. The frame stays inside, the seconds tell the truth.
+    facts.update(reactionFrame=max(0, start+shift)+b.offset, reactionSeconds=round(lag/b.fps, 3))
     look.append(_mark(b, min(b.n-1, max(0, start+shift)), "partner starts to react"))
-    if lag < -2:
+    if lag/b.fps < -.07:
         notes.append(_note(b, "reacts_before_the_cause", (start+shift, hit+1), -lag/b.fps, "s",
                            "The partner moves before being touched.",
                            "Delay the reaction to the contact frame, or show what the partner saw coming.", rank=8))
@@ -1349,9 +1441,9 @@ def _load(name, fps, ground=None, *, frame=None):
 def _context(b, spec, scene, seams):
     """Read the other clips named in the request. Missing ones leave their type uncovered."""
     import numpy as np
-    import motion_biomechanics as bio
     from scipy.spatial.transform import Rotation
-    context = dict(scene=scene or (), seams=[(s["startFrame"], s["startFrame"]+s["frames"]) for s in seams or ()])
+    starts = [(row["startFrame"]-b.offset, row["frames"]) for row in seams or ()]
+    context = dict(scene=scene or (), seams=[(start, start+frames) for start, frames in starts])
     for key in ("previous", "next", "partner"):
         if key not in spec:
             continue
@@ -1376,14 +1468,22 @@ def _context(b, spec, scene, seams):
                 raise ValueError("craft.bases must use the same skeleton as the clip")
             context["bases"].append(dict(rotations=data["local_rot_mats"][0], root=data["root_positions"][0],
                                          points=data["posed_joints"][0],
-                                         angles={k: float(v[0]) for k, v in bio._angles(data, sk).items()}))
+                                         angles={k: float(v[0]) for k, v in _bends(data["posed_joints"],
+                                                                                   b.joint).items()}))
     return context
 
 
-def _approved(b, sk, fps, spec, ground, offset):
+def _approved(b, sk, fps, spec, ground, offset, cut):
     if "approved" not in spec:
         return None
+    from motion_quality import pose_tracks
     data, rig = _load(spec["approved"], fps, ground)
+    if cut:
+        # A fault outside the analyzed frames is not one that the new version fixed.
+        r, p = (data[key][offset:offset+b.n] for key in ("local_rot_mats", "root_positions"))
+        if len(p) < 8*_beat(b):
+            raise ValueError("craft.approved ends before this frame window")
+        data = pose_tracks(r, p, rig, fps, ground)
     old = prepare(data, rig, fps, ground=ground, offset=offset)
     if old is None or rig.name != sk.name:
         raise ValueError("craft.approved must use the same human skeleton as the clip")
@@ -1409,7 +1509,7 @@ def _measure(b, lo, hi, spec, context, mode):
     types = [t for t in TYPES if t in spec["types"]]
     strike = _strike(b, lo, hi, spec) if "burst" in types else None
     # Only a hit that is really there may excuse what the general checks would flag.
-    facts, notes, look = _general(b, lo, hi, types, strike if strike and strike["clear"] else None)
+    facts, notes, look = _general(b, lo, hi, types, strike if strike and strike["clear"] else None, context["scene"])
     general, checks, keep = dict(facts=facts, findings=notes), [], []
     for kind in types:
         row = dict(type=kind, coverage="partial", facts={}, findings=[], needsEyes=EYES[kind])
@@ -1486,27 +1586,59 @@ def _reading(count, status, types, checks):
     return text+" Watch the listed frames at playback speed."
 
 
+def _usable(data):
+    import numpy as np
+    tracks = (data.get(key) for key in ("posed_joints", "root_positions", "local_rot_mats", "global_rot_mats",
+                                        "foot_contacts"))
+    return all(v is None or np.isfinite(v).all() and np.abs(v).max(initial=0) <= 1e5 for v in tracks)
+
+
+def _clamp(rows, start, end):
+    """Search margins can reach past the reviewed range. A reader must be able to open every named frame."""
+    for row in rows:
+        a = min(max(row["frames"][0], start), end-1)
+        row["frames"] = [a, min(max(row["frames"][1], a+1), end)]
+
+
+def _plain(value):
+    """Reports are strict JSON. A number that cannot be measured is null."""
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    value = value.item() if hasattr(value, "item") else value
+    return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
 def review(data, sk, fps, spec, *, offset=0, ground=None, scene=None, seams=None, mode=None, estimated=False,
-           start=None, end=None):
-    """Measure a whole clip, or an absolute [start, end) window that keeps its neighbours as context."""
+           start=None, end=None, cut=False):
+    """Measure a whole clip, or an absolute [start, end) window that keeps its neighbours as context.
+
+    Set cut when data is itself a window of its source, so that an approved version is cut the same way.
+    """
     validate(spec, phase=None if start is None else (start, end))
-    b = None if estimated else prepare(data, sk, fps, ground=ground, offset=offset)
+    if estimated:
+        return unavailable(spec, "estimated_pose")
+    if not _usable(data):
+        return unavailable(spec, "invalid_motion_values")
+    b = prepare(data, sk, fps, ground=ground, offset=offset)
     if b is None:
-        return unavailable(spec, "estimated_pose" if estimated else "unsupported_human_skeleton")
+        return unavailable(spec, "unsupported_human_skeleton")
     lo, hi = (0, b.n) if start is None else (start-offset, end-offset)
-    if hi-lo < 8 or hi > b.n or lo < 0:
+    if hi-lo < 8*_beat(b) or hi > b.n or lo < 0:
         return unavailable(spec, "too_short" if hi <= b.n and lo >= 0 else "window_outside_motion")
     for key in _FRAMES:
         if key in spec and not lo <= spec[key]-offset < hi:
             return unavailable(spec, key+"_outside_window")
     try:
         context = _context(b, spec, scene, seams)
-        old = _approved(b, sk, fps, spec, ground, offset)
+        old = _approved(b, sk, fps, spec, ground, offset, cut or offset > 0)
     except ValueError as exc:
         # An edit must not be lost because a clip named only for comparison cannot be read.
         return unavailable(spec, "other_clip_unusable: "+str(exc)[:160])
     general, checks, keep, look = _measure(b, lo, hi, spec, context, mode)
     notes = general["findings"]+[note for row in checks for note in row["findings"]]
+    _clamp([*notes, *keep], lo+offset, hi+offset)
     report = dict(schema=VERSION, types=[row["type"] for row in checks], advisoryOnly=True, reviewRequired=True,
                   status="review", reading=_reading(len(notes), None, spec["types"], checks),
                   findingCount=len(notes), general=general, checks=checks,
@@ -1525,7 +1657,7 @@ def review(data, sk, fps, spec, *, offset=0, ground=None, scene=None, seams=None
         if "no_accent" in kinds | before:
             kinds, before = kinds-_HIT_NOTES, before-_HIT_NOTES
         report["versusApproved"] = _versus(b, old, kinds, before)
-    return report
+    return _plain(report)
 
 
 def accents(*reports):

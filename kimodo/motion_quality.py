@@ -494,7 +494,7 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
     if "craft" in args:
         import motion_craft
         craft = motion_craft.review(data, sk, rate, args["craft"], offset=offset, ground=ground, scene=args.get("scene"),
-                                    mode=args.get("loopMode"), estimated=estimated)
+                                    mode=args.get("loopMode"), estimated=estimated, cut="endFrame" in args)
         accents = [*accents, *motion_craft.accents(craft)]
     if "scene" in args or "space" in args or "biomechanics" in args:
         report["numericStatus"] = report["status"]
