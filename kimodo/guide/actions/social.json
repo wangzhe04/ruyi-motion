@@ -3037,6 +3037,301 @@
     "放松：更大的换脚，一手插口袋",
     "等人：见不耐烦等人的配方"
    ]
+  },
+  {
+   "id": "hug-person",
+   "title": "拥抱对方",
+   "aliases": [
+    "拥抱",
+    "抱一下",
+    "抱抱",
+    "hug",
+    "hug someone",
+    "give a hug"
+   ],
+   "types": [
+    "functional",
+    "interaction"
+   ],
+   "frames": 226,
+   "needs": [
+    "对方面向自己，站在前方约 0.9 m",
+    "双手空着",
+    "先有眼神或张开手臂的邀请，对方有回应"
+   ],
+   "objects": [
+    {
+     "name": "partner",
+     "size": "0.50 x 0.30 m torso",
+     "height": "1.65 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "看着对方站定，双臂垂着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.98,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 14,
+     "name": "左脚站住，右脚抬起往前迈，双臂开始张开",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.04,
+      0.98,
+      0.08
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "anticipation",
+     "purpose": "手臂在走近的路上就张开"
+    },
+    {
+     "frame": 26,
+     "name": "右脚落地，右臂抬高、左臂放低",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.01,
+      0.97,
+      0.28
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "一高一低，两个人的手臂才不打架"
+    },
+    {
+     "frame": 38,
+     "name": "左脚跟上落在右脚旁，头偏向自己的左边",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.97,
+      0.46
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "两人都偏自己的左边，头就错开了"
+    },
+    {
+     "frame": 48,
+     "name": "右手绕过对方左肩，搭到后背上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@partner"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.5
+     ],
+     "yawDegrees": 0,
+     "role": "contact"
+    },
+    {
+     "frame": 56,
+     "name": "左手从对方右臂下面环到后背",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@partner",
+      "right-hand@partner"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.53
+     ],
+     "yawDegrees": 0,
+     "role": "contact"
+    },
+    {
+     "frame": 66,
+     "name": "双臂收紧，胸口贴住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@partner",
+      "right-hand@partner"
+     ],
+     "pelvis": [
+      0,
+      0.965,
+      0.55
+     ],
+     "yawDegrees": 0,
+     "role": "peak",
+     "purpose": "两人骨盆相距约 0.35 m"
+    },
+    {
+     "frame": 104,
+     "name": "肩膀放松，随呼吸轻轻起伏",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@partner",
+      "right-hand@partner"
+     ],
+     "pelvis": [
+      0.01,
+      0.97,
+      0.55
+     ],
+     "yawDegrees": 0,
+     "role": "hold"
+    },
+    {
+     "frame": 142,
+     "name": "右手在背上轻拍两下，重心慢慢换一点",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@partner",
+      "right-hand@partner"
+     ],
+     "pelvis": [
+      -0.01,
+      0.97,
+      0.55
+     ],
+     "yawDegrees": 0,
+     "role": "hold",
+     "purpose": "抱着的时候一直有小变化"
+    },
+    {
+     "frame": 156,
+     "name": "双臂放松，上身先离开一点",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@partner",
+      "right-hand@partner"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.52
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "先松劲，再松手"
+    },
+    {
+     "frame": 166,
+     "name": "双手从对方背上滑开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.975,
+      0.5
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "release",
+     "purpose": "手离开以后脚才退"
+    },
+    {
+     "frame": 180,
+     "name": "右脚先退一步",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.01,
+      0.975,
+      0.34
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown"
+    },
+    {
+     "frame": 192,
+     "name": "左脚跟着退，双脚站稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.98,
+      0.18
+     ],
+     "yawDegrees": 0,
+     "role": "settle"
+    },
+    {
+     "frame": 216,
+     "name": "双臂垂下，看着对方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.98,
+      0.18
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "两人相距约 0.7 m，双手空着，可以说话或转身离开",
+   "mistakes": [
+    "人已经贴上去了，手臂才张开",
+    "两个人的头没有错开，脸撞到一起",
+    "抱住以后一动不动，肩膀耸着",
+    "手还搭在对方背上，脚已经往后退",
+    "一松手就转身走，没有看对方一眼"
+   ],
+   "variants": [
+    "对方矮很多：屈膝、上身前倾，双臂放低",
+    "安慰：停 5 秒以上，手慢慢拍或抚背",
+    "匆匆一抱：只用一只手臂，停不到 1 秒"
+   ]
   }
  ]
 }

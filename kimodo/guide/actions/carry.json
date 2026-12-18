@@ -3496,6 +3496,283 @@
     "来不及穿腋下：抓住肩部衣服贴地拖，头搁在自己前臂上",
     "两人救：一人托上身，一人抬腿，同时喊口令"
    ]
+  },
+  {
+   "id": "push-cart-and-stop",
+   "title": "推购物车并停下",
+   "aliases": [
+    "推购物车",
+    "推车停下",
+    "推车",
+    "push a cart",
+    "push cart and stop",
+    "push shopping cart"
+   ],
+   "types": [
+    "functional",
+    "locomotion",
+    "interaction"
+   ],
+   "frames": 190,
+   "needs": [
+    "站在车的正后方，车头朝前",
+    "双手空着，车把高约 1.0 m",
+    "前面至少 4 m 直路，人走约 2.3 m，车还在人前面"
+   ],
+   "objects": [
+    {
+     "name": "cart",
+     "size": "1.0 x 0.55 x 1.05 m",
+     "height": "1.02 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在车后，看一眼前面的路",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.98,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 18,
+     "name": "双手握住车把",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@cart",
+      "right-hand@cart"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.04
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "握稳以后才用力"
+    },
+    {
+     "frame": 30,
+     "name": "上身前倾压向车把，重心到右脚，车开始滚",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@cart",
+      "right-hand@cart"
+     ],
+     "pelvis": [
+      -0.04,
+      0.95,
+      0.1
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "anticipation",
+     "purpose": "起步最费力，先压再迈"
+    },
+    {
+     "frame": 46,
+     "name": "左脚跟在前着地，右脚蹬地推车",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@cart",
+      "right-hand@cart"
+     ],
+     "pelvis": [
+      0,
+      0.94,
+      0.42
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "第一步小而慢"
+    },
+    {
+     "frame": 62,
+     "name": "右脚跟在前着地，车跟上步子",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@cart",
+      "right-hand@cart"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.94
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown"
+    },
+    {
+     "frame": 78,
+     "name": "左脚跟在前着地，匀速推着走",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@cart",
+      "right-hand@cart"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      1.5
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "每步约 0.55 m，半秒多一点"
+    },
+    {
+     "frame": 94,
+     "name": "右脚跟在前着地，步子变小，手上收力",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@cart",
+      "right-hand@cart"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      1.98
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "anticipation",
+     "purpose": "车重，要提前收"
+    },
+    {
+     "frame": 106,
+     "name": "左脚在前踩实刹住，双臂撑直，上身后坐",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@cart",
+      "right-hand@cart"
+     ],
+     "pelvis": [
+      0.01,
+      0.94,
+      2.22
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "peak",
+     "purpose": "车还想往前，人从后面拉住它"
+    },
+    {
+     "frame": 118,
+     "name": "右脚跟上半步，车停住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@cart",
+      "right-hand@cart"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      2.36
+     ],
+     "yawDegrees": 0,
+     "role": "settle"
+    },
+    {
+     "frame": 144,
+     "name": "双手还握着车把，等车不再晃",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@cart",
+      "right-hand@cart"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      2.34
+     ],
+     "yawDegrees": 0,
+     "role": "hold"
+    },
+    {
+     "frame": 154,
+     "name": "双手松开车把",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.98,
+      2.34
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "release"
+    },
+    {
+     "frame": 178,
+     "name": "右脚后退半步，双臂垂下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.02,
+      0.98,
+      2.22
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "车停稳在身前，双手空着，右脚略在后，可以转身离开",
+   "mistakes": [
+    "手还没握稳，脚已经迈出去",
+    "起步没有前倾，车像没有重量，立刻就到匀速",
+    "说停就停，没有最后一两个小步和手臂撑住车的过程",
+    "刹车时双脚并齐，身体直直往前栽",
+    "车还在滚就松手"
+   ],
+   "variants": [
+    "空车：起步和停都快，前倾很小",
+    "满载或上坡：前倾更多，步子更小，两三步才到匀速",
+    "单手推：车头容易偏，走得更慢"
+   ]
   }
  ]
 }

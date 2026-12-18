@@ -4092,6 +4092,574 @@
     }
    ],
    "example": "exit-driver-seat-car"
+  },
+  {
+   "id": "walk-loop",
+   "title": "走路循环两步",
+   "aliases": [
+    "走路",
+    "走路循环",
+    "步行",
+    "walk",
+    "walk cycle",
+    "walking loop"
+   ],
+   "types": [
+    "locomotion",
+    "loop"
+   ],
+   "frames": 33,
+   "needs": [
+    "平地至少 3 m，前方没有障碍",
+    "正常步速：每分钟约 110 步，每步约 0.70 m",
+    "第 32 帧和第 0 帧姿态相同，循环时只播 0 到 31 帧"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "左脚跟在前着地，右脚尖在后，右臂在前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.0,
+      0.955,
+      0.0
+     ],
+     "yawDegrees": -4,
+     "move": "walk",
+     "role": "contact",
+     "purpose": "两脚都着地，步子最大，骨盆低"
+    },
+    {
+     "frame": 4,
+     "name": "左脚放平接住重量，左膝微屈，右脚离地",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.012,
+      0.95,
+      0.18
+     ],
+     "yawDegrees": -2,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "骨盆最低"
+    },
+    {
+     "frame": 9,
+     "name": "左腿撑直，右脚从旁边摆过，双臂经过体侧",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.022,
+      0.985,
+      0.39
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "peak",
+     "purpose": "骨盆最高，并且最靠近左脚"
+    },
+    {
+     "frame": 13,
+     "name": "左脚跟抬起，左脚尖往后蹬，右小腿往前伸",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.014,
+      0.968,
+      0.56
+     ],
+     "yawDegrees": 3,
+     "move": "walk",
+     "role": "release",
+     "purpose": "蹬的这一下把人送出去"
+    },
+    {
+     "frame": 16,
+     "name": "右脚跟在前着地，左脚尖在后，左臂在前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.0,
+      0.955,
+      0.7
+     ],
+     "yawDegrees": 4,
+     "move": "walk",
+     "role": "contact"
+    },
+    {
+     "frame": 20,
+     "name": "右脚放平接住重量，右膝微屈，左脚离地",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.012,
+      0.95,
+      0.88
+     ],
+     "yawDegrees": 2,
+     "move": "walk",
+     "role": "breakdown"
+    },
+    {
+     "frame": 25,
+     "name": "右腿撑直，左脚从旁边摆过，双臂经过体侧",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.022,
+      0.985,
+      1.09
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "peak"
+    },
+    {
+     "frame": 29,
+     "name": "右脚跟抬起，右脚尖往后蹬，左小腿往前伸",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.014,
+      0.968,
+      1.26
+     ],
+     "yawDegrees": -3,
+     "move": "walk",
+     "role": "release"
+    },
+    {
+     "frame": 32,
+     "name": "左脚跟在前着地，右脚尖在后，右臂在前（前移 1.40 m）",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.955,
+      1.4
+     ],
+     "yawDegrees": -4,
+     "move": "walk",
+     "role": "end"
+    }
+   ],
+   "after": "姿态与开头相同，整体前移 1.40 m，速度约 1.3 m/s；可以循环，也可以接停步、转身或跑",
+   "mistakes": [
+    "同手同脚，或者手臂根本不摆",
+    "骨盆高度一直不变，像在滑行",
+    "支撑脚在地上往后滑，步幅和前进距离对不上",
+    "左右两步时间不一样长，循环处一瘸一拐",
+    "没有脚跟抬起往后蹬的一段，腿像在原地抬"
+   ],
+   "variants": [
+    "慢走：步幅约 0.55 m，每步约 0.62 秒，骨盆起伏更小",
+    "快走：步幅约 0.80 m，每步约 0.45 秒，手肘弯起来",
+    "背重物：步幅略小，上身前倾，两脚同时着地的时间更长"
+   ]
+  },
+  {
+   "id": "run-loop",
+   "title": "跑步循环两步",
+   "aliases": [
+    "跑步",
+    "跑步循环",
+    "慢跑",
+    "run",
+    "run cycle",
+    "running loop",
+    "jog"
+   ],
+   "types": [
+    "locomotion",
+    "loop"
+   ],
+   "frames": 23,
+   "needs": [
+    "平地至少 5 m，前方没有障碍",
+    "慢跑速度：每分钟约 165 步，每步约 1.0 m",
+    "第 22 帧和第 0 帧姿态相同，循环时只播 0 到 21 帧"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "左脚落在身体略前方，右臂在前，右腿折在身后",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.008,
+      0.955,
+      0.0
+     ],
+     "yawDegrees": -3,
+     "move": "run",
+     "role": "contact",
+     "purpose": "落地时左膝已经微弯"
+    },
+    {
+     "frame": 3,
+     "name": "左膝弯到最低，右膝从旁边往前摆",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.015,
+      0.912,
+      0.27
+     ],
+     "yawDegrees": 0,
+     "move": "run",
+     "role": "breakdown",
+     "purpose": "骨盆在左脚正上方，最低"
+    },
+    {
+     "frame": 7,
+     "name": "左脚尖往后蹬，右膝抬到身前，左臂在前",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.008,
+      0.955,
+      0.64
+     ],
+     "yawDegrees": 5,
+     "move": "run",
+     "role": "release",
+     "purpose": "蹬直髋和膝，马上离地"
+    },
+    {
+     "frame": 9,
+     "name": "双脚离地，右腿在前准备落地，左腿留在后面",
+     "support": [],
+     "contacts": [],
+     "pelvis": [
+      0.0,
+      0.978,
+      0.82
+     ],
+     "yawDegrees": 4,
+     "move": "run",
+     "role": "peak",
+     "purpose": "骨盆最高，腾空约 0.13 秒"
+    },
+    {
+     "frame": 11,
+     "name": "右脚落在身体略前方，左臂在前，左腿折在身后",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.008,
+      0.955,
+      1.0
+     ],
+     "yawDegrees": 3,
+     "move": "run",
+     "role": "contact"
+    },
+    {
+     "frame": 14,
+     "name": "右膝弯到最低，左膝从旁边往前摆",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.015,
+      0.912,
+      1.27
+     ],
+     "yawDegrees": 0,
+     "move": "run",
+     "role": "breakdown"
+    },
+    {
+     "frame": 18,
+     "name": "右脚尖往后蹬，左膝抬到身前，右臂在前",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.008,
+      0.955,
+      1.64
+     ],
+     "yawDegrees": -5,
+     "move": "run",
+     "role": "release"
+    },
+    {
+     "frame": 20,
+     "name": "双脚离地，左腿在前准备落地，右腿留在后面",
+     "support": [],
+     "contacts": [],
+     "pelvis": [
+      0.0,
+      0.978,
+      1.82
+     ],
+     "yawDegrees": -4,
+     "move": "run",
+     "role": "peak"
+    },
+    {
+     "frame": 22,
+     "name": "左脚落在身体略前方，右臂在前，右腿折在身后（前移 2.00 m）",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.008,
+      0.955,
+      2.0
+     ],
+     "yawDegrees": -3,
+     "move": "run",
+     "role": "end"
+    }
+   ],
+   "after": "姿态与开头相同，整体前移 2.00 m，速度约 2.7 m/s；可以循环，也可以接冲刺、跳或减速停下",
+   "mistakes": [
+    "没有腾空，总有一只脚在地上，看着像快走",
+    "落地时腿是直的，骨盆不下沉",
+    "脚落在身体前面很远，每一步都像在刹车",
+    "同手同脚，或者手臂垂着不弯",
+    "骨盆在蹬地时最高，腾空时反而往下走"
+   ],
+   "variants": [
+    "慢慢跑：步幅约 0.75 m，每步约 0.38 秒，腾空更低更短",
+    "冲刺：步幅约 1.8 m，每步约 0.25 秒，膝盖抬更高，手臂摆幅更大",
+    "手里拿东西：那只手臂贴近身体，另一只照常摆"
+   ]
+  },
+  {
+   "id": "sneak-loop",
+   "title": "低身潜行循环两步",
+   "aliases": [
+    "潜行",
+    "蹑手蹑脚",
+    "偷偷走",
+    "sneak",
+    "sneak walk",
+    "sneaking loop",
+    "crouch walk"
+   ],
+   "types": [
+    "locomotion",
+    "loop",
+    "functional"
+   ],
+   "frames": 61,
+   "needs": [
+    "平地至少 2.5 m，脚下没有会响的东西",
+    "膝盖一直弯着，骨盆比站立低约 0.17 m",
+    "第 60 帧和第 0 帧姿态相同，循环时只播 0 到 59 帧"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "左脚前掌轻轻点到身前，身体还压在右脚上",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      -0.065,
+      0.81,
+      -0.1
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "contact",
+     "purpose": "先试地面，还没有给重量"
+    },
+    {
+     "frame": 14,
+     "name": "左脚慢慢踩实，右脚跟抬起，身体移到两脚之间",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.0,
+      0.79,
+      0.08
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "最慢的一段，两只脚一起承重"
+    },
+    {
+     "frame": 20,
+     "name": "右脚离地，身体全压在左脚上",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.06,
+      0.8,
+      0.2
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "骨盆到了左脚上方，右脚才抬"
+    },
+    {
+     "frame": 25,
+     "name": "右脚抬高一点，从左脚旁边移过",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.065,
+      0.82,
+      0.3
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "头的高度几乎不变"
+    },
+    {
+     "frame": 30,
+     "name": "右脚前掌轻轻点到身前，身体还压在左脚上",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.065,
+      0.81,
+      0.4
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "contact"
+    },
+    {
+     "frame": 44,
+     "name": "右脚慢慢踩实，左脚跟抬起，身体移到两脚之间",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.0,
+      0.79,
+      0.58
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown"
+    },
+    {
+     "frame": 50,
+     "name": "左脚离地，身体全压在右脚上",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.06,
+      0.8,
+      0.7
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown"
+    },
+    {
+     "frame": 55,
+     "name": "左脚抬高一点，从右脚旁边移过",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.065,
+      0.82,
+      0.8
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown"
+    },
+    {
+     "frame": 60,
+     "name": "左脚前掌轻轻点到身前，身体还压在右脚上（前移 1.00 m）",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      -0.065,
+      0.81,
+      0.9
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "end"
+    }
+   ],
+   "after": "姿态与开头相同，整体前移 1.00 m，每步约 1 秒；可以循环，也可以停住、站起或扑出",
+   "mistakes": [
+    "只是踮着脚走，身体还是直的",
+    "脚一碰地重量就压上去，没有先点地再踩实",
+    "身体忽高忽低，和普通走路一样起伏",
+    "骨盆一直在正中间，没有移到承重的脚上",
+    "手臂像走路一样大摆"
+   ],
+   "variants": [
+    "更慢更轻：每步约 1.5 秒，脚点地以后停一下",
+    "快速潜行：每步约 0.6 秒，步幅约 0.6 m，起伏还是要小",
+    "靠墙走：靠墙的手轻扶墙面，身体略侧向墙"
+   ]
   }
  ]
 }

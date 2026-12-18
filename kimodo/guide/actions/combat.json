@@ -2589,6 +2589,736 @@
     "游戏版：把下蹲压到4-6帧，保留落地后8帧的缓冲",
     "向前跳：骨盆的z在空中增加0.8 m，落地点也前移，落地后重心要追上脚"
    ]
+  },
+  {
+   "id": "throw-ball-overhand",
+   "title": "原地过肩扔球",
+   "aliases": [
+    "扔球",
+    "投球",
+    "掷球",
+    "overhand throw",
+    "throw a ball",
+    "baseball throw",
+    "把球扔出去",
+    "throws a ball"
+   ],
+   "types": [
+    "burst",
+    "functional"
+   ],
+   "frames": 114,
+   "needs": [
+    "右手握球，左手空着",
+    "左脚前方约 0.8 m 是平地，能跨一步",
+    "右后方一臂之内没有人"
+   ],
+   "objects": [
+    {
+     "name": "ball",
+     "size": "直径约 0.07 m，约 0.15 kg，棒球或网球大小",
+     "height": "0.07 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "面对目标站定，右脚略在后，右手在胸前握球",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@ball"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 18,
+     "name": "身体向右转成侧身，重心移到右脚",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@ball"
+     ],
+     "pelvis": [
+      -0.05,
+      0.96,
+      -0.07
+     ],
+     "yawDegrees": -65,
+     "role": "anticipation",
+     "purpose": "右脚跟着往右转，左肩对着目标"
+    },
+    {
+     "frame": 30,
+     "name": "左膝提起，右脚单脚站住，右手把球往后引",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@ball"
+     ],
+     "pelvis": [
+      -0.06,
+      0.97,
+      -0.12
+     ],
+     "yawDegrees": -80,
+     "role": "anticipation",
+     "purpose": "蓄力，最慢的一段"
+    },
+    {
+     "frame": 42,
+     "name": "左脚向目标跨出，球举到头后，左臂指向目标",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@ball"
+     ],
+     "pelvis": [
+      -0.04,
+      0.93,
+      0.1
+     ],
+     "yawDegrees": -75,
+     "role": "breakdown",
+     "purpose": "身体往前走，球还往后去"
+    },
+    {
+     "frame": 48,
+     "name": "左脚踩实，球还留在身后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@ball"
+     ],
+     "pelvis": [
+      -0.02,
+      0.91,
+      0.26
+     ],
+     "yawDegrees": -60,
+     "role": "contact",
+     "purpose": "脚先踩住，后面才有得转"
+    },
+    {
+     "frame": 52,
+     "name": "胯先转向目标，胸口和右肘还在后面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@ball"
+     ],
+     "pelvis": [
+      0,
+      0.91,
+      0.34
+     ],
+     "yawDegrees": -20,
+     "role": "breakdown",
+     "purpose": "胯领先胸口约 3 帧"
+    },
+    {
+     "frame": 55,
+     "name": "胸口转正，右肘领先，球在最后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@ball"
+     ],
+     "pelvis": [
+      0.01,
+      0.92,
+      0.39
+     ],
+     "yawDegrees": -2,
+     "role": "breakdown",
+     "purpose": "肘不低于肩"
+    },
+    {
+     "frame": 58,
+     "name": "右臂甩直，球在头的前上方离手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.02,
+      0.93,
+      0.43
+     ],
+     "yawDegrees": 8,
+     "role": "peak",
+     "purpose": "右脚只剩脚尖点地"
+    },
+    {
+     "frame": 70,
+     "name": "右手挥过左膝外侧，上身压低，右脚离地",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.05,
+      0.89,
+      0.54
+     ],
+     "yawDegrees": 25,
+     "role": "settle",
+     "purpose": "随挥把手臂的速度收掉"
+    },
+    {
+     "frame": 82,
+     "name": "右脚落到前方，接住往前的身体",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.92,
+      0.68
+     ],
+     "yawDegrees": 15,
+     "role": "settle"
+    },
+    {
+     "frame": 104,
+     "name": "站稳抬头，看球飞出去",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.97,
+      0.7
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "右脚在前站稳，双手空着，人比开始时靠前约 0.7 m，可以跑出去或再接球",
+   "mistakes": [
+    "身体不侧过来、脚不跨步，只用手臂扔",
+    "左脚还没踩实，手臂就甩出去了",
+    "胯、胸、手臂同一帧一起转过来，没有先后",
+    "出手时肘低于肩，像在推球",
+    "球一离手手臂就停住，右脚也不跟上"
+   ],
+   "variants": [
+    "远投：先垫一步，跨得更大，上身压得更低",
+    "近距离轻抛：只跨半步，转体小，手臂慢",
+    "左手扔：整套左右互换，右脚跨出",
+    "篮球这类大球：一只手握不住，改成双手过头扔"
+   ]
+  },
+  {
+   "id": "kick-door-open",
+   "title": "抬脚踹开房门",
+   "aliases": [
+    "踹门",
+    "踢开门",
+    "把门踢开",
+    "kick the door open",
+    "kick a door",
+    "force door open",
+    "踹开门",
+    "把门踹开"
+   ],
+   "types": [
+    "burst",
+    "interaction",
+    "functional"
+   ],
+   "frames": 138,
+   "needs": [
+    "门朝里开，就是往前能推开；朝自己开的门踹不开",
+    "正对门站着，离门约 1 m，抬腿能蹬直",
+    "踹门锁旁边，高约 0.9 到 1.0 m",
+    "左脚踩的地面不滑"
+   ],
+   "objects": [
+    {
+     "name": "door",
+     "size": "0.85 m 宽 x 2.05 m 高，约 20 kg",
+     "height": "2.05 m，门锁约 1.0 m 高"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "面对关着的门站定，看准门锁旁边",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 20,
+     "name": "重心移到左脚，膝盖微屈",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.06,
+      0.95,
+      0.01
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "抬右脚之前左脚先站住"
+    },
+    {
+     "frame": 31,
+     "name": "右膝提到肚子前，小腿收着，双臂张开一点",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.08,
+      0.96,
+      0.02
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "膝盖先到，脚后到"
+    },
+    {
+     "frame": 36,
+     "name": "胯先往前顶，右小腿跟着弹出",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.08,
+      0.97,
+      0.1
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "力从左脚到胯，再到右脚"
+    },
+    {
+     "frame": 40,
+     "name": "右脚掌整个撞在门锁旁边",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-foot@door"
+     ],
+     "pelvis": [
+      0.08,
+      0.97,
+      0.17
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "撞上时膝盖还微弯，后面还有力"
+    },
+    {
+     "frame": 45,
+     "name": "右腿蹬直，门被踹开，胯继续压过去",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-foot@door"
+     ],
+     "pelvis": [
+      0.07,
+      0.96,
+      0.26
+     ],
+     "yawDegrees": 0,
+     "role": "peak",
+     "purpose": "门在脚碰到以后才动"
+    },
+    {
+     "frame": 54,
+     "name": "右膝收回，右脚离开门面",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0.06,
+      0.95,
+      0.33
+     ],
+     "yawDegrees": 0,
+     "role": "release",
+     "purpose": "先收膝，不让腿直着掉下去"
+    },
+    {
+     "frame": 66,
+     "name": "右脚落在门口前，屈膝接住身体",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.9,
+      0.46
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "settle"
+    },
+    {
+     "frame": 80,
+     "name": "左脚抬起迈过门槛",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      -0.05,
+      0.95,
+      0.74
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown"
+    },
+    {
+     "frame": 92,
+     "name": "左脚落在门里",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.95,
+      1.02
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "contact"
+    },
+    {
+     "frame": 106,
+     "name": "右脚跟进来，双脚站稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.95,
+      1.28
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "门这时弹到墙边又回来一点"
+    },
+    {
+     "frame": 128,
+     "name": "挺直上身，扫一眼屋内",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.97,
+      1.3
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "站在门内，门已经打开，双手空着，可以往里走",
+   "mistakes": [
+    "不提膝，直着腿甩上去",
+    "站得太近，碰到门时腿还弯得很厉害，使不上力",
+    "踹在把手上或门板正中间",
+    "脚还没碰到，门就开始动",
+    "踹完脚落回原地，身体没有跟着往前"
+   ],
+   "variants": [
+    "门很结实：第一脚只震一下，收腿站稳，再踹第二脚",
+    "左脚踹：整套左右互换，重心先到右脚",
+    "用肩撞：侧身跨一步，肩和胯一起顶上去，不抬腿"
+   ]
+  },
+  {
+   "id": "draw-sword",
+   "title": "左手扶鞘右手拔剑",
+   "aliases": [
+    "拔剑",
+    "抽剑",
+    "出鞘",
+    "拔剑出鞘",
+    "draw sword",
+    "draw a sword",
+    "unsheathe"
+   ],
+   "types": [
+    "interaction",
+    "functional"
+   ],
+   "frames": 122,
+   "needs": [
+    "剑挂在左胯，剑柄朝前上方；双手空着",
+    "刃长不超过 0.8 m，再长一只手臂抽不出来",
+    "右前上方一米多没有人和东西"
+   ],
+   "objects": [
+    {
+     "name": "sword",
+     "size": "刃长约 0.75 m，全长约 0.95 m，约 1.2 kg",
+     "height": "挂着时剑柄离地约 1.0 m"
+    },
+    {
+     "name": "scabbard",
+     "size": "长约 0.80 m，宽约 5 cm",
+     "height": "挂在左胯，鞘口离地约 0.95 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "自然站立，右脚略在前，剑挂在左胯",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 16,
+     "name": "左手握住鞘口，把剑柄往前送",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@scabbard"
+     ],
+     "pelvis": [
+      0.01,
+      0.97,
+      0
+     ],
+     "yawDegrees": 3,
+     "role": "anticipation",
+     "purpose": "剑柄送到右手够得到的地方"
+    },
+    {
+     "frame": 28,
+     "name": "右手越过身前握住剑柄，身体略向左转",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@scabbard",
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0.02,
+      0.955,
+      0
+     ],
+     "yawDegrees": 12,
+     "role": "contact"
+    },
+    {
+     "frame": 42,
+     "name": "左手拇指顶开护手，剑露出一寸，稍停",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@scabbard",
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0.02,
+      0.95,
+      -0.01
+     ],
+     "yawDegrees": 12,
+     "role": "hold",
+     "purpose": "抽之前的一停，后面才显得快"
+    },
+    {
+     "frame": 48,
+     "name": "右手往前上方抽剑，左手把鞘往后带",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@scabbard",
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0.01,
+      0.955,
+      0
+     ],
+     "yawDegrees": 2,
+     "role": "breakdown",
+     "purpose": "两只手往相反方向走，胯先回来"
+    },
+    {
+     "frame": 55,
+     "name": "剑尖出鞘，右臂伸到右前上方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@scabbard",
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      -0.02,
+      0.97,
+      0.01
+     ],
+     "yawDegrees": -12,
+     "role": "peak",
+     "purpose": "手臂几乎伸直，剑尖才出得来"
+    },
+    {
+     "frame": 66,
+     "name": "剑尖绕到前方，右手落回右肩前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@scabbard",
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      -0.02,
+      0.96,
+      0.01
+     ],
+     "yawDegrees": -8,
+     "role": "settle",
+     "purpose": "左手还扶着鞘，鞘不晃了再放"
+    },
+    {
+     "frame": 76,
+     "name": "左手松开剑鞘，伸向剑柄",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      -0.01,
+      0.96,
+      0.01
+     ],
+     "yawDegrees": -4,
+     "role": "release"
+    },
+    {
+     "frame": 88,
+     "name": "左手握住柄尾，双手持剑",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.955,
+      0.01
+     ],
+     "yawDegrees": 0,
+     "role": "contact"
+    },
+    {
+     "frame": 112,
+     "name": "双膝微屈站稳，剑尖指向前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.02
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "双手持剑，剑尖朝前，右脚略在前，可以挥砍、格挡或收剑",
+   "mistakes": [
+    "左手一直垂着，剑鞘被剑带着乱晃",
+    "握住剑柄就匀速往外抽，没有顶开护手那一停",
+    "剑尖还没出鞘，手就开始转向前方",
+    "左手从剑鞘一帧换到剑柄，中间没有松开",
+    "抽剑时只有手臂动，胯完全不转"
+   ],
+   "variants": [
+    "单手剑：左手松开鞘以后收到腰侧，不握柄",
+    "拔出就砍：剑尖一出鞘直接接横斩，不收到肩前",
+    "左撇子：整套左右互换，剑挂在右胯"
+   ]
   }
  ]
 }
