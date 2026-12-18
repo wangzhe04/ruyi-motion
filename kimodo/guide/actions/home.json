@@ -556,8 +556,7 @@
    ],
    "types": [
     "interaction",
-    "locomotion",
-    "multi"
+    "locomotion"
    ],
    "frames": 180,
    "needs": [

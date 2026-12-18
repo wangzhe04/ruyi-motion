@@ -15,8 +15,10 @@ TOPICS = ("common-sense", "objects", "body-facts", "durations", "game-style", "h
           "impact-sense", "social-sense", "terrain-sense", "method", "performance", "pose-design", "keyframing",
           "timing", "contact", "joints", "natural", "character", "everyday", "props", "burst", "vehicle", "multi",
           "acceptance", "review")
-_VEHICLE = {"car", "door", "seat", "sill", "wheel", "steering-wheel", "vehicle", "handle", "outer-handle", "inner-handle"}
+_VEHICLE = {"car", "car-door", "car-floor", "car-seat", "driver-seat", "sill", "steering-wheel", "vehicle", "pedal"}
 _PLACE = re.compile(r"(left-foot|right-foot|left-hand|right-hand|pelvis)(@[a-z0-9][a-z0-9_-]{0,31})?")
+# Generous ceilings in metres per second, only to catch impossible plans.
+SPEED = dict(walk=2.5, run=10., jump=10., turn=3., slide=10., fall=15., ride=60.)
 # Starting values for one adult between two consecutive key poses.
 TRAVEL_METRES, HEIGHT_METRES, TURN_DEGREES = .6, .4, 75.
 LIMB_METRES, SHORT_SHARE, REGRIP_FRAMES = .9, .6, 10
@@ -43,7 +45,7 @@ SCHEMA = dict(
                                  description="Holding, touching or hitting without carrying the body: "
                                              "left-hand@door, right-foot@door for a kick."),
                    pelvis=dict(_POINT, description="World metres, Y up."),
-                   yawDegrees=dict(type="number", minimum=-3600, maximum=3600),
+                   yawDegrees=dict(type="number", minimum=-720, maximum=720),
                    move=dict(type="string", enum=list(MOVES),
                              description="How the body gets from this pose to the next, when it travels by steps, in the air, "
                                          "or carried by something (ride)."),
@@ -126,11 +128,23 @@ def _pair(a, b):
         if flat > TRAVEL_METRES and not move:
             add("long_travel", f"The pelvis moves {flat:.2f} m with no steps planned.",
                 "Set move (walk, run, slide, jump) on the first pose, or add the stepping poses.")
+        speed, limit = math.dist(a["pelvis"], b["pelvis"])*FPS/span, SPEED.get(move, 4.)
+        if speed > limit:
+            add("too_fast_body", f"The body moves at {speed:.1f} m/s. {move or 'Without a run or fall'} allows about {limit:.0f}.",
+                "Give it more frames, shorten the distance, or name the move.")
         if abs(d[1]) > HEIGHT_METRES and not airborne:
             add("height_jump", f"The pelvis changes height by {d[1]:+.2f} m in one go.",
                 "Add the pose half way: where the hips are, which way the chest leans, what bears the weight.")
-    if "yawDegrees" in a and "yawDegrees" in b and abs(b["yawDegrees"]-a["yawDegrees"]) > TURN_DEGREES and not move:
-        add("big_turn", f"The body turns {abs(b['yawDegrees']-a['yawDegrees']):.0f} degrees in one go.",
+    turn = abs(b.get("yawDegrees", 0)-a.get("yawDegrees", b.get("yawDegrees", 0))) if "yawDegrees" in b else 0
+    if turn > 180:
+        # 350 to 10 is a small turn. Full turns need a pose in between to say which way round.
+        short = abs((turn+180) % 360-180)
+        if short < 1:
+            add("full_turn", f"The body turns {turn:.0f} degrees and ends as it began.",
+                "Add the poses in between, each less than half a turn further.")
+        turn = short
+    if turn > TURN_DEGREES and not move:
+        add("big_turn", f"The body turns {turn:.0f} degrees in one go.",
             "Add the pose where head and chest have turned and the feet have not, or set move=turn.")
     touched = [p for p in ("left-hand", "right-hand") if p in after and before.get(p) != after[p]]
     for part in touched:
@@ -248,7 +262,7 @@ def _method(args, poses, gaps):
 def _read(args, poses, method):
     """At most three guide topics, most specific first."""
     types, objects = args.get("types", ()), set(method["objects"])
-    wanted = ["vehicle"] if objects & _VEHICLE and len(objects & _VEHICLE) > 1 else []
+    wanted = ["vehicle"] if objects & _VEHICLE else []
     wanted += [t for t in ("burst", "multi") if t in types]
     if method["use"] != "text":
         wanted.append("keyframing")
@@ -273,7 +287,10 @@ def guide(args):
         if "topics" not in args:
             return result
         return result | dict(topics=guide(dict(topics=args["topics"]))["topics"])
-    rows = {t: json.loads((GUIDE / (t+".json")).read_text("utf8")) for t in args.get("topics", TOPICS)}
+    try:
+        rows = {t: json.loads((GUIDE / (t+".json")).read_text("utf8")) for t in args.get("topics", TOPICS)}
+    except OSError:
+        raise ValueError("A guide file is missing from this installation. Reinstall the engine.") from None
     if "topics" in args:
         return dict(schema="ruyi.motion.guide.v1", readOnly=True, topics=list(rows.values()))
     return dict(schema="ruyi.motion.guide.v1", readOnly=True,

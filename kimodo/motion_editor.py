@@ -611,8 +611,10 @@ def deliver(job, args, progress):
         editor = dict(project=alias, engine=engine, asset=asset, **claim["file"], targetRevision=claim["target"],
                       frames=request["frames"], fps=30, tracks=int(reloaded["tracks"]), reloaded=True,
                       revision=project_state(alias, grant)["revision"], sampledFrames=request["samples"])
-        if spot := start_placement(master):
-            editor["placement"] = spot
+        # Only these two importers subtract the first root position.
+        if (engine == "ue" or "rig" in grant) and (spot := start_placement(master)):
+            editor["placement"] = dict(spot, note="Put the actor here (Y up, same origin as the objects). "
+                                                  "This asset starts at the actor.")
         if verify_only:
             editor["verifyOnlyId"] = ident
         if "rig" in grant:

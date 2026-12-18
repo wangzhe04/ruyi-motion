@@ -3,12 +3,13 @@ import numpy as np
 
 
 def placement(roots):
-    """Where the actor stands at frame 0. Engine assets start at the actor, not at the master's world origin."""
+    """Where the body stands at frame 0. Unreal and Godot character assets drop this offset, the others keep it."""
     x, z = (round(float(v), 4) for v in (roots[0][0], roots[0][2]))
     if abs(x) < .01 and abs(z) < .01:
         return None
-    return dict(xMetres=x, zMetres=z, note="Put the actor here (Y up, relative to the same origin as the objects). "
-                "Imported clips start at the actor position.")
+    return dict(xMetres=x, zMetres=z, note="Y up, same origin as the objects. Unreal and Godot character imports start "
+                "at the actor: put the actor here. Blender and plain Godot imports already contain this offset: "
+                "leave the actor at the origin.")
 
 
 def edited_indices(sk, part):

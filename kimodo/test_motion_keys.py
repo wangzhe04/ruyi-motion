@@ -188,6 +188,8 @@ class GeometryTests(KeyTests):
         self.assertAlmostEqual(result["keys"]["placement"]["zMetres"], -.12, places=3)
         master = self.home / "jobs" / f"{self.count:032x}" / "motion.npz"
         self.assertEqual(start_placement(master), result["keys"]["placement"])
+        # Unreal drops the offset and Blender keeps it, so one sentence cannot serve both.
+        self.assertIn("Blender and plain Godot imports already contain", result["keys"]["placement"]["note"])
         centred, _, _ = self.author(frames=30, poses=[dict(frame=0, pelvis=dict(position=[0., 1., 0.]))])
         self.assertNotIn("placement", centred["keys"])
         self.assertIsNone(start_placement(self.home / "missing.npz"))

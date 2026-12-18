@@ -65,6 +65,23 @@ class PlanTest(unittest.TestCase):
                        pose(30, "b", GROUND, pelvis=[0, .5, 0], yawDegrees=90, contacts=["left-hand@inner-handle"])])
         self.assertEqual(set(kinds(report)), {"height_jump", "big_turn", "contact_switch"})
 
+    def test_turns_use_the_short_way_and_full_turns_need_a_middle(self):
+        def turn(a, b, **extra):
+            return kinds(plan([pose(0, "a", GROUND, yawDegrees=a, **extra), pose(40, "b", GROUND, yawDegrees=b)]))
+        self.assertEqual(turn(350, 10), [])
+        self.assertEqual(turn(-179, 179), [])
+        self.assertEqual(turn(0, 120), ["big_turn"])
+        self.assertEqual(turn(0, 360, move="turn"), ["full_turn"])
+        self.assertEqual(turn(0, 120, move="turn"), [])
+
+    def test_impossible_speed_is_not_ready(self):
+        def go(move, frames, z=0., y=1.):
+            return plan([pose(0, "a", GROUND, pelvis=[0, 1, 0], move=move), pose(frames, "b", GROUND, pelvis=[0, y, z])])["ready"]
+        self.assertFalse(go("walk", 2, z=50))
+        self.assertFalse(go("jump", 10, y=900))
+        self.assertTrue(go("walk", 60, z=2.6))
+        self.assertTrue(go("run", 30, z=6))
+
     def test_regrip_kick_and_ride(self):
         def grip(span):
             return plan([pose(0, "a", GROUND, contacts=["left-hand@collar"]),
