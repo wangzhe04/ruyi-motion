@@ -2,6 +2,8 @@
 from pathlib import Path
 import ast
 
+# License texts and the map of which file uses which; every engine bundle ships all three.
+LICENSES = ("LICENSE", "LICENSE-APACHE", "LICENSING.md")
 RUNTIME = (
     "ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_quality.py",
     "motion_edit.py", "motion_hyperlink.py", "motion_scene.py", "motion_prompt_batch.py",

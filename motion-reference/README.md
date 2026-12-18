@@ -4,7 +4,7 @@
 
 ## Windows 安装
 
-在 ruyi-toolbox 根目录用 PowerShell 执行，需先安装 uv。脚本在组件目录建立 Python 3.11 的独立环境，完成自检后登记。省略 `-Register` 可以只安装和自检。
+在本仓库根目录用 PowerShell 执行，需先安装 uv。脚本在组件目录建立 Python 3.11 的独立环境，完成自检后登记。省略 `-Register` 可以只安装和自检。
 
 ```powershell
 .\motion-reference\scripts\install.ps1 -Register

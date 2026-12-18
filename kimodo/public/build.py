@@ -16,7 +16,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent
 sys.path.insert(0, str(SRC))
-from runtime_payload import RUNTIME, version
+from runtime_payload import LICENSES, RUNTIME, version
 
 PUBLIC_120 = "9d2f93dfea3cd99511d248ac94781b975fa4885e9885f46000c368c897f20256"
 REFERENCE = SRC.parent / "motion-reference"
@@ -149,7 +149,8 @@ def build(out, seed=None):
         for name in RUNTIME:
             z.write(SRC / name, prefix + name)
         z.write(SRC.parent / "motion-reference/blender_import.py", prefix + "blender_import.py")
-        z.write(SRC.parent / "LICENSE", prefix + "LICENSE")
+        for name in LICENSES:
+            z.write(SRC.parent / name, prefix + name)
         guide = (SRC / "README.md").read_text("utf8")
         guide = guide[:guide.index("## Windows")] + "## 安装\n\n运行 Register.cmd 登记。\n\n" + guide[guide.index("3. 重启"):]
         z.writestr(prefix + "README.md", guide.replace("3. 重启", "1. 重启").replace("4. 可以", "2. 可以"))

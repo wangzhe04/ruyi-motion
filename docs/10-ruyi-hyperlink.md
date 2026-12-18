@@ -1,6 +1,6 @@
 # Ruyi HyperLink 2.0 与 v1 协议
 
-Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.0 沿用 `ruyi.hyperlink.v1` 回执、`rlink` 字段、[组件登记 schema 1](00-component-registry.md) 和 15 点 `ruyi.motion.v1`。可连接 Motion Engine 1.2 或 2.0、ASR shim 与工作台视频取帧。按工具声明和实际回执启用新增功能，旧任务缺少的质量和预览证据保留为未知。
+Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.0 沿用 `ruyi.hyperlink.v1` 回执、`rlink` 字段、[组件登记 schema 1](https://github.com/wangzhe04/ruyi-toolbox/blob/main/docs/00-component-registry.md) 和 15 点 `ruyi.motion.v1`。可连接 Motion Engine 1.2 或 2.0、ASR shim 与工作台视频取帧。按工具声明和实际回执启用新增功能，旧任务缺少的质量和预览证据保留为未知。
 
 ## 从候选到工程
 
@@ -62,9 +62,9 @@ Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.
 
 ## 验证入口
 
-- 参见 [Motion Engine](../kimodo/README.md) 和 [ASR](../asr-shim/README.md)。授权权重和本地录音不进入仓库。
+- 参见 [Motion Engine](../kimodo/README.md) 和 [ASR](https://github.com/wangzhe04/ruyi-toolbox/blob/main/asr-shim/README.md)。授权权重和本地录音不进入仓库。
 - 工作台对应分支为 [codex/ruyi-hyperlink](https://github.com/wangzhe04/ruyi-workbench-oss/tree/codex/ruyi-hyperlink)。用 `node dev-harness/ruyi-hyperlink.e2e.js` 运行隔离测试，也可追加真实登记目录及生成任务 ID 进行本机复核。
-- [ASR 自检脚本](../asr-shim/scripts/verify-hyperlink.cjs)支持新旧本地服务。提供可信源码路径、已有虚拟环境和模型目录、合成语音样本即可。
+- [ASR 自检脚本](https://github.com/wangzhe04/ruyi-toolbox/blob/main/asr-shim/scripts/verify-hyperlink.cjs)支持新旧本地服务。提供可信源码路径、已有虚拟环境和模型目录、合成语音样本即可。
 
 ## 正式版 1.0 的能力扩展
 

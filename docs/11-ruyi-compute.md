@@ -23,4 +23,4 @@ Motion Engine 1.2 和 ASR shim 0.2 通过 `ruyi.compute.v1` 在当前用户下�
 
 一台机器按用户使用一个队列，最多 64 张票据。使用本地支持操作系统文件锁的文件系统。多显卡使用保守串行策略。CPU 不进入队列，上游手动 CLI、其他用户、独立第三方程序和不使用 CUDA 接口的加速器不受其约束。未实现任意模型跨进程换页或在推理中途迁移。
 
-两个独立安装包各带同一份仅依赖标准库的 `ruyi_compute.py`。更新时同步两份，`asr-shim/tests/test_compute.py` 检查一致性及进程崩溃、撤票、ASR 让位等行为。
+两个独立安装包各带同一份仅依赖标准库的 `ruyi_compute.py`。更新时同步两份，ruyi-toolbox 的 `asr-shim/tests/test_compute.py` 检查一致性及进程崩溃、撤票、ASR 让位等行为。

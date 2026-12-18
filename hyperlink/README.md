@@ -7,7 +7,7 @@
 
 ## 复现发行构建
 
-1. 分别检出工作台和 Toolbox 对应的提交。按 [Motion 构建文档](../kimodo/BUILD.md) 生成公开 ZIP。用 `python asr-shim/public/build.py D:\release` 生成独立的 ASR 公开 ZIP。构建脚本依赖 uv 0.12.2 的 Windows x64 PyPI 发行。
+1. 分别检出工作台、本仓库和 [ruyi-toolbox](https://github.com/wangzhe04/ruyi-toolbox) 对应的提交。按 [Motion 构建文档](../kimodo/BUILD.md) 生成公开 ZIP。在 ruyi-toolbox 根目录用 `python asr-shim/public/build.py D:\release` 生成独立的 ASR 公开 ZIP。构建脚本依赖 uv 0.12.2 的 Windows x64 PyPI 发行。
 2. 在工作台运行 `node ruyi-workbench/app/build.js --check`，使用仓库锁定的 Windows x64 Node 24.14.0、MinGW-w64、通过校验的 ACC 离线目录及对应源码、EmbeddingGemma CPU Q4 配置。运行 `ruyi-workbench/tools/package-offline.ps1`，传入 `-IncludeAcc -Variant full -AccOfflineSource <ACC> -MediaSourcesRoot <sources> -Gemma2Profile <profile>`。检查源码、运行时、许可和产物完整性。
 3. 回到本仓库，用以下命令将三个公开包合并为一次下载。禁止将任何已运行 Prepare 的目录、加密凭据、用户项目或受限权重作为发行输入。
 

@@ -8,7 +8,7 @@ import sys
 import zipfile
 
 from stage_models import manifest
-from runtime_payload import RUNTIME
+from runtime_payload import LICENSES, RUNTIME
 
 SRC = Path(__file__).resolve().parent
 RELEASE = Path(sys.argv[1]).resolve()
@@ -37,7 +37,8 @@ def bundle():
         for name in (*RUNTIME, "models.json", "README.md"):
             include(z, SRC / name, name)
         include(z, SRC.parent / "motion-reference/blender_import.py", "blender_import.py")
-        include(z, SRC.parent / "LICENSE", "LICENSE")
+        for name in LICENSES:
+            include(z, SRC.parent / name, name)
         for path in ("upstream/LICENSE", "upstream/ATTRIBUTIONS.MD", "soma/LICENSE", "soma/ATTRIBUTIONS.MD",
                      "viser/LICENSE", "viser/LICENSE_NV", "upstream/README.md", "upstream/CHANGELOG.md"):
             include(z, Path(path), "notices/" + path)
