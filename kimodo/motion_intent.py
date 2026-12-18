@@ -79,13 +79,31 @@ def _alternations(lead):
 
 
 STEP_CONTEXT = "source_2off_2on_v1"
+# Predicted contact labels can drop out at a seam or in a settled stance. A footfall needs
+# the same foot to have left the floor or to have travelled, looking back at most one second.
+# A long slide still counts, so that a dragged foot is reported instead of hidden.
+_STEP_LIFT_METRES = .01
+_STEP_TRAVEL_METRES = .1
+_STEP_LOOKBACK = 30
+
+
+def _moved(feet, contact, onset, side):
+    """Whether one foot was raised or transferred between its last support and this landing."""
+    import numpy as np
+    off = onset
+    while off > 0 and onset-off < _STEP_LOOKBACK and not contact[off-1, side]:
+        off -= 1
+    path = feet[max(0, off-1):onset+1, 2*side:2*side+2]
+    lift = path[:, :, 1].max(axis=0)-path[[0, -1], :, 1].min(axis=0)
+    travel = np.linalg.norm((path[-1]-path[0])[:, [0, 2]], axis=1)
+    return bool(lift.max() > _STEP_LIFT_METRES or travel.max() > _STEP_TRAVEL_METRES)
 
 
 def step_events(data, sk, *, estimated=False, offset=0, source=None):
     """Stable support onsets, excluding opening stance. Simultaneous footfalls count once."""
     import numpy as np
     from motion_quality import contact_evidence, contact_tracks
-    _, labels = contact_tracks(data, sk)
+    feet, labels = contact_tracks(data, sk)
     status = contact_evidence(labels, "fk_velocity_height")["status"]
     result = dict(steps=None, stepFrames=[], stepSupportStatus=status)
     if source is not None:
@@ -94,6 +112,8 @@ def step_events(data, sk, *, estimated=False, offset=0, source=None):
             or sk.name not in ("smplx22", "somaskel30", "somaskel77")):
         return result
     begin, end = offset, offset+len(labels)
+    # Local indices of the samples used only to look back for a lift.
+    history, lead = labels, 0
     if source is not None:
         # Use only the neighbouring support samples needed for a 2-off,
         # 2-on transition. Its first contact frame owns the event.
@@ -101,8 +121,14 @@ def step_events(data, sk, *, estimated=False, offset=0, source=None):
         _, labels = contact_tracks(source, sk, begin, end+1)
         if labels is None or begin+len(labels) < end:
             return dict(result, stepSupportStatus="unavailable")
+        earlier = max(0, begin-_STEP_LOOKBACK)
+        feet, history = contact_tracks(source, sk, earlier, end+1)
+        lead = begin-earlier
     contact = labels.reshape(len(labels), 2, 2).any(axis=2)
+    history = history.reshape(len(history), 2, 2).any(axis=2)
     onset = ~contact[:-3] & ~contact[1:-2] & contact[2:-1] & contact[3:]
+    for row, side in np.argwhere(onset):
+        onset[row, side] = _moved(feet, history, int(row)+2+lead, int(side))
     frames = np.flatnonzero(onset.any(axis=1))+2+begin
     if source is not None:
         # A partial change at the physical source edge cannot prove zero

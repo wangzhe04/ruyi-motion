@@ -27,6 +27,16 @@ def evaluate(args):
     return audition.validate(dict(motions=["inbox/test.npz"], **args))
 
 
+def swing(posed, sk, mask, height=.05):
+    """Raise each foot while its labels are off."""
+    posed = posed.copy()
+    for side, group in enumerate((sk.left_foot_joint_idx, sk.right_foot_joint_idx)):
+        off = ~mask[:, 2*side:2*side+2].any(axis=1)
+        for joint in group:
+            posed[off, int(joint), 1] += height
+    return posed
+
+
 class PhasePolicy(unittest.TestCase):
     def test_node_float64_vector_is_stable_across_key_order_and_negative_zero(self):
         rows = [{"endFrame": 30, "startFrame": 0, "intent": "walk",
@@ -92,6 +102,18 @@ class PhasePolicy(unittest.TestCase):
         mask[16, 2:] = True  # transient
         mask[19:22, 2:] = True
         data["foot_contacts"] = mask
+        # Labels alone are not footfalls. A settled stance or a composed seam can lose
+        # its predicted support for a few frames while both feet stay planted.
+        still = data["posed_joints"]
+        quiet = dict(steps=0, stepFrames=[], stepSupportStatus="estimated")
+        self.assertEqual(intent.step_events(data, sk, offset=15), quiet)
+        self.assertEqual(intent.step_events(dict(data, posed_joints=swing(still, sk, mask, .009)), sk)["steps"], 0)
+        dragged = still.copy()
+        dragged[:, :, 0] += np.linspace(0., .04, 25)[:, None]
+        self.assertEqual(intent.step_events(dict(data, posed_joints=dragged), sk)["steps"], 0)
+        dragged[:, :, 0] += np.where(np.arange(25) >= 5, .3, 0.)[:, None]
+        self.assertEqual(intent.step_events(dict(data, posed_joints=dragged), sk)["stepFrames"], [6])
+        data["posed_joints"] = swing(still, sk, mask)
         self.assertEqual(intent.step_events(data, sk, offset=15),
                          dict(steps=2, stepFrames=[21, 34], stepSupportStatus="estimated"))
         self.assertIsNone(intent.step_events(data, sk, estimated=True)["steps"])
@@ -109,6 +131,7 @@ class PhasePolicy(unittest.TestCase):
         mask = np.zeros((120, 4), bool)
         mask[np.arange(120) % 6 >= 3, :2] = True
         data["foot_contacts"] = mask
+        data["posed_joints"] = swing(data["posed_joints"], sk, mask)
         result = intent.step_events(data, sk, offset=7)
         self.assertEqual(result["steps"], 20)
         self.assertEqual(result["stepFrames"], list(range(10, 82, 6)))

@@ -187,6 +187,9 @@ class StepBoundaries(unittest.TestCase):
         labels[12:20, :2] = True
         labels[30:42, :2] = True
         self.data["foot_contacts"] = labels
+        self.data["posed_joints"] = self.data["posed_joints"].copy()
+        for joint in self.sk.left_foot_joint_idx:
+            self.data["posed_joints"][~labels[:, 0], int(joint), 1] += .05
 
     def window(self, start, end):
         partial = {k: v[start:end] for k, v in self.data.items()}
