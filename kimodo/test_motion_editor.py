@@ -102,6 +102,35 @@ class EditorTests(unittest.TestCase):
         self.assertAlmostEqual(report["placement"]["xMetres"], .5363, delta=.001)
         self.assertAlmostEqual(report["placement"]["zMetres"], -.5165, delta=.001)
 
+    def test_unreal_import_tells_how_far_the_hands_stay_away(self):
+        marker, binary = self.root / "Game.uproject", self.root / "UnrealEditor-Cmd.exe"
+        marker.write_text("{}", "utf8")
+        binary.write_bytes(b"unreal")
+        mesh = self.root / "Content/Characters/SKM_Manny.uasset"
+        mesh.parent.mkdir(parents=True)
+        mesh.write_bytes(b"mesh")
+        editor.bind("game", "ue", marker, binary=binary, mesh="/Game/Characters/SKM_Manny", writable=True)
+        rows = [dict(joint="left-hand", frames=8, missedFrames=0, maxErrorMetres=.0004, peakFrame=3),
+                dict(joint="right-hand", frames=5, missedFrames=2, maxErrorMetres=.036, peakFrame=11)]
+
+        def invoke(tmp, request, grant, mode):
+            asset = self.root / "Content/RuyiMotion" / (request["asset"] + ".uasset")
+            asset.parent.mkdir(exist_ok=True)
+            asset.write_bytes(b"native")
+            return dict(tracks=89, posesVerified=True, scale=.9344, **measured)
+        for measured in (dict(hands=rows), {}):
+            (self.root / "Content/RuyiMotion" / ("Ruyi_" + self.job.name + ".uasset")).unlink(missing_ok=True)
+            editor.journal_file(self.job.name).unlink(missing_ok=True)
+            args = dict(project="game", source=self.source, expectedRevision=editor.inspect_project("game")["revision"])
+            with patch.object(editor, "invoke", side_effect=invoke), \
+                    patch.object(editor, "prepare", side_effect=lambda tmp, request, *_: request.update(frames=4, samples=[0, 3])):
+                report = editor.deliver(self.job, args, lambda _: None)
+            if measured:
+                self.assertEqual([(r["joint"], r["passed"], r["maxErrorMetres"]) for r in report["hands"]],
+                                 [("left-hand", True, .0004), ("right-hand", False, .036)])
+            else:
+                self.assertNotIn("hands", report)
+
     def test_read_only_and_revocation(self):
         editor.bind("read", "blender", self.marker)
         read = editor.inspect_project("read")

@@ -44,7 +44,7 @@
 
 1. 在项目中启用 Python Editor Script Plugin 和 Editor Scripting Utilities 并重启。准备项目自己的 UE5 Manny 或 Quinn 兼容 Skeletal Mesh。安装包不携带 Epic 角色资产。
 2. 保持同一任务的 Import_Ruyi.py 和 motion.ue.json 相邻。在内容浏览器选中一个 Skeletal Mesh，通过编辑器的 Execute Python Script 运行自己刚生成的 Import_Ruyi.py。只执行可信脚本。脚本根据选中网格的参考姿态创建新的 Animation Sequence，保存在 /Game/RuyiMotion，不覆盖已有资产。请勿将 source.fbx 强制绑定到现有 Manny 骨架。
-3. rootMotion 参数仅影响 UE。travel 将水平位移和相对朝向写到 root 并启用 Root Motion，inPlace 去除水平位移、保留身体转向，pelvis 将移动留在骨盆。手脚 IK 跟随对应关节，部分扭转骨按骨长位置分摊旋转。完整 SOMA 输入可映射手指和掌骨。未提供的细节骨沿用目标参考姿态。自定义控制器、面部表情及 MetaHuman 专用骨架未做适配。
+3. rootMotion 参数仅影响 UE。travel 将水平位移和相对朝向写到 root 并启用 Root Motion，inPlace 去除水平位移、保留身体转向，pelvis 将移动留在骨盆。手碰着、握着东西或搭在自己身上的帧，手臂会按这个角色的比例重新求解，让手掌落在原位，见 [EDITORS.md](EDITORS.md) 第 4 节。手脚 IK 跟随对应关节，部分扭转骨按骨长位置分摊旋转。完整 SOMA 输入可映射手指和掌骨。未提供的细节骨沿用目标参考姿态。自定义控制器、面部表情及 MetaHuman 专用骨架未做适配。
 
 
 ## 给 Agent 的调用约定

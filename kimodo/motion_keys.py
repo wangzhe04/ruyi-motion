@@ -20,6 +20,7 @@ LIMBS = {"leftHand": "left-hand", "rightHand": "right-hand", "leftFoot": "left-f
 SPACES = ("world", "pelvis", "chest")
 # Measured tolerances of the delivered file. A target is the palm centre or the sole under the ankle.
 TARGET, PIN = .02, .01
+FACE = .3                                     # metres. A wrist this close to the head belongs to it, as in a salute.
 
 
 def _number(low, high, kind="number", **more):
@@ -55,6 +56,9 @@ HAND = _object(
     position=XYZ, space=SPACE, swivelDegrees=SWIVEL, palm=dict(type="string", enum=list(PALMS),
                                                              description="Where the palm faces, seen from the pelvis."),
     fingers=dict(type="string", enum=list(FINGERS)),
+    wristDegrees=_number(-70, 80, description="+ bends the hand towards its palm, so it droops when the palm faces down. "
+                                              "- bends it back, as in a stop sign. Default 0 is straight."),
+    wristSideDegrees=_number(-35, 25, description="+ towards the thumb, - towards the little finger."),
     relax=dict(type="boolean", const=True, description="Let go. The arm returns to the body."))
 FOOT = _object(
     description="position is the sole under the ankle. On the ground its y equals groundMetres.",
@@ -298,7 +302,7 @@ def validate(args, frames=None):
             if limb is None:
                 continue
             _require(limb, f"{where}.{key} is empty. Give position, or leave it out.")
-            extra = sorted({"space", "swivelDegrees", "palm", "yawDegrees", "pitchDegrees"} & limb.keys())
+            extra = sorted({"space", "swivelDegrees", "palm", "yawDegrees", "pitchDegrees", "wristDegrees", "wristSideDegrees"} & limb.keys())
             _require("position" in limb or not extra, f"{where}.{key}.{(extra or [''])[0]} needs position.")
             _require("relax" not in limb or "position" not in limb, f"{where}.{key} takes relax or position, not both.")
             space = limb.get("space", "world")
@@ -387,10 +391,45 @@ def keyframe(job, args, progress):
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground, contact_source="authored_and_measured"),
                   profile=motion_profile(values, sk, FPS), keys=keys)
+    if hands := hand_windows(stepped, keys["contacts"], values, sk):
+        report["hands"] = hands
     if "objects" in args:
         save(job / "objects.json", solver.object_report(args["objects"], frames))
     export(job, motion, sk, report, progress, unreal=unreal, blender=args.get("blender", False))
     return report
+
+
+def hand_windows(args, contacts, data, sk):
+    """Frames in which a hand has a place: in the scene, or with `body` on the own body, whatever size that has.
+
+    An arm that the engine swings along by itself has none."""
+    import numpy as np
+    rows = [{k: row[k] for k in ("joint", "startFrame", "endFrame")} for row in contacts if row["joint"].endswith("hand")]
+    xyz, names = data["posed_joints"], sk.bone_order_names
+    for key, joint in LIMBS.items():
+        if not joint.endswith("hand"):
+            continue
+        last = None
+        for row in args["poses"]:
+            frame, spec = row["frame"], row.get(key, {})
+            if not spec and "pose" not in row:
+                continue
+            kind = None
+            if "position" in spec and not spec.get("swings"):
+                space = spec.get("space", "world")
+                head, hand = (xyz[frame, names.index(name)] for name in ("Head", key[:-4].capitalize()+"Hand"))
+                kind = "body" if space in ("pelvis", "chest") or space == "world" and np.linalg.norm(head-hand) < FACE else "scene"
+            if last and last["kind"] == kind and "base" not in args:
+                last["endFrame"] = frame+1                              # The hand travels from one place to the next.
+            elif kind:
+                last = dict(joint=joint, startFrame=frame, endFrame=frame+1, kind=kind)
+                rows.append(last)
+            else:
+                last = None
+        if last and "base" not in args:
+            last["endFrame"] = len(xyz)                                 # Nothing calls it back.
+    return [dict({k: row[k] for k in ("joint", "startFrame", "endFrame")}, **({"body": True} if row.get("kind") == "body" else {}))
+            for row in rows]
 
 
 def assess(asked, args, notes, data, sk, base, sourced, detours):

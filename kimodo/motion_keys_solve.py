@@ -36,7 +36,7 @@ STEP, MAX_DROP, SEAM = .04, .08, 60.
 # Limits that ask for a second look: degrees of a joint per frame, pelvis metres per second on the ground and at
 # all, degrees between the pelvis and a planted foot, degrees a palm may face away, height that still is the floor.
 SNAP, RUN, SPRINT, TWIST, PALM, FLOOR = 45., 3., 10., 75., 60., .05
-NECK_YAW, NECK_PITCH = 78., 55.
+NECK_YAW, NECK_PITCH, WRIST = 78., 55., 15.
 BODY = [j for j in range(77) if not any(j in SIDES[side]["fingers"] for side in SIDES)]
 
 
@@ -286,6 +286,13 @@ def palm_way(side, name):
                          forward=(0., 0., 1.), backward=(0., 0., -1.)).get(name, (0., 0., 0.)))
 
 
+def wrist_bend(side, flex, aside):
+    """A hand bent towards its palm and then towards its thumb, seen from the forearm. Degrees, any matching shapes."""
+    s = SIDES[side]["sign"]
+    angles = np.stack(np.broadcast_arrays(np.multiply(-s, aside), np.multiply(-s, flex)), axis=-1).astype(float)
+    return Rotation.from_euler("YZ", angles.reshape(-1, 2), degrees=True).as_matrix().reshape(*angles.shape[:-1], 3, 3)
+
+
 def preset(name):
     """Joint angles, pelvis height and tilt, and each sole as left, forward, toe-out."""
     rest = skeleton(77).relaxed_hands_rest_pose.numpy().astype(float)
@@ -453,8 +460,8 @@ def foot_height(rotation, pitch):
 class State:
     """What one key asks of an effector, as a function of time."""
 
-    def __init__(self, point=None, rotation=None, swivel=None, palm=None, fixed="", free=False, body=False, swings=False):
-        self.point, self.rotation, self.swivel = point, rotation, swivel
+    def __init__(self, point=None, rotation=None, swivel=None, palm=None, fixed="", free=False, body=False, swings=False, wrist=(0., 0.)):
+        self.point, self.rotation, self.swivel, self.wrist = point, rotation, swivel, wrist
         self.palm, self.fixed, self.free, self.body, self.swings, self.tips = palm, fixed, free, body, swings, False
 
 
@@ -836,14 +843,14 @@ class Solver:
             # All windows are read from the one path that the keys alone give.
             if not seen:
                 seen.extend(evaluate(original))
-            point, rotation, swivel, palm = (None if track is None else track[at] for track in seen)
+            point, rotation, swivel, palm = (None if track is None else track[at] for track in seen[:4])
             row["anchor"] = self.local(row["object"], point, at)
             space = self.space(row["object"])
             if rotation is not None:
                 rotation = (np.tile(rotation, (self.n, 1, 1)) if space is None
                             else space[0] @ (space[0][at].T @ rotation))
             state = State(self.place(row["object"], row["anchor"]), rotation, np.full(self.n, swivel),
-                          np.tile(palm, (self.n, 1)), row["object"])
+                          np.tile(palm, (self.n, 1)), row["object"], wrist=seen[4][at] if len(seen) > 4 else (0., 0.))
             if joint.endswith("foot"):
                 state.at, state.stands = at, self.standing(point, rotation[at], row["object"])
             return state
@@ -882,6 +889,8 @@ class Solver:
             inside = [f for f in sorted(original) if a <= f <= b and not original[f][0].free]
             if len(inside) > 1:
                 state.swivel = seen[2][np.clip(np.arange(self.n), inside[0], inside[-1])]
+                if len(seen) > 4:
+                    state.wrist = seen[4][np.clip(np.arange(self.n), inside[0], inside[-1])]
             met = [g for g in self.gaits if g["startFrame"] < b and a < g["endFrame"]] if joint.endswith("foot") else ()
             if joint.endswith("foot") and (not met or row["declared"] == "support"):
                 # Planned steps decide until they arrive. A foot that stands on from there is flat at that moment.
@@ -1319,7 +1328,8 @@ class Solver:
                     state = State(self.place(name, hand_spec["position"]), None,
                                   np.full(self.n, s*np.radians(hand_spec.get("swivelDegrees", 0.))),
                                   palm,
-                                  "" if name in ("pelvis", "chest") else name, swings=hand_spec.get("swings", False))
+                                  "" if name in ("pelvis", "chest") else name, swings=hand_spec.get("swings", False),
+                                  wrist=(hand_spec.get("wristDegrees", 0.), hand_spec.get("wristSideDegrees", 0.)))
                 elif hand_spec.get("relax") or self.covers(i, upper):
                     state = State(held, None, reference.swivel, np.zeros((self.n, 3)), free=True)
                 else:
@@ -1330,8 +1340,8 @@ class Solver:
                 keys[0] = free, "smooth"
 
             def evaluate(rows, side=side, free=free):
-                point, swivel, palm, _, _ = self.hand_track(side, rows, free)
-                return point, None, swivel, palm
+                point, swivel, palm, _, _, wrist = self.hand_track(side, rows, free)
+                return point, None, swivel, palm, wrist
             keys = self.states(keys, side+"-hand", evaluate)
             if not all(state.free for state, _ in keys.values()):
                 track = self.hand_track(side, keys, free)
@@ -1374,8 +1384,10 @@ class Solver:
             arc = apply(matrix(angle*x), a/np.maximum(la, 1e-6))*(la+(lb-la)*x)
             point = point+np.where(loose[i] & loose[after], 1., .5)[:, None]*(arc-(a+(b-a)*x))
         pull = grip*~loose
+        wrists = np.array([np.broadcast_to(s.wrist, (self.n, 2)) for s in states], float)
         return (point, swivels[i, at]+gap*w, palms[i, at]+(palms[after, at]-palms[i, at])*w[:, None],
-                grip[i]+(grip[after]-grip[i])*w, pull[i]+(pull[after]-pull[i])*w)
+                grip[i]+(grip[after]-grip[i])*w, pull[i]+(pull[after]-pull[i])*w,
+                wrists[i, at]+(wrists[after, at]-wrists[i, at])*w[:, None])
 
     def patient(self, keys):
         """A hanging hand waits and then reaches in under a second. It also comes back at that pace."""
@@ -1390,9 +1402,15 @@ class Solver:
                 result[b-pace if first.free else a+pace] = (first if first.free else last), "smooth"
         return result
 
-    def reach_hand(self, side, point, swivel, palm, grip, pull, windows):
+    def reach_hand(self, side, point, swivel, palm, grip, pull, wrist, windows):
         clavicle, upper, lower, hand = SIDES[side]["arm"]
         active = grip > 1e-6
+        bent, self.bending = active & (np.abs(wrist).max(axis=1) > 1e-9), None
+        if bent.any():
+            # The palm stays where it is asked to be. The forearm makes room for the bent wrist.
+            straight = self.r[:, hand].copy()
+            self.r[bent, hand] = (wrist_bend(side, *wrist.T) @ straight)[bent]
+            self.bending = wrist, straight, wrist_bend(side, *wrist.T)
         # The shoulder girdle follows a long reach.
         limb = self.arm(side)
         joint = self.chest[1]+apply(self.chest[0], self.rest[clavicle])
@@ -1525,6 +1543,10 @@ class Solver:
             space = self.space(spec["object"])
             fixed = (np.tile(natural[a], (self.n, 1, 1)) if space is None
                      else space[0] @ (space[0][a].T @ natural[a]))
+            if self.bending and np.ptp(self.bending[0][a:b+1], axis=0).max() > 1e-6:
+                # A wrist that the poses inside bend further turns the hand on what it holds.
+                _, straight, bend = self.bending
+                fixed = fixed @ (inv(straight[a]) @ inv(bend[a]) @ bend @ straight[a])
             x = np.maximum(a-self.t, self.t-b)
             weight = ease(1.-np.maximum(0., x)/10.)
             turn_vector = vector(inv(result) @ fixed)
@@ -1595,6 +1617,16 @@ def points(data, sk, joint):
     return result
 
 
+def wrist_angles(tracks, sk, side, frame):
+    """Degrees this hand is bent towards its palm and towards its thumb, measured against a straight one."""
+    _, _, lower, hand = SIDES[side]["arm"]
+    straight, offset = sk.relaxed_hands_rest_pose.numpy()[hand].astype(float), (sk.neutral_joints[hand]-sk.neutral_joints[lower]).numpy().astype(float)
+    arm = tracks["posed_joints"][frame, hand]-tracks["posed_joints"][frame, lower]
+    # The forearm as the hand sees it, now and with a straight wrist.
+    now, rest = (v/np.linalg.norm(v) for v in (tracks["global_rot_mats"][frame, hand].T @ arm, straight.T @ offset))
+    return [float(np.degrees(np.arctan2(sign*now[k], abs(now[0]))-np.arctan2(sign*rest[k], abs(rest[0])))) for sign, k in ((1, 1), (-1, 2))]
+
+
 def replay(data, sk):
     return pose_tracks(data["local_rot_mats"].astype(float), data["root_positions"].astype(float), sk, FPS)
 
@@ -1639,6 +1671,9 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
                 way = body(yaw) @ palm_way(side, row[key]["palm"])
                 facing = -turned[SIDES[side]["arm"][3]][:, 1] @ (trace["lean"][frame] @ way if leans else way)
                 rows[-1]["palmDegrees"] = round(float(np.degrees(np.arccos(np.clip(facing, -1., 1.)))), 1)
+            for k, name in enumerate(("wristDegrees", "wristSideDegrees")):
+                if name in row[key]:
+                    rows[-1][name] = round(float(wrist_angles(tracks, sk, joint.split("-")[0], frame)[k]), 1)
     pinned = []
     for row in contacts:
         span = np.arange(row["startFrame"], row["endFrame"])
@@ -1800,6 +1835,11 @@ def report(args, values, sk, trace):
                                  " Its contact window holds it somewhere else." if any(
                                      c["joint"] == row["joint"] and c["startFrame"] <= row["frame"] < c["endFrame"]
                                      for c in contacts) else "")))
+        spec = next(p for p in args["poses"] if p["frame"] == row["frame"]).get(names[row["joint"]], {})
+        for name in ("wristDegrees", "wristSideDegrees"):
+            if name in row and abs(row[name]-spec[name]) > WRIST:
+                warnings.append((-.05, f"The {names[row['joint']]} wrist is at {name} {row[name]:.0f} at frame {row['frame']}, not at "
+                                 f"{spec[name]:.0f}. What the hand holds or a fast move keeps it. Ask for less, or let go first."))
         if row.get("palmDegrees", 0.) > PALM:
             warnings.append((-.05, f"The {names[row['joint']]} palm faces {row['palmDegrees']:.0f} degrees away from the "
                              f"asked direction at frame {row['frame']}. Its place comes first. Change palm or turn the "

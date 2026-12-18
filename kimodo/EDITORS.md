@@ -4,7 +4,7 @@ Ruyi HyperLink 先核对工程版本和原动作文件，再通过本机编辑�
 
 | 目标 | 需要的本机软件和源文件 | 新增内容 | 回读范围 |
 |---|---|---|---|
-| Unreal Engine 5 | 已安装 UE 5.5 或 5.9（实测版本），可信工程启用 Python Editor Script Plugin 和 Editor Scripting Utilities，工程内有 Manny/Quinn 兼容网格。拼接时启用 `unreal` | `/Game/RuyiMotion/Ruyi_<id>` 下对应命名的 AnimSequence，沿用目标 Skeleton | 校验骨架、动画轨、帧数与时长。比对保存前后根骨、骨盆、头、双手、双脚的世界位置，单轴误差上限 0.1 厘米 |
+| Unreal Engine 5 | 已安装 UE 5.5 或 5.9（实测版本），可信工程启用 Python Editor Script Plugin 和 Editor Scripting Utilities，工程内有 Manny/Quinn 兼容网格。拼接时启用 `unreal` | `/Game/RuyiMotion/Ruyi_<id>` 下对应命名的 AnimSequence，沿用目标 Skeleton | 校验骨架、动画轨、帧数与时长。比对保存前后根骨、骨盆、头、双手、双脚的世界位置，单轴误差上限 0.1 厘米。手碰着或握着东西的帧，逐帧量手掌离该在的位置有多远，见第 4 节 |
 | Godot 4 | 已安装 Godot 4，工程有 `project.godot`。拼接时启用 `blender` 以生成骨架信息 | `res://RuyiMotion/Ruyi_<id>.tscn`，内含原骨架 Skeleton3D 和 AnimationPlayer，动作名 RuyiMotion | 检查旋转轨、根平移轨和键数，抽样比对全部关节与原动作的世界位置，误差上限 1 毫米 |
 | Godot 4 已有蒙皮角色 | 在本机授权时指定 `--character`，使用同一项目内导入过的角色场景。支持 SOMA 30/77、SMPL-X 22 | 新建场景包含原角色实例和 `RuyiMotionPlayer`，保留原蒙皮与原场景 | 按目标角色骨长计算期望姿态，核对蒙皮、位置与旋转。抽样位置误差上限 2 毫米、旋转误差上限 0.25 度 |
 | Blender | Motion Engine 随附 bpy 4.5，使用相容的 `.blend` 工程。拼接时启用 `blender` | 原工程旁 `RuyiMotion/Ruyi_<id>.blend` 副本，当前场景追加原骨架及可编辑动作，设为 30 fps 和该动作的帧范围 | 检查动作时间和骨骼数，抽样比对所有骨头与原动作的位置，单轴误差上限 0.2 毫米 |
@@ -166,6 +166,26 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 | 人物比例对手脚的影响 | `wristOffsetP95Metres`、`ankleOffsetP95Metres` 和对应的 `OffsetMaxMetres`、`PeakSide`、`PeakFrame` | 源轨迹由局部旋转重算，统一朝向并按目标与源腿长之比缩放。比较两者相对各自髋骨的手腕、脚踝位置，便于发现够不到道具等问题。角色本身的身材差异也会影响读数。 |
 | 支撑期水平漂移 | `scaledSourceDriftMetres`、`targetDriftMetres`、`driftWindow`、`driftPeakFrame`、`driftPeakJoint` | 分别取源与目标在所有持续接触区间内相对该区间起点的最大水平偏移。两侧峰值可能落在不同窗口。回执给出目标峰值的关节和左闭右开区间。原地动作或没有连续两帧同一关节支撑时留空。 |
 | 支撑时高度变化 | `supportFrames`、`supportRuns`、`supportHeightP95Metres`、`supportHeightMaxMetres`、`supportPeakFrame`、`supportPeakJoint` | 依据源接触标签，在对应的目标踝或脚趾处计算相对自身静止姿势高度的绝对偏差。缺少该通道或映射时跳过。没有可用支撑时留空。 |
+
+### 手是否还在原来的地方
+
+每个角色的躯干、肩和手臂比例都和标准骨架不同，只搬关节角度时，握着把手、窗台或扶着腰的手会偏开几厘米到二十厘米。导入 UE 和用 `--character` 导入 Godot 时，手有目标的帧会重新求解手臂：
+
+- 场景里的目标：`motion_keyframe` 的接触窗口、`support` 推出的接触、写在场景或物体坐标里的手部位置，以及 `motion_compose` 的手腕目标和场景接触。手掌放到标准骨架手掌位置乘以角色比例的地方。够不到时肩胛最多再转 20 度，然后躯干最多再弯 12 度。
+- 自己身上的目标：写在 `pelvis`、`chest` 坐标里的手，以及离头不到 0.3 米的手。手掌放到这个角色身上的同一处，按髋到肩的长度换算，随骨盆和胸一起动。几乎伸直的手臂没有搭在身上，保留关节角度。换算不知道身体多厚：标准骨架上手已经在身体里面的，导入后仍在里面，请在动作里把它放到身体前面。
+
+手的朝向和肘的方向保留。目标前后各 12 帧过渡，同一只手的两段场景目标相隔不到 24 帧时中间不放开。其余的帧和没有目标的动作（文字生成、基础片段、垂着的手、引擎自己加的走路摆臂）与以前逐位相同。
+
+回读结果在 `rlink.editor.hands`，每只手、每类目标一条，单位是场景里的米。UE 从重新打开的动画逐帧量手掌。Godot 的手腕位置来自重新打开的动画，手的朝向用计划值：
+
+| 字段 | 含义 |
+| --- | --- |
+| `on` | `scene` 是场景里的物体，`body` 是自己身上 |
+| `frames` | 手完全按目标走的帧数 |
+| `maxErrorMetres`、`peakFrame` | 手掌离目标最远的距离和所在帧 |
+| `missedFrames`、`passed` | 超过 0.02 米的帧数，为 0 时 `passed` 为 true。没通过说明这个角色的手臂够不到，资产仍会交付，应让身体靠近物体或换目标 |
+
+裁切和拼接带完整回执的动作会保留这些帧段，生成的或外部来的动作没有。旧任务里没有这些帧段，要重新提交 `motion_keyframe`。两只脚仍只搬关节角度。Godot 角色没有肩骨或脊柱骨时跳过这一步，也没有 `hands`。
 
 接触标签是估计值。只有真实鞋底网格与场景地面才能确定穿透或悬空。历史 `targetRig.supportHeightP95Metres` 使用每个支撑帧最低点辅助整段高度校准，和新诊断逐通道的高度统计不同。诊断不改姿势、权重、动画或接触标签。
 
