@@ -58,9 +58,9 @@ try:
     track = ls.add_possessable(man).add_track(unreal.MovieSceneSkeletalAnimationTrack); sec = track.add_section(); sec.set_range(0, 2000)
     par = sec.get_editor_property("params"); par.set_editor_property("animation", seq); sec.set_editor_property("params", par)
     SL = unreal.LevelSequenceEditorBlueprintLibrary; SL.open_level_sequence(ls)
-    rt = unreal.RenderingLibrary.create_render_target2d(unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world(), 960, 720, unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB)
+    rt = unreal.RenderingLibrary.create_render_target2d(unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world(), *S.get("size", (960, 720)), unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB)
     cam = spawn(unreal.SceneCapture2D, unreal.Vector(0, 0, 0)); cc = cam.capture_component2d
-    cc.texture_target = rt; cc.capture_source = unreal.SceneCaptureSource.SCS_FINAL_COLOR_LDR; cc.fov_angle = 54; cc.capture_every_frame = False
+    cc.texture_target = rt; cc.capture_source = unreal.SceneCaptureSource.SCS_FINAL_COLOR_LDR; cc.fov_angle = S.get("hfov", 54); cc.capture_every_frame = False
     pp = cc.post_process_settings
     for k, x in dict(auto_exposure_method=unreal.AutoExposureMethod.AEM_MANUAL, auto_exposure_bias=S.get("exposure", 0.0), auto_exposure_apply_physical_camera_exposure=False).items(): pp.set_editor_property("override_" + k, True); pp.set_editor_property(k, x)
     cc.post_process_settings = pp; cc.post_process_blend_weight = 1; cc.capture_on_movement = False
@@ -79,7 +79,9 @@ try:
             p = c.get_socket_location("pelvis")
             t = v(S["target"]) if "target" in S else unreal.Vector(p.x, p.y, 85)
             o = v(S["camera"]); e = t + o
-            cam.set_actor_location_and_rotation(e, unreal.MathLibrary.find_look_at_rotation(e, t), False, False)
+            if "eye" in S: e, t = v(S["eye"]), v(S["look"])
+            look = unreal.MathLibrary.find_look_at_rotation(e, t); look.roll = -S.get("roll", 0.0)
+            cam.set_actor_location_and_rotation(e, look, False, False)
             if i >= 0 and i % 2:
                 cc.capture_scene(); unreal.RenderingLibrary.export_render_target(world, rt, out, "f%05d.png" % f); state["n"] += 1
                 if f % 30 == 0: say(f, "pelvis", c.get_socket_location("pelvis"), "hand_r", c.get_socket_location("hand_r"))
