@@ -140,6 +140,24 @@ class ReadbackTest(unittest.TestCase):
                 self.assertNotIn(row["part"], [r["part"] for r in back.clearance(moved, SK, [wall])], (wall, row))
         self.assertGreater(back.clearance(t, SK, [thin], scale=1.5)[0]["depthMetres"], hit["depthMetres"]-1e-9)
 
+    def test_someone_who_never_stands_up_is_told(self):
+        def stand(height):
+            foot = {s: np.tile([x, 0., 0.], (60, 1)) for s, x in (("left", .1), ("right", -.1))}
+            t = body(60, (0, height, 0))
+            names, xyz = list(SK.bone_order_names), t["posed_joints"].copy()
+            for side, x in (("Left", .1), ("Right", -.1)):
+                hip = xyz[:, names.index(side+"Leg")]
+                ankle = foot[side.lower()]+[0, .09, 0]
+                thigh, shin = .41, .41
+                gap = np.linalg.norm(ankle-hip, axis=1)
+                bend = np.sqrt(np.maximum(0, ((thigh+shin)/2)**2-(np.minimum(gap, .8199)/2)**2))
+                xyz[:, names.index(side+"Shin")] = (hip+ankle)/2+np.array([0, 0, 1.])*bend[:, None]
+                xyz[:, names.index(side+"Foot")] = ankle
+                xyz[:, names.index(side+"ToeBase")] = ankle+[0, -.07, .1]
+            return " ".join(back.acting(dict(t, posed_joints=xyz), SK)[0])
+        self.assertIn("never stands up", stand(.94))
+        self.assertNotIn("never stands up", stand(1.))
+
     def test_lying_and_hanging_read_right(self):
         t = body(3)
         for pitch in (85, 95, -85, -95):

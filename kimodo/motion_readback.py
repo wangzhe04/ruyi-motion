@@ -283,6 +283,16 @@ def acting(tracks, sk, *, scale=1.):
                      f"it faces {row['facing']} but goes towards {row['heading']}. People turn first and then walk where they "
                      "face. Set pelvis.yawDegrees to the way it goes, or take it backwards. Keep it only for a guard stance or "
                      "a side step that is meant.")
+    names, xyz = list(sk.bone_order_names), tracks["posed_joints"]
+    up = np.flatnonzero(_standing(tracks, sk))[::3]
+    if len(up) >= 15:
+        knee = np.array([min(_bend(*(xyz[f, names.index(side+part)] for part in ("Leg", "Shin", "Foot")))
+                             for side in ("Left", "Right")) for f in up])
+        # Recorded and generated people straighten one leg most of the time: 6 to 22 degrees in the middle.
+        if np.median(knee) > 27:
+            notes.append(f"The person never stands up: while on their feet even the straighter knee is bent by "
+                         f"{np.median(knee):.0f} degrees most of the time, people have 5 to 20. Raise the pelvis to about "
+                         f"{scale:.2f} m in upright poses. Keep it only for sneaking, a fighting stance or a heavy load.")
     if beat:
         beat["meanSpeedMetresPerSecond"] = round(beat["meanSpeedMetresPerSecond"]*scale, 2)
         hips = tracks["posed_joints"][:, list(sk.bone_order_names).index("Hips")]

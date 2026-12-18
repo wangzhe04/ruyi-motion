@@ -22,7 +22,7 @@ _PLACE = re.compile(r"(left-foot|right-foot|left-hand|right-hand|pelvis)(@[a-z0-
 # Generous ceilings in metres per second, only to catch impossible plans.
 SPEED = dict(walk=2.5, run=10., jump=10., turn=3., slide=10., fall=15., ride=60.)
 # Starting values for one adult between two consecutive key poses.
-TRAVEL_METRES, HEIGHT_METRES, TURN_DEGREES = .6, .4, 75.
+TRAVEL_METRES, HEIGHT_METRES, TURN_DEGREES = .6, .45, 75.
 LIMB_METRES, SHORT_SHARE, REGRIP_FRAMES = .9, .6, 10
 CHANGE_MIN_FRAMES, CONTACT_LEAD_FRAMES, GAP_FRAMES = 6, 4, 60
 _NUMBER = dict(type="number", minimum=-10000, maximum=10000)
@@ -237,7 +237,9 @@ def _stuck(poses):
                 start = (place, i)
                 continue
             first = poses[start[1]]
-            gone = math.dist(first["pelvis"], pose["pelvis"])
+            x, y, z = (b-a for a, b in zip(first["pelvis"], pose["pelvis"]))
+            # Rising from the floor onto a planted foot lifts the pelvis by almost a metre and leaves nothing behind.
+            gone = math.hypot(x, z) if place[:6] == "ground" and part.endswith("foot") and pose["pelvis"][1] < 1.1 else math.hypot(x, y, z)
             if gone > LIMB_METRES:
                 found.append(dict(kind="limb_left_behind", between=[first["name"], pose["name"]],
                                   frames=[first["frame"], pose["frame"]], must=True,
@@ -353,6 +355,24 @@ def _seat_legs(poses):
     return found
 
 
+_LOW = re.compile(r"蹲|屈|弯|沉|低|蓄|俯|马步|弓步|刹|缓冲|后坐|潜行|前倾|跨步|crouch|squat|bend|bent|low|lunge|duck|brake|brac|crawl|sneak", re.I)
+
+
+def _half_squat(poses):
+    """Upright poses a few centimetres low. 0.95 m bends both knees by 43 degrees, a relaxed stand by 5 to 18."""
+    feet = {"left-foot@ground", "right-foot@ground", "left-foot", "right-foot"}
+    rows = [p for p in poses if p["support"] and set(p["support"]) <= feet and len(p["support"]) == 2 and "pelvis" in p
+            and .9 <= p["pelvis"][1] < .975 and p.get("move") not in ("walk", "run") and not _LOW.search(p["name"])]
+    if len(rows) < 2:
+        return []
+    return [dict(kind="half_squat", between=None, frames=[p["frame"] for p in rows][:8], must=False, suggestedFrame=None,
+                 why=f"{len(rows)} upright poses have the pelvis at {min(p['pelvis'][1] for p in rows):.2f} to "
+                     f"{max(p['pelvis'][1] for p in rows):.2f} m. At 0.95 the knees bend by 43 degrees, so the person never "
+                     "stands up.",
+                 do="Use 0.99 to 1.0 times the body size for a relaxed stand, 0.97 at the widest point of a step. Lower only "
+                    "where the knees are meant to bend, and say so in the pose name.")]
+
+
 EVEN_SPREAD = .25  # of the gaps between poses; recipes acted out for real have .26 or more
 
 
@@ -460,7 +480,7 @@ def plan(args):
     poses = [_plain(p) for p in given]
     args = dict(args, poses=poses)
     validate(args)
-    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_types(args, poses)+_even(args, poses)
+    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_types(args, poses)+_even(args, poses)+_half_squat([dict(p, pelvis=[v/args.get("characterScale", 1.) for v in p["pelvis"]]) if "pelvis" in p else p for p in poses])
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))

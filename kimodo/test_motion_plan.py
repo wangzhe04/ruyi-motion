@@ -174,6 +174,25 @@ class PlanTest(unittest.TestCase):
         self.assertIn("crab_walk", walk("走过去"))
         self.assertNotIn("crab_walk", walk("持枪横移"))
 
+    def test_getting_up_leaves_no_foot_behind(self):
+        def rise(z, height=1.):
+            return "limb_left_behind" in kinds(plan([
+                pose(0, "lie with the foot planted", ["left-foot@ground", "pelvis@ground"], pelvis=[0, .12, 0]),
+                pose(30, "half up", ["left-foot@ground"], pelvis=[0, .5, z/2]),
+                pose(60, "up", ["left-foot@ground"], pelvis=[0, height, z])]))
+        self.assertFalse(rise(.35))
+        self.assertTrue(rise(1.))
+        self.assertTrue(rise(.35, 1.6))
+
+    def test_a_stand_that_never_straightens_is_named(self):
+        def stand(y, name="站着等", **more):
+            return "half_squat" in kinds(plan([pose(i*30, f"{name}{i}", GROUND, pelvis=[0, y, 0]) for i in range(3)], **more))
+        self.assertTrue(stand(.95))
+        self.assertFalse(stand(.99))
+        self.assertFalse(stand(.95, "屈膝准备"))
+        self.assertTrue(stand(1.06, characterScale=1.12))
+        self.assertFalse(stand(1.11, characterScale=1.12))
+
     def test_equal_gaps_are_named_except_in_walking_and_loops(self):
         def even(frames, **more):
             return "even_timing" in kinds(plan([pose(f, f"p{f}", GROUND) for f in frames], **more))

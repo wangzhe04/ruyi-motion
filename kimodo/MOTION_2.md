@@ -79,7 +79,7 @@
 
 ```json
 {"frames": 150, "types": ["interaction", "transition"], "poses": [
-  {"frame": 0, "name": "车外站立", "support": ["left-foot@ground", "right-foot@ground"], "pelvis": [0.45, 0.98, 0.05]},
+  {"frame": 0, "name": "车外站立", "support": ["left-foot@ground", "right-foot@ground"], "pelvis": [0.45, 0.99, 0.05]},
   {"frame": 45, "name": "右脚先进，低头", "support": ["left-foot@ground", "right-foot@car"], "pelvis": [0.12, 0.84, -0.02]},
   {"frame": 75, "name": "臀部落座", "support": ["pelvis@seat", "left-foot@ground", "right-foot@car"], "pelvis": [-0.34, 0.62, -0.08]},
   {"frame": 105, "name": "左脚收进来", "support": ["pelvis@seat", "left-foot@car", "right-foot@car"], "pelvis": [-0.5, 0.6, -0.08]}
@@ -719,7 +719,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 完整的长动作不用从零写。`motion_guide {"example":"enter-driver-seat-car"}` 和 `exit-driver-seat-car` 返回开门上车、下车关门的整份请求，含会动的车门、障碍物和接触时段，已在 Godot 和 UE 5.9 的角色上看过画面。改位置和尺寸即可套用，先后顺序和快慢尽量保留。配方里有 `example` 字段的都有这样的范例。
 
-坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高约 1.0，写成 0.96 时膝盖已经弯了将近 40 度，坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。这与 `motion_compose.targets` 使用的腕关节、踝关节不同，数值不能互抄。
+坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高约 1.0，写成 0.96 时膝盖已经弯了将近 40 度，看起来像一直半蹲（`motion_plan` 的 `half_squat` 和 `warnings` 里的 `never stands up` 会提醒），坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。这与 `motion_compose.targets` 使用的腕关节、踝关节不同，数值不能互抄。
 
 ### 怎样规划姿势
 
