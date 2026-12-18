@@ -18,6 +18,11 @@ TOE_UP, TOE_AHEAD, HEEL, ANKLE = .0204, .1323, .055, .071
 EASY = .06
 # Degrees a leg joint may turn in one frame before another plan is worth a look. An ordinary step stays below 25.
 WHIP = 32.
+# Metres between the middle lines of the two feet below which the shoes would pass through each other, and degrees a
+# step on the spot may turn.
+APART, PIVOT = .08, 50.
+# Below this one leg is seen inside the other. Two shins are about this thick.
+CROSSED = .035
 # The body travels, but not on planned steps. Its feet come along.
 CARRIED = ("run", "jump", "slide", "fall", "ride")
 BOTH = ("left-foot@ground", "right-foot@ground")
@@ -258,7 +263,7 @@ def _order(path, feet, free, last, more=0, flip=False):
             return n, [(OTHER[lead], 0., path.mark(1/(2*n+1)))]+[
                 (s, path.mark((k//2+1)/n), path.mark((k+2)/(2*n+1))) for k, s in enumerate(order)]
         return n, [(s, path.mark((k//2+1)/n), path.mark((k+1)/(2*n))) for k, s in enumerate(order)]
-    n = max(1, math.ceil(float(path.effort.sum())-.3))
+    n = max(1, math.ceil(float(path.effort.sum() if path.distance >= .1 else path.turned.sum()/PIVOT)-.3))
     path.steps(n)
     while path.longest > (.6 if n == 1 else STRIDE):             # A single step starts and ends at rest.
         n += 1
@@ -270,7 +275,11 @@ def _order(path, feet, free, last, more=0, flip=False):
     elif path.distance >= .1:
         # The foot behind goes first. From a stand it is the one on the inside of the turn.
         first = "left" if path.faces(1./n)-path.faces(0.) > 12 else "right"
-        if abs(ahead("left")-ahead("right")) > .03:
+        off, left, change = _wrap(path.heading-path.yaw[0]), _wrap(path.heading-path.yaw[-1]), path.yaw[-1]-path.yaw[0]
+        if abs(off) > 45 and abs(change) > 25 and (abs(left) < abs(off)-20 or off*change > 0 and abs(off) < 135):
+            # Who turns into a new way opens with the foot on that side. The other one would have to cross over.
+            first = "left" if change > 0 else "right"
+        elif abs(ahead("left")-ahead("right")) > .03:
             first = min(SIDES, key=ahead)
     else:
         first = "left" if path.yaw[-1] > path.yaw[0] else "right"
@@ -310,28 +319,96 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=()):
             on = [row["side"] for row in steps if row["land"]["land"] <= frame]
             if (on[-1] if on else OTHER[steps[0]["side"]] if steps else side) != side:
                 unmet.append(frame)
-        deep, whip = max(0., tracks["deepest"]-EASY), max(0., _whip(scene, path, tracks)-WHIP)
-        # A little deeper looks better than a leg that whips around.
-        cost = (bool(hurry), round(max(0., tracks["deepest"]-MAX_DROP), 2), math.ceil(whip/5), round(deep, 2), len(unmet), more, flip)
+        whip, room = _legs(scene, path, tracks)
+        deep, whip, tight = max(0., tracks["deepest"]-EASY), max(0., whip-WHIP), max(0., APART-room)
+        # A little deeper looks better than a leg that whips around or a foot inside the other.
+        cost = (bool(hurry), round(max(0., tracks["deepest"]-MAX_DROP), 2), math.ceil(whip/5)+math.ceil(tight/.015), round(deep, 2),
+                len(unmet), more, flip)
         if best is None or cost < best[0]:
-            best = cost, (tracks, swings, hurry, unmet)
-        if hurry and not more and not flip or not deep and not whip and not unmet:
+            best = cost, (tracks, swings, hurry, unmet, room)
+        if hurry and not more and not flip or not (deep or whip or tight or unmet):
             break
     return best[1]
 
 
-def _whip(scene, path, tracks):
-    """Most degrees that a hip, knee or ankle turns from one frame to the next on these tracks."""
+def _lines(track):
+    """Twelve points on the middle line of a foot, from heel to toe tip, for every row of x, height, z, yaw and pitch."""
     import numpy as np
-    from motion_keys_solve import angles, body, foot_height, inv
+    x, low, z, yaw, roll = np.asarray(track, float).T
+    along, turn = np.linspace(-HEEL, TOE_AHEAD+.066, 12), np.radians(yaw)
+    # A rolling foot stays on its toes or on its heel, so only its other end rises.
+    rise = np.maximum(0., np.where(roll[:, None] > 0, TOE_AHEAD-along, along+HEEL)*np.sin(np.radians(np.abs(roll)))[:, None])
+    return np.stack((x[:, None]+along*np.sin(turn)[:, None], low[:, None]+rise, z[:, None]+along*np.cos(turn)[:, None]), axis=-1)
+
+
+def _gap(one, other):
+    """Least distance between the middle lines of two feet in every frame."""
+    import numpy as np
+    return np.linalg.norm(_lines(one)[:, :, None]-_lines(other)[:, None], axis=-1).min(axis=(1, 2))
+
+
+def _aside(foot, others, facing):
+    """A landing that keeps clear of where the other foot stands, as little further out as that takes."""
+    import numpy as np
+    row = lambda f: [f["place"][0], f["height"], f["place"][1], f["yaw"], 0.]  # noqa: E731
+    sign, a, best = SIDES[foot["side"]], math.radians(facing), None
+    for out in np.arange(0., .13, .01):
+        moved = dict(foot, place=(foot["place"][0]+sign*out*math.cos(a), foot["place"][1]-sign*out*math.sin(a)))
+        room = min((float(_gap([row(moved)], [row(o)])[0]) for o in others), default=1.)
+        if best is None or room > best[0]+.004:
+            best = room, moved
+        if room >= APART+.02:
+            break
+    return best[1]
+
+
+def _around(swings, feet):
+    """A foot that swings past the standing one goes around it, as little as that takes."""
+    import numpy as np
+    for row in swings:
+        side, a, b = row["side"], row["leave"]["lift"], row["land"]["land"]
+        if b < a+4:
+            continue
+        mine, other = feet[side][a:b+1], feet[OTHER[side]][a:b+1]
+        room = float(_gap(mine, other).min())
+        if room >= APART:
+            continue
+        way = (mine[-1]-mine[0])[[0, 2]]
+        if np.hypot(*way) < .05:
+            way = np.array([math.cos(math.radians(mine[0, 3])), -math.sin(math.radians(mine[0, 3]))])[::-1]*[1., -1.]
+        out, u = np.array([-way[1], way[0]])/np.hypot(*way), np.linspace(0., 1., b-a+1)
+        # The arc may be widest early, in the middle or late in the swing. It starts and ends without a jerk.
+        bumps = [np.sin(np.pi*u**skew)**1.5 for skew in (1., .7, 1.4)]
+        best = room, 0.*u
+        for far in np.arange(.02, .23, .02):
+            for bump in bumps:
+                for size in (far, -far):
+                    tried = mine.copy()
+                    tried[:, [0, 2]] += (size*bump)[:, None]*out
+                    now = float(_gap(tried, other).min())
+                    if now > best[0]+.004:
+                        best = now, size*bump
+            if best[0] >= APART:
+                break
+        mine[:, [0, 2]] += best[1][:, None]*out
+
+
+def _legs(scene, path, tracks):
+    """Most degrees that a hip, knee or ankle turns from one frame to the next, and the least room between the lower legs."""
+    import numpy as np
+    from motion_keys_solve import SIDES as LEGS, angles, apply, body, foot_height, inv
     span = slice(int(path.frames[0]), int(path.frames[0])+len(tracks["pelvis"]))
-    pelvis, local, most = body(tracks["heading"], *scene.goal[span, 1:].T), scene.base_r[span], 0.
+    pelvis, local, most, shins = body(tracks["heading"], *scene.goal[span, 1:].T), scene.base_r[span], 0., []
     for side, track in tracks["feet"].items():
         foot, target = body(track[:, 3], track[:, 4]), track[:, :3].copy()
         target[:, 1] += foot_height(foot, track[:, 4])
-        top, mid, _, _ = scene.limb_leg(side, local, pelvis, tracks["pelvis"]).solve(target, np.zeros(len(track)), 1.)
+        limb = scene.limb_leg(side, local, pelvis, tracks["pelvis"])
+        top, mid, ankle, _ = limb.solve(target, np.zeros(len(track)), 1.)
         most = max(most, *(float(angles(r).max()) for r in (inv(pelvis) @ top, inv(top) @ mid, inv(mid) @ foot)))
-    return most
+        knee = limb.origin+apply(top, scene.rest[LEGS[side]["leg"][1]])
+        shins.append(knee[:, None]+(ankle-knee)[:, None]*np.linspace(0., 1., 12)[:, None])
+    room = float(np.linalg.norm(shins[0][:, :, None]-shins[1][:, None], axis=-1).min())
+    return most, min(room, float(_gap(tracks["feet"]["left"], tracks["feet"]["right"]).min()))
 
 
 def _plan(scene, path, feet, final, free, last, ground, n, falls):
@@ -348,9 +425,12 @@ def _plan(scene, path, feet, final, free, last, ground, n, falls):
         size, a = math.hypot(x, z), math.radians(facing)
         return (x*math.sin(a)+z*math.cos(a))/max(size, .006)
 
-    def target(side, q):
+    def target(side, q, before):
         (x, _, z), facing = path.where(q), path.faces(q)
         wide = SIDES[side]*(WIDTH-(WIDTH-TRACK)*min(1., abs(towards(path.when(q), facing))))
+        # In a turn the inner foot opens further and the outer one does not come all the way round, or their toes meet.
+        turn = facing-path.faces(before)
+        facing += math.copysign(min(17., .6*max(0., abs(turn)-20)), turn*SIDES[side])*SIDES[side]
         a = math.radians(facing)
         return _foot((x+wide*math.cos(a), z-wide*math.sin(a)), ground, facing+5*SIDES[side])
     lands = []
@@ -382,7 +462,11 @@ def _plan(scene, path, feet, final, free, last, ground, n, falls):
         leave.update(lift=max(since+1, leave["land"]+1, land-swing), over=since)
         if free and not k and leave["height"] > ground+.04:
             leave.update(lift=wait+1, roll=leave["pitch"])           # It is in the air already.
-        foot = dict(final[side]) if k >= len(falls)-(1 if last else 2) else target(side, place)
+        ends = len(falls)-(1 if last else 2)
+        foot = dict(final[side]) if k >= ends else target(side, place, falls[k-1][1] if k else 0.)
+        if k < ends:
+            others = [stances[OTHER[side]][-1]]+([final[OTHER[side]]] if k+1 >= ends else [])
+            foot = _aside(dict(foot, side=side), others, path.faces(place))
         ahead = towards(land, foot["yaw"])
         size = min(1., math.dist(path.where(place)[[0, 2]], path.where(falls[k-1][1] if k else 0.)[[0, 2]])/.5)
         flat = max(0, min(FLATTEN, end-land-1)) if not foot["pitch"] else 0
@@ -483,6 +567,7 @@ def _tracks(scene, path, where, stances, swings, closing):
             part[short] += 1.
         pitch[since:] = np.maximum.accumulate(part)
     feet = {s: _swung(swings, s, [(stance, pitch) for side, stance, pitch in rows if side == s], count) for s in SIDES}
+    _around(swings, feet)
     for s, track in feet.items():
         asked = np.maximum(asked, need(s, np.arange(count), *track[:, :3].T, track[:, 4]))
     drop = _bob(asked, low, high, end)
@@ -712,12 +797,15 @@ def expand(args, scene=None):
                  for s, v in SIDES.items()}
         last = _alone(rows[-1])
         wishes = [(row["frame"]-first, _alone(row)) for row in rows[1:-1] if _alone(row)]
-        gait, swings, hurry, unmet = _gait(
+        gait, swings, hurry, unmet, room = _gait(
             scene, path, {s: _near(stand[s], path.yaw[0]) for s in SIDES}, final, _alone(rows[0]), last, ground, wishes)
         steps = [row for row in swings if "rest" not in row]
         if hurry:
             notes.append(f"{hurry[0]} steps do not fit {between} ({path.distance*args.get('characterScale', 1.):.1f} m, {path.turned.sum():.0f} degrees). "
                          f"Give it about {hurry[1]} frames.")
+        if room < CROSSED:
+            notes.append(f"One leg passes through the other {between}, because the body turns while it travels another way. "
+                         "Turn on the spot first with move=turn, then walk where it faces.")
         for frame in unmet:
             side = dict(wishes)[frame]
             notes.append(f"The steps {between} pass frame {first+frame} on the {OTHER[side]} foot, not on the {side} one as asked. "

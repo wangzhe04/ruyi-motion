@@ -288,6 +288,39 @@ class ReviewTests(KeyTests):
             with self.subTest(frames=frames, metres=far):
                 self.walked(pose(0, move="walk"), pose(frames, z=far, yaw=180.), joint=32., upright=solver.MAX_DROP)
 
+    def legs(self, tracks):
+        """Least distance between the middle lines of the two lower legs with their feet."""
+        u, lines = np.linspace(0, 1, 15)[:, None], []
+        for side in LEG:
+            x = tracks["posed_joints"]
+            mid, ankle, toe = x[:, LEG[side][1]], x[:, LEG[side][2]], x[:, solver.SIDES[side]["toe"]]
+            tip = toe+.5*(toe-ankle)
+            lines.append(np.concatenate([mid[:, None]+(ankle-mid)[:, None]*u, ankle[:, None]+(tip-ankle)[:, None]*u], axis=1))
+        return float(np.linalg.norm(lines[0][:, :, None]-lines[1][:, None], axis=-1).min())
+
+    def test_turning_feet_do_not_pass_through_each_other(self):
+        for yaw, frames in ((90, 30), (120, 45), (135, 45), (180, 60), (270, 90)):
+            for way in (1, -1):
+                for end in ENDS:
+                    with self.subTest(yaw=way*yaw, end=end):
+                        _, tracks = self.walked(pose(0, move="turn"), pose(frames, yaw=way*yaw, end=end))
+                        self.assertGreater(self.legs(tracks), .075)
+
+    def test_walks_that_turn_keep_their_legs_apart(self):
+        for name, poses in (("away to the side", (pose(0, move="walk"), pose(80, x=1.5, yaw=90.))),
+                            ("round at the end", (pose(0, move="walk"), pose(90, z=2., yaw=180.))),
+                            ("a corner", (pose(0, move="walk"), pose(50, z=1.5, move="walk"), pose(100, 1.5, 1.5, 90.))),
+                            ("turn, then walk", (pose(0, move="turn"), pose(60, yaw=180., move="walk"), pose(115, z=-1.5, yaw=180.)))):
+            with self.subTest(name):
+                keys, tracks = self.walked(*poses, upright=solver.MAX_DROP)
+                self.assertGreater(self.legs(tracks), .06)
+                self.assertFalse([text for text in keys["warnings"] if "passes through" in text])
+
+    def test_legs_that_have_to_cross_are_told(self):
+        result, _, tracks = self.author(poses=[pose(0, move="walk"), pose(85, 1.06, -1.06, 135.)])
+        self.assertLess(self.legs(tracks), .04)
+        self.assertTrue(any("One leg passes through the other" in text for text in result["keys"]["warnings"]))
+
     def test_a_turn_back_on_the_spot_stops_between(self):
         _, tracks = self.walked(pose(0, move="turn"), pose(40, yaw=90., move="turn"), pose(80, yaw=0.))
         for side in LEG:
