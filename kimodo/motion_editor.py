@@ -636,6 +636,9 @@ def deliver(job, args, progress):
                                            + ("" if abs(size-1) < .03 else
                                            f" The character is {size:.2f} times the reference. Touching objects of fixed "
                                            f"size needs a master authored with characterScale {size:.2f}."))
+        if engine == "ue" and "hands" in reloaded:
+            # Palms against the places they touch or hold in the master, as the engine plays them.
+            editor["hands"] = [dict(row, passed=row["missedFrames"] == 0) for row in reloaded["hands"]]
         if verify_only:
             editor["verifyOnlyId"] = ident
         if "rig" in grant:

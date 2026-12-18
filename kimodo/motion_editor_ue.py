@@ -46,6 +46,8 @@ def execute():
     packet = json.loads((tmp / "motion.ue.json").read_text("utf8"))
     size = trusted["proportion"](trusted["reference"](mesh)[1], dict(zip(packet["names"], packet["referenceCm"])))
     result = dict(phase=phase, frames=frames, tracks=len(tracks), posesVerified=True, points=points, scale=size)
+    if hands := trusted["check_hands"](sequence, mesh, packet):
+        result["hands"] = hands
     (tmp / (phase + ".json")).write_text(json.dumps(result), "utf8")
 
 

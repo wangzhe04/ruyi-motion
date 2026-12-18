@@ -20,6 +20,7 @@ LIMBS = {"leftHand": "left-hand", "rightHand": "right-hand", "leftFoot": "left-f
 SPACES = ("world", "pelvis", "chest")
 # Measured tolerances of the delivered file. A target is the palm centre or the sole under the ankle.
 TARGET, PIN = .02, .01
+FACE = .3                                     # metres. A wrist this close to the head belongs to it, as in a salute.
 
 
 def _number(low, high, kind="number", **more):
@@ -377,10 +378,28 @@ def keyframe(job, args, progress):
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground, contact_source="authored_and_measured"),
                   profile=motion_profile(values, sk, FPS), keys=keys)
+    if hands := hand_windows(args, keys["contacts"], values, sk):
+        report["hands"] = hands
     if "objects" in args:
         save(job / "objects.json", solver.object_report(args["objects"], frames))
     export(job, motion, sk, report, progress, unreal=unreal, blender=args.get("blender", False))
     return report
+
+
+def hand_windows(args, contacts, data, sk):
+    """Frames in which a hand touches or holds a place in the scene. Places on the own body go with the body."""
+    import numpy as np
+    rows, xyz = [row for row in contacts if row["joint"].endswith("hand")], data["posed_joints"]
+    for row in args["poses"]:
+        for key, joint in LIMBS.items():
+            space = row.get(key, {}).get("space", "world")
+            if not joint.endswith("hand") or "position" not in row.get(key, {}) or space in ("pelvis", "chest"):
+                continue
+            frame, names = row["frame"], sk.bone_order_names
+            head, hand = (xyz[frame, names.index(name)] for name in ("Head", key[:-4].capitalize()+"Hand"))
+            if space != "world" or np.linalg.norm(head-hand) > FACE:
+                rows.append(dict(joint=joint, startFrame=frame, endFrame=frame+1))
+    return [{k: row[k] for k in ("joint", "startFrame", "endFrame")} for row in rows]
 
 
 def assess(asked, args, notes, data, sk, base, sourced, detours):

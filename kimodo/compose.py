@@ -18,6 +18,7 @@ from plugin import read, save, source
 
 FPS = 30
 MAX_FRAMES = 3600
+HAND_FADE = 12                                # frames in which an imported hand comes to its place and leaves it
 SMPL_NAMES = ("Hips LeftLeg RightLeg Spine1 LeftShin RightShin Spine2 LeftFoot RightFoot Chest "
               "LeftToeBase RightToeBase Neck1 LeftShoulder RightShoulder Head LeftArm RightArm "
               "LeftForeArm RightForeArm LeftHand RightHand").split()
@@ -404,6 +405,8 @@ def compose(job, args, progress):
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))
+    if hands := carried_hands(args, edits, seams, frames):
+        report["hands"] = hands
     if time_map is not None:
         report["timeMap"] = time_map
     if loop:
@@ -447,6 +450,51 @@ def compose(job, args, progress):
     return report
 
 
+def carried_hands(args, edits, seams, frames):
+    """Frame windows in which a hand has a place: asked for here, or in the receipts of the edited clips."""
+    from plugin import HOME
+    from motion_hyperlink import checked_status
+    rows = [dict(joint=t["joint"], startFrame=t["frame"], endFrame=t["frame"]+1) for t in args.get("targets", ())]
+    rows += [dict(joint=c["joint"], startFrame=c.get("startFrame", 0), endFrame=c.get("endFrame", frames))
+             for c in args.get("scene", ()) if c["mode"] == "contact"]
+    ends = [seam["startFrame"] for seam in seams]+[frames]
+    for i, clip in enumerate(edits):
+        parts = Path(clip["source"]).parts
+        job = HOME / "jobs" / parts[1] if len(parts) == 3 and parts[0] == "jobs" else None
+        if job is None or parts[2] != "motion.npz" or not (job / "status.json").is_file():
+            continue
+        # Inside a blend the hand already leaves for the next clip.
+        start, rate = seams[i-1]["startFrame"] if i else 0, FPS/clip["sourceFps"]
+        first = start+(seams[i-1]["frames"] if i else 0)
+        for row in checked_status(job, read(job / "status.json")).get("result", {}).get("hands", ()):
+            a, b = (start+round((row[key]-clip["startFrame"])*rate) for key in ("startFrame", "endFrame"))
+            rows.append(dict(joint=row["joint"], startFrame=max(first, a), endFrame=min(ends[i], b)))
+    return [row for row in rows if row["joint"].endswith("-hand") and row["startFrame"] < row["endFrame"]]
+
+
+def hand_goals(motion, names, windows):
+    """The palms of the master, and how much each frame asks for them: fully in the windows, less and less around them.
+
+    Between two windows close to each other the palms are followed too, so that the hand does not swing out and back.
+    """
+    from motion_keys_solve import SIDES, ease
+    rows = []
+    for side, spec in SIDES.items():
+        spans = sorted((w["startFrame"], w["endFrame"]) for w in windows if w["joint"] == side+"-hand")
+        if not spans:
+            continue
+        hand, t = names.index(side.capitalize()+"Hand"), np.arange(len(motion["root_positions"]))
+        weight, until = np.zeros(len(t)), None
+        for a, b in spans:
+            if until is not None and a-until < 2*HAND_FADE:
+                weight[until:a] = 1.
+            weight = np.maximum(weight, ease(1.-np.maximum(a-t, t-b+1)/HAND_FADE))
+            until = max(b, until or 0)
+        turned = motion["global_rot_mats"][:, hand].numpy().astype(float)
+        rows.append((side, spec["palm"], motion["posed_joints"][:, hand].numpy()+turned @ spec["palm"], weight))
+    return rows
+
+
 def packet(job, motion, sk, report):
     # Source +X left, +Y up, +Z forward -> UE mannequin +X left, +Y forward, +Z up (cm).
     axes = [0, 2, 1]
@@ -459,5 +507,10 @@ def packet(job, motion, sk, report):
                 names=SMPL_NAMES if len(rest) == 22 else sk.bone_order_names,
                 referenceCm=((rest-rest[0])*100).tolist(), pelvisCm=(root*100).tolist(),
                 rotations=quat.round(8).tolist())
+    start = motion["root_positions"].numpy()[0]*[1., 0., 1.]
+    if hands := [dict(side=side, palmCm=(palm[axes]*100).tolist(), goalCm=((at-start)[:, axes]*100).round(3).tolist(),
+                      weight=weight.round(4).tolist())
+                 for side, palm, at, weight in hand_goals(motion, data["names"], report.get("hands", ()))]:
+        data["hands"] = hands
     (job / "motion.ue.json").write_text(json.dumps(data, allow_nan=False, separators=(",", ":")), "utf8")
     shutil.copyfile(Path(__file__).with_name("unreal_import.py"), job / "Import_Ruyi.py")
