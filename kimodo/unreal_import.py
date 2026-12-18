@@ -247,6 +247,9 @@ def reach(rot, arm, start, places, help):
         turn = blend(IDENTITY, follow(shoulder, a+b, away, SHRUG), help)
         rot[clavicle], shoulder = mul(turn, rot[clavicle]), apply(turn, shoulder)
     straight = sub(away, shoulder)
+    # A place inside the shoulder has no direction, nor has an arm folded onto itself. They keep the one of the upper arm.
+    line = line if size(line) > .01*(a+b) else elbow
+    straight = straight if size(straight) > .01*(a+b) else line
     way, turn = unit(straight), swing(line, straight)
     distance = within(size(straight), (a+b)*FOLDED, (a+b)*STRAIGHT)
     elbow, end = apply(turn, elbow), apply(turn, end)

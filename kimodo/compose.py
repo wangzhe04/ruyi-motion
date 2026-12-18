@@ -405,7 +405,7 @@ def compose(job, args, progress):
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))
-    if hands := carried_hands(args, edits, seams, frames):
+    if hands := carried_hands(args, edits, seams, frames, time_map):
         report["hands"] = hands
     if time_map is not None:
         report["timeMap"] = time_map
@@ -450,8 +450,13 @@ def compose(job, args, progress):
     return report
 
 
-def carried_hands(args, edits, seams, frames):
+def carried_hands(args, edits, seams, frames, time_map=None):
     """Frame windows in which a hand has a place: asked for here, or in the receipts of the edited clips."""
+    import math
+    when = None
+    if time_map and time_map["status"] == "applied":
+        from motion_time_map import curve
+        when = curve(args["timeMap"], frames)[0]
     from plugin import HOME
     from motion_hyperlink import checked_status
     rows = [dict(joint=t["joint"], startFrame=t["frame"], endFrame=t["frame"]+1) for t in args.get("targets", ())]
@@ -467,7 +472,10 @@ def carried_hands(args, edits, seams, frames):
         start, rate = seams[i-1]["startFrame"] if i else 0, FPS/clip["sourceFps"]
         first = start+(seams[i-1]["frames"] if i else 0)
         for row in checked_status(job, read(job / "status.json")).get("result", {}).get("hands", ()):
-            a, b = (start+round((row[key]-clip["startFrame"])*rate) for key in ("startFrame", "endFrame"))
+            # The first output frame at or after a source frame. Retimed clips say themselves what each frame shows.
+            a, b = (start+(math.ceil((row[key]-clip["startFrame"])*rate-1e-9) if when is None
+                           else int(np.searchsorted(when, row[key]-(key == "endFrame")+1e-9*(key == "endFrame"), "right" if key == "endFrame" else "left")))
+                    for key in ("startFrame", "endFrame"))
             rows.append(dict(row, startFrame=max(first, a), endFrame=min(ends[i], b)))
     return [row for row in rows if row["joint"].endswith("-hand") and row["startFrame"] < row["endFrame"]]
 
@@ -486,6 +494,7 @@ def hand_goals(motion, names, rest, report, axes=(0, 1, 2)):
     turned, xyz = (np.asarray(motion[key], dtype=float) for key in ("global_rot_mats", "posed_joints"))
     at, t, axes = {name: i for i, name in enumerate(names)}, np.arange(len(xyz)), list(axes)
     start, rows = xyz[0, 0]*[1., 0., 1.], []
+    both = [sum(np.asarray(rest[at[side+name]], float) for side in ("Left", "Right"))/2 for name in ("Leg", "Arm")]
 
     def middle(name, bone):
         """The point between two joints, as if it were fixed to a bone."""
@@ -525,7 +534,7 @@ def hand_goals(motion, names, rest, report, axes=(0, 1, 2)):
             trunk = chest-hips
             high = ((palm-hips)*trunk).sum(1)/(trunk*trunk).sum(1)
             row["body"] = dict(weight=weight.round(4).tolist(), chest=ease((high-.2)/.6).round(4).tolist(),
-                               trunkCm=float(np.linalg.norm(trunk[0])*100),
+                               trunkCm=float(np.linalg.norm(both[1]-both[0])*100),
                                hipsCm=flat(((palm-hips)[:, None] @ turned[:, at["Hips"]])[:, 0]),
                                chestCm=flat(((palm-chest)[:, None] @ turned[:, at["Chest"]])[:, 0]))
         if len(row) > 2:

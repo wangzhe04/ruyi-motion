@@ -334,6 +334,40 @@ class HandTests(unittest.TestCase):
         self.assertNotIn("hands", report)
         self.assertNotIn("hands", json.loads((job / "motion.ue.json").read_text("utf8")))
 
+    def test_places_follow_a_changed_timing(self):
+        status = dict(result=dict(hands=[dict(joint="left-hand", startFrame=30, endFrame=51)]))
+        (self.home / "jobs" / "timed").mkdir()
+        (self.home / "jobs" / "timed" / "status.json").write_text("{}", "utf8")
+        args = dict(timeMap=dict(startFrame=0, endFrame=90, keys=[dict(frame=50, sourceFrame=30.)]))
+        clip = dict(source="jobs/timed/motion.npz", startFrame=0, endFrame=90, sourceFps=30.)
+        with patch.object(link, "checked_status", return_value=status):
+            row, = compose.carried_hands(args, [clip], [], 90, dict(status="applied"))
+            kept, = compose.carried_hands(args, [clip], [], 90, dict(status="reverted"))
+            slow, = compose.carried_hands({}, [dict(clip, startFrame=19, sourceFps=60.)], [], 90)
+        from motion_time_map import curve
+        shown = curve(args["timeMap"], 90)[0]
+        self.assertEqual((row["startFrame"], kept["startFrame"], kept["endFrame"]), (50, 30, 51))
+        self.assertTrue(shown[row["endFrame"]-1] <= 50 < shown[row["endFrame"]])
+        # Output frame k shows source frame 19+2k, so frame 30 is first passed at 6 and 50 last shown before 16.
+        self.assertEqual((slow["startFrame"], slow["endFrame"]), (6, 16))
+
+    def test_a_place_in_the_shoulder_does_not_stop_the_import(self):
+        local, bind = mannequin()
+        arm = dict(bones=("clavicle_l", "upperarm_l", "lowerarm_l"), hand="hand_l", palm=ue.ZERO, hinge=(0., -1., 0.),
+                   offsets=[ue.apply(ue.inv(bind[a][1]), ue.sub(bind[b][0], bind[a][0])) for a, b in (
+                       ("clavicle_l", "upperarm_l"), ("upperarm_l", "lowerarm_l"), ("lowerarm_l", "hand_l"))])
+        start = bind["clavicle_l"][0]
+        for place in (bind["upperarm_l"][0], ue.add(bind["upperarm_l"][0], (1e-9, 0., 0.)), start):
+            rot = {name: q for name, (_, q) in bind.items()}
+            ue.reach(rot, arm, start, [(place, 1.)], 0)
+            self.assertTrue(all(math.isfinite(v) for q in rot.values() for v in q))
+
+    def test_a_bent_start_does_not_change_the_size_of_the_body(self):
+        rows = [self.packet(poses=[dict(frame=0, spine=dict(leanDegrees=lean)), dict(frame=30, leftHand=dict(space="pelvis", position=[.1, .1, .25]))])[0]
+                for lean in (0, 60)]
+        one, two = (next(row for row in packet["hands"] if row["side"] == "left")["body"]["trunkCm"] for packet in rows)
+        self.assertEqual(one, two)
+
 
 if __name__ == "__main__":
     unittest.main()
