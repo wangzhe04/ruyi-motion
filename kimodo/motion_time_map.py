@@ -7,7 +7,7 @@ TOLERANCE = 1.e-8
 LIMITS = ("maxRootStepMetres", "maxRootAcceleration", "maxHorizontalAcceleration", "peakRotationDegrees",
           "maxContactStepMetres", "maxContactDriftMetres", "maxContactPathMetres", "maxPenetrationMetres")
 ALLOWED = ("clips", "timeMap", "groundMetres", "expectedFrames", "blender", "unreal", "rootMotion",
-           "scene", "space", "biomechanics")
+           "scene", "space", "biomechanics", "craft")
 SCHEMA = dict(type="object", additionalProperties=False, required=["startFrame", "endFrame", "keys"],
               description="One complete human NPZ at 30 fps. Pin its hash and provide groundMetres. "
                           "Maps output frame to sourceFrame. Endpoints stay fixed. "
@@ -74,6 +74,10 @@ def validate(args, hashes=None):
             or not isinstance(clips[0], dict) or set(clips[0])-{"source", "sourceFps"}
             or clips[0].get("sourceFps", 30) != 30 or not clips[0].get("source", "").lower().endswith(".npz")):
         raise ValueError("Use timeMap on one complete 30 fps human NPZ, without other edits")
+    if "craft" in args:
+        from motion_craft import sources
+        if set(sources(args["craft"]))-{clips[0]["source"]}:
+            raise ValueError("With timeMap, craft can only name the timed source itself, e.g. as approved")
     if hashes is not None and set(hashes) != {clips[0]["source"]}:
         raise ValueError("Pin the timeMap source in expectedSources")
     ground = args.get("groundMetres")

@@ -8,7 +8,7 @@ from motion_hyperlink import audition_support
 MAX_PHASES = 8
 MAX_EVALUATIONS = 24
 HARD = ("criteria", "limits", "targets", "scene", "space")
-FIELDS = ("startFrame", "endFrame", "intent", "gesture", "hand", *HARD)
+FIELDS = ("startFrame", "endFrame", "intent", "gesture", "hand", "craft", *HARD)
 STATUS = ("failed", "inconclusive", "passed", "measured")
 
 
@@ -28,6 +28,10 @@ def schema(inputs, criteria):
         choices.append("gesture")
         optional = {"dependentRequired": {"hand": ["gesture"]},
                     "not": {"required": ["hand", "gesture"], "properties": {"gesture": {"const": "look-up"}}}}
+    if audition_support("motionCraft"):
+        from motion_craft import PHASE
+        options["craft"] = PHASE
+        choices.append("craft")
     if audition_support("singleStepIntent"):
         options["intent"] = dict(inputs["intent"], enum=[*inputs["intent"]["enum"], "step"],
                                  description="Use step for one complete single-foot transfer between double "
@@ -70,8 +74,8 @@ def validate(args):
     previous = 0
     for phase in phases:
         if (not isinstance(phase, dict) or set(phase)-set(FIELDS)
-                or not any(key in phase for key in ("intent", "gesture", *HARD))):
-            raise ValueError("Each phase needs a gesture, intent or explicit checks")
+                or not any(key in phase for key in ("intent", "gesture", "craft", *HARD))):
+            raise ValueError("Each phase needs a gesture, intent, craft types or explicit checks")
         if "gesture" in phase or "hand" in phase:
             if not audition_support("phaseGestures"):
                 raise ValueError("Gesture evidence is unavailable")
@@ -81,7 +85,12 @@ def validate(args):
         if (type(start) is not int or type(end) is not int or not previous <= start <= end-3 or end > 9600):
             raise ValueError("Phases must be ordered, non-overlapping and at least three frames long")
         previous = end
-        rules = {k: v for k, v in phase.items() if k not in ("startFrame", "endFrame")}
+        if "craft" in phase:
+            if not audition_support("motionCraft"):
+                raise ValueError("Craft notes are unavailable")
+            from motion_craft import validate as validate_craft
+            validate_craft(phase["craft"], phase=(start, end))
+        rules = {k: v for k, v in phase.items() if k not in ("startFrame", "endFrame", "craft")}
         if rules.get("intent") == "step":
             bounds = rules.get("criteria")
             if (not audition_support("singleStepIntent") or not isinstance(bounds, dict)
@@ -171,6 +180,8 @@ def evaluate(data, sk, rate, phases, *, estimated, ground, progress):
         if kind:
             import motion_gestures
             hand = phase.get("hand", "right")
+        if "craft" in phase:
+            import motion_craft
         row = dict(index=index, startFrame=start, endFrame=end)
         rows.append(row)
         if end > len(data["root_positions"]):
@@ -182,13 +193,16 @@ def evaluate(data, sk, rate, phases, *, estimated, ground, progress):
                 row["intent"] = motion_step.missing() if activity == "step" else missing(activity)
             if kind:
                 row["gesture"] = motion_gestures.missing(kind, hand, "window_outside_motion")
+            if "craft" in phase:
+                row["craft"] = motion_craft.missing(phase["craft"], "window_outside_motion", row["status"])
             continue
         window = {k: v[start:end] for k, v in data.items() if k != "foot_contacts"}
         window["foot_contacts"] = contact_mask(window["posed_joints"], sk, rate, ground)
         criteria = _local_criteria(phase.get("criteria", {}), start, end)
         values = _probe(window, sk, rate, criteria, activity, estimated=estimated, ground=ground, offset=start,
                         source=data)
-        report = analyze_tracks(window, sk, rate, dict(phase, groundMetres=ground), start)
+        plan = {k: v for k, v in phase.items() if k != "craft"}
+        report = analyze_tracks(window, sk, rate, dict(plan, groundMetres=ground), start)
         report["measurements"] = values
         gates = list(_gates(report, criteria))
         checks = {}
@@ -210,7 +224,23 @@ def evaluate(data, sk, rate, phases, *, estimated, ground, progress):
             row["intent"] = values["intent"]
         if kind:
             row["gesture"] = motion_gestures.measure(window, sk, rate, kind, hand=hand, start=start, estimated=estimated)
+        if "craft" in phase:
+            # The full motion stays available, so a wind-up or a landing is not cut at the phase edge.
+            notes = motion_craft.review(data, sk, rate, phase["craft"], ground=ground, scene=phase.get("scene"),
+                                        estimated=estimated, start=start, end=end)
+            row["_accents"] = motion_craft.accents(notes)
+            row["craft"] = motion_craft.compact(motion_craft.finish(notes, row["status"]), 2)
     return rows
+
+
+def accents(rows):
+    """Hits declared per phase. Taken out of the rows, they only inform the whole-clip style score."""
+    return [window for row in rows for window in row.pop("_accents", ())]
+
+
+def without_craft(phases):
+    """Timing trials recheck constraints. Notes on a discarded trial would help nobody."""
+    return [{k: v for k, v in phase.items() if k != "craft"} for phase in phases]
 
 
 def _worst(rows, key):
@@ -306,6 +336,11 @@ def verify(args, result):
                 verify_gesture(row.get("gesture"), phase, incomplete)
             elif "gesture" in row:
                 raise ValueError("Unexpected gesture evidence")
+            if "craft" in phase:
+                from motion_craft import verify as verify_craft
+                verify_craft(phase["craft"], row.get("craft"), row["status"])
+            elif "craft" in row:
+                raise ValueError("Unexpected craft notes")
         status = _summary(row["status"] for row in rows)
         if (item["checks"].get("phases") != status or item.get("phaseIntentStatus") != _worst(rows, "intent")
                 or item.get("phaseGestureStatus") != _worst(rows, "gesture")

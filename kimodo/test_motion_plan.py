@@ -100,6 +100,12 @@ class PlanTest(unittest.TestCase):
             with self.subTest(support), self.assertRaises(Exception):
                 plan([pose(0, "a", support)])
 
+    def test_an_engine_without_the_guide_still_starts(self):
+        from unittest.mock import patch
+        self.assertTrue(plugin.rlink.capabilities()["capabilities"]["motionPlan"])
+        with patch.object(plugin.rlink, "planner", return_value=False):
+            self.assertFalse(plugin.rlink.capabilities()["capabilities"]["motionPlan"])
+
     def test_read_only_deterministic_and_never_approval(self):
         self.assertEqual(plan(CAR), plan(CAR))
         self.assertTrue(plan(CAR)["readOnly"])

@@ -84,6 +84,11 @@ if audition_support(PINS):
         "Each key passes, fails or is inconclusive on its own; missing evidence never passes.")
 
 
+def _pin_source(args):
+    pins = args.get("criteria", {}).get(PINS) if isinstance(args.get("criteria"), dict) else None
+    return pins.get("source") if isinstance(pins, dict) else None
+
+
 def _number(value, rule):
     return (type(value) in (int, float) and rule["minimum"] <= value <= rule["maximum"]
             and (rule["type"] != "integer" or type(value) is int))
@@ -119,6 +124,14 @@ def validate(args):
             raise ValueError("Time map proposals are unavailable")
         from motion_time_suggestion import validate as validate_suggestion
         validate_suggestion(args)
+    if "craft" in args:
+        if not audition_support("motionCraft"):
+            raise ValueError("Craft notes are unavailable")
+        from motion_craft import sources as craft_sources, validate as validate_craft
+        validate_craft(args["craft"])
+        extra = set(craft_sources(args["craft"]))-set(motions)-{args.get("reference")}
+        if extra and len(extra | set(motions) | {_pin_source(args)} - {None}) > 12:
+            raise ValueError("Audition reads at most 12 clips including the other clips named in craft. Send fewer motions")
     if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
         raise ValueError("Use groundMetres for floor penetration")
     targets = args.get("targets", [])
@@ -355,7 +368,9 @@ def audition(job, args, progress):
     use_fidelity = bool(intent or phases or "reference" in args or SIX_POINT in criteria or PINS in criteria
                         or criteria.keys() & (_INTENT_RULES | _STEP_RULES))
     params = {k: args[k] for k in ("sourceFps", "groundMetres", "targets", "scene", "space", "limits",
-                                    "biomechanics", "loopMode") if k in args}
+                                    "biomechanics", "loopMode", "craft") if k in args}
+    if "craft" in args:
+        import motion_craft
     ref = None
     if "reference" in args:
         import motion_reference_profile as style
@@ -395,7 +410,8 @@ def audition(job, args, progress):
             phase_rows = motion_phases.evaluate(data, sk, rate, phases, estimated=estimated,
                                                 ground=args.get("groundMetres"), progress=progress)
         try:
-            report = (analyze_tracks(data, sk, rate, request, offset, probe=probe) if phases
+            report = (analyze_tracks(data, sk, rate, request, offset, probe=probe,
+                                     accents=motion_phases.accents(phase_rows)) if phases
                       else analyze(job, request, progress, persist=False, probe=probe))
         except TargetWindowError as exc:
             # Out-of-range target keys are candidate-specific. Never drop the
@@ -411,8 +427,11 @@ def audition(job, args, progress):
             if phases:
                 candidates[-1].update(frames=len(data["root_positions"]), fps=rate, joints=len(sk.bone_order_names))
                 motion_phases.attach(candidates[-1], phase_rows)
+            if "craft" in args:
+                candidates[-1]["craft"] = motion_craft.missing(args["craft"], "targets_outside_motion",
+                                                               candidates[-1]["status"])
             continue
-        if (any(name in params and name not in report for name in ("biomechanics", "scene", "space"))
+        if (any(name in params and name not in report for name in ("biomechanics", "scene", "space", "craft"))
                 or "loopMode" in params and "loop" not in report):
             raise ValueError("Missing audition evidence")
         if ref is not None:
@@ -426,6 +445,9 @@ def audition(job, args, progress):
             style.attach(row, comparison)
         if phases:
             motion_phases.attach(row, phase_rows)
+        if "craft" in args:
+            # Attached last. Nothing above this line and no ranking below it reads these notes.
+            row["craft"] = motion_craft.compact(motion_craft.finish(report["craft"], row["status"]))
         candidates.append(row)
     candidates.sort(key=_rank)
     accepted = [row for row in candidates if row["eligible"]]
@@ -455,13 +477,14 @@ def audition(job, args, progress):
             # Re-evaluate every requested constraint on one trial, without
             # loading another source, creating a job or changing the ranking.
             from motion_quality import analyze_tracks
-            analysis = analyze_tracks(trial, sk, rate, request, offset, probe=probe)
+            plan = {k: v for k, v in request.items() if k != "craft"}
+            analysis = analyze_tracks(trial, sk, rate, plan, offset, probe=probe)
             if ref is not None:
                 comparison = analysis["measurements"].pop("comparison")
             assessed = _compact(analysis, criteria, index, digest)
             if ref is not None:
                 style.attach(assessed, comparison)
-            stages = motion_phases.evaluate(trial, sk, rate, phases, estimated=estimated,
+            stages = motion_phases.evaluate(trial, sk, rate, motion_phases.without_craft(phases), estimated=estimated,
                                             ground=args["groundMetres"], progress=progress)
             motion_phases.attach(assessed, stages)
             return assessed

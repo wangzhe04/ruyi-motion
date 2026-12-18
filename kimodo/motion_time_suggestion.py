@@ -36,6 +36,10 @@ def validate(args, hashes=None):
             or not 0 < limit <= 1 or not 5 <= end-start <= MAX_WINDOW
             or not 0 <= start <= phase["startFrame"] < phase["endFrame"] < end <= 3600):
         raise ValueError("Include the stop and recovery in a window of up to 240 frames and allow up to one metre")
+    if "craft" in args:
+        from motion_craft import sources
+        if set(sources(args["craft"]))-set(args["motions"]):
+            raise ValueError("Ask for suggestTimeMap without other clips in craft")
     if hashes is not None:
         pins = args.get("criteria", {}).get("pinTargets", {}).get("source")
         names = args["motions"]+[n for n in (pins, args.get("reference")) if n is not None]
