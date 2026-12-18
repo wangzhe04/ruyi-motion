@@ -1,0 +1,9 @@
+{"group":"home","recipes":[{"id":"sit-chair","title":"坐到椅子上","aliases":["坐下","坐到椅子","sit down","sit on a chair"],"types":["interaction","transition"],"frames":75,
+"needs":["先背对椅子，小腿后侧几乎碰到椅沿","手里的东西先放下，或确定由哪只手拿着"],
+"objects":[{"name":"seat","size":"0.45 x 0.45 m","height":"0.45 m"}],
+"poses":[
+{"frame":0,"name":"背对椅子站稳","support":["left-foot@ground","right-foot@ground"],"pelvis":[0,0.96,0.35],"role":"start"},
+{"frame":20,"name":"上身前倾，臀部向后找椅面","support":["left-foot@ground","right-foot@ground"],"pelvis":[0,0.76,0.14],"role":"anticipation"},
+{"frame":38,"name":"臀部碰到椅面，腿还在控制下降","support":["left-foot@ground","right-foot@ground","pelvis@seat"],"pelvis":[0,0.56,0.02],"role":"contact"},
+{"frame":55,"name":"重量交给椅面，上身回正","support":["left-foot@ground","right-foot@ground","pelvis@seat"],"pelvis":[0,0.54,0],"role":"settle"}],
+"after":"坐稳，双脚仍在地上，双手可以用","mistakes":["没有转身就往后坐","上身一直竖直，直直往下掉","碰到椅面的同一帧全身冻结"],"variants":["有扶手时先一只手去找扶手","年长或很累时下降更慢，最后一段会落一下"]}]}

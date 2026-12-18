@@ -331,7 +331,8 @@ tool("motion_plan", "Read-only, immediate. Call FIRST for any action with object
      "changing supports or a strong accent. Give the planned key poses including those in between. Returns the missing "
      "poses, the recommended method and what to accept.",
      motion_plan.SCHEMA, ["poses"])
-tool("motion_guide", "Read-only, immediate. Short craft knowledge: what to key, starting values, how to check, what to "
+tool("motion_guide", "Read-only, immediate. actions: editable key-pose recipes with real durations for everyday actions. "
+     "topics: short craft knowledge, what to key, starting values, how to check, what to "
      "accept. motion_plan names the topics worth reading.", motion_plan.GUIDE_SCHEMA)
 tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "
      "target and recent imported assets. Optionally supply asset to recheck a delivered asset's current bytes. "

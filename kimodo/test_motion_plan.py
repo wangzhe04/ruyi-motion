@@ -1,6 +1,7 @@
 import unittest
 
 import motion_plan
+import motion_recipes
 import plugin
 
 GROUND = ["left-foot@ground", "right-foot@ground"]
@@ -64,6 +65,19 @@ class PlanTest(unittest.TestCase):
                        pose(30, "b", GROUND, pelvis=[0, .5, 0], yawDegrees=90, contacts=["left-hand@inner-handle"])])
         self.assertEqual(set(kinds(report)), {"height_jump", "big_turn", "contact_switch"})
 
+    def test_regrip_kick_and_ride(self):
+        def grip(span):
+            return plan([pose(0, "a", GROUND, contacts=["left-hand@collar"]),
+                         pose(span, "b", GROUND, contacts=["left-hand@sleeve"])])
+        self.assertFalse(grip(6)["ready"])
+        self.assertTrue(grip(20)["ready"])
+        kick = plan([pose(0, "wind up", ["left-foot@ground"], role="anticipation"),
+                     pose(8, "heel on door", ["left-foot@ground"], contacts=["right-foot@door"], role="peak"),
+                     pose(20, "down", GROUND, role="settle")], types=["burst", "interaction"])
+        self.assertTrue(kick["ready"], kick["gaps"])
+        bike = ["pelvis@saddle", "left-foot@pedal-left", "right-foot@pedal-right"]
+        self.assertTrue(plan([pose(i*20, f"r{i}", bike, pelvis=[0, 1, i*1.5], move="ride") for i in range(4)])["ready"])
+
     def test_hurried_changes_are_advice_only(self):
         report = plan([pose(0, "a", GROUND), pose(2, "b", GROUND, contacts=["right-hand@cup"])], types=["interaction"])
         self.assertTrue(report["ready"])
@@ -99,8 +113,9 @@ class PlanTest(unittest.TestCase):
         from runtime_payload import RUNTIME
         listed = plugin.call("motion_guide", {})["topics"]
         self.assertEqual([row["topic"] for row in listed], list(motion_plan.TOPICS))
-        self.assertEqual({"guide/"+t+".json" for t in motion_plan.TOPICS}, {n for n in RUNTIME if n.startswith("guide/")})
-        self.assertEqual({p.stem for p in motion_plan.GUIDE.iterdir()}, set(motion_plan.TOPICS))
+        self.assertEqual({"guide/"+t+".json" for t in motion_plan.TOPICS},
+                         {n for n in RUNTIME if n.startswith("guide/") and n.count("/") == 1})
+        self.assertEqual({p.stem for p in motion_plan.GUIDE.glob('*.json')}, set(motion_plan.TOPICS))
         for topic in motion_plan.TOPICS:
             row = plugin.call("motion_guide", dict(topics=[topic]))["topics"][0]
             with self.subTest(topic):
@@ -115,6 +130,38 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(plan(CAR, types=["interaction"])["read"], ["vehicle", "keyframing", "contact"])
         hit = plan([pose(0, "guard", GROUND), pose(20, "punch", GROUND, role="peak")], types=["burst"])
         self.assertEqual(hit["read"][0], "burst")
+
+    def test_hands_and_feet_cannot_stay_behind(self):
+        def rung(i, hand):
+            return pose(i*20, f"p{i}", [f"left-foot@rung{i+1}", f"right-foot@rung{i+1}", hand], pelvis=[0, 1+.3*i, 0])
+        stuck = plan([rung(i, "left-hand@ladder") for i in range(5)])
+        self.assertIn("limb_left_behind", kinds(stuck))
+        moved = plan([rung(i, f"left-hand@rung{i+5}") for i in range(5)])
+        self.assertNotIn("limb_left_behind", kinds(moved))
+        glide = plan([pose(i*20, f"g{i}", GROUND, pelvis=[0, 1, .4*i]) for i in range(5)])
+        self.assertIn("limb_left_behind", kinds(glide))
+        walk = plan([pose(i*20, f"w{i}", GROUND, pelvis=[0, 1, .4*i], move="walk") for i in range(5)])
+        self.assertEqual(kinds(walk), [])
+
+    def test_recipe_gives_time_and_poses(self):
+        self.assertEqual(motion_recipes.find("一个人走到餐椅前坐下")[0]["id"], "sit-chair")
+        self.assertEqual(motion_recipes.find("完全无关的内容"), [])
+        row = plugin.call("motion_guide", dict(actions=["坐到椅子上"]))
+        self.assertEqual(row["recipes"][0]["id"], "sit-chair")
+        self.assertNotIn("available", row)
+        missing = plugin.call("motion_guide", dict(actions=["量子纠缠"]))
+        self.assertEqual(missing["recipes"], [])
+        self.assertTrue(missing["available"])
+        quick = [dict(p, frame=round(p["frame"]*.4)) for p in row["recipes"][0]["poses"]]
+        report = plan(quick, frames=25, action="坐到椅子上")
+        self.assertIn("short_time", kinds(report))
+        self.assertEqual(report["recipes"][0]["id"], "sit-chair")
+
+    def test_every_shipped_recipe_is_complete(self):
+        for row in motion_recipes.recipes():
+            with self.subTest(row["id"]):
+                self.assertEqual(motion_recipes.check(row), [])
+                self.assertIn(row["id"], [r["id"] for r in motion_recipes.find(row["title"], 3)])
 
 
 if __name__ == "__main__":

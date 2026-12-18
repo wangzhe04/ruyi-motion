@@ -8,7 +8,7 @@ VERSION = "ruyi.motion.plan.v1"
 FPS = 30
 PARTS = ("left-foot", "right-foot", "left-hand", "right-hand", "pelvis")
 TYPES = ("functional", "everyday", "burst", "locomotion", "loop", "interaction", "additive", "transition", "multi")
-MOVES = ("walk", "run", "jump", "turn", "slide", "fall")
+MOVES = ("walk", "run", "jump", "turn", "slide", "fall", "ride")
 ROLES = ("start", "anticipation", "breakdown", "contact", "peak", "release", "settle", "hold", "end")
 GUIDE = Path(__file__).with_name("guide")
 TOPICS = ("method", "performance", "pose-design", "keyframing", "timing", "contact", "joints", "natural", "character",
@@ -17,11 +17,14 @@ _VEHICLE = {"car", "door", "seat", "sill", "wheel", "steering-wheel", "vehicle",
 _PLACE = re.compile(r"(left-foot|right-foot|left-hand|right-hand|pelvis)(@[a-z0-9][a-z0-9_-]{0,31})?")
 # Starting values for one adult between two consecutive key poses.
 TRAVEL_METRES, HEIGHT_METRES, TURN_DEGREES = .6, .4, 75.
+LIMB_METRES, SHORT_SHARE, REGRIP_FRAMES = .9, .6, 10
 CHANGE_MIN_FRAMES, CONTACT_LEAD_FRAMES, GAP_FRAMES = 6, 4, 60
 _NUMBER = dict(type="number", minimum=-10000, maximum=10000)
 _POINT = dict(type="array", minItems=3, maxItems=3, items=_NUMBER)
 _TEXT = dict(type="string", minLength=1, maxLength=160)
 SCHEMA = dict(
+    action=dict(type="string", minLength=1, maxLength=160, description="The action in one sentence, in the user's words. "
+                "Finds a recipe to compare the timing with."),
     frames=dict(type="integer", minimum=2, maximum=900, description="Total length at 30 fps."),
     types=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
                description="Every kind this action has. Their acceptance checks are merged."),
@@ -34,14 +37,19 @@ SCHEMA = dict(
                                 description="What carries the body, with the place: left-foot@ground, pelvis@seat, "
                                             "right-foot@car. [] only while airborne."),
                    contacts=dict(type="array", maxItems=2, uniqueItems=True,
-                                 items=dict(type="string", pattern="^(left|right)-hand@[a-z0-9][a-z0-9_-]{0,31}$"),
-                                 description="Hands holding or touching something, such as left-hand@door."),
+                                 items=dict(type="string", pattern="^(left|right)-(hand|foot)@[a-z0-9][a-z0-9_-]{0,31}$"),
+                                 description="Holding, touching or hitting without carrying the body: "
+                                             "left-hand@door, right-foot@door for a kick."),
                    pelvis=dict(_POINT, description="World metres, Y up."),
                    yawDegrees=dict(type="number", minimum=-3600, maximum=3600),
                    move=dict(type="string", enum=list(MOVES),
-                             description="How the body gets from this pose to the next, when it travels by steps or in the air."),
+                             description="How the body gets from this pose to the next, when it travels by steps, in the air, "
+                                         "or carried by something (ride)."),
                    role=dict(type="string", enum=list(ROLES)), purpose=_TEXT))))
-GUIDE_SCHEMA = dict(topics=dict(type="array", minItems=1, maxItems=3, uniqueItems=True,
+GUIDE_SCHEMA = dict(actions=dict(type="array", minItems=1, maxItems=2, uniqueItems=True,
+                                 items=dict(type="string", minLength=1, maxLength=160),
+                                 description="Action sentences or recipe ids. Returns editable key-pose recipes."),
+                    topics=dict(type="array", minItems=1, maxItems=3, uniqueItems=True,
                                 items=dict(type="string", enum=list(TOPICS)), description="Omit to list all topics."))
 ACCEPT = dict(
     functional="Readable at game distance, the exact function is shown, time from cue to the first readable pose.",
@@ -90,7 +98,7 @@ def _pair(a, b):
     """Missing poses between two consecutive key poses."""
     before, after, span, found = _sets(a), _sets(b), b["frame"]-a["frame"], []
     move = a.get("move")
-    travels = move in ("walk", "run", "slide")
+    travels = move in ("walk", "run", "slide", "ride")
     airborne = move in ("jump", "fall") or not a["support"] or not b["support"]
     held, next_held = _supports(a), _supports(b)
     changed = [p for p in PARTS if (p in held or p in next_held) and before.get(p) != after.get(p)]
@@ -126,13 +134,42 @@ def _pair(a, b):
     for part in touched:
         if part in before:
             add("contact_switch", f"{part} goes from {before[part]} straight to {after[part]}.",
-                f"Add a pose where {part} has let go and is on its way.")
+                f"Add a pose where {part} has let go and is on its way.", must=span < REGRIP_FRAMES)
         elif span < CONTACT_LEAD_FRAMES:
             add("contact_lead", f"{part} reaches {after[part]} in {span} frames.",
                 f"Plan the reach at least {CONTACT_LEAD_FRAMES} frames earlier.", must=False)
     if span > GAP_FRAMES and not travels and (changed or touched):
         add("long_gap", f"{span/FPS:.1f} s without a key pose although contacts change.",
             "Add the pose that decides the path of the body in between.", must=False)
+    return found
+
+
+def _stuck(poses):
+    """A part that carries the body at one place while the body has long moved on."""
+    found = []
+    for part in PARTS[:4]:
+        start = None
+        for i, pose in enumerate(poses):
+            place = _sets(pose).get(part) if part in _supports(pose) else None
+            moving = pose.get("move") == "ride" or part.endswith("foot") and pose.get("move") in (
+                "walk", "run", "slide", "jump", "fall")
+            if place is None or moving or "pelvis" not in pose or start and start[0] != place:
+                start = None
+            if place is None or moving or "pelvis" not in pose:
+                continue
+            if start is None:
+                start = (place, i)
+                continue
+            first = poses[start[1]]
+            gone = math.dist(first["pelvis"], pose["pelvis"])
+            if gone > LIMB_METRES:
+                found.append(dict(kind="limb_left_behind", between=[first["name"], pose["name"]],
+                                  frames=[first["frame"], pose["frame"]], must=True,
+                                  suggestedFrame=_between(first, pose),
+                                  why=f"{part} stays on {place} while the pelvis moves {gone:.2f} m.",
+                                  do=f"Add the pose where {part} lets go and takes its next place. Number the places, "
+                                     "for example rung1, rung2, when they differ."))
+                start = None
     return found
 
 
@@ -192,6 +229,19 @@ def _read(args, poses, method):
 
 def guide(args):
     """Short craft knowledge shipped with the engine. Starting points, not rules that override the request."""
+    if "actions" in args:
+        from motion_recipes import find, recipes
+        ids = {r["id"]: r for r in recipes()}
+        found = {text: [ids[text]] if text in ids else find(text, 2) for text in args["actions"]}
+        result = dict(schema="ruyi.motion.guide.v1", readOnly=True, recipes=list(
+            {r["id"]: r for rows in found.values() for r in rows}.values()),
+            use="Starting points for one adult. Change places, sides, timing and poses to fit this scene and character, "
+                "then call motion_plan.")
+        if not all(found.values()):
+            result["available"] = [dict(id=r["id"], title=r["title"]) for r in ids.values()]
+        if "topics" not in args:
+            return result
+        return result | dict(topics=guide(dict(topics=args["topics"]))["topics"])
     rows = {t: json.loads((GUIDE / (t+".json")).read_text("utf8")) for t in args.get("topics", TOPICS)}
     if "topics" in args:
         return dict(schema="ruyi.motion.guide.v1", readOnly=True, topics=list(rows.values()))
@@ -203,13 +253,21 @@ def plan(args):
     """Deterministic advice. An empty list means complete enough to block out, never that it will look good."""
     validate(args)
     poses = args["poses"]
-    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_types(args, poses)
+    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_types(args, poses)
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))
+    from motion_recipes import find
+    known = find(args["action"], 2) if "action" in args else []
+    span = args.get("frames", poses[-1]["frame"]+1)
+    if known and span < known[0]["frames"]*SHORT_SHARE:
+        gaps.append(dict(kind="short_time", between=None, frames=None, must=False, suggestedFrame=None,
+                         why=f"{span/FPS:.1f} s in total. People take about {known[0]['frames']/FPS:.1f} s for: {known[0]['title']}.",
+                         do="Give the slow parts their time, or say that it is hurried on purpose."))
     must = sum(row["must"] for row in gaps)
     keep, method = ("frame", "name", "support"), _method(args, poses, gaps)
     return dict(schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
+                recipes=[dict(id=r["id"], title=r["title"], frames=r["frames"]) for r in known],
                 method=method, read=_read(args, poses, method), accept={t: ACCEPT[t] for t in args.get("types", ())},
                 poses=[{k: p[k] for k in keep} | ({"pelvis": {"position": p["pelvis"]}} if "pelvis" in p else {})
                        for p in poses],
