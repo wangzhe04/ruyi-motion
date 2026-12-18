@@ -219,6 +219,38 @@ def _said_not_done(poses):
     return found
 
 
+_TURN = {1: re.compile(r"(?:身体|全身|骨盆|胯|髋|转身)[^，,。；;、]{0,4}(?:向|往|朝)?左[后前]?[侧回拧]?(?:转|拧)|(?:向|往|朝)左[后前]?[侧回拧]?(?:转|拧)|turns? (?:to the )?left"),
+         -1: re.compile(r"(?:身体|全身|骨盆|胯|髋|转身)[^，,。；;、]{0,4}(?:向|往|朝)?右[后前]?[侧回拧]?(?:转|拧)|(?:向|往|朝)右[后前]?[侧回拧]?(?:转|拧)|turns? (?:to the )?right")}
+_SHIFT = {1: re.compile(r"(?:重量|重心|体重)[^，,。；;、]{0,4}(?:移|压|落|放|换|交|转)[到向给在回]?(?:到|向)?左(?:脚|腿)|weight (?:on)?to (?:the )?left"),
+          -1: re.compile(r"(?:重量|重心|体重)[^，,。；;、]{0,4}(?:移|压|落|放|换|交|转)[到向给在回]?(?:到|向)?右(?:脚|腿)|weight (?:on)?to (?:the )?right")}
+_OTHER = re.compile(r"头|眼|脸|看|视线|肩|胸|上身|躯干|手|臂|腕|转回|回正|head|look|chest|shoulder|hand|arm")
+
+
+def _wrong_side(poses):
+    """Left and right in the name against the numbers. +yaw turns left, and at yaw 0 the left side is +X."""
+    found, side = [], {1: "left", -1: "right"}
+
+    def add(a, b, why, do):
+        found.append(dict(kind="wrong_side", between=[a["name"], b["name"]], frames=[a["frame"], b["frame"]], must=True,
+                          suggestedFrame=None, why=why, do=do))
+    for a, b in zip(poses, poses[1:]):
+        for clause in re.split(r"[，,。；;、]", b["name"]):
+            if "yawDegrees" in a and "yawDegrees" in b and not _OTHER.search(clause):
+                turn = (b["yawDegrees"]-a["yawDegrees"]+180) % 360-180
+                for sign in (1, -1):
+                    if _TURN[sign].search(clause) and -170 < turn*sign < -5:
+                        add(a, b, f"'{clause.strip()}' turns {side[sign]}, but yaw goes {turn:+.0f} degrees, which is {side[-sign]}.",
+                            "Positive yaw turns to the character's left. Correct the sign or the name.")
+            if "pelvis" in a and "pelvis" in b:
+                yaw = math.radians(b.get("yawDegrees", 0))
+                moved = (b["pelvis"][0]-a["pelvis"][0])*math.cos(yaw)-(b["pelvis"][2]-a["pelvis"][2])*math.sin(yaw)
+                for sign in (1, -1):
+                    if _SHIFT[sign].search(clause) and moved*sign < -.015 and not a.get("move") and not b.get("move"):
+                        add(a, b, f"'{clause.strip()}' puts the weight {side[sign]}, but the pelvis moves {abs(moved):.2f} m "
+                                  f"to the {side[-sign]}.", "The pelvis goes over the foot that carries. Correct x or the name.")
+    return found
+
+
 def _types(args, poses):
     """Beats that a type cannot do without."""
     roles, found = {p.get("role") for p in poses}, []
@@ -301,7 +333,7 @@ def plan(args):
     """Deterministic advice. An empty list means complete enough to block out, never that it will look good."""
     validate(args)
     poses = args["poses"]
-    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_types(args, poses)
+    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_types(args, poses)
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))

@@ -117,6 +117,21 @@ class PlanTest(unittest.TestCase):
         self.assertIn("said_not_done", kinds(plan(held+[pose(15, "左手松开杯子", GROUND, contacts=["left-hand@cup"])])))
         self.assertNotIn("said_not_done", kinds(plan(held+[pose(15, "左手抬起杯子", GROUND, contacts=["left-hand@cup"])])))
 
+    def test_left_and_right_must_agree_with_the_numbers(self):
+        def turn(name, yaw):
+            return kinds(plan([pose(0, "站稳", GROUND, yawDegrees=0), pose(20, name, GROUND, yawDegrees=yaw)]))
+        self.assertIn("wrong_side", turn("身体向左转，看向门", -40))
+        self.assertNotIn("wrong_side", turn("身体向左转，看向门", 40))
+        self.assertIn("wrong_side", turn("向右后转", 60))
+        self.assertNotIn("wrong_side", turn("头向左转，身体不动", -10))
+        def shift(name, x, yaw=0, z=0.):
+            return kinds(plan([pose(0, "站稳", GROUND, pelvis=[0, 1, 0], yawDegrees=yaw),
+                               pose(20, name, GROUND, pelvis=[x, 1, z], yawDegrees=yaw)]))
+        self.assertIn("wrong_side", shift("重心移到左脚", -.08))
+        self.assertNotIn("wrong_side", shift("重心移到左脚", .08))
+        self.assertNotIn("wrong_side", shift("重量压到右腿", 0., yaw=90, z=.08))
+        self.assertIn("wrong_side", shift("重量压到右腿", 0., yaw=90, z=-.08))
+
     def test_bad_input_is_refused_with_a_short_reason(self):
         for poses, extra, text in (
                 ([pose(5, "a", GROUND), pose(5, "b", GROUND)], {}, "time order"),
