@@ -212,6 +212,183 @@ class GeometryTests(KeyTests):
         long = self.author(frames=50, poses=[{"frame": 0}], ballistic=[dict(startFrame=5, endFrame=45)])[0]
         self.assertIn("rises", " ".join(long["keys"]["warnings"]))
 
+    def still(self, height=.998, frames=60):
+        """A base that stands still, so every difference belongs to the edit."""
+        r = np.tile(solver.preset("stand")["joints"], (frames, 1, 1, 1)).astype(np.float32)
+        p = np.tile([0., height, 0.], (frames, 1)).astype(np.float32)
+        np.savez(self.home / "inbox/still.npz", local_rot_mats=r, root_positions=p)
+        return dict(source="inbox/still.npz"), r, p
+
+    def heading(self, tracks):
+        ahead = tracks["global_rot_mats"][:, 0, :, 2]
+        return np.degrees(np.unwrap(np.arctan2(ahead[:, 0], ahead[:, 2])))
+
+    def test_a_foot_key_in_flight_is_met_exactly(self):
+        jump = dict(frames=40, ballistic=[dict(startFrame=10, endFrame=22)])
+        for frame in (11, 16, 21):
+            result, _, tracks = self.author(**jump, poses=[
+                {"frame": 0}, {"frame": 10}, {"frame": frame, "rightFoot": {"position": [-.1, .6, .4]}},
+                {"frame": 22, "pose": {"preset": "stand"}}])
+            self.assertTrue(result["keys"]["passed"], result["keys"])
+            self.assertLess(result["keys"]["targets"][0]["errorMetres"], .002)
+        # The other foot has no key in the air. It leaves with the body and stands again at the landing.
+        free = solver.points(tracks, SK, "left-foot")
+        self.assertGreater(free[16, 1], .17)
+        np.testing.assert_allclose(free[[10, 22], 1], 0., atol=.005)
+        tuck = self.author(**jump, poses=[
+            {"frame": 0}, {"frame": 16, "leftFoot": {"position": [.1, -.5, .2], "space": "pelvis"}},
+            {"frame": 22, "pose": {"preset": "stand"}}])[0]["keys"]
+        self.assertTrue(tuck["passed"], tuck)
+        # Nothing but a real contact window gets the blame for a miss.
+        held = dict(frames=40, poses=[{"frame": 0}, {"frame": 10, "leftHand": {"position": [.2, 1.2, .4]}},
+                                      {"frame": 25, "leftHand": {"position": [.3, 1.0, .4]}}])
+        self.assertTrue(self.author(**held)[0]["keys"]["passed"])
+        pinned = self.author(**held, contacts=[dict(joint="left-hand", startFrame=10, endFrame=30)])[0]["keys"]
+        self.assertIn("Its contact window holds it somewhere else", " ".join(pinned["warnings"]))
+
+    def test_elbows_keep_their_side_and_a_snap_is_reported(self):
+        result, _, tracks = self.author(
+            frames=41, contacts=[dict(joint="right-hand", startFrame=0, endFrame=41)],
+            poses=[{"frame": 0, "rightHand": {"position": [-.05, 1.5, .45]}}, {"frame": 40, "spine": {"leanDegrees": 50}}])
+        self.assertTrue(result["keys"]["passed"])
+        self.assertLess(rotation_steps(tracks["local_rot_mats"]).max(), 8.)
+        # Random requests: an arm may only whirl where the keys ask for it, and then the report says so.
+        rng, body = np.random.default_rng(7), solver.BODY
+        for _ in range(16):
+            frames = [0, *sorted(rng.choice(np.arange(3, 60), 3, replace=False).tolist())]
+            poses = [{"frame": f, "pelvis": {"position": [0, rng.uniform(.8, 1.), .25*i], "yawDegrees": rng.uniform(-60, 60)},
+                      "spine": {"leanDegrees": rng.uniform(-10, 45), "twistDegrees": rng.uniform(-30, 30)},
+                      "leftHand": {"position": [*rng.uniform([0, .9], [.4, 1.5]), .25*i+rng.uniform(.2, .5)]},
+                      "rightHand": {"position": [*rng.uniform([-.4, .9], [0, 1.5]), .25*i+rng.uniform(.2, .5)]}}
+                     for i, f in enumerate(frames)]
+            result, _, tracks = self.author(frames=62, poses=poses)
+            step = rotation_steps(tracks["local_rot_mats"][:, body]).max(axis=1)
+            peak, keys = int(step.argmax()), result["keys"]
+            if step[peak] > solver.SNAP:
+                self.assertRegex(" ".join(keys["warnings"]), rf"turns \d+ degrees from frame {peak} to {peak+1}")
+                self.assertTrue({peak, peak+1} <= set(keys["reviewFrames"]))
+                after = next(f for f in (*frames, 61) if f > peak)
+                self.assertLess(after-max(f for f in frames if f <= peak), 8, (frames, peak, step[peak]))
+        fast = self.author(frames=20, poses=[
+            {"frame": 0, "leftHand": {"position": [.1, 1.5, .4]}}, {"frame": 1, "leftHand": {"position": [.3, .7, .1]}}])[0]
+        self.assertRegex(" ".join(fast["keys"]["warnings"]), r"Left\w+ turns \d+ degrees from frame 0 to 1")
+        self.assertTrue({0, 1} <= set(fast["keys"]["reviewFrames"]))
+
+    def test_headings_turn_as_written(self):
+        for first, last, end in ((0, 270, 270), (0, -270, -270), (0, 360, 360), (0, 720, 720), (0, 181, 181),
+                                 (350, 10, 370), (-179, 179, -181), (90, -170, -170), (10, 350, -10)):
+            tracks = self.author(frames=61, poses=[{"frame": 0, "pelvis": {"yawDegrees": first}},
+                                                   {"frame": 60, "pelvis": {"yawDegrees": last}}])[2]
+            yaw = self.heading(tracks)
+            self.assertAlmostEqual(yaw[-1]-yaw[0], end-first, delta=.1, msg=f"{first} to {last}")
+        tracks = self.author(frames=91, poses=[{"frame": 30*i, "pelvis": {"yawDegrees": 180*i}} for i in range(4)])[2]
+        np.testing.assert_allclose(np.diff(self.heading(tracks)[::30]), 180., atol=.1)
+        # A full turn on a base ends as the base, without unwinding.
+        base, r, p = self.still()
+        _, data, tracks = self.author(base=base, poses=[{"frame": 10, "pelvis": {"yawDegrees": 0}},
+                                                        {"frame": 40, "pelvis": {"yawDegrees": 360}}])
+        yaw = self.heading(tracks)
+        self.assertAlmostEqual(yaw[-1]-yaw[0], 360., delta=.1)
+        np.testing.assert_allclose(yaw[40:], 360., atol=.1)
+        np.testing.assert_array_equal(data["local_rot_mats"][50:], r[50:])
+
+    def test_flight_on_a_base_takes_the_feet_along(self):
+        base, r, p = self.still()
+        for height, ahead, poses in ((.998, 0., []), (.998, .3, []), (.96, .3, [{"frame": 12, "pelvis": {"position": [0, .85, 0]}}])):
+            result, data, tracks = self.author(base=base, ballistic=[dict(startFrame=20, endFrame=32)], poses=[
+                *poses, {"frame": 20, "pelvis": {"position": [0, .998, 0]}},
+                {"frame": 32, "pelvis": {"position": [0, height, ahead]}}])
+            self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+            self.assertEqual(result["keys"]["reach"], [])
+            for side in LEG:
+                foot = solver.points(tracks, SK, side+"-foot")
+                self.assertGreater(foot[26, 1], .15)
+                np.testing.assert_allclose(foot[[18, 20, 32, 58], 1], 0., atol=.02)
+                self.assertAlmostEqual(foot[32, 2]-foot[20, 2], ahead, delta=.02)
+            np.testing.assert_array_equal(data["local_rot_mats"][46:], r[46:])
+            np.testing.assert_array_equal(data["root_positions"][:2], p[:2])
+
+    def test_contact_labels_need_a_real_support(self):
+        def feet(**args):
+            result, data, _ = self.author(**args)
+            labels = data["foot_contacts"]
+            return result["keys"], labels[:, 0], labels[:, labels.shape[1]//2]
+        both = ["left-foot@ground", "right-foot@ground"]
+        missed, left, _ = feet(frames=20, poses=[{"frame": 0, "leftFoot": {"position": [.1, .5, 5.]}}],
+                               contacts=[dict(joint="left-foot", startFrame=0, endFrame=20)])
+        self.assertFalse(missed["contacts"][0]["passed"] or left.any())
+        raised = {"frame": 0, "support": both, "leftFoot": {"position": [.1, .4, .3]}}
+        _, left, right = feet(poses=[raised, {"frame": 19, "support": both}])
+        self.assertFalse(left.any())
+        self.assertTrue(right.all())
+        _, left, right = feet(frames=40, ballistic=[dict(startFrame=10, endFrame=22)], poses=[
+            {"frame": 0}, *({"frame": f, "support": both} for f in (10, 16, 22))])
+        self.assertFalse(left[11:22].any() or right[11:22].any())
+        self.assertTrue(left[23:].all() and right[23:].all())
+
+    def test_base_edit_holds_to_the_end_without_room_to_fade(self):
+        base, r, _ = self.still()
+        reach = {"rightHand": {"position": [-.3, 1.2, .4]}}
+        for first, last in ((30, 58), (30, 55), (1, 40), (4, 40), (2, 57)):
+            result, data, tracks = self.author(base=base, poses=[{"frame": first, **reach}, {"frame": last, **reach}])
+            self.assertLess(rotation_steps(tracks["local_rot_mats"]).max(), 16., (first, last))
+            hand = solver.points(tracks, SK, "right-hand")
+            for held, frame in ((last > 49, 59), (first < 10, 0)):
+                (self.assertLess if held else self.assertGreater)(np.linalg.norm(hand[frame]-[-.3, 1.2, .4]), .02)
+            np.testing.assert_array_equal(data["local_rot_mats"][:, 1:39], r[:, 1:39])
+
+    def test_report_points_at_implausible_moves(self):
+        def warn(**args):
+            return " ".join(self.author(**args)[0]["keys"]["warnings"])
+        flight = dict(frames=40, ballistic=[dict(startFrame=10, endFrame=22)])
+        jump = [{"frame": 0}, {"frame": 10, "pelvis": {"position": [0, 1, 0]}}, {"frame": 22, "pelvis": {"position": [0, 1, .2]}}]
+        ignored = warn(**flight, poses=[*jump[:2], {"frame": 16, "pelvis": {"position": [0, 1.35, .6]}}, jump[2]])
+        self.assertRegex(ignored, r"pelvis position at frame 16 is 0\.\d\d m off, because gravity")
+        self.assertEqual(warn(**flight, poses=jump), "")
+        twisted = [{"frame": 0}, {"frame": 60, "pelvis": {"yawDegrees": 120}}]
+        self.assertRegex(warn(poses=twisted), r"left foot stays planted while the pelvis faces 1\d\d degrees away .* leftFoot key")
+        step = {"leftFoot": {"position": [-.05, 0, -.1], "yawDegrees": 125}, "rightFoot": {"position": [.05, 0, .1], "yawDegrees": 115}}
+        self.assertNotIn("planted", warn(poses=[twisted[0], {**twisted[1], **step}]))
+
+        def travel(metres, **more):
+            return warn(frames=61, poses=[{"frame": 0}, {"frame": 60, "pelvis": {"position": [0, 1, metres]}, "leftFoot": {
+                "position": [.1, 0, metres]}, "rightFoot": {"position": [-.1, 0, metres]}}], **more)
+        self.assertNotIn("m/s", travel(2.5))
+        self.assertIn("ballistic", travel(6.))
+        self.assertIn("No person is that fast", travel(20.))
+        self.assertNotIn("m/s", travel(6., ballistic=[dict(startFrame=25, endFrame=35)]))
+        self.assertNotIn("m/s", travel(20., objects=[dict(name="car", keys=[
+            dict(frame=0, position=[0, 0, 0]), dict(frame=60, position=[0, 0, 20.])])]))
+
+    def test_the_place_of_a_palm_comes_first(self):
+        for point, palm in (([-.05, 1.5, .3], "outward"), ([-.05, 1.2, .2], "outward"), ([-.4, 1.35, .2], "backward")):
+            result = self.author(frames=2, poses=[{"frame": 0, "rightHand": {"position": point, "palm": palm}}])[0]
+            row = result["keys"]["targets"][0]
+            self.assertLess(row["errorMetres"], .005)
+            self.assertEqual(row["palmDegrees"] > solver.PALM, "palm faces" in " ".join(result["keys"]["warnings"]))
+        row = self.author(frames=2, poses=[{"frame": 0, "rightHand": {"position": [-.25, 1.1, .4], "palm": "down"}}])
+        self.assertLess(row[0]["keys"]["targets"][0]["palmDegrees"], 30.)
+        away = self.author(frames=2, poses=[{"frame": 0, "rightHand": {"position": [-.2, 1.2, .5], "palm": "backward"}}])
+        self.assertIn("Its place comes first", " ".join(away[0]["keys"]["warnings"]))
+
+    def test_warnings_name_the_cause_and_the_remedy(self):
+        # The window overlaps the start of the swing, so the foot pulls the pelvis down.
+        walk = dict(frames=60, poses=[
+            {"frame": 0}, {"frame": 30, "pelvis": {"position": [0, 1., .35]}},
+            {"frame": 40, "leftFoot": {"position": [.1, 0, .6]}, "rightFoot": {"position": [-.1, 0, .3]}}])
+        text = " ".join(self.author(**walk, contacts=[dict(joint="left-foot", startFrame=0, endFrame=32)])[0]["keys"]["warnings"])
+        self.assertRegex(text, r"while the left foot still stands at frame \d+\. Its contact window 0 to 32 holds it there\. "
+                               r"End the window before it moves")
+        walk["poses"][0]["support"] = walk["poses"][1]["support"] = ["left-foot@ground"]
+        walk["poses"][2].pop("rightFoot")
+        text = " ".join(self.author(**walk)[0]["keys"]["warnings"])
+        self.assertRegex(text, r"poses 0 to 30 list left-foot in support at the same place.* Leave it out of the pose where it lifts")
+        for point, side, limit, way in (([1., 1.4, -2.5], "left", 78, "Turn"), ([-1., 1.4, -2.5], "right", 78, "Turn"),
+                                        ([0, 9., 1.2], "up", 55, "Tilt")):
+            text = " ".join(self.author(frames=20, poses=[{"frame": 0, "head": {"lookAt": point}}])[0]["keys"]["warnings"])
+            self.assertRegex(text, rf"stops \d+ degrees short of lookAt at frame 0\. The point lies \d+ degrees (to the )?{side} of "
+                                   rf"the chest, the neck reaches {limit}\. {way} the pelvis or spine \d+ degrees towards it")
+
     def test_unreachable_target_is_reported_without_stretching(self):
         goal = [-.3, 1.4, 1.1]
         result, _, tracks = self.author(frames=40, poses=[
@@ -511,6 +688,28 @@ class ContractTests(KeyTests):
             stream.write(b"x")
         self.assertEqual(plugin.call("kimodo_status", dict(id=job.name))["code"], "motion.artifact_changed")
 
+    def test_legs_out_of_reach_fail_the_receipt_without_a_target(self):
+        far = [{"frame": 0}, {"frame": 39, "pelvis": {"position": [0, 1, 2.5]}}]
+        job, status = self.run_job(poses=far)
+        self.assertEqual(status["state"], "done", status)
+        keys = status["result"]["keys"]
+        self.assertFalse(keys["passed"] or keys["targets"] or keys["contacts"])
+        self.assertIn(dict(name="limb_reach", status="failed"), status["rlink"]["checks"])
+        Draft202012Validator(json.loads((Path(__file__).resolve().parents[1] / "docs/ruyi-hyperlink-v1.schema.json")
+                                        .read_text("utf8"))).validate(status["rlink"])
+        self.assertIn(dict(name="limb_reach", status="failed"),
+                      plugin.call("kimodo_status", dict(id=job.name, scope="masters"))["rlink"]["checks"])
+        # The asked places may be right while a leg is not.
+        hand = [{**far[0], "leftHand": {"position": [.3, 1.1, .4]}}, far[1]]
+        _, status = self.run_job(poses=hand)
+        checks = {c["name"]: c["status"] for c in status["rlink"]["checks"]}
+        self.assertEqual((checks["effector_targets"], checks["limb_reach"]), ("passed", "failed"))
+        result, data, _ = self.author(poses=far)
+        self.assertEqual(motion_keys.verify(data, dict(poses=far), result)["outOfReach"], 2)
+        result["keys"]["passed"] = True
+        with self.assertRaisesRegex(ValueError, "disagrees"):
+            motion_keys.verify(data, dict(poses=far), result)
+
     def test_a_job_without_sources_is_a_native_master(self):
         _, status = self.run_job(poses=[{"frame": 0}, {"frame": 20, "pose": {"preset": "seated"}}], unreal=True)
         self.assertEqual(status["state"], "done", status)
@@ -519,6 +718,7 @@ class ContractTests(KeyTests):
         master = next(a for a in status["rlink"]["artifacts"] if a["role"] == "master")
         self.assertEqual((master["fidelity"], status["rlink"]["sourceHashes"]), ("native_skeleton", {}))
         self.assertNotIn("effector_targets", [c["name"] for c in status["rlink"]["checks"]])
+        self.assertIn(dict(name="limb_reach", status="passed"), status["rlink"]["checks"])
         self.assertEqual(status["rlink"]["timeline"]["ranges"], [])
 
     def test_documented_car_entry_runs_as_written(self):

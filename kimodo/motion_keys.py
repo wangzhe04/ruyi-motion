@@ -63,7 +63,9 @@ POSE = _object(
                              "the joint angles of one frame of an approved NPZ.",
                  preset=dict(type="string", enum=list(PRESETS)), source=SOURCE, frame=_number(0, 3599, "integer"),
                  bodyPart=dict(type="string", enum=list(PARTS))),
-    pelvis=_object(description="Standing height is about 1.0, seated about 0.55. Yaw 0 faces +Z, 90 faces +X.",
+    pelvis=_object(description="A straight stand needs about 1.0, at 0.96 the knees already bend 40 degrees. "
+                               "Seated is about 0.55. Yaw 0 faces +Z, 90 faces +X. 0 to 360 is a full turn, 350 to 10 "
+                               "is 20 degrees.",
                    position=XYZ, yawDegrees=_number(-720, 720), pitchDegrees=_number(-100, 100),
                    rollDegrees=_number(-60, 60)),
     spine=_object(description="Whole torso relative to the pelvis. + is forward, to the left, turned left.",
@@ -162,6 +164,12 @@ def implied(args):
                 continue
             if not foot or not any(f["startFrame"] < b and a < f["endFrame"] for f in args.get("ballistic", ())):
                 yield dict(joint=part, startFrame=a, endFrame=b+1, object=place if place in objects else "world")
+
+
+def sound(targets, contacts, reach):
+    """Every asked place is met, and no limb gave up more than the tolerance anywhere, asked or not."""
+    return (all(row["passed"] for row in (*targets, *contacts))
+            and all(row["maxShortfallMetres"] <= TARGET for row in reach))
 
 
 def length(args):
@@ -327,11 +335,12 @@ def verify(data, args, result):
         raise ValueError("The report leaves out a requested contact")
     if keys["schema"] != SCHEMA_ID or targets != keys["targets"] or contacts != keys["contacts"]:
         raise ValueError("Key pose measurements do not match the delivered motion")
-    passed = all(row["passed"] for row in (*targets, *contacts))
+    passed = sound(targets, contacts, keys["reach"])
     if keys["passed"] != passed:
         raise ValueError("Key pose summary disagrees with its measurements")
     return dict(schema=SCHEMA_ID, passed=passed, poses=len(args["poses"]), targets=len(targets),
                 failedTargets=sum(not row["passed"] for row in targets), contacts=len(contacts),
                 failedContacts=sum(not row["passed"] for row in contacts),
+                outOfReach=sum(row["maxShortfallMetres"] > TARGET for row in keys["reach"]),
                 maxTargetErrorMetres=max((row["errorMetres"] for row in targets), default=None),
                 maxContactDriftMetres=max((row["maxDriftMetres"] for row in contacts), default=None))

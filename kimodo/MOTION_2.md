@@ -723,7 +723,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 }
 ```
 
-坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。站立时骨盆高约 1.0，坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。这与 `motion_compose.targets` 使用的腕关节、踝关节不同，数值不能互抄。
+坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高约 1.0，写成 0.96 时膝盖已经弯了将近 40 度，坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。这与 `motion_compose.targets` 使用的腕关节、踝关节不同，数值不能互抄。
 
 ### 怎样规划姿势
 
@@ -732,15 +732,18 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `pose` 一次设定全身。`preset` 可选 `stand`、`relaxed`、`seated`、`crouch`。也可写 `"pose":{"source":"jobs/<作业ID>/motion.npz","frame":42,"bodyPart":"right-arm"}`，取已认可动作中某一帧的关节角度。同一姿势里的其他字段会覆盖它。
 - `name` 写明这个姿势表达什么，会原样出现在报告里。`support` 写承重部位和位置，如 `left-foot@ground`、`pelvis@seat`。相邻两个姿势写了同一部位和同一位置时，该部位在两者之间不滑动。后一个姿势给出新位置时按迈步处理。明确写出的 `contacts` 始终优先。
 - `contacts` 把手或脚固定在地面、世界或移动物体上，窗口为 `[startFrame,endFrame)`。固定点取窗口内第一个给了位置的姿势，没有时取起始帧的实际位置。`objects` 是门、箱子等刚体的参考轨迹，用于跟随，不会出现在预览里，同时写入 `objects.json`，引擎可以用它驱动同一扇门。
-- `ease` 控制到下一个姿势的方式。`smooth` 会带着速度穿过姿势，`hold` 先停留间隔的六成，`accelerate` 和 `decelerate` 适合蓄力与收势。跳跃的腾空段写在 `ballistic`，按重力计算，起跳和落地速度会接到前后动作上。
+- `ease` 控制到下一个姿势的方式。`smooth` 会带着速度穿过姿势，`hold` 先停留间隔的六成，`accelerate` 和 `decelerate` 适合蓄力与收势。
+- `yawDegrees` 取值 -720 至 720，按写的角度转。0 到 270 转 270 度，0 到 360 转一整圈。只有相差 300 到 360 度、明显跨过接缝的两个角度才走短边，如 350 到 10 转 20 度，-179 到 179 转 2 度。转完一圈后接着数，360 之后再写 0 会倒转一圈。脚的朝向始终走短边。
+- 跳跃的腾空段写在 `ballistic`，按重力计算，起跳和落地速度会接到前后动作上。腾空段内的骨盆位置由起跳、落地和帧数决定，写在中间的骨盆位置不生效，并会给出提示。腾空中的手脚姿势照常生效，踢腿和收腿会准确到达目标。没写的脚随身体离地，落在身体下方。
 - `offsets` 让躯干、头或手臂晚到 1 至 4 帧。`layers.breath` 加呼吸，`layers.settle` 在动作停下处加少量余势。两者都不移动已经固定的手脚。
-- `base` 在已有动作上改。没有写到的帧和身体部位逐位保持原样，`blendFrames` 控制两侧过渡。
+- `base` 在已有动作上改。没有写到的帧和身体部位逐位保持原样，`blendFrames` 控制两侧过渡。离片段开头或结尾不足 `blendFrames` 帧时，修改会一直保持到那一端，不会在最后几帧弹回。片段后面还要接原动作时，给过渡留够帧数。
 
 ### 怎样读结果
 
-- `result.keys.warnings` 按严重程度列出最多 10 条可直接处理的提示，如「leftHand is 0.04 m out of reach at frame 16 (frames 11 to 59). Move the pelvis or the target.」够不到时不会拉长骨骼，会交付最接近的结果并如实报告。
-- `targets` 是每个手脚目标的误差，容差 0.02 米。`contacts` 是每个固定窗口的最大漂移，默认容差 0.01 米，`declared` 区分明确接触和由 `support` 推出的接触。任何一项未通过，回执的 `effector_targets` 即为 `failed`。数值从落盘后的文件重新计算。
-- `reach` 给出受臂长或腿长限制的帧段，`minFootHeightMetres` 低于 0 表示穿地，`pelvisLoweredMetres` 是为了让支撑脚够到地面而自动降低骨盆的最大量，上限 0.08 米。
+- `result.keys.warnings` 按严重程度列出最多 10 条可直接处理的提示，如「leftHand is 0.04 m out of reach at frame 16 (frames 11 to 59). Move the pelvis or the target.」够不到时不会拉长骨骼，会交付最接近的结果并如实报告。手脚被接触窗口或 `support` 留在原处时，提示会写明是哪个窗口或哪几个姿势。
+- 数值合格但仍值得看的情况也会提示：某个关节一帧内转动超过 45 度，骨盆在地面上快于 3 米每秒，脚没动而骨盆已转开 75 度以上，手掌朝向偏离要求 60 度以上。关节突变的前后两帧会列入 `reviewFrames`。这些提示不影响 `passed`。
+- `targets` 是每个手脚目标的误差，容差 0.02 米。`contacts` 是每个固定窗口的最大漂移，默认容差 0.01 米，`declared` 区分明确接触和由 `support` 推出的接触。任何一项未通过，回执的 `effector_targets` 即为 `failed`。数值从落盘后的文件重新计算。写了 `palm` 的手带有 `palmDegrees`，表示手掌实际朝向与要求相差的角度。位置优先，朝向做不到时保留位置。
+- `reach` 给出受臂长或腿长限制的帧段。任何一段超过 0.02 米，即使没有写目标，`passed` 也是 false，回执的 `limb_reach` 为 `failed`，文件仍会交付。`foot_contacts` 只标记实测着地的脚，以及接触通过、位于地面高度或静止物体上的脚，腾空段内不标记。`minFootHeightMetres` 低于 0 表示穿地，`pelvisLoweredMetres` 是为了让支撑脚够到地面而自动降低骨盆的最大量，上限 0.08 米。
 - `placement` 给出第 0 帧角色该站的位置（米）。引擎里的动作总是从角色所在处开始，不带主件里的起始坐标。有车、门、椅子时，把角色放到物体坐标系里的这个位置，否则整段会平移，例如坐不到座椅上。起点就在原点时没有这一项。`motion_editor_import` 的结果也带同样的字段。
 - 用 `kimodo_review` 查看预览，优先看 `reviewFrames`。全部通过只说明手脚位置正确，不能说明表演自然，也没有检查身体与车门、座椅、方向盘的碰撞。需要检查时再对结果运行带 `scene` 的 `motion_analyze`。
 
