@@ -1,6 +1,7 @@
 """Boundary checks without starting third-party editors. See EDITORS.md for native tests."""
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ import engine
 import motion_editor as editor
 import motion_hyperlink as link
 import plugin
+from test_motion_editor_rig import humanoid, target
 
 
 class EditorTests(unittest.TestCase):
@@ -33,7 +35,8 @@ class EditorTests(unittest.TestCase):
         self.job.mkdir()
         (self.src / "skeleton.json").write_text("{}")
         (self.src / "full.blend").write_bytes(b"armature")
-        np.savez(self.src / "motion.npz", local_rot_mats=np.zeros((4, 22, 3, 3)), posed_joints=np.zeros((4, 22, 3)))
+        np.savez(self.src / "motion.npz", local_rot_mats=np.zeros((4, 22, 3, 3)),
+                 posed_joints=np.zeros((4, 22, 3)), root_positions=np.array([[.54, 1., -.52]] * 4))
         self.source = "jobs/" + self.src.name + "/motion.npz"
         files = [self.source, "jobs/" + self.src.name + "/skeleton.json", "jobs/" + self.src.name + "/full.blend"]
         artifacts = [dict(path=f, type=link.kind(Path(f).name, {})[0], **link.fingerprint(self.src, f)) for f in files]
@@ -59,6 +62,45 @@ class EditorTests(unittest.TestCase):
             editor.inspect_project(None, self.asset.stem)
         with self.assertRaises(FileExistsError):
             editor.bind("show", "blender", self.marker, writable=False)
+
+    def test_centimetre_character_placement_stays_in_metres(self):
+        marker = self.root / "project.godot"
+        marker.write_text("config_version=5", "utf8")
+        binary = self.root / "Godot.exe"
+        binary.write_bytes(b"godot")
+        (self.root / "hero.tscn").write_text("character", "utf8")
+        probe = target(humanoid())
+        probe.update(up=[0., 1., 0.], metresPerUnit=.01)
+        probe["positions"] = (np.asarray(probe["positions"]) * 100).tolist()
+
+        def invoke(tmp, request, grant, mode):
+            if mode == "probe":
+                return probe
+            asset = Path(grant["marker"]).parent / "RuyiMotion" / (request["asset"] + ".tscn")
+            if mode == "create":
+                asset.parent.mkdir(exist_ok=True)
+                asset.write_bytes(b"native")
+                return dict(tracks=22, posesVerified=True)
+            return dict(tracks=22, posesVerified=True, targetRig=dict(
+                profile=grant["rig"]["profile"], mapped=21, scale=99.3232, rootMotion="travel",
+                skinnedMeshes=1, facingDegrees=0., maxPositionErrorMetres=.001,
+                maxRotationErrorDegrees=.1))
+
+        def prepare(tmp, request, hashes, master, job, grant):
+            request.update(frames=4, samples=[0, 1, 2, 3])
+            return SimpleNamespace(report=lambda points: {}, foot_lock=None, cycle=None)
+
+        with patch.object(editor, "invoke", side_effect=invoke), \
+                patch.object(editor, "prepare", side_effect=prepare):
+            editor.bind("centimetres", "godot", marker, binary=binary, writable=True,
+                        character="res://hero.tscn", root_motion="travel")
+            state = editor.inspect_project("centimetres")
+            self.assertAlmostEqual(state["characterScale"], .9932, places=4)
+            args = dict(project="centimetres", source=self.source, expectedRevision=state["revision"])
+            report = editor.deliver(self.job, args, lambda _: None)
+        self.assertAlmostEqual(report["characterScale"], .9932, places=4)
+        self.assertAlmostEqual(report["placement"]["xMetres"], .5363, delta=.001)
+        self.assertAlmostEqual(report["placement"]["zMetres"], -.5165, delta=.001)
 
     def test_read_only_and_revocation(self):
         editor.bind("read", "blender", self.marker)

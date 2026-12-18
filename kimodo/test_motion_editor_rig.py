@@ -77,6 +77,32 @@ class RigTests(unittest.TestCase):
         np.testing.assert_allclose(fixed["origin"], [[0, 1., 0], [0, 1.15, 0], [0, 1., 0]], atol=1e-7)
         self.assertEqual(output["tracks"], fixed["tracks"])
 
+    def test_yup_facing_stays_in_scene_degrees(self):
+        for yaw in (0., 13.68, 180.):
+            self.rig["rotations"][0] = Rotation.from_euler("y", yaw, degrees=True).as_quat().tolist()
+            self.assertAlmostEqual(self.transfer()["targetRig"]["facingDegrees"], yaw, delta=.001)
+
+    def test_zup_facing_measures_front_in_scene_space(self):
+        self.rig["up"] = [0., 0., 1.]
+        for yaw in (0., 30., 90., 180.):
+            self.rig["rotations"][0] = (Rotation.from_euler("z", yaw, degrees=True)
+                                        * Rotation.from_euler("x", 90, degrees=True)).as_quat().tolist()
+            self.assertAlmostEqual(self.transfer()["targetRig"]["facingDegrees"], yaw, delta=.001)
+
+    def test_a_turned_parent_node_counts_towards_the_facing(self):
+        for yaw in (0., 40., -120.):
+            self.rig["turn"] = Rotation.from_euler("y", yaw, degrees=True).as_quat().tolist()
+            self.assertAlmostEqual(self.transfer()["targetRig"]["facingDegrees"], yaw, delta=.001)
+
+    def test_centimetre_rig_reports_metres(self):
+        expected = editor.character_scale(self.rig)
+        self.assertAlmostEqual(expected, .9932, places=4)
+        self.rig["positions"] = (np.asarray(self.rig["positions"]) * 100).tolist()
+        self.rig["metresPerUnit"] = .01
+        self.assertAlmostEqual(editor.character_scale(self.rig), expected, places=4)
+        output = self.transfer()
+        self.assertAlmostEqual(output["targetRig"]["scale"], 100., places=3)
+
     def test_target_a_pose_and_source_turn(self):
         i = self.sk["names"].index("LeftUpperArm")
         j = self.sk["names"].index("LeftHand")

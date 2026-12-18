@@ -113,9 +113,10 @@ func probe() -> Dictionary:
 		character.free()
 		return {}
 	var up := (world.inverse() * Vector3.UP).normalized()
+	var turn := world.orthonormalized().get_rotation_quaternion()
 	var info := {
 		"phase": "probe", "skeleton": String(character.get_path_to(bones)),
-		"up": [up.x, up.y, up.z], "metresPerUnit": size.x,
+		"up": [up.x, up.y, up.z], "metresPerUnit": size.x, "turn": [turn.x, turn.y, turn.z, turn.w],
 		"names": [], "parents": [], "rotations": [], "positions": [], "scales": [],
 		"skinnedMeshes": skinned_meshes(character, bones),
 		"dependencies": dependencies(request.character),
