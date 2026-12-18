@@ -476,6 +476,130 @@ class GeometryTests(KeyTests):
         np.testing.assert_allclose(yaw[40:], 360., atol=.1)
         np.testing.assert_array_equal(data["local_rot_mats"][50:], r[50:])
 
+    def tumble(self, name, *degrees, **first):
+        """The pelvis goes through these angles, ten frames each, high above the floor."""
+        return self.author(poses=[{"frame": 10*i, "support": [], "pelvis": dict(first, position=[0, 1.5, 0], **{name+"Degrees": v})}
+                                  for i, v in enumerate(degrees)])
+
+    def test_rolls_go_over_the_head_as_written(self):
+        for name, axis in (("pitch", 0), ("roll", 2)):
+            for degrees in ((0, 95, 270, 360), (0, 90, 180, 308, 2), (0, -95, -270, -360), (0, 360, 720)):
+                result, _, tracks = self.tumble(name, *degrees)
+                turned = tracks["global_rot_mats"][:, 0]
+                steps = Rotation.from_matrix(turned[:-1].swapaxes(-1, -2) @ turned[1:]).as_rotvec(degrees=True)
+                total = {2: 362, 360: 360, 720: 720, -360: -360}[degrees[-1]]*(1 if name == "pitch" else -1)
+                self.assertAlmostEqual(steps[:, axis].sum(), total, delta=.1, msg=f"{name} {degrees}")
+                self.assertLess(np.abs(np.delete(steps, axis, axis=1)).max(), .01)
+        # Written backwards it goes back, as before. That is said, because hardly anybody means it.
+        result, _, tracks = self.tumble("pitch", 95, -90)
+        self.assertGreater(tracks["global_rot_mats"][5, 0, 1, 1], .99)
+        self.assertRegex(" ".join(result["keys"]["warnings"]), r"pitchDegrees goes from 95 back to -90 through upright between frames 0 and 10.*Write 270")
+        for degrees in ((95, 270), (0, 200), (200, 20), (90, -80), (0, 360), (350, 10)):
+            self.assertNotIn("through upright", " ".join(self.tumble("pitch", *degrees)[0]["keys"]["warnings"]), degrees)
+        # Lying across the way and turning about the long axis is a log roll.
+        _, _, tracks = self.tumble("pitch", 90, 270, 450, rollDegrees=90, yawDegrees=-90)
+        np.testing.assert_allclose(tracks["global_rot_mats"][:, 0, :, 1], np.tile([0., 0., 1.], (21, 1)), atol=1e-5)
+        np.testing.assert_allclose(tracks["global_rot_mats"][10, 0, :, 2], [0., 1., 0.], atol=1e-5)
+
+    def test_a_stand_after_a_roll_stays_up(self):
+        for last in ({"pose": {"preset": "stand"}}, {"pelvis": {"position": [0, 1., 0], "pitchDegrees": 360}}):
+            _, _, tracks = self.author(frames=60, poses=[
+                {"frame": 0}, {"frame": 15, "support": [], "pelvis": {"position": [0, .6, .5], "pitchDegrees": 150}},
+                {"frame": 30, "support": [], "pelvis": {"position": [0, .4, 1.], "pitchDegrees": 290}}, {"frame": 45, **last}])
+            height = tracks["global_rot_mats"][:, 0, 1, 1]
+            self.assertGreater(height[45:].min(), .99)
+            self.assertTrue((np.diff(height[30:45]) > -1e-6).all())
+            # The neck does not stay bent by half of the 360 degrees.
+            self.assertLess(np.degrees(np.arccos(tracks["global_rot_mats"][50, 6, 1, 1])), 25.)
+
+    def test_a_foot_in_the_space_of_the_body_turns_with_it(self):
+        def shape(pitch=0., roll=0., yaw=0., **foot):
+            keys = {side+"Foot": dict(dict(space="pelvis", position=[x, -.5, .3], pitchDegrees=10), **foot) for side, x in (("left", .1), ("right", -.1))}
+            result, _, tracks = self.author(poses=[{"frame": f, "support": [], "pelvis": dict(
+                position=[0, 1.5, 0], pitchDegrees=pitch, rollDegrees=roll, yawDegrees=yaw), **keys} for f in (0, 4)])
+            self.assertTrue(result["keys"]["passed"], result["keys"])
+            self.assertLess(max(row["errorMetres"] for row in result["keys"]["targets"]), 1e-4)
+            ids = [j for side in LEG for j in (*LEG[side], solver.SIDES[side]["toe"])]
+            return tracks["local_rot_mats"][2, ids]
+        still = shape()
+        for turn in (dict(pitch=90), dict(pitch=180), dict(pitch=270, yaw=70), dict(pitch=-90), dict(roll=90), dict(roll=180),
+                     dict(pitch=130, roll=20, yaw=-100), dict(pitch=360), dict(pitch=200, yaw=195)):
+            np.testing.assert_allclose(shape(**turn), still, atol=2e-5, err_msg=str(turn))
+        # A body that only leans leaves the foot as it is in the world.
+        for pitch in (0, 8, 30):
+            foot = self.author(poses=[{"frame": f, "support": [], "pelvis": dict(position=[0, 1.5, 0], pitchDegrees=pitch),
+                                       "leftFoot": dict(space="pelvis", position=[.1, -.5, .3], pitchDegrees=20)} for f in (0, 4)])[2]
+            np.testing.assert_allclose(foot["global_rot_mats"][2, LEG["left"][2]], solver.body(5., 20.), atol=1e-5)
+
+    def test_a_palm_in_the_space_of_the_body_turns_with_it(self):
+        for turn in (dict(pitchDegrees=180), dict(rollDegrees=180), dict(pitchDegrees=90, yawDegrees=40)):
+            keys = self.author(poses=[{"frame": f, "support": [], "pelvis": dict(turn, position=[0, 1.5, 0]),
+                                       "leftHand": dict(space="pelvis", position=[.3, .1, .3], palm="inward")} for f in (0, 4)])[0]["keys"]
+            self.assertLess(max(row["palmDegrees"] for row in keys["targets"]), 45., turn)
+        # A hand on the floor still faces the floor under a body that stands on its head.
+        keys = self.author(poses=[{"frame": f, "support": [], "pelvis": dict(position=[0, 1., 0], pitchDegrees=180),
+                                   "leftHand": dict(position=[.2, .02, -.1], palm="down")} for f in (0, 4)])[0]["keys"]
+        self.assertLess(max(row["palmDegrees"] for row in keys["targets"]), 75.)
+
+    def test_limbs_inside_the_body_are_named_and_touching_ones_are_not(self):
+        hand = lambda x, y, z, space="pelvis", **more: dict(more, space=space, position=[x, y, z])  # noqa: E731
+        foot = lambda x, z, yaw=0: dict(position=[x, 0, z], yawDegrees=yaw)  # noqa: E731
+        both = lambda x, y, z, space="pelvis", **more: dict(  # noqa: E731
+            leftHand=hand(x, y, z, space, **more), rightHand=hand(-x, y, z, space, **more))
+        seat = dict(pelvis=dict(position=[0, .55, 0], pitchDegrees=-5), leftFoot=foot(.12, .42), rightFoot=foot(-.12, .42))
+
+        def told(pose, **more):
+            keys = self.author(poses=[dict(pose, frame=0, support=[]), dict(pose, frame=5, support=[])], **more)[0]["keys"]
+            return [text for text in keys["warnings"] if " inside the " in text], keys
+        for name, pose in {
+                "hanging": {}, "relaxed": dict(pose=dict(preset="relaxed")), "crouch": dict(pose=dict(preset="crouch")),
+                "hips": both(.15, .10, -.02, palm="backward"), "fists at the waist": both(.16, .14, .06, fingers="grip"),
+                "belt": both(.07, .03, .14, palm="backward"), "behind the back": both(.04, 0, -.15, palm="backward"),
+                "pockets": both(.16, -.08, .06, palm="inward"), "head": both(.07, .52, .03, "chest", palm="down"),
+                "folded": dict(leftHand=hand(-.17, .03, .13, "chest", palm="backward"), rightHand=hand(.17, .06, .15, "chest", palm="backward")),
+                "legs crossed": dict(leftFoot=foot(-.06, .12), rightFoot=foot(.04, -.04)),
+                "legs crossed closely": dict(leftFoot=foot(-.06, .06, 10), rightFoot=foot(.05, -.07, -5)),
+                "seated": seat, "hands on knees": dict(seat, **both(.12, .09, .42)), "ankles crossed": dict(seat, leftFoot=foot(-.03, .5), rightFoot=foot(.03, .42)),
+                "one leg over": dict(seat, leftFoot=foot(.1, .42), rightFoot=dict(position=[.16, .22, .52], yawDegrees=10, pitchDegrees=-5)),
+                "knees hugged": dict(pelvis=dict(position=[0, .13, 0], pitchDegrees=-10), spine=dict(leanDegrees=35), leftFoot=foot(.08, .34),
+                                     rightFoot=foot(-.08, .34), leftHand=dict(position=[0, .34, .46]), rightHand=dict(position=[0, .32, .44])),
+                "tucked": dict(spine=dict(leanDegrees=40), leftFoot=hand(.09, -.28, .4), rightFoot=hand(-.09, -.28, .4), **both(.17, -.12, .46))}.items():
+            with self.subTest(name):
+                self.assertEqual(told(pose)[0], [])
+        inside = dict(pelvis=dict(position=[0, .9, 0]), leftFoot=dict(position=[.15, .75, .35], swivelDegrees=20), leftHand=dict(position=[.15, .75, .3]))
+        free = told(dict(inside, leftHand=dict(position=[.35, 1., .3])))[1]
+        texts, keys = told(inside)
+        self.assertEqual(len(texts), 1)
+        self.assertRegex(texts[0], r"The left (upper arm|forearm) is 0\.0\d m inside the left thigh at frame \d \(frames 0 to 5\)")
+        self.assertEqual((keys["passed"], free["passed"]), (True, True))
+        self.assertRegex(told(dict(leftFoot=foot(-.08, 0), rightFoot=foot(.08, 0)))[0][0], "left (thigh|shin) is .* inside the right (thigh|shin)")
+        self.assertRegex(told(dict(seat, leftHand=dict(position=[.1, .42, .25])))[0][0], "left forearm is .* inside the left thigh")
+        # Sizes are told in the metres of the character.
+        big = {k: dict(v, position=[1.5*x for x in v["position"]]) for k, v in inside.items()}
+        self.assertAlmostEqual(float(told(big, characterScale=1.5)[0][0].split(" is ")[1][:4]), 1.5*float(texts[0].split(" is ")[1][:4]), delta=.011)
+
+    def test_an_edit_does_not_answer_for_limbs_inside_each_other_in_its_base(self):
+        poses = [dict(frame=f, support=[], leftFoot=dict(position=[-.08, 0, 0]), rightFoot=dict(position=[.08, 0, 0])) for f in (0, 59)]
+        result, data, _ = self.author(poses=poses)
+        self.assertIn(" inside the ", " ".join(result["keys"]["warnings"]))
+        np.savez(self.home/"inbox"/"crossed.npz", local_rot_mats=data["local_rot_mats"], root_positions=data["root_positions"])
+        for key, count in ((dict(rightHand=dict(position=[-.3, 1.2, .4])), 0), (dict(leftHand=dict(space="pelvis", position=[0, -.25, 0])), 1)):
+            warnings = self.author(base=dict(source="inbox/crossed.npz"), poses=[dict(key, frame=30)])[0]["keys"]["warnings"]
+            self.assertEqual(sum(" inside the " in text for text in warnings), count, warnings)
+
+    def test_a_roll_in_an_approved_clip_can_be_edited_and_lent(self):
+        source, data, _ = self.tumble("pitch", 0, 120, 240, 360)
+        np.savez(self.home/"inbox"/"tumble.npz", local_rot_mats=data["local_rot_mats"], root_positions=data["root_positions"])
+        whole = self.author(base=dict(source="inbox/tumble.npz", blendFrames=3), poses=[
+            {"frame": 15, "pelvis": {"pitchDegrees": 200, "yawDegrees": 0, "rollDegrees": 0}}])[2]
+        np.testing.assert_allclose(whole["global_rot_mats"][15, 0], solver.body(0., 200.), atol=1e-4)
+        self.assertLess(rotation_steps(whole["local_rot_mats"][:, :1]).max(), 25.)
+        lent = self.author(poses=[{"frame": 10*i, "support": [], "pelvis": {"position": [0, 1.5, 0]},
+                                   "pose": {"source": "inbox/tumble.npz", "frame": 10*i}} for i in range(4)])[2]
+        turned = lent["global_rot_mats"][:, 0]
+        np.testing.assert_allclose(turned[::10], [solver.body(0., v) for v in (0, 120, 240, 360)], atol=1e-4)
+        self.assertGreater(turned[:, 0, 0].min(), .999)
+
     def test_flight_on_a_base_takes_the_feet_along(self):
         base, r, p = self.still()
         for height, ahead, poses in ((.998, 0., []), (.998, .3, []), (.96, .3, [{"frame": 12, "pelvis": {"position": [0, .85, 0]}}])):

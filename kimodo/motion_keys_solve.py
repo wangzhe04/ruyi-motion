@@ -1,5 +1,6 @@
 """Key poses to a SOMA 77 clip: monotone curves, two-bone IK, contacts. Y up, +Z forward, +X left, metres."""
 from functools import lru_cache
+import math
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -64,6 +65,45 @@ def body(yaw=0., pitch=0., roll=0.):
     """Positive yaw turns left, pitch tips forward, roll leans to the left. Degrees, any matching shapes."""
     angles = np.stack(np.broadcast_arrays(yaw, pitch, np.negative(roll)), axis=-1).astype(float)
     return Rotation.from_euler("YXZ", angles.reshape(-1, 3), degrees=True).as_matrix().reshape(*angles.shape[:-1], 3, 3)
+
+
+def attitude(rotations):
+    """Yaw, pitch and roll for body(). Pitch beyond 90 reads as a heading, a roll and a pitch that all jump half around, so
+    a body on its way over the head keeps counting. Upright bodies always read the plain way."""
+    plain = Rotation.from_matrix(rotations).as_euler("YXZ", degrees=True)*[1., 1., -1.]
+    away = np.abs((np.diff(plain, axis=0)+180.) % 360.-180.) > 90.
+    low, flip = np.flatnonzero(rotations[:, 1, 1] < .5), away[:, 0] & away[:, 2]
+    other = np.zeros(len(plain), bool)
+    for span in np.split(low, np.flatnonzero(np.diff(low) > 1)+1) if flip.any() and len(low) else ():
+        a, b = span[0], span[-1]
+        # Counted from the upright frame before, or back from the one after.
+        turned = np.cumsum(np.r_[a > 0 and flip[a-1], flip[a:b]]) % 2 == 1
+        other[span] = turned ^ (turned[-1] ^ flip[b]) if not a and b+1 < len(plain) else turned
+    if not other.any():
+        return plain, other
+    plain[other] = over(plain[other])
+    return np.degrees(np.unwrap(np.radians(plain), axis=0)), other
+
+
+def over(angles):
+    """The other yaw, pitch and roll of the same rotation."""
+    return np.stack((angles[..., 0]+180., 180.-angles[..., 1], angles[..., 2]-180.), axis=-1)
+
+
+def along(lean, turned):
+    """From where the sole of a foot is taken in the world to where it is for a body that leans like this."""
+    up = np.zeros((len(lean), 3))
+    up[:, 1] = foot_height(inv(lean) @ turned, 0.)
+    offset = apply(lean, up)
+    offset[:, 1] -= foot_height(turned, 0.)
+    return offset
+
+
+def nod(tilt):
+    """The tilt that a neck without keys answers. Nobody holds the head up against a body that is upside down."""
+    near = tilt-360.*np.round(tilt/360.)
+    far = np.sign(near)*100.*(1.-ease((np.abs(near)-100.)/80.))
+    return np.where(np.abs(tilt) <= 100., tilt, np.where(np.abs(near) <= 100., near, far))
 
 
 def ease(x):
@@ -515,7 +555,8 @@ class Solver:
     # ---- pelvis and torso
 
     def pelvis(self):
-        angles = Rotation.from_matrix(self.base_r[:, 0]).as_euler("YXZ", degrees=True)*[1., 1., -1.]
+        angles, self.flipped = attitude(self.base_r[:, 0])
+        self.tips, self.read = angles, {}
         angles[:, 0] = np.degrees(np.unwrap(np.radians(angles[:, 0])))
 
         def place(axis):
@@ -539,8 +580,7 @@ class Solver:
                 if i in self.presets:
                     return self.presets[i].get(name, None if i or self.based else 0.)
                 if self.whole(i):
-                    return (Rotation.from_matrix(self.sourced[i][0][0]).as_euler("YXZ", degrees=True)
-                            * [1., 1., -1.])[column]
+                    return self.lent(i)[column]
                 return None if i or self.based else 0.
             return pick
 
@@ -571,14 +611,33 @@ class Solver:
         turns = [self.scalar(tilt("yaw", 0), angles[:, [0]], gait=lambda journey: journey["heading"],
                              spin=lambda i: (not self.whole(i)
                                              or "yawDegrees" in self.args["poses"][i].get("pelvis", {}))),
-                 self.scalar(tilt("pitch", 1), angles[:, [1]]), self.scalar(tilt("roll", 2), angles[:, [2]])]
-        real = np.concatenate((turns[0]-360.*np.round(turns[0]/360.), *turns[1:]), axis=1)
+                 *(self.scalar(tilt(name, column), angles[:, [column]], spin=lambda i, name=name: (
+                     name+"Degrees" in self.args["poses"][i].get("pelvis", {}))) for column, name in ((1, "pitch"), (2, "roll")))]
+        real = np.concatenate([change-360.*np.round(change/360.) for change in turns], axis=1)
         edited = np.abs(real).max(axis=1) > 1e-9
         goal = angles+np.concatenate(turns, axis=1)
         self.r[edited, 0] = body(*goal[edited].T)
         self.goal, self.yaw = goal, goal[:, 0]
         self.moved = edited | (np.abs(self.p-self.base_p).max(axis=1) > 1e-9)
-        self.tilted = [turns[1][:, 0], turns[2][:, 0]]
+        self.tilted = [nod(turns[1][:, 0]), nod(turns[2][:, 0])]
+        # What the body itself carries through the air leaves the world once it tips over: not up to 30 degrees, all from 60.
+        tipped = vector(self.r[:, 0] @ inv(body(self.yaw)))
+        self.share = ease(np.degrees(np.linalg.norm(tipped, axis=1))/30.-1.)
+        self.lean = matrix(tipped*self.share[:, None])
+
+    def lent(self, i):
+        """Yaw, pitch and roll of a whole sourced pose. Of its two readings the one nearer to the pose before counts."""
+        if i not in self.read:
+            row, near = Rotation.from_matrix(self.sourced[i][0][0]).as_euler("YXZ", degrees=True)*[1., 1., -1.], [0., 0.]
+            for j, pose in enumerate(self.args["poses"][:i]):
+                lent = self.lent(j) if self.whole(j) else (0., 0., 0.) if j in self.presets else (None, None, None)
+                near = [pose.get("pelvis", {}).get(name, near[k] if lent[k+1] is None else lent[k+1])
+                        for k, name in enumerate(("pitchDegrees", "rollDegrees"))]
+            if self.based:
+                near = self.tips[self.args["poses"][i]["frame"], 1:]
+            away = [np.abs((v[1:]-near+180.) % 360.-180.).sum() for v in (row, over(row))]
+            self.read[i] = over(row) if away[1] < away[0] else row
+        return self.read[i]
 
     def whole(self, i):
         return i in self.sourced and self.args["poses"][i]["pose"].get("bodyPart", "fullbody") == "fullbody"
@@ -903,6 +962,8 @@ class Solver:
             point = self.place(name, spec["position"])
             yaw = spec.get("yawDegrees", self.yaw[frame]+5.*s)
             turned = body(yaw, spec.get("pitchDegrees", 0.))
+            if name in ("pelvis", "chest") and self.share[frame]:
+                turned = self.lean[frame] @ turned
             space = self.space(name)
             turned = np.tile(turned, (self.n, 1, 1)) if space is None else space[0] @ (space[0][frame].T @ turned)
             return State(point, turned, np.full(self.n, -s*np.radians(spec.get("swivelDegrees", 0.))),
@@ -918,8 +979,7 @@ class Solver:
         if legs:
             local, origin, _ = self.sourced[i]
             if self.whole(i):
-                turned = Rotation.from_matrix(local[0]).as_euler("YXZ", degrees=True)[0]
-                back = body(self.yaw[frame]-turned)
+                back = body(self.yaw[frame]-self.lent(i)[0])
                 root = back @ local[0]
             else:
                 # Legs alone keep the authored pelvis and take only the joint angles.
@@ -978,7 +1038,7 @@ class Solver:
         offset, rotation = turned @ (state.point[frame]-self.p[frame]), turned @ state.rotation[frame]
         if state.free:
             # An unedited leg keeps the motion it has in the base.
-            own = inv(body(Rotation.from_matrix(self.base_r[:, 0]).as_euler("YXZ", degrees=True)[:, 0]))
+            own = inv(body(Rotation.from_matrix(self.base_r[:, 0]).as_euler("YXZ", degrees=True)[:, 0]+180.*self.flipped))
             path, facing = apply(own, state.point-self.base_p), own @ state.rotation
             offset = offset+apply(self.heading[span], path[span]-path[frame])
             rotation = rotation @ (facing[frame].T @ facing[span])
@@ -1105,6 +1165,13 @@ class Solver:
                         point[span, 1] += share*(self.arc[span]-self.arc[frames[key]])
         turned = turned @ body(0., pitch)
         tilt = np.degrees(np.arcsin(np.clip(-turned[:, 1, 2], -1., 1.)))
+        mine = np.array([1. if s.body else 0. for s in states])
+        mine = mine[i]+(mine[after]-mine[i])*w
+        mine[self.share == 0.] = 0.
+        if mine.any():
+            own = (inv(self.lean) @ turned)[:, 1, 2]
+            tilt = tilt+(np.degrees(np.arcsin(np.clip(-own, -1., 1.)))-tilt)*mine
+            point = point+along(self.lean, turned)*mine[:, None]
         for journey in self.gaits:
             # Planned steps know how the foot rolls. A contact that they cannot keep is measured and fails, the foot never
             # jumps back and forth between the two.
@@ -1170,9 +1237,12 @@ class Solver:
                 hand_spec, frame = row.get(side+"Hand", {}), row["frame"]
                 if "position" in hand_spec:
                     name = hand_spec.get("space", "world")
+                    palm = apply(self.heading, palm_way(side, hand_spec.get("palm")))
+                    if name in ("pelvis", "chest") and self.share.any():
+                        palm = apply(self.lean, palm)
                     state = State(self.place(name, hand_spec["position"]), None,
                                   np.full(self.n, s*np.radians(hand_spec.get("swivelDegrees", 0.))),
-                                  apply(self.heading, palm_way(side, hand_spec.get("palm"))),
+                                  palm,
                                   "" if name in ("pelvis", "chest") else name, swings=hand_spec.get("swings", False))
                 elif hand_spec.get("relax") or self.covers(i, upper):
                     state = State(held, None, reference.swivel, np.zeros((self.n, 3)), free=True)
@@ -1426,6 +1496,7 @@ def trace(args, base, n, sourced, tracks, detours=()):
     solver = Solver(args, base, n, sourced, tracks, detours)
     _, p = solver.run()
     return dict(contacts=solver.contacts(), clamps=solver.clamps, lowered=solver.lowered, stepped=solver.stepped, gaze=solver.gaze, path=p,
+                yaw=solver.yaw, lean=solver.lean, share=solver.share,
                 pulled=solver.pulled, moved=solver.moved if solver.based else np.ones(n, bool), detours=solver.confirmed,
                 base=(solver.base_r, solver.base_p) if solver.based else None)
 
@@ -1452,7 +1523,7 @@ def replay(data, sk):
     return pose_tracks(data["local_rot_mats"].astype(float), data["root_positions"].astype(float), sk, FPS)
 
 
-def measure(args, data, sk, contacts, tracks=None):
+def measure(args, data, sk, contacts, tracks=None, trace=None):
     """Errors of every authored target and contact, on the saved motion, in real metres of the scene."""
     tracks = tracks or replay(data, sk)
     n, size = len(tracks["root_positions"]), args.get("characterScale", 1.)
@@ -1475,13 +1546,20 @@ def measure(args, data, sk, contacts, tracks=None):
                 continue
             frame = row["frame"]
             goal = world(row[key].get("space", "world"), row[key]["position"], [frame])[0]
+            # A body that tips over takes the feet and palms of its own space along.
+            leans = trace is not None and row[key].get("space") in ("pelvis", "chest") and trace["share"][frame] > 0
+            if leans and key.endswith("Foot"):
+                goal = goal+along(trace["lean"][[frame]], tracks["global_rot_mats"][[frame], SIDES[joint.split("-")[0]]["leg"][2]])[0]
             error = float(np.linalg.norm(track[joint][frame]-goal))*size
             rows.append(dict(frame=frame, joint=joint, errorMetres=round(error, 6), toleranceMetres=TARGET,
                              passed=error <= TARGET))
             if "palm" in row[key]:
                 turned, side = tracks["global_rot_mats"][frame], joint.split("-")[0]
                 yaw = Rotation.from_matrix(turned[0]).as_euler("YXZ", degrees=True)[0]
-                facing = -turned[SIDES[side]["arm"][3]][:, 1] @ body(yaw) @ palm_way(side, row[key]["palm"])
+                if trace is not None and abs((yaw-trace["yaw"][frame]+180.) % 360.-180.) > 1.:
+                    yaw = trace["yaw"][frame]         # Upside down or lying, the angles alone do not tell the heading.
+                way = body(yaw) @ palm_way(side, row[key]["palm"])
+                facing = -turned[SIDES[side]["arm"][3]][:, 1] @ (trace["lean"][frame] @ way if leans else way)
                 rows[-1]["palmDegrees"] = round(float(np.degrees(np.arccos(np.clip(facing, -1., 1.)))), 1)
     pinned = []
     for row in contacts:
@@ -1564,6 +1642,13 @@ def suspicious(args, tracks, sk, trace):
         yield -.8, peak, f"The pelvis moves at {fast[peak]*size:.1f} m/s at frame {peak}. " + (
             "No person is that fast. Use more frames." if fast[peak] > SPRINT else
             f"A fast walk reaches {2*size:.2g}. Use more frames, or mark the flights of a run, jump or fall in ballistic.")
+    for name, on in (("pitchDegrees", "to carry on over the head"), ("rollDegrees", "to carry on the same way round")):
+        keys = [(row["frame"], row["pelvis"][name]) for row in args["poses"] if name in row.get("pelvis", {})]
+        for (a, first), (b, last) in zip(keys, keys[1:]):
+            step, up = last-first, 360.*round((first+last)/720.)
+            if 180 < abs(step) < 360 and winding(step) == step and (first-up)*(last-up) < 0 and min(abs(first-up), abs(last-up)) > SEAM:
+                yield -.4, (a+b)//2, (f"pitchDegrees goes from {first:g} back to {last:g} through upright between frames {a} and {b}, "
+                                      f"as written. Write {last-math.copysign(360, step):g} {on}.").replace("pitchDegrees", name)
     ahead, air = turned[:, 0, :, 2], np.zeros(n, bool)
     for a, b in flights:
         air[a:b+1] = True
@@ -1596,7 +1681,7 @@ def holder(args, contacts, joint, frame):
 def report(args, values, sk, trace):
     """Compact numbers, one-line warnings and the frames worth looking at."""
     tracks, size = replay(values, sk), args.get("characterScale", 1.)
-    targets, contacts = measure(args, values, sk, trace["contacts"], tracks)
+    targets, contacts = measure(args, values, sk, trace["contacts"], tracks, trace)
     ground, names = args.get("groundMetres", 0.), {v: k for k, v in LIMBS.items()}
     n = len(tracks["root_positions"])
     placed = {row["frame"] for row in args["poses"] if "auto" in row}

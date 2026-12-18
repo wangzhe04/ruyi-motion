@@ -46,6 +46,8 @@ NAME = dict(type="string", pattern="^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 SPACE = dict(type="string", maxLength=32, description="world (default), pelvis, chest or an object name. The "
              "point follows that space. pelvis and chest measure [left, up, forward] from the joint. An object "
              "measures from its origin at 0 degrees.")
+# How far a foot on the ground or on a thing tips. In the space of the body it may go any way round.
+TIPS = -60, 75
 SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). Default 0 is natural.")
 HAND = _object(
     description="position is the centre of the palm, so put it on the handle or rim itself.",
@@ -57,7 +59,9 @@ FOOT = _object(
     description="position is the sole under the ankle. On the ground its y equals groundMetres.",
     position=XYZ, space=SPACE, swivelDegrees=SWIVEL,
     yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Default follows the pelvis."),
-    pitchDegrees=_number(-60, 75, description="+ raises the heel, - raises the toes."))
+    pitchDegrees=_number(-180, 180, description="+ raises the heel, - raises the toes, -60 to 75. In pelvis or chest "
+                         "space any angle: 0 is the foot of a standing body, -90 the toes up along straight legs held "
+                         "forward. Such a foot turns with a pelvis that tips over."))
 POSE = _object(
     ["frame"],
     frame=FRAME,
@@ -75,9 +79,11 @@ POSE = _object(
                  bodyPart=dict(type="string", enum=list(PARTS))),
     pelvis=_object(description="A straight stand needs about 1.0, at 0.96 the knees already bend 40 degrees. "
                                "Seated is about 0.55. Yaw 0 faces +Z, 90 faces +X. 0 to 360 is a full turn, 350 to 10 "
-                               "is 20 degrees.",
-                   position=XYZ, yawDegrees=_number(-720, 720), pitchDegrees=_number(-100, 100),
-                   rollDegrees=_number(-60, 60)),
+                               "is 20 degrees. pitch + tips forward, roll + to the left, both count on like yaw: a forward "
+                               "roll is 0, 90, 180, 270, 360, a backward one goes down to -360. Degrees turn as written, "
+                               "95 to -90 goes back through upright.",
+                   position=XYZ, yawDegrees=_number(-720, 720), pitchDegrees=_number(-720, 720),
+                   rollDegrees=_number(-720, 720)),
     spine=_object(description="Whole torso relative to the pelvis. + is forward, to the left, turned left.",
                   leanDegrees=_number(-40, 80), sideDegrees=_number(-45, 45), twistDegrees=_number(-60, 60)),
     head=_object(description="Either lookAt a world point or angles relative to the chest. + is left, down, left.",
@@ -297,6 +303,9 @@ def validate(args, frames=None):
             space = limb.get("space", "world")
             _require(space in SPACES or space in names,
                      f"{where}.{key}.space is {space!r}. Use world, pelvis, chest or an object name ({known}).")
+            _require(not key.endswith("Foot") or space in SPACES[1:] or TIPS[0] <= limb.get("pitchDegrees", 0) <= TIPS[1],
+                     f"{where}.{key}.pitchDegrees is {limb.get('pitchDegrees')}, allowed are {TIPS[0]} to {TIPS[1]}. "
+                     "For a foot in the air of a body that rolls over, use space pelvis.")
     contacts = args.get("contacts", [])
     _windows(contacts, "contacts", frames, exclusive=True)
     _windows(args.get("ballistic", []), "ballistic", frames, exclusive=False)
@@ -390,7 +399,7 @@ def assess(asked, args, notes, data, sk, base, sourced, detours):
     tracks = solver.replay(data, sk)
     trace = solver.trace(args, base, len(data["root_positions"]), sourced, tracks, detours)
     keys = solver.report(args, data, sk, trace)
-    read_back(keys, asked, args, notes, tracks, sk)
+    read_back(keys, asked, args, notes, tracks, sk, base)
     if spot := placement(data["root_positions"], args.get("characterScale", 1.)):
         keys["placement"] = spot
     if trace["detours"]:
@@ -419,7 +428,7 @@ def real(args, tracks):
     return tracks if size == 1 else dict(tracks, posed_joints=tracks["posed_joints"]*size)
 
 
-def read_back(keys, asked, args, notes, tracks, sk):
+def read_back(keys, asked, args, notes, tracks, sk, base=None):
     """Say where the body is, where it runs into things and which steps it takes."""
     import motion_keys_solve as solver
     rows, size = asked["poses"], asked.get("characterScale", 1.)
@@ -434,6 +443,12 @@ def read_back(keys, asked, args, notes, tracks, sk):
         warnings = warnings+motion_readback.warn(keys["clearance"])
         keys["passed"] = keys["passed"] and not keys["clearance"]
         keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})
+    tangles, peaks = motion_readback.tangled(
+        tracks, sk, planned=[(g["startFrame"], g["endFrame"]) for g in args.get("gait", ())],
+        before=None if base is None else solver.replay(dict(local_rot_mats=base[0], root_positions=base[1]), sk)["posed_joints"],
+        **sized(motion_readback.tangled, args))
+    warnings = warnings+tangles
+    keys["reviewFrames"] = sorted({*keys["reviewFrames"], *peaks})
     notes, beat = motion_readback.acting(tracks, sk, **sized(motion_readback.acting, args))
     notes = notes+motion_readback.jumps(tracks, sk, asked, **sized(motion_readback.jumps, asked))
     if beat:

@@ -183,7 +183,9 @@ def describe(tracks, sk, frames, *, ground=0., names=None, soles=None, palms=Non
             front = np.array([-left[2], 0., left[0]])
         yaw = math.atan2(front[0], front[2])
         c, s = math.cos(yaw), math.sin(yaw)
-        local = lambda v: np.array([c*v[0]-s*v[2], v[1], s*v[0]+c*v[2]])  # noqa: E731
+        # Upside down the own left is on the other side of where the front points.
+        own = -1. if c*left[0]-s*left[2] < 0 else 1.
+        local = lambda v: np.array([own*(c*v[0]-s*v[2]), v[1], s*v[0]+c*v[2]])  # noqa: E731
         hips = p["Hips"]
         spine = local(p["Neck2"]-hips)
         lean, side = (math.degrees(math.atan2(spine[2], spine[1])), math.degrees(math.atan2(spine[0], spine[1])))
@@ -196,7 +198,8 @@ def describe(tracks, sk, frames, *, ground=0., names=None, soles=None, palms=Non
         marks = dict(floor=ground, knee=.5+ground, hip=hips[1], waist=hips[1]+.12, chest=p["Chest"][1], shoulder=p["LeftArm"][1],
                      face=p["Neck2"][1]+.12, overhead=p["HeadEnd"][1]+.15)
         text = [f"pelvis {hips[1]-ground:.2f} high at x {hips[0]:.2f} z {hips[2]:.2f}, faces {round(math.degrees(yaw))}"]
-        text.append(f"leans {abs(lean):.0f} {'forward' if lean > 0 else 'back'}"
+        text.append("upside down" if turned[f, ix["Hips"], 1, 1] < -.34 else
+                    f"leans {abs(lean):.0f} {'forward' if lean > 0 else 'back'}"
                     + (f" {abs(side):.0f} {'left' if side > 0 else 'right'}" if abs(side) >= 5 else ""))
         held = None if supports is None or supports[k] is None else [s.partition("@") for s in supports[k]]
         if held and any(part == "pelvis" for part, *_ in held):
@@ -221,6 +224,87 @@ def describe(tracks, sk, frames, *, ground=0., names=None, soles=None, palms=Non
         text.append(f"knees {knees[0]:.0f}/{knees[1]:.0f} elbows {elbows[0]:.0f}/{elbows[1]:.0f}")
         rows.append(dict(frame=int(f), **({"name": names[k]} if names and names[k] else {}), body="; ".join(text)))
     return rows
+
+
+_SEGMENT = {"Arm": "upper arm", "ForeArm": "forearm", "Hand": "hand", "Leg": "thigh", "Shin": "shin", "Foot": "foot"}
+# How much of the depth that two centre lines can have counts as passing through. What people do stays below: hands on the
+# hips, in pockets or on the head, a tuck, knees in the arms .34, a leg over the other .78, arms folded tightly .57.
+_INSIDE = {("leg", "arm"): .55, ("arm", "body"): .6, ("leg", "body"): .6, ("leg", "leg"): .8}
+
+
+def _apart(p, q, a, b):
+    """Distance of the lines p to q and a to b in every frame."""
+    import numpy as np
+    u, v, w = q-p, b-a, p-a
+    uu, uv, vv, uw, vw = ((x*y).sum(axis=-1) for x, y in ((u, u), (u, v), (v, v), (u, w), (v, w)))
+    s = np.clip((uv*vw-vv*uw)/np.maximum(uu*vv-uv*uv, 1e-12), 0., 1.)
+    t = np.clip((uv*s+vw)/vv, 0., 1.)
+    s = np.clip((uv*t-uw)/uu, 0., 1.)
+    t = np.clip((uv*s+vw)/vv, 0., 1.)
+    return np.linalg.norm(w+u*s[..., None]-v*t[..., None], axis=-1)
+
+
+def _limbs():
+    """Pairs that can pass through each other: both limbs, whether each is a leg, an arm or the body, and two segments."""
+    rows = []
+    for start, end, _, radius, part in _BODY:
+        side, _, kind = part.partition("-")
+        limb = (f"{side} {'leg' if kind in ('leg', 'foot') else 'arm'}" if kind else part)
+        name = f"{side} {_SEGMENT[start[len(side):]]}" if kind else part
+        rows.append((limb, limb.split()[-1] if kind else "body", name, start, end, radius))
+    for i, one in enumerate(rows):
+        for other in rows[i+1:]:
+            for a, b in ((one, other), (other, one)):
+                # A thigh starts in the torso and an upper arm beside it. Folded arms may lie in each other.
+                if a[0] != b[0] and (a[1], b[1]) in _INSIDE and not (
+                        a[2].endswith(("thigh", "upper arm")) and b[3] in ("Hips", "Chest") and (b[3] == "Hips" or a[1] == "arm")):
+                    yield a, b
+                    break
+
+
+def tangled(tracks, sk, *, scale=1., planned=(), before=None, limit=3):
+    """Limbs that pass through each other or through the body, deepest first, and the frames to look at.
+
+    It never fails a take: the sizes are those of an average body, and skin gives way. planned are the frame ranges of
+    steps that the engine placed, which answer for the legs themselves. before are the tracks of a base clip.
+    """
+    import numpy as np
+    names, xyz, rows = list(sk.bone_order_names), tracks["posed_joints"], {}
+    walking = np.zeros(len(xyz), bool)
+    for a, b in planned:
+        walking[a:b+1] = True
+    line = lambda x, part: (x[:, names.index(part[3])], x[:, names.index(part[4])])  # noqa: E731
+    for a, b in _limbs():
+        size = a[5]+b[5]
+        depth = size-_apart(*line(xyz, a), *line(xyz, b))
+        if before is not None:
+            # What the base clip does already is not the edit's fault.
+            depth = np.where(depth > size-_apart(*line(before, a), *line(before, b))[:len(depth)]+.01, depth, 0.)
+        if a[1] == b[1] == "leg":
+            depth = np.where(walking, 0., depth)
+        for first, last in _runs(depth > _INSIDE[a[1], b[1]]*size):
+            peak = first+int(depth[first:last].argmax())
+            rows.setdefault((a[0], b[0]), []).append((float(depth[peak]), first, last, peak, a[2], b[2]))
+    found = []
+    for hits in rows.values():
+        # A thigh and a shin in the same arm at the same time are one mistake.
+        hits.sort(key=lambda row: row[1])
+        groups = []
+        for row in hits:
+            if groups and row[1] <= groups[-1][0]+4:
+                groups[-1] = max(groups[-1][0], row[2]), [*groups[-1][1], row]
+            else:
+                groups.append((row[2], [row]))
+        for last, group in groups:
+            depth, _, _, peak, a, b = max(group)
+            if a.endswith(("thigh", "shin")) and not b.endswith(("thigh", "torso", "head")):
+                a, b = b, a                           # The thinner one is inside the thicker one.
+            # Nobody sees less than a tenth of a second.
+            if last-group[0][1] > 2:
+                found.append((-depth, peak, f"The {a} is {depth*scale:.2f} m inside the {b} at frame {peak} (frames {group[0][1]} to "
+                              f"{last-1}). Move one of them, turn its elbow or knee with swivelDegrees, or add a pose that goes around."))
+    found = sorted(found)[:limit]
+    return [text for *_, text in found], [peak for _, peak, _ in found]
 
 
 _BEAT = ("Hips", "Chest", "HeadEnd", "LeftForeArm", "LeftHand", "RightForeArm", "RightHand", "LeftShin", "LeftFoot",

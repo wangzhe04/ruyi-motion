@@ -169,6 +169,28 @@ class ReadbackTest(unittest.TestCase):
         text = back.describe(t, SK, [0], supports=[["left-hand@bar", "right-hand@bar"]])[0]["body"]
         self.assertIn("hangs or leans on left hand and right hand", text)
 
+    def test_a_body_upside_down_is_called_that(self):
+        for angles, faces in ((dict(pitch=180), 180), (dict(roll=180), 0)):
+            r = np.tile(np.asarray(solver.preset("stand")["joints"], float), (3, 1, 1, 1))
+            r[:, 0] = solver.body(**angles)
+            text = back.describe(pose_tracks(r, np.tile([0, 1.2, 0.], (3, 1)), SK, 30), SK, [0], supports=[[]])[0]["body"]
+            self.assertIn("upside down", text)
+            self.assertNotIn("leans", text)
+            self.assertIn(f"faces {faces}", text.replace("-180", "180"))
+            self.assertRegex(text, r"L hand [^;]* left", text)
+            self.assertRegex(text, r"R foot 2[^;]* right", text)
+
+    def test_planned_steps_answer_for_the_legs_themselves(self):
+        t = body(20)
+        names, xyz = list(SK.bone_order_names), t["posed_joints"].copy()
+        for part in ("Leg", "Shin", "Foot", "ToeBase"):
+            xyz[:, names.index("Left"+part)] = xyz[:, names.index("Right"+part)]+[.005, 0, 0]
+        crossed = dict(t, posed_joints=xyz)
+        self.assertRegex(back.tangled(crossed, SK)[0][0], r"left (thigh|shin) is 0\.1\d m inside the right .* \(frames 0 to 19\)")
+        self.assertEqual(back.tangled(crossed, SK, planned=[(0, 19)]), ([], []))
+        self.assertIn("(frames 11 to 19)", back.tangled(crossed, SK, planned=[(0, 10)])[0][0])
+        self.assertEqual(back.tangled(crossed, SK, before=xyz), ([], []))
+
     def test_mistakes_get_one_line(self):
         for rows, text in (([box("a", (0, 0, 0), (0, 1, 1))], "smaller"), ([box("a", (0, 0, 0), (1, 1, 1))]*2, "twice"),
                            ([box("a", (0, 0, 0), (1, 1, 1), object="door")], "not in objects")):
