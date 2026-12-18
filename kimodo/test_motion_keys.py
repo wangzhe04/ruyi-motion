@@ -951,6 +951,28 @@ class ContractTests(KeyTests):
         self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
         turned = tracks["global_rot_mats"][20:51, solver.SIDES["left"]["arm"][3]]
         self.assertLess(rotation_steps(turned[:, None]).max(), .5)
+        bend = lambda tracks, frame: solver.wrist_angles(tracks, SK, "left", frame)[0]  # noqa: E731
+        self.assertAlmostEqual(bend(tracks, 35), 40., delta=6.)
+        # Held between two poses, without one in the window itself.
+        args = dict(frames=45, poses=[{"frame": 0, "leftHand": spec}, dict(frame=40)], contacts=[dict(joint="left-hand", startFrame=20, endFrame=40)])
+        result, data, tracks = self.author(**args)
+        for frame in (0, 10, 20, 39):
+            self.assertAlmostEqual(bend(tracks, frame), 40., delta=6.)
+        self.assertAlmostEqual(result["keys"]["targets"][0]["wristDegrees"], 40., delta=6.)
+        # Bent further while it holds.
+        more = dict(poses=[dict(frame=0), dict(frame=20, leftHand=dict(spec, wristDegrees=0)), dict(frame=40, leftHand=dict(spec, wristDegrees=45)),
+                           dict(frame=49)], contacts=[dict(joint="left-hand", startFrame=15, endFrame=46)])
+        held, _, tracks = self.author(**more)
+        self.assertTrue(held["keys"]["passed"], held["keys"]["warnings"])
+        self.assertAlmostEqual(bend(tracks, 20), 0., delta=6.)
+        self.assertAlmostEqual(bend(tracks, 40), 45., delta=8.)
+        # A file that lost the bend is found out.
+        plain, file, _ = self.author(**dict(args, poses=[{"frame": 0, "leftHand": {k: v for k, v in spec.items() if k != "wristDegrees"}}, dict(frame=40)]))
+        with self.assertRaises(ValueError):
+            motion_keys.verify(file, args, json.loads(json.dumps(result)))
+        stepped, notes, sourced = motion_keys.walked(args, None, 45)
+        keys = motion_keys.assess(args, stepped, notes, file, SK, None, sourced, [])
+        self.assertTrue(any("wrist is at wristDegrees" in text for text in keys["warnings"]), keys["warnings"])
 
     def test_shipped_examples_are_clean_and_act_like_people(self):
         for name, hand in (("enter-driver-seat-car", 11), ("exit-driver-seat-car", 18)):

@@ -35,7 +35,7 @@ STEP, MAX_DROP, SEAM = .04, .08, 60.
 # Limits that ask for a second look: degrees of a joint per frame, pelvis metres per second on the ground and at
 # all, degrees between the pelvis and a planted foot, degrees a palm may face away, height that still is the floor.
 SNAP, RUN, SPRINT, TWIST, PALM, FLOOR = 45., 3., 10., 75., 60., .05
-NECK_YAW, NECK_PITCH = 78., 55.
+NECK_YAW, NECK_PITCH, WRIST = 78., 55., 15.
 BODY = [j for j in range(77) if not any(j in SIDES[side]["fingers"] for side in SIDES)]
 
 
@@ -784,14 +784,14 @@ class Solver:
             # All windows are read from the one path that the keys alone give.
             if not seen:
                 seen.extend(evaluate(original))
-            point, rotation, swivel, palm = (None if track is None else track[at] for track in seen)
+            point, rotation, swivel, palm = (None if track is None else track[at] for track in seen[:4])
             row["anchor"] = self.local(row["object"], point, at)
             space = self.space(row["object"])
             if rotation is not None:
                 rotation = (np.tile(rotation, (self.n, 1, 1)) if space is None
                             else space[0] @ (space[0][at].T @ rotation))
             return State(self.place(row["object"], row["anchor"]), rotation, np.full(self.n, swivel),
-                         np.tile(palm, (self.n, 1)), row["object"], wrist=original[at][0].wrist if at in original else (0., 0.))
+                         np.tile(palm, (self.n, 1)), row["object"], wrist=seen[4][at] if len(seen) > 4 else (0., 0.))
         pending = []
         for row in self.windows(joint):
             inside = [f for f in sorted(original) if row["startFrame"] <= f < row["endFrame"] and not original[f][0].free]
@@ -826,6 +826,8 @@ class Solver:
             inside = [f for f in sorted(original) if a <= f <= b and not original[f][0].free]
             if len(inside) > 1:
                 state.swivel = seen[2][np.clip(np.arange(self.n), inside[0], inside[-1])]
+                if len(seen) > 4:
+                    state.wrist = seen[4][np.clip(np.arange(self.n), inside[0], inside[-1])]
             for frame in [f for f in keys if a <= f <= b]:
                 del keys[frame]
             keys[a], keys[b] = (state, "smooth"), (state, "smooth" if mode == "hold" else mode)
@@ -1192,8 +1194,8 @@ class Solver:
                 keys[0] = free, "smooth"
 
             def evaluate(rows, side=side, free=free):
-                point, swivel, palm, *_ = self.hand_track(side, rows, free)
-                return point, None, swivel, palm
+                point, swivel, palm, _, _, wrist = self.hand_track(side, rows, free)
+                return point, None, swivel, palm, wrist
             keys = self.states(keys, side+"-hand", evaluate)
             if not all(state.free for state, _ in keys.values()):
                 track = self.hand_track(side, keys, free)
@@ -1236,10 +1238,10 @@ class Solver:
             arc = apply(matrix(angle*x), a/np.maximum(la, 1e-6))*(la+(lb-la)*x)
             point = point+np.where(loose[i] & loose[after], 1., .5)[:, None]*(arc-(a+(b-a)*x))
         pull = grip*~loose
-        wrists = np.array([s.wrist for s in states], float)
+        wrists = np.array([np.broadcast_to(s.wrist, (self.n, 2)) for s in states], float)
         return (point, swivels[i, at]+gap*w, palms[i, at]+(palms[after, at]-palms[i, at])*w[:, None],
                 grip[i]+(grip[after]-grip[i])*w, pull[i]+(pull[after]-pull[i])*w,
-                wrists[i]+(wrists[after]-wrists[i])*w[:, None])
+                wrists[i, at]+(wrists[after, at]-wrists[i, at])*w[:, None])
 
     def patient(self, keys):
         """A hanging hand waits and then reaches in under a second. It also comes back at that pace."""
@@ -1257,10 +1259,12 @@ class Solver:
     def reach_hand(self, side, point, swivel, palm, grip, pull, wrist, windows):
         clavicle, upper, lower, hand = SIDES[side]["arm"]
         active = grip > 1e-6
-        bent = active & (np.abs(wrist).max(axis=1) > 1e-9)
+        bent, self.bending = active & (np.abs(wrist).max(axis=1) > 1e-9), None
         if bent.any():
             # The palm stays where it is asked to be. The forearm makes room for the bent wrist.
-            self.r[bent, hand] = (wrist_bend(side, *wrist.T) @ self.r[:, hand])[bent]
+            straight = self.r[:, hand].copy()
+            self.r[bent, hand] = (wrist_bend(side, *wrist.T) @ straight)[bent]
+            self.bending = wrist, straight, wrist_bend(side, *wrist.T)
         # The shoulder girdle follows a long reach.
         limb = self.arm(side)
         joint = self.chest[1]+apply(self.chest[0], self.rest[clavicle])
@@ -1393,6 +1397,10 @@ class Solver:
             space = self.space(spec["object"])
             fixed = (np.tile(natural[a], (self.n, 1, 1)) if space is None
                      else space[0] @ (space[0][a].T @ natural[a]))
+            if self.bending and np.ptp(self.bending[0][a:b+1], axis=0).max() > 1e-6:
+                # A wrist that the poses inside bend further turns the hand on what it holds.
+                _, straight, bend = self.bending
+                fixed = fixed @ (inv(straight[a]) @ inv(bend[a]) @ bend @ straight[a])
             x = np.maximum(a-self.t, self.t-b)
             weight = ease(1.-np.maximum(0., x)/10.)
             turn_vector = vector(inv(result) @ fixed)
@@ -1462,6 +1470,16 @@ def points(data, sk, joint):
     return result
 
 
+def wrist_angles(tracks, sk, side, frame):
+    """Degrees this hand is bent towards its palm and towards its thumb, measured against a straight one."""
+    _, _, lower, hand = SIDES[side]["arm"]
+    straight, offset = sk.relaxed_hands_rest_pose.numpy()[hand].astype(float), (sk.neutral_joints[hand]-sk.neutral_joints[lower]).numpy().astype(float)
+    arm = tracks["posed_joints"][frame, hand]-tracks["posed_joints"][frame, lower]
+    # The forearm as the hand sees it, now and with a straight wrist.
+    now, rest = (v/np.linalg.norm(v) for v in (tracks["global_rot_mats"][frame, hand].T @ arm, straight.T @ offset))
+    return [float(np.degrees(np.arctan2(sign*now[k], abs(now[0]))-np.arctan2(sign*rest[k], abs(rest[0])))) for sign, k in ((1, 1), (-1, 2))]
+
+
 def replay(data, sk):
     return pose_tracks(data["local_rot_mats"].astype(float), data["root_positions"].astype(float), sk, FPS)
 
@@ -1497,6 +1515,9 @@ def measure(args, data, sk, contacts, tracks=None):
                 yaw = Rotation.from_matrix(turned[0]).as_euler("YXZ", degrees=True)[0]
                 facing = -turned[SIDES[side]["arm"][3]][:, 1] @ body(yaw) @ palm_way(side, row[key]["palm"])
                 rows[-1]["palmDegrees"] = round(float(np.degrees(np.arccos(np.clip(facing, -1., 1.)))), 1)
+            for k, name in enumerate(("wristDegrees", "wristSideDegrees")):
+                if name in row[key]:
+                    rows[-1][name] = round(float(wrist_angles(tracks, sk, joint.split("-")[0], frame)[k]), 1)
     pinned = []
     for row in contacts:
         span = np.arange(row["startFrame"], row["endFrame"])
@@ -1644,6 +1665,11 @@ def report(args, values, sk, trace):
                                  " Its contact window holds it somewhere else." if any(
                                      c["joint"] == row["joint"] and c["startFrame"] <= row["frame"] < c["endFrame"]
                                      for c in contacts) else "")))
+        spec = next(p for p in args["poses"] if p["frame"] == row["frame"]).get(names[row["joint"]], {})
+        for name in ("wristDegrees", "wristSideDegrees"):
+            if name in row and abs(row[name]-spec[name]) > WRIST:
+                warnings.append((-.05, f"The {names[row['joint']]} wrist is at {name} {row[name]:.0f} at frame {row['frame']}, not at "
+                                 f"{spec[name]:.0f}. What the hand holds or a fast move keeps it. Ask for less, or let go first."))
         if row.get("palmDegrees", 0.) > PALM:
             warnings.append((-.05, f"The {names[row['joint']]} palm faces {row['palmDegrees']:.0f} degrees away from the "
                              f"asked direction at frame {row['frame']}. Its place comes first. Change palm or turn the "
