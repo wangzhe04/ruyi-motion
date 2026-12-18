@@ -51,7 +51,7 @@
      "purpose": "起点：臀部在座面后部，脚在膝盖前下方"
     },
     {
-     "frame": 12,
+     "frame": 9,
      "name": "上身离开椅背，双手扶住左右扶手",
      "support": [
       "left-foot@ground",
@@ -71,7 +71,7 @@
      "purpose": "手先到位，后面挪臀和起身都要借力"
     },
     {
-     "frame": 24,
+     "frame": 22,
      "name": "双手一撑，臀部向前挪约 10 cm 到座沿",
      "support": [
       "left-foot@ground",
@@ -91,7 +91,7 @@
      "purpose": "坐得太深站不起来"
     },
     {
-     "frame": 32,
+     "frame": 29,
      "name": "左脚踩住，右脚离地向后收",
      "support": [
       "left-foot@ground",
@@ -110,7 +110,7 @@
      "purpose": "一次只动一只脚，臀和左脚仍在承重"
     },
     {
-     "frame": 40,
+     "frame": 36,
      "name": "右脚落在膝盖下方偏后，比左脚靠后约 15 cm",
      "support": [
       "left-foot@ground",
@@ -130,7 +130,7 @@
      "purpose": "脚到了重心下方才起得来"
     },
     {
-     "frame": 52,
+     "frame": 50,
      "name": "躯干前倾，鼻尖到脚尖上方，臀部将离座",
      "support": [
       "left-foot@ground",
@@ -150,7 +150,7 @@
      "purpose": "重心先送到脚上，再伸腿"
     },
     {
-     "frame": 60,
+     "frame": 57,
      "name": "臀部离座，重心已在双脚上方",
      "support": [
       "left-foot@ground",
@@ -169,7 +169,7 @@
      "purpose": "离座约在前倾开始后的三分之一处"
     },
     {
-     "frame": 72,
+     "frame": 66,
      "name": "手撑扶手，髋膝同时伸到半高",
      "support": [
       "left-foot@ground",
@@ -188,7 +188,7 @@
      "purpose": "手臂分担推力，躯干从前倾回正"
     },
     {
-     "frame": 84,
+     "frame": 74,
      "name": "双手离开扶手，躯干继续回正",
      "support": [
       "left-foot@ground",
@@ -203,7 +203,7 @@
      "purpose": "再高手就够不着扶手了"
     },
     {
-     "frame": 96,
+     "frame": 88,
      "name": "站直，两脚一前一后，身体稳住",
      "support": [
       "left-foot@ground",
@@ -600,7 +600,7 @@
      "purpose": "起点：站在把手一侧，不站在门正中"
     },
     {
-     "frame": 16,
+     "frame": 14,
      "name": "右手握住外把手，压到底",
      "support": [
       "left-foot@ground",
@@ -619,7 +619,7 @@
      "purpose": "压到底锁舌才退出，这时门还没动"
     },
     {
-     "frame": 28,
+     "frame": 24,
      "name": "重心移到左脚并向后，把门拉开一条缝",
      "support": [
       "left-foot@ground",
@@ -638,7 +638,7 @@
      "purpose": "先用体重拉，右脚才腾得出来"
     },
     {
-     "frame": 38,
+     "frame": 33,
      "name": "右脚离地后退，门只开到约 20 度",
      "support": [
       "left-foot@ground"
@@ -656,7 +656,7 @@
      "purpose": "右脚正好在门板扫过的地方，脚先让开，门再跟过来"
     },
     {
-     "frame": 50,
+     "frame": 43,
      "name": "右脚落在身后约 0.4 m，门开约 55 度",
      "support": [
       "left-foot@ground",
@@ -675,7 +675,7 @@
      "purpose": "门板从身体右侧扫过，人在弧线外"
     },
     {
-     "frame": 60,
+     "frame": 56,
      "name": "门开约 75 度，右手松开外把手，重心回到左脚",
      "support": [
       "left-foot@ground",
@@ -691,7 +691,7 @@
      "purpose": "先松外把手，才能换到门内侧"
     },
     {
-     "frame": 72,
+     "frame": 66,
      "name": "右脚离地向前迈，右手握住内侧把手",
      "support": [
       "left-foot@ground"
@@ -710,7 +710,7 @@
      "purpose": "走过门口时手要带着门，进去后就够不着了"
     },
     {
-     "frame": 84,
+     "frame": 76,
      "name": "右脚落在门槛前，身体开始向右转",
      "support": [
       "left-foot@ground",
@@ -730,7 +730,7 @@
      "purpose": "从门洞中间过，肩不碰门框"
     },
     {
-     "frame": 96,
+     "frame": 88,
      "name": "左脚跨过门槛，右手在身后拉着门",
      "support": [
       "right-foot@ground"
@@ -749,7 +749,7 @@
      "purpose": "身体过了门框，门才开始合"
     },
     {
-     "frame": 108,
+     "frame": 98,
      "name": "左脚落在门里，身体侧对门，门合到约 45 度",
      "support": [
       "left-foot@ground",
@@ -769,7 +769,7 @@
      "purpose": "边走边转，手一直在身前"
     },
     {
-     "frame": 120,
+     "frame": 112,
      "name": "重心在左脚，右脚抬离门槛，转向门",
      "support": [
       "left-foot@ground"
@@ -788,7 +788,7 @@
      "purpose": "右脚不离开，门会夹到脚"
     },
     {
-     "frame": 132,
+     "frame": 122,
      "name": "右脚落到左脚旁边，面朝门，门剩约 15 度",
      "support": [
       "left-foot@ground",
@@ -807,7 +807,7 @@
      "purpose": "合到门框前要减速"
     },
     {
-     "frame": 146,
+     "frame": 142,
      "name": "压着内把手，把门轻轻拉进门框",
      "support": [
       "left-foot@ground",
@@ -908,7 +908,7 @@
      "purpose": "起点：把手在右前方"
     },
     {
-     "frame": 14,
+     "frame": 13,
      "name": "右手抬起伸向把手，眼睛看把手",
      "support": [
       "left-foot@ground",
@@ -924,7 +924,7 @@
      "purpose": "眼先到，手再到"
     },
     {
-     "frame": 24,
+     "frame": 21,
      "name": "右手握住把手压到底，重心移向右脚",
      "support": [
       "left-foot@ground",
@@ -943,7 +943,7 @@
      "purpose": "压到底门才推得开，左脚同时腾空"
     },
     {
-     "frame": 36,
+     "frame": 32,
      "name": "左脚迈出，右臂推着门走，门开约 20 度",
      "support": [
       "right-foot@ground"
@@ -962,7 +962,7 @@
      "purpose": "人跟着门走，不停在原地推"
     },
     {
-     "frame": 46,
+     "frame": 41,
      "name": "左脚落在门槛前，右手向前一送，松开把手",
      "support": [
       "left-foot@ground",
@@ -979,7 +979,7 @@
      "purpose": "剩下的角度让门自己摆过去"
     },
     {
-     "frame": 58,
+     "frame": 53,
      "name": "右脚跨过门槛，眼睛转向右边墙上的开关",
      "support": [
       "left-foot@ground"
@@ -995,7 +995,7 @@
      "purpose": "头先转，手和身体随后"
     },
     {
-     "frame": 70,
+     "frame": 63,
      "name": "右脚落在门里约 0.3 m",
      "support": [
       "left-foot@ground",
@@ -1012,7 +1012,7 @@
      "purpose": "门开到约 80 度，人从门板右边过去"
     },
     {
-     "frame": 80,
+     "frame": 75,
      "name": "重心移到右脚，左脚跟进门里，身体开始右转",
      "support": [
       "right-foot@ground"
@@ -1028,7 +1028,7 @@
      "purpose": "开关在门框旁边，走过头反而够不着"
     },
     {
-     "frame": 90,
+     "frame": 84,
      "name": "左脚落地站稳，身体右转约 35 度，右手伸向开关",
      "support": [
       "left-foot@ground",
@@ -1044,7 +1044,7 @@
      "purpose": "开关在右手边稍靠后的墙上"
     },
     {
-     "frame": 100,
+     "frame": 92,
      "name": "右手食指按下开关",
      "support": [
       "left-foot@ground",
@@ -1063,7 +1063,7 @@
      "purpose": "停约 3 帧，灯亮"
     },
     {
-     "frame": 108,
+     "frame": 110,
      "name": "右手离开开关，停约 0.3 秒让眼睛适应",
      "support": [
       "left-foot@ground",
@@ -1079,7 +1079,7 @@
      "purpose": "从暗到亮，人会眯眼停一下"
     },
     {
-     "frame": 126,
+     "frame": 128,
      "name": "转回正前方看屋里，重心移到左脚",
      "support": [
       "left-foot@ground",
@@ -1167,7 +1167,7 @@
      "purpose": "起点：站在拉手一侧，不站正中"
     },
     {
-     "frame": 14,
+     "frame": 12,
      "name": "右手握住拉手",
      "support": [
       "left-foot@ground",
@@ -1186,7 +1186,7 @@
      "purpose": "握稳了再拉"
     },
     {
-     "frame": 26,
+     "frame": 22,
      "name": "重心移到左脚并向后，拽开磁条，门开一条缝",
      "support": [
       "left-foot@ground",
@@ -1205,7 +1205,7 @@
      "purpose": "第一下最费力，松开后变轻"
     },
     {
-     "frame": 38,
+     "frame": 31,
      "name": "右脚离地后退半步，门只开到约 25 度",
      "support": [
       "left-foot@ground"
@@ -1223,7 +1223,7 @@
      "purpose": "右脚在门扫过的地方，脚先让开，门再跟过来"
     },
     {
-     "frame": 50,
+     "frame": 41,
      "name": "右脚落在身后约 0.3 m，门开约 70 度",
      "support": [
       "left-foot@ground",
@@ -1242,7 +1242,7 @@
      "purpose": "门从身体右边扫过去"
     },
     {
-     "frame": 62,
+     "frame": 56,
      "name": "松开拉手，门停在约 90 度，眼睛在架子上找瓶子",
      "support": [
       "left-foot@ground",
@@ -1258,7 +1258,7 @@
      "purpose": "先看到，再伸手"
     },
     {
-     "frame": 74,
+     "frame": 66,
      "name": "右脚离地，向前迈到打开的冰箱前",
      "support": [
       "left-foot@ground"
@@ -1273,7 +1273,7 @@
      "purpose": "站近一步，不伸长手臂去够"
     },
     {
-     "frame": 86,
+     "frame": 76,
      "name": "右脚落地，右手扶住门边，不让门往回摆",
      "support": [
       "left-foot@ground",
@@ -1292,7 +1292,7 @@
      "purpose": "右手管门，左手拿东西"
     },
     {
-     "frame": 100,
+     "frame": 94,
      "name": "上身前倾，左手伸进中层握住瓶身",
      "support": [
       "left-foot@ground",
@@ -1312,7 +1312,7 @@
      "purpose": "手指先张开，握紧后才提"
     },
     {
-     "frame": 114,
+     "frame": 108,
      "name": "瓶底抬起约 2 cm 再抽出来，重心退回左脚",
      "support": [
       "left-foot@ground",
@@ -1332,7 +1332,7 @@
      "purpose": "不抬会刮到隔板边；先移重，右脚才能退"
     },
     {
-     "frame": 126,
+     "frame": 118,
      "name": "瓶子收到胸前，右脚离地后退",
      "support": [
       "left-foot@ground"
@@ -1351,7 +1351,7 @@
      "purpose": "人不退开，门会撞到身上"
     },
     {
-     "frame": 138,
+     "frame": 130,
      "name": "右脚落地，右手推门边，门合到约 50 度",
      "support": [
       "left-foot@ground",
@@ -1371,7 +1371,7 @@
      "purpose": "门扫过身前时人在弧线外"
     },
     {
-     "frame": 152,
+     "frame": 141,
      "name": "右手把门推到底，磁条吸住",
      "support": [
       "left-foot@ground",
@@ -2565,7 +2565,7 @@
      "purpose": "铃声在第 0 帧响，手还在打字"
     },
     {
-     "frame": 18,
+     "frame": 16,
      "name": "双手停在键上，头和眼转向手机",
      "support": [
       "left-foot@ground",
@@ -2585,7 +2585,7 @@
      "purpose": "没有预期的声音，约 0.6 秒才有反应"
     },
     {
-     "frame": 30,
+     "frame": 25,
      "name": "右手离开键盘，伸向右边的手机",
      "support": [
       "left-foot@ground",
@@ -2604,7 +2604,7 @@
      "purpose": "右手先松开键盘，左手不动"
     },
     {
-     "frame": 42,
+     "frame": 34,
      "name": "右手握住手机",
      "support": [
       "left-foot@ground",
@@ -2624,7 +2624,7 @@
      "purpose": "手指包住两侧，握稳再提"
     },
     {
-     "frame": 56,
+     "frame": 50,
      "name": "手机拿到脸前，眼睛看来电的人",
      "support": [
       "left-foot@ground",
@@ -2644,7 +2644,7 @@
      "purpose": "先看是谁，再决定接"
     },
     {
-     "frame": 70,
+     "frame": 62,
      "name": "右手拇指在屏幕上划开接听",
      "support": [
       "left-foot@ground",
@@ -2664,7 +2664,7 @@
      "purpose": "不划开就没有接通，最常漏掉"
     },
     {
-     "frame": 92,
+     "frame": 74,
      "name": "手机贴到右耳，头略偏向手机，开口说话",
      "support": [
       "left-foot@ground",
@@ -2684,7 +2684,7 @@
      "purpose": "手和头各走一段"
     },
     {
-     "frame": 108,
+     "frame": 98,
      "name": "左手离开键盘，上身靠回椅背",
      "support": [
       "left-foot@ground",
@@ -2703,7 +2703,7 @@
      "purpose": "注意力从打字换到通话"
     },
     {
-     "frame": 124,
+     "frame": 122,
      "name": "左手搭在桌沿，边听边看向屏幕旁边",
      "support": [
       "left-foot@ground",
@@ -3609,7 +3609,7 @@
      "purpose": "先找到一只能用力的脚"
     },
     {
-     "frame": 26,
+     "frame": 21,
      "name": "收下巴，头肩先离地，上身向右侧卷起",
      "support": [
       "left-foot@ground",
@@ -3625,7 +3625,7 @@
      "purpose": "右前臂扶一下地，躯干转着起来，不是直挺挺坐起"
     },
     {
-     "frame": 40,
+     "frame": 33,
      "name": "右手掌撑在身后偏右，上身坐起",
      "support": [
       "left-foot@ground",
@@ -3642,7 +3642,7 @@
      "purpose": "第一只撑地的手"
     },
     {
-     "frame": 54,
+     "frame": 52,
      "name": "坐直，右膝弯起收到身前，重量压向右手和左脚",
      "support": [
       "left-foot@ground",
@@ -3659,7 +3659,7 @@
      "purpose": "臀部离地前，重量先转移"
     },
     {
-     "frame": 66,
+     "frame": 61,
      "name": "右手和左脚撑起，臀部离地，上身斜靠右手",
      "support": [
       "left-foot@ground",
@@ -3675,7 +3675,7 @@
      "purpose": "右腿腾空了，才能从身下收回"
     },
     {
-     "frame": 80,
+     "frame": 76,
      "name": "右腿收到身下，右脚尖在后着地，右膝朝外贴地",
      "support": [
       "left-foot@ground",
@@ -3692,7 +3692,7 @@
      "purpose": "三点撑住，右手这时还不能走"
     },
     {
-     "frame": 94,
+     "frame": 90,
      "name": "右手离地，右膝转向正前，躯干立直成单跪",
      "support": [
       "left-foot@ground",
@@ -3708,7 +3708,7 @@
      "purpose": "跪稳再站起"
     },
     {
-     "frame": 108,
+     "frame": 112,
      "name": "左手按住左膝，躯干前倾，重心移向左脚",
      "support": [
       "left-foot@ground",
@@ -3724,7 +3724,7 @@
      "purpose": "鼻尖到左脚尖上方"
     },
     {
-     "frame": 122,
+     "frame": 123,
      "name": "左腿发力，右脚离地向前收",
      "support": [
       "left-foot@ground"
@@ -3754,7 +3754,7 @@
      "purpose": "上升要连续，不在半高停"
     },
     {
-     "frame": 146,
+     "frame": 144,
      "name": "右脚落地并排，躯干回正",
      "support": [
       "left-foot@ground",
@@ -3770,7 +3770,7 @@
      "purpose": "双脚着地"
     },
     {
-     "frame": 160,
+     "frame": 162,
      "name": "站直，重心在两脚中间，身体稳住",
      "support": [
       "left-foot@ground",

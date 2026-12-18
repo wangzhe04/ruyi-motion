@@ -148,6 +148,16 @@ class PlanTest(unittest.TestCase):
         self.assertIn("wrong_leg_first", enter("left"))
         self.assertNotIn("wrong_leg_first", enter("right"))
 
+    def test_equal_gaps_are_named_except_in_walking_and_loops(self):
+        def even(frames, **more):
+            return "even_timing" in kinds(plan([pose(f, f"p{f}", GROUND) for f in frames], **more))
+        equal, lively = [0, 12, 24, 37, 49, 61, 73], [0, 14, 21, 27, 45, 53, 75]
+        self.assertTrue(even(equal))
+        self.assertFalse(even(lively))
+        self.assertFalse(even(equal[:5]))
+        self.assertFalse(even(equal, types=["locomotion"]))
+        self.assertTrue(plan([pose(f, f"p{f}", GROUND) for f in equal])["ready"])
+
     def test_walking_goes_where_the_body_faces(self):
         def walk(yaw, x, z):
             return kinds(plan([pose(0, "a", GROUND, pelvis=[0, 1, 0], yawDegrees=yaw, move="walk"),

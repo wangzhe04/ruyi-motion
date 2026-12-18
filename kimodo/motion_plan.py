@@ -347,6 +347,26 @@ def _seat_legs(poses):
     return found
 
 
+EVEN_SPREAD = .25  # of the gaps between poses; recipes acted out for real have .26 or more
+
+
+def _even(args, poses):
+    """Poses at equal distances play like a demonstration of steps. Walking and loops are even by nature."""
+    gaps = [b["frame"]-a["frame"] for a, b in zip(poses, poses[1:])]
+    if len(gaps) < 5 or {"loop", "locomotion"} & set(args.get("types", ())):
+        return []
+    if sum(p.get("move") in ("walk", "run") for p in poses)*2 > len(gaps):
+        return []
+    mean = sum(gaps)/len(gaps)
+    if math.sqrt(sum((g-mean)**2 for g in gaps)/len(gaps))/mean >= EVEN_SPREAD:
+        return []
+    return [dict(kind="even_timing", between=None, frames=None, must=False, suggestedFrame=None,
+                 why=f"The poses are almost equally far apart ({min(gaps)} to {max(gaps)} frames), so every part takes as long "
+                     "as the next.",
+                 do="Keep the total. Give the decisive moves 5 to 9 frames (pull, push off, drop, hit, let go), and looking, "
+                    "gathering and settling 14 to 24.")]
+
+
 def _types(args, poses):
     """Beats that a type cannot do without."""
     roles, found = {p.get("role") for p in poses}, []
@@ -434,7 +454,7 @@ def plan(args):
     poses = [_plain(p) for p in given]
     args = dict(args, poses=poses)
     validate(args)
-    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_types(args, poses)
+    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_types(args, poses)+_even(args, poses)
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))

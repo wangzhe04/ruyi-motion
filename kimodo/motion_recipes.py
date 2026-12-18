@@ -38,7 +38,7 @@ def check(row):
         args = {k: row[k] for k in ("frames", "types", "poses")}
         validate(args, dict(type="object", properties=motion_plan.SCHEMA))
         report = motion_plan.plan(args)
-        out += [f"plan: {g['kind']} {g['between']}" for g in report["gaps"] if g["must"]]
+        out += [f"plan: {g['kind']} {g['between']}" for g in report["gaps"] if g["must"] or g["kind"] == "even_timing"]
     except Exception as error:
         out.append("plan: "+str(error).split("\n")[0][:160])
     for p in row["poses"]:

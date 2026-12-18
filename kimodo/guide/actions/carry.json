@@ -511,7 +511,7 @@
      "purpose": "起点"
     },
     {
-     "frame": 16,
+     "frame": 14,
      "name": "屈髋屈膝开始下蹲，箱子贴着身体下降，臀部后坐",
      "support": [
       "left-foot@ground",
@@ -530,7 +530,7 @@
      "purpose": "开始就要受控，比举起还慢"
     },
     {
-     "frame": 34,
+     "frame": 36,
      "name": "蹲低，箱底离地约5厘米，膝在箱子两侧",
      "support": [
       "left-foot@ground",
@@ -568,7 +568,7 @@
      "purpose": "先放一条边，手指才不会压在箱底下"
     },
     {
-     "frame": 54,
+     "frame": 56,
      "name": "手指从箱底滑到两侧，把近端放平，箱子整个着地",
      "support": [
       "left-foot@ground",
@@ -587,7 +587,7 @@
      "purpose": "重量交给地面，手还扶着"
     },
     {
-     "frame": 64,
+     "frame": 62,
      "name": "两手同时松开，手停在箱旁约10厘米",
      "support": [
       "left-foot@ground",
@@ -602,7 +602,7 @@
      "purpose": "箱子静止约0.3秒后才松手"
     },
     {
-     "frame": 80,
+     "frame": 76,
      "name": "起身一半，两手收回身侧，膝正在伸直",
      "support": [
       "left-foot@ground",
@@ -617,7 +617,7 @@
      "purpose": "手空了，上身先回正一点再伸腿"
     },
     {
-     "frame": 96,
+     "frame": 95,
      "name": "站直，双手自然垂下",
      "support": [
       "left-foot@ground",
@@ -1892,7 +1892,7 @@
      "purpose": "起点"
     },
     {
-     "frame": 10,
+     "frame": 8,
      "name": "轻敲第一下，只靠手腕和前臂，锤面点在钉帽",
      "support": [
       "left-foot@ground",
@@ -1930,7 +1930,7 @@
      "purpose": "第二下"
     },
     {
-     "frame": 28,
+     "frame": 30,
      "name": "左手松开钉子，撤到板边按住木板，钉子自己立着，锤抬回",
      "support": [
       "left-foot@ground",
@@ -1948,7 +1948,7 @@
      "purpose": "手撤走再重击，不要边捏边重击"
     },
     {
-     "frame": 40,
+     "frame": 46,
      "name": "抬锤：肘肩带锤举到耳旁，身体略后仰",
      "support": [
       "left-foot@ground",
@@ -1966,7 +1966,7 @@
      "purpose": "预备"
     },
     {
-     "frame": 48,
+     "frame": 52,
      "name": "第一下重击：整只手臂下摆，锤面平击钉帽，体重向前压一点",
      "support": [
       "left-foot@ground",
@@ -1984,7 +1984,7 @@
      "purpose": "重击，约0.27秒的下摆"
     },
     {
-     "frame": 58,
+     "frame": 64,
      "name": "回弹抬锤，手腕放松，眼睛盯钉帽",
      "support": [
       "left-foot@ground",
@@ -2002,7 +2002,7 @@
      "purpose": "每一下间隔约0.7秒"
     },
     {
-     "frame": 69,
+     "frame": 70,
      "name": "第二下重击",
      "support": [
       "left-foot@ground",
@@ -2038,7 +2038,7 @@
      "purpose": "回抬"
     },
     {
-     "frame": 90,
+     "frame": 86,
      "name": "第三下，钉子快平，力度减小",
      "support": [
       "left-foot@ground",
@@ -2056,7 +2056,7 @@
      "purpose": "最后一下要收力，避免敲伤木板"
     },
     {
-     "frame": 100,
+     "frame": 98,
      "name": "锤头离开钉帽，肩放松，看钉子是否打平",
      "support": [
       "left-foot@ground",

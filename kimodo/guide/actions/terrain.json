@@ -68,7 +68,7 @@
      "purpose": "眼先到，手后到"
     },
     {
-     "frame": 12,
+     "frame": 14,
      "name": "左手握住与肩同高的第5档",
      "support": [
       "left-foot@ground",
@@ -105,7 +105,7 @@
      "purpose": "双手抓稳后才抬脚"
     },
     {
-     "frame": 34,
+     "frame": 36,
      "name": "重心移到左脚，右脚抬向第1档",
      "support": [
       "left-foot@ground",
@@ -138,7 +138,7 @@
      "purpose": "四点都在，才能换手"
     },
     {
-     "frame": 53,
+     "frame": 55,
      "name": "左手松开第5档，往上伸",
      "support": [
       "left-foot@ground",
@@ -171,7 +171,7 @@
      "purpose": "高处先有一只手，再用腿升起来"
     },
     {
-     "frame": 73,
+     "frame": 76,
      "name": "右腿蹬直把身体送高，左脚离地往上抬",
      "support": [
       "right-foot@rung-1",
@@ -187,7 +187,7 @@
      "purpose": "上升靠腿蹬，手只把身体拉近梯子"
     },
     {
-     "frame": 85,
+     "frame": 87,
      "name": "左脚越过右脚，踩上第2档",
      "support": [
       "right-foot@rung-1",
@@ -204,7 +204,7 @@
      "purpose": "骨盆比在地面时高约一档"
     },
     {
-     "frame": 93,
+     "frame": 97,
      "name": "右手松开第5档，往上伸",
      "support": [
       "right-foot@rung-1",
@@ -220,7 +220,7 @@
      "purpose": "这只手已落到胸口以下，该换了"
     },
     {
-     "frame": 101,
+     "frame": 103,
      "name": "右手握住第6档，双手同档",
      "support": [
       "right-foot@rung-1",
@@ -237,7 +237,7 @@
      "purpose": "四点又齐了"
     },
     {
-     "frame": 113,
+     "frame": 118,
      "name": "左腿蹬直再升一档，右脚离开第1档",
      "support": [
       "left-foot@rung-2",
@@ -253,7 +253,7 @@
      "purpose": "重心先到左脚上方，右脚才离开"
     },
     {
-     "frame": 125,
+     "frame": 130,
      "name": "右脚越过左脚，踩上第3档，四点稳住",
      "support": [
       "left-foot@rung-2",
@@ -353,7 +353,7 @@
      "purpose": "先看落脚点"
     },
     {
-     "frame": 14,
+     "frame": 18,
      "name": "重心移到左脚，较高的右脚离开第3档",
      "support": [
       "left-foot@rung-2",
@@ -369,7 +369,7 @@
      "purpose": "先动的是位置较高的那只脚"
     },
     {
-     "frame": 28,
+     "frame": 32,
      "name": "左膝弯曲放低身体，右脚越过左脚踩到第1档",
      "support": [
       "left-foot@rung-2",
@@ -386,7 +386,7 @@
      "purpose": "下降由还踩着的那条腿控制"
     },
     {
-     "frame": 37,
+     "frame": 41,
      "name": "右手松开第6档，往下移",
      "support": [
       "left-foot@rung-2",
@@ -402,7 +402,7 @@
      "purpose": "四点齐了才松一只手"
     },
     {
-     "frame": 45,
+     "frame": 47,
      "name": "右手握住第5档",
      "support": [
       "left-foot@rung-2",
@@ -419,7 +419,7 @@
      "purpose": "手落稳再动脚"
     },
     {
-     "frame": 57,
+     "frame": 60,
      "name": "重心移到右脚，左脚离开第2档往下探",
      "support": [
       "right-foot@rung-1",
@@ -435,7 +435,7 @@
      "purpose": "右膝开始弯，脚尖去找地面"
     },
     {
-     "frame": 71,
+     "frame": 76,
      "name": "左脚前掌触地，右脚还在第1档",
      "support": [
       "left-foot@ground",
@@ -452,7 +452,7 @@
      "purpose": "先触地，再把重量交过去"
     },
     {
-     "frame": 80,
+     "frame": 85,
      "name": "左手松开第6档，往下移",
      "support": [
       "left-foot@ground",
@@ -468,7 +468,7 @@
      "purpose": "身体低了，手也要跟着下来"
     },
     {
-     "frame": 88,
+     "frame": 91,
      "name": "左手握住第5档",
      "support": [
       "left-foot@ground",
@@ -485,7 +485,7 @@
      "purpose": "双手都到肩的高度"
     },
     {
-     "frame": 99,
+     "frame": 103,
      "name": "重心移到左脚，右脚离开第1档",
      "support": [
       "left-foot@ground",
@@ -501,7 +501,7 @@
      "purpose": "最后一脚也有双手帮忙"
     },
     {
-     "frame": 110,
+     "frame": 116,
      "name": "右脚落地，双手仍扶着横档",
      "support": [
       "left-foot@ground",
@@ -520,7 +520,7 @@
      "purpose": "双脚站稳才放手"
     },
     {
-     "frame": 119,
+     "frame": 126,
      "name": "双手松开横档",
      "support": [
       "left-foot@ground",
@@ -536,7 +536,7 @@
      "purpose": "松手晚于站稳"
     },
     {
-     "frame": 134,
+     "frame": 140,
      "name": "右脚向后退一步踩实",
      "support": [
       "right-foot@ground"
@@ -551,7 +551,7 @@
      "purpose": "离梯子太近，转不了身"
     },
     {
-     "frame": 149,
+     "frame": 152,
      "name": "左脚退回并拢，站直",
      "support": [
       "left-foot@ground",
@@ -1128,7 +1128,7 @@
      "purpose": "掌心朝下撑，不是用手指吊着"
     },
     {
-     "frame": 25,
+     "frame": 27,
      "name": "屈膝下蹲，双手留在台面上",
      "support": [
       "left-foot@ground",
@@ -1167,7 +1167,7 @@
      "purpose": "腿先发力，手臂接着"
     },
     {
-     "frame": 45,
+     "frame": 42,
      "name": "双臂撑直，胯部贴着台沿，双脚悬空",
      "support": [
       "left-hand@ledge-top",
@@ -1182,7 +1182,7 @@
      "purpose": "体重全在两只手上，肩在手的正上方"
     },
     {
-     "frame": 56,
+     "frame": 58,
      "name": "重心移向左手，右腿从侧面抬高",
      "support": [
       "left-hand@ledge-top",
@@ -1213,7 +1213,7 @@
      "purpose": "三点在台面上"
     },
     {
-     "frame": 80,
+     "frame": 82,
      "name": "重心前移到右脚，右腿和双臂一起把臀部送高",
      "support": [
       "left-hand@ledge-top",
@@ -1229,7 +1229,7 @@
      "purpose": "左腿跟着收上来"
     },
     {
-     "frame": 91,
+     "frame": 92,
      "name": "左脚也踩上台面，成深蹲，双手还按着",
      "support": [
       "right-foot@ledge-top",
@@ -1248,7 +1248,7 @@
      "purpose": "双脚都踩实，手才可以离开"
     },
     {
-     "frame": 101,
+     "frame": 106,
      "name": "双手离开台面，保持深蹲，上身抬起",
      "support": [
       "right-foot@ledge-top",
@@ -1263,7 +1263,7 @@
      "purpose": "重量已经全在脚上"
     },
     {
-     "frame": 110,
+     "frame": 114,
      "name": "双腿往上蹬，臀部离开脚跟，上身随后立起",
      "support": [
       "right-foot@ledge-top",
@@ -1278,7 +1278,7 @@
      "purpose": "重心一直在脚掌上方，不往后坐"
     },
     {
-     "frame": 122,
+     "frame": 126,
      "name": "双腿伸直，在平台上站稳",
      "support": [
       "right-foot@ledge-top",
@@ -3084,7 +3084,7 @@
      "purpose": "左边上车，因为车歪向左边"
     },
     {
-     "frame": 14,
+     "frame": 12,
      "name": "左手握住左车把",
      "support": [
       "left-foot@ground",
@@ -3123,7 +3123,7 @@
      "purpose": "刹住车才不会往前溜"
     },
     {
-     "frame": 42,
+     "frame": 40,
      "name": "重量移到左脚，右脚离地往后收",
      "support": [
       "left-foot@ground"
@@ -3142,7 +3142,7 @@
      "purpose": "双手扶着车把帮忙平衡"
     },
     {
-     "frame": 57,
+     "frame": 53,
      "name": "右膝弯着，右腿从车尾上方抬过座垫",
      "support": [
       "left-foot@ground"
@@ -3161,7 +3161,7 @@
      "purpose": "脚要高过车尾，上身压低来换"
     },
     {
-     "frame": 74,
+     "frame": 66,
      "name": "右脚在车右侧踩到地面，人跨在车上",
      "support": [
       "left-foot@ground",
@@ -3181,7 +3181,7 @@
      "purpose": "先踩到地，再往下坐"
     },
     {
-     "frame": 88,
+     "frame": 80,
      "name": "臀部坐到座垫上，双脚撑地",
      "support": [
       "left-foot@ground",
@@ -3202,7 +3202,7 @@
      "purpose": "车还歪着，左腿多用力"
     },
     {
-     "frame": 106,
+     "frame": 100,
      "name": "右腿松一点、左腿和双臂把车扶正",
      "support": [
       "left-foot@ground",
@@ -3223,7 +3223,7 @@
      "purpose": "车很重，慢慢推直，前刹一直捏着"
     },
     {
-     "frame": 120,
+     "frame": 116,
      "name": "重量换到右脚，左脚离地去找侧撑",
      "support": [
       "right-foot@ground",
@@ -3243,7 +3243,7 @@
      "purpose": "车立直了侧撑才收得动"
     },
     {
-     "frame": 132,
+     "frame": 125,
      "name": "左脚跟把侧撑往后踢到收起",
      "support": [
       "right-foot@ground",
