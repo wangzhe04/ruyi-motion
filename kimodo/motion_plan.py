@@ -26,6 +26,9 @@ CHANGE_MIN_FRAMES, CONTACT_LEAD_FRAMES, GAP_FRAMES = 6, 4, 60
 _NUMBER = dict(type="number", minimum=-10000, maximum=10000)
 _POINT = dict(type="array", minItems=3, maxItems=3, items=_NUMBER)
 _TEXT = dict(type="string", minLength=1, maxLength=160)
+_YAW = dict(type="number", minimum=-720, maximum=720)
+# One pose list serves both tools. The planner reads the body, the rest passes through.
+_AUTHORED = ("pose", "spine", "head", "leftHand", "rightHand", "leftFoot", "rightFoot")
 SCHEMA = dict(
     action=dict(type="string", minLength=1, maxLength=160, description="The action in one sentence, or the id of the "
                 "recipe you used. Compares the timing."),
@@ -44,8 +47,12 @@ SCHEMA = dict(
                                  items=dict(type="string", pattern="^(left|right)-(hand|foot)@[a-z0-9][a-z0-9_-]{0,31}$"),
                                  description="Holding, touching or hitting without carrying the body: "
                                              "left-hand@door, right-foot@door for a kick."),
-                   pelvis=dict(_POINT, description="World metres, Y up."),
-                   yawDegrees=dict(type="number", minimum=-720, maximum=720),
+                   pelvis=dict(anyOf=[_POINT, dict(type="object", required=["position"],
+                                                   properties=dict(position=_POINT, yawDegrees=_YAW))],
+                               description="World metres, Y up: [x,y,z], or the pelvis object of motion_keyframe."),
+                   **{k: dict(type="object", description="As in motion_keyframe. Returned unchanged.") for k in _AUTHORED},
+                   ease=dict(type="string", maxLength=20),
+                   yawDegrees=_YAW,
                    move=dict(type="string", enum=list(MOVES),
                              description="How the body gets from this pose to the next, when it travels by steps, in the air, "
                                          "or carried by something (ride)."),
@@ -88,6 +95,43 @@ def validate(args):
         raise ValueError(f"poses[{len(poses)-1}].frame must be below frames ({frames})")
     for pose in poses:
         _sets(pose)
+
+
+def _plain(pose):
+    """Read the pelvis object of motion_keyframe like the short form."""
+    pelvis = pose.get("pelvis")
+    if not isinstance(pelvis, dict):
+        return pose
+    return dict(pose, pelvis=pelvis["position"], **(
+        {"yawDegrees": pelvis["yawDegrees"]} if "yawDegrees" in pelvis and "yawDegrees" not in pose else {}))
+
+
+def _authored(pose):
+    """The same pose as motion_keyframe takes it."""
+    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, "ease") if k in pose}
+    if "pelvis" in pose:
+        body = pose["pelvis"] if isinstance(pose["pelvis"], dict) else {"position": pose["pelvis"]}
+        row["pelvis"] = dict(body, **({"yawDegrees": pose["yawDegrees"]} if "yawDegrees" in pose else {}))
+    return row
+
+
+def _windows(poses):
+    """Hands that stay on one object over several poses, as contact windows for motion_keyframe."""
+    rows, open_ = [], {}
+    for pose in poses:
+        now = dict(t.split("@") for t in pose.get("contacts", ()))
+        now.update({p: q for p, _, q in (t.partition("@") for t in pose["support"]) if p.endswith("hand") and q})
+        for part in ("left-hand", "right-hand"):
+            held = open_.get(part)
+            if held and now.get(part) == held["object"]:
+                held["endFrame"] = pose["frame"]+1
+            else:
+                if held:
+                    rows.append(open_.pop(part))
+                if part in now:
+                    open_[part] = dict(joint=part, object=now[part], startFrame=pose["frame"], endFrame=pose["frame"]+1)
+    rows += open_.values()
+    return sorted((r for r in rows if r["endFrame"]-r["startFrame"] > 1), key=lambda r: r["startFrame"])
 
 
 def _between(a, b, share=.5):
@@ -331,8 +375,10 @@ def guide(args):
 
 def plan(args):
     """Deterministic advice. An empty list means complete enough to block out, never that it will look good."""
+    given = args["poses"]
+    poses = [_plain(p) for p in given]
+    args = dict(args, poses=poses)
     validate(args)
-    poses = args["poses"]
     gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_types(args, poses)
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
@@ -345,12 +391,12 @@ def plan(args):
                          why=f"{span/FPS:.1f} s in total. People take about {known[0]['frames']/FPS:.1f} s for: {known[0]['title']}.",
                          do="Give the slow parts their time, or say that it is hurried on purpose."))
     must = sum(row["must"] for row in gaps)
-    keep, method = ("frame", "name", "support"), _method(args, poses, gaps)
+    method, holds = _method(args, poses, gaps), _windows(poses)
     return dict(schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
                 recipes=[dict(id=r["id"], title=r["title"], frames=r["frames"]) for r in known],
                 method=method, read=_read(args, poses, method), accept={t: ACCEPT[t] for t in args.get("types", ())},
-                poses=[{k: p[k] for k in keep} | ({"pelvis": {"position": p["pelvis"]} | (
-                           {"yawDegrees": p["yawDegrees"]} if "yawDegrees" in p else {})} if "pelvis" in p else {})
-                       for p in poses],
+                poses=[_authored(p) for p in given], **({"contacts": holds} if holds else {}),
                 next=("Add the missing poses and call motion_plan again before making anything." if must else
-                      "Take `poses`, fill in spine, head, hands and feet for each one and call motion_keyframe."))
+                      "Take `poses`, fill in spine, head, hands and feet where they are missing and call motion_keyframe. "
+                      "`contacts` are the windows in which a hand stays on an object: pass those whose object you give "
+                      "in `objects`."))

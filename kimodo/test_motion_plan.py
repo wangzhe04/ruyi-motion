@@ -220,6 +220,27 @@ class PlanTest(unittest.TestCase):
                 validate(args, plugin.TOOLS["motion_keyframe"]["inputSchema"])
                 motion_keys.validate(args)
 
+    def test_one_pose_list_serves_both_tools(self):
+        import motion_keys
+        from jsonschema import validate
+        foot = dict(position=[.1, 0, .2], yawDegrees=5)
+        poses = [pose(0, "a", GROUND, pelvis=dict(position=[0, 1, 0], yawDegrees=10, rollDegrees=2), leftFoot=foot,
+                      contacts=["left-hand@door"], spine=dict(leanDegrees=5)),
+                 pose(20, "b", GROUND, pelvis=[0, 1, .1], yawDegrees=12, contacts=["left-hand@door"]),
+                 pose(40, "c", GROUND, pelvis=[0, 1, .1], head=dict(yawDegrees=20))]
+        report = plan(poses)
+        self.assertTrue(report["ready"], report["gaps"])
+        self.assertEqual(report["poses"][0]["leftFoot"], foot)
+        self.assertEqual(report["poses"][0]["pelvis"], dict(position=[0, 1, 0], yawDegrees=10, rollDegrees=2))
+        self.assertEqual(report["poses"][1]["pelvis"], dict(position=[0, 1, .1], yawDegrees=12))
+        self.assertEqual(report["contacts"], [dict(joint="left-hand", object="door", startFrame=0, endFrame=21)])
+        self.assertIn("big_turn", kinds(plan([dict(poses[0]), pose(20, "b", GROUND, pelvis=dict(
+            position=[0, 1, 0], yawDegrees=120))])))
+        args = dict(poses=report["poses"], contacts=report["contacts"],
+                    objects=[dict(name="door", origin=[1, 0, 0], keys=[dict(frame=0, degrees=0)])])
+        validate(args, plugin.TOOLS["motion_keyframe"]["inputSchema"])
+        motion_keys.validate(args)
+
     def test_every_shipped_recipe_is_complete(self):
         for row in motion_recipes.recipes():
             with self.subTest(row["id"]):

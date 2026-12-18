@@ -94,6 +94,7 @@
 | `gaps` | 缺什么、在哪两个姿态之间、建议放在哪一帧。例如两个以上支撑同时改变、骨盆一次下降超过 0.4 米、没有计划步子却移动超过 0.6 米、手从一个把手直接跳到另一个把手 |
 | `method` | `text` 直接用短句生成；`keys` 手 K；`hybrid` 先手 K 关键姿态，再让模型补中间 |
 | `recipes` | 传了 `action` 时最接近的动作配方 |
+| `poses`、`contacts` | 可以原样交给 `motion_keyframe`。姿态里可以直接写 `leftHand`、`spine` 等手 K 字段，规划时不检查，原样带回。`contacts` 是手停在同一物体上的时段，只传 `objects` 里有的物体 |
 | `read` | 这次值得读的知识主题，最多三个，用 `motion_guide` 的 `topics` 取 |
 | `accept` | 按动作类型合并后的验收要点 |
 
