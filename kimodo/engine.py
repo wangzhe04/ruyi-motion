@@ -35,6 +35,7 @@ class JobProgress:
         except OSError:
             startup = 0
         self.lane = "worker"
+        self.priority = "normal"
         self.totals = dict(startupMs=startup, workerQueueMs=0, gpuQueueMs=0, modelLoadMs=0,
                            inferenceMs=0, exportMs=0, previewMs=0, analysisMs=0, editorMs=0, validationMs=0)
         self.rounds = []
@@ -45,7 +46,7 @@ class JobProgress:
         total = round((now-self.start+self.totals["startupMs"])/1e6, 3)
         spans = {name: round((elapsed+now-self.active.get(name, now))/1e6, 3)
                  for name, elapsed in self.totals.items()}
-        return dict(schema="ruyi.motion.timing.v1", lane=self.lane, **spans, totalMs=total,
+        return dict(schema="ruyi.motion.timing.v1", lane=self.lane, priority=self.priority, **spans, totalMs=total,
                     firstPreviewMs=total if preview else None, rounds=list(self.rounds))
 
     def check_cancel(self):
@@ -597,17 +598,13 @@ def cpu_headroom():
 
 def acquire_worker(locks, progress, req):
     """Acquire the CPU gate first if needed. No holder of worker.lock waits for it."""
-    from filelock import FileLock, Timeout
+    from motion_queue import LEVELS, acquire as wait_for_lane
+    priority = req.get("priority", "normal")
+    if priority not in LEVELS:
+        raise ValueError("Unknown Motion queue priority")
+    progress.priority = priority
     def acquire(name):
-        lock = FileLock(str(HOME / name))
-        while True:
-            progress.check_cancel()
-            try:
-                lock.acquire(timeout=.5)
-                locks.callback(lock.release)
-                return
-            except Timeout:
-                progress("queued")
+        wait_for_lane(HOME, name, progress.priority, locks, progress)
     if rlink.cpu_task(req["name"], req["args"]):
         progress.lane = "cpu"
         acquire("cpu.lock")
@@ -621,8 +618,17 @@ def work(job):
     status = job / "status.json"
     progress = JobProgress(job)
     try:
+        try:
+            req = read(job / "request.json")
+        except (OSError, ValueError):
+            # A queued cancellation also works before a usable request exists.
+            progress.check_cancel()
+            raise
+        # Cancellation may arrive between worker creation and queue entry.
+        # Even a job that never loads a model must echo its admitted priority.
+        if isinstance(req, dict) and req.get("priority") in ("interactive", "background"):
+            progress.priority = req["priority"]
         progress.check_cancel()
-        req = read(job / "request.json")
         args = req["args"]
         if req["name"] == "kimodo_generate" and "promptBatch" in args:
             from motion_prompt_batch import validate

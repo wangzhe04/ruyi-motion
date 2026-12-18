@@ -90,6 +90,8 @@ def ready_models():
 def tool(name, description, props, required=()):
     if name in rlink.SUBMIT:
         props.update(
+            priority=dict(type="string", enum=["interactive", "normal", "background"],
+                          description="Optional waiting order in this studio. Default normal. Cannot interrupt or reprioritize an existing job."),
             idempotencyKey=dict(ID, description="Optional unique request key. Reuse ONLY for identical retries."),
             expectedSources=dict(type="object", maxProperties=65, propertyNames=dict(maxLength=512),
                                  additionalProperties=dict(type="string", pattern="^[a-f0-9]{64}$"),
@@ -272,7 +274,7 @@ TOOLS["kimodo_generate"]["inputSchema"].update({
 if "motion_audition" in rlink.SUBMIT:
     from motion_audition import CRITERIA
     audition_inputs = {k: value for k, value in TOOLS["motion_analyze"]["inputSchema"]["properties"].items()
-                       if k not in ("source", "startFrame", "endFrame", "idempotencyKey", "expectedSources")}
+                       if k not in ("source", "startFrame", "endFrame", "priority", "idempotencyKey", "expectedSources")}
     if rlink.audition_support("referenceProfile"):
         audition_inputs["reference"] = dict(
             FILE, description="Optional separate approved NPZ on the same rig and sourceFps. Bind its SHA-256 "
@@ -313,7 +315,7 @@ if (BASE / "motion_time_map.py").is_file():
     schema["properties"]["timeMap"] = TIME_MAP
     schema["dependentSchemas"] = {
         "timeMap": {"required": ["groundMetres", "expectedSources"],
-                    "propertyNames": {"enum": [*TIME_MAP_OPTIONS, "expectedSources", "idempotencyKey"]},
+                    "propertyNames": {"enum": [*TIME_MAP_OPTIONS, "expectedSources", "idempotencyKey", "priority"]},
                     "properties": {"expectedSources": {"minProperties": 1, "maxProperties": 1},
                                    "clips": {"maxItems": 1,
                                              "items": {"propertyNames": {"enum": ["source", "sourceFps"]},
@@ -427,9 +429,10 @@ def call(name, args):
             time.sleep(.25)
     args = dict(args)
     key = args.pop("idempotencyKey", None)
+    priority = args.pop("priority", "normal")
     expected = args.pop("expectedSources", {})
     if key is None:
-        return submit(name, args, expected, HOME / "jobs" / uuid.uuid4().hex)
+        return submit(name, args, expected, HOME / "jobs" / uuid.uuid4().hex, priority)
 
     from filelock import FileLock
     if not re.fullmatch(ID["pattern"], key):
@@ -446,15 +449,17 @@ def call(name, args):
                 raise ValueError("Submission outcome unknown. Inspect the existing job before retrying.")
             requested = dict(name=name, args=args, expectedSources=expected)
             original = read(job / "request.json")
+            # A retry can neither reserve new work nor reorder the original.
+            original.pop("priority", None)
             if original.get("name") == name:
                 original["args"] = typed_arguments(original["args"], schema)
             if json.dumps(original, sort_keys=True) != json.dumps(requested, sort_keys=True):
                 raise ValueError("idempotencyKey conflicts with an existing request")
             return call("kimodo_status", dict(id=token))
-        return submit(name, args, expected, job)
+        return submit(name, args, expected, job, priority)
 
 
-def submit(name, args, expected, job):
+def submit(name, args, expected, job, priority="normal"):
     for row in args.get("scene", ()):
         if (row.get("startFrame", 0) >= row.get("endFrame", 9600)
                 or "boxMin" in row and any(a >= b for a, b in zip(row["boxMin"], row["boxMax"]))):
@@ -560,7 +565,10 @@ def submit(name, args, expected, job):
         raise ValueError("Invalid job directory")
     rlink.verify_inputs(args, expected, source)
     job.mkdir()
-    save(job / "request.json", dict(name=name, args=args, expectedSources=expected))
+    request = dict(name=name, args=args, expectedSources=expected)
+    if priority != "normal":
+        request["priority"] = priority
+    save(job / "request.json", request)
     initial = dict(id=job.name, state="running", stage="queued")
     save(job / "status.json", initial)
     environment = None

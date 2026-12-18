@@ -113,6 +113,11 @@ def _live(root):
                 fd = _open(path)
             except FileNotFoundError:  # peer just released
                 continue
+            except PermissionError:
+                # Usually a deletion is pending, but here the ticket order is the lease
+                # itself: an entry that cannot be inspected must keep blocking until it is gone.
+                live.append(item.name)
+                continue
             try:
                 stale = _lock(fd)
             finally:
