@@ -1,4 +1,6 @@
 """Key poses to a SOMA 77 clip: monotone curves, two-bone IK, contacts. Y up, +Z forward, +X left, metres."""
+from functools import lru_cache
+
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -215,6 +217,7 @@ def arm_pose(side, out, forward, elbow, inward):
     return upper, turn("y", -s*elbow)
 
 
+@lru_cache(maxsize=16)
 def finger_pose(side, shape):
     """Curl about the knuckle axis. The relaxed pose is the skeleton's own non-flat hand."""
     rest = skeleton(77).relaxed_hands_rest_pose.numpy().astype(float)
@@ -409,16 +412,20 @@ def foot_height(rotation, pitch):
 class State:
     """What one key asks of an effector, as a function of time."""
 
-    def __init__(self, point=None, rotation=None, swivel=None, palm=None, fixed="", free=False, body=False):
+    def __init__(self, point=None, rotation=None, swivel=None, palm=None, fixed="", free=False, body=False, swings=False):
         self.point, self.rotation, self.swivel = point, rotation, swivel
-        self.palm, self.fixed, self.free, self.body = palm, fixed, free, body
+        self.palm, self.fixed, self.free, self.body, self.swings = palm, fixed, free, body, swings
 
 
 # ---------------------------------------------------------------- solver
 
 class Solver:
-    def __init__(self, args, base, n, sourced):
+    def __init__(self, args, base, n, sourced, seen=None, detours=()):
+        """seen are the tracks of a delivered file. Then no limb is solved, its distance to the wish is measured."""
+        self.seen, self.detours, self.confirmed = seen, list(detours), []
         self.args, self.n, self.sourced, self.based = args, n, sourced, base is not None
+        # The scene is in real metres, the solver works in those of the reference skeleton.
+        self.size = args.get("characterScale", 1.)
         self.sk, self.t = skeleton(77), np.arange(n, dtype=float)
         rest = self.sk.neutral_joints.numpy().astype(float)
         parents = self.sk.joint_parents.tolist()
@@ -429,8 +436,7 @@ class Solver:
         self.holds = [dict(joint=c["joint"], object=c.get("object", "world"), startFrame=c["startFrame"],
                            endFrame=c["endFrame"], toleranceMetres=c.get("toleranceMetres", PIN), declared="contact")
                       for c in args.get("contacts", ())]
-        self.clamps = {}
-        self.presets = {}
+        self.clamps, self.presets, self.gaits = {}, {}, args.get("gait", ())
         for i, row in enumerate(args["poses"]):
             pose = row.get("pose")
             if pose is None and i == 0 and not self.based:
@@ -459,10 +465,11 @@ class Solver:
         gap = np.abs(self.t[:, None]-np.array(fixed, float)).min(axis=1)
         return self.t-count*ease(gap/(3.*count))
 
-    def scalar(self, pick, base, *, spin=None, cap=1.5, slopes=None, part=None):
+    def scalar(self, pick, base, *, spin=None, cap=1.5, slopes=None, part=None, gait=None):
         """Additive change of one number (or vector) over the base. None means the key leaves it alone.
 
         spin marks a heading. It tells whether the author wrote the angle of a key, or a clip supplied it.
+        gait reads this channel from a planned journey, which decides every frame between its two poses.
         """
         keys, last, wrote = Keys(), np.zeros_like(np.atleast_1d(base[0])), None
         for i, row in enumerate(self.args["poses"]):
@@ -478,6 +485,10 @@ class Solver:
                 wrote = (value, row["frame"]) if spin(i) else None
             last = change
             keys[row["frame"]] = change, row.get("ease", "smooth")
+        for journey in self.gaits if gait else ():
+            for frame, value in enumerate(gait(journey), journey["startFrame"]):
+                change = np.atleast_1d(np.asarray(value, float))-base[frame]
+                keys[frame] = change, keys[frame][1] if frame == journey["endFrame"] and frame in keys else "smooth"
         if not keys:
             return np.zeros_like(base)
         for frame in slopes or ():
@@ -533,7 +544,8 @@ class Solver:
             return pick
 
         def track(slopes=(None, None, None)):
-            return np.concatenate([self.scalar(pick, self.base_p[:, [axis]], cap=.006, slopes=slopes[axis])
+            return np.concatenate([self.scalar(pick, self.base_p[:, [axis]], cap=.006, slopes=slopes[axis],
+                                               gait=lambda journey, axis=axis: [row[axis] for row in journey["pelvis"]])
                                    for axis, pick in enumerate(map(place, range(3)))], axis=1)
         change = track()
         if self.flights:
@@ -542,7 +554,7 @@ class Solver:
             own = np.gradient(self.base_p, axis=0)
             for a, b in self.flights:
                 speed = (p[b]-p[a])/(b-a)
-                launch = GRAVITY*(b-a)/2/FPS**2
+                launch = GRAVITY/self.size*(b-a)/2/FPS**2
                 for axis in range(3):
                     slopes[axis][a], slopes[axis][b] = (speed[axis]-own[a, axis],)*2, (speed[axis]-own[b, axis],)*2
                 slopes[1][a], slopes[1][b] = (slopes[1][a][0]+launch,)*2, (slopes[1][b][0]-launch,)*2
@@ -552,10 +564,10 @@ class Solver:
         for a, b in self.flights:
             x = np.arange(b-a+1)[:, None]
             straight = self.p[a]+(self.p[b]-self.p[a])*x/(b-a)
-            self.arc[a:b+1] = GRAVITY/2*(x*(b-a-x))[:, 0]/FPS**2
+            self.arc[a:b+1] = GRAVITY/self.size/2*(x*(b-a-x))[:, 0]/FPS**2
             self.p[a:b+1] = straight
             self.p[a:b+1, 1] += self.arc[a:b+1]
-        turns = [self.scalar(tilt("yaw", 0), angles[:, [0]],
+        turns = [self.scalar(tilt("yaw", 0), angles[:, [0]], gait=lambda journey: journey["heading"],
                              spin=lambda i: (not self.whole(i)
                                              or "yawDegrees" in self.args["poses"][i].get("pelvis", {}))),
                  self.scalar(tilt("pitch", 1), angles[:, [1]]), self.scalar(tilt("roll", 2), angles[:, [2]])]
@@ -563,7 +575,7 @@ class Solver:
         edited = np.abs(real).max(axis=1) > 1e-9
         goal = angles+np.concatenate(turns, axis=1)
         self.r[edited, 0] = body(*goal[edited].T)
-        self.yaw = goal[:, 0]
+        self.goal, self.yaw = goal, goal[:, 0]
         self.moved = edited | (np.abs(self.p-self.base_p).max(axis=1) > 1e-9)
         self.tilted = [turns[1][:, 0], turns[2][:, 0]]
 
@@ -758,10 +770,13 @@ class Solver:
 
     def states(self, keys, joint, evaluate):
         """Turn contact windows into keys fixed to their object. Anchors come from a key inside, else the path."""
-        original = Keys(keys)
+        original, seen = Keys(keys), []
 
         def anchored(row, at):
-            point, rotation, swivel, palm = evaluate(original, at)
+            # All windows are read from the one path that the keys alone give.
+            if not seen:
+                seen.extend(evaluate(original))
+            point, rotation, swivel, palm = (None if track is None else track[at] for track in seen)
             row["anchor"] = self.local(row["object"], point, at)
             space = self.space(row["object"])
             if rotation is not None:
@@ -782,7 +797,8 @@ class Solver:
             chained = last and last[0]["endFrame"] == a+1 and last[0]["object"] == row["object"]
             row, state = last if chained else (dict(row, toleranceMetres=PIN, declared="support"), None)
             state = state or anchored(row, a)
-            if b in original and (original[b][0].free or np.linalg.norm(original[b][0].point[b]-state.point[b]) > 3*PIN):
+            if b in original and (original[b][0].free or
+                                  np.linalg.norm(original[b][0].point[b]-state.point[b])*self.size > 3*PIN):
                 last = None
                 continue
             if chained:
@@ -830,9 +846,13 @@ class Solver:
             active = (grip > 1e-9) | self.moved if self.based else np.ones(self.n, bool)
             if not active.any():
                 continue
-            limb = self.limb_leg(side, self.base_r, self.r[:, 0], self.p)
             target = point.copy()
             target[:, 1] += foot_height(turned, pitch)
+            if self.seen:
+                short = np.linalg.norm(self.seen["posed_joints"][:, ankle]-target, axis=1)
+                self.clamps[side+"-foot"] = np.where(active, short, 0.)
+                continue
+            limb = self.limb_leg(side, self.base_r, self.r[:, 0], self.p)
             top, mid, _, short = limb.solve(target, swivel, grip if self.based else 1.)
             self.clamps[side+"-foot"] = np.where(active, short, 0.)
             self.r[active, hip] = (inv(self.r[:, 0]) @ top)[active]
@@ -840,12 +860,17 @@ class Solver:
             self.r[active, ankle] = (inv(mid) @ turned)[active]
             toe = SIDES[side]["toe"]
             bent = active & (pitch > .5)
-            self.r[bent, toe] = matrix(np.radians(np.minimum(pitch, 50.))[:, None]*[-1., 0., 0.])[bent] @ self.r[bent, toe]
+            self.r[bent, toe] = matrix(np.radians(np.minimum(pitch, 68.))[:, None]*[-1., 0., 0.])[bent] @ self.r[bent, toe]
 
     def limb_leg(self, side, local, rotation, origin):
         hip, knee, ankle = SIDES[side]["leg"]
         return Limb(rotation, origin+apply(rotation, self.rest[hip]), local[:, hip], local[:, knee],
                     self.rest[knee], self.rest[ankle], LEG_BEND, [0., 0., 1.], (.985, .9995))
+
+    def own_foot(self, side, frame):
+        """Sole and rotation of a foot that no key has placed yet."""
+        foot, where = chain(self.base_r[[frame], 0], self.base_p[[frame]], self.base_r[[frame]], SIDES[side]["leg"], self.rest)
+        return where[0]-[0., foot_height(foot, 0.)[0], 0.], foot[0]
 
     def foot_state(self, i, row, side):
         spec, frame, s = row.get(side+"Foot"), row["frame"], SIDES[side]["sign"]
@@ -916,9 +941,9 @@ class Solver:
         return result
 
     def foot_contacts(self, side, keys, free):
-        def evaluate(rows, frame):
+        def evaluate(rows):
             point, turned, swivel, _, _ = self.foot_track(side, rows or Keys({0: (free, "smooth")}), free)
-            return point[frame], turned[frame], swivel[frame], np.zeros(3)
+            return point, turned, swivel, np.zeros((self.n, 3))
         return self.states(keys, side+"-foot", evaluate)
 
     def carried(self, state, frame, span):
@@ -1054,6 +1079,14 @@ class Solver:
                         point[span, 1] += share*(self.arc[span]-self.arc[frames[key]])
         turned = turned @ body(0., pitch)
         tilt = np.degrees(np.arcsin(np.clip(-turned[:, 1, 2], -1., 1.)))
+        for journey in self.gaits:
+            # Planned steps know how the foot rolls. Only a contact of the caller keeps it somewhere else.
+            x, low, z, yaw, roll = np.array(journey["feet"][side]).T
+            span = np.arange(journey["startFrame"], journey["endFrame"]+1)
+            mine = ~np.any([(row["startFrame"] <= span) & (span < row["endFrame"]) for row in self.windows(side+"-foot")
+                            if row["declared"] == "contact"] or [np.zeros(len(span), bool)], axis=0)
+            point[span[mine]] = np.stack((x, low, z), axis=1)[mine]
+            turned[span[mine]], tilt[span[mine]] = body(yaw, roll)[mine], roll[mine]
         grip = np.array([0. if s.free else 1. for s in states])
         return point, turned, swivel, grip[i]+(grip[after]-grip[i])*w, tilt
 
@@ -1102,7 +1135,7 @@ class Solver:
                     state = State(self.place(name, hand_spec["position"]), None,
                                   np.full(self.n, s*np.radians(hand_spec.get("swivelDegrees", 0.))),
                                   apply(self.heading, palm_way(side, hand_spec.get("palm"))),
-                                  "" if name in ("pelvis", "chest") else name)
+                                  "" if name in ("pelvis", "chest") else name, swings=hand_spec.get("swings", False))
                 elif hand_spec.get("relax") or self.covers(i, upper):
                     state = State(held, None, reference.swivel, np.zeros((self.n, 3)), free=True)
                 else:
@@ -1112,14 +1145,20 @@ class Solver:
             if not keys:
                 keys[0] = free, "smooth"
 
-            def evaluate(rows, frame, side=side, free=free):
-                point, swivel, palm, _ = self.hand_track(side, rows, free)
-                return point[frame], None, swivel[frame], palm[frame]
+            def evaluate(rows, side=side, free=free):
+                point, swivel, palm, _, _ = self.hand_track(side, rows, free)
+                return point, None, swivel, palm
             keys = self.states(keys, side+"-hand", evaluate)
             if not all(state.free for state, _ in keys.values()):
                 track = self.hand_track(side, keys, free)
+                active = track[3] > 1e-6
+                asked = self.asked(side, active, keys)
+                if self.seen:
+                    miss = np.linalg.norm(points(self.seen, self.sk, side+"-hand")-track[0], axis=1)
+                    self.clamps[side+"-hand"] = np.where(active & ~(self.detoured(side) & ~asked), miss, 0.)
+                    continue
                 self.reach_hand(side, *track, self.windows(side+"-hand"))
-                self.untangle(side, track[3] > 1e-6, keys)
+                self.untangle(side, asked)
 
     def arm(self, side):
         """The reference arm under the current chest."""
@@ -1140,18 +1179,19 @@ class Solver:
         after, at = np.minimum(i+1, len(frames)-1), np.arange(self.n)
         swivels, palms = np.array([s.swivel for s in states]), np.array([s.palm for s in states])
         gap = unwound(np.angle(np.exp(1j*(swivels[after, at]-swivels[i, at]))), i)
-        grip = np.array([0. if s.free else 1. for s in states])
+        grip, loose = np.array([0. if s.free else 1. for s in states]), np.array([s.swings for s in states])
         if len(frames) > 1:
-            # Hands swing around the shoulder: half chord, half circle.
+            # Hands swing around the shoulder: half chord, half circle. An arm that only swings along keeps its length.
             shoulder = self.chest[1]+apply(self.chest[0], [SIDES[side]["sign"]*.165, .232, -.004])
             a, b = points[i, at]-shoulder, points[after, at]-shoulder
             la, lb = np.linalg.norm(a, axis=1, keepdims=True), np.linalg.norm(b, axis=1, keepdims=True)
             angle = one_way(vector(_swing(a, b)), i)
             x = w[:, None]
             arc = apply(matrix(angle*x), a/np.maximum(la, 1e-6))*(la+(lb-la)*x)
-            point = point+.5*(arc-(a+(b-a)*x))
+            point = point+np.where(loose[i] & loose[after], 1., .5)[:, None]*(arc-(a+(b-a)*x))
+        pull = grip*~loose
         return (point, swivels[i, at]+gap*w, palms[i, at]+(palms[after, at]-palms[i, at])*w[:, None],
-                grip[i]+(grip[after]-grip[i])*w)
+                grip[i]+(grip[after]-grip[i])*w, pull[i]+(pull[after]-pull[i])*w)
 
     def patient(self, keys):
         """A hanging hand waits and then reaches in under a second. It also comes back at that pace."""
@@ -1166,7 +1206,7 @@ class Solver:
                 result[b-pace if first.free else a+pace] = (first if first.free else last), "smooth"
         return result
 
-    def reach_hand(self, side, point, swivel, palm, grip, windows):
+    def reach_hand(self, side, point, swivel, palm, grip, pull, windows):
         clavicle, upper, lower, hand = SIDES[side]["arm"]
         active = grip > 1e-6
         # The shoulder girdle follows a long reach.
@@ -1176,7 +1216,7 @@ class Solver:
         way[:, 1] = np.maximum(way[:, 1], -.15*np.linalg.norm(way, axis=1))
         stretch = np.linalg.norm(point-limb.origin, axis=1)/(limb.full+.07)
         full = vector(_swing(np.tile(self.rest[upper], (self.n, 1)), way))
-        share = yielding(np.linalg.norm(full, axis=1), np.radians(20.)*ease((stretch-.6)/.45)*grip)
+        share = yielding(np.linalg.norm(full, axis=1), np.radians(20.)*ease((stretch-.6)/.45)*pull)
         self.r[active, clavicle] = (matrix(full*share[:, None]) @ self.r[:, clavicle])[active]
         limb = self.arm(side)
         top, mid, turned, miss = self.grasp(side, limb, point, swivel, palm, grip, windows)
@@ -1195,20 +1235,53 @@ class Solver:
         self.r[active, lower] = (inv(top) @ mid)[active]
         self.r[active, hand] = (inv(mid) @ turned)[active]
 
-    def untangle(self, side, active, keys):
-        """A straight hand path may run through the shoulder while the body walks past it, and the arm whirls.
-
-        Between keys the path is ours, so the joints then swing over directly. A fast move that the keys
-        ask for stays: the detour has to be at least twice as fast as the direct way.
-        """
-        ids = list(SIDES[side]["arm"])
+    def asked(self, side, active, keys):
+        """Frames in which the request itself decides where this hand is."""
         asked = np.zeros(self.n, bool)
         for frame, (state, mode) in keys.items():
             asked[frame] = not state.free
         for row in self.windows(side+"-hand"):
             asked[row["startFrame"]:row["endFrame"]] = True
         asked[[0, -1]] = True
-        asked |= ~active
+        return asked | ~active
+
+    def detoured(self, side):
+        """Frames in which the delivered arm really swings over the way the report says. Only those are confirmed."""
+        frames, local, free = np.zeros(self.n, bool), self.seen["local_rot_mats"][:, list(SIDES[side]["arm"])], 0
+        for a, b in sorted((row["startFrame"]-1, row["endFrame"]) for row in self.detours if row["joint"] == side+"-hand"):
+            if not free <= a < b-1 < self.n-1:
+                continue
+            # Whatever speed it left and arrived with, all between lies on one curve that only two speeds bend.
+            u = np.arange(b-a+1)[:, None]/(b-a)
+            bent = (vector(inv(local[a]) @ local[a:b+1])
+                    - vector(inv(local[a]) @ local[b])*(u*u*(3.-2.*u))[:, None]).reshape(b-a+1, -1)
+            ways = np.hstack((u*(1.-u)**2, -u*u*(1.-u)))*(b-a)
+            speeds = np.linalg.lstsq(ways, bent, rcond=None)[0]
+            most = np.degrees(np.linalg.norm(speeds.reshape(-1, 3), axis=1)).max() if b-a > 2 else 0.
+            if np.abs(ways @ speeds-bent).max() < 2e-3 and most < 8.5:
+                frames[a+1:b], free = True, b
+                self.confirmed.append(dict(joint=side+"-hand", startFrame=a+1, endFrame=b))
+        return frames
+
+    def over(self, local, a, b):
+        """The joints on the direct way from frame a to frame b, leaving and arriving at their own speed."""
+        whole = vector(inv(local[a]) @ local[b])
+        into = vector(inv(local[a-1]) @ local[a]) if a else 0.*whole
+        out = vector(inv(local[b]) @ local[b+1]) if b+1 < self.n else 0.*whole
+        into, out = (v*np.minimum(1., 8./np.maximum(np.degrees(np.linalg.norm(v, axis=1, keepdims=True)), 1e-9))
+                     for v in (into, out))
+        u = np.arange(b-a+1)[:, None, None]/(b-a)
+        way = local[a] @ matrix(whole*(u*u*(3.-2.*u))+(into*(u*(1.-u)**2)-out*(u*u*(1.-u)))*(b-a))
+        way[-1] = local[b]
+        return way
+
+    def untangle(self, side, asked):
+        """A straight hand path may run through the shoulder while the body walks past it, and the arm whirls.
+
+        Between keys the path is ours, so the joints then swing over directly. A fast move that the keys
+        ask for stays: the detour has to be at least twice as fast as the direct way.
+        """
+        ids = list(SIDES[side]["arm"])
         for _ in range(16):
             local = self.r[:, ids]
             speed = angles(local).max(axis=1)
@@ -1222,14 +1295,7 @@ class Solver:
             a, b = spike, spike+1
             while a > low or b < high:
                 a, b = max(low, a-1), min(high, b+1)
-                whole = vector(inv(local[a]) @ local[b])
-                into = vector(inv(local[a-1]) @ local[a]) if a else 0.*whole
-                out = vector(inv(local[b]) @ local[b+1]) if b+1 < self.n else 0.*whole
-                into, out = (v*np.minimum(1., 8./np.maximum(np.degrees(np.linalg.norm(v, axis=1, keepdims=True)), 1e-9))
-                             for v in (into, out))
-                u = np.arange(b-a+1)[:, None, None]/(b-a)
-                way = local[a] @ matrix(whole*(u*u*(3.-2.*u))+(into*(u*(1.-u)**2)-out*(u*u*(1.-u)))*(b-a))
-                way[-1] = local[b]
+                way = self.over(local, a, b)
                 peak = float(angles(way).max())
                 if best is None or peak < best[0]:
                     best = peak, a, b, way
@@ -1239,8 +1305,16 @@ class Solver:
                 asked[[spike, spike+1]] = True
                 continue
             _, a, b, way = best
+            # One way over instead of several that cut into each other.
+            cut = [row for row in self.detours if row["joint"] == side+"-hand" and row["startFrame"] <= b and a < row["endFrame"]]
+            if cut:
+                a = min(a, *(row["startFrame"]-1 for row in cut))
+                b = max(b, *(row["endFrame"] for row in cut))
+                way = self.over(local, a, b)
+                self.detours = [row for row in self.detours if row not in cut]
             self.r[a+1:b, ids] = way[1:-1]
-            self.clamps[side+"-hand"][a+1:b] = 0.
+            if b > a+1:
+                self.detours.append(dict(joint=side+"-hand", startFrame=a+1, endFrame=b))
 
     def grasp(self, side, limb, point, swivel, palm, grip, windows):
         """The wrist depends on where the palm faces and the palm on the forearm, so this repeats until both agree."""
@@ -1285,18 +1359,37 @@ class Solver:
         self.arms()
         return self.r, self.p
 
+    def contacts(self):
+        return [dict(c, anchor=np.asarray(c["anchor"]).round(9).tolist()) for c in self.holds]
+
     def legs_before_chest(self):
         self.chest = chain(self.r[:, 0], self.p, self.r, (1, 2, 3), self.rest)
         self.legs()
 
 
+def scene(args, base=None, n=None, sourced=None):
+    """The request up to its pelvis. Enough to ask where a foot stands and where the body faces at any frame."""
+    solver = Solver(args, base, n or max(args.get("frames", 0), args["poses"][-1]["frame"]+1), sourced or {})
+    solver.pelvis()
+    solver.heading = body(solver.yaw)
+    solver.chest = chain(solver.r[:, 0], solver.p, solver.r, (1, 2, 3), solver.rest)
+    return solver
+
+
 def solve(args, base, n, sourced):
+    """Rotations and pelvis, the contacts in them, and the frames in which an arm swings over directly."""
     solver = Solver(args, base, n, sourced)
     r, p = solver.run()
-    contacts = [dict(c, anchor=np.asarray(c["anchor"]).round(9).tolist()) for c in solver.holds]
-    return r, p, dict(contacts=contacts, clamps=solver.clamps, lowered=solver.lowered, gaze=solver.gaze,
-                      path=p.copy(), pulled=solver.pulled, moved=solver.moved if solver.based else np.ones(n, bool),
-                      base=(solver.base_r, solver.base_p) if solver.based else None)
+    return r, p, solver.contacts(), solver.detours
+
+
+def trace(args, base, n, sourced, tracks, detours=()):
+    """What the request wished for and how far the delivered file stays from it. Quick, because nothing is solved."""
+    solver = Solver(args, base, n, sourced, tracks, detours)
+    _, p = solver.run()
+    return dict(contacts=solver.contacts(), clamps=solver.clamps, lowered=solver.lowered, gaze=solver.gaze, path=p,
+                pulled=solver.pulled, moved=solver.moved if solver.based else np.ones(n, bool), detours=solver.confirmed,
+                base=(solver.base_r, solver.base_p) if solver.based else None)
 
 
 # ---------------------------------------------------------------- evidence
@@ -1322,9 +1415,9 @@ def replay(data, sk):
 
 
 def measure(args, data, sk, contacts, tracks=None):
-    """Errors of every authored target and contact, on the saved motion."""
+    """Errors of every authored target and contact, on the saved motion, in real metres of the scene."""
     tracks = tracks or replay(data, sk)
-    n = len(tracks["root_positions"])
+    n, size = len(tracks["root_positions"]), args.get("characterScale", 1.)
     objects = object_tracks(args.get("objects", ()), n)
     objects["pelvis"] = tracks["global_rot_mats"][:, 0], tracks["root_positions"]
     objects["chest"] = tracks["global_rot_mats"][:, 3], tracks["posed_joints"][:, 3]
@@ -1344,7 +1437,7 @@ def measure(args, data, sk, contacts, tracks=None):
                 continue
             frame = row["frame"]
             goal = world(row[key].get("space", "world"), row[key]["position"], [frame])[0]
-            error = float(np.linalg.norm(track[joint][frame]-goal))
+            error = float(np.linalg.norm(track[joint][frame]-goal))*size
             rows.append(dict(frame=frame, joint=joint, errorMetres=round(error, 6), toleranceMetres=TARGET,
                              passed=error <= TARGET))
             if "palm" in row[key]:
@@ -1355,9 +1448,9 @@ def measure(args, data, sk, contacts, tracks=None):
     pinned = []
     for row in contacts:
         span = np.arange(row["startFrame"], row["endFrame"])
-        drift = np.linalg.norm(track[row["joint"]][span]-world(row["object"], row["anchor"], span), axis=1)
-        pinned.append(dict({k: row[k] for k in ("joint", "object", "startFrame", "endFrame", "declared", "anchor",
-                                                "toleranceMetres")},
+        drift = np.linalg.norm(track[row["joint"]][span]-world(row["object"], row["anchor"], span), axis=1)*size
+        pinned.append(dict({k: row[k] for k in ("joint", "object", "startFrame", "endFrame", "declared", "toleranceMetres")},
+                           anchor=[round(v*size, 9) for v in row["anchor"]],
                            maxDriftMetres=round(float(drift.max()), 6), driftFrame=int(span[drift.argmax()]),
                            passed=bool(drift.max() <= row["toleranceMetres"])))
     return rows, pinned
@@ -1417,6 +1510,7 @@ def suspicious(args, tracks, sk, trace):
     """Moves that meet every number and still look broken: snapping joints, twisted legs, a flying pelvis."""
     root, turned = tracks["root_positions"], tracks["global_rot_mats"]
     n, flights = len(root), [(row["startFrame"], row["endFrame"]) for row in args.get("ballistic", ())]
+    size = args.get("characterScale", 1.)                     # Speeds are judged by leg length and told in real metres.
     snap, speed = angles(tracks["local_rot_mats"][:, BODY]), pace(args, root)
     if trace["base"] is not None:
         # Only the edit is judged here, not what the base already does.
@@ -1429,9 +1523,9 @@ def suspicious(args, tracks, sk, trace):
     fast = np.where(near & (speed < SPRINT), 0., speed)
     if fast.max() > RUN:
         peak = int(fast.argmax())
-        yield -.8, peak, f"The pelvis moves at {fast[peak]:.1f} m/s at frame {peak}. " + (
+        yield -.8, peak, f"The pelvis moves at {fast[peak]*size:.1f} m/s at frame {peak}. " + (
             "No person is that fast. Use more frames." if fast[peak] > SPRINT else
-            "A fast walk reaches 2. Use more frames, or mark the flights of a run, jump or fall in ballistic.")
+            f"A fast walk reaches {2*size:.2g}. Use more frames, or mark the flights of a run, jump or fall in ballistic.")
     ahead, air = turned[:, 0, :, 2], np.zeros(n, bool)
     for a, b in flights:
         air[a:b+1] = True
@@ -1463,13 +1557,14 @@ def holder(args, contacts, joint, frame):
 
 def report(args, values, sk, trace):
     """Compact numbers, one-line warnings and the frames worth looking at."""
-    tracks = replay(values, sk)
+    tracks, size = replay(values, sk), args.get("characterScale", 1.)
     targets, contacts = measure(args, values, sk, trace["contacts"], tracks)
     ground, names = args.get("groundMetres", 0.), {v: k for k, v in LIMBS.items()}
     n = len(tracks["root_positions"])
     placed = {row["frame"] for row in args["poses"] if "auto" in row}
     warnings, look, clamped, vital = [], [row["frame"] for row in args["poses"] if "auto" not in row], [], []
     for joint, short in trace["clamps"].items():
+        short = short*size
         for a, b, peak in ranges(short, .005):
             clamped.append(dict(joint=joint, startFrame=a, endFrame=b, maxShortfallMetres=round(float(short[peak]), 4),
                                 peakFrame=peak))
@@ -1509,7 +1604,7 @@ def report(args, values, sk, trace):
     for row in args["poses"]:
         goal = row.get("pelvis", {}).get("position")
         if goal and any(f["startFrame"] < row["frame"] < f["endFrame"] for f in args.get("ballistic", ())):
-            gap = float(np.linalg.norm(tracks["root_positions"][row["frame"]]-goal))
+            gap = float(np.linalg.norm(tracks["root_positions"][row["frame"]]-goal))*size
             if gap > TARGET:
                 warnings.append((-.6, f"The pelvis position at frame {row['frame']} is {gap:.2f} m off, because "
                                  "gravity decides the path inside a flight. Move the take-off, the landing or their frames."))
@@ -1519,11 +1614,11 @@ def report(args, values, sk, trace):
     for i in range(len(args["poses"])-1):
         if "pelvis" in shared(args["poses"], i):
             a, b = args["poses"][i]["frame"], args["poses"][i+1]["frame"]
-            slide = float(np.linalg.norm(tracks["root_positions"][b]-tracks["root_positions"][a]))
+            slide = float(np.linalg.norm(tracks["root_positions"][b]-tracks["root_positions"][a]))*size
             if slide > .1:
                 warnings.append((-.2, f"The pelvis slides {slide:.2f} m on its support between frames {a} and {b}. "
                                  "Repeat the position if the person should sit still."))
-    lowered = trace["lowered"]
+    lowered = trace["lowered"]*size
     if lowered.max(initial=0.) > .01:
         peak = int(lowered.argmax())
         joint, frame = trace["pulled"]
@@ -1533,7 +1628,7 @@ def report(args, values, sk, trace):
                              held+", or lower the pelvis key." if held else
                              "Let it step earlier, shorten the step or lower the pelvis key.")))
     feet = {side: points(tracks, sk, side+"-foot") for side in SIDES}
-    low = np.minimum(feet["left"][:, 1], feet["right"][:, 1])-ground
+    low = (np.minimum(feet["left"][:, 1], feet["right"][:, 1])-ground)*size
     if low.min() < -.01:
         warnings.append((-.5, f"A foot is {-low.min():.2f} m below the floor at frame {int(low.argmin())}. "
                          "Raise its position or set groundMetres."))
@@ -1541,9 +1636,9 @@ def report(args, values, sk, trace):
         frames = [row["frame"] for i, row in enumerate(args["poses"])
                   if "position" in row.get(side+"Foot", {}) or "pose" in row or i == 0 and "base" not in args]
         for a, b in zip(frames, frames[1:]):
-            size = float(np.hypot(*(foot[b]-foot[a])[[0, 2]]))
-            if size > (1.5 if {a, b} & placed else .95) and not any(f["startFrame"] < b and a < f["endFrame"] for f in args.get("ballistic", ())):
-                warnings.append((-.3, f"The {side} foot travels {size:.2f} m in one step between frames {a} and {b}. "
+            far = float(np.hypot(*(foot[b]-foot[a])[[0, 2]]))
+            if far > (1.5 if {a, b} & placed else .95) and not any(f["startFrame"] < b and a < f["endFrame"] for f in args.get("ballistic", ())):
+                warnings.append((-.3, f"The {side} foot travels {far*size:.2f} m in one step between frames {a} and {b}. "
                                  "Add poses with shorter steps."))
     for i, point in trace["gaze"].items():
         frame = args["poses"][i]["frame"]
@@ -1562,7 +1657,7 @@ def report(args, values, sk, trace):
     flights = []
     for row in args.get("ballistic", ()):
         a, b = row["startFrame"], row["endFrame"]
-        path = trace["path"][a:b+1, 1]
+        path = trace["path"][a:b+1, 1]*size
         rise = float(path.max()-path[0])
         flights.append(dict(startFrame=a, endFrame=b, riseMetres=round(rise, 4),
                             launchSpeedMetresPerSecond=round(float((path[-1]-path[0])/(b-a)*FPS+GRAVITY*(b-a)/2/FPS), 4)))
@@ -1573,7 +1668,7 @@ def report(args, values, sk, trace):
     look.extend(row["frame"] for row in targets if not row["passed"])
     frames, room = sorted({int(f) for f in look if 0 <= f < n}-set(vital)), 16-len(set(vital))
     if len(frames) > room:
-        frames = [frames[round(i*(len(frames)-1)/(room-1))] for i in range(room)]
+        frames = [frames[round(i*(len(frames)-1)/max(1, room-1))] for i in range(room)]
     frames = sorted({*frames, *vital})
     clamped = sorted(clamped, key=lambda row: -row["maxShortfallMetres"])[:24]
     clamped.sort(key=lambda row: row["startFrame"])
