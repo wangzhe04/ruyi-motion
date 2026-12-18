@@ -96,15 +96,60 @@ class ReadbackTest(unittest.TestCase):
             at = np.interp(np.arange(frames[-1]+1), frames, np.arange(len(frames)))
             at = np.floor(at)+(1-np.cos(np.pi*(at % 1)))/2
             p = np.zeros((len(at), 3))
-            p[:, 1], p[:, 2] = 1., .3*at
+            p[:, 1], p[:, 2] = 1., .12*at
             r = np.tile(np.asarray(solver.preset("stand")["joints"], float), (len(at), 1, 1, 1))
             return pose_tracks(r, p, SK, 30)
-        even, uneven = swing([0, 15, 30, 45, 60, 75, 90, 105]), swing([0, 8, 44, 52, 66, 112, 121, 160])
+        even, uneven = swing(range(0, 210, 15)), swing([0, 8, 44, 52, 66, 112, 121, 160, 168, 180, 226, 234, 250])
         self.assertLess(back.rhythm(even, SK)["spread"], .2)
-        self.assertGreater(back.rhythm(uneven, SK)["spread"], .42)
-        self.assertIn("rhythm is even", " ".join(back.acting(even, SK)[0]))
+        self.assertGreater(back.rhythm(uneven, SK)["spread"], .45)
+        self.assertIn("rhythm may be too even", " ".join(back.acting(even, SK)[0]))
         self.assertNotIn("rhythm", " ".join(back.acting(uneven, SK)[0]))
-        self.assertIsNone(back.rhythm(body(20), SK))
+        # Few beats prove nothing, and walking is even by nature.
+        self.assertIsNone(back.rhythm(swing([0, 15, 30, 45, 60, 75, 90, 105]), SK))
+        stroll = swing(range(0, 210, 15))
+        stroll["posed_joints"] = stroll["posed_joints"]+np.linspace(0, 6, 196)[:, None, None]*np.array([0, 0, 1.])
+        self.assertFalse(back.acting(stroll, SK)[0])
+
+    def test_sideways_leaves_out_flight_and_seats_but_not_what_comes_before_a_jump(self):
+        crab = body(90, (0, 1, 0), to=(1.5, 1, 0))
+        up = body(30, (1.5, 1.8, 0))
+        both = {k: np.concatenate([crab[k], up[k]]) for k in ("posed_joints", "global_rot_mats")}
+        self.assertEqual(len(back.sideways(both, SK)), 1)
+        lifted = dict(crab, posed_joints=crab["posed_joints"].copy())
+        lifted["posed_joints"][20:80, :, 1] += .5
+        self.assertEqual(back.sideways(lifted, SK), [])
+        low = dict(crab, posed_joints=crab["posed_joints"].copy())
+        hips = list(SK.bone_order_names).index("Hips")
+        low["posed_joints"][:, hips, 1] -= .45
+        self.assertEqual(back.sideways(low, SK), [])
+        self.assertEqual(back.acting(crab, SK, scale=2.)[0][0].split(" for ")[1][:5], "3.0 m")
+
+    def test_the_way_out_frees_the_whole_part(self):
+        head = list(SK.bone_order_names).index("HeadEnd")
+        t = body(5)
+        top = float(t["posed_joints"][0, head, 1])
+        thin = box("roof", (-1, top-.06, -1), (1, top-.01, 1))
+        hit = [r for r in back.clearance(t, SK, [thin]) if r["part"] == "head"][0]
+        self.assertLess(hit["moveMetres"][1], 0)
+        rng = np.random.default_rng(3)
+        for _ in range(60):
+            lo = rng.uniform(-.4, .2, 3)+[0, .9, 0]
+            wall = box("b", lo, lo+rng.uniform(.04, .5, 3))
+            for row in back.clearance(t, SK, [wall]):
+                moved = dict(t, posed_joints=t["posed_joints"]+np.array(row["moveMetres"]))
+                self.assertNotIn(row["part"], [r["part"] for r in back.clearance(moved, SK, [wall])], (wall, row))
+        self.assertGreater(back.clearance(t, SK, [thin], scale=1.5)[0]["depthMetres"], hit["depthMetres"]-1e-9)
+
+    def test_lying_and_hanging_read_right(self):
+        t = body(3)
+        for pitch in (85, 95, -85, -95):
+            r = np.tile(np.asarray(solver.preset("stand")["joints"], float), (3, 1, 1, 1))
+            r[:, 0] = Rotation.from_euler("x", pitch, degrees=True).as_matrix() @ r[:, 0]
+            text = back.describe(pose_tracks(r, np.tile([0, .3, 0.], (3, 1)), SK, 30), SK, [0])[0]["body"]
+            self.assertIn("faces 0", text)
+            self.assertRegex(text, r"L hand [^;]* left", text)
+        text = back.describe(t, SK, [0], supports=[["left-hand@bar", "right-hand@bar"]])[0]["body"]
+        self.assertIn("hangs or leans on left hand and right hand", text)
 
     def test_mistakes_get_one_line(self):
         for rows, text in (([box("a", (0, 0, 0), (0, 1, 1))], "smaller"), ([box("a", (0, 0, 0), (1, 1, 1))]*2, "twice"),

@@ -15,6 +15,8 @@ TOPICS = ("common-sense", "objects", "body-facts", "durations", "game-style", "h
           "impact-sense", "social-sense", "terrain-sense", "method", "performance", "pose-design", "keyframing",
           "timing", "contact", "joints", "natural", "character", "everyday", "props", "burst", "vehicle", "multi",
           "acceptance", "review")
+_SIDE_STEP = re.compile(r"侧步|横移|横步|侧移|侧身|strafe|side[- ]?step|shuffle", re.I)
+_STRADDLE = re.compile(r"horse|saddle|stirrup|bike|bicycle|motor|scooter|pony|donkey|camel")
 _VEHICLE = {"car", "car-door", "car-floor", "car-seat", "driver-seat", "sill", "steering-wheel", "vehicle", "pedal"}
 _PLACE = re.compile(r"(left-foot|right-foot|left-hand|right-hand|pelvis)(@[a-z0-9][a-z0-9_-]{0,31})?")
 # Generous ceilings in metres per second, only to catch impossible plans.
@@ -182,10 +184,10 @@ def _pair(a, b):
         if move == "walk" and flat > TRAVEL_METRES and "yawDegrees" in a and "yawDegrees" in b:
             heading = math.degrees(math.atan2(d[0], d[2]))
             off = min(abs((heading-y+180) % 360-180) for y in (a["yawDegrees"], b["yawDegrees"]))
-            if 50 < off < 130:
+            if 50 < off < 130 and not _SIDE_STEP.search(a["name"]+" "+b["name"]):
                 add("crab_walk", f"The body goes towards {heading:.0f} degrees but faces {a['yawDegrees']:.0f} to "
                     f"{b['yawDegrees']:.0f}.", f"Turn first: yawDegrees about {heading:.0f} while walking, then turn again "
-                    "at the end.")
+                    "at the end. If a side step is meant, say so in the pose name.")
         speed, limit = math.dist(a["pelvis"], b["pelvis"])*FPS/span, SPEED.get(move, 4.)
         if speed > limit:
             add("too_fast_body", f"The body moves at {speed:.1f} m/s. {move or 'Without a run or fall'} allows about {limit:.0f}.",
@@ -320,12 +322,16 @@ def _seat_legs(poses):
     for i, (pose, seated, inside, _) in enumerate(rows):
         if not (seated and all(inside.values()) and "pelvis" in pose):
             continue
+        if pose["pelvis"][1] > .8 or _STRADDLE.search(" ".join(str(v) for v in _sets(pose).values())):
+            continue  # A leg swings over a saddle, so the far one is free first.
         for way in (-1, 1):
             # Walk away from the fully seated pose, back in time for getting in and forward for getting out.
             track = rows[i+way::way]
             if not track or track[0][1] and all(track[0][2].values()):
                 continue
-            end = next((r for r in track if all(r[3].values()) and "pelvis" in r[0]), None)
+            # Both feet can be down while the hips still sit. The side shows once the body stands clear of the seat.
+            end = next((r for r in track if not r[1] and all(r[3].values()) and "pelvis" in r[0]
+                        and math.dist(r[0]["pelvis"][::2], pose["pelvis"][::2]) >= .3), None)
             if end is None:
                 continue
             yaw = math.radians(pose.get("yawDegrees", 0))

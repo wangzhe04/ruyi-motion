@@ -148,6 +148,32 @@ class PlanTest(unittest.TestCase):
         self.assertIn("wrong_leg_first", enter("left"))
         self.assertNotIn("wrong_leg_first", enter("right"))
 
+    def test_shipped_car_entry_is_right_and_its_mirrored_legs_are_not(self):
+        rows = motion_recipes.recipes()
+        car = [next(r for r in rows if r["id"] == i) for i in ("enter-driver-seat-car", "exit-driver-seat-car")]
+        swap = {"left": "right", "right": "left"}
+        for recipe in car:
+            self.assertNotIn("wrong_leg_first", kinds(plan(recipe["poses"])))
+            poses = [dict(p, support=[swap[s.split("-")[0]]+s[s.index("-"):] if "-foot" in s else s for s in p["support"]])
+                     for p in recipe["poses"]]
+            self.assertIn("wrong_leg_first", kinds(plan(poses)), recipe["id"])
+
+    def test_a_leg_may_swing_over_a_saddle(self):
+        on = dict(pelvis=[0, 1.45, 0], yawDegrees=0)
+        for seat in ("horse", "saddle"):
+            feet = ["left-foot@stirrup", "right-foot@stirrup"]
+            poses = [pose(0, "站在左侧", GROUND, pelvis=[.6, 1, 0], yawDegrees=-90),
+                     pose(20, "左脚踩镫", ["left-foot@stirrup", "right-foot@ground"], pelvis=[.5, 1.1, 0]),
+                     pose(60, "坐上", ["pelvis@"+seat, *feet], **on)]
+            self.assertNotIn("wrong_leg_first", kinds(plan(poses)))
+
+    def test_a_side_step_that_is_meant_is_no_crab(self):
+        def walk(name):
+            return kinds(plan([pose(0, name, GROUND, pelvis=[0, 1, 0], yawDegrees=0, move="walk"),
+                               pose(60, "b", GROUND, pelvis=[1.5, 1, 0], yawDegrees=0)]))
+        self.assertIn("crab_walk", walk("走过去"))
+        self.assertNotIn("crab_walk", walk("持枪横移"))
+
     def test_equal_gaps_are_named_except_in_walking_and_loops(self):
         def even(frames, **more):
             return "even_timing" in kinds(plan([pose(f, f"p{f}", GROUND) for f in frames], **more))
