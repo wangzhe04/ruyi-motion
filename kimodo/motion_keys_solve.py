@@ -882,8 +882,11 @@ class Solver:
             inside = [f for f in sorted(original) if a <= f <= b and not original[f][0].free]
             if len(inside) > 1:
                 state.swivel = seen[2][np.clip(np.arange(self.n), inside[0], inside[-1])]
-            if joint.endswith("foot") and not any(g["startFrame"] < b and a < g["endFrame"] for g in self.gaits):
-                self.tip(joint, row, state, original, inside)
+            met = [g for g in self.gaits if g["startFrame"] < b and a < g["endFrame"]] if joint.endswith("foot") else ()
+            if joint.endswith("foot") and (not met or row["declared"] == "support"):
+                # Planned steps decide until they arrive. A foot that stands on from there is flat at that moment.
+                self.tip(joint, row, state, original, [f for f in inside if not any(g["startFrame"] <= f <= g["endFrame"] for g in met)],
+                         [f for g in met for f in (g["startFrame"], g["endFrame"]) if a <= f <= b])
             for frame in [f for f in keys if a <= f <= b]:
                 del keys[frame]
             keys[a], keys[b] = (state, "smooth"), (state, "smooth" if mode == "hold" else mode)
@@ -903,7 +906,7 @@ class Solver:
         x, y, z = rolled(0., 0., 0., yaw, pitch)
         low = point[1]-y
         # Who writes a raised heel with a sole at floor height means toes on the floor, not below it.
-        if name == "world" and abs(low-self.ground) < TOE_UP:
+        if name == "world" and pitch > 0 and abs(point[1]-self.ground) < .005:
             low = self.ground
         return np.array([point[0]-x, low, point[2]-z, yaw, pitch])
 
@@ -921,39 +924,45 @@ class Solver:
         yaw, pitch, _ = Rotation.from_matrix(turned).as_euler("YXZ", degrees=True)
         x, y, z, facing, was = state.stands
         yaw = facing+(yaw-facing+180.) % 360.-180.
-        ball = np.array([x, y, z])+TOE_AHEAD*body(facing)[:, 2]
-        flat = ball-TOE_AHEAD*body(yaw)[:, 2] if pitch >= 0 else np.array([x, y, z])
-        for goal in (state.point[state.at], (x, y, z), rolled(x, y, z, facing, pitch), rolled(*flat, yaw, pitch)):
+        ahead = TOE_AHEAD if pitch >= 0 else -HEEL
+        flat = np.array([x, y, z])+ahead*(body(facing)[:, 2]-body(yaw)[:, 2])
+        goals = rolled(x, y, z, facing, pitch), rolled(*flat, yaw, pitch)
+        if not any(frame in (g["startFrame"], g["endFrame"]) for g in self.gaits):
+            # Planned steps take a foot from where the pose puts it, so there only the turned sole itself is the same place.
+            goals = state.point[state.at], (x, y, z), *goals
+        for goal in goals:
             # The height of the sole under a raised heel is a matter of millimetres that nobody writes.
             if math.hypot(goal[0]-point[0], .5*(goal[1]-point[1]), goal[2]-point[2])*self.size <= 3*PIN:
                 return pitch, yaw
         return None
 
-    def tip(self, joint, row, state, keys, inside):
+    def tip(self, joint, row, state, keys, inside, flat=()):
         """A held foot follows the pitch of the poses inside its hold. It turns over the ball or the heel, which stays."""
         _, _, _, facing, was = state.stands
         asked = {frame: turn for frame in inside if frame != state.at and (turn := self.tipped(joint, state, keys, frame))}
         if not any(abs(pitch-was) > .5 for pitch, _ in asked.values()):
             return
-        asked[state.at] = was, facing
-        level = min(pitch for pitch, _ in asked.values()) >= -.5
-        frames, values, modes = Keys({f: (np.array([pitch, yaw if level else facing]), keys[f][1] if f in keys else "smooth")
+        asked.update({frame: (was, facing) for frame in (state.at, *flat)})
+        level, rocks = min(pitch for pitch, _ in asked.values()) >= -.5, max(pitch for pitch, _ in asked.values()) > .5
+        frames, values, modes = Keys({f: (np.array([pitch, facing if rocks and not level else yaw]), keys[f][1] if f in keys else "smooth")
                                       for f, (pitch, yaw) in asked.items()}).rows(self.args, self.n)
         values = np.array(values)
         i, moved = follow(frames, np.diff(values, axis=0), modes, self.t)
         pitch, yaw = (values[i]+moved).T
         flat, turned, ahead = np.array(state.stands[:3]), body(yaw, pitch), body(yaw)[:, :, 2]
-        ball = flat+TOE_AHEAD*body(facing)[:, 2]
-        places = ball-TOE_AHEAD*ahead
+        # It also turns on what stands. A foot that rocks from the ball to the heel keeps its heading.
+        ball, pivot = flat+TOE_AHEAD*body(facing)[:, 2], TOE_AHEAD if level else -HEEL
+        places = flat+pivot*(body(facing)[:, 2]-ahead)
         point = np.array([rolled(*place, y, p) for place, y, p in zip(places, yaw, pitch)])
         # The joint of the toes carries a raised heel, the edge of the heel carries raised toes.
-        stands = np.where(pitch[:, None] >= 0., ball+[0., TOE_UP, 0.], places-HEEL*ahead)
+        heel = pitch < 0. if level or rocks else np.ones(self.n, bool)
+        stands = np.where(heel[:, None], places-HEEL*ahead, ball+[0., TOE_UP, 0.])
         space = self.space(row["object"])
         if space is not None:
             carry, at = space[0] @ space[0][state.at].T, space[1][state.at]
             point, stands, turned = apply(carry, point-at)+space[1], apply(carry, stands-at)+space[1], carry @ turned
         state.point, state.rotation, state.tips = point, turned, True
-        row["pivot"], row["stands"], row["heel"] = "ball" if level else "heel" if pitch.max() < .5 else "ball and heel", stands, pitch < 0.
+        row["pivot"], row["stands"], row["heel"] = "ball" if level else "ball and heel" if rocks else "heel", stands, heel
         self.rolls.setdefault(joint, []).append((row["startFrame"], row["endFrame"], {f: point[f] for f in asked}))
 
     def arrived(self, journey, joint, state, name):
