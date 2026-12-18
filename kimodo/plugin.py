@@ -301,7 +301,7 @@ if "motion_audition" in rlink.SUBMIT:
         TOOLS["motion_audition"]["inputSchema"]["dependentSchemas"] = {
             "suggestTimeMap": {"required": ["groundMetres", "expectedSources", "phases"],
                                "properties": {"motions": {"maxItems": 1}, "sourceFps": {"const": 30},
-                                              "expectedSources": {"minProperties": 1, "maxProperties": 2},
+                                              "expectedSources": {"minProperties": 1, "maxProperties": 3},
                                               "phases": {"minContains": 1, "maxContains": 1,
                                                          "contains": {"required": ["intent"],
                                                                       "properties": {"intent": {"const": "stop"}}}}}}}
@@ -532,6 +532,9 @@ def submit(name, args, expected, job, priority="normal"):
             from motion_audition import validate
             if "reference" in args:
                 source(args["reference"], {".npz"})
+            pins = args.get("criteria", {}).get("pinTargets") if isinstance(args.get("criteria"), dict) else None
+            if isinstance(pins, dict) and isinstance(pins.get("source"), str):
+                source(pins["source"], {".npz"})
             if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
                 raise ValueError("Supply groundMetres to measure penetration")
             validate(args)

@@ -27,6 +27,7 @@ def audition_support(key):
     dependencies = {"carriedBox": ("motion_carried_box.py", "motion_space.py"),
                     "referenceProfile": ("motion_reference_profile.py", "motion_biomechanics.py"),
                     "trajectoryXZ": ("motion_trajectory.py",),
+                    "pinTargets": ("motion_pose_pins.py",),
                     "motionPhases": ("motion_phases.py", "motion_intent.py", "motion_scene.py", "motion_space.py"),
                     "suggestTimeMap": ("motion_time_map.py", "motion_time_suggestion.py", "motion_phases.py",
                                        "motion_intent.py", "motion_scene.py", "motion_space.py"),
@@ -71,6 +72,7 @@ def capabilities():
                                   phaseStepContext=audition_support("motionPhases"),
                                   singleStepIntent=audition_support("singleStepIntent"),
                                   footClearance=Path(__file__).with_name("motion_footprint.py").is_file(),
+                                  pinTargets=audition_support("pinTargets"),
                                   phaseGestures=audition_support("phaseGestures"),
                                   trajectoryXZ=audition_support("trajectoryXZ"),
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
@@ -92,6 +94,10 @@ def sha256(path):
 def sources(args):
     names = [args[key] for key in ("source", "constraintFile") if key in args]
     names.extend(args.get("motions", []))
+    criteria = args.get("criteria")
+    if isinstance(criteria, dict) and isinstance(criteria.get("pinTargets"), dict) and "source" in criteria["pinTargets"]:
+        # After the candidates and before a reference, which receipts keep last.
+        names.append(criteria["pinTargets"]["source"])
     if "reference" in args:
         names.append(args["reference"])
     if "replaceRange" in args:
@@ -113,6 +119,9 @@ def verify_inputs(args, expected, source):
     reference = args.get("reference")
     if reference is not None and (reference not in expected or reference in args["motions"]):
         raise ValueError("Bind a separate reference NPZ in expectedSources")
+    pins = args.get("criteria", {}).get("pinTargets") if isinstance(args.get("criteria"), dict) else None
+    if pins is not None and pins.get("source") not in expected:
+        raise ValueError("Bind the pose pin source NPZ in expectedSources")
     for name, digest in expected.items():
         path = source(name, {".json", ".npz", ".bvh", ".csv", ".webm", ".mp4"}, 128)
         if sha256(path) != digest:
@@ -485,12 +494,27 @@ def describe(job, operation, args, result, hashes):
                 or any(row["sha256"] != hashes[name] for row, name in zip(rows, motions))
                 or ("reference" in args) != ("reference" in result)):
             raise ValueError("Invalid audition receipt")
+        # The summary must follow from the rows: a forged row status cannot be hidden behind it.
+        accepted = [row for row in rows if row["eligible"] is True]
+        if (any(row["eligible"] != (row["status"] in ("passed", "measured")) for row in rows)
+                or result["eligibleCount"] != len(accepted)
+                or result["recommendedIndex"] is not None
+                and result["recommendedIndex"] not in [row["index"] for row in accepted]
+                or not accepted and result["recommendedIndex"] is not None
+                or result["status"] == "passed" and not any(row["status"] == "passed" for row in accepted)
+                or result["status"] == "failed" and (accepted or any(r["status"] == "inconclusive" for r in rows))):
+            raise ValueError("Audition summary disagrees with its candidates")
         if "maxSixPointPenetrationMetres" in args.get("criteria", {}):
             from motion_footprint import verify_candidates
             verify_candidates(args, rows)
+        if "pinTargets" in args.get("criteria", {}):
+            from motion_pose_pins import verify as verify_pins
+            verify_pins(args, result, hashes)
+        elif "pinTargets" in result or any("pinTargets" in row["metrics"] for row in rows):
+            raise ValueError("Unexpected pose pin evidence")
         if "reference" in args:
             digest = hashes[args["reference"]]
-            if (result["reference"]["sourceSha256"] != digest or len(hashes) != len(motions)+1
+            if (result["reference"]["sourceSha256"] != digest or args["reference"] in motions
                     or any(row["sha256"] == digest or "reference" not in row for row in rows)):
                 raise ValueError("Invalid reference identity")
         if args.get("intent") != result.get("intent"):

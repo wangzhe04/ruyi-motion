@@ -13,7 +13,9 @@ STATUS = ("failed", "inconclusive", "passed", "measured")
 
 
 def schema(inputs, criteria):
-    numeric = {name: value for name, value in criteria["properties"].items() if not name.startswith("maxLoop")}
+    # Pose pins name absolute frames of the whole clip, so they never become phase-local criteria.
+    numeric = {name: value for name, value in criteria["properties"].items()
+               if not name.startswith("maxLoop") and name != "pinTargets"}
     options = {key: inputs[key] for key in ("intent", "limits", "targets", "scene", "space")}
     options.update(startFrame=dict(type="integer", minimum=0, maximum=9597),
                    endFrame=dict(type="integer", minimum=3, maximum=9600),
@@ -90,6 +92,8 @@ def validate(args):
             del rules["intent"]
         if "groundMetres" in args:
             rules["groundMetres"] = args["groundMetres"]
+        if "pinTargets" in (rules.get("criteria") if isinstance(rules.get("criteria"), dict) else {}):
+            raise ValueError("Pose pins use absolute whole-clip frames. Set them in the audition criteria")
         validate_candidate(dict(rules, motions=args["motions"]))
         if "space" in phase:
             validate_space(phase["space"])

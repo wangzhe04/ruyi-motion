@@ -482,6 +482,27 @@ python -I -B -X utf8 verify_motion_dialogue.py --source <原始对白主件.npz>
 
 Agent 应先确认角色、动作意图和场景任务一致，再读取少量相关关节分位数。例如某份已审核的走路样本，左肘屈曲第 5 至 95 百分位约为 22.3° 至 38.5°，肩带相对骨盆偏航约为 −9.6° 至 8.9°。可根据表演要求把这些观察转成下一轮的 `kind=soft` 偏好。分位数本来就略过两端的少数帧，不能自动推断解剖极限、关节硬门或剧情是否达标。需要接触、停止、转身或安全间距时仍应写明任务条件，最终审片确认。
 
+## 复用已认可的姿势和接缝
+
+确认 `kimodo_info.rlink.capabilities.pinTargets` 为 true 后，可在 `motion_audition` 的 `criteria.pinTargets` 指定一份已审过的 30 fps SOMA 77 主件，以及 1 至 16 组 `sourceFrame → targetFrame` 帧对。它是硬条件：逐组比较候选在 `targetFrame` 的姿势与主件在 `sourceFrame` 的姿势。适合检查修订片是否仍对得上原片的关键姿势，或拼接段的接缝方向和速度。该检查不生成、不改写任何动作。
+
+```json
+{
+  "motions":["inbox/revise-a.npz","inbox/revise-b.npz"],
+  "expectedSources":{"inbox/original.npz":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  "criteria":{"pinTargets":{"source":"inbox/original.npz","keys":[
+    {"type":"fullbody","sourceFrame":0,"targetFrame":0,"maxDistanceMetres":0.01,"maxRotationDegrees":1,
+     "join":{"order":"source_then_target","maxVelocityGapMetresPerSecond":0.05,"maxAngularGapDegreesPerSecond":30}},
+    {"type":"right-hand","sourceFrame":64,"targetFrame":64,"maxDistanceMetres":0.02}]}}
+}
+```
+
+- 来源 NPZ 必须在 `expectedSources` 绑定 SHA-256，提交时和排队完成后各核验一次。来源可以同时是候选。不是候选时，它在回执 `sources` 中排在全部候选之后、`reference` 之前。已识别的估计姿态（`jobs/` 下的作业输出和 JSON 估计结果）不能作来源；复制到其他位置的估计结果无法自动识别，请勿用作来源。来源与候选都须为 30 fps，`sourceFps` 不是 30 时拒绝请求。
+- `fullbody` 比较全部 77 个关节的世界坐标（取最大偏差）和局部旋转（取最大夹角），必须给 `maxRotationDegrees`。`left-hand`、`right-hand`、`left-foot`、`right-foot` 只比较对应腕或踝的世界坐标，不能设角度。同一 `targetFrame` 只能有一组全身，或各不相同的手脚组。
+- `join` 比较一个相邻帧间隔的线速度（全身另比父坐标系内的角速度）。`source_then_target` 表示主件在前、候选接在后：用主件 `sourceFrame-1 → sourceFrame` 对照候选 `targetFrame → targetFrame+1`。`target_then_source` 方向相反。方向相反但速率相同的接缝不会被判为通过。相邻帧落在片外时，该组为 `inconclusive`。
+- 每组单独判定：`passed`、`failed` 或 `inconclusive`（附 `reason`：`outside_clip`、`missing_neighbour`、`missing_evidence`、`estimated_source`、`unsupported_rig`、`unsupported_rate`）。缺证据时量测全部为 null，不会放行。逐组结果在候选的 `metrics.pinTargets`。未通过的组产生 `metric=pinTargets` 的问题项：`pin` 为组序号（从 0 开始），`quantity` 为首个超限的量，`frames` 为候选上应复查的帧区间。
+- `rlink.audition.pinTargets` 记录来源摘要、帧数和请求的帧对。回执发布前会按每组的数值和限值重新核对状态与资格。仅在整片使用，分段 `phases[].criteria` 不接受该条件。整体平移、手与道具的接触仍需用 `targets`、`criteria.grip` 或 `carriedBox` 另行约束。
+
 ## 关节角度、支撑时序与风格偏好
 
 确认 `kimodo_info.rlink.capabilities.biomechanics` 为 true 后，传 `"biomechanics":{}` 即可启用测量。`motion_analyze`、`motion_compose`、`motion_loop` 的结果包含 `biomechanics.angles`，生成和编辑的主件带精简摘要。所有位置均为 Y 向上的主件世界坐标。角度单位为度，帧号从 0 开始，分析定位到源文件的绝对帧。

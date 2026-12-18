@@ -74,6 +74,14 @@ if audition_support("carriedBox"):
 if audition_support("trajectoryXZ"):
     import motion_trajectory
     CRITERIA["properties"]["trajectoryXZ"] = motion_trajectory.SCHEMA
+PINS = "pinTargets"
+if audition_support(PINS):
+    import motion_pose_pins
+    CRITERIA["properties"][PINS] = dict(
+        motion_pose_pins.PIN_TARGETS,
+        description=motion_pose_pins.PIN_TARGETS["description"] + " The source is a separate approved NPZ whose "
+        "SHA-256 must be bound in expectedSources; it may equal a candidate. Whole clip only, never per phase. "
+        "Each key passes, fails or is inconclusive on its own; missing evidence never passes.")
 
 
 def _number(value, rule):
@@ -124,6 +132,11 @@ def validate(args):
         if type(ground) not in (int, float) or not -10000 <= ground <= 10000:
             raise ValueError("Supply groundMetres for the six-point foot clearance check")
     for key, bound in criteria.items():
+        if key == PINS and key in CRITERIA["properties"]:
+            motion_pose_pins.validate(bound)
+            if args.get("sourceFps", 30) != motion_pose_pins.FPS:
+                raise ValueError("Pose pins compare 30 fps masters")
+            continue
         if key == "trajectoryXZ" and key in CRITERIA["properties"]:
             motion_trajectory.validate(bound)
             continue
@@ -216,6 +229,9 @@ def _probe(data, sk, rate, criteria, intent, *, estimated, ground, offset=0, sou
 def _gates(report, criteria):
     for key, limit in criteria.items():
         peak, width = None, 1
+        if key == PINS:
+            yield from motion_pose_pins.gates(report["measurements"][PINS], limit["keys"])
+            continue
         if key == SIX_POINT:
             proof = report["measurements"]["footClearance"]
             value, peak = report["measurements"][key], proof["firstPeakFrame"]
@@ -273,8 +289,8 @@ def _compact(report, criteria, index, digest):
     issues = list(report["issues"]) + gates
     decisive = []
     for issue in issues:
-        decisive.append({k: issue[k] for k in ("metric", "action", "value", "limit", "joint", "frames")
-                         if k in issue})
+        decisive.append({k: issue[k] for k in ("metric", "action", "value", "limit", "joint", "pin", "quantity",
+                                               "frames") if k in issue})
     if status in ("passed", "measured") and (bio.get("eligible") is False or decisive):
         raise ValueError("Inconsistent audition evidence")
     metrics = {k: report["metrics"].get(k) for k in (
@@ -336,7 +352,7 @@ def audition(job, args, progress):
     if phases:
         import motion_phases
         from motion_quality import analysis_input, analyze_tracks
-    use_fidelity = bool(intent or phases or "reference" in args or SIX_POINT in criteria
+    use_fidelity = bool(intent or phases or "reference" in args or SIX_POINT in criteria or PINS in criteria
                         or criteria.keys() & (_INTENT_RULES | _STEP_RULES))
     params = {k: args[k] for k in ("sourceFps", "groundMetres", "targets", "scene", "space", "limits",
                                     "biomechanics", "loopMode") if k in args}
@@ -345,11 +361,17 @@ def audition(job, args, progress):
         import motion_reference_profile as style
         progress("measuring reference motion")
         ref, description = _reference(args)
+    pinned = None
+    if PINS in criteria:
+        progress("measuring pinned poses")
+        pinned, pin_summary = motion_pose_pins.prepare(criteria[PINS])
 
     def probe(data, sk, rate):
         # Use the same source-rate FK as the hard checks. Curves stay in the
         # worker and are discarded immediately after comparing each clip.
         values = _probe(data, sk, rate, criteria, intent, estimated=estimated, ground=args.get("groundMetres"))
+        if pinned is not None:
+            values[PINS] = motion_pose_pins.compare(pinned, data, sk, estimated=estimated, rate=rate)
         if ref is not None:
             if ref["reason"]:
                 comparison = style.unavailable("reference_unavailable")
@@ -420,6 +442,8 @@ def audition(job, args, progress):
         report["briefId"] = args["briefId"]
     if ref is not None:
         report["reference"] = description
+    if pinned is not None:
+        report[PINS] = pin_summary
     if intent:
         report["intent"] = intent
     if phases:
