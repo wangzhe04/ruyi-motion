@@ -25,7 +25,7 @@
       "id": "handover-tracking",
       "do": "交接物体（箱、杯、易碎品）时在箱角、两只手的实际握持处各设追踪点；记录给出者独持→接手碰到→接手分担→给出者松手。共同接触期间两掌的运动要接得上，肩肘和脚各留余量。",
       "avoid": "双方同帧互相撒手；给出者占满唯一可握处。",
-      "check": "用 motion_analyze 看追踪点是否在交接时跳位；两只手位置都对而箱子像泡沫时，比较接收者如何站稳、给物体减速，以及递出者何时撤去支撑。"
+      "check": "交接点回 kimodo_review 预览逐帧看是否跳位；可用 motion_analyze 或 motion_audition 加 craft.types 设为 multi 和 craft.partner 看两人距离与反应。两只手位置都对而箱子像泡沫时，比较接收者如何站稳、给物体减速，以及递出者何时撤去支撑。"
     },
     {
       "id": "shared-contact-follow",

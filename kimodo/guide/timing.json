@@ -7,39 +7,39 @@
       "id": "gravity-flight-height",
       "do": "腾空时长由重心升高决定：按 numbers 的高度选起跳和落地帧。高度指重心升高，不是脚离地高度；落点更低时更长。",
       "avoid": "腾空 0.7 s（30 fps 约 21 帧）以上的原地跳，普通人已不可信。",
-      "check": "用 motion_analyze 量腾空帧数：起落同高时最高点在中点，升降对称，最高点附近帧最密。",
+      "check": "用 motion_analyze 加 craft 看 flights、hovers；回 kimodo_review 看最高点与起落对称。",
       "numbers": "成年人起步值（30 fps，起落同高）：重心升高 5 cm→6.1 帧，10→8.6，20→12.1，30→14.8，40→17.1，50→19.2，60→21.0；离地向上速度 1.0–3.4 m/s。普通人原地纵跳重心升高常为 25–45 cm。"
     },
     {
       "id": "free-fall-gaps",
       "do": "下落的角色或道具：水平速度不变，竖直按 9.81 m/s² 加速，空中改不了；逐帧竖直位移按 1:3:5:7 增长。",
-      "check": "用 motion_analyze 看逐帧竖直位移差，相邻差值约为 1:3:5:7。",
+      "check": "回 kimodo_review 看下落间距是否约 1:3:5:7。",
       "numbers": "从静止自由下落（30 fps，成年人/物体起步值）：1 帧 0.5 cm，2 帧 2.2 cm，3 帧 4.9 cm，4 帧 8.7 cm，6 帧 19.6 cm，8 帧 34.9 cm，12 帧 78.5 cm（0.40 s）；1 m 高处落地约 0.45 s（约 14 帧）。"
     },
     {
       "id": "landing-cushion",
       "do": "触地后髋和膝继续屈曲缓冲，重心继续下沉再回升；起跳前下蹲加蹬伸常见 0.4–0.8 s，蹬伸快于下蹲。",
       "avoid": "触地即定住，像钉子落地。",
-      "check": "用 motion_analyze 看触地后重心是否继续下沉几厘米再回升。",
+      "check": "用 motion_analyze 加 craft 看 stiff_landing；回 kimodo_review 看触地后骨盆是否下沉。",
       "numbers": "成年人起步值：落地缓冲 0.1–0.3 s（30 fps 约 3–9 帧），重心触地后再下沉几厘米到二十几厘米；高处落下缓冲更深更久，或转为滚翻、迈步。"
     },
     {
       "id": "walk-speed-cadence",
       "do": "先定速度和步频再排落脚帧：速度 = 步长 × 每秒步数，步长要和腿长相容；落脚后固定支撑脚再做骨盆。",
       "avoid": "步长不够而速度很大，脚必然滑。",
-      "check": "用 motion_analyze 看支撑脚承重段不动，落脚间隔与步频一致。",
+      "check": "用 motion_analyze maxContactDriftMetres、biomechanics(activity=walk)，craft 选 locomotion 看 steps、stepSeconds；回 kimodo_review 看步频。",
       "numbers": "成年人平地步行起步值：速度 1.2–1.5 m/s（散步 0.8–1.0，赶路 1.6–2.0）；步频 100–120 步/分，一步 0.5–0.6 s，30 fps 下 15–18 帧，同一只脚相隔 30–36 帧；步长为身高的 0.38–0.45 倍（1.75 m 约 0.67–0.79 m）。"
     },
     {
       "id": "walk-body",
       "do": "按 numbers 排每只脚的承重、滚动和离地，再给骨盆和重心加起伏、侧摆、旋转、侧倾；肩和手臂反向转。",
-      "check": "用 motion_analyze 看重心起伏和骨盆转动在 numbers 量级且方向对：摆动腿一侧向前、略低，支撑腿不锁直。",
+      "check": "用 motion_analyze 加 biomechanics 看 pelvisTilt、shoulderTilt、KneeFlexion，craft 看 bodyBobMetres；回 kimodo_review 看骨盆与腿。",
       "numbers": "成年人常速步行起步值：支撑/摆动约 60%/40%；每次双脚支撑约 10%（走得越快越短）；足跟先着地，约 10% 跨步时脚掌放平，约 40% 足跟离地，约 60% 脚趾离地；重心竖直起伏 4–5 cm（双脚支撑最低、单脚支撑最高），左右摆动 4–5 cm；骨盆每侧旋转 4°–5°、侧倾 4°–5°；支撑腿膝着地时接近伸直、随即屈 15°–20° 再伸，摆动腿膝屈到约 60°。"
     },
     {
       "id": "run-flight",
       "do": "跑与走的区别是腾空：每一步都有双脚离地，没有双脚支撑；重心在支撑中段最低（腿像弹簧压缩），腾空中段最高。",
-      "check": "用 motion_analyze 看每步都有腾空段，重心最低在支撑中段、最高在腾空中段。",
+      "check": "用 motion_analyze 加 biomechanics(activity=run) 看 airFraction，craft 看 flights、hovers；回 kimodo_review 看重心高低。",
       "numbers": "成年人起步值：步频 150–190 步/分；单脚着地不到跨步的 40%；慢跑一步腾空约 0.08–0.15 s（30 fps 约 2.4–4.5 帧），重心只升一两厘米，更大起伏来自支撑期腿的压缩回弹。"
     },
     {
@@ -51,32 +51,32 @@
     {
       "id": "turn-order",
       "do": "原地转身按 眼 → 头 → 胸 → 骨盆 → 脚 依次错开；小角度一瞥只用眼和头；转角超过约 45° 要挪脚，不要脚钉在原地硬拧；行进中转弯向弯内侧倾，内侧步短。",
-      "check": "用 motion_analyze 看各部位开始转的帧有先后；超过 45° 时有挪脚或前掌轴转。",
+      "check": "用 motion_analyze 加 biomechanics(activity=turn) 看 turnDegrees；部位先后与超过 45° 挪脚或轴转回 kimodo_review 看。",
       "numbers": "成年人起步值：原地转身各部位相差零点零几秒到 0.2 s（30 fps 约 1–6 帧）；1.4 m/s 走半径 1 m 的弯，内倾约 11°。"
     },
     {
       "id": "reaction-delay",
       "do": "刺激到第一个可见动作之间要留延迟，先动的是眼和头，手脚更晚；没有预期的事件先给出弄清情况的时间。",
-      "check": "用 motion_analyze 看第一个可见反应比刺激帧晚 numbers 的帧数，且首个动作是眼或头。",
+      "check": "用 craft（functional）看 cueFrame、firstReadableFrame，回 kimodo_review 看首个动作是否眼或头、反应是否晚 numbers 帧。",
       "numbers": "成年人起步值（30 fps，刺激到第一个可见反应）：惊吓 1–5 帧（0.04–0.15 s，眨眼、缩颈耸肩）；有准备的简单反应 5–8 帧（0.15–0.25 s）；在几个动作里选一个 9–15 帧以上（0.3–0.5 s）；无预期、要先弄清的事件 21–45 帧（0.7–1.5 s）；眼球转向新目标在 0.15–0.25 s（5–8 帧）后。"
     },
     {
       "id": "reach-and-grasp",
       "do": "伸手拿桌上东西：手速单峰，路程中段稍前达峰值再平滑减速；路径近直线略弯。手指途中预成形，最大张开在运动时间 60%–70% 处，略大于物体，接近时合拢。",
       "avoid": "到达了才张手；手、腕、肘同时刹停。",
-      "check": "用 motion_analyze 看手速峰值在中段稍前且有减速段，张开峰值在 60%–70% 处。",
+      "check": "用 motion_analyze 加 craft 看 constant_speed_move、ruler_straight_path；回 kimodo_review 看手速和手指峰值。",
       "numbers": "成年人起步值：伸手拿桌上物体 0.4–0.9 s（30 fps 约 12–27 帧）；目标越小、越易碎、越远越长，加长主要在末段减速；目标随便时减速短或无。"
     },
     {
       "id": "grip-lift-carry",
       "do": "接触、握紧、提起有先后，物体在握紧后才动。越重：预备越明显，起始加速越慢，躯干反向倾斜或下蹲越多，放下越受控；提重物一侧肩下沉、躯干向另一侧倾，步子变短变宽。从地面捡重物：屈髋屈膝、贴近身体，起身时先贴近再伸髋伸膝。",
-      "check": "用 motion_analyze 看物体开始移动晚于握紧；重物时肩与躯干不对称、步幅变短。",
+      "check": "物体起步晚于握紧回 kimodo_review 看；重物用 biomechanics 看 shoulderTilt、trunkLean，步幅看 stepLengthMetres。",
       "numbers": "成年人起步值：接触、握紧、提起之间各差 1–2 帧到几帧（30 fps）；脚底所需摩擦系数约为水平加速度除以（9.81 + 竖直加速度），平地行走峰值约 0.2，干燥鞋底通常 0.5 以上。"
     },
     {
       "id": "sit-and-stand",
       "do": "起身：躯干前倾、脚后收 → 臀离座（重心已在脚上方，前倾最大约在全程 1/3 处）→ 髋膝同伸、躯干回正 → 站稳并小幅收势。坐下不是倒放：先屈髋把臀部后送、躯干前倾保持平衡，腿控制下降，近座面减速，触座后重量交给椅子，躯干才后靠；手常先找扶手。",
-      "check": "用 motion_analyze 看起身时臀在前倾最大之后才离座；坐下时臀先触座、躯干后靠。",
+      "check": "回 kimodo_review 看起身臀在前倾最大之后才离座、坐下臀先触座；scene 静态盒可测。",
       "numbers": "成年人起步值：从常规高度椅子起身约 1.5–2.5 s（30 fps 约 45–75 帧）；矮沙发、疲惫、年长或抱东西更久，会用手撑或晃动借力；低座最后落座常略快于前面的下降。"
     },
     {

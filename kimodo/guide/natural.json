@@ -6,7 +6,7 @@
     {
       "id": "mechanical-symptoms",
       "do": "把“僵”拆成可查的结构：一起动一起停、匀速、直线、完全镜像、完全静止、通道或单帧错误。先修数据错误和单帧跳动，再修肢体锁死回弹，最后修起停、匀速、对称和静止。",
-      "check": "用 motion_analyze 找到帧段，回同帧画面确认，每轮只改一类。"
+      "check": "用 motion_analyze 加 craft（如 everyday）看 constant_speed_move、dead_hold 等提示帧段，回同帧画面确认，每轮只改一类。"
     },
     {
       "id": "stagger-start-stop",
@@ -18,7 +18,7 @@
       "id": "bell-shaped-reach",
       "do": "让伸手和放手的末端速度成钟形：先加速，再减速；越精细的目标减速段越长，把峰值提前。",
       "avoid": "手或脚大部分时间贴着峰值速度滑行；身体上的整段线性插值。",
-      "check": "motion_analyze 的末端速度里，接近峰值的时间约占四分之一，峰值不落在第一帧或最后一帧。",
+      "check": "motion_analyze 不输出末端速度曲线；用 craft 的 constant_speed_move 提示找匀速段，再回 kimodo_review 逐帧看：接近峰值的时间约占四分之一，峰值不落在第一帧或最后一帧。",
       "numbers": "日常伸手约有四分之一的时间接近峰值速度；以上是成年人、秒级日常动作的起步值。"
     },
     {
@@ -42,7 +42,7 @@
       "id": "living-hold",
       "do": "停留不是定格：进入停留后先让前一个动作的余势逐次衰减，重的躯干沉一下回一点，轻的手和头晚一两帧；再叠呼吸、厘米级重心移动和注意力（注视、跳视、偶尔眨眼）。",
       "avoid": "靠随机噪声让全身一直动，只会像在发抖。",
-      "check": "motion_analyze 不应出现全骨完全静止的帧段，除非是刻意的屏息或僵住。",
+      "check": "用 motion_analyze 加 craft（如 everyday）看 dead_hold、too_still 等提示，回 kimodo_review 预览确认是否只有刻意的屏息或僵住。",
       "numbers": "收势持续约 0.25–0.65 秒（30 fps 下 8–20 帧）；站立时重心缓慢移动约厘米级；以上是成年人起步值。"
     },
     {
@@ -62,7 +62,7 @@
     {
       "id": "head-eye-coordination",
       "do": "转头看时：眼先跳到目标（常伴一次眨眼），头晚几十毫秒到 1–2 帧开始转，头还在转时眼球反向转回保持注视，头到位后眼回中；头通常不转满，留 10–20° 给眼。",
-      "check": "用 motion_keyframe 的 head lookAt 钉住目标点时，头转到一半视线是否仍落在目标上，而不是扫过去再回来。",
+      "check": "motion_keyframe 只有 head.lookAt，不含眼球通道；它只能钉住头的注视目标。眼球反向补偿需在目标角色或后处理中完成，再回 kimodo_review 近景看头转到一半视线是否仍落在目标上。",
       "numbers": "60° 转头约 0.3–0.6 秒，30 fps 下 9–18 帧；头通常留 10–20° 给眼；以上是成年人起步值。"
     },
     {

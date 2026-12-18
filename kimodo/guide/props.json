@@ -7,7 +7,7 @@
       "id": "prop-event-list",
       "do": "先列道具的先后事件并放到不同帧：手的预成形、首次接触、握紧、提起或离桌、稳定持有、松手。物体在手接触前不动，拿起之后才动。",
       "avoid": "接触、握紧、提起挤在同一帧。",
-      "check": "用 motion_analyze 看道具开始位移的帧晚于手指闭合或手掌承重的帧。"
+      "check": "motion_analyze 不读道具；回 kimodo_review 预览看道具开始位移的帧是否晚于手指闭合或手掌承重的帧。"
     },
     {
       "id": "preshape-hand",
@@ -41,7 +41,7 @@
       "id": "ball-flight",
       "do": "自由飞行用固定侧视在等时间隔画出球心：上升时间距缩小，下降时逐渐增大（相邻帧间距约 1:3:5:7）；两端同高时最高点在出手和接住正中，上升下降对称；斜抛到最高点仍可水平前进。",
       "avoid": "在最高点停一拍，或把三个方向的速度同时降为零。",
-      "check": "用 motion_analyze 看球心等时采样点的竖直间距和水平速度。"
+      "check": "motion_analyze 不读球；回 kimodo_review 预览按等时间隔看球心竖直间距（上升变小、下降变大）和水平速度。"
     },
     {
       "id": "catch-and-absorb",
@@ -59,7 +59,7 @@
     {
       "id": "hold-stable",
       "do": "稳定持有期间物体相对手掌的位置保持连续；收稳后眼睛可以转向下一个目标；若角色要换握，给松开和重新握住的可见帧。",
-      "check": "用 motion_keyframe 的接触窗口保持接触；motion_analyze 查物体相对手掌的漂移；球接稳后还在手里漂，查掌中支撑点和另一只手是否已松开。"
+      "check": "用 motion_keyframe 的 contacts 保持接触；回 kimodo_review 预览看球接稳后相对手掌是否漂移，若漂移查掌中支撑点和另一只手是否已松开。"
     },
     {
       "id": "release-after-hold",
@@ -73,8 +73,8 @@
     },
     {
       "id": "hand-target-on-prop",
-      "do": "把接触中的手目标或接触点放在道具或移动物体上：握把手时手随把手的实际弧线走；推车时手先接触，再按启动、持续、停止改变身体姿势和脚步。",
-      "check": "用 motion_analyze 看手相对握点在接触窗口内的位移；释放后移除手目标，手不再受道具驱动。"
+      "do": "用 motion_keyframe 的 objects 定义道具或移动物体，把手目标或 contacts 挂到它上面：握把手时手随把手的实际弧线走；推车时手先接触，再按启动、持续、停止改变身体姿态和脚步。",
+      "check": "用 motion_keyframe 的 objects 和 contacts 固定握点；回 kimodo_review 预览看手相对握点在接触窗口内的位移，释放后移除手目标，手不再受道具驱动。"
     },
     {
       "id": "throw-plan-and-aim",

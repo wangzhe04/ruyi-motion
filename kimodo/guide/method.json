@@ -24,7 +24,7 @@
     {
       "id": "hand-keys-when-exact",
       "do": "需要精确接触、道具、家具、车辆，或动作顺序特殊（先摸门把再转身、先握再开、边坐稳边找内拉手）时，用 motion_keyframe 手键关键姿态、接触窗口和事件帧，再补中间。",
-      "check": "用 motion_audition 查接触窗口内的手相对物体没有漂移，再补齐中间姿态。"
+      "check": "用 motion_keyframe 的 contacts 固定手脚，看 result.keys 的 targets、contacts、reach 和 warnings，再回 kimodo_review 预览核对接触帧；motion_audition 的 criteria 可查 grip 握距、carriedBox 或与已认可片段的 pinTargets 姿态对齐。"
     },
     {
       "id": "hybrid-pins",
@@ -39,7 +39,7 @@
     },
     {
       "id": "local-edit-not-regenerate",
-      "do": "只有部分帧或一个部位不对（手滑、头早转、脚穿地、接触晚到）时，复制当前版本，用 motion_compose 或 motion_keyframe 局部改那几帧，不整段重新生成。",
+      "do": "只有部分帧或一个部位不对（手滑、头早转、脚穿地、接触晚到）时，复制当前版本，用 kimodo_generate 的 replaceRange（可指定 bodyPart）或 pins，或 motion_keyframe 的 base 局部改那几帧，不整段重新生成。",
       "why": "重新生成会把已经做好的部分一起改掉。",
       "check": "同机位同帧对比修改前后，确认别处没有变差；退化就回到上一版。"
     },

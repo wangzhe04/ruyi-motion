@@ -11,7 +11,7 @@
     {
       "id": "key-pose-list",
       "do": "按动作选关键姿态，不用固定五张模板：起始、注意或决定、预备或蓄力、发力经过、首次接触、物体开始响应、最大伸展或压缩、过冲、恢复、下一动作起点。轻拿不需要夸张预备；被突然推搡可以从事后失衡开始。",
-      "check": "用 motion_audition 慢放关键姿态已能讲清要做什么，再补中间。"
+      "check": "用 kimodo_review 慢放预览，关键姿态已能讲清要做什么，再补中间。"
     },
     {
       "id": "anticipation",
@@ -23,7 +23,7 @@
       "id": "ground-chain",
       "do": "力从地面起：让脚、腿、骨盆、胸廓、肩带、手臂和工具形成可读传递，近端先启动、远端依次加速。直接推拉、短促戳击、工具牵引的顺序不同，以动作方向为准，不机械给每根骨统一延迟。",
       "avoid": "手或工具很快而身体像被拖着走；先查脚和骨盆支撑、肩带与重心，不只修手腕。",
-      "check": "用 motion_analyze 看骨盆、胸、前臂、手达到峰值速度的先后与接触帧的关系。"
+      "check": "用 motion_analyze 加 craft.types 含 burst 看 force_all_at_once、force_out_of_order、peak_misses_impact 提示，再回 kimodo_review 慢放看骨盆、胸、前臂、手达到峰值速度的先后与接触帧的关系。"
     },
     {
       "id": "accelerate-before-contact",
@@ -51,7 +51,7 @@
       "id": "jump-airtime",
       "do": "腾空时长按重心升高定：起落同高时腾空时间 = 2 × √(2h / 9.81)，下落时相邻帧间距按 1:3:5:7 增长，水平速度不变。这是重心升高，不是脚离地高度：收腿能让脚很高而重心只升一点。",
       "numbers": "30 fps 起步值（成人）：重心升高 5 厘米约 6 帧、10 厘米约 9 帧、20 厘米约 12 帧、30 厘米约 15 帧、40 厘米约 17 帧、50 厘米约 19 帧、60 厘米约 21 帧；普通人原地纵跳重心常升 25–45 厘米；腾空超过 0.7 秒（30 fps 约 21 帧）对普通人已不可信。",
-      "check": "用 motion_analyze 看腾空段竖直间距与水平漂移。"
+      "check": "用 motion_analyze 加 craft 看 flights 与 hovers/floaty_flight 提示；逐帧竖直间距与水平漂移回 kimodo_review 预览核对。"
     },
     {
       "id": "jump-crouch-and-land",
@@ -75,7 +75,7 @@
     {
       "id": "spacing-not-more-poses",
       "do": "关键姿态漂亮但播放像机械滑行时，看关键姿态之间的路径、间距、先后与支撑；全身同帧起停或统一延迟，按主动/被动、质量、意图重排局部时间，用 1–4 帧错帧，而不是增加更多静帧。",
-      "check": "用 motion_audition 看同帧起停、匀速和直线轨迹提示。"
+      "check": "用 motion_analyze 或 motion_audition 加 craft 看 moves_in_lockstep、constant_speed_move、ruler_straight_path 提示，再回 kimodo_review 逐帧核对。"
     },
     {
       "id": "break-window-causality",

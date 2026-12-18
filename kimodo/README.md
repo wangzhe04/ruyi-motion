@@ -35,16 +35,16 @@
 }
 ```
 
-- 一个片段直接导出，最多 24 段。帧号从零开始，endFrame 不包含在内。NPZ 默认 30 fps，可用 sourceFps 覆盖。先按源帧裁切，再重采样到 30 fps。拼接后最多 3600 帧。示例输出 108 帧。blendFrames 可全局设置或由后一个片段覆盖，取 3–120 帧且短于相邻两段。同一段的两个过渡不能重叠。默认取不超过 12 帧的半段长度，极短片段最少需要 4 帧才能参与拼接。
+- 一个片段直接导出，最多 24 段。帧号从零开始，endFrame 不包含在内。NPZ 默认 30 fps，可用 sourceFps 覆盖。先按源帧裁切，再重采样到 30 fps。拼接后最多 3600 帧。示例输出 108 帧。blendFrames 可全局设置或由后一个片段覆盖，取 3–120 帧且短于相邻两段。同一段的两个过渡不能重叠。默认取不超过 12 帧的半段长度。首尾片段最少 4 帧；中间片段需容纳两段各至少 3 帧的过渡，至少 6 帧。
 - 自动对齐水平位置和朝向，以四元数等价的连续轴角插值混合逐关节旋转。可关闭 alignHeading 保留原朝向。stabilizeFeet 对接缝附近可能着地的脚做有限的根轨迹修正，仍需检查脚滑、穿地和不同接触相位。原始输入不会改写。
-- 同一骨架保留全部关节。混合人体骨架时统一到 SOMA 77，按参考骨长和方向重定向，手脚末端可能偏移。SMPL-X 22、SOMA 30 无法补回不存在的手指细节。G1 34 只能与 G1 拼接，默认跳过 UE。BVH、AMASS、G1 CSV 先用 kimodo_convert 转成 Kimodo NPZ。视频可先用 kimodo_review 提取 motion.json，再作为片段输入；15 点轨迹只能估算身体姿态，无法恢复真实手指和轴向扭转。
+- 同一骨架保留全部关节。混合人体骨架时统一到 SOMA 77：SOMA 30 沿用同名关节，SMPL-X 22 修正肢体方向；不按目标骨长缩放。SMPL-X 22、SOMA 30 无法补回不存在的手指细节。G1 34 只能与 G1 拼接，默认跳过 UE。BVH、AMASS、G1 CSV 先用 kimodo_convert 转成 Kimodo NPZ。视频可先用 kimodo_review 提取 motion.json，再作为片段输入；15 点轨迹只能估算身体姿态，无法恢复真实手指和轴向扭转。
 - motion.npz 保存骨骼旋转、位置、接触和朝向，可再次拼接。edit.json 记录来源、裁切和接缝数据。full.blend 和 source.fbx 为带动画的完整源骨架，不含人物网格。用 Blender 回读 FBX 时将 Animation Offset 设为 0。原有 kimodo_review 仍生成 15 点代理对比片，便于快速审片。
 
 ### UE 5.5 / 5.9 导入
 
 1. 在项目中启用 Python Editor Script Plugin 和 Editor Scripting Utilities 并重启。准备项目自己的 UE5 Manny 或 Quinn 兼容 Skeletal Mesh。安装包不携带 Epic 角色资产。
-2. 保持同一任务的 Import_Ruyi.py 和 motion.ue.json 相邻。在内容浏览器选中一个 Skeletal Mesh，通过编辑器的 Execute Python Script 运行自己刚生成的 Import_Ruyi.py。只执行可信脚本。脚本根据选中网格的参考姿势创建新的 Animation Sequence，保存在 /Game/RuyiMotion，不覆盖已有资产。请勿将 source.fbx 强制绑定到现有 Manny 骨架。
-3. rootMotion 参数仅影响 UE。travel 将水平位移和相对朝向写到 root 并启用 Root Motion，inPlace 去除水平位移、保留身体转向，pelvis 将移动留在骨盆。手脚 IK 跟随对应关节，部分扭转骨按骨长位置分摊旋转。完整 SOMA 输入可映射手指和掌骨。未提供的细节骨沿用目标参考姿势。自定义控制器、面部表情及 MetaHuman 专用骨架未做适配。
+2. 保持同一任务的 Import_Ruyi.py 和 motion.ue.json 相邻。在内容浏览器选中一个 Skeletal Mesh，通过编辑器的 Execute Python Script 运行自己刚生成的 Import_Ruyi.py。只执行可信脚本。脚本根据选中网格的参考姿态创建新的 Animation Sequence，保存在 /Game/RuyiMotion，不覆盖已有资产。请勿将 source.fbx 强制绑定到现有 Manny 骨架。
+3. rootMotion 参数仅影响 UE。travel 将水平位移和相对朝向写到 root 并启用 Root Motion，inPlace 去除水平位移、保留身体转向，pelvis 将移动留在骨盆。手脚 IK 跟随对应关节，部分扭转骨按骨长位置分摊旋转。完整 SOMA 输入可映射手指和掌骨。未提供的细节骨沿用目标参考姿态。自定义控制器、面部表情及 MetaHuman 专用骨架未做适配。
 
 
 ## 给 Agent 的调用约定
@@ -73,13 +73,13 @@
 | 工具 | 用法 |
 |---|---|
 | motion_compose | 拼接或导出全骨骼动作。传 clips 数组，使用 kimodo_status 等待任务完成。 |
-| motion_keyframe | 从关键姿势、接触和移动物体制作完整骨架动作，仅用 CPU。适合文字生成做不对的动作，示例见 MOTION_2.md 的「从关键姿势制作动作」。 |
+| motion_keyframe | 从关键姿态、接触和移动物体制作完整骨架动作，仅用 CPU。适合文字生成做不对的动作，示例见 MOTION_2.md 的「从关键姿态制作动作」。 |
 | kimodo_generate | 生成一段或多段，支持多候选、种子、去噪步数、过渡帧、起始朝向、独立文字与约束引导、足滑校正和标准 T 姿态 BVH。G1 遵循官方默认关闭后处理。 |
 | kimodo_status | 传 id 和可选 wait（0–15 秒），直到 done、failed 或 cancelled。结果 files 相对工作目录，失败详情见任务内 log.txt。 |
 | kimodo_cancel | 请求取消，等待当前加载、推理步或渲染子进程完成。保留已写出的文件。 |
 | kimodo_score | 传 text 和 motions（SOMA NPZ 路径数组），用 TMR 返回余弦相似度降序，辅助筛选，不代表动作质量。 |
 | kimodo_convert | 传 source 和 to，在 kimodo NPZ 与 soma-bvh、g1-csv、amass 之间按同一骨架双向转换。支持帧率、上下轴、MuJoCo 零位、标准 T 姿态。 |
-| kimodo_review | 传 source，可用视频、NPZ 或 motion.json。可指定开始秒、时长、帧率、骨架比例和拟合轮次。最多 240 帧，沿用 motion-reference 的单人姿态和 3600 帧输入限制。 |
+| kimodo_review | 传 source，可用视频、NPZ 或 motion.json。可指定开始秒、时长、帧率、骨架比例和拟合轮次。最多 240 帧；视频和 JSON 沿用 motion-reference 的单人姿态限制（JSON 输入最多 3600 帧），Kimodo NPZ 源最多 9600 帧。 |
 
 生成示例，30 fps，单位米，Y 向上。可在 constraints 中传官方约束对象数组，也可用 constraintFile 引用时间轴导出的 JSON。连续每帧填入坐标就是密集路径。单段 1–10 秒，首选 2–10 秒。引导 regular 传一个权重，separated 传文字和约束两个权重，nocfg 不传。
 

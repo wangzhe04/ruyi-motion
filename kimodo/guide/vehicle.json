@@ -19,7 +19,7 @@
       "id": "door-swing-hand-on-handle",
       "do": "开门时把把手上的手目标或接触点钉在门上，让手随门绕铰链走弧线；同时给脚让出门的扫过范围。",
       "avoid": "门在转而已握的手留在原地。",
-      "check": "用 motion_analyze 看手相对握点位移；手松开后门继续走是正常的。",
+      "check": "motion_analyze 只查静止点或盒子；门把手用 motion_keyframe 的 objects 和 contacts 固定，再回 kimodo_review 预览看手相对握点位移，手松开后门继续走是正常的。",
       "numbers": "起步值（成人参考）：手若只在两个世界位置间走直线而不随把手弧线，摆到中段会偏出约 12 厘米。"
     },
     {
@@ -77,7 +77,7 @@
     {
       "id": "track-contact-references",
       "do": "跟踪四个参照：门上的握点、坐垫外缘、门槛、车外地面。手松开后门继续走正常；落座后用座椅查骨盆漂移；脚在车外用地，进舱后改看脚相对脚舱。",
-      "check": "用 motion_analyze 查手相对握点、骨盆相对座椅的位移；若切换参照时跳位，先补手的位置，再从全身确认骨盆和双脚没有为追手而滑动。"
+      "check": "门和座椅用 motion_keyframe 的 objects 和 contacts 表达，再回 kimodo_review 预览看手相对握点、骨盆相对座椅是否跳位；跳位时先补手的位置，再从全身确认骨盆和双脚没有为追手而滑动。"
     },
     {
       "id": "in-car-interruption",
