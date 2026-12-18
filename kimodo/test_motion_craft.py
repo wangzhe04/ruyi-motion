@@ -34,11 +34,15 @@ def slam(t, start, length):
 
 
 class Actor:
-    """Small pose builder on the canonical rig. All channels are per-frame degrees or shares."""
+    """Small pose builder on the canonical rig. All channels are per-frame degrees or shares.
 
-    def __init__(self, frames=60, joints=77, seed=5):
+    Time always counts 30 fps frames. A rate of 2 samples the same motion at 60 fps.
+    """
+
+    def __init__(self, frames=60, joints=77, seed=5, rate=1):
+        self.fps, frames = FPS*rate, (frames-1)*rate+1
         self.sk, self.n = compose.skeleton(joints), frames
-        self.names, self.t = self.sk.bone_order_names, np.arange(frames)
+        self.names, self.t = self.sk.bone_order_names, np.arange(frames)/rate
         self.r = np.tile(np.eye(3), (frames, joints, 1, 1))
         if joints == 77:
             self.r[:] = self.sk.relaxed_hands_rest_pose.numpy()
@@ -89,22 +93,23 @@ class Actor:
         return self
 
     def tracks(self, ground=None):
-        return pose_tracks(self.r, self.p, self.sk, FPS, ground)
+        return pose_tracks(self.r, self.p, self.sk, self.fps, ground)
 
     def review(self, *types, frames=None, **options):
         keys = ("ground", "scene", "seams", "mode", "offset")
         outer = {k: options.pop(k) for k in keys if k in options}
         if frames is not None:
             outer.update(start=frames[0], end=frames[1])
-        return craft.review(self.tracks(outer.get("ground")), self.sk, FPS, dict(types=list(types), **options), **outer)
+        return craft.review(self.tracks(outer.get("ground")), self.sk, self.fps, dict(types=list(types), **options),
+                            **outer)
 
 
-def punch(frames=64, *, wind=True, lag=2., stop="sharp", settle=True, seed=5):
+def punch(frames=64, *, wind=True, lag=2., stop="sharp", settle=True, seed=5, rate=1):
     """Right straight: hips, chest, upper arm, forearm. The hit lands on frame 33."""
-    a = Actor(frames, seed=seed)
+    a = Actor(frames, seed=seed, rate=rate)
     t = a.t
     begin = 25.
-    draw = ease(t, 10, 12) if wind else np.zeros(frames)
+    draw = ease(t, 10, 12) if wind else np.zeros(a.n)
     hit = begin+3.*lag+4.
     def go(order, length):
         start = begin+order*lag
@@ -139,13 +144,13 @@ def check(report, name):
     return next(row for row in report["checks"] if row["type"] == name)
 
 
-def between(frames=45, start=8, length=26, shape=None):
+def between(frames=45, start=8, length=26, shape=None, rate=1):
     """One pose morphing into another on a single curve: the classic machine-made move."""
-    a, b = Actor(frames), Actor(frames)
+    a, b = Actor(frames, rate=rate), Actor(frames, rate=rate)
     b.turn("RightArm", x=-35., y=40., z=-55.).turn("RightForeArm", y=50.).turn("LeftArm", x=12., y=-20., z=22.)
     b.turn("LeftForeArm", y=-40.).turn("Chest", x=14., y=18.).turn("Head", y=-24., x=8.).turn("Hips", y=10.)
     w = shape(a.t, start, length) if shape else np.clip((a.t-start)/length, 0., 1.)
-    delta = Rotation.from_matrix((b.r @ a.r.swapaxes(-1, -2)).reshape(-1, 3, 3)).as_rotvec().reshape(frames, -1, 3)
+    delta = Rotation.from_matrix((b.r @ a.r.swapaxes(-1, -2)).reshape(-1, 3, 3)).as_rotvec().reshape(a.n, -1, 3)
     a.r = Rotation.from_rotvec((delta*w[:, None, None]).reshape(-1, 3)).as_matrix().reshape(a.r.shape) @ a.r
     return a
 
@@ -460,6 +465,205 @@ class TypeChecks(unittest.TestCase):
                 craft.validate(spec)
 
 
+class ReviewedDefects(unittest.TestCase):
+    """One test for each defect that an independent review reproduced."""
+
+    def test_invalid_numbers_end_as_an_unread_clip(self):
+        a = Actor(60).alive(.2)
+        head = a.names.index("Head")
+        for key, at, bad in (("posed_joints", (30, head, 0), np.nan), ("root_positions", (30, 1), np.nan),
+                             ("foot_contacts", (30, 0), np.nan), ("posed_joints", (30, head, 0), np.inf),
+                             ("posed_joints", (30, head, 0), 1e6)):
+            data = {name: np.array(value, float) for name, value in a.tracks().items()}
+            data[key][at] = bad
+            for kind in ("everyday", "functional", "locomotion", "loop", "burst"):
+                report = craft.review(data, a.sk, FPS, dict(types=[kind]))
+                self.assertEqual((report["status"], report["reason"]), ("unavailable", "invalid_motion_values"))
+                json.dumps(craft.finish(report, "passed"), allow_nan=False)
+        self.assertEqual(craft._plain(dict(a=[np.nan, np.float64(1.5)], b=(np.int64(2), -np.inf))),
+                         dict(a=[None, 1.5], b=[2, None]))
+
+    def test_given_floor_exposes_a_hovering_body(self):
+        def actor(lift, travel=0.):
+            a = Actor(120).alive(.2)
+            a.p[:, 1] += .05+lift
+            a.p[:, 2] += travel*a.t/FPS
+            return a
+        self.assertNotIn("hovers", kinds(actor(0.).review("everyday", ground=0.)))
+        for travel in (0., 1.):
+            found = kinds(actor(.5, travel).review("everyday", "locomotion", ground=0.))
+            self.assertIn("hovers", found)
+            # Nothing is planted up there, so nothing may be judged as a planted foot.
+            self.assertFalse(found & {"weight_never_shifts", "no_planted_foot"}, found)
+        for joint, excused in (("pelvis", True), ("left-foot", True), ("right-hand", False)):
+            rule = dict(joint=joint, mode="contact", position=[0., 1.5, 0.], startFrame=0, endFrame=120)
+            self.assertEqual("hovers" not in kinds(actor(.5).review("everyday", ground=0., scene=[rule])), excused, joint)
+        hanging = actor(.5).turn("RightArm", z=-150.)
+        self.assertNotIn("hovers", kinds(hanging.review("everyday", ground=0., scene=[rule])))
+
+    def test_a_raised_foot_is_not_a_support(self):
+        a = Actor(90).alive(.2).turn("RightLeg", x=-50.).turn("RightShin", x=80.)
+        for ground in (None, -.05):
+            b = craft.prepare(a.tracks(ground), a.sk, FPS, ground=ground)
+            self.assertLess(abs(b.clear[:, :2]).max(), .03)
+            self.assertGreater(b.clear[:, 2:].min(), .1)
+        self.assertIn("static_imbalance", kinds(a.review("everyday")))
+
+    def test_contact_uses_the_requested_tolerance(self):
+        import motion_scene
+        a = Actor(70).alive(.2)
+        data = a.tracks()
+        hand = data["posed_joints"][35, a.names.index("RightHand")]
+        for tolerance in (.005, .02):
+            rule = dict(joint="right-hand", mode="contact", position=(hand+[.008, 0., 0.]).tolist(), startFrame=26,
+                        endFrame=48, toleranceMetres=tolerance)
+            hard = motion_scene.measure(data, a.sk, [rule])["status"]
+            report = craft.review(data, a.sk, FPS, dict(types=["interaction"]), scene=[rule])
+            held = check(report, "interaction")["facts"]["contacts"][0]["heldFrames"]
+            self.assertEqual((hard, held), ("failed", 0) if tolerance < .01 else ("passed", 22))
+            self.assertEqual("never_touches" in kinds(report), hard == "failed")
+
+    def test_wrong_impact_frame_does_not_hide_the_strike(self):
+        for frame in (10, 32, 33, 37, 49):
+            report = punch().review("burst", impactFrame=frame)
+            self.assertEqual(kinds(report), {"peak_misses_impact"}, frame)
+            self.assertEqual(check(report, "burst")["facts"]["peakFrame"], 34)
+            self.assertIn("Do not smooth", report["keep"][0]["why"])
+        # The text promises the hit frame and two frames before it. The check must accept exactly that.
+        self.assertIn("up to 2 frames before", check(report, "burst")["findings"][0]["try"])
+        for frame in (34, 35, 36):
+            self.assertEqual(kinds(punch().review("burst", impactFrame=frame)), set(), frame)
+        self.assertIn("no_accent", kinds(Actor(60).alive().review("burst", impactFrame=30)))
+
+    def test_cue_only_binds_the_frames_it_belongs_to(self):
+        for types in (["functional", "multi"], ["functional", "interaction"]):
+            craft.validate(dict(types=types, cueFrame=10, keyFrame=50, impactFrame=5))
+            with self.assertRaisesRegex(ValueError, "must not be later"):
+                craft.validate(dict(types=types, cueFrame=10, keyFrame=9, impactFrame=50))
+        with self.assertRaisesRegex(ValueError, "must not be later"):
+            craft.validate(dict(types=["functional", "burst"], cueFrame=10, keyFrame=50, impactFrame=5))
+
+    def test_weight_shift_does_not_depend_on_heading(self):
+        seen = []
+        for yaw in (0, 30, 45, 60, 90, 200):
+            a = Actor(120).alive(.02)
+            # A small square. World axes measure it 1.4 times wider once it is turned by 45 degrees.
+            corner = np.interp(a.t, [0, 30, 60, 90, 119], [0., 1., 1., 0., 0.])
+            a.lean(.007*corner, .007*np.interp(a.t, [0, 30, 60, 90, 119], [0., 0., 1., 1., 0.]))
+            turn = Rotation.from_euler("y", yaw, degrees=True).as_matrix()
+            a.r[:, 0], a.p = turn @ a.r[:, 0], a.p @ turn.T
+            report = a.review("everyday")
+            seen.append((check(report, "everyday")["facts"]["weightShiftMetres"], "weight_never_shifts" in kinds(report)))
+        self.assertEqual(len(set(seen)), 1, seen)
+
+    def test_60_fps_source_reads_like_its_30_fps_twin(self):
+        def flick(rate):
+            a = punch(rate=rate)
+            # One 30 fps frame out and back, exactly as an engine shows it after resampling.
+            return a.turn("LeftForeArm", y=np.interp(a.t, [54, 55, 56], [0., 16., 0.]))
+        def kick(rate):
+            a = Actor(61, rate=rate)
+            a.turn("Chest", y=12.*np.sin(2.*np.pi*a.t/60.)).turn("RightArm", z=14.*np.sin(2.*np.pi*a.t/60.))
+            return a.turn("LeftArm", z=45.*np.sin(np.pi*a.t/60.))
+        def snap(rate):
+            a = Actor(60, rate=rate).alive(.3)
+            return a.turn("RightForeArm", y=np.interp(a.t, [20, 23], [80., -18.]))
+        cases = ((lambda rate: between(60, rate=rate), ("everyday",), "moves_in_lockstep"),
+                 (flick, ("everyday",), "single_frame_pop"), (kick, ("loop",), "seam_kick"),
+                 (snap, ("everyday",), "limb_snap"), (lambda rate: punch(rate=rate), ("burst",), None),
+                 (lambda rate: punch(rate=rate, wind=False), ("burst",), "no_wind_up"),
+                 (lambda rate: punch(rate=rate, lag=0.), ("burst",), "force_all_at_once"))
+        for build, types, expected in cases:
+            slow, fast = (build(rate).review(*types) for rate in (1, 2))
+            self.assertEqual(kinds(slow), kinds(fast), types)
+            if expected:
+                a, b = (next(n for part in (r["general"], *r["checks"]) for n in part["findings"] if n["kind"] == expected)
+                        for r in (slow, fast))
+                self.assertEqual(a["unit"], b["unit"])
+                self.assertNotIn("per frame", a["unit"])
+                if a["unit"] != "frames":
+                    self.assertLess(abs(a["value"]-b["value"]), .2*abs(a["value"])+.02, (a, b))
+
+    def test_60_fps_contact_release_and_reaction(self):
+        def release(rate):
+            a = Actor(60, rate=rate).alive(.2)
+            a.turn("RightForeArm", y=70.*np.interp(a.t, [0, 20, 40, 46], [1., 0., 0., 1.]))
+            data = a.tracks()
+            hand = data["posed_joints"][30*rate, a.names.index("RightHand")].tolist()
+            return a.review("interaction", scene=[dict(joint="right-hand", mode="contact", position=hand, toleranceMetres=.03,
+                                                       startFrame=20*rate, endFrame=41*rate)])
+        slow, fast = release(1), release(2)
+        self.assertIn("snaps_off_target", kinds(slow))
+        self.assertEqual(kinds(slow), kinds(fast))
+        def answer(rate, start):
+            b = Actor(64, rate=rate).alive(.2)
+            b.turn("Chest", x=-28.*ease(b.t, start, 7)).turn("Head", x=-15.*ease(b.t, start+1, 7))
+            with patch.object(craft, "_load", return_value=(b.tracks(), b.sk)):
+                report = punch(rate=rate).review("multi", partner="b.npz", impactFrame=34*rate,
+                                                 partnerAt=dict(position=[0., 0., .72], yawDegrees=180))
+            return kinds(report) & {"no_reaction", "reacts_before_the_cause", "late_reaction"}
+        for start in (22, 35, 50, 200):
+            self.assertEqual(answer(1, start), answer(2, start), start)
+
+    def test_named_frames_stay_inside_the_clip(self):
+        a = Actor(61)
+        a.turn("Head", y=70.*np.interp(a.t, [56, 60], [0., 1.]))
+        report = a.review("loop")
+        self.assertIn("accent_repeats", kinds(report))
+        early = Actor(64)
+        early.turn("Chest", x=-28.*ease(early.t, 1, 5)).turn("Head", x=-15.*ease(early.t, 1, 5))
+        with patch.object(craft, "_load", return_value=(early.tracks(), early.sk)):
+            multi = punch().review("multi", partner="b.npz", impactFrame=1, offset=0,
+                                   partnerAt=dict(position=[0., 0., 1.], startFrame=-10))
+        self.assertIn("reacts_before_the_cause", kinds(multi))
+        self.assertEqual(check(multi, "multi")["facts"]["reactionFrame"], 0)
+        self.assertLess(check(multi, "multi")["facts"]["reactionSeconds"], -.1)
+        for row, end in ((report, 61), (multi, 64)):
+            for note in [n for part in (row["general"], *row["checks"]) for n in part["findings"]]+row["keep"]:
+                self.assertTrue(0 <= note["frames"][0] < note["frames"][1] <= end, note)
+
+    def test_seams_and_windows_share_one_frame_count(self):
+        a = Actor(90).alive()
+        a.turn("LeftArm", z=np.where(a.t >= 31, 14., 0.))
+        rows = [check(a.review("transition", offset=offset, seams=[dict(startFrame=28+offset, frames=12)]),
+                      "transition")["findings"] for offset in (0, 100)]
+        self.assertEqual([row["kind"] for row in rows[0]], ["seam_jolt"])
+        self.assertEqual([dict(row, frames=[f+100 for f in row["frames"]]) for row in rows[0]], rows[1])
+
+    def test_long_clips_stay_light_and_exact(self):
+        import tracemalloc
+        a = Actor(3600).alive()
+        a.turn("LeftLeg", x=25.*np.sin(.21*a.t)).turn("RightLeg", x=-25.*np.sin(.21*a.t))
+        data = a.tracks()
+        tracemalloc.start()
+        b = craft.prepare(data, a.sk, FPS)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        self.assertLess(peak, 120e6)
+        facts, notes = {}, []
+        craft._repeats(b, 0, 600, facts, notes, loop=False)
+        pose = craft._stack(b, 0, 600)[0]
+        size = np.linalg.norm(pose-pose.mean(axis=0), axis=-1).mean(axis=0).sum()
+        error = [np.linalg.norm(pose[lag:]-pose[:-lag], axis=-1).mean(axis=0).sum()/(1.414*size) for lag in range(10, 301)]
+        first = next(i for i in range(1, 290) if error[i] < error[i-1] and error[i] <= error[i+1] and error[i] < .22)
+        self.assertEqual(facts["innerCycleSeconds"], round((first+10)/FPS, 2))
+        self.assertAlmostEqual(notes[0]["value"], error[first], 3)
+        # A body lying down has no heading. It keeps the nearest one, the earlier of two equally near.
+        flip = Actor(41)
+        flip.turn("Hips", z=np.where((flip.t > 10) & (flip.t < 30), 90., 0.), y=np.where(flip.t < 20, 0., 60.))
+        yaw = craft.prepare(flip.tracks(), flip.sk, FPS).yaw
+        self.assertTrue(np.allclose(yaw[:21], yaw[0], atol=1.) and np.allclose(yaw[21:], yaw[-1], atol=1.))
+        self.assertAlmostEqual(abs(yaw[-1]-yaw[0]), 60., 0)
+
+    def test_additive_angles_match_the_biomechanics_report(self):
+        a = punch()
+        data = a.tracks()
+        full, short = bio._angles(data, a.sk), craft._bends(data["posed_joints"], craft.prepare(data, a.sk, FPS).joint)
+        self.assertEqual(len(short), 5)
+        for name, values in short.items():
+            np.testing.assert_allclose(values, full[name], atol=1e-9)
+
+
 class GeneratedClips(unittest.TestCase):
     """The sample clips that ship with Kimodo. Generated motion must not drown in notes."""
 
@@ -556,6 +760,23 @@ class Delivery(unittest.TestCase):
         self.assertEqual(rows.pop("craft_review"), "not_verified")
         self.assertEqual(rows, {row["name"]: row["status"] for row in before["checks"]})
 
+    def test_window_is_compared_with_the_same_window_of_the_approved_clip(self):
+        a = Actor(90).alive()
+        a.turn("LeftForeArm", y=np.where(a.t == 80, 22., 0.))
+        name = "inbox/popped.npz"
+        np.savez(self.home / name, local_rot_mats=a.r, root_positions=a.p, posed_joints=np.zeros((90, 77, 3)))
+        for start, end in ((0, 60), (20, 60), (0, 90)):
+            report, _ = self.run_job("motion_analyze", source=name, startFrame=start, endFrame=end,
+                                     craft=dict(types=["everyday"], approved=name))
+            versus = report["craft"]["versusApproved"]
+            self.assertEqual((versus["fixes"], versus["introduces"], versus["changed"]), ([], [], []), (start, end))
+        self.assertIn("single_frame_pop", versus["unchanged"])
+        short = "inbox/short.npz"
+        np.savez(self.home / short, local_rot_mats=a.r[:30], root_positions=a.p[:30], posed_joints=np.zeros((30, 77, 3)))
+        report, _ = self.run_job("motion_analyze", source=name, startFrame=40, endFrame=80,
+                                 craft=dict(types=["everyday"], approved=short))
+        self.assertIn("ends before this frame window", report["craft"]["reason"])
+
     def test_audition_order_and_eligibility_ignore_the_notes(self):
         motions = [self.clips[n] for n in ("limp", "idle", "punch")]
         request = dict(motions=motions, criteria=dict(framesMin=60))
@@ -574,6 +795,25 @@ class Delivery(unittest.TestCase):
         self.assertIn("no_accent", versus["introduces"])
         self.assertLess(len(json.dumps(report["candidates"])), 12000)
         self.assertEqual(len(receipt["sources"]), 3)
+
+    def test_declared_burst_moves_only_the_soft_score(self):
+        """Gates and eligibility stay. The soft score may rise, and the audition orders equal candidates by it."""
+        soft = punch(stop="soft")
+        soft.turn("LeftForeArm", y=2.*(soft.t % 6 == 0))
+        np.savez(self.home / "inbox/soft.npz", local_rot_mats=soft.r, root_positions=soft.p,
+                 posed_joints=np.zeros((soft.n, 77, 3)))
+        request = dict(motions=["inbox/soft.npz", self.clips["punch"]], biomechanics=dict(activity="general", limits=[
+            dict(metric="leftKneeFlexion", kind="hard", maxDegrees=170.)]))
+        plain, _ = self.run_job("motion_audition", **request)
+        declared, _ = self.run_job("motion_audition", craft=dict(types=["burst"]), **request)
+        rows = [{row["index"]: row for row in report["candidates"]} for report in (plain, declared)]
+        for index in (1, 2):
+            before, after = (row[index] for row in rows)
+            self.assertEqual((before["status"], before["eligible"]), (after["status"], after["eligible"]))
+            self.assertGreaterEqual(after["score"], before["score"])
+        self.assertEqual((plain["status"], plain["eligibleCount"]), (declared["status"], declared["eligibleCount"]))
+        # The sharp punch no longer loses to the weak one for stopping hard.
+        self.assertEqual((plain["recommendedIndex"], declared["recommendedIndex"]), (1, 2), rows)
 
     def test_extra_clips_are_bound_and_counted(self):
         spec = dict(types=["multi"], partner=self.clips["idle"],
