@@ -40,7 +40,7 @@
 - 同一骨架保留全部关节。混合人体骨架时统一到 SOMA 77，按参考骨长和方向重定向，手脚末端可能偏移。SMPL-X 22、SOMA 30 无法补回不存在的手指细节。G1 34 只能与 G1 拼接，默认跳过 UE。BVH、AMASS、G1 CSV 先用 kimodo_convert 转成 Kimodo NPZ。视频可先用 kimodo_review 提取 motion.json，再作为片段输入；15 点轨迹只能估算身体姿态，无法恢复真实手指和轴向扭转。
 - motion.npz 保存骨骼旋转、位置、接触和朝向，可再次拼接。edit.json 记录来源、裁切和接缝数据。full.blend 和 source.fbx 为带动画的完整源骨架，不含人物网格。用 Blender 回读 FBX 时将 Animation Offset 设为 0。原有 kimodo_review 仍生成 15 点代理对比片，便于快速审片。
 
-### UE 5.5 导入
+### UE 5.5 / 5.9 导入
 
 1. 在项目中启用 Python Editor Script Plugin 和 Editor Scripting Utilities 并重启。准备项目自己的 UE5 Manny 或 Quinn 兼容 Skeletal Mesh。安装包不携带 Epic 角色资产。
 2. 保持同一任务的 Import_Ruyi.py 和 motion.ue.json 相邻。在内容浏览器选中一个 Skeletal Mesh，通过编辑器的 Execute Python Script 运行自己刚生成的 Import_Ruyi.py。只执行可信脚本。脚本根据选中网格的参考姿势创建新的 Animation Sequence，保存在 /Game/RuyiMotion，不覆盖已有资产。请勿将 source.fbx 强制绑定到现有 Manny 骨架。

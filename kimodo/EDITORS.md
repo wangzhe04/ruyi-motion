@@ -4,7 +4,7 @@ Ruyi HyperLink 先核对工程版本和原动作文件，再通过本机编辑�
 
 | 目标 | 需要的本机软件和源文件 | 新增内容 | 回读范围 |
 |---|---|---|---|
-| Unreal Engine 5 | 已安装 UE5.5，可信工程启用 Python Editor Script Plugin 和 Editor Scripting Utilities，工程内有 Manny/Quinn 兼容网格。拼接时启用 `unreal` | `/Game/RuyiMotion/Ruyi_<id>` 下对应命名的 AnimSequence，沿用目标 Skeleton | 校验骨架、动画轨、帧数与时长。比对保存前后根骨、骨盆、头、双手、双脚的世界位置，单轴误差上限 0.1 厘米 |
+| Unreal Engine 5 | 已安装 UE 5.5 或 5.9（实测版本），可信工程启用 Python Editor Script Plugin 和 Editor Scripting Utilities，工程内有 Manny/Quinn 兼容网格。拼接时启用 `unreal` | `/Game/RuyiMotion/Ruyi_<id>` 下对应命名的 AnimSequence，沿用目标 Skeleton | 校验骨架、动画轨、帧数与时长。比对保存前后根骨、骨盆、头、双手、双脚的世界位置，单轴误差上限 0.1 厘米 |
 | Godot 4 | 已安装 Godot 4，工程有 `project.godot`。拼接时启用 `blender` 以生成骨架信息 | `res://RuyiMotion/Ruyi_<id>.tscn`，内含原骨架 Skeleton3D 和 AnimationPlayer，动作名 RuyiMotion | 检查旋转轨、根平移轨和键数，抽样比对全部关节与原动作的世界位置，误差上限 1 毫米 |
 | Godot 4 已有蒙皮角色 | 在本机授权时指定 `--character`，使用同一项目内导入过的角色场景。支持 SOMA 30/77、SMPL-X 22 | 新建场景包含原角色实例和 `RuyiMotionPlayer`，保留原蒙皮与原场景 | 按目标角色骨长计算期望姿态，核对蒙皮、位置与旋转。抽样位置误差上限 2 毫米、旋转误差上限 0.25 度 |
 | Blender | Motion Engine 随附 bpy 4.5，使用相容的 `.blend` 工程。拼接时启用 `blender` | 原工程旁 `RuyiMotion/Ruyi_<id>.blend` 副本，当前场景追加原骨架及可编辑动作，设为 30 fps 和该动作的帧范围 | 检查动作时间和骨骼数，抽样比对所有骨头与原动作的位置，单轴误差上限 0.2 毫米 |
@@ -19,9 +19,11 @@ UE 和 Godot 编辑器需自行预装。离线机无需联网下载脚本。授�
 $python = ".\runtime\python.exe"
 & $python -I -X utf8 motion_editor.py grant anim blender "D:\Show\Shot.blend" --trust-and-write
 & $python -I -X utf8 motion_editor.py grant game godot "D:\Game\project.godot" --editor "D:\Godot\Godot_v4.7.2-stable_win64_console.exe" --trust-and-write
-& $python -I -X utf8 motion_editor.py grant ue5 ue "D:\MyGame\MyGame.uproject" --editor "D:\UE_5.5\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" --mesh "/Game/Characters/Mannequins/Meshes/SKM_Manny" --trust-and-write
+& $python -I -X utf8 motion_editor.py grant ue5 ue "D:\MyGame\MyGame.uproject" --editor "D:\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" --mesh "/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple" --trust-and-write
 & $python -I -X utf8 motion_editor.py list
 ```
+
+UE 网格路径以工程内实际资产为准。5.9 的第三人称模板自带 `SKM_Manny_Simple` 和 `SKM_Quinn_Simple`，没有旧版的 `SKM_Manny`，需要显式传入 `--mesh`。在 Git Bash 中执行时先设置 `MSYS_NO_PATHCONV=1`，否则 `/Game/...` 会被改写成本地路径。
 
 省略 `--trust-and-write` 仅允许读取已授权的工程概要，不会启动编辑器。授权别名使用小写字母开头，最多 32 个小写英文字母、数字、下划线或连字符。授权留在本安装下的所有 MCP 会话中。Agent 无法通过这两个 MCP 工具创建授权或传入程序、脚本、工程路径。工作台仍按执行权限管控导入。
 
@@ -175,11 +177,13 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 & $python -I -X utf8 verify_editors.py <源作业ID> anim game ue5
 ```
 
-在源码目录运行隔离回归时使用包含 bpy 和 Kimodo 的运行库。以下命令自动创建临时项目和合成动作，真实保存资产后模拟中断，通过新的 MCP 验证作业回读并检查同键重试。无需已有工程授权或模型权重。
+在源码目录运行隔离回归时使用包含 bpy 和 Kimodo 的运行库。以下命令自动创建临时项目和合成动作，真实保存资产后模拟中断，通过新的 MCP 验证作业回读并检查同键重试。无需已有工程授权或模型权重。UE 另测保存前失败、回读进程被强制结束和资产事后被改动，需提供一个含 Manny 或 Quinn 的已关闭工程，测试只使用它的临时副本，网格路径可用 `RUYI_TEST_UE_MESH` 指定。未设置的编辑器自动跳过。
 
 ```powershell
 $env:RUYI_TEST_GODOT = 'D:\Godot\Godot_v4.7.2-stable_win64.exe'
 $env:RUYI_TEST_BLENDER = '1'
+$env:RUYI_TEST_UE = 'D:\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+$env:RUYI_TEST_UE_PROJECT = 'D:\UETest\UETest.uproject'
 & $python -I -B -X utf8 -c "import os,sys,unittest; sys.path.insert(0,os.getcwd()); unittest.main(module=None,argv=['unittest','test_motion_editor','test_motion_editor_rig','test_motion_editor_comparison','test_motion_editor_foot_lock','test_motion_editor_capture','test_motion_editor_native'],verbosity=2)"
 ```
 
@@ -189,7 +193,7 @@ $env:RUYI_TEST_BLENDER = '1'
 node dev-harness/ruyi-hyperlink-editors.e2e.js <测试注册目录> <源作业ID> anim game ue5
 ```
 
-旧版原生导入的本机测试覆盖 UE5.5 的 Manny、Quinn，Godot 4.5.1、4.7.2 及 bpy 4.5.3。回读确认原生骨骼、时间与抽样姿态。默认 Godot 和 Blender 输出保留导入骨架。使用 Godot 的 `--character` 时改用已有的角色实例。仍需实际检查蒙皮变形、碰撞、足部接触质量、项目内控制器和艺术观感。
+旧版原生导入的本机测试覆盖 UE 5.5 和 5.9 的 Manny、Quinn，Godot 4.5.1、4.7.2 及 bpy 4.5.3。回读确认原生骨骼、时间与抽样姿态。默认 Godot 和 Blender 输出保留导入骨架。使用 Godot 的 `--character` 时改用已有的角色实例。仍需实际检查蒙皮变形、碰撞、足部接触质量、项目内控制器和艺术观感。
 
 ## 6. 用本机动作生成可运行的 Godot 审片工程
 

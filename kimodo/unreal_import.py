@@ -1,4 +1,4 @@
-"""Run this script in UE 5.5 with one Manny/Quinn skeletal mesh selected.
+"""Run this script in UE 5.5 or 5.9 with one Manny/Quinn skeletal mesh selected.
 The adjacent JSON is data only. No project script, remote server or pip packages required.
 """
 import json

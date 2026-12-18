@@ -21,11 +21,15 @@ import plugin
 
 GODOT = os.getenv("RUYI_TEST_GODOT")
 BLENDER = os.getenv("RUYI_TEST_BLENDER") == "1"
+# UnrealEditor-Cmd.exe plus a closed project with a Manny/Quinn mesh. The project is copied, never opened in place.
+UE = os.getenv("RUYI_TEST_UE")
+UE_PROJECT = os.getenv("RUYI_TEST_UE_PROJECT")
+UE_MESH = os.getenv("RUYI_TEST_UE_MESH", "/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple")
 PYTHON = [sys.executable, "-I", "-B", "-X", "utf8"]
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-@unittest.skipUnless(GODOT or BLENDER, "Set RUYI_TEST_GODOT or RUYI_TEST_BLENDER=1")
+@unittest.skipUnless(GODOT or BLENDER or UE, "Set RUYI_TEST_GODOT, RUYI_TEST_BLENDER=1 or RUYI_TEST_UE")
 class NativeEditors(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -55,7 +59,7 @@ class NativeEditors(unittest.TestCase):
         root = np.column_stack((t * .08, 1 + np.sin(t * np.pi) * .04, t * .4))
         np.savez(cls.studio / "inbox" / "test.npz", local_rot_mats=rotations, root_positions=root)
         job = cls.wait(cls.tool("motion_compose", clips=[{"source": "inbox/test.npz"}],
-                                blender=True, unreal=False))
+                                blender=True, unreal=bool(UE)))
         master = next(a for a in job["rlink"]["artifacts"] if a["role"] == "master")
         cls.source = master["path"]
         cls.sha = master["sha256"]
@@ -76,6 +80,16 @@ class NativeEditors(unittest.TestCase):
                     proc.wait(timeout=600)
             except psutil.NoSuchProcess:
                 pass
+        # UE starts short-lived build helpers that inherit the log handle and outlive the editor.
+        # Wait for them, but let cleanup fail if something keeps the log open for good.
+        deadline = time.monotonic() + 60
+        for log in cls.studio.glob("jobs/*/log.txt"):
+            while time.monotonic() < deadline:
+                try:
+                    log.rename(log)
+                    break
+                except PermissionError:
+                    time.sleep(.2)
 
     @classmethod
     def rpc(cls, method, **params):
@@ -101,8 +115,8 @@ class NativeEditors(unittest.TestCase):
             raise RuntimeError(str(job) + "\n" + log.read_text(encoding="utf8", errors="replace")[-4096:])
         return job
 
-    def check_recovery(self, alias, marker, binary=None):
-        editor.bind(alias, alias, marker, binary=binary, writable=True)
+    def check_recovery(self, alias, marker, binary=None, mesh=None):
+        editor.bind(alias, alias, marker, binary=binary, mesh=mesh, writable=True)
         before = self.tool("motion_editor_inspect", project=alias)
         job = self.studio / "jobs" / uuid.uuid4().hex
         job.mkdir()
@@ -116,7 +130,7 @@ class NativeEditors(unittest.TestCase):
         with self.assertRaises(InterruptedError):
             editor.deliver(job, args, stop_after_save)
         asset = "Ruyi_" + job.name
-        path = marker.parent / "RuyiMotion" / (asset + editor.TYPES[alias])
+        path = editor.validate(editor.read(editor.grant_file(alias))) / (asset + editor.TYPES[alias])
         digest = link.sha256(path)
         state = self.tool("motion_editor_inspect", project=alias, asset=asset)
         self.assertNotIn("verifiedAsset", state)
@@ -365,6 +379,77 @@ class NativeEditors(unittest.TestCase):
                         'bpy.ops.wm.save_as_mainfile(filepath="shot.blend")'],
                        cwd=marker.parent, timeout=120, check=True, creationflags=HIDDEN)
         self.check_recovery("blender", marker)
+
+    def unreal_project(self, name):
+        folder = self.base / name
+        shutil.copytree(Path(UE_PROJECT).parent, folder, ignore=shutil.ignore_patterns(
+            "Saved", "Intermediate", "DerivedDataCache", "RuyiMotion"))
+        return folder / Path(UE_PROJECT).name
+
+    @unittest.skipUnless(UE and UE_PROJECT, "Set RUYI_TEST_UE and RUYI_TEST_UE_PROJECT")
+    def test_ue_recovery(self):
+        self.check_recovery("ue", self.unreal_project("unreal"), Path(UE), UE_MESH)
+
+    @unittest.skipUnless(UE and UE_PROJECT, "Set RUYI_TEST_UE and RUYI_TEST_UE_PROJECT")
+    def test_ue_interruptions_never_duplicate_or_adopt_an_asset(self):
+        import psutil
+
+        alias = "unreal-faults"
+        marker = self.unreal_project(alias)
+        editor.bind(alias, "ue", marker, binary=Path(UE), mesh=UE_MESH, writable=True)
+        folder = editor.validate(editor.read(editor.grant_file(alias)))
+        inspect = lambda **args: self.tool("motion_editor_inspect", project=alias, **args)
+
+        def attempt(side_effect):
+            job = self.studio / "jobs" / uuid.uuid4().hex
+            job.mkdir()
+            args = dict(source=self.source, project=alias, expectedRevision=inspect()["revision"])
+            with patch.object(editor.subprocess, "run", side_effect=side_effect), self.assertRaises(RuntimeError):
+                editor.deliver(job, args, lambda _: None)
+            return "Ruyi_" + job.name
+
+        # The editor dies before saving anything.
+        asset = attempt(subprocess.CalledProcessError(1, "UnrealEditor-Cmd.exe"))
+        self.assertEqual(list(folder.glob("*.uasset")), [])
+        self.assertEqual(inspect()["count"], 0)
+        recovery = inspect(asset=asset)["recovery"]
+        self.assertFalse(recovery.get("canVerify", False))
+
+        # The real editor saves the asset, then its independent reload process is killed while running.
+        real, launches = subprocess.run, []
+
+        def kill_reload(command, **options):
+            launches.append(command)
+            if len(launches) == 1:
+                return real(command, **options)
+            options = {k: v for k, v in options.items() if k not in ("check", "timeout")}
+            process = subprocess.Popen(command, **options)
+            owner = psutil.Process(process.pid)
+            while owner.is_running() and owner.memory_info().rss < 200 << 20:
+                time.sleep(.1)
+            for child in [*owner.children(recursive=True), owner]:
+                child.kill()
+            raise subprocess.CalledProcessError(process.wait(timeout=60), command)
+
+        asset = attempt(kill_reload)
+        self.assertEqual(len(launches), 2)
+        path = folder / (asset + ".uasset")
+        digest = link.sha256(path)
+        state = inspect(asset=asset)
+        self.assertNotIn("verifiedAsset", state)
+        recovery = state["recovery"]
+        self.assertTrue(recovery.pop("canVerify"))
+        self.assertEqual(recovery.pop("state"), "written_unverified")
+        result = self.wait(self.tool("motion_editor_import", idempotencyKey=uuid.uuid4().hex, **recovery))
+        self.assertTrue(result["rlink"]["editor"]["reloaded"])
+        self.assertEqual((link.sha256(path), inspect()["count"]), (digest, 1))
+
+        # A later user edit must never be reported or adopted as the verified delivery.
+        with path.open("ab") as file:
+            file.write(b"edited")
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            inspect(asset=asset)
+        self.assertEqual(self.tool("kimodo_status", id=result["id"])["state"], "failed")
 
 
 if __name__ == "__main__":
