@@ -1,8 +1,6 @@
 """Say in words where the body is at a frame, and where it runs through objects. For callers that cannot see."""
 import math
 
-import numpy as np
-
 # From, to, share of body mass, radius in metres. The body part named in reports.
 _BODY = (("Hips", "Chest", .435, .12, "torso"), ("Chest", "Neck2", .06, .09, "torso"), ("Neck2", "HeadEnd", .081, .09, "head"),
          ("LeftArm", "LeftForeArm", .028, .045, "left-arm"), ("LeftForeArm", "LeftHand", .016, .04, "left-arm"),
@@ -43,6 +41,7 @@ def _index(sk):
 
 def _runs(mask, gap=4):
     """Frame ranges, joining those that only a few frames keep apart."""
+    import numpy as np
     mask = mask.copy()
     on = np.flatnonzero(mask)
     for a, b in zip(on, on[1:]):
@@ -54,6 +53,7 @@ def _runs(mask, gap=4):
 
 def clearance(tracks, sk, obstacles, poses=(), objects=None):
     """Deepest overlap per body part and box. `objects` maps a name to its rotation and position per frame."""
+    import numpy as np
     ix, xyz = _index(sk), tracks["posed_joints"]
     n, rows = len(xyz), []
     steps = np.linspace(0., 1., 9)[None, :, None]
@@ -112,12 +112,14 @@ def _height(y, marks):
 
 
 def _bend(a, b, c):
+    import numpy as np
     u, v = a-b, c-b
     return 180-math.degrees(math.acos(float(np.clip(u@v/(np.linalg.norm(u)*np.linalg.norm(v)+1e-9), -1, 1))))
 
 
 def _weight(mass, spots, local):
     """Where the centre of mass is, seen from the line between the parts that carry it."""
+    import numpy as np
     if not spots:
         return "nothing carries the body"
     a, b = spots[0][1], spots[-1][1]
@@ -134,6 +136,7 @@ def _weight(mass, spots, local):
 
 def describe(tracks, sk, frames, *, ground=0., names=None, soles=None, palms=None, supports=None):
     """One compact line per frame. Metres and degrees, left and right are the character's own."""
+    import numpy as np
     ix, xyz, turned = _index(sk), tracks["posed_joints"], tracks["global_rot_mats"]
     rows = []
     for k, f in enumerate(frames):

@@ -28,11 +28,14 @@ _POINT = dict(type="array", minItems=3, maxItems=3, items=_NUMBER)
 _TEXT = dict(type="string", minLength=1, maxLength=160)
 _YAW = dict(type="number", minimum=-720, maximum=720)
 # One pose list serves both tools. The planner reads the body, the rest passes through.
+_REQUEST = ("base", "objects", "obstacles", "contacts", "ballistic", "offsets", "layers", "groundMetres", "blender", "unreal",
+            "rootMotion")
 _AUTHORED = ("pose", "spine", "head", "leftHand", "rightHand", "leftFoot", "rightFoot")
 SCHEMA = dict(
     action=dict(type="string", minLength=1, maxLength=160, description="The action in one sentence, or the id of the "
                 "recipe you used. Compares the timing."),
     frames=dict(type="integer", minimum=2, maximum=900, description="Total length at 30 fps."),
+    **{k: dict(description="Belongs to motion_keyframe. Ignored here, so one request serves both.") for k in _REQUEST},
     types=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
                description="Every kind this action has. Their acceptance checks are merged."),
     poses=dict(type="array", minItems=1, maxItems=40, description="Key poses in time order, planned before making "
@@ -108,7 +111,7 @@ def _plain(pose):
 
 def _authored(pose):
     """The same pose as motion_keyframe takes it."""
-    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, "ease") if k in pose}
+    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, "ease", "move") if k in pose}
     if "pelvis" in pose:
         body = pose["pelvis"] if isinstance(pose["pelvis"], dict) else {"position": pose["pelvis"]}
         row["pelvis"] = dict(body, **({"yawDegrees": pose["yawDegrees"]} if "yawDegrees" in pose else {}))

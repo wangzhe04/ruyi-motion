@@ -11,7 +11,8 @@ SUBMIT = ("kimodo_generate", "kimodo_review", "kimodo_convert", "kimodo_score", 
           "motion_editor_import", "motion_loop", "motion_editor_playback")
 if Path(__file__).with_name("motion_audition.py").is_file():
     SUBMIT += ("motion_audition",)
-if all(Path(__file__).with_name(name).is_file() for name in ("motion_keys.py", "motion_keys_solve.py")):
+if all(Path(__file__).with_name(name).is_file() for name in ("motion_keys.py", "motion_keys_solve.py",
+                                                              "motion_readback.py", "motion_steps.py")):
     SUBMIT += ("motion_keyframe",)
 SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 
@@ -216,7 +217,7 @@ def master_receipt(job, status, digest):
             raise ValueError("Master changed")
     checks = [c for c in manifest["checks"] if c["name"] in (
         "seam_sliding", "numerical_quality", "outside_unchanged", "unselected_unchanged", "effector_targets",
-        "preview_unavailable", "scene_constraints", "space_constraints", "biomechanics_limits", "time_map_guard")]
+        "limb_reach", "body_clearance", "preview_unavailable", "scene_constraints", "space_constraints", "biomechanics_limits", "time_map_guard")]
     checks.extend([dict(name="artifact_integrity", status="passed"),
                    dict(name="master_integrity", status="passed"),
                    dict(name="auxiliary_integrity", status="not_verified")])
@@ -485,7 +486,11 @@ def describe(job, operation, args, result, hashes):
                 outcome = verify_keys(data, args, result)
                 item.update(metrics=result["metrics"], profile=result["profile"], keys=outcome)
                 if outcome["targets"] or outcome["contacts"]:
-                    checks.append(dict(name="effector_targets", status="passed" if outcome["passed"] else "failed"))
+                    missed = outcome["failedTargets"]+outcome["failedContacts"]
+                    checks.append(dict(name="effector_targets", status="failed" if missed else "passed"))
+                checks.append(dict(name="limb_reach", status="failed" if outcome["outOfReach"] else "passed"))
+                if "obstacles" in args:
+                    checks.append(dict(name="body_clearance", status="failed" if outcome["overlaps"] else "passed"))
         elif review and role in ("proxy", "preview"):
             item.update(frames=review["frameCount"], fps=review["fps"],
                         skeleton="ruyi.motion.v1", joints=15, fidelity="proxy")

@@ -1,6 +1,9 @@
 """Author a motion from key poses. Admission uses only the standard library, workers load the solver."""
 import math
 
+import motion_readback
+import motion_steps
+
 SCHEMA_ID = "ruyi.motion.keys.v1"
 MAX_FRAMES = 900
 PRESETS = ("stand", "relaxed", "seated", "crouch")
@@ -59,11 +62,16 @@ POSE = _object(
         type="string", pattern="^(left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?$"),
         description="Parts that carry weight here, e.g. left-foot@ground, pelvis@seat. [] in the air. A part that two "
                     "consecutive poses list with the same place does not slide between them. contacts go first."),
+    move=dict(type="string", enum=["walk", "turn", "run", "jump", "slide", "fall", "ride"],
+              description="How the body gets to the next pose. walk and turn: the engine places the footsteps and swings "
+                          "free arms, give only the pelvis at both ends. The others are notes."),
     pose=_object(description="Sets every body part at this key, other fields then override it. Use a preset, or "
                              "the joint angles of one frame of an approved NPZ.",
                  preset=dict(type="string", enum=list(PRESETS)), source=SOURCE, frame=_number(0, 3599, "integer"),
                  bodyPart=dict(type="string", enum=list(PARTS))),
-    pelvis=_object(description="Standing height is about 1.0, seated about 0.55. Yaw 0 faces +Z, 90 faces +X.",
+    pelvis=_object(description="A straight stand needs about 1.0, at 0.96 the knees already bend 40 degrees. "
+                               "Seated is about 0.55. Yaw 0 faces +Z, 90 faces +X. 0 to 360 is a full turn, 350 to 10 "
+                               "is 20 degrees.",
                    position=XYZ, yawDegrees=_number(-720, 720), pitchDegrees=_number(-100, 100),
                    rollDegrees=_number(-60, 60)),
     spine=_object(description="Whole torso relative to the pelvis. + is forward, to the left, turned left.",
@@ -90,6 +98,7 @@ PROPERTIES = dict(
     poses=_list(POSE, 64, "Sorted key poses. Give only what this pose decides. Everything else moves on between "
                           "its neighbouring keys. Without a base, what the first pose leaves out is a stand at the "
                           "origin. World is Y up, metres, character faces +Z, +X is its left."),
+    obstacles=motion_readback.OBSTACLES,
     contacts=_list(_object(
         ["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(LIMBS.values())),
         startFrame=FRAME, endFrame=_number(1, MAX_FRAMES, "integer"), object=NAME,
@@ -111,7 +120,7 @@ PROPERTIES = dict(
 DESCRIPTION = ("Author motion from key poses on CPU: key poses, contacts and moving objects become a full skeleton "
                "master at 30 fps. Use it when text generation misses an action, e.g. getting into a car. Unnamed "
                "parts interpolate. Poll kimodo_status, read result.keys.warnings and effector_targets, then check "
-               "kimodo_review. result.keys.pins can be passed to kimodo_generate for natural in-betweens.")
+               "kimodo_review. result.keys.body says in words where the body is at each pose. result.keys.pins can be passed to kimodo_generate for natural in-betweens.")
 
 
 def explain(error):
@@ -162,6 +171,12 @@ def implied(args):
                 continue
             if not foot or not any(f["startFrame"] < b and a < f["endFrame"] for f in args.get("ballistic", ())):
                 yield dict(joint=part, startFrame=a, endFrame=b+1, object=place if place in objects else "world")
+
+
+def sound(targets, contacts, reach):
+    """Every asked place is met, and no limb gave up more than the tolerance anywhere, asked or not."""
+    return (all(row["passed"] for row in (*targets, *contacts))
+            and all(row["maxShortfallMetres"] <= TARGET for row in reach))
 
 
 def length(args):
@@ -252,6 +267,7 @@ def validate(args, frames=None):
                 _require(row["endFrame"] <= a+1 or row["startFrame"] >= b,
                          f"contacts[{i}] holds {row['joint']} on the ground during the flight {a} to {b}. "
                          f"End it at {a+1} or start it at {b}.")
+    motion_readback.validate(args.get("obstacles", ()), names)
     parts = [row["part"] for row in args.get("offsets", [])]
     _require(len(parts) == len(set(parts)), "offsets names the same part twice.")
     base = args.get("base", {})
@@ -285,6 +301,7 @@ def keyframe(job, args, progress):
     _require(base is None or frames <= len(base[1]),
              f"base has {clip and clip['frames']} frames, frames asks for {frames}. Shorten the clip.")
     validate(args, frames)
+    asked, (args, notes) = args, motion_steps.expand(args)
     sk = skeleton(77)
     progress("solving bodies, hands and contacts")
     sourced = solver.read_poses(args)
@@ -298,7 +315,8 @@ def keyframe(job, args, progress):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = arrays(job / "motion.npz")
     keys = solver.report(args, values, sk, trace)
-    keys["pins"], keys["segments"] = pins(job.name, args, frames)
+    read_back(keys, asked, args, notes, values, sk)
+    keys["pins"], keys["segments"] = pins(job.name, asked, frames)
     if spot := placement(values["root_positions"]):
         keys["placement"] = spot
     unreal = args.get("unreal", False)
@@ -314,11 +332,38 @@ def keyframe(job, args, progress):
     return report
 
 
+def overlaps(args, tracks, sk):
+    import motion_keys_solve as solver
+    if "obstacles" not in args:
+        return []
+    moving = solver.object_tracks(args.get("objects", ()), len(tracks["root_positions"]))
+    return motion_readback.clearance(tracks, sk, args["obstacles"], args["poses"], moving)[:24]
+
+
+def read_back(keys, asked, args, notes, values, sk):
+    """Say where the body is, where it runs into things and which steps it takes."""
+    import motion_keys_solve as solver
+    tracks, rows = solver.replay(values, sk), asked["poses"]
+    both = lambda limb: {s: solver.points(tracks, sk, f"{s}-{limb}") for s in ("left", "right")}  # noqa: E731
+    keys["body"] = motion_readback.describe(
+        tracks, sk, [row["frame"] for row in rows], ground=args.get("groundMetres", 0.), soles=both("foot"),
+        palms=both("hand"), supports=[row.get("support") for row in rows])
+    keys["steps"] = [dict(foot=side, frame=row["frame"]) for side, row in motion_steps.landings(args["poses"], rows)]
+    warnings = notes
+    if "obstacles" in args:
+        keys["clearance"] = overlaps(args, tracks, sk)
+        warnings = warnings+motion_readback.warn(keys["clearance"])
+        keys["passed"] = keys["passed"] and not keys["clearance"]
+        keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})
+    keys["warnings"] = (warnings+keys["warnings"])[:12]
+
+
 def verify(data, args, result):
     """Measure the published file again. A receipt cannot claim a target that the NPZ misses."""
     import motion_keys_solve as solver
     from compose import skeleton
-    keys = result["keys"]
+    keys, count = result["keys"], len(args["poses"])
+    args = motion_steps.expand(args)[0]
     targets, contacts = solver.measure(args, data, skeleton(77), keys["contacts"])
     asked = [(c["joint"], c["startFrame"], c["endFrame"], c.get("object", "world"), c.get("toleranceMetres", PIN))
              for c in args.get("contacts", ())]
@@ -327,11 +372,15 @@ def verify(data, args, result):
         raise ValueError("The report leaves out a requested contact")
     if keys["schema"] != SCHEMA_ID or targets != keys["targets"] or contacts != keys["contacts"]:
         raise ValueError("Key pose measurements do not match the delivered motion")
-    passed = all(row["passed"] for row in (*targets, *contacts))
+    hits = overlaps(args, solver.replay(data, skeleton(77)), skeleton(77))
+    if hits != keys.get("clearance", []):
+        raise ValueError("Clearance does not match the delivered motion")
+    passed = sound(targets, contacts, keys["reach"]) and not hits
     if keys["passed"] != passed:
         raise ValueError("Key pose summary disagrees with its measurements")
-    return dict(schema=SCHEMA_ID, passed=passed, poses=len(args["poses"]), targets=len(targets),
+    return dict(schema=SCHEMA_ID, passed=passed, poses=count, overlaps=len(hits), targets=len(targets),
                 failedTargets=sum(not row["passed"] for row in targets), contacts=len(contacts),
                 failedContacts=sum(not row["passed"] for row in contacts),
+                outOfReach=sum(row["maxShortfallMetres"] > TARGET for row in keys["reach"]),
                 maxTargetErrorMetres=max((row["errorMetres"] for row in targets), default=None),
                 maxContactDriftMetres=max((row["maxDriftMetres"] for row in contacts), default=None))

@@ -1,11 +1,9 @@
 """Footsteps between two key poses that say move=walk or move=turn. The caller plans the journey, not each foot."""
 import math
 
-import numpy as np
-
-STRIDE, SWIVEL, WIDTH = .66, 65., .095
-SWING, DOUBLE, QUICKEST, HEEL = 18, 3, 7, 7
-TOES = .14
+STRIDE, SWIVEL, WIDTH = .6, 65., .095
+SWING, DOUBLE, QUICKEST, HEEL = 18, 2, 7, 7
+TOES, ROLL = .14, 50.
 BOTH = ("left-foot@ground", "right-foot@ground")
 SIDES = {"left": 1., "right": -1.}
 
@@ -48,6 +46,7 @@ def _groups(poses):
 
 def _path(rows):
     """Position, yaw and progress 0 to 1 per frame, at rest at both ends."""
+    import numpy as np
     from scipy.interpolate import PchipInterpolator
     frames = np.array([p["frame"] for p in rows], float)
     at = np.array([p["pelvis"]["position"] for p in rows], float)
@@ -63,15 +62,35 @@ def _path(rows):
     if len(rows) == 2:
         x = (t-t[0])/(t[-1]-t[0])
         q = x*x*(3-2*x)
+        track, heading = at[0]+q[:, None]*(at[1]-at[0]), yaw[0]+q*(yaw[1]-yaw[0])
     else:
-        q = PchipInterpolator(frames, done/done[-1])(t)
-    here = lambda x: (np.array([np.interp(x, done/done[-1], at[:, k]) for k in range(3)]),  # noqa: E731
-                      float(np.interp(x, done/done[-1], yaw)))
+        # The body rounds its corners, so the feet have to follow the curve and not the corner points.
+        ends = np.concatenate(([frames[0]-1], frames, [frames[-1]+1]))
+        smooth = lambda v: PchipInterpolator(ends, np.concatenate((v[:1], v, v[-1:])))(t)  # noqa: E731
+        q, track, heading = smooth(done/done[-1]), smooth(at), smooth(yaw)
+    here = lambda x: (np.array([np.interp(x, q, track[:, k]) for k in range(3)]), float(np.interp(x, q, heading)))  # noqa: E731
     return t, q, here, float(far.sum()), float(np.abs(step).sum()), float(effort.sum())
+
+
+def landings(poses, asked):
+    """Every placed footfall, with those that coincide with a pose of the caller."""
+    import numpy as np
+    written, rows, last = {p["frame"]: p for p in asked}, [], {}
+    for pose in poses:
+        for side in SIDES:
+            foot = pose.get(side+"Foot", {}).get("position")
+            if foot is None:
+                continue
+            moved = side in last and math.dist(np.array(foot)[[0, 2]], np.array(last[side])[[0, 2]]) > .06
+            if moved and side+"Foot" not in written.get(pose["frame"], {}):
+                rows.append((side, pose))
+            last[side] = foot
+    return rows
 
 
 def expand(args):
     """Return the request with its footsteps written out, and notes on what could not be stepped."""
+    import numpy as np
     if not any(p.get("move") in ("walk", "turn") for p in args["poses"]):
         return args, []
     poses, ground, notes = [dict(p) for p in args["poses"]], args.get("groundMetres", 0.), []
@@ -151,7 +170,7 @@ def expand(args):
                         put(flat, **{side+"Foot": planted})
                         extra[flat].setdefault("support", list(BOTH))
                         extra[flat].setdefault("name", f"auto: {side} heel rises")
-                    planted = _rolled(planted, round(min(38., 60.*behind), 1))
+                    planted = _rolled(planted, round(min(ROLL, 1.6*ROLL*behind), 1))
                 put(lift, **{side+"Foot": planted}, support=[other+"-foot@ground"], name=f"auto: {side} foot lifts")
             put(land, **{side+"Foot": dict(position=target, yawDegrees=heading)},
                 support=[side+"-foot@ground", other+"-foot@ground"], name=f"auto: {side} foot lands")
