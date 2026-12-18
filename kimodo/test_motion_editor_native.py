@@ -328,6 +328,20 @@ class NativeEditors(unittest.TestCase):
         self.assertEqual(self.tool("kimodo_status", id=first["id"])["state"], "failed")
 
     @unittest.skipUnless(GODOT, "No test Godot executable")
+    def test_a_character_under_a_turned_node_reports_its_facing(self):
+        marker = self.game("turned")
+        (marker.parent / "Turned.tscn").write_text(
+            '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="PackedScene" path="res://Walker.tscn" id="1"]\n\n'
+            '[node name="Root" type="Node3D"]\n\n[node name="Turn" type="Node3D" parent="."]\n'
+            "transform = Transform3D(0.7660444, 0, 0.6427876, 0, 1, 0, -0.6427876, 0, 0.7660444, 0, 0, 0)\n\n"
+            '[node name="Walker" parent="Turn" instance=ExtResource("1")]\n', "utf8")
+        facing = []
+        for alias, scene in (("plain", "res://Walker.tscn"), ("turned", "res://Turned.tscn")):
+            editor.bind(alias, "godot", marker, binary=Path(GODOT), writable=True, character=scene, root_motion="travel")
+            facing.append(self.import_character(alias)["rlink"]["editor"]["targetRig"]["facingDegrees"])
+        self.assertAlmostEqual((facing[1]-facing[0]+180) % 360-180, 40, delta=.1)
+
+    @unittest.skipUnless(GODOT, "No test Godot executable")
     def test_cycle_readback_failure_recovers_without_rewriting_the_asset(self):
         marker = self.game("cycles")
         editor.bind("cycled", "godot", marker, binary=Path(GODOT), writable=True,

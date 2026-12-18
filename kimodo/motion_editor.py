@@ -293,7 +293,7 @@ def character_scale(rig):
     from motion_editor_rig import REFERENCE_LEG, frame, indices, rest_pose
     try:
         leg = frame(rest_pose(rig)[0], indices(rig["names"], rig["parents"], rig["mapping"]), rig.get("up", (0., 1., 0.)))[1]
-        return round(float(leg)/REFERENCE_LEG, 4)
+        return round(float(leg) * float(rig.get("metresPerUnit", 1.)) / REFERENCE_LEG, 4)
     except (KeyError, ValueError, TypeError, IndexError):
         return None
 
@@ -626,6 +626,7 @@ def deliver(job, args, progress):
         # Only these two importers fit the motion to the character and subtract the first root position.
         size = reloaded.get("targetRig", {}).get("scale") or reloaded.get("scale")
         if size and (engine == "ue" or "rig" in grant):
+            size = float(size) * float(grant.get("rig", {}).get("metresPerUnit", 1.))
             editor["characterScale"] = round(float(size), 4)
             facing = reloaded.get("targetRig", {}).get("facingDegrees", 0.)
             if spot := start_placement(master, float(size), facing):

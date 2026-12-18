@@ -148,7 +148,7 @@ def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False
     values = {key: probe[key] for key in ("names", "parents", "positions", "rotations", "scales",
                                          "skeleton", "skinnedMeshes")}
     values.update(mapping=mapped, character=character, resources=files, rootMotion=root_motion,
-                  up=probe.get("up", [0., 1., 0.]), metresPerUnit=probe.get("metresPerUnit", 1.))
+                  up=probe.get("up", [0., 1., 0.]), metresPerUnit=probe.get("metresPerUnit", 1.), **({"turn": probe["turn"]} if "turn" in probe else {}))
     if foot_lock:
         if foot_lock is not True or root_motion != "travel":
             raise ValueError("Foot lock is only available on traveling characters")
@@ -363,7 +363,11 @@ def retarget(data, sk, rig, samples, *, source=None):
         expected.append({"positions": positions.tolist(),
                          "rotations": Rotation.from_matrix(rotations).as_quat().tolist()})
     # A character may stand turned in its own scene. The motion follows its front, not the scene's.
-    facing = float(np.degrees(np.arctan2(change[0, 2], change[2, 2])))
+    # Profiles granted before the probe reported `turn` only know the vertical: swing it onto scene Y the short way.
+    # For a Z-up skeleton (up +Z), scene forward +Z then lies along skeleton -Y.
+    scene = Rotation.from_quat(rig["turn"]).as_matrix() if "turn" in rig else align(dst_axes[:, 1], (0., 1., 0.))
+    front = scene @ dst_axes[:, 2]
+    facing = float(np.degrees(np.arctan2(front[0], front[2])))
     report = dict(profile=rig["profile"], mapped=len(tracks), scale=ratio, facingDegrees=round(facing, 3),
                   rootMotion=rig["rootMotion"],
                   skinnedMeshes=rig["skinnedMeshes"], **height)
