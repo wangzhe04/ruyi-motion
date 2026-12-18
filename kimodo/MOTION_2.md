@@ -500,7 +500,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 来源 NPZ 必须在 `expectedSources` 绑定 SHA-256，提交时和排队完成后各核验一次。来源可以同时是候选。不是候选时，它在回执 `sources` 中排在全部候选之后、`reference` 之前。已识别的估计姿态（`jobs/` 下的作业输出和 JSON 估计结果）不能作来源；复制到其他位置的估计结果无法自动识别，请勿用作来源。来源与候选都须为 30 fps，`sourceFps` 不是 30 时拒绝请求。
 - `fullbody` 比较全部 77 个关节的世界坐标（取最大偏差）和局部旋转（取最大夹角），必须给 `maxRotationDegrees`。`left-hand`、`right-hand`、`left-foot`、`right-foot` 只比较对应腕或踝的世界坐标，不能设角度。同一 `targetFrame` 只能有一组全身，或各不相同的手脚组。
 - `join` 比较一个相邻帧间隔的线速度（全身另比父坐标系内的角速度）。`source_then_target` 表示主件在前、候选接在后：用主件 `sourceFrame-1 → sourceFrame` 对照候选 `targetFrame → targetFrame+1`。`target_then_source` 方向相反。方向相反但速率相同的接缝不会被判为通过。相邻帧落在片外时，该组为 `inconclusive`。
-- 每组单独判定：`passed`、`failed` 或 `inconclusive`（附 `reason`：`outside_clip`、`missing_neighbour`、`missing_evidence`、`estimated_source`、`unsupported_rig`、`unsupported_rate`）。缺证据时量测全部为 null，不会放行。逐组结果在候选的 `metrics.pinTargets`。未通过的组产生 `metric=pinTargets` 的问题项：`pin` 为组序号（从 0 开始），`quantity` 为首个超限的量，`frames` 为候选上应复查的帧区间。
+- 每组单独判定：`passed`、`failed` 或 `inconclusive`（附 `reason`：`outside_clip`、`missing_neighbour`、`missing_evidence`、`estimated_source`、`unsupported_rig`、`unsupported_rate`）。缺证据时量测全部为 null，不会放行。逐组结果在候选的 `metrics.pinTargets`。未通过的组产生 `metric=pinTargets` 的问题项：`pin` 为组序号（从 0 开始），`quantity` 为首个超限的量，`frames` 为候选上应复查的帧区间。证据不足的组 `frames` 为 null。
 - `rlink.audition.pinTargets` 记录来源摘要、帧数和请求的帧对。回执发布前会按每组的数值和限值重新核对状态与资格。仅在整片使用，分段 `phases[].criteria` 不接受该条件。整体平移、手与道具的接触仍需用 `targets`、`criteria.grip` 或 `carriedBox` 另行约束。
 
 ## 关节角度、支撑时序与风格偏好

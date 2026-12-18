@@ -342,6 +342,7 @@ class PinAudition(unittest.TestCase):
         self.assertEqual((missing["issues"][0]["metric"], missing["issues"][0]["action"],
                           missing["issues"][0]["pin"]), (pins.METRIC, "missing_evidence", 0))
         self.assertEqual(missing["metrics"][pins.METRIC][0]["reason"], "unsupported_rig")
+        self.assertIsNone(missing["issues"][0]["frames"])  # missing evidence has no reviewable range
         self.assertEqual((failed["index"], failed["status"], failed["eligible"]), (2, "failed", False))
         issue = failed["issues"][0]
         self.assertEqual({k: issue[k] for k in ("metric", "action", "pin", "quantity", "limit")},

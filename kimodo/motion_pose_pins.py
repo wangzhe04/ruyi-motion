@@ -254,8 +254,8 @@ def gates(rows, keys):
     """One audition issue per key that did not pass. Values stay in the units of the bound."""
     for index, (row, key) in enumerate(zip(rows, keys)):
         if row["status"] == "inconclusive":
-            yield dict(metric=METRIC, pin=index, action="missing_evidence", value=None, limit=None,
-                       frames=_frames(key))
+            # Like other missing evidence, no frame range: it may lie outside the candidate.
+            yield dict(metric=METRIC, pin=index, action="missing_evidence", value=None, limit=None, frames=None)
         elif row["status"] == "failed":
             limits = _limits(key)
             quantity = next(name for name, _ in _QUANTITIES
