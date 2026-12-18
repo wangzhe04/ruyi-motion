@@ -1,0 +1,217 @@
+"""Check a list of key poses before any motion is authored or generated. Read-only, no job."""
+import json
+import math
+import re
+from pathlib import Path
+
+VERSION = "ruyi.motion.plan.v1"
+FPS = 30
+PARTS = ("left-foot", "right-foot", "left-hand", "right-hand", "pelvis")
+TYPES = ("functional", "everyday", "burst", "locomotion", "loop", "interaction", "additive", "transition", "multi")
+MOVES = ("walk", "run", "jump", "turn", "slide", "fall")
+ROLES = ("start", "anticipation", "breakdown", "contact", "peak", "release", "settle", "hold", "end")
+GUIDE = Path(__file__).with_name("guide")
+TOPICS = ("method", "performance", "pose-design", "keyframing", "timing", "contact", "joints", "natural", "character",
+          "everyday", "props", "burst", "vehicle", "multi", "acceptance", "review")
+_VEHICLE = {"car", "door", "seat", "sill", "wheel", "steering-wheel", "vehicle", "handle", "outer-handle", "inner-handle"}
+_PLACE = re.compile(r"(left-foot|right-foot|left-hand|right-hand|pelvis)(@[a-z0-9][a-z0-9_-]{0,31})?")
+# Starting values for one adult between two consecutive key poses.
+TRAVEL_METRES, HEIGHT_METRES, TURN_DEGREES = .6, .4, 75.
+CHANGE_MIN_FRAMES, CONTACT_LEAD_FRAMES, GAP_FRAMES = 6, 4, 60
+_NUMBER = dict(type="number", minimum=-10000, maximum=10000)
+_POINT = dict(type="array", minItems=3, maxItems=3, items=_NUMBER)
+_TEXT = dict(type="string", minLength=1, maxLength=160)
+SCHEMA = dict(
+    frames=dict(type="integer", minimum=2, maximum=900, description="Total length at 30 fps."),
+    types=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
+               description="Every kind this action has. Their acceptance checks are merged."),
+    poses=dict(type="array", minItems=1, maxItems=40, description="Key poses in time order, planned before making "
+               "anything. Include the poses in between, not only first and last.",
+               items=dict(type="object", additionalProperties=False, required=["frame", "name", "support"], properties=dict(
+                   frame=dict(type="integer", minimum=0, maximum=899), name=dict(_TEXT, maxLength=60),
+                   support=dict(type="array", maxItems=5, uniqueItems=True,
+                                items=dict(type="string", pattern="^"+_PLACE.pattern+"$"),
+                                description="What carries the body, with the place: left-foot@ground, pelvis@seat, "
+                                            "right-foot@car. [] only while airborne."),
+                   contacts=dict(type="array", maxItems=2, uniqueItems=True,
+                                 items=dict(type="string", pattern="^(left|right)-hand@[a-z0-9][a-z0-9_-]{0,31}$"),
+                                 description="Hands holding or touching something, such as left-hand@door."),
+                   pelvis=dict(_POINT, description="World metres, Y up."),
+                   yawDegrees=dict(type="number", minimum=-3600, maximum=3600),
+                   move=dict(type="string", enum=list(MOVES),
+                             description="How the body gets from this pose to the next, when it travels by steps or in the air."),
+                   role=dict(type="string", enum=list(ROLES)), purpose=_TEXT))))
+GUIDE_SCHEMA = dict(topics=dict(type="array", minItems=1, maxItems=3, uniqueItems=True,
+                                items=dict(type="string", enum=list(TOPICS)), description="Omit to list all topics."))
+ACCEPT = dict(
+    functional="Readable at game distance, the exact function is shown, time from cue to the first readable pose.",
+    everyday="Uneven weight, small changes, no frozen hold, still fine after several repeats.",
+    burst="Wind-up, force from the ground through pelvis, chest and arm, a sharp peak, then absorption. Keep the abrupt stop.",
+    locomotion="Centre of mass, gait, planted support foot, root motion.",
+    loop="First and last pose, speed across the join, no accent that repeats too obviously.",
+    interaction="Contact is made, held without sliding, released, and stays in step with the moving target.",
+    additive="The real base pose, the blend weight, the result in other states.",
+    transition="Entry and exit pose, speed continuity for the whole body, a natural join.",
+    multi="Who acts and who reacts, relative position, timing of both.")
+
+
+def _sets(pose):
+    """Map each supporting or touching body part to its place."""
+    rows = {}
+    for text in list(pose["support"])+list(pose.get("contacts", [])):
+        if not _PLACE.fullmatch(text):
+            raise ValueError(f"Pose '{pose['name']}': {text!r} is not part@place, for example left-foot@ground")
+        part, _, place = text.partition("@")
+        if rows.setdefault(part, place or "ground") != (place or "ground"):
+            raise ValueError(f"Pose '{pose['name']}' puts {part} in two places")
+    return rows
+
+
+def validate(args):
+    poses, frames = args["poses"], args.get("frames")
+    at = [p["frame"] for p in poses]
+    if at != sorted(set(at)):
+        raise ValueError("poses must be in time order with different frames")
+    if frames is not None and at[-1] >= frames:
+        raise ValueError(f"poses[{len(poses)-1}].frame must be below frames ({frames})")
+    for pose in poses:
+        _sets(pose)
+
+
+def _between(a, b, share=.5):
+    return min(b["frame"]-1, max(a["frame"]+1, round(a["frame"]+(b["frame"]-a["frame"])*share)))
+
+
+def _supports(pose):
+    return {t.partition("@")[0] for t in pose["support"]}
+
+
+def _pair(a, b):
+    """Missing poses between two consecutive key poses."""
+    before, after, span, found = _sets(a), _sets(b), b["frame"]-a["frame"], []
+    move = a.get("move")
+    travels = move in ("walk", "run", "slide")
+    airborne = move in ("jump", "fall") or not a["support"] or not b["support"]
+    held, next_held = _supports(a), _supports(b)
+    changed = [p for p in PARTS if (p in held or p in next_held) and before.get(p) != after.get(p)]
+
+    def add(kind, why, do, *, must=True, share=.5):
+        found.append(dict(kind=kind, between=[a["name"], b["name"]], frames=[a["frame"], b["frame"]], must=must,
+                          why=why, do=do, suggestedFrame=_between(a, b, share) if span > 1 else None))
+
+    if len(changed) > 1 and not travels and not airborne:
+        names = ", ".join(changed)
+        add("support_jump", f"{len(changed)} supports change at once ({names}). A person moves one at a time.",
+            f"Add {len(changed)-1} pose(s) in between, each changing one support. Say what still carries the weight.")
+    elif changed and not travels and not airborne and not (
+            {p for p in held if before[p] == after.get(p)} & next_held):
+        add("no_support_left", "Nothing carries the body while this support moves.",
+            "Add a pose where the weight is already on the support that stays.")
+    if changed and span < CHANGE_MIN_FRAMES and not airborne:
+        add("too_fast", f"A support changes within {span} frames.",
+            f"Leave at least {CHANGE_MIN_FRAMES} frames, or mark it as a jump or fall.", must=False)
+    if a.get("pelvis") and b.get("pelvis"):
+        d = [y-x for x, y in zip(a["pelvis"], b["pelvis"])]
+        flat = math.hypot(d[0], d[2])
+        if flat > TRAVEL_METRES and not move:
+            add("long_travel", f"The pelvis moves {flat:.2f} m with no steps planned.",
+                "Set move (walk, run, slide, jump) on the first pose, or add the stepping poses.")
+        if abs(d[1]) > HEIGHT_METRES and not airborne:
+            add("height_jump", f"The pelvis changes height by {d[1]:+.2f} m in one go.",
+                "Add the pose half way: where the hips are, which way the chest leans, what bears the weight.")
+    if "yawDegrees" in a and "yawDegrees" in b and abs(b["yawDegrees"]-a["yawDegrees"]) > TURN_DEGREES and not move:
+        add("big_turn", f"The body turns {abs(b['yawDegrees']-a['yawDegrees']):.0f} degrees in one go.",
+            "Add the pose where head and chest have turned and the feet have not, or set move=turn.")
+    touched = [p for p in ("left-hand", "right-hand") if p in after and before.get(p) != after[p]]
+    for part in touched:
+        if part in before:
+            add("contact_switch", f"{part} goes from {before[part]} straight to {after[part]}.",
+                f"Add a pose where {part} has let go and is on its way.")
+        elif span < CONTACT_LEAD_FRAMES:
+            add("contact_lead", f"{part} reaches {after[part]} in {span} frames.",
+                f"Plan the reach at least {CONTACT_LEAD_FRAMES} frames earlier.", must=False)
+    if span > GAP_FRAMES and not travels and (changed or touched):
+        add("long_gap", f"{span/FPS:.1f} s without a key pose although contacts change.",
+            "Add the pose that decides the path of the body in between.", must=False)
+    return found
+
+
+def _types(args, poses):
+    """Beats that a type cannot do without."""
+    roles, found = {p.get("role") for p in poses}, []
+
+    def need(kind, role, do):
+        if role not in roles:
+            found.append(dict(kind=kind, between=None, frames=None, must=True, suggestedFrame=None,
+                              why=f"No pose has role={role}.", do=do))
+    types = args.get("types", ())
+    if "burst" in types:
+        need("missing_anticipation", "anticipation", "Add the wind-up, opposite to the strike.")
+        need("missing_peak", "peak", "Add the pose of greatest extension or impact.")
+        need("missing_settle", "settle", "Add where the force is absorbed.")
+    if "interaction" in types and not any(p.get("contacts") or any("@" in s and not s.endswith("@ground")
+                                                                   for s in p["support"]) for p in poses):
+        found.append(dict(kind="missing_contact", between=None, frames=None, must=True, suggestedFrame=None,
+                          why="An interaction has no contact with an object.",
+                          do="Name it in contacts or support, for example right-hand@door or pelvis@seat."))
+    if "loop" in types and len(poses) > 1 and _sets(poses[0]) != _sets(poses[-1]):
+        found.append(dict(kind="open_loop", between=[poses[-1]["name"], poses[0]["name"]], frames=None, must=True,
+                          suggestedFrame=None, why="First and last pose do not stand on the same supports.",
+                          do="Make the last pose lead into the first one."))
+    return found
+
+
+def _method(args, poses, gaps):
+    objects = sorted({place for p in poses for place in _sets(p).values() if place != "ground"})
+    steps = {p.get("move") for p in poses} & {"walk", "run", "turn", "jump"}
+    if objects:
+        return dict(use="hybrid", objects=objects, why="Exact places matter: " + ", ".join(objects) + ".",
+                    steps=["motion_keyframe with these poses", "look at the preview of the poses",
+                           "kimodo_generate with the returned pins and one short sentence per part",
+                           "motion_compose targets for hands and feet that drifted"])
+    if len(poses) <= 2 and not gaps or steps and len(poses) <= 3:
+        return dict(use="text", objects=[], why="An ordinary whole-body action. Text generation does this well.",
+                    steps=["search the library first", "kimodo_generate, one short sentence per part"])
+    return dict(use="keys", objects=[], why="The order of several poses matters.",
+                steps=["motion_keyframe with these poses", "optionally kimodo_generate with the returned pins"])
+
+
+def _read(args, poses, method):
+    """At most three guide topics, most specific first."""
+    types, objects = args.get("types", ()), set(method["objects"])
+    wanted = ["vehicle"] if objects & _VEHICLE and len(objects & _VEHICLE) > 1 else []
+    wanted += [t for t in ("burst", "multi") if t in types]
+    if method["use"] != "text":
+        wanted.append("keyframing")
+    if objects:
+        wanted.append("contact")
+    wanted += ["everyday"] if "everyday" in types or method["use"] == "text" else []
+    wanted += ["natural", "timing"]
+    return list(dict.fromkeys(wanted))[:3]
+
+
+def guide(args):
+    """Short craft knowledge shipped with the engine. Starting points, not rules that override the request."""
+    rows = {t: json.loads((GUIDE / (t+".json")).read_text("utf8")) for t in args.get("topics", TOPICS)}
+    if "topics" in args:
+        return dict(schema="ruyi.motion.guide.v1", readOnly=True, topics=list(rows.values()))
+    return dict(schema="ruyi.motion.guide.v1", readOnly=True,
+                topics=[dict(topic=t, title=d["title"], when=d["when"]) for t, d in rows.items()])
+
+
+def plan(args):
+    """Deterministic advice. An empty list means complete enough to block out, never that it will look good."""
+    validate(args)
+    poses = args["poses"]
+    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_types(args, poses)
+    if len(poses) == 1 and args.get("types") != ["additive"]:
+        gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
+                         why="One pose is not an action.", do="Plan start, the poses in between, and end."))
+    must = sum(row["must"] for row in gaps)
+    keep, method = ("frame", "name", "support"), _method(args, poses, gaps)
+    return dict(schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
+                method=method, read=_read(args, poses, method), accept={t: ACCEPT[t] for t in args.get("types", ())},
+                poses=[{k: p[k] for k in keep} | ({"pelvis": {"position": p["pelvis"]}} if "pelvis" in p else {})
+                       for p in poses],
+                next=("Add the missing poses and call motion_plan again before making anything." if must else
+                      "Fill in pelvis, spine, hands and feet for each pose and call motion_keyframe."))

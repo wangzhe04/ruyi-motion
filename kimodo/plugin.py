@@ -14,6 +14,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
 import motion_hyperlink as rlink
 from motion_quality import LIMITS, quality_policy, requirements
+import motion_plan
 import ruyi_compute as compute
 
 # An upgraded installation may point its entire studio at the previous data directory.
@@ -326,6 +327,12 @@ tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns rel
      {"id": ID, "wait": number(0, 15), "scope": enum("masters")}, ["id"])
 tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["id"])
 PROJECT = {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}
+tool("motion_plan", "Read-only, immediate. Call FIRST for any action with objects, furniture, vehicles, partners, "
+     "changing supports or a strong accent. Give the planned key poses including those in between. Returns the missing "
+     "poses, the recommended method and what to accept.",
+     motion_plan.SCHEMA, ["poses"])
+tool("motion_guide", "Read-only, immediate. Short craft knowledge: what to key, starting values, how to check, what to "
+     "accept. motion_plan names the topics worth reading.", motion_plan.GUIDE_SCHEMA)
 tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "
      "target and recent imported assets. Optionally supply asset to recheck a delivered asset's current bytes. "
      "No editor launched.", {"project": PROJECT, "asset": {"type": "string", "pattern": "^Ruyi(?:Set)?_[0-9a-f]{32}$"}})
@@ -392,6 +399,10 @@ def call(name, args):
     args = typed_arguments(args, schema)
     if name == "kimodo_info":
         return info()
+    if name == "motion_plan":
+        return motion_plan.plan(args)
+    if name == "motion_guide":
+        return motion_plan.guide(args)
     if name == "motion_editor_inspect":
         from motion_editor import inspect_project
         return inspect_project(args.get("project"), args.get("asset"))

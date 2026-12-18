@@ -71,6 +71,37 @@
 
 `supportedFrames` 是至少一个通道接触的帧数，`coverage` 为该帧数除以评估长度。`sustainedFrames` 是至少三帧的连续窗口的帧并集，`longestRunFrames` 为最长单通道支撑长度。10% 是本工具的覆盖筛选值，不代表模型置信度。缺失、无支撑或稀疏的证据均不计作通过接触类门槛。分析会保留已测量值，无法可靠判定达标时返回 `inconclusive`，明确超限仍报 `failed`。修复会跳过证据不足的足锁。腾空、舞蹈滑步和角色在移动平台上的表现需要结合画面及场景参考系人工复核。
 
+## 先把关键姿态规划好，再动手
+
+带道具、家具、车辆、对手，要换支撑，或者有强重音的动作，先列关键姿态，再生成或手 K。只给首尾两个姿态不够：同一段“上车”，只固定站姿和坐姿时，模型让小腿在车底板里平移了 97 到 114 帧；再固定“右脚先进、低头”和“臀部落座、左脚还在外面”两个姿态后，降到 5 到 14 帧。
+
+`motion_plan` 只读，立即返回，不占任务。每个姿态至少写三项：`frame`、`name`、`support`。`support` 写当时由什么承重、在哪里，例如 `left-foot@ground`、`pelvis@seat`。腾空时写空数组。手扶或握住东西写在 `contacts`。
+
+```json
+{"frames": 150, "types": ["interaction", "transition"], "poses": [
+  {"frame": 0, "name": "车外站立", "support": ["left-foot@ground", "right-foot@ground"], "pelvis": [0.45, 0.98, 0.05]},
+  {"frame": 45, "name": "右脚先进，低头", "support": ["left-foot@ground", "right-foot@car"], "pelvis": [0.12, 0.84, -0.02]},
+  {"frame": 75, "name": "臀部落座", "support": ["pelvis@seat", "left-foot@ground", "right-foot@car"], "pelvis": [-0.34, 0.62, -0.08]},
+  {"frame": 105, "name": "左脚收进来", "support": ["pelvis@seat", "left-foot@car", "right-foot@car"], "pelvis": [-0.5, 0.6, -0.08]}
+]}
+```
+
+返回值里：
+
+| 字段 | 用法 |
+|---|---|
+| `ready` | `false` 时先补 `gaps` 中 `must` 为真的姿态，再规划一次。`true` 只表示可以开始摆姿态，不表示好看 |
+| `gaps` | 缺什么、在哪两个姿态之间、建议放在哪一帧。例如两个以上支撑同时改变、骨盆一次下降超过 0.4 米、没有计划步子却移动超过 0.6 米、手从一个把手直接跳到另一个把手 |
+| `method` | `text` 直接用短句生成；`keys` 手 K；`hybrid` 先手 K 关键姿态，再让模型补中间 |
+| `read` | 这次值得读的知识主题，最多三个，用 `motion_guide` 的 `topics` 取 |
+| `accept` | 按动作类型合并后的验收要点 |
+
+`types` 可以同时写多个：功能表达 `functional`、日常表演 `everyday`、高爆发 `burst`、移动 `locomotion`、循环 `loop`、交互 `interaction`、叠加 `additive`、过渡 `transition`、多角色 `multi`。高爆发必须有 `role` 为 `anticipation`、`peak`、`settle` 的姿态。
+
+阈值是一个成年人的起步值，只用来提醒漏掉的姿态。角色更大、动作更夸张时，以镜头要求为准。
+
+`motion_guide` 不带参数时列出 16 个主题，带 `topics` 时返回内容，每次最多三个。
+
 ## 局部修改时锁定身体区域
 
 在 `kimodo_generate.replaceRange` 中指定 `bodyPart` 和 `strength`。例如把角色的一秒钟换成右臂挥手，保留迈步、躯干、左臂和根运动。请将下例两处源路径和 `expectedSources` 中的示例摘要替换为已登记的完整骨骼主件路径和 SHA-256。文本段长度与修改窗匹配，短于 1 秒使用 1 秒上下文。

@@ -10,12 +10,15 @@ RUNTIME = (
     "motion_audition.py", "motion_biomechanics.py", "motion_space.py", "motion_carried_box.py",
     "motion_reference_profile.py", "motion_intent.py", "motion_trajectory.py", "motion_phases.py", "motion_gestures.py",
     "motion_step.py", "motion_footprint.py", "motion_time_map.py", "motion_time_suggestion.py",
-    "motion_queue.py", "motion_pose_pins.py",
+    "motion_queue.py", "motion_pose_pins.py", "motion_plan.py",
     "motion_editor_foot_lock.py", "motion_editor_cycle.py", "compose.py", "bake.py", "unreal_import.py",
     "motion_editor.py", "motion_editor_rig.py", "motion_editor_rig.gd", "motion_editor_comparison.py",
     "motion_editor_blender.py", "motion_editor_ue.py", "motion_editor_godot.gd",
     "EDITORS.md", "MOTION_2.md", "verify_editors.py", "editor.py", "install.py",
     "test_offline.py", "prepare_runtime.py", "requirements-win.txt", "NOTICE.md",
+    *("guide/" + topic + ".json" for topic in (
+        "method", "performance", "pose-design", "keyframing", "timing", "contact", "joints", "natural", "character",
+        "everyday", "props", "burst", "vehicle", "multi", "acceptance", "review")),
 )
 
 

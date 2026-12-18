@@ -53,6 +53,7 @@ def capabilities():
                                   effectorTargets=True, footLock=True, motionRepair=True, seamRepair=True,
                                   timing=True, cpuLane=True, motionV2=True, candidateProfile=True,
                                   workerPriority=True,
+                                  motionPlan=Path(__file__).with_name("motion_plan.py").is_file(),
                                   promptBatch=Path(__file__).with_name("motion_prompt_batch.py").is_file(),
                                   generationFingerprint=True, contactEvidence=True,
                                   sceneConstraints=scene, sceneRepair=scene,
