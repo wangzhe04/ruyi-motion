@@ -56,7 +56,8 @@ class Engine:
 
 
 def ffmpeg(*args):
-    done = subprocess.run([CFG.get("ffmpeg", "ffmpeg"), "-y", "-loglevel", "error", *map(str, args)], capture_output=True, text=True)
+    import imageio_ffmpeg  # comes with the Motion runtime
+    done = subprocess.run([CFG.get("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", *map(str, args)], capture_output=True, text=True)
     if done.returncode:
         sys.exit("ffmpeg: " + done.stderr[-600:])
 

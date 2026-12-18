@@ -6,25 +6,51 @@
 
 ## 换一台电脑
 
-1. 装好 Node.js 24、Git、Python 3.12、Godot 4.7.2、UE 5.9（含引擎自带模板）和 ffmpeg。
-2. 取得 `RuyiMotion` 目录（约 32 GB，含模型和运行时）。从已装好的电脑整个复制即可，运行时是 torch 2.9.1 + CUDA 12.8，NVIDIA 电脑不用重装。放在短路径下，例如 `D:\Lab\RuyiMotion`。
-3. 克隆两个仓库：本仓，以及工作台仓的 `codex/hyperlink-2.0` 分支。
-4. 把 `bench.example.json` 复制成 `bench.json`，填本机路径。`bench.json` 不入库。
-5. 安装预览组件，拍审片图要用：
+下面都放在 `D:\Lab`，换位置时一起改，路径尽量短。磁盘预留 60 GB 以上，需要支持 CUDA 12.8 的 NVIDIA 驱动。
+
+**1. 先装好这些**：[Git](https://git-scm.com/download/win)、[Node.js 24](https://nodejs.org/)、[Godot 4.7.2](https://godotengine.org/download/archive/)、UE 5.9（Epic 启动器，安装选项里保留模板）。不用装 Python、CUDA Toolkit 和 ffmpeg，安装器会带上。
+
+**2. 下载代码和安装器**（本仓是私有的，用有权限的 GitHub 账号登录）：
 
 ```powershell
-python -m pip wheel --no-deps -w dist ../motion-reference
+git clone -b v2-next --single-branch https://github.com/wangzhe04/ruyi-motion.git D:\Lab\ruyi-motion
 ```
 
 ```powershell
-D:\Lab\RuyiMotion\runtime\python.exe -I -m pip install --no-index --no-deps --force-reinstall (Get-ChildItem dist\ruyi_motion_reference-*.whl).FullName
+git clone -b packages/win-x64 --single-branch https://github.com/wangzhe04/ruyi-motion.git D:\Lab\package
 ```
-
-6. 搭台。以后引擎有新提交，加 `--engine` 只换引擎，会话和授权保留：
 
 ```powershell
-python setup.py Accept1
+git clone -b codex/hyperlink-2.0 --single-branch https://github.com/wangzhe04/ruyi-workbench-oss.git D:\Lab\ruyi-workbench-oss
 ```
+
+**3. 下载运行时和模型**，约 32 GB。先解压，再运行 `Prepare.cmd`：
+
+```powershell
+Expand-Archive D:\Lab\package\RuyiMotionEngine-2.0.0-Windows-x64.zip D:\Lab\RM
+```
+
+```powershell
+& D:\Lab\RM\Prepare.cmd
+```
+
+- 看到 `READY: 8 motion models` 就成了。中断后在原目录重跑会接着下，每个文件都校验哈希。
+- 会访问 GitHub、PyPI、PyTorch、微软和 Hugging Face。连不上时先设 `$env:HTTPS_PROXY="http://127.0.0.1:端口"` 再重跑。
+- 8 个公开模型不用登录。第 9 个 SMPL-X 验收用不到，需要时先运行同目录的 `Login-HuggingFace.cmd`，账号要有 NVIDIA 授权。
+- 提示缺 `MSVCP140` 时，先装 `RM\RuyiMotion\VC_redist.x64.exe`。
+- 只为验收不用运行 `Register.cmd`，它会把引擎登记到本机正式的如意工作台。
+
+**4. 填路径**：把 `acceptance\bench.example.json` 复制成 `bench.json`（不入库），改成本机路径。`motion` 填 `D:/Lab/RM/RuyiMotion`。
+
+**5. 搭台**，几秒钟。以后引擎有新提交，加 `--engine` 只换引擎，会话和授权保留：
+
+```powershell
+cd D:\Lab\ruyi-motion\acceptance; D:\Lab\RM\RuyiMotion\runtime\python.exe setup.py Accept1
+```
+
+看到 `grants ['project-hero', 'project-unreal']` 就可以进 `D:\Lab\Accept1` 开始验收。
+
+下载清单在 2026-12-18 逐个查过：132 个文件都在，大小一致。`Prepare.cmd` 用这个安装包从头装一遍还没有验证过，遇到问题把窗口里的最后几行交给智能体。
 
 ## 计时验收
 
@@ -67,7 +93,7 @@ node turn.js t3-import "就用改好的这版。再补一段 2 秒的原地警�
 数值合格不代表好看。导入后一定要看两个引擎里的画面，重点看先动的腿、走路方向、停顿和发力的节奏。
 
 ```powershell
-D:\Lab\RuyiMotion\runtime\python.exe -B -X utf8 film.py kimodo\guide\examples\enter-driver-seat-car.json car_enter
+D:\Lab\RM\RuyiMotion\runtime\python.exe -B -X utf8 film.py kimodo\guide\examples\enter-driver-seat-car.json car_enter
 ```
 
 结果在 `out/shots/`：一段视频（上排 Godot，下排 UE，各两个机位）和每个引擎一张连续帧图。`--in hero` 只拍 Godot，`--cams` 换机位。
@@ -75,7 +101,7 @@ D:\Lab\RuyiMotion\runtime\python.exe -B -X utf8 film.py kimodo\guide\examples\en
 不启动引擎时，可以用仓库里的 `strip.py` 把一条或几条成品画成侧面火柴人对比走路：
 
 ```powershell
-D:\Lab\RuyiMotion\runtime\python.exe -B -X utf8 strip.py walk.png 0:90:6 某任务\motion.npz
+D:\Lab\RM\RuyiMotion\runtime\python.exe -B -X utf8 strip.py walk.png 0:90:6 某任务\motion.npz
 ```
 
 `view/Walker.tscn` 是仓库自己生成的机械角色。UE 的假人来自引擎自带模板，由 `setup.py` 从本机引擎复制，不入库。

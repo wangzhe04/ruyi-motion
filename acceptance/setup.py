@@ -1,6 +1,6 @@
 """setup.py <bench> [--engine] : make a clean acceptance bench, or put the committed engine into an existing one.
 
-Machine paths come from bench.json next to this file (copy bench.example.json). Standard library only.
+Machine paths come from bench.json next to this file (copy bench.example.json). Standard library only, so the Python of the Motion runtime is enough.
 A bench has its own sessions, jobs, grants, registry and game projects. Nothing outside it is written.
 """
 import json, shutil, subprocess, sys, tarfile, io
