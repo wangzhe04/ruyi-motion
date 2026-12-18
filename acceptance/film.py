@@ -1,11 +1,12 @@
-"""film.py <request.json> <name> [--in hero,unreal] [--cams '{"a":[x,y,z],"b":[x,y,z]}'] : solve key poses, import, film, tile.
+"""film.py <request.json> <name> [--in hero,unreal] [--cams '{"a":[x,y,z],"b":[x,y,z]}'] [--size 960x720] [--lens '{...}'] : solve key poses, import, film, tile.
 
 Run it inside a bench with the Motion runtime. The request is the argument set of motion_keyframe, or one guide example,
 or {"source": "jobs/<id>/motion.npz", "frames": n, "obstacles": [...], "objects": [...]} for a finished take.
 Boxes that are only there to look at go in <request>.visual.json, same shape as obstacles.
+--lens puts camera a where a video was taken: {"eye":[x,y,z], "look":[x,y,z], "fov": vertical degrees, "roll": degrees}.
 Writes out/shots/<name>.mp4 (first row Godot, second row Unreal) and one sheet per engine.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, time
+import argparse, hashlib, json, math, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 L = Path(__file__).resolve().parent
@@ -78,16 +79,29 @@ def scenes(args, visual, took, root, cams):
               for n, (R, P) in tracks.items() if any(r.get("object") == n for r in rows)]
     shared = dict(boxes=[box(r) for r in rows if "object" not in r], movers=movers, doors=[], target=size([mid[0], .85, mid[2]]),
                   actor=[spot.get("xMetres", 0), spot.get("zMetres", 0)], actorYaw=spot.get("yawDegrees", 0))
-    return {c: dict(shared, cam=cam, camera=cam) for c, cam in cams.items()}
+    return {c: dict(shared, cam=cam, camera=cam) for c, cam in cams.items()}, k
+
+
+def framed(spec, size, lens, k):
+    """Both engines get the same picture. Godot counts the angle of view vertically, Unreal across."""
+    w, h = size
+    if lens:
+        spec = dict(spec, roll=lens.get("roll", 0), fov=lens.get("fov", 42), **{n: [v * k for v in lens[n]] for n in ("eye", "look")})
+    fov = spec.setdefault("fov", 42)
+    return dict(spec, size=size, hfov=round(math.degrees(2 * math.atan(math.tan(math.radians(fov / 2)) * w / h)), 4))
 
 
 def godot(spec, name, asset):
     (L / f"view/godot/{name}.json").write_text(json.dumps(spec))
+    w, h = spec["size"]
+    # The movie has the size of the project's window. --resolution does not change it.
+    (L / "view/godot/project.godot").write_text('config_version=5\n[application]\nconfig/name="Ruyi Hero"\n[display]\n'
+                                                f'window/size/viewport_width={w}\nwindow/size/viewport_height={h}\n')
     shot = SHOTS / name
     shutil.rmtree(shot, ignore_errors=True)
     shot.mkdir(parents=True)
     with open(L / f"out/{name}.log", "w") as log:
-        subprocess.run([CFG["godot"], "--path", str(L / "view/godot"), "--resolution", "960x720", "--fixed-fps", "30", "--disable-vsync",
+        subprocess.run([CFG["godot"], "--path", str(L / "view/godot"), "--resolution", f"{w}x{h}", "--fixed-fps", "30", "--disable-vsync",
                         "--write-movie", (shot / "f.png").as_posix(), "res://view.tscn", "--", asset, "0", "quarter", f"res://{name}.json"],
                        stdout=log, stderr=log, timeout=600)
     ffmpeg("-framerate", 30, "-i", shot / "f%08d.png", "-pix_fmt", "yuv420p", SHOTS / f"{name}.mp4")
@@ -112,6 +126,8 @@ def main():
     p.add_argument("name")
     p.add_argument("--in", dest="projects", default="hero,unreal")
     p.add_argument("--cams", type=json.loads, default=dict(a=[2.9, .75, -2.9], b=[-2.9, .75, 2.9]))
+    p.add_argument("--size", type=lambda text: [int(v) for v in text.split("x")], default=[960, 720])
+    p.add_argument("--lens", type=json.loads)
     o = p.parse_args()
     if not o.name.replace("-", "_").isidentifier() or len(o.cams) != 2:
         sys.exit("the name must be a plain word, and there must be two cameras")
@@ -141,7 +157,9 @@ def main():
         here, there, end = dict(gd=("game/RuyiMotion", "view/godot/RuyiMotion", ".tscn"), ue=("RuyiUE/Content/RuyiMotion", "view/ue/Content/RuyiMotion", ".uasset"))[kind]
         shutil.copy(L / here / (asset + end), L / there)
         names = []
-        for c, spec in scenes(args, visual, took[project], root, o.cams).items():
+        specs, k = scenes(args, visual, took[project], root, o.cams)
+        for c, spec in specs.items():
+            spec = framed(spec, o.size, o.lens if c == "a" else None, k)
             names.append(f"{o.name}_{c}_{kind}")
             dict(gd=godot, ue=unreal)[kind](spec, names[-1], asset)
         every = max(1, len(root) // 21)
@@ -149,7 +167,7 @@ def main():
         ffmpeg("-i", SHOTS / f"{names[0]}.mp4", "-i", SHOTS / f"{names[1]}.mp4", "-filter_complex", tile + ";[a][b]vstack", "-frames:v", 1, SHOTS / f"{o.name}_{kind}.png")
         made.append(names)
     inputs = [x for names in made for n in names for x in ("-i", SHOTS / f"{n}.mp4")]
-    rows = ";".join(f"[{2*i}]scale=640:480[l{i}];[{2*i+1}]scale=640:480[r{i}];[l{i}][r{i}]hstack[x{i}]" for i in range(len(made)))
+    rows = ";".join(f"[{2*i}]scale=-2:480[l{i}];[{2*i+1}]scale=-2:480[r{i}];[l{i}][r{i}]hstack[x{i}]" for i in range(len(made)))
     join = "[x0][x1]vstack=shortest=1,format=yuv420p" if len(made) == 2 else "[x0]format=yuv420p"
     ffmpeg(*inputs, "-filter_complex", rows + ";" + join, "-r", 30, "-c:v", "libx264", "-crf", 18, SHOTS / f"{o.name}.mp4")
     print("see", SHOTS / f"{o.name}.mp4")

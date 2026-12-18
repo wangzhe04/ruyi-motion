@@ -10,6 +10,8 @@ var follow := true
 var fixed := Vector3.ZERO
 var doors := []
 var movers := []
+var lens := {}
+var shown := false
 func mat(c: Color, a := 1.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(c, a)
@@ -52,6 +54,7 @@ func _ready() -> void:
 		box(Vector3(-8, 0, k - .01), Vector3(8, .002, k + .01), Color("516273"))
 	if args.size() > 3 and args[3] != "-":
 		var spec: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(args[3]))
+		lens = spec
 		for b in spec.boxes:
 			box(Vector3(b.min[0], b.min[1], b.min[2]), Vector3(b.max[0], b.max[1], b.max[2]), Color(b.color), b.get("alpha", 1.0))
 		for d in spec.get("doors", []):
@@ -90,7 +93,7 @@ func _ready() -> void:
 	env.environment.ambient_light_color = Color.WHITE
 	env.environment.ambient_light_energy = .5
 	add_child(env)
-	cam.fov = 42
+	cam.fov = lens.get("fov", 42.0)
 	add_child(cam)
 	cam.current = true
 	step()
@@ -111,9 +114,16 @@ func step() -> void:
 		target = Vector3(h.x, .85, h.z)
 	cam.position = target + off
 	cam.look_at(target)
+	if lens.has("eye"):
+		cam.position = Vector3(lens.eye[0], lens.eye[1], lens.eye[2])
+		cam.look_at(Vector3(lens.look[0], lens.look[1], lens.look[2]))
+		cam.rotate_object_local(Vector3(0, 0, 1), deg_to_rad(lens.get("roll", 0.0)))
 func _process(_d: float) -> void:
-	n += 1
-	if n / 30.0 >= player.current_animation_length:
-		get_tree().quit()
+	# The first picture is taken after this call, and it has to show the first frame.
+	if not shown:
+		shown = true
 		return
+	n += 1
 	step()
+	if n >= roundi(player.current_animation_length * 30.0):
+		get_tree().quit()
