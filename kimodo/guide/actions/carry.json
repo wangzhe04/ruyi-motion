@@ -1,0 +1,3501 @@
+{
+ "group": "carry",
+ "recipes": [
+  {
+   "id": "lift-heavy-box-to-shelf",
+   "title": "从地上搬起重箱放上齐胸货架",
+   "aliases": [
+    "搬重箱子上架",
+    "把箱子放到架子上",
+    "举箱子上货架",
+    "lift heavy box onto shelf",
+    "load a box on a shelf",
+    "搬运重物上架"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 258,
+   "needs": [
+    "箱子约20公斤，在地上，前沿离脚约0.7米，两手能抱住箱子两侧",
+    "箱子宽0.4米，两脚能分开站到前沿两侧",
+    "前方再走约0.7米有齐胸高的架子，架面是空的",
+    "双手都空着，脚下是平地"
+   ],
+   "objects": [
+    {
+     "name": "box",
+     "size": "0.40 x 0.30 x 0.30 m, 约20 kg",
+     "height": "放在地上，箱底离地 0 m"
+    },
+    {
+     "name": "shelf",
+     "size": "宽 1.2 m, 深 0.4 m",
+     "height": "架面离地约 1.25 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站着，箱子前沿在身前约0.7米，两脚平行，手垂在身侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "move": "walk",
+     "role": "start",
+     "purpose": "起点，手是空的"
+    },
+    {
+     "frame": 26,
+     "name": "走到箱前站定，两脚分开站在箱子前沿两侧，脚尖略过箱沿",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.56
+     ],
+     "role": "anticipation",
+     "purpose": "箱子必须贴近身体，站远了蹲下也够不到；0.9秒走两三步"
+    },
+    {
+     "frame": 46,
+     "name": "屈髋屈膝下蹲一半，背保持平，两手伸向箱子左右两侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.7,
+      0.46
+     ],
+     "role": "breakdown",
+     "purpose": "手还没碰箱子，先降低身体；重物下蹲比轻物慢"
+    },
+    {
+     "frame": 60,
+     "name": "蹲到底，膝在箱子两侧，两手掌贴住箱子左右两个下角",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.5,
+      0.4
+     ],
+     "role": "contact",
+     "purpose": "两手接触时箱子仍不动；下蹲共约1.1秒"
+    },
+    {
+     "frame": 68,
+     "name": "握紧并拉紧，手臂伸直，臀部微抬，箱子仍在地上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.53,
+      0.42
+     ],
+     "role": "anticipation",
+     "purpose": "预紧停顿约0.25秒，箱子在这一帧之后才动"
+    },
+    {
+     "frame": 96,
+     "name": "伸腿起身，箱子离地升到膝盖高，箱子贴着腿，背仍平",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.76,
+      0.48
+     ],
+     "role": "breakdown",
+     "purpose": "起始加速慢，约1秒；箱贴身体，不是弯腰把箱子甩起来"
+    },
+    {
+     "frame": 126,
+     "name": "站直，箱子抱在腹前约腰高，肘贴着身体，上身略后仰抵消重量",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.55
+     ],
+     "move": "walk",
+     "role": "settle",
+     "purpose": "地面到腰高共约1.9秒；站稳半拍再迈步"
+    },
+    {
+     "frame": 164,
+     "name": "小步走到架前站定，箱前沿离架边约5厘米",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.23
+     ],
+     "role": "settle",
+     "purpose": "三小步，约1.3秒；步子变短变宽。站得近，举高时箱子才不用伸远"
+    },
+    {
+     "frame": 178,
+     "name": "微屈膝，箱子仍贴着腹部，准备借腿的力",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      1.21
+     ],
+     "role": "anticipation",
+     "purpose": "20公斤举到胸前，手臂单独做不到，先沉一下"
+    },
+    {
+     "frame": 196,
+     "name": "伸腿同时屈肘，箱子贴胸升到箱底略高于架面，上身略后仰",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.22
+     ],
+     "role": "peak",
+     "purpose": "箱底必须先高于架面再向前"
+    },
+    {
+     "frame": 208,
+     "name": "箱底前沿搭到架边，架面开始承重，两手仍托住箱子下角",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.28
+     ],
+     "role": "contact",
+     "purpose": "架子先接住一部分重量，手才可以放轻"
+    },
+    {
+     "frame": 222,
+     "name": "两手把箱子推进架里，箱子重心越过架边，身体前倾",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      1.34
+     ],
+     "role": "breakdown",
+     "purpose": "推到箱子整个底面都在架面上"
+    },
+    {
+     "frame": 236,
+     "name": "两手同时松开，停在箱子旁约10厘米，看箱子是否稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      1.34
+     ],
+     "move": "walk",
+     "role": "release",
+     "purpose": "箱子静止约0.4秒后才离手"
+    },
+    {
+     "frame": 256,
+     "name": "后退一步站直，手垂下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.08
+     ],
+     "role": "end",
+     "purpose": "结束，双手空"
+    }
+   ],
+   "after": "箱子稳稳放在架面上，人在架前站直，双手空，可转身或走开",
+   "mistakes": [
+    "腰一弯就把20公斤的箱子直接拎起，腿几乎不动",
+    "站在离箱子一臂远的地方下蹲，手够不到箱子",
+    "箱子离地、手握紧、身体后仰同一帧发生",
+    "抱着箱子一步跨到架前，步子像没拿东西",
+    "箱子还没搭上架子就松手",
+    "整个动作只有4秒多"
+   ],
+   "variants": [
+    "箱子很大，抱不住时手改托箱底",
+    "架子高过肩：先把箱子一角搭上架边，再换手托底往里推",
+    "轻箱子（5公斤以下）可用轻箱子那条，不必预紧"
+   ]
+  },
+  {
+   "id": "lift-light-box",
+   "title": "从地上拿起轻箱",
+   "aliases": [
+    "拿起轻箱子",
+    "捡起纸箱",
+    "pick up a light box",
+    "lift a small box",
+    "弯腰拿箱子"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 90,
+   "needs": [
+    "箱子很轻（约5公斤以下）放在地上，离身体约0.7米",
+    "双手空着，脚前方有空间"
+   ],
+   "objects": [
+    {
+     "name": "box",
+     "size": "0.30 x 0.25 x 0.25 m, 约3 kg",
+     "height": "放在地上"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站着，箱子在身前约0.7米，手垂着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "move": "walk",
+     "role": "start",
+     "purpose": "起点"
+    },
+    {
+     "frame": 22,
+     "name": "走到箱旁，左脚在前、右脚停在后半步，眼睛先看箱子",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.36
+     ],
+     "role": "anticipation",
+     "purpose": "眼睛先到，身体后到；前后站比并脚更稳"
+    },
+    {
+     "frame": 36,
+     "name": "屈髋为主、膝也弯，上身俯下，两手伸向箱子两侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.8,
+      0.27
+     ],
+     "role": "breakdown",
+     "purpose": "轻物可以弯腰；手还没碰到"
+    },
+    {
+     "frame": 48,
+     "name": "两手掌贴住箱子两侧下半截",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.64,
+      0.22
+     ],
+     "role": "contact",
+     "purpose": "从看箱子到碰到约0.9秒"
+    },
+    {
+     "frame": 54,
+     "name": "手握紧，箱子还在地上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.64,
+      0.22
+     ],
+     "role": "anticipation",
+     "purpose": "握紧后再提，这一帧箱子不动，约0.2秒"
+    },
+    {
+     "frame": 70,
+     "name": "起身，箱子离地升到大腿高，贴近身体",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.86,
+      0.28
+     ],
+     "role": "breakdown",
+     "purpose": "箱子先靠近身体，再往上"
+    },
+    {
+     "frame": 87,
+     "name": "站直，箱子抱在腹前，肘微屈",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.33
+     ],
+     "role": "end",
+     "purpose": "起身共约1.1秒"
+    }
+   ],
+   "after": "站直，两手抱着箱子在腹前，可直接走",
+   "mistakes": [
+    "手指碰到箱子的同一帧箱子就飞起来",
+    "箱子很轻却蹲得很深像重物",
+    "背脊笔直不弯，两腿僵硬",
+    "起身时箱子离身体很远"
+   ],
+   "variants": [
+    "单手提箱子侧边的把手",
+    "箱子轻但大：双手环抱，手臂更展开"
+   ]
+  },
+  {
+   "id": "put-box-down-floor",
+   "title": "把箱子稳稳放到地上",
+   "aliases": [
+    "放下箱子",
+    "把箱子放地上",
+    "put a box down",
+    "lower a box to floor",
+    "放下重物"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 98,
+   "needs": [
+    "双手抱着约10公斤的箱子，箱子贴在腹前",
+    "身前地面是空的，没有人和东西",
+    "两脚已经分开，比箱子略宽"
+   ],
+   "objects": [
+    {
+     "name": "box",
+     "size": "0.40 x 0.30 x 0.30 m, 约10 kg",
+     "height": "抱在腹前，箱底离地约 0.7 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站稳，两脚比箱子略宽，箱子抱在腹前，肘贴身体",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      -0.03
+     ],
+     "role": "start",
+     "purpose": "起点"
+    },
+    {
+     "frame": 16,
+     "name": "屈髋屈膝开始下蹲，箱子贴着身体下降，臀部后坐",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.8,
+      -0.1
+     ],
+     "role": "anticipation",
+     "purpose": "开始就要受控，比举起还慢"
+    },
+    {
+     "frame": 34,
+     "name": "蹲低，箱底离地约5厘米，膝在箱子两侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.56,
+      -0.17
+     ],
+     "role": "breakdown",
+     "purpose": "还没碰地，慢下来"
+    },
+    {
+     "frame": 44,
+     "name": "箱子远端的底边先触地，近端还托在手里",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.5,
+      -0.18
+     ],
+     "role": "contact",
+     "purpose": "先放一条边，手指才不会压在箱底下"
+    },
+    {
+     "frame": 54,
+     "name": "手指从箱底滑到两侧，把近端放平，箱子整个着地",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@box",
+      "right-hand@box"
+     ],
+     "pelvis": [
+      0,
+      0.5,
+      -0.18
+     ],
+     "role": "settle",
+     "purpose": "重量交给地面，手还扶着"
+    },
+    {
+     "frame": 64,
+     "name": "两手同时松开，手停在箱旁约10厘米",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.5,
+      -0.18
+     ],
+     "role": "release",
+     "purpose": "箱子静止约0.3秒后才松手"
+    },
+    {
+     "frame": 80,
+     "name": "起身一半，两手收回身侧，膝正在伸直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.78,
+      -0.1
+     ],
+     "role": "breakdown",
+     "purpose": "手空了，上身先回正一点再伸腿"
+    },
+    {
+     "frame": 96,
+     "name": "站直，双手自然垂下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      -0.02
+     ],
+     "role": "end",
+     "purpose": "结束"
+    }
+   ],
+   "after": "箱子稳在地上，人站直，双手空",
+   "mistakes": [
+    "弯着腰丢下箱子",
+    "箱子离地还有一拳就松手",
+    "手指还压在箱底下，箱子就放平了",
+    "箱子触地的同一帧全身冻住"
+   ],
+   "variants": [
+    "重箱子（20公斤）下蹲更深，下降多花一倍时间",
+    "一边脚稍前，一边脚稍后更稳"
+   ]
+  },
+  {
+   "id": "carry-bucket-one-hand",
+   "title": "单手提水桶或行李箱走几步再放下",
+   "aliases": [
+    "提水桶",
+    "单手提箱子",
+    "提行李",
+    "carry a water bucket",
+    "carry suitcase by its handle",
+    "提着东西走"
+   ],
+   "types": [
+    "interaction",
+    "locomotion"
+   ],
+   "frames": 178,
+   "needs": [
+    "桶或箱约8公斤，放在右脚外侧地上",
+    "右手提，左手空着",
+    "前方约3米路径畅通"
+   ],
+   "objects": [
+    {
+     "name": "bucket",
+     "size": "直径 0.28 m, 高 0.30 m, 约8 kg",
+     "height": "提手高度离地约 0.40 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在桶左侧，桶在右脚外侧前一点",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "role": "start",
+     "purpose": "起点，左手空"
+    },
+    {
+     "frame": 16,
+     "name": "屈膝下蹲，左手向外张开保持平衡，右手伸向提手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.68,
+      -0.06
+     ],
+     "role": "anticipation",
+     "purpose": "右手向右下伸，骨盆稍向左让开"
+    },
+    {
+     "frame": 26,
+     "name": "右手握住提手，左手仍在外侧张开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@bucket"
+     ],
+     "pelvis": [
+      0.03,
+      0.6,
+      -0.08
+     ],
+     "role": "contact",
+     "purpose": "手先握紧，桶仍在地上"
+    },
+    {
+     "frame": 46,
+     "name": "起身，桶离地；右肩被拉低，躯干向左倾，左臂外展",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@bucket"
+     ],
+     "pelvis": [
+      0.03,
+      0.93,
+      -0.01
+     ],
+     "role": "peak",
+     "purpose": "起身约0.7秒，重物让右肩下沉"
+    },
+    {
+     "frame": 58,
+     "name": "站直，桶悬在右腿外侧，桶底离地约30厘米，等桶不晃",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@bucket"
+     ],
+     "pelvis": [
+      0.03,
+      0.97,
+      0
+     ],
+     "move": "walk",
+     "role": "settle",
+     "purpose": "手臂伸直时桶就在这个高度；先站稳半拍，桶停摆了再走"
+    },
+    {
+     "frame": 130,
+     "name": "走四步再并脚停稳，步子比平时短，右臂不摆，左臂小幅外展",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@bucket"
+     ],
+     "pelvis": [
+      0.03,
+      0.97,
+      2.3
+     ],
+     "role": "settle",
+     "purpose": "约2.4秒走2.3米，含起步和停步，约1米/秒，比空手慢"
+    },
+    {
+     "frame": 150,
+     "name": "屈膝蹲下，桶底触地，右手仍握着提手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@bucket"
+     ],
+     "pelvis": [
+      0.03,
+      0.6,
+      2.22
+     ],
+     "role": "contact",
+     "purpose": "桶触地后停一拍"
+    },
+    {
+     "frame": 158,
+     "name": "右手松开提手，手停在桶旁",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.6,
+      2.22
+     ],
+     "role": "release",
+     "purpose": "桶不再晃动才松手"
+    },
+    {
+     "frame": 176,
+     "name": "起身站直，两手垂下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      2.29
+     ],
+     "role": "end",
+     "purpose": "结束"
+    }
+   ],
+   "after": "桶放在地上，人站直，双手空",
+   "mistakes": [
+    "提桶走路时手臂两边对称地摆",
+    "桶在身体一侧但身体笔直不倾",
+    "桶晃着就放下",
+    "桶触地前手就松开"
+   ],
+   "variants": [
+    "拉杆行李箱是拖在身体后侧走，不是提，躯干不侧倾",
+    "桶装满水时步子更短，身体倾更多",
+    "左手提时全部左右对调"
+   ]
+  },
+  {
+   "id": "push-heavy-crate",
+   "title": "推动沉重的木箱",
+   "aliases": [
+    "推箱子",
+    "推重物",
+    "push a heavy crate",
+    "push a heavy box",
+    "推木箱",
+    "推动箱子"
+   ],
+   "types": [
+    "interaction",
+    "locomotion"
+   ],
+   "frames": 206,
+   "needs": [
+    "箱子很重，在地上能滑，箱高过腰，面向推的方向",
+    "推的手能碰到箱子侧面，约胸腹高度",
+    "前方1.5米空着"
+   ],
+   "objects": [
+    {
+     "name": "crate",
+     "size": "0.8 x 0.8 x 1.1 m, 约60 kg",
+     "height": "顶面离地约 1.1 m，手推在约 1.0 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在箱后，箱面在身前约0.9米，手垂着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "move": "walk",
+     "role": "start",
+     "purpose": "起点"
+    },
+    {
+     "frame": 22,
+     "name": "走到箱前站定，两脚平行，箱面在伸手可及处",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.38
+     ],
+     "role": "anticipation",
+     "purpose": "先走到伸手能够到的位置"
+    },
+    {
+     "frame": 34,
+     "name": "两手掌平贴箱面，手在胸腹之间，肘微屈",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@crate",
+      "right-hand@crate"
+     ],
+     "pelvis": [
+      0,
+      0.94,
+      0.4
+     ],
+     "role": "contact",
+     "purpose": "手先接触，身体再发力"
+    },
+    {
+     "frame": 42,
+     "name": "重量移到左脚，右脚离地向后撤，手不离箱",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@crate",
+      "right-hand@crate"
+     ],
+     "pelvis": [
+      0.07,
+      0.93,
+      0.4
+     ],
+     "role": "breakdown",
+     "purpose": "先移重再撤脚"
+    },
+    {
+     "frame": 50,
+     "name": "右脚前掌落在身后约0.5米，髋降低，身体前倾约20度",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@crate",
+      "right-hand@crate"
+     ],
+     "pelvis": [
+      0.03,
+      0.89,
+      0.31
+     ],
+     "role": "anticipation",
+     "purpose": "后脚蹬地的准备"
+    },
+    {
+     "frame": 62,
+     "name": "后腿蹬直，身体前倾约25度，手臂接近伸直压向箱子，箱子还没动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@crate",
+      "right-hand@crate"
+     ],
+     "pelvis": [
+      0.02,
+      0.88,
+      0.35
+     ],
+     "role": "breakdown",
+     "purpose": "顶住约0.4秒，静摩擦大，看得到在使劲"
+    },
+    {
+     "frame": 74,
+     "name": "箱子松动，开始慢速移动，人跟着迈第一步",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@crate",
+      "right-hand@crate"
+     ],
+     "pelvis": [
+      0.02,
+      0.89,
+      0.4
+     ],
+     "move": "walk",
+     "role": "peak",
+     "purpose": "箱子起动后力可以减小，起步最慢"
+    },
+    {
+     "frame": 128,
+     "name": "持续推进：小步前行，身体前倾约15度，两臂近乎伸直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@crate",
+      "right-hand@crate"
+     ],
+     "pelvis": [
+      0,
+      0.91,
+      1.1
+     ],
+     "move": "walk",
+     "role": "hold",
+     "purpose": "约1.8秒走0.7米，约0.4米/秒"
+    },
+    {
+     "frame": 158,
+     "name": "放慢，最后一小步，箱子减速停住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@crate",
+      "right-hand@crate"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      1.34
+     ],
+     "move": "walk",
+     "role": "settle",
+     "purpose": "箱子已减速到停，手没松"
+    },
+    {
+     "frame": 172,
+     "name": "右脚跟上并到左脚旁，身体直立，手仍贴箱面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@crate",
+      "right-hand@crate"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      1.42
+     ],
+     "role": "hold",
+     "purpose": "停一拍确认箱子不再滑"
+    },
+    {
+     "frame": 182,
+     "name": "两手松开，垂向身侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.42
+     ],
+     "move": "walk",
+     "role": "release",
+     "purpose": "松手"
+    },
+    {
+     "frame": 204,
+     "name": "后退一步站直，看箱子位置",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.12
+     ],
+     "role": "end",
+     "purpose": "结束"
+    }
+   ],
+   "after": "箱子推到位，人在箱后一步站直，双手空",
+   "mistakes": [
+    "身体笔直、手臂弯曲，像在碰一个轻东西",
+    "一碰箱子箱子就以全速走",
+    "箱子在动，脚没有跟着走",
+    "停下来时手还在往前推"
+   ],
+   "variants": [
+    "箱子更重：先顶住的时间更长，起动更慢",
+    "箱子更轻：不需要后撤脚，直接起步",
+    "箱子矮于腰：屈膝更深、上身更前倾，手仍推在箱面上半部"
+   ]
+  },
+  {
+   "id": "pull-heavy-object-backward",
+   "title": "抓着绳子或把手倒退着拖重物",
+   "aliases": [
+    "拖重物",
+    "拉绳子往后拖",
+    "pull a heavy object",
+    "drag a sled by rope",
+    "拖拽箱子",
+    "往后拖"
+   ],
+   "types": [
+    "interaction",
+    "locomotion"
+   ],
+   "frames": 180,
+   "needs": [
+    "绳或把手系在重物上，握点高度约腰到胸",
+    "背后的路是空的，约1.5米",
+    "双手空着"
+   ],
+   "objects": [
+    {
+     "name": "rope",
+     "size": "一根粗绳，一端系在重物上",
+     "height": "握点离地约 0.8 m"
+    },
+    {
+     "name": "sled",
+     "size": "0.8 x 0.6 x 0.4 m, 约50 kg",
+     "height": "底面贴地"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "面向重物站着，绳头在身前约80厘米",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "move": "walk",
+     "role": "start",
+     "purpose": "起点"
+    },
+    {
+     "frame": 20,
+     "name": "向前一步到够得着绳子的位置",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.26
+     ],
+     "role": "anticipation",
+     "purpose": "先走到够得着"
+    },
+    {
+     "frame": 30,
+     "name": "微屈膝，右手抓住绳子",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rope"
+     ],
+     "pelvis": [
+      0,
+      0.91,
+      0.25
+     ],
+     "role": "contact",
+     "purpose": "先一只手，再另一只手"
+    },
+    {
+     "frame": 38,
+     "name": "左手也抓住绳，两手相隔约25厘米",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@rope",
+      "right-hand@rope"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      0.24
+     ],
+     "role": "contact",
+     "purpose": "右手在前靠近重物，左手在后"
+    },
+    {
+     "frame": 46,
+     "name": "重量移到左脚，右脚离地向后撤",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@rope",
+      "right-hand@rope"
+     ],
+     "pelvis": [
+      0.07,
+      0.9,
+      0.2
+     ],
+     "role": "breakdown",
+     "purpose": "先移重再撤脚，绳还松着"
+    },
+    {
+     "frame": 54,
+     "name": "右脚落在身后约0.45米，重心降低，上身后仰，绳绷直，重物没动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@rope",
+      "right-hand@rope"
+     ],
+     "pelvis": [
+      0,
+      0.84,
+      0.04
+     ],
+     "role": "anticipation",
+     "purpose": "拉之前先把脚站好，约0.3秒顶住"
+    },
+    {
+     "frame": 66,
+     "name": "后仰约20度，手臂接近伸直，用体重往后拉，重物开始被拖动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@rope",
+      "right-hand@rope"
+     ],
+     "pelvis": [
+      0,
+      0.82,
+      -0.04
+     ],
+     "move": "walk",
+     "role": "peak",
+     "purpose": "起动最费力，要看到顶住再动"
+    },
+    {
+     "frame": 98,
+     "name": "边退边回头看一眼身后的路，手臂和绳保持绷直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@rope",
+      "right-hand@rope"
+     ],
+     "pelvis": [
+      0,
+      0.85,
+      -0.36
+     ],
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "倒着走，第一两步就要看路"
+    },
+    {
+     "frame": 138,
+     "name": "小步后退，每步约30厘米，绳一直绷着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@rope",
+      "right-hand@rope"
+     ],
+     "pelvis": [
+      0,
+      0.86,
+      -0.74
+     ],
+     "move": "walk",
+     "role": "hold",
+     "purpose": "约2.4秒后退0.7米，约0.3米/秒"
+    },
+    {
+     "frame": 150,
+     "name": "停步，左脚收近，绳松下来，上身直起",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@rope",
+      "right-hand@rope"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      -0.82
+     ],
+     "role": "settle",
+     "purpose": "重物停住"
+    },
+    {
+     "frame": 158,
+     "name": "右手松开绳子，左手还握着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@rope"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      -0.82
+     ],
+     "role": "release",
+     "purpose": "一只手一只手松"
+    },
+    {
+     "frame": 166,
+     "name": "左手松开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      -0.82
+     ],
+     "role": "release",
+     "purpose": "松手"
+    },
+    {
+     "frame": 178,
+     "name": "站直，两手垂下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      -0.82
+     ],
+     "role": "end",
+     "purpose": "结束"
+    }
+   ],
+   "after": "重物已拖到位，绳松着，人站直，双手空",
+   "mistakes": [
+    "弯着手臂只用胳膊拉，身体不后仰",
+    "重物一动就全速倒退",
+    "倒着走不看后面",
+    "绳子还绷紧就两手同帧松开"
+   ],
+   "variants": [
+    "绳很长、人站着不动时，两手交替往后收绳",
+    "背对重物套肩带向前拉：改成向前走，不是倒退"
+   ]
+  },
+  {
+   "id": "dig-with-shovel",
+   "title": "用铲子挖土并甩出一铲",
+   "aliases": [
+    "铲土",
+    "挖土",
+    "shovel dirt",
+    "dig a hole",
+    "用铲子挖坑",
+    "铲一锹"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 200,
+   "needs": [
+    "铲子握在手里，右手在柄顶，左手在柄中下部",
+    "脚前是松土，左侧约一米处是倒土的位置",
+    "左脚站稳，右脚空着可以踩铲肩"
+   ],
+   "objects": [
+    {
+     "name": "shovel",
+     "size": "全长约1.2 m，铲面宽0.2 m",
+     "height": "铲尖点在地面，柄顶约1.0 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在土前，两脚与肩同宽，铲尖点在地上，右手握柄顶、左手握柄中段",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "起点"
+    },
+    {
+     "frame": 18,
+     "name": "重心移到左脚，右脚抬起，悬在铲肩上方",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      0.08,
+      0.96,
+      -0.01
+     ],
+     "role": "anticipation",
+     "purpose": "先把重心放到左脚再抬右脚"
+    },
+    {
+     "frame": 30,
+     "name": "右脚落到铲肩上，铲肩离地约25厘米，开始承重",
+     "support": [
+      "left-foot@ground",
+      "right-foot@shovel"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      0.06,
+      0.96,
+      0.12
+     ],
+     "role": "contact",
+     "purpose": "脚踩稳铲肩再压"
+    },
+    {
+     "frame": 48,
+     "name": "体重移到右脚往下压，铲面插进土约20厘米，左脚跟抬起",
+     "support": [
+      "left-foot@ground",
+      "right-foot@shovel"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      -0.03,
+      0.95,
+      0.22
+     ],
+     "role": "peak",
+     "purpose": "压入约0.6秒，是体重在压，不是腿在踢；土越硬越慢"
+    },
+    {
+     "frame": 62,
+     "name": "重量回到左脚，右脚离开铲肩落回地面，两脚站稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0.04
+     ],
+     "role": "settle",
+     "purpose": "脚离开铲后再用手"
+    },
+    {
+     "frame": 86,
+     "name": "屈膝屈髋，左手滑到靠近铲面，右手压柄顶，把土撬松托起",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      0,
+      0.76,
+      -0.06
+     ],
+     "role": "breakdown",
+     "purpose": "撬松约0.8秒，这一段最重"
+    },
+    {
+     "frame": 112,
+     "name": "伸髋伸膝抬起铲，土离地，铲贴近腹前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      0,
+      0.94,
+      -0.02
+     ],
+     "yawDegrees": 0,
+     "move": "turn",
+     "role": "breakdown",
+     "purpose": "约0.9秒，身体与铲一起直立，背不扭"
+    },
+    {
+     "frame": 132,
+     "name": "两脚小步挪动，整个身体转向左边约80度，铲停在抛土点上方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.02
+     ],
+     "yawDegrees": 80,
+     "role": "hold",
+     "purpose": "先抬脚转，不要扭膝；约0.7秒"
+    },
+    {
+     "frame": 146,
+     "name": "左手托住做支点，右手翻腕，把铲面翻转，土倒出",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      0.04,
+      0.95,
+      0.02
+     ],
+     "yawDegrees": 80,
+     "move": "turn",
+     "role": "release",
+     "purpose": "土倒净才回头"
+    },
+    {
+     "frame": 172,
+     "name": "空铲回收，两脚小步挪回，身体转回正面，铲尖落回土面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "到这里约5.7秒"
+    },
+    {
+     "frame": 199,
+     "name": "站稳，铲尖点在土上，准备下一铲",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shovel",
+      "right-hand@shovel"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "一铲共约6.7秒；重土可再慢"
+    }
+   ],
+   "after": "铲尖点在地面，人在原位站稳，两手仍握铲柄",
+   "mistakes": [
+    "只用手臂扒土，不用脚踩铲",
+    "踩铲时重心还留在左脚，铲子不会往下走",
+    "铲土时不屈膝，只弯腰",
+    "转向时脚不动，膝盖被扭",
+    "土还在铲上就往回走",
+    "一铲只有2秒"
+   ],
+   "variants": [
+    "土软：不用脚踩，直接插入",
+    "重湿土：每铲约8到10秒",
+    "左手在柄顶时左右全部对调"
+   ]
+  },
+  {
+   "id": "chop-wood-axe",
+   "title": "用斧子劈开木段",
+   "aliases": [
+    "劈柴",
+    "砍柴",
+    "chop wood",
+    "split a log",
+    "斧头劈木头",
+    "劈木头"
+   ],
+   "types": [
+    "burst",
+    "interaction"
+   ],
+   "frames": 80,
+   "needs": [
+    "木段立在木墩上，顶面约大腿高",
+    "两手握长柄斧，左手在柄尾，周围2米内没有人",
+    "手臂伸直时斧刃刚好够到木段中心"
+   ],
+   "objects": [
+    {
+     "name": "axe",
+     "size": "斧柄长0.9 m，斧头约2.5 kg",
+     "height": "起点斧刃贴在木段顶面"
+    },
+    {
+     "name": "log",
+     "size": "木段直径0.25 m，高0.35 m，立在0.35 m高的木墩上",
+     "height": "顶面离地约 0.7 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "面对木段，两脚与肩同宽，手臂伸直，斧刃轻点在木段顶，找距离",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@axe",
+      "right-hand@axe"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "role": "start",
+     "purpose": "先用斧刃量距离：伸直手臂刚好够到木段中心"
+    },
+    {
+     "frame": 14,
+     "name": "左手握柄尾不动，右手滑到斧头附近，把斧头托到胸前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@axe",
+      "right-hand@axe"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      -0.02
+     ],
+     "role": "anticipation",
+     "purpose": "举起共约1秒，比下劈慢很多；右手靠近斧头才举得轻"
+    },
+    {
+     "frame": 30,
+     "name": "斧头举过头顶，右手沿柄滑到左手旁，身体伸直，停约0.1秒",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@axe",
+      "right-hand@axe"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      -0.04
+     ],
+     "role": "anticipation",
+     "purpose": "最高点两手并拢在柄尾，这是预备"
+    },
+    {
+     "frame": 36,
+     "name": "髋和膝先下沉，手和斧还在头上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@axe",
+      "right-hand@axe"
+     ],
+     "pelvis": [
+      0,
+      0.91,
+      0
+     ],
+     "role": "breakdown",
+     "purpose": "下劈从髋开始，手后动"
+    },
+    {
+     "frame": 42,
+     "name": "斧刃砍入木段，两手到大腿高，躯干前折，手臂伸直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@axe",
+      "right-hand@axe"
+     ],
+     "pelvis": [
+      0,
+      0.83,
+      0.02
+     ],
+     "role": "peak",
+     "purpose": "从髋下沉到撞击约0.25秒"
+    },
+    {
+     "frame": 48,
+     "name": "木段裂开，斧继续落到木墩上停住，膝弯得更深",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@axe",
+      "right-hand@axe"
+     ],
+     "pelvis": [
+      0,
+      0.78,
+      -0.01
+     ],
+     "role": "settle",
+     "purpose": "手随斧下降，斧柄接近水平，不会砍到脚"
+    },
+    {
+     "frame": 58,
+     "name": "保持低位，看两半木头倒向两边",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@axe",
+      "right-hand@axe"
+     ],
+     "pelvis": [
+      0,
+      0.79,
+      -0.01
+     ],
+     "role": "hold",
+     "purpose": "停约0.3秒后才直起"
+    },
+    {
+     "frame": 78,
+     "name": "站直，两手握柄把斧头提离木墩",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@axe",
+      "right-hand@axe"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "role": "end",
+     "purpose": "结束"
+    }
+   ],
+   "after": "斧在手中，木段裂开或卡着斧头，人站直",
+   "mistakes": [
+    "举斧和下劈用同样的速度",
+    "右手一直固定在一处，没有沿柄滑动",
+    "手臂单独往下摆，髋膝不动",
+    "斧刃砍到木段的同一帧人停住",
+    "斧卡住了还直接举起来"
+   ],
+   "variants": [
+    "斧卡在木里：先小幅度左右撬动再拔",
+    "木段没裂：再劈一次，每次重新量距离",
+    "连劈时去掉量距离一步，周期约2.5秒"
+   ]
+  },
+  {
+   "id": "hammer-nail",
+   "title": "用锤子把钉子敲进木板",
+   "aliases": [
+    "钉钉子",
+    "锤钉子",
+    "hammer a nail",
+    "pound a nail",
+    "敲钉子",
+    "锤子钉钉"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 116,
+   "needs": [
+    "木板在齐腰高的台上，钉子已捏在板上",
+    "右手握锤，左手捏钉",
+    "站位能看到钉帽和锤面"
+   ],
+   "objects": [
+    {
+     "name": "nail",
+     "size": "长约3 cm的细钉",
+     "height": "钉帽离地约 0.95 m"
+    },
+    {
+     "name": "hammer",
+     "size": "锤头0.45 kg，柄长0.33 m",
+     "height": "握在右手"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在台前，左手捏住钉子扶在板上，右手握锤抬到肩前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "contacts": [
+      "left-hand@nail",
+      "right-hand@hammer"
+     ],
+     "role": "start",
+     "purpose": "起点"
+    },
+    {
+     "frame": 10,
+     "name": "轻敲第一下，只靠手腕和前臂，锤面点在钉帽",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@nail",
+      "right-hand@hammer"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.01
+     ],
+     "role": "contact",
+     "purpose": "用轻敲让钉子站住，约每秒3次；两下之间锤头抬起约5厘米"
+    },
+    {
+     "frame": 20,
+     "name": "轻敲第二下，钉子已立住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.01
+     ],
+     "contacts": [
+      "left-hand@nail",
+      "right-hand@hammer"
+     ],
+     "role": "contact",
+     "purpose": "第二下"
+    },
+    {
+     "frame": 28,
+     "name": "左手松开钉子，撤到板边按住木板，钉子自己立着，锤抬回",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@hammer"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "role": "release",
+     "purpose": "手撤走再重击，不要边捏边重击"
+    },
+    {
+     "frame": 40,
+     "name": "抬锤：肘肩带锤举到耳旁，身体略后仰",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      -0.02
+     ],
+     "contacts": [
+      "right-hand@hammer"
+     ],
+     "role": "anticipation",
+     "purpose": "预备"
+    },
+    {
+     "frame": 48,
+     "name": "第一下重击：整只手臂下摆，锤面平击钉帽，体重向前压一点",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@hammer"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.03
+     ],
+     "role": "peak",
+     "purpose": "重击，约0.27秒的下摆"
+    },
+    {
+     "frame": 58,
+     "name": "回弹抬锤，手腕放松，眼睛盯钉帽",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0.0
+     ],
+     "contacts": [
+      "right-hand@hammer"
+     ],
+     "role": "breakdown",
+     "purpose": "每一下间隔约0.7秒"
+    },
+    {
+     "frame": 69,
+     "name": "第二下重击",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.03
+     ],
+     "contacts": [
+      "right-hand@hammer"
+     ],
+     "role": "peak",
+     "purpose": "钉子进去更深，下摆可以更短"
+    },
+    {
+     "frame": 80,
+     "name": "回抬",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0.0
+     ],
+     "contacts": [
+      "right-hand@hammer"
+     ],
+     "role": "breakdown",
+     "purpose": "回抬"
+    },
+    {
+     "frame": 90,
+     "name": "第三下，钉子快平，力度减小",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.02
+     ],
+     "contacts": [
+      "right-hand@hammer"
+     ],
+     "role": "contact",
+     "purpose": "最后一下要收力，避免敲伤木板"
+    },
+    {
+     "frame": 100,
+     "name": "锤头离开钉帽，肩放松，看钉子是否打平",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.01
+     ],
+     "contacts": [
+      "right-hand@hammer"
+     ],
+     "role": "settle",
+     "purpose": "停约0.3秒检查"
+    },
+    {
+     "frame": 115,
+     "name": "手垂下，锤垂在身侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "contacts": [
+      "right-hand@hammer"
+     ],
+     "role": "end",
+     "purpose": "结束"
+    }
+   ],
+   "after": "钉子钉入木板，右手握锤垂在身侧，左手空",
+   "mistakes": [
+    "一开始就重击，左手还捏着钉子",
+    "每一锤的力气、间隔、高度完全一样",
+    "锤头砸到钉帽后停在上面，没有回弹抬起",
+    "只有手腕动，肩肘不动"
+   ],
+   "variants": [
+    "钉子长5 cm以上或木头硬：增加到6-10下，间隔拉长",
+    "钉在高处时脚尖微踮，肩抬高",
+    "弯钉子：停下换拔钉"
+   ]
+  },
+  {
+   "id": "turn-valve-wheel",
+   "title": "转动阀门手轮",
+   "aliases": [
+    "拧阀门",
+    "转手轮",
+    "crank a valve",
+    "handwheel",
+    "开阀门",
+    "关阀门"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 142,
+   "needs": [
+    "手轮竖着装在墙上，中心约离地1.3米，直径约0.4米",
+    "人面对手轮，两脚站稳，手轮有点紧",
+    "先定方向：本例顺时针是关；开阀左右相反",
+    "两手空着"
+   ],
+   "objects": [
+    {
+     "name": "wheel",
+     "size": "直径 0.4 m 的圆轮",
+     "height": "中心离地约 1.3 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在手轮前约50厘米，两手垂着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "move": "walk",
+     "role": "start",
+     "purpose": "起点"
+    },
+    {
+     "frame": 12,
+     "name": "向前半步，两脚略宽，手伸向轮缘",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.22
+     ],
+     "role": "anticipation",
+     "purpose": "手还没碰到，先预成形"
+    },
+    {
+     "frame": 22,
+     "name": "两手握住轮缘，左手在9点位置，右手在3点位置",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.26
+     ],
+     "contacts": [
+      "left-hand@wheel",
+      "right-hand@wheel"
+     ],
+     "role": "contact",
+     "purpose": "接触到握紧约0.3秒"
+    },
+    {
+     "frame": 34,
+     "name": "突破：沉髋站稳，左手向上推、右手向下压，轮缘几乎不动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@wheel",
+      "right-hand@wheel"
+     ],
+     "pelvis": [
+      0,
+      0.94,
+      0.28
+     ],
+     "role": "peak",
+     "purpose": "启动卡着，约0.4秒；之后才转动。力是沿轮缘一上一下，不是往后拉"
+    },
+    {
+     "frame": 52,
+     "name": "两手随轮缘顺时针转过约90度，左手到12点，右手到6点",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@wheel",
+      "right-hand@wheel"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.3
+     ],
+     "role": "breakdown",
+     "purpose": "约0.6秒转一段，之后手到了不舒服位置"
+    },
+    {
+     "frame": 58,
+     "name": "左手松开轮缘，右手仍握住不让轮倒转",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.3
+     ],
+     "contacts": [
+      "right-hand@wheel"
+     ],
+     "role": "release",
+     "purpose": "一次松一只手"
+    },
+    {
+     "frame": 66,
+     "name": "左手回到9点位置重新握住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.3
+     ],
+     "contacts": [
+      "left-hand@wheel",
+      "right-hand@wheel"
+     ],
+     "role": "contact",
+     "purpose": "重新握上"
+    },
+    {
+     "frame": 72,
+     "name": "右手松开，左手握住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.3
+     ],
+     "contacts": [
+      "left-hand@wheel"
+     ],
+     "role": "release",
+     "purpose": "换手另一边"
+    },
+    {
+     "frame": 80,
+     "name": "右手回到3点位置重新握住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@wheel",
+      "right-hand@wheel"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.3
+     ],
+     "role": "contact",
+     "purpose": "两只手依次换完约0.9秒"
+    },
+    {
+     "frame": 96,
+     "name": "再顺时针转约90度，左手到12点，右手到6点",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@wheel",
+      "right-hand@wheel"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.31
+     ],
+     "role": "breakdown",
+     "purpose": "第二段，比第一段顺"
+    },
+    {
+     "frame": 108,
+     "name": "阀门到位，阻力突然变大，手停住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.31
+     ],
+     "contacts": [
+      "left-hand@wheel",
+      "right-hand@wheel"
+     ],
+     "role": "settle",
+     "purpose": "停约0.2秒"
+    },
+    {
+     "frame": 114,
+     "name": "右手松开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.3
+     ],
+     "contacts": [
+      "left-hand@wheel"
+     ],
+     "role": "release",
+     "purpose": "先一只手"
+    },
+    {
+     "frame": 122,
+     "name": "左手松开，两手垂下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.26
+     ],
+     "move": "walk",
+     "role": "release",
+     "purpose": "松手"
+    },
+    {
+     "frame": 140,
+     "name": "后退半步，站直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "role": "end",
+     "purpose": "结束"
+    }
+   ],
+   "after": "阀门已关到位，人退后半步站着，双手空",
+   "mistakes": [
+    "转手轮时手一直握着转一圈以上，不换握",
+    "换握时两手同时松开",
+    "阀门刚开始转就全速",
+    "到位时手没有停顿"
+   ],
+   "variants": [
+    "开阀是逆时针：左手向下到6点，右手向上到12点",
+    "手轮很松：不必借体重，每段转得更长",
+    "手轮很紧：突破多花一倍时间",
+    "低处手轮：先屈膝再握"
+   ]
+  },
+  {
+   "id": "pull-lever",
+   "title": "拉动大拉杆",
+   "aliases": [
+    "拉下拉杆",
+    "拉操纵杆",
+    "pull big lever",
+    "operate lever",
+    "扳动杠杆",
+    "拉闸"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 116,
+   "needs": [
+    "拉杆装在面板前、身体右侧，握点高度约腰到胸",
+    "左手能同时扶住面板",
+    "站位面向面板，前方没有挡路物"
+   ],
+   "objects": [
+    {
+     "name": "lever",
+     "size": "杆长 0.6 m，向下向后的行程约60度",
+     "height": "握点离地约 1.25 m，到底约 1.0 m"
+    },
+    {
+     "name": "panel",
+     "size": "0.8 x 0.8 m 的面板",
+     "height": "中心离地约 1.2 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在面板前约1米，两手垂着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "start",
+     "purpose": "起点"
+    },
+    {
+     "frame": 20,
+     "name": "向前一步站到拉杆前，左脚在前、右脚在后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.34
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "右手拉，左脚在前才撑得住"
+    },
+    {
+     "frame": 30,
+     "name": "右手伸出握住拉杆手柄，拉杆在身体右前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@lever"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.35
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "先握一只手"
+    },
+    {
+     "frame": 40,
+     "name": "左手掌扶住面板作支撑",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@lever",
+      "left-hand@panel"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.35
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "左手顶住面板，才有反作用力"
+    },
+    {
+     "frame": 50,
+     "name": "微沉髋，右臂拉直，拉杆还没动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@lever",
+      "left-hand@panel"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      0.32
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "先绷紧，约0.3秒"
+    },
+    {
+     "frame": 60,
+     "name": "左脚蹬地，骨盆向右转着往后带，拉杆刚动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@lever",
+      "left-hand@panel"
+     ],
+     "pelvis": [
+      -0.01,
+      0.91,
+      0.29
+     ],
+     "yawDegrees": -8,
+     "role": "breakdown",
+     "purpose": "起动最费力，约0.3秒"
+    },
+    {
+     "frame": 72,
+     "name": "拉杆过行程中段，右肘向后收，右手沿弧线往下往后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@lever",
+      "left-hand@panel"
+     ],
+     "pelvis": [
+      -0.02,
+      0.92,
+      0.26
+     ],
+     "yawDegrees": -14,
+     "role": "peak",
+     "purpose": "约0.6秒拉完行程"
+    },
+    {
+     "frame": 80,
+     "name": "拉杆到底，闩位卡住，身体被顿一下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@lever",
+      "left-hand@panel"
+     ],
+     "pelvis": [
+      -0.02,
+      0.93,
+      0.25
+     ],
+     "yawDegrees": -16,
+     "role": "settle",
+     "purpose": "停在终点，顿一拍"
+    },
+    {
+     "frame": 90,
+     "name": "右手松开拉杆",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@panel"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.28
+     ],
+     "yawDegrees": -10,
+     "role": "release",
+     "purpose": "先松拉杆的手"
+    },
+    {
+     "frame": 100,
+     "name": "左手离开面板",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.32
+     ],
+     "yawDegrees": 0,
+     "role": "release",
+     "purpose": "松手"
+    },
+    {
+     "frame": 114,
+     "name": "站直，两手垂下，看着面板",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.34
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "结束"
+    }
+   ],
+   "after": "拉杆在终点位置，人站直，双手空",
+   "mistakes": [
+    "只有右臂在动，身体不动，左手悬着",
+    "拉杆到终点后手还在继续拉",
+    "同帧松开两只手",
+    "手刚握上拉杆就动了，没有绷紧的一拍"
+   ],
+   "variants": [
+    "拉杆在地面：先蹲下用两手握",
+    "拉杆很轻：不需要左手扶面板"
+   ]
+  },
+  {
+   "id": "open-chest-and-loot",
+   "title": "打开地上的宝箱并拿出物品",
+   "aliases": [
+    "开宝箱",
+    "拿宝箱里的东西",
+    "open a treasure chest",
+    "loot a chest",
+    "打开箱子拿东西",
+    "翻宝箱"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 142,
+   "needs": [
+    "宝箱放在地上，正面朝你，盖子向后翻开",
+    "箱前站得下两只脚，人能贴近箱子蹲下",
+    "双手空着，箱盖没上锁"
+   ],
+   "objects": [
+    {
+     "name": "treasure-chest",
+     "size": "0.6 x 0.4 x 0.4 m 的木箱",
+     "height": "箱口离地约 0.4 m"
+    },
+    {
+     "name": "lid",
+     "size": "箱盖，约3 kg",
+     "height": "铰链在后沿，打开约100度，盖沿到约 0.8 m"
+    },
+    {
+     "name": "loot",
+     "size": "一个小袋，约0.5 kg",
+     "height": "放在箱内底部，袋口离地约 0.2 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站着，宝箱在身前约0.7米",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "move": "walk",
+     "role": "start",
+     "purpose": "起点"
+    },
+    {
+     "frame": 20,
+     "name": "走到箱前，脚尖离箱约5厘米，两脚略宽，看着箱子",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.42
+     ],
+     "role": "anticipation",
+     "purpose": "先看再蹲；站远了掀开后够不到盖沿"
+    },
+    {
+     "frame": 36,
+     "name": "屈膝下蹲，两手伸向箱盖前缘",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.64,
+      0.28
+     ],
+     "role": "breakdown",
+     "purpose": "蹲到手能够到箱盖前缘"
+    },
+    {
+     "frame": 46,
+     "name": "两手握住箱盖前缘",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@lid",
+      "right-hand@lid"
+     ],
+     "pelvis": [
+      0,
+      0.6,
+      0.28
+     ],
+     "role": "contact",
+     "purpose": "手先握稳，再抬"
+    },
+    {
+     "frame": 62,
+     "name": "身体随手抬高，双手把盖掀到约60度",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@lid",
+      "right-hand@lid"
+     ],
+     "pelvis": [
+      0,
+      0.68,
+      0.32
+     ],
+     "role": "breakdown",
+     "purpose": "掀盖约0.5秒；手沿弧线向上向前"
+    },
+    {
+     "frame": 74,
+     "name": "上身前探，左手把盖送到约100度靠到后止点；右手松开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@lid"
+     ],
+     "pelvis": [
+      0,
+      0.7,
+      0.36
+     ],
+     "role": "release",
+     "purpose": "盖子靠稳之前左手不松"
+    },
+    {
+     "frame": 84,
+     "name": "左手扶着盖沿，头探向箱口看里面，右手伸进箱口",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@lid"
+     ],
+     "pelvis": [
+      0,
+      0.64,
+      0.34
+     ],
+     "role": "anticipation",
+     "purpose": "先看后拿，约0.3秒"
+    },
+    {
+     "frame": 94,
+     "name": "俯身更低，右手在箱底握住袋子",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@lid",
+      "right-hand@loot"
+     ],
+     "pelvis": [
+      0,
+      0.58,
+      0.34
+     ],
+     "role": "contact",
+     "purpose": "握紧再提"
+    },
+    {
+     "frame": 108,
+     "name": "把袋子提出箱口，拿到胸前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@lid",
+      "right-hand@loot"
+     ],
+     "pelvis": [
+      0,
+      0.66,
+      0.32
+     ],
+     "role": "peak",
+     "purpose": "提出"
+    },
+    {
+     "frame": 116,
+     "name": "左手离开盖子，盖子靠着不动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@loot"
+     ],
+     "pelvis": [
+      0,
+      0.64,
+      0.28
+     ],
+     "role": "release",
+     "purpose": "盖稳了左手才松"
+    },
+    {
+     "frame": 140,
+     "name": "起身站直，右手拿着袋子",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@loot"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.42
+     ],
+     "role": "end",
+     "purpose": "约0.8秒起身"
+    }
+   ],
+   "after": "站在敞开的箱前，右手拿着物品，左手空",
+   "mistakes": [
+    "站着弯腰一步把盖子掀开，不蹲",
+    "盖子还没靠稳就松手，盖子乱晃",
+    "手伸进箱的同一帧拿到东西",
+    "头不看箱里就能拿到物品"
+   ],
+   "variants": [
+    "宝箱上锁：先停顿约1秒拧锁",
+    "盖子很重：双手停着多用0.5秒再往上",
+    "箱子高于膝盖：不必蹲得很深"
+   ]
+  },
+  {
+   "id": "carry-plank-on-shoulder",
+   "title": "把长木板扛到肩上走几步再放下",
+   "aliases": [
+    "扛木板",
+    "扛长板",
+    "carry a long plank",
+    "shoulder a long board",
+    "扛着木头走",
+    "扛木料"
+   ],
+   "types": [
+    "interaction",
+    "locomotion"
+   ],
+   "frames": 274,
+   "needs": [
+    "木板长约3米、约8公斤，平放在地上，方向与要走的方向一致",
+    "人站在木板中段旁，面向木板",
+    "两手空着，周围2米内无人",
+    "要走的路至少1.5米宽、2米长"
+   ],
+   "objects": [
+    {
+     "name": "plank",
+     "size": "3.0 x 0.2 x 0.04 m, 约8 kg",
+     "height": "平放在地上，抓点在木板中点两侧"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "面向木板中段站着，木板横在脚前，顺着要走的方向平放",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": -90,
+     "role": "start",
+     "purpose": "身体朝右（-90度），要走的方向在左手边"
+    },
+    {
+     "frame": 18,
+     "name": "屈膝蹲下，两手伸向木板中段",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.13,
+      0.62,
+      0
+     ],
+     "yawDegrees": -90,
+     "role": "anticipation",
+     "purpose": "先蹲下，手没碰到"
+    },
+    {
+     "frame": 28,
+     "name": "两手握住木板近侧边，相距约50厘米，重心在两手之间",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@plank",
+      "right-hand@plank"
+     ],
+     "pelvis": [
+      0.16,
+      0.58,
+      0
+     ],
+     "yawDegrees": -90,
+     "role": "contact",
+     "purpose": "两手对称夹着木板中点"
+    },
+    {
+     "frame": 50,
+     "name": "起身，木板离地升到大腿高，两端都离地",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@plank",
+      "right-hand@plank"
+     ],
+     "pelvis": [
+      0.08,
+      0.82,
+      0
+     ],
+     "yawDegrees": -90,
+     "role": "breakdown",
+     "purpose": "让两端同时离地，约0.7秒"
+    },
+    {
+     "frame": 72,
+     "name": "站直，借伸腿的力把木板提到肩前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@plank",
+      "right-hand@plank"
+     ],
+     "pelvis": [
+      0.04,
+      0.97,
+      0
+     ],
+     "yawDegrees": -90,
+     "move": "turn",
+     "role": "peak",
+     "purpose": "木板先到肩高，身体才能转到它下面"
+    },
+    {
+     "frame": 94,
+     "name": "身体在木板下向左转90度，右肩顶住木板；右手松开，左手在前扶着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@plank"
+     ],
+     "pelvis": [
+      -0.02,
+      0.94,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "木板方向不变，是人转过去；肩顶住以后手才可以松"
+    },
+    {
+     "frame": 104,
+     "name": "右手绕到肩前，从上面握住木板",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@plank",
+      "right-hand@plank"
+     ],
+     "pelvis": [
+      -0.02,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "两手稳住"
+    },
+    {
+     "frame": 114,
+     "name": "左手松开，只用右肩和右手扶住木板，前端略抬高",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@plank"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "release",
+     "purpose": "木板平衡不晃了才走"
+    },
+    {
+     "frame": 186,
+     "name": "走四步再并脚停稳，步子比平时短，抬头看前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@plank"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.8
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "约2.4秒走1.8米，含起步和停步"
+    },
+    {
+     "frame": 196,
+     "name": "左手在前重新托住木板，右手沿木板滑回肩旁",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@plank",
+      "right-hand@plank"
+     ],
+     "pelvis": [
+      -0.02,
+      0.96,
+      1.8
+     ],
+     "yawDegrees": 0,
+     "move": "turn",
+     "role": "contact",
+     "purpose": "停稳再换手"
+    },
+    {
+     "frame": 218,
+     "name": "身体在木板下向右转90度，木板离肩，两手捧在胸前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@plank",
+      "right-hand@plank"
+     ],
+     "pelvis": [
+      0.04,
+      0.95,
+      1.8
+     ],
+     "yawDegrees": -90,
+     "role": "breakdown",
+     "purpose": "两手在木板中点两侧一起接，重量转到手上"
+    },
+    {
+     "frame": 244,
+     "name": "屈膝蹲低，木板两端同时触地，手仍扶着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@plank",
+      "right-hand@plank"
+     ],
+     "pelvis": [
+      0.16,
+      0.58,
+      1.8
+     ],
+     "yawDegrees": -90,
+     "role": "contact",
+     "purpose": "木板慢慢下降约0.9秒，两端都着地再松手"
+    },
+    {
+     "frame": 254,
+     "name": "两手松开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.16,
+      0.58,
+      1.8
+     ],
+     "yawDegrees": -90,
+     "role": "release",
+     "purpose": "松手"
+    },
+    {
+     "frame": 272,
+     "name": "起身站直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.8
+     ],
+     "yawDegrees": -90,
+     "role": "end",
+     "purpose": "结束"
+    }
+   ],
+   "after": "木板平放在地上，人面向木板站直，双手空",
+   "mistakes": [
+    "一头先着地，另一头还在肩上",
+    "把木板抡过来上肩，前后端扫到别人",
+    "木板在肩上的同一帧两只手都松开",
+    "只抓木板一端，另一端垂下或翘起"
+   ],
+   "variants": [
+    "木板更长更重：先把一端立起来，人走到中段，再让木板靠上肩",
+    "转弯时先停，转身再走，避免木板扫人"
+   ]
+  },
+  {
+   "id": "drag-unconscious-person",
+   "title": "拖拽昏迷的人到安全处",
+   "aliases": [
+    "拖伤员",
+    "拖昏迷者",
+    "drag an unconscious person",
+    "rescue drag",
+    "救援拖行",
+    "拖人"
+   ],
+   "types": [
+    "interaction",
+    "locomotion"
+   ],
+   "frames": 292,
+   "needs": [
+    "伤员仰卧，头朝向施救者，所在位置有危险必须移动",
+    "施救者在伤员头后，面朝伤员脚的方向，身后2米路畅通",
+    "不要抓腿拖，要保护头颈"
+   ],
+   "objects": [
+    {
+     "name": "person",
+     "size": "成年人 约70 kg，仰卧",
+     "height": "躺在地面，肩部离地约 0.2 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在伤员头后，面朝伤员脚的方向，两脚分开在头的两侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "role": "start",
+     "purpose": "起点，先看伤员和身后的路"
+    },
+    {
+     "frame": 20,
+     "name": "屈膝蹲下，两手伸向伤员肩下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.58,
+      -0.14
+     ],
+     "role": "anticipation",
+     "purpose": "先蹲低，手才够得到肩下"
+    },
+    {
+     "frame": 32,
+     "name": "两手插到伤员双肩下，前臂夹住头",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@person",
+      "right-hand@person"
+     ],
+     "pelvis": [
+      0,
+      0.48,
+      -0.16
+     ],
+     "move": "walk",
+     "role": "contact",
+     "purpose": "平躺的人腋下穿不进手，先托肩护头"
+    },
+    {
+     "frame": 56,
+     "name": "托着上身坐起来，自己蹲着向前挪两小步，贴到伤员背后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@person",
+      "right-hand@person"
+     ],
+     "pelvis": [
+      0,
+      0.6,
+      0.42
+     ],
+     "role": "breakdown",
+     "purpose": "人坐直后肩离你更远，必须跟上去"
+    },
+    {
+     "frame": 68,
+     "name": "右手臂撑住伤员后背，左手松开，绕向左腋下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@person"
+     ],
+     "pelvis": [
+      0,
+      0.58,
+      0.42
+     ],
+     "role": "release",
+     "purpose": "总有一只手托着，上身才不倒"
+    },
+    {
+     "frame": 80,
+     "name": "左手从左腋下穿到胸前，握住伤员横放的前臂",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@person",
+      "right-hand@person"
+     ],
+     "pelvis": [
+      0,
+      0.56,
+      0.44
+     ],
+     "role": "contact",
+     "purpose": "握前臂，不要只抠腋窝"
+    },
+    {
+     "frame": 90,
+     "name": "左手握稳，右手松开，绕向右腋下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@person"
+     ],
+     "pelvis": [
+      0,
+      0.56,
+      0.44
+     ],
+     "role": "release",
+     "purpose": "一次换一只手"
+    },
+    {
+     "frame": 100,
+     "name": "右手从右腋下穿过，也握住同一条前臂，伤员背靠自己胸口",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@person",
+      "right-hand@person"
+     ],
+     "pelvis": [
+      0,
+      0.56,
+      0.44
+     ],
+     "role": "anticipation",
+     "purpose": "两手握好，停一下再起"
+    },
+    {
+     "frame": 126,
+     "name": "伸腿站到半蹲，背平，伤员臀部离地、脚跟留在地上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@person",
+      "right-hand@person"
+     ],
+     "pelvis": [
+      0,
+      0.8,
+      0.34
+     ],
+     "move": "walk",
+     "role": "peak",
+     "purpose": "约0.9秒，重物起动慢"
+    },
+    {
+     "frame": 218,
+     "name": "向后小步退，每步约25厘米，回头确认身后，到安全处停步",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@person",
+      "right-hand@person"
+     ],
+     "pelvis": [
+      0,
+      0.82,
+      -1.16
+     ],
+     "move": "walk",
+     "role": "hold",
+     "purpose": "约3秒退1.5米，约0.5米/秒；停步前先减速"
+    },
+    {
+     "frame": 246,
+     "name": "边后退两小步边蹲低，让伤员背靠着自己慢慢躺下，前臂托着头",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@person",
+      "right-hand@person"
+     ],
+     "pelvis": [
+      0,
+      0.5,
+      -1.72
+     ],
+     "role": "breakdown",
+     "purpose": "下降约0.9秒，头最后落地"
+    },
+    {
+     "frame": 256,
+     "name": "上身放平，右手先抽出，左手仍垫在头后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@person"
+     ],
+     "pelvis": [
+      0,
+      0.5,
+      -1.72
+     ],
+     "role": "release",
+     "purpose": "一次抽一只手"
+    },
+    {
+     "frame": 266,
+     "name": "把头放平，左手抽出，身体稍抬",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.58,
+      -1.7
+     ],
+     "role": "release",
+     "purpose": "松手"
+    },
+    {
+     "frame": 290,
+     "name": "起身站直，看伤员呼吸",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      -1.58
+     ],
+     "role": "end",
+     "purpose": "结束"
+    }
+   ],
+   "after": "伤员平躺在新位置，头已放平，施救者站在头侧，双手空",
+   "mistakes": [
+    "伤员还平躺着，手就直接穿过腋下",
+    "把人扶坐起来时自己不跟上去，手臂被拉得很长",
+    "抓脚踝拖，头在地上磕",
+    "一站起来就全速后退，不回头",
+    "放下时两手同时撒开让头砸地"
+   ],
+   "variants": [
+    "伤员较重：每步缩短到约15厘米",
+    "来不及穿腋下：抓住肩部衣服贴地拖，头搁在自己前臂上",
+    "两人救：一人托上身，一人抬腿，同时喊口令"
+   ]
+  }
+ ]
+}

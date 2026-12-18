@@ -1,0 +1,2594 @@
+{
+ "group": "combat",
+ "recipes": [
+  {
+   "id": "punch-straight",
+   "title": "直拳（右直拳打靶）",
+   "aliases": [
+    "出拳",
+    "直拳",
+    "右直拳",
+    "cross punch",
+    "straight punch",
+    "打拳"
+   ],
+   "types": [
+    "burst"
+   ],
+   "frames": 40,
+   "needs": [
+    "左脚在前右脚在后的格斗架势，双拳护在下巴两侧",
+    "靶在身体正前方约 0.85 m，高度在胸口到下巴之间",
+    "两脚间距约肩宽的 1.5 倍，后脚脚尖有地可蹬"
+   ],
+   "objects": [
+    {
+     "name": "pad",
+     "size": "0.3 x 0.3 m",
+     "height": "1.45 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "左脚前右脚后站稳，双拳护在下巴两侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0
+     ],
+     "yawDegrees": -35,
+     "role": "start"
+    },
+    {
+     "frame": 7,
+     "name": "重心压向右后腿，右髋向后拧紧，拳仍在下巴旁",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.03,
+      0.91,
+      -0.05
+     ],
+     "yawDegrees": -45,
+     "role": "anticipation"
+    },
+    {
+     "frame": 12,
+     "name": "右脚跟蹬起，右膝内扣前顶，骨盆先转，肩与拳还没出去",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      0.02
+     ],
+     "yawDegrees": -15,
+     "role": "breakdown"
+    },
+    {
+     "frame": 16,
+     "name": "右拳击中靶，骨盆转到位，左前腿撑直顶住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@pad"
+     ],
+     "pelvis": [
+      0.01,
+      0.93,
+      0.1
+     ],
+     "yawDegrees": 10,
+     "role": "contact"
+    },
+    {
+     "frame": 17,
+     "name": "右肩送到最远，拳在靶上骤停，下巴收在右肩后，左拳仍护脸",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@pad"
+     ],
+     "pelvis": [
+      0.01,
+      0.93,
+      0.11
+     ],
+     "yawDegrees": 14,
+     "role": "peak"
+    },
+    {
+     "frame": 21,
+     "name": "右肘先弯，右拳离开靶面回收",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.01,
+      0.93,
+      0.09
+     ],
+     "yawDegrees": 5,
+     "role": "release"
+    },
+    {
+     "frame": 29,
+     "name": "右脚跟落下，骨盆肩膀转回，右拳回到下巴旁",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0.01
+     ],
+     "yawDegrees": -25,
+     "role": "settle"
+    },
+    {
+     "frame": 38,
+     "name": "回到左脚前右脚后的架势，双拳护脸",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0
+     ],
+     "yawDegrees": -35,
+     "role": "end"
+    }
+   ],
+   "after": "回到格斗架势，双脚没有移位，可立即接第二拳或后撤",
+   "mistakes": [
+    "只摆手臂，骨盆和肩在拳前没有先转",
+    "拳全程匀速，没有接触前的最后加速",
+    "击中靶后拳继续往前穿，没有骤停",
+    "出拳时两脚离地、重心飘起来",
+    "出拳时左拳垂下，脸露出来"
+   ],
+   "variants": [
+    "先出左刺拳：只转肩，髋转小，击中到收回约10帧",
+    "游戏版：帧7的蓄力压到3帧，命中落在约第12帧；保留骤停和后面12帧恢复",
+    "打空：帧16无靶，手臂伸过头，躯干继续转10-15度再被左腿拉住"
+   ]
+  },
+  {
+   "id": "punch-hook-uppercut",
+   "title": "勾拳（左勾拳，含上勾拳变体）",
+   "aliases": [
+    "勾拳",
+    "左勾拳",
+    "left hook punch",
+    "uppercut",
+    "上勾拳"
+   ],
+   "types": [
+    "burst"
+   ],
+   "frames": 44,
+   "needs": [
+    "左脚在前右脚在后的格斗架势，双拳护脸",
+    "靶在正前方约0.6 m，头部高度；拳从靶的左侧横着打上去",
+    "左脚前掌可以做转轴"
+   ],
+   "objects": [
+    {
+     "name": "pad",
+     "size": "0.3 x 0.3 m",
+     "height": "1.55 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "左脚前右脚后站稳，双拳护在脸侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0
+     ],
+     "yawDegrees": -30,
+     "role": "start"
+    },
+    {
+     "frame": 8,
+     "name": "身体向左拧紧，重心压到左腿，左肘外开抬到与肩同高",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.91,
+      0.04
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation"
+    },
+    {
+     "frame": 12,
+     "name": "左脚跟抬起以前脚掌为轴，骨盆先向右转，左肘保持约90度平举",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.92,
+      0.06
+     ],
+     "yawDegrees": -25,
+     "role": "breakdown"
+    },
+    {
+     "frame": 16,
+     "name": "左拳从左侧横着划弧击中靶，前臂与地面平行",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@pad"
+     ],
+     "pelvis": [
+      0.02,
+      0.93,
+      0.06
+     ],
+     "yawDegrees": -55,
+     "role": "contact"
+    },
+    {
+     "frame": 17,
+     "name": "躯干转到最远，左肩被带到前方、右肩退后，左拳停在靶上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@pad"
+     ],
+     "pelvis": [
+      0.01,
+      0.93,
+      0.06
+     ],
+     "yawDegrees": -60,
+     "role": "peak"
+    },
+    {
+     "frame": 21,
+     "name": "左拳离靶，随转动余势再转一点，右手仍护脸",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0.05
+     ],
+     "yawDegrees": -65,
+     "role": "release"
+    },
+    {
+     "frame": 31,
+     "name": "左脚跟落下，骨盆肩膀转回，左拳回到脸侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0.02
+     ],
+     "yawDegrees": -38,
+     "role": "settle"
+    },
+    {
+     "frame": 42,
+     "name": "回到格斗架势，双拳护脸",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0
+     ],
+     "yawDegrees": -30,
+     "role": "end"
+    }
+   ],
+   "after": "回到架势，左脚跟已落回，可接右直拳",
+   "mistakes": [
+    "手臂直直横扫，肘没有保持弯曲",
+    "勾拳的力只来自肩，左脚没有转轴",
+    "站在直拳的距离出勾拳，够不到靶",
+    "髋和肩同一帧转，没有骨盆先行",
+    "头随拳一起偏出，护脸的手落下"
+   ],
+   "variants": [
+    "上勾拳：帧8先把骨盆沉到0.85 m、膝弯，帧16腿蹬伸起、拳从下向上击中，肘贴身",
+    "右手勾拳：左右镜像，架势也换成右脚在前",
+    "游戏版：把帧0到帧12压成6帧，保留帧17骤停"
+   ]
+  },
+  {
+   "id": "kick-front-standing-target",
+   "title": "前踢（右脚踢站立目标）",
+   "aliases": [
+    "前踢",
+    "正踢",
+    "前蹬腿",
+    "front snap kick",
+    "mae geri",
+    "踢腿"
+   ],
+   "types": [
+    "burst"
+   ],
+   "frames": 52,
+   "needs": [
+    "左脚前右脚后的架势，右脚是踢击腿",
+    "目标在正前方约1.1 m，目标点在腰部高度",
+    "地面不滑，左脚站稳后可以单脚支撑1秒"
+   ],
+   "objects": [
+    {
+     "name": "pad",
+     "size": "0.4 x 0.6 m",
+     "height": "0.95 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "左脚前右脚后站稳，双手护在胸前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0
+     ],
+     "yawDegrees": -20,
+     "role": "start"
+    },
+    {
+     "frame": 7,
+     "name": "重心前移到左脚上方，右脚跟抬起，上身保持直立",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.06,
+      0.92,
+      0.11
+     ],
+     "yawDegrees": -20,
+     "role": "anticipation"
+    },
+    {
+     "frame": 13,
+     "name": "右膝提到腰高，小腿折叠，左脚单脚撑、膝微屈",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.09,
+      0.94,
+      0.19
+     ],
+     "yawDegrees": -8,
+     "role": "breakdown"
+    },
+    {
+     "frame": 17,
+     "name": "小腿甩出，右脚前掌踢中靶，髋向前送",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-foot@pad"
+     ],
+     "pelvis": [
+      0.09,
+      0.95,
+      0.21
+     ],
+     "yawDegrees": 8,
+     "role": "contact"
+    },
+    {
+     "frame": 18,
+     "name": "右腿几乎伸直，上身后倾约15度，脚在靶上骤停",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-foot@pad"
+     ],
+     "pelvis": [
+      0.09,
+      0.95,
+      0.22
+     ],
+     "yawDegrees": 10,
+     "role": "peak"
+    },
+    {
+     "frame": 22,
+     "name": "小腿弹回折叠，右膝仍抬在腰高",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.09,
+      0.94,
+      0.22
+     ],
+     "yawDegrees": 8,
+     "role": "release"
+    },
+    {
+     "frame": 28,
+     "name": "右脚向前下落，重心跟着离开左脚往前",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.06,
+      0.92,
+      0.28
+     ],
+     "yawDegrees": 12,
+     "role": "breakdown"
+    },
+    {
+     "frame": 34,
+     "name": "右脚掌先着地落在左脚前约0.4 m，膝微屈接住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      0.38
+     ],
+     "yawDegrees": 20,
+     "role": "breakdown"
+    },
+    {
+     "frame": 42,
+     "name": "重心停在两脚之间，双手仍护胸",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      0.42
+     ],
+     "yawDegrees": 20,
+     "role": "settle"
+    },
+    {
+     "frame": 50,
+     "name": "站稳在新位置，已换成右脚在前的架势",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0.42
+     ],
+     "yawDegrees": 20,
+     "role": "end"
+    }
+   ],
+   "after": "右脚落在前方，左右架势互换，离目标约0.65 m，可继续进攻或后撤",
+   "mistakes": [
+    "单脚站立时骨盆还留在两脚中间，没有移到左脚上方",
+    "膝没有先提起，整条腿从髋甩直",
+    "击中后腿仍往前穿，没有收回折叠",
+    "右脚落到前方后，身体还朝着原来左脚在前的方向",
+    "支撑腿一直笔直，没有微屈接住重量"
+   ],
+   "variants": [
+    "快踢：帧0到帧17压成12帧，右脚不落到前方而是退回原位",
+    "高位目标（头部高）：上身后倾25度，支撑脚脚跟抬起",
+    "打空：帧17无靶，腿继续伸直，上身被腿带得后仰更多"
+   ]
+  },
+  {
+   "id": "sword-slash-two-hand-diagonal",
+   "title": "双手持剑斜劈",
+   "aliases": [
+    "斜劈",
+    "双手剑斜劈",
+    "劈砍",
+    "sword slash",
+    "two-handed slash",
+    "diagonal slash",
+    "挥剑"
+   ],
+   "types": [
+    "burst",
+    "interaction"
+   ],
+   "frames": 54,
+   "needs": [
+    "双手握剑，右手靠近护手，左手握在剑柄尾部",
+    "右脚前左脚后的架势，剑尖斜指前上方",
+    "目标（草靶或敌人）在正前方约1.4 m，切入点约在肩部",
+    "剑重按1.2 kg左右设计，不要当羽毛"
+   ],
+   "objects": [
+    {
+     "name": "sword",
+     "size": "全长约1.2 m",
+     "height": "持剑时剑尖约1.5 m"
+    },
+    {
+     "name": "dummy",
+     "size": "草靶或敌人，直径约0.3 m",
+     "height": "切入点约1.4 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "右脚前左脚后站稳，双手握剑，剑尖斜指前上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 10,
+     "name": "重心退到左后腿，双臂把剑举过右肩，剑斜指右后上方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0.02,
+      0.92,
+      -0.05
+     ],
+     "yawDegrees": -30,
+     "role": "anticipation"
+    },
+    {
+     "frame": 15,
+     "name": "左脚蹬地右脚离地前送，骨盆先转，手和剑还留在右肩后",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0.04,
+      0.9,
+      0.06
+     ],
+     "yawDegrees": -8,
+     "role": "breakdown"
+    },
+    {
+     "frame": 20,
+     "name": "右脚落地同时剑刃从右上斜切中目标上部",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.86,
+      0.28
+     ],
+     "yawDegrees": 15,
+     "role": "contact"
+    },
+    {
+     "frame": 22,
+     "name": "剑穿过目标指向左下，双手停在左胯前，上身转向左",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.85,
+      0.33
+     ],
+     "yawDegrees": 28,
+     "role": "peak"
+    },
+    {
+     "frame": 28,
+     "name": "手腕收力把剑停在左下；重心在右脚，左脚离地跟上",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      -0.05,
+      0.87,
+      0.42
+     ],
+     "yawDegrees": 20,
+     "role": "release"
+    },
+    {
+     "frame": 36,
+     "name": "左脚落在右脚后约一步处，重心稳住，剑回到身前中段",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      0.42
+     ],
+     "yawDegrees": 8,
+     "role": "settle"
+    },
+    {
+     "frame": 52,
+     "name": "双手握剑站稳，剑尖斜指前上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0.4
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "站在目标前约1 m，双手握剑，剑在身前，可再劈或后撤",
+   "mistakes": [
+    "手臂带剑直线下砍，剑没有留在身后一拍",
+    "脚步和砍中不同帧，砍中后才落脚",
+    "右脚冲出去了，左脚留在原地，两腿劈得太开",
+    "全程匀速挥，没有接触前最后几帧的加速",
+    "落脚后身体立刻直起，没有手腕收力的刹停"
+   ],
+   "variants": [
+    "游戏版：帧0到帧20压成12帧，帧22之后多停4帧保持重量感",
+    "重型大剑：全长再加15帧，帧10顿住3帧，收剑更慢",
+    "打空：帧20无靶，剑继续下落到低位，上身被带得更前倾",
+    "硬目标（木桩、铠甲）：帧20骤停2帧，剑不穿过去，再从原路拔回"
+   ]
+  },
+  {
+   "id": "sword-thrust-one-hand",
+   "title": "单手刺击（弓步突刺）",
+   "aliases": [
+    "突刺",
+    "单手刺",
+    "弓步刺",
+    "lunge",
+    "sword thrust",
+    "fencing lunge",
+    "刺剑"
+   ],
+   "types": [
+    "burst",
+    "interaction"
+   ],
+   "frames": 58,
+   "needs": [
+    "右手握剑，剑尖指向前方，左手自然后摆在身后",
+    "右脚前左脚后侧身站立，双脚间距约肩宽的1.3倍",
+    "目标在前方约1.9 m，胸部高度：手臂加剑长够不到，要一个弓步",
+    "左脚后蹬时地面不滑"
+   ],
+   "objects": [
+    {
+     "name": "sword",
+     "size": "全长约 1.0 m",
+     "height": "持剑时手约 1.1 m，剑尖约胸高"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "右脚前左脚后侧身站，右手握剑指向前，左手在身后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.88,
+      0
+     ],
+     "yawDegrees": 50,
+     "role": "start"
+    },
+    {
+     "frame": 7,
+     "name": "重心退到左后腿，右手回收到肋旁，右脚尖翘起",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.86,
+      -0.06
+     ],
+     "yawDegrees": 55,
+     "role": "anticipation"
+    },
+    {
+     "frame": 13,
+     "name": "右臂先向前送出，右脚离地，左腿开始蹬直",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0.01,
+      0.85,
+      0.05
+     ],
+     "yawDegrees": 50,
+     "role": "breakdown"
+    },
+    {
+     "frame": 21,
+     "name": "右脚跟落在前方约0.6 m处，右臂伸直剑尖刺中，左臂向后甩开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.73,
+      0.34
+     ],
+     "yawDegrees": 50,
+     "role": "contact"
+    },
+    {
+     "frame": 23,
+     "name": "右膝弯到脚踝上方，身体最低最前，左腿蹬直，剑尖骤停",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.7,
+      0.39
+     ],
+     "yawDegrees": 50,
+     "role": "peak"
+    },
+    {
+     "frame": 29,
+     "name": "右臂屈肘拉回，剑尖离开目标，右脚准备蹬回",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.72,
+      0.36
+     ],
+     "yawDegrees": 50,
+     "role": "release"
+    },
+    {
+     "frame": 39,
+     "name": "右脚蹬离地面，重心推回到左腿",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0.01,
+      0.84,
+      0.06
+     ],
+     "yawDegrees": 50,
+     "role": "breakdown"
+    },
+    {
+     "frame": 47,
+     "name": "右脚落回原来的位置，侧身站稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.88,
+      0.01
+     ],
+     "yawDegrees": 50,
+     "role": "settle"
+    },
+    {
+     "frame": 56,
+     "name": "回到右脚前左脚后的侧身站姿，剑尖指前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.88,
+      0
+     ],
+     "yawDegrees": 50,
+     "role": "end"
+    }
+   ],
+   "after": "回到侧身站姿，距离与起点相同，可再刺或后退",
+   "mistakes": [
+    "脚没动，只伸手臂",
+    "脚先落地，手臂后伸",
+    "左腿不蹬，全身整块前倒",
+    "落脚用整只脚掌拍地，没有脚跟先着地",
+    "左臂一直垂着，没有向后甩平衡",
+    "目标放得太近，不用弓步就能刺到"
+   ],
+   "variants": [
+    "游戏版：帧0到帧21压成12帧，骨盆前冲减到0.25 m，保留帧23的骤停",
+    "打空：帧21无目标，剑尖继续前伸，身体多前冲0.1 m",
+    "重剑：帧13到帧21拉长3帧，回收慢4帧"
+   ]
+  },
+  {
+   "id": "shield-block-recoil",
+   "title": "举盾格挡与受力后退",
+   "aliases": [
+    "举盾",
+    "盾牌格挡",
+    "格挡",
+    "shield block",
+    "block an attack",
+    "挡住攻击"
+   ],
+   "types": [
+    "burst",
+    "interaction"
+   ],
+   "frames": 54,
+   "needs": [
+    "左手持盾，盾约0.7 m圆盾，贴在胸前；右手空着",
+    "左脚前右脚后站稳，膝微屈",
+    "敌人的攻击来自正前方，攻击发出的线索在帧0",
+    "盾约4 kg，重量要在手臂和肩上读出来"
+   ],
+   "objects": [
+    {
+     "name": "shield",
+     "size": "直径约 0.7 m",
+     "height": "持盾时盾心约 1.2 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "左脚前右脚后站稳，左手持盾在胸前，右手在身侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      0
+     ],
+     "yawDegrees": -25,
+     "role": "start"
+    },
+    {
+     "frame": 8,
+     "name": "看清攻击后盾升到下巴高度，膝弯，重心沉到两脚之间偏前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield"
+     ],
+     "pelvis": [
+      0.02,
+      0.86,
+      0.04
+     ],
+     "yawDegrees": -25,
+     "role": "anticipation"
+    },
+    {
+     "frame": 12,
+     "name": "盾面迎向来袭方向，右手扶住盾内侧，左肩贴住盾后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield",
+      "right-hand@shield"
+     ],
+     "pelvis": [
+      0.02,
+      0.85,
+      0.05
+     ],
+     "yawDegrees": -25,
+     "role": "breakdown"
+    },
+    {
+     "frame": 14,
+     "name": "攻击击中盾面，身体这一帧还没动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield",
+      "right-hand@shield"
+     ],
+     "pelvis": [
+      0.02,
+      0.85,
+      0.05
+     ],
+     "yawDegrees": -25,
+     "role": "contact"
+    },
+    {
+     "frame": 16,
+     "name": "盾臂被压回，肘折叠，肩被推后，膝髋压弯，两脚抓住地",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield",
+      "right-hand@shield"
+     ],
+     "pelvis": [
+      0.02,
+      0.83,
+      0
+     ],
+     "yawDegrees": -30,
+     "role": "peak"
+    },
+    {
+     "frame": 20,
+     "name": "上身随盾后仰，右手松开盾，重心被推过右脚跟",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield"
+     ],
+     "pelvis": [
+      0.04,
+      0.84,
+      -0.08
+     ],
+     "yawDegrees": -30,
+     "role": "release"
+    },
+    {
+     "frame": 26,
+     "name": "右脚离地向后撤一步去接重心，左脚撑住",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield"
+     ],
+     "pelvis": [
+      0.05,
+      0.86,
+      -0.17
+     ],
+     "yawDegrees": -25,
+     "role": "breakdown"
+    },
+    {
+     "frame": 32,
+     "name": "右脚落在后方约0.3 m，膝弯接住，盾仍抬着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield"
+     ],
+     "pelvis": [
+      0,
+      0.85,
+      -0.26
+     ],
+     "yawDegrees": -25,
+     "role": "breakdown"
+    },
+    {
+     "frame": 38,
+     "name": "重心落到右脚，左脚离地收回半步",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield"
+     ],
+     "pelvis": [
+      -0.06,
+      0.87,
+      -0.33
+     ],
+     "yawDegrees": -25,
+     "role": "breakdown"
+    },
+    {
+     "frame": 44,
+     "name": "左脚落地，恢复左脚前右脚后的间距，盾慢慢放回胸前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield"
+     ],
+     "pelvis": [
+      0,
+      0.89,
+      -0.31
+     ],
+     "yawDegrees": -25,
+     "role": "settle"
+    },
+    {
+     "frame": 52,
+     "name": "站稳在后撤的位置，盾在胸前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@shield"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      -0.3
+     ],
+     "yawDegrees": -25,
+     "role": "end"
+    }
+   ],
+   "after": "后退了约 0.3 m，盾在胸前，可立刻再举盾或反击",
+   "mistakes": [
+    "攻击击中盾的同一帧全身就开始后退，没有帧14的停顿",
+    "盾臂纹丝不动，像打在墙上",
+    "后退时双脚同时离地或一起滑走",
+    "只有右脚后撤，左脚留在原地，两脚越站越开",
+    "攻击一出就举盾，没有看清的反应延迟",
+    "后退后立刻站直，没有慢慢把盾放回"
+   ],
+   "variants": [
+    "轻攻击：帧16的后移只有0.02 m，不退步，帧20后直接恢复",
+    "重攻击：右脚后撤0.4 m，盾臂折叠更多",
+    "右手有武器：右手不扶盾，用左肩顶住盾后",
+    "连续格挡：帧44后直接接新的帧8举盾"
+   ]
+  },
+  {
+   "id": "dodge-sidestep-left",
+   "title": "向左侧步闪避",
+   "aliases": [
+    "侧步闪避",
+    "闪避",
+    "向左闪",
+    "sidestep dodge",
+    "dodge",
+    "evade sideways",
+    "躲开"
+   ],
+   "types": [
+    "burst"
+   ],
+   "frames": 46,
+   "needs": [
+    "正面站立，双脚与肩同宽",
+    "威胁从正前方来，线索在帧0出现，约帧24到达",
+    "左边至少有0.6 m空地",
+    "闪完要落在威胁路线的外侧"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "正面站稳，两脚与肩同宽，眼睛盯着前方来袭",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 6,
+     "name": "只有眼和头锁定来袭方向，身体还没动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "hold"
+    },
+    {
+     "frame": 11,
+     "name": "膝快速下沉，重量压到右脚，左脚变轻",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.01,
+      0.89,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation"
+    },
+    {
+     "frame": 14,
+     "name": "左脚离地向左迈出，右脚蹬地把身体往左推",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.04,
+      0.9,
+      0
+     ],
+     "yawDegrees": -3,
+     "role": "breakdown"
+    },
+    {
+     "frame": 20,
+     "name": "左脚落在左侧约0.4 m，膝弯着接住重心",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.24,
+      0.87,
+      0
+     ],
+     "yawDegrees": -8,
+     "role": "contact"
+    },
+    {
+     "frame": 24,
+     "name": "重心压到左腿，上身向左倾，离开来袭线",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.36,
+      0.86,
+      0
+     ],
+     "yawDegrees": -12,
+     "role": "peak"
+    },
+    {
+     "frame": 30,
+     "name": "左脚单脚承重，右脚离地向左跟上",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.47,
+      0.88,
+      0
+     ],
+     "yawDegrees": -12,
+     "role": "release"
+    },
+    {
+     "frame": 36,
+     "name": "右脚落地，双脚间距回到肩宽，膝微屈站稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.43,
+      0.92,
+      0
+     ],
+     "yawDegrees": -12,
+     "role": "settle"
+    },
+    {
+     "frame": 44,
+     "name": "在新位置站稳，身体稍向右转，仍正对威胁",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.41,
+      0.95,
+      0
+     ],
+     "yawDegrees": -12,
+     "role": "end"
+    }
+   ],
+   "after": "站在原位置左侧约0.4 m，稍向右转正对威胁，可立刻反击或再闪",
+   "mistakes": [
+    "看到攻击的同一帧就开始位移，没有约0.2 s的反应延迟",
+    "身体平移，没有先下沉压住右脚",
+    "两脚同时离地平移",
+    "左脚落地后右脚不跟上，两腿越分越开",
+    "往左闪时身体也向左转，背对威胁"
+   ],
+   "variants": [
+    "向右闪：所有X坐标和yaw取反，左右脚互换",
+    "游戏版：去掉帧0到帧6的反应，蹬出到落脚压成8帧，威胁提前量由敌人预备给",
+    "闪避加反击：帧24后接直拳，右脚跟步改为落在后方成架势"
+   ]
+  },
+  {
+   "id": "hit-reaction-light-front",
+   "title": "正面受击反应（轻）",
+   "aliases": [
+    "受击",
+    "挨打",
+    "轻击反应",
+    "hit reaction",
+    "hit flinch",
+    "受击后退"
+   ],
+   "types": [
+    "functional",
+    "transition"
+   ],
+   "frames": 38,
+   "needs": [
+    "正面站立，没有预期被打（没有预备）",
+    "打击来自正前方，约在胸口到下巴之间",
+    "击中点在帧 4，身体此前没有动",
+    "站在平整的地面，后面有 0.4 m 空地"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站稳，双手自然放在身体两侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 4,
+     "name": "打击击中胸口，身体这一帧还没有动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "contact"
+    },
+    {
+     "frame": 6,
+     "name": "头先向后甩，胸口凹陷，肩膀后收，骨盆略退",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      -0.03
+     ],
+     "yawDegrees": 0,
+     "role": "peak"
+    },
+    {
+     "frame": 10,
+     "name": "重心被推到右脚跟，左脚离地后撤，右脚单脚撑",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.05,
+      0.95,
+      -0.08
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown"
+    },
+    {
+     "frame": 16,
+     "name": "左脚落在后方约0.3 m，膝微屈接住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      -0.15
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown"
+    },
+    {
+     "frame": 24,
+     "name": "头抬起，右手捂到胸口，重心停在两脚之间",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.94,
+      -0.16
+     ],
+     "yawDegrees": 0,
+     "role": "settle"
+    },
+    {
+     "frame": 36,
+     "name": "站稳，右手放下，目光回到打击来源",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      -0.15
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "左脚在后、重心后退约0.15 m，站稳，面向攻击方，可立刻反击或防御",
+   "mistakes": [
+    "击中的同一帧全身已经开始动",
+    "头不先动，整个身体一起后倒",
+    "后退时两脚同时离地",
+    "受击后立刻站直，没有膝微屈接住",
+    "每次受击都用同样的幅度",
+    "受击处没有手的反应，手臂僵直不动"
+   ],
+   "variants": [
+    "更轻：不迈步，只在原位摇晃3帧后回正",
+    "打在肩上：yaw变化15度，被击一侧的肩往后转，不后退",
+    "连续受击：帧16前再插入下一次击中，不回正"
+   ]
+  },
+  {
+   "id": "knockback-fall-heavy",
+   "title": "重击击飞与倒地",
+   "aliases": [
+    "击飞",
+    "重击倒地",
+    "击飞倒地",
+    "knockback",
+    "knockdown",
+    "打飞出去"
+   ],
+   "types": [
+    "functional",
+    "transition"
+   ],
+   "frames": 60,
+   "needs": [
+    "正面站立，没有预备，重击击中胸口",
+    "后方有至少 2.5 m 平整空地",
+    "击中点在帧 4，攻击力足以让人离地",
+    "要在地上倒着，下一个动作从躺姿开始"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站稳，双手自然放在身体两侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 4,
+     "name": "重击击中胸口，身体这一帧还没动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "contact"
+    },
+    {
+     "frame": 7,
+     "name": "胸被打凹，头先后甩，重心冲过脚跟，脚尖翘起",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      -0.12
+     ],
+     "yawDegrees": 0,
+     "role": "peak"
+    },
+    {
+     "frame": 9,
+     "name": "双脚离地，身体向后飞出，双臂被甩向前",
+     "support": [],
+     "pelvis": [
+      0,
+      0.97,
+      -0.33
+     ],
+     "yawDegrees": 0,
+     "move": "fall",
+     "role": "breakdown"
+    },
+    {
+     "frame": 13,
+     "name": "身体后仰，头在后、脚在前，双臂张开",
+     "support": [],
+     "pelvis": [
+      0,
+      0.88,
+      -0.77
+     ],
+     "yawDegrees": 0,
+     "move": "fall",
+     "role": "breakdown"
+    },
+    {
+     "frame": 17,
+     "name": "臀部朝下加速下落，上身继续后仰，下巴收紧护头",
+     "support": [],
+     "pelvis": [
+      0,
+      0.62,
+      -1.21
+     ],
+     "yawDegrees": 0,
+     "move": "fall",
+     "role": "release"
+    },
+    {
+     "frame": 21,
+     "name": "臀部先砸地，上背随后着地，头不触地，手臂张开拍地",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0,
+      0.15,
+      -1.65
+     ],
+     "yawDegrees": 0,
+     "move": "slide",
+     "role": "contact"
+    },
+    {
+     "frame": 26,
+     "name": "仰躺着在地上滑，腿落下，手臂摊开",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0,
+      0.13,
+      -1.95
+     ],
+     "yawDegrees": 0,
+     "move": "slide",
+     "role": "breakdown"
+    },
+    {
+     "frame": 32,
+     "name": "滑停，四肢摊开，头偏向一侧",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      -2.08
+     ],
+     "yawDegrees": 0,
+     "role": "settle"
+    },
+    {
+     "frame": 44,
+     "name": "躺着不动，胸口小幅起伏，一只手无力抽动",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      -2.08
+     ],
+     "yawDegrees": 0,
+     "role": "hold"
+    },
+    {
+     "frame": 56,
+     "name": "仰躺，头抬起一点，准备起身",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      -2.08
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "仰躺在原位置后方约2.1 m，可接起身或失去意识",
+   "mistakes": [
+    "击中后脚还站在地上，身体硬直后倒",
+    "起飞后水平飞得太久，不下落；或者匀速下落，没有越落越快",
+    "头和臀同一帧撞地",
+    "没有滑，落地就完全停住",
+    "落地后立刻起身，没有躺着不动的停顿",
+    "击飞时手臂紧贴身体，没有被甩开"
+   ],
+   "variants": [
+    "较轻：帧9脚不离地，改用后退两步后跌坐，后撤0.8 m",
+    "击向一侧：yaw偏20度，落地后向一侧翻身",
+    "击飞后翻滚：帧21后加一次向后翻滚，滑行改为0.2 m"
+   ]
+  },
+  {
+   "id": "bow-draw-release",
+   "title": "拉弓与放箭",
+   "aliases": [
+    "拉弓",
+    "射箭",
+    "放箭",
+    "弓箭",
+    "draw a bow",
+    "archery",
+    "shoot an arrow"
+   ],
+   "types": [
+    "functional",
+    "interaction"
+   ],
+   "frames": 230,
+   "needs": [
+    "左手持弓，右手拉弦，左肩朝向靶（靶在人物左侧）",
+    "双脚与肩同宽，脚尖连线指向靶",
+    "箭已搭在弦上，弓约1.7 m的反曲弓",
+    "先勾弦再抬弓，箭才不会掉"
+   ],
+   "objects": [
+    {
+     "name": "bow",
+     "size": "全长约1.7 m",
+     "height": "举起时握把约1.4 m"
+    },
+    {
+     "name": "string",
+     "size": "弓弦，未拉开时在握把后约0.2 m",
+     "height": "开弓时约1.45 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "双脚与肩同宽站稳，左手持弓垂在身前，头转向左侧的靶",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 14,
+     "name": "弓还在身前低处，右手三指勾住弦，手腕放松",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow",
+      "right-hand@string"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "contact"
+    },
+    {
+     "frame": 32,
+     "name": "两手一起把弓抬到肩高，左臂伸向靶，弦还没拉开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow",
+      "right-hand@string"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown"
+    },
+    {
+     "frame": 40,
+     "name": "吸气，肩下沉，左肩推向靶，右肘开始向后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow",
+      "right-hand@string"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation"
+    },
+    {
+     "frame": 62,
+     "name": "拉到一半，弦手到左胸前，右肘抬到与箭同高",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow",
+      "right-hand@string"
+     ],
+     "pelvis": [
+      0.01,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown"
+    },
+    {
+     "frame": 88,
+     "name": "满弓靠位：弦手贴下巴，右肘在箭线后方，肩胛后收",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow",
+      "right-hand@string"
+     ],
+     "pelvis": [
+      0.01,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "peak"
+    },
+    {
+     "frame": 124,
+     "name": "瞄准保持，持弓臂稳，肩有极小的漂移",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow",
+      "right-hand@string"
+     ],
+     "pelvis": [
+      0.01,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "hold"
+    },
+    {
+     "frame": 160,
+     "name": "背部再收紧一下，手指准备放松",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow",
+      "right-hand@string"
+     ],
+     "pelvis": [
+      0.01,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown"
+    },
+    {
+     "frame": 162,
+     "name": "手指放松，弦离手，右手沿颈侧向后滑8 cm",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow"
+     ],
+     "pelvis": [
+      0.01,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "release"
+    },
+    {
+     "frame": 170,
+     "name": "右肘继续后拉，右手停在颈后，持弓臂不垮，弓向前一跳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow"
+     ],
+     "pelvis": [
+      0.01,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "settle"
+    },
+    {
+     "frame": 200,
+     "name": "保持姿势看箭，约1 s不动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "hold"
+    },
+    {
+     "frame": 226,
+     "name": "双臂缓缓放下，弓垂在身前，头转回前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bow"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "弓垂在身前，右手空着，可取下一支箭",
+   "mistakes": [
+    "先把弓举平才去勾弦，箭已经掉了",
+    "拉弓匀速，没有起步慢、中间快、靠位前慢的钟形",
+    "满弓后立刻放箭，没有靠位和瞄准的停顿",
+    "放箭时右手往前冲，没有往后滑",
+    "放箭后手臂立刻垮下",
+    "整个拉弓只用手臂，肩胛和背没有动"
+   ],
+   "variants": [
+    "快射（游戏版）：帧40到帧88压成24帧，瞄准8帧",
+    "左撇子：左右镜像，靶在人物右侧",
+    "蹲姿射箭：先加一个下蹲，骨盆降到0.6 m，弓斜着拿"
+   ]
+  },
+  {
+   "id": "rifle-shoulder-aim-recoil",
+   "title": "举枪到肩瞄准与后坐（只做身体动作）",
+   "aliases": [
+    "举枪瞄准",
+    "步枪射击",
+    "后坐力",
+    "shoulder rifle",
+    "aim rifle",
+    "recoil",
+    "举枪"
+   ],
+   "types": [
+    "burst",
+    "interaction"
+   ],
+   "frames": 96,
+   "needs": [
+    "双手握枪，枪口朝下前方的低位待机",
+    "左脚略前，身体侧向目标约 30 度",
+    "目标在正前方，枪托到肩窝的路径无遮挡",
+    "枪重按 3.5 kg 设计"
+   ],
+   "objects": [
+    {
+     "name": "rifle",
+     "size": "全长约 1.0 m",
+     "height": "举到肩时枪口约 1.4 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "左脚略前站稳，双手握枪，枪口朝下前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rifle",
+      "left-hand@rifle"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0
+     ],
+     "yawDegrees": -30,
+     "role": "start"
+    },
+    {
+     "frame": 10,
+     "name": "重心稍前移到左脚，膝微屈，枪口开始上抬",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rifle",
+      "left-hand@rifle"
+     ],
+     "pelvis": [
+      0,
+      0.91,
+      0.03
+     ],
+     "yawDegrees": -30,
+     "role": "anticipation"
+    },
+    {
+     "frame": 18,
+     "name": "枪抬到胸前，枪托向右肩窝送，右肘外抬",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rifle",
+      "left-hand@rifle"
+     ],
+     "pelvis": [
+      0,
+      0.91,
+      0.04
+     ],
+     "yawDegrees": -30,
+     "role": "breakdown"
+    },
+    {
+     "frame": 26,
+     "name": "枪托进肩窝，头压到枪托上，眼睛对准准星",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rifle",
+      "left-hand@rifle"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      0.05
+     ],
+     "yawDegrees": -35,
+     "role": "breakdown",
+     "purpose": "枪迎着脸上来，头只低一点贴上枪托"
+    },
+    {
+     "frame": 34,
+     "name": "瞄准保持：呼气后停住，食指慢慢压扳机，枪口轻微漂移",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rifle",
+      "left-hand@rifle"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      0.05
+     ],
+     "yawDegrees": -35,
+     "role": "hold"
+    },
+    {
+     "frame": 52,
+     "name": "击发瞬间，枪托撞到肩，身体尚未后移",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rifle",
+      "left-hand@rifle"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      0.05
+     ],
+     "yawDegrees": -35,
+     "role": "contact"
+    },
+    {
+     "frame": 54,
+     "name": "枪口上跳，右肩被推后约 3 cm，上身微后仰，头被枪托顶后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rifle",
+      "left-hand@rifle"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      0.02
+     ],
+     "yawDegrees": -37,
+     "role": "peak"
+    },
+    {
+     "frame": 60,
+     "name": "上身前倾接住，枪口回落到目标",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rifle",
+      "left-hand@rifle"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      0.04
+     ],
+     "yawDegrees": -35,
+     "role": "release"
+    },
+    {
+     "frame": 72,
+     "name": "枪稳回瞄准位，呼吸恢复",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rifle",
+      "left-hand@rifle"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      0.05
+     ],
+     "yawDegrees": -35,
+     "role": "settle"
+    },
+    {
+     "frame": 92,
+     "name": "枪放下回到低位待机，重心回到两脚之间",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@rifle",
+      "left-hand@rifle"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0
+     ],
+     "yawDegrees": -30,
+     "role": "end"
+    }
+   ],
+   "after": "枪在低位待机，双手握枪，可再次举枪",
+   "mistakes": [
+    "枪凭空到肩，没有枪托先到肩窝的过程",
+    "举枪匀速，没有起步慢、到位前减速",
+    "后坐时身体不动，枪口自己跳",
+    "后坐后枪口立刻回到原位，没有 0.2 s 左右的回落过程",
+    "头和枪托没有贴合，枪托在空中",
+    "击发这一帧身体已经在后移"
+   ],
+   "variants": [
+    "快速举枪：帧 10 到帧 26 压成 10 帧",
+    "连发：帧 54 后不放下，枪口回落 6 帧后再击发",
+    "蹲姿：骨盆降到 0.65 m，左肘撑在左膝上"
+   ]
+  },
+  {
+   "id": "spell-cast-two-hand",
+   "title": "双手施法（蓄力推出）",
+   "aliases": [
+    "施法",
+    "放法术",
+    "魔法",
+    "双手推出",
+    "cast spell",
+    "spell cast",
+    "magic blast",
+    "法术"
+   ],
+   "types": [
+    "burst"
+   ],
+   "frames": 64,
+   "needs": [
+    "站立，双手空着",
+    "左脚前右脚后，前后距离约一步",
+    "目标在正前方",
+    "这是表演性动作，用推掌的身体逻辑设计"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "左脚前右脚后站稳，双手自然垂在身前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 12,
+     "name": "双手由下向右后方舀起，拉到右髋旁，重心移到右后腿，上身向右拧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.03,
+      0.92,
+      -0.05
+     ],
+     "yawDegrees": -25,
+     "role": "anticipation"
+    },
+    {
+     "frame": 23,
+     "name": "聚气：双掌在右髋旁相对，间隔约15 cm，身体下沉并微微颤抖",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.03,
+      0.88,
+      -0.07
+     ],
+     "yawDegrees": -28,
+     "role": "hold"
+    },
+    {
+     "frame": 28,
+     "name": "右脚蹬地，骨盆先转向前，双手还在胯旁",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.01,
+      0.89,
+      -0.01
+     ],
+     "yawDegrees": -10,
+     "role": "breakdown"
+    },
+    {
+     "frame": 32,
+     "name": "双掌推到胸前高度伸直，掌根向前，左脚前撑，身体转正前倾",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.01,
+      0.91,
+      0.1
+     ],
+     "yawDegrees": 8,
+     "role": "peak"
+    },
+    {
+     "frame": 35,
+     "name": "手掌张开，法术离手，双臂停在前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.01,
+      0.91,
+      0.12
+     ],
+     "yawDegrees": 10,
+     "role": "release"
+    },
+    {
+     "frame": 46,
+     "name": "双臂停够一拍后才缓缓放低，重心回到两脚之间",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      0.07
+     ],
+     "yawDegrees": 5,
+     "role": "settle"
+    },
+    {
+     "frame": 62,
+     "name": "站稳，手垂在身前，面向前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.02
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "站稳，双手垂在身前，面向前方，可再次施法或走开",
+   "mistakes": [
+    "双手从下直线推出，没有先拉到身侧蓄力",
+    "聚气只抬手，身体不下沉",
+    "推出时骨盆不动，只有手臂在动",
+    "推出匀速，没有最后几帧的加速和骤停",
+    "推出后手臂立刻垂下，没有停顿让观众看到法术离手",
+    "蓄力和推出的时长相等"
+   ],
+   "variants": [
+    "游戏版：蓄力压成6帧，推出6帧，保留10帧的手臂停留",
+    "大招：帧23的聚气保持40帧，骨盆下沉到0.8 m，推出后后退一步",
+    "单手施法：只用右手，左手自然张开平衡，yaw变化减半"
+   ]
+  },
+  {
+   "id": "jump-vertical-land",
+   "title": "原地垂直跳起与落地",
+   "aliases": [
+    "原地跳",
+    "垂直跳",
+    "跳起落地",
+    "jump straight upward",
+    "vertical leap",
+    "原地纵跳"
+   ],
+   "types": [
+    "burst"
+   ],
+   "frames": 66,
+   "needs": [
+    "站立，双脚与肩同宽，地面平整",
+    "起跳高度按重心升高约 0.35 m 设计",
+    "头顶上方有 2 m 以上的空间",
+    "双手空着，可以摆臂"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站稳，双脚与肩同宽，双臂自然垂下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 8,
+     "name": "双臂向后摆，髋膝开始弯曲，重心下落",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.82,
+      -0.03
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation"
+    },
+    {
+     "frame": 14,
+     "name": "最深蹲位：躯干前倾，双臂在身后最远",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.64,
+      -0.06
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown"
+    },
+    {
+     "frame": 19,
+     "name": "髋膝快速蹬伸，双臂向前上摆",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.78,
+      -0.01
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown"
+    },
+    {
+     "frame": 22,
+     "name": "全身接近伸直，脚跟离地，只剩前脚掌，双臂举过头",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0.02
+     ],
+     "yawDegrees": 0,
+     "move": "jump",
+     "role": "breakdown"
+    },
+    {
+     "frame": 23,
+     "name": "双脚离地，身体伸展着上升",
+     "support": [],
+     "pelvis": [
+      0,
+      1.07,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "move": "jump",
+     "role": "release"
+    },
+    {
+     "frame": 31,
+     "name": "最高点：膝微屈，双臂在头上方",
+     "support": [],
+     "pelvis": [
+      0,
+      1.42,
+      0.05
+     ],
+     "yawDegrees": 0,
+     "move": "jump",
+     "role": "peak"
+    },
+    {
+     "frame": 39,
+     "name": "双腿放下伸向地面，前脚掌先着地，膝微屈，双臂下放",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      1.04,
+      0.07
+     ],
+     "yawDegrees": 0,
+     "role": "contact"
+    },
+    {
+     "frame": 42,
+     "name": "脚跟落下，髋膝快速屈曲吸收冲击",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.84,
+      0.04
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown"
+    },
+    {
+     "frame": 47,
+     "name": "最深缓冲：膝弯到约80度，躯干前倾，双臂在身前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.72,
+      0.01
+     ],
+     "yawDegrees": 0,
+     "role": "settle"
+    },
+    {
+     "frame": 56,
+     "name": "双腿蹬起，上身逐渐直起",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.86,
+      0.04
+     ],
+     "yawDegrees": 0,
+     "role": "release"
+    },
+    {
+     "frame": 64,
+     "name": "站稳，双臂自然放下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.07
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "站稳在起跳位置，双脚与肩同宽，可再次跳起或走开",
+   "mistakes": [
+    "没有先蹲就直接跳",
+    "空中时间不由高度决定，凭感觉定",
+    "落地时腿笔直，没有屈膝缓冲",
+    "落地触地帧和缓冲同时，没有 0.2 s 左右的下沉",
+    "空中身体僵直，没有收腿",
+    "起跳时手臂不摆，只靠腿"
+   ],
+   "variants": [
+    "低跳（重心升高约0.15 m）：空中10帧，下蹲只到0.74 m",
+    "高跳（升高约0.5 m）：空中19帧，深蹲到0.58 m，落地缓冲更深",
+    "游戏版：把下蹲压到4-6帧，保留落地后8帧的缓冲",
+    "向前跳：骨盆的z在空中增加0.8 m，落地点也前移，落地后重心要追上脚"
+   ]
+  }
+ ]
+}

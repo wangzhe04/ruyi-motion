@@ -1,0 +1,3640 @@
+{
+ "group": "terrain",
+ "recipes": [
+  {
+   "id": "ladder-climb-up",
+   "title": "爬上斜靠的梯子",
+   "aliases": [
+    "爬梯子",
+    "上梯子",
+    "爬梯",
+    "climb a ladder",
+    "go up a ladder",
+    "climb up the ladder"
+   ],
+   "types": [
+    "functional",
+    "everyday",
+    "transition"
+   ],
+   "frames": 140,
+   "needs": [
+    "梯子已靠稳，与地面约75度，横档间距约0.30米",
+    "双手空着，工具挂在腰上或背上",
+    "面向梯子站在梯脚前约0.25米，先抬头看要抓的横档"
+   ],
+   "objects": [
+    {
+     "name": "rung-1",
+     "size": "圆档 直径约3 cm",
+     "height": "0.30 m"
+    },
+    {
+     "name": "rung-2",
+     "size": "圆档 直径约3 cm",
+     "height": "0.60 m"
+    },
+    {
+     "name": "rung-3",
+     "size": "圆档 直径约3 cm",
+     "height": "0.90 m"
+    },
+    {
+     "name": "rung-5",
+     "size": "圆档 直径约3 cm",
+     "height": "1.50 m，站在地上时与肩同高"
+    },
+    {
+     "name": "rung-6",
+     "size": "圆档 直径约3 cm",
+     "height": "1.80 m，站在地上时略高于头顶"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "面对梯子站稳，双手空着，抬头看要抓的横档",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "眼先到，手后到"
+    },
+    {
+     "frame": 12,
+     "name": "左手握住与肩同高的第5档",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.05
+     ],
+     "contacts": [
+      "left-hand@rung-5"
+     ],
+     "role": "contact",
+     "purpose": "先上一只手，另一只手还空着"
+    },
+    {
+     "frame": 22,
+     "name": "右手也握住第5档，身体靠近梯子",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.08
+     ],
+     "contacts": [
+      "left-hand@rung-5",
+      "right-hand@rung-5"
+     ],
+     "role": "contact",
+     "purpose": "双手抓稳后才抬脚"
+    },
+    {
+     "frame": 34,
+     "name": "重心移到左脚，右脚抬向第1档",
+     "support": [
+      "left-foot@ground",
+      "left-hand@rung-5",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      0.04,
+      0.97,
+      0.08
+     ],
+     "role": "breakdown",
+     "purpose": "双手加左脚，三点支撑"
+    },
+    {
+     "frame": 44,
+     "name": "右脚前掌踩上第1档，左脚仍在地上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@rung-1",
+      "left-hand@rung-5",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0.12
+     ],
+     "role": "contact",
+     "purpose": "四点都在，才能换手"
+    },
+    {
+     "frame": 53,
+     "name": "左手松开第5档，往上伸",
+     "support": [
+      "left-foot@ground",
+      "right-foot@rung-1",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      -0.02,
+      0.99,
+      0.14
+     ],
+     "role": "release",
+     "purpose": "松手是单独的一拍"
+    },
+    {
+     "frame": 61,
+     "name": "左手握住第6档",
+     "support": [
+      "left-foot@ground",
+      "right-foot@rung-1",
+      "left-hand@rung-6",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      -0.02,
+      0.99,
+      0.15
+     ],
+     "role": "contact",
+     "purpose": "高处先有一只手，再用腿升起来"
+    },
+    {
+     "frame": 73,
+     "name": "右腿蹬直把身体送高，左脚离地往上抬",
+     "support": [
+      "right-foot@rung-1",
+      "left-hand@rung-6",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      -0.04,
+      1.17,
+      0.22
+     ],
+     "role": "breakdown",
+     "purpose": "上升靠腿蹬，手只把身体拉近梯子"
+    },
+    {
+     "frame": 85,
+     "name": "左脚越过右脚，踩上第2档",
+     "support": [
+      "right-foot@rung-1",
+      "left-foot@rung-2",
+      "left-hand@rung-6",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      -0.01,
+      1.25,
+      0.27
+     ],
+     "role": "contact",
+     "purpose": "骨盆比在地面时高约一档"
+    },
+    {
+     "frame": 93,
+     "name": "右手松开第5档，往上伸",
+     "support": [
+      "right-foot@rung-1",
+      "left-foot@rung-2",
+      "left-hand@rung-6"
+     ],
+     "pelvis": [
+      0,
+      1.26,
+      0.27
+     ],
+     "role": "release",
+     "purpose": "这只手已落到胸口以下，该换了"
+    },
+    {
+     "frame": 101,
+     "name": "右手握住第6档，双手同档",
+     "support": [
+      "right-foot@rung-1",
+      "left-foot@rung-2",
+      "left-hand@rung-6",
+      "right-hand@rung-6"
+     ],
+     "pelvis": [
+      0.01,
+      1.27,
+      0.28
+     ],
+     "role": "contact",
+     "purpose": "四点又齐了"
+    },
+    {
+     "frame": 113,
+     "name": "左腿蹬直再升一档，右脚离开第1档",
+     "support": [
+      "left-foot@rung-2",
+      "left-hand@rung-6",
+      "right-hand@rung-6"
+     ],
+     "pelvis": [
+      0.04,
+      1.45,
+      0.33
+     ],
+     "role": "breakdown",
+     "purpose": "重心先到左脚上方，右脚才离开"
+    },
+    {
+     "frame": 125,
+     "name": "右脚越过左脚，踩上第3档，四点稳住",
+     "support": [
+      "left-foot@rung-2",
+      "right-foot@rung-3",
+      "left-hand@rung-6",
+      "right-hand@rung-6"
+     ],
+     "pelvis": [
+      0.01,
+      1.54,
+      0.36
+     ],
+     "role": "end",
+     "purpose": "接下来轮到左手去够更高的横档"
+    }
+   ],
+   "after": "左脚第2档、右脚第3档，双手第6档，四点稳住。继续往上：左手握第7档，左脚上第4档，右手握第8档，右脚上第5档",
+   "mistakes": [
+    "手和脚同时离开横档，只剩两处支撑",
+    "手一直握在原来的档上，身体升高后手落到腰旁",
+    "手从一档直接跳到另一档，没有松开的姿态",
+    "骨盆升得比承重脚高出一条腿以上，脚其实够不到横档",
+    "双脚一直停在同一档，人却升上去了"
+   ],
+   "variants": [
+    "不熟练或梯子晃：每动一个肢体后多停约0.2秒",
+    "熟练者：双手错开，各自一次跨两档",
+    "到顶端上平台：双手先抓住高出平台的梯梁，再跨出一只脚"
+   ]
+  },
+  {
+   "id": "ladder-climb-down",
+   "title": "面朝梯子爬下来",
+   "aliases": [
+    "下梯子",
+    "爬下梯子",
+    "下梯",
+    "climb down a ladder",
+    "go down a ladder",
+    "倒着下梯"
+   ],
+   "types": [
+    "functional",
+    "everyday",
+    "transition"
+   ],
+   "frames": 162,
+   "needs": [
+    "面朝梯子，左脚第2档、右脚第3档，双手握第6档",
+    "梯脚地面平整，没有杂物",
+    "双手空着，东西先放下或挂在身上"
+   ],
+   "objects": [
+    {
+     "name": "rung-1",
+     "size": "圆档 直径约3 cm",
+     "height": "0.30 m"
+    },
+    {
+     "name": "rung-2",
+     "size": "圆档 直径约3 cm",
+     "height": "0.60 m"
+    },
+    {
+     "name": "rung-3",
+     "size": "圆档 直径约3 cm",
+     "height": "0.90 m"
+    },
+    {
+     "name": "rung-5",
+     "size": "圆档 直径约3 cm",
+     "height": "1.50 m，站在地上时与肩同高"
+    },
+    {
+     "name": "rung-6",
+     "size": "圆档 直径约3 cm",
+     "height": "1.80 m，站在地上时略高于头顶"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "面朝梯子四点站稳，低头从身侧看下面的横档",
+     "support": [
+      "left-foot@rung-2",
+      "right-foot@rung-3",
+      "left-hand@rung-6",
+      "right-hand@rung-6"
+     ],
+     "pelvis": [
+      0,
+      1.53,
+      0.36
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "先看落脚点"
+    },
+    {
+     "frame": 14,
+     "name": "重心移到左脚，较高的右脚离开第3档",
+     "support": [
+      "left-foot@rung-2",
+      "left-hand@rung-6",
+      "right-hand@rung-6"
+     ],
+     "pelvis": [
+      0.04,
+      1.48,
+      0.33
+     ],
+     "role": "anticipation",
+     "purpose": "先动的是位置较高的那只脚"
+    },
+    {
+     "frame": 28,
+     "name": "左膝弯曲放低身体，右脚越过左脚踩到第1档",
+     "support": [
+      "left-foot@rung-2",
+      "right-foot@rung-1",
+      "left-hand@rung-6",
+      "right-hand@rung-6"
+     ],
+     "pelvis": [
+      0,
+      1.25,
+      0.27
+     ],
+     "role": "contact",
+     "purpose": "下降由还踩着的那条腿控制"
+    },
+    {
+     "frame": 37,
+     "name": "右手松开第6档，往下移",
+     "support": [
+      "left-foot@rung-2",
+      "right-foot@rung-1",
+      "left-hand@rung-6"
+     ],
+     "pelvis": [
+      -0.01,
+      1.24,
+      0.26
+     ],
+     "role": "release",
+     "purpose": "四点齐了才松一只手"
+    },
+    {
+     "frame": 45,
+     "name": "右手握住第5档",
+     "support": [
+      "left-foot@rung-2",
+      "right-foot@rung-1",
+      "left-hand@rung-6",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      -0.02,
+      1.23,
+      0.26
+     ],
+     "role": "contact",
+     "purpose": "手落稳再动脚"
+    },
+    {
+     "frame": 57,
+     "name": "重心移到右脚，左脚离开第2档往下探",
+     "support": [
+      "right-foot@rung-1",
+      "left-hand@rung-6",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      -0.04,
+      1.18,
+      0.23
+     ],
+     "role": "breakdown",
+     "purpose": "右膝开始弯，脚尖去找地面"
+    },
+    {
+     "frame": 71,
+     "name": "左脚前掌触地，右脚还在第1档",
+     "support": [
+      "left-foot@ground",
+      "right-foot@rung-1",
+      "left-hand@rung-6",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      0,
+      1.03,
+      0.18
+     ],
+     "role": "contact",
+     "purpose": "先触地，再把重量交过去"
+    },
+    {
+     "frame": 80,
+     "name": "左手松开第6档，往下移",
+     "support": [
+      "left-foot@ground",
+      "right-foot@rung-1",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      0.01,
+      0.99,
+      0.13
+     ],
+     "role": "release",
+     "purpose": "身体低了，手也要跟着下来"
+    },
+    {
+     "frame": 88,
+     "name": "左手握住第5档",
+     "support": [
+      "left-foot@ground",
+      "right-foot@rung-1",
+      "left-hand@rung-5",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      0.02,
+      0.98,
+      0.11
+     ],
+     "role": "contact",
+     "purpose": "双手都到肩的高度"
+    },
+    {
+     "frame": 99,
+     "name": "重心移到左脚，右脚离开第1档",
+     "support": [
+      "left-foot@ground",
+      "left-hand@rung-5",
+      "right-hand@rung-5"
+     ],
+     "pelvis": [
+      0.04,
+      0.97,
+      0.1
+     ],
+     "role": "breakdown",
+     "purpose": "最后一脚也有双手帮忙"
+    },
+    {
+     "frame": 110,
+     "name": "右脚落地，双手仍扶着横档",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.08
+     ],
+     "contacts": [
+      "left-hand@rung-5",
+      "right-hand@rung-5"
+     ],
+     "role": "contact",
+     "purpose": "双脚站稳才放手"
+    },
+    {
+     "frame": 119,
+     "name": "双手松开横档",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.05
+     ],
+     "move": "walk",
+     "role": "release",
+     "purpose": "松手晚于站稳"
+    },
+    {
+     "frame": 134,
+     "name": "右脚向后退一步踩实",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.02,
+      0.96,
+      -0.2
+     ],
+     "move": "walk",
+     "role": "settle",
+     "purpose": "离梯子太近，转不了身"
+    },
+    {
+     "frame": 149,
+     "name": "左脚退回并拢，站直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      -0.38
+     ],
+     "role": "end",
+     "purpose": "身前留出转身的空间"
+    }
+   ],
+   "after": "站在梯脚前约0.6米，面朝梯子，双手空着，可以转身离开",
+   "mistakes": [
+    "先放较低的那只脚，两腿越劈越开",
+    "背对梯子往下走",
+    "骨盆降下来了，双手还高高吊在原来的档上",
+    "双手同时往下换",
+    "脚还没踩实地面就放手",
+    "下到地面立刻转身，肩撞到梯子"
+   ],
+   "variants": [
+    "湿滑或看不清时：每一步多停0.2到0.3秒，脚先试一下",
+    "从更高处下来：重复右脚、右手、左脚、左手，每个肢体一次下两档",
+    "快到地面时多数人会低头看一眼"
+   ]
+  },
+  {
+   "id": "stairs-up-and-down",
+   "title": "上楼梯再转身下楼梯",
+   "aliases": [
+    "上楼梯",
+    "下楼梯",
+    "走楼梯",
+    "上下楼",
+    "walk up stairs",
+    "walk down stairs",
+    "climb stairs"
+   ],
+   "types": [
+    "everyday",
+    "locomotion"
+   ],
+   "frames": 212,
+   "needs": [
+    "踏步高约0.17米、深约0.28米，第三步踏上平台",
+    "平台至少1米见方，够转身",
+    "站在第一级前约0.3米，面向楼梯，双手空着"
+   ],
+   "objects": [
+    {
+     "name": "stair-1",
+     "size": "深 0.28 m 宽 1.0 m",
+     "height": "0.17 m"
+    },
+    {
+     "name": "stair-2",
+     "size": "深 0.28 m 宽 1.0 m",
+     "height": "0.34 m"
+    },
+    {
+     "name": "landing",
+     "size": "平台 1.2 x 1.0 m",
+     "height": "0.51 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在楼梯前，目光落到第一级边沿",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "start",
+     "purpose": "先看台阶再迈步"
+    },
+    {
+     "frame": 12,
+     "name": "重心移到左脚，右膝提起，脚尖越过第一级边沿",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.97,
+      0.08
+     ],
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "脚尖要比踏步边沿高几厘米"
+    },
+    {
+     "frame": 25,
+     "name": "右脚踏上第一级，左脚还在地面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@stair-1"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.18
+     ],
+     "move": "walk",
+     "role": "contact",
+     "purpose": "上身略前倾，准备用右腿蹬"
+    },
+    {
+     "frame": 44,
+     "name": "右腿蹬直，左脚越过它踏上第二级",
+     "support": [
+      "right-foot@stair-1",
+      "left-foot@stair-2"
+     ],
+     "pelvis": [
+      0,
+      1.12,
+      0.45
+     ],
+     "move": "walk",
+     "role": "contact",
+     "purpose": "骨盆升高一个踏步"
+    },
+    {
+     "frame": 63,
+     "name": "左腿蹬直，右脚踏上平台",
+     "support": [
+      "left-foot@stair-2",
+      "right-foot@landing"
+     ],
+     "pelvis": [
+      0,
+      1.29,
+      0.74
+     ],
+     "move": "walk",
+     "role": "contact",
+     "purpose": "后脚离开前身体已经升上来"
+    },
+    {
+     "frame": 81,
+     "name": "左脚也上平台并拢，站直",
+     "support": [
+      "left-foot@landing",
+      "right-foot@landing"
+     ],
+     "pelvis": [
+      0,
+      1.48,
+      1.0
+     ],
+     "move": "walk",
+     "role": "settle",
+     "purpose": "没有台阶了，这一步不再抬高"
+    },
+    {
+     "frame": 94,
+     "name": "头和肩先转向左后方，左脚离地向左打开",
+     "support": [
+      "right-foot@landing"
+     ],
+     "pelvis": [
+      -0.04,
+      1.47,
+      1.02
+     ],
+     "yawDegrees": 45,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "先转头，脚后到；重量在右脚"
+    },
+    {
+     "frame": 106,
+     "name": "左脚落下，脚尖朝左后，右脚绕着身体迈过来",
+     "support": [
+      "left-foot@landing"
+     ],
+     "pelvis": [
+      0,
+      1.47,
+      1.07
+     ],
+     "yawDegrees": 120,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "转身靠换脚，不是鞋底拧着转"
+    },
+    {
+     "frame": 118,
+     "name": "右脚落下，身体已朝下楼方向",
+     "support": [
+      "right-foot@landing"
+     ],
+     "pelvis": [
+      0.03,
+      1.47,
+      1.1
+     ],
+     "yawDegrees": 170,
+     "move": "walk",
+     "role": "contact",
+     "purpose": "半圈用三小步"
+    },
+    {
+     "frame": 132,
+     "name": "左脚并拢，脚尖离平台边沿几厘米，低头看台阶",
+     "support": [
+      "left-foot@landing",
+      "right-foot@landing"
+     ],
+     "pelvis": [
+      0,
+      1.48,
+      1.1
+     ],
+     "yawDegrees": 180,
+     "move": "walk",
+     "role": "hold",
+     "purpose": "停约0.3秒看清边沿再下"
+    },
+    {
+     "frame": 150,
+     "name": "左膝弯曲放低身体，右脚前掌落到第二级",
+     "support": [
+      "left-foot@landing",
+      "right-foot@stair-2"
+     ],
+     "pelvis": [
+      0,
+      1.29,
+      0.92
+     ],
+     "yawDegrees": 180,
+     "move": "walk",
+     "role": "contact",
+     "purpose": "身体由还在高处的左腿放下来"
+    },
+    {
+     "frame": 166,
+     "name": "右膝弯曲放低身体，左脚落到第一级",
+     "support": [
+      "right-foot@stair-2",
+      "left-foot@stair-1"
+     ],
+     "pelvis": [
+      0,
+      1.12,
+      0.62
+     ],
+     "yawDegrees": 180,
+     "move": "walk",
+     "role": "contact",
+     "purpose": "下楼比上楼快一点"
+    },
+    {
+     "frame": 182,
+     "name": "左膝弯曲，右脚落到地面",
+     "support": [
+      "left-foot@stair-1",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.33
+     ],
+     "yawDegrees": 180,
+     "move": "walk",
+     "role": "contact",
+     "purpose": "到平地这一下膝要再软一点"
+    },
+    {
+     "frame": 198,
+     "name": "左脚落地并拢，站直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.1
+     ],
+     "yawDegrees": 180,
+     "role": "end",
+     "purpose": "站稳作结"
+    }
+   ],
+   "after": "背对楼梯站在最下面一级前约0.2米，双脚在地，可以继续往前走",
+   "mistakes": [
+    "骨盆平着往前移，没有一级一级升高",
+    "双脚钉在平台上，身体却转了半圈",
+    "下楼时膝不弯，身体一级一级往下掉",
+    "下楼前没有低头看边沿的一拍",
+    "两只脚在同一帧换台阶",
+    "骨盆比承重脚高出1米以上，后脚其实已经悬空"
+   ],
+   "variants": [
+    "扶栏杆：手沿栏杆滑着走，不要每级换握",
+    "抱着东西看不见脚：脚尖先探到边沿再踩实",
+    "年长或很累：每级两脚并齐再上下一级",
+    "上楼每步约0.65秒，赶时间约0.4秒"
+   ]
+  },
+  {
+   "id": "wall-vault-one-hand",
+   "title": "单手撑矮墙翻越（腰高）",
+   "aliases": [
+    "翻矮墙",
+    "单手翻墙",
+    "撑墙翻越",
+    "vault over a wall",
+    "one hand vault",
+    "speed vault",
+    "翻栏杆"
+   ],
+   "types": [
+    "burst",
+    "locomotion"
+   ],
+   "frames": 66,
+   "needs": [
+    "矮墙约1.0米高、0.3米厚，墙顶平整能撑；本配方里墙在 z 4.65 到 4.95",
+    "助跑至少4米，速度约4米每秒，墙后落点看得见",
+    "右手撑墙就用右脚起跳，双腿从身体左侧过墙",
+    "最后一步落在墙前约0.9米"
+   ],
+   "objects": [
+    {
+     "name": "wall",
+     "size": "厚 0.3 m 长 4 m",
+     "height": "1.0 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "助跑，左脚着地",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "run",
+     "role": "start",
+     "purpose": "眼睛看墙顶要撑的位置"
+    },
+    {
+     "frame": 10,
+     "name": "右脚着地",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.3
+     ],
+     "move": "run",
+     "role": "breakdown",
+     "purpose": "速度约4米每秒"
+    },
+    {
+     "frame": 20,
+     "name": "左脚着地，身体略放低",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      2.55
+     ],
+     "move": "run",
+     "role": "anticipation",
+     "purpose": "为起跳留出蹬腿的余地"
+    },
+    {
+     "frame": 28,
+     "name": "右脚踩在墙前约0.9米，膝弯曲",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      3.5
+     ],
+     "move": "jump",
+     "role": "anticipation",
+     "purpose": "起跳脚和撑墙手在同一侧"
+    },
+    {
+     "frame": 33,
+     "name": "右脚蹬直离地，左腿向左前方高踢，右手伸向墙顶",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.05,
+      1.02,
+      4.0
+     ],
+     "move": "jump",
+     "role": "release",
+     "purpose": "外侧的左腿先过"
+    },
+    {
+     "frame": 37,
+     "name": "右手撑住墙顶，身体向右侧倾，左腿已在墙顶上方",
+     "support": [
+      "right-hand@wall"
+     ],
+     "pelvis": [
+      0.1,
+      1.22,
+      4.42
+     ],
+     "move": "jump",
+     "role": "contact",
+     "purpose": "脚离地后约0.15秒手到位"
+    },
+    {
+     "frame": 41,
+     "name": "骨盆从手的左侧越过墙顶，右腿收膝跟着过墙",
+     "support": [
+      "right-hand@wall"
+     ],
+     "pelvis": [
+      0.11,
+      1.3,
+      4.84
+     ],
+     "move": "jump",
+     "role": "peak",
+     "purpose": "双腿都在手的左边，不穿过手臂"
+    },
+    {
+     "frame": 46,
+     "name": "右手向后推离墙顶，身体回正，右脚往下找地面",
+     "support": [],
+     "pelvis": [
+      0.1,
+      1.17,
+      5.36
+     ],
+     "move": "jump",
+     "role": "release",
+     "purpose": "手在墙上总共约0.2秒"
+    },
+    {
+     "frame": 51,
+     "name": "右脚先落地，膝弯曲缓冲，上身前倾",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.08,
+      0.95,
+      5.88
+     ],
+     "move": "run",
+     "role": "settle",
+     "purpose": "内侧的右脚先落，落点在墙后约1米"
+    },
+    {
+     "frame": 59,
+     "name": "左脚接着落地，顺势跑出去",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.05,
+      0.96,
+      6.72
+     ],
+     "role": "end",
+     "purpose": "速度没有断"
+    }
+   ],
+   "after": "在墙后继续向前跑，左脚刚着地，双手自由",
+   "mistakes": [
+    "右手撑墙却用左脚起跳，右腿被自己的手臂挡住",
+    "双腿从撑墙手的同一侧穿过去",
+    "手撑住后全身停住，速度丢光",
+    "手比骨盆晚到墙，或者手一直不松",
+    "起跳太近，膝盖撞墙",
+    "落地后立刻站直，没有往前的下一步"
+   ],
+   "variants": [
+    "用左手撑：整个动作左右互换",
+    "走过去翻：双手撑墙，先骑坐到墙顶，再把另一条腿带过去，约3到5秒",
+    "墙超过胸口高：改用撑上平台的做法"
+   ]
+  },
+  {
+   "id": "mantle-chest-high-ledge",
+   "title": "双手撑上胸高的平台",
+   "aliases": [
+    "爬上平台",
+    "翻上高台",
+    "撑上平台",
+    "爬上1.3米高台",
+    "mantle onto a ledge",
+    "climb onto a ledge",
+    "climb up a chest high wall"
+   ],
+   "types": [
+    "functional",
+    "everyday",
+    "transition"
+   ],
+   "frames": 136,
+   "needs": [
+    "平台顶面约1.3米高，比肩低一点，顶面至少0.8米深",
+    "面向平台，脚尖离墙面约0.2米（墙面在 z 0.45），双手空着",
+    "顶面靠边处干净，没有挡住双手的东西"
+   ],
+   "objects": [
+    {
+     "name": "ledge-top",
+     "size": "顶面 宽 2 m 深 1 m",
+     "height": "1.30 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "面向平台站稳，目光落在台面要撑的位置",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "先看手放哪里"
+    },
+    {
+     "frame": 12,
+     "name": "双手掌心按在台面边沿内侧，与肩同宽",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.05
+     ],
+     "contacts": [
+      "left-hand@ledge-top",
+      "right-hand@ledge-top"
+     ],
+     "role": "contact",
+     "purpose": "掌心朝下撑，不是用手指吊着"
+    },
+    {
+     "frame": 25,
+     "name": "屈膝下蹲，双手留在台面上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.72,
+      0.0
+     ],
+     "contacts": [
+      "left-hand@ledge-top",
+      "right-hand@ledge-top"
+     ],
+     "role": "anticipation",
+     "purpose": "蹲下是为了跳，手不离开台面"
+    },
+    {
+     "frame": 34,
+     "name": "双腿蹬直，脚尖快要离地，双臂开始往下压",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      1.0,
+      0.07
+     ],
+     "contacts": [
+      "left-hand@ledge-top",
+      "right-hand@ledge-top"
+     ],
+     "move": "jump",
+     "role": "breakdown",
+     "purpose": "腿先发力，手臂接着"
+    },
+    {
+     "frame": 45,
+     "name": "双臂撑直，胯部贴着台沿，双脚悬空",
+     "support": [
+      "left-hand@ledge-top",
+      "right-hand@ledge-top"
+     ],
+     "pelvis": [
+      0,
+      1.38,
+      0.3
+     ],
+     "role": "peak",
+     "purpose": "体重全在两只手上，肩在手的正上方"
+    },
+    {
+     "frame": 56,
+     "name": "重心移向左手，右腿从侧面抬高",
+     "support": [
+      "left-hand@ledge-top",
+      "right-hand@ledge-top"
+     ],
+     "pelvis": [
+      0.07,
+      1.43,
+      0.27
+     ],
+     "role": "breakdown",
+     "purpose": "抬哪条腿，重心就先去对侧的手"
+    },
+    {
+     "frame": 67,
+     "name": "右脚踩上台面，落在右手外侧",
+     "support": [
+      "left-hand@ledge-top",
+      "right-hand@ledge-top",
+      "right-foot@ledge-top"
+     ],
+     "pelvis": [
+      0.04,
+      1.48,
+      0.33
+     ],
+     "role": "contact",
+     "purpose": "三点在台面上"
+    },
+    {
+     "frame": 80,
+     "name": "重心前移到右脚，右腿和双臂一起把臀部送高",
+     "support": [
+      "left-hand@ledge-top",
+      "right-hand@ledge-top",
+      "right-foot@ledge-top"
+     ],
+     "pelvis": [
+      -0.05,
+      1.64,
+      0.36
+     ],
+     "role": "breakdown",
+     "purpose": "左腿跟着收上来"
+    },
+    {
+     "frame": 91,
+     "name": "左脚也踩上台面，成深蹲，双手还按着",
+     "support": [
+      "right-foot@ledge-top",
+      "left-foot@ledge-top"
+     ],
+     "pelvis": [
+      -0.06,
+      1.68,
+      0.4
+     ],
+     "contacts": [
+      "left-hand@ledge-top",
+      "right-hand@ledge-top"
+     ],
+     "role": "contact",
+     "purpose": "双脚都踩实，手才可以离开"
+    },
+    {
+     "frame": 101,
+     "name": "双手离开台面，保持深蹲，上身抬起",
+     "support": [
+      "right-foot@ledge-top",
+      "left-foot@ledge-top"
+     ],
+     "pelvis": [
+      -0.08,
+      1.74,
+      0.46
+     ],
+     "role": "release",
+     "purpose": "重量已经全在脚上"
+    },
+    {
+     "frame": 110,
+     "name": "双腿往上蹬，臀部离开脚跟，上身随后立起",
+     "support": [
+      "right-foot@ledge-top",
+      "left-foot@ledge-top"
+     ],
+     "pelvis": [
+      -0.11,
+      2.02,
+      0.56
+     ],
+     "role": "breakdown",
+     "purpose": "重心一直在脚掌上方，不往后坐"
+    },
+    {
+     "frame": 122,
+     "name": "双腿伸直，在平台上站稳",
+     "support": [
+      "right-foot@ledge-top",
+      "left-foot@ledge-top"
+     ],
+     "pelvis": [
+      -0.12,
+      2.25,
+      0.62
+     ],
+     "role": "end",
+     "purpose": "目光抬起看前方"
+    }
+   ],
+   "after": "站在1.3米高的平台上，双脚离边沿约0.15米，双手空着，面向前方",
+   "mistakes": [
+    "没有撑直手臂，身体就平移到台面上",
+    "双脚还没踩稳，双手就离开台面",
+    "右脚抬起时重心还在右边，身体会歪倒",
+    "从深蹲一帧变成站直",
+    "骨盆已过台沿，脚还留在墙下的地面上"
+   ],
+   "variants": [
+    "力气不够：先用一侧膝盖跪上台面，再换成脚",
+    "手臂弱时：一只脚先蹬住墙面借力",
+    "平台高过头顶：先跳起抓沿吊住，再引体，做法完全不同",
+    "台面湿滑：手按住后多停一拍再跳"
+   ]
+  },
+  {
+   "id": "gap-jump-running",
+   "title": "助跑跳过一条沟",
+   "aliases": [
+    "跳过缺口",
+    "跳沟",
+    "跳过去",
+    "跳过水沟",
+    "jump across a gap",
+    "running jump over gap",
+    "leap over a gap"
+   ],
+   "types": [
+    "burst",
+    "locomotion"
+   ],
+   "frames": 72,
+   "needs": [
+    "缺口约1.4米宽，两侧同高；本配方里沟在 z 3.65 到 5.05",
+    "助跑至少3米，速度约3.7米每秒",
+    "右脚起跳、左脚落地，落点看得见并且平整"
+   ],
+   "objects": [
+    {
+     "name": "far-side",
+     "size": "对岸 长 3 m 以上",
+     "height": "0 m，与近岸同高"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "助跑，左脚着地，眼睛看对岸落点",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "run",
+     "role": "start",
+     "purpose": "先有速度"
+    },
+    {
+     "frame": 9,
+     "name": "右脚着地",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.1
+     ],
+     "move": "run",
+     "role": "breakdown",
+     "purpose": "保持速度，不要踮小碎步"
+    },
+    {
+     "frame": 18,
+     "name": "左脚着地，身体略放低",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      2.15
+     ],
+     "move": "run",
+     "role": "anticipation",
+     "purpose": "倒数第二步稍长稍低"
+    },
+    {
+     "frame": 26,
+     "name": "右脚踩在沟边内侧，膝微屈",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      3.12
+     ],
+     "move": "jump",
+     "role": "contact",
+     "purpose": "脚尖几乎到沟沿，但整只脚都踩在地上"
+    },
+    {
+     "frame": 31,
+     "name": "右腿完全蹬直，左膝提到腰高，双臂上摆",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      1.02,
+      3.65
+     ],
+     "move": "jump",
+     "role": "release",
+     "purpose": "离地前的最后一帧"
+    },
+    {
+     "frame": 37,
+     "name": "腾空最高点，左腿伸向前，右腿拖在后",
+     "support": [],
+     "pelvis": [
+      0,
+      1.22,
+      4.33
+     ],
+     "move": "jump",
+     "role": "peak",
+     "purpose": "骨盆升高约0.2米，从离地到最高约0.2秒"
+    },
+    {
+     "frame": 44,
+     "name": "左脚先落在对岸",
+     "support": [
+      "left-foot@far-side"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      5.12
+     ],
+     "move": "run",
+     "role": "contact",
+     "purpose": "落点离对岸边沿约0.4米，单脚先着地"
+    },
+    {
+     "frame": 49,
+     "name": "左膝弯曲缓冲，上身前倾，右腿往前跟",
+     "support": [
+      "left-foot@far-side"
+     ],
+     "pelvis": [
+      0,
+      0.87,
+      5.65
+     ],
+     "move": "run",
+     "role": "settle",
+     "purpose": "骨盆继续往下沉几厘米再起来"
+    },
+    {
+     "frame": 56,
+     "name": "右脚落地，继续往前跑",
+     "support": [
+      "right-foot@far-side"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      6.4
+     ],
+     "move": "run",
+     "role": "breakdown",
+     "purpose": "速度没有断"
+    },
+    {
+     "frame": 65,
+     "name": "左脚落地，跑姿恢复",
+     "support": [
+      "left-foot@far-side"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      7.4
+     ],
+     "role": "end",
+     "purpose": "可以接着跑，也可以用几小步停下"
+    }
+   ],
+   "after": "在对岸继续向前跑，左脚刚着地",
+   "mistakes": [
+    "脚刚踩下就离地，没有蹬直的姿态",
+    "腾空只有一两帧",
+    "空中走的速度比助跑还快",
+    "双脚并拢落地，像立定跳远",
+    "落地那一帧就冻住",
+    "起跳脚踩在沟沿外面"
+   ],
+   "variants": [
+    "沟更宽：助跑更快更长，不只是跳得更高",
+    "对岸更低：腾空更长，缓冲更深",
+    "原地跳：双脚下蹲摆臂起跳，双脚落地，最多跳过约1.5米",
+    "窄沟约0.8米：走着跨过去即可，不用助跑"
+   ]
+  },
+  {
+   "id": "drop-from-2m",
+   "title": "从两米高的平台跳下",
+   "aliases": [
+    "跳下平台",
+    "从高处跳下",
+    "跳下来",
+    "跳下高台",
+    "jump down from a platform",
+    "jump off a ledge",
+    "drop from height"
+   ],
+   "types": [
+    "burst",
+    "functional"
+   ],
+   "frames": 112,
+   "needs": [
+    "平台约2.0米高（边沿在 z 0.2），落点平整，离平台边约0.7米",
+    "先低头看清落点再动",
+    "双手空着，穿能屈踝的鞋"
+   ],
+   "objects": [
+    {
+     "name": "platform",
+     "size": "宽 2 m 深 2 m",
+     "height": "2.0 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在平台边，脚尖到沿，低头看落点",
+     "support": [
+      "left-foot@platform",
+      "right-foot@platform"
+     ],
+     "pelvis": [
+      0,
+      2.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "先看清落点"
+    },
+    {
+     "frame": 14,
+     "name": "屈膝放低身体，双臂向后",
+     "support": [
+      "left-foot@platform",
+      "right-foot@platform"
+     ],
+     "pelvis": [
+      0,
+      2.72,
+      -0.03
+     ],
+     "role": "anticipation",
+     "purpose": "放低一点，落差也小一点"
+    },
+    {
+     "frame": 22,
+     "name": "身体前送，脚尖最后离开平台边",
+     "support": [
+      "left-foot@platform",
+      "right-foot@platform"
+     ],
+     "pelvis": [
+      0,
+      2.93,
+      0.2
+     ],
+     "move": "fall",
+     "role": "release",
+     "purpose": "往前送，不往上跳"
+    },
+    {
+     "frame": 32,
+     "name": "空中下落，双脚在身体下方，眼看地面，双臂张开",
+     "support": [],
+     "pelvis": [
+      0,
+      2.54,
+      0.48
+     ],
+     "move": "fall",
+     "role": "peak",
+     "purpose": "越落越快，间距一帧比一帧大"
+    },
+    {
+     "frame": 42,
+     "name": "前脚掌同时着地，膝已经微弯",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0.75
+     ],
+     "role": "contact",
+     "purpose": "离开平台到着地约0.65秒"
+    },
+    {
+     "frame": 45,
+     "name": "脚跟落下，膝和髋快速弯曲",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.66,
+      0.74
+     ],
+     "role": "settle",
+     "purpose": "撞击后三帧就降掉三十厘米"
+    },
+    {
+     "frame": 49,
+     "name": "蹲到最低，上身前倾，双手撑一下地",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.46,
+      0.7
+     ],
+     "contacts": [
+      "left-hand@ground",
+      "right-hand@ground"
+     ],
+     "role": "settle",
+     "purpose": "手帮着吸掉最后一点冲力"
+    },
+    {
+     "frame": 64,
+     "name": "停在低位，双手离地",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.48,
+      0.7
+     ],
+     "role": "hold",
+     "purpose": "停约半秒，确认站得住"
+    },
+    {
+     "frame": 80,
+     "name": "起身到一半",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.75,
+      0.74
+     ],
+     "role": "breakdown",
+     "purpose": "腿先伸，上身随后立起"
+    },
+    {
+     "frame": 98,
+     "name": "站直，抬头看前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.82
+     ],
+     "role": "end",
+     "purpose": "重心回到两脚中间"
+    }
+   ],
+   "after": "在落点站直，双脚在地，双手自由",
+   "mistakes": [
+    "膝盖笔直落地",
+    "着地后一直慢慢往下蹲，像没有冲力",
+    "着地后立刻弹起站直",
+    "下落匀速，没有越落越快",
+    "从两米高跳下只微微屈膝",
+    "先往上高高跳起再落，落差白白变大"
+   ],
+   "variants": [
+    "先坐到边沿再滑下，或者吊住边沿再松手，落差能小很多，普通人更常这样做",
+    "1米高：蹲得浅，手不用碰地，约0.45秒落地",
+    "往前的速度大：着地后接前滚翻或再跑两步",
+    "年长或负重：不跳，转身面向平台爬下来"
+   ]
+  },
+  {
+   "id": "sprint-start-and-stop",
+   "title": "站立起跑冲刺再急停",
+   "aliases": [
+    "起跑冲刺",
+    "冲刺急停",
+    "急停",
+    "跑起来再停",
+    "standing start sprint",
+    "sprint and stop",
+    "start running then stop"
+   ],
+   "types": [
+    "burst",
+    "locomotion"
+   ],
+   "frames": 124,
+   "needs": [
+    "前方至少12米直道",
+    "前后站姿：右脚在前、左脚在后，重心偏前脚",
+    "跑之前先定好停在哪里，刹车要留约3.5米"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "前后站立，右脚在前，左脚在后，膝微屈",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "准备"
+    },
+    {
+     "frame": 10,
+     "name": "重心压到前脚上方，上身前倾，后脚跟抬起",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.86,
+      0.12
+     ],
+     "move": "run",
+     "role": "anticipation",
+     "purpose": "先倒向前方，腿再追上去"
+    },
+    {
+     "frame": 20,
+     "name": "左脚迈出第一步着地，步子短",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.89,
+      0.6
+     ],
+     "move": "run",
+     "role": "contact",
+     "purpose": "第一步只有约0.6到0.7米"
+    },
+    {
+     "frame": 30,
+     "name": "右脚第二步着地，上身仍前倾",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.91,
+      1.35
+     ],
+     "move": "run",
+     "role": "contact",
+     "purpose": "脚落在身体下方附近，往后蹬"
+    },
+    {
+     "frame": 39,
+     "name": "左脚第三步着地",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      2.35
+     ],
+     "move": "run",
+     "role": "contact",
+     "purpose": "步子一步比一步长"
+    },
+    {
+     "frame": 47,
+     "name": "右脚第四步着地",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      3.5
+     ],
+     "move": "run",
+     "role": "contact",
+     "purpose": "每步约0.27秒"
+    },
+    {
+     "frame": 55,
+     "name": "左脚第五步着地，上身渐渐立起",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      4.85
+     ],
+     "move": "run",
+     "role": "contact",
+     "purpose": "步长约1.4米"
+    },
+    {
+     "frame": 63,
+     "name": "右脚第六步着地，这次冲刺的最高速",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      6.4
+     ],
+     "move": "run",
+     "role": "peak",
+     "purpose": "约5.8米每秒，还没到个人极限"
+    },
+    {
+     "frame": 71,
+     "name": "左脚伸到身体前方着地刹车，上身后仰",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      7.75
+     ],
+     "move": "run",
+     "role": "contact",
+     "purpose": "刹车脚落在重心前约0.4米"
+    },
+    {
+     "frame": 79,
+     "name": "右脚也落在身前，膝更屈，重心更低",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.85,
+      8.8
+     ],
+     "move": "run",
+     "role": "contact",
+     "purpose": "一步减掉一部分速度"
+    },
+    {
+     "frame": 88,
+     "name": "左脚短步再刹一次",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.85,
+      9.5
+     ],
+     "move": "run",
+     "role": "contact",
+     "purpose": "步子越来越短"
+    },
+    {
+     "frame": 98,
+     "name": "右脚小步并上，双膝仍屈，身体还往前晃一下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.88,
+      9.75
+     ],
+     "role": "settle",
+     "purpose": "惯性还在，需要这一小步"
+    },
+    {
+     "frame": 114,
+     "name": "站直，胸口起伏，双臂放松",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      9.78
+     ],
+     "role": "end",
+     "purpose": "停稳后才立起来"
+    }
+   ],
+   "after": "在约10米处站稳，双脚在地，还在喘气，可以转身或走开",
+   "mistakes": [
+    "第一步就是大步，身体直立",
+    "一步从站立到全速",
+    "全速下一步就钉住",
+    "刹车脚落在身体正下方，人会往前栽",
+    "停下那一帧立刻笔直不动"
+   ],
+   "variants": [
+    "只冲3到4步：最高速约4.5米每秒，刹车两步即可",
+    "地面湿滑：步子更短更密，刹车距离加长",
+    "真正冲到个人最高速要二三十米"
+   ]
+  },
+  {
+   "id": "turn-around-while-walking",
+   "title": "边走边转身折返",
+   "aliases": [
+    "走着转身",
+    "转身往回走",
+    "掉头往回走",
+    "掉头",
+    "turn around while walking",
+    "u-turn walking",
+    "walk and turn back"
+   ],
+   "types": [
+    "everyday",
+    "locomotion"
+   ],
+   "frames": 104,
+   "needs": [
+    "正在正常行走，左脚支撑",
+    "向左转，左边有约1米空间",
+    "先有转身的理由：想起东西、被叫住、路不通"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "向前走，左脚支撑",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "start",
+     "purpose": "已经在走"
+    },
+    {
+     "frame": 15,
+     "name": "右脚落地，步子变短，头和视线已转向左后方",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0.5
+     ],
+     "yawDegrees": 10,
+     "move": "walk",
+     "role": "anticipation",
+     "purpose": "眼先转，头跟着，脚最后"
+    },
+    {
+     "frame": 30,
+     "name": "左脚落地，脚尖朝左打开，胸和骨盆开始转",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.06,
+      0.97,
+      0.8
+     ],
+     "yawDegrees": 50,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "内侧脚先把方向打开"
+    },
+    {
+     "frame": 44,
+     "name": "右脚沿外侧弧线绕过来落地，脚尖朝左后",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.25,
+      0.96,
+      0.95
+     ],
+     "yawDegrees": 110,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "外侧脚走的路最长"
+    },
+    {
+     "frame": 58,
+     "name": "左脚落地，身体差不多朝回走的方向",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.46,
+      0.97,
+      0.8
+     ],
+     "yawDegrees": 160,
+     "move": "walk",
+     "role": "contact",
+     "purpose": "身体略向左倾"
+    },
+    {
+     "frame": 72,
+     "name": "右脚落地，面朝来路",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.52,
+      0.98,
+      0.4
+     ],
+     "yawDegrees": 180,
+     "move": "walk",
+     "role": "settle",
+     "purpose": "步子开始变长"
+    },
+    {
+     "frame": 87,
+     "name": "左脚落地，步幅和摆臂恢复正常",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.52,
+      0.98,
+      -0.2
+     ],
+     "yawDegrees": 180,
+     "role": "end",
+     "purpose": "走回去的节奏和来时一样"
+    }
+   ],
+   "after": "面朝来路，左脚刚落地，继续往回走",
+   "mistakes": [
+    "身体一帧转180度",
+    "头不动，身体先转",
+    "双脚交叉：向左转却先把右脚横到左脚前面卡住",
+    "像原地立正向后转，脚步停了",
+    "转完定住，没有继续走"
+   ],
+   "variants": [
+    "赶路：弧线更大，步子不缩短",
+    "走廊很窄：先停半拍，原地三小步转过来",
+    "提着重物：转得慢，东西往外侧甩一点",
+    "向右转：左右互换，右脚先打开"
+   ]
+  },
+  {
+   "id": "crawl-under-low-bar",
+   "title": "双手双膝爬过低杆",
+   "aliases": [
+    "爬过去",
+    "钻过低杆",
+    "爬行",
+    "从杆下爬过",
+    "crawl under a bar",
+    "crawl under",
+    "hands and knees crawl"
+   ],
+   "types": [
+    "functional",
+    "locomotion"
+   ],
+   "frames": 156,
+   "needs": [
+    "横杆约0.8米高，杆前后各有1米空地",
+    "站在杆前约0.75米，面向杆",
+    "双手空着，背包先摘下或推到前面"
+   ],
+   "objects": [
+    {
+     "name": "bar",
+     "size": "横杆 直径 5 cm 宽 2 m",
+     "height": "0.80 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在杆前，低头看杆下的空间",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "start",
+     "purpose": "先看过不过得去"
+    },
+    {
+     "frame": 12,
+     "name": "右脚向后撤一步，双膝开始弯",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.82,
+      -0.1
+     ],
+     "move": "walk",
+     "role": "anticipation",
+     "purpose": "跪下之前先把脚分开，不会直直往下坐"
+    },
+    {
+     "frame": 24,
+     "name": "右膝跪地，左脚还踩在前面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.5,
+      -0.12
+     ],
+     "role": "breakdown",
+     "purpose": "右脚一侧由膝和脚尖着地"
+    },
+    {
+     "frame": 34,
+     "name": "双手先后撑到身前地面，头已低于杆",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.48,
+      -0.08
+     ],
+     "contacts": [
+      "left-hand@ground",
+      "right-hand@ground"
+     ],
+     "role": "contact",
+     "purpose": "手落稳再收另一条腿"
+    },
+    {
+     "frame": 45,
+     "name": "左膝也收到后面跪下，成双手双膝着地",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "left-hand@ground",
+      "right-hand@ground"
+     ],
+     "pelvis": [
+      0,
+      0.47,
+      0.0
+     ],
+     "move": "walk",
+     "role": "settle",
+     "purpose": "背放平，头不抬起来"
+    },
+    {
+     "frame": 57,
+     "name": "右手和左膝往前移，左手和右膝撑着",
+     "support": [
+      "left-hand@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.46,
+      0.14
+     ],
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "对角的手和膝一组，手略早一点离地"
+    },
+    {
+     "frame": 69,
+     "name": "右手和左膝落地，左手和右膝往前移，头过杆下",
+     "support": [
+      "right-hand@ground",
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.46,
+      0.34
+     ],
+     "move": "walk",
+     "role": "contact",
+     "purpose": "头低着，后脑勺离杆还有几厘米"
+    },
+    {
+     "frame": 81,
+     "name": "左手和右膝落地，另一组往前移，肩背过杆下",
+     "support": [
+      "left-hand@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.46,
+      0.56
+     ],
+     "move": "walk",
+     "role": "contact",
+     "purpose": "一次往前约0.2米"
+    },
+    {
+     "frame": 93,
+     "name": "右手和左膝落地，另一组往前移，臀部到杆下",
+     "support": [
+      "right-hand@ground",
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.46,
+      0.78
+     ],
+     "move": "walk",
+     "role": "contact",
+     "purpose": "臀部不能先翘起来"
+    },
+    {
+     "frame": 105,
+     "name": "左手和右膝落地，臀部已过杆，小腿还在杆下",
+     "support": [
+      "left-hand@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.46,
+      1.0
+     ],
+     "move": "walk",
+     "role": "contact",
+     "purpose": "这时还不能起身"
+    },
+    {
+     "frame": 118,
+     "name": "左脚踩到身前，上身立起，右膝还跪着",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.52,
+      1.14
+     ],
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "背已离开杆约0.3米，才抬头立身"
+    },
+    {
+     "frame": 128,
+     "name": "左腿蹬起，手按一下左膝，右脚离地跟上来",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.02,
+      0.78,
+      1.3
+     ],
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "重量在左脚，右小腿从杆下抽出来"
+    },
+    {
+     "frame": 144,
+     "name": "双脚并拢站直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.42
+     ],
+     "role": "end",
+     "purpose": "站稳作结"
+    }
+   ],
+   "after": "站在杆后约0.7米，面向前方，杆在身后",
+   "mistakes": [
+    "从站立直接趴到杆下，没有跪和撑手",
+    "同侧的手和膝一起动，身体左右摇",
+    "爬到一半臀部翘高，撞到杆",
+    "头刚过杆就抬头，背还在杆下",
+    "手留在原地，身体已经爬过去"
+   ],
+   "variants": [
+    "杆更低，约0.5米：改成匍匐，前臂和胸腹贴地",
+    "杆约1.2米：屈膝弯腰走过去，不用手",
+    "小心的人：一次只动一个肢体，慢一半"
+   ]
+  },
+  {
+   "id": "trip-fall-forward-and-get-up",
+   "title": "绊倒向前摔再爬起来",
+   "aliases": [
+    "被绊倒",
+    "向前摔倒",
+    "摔倒爬起",
+    "绊倒",
+    "trip and fall",
+    "trip over something",
+    "trip and get up"
+   ],
+   "types": [
+    "everyday",
+    "functional"
+   ],
+   "frames": 166,
+   "needs": [
+    "正常走路，眼睛没有看脚下",
+    "约0.12米高的障碍横在路上，本配方里在 z 0.42",
+    "前方2米内没有硬物"
+   ],
+   "objects": [
+    {
+     "name": "obstacle",
+     "size": "长条 宽 10 cm",
+     "height": "0.12 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "向前走，左脚支撑，右脚往前摆",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "start",
+     "purpose": "平常走路，没有预感"
+    },
+    {
+     "frame": 7,
+     "name": "右脚尖钩到障碍停住，上身继续往前",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.96,
+      0.3
+     ],
+     "contacts": [
+      "right-foot@obstacle"
+     ],
+     "move": "fall",
+     "role": "contact",
+     "purpose": "脚停了，身体没停"
+    },
+    {
+     "frame": 13,
+     "name": "右脚甩过障碍落地，步子太短，上身前倾约30度",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      0.6
+     ],
+     "move": "fall",
+     "role": "breakdown",
+     "purpose": "第一步没追上重心"
+    },
+    {
+     "frame": 19,
+     "name": "左脚再抢一小步，落在身体后方，双手伸向前",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.76,
+      0.94
+     ],
+     "move": "fall",
+     "role": "breakdown",
+     "purpose": "重心已经冲过脚，救不回来"
+    },
+    {
+     "frame": 25,
+     "name": "双手先触地，肘微屈，膝盖跟着碰地",
+     "support": [
+      "left-hand@ground",
+      "right-hand@ground"
+     ],
+     "pelvis": [
+      0,
+      0.45,
+      1.36
+     ],
+     "move": "fall",
+     "role": "contact",
+     "purpose": "手先到，脸转向一侧"
+    },
+    {
+     "frame": 30,
+     "name": "肘弯曲卸力，胸、腹、骨盆依次着地，整个人趴下",
+     "support": [
+      "left-hand@ground",
+      "right-hand@ground",
+      "pelvis@ground",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.14,
+      1.69
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "手和骨盆着地只差几帧"
+    },
+    {
+     "frame": 58,
+     "name": "趴着不动，喘一口气，再抬头看",
+     "support": [
+      "left-hand@ground",
+      "right-hand@ground",
+      "pelvis@ground",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.14,
+      1.69
+     ],
+     "role": "hold",
+     "purpose": "愣约一秒，才想起要起来"
+    },
+    {
+     "frame": 80,
+     "name": "双手在胸旁撑起上身，臀往后收，变成双手双膝着地",
+     "support": [
+      "left-hand@ground",
+      "right-hand@ground",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.46,
+      1.38
+     ],
+     "role": "breakdown",
+     "purpose": "先撑起，膝才收得到身下"
+    },
+    {
+     "frame": 92,
+     "name": "重心移到双手和左膝，右脚离地往前收",
+     "support": [
+      "left-hand@ground",
+      "right-hand@ground",
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.5,
+      1.4
+     ],
+     "role": "breakdown",
+     "purpose": "一次只动一个肢体"
+    },
+    {
+     "frame": 102,
+     "name": "右脚掌踩到右手后面，右膝竖起",
+     "support": [
+      "left-hand@ground",
+      "right-hand@ground",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.01,
+      0.5,
+      1.47
+     ],
+     "role": "contact",
+     "purpose": "接下来靠这条腿站"
+    },
+    {
+     "frame": 111,
+     "name": "左手离地，上身开始立起",
+     "support": [
+      "right-hand@ground",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.5,
+      1.52
+     ],
+     "role": "release",
+     "purpose": "一次离开一只手"
+    },
+    {
+     "frame": 120,
+     "name": "右手离地按在右膝上，成单膝跪",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      1.5
+     ],
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "重量到了右脚和左膝"
+    },
+    {
+     "frame": 136,
+     "name": "右腿蹬起，左脚往前收",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.03,
+      0.86,
+      1.66
+     ],
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "手撑一下膝盖借力"
+    },
+    {
+     "frame": 150,
+     "name": "双脚站稳，低头看手掌，再回头看绊到的东西",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      1.74
+     ],
+     "role": "end",
+     "purpose": "摔过的人不会若无其事地走开"
+    }
+   ],
+   "after": "站在障碍前方约1.3米处，面朝前，双手空着，可以拍掉灰尘再走",
+   "mistakes": [
+    "绊到后没有抢步，直挺挺往前倒",
+    "障碍停住的是脚，上身却也停了一下",
+    "趴在地上膝盖直接收到胸下，没有先撑起来",
+    "着地后立刻弹起",
+    "手和骨盆同一帧着地"
+   ],
+   "variants": [
+    "救回来了：第二步迈得更大，落在重心前面，再踉跄两步站住",
+    "手里拿着东西：往往舍不得松手，用前臂和肩着地",
+    "年长者：趴得更久，先翻身坐起再找东西扶"
+   ]
+  },
+  {
+   "id": "slip-backwards",
+   "title": "脚下一滑向后摔倒",
+   "aliases": [
+    "滑倒",
+    "滑一跤",
+    "向后摔",
+    "踩滑摔倒",
+    "slip and fall backward",
+    "slip on wet floor",
+    "fall backward"
+   ],
+   "types": [
+    "everyday",
+    "functional"
+   ],
+   "frames": 132,
+   "needs": [
+    "正常步行，没有注意到地面湿滑",
+    "湿滑区约1米长，在右脚下一步的位置",
+    "身后和两侧没有桌角"
+   ],
+   "objects": [
+    {
+     "name": "wet-patch",
+     "size": "1.0 x 1.0 m",
+     "height": "0 m，地面"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "向前走，左脚支撑，右脚往前摆",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "start",
+     "purpose": "平常走路"
+    },
+    {
+     "frame": 7,
+     "name": "右脚跟落在湿处",
+     "support": [
+      "left-foot@ground",
+      "right-foot@wet-patch"
+     ],
+     "pelvis": [
+      0,
+      0.94,
+      0.29
+     ],
+     "move": "fall",
+     "role": "contact",
+     "purpose": "重量正要压过去"
+    },
+    {
+     "frame": 13,
+     "name": "右脚往前滑走，左膝弯下去，双臂向两侧甩起",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.87,
+      0.46
+     ],
+     "move": "fall",
+     "role": "breakdown",
+     "purpose": "脚比身体跑得快，上身还没倒"
+    },
+    {
+     "frame": 20,
+     "name": "左脚也离开地面，双脚都到了身前，上身后仰，手往后找地",
+     "support": [],
+     "pelvis": [
+      0,
+      0.69,
+      0.64
+     ],
+     "move": "fall",
+     "role": "breakdown",
+     "purpose": "没有东西托着身体了"
+    },
+    {
+     "frame": 28,
+     "name": "臀部着地，双手几乎同时拍到身后地面",
+     "support": [
+      "pelvis@ground",
+      "left-hand@ground",
+      "right-hand@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      0.84
+     ],
+     "move": "fall",
+     "role": "contact",
+     "purpose": "从打滑到臀部着地约0.7秒"
+    },
+    {
+     "frame": 34,
+     "name": "背跟着滚到地上，下巴收紧，双腿还翘着",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      0.92
+     ],
+     "move": "fall",
+     "role": "settle",
+     "purpose": "身体仍往前溜一点，后脑勺不碰地"
+    },
+    {
+     "frame": 44,
+     "name": "双脚落回地面，膝盖弯着，仰面躺平",
+     "support": [
+      "pelvis@ground",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      0.94
+     ],
+     "role": "settle",
+     "purpose": "腿最后才落下来"
+    },
+    {
+     "frame": 76,
+     "name": "躺着不动，睁眼喘气",
+     "support": [
+      "pelvis@ground",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      0.94
+     ],
+     "role": "hold",
+     "purpose": "愣约一秒，先感觉哪里疼"
+    },
+    {
+     "frame": 100,
+     "name": "侧一点身，左手撑地把上身推起来",
+     "support": [
+      "pelvis@ground",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      0.93
+     ],
+     "contacts": [
+      "left-hand@ground"
+     ],
+     "role": "breakdown",
+     "purpose": "坐起靠手推，不是直挺挺弹起"
+    },
+    {
+     "frame": 118,
+     "name": "坐稳，左手仍撑着，右手摸后腰",
+     "support": [
+      "pelvis@ground",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      0.93
+     ],
+     "contacts": [
+      "left-hand@ground"
+     ],
+     "role": "end",
+     "purpose": "下一步再翻身起来"
+    }
+   ],
+   "after": "坐在地上，双膝弯着，脚朝前，左手撑地，可以接翻身站起",
+   "mistakes": [
+    "骨盆往后退着落地：人本来在往前走，骨盆应落在打滑处的前方",
+    "直挺挺往后倒，双脚留在原地",
+    "臀和背同一帧着地",
+    "后脑勺先撞地",
+    "摔完立刻坐起来"
+   ],
+   "variants": [
+    "滑了一下没摔：左脚赶快往后踩住，双臂甩开，身体晃两下",
+    "手里端着东西：东西先飞出去",
+    "年长者：常常侧着倒，胯先着地，躺得更久"
+   ]
+  },
+  {
+   "id": "balance-beam-walk",
+   "title": "走窄平衡木",
+   "aliases": [
+    "走平衡木",
+    "走窄木板",
+    "走独木桥",
+    "walk on a balance beam",
+    "walk on a beam",
+    "balance on a plank",
+    "走马路牙子"
+   ],
+   "types": [
+    "functional",
+    "locomotion"
+   ],
+   "frames": 128,
+   "needs": [
+    "平衡木宽约10厘米、高约0.30米、长3米，固定不晃",
+    "站在一端正后方，面向木头",
+    "双手空着，能向两侧张开"
+   ],
+   "objects": [
+    {
+     "name": "beam-1",
+     "size": "宽 0.10 m",
+     "height": "0.30 m，距起点0.35 m"
+    },
+    {
+     "name": "beam-2",
+     "size": "宽 0.10 m",
+     "height": "0.30 m，距起点0.70 m"
+    },
+    {
+     "name": "beam-3",
+     "size": "宽 0.10 m",
+     "height": "0.30 m，距起点1.05 m"
+    },
+    {
+     "name": "beam-4",
+     "size": "宽 0.10 m",
+     "height": "0.30 m，距起点1.40 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在木头一端后面，双脚在地，眼睛看远端",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "看远端比看脚更稳"
+    },
+    {
+     "frame": 16,
+     "name": "右脚踩上木头正中，左脚还在地上，双臂张开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@beam-1"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0.14
+     ],
+     "role": "contact",
+     "purpose": "脚掌和木头同一个方向"
+    },
+    {
+     "frame": 32,
+     "name": "右腿蹬直，左脚离地，单脚站稳",
+     "support": [
+      "right-foot@beam-1"
+     ],
+     "pelvis": [
+      -0.01,
+      1.22,
+      0.34
+     ],
+     "role": "breakdown",
+     "purpose": "重心在脚的正上方才抬另一只脚"
+    },
+    {
+     "frame": 46,
+     "name": "左脚贴着木头边往前探，踩到右脚前面",
+     "support": [
+      "right-foot@beam-1",
+      "left-foot@beam-2"
+     ],
+     "pelvis": [
+      0,
+      1.21,
+      0.5
+     ],
+     "role": "contact",
+     "purpose": "两脚在同一条线上"
+    },
+    {
+     "frame": 60,
+     "name": "重心移到左脚，右脚离木，双臂一高一低找平衡",
+     "support": [
+      "left-foot@beam-2"
+     ],
+     "pelvis": [
+      0.01,
+      1.22,
+      0.69
+     ],
+     "role": "breakdown",
+     "purpose": "单脚停约0.3秒"
+    },
+    {
+     "frame": 74,
+     "name": "右脚踩到左脚前面",
+     "support": [
+      "left-foot@beam-2",
+      "right-foot@beam-3"
+     ],
+     "pelvis": [
+      0,
+      1.21,
+      0.86
+     ],
+     "role": "contact",
+     "purpose": "每步约0.35米，比平地短一半"
+    },
+    {
+     "frame": 88,
+     "name": "重心移到右脚，左脚离木，身体小幅晃一下",
+     "support": [
+      "right-foot@beam-3"
+     ],
+     "pelvis": [
+      -0.01,
+      1.22,
+      1.04
+     ],
+     "role": "breakdown",
+     "purpose": "晃的是胯和手臂，脚不动"
+    },
+    {
+     "frame": 102,
+     "name": "左脚踩到右脚前面",
+     "support": [
+      "right-foot@beam-3",
+      "left-foot@beam-4"
+     ],
+     "pelvis": [
+      0,
+      1.21,
+      1.2
+     ],
+     "role": "contact",
+     "purpose": "节奏不必一样，失稳的那步更慢"
+    },
+    {
+     "frame": 118,
+     "name": "两脚一前一后停稳，双臂仍张开",
+     "support": [
+      "right-foot@beam-3",
+      "left-foot@beam-4"
+     ],
+     "pelvis": [
+      0,
+      1.21,
+      1.23
+     ],
+     "role": "end",
+     "purpose": "可以继续走，也可以迈下来"
+    }
+   ],
+   "after": "左脚在前、右脚在后站在木头上，双臂张开，下一步是右脚",
+   "mistakes": [
+    "像走平地一样两脚分开，踩到木头外面",
+    "步子匀速，没有单脚停一下的拍子",
+    "盯着脚走，上身弯着",
+    "手臂贴着身体",
+    "重心还没过去就抬后脚"
+   ],
+   "variants": [
+    "更高更怕：步子更小，手臂举得更开，每步先用脚尖探",
+    "失去平衡：身体弯向一侧，另一条腿甩开，再不行就跳下来",
+    "走到头：先停稳，再单脚迈下，另一只脚跟下"
+   ]
+  },
+  {
+   "id": "enter-driver-seat-car",
+   "title": "开车门坐进驾驶座",
+   "aliases": [
+    "上车",
+    "坐进驾驶座",
+    "开车门上车",
+    "坐进车里",
+    "get into a car",
+    "enter driver seat",
+    "get in the car"
+   ],
+   "types": [
+    "interaction",
+    "functional",
+    "transition"
+   ],
+   "frames": 240,
+   "needs": [
+    "左舵轿车，车头朝前方，驾驶门在车身左侧，人站在车身左边",
+    "站在车门后沿的后方，门扫不到身体",
+    "左手空着去拉门，包和外套先放好",
+    "本配方坐标：门槛 x -0.07，座位中心 x -0.5，方向盘 z 0.46，门轴 z 0.97",
+    "门外有约1米空间，门开到约45度"
+   ],
+   "objects": [
+    {
+     "name": "outer-handle",
+     "size": "外把手，靠门后沿，门宽约1.1 m",
+     "height": "0.95 m"
+    },
+    {
+     "name": "inner-handle",
+     "size": "门内侧拉手，在门扇中段偏后",
+     "height": "0.80 m"
+    },
+    {
+     "name": "car",
+     "size": "门槛高 0.36 m，车顶下沿 1.40 m",
+     "height": "车内地板 0.25 m"
+    },
+    {
+     "name": "seat",
+     "size": "座垫 0.5 x 0.5 m",
+     "height": "0.50 m"
+    },
+    {
+     "name": "steering-wheel",
+     "size": "直径 0.38 m",
+     "height": "中心约 0.85 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在后门旁，斜对车门后沿，眼睛看外把手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.46,
+      0.97,
+      -0.46
+     ],
+     "yawDegrees": -30,
+     "role": "start",
+     "purpose": "门轴在前，站在门后沿之外就不会被门扫到"
+    },
+    {
+     "frame": 16,
+     "name": "左手握住外把手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.38,
+      0.95,
+      -0.35
+     ],
+     "contacts": [
+      "left-hand@outer-handle"
+     ],
+     "yawDegrees": -38,
+     "role": "contact",
+     "purpose": "身体先靠近，手再伸"
+    },
+    {
+     "frame": 38,
+     "name": "左手把门拉开约45度，手一直随把手走弧线",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.45,
+      0.95,
+      -0.24
+     ],
+     "contacts": [
+      "left-hand@outer-handle"
+     ],
+     "yawDegrees": -12,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "先拉松再带开，脚不动"
+    },
+    {
+     "frame": 50,
+     "name": "左手松开外把手，右脚迈到门槛外侧",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.32,
+      0.97,
+      -0.14
+     ],
+     "yawDegrees": -8,
+     "move": "walk",
+     "role": "release",
+     "purpose": "门已经停住，手才离开"
+    },
+    {
+     "frame": 64,
+     "name": "左脚落到门里侧的地面承重，左手扶住门内侧拉手",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.32,
+      0.95,
+      0.06
+     ],
+     "contacts": [
+      "left-hand@inner-handle"
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "外侧的左腿留在车外站着"
+    },
+    {
+     "frame": 80,
+     "name": "靠车的右腿先抬过门槛，上身开始前倾低头",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.24,
+      0.9,
+      0.04
+     ],
+     "contacts": [
+      "left-hand@inner-handle"
+     ],
+     "yawDegrees": 4,
+     "role": "breakdown",
+     "purpose": "脚底比门槛高约10厘米"
+    },
+    {
+     "frame": 95,
+     "name": "右脚踩到车内地板，右手抓方向盘，头从车顶下沿下面进去",
+     "support": [
+      "left-foot@ground",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      0.04,
+      0.74,
+      -0.04
+     ],
+     "contacts": [
+      "left-hand@inner-handle",
+      "right-hand@steering-wheel"
+     ],
+     "yawDegrees": 10,
+     "role": "contact",
+     "purpose": "头低到1.35米以下才往里移"
+    },
+    {
+     "frame": 114,
+     "name": "臀部坐到座垫上，左脚还在车外，左手松开门",
+     "support": [
+      "left-foot@ground",
+      "right-foot@car",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.38,
+      0.61,
+      -0.1
+     ],
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "yawDegrees": 18,
+     "role": "contact",
+     "purpose": "左腿控制着往下坐，不是掉下去"
+    },
+    {
+     "frame": 132,
+     "name": "左腿最后抬起，脚尖越过门槛",
+     "support": [
+      "right-foot@car",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.46,
+      0.6,
+      -0.1
+     ],
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "yawDegrees": 12,
+     "role": "breakdown",
+     "purpose": "膝先收向胸口，脚才过得去"
+    },
+    {
+     "frame": 148,
+     "name": "左脚落到踏板旁，身体转正",
+     "support": [
+      "left-foot@car",
+      "right-foot@car",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.5,
+      0.6,
+      -0.1
+     ],
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "从抬右脚到双脚进车约3秒"
+    },
+    {
+     "frame": 168,
+     "name": "身体向左前探出去，左手够到内拉手",
+     "support": [
+      "left-foot@car",
+      "right-foot@car",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.44,
+      0.6,
+      -0.06
+     ],
+     "contacts": [
+      "left-hand@inner-handle",
+      "right-hand@steering-wheel"
+     ],
+     "yawDegrees": 14,
+     "role": "contact",
+     "purpose": "门离得远，重量压到左边臀部才够得到"
+    },
+    {
+     "frame": 192,
+     "name": "左手拉着内拉手把门带上，身体跟着坐回来",
+     "support": [
+      "left-foot@car",
+      "right-foot@car",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.5,
+      0.6,
+      -0.1
+     ],
+     "contacts": [
+      "left-hand@inner-handle",
+      "right-hand@steering-wheel"
+     ],
+     "yawDegrees": 0,
+     "role": "peak",
+     "purpose": "开始慢，最后一段带点劲才关得严"
+    },
+    {
+     "frame": 206,
+     "name": "门关严后左手松开拉手",
+     "support": [
+      "left-foot@car",
+      "right-foot@car",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.5,
+      0.6,
+      -0.1
+     ],
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "role": "release",
+     "purpose": "听到关门声再松手"
+    },
+    {
+     "frame": 222,
+     "name": "左手也放到方向盘上，背靠稳",
+     "support": [
+      "left-foot@car",
+      "right-foot@car",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.5,
+      0.6,
+      -0.1
+     ],
+     "contacts": [
+      "left-hand@steering-wheel",
+      "right-hand@steering-wheel"
+     ],
+     "role": "end",
+     "purpose": "坐定，可以系安全带"
+    }
+   ],
+   "after": "坐在驾驶座，双脚在踏板区，双手在方向盘，门已关，接下来系安全带",
+   "mistakes": [
+    "外侧的左脚先进车：两腿会交叉，人背对着座位",
+    "站在门扇扫过的地方拉门",
+    "头还在1.4米以上就往里移，撞到车顶",
+    "两只脚同一帧进车",
+    "坐正不动，手却够到了开着的车门",
+    "左手从外把手直接跳到内拉手"
+   ],
+   "variants": [
+    "低矮的车：右脚进去后直接坐下，坐着再转正",
+    "越野车：右脚先上踏板，左手抓门柱拉手，身体往上升",
+    "右舵车或右侧乘客门：左右互换，靠车的左腿先进",
+    "门开得太大够不着：先把左脚踩出去一点再探身"
+   ]
+  },
+  {
+   "id": "get-on-motorbike",
+   "title": "从左侧跨上摩托车",
+   "aliases": [
+    "骑上摩托车",
+    "跨上摩托车",
+    "上摩托车",
+    "坐上摩托车",
+    "骑摩托出发",
+    "get on a motorbike",
+    "mount a motorcycle"
+   ],
+   "types": [
+    "interaction",
+    "functional",
+    "transition"
+   ],
+   "frames": 168,
+   "needs": [
+    "摩托车用侧撑停着，车身向左歪约12度，车头朝前",
+    "人站在车的左侧，面朝车头，左脚离座垫边约0.25米",
+    "头盔已戴好，双手空着，车后没有东西挡住抬腿",
+    "本配方坐标：座垫中线停放时 x -0.42，扶正后 x -0.55，车把 z 0.45"
+   ],
+   "objects": [
+    {
+     "name": "left-grip",
+     "size": "左车把",
+     "height": "停放时约0.93 m，扶正后约1.02 m"
+    },
+    {
+     "name": "right-grip",
+     "size": "右车把，前刹车在这里",
+     "height": "停放时约1.06 m，扶正后约1.02 m"
+    },
+    {
+     "name": "seat",
+     "size": "座垫 宽 0.28 m",
+     "height": "0.80 m，车尾约0.90 m"
+    },
+    {
+     "name": "side-stand",
+     "size": "侧撑，在车左侧下方",
+     "height": "收起时离地约0.15 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在车左侧，面朝车头，看一眼侧撑是否撑稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      -0.05
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "左边上车，因为车歪向左边"
+    },
+    {
+     "frame": 14,
+     "name": "左手握住左车把",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.02,
+      0.96,
+      -0.04
+     ],
+     "contacts": [
+      "left-hand@left-grip"
+     ],
+     "yawDegrees": -5,
+     "role": "contact",
+     "purpose": "离得近的手先去"
+    },
+    {
+     "frame": 28,
+     "name": "上身前倾，右手越过油箱握住右车把，捏住前刹",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.05,
+      0.94,
+      -0.04
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": -10,
+     "role": "contact",
+     "purpose": "刹住车才不会往前溜"
+    },
+    {
+     "frame": 42,
+     "name": "重量移到左脚，右脚离地往后收",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.02,
+      0.94,
+      -0.06
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": -12,
+     "role": "anticipation",
+     "purpose": "双手扶着车把帮忙平衡"
+    },
+    {
+     "frame": 57,
+     "name": "右膝弯着，右腿从车尾上方抬过座垫",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      -0.1,
+      0.98,
+      -0.08
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": -18,
+     "role": "breakdown",
+     "purpose": "脚要高过车尾，上身压低来换"
+    },
+    {
+     "frame": 74,
+     "name": "右脚在车右侧踩到地面，人跨在车上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.42,
+      0.92,
+      -0.06
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "先踩到地，再往下坐"
+    },
+    {
+     "frame": 88,
+     "name": "臀部坐到座垫上，双脚撑地",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.42,
+      0.88,
+      -0.06
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "车还歪着，左腿多用力"
+    },
+    {
+     "frame": 106,
+     "name": "右腿松一点、左腿和双臂把车扶正",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.52,
+      0.88,
+      -0.06
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "车很重，慢慢推直，前刹一直捏着"
+    },
+    {
+     "frame": 120,
+     "name": "重量换到右脚，左脚离地去找侧撑",
+     "support": [
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.56,
+      0.89,
+      -0.06
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "车立直了侧撑才收得动"
+    },
+    {
+     "frame": 132,
+     "name": "左脚跟把侧撑往后踢到收起",
+     "support": [
+      "right-foot@ground",
+      "pelvis@seat",
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "pelvis": [
+      -0.56,
+      0.89,
+      -0.06
+     ],
+     "contacts": [
+      "left-foot@side-stand"
+     ],
+     "yawDegrees": 0,
+     "role": "peak",
+     "purpose": "忘了收侧撑，左转时会触地"
+    },
+    {
+     "frame": 148,
+     "name": "左脚落回地面，双脚撑住车，抬头看前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.55,
+      0.89,
+      -0.06
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "接下来才打火"
+    }
+   ],
+   "after": "坐在扶正的摩托车上，双脚撑地，双手在车把，侧撑已收起，可以点火起步",
+   "mistakes": [
+    "从右边上车：车歪向左边，右侧更高更难跨",
+    "没握住车把就抬腿",
+    "右腿从座垫里面穿过去，没有抬过车尾",
+    "还没坐下就去踢侧撑",
+    "侧撑一直没收"
+   ],
+   "variants": [
+    "座垫太高：右脚只有脚尖着地，臀部先往左挪一点",
+    "后座有箱子：腿从前面收膝跨过油箱后方",
+    "下车倒过来：先放侧撑，车靠稳，再抬右腿"
+   ]
+  }
+ ]
+}

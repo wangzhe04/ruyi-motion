@@ -62,12 +62,19 @@ def _words(text):
 
 
 def find(text, count=3):
-    """Deterministic overlap of an action sentence with titles and aliases, best first."""
+    """First sieve only: a recipe id, or word overlap with titles and aliases. The caller picks from the index."""
+    known = {row["id"]: row for row in recipes()}
+    if text in known:
+        return [known[text]]
     asked, rows = _words(text), []
     for row in recipes():
-        names = [row["title"], *row["aliases"], row["id"].replace("-", " ")]
-        best = max(len(asked & _words(n))/max(1, len(_words(n))) for n in names)
-        total = len(asked & set().union(*map(_words, names)))
-        if best >= .5 or total >= 3:
-            rows.append((-best, -total, row["id"], row))
+        names = [_words(n) for n in (row["title"], *row["aliases"], row["id"].replace("-", " "))]
+        # The added one keeps a short alias with a single hit below a longer name with several.
+        best = max(len(asked & n)/(len(n)+1) for n in names)
+        if best >= .36:
+            rows.append((-best, -len(asked & set().union(*names)), row["id"], row))
     return [r[3] for r in sorted(rows, key=lambda r: r[:3])[:count]]
+
+
+def index():
+    return [f"{row['id']}: {row['title']}" for row in recipes()]

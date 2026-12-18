@@ -11,8 +11,10 @@ TYPES = ("functional", "everyday", "burst", "locomotion", "loop", "interaction",
 MOVES = ("walk", "run", "jump", "turn", "slide", "fall", "ride")
 ROLES = ("start", "anticipation", "breakdown", "contact", "peak", "release", "settle", "hold", "end")
 GUIDE = Path(__file__).with_name("guide")
-TOPICS = ("common-sense", "objects", "body-facts", "durations", "game-style", "method", "performance", "pose-design", "keyframing", "timing", "contact", "joints", "natural", "character",
-          "everyday", "props", "burst", "vehicle", "multi", "acceptance", "review")
+TOPICS = ("common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",
+          "impact-sense", "social-sense", "terrain-sense", "method", "performance", "pose-design", "keyframing",
+          "timing", "contact", "joints", "natural", "character", "everyday", "props", "burst", "vehicle", "multi",
+          "acceptance", "review")
 _VEHICLE = {"car", "door", "seat", "sill", "wheel", "steering-wheel", "vehicle", "handle", "outer-handle", "inner-handle"}
 _PLACE = re.compile(r"(left-foot|right-foot|left-hand|right-hand|pelvis)(@[a-z0-9][a-z0-9_-]{0,31})?")
 # Starting values for one adult between two consecutive key poses.
@@ -23,8 +25,8 @@ _NUMBER = dict(type="number", minimum=-10000, maximum=10000)
 _POINT = dict(type="array", minItems=3, maxItems=3, items=_NUMBER)
 _TEXT = dict(type="string", minLength=1, maxLength=160)
 SCHEMA = dict(
-    action=dict(type="string", minLength=1, maxLength=160, description="The action in one sentence, in the user's words. "
-                "Finds a recipe to compare the timing with."),
+    action=dict(type="string", minLength=1, maxLength=160, description="The action in one sentence, or the id of the "
+                "recipe you used. Compares the timing."),
     frames=dict(type="integer", minimum=2, maximum=900, description="Total length at 30 fps."),
     types=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
                description="Every kind this action has. Their acceptance checks are merged."),
@@ -173,6 +175,36 @@ def _stuck(poses):
     return found
 
 
+_LIMBS = (("left-foot", r"左脚|左腿|双脚|两脚|left (?:foot|leg)|both feet"),
+          ("right-foot", r"右脚|右腿|双脚|两脚|right (?:foot|leg)|both feet"),
+          ("left-hand", r"左手|双手|两手|left hand|both hands"), ("right-hand", r"右手|双手|两手|right hand|both hands"))
+_STEPS = re.compile(r"迈|跨|抬起|离地|后退|退[一半]|撤|收[到回进]|落地|lifts?\b|steps?\b|swings?\b|leaves?\b")
+_LETS_GO = re.compile(r"松开|放开|松手|离开|撒开|lets? go|releases?\b")
+_STILL = re.compile(r"不|没|仍|还|未|准备|脚跟|脚尖|踮|之前|等|not\b|still\b|before\b|heel|toe")
+
+
+def _said_not_done(poses):
+    """The name tells of a limb moving or letting go while the data keeps it where it was."""
+    found = []
+    for a, b in zip(poses, poses[1:]):
+        before, after = _sets(a), _sets(b)
+        for part, words in _LIMBS:
+            if part not in after or before.get(part) != after[part] or b.get("move") or a.get("move"):
+                continue
+            verb = _LETS_GO if part.endswith("hand") else _STEPS
+            for clause in re.split(r"[，,。；;、]", b["name"]):
+                told = re.search(words, clause, re.I)
+                # Only the words up to the next limb belong to this one.
+                rest = re.split(r"[左右双两](?:脚|手|腿)", clause[told.end():])[0] if told else ""
+                if verb.search(rest) and not _STILL.search(clause):
+                    found.append(dict(kind="said_not_done", between=[a["name"], b["name"]],
+                                      frames=[a["frame"], b["frame"]], must=True, suggestedFrame=None,
+                                      why=f"'{clause.strip()}' says {part} moves, but it is on {after[part]} before and here.",
+                                      do=f"Take {part} out of this pose, or give it its new place. Or correct the name."))
+                    break
+    return found
+
+
 def _types(args, poses):
     """Beats that a type cannot do without."""
     roles, found = {p.get("role") for p in poses}, []
@@ -230,15 +262,14 @@ def _read(args, poses, method):
 def guide(args):
     """Short craft knowledge shipped with the engine. Starting points, not rules that override the request."""
     if "actions" in args:
-        from motion_recipes import find, recipes
-        ids = {r["id"]: r for r in recipes()}
-        found = {text: [ids[text]] if text in ids else find(text, 2) for text in args["actions"]}
+        from motion_recipes import find, index
+        found = {text: find(text, 2) for text in args["actions"]}
         result = dict(schema="ruyi.motion.guide.v1", readOnly=True, recipes=list(
             {r["id"]: r for rows in found.values() for r in rows}.values()),
-            use="Starting points for one adult. Change places, sides, timing and poses to fit this scene and character, "
-                "then call motion_plan.")
-        if not all(found.values()):
-            result["available"] = [dict(id=r["id"], title=r["title"]) for r in ids.values()]
+            use="Starting points for one adult. If another line in `available` fits better, ask again with its id. "
+                "Change places, sides, timing and poses to fit this scene and character, then call motion_plan.")
+        if any(rows != [r for r in rows if r["id"] == text] or not rows for text, rows in found.items()):
+            result["available"] = index()
         if "topics" not in args:
             return result
         return result | dict(topics=guide(dict(topics=args["topics"]))["topics"])
@@ -253,7 +284,7 @@ def plan(args):
     """Deterministic advice. An empty list means complete enough to block out, never that it will look good."""
     validate(args)
     poses = args["poses"]
-    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_types(args, poses)
+    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_types(args, poses)
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))

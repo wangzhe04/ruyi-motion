@@ -17,10 +17,12 @@ RUNTIME = (
     "motion_editor_blender.py", "motion_editor_ue.py", "motion_editor_godot.gd",
     "EDITORS.md", "MOTION_2.md", "verify_editors.py", "editor.py", "install.py",
     "test_offline.py", "prepare_runtime.py", "requirements-win.txt", "NOTICE.md",
-    *("guide/actions/" + group + ".json" for group in ("home",)),
+    *("guide/actions/" + group + ".json" for group in ("home", "carry", "terrain", "combat", "social")),
     *("guide/" + topic + ".json" for topic in (
-        "common-sense", "objects", "body-facts", "durations", "game-style", "method", "performance", "pose-design", "keyframing", "timing", "contact", "joints", "natural", "character",
-        "everyday", "props", "burst", "vehicle", "multi", "acceptance", "review")),
+        "common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",
+        "impact-sense", "social-sense", "terrain-sense", "method", "performance", "pose-design", "keyframing",
+        "timing", "contact", "joints", "natural", "character", "everyday", "props", "burst", "vehicle", "multi",
+        "acceptance", "review")),
 )
 
 

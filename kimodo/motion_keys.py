@@ -55,9 +55,9 @@ POSE = _object(
     ["frame"],
     frame=FRAME,
     name=dict(type="string", minLength=1, maxLength=60, description="What this pose shows. Echoed in the report."),
-    support=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(
+    support=dict(type="array", maxItems=5, uniqueItems=True, items=dict(
         type="string", pattern="^(left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?$"),
-        description="Parts that carry weight here, e.g. left-foot@ground, pelvis@seat. A part that two "
+        description="Parts that carry weight here, e.g. left-foot@ground, pelvis@seat. [] in the air. A part that two "
                     "consecutive poses list with the same place does not slide between them. contacts go first."),
     pose=_object(description="Sets every body part at this key, other fields then override it. Use a preset, or "
                              "the joint angles of one frame of an approved NPZ.",

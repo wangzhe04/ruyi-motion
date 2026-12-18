@@ -89,6 +89,17 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(kinds(plan([CAR[0], CAR[1]], types=["loop"])), ["open_loop"])
         self.assertIn("missing_contact", kinds(plan([pose(0, "a", GROUND), pose(9, "b", GROUND)], types=["interaction"])))
 
+    def test_the_name_must_agree_with_the_data(self):
+        def step(name, support):
+            return kinds(plan([pose(0, "站稳", GROUND), pose(15, name, support)]))
+        self.assertIn("said_not_done", step("右脚向后撤一步", GROUND))
+        self.assertNotIn("said_not_done", step("右脚离地后撤", ["left-foot@ground"]))
+        self.assertNotIn("said_not_done", step("左脚蹬地，脚跟抬起", GROUND))
+        self.assertNotIn("said_not_done", step("左脚蹬地右脚离地前送", ["left-foot@ground"]))
+        held = [pose(0, "握住杯子", GROUND, contacts=["left-hand@cup"])]
+        self.assertIn("said_not_done", kinds(plan(held+[pose(15, "左手松开杯子", GROUND, contacts=["left-hand@cup"])])))
+        self.assertNotIn("said_not_done", kinds(plan(held+[pose(15, "左手抬起杯子", GROUND, contacts=["left-hand@cup"])])))
+
     def test_bad_input_is_refused_with_a_short_reason(self):
         for poses, extra, text in (
                 ([pose(5, "a", GROUND), pose(5, "b", GROUND)], {}, "time order"),
@@ -150,18 +161,23 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(kinds(walk), [])
 
     def test_recipe_gives_time_and_poses(self):
-        self.assertEqual(motion_recipes.find("一个人走到餐椅前坐下")[0]["id"], "sit-chair")
+        for text, want in (("一个人走到餐椅前坐下", "sit-down-on-chair"), ("把箱子搬到齐胸高的架子上", "lift-heavy-box-to-shelf"),
+                           ("sit down on a chair", "sit-down-on-chair"), ("handshake", "handshake")):
+            self.assertEqual(motion_recipes.find(text)[0]["id"], want)
         self.assertEqual(motion_recipes.find("完全无关的内容"), [])
         row = plugin.call("motion_guide", dict(actions=["坐到椅子上"]))
-        self.assertEqual(row["recipes"][0]["id"], "sit-chair")
-        self.assertNotIn("available", row)
+        self.assertEqual(row["recipes"][0]["id"], "sit-down-on-chair")
+        # The caller is a language model: it can choose better from the whole index than a word match can.
+        self.assertEqual(len(row["available"]), len(motion_recipes.recipes()))
+        self.assertLess(len(str(row).encode()), 20000)
+        self.assertNotIn("available", plugin.call("motion_guide", dict(actions=["handshake"])))
         missing = plugin.call("motion_guide", dict(actions=["量子纠缠"]))
         self.assertEqual(missing["recipes"], [])
         self.assertTrue(missing["available"])
         quick = [dict(p, frame=round(p["frame"]*.4)) for p in row["recipes"][0]["poses"]]
-        report = plan(quick, frames=25, action="坐到椅子上")
+        report = plan(quick, frames=quick[-1]["frame"]+1, action="坐到椅子上")
         self.assertIn("short_time", kinds(report))
-        self.assertEqual(report["recipes"][0]["id"], "sit-chair")
+        self.assertEqual(report["recipes"][0]["id"], "sit-down-on-chair")
 
     def test_checked_plan_goes_straight_into_key_pose_authoring(self):
         import motion_keys

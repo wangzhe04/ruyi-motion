@@ -1,9 +1,4005 @@
-{"group":"home","recipes":[{"id":"sit-chair","title":"坐到椅子上","aliases":["坐下","坐到椅子","sit down","sit on a chair"],"types":["interaction","transition"],"frames":75,
-"needs":["先背对椅子，小腿后侧几乎碰到椅沿","手里的东西先放下，或确定由哪只手拿着"],
-"objects":[{"name":"seat","size":"0.45 x 0.45 m","height":"0.45 m"}],
-"poses":[
-{"frame":0,"name":"背对椅子站稳","support":["left-foot@ground","right-foot@ground"],"pelvis":[0,0.96,0.35],"role":"start"},
-{"frame":20,"name":"上身前倾，臀部向后找椅面","support":["left-foot@ground","right-foot@ground"],"pelvis":[0,0.76,0.14],"role":"anticipation"},
-{"frame":38,"name":"臀部碰到椅面，腿还在控制下降","support":["left-foot@ground","right-foot@ground","pelvis@seat"],"pelvis":[0,0.56,0.02],"role":"contact"},
-{"frame":55,"name":"重量交给椅面，上身回正","support":["left-foot@ground","right-foot@ground","pelvis@seat"],"pelvis":[0,0.54,0],"role":"settle"}],
-"after":"坐稳，双脚仍在地上，双手可以用","mistakes":["没有转身就往后坐","上身一直竖直，直直往下掉","碰到椅面的同一帧全身冻结"],"variants":["有扶手时先一只手去找扶手","年长或很累时下降更慢，最后一段会落一下"]}]}
+{
+ "group": "home",
+ "recipes": [
+  {
+   "id": "stand-up-from-chair",
+   "title": "从椅子上站起来",
+   "aliases": [
+    "从椅子站起来",
+    "站起来",
+    "从座位上起身",
+    "stand up from a chair",
+    "get up from a chair",
+    "rise from seat"
+   ],
+   "types": [
+    "interaction",
+    "transition"
+   ],
+   "frames": 115,
+   "needs": [
+    "坐稳，双脚在地上，双手空着可以扶扶手",
+    "椅前有 0.5 m 以上空地，人可以直接向前站起"
+   ],
+   "objects": [
+    {
+     "name": "seat",
+     "size": "0.45 x 0.45 m",
+     "height": "0.45 m"
+    },
+    {
+     "name": "armrest",
+     "size": "0.25 m long, 左右各一",
+     "height": "0.65 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "靠背坐稳，双脚平放，双手搭在大腿上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.05
+     ],
+     "role": "start",
+     "purpose": "起点：臀部在座面后部，脚在膝盖前下方"
+    },
+    {
+     "frame": 12,
+     "name": "上身离开椅背，双手扶住左右扶手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "contacts": [
+      "left-hand@armrest",
+      "right-hand@armrest"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.05
+     ],
+     "role": "contact",
+     "purpose": "手先到位，后面挪臀和起身都要借力"
+    },
+    {
+     "frame": 24,
+     "name": "双手一撑，臀部向前挪约 10 cm 到座沿",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "contacts": [
+      "left-hand@armrest",
+      "right-hand@armrest"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      0.04
+     ],
+     "role": "breakdown",
+     "purpose": "坐得太深站不起来"
+    },
+    {
+     "frame": 32,
+     "name": "左脚踩住，右脚离地向后收",
+     "support": [
+      "left-foot@ground",
+      "pelvis@seat"
+     ],
+     "contacts": [
+      "left-hand@armrest",
+      "right-hand@armrest"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      0.04
+     ],
+     "role": "breakdown",
+     "purpose": "一次只动一只脚，臀和左脚仍在承重"
+    },
+    {
+     "frame": 40,
+     "name": "右脚落在膝盖下方偏后，比左脚靠后约 15 cm",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "contacts": [
+      "left-hand@armrest",
+      "right-hand@armrest"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      0.04
+     ],
+     "role": "breakdown",
+     "purpose": "脚到了重心下方才起得来"
+    },
+    {
+     "frame": 52,
+     "name": "躯干前倾，鼻尖到脚尖上方，臀部将离座",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "contacts": [
+      "left-hand@armrest",
+      "right-hand@armrest"
+     ],
+     "pelvis": [
+      0,
+      0.56,
+      0.08
+     ],
+     "role": "anticipation",
+     "purpose": "重心先送到脚上，再伸腿"
+    },
+    {
+     "frame": 60,
+     "name": "臀部离座，重心已在双脚上方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@armrest",
+      "right-hand@armrest"
+     ],
+     "pelvis": [
+      0,
+      0.64,
+      0.15
+     ],
+     "role": "release",
+     "purpose": "离座约在前倾开始后的三分之一处"
+    },
+    {
+     "frame": 72,
+     "name": "手撑扶手，髋膝同时伸到半高",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@armrest",
+      "right-hand@armrest"
+     ],
+     "pelvis": [
+      0,
+      0.8,
+      0.22
+     ],
+     "role": "breakdown",
+     "purpose": "手臂分担推力，躯干从前倾回正"
+    },
+    {
+     "frame": 84,
+     "name": "双手离开扶手，躯干继续回正",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      0.27
+     ],
+     "role": "breakdown",
+     "purpose": "再高手就够不着扶手了"
+    },
+    {
+     "frame": 96,
+     "name": "站直，两脚一前一后，身体稳住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0.28
+     ],
+     "role": "settle",
+     "purpose": "站起后有收势，不是瞬间定格"
+    },
+    {
+     "frame": 108,
+     "name": "看向去处，重心移到左脚，右脚准备迈步",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.06,
+      0.98,
+      0.29
+     ],
+     "role": "end",
+     "purpose": "给下一个动作留起点"
+    }
+   ],
+   "after": "站定，左脚在前、右脚在后约 15 cm，重心偏左脚，双手空着，朝向前方，可直接用右脚起步",
+   "mistakes": [
+    "不挪到座沿也不收脚，直接从座面向上拔",
+    "躯干一直竖直，臀部直接向上弹起",
+    "站直了手还留在扶手上，手臂被拉长",
+    "离座后骨盆匀速上升，没有回正和收势"
+   ],
+   "variants": [
+    "没有扶手：双手撑大腿，离座后 8 帧内放开",
+    "疲惫或年长：全程 130-150 帧，离座前多一次前后晃动",
+    "手里拿着东西：只用空着的那只手撑"
+   ]
+  },
+  {
+   "id": "low-sofa-sit-and-rise",
+   "title": "坐进矮沙发再站起来",
+   "aliases": [
+    "坐沙发",
+    "矮沙发起身",
+    "从沙发上站起来",
+    "sit on a low sofa",
+    "sink into couch",
+    "get up from the couch"
+   ],
+   "types": [
+    "interaction",
+    "transition"
+   ],
+   "frames": 240,
+   "needs": [
+    "面向沙发，离座沿约 0.5 m，转身的地方没有茶几挡着",
+    "座高约 0.38 m，坐下后下沉约 5 cm",
+    "坐在扶手旁边，左手够得到扶手",
+    "双手空着"
+   ],
+   "objects": [
+    {
+     "name": "sofa-seat",
+     "size": "0.55 m 深，坐在靠左扶手的一端，软垫",
+     "height": "0.38 m 未受力，坐下后约 0.33 m"
+    },
+    {
+     "name": "sofa-arm",
+     "size": "0.20 m 宽，坐下后在左手边",
+     "height": "0.60 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "面向沙发站着，离座沿约 0.5 m",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "start",
+     "purpose": "起点：还没背对沙发，重心将移到右脚"
+    },
+    {
+     "frame": 12,
+     "name": "重心在右脚，左脚抬起，脚尖向左打开",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.06,
+      0.98,
+      0.02
+     ],
+     "yawDegrees": 35,
+     "move": "walk",
+     "role": "anticipation",
+     "purpose": "眼和头已先向左转"
+    },
+    {
+     "frame": 24,
+     "name": "左脚踩实，脚尖朝左，右脚离地绕过来",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.1,
+      0.98,
+      0.12
+     ],
+     "yawDegrees": 100,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "180 度要挪三步，不能一脚拧过去"
+    },
+    {
+     "frame": 38,
+     "name": "右脚落在座沿前，右小腿碰到沙发",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.11,
+      0.95,
+      0.28
+     ],
+     "yawDegrees": 160,
+     "move": "walk",
+     "role": "contact",
+     "purpose": "腿碰到座沿，才知道沙发在哪"
+    },
+    {
+     "frame": 48,
+     "name": "重心移到右脚，左脚离地向后收",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.08,
+      0.98,
+      0.38
+     ],
+     "yawDegrees": 180,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "两脚要并到座沿前，坐下才不歪"
+    },
+    {
+     "frame": 60,
+     "name": "左脚并到旁边，两条小腿都贴座沿，瞥一眼扶手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.4
+     ],
+     "yawDegrees": 180,
+     "role": "breakdown",
+     "purpose": "转身完成，背对沙发站稳"
+    },
+    {
+     "frame": 80,
+     "name": "屈髋屈膝，臀部向后送，左手按住扶手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@sofa-arm"
+     ],
+     "pelvis": [
+      0,
+      0.74,
+      0.55
+     ],
+     "yawDegrees": 180,
+     "role": "breakdown",
+     "purpose": "腿控制下降，重心仍在脚上"
+    },
+    {
+     "frame": 100,
+     "name": "臀部碰到软垫，垫子开始下沉",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@sofa-seat"
+     ],
+     "contacts": [
+      "left-hand@sofa-arm"
+     ],
+     "pelvis": [
+      0,
+      0.5,
+      0.66
+     ],
+     "yawDegrees": 180,
+     "role": "contact",
+     "purpose": "先碰到，再把重量交出去"
+    },
+    {
+     "frame": 116,
+     "name": "整个人沉进垫子，背靠上，左手离开扶手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@sofa-seat"
+     ],
+     "pelvis": [
+      0,
+      0.43,
+      0.72
+     ],
+     "yawDegrees": 180,
+     "role": "settle",
+     "purpose": "软垫被压下约 5 cm，最后一段略快"
+    },
+    {
+     "frame": 146,
+     "name": "靠坐停留，双脚平放，双手搭在腿上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@sofa-seat"
+     ],
+     "pelvis": [
+      0,
+      0.42,
+      0.76
+     ],
+     "yawDegrees": 180,
+     "role": "hold",
+     "purpose": "有呼吸和重心微移"
+    },
+    {
+     "frame": 162,
+     "name": "左手撑扶手，右手撑坐垫，臀部挪到座沿，上身前倾",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@sofa-seat"
+     ],
+     "contacts": [
+      "left-hand@sofa-arm",
+      "right-hand@sofa-seat"
+     ],
+     "pelvis": [
+      0,
+      0.44,
+      0.68
+     ],
+     "yawDegrees": 180,
+     "role": "anticipation",
+     "purpose": "双脚一直在座沿下方，不用再收"
+    },
+    {
+     "frame": 176,
+     "name": "躯干压低前倾，臀部离座，重心到双脚上方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@sofa-arm",
+      "right-hand@sofa-seat"
+     ],
+     "pelvis": [
+      0,
+      0.58,
+      0.57
+     ],
+     "yawDegrees": 180,
+     "role": "release",
+     "purpose": "座位越低，前倾越大，手推得越多"
+    },
+    {
+     "frame": 198,
+     "name": "右手离开坐垫，左手仍撑扶手，腿伸到半高",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@sofa-arm"
+     ],
+     "pelvis": [
+      0,
+      0.78,
+      0.49
+     ],
+     "yawDegrees": 180,
+     "role": "breakdown",
+     "purpose": "手臂和腿共同发力"
+    },
+    {
+     "frame": 220,
+     "name": "左手离开扶手，站直，重心在两脚间",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.43
+     ],
+     "yawDegrees": 180,
+     "role": "end",
+     "purpose": "站稳收势后再迈步"
+    }
+   ],
+   "after": "背对沙发站稳，小腿离座沿几厘米，双手空着，可直接向前走开",
+   "mistakes": [
+    "不转身就向后坐，或 180 度一脚拧过去",
+    "矮沙发照搬普通椅子的起身时间和轨迹",
+    "小腿还没碰到座沿就开始屈髋",
+    "坐下后垫面不下沉，臀部像落在硬板上",
+    "坐在宽沙发中间，却让双手同时撑到两边扶手"
+   ],
+   "variants": [
+    "没有扶手：双手撑坐垫，离座后改撑大腿",
+    "坐得更深：起身前多挪一次臀部，加 15 帧",
+    "手里拿着杯子：持杯手不撑，用另一只手"
+   ]
+  },
+  {
+   "id": "pull-door-through-and-close",
+   "title": "拉开门，走进去，再把门带上",
+   "aliases": [
+    "拉门进去",
+    "拉开门走进去再关上",
+    "拉门并关门",
+    "pull a door open",
+    "open a door toward you and walk through",
+    "go in and close the door"
+   ],
+   "types": [
+    "interaction",
+    "locomotion",
+    "multi"
+   ],
+   "frames": 180,
+   "needs": [
+    "门朝人这边开，铰链在人右边，把手在左边",
+    "站在把手正前方约 0.65 m，身后有 0.6 m 以上空地",
+    "右手空着：用铰链一侧的手拉，身体自然留在门板外面",
+    "门没有自动闭门器"
+   ],
+   "objects": [
+    {
+     "name": "door-handle-out",
+     "size": "门外侧压把 0.12 m，距铰链约 0.83 m",
+     "height": "1.0 m"
+    },
+    {
+     "name": "door-handle-in",
+     "size": "门内侧压把 0.12 m，跟着门板转",
+     "height": "1.0 m"
+    },
+    {
+     "name": "door-leaf",
+     "size": "0.9 m 宽，铰链在人右边，朝人开",
+     "height": "2.0 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在把手正前方，离门约 0.65 m",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.3,
+      0.99,
+      -0.05
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "起点：站在把手一侧，不站在门正中"
+    },
+    {
+     "frame": 16,
+     "name": "右手握住外把手，压到底",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-out"
+     ],
+     "pelvis": [
+      0.3,
+      0.98,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "压到底锁舌才退出，这时门还没动"
+    },
+    {
+     "frame": 28,
+     "name": "重心移到左脚并向后，把门拉开一条缝",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-out"
+     ],
+     "pelvis": [
+      0.38,
+      0.95,
+      -0.08
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "先用体重拉，右脚才腾得出来"
+    },
+    {
+     "frame": 38,
+     "name": "右脚离地后退，门只开到约 20 度",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-out"
+     ],
+     "pelvis": [
+      0.38,
+      0.98,
+      -0.14
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "右脚正好在门板扫过的地方，脚先让开，门再跟过来"
+    },
+    {
+     "frame": 50,
+     "name": "右脚落在身后约 0.4 m，门开约 55 度",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-out"
+     ],
+     "pelvis": [
+      0.37,
+      0.95,
+      -0.22
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "门板从身体右侧扫过，人在弧线外"
+    },
+    {
+     "frame": 60,
+     "name": "门开约 75 度，右手松开外把手，重心回到左脚",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.39,
+      0.95,
+      -0.14
+     ],
+     "yawDegrees": 0,
+     "role": "release",
+     "purpose": "先松外把手，才能换到门内侧"
+    },
+    {
+     "frame": 72,
+     "name": "右脚离地向前迈，右手握住内侧把手",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-in"
+     ],
+     "pelvis": [
+      0.35,
+      0.99,
+      -0.05
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "contact",
+     "purpose": "走过门口时手要带着门，进去后就够不着了"
+    },
+    {
+     "frame": 84,
+     "name": "右脚落在门槛前，身体开始向右转",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-in"
+     ],
+     "pelvis": [
+      0.22,
+      0.95,
+      0.22
+     ],
+     "yawDegrees": -20,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "从门洞中间过，肩不碰门框"
+    },
+    {
+     "frame": 96,
+     "name": "左脚跨过门槛，右手在身后拉着门",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-in"
+     ],
+     "pelvis": [
+      0.1,
+      0.99,
+      0.46
+     ],
+     "yawDegrees": -45,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "身体过了门框，门才开始合"
+    },
+    {
+     "frame": 108,
+     "name": "左脚落在门里，身体侧对门，门合到约 45 度",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-in"
+     ],
+     "pelvis": [
+      0.14,
+      0.94,
+      0.65
+     ],
+     "yawDegrees": -90,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "边走边转，手一直在身前"
+    },
+    {
+     "frame": 120,
+     "name": "重心在左脚，右脚抬离门槛，转向门",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-in"
+     ],
+     "pelvis": [
+      0.2,
+      0.99,
+      0.82
+     ],
+     "yawDegrees": -140,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "右脚不离开，门会夹到脚"
+    },
+    {
+     "frame": 132,
+     "name": "右脚落到左脚旁边，面朝门，门剩约 15 度",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-in"
+     ],
+     "pelvis": [
+      0.28,
+      0.95,
+      0.91
+     ],
+     "yawDegrees": -180,
+     "role": "breakdown",
+     "purpose": "合到门框前要减速"
+    },
+    {
+     "frame": 146,
+     "name": "压着内把手，把门轻轻拉进门框",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle-in"
+     ],
+     "pelvis": [
+      0.28,
+      0.99,
+      0.93
+     ],
+     "yawDegrees": -180,
+     "role": "contact",
+     "purpose": "锁舌先缩着，门合上才没有响声"
+    },
+    {
+     "frame": 164,
+     "name": "把手回位，锁舌扣上，右手松开放下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.28,
+      0.99,
+      0.93
+     ],
+     "yawDegrees": -180,
+     "role": "end",
+     "purpose": "门不会再动了才松手"
+    }
+   ],
+   "after": "人在门里约 0.35 m，面朝关好的门，双手空着，转身就能往里走",
+   "mistakes": [
+    "站在门正中不动，门板穿过身体和脚",
+    "一直握着外把手走进门，手臂穿过门板",
+    "人已经走进屋里，再回身去够门外的把手",
+    "门合拢时脚还留在门槛上",
+    "手不压把手就关门，门砰地撞上"
+   ],
+   "variants": [
+    "不用关门：第 72 帧不握内把手，门停稳后直接走过去",
+    "铰链在左、把手在右：左右全部互换，转角取反",
+    "门有闭门器：右手换到内把手前，左手先扶住门边",
+    "门很重：拉开多用 6-10 帧，后退步更大"
+   ]
+  },
+  {
+   "id": "push-door-enter-light",
+   "title": "推门进屋并开灯",
+   "aliases": [
+    "推门进去",
+    "推开门走进去",
+    "进屋开灯",
+    "push a door open and walk through",
+    "enter a room and turn on the light"
+   ],
+   "types": [
+    "interaction",
+    "locomotion"
+   ],
+   "frames": 140,
+   "needs": [
+    "门朝屋里开，铰链在人左边，把手在右边，右手空着",
+    "站在门前约 0.6 m，再远手臂够不到把手",
+    "开关在门里把手一侧的墙上",
+    "左手空着，或拿着不碍事的东西"
+   ],
+   "objects": [
+    {
+     "name": "door-handle",
+     "size": "压把 0.12 m，距铰链约 0.83 m，门板 0.9 m 宽",
+     "height": "1.0 m"
+    },
+    {
+     "name": "light-switch",
+     "size": "0.08 x 0.12 m 面板，在门里的墙上，距门框约 0.15 m",
+     "height": "1.2 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在门前，离门约 0.6 m",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.05,
+      0.99,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "起点：把手在右前方"
+    },
+    {
+     "frame": 14,
+     "name": "右手抬起伸向把手，眼睛看把手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.06,
+      0.99,
+      0.04
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "眼先到，手再到"
+    },
+    {
+     "frame": 24,
+     "name": "右手握住把手压到底，重心移向右脚",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle"
+     ],
+     "pelvis": [
+      -0.12,
+      0.98,
+      0.06
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "压到底门才推得开，左脚同时腾空"
+    },
+    {
+     "frame": 36,
+     "name": "左脚迈出，右臂推着门走，门开约 20 度",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@door-handle"
+     ],
+     "pelvis": [
+      -0.12,
+      0.95,
+      0.22
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "人跟着门走，不停在原地推"
+    },
+    {
+     "frame": 46,
+     "name": "左脚落在门槛前，右手向前一送，松开把手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.07,
+      0.94,
+      0.32
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "release",
+     "purpose": "剩下的角度让门自己摆过去"
+    },
+    {
+     "frame": 58,
+     "name": "右脚跨过门槛，眼睛转向右边墙上的开关",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.0,
+      0.98,
+      0.58
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "头先转，手和身体随后"
+    },
+    {
+     "frame": 70,
+     "name": "右脚落在门里约 0.3 m",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.07,
+      0.95,
+      0.73
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "门开到约 80 度，人从门板右边过去"
+    },
+    {
+     "frame": 80,
+     "name": "重心移到右脚，左脚跟进门里，身体开始右转",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.16,
+      0.98,
+      0.9
+     ],
+     "yawDegrees": -15,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "开关在门框旁边，走过头反而够不着"
+    },
+    {
+     "frame": 90,
+     "name": "左脚落地站稳，身体右转约 35 度，右手伸向开关",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.1,
+      0.99,
+      0.95
+     ],
+     "yawDegrees": -35,
+     "role": "anticipation",
+     "purpose": "开关在右手边稍靠后的墙上"
+    },
+    {
+     "frame": 100,
+     "name": "右手食指按下开关",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@light-switch"
+     ],
+     "pelvis": [
+      -0.1,
+      0.99,
+      0.95
+     ],
+     "yawDegrees": -35,
+     "role": "contact",
+     "purpose": "停约 3 帧，灯亮"
+    },
+    {
+     "frame": 108,
+     "name": "右手离开开关，停约 0.3 秒让眼睛适应",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.1,
+      0.99,
+      0.95
+     ],
+     "yawDegrees": -35,
+     "role": "release",
+     "purpose": "从暗到亮，人会眯眼停一下"
+    },
+    {
+     "frame": 126,
+     "name": "转回正前方看屋里，重心移到左脚",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0.97
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "给下一个动作留起点"
+    }
+   ],
+   "after": "站在门里约 0.4 m，灯已亮，门还开着，朝向屋里，重心在左脚，双手空着",
+   "mistakes": [
+    "站在 0.8 m 外不动，手臂伸长去够把手",
+    "左脚一直钉在门外，身体已经到了屋里",
+    "不看开关，手直接按到",
+    "右手还握着把手，就去按开关",
+    "灯亮的同一帧就迈步"
+   ],
+   "variants": [
+    "不开灯：去掉 80 到 108 帧的姿态，直接走进去",
+    "双手端着东西：用肘压下把手，再用肩或髋顶开门",
+    "铰链在右、把手在左：左右全部互换，转角取反",
+    "进门后要关门：先回身用左手推上门，再开灯"
+   ]
+  },
+  {
+   "id": "fridge-take-bottle",
+   "title": "打开冰箱拿一瓶饮料再关上",
+   "aliases": [
+    "开冰箱拿饮料",
+    "从冰箱拿瓶水",
+    "冰箱拿东西",
+    "open the fridge and take a bottle",
+    "grab a drink from the fridge",
+    "get a bottle from refrigerator"
+   ],
+   "types": [
+    "interaction",
+    "functional"
+   ],
+   "frames": 180,
+   "needs": [
+    "站在冰箱前约 0.5 m，对准拉手",
+    "冰箱门铰链在人右边，拉手在左边",
+    "双手空着",
+    "瓶子在中层，离隔板前沿约 0.15 m"
+   ],
+   "objects": [
+    {
+     "name": "fridge-handle",
+     "size": "竖直拉手 0.4 m 长，距铰链约 0.58 m",
+     "height": "1.0 至 1.4 m"
+    },
+    {
+     "name": "fridge-door",
+     "size": "0.62 m 宽，铰链在人右边，朝人开；手扶门边",
+     "height": "手扶处约 1.1 m"
+    },
+    {
+     "name": "bottle",
+     "size": "0.5 L 瓶，直径 0.065 m，高 0.21 m",
+     "height": "中层隔板上，约 1.1 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在拉手正前方，离冰箱约 0.5 m",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.3,
+      0.99,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "起点：站在拉手一侧，不站正中"
+    },
+    {
+     "frame": 14,
+     "name": "右手握住拉手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@fridge-handle"
+     ],
+     "pelvis": [
+      0.3,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "握稳了再拉"
+    },
+    {
+     "frame": 26,
+     "name": "重心移到左脚并向后，拽开磁条，门开一条缝",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@fridge-handle"
+     ],
+     "pelvis": [
+      0.37,
+      0.95,
+      -0.02
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "第一下最费力，松开后变轻"
+    },
+    {
+     "frame": 38,
+     "name": "右脚离地后退半步，门只开到约 25 度",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@fridge-handle"
+     ],
+     "pelvis": [
+      0.38,
+      0.98,
+      -0.08
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "右脚在门扫过的地方，脚先让开，门再跟过来"
+    },
+    {
+     "frame": 50,
+     "name": "右脚落在身后约 0.3 m，门开约 70 度",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@fridge-handle"
+     ],
+     "pelvis": [
+      0.36,
+      0.95,
+      -0.13
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "门从身体右边扫过去"
+    },
+    {
+     "frame": 62,
+     "name": "松开拉手，门停在约 90 度，眼睛在架子上找瓶子",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.39,
+      0.95,
+      -0.08
+     ],
+     "yawDegrees": 0,
+     "role": "release",
+     "purpose": "先看到，再伸手"
+    },
+    {
+     "frame": 74,
+     "name": "右脚离地，向前迈到打开的冰箱前",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.37,
+      0.98,
+      0.02
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "站近一步，不伸长手臂去够"
+    },
+    {
+     "frame": 86,
+     "name": "右脚落地，右手扶住门边，不让门往回摆",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@fridge-door"
+     ],
+     "pelvis": [
+      0.25,
+      0.95,
+      0.12
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "右手管门，左手拿东西"
+    },
+    {
+     "frame": 100,
+     "name": "上身前倾，左手伸进中层握住瓶身",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@fridge-door",
+      "left-hand@bottle"
+     ],
+     "pelvis": [
+      0.25,
+      0.93,
+      0.17
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "手指先张开，握紧后才提"
+    },
+    {
+     "frame": 114,
+     "name": "瓶底抬起约 2 cm 再抽出来，重心退回左脚",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@fridge-door",
+      "left-hand@bottle"
+     ],
+     "pelvis": [
+      0.33,
+      0.95,
+      0.08
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "不抬会刮到隔板边；先移重，右脚才能退"
+    },
+    {
+     "frame": 126,
+     "name": "瓶子收到胸前，右脚离地后退",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@fridge-door",
+      "left-hand@bottle"
+     ],
+     "pelvis": [
+      0.38,
+      0.98,
+      0.02
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "人不退开，门会撞到身上"
+    },
+    {
+     "frame": 138,
+     "name": "右脚落地，右手推门边，门合到约 50 度",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@fridge-door",
+      "left-hand@bottle"
+     ],
+     "pelvis": [
+      0.37,
+      0.95,
+      -0.1
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "门扫过身前时人在弧线外"
+    },
+    {
+     "frame": 152,
+     "name": "右手把门推到底，磁条吸住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@fridge-door",
+      "left-hand@bottle"
+     ],
+     "pelvis": [
+      0.34,
+      0.94,
+      -0.04
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "最后约 2 cm 门自己吸上，手再压一下"
+    },
+    {
+     "frame": 166,
+     "name": "右手放下，看一眼左手里的瓶子，站稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@bottle"
+     ],
+     "pelvis": [
+      0.32,
+      0.95,
+      -0.08
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "给下一个动作留起点"
+    }
+   ],
+   "after": "站在关好的冰箱前，左手拿着瓶子，右手空着，可转身走开",
+   "mistakes": [
+    "站在冰箱正中不动，门板穿过手臂和脚",
+    "拿到瓶子就关门，人还站在门扫过的地方",
+    "不看架子，手直接准确落在瓶子上",
+    "瓶子直线拉出，穿过隔板前沿",
+    "左手还没握稳，右手已经开始关门"
+   ],
+   "variants": [
+    "瓶子在门内侧的格子里：右手扶门边，左手从门上取，不用迈近",
+    "对开门：改用左手拉左边的门，整套左右互换",
+    "两手端出大件：先让门停稳，端出后用肘或髋关门"
+   ]
+  },
+  {
+   "id": "cup-pick-drink-return",
+   "title": "端起杯子喝水再放回桌上",
+   "aliases": [
+    "拿杯子喝水",
+    "喝水",
+    "端杯子喝一口",
+    "pick up a cup and drink",
+    "take a sip of water",
+    "drink from a mug and put it back"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 215,
+   "needs": [
+    "坐在桌前，桌高约 0.75 m，椅座 0.45 m",
+    "杯子离桌沿约 0.3 m，右手可直接够到",
+    "杯子里的水约八分满",
+    "双手空着，搭在桌沿"
+   ],
+   "objects": [
+    {
+     "name": "chair",
+     "size": "0.45 x 0.45 m",
+     "height": "0.45 m"
+    },
+    {
+     "name": "cup",
+     "size": "直径 0.08 m，高 0.10 m",
+     "height": "桌面 0.75 m"
+    },
+    {
+     "name": "table",
+     "size": "1.2 x 0.7 m",
+     "height": "0.75 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "坐在桌前，双手搭在桌沿，眼睛看杯子",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@table",
+      "right-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "start",
+     "purpose": "手在桌面上，伸手时不会穿过桌板"
+    },
+    {
+     "frame": 16,
+     "name": "右手伸到杯旁，手指张开比杯子略大",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "anticipation",
+     "purpose": "手在途中预成形，伸手约 0.5 秒"
+    },
+    {
+     "frame": 24,
+     "name": "右手手指合拢，握住杯身",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@cup",
+      "left-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "contact",
+     "purpose": "握实一拍才抬起"
+    },
+    {
+     "frame": 30,
+     "name": "杯子离开桌面约 4 cm，水面稳住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@cup",
+      "left-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "breakdown",
+     "purpose": "先小抬，再整体提起"
+    },
+    {
+     "frame": 62,
+     "name": "杯子到唇边，头略前倾迎向杯沿",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@cup",
+      "left-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "contact",
+     "purpose": "头和杯相向而行，不是只靠手臂"
+    },
+    {
+     "frame": 90,
+     "name": "杯子倾斜，小口喝并吞咽",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@cup",
+      "left-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "peak",
+     "purpose": "喝水约 1.7 秒，头只略微后仰"
+    },
+    {
+     "frame": 113,
+     "name": "杯口离开嘴唇，杯子放平",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@cup",
+      "left-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "breakdown",
+     "purpose": "先放平再移开，水不洒"
+    },
+    {
+     "frame": 160,
+     "name": "杯子回到桌面上方，眼睛看着落点",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@cup",
+      "left-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "breakdown",
+     "purpose": "往回送约 1.6 秒，末段减速明显"
+    },
+    {
+     "frame": 172,
+     "name": "杯底轻轻碰到桌面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@cup",
+      "left-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "contact",
+     "purpose": "碰到桌面后再松手，不是悬空放开"
+    },
+    {
+     "frame": 180,
+     "name": "右手手指松开杯子，杯子不再动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "release",
+     "purpose": "手先原地张开，再撤走"
+    },
+    {
+     "frame": 206,
+     "name": "右手回到桌沿，上身回正",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@table",
+      "right-hand@table"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "end",
+     "purpose": "手有归处，不悬在半空"
+    }
+   ],
+   "after": "坐在桌前，杯子放回桌上，双手搭在桌沿，都空着",
+   "mistakes": [
+    "手从桌子下面的大腿上直线伸到杯子，穿过桌板",
+    "手到了杯子才张开",
+    "头仰着等杯子，不向杯子迎过去",
+    "喝水一闪而过，没有吞咽的停留",
+    "杯子在空中松手，或松手后杯子还跟着手"
+   ],
+   "variants": [
+    "站着喝：改成双脚承重，没有椅子",
+    "热饮：杯到唇边前多一次吹气停顿 10-15 帧",
+    "用左手：全部左右互换"
+   ]
+  },
+  {
+   "id": "eat-with-spoon",
+   "title": "用勺子吃一口（筷子见变体）",
+   "aliases": [
+    "用勺子吃饭",
+    "吃一口饭",
+    "用筷子吃饭",
+    "eat with a spoon",
+    "take a bite with chopsticks",
+    "have a mouthful"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 240,
+   "needs": [
+    "坐在桌前，碗离身体约 0.3 m，桌高 0.75 m",
+    "右手已拿着勺，左手扶着碗",
+    "一口约一勺，不要太满",
+    "眼睛先看碗里要舀的东西"
+   ],
+   "objects": [
+    {
+     "name": "chair",
+     "size": "0.45 x 0.45 m",
+     "height": "0.45 m"
+    },
+    {
+     "name": "utensil",
+     "size": "勺长 0.18 m 或筷长 0.24 m",
+     "height": "桌面上方约 0.8 m"
+    },
+    {
+     "name": "bowl",
+     "size": "直径 0.12 m",
+     "height": "桌面 0.75 m，碗沿约 0.82 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "坐在桌前，右手持勺悬在碗上，左手扶碗",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@utensil",
+      "left-hand@bowl"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "start",
+     "purpose": "起点：右手持勺，左手扶碗"
+    },
+    {
+     "frame": 18,
+     "name": "勺入碗里舀起，手腕转动，勺面保持水平",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@utensil",
+      "left-hand@bowl"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "contact",
+     "purpose": "舀的时间约 0.6 秒"
+    },
+    {
+     "frame": 34,
+     "name": "勺端平提出碗口，停一下确认不洒",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@utensil",
+      "left-hand@bowl"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "breakdown",
+     "purpose": "提出碗后往往有一个短停"
+    },
+    {
+     "frame": 60,
+     "name": "勺送到嘴前，头颈向勺迎出，嘴张开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@utensil",
+      "left-hand@bowl"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "contact",
+     "purpose": "头向勺迎出约 5-8 cm"
+    },
+    {
+     "frame": 72,
+     "name": "嘴唇合住勺口，勺轻轻抽出",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@utensil",
+      "left-hand@bowl"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "peak",
+     "purpose": "勺不能一直压在嘴上"
+    },
+    {
+     "frame": 92,
+     "name": "勺放回碗边，手放松，嘴开始咀嚼",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@utensil",
+      "left-hand@bowl"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "settle",
+     "purpose": "进嘴之后手回到休息位"
+    },
+    {
+     "frame": 150,
+     "name": "咀嚼中，下颌每秒约 1.5 下，眼睛看别处",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@utensil",
+      "left-hand@bowl"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "hold",
+     "purpose": "咀嚼时手基本不动，身体仍有呼吸和微动"
+    },
+    {
+     "frame": 200,
+     "name": "咽下，喉部动一次，看向碗，手重新握紧勺",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@utensil",
+      "left-hand@bowl"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "hold",
+     "purpose": "吞咽后才进入下一口"
+    },
+    {
+     "frame": 228,
+     "name": "勺再次伸向碗，准备下一口",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@utensil",
+      "left-hand@bowl"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.2
+     ],
+     "role": "end",
+     "purpose": "和第一个姿态相接，可成循环"
+    }
+   ],
+   "after": "坐在桌前，右手持勺悬在碗上，左手扶碗，嘴里已无食物，可接着吃下一口",
+   "mistakes": [
+    "勺子从碗到嘴走直线，勺面倾斜洒出",
+    "嘴不动，只有勺子往嘴里送",
+    "没有咀嚼，下一口紧接着上来",
+    "咀嚼时手臂和头完全静止"
+   ],
+   "variants": [
+    "筷子：舀改成夹，手指多一次开合，约 0.5 秒；米饭常把碗端到嘴边",
+    "吃面条：在嘴前多一次吸食和停顿 15-20 帧",
+    "很软的食物：咀嚼缩到 2-3 秒；越硬嚼得越久"
+   ]
+  },
+  {
+   "id": "put-on-trousers-standing",
+   "title": "站着穿裤子",
+   "aliases": [
+    "穿裤子",
+    "站着穿裤子",
+    "单脚站着穿裤",
+    "put on trousers",
+    "put on pants while standing",
+    "step into pants"
+   ],
+   "types": [
+    "everyday",
+    "functional"
+   ],
+   "frames": 300,
+   "needs": [
+    "站在平整的地面上，手边有墙或椅背更稳",
+    "裤子拿在手里，双手各抓裤腰一侧，裤腿垂向地面",
+    "光脚或穿袜子，没有穿鞋",
+    "每次单脚站立约 2 秒，随时能放脚到地"
+   ],
+   "objects": [
+    {
+     "name": "trousers",
+     "size": "腰围 0.8 m，裤口 0.2 m",
+     "height": "拿在髋部高度 0.9-1.0 m 处"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站稳，双手捏住裤腰两侧，裤子垂在身前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0
+     ],
+     "role": "start",
+     "purpose": "起点：裤子前后先分清，眼睛看裤口"
+    },
+    {
+     "frame": 16,
+     "name": "弯腰，双手把裤腰放低到膝盖高，撑开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      -0.06
+     ],
+     "role": "anticipation",
+     "purpose": "裤腰不放低，脚抬不进去"
+    },
+    {
+     "frame": 30,
+     "name": "重心移到左脚，右脚放松",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      0.08,
+      0.91,
+      -0.05
+     ],
+     "role": "anticipation",
+     "purpose": "抬脚前骨盆先向左偏约 8 cm"
+    },
+    {
+     "frame": 42,
+     "name": "右脚离地，右膝抬高，脚尖对准右裤腿",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      0.09,
+      0.91,
+      -0.05
+     ],
+     "role": "breakdown",
+     "purpose": "左脚单独承重，眼睛盯裤口"
+    },
+    {
+     "frame": 76,
+     "name": "右脚穿过裤腿，脚尖从裤脚伸出来",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      0.09,
+      0.92,
+      -0.05
+     ],
+     "role": "peak",
+     "purpose": "穿一只脚约 1.2 秒，常有一次脚尖卡住"
+    },
+    {
+     "frame": 100,
+     "name": "右脚落地，双脚着地，裤腰仍在膝盖高",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      0.02,
+      0.92,
+      -0.05
+     ],
+     "role": "contact",
+     "purpose": "稳住一拍再换脚"
+    },
+    {
+     "frame": 124,
+     "name": "重心移到右脚，左脚放松",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      -0.08,
+      0.92,
+      -0.05
+     ],
+     "role": "anticipation",
+     "purpose": "换脚前先让重心过去"
+    },
+    {
+     "frame": 140,
+     "name": "左脚离地，左膝抬高，脚尖对准左裤腿",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      -0.09,
+      0.91,
+      -0.05
+     ],
+     "role": "breakdown",
+     "purpose": "第二次单脚站立"
+    },
+    {
+     "frame": 174,
+     "name": "左脚穿过裤腿，脚尖从裤脚伸出来",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      -0.09,
+      0.92,
+      -0.05
+     ],
+     "role": "peak",
+     "purpose": "同样约 1.2 秒"
+    },
+    {
+     "frame": 198,
+     "name": "左脚落地，双脚踩稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      -0.05
+     ],
+     "role": "contact",
+     "purpose": "两只脚都穿好了才能往上提"
+    },
+    {
+     "frame": 228,
+     "name": "站直，双手把裤腰提到腰间，胯向前送一下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.01
+     ],
+     "role": "peak",
+     "purpose": "裤子靠手提上去，过臀部时最紧"
+    },
+    {
+     "frame": 264,
+     "name": "双手在腰前扣扣子、拉拉链",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@trousers",
+      "right-hand@trousers"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0
+     ],
+     "role": "hold",
+     "purpose": "约 1.2 秒，头低下看"
+    },
+    {
+     "frame": 290,
+     "name": "双手松开放下，抬头站直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0
+     ],
+     "role": "end",
+     "purpose": "手离开，站稳"
+    }
+   ],
+   "after": "站在原地，裤子已穿好，双手空着，双脚着地",
+   "mistakes": [
+    "两条腿同时抬起或同时穿",
+    "上身一直竖直，裤腰停在腰间，脚却进了裤腿",
+    "单脚站立时骨盆不偏移，身体却不倒",
+    "脚穿过裤腿只用 0.3 秒",
+    "裤子自己升到腰上，没有手去提"
+   ],
+   "variants": [
+    "体弱或在湿滑地面：手扶墙，一手握裤腰",
+    "穿牛仔裤：每条腿加 10-15 帧，多一次提拉",
+    "先坐着穿一条腿：改成坐姿，只剩最后站起来提裤"
+   ]
+  },
+  {
+   "id": "put-on-backpack",
+   "title": "把双肩包背到身上",
+   "aliases": [
+    "背背包",
+    "背上书包",
+    "穿上背包",
+    "put on a backpack",
+    "shoulder a backpack",
+    "swing a backpack on"
+   ],
+   "types": [
+    "interaction",
+    "functional"
+   ],
+   "frames": 255,
+   "needs": [
+    "背包立在桌上，肩带朝向自己，重约 5-8 kg",
+    "站在桌前约 0.3 m，双手空着",
+    "身后和右侧 0.8 m 内没有障碍",
+    "本配方先穿右肩：正对背包时，右肩那根带子在左边"
+   ],
+   "objects": [
+    {
+     "name": "backpack",
+     "size": "0.30 x 0.45 m，重 5-8 kg",
+     "height": "桌上，顶部提手约 1.2 m"
+    },
+    {
+     "name": "table",
+     "size": "0.8 x 0.6 m",
+     "height": "0.75 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在桌前，背包在桌上，肩带朝向自己",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "起点：双手空着"
+    },
+    {
+     "frame": 20,
+     "name": "左手抓住顶部提手，右手扶住包侧面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@backpack",
+      "right-hand@backpack"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.04
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "两只手都到位再用力"
+    },
+    {
+     "frame": 38,
+     "name": "双手把包拖到桌沿立稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@backpack",
+      "right-hand@backpack"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "让桌子托着重量，手臂才腾得出来"
+    },
+    {
+     "frame": 50,
+     "name": "右手松开包，左手提住提手不让包倒",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@backpack"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "release",
+     "purpose": "手先松开，手臂才能穿过肩带"
+    },
+    {
+     "frame": 74,
+     "name": "右臂穿进右肩带，屈膝低右肩，让肩带落上肩",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@backpack"
+     ],
+     "pelvis": [
+      -0.03,
+      0.91,
+      0.02
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "包还靠在桌沿上，左手扶着"
+    },
+    {
+     "frame": 92,
+     "name": "双腿伸直，右肩把包带离桌面，重心移到右脚",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@backpack"
+     ],
+     "pelvis": [
+      -0.07,
+      0.95,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "右肩先吃住重量，左手还不能松"
+    },
+    {
+     "frame": 104,
+     "name": "左脚离地后退，身体向左转，包滑到右侧",
+     "support": [
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@backpack"
+     ],
+     "pelvis": [
+      -0.08,
+      0.99,
+      -0.05
+     ],
+     "yawDegrees": 15,
+     "role": "breakdown",
+     "purpose": "离开桌子，包才有地方甩过去"
+    },
+    {
+     "frame": 116,
+     "name": "左脚落在身后约 0.3 m，左手松开，包甩到背后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.02,
+      0.94,
+      -0.14
+     ],
+     "yawDegrees": 30,
+     "role": "release",
+     "purpose": "包从身体右侧绕过去，不从头上过"
+    },
+    {
+     "frame": 140,
+     "name": "躯干前倾，右肩略抬，左臂向后找左肩带",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      -0.15
+     ],
+     "yawDegrees": 30,
+     "role": "breakdown",
+     "purpose": "前倾让包贴在背上，不从右肩滑下"
+    },
+    {
+     "frame": 168,
+     "name": "左臂穿过左肩带，肩带落到左肩",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      -0.15
+     ],
+     "yawDegrees": 15,
+     "role": "breakdown",
+     "purpose": "左手从带子里伸到身前才算穿好"
+    },
+    {
+     "frame": 190,
+     "name": "身体回正，双手握住两条肩带前段",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@backpack",
+      "right-hand@backpack"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      -0.15
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "两肩都挂好了再直起来"
+    },
+    {
+     "frame": 212,
+     "name": "双手向下拉紧，膝盖一弹，包往上颠一下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@backpack",
+      "right-hand@backpack"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      -0.15
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "包贴紧背，重量落匀"
+    },
+    {
+     "frame": 240,
+     "name": "双手放下，站直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.97,
+      -0.15
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "左脚在后约 0.3 m，可直接起步"
+    }
+   ],
+   "after": "背着包站稳，左脚在后约 0.3 m，双手空着，朝向前方，可直接起步",
+   "mistakes": [
+    "手握着肩带，同一条手臂又穿过肩带",
+    "两只手同时离开包，包凭空悬着",
+    "右肩还没受力，左手就松开",
+    "站在桌子跟前不退开，包甩起来穿过桌子",
+    "全程 4 秒完成，没有重量感的停顿"
+   ],
+   "variants": [
+    "包很轻：全程缩到 150-180 帧，前倾减到 10 度",
+    "包在地上：先屈膝双手提到大腿上，再穿右臂，加 40 帧",
+    "先穿左肩：左右全部互换，转角取反"
+   ]
+  },
+  {
+   "id": "type-then-answer-phone",
+   "title": "敲键盘时电话响了，接起电话",
+   "aliases": [
+    "打字时接电话",
+    "接电话",
+    "电话响了",
+    "answer the phone while typing",
+    "pick up the phone at a desk",
+    "接听电话"
+   ],
+   "types": [
+    "interaction",
+    "everyday"
+   ],
+   "frames": 140,
+   "needs": [
+    "坐在桌前，双手在键盘上",
+    "手机放在键盘右边约 0.2 m 的桌面上，右手可直接够到",
+    "角色事先不知道电话要来"
+   ],
+   "objects": [
+    {
+     "name": "chair",
+     "size": "0.45 x 0.45 m",
+     "height": "0.45 m"
+    },
+    {
+     "name": "keyboard",
+     "size": "0.45 x 0.15 m",
+     "height": "桌面 0.75 m"
+    },
+    {
+     "name": "phone",
+     "size": "0.07 x 0.15 m",
+     "height": "桌面 0.75 m"
+    },
+    {
+     "name": "desk",
+     "size": "1.2 x 0.7 m",
+     "height": "0.75 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "坐着双手打字，眼看屏幕，铃声响起",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@keyboard",
+      "right-hand@keyboard"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.15
+     ],
+     "role": "start",
+     "purpose": "铃声在第 0 帧响，手还在打字"
+    },
+    {
+     "frame": 18,
+     "name": "双手停在键上，头和眼转向手机",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@keyboard",
+      "right-hand@keyboard"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.15
+     ],
+     "role": "anticipation",
+     "purpose": "没有预期的声音，约 0.6 秒才有反应"
+    },
+    {
+     "frame": 30,
+     "name": "右手离开键盘，伸向右边的手机",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@keyboard"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.15
+     ],
+     "role": "breakdown",
+     "purpose": "右手先松开键盘，左手不动"
+    },
+    {
+     "frame": 42,
+     "name": "右手握住手机",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@keyboard",
+      "right-hand@phone"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.15
+     ],
+     "role": "contact",
+     "purpose": "手指包住两侧，握稳再提"
+    },
+    {
+     "frame": 56,
+     "name": "手机拿到脸前，眼睛看来电的人",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@keyboard",
+      "right-hand@phone"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.15
+     ],
+     "role": "breakdown",
+     "purpose": "先看是谁，再决定接"
+    },
+    {
+     "frame": 70,
+     "name": "右手拇指在屏幕上划开接听",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@keyboard",
+      "right-hand@phone"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.15
+     ],
+     "role": "contact",
+     "purpose": "不划开就没有接通，最常漏掉"
+    },
+    {
+     "frame": 92,
+     "name": "手机贴到右耳，头略偏向手机，开口说话",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "left-hand@keyboard",
+      "right-hand@phone"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.15
+     ],
+     "role": "peak",
+     "purpose": "手和头各走一段"
+    },
+    {
+     "frame": 108,
+     "name": "左手离开键盘，上身靠回椅背",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@phone"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.15
+     ],
+     "role": "release",
+     "purpose": "注意力从打字换到通话"
+    },
+    {
+     "frame": 124,
+     "name": "左手搭在桌沿，边听边看向屏幕旁边",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@chair"
+     ],
+     "contacts": [
+      "right-hand@phone",
+      "left-hand@desk"
+     ],
+     "pelvis": [
+      0,
+      0.54,
+      -0.15
+     ],
+     "role": "settle",
+     "purpose": "手有归处，通话中仍有点头和呼吸"
+    }
+   ],
+   "after": "坐在桌前，右手拿着手机贴在右耳，左手搭在桌沿，可接着说话或记录",
+   "mistakes": [
+    "铃响的同一帧手就伸出去",
+    "手机直接从桌面飞到耳边，没有看屏幕和划开接听",
+    "右手拿手机时左手飘在空中",
+    "头不动，只把手臂举到耳朵"
+   ],
+   "variants": [
+    "手机在左边：左右全部互换",
+    "座机：右手拿起听筒直接到耳边，去掉划屏",
+    "一句话没打完：铃响后再打 0.5 秒才转头",
+    "开免提：划开后把手机放回桌面，手再回键盘"
+   ]
+  },
+  {
+   "id": "wash-hands",
+   "title": "洗手",
+   "aliases": [
+    "洗手",
+    "用肥皂洗手",
+    "洗手擦干",
+    "wash hands",
+    "wash hands at a sink",
+    "soap and rinse hands"
+   ],
+   "types": [
+    "everyday",
+    "interaction"
+   ],
+   "frames": 890,
+   "needs": [
+    "站在洗手池前约 0.2 m，池沿高约 0.85-0.9 m",
+    "单杆水龙头在池子后沿，洗手液在池边右侧",
+    "毛巾挂在右手边约 0.4 m 处",
+    "双手空着"
+   ],
+   "objects": [
+    {
+     "name": "sink",
+     "size": "0.55 x 0.45 m",
+     "height": "池沿 0.85-0.90 m"
+    },
+    {
+     "name": "tap-lever",
+     "size": "单杆拉杆 0.1 m，在池子后沿",
+     "height": "约 1.0 m"
+    },
+    {
+     "name": "soap-pump",
+     "size": "按压式，高 0.18 m，在池边右侧",
+     "height": "约 1.0 m"
+    },
+    {
+     "name": "towel",
+     "size": "0.3 x 0.5 m，挂在右手边的墙上或杆上",
+     "height": "约 1.0 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在洗手池前，双手垂在身侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "起点：袖子先撸到手腕以上"
+    },
+    {
+     "frame": 24,
+     "name": "右手抬起水龙头拉杆，水流出来",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@tap-lever"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "单杆龙头向上抬是开，向下压是关"
+    },
+    {
+     "frame": 44,
+     "name": "右手离开拉杆，双手伸到水流下打湿",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "手心手背各过一遍"
+    },
+    {
+     "frame": 76,
+     "name": "右手按下洗手液，左手掌心朝上接在下面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@soap-pump"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "按一下约 0.5 秒，水可以一直开着"
+    },
+    {
+     "frame": 98,
+     "name": "双手合拢，掌心对掌心开始搓",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "搓洗是最长的一段，共约 16 秒"
+    },
+    {
+     "frame": 220,
+     "name": "右掌搓左手背，手指交叉，再换手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "手势要换，不是一种动作重复"
+    },
+    {
+     "frame": 340,
+     "name": "掌心相对，十指交叉搓指缝",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "手肘向外，前臂跟着动"
+    },
+    {
+     "frame": 460,
+     "name": "握住拇指转着搓，再用指尖搓掌心",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "两只手都要做一遍"
+    },
+    {
+     "frame": 580,
+     "name": "双手伸到水流下冲洗，指尖朝下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "冲约 4 秒，把泡沫冲干净"
+    },
+    {
+     "frame": 700,
+     "name": "右手压下拉杆，水停",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@tap-lever"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "水停在手压到底的那一帧"
+    },
+    {
+     "frame": 722,
+     "name": "双手在池子上方向下甩两下水",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "release",
+     "purpose": "手停在池子里面甩，不滴到地上"
+    },
+    {
+     "frame": 756,
+     "name": "上身转向右边，双手抓住毛巾",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@towel",
+      "right-hand@towel"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0.02
+     ],
+     "yawDegrees": -35,
+     "role": "contact",
+     "purpose": "脚不动，转约 35 度就够到"
+    },
+    {
+     "frame": 850,
+     "name": "双手裹着毛巾擦手心、手背和指缝",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@towel",
+      "right-hand@towel"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0.02
+     ],
+     "yawDegrees": -35,
+     "role": "hold",
+     "purpose": "擦约 3 秒"
+    },
+    {
+     "frame": 880,
+     "name": "松开毛巾，转回正前方，双手放下",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "手干了才碰别的东西"
+    }
+   ],
+   "after": "站在洗手池前，手已洗净擦干，双手空着，可转身离开",
+   "mistakes": [
+    "搓洗只有 3 秒，像在拍手",
+    "整段搓洗用同一个手势",
+    "没有手碰水龙头，水自己停了",
+    "右手按洗手液，左手没有在下面接着",
+    "湿手直接放下，没有甩水和擦干"
+   ],
+   "variants": [
+    "真实时长：搓洗至少 20 秒，整套 40-60 秒，超过一段的上限就分两段做",
+    "感应水龙头：去掉开关水的两个接触姿态",
+    "只冲水不用洗手液：去掉 76 到 460 帧的姿态",
+    "用手肘关水：右肘代替右手，姿态名同步改"
+   ]
+  },
+  {
+   "id": "lean-on-wall-and-leave",
+   "title": "靠着墙站一会儿，再离开",
+   "aliases": [
+    "靠墙",
+    "靠在墙上",
+    "靠着墙站",
+    "背靠墙休息",
+    "lean against a wall",
+    "lean back on the wall",
+    "靠墙休息"
+   ],
+   "types": [
+    "everyday",
+    "transition"
+   ],
+   "frames": 240,
+   "needs": [
+    "平整的墙面，身前 1 m 内无障碍",
+    "已经背对墙，脚跟离墙约 0.4 m",
+    "双手空着，或只用一只手拿东西"
+   ],
+   "objects": [
+    {
+     "name": "wall",
+     "size": "宽 1 m 以上的平整墙面",
+     "height": "手按约 0.9 m，右脚底约 0.4 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "背对墙站着，脚跟离墙约 0.4 m",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "脚留在前面，身体才靠得过去"
+    },
+    {
+     "frame": 16,
+     "name": "侧头瞥一眼墙，双手向身后伸",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      -0.04
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "看不见的墙，用眼和手先确认"
+    },
+    {
+     "frame": 30,
+     "name": "双手按到墙上，臀部向后送",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@wall",
+      "right-hand@wall"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      -0.15
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "手先接住一部分重量"
+    },
+    {
+     "frame": 46,
+     "name": "臀部靠到墙上，双脚仍在前方不动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@wall"
+     ],
+     "contacts": [
+      "left-hand@wall",
+      "right-hand@wall"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      -0.32
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "离脚跟约 0.3 m，重量分给墙和脚"
+    },
+    {
+     "frame": 60,
+     "name": "背和肩靠上墙，双手离开墙面垂到身侧",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@wall"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      -0.32
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "靠稳后身体松下来，有小收势"
+    },
+    {
+     "frame": 74,
+     "name": "重心移到左脚，右脚离地",
+     "support": [
+      "left-foot@ground",
+      "pelvis@wall"
+     ],
+     "pelvis": [
+      0.04,
+      0.9,
+      -0.32
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "右脚先空出来才能抬"
+    },
+    {
+     "frame": 88,
+     "name": "右膝弯曲，右脚底贴到墙上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@wall",
+      "pelvis@wall"
+     ],
+     "pelvis": [
+      0.04,
+      0.9,
+      -0.32
+     ],
+     "yawDegrees": 0,
+     "role": "hold",
+     "purpose": "典型的休息姿势，左腿承重"
+    },
+    {
+     "frame": 130,
+     "name": "靠着停留，眼睛看别处，偶尔换重心",
+     "support": [
+      "left-foot@ground",
+      "right-foot@wall",
+      "pelvis@wall"
+     ],
+     "pelvis": [
+      0.04,
+      0.9,
+      -0.32
+     ],
+     "yawDegrees": 0,
+     "role": "hold",
+     "purpose": "停留不是冻结，有呼吸和微动"
+    },
+    {
+     "frame": 148,
+     "name": "右脚离开墙，向下放",
+     "support": [
+      "left-foot@ground",
+      "pelvis@wall"
+     ],
+     "pelvis": [
+      0.04,
+      0.9,
+      -0.32
+     ],
+     "yawDegrees": 0,
+     "role": "release",
+     "purpose": "要走了，先把脚放回地面"
+    },
+    {
+     "frame": 162,
+     "name": "右脚落在左脚旁边，双脚踩稳",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@wall"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      -0.32
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "两脚着地再离开墙"
+    },
+    {
+     "frame": 176,
+     "name": "双手按到胯旁的墙上，肩背先离开墙",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@wall"
+     ],
+     "contacts": [
+      "left-hand@wall",
+      "right-hand@wall"
+     ],
+     "pelvis": [
+      0,
+      0.9,
+      -0.32
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "重心在脚后面，只靠脚站不起来，要推墙"
+    },
+    {
+     "frame": 188,
+     "name": "双手和臀部推离墙，重心向前回到脚上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "left-hand@wall",
+      "right-hand@wall"
+     ],
+     "pelvis": [
+      0,
+      0.92,
+      -0.2
+     ],
+     "yawDegrees": 0,
+     "role": "release",
+     "purpose": "推力来自手，不是腰一抬就离开"
+    },
+    {
+     "frame": 202,
+     "name": "双手离开墙，身体站直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      -0.05
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "到了脚的正上方再停"
+    },
+    {
+     "frame": 222,
+     "name": "看向去处，重心移到左脚，准备迈步",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.06,
+      0.99,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "给下一个动作留起点"
+    }
+   ],
+   "after": "站在离墙约 0.4 m 处，重心在左脚，朝向前方，双手空着，可直接起步",
+   "mistakes": [
+    "脚跟贴着墙站，上身却向后斜",
+    "不用手也不推墙，身体自己弹回站姿",
+    "背碰到墙的同一帧全身冻结",
+    "右脚还贴在墙上，就开始站直",
+    "整个停留期间一动不动"
+   ],
+   "variants": [
+    "靠柜台：台面高约 0.9 m，臀部靠台沿，双手向后撑台面，右脚不上墙",
+    "用肩侧靠墙：侧对墙，外侧脚交叉到前面，肩先碰墙，骨盆不碰",
+    "靠得久：每 3-6 秒换一次重心或换一只脚"
+   ]
+  },
+  {
+   "id": "pick-up-small-item-floor",
+   "title": "蹲下捡起地上的小东西",
+   "aliases": [
+    "捡东西",
+    "捡地上的东西",
+    "捡起硬币",
+    "蹲下捡硬币",
+    "pick up something from the floor",
+    "pick up a coin",
+    "bend down and pick up"
+   ],
+   "types": [
+    "interaction",
+    "functional"
+   ],
+   "frames": 135,
+   "needs": [
+    "硬币在身前约 0.45 m，偏右约 0.15 m，很轻",
+    "右手空着，站稳",
+    "眼睛先看到硬币"
+   ],
+   "objects": [
+    {
+     "name": "coin",
+     "size": "直径 0.025 m，约 5 g",
+     "height": "地面 0 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站着，低头看到地上的硬币",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "起点：眼先看到，身体还没动"
+    },
+    {
+     "frame": 10,
+     "name": "重心移到左脚，右脚放松",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.07,
+      0.98,
+      0.01
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "先移重，右脚才抬得起来"
+    },
+    {
+     "frame": 22,
+     "name": "右脚离地，向前迈向硬币",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.07,
+      0.97,
+      0.12
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "breakdown",
+     "purpose": "走到旁边再蹲，不站远了弯腰够"
+    },
+    {
+     "frame": 34,
+     "name": "右脚落在硬币右边约 0.15 m",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.08,
+      0.94,
+      0.22
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "两脚前后分开，蹲下更稳"
+    },
+    {
+     "frame": 50,
+     "name": "屈髋屈膝下蹲，左手撑在左大腿上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.1,
+      0.68,
+      0.25
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "躯干前倾约 40 度，左手分担"
+    },
+    {
+     "frame": 66,
+     "name": "蹲到最低，左脚跟抬起、左膝快贴地，右手张开伸到硬币上方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.12,
+      0.46,
+      0.29
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "肩离地约 0.65 m，手才够得到地面"
+    },
+    {
+     "frame": 74,
+     "name": "右手拇指和食指捏住硬币",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@coin"
+     ],
+     "pelvis": [
+      -0.12,
+      0.46,
+      0.29
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "指尖碰到地面，捏紧约 0.25 秒"
+    },
+    {
+     "frame": 82,
+     "name": "硬币离地，停一拍确认捏住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@coin"
+     ],
+     "pelvis": [
+      -0.12,
+      0.48,
+      0.28
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "小东西容易滑掉"
+    },
+    {
+     "frame": 102,
+     "name": "双腿伸直起身，右手收向身体",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@coin"
+     ],
+     "pelvis": [
+      -0.1,
+      0.72,
+      0.24
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "起身比下蹲慢一点，左手推大腿"
+    },
+    {
+     "frame": 122,
+     "name": "站直，右手抬到胸前看一眼硬币",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@coin"
+     ],
+     "pelvis": [
+      -0.08,
+      0.95,
+      0.21
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "看清捡到了什么"
+    }
+   ],
+   "after": "站直，右脚在前约 0.4 m，右手拿着硬币，左手空着，朝向前方",
+   "mistakes": [
+    "站在原地不迈步，手臂伸长去够",
+    "重心还在两脚中间，右脚就抬起来",
+    "只蹲到半高，手却碰到了地面",
+    "捏到的同一帧就起身，没有停顿",
+    "不看硬币就直接下蹲"
+   ],
+   "variants": [
+    "弯腰捡：膝只弯一点，躯干前倾约 80 度，另一条腿向后抬起平衡，全程约 90 帧",
+    "东西较重：双手拿，贴近身体再起身，加到 160 帧",
+    "穿裙子或窄裤：双膝并拢，侧身屈膝下蹲"
+   ]
+  },
+  {
+   "id": "get-up-from-floor",
+   "title": "从地上仰卧起身站起来",
+   "aliases": [
+    "从地上爬起来",
+    "从地上站起来",
+    "从地上起身",
+    "躺在地上站起来",
+    "get up from the floor",
+    "rise from lying on the floor",
+    "stand up from lying down"
+   ],
+   "types": [
+    "transition",
+    "functional"
+   ],
+   "frames": 175,
+   "needs": [
+    "仰卧在平整的地面上，双腿伸直，脚朝身体前方",
+    "周围 1 m 内无障碍，双手空着",
+    "走的路线：侧撑坐起、收腿成单跪、站起；膝盖能跪地"
+   ],
+   "objects": [
+    {
+     "name": "floor",
+     "size": "平整硬地面 2 x 1 m",
+     "height": "0 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "仰卧，双腿伸直，双臂在身体两侧",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "起点：头朝后、脚朝前，全身贴地"
+    },
+    {
+     "frame": 12,
+     "name": "左膝弯起，左脚踩在臀前约 0.35 m",
+     "support": [
+      "left-foot@ground",
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "先找到一只能用力的脚"
+    },
+    {
+     "frame": 26,
+     "name": "收下巴，头肩先离地，上身向右侧卷起",
+     "support": [
+      "left-foot@ground",
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "右前臂扶一下地，躯干转着起来，不是直挺挺坐起"
+    },
+    {
+     "frame": 40,
+     "name": "右手掌撑在身后偏右，上身坐起",
+     "support": [
+      "left-foot@ground",
+      "pelvis@ground",
+      "right-hand@ground"
+     ],
+     "pelvis": [
+      0,
+      0.12,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "第一只撑地的手"
+    },
+    {
+     "frame": 54,
+     "name": "坐直，右膝弯起收到身前，重量压向右手和左脚",
+     "support": [
+      "left-foot@ground",
+      "pelvis@ground",
+      "right-hand@ground"
+     ],
+     "pelvis": [
+      0,
+      0.13,
+      0.01
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "臀部离地前，重量先转移"
+    },
+    {
+     "frame": 66,
+     "name": "右手和左脚撑起，臀部离地，上身斜靠右手",
+     "support": [
+      "left-foot@ground",
+      "right-hand@ground"
+     ],
+     "pelvis": [
+      -0.02,
+      0.27,
+      0.02
+     ],
+     "yawDegrees": 0,
+     "role": "release",
+     "purpose": "右腿腾空了，才能从身下收回"
+    },
+    {
+     "frame": 80,
+     "name": "右腿收到身下，右脚尖在后着地，右膝朝外贴地",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "right-hand@ground"
+     ],
+     "pelvis": [
+      -0.08,
+      0.38,
+      -0.06
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "三点撑住，右手这时还不能走"
+    },
+    {
+     "frame": 94,
+     "name": "右手离地，右膝转向正前，躯干立直成单跪",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.02,
+      0.5,
+      -0.03
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "跪稳再站起"
+    },
+    {
+     "frame": 108,
+     "name": "左手按住左膝，躯干前倾，重心移向左脚",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.53,
+      0.06
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "鼻尖到左脚尖上方"
+    },
+    {
+     "frame": 122,
+     "name": "左腿发力，右脚离地向前收",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.09,
+      0.67,
+      0.25
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "重量全在左脚上"
+    },
+    {
+     "frame": 134,
+     "name": "左腿继续伸直，右脚摆到左脚旁边",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.09,
+      0.84,
+      0.32
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "上升要连续，不在半高停"
+    },
+    {
+     "frame": 146,
+     "name": "右脚落地并排，躯干回正",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.02,
+      0.93,
+      0.34
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "双脚着地"
+    },
+    {
+     "frame": 160,
+     "name": "站直，重心在两脚中间，身体稳住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.34
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "有小收势，再做下一件事"
+    }
+   ],
+   "after": "站在起身处前方约 0.35 m，双脚并排，双手空着，朝向前方",
+   "mistakes": [
+    "从仰卧一下弹起，跳过坐起和单跪",
+    "臀部离地后右手还留在身后，手臂被拉长",
+    "右膝还在地上，重心没到左脚就站起",
+    "骨盆匀速上升，没有停顿和发力点",
+    "站起来后立刻开步，没有收势"
+   ],
+   "variants": [
+    "年长或体弱：先翻成双手双膝着地，再单跪，双手按膝站起，250-300 帧",
+    "体能好的年轻人：缩到 80-90 帧，臀部离地后直接蹲起，不跪",
+    "旁边有椅子：单跪时一只手按住椅面再站起"
+   ]
+  },
+  {
+   "id": "sit-down-on-chair",
+   "title": "走到椅子前坐下",
+   "aliases": [
+    "坐下",
+    "坐到椅子上",
+    "在椅子上坐下",
+    "坐到餐椅上",
+    "sit down",
+    "sit down on a chair",
+    "take a seat"
+   ],
+   "types": [
+    "interaction",
+    "transition"
+   ],
+   "frames": 165,
+   "needs": [
+    "椅子正面朝着你，前方一米内没有障碍",
+    "手里的东西先放下，或想好由哪只手拿着"
+   ],
+   "objects": [
+    {
+     "name": "seat",
+     "size": "座面 0.45 x 0.44 m，前沿在 z=1.02",
+     "height": "0.45 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "面向椅子站着，看一眼座面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      1.0,
+      0
+     ],
+     "yawDegrees": 0,
+     "move": "walk",
+     "role": "start"
+    },
+    {
+     "frame": 36,
+     "name": "走到椅子前约 30 厘米停下，左脚在前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.72
+     ],
+     "yawDegrees": 0,
+     "move": "turn",
+     "role": "anticipation"
+    },
+    {
+     "frame": 50,
+     "name": "重量移到左脚，右脚离地，身体向左转过约四分之一圈",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.74
+     ],
+     "yawDegrees": 85,
+     "move": "turn",
+     "role": "breakdown"
+    },
+    {
+     "frame": 62,
+     "name": "右脚落在椅子右前方，接过重量",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.77
+     ],
+     "yawDegrees": 130,
+     "move": "turn",
+     "role": "breakdown"
+    },
+    {
+     "frame": 74,
+     "name": "左脚离地跟上，转到背对椅子",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.79
+     ],
+     "yawDegrees": 170,
+     "move": "turn",
+     "role": "breakdown"
+    },
+    {
+     "frame": 86,
+     "name": "左脚落稳，双脚与胯同宽，小腿后侧离椅沿几厘米",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.8
+     ],
+     "yawDegrees": 180,
+     "role": "contact",
+     "purpose": "人靠这一下确认椅子在身后"
+    },
+    {
+     "frame": 102,
+     "name": "上身前倾，臀部向后找座面，双手垂向大腿",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.8,
+      0.93
+     ],
+     "yawDegrees": 180,
+     "role": "anticipation"
+    },
+    {
+     "frame": 122,
+     "name": "臀部碰到座面，腿还在控制下降",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      0,
+      0.58,
+      1.07
+     ],
+     "yawDegrees": 180,
+     "role": "contact"
+    },
+    {
+     "frame": 140,
+     "name": "重量交给座面，上身回正",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      0,
+      0.55,
+      1.12
+     ],
+     "yawDegrees": 180,
+     "role": "settle"
+    },
+    {
+     "frame": 158,
+     "name": "双手搭在大腿上，肩放松",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      0,
+      0.55,
+      1.12
+     ],
+     "yawDegrees": 180,
+     "role": "end"
+    }
+   ],
+   "after": "坐稳，双脚在地上，双手可以用。起身前要先把脚收到膝下",
+   "mistakes": [
+    "没有转身就往后坐",
+    "转身时两只脚一直钉在原地",
+    "上身一直竖直，直直往下掉",
+    "碰到座面的同一帧全身冻结"
+   ],
+   "variants": [
+    "椅子在桌前：先拉开椅子，坐下后再往前挪",
+    "已经背对椅子：从第 86 帧开始",
+    "有扶手：先用一只手找到扶手再下降"
+   ]
+  }
+ ]
+}
