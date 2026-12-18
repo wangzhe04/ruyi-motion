@@ -2,6 +2,15 @@
 import numpy as np
 
 
+def placement(roots):
+    """Where the actor stands at frame 0. Engine assets start at the actor, not at the master's world origin."""
+    x, z = (round(float(v), 4) for v in (roots[0][0], roots[0][2]))
+    if abs(x) < .01 and abs(z) < .01:
+        return None
+    return dict(xMetres=x, zMetres=z, note="Put the actor here (Y up, relative to the same origin as the objects). "
+                "Imported clips start at the actor position.")
+
+
 def edited_indices(sk, part):
     """A part is a complete subtree. Its parent transform stays in the source motion."""
     names = sk.bone_order_names

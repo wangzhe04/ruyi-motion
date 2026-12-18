@@ -180,6 +180,18 @@ class GeometryTests(KeyTests):
         self.assertLess(np.ptp(p[30:46, 1]), 1e-5)
         self.assertGreater(p[16, 0]-p[14, 0], .003)
 
+    def test_report_says_where_the_actor_stands(self):
+        from motion_editor import start_placement
+        row = dict(frame=0, pelvis=dict(position=[.5, 1., -.12]))
+        result, _, _ = self.author(frames=30, poses=[row, dict(frame=29, pelvis=dict(position=[0., 1., 0.]))])
+        self.assertAlmostEqual(result["keys"]["placement"]["xMetres"], .5, places=3)
+        self.assertAlmostEqual(result["keys"]["placement"]["zMetres"], -.12, places=3)
+        master = self.home / "jobs" / f"{self.count:032x}" / "motion.npz"
+        self.assertEqual(start_placement(master), result["keys"]["placement"])
+        centred, _, _ = self.author(frames=30, poses=[dict(frame=0, pelvis=dict(position=[0., 1., 0.]))])
+        self.assertNotIn("placement", centred["keys"])
+        self.assertIsNone(start_placement(self.home / "missing.npz"))
+
     def test_flight_follows_gravity(self):
         result, data, tracks = self.author(
             frames=60, ballistic=[dict(startFrame=20, endFrame=33)],

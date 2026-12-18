@@ -664,6 +664,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `result.keys.warnings` 按严重程度列出最多 10 条可直接处理的提示，如「leftHand is 0.04 m out of reach at frame 16 (frames 11 to 59). Move the pelvis or the target.」够不到时不会拉长骨骼，会交付最接近的结果并如实报告。
 - `targets` 是每个手脚目标的误差，容差 0.02 米。`contacts` 是每个固定窗口的最大漂移，默认容差 0.01 米，`declared` 区分明确接触和由 `support` 推出的接触。任何一项未通过，回执的 `effector_targets` 即为 `failed`。数值从落盘后的文件重新计算。
 - `reach` 给出受臂长或腿长限制的帧段，`minFootHeightMetres` 低于 0 表示穿地，`pelvisLoweredMetres` 是为了让支撑脚够到地面而自动降低骨盆的最大量，上限 0.08 米。
+- `placement` 给出第 0 帧角色该站的位置（米）。引擎里的动作总是从角色所在处开始，不带主件里的起始坐标。有车、门、椅子时，把角色放到物体坐标系里的这个位置，否则整段会平移，例如坐不到座椅上。起点就在原点时没有这一项。`motion_editor_import` 的结果也带同样的字段。
 - 用 `kimodo_review` 查看预览，优先看 `reviewFrames`。全部通过只说明手脚位置正确，不能说明表演自然，也没有检查身体与车门、座椅、方向盘的碰撞。需要检查时再对结果运行带 `scene` 的 `motion_analyze`。
 
 常见错误会在排队前用一行说明，例如 `poses[1].frame is 60 but the clip has 60 frames (0 to 59)`。`expectedSources` 和 `idempotencyKey` 的用法与 `motion_compose` 相同。默认只输出 NPZ 主件，导入 Blender 或 Godot 前传 `"blender":true`，导入 UE 传 `"unreal":true`。引用的来源若是从视频估算的姿态，结果会继续标记为估算来源。

@@ -342,7 +342,7 @@ tool("motion_editor_inspect", "List locally granted editors. Supply project alia
      "No editor launched.", {"project": PROJECT, "asset": {"type": "string", "pattern": "^Ruyi(?:Set)?_[0-9a-f]{32}$"}})
 tool("motion_editor_import", "WRITE to a locally authorized Blender/Godot/UE project. Create a NEW native "
      "asset, reload it in a second process and check poses. Source must be jobs/<id>/motion.npz from "
-     "motion_compose or motion_loop. Pin its SHA-256 in expectedSources. First call motion_editor_inspect for revision. "
+     "motion_compose, motion_loop or motion_keyframe. Pin its SHA-256 in expectedSources. First call motion_editor_inspect for revision. "
      "Poll kimodo_status. For recovery inspect the current revision, then use verifyOnlyId and a new "
      "request key to verify an existing import without creating a second asset.", {
          "project": PROJECT, "expectedRevision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},

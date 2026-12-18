@@ -275,6 +275,7 @@ def keyframe(job, args, progress):
     from compose import FPS, derive, export, skeleton
     from engine import arrays, timed
     from kimodo.exports.motion_io import save_kimodo_npz
+    from motion_edit import placement
     from motion_quality import evidence, motion_profile
     from plugin import save
     import motion_keys_solve as solver
@@ -298,6 +299,8 @@ def keyframe(job, args, progress):
     values = arrays(job / "motion.npz")
     keys = solver.report(args, values, sk, trace)
     keys["pins"], keys["segments"] = pins(job.name, args, frames)
+    if spot := placement(values["root_positions"]):
+        keys["placement"] = spot
     unreal = args.get("unreal", False)
     inputs = sorted({kind for _, _, kind in sourced.values()} | ({clip["input"]} if clip else set()))
     report = dict(skeleton=sk.name, joints=77, fps=FPS, frames=frames, clips=[clip] if clip else [], seams=[],

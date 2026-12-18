@@ -537,6 +537,17 @@ def check_rig_report(rig, result):
         evidence["supportFrames"] = int(count)
 
 
+def start_placement(master):
+    """Read the start position only. Masters without a root track have none to report."""
+    import numpy as np
+    from motion_edit import placement
+    try:
+        with np.load(master, allow_pickle=False) as data:
+            return placement(data["root_positions"]) if "root_positions" in data.files else None
+    except (OSError, ValueError):
+        return None
+
+
 def deliver(job, args, progress):
     from plugin import source
 
@@ -600,6 +611,8 @@ def deliver(job, args, progress):
         editor = dict(project=alias, engine=engine, asset=asset, **claim["file"], targetRevision=claim["target"],
                       frames=request["frames"], fps=30, tracks=int(reloaded["tracks"]), reloaded=True,
                       revision=project_state(alias, grant)["revision"], sampledFrames=request["samples"])
+        if spot := start_placement(master):
+            editor["placement"] = spot
         if verify_only:
             editor["verifyOnlyId"] = ident
         if "rig" in grant:
