@@ -427,7 +427,7 @@ def call(name, args):
     try:
         validate(args, schema)
     except ValidationError as exc:
-        if name != "motion_keyframe":
+        if name not in ("motion_keyframe", "motion_plan", "motion_guide"):
             raise
         raise ValueError(motion_keys.explain(exc)) from None
     args = typed_arguments(args, schema)

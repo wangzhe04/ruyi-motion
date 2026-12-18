@@ -46,7 +46,8 @@ SPACE = dict(type="string", maxLength=32, description="world (default), pelvis, 
 SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). Default 0 is natural.")
 HAND = _object(
     description="position is the centre of the palm, so put it on the handle or rim itself.",
-    position=XYZ, space=SPACE, swivelDegrees=SWIVEL, palm=dict(type="string", enum=list(PALMS)),
+    position=XYZ, space=SPACE, swivelDegrees=SWIVEL, palm=dict(type="string", enum=list(PALMS),
+                                                             description="Where the palm faces, seen from the pelvis."),
     fingers=dict(type="string", enum=list(FINGERS)),
     relax=dict(type="boolean", const=True, description="Let go. The arm returns to the body."))
 FOOT = _object(
@@ -132,7 +133,10 @@ def explain(error):
     path = ""
     for part in error.absolute_path:
         path += f"[{part}]" if isinstance(part, int) else ("." if path else "") + str(part)
-    message = error.message
+    message, size = error.message, error.validator_value
+    if error.validator in ("maxItems", "minItems", "maxLength", "minLength"):
+        message = (f"has {len(error.instance)} {'items' if 'Items' in error.validator else 'characters'}, "
+                   f"{'at most' if error.validator.startswith('max') else 'at least'} {size}")
     if error.validator == "additionalProperties" and isinstance(error.instance, dict):
         allowed = error.schema.get("properties", {})
         message = (f"Unknown field {', '.join(sorted(set(error.instance)-set(allowed)))}. "
@@ -392,7 +396,10 @@ def read_back(keys, asked, args, notes, values, sk):
         warnings = warnings+motion_readback.warn(keys["clearance"])
         keys["passed"] = keys["passed"] and not keys["clearance"]
         keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})
-    keys["warnings"] = (warnings+keys["warnings"])[:12]
+    notes, beat = motion_readback.acting(tracks, sk)
+    if beat:
+        keys["rhythm"] = beat
+    keys["warnings"] = (warnings+notes+keys["warnings"])[:12]
 
 
 def verify(data, args, result):

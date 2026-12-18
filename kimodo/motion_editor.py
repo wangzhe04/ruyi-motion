@@ -549,13 +549,13 @@ def check_rig_report(rig, result):
         evidence["supportFrames"] = int(count)
 
 
-def start_placement(master, size=1.):
+def start_placement(master, size=1., facing=0.):
     """Read the start position only. Masters without a root track have none to report."""
     import numpy as np
     from motion_edit import placement
     try:
         with np.load(master, allow_pickle=False) as data:
-            return placement(data["root_positions"], size) if "root_positions" in data.files else None
+            return placement(data["root_positions"], size, facing) if "root_positions" in data.files else None
     except (OSError, ValueError):
         return None
 
@@ -627,12 +627,14 @@ def deliver(job, args, progress):
         size = reloaded.get("targetRig", {}).get("scale") or reloaded.get("scale")
         if size and (engine == "ue" or "rig" in grant):
             editor["characterScale"] = round(float(size), 4)
-            if spot := start_placement(master, float(size)):
+            facing = reloaded.get("targetRig", {}).get("facingDegrees", 0.)
+            if spot := start_placement(master, float(size), facing):
                 editor["placement"] = dict(spot, note="Put the actor here (Y up, same origin as the objects). This asset "
-                                                      "starts at the actor." + ("" if abs(size-1) < .03 else
-                                           f" The character is {size:.2f} times the reference and so is the motion. To "
-                                           "touch objects of fixed size, author it with characterScale "
-                                           f"{size:.2f}."))
+                                                      "starts at the actor." + ("" if "yawDegrees" not in spot else
+                                           " Turn it by yawDegrees about Y: the character stands turned in its own scene.")
+                                           + ("" if abs(size-1) < .03 else
+                                           f" The character is {size:.2f} times the reference. Touching objects of fixed "
+                                           f"size needs a master authored with characterScale {size:.2f}."))
         if verify_only:
             editor["verifyOnlyId"] = ident
         if "rig" in grant:

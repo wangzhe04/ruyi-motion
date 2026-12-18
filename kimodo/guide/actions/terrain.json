@@ -3021,343 +3021,6 @@
    ]
   },
   {
-   "id": "enter-driver-seat-car",
-   "title": "开车门坐进驾驶座",
-   "aliases": [
-    "上车",
-    "坐进驾驶座",
-    "开车门上车",
-    "坐进车里",
-    "get into a car",
-    "enter driver seat",
-    "get in the car"
-   ],
-   "types": [
-    "interaction",
-    "functional",
-    "transition"
-   ],
-   "frames": 240,
-   "needs": [
-    "左舵轿车，车头朝前方，驾驶门在车身左侧，人站在车身左边",
-    "站在车门后沿的后方，门扫不到身体",
-    "左手空着去拉门，包和外套先放好",
-    "本配方坐标：门槛 x -0.07，座位中心 x -0.5，方向盘 z 0.46，门轴 z 0.97",
-    "门外有约1米空间，门开到约45度"
-   ],
-   "objects": [
-    {
-     "name": "outer-handle",
-     "size": "外把手，靠门后沿，门宽约1.1 m",
-     "height": "0.95 m"
-    },
-    {
-     "name": "inner-handle",
-     "size": "门内侧拉手，在门扇中段偏后",
-     "height": "0.80 m"
-    },
-    {
-     "name": "car",
-     "size": "门槛高 0.36 m，车顶下沿 1.40 m",
-     "height": "车内地板 0.25 m"
-    },
-    {
-     "name": "seat",
-     "size": "座垫 0.5 x 0.5 m",
-     "height": "0.50 m"
-    },
-    {
-     "name": "steering-wheel",
-     "size": "直径 0.38 m",
-     "height": "中心约 0.85 m"
-    }
-   ],
-   "poses": [
-    {
-     "frame": 0,
-     "name": "站在后门旁，斜对车门后沿，眼睛看外把手",
-     "support": [
-      "left-foot@ground",
-      "right-foot@ground"
-     ],
-     "pelvis": [
-      0.46,
-      0.97,
-      -0.46
-     ],
-     "yawDegrees": -30,
-     "role": "start",
-     "purpose": "门轴在前，站在门后沿之外就不会被门扫到"
-    },
-    {
-     "frame": 16,
-     "name": "左手握住外把手",
-     "support": [
-      "left-foot@ground",
-      "right-foot@ground"
-     ],
-     "pelvis": [
-      0.38,
-      0.95,
-      -0.35
-     ],
-     "contacts": [
-      "left-hand@outer-handle"
-     ],
-     "yawDegrees": -38,
-     "role": "contact",
-     "purpose": "身体先靠近，手再伸"
-    },
-    {
-     "frame": 38,
-     "name": "左手把门拉开约45度，手一直随把手走弧线",
-     "support": [
-      "left-foot@ground",
-      "right-foot@ground"
-     ],
-     "pelvis": [
-      0.45,
-      0.95,
-      -0.24
-     ],
-     "contacts": [
-      "left-hand@outer-handle"
-     ],
-     "yawDegrees": -12,
-     "move": "walk",
-     "role": "breakdown",
-     "purpose": "先拉松再带开，脚不动"
-    },
-    {
-     "frame": 50,
-     "name": "左手松开外把手，右脚迈到门槛外侧",
-     "support": [
-      "right-foot@ground"
-     ],
-     "pelvis": [
-      0.32,
-      0.97,
-      -0.14
-     ],
-     "yawDegrees": -8,
-     "move": "walk",
-     "role": "release",
-     "purpose": "门已经停住，手才离开"
-    },
-    {
-     "frame": 64,
-     "name": "左脚落到门里侧的地面承重，左手扶住门内侧拉手",
-     "support": [
-      "left-foot@ground"
-     ],
-     "pelvis": [
-      0.32,
-      0.95,
-      0.06
-     ],
-     "contacts": [
-      "left-hand@inner-handle"
-     ],
-     "yawDegrees": 0,
-     "role": "contact",
-     "purpose": "外侧的左腿留在车外站着"
-    },
-    {
-     "frame": 80,
-     "name": "靠车的右腿先抬过门槛，上身开始前倾低头",
-     "support": [
-      "left-foot@ground"
-     ],
-     "pelvis": [
-      0.24,
-      0.9,
-      0.04
-     ],
-     "contacts": [
-      "left-hand@inner-handle"
-     ],
-     "yawDegrees": 4,
-     "role": "breakdown",
-     "purpose": "脚底比门槛高约10厘米"
-    },
-    {
-     "frame": 95,
-     "name": "右脚踩到车内地板，右手抓方向盘，头从车顶下沿下面进去",
-     "support": [
-      "left-foot@ground",
-      "right-foot@car"
-     ],
-     "pelvis": [
-      0.04,
-      0.74,
-      -0.04
-     ],
-     "contacts": [
-      "left-hand@inner-handle",
-      "right-hand@steering-wheel"
-     ],
-     "yawDegrees": 10,
-     "role": "contact",
-     "purpose": "头低到1.35米以下才往里移"
-    },
-    {
-     "frame": 114,
-     "name": "臀部坐到座垫上，左脚还在车外，左手松开门",
-     "support": [
-      "left-foot@ground",
-      "right-foot@car",
-      "pelvis@seat"
-     ],
-     "pelvis": [
-      -0.38,
-      0.61,
-      -0.1
-     ],
-     "contacts": [
-      "right-hand@steering-wheel"
-     ],
-     "yawDegrees": 18,
-     "role": "contact",
-     "purpose": "左腿控制着往下坐，不是掉下去"
-    },
-    {
-     "frame": 132,
-     "name": "左腿最后抬起，脚尖越过门槛",
-     "support": [
-      "right-foot@car",
-      "pelvis@seat"
-     ],
-     "pelvis": [
-      -0.46,
-      0.6,
-      -0.1
-     ],
-     "contacts": [
-      "right-hand@steering-wheel"
-     ],
-     "yawDegrees": 12,
-     "role": "breakdown",
-     "purpose": "膝先收向胸口，脚才过得去"
-    },
-    {
-     "frame": 148,
-     "name": "左脚落到踏板旁，身体转正",
-     "support": [
-      "left-foot@car",
-      "right-foot@car",
-      "pelvis@seat"
-     ],
-     "pelvis": [
-      -0.5,
-      0.6,
-      -0.1
-     ],
-     "contacts": [
-      "right-hand@steering-wheel"
-     ],
-     "yawDegrees": 0,
-     "role": "contact",
-     "purpose": "从抬右脚到双脚进车约3秒"
-    },
-    {
-     "frame": 168,
-     "name": "身体向左前探出去，左手够到内拉手",
-     "support": [
-      "left-foot@car",
-      "right-foot@car",
-      "pelvis@seat"
-     ],
-     "pelvis": [
-      -0.44,
-      0.6,
-      -0.06
-     ],
-     "contacts": [
-      "left-hand@inner-handle",
-      "right-hand@steering-wheel"
-     ],
-     "yawDegrees": 14,
-     "role": "contact",
-     "purpose": "门离得远，重量压到左边臀部才够得到"
-    },
-    {
-     "frame": 192,
-     "name": "左手拉着内拉手把门带上，身体跟着坐回来",
-     "support": [
-      "left-foot@car",
-      "right-foot@car",
-      "pelvis@seat"
-     ],
-     "pelvis": [
-      -0.5,
-      0.6,
-      -0.1
-     ],
-     "contacts": [
-      "left-hand@inner-handle",
-      "right-hand@steering-wheel"
-     ],
-     "yawDegrees": 0,
-     "role": "peak",
-     "purpose": "开始慢，最后一段带点劲才关得严"
-    },
-    {
-     "frame": 206,
-     "name": "门关严后左手松开拉手",
-     "support": [
-      "left-foot@car",
-      "right-foot@car",
-      "pelvis@seat"
-     ],
-     "pelvis": [
-      -0.5,
-      0.6,
-      -0.1
-     ],
-     "contacts": [
-      "right-hand@steering-wheel"
-     ],
-     "role": "release",
-     "purpose": "听到关门声再松手"
-    },
-    {
-     "frame": 222,
-     "name": "左手也放到方向盘上，背靠稳",
-     "support": [
-      "left-foot@car",
-      "right-foot@car",
-      "pelvis@seat"
-     ],
-     "pelvis": [
-      -0.5,
-      0.6,
-      -0.1
-     ],
-     "contacts": [
-      "left-hand@steering-wheel",
-      "right-hand@steering-wheel"
-     ],
-     "role": "end",
-     "purpose": "坐定，可以系安全带"
-    }
-   ],
-   "after": "坐在驾驶座，双脚在踏板区，双手在方向盘，门已关，接下来系安全带",
-   "mistakes": [
-    "外侧的左脚先进车：两腿会交叉，人背对着座位",
-    "站在门扇扫过的地方拉门",
-    "头还在1.4米以上就往里移，撞到车顶",
-    "两只脚同一帧进车",
-    "坐正不动，手却够到了开着的车门",
-    "左手从外把手直接跳到内拉手"
-   ],
-   "variants": [
-    "低矮的车：右脚进去后直接坐下，坐着再转正",
-    "越野车：右脚先上踏板，左手抓门柱拉手，身体往上升",
-    "右舵车或右侧乘客门：左右互换，靠车的左腿先进",
-    "门开得太大够不着：先把左脚踩出去一点再探身"
-   ]
-  },
-  {
    "id": "get-on-motorbike",
    "title": "从左侧跨上摩托车",
    "aliases": [
@@ -3635,6 +3298,800 @@
     "后座有箱子：腿从前面收膝跨过油箱后方",
     "下车倒过来：先放侧撑，车靠稳，再抬右腿"
    ]
+  },
+  {
+   "id": "enter-driver-seat-car",
+   "title": "开门坐进轿车驾驶座",
+   "aliases": [
+    "上车",
+    "坐进驾驶座",
+    "开车门上车",
+    "进车",
+    "get in the car",
+    "enter the driver seat"
+   ],
+   "types": [
+    "interaction",
+    "transition"
+   ],
+   "needs": [
+    "左舵车，从车身左侧的车门进",
+    "站在车门后沿旁，离门约一臂，面向门把手",
+    "左手空着"
+   ],
+   "after": "坐在驾驶座，车门关好，双手在方向盘上",
+   "mistakes": [
+    "面朝车头、身体横着挪进去，像螃蟹",
+    "站着把腿跨进车里再硬坐下去",
+    "左脚先进，右腿还要从前面绕过去",
+    "拉门时人站着不动，门从身上扫过",
+    "每个姿态间隔一样，从头到尾一个速度"
+   ],
+   "variants": [
+    "右舵车或从右侧上车：左右全部对调",
+    "座椅高的车：臀部几乎不用下沉，改为右脚先踩上踏板",
+    "赶时间：总长压到约 4.5 秒，省去看一眼和坐稳的停顿"
+   ],
+   "frames": 180,
+   "objects": [
+    {
+     "name": "door",
+     "size": "长 1.4 m，铰链在前，拉开约 45 度",
+     "height": "窗台 0.85 m，把手 0.80 m"
+    },
+    {
+     "name": "seat",
+     "size": "坐垫 0.56 x 0.55 m，中心在车门内 0.5 m",
+     "height": "0.50 m"
+    },
+    {
+     "name": "car",
+     "size": "地板在门槛内侧，门槛高 0.36 m",
+     "height": "0.25 m"
+    },
+    {
+     "name": "steering-wheel",
+     "size": "直径 0.37 m",
+     "height": "中心 0.95 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在车门后沿旁，看着门把手",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.54,
+      0.99,
+      -0.52
+     ],
+     "yawDegrees": -62,
+     "role": "start"
+    },
+    {
+     "frame": 11,
+     "name": "左手握住外把手，上身前倾",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.42,
+      0.95,
+      -0.48
+     ],
+     "yawDegrees": -62,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "contact"
+    },
+    {
+     "frame": 21,
+     "name": "向后拉门，左脚随门后撤离地",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.5,
+      0.95,
+      -0.56
+     ],
+     "yawDegrees": -54,
+     "role": "breakdown"
+    },
+    {
+     "frame": 27,
+     "name": "左脚落在外侧，左手从把手滑到门边",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.64,
+      0.97,
+      -0.64
+     ],
+     "yawDegrees": -46,
+     "contacts": [
+      "left-hand@door"
+     ]
+    },
+    {
+     "frame": 32,
+     "name": "右脚跟着后撤离地，手推着门边继续打开",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.69,
+      0.97,
+      -0.66
+     ],
+     "yawDegrees": -36,
+     "contacts": [
+      "left-hand@door"
+     ]
+    },
+    {
+     "frame": 38,
+     "name": "右脚落稳，门开到位，看向座椅",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.7,
+      0.97,
+      -0.64
+     ],
+     "yawDegrees": -28,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "settle"
+    },
+    {
+     "frame": 46,
+     "name": "身体向前送，右脚离地",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.64,
+      0.97,
+      -0.5
+     ],
+     "yawDegrees": -18
+    },
+    {
+     "frame": 55,
+     "name": "右脚落在门槛外，重量跟上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.49,
+      0.95,
+      -0.27
+     ],
+     "yawDegrees": -4,
+     "contacts": [
+      "left-hand@door"
+     ]
+    },
+    {
+     "frame": 60,
+     "name": "左脚离地绕过来，身体开始向左转，背向座椅",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.36,
+      0.95,
+      -0.1
+     ],
+     "yawDegrees": 16,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "breakdown"
+    },
+    {
+     "frame": 70,
+     "name": "左脚落地，臀部已经对着座椅，右手去扶方向盘",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.28,
+      0.91,
+      -0.06
+     ],
+     "yawDegrees": 36,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "anticipation"
+    },
+    {
+     "frame": 78,
+     "name": "低头弯腰，臀部向后往车里落",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.02,
+      0.74,
+      -0.1
+     ],
+     "yawDegrees": 44,
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "role": "breakdown"
+    },
+    {
+     "frame": 85,
+     "name": "臀部落到坐垫上，双脚还踩在车外",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.22,
+      0.6,
+      -0.12
+     ],
+     "yawDegrees": 44,
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "role": "contact"
+    },
+    {
+     "frame": 93,
+     "name": "坐稳，上身抬起一点",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.27,
+      0.6,
+      -0.12
+     ],
+     "yawDegrees": 42,
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "role": "settle"
+    },
+    {
+     "frame": 98,
+     "name": "身体向右转回来，右脚先离地",
+     "support": [
+      "left-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.29,
+      0.6,
+      -0.12
+     ],
+     "yawDegrees": 34
+    },
+    {
+     "frame": 103,
+     "name": "右脚越过门槛",
+     "support": [
+      "left-foot@ground",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.33,
+      0.6,
+      -0.11
+     ],
+     "yawDegrees": 24
+    },
+    {
+     "frame": 109,
+     "name": "右脚踩到车内地板，左脚蹬离地面",
+     "support": [
+      "right-foot@car",
+      "pelvis@seat"
+     ],
+     "pelvis": [
+      -0.38,
+      0.6,
+      -0.11
+     ],
+     "yawDegrees": 16,
+     "contacts": [
+      "right-hand@steering-wheel"
+     ]
+    },
+    {
+     "frame": 115,
+     "name": "左脚越过门槛收进来",
+     "support": [
+      "pelvis@seat",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.43,
+      0.595,
+      -0.1
+     ],
+     "yawDegrees": 8
+    },
+    {
+     "frame": 122,
+     "name": "左脚落到踏板旁，身体转正，眼睛去找拉手",
+     "support": [
+      "pelvis@seat",
+      "left-foot@car",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.46,
+      0.59,
+      -0.09
+     ],
+     "yawDegrees": 2,
+     "role": "settle"
+    },
+    {
+     "frame": 132,
+     "name": "身体向左探出，左手握住内拉手",
+     "support": [
+      "pelvis@seat",
+      "left-foot@car",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.4,
+      0.6,
+      -0.05
+     ],
+     "yawDegrees": 10,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "contact"
+    },
+    {
+     "frame": 144,
+     "name": "一把拉上车门，上身跟着坐回",
+     "support": [
+      "pelvis@seat",
+      "left-foot@car",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.48,
+      0.58,
+      -0.09
+     ],
+     "yawDegrees": 0,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "peak"
+    },
+    {
+     "frame": 149,
+     "name": "左手松开拉手",
+     "support": [
+      "pelvis@seat",
+      "left-foot@car",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.5,
+      0.575,
+      -0.1
+     ],
+     "yawDegrees": 0,
+     "role": "release"
+    },
+    {
+     "frame": 161,
+     "name": "双手扶住方向盘，看前方",
+     "support": [
+      "pelvis@seat",
+      "left-foot@car",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.5,
+      0.575,
+      -0.1
+     ],
+     "yawDegrees": 0,
+     "contacts": [
+      "left-hand@steering-wheel"
+     ],
+     "role": "end"
+    }
+   ],
+   "example": "enter-driver-seat-car"
+  },
+  {
+   "id": "exit-driver-seat-car",
+   "title": "从驾驶座下车并关门",
+   "aliases": [
+    "下车",
+    "开门下车",
+    "从车里出来",
+    "get out of the car",
+    "exit the car"
+   ],
+   "types": [
+    "interaction",
+    "transition"
+   ],
+   "needs": [
+    "左舵车，从左侧车门出",
+    "安全带已经解开",
+    "门外有一米以上的空地"
+   ],
+   "after": "站在车门后沿旁，车门关好，双手空着",
+   "mistakes": [
+    "右脚先出，从左腿前面跨过去",
+    "头还在车顶下面就站直",
+    "站在车门扫过的范围里关门",
+    "横着挪着绕门",
+    "从头到尾一个速度"
+   ],
+   "variants": [
+    "旁边停着车：门只开到 30 度，侧身出来",
+    "提着包：右手拿包，左手扶门",
+    "不关门直接离开：站直后朝前进方向转身再走"
+   ],
+   "frames": 164,
+   "objects": [
+    {
+     "name": "door",
+     "size": "长 1.4 m，铰链在前，拉开约 45 度",
+     "height": "窗台 0.85 m，把手 0.80 m"
+    },
+    {
+     "name": "seat",
+     "size": "坐垫 0.56 x 0.55 m，中心在车门内 0.5 m",
+     "height": "0.50 m"
+    },
+    {
+     "name": "car",
+     "size": "地板在门槛内侧，门槛高 0.36 m",
+     "height": "0.25 m"
+    },
+    {
+     "name": "steering-wheel",
+     "size": "直径 0.37 m",
+     "height": "中心 0.95 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "坐在驾驶座，双手扶方向盘",
+     "support": [
+      "pelvis@seat",
+      "left-foot@car",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.5,
+      0.575,
+      -0.1
+     ],
+     "yawDegrees": 0,
+     "contacts": [
+      "left-hand@steering-wheel",
+      "right-hand@steering-wheel"
+     ],
+     "role": "start"
+    },
+    {
+     "frame": 18,
+     "name": "左手拉住内拉手",
+     "support": [
+      "pelvis@seat",
+      "left-foot@car",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.49,
+      0.59,
+      -0.1
+     ],
+     "yawDegrees": 4,
+     "contacts": [
+      "left-hand@door",
+      "right-hand@steering-wheel"
+     ],
+     "role": "contact"
+    },
+    {
+     "frame": 34,
+     "name": "一把把门推开，身体开始向左转",
+     "support": [
+      "pelvis@seat",
+      "left-foot@car",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.42,
+      0.6,
+      -0.1
+     ],
+     "yawDegrees": 20,
+     "contacts": [
+      "left-hand@door",
+      "right-hand@steering-wheel"
+     ],
+     "role": "peak"
+    },
+    {
+     "frame": 39,
+     "name": "左脚先抬起来，手松开让门自己荡开",
+     "support": [
+      "pelvis@seat",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.4,
+      0.6,
+      -0.1
+     ],
+     "yawDegrees": 27,
+     "contacts": [
+      "right-hand@steering-wheel"
+     ]
+    },
+    {
+     "frame": 45,
+     "name": "左脚越过门槛",
+     "support": [
+      "pelvis@seat",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.37,
+      0.6,
+      -0.1
+     ],
+     "yawDegrees": 33,
+     "contacts": [
+      "right-hand@steering-wheel"
+     ]
+    },
+    {
+     "frame": 52,
+     "name": "左脚踩到车外地面",
+     "support": [
+      "pelvis@seat",
+      "left-foot@ground",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.33,
+      0.6,
+      -0.1
+     ],
+     "yawDegrees": 38,
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "role": "contact"
+    },
+    {
+     "frame": 59,
+     "name": "低头前倾，重量压到左脚上，臀部离开座椅",
+     "support": [
+      "left-foot@ground",
+      "right-foot@car"
+     ],
+     "pelvis": [
+      -0.16,
+      0.66,
+      -0.06
+     ],
+     "yawDegrees": 42,
+     "contacts": [
+      "left-hand@door",
+      "right-hand@steering-wheel"
+     ],
+     "role": "anticipation"
+    },
+    {
+     "frame": 66,
+     "name": "左腿蹬起，头从车顶边下面出来，右脚抬离车内",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.06,
+      0.77,
+      0.02
+     ],
+     "yawDegrees": 44,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "breakdown"
+    },
+    {
+     "frame": 73,
+     "name": "右脚越过门槛",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.2,
+      0.89,
+      0.05
+     ],
+     "yawDegrees": 42,
+     "contacts": [
+      "left-hand@door"
+     ]
+    },
+    {
+     "frame": 81,
+     "name": "右脚落地，站直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.26,
+      0.97,
+      0.04
+     ],
+     "yawDegrees": 38,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "settle"
+    },
+    {
+     "frame": 87,
+     "name": "扶着门边向后退，右脚先撤",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.29,
+      0.97,
+      -0.05
+     ],
+     "yawDegrees": 30,
+     "contacts": [
+      "left-hand@door"
+     ]
+    },
+    {
+     "frame": 95,
+     "name": "右脚落在后方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.34,
+      0.91,
+      -0.15
+     ],
+     "yawDegrees": 20
+    },
+    {
+     "frame": 98,
+     "name": "左脚跟着退离地，左手搭上门的后沿往回带",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.38,
+      0.91,
+      -0.22
+     ],
+     "yawDegrees": 10
+    },
+    {
+     "frame": 109,
+     "name": "左脚落稳，人已经退到门扫不到的地方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.52,
+      0.96,
+      -0.66
+     ],
+     "yawDegrees": -2,
+     "contacts": [
+      "left-hand@door"
+     ]
+    },
+    {
+     "frame": 115,
+     "name": "一把带上门，身体跟着向右转",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.5,
+      0.95,
+      -0.67
+     ],
+     "yawDegrees": -24,
+     "contacts": [
+      "left-hand@door"
+     ]
+    },
+    {
+     "frame": 121,
+     "name": "门关上，手还按在门边",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.46,
+      0.95,
+      -0.67
+     ],
+     "yawDegrees": -46,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "peak"
+    },
+    {
+     "frame": 128,
+     "name": "松手，重量回到两脚中间",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.5,
+      0.97,
+      -0.67
+     ],
+     "yawDegrees": -36,
+     "role": "release"
+    },
+    {
+     "frame": 142,
+     "name": "站直，抬头看向前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.51,
+      0.985,
+      -0.66
+     ],
+     "yawDegrees": -24,
+     "role": "end"
+    }
+   ],
+   "example": "exit-driver-seat-car"
   }
  ]
 }

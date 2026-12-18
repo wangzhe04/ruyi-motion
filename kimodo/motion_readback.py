@@ -73,7 +73,8 @@ def clearance(tracks, sk, obstacles, poses=(), objects=None):
                 p = np.einsum("nji,nkj->nki", turned, p-at[:, None])+at[0]
             outside = np.linalg.norm(np.maximum(np.maximum(lo-p, p-hi), 0.), axis=-1)
             inside = np.minimum(p-lo, hi-p).min(axis=-1)
-            depth = np.where(inside > 0, radius+inside, radius-outside).max(axis=1)
+            deep = np.where(inside > 0, radius+inside, radius-outside)
+            depth, spot = deep.max(axis=1), deep.argmax(axis=1)
             allowed = np.full(n, _TOUCH)
             for who, a, b in rests.get(box["name"], []):
                 if who == "pelvis" and part in ("torso", "left-leg", "right-leg") or who == part:
@@ -81,22 +82,39 @@ def clearance(tracks, sk, obstacles, poses=(), objects=None):
             if part.endswith("hand"):
                 allowed[:] = np.maximum(allowed, .05)
             depth = np.where(depth > allowed, depth, 0.)
-            worst[part] = np.maximum(worst.get(part, 0.), depth)
-        for part, depth in worst.items():
+            q = p[np.arange(n), spot]
+            # The shortest way out, through whichever face is nearest.
+            ways = np.concatenate((q-lo+radius, hi-q+radius), axis=1)
+            face = ways.argmin(axis=1)
+            out = np.eye(3)[face % 3]*(np.where(face < 3, -1., 1.)*ways[np.arange(n), face])[:, None]
+            if "object" in box:
+                out = np.einsum("nij,nj->ni", objects[box["object"]][0], out)
+            old, way = worst.get(part, (np.zeros(n), np.zeros((n, 3))))
+            worst[part] = np.maximum(old, depth), np.where((depth > old)[:, None], out, way)
+        for part, (depth, way) in worst.items():
             for a, b in _runs(depth > 0):
                 peak = a+int(depth[a:b].argmax())
                 rows.append(dict(obstacle=box["name"], part=part, depthMetres=round(float(depth[peak]), 3),
-                                 startFrame=a, endFrame=b, peakFrame=peak))
+                                 startFrame=a, endFrame=b, peakFrame=peak, moveMetres=way[peak].round(3).tolist()))
     return sorted(rows, key=lambda r: -r["depthMetres"])
 
 
-_FIX = dict(head="Bend the spine or lower the pelvis before that frame.", torso="Move the pelvis path around it.")
+_FIX = dict(head="Bend the spine, lean back or lower the pelvis before that frame.", torso="Move the pelvis path around it.")
+
+
+def _go(move):
+    """A short displacement in words, in scene axes."""
+    k = max(range(3), key=lambda i: abs(move[i]))
+    size = math.hypot(*move)
+    if abs(move[k]) < .9*size:
+        return f"by {move}"
+    return f"{size:.2f} m " + (("up" if move[1] > 0 else "down") if k == 1 else f"towards {'+' if move[k] > 0 else '-'}{'XYZ'[k]}")
 
 
 def warn(rows, limit=6):
     """One line per overlap, worst first."""
     return [f"{r['part']} is {r['depthMetres']:.2f} m inside '{r['obstacle']}' at frame {r['peakFrame']} "
-            f"(frames {r['startFrame']} to {r['endFrame']-1}). "
+            f"(frames {r['startFrame']} to {r['endFrame']-1}). The shortest way out is {_go(r['moveMetres'])}. "
             + _FIX.get(r["part"], "Raise or move its target, or add a pose that goes around.") for r in rows[:limit]]
 
 
@@ -178,3 +196,59 @@ def describe(tracks, sk, frames, *, ground=0., names=None, soles=None, palms=Non
         text.append(f"knees {knees[0]:.0f}/{knees[1]:.0f} elbows {elbows[0]:.0f}/{elbows[1]:.0f}")
         rows.append(dict(frame=int(f), **({"name": names[k]} if names and names[k] else {}), body="; ".join(text)))
     return rows
+
+
+_BEAT = ("Hips", "Chest", "HeadEnd", "LeftForeArm", "LeftHand", "RightForeArm", "RightHand", "LeftShin", "LeftFoot",
+         "RightShin", "RightFoot")
+
+
+def rhythm(tracks, sk):
+    """How unequal the beats are: the spread of the gaps between moments when the whole body is slowest.
+
+    Natural clips measured .45 to .9. Takes that people called slow and even measured .19 to .38.
+    """
+    import numpy as np
+    names = list(sk.bone_order_names)
+    x = tracks["posed_joints"][:, [names.index(n) for n in _BEAT]]
+    if len(x) < 45:
+        return None
+    speed = np.convolve(np.linalg.norm(np.diff(x, axis=0), axis=-1).mean(axis=1)*30, np.ones(5)/5, "same")
+    lows = [i for i in range(3, len(speed)-3) if speed[i] == speed[i-3:i+4].min()]
+    gaps = np.diff([a for a, b in zip(lows, [*lows[1:], 10**9]) if b-a > 2])
+    if len(gaps) < 5:
+        return None
+    return dict(beats=len(gaps)+1, everyFrames=round(float(gaps.mean()), 1), spread=round(float(gaps.std()/gaps.mean()), 2),
+                meanSpeedMetresPerSecond=round(float(speed.mean()), 2))
+
+
+def sideways(tracks, sk, *, least=.5):
+    """Stretches where an upright body travels across the way it faces, like a crab."""
+    import numpy as np
+    hips = tracks["posed_joints"][:, list(sk.bone_order_names).index("Hips")]
+    front = tracks["global_rot_mats"][:, 0][:, [0, 2], 2]
+    step = np.diff(hips[:, [0, 2]], axis=0)
+    size = np.linalg.norm(step, axis=1)
+    along = np.abs((step*front[:-1]).sum(axis=1))/np.maximum(size*np.linalg.norm(front[:-1], axis=1), 1e-9)
+    upright = hips[:-1, 1] > .88*hips[:, 1].max()
+    rows = []
+    for a, b in _runs((size*30 > .25) & (along < .64) & upright):
+        gone = float(np.linalg.norm(hips[b, [0, 2]]-hips[a, [0, 2]]))
+        if gone >= least:
+            rows.append(dict(startFrame=a, endFrame=b, metres=round(gone, 2),
+                             facing=round(math.degrees(math.atan2(*front[(a+b)//2]))),
+                             heading=round(math.degrees(math.atan2(*(hips[b, [0, 2]]-hips[a, [0, 2]]))))))
+    return rows
+
+
+def acting(tracks, sk):
+    """Notes on how it moves rather than whether it reaches. They never fail a take."""
+    notes, beat = [], rhythm(tracks, sk)
+    for row in sideways(tracks, sk):
+        notes.append(f"The body walks sideways for {row['metres']} m between frames {row['startFrame']} and {row['endFrame']}: "
+                     f"it faces {row['facing']} but goes towards {row['heading']}. People turn first and then walk where they "
+                     "face. Set pelvis.yawDegrees to the way it goes, or take it backwards.")
+    if beat and beat["spread"] < .39:
+        notes.append(f"The rhythm is even: a beat every {beat['everyFrames']} frames with a spread of {beat['spread']}, lively "
+                     "motion has .45 or more. Hurry the decisive moves (8 to 12 frames), let others settle or overlap, and "
+                     "check the total time against a recipe.")
+    return notes, beat

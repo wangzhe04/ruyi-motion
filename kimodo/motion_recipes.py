@@ -10,13 +10,13 @@ FOLDER = Path(__file__).with_name("guide") / "actions"
 GROUPS = ("home", "carry", "terrain", "combat", "social")
 VERSION = "ruyi.motion.recipe.v1"
 _ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
-_FIELDS = {"id", "title", "aliases", "types", "frames", "needs", "objects", "poses", "after", "mistakes", "variants"}
+_FIELDS = {"id", "title", "aliases", "types", "frames", "needs", "objects", "poses", "after", "mistakes", "variants", "example"}
 
 
 def check(row):
     """Return problems of one recipe. A shipped recipe has none."""
     out = []
-    if set(row)-_FIELDS or not _FIELDS-{"variants"} <= set(row):
+    if set(row)-_FIELDS or not _FIELDS-{"variants", "example"} <= set(row):
         return [f"fields must be {sorted(_FIELDS)}"]
     if not _ID.fullmatch(row["id"]):
         out.append("id must be kebab-case")
@@ -26,6 +26,8 @@ def check(row):
             out.append(f"{name}: {low}-{high} texts of at most {size} characters")
     if any(set(o) != {"name", "size", "height"} for o in row["objects"]) or len(row["objects"]) > 5:
         out.append("objects: at most 5 of {name, size, height}")
+    if "example" in row and not (FOLDER.parent / "examples" / (row["example"]+".json")).is_file():
+        out.append("example file is missing")
     places = {t.partition("@")[2] for p in row["poses"] for t in p["support"]+p.get("contacts", [])}-{"ground", ""}
     if places-{o["name"] for o in row["objects"]}:
         out.append(f"places without an object: {sorted(places-{o['name'] for o in row['objects']})}")
@@ -74,6 +76,15 @@ def find(text, count=3):
         if best >= .36:
             rows.append((-best, -len(asked & set().union(*names)), row["id"], row))
     return [r[3] for r in sorted(rows, key=lambda r: r[:3])[:count]]
+
+
+def example(name):
+    """One complete motion_keyframe request that was rendered and looked at."""
+    path = FOLDER.parent / "examples" / (name+".json")
+    if not _ID.fullmatch(name) or not path.is_file():
+        known = ", ".join(sorted(p.stem for p in (FOLDER.parent / "examples").glob("*.json")))
+        raise ValueError(f"No example called {name!r}. Known: {known}")
+    return json.loads(path.read_text("utf8"))
 
 
 def index():

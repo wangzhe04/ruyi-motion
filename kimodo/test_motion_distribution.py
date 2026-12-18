@@ -71,7 +71,7 @@ class Distribution(unittest.TestCase):
             file = HERE / entry
             self.assertTrue(file.is_file() and not file.is_symlink(), entry)
             if entry.startswith("guide/"):
-                self.assertRegex(entry, r"^guide/(actions/)?[a-z0-9-]+\.json$")
+                self.assertRegex(entry, r"^guide/((actions|examples)/)?[a-z0-9-]+\.json$")
                 json.loads(file.read_text("utf8"))
                 continue
             self.assertEqual(file.name, entry)

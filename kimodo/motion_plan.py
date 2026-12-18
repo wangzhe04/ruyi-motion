@@ -29,7 +29,7 @@ _TEXT = dict(type="string", minLength=1, maxLength=160)
 _YAW = dict(type="number", minimum=-720, maximum=720)
 # One pose list serves both tools. The planner reads the body, the rest passes through.
 _REQUEST = ("base", "objects", "obstacles", "contacts", "ballistic", "offsets", "layers", "groundMetres", "blender", "unreal",
-            "rootMotion")
+            "rootMotion", "characterScale")
 _AUTHORED = ("pose", "spine", "head", "leftHand", "rightHand", "leftFoot", "rightFoot")
 SCHEMA = dict(
     action=dict(type="string", minLength=1, maxLength=160, description="The action in one sentence, or the id of the "
@@ -60,7 +60,9 @@ SCHEMA = dict(
                              description="How the body gets from this pose to the next, when it travels by steps, in the air, "
                                          "or carried by something (ride)."),
                    role=dict(type="string", enum=list(ROLES)), purpose=_TEXT))))
-GUIDE_SCHEMA = dict(actions=dict(type="array", minItems=1, maxItems=2, uniqueItems=True,
+GUIDE_SCHEMA = dict(example=dict(type="string", minLength=1, maxLength=80, description="Name in a recipe's `example`: a "
+                                 "complete motion_keyframe request to adapt."),
+                    actions=dict(type="array", minItems=1, maxItems=2, uniqueItems=True,
                                  items=dict(type="string", minLength=1, maxLength=160),
                                  description="Action sentences or recipe ids. Returns editable key-pose recipes."),
                     topics=dict(type="array", minItems=1, maxItems=3, uniqueItems=True,
@@ -158,10 +160,12 @@ def _pair(a, b):
         found.append(dict(kind=kind, between=[a["name"], b["name"]], frames=[a["frame"], b["frame"]], must=must,
                           why=why, do=do, suggestedFrame=_between(a, b, share) if span > 1 else None))
 
-    if len(changed) > 1 and not travels and not airborne:
+    # A seat carries the body, so the second leg may leave as the first one lands.
+    seated = "pelvis" in held & next_held and before["pelvis"] == after["pelvis"] != "ground"
+    if len(changed) > 1+seated and not travels and not airborne:
         names = ", ".join(changed)
         add("support_jump", f"{len(changed)} supports change at once ({names}). A person moves one at a time.",
-            f"Add {len(changed)-1} pose(s) in between, each changing one support. Say what still carries the weight.")
+            f"Add {len(changed)-1-seated} pose(s) in between, each changing one support. Say what still carries the weight.")
     elif changed and not travels and not airborne and not (
             {p for p in held if before[p] == after.get(p)} & next_held):
         add("no_support_left", "Nothing carries the body while this support moves.",
@@ -175,6 +179,13 @@ def _pair(a, b):
         if flat > TRAVEL_METRES and not move:
             add("long_travel", f"The pelvis moves {flat:.2f} m with no steps planned.",
                 "Set move (walk, run, slide, jump) on the first pose, or add the stepping poses.")
+        if move == "walk" and flat > TRAVEL_METRES and "yawDegrees" in a and "yawDegrees" in b:
+            heading = math.degrees(math.atan2(d[0], d[2]))
+            off = min(abs((heading-y+180) % 360-180) for y in (a["yawDegrees"], b["yawDegrees"]))
+            if 50 < off < 130:
+                add("crab_walk", f"The body goes towards {heading:.0f} degrees but faces {a['yawDegrees']:.0f} to "
+                    f"{b['yawDegrees']:.0f}.", f"Turn first: yawDegrees about {heading:.0f} while walking, then turn again "
+                    "at the end.")
         speed, limit = math.dist(a["pelvis"], b["pelvis"])*FPS/span, SPEED.get(move, 4.)
         if speed > limit:
             add("too_fast_body", f"The body moves at {speed:.1f} m/s. {move or 'Without a run or fall'} allows about {limit:.0f}.",
@@ -298,6 +309,44 @@ def _wrong_side(poses):
     return found
 
 
+def _seat_legs(poses):
+    """In or out of a seat sideways, the leg on the side the body goes to moves first. The other would have to cross."""
+    found, rows = [], []
+    for pose in poses:
+        where = _sets(pose)
+        inside = {f: where.get(f+"-foot") not in (None, "ground") for f in ("left", "right")}
+        outside = {f: where.get(f+"-foot") == "ground" for f in ("left", "right")}
+        rows.append((pose, "pelvis" in where and where["pelvis"] != "ground", inside, outside))
+    for i, (pose, seated, inside, _) in enumerate(rows):
+        if not (seated and all(inside.values()) and "pelvis" in pose):
+            continue
+        for way in (-1, 1):
+            # Walk away from the fully seated pose, back in time for getting in and forward for getting out.
+            track = rows[i+way::way]
+            if not track or track[0][1] and all(track[0][2].values()):
+                continue
+            end = next((r for r in track if all(r[3].values()) and "pelvis" in r[0]), None)
+            if end is None:
+                continue
+            yaw = math.radians(pose.get("yawDegrees", 0))
+            dx, dz = end[0]["pelvis"][0]-pose["pelvis"][0], end[0]["pelvis"][2]-pose["pelvis"][2]
+            left, front = dx*math.cos(yaw)-dz*math.sin(yaw), dx*math.sin(yaw)+dz*math.cos(yaw)
+            if abs(left) < .3 or abs(left) < abs(front):
+                continue
+            door = "left" if left > 0 else "right"
+            other = "right" if door == "left" else "left"
+            # Going out the door-side foot is down first. Coming in it is the last one still on the ground.
+            lone = next((r for r in track[:track.index(end)] if r[3][door] != r[3][other]), None)
+            if lone and lone[3][other]:
+                found.append(dict(
+                    kind="wrong_leg_first", between=[lone[0]["name"], pose["name"]], frames=[lone[0]["frame"], pose["frame"]],
+                    must=True, suggestedFrame=None,
+                    why=f"The seat is {'left' if way > 0 else 'entered'} over the {door} side, but the {other} leg goes "
+                        f"{'out first' if way > 0 else 'in last'}. It would cross the {door} one.",
+                    do=f"{'Out: the '+door+' foot first, then the '+other if way > 0 else 'In: the '+other+' foot first, then the '+door}."))
+    return found
+
+
 def _types(args, poses):
     """Beats that a type cannot do without."""
     roles, found = {p.get("role") for p in poses}, []
@@ -354,6 +403,9 @@ def _read(args, poses, method):
 
 def guide(args):
     """Short craft knowledge shipped with the engine. Starting points, not rules that override the request."""
+    if "example" in args:
+        from motion_recipes import example
+        return dict(schema="ruyi.motion.guide.v1", readOnly=True, example=example(args["example"]))
     if "actions" in args:
         from motion_recipes import find, index
         found = {text: find(text, 2) for text in args["actions"]}
@@ -382,7 +434,7 @@ def plan(args):
     poses = [_plain(p) for p in given]
     args = dict(args, poses=poses)
     validate(args)
-    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_types(args, poses)
+    gaps = [row for a, b in zip(poses, poses[1:]) for row in _pair(a, b)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_types(args, poses)
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))

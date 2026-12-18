@@ -362,7 +362,10 @@ def retarget(data, sk, rig, samples, *, source=None):
                 rotations[i] = rotations[parent] @ rotations[i]
         expected.append({"positions": positions.tolist(),
                          "rotations": Rotation.from_matrix(rotations).as_quat().tolist()})
-    report = dict(profile=rig["profile"], mapped=len(tracks), scale=ratio, rootMotion=rig["rootMotion"],
+    # A character may stand turned in its own scene. The motion follows its front, not the scene's.
+    facing = float(np.degrees(np.arctan2(change[0, 2], change[2, 2])))
+    report = dict(profile=rig["profile"], mapped=len(tracks), scale=ratio, facingDegrees=round(facing, 3),
+                  rootMotion=rig["rootMotion"],
                   skinnedMeshes=rig["skinnedMeshes"], **height)
     result = dict(character=rig["character"], skeleton=rig["skeleton"], names=rig["names"], parents=parents,
                   tracks=[dict(index=i, rotations=q.tolist()) for i, q in tracks.items()], root=hip,

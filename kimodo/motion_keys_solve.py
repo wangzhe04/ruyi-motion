@@ -1477,7 +1477,13 @@ def report(args, values, sk, trace):
             if clamped[-1]["maxShortfallMetres"] > TARGET:
                 vital.append(peak)
                 held = holder(args, contacts, joint, peak)
-                warnings.append((-short[peak], f"{names[joint]} is {short[peak]:.2f} m out of reach at frame {peak} "
+                side, limb = joint.split("-")
+                top, mid, end = tracks["posed_joints"][peak, list(SIDES[side]["arm" if limb == "hand" else "leg"])[-3:]]
+                folded = (top-mid) @ (end-mid)/(np.linalg.norm(top-mid)*np.linalg.norm(end-mid)) > .34
+                where = (f"too close to the {'shoulder' if limb == 'hand' else 'hip'} by {short[peak]:.2f} m: the "
+                         f"{'elbow' if limb == 'hand' else 'knee'} cannot fold further" if folded else
+                         f"{short[peak]:.2f} m out of reach")
+                warnings.append((-short[peak], f"{names[joint]} is {where} at frame {peak} "
                                  f"(frames {a} to {b-1}). "+(held+", or move the pelvis." if held else
                                                              "Move the pelvis or the target.")))
 

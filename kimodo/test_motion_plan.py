@@ -132,6 +132,30 @@ class PlanTest(unittest.TestCase):
         self.assertNotIn("wrong_side", shift("重量压到右腿", 0., yaw=90, z=.08))
         self.assertIn("wrong_side", shift("重量压到右腿", 0., yaw=90, z=-.08))
 
+    def test_the_leg_on_the_side_of_the_door_goes_out_first_and_in_last(self):
+        car, seat = ["pelvis@seat", "left-foot@car", "right-foot@car"], dict(pelvis=[-.5, .6, -.1])
+        out = pose(60, "站到车外", GROUND, pelvis=[.4, 1, 0], yawDegrees=40)
+        def leave(first):
+            other = "right" if first == "left" else "left"
+            return kinds(plan([pose(0, "坐着", car, yawDegrees=0, **seat),
+                               pose(25, "一只脚踩到车外", ["pelvis@seat", f"{first}-foot@ground", f"{other}-foot@car"], pelvis=[-.3, .6, -.1]), out]))
+        def enter(first):
+            other = "right" if first == "left" else "left"
+            return kinds(plan([dict(out, frame=0), pose(25, "一只脚进车", ["pelvis@seat", f"{first}-foot@car", f"{other}-foot@ground"],
+                                                        pelvis=[-.3, .6, -.1]), pose(60, "坐好", car, yawDegrees=0, **seat)]))
+        self.assertIn("wrong_leg_first", leave("right"))
+        self.assertNotIn("wrong_leg_first", leave("left"))
+        self.assertIn("wrong_leg_first", enter("left"))
+        self.assertNotIn("wrong_leg_first", enter("right"))
+
+    def test_walking_goes_where_the_body_faces(self):
+        def walk(yaw, x, z):
+            return kinds(plan([pose(0, "a", GROUND, pelvis=[0, 1, 0], yawDegrees=yaw, move="walk"),
+                               pose(60, "b", GROUND, pelvis=[x, 1, z], yawDegrees=yaw)]))
+        self.assertIn("crab_walk", walk(0, 1.5, 0))
+        self.assertEqual(walk(90, 1.5, 0), [])
+        self.assertEqual(walk(0, 0, -1.5), [])
+
     def test_bad_input_is_refused_with_a_short_reason(self):
         for poses, extra, text in (
                 ([pose(5, "a", GROUND), pose(5, "b", GROUND)], {}, "time order"),
@@ -148,6 +172,13 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(plugin.rlink.capabilities()["capabilities"]["motionPlan"])
         with patch.object(plugin.rlink, "planner", return_value=False):
             self.assertFalse(plugin.rlink.capabilities()["capabilities"]["motionPlan"])
+
+    def test_schema_errors_name_the_limit(self):
+        with self.assertRaisesRegex(ValueError, "topics: has 4 items, at most 3"):
+            plugin.call("motion_guide", dict(topics=["timing", "contact", "joints", "review"]))
+        with self.assertRaisesRegex(ValueError, r"poses\[0\]: Unknown field feet. Allowed: "):
+            plan([dict(pose(0, "a", GROUND), feet=[])])
+        self.assertTrue(plan(CAR, characterScale=1.1, objects=[], obstacles=[])["ready"])
 
     def test_read_only_deterministic_and_never_approval(self):
         self.assertEqual(plan(CAR), plan(CAR))

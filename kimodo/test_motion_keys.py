@@ -783,25 +783,44 @@ class ContractTests(KeyTests):
         self.assertIn(dict(name="limb_reach", status="passed"), status["rlink"]["checks"])
         self.assertEqual(status["rlink"]["timeline"]["ranges"], [])
 
-    def test_documented_car_entry_runs_as_written(self):
+    def test_documented_example_runs_as_written(self):
         guide = Path(__file__).with_name("MOTION_2.md").read_text("utf8")
-        section = guide.split("## 从关键姿势制作动作\n")[1].split("\n## ")[0]
+        section = guide.split("## 从关键姿态制作动作\n")[1].split("\n## ")[0]
         example, hybrid = (json.loads(block.split("```")[0]) for block in section.split("```json\n")[1:])
-        result, _, tracks = self.author(**example)
-        keys, xyz = result["keys"], tracks["posed_joints"]
+        keys = self.author(**example)[0]["keys"]
         self.assertTrue(keys["passed"], keys)
         self.assertEqual(keys["warnings"], [])
-        self.assertGreaterEqual(keys["minFootHeightMetres"], -.001)
         self.assertEqual([row["name"] for row in keys["poses"]], [row["name"] for row in example["poses"]])
-        # Inside the car the head stays below the roof, and no foot crosses the sill too low.
-        head = np.maximum(xyz[:, 7, 1], xyz[:, 6, 1]+.19)[xyz[:, 6, 0] < -.02]
-        self.assertLess(head.max(), 1.40)
-        for side in LEG:
-            foot = solver.points(tracks, SK, side+"-foot")
-            self.assertGreater(foot[(foot[:, 0] > -.12) & (foot[:, 0] < -.02), 1].min(), .36)
         # The hand-off in the guide is what the report suggests, apart from the job id and the text.
         self.assertEqual(hybrid["pins"][0]["frames"], keys["pins"][0]["frames"])
         self.assertEqual([row["seconds"] for row in hybrid["segments"]], [row["seconds"] for row in keys["segments"]])
+
+    def test_shipped_examples_are_clean_and_act_like_people(self):
+        for name, hand in (("enter-driver-seat-car", 11), ("exit-driver-seat-car", 18)):
+            with self.subTest(name):
+                request = plugin.call("motion_guide", dict(example=name))["example"]["request"]
+                plan = plugin.call("motion_plan", {k: v for k, v in request.items() if k != "contacts"})
+                self.assertEqual([gap for gap in plan["gaps"] if gap["must"]], [])
+                result, data, tracks = self.author(**request)
+                keys = result["keys"]
+                self.assertTrue(keys["passed"], keys["warnings"])
+                self.assertFalse([w for w in keys["warnings"] if "sideways" in w or "rhythm" in w or " inside " in w], keys["warnings"])
+                self.assertGreater(keys["rhythm"]["spread"], .4)
+                self.assertTrue(motion_keys.verify(data, request, result)["passed"])
+                # The left hand opens the door of a left-hand-drive car.
+                self.assertIn("leftHand", next(p for p in request["poses"] if p["frame"] == hand))
+                feet = {s: solver.points(tracks, SK, s+"-foot") for s in LEG}
+                for foot in feet.values():
+                    self.assertGreater(foot[(foot[:, 0] > -.12) & (foot[:, 0] < -.02), 1].min(), .36)
+                inside = {s: np.flatnonzero(foot[:, 0] < -.12) for s, foot in feet.items()}
+                # In: hips before feet, right foot before left. Out: left foot before right.
+                if name.startswith("enter"):
+                    hips = np.flatnonzero(tracks["root_positions"][:, 0] < -.15)[0]
+                    self.assertTrue(hips < inside["right"][0] < inside["left"][0])
+                else:
+                    self.assertLess(inside["left"][-1], inside["right"][-1])
+        with self.assertRaisesRegex(ValueError, "No example called '../method'. Known: enter-driver-seat-car"):
+            plugin.call("motion_guide", dict(example="../method"))
 
     def test_receipt_cannot_claim_targets_the_file_misses(self):
         args = dict(frames=30, poses=[{"frame": 0, "leftHand": {"position": [.3, 1.1, .4]}}],

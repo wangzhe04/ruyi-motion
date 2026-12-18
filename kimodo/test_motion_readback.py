@@ -52,6 +52,9 @@ class ReadbackTest(unittest.TestCase):
         self.assertEqual({r["part"] for r in rows}, {"head"})
         self.assertEqual((rows[0]["startFrame"], rows[0]["endFrame"]), (0, 20))
         self.assertIn("head is", back.warn(rows)[0])
+        self.assertRegex(back.warn(rows)[0], r"shortest way out is 0\.\d\d m down")
+        low, clear = body(at=(0., 1.+rows[0]["moveMetres"][1]-.001, 0.)), [box("roof", (-1, top-.1, -1), (1, top+.2, 1))]
+        self.assertEqual(back.clearance(low, SK, clear), [])
         self.assertEqual(back.clearance(tracks, SK, [box("roof", (-1, top+.15, -1), (1, top+.3, 1))]), [])
         self.assertEqual(back.clearance(tracks, SK, [box("wall", (2, 0, -1), (2.2, 2, 1))]), [])
 
@@ -78,6 +81,30 @@ class ReadbackTest(unittest.TestCase):
         self.assertTrue(rows)
         self.assertEqual(rows[0]["startFrame"], 0)
         self.assertLess(max(r["endFrame"] for r in rows), 20)
+        self.assertRegex(" ".join(back.warn(rows)), r"shortest way out is (0\.\d\d m towards [+-][XZ]|by \[)")
+
+    def test_a_crab_is_told_to_turn(self):
+        crab = back.sideways(body(61, (0, 1, 0), to=(1.5, 1, 0)), SK)
+        self.assertEqual([(r["facing"], r["heading"]) for r in crab], [(0, 90)])
+        for yaw, to in ((90, (1.5, 1, 0)), (0, (0, 1, 1.5)), (0, (0, 1, -1.5)), (0, (.2, 1, 0))):
+            self.assertEqual(back.sideways(body(61, (0, 1, 0), yaw=yaw, to=to), SK), [], (yaw, to))
+        self.assertIn("walks sideways", back.acting(body(61, (0, 1, 0), to=(1.5, 1, 0)), SK)[0][0])
+
+    def test_even_beats_are_named_and_uneven_ones_are_not(self):
+        def swing(frames):
+            """The whole body stops at each frame."""
+            at = np.interp(np.arange(frames[-1]+1), frames, np.arange(len(frames)))
+            at = np.floor(at)+(1-np.cos(np.pi*(at % 1)))/2
+            p = np.zeros((len(at), 3))
+            p[:, 1], p[:, 2] = 1., .3*at
+            r = np.tile(np.asarray(solver.preset("stand")["joints"], float), (len(at), 1, 1, 1))
+            return pose_tracks(r, p, SK, 30)
+        even, uneven = swing([0, 15, 30, 45, 60, 75, 90, 105]), swing([0, 8, 44, 52, 66, 112, 121, 160])
+        self.assertLess(back.rhythm(even, SK)["spread"], .2)
+        self.assertGreater(back.rhythm(uneven, SK)["spread"], .42)
+        self.assertIn("rhythm is even", " ".join(back.acting(even, SK)[0]))
+        self.assertNotIn("rhythm", " ".join(back.acting(uneven, SK)[0]))
+        self.assertIsNone(back.rhythm(body(20), SK))
 
     def test_mistakes_get_one_line(self):
         for rows, text in (([box("a", (0, 0, 0), (0, 1, 1))], "smaller"), ([box("a", (0, 0, 0), (1, 1, 1))]*2, "twice"),

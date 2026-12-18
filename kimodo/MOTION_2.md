@@ -529,7 +529,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 ## 复用已认可的姿势和接缝
 
-确认 `kimodo_info.rlink.capabilities.pinTargets` 为 true 后，可在 `motion_audition` 的 `criteria.pinTargets` 指定一份已审过的 30 fps SOMA 77 主件，以及 1 至 16 组 `sourceFrame → targetFrame` 帧对。它是硬条件：逐组比较候选在 `targetFrame` 的姿势与主件在 `sourceFrame` 的姿势。适合检查修订片是否仍对得上原片的关键姿势，或拼接段的接缝方向和速度。该检查不生成、不改写任何动作。
+确认 `kimodo_info.rlink.capabilities.pinTargets` 为 true 后，可在 `motion_audition` 的 `criteria.pinTargets` 指定一份已审过的 30 fps SOMA 77 主件，以及 1 至 16 组 `sourceFrame → targetFrame` 帧对。它是硬条件：逐组比较候选在 `targetFrame` 的姿势与主件在 `sourceFrame` 的姿势。适合检查修订片是否仍对得上原片的关键姿态，或拼接段的接缝方向和速度。该检查不生成、不改写任何动作。
 
 ```json
 {
@@ -617,7 +617,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 | 类型 `types` | 验收重点 | 现在能测什么 | 仍要用眼看 |
 | --- | --- | --- | --- |
 | 全部类型 | 有没有机器味，重量对不对 | 所有关节同起同停、匀速手脚、直线手路、双臂镜像、整身冻结、单帧跳变、关节猛然打直、手指平板。质心是否落在脚外、冲出去后有没有跟步、腾空是否符合重力、起跳蓄力、落地缓冲、双脚悬空 | 表情、视线、节奏感，目标角色上的变形 |
-| `functional` 功能表达 | 可读性、准确性、反馈速度 | 从 `cueFrame` 到第一个看得出的动作、到关键姿势各用多久。关键姿势停多久，与起始姿势差多少 | 意思对不对，游戏镜头距离下能否一眼看懂 |
+| `functional` 功能表达 | 可读性、准确性、反馈速度 | 从 `cueFrame` 到第一个看得出的动作、到关键姿态各用多久。关键姿态停多久，与起始姿势差多少 | 意思对不对，游戏镜头距离下能否一眼看懂 |
 | `everyday` 日常表演 | 自然度、细微变化、耐看 | 是否几乎不动、是否抖动、重心有没有移动、双臂是否对称、同一小段是否反复出现 | 动机、呼吸、性格。连放十遍看哪里烦 |
 | `burst` 高爆发 | 蓄力、发力传递、峰值、卸力 | 反向蓄力（手回收、胸腔回转、重心下沉）、髋到胸到上臂到前臂到手的峰值先后、最快一帧是否对上 `impactFrame`、急停用了几帧、停下后身体有没有吸收余力 | 打击感，要带目标、声音和镜头原速看 |
 | `locomotion` 移动 | 重心、步态、支撑脚、根运动 | 落脚帧、左右步时比、步长估计、身体起伏、行进时有没有站稳的脚、手脚是否同侧摆 | 走路的重量和态度，实际鞋底和地面 |
@@ -697,36 +697,27 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 从 1.2 升级时可沿用原工作目录或指向该目录的整库联接。旧回执、原请求键和候选路径保持有效，缺少的技术指纹、支撑覆盖率及预览来源绑定不会被补造。保留 `jobs`、`motions` 和 `inbox` 的原相对路径。不要把单个作业目录替换成联接。局部重做在创建工作进程前核对原主件时长、30 fps 和模型骨架类型，SOMA 紧凑源保留原 30 关节布局。
 
-## 从关键姿势制作动作
+## 从关键姿态制作动作
 
-确认 `kimodo_info.rlink.capabilities.keyframe` 为 true 后，可用 `motion_keyframe` 在 CPU 上从关键姿势做出完整骨架动作。适合文字生成反复做错的动作，例如上下车、翻越、开门、坐下后伸手。它按手工制作的顺序工作：先定动作意图和关键姿势，再由求解器补身体路径、手脚轨迹、双骨骼 IK 和中间曲线。结果与 `motion_compose` 布局相同，可以继续审片、选片、拼接、循环和导入编辑器。
+确认 `kimodo_info.rlink.capabilities.keyframe` 为 true 后，可用 `motion_keyframe` 在 CPU 上从关键姿态做出完整骨架动作。适合文字生成反复做错的动作，例如上下车、翻越、开门、坐下后伸手。它按手工制作的顺序工作：先定动作意图和关键姿态，再由求解器补身体路径、手脚轨迹、双骨骼 IK 和中间曲线。结果与 `motion_compose` 布局相同，可以继续审片、选片、拼接、循环和导入编辑器。
 
-下例是约 5 秒的上车动作，可以原样提交。车门向外敞开，座面高 0.5 米，门槛顶高 0.36 米，车顶下沿 1.40 米。
+下例可以原样提交：伸手按住桌上的铃，停一下，收手站直。
 
 ```json
 {
-  "frames":160,
-  "objects":[
-    {"name":"door", "origin":[-0.02,0,0.97], "keys":[{"frame":18, "degrees":-50},{"frame":42, "degrees":-64}]}
-  ],
+  "frames":60,
   "poses":[
-    {"frame":0, "name":"Stand beside the open door", "support":["left-foot@ground", "right-foot@ground"], "pose":{"preset":"relaxed"}, "pelvis":{"position":[0.5,1.0,-0.12], "yawDegrees":-15}, "head":{"lookAt":[0.6,1.0,1.4]}},
-    {"frame":18, "name":"Left hand on the door", "support":["left-foot@ground", "right-foot@ground"], "pelvis":{"position":[0.46,0.97,0.02], "yawDegrees":-8}, "spine":{"leanDegrees":14, "sideDegrees":4}, "leftHand":{"space":"door", "position":[-0.02,0.88,-0.74], "palm":"down", "fingers":"grip"}, "head":{"lookAt":[0.6,0.9,1.0]}},
-    {"frame":44, "name":"Door wide, weight on the left leg", "support":["left-foot@ground"], "pelvis":{"position":[0.34,0.95,0.14], "yawDegrees":0}, "spine":{"leanDegrees":16}, "leftFoot":{"position":[0.36,0,0.16]}, "rightFoot":{"position":[0.14,0,0.02]}, "head":{"lookAt":[-0.5,0.6,0.2]}},
-    {"frame":60, "name":"Right foot over the sill", "support":["left-foot@ground"], "pelvis":{"position":[0.24,0.9,0.04], "yawDegrees":4, "rollDegrees":5}, "spine":{"leanDegrees":24, "sideDegrees":-8}, "rightFoot":{"position":[-0.08,0.46,0.26], "pitchDegrees":12}, "head":{"pitchDegrees":10}},
-    {"frame":74, "name":"Head under the roof", "support":["left-foot@ground", "right-foot@car"], "pelvis":{"position":[0.04,0.74,-0.04], "yawDegrees":10}, "spine":{"leanDegrees":46, "sideDegrees":-12}, "head":{"pitchDegrees":12}, "rightFoot":{"position":[-0.56,0.25,0.46]}, "rightHand":{"position":[-0.44,1.0,0.5], "palm":"down", "fingers":"grip"}},
-    {"frame":92, "name":"On the seat, left foot still outside", "support":["pelvis@seat", "left-foot@ground", "right-foot@car"], "pelvis":{"position":[-0.38,0.61,-0.1], "yawDegrees":18, "pitchDegrees":-4}, "spine":{"leanDegrees":24, "sideDegrees":-4}, "leftHand":{"space":"pelvis", "position":[0.17,0.1,0.34], "palm":"down"}},
-    {"frame":110, "name":"Left foot over the sill", "support":["pelvis@seat", "right-foot@car"], "pelvis":{"position":[-0.46,0.6,-0.1], "yawDegrees":12, "pitchDegrees":-12}, "spine":{"leanDegrees":12}, "leftFoot":{"position":[-0.08,0.45,0.4], "pitchDegrees":12}},
-    {"frame":126, "name":"Both legs in", "support":["pelvis@seat", "left-foot@car", "right-foot@car"], "pelvis":{"position":[-0.5,0.6,-0.1], "yawDegrees":0, "pitchDegrees":-14}, "spine":{"leanDegrees":6}, "head":{"lookAt":[-0.5,1.1,5]}, "leftFoot":{"position":[-0.38,0.25,0.5]}},
-    {"frame":144, "name":"Hands on the wheel", "support":["pelvis@seat", "left-foot@car", "right-foot@car"], "leftHand":{"position":[-0.34,0.92,0.5], "palm":"inward", "fingers":"grip"}, "rightHand":{"position":[-0.66,0.92,0.5], "palm":"inward", "fingers":"grip"}}
+    {"frame":0, "name":"站稳，看向铃", "support":["left-foot@ground", "right-foot@ground"], "pelvis":{"position":[0,1.0,0]}, "head":{"lookAt":[-0.2,0.95,0.55]}},
+    {"frame":13, "name":"右手按住铃", "support":["left-foot@ground", "right-foot@ground"], "pelvis":{"position":[0,0.98,0.04]}, "spine":{"leanDegrees":16}, "rightHand":{"position":[-0.2,0.95,0.5], "palm":"down"}},
+    {"frame":27, "name":"松手，往回收", "support":["left-foot@ground", "right-foot@ground"], "pelvis":{"position":[0,0.99,0.02]}, "rightHand":{"position":[-0.22,1.05,0.36]}},
+    {"frame":44, "name":"站直，手垂下", "support":["left-foot@ground", "right-foot@ground"], "pelvis":{"position":[0,1.0,0]}, "rightHand":{"relax":true}, "head":{"pitchDegrees":0}}
   ],
-  "contacts":[
-    {"joint":"left-hand", "object":"door", "startFrame":18, "endFrame":52},
-    {"joint":"right-hand", "startFrame":74, "endFrame":116}
-  ],
+  "contacts":[{"joint":"right-hand", "startFrame":13, "endFrame":21}],
   "layers":{"breath":{}, "settle":true}
 }
 ```
+
+完整的长动作不用从零写。`motion_guide {"example":"enter-driver-seat-car"}` 和 `exit-driver-seat-car` 返回开门上车、下车关门的整份请求，含会动的车门、障碍物和接触时段，已在 Godot 和 UE 5.9 的角色上看过画面。改位置和尺寸即可套用，先后顺序和快慢尽量保留。配方里有 `example` 字段的都有这样的范例。
 
 坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高约 1.0，写成 0.96 时膝盖已经弯了将近 40 度，坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。这与 `motion_compose.targets` 使用的腕关节、踝关节不同，数值不能互抄。
 
@@ -749,14 +740,14 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 数值合格但仍值得看的情况也会提示：某个关节一帧内转动超过 45 度，骨盆在地面上快于 3 米每秒，脚没动而骨盆已转开 75 度以上，手掌朝向偏离要求 60 度以上。关节突变的前后两帧会列入 `reviewFrames`。这些提示不影响 `passed`。
 - `targets` 是每个手脚目标的误差，容差 0.02 米。`contacts` 是每个固定窗口的最大漂移，默认容差 0.01 米，`declared` 区分明确接触和由 `support` 推出的接触。任何一项未通过，回执的 `effector_targets` 即为 `failed`。数值从落盘后的文件重新计算。写了 `palm` 的手带有 `palmDegrees`，表示手掌实际朝向与要求相差的角度。位置优先，朝向做不到时保留位置。
 - `reach` 给出受臂长或腿长限制的帧段。任何一段超过 0.02 米，即使没有写目标，`passed` 也是 false，回执的 `limb_reach` 为 `failed`，文件仍会交付。`foot_contacts` 只标记实测着地的脚，以及接触通过、位于地面高度或静止物体上的脚，腾空段内不标记。`minFootHeightMetres` 低于 0 表示穿地，`pelvisLoweredMetres` 是为了让支撑脚够到地面而自动降低骨盆的最大量，上限 0.08 米。
-- `placement` 给出第 0 帧角色该站的位置（米）。导入 UE 和按角色骨架授权的 Godot 项目时，动作从角色所在处开始，不带这个起始坐标：有车、门、椅子时，要把角色放到物体坐标系里的这个位置，否则整段会平移，例如坐不到座椅上。导入 Blender 和没有角色骨架授权的 Godot 项目时，起始坐标已经在动画里，角色留在原点即可，不要再加一次。`motion_editor_import` 的结果只在需要摆放时带 `placement`。起点就在原点时没有这一项。
+- `placement` 给出第 0 帧角色该站的位置（米）。导入 UE 和按角色骨架授权的 Godot 项目时，动作从角色所在处开始，不带这个起始坐标：有车、门、椅子时，要把角色放到物体坐标系里的这个位置，否则整段会平移，例如坐不到座椅上。导入 Blender 和没有角色骨架授权的 Godot 项目时，起始坐标已经在动画里，角色留在原点即可，不要再加一次。`motion_editor_import` 的结果只在需要摆放时带 `placement`。带 `yawDegrees` 时还要把角色绕竖直轴转这个角度：有的角色在自己的场景里本来就站歪了，不转的话走得越远偏得越多。起点就在原点时没有这一项。
 - 用 `kimodo_review` 查看预览，优先看 `reviewFrames`。全部通过只说明手脚位置正确、身体没有穿过给出的障碍物，不能说明表演自然。
 
 ### 看不到画面时：读 `body` 和 `clearance`
 
 - `result.keys.body` 给每个关键姿态一句话：骨盆高度和位置、朝向、前倾角、重心在哪只脚上或坐在哪里、两手两脚相对身体的位置、膝肘弯曲角。左右都指角色自己的左右。逐句对照你想要的动作，比只看 `passed` 可靠。
 - `obstacles` 写身体不该穿过的实心盒子，例如车顶、门槛、座椅、桌面。会动的盒子（车门）加 `object`，坐标写它在 0 度时的世界位置。手在 `space` 里用的则是从物体 `origin` 量起的坐标，两者不同。
-- 穿过时 `clearance` 给出部位、深度和帧段，`passed` 为 false，并在 `warnings` 里说明。坐垫、手扶处允许少量陷入。只检查给出的盒子，按骨架和平均体型估算，角色更胖、头更大时要留余量。
+- 穿过时 `clearance` 给出部位、深度、帧段和最短的挪开方向 `moveMetres`，`passed` 为 false，并在 `warnings` 里说明。坐垫、手扶处允许少量陷入。只检查给出的盒子，按骨架和平均体型估算，角色更胖、头更大时要留余量。
 
 ### 角色比标准骨架高或矮时
 
@@ -765,6 +756,14 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 先用 `motion_editor_inspect` 看项目的 `characterScale`（Godot 角色），或看上一次导入结果里的 `characterScale`（UE）。
 - 把它写进 `motion_keyframe` 的 `characterScale`。骨盆、手脚、物体和障碍物的坐标照常写场景里的真实米数，引擎负责换算，`body` 和 `clearance` 也按真实尺寸报告。骨盆高度要按这个角色写，站直约为 1.0 乘以比例。
 - 同一个动作给不同体型的角色用，要分别生成。手臂、躯干比例与标准骨架差别大时，手仍可能差几厘米，以引擎里的画面为准。
+
+### 节奏和走向
+
+够得着、没穿模，不代表动作对。下面几条不影响 `passed`，但会写进 `warnings`，出现了就该改：
+
+- `result.keys.rhythm.spread` 是动作节拍间隔的离散度。低于 0.39 说明每一段都差不多快，看起来又慢又匀；自然的动作多在 0.45 以上。让决定性的动作更快，其余的停一停或互相重叠，并把总时长和配方对一下。
+- `walks sideways`：身体朝一边、却往另一边横着走。先转身，再朝前走。
+- `motion_plan` 会指出进出座位先动错的腿：往哪边出去，哪边的腿先动；从哪边进来，哪边的腿最后收。
 
 ### 走路和转身：不用逐步列脚
 
@@ -776,14 +775,14 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 常见错误会在排队前用一行说明，例如 `poses[1].frame is 60 but the clip has 60 frames (0 to 59)`。`expectedSources` 和 `idempotencyKey` 的用法与 `motion_compose` 相同。默认只输出 NPZ 主件，导入 Blender 或 Godot 前传 `"blender":true`，导入 UE 传 `"unreal":true`。引用的来源若是从视频估算的姿态，结果会继续标记为估算来源。
 
-### 用关键姿势引导模型补中间
+### 用关键姿态引导模型补中间
 
-手工姿势准确，模型的中间动作更自然，两者可以组合。先用 `motion_keyframe` 把关键姿势调到通过并审片，再把 `result.keys.pins` 交给 `kimodo_generate`。`result.keys.segments` 给出对应时长，只需填入英文动作描述。
+手工姿势准确，模型的中间动作更自然，两者可以组合。先用 `motion_keyframe` 把关键姿态调到通过并审片，再把 `result.keys.pins` 交给 `kimodo_generate`。`result.keys.segments` 给出对应时长，只需填入英文动作描述。
 
 ```json
 {
-  "segments":[{"text":"A person gets into a car, sits down on the seat and holds the steering wheel.", "seconds":5.3334}],
-  "pins":[{"source":"jobs/<关键姿势作业ID>/motion.npz", "type":"fullbody", "frames":[0,18,44,60,74,92,110,126,144]}],
+  "segments":[{"text":"A person leans forward and presses a bell on a table, then stands up straight.", "seconds":2.0}],
+  "pins":[{"source":"jobs/<关键姿态作业ID>/motion.npz", "type":"fullbody", "frames":[0,13,27,44]}],
   "samples":4, "review":true
 }
 ```
