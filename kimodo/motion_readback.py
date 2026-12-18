@@ -304,3 +304,117 @@ def acting(tracks, sk, *, scale=1.):
                          "overlap, and check the total time against a recipe. Ignore this for walking, waving, hammering and "
                          "other moves that repeat.")
     return notes, beat
+
+
+def _sprung(args, tracks, sk, a, b):
+    """Is this flight a jump off both feet that comes down on the feet? Leaps, hops, falls, throws and vaults are not."""
+    import numpy as np
+    names, xyz, turned = list(sk.bone_order_names), tracks["posed_joints"], tracks["global_rot_mats"]
+    hips, poses = xyz[:, names.index("Hips")], args["poses"]
+    toes = np.stack([xyz[:, names.index(side+"ToeBase"), 1] for side in ("Left", "Right")], axis=1)
+    # Eight frames from one height to the same rise 0.09 m, for a body of this size. Less is a hop or a step of a run.
+    if hips[a:b+1, 1].max()-hips[a, 1] < .07 or min(turned[f, 0, 1, 1] for f in (a, b)) < .5:
+        return False
+    if any(hips[f, 1]-toes[f].min() < .45 for f in (a, b)) or abs(toes[a, 0]-toes[a, 1]) > .1:
+        return False
+    # Seen from where the body faces: a person jumps back slowly, a blow throws them.
+    front, way = turned[a, 0, [0, 2], 2], (hips[b]-hips[a])[[0, 2]]*30/(b-a)
+    if way @ front < -1.5*np.linalg.norm(front):
+        return False
+    if a > 5 and np.linalg.norm(np.diff(hips[max(0, a-15):a-4, [0, 2]], axis=0), axis=1).mean()*30 > 1.:
+        return False  # A run-up carries the body, so the crouch is shallow and one leg pushes.
+    if any(f["startFrame"] != a and f["startFrame"] < b+12 and a-12 < f["endFrame"] for f in args["ballistic"]):
+        return False
+    if any(c["joint"].endswith("hand") and c.get("object", "world") == "world" and c["startFrame"] < b and a < c["endFrame"]
+           for c in args.get("contacts", ())):
+        return False
+    before, after = [p for p in poses if p["frame"] <= a], [p for p in poses if b <= p["frame"] <= b+2]
+    # The way into the take-off, and the one that leaves it.
+    if any(p.get("move") in ("run", "slide", "fall", "ride") for p in before[-2 if before and before[-1]["frame"] == a else -1:]):
+        return False
+    carried = lambda p: {text.partition("@")[0] for text in p["support"]}  # noqa: E731
+    leaves = next((carried(p) for p in reversed(before) if p.get("support")), {"left-foot", "right-foot"})
+    lands = next((carried(p) for p in after if p.get("support")), {"left-foot"})
+    return leaves == {"left-foot", "right-foot"} and lands <= {"left-foot", "right-foot"}
+
+
+def _holding(args, side, a):
+    """Does this hand hold something at the take-off? Then nobody asks it to swing."""
+    names, key = {row["name"] for row in args.get("objects", ())}, side+"Hand"
+    if any(c["joint"] == side+"-hand" and c["startFrame"] <= a and a-24 < c["endFrame"] for c in args.get("contacts", ())):
+        return True
+    grip = on = False
+    for row in (p[key] for p in args["poses"] if p["frame"] <= a and key in p):
+        # A closed hand stays closed until another key opens it.
+        grip = row.get("fingers", "grip" if grip and "relax" not in row else "") == "grip"
+        on = row.get("space") in names
+    return grip or on
+
+
+def jumps(tracks, sk, args, *, scale=1., limit=3):
+    """What makes a jump look stiff though it reaches every place. One note per jump, they never fail a take.
+
+    A jump that a person accepted bends the knees by 100 degrees with the torso 46 forward, leaves the floor with 20 left
+    in the knees, swings the hands 0.7 m and sinks 0.22 m after the landing. One that a person called unnatural had 71
+    degrees with the torso upright, the same 71 at the take-off, still hands and no sinking.
+    """
+    import numpy as np
+    notes = []
+    if "base" in args:
+        return notes
+    names, xyz, turned = list(sk.bone_order_names), tracks["posed_joints"], tracks["global_rot_mats"]
+    hips, n = xyz[:, names.index("Hips")], len(xyz)
+    at = lambda f, *parts: [xyz[f, names.index(part)] for part in parts]  # noqa: E731
+    knee = lambda f, pick: pick(_bend(*at(f, side+"Leg", side+"Shin", side+"Foot")) for side in ("Left", "Right"))  # noqa: E731
+    for a, b in sorted((f["startFrame"], f["endFrame"]) for f in args.get("ballistic", ())):
+        if not _sprung(args, tracks, sk, a, b):
+            continue
+        start, wrong, write = max(0, a-24), [], []
+        low = start+int(hips[start:a+1, 1].argmin())
+        push = min(knee(f, min) for f in range(max(0, a-1), min(n, a+2)))
+        # A clip that begins at the take-off does not show how the jumper wound up.
+        if a >= 8:
+            # A stand has the hips 0.98 m above the toes. Below 0.9 the knees bend by more than 45 degrees.
+            high, front = hips[low, 1]-min(at(low, "LeftToeBase", "RightToeBase"), key=lambda v: v[1])[1], turned[low, 0, [0, 2], 2]
+            front = front/max(np.linalg.norm(front), 1e-9)
+            up = xyz[low, names.index("Neck2")]-hips[low]
+            lean = math.degrees(math.atan2(up[[0, 2]] @ front, up[1]))
+            mass = sum(m*sum(at(low, *part))/2 for *part, m, _, _ in _BODY)/sum(row[2] for row in _BODY)
+            behind = -float((mass-sum(at(low, "LeftFoot", "RightFoot"))/2)[[0, 2]] @ front)
+            if high > .9:
+                wrong.append("nothing bends before it")
+            elif behind > .03:
+                wrong.append(f"the weight is {behind*scale:.2f} m behind the ankles in the crouch at frame {low}")
+            elif lean < 10 and knee(low, max) > 55:
+                wrong.append(f"the torso stays upright in the crouch at frame {low}")
+            if wrong or push > 35 and low > a-3:
+                # Who is lowest at the take-off has no time left to push off.
+                write.append((f"a crouch at frame {a-7} with the pelvis {.7*scale:.2f} m above the floor," if high > .9 or low > a-3
+                              else "in the crouch")+" pelvis.pitchDegrees 30 and spine.leanDegrees 20")
+            swing = []
+            for side in ("Left", "Right"):
+                if _holding(args, side.lower(), a):
+                    continue
+                arm = xyz[start:a+4, names.index(side+"Hand")]-xyz[start:a+4, names.index(side+"Arm")]
+                # Neither an arm that leans with the chest nor one that hangs straight down while the chest leans swings.
+                seen = np.einsum("nji,nj->ni", turned[start:a+4, names.index("Chest")], arm)
+                swing.append(min(float(np.linalg.norm(np.ptp(v, axis=0))) for v in (arm, seen)))
+            if swing and max(swing) < .2:
+                wrong.append("the arms do not swing")
+                write.append("the hands behind the hips in the crouch and in front of the face at the take-off")
+        if push > 35:
+            flat = all((lambda v: v[1] < .52*np.linalg.norm(v))(np.subtract(*at(a, side+"Foot", side+"ToeBase")))
+                       for side in ("Left", "Right"))
+            wrong.append(f"the knees are still bent by {push:.0f} degrees{' and the feet are flat' if flat else ''} at the take-off")
+            write.append(f"frame {a} with the pelvis {1.05*scale:.2f} m above the floor and both feet "
+                         f"{.06*scale:.2f} m further forward at pitchDegrees 40")
+        after = hips[b:b+13]
+        runs_on = any(p["frame"] == b and p.get("move") == "run" for p in args["poses"]) or (
+            len(after) > 1 and np.linalg.norm(np.diff(after[:, [0, 2]], axis=0), axis=1).mean()*30 > 2.)
+        if len(after) > 6 and not runs_on and after[0, 1]-after[:, 1].min() < .04:
+            wrong.append("the body does not sink after the landing")
+            write.append(f"frame {b+6} with the pelvis {.73*scale:.2f} m above the floor, leaning forward")
+        if wrong:
+            notes.append(f"The jump from frame {a} to {b} looks stiff: {', '.join(wrong)}. Write: {'; '.join(write)}. "
+                         "The recipe jump-vertical-land has all poses. Keep it only where stiffness is meant.")
+    return notes[:limit]

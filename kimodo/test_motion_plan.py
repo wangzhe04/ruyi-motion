@@ -60,6 +60,55 @@ class PlanTest(unittest.TestCase):
                      pose(20, "land", GROUND, pelvis=[0, .7, 0])])
         self.assertTrue(jump["ready"], jump["gaps"])
 
+    def test_a_jump_without_crouch_push_or_landing_gets_a_hint(self):
+        def hint(*rows, **more):
+            report = plan(list(rows), **more)
+            found = [g for g in report["gaps"] if g["kind"] == "stiff_jump"]
+            self.assertEqual("burst" in report["read"], bool(found))
+            self.assertFalse(any(g["must"] for g in found))
+            return " ".join(g["why"]+" "+g["do"] for g in found)
+        at = lambda frame, name, y, z=0., support=GROUND, **more: pose(frame, name, support, pelvis=[0, y, z], **more)  # noqa: E731
+        air = [dict(startFrame=10, endFrame=22)]
+        # The jump that a person called unnatural: lowest at the take-off and at the landing.
+        bare = [at(0, "stand", 1.), at(10, "off", .85), at(22, "on", .85, .8), at(34, "up", 1., .8, move="walk"), at(94, "end", 1., 2.8)]
+        text = hint(*bare, ballistic=air)
+        for words in ("take-off with straight legs", "sinking into the knees", "jump-vertical-land", "topic burst", "pelvis 0.70 m"):
+            self.assertIn(words, text)
+        self.assertNotIn("a crouch before it", text)
+        text = hint(at(0, "stand", 1., move="jump"), at(14, "on", 1., .5), at(40, "end", 1., .5))
+        self.assertIn("a crouch before it, sinking", text)
+        self.assertIn("hands behind", text)
+        # A hand on a rail is not asked to swing.
+        text = hint(at(0, "stand", 1., move="jump", contacts=["left-hand@rail"]), at(14, "on", 1., .5), at(40, "end", 1., .5))
+        self.assertIn("a crouch before it", text)
+        self.assertNotIn("hands", text)
+        # The crouch, the push and the sinking are all there, also for a small body on a high floor.
+        good = [at(0, "stand", 1.), at(8, "down", .7), at(15, "off", 1.05, .1, move="jump"), at(21, "top", 1.25, .4, []),
+                at(27, "on", .95, .7), at(33, "deep", .74, .8), at(50, "end", 1., .8)]
+        self.assertEqual(hint(*good), "")
+        small = [dict(p, pelvis=[v*.5+(3 if i == 1 else 0) for i, v in enumerate(p["pelvis"])]) for p in good]
+        self.assertEqual(hint(*small, characterScale=.5, groundMetres=3.), "")
+        self.assertIn("sinking", hint(*small[:5], small[6], characterScale=.5, groundMetres=3.))
+        # Names and roles count where no heights are given.
+        told = [pose(0, "stand", GROUND), pose(10, "deep crouch", GROUND), pose(17, "push off", GROUND, move="jump"),
+                pose(30, "touch down", GROUND), pose(36, "knees absorb it", GROUND)]
+        self.assertEqual(hint(*told), "")
+        self.assertIn("sinking", hint(*told[:4]))
+        # No jump off both feet: leaps, runs, falls, hops, vaults, hands on something, and clips that are edited.
+        for name, rows, more in (
+                ("leap", [at(0, "a", 1.), at(10, "b", .95, support=["left-foot@ground"], move="jump"), at(24, "c", .95, 1., ["right-foot@ground"])], {}),
+                ("run", [at(0, "a", 1., move="run"), at(10, "b", .95, 1., move="jump"), at(24, "c", .95, 2.)], {}),
+                ("fall", [at(0, "a", 1., move="fall"), at(20, "b", .9)], {}),
+                ("thrown", [at(0, "a", 1., move="jump"), at(20, "b", .2, -1., ["pelvis@ground"])], {}),
+                ("hop", [at(0, "a", 1., move="jump"), at(7, "b", 1., .2), at(30, "c", 1., .2)], {}),
+                ("vault", [at(0, "a", 1., support=[*GROUND, "left-hand@wall"], move="jump"), at(20, "b", 1., .8)], {}),
+                ("mantle", [at(0, "a", 1., move="jump"), at(12, "b", 1.3, .2, ["left-hand@ledge", "right-hand@ledge"])], {}),
+                ("base", bare, dict(ballistic=air, base=dict(source="jobs/a/motion.npz")))):
+            with self.subTest(name):
+                self.assertEqual(hint(*rows, **more), "")
+        for recipe in motion_recipes.recipes():
+            self.assertNotIn("stiff_jump", kinds(plan(recipe["poses"])), recipe["id"])
+
     def test_height_turn_and_contact_switch(self):
         report = plan([pose(0, "a", GROUND, pelvis=[0, 1, 0], yawDegrees=0, contacts=["left-hand@outer-handle"]),
                        pose(30, "b", GROUND, pelvis=[0, .5, 0], yawDegrees=90, contacts=["left-hand@inner-handle"])])

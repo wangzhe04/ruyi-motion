@@ -435,6 +435,7 @@ def read_back(keys, asked, args, notes, tracks, sk):
         keys["passed"] = keys["passed"] and not keys["clearance"]
         keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})
     notes, beat = motion_readback.acting(tracks, sk, **sized(motion_readback.acting, args))
+    notes = notes+motion_readback.jumps(tracks, sk, asked, **sized(motion_readback.jumps, asked))
     if beat:
         keys["rhythm"] = beat
     if 2*sum(g["endFrame"]-g["startFrame"] for g in args.get("gait", ())) > len(tracks["root_positions"]):

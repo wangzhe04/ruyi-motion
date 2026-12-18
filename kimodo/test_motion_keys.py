@@ -274,6 +274,128 @@ class GeometryTests(KeyTests):
         long = self.author(frames=50, poses=[{"frame": 0}], ballistic=[dict(startFrame=5, endFrame=45)])[0]
         self.assertIn("rises", " ".join(long["keys"]["warnings"]))
 
+    def spring(self, size=1., floor=0., turn=0., **change):
+        """A jump with everything a person does in it. `change` replaces or drops (None) a pose by its name."""
+        both = ["left-foot@ground", "right-foot@ground"]
+        way = Rotation.from_euler("y", turn, degrees=True)
+
+        def put(x, y, z):
+            return [float(v) for v in way.apply([x*size, y*size, z*size])+[0., floor, 0.]]
+
+        def row(frame, y, z, pitch, lean, hand, feet=None, support=both):
+            out = dict(frame=frame, support=support, pelvis=dict(position=put(0., y, z), yawDegrees=turn, pitchDegrees=pitch),
+                       spine=dict(leanDegrees=lean))
+            for side, x in (("left", 1), ("right", -1)):
+                out[side+"Hand"] = dict(space="pelvis", position=[.24*x*size, hand[0]*size, hand[1]*size]) if hand else dict(relax=True)
+                if feet:
+                    out[side+"Foot"] = dict(position=put(.1*x, feet[0], feet[1]), yawDegrees=turn, pitchDegrees=feet[2])
+            return out
+        poses = dict(stand=row(0, 1., 0., 0, 0, None, (0., 0., 0)), crouch=row(13, .7, -.06, 30, 22, (0., -.27), (0., 0., 0)),
+                     off=row(20, 1.06, .15, 4, 3, (.5, .6), (.005, .06, 40)),
+                     land=row(32, .95, .8, 12, 14, (.3, .68), (0., .9, 0)), sink=row(38, .74, .88, 26, 24, (-.12, .45), (0., .9, 0)),
+                     end=row(58, 1., .93, 0, 0, None, (0., .9, 0)))
+        poses = {k: change.get(k, v) for k, v in poses.items()}
+        return dict(frames=60, ballistic=[dict(startFrame=20, endFrame=32)], poses=[p for p in poses.values() if p],
+                    **({"characterScale": size} if size != 1 else {}), **({"groundMetres": floor} if floor else {}))
+
+    def stiff(self, args):
+        result, data, _ = self.author(**copy.deepcopy(args))
+        notes = [text for text in result["keys"]["warnings"] if text.startswith("The jump")]
+        self.assertEqual(result["keys"]["passed"], motion_keys.verify(data, args, json.loads(json.dumps(result)))["passed"])
+        return result["keys"]["passed"], " ".join(notes)
+
+    def test_a_jump_made_of_pelvis_heights_is_called_stiff(self):
+        feet = ["left-foot@ground", "right-foot@ground"]
+        at = lambda frame, y, z=0., **more: dict(frame=frame, pelvis=dict(position=[0, y, z], yawDegrees=0), support=feet, **more)  # noqa: E731
+        bare = dict(frames=110, ballistic=[dict(startFrame=10, endFrame=22)], poses=[
+            at(0, 1.), at(10, .85), at(22, .85, .8), at(34, 1., .8, move="walk"), at(94, 1., 2.8)])
+        passed, note = self.stiff(bare)
+        self.assertTrue(passed)
+        for words in ("from frame 10 to 22", "torso stays upright", "arms do not swing", "knees are still bent by 7",
+                      "feet are flat", "does not sink after the landing", "a crouch at frame 3", "jump-vertical-land"):
+            self.assertIn(words, note)
+        self.assertLess(len(note), 800)
+        # Who writes what the note asks for hears nothing more.
+        hands = lambda y, z: {side+"Hand": dict(space="pelvis", position=[x, y, z]) for side, x in (("left", .24), ("right", -.24))}  # noqa: E731
+        low = dict(pitchDegrees=30, yawDegrees=0)
+        toes = {side+"Foot": dict(position=[x, 0, .06], pitchDegrees=40) for side, x in (("left", .1), ("right", -.1))}
+        poses = [at(0, 1.), dict(at(3, .7), pelvis=dict(low, position=[0, .7, 0]), spine=dict(leanDegrees=20), **hands(0, -.27)),
+                 dict(at(10, 1.05), spine=dict(leanDegrees=0), **hands(.5, .5), **toes), at(22, .85, .8),
+                 dict(at(28, .73, .8), spine=dict(leanDegrees=20)), at(40, 1., .8, move="walk"), at(100, 1., 2.8)]
+        self.assertEqual(self.stiff(dict(bare, poses=poses)), (True, ""))
+
+    def test_each_missing_part_of_a_jump_is_named_alone(self):
+        whole = {p["frame"]: p for p in self.spring()["poses"]}
+        free = {"leftHand": dict(relax=True), "rightHand": dict(relax=True)}
+        still = {k: dict(whole[f], **free) for k, f in (("crouch", 13), ("off", 20), ("land", 32), ("sink", 38))}
+        knees = dict(whole[20], pelvis=dict(whole[20]["pelvis"], position=[0, .85, .05]))
+        upright = dict(whole[13], pelvis=dict(position=[0, .7, 0.], pitchDegrees=0), spine=dict(leanDegrees=0))
+        behind = dict(upright, pelvis=dict(position=[0, .7, -.25], pitchDegrees=0))
+        for words, change in (("", {}), ("arms do not swing", still), ("knees are still bent", dict(off=knees)),
+                              ("torso stays upright", dict(crouch=upright)), ("m behind the ankles", dict(crouch=behind)),
+                              ("does not sink", dict(sink=None)), ("nothing bends before it", dict(crouch=None))):
+            with self.subTest(words):
+                note = self.stiff(self.spring(**change))[1]
+                self.assertEqual(note.partition(" looks stiff: ")[2].partition(". Write")[0].count(","), 0, note)
+                self.assertIn(words, note)
+                self.assertEqual(bool(words), bool(note))
+
+    def test_a_good_jump_is_good_in_any_size_place_and_direction(self):
+        for args in (dict(size=.5), dict(size=1.4), dict(floor=-2.), dict(floor=3.), dict(turn=135.)):
+            with self.subTest(args):
+                self.assertEqual(self.stiff(self.spring(**args))[1], "")
+                bad = self.spring(**args, sink=None)
+                bad["poses"] = [{k: v for k, v in p.items() if "Hand" not in k} for p in bad["poses"]]
+                note = self.stiff(bad)[1]
+                self.assertIn("arms do not swing, the body does not sink", note)
+                self.assertIn(f"pelvis {.73*args.get('size', 1.):.2f} m", note)
+
+    def test_flights_that_are_no_jump_off_both_feet_are_left_alone(self):
+        one, two = ["right-foot@ground"], ["left-foot@ground", "right-foot@ground"]
+        at = lambda frame, y, z=0., support=two, **more: dict(frame=frame, pelvis=dict(position=[0, y, z]), support=support, **more)  # noqa: E731
+        bare = lambda *poses, a=12, b=24, **more: dict(frames=60, ballistic=[dict(startFrame=a, endFrame=b)], poses=list(poses), **more)  # noqa: E731
+        self.assertTrue(self.stiff(bare(at(0, 1.), at(12, .85), at(24, .85, .5)))[1])
+        hang = {side+"Hand": dict(position=[x, 1.9, .2]) for side, x in (("left", .25), ("right", -.25))}
+        for name, args in dict(
+                leap=bare(at(0, .95), at(12, .9, 1., one), at(24, .9, 2., ["left-foot@far"])),
+                run=bare(at(0, .95, move="run"), at(12, .9, 1.3), at(24, .9, 2.6)),
+                fast=bare(at(0, .95), at(12, .9, 1.3), at(24, .9, 2.6)),
+                hop=bare(at(0, 1.), at(12, .95), at(19, .95, .1), b=19),
+                skipping=dict(frames=80, poses=[at(0, 1.), at(70, 1.)],
+                              ballistic=[dict(startFrame=f, endFrame=f+10) for f in (10, 26, 42)]),
+                drop=dict(frames=60, ballistic=[dict(startFrame=12, endFrame=30)], poses=[
+                    dict(at(0, 2.6, support=["left-foot@roof", "right-foot@roof"]), **{s+"Foot": dict(position=[x, 1.6, 0]) for s, x in (("left", .1), ("right", -.1))}),
+                    dict(at(12, 2.55, .1, ["left-foot@roof", "right-foot@roof"]), **{s+"Foot": dict(position=[x, 1.6, 0]) for s, x in (("left", .1), ("right", -.1))}),
+                    dict(at(30, .95, .6), **{s+"Foot": dict(position=[x, 0, .6]) for s, x in (("left", .1), ("right", -.1))})]),
+                fall=bare(at(0, 1.), at(12, .85, move="fall"), at(24, .85, .5)),
+                thrown=bare(at(0, 1.), at(12, .9), at(24, .9, -1.2)),
+                on_the_back=bare(at(0, 1.), at(12, .9), dict(at(24, .3, -.4, ["pelvis@ground"]), pelvis=dict(position=[0, .3, -.4], pitchDegrees=-80))),
+                bar=bare(at(0, 1.), dict(at(12, .95), **hang), at(24, .95, .2), contacts=[
+                    dict(joint="left-hand", startFrame=12, endFrame=20)]),
+                vault=bare(at(0, 1.), at(12, .85, support=[*two, "left-hand@wall"]), at(24, .85, .5))).items():
+            with self.subTest(name):
+                self.assertEqual(self.stiff(args)[1], "")
+
+    def test_hands_that_hold_something_need_not_swing(self):
+        args = self.spring()
+        for row in args["poses"]:
+            for side, x in (("left", .12), ("right", -.12)):
+                row[side+"Hand"] = dict(space="chest", position=[x, .05, .35])
+        self.assertIn("arms do not swing", self.stiff(args)[1])
+        for side in ("left", "right"):
+            args["poses"][0][side+"Hand"]["fingers"] = "grip"
+        self.assertEqual(self.stiff(args)[1], "")
+
+    def test_a_flight_before_the_first_pose_is_read_too(self):
+        at = lambda frame: dict(frame=frame, pelvis=dict(position=[0, 1., 0]), support=["left-foot@ground", "right-foot@ground"])  # noqa: E731
+        for first in (12, 24):
+            self.stiff(dict(frames=60, ballistic=[dict(startFrame=10, endFrame=22)], poses=[at(first), at(40)]))
+
+    def test_an_edited_clip_answers_for_itself(self):
+        base, _, _ = self.still()
+        at = lambda frame, y: dict(frame=frame, pelvis=dict(position=[0, y, 0]))  # noqa: E731
+        self.assertEqual(self.stiff(dict(base=base, ballistic=[dict(startFrame=20, endFrame=32)], poses=[at(20, .85), at(32, .85)]))[1], "")
+
     def still(self, height=.998, frames=60):
         """A base that stands still, so every difference belongs to the edit."""
         r = np.tile(solver.preset("stand")["joints"], (frames, 1, 1, 1)).astype(np.float32)
@@ -406,7 +528,8 @@ class GeometryTests(KeyTests):
         jump = [{"frame": 0}, {"frame": 10, "pelvis": {"position": [0, 1, 0]}}, {"frame": 22, "pelvis": {"position": [0, 1, .2]}}]
         ignored = warn(**flight, poses=[*jump[:2], {"frame": 16, "pelvis": {"position": [0, 1.35, .6]}}, jump[2]])
         self.assertRegex(ignored, r"pelvis position at frame 16 is 0\.\d\d m off, because gravity")
-        self.assertEqual(warn(**flight, poses=jump), "")
+        # Nothing is said of gravity here, only of how stiff it is.
+        self.assertRegex(warn(**flight, poses=jump), r"^The jump from frame 10 to 22 looks stiff: nothing bends before it, [^.]*\. Write[^\n]*meant\.$")
         twisted = [{"frame": 0}, {"frame": 60, "pelvis": {"yawDegrees": 120}}]
         self.assertRegex(warn(poses=twisted), r"left foot stays planted while the pelvis faces 1\d\d degrees away .* leftFoot key")
         step = {"leftFoot": {"position": [-.05, 0, -.1], "yawDegrees": 125}, "rightFoot": {"position": [.05, 0, .1], "yawDegrees": 115}}

@@ -392,6 +392,58 @@ def _half_squat(poses):
                     "where the knees are meant to bend, and say so in the pose name.")]
 
 
+_PUSH = re.compile(r"蹬|伸直|伸展|踮|push|extend|straighten|tiptoe", re.I)
+_SINK = re.compile(r"缓冲|下沉|吸收|蹲|absorb|sink|crouch", re.I)
+
+
+def _jumps(args, poses):
+    """Jumps off both feet without the poses that make them spring: a crouch, a straight take-off, sinking after the landing."""
+    found, size, done, feet = [], args.get("characterScale", 1.), -1, {"left-foot", "right-foot"}
+    if "base" in args:
+        return found
+    high = lambda p: p["pelvis"][1]-args.get("groundMetres", 0.) if "pelvis" in p else None  # noqa: E731
+    for i, pose in enumerate(poses):
+        window = next((f for f in _flights(args) if pose["frame"] <= f["startFrame"]
+                       and (i+1 == len(poses) or f["startFrame"] < poses[i+1]["frame"])), None)
+        if i < done or _supports(pose) != feet or not (window or pose.get("move") == "jump"):
+            continue
+        # The landing is the first pose that something carries again. Nobody lands on the hands or the back from a jump.
+        j = next((k for k in range(i+1, len(poses)) if poses[k]["support"]), None)
+        if j is None or not _supports(poses[j]) <= feet:
+            continue
+        done, land = j, poses[j]
+        air = window["endFrame"]-window["startFrame"] if window else land["frame"]-pose["frame"]
+        # Eight frames rise 0.09 m. Shorter ones are hops, a small body needs less time. A run-up or a push from outside does what the crouch would do.
+        if air < 8*max(size, 0)**.5 or any(p.get("move") in ("run", "slide", "fall", "ride") for p in poses[max(0, i-1):i+1]):
+            continue
+        before = [p for p in poses[:i+1] if pose["frame"]-p["frame"] <= 45]
+        while any(not p["support"] for p in before):
+            before.pop(0)
+        after = [p for p in poses[j+1:] if p["frame"]-land["frame"] <= 20 and p["support"]]
+        missing, top = [], high(pose)
+        heights = [y for y in map(high, before) if y is not None]
+        told = lambda rows, role, words: any(p.get("role") == role or words.search(p["name"]) for p in rows)  # noqa: E731
+        low = min(heights, default=None)
+        if not (told(before, "anticipation", _LOW) or heights and (max(heights)-low >= .1*size or low <= .85*size)):
+            missing.append("a crouch before it")
+        if not ((top >= .95*size or top-low >= .12*size) if top is not None else not _LOW.search(pose["name"]) or _PUSH.search(pose["name"])):
+            missing.append("a take-off with straight legs")
+        sinks = told(after, "settle", _SINK) or high(land) is not None and any(
+            high(p) is not None and high(p) <= high(land)-.04*size for p in after)
+        if not sinks and land.get("move") != "run":
+            missing.append("sinking into the knees after the landing")
+        if missing:
+            free = not any("-hand@" in text for p in (*before, land) for text in p.get("contacts", ()))
+            found.append(dict(
+                kind="stiff_jump", between=[pose["name"], land["name"]], frames=[pose["frame"], land["frame"]], must=False,
+                suggestedFrame=None, why=f"This jump has no pose for {', '.join(missing)}. It will pass and look stiff.",
+                do=f"Plan a crouch about 7 frames before the take-off (pelvis {.7*size:.2f} m above the floor, torso "
+                   f"forward{', hands behind' if free else ''}), the "
+                   f"take-off on the toes (pelvis {1.05*size:.2f} m{', hands up in front' if free else ''}) and the deepest bend 6 frames after the "
+                   f"landing ({.73*size:.2f} m). See recipe jump-vertical-land and guide topic burst."))
+    return found
+
+
 EVEN_SPREAD = .25  # of the gaps between poses; recipes acted out for real have .26 or more
 
 
@@ -452,11 +504,11 @@ def _method(args, poses, gaps):
                 steps=["motion_keyframe with these poses", "optionally kimodo_generate with the returned pins"])
 
 
-def _read(args, poses, method):
+def _read(args, poses, method, gaps=()):
     """At most three guide topics, most specific first."""
     types, objects = args.get("types", ()), set(method["objects"])
     wanted = ["vehicle"] if objects & _VEHICLE else []
-    wanted += [t for t in ("burst", "multi") if t in types]
+    wanted += [t for t in ("burst", "multi") if t in types or t == "burst" and any(g["kind"] == "stiff_jump" for g in gaps)]
     if method["use"] != "text":
         wanted.append("keyframing")
     if objects:
@@ -501,7 +553,7 @@ def plan(args):
     validate(args)
     gaps = [row for i, (a, b) in enumerate(zip(poses, poses[1:])) for row in _pair(
         a, b, i+2 < len(poses) and _onward(b, poses[i+2]), any(
-            f["startFrame"] < b["frame"] and a["frame"] < f["endFrame"] for f in _flights(args)), "base" in args)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_types(args, poses)+_even(args, poses)+_half_squat([dict(p, pelvis=[v/args.get("characterScale", 1.) for v in p["pelvis"]]) if "pelvis" in p else p for p in poses])
+            f["startFrame"] < b["frame"] and a["frame"] < f["endFrame"] for f in _flights(args)), "base" in args)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_types(args, poses)+_jumps(args, poses)+_even(args, poses)+_half_squat([dict(p, pelvis=[v/args.get("characterScale", 1.) for v in p["pelvis"]]) if "pelvis" in p else p for p in poses])
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))
@@ -516,7 +568,7 @@ def plan(args):
     method, holds = _method(args, poses, gaps), _windows(poses)
     return dict(schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
                 recipes=[dict(id=r["id"], title=r["title"], frames=r["frames"]) for r in known],
-                method=method, read=_read(args, poses, method), accept={t: ACCEPT[t] for t in args.get("types", ())},
+                method=method, read=_read(args, poses, method, gaps), accept={t: ACCEPT[t] for t in args.get("types", ())},
                 poses=[_authored(p) for p in given], **({"contacts": holds} if holds else {}),
                 next=("Add the missing poses and call motion_plan again before making anything." if must else
                       "Take `poses`, fill in spine, head, hands and feet where they are missing and call motion_keyframe. "
