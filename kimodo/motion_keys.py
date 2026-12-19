@@ -81,7 +81,8 @@ FOOT = _object(
 POSE = _object(
     ["frame"],
     frame=FRAME,
-    name=dict(type="string", minLength=1, maxLength=60, description="What this pose shows. Echoed in the report."),
+    name=dict(type="string", minLength=1, maxLength=160, description="What this pose shows. Echoed in the report."),
+    **{k: dict(type="string", maxLength=400, description="Belongs to motion_plan. Ignored here.") for k in ("role", "purpose")},
     support=dict(type="array", maxItems=5, uniqueItems=True, items=dict(
         type="string", pattern="^(left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?$"),
         description="Parts that carry weight here, e.g. left-foot@ground, pelvis@seat. [] in the air. A part that two "

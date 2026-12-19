@@ -1229,6 +1229,13 @@ class GeometryTests(KeyTests):
 
 
 class ContractTests(KeyTests):
+    def test_notes_of_the_plan_are_accepted_and_change_nothing(self):
+        bare = [{"frame": 0}, {"frame": 20, "leftHand": {"position": [.3, 1.2, .4]}}, {"frame": 29}]
+        told = [dict(p, role="contact", purpose="Why this pose is here. "*8, name="What it shows, in a whole sentence. "*4) for p in bare]
+        (one, a, _), (two, b, _) = self.author(poses=bare), self.author(poses=told)
+        np.testing.assert_array_equal(a["local_rot_mats"], b["local_rot_mats"])
+        self.assertEqual(one["keys"]["passed"], two["keys"]["passed"])
+
     def refuse(self, message, **args):
         with patch.object(plugin.subprocess, "Popen") as spawn, self.assertRaisesRegex(ValueError, message) as caught:
             plugin.call("motion_keyframe", args)
@@ -1246,6 +1253,7 @@ class ContractTests(KeyTests):
                 (r"^poses\[1\]\.leftHand: Unknown field pos\. Allowed: position, space",
                  dict(poses=[{"frame": 0}, {"frame": 9, "leftHand": {"pos": [0, 1, 0]}}])),
                 (r"^request: 'poses' is a required property", {}),
+                (r"^poses\[1\]: Unknown field rolle\. Allowed: frame, name", dict(poses=[{"frame": 0}, {"frame": 9, "rolle": "contact"}])),
                 (r"poses\[1\]\.frame is 5\. Frames must increase", dict(poses=[{"frame": 5}, {"frame": 5}])),
                 (r"poses\[1\]\.frame is 60 but the clip has 60 frames \(0 to 59\)",
                  dict(frames=60, poses=[{"frame": 0}, {"frame": 60}])),

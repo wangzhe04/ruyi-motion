@@ -34,7 +34,7 @@ _REQUEST = ("base", "objects", "obstacles", "contacts", "ballistic", "offsets", 
             "rootMotion", "characterScale")
 _AUTHORED = ("pose", "spine", "head", "leftHand", "rightHand", "leftFoot", "rightFoot")
 SCHEMA = dict(
-    action=dict(type="string", minLength=1, maxLength=160, description="The action in one sentence, or the id of the "
+    action=dict(type="string", minLength=1, maxLength=600, description="The action in one sentence, or the id of the "
                 "recipe you used. Compares the timing."),
     frames=dict(type="integer", minimum=2, maximum=900, description="Total length at 30 fps."),
     **{k: dict(description="Belongs to motion_keyframe. Ignored here, so one request serves both.") for k in _REQUEST},
@@ -43,7 +43,7 @@ SCHEMA = dict(
     poses=dict(type="array", minItems=1, maxItems=40, description="Key poses in time order, planned before making "
                "anything. Include the poses in between, not only first and last.",
                items=dict(type="object", additionalProperties=False, required=["frame", "name", "support"], properties=dict(
-                   frame=dict(type="integer", minimum=0, maximum=899), name=dict(_TEXT, maxLength=60),
+                   frame=dict(type="integer", minimum=0, maximum=899), name=dict(_TEXT),
                    support=dict(type="array", maxItems=5, uniqueItems=True,
                                 items=dict(type="string", pattern="^"+_PLACE.pattern+"$"),
                                 description="What carries the body, with the place: left-foot@ground, pelvis@seat, "
@@ -61,11 +61,11 @@ SCHEMA = dict(
                    move=dict(type="string", enum=list(MOVES),
                              description="How the body gets from this pose to the next, when it travels by steps, in the air, "
                                          "or carried by something (ride)."),
-                   role=dict(type="string", enum=list(ROLES)), purpose=_TEXT))))
+                   role=dict(type="string", enum=list(ROLES)), purpose=dict(_TEXT, maxLength=400)))))
 GUIDE_SCHEMA = dict(example=dict(type="string", minLength=1, maxLength=80, description="Name in a recipe's `example`: a "
                                  "complete motion_keyframe request to adapt."),
                     actions=dict(type="array", minItems=1, maxItems=2, uniqueItems=True,
-                                 items=dict(type="string", minLength=1, maxLength=160),
+                                 items=dict(type="string", minLength=1, maxLength=600),
                                  description="Action sentences or recipe ids. Returns editable key-pose recipes."),
                     topics=dict(type="array", minItems=1, maxItems=3, uniqueItems=True,
                                 items=dict(type="string", enum=list(TOPICS)), description="Omit to list all topics."))
@@ -115,7 +115,7 @@ def _plain(pose):
 
 def _authored(pose):
     """The same pose as motion_keyframe takes it."""
-    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, "ease", "move") if k in pose}
+    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, "ease", "move", "role", "purpose") if k in pose}
     if "pelvis" in pose:
         body = pose["pelvis"] if isinstance(pose["pelvis"], dict) else {"position": pose["pelvis"]}
         row["pelvis"] = dict(body, **({"yawDegrees": pose["yawDegrees"]} if "yawDegrees" in pose else {}))
