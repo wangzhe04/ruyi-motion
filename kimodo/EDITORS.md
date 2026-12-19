@@ -47,11 +47,11 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 & $python -I -X utf8 motion_editor.py mapping hero --output "D:\RigProfiles\hero.json"
 ```
 
-映射用语义名指向大小写准确的角色骨骼名，例如 `{"hips":"Pelvis","leftupperarm":"upper_arm.L","rightupperarm":"upper_arm.R"}`。识别常见人形、Mixamo 和左右侧后缀。必需项是 `hips`、`head` 和左右两侧的 `upperarm`、`lowerarm`、`hand`、`upperleg`、`lowerleg`、`foot`，侧名前置，例如 `leftupperleg`。可选 `spine`、`spine2`、`chest`、`neck`、`neck2` 及左右 `shoulder`、`toes`。默认匹配不准确时，可修改导出的 JSON，用 null 排除可选映射，再绑定新的别名并传 `--mapping "D:\RigProfiles\hero.json"`。请先确认输出目录存在，导出不会覆盖旧文件。
+映射用语义名指向大小写准确的角色骨骼名，例如 `{"hips":"Pelvis","leftupperarm":"upper_arm.L","rightupperarm":"upper_arm.R"}`。识别常见人形、Mixamo 和左右侧后缀。必需项是 `hips`、`head` 和左右两侧的 `upperarm`、`lowerarm`、`hand`、`upperleg`、`lowerleg`、`foot`，侧名前置，例如 `leftupperleg`。可选 `spine`、`spine2`、`chest`、`neck`、`neck2` 及左右 `shoulder`、`toes`。手指也可选：左右各有 `thumbmetacarpal`、`thumbproximal`、`thumbdistal`，以及 `index`、`middle`、`ring`、`pinky` 后接 `metacarpal`、`proximal`、`intermediate`、`distal`，例如 `leftindexproximal`。识别 Mixamo、Unreal、VRM 与 Godot 人形、Rigify、Blender 和 Biped 的命名，再按关节位置分清掌骨和指尖。两节的手指、三指的手和只有一块骨的连指手套都能用。认不出的手指不写入映射，跟着手掌走。默认匹配不准确时，可修改导出的 JSON，用 null 排除可选映射，再绑定新的别名并传 `--mapping "D:\RigProfiles\hero.json"`。请先确认输出目录存在，导出不会覆盖旧文件。
 
 普通 `motion_editor_import` 使用已登记的角色配置。每次创建新场景，保留人物原件、额外扭转骨和未映射的参考姿势。按髋部朝向、双腿平均长度和手臂参考姿势计算局部旋转，朝向与步幅适配目标骨架。源动作以 Y 轴向上，目标用 Godot 场景在骨架空间中的实际向上方向，避免把前进距离投到竖直方向。`travel` 从目标髋部水平位置开始保留相对轨迹，`inPlace` 去掉水平平移，保留升降与转身。运动驱动髋骨，未将位移烘焙到角色根节点。
 
-当动作主文件带有支撑标记时，会用支撑帧中目标脚踝和脚趾相对站姿的高度，估计一个整段固定的竖直偏移。没有标记时沿用初始髋高。`rlink.editor.targetRig` 记录配置摘要、映射数、比例、移动模式、蒙皮数量、实测抽样误差，以及支撑帧数 `supportFrames`、固定偏移 `heightOffsetMetres` 和有支撑时的高度绝对偏差第 95 百分位 `supportHeightP95Metres`。支撑标记可能由源动作估算，样本少时请逐帧查看。校准保留跳跃等逐帧高度变化，没有执行地形碰撞求解、手指重定向或面部表情迁移。
+当动作主文件带有支撑标记时，会用支撑帧中目标脚踝和脚趾相对站姿的高度，估计一个整段固定的竖直偏移。没有标记时沿用初始髋高。`rlink.editor.targetRig` 记录配置摘要、映射数、比例、移动模式、蒙皮数量、实测抽样误差，以及支撑帧数 `supportFrames`、固定偏移 `heightOffsetMetres` 和有支撑时的高度绝对偏差第 95 百分位 `supportHeightP95Metres`。支撑标记可能由源动作估算，样本少时请逐帧查看。校准保留跳跃等逐帧高度变化，映射了手指时，每节手指按它相对手掌的方向跟随源动作，与角色静止时手指伸直还是弯着、骨骼怎样扭转无关，节数少的手指末节指向源动作的指尖。以前的授权没有手指映射，结果与原来相同，要让手指动起来需重新授权。没有执行地形碰撞求解或面部表情迁移。
 
 配置只保存在本机，工程入口、角色、直接引用的本地资源或授权变化可能需要复核。角色或其登记的依赖发生变化时，先核对并重新授权。暂不支持负比例、非均匀缩放或剪切的骨骼参考变换、缺少有效蒙皮权重的角色、G1 机器人和骨骼层级冲突的映射。
 
