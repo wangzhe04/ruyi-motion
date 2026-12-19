@@ -6,10 +6,13 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 LLAMA = "meta-llama/Meta-Llama-3-8B-Instruct"
 MIRROR = "NousResearch/Meta-Llama-3-8B-Instruct"
 LOCK = Path(__file__).with_name("models.json")
+# curl's exit codes for a connection that failed or broke off. Its own --retry leaves most of them out.
+DROPPED = {5, 6, 7, 16, 18, 28, 35, 52, 55, 56, 92}
 
 
 def digest(path, size, expected):
@@ -35,6 +38,33 @@ def manifest(entries=None):
                 raise ValueError("Non-identical Meta asset " + name)
             url = None if info.get("restricted") else f"https://huggingface.co/{repo}/resolve/{rev}/{name}"
             yield root / "snapshots" / rev / name, spec, (url, name)
+
+
+def download(url, part, name, tries=5):
+    """Goes on where a broken connection left off, for as long as data arrives. Gives up after some tries in a row without any."""
+    cmd = ["curl.exe", "-fsSL", "--proto", "=https", "--retry", "5", "--connect-timeout", "20",
+           "--speed-limit", "1000", "--speed-time", "60"]
+    output, failed = ["-o", str(part), url], 0
+    while True:
+        had = part.stat().st_size if part.exists() else 0
+        if had:
+            response = subprocess.run([*cmd, "-C", "-", "-w", "%{http_code}", *output], stdout=subprocess.PIPE)
+            if response.returncode == 33 or response.stdout.strip() == b"416":
+                failed += 1
+                if failed < tries:
+                    print("Server declined resume. Restarting", name, flush=True)
+                    part.unlink(missing_ok=True)
+                    continue
+        else:
+            response = subprocess.run([*cmd, *output])
+        if response.returncode not in DROPPED:
+            return response.check_returncode()
+        now = part.stat().st_size if part.exists() else 0
+        failed = failed if had and now > had else failed+1
+        if failed >= tries:
+            response.check_returncode()
+        print(f"Connection lost at {now:,} bytes. Going on with {name}", flush=True)
+        time.sleep(2*failed)
 
 
 def stage(entry, verify_only, gated=Path("gated")):
@@ -63,19 +93,7 @@ def stage(entry, verify_only, gated=Path("gated")):
                 return
             part.unlink()
         print(f"Downloading {name} ({size:,} bytes)", flush=True)
-        cmd = ["curl.exe", "-fsSL", "--proto", "=https", "--retry", "5", "--connect-timeout", "20",
-               "--speed-limit", "1000", "--speed-time", "60"]
-        output = ["-o", str(part), url]
-        if part.exists() and part.stat().st_size:
-            response = subprocess.run([*cmd, "-C", "-", "-w", "%{http_code}", *output], stdout=subprocess.PIPE)
-            if response.returncode == 33 or response.stdout.strip() == b"416":
-                print("Server declined resume. Restarting", name, flush=True)
-                part.unlink(missing_ok=True)
-                subprocess.run([*cmd, *output], check=True)
-            else:
-                response.check_returncode()
-        else:
-            subprocess.run([*cmd, *output], check=True)
+        download(url, part, name)
     if part.stat().st_size != size or digest(part, size, expected) != expected:
         part.unlink()
         raise ValueError(f"Checksum failed: {path}")

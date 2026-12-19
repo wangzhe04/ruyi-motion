@@ -87,6 +87,41 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(dest.read_bytes(), self.data)
             dest.unlink()
 
+    def test_a_lost_connection_goes_on(self):
+        dest, part, where = self.root / "download.bin", self.root / "download.bin.part", ("https://example.invalid", "download.bin")
+        sizes = iter(range(1, len(self.data)+1))
+
+        def transfer(command, **kwargs):
+            self.assertEqual("-C" in command, part.exists())
+            got = next(sizes)
+            part.write_bytes(self.data[:got])
+            return subprocess.CompletedProcess(command, 0 if got == len(self.data) else 56, stdout=b"206")
+
+        with patch("stage_models.subprocess.run", side_effect=transfer) as run, patch("stage_models.time.sleep"):
+            stage((dest, self.spec, where), False)
+            # More breaks than tries: each of them brought data.
+            self.assertEqual(run.call_count, len(self.data))
+        self.assertEqual(dest.read_bytes(), self.data)
+        dest.unlink()
+        # Nothing arrives, the server refuses, or it keeps refusing to resume while the connection keeps breaking.
+        for start, codes, calls in ((b"", [56], 5), (self.data[:2], [28], 5), (self.data[:2], [22], 1), (self.data[:2], [33, 56], 5)):
+            with self.subTest(codes=codes), patch("stage_models.time.sleep"):
+                part.unlink(missing_ok=True)
+                if start:
+                    part.write_bytes(start)
+                count = []
+
+                def broken(command, **kwargs):
+                    count.append(1)
+                    code = codes[0] if "-C" in command or len(codes) == 1 else codes[1]
+                    if code == 56 and len(codes) > 1:
+                        part.write_bytes(self.data[:1])
+                    return subprocess.CompletedProcess(command, code, stdout=b"")
+
+                with patch("stage_models.subprocess.run", side_effect=broken), self.assertRaises(subprocess.CalledProcessError):
+                    stage((dest, self.spec, where), False)
+                self.assertEqual(len(count), calls)
+
     def test_signed_in_and_reuse(self):
         def download(**kwargs):
             self.assertIs(kwargs["token"], True)
