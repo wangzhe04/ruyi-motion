@@ -177,7 +177,7 @@ func probe() -> Dictionary:
 	var info := {
 		"phase": "probe", "skeleton": String(character.get_path_to(bones)),
 		"up": [up.x, up.y, up.z], "metresPerUnit": size.x, "turn": [turn.x, turn.y, turn.z, turn.w],
-		"names": [], "parents": [], "rotations": [], "positions": [], "scales": [],
+		"names": [], "parents": [], "rotations": [], "positions": [], "scales": [], "uneven": [],
 		"skinnedMeshes": skinned_meshes(character, bones),
 		"dependencies": dependencies(request.character),
 	}
@@ -187,12 +187,18 @@ func probe() -> Dictionary:
 		var rest := bones.get_bone_rest(i)
 		var scale := rest.basis.get_scale()
 		var basis := rest.basis.orthonormalized()
-		if not rest.is_finite() or rest.basis.determinant() <= 0 or scale.x <= 0.0 or \
-				not scale.is_equal_approx(Vector3.ONE * scale.x) or \
-				not rest.basis.is_equal_approx(basis.scaled(scale)):
-			push_error("Invalid, mirrored, sheared or non-uniform target rest transform")
+		# Exporters leave hair and straps a little uneven. Only bones that carry the body have to be even.
+		if not rest.is_finite():
+			push_error("Invalid target rest transform of " + bones.get_bone_name(i))
 			character.free()
 			return {}
+		if rest.basis.determinant() <= 0 or scale[scale.min_axis_index()] <= 0.0 or \
+				scale[scale.max_axis_index()] > 1.0002 * scale[scale.min_axis_index()] or \
+				absf(rest.basis.x.normalized().dot(rest.basis.y.normalized())) > .0002 or \
+				absf(rest.basis.x.normalized().dot(rest.basis.z.normalized())) > .0002 or \
+				absf(rest.basis.y.normalized().dot(rest.basis.z.normalized())) > .0002:
+			info.uneven.append(bones.get_bone_name(i))
+			scale = Vector3.ONE * maxf(absf(scale.x), .000001)
 		var q := basis.get_rotation_quaternion()
 		info.names.append(bones.get_bone_name(i))
 		info.parents.append(bones.get_bone_parent(i))
@@ -265,6 +271,10 @@ func verify(rig: Node3D) -> Dictionary:
 	for track in animation.get_track_count():
 		if animation.track_get_key_count(track) != request.frames:
 			return {}
+	# Uneven hair and straps, and what hangs on them, have no exact counterpart in the worker. Nothing animates them.
+	var loose := {}
+	for j in motion.get("loose", []):
+		loose[int(j)] = true
 	var position_error := 0.0
 	var rotation_error := 0.0
 	player.play("RuyiMotion")
@@ -276,6 +286,8 @@ func verify(rig: Node3D) -> Dictionary:
 			var actual := bones.get_bone_global_pose(j)
 			if not actual.is_finite():
 				return {}
+			if loose.has(j):
+				continue
 			var delta := (bones.global_basis * (actual.origin - vector(expected.positions[j]))).length()
 			var q := actual.basis.orthonormalized().get_rotation_quaternion()
 			var angle := rad_to_deg(q.angle_to(rotation(expected.rotations[j])))

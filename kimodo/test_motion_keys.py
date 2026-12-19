@@ -1047,6 +1047,85 @@ class ContractTests(KeyTests):
         self.assertEqual(motion_keys.explain(caught.exception), "poses[0].ease: 'bouncy' is not one of "
                          "['smooth', 'hold', 'linear', 'accelerate', 'decelerate']")
 
+    def test_each_finger_bends_alone(self):
+        """Names keep their exact values. A number or three per finger decide the others, smoothly from pose to pose."""
+        for side, spec in solver.SIDES.items():
+            for shape in motion_keys.FINGERS:
+                named = solver.finger_pose(side, shape)
+                for same in (shape, {"shape": shape}, dict({"shape": shape}, spread=0)):
+                    np.testing.assert_array_equal(solver.finger_joints(side, same), named)
+            relaxed = solver.finger_pose(side, "relaxed")
+            hand = solver.finger_joints(side, {"index": 0, "middle": [0, 1, 1]})
+            changed = {NAMES[spec["fingers"][k]][len(side)+4:-1] for k in np.flatnonzero(np.abs(hand-relaxed).max(axis=(1, 2)))}
+            self.assertEqual(changed, {"Index", "Middle"})
+        shapes = ["relaxed", {"thumb": .3, "index": 0, "middle": 1, "ring": 1, "pinky": .8, "spread": .5}, "grip",
+                  dict.fromkeys(motion_keys.DIGITS, 1), {"index": -.3, "thumb": [0, .5, 1]}, "open", {}]
+        _, data, _ = self.author(poses=[dict(frame=12*i, leftHand=dict(fingers=s), rightHand=dict(fingers=s)) for i, s in enumerate(shapes)])
+        local, mirror = data["local_rot_mats"].astype(float), np.diag([-1., 1., 1.])
+        hands = [local[:, list(solver.SIDES[side]["fingers"])] for side in ("left", "right")]
+        for i, shape in enumerate(shapes):
+            for hand, side in zip(hands, ("left", "right")):
+                np.testing.assert_allclose(hand[12*i], solver.finger_joints(side, shape), atol=2e-6)
+        # A closing finger takes 12 frames for at most 110 degrees: no step stands out, and it never overshoots.
+        for hand in hands:
+            steps = rotation_steps(hand)
+            self.assertLess(steps.max(), 1.6*110/12)
+            self.assertLess(np.abs(np.diff(steps, axis=0)).max(), 6.)
+        np.testing.assert_allclose(mirror @ hands[0][36] @ mirror, hands[1][36], atol=1e-6)
+
+    def tips(self, spec, side="left"):
+        """Joints of one hand in metres from the wrist: base, knuckles and the tip of each finger."""
+        hand = NAMES.index(side.capitalize()+"Hand")
+        local, rest, parents = solver.finger_joints(side, spec), SK.neutral_joints.numpy().astype(float), SK.joint_parents.tolist()
+        world, at = {hand: np.eye(3)}, {hand: np.zeros(3)}
+        for k, j in enumerate(solver.SIDES[side]["fingers"]):
+            world[j], at[j] = world[parents[j]] @ local[k], at[parents[j]]+world[parents[j]] @ (rest[j]-rest[parents[j]])
+        return {d: np.array([at[j] for j in at if NAMES[j].startswith(f"{side.capitalize()}Hand{d.capitalize()}")]) for d in motion_keys.DIGITS}
+
+    def test_a_fist_closes_under_the_thumb_and_a_pinch_meets(self):
+        for side, s in (("left", 1.), ("right", -1.)):
+            fist = self.tips(dict.fromkeys(motion_keys.DIGITS, 1), side)
+            for digit in motion_keys.DIGITS[1:]:
+                base, knuckle, middle, end, tip = fist[digit]
+                # The tips turn back to the palm, which is 0.02 m below the wrist.
+                self.assertLess(s*tip[0], s*knuckle[0]-.015, digit)
+                self.assertTrue(-.045 < tip[1] < -.012, (digit, tip))
+            thumb, index, long = (fist[d] for d in ("thumb", "index", "middle"))
+            # Its end lies outside of the bent fingers, across the index and towards the middle finger.
+            self.assertLess(thumb[-1][1], long[2:4, 1].mean()-.012)
+            self.assertLess(thumb[-1][2], index[2][2])
+            self.assertTrue(s*long[3][0]-.01 < s*thumb[-1][0] < s*long[2][0]+.01)
+            pinch = self.tips({"thumb": .6, "index": .6}, side)
+            self.assertLess(np.linalg.norm(pinch["thumb"][-1]-pinch["index"][-1]), .01)
+            flat, wide = self.tips(dict.fromkeys(motion_keys.DIGITS, 0), side), self.tips(dict(dict.fromkeys(motion_keys.DIGITS, 0), spread=1), side)
+
+            def between(hand, *pair):
+                a, b = (hand[d][-1]-hand[d][1] for d in pair)
+                return np.degrees(np.arccos(a @ b/np.linalg.norm(a)/np.linalg.norm(b)))
+            self.assertLess(between(flat, "index", "pinky"), 6.)
+            self.assertTrue(40 < between(wide, "index", "pinky") < 50)
+            self.assertGreater(between(wide, "thumb", "index"), 45.)
+            # The thumb never lies inside the index on its way.
+            for curl in np.linspace(0, 1, 11):
+                hand = self.tips(dict.fromkeys(motion_keys.DIGITS, float(curl)), side)
+                self.assertGreater(min(np.linalg.norm(a-b) for a in np.linspace(*hand["thumb"][-2:], 9) for k in (1, 2, 3)
+                                       for b in np.linspace(*hand["index"][k:k+2], 9)), .006, curl)
+
+    def test_fingers_are_refused_in_one_line(self):
+        for fingers, message in (("fist", r"^poses\[0\]\.leftHand\.fingers: 'fist' is not one of"), ({"thump": 1}, r"fingers: Unknown field thump\. Allowed: shape, thumb"),
+                                 ({"index": 1.4}, r"fingers\.index: 1\.4 is greater than the maximum of 1"), ({"index": [0, 1]}, r"fingers\.index: has 2 items, at least 3"),
+                                 ({"ring": [0, 1, -2]}, r"fingers\.ring\[2\]: -2 is less than the minimum"), ({"spread": -1}, r"fingers\.spread: -1"),
+                                 ({"index": "bent"}, r"fingers\.index: 'bent' is not number or array"), ({"thump": 1, "spread": 2}, r"fingers(\.spread: 2|: Unknown field thump)"),
+                                 (3, r"fingers: 3 is not string or object")):
+            with self.subTest(message):
+                self.refuse(message, poses=[{"frame": 0, "leftHand": {"fingers": fingers}}], frames=9)
+
+    def test_a_closed_hand_holds_however_it_is_written(self):
+        from motion_readback import _closed
+        for fingers, closed in (("grip", True), ("relaxed", False), ("point", False), (dict.fromkeys(motion_keys.DIGITS, 1), True), ({"index": 1, "thumb": 1}, False),
+                                ({"shape": "grip", "thumb": .8}, True), ({"middle": [0, 1, 1], "ring": [0, 1, 1], "pinky": [0, 1, 1]}, True), ({"shape": "open"}, False), ({"shape": "point"}, False)):
+            self.assertEqual(_closed(fingers), closed, fingers)
+
     def run_job(self, **request):
         """Admission in the server, then the real worker body in this process."""
         with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())):

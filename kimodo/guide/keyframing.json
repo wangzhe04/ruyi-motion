@@ -53,8 +53,8 @@
     },
     {
       "id": "fingers-face-layer",
-      "do": "第 7 层加手指：接近物体时预成形，张开到比物体略大，快到时合拢。motion_keyframe 只有 fingers 的 relaxed/open/grip/point 四种预设，不含逐指和面部；眼睑和口需在目标角色或后处理中完成。",
-      "check": "在 kimodo_review 近景里能看清握法和松手；不是碰到物体那一帧才突然张手。逐指细节在目标角色里补。"
+      "do": "第 7 层加手指：接近物体时预成形，张开到比物体略大，快到时合拢。motion_keyframe 的 fingers 可写 relaxed/open/grip/point，也可逐指写弯曲 0 到 1，如 {\"index\":0.6,\"thumb\":0.6}；不含面部，眼睑和口需在目标角色或后处理中完成。",
+      "check": "在 kimodo_review 近景里能看清握法和松手；不是碰到物体那一帧才突然张手。指腹贴合道具的细节在目标角色里补。"
     },
     {
       "id": "living-detail-layer",

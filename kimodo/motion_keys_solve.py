@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation
 from compose import FPS, load_clip, promote, skeleton
 from motion_edit import _swing, _unit, edited_indices
 import motion_surface
-from motion_keys import LIMBS, PIN, SCHEMA_ID, TARGET, implied, shared, sound, supports
+from motion_keys import DIGITS, LIMBS, PIN, SCHEMA_ID, TARGET, implied, shared, sound, supports
 from motion_quality import contact_mask, pose_tracks
 from motion_steps import EASY, HEEL, STRIDE, TOE_AHEAD, TOE_UP, rolled
 
@@ -21,6 +21,13 @@ SIDES = dict(left=dict(sign=1., arm=(11, 12, 13, 14), leg=(67, 68, 69), toe=70, 
              right=dict(sign=-1., arm=(39, 40, 41, 42), leg=(72, 73, 74), toe=75, hand=range(39, 67),
                         fingers=range(43, 67), palm=np.array([-.085, -.02, 0.])))
 SPINE, NECK = {1: .3, 2: .35, 3: .35}, {4: .25, 5: .25, 6: .5}
+# Degrees of a closed finger at knuckle, middle and end joint, of one bent all the way back per unit, and to the side.
+CURL, CURL_BACK = np.array([80., 100., 50.]), np.array([80., 15., 30.])
+# The base of the thumb on its way from stretched away over the tip of the index to across the fist, as rotation vectors.
+# Fitted to the skin of the reference hand: thumb and index meet at 0.6, and no finger gets into another on the way.
+THUMB_OUT, THUMB_OVER = np.array([.622, -.575, .360]), np.array([.127, -.049, -.496])
+THUMB_MEET, THUMB_HINGE, THUMB_CURL = np.array([2.071, -.818, -2.080]), np.array([0., .975, .222]), np.array([21., 51.])
+FAN = dict(index=18., middle=3., ring=-12., pinky=-27., thumb=30.)
 EYES = np.array([0., .055, .076])
 
 
@@ -291,6 +298,34 @@ def finger_pose(side, shape):
         curl = (dict(open=2., grip=(0., 38., 62., 42.)[int(joint)-1]).get(shape, 0.) if shape != "point"
                 else 2. if finger == "Index" else (0., 45., 70., 50.)[int(joint)-1])
         result[k] = turn("z", -s*curl)
+    return result
+
+
+def finger_joints(side, spec):
+    """Finger rotations of one key: a named shape, or a curl per finger and a spread on top of such a shape."""
+    if isinstance(spec, str):
+        return finger_pose(side, spec)
+    result, names = finger_pose(side, spec.get("shape", "relaxed")).copy(), skeleton(77).bone_order_names
+    s, mirror = SIDES[side]["sign"], np.array([1., SIDES[side]["sign"], SIDES[side]["sign"]])
+    first = SIDES[side]["fingers"][0]
+    for name in DIGITS:
+        at = names.index(f"{side.capitalize()}Hand{name.capitalize()}1")-first
+        curl = np.array(np.broadcast_to(spec.get(name, 0.), 3), float)
+        if name == "thumb":
+            if name in spec:
+                # The base swings the thumb across the palm and turns its pad towards the fingers. The others are hinges.
+                base = max(0., curl[0])
+                result[at] = matrix((THUMB_OUT*(1.-base)+THUMB_OVER*base+THUMB_MEET*base*(1.-base))*mirror)
+                result[at+1:at+3] = matrix(THUMB_HINGE*mirror*np.radians(THUMB_CURL*curl[1:])[:, None])
+            fan, bent = FAN[name]*(spec.get("spread", 0.)-2.*min(0., curl[0])), curl[0]
+        else:
+            at += 1
+            if name in spec:
+                result[at-1] = np.eye(3)
+                result[at:at+3] = [turn("z", -s*degrees) for degrees in curl*np.where(curl < 0., CURL_BACK, CURL)]
+            fan, bent = FAN[name]*spec.get("spread", 0.), -s*math.degrees(vector(result[at])[2])/CURL[0]
+        # A bent finger has no room to the side.
+        result[at] = turn("y", -s*fan*(1.-min(1., max(0., bent)))) @ result[at]
     return result
 
 
@@ -686,6 +721,8 @@ class Solver:
     def joints(self):
         """Joint angles from presets, approved frames and finger shapes, as rotations on top of the base."""
         groups = {}
+        shaped = {(i, side): finger_joints(side, row[side+"Hand"]["fingers"]) for i, row in enumerate(self.args["poses"])
+                  for side in SIDES if "fingers" in row.get(side+"Hand", {})}
         for j in range(1, 77):
             keys = []
             for i, row in enumerate(self.args["poses"]):
@@ -693,9 +730,8 @@ class Solver:
                 if self.covers(i, j):
                     value = (self.presets[i]["joints"] if i in self.presets else self.sourced[i][0])[j]
                 for side, spec in SIDES.items():
-                    shape = row.get(side+"Hand", {}).get("fingers")
-                    if shape and j in spec["fingers"]:
-                        value = finger_pose(side, shape)[j-spec["fingers"][0]]
+                    if (i, side) in shaped and j in spec["fingers"]:
+                        value = shaped[i, side][j-spec["fingers"][0]]
                 if value is not None:
                     keys.append((i, value))
             if keys:

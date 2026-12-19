@@ -191,6 +191,70 @@ class ReadbackTest(unittest.TestCase):
         self.assertIn("(frames 11 to 19)", back.tangled(crossed, SK, planned=[(0, 10)])[0][0])
         self.assertEqual(back.tangled(crossed, SK, before=xyz), ([], []))
 
+    def test_a_limb_in_the_trunk_shows_sooner_than_one_in_a_limb(self):
+        for part, goal, inside, frames, seen in (("LeftHand", "Chest", "torso", 1, True), ("LeftHand", "RightLeg", "right thigh", 2, False),
+                                                 ("LeftHand", "RightLeg", "right thigh", 3, True)):
+            t = body(20)
+            names, xyz = list(SK.bone_order_names), t["posed_joints"].copy()
+            middle = xyz[:, names.index(goal)]-[0, .1, 0]
+            for i, name in enumerate(names):
+                if name.startswith(part):
+                    xyz[8:8+frames, i] = middle[8:8+frames]+[0, .002*(i-names.index(part)), 0]
+            with self.subTest(goal, frames=frames):
+                texts = [x for x in back.tangled(dict(t, posed_joints=xyz), SK)[0] if f"inside the {inside}" in x]
+                self.assertEqual(bool(texts), seen)
+
+    def lying(self, travel=0., turn=0., height=.12, frames=20):
+        """On the back, or turning along the floor about the long axis of the body."""
+        r = np.tile(np.asarray(solver.preset("stand")["joints"], float), (frames, 1, 1, 1))
+        angles = np.linspace(0, turn, frames)
+        r[:, 0] = Rotation.from_euler("z", -angles[:, None]).as_matrix() @ Rotation.from_euler("x", -90, degrees=True).as_matrix() @ r[:, 0]
+        return pose_tracks(r, np.linspace([0, height, 0], [travel, height, 0], frames), SK, 30)
+
+    def test_parts_below_the_floor_and_a_sliding_body_are_named(self):
+        self.assertEqual(back.grounded(body(20), SK), ([], []))
+        self.assertEqual(back.grounded(self.lying(height=.14), SK), ([], []))
+        texts, frames = back.grounded(self.lying(height=.02), SK)
+        self.assertRegex(" ".join(texts), r"The torso is 0\.1\d m below the floor at frame \d+ \(frames 0 to 19\)")
+        self.assertEqual(len(texts), len(frames))
+        # The floor has the height that was named, in the metres of the character.
+        self.assertEqual(back.grounded(self.lying(height=.02), SK, ground=-.2), ([], []))
+        self.assertIn("0.2", back.grounded(self.lying(height=.02), SK, scale=2.)[0][0])
+        low = self.lying(height=.02)
+        self.assertEqual(back.grounded(low, SK, before=low), ([], []))
+        slides = self.lying(travel=.6, height=.14)
+        self.assertRegex(back.grounded(slides, SK)[0][0], r"The body slides 0\.6\d? m over the floor between frames 0 and 19")
+        self.assertEqual(back.grounded(slides, SK, before=slides), ([], []))
+        self.assertEqual(back.grounded(self.lying(travel=.6, height=.4), SK), ([], []))
+        # Rolling over the floor covers the same way without sliding.
+        rolls = self.lying(travel=.12*5, turn=5, height=.14)
+        self.assertEqual([x for x in back.grounded(rolls, SK)[0] if "slides" in x], [])
+
+    def test_who_climbs_down_has_a_lower_floor(self):
+        self.assertEqual(back.grounded(body(20, at=(0, 1, 0), to=(0, -.5, 0)), SK), ([], []))
+        # But only there: the same take has been in the floor long before.
+        low, down = self.lying(height=.02), body(60, at=(0, .5, 0))
+        both = {k: np.concatenate((low[k], np.repeat(down[k][:1], 20, axis=0), down[k])) for k in ("posed_joints", "global_rot_mats")}
+        both["posed_joints"][20:40, :, 1] += .5
+        self.assertIn("The torso is", " ".join(back.grounded(both, SK)[0]))
+
+    def test_a_back_that_curls_over_a_resting_chest_does_not_slide(self):
+        t = self.lying(height=.4)
+        names, xyz, turned = list(SK.bone_order_names), t["posed_joints"].copy(), t["global_rot_mats"].copy()
+        chest, hips = names.index("Chest"), names.index("Hips")
+        # The chest lies still on the floor while the hips, lifted, turn by four degrees a frame.
+        xyz[:, :, 1] += 1.
+        xyz[:, chest] = [0, .1, 0]
+        xyz[:, hips] = [0, .3, .2]
+        for f in range(20):
+            turned[f, hips] = Rotation.from_euler("x", 4*f, degrees=True).as_matrix() @ turned[f, hips]
+        self.assertEqual([x for x in back.grounded(dict(posed_joints=xyz, global_rot_mats=turned), SK)[0] if "slides" in x], [])
+
+    def test_a_take_longer_than_its_base_is_compared_as_far_as_that_goes(self):
+        t = body(20)
+        self.assertEqual(back.tangled(t, SK, before=t["posed_joints"][:10]), ([], []))
+        self.assertEqual(back.grounded(t, SK, before={k: t[k][:10] for k in ("posed_joints", "global_rot_mats")}), ([], []))
+
     def test_mistakes_get_one_line(self):
         for rows, text in (([box("a", (0, 0, 0), (0, 1, 1))], "smaller"), ([box("a", (0, 0, 0), (1, 1, 1))]*2, "twice"),
                            ([box("a", (0, 0, 0), (1, 1, 1), object="door")], "not in objects")):

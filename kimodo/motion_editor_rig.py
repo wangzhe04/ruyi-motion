@@ -1,14 +1,15 @@
 """Godot humanoid profiles, source-to-target retargeting and independent FK samples."""
 import re
 
+import motion_editor_fingers as fingers
 import motion_hyperlink as rlink
 
 
-# Parent-first source semantics. Multiple spine, neck and finger joints are optional.
+# Parent-first source semantics. Multiple spine and neck joints are optional, and so are all finger joints.
 TRUNK = ("hips", "spine", "spine2", "chest", "neck", "neck2", "head")
 LIMB = ("shoulder", "upperarm", "lowerarm", "hand", "upperleg", "lowerleg", "foot", "toes")
 SIDES = ("left", "right")
-ROLES = TRUNK + tuple(s + limb for s in SIDES for limb in LIMB)
+ROLES = TRUNK + tuple(s + limb for s in SIDES for limb in LIMB) + fingers.ROLES
 REFERENCE_LEG = .8557915  # Hip to ankle along the bones of the 77-joint reference, in metres.
 REQUIRED = {"hips", "head"} | {s + limb for s in SIDES for limb in LIMB if limb not in ("shoulder", "toes")}
 
@@ -37,6 +38,14 @@ def autodetect(names):
     index = {}
     for name in names:
         index.setdefault(normalized(name), []).append(name)
+    # Godot calls a bone Head_2 when a mesh is already called Head.
+    stems = {}
+    for name in names:
+        if numbered := re.fullmatch("(.*[^_0-9])_[2-9]", name):
+            stems.setdefault(normalized(numbered[1]), []).append(name)
+    for stem, same in stems.items():
+        if stem and stem not in index and len(same) == 1:
+            index[stem] = same
     out = {}
 
     def find(role, *options):
@@ -54,7 +63,7 @@ def autodetect(names):
     find("spine2", "chest", "spine2", "spine02", "spine1")
     find("neck", "neck", "neck1", "neck01")
     find("neck2", "neck2", "neck02")
-    find("head", "head")
+    find("head", "head", "head1", "head01")
     for side in SIDES:
         def pair(role, *variants):
             options = [v for candidate in variants for v in (
@@ -80,6 +89,120 @@ def autodetect(names):
     return out
 
 
+def by_shape(names, parents, xyz, up):
+    """Roles from where the bones are, for names that say nothing. Returns {} unless every limb is plain to see.
+
+    The two lowest tips on either side of the trunk end the legs, the two that reach out farthest end the arms, and the
+    toes tell the front.
+    """
+    import numpy as np
+    xyz, up = np.asarray(xyz, dtype=float), np.asarray(up, dtype=float)/np.linalg.norm(up)
+    plain = [re.sub("([a-z])([A-Z])", r"\1_\2", name).lower() for name in names]
+    used = [i for i, name in enumerate(plain) if not re.search("twist|roll|target|pole|control|ctrl|(?<![a-z])(ik|end|tip|nub)(?![a-z])", name)]
+    children = {i: [j for j in used if parents[j] == i] for i in used}
+    high = xyz @ up
+    tall = high[used].max()-high[used].min() if used else 0.
+
+    def way(i):
+        path = [i]
+        while parents[path[-1]] in children:
+            path.append(parents[path[-1]])
+        return path[::-1]
+
+    def fork(a, b):
+        """The last bone that both have above them, and the bones from there to each."""
+        a, b = way(a), way(b)
+        n = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        return (a[n-1], a[n:], b[n:]) if n else (None, [], [])
+
+    def limb(path):
+        """The three joints of the two long bones, next to each other."""
+        length = [np.linalg.norm(xyz[b]-xyz[a]) for a, b in zip(path, path[1:])]
+        if len(length) < 2:
+            return None
+        k = max(range(len(length)-1), key=lambda k: min(length[k], length[k+1]))
+        return k if min(length[k], length[k+1]) > .1*tall and max(length[k], length[k+1]) < 2*min(length[k], length[k+1]) else None
+
+    def pair(tips, score):
+        """The best two tips that mirror each other, and whether other limbs would do as well."""
+        best, others = None, set()
+        for i, a in enumerate(tips):
+            for b in tips[i+1:]:
+                base, left, right = fork(a, b)
+                if base is None or len(left) != len(right) or limb(left) is None or limb(left) != limb(right):
+                    continue
+                value = score(a, b, base)
+                if value is None:
+                    continue
+                others.add(left[limb(left)])
+                if best is None or value > best[0]:
+                    best = value, base, left, right
+        return best and (*best, len(others) > 1)
+    tips = [i for i in used if not children[i]]
+    if tall <= 0 or not 4 <= len(tips) <= 200:
+        return {}
+    level = lambda a, b: abs(high[a]-high[b]) < .05*tall  # noqa: E731
+    legs = pair(tips, lambda a, b, base: -high[a]-high[b] if level(a, b) and high[base]-high[a] > .3*tall else None)
+    if not legs:
+        return {}
+    _, hips, one, two, _ = legs
+    side = xyz[one[0]]-xyz[two[0]]
+    side = side-(side @ up)*up
+    if np.linalg.norm(side) < .02*tall:
+        return {}
+    side /= np.linalg.norm(side)
+    middle, inside = xyz[hips] @ side, {*one, *two}
+    arms = pair([i for i in tips if i not in inside], lambda a, b, base: (
+        abs((xyz[a]-xyz[b]) @ side) if hips in way(base) and high[base] > high[hips]+.1*tall and level(a, b)
+        and abs((xyz[a]+xyz[b]) @ side/2-middle) < .08*tall and abs((xyz[a]-xyz[b]) @ side) > .2*tall else None))
+    if not arms or arms[4]:
+        # Wings reach out like arms.
+        return {}
+    _, chest, arm_one, arm_two, _ = arms
+    if (xyz[arm_one[-1]]-xyz[arm_two[-1]]) @ side < 0:
+        arm_one, arm_two = arm_two, arm_one
+    k, joints = limb(one), limb(arm_one)
+    # A foot is longer in front of the ankle than behind it.
+    toes = sum(xyz[leg[-1]]-xyz[leg[k+2]] for leg in (one, two))
+    front = toes-(toes @ up)*up
+    words = [re.findall("left|right|(?<![a-z])[lr](?![a-z])", plain[leg[k]]) for leg in (one, two)]
+    said = [{w[0] for w in row} for row in words]
+    if said == [{"l"}, {"r"}] or said == [{"r"}, {"l"}]:
+        swapped = said[0] == {"r"}
+    elif np.linalg.norm(front) > .02*tall:
+        swapped = np.cross(up, front) @ side < 0
+    else:
+        return {}
+    if swapped:
+        one, two, arm_one, arm_two = two, one, arm_two, arm_one
+    above = [i for i in tips if chest in way(i) and not {*arm_one, *arm_two} & set(way(i)) and abs(xyz[i] @ side-middle) < .05*tall]
+    if not above:
+        return {}
+    top = way(max(above, key=lambda i: high[i]))
+    top, trunk = top[top.index(chest)+1:], way(chest)
+    trunk = trunk[trunk.index(hips)+1:]
+    if not top or not trunk:
+        return {}
+    # From the neck to the head it is a short way. From the head to the crown it is a long one.
+    crown = len(top) > 1 and (xyz[top[-1]]-xyz[top[-2]]) @ up > .085*tall
+    skull = next((i for i in top if "head" in plain[i]), top[-2 if crown else -1])
+    out = dict(hips=hips, chest=chest, head=skull)
+    if len(trunk) > 1:
+        out["spine"] = trunk[0]
+    if len(trunk) > 2:
+        out["spine2"] = trunk[len(trunk)//2]
+    if top[0] != skull:
+        out["neck"] = top[0]
+        if top.index(skull) > 1:
+            out["neck2"] = top[top.index(skull)-1]
+    for name, leg, arm in (("left", one, arm_one), ("right", two, arm_two)):
+        out.update({name+part: leg[k+i] for i, part in enumerate(LIMB[4:]) if k+i < len(leg)})
+        out.update({name+part: arm[joints+i] for i, part in enumerate(LIMB[1:4])})
+        if joints:
+            out[name+"shoulder"] = arm[joints-1]
+    return {role: names[i] for role, i in out.items()}
+
+
 def order(parents):
     children = [[] for _ in parents]
     sequence = []
@@ -97,6 +220,15 @@ def order(parents):
     return sequence
 
 
+def below(names, parents, these):
+    """The joints with these names and all that hangs on them."""
+    found = set()
+    for i in order(parents) if these else ():
+        if names[i] in these or parents[i] in found:
+            found.add(i)
+    return found
+
+
 def indices(names, parents, mapping):
     if len(set(names)) != len(names) or len(names) != len(parents):
         raise ValueError("Ambiguous skeleton")
@@ -108,14 +240,16 @@ def indices(names, parents, mapping):
     by_role = {role: names.index(name) for role, name in mapping.items()}
     order(parents)
     for chain in (TRUNK, *(("hips", *(s + part for part in limb))
-                            for s in SIDES for limb in (LIMB[:4], LIMB[4:]))):
+                            for s in SIDES for limb in (LIMB[:4], LIMB[4:])),
+                  *((s + "hand", *roles) for s in SIDES for roles in fingers.CHAINS[s].values())):
         selected = [by_role[role] for role in chain if role in by_role]
         for a, b in zip(selected, selected[1:]):
             ancestor = parents[b]
             while ancestor >= 0 and ancestor != a:
                 ancestor = parents[ancestor]
             if ancestor != a:
-                raise ValueError("Humanoid mapping conflicts with bone hierarchy")
+                raise ValueError(f"Humanoid mapping conflicts with bone hierarchy: {names[b]} is not below {names[a]}. "
+                                 "A control rig has to be exported as deforming bones first")
     return by_role
 
 
@@ -130,7 +264,11 @@ def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False
         raise ValueError("No weighted skinned mesh resolves to the selected Skeleton3D. "
                          "In Godot, verify the MeshInstance3D Skeleton path, Skin and bone weights, "
                          "including when opening an older scene, then grant the character again.")
-    mapped = autodetect(names)
+    mapped, shape = autodetect(names), False
+    if not overrides and not REQUIRED.issubset(mapped):
+        unmapped = dict(probe, names=names)
+        found = by_shape(names, probe["parents"], rest_pose(unmapped)[0], probe.get("up", [0., 1., 0.]))
+        mapped, shape = (found, True) if found else (mapped, False)
     for role, name in overrides.items():
         if role not in ROLES or name is not None and not isinstance(name, str):
             raise ValueError("Use supported roles, exact bone names and null for omitted optional roles")
@@ -138,7 +276,27 @@ def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False
             mapped.pop(role, None)
         else:
             mapped[role] = name
+    if missing := sorted(REQUIRED-mapped.keys()):
+        raise ValueError(f"Missing humanoid bones: {', '.join(missing)}. Name them in a JSON object of role and bone and grant again "
+                         f"with --mapping. The bones are: {', '.join(names[:120])}")
     idx = indices(names, probe["parents"], mapped)
+    carrying = set()
+    for i in idx.values():
+        while i >= 0:
+            carrying.add(names[i])
+            i = probe["parents"][i]
+    if bad := sorted(carrying & set(probe.get("uneven", []))):
+        raise ValueError(f"Mirrored, sheared or unevenly scaled bones carry the body: {', '.join(bad)}. Apply their scale and export again.")
+    uneven = sorted(set(names) & set(probe.get("uneven", [])))
+    # Fingers belong to the hands that were chosen. What the owner says about a finger goes first, unclear ones stay out.
+    hanging = below(names, probe["parents"], uneven)
+    for role, name in fingers.detect(names, probe["parents"], rest_pose(probe)[0], mapped).items():
+        if role not in overrides and name not in mapped.values() and names.index(name) not in hanging:
+            try:
+                indices(names, probe["parents"], {**mapped, role: name})
+                mapped[role] = name
+            except ValueError:
+                continue
     files = {}
     for file in (character, *probe["dependencies"]):
         path = project_path(marker, file)
@@ -149,6 +307,11 @@ def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False
                                          "skeleton", "skinnedMeshes")}
     values.update(mapping=mapped, character=character, resources=files, rootMotion=root_motion,
                   up=probe.get("up", [0., 1., 0.]), metresPerUnit=probe.get("metresPerUnit", 1.), **({"turn": probe["turn"]} if "turn" in probe else {}))
+    if uneven:
+        values["uneven"] = uneven
+    if shape:
+        # Nobody named these bones. Whoever grants the character should look at the mapping once.
+        values["matched"] = "shape"
     if foot_lock:
         if foot_lock is not True or root_motion != "travel":
             raise ValueError("Foot lock is only available on traveling characters")
@@ -422,7 +585,7 @@ def retarget(data, sk, rig, samples, *, source=None):
         between = lambda x, at: (x[at["leftupperleg"]]+x[at["rightupperleg"]])/2-x[at["hips"]]  # noqa: E731
         apart = change @ between(rest, src)*ratio-between(p, dst)
         shift = (change @ world[:, src["hips"]] @ change.T-np.eye(3)) @ apart
-        delta += (shift @ up)[:, None]*up if rig["rootMotion"] == "inPlace" else shift
+        delta += shift
     targets = {dst[role]: role for role in common}
     poses, tracks = {}, {}
     for i, role in targets.items():
@@ -431,8 +594,11 @@ def retarget(data, sk, rig, samples, *, source=None):
                                     up, rig.get("metresPerUnit", 1.))
     delta += offset * up
     report = (source or {}).get("result") or {}
+    # The hands keep their turns, so the fingers can be bent first: how far a fist is from the skin depends on them.
+    poses.update(fingers.follow(sk, src, world, rig, dst, p, bind, poses, change))
     held = hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, p[hip]+delta, change, ratio, report,
                       rig["rootMotion"] == "inPlace", rig) if report.get("hands") else None
+    targets.update((dst[role], role) for role in fingers.ROLES if role in dst)
     for i in order(parents):
         if i not in targets:
             continue
@@ -490,6 +656,8 @@ def retarget(data, sk, rig, samples, *, source=None):
     result = dict(character=rig["character"], skeleton=rig["skeleton"], names=rig["names"], parents=parents,
                   tracks=[dict(index=i, rotations=q.tolist()) for i, q in tracks.items()], root=hip,
                   origin=origin.tolist(), expected=expected, targetRig=report)
+    if rig.get("uneven"):
+        result["loose"] = sorted(below(rig["names"], parents, rig["uneven"]))
     if held:
         result["hands"] = held
     if lock is not None:

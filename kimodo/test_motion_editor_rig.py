@@ -210,6 +210,85 @@ class RigTests(unittest.TestCase):
         self.assertEqual(soma["leftlowerleg"], "LeftShin")
         self.assertNotIn("leftupperleg", rig.autodetect(["LeftUpLeg", "Left_Up_Leg"]))
 
+    def unnamed(self, *, turn=None, facing=1., names=None):
+        """The same body with names that say nothing."""
+        names = names or [f"bone_{i}" for i in range(len(self.sk["names"]))]
+        rest = np.array(self.sk["rest"])*[1, 1, facing]
+        return names, self.sk["parents"], rest if turn is None else rest @ turn.T, np.array([0., 1., 0.]) if turn is None else turn[:, 1]
+
+    def test_names_that_say_nothing_are_told_by_shape(self):
+        asked = {role: self.sk["names"].index(name) for role, name in rig.autodetect(self.sk["names"]).items()}
+        for label, options in (("upright", {}), ("z up", dict(turn=Rotation.from_euler("x", 90, degrees=True).as_matrix())),
+                               ("turned", dict(turn=Rotation.from_euler("y", 130, degrees=True).as_matrix()))):
+            with self.subTest(label):
+                names, parents, rest, up = self.unnamed(**options)
+                found = rig.by_shape(names, parents, rest, up)
+                self.assertEqual({role: names.index(name) for role, name in found.items()}, asked)
+        # A body that faces the other way has its left on the other side.
+        names, parents, rest, up = self.unnamed(facing=-1.)
+        found = rig.by_shape(names, parents, rest, up)
+        self.assertEqual(names.index(found["leftfoot"]), asked["rightfoot"])
+        self.assertEqual(names.index(found["lefthand"]), asked["righthand"])
+        # Two necks, a crown above the head, and both.
+        head, neck = self.sk["names"].index("Head"), self.sk["parents"][self.sk["names"].index("Head")]
+        tall = np.ptp(np.array(self.sk["rest"])[:, 1])
+        def longer(*steps):
+            names, parents, rest, up = self.unnamed()
+            parents, rest = [*parents], [*rest]
+            for step in steps:
+                parents.append(len(rest) if len(rest) > len(names) or step is None else head)
+                parents[-1] = head if len(rest) == len(names) else len(rest)-1
+                rest.append(rest[parents[-1]]+np.array([0, step*tall, 0]))
+            return rig.by_shape([f"bone_{i}" for i in range(len(rest))], parents, np.array(rest), up)
+        self.assertEqual((longer(.11)["head"], longer(.11)["neck"]), (f"bone_{head}", f"bone_{neck}"))
+        first = len(self.sk["names"])
+        two = longer(.04)
+        self.assertEqual((two["head"], two["neck2"], two["neck"]), (f"bone_{first}", f"bone_{head}", f"bone_{neck}"))
+        both = longer(.04, .11)
+        self.assertEqual((both["head"], both["neck2"], both["neck"]), (f"bone_{first}", f"bone_{head}", f"bone_{neck}"))
+        # With wings nobody can tell which of the two are the arms.
+        names, parents, rest, up = self.unnamed()
+        parents, rest, chest = [*parents], [*rest], parents[[i for i, n in enumerate(self.sk["names"]) if n == "LeftShoulder"][0]]
+        for way in (1, -1):
+            for k in range(4):
+                parents.append(chest if k == 0 else len(rest)-1)
+                rest.append(rest[chest]+np.array([way*(.05+.45*k), .05, -.1]))
+        self.assertEqual(rig.by_shape([f"bone_{i}" for i in range(len(rest))], parents, np.array(rest), up), {})
+        # Nothing is guessed from half a body or from a table.
+        keep = [i for i, name in enumerate(self.sk["names"]) if "Right" not in name]
+        parents = [keep.index(self.sk["parents"][i]) if self.sk["parents"][i] >= 0 else -1 for i in keep]
+        self.assertEqual(rig.by_shape([f"b{i}" for i in keep], parents, np.array(self.sk["rest"])[keep], [0, 1, 0]), {})
+        table = [[0, 1, 0]]+[[x, y, z] for x in (-.5, .5) for z in (-.3, .3) for y in (1, .5, 0)]
+        self.assertEqual(rig.by_shape([f"b{i}" for i in range(13)], [-1]+[0 if i % 3 == 0 else i for i in range(12)], table, [0, 1, 0]), {})
+
+    def test_a_profile_says_when_the_shape_told_and_what_stops_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp).resolve()/"project.godot"
+            marker.touch()
+            (marker.parent/"hero.tscn").write_text("character")
+            grant = lambda probe, mapping={}: rig.profile(marker, "res://hero.tscn", probe, mapping, "travel")  # noqa: E731
+            named = grant(self.rig)
+            self.assertNotIn("matched", named)
+            # Hair may be uneven, a thigh may not.
+            count = len(self.rig["names"])
+            hair = dict(self.rig, names=[*self.rig["names"], "hair", "curl"], parents=[*self.rig["parents"], self.rig["names"].index("Head"), count],
+                        uneven=["hair"], **{key: [*self.rig[key], *[value]*2] for key, value in
+                                            dict(positions=[0., .1, 0.], rotations=[0., 0., 0., 1.], scales=1.).items()})
+            loose = grant(hair)
+            rig.validate(marker, loose)
+            self.assertEqual(loose["uneven"], ["hair"])
+            self.assertEqual(rig.retarget(self.data, self.sk, loose, [0])["loose"], [count, count+1])
+            self.assertNotIn("uneven", named)
+            self.assertNotIn("loose", rig.retarget(self.data, self.sk, named, [0]))
+            with self.assertRaisesRegex(ValueError, "LeftUpperLeg"):
+                grant(dict(self.rig, uneven=["LeftUpperLeg"]))
+            blank = dict(self.rig, names=[f"bone_{i}" for i in range(len(self.rig["names"]))])
+            told = grant(blank)
+            self.assertEqual((told["matched"], set(told["mapping"])), ("shape", set(named["mapping"])))
+            rig.validate(marker, told)
+            with self.assertRaisesRegex(ValueError, "--mapping.*bone_0"):
+                grant(dict(blank, positions=[[0., .1, 0.]]*len(blank["names"])))
+
     def test_bad_bone_mapping_and_scale(self):
         for invalid in ("LeftUpperArm", "RightLowerArm", "Missing"):
             self.rig["mapping"]["lefthand"] = invalid

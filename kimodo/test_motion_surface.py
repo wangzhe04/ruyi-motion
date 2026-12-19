@@ -152,6 +152,9 @@ class MasterTests(unittest.TestCase):
         for give in ({}, dict(before=tracks)):
             told = motion_readback.pressed(self.author(poses=[dict(both(.06, .03, .06), frame=f) for f in (0, 8)])[2] if not give else tracks, keys.SK, **give)
             self.assertEqual(told, ([], []))
+        # A base that is shorter than the take answers for its own frames only.
+        short = {key: value[:4] for key, value in tracks.items() if key in ("posed_joints", "global_rot_mats")}
+        self.assertIn("(frames 4 to 8)", motion_readback.pressed(tracks, keys.SK, before=short)[0][0])
 
 
 def dressed(bind, width, depth, *, centre=(0., 0.), low=94., high=150.):
