@@ -376,7 +376,7 @@ def retarget(data, sk, rig, samples, *, source=None):
         between = lambda x, at: (x[at["leftupperleg"]]+x[at["rightupperleg"]])/2-x[at["hips"]]  # noqa: E731
         apart = change @ between(rest, src)*ratio-between(p, dst)
         shift = (change @ world[:, src["hips"]] @ change.T-np.eye(3)) @ apart
-        delta += (shift @ up)[:, None]*up if rig["rootMotion"] == "inPlace" else shift
+        delta += shift
     targets = {dst[role]: role for role in common}
     poses, tracks = {}, {}
     for i, role in targets.items():

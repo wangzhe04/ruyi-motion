@@ -229,7 +229,8 @@ def describe(tracks, sk, frames, *, ground=0., names=None, soles=None, palms=Non
 _SEGMENT = {"Arm": "upper arm", "ForeArm": "forearm", "Hand": "hand", "Leg": "thigh", "Shin": "shin", "Foot": "foot"}
 # How much of the depth that two centre lines can have counts as passing through. What people do stays below: hands on the
 # hips, in pockets or on the head, a tuck, knees in the arms .34, a leg over the other .78, arms folded tightly .57.
-_INSIDE = {("leg", "arm"): .55, ("arm", "body"): .6, ("leg", "body"): .6, ("leg", "leg"): .8}
+# A knee against the chest shows at once: hugged knees measure .1, a leg that a person saw go through the ribs .3.
+_INSIDE = {("leg", "arm"): .55, ("arm", "body"): .6, ("leg", "body"): .18, ("leg", "leg"): .8}
 
 
 def _apart(p, q, a, b):
@@ -279,7 +280,8 @@ def tangled(tracks, sk, *, scale=1., planned=(), before=None, limit=3):
         depth = size-_apart(*line(xyz, a), *line(xyz, b))
         if before is not None:
             # What the base clip does already is not the edit's fault.
-            depth = np.where(depth > size-_apart(*line(before, a), *line(before, b))[:len(depth)]+.01, depth, 0.)
+            old = size-_apart(*line(before, a), *line(before, b))[:len(depth)]
+            depth[:len(old)] = np.where(depth[:len(old)] > old+.01, depth[:len(old)], 0.)
         if a[1] == b[1] == "leg":
             depth = np.where(walking, 0., depth)
         for first, last in _runs(depth > _INSIDE[a[1], b[1]]*size):
@@ -299,10 +301,82 @@ def tangled(tracks, sk, *, scale=1., planned=(), before=None, limit=3):
             depth, _, _, peak, a, b = max(group)
             if a.endswith(("thigh", "shin")) and not b.endswith(("thigh", "torso", "head")):
                 a, b = b, a                           # The thinner one is inside the thicker one.
-            # Nobody sees less than a tenth of a second.
-            if last-group[0][1] > 2:
+            # Nobody sees limbs in each other for less than a tenth of a second. In the trunk a person does: what is that
+            # deep for a moment shows before and after too.
+            if last-group[0][1] > (2 if b not in ("torso", "head") else 1 if a.endswith(("thigh", "shin")) else 0):
                 found.append((-depth, peak, f"The {a} is {depth*scale:.2f} m inside the {b} at frame {peak} (frames {group[0][1]} to "
                               f"{last-1}). Move one of them, turn its elbow or knee with swivelDegrees, or add a pose that goes around."))
+    found = sorted(found)[:limit]
+    return [text for *_, text in found], [peak for _, peak, _ in found]
+
+
+# How far a part of the model is below the floor before the real one is seen there. A back lies 3 cm nearer to its bones.
+_UNDER = dict(torso=.05, head=.04, arm=.03, hand=.03, knee=.03)
+
+
+def _floor(tracks, sk, ground):
+    """Depth of every part below the floor, and how far the trunk slides on it until the next frame."""
+    import numpy as np
+    names, xyz, turned = list(sk.bone_order_names), tracks["posed_joints"], tracks["global_rot_mats"]
+    soles = xyz[:, [names.index("LeftFoot"), names.index("RightFoot")], 1].min(axis=1)-.08
+    # Who climbs down has a lower floor than the one that was named, half a second before and after too.
+    soles = np.array([soles[max(0, f-15):f+16].min() for f in range(len(soles))])
+    floor = np.where(soles < ground-.1, soles, ground)
+    under, slid = {}, np.zeros(len(xyz)-1)
+    for start, end, _, radius, part in _BODY:
+        side, _, kind = part.partition("-")
+        # Feet have checks of their own, and the thigh ends in the same knee as the shin.
+        if kind == "foot" or start.endswith("Leg"):
+            continue
+        i, j = names.index(start), names.index(end)
+        a, b = xyz[:, i], xyz[:, j]
+        first = np.full(len(a), kind == "leg") | (a[:, 1] < b[:, 1])
+        low = np.where(first[:, None], a, b)
+        depth = floor+radius-low[:, 1]
+        if kind == "hand":
+            tips = [k for k, name in enumerate(names) if name.startswith(start) and name.endswith("End")]
+            depth = np.maximum(depth, floor-xyz[:, tips, 1].min(axis=1))
+        key = (f"{side} " if kind else "", {"leg": "knee"}.get(kind, kind or part))
+        under[key] = np.maximum(under.get(key, -1.), depth)
+        if not kind:
+            # The skin below the lower joint turns with its bone. This is how far it gets until the next frame.
+            rows, bone = np.arange(len(a)-1), np.where(first, i, j)[:-1]
+            under_joint = np.array([0., -radius, 0.])
+            way = xyz[rows+1, bone]-xyz[rows, bone]-under_joint+np.einsum(
+                "nij,nkj,k->ni", turned[rows+1, bone], turned[rows, bone], under_joint)
+            slid = np.maximum(slid, np.where(depth[:-1] > -.03, np.linalg.norm(way[:, [0, 2]], axis=1), 0.))
+    return under, slid
+
+
+def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3):
+    """Parts below the floor and a trunk that slides over it instead of rolling, worst first, and the frames to look at.
+
+    It never fails a take. before are the tracks of a base clip, which answers for what it does itself.
+    """
+    import numpy as np
+    ground, found = ground/scale, []
+    under, slid = _floor(tracks, sk, ground)
+    if before is not None:
+        old, way = _floor(before, sk, ground)
+        for key, depth in under.items():
+            n = min(len(depth), len(old[key]))
+            depth[:n] = np.where(depth[:n] > old[key][:n]+.01, depth[:n], -1.)
+        n = min(len(slid), len(way))
+        slid[:n] = np.where(slid[:n] > way[:n]+.002, slid[:n], 0.)
+    for (side, part), depth in under.items():
+        for first, last in _runs(depth > _UNDER[part]):
+            peak = first+int(depth[first:last].argmax())
+            advice = ("Raise the hand, or bend it back with negative wristDegrees so that the palm lies flat." if part == "hand" else
+                      "Raise the pelvis, or bend the body so that this part lies on the floor.")
+            if last-first > 1:
+                found.append((-float(depth[peak]), peak, f"The {side}{part} is {depth[peak]*scale:.2f} m below the floor at frame {peak} "
+                              f"(frames {first} to {last-1}). {advice}"))
+    for first, last in _runs(slid > .012):
+        peak, way = first+int(slid[first:last].argmax()), float(slid[first:last].sum())
+        if last-first > 2 and way > .08:
+            found.append((-way/2, peak, f"The body slides {way*scale:.2f} m over the floor between frames {first} and {last}, fastest at frame "
+                          f"{peak}. A body that rolls turns over the spot that touches. Let the pelvis travel as far as the turn carries it, "
+                          "unless it is meant to slide."))
     found = sorted(found)[:limit]
     return [text for *_, text in found], [peak for _, peak, _ in found]
 

@@ -483,12 +483,14 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None):
         warnings = warnings+motion_readback.warn(keys["clearance"])
         keys["passed"] = keys["passed"] and not keys["clearance"]
         keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})
+    before = None if base is None else solver.replay(dict(local_rot_mats=base[0], root_positions=base[1]), sk)
     tangles, peaks = motion_readback.tangled(
         tracks, sk, planned=[(g["startFrame"], g["endFrame"]) for g in args.get("gait", ())],
-        before=None if base is None else solver.replay(dict(local_rot_mats=base[0], root_positions=base[1]), sk)["posed_joints"],
-        **sized(motion_readback.tangled, args))
-    warnings = warnings+tangles
-    keys["reviewFrames"] = sorted({*keys["reviewFrames"], *peaks})
+        before=None if before is None else before["posed_joints"], **sized(motion_readback.tangled, args))
+    sunk, low = motion_readback.grounded(tracks, sk, before=before, ground=asked.get("groundMetres", 0.),
+                                         **sized(motion_readback.grounded, args))
+    warnings = warnings+tangles+sunk
+    keys["reviewFrames"] = sorted({*keys["reviewFrames"], *peaks, *low})
     notes, beat = motion_readback.acting(tracks, sk, **sized(motion_readback.acting, args))
     notes = notes+motion_readback.jumps(tracks, sk, asked, **sized(motion_readback.jumps, asked))
     if beat:
