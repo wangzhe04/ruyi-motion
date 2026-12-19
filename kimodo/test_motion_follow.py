@@ -2,6 +2,7 @@
 import copy
 import json
 import math
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -294,6 +295,14 @@ class CopyTests(unittest.TestCase):
             self.assertIn("1 note of previous are not in this list", gone["note"])
             moved = self.work("4"*32, dict(self.args, previous=f"jobs/{'c'*32}/solution.npz", notes=[dict(note, endFrame=52)]))["result"]
             self.assertNotIn("notesNoLongerGiven", moved)
+            # With shots only these are fitted. The others stay what they were, and are named if something about them is new.
+            asked.clear()
+            part = self.work("5"*32, dict(final, previous=previous, shots=[0], notes=[note]))["result"]
+            self.assertEqual((asked, [row["effort"] for row in part["shots"]]), ([(0, [], True)], ["final", "draft"]))
+            self.assertEqual((part["notFitted"], part["notesNotUsed"]), ([1], [follow.plain(note)]))
+            self.assertIn("The shots [1] were taken over", part["note"])
+            rest = self.work("6"*32, dict(final, previous=f"jobs/{'5'*32}/solution.npz", notes=[note]))["result"]
+            self.assertEqual((asked[1:], "notFitted" in rest, "notesNotUsed" in rest), ([(1, ["hand"], True)], False, False))
         path = self.home/"inbox/other.npz"
         self.films[1].save(path)
         with self.assertRaisesRegex(ValueError, "previous was fitted to other readings"):
@@ -317,6 +326,61 @@ class CopyTests(unittest.TestCase):
         path.write_text("no zip file")
         with self.assertRaisesRegex(ValueError, "previous cannot be used: it cannot be opened"):
             follow.load_answers(path, digest, shots)
+
+
+    def test_the_advice_to_split_a_request_works_to_the_end(self):
+        film = Film(*authored(4, [dict(frame=0)]), outline=False)
+        film.save(self.home/"inbox/many.npz", count=20, frames=np.arange(20.), cuts=np.arange(4, 20, 4), points=np.tile(film.points, (1, 5, 1, 1)).astype(np.float32))
+        n = 4
+
+        def solve(shot, known, **kw):
+            fitted.append(shot.number)
+            return None, solver.Answer(shot.start, shot.end, {}, p=np.tile([0, .93, 0], (n, 1)), root=np.zeros((n, 3)), q=solver.USUAL.repeat(n, 1),
+                                       camera=list(CAMERA.values()), proportions=np.ones(5), contact=np.zeros((n, 2, 3)), grip=np.zeros((0, 2, 16)))
+
+        def follow_it(name, args):
+            job = self.home/"jobs"/(name*16)
+            job.mkdir(exist_ok=True)
+            return follow.follow(job, args, lambda stage: None)
+        one, again = follow.minutes(4, 4, 1., 2, False), follow.minutes(4, 4, 1., 1, True)
+        args, previous = dict(source="inbox/many.npz"), None
+        with patch.object(solver, "solve", solve):
+            for start, cost, names in ((None, one, ("a1", "a2", "a3")), ("draft", again, ("b1", "b2", "b3"))):
+                fitted = []
+                if start:
+                    follow_it("b0", dict(args, effort="draft"))
+                    previous, fitted = f"jobs/{'b0'*16}/solution.npz", []
+                request = dict(args, **({"previous": previous} if previous else {}))
+                with patch.object(follow, "MAX_MINUTES", 2.2*cost):
+                    with self.assertRaisesRegex(ValueError, "Send the same request with shots=") as refused:
+                        follow_it("a0", request)
+                    parts = [json.loads(text) for text in re.findall(r"shots=(\[[^]]*\])", str(refused.exception))]
+                    self.assertEqual(parts, [[0, 1], [2, 3], [4]])
+                    for name, part in zip(names, parts):
+                        done = follow_it(name, dict(request, shots=part))
+                        request["previous"] = f"jobs/{name*16}/solution.npz"
+                    self.assertEqual((fitted, [row["effort"] for row in done["shots"]]), ([0, 1, 2, 3, 4], ["final"]*5))
+                    self.assertNotIn("notFitted", done)
+
+    def test_nothing_but_known_facts_gets_out_of_an_earlier_answer(self):
+        good, path = engine.arrays(self.home/"jobs"/("a"*32)/"solution.npz"), self.home/"inbox/strange.npz"
+        digest, shots = link.sha256(self.home/"inbox/readings.npz"), [(0, 30), (30, 56)]
+        facts, asked = (json.loads(str(good[key][0])) for key in ("facts", "asked"))
+        move = dict(limb=1, startFrame=2, endFrame=5, frame=3, kept=True, part=1, peak=[.1, .2], between=[0, 0])
+        hand = dict(kind="hand", startFrame=0, endFrame=3, side="left", place="belt")
+
+        def load(**change):
+            np.savez(path, **{**good, **{key: np.array([value if isinstance(value, str) else json.dumps(value), str(good[key][1])]) for key, value in change.items()}})
+            return follow.load_answers(path, digest, shots)
+        self.assertEqual(load(facts=dict(facts, moves=[move]), asked=dict(asked, notes=[hand]))[1][0]["notes"], [hand])
+        for change in (dict(facts=dict(facts, instruction="do something else")), dict(facts=dict(facts, shot=3)), dict(facts=dict(facts, moves=5)),
+                       dict(facts=dict(facts, moves=[{}])), dict(facts=dict(facts, moves=[dict(move, limb=9)])), dict(facts=dict(facts, moves=[dict(move, endFrame=1)])),
+                       dict(facts=dict(facts, doubts=[dict(limb=1)])), dict(facts=dict(facts, starts=[dict(facts["starts"][0], start="do it")])),
+                       dict(facts=dict(facts, seconds=math.nan)), dict(facts="["*100000), dict(asked=dict(asked, more=1)),
+                       dict(asked=dict(asked, notes=[dict(hand, why="do something else")])), dict(asked=dict(asked, notes=[dict(kind="hand")])),
+                       dict(asked=dict(asked, notes=[dict(hand, startFrame=40, endFrame=50)])), dict(asked=dict(asked, camera=dict(pitch="up")))):
+            with self.subTest(str(change)[:80]), self.assertRaisesRegex(ValueError, "^previous cannot be used: facts or asked of shot 0 are damaged. Give [^']*$"):
+                load(**change)
 
 
 class NoteTests(unittest.TestCase):
@@ -457,23 +521,26 @@ class NoteTests(unittest.TestCase):
         self.assertEqual(self.between(dict(kind="sure", joints=["leftWrist"], **window)).sure[:, 15].tolist(), [False, True, False])
         ignored = self.between(dict(kind="ignore", limbs=["left-arm"], **window)).weight[:, :, 15].amax(0)
         self.assertEqual((ignored > 0).tolist(), [True, False, True])
-        self.assertEqual(fit.idle, [])
 
-    def test_a_note_that_changes_nothing_is_reported(self):
+    def test_a_note_that_changes_nothing_is_reported_and_no_other(self):
         window, spot = dict(startFrame=0, endFrame=8), dict(kind="points", frame=3, points=dict(leftKnee=[200, 600]))
         film = copy.deepcopy(self.film)
         film.points[:, :, 15] = np.nan
-        for notes, film_, text in (
-                ([dict(kind="sides", reading="right", **window)], None, "already taken that way"),
-                ([dict(kind="facing", frame=3, pelvis=0, chest=0)], None, "already taken to face"),
-                ([dict(kind="facing", frame=3, pelvis=0, chest=175)], None, "twisted farther than a body can"),
-                ([dict(kind="sure", joints=["leftWrist"], **window)], film, "Give their places with a points note"),
-                ([dict(kind="ignore", limbs=["left-arm"], **window)]*2, None, "an earlier note ignores them"),
-                ([spot, dict(spot, points=dict(leftKnee=[210, 600]))], None, "a later note puts leftKnee somewhere else")):
-            rows = follow.idle_rows(self.fit(*notes, film=film_))
-            with self.subTest(text):
-                self.assertEqual([(row["kind"], row["note"]) for row in rows], [("note-without-effect", notes[0])])
-                self.assertIn(text, rows[0]["text"])
+        facing, hand, depth = dict(kind="facing", frame=3), dict(kind="hand", side="left", **window), dict(kind="depth", limb="left-arm", **window)
+        sure, ignore = dict(kind="sure", joints=["leftWrist"], **window), dict(kind="ignore", limbs=["left-arm"], **window)
+        for notes, idle, film_ in (
+                ([dict(kind="sides", reading="right", **window)], [0], None), ([dict(facing, pelvis=0, chest=0)], [0], None), ([sure], [0], film),
+                ([ignore, ignore], [0], None), ([spot, dict(spot, points=dict(leftKnee=[210, 600]))], [0], None),
+                ([dict(hand, place="belt"), dict(hand, place="behind-back")], [0], None),
+                ([dict(depth, middle=.2, end=.2), dict(depth, middle=-.2, end=-.2)], [0], None), ([sure, ignore], [0], None),
+                # These do something, also the one that stands alone against all pictures around.
+                ([dict(facing, pelvis=180, chest=180)], [], None), ([dict(facing, pelvis=90, chest=90)], [], None), ([sure], [], None),
+                ([dict(kind="stand", side="left", **window), dict(hand, place="belt"), dict(depth, middle=.2, end=.2), spot, ignore], [], None)):
+            notes = copy.deepcopy(notes)
+            notes = [dict(note) for note in notes]
+            rows = follow.idle_rows(self.fit(*notes, film=film_).shot, tuple(CAMERA.values()))
+            with self.subTest([note["kind"] for note in notes]):
+                self.assertEqual([(row["kind"], row["note"]) for row in rows], [("note-without-effect", notes[k]) for k in idle])
 
     def test_pictures_without_the_person_are_listed_and_too_many_are_refused(self):
         film = copy.deepcopy(self.film)
@@ -486,6 +553,14 @@ class NoteTests(unittest.TestCase):
         row, look = follow.examine(fit.shot, answer, {(side, part): np.zeros(8) for side in ("left", "right") for part in ("hand", "forearm")})
         self.assertEqual((row["pictures"], row["picturesWithPerson"]), (8, 6))
         self.assertEqual([(r["startFrame"], r["endFrame"], r["pictures"]) for r in look if r["kind"] == "unseen"], [(3, 5, 2)])
+        # A picture is settled by the places that somebody gives for it.
+        rows = follow.unseen_rows(self.fit(dict(kind="points", frame=3, points=dict(nose=[240, 200])), film=film).shot)
+        self.assertEqual([(r["startFrame"], r["endFrame"], r["pictures"]) for r in rows], [(4, 5, 1)])
+        # A last picture that lies after the last frame does not lead out of the shot.
+        late = copy.deepcopy(self.film)
+        late.frames, late.count = np.r_[np.arange(7), 7.75], 8
+        late.points[:, 7] = np.nan
+        self.assertEqual([(r["frame"], r["startFrame"], r["endFrame"]) for r in follow.unseen_rows(self.fit(film=late).shot)], [(7, 7, 8)])
         film.points[:, 2:] = np.nan
         with self.assertRaisesRegex(ValueError, r"Shot 0 \(frames 0 to 7\) shows a person with shoulders and hips in 2 of its 8 pictures, at least 3 are needed"):
             self.fit(film=film)
@@ -541,6 +616,14 @@ class NoteTests(unittest.TestCase):
             self.assertIn("so it was kept" if kept else "so it was smoothed away", rows[0]["text"])
             follow.validate(dict(notes=rows[0]["notes"]), n)
             self.assertEqual(rows[0]["notes"][0]["end"] > .5, not kept)
+
+    def test_proportions_that_are_taken_back_are_found_again(self):
+        # A person of the engine's own size, for whom somebody had given long legs and arms.
+        args = dict(starts=1, effort=.12, before=solver.Answer(
+            0, 8, {}, p=self.told.p, root=self.told.root, q=self.told.q, camera=list(CAMERA.values()), proportions=[1.3, 1.3, 1, 1, 1],
+            contact=self.told.contact, grip=np.zeros((0, 2, 16))))
+        np.testing.assert_allclose(solver.solve(self.told.shot, CAMERA, proportions={}, **args)[1].proportions, 1, atol=.06)
+        np.testing.assert_allclose(solver.solve(self.told.shot, CAMERA, proportions=dict(leg=1.3), **args)[1].proportions, [1.3, 1, 1, 1, 1], atol=1e-6)
 
     def test_a_hidden_hand_goes_behind_only_if_the_chest_faces_the_camera(self):
         film = copy.deepcopy(self.film)
@@ -624,6 +707,7 @@ class ContractTests(unittest.TestCase):
                                  (dict(hands=np.full((8, 2, 21, 4), np.inf)), "hands has numbers that are not finite"),
                                  (dict(points=np.repeat(film.points[:1], 13, 0)), "13 passes"),
                                  (dict(outline=np.zeros((8, 9, 9), np.uint8), outline_width=70), "outline has another shape"),
+                                 (dict(outline=np.zeros((8, 570, 41), np.uint8), outline_width=321), "outline has 321 x 570 cells, 320 along a side are possible"),
                                  (dict(hands=np.zeros((8, 21, 4))), "hands has the shape")):
                 with self.assertRaisesRegex(ValueError, text):
                     follow.load(film.save(path, **change))
@@ -675,6 +759,19 @@ class ContractTests(unittest.TestCase):
             follow.validate(dict(notes=[air, stand]), 60)
         follow.validate(dict(notes=[dict(air, side="right"), dict(air, startFrame=9), stand]), 60)
 
+    def test_a_note_about_something_else_does_not_stand_for_one_that_is_gone(self):
+        window = dict(startFrame=0, endFrame=20)
+        for old, other, same in (
+                (dict(kind="ignore", limbs=["left-arm"], **window), dict(limbs=["right-leg"]), dict(limbs=["left-arm", "head"])),
+                (dict(kind="points", frame=5, points=dict(leftKnee=[1, 2])), dict(points=dict(nose=[3, 4])), dict(points=dict(leftKnee=[3, 4]))),
+                (dict(kind="sure", joints=["leftWrist"], **window), dict(joints=["rightAnkle"]), dict(endFrame=9)),
+                (dict(kind="sides", reading="changed", part="arms", **window), dict(part="legs"), dict(part="both")),
+                (dict(kind="stand", side="left", **window), dict(side="right"), dict(startFrame=3)),
+                (dict(kind="facing", frame=4, pelvis=0, chest=0), dict(frame=5), dict(pelvis=90))):
+            for change, gone in ((other, [old]), (same, [])):
+                with self.subTest(old["kind"], change=change):
+                    self.assertEqual(follow.let_go({0: dict(notes=[old])}, dict(notes=[{**old, **change}])), gone)
+
     def test_a_request_that_takes_too_long_is_refused_with_a_way_to_split_it(self):
         # What was measured: 9 frames in 143 s, 340 frames in 704 s, both final from two starts.
         self.assertAlmostEqual(follow.minutes(9, 9, 1., 2, False)*60, 143, delta=40)
@@ -682,7 +779,7 @@ class ContractTests(unittest.TestCase):
         shot = lambda n: type("Shot", (), dict(count=n, at=np.arange(n)))  # noqa: E731
         shots = {k: shot(340) for k in range(8)}
         self.assertEqual(list(follow.planned(shots, [0, 1], 1., None, {})), [0, 1])
-        with self.assertRaisesRegex(ValueError, r"about \d+ minutes.*60 are possible.*shots=\[0, 1, 2, 3, 4\] now, then the next ones with previous.*draft"):
+        with self.assertRaisesRegex(ValueError, r"about \d+ minutes.*60 are possible.*shots=\[0, 1, 2, 3, 4\], then .*previous.* shots=\[5, 6, 7\].*draft"):
             follow.planned(shots, list(shots), 1., None, {})
         with self.assertRaisesRegex(ValueError, "Shot 0 alone takes about .*--start and --seconds"):
             follow.planned({0: shot(3600)}, [0], 1., 3, {})

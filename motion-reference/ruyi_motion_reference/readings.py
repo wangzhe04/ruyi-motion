@@ -13,9 +13,10 @@ import numpy as np
 
 SCHEMA = "ruyi.motion.readings.v1"
 FPS = 30.                                      # the rate of a take; pictures may lie between two of its frames
-MAX_FRAMES = 3600
+MIN_FRAMES, MAX_FRAMES, MAX_SHOTS = 3, 3600, 64  # what motion_follow takes
 PASSES = ("track", "static", "mirror", "near")
 SWAP = [0, 4, 5, 6, 1, 2, 3, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15, 18, 17, 20, 19, 22, 21, 24, 23, 26, 25, 28, 27, 30, 29, 32, 31]
+PLACED = .05                                   # frames: a picture as close to a frame as this is taken for it
 CELLS = 270                                    # cells of the outline along the longer side
 
 
@@ -38,18 +39,20 @@ def pictures(path, start, seconds, crop):
     """Time in frames of the take and the picture, one after the other. The file says when each picture is shown: a phone or a
     screen recording does not keep one rate."""
     reader, _ = video(path)
-    before, last = None, None if seconds is None else start+seconds
+    before, last, read, lost = -1., None if seconds is None else start+seconds, 0, 0
     try:
         while reader.grab():
             now = reader.get(cv2.CAP_PROP_POS_MSEC)/1000
-            require(np.isfinite(now) and (before is None or now > before), "The video does not say when its pictures are shown, so the movement "
-                    "would get a wrong speed. Convert it to a constant rate first, e.g. ffmpeg -i in.mp4 -vf fps=30 out.mp4")
-            before = now
             # Some files round their times to a thousandth of a second.
             if now < start-.001:
                 continue
             if last is not None and now >= last-.001:
                 break
+            # A muxer may leave a few pictures with the time of the one before. Nobody gets to see both.
+            if not now > before:
+                lost += 1
+                continue
+            before, read = now, read+1
             done, image = reader.retrieve()
             if done:
                 if crop:
@@ -57,7 +60,9 @@ def pictures(path, start, seconds, crop):
                     image = image[y:y+h, x:x+w]
                     require(image.shape[:2] == (h, w), "crop lies outside of the picture")
                 at = max(0., (now-start)*FPS)
-                yield float(round(at)) if abs(at-round(at)) < .05 else at, image
+                yield float(round(at)) if abs(at-round(at)) < PLACED else at, image
+        require(lost <= max(2, .05*(read+lost)), f"The video does not say when {lost} of its {read+lost} pictures are shown, so the movement would get a wrong "
+                "speed. Convert it to a constant rate first, e.g. ffmpeg -i in.mp4 -vf fps=30 out.mp4")
     finally:
         reader.release()
 
@@ -123,7 +128,10 @@ def steadied(ways, size):
     ways = np.stack([middle@way for way in ways])
     corners = np.array([[0, 0, 1.], [size[0], 0, 1], [0, size[1], 1], [size[0], size[1], 1]])
     moved = np.linalg.norm((np.einsum("kij,cj->kci", ways, corners)-corners)[..., :2], axis=-1)
-    return np.tile(np.eye(3), (len(ways), 1, 1)) if np.percentile(moved, 90) < .0012*max(size) else ways
+    turned = np.linalg.det(ways[:, :2, :2])
+    # Where the background was lost, the way leads far off. Such a shot is taken as it is.
+    lost = moved.max() > max(size) or turned.min() < .25 or turned.max() > 4
+    return np.tile(np.eye(3), (len(ways), 1, 1)) if lost or np.percentile(moved, 90) < .0012*max(size) else ways
 
 
 class Reader:
@@ -242,27 +250,35 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
     asked = None if cuts is None else sorted((t-start)*FPS for t in cuts if (t-start)*FPS > .5)
     try:
         for at, image in pictures(path, start, seconds, crop):
-            count = int(np.floor(at+1e-6))+1
-            require(count <= MAX_FRAMES, f"More than {MAX_FRAMES/FPS:.0f} seconds. Read a part with --start and --seconds")
             new = changes.look(at, image)
             if asked is not None:
-                later = [t for t in asked if t > at+1e-3]
+                # People and files write thousandths of a second.
+                later = [t for t in asked if t > at+PLACED+.001*FPS]
                 begins, asked = len(later) < len(asked), later
                 new = True if begins else None if new is None else False
             if new is None:
+                count = max(count, int(np.floor(at+1e-6))+1)
                 continue
             if size is None:
                 h, w = image.shape[:2]
+                require(16 <= min(w, h) and max(w, h) <= 16384, "The picture has to be 16 to 16384 pixels wide and high")
                 size, cell = (w, h), max(h, w)/min(CELLS, max(h, w))
-                cells = round(w/cell), round(h/cell)
+                cells = max(1, round(w/cell)), max(1, round(h/cell))
             if new or not frames:
-                if frames:
+                # A shot begins with a frame. If the one before has none of its own left, this one takes its place.
+                edge = int(np.ceil(at-1e-6))
+                while frames and frames[-1] >= edge:
+                    for kept in (frames, points, outlines, fingers, ways):
+                        kept.pop()
+                if ways:
                     steady.append(steadied(ways, size))
-                    edges.append(int(np.ceil(at-1e-6)))
+                    edges.append(edge)
+                    require(len(edges) < MAX_SHOTS, f"More than {MAX_SHOTS} shots. Read a part with --start and --seconds, or name the cuts with --cuts")
+                at = max(at, edges[-1]) if edges else at
                 reader.begin()
                 shake, ways = Shake(), []
-            # The first picture of a shot may lie just before the first frame of it.
-            at = max(at, edges[-1]) if edges else at
+            count = max(count, int(np.floor(at+1e-6))+1)
+            require(count <= MAX_FRAMES, f"More than {MAX_FRAMES/FPS:.0f} seconds. Read a part with --start and --seconds")
             if frames and at <= frames[-1]:
                 continue
             row, body, hand = reader.read(image)
@@ -276,6 +292,7 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
     finally:
         reader.close()
     require(frames, "No picture in this part of the video")
+    require(count >= MIN_FRAMES, f"This part of the video has {count} frames at {FPS:.0f} per second, at least {MIN_FRAMES} are needed")
     require(not all(np.isnan(row[:, 0, 0]).all() for row in points), "Nobody was found in any picture of this part of the video. The whole person "
             "has to be visible; read another part with --start and --seconds, or cut out the film with --crop")
     steady.append(steadied(ways, size))
@@ -302,28 +319,38 @@ def sheet(path, file, target, frames, height=900):
     with np.load(file) as data:
         require(str(data["schema"]) == SCHEMA, "Not a readings file")
         at, points, start, crop = data["frames"], data["points"], float(data["start"]), data["crop"].tolist()
-    wanted, tiles = {int(np.abs(at-f).argmin()): f for f in frames}, {}
+        count, cuts = int(data["count"]), data["cuts"]
+    beyond = [f for f in frames if not 0 <= f < count]
+    require(frames and not beyond, f"--frames: these readings have the frames 0 to {count-1}"+", not "*bool(beyond)+", ".join(f"{f:g}" for f in beyond))
+    # What was read nearest to a frame, in the same shot.
+    shot, shots = np.searchsorted(cuts, at, "right"), np.searchsorted(cuts, frames, "right")
+    nearest = [int(np.where(shot == s, np.abs(at-f), np.inf).argmin()) for f, s in zip(frames, shots)]
+    images, before = {}, None
     for t, image in pictures(path, start, None, crop):
-        k = int(np.abs(at-t).argmin())
-        if k in wanted and k not in tiles and t >= at[k]-.51:
-            zoom, shown = height/image.shape[0], image
-            shown = cv2.resize(image, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_AREA if zoom < 1 else cv2.INTER_CUBIC)
-            middle = np.median(points[:, k], 0)*zoom
-            for a, b in BONES:
-                # The person's own left is orange, the right is blue.
-                colour = (0, 140, 255) if a % 2 and b % 2 else (255, 120, 0) if not a % 2 and not b % 2 else (200, 200, 200)
-                if np.isfinite(middle[[a, b], :2]).all():
-                    cv2.line(shown, *(tuple(int(v) for v in middle[j, :2]) for j in (a, b)), colour, 2, cv2.LINE_AA)
-            for v in range(0, max(image.shape[:2]), 100):
-                cv2.putText(shown, str(v), (int(v*zoom)+2, height-4), cv2.FONT_HERSHEY_SIMPLEX, .4, (255, 255, 255), 1, cv2.LINE_AA)
-                cv2.putText(shown, str(v), (2, int(v*zoom)+12), cv2.FONT_HERSHEY_SIMPLEX, .4, (255, 255, 255), 1, cv2.LINE_AA)
-            cv2.putText(shown, f"frame {wanted[k]:g}" + ("" if abs(at[k]-wanted[k]) < .5 else f" (picture of {at[k]:.1f})"), (50, 34),
-                        cv2.FONT_HERSHEY_SIMPLEX, .8, (0, 255, 255), 2, cv2.LINE_AA)
-            tiles[k] = shown
-        if len(tiles) == len(wanted) or t > at[max(wanted)]+30:
+        # A picture is shown until the next one. The first one of a shot may begin a little before its frame.
+        images.update((k, before[1]) for k in nearest if k not in images and before and t > at[k]+1e-6)
+        before = t, image
+        if len(images) == len(set(nearest)):
             break
-    require(tiles, "None of these frames has a picture")
-    done, code = cv2.imencode(Path(target).suffix or ".jpg", np.hstack([tiles[k] for k in sorted(tiles)]))
+    images.update((k, before[1]) for k in nearest if k not in images and before and before[0] > at[k]-1)
+    require(len(images) == len(set(nearest)), "The video ends before these frames. Is it the one that was read?")
+    tiles = []
+    for f, k in sorted(zip(frames, nearest)):
+        zoom = height/images[k].shape[0]
+        tile = cv2.resize(images[k], None, fx=zoom, fy=zoom, interpolation=cv2.INTER_AREA if zoom < 1 else cv2.INTER_CUBIC)
+        middle = np.median(points[:, k], 0)*zoom
+        for a, b in BONES:
+            # The person's own left is orange, the right is blue.
+            colour = (0, 140, 255) if a % 2 and b % 2 else (255, 120, 0) if not a % 2 and not b % 2 else (200, 200, 200)
+            if np.isfinite(middle[[a, b], :2]).all():
+                cv2.line(tile, *(tuple(int(v) for v in middle[j, :2]) for j in (a, b)), colour, 2, cv2.LINE_AA)
+        for v in range(0, max(images[k].shape[:2]), 100):
+            cv2.putText(tile, str(v), (int(v*zoom)+2, height-4), cv2.FONT_HERSHEY_SIMPLEX, .4, (255, 255, 255), 1, cv2.LINE_AA)
+            cv2.putText(tile, str(v), (2, int(v*zoom)+12), cv2.FONT_HERSHEY_SIMPLEX, .4, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(tile, f"frame {f:g}" + ("" if abs(at[k]-f) < .5 else f" (picture of {at[k]:.1f})"), (50, 34),
+                    cv2.FONT_HERSHEY_SIMPLEX, .8, (0, 255, 255), 2, cv2.LINE_AA)
+        tiles.append(tile)
+    done, code = cv2.imencode(Path(target).suffix or ".jpg", np.hstack(tiles))
     require(done, "The target has to end in .jpg or .png")
     Path(target).write_bytes(code.tobytes())
 

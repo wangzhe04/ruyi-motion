@@ -4,6 +4,7 @@ Every unknown has a plain meaning: the pelvis in metres, joint angles in degrees
 the picture shows against what bodies do: joint limits, smooth movement, feet that stand or step, limbs that do not go
 through each other. World: Y up, the floor at 0, the camera stands on +Z and looks towards -Z, +X is right in the picture.
 """
+import copy
 from functools import lru_cache
 import math
 import warnings
@@ -426,6 +427,10 @@ class Shot:
         t = np.arange(self.count)+self.start
         return (t >= note["startFrame"]) & (t < note["endFrame"])
 
+    def nearest(self, frame):
+        """The picture that shows a frame best."""
+        return int(np.abs(self.at+self.start-frame).argmin())
+
     def shown(self, note):
         """Pictures that a note is about. A window between two pictures means the nearest one: a recording repeats pictures,
         and nobody who looks at a frame sees which of them has the reading."""
@@ -433,7 +438,7 @@ class Shot:
         inside = (at >= note["startFrame"]) & (at < note["endFrame"])
         if not inside.any():
             first, last = max(note["startFrame"], self.start), min(note["endFrame"], self.end)-1
-            inside[np.abs(at-(first+last)/2).argmin()] = True
+            inside[self.nearest((first+last)/2)] = True
         return inside
 
     @property
@@ -481,33 +486,16 @@ class Fit:
 
     def _read(self, pitch):
         shot, points = self.shot, self.shot.points.copy()
-        self.idle = []                                       # notes that change nothing, and why
         (hips, legs, hips_bad), (chest, arms, chest_bad) = facing(points, shot.at+shot.start, pitch, shot.trunk, shot.noted("facing"))
-        pictures, told = shot.at+shot.start, shot.noted("facing")
-        if told:
-            plain = facing(points, pictures, pitch, shot.trunk, ())
-            for note in told:
-                k = int(np.abs(pictures-note["frame"]).argmin())
-                if all(abs(a[0][k]-b[0][k]) < 2 and (a[1][:, k] == b[1][:, k]).all() for a, b in zip(
-                        plain, ((hips, legs), (chest, arms)))):
-                    self.idle.append((note, "that is the way the person was already taken to face"))
         for note in shot.noted("sides"):
-            inside, before = shot.shown(note), np.stack([arms, legs])
+            inside = shot.shown(note)
             for part, changed in (("arms", arms), ("legs", legs)):
                 if note.get("part", "both") in (part, "both"):
                     changed[:, inside] = note["reading"] == "changed"
-            if np.isnan(points[:, inside, :, 0]).all():
-                self.idle.append((note, "nobody was read in these pictures"))
-            elif (before == np.stack([arms, legs])).all():
-                self.idle.append((note, "left and right were already taken that way here"))
         self.changed = np.stack([arms, legs])
         chest = chest+360*np.round((hips-chest)/360)
         over = chest-hips-np.clip(chest-hips, -55, 55)
         hips, chest = hips+over/2, chest-over/2
-        for note in told:
-            k = int(np.abs(pictures-note["frame"]).argmin())
-            if max(_turned(hips[k]-note["pelvis"]), _turned(chest[k]-note["chest"])) > 45:
-                self.idle.append((note, "another facing note close by says something else, or pelvis and chest are twisted farther than a body can"))
         for m, i in zip(*np.nonzero(arms | legs)):
             old = points[m, i].copy()
             points[m, i, :11, 3] = .02
@@ -517,25 +505,23 @@ class Fit:
                 points[m, i, 23:] = old[MIRROR[23:]]
         wrong = arms | legs | hips_bad | chest_bad
         placed = np.zeros(points.shape[1:3], bool)
-        given = {}
         for note in shot.noted("points"):
-            k = int(np.abs(pictures-note["frame"]).argmin())
+            k = shot.nearest(note["frame"])
             for name, xy in note["points"].items():
-                if given.get((k, name), (xy,))[0] != xy:
-                    self.idle.append((given[k, name][1], f"a later note puts {name} somewhere else in the same picture, the one of frame {pictures[k]:.0f}"))
-                given[k, name] = xy, note
                 j, h = POINTS[name], shot.steady[k]@np.array([*xy, 1.])
                 points[:, k, j, :2], placed[k, j] = h[:2]/h[2], True
                 points[:, k, j, 3] = np.maximum(np.nan_to_num(points[:, k, j, 3]), .6)
                 if j in (15, 16):
                     points[:, k, [j+2, j+4, j+6], 3] = .02
         # The picture term lets go of a reading that is far off. One that somebody confirmed keeps pulling.
+        ignored = np.zeros(placed.shape, bool)
+        for note in shot.noted("ignore"):
+            for limb in note["limbs"]:
+                ignored[np.ix_(shot.shown(note), LIMBS[limb])] = True
         for note in shot.noted("sure"):
-            inside, joints = np.flatnonzero(shot.shown(note)), [POINTS[name] for name in note["joints"]]
-            for j in joints:
+            for j in (POINTS[name] for name in note["joints"]):
+                inside = np.flatnonzero(shot.shown(note) & ~ignored[:, j] & ~np.isnan(points[..., j, 0]).all(0))
                 points[:, inside, j, 3], placed[inside, j] = np.maximum(np.nan_to_num(points[:, inside, j, 3]), .6), True
-            if np.isnan(points[:, inside][:, :, joints, 0]).all():
-                self.idle.append((note, "these joints were not read there. Give their places with a points note"))
         hint = points[..., 4:7].copy()
         if not (wrong | np.isnan(points[..., 11, 4])).all():
             hint[wrong] = np.nan
@@ -577,7 +563,9 @@ class Fit:
         for note in shot.noted("hand"):
             t = shot.window(note)
             for k in sides(note):
+                # The last note about a hand counts.
                 self.hidden[t, k] = note["place"] == "behind-back"
+                back[t, k], belt[t, k], rest[t, k], front[t, k], seen[t, k] = 0, 0, 0, 0, 1
                 if note["place"] == "behind-back":
                     back[t, k], seen[t, k] = 1, 0
                 elif note["place"] == "belt":
@@ -599,11 +587,8 @@ class Fit:
                 stand[shot.window(note), k] = 1
         for note in shot.noted("ignore"):
             inside = torch.tensor(np.flatnonzero(shot.shown(note)))[:, None]
-            limbs = [torch.tensor(LIMBS[limb])[None] for limb in note["limbs"]]
-            if not any(self.weight[:, inside, limb].any() for limb in limbs):
-                self.idle.append((note, "these limbs were not read there, or an earlier note ignores them already"))
-            for limb in limbs:
-                self.weight[:, inside, limb] = 0.
+            for limb in note["limbs"]:
+                self.weight[:, inside, torch.tensor(LIMBS[limb])[None]] = 0.
         self.hidden, self.back, self.belt, self.rest, self.front, self.air = map(tensor, (self.hidden, back, belt, rest, front, air))
         self.noted = bool(back.any() or belt.any() or rest.any())
         self.deep, self.told, self.held, self.unseen = tensor(deep), tensor(told), stand > 0, seen < 1
@@ -977,6 +962,26 @@ class Fit:
         self.contact = tensor(on)
 
 
+def idle(shot, camera):
+    """Notes without which the fit would be asked for the same. Of two that say the same the later one counts."""
+    def wishes(notes):
+        bare = copy.copy(shot)
+        bare.notes, bare.distance = notes, None
+        fit = Fit(bare, camera, (1.,)*len(CAMERA))
+        return fit.way.numpy(), [np.asarray(getattr(fit, key), float) for key in (
+            "xy", "weight", "sure", "median", "reads", "changed", "hidden", "back", "belt", "rest", "front", "unseen", "deep", "told", "air", "held")]
+    kept, rows = list(shot.notes), []
+    way, rest = wishes(kept) if kept else (None, None)
+    for note in shot.notes:
+        k = next(i for i, other in enumerate(kept) if other is note)
+        less = kept[:k]+kept[k+1:]
+        other, others = wishes(less)
+        if _turned(way-other).max() < 5 and all(np.allclose(a, b, atol=1e-4, equal_nan=True) for a, b in zip(rest, others)):
+            rows.append(note)
+            kept, way, rest = less, other, others
+    return rows
+
+
 def descent(values, rounds, rate, tick, steady=False):
     """Steps of Adam with a soft start and a soft end. The caller puts the gradients there in between."""
     way = torch.optim.Adam(values, lr=rate, betas=(.9, .95) if steady else (.9, .98))
@@ -1308,7 +1313,8 @@ class Answer:
 def solve(shot, known, *, starts=2, effort=1., before=None, proportions=None, say=lambda text: None, tick=lambda: None):
     """Fit one shot. known: camera values somebody is sure of. before: an earlier answer to go on from."""
     times = lambda rounds: max(20, round(rounds*effort))  # noqa: E731
-    size = [proportions.get(k, 1.) for k in PROPORTIONS] if proportions else before.proportions if before else None
+    # Without given proportions every fit finds them. An earlier answer stands in the standard body, so it starts from there too.
+    size = [proportions.get(k, 1.) for k in PROPORTIONS] if proportions else None
     plans = (["earlier answer"] if before else [])+["usual pose", "limbs first", "another camera"]
     rows = []
     for number, name in enumerate(plans[:starts], 1):
@@ -1320,7 +1326,7 @@ def solve(shot, known, *, starts=2, effort=1., before=None, proportions=None, sa
         if name == "earlier answer":
             fit.p, fit.root, fit.q = map(tensor, (before.p, before.root, before.q))
             fit.stand()
-            fit.run(times(300), rate=.8)
+            fit.run(times(300), rate=.8, size=size is None)
             fit.search(rounds=times(140))
             rates = (.8, .6, .5, .4)
         else:

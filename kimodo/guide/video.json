@@ -23,7 +23,7 @@
     },
     {
       "id": "the-loop",
-      "do": "按轮次做：提交，读 result.look，用 python -m ruyi_motion_reference pictures 视频 readings.npz 看图.jpg --frames 45,46 打开点名的帧，写备注，把上一轮的 jobs/<id>/solution.npz 填进 previous 再提交。notes 每次都要交完整的清单：上一轮的备注也要带上，漏掉的不再算数，结果里的 notesNoLongerGiven 会列出来。备注没变的镜头沿用；上一轮是草稿、这次要 final 的会重算。",
+      "do": "按轮次做：提交，读 result.look，用 python -m ruyi_motion_reference pictures 视频 readings.npz 看图.jpg --frames 45,46 打开点名的帧，写备注，把上一轮的 jobs/<id>/solution.npz 填进 previous 再提交。notes 每次都要交完整的清单：上一轮的备注也要带上，漏掉的不再算数，结果里的 notesNoLongerGiven 会列出来。只想重算几个镜头就写 shots，notFitted 会点名那些备注已改却没重算的。备注没变的镜头沿用；上一轮是草稿、这次要 final 的会重算。",
       "avoid": "只提交新写的几条备注。只盯 cost。读数错的地方，cost 低反而说明照着错的做了。",
       "check": "每条 look 都要看过原画面再决定。最后把成片和原视频用同一个镜头并排看，以眼睛为准。"
     },
