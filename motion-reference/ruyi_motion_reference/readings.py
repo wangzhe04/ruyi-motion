@@ -307,7 +307,7 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
     np.savez_compressed(temp, **data)
     os.replace(temp, target)
     return dict(frames=count, pictures=len(frames), size=list(size), cuts=edges, withoutPerson=missing[:40],
-                shaking=[k for k, way in enumerate(steady) if not np.allclose(way, np.eye(3))], model="heavy" if reader.model == 2 else "full",
+                shakingShots=[k for k, way in enumerate(steady) if not np.allclose(way, np.eye(3))], model="heavy" if reader.model == 2 else "full",
                 **({"hands": np.round(1-np.isnan(data["hands"][:, :, 0, 0]).mean(0), 2).tolist()} if hands else {}))
 
 

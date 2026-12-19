@@ -5,6 +5,7 @@ SCHEMA_ID = "ruyi.motion.follow.v1"
 READINGS = "ruyi.motion.readings.v1"
 MAX_FRAMES, MAX_SHOTS, MIN_FRAMES = 3600, 64, 3
 MAX_CELLS = 320                               # of the outline along one side
+MAX_NUMBERS, MAX_OUTLINE = 25_000_000, 400_000_000  # a file of a few kilobytes can ask for gigabytes
 STARTS = ("earlier answer", "usual pose", "limbs first", "another camera")
 DRAFT = .4                                    # share of the rounds that a draft takes
 MAX_MINUTES = 60                              # of one job, estimated
@@ -136,6 +137,7 @@ def _numbers(data, key, shape, say, gaps=False):
     _require(value.ndim == len(shape) and all(n in (None, m) for n, m in zip(shape, value.shape)),
              say(f"{key} has the shape {' x '.join(map(str, value.shape)) or 'of one number'}, not {wanted}"))
     _require(value.dtype.kind in "fiub", say(f"{key} has to hold numbers"))
+    _require(value.size <= MAX_NUMBERS, say(f"{key} has {value.size} numbers, {MAX_NUMBERS} are possible"))
     value = value.astype(float)
     _require(not np.isinf(value).any() and (gaps or not np.isnan(value).any()), say(f"{key} has numbers that are not finite"))
     return value
@@ -202,7 +204,8 @@ def load(path):
         cells = np.array([width, bits.shape[1]])
         _require(max(*cells, bits.shape[2]*8) <= MAX_CELLS, say(f"outline has {width} x {bits.shape[1]} cells, {MAX_CELLS} along a side are possible"))
         _require((np.abs(size/size.max()*cells.max()-cells) <= 1).all(), say("outline has another shape than the picture"))
-        outline = np.unpackbits(bits, axis=-1)[:, :, :width].astype(bool)
+        _require(bits.size*8 <= MAX_OUTLINE, say(f"outline has {bits.size*8} cells in all pictures, {MAX_OUTLINE} are possible"))
+        outline = np.unpackbits(bits, axis=-1)[:, :, :width].view(bool)
     if "hands" in data:
         hands = _numbers(data, "hands", (k, 2, 21, 4), say, True)
         # One point that is missing makes the whole hand useless.

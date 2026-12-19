@@ -711,6 +711,11 @@ class ContractTests(unittest.TestCase):
                                  (dict(hands=np.zeros((8, 21, 4))), "hands has the shape")):
                 with self.assertRaisesRegex(ValueError, text):
                     follow.load(film.save(path, **change))
+            # What unpacks to gigabytes is refused before it is unpacked.
+            with patch.object(follow, "MAX_OUTLINE", 8*27*48-1), self.assertRaisesRegex(ValueError, "outline has 10368 cells in all pictures, 10367 are possible"):
+                follow.load(film.save(path, size=np.array([1920, 1080]), outline=np.zeros((8, 27, 6), np.uint8), outline_width=48))
+            with patch.object(follow, "MAX_NUMBERS", film.points.size-1), self.assertRaisesRegex(ValueError, "points has 5544 numbers, 5543 are possible"):
+                follow.load(film.save(path))
             nobody = film.points.copy()
             nobody[:, 4:] = np.nan
             readings = follow.load(film.save(path, points=nobody, cuts=np.array([4])))
