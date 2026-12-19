@@ -178,6 +178,8 @@ def arm_goals(row, bind, names, turn, base, ratio, grown, back):
         arm["body"] = dict(weights=body["weight"], chest=body["chest"], lift={}, turn={}, spots=[
             tuple(seen(bone, add(centre, scale(apply(turn, p), grown))) for bone, centre, p in ((hips, low, a), (spine[-1], high, b)))
             for a, b in zip(body["hipsCm"], body["chestCm"])])
+        if body.get("found"):
+            arm["body"]["found"] = True
         if "clearCm" in body:
             arm["body"].update(clear=[ratio*v for v in body["clearCm"]], rests=body["rests"])
     return arm
@@ -834,7 +836,7 @@ def missed(arms, play):
                          add(spot(arm["body"], frame, play(frame, arm["hips"]), play(frame, arm["spine"][-1])), arm["body"]["lift"].get(frame, ZERO)))
                 errors[frame] = math.dist(add(at, apply(rotation, arm["palm"])), place)
             if errors:
-                rows.append((arm["hand"], on, errors))
+                rows.append((arm["hand"], on, errors, on == "body" and arm["body"].get("found", False)))
     return rows
 
 
@@ -860,10 +862,10 @@ def inside(arms, play):
 def hand_report(rows, metres, sides, deep=None):
     """The same in metres of the scene, one short row for each hand and kind of place."""
     report = []
-    for hand, on, errors in rows:
+    for hand, on, errors, found in rows:
         peak = max(errors, key=errors.get)
         report.append(dict(joint=sides[hand], on=on, frames=len(errors), missedFrames=sum(v*metres > REACHED for v in errors.values()),
-                           maxErrorMetres=round(errors[peak]*metres, 4), peakFrame=peak))
+                           maxErrorMetres=round(errors[peak]*metres, 4), peakFrame=peak, **({"found": True} if found else {})))
         if on == "body" and deep is not None:
             # Without the skin a hand follows the bones and may end in a body thicker than the master.
             depth = deep.get(hand)

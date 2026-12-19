@@ -655,7 +655,8 @@ def deliver(job, args, progress):
                     reloaded.pop("cyclePoints", None))
         if hands := reloaded.get("hands"):
             # Palms against the places they touch, hold or rest on in the master, as the engine plays them.
-            editor["hands"] = [dict(row, passed=row["missedFrames"] == 0) for row in hands]
+            # A hand that nobody asked for, only found on the body, is told and not judged.
+            editor["hands"] = [dict(row, **({} if row.get("found") else {"passed": row["missedFrames"] == 0})) for row in hands]
         check_asset(editor, job.name)
         write(job / "editor.json", editor)
         if verify_only:

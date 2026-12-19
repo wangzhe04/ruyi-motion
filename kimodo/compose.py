@@ -465,7 +465,13 @@ def compose(job, args, progress):
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))
-    if hands := carried_hands(args, edits, seams, frames, time_map):
+    hands = carried_hands(args, edits, seams, frames, time_map)
+    if r.shape[1] == 77:
+        # A hand on the own body belongs there on a character with other proportions too, though nobody asked for it.
+        import motion_surface
+        hands += [row for row in motion_surface.resting(*(values[key].astype(float) for key in ("global_rot_mats", "posed_joints")))
+                  if not any(h["joint"] == row["joint"] and h["startFrame"] < row["endFrame"] and row["startFrame"] < h["endFrame"] for h in hands)]
+    if hands:
         report["hands"] = hands
     if time_map is not None:
         report["timeMap"] = time_map
@@ -532,6 +538,8 @@ def carried_hands(args, edits, seams, frames, time_map=None):
         start, rate = seams[i-1]["startFrame"] if i else 0, FPS/clip["sourceFps"]
         first = start+(seams[i-1]["frames"] if i else 0)
         for row in checked_status(job, read(job / "status.json")).get("result", {}).get("hands", ()):
+            if row.get("found"):
+                continue                          # Looked for again in the new motion.
             # The first output frame at or after a source frame. Retimed clips say themselves what each frame shows.
             a, b = (start+(math.ceil((row[key]-clip["startFrame"])*rate-1e-9) if when is None
                            else int(np.searchsorted(when, row[key]-(key == "endFrame")+1e-9*(key == "endFrame"), "right" if key == "endFrame" else "left")))
@@ -593,7 +601,8 @@ def hand_goals(motion, names, rest, report, axes=(0, 1, 2)):
             hips, chest = middle("Leg", "Hips"), middle("Arm", "Chest")
             trunk = chest-hips
             high = ((palm-hips)*trunk).sum(1)/(trunk*trunk).sum(1)
-            row["body"] = dict(weight=weight.round(4).tolist(), chest=ease((high-.2)/.6).round(4).tolist(),
+            found = all(w.get("found") for w in windows if w["joint"] == side+"-hand" and w.get("body"))
+            row["body"] = dict(**({"found": True} if found else {}), weight=weight.round(4).tolist(), chest=ease((high-.2)/.6).round(4).tolist(),
                                trunkCm=float(np.linalg.norm(both[1]-both[0])*100),
                                hipsCm=flat(((palm-hips)[:, None] @ turned[:, at["Hips"]])[:, 0]),
                                chestCm=flat(((palm-chest)[:, None] @ turned[:, at["Chest"]])[:, 0]))

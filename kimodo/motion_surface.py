@@ -9,6 +9,7 @@ BESIDE = ("LeftArm", "RightArm", "LeftLeg", "RightLeg", "Neck1")
 SPREAD, NEAR = .015, 8                        # metres and number of the skin points that decide together
 # Skin gives way a little. What lies deeper than the first number is moved out, so that nothing lies deeper than the second.
 HAND, FOREARM = (.004, .010), (.006, .014)
+TOUCH, RESTS, LIFTED = (.025, .05), 6, 4      # metres; frames that a rest lasts at least; frames between two rests that are one
 
 
 class Patch:
@@ -139,16 +140,47 @@ def standing_off(trunk, turned, xyz, side, frames):
     return least, x*x*(3.-2.*x)*np.sum(share*owned, axis=1)
 
 
-def depths(turned, xyz):
-    """How deep every hand and forearm is inside the trunk in each frame, and where."""
+def near_trunk(xyz, sides=("Left", "Right")):
+    """Frames in which a lower arm is close enough to the trunk to ask about the skin."""
     near = np.zeros(len(xyz), bool)
     names = skin()["names"]
-    for side in ("Left", "Right"):
+    for side in sides:
         arm = xyz[:, [names.index(side+"ForeArm"), names.index(side+"Hand")]]
         for point in (arm[:, 0], arm.mean(axis=1), arm[:, 1]):
             for bone in ("Hips", "Spine2", "Chest"):
                 near |= np.linalg.norm(point-xyz[:, names.index(bone)], axis=1) < .4
-    busy, result = np.flatnonzero(near), {}
+    return near
+
+
+def resting(turned, xyz):
+    """Windows in which a hand lies on the trunk, found in the motion itself: on the belt, the waist, the chest, the back.
+
+    A hand comes to rest at the first distance and leaves at the second. Shorter touches are a hand that passes by.
+    """
+    rows = []
+    for side in ("left", "right"):
+        busy = np.flatnonzero(near_trunk(xyz, (side.capitalize(),)))
+        if not len(busy):
+            continue
+        gap, rests = np.full(len(xyz), np.inf), np.zeros(len(xyz))
+        gap[busy], rests[busy] = standing_off(Trunk(turned[busy], xyz[busy]), turned[busy], xyz[busy], side, range(len(busy)))
+        sure, still = (gap < TOUCH[0]) & (rests > .5), (gap < TOUCH[1]) & (rests > .2)
+        edge = np.flatnonzero(np.diff(np.r_[0, still.astype(int), 0]))
+        spans = []
+        for a, b in zip(edge[::2].tolist(), edge[1::2].tolist()):
+            if not sure[a:b].any():
+                continue
+            if spans and a-spans[-1][1] <= LIFTED:
+                spans[-1][1] = b
+            else:
+                spans.append([a, b])
+        rows += [dict(joint=side+"-hand", startFrame=a, endFrame=b, body=True, found=True) for a, b in spans if b-a >= RESTS]
+    return rows
+
+
+def depths(turned, xyz):
+    """How deep every hand and forearm is inside the trunk in each frame, and where."""
+    busy, result = np.flatnonzero(near_trunk(xyz)), {}
     trunk = Trunk(turned[busy], xyz[busy]) if len(busy) else None
     for side in ("left", "right"):
         rows = arm_gaps(trunk, turned[busy], xyz[busy], side) if trunk else [(np.zeros(0), None, np.zeros((0, 3)))]*2

@@ -111,7 +111,8 @@ class EditorTests(unittest.TestCase):
         mesh.write_bytes(b"mesh")
         editor.bind("game", "ue", marker, binary=binary, mesh="/Game/Characters/SKM_Manny", writable=True)
         rows = [dict(joint="left-hand", frames=8, missedFrames=0, maxErrorMetres=.0004, peakFrame=3),
-                dict(joint="right-hand", frames=5, missedFrames=2, maxErrorMetres=.036, peakFrame=11)]
+                dict(joint="right-hand", frames=5, missedFrames=2, maxErrorMetres=.036, peakFrame=11),
+                dict(joint="right-hand", on="body", frames=9, missedFrames=9, maxErrorMetres=.05, peakFrame=2, found=True)]
 
         def invoke(tmp, request, grant, mode):
             asset = self.root / "Content/RuyiMotion" / (request["asset"] + ".uasset")
@@ -126,8 +127,8 @@ class EditorTests(unittest.TestCase):
                     patch.object(editor, "prepare", side_effect=lambda tmp, request, *_: request.update(frames=4, samples=[0, 3])):
                 report = editor.deliver(self.job, args, lambda _: None)
             if measured:
-                self.assertEqual([(r["joint"], r["passed"], r["maxErrorMetres"]) for r in report["hands"]],
-                                 [("left-hand", True, .0004), ("right-hand", False, .036)])
+                self.assertEqual([(r["joint"], r.get("passed"), r["maxErrorMetres"]) for r in report["hands"]],
+                                 [("left-hand", True, .0004), ("right-hand", False, .036), ("right-hand", None, .05)])
             else:
                 self.assertNotIn("hands", report)
 

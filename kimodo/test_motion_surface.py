@@ -174,6 +174,21 @@ class MasterTests(unittest.TestCase):
         for key, (depth, _) in one.items():
             np.testing.assert_allclose(many[key][0], np.tile(depth, 40), atol=1e-9)
 
+    def test_rests_are_found_in_a_motion_without_a_receipt(self):
+        _, _, tracks = self.author(poses=[
+            dict(both(.25, .2, .35), frame=0), dict(both(.1, .05, .15, **BELT), frame=20), dict(both(.1, .05, .15, **BELT), frame=50),
+            dict(leftHand=hand(.25, .2, .35), rightHand=hand(-.1, .05, .15, **BELT), frame=70), dict(both(.25, .2, .35), frame=90)])
+        rows = motion_surface.resting(tracks["global_rot_mats"], tracks["posed_joints"])
+        self.assertEqual([row["joint"] for row in rows], ["left-hand", "right-hand"])
+        left, right = rows
+        self.assertTrue(left["body"] and left["found"])
+        self.assertTrue(10 < left["startFrame"] <= 20 and 50 < left["endFrame"] < 65, left)
+        self.assertTrue(10 < right["startFrame"] <= 20 and 70 < right["endFrame"] < 85, right)
+        # A hand in front of the body, and one that only passes close to it, rest nowhere.
+        _, _, tracks = self.author(poses=[dict(leftHand=hand(.25, .05, .3), frame=0), dict(leftHand=hand(-.2, .05, .3), frame=9),
+                                          dict(leftHand=hand(-.2, .05, .3), frame=30)])
+        self.assertEqual([row for row in motion_surface.resting(tracks["global_rot_mats"], tracks["posed_joints"]) if row["joint"] == "left-hand"], [])
+
     def test_the_warning_lets_skin_give_way(self):
         tracks = self.author(poses=[dict(both(.06, .03, .06), frame=f) for f in (0, 8)], surface=False)[2]
         self.assertEqual(len(motion_readback.pressed(tracks, keys.SK)[0]), 3)

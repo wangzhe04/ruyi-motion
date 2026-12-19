@@ -382,6 +382,24 @@ class HandTests(unittest.TestCase):
         self.assertNotIn("hands", report)
         self.assertNotIn("hands", json.loads((job / "motion.ue.json").read_text("utf8")))
 
+    def test_foreign_motion_keeps_its_hands_on_the_body(self):
+        belt = dict(leftHand=dict(space="pelvis", position=[.1, .05, .15], palm="backward"), rightHand=dict(space="pelvis", position=[-.1, .05, .15], palm="backward"))
+        _, _, want = self.packet(poses=[dict(belt, frame=0), dict(belt, frame=40, pelvis=dict(yawDegrees=30))])
+        source, job = f"jobs/{self.count:032x}/motion.npz", self.home / "jobs" / "foreign"
+        job.mkdir()
+        report = compose.compose(job, dict(clips=[dict(source=source)], blender=False, unreal=True), lambda stage: None)
+        self.assertEqual(report["hands"], [dict(joint=s+"-hand", startFrame=0, endFrame=41, body=True, found=True) for s in ("left", "right")])
+        data = json.loads((job / "motion.ue.json").read_text("utf8"))
+        self.assertTrue(all(row["body"]["found"] and min(row["body"]["weight"]) == 1 for row in data["hands"]))
+        _, arms = ue.retarget(data, self.local, self.bind)
+        self.assertTrue(all(arm["body"]["found"] for arm in arms))
+        # What was asked for wins over what is found.
+        report = compose.compose(job, dict(clips=[dict(source=source)], blender=False, unreal=True,
+                                           targets=[dict(joint="left-hand", frame=5, position=[.1, 1.1, .3])]), lambda stage: None)
+        self.assertEqual(report["hands"][0], dict(joint="left-hand", startFrame=5, endFrame=6))
+        self.assertTrue(all(row["found"] and not row["startFrame"] <= 5 < row["endFrame"] for row in report["hands"][1:] if row["joint"] == "left-hand"))
+        self.assertIn(dict(joint="right-hand", startFrame=0, endFrame=41, body=True, found=True), report["hands"])
+
     def test_places_follow_a_changed_timing(self):
         status = dict(result=dict(hands=[dict(joint="left-hand", startFrame=30, endFrame=51)]))
         (self.home / "jobs" / "timed").mkdir()
