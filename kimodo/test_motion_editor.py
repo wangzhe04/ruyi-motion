@@ -274,7 +274,7 @@ class EditorTests(unittest.TestCase):
             editor.inspect_project("show", self.asset.stem)
 
     def test_confirmed_prewrite_error_allows_only_a_matching_retry(self):
-        with patch.object(editor.subprocess, "run", side_effect=FileNotFoundError("editor unavailable")):
+        with patch.object(editor.child, "run", side_effect=FileNotFoundError("editor unavailable")):
             with self.assertRaisesRegex(RuntimeError, self.asset.stem):
                 editor.deliver(self.job, self.args, lambda _: None)
         self.assertFalse(self.asset.exists())
@@ -327,7 +327,7 @@ class EditorTests(unittest.TestCase):
 
     def test_editor_launch_timeout_does_not_open_retry(self):
         timeout = editor.subprocess.TimeoutExpired("editor", 600)
-        with patch.object(editor.subprocess, "run", side_effect=timeout), self.assertRaises(RuntimeError):
+        with patch.object(editor.child, "run", side_effect=timeout), self.assertRaises(RuntimeError):
             editor.deliver(self.job, self.args, lambda _: None)
         recovery = editor.inspect_project("show", self.asset.stem)["recovery"]
         self.assertEqual(recovery, dict(state="not_written", canVerify=False))

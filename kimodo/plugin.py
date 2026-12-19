@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -42,7 +43,8 @@ def offline():
 
 
 def save(path, obj):
-    tmp = path.with_suffix(".tmp")
+    # A host and its worker may publish the same file. Each process stages its own copy.
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False, indent=2), "utf8")
     # Windows readers can briefly hold the target without FILE_SHARE_DELETE.
     for attempt in range(50):
@@ -446,6 +448,16 @@ def call(name, args):
         if not re.fullmatch(ID["pattern"], job.name) or job.resolve() != HOME.resolve() / "jobs" / job.name:
             raise ValueError("invalid job")
         end = time.monotonic() + args.get("wait", 0)
+        if not job.exists():
+            raise ValueError("No job has this ID. Nothing was submitted under it.")
+        if not (job / "status.json").exists():
+            if time.time() - job.stat().st_mtime > 30:
+                raise ValueError(NOT_STARTED)
+            # Its admission is under way. The worker looks for a cancellation before it starts.
+            if name == "kimodo_cancel":
+                (job / "cancel").touch()
+                return dict(id=job.name, state="cancelling")
+            return dict(id=job.name, state="running", stage="queued")
         while True:
             status = read(job / "status.json")
             if status.get("id") != job.name:
@@ -462,10 +474,14 @@ def call(name, args):
                 if not alive:
                     status = read(job / "status.json")
                     if status["state"] == "running":
-                        return dict(id=job.name, state="failed", error="Worker stopped. See log.txt")
+                        return dict(id=job.name, state="failed", code="motion.worker_stopped", error=stopped(job))
                     return rlink.checked_status(job, status, masters=masters)
             elif name == "kimodo_status" and time.time() - (job / "status.json").stat().st_mtime > 30:
-                raise ValueError("Submission outcome unknown. Inspect the existing job before retrying.")
+                if status.get("stage") != "queued":
+                    raise ValueError("Submission outcome unknown. Inspect the existing job before retrying.")
+                # Each worker registers itself first. A late one finds the cancellation and stops.
+                (job / "cancel").touch()
+                return dict(id=job.name, state="failed", code="motion.worker_stopped", error=NOT_STARTED)
             if name == "kimodo_cancel":
                 (job / "cancel").touch()
                 return {"id": job.name, "state": "cancelling"}
@@ -484,10 +500,17 @@ def call(name, args):
         raise ValueError("Invalid idempotencyKey")
     # One short lock per studio covers admission only. A crashed server can never
     # silently resubmit a partially accepted operation with the same key.
-    token = hashlib.sha256(("ruyi.hyperlink.v1/motion/" + key).encode()).hexdigest()[:32]
+    token = job_id(key)
     job = HOME / "jobs" / token
-    with FileLock(str(HOME / "submission.lock"), timeout=15):
-        if job.exists():
+    from filelock import Timeout
+    lock = FileLock(str(HOME / "submission.lock"))
+    try:
+        lock.acquire(timeout=15)
+    except Timeout:
+        raise ValueError("Other requests are being accepted. Nothing was submitted. "
+                         "Repeat this call with the same idempotencyKey in a few seconds.") from None
+    try:
+        if not never_started(job):
             if job.resolve() != HOME.resolve() / "jobs" / token:
                 raise ValueError("Invalid job")
             if not (job / "request.json").exists() or not (job / "status.json").exists():
@@ -501,7 +524,50 @@ def call(name, args):
             if json.dumps(original, sort_keys=True) != json.dumps(requested, sort_keys=True):
                 raise ValueError("idempotencyKey conflicts with an existing request")
             return call("kimodo_status", dict(id=token))
+        (job / "cancel").unlink(missing_ok=True)  # meant for the attempt that never started
         return submit(name, args, expected, job, priority)
+    finally:
+        lock.release()
+
+
+NOT_STARTED = "This job never started. Nothing was computed or written. Send the request again as a new job."
+
+
+def job_id(key):
+    return hashlib.sha256(("ruyi.hyperlink.v1/motion/" + key).encode()).hexdigest()[:32]
+
+
+def turned_down(params):
+    """No job exists under the key of a failed submission, so its host need not look for one."""
+    args = params.get("arguments") if isinstance(params, dict) and params.get("name") in rlink.SUBMIT else None
+    key = args.get("idempotencyKey") if isinstance(args, dict) else None
+    return isinstance(key, str) and bool(re.fullmatch(ID["pattern"], key)) and not (HOME / "jobs" / job_id(key)).exists()
+
+
+def reason(exc):
+    """An operating system error carries full local paths. The file's name is enough for the caller."""
+    if isinstance(exc, OSError) and exc.strerror:
+        return exc.strerror + (": " + Path(str(exc.filename)).name if exc.filename else "")
+    return str(exc)[:800]
+
+
+def never_started(job):
+    """The log is opened before the worker. Without it an interrupted admission left only its request."""
+    return not any((job / name).exists() for name in ("log.txt", "status.json", "process.json"))
+
+
+def stopped(job):
+    """Tell the caller what is left of a job whose worker vanished, and what to do next."""
+    text = "Worker stopped before it finished, for example because the workbench or the computer was restarted. "
+    try:
+        name = read(job / "request.json")["name"]
+    except (OSError, KeyError, TypeError, ValueError):
+        name = ""
+    if name in ("motion_editor_import", "motion_editor_playback"):
+        return text + ("The project may already hold its asset. Call motion_editor_inspect" +
+                       (f" with asset Ruyi_{job.name}" if name == "motion_editor_import" else "") +
+                       " before importing again.")
+    return text + "Nothing was delivered. Send the request again as a new job."
 
 
 def submit(name, args, expected, job, priority="normal"):
@@ -568,8 +634,8 @@ def submit(name, args, expected, job, priority="normal"):
     elif name == "motion_editor_import":
         if "verifyOnlyId" in args and not rlink.capabilities()["capabilities"]["editorVerifyOnly"]:
             raise ValueError("This editor cannot perform verification-only recovery")
-        from motion_editor import authorize
-        authorize(args, expected, HOME)
+        from motion_editor import authorize, check_companions
+        check_companions(args, authorize(args, expected, HOME))
     elif name == "motion_editor_playback":
         if not rlink.capabilities()["capabilities"]["editorPlayback"]:
             raise ValueError("Playback requires an updated editor")
@@ -621,7 +687,9 @@ def submit(name, args, expected, job, priority="normal"):
     if job.parent.resolve() != HOME.resolve() / "jobs":
         raise ValueError("Invalid job directory")
     rlink.verify_inputs(args, expected, source)
-    job.mkdir()
+    job.mkdir(exist_ok=never_started(job))
+    if job.resolve() != HOME.resolve() / "jobs" / job.name:
+        raise ValueError("Invalid job directory")
     request = dict(name=name, args=args, expectedSources=expected)
     if priority != "normal":
         request["priority"] = priority
@@ -665,8 +733,43 @@ def local_cli(command, options):
     print(json.dumps(payload, allow_nan=False, ensure_ascii=False), flush=True)
 
 
+MAX_WAITS = 32
+
+
 def serve():
+    """One connection carries every session of a host. A call that only waits must not hold up the others."""
     structured = False
+    output = threading.Lock()
+    waits = threading.BoundedSemaphore(MAX_WAITS)
+
+    def send(reply):
+        with output:
+            print(json.dumps({"jsonrpc": "2.0", **reply}), flush=True)
+
+    def run(params, structured):
+        try:
+            payload = call(params["name"], params.get("arguments", {}))
+            result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
+            if structured:
+                result["structuredContent"] = payload
+        except Exception as exc:
+            result = {"isError": True, "content": [{"type": "text", "text": reason(exc)}]}
+            if structured and turned_down(params):
+                result["structuredContent"] = dict(code="motion.refused", executed=False, error=reason(exc))
+        return result
+
+    def wait(ident, params, structured):
+        try:
+            send({"id": ident, "result": run(params, structured)})
+        except OSError:
+            pass  # the host is gone
+        finally:
+            waits.release()
+
+    def waiting(params):
+        args = params.get("arguments") if isinstance(params, dict) and params.get("name") == "kimodo_status" else None
+        return isinstance(args, dict) and args.get("wait") not in (None, 0)
+
     for line in sys.stdin.buffer:
         request = {}
         try:
@@ -688,20 +791,17 @@ def serve():
             elif method == "tools/list":
                 result = {"tools": list(TOOLS.values())}
             elif method == "tools/call":
-                try:
-                    payload = call(params["name"], params.get("arguments", {}))
-                    result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
-                    if structured:
-                        result["structuredContent"] = payload
-                except Exception as exc:
-                    result = {"isError": True, "content": [{"type": "text", "text": str(exc)[:800]}]}
+                if waiting(params) and waits.acquire(blocking=False):
+                    threading.Thread(target=wait, args=(request["id"], params, structured)).start()
+                    continue
+                result = run(params, structured)
             else:
                 raise KeyError(method)
             reply = {"id": request["id"], "result": result}
         except Exception as exc:
             reply = {"id": request.get("id") if isinstance(request, dict) else None,
                      "error": {"code": -32601 if isinstance(exc, KeyError) else -32700, "message": str(exc)[:200]}}
-        print(json.dumps({"jsonrpc": "2.0", **reply}), flush=True)
+        send(reply)
 
 
 if __name__ == "__main__":
@@ -713,8 +813,12 @@ if __name__ == "__main__":
     elif sys.argv[1] == "worker":
         if not re.fullmatch(ID["pattern"], sys.argv[2]):
             raise ValueError("job id")
+        own = HOME / "jobs" / sys.argv[2]
+        # The host can disappear between starting this process and recording it.
+        import psutil
+        save(own / "process.json", dict(pid=os.getpid(), created=psutil.Process().create_time()))
         from engine import work
-        work(HOME / "jobs" / sys.argv[2])
+        work(own)
     elif sys.argv[1] == "demo":
         from editor import launch
         from engine import run_model

@@ -1,0 +1,242 @@
+"""Several sessions on one connection, several jobs on one project, and hosts or workers that disappear."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from filelock import FileLock
+import psutil
+
+import engine
+import motion_child
+import motion_editor as editor
+import motion_hyperlink as link
+import plugin
+import ruyi_compute as compute
+from test_hyperlink import HyperLinkTests
+from test_motion_editor import EditorTests
+
+
+class ConnectionTests(unittest.TestCase):
+    def test_waiting_calls_do_not_hold_up_the_connection(self):
+        release, answered = threading.Event(), threading.Event()
+
+        def call(name, args):
+            if name == "kimodo_status":
+                self.assertTrue(release.wait(20))
+                return dict(id=args["id"])
+            release.set()  # Only an answer ahead of the earlier waits can end them.
+            return dict(free=True)
+        lines = [dict(id=i, method="tools/call", params=dict(name="kimodo_status", arguments=dict(id=str(i), wait=15)))
+                 for i in range(plugin.MAX_WAITS)]
+        lines.append(dict(id="quick", method="tools/call", params=dict(name="kimodo_info")))
+        data = io.BytesIO(b"".join(json.dumps(x).encode()+b"\n" for x in lines))
+        before = set(threading.enumerate())
+        with patch.object(plugin, "call", side_effect=call), redirect_stdout(io.StringIO()) as out, \
+                patch.object(plugin.sys, "stdin", SimpleNamespace(buffer=data)):
+            plugin.serve()
+            for thread in set(threading.enumerate()) - before:
+                thread.join(20)
+        replies = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(len(replies), len(lines))
+        for reply in replies:
+            result = json.loads(reply["result"]["content"][0]["text"])
+            self.assertEqual(result, dict(free=True) if reply["id"] == "quick" else dict(id=str(reply["id"])))
+
+    def test_a_busy_gpu_registry_delays_a_ticket_but_never_fails_it(self):
+        with tempfile.TemporaryDirectory() as area, patch.dict(os.environ, RUYI_COMPUTE_HOME=area):
+            first = compute.Lease("asr").acquire(1)
+            self.addCleanup(first.release)
+            with ThreadPoolExecutor(1) as pool:
+                second = pool.submit(lambda: compute.Lease("motion").acquire(30))
+                while compute.snapshot().get("waiting") != 1:
+                    time.sleep(.02)
+                with compute._gate(Path(area), timeout=10):
+                    time.sleep(1.6)
+                first.release()
+                second.result(20).release()
+            # The caller's own limit still ends the wait.
+            with compute._gate(Path(area), timeout=10), self.assertRaises(TimeoutError):
+                compute.Lease("motion").acquire(.1)
+            self.assertEqual(compute.snapshot()["state"], "idle")
+
+
+class EditorProcessTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows job objects")
+    def test_editor_ends_with_its_worker(self):
+        editor_code = "import time; time.sleep(60)"
+        for helpers in (False, True):
+            worker = subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import motion_child; "
+                                       "motion_child.run([sys.executable, '-c', sys.argv[2]], timeout=60, "
+                                       "shared_helpers=sys.argv[3] == 'True')",
+                                       str(Path(__file__).resolve().parent), editor_code, str(helpers)])
+            try:
+                own, deadline = psutil.Process(worker.pid), time.monotonic()+20
+                while not (found := [p for p in own.children(recursive=True) if editor_code in p.cmdline()[-1:]]):
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.02)
+                # A virtual environment starts Python through a launcher. Stop the process that owns the editor.
+                time.sleep(.3)
+                found[0].parent().kill()
+                gone, alive = psutil.wait_procs(found[:1], timeout=10)
+                self.assertFalse(alive)
+            finally:
+                worker.kill()
+                worker.wait(10)
+
+    def test_editor_errors_and_time_limit(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            motion_child.run([sys.executable, "-c", "raise SystemExit(3)"], timeout=20)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            motion_child.run([sys.executable, "-c", "import time; time.sleep(60)"], timeout=.5)
+
+
+class AdmissionTests(HyperLinkTests):
+    def test_request_cut_off_before_its_worker_is_accepted_again(self):
+        self.job.mkdir()
+        plugin.save(self.job / "request.json", dict(name="motion_compose", args={}, expectedSources={}))
+        self.assertEqual(plugin.call("kimodo_status", dict(id=self.key))["state"], "running")
+        os.utime(self.job, (1000, 1000))
+        with self.assertRaisesRegex(ValueError, "never started"):
+            plugin.call("kimodo_status", dict(id=self.key))
+        self.assertEqual(self.submit()["state"], "running")
+        self.assertEqual(plugin.read(self.job / "request.json")["args"]["expectedFrames"], 28)
+        with self.assertRaisesRegex(ValueError, "No job has this ID"):
+            plugin.call("kimodo_status", dict(id="f"*32))
+
+    def test_refused_request_says_that_no_job_exists(self):
+        def serve(args):
+            lines = [dict(id=0, method="initialize", params=dict(protocolVersion="2025-11-25")),
+                     dict(id=1, method="tools/call", params=dict(name="motion_compose", arguments=args))]
+            data = io.BytesIO(b"".join(json.dumps(x).encode()+b"\n" for x in lines))
+            with patch.object(plugin.sys, "stdin", SimpleNamespace(buffer=data)), redirect_stdout(io.StringIO()) as out:
+                plugin.serve()
+            return json.loads(out.getvalue().splitlines()[1])["result"]
+        refused = serve(dict(self.options, unknownField=1))
+        self.assertTrue(refused["isError"])
+        self.assertEqual((refused["structuredContent"]["code"], refused["structuredContent"]["executed"]),
+                         ("motion.refused", False))
+        self.submit()
+        # The same key now has a job. Its host must look at it.
+        self.assertNotIn("structuredContent", serve(dict(self.options, expectedFrames=29)))
+
+    def test_cancel_before_the_worker_starts_counts_once(self):
+        self.job.mkdir()
+        plugin.save(self.job / "request.json", dict(name="motion_compose", args={}, expectedSources={}))
+        self.assertEqual(plugin.call("kimodo_cancel", dict(id=self.key))["state"], "cancelling")
+        self.assertTrue((self.job / "cancel").exists())
+        self.submit()  # a new attempt with the same key
+        self.assertFalse((self.job / "cancel").exists())
+
+    def test_malformed_calls_get_a_tool_error(self):
+        lines = [dict(id=0, method="initialize", params=dict(protocolVersion="2025-11-25"))]
+        lines += [dict(id=1 + i, method="tools/call", params=p) for i, p in enumerate((
+            [], "x", dict(name="motion_compose", arguments=[1]), dict(name="motion_compose", arguments="x")))]
+        data = io.BytesIO(b"".join(json.dumps(x).encode()+b"\n" for x in lines))
+        with patch.object(plugin.sys, "stdin", SimpleNamespace(buffer=data)), redirect_stdout(io.StringIO()) as out:
+            plugin.serve()
+        for line in out.getvalue().splitlines()[1:]:
+            self.assertTrue(json.loads(line)["result"]["isError"])
+
+    def test_errors_name_a_file_without_its_folder(self):
+        with self.assertRaises(OSError) as missing:
+            (self.root / "secret" / "take.npz").read_bytes()
+        self.assertIn("take.npz", plugin.reason(missing.exception))
+        self.assertNotIn("secret", plugin.reason(missing.exception))
+
+    def test_job_without_a_worker_ends_and_a_late_worker_stops(self):
+        self.submit()
+        (self.job / "process.json").unlink()
+        self.assertEqual(plugin.call("kimodo_status", dict(id=self.key))["state"], "running")
+        os.utime(self.job / "status.json", (1000, 1000))
+        status = plugin.call("kimodo_status", dict(id=self.key))
+        self.assertEqual((status["state"], status["code"]), ("failed", "motion.worker_stopped"))
+        engine.work(self.job)
+        self.assertEqual(plugin.call("kimodo_status", dict(id=self.key))["state"], "cancelled")
+        self.assertFalse((self.job / "motion.npz").exists())
+
+    def test_vanished_worker_says_what_to_do(self):
+        self.submit()
+        plugin.save(self.job / "process.json", dict(pid=os.getpid(), created=1.))
+        self.assertIn("as a new job", plugin.call("kimodo_status", dict(id=self.key))["error"])
+        plugin.save(self.job / "request.json", dict(name="motion_editor_import", args={}))
+        self.assertIn("motion_editor_inspect with asset Ruyi_" + self.key,
+                      plugin.call("kimodo_status", dict(id=self.key))["error"])
+
+    def test_busy_admission_names_the_way_out(self):
+        class Busy(FileLock):
+            def acquire(self, timeout=None, **kwargs):
+                return super().acquire(timeout=.05, **kwargs)
+        with FileLock(str(self.root / "submission.lock")), patch("filelock.FileLock", Busy):
+            with self.assertRaisesRegex(ValueError, "Nothing was submitted.*same idempotencyKey"):
+                self.submit()
+        self.assertFalse(self.job.exists())
+
+
+class SharedProjectTests(EditorTests):
+    def test_missing_companion_is_refused_before_the_queue(self):
+        status = plugin.read(self.src / "status.json")
+        status["files"].pop()
+        status["rlink"]["artifacts"].pop()
+        plugin.save(self.src / "status.json", status)
+        plugin.save(self.src / "delivery.json", dict(sha256=link.delivery_digest(status)))
+        with patch.object(plugin.subprocess, "Popen") as spawn, self.assertRaisesRegex(ValueError, "blender=true"):
+            plugin.call("motion_editor_import", dict(self.args, expectedSources=self.hashes))
+        spawn.assert_not_called()
+
+    def test_parallel_imports_from_one_revision_both_arrive(self):
+        def native(tmp, request, grant, mode):
+            if mode == "create":
+                Path(request["output"]).write_bytes(b"native")
+            return dict(tracks=22, posesVerified=True)
+        jobs = [self.job, *(self.job.with_name(c*32) for c in "cd")]
+        with patch.object(editor, "invoke", side_effect=native):
+            for job in jobs:
+                job.mkdir(exist_ok=True)
+                # Admitted on the same revision. The second and third have waited in the queue.
+                plugin.save(job / "request.json", dict(name="motion_editor_import", args=self.args,
+                                                       expectedSources=self.hashes))
+                engine.work(job)
+                status = plugin.call("kimodo_status", dict(id=job.name))
+                self.assertEqual(status["state"], "done", status.get("error"))
+        self.assertEqual(editor.inspect_project("show")["count"], 3)
+        # The target is read once, however many deliveries have to be explained.
+        with patch.object(editor, "target_revision", wraps=editor.target_revision) as target:
+            editor.authorize(self.args, self.hashes, self.home)
+        self.assertLessEqual(target.call_count, 2)
+        # A new delivery edited by hand is no longer what its record says.
+        newest = max(self.asset.parent.glob("Ruyi_*"), key=lambda p: p.stat().st_mtime_ns)
+        content, stat = newest.read_bytes(), newest.stat()
+        newest.write_bytes(content + b"!")
+        with self.assertRaisesRegex(ValueError, "motion_editor_inspect"):
+            editor.authorize(self.args, self.hashes, self.home)
+        newest.write_bytes(content)
+        os.utime(newest, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        # The first delivery changes. Whoever still holds the old revision has to look again.
+        self.asset.unlink()
+        editor.authorize(self.args, self.hashes, self.home)
+        latest = dict(self.args, expectedRevision=editor.inspect_project("show")["revision"])
+        self.asset.with_name("Ruyi_" + "c"*32 + ".blend").write_bytes(b"edited")
+        with self.assertRaisesRegex(ValueError, "motion_editor_inspect"):
+            editor.authorize(latest, self.hashes, self.home)
+
+
+for shared, parent in ((AdmissionTests, HyperLinkTests), (SharedProjectTests, EditorTests)):
+    for inherited in vars(parent):
+        if inherited.startswith("test_"):
+            setattr(shared, inherited, None)  # Only the fixtures are used here.
+del HyperLinkTests, EditorTests
+
+
+if __name__ == "__main__":
+    unittest.main()
