@@ -5,6 +5,7 @@ echo Ruyi Motion Engine 2.0 - online preparation for Windows x64
 echo Read README.md and RuyiMotion\NOTICE.md before use.
 echo Keep this window open. The first download needs about 32 GB.
 set "UV_HTTP_TIMEOUT=600"
+if not defined UV_HTTP_RETRIES set "UV_HTTP_RETRIES=10"
 set "UV_PYTHON_INSTALL_DIR=%~dp0tools\python"
 if not defined UV_CACHE_DIR set "UV_CACHE_DIR=%~dp0tools\cache\uv"
 set "UV_PYTHON_BIN_DIR=%~dp0tools\bin"
