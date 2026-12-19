@@ -1,4 +1,6 @@
 """The readings of a video: which pictures count, where a shot begins, how the camera shakes, and the file motion_follow reads."""
+import hashlib
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -228,6 +230,72 @@ class ReadingsTest(unittest.TestCase):
             self.assertEqual(cv2.imread(str(target)).shape[1], width)
             with self.assertRaisesRegex(ValueError, "these readings have the frames 0 to 36, not 37, 99"):
                 readings.sheet(path, file, target, [3, 37, 99])
+
+    def test_the_answer_is_drawn_over_the_reading(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(readings, "Reader", Stub):
+            folder = Path(tmp)
+            path, file, target, fitted = film(folder/"a.mp4", [walker(room(1), 20+8*k) for k in range(12)]), folder/"a.npz", folder/"a.png", folder/"drawn.npz"
+            readings.read(path, file, say=lambda *a, **kw: None)
+            marks = np.tile([W*.25, H*.5], (11, 33, 1))                       # Nothing was fitted for the last picture.
+            marks[:, 15] = W*.75, H*.5
+            good = dict(schema=readings.DRAWN, readings=hashlib.sha256(file.read_bytes()).hexdigest(), frames=np.arange(11.), marks=marks,
+                        nearer=np.zeros((11, 4, 2)), faces=np.zeros((11, 2)))
+            np.savez(fitted, **good)
+            readings.sheet(path, file, target, [5, 11])
+            plain = cv2.imread(str(target)).astype(int)
+            readings.sheet(path, file, target, [5, 11], fitted=fitted)
+            drawn, width = cv2.imread(str(target)).astype(int), plain.shape[1]//2
+            zoom = 900/H
+            spot = lambda x: drawn[int(H*.5*zoom), int(x*zoom)]               # noqa: E731
+            np.testing.assert_allclose(spot(W*.75), [0, 255, 255], atol=30)     # The left wrist is a yellow dot.
+            np.testing.assert_allclose(spot(W*.5), [0, 255, 255], atol=90)      # The line from the elbow to it.
+            changed = np.abs(drawn-plain).max(-1) > 40
+            self.assertGreater(changed[:, :width].sum(), 500)
+            self.assertFalse(changed[100:, width:].any(), "only the words not fitted stand in the last one")
+            for change, text in ((dict(readings="0"*64), "made from other readings"), (dict(schema="x"), "not the drawn.npz"), (dict(faces=np.zeros(3)), "damaged"),
+                                 (dict(marks=np.full((11, 33, 2), np.nan)), "damaged"), (dict(frames=np.array({}, object)), "not the drawn.npz")):
+                np.savez(fitted, **dict(good, **change))
+                with self.assertRaisesRegex(ValueError, "--fitted drawn.npz: .*"+text):
+                    readings.sheet(path, file, target, [5], fitted=fitted)
+            bare = io.BytesIO()
+            np.save(bare, np.zeros(3))
+            for wrong in (b"", b"no zip", bare.getvalue()):
+                fitted.write_bytes(wrong)
+                with self.assertRaisesRegex(ValueError, "not the drawn.npz"):
+                    readings.sheet(path, file, target, [5], fitted=fitted)
+
+    def test_readings_of_another_rate_are_looked_at_by_the_frames_of_the_take(self):
+        walls = [room(k) for k in range(2)]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(readings, "Reader", Stub):
+            path, file, target = film(Path(tmp)/"a.mp4", [walker(walls[k > 11], 20+8*(k % 12)) for k in range(24)]), Path(tmp)/"a.npz", Path(tmp)/"a.png"
+            readings.read(path, file, say=lambda *a, **kw: None)
+            with np.load(file) as data:
+                held = dict(data)
+            np.savez(file, **dict(held, fps=15., count=12, frames=held["frames"]/2, cuts=held["cuts"]//2))
+            width = round(W*900/H)
+            readings.sheet(path, file, target, [11, 12, 23])
+            tiles, walls = cv2.imread(str(target)).astype(int), [cv2.resize(wall, (width, 900)) for wall in walls]
+            near = [int(np.argmin([np.abs(tiles[:, k*width:(k+1)*width]-wall).mean() for wall in walls])) for k in range(3)]
+            self.assertEqual(near, [0, 1, 1])
+            with self.assertRaisesRegex(ValueError, "the frames 0 to 23, not 24"):
+                readings.sheet(path, file, target, [24])
+
+    def test_a_part_of_the_picture_can_be_enlarged(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(readings, "Reader", Stub):
+            wall = room(0)
+            path, file, target = film(Path(tmp)/"a.mp4", [walker(wall, 20+8*k) for k in range(8)]), Path(tmp)/"a.npz", Path(tmp)/"a.png"
+            readings.read(path, file, say=lambda *a, **kw: None)
+            x, y, w, h = W//2, H//4, W//4, H//2
+            readings.sheet(path, file, target, [0, 1], part=(x, y, w, h))
+            tiles = cv2.imread(str(target)).astype(int)
+            wide = tiles.shape[1]//2
+            self.assertEqual((tiles.shape[0], wide), (900, round(w*900/h)))
+            whole = cv2.resize(wall[y:y+h, x:x+w], (wide, 900), interpolation=cv2.INTER_CUBIC).astype(int)
+            other = cv2.resize(wall[:h, :w], (wide, 900), interpolation=cv2.INTER_CUBIC).astype(int)
+            self.assertLess(np.abs(tiles[:, :wide]-whole).mean(), .6*np.abs(tiles[:, :wide]-other).mean())
+            for part in ((0, 0, W+1, H), (-1, 0, 20, 20), (0, 0, 8, 8)):
+                with self.assertRaisesRegex(ValueError, "--part has to lie in the picture"):
+                    readings.sheet(path, file, target, [0], part=part)
 
     def test_cuts_before_the_start_are_not_in_this_part(self):
         walls = [room(k) for k in range(3)]

@@ -231,11 +231,30 @@ class CopyTests(unittest.TestCase):
                 body = [NAMES.index(n) for n in JOINTS]
                 self.assertLess(np.linalg.norm(uv-truth, axis=-1)[body].mean(), 8.)
 
+    def test_the_answer_is_drawn_where_the_picture_shows_it(self):
+        with np.load(self.home/"jobs"/("a"*32)/"drawn.npz") as data:
+            drawn = {key: data[key] for key in data.files}
+        self.assertEqual((str(drawn["schema"]), len(drawn["frames"])), (follow.DRAWN, sum(len(film.frames) for film in self.films)))
+        at = 0
+        for k, film in enumerate(self.films):
+            rows = slice(at, at+len(film.frames))
+            at = rows.stop
+            np.testing.assert_allclose(drawn["frames"][rows], np.asarray(film.frames)+30*k, atol=1e-5)
+            truth, _ = seen_by(film.tracks["posed_joints"][film.frames], CAMERA)
+            for name, mark in (("LeftHand", 15), ("RightHand", 16), ("LeftFoot", 27), ("RightFoot", 28)):
+                self.assertLess(np.median(np.linalg.norm(drawn["marks"][rows, mark]-truth[:, NAMES.index(name)], axis=-1)), 14., name)
+            # The numbers are the ones that a depth note takes, and the facing is told as a facing note takes it.
+            part = self.part(k)["posed_joints"][film.frames]
+            side = part[:, NAMES.index("LeftLeg")]-part[:, NAMES.index("RightLeg")]
+            turned = np.degrees(np.arctan2(-side[:, 2], side[:, 0]))
+            apart_ = (drawn["faces"][rows, 0]-turned-np.median(drawn["faces"][rows, 0]-turned)+180) % 360-180
+            self.assertLess(np.abs(apart_).max(), 3.)
+
     def test_the_receipt_names_every_file_and_passes_no_judgement(self):
         link_ = self.status["rlink"]
         self.assertEqual({(a["path"].split("/")[-1], a["type"], a["role"]) for a in link_["artifacts"]}, {
             ("motion.npz", "motion.clip", "master"), ("follow.json", "report", "metadata"), ("lens.json", "metadata", "metadata"),
-            ("solution.npz", "motion.solution", "metadata")})
+            ("solution.npz", "motion.solution", "metadata"), ("drawn.npz", "motion.drawn", "metadata")})
         master = next(a for a in link_["artifacts"] if a["role"] == "master")
         self.assertEqual((master["fidelity"], master["frames"], master["joints"]), ("contains_estimated_pose", 56, 77))
         self.assertEqual({c["name"]: c["status"] for c in link_["checks"]}, dict(follow_review="not_verified", artifact_integrity="passed"))
@@ -472,7 +491,9 @@ class NoteTests(unittest.TestCase):
         rows = follow.flip_rows(fit)
         self.assertEqual([(row["limb"], row["frame"], row["depthCm"] < -10) for row in rows], [("left-arm", 3, True), ("left-arm", 5, False)])
         self.assertTrue(all(abs(row["depthCm"]) > 2*row["pictureCm"] for row in rows))
-        follow.validate(dict(notes=[note for row in rows for note in row["notes"]]), 8)
+        for row in rows:
+            for note in row["notes"]:                                        # One of them is the answer, not all.
+                follow.validate(dict(notes=[note]), 8)
         fit.bridge()
         self.assertEqual(fit.flips(), [])
         np.testing.assert_allclose(fit.q[3:5], fit.q[:2], atol=1e-3)
@@ -503,6 +524,86 @@ class NoteTests(unittest.TestCase):
         self.assertFalse(fit.changed[0].any())
         self.assertTrue(fit.changed[1].all())
         np.testing.assert_allclose(fit.xy[0, 0, 13].numpy(), self.film.points[0, 0, 13, :2], atol=.01)
+
+    def test_a_back_that_is_read_as_a_front_is_asked_about(self):
+        film = Film(*authored(44, [dict(frame=k, pelvis=dict(yawDegrees=way)) for k, way in ((0, 0), (6, 0), (36, -250), (43, -250))]), outline=False)
+
+        def fit(*notes):
+            with tempfile.TemporaryDirectory() as tmp:
+                readings = follow.load(film.save(Path(tmp)/"readings.npz"))
+            return solver.Fit(follow.cut_out(readings, 0, notes), tuple(CAMERA.values()), (8., .5, .3, .25, .5))
+
+        truth = fit().way.numpy()
+        self.assertEqual(follow.turn_rows(fit()), [])
+        for k in range(20, 28):                                                  # Left for right and near for far, in every pass.
+            old = film.points[:, k].copy()
+            film.points[:, k] = old[:, solver.MIRROR]
+            film.points[:, k, :, 6] *= -1
+        self.assertGreater(solver._turned(fit().way.numpy()[26, 0]-truth[26, 0]), 120)
+        row, = follow.turn_rows(fit())
+        self.assertTrue(row["startFrame"] <= 22 and row["endFrame"] >= 28, row)
+        follow.validate(dict(notes=row["notes"]), 44)
+        self.assertLess(solver._turned(row["notes"][0]["pelvis"]-truth[row["frame"], 0]), 35)
+        # The note it offers is enough to turn the right way.
+        told = fit(*row["notes"])
+        self.assertLess(solver._turned(told.way.numpy()[:, 0]-truth[:, 0]).max(), 45)
+        self.assertFalse([r for r in follow.turn_rows(told) if r["startFrame"] <= row["frame"] < r["endFrame"]])
+
+    def test_notes_that_are_not_followed_are_named(self):
+        shot = self.told.shot
+        seen = follow.drawn(self.told)
+        at = seen["marks"][3, 15]
+        good = [dict(kind="facing", frame=3, pelvis=0, chest=0), dict(kind="points", frame=3, points=dict(leftWrist=at.tolist())),
+                dict(kind="depth", startFrame=2, endFrame=5, limb="left-arm", middle=float(seen["nearer"][3, 0, 0]), end=float(seen["nearer"][3, 0, 1]))]
+        bad = [dict(good[0], chest=40, why="seen"), dict(good[1], points=dict(leftWrist=[float(at[0])+60, float(at[1])])), dict(good[2], end=-.6)]
+        held = shot.notes
+        try:
+            shot.notes = good
+            self.assertEqual(follow.unmet_rows(shot, seen), [])
+            for note, word in zip(bad, ("chest 40 degrees", "left wrist", "-0.60 m")):
+                shot.notes = [note]
+                row, = follow.unmet_rows(shot, seen)
+                self.assertEqual((row["kind"], row["note"]), ("unmet-note", follow.plain(note)))
+                self.assertIn(word, row["text"])
+                self.assertTrue(0 <= row["startFrame"] <= row["frame"] < row["endFrame"] <= 8, row)
+        finally:
+            shot.notes = held
+
+    def test_an_earlier_answer_is_kept_but_where_facing_notes_turn_it_round(self):
+        film = Film(*authored(40, [dict(frame=0)]), outline=False)
+        for k in range(10, 30):                                                  # A back, read as a front.
+            film.points[:, k, :, 4] *= -1
+            film.points[:, k, :, 6] *= -1
+        with tempfile.TemporaryDirectory() as tmp:
+            readings = follow.load(film.save(Path(tmp)/"readings.npz"))
+        new = lambda *notes: solver.Fit(follow.cut_out(readings, 0, notes), tuple(CAMERA.values()), (8., .5, .3, .25, .5))  # noqa: E731
+        q = np.tile(solver.USUAL.numpy()+1, (40, 1))
+        before = solver.Answer(0, 40, {}, p=np.ones((40, 3)), root=np.zeros((40, 3)), q=q, camera=list(CAMERA.values()), proportions=[1]*5,
+                               contact=np.zeros((40, 2, 3)), grip=np.zeros((0, 2, 16)))
+        plain = new()
+        plain.go_on(before)                                                      # Nobody said which way: the earlier answer stands.
+        self.assertFalse(plain.anew.any())
+        np.testing.assert_allclose(plain.q.numpy(), q, atol=1e-5)
+        fit = new(*(dict(kind="facing", frame=k, pelvis=way, chest=way) for k, way in ((5, 0), (14, 180), (25, 180), (34, 0))))
+        fit.go_on(before)
+        self.assertTrue(fit.anew[14:26].all() and not fit.anew[:4].any() and not fit.anew[36:].any(), fit.anew)
+        np.testing.assert_allclose(fit.q.numpy()[~fit.anew], q[~fit.anew], atol=1e-5)
+        np.testing.assert_allclose(fit.p.numpy(), 1, atol=1e-5)
+        self.assertLess(np.abs(fit.root[:, 0]-fit.way[:, 0]).max(), 65)          # Also without a whole turn too many.
+        # A stretch that is kept keeps its own course, though the reading there wavers about half a turn away from it.
+        fit = new(dict(kind="facing", frame=25, pelvis=180, chest=180))
+        fit.way[:, 0] = torch.tensor([170., 190.]*8+[0.]*4+[180.]*10+[360.]*10)
+        fit.go_on(before)
+        self.assertEqual(solver.runs(fit.anew), [(16, 34)])
+        self.assertEqual(float(fit.root[:16, 0].diff().abs().max()), 0.)
+        self.assertEqual(fit.root[34:, 0].tolist(), [360.]*6)
+
+    def test_a_camera_that_went_elsewhere_is_named(self):
+        shot = self.told.shot
+        self.assertEqual(follow.camera_rows(shot, [500, 20, 0, 1, 3], [520, 21, 0, 1, 3]), [])
+        for after in ([620, 20, 0, 1, 3], [500, 15, 0, 1, 3], [500, 20, 9, 1, 3]):
+            row, = follow.camera_rows(shot, [500, 20, 0, 1, 3], after)
+            self.assertIn("was focalPixels 500, pitch 20.0, roll 0.0 before", row["text"])
 
     def between(self, *notes):
         """Eleven frames of which only the first, the sixth and the last have a picture of their own."""
@@ -550,7 +651,7 @@ class NoteTests(unittest.TestCase):
         self.assertLess(float(fit.hidden.max()), .1)
         answer = solver.Answer(0, 8, dict(effort="draft"), p=self.told.p, root=self.told.root, q=self.told.q, camera=fit.camera,
                                proportions=np.ones(5), contact=self.told.contact, grip=np.zeros((0, 2, 16)))
-        row, look = follow.examine(fit.shot, answer, {(side, part): np.zeros(8) for side in ("left", "right") for part in ("hand", "forearm")})
+        row, look, _ = follow.examine(fit.shot, answer, {(side, part): np.zeros(8) for side in ("left", "right") for part in ("hand", "forearm")})
         self.assertEqual((row["pictures"], row["picturesWithPerson"]), (8, 6))
         self.assertEqual([(r["startFrame"], r["endFrame"], r["pictures"]) for r in look if r["kind"] == "unseen"], [(3, 5, 2)])
         # A picture is settled by the places that somebody gives for it.
@@ -783,11 +884,11 @@ class ContractTests(unittest.TestCase):
         self.assertAlmostEqual(follow.minutes(340, 340, 1., 2, False)*60, 704, delta=120)
         shot = lambda n: type("Shot", (), dict(count=n, at=np.arange(n)))  # noqa: E731
         shots = {k: shot(340) for k in range(8)}
-        self.assertEqual(list(follow.planned(shots, [0, 1], 1., None, {})), [0, 1])
+        self.assertEqual(list(follow.planned(shots, [0, 1], 1., {0: 2, 1: 2}, {})), [0, 1])
         with self.assertRaisesRegex(ValueError, r"about \d+ minutes.*60 are possible.*shots=\[0, 1, 2, 3, 4\], then .*previous.* shots=\[5, 6, 7\].*draft"):
-            follow.planned(shots, list(shots), 1., None, {})
+            follow.planned(shots, list(shots), 1., dict.fromkeys(shots, 2), {})
         with self.assertRaisesRegex(ValueError, "Shot 0 alone takes about .*--start and --seconds"):
-            follow.planned({0: shot(3600)}, [0], 1., 3, {})
+            follow.planned({0: shot(3600)}, [0], 1., {0: 3}, {})
 
     def test_tool_is_advertised_and_runs_in_the_cpu_lane(self):
         facts, schema = link.capabilities(), plugin.TOOLS["motion_follow"]["inputSchema"]

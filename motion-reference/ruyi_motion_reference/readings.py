@@ -4,14 +4,17 @@ Writes what several passes of the pose reader see in every distinct picture. No 
 (ruyi.motion.readings.v1) is described in load() of kimodo/motion_follow.py.
 """
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import sys
+import zipfile
 
 import cv2
 import numpy as np
 
 SCHEMA = "ruyi.motion.readings.v1"
+DRAWN = "ruyi.motion.drawn.v1"                 # drawn.npz of a motion_follow job
 FPS = 30.                                      # the rate of a take; pictures may lie between two of its frames
 MIN_FRAMES, MAX_FRAMES, MAX_SHOTS = 3, 3600, 64  # what motion_follow takes
 PASSES = ("track", "static", "mirror", "near")
@@ -314,12 +317,43 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
 BONES = ((11, 13), (13, 15), (12, 14), (14, 16), (23, 25), (25, 27), (27, 31), (24, 26), (26, 28), (28, 32), (11, 12), (23, 24), (11, 23), (12, 24))
 
 
-def sheet(path, file, target, frames, height=900):
-    """The pictures of some frames side by side with what was read in them and a ruler in pixels, to take notes from."""
+LIMB_ENDS = ((11, 13, 15), (12, 14, 16), (23, 25, 27), (24, 26, 28))
+
+
+def answer(file, digest):
+    """Where motion_follow put the body in the pictures: drawn.npz of a job."""
+    said = f"--fitted {Path(file).name}: "
+    try:
+        with zipfile.ZipFile(file) as whole:
+            large = sum(row.file_size for row in whole.infolist())
+        require(large <= 64 << 20, said+"larger than any answer")
+        with np.load(file, allow_pickle=False) as data:
+            schema, readings = str(data["schema"]), str(data["readings"])
+            got = {key: np.asarray(data[key], float) for key in ("frames", "marks", "nearer", "faces")}
+    except (OSError, KeyError, EOFError, TypeError, ValueError, zipfile.BadZipFile) as error:
+        raise ValueError(said+f"not the drawn.npz of a motion_follow job ({type(error).__name__})") from None
+    require(schema == DRAWN, said+"not the drawn.npz of a motion_follow job")
+    require(readings == digest, said+"it was made from other readings")
+    n = len(got["frames"]) if got["frames"].ndim == 1 else 0
+    require(n and [got[key].shape for key in ("marks", "nearer", "faces")] == [(n, 33, 2), (n, 4, 2), (n, 2)]
+            and all(np.isfinite(value).all() for value in got.values()), said+"damaged")
+    return got
+
+
+def sheet(path, file, target, frames, height=900, fitted=None, part=None):
+    """The pictures of some frames side by side with what was read in them and a ruler in pixels, to take notes from.
+    With an answer of motion_follow: also where it put the body, how far the limbs reach towards the camera and the facing.
+    part: x, y, width and height in pixels of the part to enlarge. The ruler goes on counting the whole picture."""
+    if fitted is not None:
+        with open(file, "rb") as stream:
+            fitted = answer(fitted, hashlib.file_digest(stream, "sha256").hexdigest())
     with np.load(file) as data:
         require(str(data["schema"]) == SCHEMA, "Not a readings file")
-        at, points, start, crop = data["frames"], data["points"], float(data["start"]), data["crop"].tolist()
-        count, cuts = int(data["count"]), data["cuts"]
+        missing = [key for key in ("fps", "points", "start", "crop", "frames", "count", "cuts") if key not in data]
+        require(not missing, f"These readings do not say {', '.join(missing)}, so the pictures cannot be found. Read the video with this component")
+        # Frames are counted as a take counts them, 30 per second, whatever the file says.
+        rate, points, start, crop = FPS/float(data["fps"]), data["points"], float(data["start"]), data["crop"].tolist()
+        at, count, cuts = data["frames"]*rate, int(np.ceil(float(data["count"])*rate-1e-6)), np.unique(np.ceil(data["cuts"]*rate-1e-6))
     beyond = [f for f in frames if not 0 <= f < count]
     require(frames and not beyond, f"--frames: these readings have the frames 0 to {count-1}"+", not "*bool(beyond)+", ".join(f"{f:g}" for f in beyond))
     # What was read nearest to a frame, in the same shot.
@@ -334,21 +368,48 @@ def sheet(path, file, target, frames, height=900):
             break
     images.update((k, before[1]) for k in nearest if k not in images and before and before[0] > at[k]-1)
     require(len(images) == len(set(nearest)), "The video ends before these frames. Is it the one that was read?")
-    tiles = []
+    high, wide = images[nearest[0]].shape[:2]
+    left, top, across, down = part or (0, 0, wide, high)
+    require(0 <= left < left+across <= wide and 0 <= top < top+down <= high and min(across, down) >= 16,
+            f"--part has to lie in the picture of {wide} x {high} pixels and be 16 or more along each side")
+    require(len(frames)*min(height/down*across, 2400) <= 60000, "Fewer --frames at once, or a narrower --part: the sheet would be too wide")
+    tiles, corner = [], np.array([left, top])
     for f, k in sorted(zip(frames, nearest)):
-        zoom = height/images[k].shape[0]
-        tile = cv2.resize(images[k], None, fx=zoom, fy=zoom, interpolation=cv2.INTER_AREA if zoom < 1 else cv2.INTER_CUBIC)
-        middle = np.median(points[:, k], 0)*zoom
+        zoom = min(height/down, 2400/across)
+        tile = cv2.resize(images[k][top:top+down, left:left+across], None, fx=zoom, fy=zoom, interpolation=cv2.INTER_AREA if zoom < 1 else cv2.INTER_CUBIC)
+        middle = (np.median(points[:, k], 0)[:, :2]-corner)*zoom
         for a, b in BONES:
             # The person's own left is orange, the right is blue.
             colour = (0, 140, 255) if a % 2 and b % 2 else (255, 120, 0) if not a % 2 and not b % 2 else (200, 200, 200)
-            if np.isfinite(middle[[a, b], :2]).all():
-                cv2.line(tile, *(tuple(int(v) for v in middle[j, :2]) for j in (a, b)), colour, 2, cv2.LINE_AA)
-        for v in range(0, max(images[k].shape[:2]), 100):
-            cv2.putText(tile, str(v), (int(v*zoom)+2, height-4), cv2.FONT_HERSHEY_SIMPLEX, .4, (255, 255, 255), 1, cv2.LINE_AA)
-            cv2.putText(tile, str(v), (2, int(v*zoom)+12), cv2.FONT_HERSHEY_SIMPLEX, .4, (255, 255, 255), 1, cv2.LINE_AA)
-        cv2.putText(tile, f"frame {f:g}" + ("" if abs(at[k]-f) < .5 else f" (picture of {at[k]:.1f})"), (50, 34),
+            if np.isfinite(middle[[a, b]]).all():
+                cv2.line(tile, *(tuple(int(v) for v in np.clip(middle[j], -30000, 30000)) for j in (a, b)), colour, 2, cv2.LINE_AA)
+        turned = ""
+        if fitted is not None:
+            mine = int(np.abs(fitted["frames"]-at[k]).argmin())
+            if abs(fitted["frames"][mine]-at[k]) < .01:
+                places = np.clip((fitted["marks"][mine]-corner)*zoom, -30000, 30000)
+                for a, b in BONES:
+                    colour = (0, 255, 255) if a % 2 and b % 2 else (0, 255, 0) if not a % 2 and not b % 2 else (255, 255, 255)
+                    for shade, wide in (((0, 0, 0), 3), (colour, 1)):
+                        cv2.line(tile, *(tuple(int(v) for v in places[j]) for j in (a, b)), shade, wide, cv2.LINE_AA)
+                for ends, near in zip(LIMB_ENDS, fitted["nearer"][mine]):
+                    for j, v in zip(ends[1:], near):
+                        x, y = (int(v) for v in places[j])
+                        cv2.circle(tile, (x, y), 4, (0, 255, 255) if j % 2 else (0, 255, 0), -1, cv2.LINE_AA)
+                        for shade, wide in (((0, 0, 0), 3), ((255, 255, 255), 1)):
+                            cv2.putText(tile, f"{v:+.2f}", (x+7, y+4), cv2.FONT_HERSHEY_SIMPLEX, .45, shade, wide, cv2.LINE_AA)
+                turned = "pelvis {:.0f}  chest {:.0f}".format(*fitted["faces"][mine])
+            else:
+                turned = "not fitted"
+        step = next((v for v in (10, 20, 50, 100) if v*zoom >= 45), 100)
+        for v in range(-(-left//step)*step, left+across, step):
+            cv2.putText(tile, str(v), (int((v-left)*zoom)+2, tile.shape[0]-4), cv2.FONT_HERSHEY_SIMPLEX, .4, (255, 255, 255), 1, cv2.LINE_AA)
+        for v in range(-(-top//step)*step, top+down, step):
+            cv2.putText(tile, str(v), (2, int((v-top)*zoom)+12), cv2.FONT_HERSHEY_SIMPLEX, .4, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(tile, f"frame {f:g}" + ("" if abs(at[k]-f) < .5 else f" (still the picture of {at[k]:.1f})"), (50, 34),
                     cv2.FONT_HERSHEY_SIMPLEX, .8, (0, 255, 255), 2, cv2.LINE_AA)
+        if turned:
+            cv2.putText(tile, turned, (50, 62), cv2.FONT_HERSHEY_SIMPLEX, .65, (0, 255, 255), 2, cv2.LINE_AA)
         tiles.append(tile)
     done, code = cv2.imencode(Path(target).suffix or ".jpg", np.hstack(tiles))
     require(done, "The target has to end in .jpg or .png")
@@ -374,10 +435,14 @@ def main(arguments):
     for name in ("video", "readings", "target"):
         two.add_argument(name)
     two.add_argument("--frames", type=numbers, required=True, help="as motion_follow names them, e.g. 45,46,60")
+    two.add_argument("--fitted", help="jobs/<id>/drawn.npz of a motion_follow job: its answer is drawn in thin lines with dots, yellow for the person's own left and "
+                     "green for the right, over the thick orange and blue reading. The numbers are metres towards the camera, as middle and end of a depth note take them")
+    two.add_argument("--part", type=lambda text: [int(v) for v in numbers(text)], help="x,y,width,height in pixels: enlarge this part. The ruler still shows the pixels of the whole picture")
     asked = parser.parse_args(arguments)
     try:
         if asked.tool == "pictures":
-            sheet(asked.video, asked.readings, asked.target, asked.frames)
+            require(asked.part is None or len(asked.part) == 4, "--part needs x,y,width,height")
+            sheet(asked.video, asked.readings, asked.target, asked.frames, fitted=asked.fitted, part=asked.part)
             print(asked.target)
             return
         require(asked.crop is None or len(asked.crop) == 4 and min(asked.crop) >= 0 and min(asked.crop[2:]) >= 16, "crop needs x,y,width,height")

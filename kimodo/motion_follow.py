@@ -2,6 +2,7 @@
 import json
 
 SCHEMA_ID = "ruyi.motion.follow.v1"
+DRAWN = "ruyi.motion.drawn.v1"                # drawn.npz, read by the pictures command of motion-reference
 READINGS = "ruyi.motion.readings.v1"
 MAX_FRAMES, MAX_SHOTS, MIN_FRAMES = 3600, 64, 3
 MAX_CELLS = 320                               # of the outline along one side
@@ -41,7 +42,7 @@ NOTE = dict(type="object", additionalProperties=False, required=["kind"], proper
         "facing: the way pelvis and chest face at a frame. points: where joints are in the picture at a frame. sides: left and right "
         "were read right or changed. hand: a hand lies behind-back, on the belt, on the body or on the front-of-body. depth: elbow and "
         "wrist, or knee and ankle, stand before (+) or behind (-) the shoulder or hip. air: a foot is at least this high. stand: a foot "
-        "stands. sure: the reading of these joints is right, follow it. ignore: do not follow the reading of these limbs.")),
+        "stands still; where it turns or rolls, end the note and begin another one after it. sure: the reading of these joints is right, follow it. ignore: do not follow the reading of these limbs.")),
     frame=_number(0, MAX_FRAMES-1, kind="integer"), startFrame=_number(0, MAX_FRAMES-1, kind="integer"),
     endFrame=_number(1, MAX_FRAMES, "Exclusive", kind="integer"),
     side=_enum("left", "right", "both", description="The person's own left or right"),
@@ -367,7 +368,7 @@ def minutes(frames, pictures, effort, starts, going_on):
 
 def planned(shots, todo, effort, starts, known):
     """Minutes of every shot, and a refusal with a way to split the work where it would hold up the other CPU jobs too long."""
-    rows = {k: minutes(shots[k].count, len(shots[k].at), effort, starts or (1 if k in known else 2), k in known) for k in todo}
+    rows = {k: minutes(shots[k].count, len(shots[k].at), effort, starts[k], k in known) for k in todo}
     total = sum(rows.values())
     if total > MAX_MINUTES:
         long, parts = [k for k in todo if rows[k] > MAX_MINUTES], []
@@ -485,6 +486,11 @@ def _stretches(mask, at, gap=2.):
     return rows
 
 
+def _frame(shot, picture):
+    """The frame a picture is called by."""
+    return min(int(round(shot.at[picture])), shot.count-1)+shot.start
+
+
 def picture_rows(fit):
     """Joints that are far from where the passes agree to see them."""
     import numpy as np
@@ -494,7 +500,7 @@ def picture_rows(fit):
         wide = np.nan_to_num(off[:, j])*(weight[:, j] > 0)*(np.nan_to_num(fit.apart[:, j], nan=9.) < .15)
         for found in _stretches(wide > .22, shot.at):
             k = max(found, key=lambda i: wide[i])
-            frame, xy = int(round(shot.at[k]))+shot.start, np.linalg.inv(shot.steady[k])@[*fit.seen[k, j], 1.]
+            frame, xy = _frame(shot, k), np.linalg.inv(shot.steady[k])@[*fit.seen[k, j], 1.]
             spot = [round(float(v)) for v in xy[:2]/xy[2]]
             first, last = int(shot.at[found[0]])+shot.start, min(int(np.ceil(shot.at[found[-1]]))+shot.start+1, shot.end)
             rows.append(dict(
@@ -539,7 +545,7 @@ def depth_rows(fit):
             words = lambda v: f"{abs(v):.2f} m {'before' if v > 0 else 'behind'}"  # noqa: E731
             first, last = int(shot.at[found[0]])+shot.start, min(int(np.ceil(shot.at[found[-1]]))+shot.start+1, shot.end)
             rows.append(dict(
-                kind="depth", limb=name, frame=int(round(shot.at[k]))+shot.start, startFrame=first, endFrame=last, weight=.5*len(found),
+                kind="depth", limb=name, frame=_frame(shot, k), startFrame=first, endFrame=last, weight=.5*len(found),
                 text=f"The {side} {part} is {words(here[k, end])} the {'shoulder' if limb < 2 else 'hip'}, the reader says {words(middle[k, end])}. "
                      "Look which one is nearer to the camera. A depth note settles it.",
                 notes=[dict(kind="depth", startFrame=first, endFrame=last, limb=name,
@@ -560,13 +566,14 @@ def body_rows(fit, skin):
     window = lambda a, b: dict(startFrame=start+a, endFrame=start+b)  # noqa: E731
     for k, side in enumerate(("left", "right")):
         for row in solver.slides(soles[:, k]):
-            if row["metres"] < .01:
+            if row["metres"] < .02:
                 continue
             a, b = row["startFrame"], row["endFrame"]
             rows.append(dict(
                 kind="slide", side=side, frame=start+(a+b)//2, **window(a, b), metres=round(row["metres"], 3), weight=row["metres"]*40,
                 text=f"The {side} foot is on the floor and slides {row['metres']*100:.0f} cm. If it stands there, add a stand note; "
-                     "if it is in the air, an air note.", notes=[dict(kind="stand", side=side, **window(a, b))]))
+                     "if it is in the air, an air note.", notes=[dict(kind="stand", side=side, **window(a, b)),
+                                                            dict(kind="air", side=side, height=.03, **window(a, b))]))
         for a, b in solver.runs(head[:, k] > .015):
             rows.append(dict(kind="hand-in-head", side=side, frame=start+a+int(head[a:b, k].argmax()), **window(a, b), weight=3.,
                              metres=round(float(head[a:b, k].max()), 3), text=f"The {side} hand is {head[a:b, k].max()*100:.0f} cm inside the head or neck. "
@@ -585,7 +592,8 @@ def body_rows(fit, skin):
             if b-a >= 3:
                 rows.append(dict(kind="hidden-hand", side=side, frame=start+(a+b)//2, **window(a, b), weight=1.5,
                                  text=f"Nobody saw the {side} hand here, so it went behind the body. Say where it is: behind-back, on the belt, on the "
-                                      "body, or away from it with a depth note.", notes=[dict(kind="hand", side=side, place="behind-back", **window(a, b))]))
+                                      "body, or away from it with a depth note.", notes=[
+                                     dict(kind="hand", side=side, place=place, **window(a, b)) for place in ("behind-back", "belt", "body")]))
     for a, b in solver.runs(legs > .015):
         rows.append(dict(kind="leg-in-leg", frame=start+a+int(legs[a:b].argmax()), **window(a, b), metres=round(float(legs[a:b].max()), 3), weight=3.,
                          text=f"One leg is {legs[a:b].max()*100:.0f} cm inside the other. Look which one is nearer to the camera and say it with a depth note.",
@@ -599,6 +607,70 @@ def body_rows(fit, skin):
                               f"{way[1]} (0 to the camera, 90 to the right edge, 180 away). If the person faces another way, give a facing note.",
                          notes=[dict(kind="facing", frame=start+min((a+b)//2, fit.n-1), pelvis=way[0], chest=way[1])]))
     return rows
+
+
+def turn_rows(fit):
+    """Stretches in which the person may as well face another way: a back is often read as a front, by every pass."""
+    import numpy as np
+    start, at, rows = fit.shot.start, fit.shot.at, []
+    for found in _stretches(fit.surer.min(1) < 26, at):
+        if len(found) < 3:
+            continue
+        way = fit.way.numpy()[np.round(at[found]).astype(int).clip(0, fit.n-1)]
+        k = int(np.abs((fit.other[found]-way+180) % 360-180).sum(1).argmax())
+        taken, other = ([round(float((v+180) % 360-180)) for v in row] for row in (way[k], fit.other[found[k]]))
+        frame = _frame(fit.shot, found[k])
+        rows.append(dict(
+            kind="turn", frame=frame, startFrame=int(at[found[0]])+start,
+            endFrame=min(int(np.ceil(at[found[-1]]))+start+1, fit.shot.end), weight=5.+.1*len(found),
+            text=f"The reading allows two ways to face here. Taken: pelvis {taken[0]} and chest {taken[1]} degrees (0 to the camera, 90 to the right edge, 180 "
+                 f"away). The other: about {other[0]} and {other[1]}. Look whether the picture shows the chest or the back. If it is the other way, say with a "
+                 "facing note how the person stands, and with more of them at the start and the end of the turn. Do this before any note on arms or legs.",
+            notes=[dict(kind="facing", frame=frame, pelvis=other[0], chest=other[1])]))
+    return rows
+
+
+def unmet_rows(shot, seen):
+    """Notes that the answer does not follow. seen: the answer in the pictures, see drawn."""
+    import numpy as np
+    from motion_follow_solve import POINTS as MARK
+    rows = []
+
+    def add(note, frame, text, weight, **more):
+        a, b = max(note.get("startFrame", frame), shot.start), min(note.get("endFrame", frame+1), shot.end)
+        rows.append(dict(
+            kind="unmet-note", frame=min(max(frame, a), b-1), startFrame=a, endFrame=b, weight=weight, note=plain(note), **more,
+            text=text+" Look whether the note is right, also against the other notes near it. If it is, say the same on the pictures before and after it."))
+    for note in shot.noted("facing"):
+        way = seen["faces"][shot.nearest(note["frame"])]
+        off = [abs((float(v)-note[part]+180) % 360-180) for v, part in zip(way, ("pelvis", "chest"))]
+        if max(off) > 20:
+            add(note, note["frame"], "The facing note is not met: asked for pelvis {:.0f} and chest {:.0f} degrees, the answer has {:.0f} and {:.0f}.".format(
+                note["pelvis"], note["chest"], *way), 4.+max(off)/60)
+    for note in shot.noted("points"):
+        k = shot.nearest(note["frame"])
+        for name, xy in note["points"].items():
+            off = float(np.linalg.norm(seen["marks"][k, MARK[name]]-xy))/shot.trunk
+            if off > .15:
+                add(note, note["frame"], f"The {_words(name)} is {off*100:.0f} % of the trunk's length away from the place in the points note.", 3.+off, joint=name)
+    for note in shot.noted("depth"):
+        inside = np.flatnonzero(shot.shown(note))
+        near = seen["nearer"][inside, LIMBS.index(note["limb"])]
+        off = np.abs(near-[note["middle"], note["end"]]).max(1)
+        if off.mean() > .12:
+            k = int(off.argmax())
+            add(note, _frame(shot, inside[k]), "The depth note for the {} is not met: asked for {:+.2f} and {:+.2f} m, the answer has "
+                "{:+.2f} and {:+.2f} there.".format(note["limb"].replace("-", " "), note["middle"], note["end"], *near[k]), 3.+float(off.mean()), limb=note["limb"])
+    return rows
+
+
+def camera_rows(shot, before, after):
+    """A camera that went elsewhere when a shot was fitted again. The earlier answer is as good a witness as the new one."""
+    if abs(after[0]/before[0]-1) < .12 and max(abs(after[1]-before[1]), abs(after[2]-before[2])) < 3:
+        return []
+    return [dict(kind="camera", shot=shot.number, frame=shot.start, startFrame=shot.start, endFrame=shot.end, weight=4.5,
+                 text=f"The camera of this shot was focalPixels {before[0]:.0f}, pitch {before[1]:.1f}, roll {before[2]:.1f} before and is {after[0]:.0f}, {after[1]:.1f}, {after[2]:.1f} now. Only one can be "
+                      "right. Compare upright edges and the floor in the picture, or the size of the person at both ends of a walk, and give the right one in cameras.")]
 
 
 def flip_rows(fit):
@@ -689,8 +761,26 @@ def doubt_rows(shot, doubts):
     return rows
 
 
+def drawn(fit):
+    """The answer as every picture would show it: the places of the 33 marks in pixels, how far elbow and wrist or knee and
+    ankle are from the shoulder or hip towards the camera, and the way pelvis and chest face. Both in the terms of the notes."""
+    import numpy as np
+    import torch
+    import motion_follow_solve as solver
+    with torch.no_grad():
+        world, xyz = solver.pose(fit.p, fit.root, fit.q, fit.size)
+        marks = solver.project(fit.picked(solver.SPOTS(world, xyz)), fit.camera, fit.middle).numpy()
+        xyz = fit.picked(xyz).numpy()
+    back = np.einsum("kij,kmj->kmi", np.linalg.inv(fit.shot.steady), np.concatenate([marks, np.ones_like(marks[..., :1])], -1))
+    chains = [arm[1:] for arm in solver.ARMS]+[leg[:3] for leg in solver.LEGS]
+    nearer = np.stack([xyz[:, chain[1:], 2]-xyz[:, chain[:1], 2] for chain in chains], 1)
+    across = np.stack([xyz[:, a]-xyz[:, b] for a, b in ((solver.LEGS[0][0], solver.LEGS[1][0]), (solver.ARMS[0][1], solver.ARMS[1][1]))], 1)
+    return dict(frames=fit.shot.at+fit.shot.start, marks=back[..., :2]/back[..., 2:], nearer=nearer,
+                faces=np.degrees(np.arctan2(-across[..., 2], across[..., 0])))
+
+
 def examine(shot, answer, skin):
-    """Everything the report says about one shot, from its answer alone."""
+    """Everything the report says about one shot, from its answer alone, and where the answer is in the pictures."""
     import numpy as np
     import torch
     import motion_follow_solve as solver
@@ -704,8 +794,12 @@ def examine(shot, answer, skin):
     moves = move_rows(shot, facts.pop("moves", ()))
     flips = [row for row in flip_rows(fit) if not any(
         move["limb"] == row["limb"] and move["startFrame"] <= row["frame"] <= move["endFrame"] for move in moves)]
-    rows = (unseen_rows(shot)+picture_rows(fit)+depth_rows(fit)+body_rows(fit, skin)+moves+flips+idle_rows(shot, answer.camera)
+    rows = (unseen_rows(shot)+picture_rows(fit)+depth_rows(fit)+body_rows(fit, skin)+turn_rows(fit)+moves+flips+idle_rows(shot, answer.camera)
             + doubt_rows(shot, facts.pop("doubts", ())))
+    seen = drawn(fit)
+    unmet = unmet_rows(shot, seen)
+    given = {(row["joint"], shot.nearest(row["frame"])) for row in unmet if "joint" in row}
+    rows = [row for row in rows if row["kind"] != "picture" or (row["joint"], shot.nearest(row["frame"])) not in given]+unmet
     for row in rows:
         row["shot"] = shot.number
     total = sum(parts.values())
@@ -714,7 +808,7 @@ def examine(shot, answer, skin):
                 costPerFrame=round(total/shot.count, 2), parts=parts, offPicturePercentOfTrunk=round(float(np.nanmedian(off))*100, 1),
                 slidesCm=round(slid, 1), deepestCrossingCm=round(deep, 1), notes=len(shot.notes),
                 camera=dict(zip(CAMERA, (round(float(v), 3) for v in answer.camera))),
-                proportions=dict(zip(solver.PROPORTIONS, (round(float(v), 3) for v in answer.proportions))), **facts), rows
+                proportions=dict(zip(solver.PROPORTIONS, (round(float(v), 3) for v in answer.proportions))), **facts), rows, seen
 
 
 def asked_for(args, number, shot):
@@ -756,18 +850,22 @@ def follow(job, args, progress):
     shots = {k: cut_out(readings, k, row["notes"]) for k, row in asked.items()}
     used = [note for row in asked.values() for note in row["notes"]]
     unused = [note for note in map(plain, args.get("notes", ())) if note not in used]
-    starts, effort = args.get("starts", 1 if draft else None), DRAFT if draft else 1.
+    effort = DRAFT if draft else 1.
+    starts = {k: args.get("starts", 1 if draft or k in answers else 2) for k in todo}
     gone = let_go({k: before[k] for k in todo if k in before}, dict(args, notes=[note for note in args.get("notes", ()) if plain(note) in used]))
     plan = planned(shots, todo, effort, starts, answers)
     left = lambda turn: f"about {max(1, round(sum(list(plan.values())[turn-1:])))} min left"  # noqa: E731
     if todo:
         progress(f"{len(todo)} shot{'s' if len(todo) > 1 else ''} to fit, {left(1)}. Other CPU jobs wait meanwhile")
+    cameras = []
     for turn, k in enumerate(todo, 1):
         say = lambda text: progress(f"shot {k} ({turn} of {len(todo)}, {left(turn)}): {text}")  # noqa: B023, E731
         began, earlier = time.monotonic(), answers.get(k)
-        _, answers[k] = solver.solve(shots[k], asked[k]["camera"], starts=starts or (1 if earlier else 2), effort=effort, before=earlier,
+        _, answers[k] = solver.solve(shots[k], asked[k]["camera"], starts=starts[k], effort=effort, before=earlier,
                                      proportions=asked[k]["proportions"], say=say, tick=getattr(progress, "check_cancel", lambda: None))
         answers[k].facts.update(effort="draft" if draft else "final", seconds=round(time.monotonic()-began, 1))
+        if earlier:
+            cameras += camera_rows(shots[k], earlier.camera, answers[k].camera)
     progress("joining the shots")
     turned, places, lens = joined(answers, shots)
     sk = skeleton(77)
@@ -779,13 +877,16 @@ def follow(job, args, progress):
     values = arrays(job/"motion.npz")
     progress("looking for frames worth a look")
     skin = {key: depth for key, (depth, _) in motion_surface.depths(values["global_rot_mats"], values["posed_joints"]).items()}
-    rows, look, at = [], [], 0
+    rows, look, places_seen, at = [], cameras, [], 0
     for k in sorted(answers):
         count = shots[k].count
-        row, found = examine(shots[k], answers[k], {key: depth[at:at+count] for key, depth in skin.items()})
+        row, found, seen = examine(shots[k], answers[k], {key: depth[at:at+count] for key, depth in skin.items()})
         rows.append(dict(row, takeStart=at, fitted=k in todo))
         at += count
         look += found
+        places_seen.append(seen)
+    np.savez_compressed(job/"drawn.npz", schema=DRAWN, readings=digest, size=np.array(readings["size"]),
+                        **{key: np.concatenate([row[key] for row in places_seen]).astype(np.float32) for key in places_seen[0]})
     look.sort(key=lambda row: -row.pop("weight"))
     extra = dict(minutesEstimated=round(sum(plan.values()), 1), **{key: value for key, value in dict(
         notesNoLongerGiven=gone, notFitted=left_over, notesNotUsed=unused).items() if value})
@@ -799,6 +900,6 @@ def follow(job, args, progress):
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "
                       "notes is always the whole list. " if gone else "")
-                + "Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
+                + "The notes of a row are possible answers, take the one that the picture shows. Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
                      else ", which is not the take's own count because shots were left out. takeStart says where a shot begins in motion.npz.")
-                + " Look at those pictures, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json.")
+                + " Look at those pictures, with --fitted jobs/<id>/drawn.npz the answer is drawn into them, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json.")

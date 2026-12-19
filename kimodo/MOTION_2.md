@@ -843,14 +843,14 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 ```
 
 - 帧号按读数计，每秒 30 帧，从 0 起，`endFrame` 不含在内。`shots` 只拟合列出的镜头。
-- `notes` 每次都是完整清单。带 `previous` 时也一样，漏掉的旧备注不再算数，结果的 `notesNoLongerGiven` 会列出它们。备注、镜头参数和体型都没变的镜头沿用上一轮的姿势；上一轮是草稿而这次是 `final` 时重算。沿用的镜头在 `motion.npz` 里的位置和朝向接着前一个镜头：前一个重算后停在别处或转了身，它也整体跟着移动、转向，姿势不变。给了 `shots` 就只拟合列出的镜头，其他的原样沿用（草稿仍是草稿）；其中备注、镜头参数或体型已经改过的列在 `notFitted`，这次没用上的备注列在 `notesNotUsed`。
+- `notes` 每次都是完整清单。带 `previous` 时也一样，漏掉的旧备注不再算数，结果的 `notesNoLongerGiven` 会列出它们。备注、镜头参数和体型都没变的镜头沿用上一轮的姿势；上一轮是草稿而这次是 `final` 时重算。新的 `facing` 与上一轮的朝向差 60° 以上时，那几帧会重新站起来再拟合，其余沿用上一轮的姿势。沿用的镜头在 `motion.npz` 里的位置和朝向接着前一个镜头：前一个重算后停在别处或转了身，它也整体跟着移动、转向，姿势不变。给了 `shots` 就只拟合列出的镜头，其他的原样沿用（草稿仍是草稿）；其中备注、镜头参数或体型已经改过的列在 `notFitted`，这次没用上的备注列在 `notesNotUsed`。
 - 备注写的帧若落在两张画面之间，就用镜头里最近的一张。`points` 的像素以读视频时的画面为准，用过 `--crop` 就是裁下来那一块的像素，`pictures` 命令画出的刻度也是它。同一只脚在同一帧不能既 `stand` 又 `air`。
-- 进度的第一行和结果的 `minutesEstimated` 给出预计分钟数，按一个空闲的核心估计。拟合占着 CPU 通道，其他 CPU 作业要等它。预计超过 60 分钟的请求会被拒绝，并列出每一批的 `shots`，照着提交即可，后一批用前一批的 `previous`。
+- 进度的开头和结果的 `minutesEstimated` 给出预计分钟数，按一个空闲的核心估计。拟合占着 CPU 通道，其他 CPU 作业要等它。预计超过 60 分钟的请求会被拒绝，并列出每一批的 `shots`，照着提交即可，后一批用前一批的 `previous`。
 - 一个镜头至少要有三分之一的画面能看到肩和髋，并且不少于三张（画面总共不到三张时要全部看得到），否则拒绝。
 - `cameras` 的一行不写 `shot` 时用于所有没有单独一行的镜头。给出的值基本不动，没给的由引擎求。`pitch` 大于 0 是镜头朝上看，`height` 和 `distance` 的单位是米。
-- 备注有九种。`facing` 某一帧骨盆和胸口的朝向，`points` 关节在画面里的真实位置，`sides` 左右读数是否对调，`hand` 手在背后、腰带、身上或身前，`depth` 肘膝和腕踝比肩髋离镜头近多少米，`air` 脚离地至少多高，`stand` 脚站住，`sure` 读数是对的、必须跟上，`ignore` 这段不看这条手脚。
-- `motion.npz` 是普通主件，可以交给 `motion_compose`。`lens.json` 给 `acceptance/film.py --lens` 用，拍出与原视频相同的画面。`follow.json` 是完整报告，`solution.npz` 给下一轮的 `previous` 用。
-- `look` 的种类：`picture` 姿势与画面读数不符，`depth` 前后与读数不符，`either-way` 两次起步的答案前后不同，`flip` 手脚一帧之内忽近忽远，`fast-depth` 手脚几帧内冲向镜头又收回（`kept` 说明保留了还是抹平了），`unseen` 一段画面没读到人、动作是补出来的（给那张画面写了 `points` 就不再列出），`note-without-effect` 没起作用的备注，`slide` 脚滑，`hand-in-body`、`hand-in-head`、`leg-in-leg` 穿模，`hidden-hand` 没人看见的手，`sides` 左右被换回。除 `unseen` 和 `note-without-effect` 外，每条都附可以照抄的备注。
+- 备注有九种。`facing` 某一帧骨盆和胸口的朝向，`points` 关节在画面里的真实位置，`sides` 左右读数是否对调，`hand` 手在背后、腰带、身上或身前，`depth` 肘膝和腕踝比肩髋离镜头近多少米，`air` 脚离地至少多高，`stand` 脚站住不动（脚要转或碾的那几帧不写，转完另写一条），`sure` 读数是对的、必须跟上，`ignore` 这段不看这条手脚。
+- `motion.npz` 是普通主件，可以交给 `motion_compose`。`lens.json` 给 `acceptance/film.py --lens` 用，拍出与原视频相同的画面。`follow.json` 是完整报告，`solution.npz` 给下一轮的 `previous` 用，`drawn.npz` 给 `pictures` 命令的 `--fitted` 用，把拟合结果画到原画面上。
+- `look` 的种类：`turn` 这里可能朝着另一个方向（背面常被读成正面，先看这条），`picture` 姿势与画面读数不符，`depth` 前后与读数不符，`either-way` 两次起步的答案前后不同，`flip` 手脚一帧之内忽近忽远，`fast-depth` 手脚几帧内冲向镜头又收回（`kept` 说明保留了还是抹平了），`unseen` 一段画面没读到人、动作是补出来的（给那张画面写了 `points` 就不再列出），`note-without-effect` 没起作用的备注，`slide` 脚滑，`hand-in-body`、`hand-in-head`、`leg-in-leg` 穿模，`hidden-hand` 没人看见的手，`sides` 左右被换回。`unmet-note` 写了 `facing`、`points` 或 `depth` 备注但答案没做到，`camera` 重新拟合后镜头参数跑到了别处。`look` 按要紧程度排列，`follow.json` 里最多 200 条，`lookCount` 是总数；先改前面的，后面几条常随之消失。除 `unseen`、`note-without-effect`、`unmet-note` 和 `camera` 外，每条都附备注，照画面挑一条抄，多条是互相排斥的备选，不要全抄。
 - 报告不评判像不像。回执里的 `follow_review` 一直是 `not_verified`，要由人或 Agent 把成片与原视频并排看过。
 - 单个镜头的深度只能估计。焦距和仰角不给也能求，手脚的前后误差会大几倍。镜头跟拍、推拉和多人画面不适用。
 

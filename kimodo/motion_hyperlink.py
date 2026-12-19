@@ -335,7 +335,7 @@ def outputs(operation, args, result):
         if bakes(operation, args):
             yield from ("skeleton.json", "source.fbx", "full.blend")
     elif operation == "motion_follow":
-        yield from ("motion.npz", "follow.json", "lens.json", "solution.npz")
+        yield from ("motion.npz", "follow.json", "lens.json", "solution.npz", "drawn.npz")
     elif operation in ("motion_editor_import", "motion_editor_playback"):
         yield "editor.json"
     elif operation == "motion_analyze":
@@ -356,6 +356,8 @@ def kind(name, args):
         return "motion.clip", "master"
     if name == "solution.npz":
         return "motion.solution", "metadata"
+    if name == "drawn.npz":
+        return "motion.drawn", "metadata"
     if name == "full.blend":
         return "blender", "export"
     if name == "animation.blend":

@@ -345,7 +345,8 @@ def facing(points, at, pitch, trunk, told):
 
     points: passes x pictures x 33 x 7. told: rows of frame, pelvis, chest from somebody who looked.
     Per part: the way in degrees per picture (0 to the camera, 90 to the right edge of the picture), which readings have
-    left and right changed, and which have no useful depth.
+    left and right changed, which have no useful depth, the best way through every picture that faces somewhere else
+    altogether, and how much more that one costs.
     """
     hint, grid, rows = level(points[..., 4:7], pitch), np.arange(-180, 180, 5.), []
     count, gaps = points.shape[1], np.diff(at)
@@ -360,21 +361,29 @@ def facing(points, at, pitch, trunk, told):
             cost += np.where(np.isnan(e), 5., e)/len(read)*4
         for row in told:
             cost[int(np.abs(at-row["frame"]).argmin())] += (_turned(grid-row[("pelvis", "chest")[part]])/5)**2
-        apart, total, back = _turned(grid-grid[:, None]), cost[0].copy(), []
+        apart, total, back, passed = _turned(grid-grid[:, None]), cost[0].copy(), [], [cost[0]]
         for t in range(1, count):
             step = total[None]+(apart/(14*gaps[t-1]+6))**2*1.5
             best = step.argmin(1)
             back.append(best)
             total = step[np.arange(len(grid)), best]+cost[t]
+            passed.append(total)
         way = [int(total.argmin())]
         for best in back[::-1]:
             way.append(int(best[way[-1]]))
         way = blurred(np.degrees(np.unwrap(np.radians(grid[np.array(way[::-1])]))))
+        # What the best way through every direction of every picture costs: from the start to it, and from it to the end.
+        ahead = np.zeros(len(grid))
+        for t in range(count-1, 0, -1):
+            ahead = ((ahead+cost[t])[None]+(apart/(14*gaps[t-1]+6))**2*1.5).min(1)
+            passed[t-1] = passed[t-1]+ahead
+        passed = np.where(_turned(grid[None]-way[:, None]) > 100, np.array(passed), np.inf)
+        other, more = grid[passed.argmin(1)], passed.min(1)-total.min()
         # Left and right are judged by the picture, where they lie beside each other; depth by the angle.
         flat = points[..., i, 0]-points[..., j, 0]
         side = np.cos(np.radians(way))[None]
         changed = np.where(np.abs(side) > .2, np.sign(flat) != np.sign(side), _turned(read-way) > 90) & (np.abs(flat) > .04*trunk)
-        rows.append((way, changed, _turned(np.where(changed, read+180, read)-way) > 55))
+        rows.append((way, changed, _turned(np.where(changed, read+180, read)-way) > 55, other, more))
     return rows
 
 
@@ -486,13 +495,15 @@ class Fit:
 
     def _read(self, pitch):
         shot, points = self.shot, self.shot.points.copy()
-        (hips, legs, hips_bad), (chest, arms, chest_bad) = facing(points, shot.at+shot.start, pitch, shot.trunk, shot.noted("facing"))
+        (hips, legs, hips_bad, *hips_other), (chest, arms, chest_bad, *chest_other) = facing(points, shot.at+shot.start, pitch, shot.trunk, shot.noted("facing"))
         for note in shot.noted("sides"):
             inside = shot.shown(note)
             for part, changed in (("arms", arms), ("legs", legs)):
                 if note.get("part", "both") in (part, "both"):
                     changed[:, inside] = note["reading"] == "changed"
         self.changed = np.stack([arms, legs])
+        # Pelvis and chest of the second best answer, and what it costs more. Pictures x 2.
+        self.other, self.surer = (np.stack(row, 1) for row in zip(hips_other, chest_other))
         chest = chest+360*np.round((hips-chest)/360)
         over = chest-hips-np.clip(chest-hips, -55, 55)
         hips, chest = hips+over/2, chest-over/2
@@ -647,6 +658,22 @@ class Fit:
         lean = frames(np.clip(np.degrees(np.arctan2(lean[:, 0]*np.sin(ahead)+lean[:, 2]*np.cos(ahead), lean[:, 1])), -15, 70))
         root[:, 1], q[:, column("lean")], q[:, column("nod")] = lean*.35, lean*.65, -lean*.4
         self.p, self.root, self.q = map(tensor, (p, root, q))
+
+    def go_on(self, before):
+        """The pose of an earlier answer. Where facing notes turn the body far round it stands up anew, as small steps do not
+        get it there, with a few frames on each side."""
+        p, root, q = (np.array(getattr(before, key), float) for key in ("p", "root", "q"))
+        way, spots = self.way[:, 0].numpy(), [note["frame"]-self.shot.start for note in self.shot.noted("facing")]
+        anew = np.zeros(self.n, bool)
+        for a, b in runs(_turned(root[:, 0]-way) > 60):
+            if any(a-8 <= k < b+8 for k in spots):
+                anew[max(0, a-4):b+4] = True
+        if anew.any():
+            for a, b in runs(~anew):                             # Whole turns, the same for all frames of a stretch that is kept.
+                root[a:b, 0] += 360*np.round(np.median(way[a:b]-root[a:b, 0])/360)
+            for mine, usual in ((root, self.root), (q, self.q)):
+                mine[anew] = usual.numpy()[anew]
+        self.p, self.root, self.q, self.anew = tensor(p), tensor(root), tensor(q), anew
 
     # -- the cost
 
@@ -1324,7 +1351,7 @@ def solve(shot, known, *, starts=2, effort=1., before=None, proportions=None, sa
             camera = [known.get(key, float(v)) for key, v in zip(CAMERA, before.camera)]
         fit = Fit(shot, camera, spread, size, tick)
         if name == "earlier answer":
-            fit.p, fit.root, fit.q = map(tensor, (before.p, before.root, before.q))
+            fit.go_on(before)
             fit.stand()
             fit.run(times(300), rate=.8, size=size is None)
             fit.search(rounds=times(140))

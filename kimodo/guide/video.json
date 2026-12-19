@@ -16,16 +16,16 @@
     },
     {
       "id": "draft-first",
-      "do": "第一遍用 effort=draft，长片先用 shots 挑一个镜头；第一行进度会报预计分钟数，这期间其他 CPU 作业要等，估计太久的会被拒绝，并告诉你怎么分批。知道拍摄参数就写进 cameras：focalPixels 和 pitch 最有用，pitch 大于 0 是镜头朝上看。没有就不写，引擎一起求。",
+      "do": "第一遍用 effort=draft，长片先用 shots 挑一个镜头；进度的开头会报预计分钟数，这期间其他 CPU 作业要等，估计太久的会被拒绝，并告诉你怎么分批。知道拍摄参数就写进 cameras：focalPixels 和 pitch 最有用，pitch 大于 0 是镜头朝上看。没有就不写，引擎一起求。",
       "why": "草稿花不到一半时间，足够看出哪里缺备注。镜头仰角和焦距猜错时，人离镜头的远近和腿的前后会跟着错，画面上却看不出来。",
-      "check": "看 shots 里每个镜头的 offPicturePercentOfTrunk 和 camera：同一台机位的镜头，焦距和仰角应当相近，差得多就挑最可信的写进 cameras。",
+      "check": "看 shots 里每个镜头的 offPicturePercentOfTrunk 和 camera：同一台机位、同样景别的镜头，焦距和仰角应当相近；换了机位或景别，差得多是正常的，不要硬改成一样。拿不准时看画面里的竖直边线和地面，再决定写不写进 cameras。look 里的 camera 表示重算后镜头参数跑了，把对的那组写进 cameras 固定住。",
       "numbers": "实测 9 帧的镜头：给出焦距和仰角、再补一条必要的备注，姿势与逐帧审过的版本平均差 1 厘米左右；不给镜头参数，差 3 到 9 厘米。"
     },
     {
       "id": "the-loop",
-      "do": "按轮次做：提交，读 result.look，用 python -m ruyi_motion_reference pictures 视频 readings.npz 看图.jpg --frames 45,46 打开点名的帧，写备注，把上一轮的 jobs/<id>/solution.npz 填进 previous 再提交。notes 每次都要交完整的清单：上一轮的备注也要带上，漏掉的不再算数，结果里的 notesNoLongerGiven 会列出来。只想重算几个镜头就写 shots，notFitted 会点名那些备注已改却没重算的。备注没变的镜头沿用；上一轮是草稿、这次要 final 的会重算。",
-      "avoid": "只提交新写的几条备注。只盯 cost。读数错的地方，cost 低反而说明照着错的做了。",
-      "check": "每条 look 都要看过原画面再决定。最后把成片和原视频用同一个镜头并排看，以眼睛为准。"
+      "do": "按轮次做：提交，读 result.look，用 python -m ruyi_motion_reference pictures 视频 readings.npz 看图.jpg --frames 45,46 --fitted jobs/<id>/drawn.npz 打开点名的帧，写备注，把上一轮的 jobs/<id>/solution.npz 填进 previous 再提交。notes 每次都要交完整的清单：上一轮的备注也要带上，漏掉的不再算数，结果里的 notesNoLongerGiven 会列出来。只想重算几个镜头就写 shots，notFitted 会点名那些备注已改却没重算的。备注没变的镜头沿用；上一轮是草稿、这次要 final 的会重算。",
+      "avoid": "只提交新写的几条备注。把 look 附的备注不看图就全抄上：一条 look 附几条时是备选，最多选一条。只盯 cost。读数错的地方，cost 低反而说明照着错的做了。",
+      "check": "look 按要紧程度排，从前往后处理；同一段里几条互相矛盾时，先解决朝向和左右，其他的多半随之消失。每条 look 都要看过原画面再决定。unmet-note 表示备注写了没做到，先查它和旁边的备注是否矛盾。图上粗线是读数，细线带圆点是拟合；先看左上角的骨盆和胸口朝向，看得到后背却写着 0 附近，就是转身认反了，先写 facing 再管手脚。圆点旁的数字是离镜头近多少米，和 depth 备注同义。量位置时加 --part x,y,宽,高 放大。图上写着 still the picture of 的是重复画面，别照着它改。最后把成片和原视频用同一个镜头并排看，以眼睛为准。"
     },
     {
       "id": "reading-or-fit",
@@ -47,12 +47,12 @@
     },
     {
       "id": "turns",
-      "do": "转身和背对镜头时，检测器常把背当成胸、左右对调。看到 sides 提示就核对朝向：不对就在转身的开头、中间、结尾各写一条 facing，pelvis 和 chest 分开给。0 朝镜头，90 朝画面右边，180 背对。朝向对、只是左右判错，用 sides。",
+      "do": "转身和背对镜头时，检测器常把背当成胸、左右对调。看到 turn 或 sides 提示就核对朝向，turn 要先处理：不对就在转身的开头、中间、结尾各写一条 facing，pelvis 和 chest 分开给。0 朝镜头，90 朝画面右边，180 背对。朝向对、只是左右判错，用 sides。",
       "check": "重新拟合后，sides 提示里写的朝向应当和画面一致；再看成片，转身要一路连着转，没有一帧突然翻面。"
     },
     {
       "id": "feet",
-      "do": "脚的状态只有两种：站住或离地。look 说 slide 时看图：站着写 stand，抬着写 air 并给出至少多高。小跳和踮步最容易被压在地上，用 air。",
+      "do": "脚的状态只有两种：站住或离地。look 说 slide 时看图：站着写 stand，抬着写 air 并给出至少多高。stand 会把整只脚钉住，脚跟着身体转或碾地的那几帧不要写，转之前一条、转之后一条，否则会挡住转身。小跳和踮步最容易被压在地上，用 air。",
       "check": "改完看 slidesCm 是否归零，再看落地那一帧有没有顿一下。"
     },
     {
