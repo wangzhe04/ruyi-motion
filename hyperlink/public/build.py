@@ -67,10 +67,10 @@ def build(out, workbench, motion, asr, host_source):
                  "RuyiMotion/motion_time_suggestion.py","RuyiMotion/motion_step.py",
                  "RuyiMotion/motion_queue.py","RuyiMotion/motion_footprint.py","RuyiMotion/motion_pose_pins.py",
                  "RuyiMotion/motion_keys.py","RuyiMotion/motion_keys_solve.py",
-                 "RuyiMotion/motion_readback.py","RuyiMotion/motion_steps.py","RuyiMotion/motion_surface.py","RuyiMotion/motion_join.py","RuyiMotion/motion_plan.py","RuyiMotion/motion_recipes.py","RuyiMotion/guide/method.json",
+                 "RuyiMotion/motion_readback.py","RuyiMotion/motion_steps.py","RuyiMotion/motion_surface.py","RuyiMotion/motion_join.py","RuyiMotion/motion_follow.py","RuyiMotion/motion_follow_solve.py","RuyiMotion/motion_plan.py","RuyiMotion/motion_recipes.py","RuyiMotion/guide/method.json",
                  "RuyiMotion/motion_editor_comparison.py","RuyiMotion/motion_editor_foot_lock.py",
                  "RuyiMotion/motion_editor_cycle.py",
-                 "RuyiMotion/motion_trajectory.py","tools/wheels/ruyi_motion_reference-0.2.0-py3-none-any.whl"], names)
+                 "RuyiMotion/motion_trajectory.py","tools/wheels/ruyi_motion_reference-0.3.0-py3-none-any.whl"], names)
         copy_zip(z, asr, "Online/ASR", ["Prepare.cmd","RuyiASR/Register.cmd",
                  "RuyiASR/ruyi_asr_shim/ruyi_compute.py"], names)
         copy_zip(z, workbench, "Offline/Workbench", ["app/server.js","Start-Workbench.cmd",

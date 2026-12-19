@@ -57,7 +57,7 @@ class Distribution(unittest.TestCase):
         build.verify_reference(build_wheel())
         for overrides in ({"ruyi_motion_reference/identity.py": b"# stale"},
                           {"../escape.py": b""}, {"ruyi_motion_reference/.env": b""},
-                          {info + "METADATA": metadata.replace("0.2.0", "0.1.0").encode()}):
+                          {info + "METADATA": metadata.replace(project["version"], "0.1.0").encode()}):
             with self.assertRaises(ValueError):
                 build.verify_reference(build_wheel(overrides))
         with self.assertRaises(ValueError):

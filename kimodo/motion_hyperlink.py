@@ -14,6 +14,9 @@ if Path(__file__).with_name("motion_audition.py").is_file():
 if all(Path(__file__).with_name(name).is_file() for name in ("motion_keys.py", "motion_keys_solve.py",
                                                               "motion_readback.py", "motion_steps.py", "motion_surface.py")):
     SUBMIT += ("motion_keyframe",)
+if all(Path(__file__).with_name(name).is_file() for name in ("motion_follow.py", "motion_follow_solve.py", "motion_keys.py", "motion_keys_solve.py",
+                                                              "motion_surface.py")):
+    SUBMIT += ("motion_follow",)
 SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 
 # Each worker owns exactly one job and one private copy of its named inputs.
@@ -22,7 +25,7 @@ snapshots = {}
 
 def cpu_task(operation, args):
     """Only isolated, non-model, non-editor workers qualify for the separate CPU queue."""
-    return operation in ("motion_analyze", "motion_audition") or (
+    return operation in ("motion_analyze", "motion_audition", "motion_follow") or (
         operation in ("motion_compose", "motion_loop", "motion_keyframe") and not bakes(operation, args))
 
 
@@ -94,6 +97,7 @@ def capabilities():
                                   phaseGestures=audition_support("phaseGestures"),
                                   trajectoryXZ=audition_support("trajectoryXZ"),
                                   keyframe="motion_keyframe" in SUBMIT,
+                                  follow="motion_follow" in SUBMIT,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
@@ -101,7 +105,7 @@ def capabilities():
                                   editorGrants="local", cancel="cooperative"),
                 limits=dict(composeFrames=3600, reviewFrames=240, reviewSourceFrames=9600,
                             samples=8, promptBatch=8, clips=24, scene=24, space=24, audition=12,
-                            phases=8, phaseEvaluations=24, keyPoses=64, keyframeFrames=900),
+                            phases=8, phaseEvaluations=24, keyPoses=64, keyframeFrames=900, followFrames=3600, followShots=64),
                 timeline=dict(fps=30, frameBase=0, endExclusive=True))
 
 
@@ -111,7 +115,7 @@ def sha256(path):
 
 
 def sources(args):
-    names = [args[key] for key in ("source", "constraintFile") if key in args]
+    names = [args[key] for key in ("source", "previous", "constraintFile") if key in args]
     names.extend(args.get("motions", []))
     criteria = args.get("criteria")
     if isinstance(criteria, dict) and isinstance(criteria.get("pinTargets"), dict) and "source" in criteria["pinTargets"]:
@@ -206,7 +210,7 @@ def master_receipt(job, status, digest):
         if type(count) is not int or not 1 <= count <= 8:
             raise ValueError("Invalid master count")
         files = [f"jobs/{job.name}/{i:02d}/motion.npz" for i in range(1, count+1)]
-    elif manifest["operation"] in ("motion_compose", "motion_loop", "motion_keyframe", "kimodo_convert"):
+    elif manifest["operation"] in ("motion_compose", "motion_loop", "motion_keyframe", "motion_follow", "kimodo_convert"):
         files = [f"jobs/{job.name}/motion.npz"]
     else:
         raise ValueError("This job has no motion master")
@@ -330,6 +334,8 @@ def outputs(operation, args, result):
             yield from ("motion.ue.json", "Import_Ruyi.py")
         if bakes(operation, args):
             yield from ("skeleton.json", "source.fbx", "full.blend")
+    elif operation == "motion_follow":
+        yield from ("motion.npz", "follow.json", "lens.json", "solution.npz")
     elif operation in ("motion_editor_import", "motion_editor_playback"):
         yield "editor.json"
     elif operation == "motion_analyze":
@@ -348,6 +354,8 @@ def kind(name, args):
         return "editor.report", "metadata"
     if name == "motion.npz" and args.get("to", "kimodo") == "kimodo":
         return "motion.clip", "master"
+    if name == "solution.npz":
+        return "motion.solution", "metadata"
     if name == "full.blend":
         return "blender", "export"
     if name == "animation.blend":
@@ -360,7 +368,7 @@ def kind(name, args):
         return "motion.proxy", "proxy"
     if name == "review.mp4":
         return "video", "preview"
-    if name in ("report.json", "edit.json", "analysis.json"):
+    if name in ("report.json", "edit.json", "analysis.json", "follow.json"):
         return "report", "metadata"
     if name.endswith(".json"):
         return "metadata", "metadata"
@@ -441,7 +449,7 @@ def describe(job, operation, args, result, hashes):
         if typ in ("motion.clip", "motion.export"):
             if operation == "kimodo_generate":
                 item["fidelity"] = "contains_estimated_pose" if has_estimated_patch else "generated"
-            elif "contains_estimated_pose" in inherited:
+            elif operation == "motion_follow" or "contains_estimated_pose" in inherited:
                 item["fidelity"] = "contains_estimated_pose"
             elif ("retargeted" in inherited or "smplx22" in result.get("inputs", ())
                   or len({c["input"] for c in result.get("clips", [])}) > 1):
@@ -507,6 +515,11 @@ def describe(job, operation, args, result, hashes):
                     passed = all(row["passed"] for row in result["targets"])
                     checks.append(dict(name="effector_targets", status="passed" if passed else "failed"))
                 seams = seam_evidence(data, skeleton(joints), result["seams"], ground=args.get("groundMetres"))
+            if operation == "motion_follow":
+                item.update(metrics=result["metrics"], profile=result["profile"])
+                # Never "passed" or "failed": only a person or an agent who looks at the pictures can say whether it is the same movement.
+                checks.append(dict(name="follow_review", status="not_verified",
+                                   reason=f"{result['lookCount']} places to compare with the pictures, see result.look."))
             if operation == "motion_keyframe":
                 from motion_keys import verify as verify_keys
                 outcome = verify_keys(data, args, result)
@@ -546,7 +559,7 @@ def describe(job, operation, args, result, hashes):
         checks.append(dict(name="ue_asset_reload", status="not_verified"))
     manifest = dict(schema=SCHEMA, profile="motion", operation=operation, sources=list(hashes), sourceHashes=hashes,
                     artifacts=items, checks=checks, seams=seams)
-    if operation in ("motion_compose", "motion_loop", "motion_keyframe"):
+    if operation in ("motion_compose", "motion_loop", "motion_keyframe", "motion_follow"):
         manifest["timeline"] = timeline(result)
     if operation == "motion_analyze":
         manifest["analysis"] = result

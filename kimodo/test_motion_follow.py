@@ -1,0 +1,703 @@
+"""A known motion filmed by a known camera, read badly on purpose, and copied back. Nothing here comes from a real video."""
+import copy
+import json
+import math
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from jsonschema import Draft202012Validator, ValidationError
+import numpy as np
+import torch
+
+import compose
+import engine
+import motion_follow as follow
+import motion_follow_solve as solver
+import motion_hyperlink as link
+import motion_keys
+import motion_keys_solve as keys
+from motion_quality import pose_tracks
+import plugin
+
+SK = compose.skeleton(77)
+NAMES = list(SK.bone_order_names)
+SIZE = (480, 854)
+CAMERA = dict(focalPixels=760., pitch=4., roll=1., height=.9, distance=3.6)
+JOINTS = ("LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand", "LeftLeg", "LeftShin", "LeftFoot",
+          "RightLeg", "RightShin", "RightFoot", "Head", "Chest")
+
+
+def authored(frames, poses, **more):
+    """A motion of the engine itself."""
+    args = dict(frames=frames, poses=poses, **more)
+    motion_keys.validate(args, frames)
+    stepped, _, sourced = motion_keys.walked(args, None, frames)
+    r, p, _, _ = keys.solve(stepped, None, frames, sourced)
+    return np.asarray(r, float), np.asarray(p, float)
+
+
+def seen_by(points, camera):
+    """Pixels and metres along the axis, by a plain look-at camera."""
+    a, b = math.radians(camera["pitch"]), math.radians(camera["roll"])
+    ahead, up = np.array([0, math.sin(a), -math.cos(a)]), np.array([0, math.cos(a), math.sin(a)])
+    off = points-np.array([0, camera["height"], camera["distance"]])
+    z = off@ahead
+    u, v = camera["focalPixels"]*off[..., 0]/z, -camera["focalPixels"]*(off@up)/z
+    return np.stack([SIZE[0]/2+u*math.cos(b)-v*math.sin(b), SIZE[1]/2+u*math.sin(b)+v*math.cos(b)], -1), z
+
+
+def filmed(points, row):
+    """Pixels through a row of lens.json."""
+    ahead = np.subtract(row["look"], row["eye"])
+    right = np.cross(ahead, [0, 1., 0])
+    right /= np.linalg.norm(right)
+    up, off = np.cross(right, ahead), points-row["eye"]
+    f = SIZE[1]/2/math.tan(math.radians(row["fov"]/2))
+    u, v, b = f*(off@right)/(off@ahead), -f*(off@up)/(off@ahead), math.radians(row["roll"])
+    return np.stack([SIZE[0]/2+u*math.cos(b)-v*math.sin(b), SIZE[1]/2+u*math.sin(b)+v*math.cos(b)], -1)
+
+
+class Film:
+    """Readings of a motion as a pose reader would give them, and the places to spoil them."""
+
+    def __init__(self, r, p, camera=CAMERA, *, frames=None, passes=3, noise=1.5, seed=3, outline=True):
+        rng = np.random.default_rng(seed)
+        self.tracks = pose_tracks(r, p, SK, 30)
+        xyz, turned = self.tracks["posed_joints"], self.tracks["global_rot_mats"]
+        self.frames, self.count = np.arange(len(p)) if frames is None else np.asarray(frames), len(p)
+        ids = [NAMES.index(solver.NAMES[row[1]]) for row in solver.MARKS]
+        marks = xyz[:, ids]+np.einsum("nkij,kj->nki", turned[:, ids], np.array([row[2] for row in solver.MARKS], float))
+        self.marks = marks[self.frames]
+        uv, _ = seen_by(self.marks, camera)
+        a = math.radians(camera["pitch"])
+        body = self.marks-self.marks[:, [23, 24]].mean(1, keepdims=True)
+        # The reader's metres: x right, y down, z away from the camera, flatter than the truth.
+        hint = np.stack([body[..., 0], -(body[..., 1]*math.cos(a)+body[..., 2]*math.sin(a)),
+                         .85*(body[..., 1]*math.sin(a)-body[..., 2]*math.cos(a))], -1)
+        shape = (passes, *uv.shape[:2])
+        self.points = np.concatenate([uv+rng.normal(0, noise, (*shape, 2)), np.zeros((*shape, 1)), np.full((*shape, 1), .95),
+                                      hint+rng.normal(0, .025, (*shape, 3))], -1)
+        self.more = {}
+        if outline:
+            self.more.update(outline=np.packbits(self.drawn(xyz[self.frames], camera), axis=-1), outline_width=SIZE[0]//6)
+
+    @staticmethod
+    def drawn(xyz, camera):
+        grid = np.stack(np.meshgrid(np.arange(SIZE[0]//6)*6+3, np.arange(SIZE[1]//6)*6+3), -1).astype(float)
+        mask = np.zeros((len(xyz), *grid.shape[:2]), bool)
+        bones = [("Hips", "Chest", .17), ("Chest", "Head", .13), ("Head", "HeadEnd", .12), *(
+            (side+a, side+b, w) for side in ("Left", "Right") for a, b, w in (
+                ("Arm", "ForeArm", .07), ("ForeArm", "Hand", .06), ("Hand", "HandMiddleEnd", .06), ("Leg", "Shin", .1),
+                ("Shin", "Foot", .08), ("Foot", "ToeEnd", .07)))]
+        for a, b, width in bones:
+            (p, z), (q, _) = (seen_by(xyz[:, NAMES.index(name)], camera) for name in (a, b))
+            for k in range(len(xyz)):
+                line = q[k]-p[k]
+                t = np.clip(((grid-p[k])@line)/max(line@line, 1e-6), 0, 1)
+                mask[k] |= np.linalg.norm(grid-p[k]-t[..., None]*line, axis=-1) < width*camera["focalPixels"]/z[k]
+        return mask
+
+    def changed(self, rows, pictures):
+        """Left and right read the other way round, as a reader does that takes a back for a front."""
+        for m in rows:
+            old = self.points[m][pictures].copy()
+            self.points[m, pictures] = old[:, solver.MIRROR]
+
+    def save(self, path, **more):
+        data = dict(dict(schema=follow.READINGS, fps=30., count=self.count, size=SIZE, frames=self.frames.astype(float),
+                         cuts=np.zeros(0, int), points=self.points.astype(np.float32)), **self.more)
+        np.savez(path, **dict(data, **more))
+        return path
+
+
+def apart(tracks, film, **kw):
+    """Centimetres between a copy and the truth per joint, each seen from its own pelvis."""
+    a, b = (t["posed_joints"][:, [NAMES.index(n) for n in JOINTS]]-t["posed_joints"][:, :1] for t in (tracks, film.tracks))
+    return 100*np.linalg.norm(a-b, axis=-1)
+
+
+def step(frames=30):
+    """Stands a little turned, lifts the right hand before the chest and puts the left foot forward."""
+    still = dict(leftFoot=dict(position=[.12, 0, 0]), rightFoot=dict(position=[-.1, 0, .02]))
+    hand = dict(position=[-.1, 1.3, .42])
+    return authored(frames, [
+        dict(frame=0, pelvis=dict(yawDegrees=25), **still), dict(frame=12, rightHand=hand, pelvis=dict(yawDegrees=25, position=[-.06, .92, .03])),
+        dict(frame=24, rightHand=hand, pelvis=dict(yawDegrees=25, position=[.1, .92, .2]), leftFoot=dict(position=[.2, 0, .38]))],
+        contacts=[dict(joint="right-foot", startFrame=0, endFrame=frames), dict(joint="left-foot", startFrame=0, endFrame=13),
+                  dict(joint="left-foot", startFrame=23, endFrame=frames)])
+
+
+def hop(frames=26, up=range(9, 18), height=.16):
+    """Bends the knees, leaves the floor with both feet and lands on the same place."""
+    feet = lambda y: dict(leftFoot=dict(position=[.11, y, 0]), rightFoot=dict(position=[-.11, y, 0]))  # noqa: E731
+    poses = [dict(frame=0, pelvis=dict(position=[0, .94, 0]), **feet(0)), dict(frame=5, pelvis=dict(position=[0, .80, 0]), **feet(0))]
+    middle = (up[0]+up[-1])/2
+    for t in (up[0]-1, *up[::2], up[-1]+1):
+        y = max(0., height*(1-((t-middle)/(middle-up[0]+1))**2))
+        poses.append(dict(frame=t, pelvis=dict(position=[0, .94+y, 0]), **feet(y)))
+    poses += [dict(frame=up[-1]+4, pelvis=dict(position=[0, .82, 0]), **feet(0)), dict(frame=frames-1, pelvis=dict(position=[0, .93, 0]), **feet(0))]
+    return authored(frames, poses)
+
+
+class CopyTests(unittest.TestCase):
+    """One short cut film with everything wrong with it that a reader does, copied once by the worker."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.home = Path(tmp.name).resolve()
+        for sub in ("jobs", "inbox", "motions"):
+            (cls.home/sub).mkdir()
+        for module in (plugin, engine):
+            cls.enterClassContext(patch.object(module, "HOME", cls.home))
+        # A recording at 30 pictures per second of a film with fewer: some pictures are repeated and have no reading of their own.
+        cls.pictures = [k for k in range(30) if k % 4 != 3]
+        cls.films = [Film(*step(), frames=cls.pictures), Film(*hop(), seed=5)]
+        cls.films[0].changed([0, 1], slice(6, 13))
+        cls.films[0].changed([2], slice(0, 3))
+        # For some pictures nobody sees the left hand: far off and not sure.
+        cls.films[0].points[:, 14:17, 15::2, 3][..., :4] = .1
+        a, b = cls.films
+        a.save(cls.home/"inbox/readings.npz", count=a.count+b.count, frames=np.r_[a.frames, a.count+b.frames].astype(float), cuts=np.array([a.count]),
+               points=np.concatenate([a.points, b.points], 1).astype(np.float32), outline=np.concatenate([a.more["outline"], b.more["outline"]]))
+        camera = {k: CAMERA[k] for k in ("focalPixels", "pitch", "roll")}
+        cls.args = dict(source="inbox/readings.npz", effort="draft", cameras=[camera])
+        cls.status = cls.work("a"*32, cls.args)
+        cls.data = engine.arrays(cls.home/"jobs"/("a"*32)/"motion.npz")
+        cls.whole = pose_tracks(cls.data["local_rot_mats"].astype(float), cls.data["root_positions"].astype(float), SK, 30)
+        cls.result = cls.status["rlink"] and cls.status["result"]
+
+    @classmethod
+    def work(cls, name, args, tool="motion_follow"):
+        job = cls.home/"jobs"/name
+        job.mkdir()
+        plugin.save(job/"request.json", dict(name=tool, args=args, expectedSources={}))
+        plugin.save(job/"status.json", dict(id=name, state="running", stage="queued"))
+        engine.work(job)
+        status = plugin.read(job/"status.json")
+        if status["state"] != "done":
+            raise AssertionError((job/"log.txt").read_text("utf8") if (job/"log.txt").exists() else status)
+        return plugin.call("kimodo_status", dict(id=name))
+
+    def part(self, k):
+        rows = slice(0, 30) if k == 0 else slice(30, 56)
+        return {key: self.whole[key][rows] for key in ("posed_joints", "global_rot_mats")}
+
+    def test_the_pose_is_copied(self):
+        for k, limit in ((0, 4.), (1, 4.)):
+            # The second shot is turned and moved to go on where the first one ended.
+            here, film = self.part(k), self.films[k]
+            turn = film.tracks["global_rot_mats"][0, 0]@here["global_rot_mats"][0, 0].T
+            y = math.atan2(turn[0, 2], turn[2, 2])
+            spin = np.array([[math.cos(y), 0, math.sin(y)], [0, 1, 0], [-math.sin(y), 0, math.cos(y)]]) if k else np.eye(3)
+            off = apart(dict(posed_joints=here["posed_joints"]@spin.T), film)
+            self.assertLess(off.mean(), limit, dict(zip(JOINTS, off.mean(0).round(1))))
+            self.assertLess(np.percentile(off, 95), 10.)
+        # Frames between two pictures are as good as those with one.
+        off = apart(self.part(0), self.films[0])
+        self.assertLess(off[[3, 7, 11, 15, 19]].mean(), 4.5)
+
+    def test_left_and_right_are_put_right_again(self):
+        wrong = [self.pictures[k] for k in range(6, 13)]
+        self.assertLess(apart(self.part(0), self.films[0])[wrong].mean(), 4.5)
+        rows = [row for row in self.result["look"] if row["kind"] == "sides"]
+        self.assertTrue(any(row["startFrame"] <= wrong[3] < row["endFrame"] for row in rows), rows)
+
+    def test_feet_stand_or_fly(self):
+        names = [[NAMES.index(side+part) for part in ("Foot", "ToeBase")] for side in ("Left", "Right")]
+        first = self.part(0)["posed_joints"]
+        # The right foot stands all the time, the left one before and after its step.
+        for joints, rows in ((names[1], range(1, 29)), (names[0], range(1, 11)), (names[0], range(25, 29))):
+            self.assertLess(np.ptp(first[rows][:, joints], axis=0).max(), .02)
+        self.assertEqual([row["slidesCm"] for row in self.result["shots"]], [0, 0])
+        second = self.part(1)["posed_joints"][:, names[0]+names[1], 1].min(1)
+        truth = self.films[1].tracks["posed_joints"][:, names[0]+names[1], 1].min(1)
+        self.assertGreater(second[13]-second[1], .10)
+        self.assertLess(np.abs(second-truth).max(), .05)
+
+    def test_the_camera_sees_the_take_where_it_was_read(self):
+        lens = json.loads((self.home/"jobs"/("a"*32)/"lens.json").read_text("utf8"))
+        self.assertEqual([row["frame"] for row in lens], list(range(56)))
+        for k, film in enumerate(self.films):
+            for i in (1, 12, 20):
+                row, at = lens[film.frames[i]+30*k], self.part(k)["posed_joints"][film.frames[i]]
+                # The same picture as the film tool makes it: a look-at camera, a roll and a vertical angle of view.
+                uv = filmed(at, row)
+                truth, _ = seen_by(film.tracks["posed_joints"][film.frames[i]], CAMERA)
+                body = [NAMES.index(n) for n in JOINTS]
+                self.assertLess(np.linalg.norm(uv-truth, axis=-1)[body].mean(), 8.)
+
+    def test_the_receipt_names_every_file_and_passes_no_judgement(self):
+        link_ = self.status["rlink"]
+        self.assertEqual({(a["path"].split("/")[-1], a["type"], a["role"]) for a in link_["artifacts"]}, {
+            ("motion.npz", "motion.clip", "master"), ("follow.json", "report", "metadata"), ("lens.json", "metadata", "metadata"),
+            ("solution.npz", "motion.solution", "metadata")})
+        master = next(a for a in link_["artifacts"] if a["role"] == "master")
+        self.assertEqual((master["fidelity"], master["frames"], master["joints"]), ("contains_estimated_pose", 56, 77))
+        self.assertEqual({c["name"]: c["status"] for c in link_["checks"]}, dict(follow_review="not_verified", artifact_integrity="passed"))
+        Draft202012Validator(json.loads((Path(__file__).parents[1]/"docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))).validate(link_)
+        self.assertEqual(plugin.call("kimodo_status", dict(id="a"*32, scope="masters"))["files"], [f"jobs/{'a'*32}/motion.npz"])
+        self.assertEqual(self.status["timing"]["lane"], "cpu")
+
+    def test_the_take_goes_on_into_the_other_tools(self):
+        status = self.work("e"*32, dict(clips=[dict(source=f"jobs/{'a'*32}/motion.npz", startFrame=30, endFrame=56)], blender=False, unreal=False), "motion_compose")
+        master = next(a for a in status["rlink"]["artifacts"] if a["role"] == "master")
+        self.assertEqual((master["frames"], master["fidelity"]), (26, "contains_estimated_pose"))
+
+    def test_cancelling_stops_the_fit(self):
+        class Stop(Exception):
+            pass
+
+        said = []
+
+        def progress(stage):
+            said.append(stage)
+        progress.check_cancel = lambda: (_ for _ in ()).throw(Stop())
+        job = self.home/"jobs"/("f"*32)
+        job.mkdir()
+        with self.assertRaises(Stop):
+            follow.follow(job, self.args, progress)
+        self.assertEqual(list(job.iterdir()), [])
+        # Before the first round it says how long the CPU lane is taken.
+        self.assertRegex(said[1], r"^2 shots to fit, about \d+ min left. Other CPU jobs wait meanwhile$")
+        self.assertGreater(self.result["minutesEstimated"], .5)
+
+    def test_a_second_round_fits_only_what_is_new(self):
+        previous = f"jobs/{'a'*32}/solution.npz"
+        note = dict(kind="hand", startFrame=40, endFrame=50, side="left", place="body", why="seen in frame 44")
+        asked = []
+
+        def solve(shot, known, **kw):
+            asked.append((shot.number, [n["kind"] for n in shot.notes], kw["before"] is not None))
+            return None, kw["before"]
+        with patch.object(solver, "solve", solve):
+            same = self.work("b"*32, dict(self.args, previous=previous))
+            self.assertEqual(asked, [])
+            np.testing.assert_array_equal(engine.arrays(self.home/"jobs"/("b"*32)/"motion.npz")["local_rot_mats"], self.data["local_rot_mats"])
+            self.assertEqual(same["rlink"]["sources"], ["inbox/readings.npz", previous])
+            self.work("c"*32, dict(self.args, previous=previous, notes=[note]))
+            self.assertEqual(asked, [(1, ["hand"], True)])
+            self.work("d"*32, dict(self.args, previous=previous, shots=[0]))
+            self.assertEqual(asked[1:], [(0, [], True)])
+            # A draft is no answer to somebody who asks for the final one.
+            final = {k: v for k, v in self.args.items() if k != "effort"}
+            done = self.work("1"*32, dict(final, previous=previous))
+            self.assertEqual(([row[0] for row in asked[2:]], [row["effort"] for row in done["result"]["shots"]]), ([0, 1], ["final", "final"]))
+            self.work("2"*32, dict(final, previous=f"jobs/{'1'*32}/solution.npz"))
+            self.assertEqual(len(asked), 4)
+            # The list of notes is always the whole one. What is gone from it no longer counts, and the answer says so.
+            gone = self.work("3"*32, dict(self.args, previous=f"jobs/{'c'*32}/solution.npz"))["result"]
+            self.assertEqual((gone["notesNoLongerGiven"], asked[4:]), ([{k: v for k, v in note.items() if k != "why"}], [(1, [], True)]))
+            self.assertIn("1 note of previous are not in this list", gone["note"])
+            moved = self.work("4"*32, dict(self.args, previous=f"jobs/{'c'*32}/solution.npz", notes=[dict(note, endFrame=52)]))["result"]
+            self.assertNotIn("notesNoLongerGiven", moved)
+        path = self.home/"inbox/other.npz"
+        self.films[1].save(path)
+        with self.assertRaisesRegex(ValueError, "previous was fitted to other readings"):
+            follow.load_answers(self.home/previous, link.sha256(path), [(0, 26)])
+
+
+    def test_a_damaged_earlier_answer_is_refused_in_one_line(self):
+        good, path = engine.arrays(self.home/"jobs"/("a"*32)/"solution.npz"), self.home/"inbox/damaged.npz"
+        digest, shots = link.sha256(self.home/"inbox/readings.npz"), [(0, 30), (30, 56)]
+        nan, far = good["q"].copy(), good["q"]*1e6
+        nan[3] = np.nan
+        for change, text in ((dict(grip=None), "missing grip"), (dict(shots=None), "missing shots"), (dict(readings=None), "missing readings"),
+                             (dict(q=nan), "q has numbers that are not finite"), (dict(q=far), "q out of range"), (dict(p=good["p"][:, :2]), "p has the shape"),
+                             (dict(contact=good["contact"][:5]), "contact has the shape"), (dict(grip=good["grip"][:5]), "grip has the shape"),
+                             (dict(camera=good["camera"]*np.nan), "camera has numbers that are not finite"), (dict(camera=good["camera"]*0), "camera out of range"),
+                             (dict(shots=np.array([[-2, 0, 30], [1, 30, 56]])), "other shots"), (dict(facts=np.array(["x", "y"])), "facts or asked of shot 0"),
+                             (dict(facts=np.array(["{}", "{}"])), "facts or asked of shot 0")):
+            np.savez(path, **{k: v for k, v in {**good, **change}.items() if v is not None})
+            with self.subTest(text), self.assertRaisesRegex(ValueError, "previous cannot be used: .*"+text+".*leave previous out"):
+                follow.load_answers(path, digest, shots)
+        path.write_text("no zip file")
+        with self.assertRaisesRegex(ValueError, "previous cannot be used: it cannot be opened"):
+            follow.load_answers(path, digest, shots)
+
+
+class NoteTests(unittest.TestCase):
+    """What a person or an agent saw decides, each kind of note in its own way."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.film = Film(*authored(8, [dict(frame=0, leftFoot=dict(position=[.12, 0, 0]), rightFoot=dict(position=[-.12, 0, 0]))]), outline=False)
+        cls.told = cls.fit(rounds=90)
+
+    @classmethod
+    def fit(cls, *notes, film=None, rounds=0, start=None, search=False):
+        follow.validate(dict(notes=list(notes)), 8)
+        for note in notes:
+            Draft202012Validator(follow.NOTE).validate(note)
+        with tempfile.TemporaryDirectory() as tmp:
+            readings = follow.load((film or cls.film).save(Path(tmp)/"readings.npz"))
+        fit = solver.Fit(follow.cut_out(readings, 0, notes), tuple(CAMERA.values()), (8., .5, .3, .25, .5))
+        if start:
+            fit.p, fit.root, fit.q = (getattr(start, key).clone() for key in ("p", "root", "q"))
+            fit.stand()
+        if search:
+            fit.search(("arm",), 80)
+        if rounds:
+            fit.run(rounds)
+            fit.stand()
+        return fit
+
+    def after(self, *notes, rounds=120, **kw):
+        fit = self.fit(*notes, rounds=rounds, start=self.told, **kw)
+        with torch.no_grad():
+            world, xyz = solver.pose(fit.p, fit.root, fit.q)
+            return fit, world, xyz
+
+    def test_hand(self):
+        row = lambda side, place: dict(kind="hand", startFrame=0, endFrame=8, side=side, place=place)  # noqa: E731
+        ignore = dict(kind="ignore", startFrame=0, endFrame=8, limbs=["left-arm", "right-arm"])
+        fit, world, xyz = self.after(row("left", "behind-back"), row("right", "front-of-body"), ignore, search=True)
+        gap, front = solver.on_trunk(world, xyz)
+        self.assertLess(float(gap[4].abs().max()), .06)
+        self.assertTrue(-.30 < float(front[4, 0]) < -.10 and .04 < float(front[4, 1]) < .25, front[4])
+        fit, world, xyz = self.after(row("left", "belt"), ignore, search=True)
+        self.assertLess(float(((xyz[4, solver.ARMS[0][3]]-xyz[4, 0])@world[4, 0]-solver.BELT[0]).norm()), .08)
+        body = self.fit(row("left", "body"))
+        self.assertEqual((float(body.rest[0, 0]), float(body.front[0, 0]), float(body.hidden[0, 0])), (1., 0., 0.))
+
+    def test_depth(self):
+        note = dict(kind="depth", startFrame=0, endFrame=8, limb="right-arm", middle=.1, end=.3)
+        _, _, xyz = self.after(note, dict(kind="ignore", startFrame=0, endFrame=8, limbs=["right-arm"]), search=True)
+        shoulder, elbow, wrist = (xyz[4, j, 2] for j in solver.ARMS[1][1:])
+        self.assertLess(abs(float(elbow-shoulder)-.1), .09)
+        self.assertLess(abs(float(wrist-shoulder)-.3), .09)
+
+    def test_air_and_stand(self):
+        _, world, xyz = self.after(dict(kind="air", startFrame=2, endFrame=6, side="right", height=.08), rounds=200)
+        high = solver.sole(world, xyz)[:, :, :, 1].amin(2)
+        self.assertGreater(float(high[3:5, 1].min()), .06)
+        self.assertLess(float(high[3:5, 0].max()), .02)
+        fit = self.fit(dict(kind="stand", startFrame=1, endFrame=7, side="left"))
+        fit.p[:, 1] += .2                                                        # Read far too high.
+        fit.stand()
+        self.assertTrue(fit.contact[1:7, 0].all() and not fit.contact[:, 1].any())
+
+    def test_two_answers_of_one_picture_are_reported_with_the_note_for_the_other(self):
+        other = copy.copy(self.told)
+        other.q = self.told.q.clone()
+        other.q[2:7, solver.column("armForward", 0)] += 60
+        rows = follow.doubt_rows(self.told.shot, solver.doubts(self.told, other))
+        self.assertEqual([(row["limb"], row["startFrame"], row["endFrame"]) for row in rows], [("left-arm", 2, 7)])
+        follow.validate(dict(notes=rows[0]["notes"]), 8)
+        self.assertEqual(solver.doubts(self.told, self.told), [])
+
+    def test_a_limb_that_flips_for_a_moment_is_found_and_bridged(self):
+        fit = copy.copy(self.told)
+        arm, j = [solver.column(name, 0) for name in ("armUp", "elbow", "armForward")], solver.ARMS[0]
+        fit.p, fit.root, fit.q = (v[:1].expand(8, -1).clone() for v in (self.told.p, self.told.root, self.told.q))
+        fit.q[:, arm] = torch.tensor([0., 5., 35.])
+        # The same arm farther away: of all ways to hold it, the one that looks most like it.
+        ways = torch.cartesian_prod(torch.arange(-90., 91., 3), torch.tensor([5.]), torch.arange(-110., 111., 3))
+        q = fit.q[:1].repeat(len(ways), 1)
+        q[:, arm] = ways
+        with torch.no_grad():
+            near = solver.pose(fit.p[:1], fit.root[:1], fit.q[:1])[1]
+            xyz = solver.pose(fit.p[:1].expand(len(q), -1), fit.root[:1].expand(len(q), -1), q)[1]
+            far = (solver.project(xyz[:, j[2:]], fit.camera, fit.middle)-solver.project(near[:, j[2:]], fit.camera, fit.middle)).norm(dim=-1).sum(1)
+            far[solver.away(xyz[:, j[3]], fit.camera) < solver.away(near[:, j[3]], fit.camera)+.25] = 1e9
+        self.assertEqual(fit.flips(), [])
+        fit.q[3:5] = q[far.argmin()]
+        rows = follow.flip_rows(fit)
+        self.assertEqual([(row["limb"], row["frame"], row["depthCm"] < -10) for row in rows], [("left-arm", 3, True), ("left-arm", 5, False)])
+        self.assertTrue(all(abs(row["depthCm"]) > 2*row["pictureCm"] for row in rows))
+        follow.validate(dict(notes=[note for row in rows for note in row["notes"]]), 8)
+        fit.bridge()
+        self.assertEqual(fit.flips(), [])
+        np.testing.assert_allclose(fit.q[3:5], fit.q[:2], atol=1e-3)
+
+    def test_points_sure_and_ignore(self):
+        film = copy.deepcopy(self.film)
+        spot = film.points[:, :, 15, :2].mean((0, 1))+[70, -90]
+        film.points[:, :, 15, :2] += [70, -90]
+        left_alone = self.after(film=film, rounds=60)[0].miss()[:, 15]
+        followed = self.after(dict(kind="sure", startFrame=0, endFrame=8, joints=["leftWrist"]), film=film, search=True)[0].miss()[:, 15]
+        self.assertGreater(left_alone.mean(), .5)                                # Too far off to be believed.
+        self.assertLess(followed.mean(), .15)
+        fit = self.after(dict(kind="points", frame=4, points=dict(leftWrist=spot.tolist())), search=True)[0]
+        self.assertLess(np.linalg.norm(fit.seen[4, 15]-spot), 1e-3)
+        self.assertLess(fit.miss()[4, 15], .25)
+        fit = self.fit(dict(kind="ignore", startFrame=0, endFrame=4, limbs=["left-arm", "head"]), film=film)
+        self.assertEqual(float(fit.weight[:, :4, [0, 13, 15, 19]].sum()), 0.)
+        self.assertGreater(float(fit.weight[:, :4, 14].min()), 0.)
+        self.assertGreater(float(fit.weight[:, 4:, 15].min()), 0.)
+
+    def test_facing_and_sides(self):
+        self.assertLess(np.abs(self.told.way.numpy()).max(), 15)
+        fit = self.fit(*(dict(kind="facing", frame=k, pelvis=180, chest=170) for k in (0, 7)))
+        self.assertLess(solver._turned(fit.way.numpy()-[180, 170]).max(), 20)
+        self.assertTrue(fit.changed.all())
+        fit = self.fit(*(dict(kind="facing", frame=k, pelvis=180, chest=170) for k in (0, 7)),
+                       dict(kind="sides", startFrame=0, endFrame=8, part="arms", reading="right"))
+        self.assertFalse(fit.changed[0].any())
+        self.assertTrue(fit.changed[1].all())
+        np.testing.assert_allclose(fit.xy[0, 0, 13].numpy(), self.film.points[0, 0, 13, :2], atol=.01)
+
+    def between(self, *notes):
+        """Eleven frames of which only the first, the sixth and the last have a picture of their own."""
+        if not hasattr(type(self), "sparse"):
+            type(self).sparse = Film(*authored(11, [dict(frame=0)]), frames=[0, 5, 10], outline=False)
+        follow.validate(dict(notes=list(notes)), 11)
+        with tempfile.TemporaryDirectory() as tmp:
+            readings = follow.load(self.sparse.save(Path(tmp)/"readings.npz"))
+        return solver.Fit(follow.cut_out(readings, 0, notes), tuple(CAMERA.values()), (8., .5, .3, .25, .5))
+
+    def test_a_note_between_two_pictures_means_the_nearest_one(self):
+        window = dict(startFrame=6, endFrame=9)
+        fit = self.between(dict(kind="facing", frame=7, pelvis=180, chest=180), dict(kind="facing", frame=2, pelvis=180, chest=180))
+        self.assertLess(solver._turned(fit.way.numpy()[5]-180).max(), 20)
+        self.assertEqual(self.between(dict(kind="sides", reading="changed", **window)).changed[:, 0].T.tolist(), [[False]*2, [True]*2, [False]*2])
+        self.assertEqual(self.between(dict(kind="sure", joints=["leftWrist"], **window)).sure[:, 15].tolist(), [False, True, False])
+        ignored = self.between(dict(kind="ignore", limbs=["left-arm"], **window)).weight[:, :, 15].amax(0)
+        self.assertEqual((ignored > 0).tolist(), [True, False, True])
+        self.assertEqual(fit.idle, [])
+
+    def test_a_note_that_changes_nothing_is_reported(self):
+        window, spot = dict(startFrame=0, endFrame=8), dict(kind="points", frame=3, points=dict(leftKnee=[200, 600]))
+        film = copy.deepcopy(self.film)
+        film.points[:, :, 15] = np.nan
+        for notes, film_, text in (
+                ([dict(kind="sides", reading="right", **window)], None, "already taken that way"),
+                ([dict(kind="facing", frame=3, pelvis=0, chest=0)], None, "already taken to face"),
+                ([dict(kind="facing", frame=3, pelvis=0, chest=175)], None, "twisted farther than a body can"),
+                ([dict(kind="sure", joints=["leftWrist"], **window)], film, "Give their places with a points note"),
+                ([dict(kind="ignore", limbs=["left-arm"], **window)]*2, None, "an earlier note ignores them"),
+                ([spot, dict(spot, points=dict(leftKnee=[210, 600]))], None, "a later note puts leftKnee somewhere else")):
+            rows = follow.idle_rows(self.fit(*notes, film=film_))
+            with self.subTest(text):
+                self.assertEqual([(row["kind"], row["note"]) for row in rows], [("note-without-effect", notes[0])])
+                self.assertIn(text, rows[0]["text"])
+
+    def test_pictures_without_the_person_are_listed_and_too_many_are_refused(self):
+        film = copy.deepcopy(self.film)
+        film.points[:, 3:5] = np.nan
+        fit = self.fit(film=film)
+        # Nobody was read, so nothing says that the hands are hidden.
+        self.assertLess(float(fit.hidden.max()), .1)
+        answer = solver.Answer(0, 8, dict(effort="draft"), p=self.told.p, root=self.told.root, q=self.told.q, camera=fit.camera,
+                               proportions=np.ones(5), contact=self.told.contact, grip=np.zeros((0, 2, 16)))
+        row, look = follow.examine(fit.shot, answer, {(side, part): np.zeros(8) for side in ("left", "right") for part in ("hand", "forearm")})
+        self.assertEqual((row["pictures"], row["picturesWithPerson"]), (8, 6))
+        self.assertEqual([(r["startFrame"], r["endFrame"], r["pictures"]) for r in look if r["kind"] == "unseen"], [(3, 5, 2)])
+        film.points[:, 2:] = np.nan
+        with self.assertRaisesRegex(ValueError, r"Shot 0 \(frames 0 to 7\) shows a person with shoulders and hips in 2 of its 8 pictures, at least 3 are needed"):
+            self.fit(film=film)
+
+    def test_joints_that_no_picture_shows_leave_the_rest_alone(self):
+        film = copy.deepcopy(self.film)
+        film.points[:, :, [13, 15]] = np.nan
+        film.points[:, :, 25:, 4:7] = np.nan
+        film.points[:, 2, 16] = np.nan
+        fit = self.fit(film=film)
+        camera, spread = solver.camera_start(fit.shot, {})
+        self.assertTrue(np.isfinite([*camera, *spread]).all())
+        self.assertLess(abs(camera[4]-CAMERA["distance"]), .8)
+        fit.search(rounds=20)
+        fit.run(120)
+        fit.stand()
+        with torch.no_grad():
+            xyz = solver.pose(fit.p, fit.root, fit.q)[1]
+        self.assertTrue(torch.isfinite(xyz).all())
+        self.assertLess(np.nanmax(np.nanmean(fit.miss()[:, [11, 12, 14, 23, 24, 25, 26, 27, 28]], 0)), .12)
+
+    def test_a_punch_at_the_camera_stays_if_the_reading_shows_it(self):
+        n, arm = 12, {"armForward": (20., 85.), "armUp": (-45., -3.), "elbow": (125., 5.), "armTwist": (-30., -30.)}
+        q, share = solver.USUAL.repeat(n, 1), torch.clamp(1-(torch.arange(float(n))-6).abs()/2, min=0)
+        for name, (guard, out) in arm.items():
+            q[:, solver.column(name, 1)] = guard+(out-guard)*share
+        camera = dict(CAMERA, pitch=0., roll=0., height=1.35)
+        p, root = torch.tensor([[0., .93, 0.]]).repeat(n, 1), torch.zeros(n, 3)
+        answer = solver.Answer(0, n, p=p, root=root, q=q, camera=list(camera.values()), proportions=np.ones(5), contact=np.zeros((n, 2, 3)), grip=np.zeros((0, 2, 16)))
+        punch = Film(*follow.joint_turns(answer), camera=camera, outline=False)
+        # The reader misses the depth: the arm stays as it was before the punch.
+        flat = copy.deepcopy(punch)
+        flat.points[:, :, 14:23:2, 6] += punch.points[:, :1, 14:23:2, 6]-punch.points[:, :, 14:23:2, 6]
+        near = copy.deepcopy(flat)
+        # But the palm is as large in the picture as it would be there.
+        wrist, size = seen_by(punch.tracks["posed_joints"][:, NAMES.index("RightHand")], camera)
+        palm = solver.finger_points(torch.eye(3)[None], torch.zeros(1, 3), solver.OPEN[None], 1)[0].numpy()[:, [0, 2]]
+        hands = np.full((n, 2, 21, 4), np.nan)
+        hands[:, 1] = np.concatenate([wrist[:, None]+palm*camera["focalPixels"]/size[:, None, None], np.zeros((n, 21, 1)), np.full((n, 21, 1), .9)], -1)
+        near.more["hands"] = hands
+        for film, kept in ((punch, True), (near, True), (flat, False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0)
+            fit = solver.Fit(shot, tuple(camera.values()), (8., .5, .3, .25, .5))
+            fit.p, fit.root, fit.q = p.clone(), root.clone(), q.clone()
+            fit.bridge()
+            with torch.no_grad():
+                xyz = solver.pose(fit.p, fit.root, fit.q)[1]
+            reach = xyz[:, solver.ARMS[1][3], 2]-xyz[:, solver.ARMS[1][1], 2]
+            self.assertEqual(float(reach[6]) > .5, kept, reach)
+            rows = follow.move_rows(shot, fit.moves)
+            self.assertEqual([(row["limb"], row["kept"], row["frame"], row["depthCm"] > 25) for row in rows], [("right-arm", kept, 6, True)])
+            self.assertIn("so it was kept" if kept else "so it was smoothed away", rows[0]["text"])
+            follow.validate(dict(notes=rows[0]["notes"]), n)
+            self.assertEqual(rows[0]["notes"][0]["end"] > .5, not kept)
+
+    def test_a_hidden_hand_goes_behind_only_if_the_chest_faces_the_camera(self):
+        film = copy.deepcopy(self.film)
+        film.points[:, :, [15, 17, 19, 21], 3] = .05
+        self.assertGreater(float(self.fit(film=film).hidden[4, 0]), .9)
+        self.assertLess(float(self.fit(film=film).hidden[4, 1]), .1)
+        away = [dict(kind="facing", frame=k, pelvis=180, chest=180) for k in (0, 7)]
+        self.assertEqual(float(self.fit(*away, film=film).hidden.max()), 0.)
+
+
+class HandTests(unittest.TestCase):
+    def test_fingers_are_the_engines_own_and_the_other_hand_is_left_out(self):
+        curl = np.array([.4, .3, .5, .6, .5, .4, .7, .6, .3, .5, .4, .3, .6, .7, .5, .2])
+        for side, name in enumerate(("left", "right")):
+            spec = dict(thumb=curl[:3].tolist(), **{f: curl[3+3*k:6+3*k].tolist() for k, f in enumerate(("index", "middle", "ring", "pinky"))}, spread=.2)
+            mine, others = solver.finger_turns(solver.tensor(curl[None]), side)
+            theirs = keys.finger_joints(name, spec)
+            np.testing.assert_allclose(mine[0].numpy(), theirs[:3], atol=1e-5)
+            np.testing.assert_allclose(others[0, 1].numpy(), theirs[10:13], atol=1e-5)
+        film = NoteTests.film if hasattr(NoteTests, "film") else Film(*authored(8, [dict(frame=0)]), outline=False)
+        points = film.points[0]
+        hands = np.tile(points[:, None, [15, 16], :2].transpose(0, 2, 1, 3), (1, 1, 21, 1))
+        hands = np.concatenate([hands, np.zeros((8, 2, 21, 1)), np.full((8, 2, 21, 1), .9)], -1)
+        hands[3, 0] = hands[3, 1]                                                # The reader gives the right hand twice.
+        film = copy.deepcopy(film)
+        film.more["hands"] = hands
+        fit = NoteTests.fit(film=film)
+        self.assertEqual(np.argwhere(~solver.Hands(fit).seen).tolist(), [[3, 0]])
+
+
+    def test_a_large_palm_stretches_the_arm_towards_the_camera(self):
+        low = dict(CAMERA, pitch=0., roll=0., height=1.2, distance=2.2)
+        still = dict(leftFoot=dict(position=[.12, 0, 0]), rightFoot=dict(position=[-.12, 0, 0]))
+        film = Film(*authored(8, [dict(frame=0, rightHand=dict(position=[-.2, 1.25, .52]), **still)]), camera=low, outline=False)
+        # The body reader has no idea of the depth of this arm. All it sees is a wrist beside the shoulder.
+        film.points[:, :, 14:23:2, 6] = film.points[:, :, 12:13, 6]
+        hand = NAMES.index("RightHand")
+        turn, at = (torch.tensor(film.tracks[key][:, hand], dtype=torch.float32) for key in ("global_rot_mats", "posed_joints"))
+        # The palm stands upright and faces the camera.
+        flat = solver.finger_points(torch.eye(3)[None], torch.zeros(1, 3), solver.OPEN[None], 1)[0]
+        own = torch.stack([flat[9]-flat[0], flat[17]-flat[5]], 1)
+        own, _ = torch.linalg.qr(torch.cat([own, torch.linalg.cross(own[:, 0], own[:, 1])[:, None]], 1))
+        turn = (torch.eye(3)[[1, 0, 2]].T@own.T).expand(8, 3, 3)
+        spots = solver.finger_points(turn, at, solver.OPEN.repeat(8, 1), 1).numpy()
+        hands = np.full((8, 2, 21, 4), np.nan)
+        hands[:, 1] = np.concatenate([seen_by(spots, low)[0], np.zeros((8, 21, 1)), np.full((8, 21, 1), .9)], -1)
+        reach = []
+        for more in ({}, dict(hands=hands)):
+            film.more = more
+            with tempfile.TemporaryDirectory() as tmp:
+                shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0)
+            fit = solver.Fit(shot, tuple(low.values()), (8., .5, .3, .05, .1))
+            fit.run(60)
+            fit.search(("arm",), 80)
+            fit.run(60)
+            with torch.no_grad():
+                xyz = solver.pose(fit.p, fit.root, fit.q)[1]
+            reach.append(float(xyz[4, solver.ARMS[1][3], 2]-xyz[4, solver.ARMS[1][1], 2]))
+        truth = film.tracks["posed_joints"][4, :, 2]
+        truth = truth[hand]-truth[NAMES.index("RightArm")]
+        self.assertGreater(truth-reach[0], .15)
+        self.assertLess(abs(truth-reach[1]), .08, reach)
+
+
+class ContractTests(unittest.TestCase):
+    def test_bad_readings_are_refused_in_plain_words(self):
+        film = Film(*authored(8, [dict(frame=0)]), outline=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"readings.npz"
+            np.savez(path, local_rot_mats=np.zeros((3, 77, 3, 3)))
+            with self.assertRaisesRegex(ValueError, "Not a readings file: schema has to be ruyi.motion.readings.v1. Make one with"):
+                follow.load(path)
+            for change, text in ((dict(points=film.points[:, :, :20]), "points has the shape"), (dict(frames=film.frames[::-1].astype(float)), "frames have to rise"),
+                                 (dict(cuts=np.array([8])), "cuts"), (dict(count=5000), "3 to 3600 are possible"), (dict(fps=0.), "fps has to be 1 to 240"),
+                                 (dict(fps=np.array([30., 30.])), "fps has the shape 2, not one number"), (dict(points=np.full((3, 8, 33, 7), "a")), "points has to hold numbers"),
+                                 (dict(cuts=np.array([np.nan])), "cuts has numbers that are not finite"), (dict(frames=film.frames[:, None]), "frames has the shape 8 x 1, not 8"),
+                                 (dict(frames=np.float64(3)), "frames has the shape of one number"), (dict(size=np.array(["a", "b"])), "size has to hold numbers"),
+                                 (dict(points=film.points*1e6), "points lie far outside"), (dict(points=film.points*[1, 1, 1, 1, 99, 99, 99]), "larger than 10 metres"),
+                                 (dict(points=np.where(np.arange(7) == 2, np.inf, film.points)), "points has numbers that are not finite"),
+                                 (dict(steady=np.zeros((8, 3, 3))), "steady has to hold small changes"), (dict(steady=np.tile(np.diag([1., -1, 1]), (8, 1, 1))), "steady has to"),
+                                 (dict(hands=np.full((8, 2, 21, 4), np.inf)), "hands has numbers that are not finite"),
+                                 (dict(points=np.repeat(film.points[:1], 13, 0)), "13 passes"),
+                                 (dict(outline=np.zeros((8, 9, 9), np.uint8), outline_width=70), "outline has another shape"),
+                                 (dict(hands=np.zeros((8, 21, 4))), "hands has the shape")):
+                with self.assertRaisesRegex(ValueError, text):
+                    follow.load(film.save(path, **change))
+            nobody = film.points.copy()
+            nobody[:, 4:] = np.nan
+            readings = follow.load(film.save(path, points=nobody, cuts=np.array([4])))
+            follow.cut_out(readings, 0)
+            with self.assertRaisesRegex(ValueError, r"Shot 1 \(frames 4 to 7\) shows a person with shoulders and hips in 0 of its 4 pictures"):
+                follow.cut_out(readings, 1)
+            with self.assertRaisesRegex(ValueError, "the trunk is 0 pixels long"):
+                follow.cut_out(follow.load(film.save(path, points=np.where(np.arange(7) < 2, 200., film.points))), 0)
+            path.write_text("no zip file")
+            with self.assertRaisesRegex(ValueError, "Not a readings file: it cannot be opened .*Make one with"):
+                follow.load(path)
+            # Another rate of the readings ends on the 30 frames per second of a take.
+            slow = follow.load(film.save(path, fps=24., cuts=np.array([4])))
+            self.assertEqual((slow["count"], slow["shots"]), (10, [(0, 5), (5, 10)]))
+            np.testing.assert_allclose(slow["frames"], film.frames*1.25)
+
+    def test_the_lens_shakes_as_the_hand_did(self):
+        film = Film(*authored(8, [dict(frame=0)]), outline=False, noise=0.)
+        f, turns = CAMERA["focalPixels"], np.linspace(-.02, .03, 8)
+        lens = np.array([[f, 0, SIZE[0]/2], [0, f, SIZE[1]/2], [0, 0, 1.]])
+        steady, shaken = np.zeros((8, 3, 3)), film.points.copy()
+        for k, a in enumerate(turns):
+            c, s = math.cos(a), math.sin(a)
+            way = lens@np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])@np.array([[1, 0, 0], [0, c, -s], [0, s, c]])@np.linalg.inv(lens)
+            flat = np.concatenate([film.points[:, k, :, :2], np.ones((3, 33, 1))], -1)@way.T
+            shaken[:, k, :, :2], steady[k] = flat[..., :2]/flat[..., 2:], np.linalg.inv(way)
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz", points=shaken, steady=steady)), 0)
+        np.testing.assert_allclose(shot.points[..., :2], film.points[..., :2], atol=1e-6)
+        for k, row in enumerate(follow.views(shot, [CAMERA[key] for key in follow.CAMERA])):
+            np.testing.assert_allclose(filmed(film.marks[k], row), shaken[0, k, :, :2], atol=.05)
+
+    def test_notes_say_what_is_missing(self):
+        for note, text in ((dict(kind="air", startFrame=0, endFrame=3, side="left"), r"notes\[0\] \(air\) needs height"),
+                           (dict(kind="stand", startFrame=0, endFrame=3, side="left", height=.1), "does not take height. It takes startFrame, endFrame, side"),
+                           (dict(kind="stand", startFrame=3, endFrame=3, side="left"), "endFrame is exclusive"),
+                           (dict(kind="facing", frame=70, pelvis=0, chest=0), "frame 70 is outside of the take, which has 60 frames")):
+            with self.assertRaisesRegex(ValueError, text):
+                follow.validate(dict(notes=[note]), 60)
+        with self.assertRaisesRegex(ValueError, "two rows for the same shot"):
+            follow.validate(dict(cameras=[dict(pitch=3), dict(pitch=4)]))
+
+    def test_a_foot_does_not_stand_and_fly_at_once(self):
+        stand, air = dict(kind="stand", startFrame=0, endFrame=9, side="left"), dict(kind="air", startFrame=6, endFrame=12, side="both", height=.1)
+        with self.assertRaisesRegex(ValueError, r"notes\[1\] lets the left foot stand and notes\[0\] holds it in the air on the frames 6 to 8"):
+            follow.validate(dict(notes=[air, stand]), 60)
+        follow.validate(dict(notes=[dict(air, side="right"), dict(air, startFrame=9), stand]), 60)
+
+    def test_a_request_that_takes_too_long_is_refused_with_a_way_to_split_it(self):
+        # What was measured: 9 frames in 143 s, 340 frames in 704 s, both final from two starts.
+        self.assertAlmostEqual(follow.minutes(9, 9, 1., 2, False)*60, 143, delta=40)
+        self.assertAlmostEqual(follow.minutes(340, 340, 1., 2, False)*60, 704, delta=120)
+        shot = lambda n: type("Shot", (), dict(count=n, at=np.arange(n)))  # noqa: E731
+        shots = {k: shot(340) for k in range(8)}
+        self.assertEqual(list(follow.planned(shots, [0, 1], 1., None, {})), [0, 1])
+        with self.assertRaisesRegex(ValueError, r"about \d+ minutes.*60 are possible.*shots=\[0, 1, 2, 3, 4\] now, then the next ones with previous.*draft"):
+            follow.planned(shots, list(shots), 1., None, {})
+        with self.assertRaisesRegex(ValueError, "Shot 0 alone takes about .*--start and --seconds"):
+            follow.planned({0: shot(3600)}, [0], 1., 3, {})
+
+    def test_tool_is_advertised_and_runs_in_the_cpu_lane(self):
+        facts, schema = link.capabilities(), plugin.TOOLS["motion_follow"]["inputSchema"]
+        self.assertTrue(facts["capabilities"]["follow"] and "motion_follow" in facts["operations"])
+        self.assertTrue(link.cpu_task("motion_follow", {}))
+        Draft202012Validator.check_schema(schema)
+        with self.assertRaisesRegex(ValueError, r"notes\[0\].kind: 'wings' is not one of"):
+            plugin.call("motion_follow", dict(source="inbox/a.npz", notes=[dict(kind="wings")]))
+        with self.assertRaises(ValidationError):
+            Draft202012Validator(schema).validate(dict(source="inbox/a.npz", shots=[]))
+        self.assertEqual(link.sources(dict(source="a", previous="b")), ["a", "b"])
+
+
+if __name__ == "__main__":
+    unittest.main()

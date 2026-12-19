@@ -28,7 +28,7 @@ def check():
 def register():
     check()
     entry = dict(schema=1, id="motion-reference", kind="worker", protocol="ruyi.motion.v1",
-                 name="参考动作 · Blender", version="0.2.0",
+                 name="参考动作 · Blender", version="0.3.0",
                  run=dict(command=sys.executable, args=["-I", "-m", "ruyi_motion_reference", "run"],
                           cwd=str(PACKAGE.parent), env={}),
                  registeredAt=datetime.now(timezone.utc).isoformat())
@@ -47,6 +47,12 @@ def unregister():
         ENTRY.unlink()
 
 
+def readings():
+    """read and pictures, for a person or an agent at a command line. The worker protocol does not know them."""
+    from ruyi_motion_reference import readings as reader
+    reader.main(sys.argv[1:])
+
+
 def run():
     job = Path(json.loads(sys.stdin.buffer.readline(16384))["directory"])
     if not job.is_absolute() or not job.is_dir() or not job.name.startswith("ruyi-motion-"):
@@ -62,4 +68,5 @@ def run():
 
 
 if __name__ == "__main__":
-    {"register": register, "unregister": unregister, "selfcheck": check, "run": run}[sys.argv[1]]()
+    {"register": register, "unregister": unregister, "selfcheck": check, "run": run,
+     "read": readings, "pictures": readings}[sys.argv[1]]()

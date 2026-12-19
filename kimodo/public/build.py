@@ -20,7 +20,7 @@ from runtime_payload import LICENSES, RUNTIME, version
 
 PUBLIC_120 = "9d2f93dfea3cd99511d248ac94781b975fa4885e9885f46000c368c897f20256"
 REFERENCE = SRC.parent / "motion-reference"
-REFERENCE_WHEEL = "ruyi_motion_reference-0.2.0-py3-none-any.whl"
+REFERENCE_WHEEL = "ruyi_motion_reference-0.3.0-py3-none-any.whl"
 WHEELS = (
     "kimodo-1.0.0-cp311-cp311-win_amd64.whl", "py_soma_x-0.3.6-py3-none-any.whl",
     REFERENCE_WHEEL, "viser-1.0.16-py3-none-any.whl",
@@ -62,7 +62,7 @@ def verify_reference(data):
         raise ValueError("Motion reference version mismatch")
     info = base + ".dist-info/"
     src = REFERENCE / "ruyi_motion_reference"
-    names = ("__init__", "__main__", "blender", "identity", "reference", "timeline")
+    names = ("__init__", "__main__", "blender", "identity", "readings", "reference", "timeline")
     sources = {"ruyi_motion_reference/" + stem + ".py": src / (stem + ".py") for stem in names}
     required = set(sources) | {info + name for name in ("METADATA", "RECORD", "WHEEL")}
     allowed = required | {info + "top_level.txt"}

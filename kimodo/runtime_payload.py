@@ -13,6 +13,7 @@ RUNTIME = (
     "motion_queue.py", "motion_pose_pins.py", "motion_plan.py", "motion_recipes.py", "motion_keys.py",
     "motion_keys_solve.py", "motion_craft.py",
     "motion_readback.py", "motion_steps.py", "motion_surface.py", "motion_join.py",
+    "motion_follow.py", "motion_follow_solve.py",
     "motion_editor_foot_lock.py", "motion_editor_cycle.py", "compose.py", "bake.py", "unreal_import.py",
     "motion_child.py", "motion_editor.py", "motion_editor_rig.py", "motion_editor_rig.gd", "motion_editor_fingers.py", "motion_editor_comparison.py",
     "motion_editor_blender.py", "motion_editor_ue.py", "motion_editor_godot.gd",
@@ -24,7 +25,7 @@ RUNTIME = (
         "common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",
         "impact-sense", "social-sense", "terrain-sense", "method", "performance", "pose-design", "keyframing",
         "timing", "contact", "joints", "natural", "character", "everyday", "props", "burst", "vehicle", "multi",
-        "acceptance", "review")),
+        "acceptance", "review", "video")),
 )
 
 

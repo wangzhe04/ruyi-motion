@@ -813,6 +813,47 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 模型只在这些帧靠近给定姿势，两个姿势之间不保证手脚接触，也不知道车门和门槛在哪里。生成后仍要审片。接触必须准确时，把选中的结果作为 `base`，用 `motion_keyframe` 在需要的帧段重新固定手脚。少于 30 帧的动作不提供 `pins`。
 
+## 照着视频复刻动作
+
+确认 `kimodo_info.rlink.capabilities.follow` 为 true 后，可用 `motion_follow` 把单人视频里的动作搬到引擎骨架上。它不看视频本身，只读一份读数文件。读数由 [motion-reference](../motion-reference/README.md) 组件写出，引擎运行环境不新增依赖。写备注前先读 `motion_guide` 的 `video` 主题。
+
+```powershell
+python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 20
+```
+
+把 `readings.npz` 放进 `inbox`，先出草稿：
+
+```json
+{"source":"inbox/readings.npz", "effort":"draft", "cameras":[{"focalPixels":1200, "pitch":5}]}
+```
+
+看过 `result.look` 点名的画面后写备注，在上一轮的基础上重新拟合：
+
+```json
+{
+  "source":"inbox/readings.npz",
+  "previous":"jobs/<上一轮作业ID>/solution.npz",
+  "cameras":[{"focalPixels":1200, "pitch":5}],
+  "notes":[
+    {"kind":"hand", "startFrame":40, "endFrame":55, "side":"left", "place":"behind-back", "why":"第 44 帧看得到手肘向后"},
+    {"kind":"sure", "startFrame":60, "endFrame":66, "joints":["leftKnee","rightKnee"]},
+    {"kind":"air", "startFrame":72, "endFrame":79, "side":"both", "height":0.06}
+  ]
+}
+```
+
+- 帧号按读数计，每秒 30 帧，从 0 起，`endFrame` 不含在内。`shots` 只拟合列出的镜头。
+- `notes` 每次都是完整清单。带 `previous` 时也一样，漏掉的旧备注不再算数，结果的 `notesNoLongerGiven` 会列出它们。备注、镜头参数和体型都没变的镜头沿用上一轮的姿势；上一轮是草稿而这次是 `final` 时重算。沿用的镜头在 `motion.npz` 里的位置接着前一个镜头，前一个重算后，它可能整体移动约 1 厘米，姿势不变。
+- 备注写的帧若落在两张画面之间，就用镜头里最近的一张。`points` 的像素以读视频时的画面为准，用过 `--crop` 就是裁下来那一块的像素，`pictures` 命令画出的刻度也是它。同一只脚在同一帧不能既 `stand` 又 `air`。
+- 进度的第一行和结果的 `minutesEstimated` 给出预计分钟数，按一个空闲的核心估计。拟合占着 CPU 通道，其他 CPU 作业要等它。预计超过 60 分钟的请求会被拒绝，并说明怎么用 `shots` 和 `previous` 分批。
+- 一个镜头至少要有三分之一的画面（且不少于三张）能看到肩和髋，否则拒绝。
+- `cameras` 的一行不写 `shot` 时用于所有没有单独一行的镜头。给出的值基本不动，没给的由引擎求。`pitch` 大于 0 是镜头朝上看，`height` 和 `distance` 的单位是米。
+- 备注有九种。`facing` 某一帧骨盆和胸口的朝向，`points` 关节在画面里的真实位置，`sides` 左右读数是否对调，`hand` 手在背后、腰带、身上或身前，`depth` 肘膝和腕踝比肩髋离镜头近多少米，`air` 脚离地至少多高，`stand` 脚站住，`sure` 读数是对的、必须跟上，`ignore` 这段不看这条手脚。
+- `motion.npz` 是普通主件，可以交给 `motion_compose`。`lens.json` 给 `acceptance/film.py --lens` 用，拍出与原视频相同的画面。`follow.json` 是完整报告，`solution.npz` 给下一轮的 `previous` 用。
+- `look` 的种类：`picture` 姿势与画面读数不符，`depth` 前后与读数不符，`either-way` 两次起步的答案前后不同，`flip` 手脚一帧之内忽近忽远，`fast-depth` 手脚几帧内冲向镜头又收回（`kept` 说明保留了还是抹平了），`unseen` 一段画面没读到人、动作是补出来的，`note-without-effect` 没起作用的备注，`slide` 脚滑，`hand-in-body`、`hand-in-head`、`leg-in-leg` 穿模，`hidden-hand` 没人看见的手，`sides` 左右被换回。除 `unseen` 和 `note-without-effect` 外，每条都附可以照抄的备注。
+- 报告不评判像不像。回执里的 `follow_review` 一直是 `not_verified`，要由人或 Agent 把成片与原视频并排看过。
+- 单个镜头的深度只能估计。焦距和仰角不给也能求，手脚的前后误差会大几倍。镜头跟拍、推拉和多人画面不适用。
+
 ## 用世界空间目标控制手脚
 
 给 `motion_compose` 添加 `targets` 可在一个输出动作上同时调整左右手腕和脚踝。例子使用 Y 向上的世界坐标，单位米，帧号是剪辑、重采样和拼接之后的 30 fps 主动作帧号。

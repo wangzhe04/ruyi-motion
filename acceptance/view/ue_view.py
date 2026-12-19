@@ -48,6 +48,8 @@ try:
     sun = spawn(unreal.DirectionalLight, unreal.Vector(0, 0, 500), unreal.Rotator(0, -50, 35)); sun.light_component.set_intensity(2.2)
     fill = spawn(unreal.DirectionalLight, unreal.Vector(0, 0, 500), unreal.Rotator(0, -35, 215)); fill.light_component.set_intensity(1.3); fill.light_component.set_cast_shadows(False)
     sky = spawn(unreal.SkyLight, unreal.Vector(0, 0, 300)); sky.light_component.set_intensity(.5)
+    # A dim lamp at the camera. Without it a limb that points away from the sun is black.
+    lamp = spawn(unreal.DirectionalLight, unreal.Vector(0, 0, 500)); lamp.light_component.set_mobility(unreal.ComponentMobility.MOVABLE); lamp.light_component.set_intensity(.5); lamp.light_component.set_cast_shadows(False)
     man = spawn(unreal.SkeletalMeshActor, v([S["actor"][0], 0, S["actor"][1]]) if "actor" in S else unreal.Vector(0, 0, 0)); c = man.skeletal_mesh_component
     c.set_skinned_asset_and_update(mesh); c.set_update_animation_in_editor(True); c.set_editor_property("visibility_based_anim_tick_option", unreal.VisibilityBasedAnimTickOption.ALWAYS_TICK_POSE_AND_REFRESH_BONES)
     seq.set_editor_property("enable_root_motion", False)  # view copy only
@@ -84,7 +86,7 @@ try:
             cc.set_editor_property("fov_angle", S.get("hfov", 54))
             if "eye" in S: e, t = v(S["eye"]), v(S["look"])
             look = unreal.MathLibrary.find_look_at_rotation(e, t); look.roll = -S.get("roll", 0.0)
-            cam.set_actor_location_and_rotation(e, look, False, False)
+            cam.set_actor_location_and_rotation(e, look, False, False); lamp.set_actor_rotation(look, False)
             if i >= 0 and i % 2:
                 cc.capture_scene(); unreal.RenderingLibrary.export_render_target(world, rt, out, "f%05d.png" % f); state["n"] += 1
                 if f % 30 == 0: say(f, "pelvis", c.get_socket_location("pelvis"), "hand_r", c.get_socket_location("hand_r"))

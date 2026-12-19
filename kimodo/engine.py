@@ -564,6 +564,10 @@ def execute(job, operation, args, progress):
     elif operation == "motion_keyframe":
         from motion_keys import keyframe
         result = keyframe(job, args, progress)
+    elif operation == "motion_follow":
+        from motion_follow import follow
+        with timed(progress, "analysisMs"):
+            result = follow(job, args, progress)
     elif operation == "motion_editor_import":
         from motion_editor import deliver
         with timed(progress, "editorMs"):
