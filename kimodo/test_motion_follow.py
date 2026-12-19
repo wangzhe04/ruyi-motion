@@ -469,6 +469,32 @@ class NoteTests(unittest.TestCase):
             self.assertEqual(fit.contact[1:7, 0].tolist(), [points]*6, part)
             self.assertFalse(fit.contact[[0, 7], 0].any() or fit.contact[:, 1].any())
 
+    def test_a_hand_that_goes_through_the_head_and_back_is_one_row(self):
+        deep = torch.zeros(8, 2, 3, 2)
+        deep[[2, 5], 1] = .03
+        world, xyz = (v.clone() for v in solver.pose(self.told.p.detach(), self.told.root.detach(), self.told.q.detach(), self.told.size.detach()))
+        skin = {(side, part): np.zeros(8) for side in ("left", "right") for part in ("hand", "forearm")}
+        wrist, start = solver.ARMS[1][3], self.told.shot.start
+
+        def rows(front):
+            xyz[:, wrist, 2] = xyz[:, solver.HEAD, 2]+torch.tensor(front)
+            with patch.object(solver, "pose", return_value=(world, xyz)), patch.object(solver, "in_head", return_value=deep):
+                return [row for row in follow.body_rows(self.told, skin) if row["kind"] == "hand-in-head"]
+        for sign, words in ((1, "before it at first, behind it"), (-1, "behind it at first, before it")):
+            row, = rows([sign*v for v in (.2, .2, .05, -.1, -.1, .05, .2, .2)])
+            self.assertEqual((row["startFrame"], row["endFrame"]), (start+2, start+6))
+            self.assertIn(f"{words} on the frames {start+3} to {start+4}", row["text"])
+            self.assertEqual([note["end"] for note in row["notes"]], [sign*.2, -sign*.2])
+            follow.validate(dict(notes=row["notes"][:1]), start+8)
+        # On the same side all the time these are two moments.
+        self.assertEqual([(row["startFrame"], row["endFrame"]) for row in rows([.2]*8)], [(start+2, start+3), (start+5, start+6)])
+        join = lambda found, front: follow.passages(found, np.array(front, float))  # noqa: E731
+        # Three moments: the longest stretch on the other side. A hand that stays there, starts in the head or is away for long is not joined.
+        self.assertEqual(join([(1, 2), (3, 4), (6, 7)], [1, 0, -1, 0, -1, -1, 0, 1]), [(1, 7, (4, 6))])
+        self.assertEqual(join([(1, 2), (4, 5)], [1, 0, -1, -1, 0]), [(1, 5, (2, 4))])
+        for found, front in (([(1, 2), (4, 5)], [1, 0, -1, -1, 0, -1]), ([(0, 1), (3, 4)], [0, -1, -1, 0, 1]), ([(1, 2), (18, 19)], [1, 0]+[-1]*16+[0, 1])):
+            self.assertEqual(join(found, front), [(a, b, None) for a, b in found])
+
     def test_toes_hold_while_the_heel_comes_down(self):
         film = copy.deepcopy(self.film)
         # The left heel comes down, and the reading lets the whole foot drift sideways meanwhile.

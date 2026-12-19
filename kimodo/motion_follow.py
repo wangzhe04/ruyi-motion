@@ -554,6 +554,26 @@ def depth_rows(fit):
     return rows
 
 
+def passages(found, front, gap=15):
+    """Times a hand is in the head, put together where it comes out on the other side and goes back through. found: (start, end) rows,
+    front: metres the wrist is before the head, per frame. Gives start, end and the longest stretch on the other side, or None."""
+    groups, rows = [], []
+    for a, b in found:
+        if groups:
+            first, last = groups[-1][0][0], groups[-1][-1][1]
+            if first and 0 < a-last <= gap and front[last:a].mean()*front[first-1] < 0:
+                groups[-1].append((a, b))
+                continue
+        groups.append([(a, b)])
+    for group in groups:
+        first, last = group[0][0], group[-1][1]
+        if len(group) > 1 and (last == len(front) or front[last]*front[first-1] > 0):
+            rows.append((first, last, max(((x[1], y[0]) for x, y in zip(group, group[1:])), key=lambda row: row[1]-row[0])))
+        else:
+            rows += [(a, b, None) for a, b in group]
+    return rows
+
+
 def body_rows(fit, skin):
     """Feet that slide, limbs in each other, hands in the trunk, and hands that nobody saw."""
     import numpy as np
@@ -575,7 +595,18 @@ def body_rows(fit, skin):
                 text=f"The {side} foot is on the floor and slides {row['metres']*100:.0f} cm. If it stands there, add a stand note, with on toes or heel if only "
                      "that end of it stays; if it is in the air, an air note.", notes=[dict(kind="stand", side=side, **window(a, b)),
                                                             dict(kind="air", side=side, height=.03, **window(a, b))]))
-        for a, b in solver.runs(head[:, k] > .015):
+        front = (xyz[:, solver.ARMS[k][3], 2]-xyz[:, solver.HEAD, 2]).numpy()
+        for a, b, other in passages(solver.runs(head[:, k] > .015), front):
+            if other:
+                # A note for each of the two moments alone would leave the hand on the wrong side between them, and nothing would say so.
+                here, there = ("before", "behind") if front[a-1] > 0 else ("behind", "before")
+                way = [dict(kind="depth", limb=side+"-arm", middle=middle, end=end, **window(a, b)) for middle, end in ((.15, .2), (-.15, -.2))]
+                rows.append(dict(
+                    kind="hand-in-head", side=side, frame=start+(other[0]+other[1])//2, **window(a, b), weight=4., metres=round(float(head[a:b, k].max()), 3),
+                    text=f"The {side} hand goes through the head: {here} it at first, {there} it on the frames {start+other[0]} to {start+other[1]-1}, then back. "
+                         "Look on which side it is in the picture and hold it there with one depth note over all these frames.",
+                    notes=way if here == "before" else way[::-1]))
+                continue
             rows.append(dict(kind="hand-in-head", side=side, frame=start+a+int(head[a:b, k].argmax()), **window(a, b), weight=3.,
                              metres=round(float(head[a:b, k].max()), 3), text=f"The {side} hand is {head[a:b, k].max()*100:.0f} cm inside the head or neck. "
                              "Say with a depth note how far in front of the shoulder it is.",
