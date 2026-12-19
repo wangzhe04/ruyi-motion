@@ -1421,22 +1421,26 @@ class Solver:
                     continue
                 free_joints = self.r[:, list(spec["arm"])].copy()
                 self.reach_hand(side, *track, self.windows(side+"-hand"))
-                self.surface(side, track, free_joints, self.on_body(keys, free, side))
+                self.surface(side, track, free_joints, self.on_body(keys, free, side), self.on_body(keys, free, side, loose=True))
                 self.untangle(side, asked)
 
-    def on_body(self, keys, free, side):
-        """How far each frame belongs to a place on the body. Near a place in the scene and near a free arm it fades out."""
+    def on_body(self, keys, free, side, loose=False):
+        """How far each frame belongs to a place on the body. Near a place in the scene and near a free arm it fades out.
+
+        With loose a free arm counts as well: what is left over there are the places in the scene.
+        """
         if not self.args.get("surface", True):
             return np.zeros(self.n)
         frames, states, _ = self.patient(keys).rows(self.args, self.n, free if self.based else None)
         i, w, _, _ = locate(frames, self.delay.get(side+"-arm", self.t))
-        mine = np.array([0. if s.free or s.fixed or s.swings else 1. for s in states])
+        mine = np.array([0. if s.fixed or s.swings or s.free and not loose else 1. for s in states])
         return ease(3.*(mine[i]+(mine[np.minimum(i+1, len(frames)-1)]-mine[i])*w))
 
-    def surface(self, side, track, joints, share):
+    def surface(self, side, track, joints, share, loose):
         """Put a hand that would end inside the trunk onto its skin, and turn the elbow until the forearm is out as well.
 
-        Authors place a palm from the joints and cannot see how thick the body is. A hand outside keeps its place to the bit.
+        Authors place a palm from the joints and cannot see how thick the body is. A hand outside keeps its place to the bit,
+        and so does one at a place in the scene, where loose is 0.
         """
         if not (share > 0).any():
             return
@@ -1453,12 +1457,15 @@ class Solver:
                 shift, turn_by = self.way_out(side, rows, world, xyz, busy, share[busy])
                 if shift is None or _ == SURFACE:
                     break
+                shift, turn_by = shift*loose[:, None], turn_by*loose
                 moved, turned = moved+shift, turned+turn_by*lifts
                 self.r[:, ids] = joints
                 self.reach_hand(side, point+moved, swivel+turned, *rest, self.windows(side+"-hand"))
                 forward(self.r, self.p, self.sk, self.rest, SIDES[side]["hand"], (world, xyz))
                 # What was outside and did not move is still there.
                 busy = np.flatnonzero((share > 0) & ((np.abs(shift).max(axis=1) > 0) | (turn_by != 0)))
+                if not len(busy):
+                    break
             # An elbow that cannot bring the forearm out, as of a straight arm, stays where it is.
             vain = np.zeros(self.n, bool)
             for a, b, _ in ranges(np.abs(turned), 1e-3):

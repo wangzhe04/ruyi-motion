@@ -15,6 +15,7 @@ from motion_editor_comparison import Comparison
 import motion_keys
 import motion_keys_solve as solver
 import motion_readback
+import motion_surface
 import test_motion_editor_rig as characters
 import test_motion_keys as keys
 import test_unreal_hands as mannequins
@@ -145,6 +146,33 @@ class MasterTests(unittest.TestCase):
         # The same place asked for on the body is kept on the skin, so nobody has to be told.
         result, _, _ = self.author(poses=[dict(frame=f, leftHand=hand(.06, .05, .04)) for f in (0, 20)])
         self.assertNotIn(" inside the ", " ".join(result["keys"]["warnings"]))
+
+    def test_the_skin_takes_no_hand_from_its_place_in_the_scene(self):
+        """Two frames after the belly a hand is at a table. What keeps it out of the belly must not reach that far."""
+        table = [.3, 1.0, .35]
+        poses = [dict(frame=0, leftHand=hand(.06, .05, .04)), dict(frame=10, leftHand=hand(.06, .05, .04)),
+                 dict(frame=12, leftHand=dict(position=table)), dict(frame=20, leftHand=dict(position=table))]
+        result, data, tracks = self.author(poses=poses)
+        _, _, before = self.author(poses=poses, surface=False)
+        self.assertGreater(result["keys"]["targets"][1]["movedToSkinMetres"], .02)
+        for row in result["keys"]["targets"][2:]:
+            self.assertNotIn("movedToSkinMetres", row)
+        there, wanted = (solver.points(t, keys.SK, "left-hand")[12:] for t in (tracks, before))
+        np.testing.assert_allclose(there, wanted, atol=1e-6)
+        self.assertTrue(self.verified(dict(poses=poses), result, data)["passed"])
+
+    def test_nothing_left_to_move_is_an_end(self):
+        still = lambda self, *rest: (np.zeros((self.n, 3)), np.zeros(self.n))  # noqa: E731
+        with patch.object(solver.Solver, "way_out", still):
+            self.author(poses=[dict(both(.06, .03, .06), frame=f) for f in (0, 8)])
+
+    def test_a_long_motion_is_asked_about_in_parts(self):
+        tracks = self.author(poses=[dict(both(.06, .03, .06), frame=f) for f in (0, 8)], surface=False)[2]
+        turned, xyz = (tracks[name].numpy() if hasattr(tracks[name], "numpy") else tracks[name] for name in ("global_rot_mats", "posed_joints"))
+        one = motion_surface.depths(turned, xyz)
+        many = motion_surface.depths(np.tile(turned, (40, 1, 1, 1)), np.tile(xyz, (40, 1, 1)))
+        for key, (depth, _) in one.items():
+            np.testing.assert_allclose(many[key][0], np.tile(depth, 40), atol=1e-9)
 
     def test_the_warning_lets_skin_give_way(self):
         tracks = self.author(poses=[dict(both(.06, .03, .06), frame=f) for f in (0, 8)], surface=False)[2]

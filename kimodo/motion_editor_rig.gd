@@ -94,6 +94,9 @@ func skin_points(character: Node3D, bones: Skeleton3D) -> Array:
 		for bind in skin.get_bind_count():
 			var name := String(skin.get_bind_name(bind))
 			joints.append(bones.find_bone(name) if name != "" else skin.get_bind_bone(bind))
+			if joints[bind] < 0 or joints[bind] >= bones.get_bone_count():
+				binds.append(Transform3D.IDENTITY)  # No vertex hangs on it, or skinned_meshes had refused the character.
+				continue
 			binds.append(bones.get_bone_global_rest(joints[bind]) * skin.get_bind_pose(bind))
 		for surface in instance.mesh.get_surface_count():
 			var arrays := instance.mesh.surface_get_arrays(surface)

@@ -70,25 +70,31 @@ def skin():
 
 
 class Trunk:
-    """The skin of the trunk in some frames of a motion. Asking again about the same frame is quick."""
+    """The skin of the trunk in the frames of a motion that somebody asks about. Asking again about a frame is quick, and
+    finds the skin where it was the first time."""
 
     def __init__(self, turned, xyz):
-        data = skin()
-        self.body, self.normals, self.mine = data["body"].points_at(turned, xyz), data["body"].normals_at(turned), data["trunk"]
-        self.trees = {}
+        self.turned, self.xyz, self.mine, self.known = turned, xyz, skin()["trunk"], {}
+
+    def learn(self, frames):
+        from scipy.spatial import cKDTree
+        body, new = skin()["body"], [t for t in dict.fromkeys(map(int, frames)) if t not in self.known]
+        for k in range(0, len(new), 128):                      # A long motion does not fit into memory at once.
+            part = new[k:k+128]
+            rows = zip(part, body.points_at(self.turned[part], self.xyz[part]), body.normals_at(self.turned[part]))
+            self.known.update((t, (points.copy(), ways.copy(), cKDTree(points, balanced_tree=False))) for t, points, ways in rows)
 
     def gaps(self, points, frames):
         """Distance of every point from the skin, below zero inside, the way out there, and whether this skin is the trunk's."""
-        from scipy.spatial import cKDTree
+        self.learn(frames)
         gap, out, owned = np.empty(points.shape[:2]), np.empty(points.shape), np.empty(points.shape[:2])
         for k, t in enumerate(frames):
-            if t not in self.trees:
-                self.trees[t] = cKDTree(self.body[t], balanced_tree=False)
-            away, ids = self.trees[t].query(points[k], k=NEAR)
+            body, ways, tree = self.known[int(t)]
+            away, ids = tree.query(points[k], k=NEAR)
             share = np.exp((away[:, :1]**2-away**2)/(2*SPREAD**2))
             share /= share.sum(axis=1, keepdims=True)
-            way = self.normals[t][ids]
-            flat = np.sum(share*np.einsum("mki,mki->mk", points[k][:, None]-self.body[t][ids], way), axis=1)
+            way = ways[ids]
+            flat = np.sum(share*np.einsum("mki,mki->mk", points[k][:, None]-body[ids], way), axis=1)
             # A point in an arm, a thigh or the neck is not in the trunk.
             mine = np.clip((np.sum(share*self.mine[ids], axis=1)-.3)/.4, 0., 1.)
             gap[k] = np.where(flat < 0, flat*mine*mine*(3.-2.*mine), np.maximum(flat, away[:, 0]-SPREAD))
