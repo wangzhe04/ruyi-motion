@@ -32,7 +32,7 @@ class WorkerTiming(unittest.TestCase):
         self.req = dict(name="motion_analyze", args=dict(source="inbox/motion.npz"), expectedSources={})
         plugin.save(self.job / "request.json", self.req)
 
-    def test_only_cpu_tasks_can_bypass_busy_worker(self):
+    def test_light_jobs_have_their_own_line(self):
         for name in ("motion_compose", "motion_loop"):
             self.assertFalse(link.cpu_task(name, {}))
             self.assertTrue(link.cpu_task(name, dict(blender=False)))
@@ -48,6 +48,43 @@ class WorkerTiming(unittest.TestCase):
                         self.assertEqual(future.result(timeout=5), "cpu")
                     finally:
                         (self.job / "cancel").touch()
+
+    def test_host_work_runs_beside_a_generation_one_at_a_time(self):
+        host = [("kimodo_review", {}), ("kimodo_convert", {}), ("motion_editor_import", {}), ("motion_editor_playback", {}),
+                ("motion_compose", {}), ("motion_loop", {}), ("motion_keyframe", dict(blender=True))]
+        light = [("motion_analyze", {}), ("motion_follow", {}), ("motion_keyframe", {}), ("motion_compose", dict(blender=False))]
+        for name, args in host + light:
+            self.assertNotEqual(link.host_task(name, args), link.cpu_task(name, args), name)
+        for name, args in light + [("kimodo_generate", {}), ("kimodo_score", {})]:
+            self.assertFalse(link.host_task(name, args), name)
+        def admit(name, busy, headroom=True, wait=2):
+            """Try for a while with one lock held by somebody else."""
+            (self.job / "cancel").unlink(missing_ok=True)
+            self.req = dict(name=name, args={})
+            progress = engine.JobProgress(self.job)
+            with patch.object(engine, "cpu_headroom", side_effect=lambda gib: headroom), \
+                    FileLock(str(self.home / busy)), ThreadPoolExecutor(1) as pool:
+                future = pool.submit(self.try_admit, progress)
+                try:
+                    return future.result(timeout=wait)
+                except TimeoutError:
+                    return "waits as " + progress.lane
+                finally:
+                    (self.job / "cancel").touch()
+        self.assertEqual(admit("motion_editor_import", "worker.lock", wait=10), "cpu")
+        self.assertEqual(admit("motion_editor_import", "cpu.lock", wait=10), "cpu")
+        self.assertEqual(admit("kimodo_generate", "host.lock", wait=10), "worker")
+        self.assertEqual(admit("kimodo_review", "host.lock", wait=1), "waits as cpu")
+        self.assertEqual(admit("kimodo_review", "worker.lock", headroom=False, wait=1), "waits as serial")
+
+    def test_host_work_asks_for_more_memory_than_a_light_job(self):
+        for free, lanes in ((16, ("cpu", "cpu")), (8, ("cpu", "serial")), (2, ("serial", "serial"))):
+            found = []
+            with patch("psutil.virtual_memory", return_value=Mock(available=free << 30)):
+                for name in ("motion_analyze", "kimodo_review"):
+                    self.req = dict(name=name, args={})
+                    found.append(self.try_admit(engine.JobProgress(self.job)))
+            self.assertEqual(tuple(found), lanes, free)
 
     def try_admit(self, progress):
         with ExitStack() as locks:

@@ -108,7 +108,7 @@ def _waiting_ticket(root, priority, progress):
 
 def acquire(home, name, priority, locks, progress):
     """Join before trying the legacy lock so a fresh job cannot cut a waiting line."""
-    if priority not in LEVELS or name not in ("cpu.lock", "worker.lock"):
+    if priority not in LEVELS or name not in ("cpu.lock", "host.lock", "worker.lock"):
         raise ValueError("Unknown Motion lane or priority")
     lane = Path(name).stem
     root = home / (".queue-v1-" + lane)

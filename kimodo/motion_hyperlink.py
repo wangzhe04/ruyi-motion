@@ -29,6 +29,12 @@ def cpu_task(operation, args):
         operation in ("motion_compose", "motion_loop", "motion_keyframe") and not bakes(operation, args))
 
 
+def host_task(operation, args):
+    """Blender, previews, editors and conversions: no model and no GPU memory, so a generation may run beside one of them."""
+    return operation in ("kimodo_review", "kimodo_convert", "motion_editor_import", "motion_editor_playback") or (
+        operation in ("motion_compose", "motion_loop", "motion_keyframe") and bakes(operation, args))
+
+
 def bakes(operation, args):
     """Blocking passes skip the Blender bake unless they ask for it. Finished edits include it."""
     return args.get("blender", operation != "motion_keyframe")

@@ -705,7 +705,9 @@ def submit(name, args, expected, job, priority="normal"):
     initial = dict(id=job.name, state="running", stage="queued")
     save(job / "status.json", initial)
     environment = None
-    if rlink.cpu_task(name, args):
+    if rlink.host_task(name, args):
+        environment = dict(os.environ, CUDA_VISIBLE_DEVICES="-1")
+    elif rlink.cpu_task(name, args):
         environment = dict(os.environ, CUDA_VISIBLE_DEVICES="-1")
         for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
             environment.setdefault(key, "2")

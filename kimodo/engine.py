@@ -592,19 +592,22 @@ def execute(job, operation, args, progress):
     return result
 
 
-def cpu_headroom():
-    """Leave at most one lightweight CPU operation alongside the existing heavy worker."""
+def cpu_headroom(gib):
+    """Memory for one more job beside the main worker."""
     if not compute.setting("RUYI_MOTION_CPU_PARALLEL", 1, 1):
         return False
     try:
         import psutil
-        return psutil.virtual_memory().available >= 4096 * 1024**2
+        return psutil.virtual_memory().available >= gib * 1024**3
     except (ImportError, OSError):
         return False
 
 
 def acquire_worker(locks, progress, req):
-    """Acquire the CPU gate first if needed. No holder of worker.lock waits for it."""
+    """Acquire the CPU or the host gate first if needed. No holder of worker.lock waits for either.
+
+    An Unreal import beside a model that is loading needs room: with less memory host work stays in the main line.
+    """
     from motion_queue import LEVELS, acquire as wait_for_lane
     priority = req.get("priority", "normal")
     if priority not in LEVELS:
@@ -612,10 +615,12 @@ def acquire_worker(locks, progress, req):
     progress.priority = priority
     def acquire(name):
         wait_for_lane(HOME, name, progress.priority, locks, progress)
-    if rlink.cpu_task(req["name"], req["args"]):
-        progress.lane = "cpu"
-        acquire("cpu.lock")
-        if cpu_headroom():
+    gate, gib = (("cpu.lock", 4) if rlink.cpu_task(req["name"], req["args"]) else
+                 ("host.lock", 12) if rlink.host_task(req["name"], req["args"]) else (None, 0))
+    if gate:
+        progress.lane = "cpu"  # both gates: receipts know only cpu, worker and serial
+        acquire(gate)
+        if cpu_headroom(gib):
             return
         progress.lane = "serial"
     acquire("worker.lock")

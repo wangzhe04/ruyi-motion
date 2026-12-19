@@ -958,19 +958,21 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 
 对支持 `idempotencyKey` 的提交可以指定 `priority`。默认 `normal`，现场调试可选 `interactive`，离线批处理可选 `background`。同一工作室同一队列最多 64 个等待者。进程按加入队列的单调时钟分别加 0、15、30 秒排序（交互、普通、后台），相等时优先较早加入者。即使空闲也可直接执行，权重不会增加固定等待。相邻级间只允许跨越 15 秒内的等待者。CPU 低内存回退进入主队列后重新计时。
 
-优先级只影响新版本工作进程等候本地锁的先后，不中断当前工作，也不改变 GPU 共享队列。旧版本仍按原锁互斥。队列用进程持有的文件锁辨认活跃请求，取消后撤销，进程退出时遗留项在下一次检查时回收。执行时间和设备释放时间没有上限，不能把上述排序差当作完成时限。相同作业键更换优先级重试只取回原作业，保留首次设置。更改实际输入仍会报冲突。
+优先级只影响新版本工作进程等候本地锁的先后，不中断当前工作，也不改变 GPU 共享队列。升级前先等手上的作业做完：旧版本的导入和审片占的是主队列，不会和新版本的互相等待。队列用进程持有的文件锁辨认活跃请求，取消后撤销，进程退出时遗留项在下一次检查时回收。执行时间和设备释放时间没有上限，不能把上述排序差当作完成时限。相同作业键更换优先级重试只取回原作业，保留首次设置。更改实际输入仍会报冲突。
 
 - 等候上限在工作进程入队时检查。提交已返回作业 ID 后，若同一队列已有 64 个等待者，该作业以 `Motion wait queue full` 失败，需稍后按新作业重提。登记表短暂繁忙只会延长等待，不会使作业失败。
-- CPU 作业因内存不足回退到主队列时，会继续占用 CPU 队列并按自身优先级在主队列等待。此时后提交的 `interactive` CPU 作业也要等它完成。需要立即复评时，可先取消该后台作业。
+- 这两条队列的作业因内存不足回退到主队列时，会继续占用原队列并按自身优先级在主队列等待。此时后提交的 `interactive` CPU 作业也要等它完成。需要立即复评时，可先取消该后台作业。
 - 升级期间若旧版 `plugin.py serve` 仍在运行，经旧进程重试带 `priority` 的新作业会报作业键冲突。重启服务后再按原作业键重试。
 
-`motion_analyze`、`motion_audition` 以及明确设置 `"blender":false` 的 `motion_compose` 和 `motion_loop` 可进入单独的 CPU 队列。每次只允许一个这样的作业执行。它们不加载生成模型，子进程隐藏 CUDA。检查时可用物理内存不足 4 GiB，或设置环境变量 `RUYI_MOTION_CPU_PARALLEL=0` 时，与主队列串行。该值是准入时的判断，不能预留内存。其余模型、编辑器和 Blender 作业仍沿用主工作锁。模型释放 CUDA 租约后再执行 CPU 格式转换和审片，GPU 任务继续按共享队列等待。以上均不保证硬件加速。
+`motion_analyze`、`motion_audition`、`motion_follow`、不要 Blender 的 `motion_keyframe`，以及明确设置 `"blender":false` 的 `motion_compose` 和 `motion_loop` 可进入单独的 CPU 队列。每次只允许一个这样的作业执行。它们不加载生成模型，子进程隐藏 CUDA。检查时可用物理内存不足 4 GiB，或设置环境变量 `RUYI_MOTION_CPU_PARALLEL=0` 时，与主队列串行。该值是准入时的判断，不能预留内存。
+
+不用模型也不占显存的重活有另一条队列，子进程同样隐藏 CUDA：`kimodo_review`、`kimodo_convert`、`motion_editor_import`、`motion_editor_playback`，以及要 Blender 烘焙的 `motion_compose`、`motion_loop`、`motion_keyframe`。每次执行一个，可以和一个生成同时进行，因此导入和审片不再排在别的会话的生成后面。同一工程的导入仍然一个接一个。可用物理内存不足 12 GiB，或 `RUYI_MOTION_CPU_PARALLEL=0` 时，照旧排主队列。生成和评分始终在主队列。模型释放 CUDA 租约后再执行 CPU 格式转换和审片，GPU 任务继续按共享队列等待。以上均不保证硬件加速。
 
 作业运行时可以读取 `timing`。交付时同一份字段也写入 `rlink.timing`。时间单位为毫秒。阶段数值未包含全部模块导入、输入快照和中间计算，因此相加通常小于 `totalMs`。
 
 | 字段 | 含义 |
 | --- | --- |
-| `lane` | `worker` 主队列、`cpu` 独立 CPU 队列或 `serial` 串行回退 |
+| `lane` | `worker` 主队列、`cpu` 两条不用模型的队列之一，或 `serial` 串行回退 |
 | `priority` | 当前作业首次提交的排队优先级。历史回执可缺省 |
 | `startupMs` | 从本地请求文件落盘到工作进程开始的估算时间 |
 | `workerQueueMs`、`gpuQueueMs` | 进程锁和 GPU 租约各自的等待时间 |
