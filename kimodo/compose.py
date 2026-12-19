@@ -241,17 +241,77 @@ def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=
         root += correction
     def horizontal_peak(path):
         return float(np.linalg.norm(np.diff(path[:, [0, 2]], n=2, axis=0), axis=1).max()*FPS**2)
+    feet_report = None
+    if stabilize and r.shape[1] != 34:
+        (blended, root), q, feet_report = _keep_feet((r, p), (v, q), (blended, root), w, s)
+        if feet_report and feet_report["method"] == "stepped":
+            correction = np.zeros_like(root)
     seam = dict(startFrame=len(r)-overlap, frames=overlap, headingDeltaDegrees=round(float(
         np.degrees(np.arctan2(np.sin(angle), np.cos(angle)))), 3),
         sourceHorizontalAcceleration=max(horizontal_peak(p[-overlap-1:]), horizontal_peak(q[:overlap+1])),
         maxRootStepMetres=float(np.linalg.norm(np.diff(root, axis=0), axis=1).max()),
         contactCorrectionMetres=float(np.linalg.norm(correction, axis=1).max()) if stabilize else 0.)
+    if feet_report:
+        for row in feet_report["slides"]+feet_report.get("slidesBefore", []):
+            row["startFrame"] += seam["startFrame"]
+            row["endFrame"] += seam["startFrame"]
+        seam["feet"] = feet_report
     if phase:
         phase["startFrame"] = seam["startFrame"] + phase.pop("offset")
         phase["endExclusive"] = phase["startFrame"] + phase.pop("frames")
         seam["phase"] = phase
     return (np.concatenate((r[:-overlap], blended, v[overlap:])),
             np.concatenate((p[:-overlap], root, q[overlap:]))), seam
+
+
+def _keep_feet(outgoing, incoming, plain, w, s):
+    """Replace a plain fade that drags a standing foot. Fades without a drag stay exactly as they were."""
+    from motion_join import feet_first, slides, stances
+    (r, p), (v, q), (blended, root) = outgoing, incoming, plain
+    n, names = len(blended), s.bone_order_names
+    ids = [[names.index(i) for i in group[:2]] for group in (s.left_foot_joint_names, s.right_foot_joint_names)]
+    edge = min(12, len(r)-n, len(v)-n)
+    def feet(a, b):
+        return fk(a, b)[:, ids]
+    x, y = feet(r[-n-edge:], p[-n-edge:]), feet(v[:n+edge], q[:n+edge])
+    def dragged(middle, after):
+        path = np.concatenate((x[:edge], middle, after))
+        found = []
+        for side, name in enumerate(("left", "right")):
+            rest = rests[side]
+            if rest is None:
+                continue
+            for a, b, way in slides(path[:, side], rest):
+                a, b = a-edge, b-edge
+                if b > 0 and a < n-1:
+                    found.append(dict(foot=name, startFrame=a, endFrame=b, metres=round(way, 4)))
+        return found
+    rests = stances(np.concatenate((x, y)))
+    before = dragged(feet(blended, root), y[n:])
+    # What a source clip does by itself is not a fault of the join.
+    own = [(name, a-edge, b-edge) for side, name in enumerate(("left", "right")) if rests[side] is not None
+           for a, b, _ in slides(x[:, side], rests[side])]
+    own += [(name, a, b) for side, name in enumerate(("left", "right")) if rests[side] is not None
+            for a, b, _ in slides(y[:, side], rests[side])]
+    def new(rows):
+        return [row for row in rows if not any(name == row["foot"] and a <= row["startFrame"]+1 and b >= row["endFrame"]-1
+                                               for name, a, b in own)]
+    def marked(rows):
+        fresh = new(rows)
+        return [dict(row, inSource=row not in fresh) for row in rows]
+    if any(rest is None for rest in rests):
+        return plain, q, None
+    if not new(before):
+        return plain, q, dict(method="fade", slides=marked(before))
+    found = feet_first(r[-n:], p[-n:], v[:n], q[:n], w, x[-n:], y[:n], s, rests, blended)
+    if found:
+        out, place, shift, details = found
+        after = dragged(feet(out, place), y[n:]+shift)
+        total = [sum(row["metres"] for row in new(rows)) for rows in (before, after)]
+        if total[1] < .5*total[0] and details["maxMissMetres"] < .03:
+            return (out, place), q+shift, dict(method="stepped", slides=marked(after),
+                                               slidesBefore=[dict(row) for row in new(before)], **details)
+    return plain, q, dict(method="fade", slides=marked(before))
 
 
 def derive(r, p, sk, ground, dtype):

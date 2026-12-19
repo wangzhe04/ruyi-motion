@@ -220,6 +220,8 @@ def _probe(data, sk, rate, criteria, intent, *, estimated, ground, offset=0, sou
         for key, value in values.items():
             if key.endswith("PeakFrame") and value is not None:
                 values[key] = value+offset
+    import motion_join
+    values.update(motion_join.worst(data, sk, rate, offset))
     if criteria.keys() & _STEP_RULES:
         values.update(motion_intent.step_events(data, sk, estimated=estimated, offset=offset, source=source))
     if SIX_POINT in criteria:
@@ -331,12 +333,14 @@ def _rank(item):
     score = item.get("selectionScore", item["score"])
     intent = item.get("intent")
     intent_status = _cue_status(item)
+    glides = "slide" in [row["intent"].get("activity") for row in (item, *item.get("phases", ())) if row.get("intent")]
     cue_score = intent["score"] if intent else min(
         (row["intent"]["score"] or 0 for row in item.get("phases", ()) if "intent" in row), default=0)
     return ({"passed": 0, "measured": 1, "inconclusive": 2, "failed": 3}[item["status"]],
             motion_intent.ORDER.index(intent_status) if intent_status else 0,
             item.get("reference", {}).get("status") == "inconclusive",
-            score is None, -(score or 0), -(cue_score or 0), item["index"])
+            # Joint scores do not see a foot that skates. Ten centimetres cost ten points.
+            score is None, -(score or 0)+(0 if glides else 100*(item.get("metrics", {}).get("footSlideMetres") or 0)), -(cue_score or 0), item["index"])
 
 
 def _reference(args):

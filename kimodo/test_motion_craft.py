@@ -804,8 +804,10 @@ class Delivery(unittest.TestCase):
                  posed_joints=np.zeros((soft.n, 77, 3)))
         request = dict(motions=["inbox/soft.npz", self.clips["punch"]], biomechanics=dict(activity="general", limits=[
             dict(metric="leftKneeFlexion", kind="hard", maxDegrees=170.)]))
-        plain, _ = self.run_job("motion_audition", **request)
-        declared, _ = self.run_job("motion_audition", craft=dict(types=["burst"]), **request)
+        # The drawn punch turns its feet together with the hips. Only the craft score is under test here.
+        with patch("motion_join.worst", return_value=dict(footSlideMetres=0., footSlideFrames=None)):
+            plain, _ = self.run_job("motion_audition", **request)
+            declared, _ = self.run_job("motion_audition", craft=dict(types=["burst"]), **request)
         rows = [{row["index"]: row for row in report["candidates"]} for report in (plain, declared)]
         for index in (1, 2):
             before, after = (row[index] for row in rows)

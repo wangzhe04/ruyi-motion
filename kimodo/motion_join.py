@@ -1,0 +1,284 @@
+"""Feet across a join of two clips: measure a foot that is dragged over the floor, and step instead.
+
+The contact classifier calls a foot planted only while it is slow, so a foot dragged quickly is
+invisible to every check built on it. This one goes by height: a foot that is as low as it stands,
+toe and ankle both, and travels, is sliding. A swinging foot lifts its ankle, a rolling or pivoting
+foot keeps its ankle or its toe in place.
+"""
+import numpy as np
+
+FPS = 30
+PACE = .08      # metres per second over which a low foot counts as moving
+SLIDE = .04     # metres one foot may travel while it is down before it is reported
+
+
+def _runs(mask):
+    edge = np.flatnonzero(np.diff(np.r_[False, mask, False].astype(int)))
+    return list(zip(edge[::2], edge[1::2]))
+
+
+def _speed(track, fps=FPS):
+    """Metres per second of each frame, the slower of the steps before and after it."""
+    step = np.linalg.norm(np.diff(track[..., [0, 2]], axis=0), axis=-1)*fps
+    return np.minimum(np.concatenate((step[:1], step)), np.concatenate((step, step[-1:])))
+
+
+def standing(foot, fps=FPS, floor=None):
+    """Height of the ankle and the toe while this foot stands still, or None. foot: frames x (ankle, toe) x 3.
+
+    A foot held still in the air does not stand: floor is the lowest place any toe reaches nearby.
+    """
+    still = _speed(foot, fps).max(axis=1) < .1
+    if still.sum() < 3:
+        return None
+    low = foot[still, :, 1]
+    lowest = low.sum(axis=1) <= np.percentile(low.sum(axis=1), 25)+.02
+    rest = np.median(low[lowest], axis=0)
+    return rest if floor is None or rest[1] < floor+.04 else None
+
+
+def stances(feet, fps=FPS):
+    """standing() of the left and the right foot. feet: frames x (left, right) x (ankle, toe) x 3."""
+    # Two percent leave room for a frame of noise under the floor.
+    floor = np.percentile(feet[:, :, 1, 1].min(axis=1), 2)
+    return [standing(feet[:, side], fps, floor) for side in (0, 1)]
+
+
+def slides(foot, rest=None, fps=FPS):
+    """Runs (first, last, metres) where a foot is down and travels, last frame included."""
+    rest = standing(foot, fps) if rest is None else rest
+    if rest is None or len(foot) < 4:
+        return []
+    down = (foot[..., 1] < rest+[.02, .015]).all(axis=1)
+    moving = _speed(foot, fps).min(axis=1) > PACE
+    found = []
+    for a, b in _runs(down & moving):
+        a, b = max(0, a-1), min(len(foot)-1, b)
+        way = float(np.linalg.norm(foot[b, :, [0, 2]]-foot[a, :, [0, 2]], axis=0).min())
+        if b-a >= .1*fps and way > SLIDE:
+            found.append((int(a), int(b), way))
+    return found
+
+
+def worst(data, sk, fps, offset=0):
+    """footSlideMetres and its frames for a whole clip. None when no foot ever stands still."""
+    from motion_quality import foot_indices
+    feet = data["posed_joints"][:, foot_indices(sk)].reshape(-1, 2, 2, 3)
+    rests = stances(feet, fps)
+    if all(rest is None for rest in rests):
+        return dict(footSlideMetres=None, footSlideFrames=None)
+    rows = [row for side in (0, 1) if rests[side] is not None for row in slides(feet[:, side], rests[side], fps)]
+    if not rows:
+        return dict(footSlideMetres=0., footSlideFrames=None)
+    a, b, way = max(rows, key=lambda row: row[2])
+    return dict(footSlideMetres=round(way, 4), footSlideFrames=[a+offset, b+offset+1])
+
+
+def remeasure(report, data, sk, start, end):
+    """The slides of one join in the finished motion, after every later edit."""
+    from motion_quality import foot_indices
+    first, last = max(0, start-12), min(len(data["posed_joints"]), end+12)
+    feet = data["posed_joints"][first:last, foot_indices(sk)].reshape(-1, 2, 2, 3)
+    rests = stances(feet)
+    if any(rest is None for rest in rests):
+        return report
+    known, rows = report["slides"], []
+    for side, name in enumerate(("left", "right")):
+        for a, b, way in slides(feet[:, side], rests[side]):
+            a, b = a+first, b+first
+            if b > start and a < end-1:
+                own = any(row["foot"] == name and row["inSource"] and a <= row["endFrame"] and b >= row["startFrame"]
+                          for row in known)
+                rows.append(dict(foot=name, startFrame=a, endFrame=b, metres=round(way, 4), inSource=own))
+    return dict(report, slides=rows)
+
+
+def _smooth(t):
+    t = np.clip(t, 0., 1.)
+    return t*t*(3-2*t)
+
+
+def _arc(t, start, end):
+    """Least height of a stepping ankle over where it stands, so it comes down only when it has arrived."""
+    way = float(np.linalg.norm((end-start)[[0, 2]]))
+    return np.sin(np.pi*np.clip(t, 0., 1.))*min(.07, .03+.15*way)
+
+
+def _state(foot, rest):
+    """True where the foot stands: low and slow. Single frames of noise do not count."""
+    down = (foot[..., 1] < rest+[.03, .025]).all(axis=1) & (_speed(foot).min(axis=1) < .25)
+    for a, b in _runs(down):
+        if b-a < 2 and a > 0 and b < len(down):
+            down[a:b] = False
+    for a, b in _runs(~down):
+        if b-a < 3 and a > 0 and b < len(down):
+            down[a:b] = True
+    return down
+
+
+def _handover(x, y, down_x, down_y, busy):
+    """(weight, least height, cost, kind) that takes one foot from its track x to its track y, or None.
+
+    The foot changes clips while one of them has it in the air. A foot that stands in both at
+    nearly one place simply stays. Otherwise it takes a step of its own while the other foot stands.
+    """
+    n = len(x)
+    frames = np.arange(n)
+    gap = np.linalg.norm((x-y)[:, 0][:, [0, 2]], axis=1)
+    both = down_x & down_y
+    if both.sum() > n/2 and gap[both].max() < .015 and all(b == n or a == 0 for a, b in _runs(~both)):
+        return _smooth(frames/(n-1)), None, float(gap.max()), "stays"
+    best = None
+    for down, which in ((down_x, "outgoing step"), (down_y, "incoming step")):
+        for a, b in _runs(~down):
+            a, b = max(0, a-1), min(n-1, b)
+            # Up to this step the foot must be fine on its old track, and after it on the new one.
+            if b-a < 5 or not (down_x[:a].all() if which == "incoming step" else True):
+                continue
+            cost = gap[b]/(b-a)*6 + .002*abs((a+b)/2-n/2)
+            if best is None or cost < best[2]:
+                best = _smooth((frames-a)/(b-a)), _arc((frames-a)/(b-a), x[a, 0], y[b, 0]), float(cost), which
+    if best:
+        return best
+    length = int(np.clip(round(8+30*gap.mean()), 8, 14))
+    for a in sorted(range(1, n-length-1), key=lambda a: abs(a+length/2-n/2)):
+        if busy[a:a+length+1].any() or not both[a:a+length+1].all():
+            continue
+        t = (frames-a)/length
+        return _smooth(t), _arc(t, x[a, 0], y[a+length, 0]), .25+float(gap[a]), "added step"
+    return None
+
+
+def _peak(path):
+    return float(np.linalg.norm(np.diff(path, axis=0), axis=1).max())*FPS
+
+
+def _raised(feet, rest):
+    """True where both feet are up."""
+    return np.stack([(feet[:, s, :, 1] > rest[s]+[.04, .035]).all(axis=1) for s in (0, 1)], axis=1).all(axis=1)
+
+
+def _flexion(xyz, legs):
+    """Smallest bend of either knee in degrees."""
+    least = 180.
+    for top, mid, end in legs:
+        a, b = xyz[:, mid]-xyz[:, top], xyz[:, end]-xyz[:, mid]
+        cosine = (a*b).sum(axis=1)/(np.linalg.norm(a, axis=1)*np.linalg.norm(b, axis=1))
+        least = min(least, float(np.degrees(np.arccos(np.clip(cosine, -1, 1))).min()))
+    return least
+
+
+def feet_first(r, p, v, q, w, x, y, sk, rest, body):
+    """Join two aligned overlaps so that no standing foot is dragged.
+
+    r, p: outgoing overlap. v, q: incoming. w: body weight of the incoming clip, frames x 1.
+    x, y: their feet, frames x (left, right) x (ankle, toe) x 3. body: the plain fade, kept above
+    the legs. Returns the best of a few horizontal shifts of the incoming clip as (rotations, root,
+    shift, details), or None. A dragged foot looks bad, a hovering body or a whipping leg looks
+    worse, so a candidate that does either is no candidate.
+    """
+    from compose import fk, mix
+    from motion_edit import solve_limb
+    from motion_quality import effector_index, pose_tracks
+    n = len(r)
+    down = [[_state(track[:, side], rest[side]) for side in (0, 1)] for track in (x, y)]
+    shifts = {"body": np.zeros(3)}
+    for side, name in enumerate(("left foot", "right foot")):
+        # Where the outgoing clip last stands on this foot is where the incoming clip should have it.
+        last, first = np.flatnonzero(down[0][side]), np.flatnonzero(down[1][side])
+        if len(last) and len(first):
+            step = x[last[-1], side, 0]-y[first[np.abs(first-last[-1]).argmin()], side, 0]
+            shifts[name] = np.array([step[0], 0., step[2]])
+    legs = []
+    for joint in ("left-foot", "right-foot"):
+        end = effector_index(sk, joint)
+        legs.append((int(sk.joint_parents[int(sk.joint_parents[end])]), int(sk.joint_parents[end]), end))
+    joints = [i for leg in legs for i in leg]
+
+    def turn(rotations):
+        a = rotations[:, joints]
+        return float(np.degrees(np.arccos(np.clip((np.einsum("tjab,tjab->tj", a[1:], a[:-1])-1)/2, -1, 1))).max())
+
+    hover = _raised(x, rest) | _raised(y, rest)
+    quick = max(25., 1.5*turn(body))
+    sources = [pose_tracks(a, b, sk, FPS) for a, b in ((r, p), (v, q))]
+    bend = min(_flexion(part["posed_joints"], legs) for part in sources)
+    faded = p*(1-w)+q*w
+    pace, rise = _peak(faded[:, [0, 2]]), _peak(faded[:, [1]])
+    best = None
+    for name, shift in shifts.items():
+        if np.linalg.norm(shift) > .45:
+            continue
+        moved = y+shift
+        plan, busy = [None, None], np.zeros(n, dtype=bool)
+        # The foot that is never in the air steps last, when it is known where the other one stands.
+        order = sorted((0, 1), key=lambda side: (down[0][side] & down[1][side]).all())
+        for side in order:
+            plan[side] = _handover(x[:, side], moved[:, side], down[0][side], down[1][side], busy)
+            if plan[side] is None:
+                break
+            weight = plan[side][0]
+            busy |= (weight > 0) & (weight < 1) if plan[side][3] != "stays" else False
+        if None in plan:
+            continue
+        root = p*(1-w)+(q+shift)*w
+        if _peak(root[:, [0, 2]]) > max(1., 1.3*pace):
+            continue
+        targets = [x[:, s, 0]*(1-plan[s][0][:, None])+moved[:, s, 0]*plan[s][0][:, None] for s in (0, 1)]
+        for s in (0, 1):
+            if plan[s][1] is not None:
+                targets[s][:, 1] = np.maximum(targets[s][:, 1], np.where(plan[s][1] > 0, rest[s][0]+plan[s][1], -np.inf))
+        data = pose_tracks(body, root, sk, FPS)
+        # A leg that cannot reach its place lowers the body a little.
+        drop = np.zeros(n)
+        for s, joint in enumerate(("left-foot", "right-foot")):
+            end = effector_index(sk, joint)
+            mid = int(sk.joint_parents[end])
+            top = int(sk.joint_parents[mid])
+            xyz = data["posed_joints"]
+            length = .995*(np.linalg.norm(xyz[0, mid]-xyz[0, top])+np.linalg.norm(xyz[0, end]-xyz[0, mid]))
+            away = targets[s]-xyz[:, top]
+            flat = np.linalg.norm(away[:, [0, 2]], axis=1)
+            drop = np.maximum(drop, -away[:, 1]-np.sqrt(np.maximum(0., length**2-flat**2)))
+        if drop.max() > .06:
+            continue
+        if drop.max() > 1e-4:
+            wide = np.max([np.pad(drop, (4, 4))[k:k+n] for k in range(9)], axis=0)
+            drop = np.convolve(np.pad(wide, 4, mode="edge"), np.hanning(11)[1:-1]/np.hanning(11).sum(), "valid")
+            drop *= _smooth(np.minimum(np.arange(n), np.arange(n)[::-1])/max(3, n//3))
+            root = root-np.outer(drop, [0., 1., 0.])
+            if _peak(root[:, [1]]) > max(.45, 1.3*rise):
+                continue
+            data = pose_tracks(body, root, sk, FPS)
+        out = body.copy()
+        turned = data["global_rot_mats"].copy()
+        for s, joint in enumerate(("left-foot", "right-foot")):
+            end = effector_index(sk, joint)
+            first, second = (part["global_rot_mats"][:, end] for part in sources)
+            turned[:, end] = mix(first[:, None], second[:, None], plan[s][0][:, None, None], continuous=True)[:, 0]
+        data["global_rot_mats"] = turned
+        for s, joint in enumerate(("left-foot", "right-foot")):
+            end = effector_index(sk, joint)
+            delta = targets[s]-data["posed_joints"][:, end]
+            delta[np.linalg.norm(delta, axis=1) < 1e-8] = [0., 2e-9, 0.]
+            solve_limb(out, data, sk, joint, delta)
+            # The toes go with the foot, not with the body.
+            toe = [i for i in range(len(sk.joint_parents)) if int(sk.joint_parents[i]) == end]
+            for i in toe:
+                out[:, i] = mix(r[:, [i]], v[:, [i]], plan[s][0][:, None, None], continuous=True)[:, 0]
+        out[0], out[-1] = r[0], v[-1]
+        xyz = fk(out, root)
+        toes = [[i for i in range(len(sk.joint_parents)) if int(sk.joint_parents[i]) == leg[2]][0] for leg in legs]
+        feet = np.stack([xyz[:, [leg[2], toe]] for leg, toe in zip(legs, toes)], axis=1)
+        if ((_raised(feet, rest) & ~hover).sum() >= 3 or turn(out) > quick
+                or _flexion(xyz, legs) < min(3., bend-2.)):
+            continue
+        missed = np.linalg.norm(feet[:, :, 0]-np.stack(targets, axis=1), axis=-1)
+        cost = (sum(part[2] for part in plan)+.5*float(np.linalg.norm(shift))+4*float(missed[1:-1].max())
+                + 2*float(drop.max()))
+        if best is None or cost < best[0]:
+            best = cost, out, root, shift, dict(
+                alignedOn=name, shiftXZMetres=[round(float(shift[0]), 4), round(float(shift[2]), 4)],
+                left=plan[0][3], right=plan[1][3], maxMissMetres=round(float(missed.max()), 4),
+                loweredMetres=round(float(drop.max()), 4))
+    return best and best[1:]

@@ -477,6 +477,8 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
     if standalone:
         from motion_footprint import measure
         metrics["footClearance"] = measure(data, sk, ground=ground, offset=offset, estimated=estimated)
+        from motion_join import worst
+        metrics.update(worst(data, sk, rate, offset))
     for key, value in tuple(metrics.items()):
         if value is not None and key.endswith(("Pair", "Window")):
             metrics[key] = [i+offset for i in value]

@@ -278,6 +278,9 @@ def seam_evidence(data, sk, seams, *, ground=None):
                    **evidence(data, sk, start, end, ground=ground))
         if "phase" in seam:
             row["phase"] = seam["phase"]
+        if "feet" in seam:
+            from motion_join import remeasure
+            row["feet"] = remeasure(seam["feet"], data, sk, start, end)
         if "sourceHorizontalAcceleration" in seam:
             row["sourceHorizontalAcceleration"] = seam["sourceHorizontalAcceleration"]
         # Check the two transition boundaries as well as the interior overlap.
@@ -286,6 +289,28 @@ def seam_evidence(data, sk, seams, *, ground=None):
                                                "maxRootStepMetres", "peakRotationDegrees", "rotationPeakPair")}
         result.append(row)
     return result
+
+
+def sliding(seams):
+    """One verdict over all joins: does a foot that is down travel over the floor?
+
+    Never "failed": a workbench drops the whole result for a failed check it does not know.
+    """
+    if not all("feet" in seam for seam in seams):
+        return dict(name="seam_sliding", status="inconclusive",
+                    reason="Not measured: no foot stands still near a join, stabilizeFeet is off, or this is "
+                           "a robot. Look at the join.")
+    rows = [(seam, row) for seam in seams for row in seam["feet"]["slides"]]
+    if not rows:
+        return dict(name="seam_sliding", status="passed")
+    _, row = max(rows, key=lambda item: (not item[1]["inSource"], item[1]["metres"]))
+    where = f"The {row['foot']} foot slides {row['metres']:.2f} m while it is down, frames {row['startFrame']} to {row['endFrame']}. "
+    if row["inSource"]:
+        return dict(name="seam_sliding", status="inconclusive",
+                    reason=where+"The source clip already does this. Use another version, or cut the clip before it.")
+    return dict(name="seam_sliding", status="inconclusive",
+                reason=where+"Join where that foot is in the air: try blendFrames 18 to 30 with phaseSearchFrames, "
+                             "or end the first clip on the step that leads into the next.")
 
 
 def outputs(operation, args, result):
@@ -515,8 +540,7 @@ def describe(job, operation, args, result, hashes):
     if items:
         checks.append(dict(name="artifact_integrity", status="passed"))
     if seams:
-        checks.append(dict(name="seam_sliding", status="inconclusive",
-                           reason="Contact labels depend on velocity. Verify the target rig and ground."))
+        checks.append(sliding(seams))
     if result.get("unreal"):
         checks.append(dict(name="ue_asset_reload", status="not_verified"))
     manifest = dict(schema=SCHEMA, profile="motion", operation=operation, sources=list(hashes), sourceHashes=hashes,

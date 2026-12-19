@@ -141,7 +141,7 @@ class HyperLinkTests(unittest.TestCase):
         self.assertEqual([(x["startFrame"], x["endExclusive"]) for x in spans], [(0, 16), (12, 28)])
         self.assertEqual(seam["maxRootStepMetres"], 0.)
         self.assertEqual({x["name"]: x["status"] for x in manifest["checks"]},
-                         dict(artifact_integrity="passed", seam_sliding="inconclusive",
+                         dict(artifact_integrity="passed", seam_sliding="passed",
                               ue_asset_reload="not_verified"))
         self.assertEqual(self.submit(), status)
         stale = self.root / primary["path"]
