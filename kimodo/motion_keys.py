@@ -15,6 +15,7 @@ PARTS = ("fullbody", "upper-body", "lower-body", "head", "left-arm", "right-arm"
          "left-hand", "right-hand")
 PALMS = ("down", "up", "inward", "outward", "forward", "backward")
 FINGERS = ("relaxed", "open", "grip", "point")
+DIGITS = ("thumb", "index", "middle", "ring", "pinky")
 OFFSETS = ("spine", "head", "left-arm", "right-arm")
 LIMBS = {"leftHand": "left-hand", "rightHand": "right-hand", "leftFoot": "left-foot", "rightFoot": "right-foot"}
 SPACES = ("world", "pelvis", "chest")
@@ -51,11 +52,19 @@ SPACE = dict(type="string", maxLength=32, description="world (default), pelvis, 
 TIPS = -60, 75
 SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). Default 0 is natural, "
                  "also after a key with another value: repeat it to keep the turn.")
+# One number bends a whole finger. Three are its knuckle, middle and end joint, for the thumb its base, middle and end.
+CURL = dict(anyOf=[_number(-.3, 1), dict(type="array", minItems=3, maxItems=3, items=_number(-.3, 1))])
 HAND = _object(
     description="position is the centre of the palm, so put it on the handle or rim itself.",
     position=XYZ, space=SPACE, swivelDegrees=SWIVEL, palm=dict(type="string", enum=list(PALMS),
                                                              description="Where the palm faces, seen from the pelvis."),
-    fingers=dict(type="string", enum=list(FINGERS)),
+    fingers=dict(anyOf=[dict(type="string", enum=list(FINGERS)), _object(
+        shape=dict(type="string", enum=list(FINGERS), description="For the fingers left out. Default relaxed."),
+        **{name: CURL for name in DIGITS},
+        spread=_number(0, 1, description="Fans the fingers out, about 45 degrees from index to pinky. Bent ones less."))],
+        description="A shape, or a curl per finger: 0 straight, 1 closed, down to -0.3 bent back. Or a list [knuckle, "
+                    "middle, end] of such curls. 1 is 80, 100 and 50 degrees. The thumb goes from stretched away (0) to "
+                    "across the fist (1). Fist: all five 1. Pinch: thumb and index 0.6, they touch."),
     wristDegrees=_number(-70, 80, description="+ bends the hand towards its palm, so it droops when the palm faces down. "
                                               "- bends it back, as in a stop sign. Default 0 is straight."),
     wristSideDegrees=_number(-35, 25, description="+ towards the thumb, - towards the little finger."),
@@ -144,10 +153,19 @@ DESCRIPTION = ("Author motion from key poses on CPU: key poses, contacts and mov
 
 def explain(error):
     """One line a chat model can act on, instead of a schema dump."""
+    while error.context:
+        # Of several allowed forms, the one that was meant: an object does not want to be one of the names.
+        others = {e.relative_schema_path[0] for e in error.context if e.validator == "type" and not e.relative_path}
+        meant = [e for e in error.context if e.relative_schema_path[0] not in others]
+        if not meant:
+            break
+        error = meant[0]
     path = ""
     for part in error.absolute_path:
         path += f"[{part}]" if isinstance(part, int) else ("." if path else "") + str(part)
     message, size = error.message, error.validator_value
+    if error.validator == "anyOf" and all("type" in form for form in size):
+        message = f"{error.instance!r} is not {' or '.join(form['type'] for form in size)}"
     if error.validator in ("maxItems", "minItems", "maxLength", "minLength"):
         message = (f"has {len(error.instance)} {'items' if 'Items' in error.validator else 'characters'}, "
                    f"{'at most' if error.validator.startswith('max') else 'at least'} {size}")

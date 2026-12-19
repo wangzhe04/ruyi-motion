@@ -1,14 +1,15 @@
 """Godot humanoid profiles, source-to-target retargeting and independent FK samples."""
 import re
 
+import motion_editor_fingers as fingers
 import motion_hyperlink as rlink
 
 
-# Parent-first source semantics. Multiple spine, neck and finger joints are optional.
+# Parent-first source semantics. Multiple spine and neck joints are optional, and so are all finger joints.
 TRUNK = ("hips", "spine", "spine2", "chest", "neck", "neck2", "head")
 LIMB = ("shoulder", "upperarm", "lowerarm", "hand", "upperleg", "lowerleg", "foot", "toes")
 SIDES = ("left", "right")
-ROLES = TRUNK + tuple(s + limb for s in SIDES for limb in LIMB)
+ROLES = TRUNK + tuple(s + limb for s in SIDES for limb in LIMB) + fingers.ROLES
 REFERENCE_LEG = .8557915  # Hip to ankle along the bones of the 77-joint reference, in metres.
 REQUIRED = {"hips", "head"} | {s + limb for s in SIDES for limb in LIMB if limb not in ("shoulder", "toes")}
 
@@ -219,6 +220,15 @@ def order(parents):
     return sequence
 
 
+def below(names, parents, these):
+    """The joints with these names and all that hangs on them."""
+    found = set()
+    for i in order(parents) if these else ():
+        if names[i] in these or parents[i] in found:
+            found.add(i)
+    return found
+
+
 def indices(names, parents, mapping):
     if len(set(names)) != len(names) or len(names) != len(parents):
         raise ValueError("Ambiguous skeleton")
@@ -230,7 +240,8 @@ def indices(names, parents, mapping):
     by_role = {role: names.index(name) for role, name in mapping.items()}
     order(parents)
     for chain in (TRUNK, *(("hips", *(s + part for part in limb))
-                            for s in SIDES for limb in (LIMB[:4], LIMB[4:]))):
+                            for s in SIDES for limb in (LIMB[:4], LIMB[4:])),
+                  *((s + "hand", *roles) for s in SIDES for roles in fingers.CHAINS[s].values())):
         selected = [by_role[role] for role in chain if role in by_role]
         for a, b in zip(selected, selected[1:]):
             ancestor = parents[b]
@@ -277,6 +288,15 @@ def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False
     if bad := sorted(carrying & set(probe.get("uneven", []))):
         raise ValueError(f"Mirrored, sheared or unevenly scaled bones carry the body: {', '.join(bad)}. Apply their scale and export again.")
     uneven = sorted(set(names) & set(probe.get("uneven", [])))
+    # Fingers belong to the hands that were chosen. What the owner says about a finger goes first, unclear ones stay out.
+    hanging = below(names, probe["parents"], uneven)
+    for role, name in fingers.detect(names, probe["parents"], rest_pose(probe)[0], mapped).items():
+        if role not in overrides and name not in mapped.values() and names.index(name) not in hanging:
+            try:
+                indices(names, probe["parents"], {**mapped, role: name})
+                mapped[role] = name
+            except ValueError:
+                continue
     files = {}
     for file in (character, *probe["dependencies"]):
         path = project_path(marker, file)
@@ -530,6 +550,8 @@ def retarget(data, sk, rig, samples, *, source=None):
     report = (source or {}).get("result") or {}
     held = hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, p[hip]+delta, change, ratio, report,
                       rig["rootMotion"] == "inPlace") if report.get("hands") else None
+    poses.update(fingers.follow(sk, src, world, rig, dst, p, bind, poses, change))
+    targets.update((dst[role], role) for role in fingers.ROLES if role in dst)
     for i in order(parents):
         if i not in targets:
             continue
@@ -588,11 +610,7 @@ def retarget(data, sk, rig, samples, *, source=None):
                   tracks=[dict(index=i, rotations=q.tolist()) for i, q in tracks.items()], root=hip,
                   origin=origin.tolist(), expected=expected, targetRig=report)
     if rig.get("uneven"):
-        loose = set()
-        for i in order(parents):
-            if rig["names"][i] in rig["uneven"] or parents[i] in loose:
-                loose.add(i)
-        result["loose"] = sorted(loose)
+        result["loose"] = sorted(below(rig["names"], parents, rig["uneven"]))
     if held:
         result["hands"] = held
     if lock is not None:

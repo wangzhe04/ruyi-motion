@@ -496,6 +496,15 @@ def _sprung(args, tracks, sk, a, b):
     return leaves == {"left-foot", "right-foot"} and lands <= {"left-foot", "right-foot"}
 
 
+def _closed(fingers):
+    """A fist or a grip: middle finger, ring finger and pinky are bent by more than 45 percent in all."""
+    if isinstance(fingers, str):
+        return fingers == "grip"
+    rest = .6 if fingers.get("shape") == "grip" else .2
+    curls = [fingers.get(name, rest) for name in ("middle", "ring", "pinky")]
+    return sum(sum(c)/3 if isinstance(c, list) else c for c in curls)/3 > .45
+
+
 def _holding(args, side, a):
     """Does this hand hold something at the take-off? Then nobody asks it to swing."""
     names, key = {row["name"] for row in args.get("objects", ())}, side+"Hand"
@@ -504,7 +513,7 @@ def _holding(args, side, a):
     grip = on = False
     for row in (p[key] for p in args["poses"] if p["frame"] <= a and key in p):
         # A closed hand stays closed until another key opens it.
-        grip = row.get("fingers", "grip" if grip and "relax" not in row else "") == "grip"
+        grip = _closed(row["fingers"]) if "fingers" in row else grip and "relax" not in row
         on = row.get("space") in names
     return grip or on
 
