@@ -469,8 +469,7 @@ def compose(job, args, progress):
     if r.shape[1] == 77:
         # A hand on the own body belongs there on a character with other proportions too, though nobody asked for it.
         import motion_surface
-        hands += [row for row in motion_surface.resting(*(values[key].astype(float) for key in ("global_rot_mats", "posed_joints")))
-                  if not any(h["joint"] == row["joint"] and h["startFrame"] < row["endFrame"] and row["startFrame"] < h["endFrame"] for h in hands)]
+        hands += motion_surface.resting(*(values[key].astype(float) for key in ("global_rot_mats", "posed_joints")), hands, bool(loop))
     if hands:
         report["hands"] = hands
     if time_map is not None:

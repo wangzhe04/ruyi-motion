@@ -184,6 +184,17 @@ class MasterTests(unittest.TestCase):
         self.assertTrue(left["body"] and left["found"])
         self.assertTrue(10 < left["startFrame"] <= 20 and 50 < left["endFrame"] < 65, left)
         self.assertTrue(10 < right["startFrame"] <= 20 and 70 < right["endFrame"] < 85, right)
+        # Frames that somebody asked for stay free, what is left of the rest counts.
+        wanted = [dict(joint="left-hand", startFrame=30, endFrame=32)]
+        split = motion_surface.resting(tracks["global_rot_mats"], tracks["posed_joints"], wanted)
+        self.assertEqual([(row["startFrame"], row["endFrame"]) for row in split if row["joint"] == "left-hand"],
+                         [(left["startFrame"], 30), (32, left["endFrame"])])
+        # In a loop the last frame is the first one. A rest of few frames on both sides of the seam is one.
+        cut = [np.r_[tracks[key][right["endFrame"]-4:90], tracks[key][right["startFrame"]-12:right["startFrame"]+4]]
+               for key in ("global_rot_mats", "posed_joints")]
+        self.assertEqual(motion_surface.resting(*cut), [])
+        seam = [row for row in motion_surface.resting(*cut, loop=True) if row["joint"] == "right-hand"]
+        self.assertEqual([(row["startFrame"] == 0, row["endFrame"] == len(cut[0])) for row in seam], [(True, False), (False, True)])
         # A hand in front of the body, and one that only passes close to it, rest nowhere.
         _, _, tracks = self.author(poses=[dict(leftHand=hand(.25, .05, .3), frame=0), dict(leftHand=hand(-.2, .05, .3), frame=9),
                                           dict(leftHand=hand(-.2, .05, .3), frame=30)])

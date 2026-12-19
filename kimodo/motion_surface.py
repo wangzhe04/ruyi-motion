@@ -10,6 +10,7 @@ SPREAD, NEAR = .015, 8                        # metres and number of the skin po
 # Skin gives way a little. What lies deeper than the first number is moved out, so that nothing lies deeper than the second.
 HAND, FOREARM = (.004, .010), (.006, .014)
 TOUCH, RESTS, LIFTED = (.025, .05), 6, 4      # metres; frames that a rest lasts at least; frames between two rests that are one
+REACH, HANGS = .34, .97                       # metres of the wrist from the spine; share of its length from which an arm is straight
 
 
 class Patch:
@@ -152,21 +153,36 @@ def near_trunk(xyz, sides=("Left", "Right")):
     return near
 
 
-def resting(turned, xyz):
+def resting(turned, xyz, taken=(), loop=False):
     """Windows in which a hand lies on the trunk, found in the motion itself: on the belt, the waist, the chest, the back.
 
-    A hand comes to rest at the first distance and leaves at the second. Shorter touches are a hand that passes by.
+    A hand comes to rest at the first distance and leaves at the second. Shorter touches are a hand that passes by, and
+    a straight arm only hangs there. taken are the windows somebody asked for, they stay free. In a loop the last frame
+    is the first one again.
     """
-    rows = []
+    rows, names, count = [], skin()["names"], len(xyz)
+    low, high = (xyz[:, names.index(name)] for name in ("Hips", "Chest"))
+    line = high-low
     for side in ("left", "right"):
-        busy = np.flatnonzero(near_trunk(xyz, (side.capitalize(),)))
-        if not len(busy):
-            continue
-        gap, rests = np.full(len(xyz), np.inf), np.zeros(len(xyz))
-        gap[busy], rests[busy] = standing_off(Trunk(turned[busy], xyz[busy]), turned[busy], xyz[busy], side, range(len(busy)))
+        arm = [xyz[:, names.index(side.capitalize()+name)] for name in ("Arm", "ForeArm", "Hand")]
+        along = np.clip(((arm[2]-low)*line).sum(1)/np.maximum((line*line).sum(1), 1e-9), 0., 1.)
+        bent = np.linalg.norm(arm[2]-arm[0], axis=1) < HANGS*(np.linalg.norm(arm[1]-arm[0], axis=1)+np.linalg.norm(arm[2]-arm[1], axis=1))
+        busy = np.flatnonzero(bent & (np.linalg.norm(arm[2]-low-line*along[:, None], axis=1) < REACH))
+        gap, rests = np.full(count, np.inf), np.zeros(count)
+        for k in range(0, len(busy), 128):                     # The skin of a long motion does not fit into memory at once.
+            part = busy[k:k+128]
+            gap[part], rests[part] = standing_off(Trunk(turned[part], xyz[part]), turned[part], xyz[part], side, range(len(part)))
         sure, still = (gap < TOUCH[0]) & (rests > .5), (gap < TOUCH[1]) & (rests > .2)
-        edge = np.flatnonzero(np.diff(np.r_[0, still.astype(int), 0]))
-        spans = []
+        free = np.ones(count, bool)
+        for row in taken:
+            if row["joint"] == side+"-hand":
+                free[max(0, row["startFrame"]):max(0, row["endFrame"])] = False
+        turn = count-1 if loop and still[0] and still[-1] and not still.all() else 0
+        if turn:
+            # Begin where the hand is away, so that a rest over the seam is one.
+            turn = int(np.flatnonzero(~still)[0])
+            sure, still = (np.r_[x[turn:-1], x[:turn+1]] for x in (sure, still))
+        edge, spans = np.flatnonzero(np.diff(np.r_[0, still.astype(int), 0])), []
         for a, b in zip(edge[::2].tolist(), edge[1::2].tolist()):
             if not sure[a:b].any():
                 continue
@@ -174,7 +190,15 @@ def resting(turned, xyz):
                 spans[-1][1] = b
             else:
                 spans.append([a, b])
-        rows += [dict(joint=side+"-hand", startFrame=a, endFrame=b, body=True, found=True) for a, b in spans if b-a >= RESTS]
+        found = np.zeros(count, bool)
+        for a, b in spans:
+            if b-a >= RESTS:
+                frames = np.arange(a, b)+turn
+                found[frames if not turn else frames % (count-1)] = True
+        if turn:
+            found[-1] = found[0]
+        edge = np.flatnonzero(np.diff(np.r_[0, (found & free).astype(int), 0]))
+        rows += [dict(joint=side+"-hand", startFrame=a, endFrame=b, body=True, found=True) for a, b in zip(edge[::2].tolist(), edge[1::2].tolist())]
     return rows
 
 

@@ -23,7 +23,7 @@ class PipelineTests(unittest.TestCase):
                          "motion_carried_box.py", "motion_reference_profile.py", "motion_intent.py",
                          "motion_trajectory.py", "motion_phases.py", "motion_gestures.py", "motion_time_map.py",
                          "motion_time_suggestion.py", "motion_step.py", "motion_footprint.py",
-                         "motion_queue.py", "motion_pose_pins.py", "motion_craft.py", "motion_join.py", "ruyi_compute.py",
+                         "motion_queue.py", "motion_pose_pins.py", "motion_craft.py", "motion_join.py", "motion_surface.py", "ruyi_compute.py",
                          "models.json"):
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
