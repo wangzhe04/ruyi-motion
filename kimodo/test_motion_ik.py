@@ -11,7 +11,7 @@ import compose
 import engine
 import motion_hyperlink as link
 import plugin
-from motion_edit import fit_targets
+from motion_edit import fit_targets, roll
 from motion_quality import effector_index, pose_tracks, target_evidence
 
 
@@ -52,6 +52,30 @@ class TargetTests(unittest.TestCase):
                     idx = effector_index(sk, target["joint"])
                     np.testing.assert_allclose(solved["global_rot_mats"][:, idx],
                                                data["global_rot_mats"][:, idx], atol=1e-8)
+
+    def test_the_forearm_takes_the_roll_that_keeps_the_hand(self):
+        sk, r, p = pose(77)
+        names = sk.bone_order_names
+        for side, sign in (("Left", -1.), ("Right", 1.)):
+            r[:, names.index(side+"Arm")] = Rotation.from_euler("ZX", [sign*60., 30.], degrees=True).as_matrix()
+            r[:, names.index(side+"ForeArm")] = Rotation.from_euler("y", sign*70., degrees=True).as_matrix()
+            r[:, names.index(side+"Hand")] = Rotation.from_euler("z", sign*50., degrees=True).as_matrix()      # bent, not rolled
+        data = pose_tracks(r, p, sk, 30)
+        requests = []
+        for joint, move in (("left-hand", [-.15, .35, .1]), ("right-hand", [.15, .35, .1])):
+            at = data["posed_joints"][15, effector_index(sk, joint)]
+            requests.append(dict(frame=15, joint=joint, position=(at+move).tolist(), toleranceMetres=.001))
+        out, _ = fit_targets(data, sk, requests)
+        solved = pose_tracks(out, p, sk, 30)
+        rest = sk.neutral_joints.numpy().astype(float)
+        for target in requests:
+            hand = effector_index(sk, target["joint"])
+            along = rest[hand]-rest[sk.joint_parents[hand]]
+            wrist, forearm = (np.degrees(roll(out[:, j], along/np.linalg.norm(along))) for j in (hand, int(sk.joint_parents[hand])))
+            self.assertLess(np.abs(wrist).max(), .01)
+            self.assertGreater(np.abs(forearm).max(), 10.)
+            np.testing.assert_allclose(solved["global_rot_mats"][:, hand], data["global_rot_mats"][:, hand], atol=1e-8)
+            self.assertLess(np.linalg.norm(solved["posed_joints"][15, hand]-target["position"]), .001)
 
     def test_overlap_is_order_independent_and_exact_at_keys(self):
         sk, r, p = pose(77)

@@ -205,6 +205,22 @@ class SharedChecks(unittest.TestCase):
         self.assertIn("hovers", found)
         self.assertNotIn("floaty_flight", found)
 
+    def test_joints_and_legs_that_no_person_has(self):
+        def wrung(size):
+            return Actor(60).alive().turn("RightHand", x=size*ease(a.t, 10, 12)*(1.-ease(a.t, 40, 12)))
+        a = Actor(60)
+        report = wrung(75.).review("everyday")
+        note = next(n for n in report["general"]["findings"] if n["kind"] == "wrist_wrung")
+        self.assertEqual((note["parts"], note["unit"]), (["right-arm"], "degrees"))
+        self.assertAlmostEqual(abs(note["value"]), 75., delta=4.)
+        self.assertTrue(report["advisoryOnly"] and report["status"] == "review")
+        self.assertNotIn("failed", json.dumps(report))
+        self.assertNotIn("wrist_wrung", kinds(wrung(25.).review("everyday")))
+        self.assertIn("ankle_wrung", kinds(Actor(60).alive().turn("LeftFoot", y=70.*ease(a.t, 10, 12)).review("everyday")))
+        note = next(n for n in Actor(60).alive().turn("LeftLeg", z=-13.*ease(a.t, 10, 12)).review("everyday")["general"]["findings"]
+                    if n["kind"] == "legs_through")
+        self.assertEqual((note["parts"], note["unit"]), (["left-leg", "right-leg"], "m"))
+
     def test_mirrored_arms(self):
         def arms(lag):
             a = Actor(60).alive(.3)

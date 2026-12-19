@@ -82,8 +82,9 @@
     },
     {
       "id": "overlap-order",
-      "do": "身体各部位不同时启动、同时到达：发力端先动，被带动的一端后到。常见先后是骨盆 → 胸 → 肩 → 肘 → 腕 → 指；回头看是眼 → 头 → 胸 → 骨盆 → 脚；伸手去够则是手先走。",
-      "check": "不同部位不在同一帧起、停；用 motion_analyze 加 craft 看 moves_in_lockstep 提示，再回 kimodo_review 预览核对各部位起止帧。"
+      "do": "身体各部位不同时启动、同时到达：发力端先动，被带动的一端后到。常见先后是骨盆 → 胸 → 肩 → 肘 → 腕 → 指；回头看是眼 → 头 → 胸 → 骨盆 → 脚；伸手去够则是手先走。连着的动作也重叠：手还没做完，下一次重心转移或看向下一处就已开始，在手的接触帧前 4–10 帧加一张只写 pelvis 或 head 的姿态，躯干和头不完全停住。",
+      "avoid": "一张姿态写全身、下一张再写全身，中间每次全部停稳。",
+      "check": "不同部位不在同一帧起、停；motion_keyframe 的 warnings 没有 comes to rest；用 motion_analyze 加 craft 看 moves_in_lockstep、stop_and_go 提示，再回 kimodo_review 预览核对各部位起止帧。"
     },
     {
       "id": "overlap-offsets",

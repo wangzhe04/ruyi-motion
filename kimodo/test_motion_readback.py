@@ -83,6 +83,68 @@ class ReadbackTest(unittest.TestCase):
         self.assertLess(max(r["endFrame"] for r in rows), 20)
         self.assertRegex(" ".join(back.warn(rows)), r"shortest way out is (0\.\d\d m towards [+-][XZ]|by \[)")
 
+    def test_a_joint_that_turns_too_far_is_named(self):
+        names = list(SK.bone_order_names)
+
+        def turned(bone, axis, angle, frames=slice(8, 14)):
+            tracks = body(30)
+            r = tracks["local_rot_mats"].astype(float).copy()
+            r[frames, names.index(bone)] = r[frames, names.index(bone)] @ Rotation.from_euler(axis, angle, degrees=True).as_matrix()
+            return pose_tracks(r, tracks["root_positions"], SK, 30)
+        self.assertEqual(back.bodily(body(30), SK), ([], []))
+        for bone, axis, angle, words in (("LeftHand", "x", 65, "left hand is turned"), ("RightHand", "x", -65, "right hand is turned"),
+                                         ("RightForeArm", "x", 120, "right hand is turned"), ("LeftFoot", "y", 70, "left foot is turned")):
+            with self.subTest(bone):
+                texts, frames = back.bodily(turned(bone, axis, angle), SK)
+                self.assertEqual(len(texts), 1, texts)
+                self.assertIn(words, texts[0])
+                self.assertIn("(frames 8 to 13,", texts[0])
+                self.assertIn(frames[0], range(8, 14))
+                # Half of it is what people do, and two frames nobody sees.
+                self.assertEqual(back.bodily(turned(bone, axis, angle/2), SK)[0], [])
+                self.assertEqual(back.bodily(turned(bone, axis, angle, slice(8, 10)), SK)[0], [])
+                # An edit does not answer for its base.
+                self.assertEqual(back.bodily(turned(bone, axis, angle), SK, before=turned(bone, axis, angle))[0], [])
+        # A bend of the wrist is not a roll.
+        self.assertEqual(back.bodily(turned("LeftHand", "z", 65), SK)[0], [])
+
+    def test_a_leg_in_the_other_is_named_with_its_parts(self):
+        names = list(SK.bone_order_names)
+
+        def leaning(angle):
+            tracks = body(30)
+            r = tracks["local_rot_mats"].astype(float).copy()
+            r[10:20, names.index("LeftLeg")] = Rotation.from_euler("z", -angle, degrees=True).as_matrix() @ r[10:20, names.index("LeftLeg")]
+            return pose_tracks(r, tracks["root_positions"], SK, 30)
+        row, = back.crossed(leaning(12), SK)
+        self.assertEqual((row["startFrame"], row["endFrame"]), (10, 20))
+        self.assertTrue({row["left"], row["right"]} <= {"thigh", "shin", "foot"})
+        self.assertRegex(back.bodily(leaning(12), SK)[0][0], r"The left \w+ is 0\.\d\d m inside the right \w+ \(frames 10 to 19, most at 1\d\)")
+        self.assertEqual(back.crossed(leaning(2), SK), [])
+        self.assertEqual(back.crossed(leaning(12), SK, planned=[(5, 25)]), [])
+        self.assertEqual(back.crossed(leaning(12), SK, before=leaning(12)), [])
+
+    def test_a_body_that_stops_between_its_moves_is_told(self):
+        names = list(SK.bone_order_names)
+
+        def moves(rest, flow=0.):
+            """Four moves of the arms and the chest with that many frames of rest between them. The head may go on."""
+            at = np.concatenate([np.r_[i+(1-np.cos(np.pi*np.arange(15)/15))/2, np.full(rest, i+1.)] for i in range(4)])
+            tracks = body(len(at))
+            r = tracks["local_rot_mats"].astype(float).copy()
+            for bone, size in (("LeftArm", 45.), ("RightArm", 45.), ("Chest", 12.)):
+                r[:, names.index(bone)] = Rotation.from_euler("y", size*at[:, None], degrees=True).as_matrix() @ r[:, names.index(bone)]
+            r[:, names.index("Head")] = Rotation.from_euler("y", flow*np.arange(len(at))[:, None], degrees=True).as_matrix() @ r[:, names.index("Head")]
+            return pose_tracks(r, tracks["root_positions"], SK, 30)
+        self.assertEqual(len(back.stops(moves(6), SK)), 3)
+        texts, frames = back.bodily(moves(6), SK)
+        self.assertIn("comes to rest 3 times", texts[0])
+        self.assertEqual(frames, [])
+        self.assertEqual(back.stops(moves(6, flow=2.), SK), [])
+        # A pose that is held is meant, and one stop can be.
+        self.assertEqual(back.stops(moves(25), SK), [])
+        self.assertEqual([*back.resting(back.stops(moves(6), SK)[:1])], [])
+
     def test_a_crab_is_told_to_turn(self):
         crab = back.sideways(body(61, (0, 1, 0), to=(1.5, 1, 0)), SK)
         self.assertEqual([(r["facing"], r["heading"]) for r in crab], [(0, 90)])

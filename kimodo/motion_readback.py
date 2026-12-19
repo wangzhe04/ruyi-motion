@@ -246,6 +246,183 @@ def _apart(p, q, a, b):
     return np.linalg.norm(w+u*s[..., None]-v*t[..., None], axis=-1)
 
 
+# A leg as round pieces: bone, share of its length or metres in the foot, radius in metres.
+_LEG = [("thigh", k, r) for k, r in ((.4, .076), (.55, .072), (.7, .068), (.85, .062), (1., .057))]+[
+    ("shin", k, r) for k, r in ((.15, .055), (.3, .055), (.45, .054), (.6, .05), (.75, .045), (.9, .041))]+[
+    ("foot", z, r) for z, r in ((-.05, .036), (.03, .04), (.11, .042), (None, .036))]
+LEG_RADII = tuple(r for *_, r in _LEG)
+# Metres that two thighs give way, and that anything else on a leg does with its clothes.
+_FLESH, _CLOTH = .04, .015
+# Degrees about the bone. Clips fitted to film and generated ones mostly stay under 25 in the wrist and the ankle, at most 40 and 46,
+# and under 96 in the forearm.
+_WRUNG = dict(wrist=45., forearm=105., foot=50.)
+_THROUGH = .03                                 # metres of one leg in the other that show
+_QUIET = 25.                                   # degrees per second at which a part of the body rests
+
+
+def leg_points(hip, knee, ankle, foot, toe, toes):
+    """Middle of every piece of one leg, (frames, pieces, 3). foot and toes are the rotations of the two, the rest are joints."""
+    import numpy as np
+    rows = []
+    for bone, k, _ in _LEG:
+        rows.append(hip+(knee-hip)*k if bone == "thigh" else knee+(ankle-knee)*k if bone == "shin" else
+                    toe+toes @ np.array([0., 0., .05]) if k is None else ankle+foot @ np.array([0., -.045, k]))
+    return np.stack(rows, axis=1)
+
+
+LEG_LINES = tuple(row[3] for row in _BODY if row[4] in ("left-leg", "left-foot") for _ in range(9))
+
+
+def leg_lines(hip, knee, ankle, toe):
+    """Where `clearance` measures a leg against a box, (frames, places, 3). LEG_LINES is the radius at each of them."""
+    import numpy as np
+    steps = np.linspace(0., 1., 9)[:, None]
+    return np.concatenate([a[:, None]*(1-steps)+b[:, None]*steps for a, b in ((hip, knee), (knee, ankle), (ankle, toe))], axis=1)
+
+
+def legs_inside(left, right):
+    """How deep each piece of the left leg is in each of the right one beyond what gives way, (frames, pieces, pieces)."""
+    import numpy as np
+    radius, thigh = np.array(LEG_RADII), np.array([bone == "thigh" for bone, *_ in _LEG])
+    # Squares of a difference, written out: this is asked very often.
+    apart = np.sqrt(np.maximum(0., (left*left).sum(axis=-1)[:, :, None]+(right*right).sum(axis=-1)[:, None]-2.*left @ right.transpose(0, 2, 1)))
+    return radius[:, None]+radius-np.where(thigh[:, None] & thigh, _FLESH, _CLOTH)-apart
+
+
+def _rolled(tracks, sk, bone, end):
+    """Degrees that this joint turns about the bone from it, or about the bone into it if that is named, without jumps at 180."""
+    import numpy as np
+    from motion_edit import roll
+    names, rest = list(sk.bone_order_names), sk.neutral_joints.numpy().astype(float)
+    tip = names.index(end)
+    along = rest[tip]-rest[sk.joint_parents.tolist()[tip]]
+    return np.degrees(np.unwrap(roll(tracks["local_rot_mats"][:, names.index(bone)].astype(float), along/np.linalg.norm(along))))
+
+
+def wrung(tracks, sk, before=None):
+    """Where a wrist, a forearm or an ankle turns about its bone farther than people do. Rows with the frames and the degrees."""
+    import numpy as np
+    rows = []
+    if "LeftForeArm" not in sk.bone_order_names:
+        return rows
+    for side in ("left", "right"):
+        name = side.capitalize()
+        for part, kind, joints in (("wrist", "wrist", ((name+"Hand", name+"Hand"),)), ("foot", "ankle", ((name+"Foot", name+"Foot"),)),
+                                   ("forearm", "wrist", ((name+"ForeArm", name+"Hand"), (name+"Hand", name+"Hand")))):
+            turned = sum(_rolled(tracks, sk, *joint) for joint in joints)
+            turned = turned-360*np.round(np.median(turned)/360)
+            much = np.abs(turned)
+            if before is not None:
+                # What the base clip does already is not the edit's fault.
+                old = np.abs(sum(_rolled(before, sk, *joint) for joint in joints))[:len(much)]
+                much[:len(old)] = np.where(much[:len(old)] > old+10., much[:len(old)], 0.)
+            for first, last in _runs(much > _WRUNG[part]):
+                if last-first >= 3:
+                    peak = first+int(much[first:last].argmax())
+                    rows.append(dict(kind=kind, side=side, part=part, startFrame=first, endFrame=last, peakFrame=peak, degrees=round(float(turned[peak]))))
+    return rows
+
+
+def crossed(tracks, sk, *, planned=(), before=None):
+    """Where one leg goes into the other, and which parts. Two thighs and clothes give way first."""
+    import numpy as np
+    names = list(sk.bone_order_names)
+    if "LeftToeBase" not in names:
+        return []
+
+    def depth(tracks):
+        xyz, turned = tracks["posed_joints"].astype(float), tracks["global_rot_mats"].astype(float)
+        hip, knee, ankle, toe = zip(*([names.index(side+part) for part in ("Leg", "Shin", "Foot", "ToeBase")] for side in ("Left", "Right")))
+        return legs_inside(*(leg_points(xyz[:, hip[k]], xyz[:, knee[k]], xyz[:, ankle[k]], turned[:, ankle[k]], xyz[:, toe[k]], turned[:, toe[k]])
+                             for k in (0, 1)))
+    deep = depth(tracks)
+    most = deep.max(axis=(1, 2))
+    if before is not None:
+        old = depth(before).max(axis=(1, 2))[:len(most)]
+        most[:len(old)] = np.where(most[:len(old)] > np.maximum(old, 0.)+.01, most[:len(old)], 0.)
+    for a, b in planned:
+        most[a:b+1] = 0.
+    rows = []
+    for first, last in _runs(most > _THROUGH/2, 3):
+        peak = first+int(most[first:last].argmax())
+        if last-first >= 3 and most[peak] > _THROUGH:
+            one, other = np.unravel_index(deep[peak].argmax(), deep[peak].shape)
+            rows.append(dict(left=_LEG[one][0], right=_LEG[other][0], startFrame=first, endFrame=last, peakFrame=peak, metres=round(float(most[peak]), 3)))
+    return rows
+
+
+_PARTS = dict(arms=("LeftArm", "LeftForeArm", "LeftHand"), others=("RightArm", "RightForeArm", "RightHand"), leg=("LeftLeg", "LeftShin", "LeftFoot"),
+              step=("RightLeg", "RightShin", "RightFoot"), torso=("Hips", "Spine1", "Spine2", "Chest"), head=("Neck1", "Head"))
+
+
+def stops(tracks, sk):
+    """Moments between two moves in which no part of the body turns, as (first, last) frames. A longer hold is a pose."""
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+    names, r = list(sk.bone_order_names), tracks["local_rot_mats"].astype(float)
+    if "LeftForeArm" not in names or len(r) < 60:
+        return []
+    rows = []
+    for part in _PARTS.values():
+        ids = [names.index(name) for name in part]
+        step = Rotation.from_matrix((r[:-1, ids].swapaxes(-1, -2) @ r[1:, ids]).reshape(-1, 3, 3)).magnitude().reshape(-1, len(ids))
+        pace = np.degrees(np.sqrt((step**2).mean(axis=1)))*30
+        rows.append(np.convolve(np.pad(pace, 1, mode="edge"), (.25, .5, .25), "valid"))
+    fastest = np.max(rows, axis=0)
+    return [(a, b) for a, b in _runs(fastest < _QUIET, 1) if 3 <= b-a < 18 and a and b < len(fastest)
+            and fastest[max(0, a-20):a].max() > 2*_QUIET and fastest[b:b+20].max() > 2*_QUIET]
+
+
+def wringing(rows):
+    """What wrung() found as (kind, row, why, fix), the worst of every joint."""
+    worst = {}
+    for row in rows:
+        key = row["kind"], row["side"]
+        # A wrung wrist says more than the forearm that turns with it.
+        if key not in worst or (row["part"] != "forearm", abs(row["degrees"])) > (worst[key]["part"] != "forearm", abs(worst[key]["degrees"])):
+            worst[key] = row
+    for (kind, side), row in sorted(worst.items(), key=lambda item: -abs(item[1]["degrees"])):
+        if row["part"] == "foot":
+            yield ("ankle_wrung", row, f"The {side} foot is turned {abs(row['degrees'])} degrees about its shin, an ankle has about 30.",
+                   f"Turn the knee the same way with {side}Foot.swivelDegrees, turn the pelvis, or bring yawDegrees of the foot closer to where the knee points.")
+        elif row["part"] == "wrist":
+            yield ("wrist_wrung", row, f"The {side} hand is turned {abs(row['degrees'])} degrees about its forearm in the wrist, which has almost no such turn.",
+                   "Let the forearm turn, up to 85 degrees, and the upper arm for the rest. Bones that a tool solves do so by themselves.")
+        else:
+            yield ("wrist_wrung", row, f"The {side} hand is turned {abs(row['degrees'])} degrees about its forearm, a forearm reaches about 85.",
+                   f"Turn the palm less far, or move the {side} elbow with swivelDegrees so that the whole arm helps.")
+
+
+def crossing(rows, scale=1.):
+    """What crossed() found as (kind, row, why, fix), deepest first."""
+    for row in sorted(rows, key=lambda row: -row["metres"]):
+        yield ("legs_through", row, f"The left {row['left']} is {row['metres']*scale:.2f} m inside the right {row['right']}.",
+               "Place the feet farther apart, let the moving foot go around the other leg with one more pose, or turn a knee out with swivelDegrees.")
+
+
+def resting(spans):
+    """What stops() found as (kind, row, why, fix). One stop can be meant, several make a list of separate moves."""
+    if len(spans) >= 2:
+        where = ", ".join(f"{a} to {b}" for a, b in spans[:4])
+        yield ("stop_and_go", dict(startFrame=spans[0][0], endFrame=spans[-1][1], peakFrame=spans[0][0], spans=spans),
+               f"The whole body comes to rest {len(spans)} times between moves, at frames {where}. It reads as one command after the other.",
+               "Start the next weight shift or look before the hand is done, and let torso and head never stop completely. "
+               "Move the pelvis and head keys of the next move 4 to 10 frames earlier. Keep a stop that is meant.")
+
+
+def bodily(tracks, sk, *, scale=1., planned=(), before=None, limit=4):
+    """Notes on joints and legs that no person has, and on a body that keeps stopping. They never fail a take.
+    planned are the frames of steps that the engine placed, before are the tracks of a base clip."""
+    found = [*wringing(wrung(tracks, sk, before)), *crossing(crossed(tracks, sk, planned=planned, before=before), scale),
+             *(resting(stops(tracks, sk)) if before is None else ())]
+    notes = []
+    for kind, row, why, fix in found[:limit]:
+        at = "" if kind == "stop_and_go" else f" (frames {row['startFrame']} to {row['endFrame']-1}, most at {row['peakFrame']})"
+        notes.append((f"{why[:-1]}{at}. {fix}", row["peakFrame"]))
+    # A note on stops names its frames itself, and one picture does not show them.
+    return [text for text, _ in notes], [peak for (_, peak), (kind, *_) in zip(notes, found) if kind != "stop_and_go"]
+
+
 def _limbs():
     """Pairs that can pass through each other: both limbs, whether each is a leg, an arm or the body, and two segments."""
     rows = []
