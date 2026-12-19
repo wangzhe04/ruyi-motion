@@ -27,6 +27,13 @@ CAR = [pose(0, "stand", GROUND, pelvis=[.45, .98, .05]),
 
 
 class PlanTest(unittest.TestCase):
+    def test_a_full_sentence_fits_into_names_and_the_action(self):
+        words = "Right foot over the sill, head under the roof edge, left hand still on the door, weight on the left leg"
+        report = plan([CAR[0], dict(CAR[1], name=words), *CAR[2:]], types=["interaction"], frames=150, action="Get into the car. "*20)
+        self.assertIn("gaps", report)
+        told = plan([CAR[0], dict(CAR[1], role="contact", purpose=words), *CAR[2:]], types=["interaction"], frames=150)
+        self.assertEqual((told["poses"][1]["role"], told["poses"][1]["purpose"]), ("contact", words))
+
     def test_first_and_last_pose_alone_are_not_a_plan(self):
         report = plan([CAR[0], CAR[-1]], types=["interaction"], frames=150)
         self.assertFalse(report["ready"])
