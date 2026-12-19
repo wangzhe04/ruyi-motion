@@ -312,10 +312,11 @@ class GodotTests(unittest.TestCase):
         # A profile granted before the skin was probed stays valid and says that it knows none.
         self.assertEqual([(row["skin"], row["missedFrames"]) for row in comparison.hand_errors(comparison.expected)], [(False, 0)]*2)
         idx = rig.indices(hero["names"], hero["parents"], hero["mapping"])
-        leg = rig.frame(rig.rest_pose(hero)[0], idx)[1]
+        rest = rig.rest_pose(hero)[0]
+        leg = rig.frame(rest, idx)[1]
         palms = {}
         for name, shape in self.SHAPES.items():
-            skin = rig.skin_of(dict(hero, skin=self.probe(hero, shape)), idx, leg)
+            skin = rig.skin_of(dict(hero, skin=self.probe(hero, shape)), idx, rest, leg)
             self.assertLess(len(json.dumps(skin)), 150000)
             output = rig.retarget(data, sk, dict(hero, skin=json.loads(json.dumps(skin))), [0, 10, 20], source=dict(result=result))
             comparison = Comparison(data, sk, hero, output)
@@ -329,7 +330,53 @@ class GodotTests(unittest.TestCase):
             self.assertEqual(output["origin"], plain["origin"])
         for thin, stout in zip(palms["thin"], palms["stout"]):
             self.assertGreater(np.linalg.norm((stout-thin)[[0, 2]]), .06)
-        self.assertIsNone(rig.skin_of(hero, idx, leg))
+        self.assertIsNone(rig.skin_of(hero, idx, rest, leg))
+
+    def test_clothes_and_what_is_carried_are_not_the_body(self):
+        """Under a coat are a shirt and a belly, on the back is a bag, in the hand a sword. Only the coat and the hand count."""
+        hero = json.loads(json.dumps(characters.target(characters.humanoid())))
+        names, count = hero["names"], len(hero["names"])
+        coat = self.probe(hero, (.16, .14))
+        for name, parent, at in (("Bag", "Chest", [0., .1, -.25]), ("Arm", "Bag", [0., .3, -.4]), ("Sword", "RightHand", [-.1, 0., 0.])):
+            names.append(name)
+            hero["parents"].append(names.index(parent))
+            for key, value in (("positions", at), ("rotations", [0., 0., 0., 1.]), ("scales", 1.)):
+                hero[key].append(value)
+        rest, idx = rig.rest_pose(hero)[0], rig.indices(names, hero["parents"], hero["mapping"])
+        leg, trunk = rig.frame(rest, idx)[1], {names.index(n) for n in ("Hips", "Spine", "Chest")}
+        inner = lambda rows: [row for row in rows if row[2][0][0] in trunk]  # noqa: E731
+        lining = [[at, [-v for v in way], shares] for at, way, shares in inner(coat)]
+        belly = inner(self.probe(hero, (.12, .10)))
+        ball = lambda joint, size: [[(rest[joint]+size*way).tolist(), way.tolist(), [[joint, 1.]]]  # noqa: E731
+                                    for way in np.array([[math.cos(a)*math.cos(b), math.sin(b), math.sin(a)*math.cos(b)]
+                                                         for a in np.arange(0, 6.28, .3) for b in np.arange(-1.4, 1.5, .3)])]
+        blade = [[(rest[count+2]+[-.02*k, .02*s, 0.]).tolist(), [0., float(s), 0.], [[count+2, 1.]]] for k in range(50) for s in (1, -1)]
+        of = lambda rows: rig.skin_of(dict(hero, skin=rows), idx, rest, leg)["rows"]  # noqa: E731
+        alone, dressed_up = of(coat), of([*coat, *lining, *belly, *ball(count+1, .12), *blade])
+        part = lambda rows, name: np.array([row[1] for row in rows if row[0] == name])  # noqa: E731
+        radius = np.hypot(part(dressed_up, "trunk")[:, 0]/16, part(dressed_up, "trunk")[:, 2]/14)
+        self.assertGreater(np.quantile(radius, .03), .9)
+        self.assertAlmostEqual(len(part(dressed_up, "trunk")), len(part(alone, "trunk")), delta=.1*len(part(alone, "trunk")))
+        self.assertGreater(part(dressed_up, "right hand")[:, 0].min(), -115.)
+        self.assertEqual(len(part(dressed_up, "left hand")), len(part(alone, "left hand")))
+
+    def test_arms_without_shoulders_rest_on_the_body_too(self):
+        """Simple characters have their arms on the chest."""
+        result, data, _ = self.author(poses=[dict(both(.1, .05, .2, **BELT), frame=0), dict(both(.13, .1, .15, **BELT), frame=20)])
+        sk = dict(names=keys.NAMES, parents=keys.SK.joint_parents.tolist(), rest=keys.SK.neutral_joints.tolist())
+        hero = characters.target(characters.humanoid())
+        bare = dict(hero, mapping={role: name for role, name in hero["mapping"].items() if "shoulder" not in role})
+        rest, idx = rig.rest_pose(bare)[0], rig.indices(bare["names"], bare["parents"], bare["mapping"])
+        bare["skin"] = rig.skin_of(dict(bare, skin=self.probe(bare, self.SHAPES["stout"])), idx, rest, rig.frame(rest, idx)[1])
+        free = rig.retarget(data, sk, bare, [0, 10, 20])
+        output = rig.retarget(data, sk, bare, [0, 10, 20], source=dict(result=result))
+        comparison = Comparison(data, sk, bare, output)
+        comparison.hands = output["hands"]
+        rows = comparison.hand_errors(comparison.expected)
+        self.assertEqual([(row["joint"], row["skin"], row["missedFrames"]) for row in rows], [("left-hand", True, 0), ("right-hand", True, 0)])
+        for row in rows:
+            self.assertLess(row["maxInsideMetres"], .015)
+        self.assertEqual([row["index"] for row in free["tracks"]], [row["index"] for row in output["tracks"]])
 
 
 if __name__ == "__main__":

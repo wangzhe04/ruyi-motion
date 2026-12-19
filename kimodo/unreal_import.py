@@ -129,7 +129,7 @@ def skin_of(mesh, local, bind, cm):
             near.setdefault(tuple(math.floor(x/(.7*cm)) for x in p), i)
         vertices = ((places[i], normals[i], [(names[row.bone_index], row.weight) for row in only(
             weights.get_vertex_bone_weights(shape, i), ue.Array)]) for i in near.values())
-        return samples(vertices, {name: row[0] for name, row in local.items()}, PARTS, cm)
+        return samples(vertices, {name: row[0] for name, row in local.items()}, PARTS, cm, {name: row[0] for name, row in bind.items()})
     except Exception as error:  # An editor of another version may name or answer these otherwise.
         ue.log_warning(f"Ruyi Motion Engine: the skin of {mesh.get_name()} cannot be read ({error}). Hands follow the bones alone.")
         return None
@@ -183,13 +183,57 @@ def arm_goals(row, bind, names, turn, base, ratio, grown, back):
     return arm
 
 
-def samples(vertices, parents, parts, cm):
+def nearest(point, segments):
+    """The point of these lines that is closest."""
+    best = None
+    for a, b in segments:
+        line, way = sub(b, a), sub(point, a)
+        at = add(a, scale(line, within(dot(way, line)/max(dot(line, line), 1e-12), 0., 1.)))
+        away = math.dist(point, at)
+        if best is None or away < best[0]:
+            best = away, at
+    return best[1]
+
+
+def outermost(rows):
+    """Without what lies under another layer: a body under a shirt, a shirt under a coat."""
+    cubes, edge = {}, 6.
+    for row in rows:
+        cubes.setdefault(tuple(math.floor(x/edge) for x in row[1]), []).append(row)
+
+    def covered(row):
+        i, j, k = (math.floor(x/edge) for x in row[1])
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                for c in (-1, 0, 1):
+                    for other in cubes.get((i+a, j+b, k+c), ()):
+                        way = sub(other[1], row[1])
+                        out = dot(way, row[2])
+                        if 1. < out < edge and dot(other[2], row[2]) > .5 and size(sub(way, scale(row[2], out))) < min(2.5, out/.6):
+                            return True
+        return False
+    return [row for row in rows if not covered(row)]
+
+
+def samples(vertices, parents, parts, cm, at=None):
     """The skin points that say where the trunk, the hands and the forearms end: [part, place, way out, [[bone, share]]].
 
     vertices are place, way out and shares by bone in the rest pose. parts tells the part of some bones, every other bone
-    goes with its nearest parent among them. cm is a centimetre of the master on a character of this size.
+    goes with its nearest parent among them. cm is a centimetre of the master on a character of this size. With the places
+    of the bones in at, what a body wears and carries is told from the body: the inside of clothes, bags, tails and swords.
     """
-    owners, cells = {}, {}
+    owners, cells, segments, reaches, body = {}, {}, [], {}, set()
+    for bone in parts if at else ():
+        above = parents.get(bone)
+        while above is not None and above not in parts:
+            above = parents.get(above)
+        if above is not None and parts[bone] in ("trunk", "beside") and parts[above] in ("trunk", "beside"):
+            segments.append((at[above], at[bone]))
+        if above is not None and (parts[bone] or "").endswith(" hand"):
+            reaches[parts[bone]] = at[bone], math.dist(at[above], at[bone])
+        while bone is not None and bone not in body:
+            body.add(bone)
+            bone = parents.get(bone)
 
     def part_of(bone):
         chain = []
@@ -207,6 +251,10 @@ def samples(vertices, parents, parts, cm):
         part = max(total, key=total.get) if total else None
         if part is None or count <= 0 or size(way) < .5:
             continue
+        if part in reaches and math.dist(place, reaches[part][0]) > reaches[part][1]:
+            continue                              # No hand is longer than its forearm. This is what it holds.
+        if part == "trunk" and segments and dot(way, sub(place, nearest(place, segments))) < 0:
+            continue
         step = (HAND_STEP if part.endswith("hand") else TRUNK_STEP)*cm
         cell = (part, *(math.floor(x/step) for x in place))
         away = math.dist(place, [(x+.5)*step for x in cell[1:]])
@@ -216,6 +264,11 @@ def samples(vertices, parents, parts, cm):
             cells[cell] = away, [part, [round(x/cm, 2) for x in place], [round(x, 3) for x in unit(way)],
                                  [[bone, round(share/count, 3)] for bone, share in kept]]
     rows = [cells[cell][1] for cell in sorted(cells)]
+    if segments:
+        # A skirt or a pocket lies on the body, a tail or a backpack leads away from it.
+        own = [row[1] for row in rows if row[0] == "trunk" and row[3][0][0] in body]
+        rows = [row for row in rows if row[0] != "trunk" or row[3][0][0] in body or any(math.dist(row[1], p) < 6. for p in own)]
+        rows = [row for row in rows if row[0] != "trunk"]+outermost([row for row in rows if row[0] == "trunk"])
     # What grows out of the trunk counts next to it only.
     trunk = [row[1] for row in rows if row[0] == "trunk"]
     rows = [row for row in rows if row[0] != "beside" or any(math.dist(row[1], at) < 7. for at in trunk)]
