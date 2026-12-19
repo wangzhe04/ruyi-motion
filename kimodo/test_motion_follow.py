@@ -462,6 +462,32 @@ class NoteTests(unittest.TestCase):
         fit.p[:, 1] += .2                                                        # Read far too high.
         fit.stand()
         self.assertTrue(fit.contact[1:7, 0].all() and not fit.contact[:, 1].any())
+        for part, points in (("whole", [1, 1, 1]), ("toes", [0, 0, 1]), ("heel", [1, 0, 0])):
+            fit = self.fit(dict(kind="stand", startFrame=1, endFrame=7, side="left", on=part))
+            fit.p[:, 1] += .2
+            fit.stand()
+            self.assertEqual(fit.contact[1:7, 0].tolist(), [points]*6, part)
+            self.assertFalse(fit.contact[[0, 7], 0].any() or fit.contact[:, 1].any())
+
+    def test_toes_hold_while_the_heel_comes_down(self):
+        film = copy.deepcopy(self.film)
+        # The left heel comes down, and the reading lets the whole foot drift sideways meanwhile.
+        drift = np.linspace(0, 14, len(film.points[0]))[:, None]
+        for j in (27, 29, 31):
+            film.points[:, :, j, :1] += drift
+        film.points[:, :, [27, 29], 1] -= np.linspace(26, 0, len(film.points[0]))[:, None]
+        way = {}
+        for part in (None, "toes", "whole"):
+            notes = [dict(kind="stand", startFrame=0, endFrame=8, side="left", on=part)] if part else []
+            fit = self.fit(*notes, film=film)
+            for _ in range(3):
+                fit.stand()
+                fit.run(150)
+            with torch.no_grad():
+                soles = solver.sole(*solver.pose(fit.p, fit.root, fit.q, fit.size))[:, 0].numpy()
+            way[part] = np.ptp(soles[:, 2, [0, 2]], axis=0).max(), np.ptp(soles[:, 0, 1])
+        self.assertLess(way["toes"][0], .01, way)
+        self.assertGreater(way["toes"][1], 3*way["whole"][1], way)
 
     def test_two_answers_of_one_picture_are_reported_with_the_note_for_the_other(self):
         other = copy.copy(self.told)
@@ -630,6 +656,7 @@ class NoteTests(unittest.TestCase):
         facing, hand, depth = dict(kind="facing", frame=3), dict(kind="hand", side="left", **window), dict(kind="depth", limb="left-arm", **window)
         sure, ignore = dict(kind="sure", joints=["leftWrist"], **window), dict(kind="ignore", limbs=["left-arm"], **window)
         for notes, idle, film_ in (
+                ([dict(kind="stand", side="left", **window), dict(kind="stand", side="left", on="toes", **window)], [1], None),
                 ([dict(kind="sides", reading="right", **window)], [0], None), ([dict(facing, pelvis=0, chest=0)], [0], None), ([sure], [0], film),
                 ([ignore, ignore], [0], None), ([spot, dict(spot, points=dict(leftKnee=[210, 600]))], [0], None),
                 ([dict(hand, place="belt"), dict(hand, place="behind-back")], [0], None),
@@ -851,7 +878,7 @@ class ContractTests(unittest.TestCase):
 
     def test_notes_say_what_is_missing(self):
         for note, text in ((dict(kind="air", startFrame=0, endFrame=3, side="left"), r"notes\[0\] \(air\) needs height"),
-                           (dict(kind="stand", startFrame=0, endFrame=3, side="left", height=.1), "does not take height. It takes startFrame, endFrame, side"),
+                           (dict(kind="stand", startFrame=0, endFrame=3, side="left", height=.1), "does not take height. It takes startFrame, endFrame, side, on"),
                            (dict(kind="stand", startFrame=3, endFrame=3, side="left"), "endFrame is exclusive"),
                            (dict(kind="facing", frame=70, pelvis=0, chest=0), "frame 70 is outside of the take, which has 60 frames")):
             with self.assertRaisesRegex(ValueError, text):

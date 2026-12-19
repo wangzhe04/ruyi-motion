@@ -568,7 +568,8 @@ class Fit:
 
     def _note(self):
         shot, n = self.shot, self.n
-        back, belt, rest, front, seen, air, stand = (np.zeros((n, 2)) for _ in range(7))
+        back, belt, rest, front, seen, air = (np.zeros((n, 2)) for _ in range(6))
+        stand = np.zeros((n, 2, 3))
         seen += 1
         deep, told = np.zeros((n, 4, 2)), np.zeros((n, 4))
         for note in shot.noted("hand"):
@@ -595,7 +596,7 @@ class Fit:
                 air[shot.window(note), k] = np.maximum(air[shot.window(note), k], note["height"])
         for note in shot.noted("stand"):
             for k in sides(note):
-                stand[shot.window(note), k] = 1
+                stand[shot.window(note), k, dict(toes=2, heel=0).get(note.get("on"), slice(None))] = 1
         for note in shot.noted("ignore"):
             inside = torch.tensor(np.flatnonzero(shot.shown(note)))[:, None]
             for limb in note["limbs"]:

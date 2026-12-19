@@ -36,13 +36,13 @@ NOTES = {
     "facing": ("frame", "pelvis", "chest"), "points": ("frame", "points"), "sides": (*WINDOW, "reading"),
     "hand": (*WINDOW, "side", "place"), "depth": (*WINDOW, "limb", "middle", "end"), "air": (*WINDOW, "side", "height"),
     "stand": (*WINDOW, "side"), "sure": (*WINDOW, "joints"), "ignore": (*WINDOW, "limbs")}
-EXTRA = {"sides": ("part",)}
+EXTRA = {"sides": ("part",), "stand": ("on",)}
 NOTE = dict(type="object", additionalProperties=False, required=["kind"], properties=dict(
     kind=_enum(*NOTES, description=(
         "facing: the way pelvis and chest face at a frame. points: where joints are in the picture at a frame. sides: left and right "
         "were read right or changed. hand: a hand lies behind-back, on the belt, on the body or on the front-of-body. depth: elbow and "
         "wrist, or knee and ankle, stand before (+) or behind (-) the shoulder or hip. air: a foot is at least this high. stand: a foot "
-        "stands still; where it turns or rolls, end the note and begin another one after it. sure: the reading of these joints is right, follow it. ignore: do not follow the reading of these limbs.")),
+        "stands still; where it turns flat on the floor, end the note and begin another one after it; where it rolls, say on what it stands. sure: the reading of these joints is right, follow it. ignore: do not follow the reading of these limbs.")),
     frame=_number(0, MAX_FRAMES-1, kind="integer"), startFrame=_number(0, MAX_FRAMES-1, kind="integer"),
     endFrame=_number(1, MAX_FRAMES, "Exclusive", kind="integer"),
     side=_enum("left", "right", "both", description="The person's own left or right"),
@@ -53,6 +53,7 @@ NOTE = dict(type="object", additionalProperties=False, required=["kind"], proper
                 description="[x, y] pixels of the picture that was read, y down: after --crop, pixels of the part that was cut out"),
     joints=dict(type="array", minItems=1, maxItems=len(POINTS), uniqueItems=True, items=_enum(*POINTS)),
     part=_enum("arms", "legs", "both", description="Default both"), reading=_enum("right", "changed"),
+    on=_enum("whole", "toes", "heel", description="What of the foot stays in its place. Default whole. toes: the heel comes down or leaves; heel: the toes do"),
     place=_enum("behind-back", "belt", "body", "front-of-body"), limb=_enum(*LIMBS),
     limbs=dict(type="array", minItems=1, maxItems=5, uniqueItems=True, items=_enum(*LIMBS, "head")),
     middle=_number(-1, 1, "Metres towards the camera, level with the floor: elbow or knee"),
@@ -571,8 +572,8 @@ def body_rows(fit, skin):
             a, b = row["startFrame"], row["endFrame"]
             rows.append(dict(
                 kind="slide", side=side, frame=start+(a+b)//2, **window(a, b), metres=round(row["metres"], 3), weight=row["metres"]*40,
-                text=f"The {side} foot is on the floor and slides {row['metres']*100:.0f} cm. If it stands there, add a stand note; "
-                     "if it is in the air, an air note.", notes=[dict(kind="stand", side=side, **window(a, b)),
+                text=f"The {side} foot is on the floor and slides {row['metres']*100:.0f} cm. If it stands there, add a stand note, with on toes or heel if only "
+                     "that end of it stays; if it is in the air, an air note.", notes=[dict(kind="stand", side=side, **window(a, b)),
                                                             dict(kind="air", side=side, height=.03, **window(a, b))]))
         for a, b in solver.runs(head[:, k] > .015):
             rows.append(dict(kind="hand-in-head", side=side, frame=start+a+int(head[a:b, k].argmax()), **window(a, b), weight=3.,
