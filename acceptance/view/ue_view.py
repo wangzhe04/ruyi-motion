@@ -79,6 +79,9 @@ try:
             p = c.get_socket_location("pelvis")
             t = v(S["target"]) if "target" in S else unreal.Vector(p.x, p.y, 85)
             o = v(S["camera"]); e = t + o
+            for view in S.get("views", []):
+                if view["frame"] <= f: S.update({k: view[k] for k in ("eye", "look", "roll", "hfov")})
+            cc.set_editor_property("fov_angle", S.get("hfov", 54))
             if "eye" in S: e, t = v(S["eye"]), v(S["look"])
             look = unreal.MathLibrary.find_look_at_rotation(e, t); look.roll = -S.get("roll", 0.0)
             cam.set_actor_location_and_rotation(e, look, False, False)

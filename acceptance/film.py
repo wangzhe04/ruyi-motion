@@ -4,6 +4,7 @@ Run it inside a bench with the Motion runtime. The request is the argument set o
 or {"source": "jobs/<id>/motion.npz", "frames": n, "obstacles": [...], "objects": [...]} for a finished take.
 Boxes that are only there to look at go in <request>.visual.json, same shape as obstacles.
 --lens puts camera a where a video was taken: {"eye":[x,y,z], "look":[x,y,z], "fov": vertical degrees, "roll": degrees}.
+A list of such views with a "frame" each cuts from one to the next, or moves when every frame has one. It may be a file.
 Writes out/shots/<name>.mp4 (first row Godot, second row Unreal) and one sheet per engine.
 """
 import argparse, hashlib, json, math, os, shutil, subprocess, sys, time
@@ -85,10 +86,15 @@ def scenes(args, visual, took, root, cams):
 def framed(spec, size, lens, k):
     """Both engines get the same picture. Godot counts the angle of view vertically, Unreal across."""
     w, h = size
-    if lens:
-        spec = dict(spec, roll=lens.get("roll", 0), fov=lens.get("fov", 42), **{n: [v * k for v in lens[n]] for n in ("eye", "look")})
+    across = lambda fov: round(math.degrees(2 * math.atan(math.tan(math.radians(fov / 2)) * w / h)), 4)
+    views = lens if isinstance(lens, list) else [lens] if lens else []
+    views = [dict(frame=v.get("frame", 0), roll=v.get("roll", 0), fov=v.get("fov", 42), hfov=across(v.get("fov", 42)),
+                  **{n: [x * k for x in v[n]] for n in ("eye", "look")}) for v in views]
+    if views:
+        views.sort(key=lambda v: v["frame"])
+        spec = dict(spec, views=views, **{n: views[0][n] for n in ("roll", "fov", "eye", "look")})
     fov = spec.setdefault("fov", 42)
-    return dict(spec, size=size, hfov=round(math.degrees(2 * math.atan(math.tan(math.radians(fov / 2)) * w / h)), 4))
+    return dict(spec, size=size, hfov=across(fov))
 
 
 def godot(spec, name, asset):
@@ -127,7 +133,7 @@ def main():
     p.add_argument("--in", dest="projects", default="hero,unreal")
     p.add_argument("--cams", type=json.loads, default=dict(a=[2.9, .75, -2.9], b=[-2.9, .75, 2.9]))
     p.add_argument("--size", type=lambda text: [int(v) for v in text.split("x")], default=[960, 720])
-    p.add_argument("--lens", type=json.loads)
+    p.add_argument("--lens", type=lambda text: json.loads(text if text.lstrip()[:1] in "[{" else Path(text).read_text("utf8")))
     o = p.parse_args()
     if not o.name.replace("-", "_").isidentifier() or len(o.cams) != 2:
         sys.exit("the name must be a plain word, and there must be two cameras")

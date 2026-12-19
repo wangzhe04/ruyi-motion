@@ -114,6 +114,10 @@ func step() -> void:
 		target = Vector3(h.x, .85, h.z)
 	cam.position = target + off
 	cam.look_at(target)
+	for v in lens.get("views", []):
+		if int(v.frame) <= n:
+			lens.merge(v, true)
+			cam.fov = v.fov
 	if lens.has("eye"):
 		cam.position = Vector3(lens.eye[0], lens.eye[1], lens.eye[2])
 		cam.look_at(Vector3(lens.look[0], lens.look[1], lens.look[2]))
