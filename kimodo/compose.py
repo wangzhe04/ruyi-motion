@@ -3,7 +3,6 @@ from functools import lru_cache
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 
 import numpy as np
@@ -14,6 +13,7 @@ from kimodo.exports.motion_io import complete_motion_dict, save_kimodo_npz
 from kimodo.skeleton.registry import build_skeleton
 
 from engine import arrays, timed
+import motion_child
 from plugin import read, save, source
 
 FPS = 30
@@ -345,8 +345,7 @@ def export(job, motion, sk, report, progress, *, unreal, blender):
             progress("baking full skeleton in Blender")
             save(job / "skeleton.json", dict(names=sk.bone_order_names, parents=sk.joint_parents.tolist(),
                                              rest=sk.neutral_joints.tolist(), fps=FPS))
-            subprocess.run([sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("bake.py")],
-                           cwd=job, check=True, timeout=600)
+            motion_child.run([sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("bake.py")], cwd=job, timeout=600)
 
 
 def compose(job, args, progress):
