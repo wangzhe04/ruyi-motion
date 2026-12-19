@@ -176,9 +176,58 @@ class ReadingsTest(unittest.TestCase):
         with patch.object(cv2, "VideoCapture", Uneven):
             _, data = self.read(pictures)
             self.assertEqual((data["frames"].tolist(), int(data["count"])), (frames, 38))
-            times = [0.]*99
-            with self.assertRaisesRegex(ValueError, "does not say when its pictures are shown.*constant rate"):
-                self.read(pictures)
+            # A muxer repeats a time, at the start or later. Where nobody reads, it does not matter at all.
+            times = [33.3, 33.3, *(round(k*1000/30, 1) for k in range(2, 20))]
+            self.assertEqual(self.read(pictures)[1]["frames"].tolist(), [1, *range(2, 20)])
+            times = [0.]*10+[k*1000/30 for k in range(10, 29)]
+            self.assertEqual(self.read(pictures, start=1/3)[1]["frames"].tolist(), list(range(10)))
+            for times in ([0.]*99, [k*1000/30 if k % 5 else 0. for k in range(1, 99)]):
+                with self.assertRaisesRegex(ValueError, "does not say when .* of its 20 pictures are shown.*constant rate"):
+                    self.read(pictures)
+
+    def test_whatever_is_written_can_be_loaded(self):
+        walls = [room(k) for k in range(3)]
+        for rate in (24., 25., 30., 50., 60.):
+            for count in (24, 25, 26, 27):
+                # The last picture begins a shot, and one in the middle lies between two frames.
+                pictures = [walker(walls[2 if k == count-1 else k > 8], 20+8*(k % 12)) for k in range(count)]
+                with self.subTest(rate=rate, count=count):
+                    said, data = self.read(pictures, rate)
+                    self.assertGreater(said["frames"], said["cuts"][-1])
+                    self.assertTrue(set(said["cuts"]) <= set(data["frames"].tolist()))
+                    for seconds in (9.5/rate, (count-.5)/rate):
+                        self.read(pictures, rate, seconds=seconds)
+        with self.assertRaisesRegex(ValueError, "2 frames at 30 per second, at least 3"):
+            self.read([walker(walls[0], 20+8*k) for k in range(2)])
+
+    def test_two_cuts_within_one_frame_make_one_shot(self):
+        walls = [room(k) for k in range(3)]
+        for first in range(19, 23):
+            pictures = [walker(walls[0 if k < first else 1 if k == first else 2], 20+8*(k % 12)) for k in range(40)]
+            said, data = self.read(pictures, 60.)
+            self.assertEqual((sorted(set(said["cuts"])), len(data["steady"])), (said["cuts"], len(data["frames"])))
+            self.assertTrue(set(said["cuts"]) <= set(data["frames"].tolist()))
+        # Two cuts that somebody gave, half a frame apart.
+        self.assertEqual(self.read(pictures, 60., cuts=[19/60, 20/60])[0]["cuts"], [10])
+
+    def test_every_frame_can_be_looked_at(self):
+        walls = [room(k) for k in range(2)]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(readings, "Reader", Stub):
+            path, file, target = film(Path(tmp)/"a.mp4", [walker(walls[k > 8], 20+8*(k % 12)) for k in range(30)], 24.), Path(tmp)/"a.npz", Path(tmp)/"a.png"
+            said = readings.read(path, file, say=lambda *a, **kw: None)
+            self.assertEqual(said["cuts"], [12])                                 # Its picture is shown from 11.25 on.
+            width = round(W*900/H)
+            readings.sheet(path, file, target, range(said["frames"]))
+            tiles = cv2.imread(str(target))
+            self.assertEqual(tiles.shape, (900, width*said["frames"], 3))
+            walls = [cv2.resize(wall, (width, 900)) for wall in walls]
+            for f in range(said["frames"]):
+                far = [np.abs(tiles[:, f*width:(f+1)*width].astype(int)-wall).mean() for wall in walls]
+                self.assertEqual(int(np.argmin(far)), int(f >= 12), f)
+            readings.sheet(path, file, target, [12])
+            self.assertEqual(cv2.imread(str(target)).shape[1], width)
+            with self.assertRaisesRegex(ValueError, "these readings have the frames 0 to 36, not 37, 99"):
+                readings.sheet(path, file, target, [3, 37, 99])
 
     def test_cuts_before_the_start_are_not_in_this_part(self):
         walls = [room(k) for k in range(3)]
@@ -186,6 +235,9 @@ class ReadingsTest(unittest.TestCase):
         self.assertEqual(self.read(pictures, cuts=[.4, .8])[0]["cuts"], [12, 24])
         for start, cuts in ((.5, [9]), (.8, []), (.4, [12])):
             self.assertEqual(self.read(pictures, start=start, cuts=[.4, .8])[0]["cuts"], cuts)
+        # Somebody who writes thousandths of a second means the same picture.
+        for k in (20, 21, 22, 23):
+            self.assertEqual(self.read(pictures, cuts=[round(k/30, 3)])[0]["cuts"], [k])
 
     def test_a_shaking_camera_is_held_still(self):
         wide = cv2.resize(room(4), (W+40, H+40))
