@@ -329,6 +329,9 @@ if (BASE / "motion_time_map.py").is_file():
 if "motion_keyframe" in rlink.SUBMIT:
     import motion_keys
     tool("motion_keyframe", motion_keys.DESCRIPTION, dict(motion_keys.PROPERTIES), ["poses"])
+if "motion_follow" in rlink.SUBMIT:
+    import motion_follow
+    tool("motion_follow", motion_follow.DESCRIPTION, dict(motion_follow.PROPERTIES), ["source"])
 tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns relative artifact names. "
      "Only for recovery, scope=masters derives a separate receipt for all motion NPZ masters. Other outputs "
      "remain unverified. Rebuild previews using kimodo_review with expectedSources.",
@@ -427,8 +430,9 @@ def call(name, args):
     try:
         validate(args, schema)
     except ValidationError as exc:
-        if name not in ("motion_keyframe", "motion_plan", "motion_guide"):
+        if name not in ("motion_keyframe", "motion_follow", "motion_plan", "motion_guide"):
             raise
+        import motion_keys
         raise ValueError(motion_keys.explain(exc)) from None
     args = typed_arguments(args, schema)
     if name == "kimodo_info":
@@ -611,6 +615,10 @@ def submit(name, args, expected, job, priority="normal"):
     elif name == "motion_keyframe":
         motion_keys.validate(args)
         for path in motion_keys.sources(args):
+            source(path, {".npz"})
+    elif name == "motion_follow":
+        motion_follow.validate(args)
+        for path in motion_follow.sources(args):
             source(path, {".npz"})
     elif name == "kimodo_review":
         source(args["source"], {".json", ".npz", ".mp4", ".webm"}, 128)

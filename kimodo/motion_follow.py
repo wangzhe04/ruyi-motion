@@ -1,0 +1,539 @@
+"""A filmed person on the engine's own skeleton: readings of a video in, a take, its camera and a list of frames to look at out."""
+import json
+
+SCHEMA_ID = "ruyi.motion.follow.v1"
+READINGS = "ruyi.motion.readings.v1"
+MAX_FRAMES, MAX_SHOTS, MIN_FRAMES = 3600, 64, 3
+DRAFT = .3                                    # share of the rounds that a draft takes
+LIMBS = ("left-arm", "right-arm", "left-leg", "right-leg")
+POINTS = ("nose", *(side+name for side in ("left", "right") for name in (
+    "Shoulder", "Elbow", "Wrist", "Hip", "Knee", "Ankle", "Heel", "Toe")))
+CAMERA = ("focalPixels", "pitch", "roll", "height", "distance")
+
+
+def _number(low, high, description=None, kind="number"):
+    return dict(type=kind, minimum=low, maximum=high, **({"description": description} if description else {}))
+
+
+def _enum(*values, description=None):
+    return dict(type="string", enum=list(values), **({"description": description} if description else {}))
+
+
+FILE = dict(type="string", minLength=1, maxLength=512)
+# What each kind of note needs, besides what it says: a window of frames or one frame, and its own values.
+WINDOW = ("startFrame", "endFrame")
+NOTES = {
+    "facing": ("frame", "pelvis", "chest"), "points": ("frame", "points"), "sides": (*WINDOW, "reading"),
+    "hand": (*WINDOW, "side", "place"), "depth": (*WINDOW, "limb", "middle", "end"), "air": (*WINDOW, "side", "height"),
+    "stand": (*WINDOW, "side"), "sure": (*WINDOW, "joints"), "ignore": (*WINDOW, "limbs")}
+EXTRA = {"sides": ("part",)}
+NOTE = dict(type="object", additionalProperties=False, required=["kind"], properties=dict(
+    kind=_enum(*NOTES, description=(
+        "facing: the way pelvis and chest face at a frame. points: where joints are in the picture at a frame. sides: left and right "
+        "were read right or changed. hand: a hand lies behind-back, on the belt, on the body or on the front-of-body. depth: elbow and "
+        "wrist, or knee and ankle, stand before (+) or behind (-) the shoulder or hip. air: a foot is at least this high. stand: a foot "
+        "stands. sure: the reading of these joints is right, follow it. ignore: do not follow the reading of these limbs.")),
+    frame=_number(0, MAX_FRAMES-1, kind="integer"), startFrame=_number(0, MAX_FRAMES-1, kind="integer"),
+    endFrame=_number(1, MAX_FRAMES, "Exclusive", kind="integer"),
+    side=_enum("left", "right", "both", description="The person's own left or right"),
+    pelvis=_number(-360, 360, "Degrees: 0 faces the camera, 90 the right edge of the picture, 180 away, -90 the left edge"),
+    chest=_number(-360, 360, "As pelvis"),
+    points=dict(type="object", minProperties=1, additionalProperties=False,
+                properties={name: dict(type="array", minItems=2, maxItems=2, items=_number(-10000, 20000)) for name in POINTS},
+                description="[x, y] pixels of the original picture, y down"),
+    joints=dict(type="array", minItems=1, maxItems=len(POINTS), uniqueItems=True, items=_enum(*POINTS)),
+    part=_enum("arms", "legs", "both", description="Default both"), reading=_enum("right", "changed"),
+    place=_enum("behind-back", "belt", "body", "front-of-body"), limb=_enum(*LIMBS),
+    limbs=dict(type="array", minItems=1, maxItems=5, uniqueItems=True, items=_enum(*LIMBS, "head")),
+    middle=_number(-1, 1, "Metres towards the camera, level with the floor: elbow or knee"),
+    end=_number(-1.2, 1.2, "Metres towards the camera: wrist or ankle"), height=_number(.005, 2, "Metres off the floor"),
+    why=dict(type="string", maxLength=300, description="What you saw. Kept with the note.")))
+PROPERTIES = dict(
+    source=dict(FILE, description="Readings of a video, e.g. inbox/readings.npz, made by python -m ruyi_motion_reference read"),
+    previous=dict(FILE, description="jobs/<id>/solution.npz of an earlier motion_follow on the same readings. Shots whose notes or camera "
+                                    "are new are fitted again from there, the others are taken over."),
+    shots=dict(type="array", minItems=1, maxItems=MAX_SHOTS, uniqueItems=True, items=_number(0, MAX_SHOTS-1, kind="integer"),
+               description="Fit only these shots, counted from 0. With previous they are fitted again in any case."),
+    cameras=dict(type="array", minItems=1, maxItems=MAX_SHOTS, items=dict(type="object", additionalProperties=False, properties=dict(
+        shot=_number(0, MAX_SHOTS-1, "Leave out for every shot that has no row of its own", kind="integer"),
+        focalPixels=_number(50, 20000, "Focal length in pixels of the picture"), pitch=_number(-60, 80, "Degrees, above 0 looks up"),
+        roll=_number(-45, 45), height=_number(-2, 30, "Metres above the floor"), distance=_number(.3, 100, "Metres to the person"))),
+        description="Camera values you are sure of. What is missing is found with the pose."),
+    proportions=dict(type="object", additionalProperties=False, properties={
+        k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},
+        description="The person's size against the engine's body, 1 is the same. Left out, every shot finds its own. The take always has "
+                    "the engine's body."),
+    notes=dict(type="array", maxItems=400, items=NOTE, description="What you saw in the pictures where the reading is wrong"),
+    starts=dict(_number(1, 3, "Fits from different starts, the best is kept. Default 2, with previous or draft 1", kind="integer")),
+    effort=_enum("draft", "final", description="draft takes a third of the time, enough to see which notes are missing. Default final"))
+DESCRIPTION = ("Copy a filmed person onto the full 77-joint skeleton. CPU, minutes per shot. Give the readings of a video, get motion.npz, "
+               "the film camera of every frame (lens.json) and a report that names the frames worth a look and the notes that settle them. "
+               "Work in rounds: fit, read result.look, look at those pictures, add notes, fit again with previous. Read motion_guide "
+               "topic video first. One visible person per shot. Poll kimodo_status.")
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sources(args):
+    return [args[key] for key in ("source", "previous") if isinstance(args.get(key), str)]
+
+
+def validate(args, frames=None):
+    """What the schema cannot say, in words a chat model can act on. frames: length of the take, once it is known."""
+    for i, note in enumerate(args.get("notes", ())):
+        kind, where = note["kind"], f"notes[{i}] ({note['kind']})"
+        missing = [key for key in NOTES[kind] if key not in note]
+        _require(not missing, f"{where} needs {', '.join(missing)}")
+        strange = sorted(set(note)-{"kind", "why", *NOTES[kind], *EXTRA.get(kind, ())})
+        _require(not strange, f"{where} does not take {', '.join(strange)}. It takes {', '.join((*NOTES[kind], *EXTRA.get(kind, ())))}")
+        if "startFrame" in note:
+            _require(note["startFrame"] < note["endFrame"], f"{where}: endFrame is exclusive and has to be greater than startFrame")
+        last = note["endFrame"]-1 if "endFrame" in note else note["frame"]
+        _require(frames is None or last < frames, f"{where}: frame {last} is outside of the take, which has {frames} frames")
+    rows = [row.get("shot") for row in args.get("cameras", ())]
+    _require(len(rows) == len(set(rows)), "cameras: two rows for the same shot")
+
+
+# ---- the readings file ------------------------------------------------------------------------------------------------
+
+def load(path):
+    """The readings of a video, checked, on the 30 frames per second of a take.
+
+    npz, schema ruyi.motion.readings.v1:
+      schema, fps, count          text; frames per second and number of frames that the numbers below count in
+      size                        width and height of the picture in pixels
+      frames      K               the moments of the distinct pictures, rising, may lie between two frames
+      cuts        any             first frame of every shot but the first
+      points      P x K x 33 x 7  P passes of a pose reader: x, y in pixels (y down), z, visibility 0..1, then the body in metres
+                                  as the reader guesses it (x right, y down, z away). Left is the person's own left. NaN: not seen
+      steady      K x 3 x 3       optional: homography from each picture to the still picture of its shot (camera shake)
+      outline     K x h x w/8     optional: the body in the picture, one bit per cell (numpy.packbits), any smaller size
+      outline_width               width in cells, with outline
+      hands       K x 2 x 21 x 4  optional: left and right hand, x, y, z in pixels and how sure, below zero if the reader took
+                                  it for the other hand. NaN: not seen
+    """
+    import numpy as np
+    from engine import arrays
+    data = arrays(path)
+    say = lambda text: f"Not a readings file: {text}. Make one with python -m ruyi_motion_reference read"  # noqa: E731
+    _require(str(data.get("schema", "")) == READINGS, say(f"schema has to be {READINGS}"))
+    missing = [key for key in ("fps", "count", "size", "frames", "cuts", "points") if key not in data]
+    _require(not missing, say("missing "+", ".join(missing)))
+    fps, count, size = float(data["fps"]), int(data["count"]), [float(v) for v in np.ravel(data["size"])]
+    _require(1 <= fps <= 240 and len(size) == 2 and min(size) >= 16, say("fps or size"))
+    frames, cuts, points = data["frames"].astype(float), data["cuts"].astype(float).ravel(), data["points"].astype(float)
+    k = len(frames)
+    _require(points.ndim == 4 and points.shape[0] >= 1 and points.shape[1:] == (k, 33, 7), say(f"points has the shape {points.shape}, not passes x {k} x 33 x 7"))
+    _require(k and np.isfinite(frames).all() and (np.diff(frames) > 0).all() and frames[0] >= 0 and frames[-1] <= count,
+             say("frames have to rise and lie inside of count"))
+    optional = dict(steady=(k, 3, 3), hands=(k, 2, 21, 4))
+    for key, shape in optional.items():
+        _require(key not in data or data[key].shape == shape, say(f"{key} has the shape {data[key].shape if key in data else ''}, not {shape}"))
+    _require(not np.isinf(points).any() and np.isfinite(data.get("steady", np.eye(3))).all(), say("numbers that are not finite"))
+    outline = None
+    if "outline" in data:
+        bits, width = data["outline"], int(data.get("outline_width", 0))
+        _require(bits.ndim == 3 and len(bits) == k and bits.dtype == np.uint8 and 0 < width <= bits.shape[2]*8, say("outline"))
+        outline = np.unpackbits(bits, axis=-1)[:, :, :width].astype(bool)
+        _require(abs(size[1]/bits.shape[1]-size[0]/width) < .1*size[0]/width, say("outline has another shape than the picture"))
+    rate = 30./fps
+    count = int(np.ceil(count*rate-1e-6))
+    _require(MIN_FRAMES <= count <= MAX_FRAMES, f"The take would have {count} frames, {MIN_FRAMES} to {MAX_FRAMES} are possible. Read a part of the video")
+    edges = [0, *sorted({int(np.ceil(c*rate-1e-6)) for c in cuts}), count]
+    _require(len(edges) <= MAX_SHOTS+1 and edges[0] < edges[1] and all(a < b for a, b in zip(edges, edges[1:])), say("cuts"))
+    return dict(size=tuple(size), count=count, frames=frames*rate, shots=list(zip(edges, edges[1:])), points=points, outline=outline,
+                steady=data.get("steady", np.tile(np.eye(3), (k, 1, 1))).astype(float),
+                hands=data["hands"].astype(float) if "hands" in data else None)
+
+
+def cut_out(readings, number, notes=()):
+    """The readings and the notes of one shot."""
+    import numpy as np
+    from motion_follow_solve import Shot
+    start, end = readings["shots"][number]
+    _require(end-start >= MIN_FRAMES, f"Shot {number} (frames {start} to {end-1}) is shorter than {MIN_FRAMES} frames. Take its cut out of the readings")
+    mine = np.flatnonzero((readings["frames"] >= start-1e-6) & (readings["frames"] < end-1e-6))
+    points = readings["points"][:, mine]
+    body = np.isfinite(points[..., :2]).all(-1)[:, :, [11, 12, 23, 24]].all(-1).any(0) if len(mine) else np.zeros(0, bool)
+    _require(body.any(), f"Shot {number} (frames {start} to {end-1}) has no reading of shoulders and hips. Leave it out with shots")
+    part = lambda key: None if readings[key] is None else readings[key][mine]  # noqa: E731
+    here = [note for note in notes if note.get("startFrame", note.get("frame")) < end
+            and note.get("endFrame", note.get("frame", 0)+1) > start]
+    return Shot(number, start, end, readings["frames"][mine]-start, points, readings["size"], part("steady"), part("outline"), part("hands"), here)
+
+
+# ---- an answer to go on from ------------------------------------------------------------------------------------------
+
+def save_answers(path, digest, answers, asked):
+    """Every fitted shot in one file, with what was asked for it."""
+    import numpy as np
+    rows = sorted(answers)
+    hold = lambda a: a.grip if len(a.grip) else np.full((a.end-a.start, 2, 16), np.nan, np.float32)  # noqa: E731
+    np.savez(path, schema=SCHEMA_ID, readings=digest, shots=np.array([[k, answers[k].start, answers[k].end] for k in rows]),
+             asked=np.array([json.dumps(asked[k], sort_keys=True) for k in rows]), facts=np.array([json.dumps(answers[k].facts) for k in rows]),
+             grip=np.concatenate([hold(answers[k]) for k in rows]),
+             **{key: np.stack([getattr(answers[k], key) for k in rows]) for key in ("camera", "proportions")},
+             **{key: np.concatenate([getattr(answers[k], key) for k in rows]) for key in ("p", "root", "q", "contact")})
+
+
+def load_answers(path, digest, shots):
+    import numpy as np
+    from engine import arrays
+    from motion_follow_solve import ANGLES, Answer
+    data = arrays(path)
+    _require(str(data.get("schema", "")) == SCHEMA_ID, "previous has to be the solution.npz of a motion_follow job")
+    _require(str(data["readings"]) == digest, "previous was fitted to other readings. Leave it out to start again")
+    total = int(sum(b-a for _, a, b in data["shots"]))
+    _require(data["q"].shape == (total, len(ANGLES)) and len(data["p"]) == total, "previous is damaged")
+    answers, asked, at = {}, {}, 0
+    for i, (k, start, end) in enumerate(data["shots"].tolist()):
+        _require(k < len(shots) and tuple(shots[k]) == (start, end), "previous has other shots than these readings")
+        row = {key: data[key][at:at+end-start] for key in ("p", "root", "q", "contact", "grip")}
+        at += end-start
+        if np.isnan(row["grip"]).any():
+            row["grip"] = row["grip"][:0]
+        answers[k] = Answer(start, end, json.loads(str(data["facts"][i])), camera=data["camera"][i], proportions=data["proportions"][i], **row)
+        asked[k] = json.loads(str(data["asked"][i]))
+    return answers, asked
+
+
+# ---- the take ---------------------------------------------------------------------------------------------------------
+
+def joint_turns(answer):
+    """Local rotations of all 77 joints and the place of the pelvis."""
+    import numpy as np
+    import torch
+    from compose import skeleton
+    import motion_follow_solve as solver
+    sk = skeleton(77)
+    n, names = len(answer.p), list(sk.bone_order_names)
+    full = sk.relaxed_hands_rest_pose.float().repeat(n, 1, 1, 1)
+    trunk, limbs = solver.turns(torch.tensor(answer.root), torch.tensor(answer.q))
+    for k, name in enumerate(solver.NAMES):
+        full[:, names.index(name)] = trunk[:, k] if k < 7 else limbs[:, (k-7)//4, (k-7) % 4]
+    for side, first in enumerate(solver.FIRST if len(answer.grip) else ()):
+        thumb, others = solver.finger_turns(torch.tensor(answer.grip[:, side]), side)
+        full[:, first:first+3] = thumb
+        for k in range(4):
+            full[:, first+4+5*k] = torch.eye(3)
+            full[:, first+5+5*k:first+8+5*k] = others[:, k]
+    u, _, v = np.linalg.svd(full.double().numpy())
+    return u@v, answer.p.astype(float)
+
+
+def views(shot, camera):
+    """The film camera of every frame of a shot, as film.py --lens takes it. The hand shake between two pictures is interpolated."""
+    import math
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+    f, pitch, roll, height, distance = (float(v) for v in camera)
+    a, b = math.radians(pitch), math.radians(roll)
+    lens = np.array([[f, 0, shot.size[0]/2], [0, f, shot.size[1]/2], [0, 0, 1.]])
+    shaken = np.linalg.inv(lens)@np.linalg.inv(shot.steady)@lens
+    u, _, v = np.linalg.svd(shaken/np.cbrt(np.linalg.det(shaken))[:, None, None])
+    shake = Rotation.from_matrix(u@v).as_rotvec()
+    t = np.arange(shot.count)
+    shake = Rotation.from_rotvec(np.stack([np.interp(t, shot.at, shake[:, k]) for k in range(3)], 1)).as_matrix()
+    right, down, ahead = np.array([1., 0, 0]), np.array([0, -math.cos(a), -math.sin(a)]), np.array([0, math.sin(a), -math.cos(a)])
+    still = np.stack([right*math.cos(b)-down*math.sin(b), right*math.sin(b)+down*math.cos(b), ahead])
+    eye, rows = np.array([0, height, distance]), []
+    for turn in shake@still:
+        flat = np.cross(turn[2], [0, 1., 0])
+        flat /= np.linalg.norm(flat)
+        level = np.cross(flat, turn[2])
+        rows.append(dict(eye=eye, look=eye+turn[2], roll=math.degrees(math.atan2(turn[1]@flat, -turn[1]@level)),
+                         fov=math.degrees(2*math.atan(shot.size[1]/2/f))))
+    return rows
+
+
+def joined(answers, shots):
+    """The shots as one take that goes on where it was: a cut changes the camera, not the person's place and heading."""
+    import math
+    import numpy as np
+    turned, places, lens = [], [], []
+    for number in sorted(answers):
+        answer = answers[number]
+        r, p = joint_turns(answer)
+        spin, shift = np.eye(3), np.zeros(3)
+        if turned:
+            heading = lambda m: math.atan2(m[0, 2], m[2, 2])  # noqa: E731
+            a = heading(turned[-1][-1, 0])-heading(r[0, 0])
+            spin = np.array([[math.cos(a), 0, math.sin(a)], [0, 1., 0], [-math.sin(a), 0, math.cos(a)]])
+            before = places[-1]
+            shift = before[-1]+(before[-1]-before[-min(2, len(before))])-spin@p[0]
+            shift[1] = 0
+        r[:, 0] = spin@r[:, 0]
+        for row in views(shots[number], answer.camera):
+            lens.append(dict(frame=len(lens), eye=(spin@row["eye"]+shift).round(5).tolist(), look=(spin@row["look"]+shift).round(5).tolist(),
+                             roll=round(row["roll"], 4), fov=round(row["fov"], 4)))
+        turned.append(r)
+        places.append(p@spin.T+shift)
+    return np.concatenate(turned), np.concatenate(places), lens
+
+
+# ---- the report -------------------------------------------------------------------------------------------------------
+
+_JOINTS = dict(nose=0, leftElbow=13, rightElbow=14, leftWrist=15, rightWrist=16, leftKnee=25, rightKnee=26, leftAnkle=27, rightAnkle=28)
+
+
+def _words(name):
+    return "".join(" "+c.lower() if c.isupper() else c for c in name)
+
+
+def _stretches(mask, at, gap=2.):
+    """Pictures in a row, with small holes closed, as positions in the list of pictures."""
+    import numpy as np
+    rows = []
+    for k in np.flatnonzero(mask).tolist():
+        if rows and at[k]-at[rows[-1][-1]] <= gap+1e-6:
+            rows[-1].append(k)
+        else:
+            rows.append([k])
+    return rows
+
+
+def picture_rows(fit):
+    """Joints that are far from where the passes agree to see them."""
+    import numpy as np
+    shot, off, rows = fit.shot, fit.miss(), []
+    weight = fit.weight.numpy().max(0)
+    for name, j in _JOINTS.items():
+        wide = np.nan_to_num(off[:, j])*(weight[:, j] > 0)*(np.nan_to_num(fit.apart[:, j], nan=9.) < .15)
+        for found in _stretches(wide > .22, shot.at):
+            k = max(found, key=lambda i: wide[i])
+            frame, xy = int(round(shot.at[k]))+shot.start, np.linalg.inv(shot.steady[k])@[*fit.seen[k, j], 1.]
+            spot = [round(float(v)) for v in xy[:2]/xy[2]]
+            first, last = int(shot.at[found[0]])+shot.start, min(int(np.ceil(shot.at[found[-1]]))+shot.start+1, shot.end)
+            rows.append(dict(
+                kind="picture", joint=name, frame=frame, startFrame=first, endFrame=last,
+                percentOfTrunk=round(float(wide[k])*100), weight=float(wide[k])*len(found),
+                text=f"The {_words(name)} is {wide[k]*100:.0f} % of the trunk's length away from where it was read in the picture, x {spot[0]}, y {spot[1]}. "
+                     "The passes agree there. Look at the picture. Either the reading is wrong: give the place you see with a points note, say where "
+                     "a covered hand is with a hand or depth note, or leave the limb out with ignore. Or the fit did not follow: confirm the "
+                     "reading with a sure note.",
+                notes=[dict(kind="points", frame=frame, points={name: spot}),
+                       dict(kind="sure", startFrame=first, endFrame=last, joints=[name])]))
+    return rows
+
+
+def depth_rows(fit):
+    """Limbs whose ends are nearer or farther than most passes say, both measured level with the floor."""
+    import warnings
+    import numpy as np
+    import torch
+    import motion_follow_solve as solver
+    shot, rows = fit.shot, []
+    with torch.no_grad():
+        mine = fit.picked(solver.pose(fit.p, fit.root, fit.q, fit.size)[1][..., 2]).numpy()
+    told = fit.picked(fit.told).numpy() > 0
+    read = solver.level(fit.reads, float(fit.camera[1]))[..., 2]
+    chains = [arm[1:] for arm in solver.ARMS]+[leg[:3] for leg in solver.LEGS]
+    for limb, name in enumerate(LIMBS):
+        marks = [(11, 13, 15), (12, 14, 16), (23, 25, 27), (24, 26, 28)][limb]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            there = read[:, :, marks[1:]]-read[:, :, marks[:1]]
+            middle, apart = np.nanmedian(there, 0), np.nanstd(there, 0)
+        here = mine[:, chains[limb][1:]]-mine[:, chains[limb][:1]]
+        wrong = (np.abs(here-middle) > .22) & (apart < .12) & ~told[:, limb:limb+1]
+        for found in _stretches(wrong.any(1), shot.at):
+            if len(found) < min(3, len(shot.at)):
+                continue
+            k = max(found, key=lambda i: (np.abs(here-middle)*wrong)[i].max())
+            end = int((np.abs(here-middle)*wrong)[k].argmax())
+            part = (("elbow", "wrist") if limb < 2 else ("knee", "ankle"))[end]
+            side = name.split("-")[0]
+            words = lambda v: f"{abs(v):.2f} m {'before' if v > 0 else 'behind'}"  # noqa: E731
+            first, last = int(shot.at[found[0]])+shot.start, min(int(np.ceil(shot.at[found[-1]]))+shot.start+1, shot.end)
+            rows.append(dict(
+                kind="depth", limb=name, frame=int(round(shot.at[k]))+shot.start, startFrame=first, endFrame=last, weight=.5*len(found),
+                text=f"The {side} {part} is {words(here[k, end])} the {'shoulder' if limb < 2 else 'hip'}, the reader says {words(middle[k, end])}. "
+                     "Look which one is nearer to the camera. A depth note settles it.",
+                notes=[dict(kind="depth", startFrame=first, endFrame=last, limb=name,
+                          middle=round(float(middle[k, 0]), 2), end=round(float(middle[k, 1]), 2))]))
+    return rows
+
+
+def body_rows(fit, skin):
+    """Feet that slide, limbs in each other, hands in the trunk, and hands that nobody saw."""
+    import numpy as np
+    import torch
+    import motion_follow_solve as solver
+    start, rows = fit.shot.start, []
+    with torch.no_grad():
+        world, xyz = solver.pose(fit.p, fit.root, fit.q, fit.size)
+        soles, legs = solver.sole(world, xyz).numpy(), solver.in_legs(world, xyz).flatten(1).amax(1).numpy()
+        head = solver.in_head(world, xyz).flatten(2).amax(2).numpy()
+    window = lambda a, b: dict(startFrame=start+a, endFrame=start+b)  # noqa: E731
+    for k, side in enumerate(("left", "right")):
+        for row in solver.slides(soles[:, k]):
+            if row["metres"] < .01:
+                continue
+            a, b = row["startFrame"], row["endFrame"]
+            rows.append(dict(
+                kind="slide", side=side, frame=start+(a+b)//2, **window(a, b), metres=round(row["metres"], 3), weight=row["metres"]*40,
+                text=f"The {side} foot is on the floor and slides {row['metres']*100:.0f} cm. If it stands there, add a stand note; "
+                     "if it is in the air, an air note.", notes=[dict(kind="stand", side=side, **window(a, b))]))
+        for a, b in solver.runs(head[:, k] > .015):
+            rows.append(dict(kind="hand-in-head", side=side, frame=start+a+int(head[a:b, k].argmax()), **window(a, b), weight=3.,
+                             metres=round(float(head[a:b, k].max()), 3), text=f"The {side} hand is {head[a:b, k].max()*100:.0f} cm inside the head or neck. "
+                             "Say with a depth note how far in front of the shoulder it is.",
+                             notes=[dict(kind="depth", limb=side+"-arm", middle=.15, end=.2, **window(a, b))]))
+        for part in ("hand", "forearm"):
+            deep = skin[side, part]
+            for a, b in solver.runs(deep > .015):
+                if b-a >= 3:
+                    rows.append(dict(kind="hand-in-body", side=side, part=part, frame=start+a+int(deep[a:b].argmax()), **window(a, b), weight=2.,
+                                     metres=round(float(deep[a:b].max()), 3), text=f"The {side} {part} is {deep[a:b].max()*100:.0f} cm inside the trunk. "
+                                     "If the hand rests on the body, say so with a hand note; if not, a depth note keeps it away.",
+                                     notes=[dict(kind="hand", side=side, place="body", **window(a, b))]))
+        guess = (fit.hidden[:, k] > .5).numpy() & (fit.back[:, k] == 0).numpy()
+        for a, b in solver.runs(guess):
+            if b-a >= 3:
+                rows.append(dict(kind="hidden-hand", side=side, frame=start+(a+b)//2, **window(a, b), weight=1.5,
+                                 text=f"Nobody saw the {side} hand here, so it went behind the body. Say where it is: behind-back, on the belt, on the "
+                                      "body, or away from it with a depth note.", notes=[dict(kind="hand", side=side, place="behind-back", **window(a, b))]))
+    for a, b in solver.runs(legs > .015):
+        rows.append(dict(kind="leg-in-leg", frame=start+a+int(legs[a:b].argmax()), **window(a, b), metres=round(float(legs[a:b].max()), 3), weight=3.,
+                         text=f"One leg is {legs[a:b].max()*100:.0f} cm inside the other. Look which one is nearer to the camera and say it with a depth note.",
+                         notes=[dict(kind="depth", limb="left-leg", middle=.1, end=.1, **window(a, b))]))
+    changed = np.nan_to_num(fit.changed.mean(1)).max(0) >= .5
+    for found in _stretches(changed, fit.shot.at):
+        a, b = int(fit.shot.at[found[0]]), int(np.ceil(fit.shot.at[found[-1]]))+1
+        way = [round(float((v+180) % 360-180)) for v in fit.way[(a+b)//2 if (a+b)//2 < fit.n else a]]
+        rows.append(dict(kind="sides", frame=start+min((a+b)//2, fit.n-1), **window(a, min(b, fit.n)), weight=1.+.1*len(found),
+                         text=f"Left and right were read the other way round here and were changed back: the pelvis faces {way[0]} degrees, the chest "
+                              f"{way[1]} (0 to the camera, 90 to the right edge, 180 away). If the person faces another way, give a facing note.",
+                         notes=[dict(kind="facing", frame=start+min((a+b)//2, fit.n-1), pelvis=way[0], chest=way[1])]))
+    return rows
+
+
+def flip_rows(fit):
+    """Wrists, elbows, ankles and knees that change their distance from the camera in one frame and hardly move in the picture."""
+    import torch
+    import motion_follow_solve as solver
+    start, rows = fit.shot.start, []
+    with torch.no_grad():
+        z = solver.pose(fit.p, fit.root, fit.q, fit.size)[1][..., 2].numpy()
+    for row in fit.flips():
+        name, t, (base, *chain) = LIMBS[row["limb"]], row["frame"], (solver.ARMS[row["limb"]][1:] if row["limb"] < 2 else solver.LEGS[row["limb"]-2][:3])
+        part = f"{name.split('-')[0]} {(('elbow', 'wrist') if row['limb'] < 2 else ('knee', 'ankle'))[row['part']]}"
+        before = [round(float(v), 2) for v in z[t-1, chain]-z[t-1, base]]
+        rows.append(dict(
+            kind="flip", limb=name, frame=start+t, startFrame=start+t-1, endFrame=start+t+1, weight=2.+5*abs(row["depth"]),
+            depthCm=round(row["depth"]*100), pictureCm=round(row["picture"]*100),
+            text=f"The {part} comes {abs(row['depth'])*100:.0f} cm {'nearer to' if row['depth'] > 0 else 'farther from'} the camera in one frame and moves only "
+                 f"{row['picture']*100:.0f} cm in the picture. One side of this jump is probably the wrong one of two mirrored answers. Look whether the limb "
+                 "points to the camera before and after it. A depth note for the wrong side settles it.",
+            notes=[dict(kind="depth", startFrame=start+t, endFrame=start+t+1, limb=name, middle=before[0], end=before[1])]))
+    return rows
+
+
+def doubt_rows(shot, doubts):
+    """Limbs that two starts put in different places at about the same cost."""
+    rows = []
+    for row in doubts:
+        name, first, last = LIMBS[row["limb"]], shot.start+row["startFrame"], shot.start+row["endFrame"]
+        side, part, base = name.split("-")[0], *(("elbow", "shoulder") if row["limb"] < 2 else ("knee", "hip"))
+        end = "wrist" if row["limb"] < 2 else "ankle"
+        rows.append(dict(
+            kind="either-way", limb=name, frame=(first+last)//2, startFrame=first, endFrame=last, weight=.4*(last-first),
+            text=f"The picture allows two answers for the {name.replace('-', ' ')}. Taken: {part} {row['here'][0]:+.2f} m and {end} {row['here'][1]:+.2f} m "
+                 f"from the {base} towards the camera. The other: {row['there'][0]:+.2f} and {row['there'][1]:+.2f}. If the other looks right, add its depth note.",
+            notes=[dict(kind="depth", startFrame=first, endFrame=last, limb=name, middle=row["there"][0], end=row["there"][1])]))
+    return rows
+
+
+def examine(shot, answer, skin):
+    """Everything the report says about one shot, from its answer alone."""
+    import numpy as np
+    import torch
+    import motion_follow_solve as solver
+    fit = solver.Fit(shot, answer.camera, (1e6,)*5)
+    fit.p, fit.root, fit.q, fit.contact = (torch.tensor(getattr(answer, key)) for key in ("p", "root", "q", "contact"))
+    with torch.no_grad():
+        parts = {k: round(float(v), 1) for k, v in fit.terms(fit.p, fit.root, fit.q, fit.camera, fit.size)[0].items()}
+    slid, deep = solver.faults(fit)
+    off = fit.miss()[:, 11:33]
+    facts = dict(answer.facts)
+    rows = picture_rows(fit)+depth_rows(fit)+body_rows(fit, skin)+flip_rows(fit)+doubt_rows(shot, facts.pop("doubts", ()))
+    for row in rows:
+        row["shot"] = shot.number
+    total = sum(parts.values())
+    return dict(shot=shot.number, startFrame=shot.start, endFrame=shot.end, pictures=len(shot.at), cost=round(total, 1),
+                costPerFrame=round(total/shot.count, 2), parts=parts, offPicturePercentOfTrunk=round(float(np.nanmedian(off))*100, 1),
+                slidesCm=round(slid, 1), deepestCrossingCm=round(deep, 1), notes=len(shot.notes),
+                camera=dict(zip(CAMERA, (round(float(v), 3) for v in answer.camera))),
+                proportions=dict(zip(solver.PROPORTIONS, (round(float(v), 3) for v in answer.proportions))), **facts), rows
+
+
+def asked_for(args, number, shot):
+    """What the answer of a shot depends on, besides the readings."""
+    cameras = {row.get("shot"): {k: v for k, v in row.items() if k != "shot"} for row in args.get("cameras", ())}
+    return dict(camera=cameras.get(number, cameras.get(None, {})), proportions=args.get("proportions", {}),
+                notes=[{k: v for k, v in note.items() if k != "why"} for note in shot.notes])
+
+
+def follow(job, args, progress):
+    """Fit, join, measure the saved take, publish."""
+    import time
+    import numpy as np
+    import torch
+    from compose import FPS, derive, skeleton
+    from engine import arrays, timed
+    from kimodo.exports.motion_io import save_kimodo_npz
+    import motion_follow_solve as solver
+    from motion_hyperlink import sha256
+    from motion_quality import evidence, motion_profile
+    import motion_surface
+    from plugin import save, source
+    progress("reading the pictures' readings")
+    path = source(args["source"], {".npz"})
+    readings, digest = load(path), sha256(path)
+    validate(args, readings["count"])
+    edges = readings["shots"]
+    answers, before = load_answers(source(args["previous"], {".npz"}), digest, edges) if "previous" in args else ({}, {})
+    wanted = args.get("shots", [] if answers else range(len(edges)))
+    for name, numbers in (("shots", wanted), ("cameras", [row["shot"] for row in args.get("cameras", ()) if "shot" in row])):
+        _require(all(k < len(edges) for k in numbers), f"{name}: the readings have the shots 0 to {len(edges)-1}")
+    shots = {k: cut_out(readings, k, args.get("notes", ())) for k in sorted({*wanted, *answers})}
+    asked = {k: asked_for(args, k, shot) for k, shot in shots.items()}
+    todo = [k for k in shots if k in wanted or asked[k] != before[k]]
+    draft = args.get("effort", "final") == "draft"
+    starts = args.get("starts", 1 if draft else None)
+    for turn, k in enumerate(todo, 1):
+        say = lambda text: progress(f"shot {k} ({turn} of {len(todo)}): {text}")  # noqa: B023, E731
+        began, earlier = time.monotonic(), answers.get(k)
+        _, answers[k] = solver.solve(shots[k], asked[k]["camera"], starts=starts or (1 if earlier else 2), effort=DRAFT if draft else 1., before=earlier,
+                                     proportions=asked[k]["proportions"], say=say, tick=getattr(progress, "check_cancel", lambda: None))
+        answers[k].facts.update(effort="draft" if draft else "final", seconds=round(time.monotonic()-began, 1))
+    progress("joining the shots")
+    turned, places, lens = joined(answers, shots)
+    sk = skeleton(77)
+    motion = derive(turned, places, sk, 0., torch.float32)
+    with timed(progress, "exportMs"):
+        save_kimodo_npz(str(job/"motion.npz"), motion)
+        save(job/"lens.json", lens)
+        save_answers(job/"solution.npz", digest, answers, asked)
+    values = arrays(job/"motion.npz")
+    progress("looking for frames worth a look")
+    skin = {key: depth for key, (depth, _) in motion_surface.depths(values["global_rot_mats"], values["posed_joints"]).items()}
+    rows, look, at = [], [], 0
+    for k in sorted(answers):
+        count = shots[k].count
+        row, found = examine(shots[k], answers[k], {key: depth[at:at+count] for key, depth in skin.items()})
+        rows.append(dict(row, takeStart=at, fitted=k in todo))
+        at += count
+        look += found
+    look.sort(key=lambda row: -row.pop("weight"))
+    report = dict(schema=SCHEMA_ID, fps=FPS, frames=len(places), shots=rows, look=look[:200], lookCount=len(look))
+    save(job/"follow.json", report)
+    evidence_row = evidence(values, sk, ground=0., contact_source="fitted_to_video")
+    return dict(skeleton=sk.name, joints=77, fps=FPS, frames=len(places), clips=[], seams=[], inputs=["video"], unreal=False,
+                metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=look[:24], lookCount=len(look),
+                note="Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
+                     else ", which is not the take's own count because shots were left out. takeStart says where a shot begins in motion.npz.")
+                + " Look at those pictures, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json.")

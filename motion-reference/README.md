@@ -31,6 +31,19 @@
 
 视频解码按标称帧率定位，变帧率视频可能漂移。最多 240 帧。长时间遮挡、主体置信度不足、输入异常会中断。渲染和输入数据先放在工作台建立的临时目录。组件不执行输入脚本，也不打开来历不明的 .blend 文件。把原始视频和人物动作当作敏感素材管理。
 
+## 给 motion_follow 读视频
+
+引擎的 `motion_follow` 照着视频复刻完整骨架动作，需要先读出每一张画面。下面的命令直接在组件环境里运行，不经过工作台，也不改变 `ruyi.motion.v1` 协议。
+
+```powershell
+.\motion-reference\.venv\Scripts\python.exe -m ruyi_motion_reference read clip.mp4 readings.npz
+.\motion-reference\.venv\Scripts\python.exe -m ruyi_motion_reference pictures clip.mp4 readings.npz look.jpg --frames 45,46,60
+```
+
+- `read` 写出不重复的画面、剪辑点、四遍人体读数（跟踪、单张、镜像、放大）、人体轮廓、双手，以及手持镜头的晃动。可以用 `--start`、`--seconds` 取一段，`--crop x,y,宽,高` 裁掉边框，`--cuts 3.2,7.5` 指定剪辑点的秒数，`--passes` 减少遍数，`--no-hands` 不读手。一次最多 120 秒。
+- `pictures` 把点名的帧并排存成一张图，画出读到的骨架和像素刻度，供填写备注时查位置。左侧肢体橙色，右侧蓝色。
+- 组件不下载模型。安装目录里有 heavy 模型时用它，没有时用 full，输出的 `model` 写明是哪一个。
+
 ## 长距离动作审片
 
 Kimodo 预览按左右髋、肩的中点归一化 15 关节代理。G1 的头是辅助显示点。原始 NPZ 的骨架、轨迹和世界坐标均保留。不要把归一化预览的画面距离当成工程内的米数。

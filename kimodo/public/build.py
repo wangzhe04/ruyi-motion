@@ -62,7 +62,7 @@ def verify_reference(data):
         raise ValueError("Motion reference version mismatch")
     info = base + ".dist-info/"
     src = REFERENCE / "ruyi_motion_reference"
-    names = ("__init__", "__main__", "blender", "identity", "reference", "timeline")
+    names = ("__init__", "__main__", "blender", "identity", "readings", "reference", "timeline")
     sources = {"ruyi_motion_reference/" + stem + ".py": src / (stem + ".py") for stem in names}
     required = set(sources) | {info + name for name in ("METADATA", "RECORD", "WHEEL")}
     allowed = required | {info + "top_level.txt"}

@@ -811,6 +811,43 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 模型只在这些帧靠近给定姿势，两个姿势之间不保证手脚接触，也不知道车门和门槛在哪里。生成后仍要审片。接触必须准确时，把选中的结果作为 `base`，用 `motion_keyframe` 在需要的帧段重新固定手脚。少于 30 帧的动作不提供 `pins`。
 
+## 照着视频复刻动作
+
+确认 `kimodo_info.rlink.capabilities.follow` 为 true 后，可用 `motion_follow` 把单人视频里的动作搬到引擎骨架上。它不看视频本身，只读一份读数文件。读数由 [motion-reference](../motion-reference/README.md) 组件写出，引擎运行环境不新增依赖。写备注前先读 `motion_guide` 的 `video` 主题。
+
+```powershell
+python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 20
+```
+
+把 `readings.npz` 放进 `inbox`，先出草稿：
+
+```json
+{"source":"inbox/readings.npz", "effort":"draft", "cameras":[{"focalPixels":1200, "pitch":5}]}
+```
+
+看过 `result.look` 点名的画面后写备注，在上一轮的基础上重新拟合：
+
+```json
+{
+  "source":"inbox/readings.npz",
+  "previous":"jobs/<上一轮作业ID>/solution.npz",
+  "cameras":[{"focalPixels":1200, "pitch":5}],
+  "notes":[
+    {"kind":"hand", "startFrame":40, "endFrame":55, "side":"left", "place":"behind-back", "why":"第 44 帧看得到手肘向后"},
+    {"kind":"sure", "startFrame":60, "endFrame":66, "joints":["leftKnee","rightKnee"]},
+    {"kind":"air", "startFrame":72, "endFrame":79, "side":"both", "height":0.06}
+  ]
+}
+```
+
+- 帧号按读数计，每秒 30 帧，从 0 起，`endFrame` 不含在内。`previous` 里没有新备注的镜头原样沿用，不重算。`shots` 只拟合列出的镜头。
+- `cameras` 的一行不写 `shot` 时用于所有没有单独一行的镜头。给出的值基本不动，没给的由引擎求。`pitch` 大于 0 是镜头朝上看，`height` 和 `distance` 的单位是米。
+- 备注有九种。`facing` 某一帧骨盆和胸口的朝向，`points` 关节在画面里的真实位置，`sides` 左右读数是否对调，`hand` 手在背后、腰带、身上或身前，`depth` 肘膝和腕踝比肩髋离镜头近多少米，`air` 脚离地至少多高，`stand` 脚站住，`sure` 读数是对的、必须跟上，`ignore` 这段不看这条手脚。
+- `motion.npz` 是普通主件，可以交给 `motion_compose`。`lens.json` 给 `acceptance/film.py --lens` 用，拍出与原视频相同的画面。`follow.json` 是完整报告，`solution.npz` 给下一轮的 `previous` 用。
+- `look` 的种类：`picture` 姿势与画面读数不符，`depth` 前后与读数不符，`either-way` 两次起步的答案前后不同，`flip` 手脚一帧之内忽近忽远，`slide` 脚滑，`hand-in-body`、`hand-in-head`、`leg-in-leg` 穿模，`hidden-hand` 没人看见的手，`sides` 左右被换回。每条都附可以照抄的备注。
+- 报告不评判像不像。回执里的 `follow_review` 一直是 `not_verified`，要由人或 Agent 把成片与原视频并排看过。
+- 单个镜头的深度只能估计。焦距和仰角不给也能求，手脚的前后误差会大几倍。镜头跟拍、推拉和多人画面不适用。
+
 ## 用世界空间目标控制手脚
 
 给 `motion_compose` 添加 `targets` 可在一个输出动作上同时调整左右手腕和脚踝。例子使用 Y 向上的世界坐标，单位米，帧号是剪辑、重采样和拼接之后的 30 fps 主动作帧号。
