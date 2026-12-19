@@ -358,9 +358,7 @@ def facing(points, at, pitch, trunk, told):
                                    (_turned(grid+one[:, None]-180)/25)**2+2., np.full(cost.shape, 5.)])
             cost += np.where(np.isnan(e), 5., e)/len(read)*4
         for row in told:
-            k = int(np.abs(at-row["frame"]).argmin())
-            if abs(at[k]-row["frame"]) <= 1:
-                cost[k] += (_turned(grid-row[("pelvis", "chest")[part]])/5)**2
+            cost[int(np.abs(at-row["frame"]).argmin())] += (_turned(grid-row[("pelvis", "chest")[part]])/5)**2
         apart, total, back = _turned(grid-grid[:, None]), cost[0].copy(), []
         for t in range(1, count):
             step = total[None]+(apart/(14*gaps[t-1]+6))**2*1.5
@@ -428,6 +426,21 @@ class Shot:
         t = np.arange(self.count)+self.start
         return (t >= note["startFrame"]) & (t < note["endFrame"])
 
+    def shown(self, note):
+        """Pictures that a note is about. A window between two pictures means the nearest one: a recording repeats pictures,
+        and nobody who looks at a frame sees which of them has the reading."""
+        at = self.at+self.start
+        inside = (at >= note["startFrame"]) & (at < note["endFrame"])
+        if not inside.any():
+            first, last = max(note["startFrame"], self.start), min(note["endFrame"], self.end)-1
+            inside[np.abs(at-(first+last)/2).argmin()] = True
+        return inside
+
+    @property
+    def there(self):
+        """Pictures in which some pass saw shoulders and hips."""
+        return np.isfinite(self.points[:, :, [11, 12, 23, 24]][..., [0, 1, 4, 5, 6]]).all((2, 3)).any(0)
+
 
 def sides(note):
     return [k for k, side in enumerate(("left", "right")) if note.get("side") in (side, "both")]
@@ -458,6 +471,7 @@ class Fit:
         self.size = self.size0 = torch.ones(len(PROPORTIONS)) if size is None else tensor(size)
         self.skim = 1., 12.                                  # how much a low foot that moves is lifted, and where it stops
         self.contact, self.free = None, np.zeros((self.n, 2), bool)
+        self.moves = []                                      # fast ways towards the camera and back, see bridge
         self._read(camera[1])
         self._note()
         self._palms()
@@ -467,17 +481,33 @@ class Fit:
 
     def _read(self, pitch):
         shot, points = self.shot, self.shot.points.copy()
+        self.idle = []                                       # notes that change nothing, and why
         (hips, legs, hips_bad), (chest, arms, chest_bad) = facing(points, shot.at+shot.start, pitch, shot.trunk, shot.noted("facing"))
-        pictures = shot.at+shot.start
+        pictures, told = shot.at+shot.start, shot.noted("facing")
+        if told:
+            plain = facing(points, pictures, pitch, shot.trunk, ())
+            for note in told:
+                k = int(np.abs(pictures-note["frame"]).argmin())
+                if all(abs(a[0][k]-b[0][k]) < 2 and (a[1][:, k] == b[1][:, k]).all() for a, b in zip(
+                        plain, ((hips, legs), (chest, arms)))):
+                    self.idle.append((note, "that is the way the person was already taken to face"))
         for note in shot.noted("sides"):
-            inside = (pictures >= note["startFrame"]) & (pictures < note["endFrame"])
+            inside, before = shot.shown(note), np.stack([arms, legs])
             for part, changed in (("arms", arms), ("legs", legs)):
                 if note.get("part", "both") in (part, "both"):
                     changed[:, inside] = note["reading"] == "changed"
+            if np.isnan(points[:, inside, :, 0]).all():
+                self.idle.append((note, "nobody was read in these pictures"))
+            elif (before == np.stack([arms, legs])).all():
+                self.idle.append((note, "left and right were already taken that way here"))
         self.changed = np.stack([arms, legs])
         chest = chest+360*np.round((hips-chest)/360)
         over = chest-hips-np.clip(chest-hips, -55, 55)
         hips, chest = hips+over/2, chest-over/2
+        for note in told:
+            k = int(np.abs(pictures-note["frame"]).argmin())
+            if max(_turned(hips[k]-note["pelvis"]), _turned(chest[k]-note["chest"])) > 45:
+                self.idle.append((note, "another facing note close by says something else, or pelvis and chest are twisted farther than a body can"))
         for m, i in zip(*np.nonzero(arms | legs)):
             old = points[m, i].copy()
             points[m, i, :11, 3] = .02
@@ -487,9 +517,13 @@ class Fit:
                 points[m, i, 23:] = old[MIRROR[23:]]
         wrong = arms | legs | hips_bad | chest_bad
         placed = np.zeros(points.shape[1:3], bool)
+        given = {}
         for note in shot.noted("points"):
             k = int(np.abs(pictures-note["frame"]).argmin())
             for name, xy in note["points"].items():
+                if given.get((k, name), (xy,))[0] != xy:
+                    self.idle.append((given[k, name][1], f"a later note puts {name} somewhere else in the same picture, the one of frame {pictures[k]:.0f}"))
+                given[k, name] = xy, note
                 j, h = POINTS[name], shot.steady[k]@np.array([*xy, 1.])
                 points[:, k, j, :2], placed[k, j] = h[:2]/h[2], True
                 points[:, k, j, 3] = np.maximum(np.nan_to_num(points[:, k, j, 3]), .6)
@@ -497,25 +531,27 @@ class Fit:
                     points[:, k, [j+2, j+4, j+6], 3] = .02
         # The picture term lets go of a reading that is far off. One that somebody confirmed keeps pulling.
         for note in shot.noted("sure"):
-            inside = np.flatnonzero((pictures >= note["startFrame"]) & (pictures < note["endFrame"]))
-            for j in (POINTS[name] for name in note["joints"]):
+            inside, joints = np.flatnonzero(shot.shown(note)), [POINTS[name] for name in note["joints"]]
+            for j in joints:
                 points[:, inside, j, 3], placed[inside, j] = np.maximum(np.nan_to_num(points[:, inside, j, 3]), .6), True
+            if np.isnan(points[:, inside][:, :, joints, 0]).all():
+                self.idle.append((note, "these joints were not read there. Give their places with a points note"))
         hint = points[..., 4:7].copy()
         if not (wrong | np.isnan(points[..., 11, 4])).all():
             hint[wrong] = np.nan
         self.reads = hint
-        known = ~np.isnan(hint[:, :, 11, 0]).all(0)
+        known = ~np.isnan(hint).all(0).any(-1)
         with warnings.catch_warnings():
             # A picture without any reading stays empty here. Its weight is nothing.
             warnings.simplefilter("ignore", RuntimeWarning)
             self.seen = np.nanmedian(points[..., :2], 0)
             self.apart = np.nanmax(np.linalg.norm(points[..., :2]-self.seen[None], axis=-1), 0)/shot.trunk
             hint, visible = np.nanmedian(hint, 0), np.nan_to_num(np.nanmean(points[:, :, [15, 16], 3], 0))
-        for j in range(33):
-            for e in range(3):
-                hint[:, j, e] = np.interp(shot.at, shot.at[known], hint[known, j, e])
+        # A picture without a person says nothing about hidden hands.
+        visible = np.stack([np.interp(shot.at, shot.at[shot.there], visible[shot.there, k]) for k in (0, 1)], 1)
+        hint = filled(hint, shot.at)
         self.sure, self.median = tensor(placed & ~np.isnan(self.seen[..., 0])), tensor(np.nan_to_num(self.seen))
-        self.hint, self.known = hint, tensor(known)[:, None]
+        self.hint, self.known = hint, tensor(known & known[:, 23:24] & known[:, 24:25])
         self.xy = tensor(np.nan_to_num(points[..., :2], nan=-1e4))
         there = ~np.isnan(points[..., 0])
         trust = np.clip(np.nan_to_num(points[..., 3]), .15, 1)*np.where(wrong[..., None] & (np.arange(33) < 11) & ~placed, .05, 1.)
@@ -561,11 +597,13 @@ class Fit:
         for note in shot.noted("stand"):
             for k in sides(note):
                 stand[shot.window(note), k] = 1
-        pictures = shot.at+shot.start
         for note in shot.noted("ignore"):
-            inside = (pictures >= note["startFrame"]) & (pictures < note["endFrame"])
-            for limb in note["limbs"]:
-                self.weight[:, torch.tensor(np.flatnonzero(inside))[:, None], torch.tensor(LIMBS[limb])[None]] = 0.
+            inside = torch.tensor(np.flatnonzero(shot.shown(note)))[:, None]
+            limbs = [torch.tensor(LIMBS[limb])[None] for limb in note["limbs"]]
+            if not any(self.weight[:, inside, limb].any() for limb in limbs):
+                self.idle.append((note, "these limbs were not read there, or an earlier note ignores them already"))
+            for limb in limbs:
+                self.weight[:, inside, limb] = 0.
         self.hidden, self.back, self.belt, self.rest, self.front, self.air = map(tensor, (self.hidden, back, belt, rest, front, air))
         self.noted = bool(back.any() or belt.any() or rest.any())
         self.deep, self.told, self.held, self.unseen = tensor(deep), tensor(told), stand > 0, seen < 1
@@ -663,8 +701,8 @@ class Fit:
             read = self.depth_hint(camera)
             mine = shown[:, DEEP, 2]-shown[:, [23, 24], 2].mean(1, keepdim=True)
             hips = shown[:, 23, 2]-shown[:, 24, 2]-(read[:, 23]-read[:, 24])
-            e["depth"] = hint*((soft(((mine-read[:, DEEP]+read[:, [23, 24]].mean(1, keepdim=True))/.13)**2, 2.)*self.known).sum()*.5
-                               + (soft((hips/.09)**2, 2.)*self.known[:, 0]).sum()*.7)
+            e["depth"] = hint*((soft(((mine-read[:, DEEP]+read[:, [23, 24]].mean(1, keepdim=True))/.13)**2, 2.)*self.known[:, DEEP]).sum()*.5
+                               + (soft((hips/.09)**2, 2.)*self.known[:, 23]).sum()*.7)
         turn = ((torch.stack([root[:, 0], root[:, 0]+q[:, column("twist")]], 1)-self.way+180) % 360-180)/20
         e["facing"] = (torch.relu(turn.abs()-.5)**2).sum()*.8
         e["through"] = ((in_legs(world, xyz)/.012)**2).sum()*.25+((in_head(world, xyz)/.012)**2).sum()*.35
@@ -777,7 +815,7 @@ class Fit:
         xy, weight = (v[:, :, points].repeat_interleave(many, 1) for v in (self.xy, self.weight))
         sure, median = wide(self.sure[:, points]), wide(self.median[:, points])
         read = self.depth_hint(self.camera)
-        read, known = wide(read[:, deep]-read[:, [23, 24]].mean(1, keepdim=True)), wide(self.known)[:, 0]
+        read, known = wide(read[:, deep]-read[:, [23, 24]].mean(1, keepdim=True)), wide(self.known[:, deep])
         hidden, told = wide(self.picked(self.hidden)[:, side]), wide(self.picked(self.told)[:, side+2*(not arm)])
         wanted = wide(self.picked(self.deep)[:, side+2*(not arm)])
 
@@ -796,8 +834,8 @@ class Fit:
             miss = ((uv[None]-xy[:, rows])**2).sum(-1)*weight[:, rows]**2
             e = soft(miss, 8.).sum(-1).sum(0)/len(xy)+self.insisted(uv, median[rows], sure[rows]).sum(-1)
             e = e+((torch.relu(v-HIGH[cols])+torch.relu(LOW[cols]-v))/2).pow(2).sum(-1)+(((v-USUAL[cols])/SPREAD[cols])**2).sum(-1)*.09
-            far = soft(((marks[:, among, 2]-middle[rows]-read[rows])/.13)**2, 2.5).sum(-1)*.5
-            e = e+far*hint*known[rows]*(1-told[rows])
+            far = (soft(((marks[:, among, 2]-middle[rows]-read[rows])/.13)**2, 2.5)*known[rows]).sum(-1)*.5
+            e = e+far*hint*(1-told[rows])
             mine = xyz[:, chain[1:], 2]-xyz[:, chain[:1], 2]
             e = e+told[rows]*((torch.relu((mine-wanted[rows]).abs()-.05)/.06)**2).sum(-1)
             if arm:
@@ -840,18 +878,60 @@ class Fit:
                 rows.append(dict(limb=limb, part=k, frame=int(t)+1, depth=-float(jump[t, k]), picture=float(shown[t, k])))
         return rows
 
+    def shows(self, limb, start, end):
+        """Whether the readings show that a limb goes nearer or farther and back between two good frames: in the depth that the
+        reader gives, or in a palm too large for the straight way between them."""
+        t = (self.low+self.part).numpy()
+        inside = np.flatnonzero((t > start+.01) & (t < end-.01))
+        if not len(inside):
+            return False
+        around = [int(np.abs(t-frame).argmin()) for frame in (start, end)]
+        base, *marks = ((11, 13, 15), (12, 14, 16), (23, 25, 27), (24, 26, 28))[limb]
+        chain = ARMS[limb][1:] if limb < 2 else LEGS[limb-2][:3]
+        with torch.no_grad():
+            xyz = pose(self.p, self.root, self.q, self.size)[1]
+            mine, read = self.picked(xyz[:, chain[1:], 2]-xyz[:, chain[:1], 2]), self.depth_hint(self.camera)
+            read = read[:, marks]-read[:, [base]]
+            mine, read = (v[inside]-v[around].mean(0) for v in (mine, read))
+            known = self.known[inside][:, marks]*self.known[inside][:, [base]]
+            end_ = int(mine.abs().mean(0).argmax())
+            if float((read*known*mine.sign())[:, end_].mean()) > .35*float(mine[:, end_].abs().mean()):
+                return True
+            if limb > 1:
+                return False
+            z = self.picked(away(xyz[:, chain[2:]], self.camera))[:, 0]
+            share = tensor((t[inside]-start)/(end-start))
+            between = z[around[0]]*(1-share)+z[around[1]]*share
+            # How much larger the palm is than it can be on that way, against what the movement asks for. Somebody with large
+            # hands shows them before and after it too.
+            usual = max(1., float((z[around]*self.palm[around, limb]/self.camera[0]).max()))
+            grown = float((between*self.palm[inside, limb]/self.camera[0]/usual-1).mean())
+            return grown > max(.04, .5*float((between/z[inside]-1).mean()))
+
     def bridge(self, longest=6):
-        """A limb that flips and flips back within a few frames starts again from the way between the good frames."""
+        """A limb that flips and flips back within a few frames starts again from the way between the good frames, unless the
+        readings show the movement: a punch at the camera and back is one too. Every such movement is listed for the report."""
         rows = self.flips()
+        with torch.no_grad():
+            z = pose(self.p, self.root, self.q, self.size)[1][..., 2].numpy()
         for limb in range(4):
             mine, last = [row for row in rows if row["limb"] == limb], -1
             cols = [column(row[0], limb % 2) for row in (ARM if limb < 2 else LEG)]
+            base, *chain = ARMS[limb][1:] if limb < 2 else LEGS[limb-2][:3]
+            deep = z[:, chain]-z[:, [base]]
             for a, b in zip(mine, mine[1:]):
                 start, end = a["frame"]-1, b["frame"]
-                if start >= last and end-start <= longest+1 and a["depth"]*b["depth"] < 0:
+                if start < last or end-start > longest+1 or a["depth"]*b["depth"] > 0 or self.told[start:end+1, limb].any():
+                    continue
+                last, way = end, (deep[start]+deep[end])/2
+                far = np.abs(deep[start:end+1]-way).max(1)
+                peak, kept = start+int(far.argmax()), self.shows(limb, start, end)
+                self.moves = [row for row in self.moves if row["limb"] != limb or row["endFrame"] <= start or row["startFrame"] > end]
+                self.moves.append(dict(limb=limb, startFrame=start+1, endFrame=end, frame=peak, kept=kept, part=int(np.abs(deep[peak]-way).argmax()),
+                                       **{name: v.astype(float).round(2).tolist() for name, v in (("peak", deep[peak]), ("between", way))}))
+                if not kept:
                     share = torch.linspace(0, 1, end-start+1)[:, None]
                     self.q[start:end+1, cols] = self.q[start:start+1, cols]*(1-share)+self.q[end:end+1, cols]*share
-                    last = end
         return len(rows)
 
     def miss(self):
@@ -952,6 +1032,17 @@ def fill(v, at):
     return v
 
 
+def filled(hint, at):
+    """The reader's metres without gaps. A joint that no picture shows gets the height it has on somebody who stands."""
+    good = np.isfinite(hint).all(-1).any(0)
+    out = fill(hint, at)
+    with torch.no_grad():
+        marks = SPOTS(*pose(torch.zeros(1, 3), torch.zeros(1, 3), USUAL[None])).numpy()[0]
+    out[:, ~good] = out[:, [23, 24]].mean(1, keepdims=True)
+    out[:, ~good, 1] -= (marks[:, 1]-marks[[23, 24], 1].mean())[~good]
+    return out
+
+
 def blur(v, at, width):
     share = np.exp(-.5*((at[:, None]-at[None])/width)**2)
     return (share@v)/share.sum(1)
@@ -961,7 +1052,9 @@ def scale(seen, hint):
     """Pixels per metre of every picture: the pixels of the trunk and the limbs against the reader's metres."""
     ids = np.arange(11, 29)
     xy, metres = seen[:, ids], hint[:, ids, :2]
-    xy, metres = xy-xy.mean(1, keepdims=True), metres-metres.mean(1, keepdims=True)
+    there = np.isfinite(xy).all(-1, keepdims=True) & np.isfinite(metres).all(-1, keepdims=True)
+    middle = lambda v: np.where(there, v, 0).sum(1, keepdims=True)/np.maximum(there.sum(1, keepdims=True), 1)  # noqa: E731
+    xy, metres = (np.where(there, v-middle(v), 0) for v in (xy, metres))
     k = (xy*metres).sum((1, 2))/np.maximum((metres**2).sum((1, 2)), 1e-9)
     good = np.isfinite(k) & (k > 1)
     return np.interp(np.arange(len(k)), np.flatnonzero(good), k[good]) if good.any() else np.ones(len(k))
@@ -1184,7 +1277,7 @@ def camera_start(shot, known, higher=0.):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         read = np.nanmedian(shot.points, 0)
-    seen, hint = read[..., :2], fill(read[..., 4:7], shot.at)
+    seen, hint = read[..., :2], filled(read[..., 4:7], shot.at)
     line = hint[:, [11, 12]].mean(1)-hint[:, [27, 28]].mean(1)
     upright = float(np.median(np.degrees(np.arctan2(line[:, 2], -line[:, 1]))))
     focal, roll = known.get("focalPixels", .85*long), known.get("roll", 0.)
@@ -1269,6 +1362,6 @@ def solve(shot, known, *, starts=2, effort=1., before=None, proportions=None, sa
         hands.run(times(450))
         hands.run(times(250), .5)
         grip = hands.grip.numpy()
-    facts = dict(starts=[dict(row, chosen=k == best) for k, (_, _, row) in enumerate(rows)], doubts=open_)
+    facts = dict(starts=[dict(row, chosen=k == best) for k, (_, _, row) in enumerate(rows)], doubts=open_, moves=fit.moves)
     return fit, Answer(shot.start, shot.end, facts, p=fit.p, root=fit.root, q=fit.q, camera=fit.camera, proportions=measured,
                        contact=fit.contact, grip=grip)

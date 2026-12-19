@@ -59,6 +59,55 @@ class Stub:
         return points, box, np.full((2, 21, 4), np.nan) if self.hands else None
 
 
+class Landmark:
+    def __init__(self, k):
+        self.x, self.y, self.z, self.visibility = .4+.01*(k % 5), .2+.02*k, 0., .9
+
+
+class Poses:
+    """The pose library, in which every pass finds somebody or nobody."""
+
+    somebody = {}
+    opened = 0
+
+    def __init__(self, **kw):
+        # The models are opened in the order of the passes.
+        self.name = readings.PASSES[Poses.opened % 4]
+        Poses.opened += 1
+
+    def process(self, rgb):
+        marks = type("Marks", (), dict(landmark=[Landmark(k) for k in range(33)])) if self.somebody.get(self.name) else None
+        return type("Found", (), dict(pose_landmarks=marks, pose_world_landmarks=marks, segmentation_mask=None))
+
+    def close(self):
+        pass
+
+
+class NobodyTest(unittest.TestCase):
+    """The real Reader with a stubbed library."""
+
+    def read(self, somebody, pictures=3, **kw):
+        library = sys.modules["mediapipe"] if "mediapipe" in sys.modules else __import__("mediapipe")
+        Poses.opened = 0
+        with tempfile.TemporaryDirectory() as tmp, patch.object(library.solutions.pose, "Pose", Poses), patch.object(Poses, "somebody", somebody):
+            path = film(Path(tmp)/"a.mp4", [walker(room(1), 20+20*k) for k in range(pictures)])
+            readings.read(path, Path(tmp)/"a.npz", hands=False, say=lambda *a, **kw: None, **kw)
+            with np.load(Path(tmp)/"a.npz") as data:
+                return data["points"], data["passes"].tolist()
+
+    def test_a_film_without_a_person_is_refused_in_plain_words(self):
+        with self.assertRaisesRegex(ValueError, "Nobody was found in any picture"):
+            self.read({})
+
+    def test_near_looks_where_one_other_pass_found_somebody(self):
+        points, _ = self.read(dict(static=True, near=True))
+        self.assertEqual(np.isfinite(points[:, :, 0, 0]).all(1).tolist(), [False, True, False, True])
+
+    def test_near_needs_another_pass_and_comes_after_it(self):
+        with self.assertRaisesRegex(ValueError, "near looks closer at the place where another pass found the person. Add track"):
+            self.read(dict(near=True), passes=("near",))
+
+
 class ReadingsTest(unittest.TestCase):
     def read(self, pictures, rate=30., **kw):
         with tempfile.TemporaryDirectory() as tmp, patch.object(readings, "Reader", Stub):
@@ -102,6 +151,41 @@ class ReadingsTest(unittest.TestCase):
         # Sixty pictures per second are more than a take can hold.
         _, data = self.read([walker(wall, 20+4*k) for k in range(40)], rate=60.)
         np.testing.assert_allclose(data["frames"], np.arange(20), atol=1e-6)
+
+    def test_a_changing_rate_is_followed_and_missing_times_are_refused(self):
+        """The pictures are the same, only the times that the file gives for them change."""
+        real, wall = cv2.VideoCapture, room(3)
+
+        class Uneven:
+            def __init__(self, *args):
+                self.inner, self.at = real(*args), -1
+
+            def grab(self):
+                self.at += 1
+                return self.inner.grab()
+
+            def get(self, key):
+                return times[self.at] if key == cv2.CAP_PROP_POS_MSEC else self.inner.get(key)
+
+            def __getattr__(self, name):
+                return getattr(self.inner, name)
+        pictures = [walker(wall, 20+8*k) for k in range(20)]
+        frames = [k if k < 10 else 10+3*(k-10) for k in range(20)]
+        # A thousandth of a second is all that some files keep.
+        times = [round(k*1000/30) for k in frames]+[0]*9
+        with patch.object(cv2, "VideoCapture", Uneven):
+            _, data = self.read(pictures)
+            self.assertEqual((data["frames"].tolist(), int(data["count"])), (frames, 38))
+            times = [0.]*99
+            with self.assertRaisesRegex(ValueError, "does not say when its pictures are shown.*constant rate"):
+                self.read(pictures)
+
+    def test_cuts_before_the_start_are_not_in_this_part(self):
+        walls = [room(k) for k in range(3)]
+        pictures = [walker(walls[k//12], 20+8*(k % 12)) for k in range(36)]
+        self.assertEqual(self.read(pictures, cuts=[.4, .8])[0]["cuts"], [12, 24])
+        for start, cuts in ((.5, [9]), (.8, []), (.4, [12])):
+            self.assertEqual(self.read(pictures, start=start, cuts=[.4, .8])[0]["cuts"], cuts)
 
     def test_a_shaking_camera_is_held_still(self):
         wide = cv2.resize(room(4), (W+40, H+40))

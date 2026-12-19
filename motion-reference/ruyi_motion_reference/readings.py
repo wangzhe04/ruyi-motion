@@ -35,15 +35,20 @@ def video(path):
 
 
 def pictures(path, start, seconds, crop):
-    """Time in frames of the take and the picture, one after the other."""
-    reader, rate = video(path)
-    index, last = -1, None if seconds is None else start+seconds
+    """Time in frames of the take and the picture, one after the other. The file says when each picture is shown: a phone or a
+    screen recording does not keep one rate."""
+    reader, _ = video(path)
+    before, last = None, None if seconds is None else start+seconds
     try:
         while reader.grab():
-            index += 1
-            if index/rate < start-1e-6:
+            now = reader.get(cv2.CAP_PROP_POS_MSEC)/1000
+            require(np.isfinite(now) and (before is None or now > before), "The video does not say when its pictures are shown, so the movement "
+                    "would get a wrong speed. Convert it to a constant rate first, e.g. ffmpeg -i in.mp4 -vf fps=30 out.mp4")
+            before = now
+            # Some files round their times to a thousandth of a second.
+            if now < start-.001:
                 continue
-            if last is not None and index/rate >= last-1e-6:
+            if last is not None and now >= last-.001:
                 break
             done, image = reader.retrieve()
             if done:
@@ -51,7 +56,8 @@ def pictures(path, start, seconds, crop):
                     x, y, w, h = crop
                     image = image[y:y+h, x:x+w]
                     require(image.shape[:2] == (h, w), "crop lies outside of the picture")
-                yield (index/rate-start)*FPS, image
+                at = max(0., (now-start)*FPS)
+                yield float(round(at)) if abs(at-round(at)) < .05 else at, image
     finally:
         reader.release()
 
@@ -125,7 +131,8 @@ class Reader:
 
     def __init__(self, passes, hands):
         import mediapipe as mp
-        self.mp, self.passes = mp, passes
+        # In their own order: the first one draws the outline, and near looks closer at what the others found.
+        self.mp, self.passes = mp, [name for name in PASSES if name in passes]
         models = Path(mp.__file__).parent/"modules/pose_landmark"
         # The library would fetch a missing model from the network. This tool does not.
         self.model = 2 if (models/"pose_landmark_heavy.tflite").is_file() else 1
@@ -160,10 +167,11 @@ class Reader:
             if name == "mirror":
                 view = wide[:, ::-1]
             elif name == "near":
-                seen = np.concatenate([row[:, :2] for row in rows if not np.isnan(row[0, 0])]) if rows else np.zeros((0, 2))
-                if not len(seen):
+                seen = [row[:, :2] for row in rows if not np.isnan(row[0, 0])]
+                if not seen:
                     rows.append(np.full((33, 7), np.nan))
                     continue
+                seen = np.concatenate(seen)
                 low, high = seen.min(0), seen.max(0)
                 half = max(.2*max(h, w), .62*(high-low).max())
                 view, shift, zoom = cut(image, (low+high)/2, half, 900)
@@ -225,18 +233,21 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
     """The whole video, one picture after the other, and one file at the end."""
     target = Path(target)
     require(target.suffix == ".npz", "The target has to end in .npz")
+    require(passes and set(passes) <= set(PASSES), "passes are some of "+", ".join(PASSES))
+    require(set(passes) != {"near"}, "The pass near looks closer at the place where another pass found the person. Add track, static or mirror")
     video(path)[0].release()
     changes, shake, reader = Changes(), None, Reader(passes, hands)
     frames, edges, points, outlines, fingers, steady, ways, count, size = [], [], [], [], [], [], [], 0, None
-    asked = None if cuts is None else sorted((t-start)*FPS for t in cuts)
+    # A cut at the start or before it is not in this part.
+    asked = None if cuts is None else sorted((t-start)*FPS for t in cuts if (t-start)*FPS > .5)
     try:
         for at, image in pictures(path, start, seconds, crop):
             count = int(np.floor(at+1e-6))+1
             require(count <= MAX_FRAMES, f"More than {MAX_FRAMES/FPS:.0f} seconds. Read a part with --start and --seconds")
             new = changes.look(at, image)
             if asked is not None:
-                begins = bool(asked) and at >= asked[0]-1e-3
-                asked = asked[1:] if begins else asked
+                later = [t for t in asked if t > at+1e-3]
+                begins, asked = len(later) < len(asked), later
                 new = True if begins else None if new is None else False
             if new is None:
                 continue
@@ -265,11 +276,13 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
     finally:
         reader.close()
     require(frames, "No picture in this part of the video")
+    require(not all(np.isnan(row[:, 0, 0]).all() for row in points), "Nobody was found in any picture of this part of the video. The whole person "
+            "has to be visible; read another part with --start and --seconds, or cut out the film with --crop")
     steady.append(steadied(ways, size))
     points = np.stack(points, 1).astype(np.float32)
     missing = [int(f) for f, lost in zip(frames, np.isnan(points[:, :, 0, 0]).all(0)) if lost]
     data = dict(schema=SCHEMA, fps=FPS, count=count, size=np.array(size), frames=np.array(frames), cuts=np.array(edges, int), points=points,
-                steady=np.concatenate(steady), outline=np.stack(outlines), outline_width=cells[0], passes=np.array(passes), start=start,
+                steady=np.concatenate(steady), outline=np.stack(outlines), outline_width=cells[0], passes=np.array([name for name in PASSES if name in passes]), start=start,
                 crop=np.array(crop or (0, 0, *size)))
     if hands:
         data["hands"] = np.stack(fingers).astype(np.float32)
@@ -325,7 +338,8 @@ def main(arguments):
     one.add_argument("target")
     one.add_argument("--start", type=float, default=0., help="seconds")
     one.add_argument("--seconds", type=float)
-    one.add_argument("--crop", type=lambda text: [int(v) for v in numbers(text)], help="x,y,width,height in pixels, if the film is only a part of the picture")
+    one.add_argument("--crop", type=lambda text: [int(v) for v in numbers(text)], help="x,y,width,height in pixels, if the film is only a part of the picture. From then on "
+                     "pixels are those of the part, also in the points notes of motion_follow; the command pictures shows them")
     one.add_argument("--cuts", type=numbers, help="seconds of the video at which a new shot begins; left out they are found, '' for none")
     one.add_argument("--passes", type=lambda text: tuple(text.split(",")), default=PASSES, help="some of "+",".join(PASSES))
     one.add_argument("--no-hands", action="store_true")
@@ -339,7 +353,6 @@ def main(arguments):
             sheet(asked.video, asked.readings, asked.target, asked.frames)
             print(asked.target)
             return
-        require(set(asked.passes) <= set(PASSES) and asked.passes, "passes are some of "+", ".join(PASSES))
         require(asked.crop is None or len(asked.crop) == 4 and min(asked.crop) >= 0 and min(asked.crop[2:]) >= 16, "crop needs x,y,width,height")
         print(json.dumps(read(asked.video, asked.target, start=asked.start, seconds=asked.seconds, crop=asked.crop, cuts=asked.cuts,
                               passes=asked.passes, hands=not asked.no_hands, say=lambda *a, **kw: print(*a, file=sys.stderr, **kw))))

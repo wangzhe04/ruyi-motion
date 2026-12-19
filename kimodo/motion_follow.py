@@ -5,6 +5,12 @@ SCHEMA_ID = "ruyi.motion.follow.v1"
 READINGS = "ruyi.motion.readings.v1"
 MAX_FRAMES, MAX_SHOTS, MIN_FRAMES = 3600, 64, 3
 DRAFT = .4                                    # share of the rounds that a draft takes
+MAX_MINUTES = 60                              # of one job, estimated
+# What solve does at full effort, as rounds over all frames and searches over all pictures: the first start from nothing or from an
+# earlier answer, every further start, and the end with the hands. Then the seconds of a round and of a search on one core, and
+# what each frame or picture adds. Measured with 30 to 1200 frames.
+COST_FIRST, COST_EARLIER, COST_MORE, COST_END = (3250, 2), (1700, 1), (3370, 3), (3000, .65)
+COST_ROUND, COST_SEARCH = (.0125, .00005), (1.5, .185)
 LIMBS = ("left-arm", "right-arm", "left-leg", "right-leg")
 POINTS = ("nose", *(side+name for side in ("left", "right") for name in (
     "Shoulder", "Elbow", "Wrist", "Hip", "Knee", "Ankle", "Heel", "Toe")))
@@ -40,7 +46,7 @@ NOTE = dict(type="object", additionalProperties=False, required=["kind"], proper
     chest=_number(-360, 360, "As pelvis"),
     points=dict(type="object", minProperties=1, additionalProperties=False,
                 properties={name: dict(type="array", minItems=2, maxItems=2, items=_number(-10000, 20000)) for name in POINTS},
-                description="[x, y] pixels of the original picture, y down"),
+                description="[x, y] pixels of the picture that was read, y down: after --crop, pixels of the part that was cut out"),
     joints=dict(type="array", minItems=1, maxItems=len(POINTS), uniqueItems=True, items=_enum(*POINTS)),
     part=_enum("arms", "legs", "both", description="Default both"), reading=_enum("right", "changed"),
     place=_enum("behind-back", "belt", "body", "front-of-body"), limb=_enum(*LIMBS),
@@ -51,7 +57,7 @@ NOTE = dict(type="object", additionalProperties=False, required=["kind"], proper
 PROPERTIES = dict(
     source=dict(FILE, description="Readings of a video, e.g. inbox/readings.npz, made by python -m ruyi_motion_reference read"),
     previous=dict(FILE, description="jobs/<id>/solution.npz of an earlier motion_follow on the same readings. Shots whose notes or camera "
-                                    "are new are fitted again from there, the others are taken over."),
+                                    "are new are fitted again from there, and drafts if effort is final now. The others are taken over."),
     shots=dict(type="array", minItems=1, maxItems=MAX_SHOTS, uniqueItems=True, items=_number(0, MAX_SHOTS-1, kind="integer"),
                description="Fit only these shots, counted from 0. With previous they are fitted again in any case."),
     cameras=dict(type="array", minItems=1, maxItems=MAX_SHOTS, items=dict(type="object", additionalProperties=False, properties=dict(
@@ -63,12 +69,14 @@ PROPERTIES = dict(
         k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},
         description="The person's size against the engine's body, 1 is the same. Left out, every shot finds its own. The take always has "
                     "the engine's body."),
-    notes=dict(type="array", maxItems=400, items=NOTE, description="What you saw in the pictures where the reading is wrong"),
+    notes=dict(type="array", maxItems=400, items=NOTE, description="What you saw in the pictures where the reading is "
+               "wrong. Always the whole list: with previous too, a note that is left out no longer counts"),
     starts=dict(_number(1, 3, "Fits from different starts, the best is kept. Default 2, with previous or draft 1", kind="integer")),
     effort=_enum("draft", "final", description="draft takes less than half the time, enough to see which notes are missing. Default final"))
 DESCRIPTION = ("Copy a filmed person onto the full 77-joint skeleton. CPU, minutes per shot. Give the readings of a video, get motion.npz, "
                "the film camera of every frame (lens.json) and a report that names the frames worth a look and the notes that settle them. "
-               "Work in rounds: fit, read result.look, look at those pictures, add notes, fit again with previous. Read motion_guide "
+               "Work in rounds: fit, read result.look, look at those pictures, add to the notes, fit again with previous and the whole list of "
+               "notes. The first progress line says how long it takes; other CPU jobs wait meanwhile. Read motion_guide "
                "topic video first. One visible person per shot. Poll kimodo_status.")
 
 
@@ -93,11 +101,41 @@ def validate(args, frames=None):
             _require(note["startFrame"] < note["endFrame"], f"{where}: endFrame is exclusive and has to be greater than startFrame")
         last = note["endFrame"]-1 if "endFrame" in note else note["frame"]
         _require(frames is None or last < frames, f"{where}: frame {last} is outside of the take, which has {frames} frames")
+    on = [(i, note, {"left", "right"} if note["side"] == "both" else {note["side"]}) for i, note in enumerate(args.get("notes", ()))
+          if note["kind"] in ("stand", "air")]
+    for i, a, left in on:
+        for j, b, right in on:
+            if a["kind"] == "stand" and b["kind"] == "air" and left & right:
+                first, last = max(a["startFrame"], b["startFrame"]), min(a["endFrame"], b["endFrame"])
+                _require(first >= last, f"notes[{i}] lets the {sorted(left & right)[0]} foot stand and notes[{j}] holds it in the air on the frames {first} to "
+                         f"{last-1}. Take these frames out of one of them")
     rows = [row.get("shot") for row in args.get("cameras", ())]
     _require(len(rows) == len(set(rows)), "cameras: two rows for the same shot")
 
 
 # ---- the readings file ------------------------------------------------------------------------------------------------
+
+def _opened(path, say):
+    """The arrays of a file that somebody named."""
+    from engine import arrays
+    try:
+        return arrays(path)
+    except Exception as error:
+        raise ValueError(say(f"it cannot be opened ({type(error).__name__}: {error})")) from None
+
+
+def _numbers(data, key, shape, say, gaps=False):
+    """One array as floats, checked. shape: None for any length. gaps: NaN is allowed."""
+    import numpy as np
+    value = np.asarray(data[key])
+    wanted = " x ".join("any" if n is None else str(n) for n in shape) or "one number"
+    _require(value.ndim == len(shape) and all(n in (None, m) for n, m in zip(shape, value.shape)),
+             say(f"{key} has the shape {' x '.join(map(str, value.shape)) or 'of one number'}, not {wanted}"))
+    _require(value.dtype.kind in "fiub", say(f"{key} has to hold numbers"))
+    value = value.astype(float)
+    _require(not np.isinf(value).any() and (gaps or not np.isnan(value).any()), say(f"{key} has numbers that are not finite"))
+    return value
+
 
 def load(path):
     """The readings of a video, checked, on the 30 frames per second of a take.
@@ -116,53 +154,79 @@ def load(path):
                                   it for the other hand. NaN: not seen
     """
     import numpy as np
-    from engine import arrays
-    data = arrays(path)
     say = lambda text: f"Not a readings file: {text}. Make one with python -m ruyi_motion_reference read"  # noqa: E731
+    data = _opened(path, say)
     _require(str(data.get("schema", "")) == READINGS, say(f"schema has to be {READINGS}"))
     missing = [key for key in ("fps", "count", "size", "frames", "cuts", "points") if key not in data]
     _require(not missing, say("missing "+", ".join(missing)))
-    fps, count, size = float(data["fps"]), int(data["count"]), [float(v) for v in np.ravel(data["size"])]
-    _require(1 <= fps <= 240 and len(size) == 2 and min(size) >= 16, say("fps or size"))
-    frames, cuts, points = data["frames"].astype(float), data["cuts"].astype(float).ravel(), data["points"].astype(float)
-    k = len(frames)
-    _require(points.ndim == 4 and points.shape[0] >= 1 and points.shape[1:] == (k, 33, 7), say(f"points has the shape {points.shape}, not passes x {k} x 33 x 7"))
-    _require(k and np.isfinite(frames).all() and (np.diff(frames) > 0).all() and frames[0] >= 0 and frames[-1] <= count,
-             say("frames have to rise and lie inside of count"))
-    optional = dict(steady=(k, 3, 3), hands=(k, 2, 21, 4))
-    for key, shape in optional.items():
-        _require(key not in data or data[key].shape == shape, say(f"{key} has the shape {data[key].shape if key in data else ''}, not {shape}"))
-    _require(not np.isinf(points).any() and np.isfinite(data.get("steady", np.eye(3))).all(), say("numbers that are not finite"))
-    outline = None
-    if "outline" in data:
-        bits, width = data["outline"], int(data.get("outline_width", 0))
-        _require(bits.ndim == 3 and len(bits) == k and bits.dtype == np.uint8 and 0 < width <= bits.shape[2]*8, say("outline"))
-        outline = np.unpackbits(bits, axis=-1)[:, :, :width].astype(bool)
-        _require(abs(size[1]/bits.shape[1]-size[0]/width) < .1*size[0]/width, say("outline has another shape than the picture"))
+    fps, count = (_numbers(data, key, (), say) for key in ("fps", "count"))
+    size, points = _numbers(data, "size", (2,), say), _numbers(data, "points", (None, None, 33, 7), say, True)
+    (passes, k), cuts = points.shape[:2], _numbers(data, "cuts", (None,), say)
+    frames = _numbers(data, "frames", (k,), say)
+    _require(1 <= fps <= 240 and 16 <= size.min() and size.max() <= 16384, say("fps has to be 1 to 240 and size 16 to 16384 pixels"))
     rate = 30./fps
     count = int(np.ceil(count*rate-1e-6))
-    _require(MIN_FRAMES <= count <= MAX_FRAMES, f"The take would have {count} frames, {MIN_FRAMES} to {MAX_FRAMES} are possible. Read a part of the video")
-    edges = [0, *sorted({int(np.ceil(c*rate-1e-6)) for c in cuts}), count]
-    _require(len(edges) <= MAX_SHOTS+1 and edges[0] < edges[1] and all(a < b for a, b in zip(edges, edges[1:])), say("cuts"))
-    return dict(size=tuple(size), count=count, frames=frames*rate, shots=list(zip(edges, edges[1:])), points=points, outline=outline,
-                steady=data.get("steady", np.tile(np.eye(3), (k, 1, 1))).astype(float),
-                hands=data["hands"].astype(float) if "hands" in data else None)
+    _require(MIN_FRAMES <= count <= MAX_FRAMES, f"The take would have {count} frames, {MIN_FRAMES} to {MAX_FRAMES} are possible. "
+             "Read a part of the video with --start and --seconds")
+    _require(1 <= passes <= 12 and 1 <= k <= 8*count, say(
+        f"{passes} passes and {k} pictures for {count} frames, 1 to 12 passes and 1 to {8*count} pictures are possible"))
+    _require((np.diff(frames) > 0).all() and frames[0] >= 0 and frames[-1]*rate <= count+1e-6, say("frames have to rise and lie inside of count"))
+    cuts = [int(np.ceil(c*rate-1e-6)) for c in cuts]
+    _require(all(0 < c < count for c in cuts), say(f"cuts are frames inside of the take, between 0 and {count}"))
+    edges = [0, *sorted(set(cuts)), count]
+    _require(len(edges) <= MAX_SHOTS+1, f"The readings have {len(edges)-1} shots, {MAX_SHOTS} are possible. Read a part of the video with --start and --seconds")
+    with np.errstate(invalid="ignore"):
+        _require(not (np.abs(points[..., :2]) > 10*size.max()).any(), say("points lie far outside of the picture. x and y are pixels"))
+        _require(not (np.abs(points[..., 4:7]) > 10).any(), say("the body in points is larger than 10 metres"))
+    steady, outline, hands = np.tile(np.eye(3), (k, 1, 1)), None, None
+    if "steady" in data:
+        steady = _numbers(data, "steady", (k, 3, 3), say)
+        # What it does to the four corners of the picture: they stay in front, near their place and in their order.
+        w, h = size
+        corners = np.einsum("kij,cj->kci", steady, np.array([[0, 0, 1], [w, 0, 1], [w, h, 1], [0, h, 1.]]))
+        fine = (np.abs(corners[..., 2]) > 1e-6).all() and (np.sign(corners[..., 2]) == np.sign(corners[:, :1, 2])).all()
+        if fine:
+            corners = corners[..., :2]/corners[..., 2:]
+            x, y = np.moveaxis(corners, -1, 0)
+            area = .5*(x*np.roll(y, -1, 1)-y*np.roll(x, -1, 1)).sum(1)/(w*h)
+            fine = (area > .1).all() and (area < 10).all() and (np.abs(corners) < 4*size.max()).all()
+        _require(fine, say("steady has to hold small changes of the picture that can be undone"))
+    if "outline" in data:
+        bits, width = data["outline"], int(_numbers(data, "outline_width", (), say)) if "outline_width" in data else 0
+        _require(bits.ndim == 3 and len(bits) == k and bits.dtype == np.uint8 and bits.shape[1] and 0 < width <= bits.shape[2]*8,
+                 say(f"outline has to be {k} x height x width/8 bytes with outline_width"))
+        _require(abs(size[1]/bits.shape[1]-size[0]/width) < .1*size[0]/width, say("outline has another shape than the picture"))
+        outline = np.unpackbits(bits, axis=-1)[:, :, :width].astype(bool)
+    if "hands" in data:
+        hands = _numbers(data, "hands", (k, 2, 21, 4), say, True)
+        # One point that is missing makes the whole hand useless.
+        hands[np.isnan(hands).any((2, 3))] = np.nan
+        with np.errstate(invalid="ignore"):
+            _require(not (np.abs(hands[..., :2]) > 10*size.max()).any(), say("hands lie far outside of the picture. x and y are pixels"))
+    return dict(size=tuple(size.tolist()), count=count, frames=frames*rate, shots=list(zip(edges, edges[1:])), points=points, outline=outline,
+                steady=steady, hands=hands)
 
 
 def cut_out(readings, number, notes=()):
     """The readings and the notes of one shot."""
+    import math
     import numpy as np
     from motion_follow_solve import Shot
     start, end = readings["shots"][number]
     _require(end-start >= MIN_FRAMES, f"Shot {number} (frames {start} to {end-1}) is shorter than {MIN_FRAMES} frames. Take its cut out of the readings")
     mine = np.flatnonzero((readings["frames"] >= start-1e-6) & (readings["frames"] < end-1e-6))
     points = readings["points"][:, mine]
-    body = np.isfinite(points[..., :2]).all(-1)[:, :, [11, 12, 23, 24]].all(-1).any(0) if len(mine) else np.zeros(0, bool)
-    _require(body.any(), f"Shot {number} (frames {start} to {end-1}) has no reading of shoulders and hips. Leave it out with shots")
     part = lambda key: None if readings[key] is None else readings[key][mine]  # noqa: E731
     here = [note for note in notes if note.get("startFrame", note.get("frame")) < end
             and note.get("endFrame", note.get("frame", 0)+1) > start]
-    return Shot(number, start, end, readings["frames"][mine]-start, points, readings["size"], part("steady"), part("outline"), part("hands"), here)
+    name = f"Shot {number} (frames {start} to {end-1})"
+    _require(len(mine), f"{name} has no picture in the readings. Leave it out with shots")
+    shot = Shot(number, start, end, readings["frames"][mine]-start, points, readings["size"], part("steady"), part("outline"), part("hands"), here)
+    seen, least = int(shot.there.sum()), min(len(mine), max(3, math.ceil(len(mine)/3)))
+    _require(seen >= least, f"{name} shows a person with shoulders and hips in {seen} of its {len(mine)} pictures, at least {least} are needed "
+             "(three, and a third of the shot). Leave the shot out with shots, or read the video again with --cuts around the part with the person")
+    _require(shot.trunk >= 8, f"{name}: the trunk is {shot.trunk:.0f} pixels long in the picture, at least 8 are needed. Leave it out with shots")
+    return shot
 
 
 # ---- an answer to go on from ------------------------------------------------------------------------------------------
@@ -181,23 +245,89 @@ def save_answers(path, digest, answers, asked):
 
 def load_answers(path, digest, shots):
     import numpy as np
-    from engine import arrays
-    from motion_follow_solve import ANGLES, Answer
-    data = arrays(path)
-    _require(str(data.get("schema", "")) == SCHEMA_ID, "previous has to be the solution.npz of a motion_follow job")
+    from motion_follow_solve import ANGLES, HIGH, LOW, PROPORTIONS, Answer
+    say = lambda text: f"previous cannot be used: {text}. Give jobs/<id>/solution.npz of a finished motion_follow, or leave previous out"  # noqa: E731
+    data = _opened(path, say)
+    _require(str(data.get("schema", "")) == SCHEMA_ID, say("it is not the solution of a motion_follow"))
+    missing = [key for key in ("readings", "shots", "asked", "facts", "grip", *Answer.KEYS) if key not in data]
+    _require(not missing, say("missing "+", ".join(sorted(set(missing)))))
     _require(str(data["readings"]) == digest, "previous was fitted to other readings. Leave it out to start again")
-    total = int(sum(b-a for _, a, b in data["shots"]))
-    _require(data["q"].shape == (total, len(ANGLES)) and len(data["p"]) == total, "previous is damaged")
+    table = _numbers(data, "shots", (None, 3), say).astype(int).tolist()
+    _require(table and len({k for k, *_ in table}) == len(table), say("it has no shots or one of them twice"))
+    _require(all(0 <= k < len(shots) and tuple(shots[k]) == (start, end) for k, start, end in table), say("it has other shots than these readings"))
+    total, m = sum(b-a for _, a, b in table), len(table)
+    values = {key: _numbers(data, key, shape, say, key == "grip") for key, shape in dict(
+        p=(total, 3), root=(total, 3), q=(total, len(ANGLES)), contact=(total, 2, 3), grip=(total, 2, 16), camera=(m, 5),
+        proportions=(m, len(PROPORTIONS))).items()}
+    low, high = LOW.numpy()-90, HIGH.numpy()+90
+    camera = values["camera"]
+    sound = dict(
+        p=np.abs(values["p"]).max() < 1000, root=np.abs(values["root"]).max() < 1e5, q=((values["q"] > low) & (values["q"] < high)).all(),
+        contact=((values["contact"] >= 0) & (values["contact"] <= 1)).all(), grip=not (np.abs(np.nan_to_num(values["grip"])) > 10).any(),
+        camera=(camera[:, 0] > 1).all() and (np.abs(camera[:, 1:3]) < 90).all() and (np.abs(camera[:, 3:]) < 1000).all(),
+        proportions=((values["proportions"] > .3) & (values["proportions"] < 3)).all())
+    wrong = [key for key, good in sound.items() if not good]
+    _require(not wrong, say(f"{', '.join(wrong)} out of range"))
     answers, asked, at = {}, {}, 0
-    for i, (k, start, end) in enumerate(data["shots"].tolist()):
-        _require(k < len(shots) and tuple(shots[k]) == (start, end), "previous has other shots than these readings")
-        row = {key: data[key][at:at+end-start] for key in ("p", "root", "q", "contact", "grip")}
+    for i, (k, start, end) in enumerate(table):
+        try:
+            facts, before = (json.loads(str(data[key][i])) for key in ("facts", "asked"))
+            good = facts["effort"] in ("draft", "final") and before.keys() == {"camera", "proportions", "notes"} and all(
+                note["kind"] in NOTES for note in before["notes"])
+        except (ValueError, LookupError, TypeError, AttributeError):
+            good = False
+        _require(good, say(f"facts or asked of shot {k} are damaged"))
+        row = {key: values[key][at:at+end-start] for key in ("p", "root", "q", "contact", "grip")}
         at += end-start
         if np.isnan(row["grip"]).any():
             row["grip"] = row["grip"][:0]
-        answers[k] = Answer(start, end, json.loads(str(data["facts"][i])), camera=data["camera"][i], proportions=data["proportions"][i], **row)
-        asked[k] = json.loads(str(data["asked"][i]))
+        answers[k] = Answer(start, end, facts, camera=camera[i], proportions=values["proportions"][i], **row)
+        asked[k] = before
     return answers, asked
+
+
+def let_go(before, args):
+    """Notes of the earlier answer that the new list does not have any more. The list is always the whole list, so they no longer
+    count. One that came back with other values for the same frames and the same part was changed, not forgotten."""
+    plain = lambda note: {k: v for k, v in note.items() if k != "why"}  # noqa: E731
+    now = [plain(note) for note in args.get("notes", ())]
+    old = []
+    for row in before.values():
+        old += [note for note in row["notes"] if note not in old]
+    span = lambda note: (note.get("startFrame", note.get("frame")), note.get("endFrame", note.get("frame", 0)+1))  # noqa: E731
+    fresh = [note for note in now if note not in old]
+
+    def changed(a, b):
+        (first, last), (start, end) = span(a), span(b)
+        return a["kind"] == b["kind"] and first < end and start < last and all(a.get(key) == b.get(key) for key in ("side", "limb"))
+    return [note for note in old if note not in now and not any(changed(note, other) for other in fresh)]
+
+
+# ---- how long it takes ------------------------------------------------------------------------------------------------
+
+def minutes(frames, pictures, effort, starts, going_on):
+    """About how long one shot takes on one quiet core. Counted in solve: rounds over all frames, and searches over every picture."""
+    rounds, searches = (first+(starts-1)*more+end for first, more, end in zip(
+        COST_EARLIER if going_on else COST_FIRST, COST_MORE, COST_END))
+    return effort*(rounds*(COST_ROUND[0]+COST_ROUND[1]*frames)+searches*(COST_SEARCH[0]+COST_SEARCH[1]*pictures))/60
+
+
+def planned(shots, todo, effort, starts, known):
+    """Minutes of every shot, and a refusal with a way to split the work where it would hold up the other CPU jobs too long."""
+    rows = {k: minutes(shots[k].count, len(shots[k].at), effort, starts or (1 if k in known else 2), k in known) for k in todo}
+    total = sum(rows.values())
+    if total > MAX_MINUTES:
+        fits, part = [], 0.
+        for k in todo:
+            if part+rows[k] > MAX_MINUTES:
+                break
+            fits.append(k)
+            part += rows[k]
+        way = (f"Do it in parts: shots={fits} now, then the next ones with previous=jobs/<id>/solution.npz" if fits else
+               f"Shot {todo[0]} alone takes about {rows[todo[0]]:.0f}. Read a shorter part of the video with --start and --seconds, or cut it with --cuts")
+        raise ValueError(f"This would take about {total:.0f} minutes, and other CPU jobs wait meanwhile. {MAX_MINUTES} are possible in one job. {way}"
+                         + (". effort draft takes less than half" if effort == 1 else ""))
+    return rows
 
 
 # ---- the take ---------------------------------------------------------------------------------------------------------
@@ -432,6 +562,52 @@ def flip_rows(fit):
     return rows
 
 
+def unseen_rows(shot):
+    """Pictures in which no pass found a person with shoulders and hips. The movement there is only a guess."""
+    import numpy as np
+    import motion_follow_solve as solver
+    rows = []
+    for a, b in solver.runs(~shot.there):
+        first = shot.start+(int(np.floor(shot.at[a-1]))+1 if a else 0)
+        last = max(first+1, shot.start+(int(np.ceil(shot.at[b])) if b < len(shot.at) else shot.count))
+        rows.append(dict(
+            kind="unseen", frame=(first+last-1)//2, startFrame=first, endFrame=last, pictures=b-a, weight=4.+.5*(b-a),
+            text=f"Nobody was read in {b-a} picture{'s' if b-a > 1 else ''} here, so the movement is made up from the pictures around. If the person is visible, "
+                 "give some joints with points notes, one for every picture that counts. If nobody is there, end the shot before with --cuts.", notes=[]))
+    return rows
+
+
+def idle_rows(fit):
+    """Notes that changed nothing."""
+    rows = []
+    for note, why in fit.idle:
+        first = note.get("startFrame", note.get("frame"))
+        rows.append(dict(kind="note-without-effect", frame=first, startFrame=first, endFrame=note.get("endFrame", first+1), weight=1.2,
+                         text=f"This {note['kind']} note changes nothing: {why}. Correct it or leave it out.", note=note, notes=[]))
+    return rows
+
+
+def move_rows(shot, moves):
+    """Limbs that went nearer to the camera or farther away and back within a few frames: kept, or taken for a mistake."""
+    rows = []
+    for row in moves:
+        name, first, last = LIMBS[row["limb"]], shot.start+row["startFrame"], shot.start+row["endFrame"]
+        part = f"{name.split('-')[0]} {(('elbow', 'wrist') if row['limb'] < 2 else ('knee', 'ankle'))[row['part']]}"
+        far = row["peak"][row["part"]]-row["between"][row["part"]]
+        values = row["between" if row["kept"] else "peak"]
+        rows.append(dict(
+            kind="fast-depth", limb=name, frame=shot.start+row["frame"], startFrame=first, endFrame=last, kept=row["kept"],
+            depthCm=round(far*100), weight=2.5+5*abs(far),
+            text=f"The {part} went {abs(far)*100:.0f} cm {'nearer to' if far > 0 else 'farther from'} the camera and back within {last-first} "
+                 f"frame{'s' if last-first > 1 else ''}. "
+                 + ("The reading shows it too, so it was kept. If the limb does not do that, add this depth note." if row["kept"] else
+                    "Neither the depth reading nor the size of the palm shows it, so it was smoothed away. If it is a real movement, like a punch at "
+                    "the camera, add this depth note for the frames in which the limb is there."),
+            notes=[dict(kind="depth", startFrame=shot.start+row["frame"] if not row["kept"] else first,
+                        endFrame=shot.start+row["frame"]+1 if not row["kept"] else last, limb=name, middle=values[0], end=values[1])]))
+    return rows
+
+
 def doubt_rows(shot, doubts):
     """Limbs that two starts put in different places at about the same cost."""
     rows = []
@@ -457,13 +633,18 @@ def examine(shot, answer, skin):
     with torch.no_grad():
         parts = {k: round(float(v), 1) for k, v in fit.terms(fit.p, fit.root, fit.q, fit.camera, fit.size)[0].items()}
     slid, deep = solver.faults(fit)
-    off = fit.miss()[:, 11:33]
+    off = fit.miss()[shot.there, 11:33]
     facts = dict(answer.facts)
-    rows = picture_rows(fit)+depth_rows(fit)+body_rows(fit, skin)+flip_rows(fit)+doubt_rows(shot, facts.pop("doubts", ()))
+    moves = move_rows(shot, facts.pop("moves", ()))
+    flips = [row for row in flip_rows(fit) if not any(
+        move["limb"] == row["limb"] and move["startFrame"] <= row["frame"] <= move["endFrame"] for move in moves)]
+    rows = (unseen_rows(shot)+picture_rows(fit)+depth_rows(fit)+body_rows(fit, skin)+moves+flips+idle_rows(fit)
+            + doubt_rows(shot, facts.pop("doubts", ())))
     for row in rows:
         row["shot"] = shot.number
     total = sum(parts.values())
-    return dict(shot=shot.number, startFrame=shot.start, endFrame=shot.end, pictures=len(shot.at), cost=round(total, 1),
+    return dict(shot=shot.number, startFrame=shot.start, endFrame=shot.end, pictures=len(shot.at),
+                picturesWithPerson=int(shot.there.sum()), cost=round(total, 1),
                 costPerFrame=round(total/shot.count, 2), parts=parts, offPicturePercentOfTrunk=round(float(np.nanmedian(off))*100, 1),
                 slidesCm=round(slid, 1), deepestCrossingCm=round(deep, 1), notes=len(shot.notes),
                 camera=dict(zip(CAMERA, (round(float(v), 3) for v in answer.camera))),
@@ -501,13 +682,18 @@ def follow(job, args, progress):
         _require(all(k < len(edges) for k in numbers), f"{name}: the readings have the shots 0 to {len(edges)-1}")
     shots = {k: cut_out(readings, k, args.get("notes", ())) for k in sorted({*wanted, *answers})}
     asked = {k: asked_for(args, k, shot) for k, shot in shots.items()}
-    todo = [k for k in shots if k in wanted or asked[k] != before[k]]
     draft = args.get("effort", "final") == "draft"
-    starts = args.get("starts", 1 if draft else None)
+    # A draft does not stand for the final answer that is asked for now.
+    todo = [k for k in shots if k in wanted or asked[k] != before[k] or not draft and answers[k].facts["effort"] == "draft"]
+    starts, effort, gone = args.get("starts", 1 if draft else None), DRAFT if draft else 1., let_go(before, args)
+    plan = planned(shots, todo, effort, starts, answers)
+    left = lambda turn: f"about {max(1, round(sum(list(plan.values())[turn-1:])))} min left"  # noqa: E731
+    if todo:
+        progress(f"{len(todo)} shot{'s' if len(todo) > 1 else ''} to fit, {left(1)}. Other CPU jobs wait meanwhile")
     for turn, k in enumerate(todo, 1):
-        say = lambda text: progress(f"shot {k} ({turn} of {len(todo)}): {text}")  # noqa: B023, E731
+        say = lambda text: progress(f"shot {k} ({turn} of {len(todo)}, {left(turn)}): {text}")  # noqa: B023, E731
         began, earlier = time.monotonic(), answers.get(k)
-        _, answers[k] = solver.solve(shots[k], asked[k]["camera"], starts=starts or (1 if earlier else 2), effort=DRAFT if draft else 1., before=earlier,
+        _, answers[k] = solver.solve(shots[k], asked[k]["camera"], starts=starts or (1 if earlier else 2), effort=effort, before=earlier,
                                      proportions=asked[k]["proportions"], say=say, tick=getattr(progress, "check_cancel", lambda: None))
         answers[k].facts.update(effort="draft" if draft else "final", seconds=round(time.monotonic()-began, 1))
     progress("joining the shots")
@@ -529,11 +715,14 @@ def follow(job, args, progress):
         at += count
         look += found
     look.sort(key=lambda row: -row.pop("weight"))
-    report = dict(schema=SCHEMA_ID, fps=FPS, frames=len(places), shots=rows, look=look[:200], lookCount=len(look))
+    extra = dict(minutesEstimated=round(sum(plan.values()), 1), **({"notesNoLongerGiven": gone} if gone else {}))
+    report = dict(schema=SCHEMA_ID, fps=FPS, frames=len(places), shots=rows, look=look[:200], lookCount=len(look), **extra)
     save(job/"follow.json", report)
     evidence_row = evidence(values, sk, ground=0., contact_source="fitted_to_video")
     return dict(skeleton=sk.name, joints=77, fps=FPS, frames=len(places), clips=[], seams=[], inputs=["video"], unreal=False,
-                metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=look[:24], lookCount=len(look),
-                note="Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
+                metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=look[:24], lookCount=len(look), **extra,
+                note=(f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "
+                      "notes is always the whole list. " if gone else "")
+                + "Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
                      else ", which is not the take's own count because shots were left out. takeStart says where a shot begins in motion.npz.")
                 + " Look at those pictures, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json.")
