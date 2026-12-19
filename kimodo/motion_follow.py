@@ -4,7 +4,7 @@ import json
 SCHEMA_ID = "ruyi.motion.follow.v1"
 READINGS = "ruyi.motion.readings.v1"
 MAX_FRAMES, MAX_SHOTS, MIN_FRAMES = 3600, 64, 3
-DRAFT = .3                                    # share of the rounds that a draft takes
+DRAFT = .4                                    # share of the rounds that a draft takes
 LIMBS = ("left-arm", "right-arm", "left-leg", "right-leg")
 POINTS = ("nose", *(side+name for side in ("left", "right") for name in (
     "Shoulder", "Elbow", "Wrist", "Hip", "Knee", "Ankle", "Heel", "Toe")))
@@ -65,7 +65,7 @@ PROPERTIES = dict(
                     "the engine's body."),
     notes=dict(type="array", maxItems=400, items=NOTE, description="What you saw in the pictures where the reading is wrong"),
     starts=dict(_number(1, 3, "Fits from different starts, the best is kept. Default 2, with previous or draft 1", kind="integer")),
-    effort=_enum("draft", "final", description="draft takes a third of the time, enough to see which notes are missing. Default final"))
+    effort=_enum("draft", "final", description="draft takes less than half the time, enough to see which notes are missing. Default final"))
 DESCRIPTION = ("Copy a filmed person onto the full 77-joint skeleton. CPU, minutes per shot. Give the readings of a video, get motion.npz, "
                "the film camera of every frame (lens.json) and a report that names the frames worth a look and the notes that settle them. "
                "Work in rounds: fit, read result.look, look at those pictures, add notes, fit again with previous. Read motion_guide "
