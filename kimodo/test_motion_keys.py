@@ -1198,6 +1198,29 @@ class ContractTests(KeyTests):
         keys = motion_keys.assess(args, stepped, notes, file, SK, None, sourced, [])
         self.assertTrue(any("wrist is at wristDegrees" in text for text in keys["warnings"]), keys["warnings"])
 
+    def test_a_clip_that_is_never_upright_keeps_its_heading(self):
+        up = lambda frame, **tilt: dict(frame=frame, pelvis=dict(position=[0., 1.2, 0.], **tilt))  # noqa: E731
+        _, data, tracks = self.author(poses=[up(0, pitchDegrees=0), up(60, pitchDegrees=360)])
+        np.savez(self.home/"inbox"/"over.npz", local_rot_mats=data["local_rot_mats"], root_positions=data["root_positions"])
+        whole = tracks["global_rot_mats"][:, 0]
+        for first, last in ((21, 40), (24, 36)):
+            angles, _ = solver.attitude(whole[first:last])
+            np.testing.assert_allclose(angles[:, [0, 2]], 0., atol=.1)
+            self.assertTrue((angles[:, 1] > 90.).all() and (np.diff(angles[:, 1]) > 0.).all())
+            # A key that repeats the pitch of the base changes nothing.
+            key = dict(frame=5, pelvis=dict(pitchDegrees=float(angles[5, 1])))
+            _, _, edited = self.author(base=dict(source="inbox/over.npz", startFrame=first, endFrame=last), poses=[key])
+            self.assertLess(rotation_steps(np.stack((edited["global_rot_mats"][5, 0], whole[first+5]))[:, None]).max(), .2)
+        # Lying on a side is no turn of the heading, however far it goes.
+        for roll in (80., 90., 100., -100., 130.):
+            read, flipped = solver.attitude(np.tile(solver.body(20., 0., roll), (5, 1, 1)))
+            np.testing.assert_allclose(read, np.tile([20., 0., roll], (5, 1)), atol=1e-6)
+            self.assertFalse(flipped.any())
+        self.assertTrue(solver.turns_over(np.array([0., 0., -80.]), (0., 100.)))
+        # A pose borrowed upside down is reached over the head, not around the side.
+        _, _, lent = self.author(poses=[up(0), dict(up(30), pose=dict(source="inbox/over.npz", frame=30))])
+        self.assertGreater(lent["global_rot_mats"][:, 0, 0, 0].min(), .99)
+
     def test_a_roll_turns_the_way_it_is_written(self):
         up = lambda frame, **tilt: dict(frame=frame, pelvis=dict(position=[0., 1.2, 0.], **tilt))  # noqa: E731
         for name in ("pitchDegrees", "rollDegrees"):

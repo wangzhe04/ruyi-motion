@@ -74,20 +74,33 @@ def attitude(rotations):
     away = np.abs((np.diff(plain, axis=0)+180.) % 360.-180.) > 90.
     low, flip = np.flatnonzero(rotations[:, 1, 1] < .5), away[:, 0] & away[:, 2]
     other = np.zeros(len(plain), bool)
-    for span in np.split(low, np.flatnonzero(np.diff(low) > 1)+1) if flip.any() and len(low) else ():
+    for span in np.split(low, np.flatnonzero(np.diff(low) > 1)+1) if len(low) and (flip.any() or len(low) == len(plain)) else ():
         a, b = span[0], span[-1]
+        if len(span) == len(plain):
+            # Never upright, so nothing to count from but the upright body itself.
+            other[:] = (np.cumsum(np.r_[False, flip]) % 2 == 1) ^ turns_over(plain[0])
+            break
         # Counted from the upright frame before, or back from the one after.
         turned = np.cumsum(np.r_[a > 0 and flip[a-1], flip[a:b]]) % 2 == 1
         other[span] = turned ^ (turned[-1] ^ flip[b]) if not a and b+1 < len(plain) else turned
     if not other.any():
         return plain, other
     plain[other] = over(plain[other])
-    return np.degrees(np.unwrap(np.radians(plain), axis=0)), other
+    plain = np.degrees(np.unwrap(np.radians(plain), axis=0))
+    # A whole turn of heading or roll in front of the first frame says nothing.
+    return plain-360.*np.round(plain[0]/360.)*[1., 0., 1.], other
 
 
 def over(angles):
     """The other yaw, pitch and roll of the same rotation."""
     return np.stack((angles[..., 0]+180., 180.-angles[..., 1], angles[..., 2]-180.), axis=-1)
+
+
+def turns_over(angles, near=(0., 0.)):
+    """Is the other reading of this rotation nearer to a pitch and roll? If both are as near, the one that rolls less to the
+    side: a body goes over its head rather than around its side."""
+    plain, other = (np.abs((v[1:]-np.asarray(near, float)+180.) % 360.-180.) @ [1., 1.001] for v in (np.asarray(angles), over(np.asarray(angles))))
+    return bool(other < plain-1e-6)
 
 
 def along(lean, turned):
@@ -644,8 +657,7 @@ class Solver:
                         for k, name in enumerate(("pitchDegrees", "rollDegrees"))]
             if self.based:
                 near = self.tips[self.args["poses"][i]["frame"], 1:]
-            away = [np.abs((v[1:]-near+180.) % 360.-180.).sum() for v in (row, over(row))]
-            self.read[i] = over(row) if away[1] < away[0] else row
+            self.read[i] = over(row) if turns_over(row, near) else row
         return self.read[i]
 
     def whole(self, i):
