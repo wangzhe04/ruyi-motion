@@ -52,6 +52,14 @@ cd D:\Lab\ruyi-motion\acceptance; D:\Lab\RM\RuyiMotion\runtime\python.exe setup.
 
 下载清单在 2026-12-18 逐个查过：132 个文件都在，大小一致。`Prepare.cmd` 用这个安装包从头装一遍还没有验证过，遇到问题把窗口里的最后几行交给智能体。
 
+**预览组件要和引擎配套**：预览由运行时里的 `motion-reference` 画，`--engine` 换不到它。1.2 装的运行时带的是 0.1.0，人物走远后会从画面里消失，预览报 `empty_render`。`setup.py` 发现版本不对会提醒。用 2.0 安装包就是配套的；不想动已装好的运行时，就在旁边建一个叠加环境，再把 `bench.json` 的 `python` 指向它的 `Scripts/python.exe`：
+
+```powershell
+& D:\Lab\RM\RuyiMotion\runtime\python.exe -I -m venv --system-site-packages --without-pip D:\Lab\runtime2
+```
+
+然后把仓库的 `motion-reference\ruyi_motion_reference` 复制到 `D:\Lab\runtime2\Lib\site-packages`，并在同一处建 `ruyi_motion_reference-0.2.0.dist-info\METADATA`，写上名字和版本。
+
 ## 计时验收
 
 先关掉其他占机器的程序。在验收台目录里启动，密钥文件只在启动时读一次，由本机代理加到请求上，不写进配置、日志和子进程环境：
@@ -75,6 +83,7 @@ node turn.js t3-import "就用改好的这版。再补一段 2 秒的原地警�
 ```
 
 - `out/summary.jsonl` 记每句的用时、工具次数、错误数和答复。
+- 智能体提问时（输出里有 `ASK`）用 `node answer.js <选项 id 或文字>` 回答，也记一次干预。等你回答的时间不算用时。
 - 智能体走偏时用 `node steer.js "……"` 插话，每用一次记一次干预，写在 `out/interventions.txt`。
 - 在验收台目录新建名为 `STOP` 的文件，即可停掉工作台。
 - `turn.js` 只自动批准动作工具，其他权限请求一律拒绝。
@@ -87,6 +96,15 @@ node turn.js t3-import "就用改好的这版。再补一段 2 秒的原地警�
 | 选第 3 版，局部修改 | 289 秒 | 31 | |
 | 补站立、拼接、导入两个引擎 | 1116 秒 | 80 | |
 | 合计 | 56 分钟 | 253 | 1 次 |
+
+第二轮的读数（RTX 5080 Laptop，deepseek-flash，引擎 `c23b42b`，2026-12-19）：
+
+| 步骤 | 用时 | 工具次数 | 干预 |
+|---|---|---|---|
+| 生成 4 版并预览 | 239 秒 | 45 | 0。第 1 版没有预览，原因是旧的预览组件 |
+| 选第 3 版，局部修改 | 150 秒，不含等待回答的 609 秒 | 17 | 1 次：回答「第 3 个」指哪一版 |
+| 补站立、拼接、导入两个引擎 | 232 秒 | 34 | 0 |
+| 合计 | 约 10 分钟 | 96 | 1 次 |
 
 ## 看画面
 

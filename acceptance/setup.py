@@ -3,7 +3,7 @@
 Machine paths come from bench.json next to this file (copy bench.example.json). Standard library only, so the Python of the Motion runtime is enough.
 A bench has its own sessions, jobs, grants, registry and game projects. Nothing outside it is written.
 """
-import json, shutil, subprocess, sys, tarfile, io
+import json, re, shutil, subprocess, sys, tarfile, io
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -16,7 +16,19 @@ def git(*args):
     return subprocess.run(["git", "-C", str(REPO), *args], check=True, capture_output=True).stdout
 
 
+def previewer():
+    """The preview component belongs to the runtime, not to the engine. An older one loses a figure that walks far away."""
+    cfg = json.loads((HERE / "bench.json").read_text("utf8"))
+    wanted = re.search(r'^version = "(.+)"', (REPO / "motion-reference/pyproject.toml").read_text("utf8"), re.M)[1]
+    runtime = cfg.get("python") or Path(cfg["motion"]) / "runtime/python.exe"
+    found = subprocess.run([str(runtime), "-I", "-c", "from importlib.metadata import version; print(version('ruyi-motion-reference'))"],
+                           capture_output=True, text=True).stdout.strip()
+    if found != wanted:
+        print(f"WARNING: {runtime} has motion-reference {found or 'missing'}, this engine needs {wanted}. See README, previews.")
+
+
 def engine(bench):
+    previewer()
     if git("status", "--short", "--", "kimodo").strip():
         sys.exit("The engine has uncommitted changes. Commit them first, so the run can be repeated.")
     home = bench / "kimodo"
@@ -32,7 +44,7 @@ def engine(bench):
     commit = git("rev-parse", "--short", "HEAD").decode().strip()
     (bench / "out").mkdir(exist_ok=True)
     (bench / "out/engine.txt").write_text(commit + "\n")
-    for name in ("host.js", "turn.js", "steer.js", "film.py", "view/view.gd", "view/ue_view.py"):
+    for name in ("host.js", "turn.js", "steer.js", "answer.js", "film.py", "view/view.gd", "view/ue_view.py"):
         target = bench / {"view/view.gd": "view/godot/view.gd"}.get(name, name)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(HERE / name, target)
@@ -59,7 +71,7 @@ def main():
         if not (bench / "kimodo").is_dir():
             sys.exit(f"no bench at {bench}")
         return engine(bench)
-    motion, python = Path(cfg["motion"]), Path(cfg["motion"]) / "runtime/python.exe"
+    motion, python = Path(cfg["motion"]), Path(cfg.get("python") or Path(cfg["motion"]) / "runtime/python.exe")
     characters = Path(cfg["unreal"]) / CHARACTERS
     for need in (python, motion / "models", Path(cfg["godot"]), characters):
         if not need.exists():
