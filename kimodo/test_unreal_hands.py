@@ -116,6 +116,28 @@ class HandTests(unittest.TestCase):
             steps = [max(angle(a, b) for a, b in zip(t[name][1], t[name][1][1:])) for t in (free, tracks)]
             self.assertLess(steps[1], steps[0]+6., name)
 
+    def test_the_turn_of_a_forearm_goes_into_its_twist_bones(self):
+        _, _, tracks = self.author(frames=41, poses=[
+            {"frame": 0}, {"frame": 20, "leftHand": {"position": [.2, 1.1, .4], "palm": "up"}}, {"frame": 40}], unreal=True)
+        data = json.loads((self.home / "jobs" / f"{self.count:032x}" / "motion.ue.json").read_text("utf8"))
+        data.pop("hands", None)
+        del tracks
+        plain = {name: row for name, row in self.local.items() if "twist" not in name}
+        spread, whole = ue.solve(data, self.local, self.bind), ue.solve(data, plain, {name: self.bind[name] for name in (None, *plain)})
+
+        def turned(tracks, bone):
+            """Degrees about the bone from the first to the middle frame."""
+            line = ue.unit(self.local["hand_l"][1])
+            q = ue.mul(ue.inv(tracks[bone][1][0]), tracks[bone][1][20])
+            return abs(math.degrees(2*math.atan2(ue.dot(line, q[:3]), q[3])+math.pi) % 360-180)
+        self.assertGreater(turned(whole, "lowerarm_l"), 40.)
+        self.assertLess(turned(spread, "lowerarm_l"), 10.)
+        self.assertGreater(turned(spread, "lowerarm_twist_01_l"), 15.)
+        for frame in (0, 10, 20, 30):
+            a, b = play(self.local, spread, frame), play(plain, whole, frame)
+            self.assertLess(angle(a["hand_l"][1], b["hand_l"][1]), .01)
+            self.assertLess(math.dist(a["hand_l"][0], b["hand_l"][0]), 1e-6)
+
     def test_arms_that_hold_nothing_keep_their_motion(self):
         data, _, _ = self.packet(**self.held())
         free = ue.solve({k: v for k, v in data.items() if k != "hands"}, self.local, self.bind)

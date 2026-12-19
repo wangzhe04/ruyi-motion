@@ -442,10 +442,35 @@ def _general(b, lo, hi, types, strike, scene=()):
                                        f"{side} {kind.lower()} hits full extension at speed. A real joint slows first.",
                                        "Keep a few degrees of bend: bring the target closer or lower the pelvis.",
                                        parts=[side+limb], rank=6))
+    for kind, row, why, fix in _bodily(b, lo, hi):
+        if kind == "stop_and_go" and strike is not None:
+            continue                                   # A guard, a wind-up and a hit stop on purpose.
+        side = row.get("side")
+        parts = [side+("-leg" if kind == "ankle_wrung" else "-arm")] if side else ["left-leg", "right-leg"] if kind == "legs_through" else None
+        value, unit = ((row["degrees"], "degrees") if side else (row["metres"], "m") if kind == "legs_through" else (len(row["spans"]), "stops"))
+        first = -b.offset if kind == "stop_and_go" else lo     # The sentence about stops already counts whole frames.
+        notes.append(_note(b, kind, (first+row["startFrame"], first+row["endFrame"]), value, unit, why, fix, parts=parts,
+                           rank=dict(stop_and_go=5, legs_through=8).get(kind, 7)))
+        if kind != "stop_and_go":
+            look.append(_mark(b, lo+row["peakFrame"], why))
     facts = dict(seconds=round((hi-lo-1)/b.fps, 3), timingSpreadMilliseconds=None if spread is None else round(spread, 1))
     facts.update(_fingers(b, lo, hi, notes))
     _balance(b, lo, hi, types, scene, facts, notes, look)
     return facts, notes, look
+
+
+def _bodily(b, lo, hi):
+    """Joints turned farther than people can, legs in each other and a body that keeps stopping. Same numbers as the key pose report."""
+    import motion_readback as read
+    step = _beat(b)                                    # The numbers count frames at 30 per second.
+    if b.sk.name == "smplx22" or abs(b.fps/step-30) > 1 or hi-lo < 3*step:
+        return []
+    part = {key: b.data[key][lo:hi:step] for key in ("local_rot_mats", "global_rot_mats", "posed_joints")}
+    spans = [(a*step, min(c*step, hi-lo)) for a, c in read.stops(part, b.sk)]
+    rows = [dict(row, startFrame=row["startFrame"]*step, peakFrame=row["peakFrame"]*step, endFrame=min(row["endFrame"]*step, hi-lo))
+            for row in (*read.wrung(part, b.sk), *read.crossed(part, b.sk))]
+    return [*read.wringing([row for row in rows if "side" in row]), *read.crossing([row for row in rows if "left" in row]),
+            *read.resting([(a+lo+b.offset, c+lo+b.offset) for a, c in spans])]
 
 
 def _fingers(b, lo, hi, notes):

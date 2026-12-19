@@ -224,6 +224,21 @@ def _swing(a, b):
     return Rotation.from_quat(q).as_matrix()
 
 
+def roll(rotations, axis):
+    """Radians that each rotation turns about this axis. What is left of it is a swing."""
+    from scipy.spatial.transform import Rotation
+    q = Rotation.from_matrix(rotations).as_quat()
+    half = 2.*np.arctan2(q[:, :3] @ axis, q[:, 3])
+    return half-2*np.pi*np.round(half/(2*np.pi))
+
+
+def pronate(lower, hand, axis, angle):
+    """The same arm with that much of its wrist's roll in the forearm. Both bones lie on one axis, so nothing changes its place."""
+    from scipy.spatial.transform import Rotation
+    turn = Rotation.from_rotvec(axis*np.asarray(angle)[:, None]).as_matrix()
+    return lower @ turn, turn.swapaxes(-1, -2) @ hand
+
+
 def solve_limb(output, data, sk, joint, delta):
     """Analytic human two-bone IK with preserved world effector orientation.
 
@@ -270,7 +285,14 @@ def solve_limb(output, data, sk, joint, delta):
     new_b = _swing(lower, next_lower) @ world[ids, mid]
     output[ids, top] = world[ids, parent].swapaxes(-1, -2) @ new_a
     output[ids, mid] = new_a.swapaxes(-1, -2) @ new_b
-    output[ids, end] = new_b.swapaxes(-1, -2) @ world[ids, end]
+    turned = new_b.swapaxes(-1, -2) @ world[ids, end]
+    if joint.endswith("hand"):
+        # Keeping the hand must not wring the wrist. What the new arm adds about the forearm belongs to the forearm.
+        rest = sk.neutral_joints.numpy().astype(float)
+        along = (rest[end]-rest[mid])/np.linalg.norm(rest[end]-rest[mid])
+        added = roll(turned, along)-roll(world[ids, mid].swapaxes(-1, -2) @ world[ids, end], along)
+        output[ids, mid], turned = pronate(output[ids, mid], turned, along, added)
+    output[ids, end] = turned
     return clamped
 
 
