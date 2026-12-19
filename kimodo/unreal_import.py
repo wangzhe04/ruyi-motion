@@ -378,6 +378,10 @@ def solve(data, local, bind):
     names, axis, ref = data["names"], facing(bind), dict(zip(data["names"], data["referenceCm"]))
     ratio = proportion(bind, ref)
     spine = [f"spine_0{i}" for i in range(1, 6)]
+    # The pelvis bone lies elsewhere between the hips than the one of the master. A body that turns, leans or rolls does so
+    # about its hips, so it is they that have to be in place.
+    middle_hips = scale(add(ref["LeftLeg"], ref["RightLeg"]), .5)
+    apart = sub(scale(apply(axis, sub(middle_hips, ref["Hips"])), ratio), sub(middle(bind, "thigh_l", "thigh_r"), bind["pelvis"][0]))
     arms = hand_goals(data, bind, mapping)
     for arm in arms:
         if [local[b][0] for b in (*arm["spine"][1:], *arm["bones"], arm["hand"])] != [*arm["spine"], *arm["bones"]]:
@@ -412,6 +416,7 @@ def solve(data, local, bind):
         rot["root"] = mul(turn, bind["root"][1])
         targets = {"root": add(bind["root"][0], travel if mode == "travel" else ZERO),
                    "pelvis": add(travel, add(bind["pelvis"][0], (0., 0., (xyz[2]+ref["LeftFoot"][2]-7.5)*ratio)))}
+        targets["pelvis"] = add(targets["pelvis"], sub(apply(hips, apart), apart))
         world = {None: (ZERO, IDENTITY)}
         for name, (parent, p, q) in local.items():
             origin, rotation = world[parent]

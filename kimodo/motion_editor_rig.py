@@ -370,6 +370,13 @@ def retarget(data, sk, rig, samples, *, source=None):
     if rig["rootMotion"] == "inPlace":
         delta = (delta @ up)[:, None] * up
 
+    if all(side+"upperleg" in role for role in (src, dst) for side in SIDES):
+        # The hips joint lies elsewhere between the legs than the one of the master. A body that turns, leans or rolls does
+        # so about its hips, so it is they that have to be in place.
+        between = lambda x, at: (x[at["leftupperleg"]]+x[at["rightupperleg"]])/2-x[at["hips"]]  # noqa: E731
+        apart = change @ between(rest, src)*ratio-between(p, dst)
+        shift = (change @ world[:, src["hips"]] @ change.T-np.eye(3)) @ apart
+        delta += (shift @ up)[:, None]*up if rig["rootMotion"] == "inPlace" else shift
     targets = {dst[role]: role for role in common}
     poses, tracks = {}, {}
     for i, role in targets.items():

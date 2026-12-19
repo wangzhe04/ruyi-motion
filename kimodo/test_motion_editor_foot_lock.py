@@ -23,7 +23,7 @@ class FootLock(unittest.TestCase):
         self.actor = target(self.sk)
         self.actor["footLock"] = True
         self.ids = rig.indices(self.actor["names"], self.actor["parents"], self.actor["mapping"])
-        self.actor["positions"][self.ids["rightupperleg"]][0] -= .04
+        self.actor["positions"][self.ids["rightupperleg"]][0] -= .08
         n = 41
         rotations = np.tile(np.eye(3), (n, len(self.sk["names"]), 1, 1))
         rotations[:, 0] = Rotation.from_euler("y", np.linspace(0, 42, n)[:, None], degrees=True).as_matrix()
@@ -98,7 +98,7 @@ class FootLock(unittest.TestCase):
         self.assertIsNone(self.corrected()["footLock"]["beforeDriftMetres"])
         self.data["foot_contacts"] = np.zeros((41, 4))
         self.data["foot_contacts"][:28, 2] = 1
-        self.actor["positions"][self.ids["rightupperleg"]][0] += .04
+        self.actor["positions"][self.ids["rightupperleg"]][0] += .08
         result = self.corrected()
         self.assertEqual(result["footLock"]["reason"], "no_extra_drift")
         self.assertEqual(result["tracks"], self.plain()["tracks"])

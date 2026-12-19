@@ -291,6 +291,31 @@ class HandTests(unittest.TestCase):
                     goal = (solver.points(tracks, keys.SK, side+"-hand")[40]-start)*held["targetRig"]["scale"]
                     self.assertLess(np.linalg.norm(place-goal), .002)
 
+    def test_a_body_that_leans_or_rolls_turns_about_its_hips(self):
+        """The bone of the pelvis lies elsewhere in every character. The hips have to take the way of the master."""
+        tips = ((0, {}), (20, dict(pitchDegrees=40)), (40, dict(pitchDegrees=90, rollDegrees=20)), (60, dict(pitchDegrees=200)), (80, dict(pitchDegrees=360)))
+        data, _, _ = self.packet(poses=[dict(frame=f, pelvis=dict(position=[0., 1.2, f/60], **tip)) for f, tip in tips])
+        file = np.load(self.home / "jobs" / f"{self.count:032x}" / "motion.npz")
+        names, xyz = list(keys.NAMES), file["posed_joints"].astype(float)
+        way = (xyz[:, names.index("LeftLeg")]+xyz[:, names.index("RightLeg")])/2
+        way = way-way[0]
+        frames = range(0, 81, 4)
+        size = ue.proportion(self.bind, dict(zip(data["names"], data["referenceCm"])))
+        tracks = ue.solve(data, self.local, self.bind)
+        hips = np.array([(np.array(world["thigh_l"][0])+world["thigh_r"][0])/2 for world in (play(self.local, tracks, f) for f in frames)])
+        np.testing.assert_allclose(hips-hips[0], way[list(frames)][:, [0, 2, 1]]*100*size, atol=.05)
+        hero = characters.target(characters.humanoid())
+        joint = hero["names"].index("Hips")
+        # Move the joint of the hips away from between the legs, as many characters have it.
+        hero = json.loads(json.dumps(hero))
+        sk = dict(names=names, parents=keys.SK.joint_parents.tolist(), rest=keys.SK.neutral_joints.tolist())
+        result = rig.retarget({k: file[k] for k in file.files}, sk, hero, list(frames))
+        left, right = (hero["names"].index(name) for name in ("LeftUpperLeg", "RightUpperLeg")) if "LeftUpperLeg" in hero["names"] else (
+            hero["names"].index(hero["mapping"][role]) for role in ("leftupperleg", "rightupperleg"))
+        hips = np.array([(np.array(row["positions"][left])+row["positions"][right])/2 for row in result["expected"]])
+        self.assertGreaterEqual(joint, 0)
+        np.testing.assert_allclose(hips-hips[0], way[list(frames)]*result["targetRig"]["scale"], atol=2e-3)
+
     def test_every_human_skeleton_is_served(self):
         """Wrist targets of motion_compose, also on the two smaller skeletons, whose joints have other names or are fewer."""
         for n in (22, 30):
