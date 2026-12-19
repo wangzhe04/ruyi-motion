@@ -52,6 +52,8 @@ SPACE = dict(type="string", maxLength=32, description="world (default), pelvis, 
 TIPS = -60, 75
 SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). Default 0 is natural, "
                  "also after a key with another value: repeat it to keep the turn.")
+KNEE = dict(SWIVEL, description="Turn the knee outwards (+) or inwards (-). A written number, 0 too, is kept, also on the way to a next "
+                                "key that has one. Left out, the knee points as with 0 and goes along by up to 40 degrees with a foot turned far out.")
 # One number bends a whole finger. Three are its knuckle, middle and end joint, for the thumb its base, middle and end.
 CURL = dict(anyOf=[_number(-.3, 1), dict(type="array", minItems=3, maxItems=3, items=_number(-.3, 1))])
 HAND = _object(
@@ -71,7 +73,7 @@ HAND = _object(
     relax=dict(type="boolean", const=True, description="Let go. The arm returns to the body."))
 FOOT = _object(
     description="position is the sole under the ankle. On the ground its y equals groundMetres.",
-    position=XYZ, space=SPACE, swivelDegrees=SWIVEL,
+    position=XYZ, space=SPACE, swivelDegrees=KNEE,
     yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Default follows the pelvis."),
     pitchDegrees=_number(-180, 180, description="+ raises the heel, - raises the toes, -60 to 75. A held "
                          "foot turns over its ball or heel, which stays in place. In pelvis or chest space any angle: 0 is the foot of a standing body, -90 the toes up along straight legs held "
@@ -508,13 +510,19 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None):
     tangles, peaks = motion_readback.tangled(
         tracks, sk, planned=[(g["startFrame"], g["endFrame"]) for g in args.get("gait", ())],
         before=None if old is None else old["posed_joints"], **sized(motion_readback.tangled, args))
+    planned = [(g["startFrame"], g["endFrame"]) for g in args.get("gait", ())]
+    bodily, odd = motion_readback.bodily(tracks, sk, planned=planned, before=old, **sized(motion_readback.bodily, args))
+    crossed = motion_readback.crossed(tracks, sk, planned=planned, before=old)
+    # The same crossing is told once.
+    tangles = [text for text, peak in zip(tangles, peaks) if not (
+        text.count(" thigh")+text.count(" shin")+text.count(" foot") > 1 and any(row["startFrame"] <= peak < row["endFrame"] for row in crossed))]
     deep, spots = motion_readback.pressed(tracks, sk, scale=size, before=old)
     sunk, low = motion_readback.grounded(tracks, sk, before=old, ground=asked.get("groundMetres", 0.),
                                          **sized(motion_readback.grounded, args))
     # What the skin itself says about a hand or forearm replaces the estimate.
     warnings = warnings+deep+[text for text in tangles if not any(text.split(" is ")[0] == more.split(" is ")[0] and "the torso" in text for more in deep)]
-    warnings = warnings+sunk
-    keys["reviewFrames"] = sorted({*keys["reviewFrames"], *peaks, *spots, *low})
+    warnings = warnings+sunk+bodily
+    keys["reviewFrames"] = sorted({*keys["reviewFrames"], *peaks, *spots, *low, *odd})
     notes, beat = motion_readback.acting(tracks, sk, **sized(motion_readback.acting, args))
     notes = notes+motion_readback.jumps(tracks, sk, asked, **sized(motion_readback.jumps, asked))
     if beat:

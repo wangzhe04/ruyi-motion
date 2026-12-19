@@ -1,12 +1,16 @@
 """Key poses to a SOMA 77 clip: monotone curves, two-bone IK, contacts. Y up, +Z forward, +X left, metres."""
+from copy import copy
 from functools import lru_cache
+import hashlib
+import json
 import math
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from compose import FPS, load_clip, promote, skeleton
-from motion_edit import _swing, _unit, edited_indices
+from motion_edit import _swing, _unit, edited_indices, pronate, roll
+import motion_readback
 import motion_surface
 from motion_keys import DIGITS, LIMBS, PIN, SCHEMA_ID, TARGET, implied, shared, sound, supports
 from motion_quality import contact_mask, pose_tracks
@@ -46,6 +50,19 @@ SURFACE = 12                                  # rounds in which a hand finds its
 # all, degrees between the pelvis and a planted foot, degrees a palm may face away, height that still is the floor.
 SNAP, RUN, SPRINT, TWIST, PALM, FLOOR = 45., 3., 10., 75., 60., .05
 NECK_YAW, NECK_PITCH, WRIST = 78., 55., 15.
+# Degrees that a forearm turns about itself, and how far an elbow may then seem to bend sideways.
+PRONE, ASIDE = 85., 6.
+# Degrees that a foot turns about its shin before the knee goes along, that a bent knee turns about the shin, and the farthest that
+# the solver swings a knee by itself.
+SPLAY, SCREW, OUT = 35., 15., 40.
+AT_EASE = 15.                                 # what an ankle does without any help
+HIP = 55.                                     # degrees that a thigh turns about itself on film, the most that a knee may ask of it
+AROUND, AWAY = .14, 8                         # metres that a foot in the air goes around the other leg, frames to get there
+GIVE = .003                                   # metres that such a change may cost in reach or in an obstacle
+SEEN = .01                                     # metres of one leg in the other that nobody sees
+KNEE = .05                                     # radius of a knee
+FOOT = .3                                     # metres beyond the ankle in which a leg can touch anything, with room to spare
+PARTED = {}                                   # the legs of the last request, kept apart
 BODY = [j for j in range(77) if not any(j in SIDES[side]["fingers"] for side in SIDES)]
 
 
@@ -434,6 +451,13 @@ class Limb:
         self.bend = _unit(bend, self.natural(self.axis))
         self.swivel = signed(self.axis, self.natural(self.axis), self.bend)
 
+    def at(self, span):
+        """The same limb in these frames only."""
+        part = copy(self)
+        for name in ("parent", "origin", "field", "lead", "top", "mid", "a", "b", "end", "axis", "bend", "swivel"):
+            setattr(part, name, getattr(self, name)[span])
+        return part
+
     @staticmethod
     def across(v, axis):
         return v-axis*np.sum(v*axis, axis=-1, keepdims=True)
@@ -489,6 +513,16 @@ def angles(rotations):
     return np.degrees(np.linalg.norm(vector(inv(rotations[:-1]) @ rotations[1:]), axis=-1))
 
 
+def legs_deep(left, right):
+    """How deep one leg is in the other in every frame."""
+    return np.maximum(0., motion_readback.legs_inside(left, right).max(axis=(1, 2)))
+
+
+def smooth(values, mode="edge", **ends):
+    """Over eleven frames, so that what is asked for in one frame does not jump."""
+    return np.convolve(np.pad(values, 5, mode=mode, **ends), np.r_[1.:7., 5.:0.:-1.]/36., mode="valid")
+
+
 def yielding(size, limit):
     """Share of a correction that stays within limit, and lets go where its direction becomes ambiguous."""
     return np.minimum(1., limit/np.maximum(size, 1e-9))*ease((np.pi-size)/(np.pi/3))
@@ -524,6 +558,7 @@ class State:
     def __init__(self, point=None, rotation=None, swivel=None, palm=None, fixed="", free=False, body=False, swings=False, wrist=(0., 0.)):
         self.point, self.rotation, self.swivel, self.wrist = point, rotation, swivel, wrist
         self.palm, self.fixed, self.free, self.body, self.swings, self.tips = palm, fixed, free, body, swings, False
+        self.loose = 1.                           # 0 where the request says how the knee turns, 1 where it leaves that open.
 
 
 # ---------------------------------------------------------------- solver
@@ -546,6 +581,7 @@ class Solver:
                            endFrame=c["endFrame"], toleranceMetres=c.get("toleranceMetres", PIN), declared="contact")
                       for c in args.get("contacts", ())]
         self.clamps, self.presets, self.gaits, self.rolls, self.surfaced = {}, {}, args.get("gait", ()), {}, {}
+        self.loose = {}                           # How open the request leaves each knee, over time.
         for i, row in enumerate(args["poses"]):
             pose = row.get("pose")
             if pose is None and i == 0 and not self.based:
@@ -916,6 +952,7 @@ class Solver:
                           np.tile(palm, (self.n, 1)), row["object"], wrist=seen[4][at] if len(seen) > 4 else (0., 0.))
             if joint.endswith("foot"):
                 state.at, state.stands = at, self.standing(point, rotation[at], row["object"])
+                state.loose = self.loose[joint.split("-")[0]][at]
             return state
         pending = []
         for row in self.windows(joint):
@@ -952,6 +989,8 @@ class Solver:
             inside = [f for f in sorted(original) if a <= f <= b and not original[f][0].free]
             if len(inside) > 1:
                 state.swivel = seen[2][np.clip(np.arange(self.n), inside[0], inside[-1])]
+                if joint.endswith("foot"):
+                    state.loose = self.loose[joint.split("-")[0]][np.clip(np.arange(self.n), inside[0], inside[-1])]
                 if len(seen) > 4:
                     state.wrist = seen[4][np.clip(np.arange(self.n), inside[0], inside[-1])]
             met = [g for g in self.gaits if g["startFrame"] < b and a < g["endFrame"]] if joint.endswith("foot") else ()
@@ -1042,7 +1081,9 @@ class Solver:
         x, low, z, yaw, roll = journey["feet"][joint.split("-")[0]][-1]
         at, turned, space = journey["endFrame"], body(yaw, roll), self.space(name)
         turned = np.tile(turned, (self.n, 1, 1)) if space is None else space[0] @ (space[0][at].T @ turned)
-        return State(self.place(name, self.local(name, np.array([x, low, z]), at)), turned, state.swivel, fixed=name)
+        there = State(self.place(name, self.local(name, np.array([x, low, z]), at)), turned, state.swivel, fixed=name)
+        there.loose = state.loose
+        return there
 
     def legs(self):
         poses = self.args["poses"]
@@ -1066,10 +1107,16 @@ class Solver:
         for side, (keys, free) in plans.items():
             plans[side] = self.foot_contacts(side, keys, free), free
         self.step(plans)
+        self.leg_keys = {side: keys for side, (keys, _) in plans.items()}
+        self.loose = {side: np.ones(self.n) for side in plans}
         still = np.zeros(self.n), np.zeros(self.n)
         plans = {side: self.foot_track(side, keys, free) if keys or self.flights
                  else (free.point, free.rotation, free.swivel, *still) for side, (keys, free) in plans.items()}
         self.drop(plans)
+        if not self.based:
+            self.wished = dict(plans)                 # Every change of these legs is held against what the request alone gives.
+            self.follow_feet(plans)
+            self.part_legs(plans)
         for side, (point, turned, swivel, grip, pitch) in plans.items():
             hip, knee, ankle = SIDES[side]["leg"]
             active = (grip > 1e-9) | self.moved if self.based else np.ones(self.n, bool)
@@ -1087,11 +1134,286 @@ class Solver:
             self.r[active, hip] = (inv(self.r[:, 0]) @ top)[active]
             self.r[active, knee] = (inv(top) @ mid)[active]
             self.r[active, ankle] = (inv(mid) @ turned)[active]
+            if not self.based:
+                self.screw(side)
             toe = SIDES[side]["toe"]
-            bent, most = active & (pitch > .5), np.full(self.n, 68.)
-            for a, b, _ in self.rolls.get(side+"-foot", ()):
-                most[a:b] = 75.                      # Toes that carry the body stay flat on the floor.
-            self.r[bent, toe] = matrix(np.radians(np.minimum(pitch, most))[:, None]*[-1., 0., 0.])[bent] @ self.r[bent, toe]
+            bent = active & (pitch > .5)
+            self.r[bent, toe] = self.flat_toes(side, pitch)[bent] @ self.r[bent, toe]
+
+    def flat_toes(self, side, pitch, span=slice(None)):
+        """How the toes turn against a raised heel, in these frames."""
+        most = np.full(self.n, 68.)
+        for a, b, _ in self.rolls.get(side+"-foot", ()):
+            most[a:b] = 75.                      # Toes that carry the body stay flat on the floor.
+        return matrix(np.radians(np.clip(pitch, 0., most)[span])[:, None]*[-1., 0., 0.])
+
+    def screw(self, side):
+        """A bent knee takes some of the turn of the foot about the shin. No joint changes its place."""
+        _, knee, ankle = SIDES[side]["leg"]
+        along = self.rest[ankle]/np.linalg.norm(self.rest[ankle])
+        bent = np.degrees(np.arccos(np.clip(self.r[:, knee] @ along @ along, -1., 1.)))
+        most = np.radians(SCREW)*ease(bent/60.)
+        wrung, ease_at = np.unwrap(roll(self.r[:, ankle], along)), np.radians(AT_EASE)
+        share = np.clip(wrung-np.clip(wrung, -ease_at, ease_at), -most, most)
+        self.r[:, knee], self.r[:, ankle] = pronate(self.r[:, knee], self.r[:, ankle], along, share)
+
+    def own_choice(self, side, point=None):
+        """0 where the request itself decides about a knee, 1 where it is the solver's. The same for the foot if its track is given:
+        that is also decided where it stands. It changes over some frames, so that no limb jumps where the choice begins or ends."""
+        if point is None:
+            room, near = self.loose[side].copy(), 8.
+            for journey in self.gaits:
+                # Planned steps turn the knees themselves. They take over while the first foot leaves, until the last one lands.
+                a, b = journey["startFrame"], journey["endFrame"]
+                room = np.minimum(room, 1.-np.clip(np.minimum(self.t-a, b-self.t)/12., 0., 1.))
+        else:
+            slow = np.linalg.norm(np.gradient(point, axis=0), axis=1)*FPS < .1
+            room, near = np.ones(self.n), 4.
+            room[[0, -1, *self.leg_keys[side], *(row["frame"] for row in self.args["poses"] if side+"Foot" in row),
+                  *(f for flight in self.flights for f in flight), *np.flatnonzero(slow)]] = 0.
+            for row in (*self.windows(side+"-foot"), *self.gaits):
+                room[row["startFrame"]:row["endFrame"]+1] = 0.
+        room = np.minimum.accumulate(room-self.t/near)+self.t/near
+        return ease(np.minimum.accumulate((room+self.t/near)[::-1])[::-1]-self.t/near)
+
+    def follow_feet(self, plans):
+        """A foot cannot turn far about its shin. Where a key turns it out and says nothing about the knee, the knee goes along."""
+        for side, (point, turned, swivel, grip, pitch) in plans.items():
+            room, target, out = self.own_choice(side), point.copy(), np.zeros(self.n)
+            target[:, 1] += foot_height(turned, pitch)
+            limb, (_, knee, ankle) = self.limb_leg(side, self.base_r, self.r[:, 0], self.p), SIDES[side]["leg"]
+            along = self.rest[ankle]/np.linalg.norm(self.rest[ankle])
+            for _ in range(4):
+                top, mid, end, _ = limb.solve(target, swivel+out*room, 1.)
+                wrung = np.unwrap(roll(inv(mid) @ turned, along))
+                left = wrung-np.clip(wrung, -np.radians(SPLAY), np.radians(SPLAY))
+                if np.abs(left*room).max() < .01:
+                    break
+                # The knee swings about the line from hip to ankle, the foot turns about the shin.
+                shin = apply(mid, along)
+                gain = np.sum(_unit(end-limb.origin, shin)*shin, axis=1)
+                out = np.clip(out+left/np.maximum(gain, .5), -np.radians(OUT), np.radians(OUT))
+            # Ends that are alike stay alike, so that a loop has no seam.
+            out = np.clip(smooth(out, mode="reflect", reflect_type="odd"), -np.radians(OUT), np.radians(OUT))*room
+            for a, b, _ in ranges(np.abs(out), 1e-4):
+                out[a:b] *= self.leeway(plans, side, limb, slice(a, b), out[a:b])
+            if np.abs(out).max() > 0:
+                plans[side] = point, turned, swivel+out, grip, pitch
+
+    def leeway(self, plans, side, limb, span, out):
+        """Which share of a swing the rest of the scene leaves a knee: seat, door, floor, the other leg, and as far as a hip turns."""
+        shares, count, frames = np.array([0., .1, .25, .4, .55, .7, .85, 1.]), len(out), np.arange(self.n)[span]
+        part, other = limb.at(span), "right" if side == "left" else "left"
+        boxes, beside = self.near_boxes(part, span), self.limb_leg(other, self.base_r, self.r[:, 0], self.p).at(span)
+        first, there, now = (self.leg_pieces(who, leg, plan, span) for who, leg, plan in (
+            (side, part, self.wished[side]), (other, beside, self.wished[other]), (other, beside, plans[other])))
+        walls, apart = self.in_boxes(first[4], boxes), legs_deep(first[0], there[0])
+
+        def fits(share):
+            each = np.tile(frames, len(share))
+            found = self.leg_pieces(side, limb.at(each), self.wished[side], each, (share*out).ravel())
+            return np.array([self.no_worse(first, walls, leg, self.in_boxes(leg[4], boxes)) & (
+                legs_deep(leg[0], now[0]) <= np.maximum(apart, SEEN)) for leg in zip(*(np.split(row, len(share)) for row in found))])
+        # The largest share up to which all fit.
+        most = np.max(shares[:, None]*np.logical_and.accumulate(fits(shares[:, None]), axis=0), axis=0)
+        # Less also a few frames before and after, and never more than what fits.
+        low = np.pad(most, 5, mode="edge")
+        share = smooth(np.lib.stride_tricks.sliding_window_view(low, 11).min(axis=1))
+        while not fits(share[None]).all():
+            if share.max() < .05:
+                return np.zeros(count)
+            share = .7*share
+        return share
+
+    def no_worse(self, first, walls, found, now):
+        """Frames in which a changed leg reaches as far as the one that was asked for, stays as far out of obstacles and off the floor, and
+        turns its hip no farther than people do. A few millimetres may go, but never so many that a check fails for them."""
+        def most(before, limit):
+            return np.maximum(before, np.minimum(before+GIVE, limit/self.size-.0005))
+        before, after = first[4][:, 1, 1], found[4][:, 1, 1]
+        return ((found[1] <= most(first[1], TARGET)) & (now <= most(walls, motion_readback._TOUCH)).all(axis=(0, 2))
+                & (found[3] <= np.maximum(first[3], np.radians(HIP))+1e-6) & (after >= np.minimum(before, self.ground+KNEE)-1e-6))
+
+    def leg_pieces(self, side, limb, plan, span, aside=0., away=0.):
+        """The round pieces of one leg in these frames, how short it falls of its place, how far the foot turns about the shin and the
+        thigh about itself, and its joints. The knee may swing aside of the plan, and the foot go away from it."""
+        (_, knee, ankle), toe = SIDES[side]["leg"], SIDES[side]["toe"]
+        point, turned, swivel, _, pitch = (track[span] for track in plan)
+        target = point+away
+        target[:, 1] += foot_height(turned, pitch)
+        top, mid, end, short = limb.solve(target, swivel+aside, 1.)
+        middle, toes = limb.origin+apply(top, self.rest[knee]), turned @ self.flat_toes(side, plan[4], span) @ self.r[span, toe]
+        ball = end+apply(turned, self.rest[toe])
+        pieces = motion_readback.leg_points(limb.origin, middle, end, turned, ball, toes)
+        about = lambda turns, joint: np.abs(roll(turns, self.rest[joint]/np.linalg.norm(self.rest[joint])))  # noqa: E731
+        return (pieces, short, about(inv(mid) @ turned, ankle), about(inv(self.r[span, 0]) @ top, knee),
+                np.stack((limb.origin, middle, end, ball), axis=1))
+
+    def near_boxes(self, limb, span):
+        """The obstacles that this leg can touch in these frames: corners, and how the object that carries them moves."""
+        rows = []
+        for box in self.args.get("obstacles", ()):
+            low, high = np.array(box["boxMin"])/self.size, np.array(box["boxMax"])/self.size
+            turned, at = self.objects[box["object"]] if "object" in box else (None, None)
+            move = None if turned is None else (inv(turned[span]), at[span], at[0])
+            hip = limb.origin if move is None else apply(move[0], limb.origin-move[1])+move[2]
+            if (np.linalg.norm(np.maximum(np.maximum(low-hip, hip-high), 0.), axis=1) < limb.full+FOOT).any():
+                rows.append((low, high, move))
+        return rows
+
+    def in_boxes(self, joints, boxes):
+        """How deep every place of a leg is in every one of these obstacles, (boxes, frames, places), where the report measures it too.
+        The deepest place alone would hide another."""
+        rows, places = [], motion_readback.leg_lines(*joints.transpose(1, 0, 2)) if boxes else None
+        for low, high, move in boxes:
+            p = places if move is None else apply(move[0][:, None], places-move[1][:, None])+move[2]
+            outside = np.linalg.norm(np.maximum(np.maximum(low-p, p-high), 0.), axis=-1)
+            inside = np.minimum(p-low, high-p).min(axis=-1)
+            rows.append(np.maximum(0., motion_readback.LEG_LINES+np.where(inside > 0, inside, -outside)))
+        return np.array(rows) if rows else np.zeros((1, 1, 1))
+
+    def part_legs(self, plans):
+        """Keep the legs out of each other where the request leaves it open: a knee swings aside, a foot in the air goes around.
+
+        What a key or a contact names stays. Legs that cross there are left to the report.
+        """
+        room = {side: (self.own_choice(side), self.own_choice(side, plans[side][0])) for side in plans}
+        # The report asks for the same legs again. The answer depends on nothing but this, so it is looked up.
+        known = hashlib.sha256(json.dumps([self.args.get("obstacles"), list(self.objects), self.size, self.ground,
+                                           [(g["startFrame"], g["endFrame"]) for g in self.gaits],
+                                           [[a, b] for side in SIDES for a, b, _ in self.rolls.get(side+"-foot", ())]]).encode())
+        for track in (self.p, self.r, self.base_r, *(part for pair in self.objects.values() for part in pair),
+                      *(part for side in SIDES for part in (*self.wished[side], *plans[side], *room[side]))):
+            known.update(np.ascontiguousarray(track).tobytes())
+        found = PARTED.get(known.digest())
+        if found is None:
+            found = self.parted(dict(plans), room)
+            PARTED.clear()
+            PARTED[known.digest()] = found
+        plans.update(found)
+
+    def parted(self, plans, room):
+        limbs = {side: self.limb_leg(side, self.base_r, self.r[:, 0], self.p) for side in plans}
+        everywhere, changed = slice(0, self.n), None
+        for _ in range(2):
+            left, right = (self.leg_pieces(side, limbs[side], plans[side], everywhere)[0] for side in SIDES)
+            deep = legs_deep(left, right)
+            for journey in self.gaits:
+                deep[journey["startFrame"]:journey["endFrame"]+1] = 0.           # Planned steps keep their legs apart themselves.
+            spans = []
+            for a, b, _ in ranges(deep, .003):
+                if spans and a-spans[-1][1] <= 4:
+                    spans[-1][1] = b
+                else:
+                    spans.append([a, b])
+            before, changed = changed, np.zeros(self.n, int)
+            for a, b in spans:
+                near = slice(max(0, a-AWAY), b+AWAY)
+                # The second time only what a neighbour has changed as well.
+                if (before is None or before[near].max() > 1) and self.go_around(plans, limbs, room, a, b):
+                    changed[near] += 1
+            if changed.max() < 2:
+                break
+        self.close(plans, limbs, room)
+        return plans
+
+    def close(self, plans, limbs, room):
+        """Where the legs of a request end as they begin, they still do with everything that was changed: a loop has no seam."""
+        wished = {side: self.leg_pieces(side, limbs[side], self.wished[side], slice(0, self.n)) for side in SIDES}
+        ends = [apply(inv(self.r[[0, -1], 0])[:, None], leg[4][[0, -1]]-self.p[[0, -1], None]) for leg in wished.values()]
+        if self.n < 2*AWAY or max(np.abs(first-last).max() for first, last in ends) > 1e-3:
+            return
+        apart, fade = np.maximum(legs_deep(wished["left"][0], wished["right"][0]), SEEN), ease(1.-self.t/AWAY)
+        for side, other in (("left", "right"), ("right", "left")):
+            (point, turned, swivel, grip, pitch), knee = plans[side], room[side][0]
+            gap = np.diff((swivel-self.wished[side][2])[[0, -1]])[0]
+            if abs(gap) < 1e-4 or min(knee[0], knee[-1]) < .999:
+                continue
+            trial = point, turned, swivel+.5*gap*(fade-fade[::-1])*knee, grip, pitch
+            found, beside = (self.leg_pieces(who, limbs[who], plan, slice(0, self.n)) for who, plan in ((side, trial), (other, plans[other])))
+            boxes = self.near_boxes(limbs[side], slice(0, self.n))
+            if (self.no_worse(wished[side], self.in_boxes(wished[side][4], boxes), found, self.in_boxes(found[4], boxes))
+                    & (legs_deep(found[0], beside[0]) <= apart)).all():
+                plans[side] = trial
+
+    def go_around(self, plans, limbs, room, a, b):
+        """Try small turns of both knees and small detours of both feet for one crossing, and keep what parts the legs best."""
+        span = slice(max(0, a-AWAY), min(self.n, b+AWAY))
+        t = self.t[span]
+        shape = ease((t-a+AWAY)/AWAY)*ease((b-1+AWAY-t)/AWAY)
+        room = {side: [part[span]*shape for part in parts] for side, parts in room.items()}
+        boxes, seen, frames = {side: self.near_boxes(limb.at(span), span) for side, limb in limbs.items()}, {}, np.arange(self.n)[span]
+
+        def look(side, changes):
+            """What these changes make of one leg. All at once, because one by one takes much longer."""
+            changes = [change for change in changes if (side, *change) not in seen]
+            if changes:
+                each, ways = np.tile(frames, len(changes)), [total(side, change) for change in changes]
+                found = self.leg_pieces(side, limbs[side].at(each), self.wished[side], each, *(np.concatenate(part) for part in zip(*ways)))
+                for change, *leg in zip(changes, *(np.split(part, len(changes)) for part in found)):
+                    seen[side, *change] = leg, self.no_worse(*first[side], leg, self.in_boxes(leg[4], boxes[side])).all()
+
+        def total(side, change):
+            """How far this takes a knee and a foot from what was asked, together with all that came before. That has its limits."""
+            (knee, foot), was, plan = room[side], self.wished[side], plans[side]
+            return (np.clip(plan[2][span]-was[2][span]+change[0]*knee, -most[0], most[0]),
+                    np.clip(plan[0][span]-was[0][span]+change[1:]*foot[:, None], -most[1:], most[1:]))
+        most = np.array([np.radians(OUT), AROUND, AROUND, AROUND])
+        asked = {side: self.leg_pieces(side, limbs[side].at(span), self.wished[side], span) for side in SIDES}
+        first = {side: (asked[side], self.in_boxes(asked[side][4], boxes[side])) for side in SIDES}
+        apart = np.maximum(legs_deep(asked["left"][0], asked["right"][0]), SEEN)
+        now = {side: np.zeros(4) for side in SIDES}
+        for side in SIDES:
+            look(side, [now[side]])
+        begin = legs = {side: seen[side, *now[side]] for side in SIDES}
+
+        def cost(legs, now):
+            """Centimetres of legs in each other, squared, against how far they go out of their way and turn an ankle."""
+            if not all(fits for _, fits in legs.values()):
+                return math.inf
+            deep = legs_deep(legs["left"][0][0], legs["right"][0][0])
+            if (deep > apart).any():
+                return math.inf
+            value = np.sum((deep/.01)**2)
+            for side in SIDES:
+                value += (now[side][0]/np.radians(15.))**2+2.*np.sum((now[side][1:]/.05)**2)
+                value += np.sum((np.maximum(0., legs[side][0][2]-np.maximum(begin[side][0][2], np.radians(SPLAY)))/np.radians(20.))**2)
+            return value
+        start = best = cost(legs, now)
+        ways = [(side, k) for side in SIDES for k in range(4) if room[side][min(k, 1)].max() > .05]
+        step = np.array([np.radians(12.), .05, .05, .05])
+        for _ in range(40):
+            found, trials = None, []
+            for side, k in ways:
+                for way in (step[k], -step[k]):
+                    change = now[side].copy()
+                    change[k] = np.clip(change[k]+way, 0. if k == 2 else -most[k], most[k])     # Nothing goes down to the floor.
+                    if change[k] == now[side][k]:
+                        continue
+                    trials.append((side, change))
+            for side in SIDES:
+                look(side, [change for s, change in trials if s == side])
+            for side, change in trials:
+                trial = dict(legs, **{side: seen[side, *change]})
+                value = cost(trial, dict(now, **{side: change}))
+                if value < best-1e-3 and (found is None or value < found[0]):
+                    found = value, side, change, trial
+            if found:
+                best, side, change, legs = found
+                now[side] = change
+            elif step[0] < np.radians(4.):
+                break
+            else:
+                step = step/2
+        if best >= .8*start:
+            return False
+        for side in SIDES:
+            point, turned, swivel, grip, pitch = plans[side]
+            aside, away = total(side, now[side])
+            point, swivel = point.copy(), swivel.copy()
+            point[span], swivel[span] = self.wished[side][0][span]+away, self.wished[side][2][span]+aside
+            plans[side] = point, turned, swivel, grip, pitch
+        return True
 
     def limb_leg(self, side, local, rotation, origin):
         hip, knee, ankle = SIDES[side]["leg"]
@@ -1114,8 +1436,10 @@ class Solver:
                 turned = self.lean[frame] @ turned
             space = self.space(name)
             turned = np.tile(turned, (self.n, 1, 1)) if space is None else space[0] @ (space[0][frame].T @ turned)
-            return State(point, turned, np.full(self.n, -s*np.radians(spec.get("swivelDegrees", 0.))),
-                         body=name in ("pelvis", "chest"))
+            state = State(point, turned, np.full(self.n, -s*np.radians(spec.get("swivelDegrees", 0.))),
+                          body=name in ("pelvis", "chest"))
+            state.loose = 0. if "swivelDegrees" in spec else 1.
+            return state
         legs = i in self.sourced and self.covers(i, SIDES[side]["leg"][0])
         if i in self.presets or not (i or self.based or legs):
             # Without a base, a first pose that says nothing about the legs stands.
@@ -1139,7 +1463,9 @@ class Solver:
                 point[1] = self.ground
             limb = self.limb_leg(side, np.tile(local, (self.n, 1, 1, 1)), np.tile(root, (self.n, 1, 1)),
                                  np.zeros((self.n, 3)))
-            return State(np.tile(point, (self.n, 1)), np.tile(turned[0], (self.n, 1, 1)), limb.swivel)
+            state = State(np.tile(point, (self.n, 1)), np.tile(turned[0], (self.n, 1, 1)), limb.swivel)
+            state.loose = 0.
+            return state
         return None
 
     def step(self, plans):
@@ -1216,7 +1542,9 @@ class Solver:
             point, rotation = self.carried(state, frame, np.array([to]))
             if level:
                 point[0, 1] = state.point[frame, 1]
-            return State(np.tile(point, (self.n, 1)), np.tile(rotation, (self.n, 1, 1)), state.swivel)
+            there = State(np.tile(point, (self.n, 1)), np.tile(rotation, (self.n, 1, 1)), state.swivel)
+            there.loose = state.loose
+            return there
         for a, b in self.flights:
             # The fade to and from the base belongs on the ground.
             for frame in [f for f, state in zip(frames, states) if a < f < b and state.free]:
@@ -1244,7 +1572,13 @@ class Solver:
             elif a in frames and (goal is None or goal.free):
                 # Nothing says where this foot lands, so it comes down as it took off.
                 state = states[frames.index(a)]
-                put(b, state if state.body else place(state, a, b, level=True))
+                there = state if state.body else place(state, a, b, level=True)
+                flying = [s for f, s in zip(frames, states) if a < f < b]
+                if flying:
+                    # A knee that was written in the air is still not the solver's when the foot comes down.
+                    there = copy(there)
+                    there.loose = np.minimum(there.loose, flying[-1].loose)
+                put(b, there)
                 if goal:
                     margin = self.args["base"].get("blendFrames", 10)
                     back = next((f for f in range(b+margin, until+1) if near(goal, f, 0.)), None)
@@ -1260,13 +1594,14 @@ class Solver:
         points, turns = np.array([s.point for s in states]), np.array([s.rotation for s in states])
         point, i, w = self.travel(frames, points, modes, self.t)
         after = np.minimum(i+1, len(frames)-1)
-        swivels = np.array([s.swivel for s in states])
+        swivels, loose = np.array([s.swivel for s in states]), np.array([np.broadcast_to(s.loose, self.n) for s in states])
         at = np.arange(self.n)
 
         def facing(turns):
             turned = turns[i, at]
             return turned @ matrix(vector(inv(turned) @ turns[after, at])*w[:, None])
         turned, pitch = facing(turns), np.zeros(self.n)
+        self.loose[side] = loose[i, at]+(loose[after, at]-loose[i, at])*w
         air = np.zeros(len(frames), bool)
         if self.flights:
             flown, spun = points.copy(), turns.copy()
@@ -1423,6 +1758,27 @@ class Solver:
                 self.reach_hand(side, *track, self.windows(side+"-hand"))
                 self.surface(side, track, free_joints, self.on_body(keys, free, side), self.on_body(keys, free, side, loose=True))
                 self.untangle(side, asked)
+                self.unwring(side, track[3], free_joints[:, 3])
+
+    def unwring(self, side, grip, free):
+        """A wrist hardly turns about the forearm, the two bones of the forearm do. They take that part over, and a nearly straight
+        arm gives the upper arm what is too much for them. No joint changes its place and no hand its attitude.
+
+        free is the wrist of the arm that nobody moves. It keeps the roll that its clip gave it, and the two fade into each other.
+        """
+        _, upper, lower, hand = SIDES[side]["arm"]
+        active = np.flatnonzero(grip > 1e-6)
+        along, above = (self.rest[j]/np.linalg.norm(self.rest[j]) for j in (hand, lower))
+        share = np.unwrap(roll(self.r[active, hand], along))-(1.-grip[active])*roll(free[active], along)
+        self.r[active, lower], self.r[active, hand] = pronate(self.r[active, lower], self.r[active, hand], along, share)
+        turned = np.degrees(np.unwrap(roll(self.r[active, lower], along)))
+        spare = np.sign(turned)*np.maximum(0., np.abs(turned)-PRONE)*grip[active]
+        bent = np.degrees(np.arccos(np.clip(self.r[active, lower] @ along @ along, -1., 1.)))
+        # A bent elbow shows where the upper arm points, so it only gives what nobody sees.
+        most = np.degrees(np.arcsin(np.minimum(1., ASIDE/np.maximum(bent, ASIDE))))
+        spare = np.clip(spare, -most, most)
+        if np.abs(spare).max(initial=0.) > 0:
+            self.r[active, upper], self.r[active, lower] = pronate(self.r[active, upper], self.r[active, lower], above, np.radians(spare))
 
     def on_body(self, keys, free, side, loose=False):
         """How far each frame belongs to a place on the body. Near a place in the scene and near a free arm it fades out.
@@ -1501,8 +1857,6 @@ class Solver:
         left = np.maximum(0., left-np.sum(shift[busy]*away, axis=1))
         turn_by[busy] = np.clip(gain*left/(gain**2+.03**2), -.15, .15)
         # A hand whose way led through the body has farther to go around it, so it starts early and takes its time.
-        kernel = np.r_[1.:7., 5.:0.:-1.]/36.
-        smooth = lambda v: np.convolve(np.pad(v, 5, mode="edge"), kernel, mode="valid")  # noqa: E731
         return np.stack([smooth(v) for v in shift.T], axis=1), smooth(turn_by)
 
     def solved_again(self):
@@ -1909,7 +2263,12 @@ def suspicious(args, tracks, sk, trace):
         # Only the edit is judged here, not what the base already does.
         snap = np.where(snap > angles(trace["base"][0][:, BODY])+10., snap, 0.)
         speed = np.where(speed > pace(args, trace["base"][1])+.5, speed, 0.)
-    for _, _, peak in sorted(ranges(snap.max(axis=1), SNAP), key=lambda row: -snap[row[2]].max())[:3]:
+    told = []
+    for _, _, peak in sorted(ranges(snap.max(axis=1), SNAP), key=lambda row: -snap[row[2]].max()):
+        bone = int(snap[peak].argmax())
+        if len(told) == 3 or any(bone == other and abs(peak-frame) < 10 for other, frame in told):
+            continue                                   # One joint in one move is one thing to look at.
+        told.append((bone, peak))
         yield -.9, peak, (f"{sk.bone_order_names[BODY[int(snap[peak].argmax())]]} turns {snap[peak].max():.0f} degrees "
                           f"from frame {peak} to {peak+1}. Look at it. Give the move more frames or a pose between.")
     near = np.array([any(a-15 <= t <= b+15 for a, b in flights) for t in range(n)])

@@ -322,7 +322,7 @@ class IntentAudition(unittest.TestCase):
         dest = self.home/"minimal"
         dest.mkdir()
         for name in ("plugin.py", "motion_hyperlink.py", "motion_quality.py", "motion_audition.py", "models.json",
-                     "ruyi_compute.py", "motion_editor.py", "motion_reference_profile.py", "motion_carried_box.py"):
+                     "ruyi_compute.py", "motion_editor.py", "motion_child.py", "motion_reference_profile.py", "motion_carried_box.py"):
             shutil.copyfile(source/name, dest/name)
         program = """
 import sys, os

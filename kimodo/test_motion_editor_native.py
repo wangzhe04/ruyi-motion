@@ -418,7 +418,7 @@ class NativeEditors(unittest.TestCase):
             job = self.studio / "jobs" / uuid.uuid4().hex
             job.mkdir()
             args = dict(source=self.source, project=alias, expectedRevision=inspect()["revision"])
-            with patch.object(editor.subprocess, "run", side_effect=side_effect), self.assertRaises(RuntimeError):
+            with patch.object(editor.child, "run", side_effect=side_effect), self.assertRaises(RuntimeError):
                 editor.deliver(job, args, lambda _: None)
             return "Ruyi_" + job.name
 
@@ -430,13 +430,13 @@ class NativeEditors(unittest.TestCase):
         self.assertFalse(recovery.get("canVerify", False))
 
         # The real editor saves the asset, then its independent reload process is killed while running.
-        real, launches = subprocess.run, []
+        real, launches = editor.child.run, []
 
         def kill_reload(command, **options):
             launches.append(command)
             if len(launches) == 1:
                 return real(command, **options)
-            options = {k: v for k, v in options.items() if k not in ("check", "timeout")}
+            options = {k: v for k, v in options.items() if k not in ("timeout", "shared_helpers")}
             process = subprocess.Popen(command, **options)
             owner = psutil.Process(process.pid)
             while owner.is_running() and owner.memory_info().rss < 200 << 20:

@@ -19,7 +19,9 @@ import engine
 import motion_hyperlink as link
 import motion_keys
 import motion_keys_solve as solver
+import motion_readback
 import plugin
+from motion_edit import roll
 from motion_editor import source_manifest
 from motion_quality import pose_tracks
 
@@ -851,6 +853,233 @@ class GeometryTests(KeyTests):
         for frames, last, told in ((6, {}, True), (6, dict(swivelDegrees=40), False), (6, dict(swivelDegrees=0), False), (40, {}, False)):
             text = " ".join(self.author(poses=poses(frames, **last))[0]["keys"]["warnings"])
             self.assertEqual("The left knee turns back by 40 degrees between frames 0 and 6" in text, told, text)
+
+    def rolled(self, tracks, joint, end):
+        along = SK.neutral_joints.numpy()[end]-SK.neutral_joints.numpy()[int(SK.joint_parents[end])]
+        return np.degrees(roll(tracks["local_rot_mats"][:, joint].astype(float), along/np.linalg.norm(along)))
+
+    def test_a_turned_palm_turns_the_forearm_and_not_the_wrist(self):
+        result, _, tracks = self.author(frames=61, poses=[
+            {"frame": 0, "leftHand": {"relax": True}, "rightHand": {"relax": True}},
+            {"frame": 20, "leftHand": {"position": [.2, 1.1, .4], "palm": "up"}, "rightHand": {"position": [-.2, 1.1, .4], "palm": "up"}},
+            {"frame": 40, "leftHand": {"position": [.25, 1.2, .4], "palm": "outward"}, "rightHand": {"position": [-.2, 1.3, .4], "palm": "forward"}},
+            {"frame": 60, "leftHand": {"relax": True}, "rightHand": {"relax": True}}])
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+        for _, lower, hand in ARM.values():
+            self.assertLess(np.abs(self.rolled(tracks, hand, hand)[20:41]).max(), 1.)
+            forearm = self.rolled(tracks, lower, hand)
+            self.assertGreater(np.abs(forearm[20:41]).max(), 40.)
+            # It never goes round the other way.
+            self.assertLess(np.abs(np.diff(np.unwrap(forearm, period=360))).max(), 45.)
+            self.assertLess(np.abs(np.unwrap(forearm, period=360)).max(), 180.)
+
+    def test_the_knee_goes_along_with_a_foot_that_is_turned_out(self):
+        turn = lambda **more: [{"frame": 0}, {"frame": 30, "leftFoot": dict(position=[.14, .25, .25], yawDegrees=75, **more)}, {"frame": 60}]  # noqa: E731
+        free, fixed = (self.author(frames=61, poses=turn(**more)) for more in ({}, dict(swivelDegrees=0)))
+        foot, knee = LEG["left"][2], LEG["left"][1]
+        self.assertLess(np.abs(self.rolled(free[2], foot, foot)).max(), np.abs(self.rolled(fixed[2], foot, foot)).max()-15.)
+        # The foot itself is where and how it was asked for, and a knee that the request names stays.
+        np.testing.assert_allclose(free[2]["posed_joints"][:, foot], fixed[2]["posed_joints"][:, foot], atol=2e-3)
+        np.testing.assert_allclose(free[2]["global_rot_mats"][:, foot], fixed[2]["global_rot_mats"][:, foot], atol=1e-4)
+        self.assertGreater(np.linalg.norm(free[2]["posed_joints"][30, knee]-fixed[2]["posed_joints"][30, knee]), .05)
+        self.assertGreater(free[2]["posed_joints"][30, knee, 0], fixed[2]["posed_joints"][30, knee, 0])
+        # What the ankle cannot do must not go into the hip instead.
+        hip = LEG["left"][0]
+        for yaw in (75, 110):
+            poses = turn()
+            poses[1]["leftFoot"]["yawDegrees"] = yaw
+            before = [dict(p, leftFoot=dict(p["leftFoot"], swivelDegrees=0)) if "leftFoot" in p else p for p in poses]
+            now, then = (np.abs(self.rolled(self.author(frames=61, poses=p)[2], hip, knee)).max() for p in (poses, before))
+            self.assertLess(now, max(then, solver.HIP)+1.)
+
+    def knee_side(self, tracks, side):
+        """Where the knee points about the line from hip to ankle, against the front of the pelvis, in degrees."""
+        hip, knee, ankle = (tracks["posed_joints"][:, joint] for joint in LEG[side])
+        along = (ankle-hip)/np.linalg.norm(ankle-hip, axis=1, keepdims=True)
+        out, front = (v-along*(v*along).sum(axis=1, keepdims=True) for v in (knee-hip, tracks["global_rot_mats"][:, 0, :, 2]))
+        return np.degrees(np.arctan2((along*np.cross(front, out)).sum(axis=1), (front*out).sum(axis=1)))
+
+    def test_a_knee_does_not_jump_where_planned_steps_begin_or_end(self):
+        stand = lambda z: dict(position=[.14, 0, z], yawDegrees=75)  # noqa: E731
+        at = lambda frame, z, **more: dict(more, frame=frame, pelvis=dict(position=[0, .95, z]))  # noqa: E731
+        for name, poses in dict(
+                arrives=[at(0, 0, move="walk"), at(60, 1.5, leftFoot=stand(1.5)), at(120, 1.5)],
+                leaves=[at(0, 0, leftFoot=stand(0)), at(40, 0, move="walk", leftFoot=stand(0)), at(100, 1.5), at(120, 1.5)]).items():
+            with self.subTest(name):
+                turned = self.knee_side(self.author(frames=121, poses=poses)[2], "left")
+                self.assertGreater(np.ptp(turned), 30.)            # It does go along with the foot,
+                self.assertLess(np.abs(np.diff(turned)).max(), 10.)  # over several frames.
+
+    def test_a_written_knee_holds_until_the_next_key(self):
+        foot = lambda *more: dict(position=[.14, .25, .25], yawDegrees=75, **dict(more))  # noqa: E731
+        written = foot(("swivelDegrees", 0))
+        crossing = dict(position=[.3, .12, .3])
+        for name, span, poses in (
+                ("after the last key", slice(20, 61), [{"frame": 20, "leftFoot": written}]),
+                ("before the first key", slice(0, 21), [{"frame": 0, "leftFoot": written}, {"frame": 20, "leftFoot": written}, {"frame": 60, "leftFoot": foot()}]),
+                ("between two keys", slice(10, 51), [{"frame": 10, "leftFoot": written}, {"frame": 50, "leftFoot": written}, {"frame": 60, "leftFoot": foot()}]),
+                ("while legs cross", slice(0, 31), [{"frame": 0, "leftFoot": dict(position=[.09, 0, 0], swivelDegrees=0), "rightFoot": dict(position=[-.3, .12, -.3])},
+                                                    {"frame": 30, "leftFoot": dict(position=[.09, 0, 0], swivelDegrees=0), "rightFoot": crossing}])):
+            with self.subTest(name):
+                tracks = self.author(frames=61, poses=poses if poses[0]["frame"] == 0 else [{"frame": 0}, *poses])[2]
+                with patch.object(solver.Solver, "follow_feet", lambda self, plans: None), patch.object(solver.Solver, "part_legs", lambda self, plans: None):
+                    alone = self.author(frames=61, poses=poses if poses[0]["frame"] == 0 else [{"frame": 0}, *poses])[2]
+                np.testing.assert_allclose(self.knee_side(tracks, "left")[span], self.knee_side(alone, "left")[span], atol=.5)
+
+    def test_a_written_knee_counts_at_every_key_of_a_standing_foot(self):
+        def knee(*written):
+            foot = dict(position=[.14, 0, .05], yawDegrees=75)
+            return self.knee_side(self.author(frames=61, poses=[
+                dict(frame=f, support=["left-foot@a", "right-foot@b"], pelvis=dict(position=[0, .75, 0]),
+                     leftFoot=dict(foot, swivelDegrees=0) if f in written else foot) for f in (0, 30, 60)])[2], "left")
+        free, last, middle, every = knee(), knee(60), knee(30), knee(0, 30, 60)
+        self.assertGreater(np.abs(free-every).min(), 30.)
+        np.testing.assert_allclose(every, every[0], atol=.5)
+        np.testing.assert_allclose(last[:31], free[:31], atol=.5)
+        np.testing.assert_allclose(last[[60]], every[[60]], atol=.5)
+        np.testing.assert_allclose(middle[[0, 30, 60]], [free[0], every[30], free[60]], atol=.5)
+
+    def test_no_part_of_a_leg_is_hidden_by_a_deeper_one(self):
+        # The foot is in the box because the request puts it there. The knee must not follow it in.
+        poses = [{"frame": 0, "pelvis": {"position": [0, .886, 0]}},
+                 {"frame": 30, "pelvis": {"position": [0, .886, 0]}, "leftFoot": {"position": [.198, .15, .257], "yawDegrees": 71.5}}, {"frame": 60}]
+        box = [dict(name="box", boxMin=[.281, .121, .144], boxMax=[.681, .706, .515])]
+
+        def leg():
+            keys = self.author(frames=61, poses=poses, obstacles=box)[0]["keys"]
+            return {row["part"]: row["depthMetres"] for row in keys["clearance"]}
+        with patch.object(solver.Solver, "follow_feet", lambda self, plans: None):
+            before = leg()
+        after = leg()
+        self.assertIn("left-foot", before)
+        for part, depth in after.items():
+            self.assertLessEqual(depth, before.get(part, 0.)+.005, part)
+
+    def legs_alone(self, **args):
+        """The same request with the legs that it asks for and nothing of the solver's own."""
+        with patch.object(solver.Solver, "follow_feet", lambda self, plans: None), patch.object(solver.Solver, "part_legs", lambda self, plans: None):
+            return self.author(**args)
+
+    def test_a_knee_never_fails_a_check_that_passed_without_its_turn(self):
+        pose = lambda frame, pelvis, yaw=0, **more: dict(more, frame=frame, pelvis=dict(position=pelvis, yawDegrees=yaw))  # noqa: E731
+        foot = lambda place, yaw=None, **more: dict(more, position=place, **({} if yaw is None else {"yawDegrees": yaw}))  # noqa: E731
+        cases = {
+            # The upper thigh touches first.
+            "thigh": dict(frames=61, obstacles=[dict(name="b", boxMin=[.167, .173, .155], boxMax=[.217, .73, .382])], poses=[
+                pose(0, [.093, .875, .062], -40, leftFoot=foot([-.079, .308, -.201], 7.8), rightFoot=foot([.043, 0, -.063])),
+                pose(54, [.078, .86, .027], rightFoot=foot([-.243, 0, -.044], swivelDegrees=20))]),
+            # The knee goes along with the foot, then out of the way of the other leg: two small steps over the limit.
+            "two steps": dict(frames=16, obstacles=[dict(name="b", boxMin=[-.614, .35, -.01], boxMax=[-.214, .541, .396])], poses=[
+                pose(0, [-.014, .873, .032], leftFoot=foot([-.082, 0, -.011], -15.1), rightFoot=foot([.046, 0, .121], 27.4, swivelDegrees=-15)),
+                pose(3, [.018, .898, .017], leftFoot=foot([.235, .318, .05], -21.3, swivelDegrees=-15), ease="decelerate"),
+                pose(8, [.056, .882, -.094], rightFoot=foot([-.256, 0, .082], -50)),
+                pose(10, [.062, .902, -.081], -40, leftFoot=foot([.236, 0, -.168]), rightFoot=foot([.083, .301, .214]))])}
+        for name, args in cases.items():
+            with self.subTest(name):
+                before, after = self.legs_alone(**args), self.author(**args)
+                self.assertTrue(before[0]["keys"]["passed"])
+                self.assertTrue(after[0]["keys"]["passed"], after[0]["keys"]["clearance"])
+
+    def test_a_knee_that_goes_along_stays_above_the_floor(self):
+        foot = lambda place, **more: dict(more, position=place)  # noqa: E731
+        for name, args in dict(
+                side=dict(frames=61, poses=[
+                    dict(frame=0, pelvis=dict(position=[.047, .475, .086]), leftFoot=foot([.338, .173, -.053]), rightFoot=foot([-.292, .105, -.287], swivelDegrees=20)),
+                    dict(frame=52, pelvis=dict(position=[-.022, .516, -.093], yawDegrees=30), leftFoot=foot([.281, 0, .108], yawDegrees=6.7),
+                         rightFoot=foot([-.274, .221, .353], swivelDegrees=0))]),
+                # This one is low already and must not get lower.
+                low=dict(frames=16, poses=[
+                    dict(frame=0, pelvis=dict(position=[.022, .528, -.062], yawDegrees=-40), leftFoot=foot([-.012, 0, -.255], yawDegrees=34.5, pitchDegrees=-15)),
+                    dict(frame=5, pelvis=dict(position=[.08, .485, -.037]), rightFoot=foot([-.2, .125, -.022], yawDegrees=-90)),
+                    dict(frame=9, pelvis=dict(position=[.062, .492, .042], yawDegrees=-40), leftFoot=foot([.124, 0, -.215]))])).items():
+            with self.subTest(name):
+                before, after = (tracks["posed_joints"][:, [LEG[side][1] for side in LEG], 1] for *_, tracks in (self.legs_alone(**args), self.author(**args)))
+                self.assertTrue((after >= np.minimum(before, .05)-1e-3).all(), (before.min(axis=0), after.min(axis=0)))
+
+    def test_a_knee_does_not_go_into_the_other_leg(self):
+        foot = lambda place, **more: dict(more, position=place)  # noqa: E731
+        args = dict(frames=10, poses=[
+            dict(frame=0, pelvis=dict(position=[.043, .693, .033]), leftFoot=foot([-.049, 0, .199], pitchDegrees=45), rightFoot=foot([.04, .054, .245]), ease="hold"),
+            dict(frame=3, pelvis=dict(position=[.085, .645, -.089]), leftFoot=foot([.213, 0, .414], yawDegrees=-17.1), rightFoot=foot([-.15, 0, .167], swivelDegrees=-15))],
+            obstacles=[dict(name="b", boxMin=[.148, .448, -.302], boxMax=[.548, .981, .283])])
+        self.assertEqual(motion_readback.crossed(self.legs_alone(**args)[2], SK), [])
+        self.assertEqual(motion_readback.crossed(self.author(**args)[2], SK), [])
+
+    def test_all_turns_of_a_knee_together_have_one_limit(self):
+        asked = {}
+
+        def follow(self, plans, done=solver.Solver.follow_feet):
+            asked.update(plans)
+            done(self, plans)
+
+        def part(self, plans, done=solver.Solver.part_legs):
+            done(self, plans)
+            for side in plans:
+                turned.append(np.degrees(np.abs(plans[side][2]-asked[side][2]).max()))
+        foot, turned = (lambda place, yaw, **more: dict(more, position=place, yawDegrees=yaw)), []
+        with patch.object(solver.Solver, "follow_feet", follow), patch.object(solver.Solver, "part_legs", part):
+            for height in (.5, .7, .9):
+                self.author(frames=31, poses=[dict(frame=f, pelvis=dict(position=[0, height, 0]), leftFoot=foot([-.05, .1, z], 80), rightFoot=foot([.05, .1, -z], -80))
+                                              for f, z in ((0, .15), (15, 0), (30, -.15))])
+        self.assertGreater(max(turned), 20.)
+        self.assertLess(max(turned), solver.OUT+.1)
+
+    def test_a_loop_has_no_seam_where_knees_go_along(self):
+        ends = dict(pelvis=dict(position=[0, .9, 0]), leftFoot=dict(position=[-.084, .3, .28], yawDegrees=56.4), rightFoot=dict(position=[-.09, 0, 0]))
+        tracks = self.author(frames=61, poses=[dict(ends, frame=0), dict(frame=30, leftFoot=dict(position=[.3, .15, -.2], yawDegrees=20)), dict(ends, frame=60)])[2]
+        self.assertGreater(np.abs(np.diff(self.knee_side(tracks, "left"))).max(), .5)
+        self.assertLess(solver.angles(tracks["local_rot_mats"][[0, -1]]).max(), .1)
+
+    def test_a_knee_written_in_the_air_stays_the_authors_at_the_landing(self):
+        args = dict(frames=61, ballistic=[dict(startFrame=15, endFrame=33)], poses=[
+            dict(frame=0, pelvis=dict(position=[0, .75, 0])), dict(frame=15, pelvis=dict(position=[0, .95, 0])),
+            dict(frame=24, leftFoot=dict(position=[.05, .42, .05], yawDegrees=90, swivelDegrees=-15)),
+            dict(frame=33, pelvis=dict(position=[0, .95, .4])), dict(frame=50, pelvis=dict(position=[0, .8, .4]))])
+        with patch.object(solver.Solver, "part_legs", lambda self, plans: None):
+            own, alone = self.author(**args)[2], self.legs_alone(**args)[2]
+        np.testing.assert_allclose(self.knee_side(own, "left")[24:], self.knee_side(alone, "left")[24:], atol=.5)
+
+    def test_the_kept_legs_belong_to_one_request(self):
+        still, away = ([dict(frame=0, position=[0, 0, 0]), dict(frame=30, position=[0, 0, z])] for z in (.001, 3.))
+        request = lambda one, other: dict(  # noqa: E731
+            frames=31, objects=[dict(name=one, keys=still), dict(name=other, keys=away)], obstacles=[dict(name="w", object="a", boxMin=[-.6, 0, -.2], boxMax=[-.17, .4, .12])],
+            poses=[{"frame": 0, "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [-.3, .12, -.31]}},
+                   {"frame": 30, "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [.3, .12, .3]}}])
+        solver.PARTED.clear()
+        alone = self.author(**request("b", "a"))[2]["posed_joints"]
+        solver.PARTED.clear()
+        self.author(**request("a", "b"))
+        np.testing.assert_array_equal(self.author(**request("b", "a"))[2]["posed_joints"], alone)
+
+    def test_the_report_does_not_look_for_a_way_around_again(self):
+        poses = [{"frame": 0, "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [-.3, .12, -.31]}},
+                 {"frame": 30, "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [.3, .12, .3]}}]
+        with patch.object(solver.Solver, "parted", autospec=True, side_effect=solver.Solver.parted) as looked:
+            self.author(poses=poses)
+            self.assertEqual(looked.call_count, 1)
+            self.author(poses=[poses[0], dict(poses[1], rightFoot={"position": [.3, .12, .29]})])
+            self.assertEqual(looked.call_count, 2)
+        # Far obstacles are not measured.
+        far = [dict(name=f"b{k}", boxMin=[3+k, 0, 0], boxMax=[3.5+k, 1, 1]) for k in range(3)]
+        with patch.object(solver.Solver, "in_boxes", autospec=True, side_effect=solver.Solver.in_boxes) as measured:
+            self.author(poses=poses, obstacles=far)
+            self.assertTrue(measured.called)
+            self.assertFalse(any(call.args[2] for call in measured.call_args_list))
+
+    def test_a_swinging_leg_goes_around_the_standing_one(self):
+        poses = [{"frame": 0, "support": ["left-foot@a"], "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [-.3, .12, -.3]}},
+                 {"frame": 30, "support": ["left-foot@a"], "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [.3, .12, .3]}}]
+        with patch.object(solver.Solver, "part_legs", lambda self, plans: None):
+            _, _, through = self.author(poses=poses)
+        result, _, around = self.author(poses=poses)
+        depth = lambda tracks: max([row["metres"] for row in motion_readback.crossed(tracks, SK)], default=0.)  # noqa: E731
+        self.assertGreater(depth(through), .03)
+        self.assertLess(depth(around), .5*depth(through))
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+        # What the request names stays: the standing foot always, the other one at its keys.
+        for side, frames in (("left", range(31)), ("right", (0, 30))):
+            moved = solver.points(around, SK, side+"-foot")-solver.points(through, SK, side+"-foot")
+            self.assertLess(np.abs(moved[list(frames)]).max(), 1e-4, side)
 
     def test_two_feet_step_one_after_the_other(self):
         result, _, tracks = self.author(frames=41, poses=[

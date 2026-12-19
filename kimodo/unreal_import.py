@@ -760,6 +760,10 @@ def retarget(data, local, bind, skin=None, arms=None):
     for arm in arms:
         if [local[b][0] for b in (*arm["spine"][1:], *arm["bones"], arm["hand"])] != [*arm["spine"], *arm["bones"]]:
             raise ValueError("Select an Unreal 5 Manny/Quinn compatible Skeletal Mesh")
+    # The forearm of the master turns as one bone. A mesh with twist bones spreads that turn from the elbow to the wrist.
+    spread = [("lowerarm"+side, unit(local["hand"+side][1]), prefix+"Arm", prefix+"ForeArm",
+               unit(apply(axis, sub(ref[prefix+"Hand"], ref[prefix+"ForeArm"]))))
+              for side, prefix in (("_l", "Left"), ("_r", "Right")) if any(base == "lowerarm"+side for base, *_ in twist.values())]
     active = set(mapping) | set(twist) | set(ik) | set(spine) | {"root"}
     tracks = {name: ([], []) for name in local if name in active}
     previous_twist = {}
@@ -770,6 +774,10 @@ def retarget(data, local, bind, skin=None, arms=None):
             raise ValueError("Invalid root or joint tracks")
         source = {k: mul(mul(axis, unit(q)), inv(axis)) for k, q in zip(names, quats)}
         rot = {k: mul(source[src], base) for k, (src, base) in mapping.items()}
+        for bone, line, upper, lower, along in spread:
+            joint = mul(inv(source[upper]), source[lower])
+            half = -math.atan2(dot(along, joint[:3]), joint[3])
+            rot[bone] = mul(rot[bone], (*scale(line, math.sin(half)), math.cos(half)))
         # Three source spine segments drive five separate target tracks.
         curve = [source[k] for k in ("Hips", "Spine1", "Spine2", "Chest")]
         for i, name in enumerate(spine, 1):

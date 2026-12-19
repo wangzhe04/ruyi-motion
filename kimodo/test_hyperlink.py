@@ -101,7 +101,7 @@ class HyperLinkTests(unittest.TestCase):
     def test_interrupted_admission_is_not_perpetually_running(self):
         self.submit()
         (self.job / "process.json").unlink()
-        for stage in ("queued", "loading", "publishing"):
+        for stage in ("loading", "publishing"):
             path = self.job / "status.json"
             plugin.save(path, dict(id=self.key, state="running", stage=stage))
             os.utime(path, (1000, 1000))

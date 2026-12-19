@@ -16,6 +16,7 @@ import uuid
 BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
+import motion_child as child
 import motion_hyperlink as rlink
 
 GRANTS = BASE / "editor-projects"  # Outside the MCP studio.
@@ -26,6 +27,8 @@ SOURCE = re.compile(r"jobs/([0-9a-f]{32})/motion\.npz")
 REPORT = re.compile(r"jobs/([0-9a-f]{32})/editor\.json")
 TYPES = {"ue": ".uasset", "godot": ".tscn", "blender": ".blend"}
 MESH = re.compile(r"/Game/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+")
+CHANGED = ("The project changed since expectedRevision was read. Nothing was written. Call motion_editor_inspect "
+           "again and repeat the request with its new revision.")
 
 
 def read(path):
@@ -87,11 +90,11 @@ def journal(ident, record, *, create=False, collection=False):
             tmp.unlink(missing_ok=True)
 
 
-def claim_for(ident, alias, grant, collection=False):
+def claim_for(ident, alias, grant, collection=False, target=None):
     value = read(journal_file(ident, collection))
     claim = value["record"]
     if (value.get("sha256") != rlink.delivery_digest(claim) or claim.get("id") != ident
-            or claim.get("project") != alias or claim.get("target") != target_revision(grant)):
+            or claim.get("project") != alias or claim.get("target") != (target or target_revision(grant))):
         raise ValueError("Editor grant, target or ownership record changed")
     return claim
 
@@ -256,7 +259,8 @@ def target_revision(grant):
     return rlink.delivery_digest(stamp)
 
 
-def project_state(alias, grant, ignore=None):
+def project_stamp(grant, ignore=None):
+    """The contents behind a revision: the target and every Ruyi asset in the project, newest first."""
     folder = validate(grant)
     engine = grant["engine"]
     stamp = dict(target=target_revision(grant))
@@ -271,6 +275,44 @@ def project_state(alias, grant, ignore=None):
     stamp["outputs"] = sorted(files, reverse=True)
     if sets:
         stamp["sets"] = sorted(sets, reverse=True)
+    return stamp
+
+
+def unchanged_since(alias, grant, revision, ignore=None):
+    """Only finished or running deliveries of other jobs may have been added since the caller looked.
+
+    Each of them has a name of its own, so parallel work on one project does not conflict. A changed target,
+    a changed or missing asset and an asset without a local delivery record still do. Sizes are compared here,
+    contents where an asset is used.
+    """
+    stamp = project_stamp(grant, ignore)
+    if rlink.delivery_digest(stamp) == revision:
+        return True
+
+    def recorded(rows, collection):
+        """How many of the newest assets are deliveries as their records describe them."""
+        for count, (_, name, size) in enumerate(rows[:64]):
+            try:
+                claim = claim_for(Path(name).stem.rpartition("_")[2], alias, grant, collection, stamp["target"])
+                if claim.get("file") and claim["file"]["bytes"] != size:
+                    return count
+            except (OSError, KeyError, TypeError, ValueError):
+                return count
+        return min(len(rows), 64)
+    files, sets = stamp["outputs"], stamp.pop("sets", [])
+    additions, collections = recorded(files, False), recorded(sets, True)
+    for newer in range(additions + 1):
+        for more in range(collections + 1):
+            earlier = dict(stamp, outputs=files[newer:], **(dict(sets=sets[more:]) if sets[more:] else {}))
+            if rlink.delivery_digest(earlier) == revision:
+                return True
+    return False
+
+
+def project_state(alias, grant, ignore=None):
+    stamp = project_stamp(grant, ignore)
+    engine = grant["engine"]
+    files, sets = stamp["outputs"], stamp.get("sets", [])
     result = dict(project=alias, engine=engine, writable=grant["write"], revision=rlink.delivery_digest(stamp),
                   target=grant.get("mesh", TYPES[engine]), count=len(files),
                   recent=[dict(asset=Path(name).stem, bytes=size) for _, name, size in stamp["outputs"][:16]])
@@ -361,12 +403,24 @@ def inspect_project(alias, asset=None):
 
 def authorize(args, expected, home):
     data = inspect_project(args["project"])
-    if not data["writable"] or data["revision"] != args["expectedRevision"]:
-        raise ValueError("Project read-only or changed. Inspect the authorized project before editing.")
+    if not data["writable"]:
+        raise ValueError("This project is granted read-only. Importing needs a writable grant from the owner.")
+    if not unchanged_since(args["project"], read(grant_file(args["project"])), args["expectedRevision"]):
+        raise ValueError(CHANGED)
     hashes = source_manifest(args["source"], expected, home)
     if "verifyOnlyId" in args:
         verify_claim(args, expected, hashes, read(grant_file(args["project"])))
     return hashes
+
+
+def check_companions(args, hashes):
+    """Say at admission what the import would only find after waiting for its turn behind other work."""
+    engine = read(grant_file(args["project"]))["engine"]
+    needed = {"ue": ["motion.ue.json"], "godot": ["skeleton.json"], "blender": ["skeleton.json", "full.blend"]}[engine]
+    missing = [name for name in needed if Path(args["source"]).with_name(name).as_posix() not in hashes]
+    if missing:
+        raise ValueError(f"This master has no {missing[0]}. Re-export it via motion_compose with "
+                         + ("unreal=true" if engine == "ue" else "blender=true") + ", then import that job.")
 
 
 def source_manifest(path, expected, home):
@@ -515,8 +569,8 @@ def invoke(tmp, request, grant, mode):
                    "-script=" + str(BASE / "motion_editor_ue.py"), "-stdout", "-nullrhi",
                    "-unattended", "-nosplash", "-nop4", "-NoSound", "-nosourcecontrol"]
     try:
-        subprocess.run(command, cwd=tmp, stdin=subprocess.DEVNULL, env=env, check=True, timeout=600,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        child.run(command, cwd=tmp, stdin=subprocess.DEVNULL, env=env, timeout=600,
+                  shared_helpers=grant["engine"] == "ue", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         result = read(tmp / (mode + ".json"))
         if mode in ("probe", "assemble", "playback") and result.get("phase") == mode:
             return result
@@ -582,7 +636,7 @@ def deliver(job, args, progress):
 
     def unchanged():
         if (read(grant_file(alias)) != grant or
-                project_state(alias, grant, ignore=None if verify_only else output)["revision"] != args["expectedRevision"]):
+                not unchanged_since(alias, grant, args["expectedRevision"], ignore=None if verify_only else output)):
             raise ValueError("Editor grant or target changed")
 
     with delivery_lock(ident), tempfile.TemporaryDirectory(dir=job) as work:
@@ -700,8 +754,8 @@ def bound_actions(args, expected, home, grant):
 
 def authorize_playback(args, expected, home):
     grant = read(grant_file(args["project"]))
-    if project_state(args["project"], grant)["revision"] != args["expectedRevision"]:
-        raise ValueError("Project changed. Inspect the project before playback.")
+    if not unchanged_since(args["project"], grant, args["expectedRevision"]):
+        raise ValueError(CHANGED)
     return bound_actions(args, expected, home, grant)
 
 
@@ -808,7 +862,7 @@ def playback(alias, labels, blend_frames, *, expected_revision=None, bound=None,
     rig = grant["rig"]
     folder = validate(grant)
     base = project_state(alias, grant)["revision"]
-    if expected_revision is not None and base != expected_revision:
+    if expected_revision is not None and not unchanged_since(alias, grant, expected_revision):
         raise ValueError("Project changed before assembly")
     clips, seen = [], {"RuyiSequence"}
     for spec in labels:

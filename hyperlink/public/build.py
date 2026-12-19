@@ -55,7 +55,7 @@ def build(out, workbench, motion, asr, host_source):
                     "ruyi-hyperlink-motion-workflow.md"):
             z.write(host_source / "docs" / "architecture" / doc, "Offline/docs/" + doc)
         copy_zip(z, motion, "Online/Motion", ["Prepare.cmd","RuyiMotion/motion_revise.py",
-                 "RuyiMotion/motion_editor.py","RuyiMotion/ruyi_compute.py","RuyiMotion/EDITORS.md",
+                 "RuyiMotion/motion_editor.py","RuyiMotion/motion_child.py","RuyiMotion/ruyi_compute.py","RuyiMotion/EDITORS.md",
                  "RuyiMotion/motion_editor_rig.gd","RuyiMotion/motion_editor_rig.py","RuyiMotion/MOTION_2.md",
                  "RuyiMotion/motion_quality.py","RuyiMotion/motion_edit.py","RuyiMotion/motion_hyperlink.py",
                  "RuyiMotion/motion_scene.py","RuyiMotion/motion_prompt_batch.py",
