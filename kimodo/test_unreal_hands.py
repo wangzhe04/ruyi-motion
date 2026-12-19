@@ -291,6 +291,23 @@ class HandTests(unittest.TestCase):
                     goal = (solver.points(tracks, keys.SK, side+"-hand")[40]-start)*held["targetRig"]["scale"]
                     self.assertLess(np.linalg.norm(place-goal), .002)
 
+    def test_a_character_that_rests_with_low_arms_holds_the_bar(self):
+        """The palm, as the master turns it, is at the bar, also if the hand of the character rests turned down."""
+        result, data, tracks = self.author(**self.held())
+        sk = dict(names=keys.NAMES, parents=keys.SK.joint_parents.tolist(), rest=keys.SK.neutral_joints.tolist())
+        hero = json.loads(json.dumps(characters.target(characters.humanoid())))
+        for side, degrees in (("Left", -40), ("Right", 40)):
+            hero["rotations"][hero["names"].index(side+"UpperArm")] = Rotation.from_euler("z", degrees, degrees=True).as_quat().tolist()
+        held = rig.retarget(data, sk, hero, [40], source=dict(result=result))
+        size, world = held["targetRig"]["scale"], data["local_rot_mats"][40].astype(float)
+        for j, parent in enumerate(sk["parents"]):
+            world[j] = world[parent] @ world[j] if parent >= 0 else world[j]
+        for side in ("Left", "Right"):
+            palm = world[keys.NAMES.index(side+"Hand")] @ solver.SIDES[side.lower()]["palm"]*size
+            goal = (solver.points(tracks, keys.SK, side.lower()+"-hand")[40]-tracks["root_positions"][0]*[1, 0, 1])*size
+            wrist = held["expected"][0]["positions"][hero["names"].index(side+"Hand")]
+            self.assertLess(np.linalg.norm(wrist+palm-goal), .003, side)
+
     def test_a_body_that_leans_or_rolls_turns_about_its_hips(self):
         """The bone of the pelvis lies elsewhere in every character. The hips have to take the way of the master."""
         tips = ((0, {}), (20, dict(pitchDegrees=40)), (40, dict(pitchDegrees=90, rollDegrees=20)), (60, dict(pitchDegrees=200)), (80, dict(pitchDegrees=360)))

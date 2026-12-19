@@ -199,7 +199,7 @@ class FingerTests(unittest.TestCase):
                 self.assertLess(max(worst.values()), .1, worst)
 
     def test_the_body_moves_as_before(self):
-        """Profiles without fingers stay valid, and fingers change no other bone by a bit."""
+        """Profiles without fingers stay valid, and fingers change no other bone by a bit. The knuckles tell where a palm faces."""
         for spec in (dict(style=MIXAMO, tips=True), dict(style=UNREAL, arms=45., metacarpals=True, zup=True, units=100., axis=(1., 0., 0.))):
             spec = dict(spec)
             probe, _ = build(spec.pop("style"), **spec)
@@ -209,11 +209,39 @@ class FingerTests(unittest.TestCase):
             self.assertEqual(new["origin"], before["origin"])
             tracks = {row["index"]: row["rotations"] for row in new["tracks"]}
             self.assertGreater(len(tracks), len(before["tracks"]))
-            self.assertTrue(all(tracks[row["index"]] == row["rotations"] for row in before["tracks"]))
+            hands = {hero["names"].index(hero["mapping"][side+"hand"]) for side in ("left", "right")}
+            self.assertTrue(all(tracks[row["index"]] == row["rotations"] for row in before["tracks"] if row["index"] not in hands))
             extra = {hero["names"][i] for i in tracks}-{hero["names"][row["index"]] for row in before["tracks"]}
             self.assertTrue(all(fingers.digit_of(name) for name in extra))
             editor.check_rig_report(hero, dict(tracks=len(tracks)+1, frames=9, targetRig=dict(
                 new["targetRig"], maxPositionErrorMetres=0., maxRotationErrorDegrees=0.)))
+
+    def test_arms_that_rest_lower_bend_no_wrist(self):
+        """A palm goes where the one of the master goes, however the character rests."""
+        for title, spec in (("T pose", dict(style=MIXAMO, tips=True)), ("A pose", dict(style=RIGIFY, arms=30., roll=3)),
+                            ("A pose, hands turned, Z up", dict(style=UNREAL, arms=45., wrist=25., metacarpals=True, zup=True, units=100., roll=2))):
+            for known in (True, False):
+                with self.subTest(title, fingers=known):
+                    spec_of = dict(spec)
+                    probe, _ = build(spec_of.pop("style"), **spec_of)
+                    hero = granted(probe)
+                    at = {role: hero["names"].index(name) for role, name in hero["mapping"].items()}
+                    if not known:
+                        hero["mapping"] = {role: name for role, name in hero["mapping"].items() if role not in fingers.ROLES}
+                    out, whole = self.play(hero), turned("x", -90.) if spec.get("zup") else np.eye(3)
+                    points = np.array([row["positions"] for row in out["expected"]]) @ whole.T
+                    for side in ("left", "right"):
+                        S = side.capitalize()+"Hand"
+                        ways = [(points[:, at[side+"indexproximal"]]+points[:, at[side+"pinkyproximal"]])/2-points[:, at[side+"hand"]],
+                                points[:, at[side+"indexproximal"]]-points[:, at[side+"pinkyproximal"]]]
+                        wants = [(self.master[S+"Index2"]+self.master[S+"Pinky2"])/2-self.master[S], self.master[S+"Index2"]-self.master[S+"Pinky2"]]
+                        ways[1], wants[1] = np.cross(*ways), np.cross(*wants)
+                        off = [np.degrees(np.arccos(np.clip(np.sum(unit(a)*unit(b), axis=-1), -1, 1))).max() for a, b in zip(ways, wants)]
+                        # The metacarpals of the master move its knuckles by up to 3 degrees, seen from the wrist. Without
+                        # its fingers only the direction of the forearm is known. That of a hand is close to it.
+                        self.assertLess(off[0], 3.5 if known else 15., off)
+                        if known:
+                            self.assertLess(off[1], 3.5, off)
 
     def test_names_of_many_tools(self):
         def lines(hand, *chains):

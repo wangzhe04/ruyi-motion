@@ -458,7 +458,7 @@ def above(parents, joint):
         yield joint
 
 
-def hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, at, change, ratio, report, stays, rig):
+def hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, at, change, ratio, report, stays, rig, correction):
     """Bring the hands that touch something to their places, with the same arms as the Unreal import.
 
     Changes poses of the arms, and of the back for a far reach. Returns the arms and the planned bones, or None.
@@ -515,7 +515,7 @@ def hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, at, chang
     for row in rows:
         side = row["side"]
         arms.append(body.arm_goals(row, stand, ("hips", spine, [side+limb for limb in LIMB[:3]], side+"hand", *both), turn,
-                                   stand[side+"hand"][1], ratio/100, ratio/100, tuple((-change[:, 2]).tolist())))
+                                   quat(correction[side+"hand"] @ bind[dst[side+"hand"]]), ratio/100, ratio/100, tuple((-change[:, 2]).tolist())))
         if skin and "clearCm" in row.get("body", ()):
             arms[-1].update(skin=skin, part=side)
     moved = [*spine, *(bone for arm in arms for bone in arm["bones"])]
@@ -575,6 +575,8 @@ def retarget(data, sk, rig, samples, *, source=None):
                      ("upperleg", "lowerleg"), ("lowerleg", "foot")):
             a, b = side + a, side + b
             correction[a] = align(p[dst[b]] - p[dst[a]], change @ (rest[src[b]] - rest[src[a]]))
+    palms = fingers.palms(sk, src, dst, p, change)
+    correction.update((side+"hand", change @ palm.T) for side, (palm, _, _) in palms.items())
 
     parents = rig["parents"]
     hip = dst["hips"]
@@ -600,9 +602,9 @@ def retarget(data, sk, rig, samples, *, source=None):
     delta += offset * up
     report = (source or {}).get("result") or {}
     # The hands keep their turns, so the fingers can be bent first: how far a fist is from the skin depends on them.
-    poses.update(fingers.follow(sk, src, world, rig, dst, p, bind, poses, change))
+    poses.update(fingers.follow(sk, palms, world, src, rig, dst, p, bind, poses))
     held = hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, p[hip]+delta, change, ratio, report,
-                      rig["rootMotion"] == "inPlace", rig) if report.get("hands") else None
+                      rig["rootMotion"] == "inPlace", rig, correction) if report.get("hands") else None
     targets.update((dst[role], role) for role in fingers.ROLES if role in dst)
     for i in order(parents):
         if i not in targets:

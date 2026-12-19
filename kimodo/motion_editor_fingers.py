@@ -154,26 +154,39 @@ def _way(rest, bind, joints, row, k, tip):
     return way if way @ near > .5*_length(way)*_length(near) else near
 
 
-def follow(sk, src, world, rig, dst, rest, bind, poses, change):
-    """Global rotations of the mapped finger bones, from those of the master and of the hands that the character has.
+def palms(sk, src, dst, rest, change):
+    """Both hands: the turn from the resting palm of the master to that of the character, its joints, the master's fingers.
 
-    A finger that the master does not have keeps its resting place in the hand.
+    A character that rests with its arms down has its hands down too. Its palms follow the master's all the same.
     """
     names, source, result = sk["names"], np.asarray(sk["rest"], float), {}
-    for side, chains in CHAINS.items():
-        mine = {digit: [(role, dst[role]) for role in chain if role in dst] for digit, chain in chains.items()}
-        if not any(mine.values()):
+    for side in CHAINS:
+        if any(side+part not in roles for part in ("hand", "lowerarm") for roles in (src, dst)):
             continue
-        hand, wrist = dst[side+"hand"], src[side+"hand"]
-        turned = poses[hand] @ bind[hand].T
-        found = detect(names, sk["parents"], source, {side+"hand": names[wrist]})
+        found = detect(names, sk["parents"], source, {side+"hand": names[src[side+"hand"]]})
         found = {role: names.index(name) for role, name in found.items()}
         hands = []
         for at, roles in ((source, {**src, **found}), (rest, dst)):
             starts = {d: side+d+("metacarpal" if d == "thumb" else "proximal") for d in DIGITS}
             hands.append((at, dict({part: roles[side+part] for part in ("hand", "lowerarm")},
                                    **{d: roles[role] for d, role in starts.items() if role in roles})))
-        palm = _palm(hands, change)
+        result[side] = _palm(hands, change), hands[1][1], found
+    return result
+
+
+def follow(sk, palms, world, src, rig, dst, rest, bind, poses):
+    """Global rotations of the mapped finger bones, from those of the master and of the hands that the character has.
+
+    A finger that the master does not have keeps its resting place in the hand.
+    """
+    names, source, result = sk["names"], np.asarray(sk["rest"], float), {}
+    for side, (palm, joints, found) in palms.items():
+        chains = CHAINS[side]
+        mine = {digit: [(role, dst[role]) for role in chain if role in dst] for digit, chain in chains.items()}
+        if not any(mine.values()):
+            continue
+        hand, wrist = dst[side+"hand"], src[side+"hand"]
+        turned = poses[hand] @ bind[hand].T
         inner = turned @ palm @ world[:, wrist].swapaxes(-1, -2)
         for digit, row in mine.items():
             result.update((i, turned @ bind[i]) for _, i in row)
@@ -190,7 +203,7 @@ def follow(sk, src, world, rig, dst, rest, bind, poses, change):
                     continue
                 # A bone that stands for several of the master points to where those end.
                 end = found[row[k+1][0]] if k+1 < len(row) else tip
-                span, way, rotation = source[end]-source[j], _way(rest, bind, hands[1][1], row, k, last), world[:, j]
+                span, way, rotation = source[end]-source[j], _way(rest, bind, joints, row, k, last), world[:, j]
                 if min(_length(span), _length(way)) < 1e-9:
                     continue
                 if sk["parents"][end] != j:
