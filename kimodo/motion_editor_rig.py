@@ -157,8 +157,25 @@ def profile(marker, character, probe, overrides, root_motion, *, foot_lock=False
         if cycle_closure is not True or foot_lock or root_motion != "travel":
             raise ValueError("Use a separate travel profile for cycle closure")
         values["cycleClosure"] = True
-    frame(rest_pose(values)[0], idx, values["up"])
+    _, leg = frame(rest_pose(values)[0], idx, values["up"])
+    if skin := skin_of(probe, idx, leg):
+        values["skin"] = skin
     return dict(values, profile=rlink.delivery_digest(values))
+
+
+PARTS = {**dict.fromkeys(("hips", "spine", "spine2", "chest", *(s+"shoulder" for s in SIDES)), "trunk"),
+         **dict.fromkeys(("neck", *(s+limb for s in SIDES for limb in ("upperarm", "upperleg"))), "beside"),
+         **dict.fromkeys(("neck2", "head", *(s+"lowerleg" for s in SIDES))),
+         **{s+limb: f"{s} {part}" for s in SIDES for limb, part in (("lowerarm", "forearm"), ("hand", "hand"))}}
+
+
+def skin_of(probe, idx, leg):
+    """The few points that say how thick the trunk, the hands and the forearms are, or None if the meshes do not tell."""
+    from unreal_import import samples
+    parts = {idx[role]: part for role, part in PARTS.items() if role in idx}
+    parents = {i: p if p >= 0 else None for i, p in enumerate(probe["parents"])}
+    vertices = ((tuple(at), tuple(way), [(bone, share) for bone, share in shares]) for at, way, shares in probe.get("skin", ()))
+    return samples(vertices, parents, parts, leg/REFERENCE_LEG/100)
 
 
 def validate(marker, rig):
@@ -271,7 +288,14 @@ def support_height(labels, dst, parents, rest, bind, poses, delta, up, metres):
     return offset, evidence
 
 
-def hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, at, change, ratio, report, stays):
+def above(parents, joint):
+    """The joints between this one and the root."""
+    while parents[joint] >= 0:
+        joint = parents[joint]
+        yield joint
+
+
+def hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, at, change, ratio, report, stays, rig):
     """Bring the hands that touch something to their places, with the same arms as the Unreal import.
 
     Changes poses of the arms, and of the back for a far reach. Returns the arms and the planned bones, or None.
@@ -308,23 +332,45 @@ def hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, at, chang
             spine = back
     if not rows:
         return None
-    used = ["hips", *spine, *both[0], *(s+limb for s in SIDES for limb in LIMB[:4] if s+limb in dst)]
+    used = ["hips", *spine, *both[0], *(s+limb for s in SIDES for limb in LIMB[:4] if s+limb in dst and s+limb in src)]
     stand = {role: (tuple(p[dst[role]].tolist()), quat(bind[dst[role]])) for role in used}
+    skin, others = None, []
+    if rig.get("skin") and any("clearCm" in row.get("body", ()) for row in rows):
+        # All that the skin hangs on, by the role of a bone or by its number: fingers turn as far as they are retargeted.
+        name = lambda i: known[i] if known.get(i) in used else i  # noqa: E731
+        others = [i for i in poses if name(i) == i and any(dst[s+"hand"] in above(parents, i) for s in SIDES)]
+        everyone = {name(i): (tuple(p[i].tolist()), quat(bind[i])) for i in range(len(parents))}
+        skin = body.Skin(dict(rig["skin"], rows=[[part, at, way, [[name(i), share] for i, share in shares]]
+                                                 for part, at, way, shares in rig["skin"]["rows"]]), everyone,
+                         {name(i): name(p) if p >= 0 else None for i, p in enumerate(parents)},
+                         [name(i) for i in order(parents) if name(i) != i or i in others])
     turn, arms = quat(change), []
     for row in rows:
         side = row["side"]
         arms.append(body.arm_goals(row, stand, ("hips", spine, [side+limb for limb in LIMB[:3]], side+"hand", *both), turn,
                                    stand[side+"hand"][1], ratio/100, ratio/100, tuple((-change[:, 2]).tolist())))
+        if skin and "clearCm" in row.get("body", ()):
+            arms[-1].update(skin=skin, part=side)
     moved = [*spine, *(bone for arm in arms for bone in arm["bones"])]
-    turns = {role: Rotation.from_matrix(poses[dst[role]]).as_quat() for role in {"hips", *moved, *(arm["hand"] for arm in arms)}}
+    turns = {role: Rotation.from_matrix(poses[dst[role]]).as_quat() for role in {"hips", *moved, *(arm["hand"] for arm in arms),
+                                                                                 *(used if skin else ())}}
+    turns.update({i: Rotation.from_matrix(poses[i]).as_quat() for i in others})
     first = bind[dst["hips"]].T @ (p[dst[spine[0]]]-p[dst["hips"]])
-    starts, plan = at+(poses[dst["hips"]] @ first), []
-    for frame in range(len(at)):
-        rot = {role: tuple(q[frame].tolist()) for role, q in turns.items()}
-        hips, start = (tuple(at[frame].tolist()), rot["hips"]), tuple(starts[frame].tolist())
-        body.hold(rot, arms, frame, hips, start)
-        plan.append(dict({role: (None, q) for role, q in rot.items()}, hips=hips))
-        plan[-1][spine[-1]] = body.climb(rot, arms[0], start)[0], rot[spine[-1]]
+    starts, again = at+(poses[dst["hips"]] @ first), True
+    while again:
+        plan = []
+        for frame in range(len(at)):
+            rot = {role: tuple(q[frame].tolist()) for role, q in turns.items()}
+            hips, start = (tuple(at[frame].tolist()), rot["hips"]), tuple(starts[frame].tolist())
+            body.hold(rot, arms, frame, hips, start)
+            plan.append(dict({role: (None, q) for role, q in rot.items()}, hips=hips))
+            plan[-1][spine[-1]] = body.climb(rot, arms[0], start)[0], rot[spine[-1]]
+        # What the skin asks for in one frame must not make the next one jump, so it goes over them once more.
+        again = not any("steady" in arm.get("body", ()) for arm in arms) and body.steady(arms)
+    if skin:
+        for frame, row in enumerate(plan):
+            rot = {role: q for role, (_, q) in row.items()}
+            row.update({role: (place[0], rot[role]) for role, place in skin.place(rot, row["hips"][0]).items() if role != spine[-1]})
     busy = np.max([row[k] if k == "weight" else row["body"]["weight"] for row in rows for k in ("weight", "body") if k in row], axis=0) > 0
     for role in moved:
         poses[dst[role]] = np.where(busy[:, None, None], Rotation.from_quat([row[role][1] for row in plan]).as_matrix(), poses[dst[role]])
@@ -386,7 +432,7 @@ def retarget(data, sk, rig, samples, *, source=None):
     delta += offset * up
     report = (source or {}).get("result") or {}
     held = hold_hands(world, movement, sk, src, p, bind, dst, parents, poses, p[hip]+delta, change, ratio, report,
-                      rig["rootMotion"] == "inPlace") if report.get("hands") else None
+                      rig["rootMotion"] == "inPlace", rig) if report.get("hands") else None
     for i in order(parents):
         if i not in targets:
             continue

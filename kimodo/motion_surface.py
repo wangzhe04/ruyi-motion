@@ -1,0 +1,153 @@
+"""Where the skin of the reference body is, and how far a hand or a forearm stands off the trunk. Metres, CPU."""
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+
+TRUNK = ("Hips", "Spine1", "Spine2", "Chest", "LeftShoulder", "RightShoulder")
+BESIDE = ("LeftArm", "RightArm", "LeftLeg", "RightLeg", "Neck1")
+SPREAD, NEAR = .015, 8                        # metres and number of the skin points that decide together
+# Skin gives way a little. What lies deeper than the first number is moved out, so that nothing lies deeper than the second.
+HAND, FOREARM = (.004, .010), (.006, .014)
+
+
+class Patch:
+    """Some points of the skin, carried by the joints like the mesh itself."""
+
+    def __init__(self, ids, points, normals, joints, weights, bind):
+        order = np.argsort(-weights[ids], axis=1)[:, :4]
+        self.joints = np.take_along_axis(joints[ids], order, 1)
+        share = np.take_along_axis(weights[ids], order, 1).astype(float)
+        self.share = share/share.sum(axis=1, keepdims=True)
+        turned, at = bind[self.joints, :3, :3].swapaxes(-1, -2), bind[self.joints, :3, 3]
+        self.points = np.einsum("mkij,mkj->mki", turned, points[ids][:, None]-at)
+        self.normals = np.einsum("mkij,mj->mki", turned, normals[ids])
+        self.count = len(ids)
+
+    def points_at(self, turned, xyz):
+        return sum(self.share[:, k, None]*(np.einsum("nmij,mj->nmi", turned[:, self.joints[:, k]], self.points[:, k])
+                                           + xyz[:, self.joints[:, k]]) for k in range(self.share.shape[1]))
+
+    def normals_at(self, turned):
+        way = sum(self.share[:, k, None]*np.einsum("nmij,mj->nmi", turned[:, self.joints[:, k]], self.normals[:, k])
+                  for k in range(self.share.shape[1]))
+        return way/np.linalg.norm(way, axis=-1, keepdims=True)
+
+
+def thinned(ids, points, size):
+    """One point of each cube, the one nearest to its middle."""
+    cell = np.floor(points[ids]/size)
+    away = np.linalg.norm(points[ids]-(cell+.5)*size, axis=1)
+    order = np.lexsort((ids, away))
+    _, first = np.unique(cell[order], axis=0, return_index=True)
+    return np.sort(ids[order[first]])
+
+
+@lru_cache(maxsize=1)
+def skin():
+    """The trunk with what grows out of it, both hands and both forearms, from the mesh that ships with the skeleton."""
+    import kimodo
+    from compose import skeleton
+    data = np.load(Path(kimodo.__file__).parent/"assets/skeletons/somaskel77/skin_standard.npz")
+    names, points, faces = data["rig_joint_names"].tolist(), data["bind_vertices"].astype(float), data["faces"]
+    if names != list(skeleton(77).bone_order_names):
+        raise ValueError("The skin does not belong to this skeleton")
+    joints, weights, bind = data["lbs_indices"], data["lbs_weights"], data["bind_rig_transform"].astype(float)
+    a, b, c = (points[faces[:, k]] for k in range(3))
+    normals = np.zeros_like(points)
+    for k in range(3):
+        np.add.at(normals, faces[:, k], np.cross(b-a, c-a))
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    owner = np.array(names)[joints[np.arange(len(points)), weights.argmax(axis=1)]]
+    pick = lambda test, size: thinned(np.flatnonzero([test(name) for name in owner]), points, size)  # noqa: E731
+    patch = lambda ids: Patch(ids, points, normals, joints, weights, bind)  # noqa: E731
+    trunk, beside = pick(TRUNK.__contains__, .022), pick(BESIDE.__contains__, .025)
+    result = dict(names=names, body=patch(np.r_[trunk, beside]), trunk=np.arange(len(trunk)+len(beside)) < len(trunk))
+    for side in ("Left", "Right"):
+        result[side.lower()] = (patch(pick(lambda name: name.startswith(side+"Hand"), .016)),  # noqa: B023
+                                patch(pick((side+"ForeArm").__eq__, .025)))
+    return result
+
+
+class Trunk:
+    """The skin of the trunk in some frames of a motion. Asking again about the same frame is quick."""
+
+    def __init__(self, turned, xyz):
+        data = skin()
+        self.body, self.normals, self.mine = data["body"].points_at(turned, xyz), data["body"].normals_at(turned), data["trunk"]
+        self.trees = {}
+
+    def gaps(self, points, frames):
+        """Distance of every point from the skin, below zero inside, the way out there, and whether this skin is the trunk's."""
+        from scipy.spatial import cKDTree
+        gap, out, owned = np.empty(points.shape[:2]), np.empty(points.shape), np.empty(points.shape[:2])
+        for k, t in enumerate(frames):
+            if t not in self.trees:
+                self.trees[t] = cKDTree(self.body[t], balanced_tree=False)
+            away, ids = self.trees[t].query(points[k], k=NEAR)
+            share = np.exp((away[:, :1]**2-away**2)/(2*SPREAD**2))
+            share /= share.sum(axis=1, keepdims=True)
+            way = self.normals[t][ids]
+            flat = np.sum(share*np.einsum("mki,mki->mk", points[k][:, None]-self.body[t][ids], way), axis=1)
+            # A point in an arm, a thigh or the neck is not in the trunk.
+            mine = np.clip((np.sum(share*self.mine[ids], axis=1)-.3)/.4, 0., 1.)
+            gap[k] = np.where(flat < 0, flat*mine*mine*(3.-2.*mine), np.maximum(flat, away[:, 0]-SPREAD))
+            out[k], owned[k] = np.sum(share[..., None]*way, axis=1), mine
+        return gap, out/np.maximum(np.linalg.norm(out, axis=-1, keepdims=True), 1e-9), owned
+
+
+def closest(gap, out, soft=.003):
+    """The least distance of each frame and the way out of its point. Points about as close share the way."""
+    least = gap.min(axis=1)
+    share = np.exp((least[:, None]-gap)/soft)
+    share /= share.sum(axis=1, keepdims=True)
+    way = np.sum(share[..., None]*out, axis=1)
+    return least, way/np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9), share
+
+
+def excess(depth, give):
+    """How far something this deep has to come out. It sets in softly."""
+    low, high = give
+    over = np.maximum(0., depth-low)
+    return over-(high-low)*(1.-np.exp(-over/(high-low)))
+
+
+def arm_gaps(trunk, turned, xyz, side, frames=None):
+    """For the hand and the forearm of one side: distance from the trunk, the way out, and the place on the arm that is
+    closest. frames says which frames of the trunk the rows of turned and xyz are."""
+    rows = []
+    for patch in skin()[side]:
+        points = patch.points_at(turned, xyz)
+        gap, out, _ = trunk.gaps(points, range(len(points)) if frames is None else frames)
+        least, way, share = closest(gap, out)
+        rows.append((least, way, np.sum(share[..., None]*points, axis=1)))
+    return rows
+
+
+def standing_off(trunk, turned, xyz, side, frames):
+    """How far a hand is from the trunk, and how much it rests there: 1 up to 4 cm away, nothing from 14 cm or next to
+    an arm, a thigh or the neck."""
+    gap, out, owned = trunk.gaps(skin()[side][0].points_at(turned, xyz), frames)
+    least, _, share = closest(gap, out)
+    x = np.clip((.14-least)/.1, 0., 1.)
+    return least, x*x*(3.-2.*x)*np.sum(share*owned, axis=1)
+
+
+def depths(turned, xyz):
+    """How deep every hand and forearm is inside the trunk in each frame, and where."""
+    near = np.zeros(len(xyz), bool)
+    names = skin()["names"]
+    for side in ("Left", "Right"):
+        arm = xyz[:, [names.index(side+"ForeArm"), names.index(side+"Hand")]]
+        for point in (arm[:, 0], arm.mean(axis=1), arm[:, 1]):
+            for bone in ("Hips", "Spine2", "Chest"):
+                near |= np.linalg.norm(point-xyz[:, names.index(bone)], axis=1) < .4
+    busy, result = np.flatnonzero(near), {}
+    trunk = Trunk(turned[busy], xyz[busy]) if len(busy) else None
+    for side in ("left", "right"):
+        rows = arm_gaps(trunk, turned[busy], xyz[busy], side) if trunk else [(np.zeros(0), None, np.zeros((0, 3)))]*2
+        for part, (least, _, spot) in zip(("hand", "forearm"), rows):
+            depth, where = np.zeros(len(xyz)), np.zeros((len(xyz), 3))
+            depth[busy], where[busy] = np.maximum(0., -least), spot
+            result[side, part] = depth, where
+    return result

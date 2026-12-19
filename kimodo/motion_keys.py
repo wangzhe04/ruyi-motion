@@ -127,6 +127,9 @@ PROPERTIES = dict(
     layers=_object(
         breath=_object(amplitudeDegrees=_number(0, 5), periodSeconds=_number(1, 12)),
         settle=dict(type="boolean", description="Small damped follow-through where a movement stops.")),
+    surface=dict(type="boolean", description="Default true: a hand placed in pelvis or chest space that would end inside the "
+                                             "trunk is put on its skin, and the elbow turns the forearm out of it. result.keys.surface says "
+                                             "by how much. false takes every place as written. Places in the world or on an object always count."),
     characterScale=_number(.4, 2.5, description="Leg length of the target character relative to the reference, from "
                                                 "motion_editor_inspect or an import result. Default 1. Every position "
                                                 "here stays in real metres of the scene, so hands and feet meet objects "
@@ -483,12 +486,15 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None):
         warnings = warnings+motion_readback.warn(keys["clearance"])
         keys["passed"] = keys["passed"] and not keys["clearance"]
         keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})
+    old = None if base is None else solver.replay(dict(local_rot_mats=base[0], root_positions=base[1]), sk)
     tangles, peaks = motion_readback.tangled(
         tracks, sk, planned=[(g["startFrame"], g["endFrame"]) for g in args.get("gait", ())],
-        before=None if base is None else solver.replay(dict(local_rot_mats=base[0], root_positions=base[1]), sk)["posed_joints"],
+        before=None if old is None else old["posed_joints"],
         **sized(motion_readback.tangled, args))
-    warnings = warnings+tangles
-    keys["reviewFrames"] = sorted({*keys["reviewFrames"], *peaks})
+    deep, spots = motion_readback.pressed(tracks, sk, scale=size, before=old)
+    # What the skin itself says about a hand or forearm replaces the estimate.
+    warnings = warnings+deep+[text for text in tangles if not any(text.split(" is ")[0] == more.split(" is ")[0] and "the torso" in text for more in deep)]
+    keys["reviewFrames"] = sorted({*keys["reviewFrames"], *peaks, *spots})
     notes, beat = motion_readback.acting(tracks, sk, **sized(motion_readback.acting, args))
     notes = notes+motion_readback.jumps(tracks, sk, asked, **sized(motion_readback.jumps, asked))
     if beat:

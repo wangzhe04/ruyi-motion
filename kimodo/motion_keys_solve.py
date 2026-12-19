@@ -7,6 +7,7 @@ from scipy.spatial.transform import Rotation
 
 from compose import FPS, load_clip, promote, skeleton
 from motion_edit import _swing, _unit, edited_indices
+import motion_surface
 from motion_keys import LIMBS, PIN, SCHEMA_ID, TARGET, implied, shared, sound, supports
 from motion_quality import contact_mask, pose_tracks
 from motion_steps import EASY, HEEL, STRIDE, TOE_AHEAD, TOE_UP, rolled
@@ -33,6 +34,7 @@ def _square(way, bend):
 # Any such field has a pole. These lie behind the shoulder blade and above the hip, where no limb goes.
 ARM_BEND, LEG_BEND = _square([.2, -.15, 1.], [.577, -.783, -.233]), _square([0., -.93, .36], [0., .36, .93])
 STEP, MAX_DROP, SEAM = .04, .08, 60.
+SURFACE = 12                                  # rounds in which a hand finds its place on the skin
 # Limits that ask for a second look: degrees of a joint per frame, pelvis metres per second on the ground and at
 # all, degrees between the pelvis and a planted foot, degrees a palm may face away, height that still is the floor.
 SNAP, RUN, SPRINT, TWIST, PALM, FLOOR = 45., 3., 10., 75., 60., .05
@@ -465,6 +467,17 @@ def chain(rotation, origin, local, joints, rest):
     return rotation, origin
 
 
+def forward(local, origin, sk, rest, joints=None, known=None):
+    """World rotation and position of every joint, or of these joints once more."""
+    world, xyz = known or (np.empty_like(local), np.empty(local.shape[:3]))
+    parents = sk.joint_parents.tolist()
+    for j in range(len(parents)) if joints is None else joints:
+        parent = parents[j]
+        world[:, j] = local[:, j] if parent < 0 else world[:, parent] @ local[:, j]
+        xyz[:, j] = origin if parent < 0 else xyz[:, parent]+apply(world[:, parent], rest[j])
+    return world, xyz
+
+
 def foot_height(rotation, pitch):
     """Ankle height above the lowest sole point. A raised heel pivots on the ball and leaves the toes flat."""
     return -apply(rotation[:, None], SOLE)[..., 1].min(axis=1)
@@ -497,7 +510,7 @@ class Solver:
         self.holds = [dict(joint=c["joint"], object=c.get("object", "world"), startFrame=c["startFrame"],
                            endFrame=c["endFrame"], toleranceMetres=c.get("toleranceMetres", PIN), declared="contact")
                       for c in args.get("contacts", ())]
-        self.clamps, self.presets, self.gaits, self.rolls = {}, {}, args.get("gait", ()), {}
+        self.clamps, self.presets, self.gaits, self.rolls, self.surfaced = {}, {}, args.get("gait", ()), {}, {}
         for i, row in enumerate(args["poses"]):
             pose = row.get("pose")
             if pose is None and i == 0 and not self.based:
@@ -1362,11 +1375,98 @@ class Solver:
                 active = track[3] > 1e-6
                 asked = self.asked(side, active, keys)
                 if self.seen:
-                    miss = np.linalg.norm(points(self.seen, self.sk, side+"-hand")-track[0], axis=1)
+                    there = points(self.seen, self.sk, side+"-hand")
+                    miss = np.linalg.norm(there-track[0], axis=1)
+                    if (self.on_body(keys, free, side) > 0).any() and miss[active].max() > 1e-4:
+                        # Solving the request again tells where the skin kept the hand out.
+                        self.surfaced[side+"-hand"] = moved = self.solved_again().surfaced.get(side+"-hand", np.zeros((self.n, 3)))
+                        miss = np.linalg.norm(there-track[0]-moved, axis=1)
                     self.clamps[side+"-hand"] = np.where(active & ~(self.detoured(side) & ~asked), miss, 0.)
                     continue
+                free_joints = self.r[:, list(spec["arm"])].copy()
                 self.reach_hand(side, *track, self.windows(side+"-hand"))
+                self.surface(side, track, free_joints, self.on_body(keys, free, side))
                 self.untangle(side, asked)
+
+    def on_body(self, keys, free, side):
+        """How far each frame belongs to a place on the body. Near a place in the scene and near a free arm it fades out."""
+        if not self.args.get("surface", True):
+            return np.zeros(self.n)
+        frames, states, _ = self.patient(keys).rows(self.args, self.n, free if self.based else None)
+        i, w, _, _ = locate(frames, self.delay.get(side+"-arm", self.t))
+        mine = np.array([0. if s.free or s.fixed or s.swings else 1. for s in states])
+        return ease(3.*(mine[i]+(mine[np.minimum(i+1, len(frames)-1)]-mine[i])*w))
+
+    def surface(self, side, track, joints, share):
+        """Put a hand that would end inside the trunk onto its skin, and turn the elbow until the forearm is out as well.
+
+        Authors place a palm from the joints and cannot see how thick the body is. A hand outside keeps its place to the bit.
+        """
+        if not (share > 0).any():
+            return
+        ids, (point, swivel, *rest), lifts = list(SIDES[side]["arm"]), track, np.ones(self.n, bool)
+        world, xyz = forward(self.r, self.p, self.sk, self.rest)
+        trunk = motion_surface.Trunk(world, xyz)
+        while True:
+            busy, moved, turned, deep = np.flatnonzero(share > 0), np.zeros((self.n, 3)), np.zeros(self.n), np.zeros(self.n)
+            before = None
+            for _ in range(SURFACE+1):
+                rows = motion_surface.arm_gaps(trunk, world[busy], xyz[busy], side, busy)
+                deep[busy] = motion_surface.excess(-rows[1][0], motion_surface.FOREARM)*share[busy]
+                before = deep.copy() if before is None else before
+                shift, turn_by = self.way_out(side, rows, world, xyz, busy, share[busy])
+                if shift is None or _ == SURFACE:
+                    break
+                moved, turned = moved+shift, turned+turn_by*lifts
+                self.r[:, ids] = joints
+                self.reach_hand(side, point+moved, swivel+turned, *rest, self.windows(side+"-hand"))
+                forward(self.r, self.p, self.sk, self.rest, SIDES[side]["hand"], (world, xyz))
+                # What was outside and did not move is still there.
+                busy = np.flatnonzero((share > 0) & ((np.abs(shift).max(axis=1) > 0) | (turn_by != 0)))
+            # An elbow that cannot bring the forearm out, as of a straight arm, stays where it is.
+            vain = np.zeros(self.n, bool)
+            for a, b, _ in ranges(np.abs(turned), 1e-3):
+                vain[a:b] = deep[a:b].max() > max(.01, .6*before[a:b].max())
+            if not vain.any():
+                break
+            lifts &= ~vain
+            self.r[:, ids] = joints
+            self.reach_hand(side, *track, self.windows(side+"-hand"))
+            forward(self.r, self.p, self.sk, self.rest, SIDES[side]["hand"], (world, xyz))
+        if moved.any():
+            self.surfaced[side+"-hand"] = moved
+
+    def way_out(self, side, rows, world, xyz, busy, share):
+        """How a hand and its elbow have to move for the skin of the arm to leave the trunk, or nothing if it is out."""
+        _, upper, _, hand = SIDES[side]["arm"]
+        (palm, out, _), (fore, away, spot) = rows
+        # A forearm deep in the trunk comes out in front, where arms pass, unless its hand is behind the back.
+        ahead = world[busy, 0, :, 2]
+        behind = np.sum((xyz[busy, hand]-xyz[busy, 0])*ahead, axis=1)
+        front = 2.*ease((-fore-.025)/.03)*ease((behind+.08)/.06)
+        away = _unit(away+ahead*front[:, None], away)
+        push = motion_surface.excess(-palm, motion_surface.HAND)*share
+        left = motion_surface.excess(-fore, motion_surface.FOREARM)*share
+        if max(push.max(), left.max()) < 5e-4:
+            return None, None
+        shift, turn_by = np.zeros((self.n, 3)), np.zeros(self.n)
+        shift[busy] = out*push[:, None]
+        # The elbow runs on a circle around the line from the shoulder to the wrist.
+        start, line = xyz[busy, upper], _unit(xyz[busy, hand]-xyz[busy, upper], away)
+        gain = np.sum(np.cross(line, spot-start)*away, axis=1)
+        # What the hand takes along needs no turn.
+        left = np.maximum(0., left-np.sum(shift[busy]*away, axis=1))
+        turn_by[busy] = np.clip(gain*left/(gain**2+.03**2), -.15, .15)
+        # A hand whose way led through the body has farther to go around it, so it starts early and takes its time.
+        kernel = np.r_[1.:7., 5.:0.:-1.]/36.
+        smooth = lambda v: np.convolve(np.pad(v, 5, mode="edge"), kernel, mode="valid")  # noqa: E731
+        return np.stack([smooth(v) for v in shift.T], axis=1), smooth(turn_by)
+
+    def solved_again(self):
+        if self.again is None:
+            self.again = Solver(self.args, self.given, self.n, self.sourced)
+            self.again.run()
+        return self.again
 
     def arm(self, side):
         """The reference arm under the current chest."""
@@ -1467,11 +1567,8 @@ class Solver:
         frames, claims = np.zeros(self.n, bool), [row for row in self.detours if row["joint"] == side+"-hand"]
         if not claims:
             return frames
-        if self.again is None:
-            self.again = Solver(self.args, self.given, self.n, self.sourced)
-            self.again.run()
         ids = list(SIDES[side]["arm"])
-        for row in self.again.detours:
+        for row in self.solved_again().detours:
             span = slice(row["startFrame"], row["endFrame"])
             if row in claims and np.abs(self.seen["local_rot_mats"][span][:, ids]-self.again.r[span][:, ids]).max() < 1e-3:
                 frames[span] = True
@@ -1607,7 +1704,7 @@ def trace(args, base, n, sourced, tracks, detours=()):
     unless the report claims that an arm took a detour."""
     solver = Solver(args, base, n, sourced, tracks, detours)
     _, p = solver.run()
-    return dict(contacts=solver.contacts(), clamps=solver.clamps, lowered=solver.lowered, stepped=solver.stepped, gaze=solver.gaze, path=p,
+    return dict(contacts=solver.contacts(), clamps=solver.clamps, surfaced=solver.surfaced, lowered=solver.lowered, stepped=solver.stepped, gaze=solver.gaze, path=p,
                 yaw=solver.yaw, lean=solver.lean, share=solver.share, rolls=solver.rolls,
                 pulled=solver.pulled, moved=solver.moved if solver.based else np.ones(n, bool), detours=solver.confirmed,
                 base=(solver.base_r, solver.base_p) if solver.based else None)
@@ -1674,9 +1771,12 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
             leans = trace is not None and row[key].get("space") in ("pelvis", "chest") and trace["share"][frame] > 0
             if leans and key.endswith("Foot"):
                 goal = goal+along(trace["lean"][[frame]], tracks["global_rot_mats"][[frame], SIDES[joint.split("-")[0]]["leg"][2]])[0]
-            error = float(np.linalg.norm(track[joint][frame]-goal))*size
+            out = trace["surfaced"][joint][frame] if trace and joint in trace["surfaced"] else np.zeros(3)
+            error = float(np.linalg.norm(track[joint][frame]-goal-out))*size
             rows.append(dict(frame=frame, joint=joint, errorMetres=round(error, 6), toleranceMetres=TARGET,
                              passed=error <= TARGET))
+            if (moved := round(float(np.linalg.norm(out))*size, 3)) > 0:
+                rows[-1]["movedToSkinMetres"] = moved
             if "palm" in row[key]:
                 turned, side = tracks["global_rot_mats"][frame], joint.split("-")[0]
                 yaw = Rotation.from_matrix(turned[0]).as_euler("YXZ", degrees=True)[0]
@@ -1957,8 +2057,13 @@ def report(args, values, sk, trace):
     frames = sorted({*frames, *vital})
     clamped = sorted(clamped, key=lambda row: -row["maxShortfallMetres"])[:24]
     clamped.sort(key=lambda row: row["startFrame"])
+    surfaced = []
+    for joint, out in trace["surfaced"].items():
+        moved = np.linalg.norm(out, axis=1)*size
+        surfaced.extend(dict(joint=joint, startFrame=a, endFrame=b, maxMovedMetres=round(float(moved[peak]), 3), peakFrame=peak)
+                        for a, b, peak in ranges(moved, .005))
     named = [{k: row[k] for k in ("frame", "name", "support") if k in row} for row in args["poses"] if "auto" not in row]
     return dict(schema=SCHEMA_ID, poses=named, passed=sound(targets, contacts, clamped),
                 warnings=[text for _, text in warnings[:10]], targets=targets, contacts=contacts, reach=clamped,
-                ballistic=flights, pelvisLoweredMetres=round(float((lowered+stepped).max(initial=0.)), 4),
+                **(dict(surface=surfaced) if surfaced else {}), ballistic=flights, pelvisLoweredMetres=round(float((lowered+stepped).max(initial=0.)), 4),
                 minFootHeightMetres=round(float(low.min()), 4), reviewFrames=frames)

@@ -93,13 +93,15 @@ class Comparison:
 
     def hand_errors(self, points):
         """The palms by the wrists that Godot played, against their places."""
-        from unreal_import import hand_report, missed
+        from unreal_import import hand_report, inside, missed
         arms, plan = self.hands
 
         def play(frame, role):
             at, rotation = plan[frame][role]
-            return (tuple(points[frame][self.roles.index(role)]) if role.endswith("hand") else at), rotation
-        return hand_report(missed(arms, play), self.units, dict(lefthand="left-hand", righthand="right-hand"))
+            return (tuple(points[frame][self.roles.index(role)]) if role in ("lefthand", "righthand") else at), rotation
+        # Godot gives back the wrists only. How deep the skin is comes from the planned pose, which they have to match.
+        deep = inside(arms, lambda frame, role: plan[frame][role]) if any("clear" in arm.get("body", ()) for arm in arms) else None
+        return hand_report(missed(arms, play), self.units, dict(lefthand="left-hand", righthand="right-hand"), deep)
 
     def _support(self, target):
         active = self.mask.any(axis=1)

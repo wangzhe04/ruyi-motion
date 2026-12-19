@@ -11,6 +11,10 @@ ZERO = (0., 0., 0.)
 STRAIGHT, FOLDED, EASY = .995, .27, .93
 SHRUG, STOOP = math.radians(20), math.radians(12)
 REACHED = .02                                 # metres a palm may miss its place
+# Centimetres on a body of the size of the master. Skin gives way a little: what lies deeper than the first number is moved
+# out, so that nothing lies deeper than the second.
+HAND_GIVES, FOREARM_GIVES = (.4, 1.), (.6, 1.4)
+TRUNK_STEP, HAND_STEP, SPREAD, CUBE = 3.5, 2., 2., 6.   # distance of the skin points that are kept, how far they decide together, cubes to find them
 
 
 def add(a, b):
@@ -95,6 +99,42 @@ def reference(mesh):
     return local, world
 
 
+def skin_of(mesh, local, bind, cm):
+    """The skin points of a mesh in the editor, or None where this editor cannot tell them.
+
+    Geometry Script belongs to the engine and is loaded with its modeling tools. Nobody has to switch it on for this.
+    """
+    import unreal as ue
+    if not all(hasattr(ue, "GeometryScript_"+name) for name in ("AssetUtils", "MeshQueries", "Normals", "BoneWeights", "List")):
+        return None
+
+    def only(result, kind):
+        return next(v for v in (result if isinstance(result, tuple) else (result,)) if isinstance(v, kind))
+
+    def vectors(result):
+        values = ue.GeometryScript_List.convert_vector_list_to_array(only(result, ue.GeometryScriptVectorList))
+        return [v.to_tuple() for v in only(values, ue.Array)]
+    try:
+        shape, weights = ue.DynamicMesh(), ue.GeometryScript_BoneWeights
+        ue.GeometryScript_AssetUtils.copy_mesh_from_skeletal_mesh(
+            mesh, shape, ue.GeometryScriptCopyMeshFromAssetOptions(), ue.GeometryScriptMeshReadLOD())
+        places = vectors(ue.GeometryScript_MeshQueries.get_all_vertex_positions(shape, False))
+        normals = vectors(ue.GeometryScript_Normals.get_mesh_per_vertex_normals(shape))
+        names = [str(bone.get_editor_property("name")) for bone in only(weights.get_all_bones_info(shape), ue.Array)]
+        if not places or len(places) != len(normals):
+            return None
+        # One point of each small cube is enough, and asking for the bones takes longest.
+        near = {}
+        for i, p in enumerate(places):
+            near.setdefault(tuple(math.floor(x/(.7*cm)) for x in p), i)
+        vertices = ((places[i], normals[i], [(names[row.bone_index], row.weight) for row in only(
+            weights.get_vertex_bone_weights(shape, i), ue.Array)]) for i in near.values())
+        return samples(vertices, {name: row[0] for name, row in local.items()}, PARTS, cm)
+    except Exception as error:  # An editor of another version may name or answer these otherwise.
+        ue.log_warning(f"Ruyi Motion Engine: the skin of {mesh.get_name()} cannot be read ({error}). Hands follow the bones alone.")
+        return None
+
+
 def proportion(bind, ref):
     """How much longer the legs of the target are. Travel and height are multiplied by it."""
     return (bind["pelvis"][0][2] - bind["foot_l"][0][2]) / (ref["Hips"][2] - ref["LeftFoot"][2])
@@ -135,10 +175,258 @@ def arm_goals(row, bind, names, turn, base, ratio, grown, back):
     if "body" in row:
         body, low, high = row["body"], middle(bind, *thighs), middle(bind, *shoulders)
         grown = size(sub(high, low))/body["trunkCm"]
-        arm["body"] = dict(weights=body["weight"], chest=body["chest"], spots=[
+        arm["body"] = dict(weights=body["weight"], chest=body["chest"], lift={}, turn={}, spots=[
             tuple(seen(bone, add(centre, scale(apply(turn, p), grown))) for bone, centre, p in ((hips, low, a), (spine[-1], high, b)))
             for a, b in zip(body["hipsCm"], body["chestCm"])])
+        if "clearCm" in body:
+            arm["body"].update(clear=[ratio*v for v in body["clearCm"]], rests=body["rests"])
     return arm
+
+
+def samples(vertices, parents, parts, cm):
+    """The skin points that say where the trunk, the hands and the forearms end: [part, place, way out, [[bone, share]]].
+
+    vertices are place, way out and shares by bone in the rest pose. parts tells the part of some bones, every other bone
+    goes with its nearest parent among them. cm is a centimetre of the master on a character of this size.
+    """
+    owners, cells = {}, {}
+
+    def part_of(bone):
+        chain = []
+        while bone is not None and bone not in parts and bone not in owners:
+            chain.append(bone)
+            bone = parents.get(bone)
+        part = owners[bone] if bone in owners else parts.get(bone)
+        owners.update(dict.fromkeys(chain, part))
+        return part
+    for place, way, shares in vertices:
+        total, count = {}, sum(share for _, share in shares)
+        for bone, share in shares:
+            part = part_of(bone)
+            total[part] = total.get(part, 0.)+share
+        part = max(total, key=total.get) if total else None
+        if part is None or count <= 0 or size(way) < .5:
+            continue
+        step = (HAND_STEP if part.endswith("hand") else TRUNK_STEP)*cm
+        cell = (part, *(math.floor(x/step) for x in place))
+        away = math.dist(place, [(x+.5)*step for x in cell[1:]])
+        if cell not in cells or away < cells[cell][0]:
+            kept = sorted(shares, key=lambda row: -row[1])[:3]
+            count = sum(share for _, share in kept)
+            cells[cell] = away, [part, [round(x/cm, 2) for x in place], [round(x, 3) for x in unit(way)],
+                                 [[bone, round(share/count, 3)] for bone, share in kept]]
+    rows = [cells[cell][1] for cell in sorted(cells)]
+    # What grows out of the trunk counts next to it only.
+    trunk = [row[1] for row in rows if row[0] == "trunk"]
+    rows = [row for row in rows if row[0] != "beside" or any(math.dist(row[1], at) < 7. for at in trunk)]
+    # Without one of these, or with normals that point inwards, nobody can say how far a hand is from the trunk.
+    centre = scale(tuple(map(sum, zip(*trunk))), 1/len(trunk)) if trunk else ZERO
+    outwards = sum(dot(row[2], sub(row[1], centre)) for row in rows if row[0] == "trunk") > 0
+    return dict(cm=cm, rows=rows) if outwards and all(sum(row[0] == part for row in rows) >= least for part, least in (
+        ("trunk", 40), ("left hand", 8), ("right hand", 8))) else None
+
+
+class Skin:
+    """The skin of a character in its rest pose, carried by the bones that the importer turns."""
+
+    def __init__(self, skin, bind, parents, known):
+        """known are the bones that get a rotation, parent first. All others stay fixed to the nearest one of them."""
+        self.cm, self.bones, cm = skin["cm"], [], skin["cm"]
+        self.parts, home = {}, {}
+        for bone in bind:
+            at = bone
+            while at is not None and at not in known:
+                at = parents.get(at)
+            home[bone] = at
+        for bone in known:
+            parent = home.get(parents.get(bone))
+            self.bones.append((bone, parent, None if parent is None else apply(inv(bind[parent][1]), sub(bind[bone][0], bind[parent][0]))))
+        for part, place, way, shares in skin["rows"]:
+            place, total = scale(place, cm), {}
+            for bone, share in shares:
+                if home.get(bone) is not None:
+                    total[home[bone]] = total.get(home[bone], 0.)+share
+            whole = sum(total.values())
+            if whole > 0:
+                self.parts.setdefault(part, []).append([(bone, share/whole, apply(inv(bind[bone][1]), sub(place, bind[bone][0])),
+                                                         apply(inv(bind[bone][1]), way)) for bone, share in total.items()])
+
+    def place(self, rot, hips):
+        """Position and turning matrix of every bone, from the hips on."""
+        world = {}
+        for bone, parent, offset in self.bones:
+            at = hips if parent is None else add(world[parent][0], turned(world[parent][1], offset))
+            world[bone] = at, rows_of(rot[bone])
+        return world
+
+    def points(self, part, world, outward=False):
+        """The points of a part, with the way out of each if asked."""
+        result = []
+        for shares in self.parts.get(part, ()):
+            x = y = z = 0.
+            for bone, share, (a, b, c), _ in shares:
+                (px, py, pz), (r, s, t) = world[bone]
+                x += share*(px+r[0]*a+r[1]*b+r[2]*c)
+                y += share*(py+s[0]*a+s[1]*b+s[2]*c)
+                z += share*(pz+t[0]*a+t[1]*b+t[2]*c)
+            if outward:
+                way = ZERO
+                for bone, share, _, normal in shares:
+                    way = add(way, scale(turned(world[bone][1], normal), share))
+                result.append(((x, y, z), way))
+            else:
+                result.append((x, y, z))
+        return result
+
+    def trunk(self, world):
+        """The skin of the trunk and of what grows out of it, sorted into cubes."""
+        cubes, edge = {}, CUBE*self.cm
+        for part, mine in (("trunk", 1.), ("beside", 0.)):
+            for at, way in self.points(part, world, True):
+                cubes.setdefault((at[0]//edge, at[1]//edge, at[2]//edge), []).append((*at, *way, mine))
+        return cubes
+
+    def look(self, point, cubes, rings):
+        """Distance of one point from the skin and the way out there, or nothing if no skin is that near."""
+        x, y, z = point
+        edge, spread = CUBE*self.cm, 2*(SPREAD*self.cm)**2
+        i, j, k = x//edge, y//edge, z//edge
+        near = [row for a in range(-rings, rings+1) for b in range(-rings, rings+1) for c in range(-rings, rings+1)
+                for row in cubes.get((i+a, j+b, k+c), ())]
+        if not near:
+            return None
+        far = [(row[0]-x)**2+(row[1]-y)**2+(row[2]-z)**2 for row in near]
+        least = min(far)
+        if least > (rings*edge)**2:
+            return None
+        whole = flat = mine = a = b = c = 0.
+        for row, d in zip(near, far):
+            if d < least+5*spread:
+                share = math.exp((least-d)/spread)
+                whole += share
+                flat += share*((x-row[0])*row[3]+(y-row[1])*row[4]+(z-row[2])*row[5])
+                a, b, c, mine = a+share*row[3], b+share*row[4], c+share*row[5], mine+share*row[6]
+        flat, mine = flat/whole, within((mine/whole-.3)/.4, 0., 1.)
+        # A point in an arm, a thigh or the neck is not in the trunk.
+        return flat*mine*mine*(3-2*mine) if flat < 0 else max(flat, math.sqrt(least)-SPREAD*self.cm), (a, b, c)
+
+    def gap(self, points, cubes):
+        """How far the closest of these points is from the skin of the trunk, below zero inside, the way out there, and the
+        place of that point. Nothing if all are far away."""
+        rows, rest = [], points
+        for rings in (1, 2, 3):
+            seen = [(point, self.look(point, cubes, rings)) for point in rest]
+            rows += [(*row, point) for point, row in seen if row]
+            rest = [point for point, row in seen if not row]
+            if rows and min(row[0] for row in rows) >= 0 or not rest:
+                break                         # The others are farther away than these.
+        if not rows:
+            return None
+        least, way, at, whole = min(row[0] for row in rows), ZERO, ZERO, 0.
+        for gap, out, point in rows:
+            share = math.exp((least-gap)/(.3*self.cm))
+            way, at, whole = add(way, scale(out, share)), add(at, scale(point, share)), whole+share
+        return least, scale(way, 1/max(size(way), 1e-9)), scale(at, 1/whole)
+
+
+def rows_of(q):
+    """The rotation as three rows."""
+    x, y, z, w = q
+    return ((1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)), (2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)),
+            (2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)))
+
+
+def turned(rows, v):
+    return tuple(r[0]*v[0]+r[1]*v[1]+r[2]*v[2] for r in rows)
+
+
+def excess(depth, gives, cm):
+    """How far something this deep has to come out. It sets in softly."""
+    low, high = scale(gives, cm)
+    over = max(0., depth-low)
+    return over-(high-low)*(1-math.exp(-over/(high-low)))
+
+
+def lifted(arm, world, trunk, frame, place):
+    """How far the place of a palm on the body has to move to be as far from this skin as the hand of the master is from its
+    own. The spot between the bones alone knows nothing of a belly or a thin waist."""
+    skin, body = arm["skin"], arm["body"]
+    want, share = body["clear"][frame], body["rests"][frame]
+    palm = add(world[arm["hand"]][0], turned(world[arm["hand"]][1], arm["palm"]))
+    hand = [sub(p, palm) for p in skin.points(arm["part"]+" hand", world)]
+    lift, goal = ZERO, None
+    for _ in range(6):
+        seen = skin.gap([add(p, add(place, lift)) for p in hand], trunk)
+        if not seen:
+            break
+        gap, way, _ = seen
+        if goal is None:
+            goal = gap+share*(want-gap)
+            # However far the hand of the master is, this one does not end inside.
+            goal += excess(min(0., want)-goal, (0., .6), skin.cm)
+        if abs(goal-gap) < .05*skin.cm:
+            break
+        lift = add(lift, scale(way, goal-gap))
+    return lift
+
+
+def clear_forearm(arm, rot, hips, trunk):
+    """How far the elbow has to turn about the line from the shoulder to the wrist for the forearm to leave the trunk, and how
+    deep it is before and after."""
+    skin, (_, upper, lower), part = arm["skin"], arm["bones"], arm["part"]+" forearm"
+    total, first, rot = 0., None, dict(rot)
+    for _ in range(6):
+        world = skin.place(rot, hips)
+        seen = skin.gap(skin.points(part, world), trunk) if part in skin.parts else None
+        left = excess(-seen[0], FOREARM_GIVES, skin.cm) if seen else 0.
+        first = left if first is None else first
+        if left < .05*skin.cm:
+            break
+        start = world[upper][0]
+        line = unit(sub(world[arm["hand"]][0], start))
+        gain = dot(cross(line, sub(seen[2], start)), seen[1])
+        angle = within(total+gain*left/(gain*gain+(3*skin.cm)**2), -.7, .7)-total
+        swivel(arm, rot, line, angle)
+        total += angle
+    return total, first, left
+
+
+def swivel(arm, rot, line, angle):
+    for bone in arm["bones"][1:]:
+        rot[bone] = mul(turning(line, angle), rot[bone])
+
+
+def smoothed(values, reach):
+    """Values by frame, each the mean of its neighbours. A missing neighbour counts like the last one before it."""
+    result = {}
+    for frame in values:
+        rows = [(reach+1, values[frame])]
+        for way in (-1, 1):
+            last = values[frame]
+            for k in range(1, reach+1):
+                last = values.get(frame+way*k, last)
+                rows.append((reach+1-k, last))
+        result[frame] = scale(tuple(map(sum, zip(*(scale(v, w) for w, v in rows)))), 1/sum(w for w, _ in rows))
+    return result
+
+
+def steady(arms):
+    """What the skin asks for in one frame must not make the next one jump. True if there was something to ask for."""
+    found = False
+    for arm in arms:
+        body = arm.get("body", {})
+        if "skin" not in arm or not body["lift"]:
+            continue
+        found, turns, frames = True, body["turn"], sorted(body["turn"])
+        while frames:
+            # An elbow that cannot bring the forearm out, as of a straight arm, stays where it is.
+            run = [frames.pop(0)]
+            while turns[run[0]][0] and frames and frames[0] == run[-1]+1 and turns[frames[0]][0]:
+                run.append(frames.pop(0))
+            if max(turns[f][2] for f in run) > max(.4*arm["skin"].cm, .6*max(turns[f][1] for f in run)):
+                turns.update(dict.fromkeys(run, (0., 0., 0.)))
+        body.update(lift=smoothed(body["lift"], 1), turn=smoothed({f: turn[:1] for f, turn in turns.items()}, 3), steady=True)
+    return found
 
 
 def spot(body, frame, hips, chest):
@@ -148,8 +436,8 @@ def spot(body, frame, hips, chest):
     return add(scale(low, 1-share), scale(high, share))
 
 
-def hand_goals(data, bind, mapping):
-    """The arms of the packet that have a place to meet."""
+def hand_goals(data, bind, mapping, skin=None):
+    """The arms of the packet that have a place to meet. skin is the one of the character, if the engine can tell it."""
     rows, n, number = data.get("hands", []), len(data["pelvisCm"]), (int, float)
     ref, axis, arms = dict(zip(data["names"], data["referenceCm"])), facing(bind), {}
     ratio = proportion(bind, ref)
@@ -161,7 +449,8 @@ def hand_goals(data, bind, mapping):
         side, source, body = {"left": "_l", "right": "_r"}[row["side"]], row["side"].capitalize()+"Hand", row.get("body")
         if (side in arms or not sound([0]*n, [row["palmCm"]]*n) or "weight" in row and not sound(row["weight"], row["goalCm"])
                 or body and not (sound(body["weight"], body["hipsCm"], body["chestCm"]) and sound(body["chest"])
-                                 and 1 < body["trunkCm"] < 1000)):
+                                 and 1 < body["trunkCm"] < 1000) or body and "clearCm" in body and not (
+                    sound(body["rests"]) and len(body["clearCm"]) == n and all(type(v) in number and abs(v) < 1e3 for v in body["clearCm"]))):
             raise ValueError("Invalid hand goals")
         if data["rootMotion"] == "inPlace" and "weight" in row:
             row = dict(row, goalCm=[(p[0]-at[0], p[1]-at[1], p[2]) for p, at in zip(row["goalCm"], data["pelvisCm"])])
@@ -172,6 +461,8 @@ def hand_goals(data, bind, mapping):
         names = ("pelvis", [f"spine_0{i}" for i in range(1, 6)], [part+side for part in ("clavicle", "upperarm", "lowerarm")], hand,
                  ("thigh_l", "thigh_r"), ("upperarm_l", "upperarm_r"))
         arms[side] = arm_goals(row, bind, names, axis, mapping[hand][1], ratio, grown, apply(axis, (0., -1., 0.)))
+        if skin and body and "clearCm" in body:
+            arms[side].update(skin=skin, part=row["side"])
     return list(arms.values())
 
 
@@ -265,15 +556,27 @@ def reach(rot, arm, start, places, help):
 def hold(rot, arms, frame, hips, start):
     """Bring the hands of one frame to their places. rot has the rotation of every bone, start is the first bone of the spine."""
     stoop(rot, arms, frame, start)
+    trunk = None
     for arm in arms:
         chest, top = climb(rot, arm, start)
         places, help = [], arm["scene"]["weights"][frame] if "scene" in arm else 0
-        if "body" in arm and arm["body"]["weights"][frame] > 0:
-            places.append((spot(arm["body"], frame, hips, (chest, rot[arm["spine"][-1]])), arm["body"]["weights"][frame]))
+        rests = "body" in arm and arm["body"]["weights"][frame] > 0
+        if rests:
+            place, skin, body = spot(arm["body"], frame, hips, (chest, rot[arm["spine"][-1]])), arm.get("skin"), arm["body"]
+            if skin and "steady" not in body:
+                world = skin.place(rot, hips[0])
+                trunk = trunk or skin.trunk(world)
+                body["lift"][frame] = lifted(arm, world, trunk, frame, place)
+            places.append((add(place, body["lift"].get(frame, ZERO)), body["weights"][frame]))
         if help > 0:
             places.append((arm["scene"]["goals"][frame], help))
         if places:
             reach(rot, arm, top, places, help)
+            if rests and skin and "steady" not in body:
+                body["turn"][frame] = clear_forearm(arm, rot, hips[0], trunk) if help == 0 else (0., 0., 0.)
+            elif rests and skin and (angle := body["turn"][frame][0]):
+                shoulder, elbow, end, _ = stretched(rot, arm, top, [])
+                swivel(arm, rot, unit(add(elbow, end)), angle)
 
 
 def correspond(data, local, bind):
@@ -369,10 +672,21 @@ def correspond(data, local, bind):
     return mapping, twist, ik
 
 
-def solve(data, local, bind):
+PARTS = {**{f"spine_0{i}": "trunk" for i in range(1, 6)}, "pelvis": "trunk", "neck_01": "beside", "neck_02": None, "head": None, **{
+    bone+side: part if part in ("trunk", "beside", None) else name+part for side, name in (("_l", "left"), ("_r", "right"))
+    for bone, part in (("clavicle", "trunk"), ("upperarm", "beside"), ("thigh", "beside"), ("calf", None), ("lowerarm", " forearm"), ("hand", " hand"))}}
+
+
+def solve(data, local, bind, skin=None):
+    """The tracks of every bone that moves. skin are the samples() of this character."""
+    return retarget(data, local, bind, skin)[0]
+
+
+def retarget(data, local, bind, skin=None, arms=None):
     """Retarget global rotation deltas, correcting T/A rest directions from the actual mesh.
 
-    Where a hand touches or holds something, the arm is then solved for the place of its palm.
+    Where a hand touches or holds something, the arm is then solved for the place of its palm. Returns the tracks and the arms.
+    With a skin this goes over the frames twice, because what it asks for in one frame must not make the next one jump.
     """
     mapping, twist, ik = correspond(data, local, bind)
     names, axis, ref = data["names"], facing(bind), dict(zip(data["names"], data["referenceCm"]))
@@ -382,7 +696,12 @@ def solve(data, local, bind):
     # about its hips, so it is they that have to be in place.
     middle_hips = scale(add(ref["LeftLeg"], ref["RightLeg"]), .5)
     apart = sub(scale(apply(axis, sub(middle_hips, ref["Hips"])), ratio), sub(middle(bind, "thigh_l", "thigh_r"), bind["pelvis"][0]))
-    arms = hand_goals(data, bind, mapping)
+    if skin:
+        parents = {name: row[0] for name, row in local.items()}
+        moving = {*mapping, *spine}
+        skin = Skin(skin, {name: at for name, at in bind.items() if name}, parents, [
+            name for name in local if name in moving and name != "root" and not name.startswith(("calf", "foot", "ball"))])
+    arms = hand_goals(data, bind, mapping, skin) if arms is None else arms
     for arm in arms:
         if [local[b][0] for b in (*arm["spine"][1:], *arm["bones"], arm["hand"])] != [*arm["spine"], *arm["bones"]]:
             raise ValueError("Select an Unreal 5 Manny/Quinn compatible Skeletal Mesh")
@@ -444,7 +763,7 @@ def solve(data, local, bind):
                 positions, rotations = tracks[name]
                 positions.append(p)
                 rotations.append(scale(q, -1.) if rotations and dot(q, rotations[-1]) < 0 else q)
-    return tracks
+    return retarget(data, local, bind, None, arms) if skin and steady(arms) else (tracks, arms)
 
 
 def missed(arms, play):
@@ -459,25 +778,54 @@ def missed(arms, play):
                     continue
                 at, rotation = play(frame, arm["hand"])
                 place = (arm["scene"]["goals"][frame] if on == "scene" else
-                         spot(arm["body"], frame, play(frame, arm["hips"]), play(frame, arm["spine"][-1])))
+                         add(spot(arm["body"], frame, play(frame, arm["hips"]), play(frame, arm["spine"][-1])), arm["body"]["lift"].get(frame, ZERO)))
                 errors[frame] = math.dist(add(at, apply(rotation, arm["palm"])), place)
             if errors:
                 rows.append((arm["hand"], on, errors))
     return rows
 
 
-def hand_report(rows, metres, sides):
+def inside(arms, play):
+    """The greatest depth of hand and forearm in the trunk while a hand rests on the body, by hand. None without a skin."""
+    result = {}
+    for arm in arms:
+        if "body" not in arm:
+            continue
+        skin, deep = arm.get("skin"), [0., 0.]
+        for frame, weight in enumerate(arm["body"]["weights"]) if skin else ():
+            if weight == 1 and frame in arm["body"]["lift"]:
+                world = {bone: (at, rows_of(q)) for bone, _, _ in skin.bones for at, q in [play(frame, bone)]}
+                trunk = skin.trunk(world)
+                for k, part in enumerate((" hand", " forearm")):
+                    if points := skin.points(arm["part"]+part, world):
+                        seen = skin.gap(points, trunk)
+                        deep[k] = max(deep[k], -seen[0] if seen else 0.)
+        result[arm["hand"]] = deep if skin else None
+    return result
+
+
+def hand_report(rows, metres, sides, deep=None):
     """The same in metres of the scene, one short row for each hand and kind of place."""
     report = []
     for hand, on, errors in rows:
         peak = max(errors, key=errors.get)
         report.append(dict(joint=sides[hand], on=on, frames=len(errors), missedFrames=sum(v*metres > REACHED for v in errors.values()),
                            maxErrorMetres=round(errors[peak]*metres, 4), peakFrame=peak))
+        if on == "body" and deep is not None:
+            # Without the skin a hand follows the bones and may end in a body thicker than the master.
+            depth = deep.get(hand)
+            report[-1].update(dict(skin=False) if depth is None else dict(
+                skin=True, maxInsideMetres=round(depth[0]*metres, 4), forearmInsideMetres=round(depth[1]*metres, 4)))
     return report
 
 
+def rests_on_skin(data):
+    return any("clearCm" in row.get("body", ()) for row in data.get("hands", []))
+
+
 def check_hands(sequence, mesh, data):
-    """How far the palms of the saved animation stay from their places, read back from the engine."""
+    """How far the palms of the saved animation stay from their places, read back from the engine. For hands on the body
+    also how deep they and their forearms are in the skin, or that this skin is not known."""
     import unreal as ue
     local, bind = reference(mesh)
 
@@ -487,14 +835,17 @@ def check_hands(sequence, mesh, data):
         return at.translation.to_tuple(), unit(at.rotation.to_tuple())
     if not data.get("hands"):
         return []
-    arms = hand_goals(data, bind, correspond(data, local, bind)[0])
-    return hand_report(missed(arms, play), .01, dict(hand_l="left-hand", hand_r="right-hand"))
+    skin = skin_of(mesh, local, bind, proportion(bind, dict(zip(data["names"], data["referenceCm"])))) if rests_on_skin(data) else None
+    arms = retarget(data, local, bind, skin)[1] if skin else hand_goals(data, bind, correspond(data, local, bind)[0])
+    return hand_report(missed(arms, play), .01, dict(hand_l="left-hand", hand_r="right-hand"), inside(arms, play))
 
 
 def import_motion(mesh, packet, asset_name=None):
     import unreal as ue
     data = json.loads(Path(packet).read_text("utf8"))
-    tracks = solve(data, *reference(mesh))
+    local, bind = reference(mesh)
+    skin = skin_of(mesh, local, bind, proportion(bind, dict(zip(data["names"], data["referenceCm"])))) if rests_on_skin(data) else None
+    tracks = solve(data, local, bind, skin)
     tools = ue.AssetToolsHelpers.get_asset_tools()
     factory = ue.AnimSequenceFactory()
     factory.set_editor_property("target_skeleton", mesh.get_editor_property("skeleton"))

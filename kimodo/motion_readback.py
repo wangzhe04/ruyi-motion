@@ -226,6 +226,7 @@ def describe(tracks, sk, frames, *, ground=0., names=None, soles=None, palms=Non
     return rows
 
 
+_SKIN = {"hand": .02, "forearm": .025}         # metres of skin and clothes that give way
 _SEGMENT = {"Arm": "upper arm", "ForeArm": "forearm", "Hand": "hand", "Leg": "thigh", "Shin": "shin", "Foot": "foot"}
 # How much of the depth that two centre lines can have counts as passing through. What people do stays below: hands on the
 # hips, in pockets or on the head, a tuck, knees in the arms .34, a leg over the other .78, arms folded tightly .57.
@@ -303,6 +304,35 @@ def tangled(tracks, sk, *, scale=1., planned=(), before=None, limit=3):
             if last-group[0][1] > 2:
                 found.append((-depth, peak, f"The {a} is {depth*scale:.2f} m inside the {b} at frame {peak} (frames {group[0][1]} to "
                               f"{last-1}). Move one of them, turn its elbow or knee with swivelDegrees, or add a pose that goes around."))
+    found = sorted(found)[:limit]
+    return [text for *_, text in found], [peak for _, peak, _ in found]
+
+
+def pressed(tracks, sk, *, scale=1., before=None, limit=3):
+    """Hands and forearms below the skin of the trunk, deepest first, and the frames to look at.
+
+    It measures the skin itself, so it starts where skin no longer gives way. before are the tracks of a base clip.
+    """
+    import numpy as np
+    import motion_surface
+    names, found = list(sk.bone_order_names), []
+    xyz, turned = tracks["posed_joints"], tracks["global_rot_mats"]
+    rows = motion_surface.depths(turned, xyz)
+    old = None if before is None else motion_surface.depths(before["global_rot_mats"], before["posed_joints"])
+    for (side, part), (depth, spot) in rows.items():
+        if old is not None:
+            # What the base clip does already is not the edit's fault.
+            depth = np.where(depth > old[side, part][0][:len(depth)]+.01, depth, 0.)
+        for first, last in _runs(depth > _SKIN[part]):
+            # Nobody sees less than a tenth of a second.
+            if last-first < 3:
+                continue
+            peak = first+int(depth[first:last].argmax())
+            low, high = xyz[peak, names.index("Hips")], xyz[peak, names.index("Neck1")]
+            ahead = turned[peak, names.index("Hips" if (spot[peak]-low) @ (high-low) < .5*((high-low) @ (high-low)) else "Chest")].T @ (spot[peak]-low)
+            where = "back" if ahead[2] < 0 else "belly" if (spot[peak]-low) @ (high-low) < .45*((high-low) @ (high-low)) else "chest"
+            found.append((-float(depth[peak]), peak, f"The {side} {part} is {depth[peak]*scale:.2f} m inside the {where} at frame {peak} "
+                          f"(frames {first} to {last-1}). Place the hand further out, or give its place in pelvis or chest space, which keeps it on the skin."))
     found = sorted(found)[:limit]
     return [text for *_, text in found], [peak for _, peak, _ in found]
 

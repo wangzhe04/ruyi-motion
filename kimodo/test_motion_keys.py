@@ -583,7 +583,7 @@ class GeometryTests(KeyTests):
         result, data, _ = self.author(poses=poses)
         self.assertIn(" inside the ", " ".join(result["keys"]["warnings"]))
         np.savez(self.home/"inbox"/"crossed.npz", local_rot_mats=data["local_rot_mats"], root_positions=data["root_positions"])
-        for key, count in ((dict(rightHand=dict(position=[-.3, 1.2, .4])), 0), (dict(leftHand=dict(space="pelvis", position=[0, -.25, 0])), 1)):
+        for key, count in ((dict(rightHand=dict(position=[-.3, 1.2, .4])), 0), (dict(leftHand=dict(space="pelvis", position=[0, -.25, 0])), 2)):
             warnings = self.author(base=dict(source="inbox/crossed.npz"), poses=[dict(key, frame=30)])[0]["keys"]["warnings"]
             self.assertEqual(sum(" inside the " in text for text in warnings), count, warnings)
 

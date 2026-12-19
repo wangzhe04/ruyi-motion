@@ -69,6 +69,66 @@ func skinned_meshes(character: Node3D, bones: Skeleton3D) -> int:
 	return count
 
 
+# The skin in the rest pose: one point of each small cube, with its way out and the bones that carry it.
+# The worker picks the trunk, the hands and the forearms from it, because only it knows which bone is which.
+func skin_points(character: Node3D, bones: Skeleton3D) -> Array:
+	var low := INF
+	var high := -INF
+	for i in bones.get_bone_count():
+		var at := bones.get_bone_global_rest(i).origin
+		for v in [at.x, at.y, at.z]:
+			low = minf(low, v)
+			high = maxf(high, v)
+	var step := (high - low) / 170.0
+	var cells := {}
+	var points: Array = []
+	if not is_finite(step) or step <= 0.0:
+		return points
+	for child in character.find_children("*", "MeshInstance3D", true, false):
+		var instance := child as MeshInstance3D
+		if not instance.mesh or not instance.skin or instance.get_node_or_null(instance.skeleton) != bones:
+			continue
+		var skin := instance.skin
+		var joints: Array[int] = []
+		var binds: Array[Transform3D] = []
+		for bind in skin.get_bind_count():
+			var name := String(skin.get_bind_name(bind))
+			joints.append(bones.find_bone(name) if name != "" else skin.get_bind_bone(bind))
+			binds.append(bones.get_bone_global_rest(joints[bind]) * skin.get_bind_pose(bind))
+		for surface in instance.mesh.get_surface_count():
+			var arrays := instance.mesh.surface_get_arrays(surface)
+			if arrays.size() <= Mesh.ARRAY_WEIGHTS or arrays[Mesh.ARRAY_WEIGHTS] == null or arrays[Mesh.ARRAY_NORMAL] == null:
+				continue
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			if vertices.is_empty() or normals.size() != vertices.size():
+				continue
+			var each := weights.size() / vertices.size()
+			for v in vertices.size():
+				var at := Vector3.ZERO
+				var out := Vector3.ZERO
+				var total := 0.0
+				var shares: Array = []
+				for k in range(v * each, (v + 1) * each):
+					if weights[k] > 0.0:
+						total += weights[k]
+						at += binds[indices[k]] * vertices[v] * weights[k]
+						out += binds[indices[k]].basis * normals[v] * weights[k]
+						shares.append([joints[indices[k]], weights[k]])
+				if total <= 0.0 or out.length_squared() <= 0.0:
+					continue
+				at /= total
+				out = out.normalized()
+				var cell := Vector3i((at / step).floor())
+				if not at.is_finite() or not out.is_finite() or cells.has(cell):
+					continue
+				cells[cell] = true
+				points.append([[at.x, at.y, at.z], [out.x, out.y, out.z], shares])
+	return points
+
+
 func dependencies(path: String) -> Array:
 	var pending := [path]
 	var seen := {path: true}
@@ -121,6 +181,8 @@ func probe() -> Dictionary:
 		"skinnedMeshes": skinned_meshes(character, bones),
 		"dependencies": dependencies(request.character),
 	}
+	if info.skinnedMeshes > 0:
+		info["skin"] = skin_points(character, bones)
 	for i in bones.get_bone_count():
 		var rest := bones.get_bone_rest(i)
 		var scale := rest.basis.get_scale()

@@ -12,7 +12,7 @@ SUBMIT = ("kimodo_generate", "kimodo_review", "kimodo_convert", "kimodo_score", 
 if Path(__file__).with_name("motion_audition.py").is_file():
     SUBMIT += ("motion_audition",)
 if all(Path(__file__).with_name(name).is_file() for name in ("motion_keys.py", "motion_keys_solve.py",
-                                                              "motion_readback.py", "motion_steps.py")):
+                                                              "motion_readback.py", "motion_steps.py", "motion_surface.py")):
     SUBMIT += ("motion_keyframe",)
 SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 

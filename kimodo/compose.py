@@ -493,7 +493,7 @@ def hand_goals(motion, names, rest, report, axes=(0, 1, 2)):
     from motion_keys_solve import SIDES, ease
     turned, xyz = (np.asarray(motion[key], dtype=float) for key in ("global_rot_mats", "posed_joints"))
     at, t, axes = {name: i for i, name in enumerate(names)}, np.arange(len(xyz)), list(axes)
-    start, rows = xyz[0, 0]*[1., 0., 1.], []
+    start, rows, skin = xyz[0, 0]*[1., 0., 1.], [], None
     both = [sum(np.asarray(rest[at[side+name]], float) for side in ("Left", "Right"))/2 for name in ("Leg", "Arm")]
 
     def middle(name, bone):
@@ -537,6 +537,14 @@ def hand_goals(motion, names, rest, report, axes=(0, 1, 2)):
                                trunkCm=float(np.linalg.norm(both[1]-both[0])*100),
                                hipsCm=flat(((palm-hips)[:, None] @ turned[:, at["Hips"]])[:, 0]),
                                chestCm=flat(((palm-chest)[:, None] @ turned[:, at["Chest"]])[:, 0]))
+            if len(names) == 77:
+                # How far the hand is from the skin of the master, for a character with another belly or waist.
+                import motion_surface
+                skin, busy = skin or motion_surface.Trunk(turned, xyz), np.flatnonzero(weight > 0)
+                clear, rests = np.zeros(len(t)), np.zeros(len(t))
+                if len(busy):
+                    clear[busy], rests[busy] = motion_surface.standing_off(skin, turned[busy], xyz[busy], side, busy)
+                row["body"].update(clearCm=(clear*100).round(3).tolist(), rests=rests.round(4).tolist())
         if len(row) > 2:
             rows.append(row)
     return rows
