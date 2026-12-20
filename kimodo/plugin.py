@@ -801,9 +801,12 @@ def serve():
             elif method == "tools/list":
                 result = {"tools": list(TOOLS.values())}
             elif method == "tools/call":
-                if waiting(params) and waits.acquire(blocking=False):
-                    threading.Thread(target=wait, args=(request["id"], params, structured)).start()
-                    continue
+                if waiting(params):
+                    if waits.acquire(blocking=False):
+                        threading.Thread(target=wait, args=(request["id"], params, structured)).start()
+                        continue
+                    # Too many wait already. Answer at once: a wait in this loop would stop every session.
+                    params = dict(params, arguments=dict(params["arguments"], wait=0))
                 result = run(params, structured)
             else:
                 raise KeyError(method)

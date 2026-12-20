@@ -1584,7 +1584,7 @@ class ContractTests(KeyTests):
                 under = tracks["root_positions"][:, 0] < -.3
                 head = tracks["posed_joints"][under, list(SK.bone_order_names).index("HeadEnd"), 1]
                 self.assertGreater(roof["boxMin"][1]-head.max(), .1)
-        with self.assertRaisesRegex(ValueError, "No example called '../method'. Known: climb-through-window, enter-driver-seat-car"):
+        with self.assertRaisesRegex(ValueError, "No example called '../method'. Known: climb-through-window, combat-roll-forward, enter-driver-seat-car"):
             plugin.call("motion_guide", dict(example="../method"))
 
     def test_shipped_window_and_bicycle_stay_clear_and_turn_no_ankle(self):
@@ -1604,6 +1604,28 @@ class ContractTests(KeyTests):
                 foot = solver.points(tracks, SK, part)
                 over = (foot[:, [0, 2]] > np.array(box["boxMin"])[[0, 2]]).all(axis=1) & (foot[:, [0, 2]] < np.array(box["boxMax"])[[0, 2]]).all(axis=1)
                 self.assertGreater(foot[over | (np.abs(foot[:, 0]) < .03), 1].min() if name == "get-on-bicycle" else foot[over, 1].min(), top)
+
+    def test_shipped_combat_roll_goes_over_the_shoulder_and_stands_up(self):
+        request = plugin.call("motion_guide", dict(example="combat-roll-forward"))["example"]["request"]
+        self.assertEqual([gap for gap in plugin.call("motion_plan", request)["gaps"] if gap["must"]], [])
+        result, data, tracks = self.author(**request)
+        keys = result["keys"]
+        self.assertTrue(keys["passed"], keys["warnings"])
+        self.assertFalse([w for w in keys["warnings"] if "wristDegrees" not in w], keys["warnings"])
+        self.assertTrue(motion_keys.verify(data, request, result)["passed"])
+        joints, names = tracks["posed_joints"], list(SK.bone_order_names)
+        # Nothing sinks into the ground. One whole turn forward, and the head never carries the body.
+        self.assertGreater(joints[:, :, 1].min(), -.03)
+        head, hips = joints[:, names.index("HeadEnd")], tracks["root_positions"]
+        self.assertGreater((hips[:, 1]-head[:, 1]).max(), .3)
+        self.assertGreater(head[-1, 1], 1.5)
+        self.assertGreater(hips[-1, 2]-hips[0, 2], 2.5)
+        # He sinks before he tips over. The user saw a jump in the first frames of an earlier take.
+        self.assertLess(hips[11, 1], hips[0, 1]-.04)
+        # The right shoulder takes the ground while the head stays off it.
+        shoulder = joints[44:56, names.index("RightArm"), 1]
+        self.assertLess(shoulder.min(), joints[44:56, names.index("LeftArm"), 1].min())
+        self.assertLess(np.abs(np.diff(hips[:30], n=2, axis=0)).max(), .02)
 
     def test_steps_by_hand_that_do_not_look_like_steps_are_named(self):
         # An agent left move out, let the foot jump back in four frames and kept the arms still. Nothing told it.

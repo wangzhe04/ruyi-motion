@@ -1360,6 +1360,445 @@
    ]
   },
   {
+   "id": "combat-roll-forward",
+   "title": "前滚翻起身（战斗翻滚）",
+   "aliases": [
+    "战斗翻滚",
+    "前滚翻",
+    "翻滚",
+    "翻滚闪避",
+    "combat roll",
+    "forward roll",
+    "dodge roll",
+    "shoulder roll"
+   ],
+   "types": [
+    "burst",
+    "transition"
+   ],
+   "frames": 124,
+   "needs": [
+    "面前有约3米平整的空地",
+    "双手空着，两只手都要按地",
+    "头上方不用留空间，滚的时候最高约0.9米"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站稳，右脚略在前，看向要滚过的地面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.98,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "先看好要滚过的地面"
+    },
+    {
+     "frame": 11,
+     "name": "屈膝沉一下重心，手臂略往后，眼睛盯住落手的地方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.01,
+      0.93,
+      -0.04
+     ],
+     "yawDegrees": 1,
+     "role": "anticipation",
+     "purpose": "先沉一下，手臂后摆，前倒才不突然"
+    },
+    {
+     "frame": 20,
+     "name": "重心前倒，右脚离地向前跨，手臂前伸",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.02,
+      0.9,
+      0.17
+     ],
+     "yawDegrees": 4,
+     "role": "breakdown",
+     "purpose": "右脚跨出，把身体带向前"
+    },
+    {
+     "frame": 29,
+     "name": "右脚踩实成弓步，双手伸到地面上方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.73,
+      0.45
+     ],
+     "yawDegrees": 8,
+     "role": "breakdown",
+     "purpose": "弓步压低，手才够得到地面"
+    },
+    {
+     "frame": 32,
+     "name": "左脚先离地，重量全在右脚上",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.0,
+      0.75,
+      0.57
+     ],
+     "yawDegrees": 8,
+     "role": "breakdown",
+     "purpose": "一次只换一个支撑"
+    },
+    {
+     "frame": 34,
+     "name": "左手先按到地面",
+     "support": [
+      "right-foot@ground",
+      "left-hand@ground"
+     ],
+     "pelvis": [
+      0.0,
+      0.76,
+      0.65
+     ],
+     "yawDegrees": 8,
+     "role": "contact",
+     "purpose": "近的手先到"
+    },
+    {
+     "frame": 35,
+     "name": "双手都按实，下巴收紧偏向左肩",
+     "support": [
+      "right-foot@ground",
+      "left-hand@ground",
+      "right-hand@ground"
+     ],
+     "pelvis": [
+      0,
+      0.77,
+      0.69
+     ],
+     "yawDegrees": 8,
+     "role": "contact",
+     "purpose": "双手先着地，手臂分担重量，下巴收紧"
+    },
+    {
+     "frame": 40,
+     "name": "左腿后踢带起臀部，右脚蹬地，手臂弯下去",
+     "support": [
+      "right-foot@ground",
+      "left-hand@ground",
+      "right-hand@ground"
+     ],
+     "pelvis": [
+      -0.01,
+      0.76,
+      0.93
+     ],
+     "yawDegrees": 4,
+     "role": "breakdown",
+     "purpose": "后腿踢起，臀部抬过头"
+    },
+    {
+     "frame": 41,
+     "name": "右脚尖离地，重量在两只手上",
+     "support": [
+      "left-hand@ground",
+      "right-hand@ground"
+     ],
+     "pelvis": [
+      -0.01,
+      0.73,
+      0.98
+     ],
+     "yawDegrees": 4,
+     "role": "release",
+     "purpose": "脚离开以后只剩手臂撑着"
+    },
+    {
+     "frame": 44,
+     "name": "右手松开，左手还按着，右肩往下滚",
+     "support": [
+      "left-hand@ground"
+     ],
+     "pelvis": [
+      -0.01,
+      0.65,
+      1.11
+     ],
+     "yawDegrees": 2,
+     "role": "release",
+     "purpose": "右手先松开，让出右肩"
+    },
+    {
+     "frame": 47,
+     "name": "右肩后侧接触地面，头藏在左肩旁，左手也离地",
+     "support": [],
+     "pelvis": [
+      0.0,
+      0.45,
+      1.26
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "着地的是右肩后侧，不是头顶"
+    },
+    {
+     "frame": 49,
+     "name": "右肩后侧滚到背，骨盆越过头",
+     "support": [],
+     "pelvis": [
+      0.03,
+      0.4,
+      1.38
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "从肩往背滚"
+    },
+    {
+     "frame": 51,
+     "name": "双脚越过身体上方，重量到右肩背，双手往怀里收",
+     "support": [],
+     "pelvis": [
+      0.07,
+      0.32,
+      1.48
+     ],
+     "yawDegrees": -4,
+     "role": "peak",
+     "purpose": "双脚越过身体上方"
+    },
+    {
+     "frame": 53,
+     "name": "背部滚过地面，腰还没落下",
+     "support": [],
+     "pelvis": [
+      0.1,
+      0.22,
+      1.55
+     ],
+     "yawDegrees": -4,
+     "role": "breakdown",
+     "purpose": "背弯成一团才滚得圆"
+    },
+    {
+     "frame": 55,
+     "name": "从右肩斜滚过背，收腿团紧",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0.11,
+      0.15,
+      1.61
+     ],
+     "yawDegrees": -8,
+     "role": "breakdown",
+     "purpose": "斜着滚过背，躲开脊柱"
+    },
+    {
+     "frame": 57,
+     "name": "腰背着地",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0.11,
+      0.1,
+      1.65
+     ],
+     "yawDegrees": -8,
+     "role": "breakdown",
+     "purpose": "收腿团紧，速度不减"
+    },
+    {
+     "frame": 59,
+     "name": "腰背到左臀着地，仍团紧",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0.11,
+      0.09,
+      1.68
+     ],
+     "yawDegrees": -11,
+     "role": "contact",
+     "purpose": "从左臀这一侧滚出"
+    },
+    {
+     "frame": 61,
+     "name": "重量滚到左臀",
+     "support": [
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0.1,
+      0.11,
+      1.71
+     ],
+     "yawDegrees": -11,
+     "role": "breakdown",
+     "purpose": "重量往脚的方向去"
+    },
+    {
+     "frame": 63,
+     "name": "坐过左臀，右脚先踩到臀前",
+     "support": [
+      "right-foot@ground",
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0.09,
+      0.13,
+      1.74
+     ],
+     "yawDegrees": -10,
+     "role": "contact",
+     "purpose": "右脚先踩住，接下来才站得起"
+    },
+    {
+     "frame": 65,
+     "name": "左脚也踩上，臀部快要离地",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@ground"
+     ],
+     "pelvis": [
+      0.08,
+      0.13,
+      1.77
+     ],
+     "yawDegrees": -10,
+     "role": "breakdown",
+     "purpose": "上身继续前扑"
+    },
+    {
+     "frame": 69,
+     "name": "借惯性前扑，臀部离地，重量移到两脚",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.07,
+      0.31,
+      1.84
+     ],
+     "yawDegrees": -6,
+     "role": "contact",
+     "purpose": "两脚都踩实，重量移到脚上"
+    },
+    {
+     "frame": 79,
+     "name": "双腿蹬起，左脚离地向前摆",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.73,
+      2.23
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "腿蹬起来，左脚往前迈"
+    },
+    {
+     "frame": 86,
+     "name": "左脚踩到前方，顺势站起",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.09,
+      0.92,
+      2.58
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "多走一步，把剩下的冲劲用掉"
+    },
+    {
+     "frame": 93,
+     "name": "重量压上左脚，右脚摆过",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.12,
+      0.98,
+      2.83
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown",
+     "purpose": "重量压上左脚"
+    },
+    {
+     "frame": 101,
+     "name": "右脚落到旁边，身体仍略前倾收住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.09,
+      0.97,
+      2.96
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "收住，上身还略前倾"
+    },
+    {
+     "frame": 114,
+     "name": "站直",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.07,
+      0.98,
+      2.9
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "站直，可以接下一个动作"
+    }
+   ],
+   "after": "站在原位置前方约2.9米，面朝原来的方向，双手空着",
+   "mistakes": [
+    "站着不动突然就往前倒，没有屈膝和摆臂",
+    "头顶先着地，或者脖子没有收",
+    "沿着脊柱正中直直滚过去",
+    "臀着地时骨盆还写在0.25米以上，身体浮在空中",
+    "滚完两脚同时站起，没有顺势往前迈一步"
+   ],
+   "variants": [
+    "从左肩滚：整个动作左右互换，包括yaw、roll和手脚",
+    "游戏里的闪避版：去掉前11帧的准备，起身后直接接跑",
+    "手里有武器：武器拿在右手，贴着身体外侧带过去，只用左手按地"
+   ],
+   "example": "combat-roll-forward"
+  },
+  {
    "id": "hit-reaction-light-front",
    "title": "正面受击反应（轻）",
    "aliases": [

@@ -53,6 +53,30 @@ class ConnectionTests(unittest.TestCase):
             result = json.loads(reply["result"]["content"][0]["text"])
             self.assertEqual(result, dict(free=True) if reply["id"] == "quick" else dict(id=str(reply["id"])))
 
+    def test_one_wait_too_many_is_answered_at_once(self):
+        release, over = threading.Event(), []
+
+        def call(name, args):
+            if name == "kimodo_status" and args["wait"]:
+                self.assertTrue(release.wait(20))
+            elif name == "kimodo_status":
+                over.append(args["id"])
+            else:
+                release.set()  # The waits end only after this call got through.
+            return dict(ok=True)
+        lines = [dict(id=i, method="tools/call", params=dict(name="kimodo_status", arguments=dict(id=str(i), wait=15)))
+                 for i in range(plugin.MAX_WAITS+3)]
+        lines.append(dict(id="quick", method="tools/call", params=dict(name="kimodo_info")))
+        data = io.BytesIO(b"".join(json.dumps(x).encode()+b"\n" for x in lines))
+        before = set(threading.enumerate())
+        with patch.object(plugin, "call", side_effect=call), redirect_stdout(io.StringIO()) as out, \
+                patch.object(plugin.sys, "stdin", SimpleNamespace(buffer=data)):
+            plugin.serve()
+            for thread in set(threading.enumerate()) - before:
+                thread.join(20)
+        self.assertEqual(len(out.getvalue().splitlines()), len(lines))
+        self.assertEqual(over, [str(plugin.MAX_WAITS+i) for i in range(3)])
+
     def test_a_busy_gpu_registry_delays_a_ticket_but_never_fails_it(self):
         with tempfile.TemporaryDirectory() as area, patch.dict(os.environ, RUYI_COMPUTE_HOME=area):
             first = compute.Lease("asr").acquire(1)
