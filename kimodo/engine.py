@@ -463,6 +463,47 @@ def prepare_preview_clip(local, options):
     return count, original_start, original_digest, original_digest
 
 
+def review_scene(name, count):
+    """Where the boxes and objects of a key-pose clip are in each of its frames, in the size of the clip. None without any."""
+    parts = name.split("/") if isinstance(name, str) else []
+    if len(parts) != 3 or parts[0] != "jobs" or parts[2] != "motion.npz":
+        return None
+    file = HOME / "jobs" / parts[1] / "request.json"
+    if not file.is_file():
+        return None
+    try:
+        request = read(file)
+        args = request["args"]
+        if request["name"] != "motion_keyframe" or not (args.get("obstacles") or args.get("objects")):
+            return None
+        return _scene(args, file.parent, count)
+    except (ValueError, LookupError, TypeError, AttributeError, OSError):
+        return None                               # The film shows the person without it as well.
+
+
+def _scene(args, job, count):
+    import numpy as np
+    from motion_keys_solve import home_of, object_tracks
+    size, moving = args.get("characterScale", 1.), object_tracks(args.get("objects", ()), count)
+    if any("held" in row for row in args.get("objects", ())) and (job / "objects.json").is_file():
+        # What the body carries was written down when the body was known.
+        from scipy.spatial.transform import Rotation
+        for row in read(job / "objects.json")["objects"]:
+            at, turned = np.array(row["positions"], float), Rotation.from_quat(row["quaternions"]).as_matrix()
+            if len(at) == count:
+                moving[row["name"]] = turned, at
+    corners, homes = [], {row["name"]: home_of(row) for row in args.get("objects", ())}
+    for box in args.get("obstacles", ()):
+        rows = np.array([[box["boxMax" if k & 1 << axis else "boxMin"][axis] for axis in range(3)] for k in range(8)], float)
+        if "object" in box:
+            turned, at = moving[box["object"]]
+            corners.append(np.einsum("nij,kj->nki", turned, rows-homes[box["object"]])+at[:, None])
+        else:
+            corners.append(np.tile(rows, (count, 1, 1)))
+    return dict(corners=(np.array(corners) if corners else np.zeros((0, count, 8, 3)))/size,
+                points=(np.array([at for _, at in moving.values()]) if moving else np.zeros((0, count, 3)))/size)
+
+
 def review(job, path, args):
     with tempfile.TemporaryDirectory(prefix="ruyi-motion-", dir=job) as tmp:
         folder = Path(tmp)
@@ -473,6 +514,12 @@ def review(job, path, args):
                        facing="auto", rig="reference", description="")
         options.update(args, source=local)
         clip = prepare_preview_clip(folder / local, options) if path.suffix.lower() == ".npz" else None
+        scene = review_scene(args.get("source"), clip[0]) if clip is not None else None
+        if scene:
+            import numpy as np
+            # A long source was cut, and so is its scene.
+            first = round((clip[1]-options["start"])*options["sourceFps"])
+            np.savez(folder / "scene.npz", **{key: rows[:, first:first+3600] for key, rows in scene.items()})
         save(folder / "request.json", options)
         proc = subprocess.run([sys.executable, "-I", "-m", "ruyi_motion_reference", "run"],
                               input=json.dumps({"directory": tmp}).encode(), stdout=subprocess.PIPE,

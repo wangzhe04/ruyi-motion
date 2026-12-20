@@ -343,8 +343,8 @@ class PlanTest(unittest.TestCase):
             self.assertFalse(plugin.rlink.capabilities()["capabilities"]["motionPlan"])
 
     def test_schema_errors_name_the_limit(self):
-        with self.assertRaisesRegex(ValueError, "topics: has 4 items, at most 3"):
-            plugin.call("motion_guide", dict(topics=["timing", "contact", "joints", "review"]))
+        with self.assertRaisesRegex(ValueError, "actions: has 13 items, at most 12"):
+            plugin.call("motion_guide", dict(actions=[f"wave {i}" for i in range(13)]))
         with self.assertRaisesRegex(ValueError, r"poses\[0\]: Unknown field feet. Allowed: "):
             plan([dict(pose(0, "a", GROUND), feet=[])])
         self.assertTrue(plan(CAR, characterScale=1.1, objects=[], obstacles=[])["ready"])
@@ -374,6 +374,14 @@ class PlanTest(unittest.TestCase):
                 self.assertLess((motion_plan.GUIDE/(topic+".json")).stat().st_size, 9300)
                 self.assertTrue(all({"id", "do", "check"} <= set(e) for e in row["entries"]))
                 self.assertNotRegex(str(row), r"bpy|kit\.|shot_pass|\.blend|https?:")
+
+    def test_a_long_wish_list_gets_the_first_answers_and_the_rest_by_name(self):
+        asked = ["timing", "contact", "joints", "review", "props"]
+        found = plugin.call("motion_guide", dict(topics=asked))
+        self.assertEqual(([row["topic"] for row in found["topics"]], found["notAnswered"]), (asked[:3], asked[3:]))
+        found = plugin.call("motion_guide", dict(topics=asked[:4], actions=["sit down on a chair", "kick", "wave"]))
+        self.assertEqual((found["notAnswered"], found["notAnsweredTopics"], len(found["topics"])), (["wave"], ["review"], 3))
+        self.assertNotIn("notAnswered", plugin.call("motion_guide", dict(topics=asked[:3], actions=["kick"])))
 
     def test_plan_names_topics_to_read(self):
         self.assertEqual(plan(CAR, types=["interaction"])["read"], ["vehicle", "keyframing", "contact"])

@@ -1,10 +1,14 @@
 """Pure framing calculation: scale and camera path for representative clips."""
 import math
+import os
+from pathlib import Path
+import tempfile
 import unittest
 
 import numpy as np
 
-from ruyi_motion_reference.reference import SIDE, VIEW_PITCH, VIEW_TURN, framing, pixels, smooth_path, view_basis
+from ruyi_motion_reference.reference import (BOX_EDGES, LEFT, NAMES, RIGHT, SIDE, VIEW_PITCH, VIEW_TURN, depth_order, draw_side, inside,
+                                             framing, load_scene, pixels, scene_pixels, smooth_path, view_basis)
 
 
 def standing(frames=24, turn=0., travel=(0., 0.), jump=0., seated=False, jitter=0.):
@@ -123,6 +127,54 @@ class FramingTests(unittest.TestCase):
             swapped = xyz[:, [0, 1, 2, 6, 7, 8, 3, 4, 5, 12, 13, 14, 9, 10, 11], :]
             mirrored, _ = framing(swapped, fixed=False)
             self.assertAlmostEqual(mirrored[3], view[3], places=9)
+
+    def test_the_side_view_shows_depth_and_tells_the_sides_apart(self):
+        for turn in (0., 1.2, -2.8):
+            xyz = standing(turn=turn)
+            # Both hands reach forward: nothing to see from the front, everything from the side.
+            xyz[:, [5, 8]] = xyz[:, [3, 6]] + np.array([math.sin(turn), -math.cos(turn), 0.]) * .5
+            view, centers = framing(xyz, fixed=False)
+            view, centers = framing(xyz, fixed=False, yaw=view[3] - VIEW_TURN + math.pi / 2)
+            points = pixels(xyz, view, centers)
+            self.assertGreater(abs(points[0, 5, 0] - points[0, 3, 0]), .9 * .5 * SIDE / view[2])
+            self.assertLess(abs(points[0, 3, 0] - points[0, 6, 0]), 1.)
+            order = depth_order(xyz, view)[0]
+            toward = view_basis(view[3], view[4])[1]
+            near = ".L" if (xyz[0, 3] - xyz[0, 6]) @ toward > 0 else ".R"
+            self.assertEqual(order[-1], near)
+            image, limbs = draw_side(points[0])
+            for name in order:
+                limbs((name,))
+            x, y = np.rint(points[0, 5 if near == ".L" else 8]).astype(int)
+            self.assertEqual(tuple(int(v) for v in image[y, x]), LEFT if near == ".L" else RIGHT)
+
+    def test_boxes_and_objects_stand_where_the_body_is_measured(self):
+        corners = np.array([[[1. if k & 1 else 0., 2. if k & 2 else 0., 3. if k & 4 else 0.] for k in range(8)]] * 4)[None]
+        points = np.arange(4.)[None, :, None] * [1., 0., 0.]
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)
+            try:
+                self.assertEqual(load_scene(np.arange(3) / 30, 30, np.zeros(3), 1.), {})
+                np.savez("scene.npz", corners=corners, points=points)
+                # Source Y up, proxy Z up: the height stays the height, and the frames are those of the output.
+                scene = load_scene(np.array([0., 2., 9.]) / 30, 30, np.array([1., 0., 0.]), 2.)
+                self.assertEqual(np.array(scene["corners"]).shape, (1, 3, 8, 3))
+                self.assertEqual(scene["corners"][0][0][7], [0., -6., 4.])
+                self.assertEqual([row[0] for row in scene["points"][0]], [-2., 2., 4.])
+                drawn = scene_pixels(scene, *framing(standing(3), fixed=True))
+                self.assertEqual((drawn["corners"].shape, drawn["points"].shape), ((3, 8, 2), (3, 1, 2)))
+                np.savez("scene.npz", corners=corners[..., :2], points=points)
+                with self.assertRaisesRegex(ValueError, "scene_shape"):
+                    load_scene(np.zeros(1), 30, np.zeros(3), 1.)
+            finally:
+                os.chdir(here)
+        # A line that leaves the panel far away keeps its direction.
+        self.assertEqual(inside(np.array([192., 400.]), np.array([192., 90000.])), None)
+        (xa, ya), (xb, yb) = inside(np.array([0., 0.]), np.array([40000., 20000.]))
+        self.assertAlmostEqual((yb - ya) / (xb - xa), .5, places=1)
+        self.assertEqual(len(BOX_EDGES), 12)
+        self.assertEqual(len(NAMES), 15)
 
 
 if __name__ == "__main__":

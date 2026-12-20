@@ -104,7 +104,7 @@ class WorkerTiming(unittest.TestCase):
                         if "timing" in state:
                             break
                         time.sleep(.02)
-                    self.assertEqual(state["stage"], "queued")
+                    self.assertRegex(state["stage"], r"^queued( \(1 ahead\))?$")
                     self.assertEqual(state["timing"]["lane"], lane)
                     self.assertGreaterEqual(state["timing"]["workerQueueMs"], 450.)
                     self.assertEqual(plugin.call("kimodo_cancel", dict(id=self.job.name))["state"], "cancelling")

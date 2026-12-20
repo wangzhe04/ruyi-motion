@@ -21,6 +21,7 @@ RUNTIME = (
     "test_offline.py", "prepare_runtime.py", "requirements-win.txt", "NOTICE.md",
     "guide/examples/enter-driver-seat-car.json", "guide/examples/exit-driver-seat-car.json",
     "guide/examples/climb-through-window.json", "guide/examples/get-on-bicycle.json", "guide/examples/combat-roll-forward.json",
+    "guide/examples/draw-sword-from-back.json",
     *("guide/actions/" + group + ".json" for group in ("home", "carry", "terrain", "combat", "social")),
     *("guide/" + topic + ".json" for topic in (
         "common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",

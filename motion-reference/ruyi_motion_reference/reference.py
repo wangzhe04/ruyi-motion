@@ -281,6 +281,30 @@ def draw_skeleton(image, points, color, thickness):
         cv2.line(image, tuple(points[j].astype(int)), tuple(points[p].astype(int)), color, thickness, cv2.LINE_AA)
 
 
+BOX_EDGES = [(a, a | bit) for a in range(8) for bit in (1, 2, 4) if not a & bit]
+
+
+def load_scene(times, rate, origin, scale):
+    """Boxes and objects beside the source, where they are in every output frame and in the scale of the body.
+
+    scene.npz has `corners` (boxes, frames, 8, 3) and `points` (objects, frames, 3), metres with Y up like the source.
+    """
+    path = Path("scene.npz")
+    if not path.is_file():
+        return {}
+    require(path.stat().st_size <= 32 * 1024**2, "scene_limit")
+    result = {}
+    with np.load(path, allow_pickle=False) as data:
+        for key, shape in (("corners", (8, 3)), ("points", (3,))):
+            rows = data[key]
+            require(rows.dtype.kind == "f" and rows.ndim == 2 + len(shape) and rows.shape[2:] == shape
+                    and len(rows) <= 32 and 1 <= rows.shape[1] <= 9600 and np.isfinite(rows).all(), "scene_shape")
+            at = np.minimum(np.rint(times * rate).astype(int), rows.shape[1] - 1)
+            rows = rows[:, at][..., [0, 2, 1]].astype(float) * [1, -1, 1]
+            result[key] = ((rows - origin) * scale).round(4).tolist()
+    return result
+
+
 def extract():
     fps = options["fps"]
     require(fps in (24, 25, 30, 60) and 2 <= round(fps * options["seconds"]) <= 240
@@ -324,6 +348,7 @@ def extract():
     scale = .52 / torso
     xyz = (xyz - origin) * scale
     require(abs(xyz).max() <= 100, "invalid_coordinate")
+    scene = load_scene(times[:len(xyz)], rate, origin, scale) if path.suffix == ".npz" else {}
     view, centers = framing(xyz, fixed=False, **(dict(yaw=0., pitch=0.) if images is not None else {}))
     if images is not None:
         # The video reference keeps its own camera orientation; only its
@@ -351,6 +376,10 @@ def extract():
               confidence=conf.round(3).tolist(), description=options["description"],
               **({"viewCenters": centers} if centers is not None else {}),
               **({"facingEvidence": evidence} if evidence else {})))
+    Path("scene.json").unlink(missing_ok=True)
+    if scene:
+        # Beside the clip, not in it: motion.json stays the body alone.
+        save_json("scene.json", scene)
 
 
 def motion_tags(clip):
@@ -372,6 +401,89 @@ def motion_tags(clip):
     return tags
 
 
+def grid(view, centers):
+    """Floor lines as screen-plane pairs, and the point in the middle of the panel per frame."""
+    right, _, up = view_basis(view[3], view[4]) if len(view) > 4 else view_basis(0., 0.)
+    return [tuple((float(p @ right), float(p @ up)) for p in line) for line in floor_grid(view, centers)]
+
+
+def draw_floor(image, lines, view, origin):
+    u0, v0 = origin
+    for line in lines:
+        a, b = ((round((u - u0) * SIDE / view[2] + SIDE / 2), round(-(v - v0) * SIDE / view[2] + SIDE / 2)) for u, v in line)
+        if max(a[0], b[0]) < 0 or min(a[0], b[0]) > SIDE or max(a[1], b[1]) < 0 or min(a[1], b[1]) > SIDE:
+            continue
+        cv2.line(image, a, b, (96, 84, 68), 1, cv2.LINE_AA)
+
+
+def view_origins(view, centers, count):
+    if centers is None:
+        return np.tile([view[0], view[1]], (count, 1))
+    right, _, up = view_basis(view[3], view[4]) if len(view) > 4 else view_basis(0., 0.)
+    target = view_targets(centers)
+    return np.column_stack((target @ right, target @ up))
+
+
+def scene_pixels(scene, view, centers):
+    """Boxes and objects in one panel, (frames, n, 2)."""
+    result = {}
+    for key, rows in scene.items():
+        rows = np.asarray(rows, dtype=float)
+        if rows.size:
+            result[key] = pixels(rows.swapaxes(0, 1).reshape(rows.shape[1], -1, 3), view, centers)
+    return result
+
+
+def inside(a, b):
+    """The part of a line that crosses the panel, with whole pixels, or None. Very long lines keep their direction."""
+    low, high, way = 0., 1., b - a
+    for k in (0, 1):
+        if abs(way[k]) < 1e-9:
+            if not -9 <= a[k] <= SIDE + 9:
+                return None
+            continue
+        first, last = sorted(((-9 - a[k]) / way[k], (SIDE + 9 - a[k]) / way[k]))
+        low, high = max(low, first), min(high, last)
+    return None if low > high else [tuple(round(float(v)) for v in a + way * t) for t in (low, high)]
+
+
+def draw_scene(image, drawn, frame):
+    if "corners" in drawn:
+        for box in drawn["corners"][frame].reshape(-1, 8, 2):
+            for a, b in BOX_EDGES:
+                if edge := inside(box[a], box[b]):
+                    cv2.line(image, *edge, (150, 168, 120), 1, cv2.LINE_AA)
+    if "points" in drawn:
+        for x, y in drawn["points"][frame]:
+            if not (-9 < x < SIDE + 9 and -9 < y < SIDE + 9):
+                continue
+            x, y = round(x), round(y)
+            cv2.drawMarker(image, (int(x), int(y)), (80, 220, 250), cv2.MARKER_DIAMOND, 9, 2, cv2.LINE_AA)
+
+
+LEFT, RIGHT = (216, 211, 95), (82, 140, 245)
+
+
+def depth_order(xyz, view):
+    """Left, middle and right per frame, the farthest from the camera first."""
+    depth = np.asarray(xyz, dtype=float) @ view_basis(view[3], view[4])[1]
+    left, right = (depth[:, [j for j, n in enumerate(NAMES) if n.endswith(end)]].mean(axis=1) for end in (".L", ".R"))
+    return [(".L", "", ".R") if a < b else (".R", "", ".L") for a, b in zip(left, right)]
+
+
+def draw_side(points):
+    """The body from its side: left limbs cyan, right limbs orange, the farther ones first."""
+    image = np.full((SIDE, SIDE, 3), (57, 45, 34), np.uint8)
+
+    def limbs(sides):
+        for j, p in enumerate(PARENTS[1:], 1):
+            side = NAMES[j][-2:] if NAMES[j][-2:] in (".L", ".R") else ""
+            if side in sides:
+                cv2.line(image, tuple(int(v) for v in points[j]), tuple(int(v) for v in points[p]),
+                         {".L": LEFT, ".R": RIGHT, "": (225, 225, 225)}[side], 5, cv2.LINE_AA)
+    return image, limbs
+
+
 def compare():
     import imageio_ffmpeg
     clip = json.loads(Path("motion.json").read_text(encoding="utf-8"))
@@ -387,16 +499,15 @@ def compare():
     if clip["source"] != "video" and travel > 2:
         local = (path - (path.min(axis=0) + path.max(axis=0))*.5) * [1, -1]
         inset = np.rint(local * (54/travel) + [48, SIDE-48]).astype(np.int32)
-    yaw, pitch = (view[3], view[4]) if len(view) > 4 else (0., 0.)
-    right, _, up = view_basis(yaw, pitch)
-    if centers is None:
-        origins = np.tile([view[0], view[1]], (len(positions), 1))
-    else:
-        target_path = view_targets(centers)
-        origins = np.column_stack((target_path @ right, target_path @ up))
-    projected_grid = []
-    for a, b in floor_grid(view, centers):
-        projected_grid.append(((float(a @ right), float(a @ up)), (float(b @ right), float(b @ up))))
+    origins, projected_grid = view_origins(view, centers, len(positions)), grid(view, centers)
+    scene = json.loads(Path("scene.json").read_text(encoding="utf-8")) if Path("scene.json").is_file() else {}
+    front = scene_pixels(scene, view, centers)
+    side = None
+    if clip["source"] != "video":
+        # The same skeleton from the same place says nothing. From the side it shows depth.
+        side_view, side_centers = framing(positions, fixed=False, yaw=view[3] - VIEW_TURN + math.pi / 2, pitch=VIEW_PITCH)
+        side = dict(points=pixels(positions, side_view, side_centers), view=side_view, grid=grid(side_view, side_centers),
+                    origins=view_origins(side_view, side_centers, len(positions)), order=depth_order(positions, side_view), scene=scene_pixels(scene, side_view, side_centers))
     confidence = np.array(clip["confidence"])
     frames = []
     writer = imageio_ffmpeg.write_frames("review.mp4", (SIDE * 2, SIDE), fps=clip["fps"], codec="libx264", quality=8)
@@ -421,14 +532,15 @@ def compare():
                                lowConfidenceJoints=[NAMES[j] for j in np.flatnonzero(~valid)]))
             bg = np.empty((SIDE, SIDE, 3), np.uint8)
             bg[:] = (57, 45, 34)
-            u0, v0 = origins[i]
-            for (ua, va), (ub, vb) in projected_grid:
-                a = (round((ua - u0) * SIDE / view[2] + SIDE / 2), round(-(va - v0) * SIDE / view[2] + SIDE / 2))
-                b = (round((ub - u0) * SIDE / view[2] + SIDE / 2), round(-(vb - v0) * SIDE / view[2] + SIDE / 2))
-                if max(a[0], b[0]) < 0 or min(a[0], b[0]) > SIDE or max(a[1], b[1]) < 0 or min(a[1], b[1]) > SIDE:
-                    continue
-                cv2.line(bg, a, b, (96, 84, 68), 1, cv2.LINE_AA)
+            draw_floor(bg, projected_grid, view, origins[i])
+            draw_scene(bg, front, i)
             rgb = render[:, :, :3] * alpha + (1 - alpha) * bg
+            if side is not None:
+                ref, limbs = draw_side(side["points"][i])
+                draw_floor(ref, side["grid"], side["view"], side["origins"][i])
+                draw_scene(ref, side["scene"], i)
+                for name in side["order"][i]:
+                    limbs((name,))
             if inset is not None:
                 # Show planar progress even when running toward the camera.
                 # This overlay never enters the silhouette measurements.
@@ -437,7 +549,7 @@ def compare():
                 cv2.polylines(ref, [inset[:i+1]], False, (216, 211, 95), 2, cv2.LINE_AA)
                 cv2.circle(ref, tuple(inset[i]), 3, (255, 249, 211), -1, cv2.LINE_AA)
             pair = np.hstack((ref, rgb.astype(np.uint8)))
-            for x, label in [(12, f"REF  {frames[-1]['seconds']:.3f}s"), (SIDE+12, f"BLENDER  F{i+1:03}")]:
+            for x, label in [(12, f"{'REF' if side is None else 'SIDE'}  {frames[-1]['seconds']:.3f}s"), (SIDE+12, f"BLENDER  F{i+1:03}")]:
                 cv2.putText(pair, label, (x, 25), cv2.FONT_HERSHEY_SIMPLEX, .48, (255, 255, 255), 1, cv2.LINE_AA)
             writer.send(cv2.cvtColor(pair, cv2.COLOR_BGR2RGB))
     finally:

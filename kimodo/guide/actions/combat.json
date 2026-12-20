@@ -1454,7 +1454,7 @@
       "right-foot@ground"
      ],
      "pelvis": [
-      0.0,
+      0,
       0.75,
       0.57
      ],
@@ -1470,7 +1470,7 @@
       "left-hand@ground"
      ],
      "pelvis": [
-      0.0,
+      0,
       0.76,
       0.65
      ],
@@ -1548,7 +1548,7 @@
      "name": "右肩后侧接触地面，头藏在左肩旁，左手也离地",
      "support": [],
      "pelvis": [
-      0.0,
+      0,
       0.45,
       1.26
      ],
@@ -3758,6 +3758,257 @@
     "拔出就砍：剑尖一出鞘直接接横斩，不收到肩前",
     "左撇子：整套左右互换，剑挂在右胯"
    ]
+  },
+  {
+   "id": "draw-sword-from-back",
+   "title": "背后拔剑，双手劈砍",
+   "aliases": [
+    "背后拔剑",
+    "从背上拔剑",
+    "背剑出鞘",
+    "拔剑劈砍",
+    "draw sword from back",
+    "back scabbard",
+    "两手握剑劈下"
+   ],
+   "types": [
+    "burst"
+   ],
+   "frames": 158,
+   "needs": [
+    "剑斜背在背后，剑柄露在右肩上方",
+    "手先定位置，再用 thumb 写剑尖朝哪",
+    "左手写在 space=剑 的柄尾，右手不写"
+   ],
+   "objects": [
+    {
+     "name": "sword",
+     "size": "0.9 m 长，柄 0.25 m",
+     "height": "剑柄 1.62 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站稳，剑斜背在背后，剑柄在右肩上方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      1.005,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 13,
+     "name": "右肘抬起，手从耳侧伸向肩后",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      1.01,
+      -0.005
+     ],
+     "yawDegrees": 3,
+     "role": "anticipation",
+     "purpose": "肘先抬，手才绕得到肩后"
+    },
+    {
+     "frame": 27,
+     "name": "握住剑柄，胸口向右打开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.998,
+      -0.01
+     ],
+     "yawDegrees": -6,
+     "role": "contact",
+     "purpose": "胸口向右打开，右手才够得着"
+    },
+    {
+     "frame": 42,
+     "name": "剑沿着背向上抽出，手过头顶",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      1.01,
+      0
+     ],
+     "yawDegrees": -4,
+     "role": "peak",
+     "purpose": "手过头顶，剑尖才出得了背"
+    },
+    {
+     "frame": 58,
+     "name": "剑尖翻到前上方，左手跟着握住柄尾",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      1.01,
+      0
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "左手等剑到身前再握"
+    },
+    {
+     "frame": 78,
+     "name": "中段架势，停一下看准前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      1,
+      0.01
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "停一下看准前方"
+    },
+    {
+     "frame": 94,
+     "name": "右脚离地，剑举过头顶蓄力",
+     "support": [
+      "left-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0.04,
+      0.98,
+      0.06
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation",
+     "purpose": "剑举到头后，右脚先离地"
+    },
+    {
+     "frame": 104,
+     "name": "右脚落地，剑劈到正前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.89,
+      0.25
+     ],
+     "yawDegrees": 0,
+     "role": "peak",
+     "purpose": "脚落地和剑到位同一拍"
+    },
+    {
+     "frame": 112,
+     "name": "余力压低，剑尖停在膝前上方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.875,
+      0.27
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "余力压低"
+    },
+    {
+     "frame": 121,
+     "name": "收住，重心落在两脚之间",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.88,
+      0.27
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "收住"
+    },
+    {
+     "frame": 157,
+     "name": "直起身，回到中段架势",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "contacts": [
+      "right-hand@sword",
+      "left-hand@sword"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      0.25
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "双手持剑，右脚在前，剑尖指向前上方",
+   "mistakes": [
+    "手到肩后时胸口不转，手够不到剑柄",
+    "剑还在背后左手就伸过去握",
+    "剑的位置逐帧手写，和手对不上",
+    "剑到位了脚还没落地"
+   ],
+   "variants": [
+    "单手剑：左手不写 space=sword，收到腰侧",
+    "长柄武器：points 不变，左手放到 [0,-0.5,0]",
+    "收剑：同样的 held 反过来，先 right-hand 后 chest"
+   ],
+   "example": "draw-sword-from-back"
   }
  ]
 }

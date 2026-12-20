@@ -58,7 +58,7 @@ cd D:\Lab\ruyi-motion\acceptance; D:\Lab\RM\RuyiMotion\runtime\python.exe setup.
 & D:\Lab\RM\RuyiMotion\runtime\python.exe -I -m venv --system-site-packages --without-pip D:\Lab\runtime2
 ```
 
-然后把仓库的 `motion-reference\ruyi_motion_reference` 复制到 `D:\Lab\runtime2\Lib\site-packages`，并在同一处建 `ruyi_motion_reference-0.3.0.dist-info\METADATA`，写上名字和版本。
+然后把仓库的 `motion-reference\ruyi_motion_reference` 复制到 `D:\Lab\runtime2\Lib\site-packages`，并在同一处建 `ruyi_motion_reference-0.3.1.dist-info\METADATA`，写上名字和版本。
 
 ## 计时验收
 

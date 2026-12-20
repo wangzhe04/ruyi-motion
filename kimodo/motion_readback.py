@@ -13,7 +13,8 @@ _BODY = (("Hips", "Chest", .435, .12, "torso"), ("Chest", "Neck2", .06, .09, "to
          ("RightFoot", "RightToeBase", .0145, .035, "right-foot"))
 _POINT = dict(type="array", minItems=3, maxItems=3, items=dict(type="number", minimum=-1000, maximum=1000))
 OBSTACLES = dict(type="array", minItems=1, maxItems=24, description="Solid boxes the body must not pass through: roof, "
-                 "sill, seat, table, wall. World metres. With `object`, the box moves with that object and is given where "
+                 "sill, seat, table, wall. Filled volumes, tested against every limb: for a table or a chair give the top as a thin "
+                 "slab, not the room under it. World metres. With `object`, the box moves with that object and is given where "
                  "it stands at 0 degrees. Reported as warnings with part, depth and frames.",
                  items=dict(type="object", additionalProperties=False, required=["name", "boxMin", "boxMax"], properties=dict(
                      name=dict(type="string", minLength=1, maxLength=40), boxMin=_POINT, boxMax=_POINT,
@@ -52,7 +53,7 @@ def _runs(mask, gap=4):
     return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
 
 
-def clearance(tracks, sk, obstacles, poses=(), objects=None, *, scale=1.):
+def clearance(tracks, sk, obstacles, poses=(), objects=None, *, homes=None, fists=(), scale=1.):
     """Deepest overlap per body part and box, in the units of the tracks. `scale` is the size of this body.
 
     `objects` maps a name to its rotation and position per frame.
@@ -75,15 +76,15 @@ def clearance(tracks, sk, obstacles, poses=(), objects=None, *, scale=1.):
         hips = xyz[:, ix["Hips"]]
         if "object" in box:
             turned, at = objects[box["object"]]
-            hips = np.einsum("nji,nj->ni", turned, hips-at)+at[0]
+            # Back to where the object stands at 0 degrees in its first place, the frame the box is written in.
+            home = (homes or {}).get(box["object"], at[0])
+            hips = np.einsum("nji,nj->ni", turned, hips-at)+home
         # Sitting or lying on it, not leaning over it from the side.
         above = ((hips > lo-.1) & (hips < hi+.1))[:, [0, 2]].all(axis=1) & (hips[:, 1] > hi[1]-.05)
         for part, lines in parts.items():
             p, r = np.concatenate([x for x, _ in lines], axis=1), np.concatenate([x for _, x in lines])
             if "object" in box:
-                turned, at = objects[box["object"]]
-                # Back to where the object stands at 0 degrees in its first place, the frame the box is written in.
-                p = np.einsum("nji,nkj->nki", turned, p-at[:, None])+at[0]
+                p = np.einsum("nji,nkj->nki", turned, p-at[:, None])+home
             outside = np.linalg.norm(np.maximum(np.maximum(lo-p, p-hi), 0.), axis=-1)
             inside = np.minimum(p-lo, hi-p).min(axis=-1)
             depth = np.where(inside > 0, r+inside, r-outside).max(axis=1)
@@ -93,6 +94,10 @@ def clearance(tracks, sk, obstacles, poses=(), objects=None, *, scale=1.):
                     allowed[max(0, a):b] = _REST*max(1., scale)        # a bigger body is also thicker
             if part.endswith("hand"):
                 allowed[:] = np.maximum(allowed, .05)
+            for name, side, a, b in fists:
+                # A thing in the fist touches that hand and its forearm, also while the hand comes and goes.
+                if name == box.get("object") and part in (side+"-hand", side+"-arm"):
+                    allowed[max(0, a-8):b+8] = np.inf
             for a, b in _runs(depth > allowed):
                 peak = a+int(np.where(depth > allowed, depth, 0.)[a:b].argmax())
                 move = _way_out(p[peak], r, lo, hi)
@@ -630,7 +635,7 @@ def rhythm(tracks, sk):
     gaps = np.diff([a for a, b in zip(lows, [*lows[1:], 10**9]) if b-a > 2])
     if len(gaps) < 10:
         return None
-    return dict(beats=len(gaps)+1, everyFrames=round(float(gaps.mean()), 1), spread=round(float(gaps.std()/gaps.mean()), 2),
+    return dict(beats=len(gaps)+1, frames=[a for a, b in zip(lows, [*lows[1:], 10**9]) if b-a > 2], everyFrames=round(float(gaps.mean()), 1), spread=round(float(gaps.std()/gaps.mean()), 2),
                 meanSpeedMetresPerSecond=round(float(speed.mean()), 2))
 
 
@@ -787,9 +792,9 @@ def acting(tracks, sk, *, scale=1.):
         # A short take scatters more by chance, so it has to be more even before it is named.
         if walking < .5 and beat["spread"] < .5-.5/math.sqrt(beat["beats"]-1):
             notes.append(f"The rhythm may be too even: {beat['beats']} beats, one every {beat['everyFrames']:.0f} frames, spread "
-                         f"{beat['spread']}. Lively acting has .45 or more. Make the decisive moves quicker, let others settle or "
-                         "overlap, and check the total time against a recipe. Ignore this for walking, waving, hammering and "
-                         "other moves that repeat.")
+                         f"{beat['spread']}. The body is slowest at frames {', '.join(map(str, beat['frames'][:16]))}. Lively acting has .45 or more. "
+                         "Bring some of these closer together, so that a decisive move is quick, and others farther apart, so that a move settles "
+                         "slowly. Do not add full stops for it. Ignore this for walking, waving, hammering and other moves that repeat.")
     return notes, beat
 
 

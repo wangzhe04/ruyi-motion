@@ -122,7 +122,23 @@ class WorkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='ruyi-motion-') as d:
             root = Path(d)
             np.savez(root / 'input.npz', posed_joints=wave())
+            box = np.array([[-1. if k & 1 else -.6, .4 if k & 2 else 0., .3 if k & 4 else -.3] for k in range(8)])
+            np.savez(root / 'scene.npz', corners=np.tile(box, (1, 30, 1, 1)), points=np.zeros((0, 30, 3)))
             first = run_worker(root)
+            self.assertTrue((root / 'scene.json').is_file())
+            film = imageio_ffmpeg.read_frames(str(root / 'review.mp4'))
+            self.assertEqual(next(film)['size'], (768, 384))
+            boxed = np.frombuffer(next(film), np.uint8).astype(int)
+            film.close()
+            (root / 'scene.npz').unlink()
+            run_worker(root)
+            film = imageio_ffmpeg.read_frames(str(root / 'review.mp4'))
+            next(film)
+            changed = np.abs(boxed - np.frombuffer(next(film), np.uint8)).reshape(384, 768, 3).max(axis=2) > 25
+            film.close()
+            # The box is drawn in both halves.
+            self.assertGreater(changed[:, :384].sum(), 100)
+            self.assertGreater(changed[:, 384:].sum(), 100)
             self.assertEqual(first['frameCount'], 24)
             self.assertNotIn('facingEvidence', first)
             self.assertLess(first['afterPx'], first['beforePx'])
@@ -133,6 +149,7 @@ class WorkerTests(unittest.TestCase):
                            cwd=root, check=True, timeout=30)
             second = run_worker(root, source='input.mp4')
             self.assertEqual(second['silhouetteTarget'], 'segmentation')
+            self.assertFalse((root / 'scene.json').exists())
             evidence = second['facingEvidence']
             self.assertEqual(evidence['requested'], 'auto')
             self.assertEqual(evidence['correctionFrames'], second['sideCorrections'])

@@ -83,7 +83,9 @@ def example(name):
     path = FOLDER.parent / "examples" / (name+".json")
     if not _ID.fullmatch(name) or not path.is_file():
         known = ", ".join(sorted(p.stem for p in (FOLDER.parent / "examples").glob("*.json")))
-        raise ValueError(f"No example called {name!r}. Known: {known}")
+        recipe = "" if not any(row["id"] == name for row in recipes()) else (
+            f" {name} is a recipe without a whole request: read it with motion_guide {{\"actions\": [\"{name}\"]}} and write the poses from it.")
+        raise ValueError(f"No example called {name!r}.{recipe} Known: {known}")
     return json.loads(path.read_text("utf8"))
 
 

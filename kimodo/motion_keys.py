@@ -17,6 +17,7 @@ PALMS = ("down", "up", "inward", "outward", "forward", "backward")
 FINGERS = ("relaxed", "open", "grip", "point")
 DIGITS = ("thumb", "index", "middle", "ring", "pinky")
 OFFSETS = ("spine", "head", "left-arm", "right-arm")
+HOLDERS = "left-hand", "right-hand", "chest", "pelvis"
 LIMBS = {"leftHand": "left-hand", "rightHand": "right-hand", "leftFoot": "left-foot", "rightFoot": "right-foot"}
 SPACES = ("world", "pelvis", "chest")
 # Measured tolerances of the delivered file. A target is the palm centre or the sole under the ankle.
@@ -46,8 +47,9 @@ FRAME = _number(0, MAX_FRAMES-1, "integer")
 SOURCE = dict(type="string", minLength=1, maxLength=512)
 NAME = dict(type="string", pattern="^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 SPACE = dict(type="string", maxLength=32, description="world (default), pelvis, chest or an object name. The "
-             "point follows that space. pelvis and chest measure [left, up, forward] from the joint. An object "
-             "measures from its origin at 0 degrees.")
+             "point follows that space. pelvis and chest measure [left, up, forward] from the joint. The chest joint is 1.20 "
+             "high in a stand. From it the lips are at [0, 0.39, 0.13], so a mug at the mouth has the right palm at [-0.06, 0.36, 0.20]. "
+             "An object measures from its origin at 0 degrees.")
 # How far a foot on the ground or on a thing tips. In the space of the body it may go any way round.
 TIPS = -60, 75
 SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). Default 0 is natural, "
@@ -57,9 +59,13 @@ KNEE = dict(SWIVEL, description="Turn the knee outwards (+) or inwards (-). A wr
 # One number bends a whole finger. Three are its knuckle, middle and end joint, for the thumb its base, middle and end.
 CURL = dict(anyOf=[_number(-.3, 1), dict(type="array", minItems=3, maxItems=3, items=_number(-.3, 1))])
 HAND = _object(
-    description="position is the centre of the palm, so put it on the handle or rim itself.",
+    description="position is the centre of the palm, so put it on the handle or rim itself. Not nearer to its own shoulder than 0.2 m, an "
+                "elbow folds no further. Standing at the origin, a phone at the right ear is [-0.13, 1.60, 0.05] with palm inward.",
     position=XYZ, space=SPACE, swivelDegrees=SWIVEL, palm=dict(type="string", enum=list(PALMS),
                                                              description="Where the palm faces, seen from the pelvis."),
+    thumb=dict(XYZ, description="Direction in which the thumb side of the fist points, the way a held blade, barrel or torch leaves it, in "
+                                "the axes of `space`: [0,1,0] holds a sword upright, [0,0,1] points it ahead. The engine finds palm, elbow and "
+                                "wrist for it. palm and swivelDegrees beside it are only wishes."),
     fingers=dict(anyOf=[dict(type="string", enum=list(FINGERS)), _object(
         shape=dict(type="string", enum=list(FINGERS), description="For the fingers left out. Default relaxed."),
         **{name: CURL for name in DIGITS},
@@ -77,7 +83,7 @@ FOOT = _object(
     yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Default follows the pelvis."),
     pitchDegrees=_number(-180, 180, description="+ raises the heel, - raises the toes, -60 to 75. A held "
                          "foot turns over its ball or heel, which stays in place. In pelvis or chest space any angle: 0 is the foot of a standing body, -90 the toes up along straight legs held "
-                         "forward. Such a foot turns with a pelvis that tips over."))
+                         "forward. Such a foot turns with a pelvis that tips over, but yawDegrees stays a direction in the world there."))
 POSE = _object(
     ["frame"],
     frame=FRAME,
@@ -86,7 +92,7 @@ POSE = _object(
     support=dict(type="array", maxItems=5, uniqueItems=True, items=dict(
         type="string", pattern="^(left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?$"),
         description="Parts that carry weight here, e.g. left-foot@ground, pelvis@seat. [] in the air. A part that two "
-                    "consecutive poses list with the same place does not slide between them. contacts go first."),
+                    "consecutive poses list with the same place does not slide between them, if their positions agree too. contacts go first."),
     move=dict(type="string", enum=["walk", "turn", "run", "jump", "slide", "fall", "ride"],
               description="How the body gets to the next pose. walk and turn: the engine places the footsteps and swings "
                           "free arms, give only the pelvis at both ends. The others are notes."),
@@ -116,21 +122,33 @@ PROPERTIES = dict(
                  sourceFps=_number(1, 240),
                  blendFrames=_number(1, 60, "integer", description="Ease in and out of the edit. Default 10.")),
     objects=_list(_object(
-        ["name", "keys"], name=NAME, origin=XYZ,
+        ["name"], name=NAME, origin=XYZ,
+        points=dict(XYZ, description="Where its long side points at 0 degrees, from the handle (the origin) to the tip."),
+        held=_list(_object(["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(HOLDERS)), startFrame=FRAME,
+                           endFrame=_number(1, MAX_FRAMES, "integer"),
+                           snap=dict(type="boolean", const=True, description="Put the origin into the palm and `points` along the thumb side. For a "
+                                     "thing that is already in the hand when the clip starts. Without it the thing stays as it lies when taken.")),
+                   8, "The object follows this hand, the chest (worn on the back) or the pelvis (at the belt), turning freely with it. Sorted. One "
+                      "hold may follow another: from the back into the hand. Between and after them it stays where it was let go. Steer the hand with "
+                      "position and thumb, and put the other hand on it with space = this object. No contact is needed for the holding hand."),
         axis=dict(XYZ, description="Turning axis for degrees. Default [0,1,0]."),
         keys=_list(_object(["frame"], frame=FRAME, degrees=_number(-3600, 3600), position=XYZ,
                            ease=dict(type="string", enum=list(EASES))), 64,
-                   "Sorted. degrees turns about origin, position moves the origin there.")),
-        8, "Rigid moving references such as a door or a box. They are not rendered."),
+                   "Sorted. degrees turns about origin, position moves the origin there. + turns from +Z "
+                   "to +X: a door in front whose leaf runs from its hinge to the character's right (-X) opens towards the character with -, one that "
+                   "runs to the left with +.")),
+        8, "Rigid things: a door or a box that moves by its keys, a sword or a cup that a hand holds. Needs keys or held. The preview marks their origin."),
     poses=_list(POSE, 64, "Sorted key poses. Give only what this pose decides. Everything else moves on between "
                           "its neighbouring keys. Without a base, what the first pose leaves out is a stand at the "
-                          "origin. World is Y up, metres, character faces +Z, +X is its left."),
+                          "origin. World is Y up, metres, character faces +Z, +X is its left, so things at its right have a negative x. After a turn to "
+                          "180 degrees that is the other way round: its left is -X. To keep a "
+                          "hand at rest, write it again in the next pose, or it already sets out for its next place."),
     obstacles=motion_readback.OBSTACLES,
     contacts=_list(_object(
         ["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(LIMBS.values())),
         startFrame=FRAME, endFrame=_number(1, MAX_FRAMES, "integer"), object=NAME,
         toleranceMetres=_number(.001, .1)),
-        24, "Keep a hand or foot fixed to the world or to a moving object in [startFrame,endFrame)."),
+        24, "Keep a hand or foot fixed to the world or to a moving object in [startFrame,endFrame). Windows of one joint do not overlap."),
     ballistic=_list(_object(["startFrame", "endFrame"], startFrame=FRAME, endFrame=FRAME), 8,
                     "Free flight. startFrame is the last frame on the ground, endFrame the landing."),
     offsets=_list(_object(["part", "frames"], part=dict(type="string", enum=list(OFFSETS)),
@@ -254,7 +272,7 @@ def fit(args):
         poses.append(pose)
     args = dict(args, poses=poses)
     if "objects" in args:
-        args["objects"] = [dict(row, keys=[limb(key) for key in row["keys"]], **(
+        args["objects"] = [dict(row, keys=[limb(key) for key in row.get("keys", ())], **(
             {"origin": small(row["origin"])} if "origin" in row else {})) for row in args["objects"]]
     if "groundMetres" in args:
         args["groundMetres"] = args["groundMetres"]/size
@@ -291,6 +309,54 @@ def _windows(rows, where, frames, *, exclusive):
         _require(limit is None or b <= limit, f"{where}[{i}].endFrame is {b}, the largest allowed value is {limit}.")
 
 
+def _grip(args, i, row, frames):
+    """Who holds an object when, and that nothing else says where it is meanwhile."""
+    where, held = f"objects[{i}]", row.get("held", [])
+    _require(held or row.get("keys"), f"{where} needs keys that place it, or held.")
+    _require(math.hypot(*row.get("points", (0, 1, 0))) > 1e-6, f"{where}.points must not be zero.")
+    _windows(held, where+".held", frames, exclusive=True)
+    for a, b in zip(held, held[1:]):
+        _require(a["startFrame"] < b["startFrame"], f"{where}.held must be in the order of its frames, got {a['startFrame']} before {b['startFrame']}.")
+        _require(a["endFrame"] <= b["startFrame"], f"{where}.held: frame {b['startFrame']} belongs to two holds. One part holds it at a time, the "
+                 f"other hand goes onto it with space {row['name']!r}.")
+    for hold in held:
+        _require("snap" not in hold or "points" in row and hold["joint"].endswith("hand"),
+                 f"{where}.held with snap needs a hand and {where}.points, the way from the handle to the tip.")
+    if not held:
+        return
+    _require("keys" in row or "origin" in row or held[0].get("snap"), f"{where} says nowhere where {row['name']!r} is before it is held. Give it keys or "
+             "origin, or snap when a hand holds it.")
+    first = held[0]["startFrame"]
+    late = next((key["frame"] for key in row.get("keys", ()) if key["frame"] > first), None)
+    _require(late is None, f"{where}.keys has frame {late}, but {held[0]['joint']} holds {row['name']!r} from frame {first} on. After that the body moves it.")
+    for j, pose in enumerate(args["poses"]):
+        for hold in held:
+            side = hold["joint"][:-5]
+            if hold["joint"].endswith("hand") and hold["startFrame"] < pose["frame"] < hold["endFrame"]:
+                _require(pose.get(side+"Hand", {}).get("space") != row["name"],
+                         f"poses[{j}].{side}Hand.space is {row['name']!r}, which that hand holds from frame {hold['startFrame']} to {hold['endFrame']}. "
+                         "Place the hand in world, chest or pelvis and give thumb. The object follows.")
+        for side in ("left", "right"):
+            _require(pose["frame"] <= first or pose.get(side+"Foot", {}).get("space") != row["name"],
+                     f"poses[{j}].{side}Foot.space is {row['name']!r}, which the body carries from frame {first} on. Feet are placed before that is known. "
+                     "Write the world position.")
+    for j, touch in enumerate(args.get("contacts", ())):
+        _require(touch.get("object") != row["name"] or all(
+            touch["joint"] != hold["joint"] or touch["endFrame"] <= hold["startFrame"]+1 or touch["startFrame"] >= hold["endFrame"] for hold in held),
+            f"contacts[{j}] pins {touch['joint']} to {row['name']!r}, which it holds in those frames. Leave the contact out, the object follows the hand.")
+        _require(touch.get("object") != row["name"] or not touch["joint"].endswith("foot") or touch["endFrame"] <= first+1,
+                 f"contacts[{j}] pins {touch['joint']} to {row['name']!r}, which the body carries from frame {first} on. Feet are placed before that is known.")
+
+
+def _crossed_hands(args):
+    """Each hand cannot wait for the place of the other."""
+    from motion_keys_solve import waits
+    # One after the other is a hand-over. Only both at the same time has no beginning.
+    lives = {side: [(a, b) for a, b, _, frame in waits(args, side, other) if frame < b] for side, other in (("left", "right"), ("right", "left"))}
+    _require(not any(a < d and c < b for a, b in lives["left"] for c, d in lives["right"]),
+             "The left hand is placed on what the right one holds and the right hand on what the left one holds. Give one of them its place in world or chest.")
+
+
 def validate(args, frames=None):
     """Refuse contradictions before a job exists. Reach problems are measured and reported later."""
     frames = length(args) if frames is None else frames
@@ -302,9 +368,10 @@ def validate(args, frames=None):
         _require(row["name"] not in SPACES and names.count(row["name"]) == 1,
                  f"objects[{i}].name {row['name']!r} is reserved or used twice.")
         _require(math.hypot(*row.get("axis", (0, 1, 0))) > 1e-6, f"objects[{i}].axis must not be zero.")
-        _ordered(row["keys"], f"objects[{i}].keys", frames)
-        for j, key in enumerate(row["keys"]):
+        _ordered(row.get("keys", ()), f"objects[{i}].keys", frames)
+        for j, key in enumerate(row.get("keys", ())):
             _require("degrees" in key or "position" in key, f"objects[{i}].keys[{j}] needs degrees or position.")
+        _grip(args, i, row, frames)
     known = ", ".join(names) or "none"
     poses = args["poses"]
     _ordered(poses, "poses", frames)
@@ -326,15 +393,19 @@ def validate(args, frames=None):
             if limb is None:
                 continue
             _require(limb, f"{where}.{key} is empty. Give position, or leave it out.")
-            extra = sorted({"space", "swivelDegrees", "palm", "yawDegrees", "pitchDegrees", "wristDegrees", "wristSideDegrees"} & limb.keys())
+            extra = sorted({"space", "swivelDegrees", "palm", "thumb", "yawDegrees", "pitchDegrees", "wristDegrees", "wristSideDegrees"} & limb.keys())
             _require("position" in limb or not extra, f"{where}.{key}.{(extra or [''])[0]} needs position.")
             _require("relax" not in limb or "position" not in limb, f"{where}.{key} takes relax or position, not both.")
+            _require("thumb" not in limb or math.hypot(*limb["thumb"]) > 1e-6, f"{where}.{key}.thumb must not be zero.")
+            _require("thumb" not in limb or not {"wristDegrees", "wristSideDegrees"} & limb.keys(),
+                     f"{where}.{key} takes thumb or wrist degrees, not both. thumb works the wrist itself.")
             space = limb.get("space", "world")
             _require(space in SPACES or space in names,
                      f"{where}.{key}.space is {space!r}. Use world, pelvis, chest or an object name ({known}).")
             _require(not key.endswith("Foot") or space in SPACES[1:] or TIPS[0] <= limb.get("pitchDegrees", 0) <= TIPS[1],
                      f"{where}.{key}.pitchDegrees is {limb.get('pitchDegrees')}, allowed are {TIPS[0]} to {TIPS[1]}. "
                      "For a foot in the air of a body that rolls over, use space pelvis.")
+    _crossed_hands(args)
     contacts = args.get("contacts", [])
     _windows(contacts, "contacts", frames, exclusive=True)
     _windows(args.get("ballistic", []), "ballistic", frames, exclusive=False)
@@ -393,7 +464,9 @@ def keyframe(job, args, progress):
     base, clip = solver.read_base(args)
     frames = length(args) if base is None else args.get("frames", len(base[1]))
     _require(base is None or frames <= len(base[1]),
-             f"base has {clip and clip['frames']} frames, frames asks for {frames}. Shorten the clip.")
+             f"base has {clip and clip['frames']} frames, frames asks for {frames}. A base is edited, not made longer. To go on after "
+             "its end, key a new clip whose first pose is pose:{source, frame: its last one}, then join both with motion_compose. "
+             "To use a part of it, give base.startFrame and base.endFrame.")
     validate(args, frames)
     stepped, notes, sourced = walked(args, base, frames)
     sk, ground = skeleton(77), stepped.get("groundMetres", 0.)
@@ -418,7 +491,7 @@ def keyframe(job, args, progress):
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
     if "objects" in args:
-        save(job / "objects.json", solver.object_report(args["objects"], frames))
+        save(job / "objects.json", solver.object_report(args["objects"], frames, solver.carried_by(solver.replay(values, sk), sk, args.get("characterScale", 1.))))
     export(job, motion, sk, report, progress, unreal=unreal, blender=args.get("blender", False))
     return report
 
@@ -481,9 +554,14 @@ def overlaps(args, tracks, sk):
     import motion_keys_solve as solver
     if "obstacles" not in args:
         return []
-    moving = solver.object_tracks(args.get("objects", ()), len(tracks["root_positions"]))
-    return motion_readback.clearance(real(args, tracks), sk, args["obstacles"], args["poses"], moving,
-                                     **sized(motion_readback.clearance, args))[:24]
+    objects = args.get("objects", ())
+    moving = solver.object_tracks(objects, len(tracks["root_positions"]), solver.carried_by(tracks, sk, args.get("characterScale", 1.)))
+    rows = motion_readback.clearance(real(args, tracks), sk, args["obstacles"], args["poses"], moving,
+                                     homes={row["name"]: solver.home_of(row) for row in objects},
+                                     fists=[(row["name"], hold["joint"].split("-")[0], hold["startFrame"], hold["endFrame"])
+                                            for row in objects for hold in row.get("held", ()) if hold["joint"].endswith("hand")],
+                                     **sized(motion_readback.clearance, args))
+    return rows[:24]
 
 
 def real(args, tracks):

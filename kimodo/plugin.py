@@ -186,7 +186,9 @@ tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SM
     "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL}, ["source", "to"])
 tool("kimodo_review", "Retarget video, motion.json or Kimodo NPZ with Blender. Produces .blend, review.mp4, "
      "motion.json and report.json. At most 240 output frames. NPZ sources can be up to 9600 frames. "
-     "start and seconds select a time window.", {
+     "start and seconds select a time window, a longer clip is cut off there. Right half: the body, three quarters from the front of its first frames. "
+     "Left half of an NPZ: the skeleton from the side, left limbs cyan, right limbs orange. If the source is jobs/<id>/motion.npz of a motion_keyframe job, "
+     "both show its obstacles as boxes and its objects as a diamond at their origin, always behind the body. The film is motions/<id>/review.mp4.", {
          "source": FILE, "seconds": number(.1, 10, "number"), "start": number(0, 3600, "number"),
          "fps": {"type": "integer", "enum": [24, 25, 30, 60]}, "sourceFps": number(1, 120, "number"),
          "rig": enum("reference", "hero", "compact"), "facing": enum("auto", "front", "back"),

@@ -28,7 +28,7 @@ def check():
 def register():
     check()
     entry = dict(schema=1, id="motion-reference", kind="worker", protocol="ruyi.motion.v1",
-                 name="参考动作 · Blender", version="0.3.0",
+                 name="参考动作 · Blender", version="0.3.1",
                  run=dict(command=sys.executable, args=["-I", "-m", "ruyi_motion_reference", "run"],
                           cwd=str(PACKAGE.parent), env={}),
                  registeredAt=datetime.now(timezone.utc).isoformat())

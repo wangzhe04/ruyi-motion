@@ -57,6 +57,12 @@
       "check": "追踪箱角或杯柄是否在交接时跳位；给两只手各选握持标记，看两人是否对同一次重量转移作出反应。"
     },
     {
+      "id": "held-follows-hand",
+      "do": "手里、背上、腰间的东西用 objects[].held：写清哪个部位从第几帧带到第几帧，中间不用给它写位置，两段之间可以换手。握它的那只手写 position 和 thumb（剑尖、枪管、火把头朝哪），引擎自己配肘、前臂和手腕。接它的那一姿写 space=该物体、position [0,0,0]、thumb=它的 points。另一只手一直写在 space=该物体。开头就在手里的加 snap。",
+      "avoid": "用 contacts 把手钉在一个逐帧手写的物体上：位置对了，方向常常是反的。",
+      "check": "看报告里的 thumbDegrees 和 held 行；预览里带上 obstacles（object=该物体）才看得到它的形状。完整范例：motion_guide {\"example\":\"draw-sword-from-back\"}。"
+    },
+    {
       "id": "hold-stable",
       "do": "稳定持有期间物体相对手掌的位置保持连续；收稳后眼睛可以转向下一个目标；若角色要换握，给松开和重新握住的可见帧。",
       "check": "用 motion_keyframe 的 contacts 保持接触；回 kimodo_review 预览看球接稳后相对手掌是否漂移，若漂移查掌中支撑点和另一只手是否已松开。"

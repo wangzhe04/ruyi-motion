@@ -651,7 +651,9 @@ def _hangs(poses, start, end, side):
             hangs = "position" not in row[key]
         elif "pose" in row:
             hangs = True
-    return hangs and not any(key in row for row in poses[start+1:end+1])
+    # A hand that is at rest where the walk ends swings until then.
+    last = {"relax": True} if set(poses[end].get(key, {})) <= {"relax", "fingers"} and poses[end].get(key, {}).get("relax") else poses[end].get(key)
+    return hangs and not any(key in row for row in poses[start+1:end]) and last in (None, {"relax": True})
 
 
 def _swing(side, size, lean):
@@ -844,7 +846,7 @@ def expand(args, scene=None):
             for row in (rows[0], rows[-1]):
                 row["spine"] = dict(row.get("spine", {}), twistDegrees=0.)
         for hand in hands:
-            put(final_frame, **{hand+"Hand": dict(relax=True)})
+            put(final_frame, **{hand+"Hand": dict(poses[end].get(hand+"Hand", {}), relax=True)})
         for side in SIDES:
             row = gait["feet"][side][-1]
             # The free foot of a body that stands on the other one has its own place.

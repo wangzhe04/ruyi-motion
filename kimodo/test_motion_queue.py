@@ -143,6 +143,19 @@ class PriorityTests(unittest.TestCase):
         self.assertGreater(len(calls), 2)
         self.assertFalse(list(self.registry.glob("*.wait")))
 
+    def test_a_waiting_job_tells_how_many_are_ahead(self):
+        said = []
+
+        class Progress:
+            def check_cancel(self):
+                if len(said) > 1:
+                    raise InterruptedError
+            def __call__(self, stage):
+                said.append(stage)
+        with FileLock(str(self.home / "worker.lock")), queue._waiting_ticket(self.registry, queue.LEVELS[0], Mock()), ExitStack() as locks:
+            self.assertRaises(InterruptedError, queue.acquire, self.home, "worker.lock", "normal", locks, Progress())
+        self.assertEqual(said, ["queued (2 ahead)"]*2)
+
     def test_invalid_priority_is_rejected_before_it_is_reported(self):
         progress = engine.JobProgress(self.home)
         for value in (None, 3, "urgent"):
@@ -154,7 +167,7 @@ class PriorityTests(unittest.TestCase):
         with FileLock(str(self.home / "worker.lock")):
             first = self.start("normal")
             with patch.object(queue, "MAX_WAITERS", 1), ExitStack() as locks:
-                with self.assertRaisesRegex(TimeoutError, "queue full"):
+                with self.assertRaisesRegex(TimeoutError, "already wait here"):
                     queue.acquire(self.home, "worker.lock", "interactive", locks, Mock())
         self.assertEqual(first.wait(timeout=10), 0)
         self.assertEqual((self.home / "order").read_text("ascii").splitlines(), ["normal"])

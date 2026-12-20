@@ -15,7 +15,7 @@ foreach ($dir in "upstream","viser","soma","$src/../motion-reference") {
 python "$src/public/build.py" $out
 ```
 
-也可从已校验的公开 1.2.0 包提取 uv、三个第三方 wheel、许可和上游文档。构建器固定了输入文件的 SHA-256。两种构建方式都要从本次源码构建 Motion Reference 0.3.0，逐文件比对模块、依赖与 wheel 的 RECORD，然后按 runtime_payload.py 的清单打包。复用旧安装目录时，先在新目录完成准备，勿混用旧版视频追踪模块。
+也可从已校验的公开 1.2.0 包提取 uv、三个第三方 wheel、许可和上游文档。构建器固定了输入文件的 SHA-256。两种构建方式都要从本次源码构建 Motion Reference 0.3.1，逐文件比对模块、依赖与 wheel 的 RECORD，然后按 runtime_payload.py 的清单打包。复用旧安装目录时，先在新目录完成准备，勿混用旧版视频追踪模块。
 
 ```powershell
 uv build "$src/../motion-reference" --wheel -p 3.11 -o "$out/wheels"

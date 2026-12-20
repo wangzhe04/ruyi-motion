@@ -83,7 +83,8 @@ def _waiting_ticket(root, priority, progress):
     with _registry(root, progress):
         live = list(_live(root, _registered(root)))
         if len(live) >= MAX_WAITERS:
-            raise TimeoutError("Motion wait queue full")
+            raise TimeoutError(f"{MAX_WAITERS} jobs already wait here, so this one was not started. "
+                               "Submit it again when some of them have finished.")
         # The monotonic clock may tick only every ~15.6 ms on Windows. Stamps are
         # issued under the gate, so keep them strictly increasing to preserve
         # arrival order. Only live entries count: a stale file from before a
@@ -134,7 +135,8 @@ def acquire(home, name, priority, locks, progress):
                         progress.check_cancel()
                         return
             if time.monotonic() >= report:
-                progress("queued")
+                # The job that runs counts too.
+                progress(f"queued ({names.index(ticket)+1} ahead)")
                 report = time.monotonic()+.5
             time.sleep(.10)
 

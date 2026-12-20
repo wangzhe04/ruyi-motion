@@ -37,10 +37,10 @@ SCHEMA = dict(
     action=dict(type="string", minLength=1, maxLength=600, description="The action in one sentence, or the id of the "
                 "recipe you used. Compares the timing."),
     frames=dict(type="integer", minimum=2, maximum=900, description="Total length at 30 fps."),
-    **{k: dict(description="Belongs to motion_keyframe. Ignored here, so one request serves both.") for k in _REQUEST},
+    **{k: dict(description="Belongs to motion_keyframe and is not checked here, so one request serves both.") for k in _REQUEST},
     types=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
                description="Every kind this action has. Their acceptance checks are merged."),
-    poses=dict(type="array", minItems=1, maxItems=40, description="Key poses in time order, planned before making "
+    poses=dict(type="array", minItems=1, maxItems=64, description="Key poses in time order, at most 64, planned before making "
                "anything. Include the poses in between, not only first and last.",
                items=dict(type="object", additionalProperties=False, required=["frame", "name", "support"], properties=dict(
                    frame=dict(type="integer", minimum=0, maximum=899), name=dict(_TEXT),
@@ -64,11 +64,11 @@ SCHEMA = dict(
                    role=dict(type="string", enum=list(ROLES)), purpose=dict(_TEXT, maxLength=400)))))
 GUIDE_SCHEMA = dict(example=dict(type="string", minLength=1, maxLength=80, description="Name in a recipe's `example`: a "
                                  "complete motion_keyframe request to adapt."),
-                    actions=dict(type="array", minItems=1, maxItems=2, uniqueItems=True,
+                    actions=dict(type="array", minItems=1, maxItems=12, uniqueItems=True,
                                  items=dict(type="string", minLength=1, maxLength=600),
-                                 description="Action sentences or recipe ids. Returns editable key-pose recipes."),
-                    topics=dict(type="array", minItems=1, maxItems=3, uniqueItems=True,
-                                items=dict(type="string", enum=list(TOPICS)), description="Omit to list all topics."))
+                                 description="Action sentences or recipe ids. Returns editable key-pose recipes for the first 2, the most important first."),
+                    topics=dict(type="array", minItems=1, maxItems=len(TOPICS), uniqueItems=True,
+                                items=dict(type="string", enum=list(TOPICS)), description="Returns the first 3, the most important first. Omit to list all topics."))
 ACCEPT = dict(
     functional="Readable at game distance, the exact function is shown, time from cue to the first readable pose.",
     everyday="Uneven weight, small changes, no frozen hold, still fine after several repeats.",
@@ -224,7 +224,8 @@ def _pair(a, b, onward=False, flies=False, based=False):
         turn = short
     if turn > TURN_DEGREES and not move:
         add("big_turn", f"The body turns {turn:.0f} degrees in one go.",
-            "Add the pose where head and chest have turned and the feet have not, or set move=turn.")
+            "Add the pose where head and chest have turned and the feet have not. Or set move=turn, which places small steps: "
+            "for a spin on one foot add the pose half way instead.")
     touched = [p for p in ("left-hand", "right-hand") if p in after and before.get(p) != after[p]]
     for part in touched:
         if part in before:
@@ -501,11 +502,14 @@ def _types(args, poses):
         need("missing_anticipation", "anticipation", "Add the wind-up, opposite to the strike.")
         need("missing_peak", "peak", "Add the pose of greatest extension or impact.")
         need("missing_settle", "settle", "Add where the force is absorbed.")
-    if "interaction" in types and not any(p.get("contacts") or any("@" in s and not s.endswith("@ground")
-                                                                   for s in p["support"]) for p in poses):
+    rows = [row for key in ("contacts", "objects") for row in (args.get(key) if isinstance(args.get(key), list) else ()) if isinstance(row, dict)]
+    if "interaction" in types and not any(row.get("object") or row.get("held") for row in rows) and not any(
+            p.get("contacts") or any("@" in s and not s.endswith("@ground") for s in p["support"]) for p in poses):
         found.append(dict(kind="missing_contact", between=None, frames=None, must=True, suggestedFrame=None,
                           why="An interaction has no contact with an object.",
-                          do="Name it in contacts or support, for example right-hand@door or pelvis@seat."))
+                          do="Name it in support, for example right-hand@door or pelvis@seat. In motion_keyframe a hand on a thing "
+                             "that moves by itself, such as a door, also gets a window in contacts. A thing that the hand carries gets "
+                             "held in objects instead."))
     if "loop" in types and len(poses) > 1 and _sets(poses[0]) != _sets(poses[-1]):
         found.append(dict(kind="open_loop", between=[poses[-1]["name"], poses[0]["name"]], frames=None, must=True,
                           suggestedFrame=None, why="First and last pose do not stand on the same supports.",
@@ -549,22 +553,27 @@ def guide(args):
         return dict(schema="ruyi.motion.guide.v1", readOnly=True, example=example(args["example"]))
     if "actions" in args:
         from motion_recipes import find, index
-        found = {text: find(text, 2) for text in args["actions"]}
+        found = {text: find(text, 2) for text in args["actions"][:2]}
         result = dict(schema="ruyi.motion.guide.v1", readOnly=True, recipes=list(
             {r["id"]: r for rows in found.values() for r in rows}.values()),
             use="Starting points for one adult. If another line in `available` fits better, ask again with its id. "
                 "Change places, sides, timing and poses to fit this scene and character, then call motion_plan.")
         if any(rows != [r for r in rows if r["id"] == text] or not rows for text, rows in found.items()):
             result["available"] = index()
+        if args["actions"][2:]:
+            result["notAnswered"] = args["actions"][2:]
         if "topics" not in args:
             return result
-        return result | dict(topics=guide(dict(topics=args["topics"]))["topics"])
+        more = guide(dict(topics=args["topics"]))
+        return result | dict(topics=more["topics"], **({"notAnsweredTopics": more["notAnswered"]} if "notAnswered" in more else {}))
     try:
-        rows = {t: json.loads((GUIDE / (t+".json")).read_text("utf8")) for t in args.get("topics", TOPICS)}
+        rows = {t: json.loads((GUIDE / (t+".json")).read_text("utf8")) for t in args.get("topics", TOPICS)[:3 if "topics" in args else None]}
     except OSError:
         raise ValueError("A guide file is missing from this installation. Reinstall the engine.") from None
     if "topics" in args:
-        return dict(schema="ruyi.motion.guide.v1", readOnly=True, topics=list(rows.values()))
+        rest = args["topics"][3:]
+        return dict(schema="ruyi.motion.guide.v1", readOnly=True, topics=list(rows.values()),
+                    **(dict(notAnswered=rest, use="Read these first. Ask again for the rest if you still need them.") if rest else {}))
     return dict(schema="ruyi.motion.guide.v1", readOnly=True,
                 topics=[dict(topic=t, title=d["title"], when=d["when"]) for t, d in rows.items()])
 
