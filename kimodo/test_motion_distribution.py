@@ -41,6 +41,7 @@ class Distribution(unittest.TestCase):
         metadata = (f"Name: {project['name']}\nVersion: {project['version']}\n" +
                     "".join("Requires-Dist: " + dep + "\n" for dep in project["dependencies"]))
         files[info + "METADATA"] = metadata.encode()
+        files[info + "licenses/LICENSE"] = (build.REFERENCE / "LICENSE").read_bytes()
 
         def build_wheel(changes=None, bad_record=False):
             data = io.BytesIO()
@@ -57,11 +58,15 @@ class Distribution(unittest.TestCase):
         build.verify_reference(build_wheel())
         for overrides in ({"ruyi_motion_reference/identity.py": b"# stale"},
                           {"../escape.py": b""}, {"ruyi_motion_reference/.env": b""},
+                          {info + "licenses/LICENSE": b"All rights reserved"},
                           {info + "METADATA": metadata.replace(project["version"], "0.1.0").encode()}):
             with self.assertRaises(ValueError):
                 build.verify_reference(build_wheel(overrides))
         with self.assertRaises(ValueError):
             build.verify_reference(build_wheel(bad_record=True))
+        del files[info + "licenses/LICENSE"]
+        with self.assertRaises(ValueError):
+            build.verify_reference(build_wheel())
 
     def test_runtime_is_complete_and_source_only(self):
         self.assertEqual(version(), "2.0.0")

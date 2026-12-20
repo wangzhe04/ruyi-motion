@@ -64,6 +64,7 @@ def verify_reference(data):
     src = REFERENCE / "ruyi_motion_reference"
     names = ("__init__", "__main__", "blender", "identity", "readings", "reference", "timeline")
     sources = {"ruyi_motion_reference/" + stem + ".py": src / (stem + ".py") for stem in names}
+    sources[info + "licenses/LICENSE"] = REFERENCE / "LICENSE"
     required = set(sources) | {info + name for name in ("METADATA", "RECORD", "WHEEL")}
     allowed = required | {info + "top_level.txt"}
     with zipfile.ZipFile(io.BytesIO(data)) as wheel:
