@@ -78,7 +78,20 @@ def source(name, extensions, limit=64):
     if name in rlink.snapshots:
         path = rlink.snapshots[name]
     else:
-        path = (root / name).resolve(strict=True)
+        path = (root / name).resolve()
+        if not path.exists() and path.is_relative_to(root):
+            job = root / "jobs" / name.split("/")[1]
+            state = {}
+            try:
+                state = json.loads((job / "status.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+            state = state if isinstance(state, dict) else {}
+            if name.startswith("jobs/") and job != root / "jobs" and job.is_dir():
+                raise FileNotFoundError(f"{name} does not exist. The job is {state.get('state', 'queued')}. " + (
+                    "Wait for it with kimodo_status, then ask again." if state.get("state", "queued") in ("queued", "running")
+                    else "Its kimodo_status names the files that it left."))
+            raise FileNotFoundError(f"{name} does not exist. Results are jobs/<job id>/motion.npz, reviews motions/<review id>/.")
     if (not path.is_relative_to(root) or path.relative_to(root).parts[0] not in ("inbox", "jobs", "motions")
             or not path.is_file() or path.suffix.lower() not in extensions
             or not 0 < path.stat().st_size <= limit * 1024**2):
@@ -236,7 +249,7 @@ tool("motion_loop", "Create a 30 fps loop from one Kimodo NPZ. Matches endpoint 
          "scene": SCENE, "repairScene": REPAIR_SCENE,
          "repair": REPAIR, "lockFeet": FOOT_LOCK,
          "blendFrames": number(3, 120), "searchFrames": number(0, 60), "expectedFrames": number(6, 3600),
-         "unreal": BOOL, "blender": BOOL, "rootMotion": enum("travel", "inPlace", "pelvis")}, ["source", "loopMode"])
+         "unreal": dict(BOOL, description="Also writes a package for Unreal. Default true for a human skeleton: give false when nobody asked for it."), "blender": BOOL, "rootMotion": enum("travel", "inPlace", "pelvis")}, ["source", "loopMode"])
 tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer original Kimodo motion.npz "
      "over 15-point motion.json from kimodo_review (video pose estimate). One clip exports, 2+ crossfade "
      "with quaternion blending. Source frames zero-based, endFrame exclusive. Output motion.npz at 30 fps, "
@@ -262,7 +275,7 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
          "groundMetres": GROUND,
          "loopMode": LOOP_MODE, "loopBlendFrames": number(3, 120),
          "expectedFrames": dict(number(3, 3600), description="Reject if the output duration changes (30 fps)."),
-         "unreal": BOOL, "blender": BOOL,
+         "unreal": dict(BOOL, description="Also writes a package for Unreal. Default true for a human skeleton: give false when nobody asked for it."), "blender": BOOL,
          "rootMotion": dict(enum("travel", "inPlace", "pelvis"),
                             description="UE only: moving root (default), stationary, or pelvis travel.")}, ["clips"])
 if (BASE / "motion_scene.py").is_file():
@@ -426,6 +439,9 @@ def review_window(args, count):
 
 def check_sheet_frames(args, count):
     first, last = review_window(args, count)
+    # The last frame of a clip often falls between two frames of the film.
+    if "frames" in args:
+        args["frames"] = sorted({last if last < n <= last+6 else n for n in args["frames"]})
     for n in args.get("frames", ()):
         if not first <= n <= last:
             raise ValueError(f"Frame {n} is not in the film. It shows frames {first} to {last}. "
@@ -470,6 +486,13 @@ def call(name, args):
     if name == "motion_keyframe" and isinstance(args, dict):
         # motion_plan takes the same request. What only it reads is no mistake here.
         args = {k: v for k, v in args.items() if k in schema["properties"] or k not in motion_plan.SCHEMA}
+    if name == "motion_guide" and isinstance(args, dict):
+        # One of them is often asked for as a word instead of a list.
+        for one, many in (("action", "actions"), ("topic", "topics")):
+            if one in args and many not in args:
+                args = {many if k == one else k: v for k, v in args.items()}
+            if isinstance(args.get(many), str):
+                args = dict(args, **{many: [args[many]]})
     try:
         validate(args, schema)
     except ValidationError as exc:

@@ -348,6 +348,7 @@ class PlanTest(unittest.TestCase):
     def test_schema_errors_name_the_limit(self):
         with self.assertRaisesRegex(ValueError, "actions: has 13 items, at most 12"):
             plugin.call("motion_guide", dict(actions=[f"wave {i}" for i in range(13)]))
+        self.assertEqual(plugin.call("motion_guide", dict(topic="burst")), plugin.call("motion_guide", dict(topics=["burst"])))
         with self.assertRaisesRegex(ValueError, r"poses\[0\]: Unknown field feet. Allowed: "):
             plan([dict(pose(0, "a", GROUND), feet=[])])
         self.assertTrue(plan(CAR, characterScale=1.1, objects=[], obstacles=[])["ready"])

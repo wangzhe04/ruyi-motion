@@ -23,7 +23,10 @@ class SheetFrameTests(unittest.TestCase):
 
     def test_a_frame_outside_is_refused_with_the_valid_range(self):
         plugin.check_sheet_frames(dict(frames=[0, 30, 69]), 70)
-        for frames in ([70], [3, 500]):
+        near = dict(frames=[0, 69, 70, 72])
+        plugin.check_sheet_frames(near, 70)
+        self.assertEqual(near["frames"], [0, 69])                # One too many is the last frame.
+        for frames in ([90], [3, 500]):
             with self.assertRaisesRegex(ValueError, r"not in the film\. It shows frames 0 to 69\. Ask for frames in that range"):
                 plugin.check_sheet_frames(dict(frames=frames), 70)
         with self.assertRaisesRegex(ValueError, "Frame 29 is not in the film. It shows frames 30 to 44"):

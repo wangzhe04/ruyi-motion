@@ -95,12 +95,14 @@ POSE = _object(
                     "consecutive poses list with the same place does not slide between them, if their positions agree too. contacts go first."),
     move=dict(type="string", enum=["walk", "turn", "run", "jump", "slide", "fall", "ride"],
               description="How the body gets to the next pose. walk and turn: the engine places the footsteps and swings "
-                          "free arms, give only the pelvis at both ends. The others are notes."),
+                          "free arms, give only the pelvis at both ends. Turn with turn, about 30 frames for 90 degrees, or planted feet twist. The others are notes."),
+    steps=_number(1, 24, "integer", description="With move walk or turn, on the pose where the way starts: exactly this many footfalls until it ends, the one that "
+                                                "closes the feet included. Left out, the engine takes as many as the way needs."),
     pose=_object(description="Sets every body part at this key, other fields then override it. Use a preset, or "
                              "the joint angles of one frame of an approved NPZ.",
                  preset=dict(type="string", enum=list(PRESETS)), source=SOURCE, frame=_number(0, 3599, "integer"),
                  bodyPart=dict(type="string", enum=list(PARTS))),
-    pelvis=_object(description="A straight stand needs about 1.0, a relaxed one 0.975 to 0.99, at 0.96 the knees already bend 40 degrees. "
+    pelvis=_object(description="People stand at 1.0 with the knees bent 18 degrees. 0.99 bends them 25, 0.975 33, 0.96 40, which looks like a crouch. "
                                "Seated is about 0.55. Yaw 0 faces +Z, 90 faces +X. 0 to 360 is a full turn, 350 to 10 "
                                "is 20 degrees. pitch + tips forward, roll + to the left, both count on like yaw: a forward "
                                "roll is 0, 90, 180, 270, 360, a backward one goes down to -360. Degrees turn as written, "
@@ -125,26 +127,29 @@ PROPERTIES = dict(
                  blendFrames=_number(1, 60, "integer", description="Ease in and out of the edit. Default 10.")),
     objects=_list(_object(
         ["name"], name=NAME, origin=XYZ,
-        points=dict(XYZ, description="Where its long side points at 0 degrees, from the handle (the origin) to the tip, in metres. The preview draws it that long. "
+        points=dict(XYZ, description="Where its long side points at 0 degrees, from the handle (the origin) to the tip, in metres. The preview draws it that long. The origin is where the hand closes, in the middle of a staff too: points is then the part above the hand, and a box in obstacles with object = its name shows the rest. "
                                 "Only for what a fist closes around. Leave it out for a tray, a box or a ball: held then keeps it as it lay when it was taken, at any side of the hand."),
         held=_list(_object(["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(HOLDERS)), startFrame=FRAME,
                            endFrame=_number(1, MAX_FRAMES, "integer"),
                            snap=dict(type="boolean", const=True, description="Put the origin into the palm and `points` along the thumb side. For a "
                                      "thing that is already in the hand when the clip starts. Without it the thing stays as it lies when taken."),
                            leanDegrees=_number(-10, 100, description="How `points` lies in the fist: 0 straight out at the thumb side, 90 on along the "
-                                               "fingers as the barrel of a pistol does. Leave it out for a handle, which then leans 0 to 50 as the arm needs.")),
+                                               "fingers as the barrel of a pistol does. Leave it out for a handle, which then leans 0 to 50 as the arm needs."),
+                           hangs=dict(type="boolean", const=True, description="It hangs down from the hand by its own weight: a bag, a bucket, a lantern, a "
+                                      "suitcase. It stays upright whatever the wrist does and only turns with the hand. Put its origin at the handle and "
+                                      "its body below that with a box in obstacles. No points and no thumb are needed. With snap its +Z side lies along the thumb.")),
                    8, "endFrame is the first frame without the hold, so end it one frame after the pose in which it still has to be there. The object follows this hand, the chest (worn on the back) or the pelvis (at the belt), turning freely with it. Sorted. One "
                       "hold may follow another: from the back into the hand. Between and after them it stays where it was let go. Steer the hand with "
                       "position and thumb, and put the other hand on it with space = this object. No contact is needed for the holding hand."),
         axis=dict(XYZ, description="Turning axis for degrees. Default [0,1,0]."),
         keys=_list(_object(["frame"], frame=FRAME, degrees=_number(-3600, 3600), position=XYZ,
                            ease=dict(type="string", enum=list(EASES))), 64,
-                   "Sorted. degrees turns about origin, position moves the origin there. + turns from +Z "
+                   "Sorted. With held these keys may move the thing before the first hold and after the last one. degrees turns about origin, position moves the origin there. + turns from +Z "
                    "to +X: a door in front whose leaf runs from its hinge to the character's right (-X) opens towards the character with -, one that "
                    "runs to the left with +.")),
         8, "Rigid things: a door or a box that moves by its keys, a sword or a cup that a hand holds. Needs keys or held. The preview marks their origin."),
     poses=_list(POSE, 64, "Sorted key poses. Give only what this pose decides. Everything else moves on between "
-                          "its neighbouring keys. Without a base, what the first pose leaves out is a stand at the "
+                          "its neighbouring keys: a pelvis angle that is left out keeps going between the keys around it and is not 0. Without a base, what the first pose leaves out is a stand at the "
                           "origin. World is Y up, metres, character faces +Z, +X is its left, so things at its right have a negative x. After a turn to "
                           "180 degrees that is the other way round: its left is -X. To keep a "
                           "hand at rest, write it again in the next pose, or it already sets out for its next place."),
@@ -153,7 +158,7 @@ PROPERTIES = dict(
         ["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(LIMBS.values())),
         startFrame=FRAME, endFrame=_number(1, MAX_FRAMES, "integer"), object=NAME,
         toleranceMetres=_number(.001, .1)),
-        24, "Keep a hand or foot fixed to the world or to a moving object in [startFrame,endFrame). Windows of one joint do not overlap."),
+        24, "Keep a hand or foot fixed to the world or to a moving object in [startFrame,endFrame). Windows of one joint do not overlap. No foot on a thing that the body carries."),
     ballistic=_list(_object(["startFrame", "endFrame"], startFrame=FRAME, endFrame=FRAME), 8,
                     "Free flight. startFrame is the last frame on the ground, endFrame the landing."),
     offsets=_list(_object(["part", "frames"], part=dict(type="string", enum=list(OFFSETS)),
@@ -332,8 +337,10 @@ def _grip(args, i, row, frames):
         _require(a["endFrame"] <= b["startFrame"], f"{where}.held: frame {b['startFrame']} belongs to two holds. One part holds it at a time, the "
                  f"other hand goes onto it with space {row['name']!r}.")
     for hold in held:
-        _require("snap" not in hold or "points" in row and hold["joint"].endswith("hand"),
+        _require("snap" not in hold or ("points" in row or "hangs" in hold) and hold["joint"].endswith("hand"),
                  f"{where}.held with snap needs a hand and {where}.points, the way from the handle to the tip.")
+        _require("hangs" not in hold or hold["joint"].endswith("hand") and "leanDegrees" not in hold,
+                 f"{where}.held with hangs needs a hand, and no leanDegrees: its weight says how it points.")
     if not held:
         return
     _require("keys" in row or "origin" in row or held[0].get("snap"), f"{where} says nowhere where {row['name']!r} is before it is held. Give it keys or "
@@ -376,7 +383,7 @@ def _boxed(args):
         gap = float(np.linalg.norm(np.maximum(np.maximum(np.array(box["boxMin"], float)-line, line-np.array(box["boxMax"], float)), 0.), axis=1).min())
         _require(gap <= .3*args.get("characterScale", 1.), f"obstacles[{i}] {box['name']!r} moves with {row['name']!r} but lies {gap:.2f} m beside it, and would swing around "
                  f"at that distance. Write it where the thing stands at 0 degrees in its first place: the handle is at {home.round(2).tolist()}" +
-                 (f" and the tip at {line[-1].round(2).tolist()}." if "points" in row else ". If it hangs from the hand on a strap or a chain, give the thing points from the handle to it."))
+                 (f" and the tip at {line[-1].round(2).tolist()}." if "points" in row else ". If it hangs from the hand, write hangs in its hold and the box below the handle. On a long chain also give points from the handle to it."))
 
 
 def _crossed_hands(args):
@@ -408,6 +415,7 @@ def validate(args, frames=None):
     _ordered(poses, "poses", frames)
     for i, row in enumerate(poses):
         where = f"poses[{i}]"
+        _require("steps" not in row or row.get("move") in ("walk", "turn"), f"{where}.steps counts footfalls and needs move walk or turn on the same pose.")
         pose, head, pelvis = row.get("pose"), row.get("head", {}), row.get("pelvis", {})
         if pose is not None:
             _require(("preset" in pose) != ("source" in pose), f"{where}.pose needs either preset or source.")
@@ -706,8 +714,9 @@ def let_go(asked, tracks, sk):
             long = np.array(row.get("points", [0., 1., 0.]), float) if "points" in row else turned[first].T @ [0., 1., 0.]
             ways = [turned[f] @ long/np.linalg.norm(long) for f in (first, end)]
             far, tilt = float(np.linalg.norm(at[end]-at[first])), float(np.degrees(np.arccos(np.clip(ways[0] @ ways[1], -1., 1.))))
+            low = min(at[end][1], (at[end]+turned[end] @ np.array(row.get("points", [0., 0., 0.]), float))[1])-asked.get("groundMetres", 0.)
             if speed > .25:
-                notes.append(f"{row['name']!r} is let go at frame {end} while the {side} still moves {speed:.1f} m/s, so it stays in the air at "
+                notes.append(f"{row['name']!r} is let go at frame {end} while the {side} still moves {speed:.1f} m/s, {'so it stops dead at' if low < .06 else 'so it stays in the air at'} "
                              f"{at[end].round(2).tolist()}. Keep the hand there for a pose with ease hold, end the hold in it, and move the hand away after that. If it is "
                              "thrown, this is right: the game flies it on from here.")
             elif holds[0]["startFrame"] and far < .25 and (far > .02 or tilt > 15):

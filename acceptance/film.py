@@ -87,8 +87,10 @@ def scenes(args, visual, took, root, cams, job):
               for n, (R, P) in tracks.items() if any(r.get("object") == n for r in rows)]
     grasped = lambda r, at: all(a - .05 <= x <= b + .05 for a, x, b in zip(r["boxMin"], at, r["boxMax"]))
     for i, o in enumerate(things):
-        if "held" in o and not any(r.get("object") == o["name"] and grasped(r, origin[o["name"]]) for r in rows):
-            way, thick = engine.long_side(o), .012 if "points" in o else .035
+        # What has no box of its own is still seen: an apple that only keys move as well as a sword in the hand.
+        if ("held" in o or "keys" in o) and not any(r.get("object") == o["name"] and ("held" not in o or grasped(r, origin[o["name"]])) for r in rows):
+            way = engine.long_side(o)
+            thick = .012 if np.linalg.norm(way) > .15 else .035
             stand = Rotation.align_vectors([way / np.linalg.norm(way)], [[0, 1, 0]])[0].as_matrix()
             bar = dict(boxMin=[-thick, -.1 if "points" in o else 0, -thick], boxMax=[thick, float(np.linalg.norm(way)), thick], color=o.get("color", COLORS[(i + 3) % 5]))
             movers.append(dict(boxes=[box(bar)], path=path(tracks[o["name"]][0] @ stand, tracks[o["name"]][1])))

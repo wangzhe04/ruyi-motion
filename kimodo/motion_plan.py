@@ -115,7 +115,7 @@ def _plain(pose):
 
 def _authored(pose):
     """The same pose as motion_keyframe takes it."""
-    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, "ease", "move", "role", "purpose") if k in pose}
+    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, "ease", "move", "steps", "role", "purpose") if k in pose}
     if "pelvis" in pose:
         body = pose["pelvis"] if isinstance(pose["pelvis"], dict) else {"position": pose["pelvis"]}
         row["pelvis"] = dict(body, **({"yawDegrees": pose["yawDegrees"]} if "yawDegrees" in pose else {}))
@@ -392,7 +392,7 @@ def _half_squat(poses):
                  why=f"{len(rows)} upright poses have the pelvis at {min(p['pelvis'][1] for p in rows):.2f} to "
                      f"{max(p['pelvis'][1] for p in rows):.2f} m. At 0.95 the knees bend by 43 degrees, so the person never "
                      "stands up.",
-                 do="Use 0.975 to 1.0 times the body size for a relaxed stand, 0.97 at the widest point of a step. Lower only "
+                 do="Use 0.99 to 1.0 times the body size for a stand, 0.97 at the widest point of a step. Lower only "
                     "where the knees are meant to bend, and say so in the pose name.")]
 
 
@@ -499,14 +499,16 @@ def _types(args, poses):
     def need(kind, role, words, do):
         if role not in roles and not any(re.search(words, p["name"], re.I) for p in poses):
             found.append(dict(kind=kind, between=None, frames=None, must=True, suggestedFrame=None,
-                              why=f"No pose has role={role}.", do=do))
+                              why=f"No pose has role={role}.", do=do+f" If one of the poses already does this, write role={role} on it."))
     types = args.get("types", ())
     if "burst" in types:
         need("missing_anticipation", "anticipation", r"\bwind(s|ing)?\b|\bwind-?up|anticip|\bcoil(s|ed|ing)?\b|\bload(s|ed|ing)?\b|蓄|预备|后摆|举起", "Add the wind-up, opposite to the strike.")
         need("missing_peak", "peak", r"peak|impact|\bhit|strike|\bcut|thrust|extend|击中|命中|最远|砸|刺|劈|打到", "Add the pose of greatest extension or impact.")
         need("missing_settle", "settle", r"settl|absorb|recover|\bfollow(s|ing)?[- ]?through|收[势住力稳回招刀剑拳腿脚尾拢]|回收|缓冲|站稳|落定", "Add where the force is absorbed.")
     rows = [row for key in ("contacts", "objects") for row in (args.get(key) if isinstance(args.get(key), list) else ()) if isinstance(row, dict)]
-    if "interaction" in types and not any(row.get("object") or row.get("held") for row in rows) and not any(
+    things = {row.get("name") for row in rows if row.get("name")}
+    touched = any(isinstance(p.get(hand), dict) and p[hand].get("space") in things for p in poses for hand in ("leftHand", "rightHand"))
+    if "interaction" in types and not touched and not any(row.get("object") or row.get("held") for row in rows) and not any(
             p.get("contacts") or any("@" in s and not s.endswith("@ground") for s in p["support"]) for p in poses):
         found.append(dict(kind="missing_contact", between=None, frames=None, must=True, suggestedFrame=None,
                           why="An interaction has no contact with an object.",

@@ -551,6 +551,7 @@ def review(job, path, args):
         if clip is not None:
             # Before Blender starts: a frame that is not in the film is refused at once.
             check_sheet_frames(args, clip[0])
+            options.update({k: args[k] for k in ("frames",) if k in args})
         scene = review_scene(args.get("source"), clip[0]) if clip is not None else None
         if scene:
             import numpy as np

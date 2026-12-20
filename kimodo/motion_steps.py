@@ -259,7 +259,7 @@ def _order(path, feet, free, last, more=0, flip=False, pivot=PIVOT):
         # Sideways: the near foot opens, the other closes. Legs do not cross.
         if flip:
             return None
-        n = max(1, math.ceil(max(path.distance/.45, path.turned.sum()/SWIVEL)-.15))+more
+        n = max(1, math.ceil(max(path.distance/.45, path.turned.sum()/SWIVEL)-.15)+more)
         path.steps(n)
         lead = "left" if math.sin(math.radians(path.heading-path.yaw.mean())) > 0 else "right"
         order = [lead, OTHER[lead]]*n
@@ -275,7 +275,7 @@ def _order(path, feet, free, last, more=0, flip=False, pivot=PIVOT):
     while path.longest > (.6 if n == 1 else STRIDE):             # A single step starts and ends at rest.
         n += 1
         path.steps(n)
-    n += more
+    n = max(1, n+more)
     path.steps(n)
     if free:
         first = OTHER[free]
@@ -311,19 +311,20 @@ def _leaving(ahead):
     return ROLL*ahead+14.*(1-ahead) if ahead >= 0 else BACK_ROLL*ahead+14.*(1+ahead)
 
 
-def _gait(scene, path, feet, final, free, last, ground, wishes=()):
-    """The plainest plan whose legs reach and that stands on the wished feet. wishes are frames, counted from the start, and sides."""
+def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
+    """The plainest plan whose legs reach and that stands on the wished feet. wishes are frames, counted from the start, and sides.
+    count is how many footfalls it has to have."""
     from motion_keys_solve import MAX_DROP
     best = None
-    tries = [(PIVOT, more, flip) for more in range(3) for flip in (False, True)]
+    tries = [(PIVOT, more, flip) for more in (range(3) if count is None else sorted(range(-4, 13), key=abs)) for flip in (False, True)]
     if path.distance < .1:
         tries += [(pivot, 0, flip) for pivot in QUICK_PIVOTS for flip in (False, True)]
     for pivot, more, flip in tries:
-        if best and best[0][0] != (pivot > PIVOT):
+        if best and best[0][1] != (pivot > PIVOT):
             # A turn that has no time for its steps takes bigger ones. One that has enough does not.
             continue
         order = _order(path, feet, free, last, more, flip, pivot)
-        if order is None:
+        if order is None or count is not None and best and abs(len(order[1])-count) > best[1][5]:
             continue
         tracks, swings, hurry = _plan(scene, path, feet, final, free, last, ground, *order)
         steps = [row for row in swings if "rest" not in row]
@@ -338,13 +339,14 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=()):
             # Bigger steps have to help. Two of them turn a quarter, beyond that the legs cross.
             continue
         # A little deeper looks better than a leg that whips around or a foot inside the other.
-        cost = (bool(hurry), round(max(0., tracks["deepest"]-MAX_DROP), 2), math.ceil(whip/5)+math.ceil(tight/.015), round(deep, 2),
+        off = 0 if count is None else abs(len(steps)-count)
+        cost = (off, bool(hurry), round(max(0., tracks["deepest"]-MAX_DROP), 2), math.ceil(whip/5)+math.ceil(tight/.015), round(deep, 2),
                 len(unmet), more, flip)
         if best is None or cost < best[0]:
-            best = cost, (tracks, swings, hurry, unmet, room)
-        if not (hurry or deep or whip or tight or unmet):
+            best = cost, (tracks, swings, hurry, unmet, room, off)
+        if not (off or hurry or deep or whip or tight or unmet):
             break
-    return best[1]
+    return best[1][:5]
 
 
 def _lines(track):
@@ -799,6 +801,8 @@ def expand(args, scene=None):
             continue
         path = _Path(rows, scene.yaw[frames[start:end+1]])
         if path.distance < .1 and path.turned.sum() < 20:
+            if "steps" in rows[0]:
+                notes.append(f"No steps {between}: the pelvis neither travels nor turns there. Give it the place where the steps lead.")
             continue
         for side in SIDES:
             # A foot stays where the last pose or journey left it. It never jumps under the body.
@@ -816,8 +820,13 @@ def expand(args, scene=None):
         last = _alone(rows[-1])
         wishes = [(row["frame"]-first, _alone(row)) for row in rows[1:-1] if _alone(row)]
         gait, swings, hurry, unmet, room = _gait(
-            scene, path, {s: _near(stand[s], path.yaw[0]) for s in SIDES}, final, _alone(rows[0]), last, ground, wishes)
+            scene, path, {s: _near(stand[s], path.yaw[0]) for s in SIDES}, final, _alone(rows[0]), last, ground, wishes, rows[0].get("steps"))
         steps = [row for row in swings if "rest" not in row]
+        if rows[0].get("steps", len(steps)) != len(steps):
+            notes.append(f"{len(steps)} steps {between}, not {rows[0]['steps']}: " + ("after one step a foot still stands behind, and the last pose needs both. Let it stand on one foot there" if rows[0]["steps"] == 1 and not last else "the way is too long for so few. Shorten it" if len(steps) > rows[0]["steps"] else
+                         "there is no room for more. Give it more frames") + ", or take the number that it has.")
+        if any("steps" in row for row in rows[1:-1]):
+            notes.append(f"steps counts the whole way {between}, so it belongs on the pose at frame {first}. To count a part on its own, let the body stand for a moment between.")
         if hurry:
             notes.append(f"{hurry[0]} steps do not fit {between} ({path.distance*args.get('characterScale', 1.):.1f} m, {path.turned.sum():.0f} degrees). "
                          f"Give it about {hurry[1]} frames.")
@@ -878,5 +887,5 @@ def expand(args, scene=None):
         else:
             merged[frame] = dict(fields, frame=frame, auto=True)
             merged[frame].setdefault("support", list(BOTH))
-    result = dict(args, poses=[{k: v for k, v in merged[f].items() if k != "move"} for f in sorted(merged)])
+    result = dict(args, poses=[{k: v for k, v in merged[f].items() if k not in ("move", "steps")} for f in sorted(merged)])
     return (dict(result, gait=gaits) if gaits else result), notes

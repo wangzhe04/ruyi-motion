@@ -5,7 +5,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 clip = json.loads(Path("motion.json").read_text(encoding="utf-8"))
 opts = json.loads(Path("request.json").read_text(encoding="utf-8"))
@@ -200,15 +200,64 @@ for b in bones:
     b.rotation_mode = "QUATERNION"
 
 
+# Which way each rigid part looks. Points alone give the line of a bone and not its turn about that line.
+ways = json.loads(Path("ways.json").read_text(encoding="utf-8")) if Path("ways.json").is_file() else None
+
+
+def basis(line, side):
+    """Axes with the second one along line and the first one as near to side as it can be. None if side lies on line."""
+    up = Vector(line).normalized()
+    across = Vector(side) - Vector(side).dot(up) * up
+    if up.length < .5 or across.length < .15 * max(Vector(side).length, 1e-9) or across.length < 1e-6:
+        return None
+    across.normalize()
+    return Matrix((across, up, across.cross(up))).transposed()
+
+
+def turned(j, f, point, line):
+    """The whole rotation of a pelvis, trunk, head or foot, or None where nothing tells it."""
+    if ways is None or j not in (0, 1, 2, 11, 14):
+        return None
+    name, left = names[j], (1, 0, 0)
+    if j == 0:
+        # The pelvis only turns about the vertical, so its joints stay where they are.
+        side, line = point[9] - point[12], (0, 0, 1)
+        side = (side[0], side[1], 0)
+    elif j == 1 or name not in ways:
+        side = point[3] - point[6]
+    else:
+        side = ways[name][f]
+    if j in (11, 14):
+        if name not in ways:
+            return None
+        left = (0, -1, 0)
+    rest_line = (0, 0, 1) if j == 0 else directions[j]
+    then, now = basis(rest_line, left), basis(line, side)
+    if then is None or now is None:
+        return None
+    return (now @ then.transposed()).to_quaternion() @ bones[j].bone.matrix_local.to_quaternion()
+
+
 def bake(target, keys):
     rig.animation_data_clear()
     prior = [None] * len(names)
+    heading = bones[0].bone.matrix_local.to_quaternion()
     for f in sorted(keys):
         frame = f + 1
         point = target[f]
         bones[0].location = bones[0].bone.matrix_local.to_3x3().inverted() @ (Vector(point[0]) - rest[0])
         bones[0].keyframe_insert("location", frame=frame, group=names[0])
-        global_q = [bones[0].bone.matrix_local.to_quaternion()]
+        rest_q = bones[0].bone.matrix_local.to_quaternion()
+        # Hips one above the other, as on a side, tell no heading: the last one stays.
+        heading = turned(0, f, point, None) or heading
+        global_q = [heading]
+        if ways is not None:
+            local = rest_q.inverted() @ global_q[0]
+            if prior[0] is not None and local.dot(prior[0]) < 0:
+                local.negate()
+            prior[0] = local
+            bones[0].rotation_quaternion = local
+            bones[0].keyframe_insert("rotation_quaternion", frame=frame, group=names[0])
         for j in range(1, 15):
             p = parents[j]
             direction = Vector(point[j] - point[p])
@@ -217,6 +266,7 @@ def bake(target, keys):
             # Minimal rotation preserves inherited twist when a video supplies no twist information.
             axis = base @ Vector((0, 1, 0))
             q = axis.rotation_difference(direction) @ base if direction.length > 1e-6 else base
+            q = (turned(j, f, point, direction) if direction.length > 1e-6 else None) or q
             global_q.append(q)
             local = base.inverted() @ q
             if prior[j] is not None and local.dot(prior[j]) < 0:

@@ -38,6 +38,21 @@ class StepTests(unittest.TestCase):
             self.assertTrue((gone > -1e-6).all() and gone.max() < 2*steps.STRIDE+.05, gone)
         self.assertTrue(all("move" not in p for p in args["poses"]))
 
+    def test_the_number_of_steps_can_be_asked_for(self):
+        for wanted in range(3, 8):
+            for end in (BOTH, ["left-foot@ground"], ["right-foot@ground"]):
+                args, notes = go(pose(0, move="walk", steps=wanted), pose(100, z=2., support=end))
+                self.assertEqual((len(args["gait"][0]["falls"]), notes), (wanted, []))
+                self.assertTrue(all("steps" not in p for p in args["poses"]))
+        turned = go(pose(0, move="turn", steps=4), pose(60, yaw=90))[0]
+        self.assertEqual(len(turned["gait"][0]["falls"]), 4)
+        args, notes = go(pose(0, move="walk", steps=2), pose(100, z=4.))
+        self.assertIn("not 2: the way is too long for so few", " ".join(notes))
+        self.assertIn("needs both", " ".join(go(pose(0, move="walk", steps=1), pose(60, z=.3))[1]))
+        self.assertIn("neither travels nor turns", " ".join(go(pose(0, move="walk", steps=3), pose(60))[1]))
+        _, notes = go(pose(0, move="walk"), pose(40, z=1., move="walk", steps=2), pose(100, z=2.))
+        self.assertIn("belongs on the pose at frame 0", " ".join(notes))
+
     def test_a_foot_never_moves_while_it_is_the_only_support(self):
         args, _ = go(pose(0, move="walk"), pose(45, z=1.3, move="walk"), pose(100, x=1.4, z=2.2, yaw=80))
         rows = args["poses"]

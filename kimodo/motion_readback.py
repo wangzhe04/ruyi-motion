@@ -14,8 +14,8 @@ _BODY = (("Hips", "Chest", .435, .12, "torso"), ("Chest", "Neck2", .06, .09, "to
 _POINT = dict(type="array", minItems=3, maxItems=3, items=dict(type="number", minimum=-1000, maximum=1000))
 OBSTACLES = dict(type="array", minItems=1, maxItems=24, description="Solid boxes the body must not pass through: roof, "
                  "sill, seat, table, wall. Filled volumes, tested against every limb: for a table or a chair give the top as a thin "
-                 "slab, not the room under it. World metres. With `object`, the box moves with that object and is given where "
-                 "it stands at 0 degrees. Reported as warnings with part, depth and frames.",
+                 "slab, not the room under it. World metres. With `object`, the box moves with that object and is still given in world metres, where it "
+                 "stands at first: the object at its origin and 0 degrees. Reported as warnings with part, depth and frames.",
                  items=dict(type="object", additionalProperties=False, required=["name", "boxMin", "boxMax"], properties=dict(
                      name=dict(type="string", minLength=1, maxLength=40), boxMin=_POINT, boxMax=_POINT,
                      object=dict(type="string", minLength=1, maxLength=40))))
@@ -789,7 +789,8 @@ def striding(tracks, sk, *, scale=1., limit=2):
             y.append(np.ptp([z[0]*d[:, 0]-z[1]*d[:, 2], d[:, 1], z[1]*d[:, 0]+z[0]*d[:, 2]], axis=1))
         if max(np.linalg.norm(span) for span in y) < .2:
             notes.append(f"Both arms hang still while the person takes {count} steps between frames {a} and {b}. Let each arm swing with the "
-                         "opposite leg: move=walk on the pose before does it and places the steps, also for two or three of them. "
+                         "opposite leg: move=walk on the pose before does it and places the steps, also for two or three of them, "
+                         "unless the poses give the hands a place. "
                          "Ignore this if both hands carry something.")
             break
     return notes

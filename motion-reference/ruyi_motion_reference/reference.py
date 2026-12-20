@@ -34,6 +34,9 @@ KIMODO = {
     34: [0, 17, 17, 18, 21, 24, 26, 29, 32, 1, 4, 6, 8, 11, 13],
 }
 
+# Joints that tell the way a head and feet point: eyes left and right, the front of each foot. None where a skeleton has none.
+FRONT = {77: (9, 10, 70, 75), 30: (8, 9, 25, 29), 22: (None, None, 10, 11)}
+
 
 def require(condition, code):
     if not condition:
@@ -45,6 +48,7 @@ def save_json(file, value):
 
 
 def load_kimodo(path):
+    """The 15 joints of the proxy per frame, and where its head and feet point, as far as the skeleton tells."""
     with zipfile.ZipFile(path) as z:
         info = z.getinfo("posed_joints.npy")
         require(info.file_size <= 16 * 1024**2, "npz_limit")
@@ -65,7 +69,14 @@ def load_kimodo(path):
         xyz[:, 0] = (xyz[:, 9] + xyz[:, 12]) * .5
     if shape[1] == 34:  # G1 has no separate head joint
         xyz[:, 2] = xyz[:, 1] + (xyz[:, 1] - xyz[:, 0]) * .4
-    return xyz
+    ways = {}
+    for name, a, b in (("head", *FRONT.get(shape[1], (None,)*4)[:2]), ("ankle.L", FRONT.get(shape[1], (None,)*4)[2], KIMODO[shape[1]][11]),
+                       ("ankle.R", FRONT.get(shape[1], (None,)*4)[3], KIMODO[shape[1]][14])):
+        if a is not None:
+            way = (data[:, a] - data[:, b])[:, [0, 2, 1]].astype(float)
+            way[:, 1] *= -1
+            ways[name] = way
+    return xyz, ways
 
 
 def flag_collapsed_tracks(xyz, confidence, fps):
@@ -435,10 +446,10 @@ def extract():
     times = options["start"] + np.arange(round(fps * options["seconds"])) / fps
     images = masks = None
     corrections = 0
-    evidence = {}
+    evidence, ways = {}, {}
     if path.suffix in (".npz", ".json"):
         if path.suffix == ".npz":
-            data = load_kimodo(path)
+            data, ways = load_kimodo(path)
             rate, source = options["sourceFps"], "kimodo"
         else:
             clip = json.loads(path.read_text(encoding="utf-8"))
@@ -451,6 +462,8 @@ def extract():
         require(len(ids) >= 2, "outside_clip")
         i = ids.astype(int)
         xyz = data[i] + (data[np.minimum(i + 1, len(data) - 1)] - data[i]) * (ids - i)[:, None, None]
+        # A turn has no length, so the nearest frame does.
+        ways = {name: way[np.minimum(np.round(ids).astype(int), len(way) - 1)] for name, way in ways.items()}
         conf = np.ones(xyz.shape[:2])
         if source == "motion" and "confidence" in clip:
             prior = np.asarray(clip["confidence"], dtype=float)
@@ -503,6 +516,10 @@ def extract():
               **({"viewCenters": centers} if centers is not None else {}),
               **({"facingEvidence": evidence} if evidence else {})))
     Path("scene.json").unlink(missing_ok=True)
+    Path("ways.json").unlink(missing_ok=True)
+    if source == "kimodo":
+        # Video gives no trustworthy depth, so only bodies of a motion file turn about their own axis.
+        save_json("ways.json", {name: way.round(5).tolist() for name, way in ways.items()})
     if scene:
         # Beside the clip, not in it: motion.json stays the body alone.
         save_json("scene.json", scene)

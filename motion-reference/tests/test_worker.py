@@ -9,7 +9,7 @@ import unittest
 
 import numpy as np
 
-from ruyi_motion_reference.reference import SIDE, framing, load_kimodo, pixels, stabilize_video, view_basis
+from ruyi_motion_reference.reference import FRONT, SIDE, framing, load_kimodo, pixels, stabilize_video, view_basis
 
 
 def wave():
@@ -24,6 +24,7 @@ def wave():
             p[1+s]=[sign*.105,.99,0]
             p[4+s]=[sign*.13,.5,.05]
             p[7+s]=[sign*.16,.06,0]
+            p[10+s]=[sign*.17,.02,.13]
             p[16+s]=[sign*.19,1.55,0]
             ang=.23 if s else 1.25+.92*math.cos(theta)
             p[18+s]=p[16+s]+np.array([sign*.31*math.sin(ang),-.31*math.cos(ang),.02])
@@ -56,7 +57,14 @@ class WorkerTests(unittest.TestCase):
                 a[:, [left, right]] = [[.17, 1.52, 2], [-.17, 1.52, 2]]
                 a[:, [hip_l, hip_r]] = [[.1, 1, 2], [-.1, 1, 2]]
                 np.savez(path, posed_joints=a)
-                out = load_kimodo(path)
+                eyes = [b for b in FRONT.get(n, (None,)*4)[:2] if b is not None]
+                if eyes:
+                    a[:, eyes] = [[.03, 1.8, 2.1], [-.03, 1.8, 2.1]]
+                    np.savez(path, posed_joints=a)
+                out, ways = load_kimodo(path)
+                self.assertEqual(sorted(ways), sorted((["head"] if eyes else []) + (["ankle.L", "ankle.R"] if n in FRONT else [])))
+                if eyes:
+                    np.testing.assert_allclose(ways["head"][0], [.06, 0, 0])
                 np.testing.assert_allclose(out[0, 0], [0, -2, 1])
                 np.testing.assert_allclose(out[0, 1], [0, -2, 1.52])
                 self.assertAlmostEqual(np.linalg.norm(out[0, 1]-out[0, 0]), .52)
@@ -103,7 +111,7 @@ class WorkerTests(unittest.TestCase):
                 a = np.zeros((2, n, 3))
                 a[0, 0] = [1, 2, 3]
                 np.savez_compressed(path, posed_joints=a)
-                xyz = load_kimodo(path)
+                xyz, _ = load_kimodo(path)
                 self.assertEqual(xyz.shape, (2, 15, 3))
                 self.assertEqual(xyz[0, 0].tolist(), [1, -3, 2])
             for a in (np.zeros((2, 3, 3)), np.empty((2, 22, 3), dtype=object)):

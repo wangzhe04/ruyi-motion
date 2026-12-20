@@ -754,15 +754,18 @@ def _burst(b, lo, hi, spec, strike):
     facts.update(strikeFrames=[a+b.offset, c+1+b.offset], halfWidthFrames=int(strike["width"]),
                  styleScoreSkips=[early+b.offset, min(hi-1, c+2, k+round(.25*b.fps))+1+b.offset])
     # Wind-up: the hand draws back against the body, the chest turns away or the weight drops.
-    w0 = max(lo, a-round(.9*b.fps))
     name = _END[strike["effector"]]
-    q = (b.x[name]-b.x["pelvis"])[w0:k+1] @ strike["way"]
-    low = int(q.argmin())
-    back = float(q[:low+1].max()-q[low])
-    chest = b.yaw[w0:k+2]
-    swing = chest[-1]-chest[low] if low < len(chest) else 0.
-    coil = float(max(0., (np.sign(swing)*(chest[:low+1]-chest[low])).max())) if abs(swing) > 4. else 0.
-    dip = float(b.com[w0, 1]-b.com[w0:k+1, 1].min())
+    for seconds in (.9, 1.8):                                 # A slow take loads just as much, only longer before.
+        w0 = max(lo, a-round(seconds*b.fps))
+        q = (b.x[name]-b.x["pelvis"])[w0:k+1] @ strike["way"]
+        low = int(q.argmin())
+        back = float(q[:low+1].max()-q[low])
+        chest = b.yaw[w0:k+2]
+        swing = chest[-1]-chest[low] if low < len(chest) else 0.
+        coil = float(max(0., (np.sign(swing)*(chest[:low+1]-chest[low])).max())) if abs(swing) > 4. else 0.
+        dip = float(b.com[w0, 1]-b.com[w0:k+1, 1].min())
+        if not (back < .05 and coil < 8. and dip < .05):
+            break
     lead = low-int(q[:low+1].argmax())
     facts.update(windUp=dict(drawBackMetres=round(back, 3), chestCoilDegrees=round(coil, 1),
                              weightDropMetres=round(dip, 3),

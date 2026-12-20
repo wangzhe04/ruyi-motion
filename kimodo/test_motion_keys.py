@@ -9,6 +9,7 @@ import re
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 import numpy as np
@@ -1981,6 +1982,36 @@ class HeldTests(KeyTests):
         hand = tracks["global_rot_mats"][:, solver.SIDES["left"]["arm"][3]]
         first, last = solver.matrix(np.array([0., turn, 0.])) @ hand[0][:, 1], hand[85][:, 1]
         self.assertLess(np.degrees(np.arccos(np.clip(first @ last, -1, 1))), 5)          # It was 70 degrees off.
+
+    def test_a_hanging_bag_stays_upright_through_a_walk_and_another_hand(self):
+        bag = dict(name="bag", held=[dict(joint="right-hand", startFrame=0, endFrame=100, snap=True, hangs=True), dict(joint="left-hand", startFrame=100, endFrame=140, hangs=True)])
+        box = dict(name="bag body", object="bag", boxMin=[-.06, -.45, -.18], boxMax=[.06, -.03, .18])
+        result, values, _ = self.author(frames=140, objects=[bag], obstacles=[box], poses=[
+            dict(frame=0, support=self.FEET, move="walk", rightHand=dict(position=[-.32, .8, .05])), dict(frame=70, support=self.FEET, pelvis=dict(position=[0, 1., 1.6])),
+            dict(frame=100, support=self.FEET, rightHand=dict(position=[-.08, 1.05, 1.95]), leftHand=dict(position=[0, 0, 0], space="bag")),
+            dict(frame=130, support=self.FEET, leftHand=dict(position=[.33, .8, 1.65])), dict(frame=139, support=self.FEET)])
+        sk = compose.skeleton(77)
+        carrier = solver.carried_by(solver.replay(values, sk), sk)
+        turned, at = solver.object_tracks([bag], 140, carrier)["bag"]
+        np.testing.assert_allclose(turned[:, :, 1], np.tile([0., 1., 0.], (140, 1)), atol=1e-9)
+        np.testing.assert_allclose(at[:100], carrier("right-hand")[1][:100], atol=1e-9)
+        self.assertLess(np.linalg.norm(at[100:140]-carrier("left-hand")[1][100:140], axis=1).max(), .03)
+        self.assertLess(np.degrees(np.arccos(np.clip((turned[1:, :, 2]*turned[:-1, :, 2]).sum(axis=1), -1, 1))).max(), 12.)
+        self.assertTrue(all(row["hangs"] for row in result["keys"]["held"]))
+        self.assertNotIn("askew", " ".join(result["keys"]["warnings"]))
+        with self.assertRaisesRegex(ValueError, "with hangs needs a hand"):
+            self.author(frames=40, objects=[dict(bag, held=[dict(joint="chest", startFrame=0, endFrame=30, hangs=True)], origin=[0, 1, 0])], poses=[dict(frame=0), dict(frame=39)])
+
+    def test_a_staff_that_goes_the_long_way_round_is_told(self):
+        staff = dict(name="staff", points=[0, .9, 0], held=[dict(joint="right-hand", startFrame=0, endFrame=60, snap=True)])
+        turn = np.linspace(0., -270., 60)
+        way = solver.matrix(np.radians(turn)[:, None]*[1., 0., 0.])
+        with mock.patch.object(solver, "carried_by", lambda *_: lambda joint: (way, np.zeros((60, 3)))):
+            told = [row[1] for row in solver.swung(dict(objects=[staff], poses=[dict(frame=0), dict(frame=59)]), dict(root_positions=np.zeros((60, 3))), None)]
+            calm = solver.swung(dict(objects=[staff], poses=[dict(frame=f) for f in (0, 20, 40, 59)]), dict(root_positions=np.zeros((60, 3))), None)
+        self.assertEqual(len(told), 1)
+        self.assertIn("swings 270 degrees round between frames 0 and 59, though it points only 90", told[0])
+        self.assertEqual(calm, [])
 
     def test_keys_after_the_last_hold_lead_the_thing_on(self):
         crate = dict(name="crate", keys=[dict(frame=0, position=[-.2, 1.1, .4]), dict(frame=70, position=[-.2, 1., .8]), dict(frame=80, position=[-.2, 1., 1.2])],
