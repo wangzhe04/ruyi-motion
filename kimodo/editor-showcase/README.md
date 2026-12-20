@@ -1,5 +1,7 @@
 # Ruyi Motion 2.0 角色审片
 
+**中文** · [English](README_EN.md)
+
 用 Godot 4.5.1 或 4.7.2 导入本目录的 `project.godot`，运行主场景即可。工程使用 Mobile 渲染器。无需联网、模型权重、Python、原动作文件或工程授权。本机需有可显示中文的系统字体。
 
 ## 查看动作

@@ -1,5 +1,7 @@
 # 参考动作与 Blender 工程
 
+**中文** · [English](README_EN.md)
+
 可选的单人动作处理组件。按任务启动，任务结束即退出。运行时使用本地 MediaPipe、OpenCV、Blender 4.5 的 bpy 和 FFmpeg。CPU 可以运行，无需另装 Blender 桌面版或 CUDA。安装过程需要下载较大的二进制包，请预留数 GB 空间。
 
 ## Windows 安装

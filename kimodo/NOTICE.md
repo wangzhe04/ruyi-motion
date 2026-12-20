@@ -1,5 +1,7 @@
 # 使用说明与第三方许可
 
+**中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/NOTICE_EN.md)
+
 公开安装包可以按 `LICENSE` 和 `LICENSING.md` 使用和转发，其中不含模型权重。随包分发的第三方组件只有预编译的 Kimodo、MotionCorrection、Viser、SOMA-X 和 uv，许可证在 notices 目录。
 
 **运行 Prepare.cmd 或 Install.cmd 后得到的目录不同，请勿上传或转发。** 它会从 Hugging Face、PyPI、PyTorch、GitHub 和 Microsoft 下载模型、Python 库和运行库，这些内容各有许可。下载即表示你接受它们的条款，包括 Meta Llama 3 Community License 和 NVIDIA Open Model License。使用前请阅读权重目录中的 LICENSE、README.md 和 USE_POLICY.md。

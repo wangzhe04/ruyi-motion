@@ -1,5 +1,7 @@
 # 如意动作引擎 · Ruyi Motion Engine
 
+**中文** · [English](README_EN.md)
+
 在自己的 Windows 电脑上做角色动画。智能体可以像动画师一样摆关键姿态，也可以用一句话生成动作；引擎负责脚步、抓握、道具和重心，检查哪里不对，再交付到 Unreal、Godot 和 Blender。
 
 它是[如意工作台](https://github.com/wangzhe04/ruyi-workbench-oss)的可选组件，通过标准 MCP 提供工具，其他支持 MCP 的客户端也能使用。动作计算在本机完成，准备好以后可以断网运行。

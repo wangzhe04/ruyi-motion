@@ -1,5 +1,7 @@
 # 构建和验证内部离线包
 
+**中文** · [English](BUILD_EN.md)
+
 ## GitHub 公开发行包
 
 发布时使用 [公开安装器](public/README.md)。不要上传下方内部构建得到的 Motion.zip、gated 目录或安装后的 RuyiMotion。公开安装器只收录插件文件、uv、四个预编译 wheel、上游文档和许可。在联网机器执行 Prepare.cmd 后，目标机只需要 RuyiMotion 目录。

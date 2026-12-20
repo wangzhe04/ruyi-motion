@@ -1,5 +1,7 @@
 # 如意 Motion Engine 2.0 动作制作
 
+**中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/MOTION_2_EN.md)
+
 保持原有 `ruyi.hyperlink.v1` 回执和请求键格式。新增能力通过 `kimodo_info.rlink.capabilities` 和工具参数表声明。旧任务缺失的数值、骨架精度和预览绑定应显示为未知。
 
 ## 候选、审片与接缝

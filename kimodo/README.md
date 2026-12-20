@@ -1,5 +1,7 @@
 # 如意动作引擎 · Ruyi Motion Engine 2.0.0
 
+**中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/README_EN.md)
+
 [2.0 操作与验收说明](MOTION_2.md)涵盖按合格数补样、身体局部重做、动作诊断、循环与显式修复。[编辑器指南](EDITORS.md)说明授权、断点恢复和 Godot 蒙皮角色连续播放。
 
 通过如意工作台的 Toolbox 登记接入，支持按会话选择 MCP。生成与审片都是本地任务。编辑器、命令行和 MCP 共用一套模型。工作台、Agent 的聊天模型与显卡驱动由目标机提供。本包内的 Llama 3 用于动作文本编码，不能替代工作台的对话服务。

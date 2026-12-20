@@ -1,5 +1,7 @@
 # Ruyi HyperLink 2.0.0
 
+**中文** · [English](README_EN.md)
+
 - [历史发布版本](https://github.com/wangzhe04/ruyi-toolbox/releases)（本分支的 2.0 构建需在本地验收）
 - [联网准备和离线安装](public/README.md)
 - [协议与兼容说明](../docs/10-ruyi-hyperlink.md)

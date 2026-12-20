@@ -1,5 +1,7 @@
 # 如意 Ruyi HyperLink 2.0.0 · Windows x64
 
+**中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/hyperlink/public/README_EN.md)
+
 这份候选包包含集成 HyperLink 2.0 的如意工作台 Full、Motion Engine 2.0.0 和 ASR 0.2.0 的准备程序。工作台基于 3.1 Preview 4 的媒体分支。打开会话里的 HyperLink 项目面板可审片、对比、保存计划、对齐字幕和恢复剪辑。详见 Offline/docs 里的 ruyi-hyperlink-project.md。已有的 MCP 客户端仍可使用动作工具。
 
 ## 在联网电脑准备
@@ -18,7 +20,7 @@
 
 ## 可以直接发给 Agent
 
-第一次使用可以先读 [动作制作手册](Offline/docs/ruyi-hyperlink-motion-workflow.md)。它包含过门、手部接触、急停、路径验收和预算示例。先运行只读预检，按授权逐步执行。用量方案只约束当前受控流程，直接调用原始动作工具需要独立核算。
+第一次使用可以先读 [动作制作手册](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-motion-workflow.md)。它包含过门、手部接触、急停、路径验收和预算示例。先运行只读预检，按授权逐步执行。用量方案只约束当前受控流程，直接调用原始动作工具需要独立核算。
 
 > 先检查项目中现有的动作。角色要在两秒内沿直线前进两米，每帧水平位置离匀速路线不能超过十厘米。请先告诉我你采用的起点和朝向。只试用库存，不重新生成。最多出一个预览，告诉我最差一帧的误差和选片理由。
 
