@@ -61,6 +61,7 @@ SCHEMA = dict(
                    move=dict(type="string", enum=list(MOVES),
                              description="How the body gets from this pose to the next, when it travels by steps, in the air, "
                                          "or carried by something (ride)."),
+                   steps=dict(type="integer", minimum=1, maximum=24, description="As in motion_keyframe: exactly this many footfalls. Returned unchanged."),
                    role=dict(type="string", enum=list(ROLES)), purpose=dict(_TEXT, maxLength=400)))))
 GUIDE_SCHEMA = dict(example=dict(type="string", minLength=1, maxLength=80, description="Name in a recipe's `example`: a "
                                  "complete motion_keyframe request to adapt. \"list\" names them all."),

@@ -1,6 +1,7 @@
 """Run with the bundled Python. Synthetic clips only, no model downloads."""
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from jsonschema import ValidationError
 from scipy.spatial.transform import Rotation, Slerp
 
 import compose
+import compose_objects
 import engine
 import install
 import motion_hyperlink
@@ -293,6 +295,55 @@ class CarriedThingTests(unittest.TestCase):
         (op, orot), (sp, srot) = self.in_hand(self.out, "sword", "right-hand", t), self.in_hand(source.parent, "sword", "right-hand", t)
         self.assertLess(np.linalg.norm(op-sp, axis=1).max(), .002)
         self.assertLess(np.degrees(Rotation.from_matrix(np.einsum("nji,njk->nik", orot, srot)).magnitude()).max(), 1.)
+
+    def test_a_sword_that_two_clips_hold_with_another_roll_does_not_flip_at_the_seam(self):
+        name = self.keyed()
+        folder = (self.root / name).parent
+        other = self.root / "jobs" / f"{7:032x}"
+        shutil.copytree(folder, other)
+        saved = engine.read(folder / "objects.json")
+        source = Rotation.from_quat(saved["objects"][0]["quaternions"])
+        clips = [dict(source=name, endFrame=60), dict(source=f"jobs/{other.name}/motion.npz", startFrame=40)]
+        steady = placed = None
+        for axis, degrees in (([0, 1, 0], 0), ([0, 1, 0], 51), ([0, 1, 0], -120), ([1, 0, 0], 40)):
+            saved["objects"][0]["quaternions"] = (source*Rotation.from_rotvec(np.radians(degrees)*np.array(axis, float))).as_quat().tolist()
+            plugin.save(other / "objects.json", saved)
+            report = self.compose(clips, blendFrames=8)
+            seam = report["seams"][0]["startFrame"]+4
+            turned = Rotation.from_matrix(self.in_hand(self.out, "sword", "right-hand", slice(seam-3, seam+30))[1])
+            steps = np.degrees((turned[:-1].inv()*turned[1:]).magnitude())
+            said = " ".join(report.get("warnings", ()))
+            if axis == [1, 0, 0]:
+                self.assertRegex(said, r"sword turns by 4\d degrees in the right-hand at frame")
+                continue
+            self.assertNotIn("sword turns by", said)
+            steady = steps.max() if steady is None else steady
+            self.assertLess(steps.max(), steady+8)
+            # Let go, it lies as the second clip has it.
+            end = Rotation.from_quat(engine.read(self.out / "objects.json")["objects"][0]["quaternions"][-1])
+            want = Rotation.from_quat(saved["objects"][0]["quaternions"][-1])
+            moved = want*end.inv()
+            placed = moved if placed is None else placed
+            self.assertLess(np.degrees((placed.inv()*moved).magnitude()), .5)
+            # A second after the seam it lies in the hand as the second clip has it, so that the other hand finds its grip.
+            at = slice(report["seams"][0]["startFrame"]+36, report["seams"][0]["startFrame"]+37)
+            there = Rotation.from_matrix(self.in_hand(self.out, "sword", "right-hand", at)[1])
+            own = Rotation.from_matrix(self.in_hand(other, "sword", "right-hand", slice(76, 77))[1])
+            self.assertLess(np.degrees((there.inv()*own).magnitude()).max(), 1.)
+
+    def test_a_lantern_that_hangs_does_not_count_as_turned_when_the_wrist_turns(self):
+        turned = lambda *degrees: Rotation.from_euler("xyz", degrees, degrees=True).as_matrix()  # noqa: E731
+        wrist = np.stack([turned(0, 0, 0), turned(40, 0, 0), turned(40, 0, 0)])
+        lantern = dict(name="lantern", points=[0, 1, 0], held=[dict(joint="right-hand", startFrame=0, endFrame=3, hangs=True)])
+        for held, told in ((lantern["held"], 0), ([dict(joint="right-hand", startFrame=0, endFrame=3)], 1)):
+            rows, notes, thing = {}, [], dict(lantern, held=held)
+            who = np.array(["right-hand"]*3, dtype=object)
+            here = lambda joint: (wrist, np.zeros((3, 3)))  # noqa: E731
+            upright = np.stack([np.eye(3)]*3)
+            compose_objects.put_down(rows, "lantern", 0, upright[:1], np.zeros((1, 3)), who[:1], thing, np.zeros(3), 0, notes, here)
+            compose_objects.put_down(rows, "lantern", 1, upright[:2], np.zeros((2, 3)), who[:2], thing, np.zeros(3), 1, notes, here)
+            self.assertEqual((len(rows), len(notes)), (1, told))
+        self.assertTrue(compose_objects.written(dict(rows["lantern"], hanging={"right-hand"}), 3)["held"][0]["hangs"])
 
     def test_things_in_the_world_stay_while_the_body_does_and_a_warning_says_when_not(self):
         name = self.keyed()

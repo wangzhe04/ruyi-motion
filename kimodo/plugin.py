@@ -480,6 +480,8 @@ def checked_craft(args):
 def call(name, args):
     from jsonschema import ValidationError, validate
     json.dumps(args, allow_nan=False)
+    if name not in TOOLS:
+        raise ValueError(f"There is no tool {name!r}. The tools are {', '.join(TOOLS)}. Start with kimodo_info or motion_guide.")
     schema = TOOLS[name]["inputSchema"]
     if "craft" in schema["properties"]:
         args = checked_craft(args)

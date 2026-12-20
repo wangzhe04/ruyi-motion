@@ -4,6 +4,8 @@ from scipy.spatial.transform import Rotation
 
 FPS = 30
 MOVED_METRES, MOVED_DEGREES = .05, 2.
+TILTED_DEGREES = 10.                         # up to here two clips point a thing the same way
+TURN_FRAMES, SHORT_FRAMES = 30, 10           # how long a thing takes to turn back in the hand, and what is a snatch
 BODY = "the body does not walk through the scene as in the source"
 
 
@@ -124,7 +126,7 @@ def carry(edits, seams, values, sk, warnings, job, when=None):
         for name, (r0, p0) in data.items():
             thing = things.get(name, {})
             r, p, who = place(r0, p0, thing, dict(t=t, s=s, there=there, here=here, turn=turn[0], shift=shift[0]))
-            new[name] = put_down(rows, name, i, r, p, who, thing, home_of(thing), int(t[0]), notes)
+            new[name] = put_down(rows, name, i, r, p, who, thing, home_of(thing), int(t[0]), notes, here)
             if moved and not any(who):
                 notes.append(f"The thing {new[name]} stands in the world while {BODY}. It keeps the place it has in the source, "
                              "so check it, or place it again with scene.")
@@ -156,7 +158,40 @@ def carry(edits, seams, values, sk, warnings, job, when=None):
     return [dict(name=row["name"], fromName=row["from"], clip=row["clip"], frames=[row["lo"], row["lo"]+len(row["p"])]) for row in rows.values()]
 
 
-def put_down(rows, name, i, r, p, who, thing, home, lo, notes):
+def hanging(thing):
+    return {hold["joint"] for hold in thing.get("held", ()) if hold.get("hangs")}
+
+
+def taken_over(old, r, who, thing, lo, clip, notes, here):
+    """The clips may hold one thing turned differently about its long side. It comes over as it was and turns back in the hand within a second."""
+    before, now = old["r"][-1], r[0]
+    if who[0] not in hanging(thing) | old["hanging"]:
+        # What hangs keeps upright while the wrist turns. Anything else goes with the hand.
+        hand = here(who[0])[0]
+        before, now = hand[lo-1].T @ before, hand[lo].T @ now
+    gap = Rotation.from_matrix(now.T @ before)
+    angle = np.degrees(gap.magnitude())
+    if angle <= MOVED_DEGREES:
+        return r
+    long = np.array(thing.get("points") or (0., 0., 0.), float)
+    long /= np.linalg.norm(long) or 1.
+    pointed = long.any()
+    if not pointed or np.degrees(np.arccos(np.clip(long @ gap.apply(long), -1., 1.))) > TILTED_DEGREES:
+        if angle > TILTED_DEGREES:
+            notes.append(f"{old['name']} turns by {angle:.0f} degrees in the {who[0]} at frame {lo}, where clip {clip} takes "
+                         "over. Let both clips hold it alike, or blend where it is hard to see.")
+        return r
+    quat = gap.as_quat()
+    roll = wrap(2*np.arctan2(quat[:3] @ long, quat[3]))
+    span = min(TURN_FRAMES, next((k for k, joint in enumerate(who) if joint != who[0]), len(who)))
+    if span < SHORT_FRAMES and abs(np.degrees(roll)) > TILTED_DEGREES:
+        notes.append(f"{old['name']} turns by {abs(np.degrees(roll)):.0f} degrees about its long side within {span} frames from frame {lo}, "
+                     f"because clip {clip} soon lets it go. Let both clips hold it alike, or start clip {clip} earlier.")
+    left = np.clip(1-np.arange(len(r))/span, 0, 1)
+    return r @ Rotation.from_rotvec((roll*left*left*(3-2*left))[:, None]*long).as_matrix()
+
+
+def put_down(rows, name, i, r, p, who, thing, home, lo, notes, here):
     """The same thing in the next clip goes on, any other gets a row of its own. Returns its name."""
     old = next((row for row in reversed(rows.values()) if row["from"] == name and row["lo"]+len(row["p"]) == lo), None)
     if old and old["points"] == thing.get("points"):
@@ -165,14 +200,18 @@ def put_down(rows, name, i, r, p, who, thing, home, lo, notes):
             if jump > 2*MOVED_METRES:
                 notes.append(f"{old['name']} changes its place in the {who[0]} by {jump:.2f} m at frame {lo}, where clip {i+1} takes over. "
                              "Let both clips hold it alike, or blend where it is hard to see.")
-            old.update(r=np.concatenate((old["r"], r)), p=np.concatenate((old["p"], p)), who=np.concatenate((old["who"], who)))
+            if who[0] and old["who"][-1] == who[0]:
+                r = taken_over(old, r, who, thing, lo, i+1, notes, here)
+            old.update(r=np.concatenate((old["r"], r)), p=np.concatenate((old["p"], p)), who=np.concatenate((old["who"], who)),
+                       hanging=old["hanging"] | hanging(thing))
             return old["name"]
     new, names = name, {row["name"] for row in rows.values()}
     if new in names:
         new = f"{name}-{i+1}"
     while new in names:
         new += "'"
-    rows[new] = {"name": new, "from": name, "clip": i+1, "lo": lo, "r": r, "p": p, "who": who, "points": thing.get("points"), "origin": home}
+    rows[new] = {"name": new, "from": name, "clip": i+1, "lo": lo, "r": r, "p": p, "who": who, "points": thing.get("points"), "origin": home,
+                 "hanging": hanging(thing)}
     return new
 
 
@@ -180,7 +219,8 @@ def written(row, total):
     """One thing in the file. Outside its own part it rests."""
     lo, hi = row["lo"], row["lo"]+len(row["p"])
     pad = lambda x: np.concatenate((np.repeat(x[:1], lo, 0), x, np.repeat(x[-1:], total-hi, 0)))  # noqa: E731
-    held = [dict(hold, startFrame=hold["startFrame"]+lo, endFrame=hold["endFrame"]+lo) for hold in runs(row["who"] != None, row["who"])]  # noqa: E711
+    held = [dict(hold, startFrame=hold["startFrame"]+lo, endFrame=hold["endFrame"]+lo,
+                 **({"hangs": True} if hold["joint"] in row["hanging"] else {})) for hold in runs(row["who"] != None, row["who"])]  # noqa: E711
     return dict(name=row["name"], positions=pad(row["p"]).round(6).tolist(), quaternions=Rotation.from_matrix(pad(row["r"])).as_quat().round(8).tolist(),
                 ownFrames=[lo, hi], origin=row["origin"].tolist(), **({"points": row["points"]} if row["points"] else {}), **({"held": held} if held else {}))
 
