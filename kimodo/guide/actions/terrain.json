@@ -1309,6 +1309,439 @@
    ]
   },
   {
+   "id": "climb-through-window",
+   "title": "翻窗进屋（腰高窗台）",
+   "aliases": [
+    "翻窗户",
+    "爬窗户进屋",
+    "从窗户爬进去",
+    "跨过窗台",
+    "climb through a window",
+    "climb in through the window"
+   ],
+   "types": [
+    "interaction",
+    "transition"
+   ],
+   "frames": 143,
+   "needs": [
+    "窗户已经打开，窗台约0.8米高，平整能撑",
+    "窗洞宽至少1.1米，上沿离窗台至少0.9米",
+    "屋里窗边有0.6米以上空地能落脚",
+    "本配方右腿先进，双手先按窗台，再换左手扶左边窗框"
+   ],
+   "objects": [
+    {
+     "name": "sill",
+     "size": "厚 0.15 m 宽 1.2 m",
+     "height": "0.8 m"
+    },
+    {
+     "name": "frame-left",
+     "size": "窗洞左边框，离中线 0.6 m",
+     "height": "扶在约 1.2 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在窗前，看窗台和窗框上沿",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.08
+     ],
+     "yawDegrees": 0,
+     "role": "start",
+     "purpose": "先看清要撑哪里、头会不会碰到上沿"
+    },
+    {
+     "frame": 17,
+     "name": "低头看窗台，左手先按上窗台",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.02,
+      0.97,
+      0.13
+     ],
+     "contacts": [
+      "left-hand@sill"
+     ],
+     "yawDegrees": 6,
+     "role": "contact",
+     "purpose": "离窗台近的手先去"
+    },
+    {
+     "frame": 24,
+     "name": "右手跟着按在左手旁，重心移到左脚",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.07,
+      0.96,
+      0.16
+     ],
+     "contacts": [
+      "left-hand@sill",
+      "right-hand@sill"
+     ],
+     "yawDegrees": 14,
+     "role": "contact",
+     "purpose": "两只手都按稳，重量才能离开脚"
+    },
+    {
+     "frame": 28,
+     "name": "右脚离地，膝盖先向外张开",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.08,
+      0.98,
+      0.12
+     ],
+     "contacts": [
+      "left-hand@sill",
+      "right-hand@sill"
+     ],
+     "yawDegrees": 19,
+     "role": "anticipation",
+     "purpose": "膝盖朝外打开，才有地方抬腿"
+    },
+    {
+     "frame": 31,
+     "name": "双手撑住，右膝向外高高提起，身体向左转",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.08,
+      0.98,
+      0.12
+     ],
+     "contacts": [
+      "left-hand@sill",
+      "right-hand@sill"
+     ],
+     "yawDegrees": 26,
+     "role": "breakdown",
+     "purpose": "手分担重量，身体转向侧面"
+    },
+    {
+     "frame": 34,
+     "name": "右脚提过窗台的高度，膝盖仍朝前",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.05,
+      0.99,
+      0.18
+     ],
+     "contacts": [
+      "left-hand@sill",
+      "right-hand@sill"
+     ],
+     "yawDegrees": 39,
+     "role": "breakdown",
+     "purpose": "脚要抬到比窗台高"
+    },
+    {
+     "frame": 37,
+     "name": "右脚从窗台上方跨过去，左脚踮起，上身压低",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.02,
+      1,
+      0.24
+     ],
+     "contacts": [
+      "left-hand@sill",
+      "right-hand@sill"
+     ],
+     "yawDegrees": 48,
+     "role": "peak",
+     "purpose": "跨过窗台时上身压低，避开上沿"
+    },
+    {
+     "frame": 41,
+     "name": "右脚越过窗台里沿，开始往下落",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      -0.05,
+      0.99,
+      0.36
+     ],
+     "contacts": [
+      "left-hand@sill",
+      "right-hand@sill"
+     ],
+     "yawDegrees": 60,
+     "role": "breakdown",
+     "purpose": "脚过了里沿才能往下放"
+    },
+    {
+     "frame": 46,
+     "name": "侧身横移，右脚在屋里下落，骑向窗台",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      -0.13,
+      1.01,
+      0.5
+     ],
+     "contacts": [
+      "left-hand@sill",
+      "right-hand@sill"
+     ],
+     "yawDegrees": 74,
+     "role": "breakdown",
+     "purpose": "骨盆跟着腿横移到窗台上方"
+    },
+    {
+     "frame": 51,
+     "name": "骑坐到窗台上，右脚刚碰到屋里地面，手撑着分担重量",
+     "support": [
+      "left-foot@ground",
+      "pelvis@sill"
+     ],
+     "pelvis": [
+      -0.17,
+      0.98,
+      0.62
+     ],
+     "contacts": [
+      "left-hand@sill",
+      "right-hand@sill"
+     ],
+     "yawDegrees": 84,
+     "role": "contact",
+     "purpose": "坐住窗台，手和窗台分担重量"
+    },
+    {
+     "frame": 56,
+     "name": "右脚踩实，左脚尖还点着外面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground",
+      "pelvis@sill"
+     ],
+     "pelvis": [
+      -0.17,
+      0.98,
+      0.63
+     ],
+     "contacts": [
+      "left-hand@sill",
+      "right-hand@sill"
+     ],
+     "yawDegrees": 83,
+     "role": "contact",
+     "purpose": "屋里的脚接住重量，外面那只才能离地"
+    },
+    {
+     "frame": 68,
+     "name": "低着头看清屋里地面，上身往屋里侧倾",
+     "support": [
+      "right-foot@ground",
+      "pelvis@sill"
+     ],
+     "pelvis": [
+      -0.16,
+      0.98,
+      0.65
+     ],
+     "contacts": [
+      "left-hand@sill",
+      "right-hand@sill"
+     ],
+     "yawDegrees": 80,
+     "role": "settle",
+     "purpose": "停一下看清落脚处，身体仍在微动"
+    },
+    {
+     "frame": 72,
+     "name": "左手松开窗台，抬向左边窗框",
+     "support": [
+      "right-foot@ground",
+      "pelvis@sill"
+     ],
+     "pelvis": [
+      -0.17,
+      0.98,
+      0.68
+     ],
+     "contacts": [
+      "right-hand@sill"
+     ],
+     "yawDegrees": 79,
+     "role": "release",
+     "purpose": "换手，给左腿让路"
+    },
+    {
+     "frame": 78,
+     "name": "左手抓住窗框，重量压到右脚，左腿抬离窗台外侧，右手离开窗台",
+     "support": [
+      "right-foot@ground",
+      "pelvis@sill"
+     ],
+     "pelvis": [
+      -0.16,
+      0.98,
+      0.73
+     ],
+     "contacts": [
+      "left-hand@frame-left"
+     ],
+     "yawDegrees": 74,
+     "role": "contact",
+     "purpose": "扶住窗框，重量交给屋里的脚"
+    },
+    {
+     "frame": 84,
+     "name": "上身立起并向屋里侧倾，左膝从手臂外侧绕开，左脚跨过窗台",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.13,
+      0.97,
+      0.93
+     ],
+     "contacts": [
+      "left-hand@frame-left"
+     ],
+     "yawDegrees": 62,
+     "role": "breakdown",
+     "purpose": "左膝从手臂外侧绕开"
+    },
+    {
+     "frame": 89,
+     "name": "左脚绕过里沿往下落，左手还扶着窗框",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.11,
+      0.97,
+      1.01
+     ],
+     "contacts": [
+      "left-hand@frame-left"
+     ],
+     "yawDegrees": 43,
+     "role": "breakdown",
+     "purpose": "脚过了里沿再往下落"
+    },
+    {
+     "frame": 94,
+     "name": "左手离开窗框，重量全在右脚",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.09,
+      0.96,
+      1.07
+     ],
+     "yawDegrees": 38,
+     "role": "release",
+     "purpose": "身体已经在屋里，用不着再扶"
+    },
+    {
+     "frame": 97,
+     "name": "左脚落地，左手已经离开窗框",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.08,
+      0.95,
+      1.1
+     ],
+     "yawDegrees": 34,
+     "role": "contact",
+     "purpose": "落脚时膝盖带着弯"
+    },
+    {
+     "frame": 105,
+     "name": "重心到左脚，右脚转正跟上，上身立起",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.02,
+      0.98,
+      1.21
+     ],
+     "yawDegrees": 14,
+     "role": "breakdown",
+     "purpose": "另一只脚转正跟上"
+    },
+    {
+     "frame": 113,
+     "name": "右脚落到旁边，上身还略前倾",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.02,
+      0.98,
+      1.28
+     ],
+     "yawDegrees": 4,
+     "role": "settle",
+     "purpose": "两脚站稳，上身还没完全立起"
+    },
+    {
+     "frame": 131,
+     "name": "站直，看向屋里",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.04,
+      0.99,
+      1.25
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "抬头看屋里"
+    }
+   ],
+   "after": "站在屋里面朝屋内，双手空着，窗户在身后",
+   "mistakes": [
+    "面朝前直接跨，膝盖撞窗台或上身撞上沿",
+    "跨过去的脚没有高过窗台就往里伸",
+    "手还撑着就把另一条腿从手臂里穿过去",
+    "没坐稳也没看地面就跳进去",
+    "最后一条腿收进来时手已经全部放开"
+   ],
+   "variants": [
+    "窗台到胸口高：先双手撑上去再骑坐，做法接近撑上平台",
+    "左腿先进：整个动作左右互换",
+    "从屋里翻出去：同样的顺序，落脚前先看外面地面高低"
+   ],
+   "example": "climb-through-window"
+  },
+  {
    "id": "gap-jump-running",
    "title": "助跑跳过一条沟",
    "aliases": [
@@ -3019,6 +3452,301 @@
     "失去平衡：身体弯向一侧，另一条腿甩开，再不行就跳下来",
     "走到头：先停稳，再单脚迈下，另一只脚跟下"
    ]
+  },
+  {
+   "id": "get-on-bicycle",
+   "title": "从左侧跨上自行车",
+   "aliases": [
+    "骑上自行车",
+    "上自行车",
+    "跨上单车",
+    "骑上单车",
+    "坐上自行车",
+    "get on a bike",
+    "mount a bicycle",
+    "get on a bicycle"
+   ],
+   "types": [
+    "interaction",
+    "transition"
+   ],
+   "frames": 112,
+   "needs": [
+    "人站在车的左侧，车扶正，双手空着",
+    "右踏板转到前上方，坐下就能踩住",
+    "车后没有后座或筐挡住抬腿"
+   ],
+   "objects": [
+    {
+     "name": "left-grip",
+     "size": "左车把，离中线 0.28 m",
+     "height": "1.02 m"
+    },
+    {
+     "name": "right-grip",
+     "size": "右车把，离中线 0.28 m",
+     "height": "1.02 m"
+    },
+    {
+     "name": "saddle",
+     "size": "长 0.27 m 宽 0.15 m",
+     "height": "0.84 m"
+    },
+    {
+     "name": "pedal",
+     "size": "右踏板，在车座前方约 0.35 m",
+     "height": "0.375 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站在车左侧，看向车把",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.32,
+      0.99,
+      -0.1
+     ],
+     "yawDegrees": -4,
+     "role": "start",
+     "purpose": "先看车把和踏板的位置"
+    },
+    {
+     "frame": 11,
+     "name": "左手握住左车把",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.33,
+      0.98,
+      -0.07
+     ],
+     "contacts": [
+      "left-hand@left-grip"
+     ],
+     "yawDegrees": -8,
+     "role": "contact",
+     "purpose": "离得近的手先去"
+    },
+    {
+     "frame": 21,
+     "name": "右手越过车把握住右边",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.33,
+      0.97,
+      -0.05
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": -14,
+     "role": "contact",
+     "purpose": "两只手都握稳，车不会倒"
+    },
+    {
+     "frame": 37,
+     "name": "回头看一眼车座后面，重心移到左脚，右脚跟抬起",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.36,
+      0.98,
+      -0.05
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": -18,
+     "role": "anticipation",
+     "purpose": "看一眼后面有没有人，脚跟先抬"
+    },
+    {
+     "frame": 45,
+     "name": "右腿向后摆起，上身前倾让出腿",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.38,
+      0.99,
+      -0.07
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": -30,
+     "role": "breakdown",
+     "purpose": "上身前倾，换出抬腿的空间"
+    },
+    {
+     "frame": 50,
+     "name": "右脚从车座后上方划过，胯打开，上身压得最低",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.3,
+      1.01,
+      -0.08
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": -34,
+     "role": "peak",
+     "purpose": "脚要高过车座"
+    },
+    {
+     "frame": 55,
+     "name": "右腿过了车座往右侧落，骨盆跟着移到车上方",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.17,
+      1.02,
+      -0.07
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": -20,
+     "role": "breakdown",
+     "purpose": "骨盆跟着腿移到车上方"
+    },
+    {
+     "frame": 61,
+     "name": "右脚伸向右踏板，臀部往车座上落",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.06,
+      0.98,
+      -0.05
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": -6,
+     "role": "breakdown",
+     "purpose": "脚去找踏板，臀往下落"
+    },
+    {
+     "frame": 64,
+     "name": "臀部先挨上车座，右脚还在找踏板",
+     "support": [
+      "left-foot@ground",
+      "pelvis@saddle"
+     ],
+     "pelvis": [
+      0.03,
+      0.96,
+      -0.04
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": -3,
+     "role": "contact",
+     "purpose": "身体先有依靠，右脚才不着急"
+    },
+    {
+     "frame": 67,
+     "name": "坐稳，右脚踩住踏板，左脚尖撑地",
+     "support": [
+      "left-foot@ground",
+      "pelvis@saddle",
+      "right-foot@pedal"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      -0.03
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": 0,
+     "role": "contact",
+     "purpose": "右脚踩稳，左脚尖撑着地"
+    },
+    {
+     "frame": 79,
+     "name": "上身抬起，看向前方",
+     "support": [
+      "left-foot@ground",
+      "pelvis@saddle",
+      "right-foot@pedal"
+     ],
+     "pelvis": [
+      0.01,
+      0.94,
+      -0.03
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": 0,
+     "role": "settle",
+     "purpose": "坐稳后再抬头"
+    },
+    {
+     "frame": 98,
+     "name": "坐定，准备蹬车",
+     "support": [
+      "left-foot@ground",
+      "pelvis@saddle",
+      "right-foot@pedal"
+     ],
+     "pelvis": [
+      0,
+      0.93,
+      -0.03
+     ],
+     "contacts": [
+      "left-hand@left-grip",
+      "right-hand@right-grip"
+     ],
+     "yawDegrees": 0,
+     "role": "end",
+     "purpose": "准备蹬车"
+    }
+   ],
+   "after": "坐在车上，右脚踩着踏板，左脚尖撑地，双手握着车把，可以蹬车出发",
+   "mistakes": [
+    "没握住两边车把就抬腿",
+    "右脚没有高过车座，从车架里穿过去",
+    "上身一直竖直，腿抬不过去",
+    "右脚悬空着坐下，没有踩到踏板",
+    "坐下后左脚离地，没人撑住车"
+   ],
+   "variants": [
+    "车后有筐或后座：上身后仰，右膝弯着从车座和车把之间跨过",
+    "溜车上：左脚踩左踏板，滑起来后右腿再跨过去",
+    "下车倒过来：左脚撑住地，右腿从车座后方划回左侧"
+   ],
+   "example": "get-on-bicycle"
   },
   {
    "id": "get-on-motorbike",

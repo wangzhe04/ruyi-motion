@@ -1002,8 +1002,10 @@ class GeometryTests(KeyTests):
             dict(frame=0, pelvis=dict(position=[.043, .693, .033]), leftFoot=foot([-.049, 0, .199], pitchDegrees=45), rightFoot=foot([.04, .054, .245]), ease="hold"),
             dict(frame=3, pelvis=dict(position=[.085, .645, -.089]), leftFoot=foot([.213, 0, .414], yawDegrees=-17.1), rightFoot=foot([-.15, 0, .167], swivelDegrees=-15))],
             obstacles=[dict(name="b", boxMin=[.148, .448, -.302], boxMax=[.548, .981, .283])])
-        self.assertEqual(motion_readback.crossed(self.legs_alone(**args)[2], SK), [])
-        self.assertEqual(motion_readback.crossed(self.author(**args)[2], SK), [])
+        # The first pose itself has the shins crossed for two frames. Parting the legs must not add to it.
+        alone = self.legs_alone(**args)[2]
+        self.assertEqual([row["endFrame"] for row in motion_readback.crossed(alone, SK)], [2])
+        self.assertEqual(motion_readback.crossed(self.author(**args)[2], SK, before=alone), [])
 
     def test_all_turns_of_a_knee_together_have_one_limit(self):
         asked = {}
@@ -1582,8 +1584,47 @@ class ContractTests(KeyTests):
                 under = tracks["root_positions"][:, 0] < -.3
                 head = tracks["posed_joints"][under, list(SK.bone_order_names).index("HeadEnd"), 1]
                 self.assertGreater(roof["boxMin"][1]-head.max(), .1)
-        with self.assertRaisesRegex(ValueError, "No example called '../method'. Known: enter-driver-seat-car"):
+        with self.assertRaisesRegex(ValueError, "No example called '../method'. Known: climb-through-window, enter-driver-seat-car"):
             plugin.call("motion_guide", dict(example="../method"))
+
+    def test_shipped_window_and_bicycle_stay_clear_and_turn_no_ankle(self):
+        for name, part, box, top in (("climb-through-window", "left-foot", "sill", .8), ("get-on-bicycle", "right-foot", "saddle", .84)):
+            with self.subTest(name):
+                request = plugin.call("motion_guide", dict(example=name))["example"]["request"]
+                self.assertEqual([gap for gap in plugin.call("motion_plan", request)["gaps"] if gap["must"]], [])
+                result, data, tracks = self.author(**request)
+                keys = result["keys"]
+                self.assertTrue(keys["passed"], keys["warnings"])
+                self.assertEqual(keys["clearance"], [])
+                self.assertFalse([w for w in keys["warnings"] if any(t in w for t in (" inside ", "about its shin", "turns back", "shoots"))],
+                                 keys["warnings"])
+                self.assertTrue(motion_keys.verify(data, request, result)["passed"])
+                # The last leg goes over the sill and the first one over the saddle, not through them.
+                box = next(row for row in request["obstacles"] if row["name"] == box)
+                foot = solver.points(tracks, SK, part)
+                over = (foot[:, [0, 2]] > np.array(box["boxMin"])[[0, 2]]).all(axis=1) & (foot[:, [0, 2]] < np.array(box["boxMax"])[[0, 2]]).all(axis=1)
+                self.assertGreater(foot[over | (np.abs(foot[:, 0]) < .03), 1].min() if name == "get-on-bicycle" else foot[over, 1].min(), top)
+
+    def test_steps_by_hand_that_do_not_look_like_steps_are_named(self):
+        # An agent left move out, let the foot jump back in four frames and kept the arms still. Nothing told it.
+        both = ["left-foot@ground", "right-foot@ground"]
+        back = [dict(frame=0, pelvis=dict(position=[0, .98, 0]), support=both),
+                dict(frame=20, pelvis=dict(position=[0, .98, 0]), leftFoot=dict(position=[.1, 0, 0]), rightFoot=dict(position=[-.1, 0, 0])),
+                dict(frame=23, leftFoot=dict(position=[.12, .06, -.1])), dict(frame=27, leftFoot=dict(position=[.14, .03, -.62])),
+                dict(frame=30, pelvis=dict(position=[0, .95, -.22]), leftFoot=dict(position=[.14, 0, -.66])),
+                dict(frame=59, pelvis=dict(position=[0, .95, -.24]))]
+        keys = self.author(frames=60, poses=back)[0]["keys"]
+        self.assertRegex(" ".join(keys["warnings"]), r"The left foot shoots 0\.\d\d m between frames 2\d and [23]\d: .* Or set move=walk")
+        stiff = [dict(frame=0, pelvis=dict(position=[0, .98, 0]), leftFoot=dict(position=[.1, 0, 0]), rightFoot=dict(position=[-.1, 0, 0])),
+                 dict(frame=8, leftFoot=dict(position=[.1, .06, .2]), rightFoot=dict(position=[-.1, 0, 0])),
+                 dict(frame=16, pelvis=dict(position=[0, .97, .22]), leftFoot=dict(position=[.1, 0, .42]), rightFoot=dict(position=[-.1, 0, 0])),
+                 dict(frame=24, leftFoot=dict(position=[.1, 0, .42]), rightFoot=dict(position=[-.1, .06, .2])),
+                 dict(frame=32, pelvis=dict(position=[0, .98, .42]), rightFoot=dict(position=[-.1, 0, .42])), dict(frame=44, pelvis=dict(position=[0, .98, .44]))]
+        self.assertIn("Both arms hang still while the person takes 2 steps", " ".join(self.author(frames=45, poses=stiff)[0]["keys"]["warnings"]))
+        walk = [dict(frame=0, move="walk", pelvis=dict(position=[0, .98, 0])), dict(frame=59, pelvis=dict(position=[0, .98, 1.4]))]
+        text = " ".join(self.author(frames=75, poses=walk)[0]["keys"]["warnings"])
+        self.assertNotIn("shoots", text)
+        self.assertNotIn("arms hang", text)
 
     def test_receipt_cannot_claim_targets_the_file_misses(self):
         args = dict(frames=30, poses=[{"frame": 0, "leftHand": {"position": [.3, 1.1, .4]}}],

@@ -17,8 +17,8 @@
     {
       "id": "turn-then-walk",
       "do": "要去哪就先朝哪转，再往前走：yawDegrees 跟着移动方向走，到位后再转回来。只有一小步以内的让位和后退可以不转身。",
-      "avoid": "身体一直朝着车或对手，脚横着挪过去。",
-      "check": "warnings 里没有 walks sideways；走的方向和骨盆朝向差不超过 50 度，或者是正后退。"
+      "avoid": "身体一直朝着车或对手，脚横着挪过去；两三步路自己摆脚，脚在几帧里窜出去、手臂一动不动；转身时外侧脚先迈，两腿交叉。",
+      "check": "靠近、后退和转身写 move=walk 或 move=turn，由引擎落脚和摆臂；warnings 里没有 walks sideways、foot shoots、arms hang still；走的方向和骨盆朝向差不超过 50 度，或者是正后退。"
     },
     {
       "id": "stagger-start-stop",

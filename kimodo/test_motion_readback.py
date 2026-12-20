@@ -71,6 +71,25 @@ class ReadbackTest(unittest.TestCase):
         self.assertTrue(torso(back.clearance(tracks, SK, soft)))
         self.assertFalse(torso(back.clearance(tracks, SK, soft, poses)))
         self.assertTrue(torso(back.clearance(tracks, SK, [box("seat", (-.3, .5, -.3), (.3, hips+.1, .3))], poses)))
+        # An agent that left the support out was told to raise the body, and bent it under the roof instead.
+        line, = [t for t in back.warn(back.clearance(tracks, SK, soft)) if t.startswith("torso")]
+        self.assertIn('"support": ["pelvis@seat"]', line)
+        self.assertNotIn("way out", line)
+        deep = [box("seat", (-.3, .5, -.3), (.3, hips+.1, .3))]
+        self.assertIn("way out", back.warn(back.clearance(tracks, SK, deep, poses))[0])
+        # A body 12 percent bigger is also thicker there.
+        edge = [box("seat", (-.3, .5, -.3), (.3, hips-.048, .3))]
+        self.assertFalse(torso(back.clearance(tracks, SK, edge, poses, scale=1.12)))
+        passing = back.clearance(body(20, (0, 1, -1), to=(0, 1, 1)), SK, soft)
+        self.assertTrue(passing and not any(r.get("seat") for r in passing))
+        # Bent over a table from the side is not sitting on it.
+        bent = body(20, (0, 1, 0))
+        bent = dict(bent, posed_joints=bent["posed_joints"].copy())
+        for name in ("Chest", "Neck1", "Neck2", "Head", "HeadEnd"):
+            bent["posed_joints"][:, list(SK.bone_order_names).index(name)] = (0, 1.05, .5)
+        table = back.clearance(bent, SK, [box("table", (-.6, .7, .3), (.6, hips-.02, 1.2))])
+        self.assertTrue(torso(table))
+        self.assertFalse(any(r.get("seat") for r in table))
 
     def test_a_turning_door_is_checked_where_it_is(self):
         door = [dict(name="door", origin=[.9, 0, .5], keys=[dict(frame=0, degrees=0), dict(frame=19, degrees=90)])]
@@ -111,16 +130,21 @@ class ReadbackTest(unittest.TestCase):
     def test_a_leg_in_the_other_is_named_with_its_parts(self):
         names = list(SK.bone_order_names)
 
-        def leaning(angle):
+        def leaning(angle, last=20):
             tracks = body(30)
             r = tracks["local_rot_mats"].astype(float).copy()
-            r[10:20, names.index("LeftLeg")] = Rotation.from_euler("z", -angle, degrees=True).as_matrix() @ r[10:20, names.index("LeftLeg")]
+            r[10:last, names.index("LeftLeg")] = Rotation.from_euler("z", -angle, degrees=True).as_matrix() @ r[10:last, names.index("LeftLeg")]
             return pose_tracks(r, tracks["root_positions"], SK, 30)
         row, = back.crossed(leaning(12), SK)
         self.assertEqual((row["startFrame"], row["endFrame"]), (10, 20))
         self.assertTrue({row["left"], row["right"]} <= {"thigh", "shin", "foot"})
         self.assertRegex(back.bodily(leaning(12), SK)[0][0], r"The left \w+ is 0\.\d\d m inside the right \w+ \(frames 10 to 19, most at 1\d\)")
         self.assertEqual(back.crossed(leaning(2), SK), [])
+        # A quick step is through the other leg in two frames, and people see it. One that only brushes past stays unsaid.
+        row, = back.crossed(leaning(18, 12), SK)
+        self.assertEqual((row["startFrame"], row["endFrame"]), (10, 12))
+        self.assertTrue(back.crossed(leaning(12), SK)[0]["metres"] < .055)
+        self.assertEqual(back.crossed(leaning(12, 12), SK), [])
         self.assertEqual(back.crossed(leaning(12), SK, planned=[(5, 25)]), [])
         self.assertEqual(back.crossed(leaning(12), SK, before=leaning(12)), [])
 

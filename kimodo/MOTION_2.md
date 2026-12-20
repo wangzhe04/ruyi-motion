@@ -717,7 +717,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 }
 ```
 
-完整的长动作不用从零写。`motion_guide {"example":"enter-driver-seat-car"}` 和 `exit-driver-seat-car` 返回开门上车、下车关门的整份请求，含会动的车门、障碍物和接触时段，已在 Godot 和 UE 5.9 的角色上看过画面。改位置和尺寸即可套用，先后顺序和快慢尽量保留。配方里有 `example` 字段的都有这样的范例。
+完整的长动作不用从零写。`motion_guide {"example":"enter-driver-seat-car"}` 和 `exit-driver-seat-car` 返回开门上车、下车关门的整份请求，含会动的车门、障碍物和接触时段，已在 Godot 和 UE 5.9 的角色上看过画面。`climb-through-window` 是翻过腰高的窗台进屋，`get-on-bicycle` 是从左侧跨上自行车。改位置和尺寸即可套用，先后顺序和快慢尽量保留，每个姿态的 `support`、`move` 和收尾的走开也照样带上：漏写 `pelvis@seat`，正常的坐姿会被当成插进座椅。配方里有 `example` 字段的都有这样的范例。
 
 坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高约 1.0，写成 0.96 时膝盖已经弯了将近 40 度，看起来像一直半蹲（`motion_plan` 的 `half_squat` 和 `warnings` 里的 `never stands up` 会提醒），坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。这与 `motion_compose.targets` 使用的腕关节、踝关节不同，数值不能互抄。
 
@@ -795,6 +795,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 下一个姿态只写了一只支撑脚时，会用那只脚到位，另一只脚尖点地留在后面。已写好的脚和手不会被改动。
 - `result.keys.steps` 列出每次落脚的帧号。`result.keys.detours` 只在需要时出现，列出手臂改走近路的帧段，看一眼那几帧即可。复核时会重新求解，只有直走真的会甩臂的帧段才算数。
 - 脚站定以后仍可以改膝盖朝向：后面的姿态给同一只脚写 `swivelDegrees`，脚不动，膝盖打开。手握住东西时手肘同理。
+- 两三步也这样写，不要手摆：手摆的脚容易在几帧里窜出去，手臂也常常忘了动。`warnings` 会写 `foot shoots` 和 `Both arms hang still`。
 - 只用于几步路的靠近、转身和退开。较长的行走、跑步和上下坡仍建议用 `kimodo_generate` 生成后拼接。
 
 常见错误会在排队前用一行说明，例如 `poses[1].frame is 60 but the clip has 60 frames (0 to 59)`。`expectedSources` 和 `idempotencyKey` 的用法与 `motion_compose` 相同。默认只输出 NPZ 主件，导入 Blender 或 Godot 前传 `"blender":true`，导入 UE 传 `"unreal":true`。引用的来源若是从视频估算的姿态，结果会继续标记为估算来源。
