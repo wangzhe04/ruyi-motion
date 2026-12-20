@@ -77,7 +77,7 @@ Kimodo 预览按左右髋、肩的中点归一化 15 关节代理。G1 的头是
 
 ```powershell
 python -I -m pip wheel --no-build-isolation --no-deps --no-index --wheel-dir .\dist .
-python -I -m pip install --no-index --no-deps --force-reinstall .\dist\ruyi_motion_reference-0.3.1-py3-none-any.whl
+python -I -m pip install --no-index --no-deps --force-reinstall .\dist\ruyi_motion_reference-0.3.2-py3-none-any.whl
 python -I -m ruyi_motion_reference selfcheck
 ```
 

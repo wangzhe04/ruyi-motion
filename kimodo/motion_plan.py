@@ -63,7 +63,7 @@ SCHEMA = dict(
                                          "or carried by something (ride)."),
                    role=dict(type="string", enum=list(ROLES)), purpose=dict(_TEXT, maxLength=400)))))
 GUIDE_SCHEMA = dict(example=dict(type="string", minLength=1, maxLength=80, description="Name in a recipe's `example`: a "
-                                 "complete motion_keyframe request to adapt."),
+                                 "complete motion_keyframe request to adapt. \"list\" names them all."),
                     actions=dict(type="array", minItems=1, maxItems=12, uniqueItems=True,
                                  items=dict(type="string", minLength=1, maxLength=600),
                                  description="Action sentences or recipe ids. Returns editable key-pose recipes for the first 2, the most important first."),
@@ -177,7 +177,10 @@ def _pair(a, b, onward=False, flies=False, based=False):
 
     # A seat carries the body, so the second leg may leave as the first one lands.
     seated = "pelvis" in held & next_held and before["pelvis"] == after["pelvis"] != "ground"
-    if len(changed) > 1+seated and not travels and not airborne:
+    # Both hands may take a tray together while the feet, the knees or a seat carry the body.
+    carried = all(p.endswith("hand") for p in changed) and any(
+        before[p] == after.get(p) for p in held & next_held if not p.endswith("hand"))
+    if len(changed) > 1+seated and not travels and not airborne and not carried:
         names = ", ".join(changed)
         add("support_jump", f"{len(changed)} supports change at once ({names}). A person moves one at a time.",
             f"Add {len(changed)-1-seated} pose(s) in between, each changing one support. Say what still carries the weight.")
@@ -225,7 +228,7 @@ def _pair(a, b, onward=False, flies=False, based=False):
     if turn > TURN_DEGREES and not move:
         add("big_turn", f"The body turns {turn:.0f} degrees in one go.",
             "Add the pose where head and chest have turned and the feet have not. Or set move=turn, which places small steps: "
-            "for a spin on one foot add the pose half way instead.")
+            "for a spin on one foot add the pose half way instead.", must=turn > 120)
     touched = [p for p in ("left-hand", "right-hand") if p in after and before.get(p) != after[p]]
     for part in touched:
         if part in before:
@@ -493,15 +496,15 @@ def _types(args, poses):
     """Beats that a type cannot do without."""
     roles, found = {p.get("role") for p in poses}, []
 
-    def need(kind, role, do):
-        if role not in roles:
+    def need(kind, role, words, do):
+        if role not in roles and not any(re.search(words, p["name"], re.I) for p in poses):
             found.append(dict(kind=kind, between=None, frames=None, must=True, suggestedFrame=None,
                               why=f"No pose has role={role}.", do=do))
     types = args.get("types", ())
     if "burst" in types:
-        need("missing_anticipation", "anticipation", "Add the wind-up, opposite to the strike.")
-        need("missing_peak", "peak", "Add the pose of greatest extension or impact.")
-        need("missing_settle", "settle", "Add where the force is absorbed.")
+        need("missing_anticipation", "anticipation", r"\bwind(s|ing)?\b|\bwind-?up|anticip|\bcoil(s|ed|ing)?\b|\bload(s|ed|ing)?\b|蓄|预备|后摆|举起", "Add the wind-up, opposite to the strike.")
+        need("missing_peak", "peak", r"peak|impact|\bhit|strike|\bcut|thrust|extend|击中|命中|最远|砸|刺|劈|打到", "Add the pose of greatest extension or impact.")
+        need("missing_settle", "settle", r"settl|absorb|recover|\bfollow(s|ing)?[- ]?through|收[势住力稳回招刀剑拳腿脚尾拢]|回收|缓冲|站稳|落定", "Add where the force is absorbed.")
     rows = [row for key in ("contacts", "objects") for row in (args.get(key) if isinstance(args.get(key), list) else ()) if isinstance(row, dict)]
     if "interaction" in types and not any(row.get("object") or row.get("held") for row in rows) and not any(
             p.get("contacts") or any("@" in s and not s.endswith("@ground") for s in p["support"]) for p in poses):
@@ -549,11 +552,13 @@ def _read(args, poses, method, gaps=()):
 def guide(args):
     """Short craft knowledge shipped with the engine. Starting points, not rules that override the request."""
     if "example" in args:
-        from motion_recipes import example
+        from motion_recipes import example, examples
+        if args["example"] == "list":
+            return dict(schema="ruyi.motion.guide.v1", readOnly=True, examples=examples())
         return dict(schema="ruyi.motion.guide.v1", readOnly=True, example=example(args["example"]))
     if "actions" in args:
         from motion_recipes import find, index
-        found = {text: find(text, 2) for text in args["actions"][:2]}
+        found = {text: find(text, 2, near=True) for text in args["actions"][:2]}
         result = dict(schema="ruyi.motion.guide.v1", readOnly=True, recipes=list(
             {r["id"]: r for rows in found.values() for r in rows}.values()),
             use="Starting points for one adult. If another line in `available` fits better, ask again with its id. "

@@ -9,12 +9,14 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from compose import FPS, load_clip, promote, skeleton
-from motion_edit import _swing, _unit, edited_indices, pronate, roll
+from engine import arrays
+from motion_edit import _swing, _unit, edited_indices, pronate, roll, wound
 import motion_readback
 import motion_surface
 from motion_keys import DIGITS, LIMBS, PIN, SCHEMA_ID, TARGET, implied, shared, sound, supports
 from motion_quality import contact_mask, pose_tracks
 from motion_steps import EASY, HEEL, STRIDE, TOE_AHEAD, TOE_UP, rolled
+from plugin import source
 
 GRAVITY = 9.81
 ANKLE = .071                                  # ankle height of a flat foot on Kimodo ground
@@ -59,7 +61,10 @@ SPLAY, SCREW, OUT = 35., 15., 40.
 # A held foot turns from here on. A support that moves less than this is rather a slip of the author than a step.
 TURNED, SHUFFLE = 3., .12
 THUMB = np.array([0., 0., 1.])                 # the thumb side of either hand: where a blade leaves the fist
+# Degrees that a handle lies diagonally in the fist, its tip towards the fingers. A sword that points on along the arm does so.
+LEAN = -10., 50.
 GRIP, AIM = 30., 20.                          # degrees that a handle may lie askew in the fist, and that an aimed fist may miss
+ASTRAY = 45.                                  # beyond this the thing points somewhere else, and the pose is not met
 AT_EASE = 15.                                 # what an ankle does without any help
 HIP = 55.                                     # degrees that a thigh turns about itself on film, the most that a knee may ask of it
 AROUND, AWAY = .14, 8                         # metres that a foot in the air goes around the other leg, frames to get there
@@ -406,6 +411,40 @@ def preset(name):
                           seated=((.13, .43, 6), (-.12, .40, -5)), crouch=((.14, .09, 12), (-.13, .05, -10)))[name])
 
 
+def leaning(side, degrees):
+    """How a handle that lies this far askew is turned in the fist. Degrees, any shape."""
+    return matrix(np.radians(np.asarray(degrees, float))[..., None]*[0., SIDES[side]["sign"], 0.])
+
+
+def lean_of(hold):
+    """How far what this hold carries may lean in the fist. A pistol cannot, its barrel has one angle to the grip."""
+    return (hold["leanDegrees"],)*2 if hold and "leanDegrees" in hold else LEAN
+
+
+def leant(side, turned, way, limits=LEAN):
+    """How far a handle in this fist has to lean to point that way, and the degrees that are missing then."""
+    x, _, z = turned.T @ (way/np.linalg.norm(way))
+    lean = float(np.clip(np.degrees(np.arctan2(x*SIDES[side]["sign"], z)), *limits))
+    return lean, float(np.degrees(np.arccos(np.clip(turned @ leaning(side, lean) @ THUMB @ way/np.linalg.norm(way), -1., 1.))))
+
+
+def laid(side, turned, way, limits=LEAN):
+    """How a thing that points this way lies in this fist: its lean, 1 or -1 for a tip at the thumb or at the little finger,
+    and whether a fist holds it like a handle. A phone or a tray lies across the hand, and that is how it stays."""
+    x, y, z = turned.T @ (way/np.linalg.norm(way))
+    ways = [(float(np.degrees(np.arctan2(tip*x*SIDES[side]["sign"], tip*z))), tip) for tip in (1., -1.)]
+    short, (lean, tip) = min((max(limits[0]-lean, lean-limits[1], 0.), (lean, tip)) for lean, tip in ways)
+    return lean, tip, bool(np.hypot(short, np.degrees(np.arcsin(min(1., abs(y))))) <= GRIP)
+
+
+def slides(rows, frames):
+    """Degrees the thing leans in the fist in these frames, from rows of a frame and its degrees."""
+    rows = np.array(rows, float)
+    i = np.clip(np.searchsorted(rows[:, 0], frames, side="right")-1, 0, max(0, len(rows)-2))
+    j = np.minimum(i+1, len(rows)-1)
+    return rows[i, 1]+(rows[j, 1]-rows[i, 1])*ease((frames-rows[i, 0])/np.maximum(1., rows[j, 0]-rows[i, 0]))
+
+
 def object_tracks(objects, n, carrier=None):
     """Rigid transforms per frame. A local point sits at origin + its offset while degrees is 0.
 
@@ -442,11 +481,19 @@ def object_tracks(objects, n, carrier=None):
             if by is None:
                 break
             r, p = by
+            side, limits, asked = hold["joint"][:-5], lean_of(hold), hold.get("lean") or []
+            long = np.array(row["points"], float)/np.linalg.norm(row["points"]) if "points" in row else None
             if hold.get("snap"):
                 # The origin lies in the palm and the long side leaves the fist at the thumb.
-                long = turned[a] @ (np.array(row["points"], float)/np.linalg.norm(row["points"]))
-                turned[a], at[a] = _swing(long[None], (r[a] @ THUMB)[None])[0] @ turned[a], p[a]
+                lean = slides(asked, a) if asked else hold.get("leanDegrees", 0.)
+                turned[a], at[a] = _swing((turned[a] @ long)[None], (r[a] @ leaning(side, lean) @ THUMB)[None])[0] @ turned[a], p[a]
             own, spot = r[a].T @ turned[a], r[a].T @ (at[a]-p[a])
+            lean, _, fits = laid(side, r[a], turned[a] @ long, limits) if asked else (0., 0., False)
+            if fits:
+                # The handle turns in the fist, about the middle of the palm, from how it was taken to where it is asked to point.
+                way = [[a, lean], *([f, v] for f, v in asked if f > a)]
+                shift = leaning(side, slides(way, np.arange(a, b))-lean)
+                own, spot = shift @ own, apply(shift, np.broadcast_to(spot, (b-a, 3)))
             turned[a:b], at[a:b] = r[a:b] @ own, apply(r[a:b], spot)+p[a:b]
             turned[b:], at[b:] = turned[b-1], at[b-1]
         result[row["name"]] = turned, at
@@ -461,6 +508,29 @@ def carried_by(tracks, sk, size=1.):
         return ((tracks["global_rot_mats"][:, 0], tracks["root_positions"]*size) if joint == "pelvis"
                 else (tracks["global_rot_mats"][:, 3], tracks["posed_joints"][:, 3]*size))
     return carrier
+
+
+def gripped(args, side, frame):
+    """The long things in this hand at that frame with their holds. One that it passes on just there is still in it and comes last."""
+    rows = [(row, hold) for row in args.get("objects", ()) if "points" in row for hold in row.get("held", ())
+            if hold["joint"] == side+"-hand" and hold["startFrame"] <= frame and (
+                frame < hold["endFrame"] or frame == hold["endFrame"] and any(h["startFrame"] == frame for h in row["held"]))]
+    return sorted(rows, key=lambda row: frame == row[1]["endFrame"])
+
+
+def leans_at(args, side, turned, space):
+    """Every hold of this hand with how far the thing has to lean in the poses that say where it points. A direction in the
+    space of the thing itself says how the hand takes it."""
+    rows = {}
+    for pose in args["poses"]:
+        spec, f = pose.get(side+"Hand", {}), pose["frame"]
+        for row, hold in gripped(args, side, f) if "thumb" in spec else ():
+            if spec.get("space") == row["name"]:
+                continue
+            base, way = space(spec.get("space", "world")), np.array(spec["thumb"], float)
+            lean, _ = leant(side, turned[f], way if base is None else base[0][f] @ way, lean_of(hold))
+            rows.setdefault(id(hold), (hold, []))[1].append([f, round(lean, 2)])
+    return list(rows.values())
 
 
 def object_report(objects, frames, carrier=None):
@@ -640,6 +710,9 @@ class Solver:
     def __init__(self, args, base, n, sourced, seen=None, detours=()):
         """seen are the tracks of a delivered file. Then no limb is solved, its distance to the wish is measured."""
         self.seen, self.detours, self.confirmed, self.given, self.again = seen, list(detours), [], base, None
+        if any("held" in row for row in args.get("objects", ())):
+            # How things lie in the fist is noted in them. The request of the caller stays as it is.
+            args = dict(args, objects=[dict(row, held=[dict(hold) for hold in row["held"]]) if "held" in row else row for row in args["objects"]])
         self.args, self.n, self.sourced, self.based = args, n, sourced, base is not None
         # The scene is in real metres, the solver works in those of the reference skeleton.
         self.size = args.get("characterScale", 1.)
@@ -1237,7 +1310,7 @@ class Solver:
         along = self.rest[ankle]/np.linalg.norm(self.rest[ankle])
         bent = np.degrees(np.arccos(np.clip(self.r[:, knee] @ along @ along, -1., 1.)))
         most = np.radians(SCREW)*ease(bent/60.)
-        wrung, ease_at = np.unwrap(roll(self.r[:, ankle], along)), np.radians(AT_EASE)
+        wrung, ease_at = wound(self.r[:, ankle], along), np.radians(AT_EASE)
         share = np.clip(wrung-np.clip(wrung, -ease_at, ease_at), -most, most)
         self.r[:, knee], self.r[:, ankle] = pronate(self.r[:, knee], self.r[:, ankle], along, share)
 
@@ -1269,7 +1342,7 @@ class Solver:
             along = self.rest[ankle]/np.linalg.norm(self.rest[ankle])
             for _ in range(4):
                 top, mid, end, _ = limb.solve(target, swivel+out*room, 1.)
-                wrung = np.unwrap(roll(inv(mid) @ turned, along))
+                wrung = wound(inv(mid) @ turned, along)
                 left = wrung-np.clip(wrung, -np.radians(SPLAY), np.radians(SPLAY))
                 if np.abs(left*room).max() < .01:
                     break
@@ -1845,9 +1918,11 @@ class Solver:
         if not rows:
             return chosen
         spins, elbows, tilts = (np.radians(np.arange(*v)) for v in ((0, 360, 10), (-120, 121, 15), (-20, 21, 10)))
-        spin, elbow, tilt = (v.ravel() for v in np.meshgrid(spins, elbows, tilts, indexing="ij"))
         whole, options = self.arm(side), []
         for _, f, row in rows:
+            # An elbow that is asked for is tried as it is asked.
+            near = np.radians(s*row["swivelDegrees"]+np.arange(-45, 46, 15)) if "swivelDegrees" in row else elbows
+            spin, elbow, tilt = (v.ravel() for v in np.meshgrid(spins, near, tilts, indexing="ij"))
             name = row.get("space", "world")
             space = self.space(name)
             turned = np.eye(3) if space is None else space[0][f]
@@ -1855,7 +1930,10 @@ class Solver:
             point = self.place(name, row["position"])[f]
             # A hand frame with its z along the way, then every turn about it and a handle that lies askew in the palm.
             first = _swing(THUMB[None], way[None])[0]
-            hands = matrix(way*spin[:, None]) @ first @ matrix(np.array([0., 1., 0.])*tilt[:, None])
+            # What lies in this fist may lean towards the fingers. The bare thumb side has to point there itself.
+            loose, limits = self.grasped(side, f, name), lean_of(next((hold for _, hold in gripped(self.args, side, f)), None))
+            lean = np.radians(np.linspace(*limits, len(tilts)))[np.searchsorted(tilts, tilt)]*s if loose else tilt
+            hands = matrix(way*spin[:, None]) @ first @ matrix(np.array([0., -1. if loose else 1., 0.])*lean[:, None])
             limb = whole.at(np.full(len(spin), f))
             _, mid, end, miss = limb.solve(point-apply(hands, spec["palm"]), elbow, np.ones(len(spin)))
             lower = apply(mid, self.rest[hand])
@@ -1869,13 +1947,15 @@ class Solver:
             bent = mid @ wrist_bend(side, flex, aside) @ self.r[f, hand]
             rolled = signed(fore, Limb.across(-bent[:, :, 1], fore), Limb.across(palms, fore))
             # What comes out once the forearm has turned as far as it goes.
-            points_to = matrix(fore*np.clip(rolled, -ROLL, ROLL)[:, None]) @ bent @ THUMB
+            points_to = apply(matrix(fore*np.clip(rolled, -ROLL, ROLL)[:, None]) @ bent, np.where(
+                loose, np.stack((np.sin(lean), 0.*lean, np.cos(lean)), axis=1), THUMB))
+            askew = (np.degrees(lean)*s-np.clip(10., *limits))/25. if loose else np.degrees(tilt)/15.
             off = np.degrees(np.arccos(np.clip(points_to @ way, -1., 1.)))
             rolled = np.degrees(rolled)
             over = lambda v, low, high: np.maximum(0., low-v)+np.maximum(0., v-high)  # noqa: E731
             spot = apply(inv(self.chest[0][f]), end-lower-self.chest[1][f])          # the elbow, seen from the chest
             inside = np.maximum(0., .18-spot[:, 0]*s)*(np.abs(spot[:, 2]) < .13)*(spot[:, 1] < .25)
-            cost = ((flex/50.)**2+((aside+5.)/22.)**2+.6*(rolled/70.)**2+.5*(np.degrees(elbow)/70.)**2+(np.degrees(tilt)/15.)**2
+            cost = ((flex/50.)**2+((aside+5.)/22.)**2+.6*(rolled/70.)**2+.5*(np.degrees(elbow)/70.)**2+askew**2
                     + .4*(over(flex, -60., 70.)+over(aside, -30., 22.)+over(rolled, -PRONE, PRONE))
                     + 200.*miss+30.*inside+50.*(now[:, 0]*rest[0] < 0)+(off/10.)**2)
             if "palm" in row:
@@ -1899,6 +1979,30 @@ class Solver:
             k = int(back[at-1][k]) if at else k
         return chosen
 
+    def grasped(self, side, frame, space):
+        """Does this hand have a long thing in it at that frame, its own or the one that the other hand holds too?"""
+        rows = [row for row in self.args.get("objects", ()) if "points" in row]
+        own = gripped(self.args, side, frame)
+        return bool(own) and not own[0][1].get("rigid") or any(row["name"] == space for row in rows)
+
+    def settle(self, side, placed=True):
+        """Note how far what this hand holds leans in the fist, wherever the request says which way it points."""
+        if self.seen:
+            return False
+        turned, _ = chain(*self.chest, self.r, SIDES[side]["arm"], self.rest)
+        for hold, lean in leans_at(self.args, side, turned, self.space):
+            hold["lean"] = lean
+        news = False
+        for row in self.args.get("objects", ()) if placed else ():
+            for hold in row.get("held", ()) if "points" in row else ():
+                a = hold["startFrame"]
+                if hold["joint"] == side+"-hand" and not hold.get("snap") and not hold.get("rigid"):
+                    # Something that lies across the hand goes on like that, and the thumb side itself points where it is asked to.
+                    fits = laid(side, turned[a], self.objects[row["name"]][0][a] @ np.array(row["points"], float), lean_of(hold))[2]
+                    if not fits:
+                        hold["rigid"], news = True, True
+        return news
+
     def arms(self):
         """A thing that goes from hand to hand, or is taken twice, is where the arms put it, and they go where it is. Solving
         them again with what is known by now settles that, one hand-over more each time."""
@@ -1907,9 +2011,9 @@ class Solver:
         again = not self.seen and (any(waits(self.args, side, side) for side in SIDES) or
                                    all(waits(self.args, side, other) for side, other in (SIDES, tuple(SIDES)[::-1])))
         start = {side: self.r[:, list(SIDES[side]["arm"])].copy() for side in SIDES}
-        rounds = 2+sum(len(row.get("held", ())) for row in self.args.get("objects", ())) if again else 1
-        for k in range(rounds):
-            before = self.objects                     # as the round before left them
+        rounds, k = 2+sum(len(row.get("held", ())) for row in self.args.get("objects", ())) if again else 1, 0
+        while k < rounds:
+            before, news = self.objects, False        # as the round before left them
             for side in sides:
                 if k:
                     self.r[:, list(SIDES[side]["arm"])] = start[side]
@@ -1917,9 +2021,13 @@ class Solver:
                     self.surfaced.pop(side+"-hand", None)
                 self.objects = self.before_taking(side)
                 self.reach_out(side, SIDES[side])
+                news |= self.settle(side, bool(k) or not again)
                 ready.add(side)
                 self.hold(ready)
-            if k and max(np.abs(self.objects[name][1]-before[name][1]).max() for name in before) < 1e-4:
+            if news:
+                rounds = max(rounds, k+2)
+            k += 1
+            if k > 1 and not news and max(np.abs(self.objects[name][1]-before[name][1]).max() for name in before) < 1e-4:
                 break
 
     def reach_out(self, side, spec):
@@ -1974,8 +2082,9 @@ class Solver:
             free_joints = self.r[:, list(spec["arm"])].copy()
             self.ways = {self.args["poses"][i]["frame"]: v[3] for i, v in aimed.items()}
             self.reach_hand(side, *track, self.windows(side+"-hand"))
-            self.ways = {}
+            # Keeping the arm out of the body solves it again, with the forearm turned the way that was chosen.
             self.surface(side, track, free_joints, self.on_body(keys, free, side), self.on_body(keys, free, side, loose=True))
+            self.ways = {}
             self.untangle(side, asked)
             self.unwring(side, track[3], free_joints[:, 3])
 
@@ -1988,9 +2097,9 @@ class Solver:
         _, upper, lower, hand = SIDES[side]["arm"]
         active = np.flatnonzero(grip > 1e-6)
         along, above = (self.rest[j]/np.linalg.norm(self.rest[j]) for j in (hand, lower))
-        share = np.unwrap(roll(self.r[active, hand], along))-(1.-grip[active])*roll(free[active], along)
+        share = wound(self.r[active, hand], along)-(1.-grip[active])*roll(free[active], along)
         self.r[active, lower], self.r[active, hand] = pronate(self.r[active, lower], self.r[active, hand], along, share)
-        turned = np.degrees(np.unwrap(roll(self.r[active, lower], along)))
+        turned = np.degrees(wound(self.r[active, lower], along))
         spare = np.sign(turned)*np.maximum(0., np.abs(turned)-PRONE)*grip[active]
         bent = np.degrees(np.arccos(np.clip(self.r[active, lower] @ along @ along, -1., 1.)))
         # A bent elbow shows where the upper arm points, so it only gives what nobody sees.
@@ -2234,6 +2343,14 @@ class Solver:
                 asked[[spike, spike+1]] = True
                 continue
             _, a, b, way = best
+            # Where the hand cannot follow its straight way either, the arm is on the way over already.
+            short, wide = self.clamps.get(side+"-hand", np.zeros(self.n)) > .005, (a, b)
+            while a > low and short[a]:
+                a -= 1
+            while b < high and short[b]:
+                b += 1
+            if (a, b) != wide:
+                way = self.over(local, a, b)
             # One way over instead of several that cut into each other.
             cut = [row for row in self.detours if row["joint"] == side+"-hand" and row["startFrame"] <= b and a < row["endFrame"]]
             if cut:
@@ -2249,8 +2366,8 @@ class Solver:
         """The wrist depends on where the palm faces and the palm on the forearm, so this repeats until both agree."""
         _, _, lower, hand = SIDES[side]["arm"]
         wrist, offset, last, sides = self.r[:, hand], SIDES[side]["palm"], None, 0.
-        turned = limb.mid @ wrist
-        for _ in range(12):
+        turned, before = limb.mid @ wrist, 0.
+        for k in range(16):
             top, mid, end, _ = limb.solve(point-apply(turned, offset), swivel, grip)
             along = _unit(end-limb.origin-apply(top, self.rest[lower]), limb.axis)
             turned = mid @ wrist
@@ -2263,6 +2380,10 @@ class Solver:
             else:
                 last = steady(signed(along, face, _unit(wish, face)), size, last)
             roll = np.clip(last+sides, -ROLL, ROLL)*ease(size/.5)
+            if k > 5:
+                # Where place and palm chase each other they meet half way.
+                roll = (roll+before)/2
+            before = roll
             mid = matrix(along*(roll*.5)[:, None]) @ mid
             turned = self.hold_grip(matrix(along*roll[:, None]) @ turned, windows)
         return top, mid, turned, np.linalg.norm(end+apply(turned, offset)-point, axis=1)
@@ -2317,7 +2438,10 @@ def solve(args, base, n, sourced):
     """Rotations and pelvis, the contacts in them, and the frames in which an arm swings over directly."""
     solver = Solver(args, base, n, sourced)
     r, p = solver.run()
-    return r, p, solver.contacts(), solver.detours
+    # No degrees at all: it lies across the hand and stays like that.
+    leans = [dict(object=row["name"], startFrame=hold["startFrame"], lean=[] if hold.get("rigid") else hold["lean"])
+             for row in solver.args.get("objects", ()) for hold in row.get("held", ()) if hold.get("lean")]
+    return r, p, solver.contacts(), solver.detours, leans
 
 
 def trace(args, base, n, sourced, tracks, detours=()):
@@ -2408,10 +2532,25 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
                 rows[-1]["palmDegrees"] = round(float(np.degrees(np.arccos(np.clip(facing, -1., 1.)))), 1)
                 rows[-1]["palmFaces"] = named(-(body(yaw).T @ turned[SIDES[side]["arm"][3]])[:, 1])
             if "thumb" in row[key]:
-                turned, name = tracks["global_rot_mats"][frame, SIDES[joint.split("-")[0]]["arm"][3]], row[key].get("space", "world")
-                base = objects[name][0][frame] if name in objects else np.eye(3)
-                points_to, wish = base.T @ turned @ THUMB, np.array(row[key]["thumb"], float)
-                rows[-1]["thumbDegrees"] = round(float(np.degrees(np.arccos(np.clip(points_to @ wish/np.linalg.norm(wish), -1., 1.)))), 1)
+                side, name = joint.split("-")[0], row[key].get("space", "world")
+                turned, wish = tracks["global_rot_mats"][frame, SIDES[side]["arm"][3]], np.array(row[key]["thumb"], float)
+                base, wish = objects[name][0][frame] if name in objects else np.eye(3), wish/np.linalg.norm(wish)
+                thing, hold = next(iter(gripped(args, side, frame)), (None, None))
+                if hold and hold.get("lean") and name != thing["name"]:
+                    # What the hand holds is there to be measured.
+                    way = objects[thing["name"]][0][frame] @ np.array(thing["points"], float)
+                    lean, tip, _ = laid(side, turned, way)
+                    points_to, rows[-1]["leansInFist"] = base.T @ way*tip/np.linalg.norm(way), round(lean)
+                    if frame > hold["startFrame"]:
+                        # Where the hand takes it, it points as it stood there. An askew grip is told on its own.
+                        rows[-1]["passed"] = rows[-1]["passed"] and bool(points_to @ wish >= np.cos(np.radians(ASTRAY)))
+                elif any("points" in o and o["name"] == name for o in args.get("objects", ())):
+                    # The hand that closes around it. A handle may lie askew in the fist.
+                    lean, _ = leant(side, base.T @ turned, wish, lean_of(hold))
+                    points_to, rows[-1]["leansInFist"] = base.T @ turned @ leaning(side, lean) @ THUMB, round(lean)
+                else:
+                    points_to = base.T @ turned @ THUMB
+                rows[-1]["thumbDegrees"] = round(float(np.degrees(np.arccos(np.clip(points_to @ wish, -1., 1.)))), 1)
                 rows[-1]["thumbPoints"] = points_to.round(2).tolist()
             for k, name in enumerate(("wristDegrees", "wristSideDegrees")):
                 if name in row[key]:
@@ -2467,6 +2606,22 @@ def contact_labels(args, values, sk, contacts):
         for c, j in enumerate(ids):
             labels[span & (speed[:, j] < .15), c if left else half+c] = True
     return labels
+
+
+def kept_labels(labels, xyz, clip):
+    """The support that the base clip had, in every frame in which the edit moved nothing."""
+    if clip["sourceFps"] != FPS or not clip["source"].endswith(".npz"):
+        return labels
+    data = arrays(source(clip["source"], {".npz"}))
+    old, joints = data.get("foot_contacts"), data.get("posed_joints")
+    if old is None or joints is None or old.shape != (len(joints), labels.shape[1]) or joints.shape[1:] != xyz.shape[1:]:
+        return labels
+    part = slice(clip["startFrame"], clip["startFrame"]+len(xyz))
+    old, joints = old[part], joints[part]
+    if len(old) != len(labels):
+        return labels
+    same = np.abs(joints-xyz).max(axis=(1, 2)) < 1e-5
+    return np.where(same[:, None], old.astype(labels.dtype), labels)
 
 
 def ranges(values, limit):
@@ -2566,8 +2721,15 @@ def grips(args, tracks, sk):
                 if jump > .05:
                     rows[-1]["snapMetres"] = round(jump, 3)
             if "points" in row:
+                # Where it points and where its tip is, in every pose that it is held in.
+                long = np.array(row["points"], float)
+                rows[-1]["poses"] = [dict(frame=k, points=(turned[k] @ long/np.linalg.norm(long)).round(2).tolist(), tip=(at[k]*size+turned[k] @ long).round(2).tolist())
+                                     for k in [p["frame"] for p in args["poses"] if f <= p["frame"] < hold["endFrame"]][:40]]
                 way = turned[f] @ np.array(row["points"], float)
-                rows[-1]["askewDegrees"] = round(float(np.degrees(np.arccos(np.clip(way @ r[f] @ THUMB/np.linalg.norm(way), -1., 1.)))), 1)
+                _, tip, fits = laid(hold["joint"][:-5], r[f], way, lean_of(hold))
+                if fits and tip < 0:
+                    rows[-1]["tipAt"] = "little finger"
+                rows[-1]["askewDegrees"] = round(min(leant(hold["joint"][:-5], r[f], v, lean_of(hold))[1] for v in (way, -way)), 1)
     return rows
 
 
@@ -2609,8 +2771,21 @@ def report(args, values, sk, trace):
     def stretched(joint, frame):
         return any(c["joint"] == joint and c["startFrame"] <= frame < c["endFrame"] and
                    c["maxShortfallMetres"] > TARGET for c in clamped)
+
+    def alike(row, name, limit):
+        return [r for r in targets if r["joint"] == row["joint"] and r.get(name, 0.) > limit]
+
+    def turned_off(row, name, limit):
+        """The same shortfall in many poses is told once, at the worst of them."""
+        rows = alike(row, name, limit)
+        return bool(rows) and row is max(rows, key=lambda r: r[name])
+
+    def others(row, name, limit):
+        rows = [r for r in alike(row, name, limit) if r is not row]
+        told = ", ".join(f"{r['frame']} ({r[name]:.0f})" for r in rows[:6])
+        return f" (and at {told}{' and more' if len(rows) > 6 else ''})" if rows else ""
     for row in targets:
-        if not row["passed"] and not stretched(row["joint"], row["frame"]):
+        if row["errorMetres"] > TARGET and not stretched(row["joint"], row["frame"]):
             warnings.append((-1., f"{names[row['joint']]} at frame {row['frame']} misses its position by "
                              f"{row['errorMetres']:.2f} m." + (
                                  " Its contact window holds it somewhere else." if any(
@@ -2621,14 +2796,18 @@ def report(args, values, sk, trace):
             if name in row and abs(row[name]-spec[name]) > WRIST:
                 warnings.append((-.05, f"The {names[row['joint']]} wrist is at {name} {row[name]:.0f} at frame {row['frame']}, not at "
                                  f"{spec[name]:.0f}. What the hand holds or a fast move keeps it. Ask for less, or let go first."))
-        if row.get("palmDegrees", 0.) > PALM:
+        if turned_off(row, "palmDegrees", PALM):
             warnings.append((-.05, f"The {names[row['joint']]} palm faces {row['palmDegrees']:.0f} degrees away from the "
-                             f"asked direction at frame {row['frame']}, it faces {row['palmFaces']}. Its place comes first, and a forearm "
+                             f"asked direction at frame {row['frame']}{others(row, 'palmDegrees', PALM)}, it faces {row['palmFaces']}. Its place comes first, and a forearm "
                              "turns about 85 degrees. Take what it faces, another swivelDegrees, or turn the body."))
-        if row.get("thumbDegrees", 0.) > AIM:
-            warnings.append((-.06, f"The thumb side of the {names[row['joint']]} misses the asked direction by {row['thumbDegrees']:.0f} degrees at "
-                             f"frame {row['frame']}, it points to {row['thumbPoints']}. That is the nearest that elbow, forearm and wrist come to it at this "
-                             "place. Move the hand away from the shoulder or to the side that it points to, or turn the body."))
+        if turned_off(row, "thumbDegrees", AIM):
+            thing = next((r["name"] for r, hold in gripped(args, row["joint"].split("-")[0], row["frame"]) if hold["startFrame"] == row["frame"]), None)
+            warnings.append((-.06 if row["passed"] else -1., f"{'What' if 'leansInFist' in row else 'The thumb side of'} the {names[row['joint']]}{' holds' if 'leansInFist' in row else ''} misses the asked direction by {row['thumbDegrees']:.0f} degrees at "
+                             f"frame {row['frame']}{others(row, 'thumbDegrees', AIM)}, it points to {row['thumbPoints']}. " + (
+                                 f"It lies as it stood when the hand took it at frame {row['frame']}. Turn it there with its keys, let the hold snap, or "
+                                 f"take it with space {thing!r} and thumb = its points." if thing and "leansInFist" in row else
+                                 "That is the nearest that elbow, forearm and wrist come to it at this "
+                                 "place. Move the hand away from the shoulder or to the side that it points to, or turn the body.")))
     held = grips(args, tracks, sk)
     for row in held:
         look.append(row["startFrame"])
@@ -2643,6 +2822,10 @@ def report(args, values, sk, trace):
         elif row.get("askewDegrees", 0.) > GRIP:
             warnings.append((-.45, f"{thing!r} lies {row['askewDegrees']:.0f} degrees askew in the {side} from frame {row['startFrame']} on. In the pose "
                              f"that takes it give the hand space {thing!r} and thumb = its points, or the opposite for a reversed grip."))
+        elif "tipAt" in row:
+            warnings.append((-.2, f"{thing!r} lies the other way round in the {side} from frame {row['startFrame']} on: its tip leaves the fist at the little finger, "
+                             f"so thumb points its other end. That is right for a reversed grip. If it is not meant, turn {thing!r} around where it is taken, "
+                             f"or take it with space {thing!r} and thumb = its points."))
     for row in contacts:
         look.extend((row["startFrame"], row["endFrame"]-1))
         if not row["passed"] and not stretched(row["joint"], row["driftFrame"]):
@@ -2675,10 +2858,10 @@ def report(args, values, sk, trace):
     if lowered.max(initial=0.) > .01:
         peak = int(lowered.argmax())
         joint, frame = trace["pulled"]
-        held = holder(args, contacts, joint, frame)
+        stands = holder(args, contacts, joint, frame)
         warnings.append((-.01, f"The pelvis was lowered {lowered[peak]:.2f} m at frame {peak}, because the body moves on "
                          f"while the {joint.replace('-', ' ')} still stands at frame {frame}. " + (
-                             held+", or lower the pelvis key." if held else
+                             stands+", or lower the pelvis key." if stands else
                              "Let it step earlier, shorten the step or lower the pelvis key.")))
     stepped = trace["stepped"]*size
     if stepped.max(initial=0.) > EASY*size:

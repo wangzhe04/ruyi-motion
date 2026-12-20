@@ -316,11 +316,11 @@ def legs_inside(left, right):
 def _rolled(tracks, sk, bone, end):
     """Degrees that this joint turns about the bone from it, or about the bone into it if that is named, without jumps at 180."""
     import numpy as np
-    from motion_edit import roll
+    from motion_edit import wound
     names, rest = list(sk.bone_order_names), sk.neutral_joints.numpy().astype(float)
     tip = names.index(end)
     along = rest[tip]-rest[sk.joint_parents.tolist()[tip]]
-    return np.degrees(np.unwrap(roll(tracks["local_rot_mats"][:, names.index(bone)].astype(float), along/np.linalg.norm(along))))
+    return np.degrees(wound(tracks["local_rot_mats"][:, names.index(bone)].astype(float), along/np.linalg.norm(along)))
 
 
 def wrung(tracks, sk, before=None):
@@ -776,7 +776,9 @@ def acting(tracks, sk, *, scale=1.):
                      "a side step that is meant.")
     notes += striding(tracks, sk, scale=scale)
     names, xyz = list(sk.bone_order_names), tracks["posed_joints"]
-    up = np.flatnonzero(_standing(tracks, sk))[::3]
+    # Feet set wide apart, as in a lunge or a guard, bend the knees of anybody.
+    wide = np.linalg.norm((xyz[:, names.index("LeftFoot")]-xyz[:, names.index("RightFoot")])[:, [0, 2]], axis=1) > .45
+    up = np.flatnonzero(_standing(tracks, sk) & ~wide)[::3]
     if len(up) >= 15:
         knee = np.array([min(_bend(*(xyz[f, names.index(side+part)] for part in ("Leg", "Shin", "Foot")))
                              for side in ("Left", "Right")) for f in up])

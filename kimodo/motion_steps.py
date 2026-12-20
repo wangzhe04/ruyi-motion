@@ -21,6 +21,8 @@ WHIP = 32.
 # Metres between the middle lines of the two feet below which the shoes would pass through each other, and degrees a
 # step on the spot may turn.
 APART, PIVOT = .08, 50.
+# Who has little time turns on the spot with fewer steps of more degrees.
+QUICK_PIVOTS = 70., 95.
 # Below this one leg is seen inside the other. Two shins are about this thick.
 CROSSED = .035
 # The body travels, but not on planned steps. Its feet come along.
@@ -244,7 +246,7 @@ class _Path:
         return int(np.searchsorted(self.q, q-1e-9))
 
 
-def _order(path, feet, free, last, more=0, flip=False):
+def _order(path, feet, free, last, more=0, flip=False, pivot=PIVOT):
     """Number of steps, and every landing as side, progress of its place and progress of the body at that moment.
 
     more asks for extra steps and flip for the other foot first. None if this journey cannot begin or end that way.
@@ -268,7 +270,7 @@ def _order(path, feet, free, last, more=0, flip=False):
             return n, [(OTHER[lead], 0., path.mark(1/(2*n+1)))]+[
                 (s, path.mark((k//2+1)/n), path.mark((k+2)/(2*n+1))) for k, s in enumerate(order)]
         return n, [(s, path.mark((k//2+1)/n), path.mark((k+1)/(2*n))) for k, s in enumerate(order)]
-    n = max(1, math.ceil(float(path.effort.sum() if path.distance >= .1 else path.turned.sum()/PIVOT)-.3))
+    n = max(1, math.ceil(float(path.effort.sum() if path.distance >= .1 else path.turned.sum()/pivot)-.3))
     path.steps(n)
     while path.longest > (.6 if n == 1 else STRIDE):             # A single step starts and ends at rest.
         n += 1
@@ -313,8 +315,14 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=()):
     """The plainest plan whose legs reach and that stands on the wished feet. wishes are frames, counted from the start, and sides."""
     from motion_keys_solve import MAX_DROP
     best = None
-    for more, flip in ((0, False), (0, True), (1, False), (1, True), (2, False), (2, True)):
-        order = _order(path, feet, free, last, more, flip)
+    tries = [(PIVOT, more, flip) for more in range(3) for flip in (False, True)]
+    if path.distance < .1:
+        tries += [(pivot, 0, flip) for pivot in QUICK_PIVOTS for flip in (False, True)]
+    for pivot, more, flip in tries:
+        if best and best[0][0] != (pivot > PIVOT):
+            # A turn that has no time for its steps takes bigger ones. One that has enough does not.
+            continue
+        order = _order(path, feet, free, last, more, flip, pivot)
         if order is None:
             continue
         tracks, swings, hurry = _plan(scene, path, feet, final, free, last, ground, *order)
@@ -326,12 +334,15 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=()):
                 unmet.append(frame)
         whip, room = _legs(scene, path, tracks)
         deep, whip, tight = max(0., tracks["deepest"]-EASY), max(0., whip-WHIP), max(0., APART-room)
+        if pivot > PIVOT and (hurry or len(steps) < 3 and abs(path.yaw[-1]-path.yaw[0]) > 100):
+            # Bigger steps have to help. Two of them turn a quarter, beyond that the legs cross.
+            continue
         # A little deeper looks better than a leg that whips around or a foot inside the other.
         cost = (bool(hurry), round(max(0., tracks["deepest"]-MAX_DROP), 2), math.ceil(whip/5)+math.ceil(tight/.015), round(deep, 2),
                 len(unmet), more, flip)
         if best is None or cost < best[0]:
             best = cost, (tracks, swings, hurry, unmet, room)
-        if hurry and not more and not flip or not (deep or whip or tight or unmet):
+        if not (hurry or deep or whip or tight or unmet):
             break
     return best[1]
 

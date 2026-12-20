@@ -740,8 +740,8 @@ def _burst(b, lo, hi, spec, strike):
         return dict(facts=facts, look=[] if part is None else [_mark(b, k, "fastest frame, but no clear strike")], keep=[],
                     notes=[_note(b, "no_accent", (lo, hi) if part is None else (strike["start"], strike["stop"]+1),
                                  facts.get("peakSpeedMetresPerSecond"), "m/s",
-                                 "Declared as burst, but no hand or foot makes a hit that stands out. The other strike "
-                                 "checks were skipped.",
+                                 "Declared as burst, but no hand or foot makes a hit that stands out. Speeds are seen from the "
+                                 "pelvis, so a hit by the whole body shows little. The other strike checks were skipped.",
                                  "Drop burst if this is not a strike, throw or kick. If it is, hold back before the hit and "
                                  "compress the hit itself. Check effector and impactFrame too.",
                                  parts=None if part is None else [part.replace("hand", "arm").replace("foot", "leg")],

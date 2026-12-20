@@ -14,7 +14,7 @@ import zipfile
 
 import motion_hyperlink as rlink
 import ruyi_compute as compute
-from plugin import DEFAULT, HOME, LOCK, TYPES, VERSION, read, save, source
+from plugin import DEFAULT, HOME, LOCK, TYPES, VERSION, film_fps, read, save, source
 
 EXT = {"kimodo": ".npz", "amass": ".npz", "g1-csv": ".csv", "soma-bvh": ".bvh"}
 
@@ -481,6 +481,13 @@ def review_scene(name, count):
         return None                               # The film shows the person without it as well.
 
 
+def long_side(row):
+    """From the handle of a thing to its tip, as far as a person would swing it."""
+    import numpy as np
+    way = np.array(row.get("points", (0., .08, 0.)), float)
+    return way*min(1., 2.5/np.linalg.norm(way))
+
+
 def _scene(args, job, count):
     import numpy as np
     from motion_keys_solve import home_of, object_tracks
@@ -500,7 +507,28 @@ def _scene(args, job, count):
             corners.append(np.einsum("nij,kj->nki", turned, rows-homes[box["object"]])+at[:, None])
         else:
             corners.append(np.tile(rows, (count, 1, 1)))
-    return dict(corners=(np.array(corners) if corners else np.zeros((0, count, 8, 3)))/size,
+    for row in args.get("objects", ()):
+        if "held" in row and not any(box.get("object") == row["name"] for box in args.get("obstacles", ())):
+            # A bar as long as the thing shows how it is turned. Without points it is a small block.
+            way = long_side(row)
+            side = np.cross(way, np.eye(3)[np.abs(way).argmin()])
+            side *= (.015 if "points" in row else .04)/np.linalg.norm(side)
+            other = np.cross(way, side)/np.linalg.norm(way)
+            turned, at = moving[row["name"]]
+            bar = np.array([way*(k & 1)+side*(1 if k & 2 else -1)+other*(1 if k & 4 else -1) for k in range(8)])
+            corners.append(np.einsum("nij,kj->nki", turned, bar)+at[:, None])
+    carried = []
+    for row in args.get("objects", ()):
+        # The picture has room for what a hand swings about. While nobody holds it, it counts as part of the body.
+        tip = arrays(job / "motion.npz")["root_positions"][:count].astype(float)*size if row.get("held") and "points" in row else None
+        if tip is not None and len(tip) == count:
+            turned, at = moving[row["name"]]
+            for hold in row["held"]:
+                if hold["joint"].endswith("hand"):
+                    a, b = hold["startFrame"], hold["endFrame"]
+                    tip[a:b] = turned[a:b] @ long_side(row)+at[a:b]
+            carried.append(tip)
+    return dict(carried=(np.array(carried) if carried else np.zeros((0, count, 3)))/size, corners=(np.array(corners) if corners else np.zeros((0, count, 8, 3)))/size,
                 points=(np.array([at for _, at in moving.values()]) if moving else np.zeros((0, count, 3)))/size)
 
 
@@ -509,7 +537,7 @@ def review(job, path, args):
         folder = Path(tmp)
         local = "input" + path.suffix.lower()
         shutil.copyfile(path, folder / local)
-        fps = args.get("fps", 30)
+        fps = film_fps(args)
         options = dict(fps=fps, seconds=min(8, 240 / fps), start=0, sourceFps=30, step=6, passes=2,
                        facing="auto", rig="reference", description="")
         options.update(args, source=local)

@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 
 from ruyi_motion_reference.reference import (BOX_EDGES, LEFT, NAMES, RIGHT, SIDE, VIEW_PITCH, VIEW_TURN, depth_order, draw_side, inside,
-                                             framing, load_scene, pixels, scene_pixels, smooth_path, view_basis)
+                                             framing, load_scene, pixels, scene_pixels, smooth_path, view_basis, with_carried)
 
 
 def standing(frames=24, turn=0., travel=(0., 0.), jump=0., seated=False, jitter=0.):
@@ -164,6 +164,13 @@ class FramingTests(unittest.TestCase):
                 self.assertEqual([row[0] for row in scene["points"][0]], [-2., 2., 4.])
                 drawn = scene_pixels(scene, *framing(standing(3), fixed=True))
                 self.assertEqual((drawn["corners"].shape, drawn["points"].shape), ((3, 8, 2), (3, 1, 2)))
+                # What a hand swings overhead gets room in the picture. The body alone fills it.
+                body, tips = standing(3), np.zeros((1, 3, 3))
+                tips[0, :, 1] = 4.
+                np.savez("scene.npz", corners=corners, points=points, carried=tips)
+                scene = load_scene(np.arange(3) / 30, 30, np.zeros(3), 1.)
+                self.assertGreater(framing(with_carried(body, scene), fixed=True)[0][2], 1.4 * framing(body, fixed=True)[0][2])
+                self.assertIs(with_carried(body, {}), body)
                 np.savez("scene.npz", corners=corners[..., :2], points=points)
                 with self.assertRaisesRegex(ValueError, "scene_shape"):
                     load_scene(np.zeros(1), 30, np.zeros(3), 1.)

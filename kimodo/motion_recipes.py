@@ -57,32 +57,61 @@ def recipes():
     return rows
 
 
+_SMALL = {"left", "right", "the", "and", "with", "from", "into", "onto", "then", "his", "her", "its", "their", "for", "person", "someone", "while", "several", "few"}
+
+
+def _stem(word):
+    """walks, walked and walking are one word, and so are carries and carrying."""
+    for end in ("ing", "ied", "ies", "ed", "es", "s"):
+        if word.endswith(end) and len(word)-len(end) >= 3 and not word.endswith("ss"):
+            word = word[:-len(end)]+("y" if end in ("ied", "ies") else "")
+            if len(word) > 3 and word[-1] == word[-2] not in "ls":
+                word = word[:-1]
+            break
+    return word[:-1] if word.endswith("e") and len(word) > 3 else word
+
+
 def _words(text):
     text = text.lower()
     chinese = "".join(re.findall(r"[\u4e00-\u9fff]+", text))
-    return set(re.findall(r"[a-z]{3,}", text)) | {chinese[i:i+2] for i in range(len(chinese)-1)}
+    return {_stem(w) for w in re.findall(r"[a-z]{3,}", text) if w not in _SMALL} | {chinese[i:i+2] for i in range(len(chinese)-1)}
 
 
-def find(text, count=3):
-    """First sieve only: a recipe id, or word overlap with titles and aliases. The caller picks from the index."""
+@lru_cache(maxsize=1)
+def _named():
+    return [(row, [_words(n) for n in (row["title"], *row["aliases"], row["id"].replace("-", " "))]) for row in recipes()]
+
+
+def find(text, count=3, near=False):
+    """First sieve only: a recipe id, or word overlap with titles and aliases. The caller picks from the index.
+
+    near asks for the recipes that share the rarest words if none is really about this action.
+    """
     known = {row["id"]: row for row in recipes()}
     if text in known:
         return [known[text]]
     asked, rows = _words(text), []
-    for row in recipes():
-        names = [_words(n) for n in (row["title"], *row["aliases"], row["id"].replace("-", " "))]
+    for row, names in _named():
         # The added one keeps a short alias with a single hit below a longer name with several.
         best = max(len(asked & n)/(len(n)+1) for n in names)
         if best >= .36:
             rows.append((-best, -len(asked & set().union(*names)), row["id"], row))
+    if not rows and near:
+        every = [(row, set().union(*names)) for row, names in _named()]
+        rare = {w: 1/hits for w in asked if (hits := sum(w in words for _, words in every))}
+        rows = [(-sum(rare[w] for w in asked & words), len(words), row["id"], row) for row, words in every if asked & words]
     return [r[3] for r in sorted(rows, key=lambda r: r[:3])[:count]]
+
+
+def examples():
+    return sorted(p.stem for p in (FOLDER.parent / "examples").glob("*.json"))
 
 
 def example(name):
     """One complete motion_keyframe request that was rendered and looked at."""
     path = FOLDER.parent / "examples" / (name+".json")
     if not _ID.fullmatch(name) or not path.is_file():
-        known = ", ".join(sorted(p.stem for p in (FOLDER.parent / "examples").glob("*.json")))
+        known = ", ".join(examples())
         recipe = "" if not any(row["id"] == name for row in recipes()) else (
             f" {name} is a recipe without a whole request: read it with motion_guide {{\"actions\": [\"{name}\"]}} and write the poses from it.")
         raise ValueError(f"No example called {name!r}.{recipe} Known: {known}")

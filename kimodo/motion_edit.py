@@ -232,6 +232,24 @@ def roll(rotations, axis):
     return half-2*np.pi*np.round(half/(2*np.pi))
 
 
+def wound(rotations, axis):
+    """The roll of one joint over time, without a jump where it passes half a turn and comes back.
+
+    A joint has no second turn. After a spin over a planted foot the roll is small again, not 360 degrees more.
+    """
+    angle = roll(rotations, axis)
+    result = angle.copy()
+    far = np.flatnonzero(np.diff(np.r_[False, np.abs(angle) > np.pi/2, False]))
+    for a, b in far.reshape(-1, 2):
+        result[a:b] = np.unwrap(angle[a:b])
+        beyond = np.abs(result[a:b]-angle[a:b]) > 1.
+        if beyond[-1]:
+            # It goes on to the other side, so from the last passage on it counts from there.
+            last = a+int(np.flatnonzero(np.diff(np.r_[False, beyond]))[-1])
+            result[last:b] = angle[last:b]
+    return result
+
+
 def pronate(lower, hand, axis, angle):
     """The same arm with that much of its wrist's roll in the forearm. Both bones lie on one axis, so nothing changes its place."""
     from scipy.spatial.transform import Rotation

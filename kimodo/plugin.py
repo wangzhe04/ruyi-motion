@@ -185,10 +185,10 @@ tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SM
     "source": FILE, "from": enum(*FORMATS), "to": enum(*FORMATS), "sourceFps": number(1, 240, "number"),
     "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL}, ["source", "to"])
 tool("kimodo_review", "Retarget video, motion.json or Kimodo NPZ with Blender. Produces .blend, review.mp4, "
-     "motion.json and report.json. At most 240 output frames. NPZ sources can be up to 9600 frames. "
-     "start and seconds select a time window, a longer clip is cut off there. Right half: the body, three quarters from the front of its first frames. "
+     "motion.json and report.json. At most 240 output frames, so 10 seconds need fps 24, which is taken if you leave fps out. NPZ sources can be up to 9600 frames. "
+     "start and seconds select a time window (frame / 30), a longer clip is cut off there. Right half: the body, three quarters from the front of its first frames. "
      "Left half of an NPZ: the skeleton from the side, left limbs cyan, right limbs orange. If the source is jobs/<id>/motion.npz of a motion_keyframe job, "
-     "both show its obstacles as boxes and its objects as a diamond at their origin, always behind the body. The film is motions/<id>/review.mp4.", {
+     "both show its obstacles as boxes, its objects as a diamond at their origin and what a hand holds as a thin bar along its points, always behind the body. The film is motions/<id>/review.mp4.", {
          "source": FILE, "seconds": number(.1, 10, "number"), "start": number(0, 3600, "number"),
          "fps": {"type": "integer", "enum": [24, 25, 30, 60]}, "sourceFps": number(1, 120, "number"),
          "rig": enum("reference", "hero", "compact"), "facing": enum("auto", "front", "back"),
@@ -396,6 +396,11 @@ def info():
                          "With studio as Ruyi workspace, use motion_search on motions and motion_build on matches.")
 
 
+def film_fps(args):
+    """A film has at most 240 frames. What is longer than 8 seconds gets fewer of them per second."""
+    return args.get("fps") or (24 if args.get("seconds", 0) > 8 else 30)
+
+
 def typed_arguments(value, schema):
     """JSON Schema accepts 3.0 as an integer. Normalize validated frame and count fields."""
     kind = schema.get("type")
@@ -431,6 +436,9 @@ def call(name, args):
     schema = TOOLS[name]["inputSchema"]
     if "craft" in schema["properties"]:
         args = checked_craft(args)
+    if name == "motion_keyframe" and isinstance(args, dict):
+        # motion_plan takes the same request. What only it reads is no mistake here.
+        args = {k: v for k, v in args.items() if k in schema["properties"] or k not in motion_plan.SCHEMA}
     try:
         validate(args, schema)
     except ValidationError as exc:
@@ -689,9 +697,16 @@ def submit(name, args, expected, job, priority="normal"):
         for path in motion_follow.sources(args):
             source(path, {".npz"})
     elif name == "kimodo_review":
-        source(args["source"], {".json", ".npz", ".mp4", ".webm"}, 128)
-        if round(args.get("seconds", 2) * args.get("fps", 30)) > 240:
-            raise ValueError("240 frame review limit")
+        path = source(args["source"], {".json", ".npz", ".mp4", ".webm"}, 128)
+        report = path.parent / "report.json"
+        if path.name == "motion.npz" and args.get("start") and report.is_file():
+            long = read(report).get("frames")
+            if type(long) is int and args["start"]*args.get("sourceFps", 30) >= long:
+                raise ValueError(f"start is in seconds and the clip has {long/args.get('sourceFps', 30):.1f} of them. "
+                                 f"Frame {args['start']:g} is start {args['start']/30:.2f}.")
+        fps = film_fps(args)
+        if round(args.get("seconds", 2) * fps) > 240:
+            raise ValueError(f"At most 240 frames: with fps {fps} a film has up to {240/fps:g} seconds. Leave fps out, or film the rest with start.")
     else:
         source(args["source"], {".npz", ".bvh", ".csv"})
     if job.parent.resolve() != HOME.resolve() / "jobs":

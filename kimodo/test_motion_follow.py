@@ -35,7 +35,7 @@ def authored(frames, poses, **more):
     args = dict(frames=frames, poses=poses, **more)
     motion_keys.validate(args, frames)
     stepped, _, sourced = motion_keys.walked(args, None, frames)
-    r, p, _, _ = keys.solve(stepped, None, frames, sourced)
+    r, p, *_ = keys.solve(stepped, None, frames, sourced)
     return np.asarray(r, float), np.asarray(p, float)
 
 

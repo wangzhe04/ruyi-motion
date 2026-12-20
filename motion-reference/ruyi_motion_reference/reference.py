@@ -222,6 +222,12 @@ def framing(xyz, fixed, yaw=None, pitch=None):
     return [float(start @ right), float(start @ up), span, yaw, pitch], root.tolist()
 
 
+def with_carried(xyz, scene):
+    """The joints and the tips of what is held, for a view that shows both. The pelvis stays the first of them."""
+    tips = np.asarray(scene.get("carried") or np.zeros((0, len(xyz), 3)), dtype=float)
+    return np.concatenate((xyz, tips.transpose(1, 0, 2)), axis=1) if len(tips) and tips.shape[1] == len(xyz) else xyz
+
+
 def pixels(xyz, view, centers=None):
     cx, cz, span = view[:3]
     yaw, pitch = (view[3], view[4]) if len(view) > 4 else (0., 0.)
@@ -288,6 +294,7 @@ def load_scene(times, rate, origin, scale):
     """Boxes and objects beside the source, where they are in every output frame and in the scale of the body.
 
     scene.npz has `corners` (boxes, frames, 8, 3) and `points` (objects, frames, 3), metres with Y up like the source.
+    `carried` may add the tips of what the hands hold, for which the picture needs room.
     """
     path = Path("scene.npz")
     if not path.is_file():
@@ -295,7 +302,9 @@ def load_scene(times, rate, origin, scale):
     require(path.stat().st_size <= 32 * 1024**2, "scene_limit")
     result = {}
     with np.load(path, allow_pickle=False) as data:
-        for key, shape in (("corners", (8, 3)), ("points", (3,))):
+        for key, shape in (("corners", (8, 3)), ("points", (3,)), ("carried", (3,))):
+            if key == "carried" and key not in data:
+                continue
             rows = data[key]
             require(rows.dtype.kind == "f" and rows.ndim == 2 + len(shape) and rows.shape[2:] == shape
                     and len(rows) <= 32 and 1 <= rows.shape[1] <= 9600 and np.isfinite(rows).all(), "scene_shape")
@@ -349,7 +358,7 @@ def extract():
     xyz = (xyz - origin) * scale
     require(abs(xyz).max() <= 100, "invalid_coordinate")
     scene = load_scene(times[:len(xyz)], rate, origin, scale) if path.suffix == ".npz" else {}
-    view, centers = framing(xyz, fixed=False, **(dict(yaw=0., pitch=0.) if images is not None else {}))
+    view, centers = framing(with_carried(xyz, scene), fixed=False, **(dict(yaw=0., pitch=0.) if images is not None else {}))
     if images is not None:
         # The video reference keeps its own camera orientation; only its
         # translation and scale follow the shared framing.
@@ -505,7 +514,7 @@ def compare():
     side = None
     if clip["source"] != "video":
         # The same skeleton from the same place says nothing. From the side it shows depth.
-        side_view, side_centers = framing(positions, fixed=False, yaw=view[3] - VIEW_TURN + math.pi / 2, pitch=VIEW_PITCH)
+        side_view, side_centers = framing(with_carried(positions, scene), fixed=False, yaw=view[3] - VIEW_TURN + math.pi / 2, pitch=VIEW_PITCH)
         side = dict(points=pixels(positions, side_view, side_centers), view=side_view, grid=grid(side_view, side_centers),
                     origins=view_origins(side_view, side_centers, len(positions)), order=depth_order(positions, side_view), scene=scene_pixels(scene, side_view, side_centers))
     confidence = np.array(clip["confidence"])

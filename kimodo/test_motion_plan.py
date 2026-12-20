@@ -56,6 +56,9 @@ class PlanTest(unittest.TestCase):
         shifted = plan([pose(0, "left", ["left-foot@ground"]), pose(10, "both", GROUND),
                         pose(20, "right", ["right-foot@ground"])])
         self.assertTrue(shifted["ready"])
+        # Both hands take a tray together while the feet stand.
+        tray = plan([pose(0, "reach", GROUND), pose(20, "hold", [*GROUND, "left-hand@tray", "right-hand@tray"])])
+        self.assertNotIn("support_jump", kinds(tray))
         moved = plan([pose(0, "a", ["left-foot@ground"]), pose(20, "b", ["left-foot@step"])])
         self.assertIn("no_support_left", kinds(moved))
 

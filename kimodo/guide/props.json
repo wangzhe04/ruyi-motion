@@ -58,9 +58,9 @@
     },
     {
       "id": "held-follows-hand",
-      "do": "手里、背上、腰间的东西用 objects[].held：写清哪个部位从第几帧带到第几帧，中间不用给它写位置，两段之间可以换手。握它的那只手写 position 和 thumb（剑尖、枪管、火把头朝哪），引擎自己配肘、前臂和手腕。接它的那一姿写 space=该物体、position [0,0,0]、thumb=它的 points。另一只手一直写在 space=该物体。开头就在手里的加 snap。",
+      "do": "手里、背上、腰间的东西用 objects[].held：写清哪个部位从第几帧带到第几帧，中间不用给它写位置，两段之间可以换手。放下时让手在那里停住（ease hold），在停住的那几帧里结束 held，手再离开，不然东西会悬在空中；要放回原处，手写 space world，position 写它原来在世界里的位置（objects 第一个 key 的 position），thumb 写它原来在世界里的朝向（竖着就是 [0,1,0]），不要照抄 space=该物体时的 [0,0,0]。握它的那只手写 position 和 thumb（剑尖、枪管、火把头朝哪），引擎自己配肘、前臂和手腕，手柄也会在拳头里斜过去 0 到 50 度，所以剑尖能和伸直的手臂接近一条线（刺击、横斩）；手枪这类握把有固定角度的写 held 的 leanDegrees 90。接它的那一姿写 space=该物体、position [0,0,0]、thumb=它的 points。另一只手一直写在 space=该物体。开头就在手里的加 snap。",
       "avoid": "用 contacts 把手钉在一个逐帧手写的物体上：位置对了，方向常常是反的。",
-      "check": "看报告里的 thumbDegrees 和 held 行；预览里带上 obstacles（object=该物体）才看得到它的形状。完整范例：motion_guide {\"example\":\"draw-sword-from-back\"}。"
+      "check": "看报告里的 thumbDegrees（东西实际指的方向差多少度）和 held 行（每一姿东西指哪、尖端在哪）；预览里手里的东西画成一根沿 points 的细条，要看真实形状就带上 obstacles（object=该物体）。完整范例：motion_guide {\"example\":\"draw-sword-from-back\"}。"
     },
     {
       "id": "hold-stable",
