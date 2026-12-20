@@ -104,7 +104,7 @@ func step() -> void:
 	for d in movers:
 		var at: Array = d[1][mini(n, d[1].size() - 1)]
 		d[0].position = Vector3(at[0], at[1], at[2])
-		d[0].rotation.y = deg_to_rad(at[3])
+		d[0].quaternion = Quaternion(at[3], at[4], at[5], at[6]).normalized()
 	if follow:
 		var id := 0
 		for b in skel.get_bone_count():

@@ -40,7 +40,7 @@ try:
             movers.append((a, a.get_actor_location(), d["path"]))
     def swing(f):
         for a, r, path in movers:
-            x, y, z, deg = path[min(f, len(path) - 1)]; rot = unreal.Rotator(0, 0, -deg)
+            x, y, z, i, j, k, w = path[min(f, len(path) - 1)]; rot = unreal.Quat(-i, -k, -j, w).rotator()  # the basis swaps two axes
             a.set_actor_location_and_rotation(v([x, y, z]) + unreal.MathLibrary.greater_greater_vector_rotator(r, rot), rot, False, False)
         for a, o, r, deg in doors:
             rot = unreal.Rotator(0, 0, -deg[min(f, len(deg) - 1)])  # Y-up right-handed to Unreal yaw

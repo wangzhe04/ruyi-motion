@@ -2,6 +2,7 @@
 
 Run it inside a bench with the Motion runtime. The request is the argument set of motion_keyframe, or one guide example,
 or {"source": "jobs/<id>/motion.npz", "frames": n, "obstacles": [...], "objects": [...]} for a finished take.
+What a hand carries and has no box of its own is drawn as a bar along its points.
 Boxes that are only there to look at go in <request>.visual.json, same shape as obstacles.
 --lens puts camera a where a video was taken: {"eye":[x,y,z], "look":[x,y,z], "fov": vertical degrees, "roll": degrees}.
 A list of such views with a "frame" each cuts from one to the next, or moves when every frame has one. It may be a file.
@@ -64,20 +65,32 @@ def ffmpeg(*args):
         sys.exit("ffmpeg: " + done.stderr[-600:])
 
 
-def scenes(args, visual, took, root, cams):
+def scenes(args, visual, took, root, cams, job):
     """The scene in the size of the imported character, the actor where the import says it stands."""
     import numpy as np
+    import engine
     import motion_keys_solve as K
-    tracks = K.object_tracks(args.get("objects", []), args["frames"])
-    origin = {o["name"]: np.array(o.get("origin", [0, 0, 0]), float) for o in args.get("objects", [])}
+    from scipy.spatial.transform import Rotation
+    things = args.get("objects", [])
+    tracks = K.object_tracks(things, args["frames"])
+    if (job / "objects.json").is_file():  # how the body carried them
+        for row in json.loads((job / "objects.json").read_text("utf8"))["objects"]:
+            tracks[row["name"]] = Rotation.from_quat(row["quaternions"]).as_matrix(), np.array(row["positions"], float)
+    origin = {o["name"]: K.home_of(o) for o in things}
     rows = [dict(r, color=r.get("color", COLORS[i % 5])) for i, r in enumerate([*args.get("obstacles", []), *visual])]
     k = 1 if "characterScale" in args else took.get("characterScale") or 1
     spot, mid = took.get("placement") or {}, (root.min(0) + root.max(0)) / 2
     size = lambda a: [round(float(x) * k, 5) for x in a]
     box = lambda r, o=0: dict(min=size(np.array(r["boxMin"]) - o), max=size(np.array(r["boxMax"]) - o), color=r["color"])
-    movers = [dict(boxes=[box(r, origin[n]) for r in rows if r.get("object") == n],
-                   path=[[*size(p), round(float(np.degrees(np.arctan2(t[0, 2], t[0, 0]))), 3)] for t, p in zip(R, P)])
+    path = lambda R, P: [[*size(p), *q] for q, p in zip(Rotation.from_matrix(R).as_quat().round(5).tolist(), P)]
+    movers = [dict(boxes=[box(r, origin[n]) for r in rows if r.get("object") == n], path=path(R, P))
               for n, (R, P) in tracks.items() if any(r.get("object") == n for r in rows)]
+    for i, o in enumerate(things):
+        if "held" in o and not any(r.get("object") == o["name"] for r in rows):
+            way, thick = engine.long_side(o), .012 if "points" in o else .035
+            stand = Rotation.align_vectors([way / np.linalg.norm(way)], [[0, 1, 0]])[0].as_matrix()
+            bar = dict(boxMin=[-thick, -.1 if "points" in o else 0, -thick], boxMax=[thick, float(np.linalg.norm(way)), thick], color=o.get("color", COLORS[(i + 3) % 5]))
+            movers.append(dict(boxes=[box(bar)], path=path(tracks[o["name"]][0] @ stand, tracks[o["name"]][1])))
     shared = dict(boxes=[box(r) for r in rows if "object" not in r], movers=movers, doors=[], target=size([mid[0], .85, mid[2]]),
                   actor=[spot.get("xMetres", 0), spot.get("zMetres", 0)], actorYaw=spot.get("yawDegrees", 0))
     return {c: dict(shared, cam=cam, camera=cam) for c, cam in cams.items()}, k
@@ -163,7 +176,7 @@ def main():
         here, there, end = dict(gd=("game/RuyiMotion", "view/godot/RuyiMotion", ".tscn"), ue=("RuyiUE/Content/RuyiMotion", "view/ue/Content/RuyiMotion", ".uasset"))[kind]
         shutil.copy(L / here / (asset + end), L / there)
         names = []
-        specs, k = scenes(args, visual, took[project], root, o.cams)
+        specs, k = scenes(args, visual, took[project], root, o.cams, path.parent)
         for c, spec in specs.items():
             spec = framed(spec, o.size, o.lens if c == "a" else None, k)
             names.append(f"{o.name}_{c}_{kind}")
