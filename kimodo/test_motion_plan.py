@@ -295,6 +295,28 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(even(equal, types=["locomotion"]))
         self.assertTrue(plan([pose(f, f"p{f}", GROUND) for f in equal])["ready"])
 
+    def test_a_walk_planned_step_by_step_is_named(self):
+        # An agent planned 16 poses with move=walk, then left move out and placed every foot by hand.
+        steps = [pose(i*8, f"step {i}", [("left", "right")[i % 2]+"-foot@ground"], pelvis=[0, .98, .35*i], move="walk") for i in range(8)]
+        told = plan(steps+[pose(80, "stands", GROUND, pelvis=[0, 1, 2.6])])
+        rows = [g for g in told["gaps"] if g["kind"] == "walk_by_pose"]
+        self.assertEqual([r["frames"] for r in rows], [[0, 56]])
+        self.assertFalse(rows[0]["must"])
+        self.assertIn("Keep `move`", told["next"])
+        short = plan([pose(0, "a", GROUND, pelvis=[0, 1, 0], move="walk"), pose(40, "bend", GROUND, pelvis=[0, 1, 1.2], move="walk"),
+                      pose(80, "b", GROUND, pelvis=[.6, 1, 2.2])])
+        self.assertNotIn("walk_by_pose", kinds(short))
+        self.assertNotIn("Keep `move`", plan([pose(0, "a", GROUND), pose(30, "b", GROUND)])["next"])
+        stairs = [pose(i*8, f"step {i}", [("left", "right")[i % 2]+f"-foot@step{i}"], pelvis=[0, 1+.17*i, .3*i], move="walk") for i in range(8)]
+        self.assertNotIn("walk_by_pose", kinds(plan(stairs)))
+        slope = [pose(i*8, f"step {i}", [("left", "right")[i % 2]+"-foot@ground"], pelvis=[0, 1+.17*i, .3*i], move="walk") for i in range(8)]
+        self.assertNotIn("walk_by_pose", kinds(plan(slope)))
+        child = [pose(i*8, f"step {i}", [("left", "right")[i % 2]+"-foot@ground"], pelvis=[0, .4, .12*i], move="walk") for i in range(5)]
+        self.assertIn("walk_by_pose", kinds(plan(child, characterScale=.4)))
+        self.assertNotIn("walk_by_pose", kinds(plan(child)))
+        march = [pose(i*8, f"step {i}", [("left", "right")[i % 2]+"-foot@ground"], pelvis=[0, 1, 0], move="walk") for i in range(8)]
+        self.assertNotIn("walk_by_pose", kinds(plan(march)))
+
     def test_walking_goes_where_the_body_faces(self):
         def walk(yaw, x, z):
             return kinds(plan([pose(0, "a", GROUND, pelvis=[0, 1, 0], yawDegrees=yaw, move="walk"),

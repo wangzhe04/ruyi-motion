@@ -392,6 +392,30 @@ def _half_squat(poses):
                     "where the knees are meant to bend, and say so in the pose name.")]
 
 
+def _footsteps(args, poses):
+    """A walk planned one footstep per pose. Agents then place every foot by hand and leave `move` out."""
+    found, i, size = [], 0, args.get("characterScale", 1.)
+    while i < len(poses):
+        j = i
+        while j+1 < len(poses) and poses[j].get("move") == "walk" and poses[j+1]["frame"]-poses[j]["frame"] <= 20:
+            j += 1
+        a, b = poses[i], poses[j]
+        # Poses on both feet are places on the way, not steps. Stairs and marching on the spot need their poses.
+        feet = [t for p in poses[i:j+1] for t in p["support"] if "-foot" in t]
+        goes = ("pelvis" in a and "pelvis" in b and math.dist(a["pelvis"][::2], b["pelvis"][::2]) > .8*size
+                and abs(a["pelvis"][1]-b["pelvis"][1]) < .1*size)
+        if (j-i >= 4 and goes and all(t.partition("@")[2] in ("", "ground") for t in feet)
+                and 2*sum(len(_supports(p) & {"left-foot", "right-foot"}) == 1 for p in poses[i:j+1]) >= j-i):
+            found.append(dict(
+                kind="walk_by_pose", between=[a["name"], b["name"]], frames=[a["frame"], b["frame"]], must=False, suggestedFrame=None,
+                why=f"The {j-i+1} poses in frames {a['frame']} to {b['frame']} go through one walk step by step. move=walk places the steps, lifts the "
+                    "heels and swings the free arms by itself.",
+                do=f"Keep '{a['name']}' with move=walk and '{b['name']}', drop the poses between them unless the path bends, the body "
+                   "stops or a hand does something there. In motion_keyframe keep move=walk and give no feet for it."))
+        i = max(j, i+1)
+    return found
+
+
 _PUSH = re.compile(r"蹬|伸直|伸展|踮|push|extend|straighten|tiptoe", re.I)
 _SINK = re.compile(r"缓冲|下沉|吸收|蹲|absorb|sink|crouch", re.I)
 
@@ -553,7 +577,7 @@ def plan(args):
     validate(args)
     gaps = [row for i, (a, b) in enumerate(zip(poses, poses[1:])) for row in _pair(
         a, b, i+2 < len(poses) and _onward(b, poses[i+2]), any(
-            f["startFrame"] < b["frame"] and a["frame"] < f["endFrame"] for f in _flights(args)), "base" in args)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_types(args, poses)+_jumps(args, poses)+_even(args, poses)+_half_squat([dict(p, pelvis=[v/args.get("characterScale", 1.) for v in p["pelvis"]]) if "pelvis" in p else p for p in poses])
+            f["startFrame"] < b["frame"] and a["frame"] < f["endFrame"] for f in _flights(args)), "base" in args)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_footsteps(args, poses)+_types(args, poses)+_jumps(args, poses)+_even(args, poses)+_half_squat([dict(p, pelvis=[v/args.get("characterScale", 1.) for v in p["pelvis"]]) if "pelvis" in p else p for p in poses])
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))
@@ -566,6 +590,7 @@ def plan(args):
                          do="Give the slow parts their time, or say that it is hurried on purpose."))
     must = sum(row["must"] for row in gaps)
     method, holds = _method(args, poses, gaps), _windows(poses)
+    walks = any(p.get("move") in ("walk", "turn") for p in poses)
     return dict(schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
                 recipes=[dict(id=r["id"], title=r["title"], frames=r["frames"]) for r in known],
                 method=method, read=_read(args, poses, method, gaps), accept={t: ACCEPT[t] for t in args.get("types", ())},
@@ -573,4 +598,5 @@ def plan(args):
                 next=("Add the missing poses and call motion_plan again before making anything." if must else
                       "Take `poses`, fill in spine, head, hands and feet where they are missing and call motion_keyframe. "
                       "`contacts` are the windows in which a hand stays on an object: pass those whose object you give "
-                      "in `objects`."))
+                      "in `objects`."+(" Keep `move`: motion_keyframe places the footsteps of walk and turn and swings the free arms, "
+                                       "so those poses need no feet." if walks else "")))

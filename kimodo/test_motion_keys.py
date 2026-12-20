@@ -1626,6 +1626,37 @@ class ContractTests(KeyTests):
         self.assertNotIn("shoots", text)
         self.assertNotIn("arms hang", text)
 
+    def test_a_walk_placed_by_hand_is_offered_to_the_engine(self):
+        def walk(count, turn=0., rise=0.):
+            poses, at = [], dict(left=0., right=0.)
+            for i in range(count+1):
+                side = ("left", "right")[i % 2]
+                poses.append(dict(frame=i*14, pelvis=dict(position=[0, .97+rise*i, .33*i], yawDegrees=turn), **{s+"Foot": dict(position=[x, rise*max(i-1, 0), at[s]]) for s, x in (("left", .1), ("right", -.1))}))
+                poses.append(dict(frame=i*14+7, pelvis=dict(position=[0, .98+rise*i, .33*i+.16], yawDegrees=turn), **{side+"Foot": dict(position=[.1 if side == "left" else -.1, .1, at[side]+.33])}))
+                at[side] = .33*(i+1)
+            return " ".join(self.author(frames=poses[-2]["frame"]+1, poses=poses[:-1])[0]["keys"]["warnings"])
+        self.assertRegex(walk(6), r"\d footsteps in frames \d+ to \d+ were placed by hand over \d\.\d m\. move=walk")
+        self.assertNotIn("placed by hand", walk(2))
+        self.assertNotIn("placed by hand", walk(6, turn=80.))
+        self.assertNotIn("placed by hand", walk(6, rise=.05))
+        own = [dict(frame=0, move="walk", pelvis=dict(position=[0, .98, 0])), dict(frame=89, pelvis=dict(position=[0, .98, 2.4]))]
+        self.assertNotIn("placed by hand", " ".join(self.author(frames=90, poses=own)[0]["keys"]["warnings"]))
+
+    def test_a_walk_on_bent_knees_is_named(self):
+        def told(height, size=1., after=.99, ground=0.):
+            poses = [dict(frame=0, move="walk", pelvis=dict(position=[0, ground+height*size, 0])),
+                     dict(frame=60, pelvis=dict(position=[0, ground+height*size, 1.6*size])),
+                     dict(frame=75, pelvis=dict(position=[0, ground+after*size, 1.6*size])),
+                     dict(frame=199, pelvis=dict(position=[0, ground+after*size, 1.62*size]))]
+            return " ".join(self.author(frames=200, poses=poses, characterScale=size, groundMetres=ground)[0]["keys"]["warnings"])
+        self.assertRegex(told(.955), r"walk in frames 0 to 60 is done on bent knees \(\d\d degrees.* Write 1\.00 m")
+        self.assertIn("Write 1.12 m", told(.955, 1.12, ground=.3))
+        self.assertNotIn("bent knees", told(1.))
+        self.assertNotIn("bent knees", told(.84))
+        self.assertNotIn("bent knees", told(.84, 1.12, ground=2.))
+        # The whole take is low: one note is enough.
+        self.assertNotIn("bent knees", told(.95, after=.95))
+
     def test_receipt_cannot_claim_targets_the_file_misses(self):
         args = dict(frames=30, poses=[{"frame": 0, "leftHand": {"position": [.3, 1.1, .4]}}],
                     contacts=[dict(joint="left-foot", startFrame=0, endFrame=30)])

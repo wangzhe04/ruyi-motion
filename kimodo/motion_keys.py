@@ -525,6 +525,11 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None):
     warnings = warnings+sunk+bodily
     keys["reviewFrames"] = sorted({*keys["reviewFrames"], *peaks, *spots, *low, *odd})
     notes, beat = motion_readback.acting(tracks, sk, **sized(motion_readback.acting, args))
+    if base is None:
+        notes = motion_readback.by_hand(tracks, sk, planned=planned, **sized(motion_readback.by_hand, args))+notes
+    if not any("never stands up" in text for text in notes):
+        notes = notes+motion_readback.crouched(tracks, sk, planned=planned, ground=asked.get("groundMetres", 0.),
+                                               **sized(motion_readback.crouched, args))
     notes = notes+motion_readback.jumps(tracks, sk, asked, **sized(motion_readback.jumps, asked))
     if beat:
         keys["rhythm"] = beat

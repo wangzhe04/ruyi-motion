@@ -676,6 +676,53 @@ def steps(tracks, sk):
     return sorted(rows, key=lambda row: row["startFrame"])
 
 
+def by_hand(tracks, sk, *, planned=(), scale=1.):
+    """A whole walk whose every footstep the author placed: right to do for a dance, a lot of work for a walk."""
+    import numpy as np
+    hips, walk, best = tracks["posed_joints"][:, list(sk.bone_order_names).index("Hips")][:, [0, 2]], [], []
+    for row in steps(tracks, sk):
+        if any(a < row["endFrame"] and row["startFrame"] < b for a, b in planned):
+            continue
+        if walk and (row["side"] == walk[-1]["side"] or row["startFrame"]-walk[-1]["endFrame"] > 12):
+            walk = []
+        walk = [*walk, row]
+        best = max(best, walk, key=len)
+    if len(best) < 4:
+        return []
+    a, b = best[0]["startFrame"], best[-1]["endFrame"]
+    path = hips[a:b+1]
+    gone = np.linalg.norm(path[-1]-path[0])
+    if gone < 1. or gone < .9*np.linalg.norm(np.diff(path, axis=0), axis=1).sum():
+        return []
+    # Straight on or straight back, on level ground.
+    front = tracks["global_rot_mats"][a:b+1, 0][:, [0, 2], 2].sum(axis=0)
+    foot = tracks["posed_joints"][:, list(sk.bone_order_names).index("LeftFoot"), 1]
+    if abs(front @ (path[-1]-path[0])) < .8*gone*np.linalg.norm(front) or abs(foot[b]-foot[a]) > .08:
+        return []
+    return [f"{len(best)} footsteps in frames {a} to {b} were placed by hand over {gone*scale:.1f} m. move=walk on the pose at the start of "
+            "the walk places them, rolls the feet and swings the free arms: keep that pose and the one where the walk ends, "
+            "and drop the poses and feet between them unless the path bends or a hand does something there. Keep your own feet "
+            "where exact spots matter, as in a dance."]
+
+
+def crouched(tracks, sk, *, planned=(), ground=0., scale=1.):
+    """A planned walk whose pelvis is a few centimetres low. At 1.0 m the straighter knee bends 18 degrees, at 0.955 already 40."""
+    import numpy as np
+    names, xyz = list(sk.bone_order_names), tracks["posed_joints"]
+    for a, b in planned:
+        hips = xyz[a:b+1, names.index("Hips")]
+        # Lower than this is meant: sneaking, pushing, carrying something heavy.
+        if b-a < 20 or np.linalg.norm(hips[-1, [0, 2]]-hips[0, [0, 2]]) < .6 or not .91 <= np.median(hips[:, 1])-ground/scale:
+            continue
+        knee = np.median([min(_bend(*(xyz[f, names.index(side+part)] for part in ("Leg", "Shin", "Foot"))) for side in ("Left", "Right"))
+                          for f in range(a, min(b+1, len(xyz)), 2)])
+        if knee > 33:
+            return [f"The walk in frames {a} to {b} is done on bent knees ({knee:.0f} degrees in the straighter one, people have 5 to 20), "
+                    f"because the pelvis is low. Write {scale:.2f} m above the floor for the pelvis at both ends of the walk: the engine lowers it in "
+                    "each step by itself. Keep it only for sneaking or a heavy load."]
+    return []
+
+
 def striding(tracks, sk, *, scale=1., limit=2):
     """Steps placed by hand that do not look like steps. In 113 takes none that a person approved has one of these."""
     import numpy as np
