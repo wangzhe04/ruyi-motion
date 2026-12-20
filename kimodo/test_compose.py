@@ -6,12 +6,19 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from scipy.spatial.transform import Rotation
+from jsonschema import ValidationError
+from scipy.spatial.transform import Rotation, Slerp
 
 import compose
+import engine
 import install
+import motion_hyperlink
+import motion_keys
+import motion_keys_solve as solver
 import plugin
 import unreal_import as ue
+
+SK = compose.skeleton(77)
 
 
 def idle(count, n=77):
@@ -108,6 +115,260 @@ class MotionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "motion-reference"):
                 install.register()
         self.assertFalse((self.root / "kimodo.json").exists())
+
+
+def planted_foot(frames=61):
+    """A clip in which the left foot stands on one point while the hip swings over it. The foot is planted exactly."""
+    sk = compose.skeleton(77)
+    rest = sk.neutral_joints.numpy()
+    leg, foot = rest[69]-rest[67], np.array([.1, .08, 0.])
+    swing = Rotation.from_rotvec(np.stack([.5*np.sin(np.arange(frames)*np.pi/30), 0*np.arange(frames), 0*np.arange(frames)], -1)).as_matrix()
+    r = np.tile(np.eye(3), (frames, 77, 1, 1))
+    r[:, 67], r[:, 69] = swing, swing.transpose(0, 2, 1)
+    return r, foot-(rest[67]-rest[0])-np.einsum("nij,j->ni", swing, leg), foot
+
+
+class SpeedTests(unittest.TestCase):
+    setUp, clip, run_job = MotionTests.setUp, MotionTests.clip, MotionTests.run_job
+
+    def moving(self, frames=61, name="inbox/a.npz"):
+        r, p = idle(frames)
+        r[:, 12] = Rotation.from_euler("x", np.linspace(0, 80, frames)[:, None], degrees=True).as_matrix()
+        r[:, 16] = Rotation.from_euler("y", np.linspace(0, 40, frames)[:, None]**1.2, degrees=True).as_matrix()
+        p[:, 2] = np.linspace(0, 1.5, frames)**2
+        np.savez(self.root / name, local_rot_mats=r, root_positions=p)
+        return dict(source=name), r, p
+
+    def saved(self):
+        with np.load(self.root / "motion.npz") as data:
+            return {key: data[key] for key in data.files}
+
+    def test_frames_and_exact_sample_times(self):
+        clip, r, p = self.moving()
+        for speed in (.25, .8, 1.2, 1.5, 4):
+            report = self.run_job([dict(clip, speed=speed)])
+            count = round(60/speed)+1
+            self.assertEqual((report["frames"], report["clips"][0]["frames"], report["clips"][0]["speed"]), (count, count, speed))
+            out = self.saved()
+            self.assertTrue(all(len(value) == count for value in out.values()))
+            at = np.minimum(np.arange(count)*speed, 60)
+            first = np.floor(at).astype(int)
+            wanted = Rotation.from_matrix(r[first, 12]).as_rotvec()
+            step = np.minimum(first+1, 60)
+            for k in range(count):
+                slerp = Slerp([0, 1], Rotation.from_matrix(np.stack((r[first[k], 12], r[step[k], 12]))))
+                np.testing.assert_allclose(out["local_rot_mats"][k, 12], slerp(at[k]-first[k]).as_matrix(), atol=2e-6)
+            np.testing.assert_allclose(out["root_positions"][:, 2], np.interp(at, np.arange(61), p[:, 2]), atol=2e-6)
+            self.assertEqual(wanted.shape, (count, 3))
+        for speed in (.2, 4.5, "2", True):
+            with self.assertRaisesRegex(ValueError, "speed"):
+                self.run_job([dict(clip, speed=speed)])
+        with self.assertRaisesRegex(ValueError, "Change speed"):
+            self.run_job([dict(clip, endFrame=6, speed=4)])
+
+    def test_speed_one_is_the_same_as_no_speed(self):
+        clip, _, _ = self.moving()
+        for extra in (dict(), dict(startFrame=5, endFrame=40), dict(sourceFps=60.)):
+            plain = self.run_job([dict(clip, **extra)])
+            before = self.saved()
+            same = self.run_job([dict(clip, speed=1, **extra)])
+            after = self.saved()
+            self.assertEqual(plain, same)
+            self.assertTrue(all(np.array_equal(before[key], after[key]) for key in before))
+
+    def test_works_with_selection_clips_and_transitions(self):
+        a, _, _ = self.moving(61, "inbox/a.npz")
+        b, _, _ = self.moving(41, "inbox/b.npz")
+        report = self.run_job([dict(a, startFrame=10, endFrame=51, speed=2), dict(b, speed=.5, blendFrames=6)])
+        # 41 frames at speed 2 are 21, 41 frames at speed .5 are 81, and 6 frames are shared.
+        self.assertEqual([c["frames"] for c in report["clips"]], [21, 81])
+        self.assertEqual((report["frames"], report["seams"][0]["startFrame"]), (96, 15))
+        self.assertEqual(motion_hyperlink.timeline(report)["ranges"][1]["speed"], .5)
+        self.assertEqual(motion_hyperlink.timeline(report)["ranges"][0]["speed"], 2)
+        # A resampled clip is cut first and retimed second: 60 fps frames 20..60 are 41 frames at 30 fps.
+        report = self.run_job([dict(a, startFrame=20, endFrame=61, sourceFps=60., speed=2)])
+        self.assertEqual(report["frames"], round(20/2)+1)
+        with self.assertRaisesRegex(ValueError, "Search first"):
+            self.run_job([dict(a, speed=2)], loopMode="travel", searchFrames=3)
+
+    def test_planted_foot_stays_planted(self):
+        r, p, foot = planted_foot()
+        np.savez(self.root / "inbox/plant.npz", local_rot_mats=r, root_positions=p)
+        for speed in (1, 1.3, 2.5):
+            self.run_job([dict(source="inbox/plant.npz", speed=speed)])
+            out = self.saved()
+            # The foot is at one point in the source. A straight resample may bend the arc a little, never slide it.
+            self.assertLess(np.abs(out["posed_joints"][:, 69]-foot).max(), .001)
+            self.assertLess(np.abs(out["posed_joints"][:, 70]-out["posed_joints"][0, 70]).max(), .001)
+            self.assertTrue(out["foot_contacts"][:, :2].all())
+
+    def test_what_is_written_in_source_frames_follows_the_speed(self):
+        status = dict(result=dict(hands=[dict(joint="left-hand", startFrame=30, endFrame=51)]))
+        (self.root / "jobs" / "timed").mkdir(parents=True)
+        (self.root / "jobs" / "timed" / "status.json").write_text("{}", "utf8")
+        clip = dict(source="jobs/timed/motion.npz", startFrame=10, endFrame=90, sourceFps=30., speed=2, frames=41)
+        with patch.object(motion_hyperlink, "checked_status", return_value=status):
+            row, = compose.carried_hands({}, [clip], [], 41)
+            slow, = compose.carried_hands({}, [dict(clip, speed=.5, frames=161)], [], 161)
+        # Output frame k shows source frame 10+2k: 30 is first reached at 10 and 50 is last reached before 20.
+        self.assertEqual((row["startFrame"], row["endFrame"]), (10, 21))
+        self.assertEqual((slow["startFrame"], slow["endFrame"]), (40, 82))
+        with self.assertRaisesRegex(ValidationError, "maximum of 4"):
+            plugin.call("motion_compose", dict(clips=[dict(source="inbox/a.npz", speed=9)]))
+
+    def test_time_map_refuses_speed_and_says_why(self):
+        from motion_time_map import validate
+        args = dict(clips=[dict(source="inbox/a.npz", speed=2)], timeMap=dict(startFrame=0, endFrame=30, keys=[dict(frame=10, sourceFrame=5)]),
+                    groundMetres=0.)
+        with self.assertRaisesRegex(ValueError, "use speed in a separate"):
+            validate(args)
+
+
+FEET = ["left-foot@ground", "right-foot@ground"]
+
+
+class CarriedThingTests(unittest.TestCase):
+    """A key-pose job's sword (chest, then right hand, then in the air) and crate (in the world) go on into composed jobs."""
+    clip = MotionTests.clip
+
+    def setUp(self):
+        MotionTests.setUp(self)
+        self.enterContext(patch.object(engine, "HOME", self.root))
+
+    def keyed(self, travel=False):
+        grip = lambda at, way, **kw: dict(position=at, thumb=way, fingers="grip", **kw)  # noqa: E731
+        sword = dict(name="sword", points=[0, 1, 0], axis=[0, 0, 1], keys=[dict(frame=0, position=[-.17, 1.62, -.17], degrees=205)],
+                     held=[dict(joint="chest", startFrame=0, endFrame=26), dict(joint="right-hand", startFrame=26, endFrame=80)])
+        crate = dict(name="crate", origin=[1, 0, 1], keys=[dict(frame=0, position=[1, 0, 1], degrees=0)])
+        poses = [dict(frame=0, support=FEET),
+                 dict(frame=26, support=FEET, pelvis=dict(yawDegrees=20), rightHand=grip((0, 0, 0), [0, 1, 0], space="sword")),
+                 dict(frame=54, support=FEET, rightHand=grip((-.2, 1.2, .36), [.1, .9, .35]), leftHand=grip((0, -.13, 0), [0, 1, 0], space="sword")),
+                 dict(frame=76, support=FEET, rightHand=grip((-.05, 1.1, .36), [0, .8, .6]), leftHand=grip((0, -.13, 0), [0, 1, 0], space="sword")),
+                 dict(frame=99, support=FEET, rightHand=dict(relax=True), leftHand=dict(relax=True))]
+        if travel:
+            poses[0], poses[-1] = dict(frame=0, pelvis=dict(position=[0, .95, 0])), dict(frame=99, pelvis=dict(position=[0, .95, 1.2]))
+        schema = plugin.TOOLS["motion_keyframe"]["inputSchema"]
+        args = plugin.typed_arguments(dict(frames=100, characterScale=1., objects=[sword, crate], poses=poses), schema)
+        motion_keys.validate(args)
+        job = self.root / "jobs" / f"{1+travel:032x}"
+        job.mkdir(parents=True)
+        motion_keys.keyframe(job, args, lambda stage: None)
+        plugin.save(job / "request.json", dict(name="motion_keyframe", args=args))
+        return f"jobs/{job.name}/motion.npz"
+
+    def compose(self, clips, **options):
+        self.out = self.root / "jobs" / f"{9+len(list((self.root / 'jobs').iterdir())):032x}"
+        self.out.mkdir()
+        report = compose.compose(self.out, dict(clips=clips, blender=False, unreal=False, **options), lambda stage: None)
+        plugin.save(self.out / "request.json", dict(name="motion_compose", args=dict(clips=clips)))
+        return report
+
+    def in_hand(self, folder, name, joint, frames):
+        """The thing in the frame of the hand: where its origin is and how it is turned."""
+        hand, at = solver.carried_by(solver.replay(engine.arrays(folder / "motion.npz"), SK), SK)(joint)
+        row = next(o for o in engine.read(folder / "objects.json")["objects"] if o["name"] == name)
+        turned, put = Rotation.from_quat(row["quaternions"]).as_matrix(), np.array(row["positions"])
+        return (np.einsum("nji,nj->ni", hand, put-at)[frames], np.einsum("nji,njk->nik", hand, turned)[frames])
+
+    def test_a_thing_in_the_hand_stays_in_that_hand_through_speed_cut_and_loop(self):
+        name = self.keyed()
+        source = self.root / name
+        for options in (dict(speed=1.25, startFrame=10, endFrame=91), dict(speed=.5), dict(speed=1)):
+            report = self.compose([dict(source=name, **options)])
+            self.assertEqual(report["objects"][0]["name"], "sword")
+            self.assertIn("objects.json", list(motion_hyperlink.outputs("motion_compose", {}, report)))
+            speed, first = options.get("speed", 1), options.get("startFrame", 0)
+            # Output frames that show exactly one source frame while the right hand holds the sword.
+            t = np.array([k for k in range(report["frames"]) if abs(first+k*speed-round(first+k*speed)) < 1e-9 and 28 <= round(first+k*speed) < 78])
+            self.assertGreaterEqual(len(t), 10)
+            s = np.round(first+t*speed).astype(int)
+            (op, orot), (sp, srot) = (self.in_hand(self.out, "sword", "right-hand", t), self.in_hand(source.parent, "sword", "right-hand", s))
+            self.assertLess(np.linalg.norm(op-sp, axis=1).max(), .002)
+            angle = Rotation.from_matrix(np.einsum("nji,njk->nik", orot, srot)).magnitude()
+            self.assertLess(np.degrees(angle).max(), 1.)
+            self.assertNotIn("warnings", report)
+        # A loop changes the body to close it. The sword keeps its place in the hand.
+        report = self.compose([dict(source=name)], loopMode="travel")
+        t = np.arange(28, 78)
+        (op, orot), (sp, srot) = self.in_hand(self.out, "sword", "right-hand", t), self.in_hand(source.parent, "sword", "right-hand", t)
+        self.assertLess(np.linalg.norm(op-sp, axis=1).max(), .002)
+        self.assertLess(np.degrees(Rotation.from_matrix(np.einsum("nji,njk->nik", orot, srot)).magnitude()).max(), 1.)
+
+    def test_things_in_the_world_stay_while_the_body_does_and_a_warning_says_when_not(self):
+        name = self.keyed()
+        report = self.compose([dict(source=name, startFrame=20, endFrame=100)])
+        saved = engine.read(self.out / "objects.json")
+        crate = next(o for o in saved["objects"] if o["name"] == "crate")
+        np.testing.assert_allclose(crate["positions"], [[1, 0, 1]]*80, atol=1e-6)
+        self.assertNotIn("warnings", report)
+        moving = self.keyed(travel=True)
+        report = self.compose([dict(source=moving)], loopMode="inPlace")
+        self.assertEqual(len(report["warnings"]), 1)
+        self.assertRegex(report["warnings"][0], "crate stands in the world .* place it again with scene")
+        self.assertEqual(saved["objects"][0]["name"], "sword")
+        self.assertEqual([o["name"] for o in engine.read(self.out / "objects.json")["objects"]], ["sword", "crate"])
+
+    def test_clips_with_their_own_things_and_a_foreign_clip(self):
+        name = self.keyed()
+        plain = self.clip(77, 30)
+        report = self.compose([dict(source=name, endFrame=60), dict(source=name, startFrame=40), plain], blendFrames=8)
+        saved = engine.read(self.out / "objects.json")
+        names = [o["name"] for o in saved["objects"]]
+        # The hand has the sword on both sides of the seam and the crate did not move, so there is one of each.
+        self.assertEqual(names, ["sword", "crate"])
+        sword, crate = saved["objects"]
+        second = report["seams"][0]["startFrame"]+report["seams"][0]["frames"]//2
+        own = report["seams"][1]["startFrame"]+report["seams"][1]["frames"]//2
+        self.assertEqual((sword["ownFrames"], crate["ownFrames"]), ([0, own], [0, own]))
+        self.assertEqual([h["joint"] for h in sword["held"]], ["chest", "right-hand"])
+        self.assertEqual(len([w for w in report["warnings"] if "belong to a part of the motion" in w]), 1)
+        # In the second clip it is held where the source holds it.
+        inside = np.arange(second+4, second+30)
+        (op, _), (sp, _) = (self.in_hand(self.out, "sword", "right-hand", inside),
+                            self.in_hand((self.root / name).parent, "sword", "right-hand", inside-report["seams"][0]["startFrame"]+40))
+        self.assertLess(np.linalg.norm(op-sp, axis=1).max(), .002)
+        # In the hand at the end of one clip and on the back at the start of the next: that is another sword.
+        report = self.compose([dict(source=name, endFrame=60), dict(source=name)], blendFrames=8)
+        rows = {row["name"]: row for row in engine.read(self.out / "objects.json")["objects"]}
+        # The second clip is turned to the heading of the first one, and its crate with it.
+        self.assertEqual(list(rows), ["sword", "crate", "sword-2", "crate-2"])
+        self.assertEqual(rows["sword-2"]["ownFrames"][0], rows["sword"]["ownFrames"][1])
+        self.assertEqual([r["clip"] for r in report["objects"]], [1, 1, 2, 2])
+        # Another body in front of the clip changes its frames and not its things.
+        report = self.compose([self.clip(22, 30), dict(source=name)])
+        self.assertEqual([r["frames"] for r in report["objects"]][:1], [[report["seams"][0]["startFrame"]+report["seams"][0]["frames"]//2, report["frames"]]])
+
+    def test_a_composed_job_hands_its_things_on(self):
+        name = self.keyed()
+        self.compose([dict(source=name, speed=1.25)])
+        once = self.out
+        held = engine.read(once / "objects.json")["objects"][0]["held"]
+        for options in (dict(), dict(loopMode="inPlace")):
+            self.compose([dict(source=f"jobs/{once.name}/motion.npz")], **options)
+            saved = engine.read(self.out / "objects.json")
+            self.assertEqual(saved["objects"][0]["held"], held)                  # No hold gets shorter on the way.
+            t = np.arange(held[1]["startFrame"], held[1]["endFrame"])
+            (op, _), (sp, _) = self.in_hand(self.out, "sword", "right-hand", t), self.in_hand(once, "sword", "right-hand", t)
+            self.assertLess(np.linalg.norm(op-sp, axis=1).max(), .002)
+
+    def test_a_damaged_file_costs_the_things_and_not_the_motion(self):
+        name = self.keyed()
+        file = (self.root / name).with_name("objects.json")
+        for text in (file.read_text("utf8")[:400], json.dumps(dict(objects=[dict(name="sword", positions=[[0, 0, 0]])]))):
+            file.write_text(text, "utf8")
+            report = self.compose([dict(source=name)])
+            self.assertRegex(report["warnings"][0], "things of clip 1 were left out because .*objects.json is damaged")
+            self.assertTrue((self.out / "motion.npz").is_file())
+            self.assertNotIn("objects", report)
+
+    def test_the_review_can_draw_the_things_of_a_composed_job(self):
+        name = self.keyed()
+        report = self.compose([dict(source=name, speed=2)])
+        scene = engine.review_scene(f"jobs/{self.out.name}/motion.npz", report["frames"])
+        self.assertEqual((scene["points"].shape, scene["corners"].shape, scene["carried"].shape),
+                         ((2, report["frames"], 3), (1, report["frames"], 8, 3), (1, report["frames"], 3)))
+        saved = engine.read(self.out / "objects.json")
+        np.testing.assert_allclose(scene["points"][0], saved["objects"][0]["positions"], atol=1e-9)
 
 
 if __name__ == "__main__":

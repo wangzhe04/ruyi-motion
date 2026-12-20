@@ -144,7 +144,7 @@ class WorkerTiming(unittest.TestCase):
         def review(job, source, args):
             folder = self.home / "motions" / job.name
             folder.mkdir(parents=True)
-            for file in ("review.mp4", "motion.json", "report.json", "animation.blend"):
+            for file in ("review.mp4", "sheet.png", "motion.json", "report.json", "animation.blend"):
                 (folder / file).write_text("test")
             return dict(frameCount=10, fps=30, sourceSha256=link.sha256(source))
         with patch.object(engine, "review", review):

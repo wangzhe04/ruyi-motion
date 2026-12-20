@@ -1,6 +1,7 @@
 """Ruyi Motion Engine. stdio stays light. Each heavy operation runs in a private directory."""
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -188,12 +189,18 @@ tool("kimodo_review", "Retarget video, motion.json or Kimodo NPZ with Blender. P
      "motion.json and report.json. At most 240 output frames, so 10 seconds need fps 24, which is taken if you leave fps out. NPZ sources can be up to 9600 frames. "
      "start and seconds select a time window (frame / 30), a longer clip is cut off there. Right half: the body, three quarters from the front of its first frames. "
      "Left half of an NPZ: the skeleton from the side, left limbs cyan, right limbs orange. If the source is jobs/<id>/motion.npz of a motion_keyframe job, "
-     "both show its obstacles as boxes, its objects as a diamond at their origin and what a hand holds as a thin bar along its points, always behind the body. The film is motions/<id>/review.mp4.", {
+     "both show its obstacles as boxes, its objects as a ringed diamond at their origin and what a hand holds as a thin bar along its points, always behind the body. The film is motions/<id>/review.mp4. "
+     "Next to it is sheet.png, named as an artifact of the job: 12 frames spread over the film in a grid, each with its source frame number (frame 0 first, at 30 fps), "
+     "both halves in every cell. It is for agents that cannot open a video. frames: up to 16 source frames to show instead, as the solver's report names them. A frame outside the film is refused with the valid range. "
+     "view picks where the body half looks from: front (default, three quarters), side, back, top, or follow, which goes round with the body's heading, smoothed, so a turn does not hide the hands. "
+     "The skeleton half then looks from another side (from the front for view side). view does not apply to video sources.", {
          "source": FILE, "seconds": number(.1, 10, "number"), "start": number(0, 3600, "number"),
          "fps": {"type": "integer", "enum": [24, 25, 30, 60]}, "sourceFps": number(1, 120, "number"),
          "rig": enum("reference", "hero", "compact"), "facing": enum("auto", "front", "back"),
          "description": string("Label"), "passes": number(0, 3), "step": number(1, 60),
-         "focusSeconds": number(0, 10, "number")}, ["source"])
+         "focusSeconds": number(0, 10, "number"), "view": enum("front", "side", "back", "top", "follow"),
+         "frames": dict(type="array", items=number(0, 10000000), minItems=1, maxItems=16,
+                        description="Source frames for sheet.png instead of an even spread.")}, ["source"])
 tool("kimodo_score", "Rank SOMA NPZ samples by cosine similarity to an English prompt using local TMR. Poll status.",
      {"text": string("One motion description"), "motions": array(FILE, 32),
       "device": enum("auto", "cuda", "cpu")}, ["text", "motions"])
@@ -221,7 +228,10 @@ tool("motion_analyze", "Measure a Kimodo NPZ without changing it. CPU only. Opti
                         properties={k: number(0, upper, "number") for k, upper in LIMITS.items()})}, ["source"])
 tool("motion_loop", "Create a 30 fps loop from one Kimodo NPZ. Matches endpoint poses and velocities. "
      "Includes one terminal closure key. inPlace removes horizontal drift. travel keeps it. "
-     "Optional source window search at 30 fps only. Poll kimodo_status.", {
+     "Optional source window search at 30 fps only. The last frame of the source window must not repeat the first: "
+     "if it does, the loop plays that pose twice, and the report's periodFrames is one frame shorter than the "
+     "window. End the window one frame before the repeat, or use searchFrames. A key-pose job's held things "
+     "go on into the loop (objects.json). Poll kimodo_status.", {
          **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND,
          "scene": SCENE, "repairScene": REPAIR_SCENE,
          "repair": REPAIR, "lockFeet": FOOT_LOCK,
@@ -231,10 +241,14 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
      "over 15-point motion.json from kimodo_review (video pose estimate). One clip exports, 2+ crossfade "
      "with quaternion blending. Source frames zero-based, endFrame exclusive. Output motion.npz at 30 fps, "
      "full.blend and source.fbx. For native assets use motion_editor_import after local authorization. "
-     "G1 only combines with G1, without UE. Poll kimodo_status.", {
+     "G1 only combines with G1, without UE. A clip's speed (0.25 to 4, 1.2 is 20 % faster) retimes the whole selected "
+     "clip and the output has round((frames-1)/speed)+1 frames. A timeMap cannot shorten a clip. Things held in a hand "
+     "by a motion_keyframe job go on into objects.json. Check result.warnings. Poll kimodo_status.", {
          "clips": array(dict(type="object", properties={
              "source": FILE, "startFrame": number(0, 9599), "endFrame": number(3, 9600),
              "sourceFps": number(1, 240, "number"),
+             "speed": dict(number(.25, 4, "number"), description="Playback speed of this clip after startFrame and endFrame. "
+                           "Not with timeMap. Frames you write in targets, scene and craft count in the output."),
              "blendFrames": dict(number(3, 120), description="Override overlap into this clip after resampling.")},
              required=["source"], additionalProperties=False), 24),
          "blendFrames": number(3, 120), "alignHeading": BOOL, "stabilizeFeet": BOOL,
@@ -344,8 +358,9 @@ tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["
 PROJECT = {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}
 if rlink.planner():
     import motion_plan
-    tool("motion_plan", "Read-only, immediate. Call FIRST for any action with objects, furniture, vehicles, partners, "
-         "changing supports or a strong accent. Give the planned key poses including those in between. Returns the missing "
+    tool("motion_plan", "Read-only, immediate. Call FIRST, with your own draft of the key poses, for any action with objects, furniture, "
+         "vehicles, partners, changing supports or a strong accent. A draft is frame, name, support and pelvis of each pose, also of those in "
+         "between, and motion_guide has ready ones. Returns the missing "
          "poses, the recommended method and what to accept.",
          motion_plan.SCHEMA, ["poses"])
     tool("motion_guide", "Read-only, immediate. actions: editable key-pose recipes with real durations for everyday actions. "
@@ -399,6 +414,22 @@ def info():
 def film_fps(args):
     """A film has at most 240 frames. What is longer than 8 seconds gets fewer of them per second."""
     return args.get("fps") or (24 if args.get("seconds", 0) > 8 else 30)
+
+
+def review_window(args, count):
+    """First and last source frame a review of a clip of `count` frames shows."""
+    fps, rate, start = film_fps(args), args.get("sourceFps", 30), args.get("start", 0)
+    seconds = args.get("seconds", min(8, 240 / fps))
+    shown = sum(1 for k in range(round(fps * seconds)) if (start + k / fps) * rate < count)
+    return math.ceil(start * rate - 1e-6), math.floor((start + max(0, shown - 1) / fps) * rate + 1e-6)
+
+
+def check_sheet_frames(args, count):
+    first, last = review_window(args, count)
+    for n in args.get("frames", ()):
+        if not first <= n <= last:
+            raise ValueError(f"Frame {n} is not in the film. It shows frames {first} to {last}. "
+                             "Ask for frames in that range, or change start and seconds.")
 
 
 def typed_arguments(value, schema):
@@ -704,6 +735,8 @@ def submit(name, args, expected, job, priority="normal"):
             if type(long) is int and args["start"]*args.get("sourceFps", 30) >= long:
                 raise ValueError(f"start is in seconds and the clip has {long/args.get('sourceFps', 30):.1f} of them. "
                                  f"Frame {args['start']:g} is start {args['start']/30:.2f}.")
+        if args.get("frames") and path.name == "motion.npz" and report.is_file() and type(read(report).get("frames")) is int:
+            check_sheet_frames(args, read(report)["frames"])
         fps = film_fps(args)
         if round(args.get("seconds", 2) * fps) > 240:
             raise ValueError(f"At most 240 frames: with fps {fps} a film has up to {240/fps:g} seconds. Leave fps out, or film the rest with start.")

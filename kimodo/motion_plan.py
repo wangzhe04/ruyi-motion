@@ -392,7 +392,7 @@ def _half_squat(poses):
                  why=f"{len(rows)} upright poses have the pelvis at {min(p['pelvis'][1] for p in rows):.2f} to "
                      f"{max(p['pelvis'][1] for p in rows):.2f} m. At 0.95 the knees bend by 43 degrees, so the person never "
                      "stands up.",
-                 do="Use 0.99 to 1.0 times the body size for a relaxed stand, 0.97 at the widest point of a step. Lower only "
+                 do="Use 0.975 to 1.0 times the body size for a relaxed stand, 0.97 at the widest point of a step. Lower only "
                     "where the knees are meant to bend, and say so in the pose name.")]
 
 

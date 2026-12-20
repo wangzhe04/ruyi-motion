@@ -147,7 +147,7 @@ class PromptBatchTests(unittest.TestCase):
             self.assertEqual(source, job / "02" / "motion.npz")
             folder = self.home / "motions" / job.name
             folder.mkdir(parents=True)
-            for filename in ("animation.blend", "review.mp4", "motion.json", "report.json"):
+            for filename in ("animation.blend", "review.mp4", "sheet.png", "motion.json", "report.json"):
                 (folder / filename).write_bytes(b"review")
             return dict(frameCount=45, fps=30, sourceSha256=link.sha256(source), sourceStart=0, sourceEnd=45,
                         sourceFps=30, frameAligned=True)

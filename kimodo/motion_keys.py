@@ -100,7 +100,7 @@ POSE = _object(
                              "the joint angles of one frame of an approved NPZ.",
                  preset=dict(type="string", enum=list(PRESETS)), source=SOURCE, frame=_number(0, 3599, "integer"),
                  bodyPart=dict(type="string", enum=list(PARTS))),
-    pelvis=_object(description="A straight stand needs about 1.0, at 0.96 the knees already bend 40 degrees. "
+    pelvis=_object(description="A straight stand needs about 1.0, a relaxed one 0.975 to 0.99, at 0.96 the knees already bend 40 degrees. "
                                "Seated is about 0.55. Yaw 0 faces +Z, 90 faces +X. 0 to 360 is a full turn, 350 to 10 "
                                "is 20 degrees. pitch + tips forward, roll + to the left, both count on like yaw: a forward "
                                "roll is 0, 90, 180, 270, 360, a backward one goes down to -360. Degrees turn as written, "
@@ -114,7 +114,8 @@ POSE = _object(
                  rollDegrees=_number(-45, 45)),
     leftHand=HAND, rightHand=HAND, leftFoot=FOOT, rightFoot=FOOT,
     ease=dict(type="string", enum=list(EASES), description="Way from this pose to the next. smooth passes through "
-              "keys without stopping. hold waits here for 60 percent of the interval."))
+              "keys without stopping. hold waits here for 60 percent of the interval. accelerate starts from rest, so it belongs after a stop, "
+              "decelerate ends at rest. In the middle of one swing both stall it."))
 PROPERTIES = dict(
     frames=_number(2, MAX_FRAMES, "integer", description="Length at 30 fps. Default ends at the last pose or base."),
     base=_object(["source"], description="Existing clip to edit. Frames and body parts without keys stay unchanged. Leave startFrame and endFrame out "
@@ -124,14 +125,15 @@ PROPERTIES = dict(
                  blendFrames=_number(1, 60, "integer", description="Ease in and out of the edit. Default 10.")),
     objects=_list(_object(
         ["name"], name=NAME, origin=XYZ,
-        points=dict(XYZ, description="Where its long side points at 0 degrees, from the handle (the origin) to the tip, in metres. The preview draws it that long."),
+        points=dict(XYZ, description="Where its long side points at 0 degrees, from the handle (the origin) to the tip, in metres. The preview draws it that long. "
+                                "Only for what a fist closes around. Leave it out for a tray, a box or a ball: held then keeps it as it lay when it was taken, at any side of the hand."),
         held=_list(_object(["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(HOLDERS)), startFrame=FRAME,
                            endFrame=_number(1, MAX_FRAMES, "integer"),
                            snap=dict(type="boolean", const=True, description="Put the origin into the palm and `points` along the thumb side. For a "
                                      "thing that is already in the hand when the clip starts. Without it the thing stays as it lies when taken."),
                            leanDegrees=_number(-10, 100, description="How `points` lies in the fist: 0 straight out at the thumb side, 90 on along the "
                                                "fingers as the barrel of a pistol does. Leave it out for a handle, which then leans 0 to 50 as the arm needs.")),
-                   8, "The object follows this hand, the chest (worn on the back) or the pelvis (at the belt), turning freely with it. Sorted. One "
+                   8, "endFrame is the first frame without the hold, so end it one frame after the pose in which it still has to be there. The object follows this hand, the chest (worn on the back) or the pelvis (at the belt), turning freely with it. Sorted. One "
                       "hold may follow another: from the back into the hand. Between and after them it stays where it was let go. Steer the hand with "
                       "position and thumb, and put the other hand on it with space = this object. No contact is needed for the holding hand."),
         axis=dict(XYZ, description="Turning axis for degrees. Default [0,1,0]."),
@@ -337,8 +339,10 @@ def _grip(args, i, row, frames):
     _require("keys" in row or "origin" in row or held[0].get("snap"), f"{where} says nowhere where {row['name']!r} is before it is held. Give it keys or "
              "origin, or snap when a hand holds it.")
     first = held[0]["startFrame"]
-    late = next((key["frame"] for key in row.get("keys", ()) if key["frame"] > first), None)
-    _require(late is None, f"{where}.keys has frame {late}, but {held[0]['joint']} holds {row['name']!r} from frame {first} on. After that the body moves it.")
+    last = held[-1]["endFrame"]
+    late = next((key["frame"] for key in row.get("keys", ()) if first < key["frame"] < last), None)
+    _require(late is None, f"{where}.keys has frame {late}, but {held[0]['joint']} holds {row['name']!r} from frame {first} on. Until the last hold ends at {last} "
+             "the body moves it. Keys from there on lead it further.")
     for j, pose in enumerate(args["poses"]):
         for hold in held:
             side = hold["joint"][:-5]
@@ -356,6 +360,23 @@ def _grip(args, i, row, frames):
             f"contacts[{j}] pins {touch['joint']} to {row['name']!r}, which it holds in those frames. Leave the contact out, the object follows the hand.")
         _require(touch.get("object") != row["name"] or not touch["joint"].endswith("foot") or touch["endFrame"] <= first+1,
                  f"contacts[{j}] pins {touch['joint']} to {row['name']!r}, which the body carries from frame {first} on. Feet are placed before that is known.")
+
+
+def _boxed(args):
+    """A box of a thing in a hand is written around the place of the thing. One in the axes of the scene swings far off."""
+    import numpy as np
+    from motion_keys_solve import home_of
+    rows = {row["name"]: row for row in args.get("objects", ()) if any(hold["joint"].endswith("hand") for hold in row.get("held", ()))}
+    for i, box in enumerate(args.get("obstacles", ())):
+        if box.get("object") not in rows:
+            continue
+        row = rows[box["object"]]
+        home = home_of(row)
+        line = home+np.linspace(0., 1., 41)[:, None]*np.array(row.get("points", (0., 0., 0.)), float)
+        gap = float(np.linalg.norm(np.maximum(np.maximum(np.array(box["boxMin"], float)-line, line-np.array(box["boxMax"], float)), 0.), axis=1).min())
+        _require(gap <= .3*args.get("characterScale", 1.), f"obstacles[{i}] {box['name']!r} moves with {row['name']!r} but lies {gap:.2f} m beside it, and would swing around "
+                 f"at that distance. Write it where the thing stands at 0 degrees in its first place: the handle is at {home.round(2).tolist()}" +
+                 (f" and the tip at {line[-1].round(2).tolist()}." if "points" in row else ". If it hangs from the hand on a strap or a chain, give the thing points from the handle to it."))
 
 
 def _crossed_hands(args):
@@ -434,6 +455,7 @@ def validate(args, frames=None):
                          f"contacts[{i}] holds {row['joint']} on the ground during the flight {a} to {b}. "
                          f"End it at {a+1} or start it at {b}.")
     motion_readback.validate(args.get("obstacles", ()), names)
+    _boxed(args)
     parts = [row["part"] for row in args.get("offsets", [])]
     _require(len(parts) == len(set(parts)), "offsets names the same part twice.")
     base = args.get("base", {})
@@ -615,6 +637,41 @@ def overlaps(args, tracks, sk):
     return rows[:24]
 
 
+def long_things(args, tracks, sk):
+    """(name, side, handle, tip, startFrame, endFrame) of every long thing in a hand, its two ends in every frame."""
+    import motion_keys_solve as solver
+    n, rows = len(tracks["root_positions"]), []
+    held = [row for row in args.get("objects", ()) if "points" in row and any(hold["joint"].endswith("hand") for hold in row.get("held", ()))]
+    moving = solver.object_tracks(held, n, solver.carried_by(tracks, sk, args.get("characterScale", 1.))) if held else {}
+    for row in held:
+        turned, at = moving[row["name"]]
+        rows.extend((row["name"], hold["joint"][:-5], at, at+turned @ row["points"], hold["startFrame"], min(n, hold["endFrame"]))
+                    for hold in row["held"] if hold["joint"].endswith("hand"))
+    return rows
+
+
+def stalled(args, tracks, sk):
+    """Swings that stop on the way, because an ease in their middle starts or ends at rest."""
+    import numpy as np
+    notes = []
+    for name, _, _, tip, a, b in long_things(args, tracks, sk):
+        way = np.gradient(tip, axis=0)*30
+        speed = np.linalg.norm(way, axis=1)
+        for before, row, after in zip(args["poses"], args["poses"][1:], args["poses"][2:]):
+            f = row["frame"]
+            if not (a < f < b-1) or not (before.get("ease") == "decelerate" or row.get("ease") in ("accelerate", "hold")):
+                continue
+            one, two = (lo+int(speed[lo:hi].argmax()) for lo, hi in ((max(a, f-10, before["frame"]), f), (f+1, min(b, f+11, after["frame"]+1))))
+            slow = float(speed[f-1:f+2].min())
+            if min(speed[one], speed[two]) > 3. and slow < .6*min(speed[one], speed[two]) and way[one] @ way[two] > .5*speed[one]*speed[two]:
+                ease = row["ease"] if row.get("ease") in ("accelerate", "hold") else "decelerate"
+                notes.append(f"The tip of {name!r} loses its speed at frame {f} in the middle of its swing: {speed[one]:.1f} m/s at frame {one}, {slow:.1f} there, "
+                             f"{speed[two]:.1f} at frame {two}. " + (f"The pose at frame {before['frame']} has ease decelerate, which comes to rest at frame {f}" if ease == "decelerate" else
+                                                                 f"The pose at frame {f} has ease {ease}, which starts from rest") +
+                             ". Write smooth there, so that the swing goes through.")
+    return notes[:2]
+
+
 def real(args, tracks):
     """Joint positions as the character has them in the scene."""
     size = args.get("characterScale", 1.)
@@ -632,6 +689,16 @@ def let_go(asked, tracks, sk):
         for k, hold in enumerate(holds):
             end, side = hold["endFrame"], hold["joint"].split("-")[0]+"Hand"
             if end >= n or not hold["joint"].endswith("hand") or k+1 < len(holds) and holds[k+1]["startFrame"] == end:
+                continue
+            late = [key["frame"] for key in row.get("keys", ()) if key["frame"] >= end and "position" in key]
+            if any(key["frame"] >= end for key in row.get("keys", ())):
+                # The keys say where it goes from here. Nothing but a jump can be wrong.
+                way = np.diff(at[max(0, end-3):late[0]+1], axis=0)*30 if late else np.zeros((0, 3))
+                push = np.linalg.norm(np.diff(way, axis=0), axis=1)
+                if len(push) and push.max() > 3.:
+                    notes.append(f"{row['name']!r} jumps when it is let go: its hold ends at frame {end} and its next key is at frame {late[0]}, "
+                                 f"{np.linalg.norm(at[late[0]]-at[end-1]):.2f} m away. Give that key a later frame, or a position nearer to where the {side} lets it go, "
+                                 f"{at[end-1].round(2).tolist()}.")
                 continue
             speed = float(np.linalg.norm(at[end-1]-at[max(0, end-3)]))*30/max(1, end-1-max(0, end-3))
             # As it was when it was taken. How far it rolled about its own length is nothing that a pose could ask for.
@@ -683,6 +750,18 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None):
     # What the skin itself says about a hand or forearm replaces the estimate.
     warnings = warnings+deep+[text for text in tangles if not any(text.split(" is ")[0] == more.split(" is ")[0] and "the torso" in text for more in deep)]
     warnings = warnings+sunk+bodily
+    stuck, pierced = motion_readback.skewered(real(asked, tracks), sk, long_things(asked, tracks, sk), **sized(motion_readback.skewered, args))
+    # A box of the thing has told it already.
+    warnings = warnings+[text for text, peak in zip(stuck, pierced) if not any(
+        row["startFrame"] <= peak < row["endFrame"] and row["part"].replace("-", " ") in text for row in keys.get("clearance", ()))]
+    odd = [*odd, *pierced]
+    grave = [text for text in warnings if text.endswith(motion_readback.FAILS)]
+    if grave:
+        keys["passed"], warnings = False, grave+[text for text in warnings if text not in grave]
+    if base is not None and len(tracks["root_positions"]) < len(base[1]):
+        warnings = warnings+[f"frames {len(tracks['root_positions'])} leaves out the last {len(base[1])-len(tracks['root_positions'])} frames of base. "
+                             "Leave frames out to keep the whole clip."]
+    warnings = warnings+stalled(asked, tracks, sk)
     keys["reviewFrames"] = sorted({*keys["reviewFrames"], *peaks, *spots, *low, *odd})
     notes, beat = motion_readback.acting(tracks, sk, **sized(motion_readback.acting, args))
     if base is None:

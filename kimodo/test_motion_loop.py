@@ -106,6 +106,25 @@ class LoopTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "too short"):
                 compose.compose(root, dict(args, loopBlendFrames=30), lambda _: None)
 
+    def test_tool_text_says_the_last_frame_must_not_repeat_the_first(self):
+        text = plugin.TOOLS["motion_loop"]["description"]
+        self.assertIn("must not repeat the first", text)
+        self.assertIn("periodFrames", text)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            self.enterContext(patch.object(plugin, "HOME", root))
+            (root / "inbox").mkdir()
+            r, p = moving()
+            r[:] = np.eye(3)
+            p[:] = [0., .88, 0.]
+            r[:, 1] = Rotation.from_euler("x", 20*np.sin(np.arange(61)*2*np.pi/60)[:, None], degrees=True).as_matrix()
+            np.savez(root / "inbox/cycle.npz", local_rot_mats=r, root_positions=p)
+            # Frames 0..60 repeat the first pose at 60. The window 0..59 does not, and its period is one frame shorter than the window.
+            for end, frames in ((61, 61), (60, 60)):
+                report = compose.compose(root, dict(clips=[dict(source="inbox/cycle.npz", endFrame=end)], blender=False,
+                                                    unreal=False, loopMode="travel"), lambda _: None)
+                self.assertEqual((report["frames"], report["loop"]["periodFrames"]), (frames, frames-1))
+
 
 if __name__ == "__main__":
     unittest.main()

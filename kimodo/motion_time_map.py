@@ -73,7 +73,8 @@ def validate(args, hashes=None):
     if (set(args)-set(ALLOWED) or not isinstance(clips, list) or len(clips) != 1
             or not isinstance(clips[0], dict) or set(clips[0])-{"source", "sourceFps"}
             or clips[0].get("sourceFps", 30) != 30 or not clips[0].get("source", "").lower().endswith(".npz")):
-        raise ValueError("Use timeMap on one complete 30 fps human NPZ, without other edits")
+        raise ValueError("Use timeMap on one complete 30 fps human NPZ, without other edits. "
+                         "To change the speed of a clip use speed in a separate motion_compose call.")
     if "craft" in args:
         from motion_craft import sources
         if set(sources(args["craft"]))-{clips[0]["source"]}:

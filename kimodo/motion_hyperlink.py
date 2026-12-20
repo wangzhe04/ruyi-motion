@@ -334,7 +334,7 @@ def outputs(operation, args, result):
                 yield f"{index+1:02d}/{name}"
     elif operation in ("motion_compose", "motion_loop", "motion_keyframe"):
         yield from ("motion.npz", "edit.json")
-        if "objects" in args:
+        if "objects" in args or result.get("objects"):
             yield "objects.json"
         if result["unreal"]:
             yield from ("motion.ue.json", "Import_Ruyi.py")
@@ -376,6 +376,8 @@ def kind(name, args):
         return "motion.proxy", "proxy"
     if name == "review.mp4":
         return "video", "preview"
+    if name == "sheet.png":
+        return "image", "preview"
     if name in ("report.json", "edit.json", "analysis.json", "follow.json"):
         return "report", "metadata"
     if name.endswith(".json"):
@@ -421,7 +423,8 @@ def timeline(result):
     for i, clip in enumerate(result["clips"]):
         start = result["seams"][i-1]["startFrame"] if i else 0
         ranges.append(dict(source=clip["source"], sourceStart=clip["startFrame"], sourceEnd=clip["endFrame"],
-                           sourceFps=clip["sourceFps"], startFrame=start, endExclusive=start+clip["frames"]))
+                           sourceFps=clip["sourceFps"], startFrame=start, endExclusive=start+clip["frames"],
+                           **({"speed": clip["speed"]} if "speed" in clip else {})))
     info = dict(fps=result["fps"], frameBase=0, endExclusive=True, blend="smoothstep", ranges=ranges)
     requested = [c["requestedRange"] for c in result["clips"] if "requestedRange" in c]
     if requested:
@@ -438,7 +441,7 @@ def describe(job, operation, args, result, hashes):
     review = result if operation == "kimodo_review" else result.get("review")
     if review:
         paths.extend(home / "motions" / job.name / filename for filename in
-                     ("animation.blend", "review.mp4", "motion.json", "report.json"))
+                     ("animation.blend", "review.mp4", "sheet.png", "motion.json", "report.json"))
     checks = []
     items, seams = [], []
     # Clips that craft only looks at add no data to the output, so they cannot change its fidelity.
@@ -504,6 +507,8 @@ def describe(job, operation, args, result, hashes):
                                    dict(name="time_map_guard", status=outcome)])
                 elif "timeMap" in result:
                     raise ValueError("Unexpected time map")
+                if "warnings" in result:
+                    item["warnings"] = result["warnings"]
                 if "scene" in result:
                     item["scene"] = result["scene"]
                 if "space" in result:

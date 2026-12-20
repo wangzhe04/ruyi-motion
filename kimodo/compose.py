@@ -53,13 +53,16 @@ def mix(a, b, weight, *, continuous=False):
     return a @ Rotation.from_rotvec((axis * weight).reshape(-1, 3)).as_matrix().reshape(a.shape)
 
 
-def resample(r, p, rate):
-    if rate == FPS:
+def resample(r, p, rate, speed=1):
+    """Samples at 30 fps. speed above 1 makes the clip shorter: its last frame is still its last frame."""
+    if rate == FPS and speed == 1:
         return r, p
     count = round(len(p) * FPS / rate)
+    if speed != 1:
+        count = round((count-1) / speed) + 1
     if not 3 <= count <= MAX_FRAMES:
-        raise ValueError("Clip outside 3..3600 frames after resampling")
-    t = np.minimum(np.arange(count) * rate / FPS, len(p) - 1)
+        raise ValueError("Clip outside 3..3600 frames after resampling and speed. Change speed or select other frames.")
+    t = np.minimum(np.arange(count) * (rate * speed) / FPS, len(p) - 1)
     i = t.astype(int)
     j = np.minimum(i + 1, len(p) - 1)
     w = (t - i)[:, None]
@@ -146,10 +149,13 @@ def load_clip(spec, *, retain_rate=False):
         raise ValueError("Invalid motion values")
     if np.max(abs(r.swapaxes(-1, -2) @ r - np.eye(3))) > .002 or np.min(np.linalg.det(r)) < .998:
         raise ValueError("Expected proper joint rotations")
+    speed = spec.get("speed", 1)
+    if type(speed) not in (int, float) or not .25 <= speed <= 4:
+        raise ValueError("speed is a number from 0.25 to 4. 1 is the original speed, 1.2 is 20 % faster.")
     if not retain_rate:
-        r, p = resample(r, p, rate)
+        r, p = resample(r, p, rate, speed)
     return r, p, dict(source=spec["source"], input=kind, sourceFps=rate, startFrame=start,
-                      endFrame=end, frames=len(p))
+                      endFrame=end, frames=len(p), **({"speed": speed} if speed != 1 else {}))
 
 
 def promote(r):
@@ -351,7 +357,7 @@ def export(job, motion, sk, report, progress, *, unreal, blender):
 def compose(job, args, progress):
     from motion_edit import close_cycle, cycle_window, fit_targets, repair_metrics, repair_motion
     from motion_quality import cycle_evidence, evidence, motion_profile, pose_tracks, target_evidence
-    edits, seams = [], []
+    edits, seams, warnings = [], [], []
     for i, spec in enumerate(args["clips"]):
         progress(f"reading clip {i+1}")
         v, q, meta = load_clip(spec)
@@ -377,12 +383,14 @@ def compose(job, args, progress):
     ground = args.get("groundMetres")
     time_map = None
     if "timeMap" in args:
-        from motion_time_map import apply
+        from motion_time_map import apply, curve
         from motion_quality import estimated_source
         if estimated_source(edits[0]["source"]):
             raise ValueError("Use a native motion NPZ for timeMap")
         progress("checking local timing, support and motion peaks against the source")
         r, p, time_map = apply(r, p, sk, args)
+        if time_map["status"] == "reverted":
+            warnings.append(reverted(time_map))
     mode = args.get("loopMode")
     automatic = args.get("repair", False)
     lock_feet = args.get("lockFeet", False)
@@ -394,8 +402,8 @@ def compose(job, args, progress):
     if mode:
         progress("checking cyclic pose and velocity")
         search = args.get("searchFrames", 0)
-        if search and (len(edits) != 1 or edits[0]["sourceFps"] != FPS):
-            raise ValueError("searchFrames needs one native 30 fps clip")
+        if search and (len(edits) != 1 or edits[0]["sourceFps"] != FPS or "speed" in edits[0]):
+            raise ValueError("searchFrames needs one native 30 fps clip at speed 1. Search first, then retime the result with speed.")
         begin, stop, selected = cycle_window(r, p, sk, FPS, search, args.get("expectedFrames"), ground,
                                              2 * args.get("loopBlendFrames", 3))
         if selected:
@@ -452,6 +460,11 @@ def compose(job, args, progress):
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {key: value.numpy() for key, value in motion.items()}
+    things = None
+    if any(source_job(clip) for clip in edits):
+        from compose_objects import carry
+        when = curve(args["timeMap"], frames)[0] if time_map and time_map["status"] == "applied" else None
+        things = carry(edits, seams, values, sk, warnings, job, when)
     # Edit operations may change a seam after stitch(). Report the actual saved motion,
     # using the same sample window and precision as the checked HyperLink receipt.
     for seam in seams:
@@ -473,6 +486,10 @@ def compose(job, args, progress):
         report["hands"] = hands
     if time_map is not None:
         report["timeMap"] = time_map
+    if warnings:
+        report["warnings"] = warnings
+    if things:
+        report["objects"] = things
     if loop:
         loop["after"] = cycle_evidence(values, sk, FPS, mode)
         report["loop"] = loop
@@ -514,6 +531,24 @@ def compose(job, args, progress):
     return report
 
 
+def source_job(clip):
+    """The folder of a key-pose job that has things, when this clip is its motion."""
+    from plugin import HOME
+    parts = Path(clip["source"]).parts
+    home = HOME / "jobs" / parts[1] if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "motion.npz" else None
+    return home if home and (home / "objects.json").is_file() else None
+
+
+def reverted(time_map):
+    """Why nothing was retimed, and what to do. The job still comes back done, so this must be loud."""
+    why = dict(regression="it made " + ", ".join(time_map["regressions"]) + " worse",
+               missing_evidence="the guards could not measure the result",
+               no_change="it did not change any frame")[time_map["reason"]]
+    return (f"Nothing was retimed: the timeMap was reverted because {why}, and this motion is the unchanged clip "
+            "(see result.timeMap). Change the keys and try again. To make a whole clip faster or slower "
+            "use speed on the clip instead, for example 1.2 for 20 % faster.")
+
+
 def carried_hands(args, edits, seams, frames, time_map=None):
     """Frame windows in which a hand has a place: asked for here, or in the receipts of the edited clips."""
     import math
@@ -533,7 +568,7 @@ def carried_hands(args, edits, seams, frames, time_map=None):
         if job is None or parts[2] != "motion.npz" or not (job / "status.json").is_file():
             continue
         # Inside a blend the hand already leaves for the next clip.
-        start, rate = seams[i-1]["startFrame"] if i else 0, FPS/clip["sourceFps"]
+        start, rate = seams[i-1]["startFrame"] if i else 0, FPS/clip["sourceFps"]/clip.get("speed", 1)
         first = start+(seams[i-1]["frames"] if i else 0)
         for row in checked_status(job, read(job / "status.json")).get("result", {}).get("hands", ()):
             if row.get("found"):

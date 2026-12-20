@@ -172,6 +172,23 @@ class TimeWorker(unittest.TestCase):
         np.savez(self.home/NAME, local_rot_mats=r, root_positions=p)
         self.expected = {NAME: link.sha256(self.home/NAME)}
 
+    def test_a_reverted_time_map_says_so_at_the_top_of_the_result(self):
+        import compose
+        for keys, reason in ((FAST, "worse"), (SLOW, None)):
+            out = self.home / "jobs" / f"{len(keys):032x}"
+            out.mkdir()
+            report = compose.compose(out, request(keys), lambda stage: None)
+            if reason is None:
+                self.assertEqual(report["timeMap"]["status"], "applied")
+                self.assertNotIn("warnings", report)
+                continue
+            self.assertEqual(report["timeMap"]["status"], "reverted")
+            text, = report["warnings"]
+            self.assertTrue(text.startswith("Nothing was retimed"), text)
+            self.assertIn(reason, text)
+            self.assertIn("speed", text)
+            self.assertIn("1.2 for 20 % faster", text)
+
     def test_worker_recalculates_guards_and_rejects_broken_hashes_and_rewritten_poses(self):
         for i, (keys, guard) in enumerate(((SLOW, "passed"), (FAST, "failed")), 1):
             job = self.home/"jobs"/f"{i:032x}"

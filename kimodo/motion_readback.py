@@ -281,6 +281,10 @@ _THROUGH = .03                                 # metres of one leg in the other 
 # The same for a step that is through in one or two frames: for the two thighs, which gave way by more already, and for the rest.
 # A shoe or a calf that brushes the other leg this briefly does not show. An approved way into a car has .044, a fit of a film .053.
 _DASH = .035, .055
+# What nobody takes for a person any more, so the take fails: degrees in an ankle, metres of an arm in the trunk by its centre
+# lines, metres below the skin. An approved way onto a bicycle turns an ankle by 96 degrees.
+_GRAVE = dict(ankle=120., through=.12, skin=.08)
+FAILS = " The take fails for it."
 _QUIET = 25.                                   # degrees per second at which a part of the body rests
 
 
@@ -408,7 +412,8 @@ def wringing(rows):
     for (kind, side), row in sorted(worst.items(), key=lambda item: -abs(item[1]["degrees"])):
         if row["part"] == "foot":
             yield ("ankle_wrung", row, f"The {side} foot is turned {abs(row['degrees'])} degrees about its shin, an ankle has about 30.",
-                   f"Turn the knee the same way with {side}Foot.swivelDegrees, turn the pelvis, or bring yawDegrees of the foot closer to where the knee points.")
+                   f"Turn the knee the same way with {side}Foot.swivelDegrees, turn the pelvis, or bring yawDegrees of the foot closer to where the knee points."
+                   +FAILS*(abs(row["degrees"]) > _GRAVE["ankle"]))
         elif row["part"] == "wrist":
             yield ("wrist_wrung", row, f"The {side} hand is turned {abs(row['degrees'])} degrees about its forearm in the wrist, which has almost no such turn.",
                    "Let the forearm turn, up to 85 degrees, and the upper arm for the rest. Bones that a tool solves do so by themselves.")
@@ -469,7 +474,7 @@ def _limbs():
 def tangled(tracks, sk, *, scale=1., planned=(), before=None, limit=3):
     """Limbs that pass through each other or through the body, deepest first, and the frames to look at.
 
-    It never fails a take: the sizes are those of an average body, and skin gives way. planned are the frame ranges of
+    Only an arm deep inside the trunk or the head fails a take: the sizes are those of an average body, and skin gives way. planned are the frame ranges of
     steps that the engine placed, which answer for the legs themselves. before are the tracks of a base clip.
     """
     import numpy as np
@@ -508,7 +513,32 @@ def tangled(tracks, sk, *, scale=1., planned=(), before=None, limit=3):
             # deep for a moment shows before and after too.
             if last-group[0][1] > (2 if b not in ("torso", "head") else 1 if a.endswith(("thigh", "shin")) else 0):
                 found.append((-depth, peak, f"The {a} is {depth*scale:.2f} m inside the {b} at frame {peak} (frames {group[0][1]} to "
-                              f"{last-1}). Move one of them, turn its elbow or knee with swivelDegrees, or add a pose that goes around."))
+                              f"{last-1}). Move one of them, turn its elbow or knee with swivelDegrees, or add a pose that goes around."
+                              +FAILS*bool(b in ("torso", "head") and depth >= _GRAVE["through"])))
+    found = sorted(found)[:limit]
+    return [text for *_, text in found], [peak for _, peak, _ in found]
+
+
+def skewered(tracks, sk, things, *, scale=1., limit=2):
+    """Long things in a hand that go through the trunk, the head or a leg, and the frames to look at.
+
+    things are (name, side, handle, tip, startFrame, endFrame) with the two ends in every frame, in the metres of the tracks.
+    """
+    import numpy as np
+    ix, xyz, found = _index(sk), tracks["posed_joints"], []
+    for name, side, handle, tip, a, b in things:
+        worst = {}
+        for start, end, _, radius, part in _BODY:
+            if part.endswith(("hand", "foot")) or part == side+"-arm":
+                continue
+            depth = radius*scale-_apart(xyz[a:b, ix[start]], xyz[a:b, ix[end]], handle[a:b], tip[a:b])
+            worst[part] = np.maximum(worst.get(part, -1.), depth)
+        for part, depth in worst.items():
+            for first, last in _runs(depth > .04*scale):
+                if last-first >= 3:
+                    peak = first+int(depth[first:last].argmax())
+                    found.append((-float(depth[peak]), a+peak, f"{name!r} in the {side} hand goes {depth[peak]:.2f} m deep through the {part.replace('-', ' ')} at frame "
+                                  f"{a+peak} (frames {a+first} to {a+last-1}). Point it past the body with thumb, hold the hand further out, or add a pose that leads it around."))
     found = sorted(found)[:limit]
     return [text for *_, text in found], [peak for _, peak, _ in found]
 
@@ -539,7 +569,8 @@ def pressed(tracks, sk, *, scale=1., before=None, limit=3):
             ahead = turned[peak, names.index("Hips" if (spot[peak]-low) @ (high-low) < .5*((high-low) @ (high-low)) else "Chest")].T @ (spot[peak]-low)
             where = "back" if ahead[2] < 0 else "belly" if (spot[peak]-low) @ (high-low) < .45*((high-low) @ (high-low)) else "chest"
             found.append((-float(depth[peak]), peak, f"The {side} {part} is {depth[peak]*scale:.2f} m inside the {where} at frame {peak} "
-                          f"(frames {first} to {last-1}). Place the hand further out, or give its place in pelvis or chest space, which keeps it on the skin."))
+                          f"(frames {first} to {last-1}). Place the hand further out, or give its place in pelvis or chest space, which keeps it on the skin."
+                          +FAILS*bool(depth[peak] >= _GRAVE["skin"] and last-first >= 5)))
     found = sorted(found)[:limit]
     return [text for *_, text in found], [peak for _, peak, _ in found]
 

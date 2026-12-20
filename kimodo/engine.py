@@ -14,7 +14,7 @@ import zipfile
 
 import motion_hyperlink as rlink
 import ruyi_compute as compute
-from plugin import DEFAULT, HOME, LOCK, TYPES, VERSION, film_fps, read, save, source
+from plugin import DEFAULT, HOME, LOCK, TYPES, VERSION, check_sheet_frames, film_fps, read, save, source
 
 EXT = {"kimodo": ".npz", "amass": ".npz", "g1-csv": ".csv", "soma-bvh": ".bvh"}
 
@@ -459,6 +459,7 @@ def prepare_preview_clip(local, options):
         # local is a private copy. Neither the source nor the job snapshot is rewritten.
         np.savez(local, posed_joints=positions[offset:stop])
         options["start"] = (first-offset)/rate
+        options["frameOffset"] = offset
         return count, original_start, original_digest, rlink.sha256(local)
     return count, original_start, original_digest, original_digest
 
@@ -474,6 +475,11 @@ def review_scene(name, count):
     try:
         request = read(file)
         args = request["args"]
+        if request["name"] in ("motion_compose", "motion_loop") and (file.parent / "objects.json").is_file():
+            # Things that a composed job carried on from key-pose jobs. Its file says where they are and who holds them.
+            saved = read(file.parent / "objects.json")
+            return _scene(dict(objects=saved["objects"], obstacles=saved.get("obstacles", []),
+                               characterScale=saved.get("characterScale", 1.)), file.parent, count, whole=True)
         if request["name"] != "motion_keyframe" or not (args.get("obstacles") or args.get("objects")):
             return None
         return _scene(args, file.parent, count)
@@ -488,11 +494,11 @@ def long_side(row):
     return way*min(1., 2.5/np.linalg.norm(way))
 
 
-def _scene(args, job, count):
+def _scene(args, job, count, whole=False):
     import numpy as np
     from motion_keys_solve import home_of, object_tracks
     size, moving = args.get("characterScale", 1.), object_tracks(args.get("objects", ()), count)
-    if any("held" in row for row in args.get("objects", ())) and (job / "objects.json").is_file():
+    if (whole or any("held" in row for row in args.get("objects", ()))) and (job / "objects.json").is_file():
         # What the body carries was written down when the body was known.
         from scipy.spatial.transform import Rotation
         for row in read(job / "objects.json")["objects"]:
@@ -542,6 +548,9 @@ def review(job, path, args):
                        facing="auto", rig="reference", description="")
         options.update(args, source=local)
         clip = prepare_preview_clip(folder / local, options) if path.suffix.lower() == ".npz" else None
+        if clip is not None:
+            # Before Blender starts: a frame that is not in the film is refused at once.
+            check_sheet_frames(args, clip[0])
         scene = review_scene(args.get("source"), clip[0]) if clip is not None else None
         if scene:
             import numpy as np
@@ -553,7 +562,11 @@ def review(job, path, args):
                               input=json.dumps({"directory": tmp}).encode(), stdout=subprocess.PIPE,
                               timeout=600)
         if proc.returncode:
-            raise RuntimeError(proc.stdout.decode(errors="replace")[:200] or "Blender worker failed")
+            said = proc.stdout.decode(errors="replace")[:200]
+            if "frames_outside" in said:
+                raise ValueError("A frame in frames is not in the film. They count from 0 in the source. Ask for frames between start and start plus seconds, "
+                                 "or leave frames out for an even spread.")
+            raise RuntimeError(said or "Blender worker failed")
         target = HOME / "motions" / job.name
         if not target.resolve().is_relative_to(HOME.resolve()):
             raise ValueError("Invalid motion library")
@@ -580,8 +593,10 @@ def review(job, path, args):
         # Publish all four files together into the Workbench's default motion_search library.
         staging = folder / "publish"
         staging.mkdir()
-        for name in ("motion.json", "animation.blend", "review.mp4", "report.json"):
+        for name in ("motion.json", "animation.blend", "review.mp4", "sheet.png", "report.json"):
             item = folder / name
+            if name == "sheet.png" and not item.exists():
+                raise RuntimeError("The film has no sheet.png. The installed Ruyi Motion Reference is older than this engine. Install the one of the same package.")
             if item.resolve(strict=True) != item or not item.is_file() or item.stat().st_size == 0:
                 raise ValueError("Missing or empty preview output")
             item.replace(staging / name)

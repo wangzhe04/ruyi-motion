@@ -16,6 +16,14 @@ VIEW_MARGIN = 1.31
 VIEW_TURN = math.radians(35.)
 VIEW_PITCH = math.radians(15.)
 VIEW_TRAVEL = .35
+VIEWS = ("front", "side", "back", "top", "follow")
+# Where the body half looks from, turned from the three quarter view (front) of the opening frames.
+BODY_TURN = dict(front=0., side=math.pi / 2 - VIEW_TURN, back=math.pi, top=math.pi - VIEW_TURN)
+# Where the skeleton half looks from, as a function of the body half: a view that shows what the body half hides.
+SKELETON_YAW = dict(front=lambda y: y - VIEW_TURN + math.pi / 2, side=lambda y: y + VIEW_TURN - math.pi / 2,
+                    back=lambda y: y - VIEW_TURN - math.pi / 2, top=lambda y: y - math.pi / 2,
+                    follow=lambda y: y - VIEW_TURN + math.pi / 2)
+SHEET_FRAMES, SHEET_LIMIT, SHEET_WIDTH = 12, 16, 1600
 NAMES = "hips chest head shoulder.L elbow.L wrist.L shoulder.R elbow.R wrist.R hip.L knee.L ankle.L hip.R knee.R ankle.R".split()
 PARENTS = [-1, 0, 1, 1, 3, 4, 1, 6, 7, 0, 9, 10, 0, 12, 13]
 # Source skeleton orders documented by the Kimodo skeleton registry. Preserve body motion only.
@@ -157,13 +165,12 @@ def view_basis(yaw, pitch):
 
     yaw = 0 looks from -Y toward +Y, positive yaw orbits around the subject.
     A positive pitch raises the camera so the ground plane stays visible.
+    A yaw per frame gives (frames, 3) vectors.
     """
-    c, s = math.cos(yaw), math.sin(yaw)
+    c, s = np.cos(yaw), np.sin(yaw)
     sp, cp = math.sin(pitch), math.cos(pitch)
-    right = np.array([c, s, 0.])
-    toward = np.array([s, -c, 0.])
-    up = np.array([-sp * s, sp * c, cp])
-    return right, toward, up
+    zero = np.zeros_like(c)
+    return np.stack((c, s, zero), -1), np.stack((s, -c, zero), -1), np.stack((-sp * s, sp * c, zero + cp), -1)
 
 
 def facing_yaw(xyz):
@@ -217,9 +224,70 @@ def framing(xyz, fixed, yaw=None, pitch=None):
     center_v = float((dv.min() + dv.max()) / 2)
     span = max(2 * max(float(-du.min()), float(du.max())), float(dv.max() - dv.min()), .25) * VIEW_MARGIN
     # Fixed world height: no vertical following. The camera only pans with the pelvis.
-    root = np.column_stack((pan, np.full(len(pan), center_v / math.cos(pitch))))
+    root = camera_targets(pan, center_v, up, pitch)
     start = root[0]
     return [float(start @ right), float(start @ up), span, yaw, pitch], root.tolist()
+
+
+def wrap(angle):
+    return (angle + math.pi) % (2 * math.pi) - math.pi
+
+
+def camera_targets(pan, center_v, up, pitch):
+    """Camera targets over the pelvis path, `center_v` along the screen's up. From above there is no height to move along, so they move over the ground."""
+    cp = math.cos(pitch)
+    if cp > 1e-6:
+        return np.column_stack((pan, np.full(len(pan), center_v / cp)))
+    return np.column_stack((pan + center_v * np.atleast_2d(up)[:, :2], np.zeros(len(pan))))
+
+
+def smooth_heading(angle, fps):
+    """The angle averaged over about a second with a Hann window, so a turn goes round and a step does not swing it."""
+    half = max(1, round(.4 * fps))
+    weights = np.hanning(2 * half + 3)[1:-1]
+    padded = np.pad(np.asarray(angle, dtype=float), half, mode="edge")
+    return np.convolve(padded, weights / weights.sum(), mode="valid")
+
+
+def heading_yaws(xyz, fps):
+    """Camera yaw per frame: the heading of the hips and shoulders, smoothed, with the same turn from it as the front view."""
+    xyz = np.asarray(xyz, dtype=float)
+    lateral = (xyz[:, 3, :2] - xyz[:, 6, :2]) + (xyz[:, 9, :2] - xyz[:, 12, :2])
+    angle = np.arctan2(lateral[:, 1], lateral[:, 0])
+    # Frames without a readable heading keep the last one.
+    lost = np.linalg.norm(lateral, axis=1) < 1e-4
+    angle[lost] = np.nan
+    good = np.flatnonzero(~lost)
+    angle = np.interp(np.arange(len(angle)), good, angle[good]) if len(good) else np.zeros(len(angle))
+    angle = np.unwrap(angle)
+    # The opening frames also look at the knees, which tell a mirrored label.
+    start = angle[:5].mean()
+    angle += math.pi * round(wrap(facing_yaw(xyz) - VIEW_TURN - start) / math.pi)
+    return smooth_heading(angle, fps) + VIEW_TURN
+
+
+def follow_framing(xyz, yaws, pitch=VIEW_PITCH):
+    """[u, v, span, yaw, pitch], the camera targets and the yaw of each frame for a camera that goes round with the body.
+
+    Bounds are taken against the smoothed pelvis in every frame's own direction, so the scale never changes."""
+    xyz, yaws = np.asarray(xyz, dtype=float), np.asarray(yaws, dtype=float)
+    right, _, up = view_basis(yaws, pitch)
+    pan = smooth_path(xyz[:, 0, :2])
+    flat = xyz - np.concatenate((pan, np.zeros((len(pan), 1))), axis=1)[:, None, :]
+    du, dv = dot(flat, right), dot(flat, up)
+    center_v = float((dv.min() + dv.max()) / 2)
+    span = max(2 * max(float(-du.min()), float(du.max())), float(dv.max() - dv.min()), .25) * VIEW_MARGIN
+    root = camera_targets(pan, center_v, up, pitch)
+    return [float(root[0] @ right[0]), float(root[0] @ up[0]), span, float(yaws[0]), pitch], root.tolist()
+
+
+def choose_view(xyz, mode, fps):
+    """The body half's [u, v, span, yaw, pitch], camera targets and yaw per frame (None unless the camera turns)."""
+    if mode == "follow":
+        yaws = heading_yaws(xyz, fps)
+        return (*follow_framing(xyz, yaws), yaws)
+    view, centers = framing(xyz, fixed=False, yaw=wrap(facing_yaw(xyz) + BODY_TURN[mode]), pitch=math.pi / 2 if mode == "top" else None)
+    return view, centers, None
 
 
 def with_carried(xyz, scene):
@@ -228,17 +296,30 @@ def with_carried(xyz, scene):
     return np.concatenate((xyz, tips.transpose(1, 0, 2)), axis=1) if len(tips) and tips.shape[1] == len(xyz) else xyz
 
 
-def pixels(xyz, view, centers=None):
-    cx, cz, span = view[:3]
+def axes(view, yaws=None):
+    """Screen right and up of a panel: three numbers, or three per frame for a camera that turns."""
     yaw, pitch = (view[3], view[4]) if len(view) > 4 else (0., 0.)
-    right, _, up = view_basis(yaw, pitch)
+    right, _, up = view_basis(yaw if yaws is None else yaws, pitch)
+    return right, up
+
+
+def dot(points, direction):
+    """Points (frames, ..., 3) on one direction, or on one direction per frame."""
+    if direction.ndim == 1:
+        return points @ direction
+    return np.einsum("...k,...k->...", points, direction[:, None, :] if points.ndim == 3 else direction)
+
+
+def pixels(xyz, view, centers=None, yaws=None):
+    cx, cz, span = view[:3]
+    right, up = axes(view, yaws)
     xyz = np.asarray(xyz, dtype=float)
-    uv = np.stack((xyz @ right, xyz @ up), axis=-1)
+    uv = np.stack((dot(xyz, right), dot(xyz, up)), axis=-1)
     if centers is None:
         origin = np.array([cx, cz])
     else:
         target = view_targets(centers)
-        origin = np.stack((target @ right, target @ up), axis=-1)[:, None, :]
+        origin = np.stack((dot(target, right), dot(target, up)), axis=-1)[:, None, :]
     return ((uv - origin) * [1, -1] / span + .5) * SIDE
 
 
@@ -250,14 +331,22 @@ def view_targets(centers):
     return target
 
 
-def floor_grid(view, centers):
-    """World ground-plane lines covering the visible panel over the whole clip."""
+def floor_grid(view, centers, yaws=None):
+    """World ground-plane lines covering the visible panel over the whole clip. A camera that turns gets lines along the world axes."""
     span = float(view[2])
     yaw, pitch = (view[3], view[4]) if len(view) > 4 else (0., 0.)
     right, toward, up = view_basis(yaw, pitch)
     sp, cp = math.sin(pitch), math.cos(pitch)
     if sp < 1e-3:
         return []
+    if yaws is not None:
+        target = view_targets(centers)[:, :2]
+        reach = math.hypot(span / 2, span / (2 * sp))
+        low, high = target.min(axis=0) - reach, target.max(axis=0) + reach
+        step = max(.5, float((high - low).max()) / 32)
+        a, b = (np.arange(math.ceil(low[k] / step) * step, high[k] + step * .5, step) for k in (0, 1))
+        flat = lambda x, y: np.array([x, y, -.06])
+        return [(flat(x, low[1]), flat(x, high[1])) for x in a] + [(flat(low[0], y), flat(high[0], y)) for y in b]
     if centers is None:
         us, vs = np.array([view[0]]), np.array([view[1]])
     else:
@@ -314,11 +403,32 @@ def load_scene(times, rate, origin, scale):
     return result
 
 
+def sheet_request(frames):
+    return frames is None or (isinstance(frames, list) and 1 <= len(frames) <= SHEET_LIMIT
+                              and all(type(n) is int and 0 <= n <= 10**7 for n in frames))
+
+
+def sheet_pick(count, fps, start, rate, offset, wanted=None):
+    """The rendered frames a sheet shows, oldest first, and the source frame of each (at `rate`, from `offset`).
+
+    Without `wanted` they are spread evenly over the clip. Source frames outside the film raise frames_outside."""
+    def source(i):
+        return round((start + i / fps) * rate) + offset
+    if wanted is None:
+        index = np.unique(np.linspace(0, count - 1, min(SHEET_FRAMES, count)).round().astype(int))
+    else:
+        first, last = math.ceil(start * rate - 1e-6) + offset, math.floor((start + (count - 1) / fps) * rate + 1e-6) + offset
+        require(all(first <= n <= last for n in wanted), "frames_outside")
+        index = np.unique([min(count - 1, max(0, round(((n - offset) / rate - start) * fps))) for n in wanted])
+    return [int(i) for i in index], [source(int(i)) for i in index]
+
+
 def extract():
     fps = options["fps"]
     require(fps in (24, 25, 30, 60) and 2 <= round(fps * options["seconds"]) <= 240
             and 0 <= options["start"] <= 86400 and 1 <= options["step"] <= 60
-            and options["passes"] in range(4) and options["rig"] in ("reference", "hero", "compact"), "request_bounds")
+            and options["passes"] in range(4) and options["rig"] in ("reference", "hero", "compact")
+            and options.get("view", "front") in VIEWS and sheet_request(options.get("frames")), "request_bounds")
     path = Path(options["source"])
     require(str(path) in ("input.mp4", "input.webm", "input.npz", "input.json") and path.is_file()
             and path.stat().st_size <= 128 * 1024**2, "input_invalid")
@@ -349,7 +459,7 @@ def extract():
             conf = prior[i]
     else:
         xyz, conf, images, masks, corrections = track_video(path, times, evidence=evidence)
-        source = "video"
+        source, rate = "video", options.get("sourceFps", 30)
     require(np.isfinite(xyz).all() and abs(xyz).max() < 1e6, "invalid_coordinate")
     torso = np.median(np.linalg.norm(xyz[:, 1] - xyz[:, 0], axis=1))
     require(torso > 1e-5, "degenerate_body")
@@ -358,14 +468,20 @@ def extract():
     xyz = (xyz - origin) * scale
     require(abs(xyz).max() <= 100, "invalid_coordinate")
     scene = load_scene(times[:len(xyz)], rate, origin, scale) if path.suffix == ".npz" else {}
-    view, centers = framing(with_carried(xyz, scene), fixed=False, **(dict(yaw=0., pitch=0.) if images is not None else {}))
+    mode = "front" if images is not None else options.get("view", "front")
+    yaws = None
+    if mode == "front":
+        view, centers = framing(with_carried(xyz, scene), fixed=False, **(dict(yaw=0., pitch=0.) if images is not None else {}))
+    else:
+        view, centers, yaws = choose_view(with_carried(xyz, scene), mode, fps)
+    sheet_pick(len(xyz), fps, options["start"], rate, options.get("frameOffset", 0), options.get("frames"))
     if images is not None:
         # The video reference keeps its own camera orientation; only its
         # translation and scale follow the shared framing.
         x_mid = float((xyz[:, :, 0].min() + xyz[:, :, 0].max()) / 2)
         z_mid = float((xyz[:, :, 2].min() + xyz[:, :, 2].max()) / 2)
         pan_x = None if centers is None else np.asarray(centers)[:, 0]
-    for i, pts in enumerate(pixels(xyz, view, centers)):
+    for i, pts in enumerate(pixels(xyz, view, centers, yaws)):
         if images is None:
             mask = np.zeros((SIDE, SIDE), np.uint8)
             draw_skeleton(mask, pts, 255, max(2, round(SIDE * .116 / view[2])))
@@ -382,7 +498,8 @@ def extract():
         cv2.imwrite(f"mask-{i}.png", mask)
     save_json("motion.json", dict(schema="ruyi.motion.v1", source=source, fps=fps, start=options["start"],
               sideCorrections=corrections, joints=NAMES, parents=PARENTS, view=view, positions=xyz.round(6).tolist(),
-              confidence=conf.round(3).tolist(), description=options["description"],
+              confidence=conf.round(3).tolist(), description=options["description"], viewMode=mode, sheetRate=rate,
+              **({"viewYaws": yaws.round(6).tolist()} if yaws is not None else {}),
               **({"viewCenters": centers} if centers is not None else {}),
               **({"facingEvidence": evidence} if evidence else {})))
     Path("scene.json").unlink(missing_ok=True)
@@ -410,10 +527,13 @@ def motion_tags(clip):
     return tags
 
 
-def grid(view, centers):
-    """Floor lines as screen-plane pairs, and the point in the middle of the panel per frame."""
-    right, _, up = view_basis(view[3], view[4]) if len(view) > 4 else view_basis(0., 0.)
-    return [tuple((float(p @ right), float(p @ up)) for p in line) for line in floor_grid(view, centers)]
+def grid(view, centers, count, yaws=None):
+    """The floor lines in the screen plane, for each frame of a panel."""
+    lines = floor_grid(view, centers, yaws)
+    right, up = axes(view, yaws)
+    if yaws is None:
+        return [[tuple((float(p @ right), float(p @ up)) for p in line) for line in lines]] * count
+    return [[tuple((float(p @ right[i]), float(p @ up[i])) for p in line) for line in lines] for i in range(count)]
 
 
 def draw_floor(image, lines, view, origin):
@@ -425,21 +545,21 @@ def draw_floor(image, lines, view, origin):
         cv2.line(image, a, b, (96, 84, 68), 1, cv2.LINE_AA)
 
 
-def view_origins(view, centers, count):
+def view_origins(view, centers, count, yaws=None):
     if centers is None:
         return np.tile([view[0], view[1]], (count, 1))
-    right, _, up = view_basis(view[3], view[4]) if len(view) > 4 else view_basis(0., 0.)
+    right, up = axes(view, yaws)
     target = view_targets(centers)
-    return np.column_stack((target @ right, target @ up))
+    return np.column_stack((dot(target, right), dot(target, up)))
 
 
-def scene_pixels(scene, view, centers):
+def scene_pixels(scene, view, centers, yaws=None):
     """Boxes and objects in one panel, (frames, n, 2)."""
     result = {}
     for key, rows in scene.items():
         rows = np.asarray(rows, dtype=float)
         if rows.size:
-            result[key] = pixels(rows.swapaxes(0, 1).reshape(rows.shape[1], -1, 3), view, centers)
+            result[key] = pixels(rows.swapaxes(0, 1).reshape(rows.shape[1], -1, 3), view, centers, yaws)
     return result
 
 
@@ -468,14 +588,15 @@ def draw_scene(image, drawn, frame):
                 continue
             x, y = round(x), round(y)
             cv2.drawMarker(image, (int(x), int(y)), (80, 220, 250), cv2.MARKER_DIAMOND, 9, 2, cv2.LINE_AA)
+            cv2.circle(image, (int(x), int(y)), 11, (80, 220, 250), 1, cv2.LINE_AA)
 
 
 LEFT, RIGHT = (216, 211, 95), (82, 140, 245)
 
 
-def depth_order(xyz, view):
+def depth_order(xyz, view, yaws=None):
     """Left, middle and right per frame, the farthest from the camera first."""
-    depth = np.asarray(xyz, dtype=float) @ view_basis(view[3], view[4])[1]
+    depth = dot(np.asarray(xyz, dtype=float), view_basis(view[3] if yaws is None else yaws, view[4])[1])
     left, right = (depth[:, [j for j, n in enumerate(NAMES) if n.endswith(end)]].mean(axis=1) for end in (".L", ".R"))
     return [(".L", "", ".R") if a < b else (".R", "", ".L") for a, b in zip(left, right)]
 
@@ -493,32 +614,66 @@ def draw_side(points):
     return image, limbs
 
 
+def make_sheet(cells, labels, seconds, rate, mode, skeleton):
+    """The chosen frames in a grid, each with its source frame number, under a line that says what the halves are."""
+    columns = 2 if len(cells) <= 8 else 3
+    gap = 6
+    width = (SHEET_WIDTH - gap * (columns + 1)) // columns
+    scale = min(1., width / cells[0].shape[1])
+    width, height = round(cells[0].shape[1] * scale), round(cells[0].shape[0] * scale)
+    rows = -(-len(cells) // columns)
+    head = 30
+    sheet = np.full((head + gap + rows * (height + gap), gap + columns * (width + gap), 3), (24, 18, 14), np.uint8)
+    left = "left: skeleton from the side, left limbs cyan, right orange" if skeleton else "left: the video"
+    text = f"{left}   right: the body, view {mode}   number: source frame at {rate:g} fps"
+    cv2.putText(sheet, text, (gap + 4, 21), cv2.FONT_HERSHEY_SIMPLEX, .5, (235, 235, 235), 1, cv2.LINE_AA)
+    for k, (cell, label, second) in enumerate(zip(cells, labels, seconds)):
+        x, y = gap + (k % columns) * (width + gap), head + gap + (k // columns) * (height + gap)
+        small = cv2.resize(cell, (width, height), interpolation=cv2.INTER_AREA) if scale < 1 else cell.copy()
+        text = f"F{label}  {second:.2f}s"
+        (w, h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, .62, 2)
+        cv2.rectangle(small, (width // 2 - w // 2 - 6, 0), (width // 2 + w // 2 + 6, h + 10), (24, 18, 14), -1)
+        cv2.putText(small, text, (width // 2 - w // 2, h + 4), cv2.FONT_HERSHEY_SIMPLEX, .62, (255, 255, 255), 2, cv2.LINE_AA)
+        sheet[y:y + height, x:x + width] = small
+    return sheet
+
+
 def compare():
     import imageio_ffmpeg
     clip = json.loads(Path("motion.json").read_text(encoding="utf-8"))
     solve = json.loads(Path("solve.json").read_text())
     centers = clip.get("viewCenters")
     positions = np.array(clip["positions"])
-    view = clip["view"]
-    target = pixels(positions, clip["view"], centers)
-    actual = pixels(np.array(solve["positions"]), clip["view"], centers)
+    view, mode = clip["view"], clip.get("viewMode", "front")
+    yaws = np.array(clip["viewYaws"]) if "viewYaws" in clip else None
+    target = pixels(positions, view, centers, yaws)
+    actual = pixels(np.array(solve["positions"]), view, centers, yaws)
     path = positions[:, 0, :2]
     travel = float(np.ptp(path, axis=0).max())
     inset = None
     if clip["source"] != "video" and travel > 2:
         local = (path - (path.min(axis=0) + path.max(axis=0))*.5) * [1, -1]
         inset = np.rint(local * (54/travel) + [48, SIDE-48]).astype(np.int32)
-    origins, projected_grid = view_origins(view, centers, len(positions)), grid(view, centers)
+    origins, projected_grid = view_origins(view, centers, len(positions), yaws), grid(view, centers, len(positions), yaws)
     scene = json.loads(Path("scene.json").read_text(encoding="utf-8")) if Path("scene.json").is_file() else {}
-    front = scene_pixels(scene, view, centers)
+    front = scene_pixels(scene, view, centers, yaws)
     side = None
     if clip["source"] != "video":
         # The same skeleton from the same place says nothing. From the side it shows depth.
-        side_view, side_centers = framing(with_carried(positions, scene), fixed=False, yaw=view[3] - VIEW_TURN + math.pi / 2, pitch=VIEW_PITCH)
-        side = dict(points=pixels(positions, side_view, side_centers), view=side_view, grid=grid(side_view, side_centers),
-                    origins=view_origins(side_view, side_centers, len(positions)), order=depth_order(positions, side_view), scene=scene_pixels(scene, side_view, side_centers))
+        carried = with_carried(positions, scene)
+        turn = SKELETON_YAW[mode](view[3] if yaws is None else yaws)
+        if yaws is None:
+            side_view, side_centers = framing(carried, fixed=False, yaw=turn, pitch=VIEW_PITCH)
+        else:
+            side_view, side_centers = follow_framing(carried, turn)
+        looking = None if yaws is None else turn
+        side = dict(points=pixels(positions, side_view, side_centers, looking), view=side_view, grid=grid(side_view, side_centers, len(positions), looking),
+                    origins=view_origins(side_view, side_centers, len(positions), looking), order=depth_order(positions, side_view, looking),
+                    scene=scene_pixels(scene, side_view, side_centers, looking))
     confidence = np.array(clip["confidence"])
-    frames = []
+    frames, cells = [], []
+    rate, offset = clip.get("sheetRate", 30), options.get("frameOffset", 0)
+    picked, labels = sheet_pick(len(positions), clip["fps"], clip["start"], rate, offset, options.get("frames"))
     writer = imageio_ffmpeg.write_frames("review.mp4", (SIDE * 2, SIDE), fps=clip["fps"], codec="libx264", quality=8)
     writer.send(None)
     try:
@@ -541,12 +696,12 @@ def compare():
                                lowConfidenceJoints=[NAMES[j] for j in np.flatnonzero(~valid)]))
             bg = np.empty((SIDE, SIDE, 3), np.uint8)
             bg[:] = (57, 45, 34)
-            draw_floor(bg, projected_grid, view, origins[i])
+            draw_floor(bg, projected_grid[i], view, origins[i])
             draw_scene(bg, front, i)
             rgb = render[:, :, :3] * alpha + (1 - alpha) * bg
             if side is not None:
                 ref, limbs = draw_side(side["points"][i])
-                draw_floor(ref, side["grid"], side["view"], side["origins"][i])
+                draw_floor(ref, side["grid"][i], side["view"], side["origins"][i])
                 draw_scene(ref, side["scene"], i)
                 for name in side["order"][i]:
                     limbs((name,))
@@ -558,11 +713,15 @@ def compare():
                 cv2.polylines(ref, [inset[:i+1]], False, (216, 211, 95), 2, cv2.LINE_AA)
                 cv2.circle(ref, tuple(inset[i]), 3, (255, 249, 211), -1, cv2.LINE_AA)
             pair = np.hstack((ref, rgb.astype(np.uint8)))
+            if i in picked:
+                cells.append(pair.copy())
             for x, label in [(12, f"{'REF' if side is None else 'SIDE'}  {frames[-1]['seconds']:.3f}s"), (SIDE+12, f"BLENDER  F{i+1:03}")]:
                 cv2.putText(pair, label, (x, 25), cv2.FONT_HERSHEY_SIMPLEX, .48, (255, 255, 255), 1, cv2.LINE_AA)
             writer.send(cv2.cvtColor(pair, cv2.COLOR_BGR2RGB))
     finally:
         writer.close()
+    sheet = make_sheet(cells, labels, [round(clip["start"] + i / clip["fps"], 2) for i in picked], rate, mode, side is not None)
+    cv2.imwrite("sheet.png", sheet)
     scores = [f["silhouetteIoU"] for f in frames if f["silhouetteIoU"] is not None]
     summary = dict(tags=motion_tags(clip), sideCorrections=clip["sideCorrections"], start=clip["start"], frameCount=len(frames), fps=clip["fps"], source=clip["source"], description=clip["description"],
                    silhouetteTarget="segmentation" if clip["source"] == "video" else "skeleton proxy",
@@ -572,6 +731,8 @@ def compare():
                    **{k: v for k, v in solve.items() if k != "positions"})
     if "facingEvidence" in clip:
         summary["facingEvidence"] = clip["facingEvidence"]
+    summary["view"] = mode
+    summary["sheet"] = dict(file="sheet.png", frames=labels, width=sheet.shape[1], height=sheet.shape[0])
     summary["framing"] = "tracking" if centers is not None else "fixed"
     summary["pathInset"] = inset is not None
     save_json("report.json", dict(schema="ruyi.motion.report.v1", summary=summary, frames=frames))

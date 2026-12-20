@@ -1,0 +1,92 @@
+"""The contact sheet of a review: which frames are allowed, what is refused, what reaches the renderer."""
+import json
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+import engine
+import motion_hyperlink as link
+import plugin
+
+
+class SheetFrameTests(unittest.TestCase):
+    def test_the_film_shows_the_frames_of_its_window(self):
+        self.assertEqual(plugin.review_window(dict(), 70), (0, 69))
+        self.assertEqual(plugin.review_window(dict(start=1, seconds=.5), 300), (30, 44))
+        self.assertEqual(plugin.review_window(dict(start=1, seconds=.5, fps=24), 300), (30, 43))
+        # A clip that ends first ends the film.
+        self.assertEqual(plugin.review_window(dict(start=1, seconds=5), 60), (30, 59))
+
+    def test_a_frame_outside_is_refused_with_the_valid_range(self):
+        plugin.check_sheet_frames(dict(frames=[0, 30, 69]), 70)
+        for frames in ([70], [3, 500]):
+            with self.assertRaisesRegex(ValueError, r"not in the film\. It shows frames 0 to 69\. Ask for frames in that range"):
+                plugin.check_sheet_frames(dict(frames=frames), 70)
+        with self.assertRaisesRegex(ValueError, "Frame 29 is not in the film. It shows frames 30 to 44"):
+            plugin.check_sheet_frames(dict(frames=[29], start=1, seconds=.5), 300)
+
+    def test_the_tool_takes_view_and_up_to_sixteen_frames(self):
+        from jsonschema import ValidationError, validate
+        schema = plugin.TOOLS["kimodo_review"]["inputSchema"]
+        validate(dict(source="a.npz", view="follow", frames=list(range(16))), schema)
+        for bad in (dict(view="left"), dict(frames=list(range(17))), dict(frames=[]), dict(frames=[-1]), dict(frames=[1.5])):
+            with self.assertRaises(ValidationError):
+                validate(dict(source="a.npz", **bad), schema)
+
+    def test_review_refuses_before_the_renderer_starts_and_numbers_a_cut_clip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            job = root / "jobs" / ("5" * 32)
+            job.mkdir(parents=True)
+            source = root / "source.npz"
+            np.savez(source, posed_joints=np.zeros((9600, 22, 3), dtype=np.float32))
+            seen = []
+
+            def renderer(*args, input, **kwargs):
+                folder = Path(json.loads(input)["directory"])
+                seen.append(plugin.read(folder / "request.json"))
+                plugin.save(folder / "report.json", dict(summary=dict(frameCount=15, fps=30)))
+                for name in ("motion.json", "review.mp4", "sheet.png", "animation.blend"):
+                    (folder / name).write_bytes(b"fixture")
+                return SimpleNamespace(returncode=0)
+            with patch.object(engine, "HOME", root), patch.object(engine.subprocess, "run", side_effect=renderer) as proc:
+                with self.assertRaisesRegex(ValueError, "Frame 100 is not in the film. It shows frames 4500 to 4514"):
+                    engine.review(job, source, dict(start=150, seconds=.5, frames=[100]))
+                proc.assert_not_called()
+                engine.review(job, source, dict(start=150, seconds=.5, frames=[4500, 4514], view="side"))
+            options = seen[0]
+            # The renderer gets frames as numbered in the source, and how far its own copy starts from the source's first frame.
+            self.assertEqual((options["frames"], options["view"], options["frameOffset"]), ([4500, 4514], "side", 4499))
+            self.assertAlmostEqual(options["start"] * 30 + options["frameOffset"], 4500)
+
+    def test_what_the_renderer_cannot_do_is_said_in_words(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            job, source = root / "jobs" / ("6" * 32), root / "source.npz"
+            job.mkdir(parents=True)
+            np.savez(source, posed_joints=np.zeros((60, 22, 3), dtype=np.float32))
+
+            def old(*args, input, **kwargs):
+                folder = Path(json.loads(input)["directory"])
+                plugin.save(folder / "report.json", dict(summary=dict(frameCount=15, fps=30)))
+                for name in ("motion.json", "review.mp4", "animation.blend"):
+                    (folder / name).write_bytes(b"fixture")
+                return SimpleNamespace(returncode=0)
+            with patch.object(engine, "HOME", root):
+                with patch.object(engine.subprocess, "run", side_effect=old), self.assertRaisesRegex(RuntimeError, "Motion Reference is older than this engine"):
+                    engine.review(job, source, dict(seconds=.5))
+                said = SimpleNamespace(returncode=1, stdout=b'{"code": "frames_outside"}')
+                with patch.object(engine.subprocess, "run", return_value=said), self.assertRaisesRegex(ValueError, "A frame in frames is not in the film"):
+                    engine.review(job, source, dict(seconds=.5))
+
+    def test_the_sheet_is_an_artifact_of_the_job(self):
+        self.assertEqual(link.kind("sheet.png", {}), ("image", "preview"))
+        self.assertEqual(link.kind("review.mp4", {}), ("video", "preview"))
+
+
+if __name__ == "__main__":
+    unittest.main()

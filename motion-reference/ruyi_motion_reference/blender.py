@@ -39,10 +39,13 @@ scene.world = bpy.data.worlds.new("Softbox")
 scene.world.color = (.46, .5, .58)
 
 
-def follow(obj, positions):
+def follow(obj, positions, turns=None):
     for i, point in enumerate(positions, 1):
         obj.location = point
         obj.keyframe_insert("location", frame=i)
+        if turns is not None:
+            obj.rotation_euler = turns[i - 1]
+            obj.keyframe_insert("rotation_euler", frame=i)
     for curve in obj.animation_data.action.fcurves:
         for key in curve.keyframe_points:
             key.interpolation = "LINEAR"
@@ -51,11 +54,14 @@ def follow(obj, positions):
 # Camera basis: right / horizontal toward-camera / up. Pitch looks slightly
 # down so the floor and foot contact stay visible. The camera stays at one
 # world height and only pans horizontally with the smoothed pelvis path.
-c, s = math.cos(yaw), math.sin(yaw)
+# A camera that goes round with the body has a yaw per frame (unwrapped, so it never spins the long way).
+yaws = np.unwrap(np.asarray(clip["viewYaws"], dtype=float)) if "viewYaws" in clip else None
+c, s = (np.cos(yaws), np.sin(yaws)) if yaws is not None else (math.cos(yaw), math.sin(yaw))
 sp, cp = math.sin(pitch), math.cos(pitch)
-right = np.array([c, s, 0.])
-toward = np.array([s, -c, 0.])
-up = np.array([-sp * s, sp * c, cp])
+zero = np.zeros_like(c)
+right = np.stack((c, s, zero), -1)
+toward = np.stack((s, -c, zero), -1)
+up = np.stack((-sp * s, sp * c, zero + cp), -1)
 view_dir = -(cp * toward + sp * np.array([0., 0., 1.]))
 cam_dir = -view_dir
 centers = clip.get("viewCenters")
@@ -71,25 +77,33 @@ else:
     targets = centers + np.array([0., 0., LIFT])
     target = targets[0]
 relative = world - (target if targets is None else targets[:, None, :])
-depth = relative @ cam_dir
+depth = np.einsum("fnk,fk->fn", relative, cam_dir) if yaws is not None else relative @ cam_dir
 distance = max(25., float(depth.max()) + 8.)
-bpy.ops.object.camera_add(location=tuple(target + distance * cam_dir),
-                          rotation=(math.pi/2 - pitch, 0., yaw))
+bpy.ops.object.camera_add(location=tuple(target + distance * (cam_dir[0] if yaws is not None else cam_dir)),
+                          rotation=(math.pi/2 - pitch, 0., float(yaws[0]) if yaws is not None else yaw))
 camera = scene.camera = bpy.context.object
 camera.data.type = "ORTHO"
 camera.data.ortho_scale = span
 camera.data.clip_end = max(100., distance - float(depth.min()) + 8.)
 if targets is not None:
-    follow(camera, (tuple(point + distance * cam_dir) for point in targets))
+    turns = [(math.pi/2 - pitch, 0., float(a)) for a in yaws] if yaws is not None else None
+    follow(camera, (tuple(point + distance * (cam_dir[i] if yaws is not None else cam_dir)) for i, point in enumerate(targets)), turns)
 for r, t, height, power in [(-3., 4., 3.1, 520), (2., -2., 2.15, 430)]:
     offset = r * right + t * toward + height * np.array([0., 0., 1.])
-    bpy.ops.object.light_add(type="AREA", location=tuple(target + offset))
+    first = offset[0] if yaws is not None else offset
+    bpy.ops.object.light_add(type="AREA", location=tuple(target + first))
     light = bpy.context.object
     light.data.energy = power
     light.data.size = 3
-    light.rotation_euler = (-Vector(offset)).to_track_quat("-Z", "Y").to_euler()
+    light.rotation_euler = (-Vector(first)).to_track_quat("-Z", "Y").to_euler()
     if targets is not None:
-        follow(light, (tuple(point + offset) for point in targets))
+        aim = None
+        if yaws is not None:
+            aim = [light.rotation_euler.copy()]
+            for row in offset:
+                aim.append((-Vector(row)).to_track_quat("-Z", "Y").to_euler("XYZ", aim[-1]))
+            aim = aim[1:]
+        follow(light, (tuple(point + (offset[i] if yaws is not None else offset)) for i, point in enumerate(targets)), aim)
 
 
 def material(name, color):

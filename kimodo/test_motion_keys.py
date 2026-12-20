@@ -1956,9 +1956,96 @@ class HeldTests(KeyTests):
                                                                  held=[dict(joint="right-hand", startFrame=30, endFrame=60)])],
                                         poses=[dict(frame=0, support=self.FEET), dict(frame=30, support=self.FEET, rightHand=dict(fingers="grip", **hand))]
                                         )[0]["keys"]["warnings"])
-        self.assertIn("takes 'torch' at frame 30 from 0.10 m away", take(position=[-.2, 1.2, .4], thumb=[0, 1, 0]))
+        self.assertIn("takes 'torch' at frame 30 from 0.10 m away", take(position=[-.2, 1.1, .5], thumb=[0, 1, 0]))
+        self.assertNotIn("torch", take(position=[-.2, 1.3, .4], thumb=[0, 1, 0]))      # Further up on a long handle.
         self.assertIn("askew in the rightHand", take(position=[-.2, 1.1, .4], thumb=[1, 0, 0]))
         self.assertNotIn("torch", take(position=[0, 0, 0], space="torch", thumb=[0, 1, 0]))
+
+    def test_a_palm_turns_evenly_to_the_other_side(self):
+        # Straight across, two directions 150 degrees apart would swap within one frame.
+        staff = dict(name="hammer", points=[0, 1, 0], held=[dict(joint="right-hand", startFrame=0, endFrame=40, snap=True)])
+        grip = lambda f, x, z, t: dict(frame=f, support=self.FEET, rightHand=dict(position=[x, .915, z], thumb=t, fingers="grip"),  # noqa: E731
+                                       leftHand=dict(space="hammer", position=[0, .1, 0], thumb=[0, 1, 0], fingers="grip"))
+        _, _, tracks = self.author(frames=40, objects=[staff], poses=[
+            grip(0, 0, .5, [0, -.966, .259]), grip(12, -.06, .375, [0, -.927, .375]), grip(16, -.1, .26, [0, -.829, .559]), grip(24, -.04, .15, [0, -.707, .707]), grip(39, -.04, .15, [0, -.707, .707])])
+        lower = tracks["global_rot_mats"][:, solver.SIDES["left"]["arm"][2]]
+        step = np.degrees(np.linalg.norm(solver.vector(solver.inv(lower[:-1]) @ lower[1:]), axis=1))
+        self.assertLess(step.max(), 40, step.round())
+
+    def test_a_palm_on_a_carried_box_turns_with_it(self):
+        turn, front = np.radians(150.), dict(position=[0, .98, 0], yawDegrees=150)
+        _, _, tracks = self.author(frames=90, objects=[dict(name="box", keys=[
+            dict(frame=0, position=[0, 1.1, .4], degrees=0), dict(frame=80, position=[.4*np.sin(turn), 1.1, .4*np.cos(turn)], degrees=150)])],
+            contacts=[dict(joint="left-hand", object="box", startFrame=0, endFrame=89)],
+            poses=[dict(frame=0, support=self.FEET, leftHand=dict(position=[.15, 1.1, .4], palm="inward")), dict(frame=80, pelvis=front), dict(frame=89, pelvis=front)])
+        hand = tracks["global_rot_mats"][:, solver.SIDES["left"]["arm"][3]]
+        first, last = solver.matrix(np.array([0., turn, 0.])) @ hand[0][:, 1], hand[85][:, 1]
+        self.assertLess(np.degrees(np.arccos(np.clip(first @ last, -1, 1))), 5)          # It was 70 degrees off.
+
+    def test_keys_after_the_last_hold_lead_the_thing_on(self):
+        crate = dict(name="crate", keys=[dict(frame=0, position=[-.2, 1.1, .4]), dict(frame=70, position=[-.2, 1., .8]), dict(frame=80, position=[-.2, 1., 1.2])],
+                     held=[dict(joint="right-hand", startFrame=10, endFrame=50)])
+        result, values, _ = self.author(frames=90, objects=[crate], poses=[
+            dict(frame=0, support=self.FEET), dict(frame=10, support=self.FEET, rightHand=dict(position=[0, 0, 0], space="crate")),
+            dict(frame=50, support=self.FEET, rightHand=dict(position=[-.3, 1.2, .4])), dict(frame=89, support=self.FEET)])
+        self.assertNotIn("is let go", " ".join(result["keys"]["warnings"]))
+        sk = compose.skeleton(77)
+        at = solver.object_tracks([crate], 90, solver.carried_by(solver.replay(values, sk), sk))["crate"][1]
+        np.testing.assert_allclose(at[[70, 80, 89]], [[-.2, 1., .8], [-.2, 1., 1.2], [-.2, 1., 1.2]], atol=1e-6)
+        self.assertLess(np.linalg.norm(np.diff(at[49:71], axis=0), axis=1).max(), .06)
+        crate["keys"][1]["frame"] = 40
+        with self.assertRaisesRegex(ValueError, "Until the last hold ends at 50"):
+            self.author(frames=90, objects=[crate], poses=[dict(frame=0, support=self.FEET), dict(frame=89, support=self.FEET)])
+
+    def test_a_key_right_after_the_hold_is_told_as_a_jump(self):
+        def said(frame):
+            crate = dict(name="crate", keys=[dict(frame=0, position=[-.2, 1.1, .4]), dict(frame=frame, position=[-.2, 1., .9])],
+                         held=[dict(joint="right-hand", startFrame=10, endFrame=50)])
+            return " ".join(self.author(frames=90, objects=[crate], poses=[
+                dict(frame=0, support=self.FEET), dict(frame=10, support=self.FEET, rightHand=dict(position=[0, 0, 0], space="crate")),
+                dict(frame=50, support=self.FEET, rightHand=dict(position=[-.3, 1.2, .4])), dict(frame=89, support=self.FEET)])[0]["keys"]["warnings"])
+        for frame in (50, 51):
+            self.assertIn(f"'crate' jumps when it is let go: its hold ends at frame 50 and its next key is at frame {frame}", said(frame))
+        self.assertNotIn("jumps", said(70))
+
+    def test_a_thrown_thing_goes_on_with_the_speed_of_the_hand(self):
+        ball = dict(name="ball", keys=[dict(frame=0, position=[0, 1, 0]), dict(frame=40, position=[0, 1.5, 2.])], held=[dict(joint="right-hand", startFrame=0, endFrame=20)])
+        n, way = 60, np.stack((0*np.arange(60.), 1+0*np.arange(60.), .1*np.arange(60.)), -1)
+        at = solver.object_tracks([ball], n, lambda joint: (np.tile(np.eye(3), (n, 1, 1)), way))["ball"][1]
+        step = np.diff(at, axis=0)
+        np.testing.assert_allclose(at[40], [0, 1.5, 2.], atol=1e-9)
+        self.assertLess(np.linalg.norm(step[19]-step[18]), .03)                 # It was .1: a full stop in the air.
+
+    def test_a_box_far_from_what_the_hand_holds_is_refused(self):
+        torch = dict(name="torch", points=[0, .5, 0], held=[dict(joint="right-hand", startFrame=0, endFrame=30, snap=True)])
+        ask = lambda lo, hi: self.author(frames=30, objects=[torch], obstacles=[dict(name="flame", boxMin=lo, boxMax=hi, object="torch")],  # noqa: E731
+                                         poses=[dict(frame=0, support=self.FEET), dict(frame=29, support=self.FEET)])
+        with self.assertRaisesRegex(ValueError, r"lies 1\.\d\d m beside it.*the handle is at \[0\.0, 0\.0, 0\.0\] and the tip at \[0\.0, 0\.5, 0\.0\]"):
+            ask([-.3, 1.6, .3], [-.2, 1.8, .4])
+        ask([-.05, .5, -.05], [.05, .7, .05])
+
+    def test_a_long_thing_through_the_body_is_told(self):
+        staff = dict(name="staff", points=[0, 1, 0], held=[dict(joint="right-hand", startFrame=0, endFrame=40, snap=True)])
+        told = lambda way: " ".join(self.author(frames=40, objects=[staff], poses=[  # noqa: E731
+            dict(frame=f, support=self.FEET, rightHand=dict(position=[-.35, 1.15, .05], thumb=way, fingers="grip")) for f in (0, 39)])[0]["keys"]["warnings"])
+        self.assertRegex(told([1, 0, 0]), "'staff' in the right hand goes .* deep through the torso")
+        self.assertNotIn("goes", told([0, 0, 1]))
+
+    def test_a_swing_that_an_ease_stalls_is_told(self):
+        bat = dict(name="bat", points=[0, 0, .9], held=[dict(joint="right-hand", startFrame=0, endFrame=40, snap=True)])
+        def told(ease):
+            way = lambda f, x, z, **k: dict(k, frame=f, support=self.FEET, rightHand=dict(position=[x*.45, 1.2, .1+z*.35], thumb=[x, 0, z], fingers="grip"))  # noqa: E731
+            return " ".join(self.author(frames=40, objects=[bat], poses=[way(0, -1, .1), way(10, -.9, .4), way(15, -.2, 1, ease=ease), way(20, .7, .6), way(39, .7, .6)])[0]["keys"]["warnings"])
+        self.assertRegex(told("accelerate"), "'bat' loses its speed at frame 15 .* The pose at frame 15 has ease accelerate, which starts from rest")
+        self.assertNotIn("loses its speed", told("smooth"))
+
+    def test_an_arm_through_the_body_fails_the_take(self):
+        ask = lambda z: self.author(frames=40, poses=[dict(frame=f, support=self.FEET, rightHand=  # noqa: E731
+                                                          dict(position=[.0, 1.1, z])) for f in (0, 39)])[0]["keys"]
+        through, fine = ask(.0), ask(.35)
+        self.assertFalse(through["passed"])
+        self.assertTrue(through["warnings"][0].endswith("The take fails for it."), through["warnings"])
+        self.assertTrue(fine["passed"], fine["warnings"])
 
     def cup(self, *held, poses, frames=130):
         rows = [dict(joint=joint+"-hand", startFrame=a, endFrame=b) for joint, a, b in held]

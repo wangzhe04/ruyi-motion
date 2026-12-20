@@ -496,6 +496,21 @@ def object_tracks(objects, n, carrier=None):
                 own, spot = shift @ own, apply(shift, np.broadcast_to(spot, (b-a, 3)))
             turned[a:b], at[a:b] = r[a:b] @ own, apply(r[a:b], spot)+p[a:b]
             turned[b:], at[b:] = turned[b-1], at[b-1]
+        late = [k["frame"] for k in row.get("keys", ()) if held and k["frame"] >= held[-1]["endFrame"]]
+        if late and late[0] < n and (carrier or not held):
+            # Keys after the last hold lead it on from where it was let go, with the speed that the hand gave it.
+            b, c = held[-1]["endFrame"]-1, late[0]
+            t = np.arange(1, c-b+1)/(c-b)
+            w = t*t*(3.-2.*t)
+            gone, comes = at[b]-at[max(0, b-1)], tracks[0][min(n-1, c+1)]-tracks[0][c]
+            bend = (c-b)*((t*(1.-t)**2)[:, None]*gone-(t*t*(1.-t))[:, None]*comes)
+            for k, (key, track) in enumerate((("position", at), ("degrees", turned))):
+                if not any(key in row_key for row_key in row["keys"] if row_key["frame"] >= c):
+                    continue
+                goal = tracks[0] if k == 0 else matrix(np.radians(tracks[1])*axis/np.linalg.norm(axis))
+                track[b+1:c+1] = (track[b]+(goal[c]-track[b])*w[:, None]+bend if k == 0 else
+                                  track[b] @ matrix(Rotation.from_matrix(track[b].T @ goal[c]).as_rotvec()*w[:, None]))
+                track[c:] = goal[c:]
         result[row["name"]] = turned, at
     return result
 
@@ -1096,8 +1111,9 @@ class Solver:
             if rotation is not None:
                 rotation = (np.tile(rotation, (self.n, 1, 1)) if space is None
                             else space[0] @ (space[0][at].T @ rotation))
+            palm = np.tile(palm, (self.n, 1)) if space is None else apply(self.together(space[0], at), palm)
             state = State(self.place(row["object"], row["anchor"]), rotation, np.full(self.n, swivel),
-                          np.tile(palm, (self.n, 1)), row["object"], wrist=seen[4][at] if len(seen) > 4 else (0., 0.))
+                          palm, row["object"], wrist=seen[4][at] if len(seen) > 4 else (0., 0.))
             if joint.endswith("foot"):
                 state.at, state.stands = at, self.standing(point, rotation[at], row["object"])
                 state.loose = self.loose[joint.split("-")[0]][at]
@@ -1158,6 +1174,14 @@ class Solver:
                     state = self.arrived(journey, joint, state, row["object"])
                     keys[final], keys[b] = (state, "smooth"), (state, keys[b][1])
         return keys
+
+    def together(self, turned, at):
+        """How far the heading of a thing and that of the body went the same way since a frame. Who carries a box around goes with it,
+        who pulls a door open stays and lets the handle turn in the hand."""
+        ahead = (turned @ turned[at].T)
+        thing = np.unwrap(np.arctan2(ahead[:, 0, 2]-ahead[:, 2, 0], ahead[:, 0, 0]+ahead[:, 2, 2]))
+        own = np.radians(self.yaw-self.yaw[at])
+        return body(np.degrees(np.where(thing*own > 0, np.sign(own)*np.minimum(np.abs(thing-thing[at]), np.abs(own)), 0.)))
 
     def standing(self, point, rotation, name):
         """The flat foot that this one is when its heel or toes come down where it stands."""
@@ -2224,9 +2248,16 @@ class Solver:
             point = point+np.where(loose[i] & loose[after], 1., .5)[:, None]*(arc-(a+(b-a)*x))
         pull = grip*~loose
         wrists = np.array([np.broadcast_to(s.wrist, (self.n, 2)) for s in states], float)
-        return (point, swivels[i, at]+gap*w, palms[i, at]+(palms[after, at]-palms[i, at])*w[:, None],
+        return (point, swivels[i, at]+gap*w, self.between(palms[i, at], palms[after, at], w, i),
                 grip[i]+(grip[after]-grip[i])*w, pull[i]+(pull[after]-pull[i])*w,
                 wrists[i, at]+(wrists[after, at]-wrists[i, at])*w[:, None])
+
+    def between(self, a, b, w, segment):
+        """Directions that turn evenly from one to the other. Straight across, two opposite ones would swap in a single frame."""
+        la, lb = np.linalg.norm(a, axis=1, keepdims=True), np.linalg.norm(b, axis=1, keepdims=True)
+        x, both = w[:, None], (la > 1e-6) & (lb > 1e-6)
+        angle = one_way(vector(_swing(np.where(both, a, [0., 0., 1.]), np.where(both, b, [0., 0., 1.]))), segment)
+        return np.where(both, apply(matrix(angle*x), a/np.maximum(la, 1e-6))*(la+(lb-la)*x), a+(b-a)*x)
 
     def patient(self, keys):
         """A hanging hand waits and then reaches in under a second. It also comes back at that pace."""
@@ -2552,6 +2583,8 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
                     points_to = base.T @ turned @ THUMB
                 rows[-1]["thumbDegrees"] = round(float(np.degrees(np.arccos(np.clip(points_to @ wish, -1., 1.)))), 1)
                 rows[-1]["thumbPoints"] = points_to.round(2).tolist()
+                if thing and "leansInFist" in rows[-1]:
+                    rows[-1]["tipMissMetres"] = round(float(np.linalg.norm(points_to-wish)*np.linalg.norm(thing["points"])), 2)
             for k, name in enumerate(("wristDegrees", "wristSideDegrees")):
                 if name in row[key]:
                     rows[-1][name] = round(float(wrist_angles(tracks, sk, joint.split("-")[0], frame)[k]), 1)
@@ -2713,6 +2746,13 @@ def grips(args, tracks, sk):
             rows.append(dict(object=row["name"], joint=hold["joint"], startFrame=f, endFrame=min(hold["endFrame"], n),
                              handleToPalmMetres=round(float(np.linalg.norm(p[f]-at[f]))*size, 3)))
             spot = turned[f].T @ (p[f]-at[f])*size+home_of(row)
+            if "points" in row:
+                # A long handle may be taken anywhere along it.
+                long, gap = np.array(row["points"], float), turned[f].T @ (p[f]-at[f])*size
+                along = float(np.clip(gap @ long/(long @ long), 0., 1.))
+                rows[-1]["handleToPalmMetres"] = round(float(np.linalg.norm(gap-along*long)), 3)
+                if along*np.linalg.norm(long) > .05:
+                    rows[-1]["alongHandleMetres"] = round(along*float(np.linalg.norm(long)), 2)
             boxes = [np.array([box["boxMin"], box["boxMax"]], float) for box in args.get("obstacles", ()) if box.get("object") == row["name"]]
             if any(np.linalg.norm(np.maximum(np.maximum(low-spot, spot-high), 0.)) < .06 for low, high in boxes):
                 rows[-1]["onItsSide"] = True

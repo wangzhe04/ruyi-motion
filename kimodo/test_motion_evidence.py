@@ -110,7 +110,7 @@ class EvidenceTests(unittest.TestCase):
             def write_review(ident):
                 folder = root / "motions" / ident
                 folder.mkdir(parents=True)
-                for file in ("motion.json", "animation.blend", "review.mp4", "report.json"):
+                for file in ("motion.json", "animation.blend", "review.mp4", "sheet.png", "report.json"):
                     (folder / file).write_bytes(b"fixture")
             write_review(job.name)
             manifest = link.describe(job, "kimodo_generate", args, result, {})
@@ -133,7 +133,8 @@ class EvidenceTests(unittest.TestCase):
             write_review(replay.name)
             name = masters[1]["path"]
             separate = link.describe(replay, "kimodo_review", dict(source=name), review, {name: digest})
-            preview = next(a for a in separate["artifacts"] if a["role"] == "preview")
+            self.assertIn("sheet.png", [Path(a["path"]).name for a in separate["artifacts"]])
+            preview = next(a for a in separate["artifacts"] if a["path"].endswith("review.mp4"))
             self.assertEqual((preview["candidate"], preview["sourceSha256"]), (2, digest))
 
     def test_resampled_coverage(self):
@@ -147,7 +148,7 @@ class EvidenceTests(unittest.TestCase):
                 import json
                 folder = Path(json.loads(input)["directory"])
                 plugin.save(folder / "report.json", {"summary": dict(frameCount=12, fps=24)})
-                for name in ("motion.json", "review.mp4", "animation.blend"):
+                for name in ("motion.json", "review.mp4", "sheet.png", "animation.blend"):
                     (folder / name).write_bytes(b"fixture")
                 return SimpleNamespace(returncode=0)
             with patch.object(engine, "HOME", root), patch.object(engine.subprocess, "run", side_effect=worker):
@@ -177,7 +178,7 @@ class EvidenceTests(unittest.TestCase):
                 self.assertAlmostEqual(offset+options["start"]*30, 3615.45)
                 self.assertGreaterEqual(float(xyz[-1, 0, 0]), 3630.)
                 plugin.save(folder / "report.json", dict(summary=dict(frameCount=12, fps=24)))
-                for name in ("motion.json", "review.mp4", "animation.blend"):
+                for name in ("motion.json", "review.mp4", "sheet.png", "animation.blend"):
                     (folder / name).write_bytes(b"fixture")
                 return SimpleNamespace(returncode=0)
             with patch.object(engine, "HOME", root), patch.object(engine.subprocess, "run", side_effect=renderer) as proc:

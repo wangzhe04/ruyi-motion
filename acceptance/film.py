@@ -2,7 +2,7 @@
 
 Run it inside a bench with the Motion runtime. The request is the argument set of motion_keyframe, or one guide example,
 or {"source": "jobs/<id>/motion.npz", "frames": n, "obstacles": [...], "objects": [...]} for a finished take.
-What a hand carries and has no box of its own is drawn as a bar along its points.
+What a hand carries and has no box of its own at its handle is drawn as a bar along its points.
 Boxes that are only there to look at go in <request>.visual.json, same shape as obstacles.
 --lens puts camera a where a video was taken: {"eye":[x,y,z], "look":[x,y,z], "fov": vertical degrees, "roll": degrees}.
 A list of such views with a "frame" each cuts from one to the next, or moves when every frame has one. It may be a file.
@@ -85,8 +85,9 @@ def scenes(args, visual, took, root, cams, job):
     path = lambda R, P: [[*size(p), *q] for q, p in zip(Rotation.from_matrix(R).as_quat().round(5).tolist(), P)]
     movers = [dict(boxes=[box(r, origin[n]) for r in rows if r.get("object") == n], path=path(R, P))
               for n, (R, P) in tracks.items() if any(r.get("object") == n for r in rows)]
+    grasped = lambda r, at: all(a - .05 <= x <= b + .05 for a, x, b in zip(r["boxMin"], at, r["boxMax"]))
     for i, o in enumerate(things):
-        if "held" in o and not any(r.get("object") == o["name"] for r in rows):
+        if "held" in o and not any(r.get("object") == o["name"] and grasped(r, origin[o["name"]]) for r in rows):
             way, thick = engine.long_side(o), .012 if "points" in o else .035
             stand = Rotation.align_vectors([way / np.linalg.norm(way)], [[0, 1, 0]])[0].as_matrix()
             bar = dict(boxMin=[-thick, -.1 if "points" in o else 0, -thick], boxMax=[thick, float(np.linalg.norm(way)), thick], color=o.get("color", COLORS[(i + 3) % 5]))
