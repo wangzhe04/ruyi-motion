@@ -331,6 +331,45 @@ class CarriedThingTests(unittest.TestCase):
             own = Rotation.from_matrix(self.in_hand(other, "sword", "right-hand", slice(76, 77))[1])
             self.assertLess(np.degrees((there.inv()*own).magnitude()).max(), 1.)
 
+    def test_an_edit_of_a_base_keeps_what_the_hands_hold(self):
+        name = self.keyed()
+        source = self.root / "jobs" / name.split("/")[1]
+        job = self.root / "jobs" / f"{77:032x}"
+
+        def edit(**args):
+            if job.exists():
+                shutil.rmtree(job)
+            job.mkdir()
+            args = plugin.typed_arguments(dict(base=dict(source=name), poses=[dict(frame=50, head=dict(pitchDegrees=25))], **args),
+                                          plugin.TOOLS["motion_keyframe"]["inputSchema"])
+            motion_keys.validate(args)
+            self.report = motion_keys.keyframe(job, args, lambda stage: None)
+            plugin.save(job / "request.json", dict(name="motion_keyframe", args=args))
+            return " ".join(self.report["keys"]["warnings"])
+
+        said = edit()
+        self.assertEqual({row["name"] for row in self.report["objects"]}, {"sword", "crate"})     # The receipt names its file for it.
+        with patch.object(engine, "HOME", self.root):
+            self.assertIsNotNone(engine.review_scene(f"jobs/{job.name}/motion.npz", 100))
+        self.assertNotIn("left out", said)
+        t = np.arange(28, 78)
+        (op, orot), (sp, srot) = self.in_hand(job, "sword", "right-hand", t), self.in_hand(source, "sword", "right-hand", t)
+        self.assertLess(np.linalg.norm(op-sp, axis=1).max(), .002)
+        self.assertLess(np.degrees(Rotation.from_matrix(np.einsum("nji,njk->nik", orot, srot)).magnitude()).max(), 1.)
+        hold = [dict(joint="right-hand", startFrame=30, endFrame=70, snap=True)]
+        said = edit(objects=[dict(name="sword", points=[0, 1, 0], held=hold)])
+        self.assertRegex(said, "base already holds 'sword'")
+        self.assertRegex(said, "also has 'crate', which this job leaves out")
+
+    def test_a_join_that_snaps_a_joint_is_told(self):
+        name = self.keyed()
+        # The arms are up in one clip and down in the other. A long blend turns them, a short one snaps them.
+        clips = [dict(source=name, endFrame=70), dict(source=name, endFrame=24)]
+        told = lambda n: " ".join(self.compose(clips, blendFrames=n).get("warnings", ()))  # noqa: E731
+        self.assertRegex(told(3), r"At the join at frame 67 \w+ turns \d+ degrees in one frame, at frame \d+\. That shows as a jump")
+        self.assertNotIn("shows as a jump", told(16))
+        self.assertEqual(compose.jerks(np.tile(np.eye(3), (1, 77, 1, 1)), [], SK), [])
+
     def test_a_lantern_that_hangs_does_not_count_as_turned_when_the_wrist_turns(self):
         turned = lambda *degrees: Rotation.from_euler("xyz", degrees, degrees=True).as_matrix()  # noqa: E731
         wrist = np.stack([turned(0, 0, 0), turned(40, 0, 0), turned(40, 0, 0)])

@@ -474,6 +474,7 @@ def compose(job, args, progress):
         if abs(peak-seam["maxRootStepMetres"]) > 1e-6:
             seam["preEditMaxRootStepMetres"] = seam["maxRootStepMetres"]
         seam["maxRootStepMetres"] = peak
+    warnings.extend(jerks(values["local_rot_mats"], seams, sk))
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))
@@ -529,6 +530,23 @@ def compose(job, args, progress):
             motion_craft.finish(report["craft"], motion_craft.hard_status(report))
     export(job, motion, sk, report, progress, unreal=unreal, blender=args.get("blender", True))
     return report
+
+
+def jerks(local, seams, sk):
+    """Joins in which a joint turns much faster than it does just before and after them."""
+    if not seams:
+        return []
+    turned = Rotation.from_matrix(np.einsum("nkji,nkjl->nkil", local[:-1], local[1:]).reshape(-1, 3, 3)).magnitude()
+    steps, found = np.degrees(turned).reshape(len(local)-1, -1), []
+    for seam in seams:
+        a, b = max(0, seam["startFrame"]-1), min(len(steps), seam["startFrame"]+seam["frames"]+1)
+        around = np.concatenate((steps[max(0, a-10):a], steps[b:b+10], np.zeros((1, steps.shape[1])))).max(axis=0)
+        over = np.where(steps[a:b] > np.maximum(30., 2*around), steps[a:b], 0.)
+        if over.any():
+            frame, joint = np.unravel_index(over.argmax(), over.shape)
+            found.append(f"At the join at frame {seam['startFrame']} {sk.bone_order_names[joint]} turns {over.max():.0f} degrees in one frame, at frame {a+frame+1}. "
+                         "That shows as a jump. Use a longer blendFrames, or join where the two clips have a similar pose.")
+    return found
 
 
 def source_job(clip):

@@ -2062,6 +2062,27 @@ class HeldTests(KeyTests):
         self.assertRegex(told([1, 0, 0]), "'staff' in the right hand goes .* deep through the torso")
         self.assertNotIn("goes", told([0, 0, 1]))
 
+    def test_a_quick_cut_through_the_own_legs_is_told(self):
+        sword = dict(name="sword", points=[0, .95, 0], held=[dict(joint="right-hand", startFrame=0, endFrame=60, snap=True)])
+
+        def told(reach):
+            hand = lambda way: dict(position=[-.1, .95, reach], thumb=way, fingers="grip")  # noqa: E731
+            low, over = [.7, -.7, -.3], [-.75, -.6, -.3]
+            return [text for text in self.author(frames=60, objects=[sword], poses=[
+                dict(frame=f, support=self.FEET, pelvis=dict(position=[0, 1, 0]), rightHand=hand(way))
+                for f, way in ((0, low), (16, low), (20, over), (59, over))])[0]["keys"]["warnings"] if "deep through" in text]
+        self.assertRegex(" ".join(told(.3)), "'sword' in the right hand goes .* deep through the (left|right) (thigh|shin|leg)")
+        self.assertEqual(told(.75), [])
+        # A blade that goes to the belt slowly and touches the thigh for a moment is no cut.
+        n = 20
+        xyz = np.tile(solver.replay(dict(local_rot_mats=np.tile(np.eye(3), (n, 77, 1, 1)), root_positions=np.tile([0., 1, 0], (n, 1))), SK)["posed_joints"][:1], (n, 1, 1))
+        knee = xyz[0, SK.bone_order_names.index("LeftLeg")]
+        at = np.full((n, 1), .3)
+        at[10] = .12
+        for speed, count in ((1, 0), (9, 1)):
+            tip = knee+[0, .15, 0]+np.concatenate((np.zeros((n, 2)), at-.12), 1)*speed/3+[.3, 0, 0]
+            self.assertEqual(len(motion_readback.skewered(dict(posed_joints=xyz), SK, [("dagger", "right", tip-[.6, 0, 0], tip, 0, n)])[0]), count)
+
     def test_a_swing_that_an_ease_stalls_is_told(self):
         bat = dict(name="bat", points=[0, 0, .9], held=[dict(joint="right-hand", startFrame=0, endFrame=40, snap=True)])
         def told(ease):

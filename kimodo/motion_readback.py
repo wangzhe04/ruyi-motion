@@ -526,16 +526,25 @@ def skewered(tracks, sk, things, *, scale=1., limit=2):
     """
     import numpy as np
     ix, xyz, found = _index(sk), tracks["posed_joints"], []
+    # A quick cut is through a leg between two frames and out again: look at quarters of a frame too.
+    finer = lambda x: np.stack([x+k/4*(np.concatenate((x[1:], x[-1:]))-x) for k in range(4)], 1).reshape(-1, 3)  # noqa: E731
     for name, side, handle, tip, a, b in things:
-        worst = {}
+        worst, swept = {}, {}
+        way = np.linalg.norm(np.diff(tip[a:b], axis=0), axis=1)*30
+        quickly = np.maximum(np.concatenate((way, [0.])), np.concatenate(([0.], way)))[:b-a] > 3*scale       # metres per second at the tip
         for start, end, _, radius, part in _BODY:
             if part.endswith(("hand", "foot")) or part == side+"-arm":
                 continue
             depth = radius*scale-_apart(xyz[a:b, ix[start]], xyz[a:b, ix[end]], handle[a:b], tip[a:b])
             worst[part] = np.maximum(worst.get(part, -1.), depth)
-        for part, depth in worst.items():
-            for first, last in _runs(depth > .04*scale):
-                if last-first >= 3:
+            quick = radius*scale-_apart(*(finer(x) for x in (xyz[a:b, ix[start]], xyz[a:b, ix[end]], handle[a:b], tip[a:b])))
+            swept[part] = np.maximum(swept.get(part, -1.), quick.reshape(-1, 4).max(axis=1))
+        for part, slow in worst.items():
+            # What brushes by for a moment may be clothes, or a blade on its way to the belt. A cut through the middle of a limb is not.
+            fast = (swept[part] > .05*scale) & quickly
+            depth = np.where(fast, swept[part], slow)
+            for first, last in _runs((slow > .04*scale) | fast):
+                if last-first >= 3 or fast[first:last].any():
                     peak = first+int(depth[first:last].argmax())
                     found.append((-float(depth[peak]), a+peak, f"{name!r} in the {side} hand goes {depth[peak]:.2f} m deep through the {part.replace('-', ' ')} at frame "
                                   f"{a+peak} (frames {a+first} to {a+last-1}). Point it past the body with thumb, hold the hand further out, or add a pose that leads it around."))

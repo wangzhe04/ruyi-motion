@@ -571,10 +571,38 @@ def keyframe(job, args, progress):
                   profile=motion_profile(values, sk, FPS), keys=keys)
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
+    inherited, things = things_of_base(args, clip, values, sk, job)
+    keys["warnings"] = inherited+keys["warnings"]
+    if things:
+        report["objects"] = things
     if "objects" in args:
         save(job / "objects.json", solver.object_report(args["objects"], frames, solver.carried_by(solver.replay(values, sk), sk, args.get("characterScale", 1.))))
     export(job, motion, sk, report, progress, unreal=unreal, blender=args.get("blender", False))
     return report
+
+
+def things_of_base(args, clip, values, sk, job):
+    """Keep what the hands of the base hold, as joining does. Returns what to say about it and what was kept."""
+    from compose import source_job
+    if not clip or not source_job(clip):
+        return [], None
+    if "objects" not in args:
+        from compose_objects import carry
+        notes = []
+        try:
+            return notes, carry([clip], [], values, sk, notes, job)
+        except (OSError, ValueError, LookupError, TypeError) as exc:
+            return notes+[f"What the hands of the base hold was left out: {exc}"], None
+    from plugin import read
+    named = {row["name"] for row in args["objects"]}
+    try:
+        had = [row["name"] for row in read(source_job(clip) / "objects.json")["objects"]]
+    except (OSError, ValueError, LookupError, TypeError):
+        return [], None
+    again, gone = [name for name in had if name in named], [name for name in had if name not in named]
+    return [f"The base already holds {', '.join(map(repr, again))}. Written here again it is placed anew and may lie differently in the hand. "
+            "Leave objects out to keep it as it is."]*bool(again)+[
+            f"The base also has {', '.join(map(repr, gone))}, which this job leaves out because it has objects of its own. Add it here, or leave objects out."]*bool(gone), None
 
 
 def hand_windows(args, contacts, data, sk):

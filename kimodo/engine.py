@@ -475,10 +475,11 @@ def review_scene(name, count):
     try:
         request = read(file)
         args = request["args"]
-        if request["name"] in ("motion_compose", "motion_loop") and (file.parent / "objects.json").is_file():
-            # Things that a composed job carried on from key-pose jobs. Its file says where they are and who holds them.
+        if (request["name"] in ("motion_compose", "motion_loop") or request["name"] == "motion_keyframe" and "base" in args and "objects" not in args) and (
+                file.parent / "objects.json").is_file():
+            # Things that a composed job, or an edit of a base, carried on from key-pose jobs. Its file says where they are and who holds them.
             saved = read(file.parent / "objects.json")
-            return _scene(dict(objects=saved["objects"], obstacles=saved.get("obstacles", []),
+            return _scene(dict(objects=saved["objects"], obstacles=saved.get("obstacles", [])+args.get("obstacles", []),
                                characterScale=saved.get("characterScale", 1.)), file.parent, count, whole=True)
         if request["name"] != "motion_keyframe" or not (args.get("obstacles") or args.get("objects")):
             return None

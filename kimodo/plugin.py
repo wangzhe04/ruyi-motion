@@ -108,7 +108,7 @@ def tool(name, description, props, required=()):
         props.update(
             priority=dict(type="string", enum=["interactive", "normal", "background"],
                           description="Optional waiting order in this studio. Default normal. Cannot interrupt or reprioritize an existing job."),
-            idempotencyKey=dict(ID, description="Optional unique request key. Reuse ONLY for identical retries."),
+            idempotencyKey=dict(ID, description="Optional unique request key, 32 lowercase hex digits. Reuse ONLY for identical retries."),
             expectedSources=dict(type="object", maxProperties=65, propertyNames=dict(maxLength=512),
                                  additionalProperties=dict(type="string", pattern="^[a-f0-9]{64}$"),
                                  description="Bind any declared source path to its expected SHA-256."))
