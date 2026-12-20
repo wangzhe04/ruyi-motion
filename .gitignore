@@ -37,5 +37,17 @@ samples/
 # D0 generated corpora, engine output and local caches (source scripts stay tracked)
 evaluation/document-parser/work/
 
-# 验收台的本机路径
+# 验收台的本机路径和密钥文件（只放在本机，从不入库；示例见 acceptance/bench.example.json）
 acceptance/bench.json
+acceptance/*.key
+acceptance/keyfile*
+acceptance/out/
+
+# 密钥、令牌与本机环境文件
+*.pem
+*.key
+.env
+.env.*
+
+# 本机交接笔记（不入库）
+docs/2.0-handover.md

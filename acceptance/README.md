@@ -10,15 +10,13 @@
 
 **1. 先装好这些**：[Git](https://git-scm.com/download/win)、[Node.js 24](https://nodejs.org/)、[Godot 4.7.2](https://godotengine.org/download/archive/)、UE 5.9（Epic 启动器，安装选项里保留模板）。不用装 Python、CUDA Toolkit 和 ffmpeg，安装器会带上。
 
-**2. 下载代码和安装器**（本仓是私有的，用有权限的 GitHub 账号登录）：
+**2. 下载代码和安装器**：
 
 ```powershell
-git clone -b v2-next --single-branch https://github.com/wangzhe04/ruyi-motion.git D:\Lab\ruyi-motion
+git clone https://github.com/wangzhe04/ruyi-motion.git D:\Lab\ruyi-motion
 ```
 
-```powershell
-git clone -b packages/win-x64 --single-branch https://github.com/wangzhe04/ruyi-motion.git D:\Lab\package
-```
+安装包 `RuyiMotionEngine-2.0.0-Windows-x64.zip`（版本号以[发布页](https://github.com/wangzhe04/ruyi-motion/releases)为准）下载到 `D:\Lab\package`。
 
 ```powershell
 git clone -b codex/hyperlink-2.0 --single-branch https://github.com/wangzhe04/ruyi-workbench-oss.git D:\Lab\ruyi-workbench-oss
