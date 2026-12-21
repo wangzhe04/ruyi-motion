@@ -270,11 +270,11 @@ def settle(frames, steps, n, ratio=.05, cap=1.5):
 
 # ---------------------------------------------------------------- inputs
 
-def read_base(args):
+def read_base(args, native=None):
     if "base" not in args:
         return None, None
     spec = {k: v for k, v in args["base"].items() if k != "blendFrames"}
-    r, p, meta = load_clip(spec)
+    r, p, meta = load_clip(spec, native=native)
     if r.shape[1] == 34:
         raise ValueError("base is a G1 robot. Key poses need a human skeleton.")
     return (promote(r), p), meta

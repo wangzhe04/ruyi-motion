@@ -1,7 +1,10 @@
 """Asset job boundaries, hand-off to editors, discovery and real sampled skeleton imports."""
 import copy
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -122,11 +125,95 @@ class AssetImport(unittest.TestCase):
             self.assertNotIn("unrelated", str(payload))
         with self.assertRaisesRegex(ValueError, "changed"):
             link.verify_inputs(args, expected, plugin.source)
-        for uri in ("../buffer.bin", "buffer.bin", "https://localhost/sample.bin", "%2e%2e/secret.bin", "C:/file.bin"):
+        doc["buffers"][0]["uri"] = "./buffer.bin"
+        plugin.save(src, doc)
+        self.assertEqual(plugin.read(gltf.stage(src, self.job, args, plugin.source))["buffers"][0]["uri"], "buffer-0.bin")
+        for uri in ("./../buffer.bin", ".//buffer.bin", "../buffer.bin", "buffer.bin", "https://localhost/sample.bin", "%2e%2e/secret.bin", "C:/file.bin"):
             doc["buffers"][0]["uri"] = uri
             plugin.save(src, doc)
             with self.assertRaises(ValueError):
                 gltf.stage(src, self.job, dict(source=args["source"]), plugin.source)
+
+    def test_malformed_glTF_is_named(self):
+        src = self.inbox/"bad.gltf"
+        for text, reason in (("{", "Damaged"), ("[" * 200000, "Damaged"), ('{"asset":{"version":"2.0"},"x":NaN}', "Damaged"),
+                             ('{"asset":[]}', "glTF 2.0"), ('{"asset":{"version":"2.0"},"images":["a"]}', "images"),
+                             ('{"asset":{"version":"2.0"},"buffers":{"a":1}}', "buffers")):
+            src.write_text(text, "utf8")
+            with self.subTest(text=text[:40]), self.assertRaisesRegex(ValueError, reason):
+                gltf.stage(src, self.job, dict(source="inbox/bad.gltf"), plugin.source)
+
+    def test_reader_gets_a_bvh_without_byte_order_mark_and_can_be_cancelled(self):
+        seen = []
+
+        def run(command, *, cwd, progress, **options):
+            request = plugin.read(cwd/"request.json")
+            seen.append(Path(request["source"]).read_bytes())
+            progress.check_cancel()
+        for raw in (b"\xef\xbb\xbfHIERARCHY", b"HIERARCHY"):
+            path = self.inbox/"a.bvh"
+            path.write_bytes(raw)
+            progress = engine.JobProgress(self.job)
+            (self.job/"cancel").touch()
+            with patch("motion_child.run", run), self.assertRaises(InterruptedError):
+                asset._blender(self.job, path, {}, True, progress)
+            self.assertEqual(path.read_bytes(), raw)
+        self.assertEqual(seen, [b"HIERARCHY"]*2)
+
+    @unittest.skipUnless(os.getenv("RUYI_TEST_BLENDER") == "1", "Set RUYI_TEST_BLENDER=1 for real files")
+    def test_real_reader_names_what_another_action_leaves_and_takes_a_marked_bvh(self):
+        here, folder = Path(__file__).resolve().parent, self.job/"files"
+        python = [sys.executable, "-I", "-B", "-X", "utf8"]
+        subprocess.run([*python, here/"verify_asset_blender.py", "--generate", folder], check=True, timeout=180,
+                       stdout=subprocess.DEVNULL)
+        # Only the Action that is active in the file turns the armature object.
+        subprocess.run([*python, "-c", "import bpy, sys; bpy.ops.wm.open_mainfile(filepath=sys.argv[1]); "
+                        "rig = bpy.data.objects['Actor']; rig.rotation_mode = 'XYZ'; act = bpy.data.actions['Lower']; "
+                        "rig.animation_data.action = act; rig.animation_data.action_slot = act.slots[0]; "
+                        "rig.rotation_euler = (0, 0, 3.14159); rig.keyframe_insert('rotation_euler', frame=1); "
+                        "bpy.ops.wm.save_mainfile()", folder/"fixture.blend"], check=True, timeout=180, stdout=subprocess.DEVNULL)
+
+        def read(name, **args):
+            return asset._blender(self.job, folder/name, args, False)
+        told = [w for w in read("fixture.blend", action="Raise")["warnings"] if "previously active" in w]
+        self.assertEqual(len(told), 1)
+        self.assertIn("rotation_euler of the previously active Action Lower", told[0])
+        self.assertNotIn("location", told[0])
+        self.assertFalse(any("previously active" in w for w in read("fixture.blend", action="Lower")["warnings"]))
+        marked = folder/"marked.bvh"
+        marked.write_bytes(b"\xef\xbb\xbf"+(folder/"fixture.bvh").read_bytes())
+        self.assertEqual(read("marked.bvh", bvhUp="Z")["frames"], read("fixture.bvh", bvhUp="Z")["frames"])
+
+    def test_a_damaged_grant_does_not_hide_the_others(self):
+        access.grant("ue", "good", dict(asset="/Game/Walk", files=dict(asset=dict(sha256="a"*64))))
+        for alias, text in (("cut", '{"asset": "/Ga'), ("empty", "{}"), ("list", "[]")):
+            access.entry("ue", alias).write_text(text, "utf8")
+        rows = {row["alias"]: row for row in plugin.call("kimodo_info", {})["assetSequences"]}
+        self.assertEqual(rows["good"]["sha256"], "a"*64)
+        self.assertNotIn("invalid", rows["good"])
+        for alias in ("cut", "empty", "list"):
+            self.assertTrue(rows[alias]["invalid"])
+            self.assertNotIn("sha256", rows[alias])
+
+    def test_grants_appear_complete_or_not_at_all(self):
+        with patch.object(access.os, "rename", side_effect=OSError("disk")), self.assertRaises(OSError):
+            access.grant("ue", "walk", dict(asset="a"))
+        self.assertEqual(list(access.GRANTS.iterdir()), [])
+        access.grant("ue", "walk", dict(asset="a"))
+        with self.assertRaises(FileExistsError):
+            access.grant("ue", "walk", dict(asset="b"))
+        self.assertEqual(access.read(access.entry("ue", "walk")), dict(asset="a"))
+        self.assertEqual(len(list(access.GRANTS.iterdir())), 1)
+
+    def test_ue_read_passes_on_what_the_project_logged(self):
+        record = dict(editor="e", project="p", asset="/Game/Walk", mesh=None)
+
+        def invoke(editor, project, *, outputs, progress, **options):
+            plugin.save(outputs[0], self.data)
+            return [dict(asset="/Game/Walk", warnings=["The project logged errors"])]
+        with patch.object(asset, "validate", return_value=record), patch("motion_asset_ue.invoke", invoke):
+            result = asset.execute(self.job, "motion_asset_ue", dict(alias="walk", assetSha256="a"*64), lambda s: None)
+        self.assertEqual(result["warnings"], ["The project logged errors"])
 
     def test_grant_pins_blend_and_ue_inputs(self):
         path = self.inbox/"source.blend"

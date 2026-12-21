@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import workbench_motion
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 
 def copy_zip(out, source, prefix, required, names):

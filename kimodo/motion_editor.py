@@ -554,10 +554,7 @@ def prepare(tmp, request, hashes, master, job, grant):
 def invoke(tmp, request, grant, mode):
     request = dict(request, phase=mode)
     write(tmp / "input.json", request)
-    env = {k: v for k, v in os.environ.items()
-           if not k.upper().startswith(("PYTHON", "HF_", "HUGGINGFACE", "UE_PYTHON"))
-           and not re.search("KEY|AUTH|PASSWORD|TOKEN|SECRET|CREDENTIAL", k.upper())}
-    env["RUYI_EDITOR_REQUEST"] = str(tmp / "input.json")
+    env = child.environment(RUYI_EDITOR_REQUEST=str(tmp / "input.json"))
     if grant["engine"] == "blender":
         command = [sys.executable, "-I", "-X", "utf8", BASE / "motion_editor_blender.py"]
     elif grant["engine"] == "godot":
@@ -569,8 +566,16 @@ def invoke(tmp, request, grant, mode):
                    "-script=" + str(BASE / "motion_editor_ue.py"), "-stdout", "-nullrhi",
                    "-unattended", "-nosplash", "-nop4", "-NoSound", "-nosourcecontrol"]
     try:
-        child.run(command, cwd=tmp, stdin=subprocess.DEVNULL, env=env, timeout=600,
-                  shared_helpers=grant["engine"] == "ue", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        noisy = False
+        try:
+            child.run(command, cwd=tmp, stdin=subprocess.DEVNULL, env=env, timeout=600,
+                      shared_helpers=grant["engine"] == "ue", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.CalledProcessError:
+            # UE also exits with 1 when the project logged an error of its own. The response is written last,
+            # and deliver() checks the asset and its poses again in a second process.
+            if grant["engine"] != "ue" or not (tmp / (mode + ".json")).is_file():
+                raise
+            noisy = True
         result = read(tmp / (mode + ".json"))
         if mode in ("probe", "assemble", "playback") and result.get("phase") == mode:
             return result
@@ -579,6 +584,8 @@ def invoke(tmp, request, grant, mode):
             raise ValueError("Invalid editor response")
         if "rig" in grant:
             check_rig_report(grant["rig"], result)
+        if noisy:
+            result["projectErrors"] = True
         return result
     except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as e:
         target = " for " + request["asset"] if "asset" in request else ""
@@ -678,6 +685,8 @@ def deliver(job, args, progress):
         editor = dict(project=alias, engine=engine, asset=asset, **claim["file"], targetRevision=claim["target"],
                       frames=request["frames"], fps=30, tracks=int(reloaded["tracks"]), reloaded=True,
                       revision=project_state(alias, grant)["revision"], sampledFrames=request["samples"])
+        if created.get("projectErrors") or reloaded.get("projectErrors"):
+            editor["warnings"] = [child.PROJECT_ERRORS]
         if engine == "blender":
             editor["projectRelativePath"] = "RuyiMotion/" + output.name
         elif engine == "ue":

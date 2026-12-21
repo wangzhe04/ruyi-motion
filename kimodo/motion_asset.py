@@ -1,4 +1,5 @@
 """Inspect a source rig or import a selected animation. Keep numerical imports out of MCP discovery."""
+import codecs
 import json
 from pathlib import Path
 import subprocess
@@ -109,7 +110,7 @@ def samples(data):
     return data
 
 
-def _blender(job, path, args, inspect):
+def _blender(job, path, args, inspect, progress=None):
     import motion_child
     from plugin import save, source, read
     with tempfile.TemporaryDirectory(dir=job) as tmp:
@@ -117,11 +118,17 @@ def _blender(job, path, args, inspect):
         if path.suffix.lower() in (".glb", ".gltf"):
             from motion_asset_gltf import stage
             path = stage(path, directory, args, source)
+        elif path.suffix.lower() == ".bvh":
+            # Blender takes a byte order mark for a part of the first keyword.
+            with path.open("rb") as stream:
+                if stream.read(3) == codecs.BOM_UTF8:
+                    path = directory / "input.bvh"
+                    path.write_bytes(stream.read())
         request = {k: args[k] for k in (*SELECTION, *READER) if k in args}
         save(directory / "request.json", dict(request, source=str(path), inspect=inspect))
         command = [sys.executable, "-I", "-B", "-X", "utf8", Path(__file__).with_name("motion_asset_blender.py"), "request.json"]
         try:
-            motion_child.run(command, cwd=directory, stdin=subprocess.DEVNULL, timeout=600)
+            motion_child.run(command, cwd=directory, stdin=subprocess.DEVNULL, timeout=600, progress=progress)
         except subprocess.SubprocessError as exc:
             raise RuntimeError("Blender asset reader stopped or timed out. Check the job log and the source version.") from exc
         out = directory / "result.json"
@@ -188,12 +195,13 @@ def execute(job, operation, args, progress):
         from motion_asset_ue import invoke
         progress("reading UE Animation Sequence")
         out = job / "sequence.ruyi.json"
-        invoke(source["editor"], source["project"], assets=[source["asset"]], mesh=source["mesh"],
-               start=args.get("startFrame", 0), end=args.get("endFrame"), fps=args.get("fps"), outputs=[out])
+        row, = invoke(source["editor"], source["project"], assets=[source["asset"]], mesh=source["mesh"],
+                      start=args.get("startFrame", 0), end=args.get("endFrame"), fps=args.get("fps"), outputs=[out],
+                      progress=progress)
         if validate(operation, args) != source:
             raise ValueError("UE grant changed during extraction")
         inventory = _inventory(samples(read(out)))
-        inventory.update(alias=args["alias"], assetSha256=args["assetSha256"])
+        inventory.update(alias=args["alias"], assetSha256=args["assetSha256"], warnings=row["warnings"])
         return _inspect(job, inventory, args)
     inspect = operation == "motion_asset_inspect"
     progress("reading animation asset")
@@ -206,7 +214,7 @@ def execute(job, operation, args, progress):
             raise ValueError("Range outside the sampled clip")
         data["frames"] = data["frames"][start:end]
     else:
-        data = _blender(job, source, args, inspect)
+        data = _blender(job, source, args, inspect, progress)
         if inspect:
             return _inspect(job, data, args)
         samples(data)

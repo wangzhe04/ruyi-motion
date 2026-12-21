@@ -1,5 +1,7 @@
 # 动画导入验收记录
 
+**中文** · [English](ASSET_VALIDATION_EN.md)
+
 本次在 Windows x64 本机使用 Python 3.11、Blender 4.5.3 的独立 Python 运行时、UE 5.9、Motion Reference 0.3.3 和真实 Kimodo 骨架。使用临时工作区、合成骨架、本机编辑器自带的测试角色。测试未调用生成模型。发行包不含临时工程、编辑器授权或 Epic 的示例资产。
 
 ## 结果

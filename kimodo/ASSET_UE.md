@@ -1,5 +1,7 @@
 # 从 Unreal Engine 读取 Animation Sequence
 
+**中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/ASSET_UE_EN.md)
+
 工程里已有走路、攻击等骨骼动画时，可以直接采样骨架，保留根运动和关节旋转。支持两种用法。经常复用同一个序列时，为它登记本地别名。要批量导出、离开 UE 工作站使用或保留特定版本时，在本机生成独立的 `*.ruyi.json`，再交给动作引擎检查与导入。
 
 ## 准备
@@ -46,6 +48,10 @@ python -I motion_asset_ue.py --editor $editor --project $project --asset $walk -
 ## 保持原生根运动并写回
 
 UE 采样默认保留米制距离。希望按源序列移动时，使用自动朝向、`scale=1` 和 `rootMotion=travel`。有独立根骨并启用根运动或根骨发生水平位移时，主件会另存 `ue_root_xy_yaw`，以 UE 的 X、Y 米数和偏航弧度记录相对首帧的轨迹。SOMA 的骨盆仍保留身体摆动。单片段裁切、匀速变速会同步裁切、插值并归零起点。多段拼接、循环、局部时间重映射或修改骨盆轨迹时，按编辑后的骨盆和目标比例推导运动，并在报告中提示。旧主件没有独立根轨，需要从采样文件重新导入。
+
+轨迹按 UE 假人的方向保存（正前方是 +Y）。源骨架的静止姿态朝向其他方向时，根轨迹和身体一起转正，相差不到 1 度时保留原轴。手动设置 `facing` 会放弃这条轨迹，报告里有提示，写回时改用骨盆推算位移。
+
+工程自身记录过错误时，UE 会返回失败的退出码。读取结果完整时照常导入，并在 `warnings` 里说明，原因见工程的 `Saved/Logs`。
 
 最终主件用 `unreal=true` 导出，检查 `result.ueRoot`。另需 FBX 和 Blender 时同时开启 `blender=true`。在已授权的独立工程上，先检查 revision 再按 [编辑器说明](EDITORS.md) 写回。查看 `package`、`reloaded` 与 `rootReadback`。其中 `distanceMetres` 是首末水平直线距离，`deltaXYMetres` 带方向。有独立轨迹时会比较每个时刻的水平位置，最大偏差超过 1 毫米则验收失败。失败后先确认工程中是否已生成资产，避免重复创建。
 

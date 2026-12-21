@@ -4,6 +4,10 @@
 
 Keep the existing `ruyi.hyperlink.v1` receipt and request key format. New capabilities are declared through `kimodo_info.rlink.capabilities` and the tool parameter table. For old tasks, missing values, skeleton precision, and preview binding must appear as unknown.
 
+## Existing animation and motion capture
+
+Use [the guide to existing animation](ASSETS_EN.md) for the list of takes, the parameters and the delivery steps. A 30 fps master from `motion_asset_import` goes straight into the editing and review steps below.
+
 ## Candidates, review, and seams
 
 - Passing `"samples":4, "review":true, "reviewCandidate":3` to `kimodo_generate` reviews the 3rd sample after generation. If the index is omitted, the 1st sample is still reviewed. Use `kimodo_review` to read other candidates, time ranges, and frame rates separately. Preferably bind the source file to `expectedSources`.

@@ -124,6 +124,9 @@ def fit_reference(clip):
     return r, p
 
 
+ROOT_DROPPED = "Multi-clip, loop, time map or root edit. UE travel will be derived from the edited pelvis."
+
+
 def load_clip(spec, *, retain_rate=False, native=None):
     path = source(spec["source"], {".npz", ".json"})
     if path.suffix.lower() == ".json":
@@ -363,7 +366,8 @@ def export(job, motion, sk, report, progress, *, unreal, blender):
             progress("baking full skeleton in Blender")
             save(job / "skeleton.json", dict(names=sk.bone_order_names, parents=sk.joint_parents.tolist(),
                                              rest=sk.neutral_joints.tolist(), fps=FPS))
-            motion_child.run([sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("bake.py")], cwd=job, timeout=600)
+            motion_child.run([sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("bake.py")],
+                             cwd=job, timeout=600, progress=progress)
             proof = job / "export-readback.json"
             report["exportReadback"] = read(proof)
             save(job / "edit.json", report)
@@ -479,7 +483,7 @@ def compose(job, args, progress):
         if len(edits) == 1 and not (time_map or mode) and np.array_equal(p, before_edit):
             motion["ue_root_xy_yaw"] = torch.from_numpy(native["ue_root_xy_yaw"])
         else:
-            warnings.append("Multi-clip, loop, time map or root edit. UE travel will be derived from the edited pelvis.")
+            warnings.append(ROOT_DROPPED)
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {key: value.numpy() for key, value in motion.items()}

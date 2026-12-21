@@ -14,7 +14,7 @@ It is an optional component of [Ruyi Workbench](https://github.com/wangzhe04/ruy
 - **Edit and join**: change one hand or one stretch of time and leave the rest as it was. Join clips, change their speed, or make a loop.
 - **Checks and review**: reports foot sliding, body parts passing through each other, joints turned too far and lost balance, and gives you a contact sheet and a preview film.
 - **Delivery and read-back**: imports into Unreal, Godot and Blender, then reads the result back and compares it. Works with Manny, Quinn and third-party skeletons.
-- **Reuse existing animations** from binary FBX, Blender Actions and NLA, GLB, glTF, BVH or locally granted UE Animation Sequences. Inspect the rig and takes with `motion_asset_inspect`, then use `motion_asset_import` to retarget to SOMA 77. See the [asset guide in Chinese](kimodo/ASSETS.md).
+- **Reuse existing animations** from binary FBX, Blender Actions and NLA, GLB, glTF, BVH or locally granted UE Animation Sequences. Inspect the rig and takes with `motion_asset_inspect`, then use `motion_asset_import` to retarget to SOMA 77. See [reusing existing animation](kimodo/ASSETS_EN.md).
 - **Local video as reference**: an optional component turns a video of one person into an editable motion reference.
 
 `motion_guide` comes with 90 recipes for combat, daily life, carrying, terrain and more. `motion_plan` points out missing key poses before any work starts.

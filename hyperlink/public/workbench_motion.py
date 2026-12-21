@@ -1,5 +1,7 @@
 """Upgrade the Motion bridge in a release archive or in the host builder's private stage.
 
+Workbench 3.1.0-rc.13 and later know the asset tools themselves and stay as they are.
+
 Only patch known, single-line Workbench 2.0 anchors. Preserve every source line range,
 reconstruct the server in manifest order and refuse stale, mixed or unknown layouts.
 """
@@ -87,7 +89,18 @@ def _rules(planning=False, *, legacy=False):
     )
 
 
+def native(modules):
+    """True when the Workbench source itself tracks, waits for and guides every asset tool."""
+    bridge = modules.get("app/src/04k-hyperlink.js", b"").decode("utf8")
+    tools = modules.get("app/src/04-permission-runtime.js", b"").decode("utf8")
+    # The patched bridge below names the tools too. Only the native one has its own guide constant.
+    return ("const assetGuide =" in bridge and "args.query==='assets'" in bridge
+            and all(f"'{name}'" in body for name in JOBS for body in (bridge, tools)))
+
+
 def _replace(modules):
+    if native(modules):
+        return {}
     changed = {}
     states = set()
     planning = b"const editing = new Set(" in modules.get("app/src/04k-hyperlink.js", b"")

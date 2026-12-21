@@ -95,6 +95,80 @@ class AssetRigTests(unittest.TestCase):
                 np.testing.assert_allclose(unit(xyz[:, 13]-xyz[:, 12]), unit(expect[:, [0, 2, 1]]*[1, 1, -1]), atol=1e-7)
                 np.testing.assert_allclose(np.linalg.det(local), 1., atol=1e-7)
 
+    def test_ue_root_goes_where_the_body_goes_for_any_rest_facing(self):
+        data = clip(style=UNREAL, count=9)
+        for degrees in (0, 90, 180):
+            turn = Rotation.from_euler("z", degrees, degrees=True)
+
+            def turned(rows):
+                rows = np.asarray(rows).reshape(-1, 7)
+                return np.column_stack((turn.apply(rows[:, :3]), (turn*Rotation.from_quat(rows[:, 3:])).as_quat()))
+            base = np.r_[np.zeros(3), turn.as_quat()]
+            frames = np.stack([np.vstack((base, turned(frame))) for frame in data["frames"]])
+            frames[:, :, :3] += np.linspace(0, 1.5, 9)[:, None, None]*turn.apply([.2, -1., 0.])
+            rig_ = dict(names=["root", *data["names"]], parents=[-1, *(p+1 for p in data["parents"])], fps=30,
+                        rest=np.vstack((base, turned(data["rest"]))), frames=frames, meta=dict(format="ue", rootMotion=True))
+            with self.subTest(degrees=degrees):
+                _, root, report = asset.retarget(rig_, {})
+                track = asset.ue_trajectory(rig_, report, len(root))
+                np.testing.assert_allclose(track[-1], [.3, 1.5, 0.], atol=1e-7)
+                np.testing.assert_allclose(track[:, :2], (root-root[0])[:, [0, 2]], atol=.003)
+
+    def test_a_spine_with_other_names_still_bends(self):
+        def lean(spine):
+            """How far the neck of the master leans when the spine bends forward by 60 degrees."""
+            data = clip(digits=())
+            names, rest = data["names"], data["rest"]
+            old = [names.index(n) for n in ("Spine", "Spine2")]
+            keep = [i for i in range(len(names)) if i not in old]
+            hips = names.index("Hips")
+            new = ["Hips", *spine, *(names[i] for i in keep if i != hips)]
+            parent = {n: p for n, p in zip(spine, ["Hips", *spine])}
+            for i in keep:
+                p = data["parents"][i]
+                parent[names[i]] = None if p < 0 else spine[-1] if p in old else names[p]
+            at = {names[i]: rest[i] for i in keep}
+            for n, z in zip(spine, np.linspace(1.08, 1.4, len(spine))):
+                at[n] = np.array([0, 0, z, 0, 0, 0, 1.])
+            parents = [new.index(parent[n]) if parent[n] else -1 for n in new]
+            points = np.array([at[n] for n in new])
+            step, frame, world = Rotation.from_euler("x", 60/len(spine), degrees=True), points.copy(), []
+            for i, n in enumerate(new):
+                before = world[parents[i]] if i else Rotation.identity()
+                if i:
+                    frame[i, :3] = frame[parents[i], :3]+before.apply(points[i, :3]-points[parents[i], :3])
+                world.append(before*step if n in spine else before)
+                frame[i, 3:] = (world[i]*Rotation.from_quat(points[i, 3:])).as_quat()
+            local, root, report = asset.retarget(dict(names=new, parents=parents, rest=points, fps=30,
+                                                      frames=np.stack((points, frame, frame))), {})
+            xyz, _ = posed(skeleton(77), local, root)
+            bones = list(skeleton(77).bone_order_names)
+            way = xyz[-1, bones.index("Neck1")]-xyz[-1, 0]
+            return np.degrees(np.arctan2(way[2], way[1])), report
+
+        usual, plain = lean(["Spine", "Spine1", "Spine2"])
+        self.assertEqual([plain["mapping"][k] for k in ("spine", "spine2", "chest")], ["Spine", "Spine1", "Spine2"])
+        self.assertFalse(any("pine" in w for w in plain["warnings"]))
+        for spine, mapped, left in ((["Chest", "Chest2", "Chest3", "Chest4"], ["Chest", "Chest3", "Chest4"], "Chest2"),
+                                    (["L5", "L3", "T12", "T8"], ["L5", "T12", "T8"], "L3")):
+            with self.subTest(spine=spine):
+                angle, report = lean(spine)
+                self.assertEqual([report["mapping"][k] for k in ("spine", "spine2", "chest")], mapped)
+                self.assertTrue(any(f"Unmapped spine bones: {left}." in w for w in report["warnings"]))
+                self.assertLess(abs(angle-usual), 3.)
+
+    def test_the_spine_of_known_rigs_and_of_the_caller_stays(self):
+        manny = ["root", "pelvis", *(f"spine_0{i}" for i in range(1, 6)), "clavicle_l", "upperarm_l", "clavicle_r", "upperarm_r"]
+        parents = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 6, 9]
+        mapped = asset._named(manny)
+        before = dict(mapped)
+        self.assertEqual(asset._trunk(manny, parents, mapped), [])
+        self.assertEqual(mapped, before)
+        data = clip(digits=())
+        data["names"][data["names"].index("Spine2")] = "Torso"
+        mapping = asset.inspect_rig(data, dict(mapping=dict(spine="Torso")))["mapping"]
+        self.assertEqual((mapping["spine"], mapping.get("chest")), ("Torso", None))
+
     def test_manny_spine_and_blender_deform_chain(self):
         names = ["root", "pelvis", "head", "neck_01", "neck_02", "ball_r"]
         mapping = asset._named(names+[f"spine_0{i}" for i in range(1, 6)])
@@ -180,6 +254,28 @@ class AssetRigTests(unittest.TestCase):
                     # even when its exact axial twist can't. Compare all positions including the tips.
                     np.testing.assert_allclose(p-p[0], root-root[0], atol=2e-5)
                     np.testing.assert_allclose(after-after[:, :1], xyz-xyz[:, :1], atol=2e-5)
+
+
+    @unittest.skipUnless(os.getenv("RUYI_TEST_BLENDER") == "1", "Set RUYI_TEST_BLENDER=1 for real export and import")
+    def test_bake_far_from_the_origin(self):
+        import torch
+        from compose import derive, export
+        sk = skeleton(77)
+        root = np.tile([0., 1., 3000.], (5, 1))
+        local = np.tile(np.eye(3), (5, 77, 1, 1))
+        local[:, 12] = Rotation.from_euler("x", np.arange(5)[:, None]*9., degrees=True).as_matrix()
+        with tempfile.TemporaryDirectory() as tmp:
+            report = dict(frames=5, rootMotion="travel")
+            export(Path(tmp), save(Path(tmp), derive(local, root, sk, 0., torch.float32)), sk, report,
+                   lambda text: None, unreal=False, blender=True)
+            for row in report["exportReadback"]["files"].values():
+                self.assertTrue(.0002 < row["maxPositionErrorMetres"] < .003, row)
+
+
+def save(folder, motion):
+    from kimodo.exports.motion_io import save_kimodo_npz
+    save_kimodo_npz(str(folder/"motion.npz"), motion)
+    return motion
 
 
 if __name__ == "__main__":

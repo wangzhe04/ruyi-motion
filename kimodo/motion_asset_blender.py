@@ -176,6 +176,13 @@ def skeleton(rig, unit):
                 rest=[transform(rig.matrix_world @ b.matrix_local, unit) for b in bones])
 
 
+def curves(action, slot):
+    for layer in action.layers:
+        for strip in layer.strips:
+            if bag := strip.channelbag(slot):
+                yield from (c for c in bag.fcurves if c.keyframe_points or c.sampled_points)
+
+
 def action_slots(rigs, identities, step):
     """Collect slot-specific ranges. Blender 4.5 Action.fcurves sees only the first slot."""
     import bpy
@@ -185,17 +192,10 @@ def action_slots(rigs, identities, step):
             if slot.target_id_type != "OBJECT":
                 continue
             keyed, ranges = set(), []
-            for layer in action.layers:
-                for strip in layer.strips:
-                    bag = strip.channelbag(slot)
-                    if not bag:
-                        continue
-                    for curve in bag.fcurves:
-                        if not (curve.keyframe_points or curve.sampled_points):
-                            continue
-                        ranges.append(curve.range())
-                        if match := re.match(r'^pose\.bones\["(?:[^"\\]|\\.)*"\]', curve.data_path):
-                            keyed.add(match[0])
+            for curve in curves(action, slot):
+                ranges.append(curve.range())
+                if match := re.match(r'^pose\.bones\["(?:[^"\\]|\\.)*"\]', curve.data_path):
+                    keyed.add(match[0])
             if not ranges:
                 continue
             labels = identities.get(action.name, {})
@@ -268,12 +268,21 @@ def activate(obj, action, slot):
     data.action_influence = 1.
 
 
-def apply_action(rig, choice, identities, ext):
+def apply_action(rig, choice, identities, ext, warnings):
     import bpy
     from mathutils import Matrix
     action = bpy.data.actions[choice["name"]]
     slot = next(s for s in action.slots if s.identifier == choice["slot"])
     if rig.animation_data and (rig.animation_data.action != action or rig.animation_data.action_slot != slot):
+        previous, used = rig.animation_data.action, rig.animation_data.action_slot
+        if previous and used:
+            def placed(action, slot):
+                return {c.data_path for c in curves(action, slot)
+                        if re.fullmatch(r"(delta_)?(location|rotation_\w+|scale)", c.data_path)}
+            if left := sorted(placed(previous, used)-placed(action, slot)):
+                warnings.append(f"{rig.name} keeps {', '.join(left)} of the previously active Action {previous.name}, "
+                                f"because {action.name} does not key them. This can turn or move the whole clip. "
+                                "Check facing and travel, or save the file with the wanted Action active.")
         # Do not leak keyed arm rotations from the previous take into a partial Action.
         for bone in rig.pose.bones:
             bone.matrix_basis = Matrix.Identity(4)
@@ -338,7 +347,7 @@ def extract(request):
         raise ValueError("Select 3–9600 frames with at most 1 million sampled joints.")
     data = skeleton(rig, unit)
     if not request.get("scene"):
-        apply_action(rig, choice, ids, details["format"])
+        apply_action(rig, choice, ids, details["format"], warnings)
     if rig.data.pose_position == "REST":
         rig.data.pose_position = "POSE"
         warnings.append("Armature in rest display. Enabled pose evaluation on the temporary copy.")

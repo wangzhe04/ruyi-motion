@@ -15,7 +15,7 @@
 
 ```powershell
 $wb = 'D:\build\ruyi-workbench-oss'
-python hyperlink/public/build.py D:\release "$wb\ruyi-workbench\dist\Ruyi-full.zip" D:\release\RuyiMotionEngine-2.0.0-Windows-x64.zip D:\release\RuyiASR-0.2.0-Windows-x64.zip $wb
+python hyperlink/public/build.py D:\release "$wb\ruyi-workbench\dist\Ruyi-full.zip" D:\release\RuyiMotionEngine-2.1.0-Windows-x64.zip D:\release\RuyiASR-0.2.0-Windows-x64.zip $wb
 ```
 
 For non-interactive acceptance, use `Prepare.cmd unattended`. After preparation, copy the entire Offline directory to an empty path. In the same PowerShell process, set `$env:RUYI_TOOLBOX_HOME` to an empty directory for testing, then set `$env:RUYI_TOOLBOX_COMPONENTS_DIR` to `Join-Path $env:RUYI_TOOLBOX_HOME components`. The former specifies the root directory for the workbench and Motion; the latter specifies the ASR registration directory. After setting both, run `Install.cmd unattended`. Confirm that all three component registrations point to the new directory. In the workbench, run `dev-harness/ruyi-hyperlink.e2e.js` with additional arguments: the registration root directory, the multi-candidate job ID, the job ID after partial replacement, and the original candidate number. The test creates a new join job in the specified engine. The editor test also requires a trusted one-off project.

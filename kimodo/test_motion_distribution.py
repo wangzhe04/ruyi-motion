@@ -69,7 +69,7 @@ class Distribution(unittest.TestCase):
             build.verify_reference(build_wheel())
 
     def test_runtime_is_complete_and_source_only(self):
-        self.assertEqual(version(), "2.0.0")
+        self.assertEqual(version(), "2.1.0")
         self.assertEqual(len(RUNTIME), len(set(s.lower() for s in RUNTIME)))
         names = {p.stem: p.name for p in HERE.glob("*.py")}
         for entry in RUNTIME:

@@ -1,8 +1,10 @@
-# Ruyi Motion Engine 2.0.0
+# Ruyi Motion Engine 2.1.0
 
 [中文](README.md) · **English**
 
 This is the installation guide for the Windows x64 package. Read the [license notes](../NOTICE_EN.md) first. When the setup is done, see [making, editing and checking motion](../MOTION_2_EN.md) and [editor access and read-back](../EDITORS_EN.md).
+
+To reuse animation you already have, read [this guide](../ASSETS_EN.md). It covers binary FBX, Blender Actions and NLA, GLB, glTF, BVH and UE Animation Sequences you granted locally. Let the agent call `kimodo_info` and `motion_guide` first. They list what the engine can do and show an example for each format.
 
 The connected PC that prepares the files may have an AMD processor or an AMD graphics card. For the PC that runs the engine we recommend Windows 10 or 11 x64, a processor with AVX, at least 32 GB of memory, and an NVIDIA card and driver with CUDA 12.8 support.
 
@@ -20,7 +22,7 @@ To install only on the connected PC you are using, double-click **Install.cmd**.
 
 ## Upgrade and use
 
-To upgrade from 1.x, keep the old folder and your files, and prepare 2.0.0 in a new folder. Close the tools in use. Copy studio/jobs, studio/motions and studio/inbox into the empty folders of the new version. Do not copy local project grants. Run Unregister.cmd of the old version, then Register.cmd of the new one. Ruyi still uses toolbox-kimodo, and existing calls to kimodo_* and motion_compose keep working. After a change of the installation path, query old jobs again by their ID. Files sealed by 1.2 are checked against their original receipt. Checksums that older versions did not record stay unknown.
+To upgrade from 1.x or 2.0, keep the old folder and your files, and prepare 2.1.0 in a new folder. Close the tools in use. Copy studio/jobs, studio/motions and studio/inbox into the empty folders of the new version. Do not copy local project grants. Run Unregister.cmd of the old version, then Register.cmd of the new one. Ruyi still uses toolbox-kimodo, and existing calls to kimodo_* and motion_compose keep working. After a change of the installation path, query old jobs again by their ID. Files sealed by 1.2 are checked against their original receipt. Checksums that older versions did not record stay unknown.
 
 If review files are lost, first query the full job state with kimodo_status. To recover the master motion, add `"scope":"masters"` to check all master files on their own, then use kimodo_review to rebuild the film of the candidate you choose. The complete delivery state of the original job does not change. See [MOTION_2](../MOTION_2_EN.md) for usage and limits.
 

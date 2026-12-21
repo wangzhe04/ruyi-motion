@@ -93,6 +93,7 @@ class MotionQuality(unittest.TestCase):
         self.assertAlmostEqual(report["maxContactNetMetres"], 0.)
         self.assertAlmostEqual(report["maxPenetrationMetres"], .06)
         self.assertEqual(report["penetrationFrame"], 20)
+        self.assertEqual(report["penetrationRuns"], [dict(firstFrame=20, lastFrame=20, depthMetres=.06)])
         with self.assertRaisesRegex(ValueError, "groundMetres"):
             quality_policy(dict(maxPenetrationMetres=.01), 1)
 

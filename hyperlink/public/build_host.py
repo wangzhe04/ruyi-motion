@@ -98,7 +98,7 @@ def assemble(stream, stage, rev, output):
         for name, file in payload.items():
             dest.write(file, name)
         dest.writestr("HyperLink-build.json", json.dumps({
-            "hyperlink": "2.0.0", "revision": rev, "fullSeedSha256": SEED,
+            "hyperlink": "2.1.0", "revision": rev, "fullSeedSha256": SEED,
             "motionBridge": workbench_motion.BRIDGE, "motionBridgeTarget": "app/server.js+Ruyi.exe",
             "standaloneSha256": hashlib.sha256(payload["Ruyi.exe"].read_bytes()).hexdigest(),
             "serverSha256": hashlib.sha256(payload["app/server.js"].read_bytes()).hexdigest()
@@ -111,7 +111,7 @@ def assemble(stream, stage, rev, output):
 def build(out, workbench, seed, pkg, revision):
     out.mkdir(parents=True, exist_ok=True)
     rev = validate_revision(workbench, revision)
-    target = out / ("Ruyi-HyperLink-2.0.0-" + rev[:9] + "-full.zip")
+    target = out / ("Ruyi-HyperLink-2.1.0-" + rev[:9] + "-full.zip")
     with seed.open("rb") as stream, tempfile.TemporaryDirectory(prefix="host-", dir=out) as tmp:
         if hashlib.file_digest(stream, "sha256").hexdigest() != SEED:
             raise ValueError("Expected the reviewed public v3.1.0-preview.4-full archive")

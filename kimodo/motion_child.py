@@ -5,9 +5,19 @@ to the project next to the one that the following job starts.
 """
 import contextlib
 import os
+import re
 import subprocess
+import time
 
+PROJECT_ERRORS = "The project logged errors of its own while UE was open. The result is complete. See Saved/Logs."
 _KILL_ON_CLOSE, _CHILDREN_LEAVE = 0x2000, 0x1000
+
+
+def environment(**extra):
+    """For editors that run the scripts of a project: no Python settings and no secrets of this process."""
+    return {**{k: v for k, v in os.environ.items()
+               if not k.upper().startswith(("PYTHON", "HF_", "HUGGINGFACE", "UE_PYTHON"))
+               and not re.search("KEY|AUTH|PASSWORD|TOKEN|SECRET|CREDENTIAL", k.upper())}, **extra}
 
 
 @contextlib.contextmanager
@@ -40,12 +50,29 @@ def _bound(process, shared_helpers):
             api.CloseHandle(job)
 
 
-def run(command, *, timeout, shared_helpers=False, **options):
-    """subprocess.run(check=True). shared_helpers leaves services alone that other editors may use as well."""
+def _wait(process, timeout, progress):
+    check = getattr(progress, "check_cancel", None)
+    if check is None:
+        return process.wait(timeout)
+    end = time.monotonic()+timeout
+    while True:
+        check()
+        try:
+            return process.wait(max(0., min(.5, end-time.monotonic())))
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= end:
+                raise subprocess.TimeoutExpired(process.args, timeout) from None
+
+
+def run(command, *, timeout, shared_helpers=False, progress=None, **options):
+    """subprocess.run(check=True). shared_helpers leaves services alone that other editors may use as well.
+
+    With the progress of a job, its cancellation ends the process. Only for work that writes nothing outside the job.
+    """
     with subprocess.Popen(command, **options) as process:
         with _bound(process, shared_helpers):
             try:
-                code = process.wait(timeout)
+                code = _wait(process, timeout, progress)
             except BaseException:
                 process.kill()
                 raise

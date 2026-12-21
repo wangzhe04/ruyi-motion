@@ -48,6 +48,42 @@ def _named(names):
     return {role: raw[key] for role, key in found.items() if key in raw}
 
 
+def _trunk(names, parents, mapped):
+    """The chest is the bone that carries both arms, whatever the spine bones are called. Returns warnings."""
+    def way(role):
+        path, i = [], names.index(mapped[role])
+        while i >= 0:
+            path.append(i)
+            i = parents[i]
+        return path
+
+    if not {"hips", "leftupperarm", "rightupperarm"} <= mapped.keys():
+        return []
+    right, upper = way("rightupperarm"), {mapped.get(k) for k in ("neck", "neck2", "head")}
+    path = [i for i in way("leftupperarm") if i in right and names[i] not in upper]
+    hips = names.index(mapped["hips"])
+    if hips not in path[1:]:
+        return []
+    spine = [names[i] for i in path[:path.index(hips)]][::-1]
+    known, inferred = set(mapped.values()), False
+    if spine[-1] not in known and mapped.get("chest", spine[-1]) in spine:
+        for role in ("spine", "spine2", "chest"):
+            mapped.pop(role, None)
+        free = [n for n in spine if n not in mapped.values()]
+        mapped["chest"], inferred = free[-1], True
+        if len(free) > 1:
+            mapped["spine"] = free[0]
+        if len(free) > 2:
+            mapped["spine2"] = free[len(free)//2]
+    left = [n for n in spine if n not in mapped.values()]
+    warnings = []
+    if inferred:
+        warnings.append("Spine roles taken from the bones between hips and arms. Check spine, spine2 and chest.")
+    if left and (inferred or not {"spine", "spine2", "chest"} <= mapped.keys()):
+        warnings.append(f"Unmapped spine bones: {', '.join(left)}. Their bend is spread over the mapped ones. Check the mapping.")
+    return warnings
+
+
 def _basis(xyz, idx, facing):
     # Some BVH rigs attach both thigh pivots to the same point on the hips.
     leg = np.mean([np.linalg.norm(xyz[idx[s+"upperleg"]]-xyz[idx[s+"lowerleg"]]) +
@@ -95,6 +131,8 @@ def inspect_rig(data, args):
                 mapped[role] = name
         if overrides:
             report["matched"] += "+manual"
+        if not overrides.keys() & {"spine", "spine2", "chest"}:
+            report["warnings"].extend(_trunk(names, parents, mapped))
         rig.indices(names, parents, mapped)
         for role, name in fingers.detect(names, parents, rest, mapped).items():
             if role not in overrides and name not in mapped.values():
@@ -214,9 +252,9 @@ def _solve(data, report, sk):
 
 
 def ue_trajectory(data, report, count):
-    """Keep a separate UE root in UE coordinates (metres and radians), independent of pelvic sway."""
+    """Keep a separate UE root in the coordinates of a UE mannequin (metres and radians), independent of pelvic sway."""
     if (data.get("meta", {}).get("format") != "ue" or report["rootMotion"] != "travel"
-            or report["facing"] != "auto" or data["parents"][0] != -1
+            or data["parents"][0] != -1
             or data["names"][0] == report["mapping"]["hips"]):
         return
     rows = np.array([frame[0] for frame in data["frames"]], dtype=float)
@@ -224,6 +262,14 @@ def ue_trajectory(data, report, count):
     xy = (rows[:, :2]-rows[0, :2]) * [report["scale"], -report["scale"]]
     if not data["meta"].get("rootMotion") and np.max(abs(xy)) < .00001:
         return
+    if report["facing"] != "auto":
+        report["warnings"].append("A set facing drops the separate UE root of the source. UE travel will be derived from the pelvis.")
+        return
+    # The body is turned to the front of the mannequin, UE +Y. Its root has to go the same way.
+    # Less than a degree is unevenness of the rest pose: Manny itself has .03 and its own axes stay exact.
+    x, y = report["sourceForward"][0], -report["sourceForward"][1]
+    if abs(np.arctan2(x, y)) > np.radians(1.):
+        xy = xy @ np.array([[y, x], [-x, y]])/np.hypot(x, y)
     if np.min(np.hypot(rows[:, 5], rows[:, 6])) < 1e-6 or np.max(abs(xy)) > 1e4:
         raise ValueError("Invalid UE planar root. Check orientation and scale.")
     yaw = np.unwrap(2*np.arctan2(-rows[:, 5], rows[:, 6]))

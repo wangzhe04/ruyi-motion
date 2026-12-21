@@ -227,7 +227,8 @@ def evidence(data, sk, start=0, end=None, *, fps=30, ground=None, contact_source
         penetration = max(0., ground - report["minFootHeightMetres"])
         report.update(maxPenetrationMetres=penetration)
         if penetration:
-            report.update(penetrationFrame=int(i)+start, penetrationChannel=int(j))
+            report.update(penetrationFrame=int(i)+start, penetrationChannel=int(j),
+                          penetrationRuns=below_ground(feet, ground, start))
     if contact is None:
         return report
     both = contact[:-1] & contact[1:]
@@ -239,6 +240,16 @@ def evidence(data, sk, start=0, end=None, *, fps=30, ground=None, contact_source
                       contactPeakChannel=int(j))
         report.update(contact_drift(feet, contact, start))
     return report
+
+
+def below_ground(feet, ground, start=0, limit=6):
+    """The deepest stretches of frames with a foot more than 1 mm under the ground, in time order."""
+    import numpy as np
+    depth = ground-feet[..., 1].min(axis=1)
+    edge = np.flatnonzero(np.diff(np.r_[False, depth > .001, False]))
+    rows = [dict(firstFrame=int(a)+start, lastFrame=int(b)-1+start, depthMetres=round(float(depth[a:b].max()), 4))
+            for a, b in zip(edge[::2], edge[1::2])]
+    return sorted(sorted(rows, key=lambda row: -row["depthMetres"])[:limit], key=lambda row: row["firstFrame"])
 
 
 def foot_indices(sk):

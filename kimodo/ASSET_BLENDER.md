@@ -1,5 +1,7 @@
 # 从 FBX、Blender、glTF 和 BVH 读取角色动画
 
+**中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/ASSET_BLENDER_EN.md)
+
 使用引擎内置的 Blender 4.5.3 `bpy`，每个作业在独立进程求值。无需启动 Blender 桌面版、生成模型或视频检测器。交付的是 30 fps 的 SOMA 77 人形骨架动画。材质、网格、面部表情、形态键、事件和控制器不会写入主动作。
 
 ## 先找到动作，再导入

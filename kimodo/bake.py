@@ -14,6 +14,11 @@ def digest(name):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def tolerance(expected):
+    """0.2 mm. Far from the origin Blender's single precision is coarser than that."""
+    return max(.0002, 8*float(np.finfo(np.float32).eps)*float(np.abs(expected).max()))
+
+
 def readback(names, expected, fps):
     """Reopen the two files we just wrote, discarding all in-memory authoring state."""
     count = len(expected)
@@ -44,7 +49,7 @@ def readback(names, expected, fps):
             world = rig.matrix_world
             xyz = np.asarray([tuple(world @ rig.pose.bones[n].head) for n in names])
             error = float(np.linalg.norm(xyz - expected[i], axis=1).max())
-            if not np.isfinite(error) or error > .0002:
+            if not np.isfinite(error) or error > tolerance(expected):
                 raise ValueError(f"{name} readback at frame {i} differs by {error} m")
             peak = max(peak, error)
         if digest(name) != sha:
@@ -120,7 +125,7 @@ def bake():
         scene.frame_set(index+1)
         heads = np.array([list(rig.pose.bones[n].head) for n in names])
         error = np.linalg.norm(heads-expected[index], axis=-1).max()
-        if error > .0002:
+        if error > tolerance(expected):
             raise ValueError(f"Blender skeleton mismatch: {error} m")
     scene.frame_set(1)
     if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(Path("full.blend").resolve())):

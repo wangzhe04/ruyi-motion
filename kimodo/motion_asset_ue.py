@@ -21,28 +21,44 @@ def asset_name(path):
     return path
 
 
-def _command(editor, project, root, request):
-    """UE splits -script at spaces even in quoted paths. Keep paths out of Python source."""
+def _command(editor, project, root, request, progress=None):
+    """Returns the result and whether the project logged errors.
+
+    UE splits -script at spaces even in quoted paths. Keep paths out of Python source.
+    """
     command = [editor, project, "-run=pythonscript",
                "-script=__import__('runpy').run_path(__import__('os').environ['RUYI_ASSET_UE_SCRIPT'],run_name='__main__')",
                "-nullrhi", "-unattended", "-nosplash", "-nop4", "-NoSound", "-nosourcecontrol"]
     path = root / "request.json"
     path.write_text(json.dumps(request, allow_nan=False), encoding="utf8")
-    env = dict(os.environ, RUYI_ASSET_UE_REQUEST=str(path), RUYI_ASSET_UE_SCRIPT=str(BASE / "motion_asset_unreal.py"))
+    env = motion_child.environment(RUYI_ASSET_UE_REQUEST=str(path),
+                                   RUYI_ASSET_UE_SCRIPT=str(BASE / "motion_asset_unreal.py"))
+    noisy = False
     try:
-        motion_child.run(command, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, shared_helpers=True, timeout=900,
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            motion_child.run(command, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, shared_helpers=True, timeout=900, progress=progress,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.CalledProcessError:
+            # UE exits with 1 after any logged error, also one that has nothing to do with this read.
+            # The worker writes the response last, so a readable one is complete.
+            if not (root / "response.json").is_file():
+                raise
+            noisy = True
         response = json.loads((root / "response.json").read_text(encoding="utf8"))
+        if not isinstance(response, dict) or not response.keys() & {"result", "error"}:
+            raise ValueError("Incomplete response")
+    except InterruptedError:
+        raise
     except (subprocess.SubprocessError, OSError, ValueError) as exc:
         raise RuntimeError("UE commandlet failed. Check PythonScriptPlugin, EditorScriptingUtilities, "
                            "project version and Saved/Logs.") from exc
     if "error" in response:
         raise ValueError("UE animation reader: " + response["error"])
-    return response["result"]
+    return response["result"], noisy
 
 
-def invoke(editor, project, *, assets=(), mesh=None, start=0, end=None, fps=None, folder=None, outputs=()):
+def invoke(editor, project, *, assets=(), mesh=None, start=0, end=None, fps=None, folder=None, outputs=(), progress=None):
     """Extract one or more named sequences into new files, or list a package folder."""
     editor = Path(editor).resolve(strict=True)
     project = Path(project).resolve(strict=True)
@@ -68,13 +84,17 @@ def invoke(editor, project, *, assets=(), mesh=None, start=0, end=None, fps=None
     for path in paths:
         if not path.name.lower().endswith(".ruyi.json") or os.path.lexists(path):
             raise ValueError("Choose a new .ruyi.json output file")
-    with tempfile.TemporaryDirectory(prefix="ruyi-ue-read-") as tmp:
+    # Helpers of a cancelled editor can hold the folder for a moment.
+    with tempfile.TemporaryDirectory(prefix="ruyi-ue-read-", ignore_cleanup_errors=True) as tmp:
         root = Path(tmp)
-        result = _command(editor, project, root, request)
+        result, noisy = _command(editor, project, root, request, progress)
         if folder is not None:
             return result
         if [row["asset"] for row in result] != request["assets"]:
             raise RuntimeError("Unexpected UE animation response")
+        if noisy:
+            for row in result:
+                row["warnings"].append(motion_child.PROJECT_ERRORS)
         files = [root / f"{i}.json" for i in range(len(paths))]
         for file in files:
             if file.resolve(strict=True) != file or not file.is_file() or not 0 < file.stat().st_size <= 128 * 1024**2:

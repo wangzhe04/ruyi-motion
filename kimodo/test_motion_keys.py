@@ -85,6 +85,29 @@ class KeyTests(unittest.TestCase):
 
 
 class GeometryTests(KeyTests):
+    def test_the_ue_root_of_a_base_stays_with_an_unchanged_pelvis(self):
+        _, r, p = self.walk()
+        track = np.arange(60)[:, None]*[.01, .05, .002]
+        np.savez(self.home/"inbox/ue.npz", local_rot_mats=r, root_positions=p, ue_root_xy_yaw=track)
+        head = [dict(frame=6, head=dict(yawDegrees=0)), dict(frame=18, head=dict(yawDegrees=25))]
+
+        def edit(poses, **more):
+            result, data, _ = self.author(base=dict(source="inbox/ue.npz"), poses=poses, unreal=True, **more)
+            packet = json.loads((self.home/"jobs"/f"{self.count:032x}"/"motion.ue.json").read_text("utf8"))
+            return result, data, packet
+        result, data, packet = edit(head)
+        np.testing.assert_allclose(data["ue_root_xy_yaw"], track)
+        np.testing.assert_allclose(packet["rootXYCmYaw"], track*[100, 100, 1])
+        self.assertEqual(result["ueRoot"]["frames"], 60)
+        self.assertFalse(any("UE travel" in w for w in result["keys"]["warnings"]))
+        crouch = [dict(frame=6, head=dict(yawDegrees=0)), dict(frame=18, pelvis=dict(position=[0., .7, .36]))]
+        for poses, more in ((head, dict(frames=40)), (crouch, {})):
+            with self.subTest(more=more):
+                result, data, packet = edit(poses, **more)
+                self.assertNotIn("rootXYCmYaw", packet)
+                self.assertNotIn("ue_root_xy_yaw", data)
+                self.assertTrue(any("UE travel" in w for w in result["keys"]["warnings"]))
+
     def test_a_joint_has_no_second_turn(self):
         def wound(*stops):
             x = np.interp(np.arange(len(stops)*5-4), np.arange(len(stops))*5, stops)

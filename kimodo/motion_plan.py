@@ -43,7 +43,7 @@ SCHEMA = dict(
     poses=dict(type="array", minItems=1, maxItems=64, description="Key poses in time order, at most 64, planned before making "
                "anything. Include the poses in between, not only first and last.",
                items=dict(type="object", additionalProperties=False, required=["frame", "name", "support"], properties=dict(
-                   frame=dict(type="integer", minimum=0, maximum=899), name=dict(_TEXT),
+                   frame=dict(type="integer", minimum=0, maximum=899, description="From 0 to frames-1."), name=dict(_TEXT),
                    support=dict(type="array", maxItems=5, uniqueItems=True,
                                 items=dict(type="string", pattern="^"+_PLACE.pattern+"$"),
                                 description="What carries the body, with the place: left-foot@ground, pelvis@seat, "

@@ -1,5 +1,7 @@
 """Boundary checks without starting third-party editors. See EDITORS.md for native tests."""
+import json
 from pathlib import Path
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -101,6 +103,25 @@ class EditorTests(unittest.TestCase):
         self.assertAlmostEqual(report["characterScale"], .9932, places=4)
         self.assertAlmostEqual(report["placement"]["xMetres"], .5363, delta=.001)
         self.assertAlmostEqual(report["placement"]["zMetres"], -.5165, delta=.001)
+
+    def test_unreal_response_counts_after_errors_of_the_project(self):
+        request = dict(asset="Ruyi_x", frames=4)
+        good = json.dumps(dict(phase="create", tracks=5, frames=4, posesVerified=True))
+
+        def invoke(error, response, engine="ue"):
+            def run(command, *, cwd, **options):
+                if response is not None:
+                    (cwd / "create.json").write_text(response, "utf8")
+                raise error
+            grant = dict(engine=engine, binary="editor", marker=str(self.marker))
+            with tempfile.TemporaryDirectory() as tmp, patch.object(editor.child, "run", run):
+                return editor.invoke(Path(tmp), request, grant, "create")
+        noisy = subprocess.CalledProcessError(1, "UE")
+        self.assertTrue(invoke(noisy, good)["projectErrors"])
+        for args in ((noisy, None), (noisy, good[:-4]), (noisy, good.replace("4", "5")), (noisy, good, "godot"),
+                     (noisy, good, "blender"), (subprocess.TimeoutExpired("UE", 600), good)):
+            with self.subTest(args=args), self.assertRaises(RuntimeError):
+                invoke(*args)
 
     def test_unreal_import_tells_how_far_the_hands_stay_away(self):
         marker, binary = self.root / "Game.uproject", self.root / "UnrealEditor-Cmd.exe"

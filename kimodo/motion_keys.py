@@ -525,15 +525,17 @@ def known_leans(args, stated, tracks, sk):
 
 def keyframe(job, args, progress):
     """Solve, measure the saved channels, then publish the same layout as motion_compose."""
+    import numpy as np
     import torch
-    from compose import FPS, derive, export, skeleton
+    from compose import FPS, ROOT_DROPPED, derive, export, skeleton
     from engine import arrays, timed
     from kimodo.exports.motion_io import save_kimodo_npz
     from motion_quality import evidence, motion_profile
     from plugin import save
     import motion_keys_solve as solver
     progress("reading key poses")
-    base, clip = solver.read_base(args)
+    native = {}
+    base, clip = solver.read_base(args, native)
     frames = length(args) if base is None else args.get("frames", len(base[1]))
     _require(base is None or frames <= len(base[1]),
              f"base has {clip and clip['frames']} frames, frames asks for {frames}. A base is edited, not made longer. To go on after "
@@ -555,6 +557,9 @@ def keyframe(job, args, progress):
     if clip:
         labels = solver.kept_labels(labels, motion["posed_joints"].numpy(), clip)
     motion["foot_contacts"] = torch.as_tensor(labels, dtype=motion["foot_contacts"].dtype)
+    kept = native and frames == len(base[1]) and np.allclose(p, base[1], rtol=0., atol=1e-6)
+    if kept:
+        motion["ue_root_xy_yaw"] = torch.from_numpy(native["ue_root_xy_yaw"])
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = arrays(job / "motion.npz")
@@ -573,6 +578,8 @@ def keyframe(job, args, progress):
         report["hands"] = hands
     inherited, things = things_of_base(args, clip, values, sk, job)
     keys["warnings"] = inherited+keys["warnings"]
+    if native and not kept:
+        keys["warnings"].append(ROOT_DROPPED)
     if things:
         report["objects"] = things
     if "objects" in args:

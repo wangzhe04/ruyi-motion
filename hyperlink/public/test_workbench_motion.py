@@ -60,6 +60,23 @@ class WorkbenchMotion(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bridge.adapt(partial.__getitem__)
 
+    def test_native_support_stays_as_it_is(self):
+        files = fixture()
+        guide = b"// const assetGuide = 1; args.query==='assets'"
+        tools = " ".join(repr(name) for name in bridge.JOBS).encode()
+        body = {"app/src/04k-hyperlink.js": guide + tools + b"\n", "app/src/04-permission-runtime.js": b"// " + tools + b"\n"}
+        # Same rows as before, so the manifest stays valid.
+        for name, text in body.items():
+            files[name] = text + b"//\n" * (files[name].count(b"\n") - 1)
+        order = ["app/src/" + m["file"] for m in json.loads(files[bridge.MODULES])["modules"]]
+        files[bridge.SERVER] = b"\n".join(files[name] for name in order)
+        self.assertEqual(bridge.adapt(files.__getitem__), {})
+        # One tool missing: neither native nor a known older source.
+        files["app/src/04-permission-runtime.js"] = files["app/src/04-permission-runtime.js"].replace(b"'motion_asset_ue'", b"'another_tool'")
+        files[bridge.SERVER] = b"\n".join(files[name] for name in order)
+        with self.assertRaises(ValueError):
+            bridge.adapt(files.__getitem__)
+
     @unittest.skipUnless(os.environ.get("RUYI_WORKBENCH_ZIP"), "provide trusted RUYI_WORKBENCH_ZIP")
     def test_real_bridge(self):
         with zipfile.ZipFile(os.environ["RUYI_WORKBENCH_ZIP"]) as z, tempfile.TemporaryDirectory() as tmp:

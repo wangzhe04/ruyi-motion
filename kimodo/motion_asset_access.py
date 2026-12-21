@@ -1,8 +1,10 @@
 """Local-only grants for native projects. MCP can choose a grant but cannot create one."""
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
+import uuid
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -20,8 +22,14 @@ def entry(kind, key):
 def grant(kind, key, record):
     path = entry(kind, key)
     path.parent.mkdir(exist_ok=True)
-    with path.open("x", encoding="utf8") as f:
-        json.dump(record, f, ensure_ascii=False, allow_nan=False)
+    if path.exists():
+        raise FileExistsError("Alias exists. Revoke it locally before replacing a grant.")
+    tmp = path.with_name(uuid.uuid4().hex + ".tmp")
+    try:
+        tmp.write_text(json.dumps(record, ensure_ascii=False, allow_nan=False), "utf8")
+        os.rename(tmp, path)  # Complete or absent. Windows also refuses a grant that appeared meanwhile.
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def trust_blend(path, revoke=False):
@@ -84,8 +92,11 @@ def registered():
     for path in sorted(GRANTS.glob("input-ue-*.json"))[:128]:
         alias = path.stem[len("input-ue-"):]
         if ALIASES.fullmatch(alias):
-            record = read(entry("ue", alias))
-            out.append(dict(alias=alias, asset=record["asset"], sha256=record["files"]["asset"]["sha256"]))
+            try:
+                record = read(entry("ue", alias))
+                out.append(dict(alias=alias, asset=record["asset"], sha256=record["files"]["asset"]["sha256"]))
+            except (OSError, ValueError, KeyError, TypeError):
+                out.append(dict(alias=alias, invalid=True, note="Damaged grant. Revoke it locally and grant again."))
     return out
 
 

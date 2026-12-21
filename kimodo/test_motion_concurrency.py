@@ -123,6 +123,28 @@ class EditorProcessTests(unittest.TestCase):
             motion_child.run([sys.executable, "-c", "raise SystemExit(3)"], timeout=20)
         with self.assertRaises(subprocess.TimeoutExpired):
             motion_child.run([sys.executable, "-c", "import time; time.sleep(60)"], timeout=.5)
+        # The same limits hold for a job that can be cancelled.
+        job = SimpleNamespace(check_cancel=lambda: None)
+        with self.assertRaises(subprocess.CalledProcessError):
+            motion_child.run([sys.executable, "-c", "raise SystemExit(3)"], timeout=20, progress=job)
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            motion_child.run([sys.executable, "-c", "import time; time.sleep(60)"], timeout=.7, progress=job)
+        self.assertEqual(caught.exception.timeout, .7)
+
+    def test_cancellation_ends_the_process(self):
+        started = []
+
+        def check():
+            # Seen by its own command line, so the process runs before it is cancelled.
+            started.extend(p for p in psutil.Process().children(recursive=True) if "time.sleep(59)" in " ".join(p.cmdline()))
+            if started:
+                raise InterruptedError
+        begin = time.monotonic()
+        with self.assertRaises(InterruptedError):
+            motion_child.run([sys.executable, "-c", "import time; time.sleep(59)"], timeout=60,
+                             progress=SimpleNamespace(check_cancel=check))
+        self.assertLess(time.monotonic()-begin, 30)
+        self.assertFalse(psutil.wait_procs(started, timeout=10)[1])
 
 
 class AdmissionTests(HyperLinkTests):

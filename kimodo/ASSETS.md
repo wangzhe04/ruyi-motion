@@ -1,5 +1,7 @@
 # 复用现成动画和动捕
 
+**中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/ASSETS_EN.md)
+
 手里有角色动画时，可以直接读取骨架并生成一份可剪辑的 `motion.npz`。这条路径无需渲染视频、检测人体或加载生成模型。主动作使用 SOMA 77 骨架，每秒 30 帧，单位为米，Y 向上。输出写入独立任务目录。源工程保留。
 
 ## 给 Agent 的操作顺序

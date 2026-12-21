@@ -1,5 +1,8 @@
 """UE reader contract tests. verify_asset_ue.py runs the native editor separately."""
+import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -25,14 +28,19 @@ class AssetUE(unittest.TestCase):
     def test_root_axes_scale_yaw_wrap_and_cadence(self):
         import numpy as np
         from motion_asset_rig import ue_trajectory
-        args = dict(rootMotion="travel", mapping=dict(hips="pelvis"), facing="auto", scale=2)
+        args = dict(rootMotion="travel", mapping=dict(hips="pelvis"), facing="auto", scale=2,
+                    sourceForward=[0., -1., 0.], warnings=[])
         frames = [[[i, 1-i, 0, 0, 0, -np.sin(a), np.cos(a)]]
                   for i, a in enumerate(np.deg2rad([85, -90, -85]))]
         data = dict(meta=dict(format="ue"), parents=[-1], names=["root"], frames=frames, fps=15)
         actual = ue_trajectory(data, args, 5)
         np.testing.assert_allclose(actual, np.arange(5)[:, None]*[1, 1, np.pi/36])
+        near = ue_trajectory(data, dict(args, sourceForward=[.0005, -1., 0.]), 5)
+        np.testing.assert_array_equal(near, actual)
         for override in (dict(rootMotion="inPlace"), dict(facing="X"), dict(mapping=dict(hips="root"))):
             self.assertIsNone(ue_trajectory(data, dict(args, **override), 5))
+        self.assertEqual(len(args["warnings"]), 1)
+        self.assertIn("facing", args["warnings"][0])
         self.assertIsNone(ue_trajectory(dict(data, meta=dict(format="blend")), args, 5))
 
     def test_reject_before_launch(self):
@@ -54,12 +62,47 @@ class AssetUE(unittest.TestCase):
             run.assert_not_called()
 
     def test_only_publish_matching_response(self):
-        def run(editor, project, root, request):
+        def run(editor, project, root, request, progress):
             (root / "0.json").write_text("test", "utf8")
-            return [dict(asset="/Game/Other")]
+            return [dict(asset="/Game/Other")], False
         with patch.object(reader, "_command", run), self.assertRaises(RuntimeError):
             self.invoke()
         self.assertFalse(self.path.exists())
+
+    def editor_says(self, error, response, folder=None):
+        """The editor writes this response and then ends with this error."""
+        def run(command, *, cwd, env, **options):
+            self.env = env
+            (cwd / "0.json").write_text("test", "utf8")
+            if response is not None:
+                (cwd / "response.json").write_text(response, "utf8")
+            raise error
+        self.path.unlink(missing_ok=True)
+        with patch.object(reader.motion_child, "run", run):
+            return self.invoke(**(dict(folder=folder, assets=(), outputs=()) if folder else {}))
+
+    def test_a_noisy_project_keeps_its_complete_result(self):
+        noisy = subprocess.CalledProcessError(1, "UE")
+        good = json.dumps(dict(result=[dict(asset="/Game/Walk", warnings=["one"])]))
+        row, = self.editor_says(noisy, good)
+        self.assertEqual(self.path.read_text("utf8"), "test")
+        self.assertEqual(row["warnings"][0], "one")
+        self.assertIn("logged errors", row["warnings"][1])
+        self.assertEqual(self.editor_says(noisy, '{"result": ["/Game/Walk"]}', folder="/Game"), ["/Game/Walk"])
+        with self.assertRaisesRegex(ValueError, "no tracks"):
+            self.editor_says(noisy, '{"error": "no tracks"}')
+        for error, response in ((noisy, None), (noisy, good[:-9]), (noisy, "{}"), (noisy, "[]"),
+                                (subprocess.TimeoutExpired("UE", 900), good)):
+            with self.subTest(error=error, response=response), self.assertRaises(RuntimeError):
+                self.editor_says(error, response)
+            self.assertFalse(self.path.exists())
+
+    def test_cancellation_is_no_editor_failure_and_secrets_stay_here(self):
+        with patch.dict(os.environ, MY_API_KEY="1", UE_PYTHONPATH="x", PYTHONPATH="x", KEEP_ME="1"), \
+                self.assertRaises(InterruptedError):
+            self.editor_says(InterruptedError(), None)
+        self.assertFalse(self.env.keys() & {"MY_API_KEY", "UE_PYTHONPATH", "PYTHONPATH"})
+        self.assertTrue(self.env.keys() >= {"KEEP_ME", "RUYI_ASSET_UE_REQUEST", "RUYI_ASSET_UE_SCRIPT"})
 
     def test_frame_window(self):
         self.assertEqual(worker.sampling(45, 1.5, dict(start=0, end=None)), (30, 0, 46, 30, 46))
