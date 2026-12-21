@@ -153,11 +153,17 @@ for i in range(1, 15):
     bone.head, bone.tail = head, rest[-1]
     bone.parent = armature.edit_bones[names[parent]]
     bone.use_connect = True
+# A foot turns by itself. Without a turn of its own it stays with the shin.
+FEET = {11: "sole.L", 14: "sole.R"}
+for i, name in FEET.items():
+    bone = armature.edit_bones.new(name)
+    bone.head, bone.tail = rest[i], rest[i] + Vector((0, -.12, 0))
+    bone.parent = armature.edit_bones[names[i]]
 bpy.ops.object.mode_set(mode="OBJECT")
 pieces = []
 
 
-def part(label, bone_index, location, radii, mat, axes):
+def part(label, bone_index, location, radii, mat, axes, bone=None):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=14, location=location)
     ob = bpy.context.object
     ob.name = label
@@ -166,7 +172,7 @@ def part(label, bone_index, location, radii, mat, axes):
     for p in ob.data.polygons:
         p.use_smooth = True
     # Bind one rigid shell per segment, leaving the joints and keyframes editable.
-    group = ob.vertex_groups.new(name=names[bone_index])
+    group = ob.vertex_groups.new(name=bone or names[bone_index])
     group.add(list(range(len(ob.data.vertices))), 1, "REPLACE")
     modifier = ob.modifiers.new("Rig", "ARMATURE")
     modifier.object = rig
@@ -188,7 +194,7 @@ part("Pelvis", 0, rest[0], (.155, .097, .10), navy, {0, 1})
 part("Helmet", 2, rest[2], (.109, .115, .145), ivory, {0, 1, 2})
 part("Visor", 2, rest[2] + Vector((0, -.066, 0)), (.101, .067, .063), navy, {0, 1, 2})
 for j in [11, 14]:
-    part("Sole", j, rest[j] + Vector((0, -.045, 0)), (.067, .128, .057), accent, {0, 1})
+    part("Sole", j, rest[j] + Vector((0, -.045, 0)), (.067, .128, .057), accent, {0, 1}, FEET[j])
 
 # Transfer world directions onto fixed-length chains. Convert into parent-relative rotations.
 poses = xyz.copy()
@@ -196,7 +202,7 @@ poses[:, :, 2] += .06
 smooth = poses.copy()
 smooth[1:-1] = .2 * poses[:-2] + .6 * poses[1:-1] + .2 * poses[2:]
 bones = [rig.pose.bones[name] for name in names]
-for b in bones:
+for b in rig.pose.bones:
     b.rotation_mode = "QUATERNION"
 
 
@@ -313,6 +319,30 @@ for _ in range(opts["passes"]):
         bake(best, keys)
         break
     actual, error, keys, best = trial, residual, proposal, corrected
+
+
+def turn_feet():
+    """Every foot as the foot joint of the source has it, in every frame, because people judge contact here."""
+    flat = basis((0, -1, 0), (0, 0, 1)).transposed()
+    for j, name in FEET.items():
+        if ways is None or name not in ways:
+            continue
+        foot, last = rig.pose.bones[name], None
+        rel = (bones[j].bone.matrix_local.inverted() @ foot.bone.matrix_local).to_quaternion()
+        for f, (front, top) in enumerate(ways[name]):
+            scene.frame_set(f + 1)
+            q = (basis(front, top) @ flat).to_quaternion() @ foot.bone.matrix_local.to_quaternion()
+            local = (bones[j].matrix.to_quaternion() @ rel).inverted() @ q
+            if last is not None and local.dot(last) < 0:
+                local.negate()
+            last = foot.rotation_quaternion = local
+            foot.keyframe_insert("rotation_quaternion", frame=f + 1, group=name)
+    for curve in rig.animation_data.action.fcurves:
+        for key in curve.keyframe_points:
+            key.interpolation = "LINEAR"
+
+
+turn_feet()
 # Compare actual Cycles alpha with the observed silhouette before accepting a volume adjustment.
 def set_width(scale):
     for ob, radii, axes in pieces:

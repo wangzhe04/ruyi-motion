@@ -62,7 +62,7 @@ class WorkerTests(unittest.TestCase):
                     a[:, eyes] = [[.03, 1.8, 2.1], [-.03, 1.8, 2.1]]
                     np.savez(path, posed_joints=a)
                 out, ways = load_kimodo(path)
-                self.assertEqual(sorted(ways), sorted((["head"] if eyes else []) + (["ankle.L", "ankle.R"] if n in FRONT else [])))
+                self.assertEqual(sorted(ways), sorted((["head"] if eyes else []) + (["ankle.L", "ankle.R"] if n in FRONT else []) + ["feet"]))
                 if eyes:
                     np.testing.assert_allclose(ways["head"][0], [.06, 0, 0])
                 np.testing.assert_allclose(out[0, 0], [0, -2, 1])
@@ -118,6 +118,29 @@ class WorkerTests(unittest.TestCase):
                 np.savez(path, posed_joints=a)
                 with self.assertRaisesRegex(ValueError, 'npz_skeleton'):
                     load_kimodo(path)
+
+    def test_the_feet_of_the_film_follow_the_foot_joints(self):
+        with tempfile.TemporaryDirectory(prefix='ruyi-motion-') as d:
+            root = Path(d)
+            pose, turns = wave(), np.tile(np.eye(3), (30, 22, 1, 1))
+            # The left toes point down by 30 degrees. The right foot stays flat, however its shin leans.
+            c, s = np.cos(np.pi/6), np.sin(np.pi/6)
+            turns[:, 7] = [[1, 0, 0], [0, c, -s], [0, s, c]]
+            pose[:, 8] += [0, .1, .3]
+            np.savez(root / "input.npz", posed_joints=pose, global_rot_mats=turns)
+            _, ways = load_kimodo(root / "input.npz")
+            np.testing.assert_allclose(ways["sole.L"][0], [[0, -c, -s], [0, -s, c]], atol=1e-9)
+            np.testing.assert_allclose(ways["sole.R"][0], [[0, -1, 0], [0, 0, 1]], atol=1e-9)
+            self.assertEqual(ways["feet"].shape, (30, 2, 2, 3))
+            run_worker(root, fps=30, passes=0, step=6)
+            code = ("import bpy,json;bpy.ops.wm.open_mainfile(filepath=r'%s');r=bpy.data.objects['Reference Rig'];o=[]\n"
+                    "for f in (1,4,15,30):\n bpy.context.scene.frame_set(f);o.append([[*(r.pose.bones[n].tail-r.pose.bones[n].head).normalized()] for n in ('sole.L','sole.R')])\n"
+                    "print('OUT',json.dumps(o))") % (root / "animation.blend")
+            out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True).stdout
+            rows = json.loads(out.split("OUT", 1)[1].splitlines()[0])
+            for left, right in rows:
+                np.testing.assert_allclose(left, [0, -c, -s], atol=1e-3)
+                np.testing.assert_allclose(right, [0, -1, 0], atol=1e-3)
 
     def test_side_flip(self):
         poses = np.arange(45.).reshape(1, 15, 3).repeat(3, axis=0)

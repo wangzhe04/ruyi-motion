@@ -97,7 +97,7 @@
 }
 ```
 
-可添加 `"pins": [{"source":"jobs/<id>/01/motion.npz","type":"fullbody","frames":[0,59],"targetFrames":[0,119]}]` 做关键帧插值。type 还可以是 left-hand、right-hand、left-foot、right-foot。需要任意组合时在 constraints 中使用官方 end-effector 结构和 joint_names。约束帧从零开始。保存的是模型估计的姿态和位置，需检查接触和滑步。
+可添加 `"pins": [{"source":"jobs/<id>/01/motion.npz","type":"fullbody","frames":[0,59],"targetFrames":[0,119]}]` 做关键帧插值。type 还可以是 left-hand、right-hand、left-foot、right-foot。需要任意组合时在 constraints 中使用官方 end-effector 结构和 joint_names。约束帧从零开始。保存的是模型估计的姿态和位置，需检查接触和滑步。约束可以跨越多段：段落结尾没有关键帧时，引擎按前后关键帧在该段最后一帧补一个路径点，写在 `result.boundaryKeys`。下一个关键帧在两秒以外时，手脚或全身约束不补点，怎么走由文字决定。根骨一帧移动超过 0.3 米时 `result.warnings` 会写明角色瞬移，不要直接使用。
 
 每个候选目录含 motion.npz、meta.json、constraints.json，SOMA 另有 BVH，G1 有 MuJoCo qpos CSV，SMPL-X 有 AMASS NPZ。review 生成首个样本前 8 秒的 animation.blend、review.mp4、motion.json 和 report.json，其余样本或时间段可另调 kimodo_review。角色绑定细节见仓库 motion-reference 说明，包内也提供 blender_import.py。
 

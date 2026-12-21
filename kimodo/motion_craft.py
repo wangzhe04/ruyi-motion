@@ -69,7 +69,7 @@ EYES = {
     "everyday": "Motive, gaze, breath and character. Play it ten times in a row and note what becomes annoying.",
     "burst": "Whether the hit feels heavy at full speed, with the target, sound and camera in place.",
     "locomotion": "Weight and attitude of the walk on the real character, shoes and ground.",
-    "loop": "Play at least five cycles on the target character. Watch for the one move that gives it away.",
+    "loop": "Play at least five cycles on the target character (motion_compose, repeat 5 in the clip). Watch for the one move that gives it away.",
     "interaction": "Palm direction, finger wrap, prop surface and whether the object moves with the hand.",
     "additive": "Every real base state in the engine, with its own layer mask, weight curve and additive space.",
     "transition": "The actual blend in the engine, entered from several phases of the previous state.",

@@ -467,7 +467,7 @@ def timeline(result):
         start = result["seams"][i-1]["startFrame"] if i else 0
         ranges.append(dict(source=clip["source"], sourceStart=clip["startFrame"], sourceEnd=clip["endFrame"],
                            sourceFps=clip["sourceFps"], startFrame=start, endExclusive=start+clip["frames"],
-                           **({"speed": clip["speed"]} if "speed" in clip else {})))
+                           **{key: clip[key] for key in ("speed", "repeat") if key in clip}))
     info = dict(fps=result["fps"], frameBase=0, endExclusive=True, blend="smoothstep", ranges=ranges)
     requested = [c["requestedRange"] for c in result["clips"] if "requestedRange" in c]
     if requested:

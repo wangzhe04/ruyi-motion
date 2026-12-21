@@ -37,6 +37,10 @@ KIMODO = {
 # Joints that tell the way a head and feet point: eyes left and right, the front of each foot. None where a skeleton has none.
 FRONT = {77: (9, 10, 70, 75), 30: (8, 9, 25, 29), 22: (None, None, 10, 11)}
 
+# The rest of each foot after its ankle: ball and tip, as far as a skeleton has them.
+TOES = {77: ((70, 71), (75, 76)), 30: ((25,), (29,)), 22: ((10,), (11,)), 34: ((7,), (14,))}
+HEEL = (0., -.062, -.05)          # from the ankle, on the sole of a foot that stands flat
+
 
 def require(condition, code):
     if not condition:
@@ -59,6 +63,7 @@ def load_kimodo(path):
             require(len(shape) == 3 and 2 <= shape[0] <= 3600 and shape[1] in KIMODO
                     and shape[2] == 3 and dtype.kind == "f" and dtype.itemsize in (4, 8), "npz_skeleton")
             data = np.frombuffer(stream.read(), dtype=dtype).reshape(shape, order="F" if order else "C")
+        turns = load_turns(z, shape)
     xyz = data[:, KIMODO[shape[1]], :][:, :, [0, 2, 1]].astype(float)
     xyz[:, :, 1] *= -1
     # The 15-joint proxy uses the same bilateral midpoints as video.
@@ -76,7 +81,32 @@ def load_kimodo(path):
             way = (data[:, a] - data[:, b])[:, [0, 2, 1]].astype(float)
             way[:, 1] *= -1
             ways[name] = way
+    ankles = data[:, [KIMODO[shape[1]][j] for j in (11, 14)]]
+    feet = np.stack([data[:, list(toes)] for toes in TOES[shape[1]]], axis=1) - ankles[:, :, None]
+    if turns is not None:
+        # The way a sole points and the way its top looks, as the foot joint turns them.
+        for name, k in (("sole.L", 0), ("sole.R", 1)):
+            ways[name] = np.stack([turns[:, k, [0, 2, 1], axis] * [1, -1, 1] for axis in (2, 1)], axis=1)
+        feet = np.concatenate(((turns @ np.array(HEEL))[:, :, None], feet), axis=2)
+    ways["feet"] = feet[..., [0, 2, 1]] * [1., -1., 1.]
     return xyz, ways
+
+
+def load_turns(archive, shape):
+    """World rotations of both ankles (frames, 2, 3, 3), or None. A robot has other rest axes, a file may hold points only."""
+    if "global_rot_mats.npy" not in archive.namelist() or shape[1] == 34:
+        return None
+    if archive.getinfo("global_rot_mats.npy").file_size > 64 * 1024**2:
+        return None
+    with archive.open("global_rot_mats.npy") as stream:
+        fmt = np.lib.format
+        require(fmt.read_magic(stream) == (1, 0), "npz_header")
+        found, order, dtype = fmt.read_array_header_1_0(stream)
+        require(found == (*shape[:2], 3, 3) and dtype.kind == "f" and dtype.itemsize in (4, 8), "npz_skeleton")
+        turns = np.frombuffer(stream.read(), dtype=dtype).reshape(found, order="F" if order else "C")
+    turns = turns[:, [KIMODO[shape[1]][j] for j in (11, 14)]].astype(float)
+    require(np.isfinite(turns).all() and abs(turns).max() <= 1.01, "invalid_coordinate")
+    return turns
 
 
 def flag_collapsed_tracks(xyz, confidence, fps):
@@ -522,6 +552,7 @@ def extract():
     Path("ways.json").unlink(missing_ok=True)
     if source == "kimodo":
         # Video gives no trustworthy depth, so only bodies of a motion file turn about their own axis.
+        ways["feet"] = ways["feet"] * scale
         save_json("ways.json", {name: way.round(5).tolist() for name, way in ways.items()})
     if scene:
         # Beside the clip, not in it: motion.json stays the body alone.
@@ -621,7 +652,7 @@ def depth_order(xyz, view, yaws=None):
     return [(".L", "", ".R") if a < b else (".R", "", ".L") for a, b in zip(left, right)]
 
 
-def draw_side(points):
+def draw_side(points, feet=None, lines=()):
     """The body from its side: left limbs cyan, right limbs orange, the farther ones first."""
     image = np.full((SIDE, SIDE, 3), (57, 45, 34), np.uint8)
 
@@ -631,6 +662,10 @@ def draw_side(points):
             if side in sides:
                 cv2.line(image, tuple(int(v) for v in points[j]), tuple(int(v) for v in points[p]),
                          {".L": LEFT, ".R": RIGHT, "": (225, 225, 225)}[side], 5, cv2.LINE_AA)
+        for k, side in enumerate((".L", ".R")):
+            if feet is not None and side in sides:
+                for a, b in lines:
+                    cv2.line(image, tuple(int(v) for v in feet[k][a]), tuple(int(v) for v in feet[k][b]), LEFT if side == ".L" else RIGHT, 2, cv2.LINE_AA)
     return image, limbs
 
 
@@ -690,6 +725,12 @@ def compare():
         side = dict(points=pixels(positions, side_view, side_centers, looking), view=side_view, grid=grid(side_view, side_centers, len(positions), looking),
                     origins=view_origins(side_view, side_centers, len(positions), looking), order=depth_order(positions, side_view, looking),
                     scene=scene_pixels(scene, side_view, side_centers, looking))
+        if Path("ways.json").is_file():
+            ways = json.loads(Path("ways.json").read_text(encoding="utf-8"))
+            feet = np.array(ways["feet"])
+            feet = np.concatenate((np.zeros_like(feet[:, :, :1]), feet), axis=2) + positions[:, [11, 14], None]
+            side.update(feet=pixels(feet.reshape(len(feet), -1, 3), side_view, side_centers, looking).reshape(*feet.shape[:3], 2),
+                        lines=[(0, 1), *((k, k + 1) for k in range(1, feet.shape[2] - 1)), *([(0, 2)] if "sole.L" in ways else [])])
     confidence = np.array(clip["confidence"])
     frames, cells = [], []
     rate, offset = clip.get("sheetRate", 30), options.get("frameOffset", 0)
@@ -721,7 +762,7 @@ def compare():
             draw_scene(bg, front, i)
             rgb = render[:, :, :3] * alpha + (1 - alpha) * bg
             if side is not None:
-                ref, limbs = draw_side(side["points"][i])
+                ref, limbs = draw_side(side["points"][i], side["feet"][i] if "feet" in side else None, side.get("lines", ()))
                 draw_floor(ref, side["grid"][i], side["view"], side["origins"][i])
                 draw_scene(ref, side["scene"], i)
                 for name in side["order"][i]:

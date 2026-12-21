@@ -10,6 +10,7 @@ import numpy as np
 FPS = 30
 PACE = .08      # metres per second over which a low foot counts as moving
 SLIDE = .04     # metres one foot may travel while it is down before it is reported
+SKATE = .1      # metres between two stands of one foot that was not lifted in between
 
 
 def _runs(mask):
@@ -60,6 +61,46 @@ def slides(foot, rest=None, fps=FPS):
     return found
 
 
+def drags(foot, rest, floor, fps=FPS):
+    """slides() and the quicker fault beside it: a foot that stands, skates to another place and stands again.
+
+    Two clips stand at slightly different heights, so such a foot can float a centimetre over its rest and still
+    never be lifted. floor is the lowest place any toe reaches nearby.
+    """
+    found = slides(foot, rest, fps)
+    still = (foot[:, 1, 1] < floor+.04) & (_speed(foot, fps).min(axis=1) < .25)
+    stands = [run for run in _runs(still) if run[1]-run[0] > 1]
+    for (_, a), (b, _) in zip(stands, stands[1:]):
+        a, height = a-1, foot[..., 1]
+        way = float(np.linalg.norm((foot[b]-foot[a])[:, [0, 2]], axis=1).min())
+        lifted = height[a:b+1].max(axis=0) > np.maximum(height[a], height[b])+[.02, .015]
+        if way > SKATE and not lifted.any() and not any(c < b and d > a for c, d, _ in found):
+            found.append((int(a), int(b), way))
+    return sorted(found)
+
+
+def lowest(feet):
+    """floor for drags(). feet: frames x (left, right) x (ankle, toe) x 3."""
+    return np.percentile(feet[:, :, 1, 1].min(axis=1), 2)
+
+
+def on_the_spot(feet, root, fps=FPS):
+    """Metres per second at which the floor would have to run under a clip that walks without going anywhere. None for other clips."""
+    seconds = max(1, len(root)-1)/fps
+    if len(root) < 4 or np.linalg.norm((root[-1]-root[0])[[0, 2]])/seconds > .2:
+        return None
+    toes = feet[:, :, 1]
+    side = toes[..., 1].argmin(axis=1)
+    step = np.diff(toes[..., [0, 2]], axis=0)*fps
+    same = side[1:] == side[:-1]
+    if same.sum() < 3:
+        return None
+    # The lower foot of a clip that travels stays where it is. Here it runs back all the time, in one direction.
+    way = np.median(step[np.arange(len(step)), side[1:]][same], axis=0)
+    pace = float(np.linalg.norm(way))
+    return pace if pace > .4 else None
+
+
 def worst(data, sk, fps, offset=0):
     """footSlideMetres and its frames for a whole clip. None when no foot ever stands still."""
     from motion_quality import foot_indices
@@ -72,7 +113,7 @@ def worst_feet(feet, fps, offset=0):
     rests = stances(feet, fps)
     if all(rest is None for rest in rests):
         return dict(footSlideMetres=None, footSlideFrames=None)
-    rows = [row for side in (0, 1) if rests[side] is not None for row in slides(feet[:, side], rests[side], fps)]
+    rows = [row for side in (0, 1) if rests[side] is not None for row in drags(feet[:, side], rests[side], lowest(feet), fps)]
     if not rows:
         return dict(footSlideMetres=0., footSlideFrames=None)
     a, b, way = max(rows, key=lambda row: row[2])
@@ -108,7 +149,7 @@ def remeasure(report, data, sk, start, end):
         return report
     known, rows = report["slides"], []
     for side, name in enumerate(("left", "right")):
-        for a, b, way in slides(feet[:, side], rests[side]):
+        for a, b, way in drags(feet[:, side], rests[side], lowest(feet)):
             a, b = a+first, b+first
             if b > start and a < end-1:
                 own = any(row["foot"] == name and row["inSource"] and a <= row["endFrame"] and b >= row["startFrame"]

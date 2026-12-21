@@ -423,6 +423,30 @@ def motion_profile(data, sk, fps):
                 turnDegrees=turn)
 
 
+LEAP = 9.       # metres per second, .3 m in a frame at 30 fps. Hardly anybody runs as fast.
+
+
+def leaps(p, fps, offset=0):
+    """Runs of frames in which the root moves faster than any person: a teleport, not a movement."""
+    import numpy as np
+    step = np.linalg.norm(np.diff(np.asarray(p, float), axis=0), axis=1)
+    edge = np.flatnonzero(np.diff(np.r_[False, step*fps > LEAP, False].astype(int)))
+    return [dict(metric="rootLeapMetres", value=float(step[a:b].max()), limit=LEAP/fps, frames=[int(a)+offset, int(b)+1+offset],
+                 action="review_root") for a, b in zip(edge[::2], edge[1::2])]
+
+
+def leap_warning(p, fps, cure):
+    """What a job says about them: a list with one sentence, or an empty one."""
+    found = leaps(p, fps)
+    if not found:
+        return []
+    worst = max(found, key=lambda row: row["value"])
+    a, b = worst["frames"]
+    more = f" There are {len(found)} such places." if len(found) > 1 else ""
+    return [f"The character teleports: its root moves {worst['value']:.2f} m in one frame, in frames {a} to {b-1}. "
+            f"No person moves like that, so do not use this clip as it is.{more} {cure}"]
+
+
 def assess(metrics, limits, targets):
     """Separate measurements from checks. A missing signal cannot count as a pass."""
     markers = {
@@ -502,6 +526,9 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
                   contactSource="fk_velocity_height", **(dict(footSlide=slide_summary(metrics)) if standalone else {}),
                   metrics=metrics, targets=targets, limits=limits,
                   profile=motion_profile(data, sk, rate), **assess(metrics, limits, targets))
+    if standalone and (found := leaps(p, rate, offset)):
+        # Nobody has to ask for this check.
+        report["issues"], report["status"] = found[:6]+report["issues"], "failed"
     if "loopMode" in args:
         report["loop"] = cycle_evidence(data, sk, rate, args["loopMode"])
     craft = None

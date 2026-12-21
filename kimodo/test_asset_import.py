@@ -76,6 +76,8 @@ class AssetImport(unittest.TestCase):
         self.job.mkdir()
         result, manifest = run("motion_asset_import", dict(request, unreal=True))
         self.assertEqual(result["frames"], 15)
+        self.assertGreater(result["travel"]["metres"], .1)
+        self.assertNotIn("note", result["travel"])
         self.assertEqual(manifest["timeline"]["ranges"][0]["sourceEnd"], 29)
         item, = [a for a in manifest["artifacts"] if a["role"] == "master"]
         self.assertEqual(item["fidelity"], "retargeted")
@@ -95,6 +97,18 @@ class AssetImport(unittest.TestCase):
         self.assertEqual(link.checked_status(self.job, status, masters=True)["state"], "done")
         (self.home/key).write_bytes(b"gone")
         self.assertEqual(link.checked_status(self.job, status, masters=True)["state"], "failed")
+
+    def test_an_import_says_that_the_clip_does_not_travel(self):
+        plugin.save(self.home/self.source, dict(self.data, frames=[self.data["rest"]]*29))
+        with patch("motion_join.on_the_spot", lambda *_: 1.6):
+            result = engine.execute(self.job, "motion_asset_import", dict(source=self.source), lambda s: None)
+        self.assertEqual(result["travel"]["onTheSpotMetresPerSecond"], 1.6)
+        self.assertTrue(any("does not travel" in w and "1.6 m/s" in w for w in result["warnings"]))
+        self.job = self.job.with_name("4"*32)
+        self.job.mkdir()
+        result = engine.execute(self.job, "motion_asset_import", dict(source=self.source), lambda s: None)
+        self.assertIn("does not travel", result["travel"]["note"])
+        self.assertFalse(any("on the spot" in w for w in result["warnings"]))
 
     def test_bad_skeleton_and_samples(self):
         for change in (lambda d: d["parents"].__setitem__(1, 1),

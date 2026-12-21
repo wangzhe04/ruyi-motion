@@ -65,6 +65,34 @@ class JoinTests(unittest.TestCase):
         (a, b, way), = join.slides(drag)
         self.assertTrue(10 <= a <= 13 and 19 <= b <= 22 and .15 < way <= .2, (a, b, way))
 
+    def test_a_foot_that_skates_between_two_stands_is_a_drag(self):
+        base = feet(*stand(still(40, (.1, 0), (-.1, 0))))
+        t = np.clip((np.arange(40)-15)/4, 0, 1)[:, None]
+        # Nearly two centimetres over its rest, as where two clips stand at different heights: slides() alone does not see it.
+        skate = base[:, 0]+np.hstack((0*t, .018*(t < 1), t*.24))[:, None]
+        rest, floor = join.standing(base[:, 0]), join.lowest(base)
+        self.assertEqual(join.slides(skate, rest), [])
+        (a, b, way), = join.drags(skate, rest, floor)
+        self.assertTrue(13 <= a <= 16 and 18 <= b <= 20 and .2 < way <= .24, (a, b, way))
+        lifted = skate+np.hstack((0*t, np.sin(np.pi*t)*.1, 0*t))[:, None]
+        self.assertEqual(join.drags(lifted, rest, floor), [])
+
+    def test_a_walk_on_the_spot_is_told_from_one_that_travels_and_from_standing(self):
+        n = 61
+        phase = (np.arange(n)/30) % 1
+        feet_at = np.zeros((n, 2, 2, 3))
+        for side in (0, 1):
+            t = (phase+.5*side) % 1
+            down = t < .5
+            z = np.where(down, .35-1.4*t, -.35+1.4*(t-.5))
+            feet_at[:, side, :, 2] = z[:, None]+[0, .13]
+            feet_at[:, side, :, 1] = np.where(down, 0, .1*np.sin(np.pi*(t-.5)*2))[:, None]+[.07, .02]
+        root = np.zeros((n, 3))
+        self.assertAlmostEqual(join.on_the_spot(feet_at, root), 1.4, places=2)
+        travel = np.arange(n)[:, None]*[0, 0, 1.4/30]
+        self.assertIsNone(join.on_the_spot(feet_at+travel[:, None, None], root+travel))
+        self.assertIsNone(join.on_the_spot(np.repeat(feet_at[:1], n, axis=0), root))
+
     def test_a_join_without_a_drag_is_exactly_the_plain_fade(self):
         clip = stand(still(30, (.1, 0), (-.1, 0)))
         (r, p), seam = compose.stitch(clip, clip, 12)

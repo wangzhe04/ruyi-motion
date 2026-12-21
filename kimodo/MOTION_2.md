@@ -695,6 +695,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `loopMode` 选 `travel` 保留水平位移，`inPlace` 按时间从根轨迹减去水平行程。后者的支撑脚会相对世界地面移动，应配合角色移动速度检查。`loop.swayMetres` 是身体离开原位的最大水平幅度，超过 0.15 米时 `warnings` 会提示；`profile.horizontalPathMetres` 累计每次摆动的路程，不是位移。UE 导出的 `rootMotion` 另行设置，原地循环默认 `pelvis`：根骨不动，摆动留在骨盆上。
 - 源窗口的最后一帧就是下一轮的第一个姿势，所以窗口应停在重复首帧的那一帧上。片段本来就首尾相接时取整段，动作保持不变；少取一帧，末端姿势会被拉向首帧。没有这样的帧时，用 `searchFrames` 让引擎自己找。报告的 `periodFrames` 总比窗口帧数少 1。
 - 循环包含一个终止关键帧。61 帧在 30 fps 下的周期为 60 帧，即 2 秒，串联时应去掉重复边界。检查 `loop.before` 和 `loop.after` 的旋转、脚部位置、接触和速度差。端点匹配无法排除过渡区内的扭曲，应复查前后若干帧。
+- 要连放几遍，在 `motion_compose` 的片段里写 `repeat`（2 到 20）：`{"clips":[{"source":"jobs/<id>/motion.npz","repeat":5}]}`。每一遍从上一遍的末姿势原样接下去，不混合、不丢帧、不漂移，共 `(帧数-1)×repeat+1` 帧。片段必须首尾闭合，否则会拒绝并说明差多少。用 `blendFrames` 把同一循环自己接自己会丢帧并慢慢转向，`warnings` 会提示。
 
 ## 整段变速与带着物件
 
@@ -993,8 +994,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - `repair` 只检查孤立根尖峰，并在提供 `groundMetres` 时处理穿地。足锁必须单独设置 `"lockFeet":true`。遇到故意滑步、冰上运动或支撑证据不足时请保持关闭。为完整保留接缝内的水平滑移，还可以设置 `"stabilizeFeet":false`。G1 只支持根轨迹修复。根尖峰处理局限于单帧大幅反向的 15 至 80 毫米偏差。垂直抬升根轨迹的上限为 8 厘米。长时间穿地或过大的偏差可能需要人工修订。
 - 多段拼接需单独设置 `"repairSeams":true` 才会尝试 `seam_root`。当水平加速度峰值高于 20 m/s² 且比两侧原片峰值高出 10% 以上时，在合成重叠段中平滑水平轨迹。边界、支撑帧、支撑速度、手脚目标及其衰减区间和所有垂直坐标保持不变。修正位移最多 20 厘米，且不超过接缝原本的最大单步位移。只保留能让局部加速度峰值降低超过 10% 且不增加最大单步位移的方案。场景锚点或道具位置敏感时请保留默认关闭。通过 `maxCorrectionMetres`、`peakFrame`、`changedRanges` 和 `seams` 检查实际变化。
 - 主件与 `edit.json` 的 `repair.stages` 记录每项 `accepted`、`skipped` 或 `rejected`，包括拒绝原因和候选测量值。原接触区间固定，逐步检查目标改善情况，并限制新出现的旋转、加速度、滑移和穿地峰值。改善不足或超过护栏时回退该步。`status=unchanged` 表示所有修正均未采用。
-- 每个接缝的 `feet` 说明脚怎样过渡。`method` 为 `fade` 时是普通过渡，与不做处理时逐位相同；为 `stepped` 时 `slidesBefore` 是普通过渡会出现的滑步，`alignedOn` 是以哪只脚或身体对齐，`shiftXZMetres` 是后一段沿 X、Z 的平移量，`left`、`right` 为 `stays`、`outgoing step`、`incoming step` 或 `added step`。`slides` 是成片里仍有的滑步，在所有后续修正之后重新测量，`inSource` 为 true 表示素材本身就有。检查项 `seam_sliding` 在没有滑步时为 `passed`，否则为 `inconclusive`，并在 `reason` 里写出哪只脚、哪几帧、多远和怎么改。有场景锚点时核对平移后的落点。
-- `motion_audition` 和 `motion_analyze` 给出 `footSlideMetres`、`footSlideFrames`：脚踝和脚尖都低到站立高度却仍在移动的最长一段。它按高度判断，能看到按速度识别支撑时漏掉的快速拖脚。`null` 表示没有可参照的站立帧。试听排序时，每滑 1 厘米相当于扣 1 分，`activity` 为 `slide` 时不扣。
+- 每个接缝的 `feet` 说明脚怎样过渡。`method` 为 `fade` 时是普通过渡，与不做处理时逐位相同；为 `stepped` 时 `slidesBefore` 是普通过渡会出现的滑步，`alignedOn` 是以哪只脚或身体对齐，`shiftXZMetres` 是后一段沿 X、Z 的平移量，`left`、`right` 为 `stays`、`outgoing step`、`incoming step` 或 `added step`。`slides` 是成片里仍有的滑步，在所有后续修正之后重新测量，`inSource` 为 true 表示素材本身就有。检查项 `seam_sliding` 在没有滑步时为 `passed`，否则为 `inconclusive`，并在 `reason` 里写出哪只脚、哪几帧、多远和怎么改。有场景锚点时核对平移后的落点。脚站着没有抬起、却在几帧内滑到另一处站住，也算滑步。接缝处水平加速度高（超过 20 m/s² 且超过两侧原片的两倍）或有这样的滑步时，`warnings` 会写明位置并建议 `repairSeams`、`phaseSearchFrames` 或更长的 `blendFrames`。原地走的片段和会前进的片段拼在一起时也会警告。
+- `motion_audition` 和 `motion_analyze` 给出 `footSlideMetres`、`footSlideFrames`：脚踝和脚尖都低到站立高度却仍在移动的最长一段。它按高度判断，能看到按速度识别支撑时漏掉的快速拖脚。`null` 表示没有可参照的站立帧。试听排序时，每滑 1 厘米相当于扣 1 分，`activity` 为 `slide` 时不扣。`motion_analyze` 不用设任何限值也会查瞬移：根骨快于每秒 9 米（30 fps 下一帧 0.3 米）时 `status` 为 `failed`，`issues` 里有 `rootLeapMetres` 和帧区间。`motion_compose`、`motion_loop`、`kimodo_generate` 和素材导入在 `warnings` 里提示同一问题。
 - `before`、`after` 分别为修复前后数据，`delivered` 包含最终量化和用户显式手脚目标覆盖后的实测结果。闭环时先满足闭环，再判断修正是否仍有效。`inPlace` 在还原 `removedTravelMetres` 的移动坐标下评估着地效果。主件 `metrics` 和另行执行的 `motion_analyze` 始终检查实际保存轨迹，按最终姿势和速度重新估计接触区间。两种接触统计不能直接相减。
 - 修复只会写入新作业。保留原动作及原始摘要，比较输出片段和实际目标角色后再采纳。
 

@@ -45,7 +45,9 @@ def window(i, edits, seams, total, when):
     t = np.arange(lo, hi)
     clip = edits[i]
     step = clip["sourceFps"]*clip.get("speed", 1)/FPS
-    s = clip["startFrame"]+np.minimum((t-start)*step, clip["endFrame"]-clip["startFrame"]-1)
+    length = clip["endFrame"]-clip["startFrame"]-1
+    s = np.minimum((t-start)*step, length*clip.get("repeat", 1))
+    s = clip["startFrame"]+(s % length if "repeat" in clip else s)
     return t, (when[t] if when is not None and i == 0 else s)
 
 

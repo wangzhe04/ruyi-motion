@@ -264,7 +264,8 @@ tool("motion_loop", "Create a 30 fps loop from one Kimodo NPZ. Matches endpoint 
      "Includes one terminal closure key. inPlace removes horizontal drift. travel keeps it. "
      "Optional source window search at 30 fps only. The last frame of the source window becomes the first pose of the "
      "next round, so end the window on the frame that repeats the first. A clip that is a closed loop already stays "
-     "whole. Without such a frame use searchFrames. periodFrames is always one less than the window. A key-pose job's held things "
+     "whole. Without such a frame use searchFrames. To play or show several cycles give the result to motion_compose "
+     "with repeat in its clip. periodFrames is always one less than the window. A key-pose job's held things "
      "go on into the loop (objects.json). Poll kimodo_status.", {
          **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND,
          "scene": SCENE, "repairScene": REPAIR_SCENE,
@@ -285,6 +286,8 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
              "sourceFps": number(1, 240, "number"),
              "speed": dict(number(.25, 4, "number"), description="Playback speed of this clip after startFrame and endFrame. "
                            "Not with timeMap. Frames you write in targets, scene and craft count in the output."),
+             "repeat": dict(number(2, 20), description="Play this closed loop so many times in a row, exactly, without a fade. "
+                            "For the whole motion.npz of motion_loop, not with timeMap. (frames-1)*repeat+1 frames."),
              "blendFrames": dict(number(3, 120), description="Override overlap into this clip after resampling.")},
              required=["source"], additionalProperties=False), 24),
          "blendFrames": number(3, 120), "stabilizeFeet": BOOL,

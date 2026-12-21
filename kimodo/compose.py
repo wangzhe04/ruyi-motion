@@ -155,6 +155,9 @@ def load_clip(spec, *, retain_rate=False, native=None):
         raise ValueError("Invalid motion values")
     if np.max(abs(r.swapaxes(-1, -2) @ r - np.eye(3))) > .002 or np.min(np.linalg.det(r)) < .998:
         raise ValueError("Expected proper joint rotations")
+    repeat = spec.get("repeat", 1)
+    if repeat != 1:
+        r, p = cycles(r, p, repeat, spec["source"])
     speed = spec.get("speed", 1)
     if type(speed) not in (int, float) or not .25 <= speed <= 4:
         raise ValueError("speed is a number from 0.25 to 4. 1 is the original speed, 1.2 is 20 % faster.")
@@ -174,7 +177,28 @@ def load_clip(spec, *, retain_rate=False, native=None):
                     selected -= selected[0]
                 native[key] = np.column_stack([np.interp(t, np.arange(len(col)), col) for col in selected.T])
     return r, p, dict(source=spec["source"], input=kind, sourceFps=rate, startFrame=start,
-                      endFrame=end, frames=len(p), **({"speed": speed} if speed != 1 else {}))
+                      endFrame=end, frames=len(p), **({"speed": speed} if speed != 1 else {}), **({"repeat": repeat} if repeat != 1 else {}))
+
+
+def closure(r, p):
+    """Degrees of the joint and metres of height that part the last pose from the first."""
+    return float(np.degrees(np.linalg.norm(rotation_delta(r[:1], r[-1:]), axis=-1)).max()), abs(float(p[-1, 1]-p[0, 1]))
+
+
+def cycles(r, p, repeat, name):
+    """A closed loop played several times. Each round starts exactly where the last one ended, so nothing drifts or fades."""
+    if type(repeat) is not int or not 2 <= repeat <= 20:
+        raise ValueError("repeat is a whole number from 2 to 20: how often this closed loop plays.")
+    gap, height = closure(r, p)
+    if gap > 1. or height > .01:
+        raise ValueError(f"repeat plays a closed loop several times, but in {name} the last chosen frame is not the pose of the first "
+                         f"({gap:.0f} degrees and {height*100:.0f} cm of height apart). Make a loop with motion_loop first and repeat all of it.")
+    n = len(p)-1
+    if n*repeat+1 > MAX_FRAMES:
+        raise ValueError(f"{repeat} rounds of {n} frames are more than {MAX_FRAMES} frames.")
+    travel = (p[-1]-p[0])*[1., 0., 1.]
+    root = np.concatenate([p[:n]+k*travel for k in range(repeat)]+[p[:1]+repeat*travel])
+    return np.concatenate([r[:n]]*repeat+[r[:1]]), root
 
 
 def promote(r):
@@ -305,7 +329,7 @@ def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=
 
 def _keep_feet(outgoing, incoming, plain, w, s):
     """Replace a plain fade that drags a standing foot. Fades without a drag stay exactly as they were."""
-    from motion_join import feet_first, slides, stances
+    from motion_join import drags, feet_first, lowest, stances
     (r, p), (v, q), (blended, root) = outgoing, incoming, plain
     n, names = len(blended), s.bone_order_names
     ids = [[names.index(i) for i in group[:2]] for group in (s.left_foot_joint_names, s.right_foot_joint_names)]
@@ -320,18 +344,18 @@ def _keep_feet(outgoing, incoming, plain, w, s):
             rest = rests[side]
             if rest is None:
                 continue
-            for a, b, way in slides(path[:, side], rest):
+            for a, b, way in drags(path[:, side], rest, low):
                 a, b = a-edge, b-edge
                 if b > 0 and a < n-1:
                     found.append(dict(foot=name, startFrame=a, endFrame=b, metres=round(way, 4)))
         return found
-    rests = stances(np.concatenate((x, y)))
+    rests, low = stances(np.concatenate((x, y))), lowest(np.concatenate((x, y)))
     before = dragged(feet(blended, root), y[n:])
     # What a source clip does by itself is not a fault of the join.
     own = [(name, a-edge, b-edge) for side, name in enumerate(("left", "right")) if rests[side] is not None
-           for a, b, _ in slides(x[:, side], rests[side])]
+           for a, b, _ in drags(x[:, side], rests[side], low)]
     own += [(name, a, b) for side, name in enumerate(("left", "right")) if rests[side] is not None
-            for a, b, _ in slides(y[:, side], rests[side])]
+            for a, b, _ in drags(y[:, side], rests[side], low)]
     def new(rows):
         return [row for row in rows if not any(name == row["foot"] and a <= row["startFrame"]+1 and b >= row["endFrame"]-1
                                                for name, a, b in own)]
@@ -397,13 +421,18 @@ def export(job, motion, sk, report, progress, *, unreal, blender):
 
 def compose(job, args, progress):
     from motion_edit import close_cycle, cycle_window, fit_targets, repair_metrics, repair_motion
-    from motion_quality import cycle_evidence, evidence, motion_profile, pose_tracks, target_evidence
-    edits, seams, warnings = [], [], []
-    native = {}
+    from motion_join import remeasure
+    from motion_quality import cycle_evidence, evidence, leap_warning, motion_profile, pose_tracks, target_evidence
+    edits, seams, warnings, gaits = [], [], [], []
+    native, rounds = {}, False
     for i, spec in enumerate(args["clips"]):
         progress(f"reading clip {i+1}")
         v, q, meta = load_clip(spec, native=native)
         edits.append(meta)
+        gaits.append(gait(v, q))
+        if "endFrame" in spec and meta["endFrame"]-meta["startFrame"] <= 10 and "repeat" not in spec:
+            warnings.append(f"Clip {i+1} takes only {meta['endFrame']-meta['startFrame']} frames of its source. startFrame and endFrame are "
+                            f"frames, not seconds: one second is {meta['sourceFps']:g}.")
         if i == 0:
             r, p = v, q
             continue
@@ -415,6 +444,9 @@ def compose(job, args, progress):
         overlap = spec.get("blendFrames", args.get("blendFrames", default))
         if seams and overlap + seams[-1]["frames"] > edits[-2]["frames"]:
             raise ValueError("Incoming and outgoing blends overlap. Reduce blendFrames.")
+        if all(edits[-2][key] == meta[key] for key in ("source", "startFrame", "endFrame")) and closure(v, q)[0] < 1. and not rounds:
+            rounds = True
+            warnings.append(f"Clip {i+1} plays the closed loop of clip {i} again through a fade, which costs frames and lets it drift. One clip with repeat plays the rounds exactly.")
         if len(p) + len(q) - overlap > MAX_FRAMES:
             raise ValueError("Maximum length is 3600 output frames")
         (r, p), seam = stitch((r, p), (v, q), overlap, args.get("alignHeading", True),
@@ -424,6 +456,11 @@ def compose(job, args, progress):
         if abs(turned := seam["headingDeltaDegrees"]) > 5.:
             warnings.append(f"Clip {i+1} was turned by {turned:.0f} degrees about the vertical, to go on in the direction of the clip "
                             "before it. alignHeading=false keeps the direction it has.")
+    spot, away = ([i+1 for i, kind in enumerate(gaits) if kind == which] for which in ("spot", "travels"))
+    if spot and away:
+        warnings.append(f"Clips that walk on the spot ({', '.join(map(str, spot))}) are joined with clips that travel ({', '.join(map(str, away))}), counted from 1. "
+                        "The body stops or starts dead where they meet. Take versions that all travel, or make the others stay in place too "
+                        "with motion_loop and loopMode inPlace.")
     before_edit = p.copy() if native else None
     sk = skeleton(r.shape[1])
     ground = args.get("groundMetres")
@@ -504,7 +541,7 @@ def compose(job, args, progress):
     frames = len(r)
     motion = derive(r, p, sk, ground, torch.float64 if time_map is not None and r.dtype == np.float64 else torch.float32)
     if native:
-        if len(edits) == 1 and not (time_map or mode) and np.array_equal(p, before_edit):
+        if len(edits) == 1 and not (time_map or mode or "repeat" in edits[0]) and np.array_equal(p, before_edit):
             motion.update({key: torch.from_numpy(track) for key, track in native.items()})
         else:
             warnings.append(ROOT_DROPPED)
@@ -525,7 +562,11 @@ def compose(job, args, progress):
         if abs(peak-seam["maxRootStepMetres"]) > 1e-6:
             seam["preEditMaxRootStepMetres"] = seam["maxRootStepMetres"]
         seam["maxRootStepMetres"] = peak
+        if "feet" in seam:
+            seam["feet"] = remeasure(seam["feet"], values, sk, a, a+seam["frames"])
     warnings.extend(jerks(values["local_rot_mats"], seams, sk))
+    warnings.extend(rough(values, seams, args))
+    warnings.extend(leap_warning(values["root_positions"], FPS, "Look at the source clips and at the joins there."))
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "pelvis" if mode == "inPlace" else "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))
@@ -607,6 +648,39 @@ def jerks(local, seams, sk):
     return found
 
 
+def gait(r, p):
+    """"spot" for a clip that walks without going anywhere, "travels" for one that goes, else None."""
+    from motion_join import on_the_spot
+    if np.linalg.norm((p[-1]-p[0])[[0, 2]])*FPS/len(p) > .4:
+        return "travels"
+    if r.shape[1] == 34:
+        return None
+    from motion_quality import foot_indices
+    feet = fk(r, p)[:, foot_indices(skeleton(r.shape[1]))].reshape(-1, 2, 2, 3)
+    return "spot" if on_the_spot(feet, p) else None
+
+
+def rough(values, seams, args):
+    """Joins that push the body or drag a standing foot in the finished motion, and what to ask for against it."""
+    root, told = values["root_positions"][:, [0, 2]].astype(float), []
+    pushed = np.linalg.norm(np.diff(root, n=2, axis=0), axis=1)*FPS**2
+    for seam in seams:
+        a, b = seam["startFrame"], seam["startFrame"]+seam["frames"]
+        peak, faults = float(pushed[max(0, a-2):b].max()), []
+        if peak > max(20., 2*seam["sourceHorizontalAcceleration"]):
+            faults.append(f"the body is pushed with {peak:.0f} m/s2 (its clips have {seam['sourceHorizontalAcceleration']:.0f})")
+        rows = seam["feet"]["slides"] if "feet" in seam else []
+        faults += [f"the {row['foot']} foot slides {row['metres']*100:.0f} cm while it is down, frames {row['startFrame']} to {row['endFrame']}"
+                   for row in rows if not row["inSource"] and row["metres"] > .08]
+        if faults:
+            told.append(f"at frame {a} "+" and ".join(faults))
+    if not told:
+        return []
+    ways = ([] if args.get("repairSeams") else ["repairSeams=true"])+([] if args.get("phaseSearchFrames") else ["phaseSearchFrames=10"])
+    return [f"Rough joins: {'. '.join(told[:4])}{f'. {len(told)-4} more' if len(told) > 4 else ''}. "
+            f"Try {', '.join([*ways, 'a longer blendFrames'])}, or cut the clips where the same foot stands."]
+
+
 def source_job(clip):
     """The folder of a key-pose job that has things, when this clip is its motion."""
     from plugin import HOME
@@ -653,7 +727,10 @@ def carried_hands(args, edits, seams, frames, time_map=None):
             a, b = (start+(math.ceil((row[key]-clip["startFrame"])*rate-1e-9) if when is None
                            else int(np.searchsorted(when, row[key]-(key == "endFrame")+1e-9*(key == "endFrame"), "right" if key == "endFrame" else "left")))
                     for key in ("startFrame", "endFrame"))
-            rows.append(dict(row, startFrame=max(first, a), endFrame=min(ends[i], b)))
+            for lap in range(clip.get("repeat", 1)):
+                # Windows are whole frames. The rounds of a loop at another speed need not be.
+                turn = round(lap*(clip["endFrame"]-clip["startFrame"]-1)*rate)
+                rows.append(dict(row, startFrame=max(first, a+turn), endFrame=min(ends[i], b+turn)))
     return [row for row in rows if row["joint"].endswith("-hand") and row["startFrame"] < row["endFrame"]]
 
 

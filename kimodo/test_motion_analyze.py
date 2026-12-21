@@ -73,6 +73,14 @@ class AnalyzeTests(unittest.TestCase):
                 self.assertAlmostEqual(result["loop"]["rootGapMetres"], .12)
                 self.assertEqual(result["issues"][0]["action"], "missing_evidence")
 
+    def test_a_teleport_fails_though_nobody_asked(self):
+        r = np.tile(np.eye(3), (41, 77, 1, 1))
+        p = np.tile([0., .85, 0.], (41, 1))
+        p[20:, 2] = 3.8
+        np.savez(self.source, local_rot_mats=r, root_positions=p)
+        result = self.run_report(startFrame=5)
+        self.assertEqual((result["status"], result["issues"][0]["metric"], result["issues"][0]["frames"]), ("failed", "rootLeapMetres", [19, 21]))
+
     def test_no_limits_no_pass(self):
         self.assertEqual(self.run_report()["status"], "measured")
         self.assertEqual(self.run_report(limits=dict(maxRootStepMetres=.01))["status"], "passed")

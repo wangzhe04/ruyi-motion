@@ -260,6 +260,57 @@ class SpeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Search first"):
             self.run_job([dict(a, speed=2)], loopMode="travel", searchFrames=3)
 
+    def test_a_closed_loop_repeats_exactly(self):
+        t = np.linspace(0, 2*np.pi, 25)
+        r, p = idle(25)
+        r[:, 12] = Rotation.from_euler("x", 30*np.sin(t)[:, None], degrees=True).as_matrix()
+        r[:, 0] = Rotation.from_euler("y", 20*np.sin(t)[:, None], degrees=True).as_matrix()
+        r[-1] = r[0]
+        p[:, 2] = np.linspace(0, .9, 25)
+        p[:, 1] += .02*np.sin(t)
+        np.savez(self.root/"inbox/loop.npz", local_rot_mats=r, root_positions=p)
+        clip = dict(source="inbox/loop.npz")
+        report = self.run_job([dict(clip, repeat=3)], unreal=False)
+        self.assertEqual((report["frames"], report["clips"][0]["repeat"]), (73, 3))
+        self.assertNotIn("warnings", report)
+        self.assertEqual(motion_hyperlink.timeline(report)["ranges"][0]["repeat"], 3)
+        out = self.saved()
+        for k in range(3):
+            np.testing.assert_allclose(out["local_rot_mats"][24*k:24*k+25], r, atol=1e-6)
+            np.testing.assert_allclose(out["root_positions"][24*k:24*k+25]-[0, 0, .9*k], p, atol=1e-5)
+        self.assertEqual(self.run_job([dict(clip, repeat=3, speed=1.5)], unreal=False)["frames"], 49)
+        faded = self.run_job([clip, clip, clip], blendFrames=3, unreal=False)
+        self.assertEqual(sum("repeat plays" in w for w in faded["warnings"]), 1)
+        with self.assertRaisesRegex(ValueError, "motion_loop first"):
+            self.run_job([dict(clip, repeat=3, endFrame=16)])
+        for wrong in (1.5, 0, 21):
+            with self.assertRaisesRegex(ValueError, "2 to 20"):
+                self.run_job([dict(clip, repeat=wrong)])
+
+    def test_joins_that_push_drag_or_mix_walks_say_what_to_do(self):
+        seam = dict(startFrame=10, frames=10, sourceHorizontalAcceleration=5., feet=dict(slides=[
+            dict(foot="left", startFrame=12, endFrame=16, metres=.24, inSource=False), dict(foot="right", startFrame=12, endFrame=16, metres=.3, inSource=True)]))
+        root = np.zeros((40, 3))
+        root[15:, 2] = .06
+        text, = compose.rough(dict(root_positions=root), [seam], {})
+        for part in ("54 m/s2", "left foot slides 24 cm", "repairSeams=true", "phaseSearchFrames=10"):
+            self.assertIn(part, text)
+        self.assertNotIn("right foot", text)
+        text, = compose.rough(dict(root_positions=root), [seam], dict(repairSeams=True, phaseSearchFrames=10))
+        self.assertNotIn("repairSeams", text)
+        self.assertEqual(compose.rough(dict(root_positions=0*root), [dict(seam, feet=dict(slides=[]))], {}), [])
+        r, p = idle(30)
+        np.savez(self.root/"inbox/a.npz", local_rot_mats=r, root_positions=p)
+        np.savez(self.root/"inbox/b.npz", local_rot_mats=r, root_positions=p+np.arange(30)[:, None]*[0, 0, .05])
+        clips = [dict(source="inbox/a.npz"), dict(source="inbox/b.npz")]
+        self.assertFalse(any("on the spot" in w for w in self.run_job(clips, unreal=False).get("warnings", ())))
+        with patch("motion_join.on_the_spot", lambda feet, root: 1.6):
+            self.assertTrue(any("on the spot (1) are joined with clips that travel (2)" in w for w in self.run_job(clips, unreal=False)["warnings"]))
+        self.assertTrue(any("frames, not seconds" in w for w in self.run_job([dict(clips[0], endFrame=4)], unreal=False)["warnings"]))
+        p[15:, 2] = 3.8
+        np.savez(self.root/"inbox/a.npz", local_rot_mats=r, root_positions=p)
+        self.assertTrue(any("teleports" in w for w in self.run_job(clips[:1], unreal=False)["warnings"]))
+
     def test_planted_foot_stays_planted(self):
         r, p, foot = planted_foot()
         np.savez(self.root / "inbox/plant.npz", local_rot_mats=r, root_positions=p)

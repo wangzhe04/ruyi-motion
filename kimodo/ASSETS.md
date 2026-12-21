@@ -60,7 +60,7 @@
 - `mapping` 以角色为键，值用检查结果中原始骨骼全名，保留命名空间。示例为 `{"hips":"mixamorig:Hips","leftlowerarm":"mixamorig:LeftForeArm","neck2":null}`。可选项用 null 关闭。缺骨、重复对应、父子关系冲突时先修正映射。只按形状推断时重点核实左右和朝向。
 - 必需角色为 `hips`、`head`，以及 `left` / `right` 分别加上 `upperarm`、`lowerarm`、`hand`、`upperleg`、`lowerleg`、`foot`。躯干可补 `spine`、`spine2`、`chest`、`neck`、`neck2`，四肢可补 `shoulder`、`toes`。手指角色如 `leftindexproximal`，完整名单见 `mapping` 和 `unmapped`。
 - `facing` 默认从静止姿态的左右髋或肩推断。可用 X、-X、Y、-Y 指定读取后右手系 Z 向上的正前方。导入时用静止姿态消除骨骼局部轴差异，对齐四肢方向，依据目标骨长重建。未知手指用放松手型。扭转辅助骨和控制器不会逐个保留。
-- `scale` 对 UE 采样默认取 1，其他格式默认取目标与源腿长之比。要保留原始米制距离时填 1。首帧水平位置归零，`travel` 保留之后的平移，`inPlace` 去掉主动作全部水平位移，保留转向和起伏。若只想让 UE 导出原地播放，导入保留 travel，另用 `motion_compose.rootMotion` 设置 UE 导出。写回 Blender 的最终主件须启用 `blender=true`，写回 UE 须启用 `unreal=true`。两个目标都需要时可同时开启。
+- `scale` 对 UE 采样默认取 1，其他格式默认取目标与源腿长之比。要保留原始米制距离时填 1。首帧水平位置归零，`travel` 保留之后的平移，`inPlace` 去掉主动作全部水平位移，保留转向和起伏。若只想让 UE 导出原地播放，导入保留 travel，另用 `motion_compose.rootMotion` 设置 UE 导出。写回 Blender 的最终主件须启用 `blender=true`，写回 UE 须启用 `unreal=true`。两个目标都需要时可同时开启。结果的 `travel` 写明首尾相距多少米。原地走的素材会得到警告和脚下地面后退的速度，角色须由游戏或场景按这个速度移动；不要把它和会前进的片段拼接。
 - 以所选片段最低脚底估算地面。纯腾空或有高差时用 `groundOffsetMetres` 在目标空间整体抬高或降低。接触由运动估计，不传递原工程事件。需要足锁时先诊断再单独修复。
 
 ## 文件和时间约定

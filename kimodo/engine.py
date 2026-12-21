@@ -127,6 +127,39 @@ def constraints(args, length):
     return tracks
 
 
+PATH_REACH = 60          # frames in which a segment still walks back to where a pinned pose wants it
+
+
+def boundary_keys(tracks, frames):
+    """Where the path is at the last frame of each segment, for ends that no key holds.
+
+    The model draws one segment after the other and gives each only the keys of its own frames. So a segment runs on past its
+    last key to anywhere, and the next one has to jump back to the path. One more key at its end keeps it on the path.
+    """
+    import numpy as np
+    from scipy.interpolate import PchipInterpolator
+    keys, path = {0: [0., 0.]}, set()               # A motion without a key at frame 0 starts at the origin.
+    for track in sorted(tracks, key=lambda row: row["type"] == "root2d"):
+        places = track.get("smooth_root_2d") or [[x, z] for x, _, z in track["root_positions"]]
+        keys.update(zip(track["frame_indices"], places))
+        if track["type"] == "root2d":
+            path.update(track["frame_indices"])
+    times = sorted(keys)
+    curve = PchipInterpolator(times, np.array([keys[t] for t in times], dtype=float)) if len(times) > 1 else None
+    found = []
+    for end in np.cumsum(frames)[:-1].tolist():
+        end -= 1
+        after = next((t for t in times if t > end), None)
+        if end in keys or after is None:
+            continue
+        before = max(t for t in times if t < end)
+        # With time to walk, a pose far ahead leaves the way there to the text. So does a path that comes back to its place.
+        if after-end > PATH_REACH and (after not in path or np.hypot(*np.subtract(keys[after], keys[before])) < .5):
+            continue
+        found.append((end, np.round(curve(end), 4).tolist()))
+    return [dict(type="root2d", frame_indices=[end for end, _ in found], smooth_root_2d=[at for _, at in found])] if found else []
+
+
 def convert(path, target, args):
     from kimodo.exports.motion_convert_lib import convert_motion_files
     convert_motion_files(str(path), str(target), from_fmt=args.get("from"), to_fmt=args["to"],
@@ -274,6 +307,8 @@ def _generate_clip(args, progress, device, model):
     span = args.get("replaceRange")
     length = span["endFrame"]-span["startFrame"] if span else sum(frames)
     tracks = constraints(args, length)
+    added = boundary_keys(tracks, frames) if len(frames) > 1 and tracks else []
+    tracks += added
     if span and length < 30:
         for track in tracks:
             track["frame_indices"] = [i+(30-length)//2 for i in track["frame_indices"]]
@@ -332,7 +367,7 @@ def _generate_clip(args, progress, device, model):
         meta["replaceRange"] = span
     # This boundary must not retain the model, a tensor, or a callback referencing either.
     return dict(batch=batch, quality=quality, original=original, meta=meta, tracks=tracks, segmentFrames=frames,
-                fps=fps, device=device)
+                fps=fps, device=device, **({"boundaryKeys": added[0]} if added else {}))
 
 
 def generation_config(draft, args):
@@ -368,13 +403,13 @@ def generation_config(draft, args):
 def _publish_generated(job, draft, args, *, progress=None):
     from kimodo.exports.motion_io import save_kimodo_npz
     from compose import skeleton
-    from motion_quality import motion_profile
+    from motion_quality import leap_warning, motion_profile
     from motion_revise import measure
     batch, quality, meta = draft["batch"], draft["quality"], draft["meta"]
     samples, model_name, seed = len(batch), meta["model"], meta["seed"]
     span, original = meta.get("replaceRange"), draft["original"]
     fmt = "g1-csv" if "-G1-" in model_name else "amass" if "-SMPLX-" in model_name else "soma-bvh"
-    prompts = draft.get("prompts")
+    prompts, warnings = draft.get("prompts"), []
     base_config = None if prompts else generation_config(draft, args)
     candidates = []
     for i in range(samples):
@@ -398,6 +433,8 @@ def _publish_generated(job, draft, args, *, progress=None):
         if prompts:
             config.update(promptIndex=i+1, outputSha256=digest)
         profile = motion_profile(single, skeleton(single["local_rot_mats"].shape[1]), draft["fps"])
+        warnings += [f"Candidate {i+1}: {told}" for told in leap_warning(
+            single["root_positions"], draft["fps"], "Give the path keys that a person can reach in time, or take another seed.")]
         candidate = dict(candidate=i+1, sha256=digest, metrics=metrics, profile=profile,
                          generationFingerprint=rlink.delivery_digest(config), **provenance)
         if quality:
@@ -414,6 +451,10 @@ def _publish_generated(job, draft, args, *, progress=None):
                 {"to": fmt, "standardTPose": args.get("standardTPose", False)})
     result = dict(frames=len(batch[0]["posed_joints"]), fps=draft["fps"], samples=samples, model=model_name,
                   device=draft["device"], seed=seed, candidates=candidates)
+    if warnings:
+        result["warnings"] = warnings
+    if "boundaryKeys" in draft:
+        result["boundaryKeys"] = draft["boundaryKeys"]
     if prompts:
         del result["frames"]
         result["promptBatch"] = draft["promptBatch"]
@@ -457,7 +498,8 @@ def prepare_preview_clip(local, options):
         offset = max(0, math.floor(first)-1)
         stop = min(count, math.ceil(last)+2)
         # local is a private copy. Neither the source nor the job snapshot is rewritten.
-        np.savez(local, posed_joints=positions[offset:stop])
+        turns = arrays(local).get("global_rot_mats")
+        np.savez(local, posed_joints=positions[offset:stop], **({"global_rot_mats": turns[offset:stop]} if turns is not None else {}))
         options["start"] = (first-offset)/rate
         options["frameOffset"] = offset
         return count, original_start, original_digest, rlink.sha256(local)

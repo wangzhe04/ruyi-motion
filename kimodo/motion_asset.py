@@ -223,12 +223,14 @@ def execute(job, operation, args, progress):
 
 
 def _master(job, data, args, progress):
+    import numpy as np
     import torch
     from compose import derive, export, skeleton
     from kimodo.exports.motion_io import save_kimodo_npz
     from plugin import read, save
     from motion_asset_rig import retarget, ue_difference, ue_tracks
-    from motion_quality import evidence, motion_profile
+    from motion_join import on_the_spot
+    from motion_quality import evidence, foot_indices, leap_warning, motion_profile
     local, root, rig = retarget(data, args)
     sk = skeleton(77)
     progress("rebuilding joint and contact tracks")
@@ -244,6 +246,17 @@ def _master(job, data, args, progress):
                   asset=dict(meta=data.get("meta", {}), bones=len(data["names"]), rig=rig),
                   warnings=rig["warnings"], metrics=evidence(values, sk, ground=0.),
                   profile=motion_profile(values, sk, 30))
+    place = values["root_positions"][:, [0, 2]]
+    report["travel"] = dict(metres=round(float(np.linalg.norm(place[-1]-place[0])), 3), reachMetres=round(float(np.linalg.norm(np.ptp(place, axis=0))), 3))
+    pace = on_the_spot(values["posed_joints"][:, foot_indices(sk)].reshape(-1, 2, 2, 3), values["root_positions"])
+    if pace:
+        report["travel"]["onTheSpotMetresPerSecond"] = round(pace, 2)
+        report["warnings"].append(
+            f"This clip does not travel: its root path is about zero and it walks on the spot. The floor runs back under the feet at {pace:.1f} m/s in "
+            "the size of the master, so the game or the scene has to move the character that fast. Do not join it with a clip that travels.")
+    elif report["travel"]["reachMetres"] < .1:
+        report["travel"]["note"] = "This clip does not travel. Its root stays in place."
+    report["warnings"] += leap_warning(values["root_positions"], 30, "Check the range of the source for a cut or a reset.")
     export(job, motion, sk, report, progress, unreal=report["unreal"], blender=args.get("blender", False))
     if report["unreal"] and (difference := ue_difference(data, read(job / "motion.ue.json"))):
         # Back on the skeleton it came from. Told, because no check of the delivery compares it with the source.

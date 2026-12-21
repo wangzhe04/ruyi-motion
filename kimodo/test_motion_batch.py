@@ -10,7 +10,7 @@ import numpy as np
 import engine
 import motion_hyperlink as link
 import plugin
-from motion_quality import assess, motion_profile, quality_policy
+from motion_quality import assess, leap_warning, leaps, motion_profile, quality_policy
 from motion_revise import QualityRejected, measure, search
 
 
@@ -64,6 +64,62 @@ class MotionQuality(unittest.TestCase):
             draft, dict(payload, heading=1.))))
         self.assertNotEqual(link.delivery_digest(cpu), link.delivery_digest(engine.generation_config(
             dict(draft, tracks=[]), payload)))
+
+    def test_a_path_over_two_segments_has_a_key_where_each_segment_ends(self):
+        def path(frames, places, **more):
+            return dict(type="root2d", frame_indices=frames, smooth_root_2d=places, **more)
+        keys = path([0, 45, 90, 135, 179], [[0, 0], [0, 1.95], [0, 3.9], [0, 5.85], [0, 7.8]])
+        added, = engine.boundary_keys([keys], [90, 90])
+        self.assertEqual((added["type"], added["frame_indices"]), ("root2d", [89]))
+        np.testing.assert_allclose(added["smooth_root_2d"], [[0, 3.9*89/90]], atol=.01)
+        added, = engine.boundary_keys([path([0, 60, 120, 179], [[0, 0], [0, 2.4], [1.2, 4.4], [2, 5]])], [60, 60, 60])
+        self.assertEqual(added["frame_indices"], [59, 119])
+        # A key at the end, no later key, or one segment need nothing.
+        for tracks, frames in (([path([0, 89, 179], [[0, 0], [0, 4], [0, 8]])], [90, 90]), ([path([0, 40], [[0, 0], [0, 2]])], [90, 90]),
+                               ([keys], [180]), ([], [90, 90])):
+            self.assertEqual(engine.boundary_keys(tracks, frames), [])
+        for kind in ("fullbody", "left-hand", "right-foot"):
+            pins = dict(type=kind, frame_indices=[100], root_positions=[[1., .9, 3.]])
+            added, = engine.boundary_keys([pins], [90, 90])
+            np.testing.assert_allclose(added["smooth_root_2d"], [[.89, 2.67]], atol=1e-3)
+            # Far ahead the text decides how the body gets there.
+            self.assertEqual(engine.boundary_keys([dict(pins, frame_indices=[179])], [90, 90]), [])
+        # Out and back is no order to stand still.
+        self.assertEqual(engine.boundary_keys([path([0, 179], [[0, 0], [0, .1]])], [90, 90]), [])
+
+    def test_a_teleport_is_told_and_a_sprint_is_not(self):
+        p = np.zeros((40, 3))
+        p[:, 2] = np.arange(40)*.28
+        self.assertEqual((leaps(p, 30), leap_warning(p, 30, "")), ([], []))
+        p[20:] += [0, 0, 3.8]
+        row, = leaps(p, 30, 100)
+        self.assertEqual((row["metric"], row["frames"], row["action"]), ("rootLeapMetres", [119, 121], "review_root"))
+        self.assertAlmostEqual(row["value"], 4.08)
+        self.assertIn("4.08 m in one frame, in frames 19 to 20", leap_warning(p, 30, "")[0])
+        # The same speed at another frame rate is the same.
+        self.assertEqual(leaps(p[:20], 60)[0]["frames"], [0, 20])
+
+    def test_a_generated_teleport_is_in_the_result(self):
+        r = np.tile(np.eye(3), (40, 77, 1, 1))
+        from compose import derive, skeleton
+        import torch
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for jump in (0., 3.8):
+            p = np.tile([0., .95, 0.], (40, 1))
+            p[20:, 2] += jump
+            single = {k: v.numpy() for k, v in derive(r, p, skeleton(77), 0., torch.float32).items()}
+            draft = dict(batch=[single], quality=None, original=None, tracks=[], segmentFrames=[40], fps=30, device="cpu",
+                         meta=dict(model=plugin.DEFAULT, seed=1, diffusion_steps=1, num_samples=1, texts=["walk"]),
+                         boundaryKeys=dict(type="root2d", frame_indices=[19], smooth_root_2d=[[0., 0.]]))
+            job = folder/str(jump)
+            job.mkdir()
+            with patch.object(engine, "convert"):
+                result = engine._publish_generated(job, draft, dict(segments=[]))
+            self.assertEqual(result["boundaryKeys"]["frame_indices"], [19])
+            if jump:
+                self.assertIn("Candidate 1: The character teleports", result["warnings"][0])
+            else:
+                self.assertNotIn("warnings", result)
 
     def test_slow_slide_fails_drift_not_step(self):
         clip = foot_motion()
