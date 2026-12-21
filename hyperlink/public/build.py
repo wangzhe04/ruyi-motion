@@ -7,9 +7,13 @@ import hashlib
 from pathlib import Path, PurePosixPath
 import shutil
 import stat
+import sys
 import zipfile
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import workbench_motion
+
 VERSION = "2.0.0"
 
 
@@ -17,6 +21,7 @@ def copy_zip(out, source, prefix, required, names):
     with zipfile.ZipFile(source) as archive:
         if not set(required) <= set(archive.namelist()):
             raise ValueError(f"{source.name} missing required payload")
+        changes = workbench_motion.archive_changes(archive) if prefix == "Offline/Workbench" else {}
         for entry in archive.infolist():
             name = entry.filename
             parts = PurePosixPath(name).parts
@@ -34,8 +39,11 @@ def copy_zip(out, source, prefix, required, names):
             if prefix.startswith("Online/") and (any(p.lower() in {"cache", "runtime"} for p in parts)
                     or name.lower().endswith((".safetensors", ".ckpt", ".pt", ".npz", ".log"))):
                 raise ValueError(f"Non-public payload: {target}")
-            with archive.open(entry) as src, out.open(target, "w") as dst:
-                shutil.copyfileobj(src, dst, 2**20)
+            if name in changes:
+                out.writestr(target, changes[name])
+            else:
+                with archive.open(entry) as src, out.open(target, "w") as dst:
+                    shutil.copyfileobj(src, dst, 2**20)
 
 
 def build(out, workbench, motion, asr, host_source):
@@ -48,6 +56,7 @@ def build(out, workbench, motion, asr, host_source):
             z.writestr(folder + local, (HERE / local).read_text("ascii").replace("\n", "\r\n"))
         z.write(HERE / "README.md", "README.md")
         z.write(HERE / "README.md", "Offline/HyperLink.md")
+        z.write(HERE / "WORKBENCH_MOTION.md", "Offline/docs/WORKBENCH_MOTION.md")
         z.writestr("Login-HuggingFace.cmd", '@echo off\r\nsetlocal\r\ncd /d "%~dp0Online\\Motion" || exit /b 1\r\ncall Login-HuggingFace.cmd\r\nexit /b %errorlevel%\r\n')
         for doc in ("10-ruyi-hyperlink.md", "ruyi-hyperlink-v1.schema.json", "11-ruyi-compute.md"):
             z.write(HERE.parents[1] / "docs" / doc, "Offline/docs/" + doc)
@@ -67,6 +76,10 @@ def build(out, workbench, motion, asr, host_source):
                  "RuyiMotion/motion_time_suggestion.py","RuyiMotion/motion_step.py",
                  "RuyiMotion/motion_queue.py","RuyiMotion/motion_footprint.py","RuyiMotion/motion_pose_pins.py",
                  "RuyiMotion/motion_keys.py","RuyiMotion/motion_keys_solve.py",
+                 "RuyiMotion/motion_asset.py","RuyiMotion/motion_asset_rig.py","RuyiMotion/motion_asset_blender.py",
+                 "RuyiMotion/motion_asset_gltf.py","RuyiMotion/motion_asset_access.py","RuyiMotion/motion_asset_ue.py",
+                 "RuyiMotion/motion_asset_unreal.py","RuyiMotion/ASSETS.md","RuyiMotion/ASSET_UE.md","RuyiMotion/ASSET_BLENDER.md",
+                 "RuyiMotion/guide/engine.json","RuyiMotion/guide/assets.json","RuyiMotion/guide/delivery.json",
                  "RuyiMotion/motion_readback.py","RuyiMotion/motion_steps.py","RuyiMotion/motion_surface.py","RuyiMotion/motion_join.py","RuyiMotion/motion_follow.py","RuyiMotion/motion_follow_solve.py","RuyiMotion/motion_plan.py","RuyiMotion/motion_recipes.py","RuyiMotion/guide/method.json",
                  "RuyiMotion/motion_editor_comparison.py","RuyiMotion/motion_editor_foot_lock.py",
                  "RuyiMotion/motion_editor_cycle.py",

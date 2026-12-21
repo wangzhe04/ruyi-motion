@@ -1,4 +1,5 @@
 """Bake the full source skeleton to an editable Blender action. Only read the job's own files."""
+import hashlib
 import json
 from pathlib import Path
 
@@ -8,7 +9,52 @@ from mathutils import Vector
 from scipy.spatial.transform import Rotation
 
 
+def digest(name):
+    with Path(name).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def readback(names, expected, fps):
+    """Reopen the two files we just wrote, discarding all in-memory authoring state."""
+    count = len(expected)
+    indices = np.linspace(0, count - 1, min(count, 121), dtype=int).tolist()
+    files = {}
+    for name in ("full.blend", "source.fbx"):
+        path = str(Path(name).resolve(strict=True))
+        sha = digest(name)
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        if name.endswith(".blend"):
+            status = bpy.ops.wm.open_mainfile(filepath=path, load_ui=False, use_scripts=False)
+        else:
+            status = bpy.ops.import_scene.fbx(filepath=path, use_anim=True, anim_offset=0.,
+                                               use_prepost_rot=True, use_image_search=False, use_custom_props=False)
+        scene = bpy.context.scene
+        rigs = [obj for obj in scene.objects if obj.type == "ARMATURE"]
+        if "FINISHED" not in status or len(rigs) != 1 or len(rigs[0].pose.bones) != len(names):
+            raise ValueError(f"Cannot reload skeleton from {name}")
+        rig = rigs[0]
+        action = rig.animation_data and rig.animation_data.action
+        if (not action or tuple(action.frame_range) != (1., count) or
+                abs(scene.render.fps / scene.render.fps_base - fps) > .001 or
+                (name.endswith(".blend") and (scene.frame_start, scene.frame_end) != (1, count))):
+            raise ValueError(f"Wrong animation timing in {name}")
+        peak = 0.
+        for i in indices:
+            scene.frame_set(i + 1)
+            world = rig.matrix_world
+            xyz = np.asarray([tuple(world @ rig.pose.bones[n].head) for n in names])
+            error = float(np.linalg.norm(xyz - expected[i], axis=1).max())
+            if not np.isfinite(error) or error > .0002:
+                raise ValueError(f"{name} readback at frame {i} differs by {error} m")
+            peak = max(peak, error)
+        if digest(name) != sha:
+            raise ValueError(f"{name} changed during readback")
+        files[name] = dict(sha256=sha, maxPositionErrorMetres=peak)
+    return dict(frames=count, fps=fps, joints=len(names), framesChecked=len(indices), files=files)
+
+
 def bake():
+    master = digest("motion.npz")
     sk = json.loads(Path("skeleton.json").read_text("utf8"))
     names, parents = sk["names"], sk["parents"]
     # Kimodo metres Y up -> Blender metres Z up.
@@ -85,6 +131,9 @@ def bake():
                                       axis_forward="-Y", axis_up="Z")
     if "FINISHED" not in result:
         raise RuntimeError("FBX export failed")
+    checked = readback(names, expected, sk["fps"])
+    checked["masterSha256"] = master
+    Path("export-readback.json").write_text(json.dumps(checked, allow_nan=False), "utf8")
 
 
 if __name__ == "__main__":

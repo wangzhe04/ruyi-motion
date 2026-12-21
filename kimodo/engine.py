@@ -653,6 +653,10 @@ def execute(job, operation, args, progress):
             if "blendFrames" in args:
                 edit["loopBlendFrames"] = args["blendFrames"]
         result = compose(job, edit, progress)
+    elif operation in rlink.ASSETS:
+        import motion_asset
+        with timed(progress, "analysisMs"):
+            result = motion_asset.execute(job, operation, args, progress)
     elif operation == "motion_keyframe":
         from motion_keys import keyframe
         result = keyframe(job, args, progress)

@@ -432,10 +432,10 @@ def source_manifest(path, expected, home):
         status = rlink.checked_status(directory, read(direct(directory / "status.json")))
         link = status.get("rlink", {})
         if (status["id"] != directory.name or status["state"] != "done" or
-                link.get("operation") not in ("motion_compose", "motion_loop", "motion_keyframe") or not any(
+                link.get("operation") not in ("motion_compose", "motion_loop", "motion_keyframe", "motion_asset_import") or not any(
                     x["path"] == path and x["sha256"] == expected[path] and x["type"] == "motion.clip"
                     for x in link["artifacts"])):
-            raise ValueError("Expected an intact motion_compose, motion_loop or motion_keyframe job "
+            raise ValueError("Expected an intact motion_compose, motion_loop, motion_asset_import or motion_keyframe job "
                              "matching the pinned SHA-256.")
         return {x["path"]: x["sha256"] for x in link["artifacts"]}
     except (OSError, KeyError) as e:
@@ -678,6 +678,18 @@ def deliver(job, args, progress):
         editor = dict(project=alias, engine=engine, asset=asset, **claim["file"], targetRevision=claim["target"],
                       frames=request["frames"], fps=30, tracks=int(reloaded["tracks"]), reloaded=True,
                       revision=project_state(alias, grant)["revision"], sampledFrames=request["samples"])
+        if engine == "blender":
+            editor["projectRelativePath"] = "RuyiMotion/" + output.name
+        elif engine == "ue":
+            editor["package"] = "/Game/RuyiMotion/" + asset
+            if "rootReadback" in reloaded:
+                import numpy as np
+                from motion_join import worst_feet
+                feet = np.asarray(reloaded["feetCm"], dtype=float).reshape(request["frames"], 2, 2, 3)
+                if not np.isfinite(feet).all():
+                    raise ValueError("Invalid reloaded UE foot positions")
+                editor["rootReadback"] = reloaded["rootReadback"]
+                editor["nativeFeet"] = worst_feet(feet[..., [0, 2, 1]]/100., 30)
         # Only these two importers fit the motion to the character and subtract the first root position.
         size = reloaded.get("targetRig", {}).get("scale") or reloaded.get("scale")
         if size and (engine == "ue" or "rig" in grant):

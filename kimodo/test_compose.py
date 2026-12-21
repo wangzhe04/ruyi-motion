@@ -46,6 +46,32 @@ class MotionTests(unittest.TestCase):
     def run_job(self, clips, **options):
         return compose.compose(self.root, dict(clips=clips, blender=False, **options), lambda msg: None)
 
+    def test_ue_independent_root_trim_retime_and_export(self):
+        r, p = idle(8)
+        track = np.arange(8)[:, None] * [.01, .12, -.03]
+        file = self.root / "inbox/walk.npz"
+        np.savez(file, local_rot_mats=r, root_positions=p, ue_root_xy_yaw=track)
+        spec = dict(source="inbox/walk.npz", startFrame=2, endFrame=7, speed=.5)
+        result = self.run_job([spec])
+        self.assertEqual(result["ueRoot"]["frames"], 9)
+        with np.load(self.root / "motion.npz") as out:
+            expected = np.arange(9)[:, None] * [.005, .06, -.015]
+            np.testing.assert_allclose(out["ue_root_xy_yaw"], expected)
+        packet = json.loads((self.root / "motion.ue.json").read_text())
+        np.testing.assert_allclose(packet["rootXYCmYaw"], expected*[100, 100, 1])
+        self.run_job([spec], rootMotion="inPlace")
+        self.assertNotIn("rootXYCmYaw", json.loads((self.root / "motion.ue.json").read_text()))
+        joined = self.run_job([spec, spec])
+        self.assertNotIn("ueRoot", joined)
+        self.assertTrue(any("UE travel" in warning for warning in joined["warnings"]))
+
+    def test_invalid_ue_root(self):
+        r, p = idle(4)
+        for track in (np.zeros((3, 3)), np.full((4, 3), np.inf), np.zeros((4, 3), dtype=int)):
+            np.savez(self.root / "inbox/walk.npz", local_rot_mats=r, root_positions=p, ue_root_xy_yaw=track)
+            with self.assertRaisesRegex(ValueError, "UE planar root"):
+                self.run_job([dict(source="inbox/walk.npz")])
+
     def test_short_clips(self):
         clip = self.clip(77, 4)
         for count in (3, 4):

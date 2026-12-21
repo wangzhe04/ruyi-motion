@@ -1,0 +1,154 @@
+{
+  "topic": "engine",
+  "title": "从任务选择动作工具",
+  "when": "首次接入 MCP 或 HyperLink、决定复用还是新建动作时先读。示例中的路径和帧号需按实际材料替换。",
+  "entries": [
+    {
+      "id": "discover",
+      "do": "先查 kimodo_info 的 root、models、inbox、assetSequences 和 rlink.agent.routes，并核对当前客户端实际暴露的工具。",
+      "check": "工作台可能给工具名加前缀。原始 MCP 参数以 tools/list 为准，模型为空也能导入、摆姿势和剪辑。",
+      "example": {
+        "tool": "kimodo_info",
+        "arguments": {}
+      }
+    },
+    {
+      "id": "reuse",
+      "do": "先找已有主动作或源资产。NPZ 主动作可直接分析，现成 FBX、Blender、glTF、通用 BVH 和 UE 序列读 assets。SOMA BVH、AMASS、G1 CSV 优先用 kimodo_convert。",
+      "check": "同为 NPZ 的视频读数、AMASS 和 Kimodo 主动作格式不同。先确认来源与骨架。",
+      "example": {
+        "tool": "motion_guide",
+        "arguments": {
+          "topics": [
+            "assets"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compare",
+      "do": "先按硬性要求筛选同类的已有候选。motion_audition 的 reference 可对比同骨架风格，须单独绑定参考摘要。",
+      "check": "先看 eligible 和硬条件，再看排名。参考分只辅助选择。证据不足应说明缺什么。",
+      "example": {
+        "tool": "motion_audition",
+        "arguments": {
+          "motions": [
+            "inbox/a.npz",
+            "inbox/b.npz"
+          ]
+        }
+      }
+    },
+    {
+      "id": "plan",
+      "do": "需要明确接触、道具、脚步或多阶段动作时，先找配方，给 motion_plan 一份草稿，补齐提示的关键姿势，再用 motion_keyframe。",
+      "check": "按角色比例调整支点、路径和时长。世界坐标单位米，Y 向上，默认朝 +Z，角色左为 +X。",
+      "example": {
+        "tool": "motion_guide",
+        "arguments": {
+          "actions": [
+            "把箱子搬上架子"
+          ],
+          "topics": [
+            "contact",
+            "keyframing"
+          ]
+        }
+      }
+    },
+    {
+      "id": "edit",
+      "do": "已有主动作只改一段时，motion_keyframe 用 base 保留其他部位。用 poses 中的 pose.source 和 frame 可借用已有单帧。",
+      "check": "若需模型局部重生成，kimodo_generate 的 replaceRange 要求有回执且同骨架族的 30 fps 主动作、帧区间和 expectedSources。",
+      "example": {
+        "tool": "motion_keyframe",
+        "arguments": {
+          "base": {
+            "source": "inbox/a.npz"
+          },
+          "poses": [
+            {
+              "frame": 6,
+              "head": {
+                "yawDegrees": 0
+              }
+            },
+            {
+              "frame": 18,
+              "head": {
+                "yawDegrees": 25
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "generate",
+      "do": "有本地模型且确实需要新动作时，用英文分段提示。已有姿态可用 pins 约束全身或手脚。",
+      "check": "多候选分别看主件摘要和候选编号。约束之间的接触需要复核。",
+      "example": {
+        "tool": "kimodo_generate",
+        "arguments": {
+          "segments": [
+            {
+              "text": "A person takes two steps forward and stops.",
+              "seconds": 2
+            }
+          ],
+          "samples": 2
+        }
+      }
+    },
+    {
+      "id": "video",
+      "do": "要复刻单人视频，先读 video 主题，提取 readings.npz 再用 motion_follow。只做简化预览可直接 kimodo_review。",
+      "check": "检查左右手、转身和遮挡。15 点预览无法确认手指与轴向扭转。",
+      "example": {
+        "tool": "motion_guide",
+        "arguments": {
+          "topics": [
+            "video"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compose",
+      "do": "用 motion_compose 拼接、变速、修脚或导出，motion_loop 做闭环。裁切按源帧，从零计，右端不含。",
+      "check": "转场按输出 30 fps 计，两段各 60 帧重叠 12 帧应得到 108 帧。测接缝前后和支撑脚。",
+      "example": {
+        "tool": "motion_compose",
+        "arguments": {
+          "clips": [
+            {
+              "source": "inbox/a.npz",
+              "endFrame": 60
+            },
+            {
+              "source": "inbox/b.npz",
+              "endFrame": 60
+            }
+          ],
+          "blendFrames": 12,
+          "expectedFrames": 108,
+          "blender": false,
+          "unreal": false
+        }
+      }
+    },
+    {
+      "id": "finish",
+      "do": "异步作业保留 id，轮询 kimodo_status。主动作、审片、项目写入和回读的操作顺序见 delivery。",
+      "check": "只在实际完成并检查回执后陈述结果，说明未验收部分。",
+      "example": {
+        "tool": "motion_guide",
+        "arguments": {
+          "topics": [
+            "delivery"
+          ]
+        }
+      }
+    }
+  ]
+}

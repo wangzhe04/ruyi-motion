@@ -18,6 +18,12 @@
 3. 运行 `Workbench\Start-Workbench.cmd`。启用 Toolbox 自动发现，在会话中允许 toolbox-kimodo，在语音设置中选择本机 ASR。对话、视觉模型和 UE、Godot 编辑器由用户自行配置。离线使用时请选择支持工具调用的本地模型。Motion 的文本编码器和 ASR 权重在准备阶段获取，不能代替工作台的对话模型。
 4. 在固定项目目录工作。工程写入另需在本地授权。打开 `RuyiMotion\EDITORS.md`，仅对可信工程和编辑器授予写权限。Blender 使用随附 bpy。UE5 适配 Manny/Quinn，Godot 4 生成含骨架及动画播放器的场景。新建产物并在另一个进程回读，不覆盖用户原动画。
 
+## 复用现成动画
+
+先让 Agent 查 HyperLink 能力和 `kimodo_info`，按需读取 `motion_guide` 的 `engine`、`assets`、`delivery`。检查和选择动作后导入 SOMA 77。离线文档见 `RuyiMotion/ASSETS.md` 和 `docs/WORKBENCH_MOTION.md`。
+
+> 检查 inbox 里的 FBX 角色和动作，找到 Walk 片段，保留根位移，导入后检查脚滑，先给我看预览，不写回工程。
+
 ## 可以直接发给 Agent
 
 第一次使用可以先读 [动作制作手册](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-motion-workflow.md)。它包含过门、手部接触、急停、路径验收和预算示例。先运行只读预检，按授权逐步执行。用量方案只约束当前受控流程，直接调用原始动作工具需要独立核算。

@@ -124,7 +124,7 @@ def fit_reference(clip):
     return r, p
 
 
-def load_clip(spec, *, retain_rate=False):
+def load_clip(spec, *, retain_rate=False, native=None):
     path = source(spec["source"], {".npz", ".json"})
     if path.suffix.lower() == ".json":
         clip = read(path)
@@ -154,6 +154,15 @@ def load_clip(spec, *, retain_rate=False):
         raise ValueError("speed is a number from 0.25 to 4. 1 is the original speed, 1.2 is 20 % faster.")
     if not retain_rate:
         r, p = resample(r, p, rate, speed)
+        if native is not None and path.suffix.lower() == ".npz" and "ue_root_xy_yaw" in data:
+            track = data["ue_root_xy_yaw"]
+            if (track.shape != (len(data["root_positions"]), 3) or track.dtype.kind != "f"
+                    or not np.isfinite(track).all() or np.max(abs(track)) > 1e5):
+                raise ValueError("Invalid UE planar root track")
+            t = np.arange(len(p)) * (rate * speed) / FPS
+            selected = track[start:end].astype(float)
+            native["ue_root_xy_yaw"] = np.column_stack([np.interp(t, np.arange(len(col)), col)
+                                                       for col in (selected-selected[0]).T])
     return r, p, dict(source=spec["source"], input=kind, sourceFps=rate, startFrame=start,
                       endFrame=end, frames=len(p), **({"speed": speed} if speed != 1 else {}))
 
@@ -343,6 +352,9 @@ def derive(r, p, sk, ground, dtype):
 def export(job, motion, sk, report, progress, *, unreal, blender):
     """Write the report and the optional engine companions next to motion.npz."""
     with timed(progress, "exportMs"):
+        if "ue_root_xy_yaw" in motion and report["rootMotion"] == "travel":
+            x, y, turn = motion["ue_root_xy_yaw"][-1].tolist()
+            report["ueRoot"] = dict(deltaXYMetres=[x, y], yawRadians=turn, frames=report["frames"])
         save(job / "edit.json", report)
         if unreal:
             progress("preparing UE animation")
@@ -352,15 +364,20 @@ def export(job, motion, sk, report, progress, *, unreal, blender):
             save(job / "skeleton.json", dict(names=sk.bone_order_names, parents=sk.joint_parents.tolist(),
                                              rest=sk.neutral_joints.tolist(), fps=FPS))
             motion_child.run([sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("bake.py")], cwd=job, timeout=600)
+            proof = job / "export-readback.json"
+            report["exportReadback"] = read(proof)
+            save(job / "edit.json", report)
+            proof.unlink()
 
 
 def compose(job, args, progress):
     from motion_edit import close_cycle, cycle_window, fit_targets, repair_metrics, repair_motion
     from motion_quality import cycle_evidence, evidence, motion_profile, pose_tracks, target_evidence
     edits, seams, warnings = [], [], []
+    native = {}
     for i, spec in enumerate(args["clips"]):
         progress(f"reading clip {i+1}")
-        v, q, meta = load_clip(spec)
+        v, q, meta = load_clip(spec, native=native)
         edits.append(meta)
         if i == 0:
             r, p = v, q
@@ -379,6 +396,7 @@ def compose(job, args, progress):
                               args.get("stabilizeFeet", True), phase_search=args.get("phaseSearchFrames", 0),
                               ground=args.get("groundMetres", 0.))
         seams.append(seam)
+    before_edit = p.copy() if native else None
     sk = skeleton(r.shape[1])
     ground = args.get("groundMetres")
     time_map = None
@@ -457,6 +475,11 @@ def compose(job, args, progress):
     progress("rebuilding joint and contact tracks")
     frames = len(r)
     motion = derive(r, p, sk, ground, torch.float64 if time_map is not None and r.dtype == np.float64 else torch.float32)
+    if native:
+        if len(edits) == 1 and not (time_map or mode) and np.array_equal(p, before_edit):
+            motion["ue_root_xy_yaw"] = torch.from_numpy(native["ue_root_xy_yaw"])
+        else:
+            warnings.append("Multi-clip, loop, time map or root edit. UE travel will be derived from the edited pelvis.")
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {key: value.numpy() for key, value in motion.items()}
@@ -682,6 +705,8 @@ def packet(job, motion, sk, report):
                 names=SMPL_NAMES if len(rest) == 22 else sk.bone_order_names,
                 referenceCm=((rest-rest[0])*100).tolist(), pelvisCm=(root*100).tolist(),
                 rotations=quat.round(8).tolist())
+    if "ueRoot" in report:
+        data["rootXYCmYaw"] = (motion["ue_root_xy_yaw"].numpy() * [100., 100., 1.]).tolist()
     if hands := hand_goals(motion, data["names"], sk.neutral_joints.numpy(), report, axes):
         data["hands"] = hands
     (job / "motion.ue.json").write_text(json.dumps(data, allow_nan=False, separators=(",", ":")), "utf8")

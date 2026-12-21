@@ -1,5 +1,7 @@
 # 如意动作引擎 · Ruyi Motion Engine 2.0.0
 
+已有动画请阅读包内 `RuyiMotion/ASSETS.md`。支持二进制 FBX、Blender Action 和 NLA、GLB、glTF、BVH 及本地授权的 UE Animation Sequence。让 Agent 先调用 `kimodo_info` 和 `motion_guide`，查询引擎能力及各格式的操作示例。
+
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/public/README_EN.md)
 
 准备完成后查看 [动作生成、局部重做、诊断与循环](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/MOTION_2.md) 和 [编辑器授权与回读](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/EDITORS.md)。已有 1.x 工程请保留原工作目录，先在新目录验证工作流和素材，再决定是否更新登记。准备完成后，这些文档也在 RuyiMotion 目录里，断网时可直接打开。

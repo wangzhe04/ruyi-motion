@@ -13,8 +13,12 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workbench_motion
 
 SEED = "f7dd58ab76eea40f3ef055fdb69c0d83a46f82ac1f732d6011e03f35cbfc1018"
 BASE = "60e150c8f404fa3d8c6bca9f94c5a007e317adac"
@@ -46,6 +50,8 @@ def compile_source(repo, rev, pkg, stage):
             if stat.S_ISLNK(file.external_attr >> 16) or any(p in ("..", ".git", ".env") for p in file.filename.split("/")):
                 raise ValueError(file.filename)
         src.extractall(stage.parent)
+    subprocess.run(["node", "app/build.js", "--check"], cwd=stage, check=True)
+    workbench_motion.stage_host(stage)
     subprocess.run(["node", "app/build.js", "--check"], cwd=stage, check=True)
     lock = json.loads((stage / "package-lock.json").read_text("utf8"))
     required = lock["packages"]["node_modules/@yao-pkg/pkg"]["version"]
@@ -93,6 +99,7 @@ def assemble(stream, stage, rev, output):
             dest.write(file, name)
         dest.writestr("HyperLink-build.json", json.dumps({
             "hyperlink": "2.0.0", "revision": rev, "fullSeedSha256": SEED,
+            "motionBridge": workbench_motion.BRIDGE, "motionBridgeTarget": "app/server.js+Ruyi.exe",
             "standaloneSha256": hashlib.sha256(payload["Ruyi.exe"].read_bytes()).hexdigest(),
             "serverSha256": hashlib.sha256(payload["app/server.js"].read_bytes()).hexdigest()
         }, indent=2) + "\n")

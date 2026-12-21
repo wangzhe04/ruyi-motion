@@ -4,6 +4,8 @@
 
 可选的单人动作处理组件。按任务启动，任务结束即退出。运行时使用本地 MediaPipe、OpenCV、Blender 4.5 的 bpy 和 FFmpeg。CPU 可以运行，无需另装 Blender 桌面版或 CUDA。安装过程需要下载较大的二进制包，请预留数 GB 空间。
 
+已有骨架动画可走 [动作引擎的资产导入入口](../kimodo/ASSETS.md)，直接读取 FBX、Blender、glTF、BVH 或采样 UE 序列，保留完整骨架路径。这里的 `ruyi.motion.v1` 仍用于 15 点代理和视频审片。
+
 ## Windows 安装
 
 在本仓库根目录用 PowerShell 执行，需先安装 uv。脚本在组件目录建立 Python 3.11 的独立环境，完成自检后登记。省略 `-Register` 可以只安装和自检。

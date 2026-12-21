@@ -1,0 +1,83 @@
+{
+  "topic": "delivery",
+  "title": "等待、验收与工程交付",
+  "when": "需要跟踪作业、审片、复用、导出或写入工程时读。MCP 与 HyperLink 共用动作工具和回执。",
+  "entries": [
+    {
+      "id": "bridge",
+      "do": "先看 kimodo_info.rlink 与当前客户端实际工具列表。工作台有 hyperlink 时可读取项目素材库和已有计划，遵守当前会话的执行与预算约束。",
+      "check": "保存、执行、写入是不同操作。只有工作台桥接参数声明了 rlinkWait 才能传它。直接 MCP 不传此字段。"
+    },
+    {
+      "id": "wait",
+      "do": "提交后记录 id。running 用同一 id 调 kimodo_status，wait 最多 15 秒。idempotencyKey 可省略，填写时必须是 32 位小写十六进制。重复提交只在原请求带相同键且参数相同时安全。",
+      "check": "断线先查原任务。partial 逐个明确选择可用结果，失败看 error 和日志，取消用 kimodo_cancel 后再查状态。"
+    },
+    {
+      "id": "receipt",
+      "do": "用 rlink.artifacts 中 type 为 motion.clip 且 role 为 master 的 path 和 sha256。跨任务复用时把路径和摘要填入 expectedSources。",
+      "check": "查看 fidelity、candidate、frames、fps、checks 和 warnings。预览与主件按摘要关联。在工作台里使用真实返回的引用，别猜编号。"
+    },
+    {
+      "id": "quality",
+      "do": "用 motion_analyze 读取数值报告。需要循环时检查首尾姿态、速度和地面接触。多个动作先用 motion_audition。",
+      "check": "done 只表示作业结束。脚滑请优先报告 result.footSlide 的低位滑动距离与区间（末帧不含），再报接触覆盖率和支撑期漂移。快滑可能被接触分类器漏掉。证据不足时明确说明。",
+      "example": {
+        "tool": "motion_analyze",
+        "arguments": {
+          "source": "inbox/a.npz",
+          "loopMode": "travel"
+        }
+      }
+    },
+    {
+      "id": "preview",
+      "do": "kimodo_review 的 start 和 seconds 是秒。按实际长度选窗口，长片分段。按 rlink.artifacts 的 motions/ 路径看 sheet.png 与 review.mp4，别拼接 jobs/ 路径。工作台用 file_read 逐帧检查 MP4 时只传 path、as=image、videoMode=frames、firstFrame、endFrame（不含），不要混用 frameCount 或 includeTrackInfo。",
+      "check": "每次最多 240 帧。只有 frameAligned 为真且摘要匹配时才能把预览帧直接加 sourceStart 当作主动作帧。",
+      "example": {
+        "tool": "kimodo_review",
+        "arguments": {
+          "source": "inbox/a.npz",
+          "start": 0,
+          "seconds": 2
+        }
+      }
+    },
+    {
+      "id": "recover",
+      "do": "预览丢失时可用 kimodo_status 的 scope=masters 单独验证主件，再绑定其摘要重建审片。",
+      "check": "主件验证失败停止复用。单独验证通过也不能证明导出文件完好。"
+    },
+    {
+      "id": "export",
+      "do": "完整 Blender 工程和 FBX 只需 blender=true。未要求 UE 文件时显式设 unreal=false。变速用 clips[].speed，输出帧数为 round((原帧数−1)/speed)+1。",
+      "check": "核对 result.exportReadback 的帧数、采样数和关节位置误差。帧间跨度为 (帧数−1)/fps，全长审片用 帧数/fps。回读只验证骨架时序与采样位置，脚滑仍需分析。按实际回执交付 role=export 的完整工程，避免用预览的简化工程。",
+      "example": {
+        "tool": "motion_compose",
+        "arguments": {
+          "clips": [
+            {
+              "source": "inbox/a.npz"
+            }
+          ],
+          "blender": true,
+          "unreal": false
+        }
+      }
+    },
+    {
+      "id": "editor",
+      "do": "先用 motion_editor_inspect 查询本地工程授权和当前 revision。最终主件写回 UE 必须有 unreal=true，写回 Blender 必须有 blender=true。只有得到写入授权，才用 motion_editor_import 创建新资产，带 expectedRevision 和主件 expectedSources。",
+      "check": "确认 reloaded。Blender 报告相对于原工程的 projectRelativePath。UE 报告 package、rootReadback 和 nativeFeet，分开描述主件与目标的位移和脚滑。创建中断先查原资产，允许时用 verifyOnlyId 恢复验证，避免重复写入。",
+      "example": {
+        "tool": "motion_editor_inspect",
+        "arguments": {}
+      }
+    },
+    {
+      "id": "report",
+      "do": "说明源动作、所选片段、输出帧率和位置，列出检查过的片段与目标骨架，以及尚未覆盖的动作。",
+      "check": "把主件、对比片和工程资产分别列出。未经验证的手指、穿插和脚滑不能宣称已解决。"
+    }
+  ]
+}

@@ -17,6 +17,12 @@ if all(Path(__file__).with_name(name).is_file() for name in ("motion_keys.py", "
 if all(Path(__file__).with_name(name).is_file() for name in ("motion_follow.py", "motion_follow_solve.py", "motion_keys.py", "motion_keys_solve.py",
                                                               "motion_surface.py")):
     SUBMIT += ("motion_follow",)
+ASSETS = ()
+if all(Path(__file__).with_name("motion_asset" + suffix + ".py").is_file()
+       for suffix in ("", "_blender", "_rig", "_access", "_gltf", "_ue", "_unreal")):
+    from motion_asset import OPERATIONS as ASSETS
+    SUBMIT += ASSETS
+INPUTS = {".json", ".npz", ".bvh", ".csv", ".webm", ".mp4", ".fbx", ".gltf", ".glb", ".blend", ".bin"}
 SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 
 # Each worker owns exactly one job and one private copy of its named inputs.
@@ -31,13 +37,13 @@ def cpu_task(operation, args):
 
 def host_task(operation, args):
     """Blender, previews, editors and conversions: no model and no GPU memory, so a generation may run beside one of them."""
-    return operation in ("kimodo_review", "kimodo_convert", "motion_editor_import", "motion_editor_playback") or (
+    return operation in ASSETS or operation in ("kimodo_review", "kimodo_convert", "motion_editor_import", "motion_editor_playback") or (
         operation in ("motion_compose", "motion_loop", "motion_keyframe") and bakes(operation, args))
 
 
 def bakes(operation, args):
     """Blocking passes skip the Blender bake unless they ask for it. Finished edits include it."""
-    return args.get("blender", operation != "motion_keyframe")
+    return args.get("blender", operation not in ("motion_keyframe", "motion_asset_import"))
 
 
 def audition_support(key):
@@ -65,10 +71,36 @@ def planner():
     return all((here / name).exists() for name in ("motion_plan.py", "motion_recipes.py", "guide/actions"))
 
 
+def agent_routes():
+    """Small discovery hints for both the MCP server and a HyperLink bridge."""
+    ready = planner() and all((Path(__file__).parent / "guide" / (t + ".json")).is_file()
+                             for t in ("engine", "assets", "delivery"))
+    routes = {
+        "animationFile": ["motion_asset_inspect", "motion_asset_import"],
+        "ueSequence": ["motion_asset_ue", "motion_asset_import"],
+        "somaBvhAmassG1": ["kimodo_convert"],
+        "video": ["motion_follow"],
+        "existingClips": ["motion_analyze", "motion_audition"],
+        "keyPosesOrProps": ["motion_plan", "motion_keyframe"],
+        "textOrPins": ["kimodo_generate"],
+        "spliceOrRepair": ["motion_compose"],
+        "cycle": ["motion_loop"],
+        "review": ["kimodo_review"],
+        "writeProject": ["motion_editor_inspect", "motion_editor_import"],
+    }
+    available = set(SUBMIT) | {"motion_editor_inspect"}
+    if planner():
+        available.add("motion_plan")
+    return dict(start="kimodo_info", guide="motion_guide" if ready else None,
+                topics=["engine", "assets", "delivery"] if ready else [],
+                routes={k: v for k, v in routes.items() if available.issuperset(v)},
+                wait="kimodo_status", master="motion.clip", preview="motion.proxy")
+
+
 def capabilities():
     import motion_editor
     scene = Path(__file__).with_name("motion_scene.py").is_file()
-    return dict(schema=SCHEMA, profile="motion", operations=list(SUBMIT),
+    return dict(schema=SCHEMA, profile="motion", operations=list(SUBMIT), agent=agent_routes(),
                 capabilities=dict(idempotencyKey=True, expectedSources=True, artifactHashes="sha256",
                                   seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
                                   reviewCandidate=True, contactChannelPairs=True, perCandidate=True, bodyPart=True,
@@ -103,7 +135,9 @@ def capabilities():
                                   phaseGestures=audition_support("phaseGestures"),
                                   trajectoryXZ=audition_support("trajectoryXZ"),
                                   keyframe="motion_keyframe" in SUBMIT,
-                                  follow="motion_follow" in SUBMIT,
+                                  follow="motion_follow" in SUBMIT, assetImport=bool(ASSETS),
+                                  assetFormats=["fbx-binary", "blend", "glb", "gltf", "bvh", "ruyi.asset.v1"] if ASSETS else [],
+                                  ueSequenceRead="local-grant" if ASSETS else False,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
                                                      ("authorize_playback", "deliver_playback", "check_playback")),
@@ -122,6 +156,7 @@ def sha256(path):
 
 def sources(args):
     names = [args[key] for key in ("source", "previous", "constraintFile") if key in args]
+    names.extend(args.get("buffers", []))
     names.extend(args.get("motions", []))
     criteria = args.get("criteria")
     if isinstance(criteria, dict) and isinstance(criteria.get("pinTargets"), dict) and "source" in criteria["pinTargets"]:
@@ -158,7 +193,7 @@ def verify_inputs(args, expected, source):
     if pins is not None and pins.get("source") not in expected:
         raise ValueError("Bind the pose pin source NPZ in expectedSources")
     for name, digest in expected.items():
-        path = source(name, {".json", ".npz", ".bvh", ".csv", ".webm", ".mp4"}, 128)
+        path = source(name, INPUTS, 128)
         if sha256(path) != digest:
             raise ValueError("Source version changed. Refresh the artifact before editing.")
     if reference is not None:
@@ -176,7 +211,7 @@ def capture_inputs(job, args, expected, source):
     with tempfile.TemporaryDirectory(dir=job) as tmp:
         try:
             for index, name in enumerate(sources(args)):
-                path = source(name, {".json", ".npz", ".bvh", ".csv", ".webm", ".mp4"}, 128)
+                path = source(name, INPUTS, 128)
                 local = Path(tmp) / (str(index) + path.suffix.lower())
                 shutil.copyfile(path, local)
                 snapshots[name] = local
@@ -216,7 +251,7 @@ def master_receipt(job, status, digest):
         if type(count) is not int or not 1 <= count <= 8:
             raise ValueError("Invalid master count")
         files = [f"jobs/{job.name}/{i:02d}/motion.npz" for i in range(1, count+1)]
-    elif manifest["operation"] in ("motion_compose", "motion_loop", "motion_keyframe", "motion_follow", "kimodo_convert"):
+    elif manifest["operation"] in ("motion_compose", "motion_loop", "motion_keyframe", "motion_follow", "kimodo_convert", "motion_asset_import"):
         files = [f"jobs/{job.name}/motion.npz"]
     else:
         raise ValueError("This job has no motion master")
@@ -332,7 +367,11 @@ def outputs(operation, args, result):
         for index in range(result["samples"]):
             for name in ("motion.npz", "meta.json", "constraints.json", "motion_" + suffix):
                 yield f"{index+1:02d}/{name}"
-    elif operation in ("motion_compose", "motion_loop", "motion_keyframe"):
+    elif operation in ("motion_asset_inspect", "motion_asset_ue"):
+        yield "asset.json"
+        if operation == "motion_asset_ue":
+            yield "sequence.ruyi.json"
+    elif operation in ("motion_compose", "motion_loop", "motion_keyframe", "motion_asset_import"):
         yield from ("motion.npz", "edit.json")
         if "objects" in args or result.get("objects"):
             yield "objects.json"
@@ -354,6 +393,10 @@ def outputs(operation, args, result):
 
 
 def kind(name, args):
+    if name == "sequence.ruyi.json":
+        return "motion.sampled", "source"
+    if name == "asset.json":
+        return "report", "metadata"
     if name == "audition.json":
         return "motion.audition", "metadata"
     if name == "editor.json":
@@ -453,6 +496,11 @@ def describe(job, operation, args, result, hashes):
         relative = path.relative_to(home).as_posix()
         typ, role = kind(path.name, args)
         item = dict(path=relative, type=typ, role=role, **fingerprint(job, relative))
+        if "exportReadback" in result and path.name in ("motion.npz", "source.fbx", "full.blend"):
+            proof = result["exportReadback"]
+            expected = proof["masterSha256"] if path.name == "motion.npz" else proof["files"][path.name]["sha256"]
+            if item["sha256"] != expected:
+                raise ValueError(f"{path.name} changed after Blender readback")
         if operation == "kimodo_generate" and path.parent.parent == job:
             item["candidate"] = int(path.parent.name)
         if operation == "motion_analyze":
@@ -460,6 +508,8 @@ def describe(job, operation, args, result, hashes):
         if typ in ("motion.clip", "motion.export"):
             if operation == "kimodo_generate":
                 item["fidelity"] = "contains_estimated_pose" if has_estimated_patch else "generated"
+            elif operation == "motion_asset_import":
+                item["fidelity"] = "retargeted"
             elif operation == "motion_follow" or "contains_estimated_pose" in inherited:
                 item["fidelity"] = "contains_estimated_pose"
             elif ("retargeted" in inherited or "smplx22" in result.get("inputs", ())
@@ -528,6 +578,10 @@ def describe(job, operation, args, result, hashes):
                     passed = all(row["passed"] for row in result["targets"])
                     checks.append(dict(name="effector_targets", status="passed" if passed else "failed"))
                 seams = seam_evidence(data, skeleton(joints), result["seams"], ground=args.get("groundMetres"))
+            if operation == "motion_asset_import":
+                item.update(metrics=result["metrics"], profile=result["profile"], sourceSha256=hashes[args["source"]])
+                checks.append(dict(name="retarget_review", status="not_verified",
+                                   reason="Inspect root, handedness, fingers and contacts on the target rig."))
             if operation == "motion_follow":
                 item.update(metrics=result["metrics"], profile=result["profile"])
                 # Never "passed" or "failed": only a person or an agent who looks at the pictures can say whether it is the same movement.
@@ -572,7 +626,9 @@ def describe(job, operation, args, result, hashes):
         checks.append(dict(name="ue_asset_reload", status="not_verified"))
     manifest = dict(schema=SCHEMA, profile="motion", operation=operation, sources=list(hashes), sourceHashes=hashes,
                     artifacts=items, checks=checks, seams=seams)
-    if operation in ("motion_compose", "motion_loop", "motion_keyframe", "motion_follow"):
+    if operation == "motion_asset_ue":
+        manifest["sequence"] = dict(alias=args["alias"], assetSha256=args["assetSha256"])
+    if operation in ("motion_compose", "motion_loop", "motion_keyframe", "motion_follow", "motion_asset_import"):
         manifest["timeline"] = timeline(result)
     if operation == "motion_analyze":
         manifest["analysis"] = result
@@ -700,12 +756,15 @@ def describe(job, operation, args, result, hashes):
         checks.append(dict(name="outside_unchanged", status="passed"))
         if result["replaceRange"].get("bodyPart", "fullbody") != "fullbody":
             checks.append(dict(name="unselected_unchanged", status="passed"))
-    if operation in ("motion_compose", "motion_loop", "motion_keyframe"):
+    if operation in ("motion_compose", "motion_loop", "motion_keyframe", "motion_asset_import"):
         manifest["settings"] = {k: args[k] for k in ("alignHeading", "stabilizeFeet", "rootMotion", "blender",
                                                      "phaseSearchFrames", "groundMetres", "loopMode",
                                                      "loopBlendFrames", "blendFrames", "searchFrames",
                                                      "expectedFrames", "targets", "lockFeet", "repair",
                                                      "repairSeams", "scene", "repairScene", "space",
                                                      "biomechanics", "repairBiomechanics", "timeMap", "craft") if k in args}
+        if operation == "motion_asset_import":
+            # 'scene' here selects Blender NLA. HyperLink's scene key denotes spatial constraints.
+            manifest["settings"] = dict(rootMotion=result["rootMotion"], blender=args.get("blender", False))
         manifest["settings"]["unreal"] = result["unreal"]
     return manifest

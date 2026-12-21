@@ -151,7 +151,8 @@ TARGETS = array(dict(type="object", required=["joint", "frame", "position"], add
                                      toleranceMetres=number(0, 10, "number"), falloffFrames=number(1, 120))), 32)
 GROUND = number(-10000, 10000, "number")
 LOOP_MODE = enum("travel", "inPlace")
-tool("kimodo_info", "List offline models, inbox, recent jobs, constraints and workflow. Start here.", {})
+tool("kimodo_info", "Start here. Find live tools by task in rlink.agent.routes, available models, studio, "
+     "inbox, UE sequence aliases and recent jobs. Read motion_guide topics engine, assets or delivery for examples.", {})
 tool("kimodo_generate", "Create local 3D motion. One English prompt per segment. "
      "Returns a job id. Poll kimodo_status. NPZ + demo examples + skeleton-specific export. "
      "Use pins to preserve key poses or hands/feet from previous NPZ. 30 fps, metres, Y up.", {
@@ -235,6 +236,7 @@ REPAIR_SCENE = dict(BOOL, default=False, description="Try bounded human wrist/an
                     "Corrections up to 8 cm. Pelvis and G1 are diagnostic only. Existing target keys take priority.")
 tool("motion_analyze", "Measure a Kimodo NPZ without changing it. CPU only. Optional limits, loop closure and "
      "wrist/ankle target checks (metres, Y up, absolute source frames). Poll kimodo_status. "
+     "For foot sliding report result.footSlide (low moving feet, end exclusive) separately from planted drift. "
      "A done report may contain failed or inconclusive checks.", {
          **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND, "targets": TARGETS, "scene": SCENE,
          "limits": dict(type="object", minProperties=1, additionalProperties=False,
@@ -253,7 +255,9 @@ tool("motion_loop", "Create a 30 fps loop from one Kimodo NPZ. Matches endpoint 
 tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer original Kimodo motion.npz "
      "over 15-point motion.json from kimodo_review (video pose estimate). One clip exports, 2+ crossfade "
      "with quaternion blending. Source frames zero-based, endFrame exclusive. Output motion.npz at 30 fps, "
-     "full.blend and source.fbx. For native assets use motion_editor_import after local authorization. "
+     "blender=true writes both full.blend and source.fbx and reloads them (result.exportReadback). "
+     "UE project writeback REQUIRES unreal=true even when no separate UE file was requested. "
+     "Set blender=true for Blender project writeback. For native assets use motion_editor_import after local authorization. "
      "G1 only combines with G1, without UE. A clip's speed (0.25 to 4, 1.2 is 20 % faster) retimes the whole selected "
      "clip and the output has round((frames-1)/speed)+1 frames. A timeMap cannot shorten a clip. Things held in a hand "
      "by a motion_keyframe job go on into objects.json. Check result.warnings. Poll kimodo_status.", {
@@ -275,7 +279,7 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
          "groundMetres": GROUND,
          "loopMode": LOOP_MODE, "loopBlendFrames": number(3, 120),
          "expectedFrames": dict(number(3, 3600), description="Reject if the output duration changes (30 fps)."),
-         "unreal": dict(BOOL, description="Also writes a package for Unreal. Default true for a human skeleton: give false when nobody asked for it."), "blender": BOOL,
+         "unreal": dict(BOOL, description="Required for UE project writeback. Defaults true for human skeletons."), "blender": BOOL,
          "rootMotion": dict(enum("travel", "inPlace", "pelvis"),
                             description="UE only: moving root (default), stationary, or pelvis travel.")}, ["clips"])
 if (BASE / "motion_scene.py").is_file():
@@ -357,6 +361,9 @@ if (BASE / "motion_time_map.py").is_file():
                                    "clips": {"maxItems": 1,
                                              "items": {"propertyNames": {"enum": ["source", "sourceFps"]},
                                                        "properties": {"sourceFps": {"const": 30}}}}}}}
+if rlink.ASSETS:
+    import motion_asset
+    motion_asset.register(tool, FILE, number, string, enum, BOOL)
 if "motion_keyframe" in rlink.SUBMIT:
     import motion_keys
     tool("motion_keyframe", motion_keys.DESCRIPTION, dict(motion_keys.PROPERTIES), ["poses"])
@@ -376,7 +383,9 @@ if rlink.planner():
          "between, and motion_guide has ready ones. Returns the missing "
          "poses, the recommended method and what to accept.",
          motion_plan.SCHEMA, ["poses"])
-    tool("motion_guide", "Read-only, immediate. actions: editable key-pose recipes with real durations for everyday actions. "
+    tool("motion_guide", "Read-only. For tool selection and examples ask topics=['engine']; for FBX, Blender, "
+         "BVH, glTF or UE inputs ['assets']; for review, HyperLink and project handoff ['delivery']. "
+         "Use actions for editable key-pose recipes. "
          "topics: short craft knowledge, what to key, starting values, how to check, what to "
          "accept. motion_plan names the topics worth reading.", motion_plan.GUIDE_SCHEMA)
 tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "
@@ -384,8 +393,10 @@ tool("motion_editor_inspect", "List locally granted editors. Supply project alia
      "No editor launched.", {"project": PROJECT, "asset": {"type": "string", "pattern": "^Ruyi(?:Set)?_[0-9a-f]{32}$"}})
 tool("motion_editor_import", "WRITE to a locally authorized Blender/Godot/UE project. Create a NEW native "
      "asset, reload it in a second process and check poses. Source must be jobs/<id>/motion.npz from "
-     "motion_compose, motion_loop or motion_keyframe. Pin its SHA-256 in expectedSources. First call motion_editor_inspect for revision. "
-     "Poll kimodo_status. For recovery inspect the current revision, then use verifyOnlyId and a new "
+     "motion_compose, motion_loop, motion_asset_import or motion_keyframe. Pin its SHA-256 in expectedSources. First call motion_editor_inspect for revision. "
+     "The final master must have unreal=true for UE or blender=true for Blender. Poll kimodo_status. "
+     "Check result.rootReadback and nativeFeet for UE, projectRelativePath for Blender. "
+     "For recovery inspect the current revision, then use verifyOnlyId and a new "
      "request key to verify an existing import without creating a second asset.", {
          "project": PROJECT, "expectedRevision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
          "verifyOnlyId": dict(ID, description="Original motion_editor_import job id, requires editorVerifyOnly capability."),
@@ -404,8 +415,12 @@ tool("motion_editor_playback", "WRITE a new action set into a locally granted Go
 
 
 def info():
+    sequences = []
+    if rlink.ASSETS:
+        from motion_asset_access import registered
+        sequences = registered()
     return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), default=DEFAULT,
-                rlink=rlink.capabilities(), compute=compute.snapshot(),
+                rlink=rlink.capabilities(), compute=compute.snapshot(), assetSequences=sequences,
                 editor=str(BASE / "Editor.cmd"), smplxUse="Internal non-commercial research only",
                 ruyiLibrary=str(HOME / "motions"),
                 inbox=[p.name for p in (HOME / "inbox").iterdir() if p.is_file()][:80],
@@ -415,13 +430,16 @@ def info():
                 constraints=TYPES, example={"segments": [{"text": "A person walks forward.", "seconds": 3}],
                     "constraints": [{"type": "root2d", "frame_indices": [0, 89],
                                      "smooth_root_2d": [[0, 0], [0, 3]]}], "review": True},
-                workflow="Use relative paths under this root. For editing use pins or demo constraints. "
+                workflow="Start with rlink.agent.routes and the tools exposed by your host. For a source file "
+                         "inspect it before generating. For video motion_follow needs readings.npz. "
+                         "Use relative paths under this root. For editing use pins or demo constraints. "
                          "Default exports SOMA BVH, G1 CSV or SMPL-X AMASS. Review covers first 8 s of reviewCandidate (default 1). "
                          "For other samples/intervals use kimodo_review. Keep NPZ for reuse. "
                          "Use motion_analyze for diagnosis and motion_loop to close one original NPZ. "
                          "For stitching, wrist/ankle targets, Blender or UE5 call motion_compose on original NPZ files. "
                          "Foot locks and enhanced seam repair are separate opt-ins. "
-                         "With studio as Ruyi workspace, use motion_search on motions and motion_build on matches.")
+                         "Poll kimodo_status with the existing id. Inspect checks and fidelity before reusing the master. "
+                         "Use rlinkWait only on a HyperLink bridge that explicitly exposes it.")
 
 
 def film_fps(args):
@@ -641,7 +659,7 @@ def stopped(job):
 
 
 def submit(name, args, expected, job, priority="normal"):
-    for row in args.get("scene", ()):
+    for row in (() if name in rlink.ASSETS else args.get("scene", ())):
         if (row.get("startFrame", 0) >= row.get("endFrame", 9600)
                 or "boxMin" in row and any(a >= b for a, b in zip(row["boxMin"], row["boxMax"]))):
             raise ValueError("Invalid scene frame window or box bounds")
@@ -744,6 +762,8 @@ def submit(name, args, expected, job, priority="normal"):
             path = source(clip["source"], {".npz", ".json"})
             if path.suffix.lower() == ".json" and "sourceFps" in clip:
                 raise ValueError("motion.json carries its own frame rate")
+    elif name in rlink.ASSETS:
+        motion_asset.validate(name, args)
     elif name == "motion_keyframe":
         motion_keys.validate(args)
         for path in motion_keys.sources(args):
@@ -869,7 +889,11 @@ def serve():
                 version = params.get("protocolVersion")
                 result = dict(protocolVersion=version if version in (
                     "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25") else "2025-06-18",
-                    capabilities={"tools": {}}, serverInfo={"name": "ruyi-kimodo", "version": VERSION})
+                    capabilities={"tools": {}}, serverInfo={"name": "ruyi-kimodo", "version": VERSION},
+                    instructions="Start with kimodo_info for live capabilities, studio and rlink.agent.routes. "
+                    "Use motion_guide if listed. Request topics engine for tool selection, assets for animation inputs, "
+                    "delivery for review, HyperLink and editor handoff. Prefer existing masters to video proxies. "
+                    "Poll queued work with kimodo_status. A done job can still require review.")
                 structured = result["protocolVersion"] in ("2025-06-18", "2025-11-25")
             elif method == "ping":
                 result = {}

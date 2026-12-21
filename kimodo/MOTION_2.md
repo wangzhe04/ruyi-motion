@@ -4,6 +4,10 @@
 
 保持原有 `ruyi.hyperlink.v1` 回执和请求键格式。新增能力通过 `kimodo_info.rlink.capabilities` 和工具参数表声明。旧任务缺失的数值、骨架精度和预览绑定应显示为未知。
 
+## 已有动画与动捕
+
+使用 [现成动画导入](ASSETS.md) 获取素材清单、动作参数和交付说明。由 `motion_asset_import` 得到的 30 fps 主件可直接用于下文的剪辑与审片。
+
 ## 候选、审片与接缝
 
 - `kimodo_generate` 传 `"samples":4, "review":true, "reviewCandidate":3` 可在生成后审第 3 份。省略索引仍审第 1 份。用 `kimodo_review` 单独读取其他候选、时段和帧率，源文件最好绑定 `expectedSources`。

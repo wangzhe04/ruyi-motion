@@ -6,6 +6,8 @@
 
 通过如意工作台的 Toolbox 登记接入，支持按会话选择 MCP。生成与审片都是本地任务。编辑器、命令行和 MCP 共用一套模型。工作台、Agent 的聊天模型与显卡驱动由目标机提供。本包内的 Llama 3 用于动作文本编码，不能替代工作台的对话服务。
 
+[现成动画导入](ASSETS.md)说明如何检查和复用 FBX、Blender Action、GLB、glTF、通用 BVH 及授权 UE 序列。先看 `kimodo_info.rlink.agent.routes`，再用 `motion_guide` 的 `engine`、`assets`、`delivery` 主题获取操作示例。
+
 ## Windows x64 断网安装
 
 公开版请使用 [Windows 安装指南](public/README.md) 完成联网准备。以下 Setup.exe 步骤仅适用于个人已授权的整包副本。

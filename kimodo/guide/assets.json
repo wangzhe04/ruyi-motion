@@ -1,0 +1,108 @@
+{
+  "topic": "assets",
+  "title": "从动画文件或 UE 原生序列取动作",
+  "when": "手里已有动画库、Blender 工程、游戏角色动作或骨架动捕，想复用、编辑或导入时读。",
+  "entries": [
+    {
+      "id": "input",
+      "do": "先看 kimodo_info.rlink.capabilities.assetImport 和 tools/list。把可信文件放在 studio 的 inbox，工具只用相对路径。先检查，轮询 kimodo_status。",
+      "check": "从 result.armatures 选骨架，查看 rig.ready、mapping、missing、warnings，再核对 actions 的帧数。可复用 result.next.arguments。若只有 next.common，先明确所选动作并补全参数。清单截断时读 asset.json。",
+      "example": {
+        "tool": "motion_asset_inspect",
+        "arguments": {
+          "source": "inbox/walk.fbx"
+        }
+      }
+    },
+    {
+      "id": "fbx",
+      "do": "二进制 FBX 先查 take 和动作名。对多个动作使用返回的 armature、action、slot 精确选择。",
+      "check": "无蒙皮、无绑定姿势时注意起始动作对扭转的影响。ASCII 和分层混合应先烘焙为二进制骨骼动画。",
+      "example": {
+        "tool": "motion_asset_import",
+        "arguments": {
+          "source": "inbox/walk.fbx",
+          "armature": "Actor",
+          "action": "Raise"
+        }
+      }
+    },
+    {
+      "id": "blender",
+      "do": "Blender 工程须由用户在本地登记可信文件版本，参考 ASSET_BLENDER.md。选择 Action 和 Slot，或用 scene=true 求值场景中的 NLA。",
+      "check": "场景方式不能同时选择 Action 或 Slot。依赖外链、脚本、插件驱动的动画先在可信环境本地化并烘焙。"
+    },
+    {
+      "id": "ue",
+      "do": "查看 kimodo_info.assetSequences，使用已登记的 alias 和实际 assetSha256 调用 motion_asset_ue。也可以用本地批量导出的采样文件。",
+      "check": "从回执找 motion.sampled，拿该文件路径交给 motion_asset_import。UE 的裁切按序列原始键，后续导入的裁切按采样文件内帧号。裸 uasset 需要原工程、骨架和匹配的编辑器。",
+      "example": {
+        "tool": "motion_asset_import",
+        "arguments": {
+          "source": "inbox/walk.ruyi.json"
+        }
+      }
+    },
+    {
+      "id": "gltf",
+      "do": "GLB 或内嵌缓冲区可直接检查。分离的 glTF 需要显式列出工作区内对应的二进制缓冲区，导入时也要带上。",
+      "check": "采样默认每秒 30 帧。检查 glTF 里是否真的有皮肤、骨架和动画。",
+      "example": {
+        "tool": "motion_asset_inspect",
+        "arguments": {
+          "source": "inbox/walk.gltf",
+          "buffers": [
+            "inbox/walk.bin"
+          ]
+        }
+      }
+    },
+    {
+      "id": "bvh",
+      "do": "通用 BVH 默认 Y 向上，按 Frame Time 读取帧率。文件为 Z 向上时显式传轴向。检查时和导入时使用相同选项。",
+      "check": "没有可靠单位的素材先看 sourceLegMetres 与自动 scale。SOMA 原生 BVH 走 kimodo_convert 保留原生数据。",
+      "example": {
+        "tool": "motion_asset_inspect",
+        "arguments": {
+          "source": "inbox/walk.bvh",
+          "bvhUp": "Z",
+          "bvhForward": "Y"
+        }
+      }
+    },
+    {
+      "id": "rig",
+      "do": "Mixamo、Manny 和 Quinn 先看自动结果。mapping 按角色到原骨名覆盖，角色名小写，可把不需要的可选映射置为 null。",
+      "check": "缺必需骨或链条矛盾先修映射。自动估计原骨架正前方出错时，用 facing 指定采样坐标中的水平轴。",
+      "example": {
+        "tool": "motion_asset_inspect",
+        "arguments": {
+          "source": "inbox/walk.fbx",
+          "mapping": {
+            "hips": "Pelvis"
+          }
+        }
+      }
+    },
+    {
+      "id": "travel",
+      "do": "保留原距离用 scale=1 和 travel，inPlace 去掉主动作水平位移。默认 UE 用 1，其余按腿长比。UE 自动朝向且有独立根轨时，单段裁剪、匀速变速会保留平面根运动。写回 UE 必须在最终主件上设 unreal=true。",
+      "check": "保留根位移时检查起终点差。腾空片段和台阶需要单独确认地面。未映射手指沿用默认手型。"
+    },
+    {
+      "id": "result",
+      "do": "按检查回执的 sourceHashes 填 expectedSources。选定片段后 motion_asset_import 输出 30 fps 的 SOMA 77，编辑用 motion.npz。blender 和 unreal 可独立开启。",
+      "check": "检查 edit.json 中 asset.rig、异常提示和关节方向。对比关键帧与脚底，必要时在另一个作业修订。",
+      "example": {
+        "tool": "motion_asset_import",
+        "arguments": {
+          "source": "inbox/walk.bvh",
+          "startFrame": 0,
+          "endFrame": 60,
+          "blender": true,
+          "unreal": true
+        }
+      }
+    }
+  ]
+}

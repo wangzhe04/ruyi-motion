@@ -477,7 +477,7 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
     if standalone:
         from motion_footprint import measure
         metrics["footClearance"] = measure(data, sk, ground=ground, offset=offset, estimated=estimated)
-        from motion_join import worst
+        from motion_join import slide_summary, worst
         metrics.update(worst(data, sk, rate, offset))
     for key, value in tuple(metrics.items()):
         if value is not None and key.endswith(("Pair", "Window")):
@@ -488,7 +488,8 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
     limits = args.get("limits", {})
     report = dict(schema="ruyi.motion.analysis.v1", skeleton=sk.name, frames=len(p), fps=rate,
                   joints=len(sk.bone_order_names), sourceStart=offset, sourceEnd=offset+len(p),
-                  contactSource="fk_velocity_height", metrics=metrics, targets=targets, limits=limits,
+                  contactSource="fk_velocity_height", **(dict(footSlide=slide_summary(metrics)) if standalone else {}),
+                  metrics=metrics, targets=targets, limits=limits,
                   profile=motion_profile(data, sk, rate), **assess(metrics, limits, targets))
     if "loopMode" in args:
         report["loop"] = cycle_evidence(data, sk, rate, args["loopMode"])

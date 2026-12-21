@@ -4,6 +4,10 @@
 
 Ruyi HyperLink tracks tasks, asset provenance, and selection history within a project. 2.0 retains the `ruyi.hyperlink.v1` receipt, the `rlink` field, [component registry schema 1](https://github.com/wangzhe04/ruyi-toolbox/blob/main/docs/00-component-registry.md), and the 15-point `ruyi.motion.v1`. It can connect to Motion Engine 1.2 or 2.0, the ASR shim, and workbench video frame extraction. Enable new features based on tool declarations and actual receipts. Quality and preview evidence missing from old tasks remains unknown.
 
+## Agent discovery
+
+Check `motionGuide` in HyperLink capabilities, or MCP initialization instructions, then use `kimodo_info.rlink.agent.routes` and the live tool catalog. Request `motion_guide` topics `engine`, `assets` and `delivery`. Use `motion_asset_inspect` for animation files or `motion_asset_ue` for a locally granted sequence. Follow the returned `next` hints, select the intended take, and run `motion_asset_import`. Only import produces a retargeted master. Inspection and UE sampling deliver metadata or source samples. Review motion and contacts on the intended character.
+
 ## From candidate to project
 
 1. First query `kimodo_info` and `tools/list`. During generation, `reviewCandidate` and `quality.mode=per_candidate` are optional. For the semantics of accepted count, total sample count, rounds, time budget, and partial completion, see [Motion 2.0](../kimodo/MOTION_2_EN.md). `state=partial` allows viewing passing masters one by one; an explicit selection is still required. A failed automatic review can be re-reviewed separately.

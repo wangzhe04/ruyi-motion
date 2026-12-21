@@ -1,0 +1,83 @@
+"""Set RUYI_WORKBENCH_ZIP to a trusted 2.0 Workbench Full zip for the native JS bridge tests."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import zipfile
+
+import build
+import workbench_motion as bridge
+
+
+def fixture():
+    files, modules = {}, []
+    line = 1
+    for file, anchors in bridge._rules():
+        body = "".join("// " + before + "\n" for before, _ in anchors).encode()
+        files["app/src/" + file] = body
+        end = line + body.count(b"\n")
+        modules.append(dict(file=file, startLine=line, endLine=end))
+        line = end + 1
+    files[bridge.SERVER] = b"\n".join(files.values())
+    files[bridge.MODULES] = json.dumps(dict(modules=modules)).encode()
+    files[bridge.BUILD] = json.dumps(dict(serverSha256=hashlib.sha256(files[bridge.SERVER]).hexdigest(),
+                                          standaloneSha256="b"*64)).encode()
+    return files
+
+
+class WorkbenchMotion(unittest.TestCase):
+    def test_zip_only_replaces_known_modules_and_server(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dest = Path(tmp) / "base.zip", Path(tmp) / "out.zip"
+            original = fixture()
+            with zipfile.ZipFile(src, "w") as z:
+                for path, body in original.items():
+                    z.writestr(path, body)
+            with zipfile.ZipFile(dest, "w") as z:
+                build.copy_zip(z, src, "Offline/Workbench", [bridge.SERVER], set())
+            with zipfile.ZipFile(src) as z:
+                self.assertEqual(z.read(bridge.SERVER), original[bridge.SERVER])
+            with zipfile.ZipFile(dest) as z:
+                upgraded = {name: z.read("Offline/Workbench/" + name) for name in original}
+            self.assertEqual(upgraded[bridge.MODULES], original[bridge.MODULES])
+            self.assertEqual(bridge.adapt(upgraded.__getitem__), {})
+            meta = json.loads(upgraded[bridge.BUILD])
+            self.assertEqual(meta["serverSha256"], hashlib.sha256(upgraded[bridge.SERVER]).hexdigest())
+            self.assertEqual(meta["standaloneSha256"], "b"*64)
+            for name in bridge.JOBS:
+                self.assertIn(name.encode(), upgraded[bridge.SERVER])
+
+    def test_reject_stale_and_mixed_inputs(self):
+        files = fixture()
+        for name, body in [(bridge.SERVER, b"unexpected"), (bridge.MODULES, b'{"modules":[]}')]:
+            with self.assertRaises(ValueError):
+                bridge.adapt({**files, name: body}.__getitem__)
+        for replacement in (b"unsupported", b"motion_guide|motion_compose"):
+            partial = {k: v.replace(b"|motion_compose)$", b"|" + replacement + b")$") for k, v in files.items()}
+            with self.assertRaises(ValueError):
+                bridge.adapt(partial.__getitem__)
+
+    @unittest.skipUnless(os.environ.get("RUYI_WORKBENCH_ZIP"), "provide trusted RUYI_WORKBENCH_ZIP")
+    def test_real_bridge(self):
+        with zipfile.ZipFile(os.environ["RUYI_WORKBENCH_ZIP"]) as z, tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            changes = bridge.archive_changes(z)
+            modules = json.loads(z.read(bridge.MODULES))["modules"]
+            names = [bridge.SERVER, bridge.MODULES, "app/build.js"] + ["app/src/"+m["file"] for m in modules]
+            for name in names:
+                path = stage / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(z.read(name))
+            bridge.stage_host(stage)
+            for name in names:
+                self.assertEqual((stage / name).read_bytes(), changes.get(name, z.read(name)))
+            subprocess.run(["node", "app/build.js", "--check"], cwd=stage, check=True)
+            subprocess.run(["node", Path(__file__).with_name("verify_workbench_motion.cjs").resolve(),
+                            stage / "app/src", stage], cwd=stage, check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

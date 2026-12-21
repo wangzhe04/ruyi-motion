@@ -64,6 +64,11 @@ def worst(data, sk, fps, offset=0):
     """footSlideMetres and its frames for a whole clip. None when no foot ever stands still."""
     from motion_quality import foot_indices
     feet = data["posed_joints"][:, foot_indices(sk)].reshape(-1, 2, 2, 3)
+    return worst_feet(feet, fps, offset)
+
+
+def worst_feet(feet, fps, offset=0):
+    """Measure on the actual reloaded feet or on the master, in Y-up metres."""
     rests = stances(feet, fps)
     if all(rest is None for rest in rests):
         return dict(footSlideMetres=None, footSlideFrames=None)
@@ -72,6 +77,25 @@ def worst(data, sk, fps, offset=0):
         return dict(footSlideMetres=0., footSlideFrames=None)
     a, b, way = max(rows, key=lambda row: row[2])
     return dict(footSlideMetres=round(way, 4), footSlideFrames=[a+offset, b+offset+1])
+
+
+def slide_summary(metrics):
+    """Separate low moving feet from drift during slow, classified contact."""
+    distance = metrics["footSlideMetres"]
+    interval = metrics["footSlideFrames"]
+    support = metrics.get("contactEvidence", {})
+    if distance is None:
+        status, note = "unknown", "No standing baseline. Cannot rule out sliding."
+    elif distance > 0:
+        status = "suspected"
+        note = ("Report this low-foot movement even when contact drift is small. "
+                "A fast sliding foot can fall outside the contact classifier. Review the interval.")
+    else:
+        status = "not_detected"
+        note = "No qualifying low-foot slide detected. Check contact coverage before judging the whole clip."
+    return dict(status=status, metres=distance, framesExclusive=interval,
+                supportCoverage=support.get("coverage"), plantedDriftMetres=metrics.get("maxContactDriftMetres"),
+                note=note)
 
 
 def remeasure(report, data, sk, start, end):

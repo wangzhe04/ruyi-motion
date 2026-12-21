@@ -14,7 +14,10 @@
 - **修改和拼接**：只改一只手或一段时间，其余部分不变；多段动作可以拼接、变速和循环。
 - **检查和审片**：报告脚滑、穿插、关节拧过头和重心不稳，并给出动作图和预览片。
 - **交付和回读**：导入 Unreal、Godot、Blender 后读回来核对，支持 Manny、Quinn 和第三方骨架。
+- **复用已有动画**。直接读二进制 FBX、Blender Action 与 NLA、GLB、glTF、BVH 和已授权的 UE Animation Sequence，重定向到 SOMA 77。见 [现成动画导入](kimodo/ASSETS.md)。
 - **参考本地视频**：可选组件，把一段单人视频转成可编辑的动作参考。
+
+通过 MCP 或 HyperLink 操作时，先查 `kimodo_info.rlink.agent.routes`，再按需调用 `motion_guide` 的 `engine`、`assets`、`delivery` 主题。
 
 `motion_guide` 自带战斗、日常、搬运、地形等 90 个动作配方，`motion_plan` 会在动手前指出缺少的关键姿态。
 

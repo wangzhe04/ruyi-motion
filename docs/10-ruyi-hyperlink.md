@@ -4,6 +4,14 @@
 
 Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.0 沿用 `ruyi.hyperlink.v1` 回执、`rlink` 字段、[组件登记 schema 1](https://github.com/wangzhe04/ruyi-toolbox/blob/main/docs/00-component-registry.md) 和 15 点 `ruyi.motion.v1`。可连接 Motion Engine 1.2 或 2.0、ASR shim 与工作台视频取帧。按工具声明和实际回执启用新增功能，旧任务缺少的质量和预览证据保留为未知。
 
+## Agent 从哪里开始
+
+工作台先查 `hyperlink action=capabilities` 返回的 `motionGuide`，原生 MCP 从 `initialize.instructions` 开始。两条路径都用 `kimodo_info.rlink.agent.routes` 查可用操作，核对当前工具列表。用 `motion_guide` 请求 `{"topics":["engine","assets","delivery"]}` 查看选路、请求示例和交付检查。缺少入口时按当前实例暴露的能力操作。
+
+- 有现成动画时，先 `motion_asset_inspect`。读取已在本地授权的 UE 动画可用 `motion_asset_ue`，它交付 `motion.sampled` 源数据和骨架清单。
+- 检查结果的 `next` 提供下一步参数。若有多个动作，确认选择后调用 `motion_asset_import`，通过 `kimodo_status` 核验重定向主件。完整源摘要在引擎回执中，工作台可将本机路径缩减为摘要。
+- 检查和 UE 采样任务没有主件。导入、关键姿势与视频复刻任务支持 `scope=masters`。重定向回执中的 `retarget_review` 标为未验证，实际接触和外观需在目标角色复核。
+
 ## 从候选到工程
 
 1. 先查 `kimodo_info` 和 `tools/list`。生成时可选 `reviewCandidate` 和 `quality.mode=per_candidate`。接收数、总样本数、轮数、时间预算和部分完成的语义见 [Motion 2.0](../kimodo/MOTION_2.md)。`state=partial` 允许逐一查看通过的主件，仍需明确选择。自动审片失败可单独补审。

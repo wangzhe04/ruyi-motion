@@ -644,6 +644,11 @@ def correspond(data, local, bind):
             or not 3 <= n <= 3600 or n != len(data["rotations"])
             or data["rootMotion"] not in ("travel", "inPlace", "pelvis")):
         raise ValueError("Invalid motion packet")
+    if "rootXYCmYaw" in data:
+        path = data["rootXYCmYaw"]
+        if (data["rootMotion"] != "travel" or len(path) != n
+                or any(len(row) != 3 or not all(math.isfinite(v) and abs(v) <= 1e6 for v in row) for row in path)):
+            raise ValueError("Invalid native UE root track")
     ref = dict(zip(names, data["referenceCm"]))
     expected = {"Hips", "Spine1", "Spine2", "Chest", "Head", "Neck1"}
     for side in ("Left", "Right"):
@@ -795,8 +800,14 @@ def retarget(data, local, bind, skin=None, arms=None):
         if not tracks["root"][0]:
             initial = heading
         turn = yaw(heading-initial) if mode == "travel" else IDENTITY
+        root = travel if mode == "travel" else ZERO
+        if "rootXYCmYaw" in data:
+            # The source root is in UE space already. Fit pelvic sway to the mesh, never scale locomotion.
+            x, y, angle = data["rootXYCmYaw"][frame]
+            root, turn = (x, y, 0.), yaw(angle)
+            travel = add(travel, scale(root, 1.-ratio))
         rot["root"] = mul(turn, bind["root"][1])
-        targets = {"root": add(bind["root"][0], travel if mode == "travel" else ZERO),
+        targets = {"root": add(bind["root"][0], root),
                    "pelvis": add(travel, add(bind["pelvis"][0], (0., 0., (xyz[2]+ref["LeftFoot"][2]-7.5)*ratio)))}
         targets["pelvis"] = add(targets["pelvis"], sub(apply(hips, apart), apart))
         world = {None: (ZERO, IDENTITY)}

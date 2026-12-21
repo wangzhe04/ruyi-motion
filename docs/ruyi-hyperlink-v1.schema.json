@@ -48,7 +48,10 @@
             "motion_audition",
             "motion_loop",
             "motion_keyframe",
-            "motion_follow"
+            "motion_follow",
+            "motion_asset_inspect",
+            "motion_asset_import",
+            "motion_asset_ue"
           ]
         },
         "scope": { "const": "masters" },
@@ -153,7 +156,7 @@
       "then": {
         "required": ["originDigest"],
         "properties": {
-          "operation": { "enum": ["kimodo_generate", "kimodo_convert", "motion_compose", "motion_loop", "motion_keyframe", "motion_follow"] },
+          "operation": { "enum": ["kimodo_generate", "kimodo_convert", "motion_compose", "motion_loop", "motion_keyframe", "motion_follow", "motion_asset_import"] },
           "artifacts": {
             "minItems": 1,
             "maxItems": 8,

@@ -46,6 +46,31 @@ def execute():
     packet = json.loads((tmp / "motion.ue.json").read_text("utf8"))
     size = trusted["proportion"](trusted["reference"](mesh)[1], dict(zip(packet["names"], packet["referenceCm"])))
     result = dict(phase=phase, frames=frames, tracks=len(tracks), posesVerified=True, points=points, scale=size)
+    if phase == "reload":
+        # Default evaluation can lock the root. Measure the saved trajectory with extraction disabled.
+        options = ue.AnimPoseEvaluationOptions()
+        options.extract_root_motion = False
+        options.incorporate_root_motion_into_pose = True
+        feet, path, errors = [], [], []
+        for frame in range(frames):
+            pose = sequence.get_anim_pose_at_frame(frame, options)
+            if not pose.is_valid():
+                raise ValueError("Invalid reloaded UE pose")
+            def point(bone):
+                pos = ue.AnimPoseExtensions.get_bone_pose(pose, bone, ue.AnimPoseSpaces.WORLD).translation
+                return pos.to_tuple()
+            path.append(point("root")[:2])
+            feet.append([point(b) for b in ("foot_l", "ball_l", "foot_r", "ball_r")])
+            if "rootXYCmYaw" in packet:
+                delta = [v-origin for v, origin in zip(path[-1], path[0])]
+                errors.append(math.dist(delta, packet["rootXYCmYaw"][frame][:2]))
+        if not all(math.isfinite(v) for xy in path for v in xy) or max(errors, default=0.) > .1:
+            raise ValueError("Reloaded UE root differs from the native path by over 1 mm")
+        travel = dict(framesChecked=frames, deltaXYMetres=[round((v-o)/100, 7) for v, o in zip(path[-1], path[0])],
+                      distanceMetres=round(math.dist(path[0], path[-1])/100, 7))
+        if errors:
+            travel["maxPathErrorMetres"] = max(errors)/100
+        result.update(rootReadback=travel, feetCm=feet)
     if hands := trusted["check_hands"](sequence, mesh, packet):
         result["hands"] = hands
     (tmp / (phase + ".json")).write_text(json.dumps(result), "utf8")

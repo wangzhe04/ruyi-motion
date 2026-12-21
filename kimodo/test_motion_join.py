@@ -230,6 +230,14 @@ class JoinTests(unittest.TestCase):
             self.assertAlmostEqual(found["footSlideMetres"], .2, delta=.03)
             self.assertAlmostEqual(found["footSlideFrames"][0], 7+.6*rate, delta=3)
 
+    def test_low_foot_warning_survives_sparse_contact(self):
+        data = dict(maxContactDriftMetres=.004, contactEvidence=dict(coverage=.08))
+        for metres, status in ((None, "unknown"), (0., "not_detected"), (1.24, "suspected")):
+            interval = [2, 59] if metres else None
+            row = join.slide_summary(dict(data, footSlideMetres=metres, footSlideFrames=interval))
+            self.assertEqual((row["status"], row["metres"], row["framesExclusive"]), (status, metres, interval))
+            self.assertEqual((row["supportCoverage"], row["plantedDriftMetres"]), (.08, .004))
+
 
 if __name__ == "__main__":
     unittest.main()

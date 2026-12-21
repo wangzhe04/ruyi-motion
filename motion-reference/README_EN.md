@@ -4,6 +4,8 @@
 
 Optional single-person motion processing component. Starts per task and exits when the task ends. At runtime it uses local MediaPipe, OpenCV, Blender 4.5's bpy, and FFmpeg. It can run on CPU without a separate Blender desktop installation or CUDA. Installation downloads large binary packages; reserve several GB of space.
 
+For existing skeletal animations, use the engine's [asset import tools](../kimodo/ASSETS.md) to read FBX, Blender, glTF, BVH or UE samples. This worker retains the 15-point `ruyi.motion.v1` review protocol.
+
 ## Windows Installation
 
 Run in PowerShell at the root of this repository; install uv first. The script creates an isolated Python 3.11 environment in the component directory, completes the self-check, then registers it. Omit `-Register` to only install and self-check.

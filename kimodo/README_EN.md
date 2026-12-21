@@ -6,6 +6,8 @@
 
 Register through the Toolbox in Ruyi Workbench to connect; MCP selection is per session. Generation and review are local tasks. The editor, command line, and MCP share one set of models. The workbench, the agent's chat model, and the GPU driver are provided by the target machine. The Llama 3 in this package is used for motion text encoding and cannot replace the workbench's chat service.
 
+For existing animations, consult `kimodo_info.rlink.agent.routes` and request `motion_guide` topics `engine`, `assets` and `delivery`. Read a granted UE Animation Sequence with `motion_asset_ue`. For binary FBX, Blender, GLB, glTF, BVH or a sampled UE clip, run `motion_asset_inspect`, then `motion_asset_import`. See the [asset guide in Chinese](ASSETS.md).
+
 ## Windows x64 Offline Installation
 
 For the public edition, use the [Windows Installation Guide](public/README_EN.md) to complete online preparation. The following Setup.exe steps apply only to a personally licensed full-package copy.
