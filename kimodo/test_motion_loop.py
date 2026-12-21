@@ -106,9 +106,9 @@ class LoopTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "too short"):
                 compose.compose(root, dict(args, loopBlendFrames=30), lambda _: None)
 
-    def test_tool_text_says_the_last_frame_must_not_repeat_the_first(self):
+    def test_tool_text_says_the_last_frame_is_the_first_of_the_next_round(self):
         text = plugin.TOOLS["motion_loop"]["description"]
-        self.assertIn("must not repeat the first", text)
+        self.assertIn("end the window on the frame that repeats the first", text)
         self.assertIn("periodFrames", text)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -119,11 +119,31 @@ class LoopTests(unittest.TestCase):
             p[:] = [0., .88, 0.]
             r[:, 1] = Rotation.from_euler("x", 20*np.sin(np.arange(61)*2*np.pi/60)[:, None], degrees=True).as_matrix()
             np.savez(root / "inbox/cycle.npz", local_rot_mats=r, root_positions=p)
-            # Frames 0..60 repeat the first pose at 60. The window 0..59 does not, and its period is one frame shorter than the window.
+            # The period is one frame shorter than the window. Frames 0..60 repeat the first pose at 60: that is the whole
+            # cycle of 60, left as it is. A window that ends before the repeat has to bend its last pose to the first.
             for end, frames in ((61, 61), (60, 60)):
                 report = compose.compose(root, dict(clips=[dict(source="inbox/cycle.npz", endFrame=end)], blender=False,
                                                     unreal=False, loopMode="travel"), lambda _: None)
                 self.assertEqual((report["frames"], report["loop"]["periodFrames"]), (frames, frames-1))
+                with np.load(root / "motion.npz") as out:
+                    moved = abs(out["local_rot_mats"]-r[:end]).max()
+                (self.assertLess if end == 61 else self.assertGreater)(moved, .001)
+
+    def test_a_loop_in_place_says_what_it_is(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            self.enterContext(patch.object(plugin, "HOME", root))
+            (root / "inbox").mkdir()
+            r, p = moving()
+            t = np.linspace(0., 1., len(p))
+            for sway in (0., .2):
+                p[:] = np.column_stack((0*t, .88+0*t, t+sway*np.sin(2*np.pi*t)))
+                np.savez(root / "inbox/walk.npz", local_rot_mats=r, root_positions=p)
+                report = compose.compose(root, dict(clips=[dict(source="inbox/walk.npz")], blender=False, unreal=False,
+                                                    loopMode="inPlace"), lambda _: None)
+                self.assertEqual(report["rootMotion"], "pelvis")
+                self.assertAlmostEqual(report["loop"]["swayMetres"], 2*sway, delta=.05)
+                self.assertEqual(any("to and fro" in w for w in report.get("warnings", [])), sway > 0)
 
 
 if __name__ == "__main__":

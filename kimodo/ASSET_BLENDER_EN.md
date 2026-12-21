@@ -73,13 +73,13 @@ glTF records time in seconds and samples 30 frames per second by default. For fa
 
 ## Generic BVH
 
-A regular BVH is read according to the joint hierarchy and rotation channels in the file. The default is Y up and −Z forward. When Z is up, the default is Y forward. You can set two mutually perpendicular directions according to the actual source. The example applies to Z-up files written by Blender's native BVH exporter.
+A regular BVH is read according to the joint hierarchy and rotation channels in the file. The default is Y up and −Z forward. When Z is up, the default is Y forward. You can set two mutually perpendicular directions according to the actual source. The example applies to Z-up files written by Blender's native BVH exporter. The inspection checks that the rest skeleton stands. If the head is not above the hips or the feet are not below, `rig.ready` is false and `rig.error` names the `bvhUp` and `bvhForward` to use.
 
 ```json
 {"source":"inbox/actor.bvh","bvhUp":"Z","bvhForward":"Y"}
 ```
 
-The frame rate is derived from `Frame Time`. The file must have a frame count, a time column, and a complete channel count for every frame. Centimeter or millimeter data without units usually gives a leg-length warning; check the auto-scaling result first. When you already have a SOMA BVH with the same skeleton and only need format conversion, you can still use `kimodo_convert`.
+The frame rate is derived from `Frame Time`. The file must have a frame count, a time column, and a complete channel count for every frame. Centimeter or millimeter data without units usually gives a leg-length warning; check the auto-scaling result first. A SOMA BVH written by `kimodo_convert` does not go through here: convert it back with `kimodo_convert`. The inspection says so if you pass one.
 
 ## Sampling, Orientation, and Limits
 

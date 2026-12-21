@@ -439,6 +439,66 @@ class HandTests(unittest.TestCase):
         # Output frame k shows source frame 19+2k, so frame 30 is first passed at 6 and 50 last shown before 16.
         self.assertEqual((slow["startFrame"], slow["endFrame"]), (6, 16))
 
+    def test_an_unreal_clip_comes_back_to_its_own_skeleton(self):
+        """Read from a mannequin, made a master and written again: the shoulders, elbows, feet, hands and height it had."""
+        import motion_asset
+        names, count = list(self.local), 12
+        def pose(k):
+            wave = math.sin(k*2*math.pi/count)
+            bends = dict(root=((0, 0, 1), 10*k/count), pelvis=((.2, .1, 1), 12*wave), thigh_l=((1, 0, 0), 25*wave), thigh_r=((1, 0, 0), -25*wave),
+                         calf_l=((1, 0, 0), -20), foot_l=((1, .2, .1), 15*wave), clavicle_l=((0, 1, .3), 8*wave), clavicle_r=((0, 1, .3), 5),
+                         upperarm_l=((1, .5, .2), 30*wave), upperarm_r=((1, -.5, .2), -30*wave), hand_l=((.3, 1, .5), 25*wave),
+                         head=((0, 0, 1), 15*wave), **{f"spine_0{i}": ((.3, .1, 1), 3*wave) for i in range(1, 6)})
+            world, rolls = {None: (ue.ZERO, ue.IDENTITY)}, dict(lowerarm_l=50*wave, lowerarm_r=0.)
+            for name, (parent, at, turn) in self.local.items():
+                origin, base = world[parent]
+                if name in bends:
+                    axis, degrees = bends[name]
+                    # About axes of the character, so that the rolled bones of this rest pose do not matter.
+                    axis = ue.apply(ue.inv(self.bind[name][1]), ue.unit(axis))
+                    turn = ue.mul(turn, tuple(Rotation.from_rotvec(np.multiply(axis, math.radians(degrees))).as_quat()))
+                if name in rolls:
+                    line = ue.unit(self.local["hand"+name[-2:]][1])
+                    turn = ue.mul(turn, tuple(Rotation.from_rotvec(np.multiply(line, math.radians(rolls[name]))).as_quat()))
+                if name == "root":
+                    at = (2.*k, 5.*k, 0.)
+                if name == "pelvis":
+                    at = ue.add(at, (3*wave, 1., 4*wave-3))
+                world[name] = ue.add(origin, ue.apply(base, at)), ue.mul(base, turn)
+            return world
+
+        def read(world):
+            # The reader reflects to a right-handed scene in metres.
+            return [[x/100, -y/100, z/100, -a, b, -c, d] for (x, y, z), (a, b, c, d) in (world[n] for n in names)]
+        data = dict(names=names, parents=[names.index(p) if p else -1 for p, _, _ in self.local.values()], fps=30, rest=read(self.bind),
+                    frames=[read(pose(k)) for k in range(count)], meta=dict(format="ue", rootMotion=True, action="Walk"))
+        job = self.home / "jobs" / ("e"*32)
+        job.mkdir()
+        report = motion_asset._master(job, data, dict(source="inbox/walk.ruyi.json", unreal=True), lambda stage: None)
+        self.assertLess(report["poseDifference"]["bones"]["maxMetres"], .005)
+        packet = json.loads((job / "motion.ue.json").read_text("utf8"))
+        tracks = ue.solve(packet, self.local, self.bind)
+        for k in range(count):
+            wanted, got = pose(k), play(self.local, tracks, k)
+            for name in ("root", "pelvis", "head", *(bone+side for side in ("_l", "_r") for bone in (
+                    "clavicle", "upperarm", "lowerarm", "hand", "thigh", "calf", "foot", "ball"))):
+                with self.subTest(frame=k, bone=name):
+                    self.assertLess(angle(wanted[name][1], got[name][1]), 1.)
+                    self.assertLess(math.dist(wanted[name][0], got[name][0]), .5)
+        # What does not come back is told.
+        for frame in data["frames"]:
+            frame[names.index("spine_03")][3:] = Rotation.from_euler("x", 40, degrees=True).as_quat().tolist()
+        told = motion_asset._master(job, data, dict(source="inbox/walk.ruyi.json", unreal=True), lambda stage: None)
+        self.assertGreater(told["poseDifference"]["bones"]["maxDegrees"], 10.)
+        self.assertTrue(any("differs from the source by up to" in w for w in told["warnings"]))
+
+    def test_level_feet_stay_level(self):
+        data, _, _ = self.packet(poses=[STAND, dict(STAND, frame=20)], frames=21)
+        world = play(self.local, ue.solve(data, self.local, self.bind), 10)
+        for side in ("_l", "_r"):
+            down = ue.apply(ue.mul(world["foot"+side][1], ue.inv(self.bind["foot"+side][1])), (0., 0., 1.))
+            self.assertGreater(down[2], math.cos(math.radians(1.)))
+
     def test_a_place_in_the_shoulder_does_not_stop_the_import(self):
         local, bind = mannequin()
         arm = dict(bones=("clavicle_l", "upperarm_l", "lowerarm_l"), hand="hand_l", palm=ue.ZERO, hinge=(0., -1., 0.),

@@ -1403,7 +1403,7 @@ class ContractTests(KeyTests):
                  dict(frames=40, poses=start, ballistic=[dict(startFrame=10, endFrame=20)], contacts=[foot(0, 20)])),
                 (r"poses\[0\]\.pose needs either preset or source", dict(frames=9, poses=[{"frame": 0, "pose": {}}])),
                 (r"poses\[0\]\.support\[0\]", dict(frames=9, poses=[{"frame": 0, "support": ["tail@ground"]}])),
-                (r"relative inbox", dict(frames=9, poses=[{"frame": 0, "pose": {"source": "../a.npz"}}]))):
+                (r"not a path inside the studio", dict(frames=9, poses=[{"frame": 0, "pose": {"source": "../a.npz"}}]))):
             with self.subTest(message):
                 self.refuse(message, **args)
         with self.assertRaises(ValidationError) as caught:

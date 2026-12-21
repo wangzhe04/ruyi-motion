@@ -73,13 +73,13 @@ glTF 用秒记录时间，默认每秒取 30 帧。快动作可增加 `sourceFps
 
 ## 通用 BVH
 
-普通 BVH 按文件里的关节层级和旋转通道读取。默认 Y 向上、−Z 向前。Z 向上时默认 Y 向前。可按实际来源设置彼此垂直的两个方向。示例适用于从 Blender 原生 BVH 导出器写出的 Z 向上文件。
+普通 BVH 按文件里的关节层级和旋转通道读取。默认 Y 向上、−Z 向前。Z 向上时默认 Y 向前。可按实际来源设置彼此垂直的两个方向。示例适用于从 Blender 原生 BVH 导出器写出的 Z 向上文件。检查会核对静止骨架是否站立：头不在髋上方或脚不在下方时，`rig.ready` 为 false，`rig.error` 写明应改用的 `bvhUp` 和 `bvhForward`。
 
 ```json
 {"source":"inbox/actor.bvh","bvhUp":"Z","bvhForward":"Y"}
 ```
 
-帧率由 `Frame Time` 求得。文件必须有帧数、时间栏和完整的每帧通道数。未标单位的厘米或毫米数据通常会给出腿长警告，先检查自动缩放结果。已有同骨架 SOMA BVH 且只需格式转换时，仍可使用 `kimodo_convert`。
+帧率由 `Frame Time` 求得。文件必须有帧数、时间栏和完整的每帧通道数。未标单位的厘米或毫米数据通常会给出腿长警告，先检查自动缩放结果。`kimodo_convert` 写出的 SOMA BVH 不走这里，请交给 `kimodo_convert` 转回；误传时检查结果会提示。
 
 ## 采样、方向与边界
 

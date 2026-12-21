@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -250,6 +251,35 @@ class AssetImport(unittest.TestCase):
                              asset.validate("motion_asset_import", args))
             with self.assertRaises(ValueError):
                 asset.validate("motion_asset_import", dict(args, scene=True))
+
+    def test_a_refused_file_says_why_and_who_reads_it(self):
+        (self.inbox/"hero.fbx").write_bytes(b"x")
+        (self.inbox/"empty.npz").touch()
+        (self.inbox/"notes.txt").write_text("x")
+        for name, says in (("inbox/hero.fbx", r"hero\.fbx is a \.fbx file.*takes \.npz.*motion_asset_import"),
+                           ("inbox/empty.npz", r"empty\.npz is empty"), ("inbox/notes.txt", "No tool of this engine"),
+                           ("C:/clips/hero.npz", "Copy the file into the folder inbox"), ("inbox", "Copy the file into the folder inbox")):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, says):
+                plugin.source(name, {".npz"})
+        with patch.object(plugin.Path, "stat", return_value=os.stat_result((0o100644, 0, 0, 1, 0, 0, 65*1024**2, 0, 0, 0))), \
+                self.assertRaisesRegex(ValueError, "has 65 MiB.*up to 64 MiB"):
+            plugin.source("inbox/hero.fbx", {".fbx"})
+        with self.assertRaisesRegex(ValueError, "'game' is unknown.*grant <alias>"):
+            motion_editor.inspect_project("game")
+
+    def test_choice_of_an_action_lists_what_there_is(self):
+        from motion_asset_blender import choose
+        rigs = [SimpleNamespace(name="Hero")]
+        actions = [dict(name=f"Clip{i}", slot="OBHero", armatures=["Hero"]) for i in range(11)]
+        with patch.dict(sys.modules, bpy=SimpleNamespace()):
+            with self.assertRaisesRegex(ValueError, r"No matching Action 'Walk'.*action 'Clip0'.*'Clip7'; and 3 more"):
+                choose(dict(action="Walk"), rigs, actions)
+            with self.assertRaisesRegex(ValueError, "Say which action: action 'Clip0'; action 'Clip1'"):
+                choose({}, rigs, actions[:2])
+            with self.assertRaisesRegex(ValueError, "Say which slot: slot 'A'; slot 'B'"):
+                choose(dict(action="Clip0"), rigs, [dict(actions[0], slot=slot) for slot in "AB"])
+            with self.assertRaisesRegex(ValueError, "There are: 'Hero'"):
+                choose(dict(armature="Villain"), rigs, actions)
 
     def test_reject_bad_paths_and_invalid_reader_options(self):
         for args in (dict(source="../untrusted.fbx"), dict(source=self.source, scene=True),

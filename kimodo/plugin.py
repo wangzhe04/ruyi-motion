@@ -70,10 +70,23 @@ def read(path):
             time.sleep(.02)
 
 
+READERS = {
+    **dict.fromkeys((".fbx", ".blend", ".glb", ".gltf"), "Look into it with motion_asset_inspect, then make a motion.npz of it with motion_asset_import."),
+    ".bvh": "motion_asset_inspect and motion_asset_import read it. A BVH of the SOMA skeleton goes to kimodo_convert.",
+    ".csv": "kimodo_convert reads a G1 .csv.",
+    ".npz": "It is a motion already: use motion_analyze, motion_compose, motion_loop or kimodo_review.",
+    ".json": "motion_asset_import reads a sampled UE clip (.ruyi.json).",
+    **dict.fromkeys((".mp4", ".webm"), "kimodo_review reads a video, motion_follow the readings of one."),
+    ".bin": "It belongs to a .gltf: name it in buffers of motion_asset_inspect and motion_asset_import.",
+    ".vrm": "A .vrm holds a character. Take its clip as .fbx, .glb or .bvh.",
+}
+
+
 def source(name, extensions, limit=64):
     if (not isinstance(name, str) or not name.startswith(("inbox/", "jobs/", "motions/"))
             or "\\" in name or ":" in name or ".." in name.split("/")):
-        raise ValueError("Use a relative inbox/file or jobs/<id>/... path")
+        raise ValueError(f"{name!r} is not a path inside the studio. Copy the file into the folder inbox of the studio (root in kimodo_info) "
+                         "and call it inbox/<file>. Results are jobs/<job id>/motion.npz.")
     root = HOME.resolve()
     if name in rlink.snapshots:
         path = rlink.snapshots[name]
@@ -92,10 +105,16 @@ def source(name, extensions, limit=64):
                     "Wait for it with kimodo_status, then ask again." if state.get("state", "queued") in ("queued", "running")
                     else "Its kimodo_status names the files that it left."))
             raise FileNotFoundError(f"{name} does not exist. Results are jobs/<job id>/motion.npz, reviews motions/<review id>/.")
-    if (not path.is_relative_to(root) or path.relative_to(root).parts[0] not in ("inbox", "jobs", "motions")
-            or not path.is_file() or path.suffix.lower() not in extensions
-            or not 0 < path.stat().st_size <= limit * 1024**2):
-        raise ValueError("Invalid input type, location or size")
+    if not path.is_relative_to(root) or path.relative_to(root).parts[0] not in ("inbox", "jobs", "motions"):
+        raise ValueError(f"{name} leads out of the studio. Copy the file itself into inbox.")
+    kind, takes = path.suffix.lower(), f"This input takes {', '.join(sorted(extensions))}."
+    if path.is_dir():
+        raise ValueError(f"{name} is a folder. {takes}")
+    if kind not in extensions:
+        raise ValueError(f"{name} is a {kind or 'nameless'} file. {takes} {READERS.get(kind, 'No tool of this engine reads it.')}")
+    if not 0 < path.stat().st_size <= limit * 1024**2:
+        raise ValueError(f"{name} is empty." if not path.stat().st_size else
+                         f"{name} has {path.stat().st_size/1024**2:.0f} MiB. This input takes up to {limit} MiB.")
     return path
 
 
@@ -243,9 +262,9 @@ tool("motion_analyze", "Measure a Kimodo NPZ without changing it. CPU only. Opti
                         properties={k: number(0, upper, "number") for k, upper in LIMITS.items()})}, ["source"])
 tool("motion_loop", "Create a 30 fps loop from one Kimodo NPZ. Matches endpoint poses and velocities. "
      "Includes one terminal closure key. inPlace removes horizontal drift. travel keeps it. "
-     "Optional source window search at 30 fps only. The last frame of the source window must not repeat the first: "
-     "if it does, the loop plays that pose twice, and the report's periodFrames is one frame shorter than the "
-     "window. End the window one frame before the repeat, or use searchFrames. A key-pose job's held things "
+     "Optional source window search at 30 fps only. The last frame of the source window becomes the first pose of the "
+     "next round, so end the window on the frame that repeats the first. A clip that is a closed loop already stays "
+     "whole. Without such a frame use searchFrames. periodFrames is always one less than the window. A key-pose job's held things "
      "go on into the loop (objects.json). Poll kimodo_status.", {
          **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND,
          "scene": SCENE, "repairScene": REPAIR_SCENE,
@@ -268,7 +287,10 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
                            "Not with timeMap. Frames you write in targets, scene and craft count in the output."),
              "blendFrames": dict(number(3, 120), description="Override overlap into this clip after resampling.")},
              required=["source"], additionalProperties=False), 24),
-         "blendFrames": number(3, 120), "alignHeading": BOOL, "stabilizeFeet": BOOL,
+         "blendFrames": number(3, 120), "stabilizeFeet": BOOL,
+         "alignHeading": dict(BOOL, default=True, description="Turn each clip to go on where the one before it was heading: by the "
+                              "direction of travel if both move near the join, else by the hips. See seams[].headingDeltaDegrees. "
+                              "false keeps every clip's own direction."),
          "phaseSearchFrames": dict(number(0, 30), description="Search within the overlap for a better fade phase. Preserves length."),
          "scene": SCENE, "repairScene": REPAIR_SCENE,
          "repair": REPAIR, "lockFeet": FOOT_LOCK,
@@ -281,7 +303,8 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
          "expectedFrames": dict(number(3, 3600), description="Reject if the output duration changes (30 fps)."),
          "unreal": dict(BOOL, description="Required for UE project writeback. Defaults true for human skeletons."), "blender": BOOL,
          "rootMotion": dict(enum("travel", "inPlace", "pelvis"),
-                            description="UE only: moving root (default), stationary, or pelvis travel.")}, ["clips"])
+                            description="UE only: moving root (default), stationary, or pelvis travel (default of an in-place loop: "
+                                        "the root stands still and the sway of the body is on the pelvis).")}, ["clips"])
 if (BASE / "motion_scene.py").is_file():
     TOOLS["kimodo_generate"]["inputSchema"]["properties"]["scene"] = SCENE
 if (BASE / "motion_space.py").is_file():

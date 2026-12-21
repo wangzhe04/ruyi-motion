@@ -151,6 +151,10 @@ class WorkerTests(unittest.TestCase):
             self.assertNotIn('facingEvidence', first)
             self.assertLess(first['afterPx'], first['beforePx'])
             self.assertEqual(first['focusFrame'], 13)
+            # The film counts as its sheet does: the numbers of the source, from 0.
+            numbers = [row['frame'] for row in json.loads((root / 'report.json').read_text('utf8'))['frames']]
+            self.assertEqual((numbers[0], len(numbers)), (round(first['start']*30), 24))
+            self.assertLessEqual(set(first['sheet']['frames']), set(numbers))
             subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-loglevel', 'error', '-f', 'lavfi', '-i',
                             'color=c=0xb1c2ce:s=384x384:r=24:d=1', '-framerate', '24', '-i', 'render-%d.png',
                             '-filter_complex', '[0:v][1:v]overlay=shortest=1', '-pix_fmt', 'yuv420p', 'input.mp4'],

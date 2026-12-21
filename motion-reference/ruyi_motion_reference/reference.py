@@ -419,19 +419,22 @@ def sheet_request(frames):
                               and all(type(n) is int and 0 <= n <= 10**7 for n in frames))
 
 
+def source_frame(i, fps, start, rate, offset):
+    """The number, from 0, of the source frame that a film shows as its i-th."""
+    return round((start + i / fps) * rate) + offset
+
+
 def sheet_pick(count, fps, start, rate, offset, wanted=None):
     """The rendered frames a sheet shows, oldest first, and the source frame of each (at `rate`, from `offset`).
 
     Without `wanted` they are spread evenly over the clip. Source frames outside the film raise frames_outside."""
-    def source(i):
-        return round((start + i / fps) * rate) + offset
     if wanted is None:
         index = np.unique(np.linspace(0, count - 1, min(SHEET_FRAMES, count)).round().astype(int))
     else:
         first, last = math.ceil(start * rate - 1e-6) + offset, math.floor((start + (count - 1) / fps) * rate + 1e-6) + offset
         require(all(first <= n <= last for n in wanted), "frames_outside")
         index = np.unique([min(count - 1, max(0, round(((n - offset) / rate - start) * fps))) for n in wanted])
-    return [int(i) for i in index], [source(int(i)) for i in index]
+    return [int(i) for i in index], [source_frame(int(i), fps, start, rate, offset) for i in index]
 
 
 def extract():
@@ -705,7 +708,8 @@ def compare():
             error = np.linalg.norm(pts - target[i], axis=1)
             valid = confidence[i] >= .35
             worst = int(np.argmax(error * valid))
-            frames.append(dict(frame=i + 1, seconds=round(clip["start"] + i / clip["fps"], 4),
+            number = source_frame(i, clip["fps"], clip["start"], rate, offset)
+            frames.append(dict(frame=number, seconds=round(clip["start"] + i / clip["fps"], 4),
                                silhouetteIoU=round(iou, 4) if iou is not None else None,
                                poseErrorPx=round(float(error[valid].mean()), 3) if valid.any() else None,
                                worstJoint=NAMES[worst] if valid.any() else None,
@@ -732,7 +736,7 @@ def compare():
             pair = np.hstack((ref, rgb.astype(np.uint8)))
             if i in picked:
                 cells.append(pair.copy())
-            for x, label in [(12, f"{'REF' if side is None else 'SIDE'}  {frames[-1]['seconds']:.3f}s"), (SIDE+12, f"BLENDER  F{i+1:03}")]:
+            for x, label in [(12, f"{'REF' if side is None else 'SIDE'}  {frames[-1]['seconds']:.3f}s"), (SIDE+12, f"BLENDER  F{number:03}")]:
                 cv2.putText(pair, label, (x, 25), cv2.FONT_HERSHEY_SIMPLEX, .48, (255, 255, 255), 1, cv2.LINE_AA)
             writer.send(cv2.cvtColor(pair, cv2.COLOR_BGR2RGB))
     finally:

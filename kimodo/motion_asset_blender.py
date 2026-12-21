@@ -229,9 +229,9 @@ def choose(request, rigs, actions):
     import bpy
     if request.get("scene") and ("action" in request or "slot" in request):
         raise ValueError("Use scene for evaluated NLA and constraints, or select an Action and slot.")
-    rigs = [r for r in rigs if r.name == request.get("armature", r.name)]
+    found, rigs = rigs, [r for r in rigs if r.name == request.get("armature", r.name)]
     if not rigs:
-        raise ValueError("Unknown armature. Inspect the asset for names.")
+        raise ValueError(f"Unknown armature. There are: {', '.join(repr(r.name) for r in found[:8]) or 'none'}.")
     if request.get("scene"):
         if len(rigs) != 1:
             raise ValueError("Multiple armatures. Select armature by name.")
@@ -250,10 +250,20 @@ def choose(request, rigs, actions):
             if exact:
                 break
         choices = exact
+    def listed(rows, *keys):
+        rows = list(dict.fromkeys(", ".join(f"{key} {value!r}" for key, value in zip(("armature", "action", "slot"), (r.name, a["name"], a["slot"]))
+                                            if key in keys) for r, a in rows))
+        return "; ".join(rows[:8])+(f"; and {len(rows)-8} more" if len(rows) > 8 else "")
     if not choices:
-        raise ValueError("No matching Action. Inspect armatures, actions and slots, or use scene=true for NLA.")
+        there = [(r, a) for r in rigs for a in actions if r.name in a["armatures"]]
+        raise ValueError(f"No matching Action{f' {wanted!r}' if wanted else ''}. " + (
+            f"There are: {listed(there, 'action', *(['slot'] if 'slot' in request else []))}." if there else "This armature has none.")
+            + " scene=true reads the NLA of a .blend instead.")
     if len(choices) != 1:
-        raise ValueError("Multiple matches. Inspect first, then choose armature, action and slot.")
+        # Only what tells them apart has to be said.
+        differ = [key for key, values in (("armature", {r.name for r, _ in choices}), ("action", {a["name"] for _, a in choices}),
+                                          ("slot", {a["slot"] for _, a in choices})) if len(values) > 1]
+        raise ValueError(f"Multiple matches. Say which {' and '.join(differ) or 'action'}: {listed(choices, *(differ or ['action']))}.")
     return choices[0]
 
 

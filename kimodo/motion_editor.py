@@ -25,6 +25,9 @@ JOB = re.compile("[0-9a-f]{32}")
 ALIASES = re.compile("[a-z][a-z0-9_-]{0,31}")
 SOURCE = re.compile(r"jobs/([0-9a-f]{32})/motion\.npz")
 REPORT = re.compile(r"jobs/([0-9a-f]{32})/editor\.json")
+NOT_GRANTED = ("The editor project {!r} is unknown or its files are not there. motion_editor_inspect without arguments lists the granted ones. "
+               "The owner grants another on this computer: motion_editor.py grant <alias> ue|godot|blender <project file> "
+               "--editor <program> --trust-and-write. See EDITORS.md.")
 TYPES = {"ue": ".uasset", "godot": ".tscn", "blender": ".blend"}
 MESH = re.compile(r"/Game/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+")
 CHANGED = ("The project changed since expectedRevision was read. Nothing was written. Call motion_editor_inspect "
@@ -398,7 +401,7 @@ def inspect_project(alias, asset=None):
                                          expectedRevision=state["revision"], project=alias)
         return state
     except (OSError, KeyError) as e:
-        raise ValueError("Unknown or unavailable editor project") from e
+        raise ValueError(NOT_GRANTED.format(alias)) from e
 
 
 def authorize(args, expected, home):
@@ -514,6 +517,8 @@ def prepare(tmp, request, hashes, master, job, grant):
     request.update(frames=frames, joints=joints, samples=inspection_frames(data, status))
     if request["engine"] == "ue":
         snapshot("motion.ue.json")
+        if difference := status.get("result", {}).get("poseDifference"):
+            request["poseDifference"] = difference
         return
     snapshot("skeleton.json")
     sk = read(tmp / "skeleton.json")
@@ -699,6 +704,9 @@ def deliver(job, args, progress):
                     raise ValueError("Invalid reloaded UE foot positions")
                 editor["rootReadback"] = reloaded["rootReadback"]
                 editor["nativeFeet"] = worst_feet(feet[..., [0, 2, 1]]/100., 30)
+            if "poseDifference" in request:
+                # Measured when the clip was imported. The reload only proves that this pose was saved.
+                editor["poseDifference"] = request["poseDifference"]
         # Only these two importers fit the motion to the character and subtract the first root position.
         size = reloaded.get("targetRig", {}).get("scale") or reloaded.get("scale")
         if size and (engine == "ue" or "rig" in grant):

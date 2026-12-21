@@ -559,7 +559,7 @@ def keyframe(job, args, progress):
     motion["foot_contacts"] = torch.as_tensor(labels, dtype=motion["foot_contacts"].dtype)
     kept = native and frames == len(base[1]) and np.allclose(p, base[1], rtol=0., atol=1e-6)
     if kept:
-        motion["ue_root_xy_yaw"] = torch.from_numpy(native["ue_root_xy_yaw"])
+        motion.update({key: torch.from_numpy(track) for key, track in native.items()})
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = arrays(job / "motion.npz")

@@ -48,6 +48,11 @@ def _named(names):
     return {role: raw[key] for role, key in found.items() if key in raw}
 
 
+def _mannequin(names):
+    """Bones of Manny, Quinn and MetaHuman, the skeletons that unreal_import.py writes. What it corrects is undone here."""
+    return {"spine_05", "neck_02", "clavicle_l", "clavicle_r", "ball_l", "ball_r"} <= {re.split(r"[:|]", n)[-1].lower() for n in names}
+
+
 def _trunk(names, parents, mapped):
     """The chest is the bone that carries both arms, whatever the spine bones are called. Returns warnings."""
     def way(role):
@@ -105,6 +110,40 @@ def _basis(xyz, idx, facing):
     return np.column_stack((np.cross(UP, z), UP, z)), float(leg)
 
 
+def _standing(names, rest, idx, args):
+    """A rest pose has its head above the hips and its feet below. If not, a BVH was most likely read with another axis up.
+
+    Raises for a BVH and says which axes fit. Returns a warning for other files."""
+    hips, head = rest[idx["hips"]], rest[idx["head"]]
+    feet = np.mean([rest[idx[side+"foot"]] for side in rig.SIDES], axis=0)
+    leg = np.mean([sum(np.linalg.norm(rest[idx[side+a]]-rest[idx[side+b]]) for a, b in SEGMENTS[2:]) for side in rig.SIDES])
+
+    def stands(up):
+        return (head-hips) @ up > .5*np.linalg.norm(head-hips) and (hips-feet) @ up > .5*leg
+    if leg < 1e-6 or stands(UP):
+        return
+    if not str(args.get("source", "")).lower().endswith(".bvh"):
+        return "The rest pose does not stand: its head is not above its hips or its feet are not below. Check the up axis of the file."
+    from compose import skeleton
+    if set(skeleton(77).bone_order_names) <= {re.split(r"[:|]", n)[-1] for n in names}:
+        raise ValueError("This is a BVH of the engine's own SOMA skeleton. Give it to kimodo_convert, which keeps every joint as it is.")
+    # Rows are the axes of the file in the scene, as Blender turns them.
+    up = args.get("bvhUp", "Y")
+    axes = {"X": np.eye(3)[0], "Y": np.eye(3)[1], "Z": np.eye(3)[2]}
+    axes.update({"-"+k: -v for k, v in tuple(axes.items())})
+    y, z = axes[args.get("bvhForward", "-Z" if up == "Y" else "Y")], axes[up]
+    file = np.stack((np.cross(y, z), y, z))
+    other = "Z" if up == "Y" else "Y"
+    if stands(file @ axes[other]):
+        across = rest[idx["leftupperarm"]]-rest[idx["rightupperarm"]]
+        front = max((k for k in axes if k[-1] != other), key=lambda k: np.cross(across, file @ axes[other]) @ (file @ axes[k]))
+        back = front[1:] if front[0] == "-" else "-"+front
+        raise ValueError(f"With {up} up this body lies on the ground: its head is not above its hips or its feet are not below. "
+                         f"With bvhUp={other} and bvhForward={back} it stands. Give both to motion_asset_inspect and motion_asset_import.")
+    raise ValueError(f"With {up} up this body does not stand at rest: its head is not above its hips or its feet are not below, and "
+                     f"bvhUp={other} does not help. Export the clip with a standing T or A pose at rest.")
+
+
 def inspect_rig(data, args):
     """Resolve role -> bone. Keep a partial map visible when the caller needs to supply overrides."""
     names, parents = data["names"], data["parents"]
@@ -139,12 +178,15 @@ def inspect_rig(data, args):
                 mapped[role] = name
         idx = rig.indices(names, parents, mapped)
         report["fingerJoints"] = len(set(fingers.ROLES) & mapped.keys())
-        if report["fingerJoints"] < len(fingers.ROLES):
+        # A hand without separate palm bones has all its fingers.
+        if any(role not in mapped and ("thumb" in role or not role.endswith("metacarpal")) for role in fingers.ROLES):
             report["warnings"].append("Unmapped finger joints use SOMA's relaxed hand pose.")
         for side in rig.SIDES:
             for a, b in SEGMENTS:
                 if np.linalg.norm(rest[idx[side+a]]-rest[idx[side+b]]) < 1e-6:
                     raise ValueError(f"Coincident {side+a} and {side+b} in the rest pose")
+        if lying := _standing(names, rest, idx, args):
+            report["warnings"].append(lying)
         axes, leg = _basis(rest, idx, report["facing"])
         scale = args.get("scale", 1. if data.get("meta", {}).get("format") == "ue" else rig.REFERENCE_LEG/leg)
         if not np.isfinite(scale) or scale <= 0 or report["rootMotion"] not in ("travel", "inPlace"):
@@ -168,7 +210,16 @@ def _hand(side, data, src, dst, rest, target, change, corrections):
             anchors[digit] = first
     hands = [(points, {key: indexes[value] for key, value in anchors.items()})
              for points, indexes in ((target, dst), (rest, src))]
-    palm = change @ fingers._palm(hands, change.T)
+    knuckles = [side+digit+"proximal" for digit in ("middle", "index", "pinky")]
+    if _mannequin(data["names"]) and all(role in src for role in knuckles):
+        def axes(points, indexes):
+            middle, index, pinky = (points[indexes[role]] for role in knuckles)
+            along = middle-points[indexes[side+"hand"]]
+            up = np.cross(along, index-pinky)
+            return np.column_stack([v/np.linalg.norm(v) for v in (along, up, np.cross(along, up))])
+        palm = change @ axes(rest, src) @ axes(target, dst).T
+    else:
+        palm = change @ fingers._palm(hands, change.T)
     corrections[side+"hand"] = palm
     # Follow a curved chain including its (optional) terminal tip. If there's no tip, carry the last known bend.
     for chain in fingers.CHAINS[side].values():
@@ -188,6 +239,22 @@ def _hand(side, data, src, dst, rest, target, change, corrections):
                 if min(np.linalg.norm(a), np.linalg.norm(b)) > 1e-6:
                     aligned = fingers._swing(aligned @ a, b) @ aligned
             corrections[role] = aligned
+
+
+def _spine(data, change, joints):
+    """The three spine joints from which unreal_import.py makes the five of a mannequin again, as near as they can be."""
+    names, rest = [re.split(r"[:|]", n)[-1].lower() for n in data["names"]], np.asarray(data["rest"], dtype=float)
+    bones = [names.index(n) for n in ("pelvis", *(f"spine_0{i}" for i in range(1, 6)))]
+    hips, *turns = (Rotation.from_quat([frame[j][3:] for frame in data["frames"]])*Rotation.from_quat(rest[j, 3:]).inv() for j in bones)
+    bend = np.stack([(hips.inv()*turn).as_rotvec() for turn in turns])
+    # Bone i of the mannequin turns as the point 3i/5 between the hips, both free joints and the chest.
+    share = np.array([[.6, 0.], [.8, .2], [.2, .8], [0., .6]])
+    bend[3] -= .4*bend[4]
+    # A long bone carries the shoulders further off than a short one.
+    long = np.linalg.norm(np.diff(rest[bones[1:], :3], axis=0), axis=1)[:, None]
+    free = np.einsum("ij,jtk->itk", np.linalg.pinv(share*long), bend[:4]*long[:, None])
+    result = [change @ (hips*Rotation.from_rotvec(v)).as_matrix() @ change.T for v in (*free, bend[4])]
+    return dict(zip(joints, result))
 
 
 def _solve(data, report, sk):
@@ -214,6 +281,15 @@ def _solve(data, report, sk):
             fix[a] = rig.align(v, change @ (xyz[src[b]]-xyz[src[a]]))
             aim[a] = (b, v)
         _hand(side, data, src, dst, xyz, target, change, fix)
+        if _mannequin(names):
+            # Its shoulders slope at rest and its toes point outwards. The master stands with both straight.
+            bones = [side+part for part in ("shoulder", "upperarm", "foot", "toes")]
+            if all(role in src for role in bones):
+                a, b, foot, toes = bones
+                fix[a] = rig.align(target[dst[b]]-target[dst[a]], change @ (xyz[src[b]]-xyz[src[a]]))
+                level = np.array([1., 0., 1.])
+                fix[foot] = fix[toes] = rig.align((target[dst[toes]]-target[dst[foot]])*level,
+                                                  change @ (xyz[src[toes]]-xyz[src[foot]])*level)
 
     # Copy only mapped tracks. Extra twist, helper and object transforms are already in the sampled world pose.
     frames = data["frames"]
@@ -230,6 +306,8 @@ def _solve(data, report, sk):
                 raise ValueError(f"Collapsed animated segment: {role} to {after}")
             turn = fingers._swing(turn @ vector, way) @ turn
         world[dst[role]] = turn
+    if _mannequin(names) and all(role in src for role in ("spine", "spine2", "chest")):
+        world.update(_spine(data, change, [dst[role] for role in ("spine", "spine2", "chest")]))
     # All unobserved joints inherit their animated parent at the standard local rest.
     relaxed = Rotation.from_matrix(sk.relaxed_hands_rest_pose.numpy()).as_matrix()
     local = np.tile(relaxed, (len(frames), 1, 1, 1))
@@ -253,6 +331,12 @@ def _solve(data, report, sk):
 
 def ue_trajectory(data, report, count):
     """Keep a separate UE root in the coordinates of a UE mannequin (metres and radians), independent of pelvic sway."""
+    tracks = ue_tracks(data, report, count)
+    return tracks and tracks["ue_root_xy_yaw"]
+
+
+def ue_tracks(data, report, count):
+    """The UE root, and for a mannequin how far its pelvis is from its rest above that root, in metres of the master."""
     if (data.get("meta", {}).get("format") != "ue" or report["rootMotion"] != "travel"
             or data["parents"][0] != -1
             or data["names"][0] == report["mapping"]["hips"]):
@@ -260,8 +344,11 @@ def ue_trajectory(data, report, count):
     rows = np.array([frame[0] for frame in data["frames"]], dtype=float)
     # Undo the reader's Y reflection for horizontal translation and Z twist.
     xy = (rows[:, :2]-rows[0, :2]) * [report["scale"], -report["scale"]]
+    pelvis = _pelvis_offset(data, report, rows) if _mannequin(data["names"]) else None
     if not data["meta"].get("rootMotion") and np.max(abs(xy)) < .00001:
-        return
+        # A mannequin that stays over its resting root is in place. One that walks away takes the root along.
+        if pelvis is None or np.max(np.linalg.norm(pelvis[:, :2]-pelvis[0, :2], axis=1)) > .3:
+            return
     if report["facing"] != "auto":
         report["warnings"].append("A set facing drops the separate UE root of the source. UE travel will be derived from the pelvis.")
         return
@@ -269,13 +356,94 @@ def ue_trajectory(data, report, count):
     # Less than a degree is unevenness of the rest pose: Manny itself has .03 and its own axes stay exact.
     x, y = report["sourceForward"][0], -report["sourceForward"][1]
     if abs(np.arctan2(x, y)) > np.radians(1.):
-        xy = xy @ np.array([[y, x], [-x, y]])/np.hypot(x, y)
+        turn = np.array([[y, x], [-x, y]])/np.hypot(x, y)
+        xy = xy @ turn
+        if pelvis is not None:
+            pelvis[:, :2] = pelvis[:, :2] @ turn
     if np.min(np.hypot(rows[:, 5], rows[:, 6])) < 1e-6 or np.max(abs(xy)) > 1e4:
         raise ValueError("Invalid UE planar root. Check orientation and scale.")
     yaw = np.unwrap(2*np.arctan2(-rows[:, 5], rows[:, 6]))
     t = np.arange(count) * data["fps"]/30
-    return np.column_stack([np.interp(t, np.arange(len(rows)), col)
-                            for col in (xy[:, 0], xy[:, 1], yaw-yaw[0])])
+    result = dict(ue_root_xy_yaw=np.column_stack((xy, yaw-yaw[0])))
+    if pelvis is not None:
+        result.update(ue_pelvis_xyz=pelvis, ue_elbow_roll=_elbow_roll(data, report["mapping"]))
+    return {key: np.column_stack([np.interp(t, np.arange(len(rows)), col) for col in value.T]) for key, value in result.items()}
+
+
+def _pelvis_offset(data, report, root):
+    """A set ground offset moves the master off the height of the source, which then no longer counts."""
+    from compose import skeleton
+    if report["groundOffsetMetres"]:
+        return
+    pelvis, foot = (data["names"].index(report["mapping"][role]) for role in ("hips", "leftfoot"))
+    rest, sk = np.asarray(data["rest"], dtype=float), skeleton(77)
+    ref = sk.neutral_joints.numpy()[:, 1]
+    size = float(ref[0]-ref[list(sk.bone_order_names).index("LeftFoot")])/(rest[pelvis, 2]-rest[foot, 2])
+    away = np.array([frame[pelvis][:3] for frame in data["frames"]], dtype=float)-rest[pelvis, :3]
+    away[:, :2] -= root[:, :2]-rest[0, :2]
+    return away*[size, -size, size]
+
+
+def _elbow_roll(data, mapping):
+    """How far each forearm of a mannequin rolls against its upper arm, from rest. The hand of the master takes that roll along."""
+    rest, rolls = np.asarray(data["rest"], dtype=float), []
+    for side in rig.SIDES:
+        upper, lower, hand = (data["names"].index(mapping[side+part]) for part in ("upperarm", "lowerarm", "hand"))
+        bind = Rotation.from_quat(rest[[upper, lower], 3:])
+        line = bind[1].inv().apply(rest[hand, :3]-rest[lower, :3])
+        turned = [Rotation.from_quat([frame[j][3:] for frame in data["frames"]]) for j in (upper, lower)]
+        joint = ((bind[0].inv()*bind[1]).inv()*(turned[0].inv()*turned[1])).as_quat()
+        # The reader reflects, so a turn changes its sign.
+        rolls.append(np.unwrap(-2*np.arctan2(joint[:, :3] @ line/np.linalg.norm(line), joint[:, 3])))
+    return np.column_stack(rolls)
+
+
+def ue_difference(data, packet):
+    """Measured on the source's own skeleton: how far the pose that unreal_import.py makes of this packet is from the source."""
+    import unreal_import as ue
+    if not _mannequin(data["names"]) or "pelvisOffsetCm" not in packet:
+        return
+    step = data["fps"]/30
+    frames = [i for i in range(len(packet["rotations"])) if abs(i*step-round(i*step)) < 1e-6]
+    frames = [frames[i] for i in np.unique(np.linspace(0, len(frames)-1, min(24, len(frames))).astype(int))]
+    packet = dict(packet, **{key: [packet[key][i] for i in frames] for key in ("rotations", "pelvisCm", "rootXYCmYaw", "pelvisOffsetCm", "elbowRoll")})
+    if len(frames) < 3:
+        return
+
+    def native(row):
+        # Undo the reflection of motion_asset_unreal.component().
+        return tuple(float(v)*k for v, k in zip(row[:3], (100, -100, 100))), ue.unit([float(v)*k for v, k in zip(row[3:], (-1, 1, -1, 1))])
+    names = [re.split(r"[:|]", n)[-1] for n in data["names"]]
+    bind = {None: (ue.ZERO, ue.IDENTITY), **dict(zip(names, map(native, data["rest"])))}
+    local = {}
+    for name, parent in zip(names, data["parents"]):
+        parent = names[parent] if parent >= 0 else None
+        (at, turn), (origin, base) = bind[name], bind[parent]
+        local[name] = parent, ue.apply(ue.inv(base), ue.sub(at, origin)), ue.mul(ue.inv(base), turn)
+    mapping, twist, _ = ue.correspond(packet, local, bind)
+    tracks = ue.solve(packet, local, bind)
+    start = native(data["frames"][0][0])[0]
+    worst = {}
+    for k, i in enumerate(frames):
+        pose = {None: (ue.ZERO, ue.IDENTITY)}
+        for j, (name, (parent, at, turn)) in enumerate(local.items()):
+            if name in tracks:
+                at, turn = (track[k] for track in tracks[name])
+            origin, base = pose[parent]
+            pose[name] = ue.add(origin, ue.apply(base, at)), ue.mul(base, turn)
+            kind = "bones" if name in mapping or re.fullmatch(r"spine_0\d", name) else "twistBones" if name in twist else None
+            if kind:
+                place, wanted = native(data["frames"][round(i*step)][j])
+                place = ue.sub(place, (start[0], start[1], 0.))
+                away = float(np.linalg.norm(ue.sub(pose[name][0], place)))/100
+                angle = float(np.degrees(2*np.arccos(min(1., abs(ue.dot(pose[name][1], wanted))))))
+                row = worst.setdefault(kind, dict(maxDegrees=-1., maxMetres=-1.))
+                if angle > row["maxDegrees"]:
+                    row.update(maxDegrees=angle, degreesAt=name)
+                if away > row["maxMetres"]:
+                    row.update(maxMetres=away, metresAt=name)
+    return dict(framesChecked=len(frames), **{kind: {key: round(v, 4) if isinstance(v, float) else v for key, v in row.items()}
+                                             for kind, row in worst.items()})
 
 
 def _height(local, root, sk):

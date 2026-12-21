@@ -692,8 +692,8 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 - `searchFrames` 仅支持 30 fps 输入，省略时不裁剪。检索比较首尾姿势、支撑、速度和高度，报告列出裁剪和候选窗口数。`rlink.timeline.requestedRanges` 保留搜索前源区间，`ranges` 为实际取用的部分。搜索范围无法满足长度时会拒绝生成。
 - `blendFrames` 指每端的平滑范围（至少 3 帧，两端不可相交）。采用相对旋转校正并匹配首尾速度。也可直接在 `motion_compose` 传 `loopMode` 和 `loopBlendFrames` 制作整段循环，此时普通的 `blendFrames` 仍代表接缝重叠范围。
-- `loopMode` 选 `travel` 保留水平位移，`inPlace` 按时间从根轨迹减去水平行程。后者的支撑脚会相对世界地面移动，应配合角色移动速度检查。UE 导出的 `rootMotion` 另行设置。
-- 源窗口的最后一帧不能重复第一帧。重复时同一个姿势会播两次，循环在接缝处停一帧。报告的 `periodFrames` 比窗口帧数少 1。遇到重复，把 `endFrame` 提前一帧，或者用 `searchFrames` 让引擎自己找。
+- `loopMode` 选 `travel` 保留水平位移，`inPlace` 按时间从根轨迹减去水平行程。后者的支撑脚会相对世界地面移动，应配合角色移动速度检查。`loop.swayMetres` 是身体离开原位的最大水平幅度，超过 0.15 米时 `warnings` 会提示；`profile.horizontalPathMetres` 累计每次摆动的路程，不是位移。UE 导出的 `rootMotion` 另行设置，原地循环默认 `pelvis`：根骨不动，摆动留在骨盆上。
+- 源窗口的最后一帧就是下一轮的第一个姿势，所以窗口应停在重复首帧的那一帧上。片段本来就首尾相接时取整段，动作保持不变；少取一帧，末端姿势会被拉向首帧。没有这样的帧时，用 `searchFrames` 让引擎自己找。报告的 `periodFrames` 总比窗口帧数少 1。
 - 循环包含一个终止关键帧。61 帧在 30 fps 下的周期为 60 帧，即 2 秒，串联时应去掉重复边界。检查 `loop.before` 和 `loop.after` 的旋转、脚部位置、接触和速度差。端点匹配无法排除过渡区内的扭曲，应复查前后若干帧。
 
 ## 整段变速与带着物件

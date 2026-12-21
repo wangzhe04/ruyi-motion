@@ -79,7 +79,7 @@ After installing setuptools 82 and pip in a clean Python 3.11 build environment,
 
 ```powershell
 python -I -m pip wheel --no-build-isolation --no-deps --no-index --wheel-dir .\dist .
-python -I -m pip install --no-index --no-deps --force-reinstall .\dist\ruyi_motion_reference-0.3.3-py3-none-any.whl
+python -I -m pip install --no-index --no-deps --force-reinstall .\dist\ruyi_motion_reference-0.3.4-py3-none-any.whl
 python -I -m ruyi_motion_reference selfcheck
 ```
 

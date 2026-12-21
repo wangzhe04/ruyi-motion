@@ -193,6 +193,35 @@ class AssetRigTests(unittest.TestCase):
         self.assertEqual(report["mapping"]["leftupperleg"], "joint9")
         self.assertEqual(report["mapping"]["righthand"], "joint16")
 
+    def test_a_bvh_on_its_side_names_the_axes_that_fit(self):
+        data = clip()
+        upright = asset.inspect_rig(data, dict(source="inbox/a.bvh"))
+        self.assertTrue(upright["ready"])
+        self.assertFalse(any("inger" in w for w in upright["warnings"]))
+        # What Blender makes of a file with Z up and Y forward when it is told Y up and -Z forward, and the other way round.
+        for read, degrees, fits in ((dict(), 90, "bvhUp=Z and bvhForward=Y"), (dict(bvhUp="Z"), -90, "bvhUp=Y and bvhForward=-Z")):
+            turn = Rotation.from_euler("x", degrees, degrees=True)
+            lying = np.column_stack((turn.apply(data["rest"][:, :3]), (turn*Rotation.from_quat(data["rest"][:, 3:])).as_quat()))
+            with self.subTest(read=read):
+                report = asset.inspect_rig(dict(data, rest=lying), dict(source="inbox/a.bvh", **read))
+                self.assertFalse(report["ready"])
+                self.assertIn(fits, report["error"])
+        report = asset.inspect_rig(dict(data, rest=lying), dict(source="inbox/a.fbx"))
+        self.assertTrue(any("does not stand" in w for w in report["warnings"]))
+
+    def test_the_own_bvh_is_sent_to_the_converter(self):
+        sk = skeleton(77)
+        # Its rest pose is a chain of offsets along the bones, not a body that stands.
+        points = np.column_stack((sk.neutral_joints.numpy()[:, [1, 0, 2]], np.tile([0., 0., 0., 1.], (77, 1))))
+        report = asset.inspect_rig(dict(names=list(sk.bone_order_names), parents=sk.joint_parents.tolist(), rest=points),
+                                   dict(source="inbox/walk.bvh"))
+        self.assertFalse(report["ready"])
+        self.assertIn("kimodo_convert", report["error"])
+
+    def test_only_missing_fingers_are_told(self):
+        few = asset.inspect_rig(clip(digits=("thumb", "index")), {})
+        self.assertTrue(any("Unmapped finger joints" in w for w in few["warnings"]))
+
     def test_partial_mapping_and_ambiguity_are_visible_before_import(self):
         data = clip(digits=())
         data["names"][data["names"].index("LeftForeArm")] = "custom_elbow"

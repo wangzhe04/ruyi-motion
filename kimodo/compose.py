@@ -145,8 +145,11 @@ def load_clip(spec, *, retain_rate=False, native=None):
         rate = spec.get("sourceFps", FPS)
         kind = skeleton(r.shape[1]).name
     start, end = spec.get("startFrame", 0), spec.get("endFrame", len(p))
-    if not 0 <= start < end <= len(p) or not 3 <= end-start <= MAX_FRAMES or not 1 <= rate <= 240:
-        raise ValueError("Invalid frame range or fps. endFrame is exclusive.")
+    if not 1 <= rate <= 240:
+        raise ValueError(f"{spec['source']}: sourceFps is a number from 1 to 240.")
+    if not 0 <= start < end <= len(p) or not 3 <= end-start <= MAX_FRAMES:
+        raise ValueError(f"{spec['source']} has {len(p)} frames. startFrame {start} and endFrame {end} do not choose 3 to {MAX_FRAMES} of them. "
+                         f"Frames count from 0 and endFrame is not included, so the whole clip is 0 to {len(p)}.")
     r, p = r[start:end].astype(float), p[start:end].astype(float)
     if not np.isfinite(r).all() or not np.isfinite(p).all() or np.max(abs(p)) > 1e4 or np.max(abs(r)) > 1.01:
         raise ValueError("Invalid motion values")
@@ -158,14 +161,18 @@ def load_clip(spec, *, retain_rate=False, native=None):
     if not retain_rate:
         r, p = resample(r, p, rate, speed)
         if native is not None and path.suffix.lower() == ".npz" and "ue_root_xy_yaw" in data:
-            track = data["ue_root_xy_yaw"]
-            if (track.shape != (len(data["root_positions"]), 3) or track.dtype.kind != "f"
-                    or not np.isfinite(track).all() or np.max(abs(track)) > 1e5):
-                raise ValueError("Invalid UE planar root track")
             t = np.arange(len(p)) * (rate * speed) / FPS
-            selected = track[start:end].astype(float)
-            native["ue_root_xy_yaw"] = np.column_stack([np.interp(t, np.arange(len(col)), col)
-                                                       for col in (selected-selected[0]).T])
+            for key, columns in (("ue_root_xy_yaw", 3), ("ue_pelvis_xyz", 3), ("ue_elbow_roll", 2)):
+                if key not in data:
+                    continue
+                track = data[key]
+                if (track.shape != (len(data["root_positions"]), columns) or track.dtype.kind != "f"
+                        or not np.isfinite(track).all() or np.max(abs(track)) > 1e5):
+                    raise ValueError("Invalid UE planar root track" if key == "ue_root_xy_yaw" else f"Invalid track {key}")
+                selected = track[start:end].astype(float)
+                if key == "ue_root_xy_yaw":
+                    selected -= selected[0]
+                native[key] = np.column_stack([np.interp(t, np.arange(len(col)), col) for col in selected.T])
     return r, p, dict(source=spec["source"], input=kind, sourceFps=rate, startFrame=start,
                       endFrame=end, frames=len(p), **({"speed": speed} if speed != 1 else {}))
 
@@ -216,7 +223,21 @@ def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=
         right, left = s.hip_joint_idx
         d = j[mid, right] - j[mid, left]
         return np.arctan2(d[2], -d[0])
-    angle = heading(x) - heading(y) if align else 0.
+    def way(path, at):
+        """Direction of travel over .4 s around a frame. None for a body that stays about where it is."""
+        half = min(6, (len(path)-1)//2)
+        at = max(half, min(at, len(path)-1-half))
+        d = path[at+half]-path[at-half]
+        return np.arctan2(d[0], d[2]) if np.hypot(d[0], d[2])*FPS > .4*2*half else None
+    angle, aligned = 0., "nothing"
+    if align:
+        angle, aligned = heading(x) - heading(y), "body"
+        ways = way(p, len(p)-overlap+mid), way(q, mid)
+        if None not in ways:
+            # Hips sway with every step. The path tells better, unless one clip goes ahead and the other sideways or back.
+            travel = ways[0]-ways[1]
+            if abs(np.arctan2(np.sin(travel-angle), np.cos(travel-angle))) < np.radians(40.):
+                angle, aligned = travel, "travel"
     rot = Rotation.from_rotvec([0., angle, 0.]).as_matrix()
     v = v.copy()
     v[:, 0] = rot @ v[:, 0]
@@ -265,7 +286,7 @@ def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=
         if feet_report and feet_report["method"] == "stepped":
             correction = np.zeros_like(root)
     seam = dict(startFrame=len(r)-overlap, frames=overlap, headingDeltaDegrees=round(float(
-        np.degrees(np.arctan2(np.sin(angle), np.cos(angle)))), 3),
+        np.degrees(np.arctan2(np.sin(angle), np.cos(angle)))), 3), headingAlignedBy=aligned,
         sourceHorizontalAcceleration=max(horizontal_peak(p[-overlap-1:]), horizontal_peak(q[:overlap+1])),
         maxRootStepMetres=float(np.linalg.norm(np.diff(root, axis=0), axis=1).max()),
         contactCorrectionMetres=float(np.linalg.norm(correction, axis=1).max()) if stabilize else 0.)
@@ -400,6 +421,9 @@ def compose(job, args, progress):
                               args.get("stabilizeFeet", True), phase_search=args.get("phaseSearchFrames", 0),
                               ground=args.get("groundMetres", 0.))
         seams.append(seam)
+        if abs(turned := seam["headingDeltaDegrees"]) > 5.:
+            warnings.append(f"Clip {i+1} was turned by {turned:.0f} degrees about the vertical, to go on in the direction of the clip "
+                            "before it. alignHeading=false keeps the direction it has.")
     before_edit = p.copy() if native else None
     sk = skeleton(r.shape[1])
     ground = args.get("groundMetres")
@@ -481,7 +505,7 @@ def compose(job, args, progress):
     motion = derive(r, p, sk, ground, torch.float64 if time_map is not None and r.dtype == np.float64 else torch.float32)
     if native:
         if len(edits) == 1 and not (time_map or mode) and np.array_equal(p, before_edit):
-            motion["ue_root_xy_yaw"] = torch.from_numpy(native["ue_root_xy_yaw"])
+            motion.update({key: torch.from_numpy(track) for key, track in native.items()})
         else:
             warnings.append(ROOT_DROPPED)
     with timed(progress, "exportMs"):
@@ -503,7 +527,7 @@ def compose(job, args, progress):
         seam["maxRootStepMetres"] = peak
     warnings.extend(jerks(values["local_rot_mats"], seams, sk))
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
-                  rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
+                  rootMotion=args.get("rootMotion", "pelvis" if mode == "inPlace" else "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))
     hands = carried_hands(args, edits, seams, frames, time_map)
     if r.shape[1] == 77:
@@ -520,6 +544,13 @@ def compose(job, args, progress):
         report["objects"] = things
     if loop:
         loop["after"] = cycle_evidence(values, sk, FPS, mode)
+        if mode == "inPlace":
+            # The path of the profile adds up every sway. This says how far the body leaves its place at all.
+            loop["swayMetres"] = float(np.linalg.norm(np.ptp(values["root_positions"][:, [0, 2]], axis=0)))
+            if loop["swayMetres"] > .15:
+                report.setdefault("warnings", warnings).append(
+                    f"The loop ends where it starts, but the body moves up to {loop['swayMetres']:.2f} m to and fro in between, "
+                    "because the source does not travel at an even pace. Choose a steadier window.")
         report["loop"] = loop
     if targets:
         report["targets"] = target_evidence(values, sk, targets)
@@ -711,7 +742,13 @@ def packet(job, motion, sk, report):
                 rotations=quat.round(8).tolist())
     if "ueRoot" in report:
         data["rootXYCmYaw"] = (motion["ue_root_xy_yaw"].numpy() * [100., 100., 1.]).tolist()
-    if hands := hand_goals(motion, data["names"], sk.neutral_joints.numpy(), report, axes):
+    hands = hand_goals(motion, data["names"], sk.neutral_joints.numpy(), report, axes)
+    if hands:
         data["hands"] = hands
+    if "ueRoot" in report and "ue_pelvis_xyz" in motion:
+        data["elbowRoll"] = motion["ue_elbow_roll"].numpy().round(6).tolist()
+        # Things in the scene are placed from the pelvis of the master, so a hand on one needs the body there too.
+        if not any("weight" in row for row in hands):
+            data["pelvisOffsetCm"] = (motion["ue_pelvis_xyz"].numpy()*100).round(4).tolist()
     (job / "motion.ue.json").write_text(json.dumps(data, allow_nan=False, separators=(",", ":")), "utf8")
     shutil.copyfile(Path(__file__).with_name("unreal_import.py"), job / "Import_Ruyi.py")

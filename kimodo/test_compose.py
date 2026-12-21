@@ -65,6 +65,47 @@ class MotionTests(unittest.TestCase):
         self.assertNotIn("ueRoot", joined)
         self.assertTrue(any("UE travel" in warning for warning in joined["warnings"]))
 
+    def test_the_pelvis_of_an_unreal_clip_goes_along_with_its_root(self):
+        r, p = idle(8)
+        extra = dict(ue_root_xy_yaw=np.zeros((8, 3)), ue_pelvis_xyz=np.arange(8)[:, None]*[.01, 0., .02],
+                     ue_elbow_roll=np.arange(8)[:, None]*[.1, -.1])
+        np.savez(self.root / "inbox/walk.npz", local_rot_mats=r, root_positions=p, **extra)
+        spec = dict(source="inbox/walk.npz", startFrame=2, endFrame=7, speed=.5)
+        self.run_job([spec])
+        packet = json.loads((self.root / "motion.ue.json").read_text())
+        at = 2+np.arange(9)[:, None]*.5
+        np.testing.assert_allclose(packet["pelvisOffsetCm"], at*[1., 0., 2.], atol=1e-3)
+        np.testing.assert_allclose(packet["elbowRoll"], at*[.1, -.1], atol=1e-5)
+        self.run_job([spec, spec])
+        self.assertFalse({"pelvisOffsetCm", "elbowRoll"} & json.loads((self.root / "motion.ue.json").read_text()).keys())
+        np.savez(self.root / "inbox/walk.npz", local_rot_mats=r, root_positions=p, **dict(extra, ue_pelvis_xyz=np.zeros((7, 3))))
+        with self.assertRaisesRegex(ValueError, "ue_pelvis_xyz"):
+            self.run_job([spec])
+
+    def test_clips_join_by_the_way_they_travel(self):
+        t = np.arange(60)/30.
+        def walk(way, hips, name, speed=1.3):
+            """Goes this way while its hips point elsewhere, as they do in every step."""
+            r, p = idle(60, 77)
+            r[:, 0] = Rotation.from_euler("y", hips, degrees=True).as_matrix()
+            p[:, [0, 2]] = speed*t[:, None]*[np.sin(np.radians(way)), np.cos(np.radians(way))]
+            np.savez(self.root / f"inbox/{name}.npz", local_rot_mats=r, root_positions=p)
+            return dict(source=f"inbox/{name}.npz")
+        first = walk(0, 0, "first")
+        for way, hips, speed, turned, by in ((0, 14, 1.3, 0., "travel"), (30, 40, 1.3, -30., "travel"),
+                                             (0, 14, .1, -14., "body"), (90, 0, 1.3, 0., "body")):
+            with self.subTest(way=way, hips=hips, speed=speed):
+                report = self.run_job([first, walk(way, hips, "second", speed)], unreal=False)
+                seam, = report["seams"]
+                self.assertAlmostEqual(seam["headingDeltaDegrees"], turned, delta=.1)
+                self.assertEqual(seam["headingAlignedBy"], by)
+                self.assertEqual(any("was turned by" in w for w in report.get("warnings", [])), abs(turned) > 5)
+
+    def test_a_wrong_range_names_the_clip_and_its_length(self):
+        clip = self.clip(77, 12)
+        with self.assertRaisesRegex(ValueError, r"inbox/77\.npz has 12 frames.*endFrame 40.*0 to 12"):
+            self.run_job([dict(clip, endFrame=40)])
+
     def test_invalid_ue_root(self):
         r, p = idle(4)
         for track in (np.zeros((3, 3)), np.full((4, 3), np.inf), np.zeros((4, 3), dtype=int)):
@@ -419,7 +460,7 @@ class CarriedThingTests(unittest.TestCase):
         self.assertNotIn("warnings", report)
         moving = self.keyed(travel=True)
         report = self.compose([dict(source=moving)], loopMode="inPlace")
-        self.assertEqual(len(report["warnings"]), 1)
+        self.assertEqual(len([w for w in report["warnings"] if "to and fro" not in w]), 1)
         self.assertRegex(report["warnings"][0], "crate stands in the world .* place it again with scene")
         self.assertEqual(saved["objects"][0]["name"], "sword")
         self.assertEqual([o["name"] for o in engine.read(self.out / "objects.json")["objects"]], ["sword", "crate"])

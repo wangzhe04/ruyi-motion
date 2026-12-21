@@ -226,15 +226,14 @@ def _master(job, data, args, progress):
     import torch
     from compose import derive, export, skeleton
     from kimodo.exports.motion_io import save_kimodo_npz
-    from motion_asset_rig import retarget, ue_trajectory
+    from plugin import read, save
+    from motion_asset_rig import retarget, ue_difference, ue_tracks
     from motion_quality import evidence, motion_profile
     local, root, rig = retarget(data, args)
     sk = skeleton(77)
     progress("rebuilding joint and contact tracks")
     motion = derive(local, root, sk, 0., torch.float32)
-    track = ue_trajectory(data, rig, len(root))
-    if track is not None:
-        motion["ue_root_xy_yaw"] = torch.from_numpy(track)
+    motion.update({key: torch.from_numpy(track) for key, track in (ue_tracks(data, rig, len(root)) or {}).items()})
     save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {k: v.numpy() for k, v in motion.items()}
     start = args.get("startFrame", 0)
@@ -246,4 +245,13 @@ def _master(job, data, args, progress):
                   warnings=rig["warnings"], metrics=evidence(values, sk, ground=0.),
                   profile=motion_profile(values, sk, 30))
     export(job, motion, sk, report, progress, unreal=report["unreal"], blender=args.get("blender", False))
+    if report["unreal"] and (difference := ue_difference(data, read(job / "motion.ue.json"))):
+        # Back on the skeleton it came from. Told, because no check of the delivery compares it with the source.
+        report["poseDifference"] = difference
+        bones = difference["bones"]
+        if bones["maxDegrees"] > 3. or bones["maxMetres"] > .02:
+            report["warnings"].append(
+                f"Back on its own skeleton this clip differs from the source by up to {bones['maxDegrees']:.0f} degrees at {bones['degreesAt']} "
+                f"and {bones['maxMetres']*100:.1f} cm at {bones['metresAt']}. See poseDifference.")
+        save(job / "edit.json", report)
     return report

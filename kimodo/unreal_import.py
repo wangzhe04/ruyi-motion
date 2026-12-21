@@ -649,6 +649,12 @@ def correspond(data, local, bind):
         if (data["rootMotion"] != "travel" or len(path) != n
                 or any(len(row) != 3 or not all(math.isfinite(v) and abs(v) <= 1e6 for v in row) for row in path)):
             raise ValueError("Invalid native UE root track")
+    if "pelvisOffsetCm" in data and ("rootXYCmYaw" not in data or len(data["pelvisOffsetCm"]) != n or any(
+            len(p) != 3 or not all(math.isfinite(v) and abs(v) < 1e4 for v in p) for p in data["pelvisOffsetCm"])):
+        raise ValueError("Invalid native UE pelvis track")
+    if "elbowRoll" in data and (len(data["elbowRoll"]) != n or any(
+            len(p) != 2 or not all(math.isfinite(v) and abs(v) < 1e4 for v in p) for p in data["elbowRoll"])):
+        raise ValueError("Invalid native UE forearm track")
     ref = dict(zip(names, data["referenceCm"]))
     expected = {"Hips", "Spine1", "Spine2", "Chest", "Head", "Neck1"}
     for side in ("Left", "Right"):
@@ -668,15 +674,15 @@ def correspond(data, local, bind):
     mapping = {}
     twist = {}
     ik = {}
-    def link(dst, src, child=None, next_src=None):
+    def link(dst, src, child=None, next_src=None, adjust=IDENTITY):
         if dst not in local or src not in ref:
-            return
-        adjust = IDENTITY
+            return adjust
         if child in bind and next_src in ref:
             actual = sub(bind[child][0], bind[dst][0])
             ideal = apply(axis, sub(ref[next_src], ref[src]))
-            adjust = swing(actual, ideal)
+            adjust = mul(swing(apply(adjust, actual), ideal), adjust)
         mapping[dst] = (src, mul(adjust, bind[dst][1]))
+        return adjust
 
     link("pelvis", "Hips")
     link("head", "Head")
@@ -691,8 +697,12 @@ def correspond(data, local, bind):
         limb("lowerarm", "ForeArm", "hand", "Hand")
         limb("thigh", "Leg", "calf", "Shin")
         limb("calf", "Shin", "foot", "Foot")
-        limb("foot", "Foot", "ball", "ToeBase")
-        link("ball"+side, prefix+"ToeBase")
+        # Both feet stand flat at rest, with ankles of another height. Only where the toes point is corrected.
+        ahead = [(v[0], v[1], 0.) for v in (sub(bind["ball"+side][0], bind["foot"+side][0]),
+                                            apply(axis, sub(ref[prefix+"ToeBase"], ref[prefix+"Foot"])))]
+        turn = swing(*ahead) if min(map(size, ahead)) > 3. else IDENTITY
+        link("foot"+side, prefix+"Foot", adjust=turn)
+        link("ball"+side, prefix+"ToeBase", adjust=turn)
         palm = prefix+"Hand"
         if palm+"Middle2" in ref and "middle_01"+side in local:
             limb("hand", "Hand", "middle_01", "HandMiddle2")
@@ -712,12 +722,11 @@ def correspond(data, local, bind):
             slots = ["01", "02", "03"]
             if finger != "Thumb":
                 slots.insert(0, "metacarpal")
+            # Each finger rolls with its palm, bone by bone, and its tip points as the bone before.
+            turn = mul(mapping["hand"+side][1], inv(bind["hand"+side][1]))
             for j, slot in enumerate(slots):
-                dst = finger.lower()+"_"+slot+side
                 child = finger.lower()+"_"+slots[j+1]+side if j+1 < len(slots) else ""
-                link(dst, palm+finger+str(j+1), child, palm+finger+str(j+2))
-                if dst in mapping and not child and local[dst][0] in mapping:
-                    mapping[dst] = (mapping[dst][0], mul(mapping[local[dst][0]][1], local[dst][2]))
+                turn = link(finger.lower()+"_"+slot+side, palm+finger+str(j+1), child, palm+finger+str(j+2), turn)
         for start, end in (("upperarm", "lowerarm"), ("lowerarm", "hand"), ("thigh", "calf"), ("calf", "foot")):
             base, tip = start+side, end+side
             segment = sub(bind[tip][0], bind[base][0])
@@ -730,6 +739,11 @@ def correspond(data, local, bind):
             ik["ik_"+part+side] = part+side
     ik["ik_hand_gun"] = "hand_r"
     return mapping, twist, ik
+
+
+def native_pelvis(data, bind, ratio, frame):
+    """The pelvis of an Unreal clip against its own root, for legs of this length."""
+    return add(bind["pelvis"][0], add(scale(data["pelvisOffsetCm"][frame], ratio), (*data["rootXYCmYaw"][frame][:2], 0.)))
 
 
 PARTS = {**{f"spine_0{i}": "trunk" for i in range(1, 6)}, "pelvis": "trunk", "neck_01": "beside", "neck_02": None, "head": None, **{
@@ -766,9 +780,9 @@ def retarget(data, local, bind, skin=None, arms=None):
         if [local[b][0] for b in (*arm["spine"][1:], *arm["bones"], arm["hand"])] != [*arm["spine"], *arm["bones"]]:
             raise ValueError("Select an Unreal 5 Manny/Quinn compatible Skeletal Mesh")
     # The forearm of the master turns as one bone. A mesh with twist bones spreads that turn from the elbow to the wrist.
-    spread = [("lowerarm"+side, unit(local["hand"+side][1]), prefix+"Arm", prefix+"ForeArm",
-               unit(apply(axis, sub(ref[prefix+"Hand"], ref[prefix+"ForeArm"]))))
-              for side, prefix in (("_l", "Left"), ("_r", "Right")) if any(base == "lowerarm"+side for base, *_ in twist.values())]
+    # Its own elbow is a hinge: against the upper arm it rolls no further than at rest, or than it did in an Unreal clip.
+    spread = [("lowerarm"+side, "upperarm"+side, unit(local["hand"+side][1]), k)
+              for k, side in enumerate(("_l", "_r")) if any(base == "lowerarm"+side for base, *_ in twist.values())]
     active = set(mapping) | set(twist) | set(ik) | set(spine) | {"root"}
     tracks = {name: ([], []) for name in local if name in active}
     previous_twist = {}
@@ -779,9 +793,11 @@ def retarget(data, local, bind, skin=None, arms=None):
             raise ValueError("Invalid root or joint tracks")
         source = {k: mul(mul(axis, unit(q)), inv(axis)) for k, q in zip(names, quats)}
         rot = {k: mul(source[src], base) for k, (src, base) in mapping.items()}
-        for bone, line, upper, lower, along in spread:
-            joint = mul(inv(source[upper]), source[lower])
-            half = -math.atan2(dot(along, joint[:3]), joint[3])
+        for bone, upper, line, k in spread:
+            joint = mul(inv(local[bone][2]), mul(inv(rot[upper]), rot[bone]))
+            half = -math.atan2(dot(line, joint[:3]), joint[3])
+            if "elbowRoll" in data:
+                half += data["elbowRoll"][frame][k]/2
             rot[bone] = mul(rot[bone], (*scale(line, math.sin(half)), math.cos(half)))
         # Three source spine segments drive five separate target tracks.
         curve = [source[k] for k in ("Hips", "Spine1", "Spine2", "Chest")]
@@ -810,6 +826,8 @@ def retarget(data, local, bind, skin=None, arms=None):
         targets = {"root": add(bind["root"][0], root),
                    "pelvis": add(travel, add(bind["pelvis"][0], (0., 0., (xyz[2]+ref["LeftFoot"][2]-7.5)*ratio)))}
         targets["pelvis"] = add(targets["pelvis"], sub(apply(hips, apart), apart))
+        if "pelvisOffsetCm" in data:
+            targets["pelvis"] = native_pelvis(data, bind, ratio, frame)
         world = {None: (ZERO, IDENTITY)}
         for name, (parent, p, q) in local.items():
             origin, rotation = world[parent]

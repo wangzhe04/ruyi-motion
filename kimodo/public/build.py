@@ -20,7 +20,7 @@ from runtime_payload import LICENSES, RUNTIME, version
 
 PUBLIC_120 = "9d2f93dfea3cd99511d248ac94781b975fa4885e9885f46000c368c897f20256"
 REFERENCE = SRC.parent / "motion-reference"
-REFERENCE_WHEEL = "ruyi_motion_reference-0.3.3-py3-none-any.whl"
+REFERENCE_WHEEL = "ruyi_motion_reference-0.3.4-py3-none-any.whl"
 WHEELS = (
     "kimodo-1.0.0-cp311-cp311-win_amd64.whl", "py_soma_x-0.3.6-py3-none-any.whl",
     REFERENCE_WHEEL, "viser-1.0.16-py3-none-any.whl",
