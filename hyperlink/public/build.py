@@ -11,10 +11,12 @@ import sys
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parents[1] / "kimodo")]
+from runtime_payload import RUNTIME
 import workbench_motion
 
 VERSION = "2.1.0"
+REFERENCE_WHEEL = "ruyi_motion_reference-0.3.5-py3-none-any.whl"
 
 
 def copy_zip(out, source, prefix, required, names):
@@ -63,41 +65,15 @@ def build(out, workbench, motion, asr, host_source):
         for doc in ("ruyi-hyperlink.md", "ruyi-hyperlink-video.md", "ruyi-hyperlink-project.md",
                     "ruyi-hyperlink-motion-workflow.md"):
             z.write(host_source / "docs" / "architecture" / doc, "Offline/docs/" + doc)
-        copy_zip(z, motion, "Online/Motion", ["Prepare.cmd","RuyiMotion/motion_revise.py",
-                 "RuyiMotion/motion_editor.py","RuyiMotion/motion_child.py","RuyiMotion/ruyi_compute.py","RuyiMotion/EDITORS.md",
-                 "RuyiMotion/motion_editor_rig.gd","RuyiMotion/motion_editor_rig.py","RuyiMotion/MOTION_2.md",
-                 "RuyiMotion/motion_quality.py","RuyiMotion/motion_edit.py","RuyiMotion/motion_hyperlink.py",
-                 "RuyiMotion/motion_scene.py","RuyiMotion/motion_prompt_batch.py",
-                 "RuyiMotion/motion_audition.py","RuyiMotion/motion_biomechanics.py",
-                 "RuyiMotion/motion_space.py","RuyiMotion/motion_carried_box.py",
-                 "RuyiMotion/motion_reference_profile.py","RuyiMotion/motion_intent.py",
-                 "RuyiMotion/motion_phases.py","RuyiMotion/motion_gestures.py","RuyiMotion/motion_time_map.py",
-                 "RuyiMotion/motion_craft.py",
-                 "RuyiMotion/motion_time_suggestion.py","RuyiMotion/motion_step.py",
-                 "RuyiMotion/motion_queue.py","RuyiMotion/motion_footprint.py","RuyiMotion/motion_pose_pins.py",
-                 "RuyiMotion/motion_keys.py","RuyiMotion/motion_keys_solve.py",
-                 "RuyiMotion/motion_asset.py","RuyiMotion/motion_asset_rig.py","RuyiMotion/motion_asset_blender.py",
-                 "RuyiMotion/motion_asset_gltf.py","RuyiMotion/motion_asset_access.py","RuyiMotion/motion_asset_ue.py",
-                 "RuyiMotion/motion_asset_unreal.py","RuyiMotion/ASSETS.md","RuyiMotion/ASSET_UE.md","RuyiMotion/ASSET_BLENDER.md",
-                 "RuyiMotion/guide/engine.json","RuyiMotion/guide/assets.json","RuyiMotion/guide/delivery.json",
-                 "RuyiMotion/motion_readback.py","RuyiMotion/motion_steps.py","RuyiMotion/motion_surface.py","RuyiMotion/motion_join.py","RuyiMotion/motion_follow.py","RuyiMotion/motion_follow_solve.py","RuyiMotion/motion_plan.py","RuyiMotion/motion_recipes.py","RuyiMotion/guide/method.json",
-                 "RuyiMotion/motion_editor_comparison.py","RuyiMotion/motion_editor_foot_lock.py",
-                 "RuyiMotion/motion_editor_cycle.py",
-                 "RuyiMotion/motion_trajectory.py","tools/wheels/ruyi_motion_reference-0.3.4-py3-none-any.whl"], names)
+        # Everything that the engine's own list says it ships, so a new module cannot be forgotten here.
+        copy_zip(z, motion, "Online/Motion", ["Prepare.cmd", f"tools/wheels/{REFERENCE_WHEEL}", *("RuyiMotion/" + name for name in RUNTIME)], names)
         copy_zip(z, asr, "Online/ASR", ["Prepare.cmd","RuyiASR/Register.cmd",
                  "RuyiASR/ruyi_asr_shim/ruyi_compute.py"], names)
-        copy_zip(z, workbench, "Offline/Workbench", ["app/server.js","Start-Workbench.cmd",
-                 "app/public/js/hyperlink-set.js","app/public/js/hyperlink-set-model.js",
-                 "app/public/js/hyperlink-sequence.js","app/public/js/hyperlink-sequence-model.js",
-                 "app/public/js/hyperlink-dialogue.js","app/public/js/hyperlink-dialogue-model.js",
-                 "app/public/js/hyperlink-timing.js","app/public/js/hyperlink-timing-model.js",
-                 "app/public/js/hyperlink-cost-model.js","app/public/js/hyperlink-costs.js",
-                 "app/src/04jyf-motion-costs.js",
-                 "app/src/04jss-motion-phases.js","app/src/04jyd-motion-sequence.js",
-                 "app/src/04jsa-motion-timing.js","app/src/04jye-motion-revision.js",
-                 "app/src/04jyb-motion-coach.js","app/src/04jyc-motion-set.js","app/src/04jyz-hyperlink-brief.js",
-                 "app/public/js/hyperlink-project.js","app/src/04jz-hyperlink-plans.js","app/src/04jw-hyperlink-transfer.js",
-                 "resources/native-video-read.py","RuyiDesktop.exe","mcp/ai-computer-control/install.py"], names)
+        # workbench_motion checks every server module of its manifest and every script that the page loads.
+        copy_zip(z, workbench, "Offline/Workbench", ["app/server.js", "app/src/manifest.json", "app/src/04k-hyperlink.js", "Start-Workbench.cmd",
+                 "app/public/js/hyperlink-set.js", "app/public/js/hyperlink-sequence.js", "app/public/js/hyperlink-dialogue.js", "app/public/js/hyperlink-timing.js",
+                 "app/public/js/hyperlink-costs.js", "app/public/js/hyperlink-project.js",
+                 "resources/native-video-read.py", "RuyiDesktop.exe", "mcp/ai-computer-control/install.py"], names)
     with zipfile.ZipFile(temp) as archive:
         failure = archive.testzip()
         if failure:

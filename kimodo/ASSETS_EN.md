@@ -31,7 +31,7 @@ For example, you can say directly: "Inspect the knight FBX in inbox, list each T
 2. Inspect `result.armatures[].rig`, `result.actions`, and `warnings`. Check action names, frame counts, skeleton mapping, and scale. The full list is in `asset.json`. A successful inspection only means the asset was read; `ready` only reflects whether the rest skeleton can be mapped.
 3. For a single usable action, reuse `result.next.arguments` and add the required export parameters. When there are multiple actions, multiple skeletons, or a mapping to correct, use `next.common`; make the selection and corrections explicit before importing. For scene evaluation, pass only `scene=true` and the required `armature`, and remove the action and slots. The inspection for UE sampling is already complete; use its `next` directly. The `expectedSources` included in the inspection result prevents files from being replaced while queued.
 4. Read the artifact in the import receipt with `type=motion.clip`, `role=master`, and `fidelity=retargeted`. Inspect `asset.meta` and `asset.rig` in `edit.json`. Use `kimodo_review` for review, `motion_analyze` for diagnostics, and `motion_keyframe.base` or `motion_compose` for editing. Use `kimodo_generate.pins` when model in-betweening is needed.
-5. `blender=true` adds a complete skeleton project, FBX, and skeleton notes. `unreal=true` adds UE import files. Both options are off by default. When writing back to the project, also check access, project version, and master digest according to the [editor guide](EDITORS_EN.md). Call `motion_editor_import` only when access is explicitly granted.
+5. `blender=true` adds a complete skeleton project, FBX, and skeleton notes. `unreal=true` adds UE import files. `glb=true` adds `motion.glb`, see below. All three are off by default. When writing back to the project, also check access, project version, and master digest according to the [editor guide](EDITORS_EN.md). Call `motion_editor_import` only when access is explicitly granted.
 
 ## Export and acceptance
 
@@ -54,6 +54,40 @@ The following is a clip selection example for `motion_asset_import`. Replace nam
   "blender": true
 }
 ```
+
+## GLB for Godot, Unity and three.js
+
+`motion.glb` is a binary glTF 2.0 file. The engine writes it by itself, without Blender, in about half a second for 900 frames. It then computes the joints once more the way a player does and compares them with the master. The largest difference is `result.glb.maxPositionErrorMetres`.
+
+- New motion: pass `"glb": true` to `motion_keyframe`, `motion_compose`, `motion_loop` or `motion_asset_import`.
+- An existing master: `kimodo_convert` with `{"source":"jobs/<id>/motion.npz","to":"glb"}`. It is exported as it is, nothing is computed again. `others` takes up to 7 more motions, each a character of its own in the same scene. SMPL-X 22, SOMA 30 and 77 and G1 34 are supported, up to 9600 frames.
+- A set of moves in one file: add `clipName` and `clips`, e.g. `{"source":"jobs/<a>/motion.npz","to":"glb","clipName":"idle","clips":[{"source":"jobs/<b>/motion.npz","name":"walk"},{"source":"jobs/<c>/motion.npz","name":"jump"}]}`. One character, and every motion is an animation with its own name, up to 24. Such a file holds the character alone, without objects.
+- Contents: the full skeleton (SOMA 77 with all fingers), a skinned figure that the engine builds itself, the animation at 30 fps, and the objects and standing boxes of the job. A `motion_follow` result also brings one camera per shot. The figure is not a scanned body. It is there to look at the motion. If a `chains.json` lies beside the master (hair, capes, ropes, frame by frame), it comes along as bones with a skin of their own, one bone per piece under the joint that carries it.
+- Coordinates: metres, Y up, the person faces +Z with the left hand at +X. The bind pose is a T-pose and the joints have no rotation of their own, so a rotation in the file is the rotation of the master. Horizontal travel and the heading of the body are on the bone `Root` on the floor, ready for root motion in an engine. Height and the sway of every step stay on `Hips`. A job with `characterScale` is exported in the real size of that character, matching its objects.
+- The clip name of a loop ends in `-loop`, so Godot sets it to loop on import. Godot's default animation optimizer adds an error of about 2 mm. Turn Optimizer off in the import settings when every frame has to match.
+
+### Into Unity
+
+glTFast imports it as a Generic animation. Choose `Root` as the root node. To put it on a Humanoid character of your own, take `source.fbx` from `blender=true` instead: set Rig to Humanoid and check the table below in Configure. In these names `LeftLeg` is the thigh and `LeftShin` the lower leg, which automatic mapping easily gets wrong.
+
+| Unity Humanoid | Joint of this engine |
+|---|---|
+| Hips, Spine, Chest, UpperChest | Hips, Spine1, Spine2, Chest |
+| Neck, Head, Jaw, LeftEye | Neck1, Head, Jaw, LeftEye |
+| LeftShoulder, LeftUpperArm, LeftLowerArm, LeftHand | LeftShoulder, LeftArm, LeftForeArm, LeftHand |
+| LeftUpperLeg, LeftLowerLeg, LeftFoot, LeftToes | LeftLeg, LeftShin, LeftFoot, LeftToeBase |
+| Left Index Proximal, Intermediate, Distal | LeftHandIndex2, LeftHandIndex3, LeftHandIndex4 |
+| Left Thumb Proximal, Intermediate, Distal | LeftHandThumb1, LeftHandThumb2, LeftHandThumb3 |
+
+The right side is the same, and the middle, ring and little finger (`Little` is `Pinky` here) follow the index finger. The complete table is in the GLB under `extras.characters[].humanoid`: the keys of `unity` are the names of `HumanTrait.BoneName`, those of `godot` the names of `SkeletonProfileHumanoid`.
+
+Checked by opening files in Blender 4.5, Godot 4.7, three.js and the importer of this engine. Not tested in Unity or Windows 3D Viewer, so look at feet, hands and root travel in the target project. Developers can run `verify_motion_glb.py motion.glb motion.npz` for a check with Blender.
+
+## Playing at once: view.json
+
+Next to every master there is now a `view.json` (type `motion.view`, role `view`) in the format `ruyi.motion.view.v1`. The workbench plays it at once with a camera that can be turned, without waiting for a Blender render. It holds joint positions, foot contacts, objects, cameras, and marks for key poses, warnings, seams, take-off and landing. One file stays below 8 MiB. A take that is too long is thinned, and `step` and `notes` say so. If it cannot be written, the job is delivered as usual without it.
+
+For older jobs and motions in `inbox`, pass `"viewOnly": true` to `kimodo_review`. It renders no film and takes a few seconds. With `others` several people can be seen together.
 
 ## Fix mapping and scale
 

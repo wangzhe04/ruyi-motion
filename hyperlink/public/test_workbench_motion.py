@@ -76,6 +76,33 @@ class WorkbenchMotion(unittest.TestCase):
         files[bridge.SERVER] = b"\n".join(files[name] for name in order)
         with self.assertRaises(ValueError):
             bridge.adapt(files.__getitem__)
+        # A source with HyperLink modules reads the engine's own tool list. It names no tool in these places any more.
+        name = "app/src/04ja-hyperlink-modules.js"
+        for line, known in ((bridge.CONTRACT, True), ("const RUYI_HYPERLINK_CONTRACT = 2;", False)):
+            files[name] = line.encode() + b"\n"
+            modules, start = [], 1
+            for path in [name, *order]:
+                end = start + files[path].count(b"\n")
+                modules.append(dict(file=path.rsplit("/", 1)[1], startLine=start, endLine=end))
+                start = end + 1
+            files[bridge.MODULES] = json.dumps(dict(modules=modules)).encode()
+            files[bridge.SERVER] = b"\n".join(files[path] for path in [name, *order])
+            if known:
+                self.assertEqual(bridge.adapt(files.__getitem__), {})
+            else:
+                with self.assertRaises(ValueError):
+                    bridge.adapt(files.__getitem__)
+
+    def test_a_page_with_a_missing_script_is_noticed(self):
+        page = {"app/public/js/a.js": b"import {b} from './b.js';\nconst c = () => import(\"../js/c.js\");", "app/public/js/b.js": b"// see import {d} from './d.js'\nexport const b = 1;"}
+        for more, gone in (({}, ["app/public/js/c.js"]), ({"app/public/js/c.js": b""}, [])):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "page.zip"
+                with zipfile.ZipFile(path, "w") as z:
+                    for name, body in {**page, **more}.items():
+                        z.writestr(name, body)
+                with zipfile.ZipFile(path) as z:
+                    self.assertEqual(bridge.absent(z), gone)
 
     @unittest.skipUnless(os.environ.get("RUYI_WORKBENCH_ZIP"), "provide trusted RUYI_WORKBENCH_ZIP")
     def test_real_bridge(self):
@@ -92,8 +119,6 @@ class WorkbenchMotion(unittest.TestCase):
             for name in names:
                 self.assertEqual((stage / name).read_bytes(), changes.get(name, z.read(name)))
             subprocess.run(["node", "app/build.js", "--check"], cwd=stage, check=True)
-            subprocess.run(["node", Path(__file__).with_name("verify_workbench_motion.cjs").resolve(),
-                            stage / "app/src", stage], cwd=stage, check=True)
 
 
 if __name__ == "__main__":

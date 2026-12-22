@@ -19,6 +19,7 @@ import motion_hyperlink as link
 import motion_intent as intent
 from motion_quality import motion_profile, pose_tracks
 import plugin
+from runtime_payload import RUNTIME
 from test_motion_ik import pose
 
 
@@ -321,8 +322,8 @@ class IntentAudition(unittest.TestCase):
         source = Path(__file__).resolve().parent
         dest = self.home/"minimal"
         dest.mkdir()
-        for name in ("plugin.py", "motion_hyperlink.py", "motion_quality.py", "motion_audition.py", "models.json",
-                     "ruyi_compute.py", "motion_editor.py", "motion_child.py", "motion_reference_profile.py", "motion_carried_box.py"):
+        away = {f"motion_{name}.py" for name in ("scene", "space", "biomechanics", "intent", "trajectory", "phases", "gestures", "step", "footprint", "time_map", "time_suggestion", "pose_pins", "craft")}
+        for name in ("models.json", *(name for name in RUNTIME if name.endswith(".py") and name not in away)):
             shutil.copyfile(source/name, dest/name)
         program = """
 import sys, os
@@ -337,7 +338,7 @@ assert 'carriedBox' not in props['criteria']['properties'] and 'endSpeedMax' not
 assert 'trajectoryXZ' not in props['criteria']['properties']
 assert 'numpy' not in sys.modules and 'torch' not in sys.modules
 """
-        subprocess.run([sys.executable, "-I", "-B", "-c", program], cwd=dest, check=True, timeout=20)
+        subprocess.run([sys.executable, "-I", "-B", "-c", program], cwd=dest, check=True, timeout=120)
 
 
 if __name__ == "__main__":

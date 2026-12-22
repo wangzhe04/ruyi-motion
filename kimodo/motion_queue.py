@@ -78,6 +78,15 @@ def _registry(root, progress):
         yield
 
 
+def _since(progress):
+    """Nanoseconds since the request came in, as the timing of its worker knows them. A worker that takes longer to start keeps its
+    place before those that were sent after it. At most a minute, in case somebody set the clock."""
+    start, totals = getattr(progress, "start", None), getattr(progress, "totals", None)
+    if type(start) is not int or not isinstance(totals, dict):
+        return 0
+    return min(60_000_000_000, max(0, time.perf_counter_ns()-start+int(totals.get("startupMs", 0))))
+
+
 @contextlib.contextmanager
 def _waiting_ticket(root, priority, progress):
     with _registry(root, progress):
@@ -86,10 +95,12 @@ def _waiting_ticket(root, priority, progress):
             raise TimeoutError(f"{MAX_WAITERS} jobs already wait here, so this one was not started. "
                                "Submit it again when some of them have finished.")
         # The monotonic clock may tick only every ~15.6 ms on Windows. Stamps are
-        # issued under the gate, so keep them strictly increasing to preserve
-        # arrival order. Only live entries count: a stale file from before a
+        # issued under the gate, so of two that came in the same tick the later one
+        # gets the later stamp. Only live entries count: a stale file from before a
         # reboot must not shift the timeline that the priority bias is added to.
-        stamp = max([time.monotonic_ns(), *(int(n[:20])+1 for n in live)])
+        stamp, taken = max(0, time.monotonic_ns()-_since(progress)), {int(n[:20]) for n in live}
+        while stamp in taken:
+            stamp += 1
         name = f"{stamp:020d}-{LEVELS.index(priority)}-{secrets.token_hex(12)}.wait"
         path = root / name
         fd = compute._open(path, create=True, exclusive=True)

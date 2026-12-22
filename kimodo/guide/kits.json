@@ -1,0 +1,54 @@
+{
+  "topic": "kits",
+  "title": "一套表演配很多车、门和椅子",
+  "when": "动作要用到车、门、抽屉、椅子、梯子、摩托车，或同一套动作要给几款车用时读这份。",
+  "entries": [
+    {
+      "id": "name-the-thing",
+      "do": "请求里写 kits，例如 [{\"preset\":\"suv\"}]，不用再手写车身盒子、门轴和把手坐标。预设有 sedan、compact、suv、pickup、sports、supercar、van、house-door、cupboard、drawer、chair、stool、ladder、motorbike 和空的 custom。side 选用哪一侧，row 选前后排，steering 选方向盘在哪边。",
+      "check": "result.keys.body 和预览里人与车的相对位置；第二件东西要写 name，它的地点就变成 名字-地点。"
+    },
+    {
+      "id": "real-sizes",
+      "do": "真车量几个数写进 measures：seatHeight、sillHeight、roofEdgeHeight、floorHeight、doorLength、hingeAhead、handleHeight、handleFromEdge、seatInset、wheelHeight、wheelAhead。写不全的按预设补。模型在引擎里放了空物体或插槽时，把它们的名字和位置写进 sockets，再写 engine（unreal、unity、godot、blender、gltf）。",
+      "check": "名字写错会列出全部可用的尺寸。高度从地面量，坐垫量没人坐时的顶面。"
+    },
+    {
+      "id": "hands-on-anchors",
+      "do": "手写 {\"anchor\":\"handle-outside\"} 代替坐标，手指、手掌方向和跟着门走都带上了。车有 handle-outside、door-edge、door-panel、door-ledge、pull、release、wheel-left、wheel-right、wheel-top-left、wheel-top-right、dash、roof-edge，高车还有 grab。offset 在旁边挪一点，hover 停在前面几厘米。",
+      "check": "手说到的相邻两个姿态写同一个地点，就自动成为接触窗口；中间要松手，必须给这只手写一个别的去处。"
+    },
+    {
+      "id": "words-in-places",
+      "do": "骨盆、脚和视线的坐标可以写成地点加减米数：[\"sill+0.35\",\"ground\",\"seat-0.03\"]。三个分量都按这件东西自己的方向：离开它、向上、朝它的前方。骨盆坐好写 {\"anchor\":\"seat\"}，脚写 floor、foot-rest、pedal-brake、tread3，视线写 {\"lookAt\":\"handle-outside\"}。",
+      "avoid": "一半写地点、一半写裸坐标：换车时只有写了名字的部分准确跟着走，其余靠推算。",
+      "check": "result.keys.body 里骨盆的位置和高度；名字写错会列出这件东西的全部地点。"
+    },
+    {
+      "id": "door-by-hand",
+      "do": "门不要手填角度。写 objects:[{\"name\":\"door\",\"drive\":{\"strokes\":[{\"to\":\"stop\",\"startFrame\":18,\"endFrame\":46},{\"to\":\"closed\",\"startFrame\":82,\"endFrame\":127}]}}]。引擎按手在门上的时段、门的重量、限位和锁算出每一帧：有手才加速，松手后滑行，进限位停住，关到底咔嗒一声。",
+      "check": "result.keys.parts：峰值速度、手速、牛顿数、关严的帧。坐着单手 80 牛以内，关门最后一段最快，门边约每秒 1 至 2 米。",
+      "numbers": "从里拉上约 35 至 45 帧，从外推到限位约 25 至 30 帧。endFrame 不写就按力气算。"
+    },
+    {
+      "id": "one-take-many-cars",
+      "do": "先在一款车上做好并通过，再用 motion_fit：source 写那次作业的 motion.npz（或 example 写范例名），kits 列出要配的车，最多 12 款。另一侧的门会整套镜像。",
+      "check": "result.takes 逐款写 passed、改了什么、改了多少；不行的写 reason。passed 不等于好看：score 低于 80 或 counts 有 error，就按同一行的 worst 改。每款都要看预览，动作顺序不该变。"
+    },
+    {
+      "id": "which-way-in",
+      "do": "按车选进法：轿车、SUV、后排用 enter-driver-seat-car；很低的车用 enter-low-car-sit-first；座椅 0.3 米以下的超跑还没有现成的走法；门只能开三十度用 enter-tight-gap；有踏板的皮卡用 enter-high-car-climb-in。motion_fit 按车的尺寸自己挑，放不进去再试别的。",
+      "check": "头从车顶边下面过时至少留 5 厘米；屋顶低很多要换进法，不是多弯一点腰。"
+    },
+    {
+      "id": "chain-the-cycle",
+      "do": "整套上下车用 example car-full-cycle（含走过来），低矮跑车用 car-full-cycle-low（车里挤得多，评分明显低于轿车，成片要仔细看），皮卡用 car-full-cycle-high，motion_fit 会自己挑。自己做的下一段写 continues：{\"source\":\"jobs/<id>/motion.npz\"}，身体、手和门从那一帧接着走，再用 motion_compose 接起来，blendFrames 8。",
+      "check": "接缝处手、脚、门都不跳，keys.parts 里关严的帧在接缝之前。"
+    },
+    {
+      "id": "own-thing",
+      "do": "别的东西用 preset custom：anchors 写地点和握法（bar、flap、pull、rim、edge、lever、knob、flat），parts 写会动的部分和 mechanism（hinge 或 slider、kilograms、lengthMetres、limit、stops、latch），solids 写实心形状。",
+      "check": "out 是手过来的方向，palm 是手掌朝哪，thumb 是拇指一侧朝哪，thick 是杆的半径；写反了手会从里面穿出来。"
+    }
+  ]
+}

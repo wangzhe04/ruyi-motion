@@ -1,0 +1,86 @@
+{
+  "topic": "music",
+  "title": "踩拍：舞蹈、音乐和重音",
+  "when": "当动作要跟着音乐、鼓点或数拍走，或者一个停顿必须正好落在某一帧时，读这一份。",
+  "entries": [
+    {
+      "id": "listen-first",
+      "do": "有音乐文件时先把 WAV 放进 inbox，用 motion_listen 读出 bpm、每一拍的秒数、强弱和小节的第一拍，再把 beats 原样写进 tempo。只知道速度就写 tempo:{bpm, firstBeatSeconds}。",
+      "check": "result.confidence 低于 0.3 说明没有稳定的拍子，改用 accents 里的单个重音。人会快一倍或慢一半地打拍子时，用 otherPace 里的数再听一次。有 otherPhase 时，拍子可能落在另一半：看 accents 里最重的几下在哪一边，反了就把它的 firstBeatSeconds 写进 tempo。"
+    },
+    {
+      "id": "write-counts",
+      "do": "姿态不写 frame，写 count 或 beat。count 是舞者的数法：\"8\" 是第一个八拍的第 8 拍，\"2.4&\" 是第二个八拍第 4 拍后半拍。引擎换算成帧。",
+      "avoid": "自己把拍子换成帧再四舍五入，几十拍后会偏。",
+      "check": "看 result.keys.accents 的 framesBesideBeat，应该在 1 以内。",
+      "numbers": "30 fps：120 bpm 一拍 15 帧，100 bpm 18 帧，140 bpm 约 13 帧。"
+    },
+    {
+      "id": "accent-stops-dead",
+      "do": "要砸在拍上的姿态写 accent：身体保持速度，正好在这一帧停死，再轻轻弹一下。前一个姿态往反方向蓄力。",
+      "avoid": "给每一拍都写 1。全是重音就没有重音。",
+      "check": "result.keys.accents 的 stopsAfterFrames 应为 0 到 1，topMetresPerSecond 是停下前的最快速度。",
+      "numbers": "舞蹈的大定点 1，一般拍点 0.6 到 0.8，说话的手势 0.3 到 0.5。蓄力姿态放在定点前 6 到 10 帧。"
+    },
+    {
+      "id": "hold-after-hit",
+      "do": "定点之后写 holdFrames，姿态停住，呼吸和重心仍在动，然后再去下一拍。",
+      "avoid": "定点后马上换下一个姿态，眼睛看不到定点。",
+      "check": "定点后至少有 4 帧各部位速度接近 0。",
+      "numbers": "120 bpm 时小定点停 4 到 6 帧，大定点停 7 到 9 帧。"
+    },
+    {
+      "id": "and-counts",
+      "do": "拍与拍之间的\"哒\"（&）放起伏：下沉、抬脚或换重心，拍上才是姿态。双倍速的动作把姿态直接放在 & 上。",
+      "avoid": "每拍之间都直线过去，看起来在滑。",
+      "check": "骨盆的高度在拍间有起伏，见 kimodo_review 侧视。",
+      "numbers": "拍间骨盆降 2 到 5 厘米。"
+    },
+    {
+      "id": "isolate",
+      "do": "只动一处，别处不动：胯写 pelvis 的 position、rollDegrees 和相反方向的 spine.sideDegrees；肩写 shoulders 的 raiseDegrees、forwardDegrees；胸写 spine.twistDegrees。",
+      "avoid": "把整个上身一起扭当成肩部动作。",
+      "check": "正面看，只有那一处的轮廓在变。",
+      "numbers": "顶胯：侧移 9 到 12 厘米、roll 10 到 16 度、躯干反向侧弯 15 到 20 度。顶肩：抬 15 到 25 度、前送 15 到 20 度。"
+    },
+    {
+      "id": "free-heel",
+      "do": "重心在一条腿上时，另一只脚抬起脚跟（pitchDegrees 20 到 28），膝盖松开。脚的位置按报告给的数写，前脚掌才不滑。",
+      "avoid": "两只脚始终踩平。",
+      "check": "keys.warnings 没有 slides or hops。"
+    },
+    {
+      "id": "reuse-and-mirror",
+      "do": "重复的动作用 like 指名取回，换一侧加 mirror。循环的最后一个姿态写 like 第一个姿态。",
+      "avoid": "同一个姿态抄三遍，改一处漏两处。",
+      "check": "改原姿态后，后面的都跟着变。"
+    },
+    {
+      "id": "levels-and-silhouette",
+      "do": "一段八拍里至少有一次高低变化和一次方向变化，第 8 拍的轮廓和前面都不一样。",
+      "avoid": "所有姿态骨盆一样高、两臂都在胸前。",
+      "check": "把几个定点放在一张图上，不看编号也分得开。",
+      "numbers": "蓄力时骨盆降到 0.80，定点升到 0.99。"
+    },
+    {
+      "id": "turn-on-counts",
+      "do": "三步转：第 5 拍左脚外开落地，转过去右脚落地，第 6 拍左脚回正面。头留在前方，最后甩过去。",
+      "avoid": "一只脚钉在地上转 360 度，或两腿交叉。",
+      "check": "warnings 没有 inside the right thigh。",
+      "numbers": "120 bpm 下 360 度约 25 到 30 帧。"
+    },
+    {
+      "id": "fit-a-take",
+      "do": "已经有的舞用 motion_perform 加 tempo：找出它的定点，整段连脚一起微调快慢，让定点落在拍上。只想留住个别定点就在 accents 里写明。",
+      "avoid": "为了对拍只拖动手臂。",
+      "check": "result.accents 的 was 和 frame 差多少，哪段被拉得太快会直接报出来。",
+      "numbers": "快慢变化超过约四成就不再自动对拍。"
+    },
+    {
+      "id": "loop-the-phrase",
+      "do": "两个八拍要循环：最后一拍之后加一个姿态，写 count 加一并 like 第一个姿态，再用 motion_loop。life 会自动首尾相接。",
+      "avoid": "少写这个姿态，接头处会跳。",
+      "check": "loop.before 的 rotationGapDegrees 很小。"
+    }
+  ]
+}

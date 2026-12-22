@@ -10,7 +10,7 @@ The workbench first filters tools by the existing permissions and component conf
 
 ## Build Method
 
-Ruyi Workbench has included these entry points since 3.1.0-rc.13. Use them as-is during the build and do not change them. The update steps below apply only to earlier workbench versions.
+Ruyi Workbench has included these entry points since 3.1.0-rc.13. The build takes them as they are. Versions with HyperLink modules (`RUYI_HYPERLINK_CONTRACT = 1` in the source) read the descriptions in the motion engine's own tool list. The update steps below apply only to earlier workbench versions.
 
 - When building from workbench source code, `build_host.py` checks and updates the workbench modules in a temporary directory, rebuilds the server script, and then packages the standalone Ruyi.exe. This path lets both entry points use the same bridge code.
 - When a trusted Workbench Full archive is available, `build.py` replaces only the relevant JS modules in the output, app/server.js, and the server digest and bridge markers in the existing HyperLink-build.json when generating the integrated package. The input archive, the installed workbench, and the precompiled Ruyi.exe remain unchanged. To update the standalone Ruyi.exe, first rebuild the host using the previous path.
@@ -25,4 +25,4 @@ $env:RUYI_WORKBENCH_ZIP = 'D:\release\Ruyi-HyperLink-2.0.0-7d85e22fb-full.zip'
 python -B -m unittest -v test_workbench_motion
 ```
 
-Checks include app/build.js --check, the tool catalog, capability discovery, waiting and continued polling by ID, receipt roles, error wait times, and controlled brief rejection. Model inference, real editor sampling, and full-package startup must be tested separately according to their respective acceptance processes.
+Checks include the manifest of the server modules, whether every script of the page is there, the result of updating an older version, and app/build.js --check. The tool catalog, waiting and polling, and receipts are covered by the workbench's own tests. Model inference, real editor sampling, and full-package startup must be tested separately according to their respective acceptance processes.

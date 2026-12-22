@@ -31,7 +31,7 @@
 2. 查看 `result.armatures[].rig`、`result.actions` 和 `warnings`。检查动作名、帧数、骨骼映射和比例。完整清单在 `asset.json`。检查成功只代表读出了资产，`ready` 只反映静止骨架可映射。
 3. 对单一可用动作，可复用 `result.next.arguments` 并添加所需导出参数。有多个动作、多个骨架或映射待修正时，使用 `next.common`，明确选择和修正后再导入。场景求值只带 `scene=true` 与必要的 `armature`，删去动作与槽位。UE 采样的检查已经完成，直接使用其 `next`。检查结果带入的 `expectedSources` 可防止排队时文件被替换。
 4. 读取导入回执中 `type=motion.clip`、`role=master`、`fidelity=retargeted` 的产物。查看 `edit.json` 的 `asset.meta` 与 `asset.rig`。审片用 `kimodo_review`，诊断用 `motion_analyze`，编辑用 `motion_keyframe.base` 或 `motion_compose`。需要模型补间可用 `kimodo_generate.pins`。
-5. `blender=true` 增加完整骨架工程、FBX 和骨架说明。`unreal=true` 增加 UE 导入文件。两项默认关闭。写回项目时另按 [编辑器指南](EDITORS.md) 核对授权、工程版本和主件摘要。只有明确授权时才调用 `motion_editor_import`。
+5. `blender=true` 增加完整骨架工程、FBX 和骨架说明。`unreal=true` 增加 UE 导入文件。`glb=true` 增加 `motion.glb`，见下文。三项默认关闭。写回项目时另按 [编辑器指南](EDITORS.md) 核对授权、工程版本和主件摘要。只有明确授权时才调用 `motion_editor_import`。
 
 ## 导出与验收
 
@@ -54,6 +54,40 @@
   "blender": true
 }
 ```
+
+## GLB：交给 Godot、Unity 与 three.js
+
+`motion.glb` 是 glTF 2.0 二进制文件，直接由引擎写出，不启动 Blender，900 帧约半秒。写完会按播放器的算法把关节重算一遍，与主件比对，最大误差写在 `result.glb.maxPositionErrorMetres`。
+
+- 新动作：给 `motion_keyframe`、`motion_compose`、`motion_loop` 或 `motion_asset_import` 传 `"glb": true`。
+- 已有主动作：`kimodo_convert` 传 `{"source":"jobs/<id>/motion.npz","to":"glb"}`，原样导出，不重算。`others` 可再列最多 7 个动作，各成一个角色，放在同一场景里。SMPL-X 22、SOMA 30 与 77、G1 34 都支持，最长 9600 帧。
+- 一套动作放进一个文件：再加 `clipName` 和 `clips`，例如 `{"source":"jobs/<a>/motion.npz","to":"glb","clipName":"idle","clips":[{"source":"jobs/<b>/motion.npz","name":"walk"},{"source":"jobs/<c>/motion.npz","name":"jump"}]}`。同一个角色，每个动作各是一段有名字的动画，最多 24 段。这种文件只有角色，不带物体。
+- 内容：完整骨架（SOMA 77 含全部手指）、一具由引擎自己生成的蒙皮素体、30 fps 动画、任务里的物体和静止的盒子。`motion_follow` 的结果还带每个镜头的摄影机。素体不是扫描人体，只用来看动作。主件旁有 `chains.json`（头发、披风、绳带的逐帧位置）时，也会作为骨骼和各自的蒙皮带上，每一节一根骨骼，挂在对应关节下。
+- 坐标：米，Y 向上，人物朝 +Z，左手在 +X。绑定姿态是 T 姿态，关节没有自带的旋转，文件里的旋转就是主件的旋转。水平位移和整体朝向在落地的 `Root` 骨骼上，引擎可以直接拿来做根运动；高度变化和每步的摆动留在 `Hips`。带 `characterScale` 的任务按该角色的真实大小导出，与场景物体的尺寸一致。
+- 循环动作的片段名以 `-loop` 结尾，Godot 导入时会自动设成循环。Godot 默认的动画优化会带来约 2 毫米误差，需要逐帧一致时在导入设置里关掉 Optimizer。
+
+### 交到 Unity
+
+通过 glTFast 导入得到 Generic 动画，根节点选 `Root`。要套到自己的 Humanoid 角色，改用 `blender=true` 得到的 `source.fbx`：Rig 选 Humanoid，在 Configure 里按下表核对。命名里 `LeftLeg` 是大腿，`LeftShin` 才是小腿，自动映射容易认错。
+
+| Unity Humanoid | 本引擎关节 |
+|---|---|
+| Hips、Spine、Chest、UpperChest | Hips、Spine1、Spine2、Chest |
+| Neck、Head、Jaw、LeftEye | Neck1、Head、Jaw、LeftEye |
+| LeftShoulder、LeftUpperArm、LeftLowerArm、LeftHand | LeftShoulder、LeftArm、LeftForeArm、LeftHand |
+| LeftUpperLeg、LeftLowerLeg、LeftFoot、LeftToes | LeftLeg、LeftShin、LeftFoot、LeftToeBase |
+| Left Index Proximal、Intermediate、Distal | LeftHandIndex2、LeftHandIndex3、LeftHandIndex4 |
+| Left Thumb Proximal、Intermediate、Distal | LeftHandThumb1、LeftHandThumb2、LeftHandThumb3 |
+
+右侧同理，中指、无名指、小指（`Little` 对应 `Pinky`）与食指相同。完整对照表写在 GLB 的 `extras.characters[].humanoid`：`unity` 的键是 `HumanTrait.BoneName` 的名字，`godot` 的键是 `SkeletonProfileHumanoid` 的名字。
+
+已用 Blender 4.5、Godot 4.7、three.js 和本引擎的导入器打开核对过。没有在 Unity 和 Windows 3D 查看器里实测，交付时请在目标工程里检查脚、手和根位移。开发者可运行 `verify_motion_glb.py motion.glb motion.npz` 用 Blender 复核。
+
+## 直接播放：view.json
+
+每个主动作旁会多一个 `view.json`（类型 `motion.view`，角色 `view`），格式为 `ruyi.motion.view.v1`。工作台用它直接播放，视角可以转动，不用等 Blender 渲染。里面有关节位置、脚的接触、物体、摄影机，以及关键姿势、警告、接缝、起跳落地等标记。单个文件不超过 8 MiB，太长时会隔帧取样，并在 `step` 与 `notes` 里写明。它写不出来时任务照常交付，只是没有这一项。
+
+旧任务和 `inbox` 里的动作用 `kimodo_review` 传 `"viewOnly": true` 补做，不渲染影片，几秒完成。加上 `others` 可以把几个人放在一起看。
 
 ## 修正映射与比例
 

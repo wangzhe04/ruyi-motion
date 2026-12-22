@@ -25,11 +25,23 @@ APART, PIVOT = .08, 50.
 QUICK_PIVOTS = 70., 95.
 # Below this one leg is seen inside the other. Two shins are about this thick.
 CROSSED = .035
+# Room between two thighs and knees below which the skin of one is seen in the other. They touch in many a step, and then this is a little below 0.
+PASSED = -.015
+# Frames of a walk that nobody has to hurry for, and of a quick one: some to set off and stop, and some for each metre. The same of a turn on the spot, for each degree.
+STROLL, BRISK = (10., 22.), (8., 17.5)
+CALM_TURN, QUICK_TURN = (12., .21), (10., .14)
 # The body travels, but not on planned steps. Its feet come along.
 CARRIED = ("run", "jump", "slide", "fall", "ride")
 BOTH = ("left-foot@ground", "right-foot@ground")
 SIDES = {"left": 1., "right": -1.}
 OTHER = {"left": "right", "right": "left"}
+
+
+def leaps(args):
+    """Frames in which feet are not on their way from step to step: flights, runs, and what the poses call a jump or a slide."""
+    poses = args["poses"]
+    return [*((row["startFrame"], row["endFrame"]) for row in (*args.get("ballistic", ()), *(g for g in args.get("gait", ()) if g.get("run")))), *args.get("leaps", ()),
+            *((a["frame"], b["frame"]) for a, b in zip(poses, poses[1:]) if a.get("move") in ("run", "jump", "fall", "slide", "ride"))]
 
 
 def _groups(poses, still=(), back=()):
@@ -333,7 +345,7 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
             on = [row["side"] for row in steps if row["land"]["land"] <= frame]
             if (on[-1] if on else OTHER[steps[0]["side"]] if steps else side) != side:
                 unmet.append(frame)
-        whip, room = _legs(scene, path, tracks)
+        whip, room, tracks["skin"] = _legs(scene, path, tracks)
         deep, whip, tight = max(0., tracks["deepest"]-EASY), max(0., whip-WHIP), max(0., APART-room)
         if pivot > PIVOT and (hurry or len(steps) < 3 and abs(path.yaw[-1]-path.yaw[0]) > 100):
             # Bigger steps have to help. Two of them turn a quarter, beyond that the legs cross.
@@ -412,11 +424,13 @@ def _around(swings, feet):
 
 
 def _legs(scene, path, tracks):
-    """Most degrees that a hip, knee or ankle turns from one frame to the next, and the least room between the lower legs."""
+    """Most degrees that a hip, knee or ankle turns from one frame to the next, the least room between the middle lines of the lower legs, and that between
+    the skin of thighs and knees."""
     import numpy as np
     from motion_keys_solve import SIDES as LEGS, angles, apply, body, foot_height, inv
     span = slice(int(path.frames[0]), int(path.frames[0])+len(tracks["pelvis"]))
-    pelvis, local, most, shins = body(tracks["heading"], *scene.goal[span, 1:].T), scene.base_r[span], 0., []
+    pelvis, local, most, shins, limbs = body(tracks["heading"], *scene.goal[span, 1:].T), scene.base_r[span], 0., [], []
+    down, thick = np.linspace(.35, 1., 9)[:, None], np.r_[.075-.02*np.linspace(.35, 1., 9), .055-.017*np.linspace(.1, 1., 9)]
     for side, track in tracks["feet"].items():
         foot, target = body(track[:, 3], track[:, 4]), track[:, :3].copy()
         target[:, 1] += foot_height(foot, track[:, 4])
@@ -425,8 +439,10 @@ def _legs(scene, path, tracks):
         most = max(most, *(float(angles(r).max()) for r in (inv(pelvis) @ top, inv(top) @ mid, inv(mid) @ foot)))
         knee = limb.origin+apply(top, scene.rest[LEGS[side]["leg"][1]])
         shins.append(knee[:, None]+(ankle-knee)[:, None]*np.linspace(0., 1., 12)[:, None])
+        limbs.append(np.concatenate((limb.origin[:, None]+(knee-limb.origin)[:, None]*down, knee[:, None]+(ankle-knee)[:, None]*np.linspace(.1, 1., 9)[:, None]), axis=1))
     room = float(np.linalg.norm(shins[0][:, :, None]-shins[1][:, None], axis=-1).min())
-    return most, min(room, float(_gap(tracks["feet"]["left"], tracks["feet"]["right"]).min()))
+    skin = np.linalg.norm(limbs[0][:, :, None]-limbs[1][:, None], axis=-1)-thick[:, None]-thick
+    return most, min(room, float(_gap(tracks["feet"]["left"], tracks["feet"]["right"]).min())), float(skin.min())
 
 
 def _plan(scene, path, feet, final, free, last, ground, n, falls):
@@ -694,6 +710,34 @@ def landings(args):
     return sorted(((side, frame) for gait in args.get("gait", ()) for side, frame in gait["falls"]), key=lambda row: row[1])
 
 
+def _pivot(args, rows, path):
+    """Who has to turn far at one end of a straight way walks where the body faces and turns on the spot there. Turning on the way, one knee would go
+    through the other. The frame between both parts, or the least number of frames that this takes. None if it is another case."""
+    if len(rows) != 2 or rows[0].get("move") != "walk" or {"base", "ballistic"} & {k for k in args if args[k]} or "steps" in rows[0] or path.distance < .8 or path.wait:
+        return None
+    first, final, change = rows[0]["frame"], rows[1]["frame"], path.yaw[1]-path.yaw[0]
+    ends = [abs(_wrap(path.heading-yaw)) < 35 for yaw in path.yaw]
+    if abs(change) < 40 or ends[0] == ends[1] or _alone(rows[0]) or _alone(rows[1]):
+        return None
+    total, metres = final-first, path.distance*args.get("characterScale", 1.)
+    (calm, quick), (stroll, brisk) = ([begin+each*far for begin, each in both] for both, far in (((CALM_TURN, QUICK_TURN), abs(change)), ((STROLL, BRISK), metres)))
+    if total < quick+brisk:
+        return dict(frames=math.ceil(quick+brisk))
+    turn = round(min(calm, max(quick, total-stroll)))
+    at = final-turn if ends[0] else first+turn
+    here, yaw = (rows[1], path.yaw[0]) if ends[0] else (rows[0], path.yaw[1])
+    place = [here["pelvis"]["position"][0], (rows[0]["pelvis"]["position"][1]+rows[1]["pelvis"]["position"][1])/2, here["pelvis"]["position"][2]]
+    return dict(frame=at, start=first, move="walk" if ends[0] else "turn", pose=dict(
+        frame=at, auto=True, name="auto: turns on the spot" if ends[0] else "auto: has turned, walks on", support=list(BOTH), move="turn" if ends[0] else "walk",
+        pelvis=dict(position=place, yawDegrees=float(yaw))))
+
+
+def pivoted(args, pivot):
+    """The request with the pose between walking and turning on the spot."""
+    poses = [dict(p, move=pivot["move"]) if p["frame"] == pivot["start"] else p for p in args["poses"]]
+    return dict(args, poses=sorted([*poses, pivot["pose"]], key=lambda p: p["frame"]))
+
+
 def _missing(args, scene, i, a, b):
     """The note on a way without steps, if steps are what is missing there."""
     p, q = (row.get("pelvis", {}).get("position") for row in (a, b))
@@ -742,15 +786,125 @@ def _held(args, gait, side, first, final):
     return notes
 
 
+def _left(side, stand, done, start, seen, carried):
+    """Where the last pose or journey left this foot. It stays there and never jumps under the body."""
+    foot = stand.get(side)
+    for i in range(done, start+1):
+        if i and foot:
+            foot = carried(foot, i)
+        foot = seen(i, side) or foot
+    return foot
+
+
+def _running(args, scene, poses, start, end, stand, seen, standing, put, gaits):
+    """Write out one stretch of running: its tracks as a gait, and lifts, landings, arms and chest as poses."""
+    import motion_keys_solve as solver
+    import motion_run
+    rows, ground, notes = poses[start:end+1], args.get("groundMetres", 0.), []
+    first, final_frame = rows[0]["frame"], rows[-1]["frame"]
+    yaws, size = [float(scene.yaw[p["frame"]]) for p in rows], args.get("characterScale", 1.)
+    (x, _, z), yaw = rows[-1]["pelvis"]["position"], yaws[-1]
+    a = math.radians(yaw)
+    final = {s: _near(seen(end, s) or _foot((x+v*WIDTH*math.cos(a), z-v*WIDTH*math.sin(a)), ground, yaw+5*v), yaw) for s, v in SIDES.items()}
+    first_feet = {s: _near(stand[s], yaws[0]) for s in SIDES}
+    if not start and "pose" not in rows[0]:
+        for s in SIDES:
+            if s+"Foot" not in rows[0]:
+                first_feet[s].pop("asked", None)         # The stand of a first pose that says nothing about its feet.
+    for feet, row in ((first_feet, rows[0]), (final, rows[-1])):
+        for s in SIDES:
+            if row.get(s+"Foot", {}).get("space") in ("pelvis", "chest"):
+                feet[s]["rides"] = True
+    for s in SIDES:
+        spec, before = rows[0].get(s+"Foot", {}), poses[start-1].get(s+"Foot", {}) if start else {}
+        if spec.get("pitchDegrees", 0.) > 5 and "position" in before and before.get("space", "world") == spec.get("space", "world") == "world" and math.dist(
+                before["position"], spec["position"]) < .02:
+            # It rolls over its ball where it stands, and the pose names the place where it stands flat.
+            first_feet[s]["place"], first_feet[s]["height"] = tuple(spec["position"][::2]), spec["position"][1]
+    moving, last = motion_run.under_way(poses, args, start, end), _alone(rows[-1])
+    wishes = [(row["frame"]-first, _alone(row)) for row in rows[1:-1] if _alone(row)]
+    free = _alone(rows[0])
+    gait, unmet = motion_run.plan(scene, rows, yaws, first_feet, final, free, last, moving, ground, wishes, rows[0].get("steps"))
+    between, falls = f"between frames {first} and {final_frame}", gait["falls"]
+    if rows[0].get("steps", len(falls)) != len(falls):
+        notes.append(f"{len(falls)} running steps {between}, not {rows[0]['steps']}. Give it more way and frames, or take the number that it has.")
+    top = float(gait["speed"].max())
+    if top > motion_run.FASTEST:
+        notes.append(f"The run {between} reaches {top*size:.1f} m/s. Fast people sprint 7 to 9. Give it about {math.ceil((final_frame-first)*top/7.)} frames.")
+    elif top < 1.9:
+        notes.append(f"The run {between} has only {top*size:.1f} m/s, the pace of a walk. A jog has 2.2 to 3, a run 3.5 to 5. Use fewer frames or a longer way, or write move=walk.")
+    hard = float(abs(gait["push"]).max())
+    if hard > 7.5:
+        notes.append(f"The run {between} speeds up or slows down by {hard*size:.0f} m/s in a second. Legs give 3 to 5. Give the start or the stop more frames, or say that it is under way: one foot in support there, or flow.")
+    for frame in unmet:
+        side = dict(wishes)[frame]
+        notes.append(f"The running steps {between} do not come down on the {side} foot at frame {first+frame} as asked. A step has {round(30/2.9)} frames here: move that pose by some frames, or name the other foot.")
+    for side in SIDES:
+        track = gait["feet"][side]
+        if seen(start, side) is None:
+            rows[0][side+"Foot"] = _key(stand[side]) if not moving[0] or side == free else dict(
+                position=[float(v) for v in track[0, :3]], yawDegrees=float(track[0, 3]), pitchDegrees=max(-60., min(75., float(track[0, 4]))))
+        foot = _foot((track[-1, 0], track[-1, 2]), track[-1, 1], track[-1, 3])
+        stand[side] = standing(track[-1, :3], solver.body(track[-1, 3], track[-1, 4])) if moving[1] else final[side]
+        if seen(end, side) is None:
+            rows[-1][side+"Foot"] = _key(stand[side]) if not moving[1] else dict(
+                position=[float(v) for v in track[-1, :3]], yawDegrees=foot["yaw"], pitchDegrees=max(-60., min(75., float(track[-1, 4]))))
+    stands = sorted([(t, 1, s) for t, s in falls]+[(t, 0, s) for t, s in gait["lifts"]])
+    on = {s for s in SIDES if not moving[0] or s == free}
+    # Arms pump unless they have something to do: a place in the pose where the run starts, a thing in the hand, or a hold.
+    hands = [s for s in SIDES if "position" not in rows[0].get(s+"Hand", {}) and not any(s+"Hand" in row for row in rows[1:-1]) and not any(
+        c["joint"] == s+"-hand" and c["startFrame"] <= final_frame and first < c["endFrame"] for c in (
+            *args.get("contacts", ()), *(h for row in args.get("objects", ()) for h in row.get("held", ()))))]
+    chest = "base" not in args and not any(p.get("spine") or "source" in p.get("pose", {}) for p in rows[1:-1])
+    lean0, lean1 = (row.get("spine", {}).get("leanDegrees", 0.) for row in (rows[0], rows[-1]))
+    done = len(gait["speed"])-1
+
+    def bend(t):
+        share = t/max(1, done)
+        return round(lean0+(lean1-lean0)*share+float(gait["fast"][t])*(3.+.7*min(8., float(gait["speed"][t])))+.8*float(gait["lean"][t]-.35*min(8., float(gait["speed"][t]))*float(gait["fast"][t])), 2)
+    for t, lands, side in stands:
+        on = on | {side} if lands else on-{side}
+        if not 0 < t < done:
+            continue
+        speed = float(gait["speed"][t])
+        # Arms need a moment to come up, to sink and to get to what the last pose asks of them.
+        hanging = lambda hand: not moving[0] and t < 7 or (not moving[1] or "position" in rows[-1].get(hand+"Hand", {})) and t > done-7  # noqa: E731
+        fields = dict(support=[s+"-foot@ground" for s in SIDES if s in on], name=f"auto: {side} foot {'lands' if lands else 'leaves'}")
+        for hand in (hand for hand in hands if not hanging(hand)):
+            # The arm goes against the leg: ahead with the foot that comes down on the other side, and through while it stands.
+            share = (1. if hand != side else -1.)*(1. if lands else -.9)*float(gait["fast"][t])
+            fields[hand+"Hand"] = dict(space="pelvis", position=motion_run.arms(hand, share, speed))
+        if chest:
+            fields["spine"] = dict(leanDegrees=bend(t), sideDegrees=0., twistDegrees=round(float(gait["twist"][t]), 2))
+        put(first+t, **fields)
+    for hand in hands:
+        for row, t, on_way in ((rows[0], 0, moving[0]), (rows[-1], done, moving[1])):
+            if on_way and "position" not in row.get(hand+"Hand", {}):
+                beat = min(falls, key=lambda f: abs(f[0]-t), default=(t, hand))
+                share = (1. if hand != beat[1] else -1.)*(1. if abs(beat[0]-t) < 3 else -.7)
+                row[hand+"Hand"] = dict(space="pelvis", position=motion_run.arms(hand, share, float(gait["speed"][t])))
+            elif not on_way and row is rows[-1]:
+                row[hand+"Hand"] = dict(row.get(hand+"Hand", {}), relax=True)
+    if chest:
+        for row, t, on_way in ((rows[0], 0, moving[0]), (rows[-1], done, moving[1])):
+            if on_way and "leanDegrees" not in row.get("spine", {}):
+                row["spine"] = dict(row.get("spine", {}), leanDegrees=bend(t), twistDegrees=round(float(gait["twist"][t]), 2))
+    gaits.append(dict(startFrame=first, endFrame=final_frame, run=True, pelvis=gait["pelvis"].tolist(), heading=gait["heading"].tolist(),
+                      pitch=gait["pitch"].tolist(), roll=gait["roll"].tolist(), feet={s: gait["feet"][s].tolist() for s in SIDES}, lowered=gait["lowered"].tolist(),
+                      falls=[[s, first+t] for t, s in falls], flown=[list(v) for v in gait["flown"]], holds=_holds(first, gait["feet"], ground)))
+    return notes
+
+
 def expand(args, scene=None):
     """Return the request with its footsteps written out, and notes on what could not be stepped.
 
     scene() gives the solver after it placed the pelvis of the request as written. It knows every heading, also those that
     a pose leaves out, and where every placed foot stands.
     """
-    if not any(p.get("move") in ("walk", "turn") for p in args["poses"]):
+    if not any(p.get("move") in ("walk", "turn", "run") for p in args["poses"]):
         return args, []
     import motion_keys_solve as solver
+    import motion_run
     poses, ground, notes = [dict(p) for p in args["poses"]], args.get("groundMetres", 0.), []
     scene, extra, gaits, stand, done = scene() if scene else solver.scene(args), {}, [], {}, 0
     frames, held = [p["frame"] for p in poses], args.get("contacts", ())
@@ -790,7 +944,13 @@ def expand(args, scene=None):
     twists = "base" not in args and not any(
         p.get("spine", {}).get("twistDegrees") or "source" in p.get("pose", {}) for p in poses)
     back = {i for i in range(1, len(poses)-1) if _turns_back(at, [float(scene.yaw[f]) for f in frames], i)}
-    for start, end in _groups(poses, still, back):
+    run = set(motion_run.groups(poses, args, at))
+    for start, end in sorted(run):
+        if motion_run.hardly(poses, args, start, end):
+            run.discard((start, end))
+            notes.append(f"The run between frames {frames[start]} and {frames[end]} is too short for a step: it is under way at both ends and has {frames[end]-frames[start]} frames. No steps were placed there. "
+                         f"Give it {motion_run.SHORTEST} frames or more, or write the feet of these poses.")
+    for start, end in sorted({*_groups(poses, still, back), *run}):
         rows, first, final_frame = poses[start:end+1], frames[start], frames[end]
         between = f"between frames {first} and {final_frame}"
         if None in at[start:end+1]:
@@ -799,18 +959,19 @@ def expand(args, scene=None):
         if any(f["startFrame"] < final_frame and first < f["endFrame"] for f in args.get("ballistic", ())):
             notes.append(f"No steps {between}: a flight lies inside.")
             continue
+        if (start, end) in run:
+            for side in SIDES:
+                stand[side] = _left(side, stand, done, start, seen, carried) or standing(*scene.own_foot(side, first))
+            done = start+1
+            notes += _running(args, scene, poses, start, end, stand, seen, standing, put, gaits)
+            continue
         path = _Path(rows, scene.yaw[frames[start:end+1]])
         if path.distance < .1 and path.turned.sum() < 20:
             if "steps" in rows[0]:
                 notes.append(f"No steps {between}: the pelvis neither travels nor turns there. Give it the place where the steps lead.")
             continue
         for side in SIDES:
-            # A foot stays where the last pose or journey left it. It never jumps under the body.
-            for i in range(done, start+1):
-                if i and stand.get(side):
-                    stand[side] = carried(stand[side], i)
-                stand[side] = seen(i, side) or stand.get(side)
-            stand[side] = stand[side] or standing(*scene.own_foot(side, first))
+            stand[side] = _left(side, stand, done, start, seen, carried) or standing(*scene.own_foot(side, first))
             if seen(start, side) is None:
                 rows[0][side+"Foot"] = _key(stand[side])
         done = start+1
@@ -821,6 +982,12 @@ def expand(args, scene=None):
         wishes = [(row["frame"]-first, _alone(row)) for row in rows[1:-1] if _alone(row)]
         gait, swings, hurry, unmet, room = _gait(
             scene, path, {s: _near(stand[s], path.yaw[0]) for s in SIDES}, final, _alone(rows[0]), last, ground, wishes, rows[0].get("steps"))
+        pivot = _pivot(args, poses[start:end+1], path) if gait["skin"] < PASSED else None
+        if pivot and "pose" in pivot:
+            return dict(args, pivot=pivot), notes
+        if pivot:
+            notes.append(f"One knee passes through the other {between}, because the body turns by {abs(path.yaw[1]-path.yaw[0]):.0f} degrees while it walks and has no time to turn on the spot. "
+                         f"Give both about {pivot['frames']} frames.")
         steps = [row for row in swings if "rest" not in row]
         if rows[0].get("steps", len(steps)) != len(steps):
             notes.append(f"{len(steps)} steps {between}, not {rows[0]['steps']}: " + ("after one step a foot still stands behind, and the last pose needs both. Let it stand on one foot there" if rows[0]["steps"] == 1 and not last else "the way is too long for so few. Shorten it" if len(steps) > rows[0]["steps"] else
@@ -887,5 +1054,5 @@ def expand(args, scene=None):
         else:
             merged[frame] = dict(fields, frame=frame, auto=True)
             merged[frame].setdefault("support", list(BOTH))
-    result = dict(args, poses=[{k: v for k, v in merged[f].items() if k not in ("move", "steps")} for f in sorted(merged)])
+    result = dict(args, poses=[{k: v for k, v in merged[f].items() if k not in ("move", "steps")} for f in sorted(merged)], leaps=leaps(args))
     return (dict(result, gait=gaits) if gaits else result), notes

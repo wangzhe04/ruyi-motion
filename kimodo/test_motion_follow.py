@@ -254,13 +254,28 @@ class CopyTests(unittest.TestCase):
         link_ = self.status["rlink"]
         self.assertEqual({(a["path"].split("/")[-1], a["type"], a["role"]) for a in link_["artifacts"]}, {
             ("motion.npz", "motion.clip", "master"), ("follow.json", "report", "metadata"), ("lens.json", "metadata", "metadata"),
-            ("solution.npz", "motion.solution", "metadata"), ("drawn.npz", "motion.drawn", "metadata")})
+            ("solution.npz", "motion.solution", "metadata"), ("drawn.npz", "motion.drawn", "metadata"), ("view.json", "motion.view", "view")})
         master = next(a for a in link_["artifacts"] if a["role"] == "master")
         self.assertEqual((master["fidelity"], master["frames"], master["joints"]), ("contains_estimated_pose", 56, 77))
         self.assertEqual({c["name"]: c["status"] for c in link_["checks"]}, dict(follow_review="not_verified", artifact_integrity="passed"))
         Draft202012Validator(json.loads((Path(__file__).parents[1]/"docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))).validate(link_)
         self.assertEqual(plugin.call("kimodo_status", dict(id="a"*32, scope="masters"))["files"], [f"jobs/{'a'*32}/motion.npz"])
         self.assertEqual(self.status["timing"]["lane"], "cpu")
+
+    def test_the_player_and_a_glb_have_the_film_camera(self):
+        import motion_glb
+        import motion_take
+        job = self.home/"jobs"/("a"*32)
+        lens, view = (json.loads((job/name).read_text("utf8")) for name in ("lens.json", "view.json"))
+        film, = view["cameras"]
+        self.assertEqual([row["frame"] for row in film["keys"]], [row["frame"] for row in lens])
+        np.testing.assert_allclose([row["position"] for row in film["keys"]], [row["eye"] for row in lens], atol=1e-4)
+        take = motion_take.existing(f"jobs/{'a'*32}/motion.npz")
+        doc, _ = motion_glb.read(motion_glb.build(take))
+        self.assertEqual(len(doc["cameras"]), len(take["cameras"]))
+        self.assertEqual(sum(len(row["eye"]) for row in take["cameras"]), 56)
+        # Places to compare with the pictures are marked in the frames of the take.
+        self.assertTrue(all(0 <= row["frame"] < 56 for row in view["marks"]))
 
     def test_the_take_goes_on_into_the_other_tools(self):
         status = self.work("e"*32, dict(clips=[dict(source=f"jobs/{'a'*32}/motion.npz", startFrame=30, endFrame=56)], blender=False, unreal=False), "motion_compose")

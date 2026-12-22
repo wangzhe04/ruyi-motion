@@ -34,7 +34,7 @@ def register(tool, file, number, string, enum, boolean):
          action=string("Action name or FBX take"), slot=string("Action slot identifier"), armature=string("Armature object name"),
          scene=dict(boolean, description="Use evaluated Blender scene including NLA instead of selecting an Action."),
          rootMotion=enum("travel", "inPlace"), groundOffsetMetres=number(-100, 100, "number"),
-         blender=boolean, unreal=boolean), ["source"])
+         blender=boolean, unreal=boolean, glb=dict(boolean, description="Adds motion.glb for Godot, Unity and three.js.")), ["source"])
     tool("motion_asset_ue", "Read one locally registered UE Animation Sequence via its trusted project. "
          "Get alias and sha256 from kimodo_info.assetSequences. No project saves. Poll kimodo_status, "
          "then use the resulting sequence.ruyi.json with motion_asset_import. For local batch export see ASSET_UE.md.",

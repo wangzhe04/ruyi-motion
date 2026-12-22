@@ -1,18 +1,21 @@
 """Upgrade the Motion bridge in a release archive or in the host builder's private stage.
 
-Workbench 3.1.0-rc.13 and later know the asset tools themselves and stay as they are.
+Workbench 3.1.0-rc.13 and later know the asset tools themselves and stay as they are. Since HyperLink modules exist there,
+the engine's tool list says how each tool is used, and the source says which version of that contract it reads.
 
 Only patch known, single-line Workbench 2.0 anchors. Preserve every source line range,
 reconstruct the server in manifest order and refuse stale, mixed or unknown layouts.
 """
 import hashlib
 import json
+import posixpath
 import re
 import subprocess
 
 BRIDGE = "motion-assets-v2"
 BUILD = "HyperLink-build.json"
 SERVER = "app/server.js"
+CONTRACT = "const RUYI_HYPERLINK_CONTRACT = 1;"
 MODULES = "app/src/manifest.json"
 MASTERS = ("motion_asset_import", "motion_keyframe", "motion_follow")
 JOBS = MASTERS + ("motion_asset_inspect", "motion_asset_ue")
@@ -91,6 +94,8 @@ def _rules(planning=False, *, legacy=False):
 
 def native(modules):
     """True when the Workbench source itself tracks, waits for and guides every asset tool."""
+    if CONTRACT.encode() in modules.get("app/src/04ja-hyperlink-modules.js", b""):
+        return True
     bridge = modules.get("app/src/04k-hyperlink.js", b"").decode("utf8")
     tools = modules.get("app/src/04-permission-runtime.js", b"").decode("utf8")
     # The patched bridge below names the tools too. Only the native one has its own guide constant.
@@ -167,6 +172,19 @@ def stage_host(stage):
         (stage / name).write_bytes(body)
 
 
+def absent(archive):
+    """Scripts of the page that another one loads and the archive does not have."""
+    names, gone = set(archive.namelist()), set()
+    for name in names:
+        if name.startswith("app/public/") and name.endswith(".js"):
+            text = re.sub(r"(?m)^\s*(?://|/?\*).*$", "", archive.read(name).decode("utf8"))      # Comments quote imports too.
+            for path in re.findall(r"""(?:\bfrom|\bimport)\s*\(?\s*['"](\.{1,2}/[^'"?#]+\.js)['"]""", text):
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(name), path))
+                if target not in names:
+                    gone.add(target)
+    return sorted(gone)
+
+
 def archive_changes(archive):
     """Return replacements for the outgoing archive only. Never modify the supplied zip."""
     names = set(archive.namelist())
@@ -177,6 +195,8 @@ def archive_changes(archive):
         return archive.read(name)
 
     changes = adapt(read)
+    if gone := absent(archive):
+        raise ValueError("Incomplete Workbench page, missing " + ", ".join(gone[:5]))
     if BUILD in names:
         meta = json.loads(read(BUILD))
         digest = hashlib.sha256(read(SERVER)).hexdigest()

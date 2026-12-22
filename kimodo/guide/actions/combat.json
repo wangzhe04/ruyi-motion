@@ -172,6 +172,7 @@
   },
   {
    "id": "punch-hook-uppercut",
+   "example": "slip-hook-stagger",
    "title": "勾拳（左勾拳，含上勾拳变体）",
    "aliases": [
     "勾拳",
@@ -732,7 +733,8 @@
     "重型大剑：全长再加15帧，帧10顿住3帧，收剑更慢",
     "打空：帧20无靶，剑继续下落到低位，上身被带得更前倾",
     "硬目标（木桩、铠甲）：帧20骤停2帧，剑不穿过去，再从原路拔回"
-   ]
+   ],
+   "example": "sword-combo-three-hits"
   },
   {
    "id": "sword-thrust-one-hand",
@@ -1800,6 +1802,7 @@
   },
   {
    "id": "hit-reaction-light-front",
+   "example": "slip-hook-stagger",
    "title": "正面受击反应（轻）",
    "aliases": [
     "受击",
@@ -3269,7 +3272,8 @@
     "近距离轻抛：只跨半步，转体小，手臂慢",
     "左手扔：整套左右互换，右脚跨出",
     "篮球这类大球：一只手握不住，改成双手过头扔"
-   ]
+   ],
+   "example": "ball-behind-back-spear-throw"
   },
   {
    "id": "kick-door-open",
@@ -3778,7 +3782,7 @@
    "needs": [
     "剑斜背在背后，剑柄露在右肩上方",
     "手先定位置，再用 thumb 写剑尖朝哪",
-    "左手写在 space=剑 的柄尾，右手不写"
+    "左手写在 space=sword（物体的名字）的柄尾，右手不写"
    ],
    "objects": [
     {

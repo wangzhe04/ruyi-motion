@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -108,6 +109,19 @@ class PriorityTests(unittest.TestCase):
         self.assertFalse(stale.exists())
         self.assertEqual([int(n[:20]) for n in names], [5000, 5001, 5002])
         self.assertEqual(sorted(names, key=queue._rank), names)
+
+    def test_jobs_run_in_the_order_in_which_they_were_sent(self):
+        """Three reviews sent one after another ran in the order in which their workers happened to be up."""
+        self.registry.mkdir()
+        now = 10**12
+        sent = lambda ago: SimpleNamespace(start=now, totals=dict(startupMs=ago), check_cancel=lambda: None)  # noqa: E731
+        with patch.object(queue.time, "monotonic_ns", return_value=now), patch.object(queue.time, "perf_counter_ns", return_value=now), ExitStack() as held:
+            # The worker of the first one took longest to start, so it comes to the line last.
+            names = {ago: held.enter_context(queue._waiting_ticket(self.registry, "normal", sent(ago*10**9))) for ago in (1, 2, 3)}
+            self.assertEqual(sorted(names, key=lambda ago: queue._rank(names[ago])), [3, 2, 1])
+            # The clock of the machine was set back: nobody jumps the line by hours.
+            late = held.enter_context(queue._waiting_ticket(self.registry, "normal", sent(10**15)))
+        self.assertGreaterEqual(int(late[:20]), now-60*10**9)
 
     def test_entry_pending_deletion_is_skipped_not_fatal(self):
         # Opening a file whose deletion is pending raises PermissionError on Windows.

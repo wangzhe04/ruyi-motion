@@ -10,7 +10,7 @@
 
 ## 构建方式
 
-如意工作台从 3.1.0-rc.13 起自带这些入口，构建时原样使用，不再改动。下面的更新步骤只用于更早的工作台版本。
+如意工作台从 3.1.0-rc.13 起自带这些入口，构建时原样使用，不再改动。带 HyperLink 模块的版本（源码里有 `RUYI_HYPERLINK_CONTRACT = 1`）直接读动作引擎工具清单里的说明。下面的更新步骤只用于更早的工作台版本。
 
 - 从工作台源代码构建时，`build_host.py` 在临时目录检查并更新工作台模块，重建服务端脚本，再打包独立 Ruyi.exe。这条路径可使两个入口使用同一套桥接代码。
 - 已有可信 Workbench Full 压缩包时，`build.py` 在生成整合包时只替换输出中的相关 JS 模块、app/server.js 以及已有的 HyperLink-build.json 里的服务端摘要与桥接标记。输入包、已安装的工作台和预编译 Ruyi.exe 保持原样。如果要更新独立 Ruyi.exe，请先用上一条路径重新构建宿主。
@@ -25,4 +25,4 @@ $env:RUYI_WORKBENCH_ZIP = 'D:\release\Ruyi-HyperLink-2.0.0-7d85e22fb-full.zip'
 python -B -m unittest -v test_workbench_motion
 ```
 
-检查项包括 app/build.js --check、工具目录、能力发现、等待与按 ID 续查、回执角色、错误等待时间和受控 brief 拒绝。模型推理、真实编辑器采样与整包启动需按各自验收流程另测。
+检查项包括服务端模块清单、页面脚本是否齐全、旧版的更新结果和 app/build.js --check。工具目录、等待续查和回执由工作台自己的测试覆盖。模型推理、真实编辑器采样与整包启动需按各自验收流程另测。

@@ -407,7 +407,9 @@ class HandTests(unittest.TestCase):
     def test_foreign_motion_keeps_its_hands_on_the_body(self):
         belt = dict(leftHand=dict(space="pelvis", position=[.1, .05, .15], palm="backward"), rightHand=dict(space="pelvis", position=[-.1, .05, .15], palm="backward"))
         _, _, want = self.packet(poses=[dict(belt, frame=0), dict(belt, frame=40, pelvis=dict(yawDegrees=30))])
-        source, job = f"jobs/{self.count:032x}/motion.npz", self.home / "jobs" / "foreign"
+        source, job = "inbox/foreign.npz", self.home / "jobs" / "foreign"
+        (self.home / "inbox").mkdir(exist_ok=True)
+        (self.home / source).write_bytes((self.home / "jobs" / f"{self.count:032x}" / "motion.npz").read_bytes())
         job.mkdir()
         report = compose.compose(job, dict(clips=[dict(source=source)], blender=False, unreal=True), lambda stage: None)
         self.assertEqual(report["hands"], [dict(joint=s+"-hand", startFrame=0, endFrame=41, body=True, found=True) for s in ("left", "right")])

@@ -48,6 +48,10 @@
             "motion_audition",
             "motion_loop",
             "motion_keyframe",
+            "motion_scene",
+            "motion_perform",
+            "motion_listen",
+            "motion_fit",
             "motion_follow",
             "motion_asset_inspect",
             "motion_asset_import",
@@ -156,10 +160,10 @@
       "then": {
         "required": ["originDigest"],
         "properties": {
-          "operation": { "enum": ["kimodo_generate", "kimodo_convert", "motion_compose", "motion_loop", "motion_keyframe", "motion_follow", "motion_asset_import"] },
+          "operation": { "enum": ["kimodo_generate", "kimodo_convert", "motion_compose", "motion_loop", "motion_keyframe", "motion_scene", "motion_perform", "motion_fit", "motion_follow", "motion_asset_import"] },
           "artifacts": {
             "minItems": 1,
-            "maxItems": 8,
+            "maxItems": 12,
             "items": {
               "properties": {
                 "type": { "const": "motion.clip" },
@@ -340,7 +344,7 @@
         "sourceEnd": { "type": "integer", "minimum": 1 },
         "sourceFps": { "type": "number", "exclusiveMinimum": 0 },
         "frameAligned": { "type": "boolean" },
-        "candidate": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "candidate": { "type": "integer", "minimum": 1, "maximum": 12 },
         "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "batch": { "type": "integer", "minimum": 1 },
         "sample": { "type": "integer", "minimum": 1 },

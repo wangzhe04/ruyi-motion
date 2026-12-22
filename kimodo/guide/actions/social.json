@@ -3,6 +3,7 @@
  "recipes": [
   {
    "id": "handshake",
+   "example": "handshake-pass-cup",
    "title": "和对方握手",
    "aliases": [
     "握手",
@@ -210,6 +211,7 @@
   },
   {
    "id": "hand-item-to-someone",
+   "example": "handshake-pass-cup",
    "title": "把东西递给对方",
    "aliases": [
     "递东西",
@@ -421,6 +423,7 @@
   },
   {
    "id": "receive-item-from-someone",
+   "example": "handshake-pass-cup",
    "title": "接过对方递来的东西",
    "aliases": [
     "接东西",
@@ -1946,6 +1949,7 @@
   },
   {
    "id": "help-someone-up-from-ground",
+   "example": "pull-up-from-bench",
    "title": "把坐在地上的人拉起来",
    "aliases": [
     "扶起摔倒的人",
@@ -3332,6 +3336,898 @@
     "安慰：停 5 秒以上，手慢慢拍或抚背",
     "匆匆一抱：只用一只手臂，停不到 1 秒"
    ]
+  },
+  {
+   "id": "dance-two-eights",
+   "title": "跟着音乐跳两个八拍",
+   "aliases": [
+    "跳舞",
+    "跳一段舞",
+    "街舞",
+    "舞蹈",
+    "dance",
+    "dance phrase",
+    "dance to music",
+    "dance two eights"
+   ],
+   "types": [
+    "loop"
+   ],
+   "frames": 241,
+   "needs": [
+    "知道音乐的速度，或先用 motion_listen 读出拍子",
+    "平整的地面，左右各留 1.2 m",
+    "双手空着"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "第 1 拍：顶右胯，两臂甩向左",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.09,
+      0.98,
+      0
+     ],
+     "role": "start",
+     "purpose": "重音要停死，写 accent 和 holdFrames"
+    },
+    {
+     "frame": 15,
+     "name": "第 2 拍：顶左胯，镜像",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.09,
+      0.98,
+      0
+     ],
+     "role": "peak",
+     "purpose": "用 like 和 mirror 取回，不重抄"
+    },
+    {
+     "frame": 30,
+     "name": "第 3 拍：小顶右胯，手扶腰",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.1,
+      0.975,
+      0
+     ],
+     "role": "breakdown",
+     "purpose": "双倍速，& 上再顶左"
+    },
+    {
+     "frame": 45,
+     "name": "第 4 拍：大顶右胯，停",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.115,
+      0.982,
+      0
+     ],
+     "role": "hold",
+     "purpose": "一段里最大的胯"
+    },
+    {
+     "frame": 60,
+     "name": "第 5 拍：右肩顶出，胯不动",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.975,
+      0
+     ],
+     "role": "peak",
+     "purpose": "只动 shoulders 和一点扭转"
+    },
+    {
+     "frame": 75,
+     "name": "第 6 拍：右肩再顶一次，更大",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.975,
+      0
+     ],
+     "role": "peak",
+     "purpose": "拍间左肩顶一次"
+    },
+    {
+     "frame": 90,
+     "name": "第 7 拍：沉下去，向左蓄力",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.07,
+      0.8,
+      0
+     ],
+     "role": "anticipation",
+     "purpose": "骨盆降到 0.80，给定点让出高度"
+    },
+    {
+     "frame": 105,
+     "name": "第 8 拍：定点，右臂斜上，挺胸",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.09,
+      0.99,
+      0
+     ],
+     "role": "peak",
+     "purpose": "accent 1，停 7 到 9 帧"
+    },
+    {
+     "frame": 120,
+     "name": "第二段第 1 拍：右脚横开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.3,
+      0.945,
+      0
+     ],
+     "role": "release",
+     "purpose": "手臂从高处扫下来"
+    },
+    {
+     "frame": 128,
+     "name": "左脚从后面过去",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.5,
+      0.985,
+      0
+     ],
+     "role": "breakdown"
+    },
+    {
+     "frame": 135,
+     "name": "第 2 拍：左脚交叉到后面",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.68,
+      0.955,
+      0
+     ],
+     "role": "contact",
+     "purpose": "脚分开走，不穿腿"
+    },
+    {
+     "frame": 143,
+     "name": "右脚离地打开",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      -0.84,
+      0.98,
+      0
+     ],
+     "role": "breakdown"
+    },
+    {
+     "frame": 150,
+     "name": "第 3 拍：右脚再开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.99,
+      0.955,
+      0
+     ],
+     "role": "contact"
+    },
+    {
+     "frame": 157,
+     "name": "左脚收过来",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -1.1,
+      0.975,
+      0
+     ],
+     "role": "breakdown"
+    },
+    {
+     "frame": 165,
+     "name": "第 4 拍：左脚点地，向右蓄力",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -1.17,
+      0.95,
+      0
+     ],
+     "role": "anticipation",
+     "purpose": "转之前先往反方向拧",
+     "yawDegrees": -24
+    },
+    {
+     "frame": 173,
+     "name": "左脚外开，带着身体转",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.98,
+      0.955,
+      0
+     ],
+     "role": "breakdown",
+     "purpose": "头先看要去的方向",
+     "yawDegrees": 30
+    },
+    {
+     "frame": 180,
+     "name": "第 5 拍：左脚外开落地，转到一半",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.64,
+      0.965,
+      0
+     ],
+     "role": "breakdown",
+     "purpose": "头还留在前方",
+     "yawDegrees": 100
+    },
+    {
+     "frame": 185,
+     "name": "右腿绕过来",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      -0.49,
+      0.98,
+      0
+     ],
+     "role": "breakdown",
+     "yawDegrees": 170
+    },
+    {
+     "frame": 190,
+     "name": "右脚落地，头甩回前方",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.26,
+      0.98,
+      0
+     ],
+     "role": "contact",
+     "yawDegrees": 240
+    },
+    {
+     "frame": 195,
+     "name": "第 6 拍：回到正面，两臂打开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.955,
+      0
+     ],
+     "role": "settle",
+     "purpose": "三步转完，第三只脚晚 5 帧",
+     "yawDegrees": 310
+    },
+    {
+     "frame": 200,
+     "name": "右脚落稳，手臂还在飘",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.962,
+      0
+     ],
+     "role": "settle",
+     "purpose": "停得比脚晚",
+     "yawDegrees": 361
+    },
+    {
+     "frame": 210,
+     "name": "第 7 拍：沉下去，手收到身前",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.8,
+      0
+     ],
+     "role": "anticipation",
+     "purpose": "和定点拉开高度差",
+     "yawDegrees": 360
+    },
+    {
+     "frame": 225,
+     "name": "第 8 拍：定点，两臂炸开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.06,
+      0.992,
+      0
+     ],
+     "role": "peak",
+     "purpose": "accent 1，停 5 帧",
+     "yawDegrees": 366
+    },
+    {
+     "frame": 240,
+     "name": "回到第 1 拍的姿态",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.09,
+      0.98,
+      0
+     ],
+     "role": "end",
+     "purpose": "写 like 第一个姿态，再交给 motion_loop",
+     "yawDegrees": 352
+    }
+   ],
+   "after": "回到开头的姿态，可以循环",
+   "mistakes": [
+    "每一拍都一样重，没有定点",
+    "姿态之间直线滑过去，没有下沉",
+    "用整个上身的扭转代替肩部动作",
+    "转的时候两腿交叉或一只脚钉在地上拧"
+   ],
+   "variants": [
+    "速度换了只改 tempo.bpm，姿态不动",
+    "只要八拍：到第 8 拍定点后回到第 1 拍",
+    "更卡通：加 style exaggerated 0.5"
+   ],
+   "example": "dance-two-eights"
+  },
+  {
+   "id": "present-and-count",
+   "title": "对着听众讲话，数着手指说三点",
+   "aliases": [
+    "演讲",
+    "讲解",
+    "主持",
+    "对着镜头说话",
+    "present to an audience",
+    "give a speech",
+    "presenter",
+    "count on fingers"
+   ],
+   "types": [
+    "everyday",
+    "functional"
+   ],
+   "frames": 210,
+   "needs": [
+    "每个词的起止时间，来自语音工具，或自己估",
+    "站在听众正前方，双手空着",
+    "听众眼睛的高度和方向"
+   ],
+   "objects": [],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "站好，双手轻轻合在身前，看听众",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      1.0,
+      0
+     ],
+     "role": "start",
+     "purpose": "开口前吸一口气"
+    },
+    {
+     "frame": 13,
+     "name": "手分开，抬头",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      1.0,
+      0
+     ],
+     "role": "anticipation",
+     "purpose": "准备动作往反方向走一点"
+    },
+    {
+     "frame": 22,
+     "name": "欢迎：两臂打开，掌心向上",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.995,
+      0.02
+     ],
+     "role": "peak",
+     "purpose": "手势停在重读的元音上"
+    },
+    {
+     "frame": 46,
+     "name": "手收回，重心换到左腿",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.05,
+      0.99,
+      0
+     ],
+     "role": "release",
+     "purpose": "一句说完再换"
+    },
+    {
+     "frame": 62,
+     "name": "说到自己：手到胸口",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.05,
+      0.99,
+      0
+     ],
+     "role": "contact",
+     "purpose": "一个手势只说一件事"
+    },
+    {
+     "frame": 77,
+     "name": "右手抬起，手指还没张开",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.99,
+      0
+     ],
+     "role": "anticipation"
+    },
+    {
+     "frame": 87,
+     "name": "三点：三根手指举到肩前，掌心朝听众",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0.02
+     ],
+     "role": "peak",
+     "purpose": "手指先到位再停"
+    },
+    {
+     "frame": 119,
+     "name": "手往里收，准备划出去",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      0
+     ],
+     "role": "anticipation"
+    },
+    {
+     "frame": 126,
+     "name": "第一点：食指，另一只手划过去表示快",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.03,
+      0.985,
+      0.02
+     ],
+     "role": "peak",
+     "purpose": "数数的手推一下"
+    },
+    {
+     "frame": 142,
+     "name": "手心向上托起来",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.02,
+      0.99,
+      0
+     ],
+     "role": "anticipation",
+     "purpose": "重的东西先接住"
+    },
+    {
+     "frame": 151,
+     "name": "第二点：两指，另一只手往下沉表示重",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.03,
+      0.95,
+      0.02
+     ],
+     "role": "peak",
+     "purpose": "膝盖跟着沉一点"
+    },
+    {
+     "frame": 178,
+     "name": "第三点：三指",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.99,
+      0.02
+     ],
+     "role": "peak"
+    },
+    {
+     "frame": 205,
+     "name": "双手回到身前，看着听众等反应",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.03,
+      0.995,
+      0
+     ],
+     "role": "end",
+     "purpose": "说完不要马上动"
+    }
+   ],
+   "after": "双手合在身前，看着听众",
+   "mistakes": [
+    "每个词都做手势",
+    "手举在腰间数，看不见",
+    "手势比词慢半拍",
+    "从头到尾两脚踩平不动"
+   ],
+   "variants": [
+    "最省事：一个站姿加 speech.words 和 speech.gestures 0.8，其余由引擎补",
+    "只对一个人说：speech.listeners 写一个位置",
+    "坐着说：姿态写 pose 的 preset seated，support 写 pelvis@seat，手势小一半"
+   ],
+   "example": "present-three-things"
+  },
+  {
+   "id": "read-bad-news-at-desk",
+   "title": "坐在桌前读信，得知坏消息",
+   "aliases": [
+    "读信",
+    "看信",
+    "收到坏消息",
+    "揉掉信纸",
+    "read a letter",
+    "read bad news",
+    "crumple a letter"
+   ],
+   "types": [
+    "everyday"
+   ],
+   "frames": 360,
+   "needs": [
+    "桌面高 0.70 m，椅面高 0.45 m，膝盖在桌下",
+    "信纸一开始在两手里",
+    "光靠身体就要读懂情绪，不靠脸"
+   ],
+   "objects": [
+    {
+     "name": "letter",
+     "size": "0.21 x 0.30 m",
+     "height": "胸前 0.93 m"
+    },
+    {
+     "name": "chair",
+     "size": "0.45 x 0.45 m",
+     "height": "0.45 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "两手拿信，平静地读",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.545,
+      -0.24
+     ],
+     "role": "start",
+     "purpose": "头慢慢左右扫行",
+     "contacts": [
+      "left-hand@letter",
+      "right-hand@letter"
+     ]
+    },
+    {
+     "frame": 68,
+     "name": "又看那一行：身体凑近，信拿近",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.545,
+      -0.24
+     ],
+     "role": "anticipation",
+     "purpose": "动作变慢就是在想",
+     "contacts": [
+      "left-hand@letter",
+      "right-hand@letter"
+     ]
+    },
+    {
+     "frame": 93,
+     "name": "吸一口气，头和胸往后弹开，肩抬起",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.55,
+      -0.27
+     ],
+     "role": "peak",
+     "purpose": "快，accent 0.5",
+     "contacts": [
+      "left-hand@letter",
+      "right-hand@letter"
+     ]
+    },
+    {
+     "frame": 116,
+     "name": "屏住，只有信慢慢低下去",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.551,
+      -0.272
+     ],
+     "role": "hold",
+     "purpose": "停住 0.8 秒",
+     "contacts": [
+      "left-hand@letter",
+      "right-hand@letter"
+     ]
+    },
+    {
+     "frame": 156,
+     "name": "气吐掉，背塌下来，肩往前垂，信放到桌上",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.525,
+      -0.25
+     ],
+     "role": "settle",
+     "purpose": "骨盆后倾，躯干弯，头最后",
+     "contacts": [
+      "left-hand@letter"
+     ]
+    },
+    {
+     "frame": 188,
+     "name": "一只手撑住额头，再沉一点",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.52,
+      -0.24
+     ],
+     "role": "hold",
+     "purpose": "手找到额头，不是头撞手",
+     "contacts": [
+      "left-hand@letter"
+     ]
+    },
+    {
+     "frame": 212,
+     "name": "突然两手把信揉成一团",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.55,
+      -0.21
+     ],
+     "role": "peak",
+     "purpose": "前面越慢，这里越快",
+     "contacts": [
+      "left-hand@letter",
+      "right-hand@letter"
+     ]
+    },
+    {
+     "frame": 244,
+     "name": "手伸到旁边要扔，停住",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.03,
+      0.54,
+      -0.24
+     ],
+     "role": "breakdown",
+     "purpose": "眼睛先看要扔的地方",
+     "contacts": [
+      "right-hand@letter"
+     ]
+    },
+    {
+     "frame": 272,
+     "name": "没有松手，头先回来看拳头",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      -0.03,
+      0.54,
+      -0.24
+     ],
+     "role": "hold",
+     "purpose": "决定改变，视线先变",
+     "contacts": [
+      "right-hand@letter"
+     ]
+    },
+    {
+     "frame": 326,
+     "name": "把纸团放回桌上，小心拉开",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.535,
+      -0.23
+     ],
+     "role": "release",
+     "purpose": "动作很轻，和揉的时候相反",
+     "contacts": [
+      "right-hand@letter"
+     ]
+    },
+    {
+     "frame": 356,
+     "name": "一只手慢慢抚平，头歪过来再读",
+     "support": [
+      "pelvis@chair",
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.533,
+      -0.225
+     ],
+     "role": "end",
+     "contacts": [
+      "left-hand@letter"
+     ]
+    }
+   ],
+   "after": "坐在桌前，信摊在桌上，一只手按着",
+   "mistakes": [
+    "得知消息和垮下去连在一起，没有停",
+    "只低头，背和肩不动",
+    "每个动作一样快",
+    "手肘穿过桌面：手放桌上时 swivelDegrees 加到 30 以上"
+   ],
+   "variants": [
+    "换成好消息：吸气后往上长，肩打开，手停在空中",
+    "更克制：不揉，只把信对折放回去",
+    "加 style tired 0.4，像是早就料到"
+   ],
+   "example": "read-bad-news"
   }
  ]
 }

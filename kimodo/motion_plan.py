@@ -4,6 +4,9 @@ import math
 import re
 from pathlib import Path
 
+from motion_kit import PLACE
+import motion_timeline
+
 VERSION = "ruyi.motion.plan.v1"
 FPS = 30
 PARTS = ("left-foot", "right-foot", "left-hand", "right-hand", "pelvis")
@@ -13,7 +16,7 @@ ROLES = ("start", "anticipation", "breakdown", "contact", "peak", "release", "se
 GUIDE = Path(__file__).with_name("guide")
 TOPICS = ("common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",
           "impact-sense", "social-sense", "terrain-sense", "method", "performance", "pose-design", "keyframing",
-          "timing", "contact", "joints", "natural", "character", "everyday", "props", "burst", "vehicle", "multi",
+          "timing", "music", "speech", "contact", "joints", "natural", "style", "character", "everyday", "props", "burst", "vehicle", "kits", "multi", "together",
           "acceptance", "review", "video", "engine", "assets", "delivery")
 _SIDE_STEP = re.compile(r"侧步|横移|横步|侧移|侧身|strafe|side[- ]?step|shuffle", re.I)
 _STRADDLE = re.compile(r"horse|saddle|stirrup|bike|bicycle|motor|scooter|pony|donkey|camel")
@@ -24,26 +27,32 @@ SPEED = dict(walk=2.5, run=10., jump=10., turn=3., slide=10., fall=15., ride=60.
 # Starting values for one adult between two consecutive key poses.
 TRAVEL_METRES, HEIGHT_METRES, TURN_DEGREES = .6, .45, 75.
 LIMB_METRES, SHORT_SHARE, REGRIP_FRAMES = .9, .6, 10
+ROLL_METRES = .08                              # height of a foot that is still landing or already leaving
 CHANGE_MIN_FRAMES, CONTACT_LEAD_FRAMES, GAP_FRAMES = 6, 4, 60
+REACH_SPEED = 5.                               # metres per second of a hand that reaches fast
 _NUMBER = dict(type="number", minimum=-10000, maximum=10000)
 _POINT = dict(type="array", minItems=3, maxItems=3, items=_NUMBER)
 _TEXT = dict(type="string", minLength=1, maxLength=160)
 _YAW = dict(type="number", minimum=-720, maximum=720)
 # One pose list serves both tools. The planner reads the body, the rest passes through.
-_REQUEST = ("base", "objects", "obstacles", "contacts", "ballistic", "offsets", "layers", "groundMetres", "blender", "unreal",
-            "rootMotion", "characterScale")
-_AUTHORED = ("pose", "spine", "head", "leftHand", "rightHand", "leftFoot", "rightFoot")
+_REQUEST = ("base", "kits", "objects", "obstacles", "contacts", "ballistic", "offsets", "layers", "groundMetres", "blender", "unreal", "glb",
+            "rootMotion", "characterScale", "flow", "style", "tempo", "speech", "chains", "face")
+_MUSIC = re.compile(r"danc|music|beat|rhythm|\bbpm\b|choreo|舞|音乐|节拍|踩拍|卡点", re.I)
+_VOICE = re.compile(r"speech|speak|\btalk|present(s|er|ing)?\b|lecture|narrat|says? |演讲|说话|讲解|主持|台词|口播", re.I)
+_AUTHORED = ("pose", "spine", "head", "shoulders", "leftHand", "rightHand", "leftFoot", "rightFoot")
+_PASSED = ("hit",)                            # Of any shape: motion_keyframe checks them.
 SCHEMA = dict(
     action=dict(type="string", minLength=1, maxLength=600, description="The action in one sentence, or the id of the "
                 "recipe you used. Compares the timing."),
-    frames=dict(type="integer", minimum=2, maximum=900, description="Total length at 30 fps."),
+    frames=dict(type="integer", minimum=2, maximum=motion_timeline.MAX_FRAMES, description="Total length at 30 fps."),
     **{k: dict(description="Belongs to motion_keyframe and is not checked here, so one request serves both.") for k in _REQUEST},
     types=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
                description="Every kind this action has. Their acceptance checks are merged."),
-    poses=dict(type="array", minItems=1, maxItems=64, description="Key poses in time order, at most 64, planned before making "
+    poses=dict(type="array", minItems=1, maxItems=160, description="Key poses in time order, at most 160, planned before making "
                "anything. Include the poses in between, not only first and last.",
-               items=dict(type="object", additionalProperties=False, required=["frame", "name", "support"], properties=dict(
-                   frame=dict(type="integer", minimum=0, maximum=899, description="From 0 to frames-1."), name=dict(_TEXT),
+               items=dict(type="object", additionalProperties=False, properties=dict(
+                   frame=dict(type="integer", minimum=0, maximum=motion_timeline.MAX_FRAMES-1, description="From 0 to frames-1. Or beat, count or word, as in motion_keyframe."), name=dict(_TEXT),
+                   **{key: {k: v for k, v in row.items() if k != "description"} for key, row in motion_timeline.PLACE.items()},
                    support=dict(type="array", maxItems=5, uniqueItems=True,
                                 items=dict(type="string", pattern="^"+_PLACE.pattern+"$"),
                                 description="What carries the body, with the place: left-foot@ground, pelvis@seat, "
@@ -52,10 +61,10 @@ SCHEMA = dict(
                                  items=dict(type="string", pattern="^(left|right)-(hand|foot)@[a-z0-9][a-z0-9_-]{0,31}$"),
                                  description="Holding, touching or hitting without carrying the body: "
                                              "left-hand@door, right-foot@door for a kick."),
-                   pelvis=dict(anyOf=[_POINT, dict(type="object", required=["position"],
-                                                   properties=dict(position=_POINT, yawDegrees=_YAW))],
+                   pelvis=dict(anyOf=[_POINT, dict(type="object", properties=dict(position=PLACE, yawDegrees=_YAW))],
                                description="World metres, Y up: [x,y,z], or the pelvis object of motion_keyframe."),
                    **{k: dict(type="object", description="As in motion_keyframe. Returned unchanged.") for k in _AUTHORED},
+                   **{k: dict(description="As in motion_keyframe. Returned unchanged.") for k in _PASSED},
                    ease=dict(type="string", maxLength=20),
                    yawDegrees=_YAW,
                    move=dict(type="string", enum=list(MOVES),
@@ -64,7 +73,7 @@ SCHEMA = dict(
                    steps=dict(type="integer", minimum=1, maximum=24, description="As in motion_keyframe: exactly this many footfalls. Returned unchanged."),
                    role=dict(type="string", enum=list(ROLES)), purpose=dict(_TEXT, maxLength=400)))))
 GUIDE_SCHEMA = dict(example=dict(type="string", minLength=1, maxLength=80, description="Name in a recipe's `example`: a "
-                                 "complete motion_keyframe request to adapt. \"list\" names them all."),
+                                 "complete motion_keyframe request to adapt, or one of motion_scene where its `tool` says so. \"list\" names them all."),
                     actions=dict(type="array", minItems=1, maxItems=12, uniqueItems=True,
                                  items=dict(type="string", minLength=1, maxLength=600),
                                  description="Action sentences or recipe ids. Returns editable key-pose recipes for the first 2, the most important first."),
@@ -110,13 +119,15 @@ def _plain(pose):
     pelvis = pose.get("pelvis")
     if not isinstance(pelvis, dict):
         return pose
+    if "position" not in pelvis:
+        return {k: v for k, v in pose.items() if k != "pelvis"}
     return dict(pose, pelvis=pelvis["position"], **(
         {"yawDegrees": pelvis["yawDegrees"]} if "yawDegrees" in pelvis and "yawDegrees" not in pose else {}))
 
 
 def _authored(pose):
     """The same pose as motion_keyframe takes it."""
-    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, "ease", "move", "steps", "role", "purpose") if k in pose}
+    row = {k: pose[k] for k in ("frame", "name", "support", *_AUTHORED, *_PASSED, "ease", "accent", "move", "steps", "role", "purpose") if k in pose}
     if "pelvis" in pose:
         body = pose["pelvis"] if isinstance(pose["pelvis"], dict) else {"position": pose["pelvis"]}
         row["pelvis"] = dict(body, **({"yawDegrees": pose["yawDegrees"]} if "yawDegrees" in pose else {}))
@@ -162,13 +173,45 @@ def _onward(b, c):
     return way >= .1 or abs(c.get("yawDegrees", 0)-b.get("yawDegrees", c.get("yawDegrees", 0))) >= 20
 
 
-def _pair(a, b, onward=False, flies=False, based=False):
+def _rolls(a, b, part, before, after):
+    """Is this only the heel that lands before the sole, or that leaves before the toes? Then the foot is just above the floor in one of the two."""
+    if not part.endswith("foot") or (part in before) == (part in after):
+        return False
+    spec = (b if part in before else a).get(part.split("-")[0]+"Foot")
+    return isinstance(spec, dict) and isinstance(spec.get("position"), list) and spec["position"][1] <= ROLL_METRES
+
+
+def _numbers(place):
+    return place if isinstance(place, list) and len(place) == 3 and all(isinstance(v, (int, float)) for v in place) else None
+
+
+def _lead(poses, i, part):
+    """Frames that a limb has had to come to pose i: a foot since it last stood somewhere, a hand also since a pose last said where it is.
+    A pose that has the hand on its way there already, at a speed that people reach with, is part of the reach."""
+    limb = part.split("-")[0]+"Hand" if part.endswith("hand") else None
+    goal = poses[i].get(limb) or {}
+    for pose in reversed(poses[:i]):
+        span, spec = poses[i]["frame"]-pose["frame"], pose.get(limb) or {}
+        if part in _sets(pose):
+            return span
+        if spec:
+            one, two = (_numbers(row.get("position")) for row in (spec, goal))
+            under_way = spec.get("hover") and spec.get("anchor") == goal.get("anchor") or one and two and (
+                spec.get("space", "world") == goal.get("space", "world") and math.dist(one, two)*FPS/span <= REACH_SPEED)
+            if not under_way:
+                return span
+    return poses[i]["frame"]-poses[0]["frame"]
+
+
+def _pair(a, b, onward=False, flies=False, based=False, lead=None):
     """Missing poses between two consecutive key poses. onward tells whether the body travels on after the second, flies
-    whether a ballistic window lies between them, based whether they edit a clip that may walk by itself."""
+    whether a ballistic window lies between them, based whether they edit a clip that may walk by itself, lead how many frames
+    a hand or foot has had to come to the second."""
     before, after, span, found = _sets(a), _sets(b), b["frame"]-a["frame"], []
     move = a.get("move")
     travels = move in ("walk", "run", "slide", "ride")
-    airborne = move in ("jump", "fall") or not a["support"] or not b["support"]
+    # A flight that the request names itself needs no second word for it.
+    airborne = move in ("jump", "fall") or not a["support"] or not b["support"] or flies
     held, next_held = _supports(a), _supports(b)
     changed = [p for p in PARTS if (p in held or p in next_held) and before.get(p) != after.get(p)]
 
@@ -189,8 +232,11 @@ def _pair(a, b, onward=False, flies=False, based=False):
             {p for p in held if before[p] == after.get(p)} & next_held):
         add("no_support_left", "Nothing carries the body while this support moves.",
             "Add a pose where the weight is already on the support that stays.")
-    if changed and span < CHANGE_MIN_FRAMES and not airborne:
-        add("too_fast", f"A support changes within {span} frames.",
+    lead = lead or (lambda part: span)
+    # Lifting off or being let go takes no time of its own, and what comes down may have set out poses ago. A step takes its time from place to place.
+    quick = [(lead(p) if p.endswith("foot") and p not in before else span, p) for p in changed if p in after and p != "pelvis" and (p in before or p.endswith("foot")) and not _rolls(a, b, p, before, after)]
+    if quick and min(quick)[0] < CHANGE_MIN_FRAMES and not airborne:
+        add("too_fast", f"{min(quick)[1]} goes to its next place within {min(quick)[0]} frames.",
             f"Leave at least {CHANGE_MIN_FRAMES} frames, or mark it as a jump or fall.", must=False)
     if a.get("pelvis") and b.get("pelvis"):
         d = [y-x for x, y in zip(a["pelvis"], b["pelvis"])]
@@ -235,8 +281,8 @@ def _pair(a, b, onward=False, flies=False, based=False):
         if part in before:
             add("contact_switch", f"{part} goes from {before[part]} straight to {after[part]}.",
                 f"Add a pose where {part} has let go and is on its way.", must=span < REGRIP_FRAMES)
-        elif span < CONTACT_LEAD_FRAMES:
-            add("contact_lead", f"{part} reaches {after[part]} in {span} frames.",
+        elif lead(part) < CONTACT_LEAD_FRAMES:
+            add("contact_lead", f"{part} reaches {after[part]} in {lead(part)} frames.",
                 f"Plan the reach at least {CONTACT_LEAD_FRAMES} frames earlier.", must=False)
     if span > GAP_FRAMES and not travels and (changed or touched):
         add("long_gap", f"{span/FPS:.1f} s without a key pose although contacts change.",
@@ -523,9 +569,16 @@ def _types(args, poses):
     return found
 
 
-def _method(args, poses, gaps):
+def _method(args, poses, gaps, models=True):
+    """Which tools. models: is a text model there at all?"""
     objects = sorted({place for p in poses for place in _sets(p).values() if place != "ground"})
     steps = {p.get("move") for p in poses} & {"walk", "run", "turn", "jump"}
+    if "kits" in args or not models:
+        why = "The places of a kit are exact, and a text model would take the hands and feet off them." if "kits" in args else (
+              ("Exact places matter: " + ", ".join(objects) + ". " if objects else "") + "No text model is installed here, so key poses make the whole motion.")
+        return dict(use="keys", objects=objects, why=why,
+                    steps=["motion_keyframe with these poses", "read result.keys.interaction and change what worst names", "kimodo_review with views or problems"]
+                    + (["motion_fit takes the finished performance to other kits"] if "kits" in args else []))
     if objects:
         return dict(use="hybrid", objects=objects, why="Exact places matter: " + ", ".join(objects) + ".",
                     steps=["motion_keyframe with these poses", "look at the preview of the poses",
@@ -542,6 +595,12 @@ def _read(args, poses, method, gaps=()):
     """At most three guide topics, most specific first."""
     types, objects = args.get("types", ()), set(method["objects"])
     wanted = ["vehicle"] if objects & _VEHICLE else []
+    if "kits" in args:
+        import motion_kits
+        kinds = {motion_kits.PRESETS[row["preset"]]["kind"] for row in args["kits"] if isinstance(row, dict) and row.get("preset") in motion_kits.PRESETS}
+        wanted = ["vehicle"]*("vehicle" in kinds)+["kits"]
+    wanted += ["music"] if "tempo" in args or _MUSIC.search(args.get("action", "")) else []
+    wanted += ["speech"] if "speech" in args or _VOICE.search(args.get("action", "")) else []
     wanted += [t for t in ("burst", "multi") if t in types or t == "burst" and any(g["kind"] == "stiff_jump" for g in gaps)]
     if method["use"] != "text":
         wanted.append("keyframing")
@@ -586,15 +645,29 @@ def guide(args):
                 topics=[dict(topic=t, title=d["title"], when=d["when"]) for t, d in rows.items()])
 
 
-def plan(args):
-    """Deterministic advice. An empty list means complete enough to block out, never that it will look good."""
+def _placed(args):
+    """The poses with numbers where they name places of a kit. The answer still gives them back as they were written."""
+    if "kits" not in args:
+        return args["poses"]
+    import motion_kit
+    rows = [dict(row, **({"pelvis": dict(position=row["pelvis"])} if isinstance(row.get("pelvis"), list) else {})) for row in args["poses"]]
+    plain = {row["frame"]: row for row in motion_kit.poses(dict(args, poses=rows), motion_kit.Scene(args))[0]}
+    return [dict(row, **{key: plain[row["frame"]][key] for key in ("pelvis", "leftFoot", "rightFoot") if key in row and key in plain[row["frame"]]})
+            for row in args["poses"]]
+
+
+def plan(args, models=True):
+    """Deterministic advice. An empty list means complete enough to block out, never that it will look good. models: is a text model installed?"""
     given = args["poses"]
-    poses = [_plain(p) for p in given]
+    for i, pose in enumerate(given):
+        if gone := [key for key in ("frame", "name", "support") if key not in pose]:
+            raise ValueError(f"poses[{i}]: {', '.join(gone)} is missing.")
+    poses = [_plain(p) for p in _placed(args)]
     args = dict(args, poses=poses)
     validate(args)
     gaps = [row for i, (a, b) in enumerate(zip(poses, poses[1:])) for row in _pair(
         a, b, i+2 < len(poses) and _onward(b, poses[i+2]), any(
-            f["startFrame"] < b["frame"] and a["frame"] < f["endFrame"] for f in _flights(args)), "base" in args)]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_footsteps(args, poses)+_types(args, poses)+_jumps(args, poses)+_even(args, poses)+_half_squat([dict(p, pelvis=[v/args.get("characterScale", 1.) for v in p["pelvis"]]) if "pelvis" in p else p for p in poses])
+            f["startFrame"] < b["frame"] and a["frame"] < f["endFrame"] for f in _flights(args)), "base" in args, lambda part, i=i: _lead(poses, i+1, part))]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_footsteps(args, poses)+_types(args, poses)+_jumps(args, poses)+([] if "tempo" in args or "speech" in args else _even(args, poses))+_half_squat([dict(p, pelvis=[v/args.get("characterScale", 1.) for v in p["pelvis"]]) if "pelvis" in p else p for p in poses])
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))
@@ -606,7 +679,7 @@ def plan(args):
                          why=f"{span/FPS:.1f} s in total. People take about {known[0]['frames']/FPS:.1f} s for: {known[0]['title']}.",
                          do="Give the slow parts their time, or say that it is hurried on purpose."))
     must = sum(row["must"] for row in gaps)
-    method, holds = _method(args, poses, gaps), _windows(poses)
+    method, holds = _method(args, poses, gaps, models), _windows(poses)
     walks = any(p.get("move") in ("walk", "turn") for p in poses)
     return dict(schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
                 recipes=[dict(id=r["id"], title=r["title"], frames=r["frames"]) for r in known],

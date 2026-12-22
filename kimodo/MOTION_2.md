@@ -16,10 +16,16 @@
 - 候选的 `generationFingerprint` 是 `meta.json` 中 `generationConfig` 的 SHA-256。数据按 JSON 键排序、无额外空白，用 UTF-8 编码。参与计算的字段有包版本、模型及锁定修订、实际设备、编码器、批次与样本位置、种子、分段帧数、扩散参数、几何约束摘要，以及局部修订时的源摘要与编辑参数。提示原文和文件路径不进入指纹。核对完整输入还需另行检查提示、来源回执和输入文件。相同配置不能证明结果逐位相同，仍以主件摘要确认身份。
 - 每个新代理和视频预览记录 `sourceSha256`。对 NPZ 记录 `sourceStart`、`sourceEnd`、`sourceFps` 和 `frameAligned`。帧号从 0 开始且右端不包含。重采样时源范围包含参与插值的原帧。只有匹配主动作摘要、候选和帧范围且 `frameAligned=true` 时，才可将预览帧号加 `sourceStart` 映射到主动作。15 点预览无法校验手指和扭转。前 8 秒的自动预览无法证明更长片段均已检查。
 - `kimodo_review` 可从最多 9600 帧的 NPZ 中提取一段最多 240 帧的预览。用秒指定 `start` 和 `seconds`，如 `"start":122.1,"seconds":0.4`。长源仅向渲染器传递所需窗口及插值邻帧，原件摘要和绝对帧号保持不变。
-- `kimodo_review` 在 `review.mp4` 旁边写 `sheet.png`，作业回执把它列为 `preview` 角色的图片件。它是给看不了视频的 Agent 用的：从片中均匀取 12 格，每格左半是骨架，右半是身体，格上印着源片帧号。帧号从 0 开始，按 30 帧每秒（`sourceFps`）计，长源仍用原始帧号。整张图宽不超过 1600 像素。`result.sheet` 列出 `frames`（各格的源帧号）、`width` 和 `height`。
+- `kimodo_review` 在 `review.mp4` 旁边写 `sheet.png`，作业回执把它列为 `preview` 角色的图片件。它是给看不了视频的 Agent 用的：从片中均匀取 12 格，格上印着源片帧号。帧号从 0 开始，按 30 帧每秒（`sourceFps`）计，长源仍用原始帧号。整张图宽不超过 1600 像素。`result.sheet` 列出 `frames`（各格的源帧号）、`width` 和 `height`。
+- 整片同样用真实皮肤和物件画：左右两半是两个方向的同一帧，默认左半侧面、右半斜前。`sheet.png` 从片中均匀取 12 帧，每帧两格，格上印源帧号和视角名。机器人、没有关节旋转的文件，或传了 `rig` 时，用原来的 15 点人偶画。
+- **带物件的动作看静帧。** 传 `views`（最多 6 个）或 `"problems":true`，作业不出整片，只在几十秒内画 `views.png`、`problems.png`，都列为 `preview` 图片件。人体是标准骨架的真实皮肤，左肢蓝、右肢橙；`obstacles` 按真实形状画，挡住身体时变透明；陷得太深的皮肤标红并画圈，只碰到表面的（6 毫米以内）标绿，在里面但检查放行的标紫，例如坐垫被压下去的一点。整片和它的 `sheet.png` 用同一套颜色和同一份检查结果；检查没能做时图例会写明 NOT CHECKED。每个视角一行，每帧一列，宽高都不超过 1600 像素。只接受带关节旋转的人体 NPZ，总数最多 36 格，2 个视角各 6 帧最清楚。
+  - 视角：`front`（斜前）、`side`、`back`、`top`（俯视，地上黄色是门扫过的范围，上为 +Z，左为 +X）、`follow`（跟着朝向转）、`opening`（从外面看门洞或窗洞）、`inside`（从车里、屋里往外看）、`section`（侧剖，比骨盆中线近的物件切掉，看头与车顶、大腿与方向盘、背与椅背）、`left-hand`、`right-hand`、`left-foot`、`right-foot`、`head`（近景，手脚带前后各 12 帧的轨迹线）。
+  - 也可以自己放相机：`{"target":"left-hand","yawDegrees":60,"pitchDegrees":20,"widthMetres":0.8}` 绕着部位看，或 `{"position":[2,1.6,1],"target":[0,1,0],"angleDegrees":45}`。`"cut":true` 切掉比目标近的物件，`"flat":true` 不要透视。
+  - `frames` 写要看的源帧（最多 16 个），不写时取 6 帧：关键姿态够 6 个就从中取，不够就均匀取。`problems.png` 把检查器认为最糟的最多 12 处各拍一格，从看得清的方向，画圈，下面一句话说明。加 `"film":true` 同时出整片。
+  - 场景来自同一作业：`motion_keyframe` 的 `obstacles` 和 `objects`，拼接和循环后写在 `objects.json` 里的也画。没有显卡时改用 CPU 画，每格约一秒。
 - 传 `frames`（最多 16 个源帧号）可让图上只放这些帧，例如解算报告点名要看的帧。图上按时间排列，重复的合并。帧率不是 30 时，每个帧号取最近的一帧，格上印的是那一帧的真实帧号。帧号不在片内会被拒绝，错误里写明可用范围，如 `Frame 100 is not in the film. It shows frames 0 to 69.`。检查在 Blender 启动之前，不耗渲染时间。
-- `view` 决定身体那一半从哪里看：`front` 是默认的四分之三正面，图与过去一样。`side` 从侧面，`back` 从背后，`top` 从头顶往下，画面上方是身体面朝的方向。`follow` 随骨盆朝向转，保持与正面同样的角度，朝向取约 0.8 秒平滑，所以转身时跟着转，每一步不摆动。每种视角的取景都包住全身和手里拿的东西。骨架那一半会换一个看不到的角度：前、后、顶、跟随时从侧面看，`side` 时从正面看。`view` 对视频源无效，视频沿用自己的机位。
-- 有 `objects` 的 key pose 动作，其物体原点现在画成菱形加一圈小环，在 15 点预览里更容易找到目标。
+- `view` 决定右半从哪里看，两半画的都是真实皮肤：`front` 是默认的四分之三正面。`side` 从侧面，`back` 从背后，`top` 从头顶往下，画面上方是身体面朝的方向。`follow` 随骨盆朝向转，保持与正面同样的角度，朝向取约 0.8 秒平滑，所以转身时跟着转，每一步不摆动。每种视角的取景都包住全身和手里拿的东西。左半自动换一个角度：右半是前、后、顶、跟随时，左半从侧面看；右半是 `side` 时，左半从正面看。`view` 对视频源无效，视频沿用自己的机位。
+- 没有写实心形状的 `objects`，在图和影片里画成一根细杆（有 `points` 时）或一个小球。只有 15 点人偶画才用菱形标出原点。
 - `peakPair`、`rotationPeakPair`、`contactPeakPair` 分别定位最大根位移、最大局部旋转和预测接触期间最大水平位移的相邻帧。无持续接触证据时最后一项为 null。帧号均对应原始主动作，在接缝或局部修订报告中仍可直接定位。
 - `contactPairs` 统计至少一个足部通道持续接触的相邻帧对，`contactChannelPairs` 统计所有接触通道的帧对之和。31 帧四通道全部着地时，分别为 30 和 120。1.2.0 生成指标里的 `contactPairs` 曾按通道计数，应以新字段是否存在区分。足接触由模型或速度、高度估算，需要在角色和实际地面上复查。
 - 旧编辑器包不支持 `editorVerifyOnly`。仅当该能力明确为真时可用 `verifyOnlyId` 恢复既有资产的回读，详见工程说明。
@@ -101,8 +107,8 @@
 | 字段 | 用法 |
 |---|---|
 | `ready` | `false` 时先补 `gaps` 中 `must` 为真的姿态，再规划一次。`true` 只表示可以开始摆姿态，不表示好看 |
-| `gaps` | 缺什么、在哪两个姿态之间、建议放在哪一帧。例如两个以上支撑同时改变、骨盆一次下降超过 0.4 米、没有计划步子却移动超过 0.6 米、手从一个把手直接跳到另一个把手 |
-| `method` | `text` 直接用短句生成；`keys` 手 K；`hybrid` 先手 K 关键姿态，再让模型补中间 |
+| `gaps` | 缺什么、在哪两个姿态之间、建议放在哪一帧。例如两个以上支撑同时改变、骨盆一次升高或下降超过 0.45 米、没有计划步子却移动超过 0.6 米、手从一个把手直接跳到另一个把手 |
+| `method` | `text` 直接用短句生成；`keys` 手 K；`hybrid` 先手 K 关键姿态，再让模型补中间。没装模型或写了 `kits` 时总是 `keys` |
 | `recipes` | 传了 `action` 时最接近的动作配方 |
 | `poses`、`contacts` | 可以原样交给 `motion_keyframe`。姿态里可以直接写 `leftHand`、`spine` 等手 K 字段，规划时不检查，原样带回。`contacts` 是手停在同一物体上的时段，只传 `objects` 里有的物体 |
 | `read` | 这次值得读的知识主题，最多三个，用 `motion_guide` 的 `topics` 取 |
@@ -116,7 +122,7 @@
 
 `motion_guide` 也是只读，立即返回：
 
-- `{"actions":["把箱子搬到架子上"]}` 返回最接近的动作配方，最多两句。配方是一份可直接改的关键姿态清单，带总时长、前提条件、物体尺寸、常见错误和结束状态。没有匹配时列出全部配方名。
+- `{"actions":["把箱子搬到架子上"]}` 返回最接近的动作配方，一次只回答前两句动作，每句最多两份。配方是一份可直接改的关键姿态清单，带总时长、前提条件、物体尺寸、常见错误和结束状态。没有匹配时列出全部配方名。
 - `{"topics":["contact","durations"]}` 返回知识主题，每次最多三个。不带参数时列出全部主题。`common-sense` 是人不用想就会做的事，`objects`、`body-facts`、`durations` 是常见尺寸、够得到的范围和动作时长。
 
 先取配方，再按场景改位置、左右、时长和姿态，然后用 `motion_plan` 检查。给 `motion_plan` 传 `action`（原话）时，它会拿最接近的配方比对总时长，明显太短会提醒。配方和数字都是一个成年人的起步值，标着“自己的判断”的没有查到来源。
@@ -162,7 +168,7 @@
 }
 ```
 
-轮询 `kimodo_status` 后查看 `result`、`rlink.analysis` 或任务中的 `analysis.json`。作业完成只代表报告生成成功。报告的 `status` 分为 `measured`（未设置检查）、`inconclusive`（证据不足）、`passed` 和 `failed`。`issues` 含超限指标、范围或目标帧。无地面坐标不能请求穿地判定。`profile` 给出预测起止支撑脚、平均水平速度、水平路径长度与转向角，便于本地动作检索。
+轮询 `kimodo_status` 后查看 `result`、`rlink.analysis` 或任务中的 `analysis.json`。作业完成只代表报告生成成功。报告的 `status` 分为 `measured`（未设置检查，也没有瞬移）、`inconclusive`（证据不足）、`passed` 和 `failed`。`issues` 含超限指标、范围或目标帧。无地面坐标不能请求穿地判定。`profile` 给出预测起止支撑脚、平均水平速度、水平路径长度与转向角，便于本地动作检索。
 
 安装目录中也可以通过 CLI 使用完全相同的工具参数和检查。将一份 JSON 对象写至标准输入。命令行示例适用于 PowerShell，输出含作业 ID 后可按 ID 续查。
 
@@ -755,7 +761,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 }
 ```
 
-完整的长动作不用从零写。`motion_guide {"example":"enter-driver-seat-car"}` 和 `exit-driver-seat-car` 返回开门上车、下车关门的整份请求，含会动的车门、障碍物和接触时段，已在 Godot 和 UE 5.9 的角色上看过画面。`climb-through-window` 是翻过腰高的窗台进屋，`get-on-bicycle` 是从左侧跨上自行车，`combat-roll-forward` 是前滚翻起身，`draw-sword-from-back` 是从背后拔剑、双手劈砍。改位置和尺寸即可套用，先后顺序和快慢尽量保留，每个姿态的 `support`、`move` 和收尾的走开也照样带上：漏写 `pelvis@seat`，正常的坐姿会被当成插进座椅。配方里有 `example` 字段的都有这样的范例。
+完整的长动作不用从零写。`motion_guide {"example":"enter-driver-seat-car"}` 和 `exit-driver-seat-car` 返回开门上车、下车关门的整份请求，写在车的地点上，换车只改 `kits`。`car-full-cycle` 从走过来到关门走开连成一条，`enter-low-car-sit-first`、`exit-low-car-both-feet`、`car-full-cycle-low`、`enter-tight-gap`、`enter-high-car-climb-in`、`exit-high-car-climb-down`、`car-full-cycle-high` 是低车、窄车位和高车的走法。`climb-through-window` 是翻过腰高的窗台进屋，`get-on-bicycle` 是从左侧跨上自行车，`combat-roll-forward` 是前滚翻起身，`draw-sword-from-back` 是从背后拔剑、双手劈砍，`sword-combo-three-hits` 是三次命中的连斩，`backflip-off-box` 是后空翻，`ball-behind-back-spear-throw` 是抛球背后接住再投矛。改位置和尺寸即可套用，先后顺序和快慢尽量保留，每个姿态的 `support`、`move` 和收尾的走开也照样带上：漏写 `pelvis@seat`，正常的坐姿会被当成插进座椅。配方里有 `example` 字段的都有这样的范例。
 
 坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高约 1.0，写成 0.96 时膝盖已经弯了将近 40 度，看起来像一直半蹲（`motion_plan` 的 `half_squat` 和 `warnings` 里的 `never stands up` 会提醒），坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。这与 `motion_compose.targets` 使用的腕关节、踝关节不同，数值不能互抄。
 
@@ -765,22 +771,23 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 每个姿势只写它决定的部位。没写的部位从前后姿势插值，不会归零。没有 `base` 时，第一个姿势里没写的部位取原点处的自然站姿。
 - `pose` 一次设定全身。`preset` 可选 `stand`、`relaxed`、`seated`、`crouch`。也可写 `"pose":{"source":"jobs/<作业ID>/motion.npz","frame":42,"bodyPart":"right-arm"}`，取已认可动作中某一帧的关节角度。同一姿势里的其他字段会覆盖它。
 - `name` 写明这个姿势表达什么，会原样出现在报告里。`support` 写承重部位和位置，如 `left-foot@ground`、`pelvis@seat`。相邻两个姿势写了同一部位和同一位置时，该部位在两者之间不滑动。后一个姿势给出新位置时按迈步处理。明确写出的 `contacts` 始终优先。
-- `contacts` 把手或脚固定在地面、世界或移动物体上，窗口为 `[startFrame,endFrame)`。固定点取窗口内第一个给了位置的姿势，没有时取起始帧的实际位置。`objects` 是门、箱子、剑等刚体的轨迹，预览里以菱形标出原点，同时写入 `objects.json`，引擎可以用它驱动同一扇门。
+- `contacts` 把手或脚固定在地面、世界或移动物体上，窗口为 `[startFrame,endFrame)`。固定点取窗口内第一个给了位置的姿势，没有时取起始帧的实际位置。`objects` 是门、箱子、剑等刚体的轨迹，预览里画出它的形状，没写形状时画成细杆或小球，同时写入 `objects.json`，引擎可以用它驱动同一扇门。
 - 拿在手里、背在背上、挂在腰间的东西写 `objects[].held`：`[{"joint":"chest","startFrame":0,"endFrame":27},{"joint":"right-hand","startFrame":27,"endFrame":158}]`。物体从接过的那一刻起跟着该部位移动和转动，两段之间换手不跳，放开后留在原处。`endFrame` 是不再拿着的第一帧。`keys` 写在第一段开始之前，或最后一段结束之后：放下后再滚走、再被推开就写在后面，物体从松手处接着走。`points` 写物体的长边在 0 度时朝哪（从握柄指向尖端）；片段开头就拿在手里的加 `"snap":true`，握柄自动落进掌心。没有 `keys`、`origin` 或 `snap` 就不知道它原来在哪，会被拒绝。
 - 换手：新的一段从旧的一段结束的那一帧开始，接的那只手在这一帧写 `"position":[0,0,0],"space":"该物体"`。放下再拿、递过去再递回来都可以这样写。同一时刻左手按在右手拿的东西上、右手又按在左手拿的东西上会被拒绝。脚不能以拿着的东西为 `space`，写世界坐标。拿着东西走开时，手的后续姿势写 `"space":"chest"`，否则手停在原地够不着。
-- 门把手、拉手的位置离门板和柜面至少 0.12 m，否则手指会埋进板里。`contacts` 窗口里手一直跟着物体，窗口中间再写这只手的别的位置不起作用。
+- 用 `kits` 时不用管把手离面板多远，预设的把手离面板 3 到 6 厘米，手形已经按它配好。自己填坐标又只写 `"fingers":"grip"` 时，给把手留约 0.12 m，免得手指埋进板里。`contacts` 窗口里手一直跟着物体，窗口中间再写这只手的别的位置不起作用。
 - `motion_analyze` 报告的手是手腕的位置，离掌心约 0.1 m。掌心的误差看 `motion_keyframe` 的 `targets`。
 - 手的姿势里 `thumb` 写拇指一侧朝哪，也就是剑尖、枪管、火把头的方向：`[0,1,0]` 竖直向上，`[0,0,1]` 指向正前。引擎自己配肘、前臂和手腕。手里是带 `points` 的长物时，手柄还会在拳头里斜过去 0 到 50 度（真人握剑也这样），所以剑尖能和伸直的手臂接近一条线；每段 held 斜了多少写在报告的 `leans` 里。握把角度固定的东西自己写 `leanDegrees`，手枪是 90。`targets[].thumbDegrees` 是差多少度，`thumbPoints` 是实际朝向，差 45 度以上这一姿不算通过。它和 `wristDegrees` 不能同时写。另一只手写 `"space":"sword"` 就一直跟着剑。报告的 `held` 写明握柄离掌心多远、歪了多少度。
+- 手平放在东西上时，`palm` 写手掌朝哪的方向 `[x,y,z]`，按 `space` 的方向算：推前方的门是 `[0,0,1]`，按桌面是 `[0,-1,0]`。引擎配好手肘、前臂和手腕，不能再写 `wristDegrees`。和 `thumb` 一起写时先保证拇指一侧，手掌尽量靠近。握圆杆时手掌中心离杆心是杆的半径加 0.6 厘米，手指按杆的粗细弯，才不会嵌进去。
 - 踩住的脚可以踮脚或抬脚尖。相邻姿势在同一部位同一位置的 `support` 里，或在同一个 `contacts` 窗口里，只改 `pitchDegrees`：正值绕前脚掌抬脚跟，负值绕脚跟抬脚尖，着地点不动。`position` 写放平时的位置，也可以写脚跟抬起后脚踝正下方的位置，两种都认。同时改 `yawDegrees` 时，脚绕着地的那一点转。`support` 的地点名要一致，`ground` 换成别的名字就算迈步。这样的 `contacts` 带 `pivot`，漂移在真正着地的前脚掌或脚跟上量。
 - `swivelDegrees` 每次都要写。后一个脚的姿势没写就是 0，膝盖会转回去，转得快时 `warnings` 会提示。脚没写和写 0 不同：没写时，脚相对小腿转过 35 度以上的部分由膝跟着转，膝最多转 40 度，为避开另一条腿而让开的也算在内；大腿绕自身不因此超过 55 度（本来就超过时不再增加），腿也不因此碰到座椅和门、低于地面或进到另一条腿里。写了就按写的做，0 也算：相邻两个都写了的姿势之间，以及写了之后脚再没有新姿势的时间，膝都不会自己转；与没写的姿势之间逐渐过渡。腾空中写的值，落地时连同脚一起回到起跳时的样子，除非落地的姿势另写。
 - 手掌的翻转由前臂承担，手腕不拧。两腿在摆动中相碰时，求解器让膝让开、让空中的脚绕行，写明的姿态、接触和站住的脚不动。
-- `warnings` 还会指出：手或脚绕骨头转得超过人能做到的角度（`about its forearm`、`about its shin`）、一条腿进到另一条腿里（`inside the`）、全身在动作之间一再停下（`comes to rest`）。`craft` 里对应 `wrist_wrung`、`ankle_wrung`、`legs_through`、`stop_and_go`。除脚踝拧过 120 度以外都是提示，不会让结果不通过。这四项按每秒 30 帧的帧数判断，所以 `craft` 只在 30 fps 及其整数倍（如 60）的片段上查，24 和 25 fps 的片段跳过，没有提示不代表没有问题。
-- `ease` 控制到下一个姿势的方式。`smooth` 会带着速度穿过姿势，`hold` 先停留间隔的六成，`accelerate` 从静止开始，`decelerate` 到静止为止，适合停顿之后的发力和最后的收势。写在一次挥击的中段，手里的东西会慢下来，`warnings` 会写 `loses its speed`，改成 `smooth`。
+- `warnings` 还会指出：手或脚绕骨头转得超过人能做到的角度（`about its forearm`、`about its shin`）、一条腿进到另一条腿里（`inside the`）、全身在动作之间一再停下（`comes to rest`）。`craft` 里对应 `wrist_wrung`、`ankle_wrung`、`legs_through`、`stop_and_go`。有两种会让 `passed` 为 false：脚踝拧过 120 度，或一条腿的皮肤陷进另一条腿 0.02 米以上。其余都是提示。这四项按每秒 30 帧的帧数判断，所以 `craft` 只在 30 fps 及其整数倍（如 60）的片段上查，24 和 25 fps 的片段跳过，没有提示不代表没有问题。
+- `ease` 控制到下一个姿势的方式。`smooth` 会带着速度穿过姿势，手的朝向和手里的东西也一样继续转，不在姿势上顿一下，`hold` 先停留间隔的六成，`accelerate` 从静止开始，`decelerate` 到静止为止，适合停顿之后的发力和最后的收势。写在一次挥击的中段，手里的东西会慢下来，`warnings` 会写 `loses its speed`，改成 `smooth`。
 - 最后一段 `held` 结束后还写 `keys` 时，物体带着手给它的速度离开，平顺走到下一个关键帧。下一个关键帧离放开的那一帧太近、位置又太远，会在一两帧里跳过去，`warnings` 会写 `jumps when it is let go`。
 - `yawDegrees` 取值 -720 至 720，按写的角度转。0 到 270 转 270 度，0 到 360 转一整圈。只有相差 300 到 360 度、明显跨过接缝的两个角度才走短边，如 350 到 10 转 20 度，-179 到 179 转 2 度。转完一圈后接着数，360 之后再写 0 会倒转一圈。脚的朝向始终走短边。
 - 骨盆的 `pitchDegrees` 和 `rollDegrees` 同样取 -720 至 720，接着数就能翻过头顶。前滚翻写 0、90、180、270、360，后滚翻写到 -360。`rollDegrees` 从 0 到 360 是侧手翻方向的一圈。横躺着沿地面滚，写 `rollDegrees` 90 不变，`pitchDegrees` 转一圈，用 `yawDegrees` 决定头朝哪边。95 到 -90 会照写的角度经直立转回去，`warnings` 会指出该写 270。翻滚中没写 `head` 时，脖子在身体倒过来后不再抬头，需要收下巴时写 `head.pitchDegrees`。
 - `space` 为 `pelvis` 或 `chest` 的脚和手掌跟着身体翻转。骨盆倾斜不到 30 度时，脚的角度仍按世界方向算，与以前相同，30 到 60 度之间逐渐过渡，超过 60 度完全以身体为准：`yawDegrees` 仍写朝向，默认与骨盆一致，`pitchDegrees` 的 0 是直立时平放的脚，双腿向前伸直、脚尖朝上是 -90。这种脚的 `pitchDegrees` 可写 -180 至 180，踩在地面或物体上的脚仍是 -60 至 75。空翻和滚翻离地后的脚都用 `space:"pelvis"` 写。
-- 跳跃的腾空段写在 `ballistic`，按重力计算，起跳和落地速度会接到前后动作上。腾空段内的骨盆位置由起跳、落地和帧数决定，写在中间的骨盆位置不生效，并会给出提示。腾空中的手脚姿势照常生效，踢腿和收腿会准确到达目标。没写的脚随身体离地，落在身体下方。
+- 跳跃的腾空段写在 `ballistic`，全身重心按重力走，起跳和落地速度会接到前后动作上。腾空段内的骨盆位置由起跳、落地和帧数决定，写在中间的骨盆位置不生效，并会给出提示。腾空中的手脚姿势照常生效，踢腿和收腿会准确到达目标。没写的脚随身体离地，落在身体下方。
 - `offsets` 让躯干、头或手臂晚到 1 至 4 帧。`layers.breath` 加呼吸，`layers.settle` 在动作停下处加少量余势。两者都不移动已经固定的手脚。
 - 手腕：`leftHand` 和 `rightHand` 里写 `wristDegrees`，正数把手往掌心弯（掌心朝下时手就垂下来），负数往手背翘（像“停”的手势）；`wristSideDegrees` 正数偏向拇指，负数偏向小指。手掌仍落在 `position`，由前臂让出位置。不写就是伸直。
 - 手指：`fingers` 写一个名字（`relaxed`、`open`、`grip`、`point`），或逐指写弯曲，如 `{"thumb":0.3,"index":0,"middle":1,"ring":1,"pinky":0.8,"spread":0.5}`。0 伸直，1 握紧（指根 80 度、中节 100 度、末节 50 度），最低 -0.3 向手背翘。一根手指也可写三个数，依次是指根、中节、末节，如勾手 `[0,1,1]`。没写的手指取 `shape` 的姿势，默认 `relaxed`。`spread` 从 0 到 1 张开手指，弯着的手指张得少。拇指 0 向外伸开，负数再往外，1 横压在拳头外面。握拳五指都写 1，捏东西 `thumb` 和 `index` 都写 0.6，两个指尖碰上。四个名字的结果与以前逐位相同，拇指仍保持放松，要拇指包住把手就写 `{"shape":"grip","thumb":0.8}`。
@@ -793,16 +800,99 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `targets` 是每个手脚目标的误差，容差 0.02 米。`contacts` 是每个固定窗口的最大漂移，默认容差 0.01 米，`declared` 区分明确接触和由 `support` 推出的接触。任何一项未通过，回执的 `effector_targets` 即为 `failed`。数值从落盘后的文件重新计算。写了 `palm` 的手带有 `palmDegrees`，表示手掌实际朝向与要求相差的角度。位置优先，朝向做不到时保留位置。
 - `reach` 给出受臂长或腿长限制的帧段。任何一段超过 0.02 米，即使没有写目标，`passed` 也是 false，回执的 `limb_reach` 为 `failed`，文件仍会交付。`foot_contacts` 只标记实测着地的脚，以及接触通过、位于地面高度或静止物体上的脚，腾空段内不标记。`minFootHeightMetres` 低于 0 表示穿地，脚尖也算在内（没被踩住的脚把脚跟抬到 60 度、高度仍写 0 时，脚尖会低 0.01 米，按提示抬高即可），`pelvisLoweredMetres` 是为了让支撑脚够到地面而自动降低骨盆的最大量，包括自动脚步自己的起伏（普通走路 0.02 到 0.05 米），上限 0.08 米。写了 `characterScale` 时，这两个数都要乘以它。到了上限腿仍够不到，就记入 `reach`，`passed` 为 false。
 - `placement` 给出第 0 帧角色该站的位置（米）。导入 UE 和按角色骨架授权的 Godot 项目时，动作从角色所在处开始，不带这个起始坐标：有车、门、椅子时，要把角色放到物体坐标系里的这个位置，否则整段会平移，例如坐不到座椅上。导入 Blender 和没有角色骨架授权的 Godot 项目时，起始坐标已经在动画里，角色留在原点即可，不要再加一次。写了 `characterScale` 时，`placement` 是场景里的真实米数，动画文件里存的是除以它之后的参考体型坐标。`motion_editor_import` 的结果只在需要摆放时带 `placement`。带 `yawDegrees` 时还要把角色绕竖直轴转这个角度：有的角色在自己的场景里本来就站歪了，不转的话走得越远偏得越多。起点就在原点时没有这一项。
-- 用 `kimodo_review` 查看预览，优先看 `reviewFrames`。全部通过只说明手脚位置正确、身体没有穿过给出的障碍物，不能说明表演自然。
+- `interaction` 给出分数和最该改的三处，见下文「互动对不对」。
+- 用 `kimodo_review` 查看：带物件的先传 `views` 或 `problems` 看静帧，再看整片，优先看 `reviewFrames`。全部通过只说明手脚位置正确、身体没有穿过给出的障碍物，不能说明表演自然。
 
 ### 看不到画面时：读 `body` 和 `clearance`
 
 - `result.keys.body` 给每个关键姿态一句话：骨盆高度和位置、朝向、前倾角、重心在哪只脚上或坐在哪里、两手两脚相对身体的位置、膝肘弯曲角。左右都指角色自己的左右。逐句对照你想要的动作，比只看 `passed` 可靠。
-- `obstacles` 写身体不该穿过的实心盒子，例如车顶、门槛、座椅、桌面。会动的盒子（车门）加 `object`，坐标写它在 0 度时的世界位置。手里东西的盒子写在它第一个 `position` 旁边，没有 `keys` 时握柄就在原点，离得太远会被拒绝并告诉你握柄在哪。手里的长物穿过躯干、头或腿也会提示（`deep through`）。手在 `space` 里用的则是从物体 `origin` 量起的坐标，两者不同。
-- 穿过时 `clearance` 给出部位、深度、帧段和最短的挪开方向 `moveMetres`，`passed` 为 false，并在 `warnings` 里说明。坐垫、手扶处允许少量陷入。只检查给出的盒子，按骨架和平均体型估算，角色更胖、头更大时要留余量。
-- 手脚穿过自己的身体不用写盒子也会查，例如 `The left forearm is 0.09 m inside the left thigh at frame 75 (frames 75 to 81).`。查腿与手臂、腿与腿、手臂和腿与躯干和头，按平均体型估算，最多三条，通常只提示。手臂插进躯干或头 0.12 米以上、手或前臂陷进皮肤 0.08 米以上、脚踝拧过 120 度时 `passed` 为 false，这条提示排在最前，并以 `The take fails for it.` 结尾。对应帧列入 `reviewFrames`。叉腰、插兜、扶膝、抱膝、坐着交叠双腿、站着交叉双腿这类贴着身体的姿势不报。两条手臂互相穿过、四肢之间短于 0.1 秒的、`base` 里本来就有的不报。自动脚步中两腿的关系由脚步规划自己说明。手和前臂陷进躯干另按皮肤逐帧核对：手超过 0.02 米、前臂超过 0.025 米、连续 3 帧以上就会提示，写明肚子、胸口还是后背，例如 `The left hand is 0.07 m inside the belly at frame 0 (frames 0 to 20).`。
+- `obstacles` 写身体不该穿过的实心物件，例如车顶、门槛、座椅、桌面，最多 64 个。默认是 `boxMin`、`boxMax` 的盒子，`turn` 可让盒子绕自己中心转 `[俯仰, 偏航, 侧倾]` 度。`shape` 还可写 `capsule`（把手、立柱）、`cylinder`（轮子、圆桌）、`ring`（方向盘：`center`、`axis`、`radius`、`thickness`）、`convex`（4 到 32 个点的凸包，例如斜的 A 柱）。`soft` 是身体可陷入的米数（坐垫 0.06，靠背 0.04），`kind` 说明它是什么（seat、back、handle、wheel、panel、frame、floor、glass），图上的颜色和握法检查会用到，`ghost` 只画不查。会动的物件（车门）加 `object`，坐标写它在 0 度时的世界位置。手里东西的物件写在它第一个 `position` 旁边，没有 `keys` 时握柄就在原点，离得太远会被拒绝并告诉你握柄在哪。手里的长物穿过躯干、头或腿也会提示（`deep through`）。手在 `space` 里用的则是从物体 `origin` 量起的坐标，两者不同。
+- 穿过时 `clearance` 给出部位、哪一段（`where`，如 left shin）、深度、位置 `at`、帧段和最短的挪开方向 `moveMetres`，`passed` 为 false，并在 `warnings` 里说明。深度在标准体型的真实皮肤上量，快速扫过的门边在两帧之间也查（`betweenFrames`）。写了 `support` 的坐垫可陷 0.10 米，手扶或握着的地方 0.05 米，路过的手 0.03 米，其余 0.02 米，或按物件的 `soft`。手对门板、桌面、玻璃这类薄于 0.12 米的物件，从手伸进去的那一面量深度，从另一面穿出来就一定不通过，并写 `goes right through`，`through` 为 true。把手、方向盘、握拳抓住的细杆和手里拿着的东西除外。角色更胖、头更大时要留余量。
+- 手脚穿过自己的身体不用写盒子也会查，例如 `The left forearm is 0.09 m inside the left thigh at frame 75 (frames 75 to 81).`。查腿与手臂、腿与腿、手臂和腿与躯干和头，按平均体型估算，最多三条，通常只提示。手臂插进躯干或头 0.12 米以上、手或前臂陷进皮肤 0.08 米以上、一条腿的皮肤陷进另一条腿 0.02 米以上（大腿对大腿也算）、脚踝拧过 120 度时 `passed` 为 false，这条提示排在最前，并以 `The take fails for it.` 结尾。对应帧列入 `reviewFrames`。叉腰、插兜、扶膝、抱膝、坐着交叠双腿、站着交叉双腿这类贴着身体的姿势不报。两条手臂互相穿过、四肢之间短于 0.1 秒的、`base` 里本来就有的不报。自动脚步中两腿的关系由脚步规划自己说明。手和前臂陷进躯干另按皮肤逐帧核对：手超过 0.02 米、前臂超过 0.025 米、连续 3 帧以上就会提示，写明肚子、胸口还是后背，例如 `The left hand is 0.07 m inside the belly at frame 0 (frames 0 to 20).`。
 - 写在 `pelvis`、`chest` 坐标里的手会放在皮肤上。关节坐标看不出身体多厚，叉腰、扶肚子、抱臂的手常常写进身体几厘米：引擎按标准体型的皮肤把手掌和手指推到体表，前臂靠转动手肘让出来，两个姿势之间从身体里穿过的路也会绕开。手仍贴着身体，皮肤约有 1 厘米的弹性。`result.keys.surface` 写明哪只手、哪些帧、最多移了多少米（`maxMovedMetres`），`targets` 里对应的手带 `movedToSkinMetres`，误差从移动后的位置算起。本来就在身体外面的手逐位不变。场景、物体坐标里的手和接触窗口照写的位置放，陷进身体时只提示。要完全照写的数值，写 `"surface": false`。
 - 躺、滚、撑地的动作会对照地面再查一遍，同样只提示、不影响 `passed`。躯干、头、手臂、手指或膝盖低于地面时写 `The right hand is 0.09 m below the floor`，手撑地要用负的 `wristDegrees` 把手掌放平。身体贴着地面平移时写 `The body slides 0.28 m over the floor`：翻滚时贴地的那一点不动，骨盆的水平路程要由转过的角度决定，不能匀速往前推。地面高度取 `groundMetres`。腿压进胸口只有两帧、手臂插进躯干或头只有一帧，也会提示。
+
+### 互动对不对：读 `interaction`
+
+`result.keys.interaction` 像动画师那样看整段动作，从落盘的文件重新测量，不影响 `passed`。带物件的动作按它循环修改：
+
+- `score` 是 0 到 100 的总分，`scores` 按类给分，没有这类内容时为 null：`clearance` 身体与物件，`selfClipping` 身体各部位互相穿过，`grip` 手怎样握，`parts` 门、抽屉等会动的部件，`effort` 发力与起坐，`support` 靠什么支撑，`joints` 关节范围，`flow` 节奏与平滑，`eyes` 视线。
+- `worst` 是接下来最该改的三条，每条有 `severity`（error、warning、note）、帧段、最严重的一帧、`value` 对 `expected`，以及 `fix`：改哪个姿态的哪个字段、改成多少。`next` 再给最多六条，每条一句。其余用 `motion_analyze` 取。
+- `margins` 是头、腿、躯干离最近物件的空隙，为 0 表示碰到。人过车门上沿时头顶通常留 14 厘米左右。
+- 门这类部件：没有手、身体推着它就不能起动或加速，松手后只能均匀减速，关门边缘速度约 1.0 到 1.2 米每秒，2 米以上算摔门。由弹簧、电机或重力带动的，在 `objects` 该项写 `"mechanism":{"powered":true}`。
+- 手：掌心到把手表面 3 厘米以内，把手横过手指（夹角 50 到 90 度），手指合拢，先握住 3 帧以上门才动，伸手时先张开再合。要检查握法，把手得作为 `kind: "handle"` 的物件写进 `obstacles`。手按请求给它的位置来查：手掌张开按在 `door-panel` 上，就看它贴没贴住门板、朝没朝向门板，不管旁边有没有把手。
+- 手、脚或头在一两帧里换了地方，或在几帧里从静止冲到静止，写作 `pose_jump`，看起来像剪断了一样：两个姿态隔开些，或去掉一个。写了 `hit` 的打击和抛接不算。它是 error，但不影响 `passed`。
+- 闲着的手臂一直弯在身体后面，写作 `arm_behind`；完全不动的写作 `frozen_part`。先用 `"rightHand":{"relax":true}` 加 `layers.alive` 让它垂下来，再考虑给位置。垂着的手掌心在 `pelvis` 空间的 `[0.22, -0.2, 0.1]`（右手 `-0.22`），写得更高或更靠后，手臂就会弯到背后去。
+- 起身时骨盆离座那一刻重心要在脚上方，坐下时骨盆碰到坐垫的速度 0.3 到 0.7 米每秒。支撑、关节、停顿、僵住的手臂和躯干、一帧内的跳动也在其中。
+- 编辑 `base` 时，原片本来就有的问题不算。
+
+任何人体 NPZ 都能这样查：`motion_analyze` 传 `"interaction":{}`。关键姿态作业和由它拼接、循环的结果自带场景；别的片子用 `interaction.scene` 给出 `obstacles`、`objects`、`contacts`、`supports`。`"interaction":{"all":true,"category":"parts"}` 列出这一类全部条目。需要 30 帧每秒。
+
+阈值在 62 段模型生成的片子上校准过，这些片子没有场景，中位分数 100。没有场景时坐姿、靠墙只提示「身体靠在没有说明的东西上」。它是线索，不是验收：分数高的动作仍要用 `kimodo_review` 看。
+
+### 车、门、椅子：写名字，不写坐标
+
+确认 `kimodo_info.rlink.capabilities.kits` 列出了预设名后，请求里可以写 `kits`。引擎按预设搭好这件东西的实心形状、会动的门和一批有名字的地点，姿态直接写这些名字。同一份姿态因此能换到别的车上。
+
+```json
+{
+  "kits":[{"preset":"sedan"}],
+  "frames":60,
+  "poses":[
+    {"frame":0, "name":"站在门边看着把手", "support":["left-foot@ground","right-foot@ground"], "pelvis":{"position":["handle-outside+0.4",1.0,"handle-outside-0.34"],"yawDegrees":-50}, "leftFoot":{"position":[0.55,0,-0.46],"yawDegrees":-40}, "rightFoot":{"position":[0.36,0,-0.7],"yawDegrees":-58}, "head":{"lookAt":"handle-outside"}},
+    {"frame":14, "name":"左手握住外把手", "support":["left-foot@ground","right-foot@ground"], "pelvis":{"position":[0.36,0.98,-0.49],"yawDegrees":-50}, "spine":{"leanDegrees":20,"sideDegrees":5}, "leftHand":{"anchor":"handle-outside"}},
+    {"frame":32, "name":"门已经带开，松手", "support":["left-foot@ground","right-foot@ground"], "pelvis":{"position":[0.5,0.985,-0.47],"yawDegrees":-32}, "spine":{"leanDegrees":11,"sideDegrees":5}, "leftHand":{"anchor":"handle-outside"}},
+    {"frame":38, "name":"手收回身边，让过门", "support":["left-foot@ground","right-foot@ground"], "leftHand":{"space":"pelvis","position":[0.34,0.12,0.22]}},
+    {"frame":50, "name":"站直", "support":["left-foot@ground","right-foot@ground"], "pelvis":{"position":[0.46,1.0,-0.52],"yawDegrees":-30}, "leftHand":{"relax":true}}
+  ],
+  "objects":[{"name":"door","drive":{"strokes":[{"to":"stop","startFrame":18,"endFrame":46}]}}]
+}
+```
+
+- `preset` 有 `sedan`、`compact`、`suv`、`pickup`、`sports`、`supercar`、`van`、`house-door`、`cupboard`、`drawer`、`chair`、`stool`、`ladder`、`motorbike` 和空的 `custom`。车的 `side` 选用哪一侧（默认左，即左舵车的驾驶位），`row` 选前后排，`steering` 写方向盘在哪边。`position`、`yawDegrees` 把它摆到场景里。
+- 它自己的方向永远是：x 离开它（用的那一侧），y 向上，z 朝它的前方。车的原点在地面、外蒙皮、坐着的骨盆旁边。用右侧时整件东西是镜像的。
+- 尺寸写在 `measures`，单位米，高度从地面量，写错名字会列出全部。引擎里量好的空物体或插槽写在 `sockets`：`{"engine":"unreal","points":[{"name":"Seat","position":[…]}, …]}`，关着门量，至少要有 `seat`（坐垫没人坐时的顶面）和 `handle-outside`、`sill`、`hinge`、`door-edge` 中的一个，最好再给 `ground`、`roof-edge`、`wheel`、`pull`、`floor`。`motion_editor_inspect` 目前读不到这些插槽，请在引擎里抄出坐标。
+- 手、脚、骨盆写 `"anchor"`，视线写 `"lookAt":"pull"`。手的手指、拇指方向和跟着哪个部件走都由地点带来，旁边写的字段优先。`offset` 按这件东西的方向挪开几厘米，`hover` 停在它前面。两者都要和 `anchor` 一起写，旁边是 `position` 时会被拒绝。位置的三个分量也可以写成 `"sill+0.35"`、`"0.5*sill+0.5*seat"` 这样的和，此时三个分量都按这件东西的方向算。
+- 说到这只手的相邻两个姿态写同一个地点，就自动成为接触窗口，手在抓住前 4 帧张开、松开后 4 帧离开。中间要松手，给它写一个别的去处。
+- 提交时名字当场换成数字：作业的 `request.json` 里 `args` 是普通请求，`authored` 是原来的写法。
+
+车的地点：`handle-outside`、`door-edge`、`door-panel`、`door-ledge`、`pull`、`release`、`hinge`、`seat`、`cushion`、`seat-edge`、`sill`、`sill-inner`、`floor`、`foot-rest`、`pedal-gas`、`pedal-brake`、`wheel`、`wheel-left`、`wheel-right`、`wheel-top-left`、`wheel-top-right`、`wheel-top`、`wheel-low`、`dash`、`roof-edge`、`belt`、`ground`、`front`，带踏板的有 `step`，高车有 `grab`。房门：`handle`、`handle-far`、`push`、`push-far`、`door-edge`、`threshold`。椅子：`seat`、`seat-edge`、`back`。梯子：`rung1` 起给手，`tread1` 起给脚，`rail`。写错名字时会列出全部。
+
+### 门由手带动
+
+`objects[].drive` 代替手填的角度。`strokes` 逐次写从哪一帧到哪一帧、开到哪里：度数（滑动件是米）、`open`（开到头）、`closed` 或 `stop`（第一个自己停得住的位置，不是开到头）。数字从关严算起，正负号要一致，最大到 `limit`；要甩到另一侧的门改用 `keys`。手从写了某个 `anchor` 的第一个姿态握到连续写着它的最后一个姿态，所以松手前的那个姿态也要写上这只手。引擎用这些接触窗口判断什么时候有人推拉它，按 `mechanism` 的重量、摩擦、限位和锁算出每一帧：有手才加速，松手后只会慢下来，进限位被卡住，关到底锁上并轻轻回弹。不写 `endFrame` 就按 `style`（`gentle`、`normal`、`brisk`、`slam`）对应的力气算时间。没有预设的门自己写 `origin`、`axis` 和 `"mechanism":{"kind":"hinge","kilograms":25,"lengthMetres":0.9,"limit":95}`。站着拉门时骨盆会顺着用力的方向偏几厘米，不要时写 `"brace":false`。手填 `keys` 照旧可用。
+
+`result.keys.parts` 逐个部件给出最大开度、峰值速度、手速、牛顿数、关严的帧。手填的角度也照样查，做不到的写进 `flags` 和 `warnings`：没碰就自己动（`moves by itself`）、松手后还加速、凭空停住（`stops dead`）、拖着手走、坐着单手超过 80 牛或站着超过 120 牛、到锁口太慢关不严。由电机、弹簧或自重带动的写 `"mechanism":{"powered":true}`。
+
+### 一套动作配很多款车
+
+`motion_fit` 把一次做好的表演改到别的车、门或椅子上，一次最多 12 款：
+
+```json
+{"example":"enter-driver-seat-car", "kits":[{"preset":"suv"},{"preset":"sports"},{"preset":"sedan","side":"right","steering":"right"},{"preset":"compact","measures":{"sillHeight":0.42}}]}
+```
+
+- 来源三选一：`example` 写范例名，`source` 写某次 `motion_keyframe` 作业的 `jobs/<id>/motion.npz`，`request` 直接给整份请求。来源全是裸坐标时，用 `from` 说明它是按哪款车写的。
+- 写了名字的部分准确落在新车的同名地点。裸坐标由旁边的东西带着走：坐着跟座椅，踩着跟身体，靠近门槛、车顶的跟着它们，离得远的不动。座椅越高脚站得越近，靠背越躺人越往后靠。路变长一成以上的那几段会给更多帧，门按新车的重量重新算。
+- 然后每款照常求解、检查，碰到或够不到时自动修，最多 `rounds` 轮（默认 10）：多低一点头、挪骨盆、抬脚、换站位、转膝和肘。每一处只留下真正变好的改动。
+- 用另一侧的门时整套左右镜像。副驾没有方向盘和踏板，手改扶仪表台、坐稳后放在腿上，脚放地板。
+- `result.takes` 逐款给出 `passed`、`verdict`（`passed` 原样可用，`adjusted` 修过，`not possible` 做不到）、`changes`（改了什么、改了多少、哪一帧）、`retimed`、`reason` 和主要警告。范例带有别的进法时（低车先坐下、皮卡踩踏板），主范例不合适会自动换，写在 `variant`。
+- 每款是 `jobs/<id>/01/motion.npz`、`02/…`，旁边的 `request.json` 是可以直接交给 `motion_keyframe` 继续改的请求。要导入编辑器，先用 `motion_compose` 导出这一款。做不到的一款不影响其他款，作业仍为 done，回执的 `fit_takes` 写明通过了几款。请求点名了某款车根本没有的地点时，那一款不出文件，列在 `result.notMade`，写明缺哪个地点。
+- 款数多时要等。几款按顺序一款一款做，中途取消时，已经做好的几款文件还在。作业还在算，`kimodo_status` 的 `ready` 就已经列出做好的几款，`stage` 估计还要几分钟；`path` 可以马上交给 `kimodo_review`。
+
+`passed` 只说明接触、够得着和不穿模。好不好看写在同一行：`score`（0 到 100）、`counts`（error、warning、note 各几条）和 `worst`（最该改的三条，带改法，与 `result.keys.interaction` 相同）。通过的一款也可能有一只手在一帧里跳出去，用之前逐款读 `worst`。低于 80 左右或有 error 时，按 `worst` 改请求再改配一次。换车后顺序和轻重没变才算好，仍要逐款看预览。
+
+### 接着上一段做
+
+`continues` 从另一次作业的某一帧接着往下做：
+
+```json
+{"continues":{"source":"jobs/<id>/motion.npz","frame":155}, "frames":60, "poses":[{"frame":30, "name":"先看向车门", "head":{"lookAt":"release"}}]}
+```
+
+- 第 0 帧就是那一刻：身体站在原处，手脚留在原来碰着的东西上，门开着多少还是多少。`kits`、障碍物和物体照搬那次的，自己写了就用自己的。`frame` 不写取最后一帧。
+- 自己的姿态从后面的帧开始写，第 0 帧不能再写 `pose`、`pelvis` 或 `spine`，写了会被拒绝。那只手接着握同一处时，在下一个姿态里再写一次同一个地点，它就一直握到那里。
+- 接着握东西的手臂会重新求解，手掌不动，手肘和肩可能差几厘米。两段用 `motion_compose` 接起来时写 `"blendFrames":8`。
 
 ### 角色比标准骨架高或矮时
 
@@ -835,14 +925,67 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 走过去再退回来、或者向前走改成横移时，身体会在中间那个姿态停稳，双脚站好再往回走。给两段各留起步和停稳的时间。
 - 中间的姿态只写一只支撑脚时，身体经过那一帧时由那只脚承重。安排不了会在 `warnings` 里说明。
 - 跳跃、跑、滑、骑之后接走路，脚从身体落地的地方起步，不用补写脚的位置。
+- 走路的一端要转身 40 度以上、边走边转会让一个膝盖穿过另一条腿时，引擎会改成走到位再原地转（或先转再走），中间自动加一个姿态。时间不够就保持原样，并写 `One knee passes through the other … Give both about N frames.`。
+- 途中只转头、动手或弯腰的姿态不用写骨盆和脚，脚步照常排，它只管自己写的部位。写了骨盆朝向、脚的位置或 `"ease":"hold"` 的姿态仍是路上的一站，要写 `pelvis.position`。
 - 走路途中脚一定会动。要把脚固定住，接触从走到的那一帧开始写。写早了脚仍照常迈步，接触按未通过报告，提示会写明该从哪一帧开始。
 - 下一个姿态只写了一只支撑脚时，会用那只脚到位，另一只脚尖点地留在后面。已写好的脚和手不会被改动。
 - `result.keys.steps` 列出每次落脚的帧号。`result.keys.detours` 只在需要时出现，列出手臂改走近路的帧段，看一眼那几帧即可。复核时会重新求解，只有直走真的会甩臂的帧段才算数。
 - 脚站定以后仍可以改膝盖朝向：后面的姿态给同一只脚写 `swivelDegrees`，脚不动，膝盖打开。手握住东西时手肘同理。
 - 两三步也这样写，不要手摆：手摆的脚容易在几帧里窜出去，手臂也常常忘了动。`warnings` 会写 `foot shoots` 和 `Both arms hang still`。
-- 只用于几步路的靠近、转身和退开。较长的行走、跑步和上下坡仍建议用 `kimodo_generate` 生成后拼接。
+- 只用于几步路的靠近、转身和退开，奔跑见下一节的 `"move":"run"`。较长的行走和上下坡仍建议用 `kimodo_generate` 生成后拼接。
 
 常见错误会在排队前用一行说明，例如 `poses[1].frame is 60 but the clip has 60 frames (0 to 59)`。`expectedSources` 和 `idempotencyKey` 的用法与 `motion_compose` 相同。默认只输出 NPZ 主件，导入 Blender 或 Godot 前传 `"blender":true`，导入 UE 传 `"unreal":true`。引用的来源若是从视频估算的姿态，结果会继续标记为估算来源。
+
+### 打击、腾空、抛接和奔跑
+
+确认 `kimodo_info.rlink.capabilities.hits`、`objectFlights` 和 `runGait` 存在。下面这些以前要靠很多个姿态手工凑，现在各写一个字段。
+
+**打击：在命中的那个姿态写 `hit`。** 手、脚或武器正好在这一帧最快，骨盆比手早 2 帧、胸早 1 帧到位。
+
+```json
+{"frame":41, "name":"剑劈中木桩", "support":["left-foot@ground","right-foot@ground"], "rightHand":{"position":[-0.05,1.1,0.62],"thumb":[0,0.2,1]}, "hit":{"kind":"bounce","pauseFrames":3}}
+```
+
+- `"hit":"through"` 砍过去，`"stop"` 停死在硬物上，`"bounce"` 弹回一点再走。要细调时写成对象：`pauseFrames` 是命中停顿（0 到 12，刀剑 2 到 4，重击 4 到 8，不能和 `base` 一起用），`recoilMetres` 是弹回的距离，`joltDegrees` 是自己躯干被震多少，`leadFrames` 是骨盆提前几帧，`part` 指明是哪只手脚或哪件东西。
+- 停顿占用到下一个姿态的时间，下一个姿态至少留 `pauseFrames`+2 帧。命中只写一个姿态，不要为停顿再写一个相同的姿态。
+- `result.keys.hits` 写明落在哪一帧、每秒多少米、全程最快是多少。命中前就慢下来时 `warnings` 会说。
+
+**腾空：重心走抛物线。** `ballistic` 里现在是全身重心按重力走，收腿、摆臂时骨盆相对重心移动，和真人一样。旧的算法（骨盆走抛物线）写 `"about":"pelvis"`。
+
+- 空翻、转体、被击飞写 `"turn":"free"`：身体按收紧和舒展自己变快变慢，角动量守恒。起跳和落地两个姿态的骨盆角度算数，中间姿态的角度不用写，手脚写在 `pelvis` 或 `chest` 坐标里。`pitchDegrees` 从 -8 到 -342 就是转 334 度的后空翻。不写 `free` 又没有中间角度时，这样的两个角度按 350 到 10 的规则走短边，只转 26 度，`warnings` 会指出。
+
+**抛、接、掉落、弹跳、扎住：`objects[].flights`。** 东西离手后按重力飞，不用再给它写 `keys`。
+
+```json
+{"name":"ball", "points":[0,0.04,0],
+ "held":[{"joint":"right-hand","startFrame":0,"endFrame":20,"snap":true}, {"joint":"left-hand","startFrame":44,"endFrame":90}],
+ "flights":[{"startFrame":20,"endFrame":44}]}
+```
+
+- 两段 `held` 之间写 `startFrame` 和 `endFrame` 就是抛给另一只手：引擎算出需要的速度，抛的那只手在松开时自动带上这个速度。松手后 2 到 3 帧再写一个顺着抛出方向的手的姿态，手才有随挥。
+- 有 `to` 时在 `endFrame` 到那里，加 `"stick":true` 就扎在那里。没有 `endFrame` 时带着手给它的速度飞出去，落在地面或障碍物顶上，弹跳、滚动、停住。`bounce` 是每次弹起保留的速度比例。
+- `turning` 写 `along` 时尖端顺着飞行方向（长矛、箭），`spinDegreesPerSecond` 让它自转（飞刀、斧头）。
+- `head.lookAt` 可以写物体的名字，头会一直看着它。
+
+**奔跑：`"move":"run"`。** 和走路一样，只写起点和终点的骨盆，脚步、腾空、摆臂、前倾、过弯时向内倾由引擎排。
+
+- 从站立起跑并跑到停住：每秒 3 到 5 米，起步约 1 秒多，停下约 1 秒。速度由距离和帧数决定，`warnings` 会指出快过短跑或慢成走路的地方。
+- 片段一开始就在跑，或结束时还在跑：在那一端只写一只支撑脚，或者写 `"flow":{"start":true,"end":true}`。紧挨着 `ballistic` 或 `"move":"jump"` 的一端也算在跑。
+- 想让某只脚在某一帧落地（例如起跳脚），中间加一个只写骨盆和那一只支撑脚的姿态。
+- 途中的姿态自己写了脚的位置，或者途中有 `ballistic` 时，`run` 仍只是说明，和以前一样。
+
+**其他。** `"pose":{"source":"jobs/<作业ID>/motion.npz","frame":50,"place":true}` 连同位置和朝向一起取来，用于接着上一段往下做。站着转身的脚默认绕前脚掌转，写 `"pivot":"heel"` 改为绕脚跟。一个请求最长 1500 帧（50 秒）、160 个姿态，更长的用 `motion_compose` 接起来。
+
+**旧请求的结果有这些变化。** 字段含义不变，同一份请求重新制作时：
+
+- 手的朝向和手里的东西经过中间姿态时继续转，不再每个姿态顿一下。要停在那里写 `ease`。
+- 手经过一个写成世界坐标的中间姿态时，随身体一起过去。手在那里碰着东西、是第一个或最后一个姿态，或相邻姿态写了同一位置时，仍停在原处。
+- `ballistic` 里走抛物线的是全身重心，中间姿态的骨盆会偏开几厘米到二十几厘米。要旧算法写 `"about":"pelvis"`。
+- 物体在第一次被拿起之前停在原处，不再提前向后面的关键帧移动。
+- 手肘会避开障碍物和躯干，前臂在松手之后多用几帧转回来。
+- `warnings` 先列够不到和错位，再列表演方面的提醒。
+- 伸手够远处或挥击时，锁骨最多每帧转 3 度，不再在命中前一帧抖一下。
+- 姿态本身穿进物体或身体时，默认的呼吸和重心晃动照常保留，不再因此整段关掉。只有呼吸和晃动自己造成的穿插才让它们收小。
 
 ### 用关键姿态引导模型补中间
 
@@ -857,6 +1000,157 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 ```
 
 模型只在这些帧靠近给定姿势，两个姿势之间不保证手脚接触，也不知道车门和门槛在哪里。生成后仍要审片。接触必须准确时，把选中的结果作为 `base`，用 `motion_keyframe` 在需要的帧段重新固定手脚。少于 30 帧的动作不提供 `pins`。
+
+## 两个以上角色同台
+
+确认 `kimodo_info.rlink.capabilities.motionScene` 为 true 后，用 `motion_scene` 把 2 到 6 个角色放进同一场（只有一个人挨打或被撞时，一个角色加 `reactions` 也可以）。每人的写法和 `motion_keyframe` 相同，也可以直接用做好的 `motion.npz`。两人之间的接触只写一行，手的位置、掌心和手指由引擎算。双方互相依赖时（握手、递东西、合抬），引擎轮流求解每个人，直到谁都不再移动，通常 4 到 12 轮。
+
+下例可以原样提交：两人面对面握手。
+
+```json
+{
+  "frames":80,
+  "performers":{
+    "a":{"place":{"position":[0,0,-0.42]}, "poses":[
+      {"frame":0, "name":"站着看对方", "support":["left-foot@ground", "right-foot@ground"], "head":{"lookAt":"b.head"}},
+      {"frame":28, "name":"上身迎过去", "support":["left-foot@ground", "right-foot@ground"], "pelvis":{"position":[0,0.99,0.03]}, "spine":{"leanDegrees":7, "twistDegrees":12}},
+      {"frame":72, "name":"站直", "support":["left-foot@ground", "right-foot@ground"], "pelvis":{"position":[0,1.0,0]}, "spine":{"leanDegrees":0}}]},
+    "b":{"place":{"position":[0,0,0.42], "yawDegrees":180}, "poses":[
+      {"frame":0, "name":"站着看对方", "support":["left-foot@ground", "right-foot@ground"], "head":{"lookAt":"a.head"}},
+      {"frame":31, "name":"上身迎过去", "support":["left-foot@ground", "right-foot@ground"], "pelvis":{"position":[0.02,0.99,0.02]}, "spine":{"leanDegrees":6, "twistDegrees":10}},
+      {"frame":76, "name":"站直", "support":["left-foot@ground", "right-foot@ground"], "pelvis":{"position":[0,1.0,0]}, "spine":{"leanDegrees":0}}]}
+  },
+  "touches":[{"who":"a.right-hand", "on":"b.right-hand", "startFrame":32, "endFrame":58}]
+}
+```
+
+完整示例用 `motion_guide {"example":"handshake-pass-cup"}`（握手后递一杯水）、`slip-hook-stagger`（直拳落空，侧闪后勾拳命中，对方踉跄）、`carry-crate-together`（两人合抬箱子放上托盘）、`pull-up-from-bench`（把坐着的人拉起来）和 `ride-together`（司机和乘客从两侧上同一辆车，再下车）。写法要点在 `together` 主题。
+
+### 坐标和引用
+
+每个角色还可以写自己的 `style`、`tempo`、`speech`、`chains`、`face` 和 `layers`，用法见下文「表演」；大家共用的 `tempo` 写在最外层。`touches` 和 `objects` 仍按帧号写。车、门和椅子写在整场的 `kits` 里，见下文。
+
+每个角色都按“独自站在原点、面朝 +Z”来写，`place` 再把这个人摆到场景里。`objects`、`obstacles` 和 `space` 为 `scene` 的位置用场景坐标。除此之外：
+
+| 写在哪里 | 可以写什么 |
+|---|---|
+| `head.lookAt` | 坐标，或 `b.head`、`cup` 这样的名字，对方走动时视线跟着走 |
+| `leftHand` 等的 `space` | `b.right-forearm` 这类对方身上的位置，或东西的名字 |
+| `pelvis.space` | 被抱、被背时写 `b.chest`，整个人跟着对方走 |
+| `objects[].held[].joint` | `a.left-hand`。换手写两段，前一段的 `endFrame` 等于后一段的 `startFrame`。两人合抬写 `a.shoulders+b.shoulders` |
+
+身体上的位置有：`head`（两眼之间）、`forehead`、`chin`、`neck`、`back-of-head`、`chest`、`breastbone`、`upper-back`、`belly`、`lower-back`、`pelvis`，以及带 `left-` 或 `right-` 的 `hand`、`wrist`、`forearm`、`elbow`、`upper-arm`、`shoulder`、`chest`、`ribs`、`waist`、`foot`、`shin`、`knee`、`thigh`、`cheek`、`jaw`。写在 `touches` 里时，它们都指皮肤上的点。写在 `space` 里时，`chest`、`pelvis` 从关节量起，`head` 在两眼之间，前臂、上臂、肘、腕、大腿、膝、小腿从骨头的中线量起，`hand` 是掌心，其余在皮肤上。
+
+### 几个人用同一辆车
+
+场景也可以写 `kits`，规则和 `motion_keyframe` 相同。一辆车两侧都有人用时写 `"sides":"both"`：
+
+```json
+{
+  "kits":[{"preset":"sedan", "sides":"both"}],
+  "performers":{
+    "driver":{"kit":"left", "poses":[]},
+    "passenger":{"kit":"right", "mirror":true, "poses":[]}
+  },
+  "objects":[
+    {"name":"left-door", "drive":{"strokes":[{"to":"stop", "startFrame":18, "endFrame":46}]}},
+    {"name":"right-door", "drive":{"strokes":[{"to":"stop", "startFrame":32, "endFrame":60}]}}
+  ]
+}
+```
+
+这辆车变成 `left` 和 `right` 两个套件，车顶、地板和仪表台只算一份。写了 `kit` 的角色按“这件东西就在原点”来写姿态，地点名不加前缀，也不再写 `place`。`mirror` 把为左侧写的姿态换到右侧，左右手脚互换，没有方向盘和踏板的座位会改用腿、座椅或地板。每扇门跟着握住它的人走，`performers[].parts` 报告它的速度、手上的力和关严的帧。`position` 和 `yawDegrees` 把整辆车连同两个人放到场景里的任何地方。`kit` 也能和 `source` 一起写：用 `motion_fit` 把一份动作配到新车的左右两侧，再把两个主动作放进同一场，每个动作带着自己的车门，`startFrame` 让一个人晚到。完整示例是 `ride-together`：两人走到车旁，隔着车顶对视，上车、关门、再看一眼、下车、关门、一起走开。
+
+### 接触的种类
+
+| `as` | 做什么 |
+|---|---|
+| `shake`、`clap`、`hold`、`clasp` | 两只手一起动：握手并上下摇、击掌、牵手、互相扣住前臂。默认在两人都够得到的中间相遇，`meetAt` 可以指定场景里的点 |
+| `rest` | 手掌贴在对方皮肤上，跟着走 |
+| `grip` | 手指环住对方的手腕、前臂、上臂或小腿 |
+| `strike` | 拳、掌、肘、膝或脚在 `startFrame` 全速到达 |
+| `take` | 从对方手里接过东西：手从空着的一侧握上去，原来的手到 `endFrame` 才松开 |
+
+不写 `as` 时按双方的部位推断。接触期间不要再给这只手写 `position`。
+
+### 受击和推拉
+
+给接触加上 `"reaction":0.6`，或者 `{"strength":0.8, "kind":"push", "direction":[0,0,1], "step":0.5}`。头、胸、骨盆依次反应，手臂甩开，力度超过约 0.4 时双脚迈步接住身体。后面的姿态照常写，会跟着这个人退到的地方走。没有接触对象的力写进 `reactions`。`result.reactions` 里有这段反应的关键姿态，要手工修改时抄回 `poses`，再去掉 `reaction`。
+
+### 怎样读结果
+
+- `result.touches`：每个接触的 `maxErrorMetres`、`gapMetres`、`sinkMetres`，击中另有 `arrivesFrame` 和 `metresPerSecond`，递东西另有 `changesHandsFrame`。没通过时 `why` 说明差多少、该挪谁。`strike` 自动按 `hit` 的快慢落点。手臂或腿在到达前已经伸直时速度会掉下来，`note` 会说要靠近多少。
+- `result.between`：谁的哪个部位进了对方多深，按皮肤计算。写成接触的地方允许陷进约 2 厘米。骨头进了对方的躯干、头或大腿时，这一行另有 `apartMetres` 和 `towards`：前一个人至少要往哪边挪多少米。`betweenFrames` 表示动作太快，在两帧之间穿了过去。两人的起点相同会在提交时直接拒绝。
+- `result.warnings`：东西离握它的手超过 5 厘米时，会给出那一帧手掌的坐标和东西该挪多少。解算完成后如果某个附带文件写不出来，动作照常交付，这里说明缺了什么。
+- `result.looks`：谁什么时候看着谁，什么时候对视。
+- `result.performers`：每个人自己的 `warnings`，和 `motion_keyframe` 相同。
+
+### 审片、剪辑和交付
+
+- 把 `jobs/<id>/scene.json` 交给 `kimodo_review`，得到 `review.mp4`、两个方向的 `sheet.png`，以及从四面拍每个接触点的 `closeups.png`。
+- `motion_compose` 的 `clips` 和 `motion_loop` 的 `source` 也可以写 `scene.json`。所有人用同一个切点、过渡和位移，被过渡影响的接触会重新对准。整场只能和整场拼接，角色名和体型要相同。
+- 每个角色有自己的主动作 `jobs/<id>/01/motion.npz`、`02/motion.npz`，帧数、时钟和原点相同。回执的 `performers` 给出名字、体型和起点。
+- `"unreal":true` 给每个角色一个 UE 动画包，根从角色自己的起点出发。`performers[].start` 给出应放置的 `unrealLocationCm`（厘米），也有米制的 `xMetres`、`zMetres`。朝向已经在动画里，Actor 不要再转。同一帧开始播放即可保持相对位置。
+- `"blender":true` 生成 `scene.blend` 和 `scene.fbx`，每个角色一副骨架，东西和障碍物也在里面。
+- 用单个主动作继续剪辑、循环或导入编辑器时，只处理这一个人，和对方的接触不再重新对准。
+
+限制：最多 6 人、1500 帧。除了 `chains` 里的头发、披风和带子，引擎不模拟衣服，也不模拟软组织和两人之间的力。抓握和受击是几何和时间上的近似。
+
+## 表演：踩拍、说话、风格和会晃的部分
+
+确认 `kimodo_info.rlink.capabilities.performance` 为 true 后，`motion_keyframe` 多了下面这些字段。已经做好的动作用 `motion_perform` 加风格、呼吸和余势（顶层的 `alive`）、踩拍、脸和会晃的部分。说话的手势、`listeners`、单个姿态的重音和 `shoulders` 只有 `motion_keyframe` 有。全部在 CPU 上算，几秒到几十秒。
+
+### 活着的身体
+
+新写的动作如果没有 `layers`，引擎会写入 `"layers":{"alive":0.6}` 和 `"face":true`，作业的 `request.json` 里能看到。停住时重心在两脚间慢慢移动，胸口和肩随呼吸起伏，转身时头先到，垂着的手臂、手腕和躯干在停下后再晃一下，两只手臂垂得不一样，每次呼吸长短深浅不同。手要去碰场景里的一个位置时，眼睛和头先看过去，肩和重心跟着走；你自己写了头或躯干扭转的地方不加。站着的脚、坐着的骨盆、抓着东西或贴着场景的手、腾空和自动脚步都保持原位。首尾两帧和写的一样，方便拼接（垂着的手臂保留自己的小偏差）；首尾同一姿态的循环会自己接上。假人写 `"layers":{"alive":0}`；只要其中几样写成对象，例如 `{"alive":{"breath":1,"head":0.5}}`，可选 `sway`、`breath`、`drag`、`head`、`shoulders`。在 `base` 上编辑时默认不加。
+
+### 踩拍与重音
+
+```json
+{
+  "tempo": {"bpm": 120},
+  "poses": [
+    {"count": "1", "name": "右胯", "support": ["left-foot@ground", "right-foot@ground"], "pelvis": {"position": [-0.09, 0.98, 0], "rollDegrees": 11}, "spine": {"sideDegrees": -17}, "accent": 0.8, "holdFrames": 5},
+    {"count": "2", "like": "右胯", "mirror": true, "accent": 0.8, "holdFrames": 5},
+    {"count": "2.1", "like": "右胯"}
+  ]
+}
+```
+
+- `tempo` 写 `bpm` 和 `firstBeatSeconds`，或者写 `beats`（每一拍的秒数，来自 `motion_listen`）。姿态用 `beat`（1 是第一拍，1.5 是后半拍）或 `count`（`"8"`、`"2.4&"`，点号前是第几个八拍）代替 `frame`。
+- `accent`（0 到 1）让身体保持速度并正好停死在这一帧，随后轻微回弹。`result.keys.accents` 逐个给出停下比拍子晚几帧、最快的部位和速度。
+- `holdFrames` 让姿态停住若干帧，再开始去下一个姿态。带 `move` 走、跑、跳的姿态不能同时停住，`hit` 只在到达的那一帧算一次。带 `accent` 的停住不是定格：先轻轻冲过头再回来，然后身体慢慢松一点。`like` 取回前面同名的姿态，`mirror` 左右对换。这些字段在提交时展开成普通姿态和帧号，保存的请求里只有展开后的结果。
+- `motion_listen` 读 `inbox` 里的 WAV：`bpm`、`beats`、每拍强弱 `strength`、小节第一拍 `downbeats`、单个重音 `accents` 和停顿 `pauses`。拍子主要跟着低音走，镲片不会把它带到后半拍；两拍之间也很响时给出 `otherPhase`（`firstBeatSeconds` 和强弱 `share`）并降低 `confidence`，听着反了就把这个数写进 `tempo.firstBeatSeconds`。`confidence` 低于 0.3 表示没有稳定节拍。带上 `words` 时，还会给每个词的 `stress` 和 `stressMs`。
+
+### 说话
+
+`speech.words` 收语音工具给的词表 `[{text, startMs, endMs}]`，词里没有标点时把全文写进 `speech.text`。如意语音组件的 `timings.json` 放进 `inbox` 后可以直接写 `"source":"inbox/<文件夹>/timings.json"`，旁边的 `mouth.json` 会一起读入；对白用 `speaker` 选这个角色的台词，别人说话时他会看过去并点头（`heard`）。`startSeconds` 是录音在片段里的起点。姿态可以写 `"word":"weight"` 落在某个词上，或 `{"text":"you","nth":2,"at":"end","frames":3}`。`speech.gestures`（0 到 1）让引擎补上其余的手势：重读的词有手势，数字伸手指，"三点：甲、乙、丙"会逐个数，问句摊手耸肩，"打开""关上""安全带""等一下""走""那边"等词有自己的手势，短语结束时换人看，几句话换一次重心腿。一个站好的姿态加词表就能得到一个讲话的人。自己写了手、头或骨盆的地方，前后约半秒引擎不插入。正拿着东西、撑着或碰着场景的手不参与手势，由另一只手来做；两只手都有事时只用头和身体。边走边说或边跑边说时步伐不变，只加手和头的动作。在 `base` 上加台词时长度和身体都保持原样，只有手势和脸是新的。`speech.listeners` 写听众眼睛的位置，`speech.mouth` 收 `ruyi.voice.mouth.v1` 口型轨，没有时按拼写估计。
+
+### 眼睛和嘴
+
+`face` 打开时，眼睛比头早到目标，平时有小幅跳动，下巴随词开合。它们写在主件的 `LeftEye`、`RightEye`、`Jaw` 关节里。眼皮和嘴唇没有关节，写在 `face.json`：`ruyi.motion.face.v1`，通道用 ARKit 名字，数值为 0 到 1，每帧一个 float32，base64 小端。请求 `glb` 时，`motion.glb` 里的人有一张简单的脸，29 个 morph target 用同样的 ARKit 名字，在 Blender 里是同名的 shape key；换成自己的角色时按名字接上。`view.json` 的 `characters[].face` 给播放器同样的眼皮、视线和口型。
+
+### 风格
+
+`style` 可写 `tired`、`heavy`、`proud`、`nervous`、`exaggerated`，各 0 到 1，可以混合。它改骨盆高度、躯干、头、肩和身体旁边的手，不改时间，也不移动脚、座位和场景接触。呼吸或风格会把身体带进障碍物、把手带进头和躯干、或让手脚够不到写好的位置时，引擎在那几帧自动收小并重算，`result.keys.eased` 列出帧段和剩下的份量；你写的姿态本身碰到的地方仍照常报告。姿态里的 `shoulders`（`raiseDegrees`、`forwardDegrees`，左右分开）用于耸肩、垮肩和舞蹈里的单肩动作。
+
+### 头发、披风、耳朵、尾巴和带子
+
+```json
+"chains": [{"name": "ponytail", "kind": "hair"}, {"name": "cloak", "kind": "cape", "length": 1.0, "wind": [0, 0, -3]}]
+```
+
+`kind` 可选 `hair`、`scarf`、`cape`、`ear`、`tail`、`rope`、`strap`，只写 `name` 和 `kind` 就有合适的尺寸。它们由做好的身体带动，受重力、空气和风影响，沿皮肤滑动，不会反过来推动身体。结果在 `chains.json`（`ruyi.motion.chains.v1`）：每个点的位置和每一节的旋转，单位米，节的 -Y 沿着它的方向，同一 `cloth` 的几条链按 `column` 并排成一块布。目标角色需要有对应的骨骼或布条来接。身体近似成胶囊，链与链之间不互相碰撞。它们和脸跟着 `motion_compose`、`motion_loop`、在 `base` 上的编辑和 `motion_perform` 一起走：脸按画面里的源帧读取，交接处渐变；头发和披风在新动作上重新算一遍，所以摆动会穿过接缝，闭合的循环首尾相接，原地循环也保留走路时的风。审片的图片和影片会画出它们。
+
+### 给做好的动作换一种演法
+
+`motion_perform` 收任何人形 `motion.npz`：
+
+```json
+{"source": "jobs/<id>/motion.npz", "style": {"tired": 0.6}, "alive": 0.5, "chains": [{"name": "tail", "kind": "tail"}]}
+```
+
+脚的每一步、座位和场景里的手都用 IK 放回原位，`result.kept` 给出每个部位离原位最多多少米，超过 0.01 米时 `contacts_kept` 检查为 failed。地面高度和角色大小取自来源作业，除非另写 `groundMetres`。来源作业旁边的 `face.json` 和 `chains.json` 会跟着走，请求里重新写 `face`、`speech` 或 `chains` 就换成新的，`"face":false` 去掉脸。来源是 `motion_keyframe` 作业时，它的抓握和接触自动识别，由它拼接、循环、换车得到的动作和多人场景里的角色也一样；其他动作里要贴住的手写在 `keep`。没有人写下手放在哪里时，`contacts_kept` 为 `not_verified`。带 `tempo` 时，引擎找出动作里的定点（或用 `accents` 指定），整段连脚一起微调快慢，让定点落在拍上。快慢超过约四成的定点保持原位并在 `warnings` 里说明。
 
 ## 照着视频复刻动作
 
@@ -995,7 +1289,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - 多段拼接需单独设置 `"repairSeams":true` 才会尝试 `seam_root`。当水平加速度峰值高于 20 m/s² 且比两侧原片峰值高出 10% 以上时，在合成重叠段中平滑水平轨迹。边界、支撑帧、支撑速度、手脚目标及其衰减区间和所有垂直坐标保持不变。修正位移最多 20 厘米，且不超过接缝原本的最大单步位移。只保留能让局部加速度峰值降低超过 10% 且不增加最大单步位移的方案。场景锚点或道具位置敏感时请保留默认关闭。通过 `maxCorrectionMetres`、`peakFrame`、`changedRanges` 和 `seams` 检查实际变化。
 - 主件与 `edit.json` 的 `repair.stages` 记录每项 `accepted`、`skipped` 或 `rejected`，包括拒绝原因和候选测量值。原接触区间固定，逐步检查目标改善情况，并限制新出现的旋转、加速度、滑移和穿地峰值。改善不足或超过护栏时回退该步。`status=unchanged` 表示所有修正均未采用。
 - 每个接缝的 `feet` 说明脚怎样过渡。`method` 为 `fade` 时是普通过渡，与不做处理时逐位相同；为 `stepped` 时 `slidesBefore` 是普通过渡会出现的滑步，`alignedOn` 是以哪只脚或身体对齐，`shiftXZMetres` 是后一段沿 X、Z 的平移量，`left`、`right` 为 `stays`、`outgoing step`、`incoming step` 或 `added step`。`slides` 是成片里仍有的滑步，在所有后续修正之后重新测量，`inSource` 为 true 表示素材本身就有。检查项 `seam_sliding` 在没有滑步时为 `passed`，否则为 `inconclusive`，并在 `reason` 里写出哪只脚、哪几帧、多远和怎么改。有场景锚点时核对平移后的落点。脚站着没有抬起、却在几帧内滑到另一处站住，也算滑步。接缝处水平加速度高（超过 20 m/s² 且超过两侧原片的两倍）或有这样的滑步时，`warnings` 会写明位置并建议 `repairSeams`、`phaseSearchFrames` 或更长的 `blendFrames`。原地走的片段和会前进的片段拼在一起时也会警告。
-- `motion_audition` 和 `motion_analyze` 给出 `footSlideMetres`、`footSlideFrames`：脚踝和脚尖都低到站立高度却仍在移动的最长一段。它按高度判断，能看到按速度识别支撑时漏掉的快速拖脚。`null` 表示没有可参照的站立帧。试听排序时，每滑 1 厘米相当于扣 1 分，`activity` 为 `slide` 时不扣。`motion_analyze` 不用设任何限值也会查瞬移：根骨快于每秒 9 米（30 fps 下一帧 0.3 米）时 `status` 为 `failed`，`issues` 里有 `rootLeapMetres` 和帧区间。`motion_compose`、`motion_loop`、`kimodo_generate` 和素材导入在 `warnings` 里提示同一问题。
+- `motion_audition` 和 `motion_analyze` 给出 `footSlideMetres`、`footSlideFrames`：脚踝和脚尖都低到站立高度却仍在移动的最长一段。它按高度判断，能看到按速度识别支撑时漏掉的快速拖脚。`null` 表示没有可参照的站立帧。试听排序时，每滑 1 厘米相当于扣 1 分，全片或任一阶段的 `intent` 写 `slide` 时不扣，只写 `biomechanics.activity` 不算。`motion_analyze` 不用设任何限值也会查瞬移：根骨快于每秒 9 米（30 fps 下一帧 0.3 米）时 `status` 为 `failed`，`issues` 里有 `rootLeapMetres` 和帧区间。`motion_compose`、`motion_loop`、`kimodo_generate` 和素材导入在 `warnings` 里提示同一问题。
 - `before`、`after` 分别为修复前后数据，`delivered` 包含最终量化和用户显式手脚目标覆盖后的实测结果。闭环时先满足闭环，再判断修正是否仍有效。`inPlace` 在还原 `removedTravelMetres` 的移动坐标下评估着地效果。主件 `metrics` 和另行执行的 `motion_analyze` 始终检查实际保存轨迹，按最终姿势和速度重新估计接触区间。两种接触统计不能直接相减。
 - 修复只会写入新作业。保留原动作及原始摘要，比较输出片段和实际目标角色后再采纳。
 
@@ -1005,13 +1299,13 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 
 优先级只影响新版本工作进程等候本地锁的先后，不中断当前工作，也不改变 GPU 共享队列。升级前先等手上的作业做完：旧版本的导入和审片占的是主队列，不会和新版本的互相等待。队列用进程持有的文件锁辨认活跃请求，取消后撤销，进程退出时遗留项在下一次检查时回收。执行时间和设备释放时间没有上限，不能把上述排序差当作完成时限。相同作业键更换优先级重试只取回原作业，保留首次设置。更改实际输入仍会报冲突。
 
-- 等候上限在工作进程入队时检查。提交已返回作业 ID 后，若同一队列已有 64 个等待者，该作业以 `Motion wait queue full` 失败，需稍后按新作业重提。登记表短暂繁忙只会延长等待，不会使作业失败。
+- 等候上限在工作进程入队时检查。提交已返回作业 ID 后，若同一队列已有 64 个等待者，该作业会失败，错误是 `64 jobs already wait here, so this one was not started.`，需稍后按新作业重提。登记表短暂繁忙只会延长等待，不会使作业失败。
 - 这两条队列的作业因内存不足回退到主队列时，会继续占用原队列并按自身优先级在主队列等待。此时后提交的 `interactive` CPU 作业也要等它完成。需要立即复评时，可先取消该后台作业。
 - 升级期间若旧版 `plugin.py serve` 仍在运行，经旧进程重试带 `priority` 的新作业会报作业键冲突。重启服务后再按原作业键重试。
 
-`motion_analyze`、`motion_audition`、`motion_follow`、不要 Blender 的 `motion_keyframe`，以及明确设置 `"blender":false` 的 `motion_compose` 和 `motion_loop` 可进入单独的 CPU 队列。每次只允许一个这样的作业执行。它们不加载生成模型，子进程隐藏 CUDA。检查时可用物理内存不足 4 GiB，或设置环境变量 `RUYI_MOTION_CPU_PARALLEL=0` 时，与主队列串行。该值是准入时的判断，不能预留内存。
+`motion_analyze`、`motion_audition`、`motion_follow`、`motion_listen`、`motion_fit`，不要 Blender 的 `motion_keyframe`、`motion_scene` 和 `motion_perform`，明确设置 `"blender":false` 的 `motion_compose` 和 `motion_loop`，以及只写文件的 `kimodo_review`（`"viewOnly":true`）和 `kimodo_convert`（`"to":"glb"`）可进入单独的 CPU 队列。每次只允许一个这样的作业执行。它们不加载生成模型，子进程隐藏 CUDA。检查时可用物理内存不足 4 GiB，或设置环境变量 `RUYI_MOTION_CPU_PARALLEL=0` 时，与主队列串行。该值是准入时的判断，不能预留内存。
 
-不用模型也不占显存的重活有另一条队列，子进程同样隐藏 CUDA：`kimodo_review`、`kimodo_convert`、`motion_editor_import`、`motion_editor_playback`，以及要 Blender 烘焙的 `motion_compose`、`motion_loop`、`motion_keyframe`。每次执行一个，可以和一个生成同时进行，因此导入和审片不再排在别的会话的生成后面。同一工程的导入仍然一个接一个。可用物理内存不足 12 GiB，或 `RUYI_MOTION_CPU_PARALLEL=0` 时，照旧排主队列。生成和评分始终在主队列。模型释放 CUDA 租约后再执行 CPU 格式转换和审片，GPU 任务继续按共享队列等待。以上均不保证硬件加速。
+不用模型也不占显存的重活有另一条队列，子进程同样隐藏 CUDA：其余的 `kimodo_review` 和 `kimodo_convert`、`motion_editor_import`、`motion_editor_playback`、`motion_asset_inspect`、`motion_asset_import`、`motion_asset_ue`，以及要 Blender 烘焙的 `motion_compose`、`motion_loop`、`motion_keyframe`、`motion_scene`、`motion_perform`。每次执行一个，可以和一个生成同时进行，因此导入和审片不再排在别的会话的生成后面。同一工程的导入仍然一个接一个。可用物理内存不足 12 GiB，或 `RUYI_MOTION_CPU_PARALLEL=0` 时，照旧排主队列。生成和评分始终在主队列。模型释放 CUDA 租约后再执行 CPU 格式转换和审片，GPU 任务继续按共享队列等待。以上均不保证硬件加速。
 
 作业运行时可以读取 `timing`。交付时同一份字段也写入 `rlink.timing`。时间单位为毫秒。阶段数值未包含全部模块导入、输入快照和中间计算，因此相加通常小于 `totalMs`。
 

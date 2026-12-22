@@ -91,7 +91,7 @@ Windows 中使用 Godot 的 `_console.exe` 启动器时，同时核对同目录�
 
 > 把刚才确认的完整动作拼接成片导入 game 工程。先核对工程版本和主文件，再创建一个新的原生动画。结束后检查真实回读结果，记录抽查帧和生成的资产名。
 
-1. 运行 `motion_compose`，可以只提供一个原动作片段。也接受具有相同完整导出清单的 `motion_loop` 和 `motion_keyframe` 结果。`motion_keyframe` 默认只输出主件，用于导入时提交前传 `"blender":true` 或 `"unreal":true`。等待 `kimodo_status` 返回 `done`，确认主文件为 `jobs/<源作业ID>/motion.npz` 和它的 SHA-256。默认生成 UE 人形包及 Blender 全骨架。G1 不支持 UE。
+1. 运行 `motion_compose`，可以只提供一个原动作片段。也接受具有相同完整导出清单的 `motion_loop` 和 `motion_keyframe` 结果。`motion_keyframe` 默认只输出主件，用于导入时提交前传 `"blender":true` 或 `"unreal":true`。`motion_scene` 的每个角色各有一个主动作 `jobs/<源作业ID>/01/motion.npz`、`02/motion.npz`，逐个导入，提交前同样传这两个选项。UE 中按 `result.performers[].start` 摆放各自的 Actor，从同一帧开始播放。等待 `kimodo_status` 返回 `done`，确认主文件为 `jobs/<源作业ID>/motion.npz` 和它的 SHA-256。默认生成 UE 人形包及 Blender 全骨架。G1 不支持 UE。
 2. `motion_editor_inspect {}` 列出可用别名。`motion_editor_inspect {"project":"game"}` 读取当前工程入口和导入目录的版本、目标、写权限、最近 16 个资产名称和大小。版本覆盖授权、工程入口内容、UE 网格内容及工具输出目录里相关资产的名称、大小和修改时间。它不跟踪编辑器中未保存的操作。
 3. 调用 `motion_editor_import`，把下方占位符换成实际值。编辑会新建资产，保留原件。请为每次独立导入生成一个 32 位小写十六进制的请求键。重试同一请求时复用原键及所有原参数。
 4. 用 `kimodo_status` 和返回的导入作业 ID 查询。只有回读通过时才会得到 `rlink.editor.reloaded=true` 和 `editor_asset_reload=passed`。再次查询状态或调用 `motion_editor_inspect {"project":"game","asset":"Ruyi_<导入作业ID>"}` 会重新核对目标磁盘文件的 SHA-256。读取既有报告不会再次启动编辑器。

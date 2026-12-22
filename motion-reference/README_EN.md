@@ -30,6 +30,7 @@ Have the Agent call `motion_build` and write the result to a new workspace subdi
 
 - `animation.blend` contains an editable segmented humanoid, 15 bones, materials and lighting, an orthographic camera, an Action, timeline markers, and a relative-path comparison clip in the video sequence editor. Rendering uses the 3D scene. The timeline and video advance at the same frame rate and stop at the selected frame when opened.
 - `review.mp4` is a 768×384 silent split-screen H.264 video. The right side is the Cycles render. On the left, when the input is video, it is the aligned source footage; when the input is a trajectory, it is a side-view skeleton of the same motion, with left limbs cyan and right limbs orange, and with heel, ball and tip of each foot. When the NPZ has `global_rot_mats`, the feet of both halves turn with the ankle joint in every frame, so you can see whether a sole is flat. Without it the feet on the right turn with the shin and tell nothing about contact. When the task directory contains `scene.npz` (`corners` is box count×frames×8×3, `points` is object count×frames×3, in meters, Y up, in the same coordinates as the input), both sides draw wireframes of the obstacle boxes and diamonds at object origins, behind the person. When moving, place all four files in the same directory.
+- When the motion engine reviews an NPZ it draws `review.mp4` and `sheet.png` itself (960×480, real skin and things) and writes `"film":"given"` into `request.json`. This component then renders nothing and only makes the rigged `animation.blend`, `motion.json` and `report.json`; `silhouetteIoU` is null and `summary.body` is `skin`.
 - `motion.json` stores a 3D trajectory normalized to torso length 0.52, Z up, X right. Monocular depth is only an estimate. animation.blend is baked with fixed bone lengths and quaternion keyframes and can be reused at the target character's proportions.
 - `report.json` records each frame's source time, the joint with the largest error, the screen offset of target minus projection (positive right and down), low-confidence joints, contour IoU, and a summary. When reusing a trajectory, the contour reference is the skeleton lines. It is not directly comparable to video segmentation IoU.
 
@@ -79,7 +80,7 @@ After installing setuptools 82 and pip in a clean Python 3.11 build environment,
 
 ```powershell
 python -I -m pip wheel --no-build-isolation --no-deps --no-index --wheel-dir .\dist .
-python -I -m pip install --no-index --no-deps --force-reinstall .\dist\ruyi_motion_reference-0.3.4-py3-none-any.whl
+python -I -m pip install --no-index --no-deps --force-reinstall .\dist\ruyi_motion_reference-0.3.5-py3-none-any.whl
 python -I -m ruyi_motion_reference selfcheck
 ```
 

@@ -1,8 +1,14 @@
+import json
+from pathlib import Path
+import re
 import unittest
+from unittest import mock
 
 import motion_plan
 import motion_recipes
 import plugin
+import runtime_payload
+import runtime_payload
 
 GROUND = ["left-foot@ground", "right-foot@ground"]
 SEATED = ["pelvis@seat", "left-foot@car", "right-foot@car"]
@@ -27,6 +33,44 @@ CAR = [pose(0, "stand", GROUND, pelvis=[.45, .98, .05]),
 
 
 class PlanTest(unittest.TestCase):
+    def setUp(self):
+        # What the plan says does not hang on what is installed on this machine.
+        self.models = self.enterContext(mock.patch.object(plugin, "ready_models", return_value=["Kimodo-SOMA-RP"]))
+
+    def test_without_a_model_or_with_a_kit_key_poses_make_it_alone(self):
+        """Nothing is recommended that this installation cannot do, and no text model touches hands that lie on named places."""
+        walk = [pose(0, "stand", GROUND, pelvis=[0, 1, 0]), pose(40, "there", GROUND, pelvis=[0, 1, 1.2])]
+        walk[0]["move"] = "walk"
+        self.assertIn("kimodo_generate", " ".join(plan(CAR)["method"]["steps"]))
+        self.models.return_value = []
+        for given in (dict(poses=CAR), dict(poses=walk)):
+            method = plugin.call("motion_plan", given)["method"]
+            self.assertEqual(method["use"], "keys")
+            self.assertNotIn("kimodo_generate", " ".join(method["steps"]))
+        self.assertIn("No text model", method["why"])
+        self.models.return_value = ["Kimodo-SOMA-RP"]
+        method = plan([pose(0, "takes the handle", GROUND, leftHand=dict(anchor="handle-outside")), pose(20, "pulls", GROUND, leftHand=dict(anchor="handle-outside"))],
+                      kits=[dict(preset="sedan")])["method"]
+        self.assertNotIn("kimodo_generate", " ".join(method["steps"]))
+        self.assertIn("motion_fit", " ".join(method["steps"]))
+
+    def test_shipped_examples_are_not_called_too_fast(self):
+        """A foot that lifts off, or that comes down from a step begun poses ago, has not changed its place within one gap."""
+        for name in motion_recipes.examples():
+            example = motion_recipes.example(name)
+            if example.get("tool", "motion_keyframe") == "motion_keyframe":
+                with self.subTest(name):
+                    self.assertFalse([gap for gap in plugin.call("motion_plan", example["request"])["gaps"] if gap["kind"] in ("too_fast", "contact_lead")])
+        # From one place to the next, or up and down again, in a tenth of a second is still told.
+        hop = plan([pose(0, "a", ["left-foot@ground", "right-foot@ground"]), pose(3, "b", ["left-foot@ground", "right-foot@step"]), pose(20, "c", ["left-foot@ground", "right-foot@step"])])
+        self.assertEqual(kinds(hop), ["too_fast"])
+        tap = plan([pose(0, "a", GROUND), pose(11, "b", GROUND), pose(12, "up", ["left-foot@ground"], rightFoot=dict(position=[-.1, .2, 0])), pose(15, "down", ["left-foot@ground", "right-foot@step"]), pose(30, "c", ["left-foot@ground", "right-foot@step"])])
+        self.assertEqual(kinds(tap), ["too_fast"])
+        # A pose that has the hand on its way is part of the reach. One in which it hangs, or is far off, is not.
+        for hand, told in ((dict(position=[-.2, 1.1, .2]), []), (dict(position=[-.2, .3, -.5]), ["contact_lead"]), (dict(relax=True), ["contact_lead"])):
+            reach = plan([pose(0, "a", GROUND), pose(20, "b", GROUND, rightHand=hand), pose(23, "c", GROUND, contacts=["right-hand@wall"], rightHand=dict(position=[-.2, 1.2, .5]))])
+            self.assertEqual(kinds(reach), told, hand)
+
     def test_a_full_sentence_fits_into_names_and_the_action(self):
         words = "Right foot over the sill, head under the roof edge, left hand still on the door, weight on the left leg"
         report = plan([CAR[0], dict(CAR[1], name=words), *CAR[2:]], types=["interaction"], frames=150, action="Get into the car. "*20)
@@ -217,6 +261,30 @@ class PlanTest(unittest.TestCase):
                      for p in recipe["poses"]]
             self.assertIn("wrong_leg_first", kinds(plan(poses)), recipe["id"])
 
+    def test_every_example_that_is_named_somewhere_is_shipped(self):
+        """A variant that is not there would only be noticed when somebody's car needs it."""
+        guide = Path(__file__).with_name("guide")
+        shipped = {path.stem for path in (guide/"examples").glob("*.json")}
+        self.assertEqual(shipped, {Path(name).stem for name in runtime_payload.RUNTIME if name.startswith("guide/examples/")})
+        for path in [*guide.glob("*.json"), *(guide/"actions").glob("*.json"), *(guide/"examples").glob("*.json")]:
+            text = path.read_text("utf8")
+            named = {*(json.loads(text).get("variants", ()) if path.parent.name == "examples" else ()), *re.findall(r'"example"\s*:\s*"([^"]+)"', text)}
+            with self.subTest(path.stem):
+                self.assertLessEqual(named-{"list"}, shipped)
+        for name in ("MOTION_2.md", "MOTION_2_EN.md"):
+            text = Path(__file__).with_name(name)
+            if text.is_file():
+                self.assertLessEqual(set(re.findall(r'"example"\s*:\s*"([^"]+)"', text.read_text("utf8")))-{"list"}, shipped, name)
+
+    def test_poses_that_name_places_are_planned_like_numbers(self):
+        for name in ("enter-driver-seat-car", "exit-driver-seat-car", "enter-low-car-sit-first", "exit-low-car-both-feet", "enter-tight-gap", "enter-high-car-climb-in", "exit-high-car-climb-down",
+                     "car-full-cycle", "car-full-cycle-low", "car-full-cycle-high"):
+            with self.subTest(name):
+                request = motion_recipes.example(name)["request"]
+                answer = motion_plan.plan({k: v for k, v in request.items() if k != "contacts"})
+                self.assertEqual([gap for gap in answer["gaps"] if gap["must"]], [])
+                self.assertEqual(answer["read"][:2], ["vehicle", "kits"])
+
     def test_a_leg_may_swing_over_a_saddle(self):
         on = dict(pelvis=[0, 1.45, 0], yawDegrees=0)
         for seat in ("horse", "saddle"):
@@ -259,6 +327,11 @@ class PlanTest(unittest.TestCase):
                 pose(22, "land", GROUND, pelvis=[0, .85, .8], move="walk"), pose(80, "end", GROUND, pelvis=[0, 1, 2.8])]
         gap = next(g for g in plan(rows, ballistic=[dict(startFrame=10, endFrame=22)])["gaps"] if g["kind"] == "long_travel")
         self.assertNotIn("move=walk", gap["do"])
+        # A runner changes feet in the air. The window says so, and no pose has to be put in between.
+        stride = [pose(0, "strike", ["left-foot@ground"], pelvis=[0, .95, 0]), pose(5, "toe off", ["left-foot@ground"], pelvis=[0, 1, .55]), pose(10, "strike", ["right-foot@ground"], pelvis=[0, .95, 1.1])]
+        changes = lambda **more: [g for g in plan(stride, **more)["gaps"] if g["kind"] in ("support_jump", "too_fast")]  # noqa: E731
+        self.assertTrue(changes())
+        self.assertEqual(changes(ballistic=[dict(startFrame=5, endFrame=10)]), [])
         # Nobody reads the base here, so it may well walk by itself.
         gap = next(g for g in plan(rows, base=dict(source="jobs/a/motion.npz"))["gaps"] if g["kind"] == "long_travel")
         self.assertFalse(gap["must"])

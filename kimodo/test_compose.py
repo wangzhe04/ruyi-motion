@@ -502,6 +502,18 @@ class CarriedThingTests(unittest.TestCase):
             self.assertEqual((len(rows), len(notes)), (1, told))
         self.assertTrue(compose_objects.written(dict(rows["lantern"], hanging={"right-hand"}), 3)["held"][0]["hangs"])
 
+    def test_a_door_that_stands_otherwise_in_the_next_take_is_told(self):
+        shut, none = np.tile(np.eye(3), (4, 1, 1)), np.zeros((4, 3))
+        free, thing, here = np.full(4, ""), dict(name="door", points=[[0, 0, 0], [1, 0, 0]]), np.zeros((4, 3))
+        for degrees, count in ((0, 0), (3, 0), (40, 1)):
+            with self.subTest(degrees):
+                rows, notes = {}, []
+                open_ = np.tile(Rotation.from_euler("y", degrees, degrees=True).as_matrix(), (4, 1, 1))
+                compose_objects.put_down(rows, "door", 0, open_, none, free, thing, np.zeros(3), 0, notes, here)
+                compose_objects.put_down(rows, "door", 1, shut, none, free, thing, np.zeros(3), 4, notes, here)
+                self.assertEqual((list(rows), len(rows["door"]["p"]), len(notes)), (["door"], 8, count), notes)
+                self.assertTrue(not count or "door jumps by 40 degrees at frame 4, where clip 2 takes over" in notes[0], notes)
+
     def test_things_in_the_world_stay_while_the_body_does_and_a_warning_says_when_not(self):
         name = self.keyed()
         report = self.compose([dict(source=name, startFrame=20, endFrame=100)])

@@ -4050,404 +4050,385 @@
    "after": "坐在驾驶座，车门关好，双手在方向盘上",
    "mistakes": [
     "面朝车头、身体横着挪进去，像螃蟹",
-    "站着把腿跨进车里再硬坐下去",
+    "头先钻进去，臀部还在外面",
     "左脚先进，右腿还要从前面绕过去",
-    "拉门时人站着不动，门从身上扫过",
-    "每个姿态间隔一样，从头到尾一个速度"
+    "坐好以后才探出身子去够门",
+    "拉门时人站着不动，门从身上扫过"
    ],
    "variants": [
     "右舵车或从右侧上车：左右全部对调",
-    "座椅高的车：臀部几乎不用下沉，改为右脚先踩上踏板",
-    "赶时间：总长压到约 4.5 秒，省去看一眼和坐稳的停顿"
+    "很低的车、裙子、膝盖不好：先坐下，两脚在外，再收腿",
+    "皮卡和高面包车：外侧脚先踩踏板",
+    "赶时间：开门到关严压到约 85 帧"
    ],
-   "frames": 180,
+   "frames": 156,
    "objects": [
     {
      "name": "door",
-     "size": "长 1.4 m，铰链在前，拉开约 45 度",
-     "height": "窗台 0.85 m，把手 0.80 m"
+     "size": "长 1.08 m，铰链在前，停在约 46 度",
+     "height": "窗台 0.95 m，把手 0.85 m"
     },
     {
      "name": "seat",
-     "size": "坐垫 0.56 x 0.55 m，中心在车门内 0.5 m",
+     "size": "坐垫 0.50 x 0.49 m，中心在外蒙皮内 0.53 m",
      "height": "0.50 m"
     },
     {
-     "name": "car",
-     "size": "地板在门槛内侧，门槛高 0.36 m",
+     "name": "floor",
+     "size": "地板在门槛内侧，门槛高 0.37 m",
      "height": "0.25 m"
     },
     {
      "name": "steering-wheel",
      "size": "直径 0.37 m",
-     "height": "中心 0.95 m"
+     "height": "中心 0.94 m"
     }
    ],
    "poses": [
     {
      "frame": 0,
-     "name": "站在车门后沿旁，看着门把手",
+     "name": "站在车门后沿旁",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.54,
-      0.99,
-      -0.52
+      0.44,
+      1.0,
+      -0.56
      ],
-     "yawDegrees": -62,
+     "yawDegrees": -50,
      "role": "start"
     },
     {
-     "frame": 11,
+     "frame": 14,
      "name": "左手握住外把手，上身前倾",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.42,
-      0.95,
+      0.36,
+      0.98,
       -0.48
      ],
-     "yawDegrees": -62,
+     "yawDegrees": -50,
      "contacts": [
       "left-hand@door"
      ],
      "role": "contact"
     },
     {
-     "frame": 21,
-     "name": "向后拉门，左脚随门后撤离地",
+     "frame": 18,
+     "name": "扣开门锁，重量往后移",
      "support": [
+      "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.5,
-      0.95,
-      -0.56
+      0.38,
+      0.97,
+      -0.52
      ],
-     "yawDegrees": -54,
+     "yawDegrees": -48,
+     "contacts": [
+      "left-hand@door"
+     ],
      "role": "breakdown"
     },
     {
      "frame": 27,
-     "name": "左脚落在外侧，左手从把手滑到门边",
+     "name": "门从身前让过，身体跟着打开",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.64,
-      0.97,
-      -0.64
+      0.44,
+      0.98,
+      -0.52
      ],
-     "yawDegrees": -46,
+     "yawDegrees": -42,
      "contacts": [
       "left-hand@door"
-     ]
+     ],
+     "role": "breakdown"
     },
     {
-     "frame": 32,
-     "name": "右脚跟着后撤离地，手推着门边继续打开",
+     "frame": 31,
+     "name": "门快到位，右脚跟先起",
      "support": [
       "left-foot@ground"
      ],
      "pelvis": [
-      0.69,
-      0.97,
-      -0.66
+      0.48,
+      0.98,
+      -0.51
      ],
-     "yawDegrees": -36,
-     "contacts": [
-      "left-hand@door"
-     ]
+     "yawDegrees": -32,
+     "role": "breakdown"
     },
     {
-     "frame": 38,
-     "name": "右脚落稳，门开到位，看向座椅",
+     "frame": 41,
+     "name": "右脚往前落下",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.7,
-      0.97,
-      -0.64
+      0.42,
+      0.99,
+      -0.37
      ],
-     "yawDegrees": -28,
+     "yawDegrees": -20,
      "contacts": [
       "left-hand@door"
      ],
-     "role": "settle"
+     "role": "contact"
     },
     {
-     "frame": 46,
-     "name": "身体向前送，右脚离地",
-     "support": [
-      "left-foot@ground"
-     ],
-     "pelvis": [
-      0.64,
-      0.97,
-      -0.5
-     ],
-     "yawDegrees": -18
-    },
-    {
-     "frame": 55,
-     "name": "右脚落在门槛外，重量跟上",
-     "support": [
-      "left-foot@ground",
-      "right-foot@ground"
-     ],
-     "pelvis": [
-      0.49,
-      0.95,
-      -0.27
-     ],
-     "yawDegrees": -4,
-     "contacts": [
-      "left-hand@door"
-     ]
-    },
-    {
-     "frame": 60,
-     "name": "左脚离地绕过来，身体开始向左转，背向座椅",
+     "frame": 45,
+     "name": "左脚跟起，左手扶着门",
      "support": [
       "right-foot@ground"
      ],
      "pelvis": [
       0.36,
-      0.95,
-      -0.1
+      0.98,
+      -0.27
      ],
-     "yawDegrees": 16,
+     "yawDegrees": -14,
      "contacts": [
       "left-hand@door"
      ],
      "role": "breakdown"
     },
     {
-     "frame": 70,
-     "name": "左脚落地，臀部已经对着座椅，右手去扶方向盘",
+     "frame": 52,
+     "name": "左脚在座椅外侧落稳，右脚跟抬起",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
       0.28,
-      0.91,
-      -0.06
+      0.97,
+      -0.15
      ],
-     "yawDegrees": 36,
-     "contacts": [
-      "left-hand@door"
-     ],
-     "role": "anticipation"
+     "yawDegrees": -8,
+     "role": "breakdown"
     },
     {
-     "frame": 78,
-     "name": "低头弯腰，臀部向后往车里落",
+     "frame": 57,
+     "name": "右脚离地抬高",
      "support": [
-      "left-foot@ground",
-      "right-foot@ground"
+      "left-foot@ground"
      ],
      "pelvis": [
-      0.02,
-      0.74,
-      -0.1
+      0.25,
+      0.95,
+      -0.13
      ],
-     "yawDegrees": 44,
+     "yawDegrees": -4,
+     "role": "breakdown"
+    },
+    {
+     "frame": 63,
+     "name": "右脚越过门槛，头还在车外",
+     "support": [
+      "left-foot@ground"
+     ],
+     "pelvis": [
+      0.17,
+      0.93,
+      -0.12
+     ],
+     "yawDegrees": 4,
+     "role": "breakdown"
+    },
+    {
+     "frame": 70,
+     "name": "右脚踩到车内地板靠门一侧，身体开始背向座椅",
+     "support": [
+      "left-foot@ground",
+      "right-foot@floor"
+     ],
+     "pelvis": [
+      0.05,
+      0.86,
+      -0.15
+     ],
+     "yawDegrees": 16,
+     "role": "breakdown"
+    },
+    {
+     "frame": 77,
+     "name": "臀部向后落，头还在外面，左手握内拉手、右手扶方向盘",
+     "support": [
+      "left-foot@ground",
+      "right-foot@floor"
+     ],
+     "pelvis": [
+      -0.13,
+      0.74,
+      -0.12
+     ],
+     "yawDegrees": 30,
      "contacts": [
+      "left-hand@door",
+      "right-hand@steering-wheel"
+     ],
+     "role": "contact"
+    },
+    {
+     "frame": 84,
+     "name": "臀部碰到坐垫外缘，左腿刹住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@floor"
+     ],
+     "pelvis": [
+      -0.32,
+      0.67,
+      0.02
+     ],
+     "yawDegrees": 38,
+     "contacts": [
+      "left-hand@door",
       "right-hand@steering-wheel"
      ],
      "role": "breakdown"
     },
     {
-     "frame": 85,
-     "name": "臀部落到坐垫上，双脚还踩在车外",
+     "frame": 91,
+     "name": "重量交给坐垫，头从车顶边下面过",
      "support": [
+      "pelvis@seat",
       "left-foot@ground",
-      "right-foot@ground",
-      "pelvis@seat"
+      "right-foot@floor"
      ],
      "pelvis": [
-      -0.22,
-      0.6,
-      -0.12
+      -0.45,
+      0.61,
+      0.02
      ],
-     "yawDegrees": 44,
+     "yawDegrees": 33,
      "contacts": [
+      "left-hand@door",
       "right-hand@steering-wheel"
      ],
-     "role": "contact"
-    },
-    {
-     "frame": 93,
-     "name": "坐稳，上身抬起一点",
-     "support": [
-      "left-foot@ground",
-      "right-foot@ground",
-      "pelvis@seat"
-     ],
-     "pelvis": [
-      -0.27,
-      0.6,
-      -0.12
-     ],
-     "yawDegrees": 42,
-     "contacts": [
-      "right-hand@steering-wheel"
-     ],
-     "role": "settle"
+     "role": "breakdown"
     },
     {
      "frame": 98,
-     "name": "身体向右转回来，右脚先离地",
+     "name": "左脚离地，伸直的左臂把门带回来",
      "support": [
-      "left-foot@ground",
       "pelvis@seat"
      ],
      "pelvis": [
-      -0.29,
+      -0.45,
       0.6,
-      -0.12
+      0.03
      ],
-     "yawDegrees": 34
-    },
-    {
-     "frame": 103,
-     "name": "右脚越过门槛",
-     "support": [
-      "left-foot@ground",
-      "pelvis@seat"
-     ],
-     "pelvis": [
-      -0.33,
-      0.6,
-      -0.11
-     ],
-     "yawDegrees": 24
-    },
-    {
-     "frame": 109,
-     "name": "右脚踩到车内地板，左脚蹬离地面",
-     "support": [
-      "right-foot@car",
-      "pelvis@seat"
-     ],
-     "pelvis": [
-      -0.38,
-      0.6,
-      -0.11
-     ],
-     "yawDegrees": 16,
+     "yawDegrees": 28,
      "contacts": [
+      "left-hand@door",
       "right-hand@steering-wheel"
-     ]
+     ],
+     "role": "breakdown"
     },
     {
-     "frame": 115,
-     "name": "左脚越过门槛收进来",
+     "frame": 105,
+     "name": "左脚越过门槛",
      "support": [
-      "pelvis@seat",
-      "right-foot@car"
+      "pelvis@seat"
      ],
      "pelvis": [
-      -0.43,
-      0.595,
-      -0.1
+      -0.47,
+      0.61,
+      0.03
      ],
-     "yawDegrees": 8
-    },
-    {
-     "frame": 122,
-     "name": "左脚落到踏板旁，身体转正，眼睛去找拉手",
-     "support": [
-      "pelvis@seat",
-      "left-foot@car",
-      "right-foot@car"
-     ],
-     "pelvis": [
-      -0.46,
-      0.59,
-      -0.09
-     ],
-     "yawDegrees": 2,
-     "role": "settle"
-    },
-    {
-     "frame": 132,
-     "name": "身体向左探出，左手握住内拉手",
-     "support": [
-      "pelvis@seat",
-      "left-foot@car",
-      "right-foot@car"
-     ],
-     "pelvis": [
-      -0.4,
-      0.6,
-      -0.05
-     ],
-     "yawDegrees": 10,
+     "yawDegrees": 20,
      "contacts": [
       "left-hand@door"
      ],
      "role": "contact"
     },
     {
-     "frame": 144,
-     "name": "一把拉上车门，上身跟着坐回",
+     "frame": 116,
+     "name": "左脚落到搁脚处，身体滑到座椅中间",
      "support": [
       "pelvis@seat",
-      "left-foot@car",
-      "right-foot@car"
+      "left-foot@floor",
+      "right-foot@floor"
      ],
      "pelvis": [
-      -0.48,
-      0.58,
-      -0.09
+      -0.52,
+      0.62,
+      0.01
+     ],
+     "yawDegrees": 3,
+     "contacts": [
+      "left-hand@door",
+      "right-hand@steering-wheel"
+     ],
+     "role": "contact"
+    },
+    {
+     "frame": 127,
+     "name": "门关严",
+     "support": [
+      "pelvis@seat",
+      "left-foot@floor",
+      "right-foot@floor"
+     ],
+     "pelvis": [
+      -0.54,
+      0.62,
+      0.0
      ],
      "yawDegrees": 0,
      "contacts": [
-      "left-hand@door"
+      "left-hand@door",
+      "right-hand@steering-wheel"
      ],
-     "role": "peak"
+     "role": "breakdown"
     },
     {
-     "frame": 149,
-     "name": "左手松开拉手",
+     "frame": 136,
+     "name": "右手滑到方向盘右侧，右脚上刹车",
      "support": [
       "pelvis@seat",
-      "left-foot@car",
-      "right-foot@car"
+      "left-foot@floor"
      ],
      "pelvis": [
-      -0.5,
-      0.575,
-      -0.1
+      -0.53,
+      0.62,
+      0.0
      ],
      "yawDegrees": 0,
-     "role": "release"
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "role": "contact"
     },
     {
-     "frame": 161,
+     "frame": 143,
      "name": "双手扶住方向盘，看前方",
      "support": [
       "pelvis@seat",
-      "left-foot@car",
-      "right-foot@car"
+      "left-foot@floor",
+      "right-foot@floor"
      ],
      "pelvis": [
-      -0.5,
-      0.575,
-      -0.1
+      -0.53,
+      0.62,
+      0.0
      ],
      "yawDegrees": 0,
      "contacts": [
-      "left-hand@steering-wheel"
+      "left-hand@steering-wheel",
+      "right-hand@steering-wheel"
      ],
      "role": "end"
     }
@@ -4486,42 +4467,42 @@
     "提着包：右手拿包，左手扶门",
     "不关门直接离开：站直后朝前进方向转身再走"
    ],
-   "frames": 196,
+   "frames": 236,
    "objects": [
     {
      "name": "door",
-     "size": "长 1.4 m，铰链在前，拉开约 45 度",
-     "height": "窗台 0.85 m，把手 0.80 m"
+     "size": "长 1.08 m，铰链在前，停在约 46 度",
+     "height": "窗台 0.95 m，把手 0.85 m"
     },
     {
      "name": "seat",
-     "size": "坐垫 0.56 x 0.55 m，中心在车门内 0.5 m",
+     "size": "坐垫 0.50 x 0.49 m，中心在外蒙皮内 0.53 m",
      "height": "0.50 m"
     },
     {
-     "name": "car",
-     "size": "地板在门槛内侧，门槛高 0.36 m",
+     "name": "floor",
+     "size": "地板在门槛内侧，门槛高 0.37 m",
      "height": "0.25 m"
     },
     {
      "name": "steering-wheel",
      "size": "直径 0.37 m",
-     "height": "中心 0.95 m"
+     "height": "中心 0.94 m"
     }
    ],
    "poses": [
     {
      "frame": 0,
-     "name": "坐在驾驶座，双手扶方向盘",
+     "name": "坐着，双手扶方向盘，脚在刹车上",
      "support": [
       "pelvis@seat",
-      "left-foot@car",
-      "right-foot@car"
+      "left-foot@floor",
+      "right-foot@floor"
      ],
      "pelvis": [
-      -0.5,
-      0.575,
-      -0.1
+      -0.53,
+      0.62,
+      0.0
      ],
      "yawDegrees": 0,
      "contacts": [
@@ -4531,251 +4512,299 @@
      "role": "start"
     },
     {
-     "frame": 18,
-     "name": "左手拉住内拉手",
+     "frame": 7,
+     "name": "先看向车门",
      "support": [
       "pelvis@seat",
-      "left-foot@car",
-      "right-foot@car"
+      "left-foot@floor",
+      "right-foot@floor"
      ],
      "pelvis": [
-      -0.49,
-      0.59,
-      -0.1
+      -0.53,
+      0.62,
+      0.0
+     ],
+     "yawDegrees": 0,
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "role": "contact"
+    },
+    {
+     "frame": 17,
+     "name": "左手伸到开门拉手",
+     "support": [
+      "pelvis@seat",
+      "left-foot@floor",
+      "right-foot@floor"
+     ],
+     "pelvis": [
+      -0.54,
+      0.62,
+      0.0
+     ],
+     "yawDegrees": 0,
+     "contacts": [
+      "left-hand@door",
+      "right-hand@steering-wheel"
+     ],
+     "role": "contact"
+    },
+    {
+     "frame": 22,
+     "name": "扣开门锁",
+     "support": [
+      "pelvis@seat",
+      "left-foot@floor",
+      "right-foot@floor"
+     ],
+     "pelvis": [
+      -0.54,
+      0.62,
+      0.0
+     ],
+     "yawDegrees": 0,
+     "contacts": [
+      "left-hand@door",
+      "right-hand@steering-wheel"
+     ],
+     "role": "breakdown"
+    },
+    {
+     "frame": 30,
+     "name": "左手换到内拉手，肩膀转向车门",
+     "support": [
+      "pelvis@seat",
+      "left-foot@floor",
+      "right-foot@floor"
+     ],
+     "pelvis": [
+      -0.51,
+      0.61,
+      0.01
      ],
      "yawDegrees": 4,
      "contacts": [
       "left-hand@door",
       "right-hand@steering-wheel"
      ],
-     "role": "contact"
+     "role": "breakdown"
     },
     {
-     "frame": 34,
-     "name": "一把把门推开，身体开始向左转",
+     "frame": 41,
+     "name": "推开车门，左脚离开搁脚处",
      "support": [
       "pelvis@seat",
-      "left-foot@car",
-      "right-foot@car"
+      "right-foot@floor"
      ],
      "pelvis": [
-      -0.42,
+      -0.47,
       0.6,
-      -0.1
+      0.03
      ],
-     "yawDegrees": 20,
+     "yawDegrees": 18,
      "contacts": [
       "left-hand@door",
       "right-hand@steering-wheel"
      ],
-     "role": "peak"
+     "role": "breakdown"
     },
     {
-     "frame": 39,
-     "name": "左脚先抬起来，手松开让门自己荡开",
-     "support": [
-      "pelvis@seat",
-      "right-foot@car"
-     ],
-     "pelvis": [
-      -0.4,
-      0.6,
-      -0.1
-     ],
-     "yawDegrees": 27,
-     "contacts": [
-      "right-hand@steering-wheel"
-     ]
-    },
-    {
-     "frame": 45,
+     "frame": 51,
      "name": "左脚越过门槛",
      "support": [
-      "pelvis@seat",
-      "right-foot@car"
+      "pelvis@seat"
      ],
      "pelvis": [
-      -0.37,
-      0.6,
-      -0.1
+      -0.46,
+      0.62,
+      0.02
      ],
-     "yawDegrees": 33,
+     "yawDegrees": 28,
      "contacts": [
       "right-hand@steering-wheel"
-     ]
+     ],
+     "role": "contact"
     },
     {
-     "frame": 52,
-     "name": "左脚踩到车外地面",
+     "frame": 61,
+     "name": "左脚踩到地面，人还坐着",
      "support": [
       "pelvis@seat",
       "left-foot@ground",
-      "right-foot@car"
+      "right-foot@floor"
+     ],
+     "pelvis": [
+      -0.41,
+      0.62,
+      0.04
+     ],
+     "yawDegrees": 37,
+     "contacts": [
+      "right-hand@steering-wheel"
+     ],
+     "role": "breakdown"
+    },
+    {
+     "frame": 68,
+     "name": "低头探出车外，臀部挪到坐垫外缘",
+     "support": [
+      "pelvis@seat",
+      "left-foot@ground",
+      "right-foot@floor"
      ],
      "pelvis": [
       -0.33,
-      0.6,
-      -0.1
+      0.65,
+      0.01
      ],
-     "yawDegrees": 38,
+     "yawDegrees": 43,
      "contacts": [
+      "left-hand@door",
       "right-hand@steering-wheel"
      ],
      "role": "contact"
     },
     {
-     "frame": 59,
-     "name": "低头前倾，重量压到左脚上，臀部离开座椅",
+     "frame": 79,
+     "name": "臀部离开座椅，重量压到左脚",
      "support": [
       "left-foot@ground",
-      "right-foot@car"
+      "right-foot@floor"
      ],
      "pelvis": [
-      -0.16,
-      0.66,
-      -0.06
+      -0.19,
+      0.69,
+      -0.01
      ],
-     "yawDegrees": 42,
+     "yawDegrees": 46,
      "contacts": [
-      "left-hand@door",
-      "right-hand@steering-wheel"
+      "left-hand@door"
      ],
-     "role": "anticipation"
+     "role": "contact"
     },
     {
-     "frame": 66,
-     "name": "左腿蹬起，头从车顶边下面出来，右脚抬离车内",
+     "frame": 85,
+     "name": "左腿撑起身体，右脚离开地板",
      "support": [
       "left-foot@ground"
      ],
      "pelvis": [
-      0.06,
-      0.77,
-      0.02
+      -0.03,
+      0.78,
+      -0.1
      ],
-     "yawDegrees": 44,
+     "yawDegrees": 49,
      "contacts": [
       "left-hand@door"
      ],
      "role": "breakdown"
     },
     {
-     "frame": 73,
-     "name": "右脚越过门槛",
+     "frame": 92,
+     "name": "右脚越过门槛，头还在车外",
      "support": [
       "left-foot@ground"
      ],
      "pelvis": [
-      0.2,
-      0.89,
-      0.05
+      0.17,
+      0.91,
+      -0.08
      ],
-     "yawDegrees": 42,
-     "contacts": [
-      "left-hand@door"
-     ]
+     "yawDegrees": 52,
+     "role": "breakdown"
     },
     {
-     "frame": 83,
-     "name": "右脚落地，站直",
+     "frame": 101,
+     "name": "右脚落地，身体快站直",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.23,
-      0.99,
-      0.08
+      0.26,
+      0.96,
+      -0.02
      ],
-     "yawDegrees": 38,
+     "yawDegrees": 50,
      "contacts": [
       "left-hand@door"
      ],
-     "role": "settle"
+     "role": "contact"
     },
     {
-     "frame": 88,
-     "name": "左手还扶着门边，左脚离地",
+     "frame": 109,
+     "name": "右脚往后撤，给车门让路",
      "support": [
-      "right-foot@ground"
+      "left-foot@ground"
      ],
      "pelvis": [
-      0.24,
-      0.985,
-      0.0
+      0.33,
+      0.98,
+      -0.13
      ],
      "yawDegrees": 32,
      "contacts": [
       "left-hand@door"
-     ]
+     ],
+     "role": "breakdown"
     },
     {
-     "frame": 96,
-     "name": "左脚退到后方",
+     "frame": 116,
+     "name": "左手抓住门边，右脚落在门扫不到的地方",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
-     ],
-     "pelvis": [
-      0.37,
-      0.955,
-      -0.22
-     ],
-     "yawDegrees": 16
-    },
-    {
-     "frame": 100,
-     "name": "右脚跟着退，左手搭上门的后沿往回带",
-     "support": [
-      "left-foot@ground"
      ],
      "pelvis": [
       0.43,
-      0.965,
-      -0.36
+      0.93,
+      -0.24
      ],
-     "yawDegrees": 8,
+     "yawDegrees": 14,
      "contacts": [
       "left-hand@door"
-     ]
+     ],
+     "role": "breakdown"
     },
     {
-     "frame": 109,
-     "name": "右脚落稳，人已经退到门扫不到的地方",
+     "frame": 122,
+     "name": "带着车门往回走，左脚跟上",
+     "support": [
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.47,
+      0.95,
+      -0.41
+     ],
+     "yawDegrees": -2,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "breakdown"
+    },
+    {
+     "frame": 128,
+     "name": "左脚落到右脚旁",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.5,
-      0.985,
-      -0.58
-     ],
-     "yawDegrees": -6,
-     "contacts": [
-      "left-hand@door"
-     ]
-    },
-    {
-     "frame": 113,
-     "name": "一把带上门，身体跟着向右转",
-     "support": [
-      "left-foot@ground",
-      "right-foot@ground"
-     ],
-     "pelvis": [
-      0.5,
+      0.51,
       0.98,
-      -0.67
+      -0.57
      ],
-     "yawDegrees": -18,
+     "yawDegrees": -24,
      "contacts": [
       "left-hand@door"
-     ]
+     ],
+     "role": "breakdown"
     },
     {
-     "frame": 117,
-     "name": "手送到底，门自己合上",
+     "frame": 139,
+     "name": "左手换到门外侧，手掌推门",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
@@ -4783,71 +4812,92 @@
      "pelvis": [
       0.48,
       0.98,
-      -0.65
+      -0.55
      ],
-     "yawDegrees": -36,
+     "yawDegrees": -34,
      "contacts": [
       "left-hand@door"
      ],
-     "role": "peak"
+     "role": "breakdown"
     },
     {
-     "frame": 125,
-     "name": "手收回来，听到门关严",
+     "frame": 146,
+     "name": "最后推一把",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.44,
+      0.97,
+      -0.53
+     ],
+     "yawDegrees": -44,
+     "contacts": [
+      "left-hand@door"
+     ],
+     "role": "breakdown"
+    },
+    {
+     "frame": 156,
+     "name": "门自己合上，手收回来",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0.47,
+      0.99,
+      -0.54
+     ],
+     "yawDegrees": -40,
+     "role": "breakdown"
+    },
+    {
+     "frame": 161,
+     "name": "转身",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
       0.49,
-      0.985,
-      -0.67
+      0.99,
+      -0.55
      ],
      "yawDegrees": -34,
-     "role": "release"
+     "move": "turn",
+     "role": "breakdown"
     },
     {
-     "frame": 135,
-     "name": "转头看前方，准备走",
+     "frame": 182,
+     "name": "转到车头方向",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.52,
-      0.995,
-      -0.66
-     ],
-     "yawDegrees": -22,
-     "move": "walk"
-    },
-    {
-     "frame": 153,
-     "name": "沿着车身往前走",
-     "support": [
-      "right-foot@ground"
-     ],
-     "pelvis": [
-      0.6,
+      0.62,
       0.99,
-      -0.12
+      -0.5
      ],
-     "yawDegrees": 12,
-     "move": "walk"
+     "yawDegrees": 22,
+     "move": "walk",
+     "role": "breakdown"
     },
     {
-     "frame": 186,
-     "name": "走到车头旁停下",
+     "frame": 230,
+     "name": "沿着车身走开",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
      ],
      "pelvis": [
-      0.78,
-      0.995,
-      1.12
+      1.35,
+      1.0,
+      1.35
      ],
-     "yawDegrees": 6,
+     "yawDegrees": 20,
      "role": "end"
     }
    ],
@@ -5420,6 +5470,197 @@
     "快速潜行：每步约 0.6 秒，步幅约 0.6 m，起伏还是要小",
     "靠墙走：靠墙的手轻扶墙面，身体略侧向墙"
    ]
+  },
+  {
+   "id": "backflip-off-box",
+   "title": "从箱子上后空翻落地",
+   "aliases": [
+    "后空翻",
+    "后翻",
+    "空翻落地",
+    "backflip",
+    "back flip",
+    "back tuck",
+    "somersault backwards"
+   ],
+   "types": [
+    "burst"
+   ],
+   "frames": 108,
+   "needs": [
+    "背对边缘站在约 1 米高的箱子上，脚跟离边缘约 0.1 米",
+    "身后落点平整，1.5 米内没有东西",
+    "双手空着，可以摆臂和抱腿"
+   ],
+   "objects": [
+    {
+     "name": "box",
+     "size": "1.2 x 1.2 m",
+     "height": "1.0 m"
+    }
+   ],
+   "poses": [
+    {
+     "frame": 0,
+     "name": "背对边缘站稳",
+     "support": [
+      "left-foot@box",
+      "right-foot@box"
+     ],
+     "pelvis": [
+      0,
+      1.99,
+      0.02
+     ],
+     "yawDegrees": 0,
+     "role": "start"
+    },
+    {
+     "frame": 12,
+     "name": "双臂抬到身前",
+     "support": [
+      "left-foot@box",
+      "right-foot@box"
+     ],
+     "pelvis": [
+      0,
+      2.0,
+      0.03
+     ],
+     "yawDegrees": 0,
+     "role": "breakdown"
+    },
+    {
+     "frame": 30,
+     "name": "蹲到最低，手臂远在身后",
+     "support": [
+      "left-foot@box",
+      "right-foot@box"
+     ],
+     "pelvis": [
+      0,
+      1.66,
+      -0.08
+     ],
+     "yawDegrees": 0,
+     "role": "anticipation"
+    },
+    {
+     "frame": 38,
+     "name": "蹬直离地，手臂贴耳，身体一条长线",
+     "support": [
+      "left-foot@box",
+      "right-foot@box"
+     ],
+     "pelvis": [
+      0,
+      2.07,
+      -0.1
+     ],
+     "yawDegrees": 0,
+     "move": "jump",
+     "role": "breakdown"
+    },
+    {
+     "frame": 43,
+     "name": "膝盖收起，手臂迎向小腿",
+     "support": [],
+     "pelvis": [
+      0,
+      2.4,
+      -0.27
+     ],
+     "yawDegrees": 0,
+     "move": "jump",
+     "role": "release"
+    },
+    {
+     "frame": 48,
+     "name": "抱紧，头朝下",
+     "support": [],
+     "pelvis": [
+      0,
+      2.5,
+      -0.44
+     ],
+     "yawDegrees": 0,
+     "move": "jump",
+     "role": "peak"
+    },
+    {
+     "frame": 58,
+     "name": "打开，腿往下伸，看落点",
+     "support": [],
+     "pelvis": [
+      0,
+      1.86,
+      -0.78
+     ],
+     "yawDegrees": 0,
+     "move": "jump",
+     "role": "breakdown"
+    },
+    {
+     "frame": 64,
+     "name": "前脚掌着地，膝盖放软",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.95,
+      -0.98
+     ],
+     "yawDegrees": 0,
+     "role": "contact"
+    },
+    {
+     "frame": 71,
+     "name": "最低点，手臂前伸",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.55,
+      -1.13
+     ],
+     "yawDegrees": 0,
+     "role": "settle"
+    },
+    {
+     "frame": 97,
+     "name": "站直收住",
+     "support": [
+      "left-foot@ground",
+      "right-foot@ground"
+     ],
+     "pelvis": [
+      0,
+      0.99,
+      -1.05
+     ],
+     "yawDegrees": 0,
+     "role": "end"
+    }
+   ],
+   "after": "面朝原来的方向站在箱子后面，双手自由",
+   "mistakes": [
+    "没有先向上跳，直接往后倒",
+    "空中一直张开，转不过来",
+    "落地角度写成 -342 却没有写 turn=free，也没有中间角度，结果只转了 26 度",
+    "腾空中写死骨盆角度，收紧时反而不变快",
+    "落地时腿笔直，没有往下沉",
+    "头比身体先甩，起跳就往后仰"
+   ],
+   "variants": [
+    "平地后空翻：腾空约 20 帧，重心升高 0.4 到 0.5 米，落地角度约 -330",
+    "后手翻和侧空翻：rollDegrees 或手撑地的 support 另写",
+    "游戏版：预备压到 15 帧，落地后 6 帧就能接下一个动作"
+   ],
+   "example": "backflip-off-box"
   }
  ]
 }

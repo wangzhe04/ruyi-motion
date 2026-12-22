@@ -17,7 +17,7 @@
     {
       "id": "moving-object-contact",
       "do": "门、车、平台、被握的另一只手：用 motion_keyframe 的 objects 和 contacts 把手/脚目标挂在移动物体上随它走，不要在世界坐标里钉死；也不要同时世界固定又相对父级固定。",
-      "check": "motion_analyze 只能查静止世界点或盒子；移动物体用 motion_keyframe 的 objects 和 contacts 固定，再回 kimodo_review 交接帧看手、脚和物体是否一起动。",
+      "check": "motion_keyframe 的结果带 result.keys.interaction：parts 说门有没有没人碰就自己加速、撞停，grip 说手掌离把手多远、手指有没有握住。别的 NPZ 用 motion_analyze 加 interaction。再用 kimodo_review 的 views（left-hand、right-hand、top）看交接帧。",
       "numbers": "接触测量的失败示例：相对锚点沿表面滑动 20 mm、向表面内沉 5 mm，就应回去改。"
     },
     {
@@ -57,7 +57,7 @@
       "id": "intentional-contact",
       "do": "有意贴触（手放腿、抱臂、摸脸、抱膝、叉腰）写清哪一对表面、哪段帧、什么位置、是否承重、允许何种压缩或滑动；自由间隙按实际皮肤、鞋服、角色尺度和镜头定。",
       "avoid": "没有统一的“离身体 2 cm”规则；不能接触帧直接把手塞进身体，再用豁免覆盖进入段。",
-      "check": "贴触有合理进入路径、接触面朝向和卸力；motion_analyze 只能核对世界点或盒接触，表面对贴触与豁免请在目标引擎或 kimodo_review 预览中检查。"
+      "check": "贴触有合理进入路径、接触面朝向和卸力；motion_analyze 加 interaction 会按标准体型的真实皮肤查身体互穿和身体与物件，也查握法；衣服和目标角色的体型还要在目标引擎或 kimodo_review 里看。"
     },
     {
       "id": "self-collision-pairs",

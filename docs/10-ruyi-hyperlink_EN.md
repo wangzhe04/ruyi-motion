@@ -8,6 +8,12 @@ Ruyi HyperLink tracks tasks, asset provenance, and selection history within a pr
 
 Check `motionGuide` in HyperLink capabilities, or MCP initialization instructions, then use `kimodo_info.rlink.agent.routes` and the live tool catalog. Request `motion_guide` topics `engine`, `assets` and `delivery`. Use `motion_asset_inspect` for animation files or `motion_asset_ue` for a locally granted sequence. Follow the returned `next` hints, select the intended take, and run `motion_asset_import`. Only import produces a retargeted master. Inspection and UE sampling deliver metadata or source samples. Review motion and contacts on the intended character.
 
+The operation `motion_scene` delivers a scene with several performers: one `role=master` per performer at `jobs/<id>/NN/motion.npz`, and `scene.json` with `type=motion.scene`. `performer` on the master entries and `performers` in the manifest give the names. `motion_compose` and `motion_loop` deliver the same layout when their source is a `scene.json`. `scope=masters` covers all of them.
+
+The operation `motion_fit` delivers one take per car, door or chair, also at `jobs/<id>/NN/motion.npz`, numbered by `candidate`, 12 at most. The `request.json` beside a take is the key-pose request that makes it again, and `edit.json` is its report. The check `fit_takes` says how many kits passed, `result.takes` has the outcome of each.
+
+`motion_perform` delivers one master. If its check `contacts_kept` is `not_verified`, nobody wrote down what the hands of that take are on: look at it, or say so in `keep`. `motion_listen` has a report only (`type=sound.report`) and no master. Beside a master, `type=motion.face` holds the channels of the face and `type=motion.chains` the hair, capes and straps.
+
 ## From candidate to project
 
 1. First query `kimodo_info` and `tools/list`. During generation, `reviewCandidate` and `quality.mode=per_candidate` are optional. For the semantics of accepted count, total sample count, rounds, time budget, and partial completion, see [Motion 2.0](../kimodo/MOTION_2_EN.md). `state=partial` allows viewing passing masters one by one; an explicit selection is still required. A failed automatic review can be re-reviewed separately.
@@ -22,6 +28,8 @@ Check `motionGuide` in HyperLink capabilities, or MCP initialization instruction
 |---|---|---|
 | Motion Engine | `kimodo_info.rlink` declares capabilities; submission parameters follow the actual `tools/list`. MCP 2025-06-18 and 2025-11-25 additionally provide `structuredContent` | All four supported MCP versions retain JSON text and the original eight tools. 1.1.0 can wait and query by ID; old artifacts are marked unverified |
 | ASR shim | The workbench sends `X-Ruyi-HyperLink: 1` to an enabled and running `toolbox-asr-shim` with a matching loopback address and port, using the existing transcription interface | Without the request header, keep the existing response. Returned text from old services can continue to be used; do not generate timestamps without a basis. Streaming microphone is unchanged |
+| Viewer file | `capabilities.viewFile` names the format. Every new master then has an artifact with `type=motion.view`, `role=view` and the `sourceSha256` of that master. `kimodo_review` with `viewOnly=true` makes one for an older master | Older workbenches keep an unknown role as it is and show the film. Older engines have no such artifact. Never require it |
+| Tool list | Every entry of `tools/list` has `_meta["ruyi.hyperlink/tool"]`: `role` is `submit`, `status`, `cancel` or `info`. Tools that need the graphics card say `gpu` and how to use the processor instead. The arguments shown are a short form. Requests are checked against the full contract, and a refusal says what to write | Older workbenches do not read the field and go on by known tool names |
 | motion-reference | Attach four artifact digests to the native `motion_build` return value | Do not change the worker's requests or files. The proxy preserves the 15-point precision marker |
 | Local video | Explicitly request `file_read` with `as=image, videoMode=frames` | The existing full-segment input, overview, time window, and subtitle paths are unchanged |
 

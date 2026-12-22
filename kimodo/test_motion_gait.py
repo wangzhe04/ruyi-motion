@@ -180,19 +180,22 @@ class WalkTests(KeyTests):
             self.assertLess(np.linalg.norm(foot[:21]-foot[0], axis=1).max(), .001)
         # Nothing before the walk names a foot that only the first pose placed. It still starts from there.
         example = json.loads(Path(__file__).with_name("guide").joinpath("examples/exit-driver-seat-car.json").read_text("utf8"))
-        request = copy.deepcopy(example["request"])
+        import motion_kit
+        request = motion_kit.expand(copy.deepcopy(example["request"]))
+        # Only the steps are looked at here.
+        request.pop("obstacles")
         _, _, before = self.author(**copy.deepcopy(request))
         # The example walks off at its end. Another walk takes over where that one starts.
         leaves = next(i for i, row in enumerate(request["poses"]) if row.get("move") == "walk")
         del request["poses"][leaves+1:]
         end = request["poses"][-1]
-        request.pop("frames", None), request.pop("obstacles")
+        request.pop("frames", None)
         end["move"], a = "walk", math.radians(end["pelvis"]["yawDegrees"])
         x, _, z = end["pelvis"]["position"]
         request["poses"].append(pose(end["frame"]+70, x+2*math.sin(a), z+2*math.cos(a), end["pelvis"]["yawDegrees"]))
         result, _, after = self.author(**request)
         self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
-        self.assertGreater(min(row["frame"] for row in result["keys"]["steps"]), end["frame"]+8)
+        self.assertGreater(min(row["frame"] for row in result["keys"]["steps"] if row["frame"] > end["frame"]), end["frame"]+8)
         for side in LEG:
             old, new = (solver.points(t, SK, side+"-foot")[end["frame"]] for t in (before, after))
             self.assertLess(np.linalg.norm(old-new), .002)
@@ -287,9 +290,25 @@ class ReviewTests(KeyTests):
             self.assertLess(slip(tracks, side), .003)
 
     def test_turning_round_at_the_end_whips_no_leg(self):
-        for frames, far in ((56, 2.), (66, 2.), (118, 4.)):
+        for frames, far in ((80, 2.), (66, 2.), (118, 4.)):
             with self.subTest(frames=frames, metres=far):
                 self.walked(pose(0, move="walk"), pose(frames, z=far, yaw=180.), joint=32., upright=solver.MAX_DROP)
+
+    def test_a_turn_at_either_end_of_a_walk_takes_no_leg_through_the_other(self):
+        import motion_readback
+        for name, a, b, frames in (("a quarter at the end", (0., 0.), (4., 90.), 118), ("the other way", (0., 0.), (4., -90.), 118), ("half round first", (0., 180.), (4., 0.), 118),
+                                   ("a third", (0., 0.), (3., 120.), 100)):
+            with self.subTest(name):
+                poses = [pose(0, z=a[0], yaw=a[1], move="walk"), pose(frames, z=b[0], yaw=b[1])]
+                keys, tracks = self.walked(*poses, joint=45., upright=solver.MAX_DROP)
+                self.assertEqual(motion_readback.legs_through(tracks, SK), [])
+                self.assertFalse([w for w in keys["warnings"] if "sideways" in w or "passes through" in w], keys["warnings"])
+
+    def test_a_turn_without_the_time_for_it_says_how_long_it_takes(self):
+        result = self.author(poses=[pose(0, move="walk"), pose(56, z=2., yaw=180.)])[0]
+        self.assertFalse(result["keys"]["passed"])
+        told = " ".join(result["keys"]["warnings"])
+        self.assertRegex(told, r"One knee passes through the other between frames 0 and 56, .* Give both about 7\d frames\.")
 
     def legs(self, tracks):
         """Least distance between the middle lines of the two lower legs with their feet."""
@@ -320,9 +339,14 @@ class ReviewTests(KeyTests):
                 self.assertFalse([text for text in keys["warnings"] if "passes through" in text])
 
     def test_legs_that_have_to_cross_are_told(self):
-        result, _, tracks = self.author(poses=[pose(0, move="walk"), pose(85, 1.06, -1.06, 135.)])
+        crossing = lambda result: [text for text in result["keys"]["warnings"] if "passes through the other" in text]  # noqa: E731
+        result, _, tracks = self.author(poses=[pose(0, move="walk"), pose(50, 1.06, -1.06, 135.)])
         self.assertLess(self.legs(tracks), .04)
-        self.assertTrue(any("One leg passes through the other" in text for text in result["keys"]["warnings"]))
+        self.assertTrue(crossing(result))
+        # With the time for it the body turns first and then walks, and nothing crosses.
+        result, _, tracks = self.author(poses=[pose(0, move="walk"), pose(85, 1.06, -1.06, 135.)])
+        self.assertGreater(self.legs(tracks), .04)
+        self.assertEqual(crossing(result), [])
 
     def test_a_turn_back_on_the_spot_stops_between(self):
         _, tracks = self.walked(pose(0, move="turn"), pose(40, yaw=90., move="turn"), pose(80, yaw=0.))

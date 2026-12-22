@@ -16,7 +16,7 @@ import motion_hyperlink as rlink
 import ruyi_compute as compute
 from plugin import DEFAULT, HOME, LOCK, TYPES, VERSION, check_sheet_frames, film_fps, read, save, source
 
-EXT = {"kimodo": ".npz", "amass": ".npz", "g1-csv": ".csv", "soma-bvh": ".bvh"}
+EXT = {"kimodo": ".npz", "amass": ".npz", "g1-csv": ".csv", "soma-bvh": ".bvh", "glb": ".glb"}
 
 
 class PromptBatchTimeout(TimeoutError):
@@ -40,6 +40,7 @@ class JobProgress:
                            inferenceMs=0, exportMs=0, previewMs=0, analysisMs=0, editorMs=0, validationMs=0)
         self.rounds = []
         self.active = {}
+        self.ready = []                           # Results that can be used while the job goes on.
 
     def snapshot(self, preview=False):
         now = time.perf_counter_ns()
@@ -58,7 +59,7 @@ class JobProgress:
     def __call__(self, stage):
         self.check_cancel()
         save(self.job / "status.json", dict(id=self.job.name, state="running", stage=stage,
-                                            timing=self.snapshot()))
+                                            timing=self.snapshot(), **({"ready": list(self.ready)} if self.ready else {})))
 
 
 @contextmanager
@@ -508,24 +509,15 @@ def prepare_preview_clip(local, options):
 
 def review_scene(name, count):
     """Where the boxes and objects of a key-pose clip are in each of its frames, in the size of the clip. None without any."""
-    parts = name.split("/") if isinstance(name, str) else []
-    if len(parts) != 3 or parts[0] != "jobs" or parts[2] != "motion.npz":
-        return None
-    file = HOME / "jobs" / parts[1] / "request.json"
-    if not file.is_file():
+    import motion_origin
+    origin = motion_origin.of(name)
+    if not origin or not origin.surrounded():
         return None
     try:
-        request = read(file)
-        args = request["args"]
-        if (request["name"] in ("motion_compose", "motion_loop") or request["name"] == "motion_keyframe" and "base" in args and "objects" not in args) and (
-                file.parent / "objects.json").is_file():
-            # Things that a composed job, or an edit of a base, carried on from key-pose jobs. Its file says where they are and who holds them.
-            saved = read(file.parent / "objects.json")
-            return _scene(dict(objects=saved["objects"], obstacles=saved.get("obstacles", [])+args.get("obstacles", []),
-                               characterScale=saved.get("characterScale", 1.)), file.parent, count, whole=True)
-        if request["name"] != "motion_keyframe" or not (args.get("obstacles") or args.get("objects")):
-            return None
-        return _scene(args, file.parent, count)
+        objects, obstacles, size = origin.things()
+        # What a job carried on, or a scene, says where things are in a file. A request alone says it in keys.
+        whole = origin.operation != "motion_keyframe" or "base" in origin.args and "objects" not in origin.args
+        return _scene(dict(objects=objects, obstacles=obstacles, characterScale=size), origin.file.parent if origin.file else origin.folder, count, whole=whole)
     except (ValueError, LookupError, TypeError, AttributeError, OSError):
         return None                               # The film shows the person without it as well.
 
@@ -540,8 +532,9 @@ def long_side(row):
 def _scene(args, job, count, whole=False):
     import numpy as np
     from motion_keys_solve import home_of, object_tracks
+    from motion_solids import Solid
     size, moving = args.get("characterScale", 1.), object_tracks(args.get("objects", ()), count)
-    if (whole or any("held" in row for row in args.get("objects", ()))) and (job / "objects.json").is_file():
+    if (whole or any("held" in row or "flights" in row for row in args.get("objects", ()))) and (job / "objects.json").is_file():
         # What the body carries was written down when the body was known.
         from scipy.spatial.transform import Rotation
         for row in read(job / "objects.json")["objects"]:
@@ -550,14 +543,15 @@ def _scene(args, job, count, whole=False):
                 moving[row["name"]] = turned, at
     corners, homes = [], {row["name"]: home_of(row) for row in args.get("objects", ())}
     for box in args.get("obstacles", ()):
-        rows = np.array([[box["boxMax" if k & 1 << axis else "boxMin"][axis] for axis in range(3)] for k in range(8)], float)
+        bounds = Solid(box).bounds                # The film of the 15 point figure knows only boxes.
+        rows = np.array([[bounds[k >> axis & 1][axis] for axis in range(3)] for k in range(8)], float)
         if "object" in box:
             turned, at = moving[box["object"]]
             corners.append(np.einsum("nij,kj->nki", turned, rows-homes[box["object"]])+at[:, None])
         else:
             corners.append(np.tile(rows, (count, 1, 1)))
     for row in args.get("objects", ()):
-        if "held" in row and not any(box.get("object") == row["name"] for box in args.get("obstacles", ())):
+        if ("held" in row or "flights" in row) and not any(box.get("object") == row["name"] for box in args.get("obstacles", ())):
             # A bar as long as the thing shows how it is turned. Without points it is a small block.
             way = long_side(row)
             side = np.cross(way, np.eye(3)[np.abs(way).argmin()])
@@ -582,6 +576,34 @@ def _scene(args, job, count, whole=False):
 
 
 def review(job, path, args):
+    """A film, still pictures of several views, or both."""
+    from motion_views import stills
+    summary = film(job, path, {k: v for k, v in args.items() if k not in ("views", "problems", "film")}) if args.get("film") or not stills(args) else None
+    if stills(args):
+        from motion_picture import pictures
+        summary = pictures(job, path, args, summary)
+    return summary
+
+
+def skin_film(folder, path, args, options):
+    """The film and its sheet with the skin of the body and the shape of the things around it. None where that is not possible: a robot, points
+    without rotations, no Blender that draws. Then the 15 point body is filmed as before."""
+    try:
+        from motion_around import of_source
+        from motion_picture import film as draw
+        data = arrays(path)
+        if data.get("local_rot_mats") is None or data["local_rot_mats"].shape[1] not in (22, 30, 77) or "root_positions" not in data:
+            return None
+        count = len(data["local_rot_mats"])
+        return draw(folder, of_source(args.get("source"), data), options, count)
+    except (OSError, RuntimeError, ValueError, LookupError, TypeError, ImportError, subprocess.SubprocessError):
+        traceback.print_exc()
+        for name in ("review.mp4", "sheet.png"):
+            (folder / name).unlink(missing_ok=True)
+        return None
+
+
+def film(job, path, args):
     with tempfile.TemporaryDirectory(prefix="ruyi-motion-", dir=job) as tmp:
         folder = Path(tmp)
         local = "input" + path.suffix.lower()
@@ -601,6 +623,10 @@ def review(job, path, args):
             # A long source was cut, and so is its scene.
             first = round((clip[1]-options["start"])*options["sourceFps"])
             np.savez(folder / "scene.npz", **{key: rows[:, first:first+3600] for key, rows in scene.items()})
+        drawn = None
+        if clip is not None and "rig" not in args:
+            drawn = skin_film(folder, path, args, dict(options, start=clip[1]))
+            options.update(film="given") if drawn else None
         save(folder / "request.json", options)
         proc = subprocess.run([sys.executable, "-I", "-m", "ruyi_motion_reference", "run"],
                               input=json.dumps({"directory": tmp}).encode(), stdout=subprocess.PIPE,
@@ -633,6 +659,8 @@ def review(job, path, args):
             aligned = rate == summary["fps"] and abs(first-round(first)) < 1e-8 and stop-start == summary["frameCount"]
             summary.update(sourceSha256=digest, sourceStart=start, sourceEnd=stop,
                            sourceFps=rate, frameAligned=aligned)
+        if drawn and "sheet" not in summary:
+            summary["sheet"] = dict(file="sheet.png", **drawn)
         save(folder / "report.json", report)
         # Publish all four files together into the Workbench's default motion_search library.
         staging = folder / "publish"
@@ -671,8 +699,42 @@ def _score(args, device, progress):
 
 
 def execute(job, operation, args, progress):
-    if operation == "kimodo_generate":
+    """Run one operation, then write what goes with its motion: the GLB if asked for, and the file for the player."""
+    if operation == "motion_scene" or rlink.staged(args):
+        return operate(job, operation, args, progress)      # A scene writes these files once for all of its performers.
+    result = operate(job, operation, args, progress)
+    if args.get("glb"):
+        import motion_glb
+        with timed(progress, "exportMs"):
+            result["glb"] = motion_glb.deliver(job, args, result, progress)
+    if rlink.viewer():
+        import motion_view
+        with timed(progress, "exportMs"):
+            motion_view.publish(job, operation, args, result, progress)
+    return result
+
+
+def operate(job, operation, args, progress):
+    if operation == "motion_scene":
+        import motion_cast_files
+        result = motion_cast_files.perform(job, args, progress)
+    elif operation in ("motion_compose", "motion_loop") and rlink.staged(args):
+        import motion_cast_files
+        result = motion_cast_files.compose(job, operation, args, progress)
+    elif operation == "kimodo_review" and rlink.staged(args):
+        import motion_cast_picture
+        with timed(progress, "previewMs"):
+            result = motion_cast_picture.review(job, args, progress)
+    elif operation == "kimodo_generate":
         result = generate(job, args, progress)
+    elif operation == "kimodo_review" and args.get("viewOnly"):
+        import motion_view
+        with timed(progress, "exportMs"):
+            result = motion_view.only(job, args, progress)
+    elif operation == "kimodo_convert" and args["to"] == "glb":
+        import motion_glb
+        with timed(progress, "exportMs"):
+            result = dict(format="glb", glb=motion_glb.convert(job, args, progress))
     elif operation == "kimodo_review":
         with timed(progress, "previewMs"):
             result = review(job, source(args["source"], {".npz", ".mp4", ".webm", ".json"}, 128), args)
@@ -702,6 +764,17 @@ def execute(job, operation, args, progress):
     elif operation == "motion_keyframe":
         from motion_keys import keyframe
         result = keyframe(job, args, progress)
+    elif operation == "motion_perform":
+        from motion_perform import perform
+        with timed(progress, "analysisMs"):
+            result = perform(job, args, progress)
+    elif operation == "motion_listen":
+        from motion_listen import listen
+        with timed(progress, "analysisMs"):
+            result = listen(job, args, progress)
+    elif operation == "motion_fit":
+        from motion_fit_solve import fit
+        result = fit(job, args, progress)
     elif operation == "motion_follow":
         from motion_follow import follow
         with timed(progress, "analysisMs"):
@@ -764,6 +837,18 @@ def acquire_worker(locks, progress, req):
     acquire("worker.lock")
 
 
+def light_package():
+    """Give a job without a model the skeletons and file formats of the package kimodo, not its model loader: that brings transformers along and
+    takes longer than most of these jobs."""
+    import importlib.util
+    import types
+    spec = None if "kimodo" in sys.modules else importlib.util.find_spec("kimodo")
+    if spec and spec.submodule_search_locations:
+        package = types.ModuleType("kimodo", "Skeletons and file formats only.")
+        package.__spec__, package.__file__, package.__path__ = spec, spec.origin, list(spec.submodule_search_locations)
+        sys.modules["kimodo"] = package
+
+
 def work(job):
     status = job / "status.json"
     progress = JobProgress(job)
@@ -787,6 +872,8 @@ def work(job):
             with timed(progress, "workerQueueMs"):
                 acquire_worker(locks, progress, req)
             progress("loading")
+            if req["name"] not in ("kimodo_generate", "kimodo_score"):
+                light_package()
             with rlink.capture_inputs(job, args, req.get("expectedSources", {}), source) as hashes:
                 result = execute(job, req["name"], args, progress)
             progress("finalizing")

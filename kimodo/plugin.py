@@ -15,7 +15,9 @@ BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
 import motion_hyperlink as rlink
+import motion_listing
 from motion_quality import LIMITS, quality_policy, requirements
+import motion_views
 import ruyi_compute as compute
 
 # An upgraded installation may point its entire studio at the previous data directory.
@@ -74,6 +76,7 @@ READERS = {
     **dict.fromkeys((".fbx", ".blend", ".glb", ".gltf"), "Look into it with motion_asset_inspect, then make a motion.npz of it with motion_asset_import."),
     ".bvh": "motion_asset_inspect and motion_asset_import read it. A BVH of the SOMA skeleton goes to kimodo_convert.",
     ".csv": "kimodo_convert reads a G1 .csv.",
+    ".wav": "motion_listen reads the beat and the stressed words of a .wav.",
     ".npz": "It is a motion already: use motion_analyze, motion_compose, motion_loop or kimodo_review.",
     ".json": "motion_asset_import reads a sampled UE clip (.ruyi.json).",
     **dict.fromkeys((".mp4", ".webm"), "kimodo_review reads a video, motion_follow the readings of one."),
@@ -162,6 +165,10 @@ TYPES = ("root2d", "fullbody", "left-hand", "right-hand", "left-foot", "right-fo
 FORMATS = ("kimodo", "soma-bvh", "g1-csv", "amass")
 SOURCE_CLIP = dict(source=FILE, startFrame=number(0, 9599), endFrame=number(3, 9600),
                    sourceFps=number(1, 240, "number"))
+GLB = dict(BOOL, description="Default false. true adds motion.glb for Godot, Unity, three.js and Blender: skeleton, a plain skinned figure, the clip and the things of the "
+           "scene. Written without Blender in about a second.")
+CLIP_NAME = dict(type="string", pattern="^[A-Za-z][A-Za-z0-9 _-]{0,47}$")
+OTHERS = dict(array(FILE, 7), description="More motions that play at the same time in the same world, e.g. the partner of a fight. Each becomes a character of its own.")
 TARGETS = array(dict(type="object", required=["joint", "frame", "position"], additionalProperties=False,
                      properties=dict(joint=enum("left-hand", "right-hand", "left-foot", "right-foot"),
                                      frame=number(0, 9599),
@@ -215,25 +222,39 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
              required=["source", "startFrame", "endFrame"]),
          "review": BOOL,
          "reviewCandidate": dict(number(1, 8), description="With review=true, preview this published 1-based candidate. Default 1.")}, ["segments"])
-tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. Poll status.", {
-    "source": FILE, "from": enum(*FORMATS), "to": enum(*FORMATS), "sourceFps": number(1, 240, "number"),
-    "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL}, ["source", "to"])
-tool("kimodo_review", "Retarget video, motion.json or Kimodo NPZ with Blender. Produces .blend, review.mp4, "
+tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. "
+     "to glb makes motion.glb of any motion.npz as it is, with the things of its job, for Godot, Unity, three.js and Blender. Poll status.", {
+         "source": FILE, "from": enum(*FORMATS), "to": enum(*FORMATS, "glb"), "sourceFps": number(1, 240, "number"),
+         "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL, "others": dict(OTHERS, description=OTHERS["description"]+" Only with to glb."),
+         "clipName": dict(CLIP_NAME, description="Only with to glb: what editors call the animation, e.g. walk. A loop gets -loop at its end, which Godot understands."),
+         "clips": dict(array(dict(type="object", properties=dict(source=FILE, name=CLIP_NAME), required=["source", "name"], additionalProperties=False), 23),
+                       description="Only with to glb: more motions of the same character in the same file, each an animation with its name. A set of moves for a game: idle, walk, run, jump.")},
+     ["source", "to"])
+tool("kimodo_review", "Look at a take. TO JUDGE A MOTION WITH THINGS IN IT write views (or problems): within seconds one sheet of still pictures shows the real skin "
+     "and every solid with its shape, see-through where it hides the body, red where the body is too deep in it, purple where it is in it and let pass, green only where it touches. "
+     "Without them it makes a film, which takes minutes: "
+     "retarget video, motion.json or Kimodo NPZ with Blender. Produces .blend, review.mp4, "
      "motion.json and report.json. At most 240 output frames, so 10 seconds need fps 24, which is taken if you leave fps out. NPZ sources can be up to 9600 frames. "
-     "start and seconds select a time window (frame / 30), a longer clip is cut off there. Right half: the body, three quarters from the front of its first frames. "
-     "Left half of an NPZ: the skeleton from the side, left limbs cyan, right limbs orange. If the source is jobs/<id>/motion.npz of a motion_keyframe job, "
-     "both show its obstacles as boxes, its objects as a ringed diamond at their origin and what a hand holds as a thin bar along its points, always behind the body. The film is motions/<id>/review.mp4. "
+     "start and seconds select a time window (frame / 30), a longer clip is cut off there. The film of an NPZ shows the same frame from two sides, the side on the left "
+     "and three quarters from the front on the right, with the real skin (left limbs blue, right orange) and, for a motion_keyframe job or what was joined from one, its obstacles and objects. "
+     "A robot or a request with rig gets a 15 point figure. The film is motions/<id>/review.mp4. "
      "Next to it is sheet.png, named as an artifact of the job: 12 frames spread over the film in a grid, each with its source frame number (frame 0 first, at 30 fps), "
-     "both halves in every cell. It is for agents that cannot open a video. frames: up to 16 source frames to show instead, as the solver's report names them. A frame outside the film is refused with the valid range. "
-     "view picks where the body half looks from: front (default, three quarters), side, back, top, or follow, which goes round with the body's heading, smoothed, so a turn does not hide the hands. "
-     "The skeleton half then looks from another side (from the front for view side). view does not apply to video sources.", {
+     "from both sides. It is for agents that cannot open a video. frames: up to 16 source frames to show instead, as the solver's report names them. A frame outside the film is refused with the valid range. "
+     "view picks the right side of the film: front (default, three quarters), side, back, top, or follow, which goes round with the body's heading, smoothed, so a turn does not hide the hands. "
+     "view does not apply to video sources and is not needed with views. "
+     "jobs/<id>/scene.json of a motion_scene job shows everybody, each in an own colour, with their things: view is then the left half of every cell and another side the right half, "
+     "and closeups.png shows every touch, and every place where one is inside another, from four sides. Look at both.", {
          "source": FILE, "seconds": number(.1, 10, "number"), "start": number(0, 3600, "number"),
          "fps": {"type": "integer", "enum": [24, 25, 30, 60]}, "sourceFps": number(1, 120, "number"),
          "rig": enum("reference", "hero", "compact"), "facing": enum("auto", "front", "back"),
          "description": string("Label"), "passes": number(0, 3), "step": number(1, 60),
          "focusSeconds": number(0, 10, "number"), "view": enum("front", "side", "back", "top", "follow"),
          "frames": dict(type="array", items=number(0, 10000000), minItems=1, maxItems=16,
-                        description="Source frames for sheet.png instead of an even spread.")}, ["source"])
+                        description="Source frames for sheet.png instead of an even spread."),
+         "viewOnly": dict(BOOL, description="Default false. true makes no film: only view.json, the file of the 3D player, for a whole motion.npz within a second or two. "
+                                            "New masters bring theirs along, so this is for older ones, for files in inbox and for several motions together."),
+         "others": dict(OTHERS, description=OTHERS["description"]+" Only with viewOnly."),
+         "views": motion_views.VIEWS, "problems": motion_views.PROBLEMS, "film": motion_views.FILM}, ["source"])
 tool("kimodo_score", "Rank SOMA NPZ samples by cosine similarity to an English prompt using local TMR. Poll status.",
      {"text": string("One motion description"), "motions": array(FILE, 32),
       "device": enum("auto", "cuda", "cpu")}, ["text", "motions"])
@@ -256,6 +277,7 @@ REPAIR_SCENE = dict(BOOL, default=False, description="Try bounded human wrist/an
 tool("motion_analyze", "Measure a Kimodo NPZ without changing it. CPU only. Optional limits, loop closure and "
      "wrist/ankle target checks (metres, Y up, absolute source frames). Poll kimodo_status. "
      "For foot sliding report result.footSlide (low moving feet, end exclusive) separately from planted drift. "
+     "interaction: {} judges grips, doors, effort, support, joints, flow and eyes of any human take with a score and the worst three things to fix. "
      "A done report may contain failed or inconclusive checks.", {
          **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND, "targets": TARGETS, "scene": SCENE,
          "limits": dict(type="object", minProperties=1, additionalProperties=False,
@@ -266,12 +288,12 @@ tool("motion_loop", "Create a 30 fps loop from one Kimodo NPZ. Matches endpoint 
      "next round, so end the window on the frame that repeats the first. A clip that is a closed loop already stays "
      "whole. Without such a frame use searchFrames. To play or show several cycles give the result to motion_compose "
      "with repeat in its clip. periodFrames is always one less than the window. A key-pose job's held things "
-     "go on into the loop (objects.json). Poll kimodo_status.", {
+     "go on into the loop (objects.json). jobs/<id>/scene.json as source closes a motion_scene for everybody at once. Poll kimodo_status.", {
          **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND,
          "scene": SCENE, "repairScene": REPAIR_SCENE,
          "repair": REPAIR, "lockFeet": FOOT_LOCK,
          "blendFrames": number(3, 120), "searchFrames": number(0, 60), "expectedFrames": number(6, 3600),
-         "unreal": dict(BOOL, description="Also writes a package for Unreal. Default true for a human skeleton: give false when nobody asked for it."), "blender": BOOL, "rootMotion": enum("travel", "inPlace", "pelvis")}, ["source", "loopMode"])
+         "unreal": dict(BOOL, description="Also writes a package for Unreal. Default true for a human skeleton: give false when nobody asked for it."), "blender": BOOL, "glb": GLB, "rootMotion": enum("travel", "inPlace", "pelvis")}, ["source", "loopMode"])
 tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer original Kimodo motion.npz "
      "over 15-point motion.json from kimodo_review (video pose estimate). One clip exports, 2+ crossfade "
      "with quaternion blending. Source frames zero-based, endFrame exclusive. Output motion.npz at 30 fps, "
@@ -280,7 +302,8 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
      "Set blender=true for Blender project writeback. For native assets use motion_editor_import after local authorization. "
      "G1 only combines with G1, without UE. A clip's speed (0.25 to 4, 1.2 is 20 % faster) retimes the whole selected "
      "clip and the output has round((frames-1)/speed)+1 frames. A timeMap cannot shorten a clip. Things held in a hand "
-     "by a motion_keyframe job go on into objects.json. Check result.warnings. Poll kimodo_status.", {
+     "by a motion_keyframe job go on into objects.json. Clips whose source is jobs/<id>/scene.json join whole motion_scene results: everybody is cut, faded "
+     "and moved alike and stays in touch. Check result.warnings. Poll kimodo_status.", {
          "clips": array(dict(type="object", properties={
              "source": FILE, "startFrame": number(0, 9599), "endFrame": number(3, 9600),
              "sourceFps": number(1, 240, "number"),
@@ -304,7 +327,7 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
          "groundMetres": GROUND,
          "loopMode": LOOP_MODE, "loopBlendFrames": number(3, 120),
          "expectedFrames": dict(number(3, 3600), description="Reject if the output duration changes (30 fps)."),
-         "unreal": dict(BOOL, description="Required for UE project writeback. Defaults true for human skeletons."), "blender": BOOL,
+         "unreal": dict(BOOL, description="Required for UE project writeback. Defaults true for human skeletons."), "blender": BOOL, "glb": GLB,
          "rootMotion": dict(enum("travel", "inPlace", "pelvis"),
                             description="UE only: moving root (default), stationary, or pelvis travel (default of an in-place loop: "
                                         "the root stands still and the sway of the body is on the pelvis).")}, ["clips"])
@@ -372,6 +395,7 @@ if "motion_audition" in rlink.SUBMIT:
                                               "phases": {"minContains": 1, "maxContains": 1,
                                                          "contains": {"required": ["intent"],
                                                                       "properties": {"intent": {"const": "stop"}}}}}}}
+TOOLS["motion_analyze"]["inputSchema"]["properties"]["interaction"] = motion_views.INTERACTION       # after the audition took its copy
 for operation in ("motion_compose", "motion_loop"):
     TOOLS[operation]["inputSchema"].update({
         "if": {"required": ["repairScene"], "properties": {"repairScene": {"const": True}}},
@@ -391,8 +415,20 @@ if rlink.ASSETS:
     import motion_asset
     motion_asset.register(tool, FILE, number, string, enum, BOOL)
 if "motion_keyframe" in rlink.SUBMIT:
+    import motion_continue
     import motion_keys
     tool("motion_keyframe", motion_keys.DESCRIPTION, dict(motion_keys.PROPERTIES), ["poses"])
+if "motion_scene" in rlink.SUBMIT:
+    import motion_cast
+    tool("motion_scene", motion_cast.DESCRIPTION, dict(motion_cast.PROPERTIES), ["performers"])
+if "motion_perform" in rlink.SUBMIT:
+    import motion_listen
+    import motion_perform
+    tool("motion_perform", motion_perform.DESCRIPTION, dict(motion_perform.PROPERTIES), ["source"])
+    tool("motion_listen", motion_listen.DESCRIPTION, dict(motion_listen.PROPERTIES), ["source"])
+if "motion_fit" in rlink.SUBMIT:
+    import motion_fit
+    tool("motion_fit", motion_fit.DESCRIPTION, motion_fit.properties(FILE), ["kits"])
 if "motion_follow" in rlink.SUBMIT:
     import motion_follow
     tool("motion_follow", motion_follow.DESCRIPTION, dict(motion_follow.PROPERTIES), ["source"])
@@ -419,7 +455,7 @@ tool("motion_editor_inspect", "List locally granted editors. Supply project alia
      "No editor launched.", {"project": PROJECT, "asset": {"type": "string", "pattern": "^Ruyi(?:Set)?_[0-9a-f]{32}$"}})
 tool("motion_editor_import", "WRITE to a locally authorized Blender/Godot/UE project. Create a NEW native "
      "asset, reload it in a second process and check poses. Source must be jobs/<id>/motion.npz from "
-     "motion_compose, motion_loop, motion_asset_import or motion_keyframe. Pin its SHA-256 in expectedSources. First call motion_editor_inspect for revision. "
+     "motion_compose, motion_loop, motion_perform, motion_asset_import, motion_scene or motion_keyframe. Join a take of motion_fit with motion_compose first. Pin its SHA-256 in expectedSources. First call motion_editor_inspect for revision. "
      "The final master must have unreal=true for UE or blender=true for Blender. Poll kimodo_status. "
      "Check result.rootReadback and nativeFeet for UE, projectRelativePath for Blender. "
      "For recovery inspect the current revision, then use verifyOnlyId and a new "
@@ -463,6 +499,7 @@ def info():
                          "For other samples/intervals use kimodo_review. Keep NPZ for reuse. "
                          "Use motion_analyze for diagnosis and motion_loop to close one original NPZ. "
                          "For stitching, wrist/ankle targets, Blender or UE5 call motion_compose on original NPZ files. "
+                         "For Godot, Unity or three.js files call kimodo_convert with to=glb. "
                          "Foot locks and enhanced seam repair are separate opt-ins. "
                          "Poll kimodo_status with the existing id. Inspect checks and fidelity before reusing the master. "
                          "Use rlinkWait only on a HyperLink bridge that explicitly exposes it.")
@@ -499,9 +536,9 @@ def typed_arguments(value, schema):
         return int(value)
     if kind == "array" and "items" in schema and isinstance(value, list):
         return [typed_arguments(item, schema["items"]) for item in value]
-    if kind == "object" and "properties" in schema and isinstance(value, dict):
-        props = schema["properties"]
-        return {k: typed_arguments(v, props[k]) if k in props else v for k, v in value.items()}
+    if kind == "object" and isinstance(value, dict):
+        props, more = schema.get("properties", {}), schema.get("additionalProperties")
+        return {k: typed_arguments(v, props[k]) if k in props else typed_arguments(v, more) if isinstance(more, dict) else v for k, v in value.items()}
     return value
 
 
@@ -542,15 +579,36 @@ def call(name, args):
     try:
         validate(args, schema)
     except ValidationError as exc:
-        if name not in ("motion_keyframe", "motion_follow", "motion_plan", "motion_guide"):
+        if name not in ("motion_keyframe", "motion_scene", "motion_perform", "motion_listen", "motion_fit", "motion_follow", "motion_plan", "motion_guide"):
             raise
-        import motion_keys
-        raise ValueError(motion_keys.explain(exc)) from None
+        from motion_keys import explain
+        raise ValueError(explain(exc)) from None
+    if name == "motion_scene":
+        # The list of tools shows the poses once, in motion_keyframe. Here they meet their full rules.
+        try:
+            validate({k: v for k, v in args.items() if k in motion_cast.FULL["properties"]}, motion_cast.FULL)
+        except ValidationError as exc:
+            from motion_keys import explain
+            raise ValueError(explain(exc)) from None
+        schema = motion_cast.FULL
     args = typed_arguments(args, schema)
+    authored, asked = args, rlink.asked(args)
+    if name == "motion_keyframe":
+        # What a caller wrote with beats, words and names of places, first with its frames and then with all of its numbers.
+        authored = motion_keys.timed(motion_continue.expand(args, HOME))
+        args = motion_keys.prepared(authored)
+    if name == "motion_scene":
+        args = motion_cast.prepared(args)
+    if name == "motion_perform":
+        args = motion_perform.prepared(args)
+    if name == "motion_plan":
+        import motion_speech
+        import motion_timeline
+        args = motion_timeline.expand(motion_speech.read(args))
     if name == "kimodo_info":
         return info()
     if name == "motion_plan":
-        return motion_plan.plan(args)
+        return motion_plan.plan(args, bool(ready_models()))
     if name == "motion_guide":
         return motion_plan.guide(args)
     if name == "motion_editor_inspect":
@@ -607,7 +665,7 @@ def call(name, args):
     priority = args.pop("priority", "normal")
     expected = args.pop("expectedSources", {})
     if key is None:
-        return submit(name, args, expected, HOME / "jobs" / uuid.uuid4().hex, priority)
+        return submit(name, args, expected, HOME / "jobs" / uuid.uuid4().hex, priority, authored, asked)
 
     from filelock import FileLock
     if not re.fullmatch(ID["pattern"], key):
@@ -633,13 +691,18 @@ def call(name, args):
             original = read(job / "request.json")
             # A retry can neither reserve new work nor reorder the original.
             original.pop("priority", None)
+            original.pop("authored", None)
+            # What was written counts. A newer engine may work out the same words differently.
+            if (original.get("name"), original.pop("asked", None)) == (name, asked) or original.get("name") == name and rlink.asked(
+                    dict(original.get("args", {}), expectedSources=original.get("expectedSources", {}))) == asked:
+                return call("kimodo_status", dict(id=token))
             if original.get("name") == name:
                 original["args"] = typed_arguments(original["args"], schema)
             if json.dumps(original, sort_keys=True) != json.dumps(requested, sort_keys=True):
                 raise ValueError("idempotencyKey conflicts with an existing request")
             return call("kimodo_status", dict(id=token))
         (job / "cancel").unlink(missing_ok=True)  # meant for the attempt that never started
-        return submit(name, args, expected, job, priority)
+        return submit(name, args, expected, job, priority, authored, asked)
     finally:
         lock.release()
 
@@ -684,7 +747,7 @@ def stopped(job):
     return text + "Nothing was delivered. Send the request again as a new job."
 
 
-def submit(name, args, expected, job, priority="normal"):
+def submit(name, args, expected, job, priority="normal", authored=None, asked=None):
     for row in (() if name in rlink.ASSETS else args.get("scene", ())):
         if (row.get("startFrame", 0) >= row.get("endFrame", 9600)
                 or "boxMin" in row and any(a >= b for a, b in zip(row["boxMin"], row["boxMax"]))):
@@ -700,7 +763,10 @@ def submit(name, args, expected, job, priority="normal"):
         validate_craft(args["craft"])
         for path in craft_sources(args["craft"]):
             source(path, {".npz"})
-    if name == "kimodo_generate":
+    if name in ("motion_compose", "motion_loop", "kimodo_review") and rlink.staged(args):
+        from motion_cast_files import admit
+        admit(name, args)
+    elif name == "kimodo_generate":
         samples = args.get("samples", 1)
         if "promptBatch" in args:
             from motion_prompt_batch import validate
@@ -770,6 +836,10 @@ def submit(name, args, expected, job, priority="normal"):
             validate(args)
     elif name in ("motion_analyze", "motion_loop"):
         source(args["source"], {".npz"})
+        if scene := args.get("interaction", {}).get("scene"):
+            import motion_origin
+            origin = motion_origin.of(args["source"])
+            motion_views.check_scene(scene, [row["name"] for row in origin.things()[0]] if origin and origin.surrounded() else ())
         if args.get("searchFrames") and args.get("sourceFps", 30) != 30:
             raise ValueError("searchFrames requires a 30 fps source")
         if "maxPenetrationMetres" in args.get("limits", {}) and "groundMetres" not in args:
@@ -794,22 +864,52 @@ def submit(name, args, expected, job, priority="normal"):
         motion_keys.validate(args)
         for path in motion_keys.sources(args):
             source(path, {".npz"})
+    elif name == "motion_scene":
+        motion_cast.validate(args)
+        for path in motion_cast.sources(args):
+            source(path, {".npz"})
+    elif name == "motion_perform":
+        motion_perform.validate(args)
+        source(args["source"], {".npz"})
+    elif name == "motion_listen":
+        motion_listen.validate(args)
+        source(args["source"], {".wav"}, 256)
+    elif name == "motion_fit":
+        motion_fit.validate(args, TOOLS["motion_keyframe"]["inputSchema"], motion_keys.validate)
+        if "source" in args:
+            source(args["source"], {".npz"})
     elif name == "motion_follow":
         motion_follow.validate(args)
         for path in motion_follow.sources(args):
             source(path, {".npz"})
+    elif rlink.light(name, args):
+        if name == "kimodo_review":
+            motion_views.validate(args, ".npz")
+        elif extra := sorted({"from", "outputFps", "zUp", "mujocoRestZero", "standardTPose"} & args.keys()):
+            raise ValueError(f"{', '.join(extra)} belongs to the other formats. A GLB has the axes and the rest pose that its own format says.")
+        clips = args.get("clips", ())
+        for path in (args["source"], *args.get("others", ()), *(clip["source"] for clip in clips)):
+            source(path, {".npz"}, 128)
+        names = [args.get("clipName", ""), *(clip["name"] for clip in clips)]
+        if clips and ("others" in args or len({text.lower() for text in names}) < len(names) or not names[0]):
+            raise ValueError("clips needs clipName for the motion in source, a name of its own for every clip, and no others.")
+    elif name in ("kimodo_review", "kimodo_convert") and any(key in args for key in ("others", "clips", "clipName")):
+        raise ValueError("others belongs to viewOnly=true of kimodo_review and to glb of kimodo_convert, clips and clipName to glb alone. A film shows one person.")
     elif name == "kimodo_review":
         path = source(args["source"], {".json", ".npz", ".mp4", ".webm"}, 128)
+        motion_views.validate(args, path.suffix.lower())
         report = path.parent / "report.json"
         if path.name == "motion.npz" and args.get("start") and report.is_file():
             long = read(report).get("frames")
             if type(long) is int and args["start"]*args.get("sourceFps", 30) >= long:
                 raise ValueError(f"start is in seconds and the clip has {long/args.get('sourceFps', 30):.1f} of them. "
                                  f"Frame {args['start']:g} is start {args['start']/30:.2f}.")
-        if args.get("frames") and path.name == "motion.npz" and report.is_file() and type(read(report).get("frames")) is int:
+        if motion_views.stills(args):
+            motion_views.check_frames(args, read(report).get("frames") if path.name == "motion.npz" and report.is_file() else None)
+        elif args.get("frames") and path.name == "motion.npz" and report.is_file() and type(read(report).get("frames")) is int:
             check_sheet_frames(args, read(report)["frames"])
         fps = film_fps(args)
-        if round(args.get("seconds", 2) * fps) > 240:
+        if round(args.get("seconds", 2) * fps) > 240 and (args.get("film") or not motion_views.stills(args)):
             raise ValueError(f"At most 240 frames: with fps {fps} a film has up to {240/fps:g} seconds. Leave fps out, or film the rest with start.")
     else:
         source(args["source"], {".npz", ".bvh", ".csv"})
@@ -822,6 +922,11 @@ def submit(name, args, expected, job, priority="normal"):
     request = dict(name=name, args=args, expectedSources=expected)
     if priority != "normal":
         request["priority"] = priority
+    if authored and "kits" in authored:
+        # Written against the names of a kit. The next car starts from these poses and not from their numbers.
+        request["authored"] = {k: v for k, v in authored.items() if k not in ("idempotencyKey", "priority", "expectedSources")}
+    if asked:
+        request["asked"] = asked
     save(job / "request.json", request)
     initial = dict(id=job.name, state="running", stage="queued")
     save(job / "status.json", initial)
@@ -829,14 +934,15 @@ def submit(name, args, expected, job, priority="normal"):
     if rlink.host_task(name, args):
         environment = dict(os.environ, CUDA_VISIBLE_DEVICES="-1")
     elif rlink.cpu_task(name, args):
-        environment = dict(os.environ, CUDA_VISIBLE_DEVICES="-1")
-        for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
-            environment.setdefault(key, "2")
+        environment = cpu_environment()
     try:
         with (job / "log.txt").open("wb") as log:
-            proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", __file__, "worker", job.name],
-                                    cwd=job, env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            proc = (READY.take(job.name) if READY and rlink.cpu_task(name, args) else None) or subprocess.Popen(
+                [sys.executable, "-I", "-X", "utf8", __file__, "worker", job.name],
+                cwd=job, env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if READY:
+            READY.follow(proc)
     except OSError:
         save(job / "status.json", dict(id=job.name, state="failed", error="Worker startup failed"))
         raise
@@ -850,10 +956,37 @@ def submit(name, args, expected, job, priority="normal"):
     return initial
 
 
+READY = None                                  # The worker that waits for the next short job. Only the server program has one.
+
+
+def solves_next(params):
+    """Who plans or looks at a motion solves one next."""
+    return isinstance(params, dict) and str(params.get("name", "")).startswith(("motion_", "kimodo_review"))
+
+
+def cpu_environment():
+    """What a worker without a model sees: no GPU, and one thread. Its arrays are small, so a second thread saves nothing, and on a busy
+    machine the first one waits seconds for it at every bone. The numbers are the same to the bit."""
+    environment = dict(os.environ, CUDA_VISIBLE_DEVICES="-1")
+    for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+        environment.setdefault(key, "1")
+    return environment
+
+
+# How a workbench treats each tool: wait for a job of it, ask it, or just read its answer. Only tools that load a model need the card.
+ROLES = dict(kimodo_status=dict(role="status", id="id", wait="wait"), kimodo_cancel=dict(role="cancel", id="id"))
+for _name, _tool in TOOLS.items():
+    _role = ROLES.get(_name) or (dict(role="submit", key="idempotencyKey") if _name in rlink.SUBMIT else dict(role="info"))
+    if _name in ("kimodo_generate", "kimodo_score"):
+        _role = dict(_role, gpu=True, cpu=dict(argument="device", value="cpu"))
+    _tool["_meta"] = {"ruyi.hyperlink/tool": _role}
+LISTED = motion_listing.shown(TOOLS)
+
+
 def local_cli(command, options):
     """Expose exactly the same validated tool contracts to local shell pipelines."""
     if options == ["--help"]:
-        print(json.dumps(TOOLS[command], indent=2))
+        print(json.dumps(LISTED[command], indent=2))
         return
     if options:
         raise SystemExit("Supply one JSON argument object on standard input or use --help")
@@ -924,7 +1057,7 @@ def serve():
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": list(TOOLS.values())}
+                result = {"tools": list(LISTED.values())}
             elif method == "tools/call":
                 if waiting(params):
                     if waits.acquire(blocking=False):
@@ -940,6 +1073,8 @@ def serve():
             reply = {"id": request.get("id") if isinstance(request, dict) else None,
                      "error": {"code": -32601 if isinstance(exc, KeyError) else -32700, "message": str(exc)[:200]}}
         send(reply)
+        if READY and "result" in reply and solves_next(request.get("params")):
+            READY.prepare()
 
 
 if __name__ == "__main__":
@@ -947,12 +1082,22 @@ if __name__ == "__main__":
     for sub in ("jobs", "inbox", "motions"):
         (HOME / sub).mkdir(exist_ok=True, parents=True)
     if sys.argv[1] == "serve":
+        from motion_warm import Ready
+        READY = Ready(Path(__file__).resolve(), cpu_environment)
         serve()
+        READY.close()
     elif sys.argv[1] == "worker":
         if not re.fullmatch(ID["pattern"], sys.argv[2]):
             raise ValueError("job id")
         own = HOME / "jobs" / sys.argv[2]
         # The host can disappear between starting this process and recording it.
+        import psutil
+        save(own / "process.json", dict(pid=os.getpid(), created=psutil.Process().create_time()))
+        from engine import work
+        work(own)
+    elif sys.argv[1] == "ready":
+        import motion_warm
+        own = motion_warm.wait_for_job(HOME, lambda name: re.fullmatch(ID["pattern"], name))
         import psutil
         save(own / "process.json", dict(pid=os.getpid(), created=psutil.Process().create_time()))
         from engine import work

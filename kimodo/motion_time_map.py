@@ -6,7 +6,7 @@ MAX_KEYS = 16
 TOLERANCE = 1.e-8
 LIMITS = ("maxRootStepMetres", "maxRootAcceleration", "maxHorizontalAcceleration", "peakRotationDegrees",
           "maxContactStepMetres", "maxContactDriftMetres", "maxContactPathMetres", "maxPenetrationMetres")
-ALLOWED = ("clips", "timeMap", "groundMetres", "expectedFrames", "blender", "unreal", "rootMotion",
+ALLOWED = ("clips", "timeMap", "groundMetres", "expectedFrames", "blender", "unreal", "glb", "rootMotion",
            "scene", "space", "biomechanics", "craft")
 SCHEMA = dict(type="object", additionalProperties=False, required=["startFrame", "endFrame", "keys"],
               description="One complete human NPZ at 30 fps. Pin its hash and provide groundMetres. "

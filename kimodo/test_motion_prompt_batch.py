@@ -218,8 +218,8 @@ class PromptBatchTests(unittest.TestCase):
         stage = self.home / "stage"
         studio = stage / "studio"
         studio.mkdir(parents=True)
-        for name in ("engine.py", "plugin.py", "models.json", "ruyi_compute.py", "motion_hyperlink.py",
-                     "motion_quality.py", "motion_prompt_batch.py", "motion_queue.py"):
+        from runtime_payload import RUNTIME
+        for name in ("models.json", *(name for name in RUNTIME if name.endswith(".py"))):
             shutil.copyfile(Path(__file__).with_name(name), stage / name)
         # Satisfy only the offline discovery check. No process should attempt to read weights.
         marker = stage / "models/hub" / ("models--nvidia--" + plugin.DEFAULT) / "snapshots/test/model.safetensors"

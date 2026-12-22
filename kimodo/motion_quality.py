@@ -561,6 +561,11 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
     if craft is not None:
         # Written after every hard status is known, and read by none of them.
         report["craft"] = motion_craft.finish(craft, report["status"])
+    if "interaction" in args and standalone:
+        from engine import arrays
+        from motion_interaction import of_file
+        from plugin import source
+        report["interaction"] = of_file(args["source"], arrays(source(args["source"], {".npz"})), args)
     if probe is not None:
         report["measurements"] = probe(data, sk, rate)
     return report

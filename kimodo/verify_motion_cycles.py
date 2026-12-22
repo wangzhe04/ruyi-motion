@@ -74,6 +74,8 @@ def copy_job(job, status, studio):
     target = studio / "jobs" / job.name
     target.mkdir(parents=True)
     allowed = {"motion.npz", "edit.json", "skeleton.json", "full.blend", "source.fbx"}
+    if f"jobs/{job.name}/view.json" in status["files"]:
+        allowed.add("view.json")
     require(set(status["files"]) == {"jobs/" + job.name + "/" + name for name in allowed},
             "Expected the validated five-action master with its native export companions")
     for name in sorted(allowed | {"status.json", "delivery.json"}):

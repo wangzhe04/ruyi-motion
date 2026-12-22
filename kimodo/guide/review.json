@@ -4,6 +4,40 @@
   "when": "当你要判断这段动作到底行不行、决定先改哪一处、或什么时候该停下来交付时读这一篇。",
   "entries": [
     {
+      "id": "see-the-scene",
+      "do": "动作里有门、座椅、把手、桌子时，先用 kimodo_review 传 views 看静帧，几十秒一张图：真实皮肤、物件实体、挡住身体的变透明，陷得太深标红，在里面但放行的标紫，只有贴着表面才标绿。先看 opening 或 inside 加 section，再看 left-hand、right-hand 近景；门扫过的地面在 top 里是黄色。",
+      "avoid": "只等整片再看；在一张图里塞六个视角。",
+      "check": "两三个视角、每个 6 帧读得最清楚。每次改完用同样的 views 和 frames 再看一张对比。",
+      "example": {
+        "tool": "kimodo_review",
+        "arguments": {
+          "source": "inbox/a.npz",
+          "views": [
+            "opening",
+            "section",
+            "left-hand"
+          ],
+          "frames": [
+            0,
+            16,
+            32,
+            48
+          ]
+        }
+      }
+    },
+    {
+      "id": "problem-sheet",
+      "do": "传 problems: true 得到 problems.png：检查器认为最糟的十来处，每处从看得清的方向拍一格，画圈并写一句话。它和 result.keys.interaction 说的是同一件事，适合改之前核对是不是真的。",
+      "check": "图上看不出问题的那条不必改；看得出而没被列出的，照样要改。"
+    },
+    {
+      "id": "loop-on-score",
+      "do": "按 result.keys.interaction 循环：先改 worst 三条，fix 里写着改哪个姿态的哪个字段、改成多少；重解后看 score 和对应分类是否升高。passed 只管够不够得到和有没有穿模，两个都要看。别的 NPZ 用 motion_analyze 加 interaction: {}，要全部条目写 {\"all\": true}。",
+      "avoid": "为了分数改掉有意的停顿或对称；分数不升还继续改同一处。",
+      "check": "没有 error，worst 里只剩解释得清的提示，再用 views 看一遍才算完。"
+    },
+    {
       "id": "normal-speed-first",
       "do": "第一遍用成片机位、正常速度、静音看，先写一句实际读到的行为，例如“他准备起身，迟疑了一下才站起来”，再对照目标看差在哪。",
       "avoid": "先慢放逐帧再下结论；音乐和剪辑能改变感受，但不能修复身体逻辑。",

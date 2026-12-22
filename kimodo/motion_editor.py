@@ -23,7 +23,7 @@ GRANTS = BASE / "editor-projects"  # Outside the MCP studio.
 VERIFY_ONLY = True
 JOB = re.compile("[0-9a-f]{32}")
 ALIASES = re.compile("[a-z][a-z0-9_-]{0,31}")
-SOURCE = re.compile(r"jobs/([0-9a-f]{32})/motion\.npz")
+SOURCE = re.compile(r"jobs/([0-9a-f]{32})((?:/[0-9]{2})?)/motion\.npz")    # with a number: one performer of a scene
 REPORT = re.compile(r"jobs/([0-9a-f]{32})/editor\.json")
 NOT_GRANTED = ("The editor project {!r} is unknown or its files are not there. motion_editor_inspect without arguments lists the granted ones. "
                "The owner grants another on this computer: motion_editor.py grant <alias> ue|godot|blender <project file> "
@@ -429,16 +429,16 @@ def check_companions(args, hashes):
 def source_manifest(path, expected, home):
     match = SOURCE.fullmatch(path)
     if not match or set(expected) != {path}:
-        raise ValueError("Pin exactly one jobs/<id>/motion.npz in expectedSources")
+        raise ValueError("Pin exactly one jobs/<id>/motion.npz in expectedSources. Of a scene that is jobs/<id>/01/motion.npz for its first performer.")
     directory = direct(home / "jobs" / match[1])
     try:
         status = rlink.checked_status(directory, read(direct(directory / "status.json")))
         link = status.get("rlink", {})
         if (status["id"] != directory.name or status["state"] != "done" or
-                link.get("operation") not in ("motion_compose", "motion_loop", "motion_keyframe", "motion_asset_import") or not any(
+                link.get("operation") not in ("motion_compose", "motion_loop", "motion_keyframe", "motion_perform", "motion_asset_import", "motion_scene") or not any(
                     x["path"] == path and x["sha256"] == expected[path] and x["type"] == "motion.clip"
                     for x in link["artifacts"])):
-            raise ValueError("Expected an intact motion_compose, motion_loop, motion_asset_import or motion_keyframe job "
+            raise ValueError("Expected an intact motion_compose, motion_loop, motion_perform, motion_asset_import, motion_scene or motion_keyframe job "
                              "matching the pinned SHA-256.")
         return {x["path"]: x["sha256"] for x in link["artifacts"]}
     except (OSError, KeyError) as e:
@@ -513,7 +513,12 @@ def prepare(tmp, request, hashes, master, job, grant):
     frames, joints = data["local_rot_mats"].shape[:2]
     if not 3 <= frames <= 3600 or joints not in rlink.SKELETONS:
         raise ValueError("Invalid master dimensions")
-    status = read(direct(job.parent / request["sourceJob"] / "status.json"))
+    owner, _, performer = request["sourceJob"].partition("/")
+    status = read(direct(job.parent / owner / "status.json"))
+    if performer:
+        # What the job says of this one performer stands beside its motion.
+        snapshot("edit.json")
+        status = dict(status, result=read(tmp / "edit.json"))
     request.update(frames=frames, joints=joints, samples=inspection_frames(data, status))
     if request["engine"] == "ue":
         snapshot("motion.ue.json")
@@ -531,7 +536,7 @@ def prepare(tmp, request, hashes, master, job, grant):
         if rig.get("cycleClosure"):
             from motion_editor_cycle import check_source
             snapshot("edit.json")
-            stamp = read(direct(job.parent / request["sourceJob"] / "delivery.json"))
+            stamp = read(direct(job.parent / owner / "delivery.json"))
             check_source(status, request["sourceJob"], hashes, stamp, read(tmp / "edit.json"))
         result = character.retarget(data, sk, rig, request["samples"], source=status)
         comparison = Comparison(data, sk, rig, result)
@@ -643,7 +648,7 @@ def deliver(job, args, progress):
     output = direct(folder / (asset + TYPES[engine]))
     if not verify_only and output.exists():
         raise ValueError("Destination is occupied")
-    request = dict(sourceJob=SOURCE.fullmatch(path)[1], marker=grant["marker"], mesh=grant.get("mesh"),
+    request = dict(sourceJob="".join(SOURCE.fullmatch(path).groups()), marker=grant["marker"], mesh=grant.get("mesh"),
                    engine=engine, asset=asset, output=str(output))
 
     def unchanged():

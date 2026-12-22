@@ -10,7 +10,10 @@ Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.
 
 - 有现成动画时，先 `motion_asset_inspect`。读取已在本地授权的 UE 动画可用 `motion_asset_ue`，它交付 `motion.sampled` 源数据和骨架清单。
 - 检查结果的 `next` 提供下一步参数。若有多个动作，确认选择后调用 `motion_asset_import`，通过 `kimodo_status` 核验重定向主件。完整源摘要在引擎回执中，工作台可将本机路径缩减为摘要。
-- 检查和 UE 采样任务没有主件。导入、关键姿势与视频复刻任务支持 `scope=masters`。重定向回执中的 `retarget_review` 标为未验证，实际接触和外观需在目标角色复核。
+- 操作 `motion_scene` 的结果是一场多角色动作，每个角色一个 `role=master`，路径为 `jobs/<id>/NN/motion.npz`，另有 `type=motion.scene` 的 `scene.json`。主件条目的 `performer` 和清单的 `performers` 给出角色名。`motion_compose` 和 `motion_loop` 的来源是 `scene.json` 时，结果也是这种布局。
+- 操作 `motion_fit` 为每款车、门或椅子交付一条动作，路径同样是 `jobs/<id>/NN/motion.npz`，用 `candidate` 编号，最多 12 条。旁边的 `request.json` 是能重做这一条的关键姿态请求，`edit.json` 是它的报告。检查 `fit_takes` 说明通过了几款，逐款结果在 `result.takes`。
+- `motion_perform` 交付一条主件。检查 `contacts_kept` 为 `not_verified` 时，没有人写下这条动作的手放在什么东西上，要看一遍或用 `keep` 说明。`motion_listen` 只有报告（`type=sound.report`），没有主件。主件旁的 `type=motion.face` 是表情通道，`type=motion.chains` 是头发、披风和带子。
+- 检查和 UE 采样任务没有主件。导入、关键姿势、多角色场景与视频复刻任务支持 `scope=masters`。重定向回执中的 `retarget_review` 标为未验证，实际接触和外观需在目标角色复核。
 
 ## 从候选到工程
 
@@ -26,6 +29,8 @@ Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.
 |---|---|---|
 | Motion Engine | `kimodo_info.rlink` 声明能力，提交参数以实际 `tools/list` 为准。MCP 2025-06-18 和 2025-11-25 额外给 `structuredContent` | 四种已支持的 MCP 版本均保留 JSON 文本和原来的八个工具。1.1.0 可按 ID 等待与查询，旧产物标为未核验 |
 | ASR shim | 工作台向已启用并正在运行、回环地址与端口匹配的 `toolbox-asr-shim` 发出 `X-Ruyi-HyperLink: 1`，使用已有转写接口 | 没有请求头时保持既有响应。旧服务的返回文本可继续使用，没有依据时不生成时间戳。流式麦克风不变 |
+| 播放文件 | `capabilities.viewFile` 写明格式。有它时，每个新主件旁有一项 `type=motion.view`、`role=view` 的产物，`sourceSha256` 是主件摘要。旧主件用 `kimodo_review` 的 `viewOnly=true` 补做 | 旧工作台原样保留不认识的角色，照常看影片。旧引擎没有这一项，不能把它当成必需 |
+| 工具清单 | `tools/list` 的每一项带 `_meta["ruyi.hyperlink/tool"]`：`role` 为 `submit`、`status`、`cancel` 或 `info`，需要显卡的写 `gpu`，并写明怎样改用处理器。列出的参数是精简版，提交时按完整约定检查，填错时说明怎样改 | 旧工作台不读这个字段，仍按已知工具名处理 |
 | motion-reference | 原生 `motion_build` 返回值上附加四个产物摘要 | 不改 worker 的请求或文件。代理保留 15 点精度标记 |
 | 本地视频 | 显式请求 `file_read` 的 `as=image, videoMode=frames` | 原有整段输入、概览、时间窗和字幕路径不变 |
 

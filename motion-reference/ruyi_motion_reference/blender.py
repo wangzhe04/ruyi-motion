@@ -343,6 +343,8 @@ def turn_feet():
 
 
 turn_feet()
+# The engine drew the film itself, with the skin of its skeleton. Only the rig is wanted.
+given = opts.get("film") == "given" and Path("review.mp4").is_file()
 # Compare actual Cycles alpha with the observed silhouette before accepting a volume adjustment.
 def set_width(scale):
     for ob, radii, axes in pieces:
@@ -383,7 +385,7 @@ if opts["passes"] and clip["source"] == "video":
         trials.append([scale, round(fit_score(scale, samples), 5)])
     width = max(trials, key=lambda item: item[1])[0]
 set_width(width)
-for i in range(count):
+for i in range(0 if given else count):
     render(i, f"render-{i}.png")
 for i in sorted(keys):
     scene.timeline_markers.new(f"{clip['start'] + i/fps:.3f}s", frame=i + 1)

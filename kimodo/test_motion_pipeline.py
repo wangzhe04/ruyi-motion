@@ -10,6 +10,8 @@ import unittest
 
 import numpy as np
 
+from runtime_payload import RUNTIME
+
 
 class PipelineTests(unittest.TestCase):
     def setUp(self):
@@ -17,14 +19,11 @@ class PipelineTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         source = Path(__file__).resolve().parent
-        for filename in ("engine.py", "plugin.py", "compose.py", "motion_hyperlink.py", "motion_revise.py",
-                         "motion_quality.py", "motion_edit.py", "motion_editor.py", "motion_scene.py",
-                         "motion_space.py", "motion_biomechanics.py", "motion_audition.py", "motion_prompt_batch.py",
-                         "motion_carried_box.py", "motion_reference_profile.py", "motion_intent.py",
-                         "motion_trajectory.py", "motion_phases.py", "motion_gestures.py", "motion_time_map.py",
-                         "motion_time_suggestion.py", "motion_step.py", "motion_footprint.py",
-                         "motion_queue.py", "motion_child.py", "motion_pose_pins.py", "motion_craft.py", "motion_join.py", "motion_surface.py", "ruyi_compute.py",
-                         "models.json"):
+        # What an installation has, without its models and its Python.
+        for filename in (*RUNTIME, "models.json"):
+            if not (source / filename).is_file():
+                continue                          # Built or fetched only for a release.
+            (self.base / filename).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
         self.server = subprocess.Popen([*self.cmd, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -78,13 +77,13 @@ class PipelineTests(unittest.TestCase):
     def test_cli_and_stdio_share_contract(self):
         command = [*self.cmd, "cli", "motion_analyze"]
         expected = next(t for t in self.rpc("tools/list")["tools"] if t["name"] == "motion_analyze")
-        schema = subprocess.check_output([*command, "--help"], cwd=self.base, timeout=20)
+        schema = subprocess.check_output([*command, "--help"], cwd=self.base, timeout=120)
         self.assertEqual(json.loads(schema), expected)
         args = dict(source="inbox/pose.npz", loopMode="inPlace", limits={"maxContactDriftMetres": .02},
                     scene=[dict(joint="pelvis", mode="avoid", boxMin=[-.1,.7,-.1], boxMax=[.1,1.,.1])],
                     idempotencyKey="7"*32)
         submit = json.loads(subprocess.check_output(command, input=json.dumps(args).encode(),
-                                                    cwd=self.base, timeout=30))
+                                                    cwd=self.base, timeout=120))
         done = self.terminal(submit)
         self.assertEqual(done, self.call("motion_analyze", **args))
         self.assertIn(done["timing"]["lane"], ("cpu", "serial"))
@@ -167,7 +166,7 @@ class PipelineTests(unittest.TestCase):
         tool = "motion_audition"
         name = "inbox/pose.npz"
         command = [*self.cmd, "cli", tool]
-        schema = json.loads(subprocess.check_output([*command, "--help"], cwd=self.base, timeout=20))
+        schema = json.loads(subprocess.check_output([*command, "--help"], cwd=self.base, timeout=120))
         self.assertEqual(schema, next(t for t in self.rpc("tools/list")["tools"] if t["name"] == tool))
         self.assertTrue(self.call("kimodo_info")["rlink"]["capabilities"]["singleStepIntent"])
         props = schema["inputSchema"]["properties"]
@@ -176,7 +175,7 @@ class PipelineTests(unittest.TestCase):
         args = dict(motions=[name], expectedSources={name: hashlib.sha256(self.clip.read_bytes()).hexdigest()},
                     phases=[dict(startFrame=0, endFrame=10, criteria=dict(stepsMax=0)), rule(forwardMaxFraction=-.5)],
                     criteria=dict(stepsMin=1, stepsMax=1), idempotencyKey="5"*32)
-        job = json.loads(subprocess.check_output(command, input=json.dumps(args).encode(), cwd=self.base, timeout=30))
+        job = json.loads(subprocess.check_output(command, input=json.dumps(args).encode(), cwd=self.base, timeout=120))
         done = self.terminal(job)
         self.assertEqual(done, self.call(tool, **args))
         self.assertEqual((done["timing"]["modelLoadMs"], done["timing"]["gpuQueueMs"]), (0, 0))

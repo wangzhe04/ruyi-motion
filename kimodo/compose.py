@@ -14,6 +14,7 @@ from kimodo.skeleton.registry import build_skeleton
 
 from engine import arrays, timed
 import motion_child
+import motion_origin
 from plugin import read, save, source
 
 FPS = 30
@@ -496,6 +497,7 @@ def compose(job, args, progress):
                             frames=stop-begin)
             r, p = r[begin:stop], p[begin:stop]
         blend = args.get("loopBlendFrames", min(12, len(r)//2))
+        away = (p[-1]-p[0])*[1., 0., 1.] if mode == "inPlace" else None
         loop = dict(search=selected, blendFrames=blend, periodFrames=len(r)-1, terminalClosureKey=True,
                     before=cycle_evidence(pose_tracks(r, p, sk, FPS, ground), sk, FPS, mode))
         r, p = close_cycle(r, p, "travel" if editing else mode, blend)
@@ -549,10 +551,13 @@ def compose(job, args, progress):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {key: value.numpy() for key, value in motion.items()}
     things = None
-    if any(source_job(clip) for clip in edits):
+    if any((origin := motion_origin.of(clip["source"])) and origin.surrounded() for clip in edits):
         from compose_objects import carry
         when = curve(args["timeMap"], frames)[0] if time_map and time_map["status"] == "applied" else None
         things = carry(edits, seams, values, sk, warnings, job, when)
+    import motion_carry
+    beside = motion_carry.along(job, edits, seams, values, sk, warnings, blend=blend if mode else None, away=away if mode else None,
+                                when=curve(args["timeMap"], frames)[0] if time_map and time_map["status"] == "applied" else None)
     # Edit operations may change a seam after stitch(). Report the actual saved motion,
     # using the same sample window and precision as the checked HyperLink receipt.
     for seam in seams:
@@ -577,12 +582,15 @@ def compose(job, args, progress):
         hands += motion_surface.resting(*(values[key].astype(float) for key in ("global_rot_mats", "posed_joints")), hands, bool(loop))
     if hands:
         report["hands"] = hands
+    report.update(beside)
     if time_map is not None:
         report["timeMap"] = time_map
     if warnings:
         report["warnings"] = warnings
     if things:
         report["objects"] = things
+    elif (job / "objects.json").is_file():
+        report["solids"] = True
     if loop:
         loop["after"] = cycle_evidence(values, sk, FPS, mode)
         if mode == "inPlace":
@@ -681,14 +689,6 @@ def rough(values, seams, args):
             f"Try {', '.join([*ways, 'a longer blendFrames'])}, or cut the clips where the same foot stands."]
 
 
-def source_job(clip):
-    """The folder of a key-pose job that has things, when this clip is its motion."""
-    from plugin import HOME
-    parts = Path(clip["source"]).parts
-    home = HOME / "jobs" / parts[1] if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "motion.npz" else None
-    return home if home and (home / "objects.json").is_file() else None
-
-
 def reverted(time_map):
     """Why nothing was retimed, and what to do. The job still comes back done, so this must be loud."""
     why = dict(regression="it made " + ", ".join(time_map["regressions"]) + " worse",
@@ -706,21 +706,18 @@ def carried_hands(args, edits, seams, frames, time_map=None):
     if time_map and time_map["status"] == "applied":
         from motion_time_map import curve
         when = curve(args["timeMap"], frames)[0]
-    from plugin import HOME
-    from motion_hyperlink import checked_status
     rows = [dict(joint=t["joint"], startFrame=t["frame"], endFrame=t["frame"]+1) for t in args.get("targets", ())]
     rows += [dict(joint=c["joint"], startFrame=c.get("startFrame", 0), endFrame=c.get("endFrame", frames))
              for c in args.get("scene", ()) if c["mode"] == "contact"]
     ends = [seam["startFrame"] for seam in seams]+[frames]
     for i, clip in enumerate(edits):
-        parts = Path(clip["source"]).parts
-        job = HOME / "jobs" / parts[1] if len(parts) == 3 and parts[0] == "jobs" else None
-        if job is None or parts[2] != "motion.npz" or not (job / "status.json").is_file():
+        origin = motion_origin.of(clip["source"])
+        if origin is None:
             continue
         # Inside a blend the hand already leaves for the next clip.
         start, rate = seams[i-1]["startFrame"] if i else 0, FPS/clip["sourceFps"]/clip.get("speed", 1)
         first = start+(seams[i-1]["frames"] if i else 0)
-        for row in checked_status(job, read(job / "status.json")).get("result", {}).get("hands", ()):
+        for row in origin.hands():
             if row.get("found"):
                 continue                          # Looked for again in the new motion.
             # The first output frame at or after a source frame. Retimed clips say themselves what each frame shows.

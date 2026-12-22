@@ -57,6 +57,40 @@
       }
     },
     {
+      "id": "several",
+      "do": "两个及以上角色互动用 motion_scene：握手、递东西、打斗、搀扶、合抬。每人写自己的关键姿态，或直接用做好的 motion.npz，接触写进 touches。",
+      "check": "先读 together 主题和其中的完整示例。scene.json 可直接交给 kimodo_review、motion_compose 和 motion_loop。",
+      "example": {
+        "tool": "motion_guide",
+        "arguments": {
+          "topics": [
+            "together"
+          ]
+        }
+      }
+    },
+    {
+      "id": "fit",
+      "do": "同一套表演要给几款车、门或椅子用，先做好一款，再用 motion_fit 一次改到其余各款。动作里有车门、把手、座椅时，请求写 kits 和地点名，细节读 kits 主题。",
+      "check": "逐款看 result.takes 的 passed、score、worst、changes 和 reason，再逐款看预览。passed 只说明够得着、不穿模，不等于好看。",
+      "example": {
+        "tool": "motion_fit",
+        "arguments": {
+          "example": "enter-driver-seat-car",
+          "kits": [
+            {
+              "preset": "suv"
+            },
+            {
+              "preset": "sedan",
+              "side": "right",
+              "steering": "right"
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "edit",
       "do": "已有主动作只改一段时，motion_keyframe 用 base 保留其他部位。用 poses 中的 pose.source 和 frame 可借用已有单帧。",
       "check": "若需模型局部重生成，kimodo_generate 的 replaceRange 要求有回执且同骨架族的 30 fps 主动作、帧区间和 expectedSources。",
@@ -134,6 +168,20 @@
           "expectedFrames": 108,
           "blender": false,
           "unreal": false
+        }
+      }
+    },
+    {
+      "id": "perform",
+      "do": "已有动作要换演法（累、重、骄傲、紧张、夸张）、加呼吸、头发披风、脸或对上拍子，用 motion_perform，不用重摆姿态。有音乐或配音，先用 motion_listen 读 WAV，再把 beats 写进 tempo，或把词表写进 speech。",
+      "check": "看 result.kept 里手脚离原位多少。细节读 style、music 和 speech 主题。",
+      "example": {
+        "tool": "motion_perform",
+        "arguments": {
+          "source": "inbox/a.npz",
+          "style": {
+            "tired": 0.5
+          }
         }
       }
     },

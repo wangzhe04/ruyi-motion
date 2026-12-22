@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from plugin import BASE, HOME, HUB, LOCK, MODELS, VERSION, offline, ready_models
 
 REGISTRY = Path(os.environ.get("RUYI_TOOLBOX_HOME") or Path.home() / ".ruyi-toolbox") / "components"
-REFERENCE_VERSION = "0.3.4"
+REFERENCE_VERSION = "0.3.5"
 
 
 def selfcheck():

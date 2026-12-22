@@ -85,7 +85,8 @@ def _named():
 def find(text, count=3, near=False):
     """First sieve only: a recipe id, or word overlap with titles and aliases. The caller picks from the index.
 
-    near asks for the recipes that share the rarest words if none is really about this action.
+    near asks for the recipes that share the rarest words if none is really about this action. One shared word in a long name says nothing:
+    a dance step is no way to step into trousers.
     """
     known = {row["id"]: row for row in recipes()}
     if text in known:
@@ -99,7 +100,8 @@ def find(text, count=3, near=False):
     if not rows and near:
         every = [(row, set().union(*names)) for row, names in _named()]
         rare = {w: 1/hits for w in asked if (hits := sum(w in words for _, words in every))}
-        rows = [(-sum(rare[w] for w in asked & words), len(words), row["id"], row) for row, words in every if asked & words]
+        close = {row["id"] for row, names in _named() if any(len(asked & n) >= 2 or n and n <= asked for n in names)}
+        rows = [(-sum(rare[w] for w in asked & words), len(words), row["id"], row) for row, words in every if asked & words and row["id"] in close]
     return [r[3] for r in sorted(rows, key=lambda r: r[:3])[:count]]
 
 
@@ -108,7 +110,7 @@ def examples():
 
 
 def example(name):
-    """One complete motion_keyframe request that was rendered and looked at."""
+    """One complete request that was rendered and looked at. Without `tool` in it, it is for motion_keyframe."""
     path = FOLDER.parent / "examples" / (name+".json")
     if not _ID.fullmatch(name) or not path.is_file():
         known = ", ".join(examples())

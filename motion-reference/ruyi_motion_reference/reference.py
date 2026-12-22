@@ -467,6 +467,11 @@ def sheet_pick(count, fps, start, rate, offset, wanted=None):
     return [int(i) for i in index], [source_frame(int(i), fps, start, rate, offset) for i in index]
 
 
+def given():
+    """Did the engine draw the film and the sheet itself? Then this worker adds the rig, the 15 joints and the report."""
+    return options.get("film") == "given" and Path("review.mp4").is_file() and Path("sheet.png").is_file()
+
+
 def extract():
     fps = options["fps"]
     require(fps in (24, 25, 30, 60) and 2 <= round(fps * options["seconds"]) <= 240
@@ -527,7 +532,7 @@ def extract():
         x_mid = float((xyz[:, :, 0].min() + xyz[:, :, 0].max()) / 2)
         z_mid = float((xyz[:, :, 2].min() + xyz[:, :, 2].max()) / 2)
         pan_x = None if centers is None else np.asarray(centers)[:, 0]
-    for i, pts in enumerate(pixels(xyz, view, centers, yaws)):
+    for i, pts in enumerate(() if given() else pixels(xyz, view, centers, yaws)):
         if images is None:
             mask = np.zeros((SIDE, SIDE), np.uint8)
             draw_skeleton(mask, pts, 255, max(2, round(SIDE * .116 / view[2])))
@@ -693,10 +698,31 @@ def make_sheet(cells, labels, seconds, rate, mode, skeleton):
     return sheet
 
 
+def fitted(clip, solve):
+    """The report without pictures: how near the rig comes to the joints."""
+    positions, confidence = np.array(clip["positions"]), np.array(clip["confidence"])
+    view, centers = clip["view"], clip.get("viewCenters")
+    yaws = np.array(clip["viewYaws"]) if "viewYaws" in clip else None
+    target, actual = (pixels(points, view, centers, yaws) for points in (positions, np.array(solve["positions"])))
+    rate, offset, rows = clip.get("sheetRate", 30), options.get("frameOffset", 0), []
+    for i, error in enumerate(np.linalg.norm(actual-target, axis=2)):
+        worst = int(error.argmax())
+        rows.append(dict(frame=source_frame(i, clip["fps"], clip["start"], rate, offset), seconds=round(clip["start"]+i/clip["fps"], 4), silhouetteIoU=None,
+                         poseErrorPx=round(float(error.mean()), 3), worstJoint=NAMES[worst], deltaToTargetPx=(target[i, worst]-actual[i, worst]).round(2).tolist(),
+                         lowConfidenceJoints=[]))
+    summary = dict(tags=motion_tags(clip), sideCorrections=clip["sideCorrections"], start=clip["start"], frameCount=len(rows), fps=clip["fps"], source=clip["source"],
+                   description=clip["description"], silhouetteTarget="none", silhouetteIoU=None, lowConfidenceFraction=round(float((confidence < .35).mean()), 4),
+                   worstFrames=sorted(rows, key=lambda f: f["poseErrorPx"], reverse=True)[:5], **{k: v for k, v in solve.items() if k != "positions"})
+    summary.update(view=clip.get("viewMode", "front"), framing="tracking" if centers is not None else "fixed", pathInset=False, body="skin")
+    save_json("report.json", dict(schema="ruyi.motion.report.v1", summary=summary, frames=rows))
+
+
 def compare():
     import imageio_ffmpeg
     clip = json.loads(Path("motion.json").read_text(encoding="utf-8"))
     solve = json.loads(Path("solve.json").read_text())
+    if given():
+        return fitted(clip, solve)
     centers = clip.get("viewCenters")
     positions = np.array(clip["positions"])
     view, mode = clip["view"], clip.get("viewMode", "front")

@@ -53,12 +53,12 @@
     },
     {
       "id": "fingers-face-layer",
-      "do": "第 7 层加手指：接近物体时预成形，张开到比物体略大，快到时合拢。motion_keyframe 的 fingers 可写 relaxed/open/grip/point，也可逐指写弯曲 0 到 1，如 {\"index\":0.6,\"thumb\":0.6}；不含面部，眼睑和口需在目标角色或后处理中完成。",
+      "do": "第 7 层加手指：接近物体时预成形，张开到比物体略大，快到时合拢。motion_keyframe 的 fingers 可写 relaxed/open/grip/point，也可逐指写弯曲 0 到 1，如 {\"index\":0.6,\"thumb\":0.6}。面部由 face 自动做（新动作默认开）：眼球和下巴写进关节，眼皮和嘴唇写进 face.json，目标角色按 ARKit 名字接上。",
       "check": "在 kimodo_review 近景里能看清握法和松手；不是碰到物体那一帧才突然张手。指腹贴合道具的细节在目标角色里补。"
     },
     {
       "id": "living-detail-layer",
-      "do": "最后一层加呼吸和收势。主体到位后，脊柱和头在随后几帧再沉一点再回，幅度一次比一次小，手臂稍晚；呼吸用慢波，幅度从小开始。",
+      "do": "最后一层加呼吸和收势。没写 layers 的新动作，引擎已按 layers.alive 0.6 加了呼吸、重心和余势，先看够不够，不要再手工叠一遍。想自己控制就写 layers 的 breath 和 settle，幅度从小开始。",
       "avoid": "不要给所有骨加噪声；刻意的静止就保持完全不动。",
       "check": "停留段不是定格也不是抖动；在目标景别看不出呼吸时不要再加幅度。"
     },

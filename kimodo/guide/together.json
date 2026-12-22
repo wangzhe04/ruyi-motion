@@ -1,0 +1,80 @@
+{
+  "topic": "together",
+  "title": "两个以上角色同台",
+  "when": "握手、递东西、打斗、搀扶、合抬等两人以上的动作，用 motion_scene 时先读这一份。演员之间谁先谁后、怎样回应见 multi。",
+  "entries": [
+    {
+      "id": "one-scene",
+      "do": "两个及以上角色放进同一个 motion_scene 请求：performers 里每人一份姿态，写法和 motion_keyframe 相同。每人都按“独自站在原点、面朝 +Z”来写，再用 place 的 position 和 yawDegrees 摆到场景里，面对面的人转 180 度。objects、obstacles 和 space 为 scene 的位置用场景坐标。已经做好的 motion.npz 也能上台：写 source、place 和 startFrame。",
+      "check": "完成后把 jobs/<id>/scene.json 交给 kimodo_review，看 sheet.png 和 closeups.png。closeups 从四面拍每个接触点。每个角色单独的动作是 jobs/<id>/01/motion.npz、02/motion.npz，时钟和原点相同。",
+      "example": {
+        "tool": "motion_guide",
+        "arguments": {
+          "example": "handshake-pass-cup"
+        }
+      }
+    },
+    {
+      "id": "touch-kinds",
+      "do": "两人之间的接触写进 touches，一行一个：who 是谁的手或脚，on 是对方身上的位置（b.left-shoulder）或对方拿着的东西（cup），再给起止帧。as 可选 shake 握手、clap 击掌、hold 牵手、clasp 互扣前臂、rest 手掌贴上、grip 握住手臂、strike 击中、take 接过东西。手的位置、掌心和手指由引擎算，接触期间不要再给这只手写 position。",
+      "numbers": "握手从碰到到松开 30 到 60 帧，两人骨盆相距约 0.9 米。递东西共同握着 8 到 20 帧。击中写 3 帧，出手前 5 到 6 帧给手或脚一个往后收的姿态，同一条直线上。",
+      "check": "看 result.touches：maxErrorMetres 应接近 0，strike 看 arrivesFrame 是否等于起始帧、metresPerSecond 是否有 5 到 9。没通过时 why 会说差多少、该挪谁。"
+    },
+    {
+      "id": "look-and-follow",
+      "do": "lookAt 可以写名字：b.head 是对方两眼之间，cup 是东西，对方走动时视线跟着走。手的 space 写 b.right-forearm 之类，手就跟着对方那一处。被抱、被背的人给 pelvis 写 space（如 b.chest），双脚用 space pelvis。",
+      "check": "看 result.looks 的 eyeContact：谁在看谁、什么时候对视。一直对视或从不对视都不自然。"
+    },
+    {
+      "id": "pass-a-thing",
+      "do": "传递的东西在 objects 里写两段 held：先 a.left-hand 到第 138 帧，再 b.left-hand 从第 138 帧起。再加一行 touches：who b.left-hand，on cup，起始帧比换手早 6 到 10 帧，结束帧晚 5 到 8 帧。面对面时左手递给左手、右手递给右手，两只手才在东西的两侧。",
+      "avoid": "同一帧里一方松手另一方才碰到。",
+      "check": "result.touches 里 take 的 changesHandsFrame 就是换手帧，若提示速度突变，让两只手在那几帧都停住。"
+    },
+    {
+      "id": "carry-between-two",
+      "do": "两人合抬的东西，held 的 joint 写 a.shoulders+b.shoulders：它像挂在两人伸直的手臂上，跟着两人的中点和连线走。四只手用 space 和 contacts 扣在它上面。两人各写 move=walk，距离与帧数相同，步子就同步。",
+      "check": "抬起前后手到肩的距离不变才够得着：弯腰时双臂已经伸直，站起后仍然伸直。",
+      "example": {
+        "tool": "motion_guide",
+        "arguments": {
+          "example": "carry-crate-together"
+        }
+      }
+    },
+    {
+      "id": "one-car-two-people",
+      "do": "同一辆车、同一扇门由几个人使用时，在场景里写 kits，例如 [{\"preset\":\"sedan\",\"sides\":\"both\"}]，它会变成 left 和 right 两侧。每个角色用 kit 选一侧，姿态按“车在原点”来写，地点直接用 handle-outside、seat 这些名字，不加前缀，也不写 place。为左侧写好的上车动作给右侧用时加 mirror。换车型：先用 motion_fit 把一份动作配到新车的左右两侧，再把两个 motion.npz 写成 source，各选 kit，晚到的人写 startFrame。",
+      "numbers": "两人错开 10 到 20 帧，动作时长也差 3% 到 8%，才不像同一个人。门写在 objects 的 left-door 和 right-door，各自的 drive 帧号要跟着自己的人一起错开。",
+      "check": "看每个角色的 parts：门的峰值速度、手上的力和关严的帧。没有方向盘的一侧，手会改放在腿上或座椅边，再看一眼图。",
+      "example": {
+        "tool": "motion_guide",
+        "arguments": {
+          "example": "ride-together"
+        }
+      }
+    },
+    {
+      "id": "hit-reaction",
+      "do": "打、推、拉、撞的反应写在 touches 的 reaction 里：力度 0.05 到 1，或再给 kind（hit、push、pull、bump）、direction 和 step。命中帧身体不动，随后头、胸、骨盆依次反应，力度超过约 0.4 时双脚会迈步接住身体。后面的姿态照常写，会跟着他退到的地方走。没有接触对象的打击（子弹、车）写进 reactions。",
+      "numbers": "轻拍 0.2，结实的一拳 0.5 到 0.6，踉跄几步 0.8 到 1。step 写数字就是退开多少米。",
+      "check": "觉得不够好时，result.reactions 里的 poses 是这段反应的关键姿态，抄回去改，再去掉 reaction。先看击中帧和之后第 3、7、15 帧。",
+      "example": {
+        "tool": "motion_guide",
+        "arguments": {
+          "example": "slip-hook-stagger"
+        }
+      }
+    },
+    {
+      "id": "bodies-apart",
+      "do": "result.between 列出谁的哪一处进了对方多深。有 apartMetres 时先按 towards 的方向把人挪开这么多米，再调手肘。擦身、挤过去或拥抱这类本来就贴着的地方，写成 touches，允许陷进去一点。",
+      "check": "between 为空，且 closeups 里没有红圈。"
+    },
+    {
+      "id": "scenes-joined",
+      "do": "整场戏一起剪：motion_compose 的 clips 和 motion_loop 的 source 可以直接写 scene.json。所有人用同一个切点、同一段过渡、同一次位移，接触会重新对准。两段的角色名要相同，前一段结尾和后一段开头两人的距离也要相同。",
+      "check": "看 result.seams 的 restMetres：每个人还差多少。超过 0.12 米就会滑。"
+    }
+  ]
+}

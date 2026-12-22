@@ -76,8 +76,4 @@ $env:RUYI_TEST_GODOT_SECONDARY = $godotSecond
 
 `verify_asset_ue.py` creates a new test project and requires the UE 5.9 template installed locally. The last command reads only the specified trusted sequence; `$sequence` uses the full `/Game/...` package name. To test native writing back, run [editor grant access](EDITORS_EN.md) only on an isolated copy, and run `motion_editor_import` on a newly imported master that has UE files.
 
-[Workbench bridge acceptance](../hyperlink/public/WORKBENCH_MOTION_EN.md) includes the packaging adaptation test. For real MCP integration, first run `verify_asset_blender.py --generate <new directory>` to generate synthetic assets, and copy its fixture.bvh to the temporary engine's studio/inbox. When running the following script, pass the trusted workbench's app/src, a newly created empty directory, the interpreter, and the full path to the temporary engine's plugin.py. This test creates a temporary local import job.
-
-```powershell
-node ../hyperlink/public/verify_workbench_motion.cjs $src $tempData $python $plugin
-```
+[Workbench bridge acceptance](../hyperlink/public/WORKBENCH_MOTION_EN.md) includes the packaging adaptation test.

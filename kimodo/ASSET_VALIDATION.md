@@ -76,8 +76,4 @@ $env:RUYI_TEST_GODOT_SECONDARY = $godotSecond
 
 `verify_asset_ue.py` 会新建测试工程，要求本机安装 UE 5.9 模板。最后一条命令只读指定的可信序列，`$sequence` 使用完整的 `/Game/...` 包名。若要测原生写回，仅对隔离副本执行 [编辑器授权](EDITORS.md)，并对新导入且有 UE 文件的主件执行 `motion_editor_import`。
 
-[工作台桥接验收](../hyperlink/public/WORKBENCH_MOTION.md)包含打包适配测试。对真实 MCP 联调，先用 `verify_asset_blender.py --generate <新目录>` 生成合成素材，复制其中的 fixture.bvh 到临时引擎的 studio/inbox。运行以下脚本时传入可信工作台的 app/src、一个新建的空目录、解释器和临时引擎的 plugin.py 完整路径。此测试会创建临时的本地导入作业。
-
-```powershell
-node ../hyperlink/public/verify_workbench_motion.cjs $src $tempData $python $plugin
-```
+[工作台桥接验收](../hyperlink/public/WORKBENCH_MOTION.md)包含打包适配测试。

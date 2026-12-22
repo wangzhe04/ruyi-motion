@@ -18,6 +18,18 @@ import motion_hyperlink as rlink
 import plugin
 
 
+def _parts(node, name):
+    """Every property of this name, however deep."""
+    if isinstance(node, dict):
+        if isinstance(node.get(name), dict):
+            yield node[name]
+        for value in node.values():
+            yield from _parts(value, name)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _parts(value, name)
+
+
 class HyperLinkTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -51,6 +63,36 @@ class HyperLinkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "conflict"):
                 plugin.call("kimodo_review", dict(idempotencyKey="e"*32, source="inbox/a.npz"))
             self.assertEqual(spawn.call_count, 1)
+
+    def test_the_same_words_are_the_same_request_in_a_newer_engine(self):
+        """A later version may write other defaults into a request. Its caller has not changed anything."""
+        pose = dict(frame=0, name="stands", support=["left-foot@ground", "right-foot@ground"])
+        args = dict(idempotencyKey="e"*32, poses=[pose, dict(pose, frame=20)])
+        import motion_keys
+        with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())) as spawn:
+            plugin.call("motion_keyframe", args)
+            stored = plugin.read(self.job / "request.json")
+            self.assertEqual(stored["args"]["layers"], dict(alive=.6))
+            other = lambda given: dict(given, layers=dict(alive=.3), face=False)  # noqa: E731
+            with patch.object(motion_keys, "prepared", other):
+                self.assertEqual(plugin.call("motion_keyframe", args)["id"], self.key)
+                with self.assertRaisesRegex(ValueError, "conflict"):
+                    plugin.call("motion_keyframe", dict(args, frames=30))
+            # The published engine stored the words themselves and no digest.
+            old = dict(name="motion_keyframe", args={k: v for k, v in args.items() if k != "idempotencyKey"}, expectedSources={})
+            plugin.save(self.job / "request.json", old)
+            self.assertEqual(plugin.call("motion_keyframe", args)["id"], self.key)
+            with self.assertRaisesRegex(ValueError, "conflict"):
+                plugin.call("motion_keyframe", dict(args, frames=30))
+            self.assertEqual(spawn.call_count, 1)
+
+    def test_every_operation_is_in_the_published_schema(self):
+        schema = json.loads((Path(plugin.__file__).resolve().parents[1] / "docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))
+        motion = next(row for row in schema["oneOf"] if row["properties"]["profile"].get("const") == "motion")
+        self.assertEqual(set(motion["properties"]["operation"]["enum"]), set(rlink.SUBMIT))
+        masters = {"kimodo_generate", "kimodo_convert", "motion_asset_import", "motion_compose", "motion_loop", "motion_keyframe", "motion_scene", "motion_perform", "motion_fit", "motion_follow"}
+        found = [row["enum"] for row in _parts(schema, "operation") if "enum" in row]
+        self.assertEqual({tuple(sorted(row)) for row in found}, {tuple(sorted(rlink.SUBMIT)), tuple(sorted(masters))})
 
     def test_admission_failures(self):
         with patch.object(plugin.subprocess, "Popen", side_effect=OSError("cannot launch")) as spawn:

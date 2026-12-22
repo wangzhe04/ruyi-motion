@@ -58,24 +58,17 @@ def readback(names, expected, fps):
     return dict(frames=count, fps=fps, joints=len(names), framesChecked=len(indices), files=files)
 
 
-def bake():
-    master = digest("motion.npz")
-    sk = json.loads(Path("skeleton.json").read_text("utf8"))
+# Kimodo metres Y up -> Blender metres Z up.
+AXES = np.array([[1., 0, 0], [0, 0, -1], [0, 1, 0]])
+
+
+def build(scene, sk, local, root, name="Armature", title="Ruyi Motion"):
+    """One armature with the whole clip as an action."""
     names, parents = sk["names"], sk["parents"]
-    # Kimodo metres Y up -> Blender metres Z up.
-    axes = np.array([[1., 0, 0], [0, 0, -1], [0, 1, 0]])
     rest = np.asarray(sk["rest"])
-    rest = (rest - rest[0]) @ axes.T
-    with np.load("motion.npz", allow_pickle=False) as clip:
-        local = axes @ clip["local_rot_mats"] @ axes.T
-        root = clip["root_positions"] @ axes.T
-        expected = clip["posed_joints"] @ axes.T
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene = bpy.context.scene
-    scene.render.fps = sk["fps"]
-    scene.frame_start, scene.frame_end = 1, len(root)
+    rest = (rest - rest[0]) @ AXES.T
     armature = bpy.data.armatures.new("Ruyi Full Skeleton")
-    rig = bpy.data.objects.new("Armature", armature)
+    rig = bpy.data.objects.new(name, armature)
     scene.collection.objects.link(rig)
     bpy.context.view_layer.objects.active = rig
     rig.select_set(True)
@@ -96,7 +89,7 @@ def bake():
         bones.append(b)
     bpy.ops.object.mode_set(mode="OBJECT")
     rig.animation_data_create()
-    action = bpy.data.actions.new("Ruyi Motion")
+    action = bpy.data.actions.new(title)
     rig.animation_data.action = action
     frames = np.arange(1, len(root)+1)
 
@@ -121,6 +114,22 @@ def bake():
             keys(bone, "location", root @ bind)
     if hasattr(action, "slots") and len(action.slots):
         rig.animation_data.action_slot = action.slots[0]
+    return rig
+
+
+def bake():
+    master = digest("motion.npz")
+    sk = json.loads(Path("skeleton.json").read_text("utf8"))
+    names = sk["names"]
+    with np.load("motion.npz", allow_pickle=False) as clip:
+        local = AXES @ clip["local_rot_mats"] @ AXES.T
+        root = clip["root_positions"] @ AXES.T
+        expected = clip["posed_joints"] @ AXES.T
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = sk["fps"]
+    scene.frame_start, scene.frame_end = 1, len(root)
+    rig = build(scene, sk, local, root)
     for index in (0, len(root)//2, len(root)-1):
         scene.frame_set(index+1)
         heads = np.array([list(rig.pose.bones[n].head) for n in names])

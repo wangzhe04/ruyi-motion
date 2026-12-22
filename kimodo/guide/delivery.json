@@ -32,7 +32,7 @@
     },
     {
       "id": "preview",
-      "do": "kimodo_review 的 start 和 seconds 是秒。按实际长度选窗口，长片分段。按 rlink.artifacts 的 motions/ 路径看 sheet.png 与 review.mp4，别拼接 jobs/ 路径。工作台用 file_read 逐帧检查 MP4 时只传 path、as=image、videoMode=frames、firstFrame、endFrame（不含），不要混用 frameCount 或 includeTrackInfo。",
+      "do": "带物件的动作先用 kimodo_review 的 views 或 problems 出静帧 views.png、problems.png，几十秒；要给人看再出整片。start 和 seconds 是秒，长片分段。按 rlink.artifacts 的 motions/ 路径看图和 review.mp4，别拼接 jobs/ 路径。工作台用 file_read 逐帧检查 MP4 时只传 path、as=image、videoMode=frames、firstFrame、endFrame（不含），不要混用 frameCount 或 includeTrackInfo。",
       "check": "每次最多 240 帧。只有 frameAligned 为真且摘要匹配时才能把预览帧直接加 sourceStart 当作主动作帧。",
       "example": {
         "tool": "kimodo_review",
@@ -66,8 +66,37 @@
       }
     },
     {
+      "id": "player",
+      "do": "每个新主动作旁都有 view.json，工作台据此直接播放，视角可转，不用等渲染。旧作业、inbox 里的动作，或想把几个人放进同一场景看，用 kimodo_review 传 viewOnly=true，others 填其余动作。",
+      "check": "它给人看，不代替 sheet.png 的逐帧判断，也不能再拿去编辑。里面的 marks 标出关键姿势、警告、接缝、起跳落地的帧号，sourceFrame 是主动作的帧号。",
+      "example": {
+        "tool": "kimodo_review",
+        "arguments": {
+          "source": "inbox/a.npz",
+          "viewOnly": true
+        }
+      }
+    },
+    {
+      "id": "glb",
+      "do": "交给 Godot、Unity、three.js 时要 motion.glb：在 motion_keyframe、motion_compose、motion_loop、motion_asset_import 里传 glb=true。已有主动作用 kimodo_convert 的 to=glb 原样导出，不重算。里面有骨架、蒙皮素体、动作和任务里的物体，others 可加同场的其他人。一套动作要放进一个文件时，用 clipName 和 clips 给每段起名，如 idle、walk、jump。",
+      "check": "看 result.glb 的 maxPositionErrorMetres 和 movingThings。素体只用来看动作，正式角色在引擎里重定向。单位米，+Z 朝前，30 fps，水平位移和朝向在 Root 骨骼上。循环动作的名字以 -loop 结尾，Godot 会自动循环。",
+      "example": {
+        "tool": "kimodo_convert",
+        "arguments": {
+          "source": "inbox/a.npz",
+          "to": "glb"
+        }
+      }
+    },
+    {
+      "id": "unity",
+      "do": "Unity 用 glTFast 导入 GLB，得到 Generic 动画，根节点选 Root。要套到 Humanoid 角色，改用 blender=true 的 source.fbx，Rig 选 Humanoid，在 Configure 里核对：UpperLeg=Leg，LowerLeg=Shin，Toes=ToeBase，UpperArm=Arm，LowerArm=ForeArm，Spine=Spine1，Chest=Spine2，UpperChest=Chest，Neck=Neck1；手指 Proximal、Intermediate、Distal 是 2、3、4 号，拇指是 1、2、3 号。左右两侧相同。",
+      "check": "完整对照表在 GLB 的 extras.characters[].humanoid，unity 和 godot 各一份。LeftLeg 是大腿，别当成小腿。没有在 Unity 里实测过，请用户在目标工程里看脚、手和根位移。"
+    },
+    {
       "id": "editor",
-      "do": "先用 motion_editor_inspect 查询本地工程授权和当前 revision。最终主件写回 UE 必须有 unreal=true，写回 Blender 必须有 blender=true。只有得到写入授权，才用 motion_editor_import 创建新资产，带 expectedRevision 和主件 expectedSources。",
+      "do": "先用 motion_editor_inspect 查询本地工程授权和当前 revision。最终主件写回 UE 必须有 unreal=true，写回 Blender 或 Godot 必须有 blender=true。motion_fit 的一款要先用 motion_compose 导出。只有得到写入授权，才用 motion_editor_import 创建新资产，带 expectedRevision 和主件 expectedSources。",
       "check": "确认 reloaded。Blender 报告相对于原工程的 projectRelativePath。UE 报告 package、rootReadback 和 nativeFeet，分开描述主件与目标的位移和脚滑。创建中断先查原资产，允许时用 verifyOnlyId 恢复验证，避免重复写入。",
       "example": {
         "tool": "motion_editor_inspect",

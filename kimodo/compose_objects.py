@@ -77,10 +77,12 @@ def tracks(file, count):
 def carry(edits, seams, values, sk, warnings, job, when=None):
     """Write job/objects.json with the things of every clip that comes from a job with things. Returns what was carried."""
     from engine import arrays
-    from compose import skeleton, source_job
-    from plugin import read, save
+    from compose import skeleton
+    import motion_origin
+    from plugin import HOME, save
     from motion_keys_solve import carried_by, home_of, replay
-    found = [(i, clip, home) for i, clip in enumerate(edits) if (home := source_job(clip))]
+    import motion_solids
+    found = [(i, clip, origin) for i, clip in enumerate(edits) if (origin := motion_origin.of(clip["source"])) and origin.surrounded()]
     if not found:
         return None
     if sk.name != "somaskel77":
@@ -89,23 +91,18 @@ def carry(edits, seams, values, sk, warnings, job, when=None):
         return None
     total, out = len(values["root_positions"]), replay(values, sk)
     rows, boxes, notes, size = {}, [], [], None
-    for i, clip, home in found:
-        body = replay(arrays(home / "motion.npz"), skeleton(77))
+    for i, clip, origin in found:
+        body = replay(arrays(HOME / clip["source"]), skeleton(77))
         try:
-            saved, data = tracks(home / "objects.json", len(body["root_positions"]))
-        except (OSError, ValueError, LookupError, TypeError):
-            notes.append(f"The things of clip {i+1} were left out because jobs/{home.name}/objects.json is damaged. Solve that job again.")
+            data = tracks(origin.file, len(body["root_positions"]))[1] if origin.file else {}
+            objects, obstacles, scale = origin.things()
+        except (OSError, ValueError, LookupError, TypeError, AttributeError):
+            notes.append(f"The things of clip {i+1} were left out because {clip['source'].rpartition('/')[0]}/objects.json is damaged. Solve that job again.")
             continue
-        try:
-            args = read(home / "request.json")["args"]
-        except (OSError, ValueError, LookupError, TypeError):
-            args = {}
-        if "objects" not in args:
-            # A composed job wrote down itself who holds its things.
-            args = saved
-            if not any("held" in row or "origin" in row for row in saved["objects"]):
-                notes.append(f"jobs/{home.name}/request.json cannot be read, so the things of clip {i+1} are placed in the world, not in a hand.")
-        scale = args.get("characterScale", 1.)
+        if origin.complaint and not any("held" in row or "origin" in row for row in objects):
+            notes.append(f"The {origin.complaint.replace(' ', ' of clip '+str(i+1)+' ', 1)}, so its things are placed in the world, not in a hand.")
+        if behind := origin.left_behind():
+            notes.append(f"Clip {i+1} is one performer of a scene. {', '.join(behind[:6])} stayed behind, because others have it in their hands.")
         if size is not None and scale != size:
             notes.append(f"The things of clip {i+1} were left out: characterScale {scale:g} differs from {size:g} of the first "
                          "clip with things. Give the clips one characterScale.")
@@ -123,7 +120,8 @@ def carry(edits, seams, values, sk, warnings, job, when=None):
         moved = (np.linalg.norm((shift-shift[0])[:, [0, 2]], axis=1).max() > MOVED_METRES
                  or np.degrees(abs(wrap(yaw-yaw[0])).max()) > MOVED_DEGREES)
         rigid = np.linalg.norm(shift[0]) < 1e-3 and abs(np.degrees(yaw[0])) < .1
-        things = {row["name"]: row for row in args.get("objects", ())}
+        things = {row["name"]: row for row in objects}
+        data = {name: track for name, track in data.items() if name in things or not origin.performer}
         new = {}
         for name, (r0, p0) in data.items():
             thing = things.get(name, {})
@@ -132,19 +130,28 @@ def carry(edits, seams, values, sk, warnings, job, when=None):
             if moved and not any(who):
                 notes.append(f"The thing {new[name]} stands in the world while {BODY}. It keeps the place it has in the source, "
                              "so check it, or place it again with scene.")
-        lost = []
-        for box in args.get("obstacles", ()):
+        lost, beside = [], []
+        for box in obstacles:
             if "object" in box and box["object"] in new:
                 row = rows[new[box["object"]]]
                 # Boxes are written around the first place of the thing, and that is the one of the first clip that has it.
                 off = row["origin"]-home_of(things.get(box["object"], {}))
                 if not any(b["name"] == box["name"] and b.get("object") == row["name"] for b in boxes):
-                    boxes.append(dict(box, object=row["name"], **{k: (np.array(box[k], float)+off).round(6).tolist() for k in ("boxMin", "boxMax")}))
-            elif "object" not in box and rigid and not moved:
-                if box not in boxes:
-                    boxes.append(box)
+                    boxes.append(dict(motion_solids.moved(box, off), object=row["name"]))
+            elif "object" not in box and not moved:
+                # The clip as a whole was turned and set somewhere else, and what stands around it goes along.
+                there = box if rigid else motion_solids.moved(box, shift[0], np.degrees(yaw[0]))
+                same = next((b for b in boxes if b["name"] == box["name"] and "object" not in b), None)
+                if same is None:
+                    boxes.append(there)
+                elif (gap := float(np.linalg.norm(motion_solids.Solid(same).middle-motion_solids.Solid(there).middle))) > MOVED_METRES:
+                    beside.append((gap, box["name"]))
             elif "object" not in box:
                 lost.append(box.get("name", "?"))
+        if beside:
+            gap, name = max(beside)
+            notes.append(f"{name} of clip {i+1} stands {gap:.2f} m from where an earlier clip has it, so the clips do not meet in one scene. It stays where it was first. "
+                         f"Let clip {i+1} begin where the one before it ends: the same pelvis and feet in the same scene, and alignHeading=false.")
         if lost:
             notes.append(f"What stands in the world of clip {i+1} was left out because {BODY} or the clip was moved: {', '.join(lost[:8])}"
                          f"{' and more' if len(lost) > 8 else ''}. Place it again with scene.")
@@ -153,7 +160,7 @@ def carry(edits, seams, values, sk, warnings, job, when=None):
         notes.append(f"Things that belong to a part of the motion rest where they are before and after it: {', '.join(part[:8])}"
                      f"{' and more' if len(part) > 8 else ''}.")
     warnings.extend(notes if len(notes) <= 10 else notes[:9]+[f"{len(notes)-9} more notes about things are left out."])
-    if not rows:
+    if not rows and not boxes:
         return None
     save(job / "objects.json", dict(schema="ruyi.motion.objects.v1", fps=FPS, frames=total, unit="m", up="Y", quaternionOrder="xyzw",
                                     characterScale=size, objects=[written(row, total) for row in rows.values()], obstacles=boxes))
@@ -202,6 +209,10 @@ def put_down(rows, name, i, r, p, who, thing, home, lo, notes, here):
             if jump > 2*MOVED_METRES:
                 notes.append(f"{old['name']} changes its place in the {who[0]} by {jump:.2f} m at frame {lo}, where clip {i+1} takes over. "
                              "Let both clips hold it alike, or blend where it is hard to see.")
+            turned = float(np.degrees(Rotation.from_matrix(old["r"][-1].T @ r[0]).magnitude()))
+            if turned > 2*MOVED_DEGREES and not who[0] and not old["who"][-1]:
+                notes.append(f"{old['name']} jumps by {turned:.0f} degrees at frame {lo}, where clip {i+1} takes over: it stands otherwise at the end of the clip "
+                             "before. Cut where both have it alike, or let the second take begin with it as the first one leaves it.")
             if who[0] and old["who"][-1] == who[0]:
                 r = taken_over(old, r, who, thing, lo, i+1, notes, here)
             old.update(r=np.concatenate((old["r"], r)), p=np.concatenate((old["p"], p)), who=np.concatenate((old["who"], who)),

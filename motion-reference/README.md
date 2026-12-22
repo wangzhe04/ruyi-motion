@@ -30,6 +30,7 @@
 
 - `animation.blend` 包含可编辑的分段人形、15 根骨骼、材质灯光、正交相机、Action、时间标记和视频序列编辑器里的相对路径对比片。渲染使用 3D 场景。时间轴与视频按同一帧率推进，打开时停在选定帧。
 - `review.mp4` 为 768×384 的无声双画面 H.264。右侧为 Cycles 渲染。左侧在输入是视频时为对齐的原片，输入是轨迹时为同一动作的侧面骨架，左肢青色、右肢橙色，并画出脚跟、脚掌和脚尖。NPZ 含 `global_rot_mats` 时，两侧的脚都按脚踝关节逐帧转动，可以看脚底是否放平；没有时右侧的脚随小腿转，不能据此判断接触。任务目录里有 `scene.npz`（`corners` 为 盒数×帧×8×3，`points` 为 物体数×帧×3，米，Y 向上，与输入同坐标）时，两侧都画出障碍盒的线框和物体原点的菱形，画在人后面。移动时请把四个文件放在同一个目录。
+- 动作引擎审一段 NPZ 时会先自己画好 `review.mp4` 和 `sheet.png`（960×480，真实皮肤和物件），并在 `request.json` 里写 `"film":"given"`。这时本组件不再渲染，只做带关节的 `animation.blend`、`motion.json` 和 `report.json`，`silhouetteIoU` 为 null，`summary.body` 为 `skin`。
 - `motion.json` 保存归一化到躯干长度 0.52 的三维轨迹，Z 向上，X 向右。单目深度只作估计。animation.blend 用固定骨长和四元数关键帧烘焙，可按目标角色比例复用。
 - `report.json` 记录每帧的源时间、误差最大的关节、目标减投影的屏幕偏移（向右、向下为正）、低置信度关节、轮廓 IoU 和汇总。重新使用轨迹时，轮廓参照为骨架线条。与视频分割 IoU 不可直接比较。
 
@@ -81,7 +82,7 @@ Kimodo 预览按左右髋、肩的中点归一化 15 关节代理。G1 的头是
 
 ```powershell
 python -I -m pip wheel --no-build-isolation --no-deps --no-index --wheel-dir .\dist .
-python -I -m pip install --no-index --no-deps --force-reinstall .\dist\ruyi_motion_reference-0.3.4-py3-none-any.whl
+python -I -m pip install --no-index --no-deps --force-reinstall .\dist\ruyi_motion_reference-0.3.5-py3-none-any.whl
 python -I -m ruyi_motion_reference selfcheck
 ```
 

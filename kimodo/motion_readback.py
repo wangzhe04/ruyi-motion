@@ -1,6 +1,8 @@
 """Say in words where the body is at a frame, and where it runs through objects. For callers that cannot see."""
 import math
 
+import motion_solids
+
 # From, to, share of body mass, radius in metres. The body part named in reports.
 _BODY = (("Hips", "Chest", .435, .12, "torso"), ("Chest", "Neck2", .06, .09, "torso"), ("Neck2", "HeadEnd", .081, .09, "head"),
          ("LeftArm", "LeftForeArm", .028, .045, "left-arm"), ("LeftForeArm", "LeftHand", .016, .04, "left-arm"),
@@ -12,23 +14,22 @@ _BODY = (("Hips", "Chest", .435, .12, "torso"), ("Chest", "Neck2", .06, .09, "to
          ("RightLeg", "RightShin", .1, .07, "right-leg"), ("RightShin", "RightFoot", .0465, .05, "right-leg"),
          ("RightFoot", "RightToeBase", .0145, .035, "right-foot"))
 _POINT = dict(type="array", minItems=3, maxItems=3, items=dict(type="number", minimum=-1000, maximum=1000))
-OBSTACLES = dict(type="array", minItems=1, maxItems=24, description="Solid boxes the body must not pass through: roof, "
-                 "sill, seat, table, wall. Filled volumes, tested against every limb: for a table or a chair give the top as a thin "
-                 "slab, not the room under it. World metres. With `object`, the box moves with that object and is still given in world metres, where it "
-                 "stands at first: the object at its origin and 0 degrees. Reported as warnings with part, depth and frames.",
-                 items=dict(type="object", additionalProperties=False, required=["name", "boxMin", "boxMax"], properties=dict(
+OBSTACLES = dict(type="array", minItems=1, maxItems=64, description="Solid things the body must not pass through: roof, "
+                 "sill, seat, table, wall. Boxes by boxMin and boxMax, or another shape. Filled volumes, tested against the skin of every limb: for a table or a "
+                 "chair give the top as a thin "
+                 "slab, not the room under it. World metres. With `object`, it moves with that object and is still given in world metres, where it "
+                 "stands at first: the object at its origin and 0 degrees. Reported as warnings with part, depth and frames, and drawn in pictures.",
+                 items=dict(type="object", additionalProperties=False, required=["name"], properties=dict(
                      name=dict(type="string", minLength=1, maxLength=40), boxMin=_POINT, boxMax=_POINT,
-                     object=dict(type="string", minLength=1, maxLength=40))))
+                     object=dict(type="string", minLength=1, maxLength=40), **motion_solids.PROPERTIES)))
 # Skin, cushions and a hand on a surface are not a collision.
-_TOUCH, _REST = .02, .08
-_SEATED = "torso", "left-leg", "right-leg"
+_TOUCH = .02
 
 
 def validate(rows, objects=()):
     names = set()
     for i, row in enumerate(rows):
-        if any(a >= b for a, b in zip(row["boxMin"], row["boxMax"])):
-            raise ValueError(f"obstacles[{i}].boxMin must be smaller than boxMax on every axis")
+        motion_solids.validate(row, f"obstacles[{i}]")
         if row["name"] in names:
             raise ValueError(f"obstacles[{i}].name '{row['name']}' is used twice")
         if "object" in row and row["object"] not in objects:
@@ -53,84 +54,15 @@ def _runs(mask, gap=4):
     return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
 
 
-def clearance(tracks, sk, obstacles, poses=(), objects=None, *, homes=None, fists=(), scale=1.):
-    """Deepest overlap per body part and box, in the units of the tracks. `scale` is the size of this body.
+def clearance(tracks, sk, obstacles, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None):
+    """Deepest overlap per body part and solid, in the units of the tracks. `scale` is the size of this body.
 
-    `objects` maps a name to its rotation and position per frame.
+    `objects` maps a name to its rotation and position per frame. `fists` are (object, side, first, end) of what a hand holds,
+    `touches` the same of what a hand is placed on, if the caller knows. Measured on the skin and between the frames too.
     """
-    import numpy as np
-    ix, xyz = _index(sk), tracks["posed_joints"]
-    n, rows = len(xyz), []
-    steps = np.linspace(0., 1., 9)[None, :, None]
-    rests, parts = {}, {}
-    for a, b in zip(poses, [*poses[1:], None]):
-        # A part that rests on something may sink into its cushion until the next pose says otherwise.
-        for text in a.get("support", ()):
-            part, _, place = text.partition("@")
-            rests.setdefault(place, []).append((part, a["frame"]-8, b["frame"]+8 if b else n))
-    for start, end, _, radius, part in _BODY:
-        line = xyz[:, None, ix[start]]*(1-steps)+xyz[:, None, ix[end]]*steps
-        parts.setdefault(part, []).append((line, np.full(steps.size, radius*scale)))
-    for box in obstacles:
-        lo, hi = np.array(box["boxMin"], float), np.array(box["boxMax"], float)
-        hips = xyz[:, ix["Hips"]]
-        if "object" in box:
-            turned, at = objects[box["object"]]
-            # Back to where the object stands at 0 degrees in its first place, the frame the box is written in.
-            home = (homes or {}).get(box["object"], at[0])
-            hips = np.einsum("nji,nj->ni", turned, hips-at)+home
-        # Sitting or lying on it, not leaning over it from the side.
-        above = ((hips > lo-.1) & (hips < hi+.1))[:, [0, 2]].all(axis=1) & (hips[:, 1] > hi[1]-.05)
-        for part, lines in parts.items():
-            p, r = np.concatenate([x for x, _ in lines], axis=1), np.concatenate([x for _, x in lines])
-            if "object" in box:
-                p = np.einsum("nji,nkj->nki", turned, p-at[:, None])+home
-            outside = np.linalg.norm(np.maximum(np.maximum(lo-p, p-hi), 0.), axis=-1)
-            inside = np.minimum(p-lo, hi-p).min(axis=-1)
-            depth = np.where(inside > 0, r+inside, r-outside).max(axis=1)
-            allowed = np.full(n, _TOUCH)
-            for who, a, b in rests.get(box["name"], []):
-                if who == "pelvis" and part in _SEATED or who == part:
-                    allowed[max(0, a):b] = _REST*max(1., scale)        # a bigger body is also thicker
-            if part.endswith("hand"):
-                allowed[:] = np.maximum(allowed, .05)
-            for name, side, a, b in fists:
-                # A thing in the fist touches that hand and its forearm, also while the hand comes and goes.
-                if name == box.get("object") and part in (side+"-hand", side+"-arm"):
-                    allowed[max(0, a-8):b+8] = np.inf
-            for a, b in _runs(depth > allowed):
-                peak = a+int(np.where(depth > allowed, depth, 0.)[a:b].argmax())
-                move = _way_out(p[peak], r, lo, hi)
-                if "object" in box:
-                    move = objects[box["object"]][0][peak] @ move
-                rows.append(dict(obstacle=box["name"], part=part, depthMetres=round(float(depth[peak]), 3),
-                                 startFrame=a, endFrame=b, peakFrame=peak, moveMetres=move.round(3).tolist()))
-                # Long in the top of a box with the seat or the thighs, and nobody said that it carries the body.
-                if (part in _SEATED and b-a >= 10 and above[peak] and allowed[peak] == _TOUCH and depth[peak] < _REST*max(1., scale)+.04
-                        and move[1] > .9*np.linalg.norm(move)):
-                    rows[-1]["seat"] = True
-    return sorted(rows, key=lambda r: -r["depthMetres"])
-
-
-def _way_out(p, r, lo, hi):
-    """The shortest straight move that takes the whole part out through one face, not just its deepest point."""
-    import numpy as np
-    best = None
-    for axis in range(3):
-        side = [k for k in range(3) if k != axis]
-        # Only what is in line with the box has to pass that face.
-        off = np.linalg.norm(np.maximum(np.maximum(lo[side]-p[:, side], p[:, side]-hi[side]), 0.), axis=1)
-        near = off < r
-        if not near.any():
-            continue
-        reach = np.sqrt(r[near]**2-off[near]**2)
-        for size in (float((hi[axis]-p[near, axis]+reach).max()), -float((p[near, axis]-lo[axis]+reach).max())):
-            if best is None or abs(size) < abs(best[1]):
-                best = axis, size
-    move = np.zeros(3)
-    if best:
-        move[best[0]] = best[1]
-    return move
+    import motion_clearance
+    return motion_clearance.measure(tracks, sk, obstacles, _BODY, _runs, poses, objects, homes=homes, fists=fists, touches=touches,
+                                    scale=scale, ground=ground)
 
 
 _FIX = dict(head="Bend the spine, lean back or lower the pelvis before that frame.", torso="Move the pelvis path around it.")
@@ -152,6 +84,8 @@ def warn(rows, limit=6):
     return [f"{r['part']} is {r['depthMetres']:.2f} m inside '{r['obstacle']}' (frames {r['startFrame']} to {r['endFrame']-1}), and no pose says that it "
             f"carries the body. If the person sits or lies on it, write \"support\": [\"pelvis@{r['obstacle']}\"] in those poses and keep the height: "
             "a seat may give way. Do not raise the body or bend the back for it." if r["obstacle"] in seats and r.get("seat") else
+            f"{r['part']} goes right through '{r['obstacle']}' at frame {r['peakFrame']} (frames {r['startFrame']} to {r['endFrame']-1}): it is {r['depthMetres']:.2f} m past the "
+            f"side where it went in. The way back is {_go(r['moveMetres'])}. Move its target to this side, or add a pose that goes around." if r.get("through") else
             f"{r['part']} is {r['depthMetres']:.2f} m inside '{r['obstacle']}' at frame {r['peakFrame']} "
             f"(frames {r['startFrame']} to {r['endFrame']-1}). The shortest way out is {_go(r['moveMetres'])}. "
             + _FIX.get(r["part"], "Raise or move its target, or add a pose that goes around.") for r in rows[:limit+len(seats)]]
@@ -298,11 +232,13 @@ def leg_points(hip, knee, ankle, foot, toe, toes):
     return np.stack(rows, axis=1)
 
 
-LEG_LINES = tuple(row[3] for row in _BODY if row[4] in ("left-leg", "left-foot") for _ in range(9))
+# How thick the skin of the reference body is around the bone at nine places of thigh and shin, metres. A foot stands on things, so only its
+# upper half counts.
+LEG_LINES = (.074, .089, .090, .083, .078, .074, .069, .066, .060, .066, .068, .072, .073, .067, .058, .046, .038, .037, *([.035]*9))
 
 
 def leg_lines(hip, knee, ankle, toe):
-    """Where `clearance` measures a leg against a box, (frames, places, 3). LEG_LINES is the radius at each of them."""
+    """Places along the bones of a leg for a quick look at how near it is to a thing, (frames, places, 3). LEG_LINES is the radius at each of them."""
     import numpy as np
     steps = np.linspace(0., 1., 9)[:, None]
     return np.concatenate([a[:, None]*(1-steps)+b[:, None]*steps for a, b in ((hip, knee), (knee, ankle), (ankle, toe))], axis=1)
@@ -420,6 +356,31 @@ def wringing(rows):
         else:
             yield ("wrist_wrung", row, f"The {side} hand is turned {abs(row['degrees'])} degrees about its forearm, a forearm reaches about 85.",
                    f"Turn the palm less far, or move the {side} elbow with swivelDegrees so that the whole arm helps.")
+
+
+LEGS = .02                                     # metres of skin of one leg in the other that nobody overlooks
+
+
+def legs_through(tracks, sk, *, scale=1., before=None):
+    """Where the skin of one leg is deep in the other, thighs too, as rows like those of clearance with the other leg as the obstacle. In metres of the scene."""
+    import motion_selfclip
+    import motion_skin
+    if not motion_skin.can(sk, tracks):
+        return []
+    rows = motion_selfclip.measure(tracks["global_rot_mats"], tracks["posed_joints"]*scale, scale, pairs=(("left-leg", "right-leg"),),
+                                   before=None if before is None else (before["global_rot_mats"], before["posed_joints"]))
+    return [dict(row, obstacle=row["other"]) for row in rows if row["depthMetres"] >= LEGS]
+
+
+def legged(rows):
+    """One sentence for each time that legs go through each other, the deepest first. They fail a take."""
+    told = []
+    for row in sorted(rows, key=lambda row: -row["depthMetres"]):
+        if not any(row["startFrame"] < other["endFrame"]+6 and other["startFrame"] < row["endFrame"]+6 for other in told):
+            told.append(row)
+    return [f"The {row['where']} is {row['depthMetres']:.2f} m inside the {row['in']} at frame {row['peakFrame']} (frames {row['startFrame']} to {row['endFrame']-1}), measured on the skin. Place the feet "
+            "farther apart, let the moving foot go around the other leg with one more pose, or turn a knee out with swivelDegrees. In a turn the foot on that side opens first and the other goes "
+            "around its toes. move=turn places both."+FAILS for row in told], [row["peakFrame"] for row in told]
 
 
 def crossing(rows, scale=1.):
@@ -768,10 +729,10 @@ def crouched(tracks, sk, *, planned=(), ground=0., scale=1.):
     return []
 
 
-def striding(tracks, sk, *, scale=1., limit=2):
+def striding(tracks, sk, *, scale=1., limit=2, runs=()):
     """Steps placed by hand that do not look like steps. In 113 takes none that a person approved has one of these."""
     import numpy as np
-    rows, notes = steps(tracks, sk), []
+    rows, notes = [row for row in steps(tracks, sk) if not any(a <= row["startFrame"] and row["endFrame"] <= b+1 for a, b in runs)], []
     # The foot of a planned walk is at most 4.1 times as fast as the hips. A kick is as fast, but high.
     shot = [row for row in rows if row["peak"] > max(4., 4.5*max(row["hips"], .3)) and row["lift"] < .35]
     for row in sorted(shot, key=lambda row: -row["peak"])[:limit]:
@@ -805,8 +766,9 @@ def striding(tracks, sk, *, scale=1., limit=2):
     return notes
 
 
-def acting(tracks, sk, *, scale=1.):
-    """Notes on how it moves rather than whether it reaches. They never fail a take. `scale` turns distances into the caller's."""
+def acting(tracks, sk, *, scale=1., runs=()):
+    """Notes on how it moves rather than whether it reaches. They never fail a take. `scale` turns distances into the caller's.
+    runs are the frames of running that the engine planned: there the knees stay bent and a foot is as fast as it has to be."""
     import numpy as np
     notes, beat = [], rhythm(tracks, sk)
     for row in sideways(tracks, sk):
@@ -815,10 +777,12 @@ def acting(tracks, sk, *, scale=1.):
                      f"it faces {row['facing']} but goes towards {row['heading']}. People turn first and then walk where they "
                      "face. Set pelvis.yawDegrees to the way it goes, or take it backwards. Keep it only for a guard stance or "
                      "a side step that is meant.")
-    notes += striding(tracks, sk, scale=scale)
+    notes += striding(tracks, sk, scale=scale, runs=runs)
     names, xyz = list(sk.bone_order_names), tracks["posed_joints"]
     # Feet set wide apart, as in a lunge or a guard, bend the knees of anybody.
     wide = np.linalg.norm((xyz[:, names.index("LeftFoot")]-xyz[:, names.index("RightFoot")])[:, [0, 2]], axis=1) > .45
+    for a, b in runs:
+        wide[a:b+1] = True
     up = np.flatnonzero(_standing(tracks, sk) & ~wide)[::3]
     if len(up) >= 15:
         knee = np.array([min(_bend(*(xyz[f, names.index(side+part)] for part in ("Leg", "Shin", "Foot")))

@@ -9,15 +9,19 @@ It is an optional component of [Ruyi Workbench](https://github.com/wangzhe04/ruy
 ## What it does
 
 - **Motion from key poses**: write a few poses and the engine fills in the rest. It places steps by itself, or takes exactly the number of steps you ask for. Stairs, sitting down, standing up, two-handed holds and changing hands are supported.
+- **Cars, doors, chairs**: name the places of a car or door instead of typing coordinates. The hand drives the door, and one performance can be fitted to many cars at once.
+- **Several performers**: shaking hands, passing things, fighting, helping, carrying together. 2 to 6 people are solved together, and whoever is hit reacts.
+- **Performance**: breath and weight, styles such as tired or proud, hits on the beat, gestures while speaking, eyes and mouth. Hair and capes swing along.
 - **Motion from one sentence**: runs the Kimodo models locally, makes several candidates at once and drops the ones that fail the checks.
 - **Props follow the hand**: swords, guns, crates and tools keep their grip. Bags, buckets and lanterns hang naturally.
 - **Edit and join**: change one hand or one stretch of time and leave the rest as it was. Join clips, change their speed, or make a loop.
 - **Checks and review**: reports foot sliding, body parts passing through each other, joints turned too far and lost balance, and gives you a contact sheet and a preview film.
 - **Delivery and read-back**: imports into Unreal, Godot and Blender, then reads the result back and compares it. Works with Manny, Quinn and third-party skeletons.
+- **GLB export**: writes `motion.glb` in under a second, with skeleton, skinned figure, animation and the objects of the scene. A whole set of moves fits into one file. Drop it into Godot, Unity, three.js or Blender.
 - **Reuse existing animations** from binary FBX, Blender Actions and NLA, GLB, glTF, BVH or locally granted UE Animation Sequences. Inspect the rig and takes with `motion_asset_inspect`, then use `motion_asset_import` to retarget to SOMA 77. See [reusing existing animation](kimodo/ASSETS_EN.md).
 - **Local video as reference**: an optional component turns a video of one person into an editable motion reference.
 
-`motion_guide` comes with 90 recipes for combat, daily life, carrying, terrain and more. `motion_plan` points out missing key poses before any work starts.
+`motion_guide` comes with 93 recipes for combat, daily life, carrying, terrain and more. `motion_plan` points out missing key poses before any work starts.
 
 ## Install
 

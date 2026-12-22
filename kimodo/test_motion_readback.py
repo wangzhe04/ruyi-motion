@@ -66,7 +66,7 @@ class ReadbackTest(unittest.TestCase):
     def test_a_declared_seat_may_give_way_but_not_hold_the_body_inside(self):
         tracks, hips = body(), 1.
         poses = [dict(frame=0, support=["pelvis@seat"])]
-        soft = [box("seat", (-.3, .5, -.3), (.3, hips-.07, .3))]
+        soft = [box("seat", (-.3, .5, -.3), (.3, hips-.08, .3))]
         torso = lambda rows: [r for r in rows if r["part"] == "torso"]  # noqa: E731
         self.assertTrue(torso(back.clearance(tracks, SK, soft)))
         self.assertFalse(torso(back.clearance(tracks, SK, soft, poses)))
@@ -78,15 +78,14 @@ class ReadbackTest(unittest.TestCase):
         deep = [box("seat", (-.3, .5, -.3), (.3, hips+.1, .3))]
         self.assertIn("way out", back.warn(back.clearance(tracks, SK, deep, poses))[0])
         # A body 12 percent bigger is also thicker there.
-        edge = [box("seat", (-.3, .5, -.3), (.3, hips-.048, .3))]
+        edge = [box("seat", (-.3, .5, -.3), (.3, hips-.082, .3))]
         self.assertFalse(torso(back.clearance(tracks, SK, edge, poses, scale=1.12)))
         passing = back.clearance(body(20, (0, 1, -1), to=(0, 1, 1)), SK, soft)
         self.assertTrue(passing and not any(r.get("seat") for r in passing))
         # Bent over a table from the side is not sitting on it.
-        bent = body(20, (0, 1, 0))
-        bent = dict(bent, posed_joints=bent["posed_joints"].copy())
-        for name in ("Chest", "Neck1", "Neck2", "Head", "HeadEnd"):
-            bent["posed_joints"][:, list(SK.bone_order_names).index(name)] = (0, 1.05, .5)
+        r = np.tile(np.asarray(solver.preset("stand")["joints"], float), (20, 1, 1, 1))
+        r[:, 0] = Rotation.from_euler("x", 88, degrees=True).as_matrix() @ r[:, 0]
+        bent = pose_tracks(r, np.tile([0, 1.02, 0], (20, 1)), SK, 30)
         table = back.clearance(bent, SK, [box("table", (-.6, .7, .3), (.6, hips-.02, 1.2))])
         self.assertTrue(torso(table))
         self.assertFalse(any(r.get("seat") for r in table))
