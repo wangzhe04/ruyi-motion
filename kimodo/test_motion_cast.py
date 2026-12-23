@@ -715,6 +715,38 @@ class JobTests(unittest.TestCase):
         same = [j for j in range(77) if j not in arm]
         self.assertTrue(np.array_equal(self.motion(meet)["local_rot_mats"][:, same], r[:30][:, same].astype(np.float32)))
 
+    def test_hands_that_hold_each_other_in_finished_takes_meet_where_the_takes_have_them(self):
+        """Two takes that were made apart, each with a hand up. Without this rule both hands went down beside the hips."""
+        def take(name, side, at):
+            args = dict(poses=[pose(0, **{side+"Hand": dict(position=at)})], layers=dict(alive=0), face=False, frames=40)
+            motion_keys.validate(args, 40)
+            stepped, _, sourced = motion_keys.walked(args, None, 40)
+            r, p, *_ = solver.solve(stepped, None, 40, sourced)
+            np.savez(self.home/f"inbox/{name}.npz", local_rot_mats=np.asarray(r, np.float32), root_positions=np.asarray(p, np.float32))
+            return dict(source=f"inbox/{name}.npz")
+
+        def hand(status, k, side):
+            data = self.motion(status, k)
+            turned, xyz = solver.forward(data["local_rot_mats"].astype(float), data["root_positions"].astype(float), SK, cast_solve.offsets())
+            axes, at = body.frame(dict(global_rot_mats=turned, posed_joints=xyz), side+"-hand")
+            return axes[:, :, 0]*solver.SIDES[side]["sign"], at
+        first, second, beside = take("one", "left", [.34, 1.56, .22]), take("two", "right", [-.34, 1.46, .26]), dict(position=[.74, 0, 0])
+        hold = [touch("a.left-hand", "b.right-hand", 10, 30)]
+        alone = self.job("motion_scene", dict(performers=dict(a=first, b=dict(second, place=beside))))
+        both = self.job("motion_scene", dict(performers=dict(a=first, b=dict(second, place=beside)), touches=hold))
+        self.assertTrue(both["result"]["touches"][0]["passed"], both["result"]["touches"])
+        (way_a, a), (way_b, b), (was_a, one), (was_b, two) = (hand(status, k, side) for status in (both, alone) for k, side in ((0, "left"), (1, "right")))
+        np.testing.assert_allclose((a+b)[20]/2, (one+two)[20]/2, atol=.03)
+        for now, was in ((way_a, was_a), (way_b, was_b)):
+            self.assertGreater(float(now[20] @ was[20]), .7)
+        # Somebody without a take comes to the hand of the one who has it.
+        came = self.job("motion_scene", dict(performers=dict(a=first, b=dict(place=beside, poses=[pose(0)])), touches=hold))
+        self.assertTrue(came["result"]["touches"][0]["passed"], came["result"]["touches"])
+        self.assertLess(np.linalg.norm(hand(came, 0, "left")[1][20]-one[20]), .05)
+        # And a place that is asked for counts more.
+        asked = self.job("motion_scene", dict(performers=dict(a=first, b=dict(second, place=beside)), touches=[dict(hold[0], meetAt=[.37, 1.2, .3])]))
+        self.assertLess(np.linalg.norm(hand(asked, 0, "left")[1][10]-[.37, 1.2, .3]), .05)
+
     def test_whole_scenes_are_cut_and_looped_in_step(self):
         lean = dict(pelvis=dict(position=[0, .99, .03]), spine=dict(leanDegrees=7, twistDegrees=12))
         whole = self.job("motion_scene", pair([pose(0), pose(26, **lean), pose(50, **lean)], [pose(0), pose(28, **lean), pose(50, **lean)], frames=71,

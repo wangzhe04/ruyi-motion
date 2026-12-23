@@ -1199,6 +1199,7 @@ _FIXES = {
     "shoulderBack": "Turn the trunk to the hand {where}: spine.twistDegrees or pelvis.yawDegrees by 20 towards the {side}.",
     "shoulderAcross": "Turn the trunk to the hand {where}: spine.twistDegrees or pelvis.yawDegrees by 20 away from the {side}, or use the other hand.",
     "knee": "Raise the pelvis or set the {side} foot farther from it {where}.",
+    "kneeTurn": "Turn the {side} foot the way its knee points (yawDegrees), or the knee with {side}Foot.swivelDegrees {where}. In a copied or generated clip key this foot with the clip as base.",
     "hipBend": "Lean the trunk less or set the {side} foot lower or farther away {where}.",
     "hipSide": "Bring the feet nearer together or turn the pelvis to the {side} foot {where}.",
     "ankle": "Raise the {side} heel (pitchDegrees +) or set the foot farther forward {where}.",
@@ -1210,11 +1211,11 @@ _FIXES = {
     "spineSide": "Shift the pelvis sideways instead {where}.",
     "spineTurn": "Turn the pelvis or step round {where}: pelvis.yawDegrees 15 to 25 farther.",
 }
-_NAMES = dict(wrist="wrist", wristSide="wrist", forearm="forearm", elbow="elbow", shoulderUp="arm", shoulderBack="arm", shoulderAcross="arm", knee="knee",
+_NAMES = dict(wrist="wrist", wristSide="wrist", forearm="forearm", elbow="elbow", shoulderUp="arm", shoulderBack="arm", shoulderAcross="arm", knee="knee", kneeTurn="knee",
               hipBend="hip", hipSide="hip", ankle="ankle", foot="foot", neckTurn="head", neckNod="head", neckTilt="head", spineBend="back", spineSide="back", spineTurn="back")
 
 
-_AT = dict(wrist="Hand", wristSide="Hand", forearm="ForeArm", elbow="ForeArm", shoulderUp="Arm", shoulderBack="Arm", shoulderAcross="Arm", knee="Shin", hipBend="Leg",
+_AT = dict(wrist="Hand", wristSide="Hand", forearm="ForeArm", elbow="ForeArm", shoulderUp="Arm", shoulderBack="Arm", shoulderAcross="Arm", knee="Shin", kneeTurn="Shin", hipBend="Leg",
            hipSide="Leg", ankle="Foot", foot="Foot")
 
 
@@ -1243,6 +1244,7 @@ def angles(stage):
             whole = lambda v: v-360*np.round(np.median(v)/360)  # noqa: E731
             result["forearm", side] = whole(roll("ForeArm", "Hand")+roll("Hand", "Hand"))
             result["foot", side] = whole(roll("Foot", "Foot"))
+            result["kneeTurn", side] = sign*whole(roll("Shin", "Foot"))
         result["elbow", side] = _direction(at["ForeArm"]-at["Arm"], arm)
         result["knee", side] = _direction(at["Shin"]-at["Leg"], at["Foot"]-at["Shin"])
         up = np.einsum("nji,nj->ni", chest, at["ForeArm"]-at["Arm"])
@@ -1296,6 +1298,8 @@ def joints(scene, request):
     """Where a joint goes farther than people can, or stays where nobody keeps it."""
     stage, found = scene.stage, []
     for (key, side), track in angles(stage).items():
+        if JOINTS[key].get("since", 1) > motion_rules.rule():
+            continue
         easy, limit = JOINTS[key]["easy"], JOINTS[key]["limit"]
         beyond = np.maximum(limit[0]-track, track-limit[1])
         strained = np.maximum(easy[0]-track, track-easy[1])
@@ -1373,7 +1377,38 @@ def flow(scene, request):
     # A hand that is somewhere else in the next frame says it better than the joint that took it there.
     found = [row for row in found if row["kind"] != "pose_jump" or not any(
         leap["part"] in (row.get("part"), str(row.get("part")).replace("arm", "hand").replace("leg", "foot")) and row["frames"][0] < leap["frames"][1]+2 and leap["frames"][0] < row["frames"][1]+2 for leap in leaps)]
-    return leaps+found+_frozen(scene, request)+_folded(scene, request)+_one_frame(scene, request)
+    return leaps+found+_spinning(stage, blows, found)+_frozen(scene, request)+_folded(scene, request)+_one_frame(scene, request)
+
+
+def _spinning(stage, blows, told):
+    """A bone that turns about itself and back. Its joints stay where they are, so whatever compares places sees nothing, and a skin flickers."""
+    limits, found = FINDINGS["bone_spins"], []
+    if motion_rules.rule() < limits.since or stage.local is None:
+        return found
+    rest, parents = stage.sk.neutral_joints.numpy().astype(float), stage.sk.joint_parents.tolist()
+    for side in ("left", "right"):
+        for words, bone, end, part in (("upper arm", "Arm", "ForeArm", "arm"), ("forearm", "ForeArm", "Hand", "arm"), ("thigh", "Leg", "Shin", "leg"), ("shin", "Shin", "Foot", "leg")):
+            cap = side.capitalize()
+            local, tip = stage.local[:, stage.names.index(cap+bone)], stage.names.index(cap+end)
+            along = rest[tip]-rest[parents[tip]]
+            step = Rotation.from_matrix(np.einsum("nji,njk->nik", local[:-1], local[1:])).as_quat()
+            turned = np.degrees(2*np.arctan2(step[:, :3] @ along/np.linalg.norm(along), step[:, 3]))
+            turned = (turned+180) % 360-180                       # turned[f] is from frame f to f+1
+            for a, b in runs(np.abs(turned) > limits.warning, 1, limits.window):
+                way, count = turned[a:b], int((np.abs(turned[a:b]) > limits.warning).sum())
+                if way.max() < limits.warning or way.min() > -limits.warning:
+                    continue                                       # It goes on in one direction, as in a throw.
+                if any(a < h["frame"]+h["pause"]+3 and b > h["frame"]-3 for h in blows) or any(
+                        row["kind"] in ("single_frame_pop", "pose_jump") and row.get("part") == f"{side}-{part}" and row["frames"][0] < b+2 and a < row["frames"][1]+2 for row in told):
+                    continue
+                f = a+int(np.abs(way).argmax())
+                key = side+("Hand" if part == "arm" else "Foot")
+                found.append(find("bone_spins", "error" if abs(turned[f]) > limits.error or count >= limits.frames else "warning", (a, b+1), f+1,
+                                  f"The {side} {words} turns about itself by {abs(turned[f]):.0f} degrees from frame {f} to {f+1} and back again, {count} times over {limits.warning} degrees in frames {a} to {b}. "
+                                  "Every joint stays in its place, so only a skin shows it.",
+                                  f"Write the same {key}.swivelDegrees in the poses around it. In a copied or generated clip key {key} over these frames with the clip as base.",
+                                  value=abs(turned[f]), part=f"{side}-{part}", at=stage.joint(cap+end)[f], weight=1.+abs(turned[f])/45, wide=1.))
+    return found
 
 
 # Metres in one frame, for a body of the reference size: one frame or two out of calm, which is less than this share of it in the two frames on each side.

@@ -56,7 +56,7 @@ class Actor:
 
     def __init__(self, name, spec, ground):
         self.name, self.asked, self.size, self.ground = name, spec, spec.get("characterScale", 1.), ground
-        self.base = self.labels = self.clip = None
+        self.base = self.labels = self.clip = self.came = None
         self.r = self.p = self.tracks = self.place = None
         self.leans, self.detours, self.sourced, self.parts, self.told, self.eased, self.alone, self.plain = [], [], {}, {}, [], [], None, None
         self.roomy = False
@@ -75,6 +75,15 @@ class Actor:
         if part not in self.parts:
             self.parts[part] = body.frame(self.tracks, part, self.size)
         return self.parts[part]
+
+    def brought(self, part):
+        """Rotation and place of this part in the finished take that the performer came with, before the scene moves anything. None without one."""
+        if self.base is None:
+            return None
+        if self.came is None:
+            turned, xyz = solver.forward(*self.base, skeleton(77), offsets())
+            self.came = dict(global_rot_mats=turned, posed_joints=xyz, root_positions=self.base[1])
+        return body.frame(self.came, part, self.size)
 
 
 def offsets():
@@ -245,6 +254,9 @@ class Stage:
             spot[:, 1] = high("chest")-.06*(first.size+second.size)/2
         elif kind == "clap":
             spot[:, 1] = high("head")+.02
+        elif hands := [at for actor, part in ((first, one), (second, other)) if (at := actor.brought(part)) is not None]:
+            # Finished takes know where these hands are. Halfway between them both have the least way to go, and one take alone shows the other where to come.
+            spot = np.mean([at for _, at in hands], axis=0)
         else:
             spot[:, 1] = high("pelvis")-.21*(first.size+second.size)/2
         # Both bodies sway. Hands that hold each other follow slowly.
@@ -277,11 +289,32 @@ class Stage:
             else:
                 # Hand in hand beside each other: who leads has the back of the hand in front.
                 front = self.fronts(name)
+                if (points := self.pointing(touch, front)) is not None:
+                    fingers, back = points
+                    turned = hand_axes(side, fingers, -back*sign)
+                    rows.append((name, part, turned, spot+off*back*sign))
+                    continue
                 faces = -front if sign > 0 else front
                 fingers = -np.tile(UP, (self.n, 1))+.25*front
             turned = hand_axes(side, fingers, faces)
             rows.append((name, part, turned, spot+past*(ahead if touch["kind"] != "hold" else 0.)-off*faces))
         return rows if "meetAt" in touch else self.nearer(rows)
+
+    def pointing(self, touch, front):
+        """Where the fingers point of hands that hold each other in finished takes, and what is in front of them then. Arms that hang have the back of the
+        hand in front, and the same hands held up have the palm there, as an arm turns that is lifted forward. None without a take: such hands hang."""
+        ways = []
+        for text in (touch["who"], touch["on"]):
+            name, part = text.split(".")
+            if (came := self.actors[name].brought(part)) is not None:
+                ways.append(came[0][:, :, 0]*SIDES[part.split("-")[0]]["sign"])
+        if not ways:
+            return None
+        left = np.cross(UP, front)
+        way = np.mean(ways, axis=0)
+        way = way-left*np.sum(way*left, axis=1, keepdims=True)-.15*UP          # Two hands that point at each other have no other way than down.
+        way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9)
+        return way, np.cross(way, left)
 
     def nearer(self, rows):
         """Hands that meet go towards the one who cannot reach that far, as long as the other one can."""

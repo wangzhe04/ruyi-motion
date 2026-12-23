@@ -81,6 +81,28 @@ def unwrapped(angle, previous):
     return previous + math.remainder(angle-previous, 2*math.pi)
 
 
+def wound(angles):
+    """The twist of a joint over time, given between -pi and pi, without a jump where it passes half a turn and comes back.
+
+    A joint has no second turn. When it goes on to the other side it counts from there, so that a few bad frames do not leave a whole turn in the
+    rest of the clip: a twist bone takes a part of this angle, and a part of a whole turn wrings the skin. As motion_edit.wound, without NumPy."""
+    result, first = list(angles), None
+    for i, angle in enumerate((*angles, 0.)):
+        if abs(angle) > math.pi/2 and i < len(angles):
+            if first is None:
+                first = i
+            else:
+                result[i] = unwrapped(angle, result[i-1])
+        elif first is not None:
+            # Where the last passage was, if it ends on the other side.
+            beyond = [abs(result[k]-angles[k]) > 1. for k in range(first, i)]
+            if beyond[-1]:
+                last = first+max(k for k in range(len(beyond)) if k == 0 or not beyond[k-1])
+                result[last:i] = angles[last:i]
+            first = None
+    return result
+
+
 def reference(mesh):
     import unreal as ue
     component = ue.SkeletalMeshComponent()
@@ -785,7 +807,7 @@ def retarget(data, local, bind, skin=None, arms=None):
               for k, side in enumerate(("_l", "_r")) if any(base == "lowerarm"+side for base, *_ in twist.values())]
     active = set(mapping) | set(twist) | set(ik) | set(spine) | {"root"}
     tracks = {name: ([], []) for name in local if name in active}
-    previous_twist = {}
+    twisted = {name: ([], []) for name in twist}                  # each frame without its twist, and the whole angle of the joint
     heading = 0.
     for frame, (xyz, quats) in enumerate(zip(data["pelvisCm"], data["rotations"])):
         if (len(quats) != len(names) or any(len(q) != 4 or abs(dot(q, q)-1) > .005 for q in quats)
@@ -843,18 +865,23 @@ def retarget(data, local, bind, skin=None, arms=None):
                 base, tip, line, fraction = twist[name]
                 joint = mul(mul(inv(rot[base]), rot[tip]), inv(local[tip][2]))
                 sin_half = dot(line, joint[:3])
-                angle = previous_twist.get(name, 0.)
-                if math.hypot(sin_half, joint[3]) > 1e-7:
-                    angle = unwrapped(2*math.atan2(sin_half, joint[3]), angle)
-                previous_twist[name] = angle
-                half = angle*fraction/2
-                q = mul((*scale(line, math.sin(half)), math.cos(half)), q)
+                plain, angles = twisted[name]
+                # What the angle counts from is known when all frames are. The twist is put in then.
+                angles.append(math.remainder(2*math.atan2(sin_half, joint[3]), 2*math.pi) if math.hypot(sin_half, joint[3]) > 1e-7 else angles[-1] if angles else 0.)
+                plain.append(q)
             q = unit(q)
             world[name] = add(origin, apply(rotation, p)), mul(rotation, q)
             if name in tracks:
                 positions, rotations = tracks[name]
                 positions.append(p)
                 rotations.append(scale(q, -1.) if rotations and dot(q, rotations[-1]) < 0 else q)
+    for name, (plain, angles) in twisted.items():
+        line, fraction = twist[name][2:]
+        rotations = tracks[name][1]
+        for frame, (q, angle) in enumerate(zip(plain, wound(angles))):
+            half = angle*fraction/2
+            q = unit(mul((*scale(line, math.sin(half)), math.cos(half)), q))
+            rotations[frame] = scale(q, -1.) if frame and dot(q, rotations[frame-1]) < 0 else q
     return retarget(data, local, bind, None, arms) if skin and steady(arms) else (tracks, arms)
 
 

@@ -55,6 +55,7 @@ for k, sign in enumerate((1, -1)):
 MIRROR = np.array([0, 4, 5, 6, 1, 2, 3, 8, 7, 10, 9]+[i+(1 if i % 2 else -1) for i in range(11, 33)])
 DEEP = [0, 11, 12, 13, 14, 15, 16, 25, 26, 27, 28]           # points whose depth reading is worth something
 PIXELS = 130.                                                # the length of trunk that pixel numbers are given for
+SPUN = 10.                                                   # degrees in a frame that an upper arm may turn about itself for nothing. A throw does 40
 WIDE = .39, .64                                              # hips and shoulders seen from the front, in lengths of the trunk
 # Share of the body weight between two joints and where on that line it sits (Dempster).
 MASS = ((HIPS, CHEST, .5, .36), (CHEST, NECK1, .5, .14), (HEAD, HEAD, 0, .08),
@@ -224,6 +225,14 @@ def pose(p, root, q, size=None):
         chain_x.append(at)
     return (torch.cat([torch.stack(world, 1), torch.stack(chain_w, 2).flatten(1, 2)], 1),
             torch.cat([torch.stack(xyz, 1), torch.stack(chain_x, 2).flatten(1, 2)], 1))
+
+
+def spins(world):
+    """Degrees that each upper arm turns about itself from one frame to the next, against the chest, (n-1) x 2. A picture hardly shows it: the forearm can
+    turn back by as much, and shoulder, elbow and wrist stay where they are."""
+    arm = world[:, CHEST].transpose(-1, -2)[:, None]@world[:, [limb[1] for limb in ARMS]]
+    step = arm[:-1].transpose(-1, -2)@arm[1:]
+    return torch.atan2(step[..., 2, 1]-step[..., 1, 2], step[..., 1, 1]+step[..., 2, 2])/RAD
 
 
 def sole(world, xyz):
@@ -739,6 +748,8 @@ class Fit:
         jerk = (ends[2:]-2*ends[1:-1]+ends[:-2])/.03
         e["smooth"] = smooth*(1.3*(bend(q, 2.2+SPREAD*.06)+bend(root, torch.tensor([3., 2.2, 2.2]))+bend(p, torch.tensor([.010, .010, .012])))
                               + .8*(torch.sqrt(1+(jerk**2).sum(-1))-1).sum())
+        # Everything above lets a single large jump pass for little more than a small one. Of an arm that turns about itself nothing else would tell.
+        e["spin"] = smooth*.5*((torch.relu(spins(world).abs()-SPUN)/10)**2).sum()
         if hint > 0:
             read = self.depth_hint(camera)
             mine = shown[:, DEEP, 2]-shown[:, [23, 24], 2].mean(1, keepdim=True)
@@ -893,7 +904,11 @@ class Fit:
                 high = sole(world, xyz)[:, side, :, 1]
                 e = (e+((torch.relu(-high)/.01)**2).sum(1)+soft((torch.relu(high.min(1).values)/.02)**2, 2.)*.3
                      + ((in_legs(world, xyz)/.012)**2).sum((1, 2))*.25)
-            return e, v, xyz[:, joints]
+            ends = xyz[:, joints]
+            if arm:
+                # Two answers with the same elbow and wrist can differ by half a turn of the upper arm. A place beside it tells them apart.
+                ends = torch.cat([ends, (xyz[:, limb[2]]+world[:, limb[1], :, 2]*.12)[:, None]], 1)
+            return e, v, ends
 
         (x,), rows, kept = narrowed(cost, [torch.zeros_like(first)], m, many, rounds, .25, self.tick)
         with torch.no_grad():

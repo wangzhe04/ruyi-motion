@@ -529,6 +529,52 @@ class Interaction(unittest.TestCase):
                         for row in rows:
                             self.assertAlmostEqual(row["value"], own, delta=.01)
 
+    def test_a_bone_that_spins_about_itself_is_seen_though_every_joint_is_in_place(self):
+        names, rest, parents = list(SK.bone_order_names), SK.neutral_joints.numpy().astype(float), SK.joint_parents.tolist()
+        r, p = standing(90, "relaxed", (0., float(solver.preset("relaxed")["height"]), 0.))
+
+        def spun(bone, end, degrees):
+            """The bone turned about itself, and the next one back, as a fit to a film does it."""
+            one, next_ = names.index(bone), names.index(end)
+            along = rest[next_]-rest[parents[next_]]
+            turn = Rotation.from_rotvec(np.radians(np.asarray(degrees, float))[:, None]*along/np.linalg.norm(along)).as_matrix()
+            q = r.copy()
+            q[:, one], q[:, next_] = r[:, one] @ turn, turn.swapaxes(1, 2) @ r[:, next_]
+            return q
+        jitter, throw, slow = np.zeros(90), np.zeros(90), 60*np.sin(np.arange(90)/8.)
+        for f, v in ((30, 40), (31, -20), (33, 50), (34, 5), (36, -35)):
+            jitter[f] = v
+        throw[40:] = np.clip(np.arange(50)*30., 0, 90)
+        for bone, end, part in (("LeftArm", "LeftForeArm", "left-arm"), ("RightForeArm", "RightHand", "right-arm"), ("LeftLeg", "LeftShin", "left-leg")):
+            q = spun(bone, end, jitter)
+            np.testing.assert_allclose(pose_tracks(q, p, SK, 30)["posed_joints"][:, names.index(end)], pose_tracks(r, p, SK, 30)["posed_joints"][:, names.index(end)], atol=1e-9)
+            told = [row for row in found(stage(q, p)) if row["kind"] in ("bone_spins", "single_frame_pop", "pose_jump") and row.get("part") == part]
+            self.assertTrue(told, bone)
+            for calm in (throw, slow):
+                self.assertNotIn("bone_spins", kinds(found(stage(spun(bone, end, calm), p))), bone)
+            with motion_rules.by(2):
+                self.assertNotIn("bone_spins", kinds(found(stage(q, p))))
+        # A fit that never comes to rest has no calm frame before a jump, so only this check tells.
+        restless = np.where(np.arange(90) % 2, 24., -24.)*(np.arange(90) > 20)
+        rows = [row for row in found(stage(spun("LeftArm", "LeftForeArm", restless), p)) if row["kind"] == "bone_spins"]
+        self.assertEqual([(row["part"], row["severity"]) for row in rows], [("left-arm", "error")])
+        self.assertIn("leftHand.swivelDegrees", rows[0]["fix"])
+
+    def test_a_knee_is_no_joint_that_turns(self):
+        names = list(SK.bone_order_names)
+        r, p = standing(60, "relaxed", (0., float(solver.preset("relaxed")["height"]), 0.))
+        shin, foot = names.index("LeftShin"), names.index("LeftFoot")
+        along = SK.neutral_joints.numpy().astype(float)[foot]-SK.neutral_joints.numpy().astype(float)[SK.joint_parents.tolist()[foot]]
+        for degrees, kind in ((0, None), (15, None), (60, "warning"), (-60, "warning")):
+            q = r.copy()
+            q[:, shin] = r[:, shin] @ Rotation.from_rotvec(np.radians(degrees)*along/np.linalg.norm(along)).as_matrix()
+            rows = [row for row in found(stage(q, p)) if row["kind"] == "joint_kneeTurn"]
+            with self.subTest(degrees=degrees):
+                self.assertEqual({"error" if row["severity"] == "error" else row["severity"] for row in rows} <= {"warning", "error"} and bool(rows), kind is not None)
+                self.assertEqual([row["part"] for row in rows], ["left-knee"]*len(rows))
+        with motion_rules.by(2):
+            self.assertNotIn("joint_kneeTurn", kinds(found(stage(q, p))))
+
     def test_two_places_one_frame_apart_are_named(self):
         """As a car take did: one pose lets go of the wheel, the next reaches for the door in the following frame."""
         near, far = dict(position=[.25, 1.1, .35]), dict(position=[.25, 1.25, .20])

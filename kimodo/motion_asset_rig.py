@@ -385,7 +385,8 @@ def _pelvis_offset(data, report, root):
 
 
 def _elbow_roll(data, mapping):
-    """How far each forearm of a mannequin rolls against its upper arm, from rest. The hand of the master takes that roll along."""
+    """How far each forearm of a mannequin rolls against its upper arm, from rest. The hand of the master takes that roll along. All of it is used, never
+    a part, so a whole turn too much changes nothing."""
     rest, rolls = np.asarray(data["rest"], dtype=float), []
     for side in rig.SIDES:
         upper, lower, hand = (data["names"].index(mapping[side+part]) for part in ("upperarm", "lowerarm", "hand"))

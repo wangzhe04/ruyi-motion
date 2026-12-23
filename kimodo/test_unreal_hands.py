@@ -138,6 +138,50 @@ class HandTests(unittest.TestCase):
             self.assertLess(angle(a["hand_l"][1], b["hand_l"][1]), .01)
             self.assertLess(math.dist(a["hand_l"][0], b["hand_l"][0]), 1e-6)
 
+    def test_a_joint_has_no_second_turn(self):
+        """A few frames beyond half a turn, as a bad script or a foreign clip has them, must not wring the skin of all that follow."""
+        from motion_edit import wound
+        wrap = lambda degrees: [math.remainder(math.radians(v), 2*math.pi) for v in degrees]  # noqa: E731
+        shown = lambda degrees: [round(math.degrees(v)) for v in ue.wound(wrap(degrees))]  # noqa: E731
+        self.assertEqual(shown([0, 145, 210, 275, 0, 0, 0])[-4:], [-85, 0, 0, 0])
+        self.assertEqual(shown([0, 100, 170, 190, 200, 170, 100, 0]), [0, 100, 170, 190, 200, 170, 100, 0])       # Over it and back: no jump.
+        self.assertEqual(shown([0, -100, -170, -190, -170, 0]), [0, -100, -170, -190, -170, 0])
+        self.assertEqual([shown(row) for row in ([], [170], [190])], [[], [170], [-170]])
+        rng = np.random.default_rng(3)
+        for _ in range(40):
+            # The same as the rest of the engine has it, which works on rotations.
+            degrees = np.cumsum(rng.normal(0, 45, 60))
+            turns = Rotation.from_rotvec(np.radians(degrees)[:, None]*[1., 0, 0]).as_matrix()
+            np.testing.assert_allclose(ue.wound(wrap(degrees)), wound(turns, np.array([1., 0, 0])), atol=1e-6)
+
+    def test_the_twist_bones_of_a_leg_come_back(self):
+        data = self.packet(frames=30, poses=[dict(STAND), dict(STAND, frame=29)], layers=dict(alive=0), face=False)[0]
+        for side, x in (("_l", 1), ("_r", -1)):
+            for name, parent, at in (("thigh_twist_01", "thigh", (11, 2, 73)), ("calf_twist_01", "calf", (13, .5, 30))):
+                origin, base = self.bind[parent+side]
+                spot = (at[0]*x, *at[1:])
+                self.local[name+side] = (parent+side, ue.apply(ue.inv(base), ue.sub(spot, origin)), ue.IDENTITY)
+                self.bind[name+side] = spot, base
+        calm = ue.solve(data, self.local, self.bind)
+        names, ref = data["names"], dict(zip(data["names"], data["referenceCm"]))
+        line = ue.unit(ue.sub(ref["LeftFoot"], ref["LeftShin"]))
+        # The shin turns about itself for three frames, and foot and toes with it.
+        for frame, degrees in {10: 145., 11: 210., 12: 275.}.items():
+            half = math.radians(degrees)/2
+            for joint in ("LeftShin", "LeftFoot", "LeftToeBase"):
+                k = names.index(joint)
+                data["rotations"][frame][k] = ue.unit(ue.mul(data["rotations"][frame][k], (*ue.scale(line, math.sin(half)), math.cos(half))))
+        wrung = ue.solve(data, self.local, self.bind)
+        off = [angle(a, b) for a, b in zip(wrung["thigh_twist_01_l"][1], calm["thigh_twist_01_l"][1])]
+        self.assertGreater(min(off[10:13]), 20.)
+        self.assertLess(max(off[:10]+off[13:]), .01)
+        for name in ("calf_twist_01_l", "thigh_twist_01_r", "lowerarm_twist_01_l"):
+            self.assertLess(max(angle(a, b) for a, b in zip(wrung[name][1][13:], calm[name][1][13:])), .01, name)
+        # Neighbouring keys stay on the short way round.
+        for rows in (wrung, calm):
+            for q in rows["thigh_twist_01_l"], rows["lowerarm_twist_01_r"]:
+                self.assertGreater(min(ue.dot(a, b) for a, b in zip(q[1], q[1][1:])), 0.)
+
     def test_arms_that_hold_nothing_keep_their_motion(self):
         data, _, _ = self.packet(**self.held())
         free = ue.solve({k: v for k, v in data.items() if k != "hands"}, self.local, self.bind)

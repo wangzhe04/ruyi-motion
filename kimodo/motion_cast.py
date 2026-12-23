@@ -83,7 +83,7 @@ TOUCH = _object(
                   "rest: palm on the skin. grip: the hand closes round an arm or a leg. strike: the fist arrives with full speed at startFrame. "
                   "take: a thing goes from hand to hand. The hand is on it from startFrame, its hold in objects begins a few frames later, and the hand of the giver stays on it until endFrame. "
                   "Default: shake for the same hand of both, hold for a left and a right one, grip on a limb, take for a thing, else rest.")},
-    meetAt=dict(_XYZ, description="Scene metres where hands meet at startFrame. Left out, halfway between both, at the height that suits both."),
+    meetAt=dict(_XYZ, description="Scene metres where hands meet at startFrame. Left out, halfway between both, at the height that suits both. Hands that hold each other in finished takes meet halfway between where the takes have them, and point the way they do there."),
     offset=dict(_XYZ, description="Metres to move the place along the partner's own left, up and forward. It stays on the skin."),
     pumps=_number(0, 6, "integer", description="Only shake: default 2."),
     swivelDegrees=_number(-120, 120, description="Turn the elbow or knee outwards (+) while it is there. A hook has about 60."),

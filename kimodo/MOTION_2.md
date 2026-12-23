@@ -804,6 +804,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 脚踩着地还在平移超过 4 厘米写作 `foot_slide`，没抬脚就换了站的地方写作 `foot_skate`，超过 15 厘米算 error。按脚的高度判断，拖得再快也看得出来。原地走的循环、站在会动的物件上被带着走不算。只查这段动作里脚站得最低的那一层，先站地面、后来在台子上滑，查不出来。
 - 手抓着东西时，手腕总弯曲不超过人能做到的角度，请求自己用 `wristDegrees` 或 `wristSideDegrees` 弯手腕时也一样。只有被修改的旧动作里本来就折过头的手腕保持原样。门转得太多时，手先在把手上转，掌心位置不变。
 - 手、脚或头在一两帧里换了地方，或在几帧里从静止冲到静止，写作 `pose_jump`，看起来像剪断了一样：两个姿态隔开些，或去掉一个。写了 `hit` 的打击和抛接不算。它是 error，但不影响 `passed`。
+- 上臂、前臂、大腿或小腿绕自身来回乱转，写作 `bone_spins`；膝盖绕小腿拧过头，写作 `joint_kneeTurn`。这时每个关节的位置都对，火柴人和关节误差都看不出来，带皮肤的角色会闪或拧成麻花。
 - 闲着的手臂一直弯在身体后面，写作 `arm_behind`；完全不动的写作 `frozen_part`。先用 `"rightHand":{"relax":true}` 加 `layers.alive` 让它垂下来，再考虑给位置。垂着的手掌心在 `pelvis` 空间的 `[0.22, -0.2, 0.1]`（右手 `-0.22`），写得更高或更靠后，手臂就会弯到背后去。
 - 起身时骨盆离座那一刻重心要在脚上方，坐下时骨盆碰到坐垫的速度 0.3 到 0.7 米每秒。支撑、关节、停顿、僵住的手臂和躯干、一帧内的跳动也在其中。
 - 编辑 `base` 时，原片本来就有的问题不算。
@@ -1053,7 +1054,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 | `as` | 做什么 |
 |---|---|
-| `shake`、`clap`、`hold`、`clasp` | 两只手一起动：握手并上下摇、击掌、牵手、互相扣住前臂。默认在两人都够得到的中间相遇，`meetAt` 可以指定场景里的点 |
+| `shake`、`clap`、`hold`、`clasp` | 两只手一起动：握手并上下摇、击掌、牵手、互相扣住前臂。默认在两人都够得到的中间相遇，`meetAt` 可以指定场景里的点。做好的动作里牵着的手，在两段动作各自的手的正中间相遇，手指朝向也照原来的动作 |
 | `rest` | 手掌贴在对方皮肤上，跟着走 |
 | `grip` | 手指环住对方的手腕、前臂、上臂或小腿 |
 | `strike` | 拳、掌、肘、膝或脚在 `startFrame` 全速到达 |
@@ -1177,7 +1178,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - `cameras` 的一行不写 `shot` 时用于所有没有单独一行的镜头。给出的值不动，没给的由引擎求。`pitch` 大于 0 是镜头朝上看，`height` 和 `distance` 的单位是米。
 - 备注有九种。`facing` 某一帧骨盆和胸口的朝向，`points` 关节在画面里的真实位置，`sides` 左右读数是否对调，`hand` 手在背后、腰带、身上或身前，`depth` 肘膝和腕踝比肩髋离镜头近多少米，`air` 脚离地至少多高，`stand` 脚站住不动（默认整只脚，`on` 写 `toes` 或 `heel` 就只钉住脚尖或脚跟；脚贴着地转的那几帧不写，转完另写一条），`sure` 读数是对的、必须跟上，`ignore` 这段不看这条手脚。
 - `motion.npz` 是普通主件，可以交给 `motion_compose`。`lens.json` 给 `acceptance/film.py --lens` 用，拍出与原视频相同的画面。`follow.json` 是完整报告，`solution.npz` 给下一轮的 `previous` 用，`drawn.npz` 给 `pictures` 命令的 `--fitted` 用，把拟合结果画到原画面上。
-- `look` 的种类：`turn` 这里可能朝着另一个方向（背面常被读成正面，先看这条），`picture` 姿势与画面读数不符，`depth` 前后与读数不符，`either-way` 两次起步的答案前后不同，`flip` 手脚一帧之内忽近忽远，`fast-depth` 手脚几帧内冲向镜头又收回（`kept` 说明保留了还是抹平了），`unseen` 一段画面没读到人、动作是补出来的（给那张画面写了 `points` 就不再列出），`note-without-effect` 没起作用的备注，`slide` 脚滑，`hand-in-body`、`hand-in-head`、`leg-in-leg` 穿模，`hidden-hand` 没人看见的手，`sides` 左右被换回。`unmet-note` 写了 `facing`、`points` 或 `depth` 备注但答案没做到，`camera` 重新拟合后镜头参数跑到了别处。`look` 按要紧程度排列，`follow.json` 里最多 200 条，`lookCount` 是总数；先改前面的，后面几条常随之消失。除 `unseen`、`note-without-effect`、`unmet-note` 和 `camera` 外，每条都附备注，照画面挑一条抄，多条是互相排斥的备选，不要全抄。
+- `look` 的种类：`turn` 这里可能朝着另一个方向（背面常被读成正面，先看这条），`picture` 姿势与画面读数不符，`depth` 前后与读数不符，`either-way` 两次起步的答案前后不同，`flip` 手脚一帧之内忽近忽远，`spin` 上臂一帧之内绕自身转了很多（肘和腕的位置都对，只有皮肤看得出来，镜头的 `framesWithSpinningArm` 是超过 20 度的帧数），`fast-depth` 手脚几帧内冲向镜头又收回（`kept` 说明保留了还是抹平了），`unseen` 一段画面没读到人、动作是补出来的（给那张画面写了 `points` 就不再列出），`note-without-effect` 没起作用的备注，`slide` 脚滑，`hand-in-body`、`hand-in-head`、`leg-in-leg` 穿模，`hidden-hand` 没人看见的手，`sides` 左右被换回。`unmet-note` 写了 `facing`、`points` 或 `depth` 备注但答案没做到，`camera` 重新拟合后镜头参数跑到了别处。`look` 按要紧程度排列，`follow.json` 里最多 200 条，`lookCount` 是总数；先改前面的，后面几条常随之消失。除 `unseen`、`spin`、`note-without-effect`、`unmet-note` 和 `camera` 外，每条都附备注，照画面挑一条抄，多条是互相排斥的备选，不要全抄。
 - 报告不评判像不像。回执里的 `follow_review` 一直是 `not_verified`，要由人或 Agent 把成片与原视频并排看过。
 - 单个镜头的深度只能估计。焦距和仰角不给也能求，手脚的前后误差会大几倍。镜头跟拍、推拉和多人画面不适用。
 

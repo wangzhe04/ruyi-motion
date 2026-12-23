@@ -5,7 +5,7 @@
 "versions": {
  "1": "Engines up to 2.1.0. A hand has 5 cm of room in everything. The field `score` of every engine still goes by this version, so that old and new takes compare.",
  "2": "Since 2.1.1. A hand on a surface has 2.2 cm, the whole wrist has a limit, and feet that slide count. `passed` and the field `scoreV2` go by the version of the report, `score` never does.",
- "3": "Since 2.2.0. A foot that slides on a platform, a step or the floor of a car is told after it stood on the ground before, too, and a foot of somebody who sits counts less."
+ "3": "Since 2.2.0. A foot that slides on a platform, a step or the floor of a car is told after it stood on the ground before, too, and a foot of somebody who sits counts less. Bones that spin about themselves and knees that are turned about the shin are told."
 },
 "score": {
  "formula": "A category begins at 1 and is multiplied by 1-lost[severity] for every finding in it, times 100, rounded. The score is mean*(mean of the categories that the take has)+least*(the lowest of them), rounded.",
@@ -71,6 +71,7 @@
   "shoulderBack": {"low": "behind the trunk", "high": "behind the trunk", "easy": [0, 48], "limit": [0, 68]},
   "shoulderAcross": {"low": "across the chest", "high": "across the chest", "easy": [0, 50], "limit": [0, 68]},
   "knee": {"low": "bent the wrong way", "high": "bent", "easy": [-1, 145], "limit": [-6, 160]},
+  "kneeTurn": {"since": 3, "low": "turned out about itself", "high": "turned in about itself", "easy": [-20, 20], "limit": [-40, 40]},
   "hipBend": {"low": "stretched back", "high": "bent forward", "easy": [-30, 128], "limit": [-45, 150]},
   "hipSide": {"low": "crossed", "high": "spread", "easy": [-30, 48], "limit": [-42, 65]},
   "ankle": {"low": "stretched", "high": "bent up", "easy": [-52, 32], "limit": [-70, 45]},
@@ -128,6 +129,7 @@
 
  "pose_jump": {"category": "flow", "unit": "cm", "expected": [0, 8], "error": 0.08, "calm": 0.4, "dash": 0.15, "rushed": 5, "still": 0.12, "means": "A hand, a foot or the head that is somewhere else after a frame: error metres in one step, with less than calm of it in the steps beside. dash metres a step for up to `rushed` frames from rest (still) to rest."},
  "single_frame_pop": {"category": "flow", "unit": "degrees", "note": 0, "warning": 8, "error": 14, "errorLeg": 20, "means": "A joint that turns out and back, or jumps, in one frame."},
+ "bone_spins": {"since": 3, "category": "flow", "unit": "degrees", "expected": [0, 15], "warning": 20, "error": 45, "frames": 6, "window": 9, "means": "An upper arm, a forearm, a thigh or a shin turns about itself so far in one frame, and back within `window` frames. Every joint stays in its place, so only a skin shows it. An error from `error` degrees, or when it happens in so many frames."},
  "frozen_part": {"category": "flow", "unit": "s", "expected": [0, 0.7], "note": 24, "warning": 45, "means": "Frames in which a part stays stiff while the rest of the body moves."},
  "arm_behind": {"category": "flow", "unit": "s", "expected": [0, 0.5], "warning": 22, "means": "Frames in which an arm with nothing to do stays bent behind the trunk."},
  "all_at_once": {"category": "flow", "unit": "parts", "expected": [0, 3], "warning": 5, "means": "Of six parts of the body so many start or stop in the same frame."},
