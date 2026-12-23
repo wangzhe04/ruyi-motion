@@ -1121,7 +1121,9 @@ def feet(scene, request):
             way, f, key = way*stage.size, (a+b)//2, side+"Foot"
             if (a, b) in [row[:2] for row in slides]:
                 kind, text = "foot_slide", f"The {side} foot slides {way*100:.0f} cm over the ground while it is down (frames {a} to {b})."
-                fix = f"Keep {key}.position the same {request.where(a, key)} and {request.where(b, key)}, or lift it on the way: one more pose half way with the foot 5 cm up."
+                one, other = request.where(a, key), request.where(b, key)
+                fix = (f"{key} is still down {one}, and it moves: lift it there by 5 cm (position, second number), or leave it where it stood." if one == other else
+                       f"Keep {key}.position the same {one} and {other}, or lift it on the way: one more pose half way with the foot 5 cm up.")
             else:
                 kind, text = "foot_skate", f"The {side} foot stands, and stands {way*100:.0f} cm farther on {(b-a)/FPS:.1f} s later without being lifted (frames {a} to {b})."
                 fix = f"Make it a step: one more pose near frame {f} with {key} 6 to 10 cm up, or leave the foot where it stood."
