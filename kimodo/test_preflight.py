@@ -44,6 +44,11 @@ class PreflightTests(unittest.TestCase):
                         (base/name).touch()
                     self.assertIsNone(preflight.problem(base))
                     self.assertEqual(sorted(path.name for path in base.iterdir()), ["install.py", "models", "models.json", "plugin.py"])
+                    # The installation without models has an empty list of them, and nothing is missing.
+                    (base/"models/hub").rmdir()
+                    self.assertIn("models/hub", preflight.problem(base)[1])
+                    (base/"models.json").write_text("{}", "utf8")
+                    self.assertIsNone(preflight.problem(base))
                     with patch.object(Path, "mkdir", side_effect=PermissionError):
                         self.assertIn("No permission", preflight.problem(base)[1])
 
@@ -76,6 +81,12 @@ class EditorTests(unittest.TestCase):
             editor.launch()
         self.assertEqual((opened, said.getvalue().strip(), started), (["http://127.0.0.1:7863/"], "http://127.0.0.1:7863/", [True]))
         self.assertIs(parts["imageio.v3"].imwrite, editor.film)
+
+    def test_without_models_the_timeline_says_what_is_missing(self):
+        import editor
+        import plugin
+        with patch.object(plugin, "MODELS", []), self.assertRaisesRegex(SystemExit, "Install.cmd"):
+            editor.launch()
 
     def test_a_film_of_the_timeline_needs_no_library_of_ffmpeg_in_this_process(self):
         import editor

@@ -164,6 +164,7 @@ def build(out, seed=None):
         prefix = "RuyiMotion/"
         cmd(z, "Prepare", (HERE / "Prepare.cmd").read_text("utf8"))
         cmd(z, "Install", '@echo off\n"%~dp0Prepare.cmd" register')
+        cmd(z, "Install-Light", '@echo off\n"%~dp0Prepare.cmd" register light')
         cmd(z, "Login-HuggingFace", '@echo off\n"%~dp0Prepare.cmd" login')
         z.write(HERE / "README.md", "README.md")
         z.write(HERE / "prepare.py", "tools/prepare.py")

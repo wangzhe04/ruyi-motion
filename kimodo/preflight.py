@@ -1,6 +1,7 @@
 """What has to be right before anything else runs. Says one thing to do, in Chinese and English. Standard library only, so that it can still speak
 where nothing else starts."""
 import ctypes
+import json
 import os
 from pathlib import Path
 import shutil
@@ -64,8 +65,16 @@ def system():
     return None
 
 
+def light(base=BASE):
+    """Is this the installation without models? Its list of models is there and empty."""
+    try:
+        return json.loads((base/"models.json").read_text("utf8")) == {}
+    except (OSError, ValueError):
+        return False
+
+
 def files(base=BASE):
-    missing = [name for name in ("models/hub", "models.json", "plugin.py", "install.py") if not (base/name).exists()]
+    missing = [name for name in (*(() if light(base) else ("models/hub",)), "models.json", "plugin.py", "install.py") if not (base/name).exists()]
     if missing:
         return (f"文件不完整，缺少 {', '.join(missing)}。请重新完整解压，公开安装包还要再运行一次 Prepare.cmd。",
                 f"Files are missing: {', '.join(missing)}. Extract the whole ZIP again. With the public package run Prepare.cmd again as well.")

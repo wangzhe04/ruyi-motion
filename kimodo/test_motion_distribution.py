@@ -162,7 +162,33 @@ class Distribution(unittest.TestCase):
             self.assertTrue("Prepare.cmd" in script and "chcp 65001" in script and lines[-1] == "exit /b 1", name)
         prepare = (HERE/"public/Prepare.cmd").read_text("utf8")
         self.assertLess(prepare.index("goto unpack"), prepare.index("tools\\uv.exe python install"))
-        self.assertIn("tools\\prepare.py %~1 ||", prepare)                                 # Install.cmd says there that the engine is to run here.
+        self.assertIn("tools\\prepare.py %REGISTER% %LIGHT% ||", prepare)                  # Install.cmd says there that the engine is to run here.
+        # What is typed behind it, in any order. Only these four words count.
+        for word in ("register", "light", "login", "unattended"):
+            self.assertEqual(prepare.count(f'if /I "%%~A"=="{word}" set '), 1)
+
+    @unittest.skipUnless(sys.platform == "win32", "runs cmd")
+    def test_the_start_files_pass_on_what_is_to_be_installed(self):
+        prepare = (HERE/"public/Prepare.cmd").read_text("utf8")
+        # In place of uv something that writes down how it was called.
+        script = prepare.replace("tools\\uv.exe python install --no-config --no-bin --no-registry 3.11.15 || goto fail", "rem").replace(
+            'set "RUN=tools\\uv.exe run --no-config --no-project --managed-python --python 3.11.15 --with huggingface-hub==1.26.1"', 'set "RUN=call "%~dp0note.cmd""').replace(
+            "RuyiMotion\\runtime\\python.exe -I -X utf8 RuyiMotion\\install.py register", 'call "%~dp0note.cmd" registered')
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home/"tools").mkdir()
+            (home/"tools/uv.exe").touch()
+            (home/"note.cmd").write_text('@echo %*>>"%~dp0said.txt"\r\n')
+            for name, text in dict(Prepare=script, Install='@echo off\n"%~dp0Prepare.cmd" register', Light='@echo off\n"%~dp0Prepare.cmd" register light').items():
+                (home/f"{name}.cmd").write_bytes(text.strip().replace("\r\n", "\n").replace("\n", "\r\n").encode("utf8")+b"\r\n")
+            for call, told, about in ((["Install.cmd"], ["register", "registered"], b"about 32 GB"), (["Light.cmd"], ["register light", "registered"], b"about 1 GB"), (["Prepare.cmd", "light"], ["light"], b"about 1 GB"),
+                                      (["Prepare.cmd", "LIGHT", "unattended"], ["light"], b"about 1 GB"), (["Prepare.cmd"], [""], b"about 32 GB")):
+                (home/"said.txt").unlink(missing_ok=True)
+                done = subprocess.run(["cmd", "/d", "/c", str(home/call[0]), *call[1:]], cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                said = [line.strip().removeprefix("python -I -X utf8 -u tools\\prepare.py").strip() for line in (home/"said.txt").read_text("utf8").splitlines()]
+                with self.subTest(call=call):
+                    self.assertEqual((done.returncode, said), (0, told), done.stdout.decode("utf8", "replace"))
+                    self.assertIn(about, done.stdout)
 
     @unittest.skipUnless(sys.platform == "win32", "runs cmd")
     def test_a_start_file_that_is_opened_from_a_network_path_says_so(self):

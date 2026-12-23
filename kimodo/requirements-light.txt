@@ -1,4 +1,4 @@
-# What the tests need, without MediaPipe, JAX and Gradio. Versions as in requirements-win.txt, which a test compares. torch comes from the CPU index.
+# For the installation without models, and for the tests: no MediaPipe, JAX and Gradio. Versions as in requirements-win.txt, which a test compares. torch comes as its CPU build.
 accelerate==1.16.0
 annotated-types==0.8.0
 antlr4-python3-runtime==4.9.3

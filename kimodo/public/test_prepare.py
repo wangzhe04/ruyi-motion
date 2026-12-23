@@ -53,6 +53,36 @@ class PreparationTests(unittest.TestCase):
         self.gated.rename("removed")
         self.assertEqual(prepare.select_models(), self.lock)
 
+    def test_the_installation_without_models_loads_no_weights_and_no_cuda(self):
+        import contextlib
+        import io
+        base = self.root/"RuyiMotion"
+        base.mkdir()
+        client = base/"runtime/Lib/site-packages/viser/client/build"
+        client.mkdir(parents=True)
+        (client/"index.html").touch()
+        with patch.multiple(prepare, BASE=base, RUNTIME=base/"runtime", PYTHON=base/"runtime/python.exe", SITE=base/"runtime/Lib/site-packages", ready=lambda here: None), \
+                patch.object(prepare, "fetch") as fetch, patch.object(prepare.subprocess, "run") as run, patch.object(prepare, "select_models", side_effect=AssertionError("models")), \
+                patch.object(prepare, "stage", side_effect=AssertionError("weights")), contextlib.redirect_stdout(io.StringIO()) as said:
+            for arguments in (["light"], ["register", "light"]):
+                with patch.object(sys, "argv", ["prepare.py", *arguments]):
+                    prepare.main()
+                self.assertEqual(json.loads((base/"models.json").read_text("utf8")), {})
+                self.assertIn("READY, without models", said.getvalue())
+            names = [str(part) for call in run.call_args_list for part in call.args[0]]
+            self.assertTrue(any(name.endswith("requirements-light.txt") for name in names))
+            self.assertFalse([name for name in names if name.endswith("requirements-win.txt") or "cu128" in name])
+            (file, url, size, sha), = {call.args for call in fetch.call_args_list}
+            self.assertEqual((file.name, url), ("torch-2.9.1+cpu-cp311-cp311-win_amd64.whl", "https://download-r2.pytorch.org/whl/cpu/torch-2.9.1%2Bcpu-cp311-cp311-win_amd64.whl"))
+            self.assertLess(size, 200*1024**2)
+            self.assertRegex(sha, "^[0-9a-f]{64}$")
+            # A folder that has models keeps them.
+            (base/"models/hub").mkdir(parents=True)
+            (base/"models.json").write_text(json.dumps(self.lock), "utf8")
+            with patch.object(sys, "argv", ["prepare.py", "light"]), self.assertRaisesRegex(SystemExit, "has models already"):
+                prepare.main()
+            self.assertEqual(json.loads((base/"models.json").read_text("utf8")), self.lock)
+
     def test_what_stops_the_engine_is_told_before_the_download(self):
         import contextlib
         import io

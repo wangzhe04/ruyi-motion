@@ -17,6 +17,9 @@ UV = TOOLS / "uv.exe"
 GATED = TOOLS.parent / "gated"
 TORCH = "torch-2.9.1+cu128-cp311-cp311-win_amd64.whl"
 TORCH_HASH = "633005a3700e81b5be0df2a7d3c1d48aced23ed927653797a3bd2b144a3aeeb6"
+# The CPU build is 26 times smaller. Key poses are solved on the CPU anyway.
+TORCH_LIGHT = "torch-2.9.1+cpu-cp311-cp311-win_amd64.whl"
+TORCH_LIGHT_HASH = "69b3785d28be5a9c56ab525788ec5000349ec59132a74b7d5e954b905015b992"
 VC_HASH = "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b"
 sys.path.insert(0, str(TOOLS))
 from stage_models import digest, manifest, stage
@@ -158,17 +161,17 @@ def select_models():
     return entries
 
 
-def dependencies(public):
+def dependencies(public, light=False):
     if not RUNTIME.exists():
         temp = BASE / "runtime.partial"
         shutil.copytree(sys.base_prefix, temp, dirs_exist_ok=True)
         temp.rename(RUNTIME)
     opt = [UV, "pip", "install", "--no-config", "--python", PYTHON, "--break-system-packages",
            "--no-deps", "--link-mode", "copy"]
-    subprocess.run([*opt, "-r", BASE / "requirements-win.txt"], check=True)
-    wheel = TOOLS / "cache" / TORCH
-    fetch(wheel, "https://download-r2.pytorch.org/whl/cu128/" + TORCH.replace("+", "%2B"),
-          2862053760, TORCH_HASH)
+    subprocess.run([*opt, "-r", BASE / ("requirements-light.txt" if light else "requirements-win.txt")], check=True)
+    wheel = TOOLS / "cache" / (TORCH_LIGHT if light else TORCH)
+    fetch(wheel, "https://download-r2.pytorch.org/whl/" + ("cpu/" if light else "cu128/") + wheel.name.replace("+", "%2B"),
+          *((110888878, TORCH_LIGHT_HASH) if light else (2862053760, TORCH_HASH)))
     subprocess.run([*opt, wheel], check=True)
     subprocess.run([*opt, "--reinstall", *sorted((TOOLS / "wheels").glob("*.whl"))], check=True)
     # The Viser dev sources trigger a node/npm rebuild even with the compiled client.
@@ -178,7 +181,7 @@ def dependencies(public):
     if (client / "src").exists():
         shutil.rmtree(client / "src")
     subprocess.run([PYTHON, "-I", "-X", "utf8", "prepare_runtime.py"], check=True)
-    if public:
+    if public and not light:
         # Keep the upstream editor's model selector in sync with the installed set.
         registry = SITE / "kimodo/model/registry.py"
         line = '    "nvidia/Kimodo-SMPLX-RP-v1",\n'
@@ -193,6 +196,20 @@ def redistributable():
     fetch(BASE / "VC_redist.x64.exe", "https://download.visualstudio.microsoft.com/download/pr/"
           "ced55bd0-7b56-4221-832d-ba87f2f40e8c/" + VC_HASH.upper() + "/VC_redist.x64.exe",
           25635768, VC_HASH)
+
+
+def without_models():
+    """For people who solve key poses, fit and export. No weights, no CUDA, no MediaPipe: 2 GB on the drive instead of 60."""
+    if (BASE / "models/hub").is_dir():
+        raise SystemExit("这个文件夹里已经有模型。不带模型的安装请解压到另一个文件夹。\nThis folder has models already. Extract the ZIP to another folder for the installation without them.")
+    print("[1/2] Installing Python packages, without models and CUDA...", flush=True)
+    dependencies(True, light=True)
+    # An empty list tells the engine that nothing is missing. Install.cmd later writes the full one and adds the rest.
+    (BASE / "models.json").write_text("{}\n", "utf8")
+    print("[2/2] Checking offline installation...", flush=True)
+    subprocess.run([PYTHON, "-I", "-X", "utf8", "install.py", "check"], check=True)
+    print("READY, without models. For motion from a sentence, run Install.cmd in this folder later.")
+    print("Copy the entire RuyiMotion directory to the offline PC and run Register.cmd.")
 
 
 def ready(here):
@@ -212,6 +229,8 @@ def ready(here):
 def main():
     ready("register" in sys.argv[1:])
     os.chdir(BASE)
+    if "light" in sys.argv[1:]:
+        return without_models()
     entries = select_models()
     print("[1/3] Installing Python packages and CUDA runtime...", flush=True)
     dependencies(not any(info.get("restricted") for info in entries.values()))

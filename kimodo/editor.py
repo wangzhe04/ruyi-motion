@@ -36,6 +36,9 @@ def film(target, frames, *, extension=".mp4", fps=30., **more):
 
 
 def launch():
+    from plugin import MODELS
+    if not MODELS:
+        raise SystemExit("时间轴编辑器需要模型。这是不带模型的安装，请在公开安装包里运行 Install.cmd。\nThe timeline needs the models. This is the installation without them: run Install.cmd of the public package.")
     import imageio.v3
     from kimodo.demo import app
     from kimodo.model.registry import resolve_model_name

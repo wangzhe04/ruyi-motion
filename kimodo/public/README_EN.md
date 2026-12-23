@@ -12,6 +12,8 @@ The public ZIP contains no weights. The setup downloads models and runtimes from
 
 If you have a 1.x project, keep its working folder. Try your workflow and your files in a new folder before you change the registration.
 
+**Installation without models**: if you only make motion from key poses, fit it, review it and export it, run `Install-Light.cmd` (for a PC without a network run `Prepare.cmd light` first). It downloads about 1 GB, takes about 2 GB and needs no graphics card. Motion from a sentence, scoring, the timeline editor and reading videos are missing, everything else is the same. To add them later, run `Install.cmd` in the same folder.
+
 ## Install on a PC without internet access
 
 1. On a connected Windows PC, extract the whole ZIP to a short path, such as `D:\RM`. The path may only have English letters, digits and spaces, also on the target PC. If you need SMPL-X, log in once as described below. Double-click **Prepare.cmd**. It sets up a separate Python, PyTorch with CUDA, the local text encoder, 8 or 9 motion models, the scoring model, Blender and the video tools in the current folder, checks the model files and tests itself. Copy the files only after you see READY. This step does not register the plug-in on this PC.

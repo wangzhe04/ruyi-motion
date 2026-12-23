@@ -115,7 +115,7 @@ class SnapshotTests(unittest.TestCase):
 class PackagesTests(unittest.TestCase):
     def test_the_tests_on_github_use_the_versions_of_the_package(self):
         lines = lambda name: {line.strip() for line in (HERE/name).read_text("utf8").splitlines() if line.strip() and not line.startswith("#")}  # noqa: E731
-        self.assertEqual(lines("requirements-ci.txt")-lines("requirements-win.txt"), set())
+        self.assertEqual(lines("requirements-light.txt")-lines("requirements-win.txt"), set())
 
 
 if __name__ == "__main__":

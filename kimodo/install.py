@@ -25,6 +25,8 @@ def selfcheck():
         raise RuntimeError("Run using the bundled runtime")
     if ready_models() != MODELS:
         raise RuntimeError("Incomplete Kimodo weights")
+    if not MODELS:
+        return without_models()
     if os.name == "nt":
         import ctypes
         try:
@@ -77,8 +79,31 @@ def selfcheck():
     print("Ruyi Motion Engine offline runtime OK:", len(MODELS), "models.")
 
 
+def without_models():
+    """The installation for people who only solve and export: everything that a job of theirs loads has to be there."""
+    import cv2  # noqa: F401
+    import imageio_ffmpeg
+    import jsonschema
+    import scipy  # noqa: F401
+    import torch  # noqa: F401
+    import compose  # noqa: F401
+    import motion_correction  # noqa: F401 - native module smoke test
+    from kimodo.skeleton import registry  # noqa: F401
+    from plugin import TOOLS
+    if not Path(imageio_ffmpeg.get_ffmpeg_exe()).is_file():
+        raise FileNotFoundError("ffmpeg")
+    for tool in TOOLS.values():
+        jsonschema.Draft202012Validator.check_schema(tool["inputSchema"])
+    # Blender runs in processes of its own, here too.
+    subprocess.run([sys.executable, "-I", "-c", "import bpy; print('Blender', bpy.app.version_string)"], check=True)
+    for sub in ("jobs", "inbox", "motions"):
+        (HOME / sub).mkdir(parents=True, exist_ok=True)
+    print("Ruyi Motion Engine offline runtime OK, without models.")
+
+
 def entries():
-    for mcp in (True, False):
+    # Without models there is no MediaPipe either, which the component for videos needs.
+    for mcp in (True, False) if MODELS else (True,):
         name = "kimodo" if mcp else "motion-reference"
         args = ["-I", "-X", "utf8"] + ([str(BASE / "plugin.py"), "serve"] if mcp else
                                        ["-m", "ruyi_motion_reference", "run"])

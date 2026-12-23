@@ -8,6 +8,8 @@
 
 联网准备电脑可使用 AMD CPU 或 AMD 显卡。目标电脑建议使用 Windows 10/11 x64、支持 AVX 的处理器、至少 32 GB 内存和支持 CUDA 12.8 的 NVIDIA 显卡及驱动。请先阅读 [使用许可](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/NOTICE.md)。公开压缩包不含权重，准备时会从原站下载模型和运行库，下载即表示你接受它们各自的许可，包括 Meta Llama 3 Community License 和 NVIDIA Open Model License。首次准备需要访问 GitHub、PyPI、PyTorch、Microsoft 和 Hugging Face，预计下载约 32 GB。请在 NTFS 或 exFAT 磁盘上预留 60 GB 以上空间，目标机预留 45 GB 以上。
 
+**不带模型的安装**：只用关键姿态做动作、换车、审片和导出时，双击 `Install-Light.cmd`（断网电脑先运行 `Prepare.cmd light`）。约下载 1 GB，装好约 2 GB，不需要显卡。没有一句话生成、评分、时间轴编辑器和读视频，其余功能相同。以后想要这些，在同一目录再运行 `Install.cmd`。
+
 ## 给断网电脑安装
 
 1. 在联网 Windows 电脑上把 ZIP 完整解压到短路径，例如 `D:\RM`。路径只能有英文字母、数字和空格，目标电脑上也一样。如需 SMPL-X，先按下文完成一次登录。双击 **Prepare.cmd**。它在当前目录准备独立 Python、CUDA 版 PyTorch、本地文本编码器、8 或 9 个动作模型、评分模型、Blender 和视频工具，校验模型文件并自检。看到 READY 后再复制。准备过程不在这台电脑登记插件。
