@@ -354,6 +354,24 @@ class JobTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "disagrees with its takes"):
             link.describe(job, "motion_fit", args, forged, {})
 
+    def test_a_draft_of_every_kit_is_solved_once_and_not_measured(self):
+        args = dict(request=sitting(), kits=[dict(preset="stool", measures=dict(seatHeight=.52)), dict(preset="chair", side="right")], draft=True)
+        validate(args, plugin.TOOLS["motion_fit"]["inputSchema"])
+        job = self.home/"jobs"/("a"*32)
+        job.mkdir()
+        with patch.object(motion_keys, "overlaps", side_effect=AssertionError("measured")):
+            result = json.loads(json.dumps(engine.execute(job, "motion_fit", args, engine.JobProgress(job))))
+        self.assertEqual([(row["verdict"], row["passed"], row["score"], row["rounds"]) for row in result["takes"]], [("draft", False, None, 0)]*2)
+        self.assertEqual((result["passed"], result["count"]), (0, 2))
+        check = next(check for check in link.describe(job, "motion_fit", args, result, {})["checks"] if check["name"] == "fit_takes")
+        self.assertEqual(check["status"], "not_verified")
+        for row in result["takes"]:
+            saved = plugin.read(self.home/Path(row["path"]).parent/"request.json")
+            # The request to go on with is that of the take.
+            self.assertTrue(saved["args"]["draft"])
+            self.assertNotIn("draft", saved["authored"])
+            self.assertFalse(fits.verify(self.home/Path(row["path"]).parent, row)["passed"])
+
     def test_a_kit_without_the_named_place_does_not_stop_the_others(self):
         request = dict(sitting(), kits=[dict(preset="chair", anchors=dict(mark=dict(position=[0, .9, -.6])))])
         request["poses"][3]["leftFoot"] = dict(position=[.12, 0, "mark+.96"])

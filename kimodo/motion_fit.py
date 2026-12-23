@@ -37,6 +37,8 @@ def properties(file):
         **{"from": dict(one, description="The kit that the source was made on. Only needed when its request has raw numbers and no kits.")},
         kits=kits,
         rounds=dict(type="integer", minimum=0, maximum=16, description=f"Most rounds of repair per take. Default {ROUNDS}. 0 only fits and measures."),
+        draft=dict(type="boolean", description="Default false. true moves the performance to every kit, gives it its time and solves it once: a look within seconds, with nothing repaired or "
+                   "measured, and never passed. Send the same request without draft for the takes."),
         retime=dict(type="boolean", description="Default true: intervals get longer or shorter where the way does by more than a tenth."),
         variants=dict(type="boolean", description="Default true: if a shipped example cannot work on a kit, the variant that it names for this is tried."))
 

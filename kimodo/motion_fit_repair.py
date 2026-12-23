@@ -24,9 +24,9 @@ SLIDES, PALM, SLIPS = 12, .03, .008           # centimetres that a hand may slid
 
 
 class Look:
-    """One solved request: where the joints are and what is wrong."""
+    """One solved request: where the joints are and what is wrong. Not measured, it only tells where the joints are, in a third of the time."""
 
-    def __init__(self, plain):
+    def __init__(self, plain, measured=True):
         motion_keys.validate(plain)
         self.plain, self.size = plain, plain.get("characterScale", 1.)
         self.frames = motion_keys.length(plain)
@@ -38,8 +38,8 @@ class Look:
         turned, xyz = solver.forward(local, origin, sk, self.solver.rest)
         self.tracks = dict(posed_joints=xyz, global_rot_mats=turned, root_positions=origin, local_rot_mats=local)
         self.xyz, self.turned, self.sk, self.names = xyz*self.size, turned, sk, list(sk.bone_order_names)
-        self.overlaps, self.sunk = motion_keys.overlaps(plain, self.tracks, sk)+self._legs(), []
-        self.misses = self._misses()
+        self.overlaps, self.sunk = motion_keys.overlaps(plain, self.tracks, sk)+self._legs() if measured else [], []
+        self.misses = self._misses() if measured else []
 
     @property
     def score(self):

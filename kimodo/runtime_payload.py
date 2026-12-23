@@ -10,7 +10,7 @@ RUNTIME = (
     "motion_audition.py", "motion_biomechanics.py", "motion_space.py", "motion_carried_box.py",
     "motion_reference_profile.py", "motion_intent.py", "motion_trajectory.py", "motion_phases.py", "motion_gestures.py",
     "motion_step.py", "motion_footprint.py", "motion_time_map.py", "motion_time_suggestion.py",
-    "motion_queue.py", "motion_pose_pins.py", "motion_plan.py", "motion_recipes.py", "motion_keys.py",
+    "motion_queue.py", "motion_pose_pins.py", "motion_plan.py", "motion_pins.py", "motion_recipes.py", "motion_keys.py",
     "motion_keys_solve.py", "motion_kit.py", "motion_kits.py", "motion_drive.py", "motion_continue.py", "motion_fit.py", "motion_fit_repair.py", "motion_fit_solve.py", "motion_craft.py",
     "motion_readback.py", "motion_steps.py", "motion_surface.py", "motion_join.py",
     "motion_solids.py", "motion_rules.py", "motion_rules.json", "motion_skin.py", "motion_clearance.py", "motion_selfclip.py", "motion_around.py", "motion_interaction.py",

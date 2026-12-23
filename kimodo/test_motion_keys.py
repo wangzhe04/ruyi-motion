@@ -1687,6 +1687,38 @@ class ContractTests(KeyTests):
         with self.assertRaisesRegex(ValueError, "disagrees"):
             motion_keys.verify(data, dict(poses=far), result)
 
+    def test_a_draft_is_quick_and_never_passes(self):
+        table = dict(name="table", boxMin=[-1, 0, .2], boxMax=[1, .9, 1])
+        poses = [{"frame": 0}, {"frame": 30, "rightHand": {"position": [-.2, 1.1, .4]}, "name": "reaches"}, {"frame": 59}]
+        args = dict(poses=poses, obstacles=[table], layers=dict(alive=.6), draft=True)
+        with patch.object(motion_keys, "overlaps", side_effect=AssertionError("measured")), patch.object(motion_keys, "crowded", side_effect=AssertionError("another round")):
+            job, status = self.run_job(**args)
+        self.assertEqual(status["state"], "done", status)
+        keys = status["result"]["keys"]
+        self.assertEqual((keys["draft"], keys["passed"]), (True, False))
+        self.assertIn("draft", keys["warnings"][0])
+        self.assertFalse({"interaction", "clearance", "pins", "fewerPins"} & keys.keys())
+        self.assertEqual([row["name"] for row in keys["body"] if "name" in row] or ["reaches"], ["reaches"])
+        checks = {c["name"]: c["status"] for c in status["rlink"]["checks"]}
+        self.assertEqual({checks[name] for name in ("effector_targets", "limb_reach", "body_clearance")}, {"not_verified"})
+        Draft202012Validator(json.loads((Path(__file__).resolve().parents[1] / "docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))).validate(status["rlink"])
+        self.assertTrue(link.capabilities()["capabilities"]["draft"])
+        # The same solve as the first one of the take, on the same file layout.
+        data = engine.arrays(job/"motion.npz")
+        whole = dict(plugin.read(job/"request.json")["args"])
+        stepped, _, sourced = motion_keys.walked(whole, None, 60)
+        np.testing.assert_allclose(data["local_rot_mats"][:, 20], solver.solve(stepped, None, 60, sourced)[0][:, 20], atol=1e-6)
+        # Nobody can turn it into a take by hand, and no take into a draft.
+        for change in (dict(passed=True), dict(draft=False), dict(warnings=[]), dict(targets=[dict(passed=True)])):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "[Dd]raft|disagrees|match"):
+                motion_keys.verify(data, whole, dict(keys=dict(keys, **change)))
+        with self.assertRaisesRegex(ValueError, "Draft does not match"):
+            motion_keys.verify(data, {k: v for k, v in whole.items() if k != "draft"}, dict(keys=keys))
+        for extra in ("unreal", "blender", "glb"):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, f"Leave out {extra}"):
+                motion_keys.validate(dict(poses=poses, draft=True, **{extra: True}))
+        motion_keys.validate(dict(poses=poses, draft=False, glb=True))
+
     def test_a_job_without_sources_is_a_native_master(self):
         _, status = self.run_job(poses=[{"frame": 0}, {"frame": 20, "pose": {"preset": "seated"}}], unreal=True)
         self.assertEqual(status["state"], "done", status)
@@ -1711,7 +1743,7 @@ class ContractTests(KeyTests):
         self.assertEqual(keys["warnings"], [])
         self.assertEqual([row["name"] for row in keys["poses"]], [row["name"] for row in example["poses"]])
         # The hand-off in the guide is what the report suggests, apart from the job id and the text.
-        self.assertEqual(hybrid["pins"][0]["frames"], keys["pins"][0]["frames"])
+        self.assertEqual(hybrid["pins"][0]["frames"], keys["fewerPins"][0]["frames"])
         self.assertEqual([row["seconds"] for row in hybrid["segments"]], [row["seconds"] for row in keys["segments"]])
         keys = self.author(**door)[0]["keys"]
         self.assertTrue(keys["passed"], keys["warnings"])

@@ -12,6 +12,7 @@ import motion_face
 import motion_hits
 import motion_continue
 import motion_kit
+import motion_pins
 import motion_readback
 import motion_rules
 import motion_speech
@@ -212,12 +213,14 @@ PROPERTIES = dict(
                                              "and Godot imports need."),
     unreal=dict(type="boolean", description="Default false. true adds the UE bundle."),
     glb=dict(type="boolean", description="Default false. true adds motion.glb with a skinned figure and the objects, for Godot, Unity, three.js and Blender."),
+    draft=dict(type="boolean", description="Default false. true solves the request once and stops: a first look at poses and timing within seconds. Nothing is given room and nothing is "
+               "measured against things, so a draft is never passed and has no score. Send the same request without draft for the take."),
     rootMotion=dict(type="string", enum=["travel", "inPlace", "pelvis"], description="UE only."))
 DESCRIPTION = ("Author motion from key poses on CPU: key poses, contacts and moving objects become a full skeleton "
                "master at 30 fps. Use it when text generation misses an action, e.g. getting into a car. For cars, doors, chairs and ladders give kits, "
                "name their places instead of coordinates, and let a hand drive the door (objects[].drive). Unnamed "
                "parts interpolate. Poll kimodo_status, read result.keys.warnings and effector_targets, then result.keys.interaction: a score and "
-               "the worst three things with what to write. Then look: kimodo_review with views or problems shows the skin and every solid within seconds. result.keys.body says in words where the body is at each pose. result.keys.pins can be passed to kimodo_generate for natural in-betweens.")
+               "the worst three things with what to write. Then look: kimodo_review with views or problems shows the skin and every solid within seconds. result.keys.body says in words where the body is at each pose. For natural in-betweens pass result.keys.fewerPins to kimodo_generate, then key hands, feet and trunk again with the generated clip as base.")
 
 
 def explain(error):
@@ -469,6 +472,8 @@ def validate(args, frames=None):
     args = motion_kit.expand(args)
     frames = length(args) if frames is None else frames
     ground = args.get("groundMetres", 0.)
+    asked = [name for name in ("unreal", "blender", "glb") if args.get("draft") and args.get(name)]
+    _require(not asked, f"draft is only for looking at poses and timing. Leave out {', '.join(asked)}, and ask for it with the take.")
     _require(frames is None or frames >= 2, "frames must be at least 2. Add a later pose or set frames.")
     objects = args.get("objects", [])
     names = [row["name"] for row in objects]
@@ -559,6 +564,13 @@ def pins(name, args, frames):
     seconds = [math.ceil(n/30*1e4)/1e4 for n in share]
     return ([dict(source=f"jobs/{name}/motion.npz", type="fullbody", frames=[row["frame"] for row in args["poses"] if "auto" not in row])],
             [dict(text="", seconds=s) for s in seconds])
+
+
+def fewer(rows, args, tracks, sk):
+    """The same pins farther apart, so that the model has room between them: dense where the motion is fast, and rather where something is taken or let go."""
+    touched = [f for c in args.get("contacts", ()) for f in (c["startFrame"], c["endFrame"])]
+    fast = motion_pins.fast_parts(tracks, list(sk.bone_order_names), args.get("characterScale", 1.)) if rows else ()
+    return [dict(row, frames=motion_pins.spread(row["frames"], fast, touched)) for row in rows]
 
 
 def walked(args, base, frames):
@@ -657,12 +669,16 @@ def keyframe(job, args, progress):
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = arrays(job / "motion.npz")
-    keys = assess(args, stepped, notes, values, sk, base, sourced, detours)
-    if leans:
-        keys["leans"] = leans
-    if "eased" in stepped:
-        keys["eased"] = stepped["eased"]
-    keys["pins"], keys["segments"] = pins(job.name, args, frames)
+    if args.get("draft"):
+        keys = drafted(args, solver.replay(values, sk), sk)
+    else:
+        keys = assess(args, stepped, notes, values, sk, base, sourced, detours)
+        keys["pins"], keys["segments"] = pins(job.name, args, frames)
+        keys["fewerPins"] = fewer(keys["pins"], args, solver.replay(values, sk), sk)
+        if leans:
+            keys["leans"] = leans
+        if "eased" in stepped:
+            keys["eased"] = stepped["eased"]
     unreal = args.get("unreal", False)
     inputs = sorted({kind for _, _, kind in sourced.values()} | ({clip["input"]} if clip else set()))
     report = dict(skeleton=sk.name, joints=77, fps=FPS, frames=frames, clips=[clip] if clip else [], seams=[],
@@ -765,7 +781,7 @@ def solved(args, stepped, base, frames, sourced, sk, progress):
     """The solved motion. Where life or style has no room, they hold back around it and it is solved again."""
     import motion_keys_solve as solver
     found, written, plain = solver.solve(stepped, base, frames, sourced), None, None
-    if not motion_alive.wanted(args) or base is not None:
+    if not motion_alive.wanted(args) or base is not None or args.get("draft"):
         return args, stepped, found
     for share, room in YIELDS:
         tracks, short = bodies(stepped, found, base, frames, sourced, sk)
@@ -839,6 +855,17 @@ def hand_windows(args, contacts, data, sk):
             last["endFrame"] = len(xyz)                                 # Nothing calls it back.
     return [dict({k: row[k] for k in ("joint", "startFrame", "endFrame")}, **({"body": True} if row.get("kind") == "body" else {}))
             for row in rows]
+
+
+DRAFT = ("This is a draft: solved once, not given room and not measured. Hands, feet and body may be beside their places or inside things. "
+         "Send the same request without draft for the take.")
+
+
+def drafted(args, tracks, sk):
+    """All that is said about a draft: where the body is at its poses, and that nobody has checked anything. The same form as a report, and never passed."""
+    rows = [row for row in args["poses"] if "auto" not in row]
+    return dict(schema=SCHEMA_ID, draft=True, passed=False, rules=motion_rules.rule(), targets=[], contacts=[], reach=[], reviewFrames=sorted({row["frame"] for row in rows})[:24], warnings=[DRAFT],
+                body=motion_readback.describe(real(args, tracks), sk, [row["frame"] for row in rows], ground=args.get("groundMetres", 0.), supports=[row.get("support") for row in rows]))
 
 
 def assess(asked, args, notes, data, sk, base, sourced, detours):
@@ -1164,6 +1191,13 @@ def _verified(data, args, result):
     from compose import skeleton
     args = motion_kit.expand(args)
     stated, frames, sk = json.loads(json.dumps(result["keys"])), len(data["root_positions"]), skeleton(77)
+    if args.get("draft") or stated.get("draft"):
+        keys = json.loads(json.dumps(drafted(args, solver.replay(data, sk), sk)))
+        # It may have more to say than this, about loose parts for example, but nothing else about the motion.
+        _require(bool(args.get("draft")) and keys.keys() == stated.keys() and DRAFT in stated["warnings"]
+                 and all(alike(keys[name], stated[name]) for name in keys if name != "warnings"), "Draft does not match the delivered motion")
+        return dict(schema=SCHEMA_ID, draft=True, passed=False, poses=len(args["poses"]), overlaps=None, targets=0, failedTargets=0, contacts=0, failedContacts=0, outOfReach=None,
+                    maxTargetErrorMetres=None, maxContactDriftMetres=None)
     base, _ = solver.read_base(args)
     stepped, notes, sourced = walked(args, base, frames)
     if "eased" in stated:
@@ -1177,14 +1211,15 @@ def _verified(data, args, result):
         keys["leans"] = leans
     if "eased" in stated:
         keys["eased"] = eased
-    for row in stated.get("pins", ()):
+    for row in (*stated.get("pins", ()), *stated.get("fewerPins", ())):
         # The job is not known here, the rest of a pin is.
         _require(re.fullmatch(r"jobs/[^/]+/motion\.npz", row.pop("source", "")), "pins do not name the delivered motion")
     keys["pins"], keys["segments"] = pins("", args, frames)
     for row in keys["pins"]:
         row.pop("source")
+    keys["fewerPins"] = fewer(keys["pins"], args, solver.replay(data, sk), sk)
     keys = json.loads(json.dumps(keys))
-    for name in ("interaction", "rules"):
+    for name in ("interaction", "rules", "fewerPins"):
         if name not in stated:
             keys.pop(name, None)                               # Written by an engine that did not know it yet.
     # `passed` comes last, so that an edited report names the edited part.

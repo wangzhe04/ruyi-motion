@@ -73,7 +73,9 @@ class Fitted:
         self.spec, self.progress, self.notes = motion_fit.settled(spec, source), progress, {}
         self.rounds, self.scores, self.tries = options.get("rounds", motion_fit.ROUNDS), [], 0
         self.request, self.retiming = self.carried(request, own, options)
-        self.repair()
+        self.draft = bool(options.get("draft"))
+        if not self.draft:
+            self.repair()
 
     def carried(self, request, own, options):
         """The performance with every place on the new kit, and in the time that it needs there."""
@@ -98,9 +100,8 @@ class Fitted:
         moved = motion_fit.carry(follow, named, old, new, before, after, frames, request.get("groundMetres", 0.))
         if not options.get("retime", True):
             return Request(moved), {}
-        self.first = Look(before)
         self.progress("giving it the time that it needs")
-        now, told = retimed(moved, self.first, Look(motion_kit.expand(moved)))
+        now, told = retimed(moved, *(Look(plain, measured=False) for plain in (before, motion_kit.expand(moved))))
         return Request(now), told
 
     def look(self, request):
@@ -302,6 +303,10 @@ def best(spec, choices, args, say):
             refused = refused or error
             continue
         tried.append(name)
+        if other.draft:
+            # Nothing is measured, so the one that suits this kit by its sizes is as good as it gets.
+            fitted, used = other, name
+            break
         if fitted is None or other.best.score < fitted.best.score:
             fitted, used = other, name
         if fitted.best.fine:
@@ -317,17 +322,17 @@ def take(job, k, spec, fitted, used, tried, say, save):
     folder = job/f"{k:02d}"
     folder.mkdir()
     authored = fitted.finished()
-    plain = motion_keys.prepared(authored)
+    plain = motion_keys.prepared(dict(authored, draft=True) if fitted.draft else authored)
     result = motion_keys.keyframe(folder, plain, lambda stage: None)
     keys = result["keys"]
-    for row in keys["pins"]:
+    for row in (*keys.get("pins", ()), *keys.get("fewerPins", ())):
         row["source"] = f"jobs/{job.name}/{k:02d}/motion.npz"
     save(folder/"request.json", dict(name="motion_keyframe", args=plain, authored=authored))
     save(folder/"keys.json", dict(keys=keys))
     changes = fitted.changes()
-    verdict = "passed" if keys["passed"] and not changes else "adjusted" if keys["passed"] else "not possible"
+    verdict = "draft" if fitted.draft else "passed" if keys["passed"] and not changes else "adjusted" if keys["passed"] else "not possible"
     row = dict(take=k, kit=_called(spec), passed=bool(keys["passed"]), verdict=verdict, path=f"jobs/{job.name}/{k:02d}/motion.npz", frames=result["frames"], rounds=fitted.tries)
-    row.update(judged(keys))
+    row.update(dict(score=None) if fitted.draft else judged(keys))
     if used:
         row["variant"] = used
     if fitted.retiming and fitted.retiming["before"] != fitted.retiming["after"]:
@@ -336,7 +341,9 @@ def take(job, k, spec, fitted, used, tried, say, save):
         row["changes"] = changes
     if fitted.notes:
         row["instead"] = [f"{a}: {b}" for a, b in fitted.notes.items()]
-    if not keys["passed"]:
+    if fitted.draft:
+        row["reason"] = motion_keys.DRAFT
+    elif not keys["passed"]:
         row["reason"] = fitted.reason() or "; ".join(keys["warnings"][:2])
         if len(tried) > 1:
             row["reason"] += f". Tried {', '.join(tried)}."
@@ -367,7 +374,7 @@ def verify(folder, stated, *, new=False):
     from plugin import read
     request, result = read(folder/"request.json"), read(folder/"keys.json")
     result = json.loads(json.dumps(result))
-    for row in result["keys"].get("pins", ()):
+    for row in (*result["keys"].get("pins", ()), *result["keys"].get("fewerPins", ())):
         row["source"] = f"jobs/{folder.parent.name}/motion.npz"
     outcome = motion_keys.verify(arrays(folder/"motion.npz"), request["args"], result, new=new)
     told = result["keys"].get("interaction") or {}

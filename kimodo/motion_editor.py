@@ -639,6 +639,8 @@ def deliver(job, args, progress):
     home = job.parent.parent
     master = source(path, {".npz"}, 128)
     expected = {path: rlink.sha256(master)}
+    if (rlink.source_artifact(home, path, expected[path]) or {}).get("keys", {}).get("draft"):
+        raise ValueError("This motion is a draft: solved once and not checked. Send its request again without draft and deliver that take.")
     grant = read(grant_file(alias))
     hashes = authorize(args, expected, home)
     verify_only = "verifyOnlyId" in args

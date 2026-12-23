@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from motion_kit import PLACE
+import motion_pins
 import motion_timeline
 
 VERSION = "ruyi.motion.plan.v1"
@@ -580,15 +581,38 @@ def _method(args, poses, gaps, models=True):
                     steps=["motion_keyframe with these poses", "read result.keys.interaction and change what worst names", "kimodo_review with views or problems"]
                     + (["motion_fit takes the finished performance to other kits"] if "kits" in args else []))
     if objects:
-        return dict(use="hybrid", objects=objects, why="Exact places matter: " + ", ".join(objects) + ".",
-                    steps=["motion_keyframe with these poses", "look at the preview of the poses",
-                           "kimodo_generate with the returned pins and one short sentence per part",
-                           "motion_compose targets for hands and feet that drifted"])
+        return dict(use="hybrid", objects=objects, why="Exact places matter: " + ", ".join(objects) + ".", **_pinned(args, poses),
+                    steps=["motion_keyframe with these poses: first with draft true for a look, then the take, until it passes",
+                           f"kimodo_generate with result.keys.fewerPins and one short sentence per part. {motion_pins.SAY} Not every pose: then nothing is left for the model to do",
+                           "motion_keyframe again with the chosen clip as base: key hands, feet and the trunk where they left their places, with the poses and contacts of the first step. "
+                           "This third step is part of the method, the model does not know where the things are",
+                           "kimodo_review with views or problems of that last take"])
     if len(poses) <= 2 and not gaps or steps and len(poses) <= 3:
         return dict(use="text", objects=[], why="An ordinary whole-body action. Text generation does this well.",
                     steps=["search the library first", "kimodo_generate, one short sentence per part"])
-    return dict(use="keys", objects=[], why="The order of several poses matters.",
-                steps=["motion_keyframe with these poses", "optionally kimodo_generate with the returned pins"])
+    return dict(use="keys", objects=[], why="The order of several poses matters.", **_pinned(args, poses),
+                steps=["motion_keyframe with these poses: first with draft true for a look, then the take", f"optionally kimodo_generate with result.keys.fewerPins. {motion_pins.SAY}",
+                       "then motion_keyframe once more with the chosen clip as base, for hands, feet and trunk"])
+
+
+def _pinned(args, poses):
+    """Which of these poses to pin if a model fills in the rest. Where the action is fast nobody has measured yet, so it is guessed from the plan: a blow, a flight,
+    a run, or a hand or the hips that go far in little time."""
+    frames = [p["frame"] for p in poses]
+    if len(frames) < 3 or frames[-1]-frames[0] < 30:
+        return {}
+    fast = [(f["startFrame"], f["endFrame"]) for f in _flights(args)]
+    for i, (a, b) in enumerate(zip(poses, poses[1:])):
+        span, limbs = b["frame"]-a["frame"], ("leftHand", "rightHand", "leftFoot", "rightFoot")
+        places = [(_numbers(x.get("position") if isinstance(x, dict) else x), _numbers(y.get("position") if isinstance(y, dict) else y)) for x, y in (
+            (a.get(key), b.get(key)) for key in limbs) if (x or {}).get("space", "world") == (y or {}).get("space", "world")] if span else []
+        quick = any(x and y and math.dist(x, y)*FPS/span > motion_pins.PACE for x, y in places)
+        if quick or not a["support"] or a.get("move") in ("jump", "fall") or "hit" in b:
+            fast.append((a["frame"], b["frame"]))
+    keep = [b["frame"] for a, b in zip(poses, poses[1:]) if _sets(a) != _sets(b)]
+    chosen = motion_pins.spread(frames, fast, keep)
+    return dict(pins=dict(frames=chosen, of=len(frames), everyFrames=dict(ordinary=list(motion_pins.ORDINARY), fast=list(motion_pins.FAST)),
+                          note="An estimate from this plan. result.keys.fewerPins of the solved take is measured."))
 
 
 def _read(args, poses, method, gaps=()):
