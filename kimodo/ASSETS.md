@@ -66,7 +66,9 @@
 - 坐标：米，Y 向上，人物朝 +Z，左手在 +X。绑定姿态是 T 姿态，关节没有自带的旋转，文件里的旋转就是主件的旋转。水平位移和整体朝向在落地的 `Root` 骨骼上，引擎可以直接拿来做根运动；高度变化和每步的摆动留在 `Hips`。带 `characterScale` 的任务按该角色的真实大小导出，与场景物体的尺寸一致。
 - 循环动作的片段名以 `-loop` 结尾，Godot 导入时会自动设成循环。Godot 默认的动画优化会带来约 2 毫米误差，需要逐帧一致时在导入设置里关掉 Optimizer。
 
-### 交到 Unity
+### 交到 Unity（没有实测过）
+
+下面的步骤按文件格式和 Unity 的骨骼名写成，没有在 Unity 里跑过。第一次用时，请先拿一段短动作核对脚、手和根位移。
 
 通过 glTFast 导入得到 Generic 动画，根节点选 `Root`。要套到自己的 Humanoid 角色，改用 `blender=true` 得到的 `source.fbx`：Rig 选 Humanoid，在 Configure 里按下表核对。命名里 `LeftLeg` 是大腿，`LeftShin` 才是小腿，自动映射容易认错。
 
@@ -81,7 +83,7 @@
 
 右侧同理，中指、无名指、小指（`Little` 对应 `Pinky`）与食指相同。完整对照表写在 GLB 的 `extras.characters[].humanoid`：`unity` 的键是 `HumanTrait.BoneName` 的名字，`godot` 的键是 `SkeletonProfileHumanoid` 的名字。
 
-已用 Blender 4.5、Godot 4.7、three.js 和本引擎的导入器打开核对过。没有在 Unity 和 Windows 3D 查看器里实测，交付时请在目标工程里检查脚、手和根位移。开发者可运行 `verify_motion_glb.py motion.glb motion.npz` 用 Blender 复核。
+已用 Blender 4.5、Godot 4.7、three.js 和本引擎的导入器打开核对过。没有在 Unity 和 Windows 3D 查看器里实测，交付时请在目标工程里检查脚、手和根位移。GLB 里是引擎自己的骨架和素体，不会自动套到你的角色上。要写进自己的角色，见 [EDITORS.md](EDITORS.md)：Godot 按形状识别骨骼，Unreal 只认与 Manny 或 Quinn 兼容的网格。开发者可运行 `verify_motion_glb.py motion.glb motion.npz` 用 Blender 复核。
 
 ## 直接播放：view.json
 

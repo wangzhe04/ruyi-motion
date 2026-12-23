@@ -15,9 +15,9 @@
 - **一句话生成动作**：在本机运行 Kimodo 系列模型，可以一次出多个候选，自动排除不合格的。
 - **道具跟着手走**：剑、枪、箱子、工具会保持握法，袋子、水桶、灯笼会自然下垂。
 - **修改和拼接**：只改一只手或一段时间，其余部分不变；多段动作可以拼接、变速和循环。
-- **检查和审片**：报告脚滑、穿插、关节拧过头和重心不稳，并给出动作图和预览片。
-- **交付和回读**：导入 Unreal、Godot、Blender 后读回来核对，支持 Manny、Quinn 和第三方骨架。
-- **导出 GLB**：一秒内写出 `motion.glb`，含骨架、蒙皮素体、动画和场景物体，一套动作可放进同一个文件，直接拖进 Godot、Unity、three.js 或 Blender。
+- **检查和审片**：报告脚滑、手陷进门板、穿插、关节拧过头和重心不稳，并给出动作图和预览片。
+- **交付和回读**：导入 Unreal、Godot、Blender 后读回来核对，各软件对骨架的要求不同：Unreal 要用与 Manny 或 Quinn 兼容的网格；Godot 可以用你自己的角色，骨骼名看不出部位时按形状识别；Blender 里新增的是引擎自己的骨架。Unity 没有实测过。
+- **导出 GLB**：一秒内写出 `motion.glb`，含骨架、蒙皮素体、动画和场景物体，一套动作可放进同一个文件，可放进 Godot、three.js 或 Blender。Unity 也读 GLB，但没有实测过。
 - **复用已有动画**。直接读二进制 FBX、Blender Action 与 NLA、GLB、glTF、BVH 和已授权的 UE Animation Sequence，重定向到 SOMA 77。见 [现成动画导入](kimodo/ASSETS.md)。
 - **参考本地视频**：可选组件，把一段单人视频转成可编辑的动作参考。
 
@@ -53,7 +53,7 @@
 
 | 目录 | 内容 |
 |---|---|
-| [kimodo/](kimodo/README.md) | Motion Engine：MCP 服务、生成与质量检查、编辑器交付。[2.0 功能](kimodo/MOTION_2.md)、[编辑器](kimodo/EDITORS.md)、[构建](kimodo/BUILD.md) |
+| [kimodo/](kimodo/README.md) | Motion Engine：MCP 服务、生成与质量检查、编辑器交付。[功能说明](kimodo/MOTION_2.md)、[编辑器](kimodo/EDITORS.md)、[构建](kimodo/BUILD.md) |
 | [motion-reference/](motion-reference/README.md) | 可选的视频参考动作与 Blender 工程组件（Apache-2.0） |
 | [hyperlink/](hyperlink/README.md) | HyperLink 整合包的打包脚本（工作台 + Motion + ASR） |
 | [acceptance/](acceptance/README.md) | 验收台：在隔离环境里让智能体做动作、导入 Godot 和 UE、拍下来看 |

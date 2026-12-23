@@ -11,6 +11,13 @@ Ruyi HyperLink first verifies the project version and source motion file, then c
 | Godot 4 with an existing skinned character | Specify `--character` when granting access locally; use a character scene already imported in the same project. Supports SOMA 30/77 and SMPL-X 22. | The new scene contains an instance of the original character and `RuyiMotionPlayer`; preserve the original skinning and original scene. | Compute the expected pose from the target character's bone lengths. Verify skinning, position, and rotation. The spot-check position error limit is 2 mm; the rotation error limit is 0.25 degrees. |
 | Blender | Motion Engine ships with bpy 4.5; use a compatible `.blend` project. Enable `blender` during join. | A copy at `RuyiMotion/Ruyi_<id>.blend` next to the original project; the current scene appends the original skeleton and an editable action, set to 30 fps and the frame range of that action. | Check the action timing and bone count. Spot-check all bones against the source motion's positions. The per-axis error limit is 0.2 mm. |
 
+**Which characters work**
+
+- **Unreal**: only a mesh compatible with UE5 Manny or Quinn, with the same bone names (`root`, `pelvis`, `thigh_l`, `spine_05` and so on). Any other skeleton is refused, nothing is guessed. Retarget a character of your own to Manny or Quinn in Unreal first.
+- **Godot**: a character of your own works. Bones are recognised by name, and by shape when the names say nothing. Check the result once with `mapping`. Of the editors, only Godot has this recognition by shape.
+- **Blender**: gets the skeleton and the action of the engine. They are not put onto your character.
+- **Unity**: there is no import tool for it, and it was never tested. You can try the GLB or the FBX, see [ASSETS_EN.md](ASSETS_EN.md).
+
 Install the UE and Godot editors yourself in advance. An offline machine does not need network access to download scripts. Grants and working directories are stored on the local machine. When moving models, do not move `editor-projects` or grants from other machines. The project entry point, engine binaries, and target mesh must be accessible local files. The target directory must not use symbolic links or directory junctions.
 
 ## 1. Grant access to a trusted test project on an offline machine
