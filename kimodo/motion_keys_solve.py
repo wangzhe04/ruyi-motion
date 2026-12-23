@@ -4,6 +4,8 @@ from functools import lru_cache
 import hashlib
 import json
 import math
+import pickle
+from types import SimpleNamespace
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -2719,8 +2721,12 @@ class Solver:
 
     def solved_again(self):
         if self.again is None:
-            self.again = Solver(self.args, self.given, self.n, self.sourced, flown=self.flown)
-            self.again.run()
+            which = request_of(self.args, self.given, self.n, self.sourced, self.flown)
+            if which not in SOLVED:
+                self.again = Solver(self.args, self.given, self.n, self.sourced, flown=self.flown)
+                self.again.run()
+                remember(which, self.again)
+            self.again = SOLVED[which]
         return self.again
 
     def arm(self, side):
@@ -3063,10 +3069,26 @@ def scene(args, base=None, n=None, sourced=None):
     return solver
 
 
+SOLVED = {}                                    # the last request that was solved: to measure what came of it, the same one is asked for again
+
+
+def request_of(args, base, n, sourced, flown):
+    """Everything that an answer of the solver depends on, as a number."""
+    return hashlib.sha256(pickle.dumps((args, base, n, sourced, flown, motion_rules.rule()))).digest()
+
+
+def remember(which, solver):
+    # What the skin did to its hands, the arms that swing over directly, and the rotations. A copy: the caller goes on with the arrays of the solver.
+    SOLVED.clear()
+    SOLVED[which] = SimpleNamespace(surfaced={joint: track.copy() for joint, track in solver.surfaced.items()}, detours=[dict(row) for row in solver.detours], r=solver.r.copy())
+
+
 def solve(args, base, n, sourced):
     """Rotations and pelvis, the contacts in them, and the frames in which an arm swings over directly."""
-    solver = Solver(args, base, n, sourced)
+    which, solver = request_of(args, base, n, sourced, None), Solver(args, base, n, sourced)
     r, p = solver.run()
+    if not solver.flights:
+        remember(which, solver)
     for _ in range(4 if solver.flights else 0):
         flown, error = motion_flight.rounds(solver, r, p)
         if error < motion_flight.NEAR:
