@@ -55,7 +55,8 @@ def runs(mask):
 
 def in_things(stage):
     """How deep the skin of each hand is in the leaf of a door or drawer, and in anything else it may touch. No allowance.
-    What fingers close around is as deep in the hand as it is thick, so only flat things count as sunk in."""
+    What fingers close around is as deep in the hand as it is thick, so only flat things count as sunk in. The depth goes to the nearest side, so it is
+    at most half of a thin leaf: a hand right through one is told by `through` in the clearance of the engine."""
     import numpy as np
     import motion_skin
     held, result = {name for name, *_ in stage.holds()}, {}
