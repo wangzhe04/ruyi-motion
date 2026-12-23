@@ -1,0 +1,160 @@
+{
+"schema": "ruyi.motion.rules.v1",
+"version": 3,
+"about": "Every number by which this engine judges a motion. The solver aims by it, `passed` goes by it, the repair works until it holds, and the scores count by it. Other programs may read this file instead of copying numbers. Lengths are metres of a body of the reference size (characterScale 1) unless a row says otherwise. `version` goes up whenever a take could be judged differently; a report names the version it was written by in keys.rules, and reports without that are version 2 if they have scoreV2 and 1 if not.",
+"versions": {
+ "1": "Engines up to 2.1.0. A hand has 5 cm of room in everything. The field `score` of every engine still goes by this version, so that old and new takes compare.",
+ "2": "Since 2.1.1. A hand on a surface has 2.2 cm, the whole wrist has a limit, and feet that slide count. `passed` and the field `scoreV2` go by the version of the report, `score` never does.",
+ "3": "Since 2.2.0. A foot that slides on a platform, a step or the floor of a car is told after it stood on the ground before, too, and a foot of somebody who sits counts less."
+},
+"score": {
+ "formula": "A category begins at 1 and is multiplied by 1-lost[severity] for every finding in it, times 100, rounded. The score is mean*(mean of the categories that the take has)+least*(the lowest of them), rounded.",
+ "lost": {"error": 0.35, "warning": 0.15, "note": 0.05}, "mean": 0.6, "least": 0.4,
+ "categories": {
+  "clearance": "body against things", "selfClipping": "body against itself", "grip": "hands on things", "parts": "doors and other moving parts",
+  "effort": "weight and force", "support": "what carries the body", "joints": "joint ranges", "flow": "timing and smoothness", "eyes": "where it looks"}
+},
+"values": {
+ "reach.target": {"value": 0.02, "unit": "m", "for": ["passed", "solver"], "means": "How far a hand or foot may be from the place that a pose or a contact gives it, if the request names no tolerance."},
+ "reach.contact": {"value": 0.01, "unit": "m", "for": ["passed", "solver"], "means": "How far a hand or foot may drift during a contact or a support that names no tolerance, and how near a pose has to come to its places to be offered as a pin."},
+ "reach.scene": {"value": 0.005, "unit": "m", "for": ["passed"], "means": "Tolerance of a scene constraint that names none."},
+ "reach.touch": {"value": 0.01, "unit": "m", "for": ["passed", "solver"], "means": "Tolerance of a touch between performers that names none."},
+
+ "clearance.skin": {"value": 0.02, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "How deep skin and clothes may be in a solid. A solid that is written as soft gives way by its own softness instead, if that is more."},
+ "clearance.cushion": {"value": 0.1, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "How deep the parts that rest on something may be in it, as `support` of a pose says. Grows with a bigger body."},
+ "clearance.fade": {"value": 8, "unit": "frames", "for": ["passed", "repair", "scores"], "means": "How long before and after a support or a hold its room counts already."},
+ "clearance.brush": {"value": 0.04, "unit": "m", "for": ["passed", "scores"], "means": "What lasts a single frame and is less deep than this shows nowhere and is not told."},
+ "clearance.brushOver": {"value": 0.02, "unit": "m", "for": ["passed", "scores"], "means": "The same where more room is allowed: it has to be this much beyond that room."},
+
+ "hand.onSurface": {"value": 0.022, "before": {"1": 0.05}, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "How deep a hand may be in a surface: a door leaf, a table, a wall. Its skin gives way, and nothing closes around anything."},
+ "hand.aroundBar": {"value": 0.05, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "How deep a hand may be in a bar that its fingers close around."},
+ "hand.aroundHandle": {"value": 0.07, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "The same for a handle or a steering wheel."},
+ "hand.passing": {"value": 0.03, "unit": "m", "for": ["passed", "repair", "scores"], "means": "A hand that passes a bar and has no business there."},
+ "hand.barThickness": {"value": 0.08, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "A thing thinner than this in two directions is a bar. Handles and wheels are bars whatever their size. Everything else is a surface."},
+ "hand.wallThickness": {"value": 0.12, "unit": "m", "for": ["passed", "scores"], "means": "A solid thinner than this can have the hand on both sides, so the bones are asked on which side it went in."},
+ "hand.through": {"value": 0.005, "unit": "m", "for": ["passed", "scores"], "means": "How far the bones of a hand have to come out on the other side of a thin solid. Then the take fails, whatever its depth."},
+ "hand.closed": {"value": 60, "unit": "degrees", "for": ["passed", "scores"], "means": "How far the middle finger is bent when a fist is around a bar and not through it."},
+ "hand.nearThing": {"value": 0.08, "unit": "m", "for": ["passed", "scores"], "means": "A palm that a pose puts this near to a thing is on it, and has the room of a hand that touches."},
+
+ "self.gives": {"value": {"legs": 0.015, "leg-torso": 0.03, "arm-torso": 0.015, "arm-head": 0.01, "hand-torso": 0.005, "hand-head": 0.005, "other": 0.01}, "unit": "m", "for": ["passed", "repair", "scores"], "means": "Skin of one part of the body in another that gives way before anything shows. It is taken off every depth of the body in itself."},
+ "self.legs": {"value": 0.02, "unit": "m", "for": ["passed", "repair"], "means": "One leg this deep in the other, beyond what gives way, fails the take."},
+ "self.armInTrunk": {"value": 0.12, "unit": "m", "for": ["passed"], "means": "An arm this deep in the trunk or the head, by the centre lines, fails the take."},
+ "self.skin": {"value": {"deep": 0.08, "frames": 5}, "unit": "m, frames", "for": ["passed"], "means": "A hand or forearm this deep below the skin of the trunk for so many frames fails the take."},
+ "self.ankleTurn": {"value": 120, "unit": "degrees", "for": ["passed"], "means": "An ankle that is turned this far about the shin fails the take."},
+
+ "feet.moving": {"value": 0.08, "unit": "m/s", "for": ["scores"], "means": "A foot that is down and goes faster than this moves."},
+ "feet.slide": {"value": 0.04, "unit": "m", "for": ["scores"], "means": "What a foot may travel while it is down before it is told as foot_slide."},
+ "feet.skate": {"value": 0.1, "unit": "m", "for": ["scores"], "means": "Between two stands of one foot that was not lifted in between, before it is told as foot_skate."},
+
+ "cast.skin": {"value": 0.018, "unit": "m", "for": ["passed"], "means": "How deep the skin of one performer may be in another without a touch."},
+ "cast.oneFrame": {"value": 0.035, "unit": "m", "for": ["passed"], "means": "What is seen between two performers even if it lasts a single frame."},
+ "cast.touching": {"value": {"strike": 0.045, "hands": 0.03, "rest": 0.03, "grip": 0.035, "carried": 0.07}, "unit": "m", "for": ["passed"], "means": "The same at the place of a touch: a blow, two hands, a hand on a body, a hand around a limb, a body that is carried."},
+ "cast.fade": {"value": 8, "unit": "frames", "for": ["passed"], "means": "How long before and after a touch its room counts already."},
+ "cast.blow": {"value": {"frames": 2, "gap": 0.015, "aside": 0.06}, "unit": "frames, m, m", "for": ["passed"], "means": "How much a blow between performers may miss its moment, the skin, and its place."},
+ "cast.held": {"value": 0.05, "unit": "m", "for": ["passed"], "means": "How far a thing may be from the palm that a hand-over says it is in."},
+
+ "parts.handPace": {"value": 3.0, "unit": "m/s", "for": ["scores"], "means": "A part that drags a hand along faster than this is told in keys.parts."},
+ "parts.newtons": {"value": {"seated": 80, "standing": 120}, "unit": "N", "for": ["solver", "scores"], "means": "What one arm gives while sitting, and with the weight of a standing body behind it."},
+
+ "grip.curl": {"value": {"holds": 105.0, "open": 55.0, "most": 220}, "unit": "degrees", "for": ["scores"], "means": "Curl of the fingers from which a hand holds something, below which it does not, and that of a tight fist."},
+ "grip.beside": {"value": 0.045, "unit": "m", "for": ["scores"], "means": "A place that the request names this far from a handle is no longer on it."}
+},
+"joints": {
+ "unit": "degrees",
+ "about": "Of every region the degrees at which it gets uncomfortable (easy) and at which people cannot go on (limit), each as low and high. The solver keeps a wrist that holds something within `limit`; the scores count both.",
+ "regions": {
+  "wrist": {"low": "bent back", "high": "bent to the palm", "easy": [-50, 55], "limit": [-72, 85]},
+  "wristSide": {"low": "bent to the little finger", "high": "bent to the thumb", "easy": [-35, 25], "limit": [-50, 40]},
+  "forearm": {"low": "turned about itself", "high": "turned about itself", "easy": [-80, 80], "limit": [-100, 100]},
+  "elbow": {"low": "bent the wrong way", "high": "bent", "easy": [-1, 142], "limit": [-6, 155]},
+  "shoulderUp": {"low": "raised from the side of the trunk", "high": "raised from the side of the trunk", "easy": [0, 135], "limit": [0, 172]},
+  "shoulderBack": {"low": "behind the trunk", "high": "behind the trunk", "easy": [0, 48], "limit": [0, 68]},
+  "shoulderAcross": {"low": "across the chest", "high": "across the chest", "easy": [0, 50], "limit": [0, 68]},
+  "knee": {"low": "bent the wrong way", "high": "bent", "easy": [-1, 145], "limit": [-6, 160]},
+  "hipBend": {"low": "stretched back", "high": "bent forward", "easy": [-30, 128], "limit": [-45, 150]},
+  "hipSide": {"low": "crossed", "high": "spread", "easy": [-30, 48], "limit": [-42, 65]},
+  "ankle": {"low": "stretched", "high": "bent up", "easy": [-52, 32], "limit": [-70, 45]},
+  "foot": {"low": "turned about the shin", "high": "turned about the shin", "easy": [-38, 38], "limit": [-55, 55]},
+  "neckTurn": {"low": "turned from the chest", "high": "turned from the chest", "easy": [-68, 68], "limit": [-88, 88]},
+  "neckNod": {"low": "bent back", "high": "nodded forward", "easy": [-48, 48], "limit": [-68, 65]},
+  "neckTilt": {"low": "tilted", "high": "tilted", "easy": [-38, 38], "limit": [-52, 52]},
+  "spineBend": {"low": "bent back", "high": "bent forward from the pelvis", "easy": [-22, 62], "limit": [-38, 85]},
+  "spineSide": {"low": "bent to the side", "high": "bent to the side", "easy": [-30, 30], "limit": [-45, 45]},
+  "spineTurn": {"low": "turned from the pelvis", "high": "turned from the pelvis", "easy": [-42, 42], "limit": [-58, 58]}
+ }
+},
+"findings": {
+ "clipping": {"category": "clearance", "unit": "m", "expected": [0, 0.02], "warning": 0, "error": 0.05, "lasting": {"frames": 10, "error": 0.035}, "means": "A part of the body deeper in a thing than the room it has there (see values). warning counts from that room on, error from the whole depth."},
+ "close_shave": {"category": "clearance", "unit": "m", "expected": [0.08, 0.14], "note": 0.05, "warning": 0.02, "means": "Air between the head and an edge that it passes."},
+ "self_clipping": {"category": "selfClipping", "unit": "m", "legs": {"warning": 0.03, "error": 0.055}, "trunk": {"warning": 0.03, "error": 0.06}, "hand": {"warning": 0.03, "error": 0.07}, "expected": [0, 0.02], "means": "One part of the body in another, beyond what gives way (self.gives)."},
+
+ "hand_through": {"category": "grip", "unit": "m", "expected": [0, 0.02], "means": "A hand that comes out on the other side of a thing. Beside the error for clipping."},
+ "grip_beside": {"category": "grip", "unit": "m", "expected": [0, 0.03], "warning": 0.035, "hooked": 0.055, "error": 0.09, "means": "The palm beside a handle that the hand is on. hooked instead of warning when three fingers are around it."},
+ "grip_faces_away": {"category": "grip", "unit": "degrees", "expected": [0, 60], "warning": 75, "error": 115, "off": 0.02, "means": "The palm looks past the handle, if it is farther off than `off` metres."},
+ "grip_along": {"category": "grip", "unit": "degrees", "expected": [50, 90], "warning": 40, "means": "The handle runs along the fingers instead of across them."},
+ "grip_open": {"category": "grip", "unit": "degrees", "expected": [105.0, 220], "frames": 6, "means": "Open fingers (grip.curl) on a handle, a warning if the thing moves with the hand, else a note."},
+ "unknown_handle": {"category": "grip", "frames": 6, "means": "The hand holds something that nobody described."},
+ "open_hand_pulls": {"category": "grip", "unit": "degrees", "expected": [0, 60], "warning": 80, "means": "An open hand moves a part, and the palm looks away from the way it goes."},
+ "palm_off_surface": {"category": "grip", "unit": "degrees", "expected": [0, 40], "warning": 55, "error": 115, "means": "An open hand is put on a surface, and its palm looks past it."},
+ "palm_beside_surface": {"category": "grip", "unit": "m", "expected": [0, 0.03], "warning": 0.035, "means": "An open hand is put on a surface, and its palm stays in front of it."},
+ "arrives_closed": {"category": "grip", "unit": "degrees", "expected": 0.6, "warning": 0.8, "means": "The hand comes to a handle as a fist. Shares of the curl with which it holds."},
+ "leaves_closed": {"category": "grip", "unit": "degrees", "expected": 0.7, "note": 0.85, "means": "The hand leaves a handle as a fist. Shares of the curl with which it held."},
+ "grip_slides": {"category": "grip", "unit": "m", "expected": [0, 0.03], "warning": 0.045, "means": "The hand moves along what it holds."},
+ "no_grip_first": {"category": "grip", "unit": "s", "expected": [0.1, 0.3], "frames": 2, "means": "A part moves before the hand has been on it for so many frames."},
+ "hand_left_behind": {"category": "grip", "unit": "m", "expected": [0, 0.03], "warning": 0.06, "error": 0.12, "means": "A part runs away from the hand that should hold it."},
+
+ "part_jumps": {"category": "parts", "unit": "m", "expected": [0, 0.1], "error": 2.4, "means": "A part that is somewhere else in the next frame. error in metres per second of its edge."},
+ "moves_alone": {"category": "parts", "unit": "m/s", "expected": [0, 0.1], "note": 0.12, "warning": 0.25, "error": 0.4, "means": "A part gains speed while nothing holds or pushes it. From a standstill it is an error."},
+ "brakes_alone": {"category": "parts", "unit": "m/s", "expected": [0, 0.1], "warning": 0.45, "means": "A free part loses so much in one frame."},
+ "stops_dead": {"category": "parts", "unit": "m/s", "expected": [0, 0.5], "latch": {"expected": [0.8, 1.6], "warning": 2.0}, "warning": 0.5, "held": 0.9, "error": 1.6, "means": "A part stands still from one frame to the next. held with a hand on it, latch when it falls shut."},
+ "part_too_fast": {"category": "parts", "unit": "m/s", "expected": [0.4, 2.0], "warning": 2.7, "error": 4.05, "means": "The edge of a part goes faster than people move one."},
+ "hand_flies": {"category": "parts", "unit": "m/s", "expected": [0.3, 1.6], "warning": 2.4, "error": 3.84, "means": "The hand that leads a part goes faster than people do."},
+ "mechanism": {"category": "parts", "means": "What the report of the mechanism (keys.parts) says about a part, each a warning."},
+
+ "too_heavy": {"category": "effort", "unit": "N", "expected": [20, 150.0], "warning": 150.0, "error": 375.0, "means": "What the hand has to give to bring a part up to speed."},
+ "arm_alone": {"category": "effort", "unit": "m", "expected": [0.04, 0.3], "warning": 0.03, "turned": 5, "means": "A heavy part is moved while chest and hips stay within warning metres and turned degrees."},
+ "no_brace": {"category": "effort", "frames": 4, "means": "No foot stands while the hand moves a heavy part."},
+ "rises_without_feet": {"category": "effort", "means": "The hips leave a seat and no foot stands. An error."},
+ "rises_behind_feet": {"category": "effort", "unit": "m", "warning": 0.12, "withHand": 0.24, "beyond": 0.12, "means": "The weight behind the feet when the hips leave a seat. withHand instead of warning when a hand helps, an error from `beyond` metres more."},
+ "drops_on_seat": {"category": "effort", "unit": "m/s", "expected": [0.2, 0.8], "warning": 0.85, "error": 1.5, "means": "How fast the hips arrive on a seat."},
+
+ "unknown_support": {"category": "support", "means": "The body rests on something that nobody described. A note."},
+ "floats": {"category": "support", "unit": "s", "expected": [0, 0.1], "warning": 6, "error": 12, "means": "Frames in which nothing carries the body and it does not fall."},
+ "off_balance": {"category": "support", "unit": "m", "expected": [0, 0.08], "warning": 0.1, "error": 0.22, "frames": 8, "errorFrames": 12, "means": "The weight outside of everything that carries a slow body."},
+ "foot_slide": {"since": 2, "category": "support", "unit": "m", "expected": [0, 0.04], "error": 0.15, "means": "A foot that is down and travels (feet.slide), a warning below error. Of somebody who sits it carries nothing: a note, and a warning from error on (since version 3)."},
+ "foot_skate": {"since": 2, "category": "support", "unit": "m", "expected": [0, 0.04], "error": 0.15, "means": "A foot that stands somewhere else without having been lifted (feet.skate). Graded like foot_slide."},
+
+ "joint_*": {"category": "joints", "unit": "degrees", "note": {"frames": 36}, "warning": {"beyond": 2, "frames": 3}, "error": {"beyond": 18, "frames": 5}, "means": "A region of `joints` stays beyond easy for so long, or goes beyond its limit by so much for so long."},
+
+ "pose_jump": {"category": "flow", "unit": "cm", "expected": [0, 8], "error": 0.08, "calm": 0.4, "dash": 0.15, "rushed": 5, "still": 0.12, "means": "A hand, a foot or the head that is somewhere else after a frame: error metres in one step, with less than calm of it in the steps beside. dash metres a step for up to `rushed` frames from rest (still) to rest."},
+ "single_frame_pop": {"category": "flow", "unit": "degrees", "note": 0, "warning": 8, "error": 14, "errorLeg": 20, "means": "A joint that turns out and back, or jumps, in one frame."},
+ "frozen_part": {"category": "flow", "unit": "s", "expected": [0, 0.7], "note": 24, "warning": 45, "means": "Frames in which a part stays stiff while the rest of the body moves."},
+ "arm_behind": {"category": "flow", "unit": "s", "expected": [0, 0.5], "warning": 22, "means": "Frames in which an arm with nothing to do stays bent behind the trunk."},
+ "all_at_once": {"category": "flow", "unit": "parts", "expected": [0, 3], "warning": 5, "means": "Of six parts of the body so many start or stop in the same frame."},
+ "limb_snap": {"category": "flow", "severity": "warning", "means": "A limb snaps straight. Measured by motion_analyze craft."},
+ "moves_in_lockstep": {"category": "flow", "severity": "warning", "means": "Many joints start, peak and arrive together. Measured by motion_analyze craft."},
+ "mirrored_arms": {"category": "flow", "severity": "warning", "means": "Both arms do the same at the same time. Measured by motion_analyze craft."},
+ "dead_hold": {"category": "flow", "severity": "warning", "means": "A hold in which nothing lives. Measured by motion_analyze craft."},
+ "stop_and_go": {"category": "flow", "severity": "warning", "means": "The whole body comes to rest several times between moves."},
+ "constant_speed_move": {"category": "flow", "severity": "note", "means": "A move without speeding up and slowing down. Measured by motion_analyze craft."},
+ "ruler_straight_path": {"category": "flow", "severity": "note", "means": "A hand on a line as with a ruler. Measured by motion_analyze craft."},
+
+ "never_looks": {"category": "eyes", "unit": "degrees", "expected": [0, 40], "note": 48, "warning": 65, "means": "The eyes never go to a thing before the hand takes it."},
+ "looks_late": {"category": "eyes", "unit": "s", "expected": [0.33, 0.67], "note": 4, "means": "The eyes reach it fewer than so many frames before the hand does."}
+},
+"audition": {
+ "about": "How motion_audition orders candidates and scores them against a reference clip. The scores of an audition have nothing to do with `score` above.",
+ "order": ["status", "cue", "reference that could not be compared last", "score, less the cost of sliding feet", "strength of the cue", "index"],
+ "status": ["passed", "measured", "inconclusive", "failed"],
+ "cues": ["supported", "weak", "inconclusive", "conflict"],
+ "cueScore": {"supported": 70.0, "weak": 25.0},
+ "footSlideCostPerMetre": 100,
+ "reference": {
+  "formula": "The mean of the components that could be measured, by weights. selectionScore is (1-share)*own+share*reference, and the reference alone where the take has no score of its own.",
+  "weights": {"pose": 0.24, "dynamics": 0.26, "tempo": 0.22, "phase": 0.2, "support": 0.08}, "share": 0.35},
+ "step": {
+  "single_step": ["supported", 90.0], "subtle_step": ["weak", 55.0], "in_place": ["weak", 45.0], "stance_unsteady": ["weak", 35.0], "step_count": ["conflict", 0.0],
+  "apex_contact": ["conflict", 0.0], "two_foot_takeoff": ["conflict", 0.0], "sliding_foot": ["conflict", 0.0], "ground_conflict": ["conflict", 0.0],
+  "missing_evidence": ["inconclusive", null], "support_uncertain": ["inconclusive", null], "step_window": ["inconclusive", null]}
+}
+}

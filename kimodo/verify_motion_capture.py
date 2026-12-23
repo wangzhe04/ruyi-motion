@@ -158,7 +158,7 @@ def cases(extended):
 def review(root, *, extended=False):
     stage = root / "stage"
     (stage / "studio" / "inbox").mkdir(parents=True)
-    for pattern in ("*.py", "*.gd", "models.json"):
+    for pattern in ("*.py", "*.gd", "*.json"):
         for path in BASE.glob(pattern):
             shutil.copyfile(path, stage / path.name)
     results = []

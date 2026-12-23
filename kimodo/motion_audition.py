@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from motion_hyperlink import audition_support
+from motion_rules import AUDITION
 
 
 # (low, high, measured field, section, direction). Do not infer natural limits
@@ -336,11 +337,11 @@ def _rank(item):
     glides = "slide" in [row["intent"].get("activity") for row in (item, *item.get("phases", ())) if row.get("intent")]
     cue_score = intent["score"] if intent else min(
         (row["intent"]["score"] or 0 for row in item.get("phases", ()) if "intent" in row), default=0)
-    return ({"passed": 0, "measured": 1, "inconclusive": 2, "failed": 3}[item["status"]],
+    return (AUDITION.status.index(item["status"]),
             motion_intent.ORDER.index(intent_status) if intent_status else 0,
             item.get("reference", {}).get("status") == "inconclusive",
-            # Joint scores do not see a foot that skates. Ten centimetres cost ten points.
-            score is None, -(score or 0)+(0 if glides else 100*(item.get("metrics", {}).get("footSlideMetres") or 0)), -(cue_score or 0), item["index"])
+            # Joint scores do not see a foot that skates.
+            score is None, -(score or 0)+(0 if glides else AUDITION.footSlideCostPerMetre*(item.get("metrics", {}).get("footSlideMetres") or 0)), -(cue_score or 0), item["index"])
 
 
 def _reference(args):

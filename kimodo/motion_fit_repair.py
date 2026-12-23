@@ -9,8 +9,8 @@ import motion_keys
 import motion_keys_solve as solver
 import motion_kit
 import motion_readback
-from motion_clearance import HAND
 from motion_fit import LIMBS
+import motion_rules as rules
 
 NEAR, MARGIN = 12, .012                       # frames over which a change fades, metres that a repair goes beyond the edge
 # How much of each change a round may make, and all rounds together. Metres and degrees.
@@ -47,7 +47,7 @@ class Look:
         look = copy.copy(self)
         look.overlaps, look.sunk = [], []
         for row in self.sunk+self.overlaps:
-            (look.sunk if row["part"].endswith("hand") and row["depthMetres"] < HAND and not row.get("through") else look.overlaps).append(row)
+            (look.sunk if row["part"].endswith("hand") and row["depthMetres"] < rules.at("hand.aroundBar") and not row.get("through") else look.overlaps).append(row)
         return look
 
     def strict(self):

@@ -5,9 +5,10 @@ example, not a distribution of human limits. Keep the 49-sample curves private.
 """
 import math
 
+from motion_rules import AUDITION
+
 VERSION = "ruyi.motion.reference.v1"
-WEIGHT = .35
-_WEIGHTS = dict(pose=.24, dynamics=.26, tempo=.22, phase=.20, support=.08)
+WEIGHT, _WEIGHTS = AUDITION.reference["share"], AUDITION.reference["weights"]
 _INTERVALS = 48
 _MAX_LAG = 6  # at most 1/8 of either clip, with no wrapping, warping or extrapolation
 _HUMAN = ("smplx22", "somaskel30", "somaskel77")

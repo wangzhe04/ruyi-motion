@@ -9,19 +9,16 @@ import motion_cast as cast
 import motion_cast_body as body
 from motion_keys_solve import EYES, SIDES, apply
 import motion_readback as readback
+import motion_rules as rules
 from motion_solids import Solid
 from motion_throw import home_of
 
 NEAR = .05                                     # metres between two round limbs before the skin is asked
 CORE = .75                                     # share of the radius of a trunk, head or thigh inside which the bone of somebody else cannot be
-FLOATS = .05                                   # metres between a palm and a thing that is said to be in it
 TRUNK = "torso", "head"
 STRIDE = .04                                   # metres that a limb may move between two looks at the bones
-GIVES, SHOWS = .018, .035                      # metres that skin and clothes give way, and what is seen even for one frame
-# Metres that a part may sink into the place it was sent to: a blow, two hands, a hand on a body, a body that is carried.
-SINKS = dict(strike=.045, hands=.03, rest=.03, grip=.035, carried=.07)
-FADE = 8                                       # frames in which a touch comes and goes
-EARLY, SHORT, ASIDE = 2, .015, .06                         # frames and metres that a blow may miss its moment and its place by
+GIVES, SHOWS, SINKS, FADE = rules.at("cast.skin"), rules.at("cast.oneFrame"), rules.at("cast.touching"), rules.at("cast.fade")
+EARLY, SHORT, ASIDE = rules.at("cast.blow").values()             # frames and metres that a blow may miss its moment and its place by
 FACE = 14.                                     # degrees between a look and a face that still count as looking at it
 THICK = .10                                    # metres from the skin beyond which a point is not said to be inside
 FINE = dict(hand=.011, foot=.018, head=.02, arm=.02, leg=.024, torso=.026)
@@ -326,7 +323,7 @@ def passed_on(stage, touch):
     jerk = np.linalg.norm(np.diff(way, axis=0), axis=1)[max(0, until-3):min(n-2, until+3)]
     row = dict(who=touch["who"], on=touch["on"], **{"as": "take"}, startFrame=a, endFrame=b, asked=asked_for(touch), fromHand=old["joint"], changesHandsFrame=until,
                maxErrorMetres=round(float(error.max()), 4), errorFrame=a+int(error.argmax()))
-    row["passed"] = row["maxErrorMetres"] <= touch.get("toleranceMetres", .01)
+    row["passed"] = row["maxErrorMetres"] <= touch.get("toleranceMetres", rules.at("reach.touch"))
     if not row["passed"]:
         row["why"] = (f"{touch['who']} is {row['maxErrorMetres']:.2f} m away from its place on {touch['on']} at frame {row['errorFrame']}. Let {old['joint'].split('.')[0]} hold it out farther, bring {name} nearer, or lean "
                       "and turn the spine.")
@@ -380,7 +377,7 @@ def touched(stage, touch, skins):
     error = error[a:b]
     gap = gap_of(stage, touch, skins, range(a, b))
     row.update(maxErrorMetres=round(float(error.max()), 4), errorFrame=a+int(error.argmax()), gapMetres=round(max(0., float(gap.max())), 3), sinkMetres=round(max(0., -float(gap.min())), 3))
-    row["passed"] = row["maxErrorMetres"] <= touch.get("toleranceMetres", .01)
+    row["passed"] = row["maxErrorMetres"] <= touch.get("toleranceMetres", rules.at("reach.touch"))
     if not row["passed"]:
         both = cast.KINDS[touch["kind"]] == "hands"
         row["why"] = (f"{worse}'s hand is {row['maxErrorMetres']:.3f} m away from its place at frame {row['errorFrame']}. " + (
@@ -446,10 +443,10 @@ def floating(stage):
                 long = np.array(row["points"], float)
                 near.append(long*np.clip(spot @ long/(long @ long), 0., 1.))
             near += [Solid(box).surface((spot+home)[None])[0]-home for box in stage.boxes if box.get("object") == row["name"] and not box.get("ghost")]
-            inside = any(Solid(box).distance((spot+home)[None])[0] <= FLOATS for box in stage.boxes if box.get("object") == row["name"] and not box.get("ghost"))
+            inside = any(Solid(box).distance((spot+home)[None])[0] <= rules.at("cast.held") for box in stage.boxes if box.get("object") == row["name"] and not box.get("ghost"))
             best = min(near, key=lambda point: np.linalg.norm(spot-point))
             gap = float(np.linalg.norm(spot-best))
-            if inside or gap <= FLOATS:
+            if inside or gap <= rules.at("cast.held"):
                 continue
             shift = turned[f] @ (spot-best)
             write = lambda v: "["+", ".join(f"{x+0.:.3f}" for x in v)+"]"  # noqa: E731

@@ -37,7 +37,7 @@ class NativeEditors(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         cls.base = Path(temp.name).resolve()
         cls.studio = cls.base / "studio"
-        for pattern in ("*.py", "*.gd", "models.json"):
+        for pattern in ("*.py", "*.gd", "*.json"):
             for file in editor.BASE.glob(pattern):
                 shutil.copyfile(file, cls.base / file.name)
         for module, name, value in ((plugin, "HOME", cls.studio), (editor, "BASE", cls.base),

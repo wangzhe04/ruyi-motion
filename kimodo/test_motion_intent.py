@@ -323,7 +323,7 @@ class IntentAudition(unittest.TestCase):
         dest = self.home/"minimal"
         dest.mkdir()
         away = {f"motion_{name}.py" for name in ("scene", "space", "biomechanics", "intent", "trajectory", "phases", "gestures", "step", "footprint", "time_map", "time_suggestion", "pose_pins", "craft")}
-        for name in ("models.json", *(name for name in RUNTIME if name.endswith(".py") and name not in away)):
+        for name in ("models.json", "motion_rules.json", *(name for name in RUNTIME if name.endswith(".py") and name not in away)):
             shutil.copyfile(source/name, dest/name)
         program = """
 import sys, os

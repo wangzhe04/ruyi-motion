@@ -33,7 +33,7 @@ HOLDERS = "left-hand", "right-hand", "chest", "pelvis"
 LIMBS = {"leftHand": "left-hand", "rightHand": "right-hand", "leftFoot": "left-foot", "rightFoot": "right-foot"}
 SPACES = ("world", "pelvis", "chest")
 # Measured tolerances of the delivered file. A target is the palm centre or the sole under the ankle.
-TARGET, PIN = .02, .01
+TARGET, PIN = motion_rules.at("reach.target"), motion_rules.at("reach.contact")
 FACE = .3                                     # metres. A wrist this close to the head belongs to it, as in a salute.
 
 
@@ -851,7 +851,7 @@ def assess(asked, args, notes, data, sk, base, sourced, detours):
     read_back(keys, asked, args, notes, tracks, sk, base)
     if spot := placement(data["root_positions"], args.get("characterScale", 1.)):
         keys["placement"] = spot
-    keys["interaction"] = interaction(asked, tracks, sk, base, keys)
+    keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys), motion_rules.rule()
     if trace["detours"]:
         # Here an arm swings over directly, because the straight way of its hand would whirl it around.
         keys["detours"] = trace["detours"]
@@ -892,9 +892,6 @@ def overlaps(args, tracks, sk):
     return rows[:24]
 
 
-NEAR_PALM = .08                               # metres. A palm that a pose puts this near to a thing is on it.
-
-
 def handled(args, tracks, sk, moving, homes):
     """(thing, side, first, end) of the frames in which the poses put a hand on something: a solid, an object, or None for a contact with the world."""
     import motion_keys_solve as solver
@@ -908,7 +905,7 @@ def handled(args, tracks, sk, moving, homes):
             f, spec = pose["frame"], pose.get(side+"Hand", {})
             here = {part.partition("@")[2] for part in pose.get("support", ()) if part.partition("@")[0] == side+"-hand"}
             if "position" in spec and spec.get("space") not in SPACES[1:]:
-                here |= {name for name, gap in near.items() if gap[f] < NEAR_PALM} | {spec.get("space", "world")}
+                here |= {name for name, gap in near.items() if gap[f] < motion_rules.at("hand.nearThing")} | {spec.get("space", "world")}
             for name in here:
                 last[name] = (last[name][0], f+1) if name in last and last[name][2] else (f, f+1)
                 last[name] = (*last[name][:2], True)
@@ -1187,8 +1184,9 @@ def _verified(data, args, result):
     for row in keys["pins"]:
         row.pop("source")
     keys = json.loads(json.dumps(keys))
-    if "interaction" not in stated:
-        keys.pop("interaction", None)                          # Written by an engine that did not know it yet.
+    for name in ("interaction", "rules"):
+        if name not in stated:
+            keys.pop(name, None)                               # Written by an engine that did not know it yet.
     # `passed` comes last, so that an edited report names the edited part.
     for name in sorted({*keys, *stated}, key=lambda name: (name == "passed", name != "clearance", name)):
         if name not in keys or name not in stated or not alike(keys[name], stated[name]):

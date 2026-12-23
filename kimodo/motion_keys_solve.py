@@ -2993,7 +2993,6 @@ class Solver:
         The bend is taken as one way from the straight wrist, and what is beyond the easy region is drawn back along it. Two angles held in bounds one
         by one would whirl the hand, because near the thumb a small turn is a large change of the angle to the palm.
         """
-        from motion_interaction import RANGES
         hand, s = SIDES[side]["arm"][3], SIDES[side]["sign"]
         straight = _unit(self.sk.relaxed_hands_rest_pose.numpy()[hand].astype(float).T @ self.rest[hand], np.array([s, 0., 0.]))
         level = np.hypot(straight[0], straight[1])
@@ -3009,14 +3008,15 @@ class Solver:
         (by_itself, _, _, *own), (there, out, size, *now) = bend(natural), bend(held)
         # What the request or the arm does by itself is easy, and it stays allowed where it is beyond the limit already.
         reach = []
-        for k, power in ((1, 4.), (2, 2.)):
-            wide = np.maximum(1., stretched(*own, [RANGES[name][k] for name in ("wrist", "wristSide")], power))
-            reach.append(size/np.maximum(stretched(*now, [[v*wide for v in RANGES[name][k]] for name in ("wrist", "wristSide")], power), 1e-6))
+        ranges = motion_rules.JOINTS
+        for k, power in (("easy", 4.), ("limit", 2.)):
+            wide = np.maximum(1., stretched(*own, [ranges[name][k] for name in ("wrist", "wristSide")], power))
+            reach.append(size/np.maximum(stretched(*now, [[v*wide for v in ranges[name][k]] for name in ("wrist", "wristSide")], power), 1e-6))
         # That is no leave to bend it as far in every other direction: there it ends where people do.
         beyond = np.flatnonzero(wide > 1.)
         if len(beyond):
             asked = bent_to(side, by_itself[beyond], straight)
-            ends = [(np.minimum(low+.7, v)-1e-6, np.maximum(high-.7, v)+1e-6) for v, (low, high) in zip(asked, (RANGES["wrist"][2], RANGES["wristSide"][2]))]
+            ends = [(np.minimum(low+.7, v)-1e-6, np.maximum(high-.7, v)+1e-6) for v, (low, high) in zip(asked, (ranges["wrist"]["limit"], ranges["wristSide"]["limit"]))]
             near, far = np.zeros(len(beyond)), np.full(len(beyond), 170.)
             for _ in range(30):
                 half = (near+far)/2

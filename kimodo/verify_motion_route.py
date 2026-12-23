@@ -84,7 +84,7 @@ def produce(root, editor):
     initial = snapshot(files)
     clips = [measure(path) for path in files]
     game.mkdir()
-    for pattern in ("*.py", "*.gd", "models.json"):
+    for pattern in ("*.py", "*.gd", "*.json"):
         for path in BASE.glob(pattern):
             shutil.copyfile(path, stage / path.name)
     marker = game / "project.godot"

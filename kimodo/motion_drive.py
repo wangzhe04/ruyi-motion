@@ -7,14 +7,14 @@ on it, it coasts, slows down, rests in a stop or falls into its latch. All amoun
 import math
 import re
 
+import motion_rules as rules
 from motion_timeline import MAX_FRAMES
 
 FPS, FINE = 30, 8                             # frames per second, steps of the free motion per frame
 STYLES = dict(gentle=25., normal=42., brisk=65., slam=80.)         # newtons at the hand that this way of doing it takes
-ARM, STAND = 80., 120.                        # newtons that one arm gives while sitting, and with the weight of a standing body behind it
+ARM, STAND = rules.at("parts.newtons").values()     # newtons that one arm gives while sitting, and with the weight of a standing body behind it
 LATCHES = dict(gentle=.8, normal=1.25, brisk=1.6, slam=2.3)        # metres per second of the edge when it falls into the latch
 SHUTS = .8                                    # metres per second of the edge below which hardly any latch closes
-FAST_HAND = 3.0                               # metres per second of a hand on a handle that nobody sees on a door
 WEIGHT = 9.81*75.
 STROKES = "gentle", "normal", "brisk", "slam"
 
@@ -609,7 +609,7 @@ def _dead(part, q, v, on):
 def _hurried(part, found, force, who, speeds, hands, seated):
     rows = []
     for speed, c in zip(speeds, hands):
-        if speed > FAST_HAND:
+        if speed > rules.at("parts.handPace"):
             rows.append(f"drags the {c['joint'].replace('-', ' ')} along with {speed:.1f} m/s in frames {c['startFrame']} to {c['endFrame']-1}. Give it more frames, or let go earlier.")
             break
     newtons, f = found.get("forceNewtons", 0), found.get("forceFrame", 0)

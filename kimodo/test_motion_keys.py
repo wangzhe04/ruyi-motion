@@ -204,7 +204,7 @@ class GeometryTests(KeyTests):
                 with self.subTest(axis=axis, by=by, rule=rule), motion_rules.by(rule):
                     result, _, tracks = self.author(**args)
                     angles = motion_interaction.angles(motion_around.of_request(args, tracks, SK))
-                    worst[rule] = max(float(np.maximum(low-angles[name, "left"], angles[name, "left"]-high).max()) for name in ("wrist", "wristSide") for low, high in [motion_interaction.RANGES[name][2]])
+                    worst[rule] = max(float(np.maximum(low-angles[name, "left"], angles[name, "left"]-high).max()) for name in ("wrist", "wristSide") for low, high in [motion_rules.JOINTS[name]["limit"]])
                     self.assertLess(max(row["maxDriftMetres"] for row in result["keys"]["contacts"]), .004)
                     if rule == motion_rules.NOW:
                         self.assertLess(worst[rule], 0.)

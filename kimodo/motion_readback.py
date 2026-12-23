@@ -1,6 +1,7 @@
 """Say in words where the body is at a frame, and where it runs through objects. For callers that cannot see."""
 import math
 
+import motion_rules as rules
 import motion_solids
 
 # From, to, share of body mass, radius in metres. The body part named in reports.
@@ -23,7 +24,7 @@ OBSTACLES = dict(type="array", minItems=1, maxItems=64, description="Solid thing
                      name=dict(type="string", minLength=1, maxLength=40), boxMin=_POINT, boxMax=_POINT,
                      object=dict(type="string", minLength=1, maxLength=40), **motion_solids.PROPERTIES)))
 # Skin, cushions and a hand on a surface are not a collision.
-_TOUCH = .02
+_TOUCH = rules.at("clearance.skin")
 
 
 def validate(rows, objects=()):
@@ -217,7 +218,7 @@ _THROUGH = .03                                 # metres of one leg in the other 
 _DASH = .035, .055
 # What nobody takes for a person any more, so the take fails: degrees in an ankle, metres of an arm in the trunk by its centre
 # lines, metres below the skin. An approved way onto a bicycle turns an ankle by 96 degrees.
-_GRAVE = dict(ankle=120., through=.12, skin=.08)
+_GRAVE = dict(ankle=rules.at("self.ankleTurn"), through=rules.at("self.armInTrunk"), skin=rules.at("self.skin")["deep"], lasting=rules.at("self.skin")["frames"])
 FAILS = " The take fails for it."
 _QUIET = 25.                                   # degrees per second at which a part of the body rests
 
@@ -358,9 +359,6 @@ def wringing(rows):
                    f"Turn the palm less far, or move the {side} elbow with swivelDegrees so that the whole arm helps.")
 
 
-LEGS = .02                                     # metres of skin of one leg in the other that nobody overlooks
-
-
 def legs_through(tracks, sk, *, scale=1., before=None):
     """Where the skin of one leg is deep in the other, thighs too, as rows like those of clearance with the other leg as the obstacle. In metres of the scene."""
     import motion_selfclip
@@ -369,7 +367,7 @@ def legs_through(tracks, sk, *, scale=1., before=None):
         return []
     rows = motion_selfclip.measure(tracks["global_rot_mats"], tracks["posed_joints"]*scale, scale, pairs=(("left-leg", "right-leg"),),
                                    before=None if before is None else (before["global_rot_mats"], before["posed_joints"]))
-    return [dict(row, obstacle=row["other"]) for row in rows if row["depthMetres"] >= LEGS]
+    return [dict(row, obstacle=row["other"]) for row in rows if row["depthMetres"] >= rules.at("self.legs")]
 
 
 def legged(rows):
@@ -540,7 +538,7 @@ def pressed(tracks, sk, *, scale=1., before=None, limit=3):
             where = "back" if ahead[2] < 0 else "belly" if (spot[peak]-low) @ (high-low) < .45*((high-low) @ (high-low)) else "chest"
             found.append((-float(depth[peak]), peak, f"The {side} {part} is {depth[peak]*scale:.2f} m inside the {where} at frame {peak} "
                           f"(frames {first} to {last-1}). Place the hand further out, or give its place in pelvis or chest space, which keeps it on the skin."
-                          +FAILS*bool(depth[peak] >= _GRAVE["skin"] and last-first >= 5)))
+                          +FAILS*bool(depth[peak] >= _GRAVE["skin"] and last-first >= _GRAVE["lasting"])))
     found = sorted(found)[:limit]
     return [text for *_, text in found], [peak for _, peak, _ in found]
 

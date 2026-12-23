@@ -17,6 +17,7 @@ if __name__ == "__main__":
 import motion_hyperlink as rlink
 import motion_listing
 from motion_quality import LIMITS, quality_policy, requirements
+import motion_rules
 import motion_views
 import ruyi_compute as compute
 
@@ -482,7 +483,7 @@ def info():
         from motion_asset_access import registered
         sequences = registered()
     return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), default=DEFAULT,
-                rlink=rlink.capabilities(), compute=compute.snapshot(), assetSequences=sequences,
+                rlink=rlink.capabilities(), rules=motion_rules.told(), compute=compute.snapshot(), assetSequences=sequences,
                 editor=str(BASE / "Editor.cmd"), smplxUse="Internal non-commercial research only",
                 ruyiLibrary=str(HOME / "motions"),
                 inbox=[p.name for p in (HOME / "inbox").iterdir() if p.is_file()][:80],

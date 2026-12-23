@@ -73,7 +73,7 @@ def produce(root, selection, spec, godot):
     game.mkdir(parents=True)
     release.mkdir()
     inputs, _ = selection.stage(stage)
-    for pattern in ("*.py", "*.gd", "models.json"):
+    for pattern in ("*.py", "*.gd", "*.json"):
         for path in BASE.glob(pattern):
             shutil.copyfile(path, stage / path.name)
     marker = game / "project.godot"

@@ -179,7 +179,7 @@ class Interaction(unittest.TestCase):
     def test_nobody_throws_a_door_at_five_metres_a_second(self):
         fast = self.keyed((0, 0, {}), (32, 0, {}), (40, 70, {}))
         row = self.told(fast, "part_too_fast", "edge of door goes")
-        self.assertGreater(row["value"], judge.RUSH)
+        self.assertGreater(row["value"], motion_rules.FINDINGS["part_too_fast"].warning)
         self.assertNotIn("part_too_fast", kinds(found(self.keyed((0, 0, {}), (32, 0, {}), (62, 48, {})))))
 
     def test_fingers_close_before_the_door_moves(self):
@@ -509,6 +509,25 @@ class Interaction(unittest.TestCase):
             with self.subTest(deep=deep):
                 self.assertEqual(slid(deck, 1., .2), [])
                 self.assertEqual(slid(deck, 0., .2), ["left-foot", "right-foot"])
+
+    def test_a_foot_that_stood_on_the_floor_is_seen_sliding_on_a_platform(self):
+        height = float(solver.preset("stand")["height"])
+        r, p = standing(120, "stand", (0., height, 0.))
+        floor = motion_skin.all_of("left-foot", stage(r, p).turned, stage(r, p).xyz)[0][:, 1].min()
+        ramp = lambda a, b: np.clip((np.arange(120)-a)/(b-a), 0., 1.)  # noqa: E731
+        for top in (.08, .25, .6):
+            for own in (0., .10):
+                # On the floor, up and over in half a second, then it stands there and slides.
+                way = np.zeros((120, 3))
+                way[:, 1], way[:, 2] = (top+.1)*ramp(40, 48)-.1*ramp(60, 66), .6*ramp(48, 60)
+                way[:, 0] = own*ramp(80, 92)
+                what = stage(r, p+way, obstacles=[dict(name="deck", boxMin=[-2., floor-.01, .3], boxMax=[2., floor+top, 2.])])
+                for number in (2, 3):
+                    with self.subTest(top=top, own=own, rules=number), motion_rules.by(number):
+                        rows = [row for row in found(what) if row["kind"] == "foot_slide"]
+                        self.assertEqual(sorted(row["part"] for row in rows), ["left-foot", "right-foot"] if own and number == 3 else [])
+                        for row in rows:
+                            self.assertAlmostEqual(row["value"], own, delta=.01)
 
     def test_two_places_one_frame_apart_are_named(self):
         """As a car take did: one pose lets go of the wheel, the next reaches for the door in the following frame."""

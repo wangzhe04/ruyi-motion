@@ -173,7 +173,7 @@ def produce(job, root, godot, *, selection=None):
     root.mkdir(parents=True)
     game.mkdir(parents=True)
     sources, batch = staged_batch(job, stage) if selection is None else selection.stage(stage)
-    for pattern in ("*.py", "*.gd", "models.json"):
+    for pattern in ("*.py", "*.gd", "*.json"):
         for file in BASE.glob(pattern):
             shutil.copyfile(file, stage / file.name)
     marker = game / "project.godot"

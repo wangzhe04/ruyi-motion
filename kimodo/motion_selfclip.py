@@ -3,6 +3,7 @@ from functools import lru_cache
 
 import numpy as np
 
+import motion_rules as rules
 import motion_skin
 
 NEAR = .05                                     # how near two round limbs have to come before the skin is asked
@@ -13,9 +14,7 @@ PAIRS = (("left-leg", "right-leg"), ("left-hand", "left-leg"), ("left-hand", "ri
          ("right-arm", "left-leg"), ("right-arm", "right-leg"), ("left-leg", "torso"), ("right-leg", "torso"), ("left-arm", "torso"), ("right-arm", "torso"),
          ("left-hand", "torso"), ("right-hand", "torso"), ("left-hand", "head"), ("right-hand", "head"),
          ("left-arm", "head"), ("right-arm", "head"))
-# Skin that gives way before anything shows: thighs, a knee in the belly, a hand on the own body.
-SOFT = {("left-leg", "right-leg"): .015, ("leg", "torso"): .03, ("hand", "torso"): .005, ("hand", "head"): .005, ("arm", "torso"): .015,
-        ("arm", "head"): .01}
+SOFT = rules.at("self.gives")
 _CHAINS = {"arm": ("Arm", "ForeArm", "Hand"), "hand": ("Hand", "HandMiddle2"), "leg": ("Leg", "Shin", "Foot", "ToeBase")}
 _THICK = dict(arm=.05, hand=.035, leg=.085, foot=.05, torso=.17, head=.12)
 
@@ -187,7 +186,7 @@ def depths(posed, pair):
 
 
 def _soft(a, b):
-    return SOFT.get((a, b), SOFT.get((_kind(a), _kind(b)), .01))
+    return SOFT.get("legs" if (a, b) == ("left-leg", "right-leg") else f"{_kind(a)}-{_kind(b)}", SOFT["other"])
 
 
 def measure(turned, xyz, size=1., *, before=None, least=.02, pairs=PAIRS):

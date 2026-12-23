@@ -2,6 +2,8 @@
 import math
 from pathlib import Path
 
+import motion_rules as rules
+
 
 # Kept import-light for JSON schema discovery and preflight in the stdio process.
 LIMITS = dict(maxRootStepMetres=10, peakRotationDegrees=180, maxContactStepMetres=5,
@@ -66,7 +68,7 @@ def generation_preflight(args, model):
                     and row.get("startFrame", 0) < other.get("endFrame", 9600)
                     and other.get("startFrame", 0) < row.get("endFrame", 9600)
                     and math.dist(row["position"], other["position"])
-                    > row.get("toleranceMetres", .005)+other.get("toleranceMetres", .005)+1e-9):
+                    > row.get("toleranceMetres", rules.at("reach.scene"))+other.get("toleranceMetres", rules.at("reach.scene"))+1e-9):
                 raise ValueError("Disjoint point contacts for the same joint and time")
         points.append(row)
     if "replaceRange" not in args:
@@ -369,7 +371,7 @@ def target_evidence(data, sk, targets, *, offset=0):
         seen.add(key)
         point = xyz[frame-offset, effector_index(sk, joint)]
         error = float(np.linalg.norm(point - np.asarray(target["position"])))
-        tolerance = target.get("toleranceMetres", .02)
+        tolerance = target.get("toleranceMetres", rules.at("reach.target"))
         rows.append(dict(frame=frame, joint=joint, errorMetres=error, toleranceMetres=tolerance,
                          passed=error <= tolerance))
     return rows
