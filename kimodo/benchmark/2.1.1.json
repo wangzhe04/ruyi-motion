@@ -1,0 +1,7340 @@
+{
+ "schema": "ruyi.motion.benchmark.v1",
+ "engine": "2.1.1",
+ "commit": "f6c6acc",
+ "ways": {
+  "once": "solved a single time, nothing gives way",
+  "delivered": "the whole job with its rounds"
+ },
+ "summary": {
+  "example@once": {
+   "cases": 26,
+   "passed": 21,
+   "score": {
+    "least": 61,
+    "median": 92.0
+   },
+   "scoreV2": {
+    "least": 61,
+    "median": 92.0
+   },
+   "handInDoorMetres": 0.0172,
+   "handInDoorFramesOver": 0,
+   "wristFramesBeyond": 12,
+   "footSlideCentimetres": 0.0,
+   "stiffTorsoSeconds": 25.6,
+   "cpuSecondsPerSecond": 3.9
+  },
+  "example@delivered": {
+   "cases": 26,
+   "passed": 26,
+   "score": {
+    "least": 61,
+    "median": 91.5
+   },
+   "scoreV2": {
+    "least": 61,
+    "median": 91.5
+   },
+   "handInDoorMetres": 0.0169,
+   "handInDoorFramesOver": 0,
+   "wristFramesBeyond": 12,
+   "footSlideCentimetres": 0.0,
+   "stiffTorsoSeconds": 25.3,
+   "cpuSecondsPerSecond": 6.0
+  },
+  "cycle@delivered": {
+   "cases": 16,
+   "passed": 6,
+   "score": {
+    "least": 43,
+    "median": 63.0
+   },
+   "scoreV2": {
+    "least": 43,
+    "median": 63.0
+   },
+   "handInDoorMetres": 0.03,
+   "handInDoorFramesOver": 3,
+   "wristFramesBeyond": 0,
+   "footSlideCentimetres": 9.8,
+   "stiffTorsoSeconds": 27.0,
+   "cpuSecondsPerSecond": 30.6
+  }
+ },
+ "cases": {
+  "cycle/car-full-cycle-high/compact@delivered": {
+   "case": "cycle/car-full-cycle-high/compact",
+   "way": "delivered",
+   "passed": false,
+   "score": null,
+   "frames": 0,
+   "takes": [],
+   "cpuSeconds": 10.1,
+   "cpuSecondsPerSecond": null,
+   "wallSeconds": 21.6,
+   "verdict": "cannot",
+   "reason": "compact: poses[13].leftFoot.position[0]: no kit has a place 'step'. Known: ground, seat, cushion, seat-edge, sill, sill-inner, floor, foot-rest, roof-edge, hinge, belt, dash, front, handle-outside, door-edge, door-panel, door-ledge, pull, release, wheel, wheel-left, wheel-right, wheel-top-left, wheel-top-right, wheel-top, wheel-low, pedal-gas, pedal-brake."
+  },
+  "cycle/car-full-cycle-high/pickup@delivered": {
+   "case": "cycle/car-full-cycle-high/pickup",
+   "way": "delivered",
+   "passed": true,
+   "score": 88,
+   "scoreV2": 88,
+   "frames": 495,
+   "takes": [
+    {
+     "passed": true,
+     "score": 88,
+     "scoreV2": 88,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 77,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 77,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 3
+     },
+     "clearance": [],
+     "worst": [
+      "warning joint_ankle 350",
+      "warning close_shave 152",
+      "note joint_wrist 159"
+     ],
+     "handInDoor": {
+      "metres": 0.009,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 200,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0196,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 386,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.7
+     },
+     "stiffTorso": {
+      "seconds": 1.4,
+      "longest": 0.6
+     },
+     "grip": {
+      "errorMetres": 0.0061,
+      "driftMetres": 0.0074,
+      "turnsDegrees": 29.9,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        372,
+        388
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 31.6
+     }
+    }
+   ],
+   "cpuSeconds": 265.3,
+   "cpuSecondsPerSecond": 16.08,
+   "wallSeconds": 409.4,
+   "verdict": "adjusted",
+   "rounds": 1,
+   "changes": [
+    "leans to the left by 3 degrees at frame 181"
+   ]
+  },
+  "cycle/car-full-cycle-high/sedan@delivered": {
+   "case": "cycle/car-full-cycle-high/sedan",
+   "way": "delivered",
+   "passed": false,
+   "score": null,
+   "frames": 0,
+   "takes": [],
+   "cpuSeconds": 10.2,
+   "cpuSecondsPerSecond": null,
+   "wallSeconds": 22.0,
+   "verdict": "cannot",
+   "reason": "sedan: poses[13].leftFoot.position[0]: no kit has a place 'step'. Known: ground, seat, cushion, seat-edge, sill, sill-inner, floor, foot-rest, roof-edge, hinge, belt, dash, front, handle-outside, door-edge, door-panel, door-ledge, pull, release, wheel, wheel-left, wheel-right, wheel-top-left, wheel-top-right, wheel-top, wheel-low, pedal-gas, pedal-brake."
+  },
+  "cycle/car-full-cycle-high/sports@delivered": {
+   "case": "cycle/car-full-cycle-high/sports",
+   "way": "delivered",
+   "passed": false,
+   "score": null,
+   "frames": 0,
+   "takes": [],
+   "cpuSeconds": 9.5,
+   "cpuSecondsPerSecond": null,
+   "wallSeconds": 13.7,
+   "verdict": "cannot",
+   "reason": "sports: poses[13].leftFoot.position[0]: no kit has a place 'step'. Known: ground, seat, cushion, seat-edge, sill, sill-inner, floor, foot-rest, roof-edge, hinge, belt, dash, front, handle-outside, door-edge, door-panel, door-ledge, pull, release, wheel, wheel-left, wheel-right, wheel-top-left, wheel-top-right, wheel-top, wheel-low, pedal-gas, pedal-brake."
+  },
+  "cycle/car-full-cycle-high/supercar@delivered": {
+   "case": "cycle/car-full-cycle-high/supercar",
+   "way": "delivered",
+   "passed": false,
+   "score": null,
+   "frames": 0,
+   "takes": [],
+   "cpuSeconds": 9.9,
+   "cpuSecondsPerSecond": null,
+   "wallSeconds": 17.4,
+   "verdict": "cannot",
+   "reason": "supercar: poses[13].leftFoot.position[0]: no kit has a place 'step'. Known: ground, seat, cushion, seat-edge, sill, sill-inner, floor, foot-rest, roof-edge, hinge, belt, dash, front, handle-outside, door-edge, door-panel, door-ledge, pull, release, wheel, wheel-left, wheel-right, wheel-top-left, wheel-top-right, wheel-top, wheel-low, pedal-gas, pedal-brake."
+  },
+  "cycle/car-full-cycle-high/suv@delivered": {
+   "case": "cycle/car-full-cycle-high/suv",
+   "way": "delivered",
+   "passed": false,
+   "score": null,
+   "frames": 0,
+   "takes": [],
+   "cpuSeconds": 10.0,
+   "cpuSecondsPerSecond": null,
+   "wallSeconds": 22.0,
+   "verdict": "cannot",
+   "reason": "suv: poses[13].leftFoot.position[0]: no kit has a place 'step'. Known: ground, seat, cushion, seat-edge, sill, sill-inner, floor, foot-rest, roof-edge, hinge, belt, dash, front, handle-outside, door-edge, door-panel, door-ledge, pull, release, grab, wheel, wheel-left, wheel-right, wheel-top-left, wheel-top-right, wheel-top, wheel-low, pedal-gas."
+  },
+  "cycle/car-full-cycle-high/van@delivered": {
+   "case": "cycle/car-full-cycle-high/van",
+   "way": "delivered",
+   "passed": true,
+   "score": 91,
+   "scoreV2": 91,
+   "frames": 492,
+   "takes": [
+    {
+     "passed": true,
+     "score": 91,
+     "scoreV2": 91,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 85,
+      "grip": 100,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 90,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 85,
+      "grip": 100,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 90,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 3
+     },
+     "clearance": [],
+     "worst": [
+      "warning self_clipping 390",
+      "warning mechanism 384",
+      "note joint_wristSide 137"
+     ],
+     "handInDoor": {
+      "metres": 0.0206,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 278,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0193,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 386,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 5.3
+     },
+     "stiffTorso": {
+      "seconds": 1.6,
+      "longest": 1.03
+     },
+     "grip": {
+      "errorMetres": 0.0169,
+      "driftMetres": 0.0184,
+      "turnsDegrees": 40.9,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        268,
+        284
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 32.3
+     }
+    }
+   ],
+   "cpuSeconds": 412.0,
+   "cpuSecondsPerSecond": 25.12,
+   "wallSeconds": 591.0,
+   "verdict": "adjusted",
+   "rounds": 1,
+   "changes": [
+    "takes the left hand 0.07 m to the back at frame 106",
+    "puts the left foot 0.05 m away from the kit at frame 159",
+    "lowers the pelvis by 0.04 m at frame 125",
+    "turns the left knee out by 3 degrees at frame 159",
+    "leans to the left by 3 degrees at frame 181",
+    "moves the pelvis 0.01 m to the back at frame 125"
+   ],
+   "retimed": {
+    "before": 495,
+    "after": 492
+   }
+  },
+  "cycle/car-full-cycle-low/compact@delivered": {
+   "case": "cycle/car-full-cycle-low/compact",
+   "way": "delivered",
+   "passed": false,
+   "score": 62,
+   "scoreV2": 62,
+   "frames": 509,
+   "takes": [
+    {
+     "passed": false,
+     "score": 62,
+     "scoreV2": 62,
+     "scores": {
+      "clearance": 31,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 85,
+      "joints": 95,
+      "flow": 100,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 31,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 85,
+      "joints": 95,
+      "flow": 100,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 2,
+      "warning": 7,
+      "note": 1
+     },
+     "clearance": [
+      {
+       "part": "right-hand",
+       "obstacle": "side-panel",
+       "depthMetres": 0.069,
+       "startFrame": 65,
+       "endFrame": 78
+      },
+      {
+       "part": "head",
+       "obstacle": "door-frame-top",
+       "depthMetres": 0.042,
+       "startFrame": 124,
+       "endFrame": 127
+      },
+      {
+       "part": "right-arm",
+       "obstacle": "steering-wheel",
+       "depthMetres": 0.038,
+       "startFrame": 141,
+       "endFrame": 151
+      },
+      {
+       "part": "right-arm",
+       "obstacle": "steering-wheel",
+       "depthMetres": 0.029,
+       "startFrame": 324,
+       "endFrame": 326
+      }
+     ],
+     "worst": [
+      "error clipping 65",
+      "error clipping 149",
+      "warning never_looks 155"
+     ],
+     "handInDoor": {
+      "metres": 0.0116,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 295,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0374,
+      "hand": "right",
+      "thing": "side-panel",
+      "frame": 66,
+      "framesOver": 7,
+      "over": [
+       [
+        66,
+        69
+       ],
+       [
+        72,
+        76
+       ]
+      ]
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 16.8
+     },
+     "stiffTorso": {
+      "seconds": 1.37,
+      "longest": 0.57
+     },
+     "grip": {
+      "errorMetres": 0.078,
+      "driftMetres": 0.0,
+      "turnsDegrees": 33.4,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        174,
+        218
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 15.9
+     }
+    }
+   ],
+   "cpuSeconds": 580.3,
+   "cpuSecondsPerSecond": 34.2,
+   "wallSeconds": 867.8,
+   "verdict": "not possible",
+   "rounds": 9,
+   "changes": [
+    "takes the right foot 0.12 m to the back at frame 164",
+    "takes the right hand 0.09 m towards the kit at frame 140",
+    "takes the left foot 0.08 m to the back at frame 181",
+    "takes the right hand 0.07 m to the back at frame 132",
+    "takes the right hand 0.07 m towards the kit at frame 132",
+    "turns the right elbow out by 13 degrees at frame 140",
+    "takes the right hand 0.06 m to the back at frame 143",
+    "takes the right hand 0.05 m higher at frame 67"
+   ],
+   "reason": "the right hand still goes 0.06 m into 'side-panel' at frame 66; the head still goes 0.04 m into 'door-frame-top' at frame 125; the right arm still goes 0.04 m into 'steering-wheel' at frame 149; the right hand stays 0.08 m short of its place at frame 149",
+   "retimed": {
+    "before": 519,
+    "after": 509
+   }
+  },
+  "cycle/car-full-cycle-low/pickup@delivered": {
+   "case": "cycle/car-full-cycle-low/pickup",
+   "way": "delivered",
+   "passed": false,
+   "score": 47,
+   "scoreV2": 46,
+   "frames": 541,
+   "takes": [
+    {
+     "passed": false,
+     "score": 47,
+     "scoreV2": 46,
+     "scores": {
+      "clearance": 11,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 85,
+      "joints": 95,
+      "flow": 10,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 11,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 72,
+      "joints": 95,
+      "flow": 10,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 8,
+      "warning": 12,
+      "note": 2
+     },
+     "clearance": [
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.09,
+       "startFrame": 147,
+       "endFrame": 185
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.09,
+       "startFrame": 327,
+       "endFrame": 372
+      },
+      {
+       "part": "right-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.09,
+       "startFrame": 137,
+       "endFrame": 168
+      },
+      {
+       "part": "right-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.079,
+       "startFrame": 367,
+       "endFrame": 378
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "floor",
+       "depthMetres": 0.059,
+       "startFrame": 162,
+       "endFrame": 183
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "floor",
+       "depthMetres": 0.058,
+       "startFrame": 329,
+       "endFrame": 341
+      }
+     ],
+     "worst": [
+      "error clipping 148",
+      "error clipping 162",
+      "error pose_jump 162"
+     ],
+     "handInDoor": {
+      "metres": 0.0159,
+      "hand": "right",
+      "thing": "door-leaf",
+      "frame": 143,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0197,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 436,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 9.8,
+      "creptCentimetres": 16.0,
+      "worstCentimetres": 9.8,
+      "frames": [
+       133,
+       136
+      ],
+      "foot": "right"
+     },
+     "stiffTorso": {
+      "seconds": 1.93,
+      "longest": 0.53
+     },
+     "grip": {
+      "errorMetres": 0.0148,
+      "driftMetres": 0.0069,
+      "turnsDegrees": 39.6,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        299,
+        318
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 25.4
+     }
+    }
+   ],
+   "cpuSeconds": 599.5,
+   "cpuSecondsPerSecond": 33.25,
+   "wallSeconds": 859.8,
+   "verdict": "not possible",
+   "rounds": 10,
+   "changes": [
+    "puts the right foot 0.18 m towards the kit at frame 161",
+    "puts the left foot 0.18 m away from the kit at frame 161",
+    "turns the left knee out by 27 degrees at frame 156",
+    "takes the right foot 0.13 m away from the kit at frame 132",
+    "turns the left knee out by 25 degrees at frame 183",
+    "turns the right knee in by 25 degrees at frame 372",
+    "lowers the pelvis by 0.12 m at frame 148",
+    "puts the left foot 0.12 m away from the kit at frame 148"
+   ],
+   "reason": "the left leg still goes 0.09 m into 'sill' at frame 162; the left leg still goes 0.09 m into 'sill' at frame 346; the right leg still goes 0.09 m into 'sill' at frame 148; the right foot stays 0.03 m short of its place at frame 163",
+   "retimed": {
+    "before": 519,
+    "after": 541
+   }
+  },
+  "cycle/car-full-cycle-low/sedan@delivered": {
+   "case": "cycle/car-full-cycle-low/sedan",
+   "way": "delivered",
+   "passed": false,
+   "score": 76,
+   "scoreV2": 76,
+   "frames": 515,
+   "takes": [
+    {
+     "passed": false,
+     "score": 76,
+     "scoreV2": 76,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 61,
+      "parts": 85,
+      "effort": 85,
+      "support": 85,
+      "joints": 95,
+      "flow": 90,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 61,
+      "parts": 85,
+      "effort": 85,
+      "support": 85,
+      "joints": 95,
+      "flow": 90,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 0,
+      "warning": 8,
+      "note": 3
+     },
+     "clearance": [
+      {
+       "part": "right-arm",
+       "obstacle": "steering-wheel",
+       "depthMetres": 0.027,
+       "startFrame": 328,
+       "endFrame": 330
+      }
+     ],
+     "worst": [
+      "warning off_balance 379",
+      "warning never_looks 158",
+      "warning rises_behind_feet 349"
+     ],
+     "handInDoor": {
+      "metres": 0.0109,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 88,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0194,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 393,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 14.2
+     },
+     "stiffTorso": {
+      "seconds": 1.7,
+      "longest": 0.67
+     },
+     "grip": {
+      "errorMetres": 0.0163,
+      "driftMetres": 0.0,
+      "turnsDegrees": 28.4,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        397,
+        411
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 15.3
+     }
+    }
+   ],
+   "cpuSeconds": 380.3,
+   "cpuSecondsPerSecond": 22.15,
+   "wallSeconds": 584.6,
+   "verdict": "not possible",
+   "rounds": 6,
+   "changes": [
+    "takes the right hand 0.14 m higher at frame 76",
+    "leans less forward by 13 degrees at frame 134",
+    "takes the right foot 0.06 m towards the kit at frame 167",
+    "moves the pelvis 0.05 m to the back at frame 134",
+    "takes the right foot 0.04 m to the back at frame 166",
+    "moves the pelvis 0.04 m towards the kit at frame 134",
+    "leans less forward by 6 degrees at frame 364",
+    "raises the pelvis by 0.03 m at frame 134"
+   ],
+   "reason": "the right arm still goes 0.03 m into 'steering-wheel' at frame 329",
+   "retimed": {
+    "before": 519,
+    "after": 515
+   }
+  },
+  "cycle/car-full-cycle-low/sports@delivered": {
+   "case": "cycle/car-full-cycle-low/sports",
+   "way": "delivered",
+   "passed": true,
+   "score": 64,
+   "scoreV2": 64,
+   "frames": 519,
+   "takes": [
+    {
+     "passed": true,
+     "score": 64,
+     "scoreV2": 64,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 55,
+      "grip": 72,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 44,
+      "flow": 90,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 55,
+      "grip": 72,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 44,
+      "flow": 90,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 1,
+      "warning": 12,
+      "note": 2
+     },
+     "clearance": [],
+     "worst": [
+      "error self_clipping 339",
+      "warning rises_behind_feet 352",
+      "warning never_looks 157"
+     ],
+     "handInDoor": {
+      "metres": 0.0169,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 94,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0054,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 212,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 14.2
+     },
+     "stiffTorso": {
+      "seconds": 1.33,
+      "longest": 0.33
+     },
+     "grip": {
+      "errorMetres": 0.0136,
+      "driftMetres": 0.0151,
+      "turnsDegrees": 27.3,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        163,
+        322
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 16.7
+     }
+    }
+   ],
+   "cpuSeconds": 242.2,
+   "cpuSecondsPerSecond": 14.0,
+   "wallSeconds": 305.2,
+   "verdict": "passed",
+   "rounds": 0
+  },
+  "cycle/car-full-cycle-low/supercar@delivered": {
+   "case": "cycle/car-full-cycle-low/supercar",
+   "way": "delivered",
+   "passed": false,
+   "score": 43,
+   "scoreV2": 43,
+   "frames": 529,
+   "takes": [
+    {
+     "passed": false,
+     "score": 43,
+     "scoreV2": 43,
+     "scores": {
+      "clearance": 1,
+      "selfClipping": 55,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 32,
+      "flow": 100,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 1,
+      "selfClipping": 55,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 32,
+      "flow": 100,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 9,
+      "warning": 16,
+      "note": 0
+     },
+     "clearance": [
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.103,
+       "startFrame": 319,
+       "endFrame": 368
+      },
+      {
+       "part": "right-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.103,
+       "startFrame": 139,
+       "endFrame": 159
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.088,
+       "startFrame": 138,
+       "endFrame": 173
+      },
+      {
+       "part": "torso",
+       "obstacle": "sill",
+       "depthMetres": 0.081,
+       "startFrame": 335,
+       "endFrame": 366
+      },
+      {
+       "part": "right-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.068,
+       "startFrame": 335,
+       "endFrame": 367
+      },
+      {
+       "part": "torso",
+       "obstacle": "seat-back",
+       "depthMetres": 0.062,
+       "startFrame": 225,
+       "endFrame": 288
+      }
+     ],
+     "worst": [
+      "error clipping 340",
+      "error clipping 167",
+      "error self_clipping 345"
+     ],
+     "handInDoor": {
+      "metres": 0.0148,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 93,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0064,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 327,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 14.3
+     },
+     "stiffTorso": {
+      "seconds": 2.03,
+      "longest": 0.53
+     },
+     "grip": {
+      "errorMetres": 0.0791,
+      "driftMetres": 0.0791,
+      "turnsDegrees": 27.5,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        165,
+        328
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 17.7
+     }
+    }
+   ],
+   "cpuSeconds": 525.1,
+   "cpuSecondsPerSecond": 29.78,
+   "wallSeconds": 691.7,
+   "verdict": "not possible",
+   "rounds": 5,
+   "changes": [
+    "turns the right knee in by 28 degrees at frame 158",
+    "turns the left knee out by 28 degrees at frame 158",
+    "puts the right foot 0.12 m towards the kit at frame 158",
+    "puts the left foot 0.12 m towards the kit at frame 158",
+    "puts the left foot 0.11 m to the front at frame 158",
+    "turns the right knee in by 14 degrees at frame 359",
+    "takes the right foot 0.07 m towards the kit at frame 169",
+    "puts the right foot 0.06 m towards the kit at frame 359"
+   ],
+   "reason": "the left leg still goes 0.10 m into 'sill' at frame 340; the right leg still goes 0.10 m into 'sill' at frame 154; the left leg still goes 0.09 m into 'sill' at frame 167; the left hand stays 0.08 m short of its place at frame 178; the left hand stays 0.04 m short of its place at frame 335",
+   "retimed": {
+    "before": 519,
+    "after": 529
+   }
+  },
+  "cycle/car-full-cycle-low/suv@delivered": {
+   "case": "cycle/car-full-cycle-low/suv",
+   "way": "delivered",
+   "passed": false,
+   "score": 57,
+   "scoreV2": 57,
+   "frames": 525,
+   "takes": [
+    {
+     "passed": false,
+     "score": 57,
+     "scoreV2": 57,
+     "scores": {
+      "clearance": 17,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 95,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 17,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 95,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 3,
+      "warning": 7,
+      "note": 2
+     },
+     "clearance": [
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.09,
+       "startFrame": 156,
+       "endFrame": 173
+      },
+      {
+       "part": "right-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.086,
+       "startFrame": 138,
+       "endFrame": 156
+      },
+      {
+       "part": "head",
+       "obstacle": "door-frame-top",
+       "depthMetres": 0.078,
+       "startFrame": 86,
+       "endFrame": 91
+      },
+      {
+       "part": "head",
+       "obstacle": "door-frame",
+       "depthMetres": 0.077,
+       "startFrame": 86,
+       "endFrame": 91
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.036,
+       "startFrame": 316,
+       "endFrame": 319
+      },
+      {
+       "part": "right-arm",
+       "obstacle": "steering-wheel",
+       "depthMetres": 0.034,
+       "startFrame": 332,
+       "endFrame": 347
+      }
+     ],
+     "worst": [
+      "error clipping 171",
+      "error clipping 152",
+      "warning never_looks 160"
+     ],
+     "handInDoor": {
+      "metres": 0.0122,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 108,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.024,
+      "hand": "right",
+      "thing": "side-panel",
+      "frame": 74,
+      "framesOver": 1,
+      "over": [
+       [
+        74,
+        75
+       ]
+      ]
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 13.6
+     },
+     "stiffTorso": {
+      "seconds": 1.7,
+      "longest": 0.5
+     },
+     "grip": {
+      "errorMetres": 0.0095,
+      "driftMetres": 0.0,
+      "turnsDegrees": 31.1,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        287,
+        305
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 19.2
+     }
+    }
+   ],
+   "cpuSeconds": 551.3,
+   "cpuSecondsPerSecond": 31.5,
+   "wallSeconds": 832.1,
+   "verdict": "not possible",
+   "rounds": 10,
+   "changes": [
+    "puts the left foot 0.18 m away from the kit at frame 317",
+    "puts the left foot 0.17 m away from the kit at frame 156",
+    "puts the left foot 0.16 m away from the kit at frame 165",
+    "puts the left foot 0.16 m to the front at frame 153",
+    "turns the left knee out by 30 degrees at frame 165",
+    "takes the left foot 0.14 m lower at frame 173",
+    "takes the right foot 0.13 m away from the kit at frame 156",
+    "puts the left foot 0.13 m away from the kit at frame 150"
+   ],
+   "reason": "the left leg still goes 0.09 m into 'sill' at frame 171; the right leg still goes 0.09 m into 'sill' at frame 152; the head still goes 0.08 m into 'door-frame' at frame 88",
+   "retimed": {
+    "before": 519,
+    "after": 525
+   }
+  },
+  "cycle/car-full-cycle-low/van@delivered": {
+   "case": "cycle/car-full-cycle-low/van",
+   "way": "delivered",
+   "passed": false,
+   "score": 48,
+   "scoreV2": 48,
+   "frames": 538,
+   "takes": [
+    {
+     "passed": false,
+     "score": 48,
+     "scoreV2": 48,
+     "scores": {
+      "clearance": 13,
+      "selfClipping": 100,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 55,
+      "joints": 95,
+      "flow": 29,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 13,
+      "selfClipping": 100,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 55,
+      "joints": 95,
+      "flow": 29,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 7,
+      "warning": 8,
+      "note": 2
+     },
+     "clearance": [
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.07,
+       "startFrame": 150,
+       "endFrame": 169
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.07,
+       "startFrame": 180,
+       "endFrame": 183
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.07,
+       "startFrame": 326,
+       "endFrame": 342
+      },
+      {
+       "part": "right-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.065,
+       "startFrame": 144,
+       "endFrame": 163
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "floor",
+       "depthMetres": 0.058,
+       "startFrame": 166,
+       "endFrame": 182
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "step",
+       "depthMetres": 0.052,
+       "startFrame": 160,
+       "endFrame": 167
+      }
+     ],
+     "worst": [
+      "error clipping 328",
+      "error clipping 166",
+      "error off_balance 401"
+     ],
+     "handInDoor": {
+      "metres": 0.0129,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 115,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0194,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 433,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 11.9
+     },
+     "stiffTorso": {
+      "seconds": 2.2,
+      "longest": 1.13
+     },
+     "grip": {
+      "errorMetres": 0.005,
+      "driftMetres": 0.005,
+      "turnsDegrees": 32.1,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        297,
+        316
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 22.7
+     }
+    }
+   ],
+   "cpuSeconds": 566.8,
+   "cpuSecondsPerSecond": 31.61,
+   "wallSeconds": 806.1,
+   "verdict": "not possible",
+   "rounds": 10,
+   "changes": [
+    "takes the left foot 0.22 m away from the kit at frame 181",
+    "turns the left knee out by 40 degrees at frame 181",
+    "puts the left foot 0.18 m away from the kit at frame 160",
+    "puts the right foot 0.17 m away from the kit at frame 165",
+    "lowers the pelvis by 0.16 m at frame 169",
+    "puts the right foot 0.16 m to the front at frame 160",
+    "puts the left foot 0.16 m towards the kit at frame 178",
+    "puts the right foot 0.15 m away from the kit at frame 146"
+   ],
+   "reason": "the left leg still goes 0.07 m into 'sill' at frame 166; the left leg still goes 0.07 m into 'sill' at frame 181; the left leg still goes 0.07 m into 'sill' at frame 329; the left foot stays 0.05 m short of its place at frame 341; the right foot stays 0.05 m short of its place at frame 366",
+   "retimed": {
+    "before": 519,
+    "after": 538
+   }
+  },
+  "cycle/car-full-cycle/compact@delivered": {
+   "case": "cycle/car-full-cycle/compact",
+   "way": "delivered",
+   "passed": true,
+   "score": 93,
+   "scoreV2": 93,
+   "frames": 458,
+   "takes": [
+    {
+     "passed": true,
+     "score": 93,
+     "scoreV2": 93,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning close_shave 132",
+      "note joint_wristSide 192"
+     ],
+     "handInDoor": {
+      "metres": 0.0037,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 365,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0197,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 338,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 10.6
+     },
+     "stiffTorso": {
+      "seconds": 1.4,
+      "longest": 0.4
+     },
+     "grip": {
+      "errorMetres": 0.0007,
+      "driftMetres": 0.0007,
+      "turnsDegrees": 38.4,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        173,
+        289
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 22.4
+     }
+    }
+   ],
+   "cpuSeconds": 206.1,
+   "cpuSecondsPerSecond": 13.5,
+   "wallSeconds": 308.7,
+   "verdict": "adjusted",
+   "rounds": 5,
+   "changes": [
+    "moves the pelvis 0.05 m to the front at frame 138",
+    "takes the left hand 0.04 m higher at frame 115",
+    "takes the left hand 0.03 m towards the kit at frame 110",
+    "takes the left hand 0.03 m to the front at frame 110",
+    "turns the left elbow out by 5 degrees at frame 192",
+    "takes the left hand 0.02 m to the front at frame 192",
+    "raises the pelvis by 0.02 m at frame 138",
+    "takes the left hand 0.02 m higher at frame 110"
+   ],
+   "retimed": {
+    "before": 462,
+    "after": 458
+   }
+  },
+  "cycle/car-full-cycle/pickup@delivered": {
+   "case": "cycle/car-full-cycle/pickup",
+   "way": "delivered",
+   "passed": false,
+   "score": 53,
+   "scoreV2": 53,
+   "frames": 483,
+   "takes": [
+    {
+     "passed": false,
+     "score": 53,
+     "scoreV2": 53,
+     "scores": {
+      "clearance": 22,
+      "selfClipping": 55,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 72,
+      "flow": 42,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 22,
+      "selfClipping": 55,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 72,
+      "flow": 42,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 4,
+      "warning": 11,
+      "note": 2
+     },
+     "clearance": [
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.09,
+       "startFrame": 147,
+       "endFrame": 168
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.088,
+       "startFrame": 295,
+       "endFrame": 315
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "step",
+       "depthMetres": 0.052,
+       "startFrame": 114,
+       "endFrame": 167
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "step",
+       "depthMetres": 0.052,
+       "startFrame": 291,
+       "endFrame": 327
+      },
+      {
+       "part": "left-foot",
+       "obstacle": "step",
+       "depthMetres": 0.032,
+       "startFrame": 165,
+       "endFrame": 168
+      },
+      {
+       "part": "right-foot",
+       "obstacle": "step",
+       "depthMetres": 0.032,
+       "startFrame": 334,
+       "endFrame": 336
+      }
+     ],
+     "worst": [
+      "error clipping 164",
+      "error clipping 296",
+      "error self_clipping 122"
+     ],
+     "handInDoor": {
+      "metres": 0.0191,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 123,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0198,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 336,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 6.6
+     },
+     "stiffTorso": {
+      "seconds": 1.8,
+      "longest": 0.67
+     },
+     "grip": {
+      "errorMetres": 0.0087,
+      "driftMetres": 0.0094,
+      "turnsDegrees": 54.2,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        188,
+        306
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 33.3
+     }
+    }
+   ],
+   "cpuSeconds": 564.4,
+   "cpuSecondsPerSecond": 35.06,
+   "wallSeconds": 792.9,
+   "verdict": "not possible",
+   "rounds": 10,
+   "changes": [
+    "turns the left knee out by 40 degrees at frame 296",
+    "turns the left knee out by 40 degrees at frame 145",
+    "turns the left knee in by 40 degrees at frame 152",
+    "puts the left foot 0.18 m away from the kit at frame 296",
+    "puts the left foot 0.18 m away from the kit at frame 166",
+    "takes the left foot 0.17 m lower at frame 166",
+    "puts the left foot 0.17 m to the back at frame 303",
+    "raises the pelvis by 0.16 m at frame 150"
+   ],
+   "reason": "the left leg still goes 0.09 m into 'sill' at frame 164; the left leg still goes 0.09 m into 'sill' at frame 296; the left leg still goes 0.05 m into 'step' at frame 162",
+   "retimed": {
+    "before": 462,
+    "after": 483
+   }
+  },
+  "cycle/car-full-cycle/sedan@delivered": {
+   "case": "cycle/car-full-cycle/sedan",
+   "way": "delivered",
+   "passed": true,
+   "score": 97,
+   "scoreV2": 97,
+   "frames": 462,
+   "takes": [
+    {
+     "passed": true,
+     "score": 97,
+     "scoreV2": 97,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 3
+     },
+     "clearance": [],
+     "worst": [
+      "note joint_wristSide 187",
+      "note frozen_part 211",
+      "note close_shave 161"
+     ],
+     "handInDoor": {
+      "metres": 0.0084,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 307,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0199,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 336,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 10.8
+     },
+     "stiffTorso": {
+      "seconds": 1.73,
+      "longest": 0.6
+     },
+     "grip": {
+      "errorMetres": 0.0151,
+      "driftMetres": 0.0089,
+      "turnsDegrees": 40.1,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        323,
+        355
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 24.4
+     }
+    }
+   ],
+   "cpuSeconds": 219.8,
+   "cpuSecondsPerSecond": 14.27,
+   "wallSeconds": 347.1,
+   "verdict": "passed",
+   "rounds": 0
+  },
+  "cycle/car-full-cycle/sports@delivered": {
+   "case": "cycle/car-full-cycle/sports",
+   "way": "delivered",
+   "passed": false,
+   "score": 77,
+   "scoreV2": 76,
+   "frames": 464,
+   "takes": [
+    {
+     "passed": false,
+     "score": 77,
+     "scoreV2": 76,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 69,
+      "flow": 62,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 69,
+      "flow": 62,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 1,
+      "warning": 6,
+      "note": 2
+     },
+     "clearance": [
+      {
+       "part": "left-hand",
+       "obstacle": "door-leaf",
+       "depthMetres": 0.027,
+       "startFrame": 346,
+       "endFrame": 349
+      }
+     ],
+     "worst": [
+      "error pose_jump 350",
+      "warning self_clipping 60",
+      "warning clipping 348"
+     ],
+     "handInDoor": {
+      "metres": 0.0239,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 348,
+      "framesOver": 1,
+      "over": [
+       [
+        348,
+        349
+       ]
+      ]
+     },
+     "handInThings": {
+      "metres": 0.0064,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 308,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.0
+     },
+     "stiffTorso": {
+      "seconds": 1.7,
+      "longest": 0.33
+     },
+     "grip": {
+      "errorMetres": 0.0165,
+      "driftMetres": 0.0165,
+      "turnsDegrees": 39.1,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        135,
+        190
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 30.4
+     }
+    }
+   ],
+   "cpuSeconds": 662.1,
+   "cpuSecondsPerSecond": 42.81,
+   "wallSeconds": 895.2,
+   "verdict": "not possible",
+   "rounds": 11,
+   "changes": [
+    "takes the right foot 0.14 m to the front at frame 278",
+    "leans to the left by 21 degrees at frame 78",
+    "leans forward by 18 degrees at frame 78",
+    "turns the left knee out by 14 degrees at frame 284",
+    "takes the right foot 0.07 m towards the kit at frame 278",
+    "turns the right knee out by 13 degrees at frame 278",
+    "moves the pelvis 0.06 m towards the kit at frame 78",
+    "puts the left foot 0.06 m towards the kit at frame 284"
+   ],
+   "reason": "the left hand still goes 0.03 m into 'door-leaf' at frame 348",
+   "retimed": {
+    "before": 462,
+    "after": 464
+   }
+  },
+  "cycle/car-full-cycle/supercar@delivered": {
+   "case": "cycle/car-full-cycle/supercar",
+   "way": "delivered",
+   "passed": false,
+   "score": 49,
+   "scoreV2": 49,
+   "frames": 475,
+   "takes": [
+    {
+     "passed": false,
+     "score": 49,
+     "scoreV2": 49,
+     "scores": {
+      "clearance": 13,
+      "selfClipping": 47,
+      "grip": 72,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 52,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 11,
+      "selfClipping": 47,
+      "grip": 72,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 52,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 5,
+      "warning": 12,
+      "note": 1
+     },
+     "clearance": [
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.077,
+       "startFrame": 287,
+       "endFrame": 311
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.053,
+       "startFrame": 142,
+       "endFrame": 157
+      },
+      {
+       "part": "head",
+       "obstacle": "roof-edge",
+       "depthMetres": 0.053,
+       "startFrame": 267,
+       "endFrame": 276
+      },
+      {
+       "part": "torso",
+       "obstacle": "sill",
+       "depthMetres": 0.05,
+       "startFrame": 307,
+       "endFrame": 310
+      },
+      {
+       "part": "right-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.042,
+       "startFrame": 307,
+       "endFrame": 310
+      },
+      {
+       "part": "head",
+       "obstacle": "roof-edge",
+       "depthMetres": 0.041,
+       "startFrame": 281,
+       "endFrame": 292
+      }
+     ],
+     "worst": [
+      "error clipping 296",
+      "error clipping 151",
+      "error self_clipping 164"
+     ],
+     "handInDoor": {
+      "metres": 0.03,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 330,
+      "framesOver": 1,
+      "over": [
+       [
+        330,
+        331
+       ]
+      ]
+     },
+     "handInThings": {
+      "metres": 0.0059,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 318,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 6.3
+     },
+     "stiffTorso": {
+      "seconds": 1.13,
+      "longest": 0.3
+     },
+     "grip": {
+      "errorMetres": 0.067,
+      "driftMetres": 0.067,
+      "turnsDegrees": 29.9,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        143,
+        159
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 22.7
+     }
+    }
+   ],
+   "cpuSeconds": 742.8,
+   "cpuSecondsPerSecond": 46.91,
+   "wallSeconds": 1030.1,
+   "verdict": "not possible",
+   "rounds": 10,
+   "changes": [
+    "raises the pelvis by 0.16 m at frame 142",
+    "lowers the pelvis by 0.15 m at frame 77",
+    "puts the left foot 0.15 m towards the kit at frame 151",
+    "moves the pelvis 0.14 m to the front at frame 174",
+    "turns the right knee out by 29 degrees at frame 310",
+    "turns the left knee out by 26 degrees at frame 307",
+    "raises the pelvis by 0.13 m at frame 157",
+    "moves the pelvis 0.12 m away from the kit at frame 161"
+   ],
+   "reason": "the left leg still goes 0.08 m into 'sill' at frame 296; the left leg still goes 0.05 m into 'sill' at frame 151; the head still goes 0.05 m into 'roof-edge' at frame 273: a roof edge at 1.05 m, 0.77 above the seat, is too low for this performance; the left hand stays 0.07 m short of its place at frame 347; the left hand stays 0.02 m short of its place at frame 332",
+   "retimed": {
+    "before": 462,
+    "after": 475
+   }
+  },
+  "cycle/car-full-cycle/suv@delivered": {
+   "case": "cycle/car-full-cycle/suv",
+   "way": "delivered",
+   "passed": true,
+   "score": 93,
+   "scoreV2": 93,
+   "frames": 466,
+   "takes": [
+    {
+     "passed": true,
+     "score": 93,
+     "scoreV2": 93,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning mechanism 373",
+      "note frozen_part 212"
+     ],
+     "handInDoor": {
+      "metres": 0.0213,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 113,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0194,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 359,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 6.9
+     },
+     "stiffTorso": {
+      "seconds": 2.03,
+      "longest": 0.6
+     },
+     "grip": {
+      "errorMetres": 0.0029,
+      "driftMetres": 0.0078,
+      "turnsDegrees": 37.9,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        176,
+        292
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 21.6
+     }
+    }
+   ],
+   "cpuSeconds": 338.1,
+   "cpuSecondsPerSecond": 21.76,
+   "wallSeconds": 499.9,
+   "verdict": "adjusted",
+   "rounds": 5,
+   "changes": [
+    "takes the left hand 0.16 m to the back at frame 111",
+    "turns the left knee out by 14 degrees at frame 284",
+    "turns the left knee out by 14 degrees at frame 151",
+    "moves the pelvis 0.06 m to the front at frame 143",
+    "takes the left hand 0.06 m away from the kit at frame 111",
+    "puts the left foot 0.06 m away from the kit at frame 284",
+    "puts the left foot 0.06 m away from the kit at frame 151",
+    "puts the right foot 0.06 m to the front at frame 326"
+   ],
+   "retimed": {
+    "before": 462,
+    "after": 466
+   }
+  },
+  "cycle/car-full-cycle/van@delivered": {
+   "case": "cycle/car-full-cycle/van",
+   "way": "delivered",
+   "passed": false,
+   "score": 54,
+   "scoreV2": 53,
+   "frames": 476,
+   "takes": [
+    {
+     "passed": false,
+     "score": 54,
+     "scoreV2": 53,
+     "scores": {
+      "clearance": 22,
+      "selfClipping": 100,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 52,
+      "flow": 34,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 19,
+      "selfClipping": 100,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 52,
+      "flow": 34,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 5,
+      "warning": 9,
+      "note": 2
+     },
+     "clearance": [
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.07,
+       "startFrame": 150,
+       "endFrame": 162
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "sill",
+       "depthMetres": 0.069,
+       "startFrame": 289,
+       "endFrame": 307
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "step",
+       "depthMetres": 0.052,
+       "startFrame": 153,
+       "endFrame": 163
+      },
+      {
+       "part": "left-leg",
+       "obstacle": "step",
+       "depthMetres": 0.052,
+       "startFrame": 289,
+       "endFrame": 307
+      },
+      {
+       "part": "head",
+       "obstacle": "door-leaf",
+       "depthMetres": 0.047,
+       "startFrame": 309,
+       "endFrame": 313
+      },
+      {
+       "part": "right-arm",
+       "obstacle": "steering-wheel",
+       "depthMetres": 0.033,
+       "startFrame": 307,
+       "endFrame": 310
+      }
+     ],
+     "worst": [
+      "error clipping 291",
+      "error clipping 159",
+      "error joint_ankle 327"
+     ],
+     "handInDoor": {
+      "metres": 0.0244,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 370,
+      "framesOver": 1,
+      "over": [
+       [
+        370,
+        371
+       ]
+      ]
+     },
+     "handInThings": {
+      "metres": 0.0198,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 359,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.4
+     },
+     "stiffTorso": {
+      "seconds": 2.0,
+      "longest": 1.07
+     },
+     "grip": {
+      "errorMetres": 0.0078,
+      "driftMetres": 0.0078,
+      "turnsDegrees": 73.1,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        335,
+        369
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 34.0
+     }
+    }
+   ],
+   "cpuSeconds": 519.5,
+   "cpuSecondsPerSecond": 32.74,
+   "wallSeconds": 743.5,
+   "verdict": "not possible",
+   "rounds": 7,
+   "changes": [
+    "takes the left hand 0.17 m to the back at frame 121",
+    "puts the left foot 0.14 m away from the kit at frame 160",
+    "puts the left foot 0.13 m towards the kit at frame 291",
+    "puts the left foot 0.12 m away from the kit at frame 309",
+    "puts the left foot 0.12 m away from the kit at frame 149",
+    "raises the pelvis by 0.12 m at frame 150",
+    "turns the left knee out by 21 degrees at frame 302",
+    "moves the pelvis 0.10 m away from the kit at frame 150"
+   ],
+   "reason": "the left leg still goes 0.07 m into 'sill' at frame 157; the left leg still goes 0.07 m into 'sill' at frame 291; the left leg still goes 0.05 m into 'step' at frame 155; the left foot stays 0.02 m short of its place at frame 150",
+   "retimed": {
+    "before": 462,
+    "after": 476
+   }
+  },
+  "example/backflip-off-box@delivered": {
+   "case": "example/backflip-off-box",
+   "way": "delivered",
+   "passed": true,
+   "score": 86,
+   "scoreV2": 86,
+   "frames": 108,
+   "takes": [
+    {
+     "passed": true,
+     "score": 86,
+     "scoreV2": 86,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 72,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 72,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning single_frame_pop 64",
+      "warning single_frame_pop 64"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.0
+     },
+     "stiffTorso": {
+      "seconds": 0.3,
+      "longest": 0.1
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 0.0
+     }
+    }
+   ],
+   "cpuSeconds": 25.7,
+   "cpuSecondsPerSecond": 7.15,
+   "wallSeconds": 44.3
+  },
+  "example/backflip-off-box@once": {
+   "case": "example/backflip-off-box",
+   "way": "once",
+   "passed": true,
+   "score": 86,
+   "scoreV2": 86,
+   "frames": 108,
+   "takes": [
+    {
+     "passed": true,
+     "score": 86,
+     "scoreV2": 86,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 72,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 72,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning single_frame_pop 64",
+      "warning single_frame_pop 64"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.0
+     },
+     "stiffTorso": {
+      "seconds": 0.3,
+      "longest": 0.1
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 0.0
+     }
+    }
+   ],
+   "cpuSeconds": 22.4,
+   "cpuSecondsPerSecond": 6.22,
+   "wallSeconds": 29.8
+  },
+  "example/ball-behind-back-spear-throw@delivered": {
+   "case": "example/ball-behind-back-spear-throw",
+   "way": "delivered",
+   "passed": true,
+   "score": 86,
+   "scoreV2": 86,
+   "frames": 210,
+   "takes": [
+    {
+     "passed": true,
+     "score": 86,
+     "scoreV2": 86,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 72,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 72,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning moves_in_lockstep 11",
+      "warning moves_in_lockstep 71"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 4.9
+     },
+     "stiffTorso": {
+      "seconds": 0.0,
+      "longest": 0.0
+     },
+     "grip": {
+      "errorMetres": 0.0118,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 7.4
+     }
+    }
+   ],
+   "cpuSeconds": 50.3,
+   "cpuSecondsPerSecond": 7.19,
+   "wallSeconds": 80.4
+  },
+  "example/ball-behind-back-spear-throw@once": {
+   "case": "example/ball-behind-back-spear-throw",
+   "way": "once",
+   "passed": true,
+   "score": 91,
+   "scoreV2": 91,
+   "frames": 210,
+   "takes": [
+    {
+     "passed": true,
+     "score": 91,
+     "scoreV2": 91,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 85,
+      "flow": 85,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 85,
+      "flow": 85,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning joint_shoulderBack 143",
+      "warning moves_in_lockstep 11"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 4.9
+     },
+     "stiffTorso": {
+      "seconds": 0.07,
+      "longest": 0.07
+     },
+     "grip": {
+      "errorMetres": 0.0148,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 5.8
+     }
+    }
+   ],
+   "cpuSeconds": 20.9,
+   "cpuSecondsPerSecond": 2.99,
+   "wallSeconds": 28.3
+  },
+  "example/car-full-cycle-high@delivered": {
+   "case": "example/car-full-cycle-high",
+   "way": "delivered",
+   "passed": true,
+   "score": 88,
+   "scoreV2": 88,
+   "frames": 495,
+   "takes": [
+    {
+     "passed": true,
+     "score": 88,
+     "scoreV2": 88,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 77,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 77,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 3
+     },
+     "clearance": [],
+     "worst": [
+      "warning joint_ankle 350",
+      "warning close_shave 152",
+      "note joint_wrist 159"
+     ],
+     "handInDoor": {
+      "metres": 0.0082,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 107,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0196,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 386,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.7
+     },
+     "stiffTorso": {
+      "seconds": 1.4,
+      "longest": 0.6
+     },
+     "grip": {
+      "errorMetres": 0.0175,
+      "driftMetres": 0.0195,
+      "turnsDegrees": 29.9,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        372,
+        388
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 31.6
+     }
+    }
+   ],
+   "cpuSeconds": 207.9,
+   "cpuSecondsPerSecond": 12.6,
+   "wallSeconds": 315.4
+  },
+  "example/car-full-cycle-high@once": {
+   "case": "example/car-full-cycle-high",
+   "way": "once",
+   "passed": false,
+   "score": 88,
+   "scoreV2": 88,
+   "frames": 495,
+   "takes": [
+    {
+     "passed": false,
+     "score": 88,
+     "scoreV2": 88,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 77,
+      "flow": 81,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 77,
+      "flow": 81,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 4
+     },
+     "clearance": [],
+     "worst": [
+      "warning single_frame_pop 106",
+      "warning joint_ankle 350",
+      "note joint_wrist 171"
+     ],
+     "handInDoor": {
+      "metres": 0.0127,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 132,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0191,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 369,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.7
+     },
+     "stiffTorso": {
+      "seconds": 1.6,
+      "longest": 0.6
+     },
+     "grip": {
+      "errorMetres": 0.0252,
+      "driftMetres": 0.027,
+      "turnsDegrees": 30.2,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        119,
+        207
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 31.6
+     }
+    }
+   ],
+   "cpuSeconds": 48.6,
+   "cpuSecondsPerSecond": 2.95,
+   "wallSeconds": 69.1
+  },
+  "example/car-full-cycle-low@delivered": {
+   "case": "example/car-full-cycle-low",
+   "way": "delivered",
+   "passed": true,
+   "score": 64,
+   "scoreV2": 64,
+   "frames": 519,
+   "takes": [
+    {
+     "passed": true,
+     "score": 64,
+     "scoreV2": 64,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 55,
+      "grip": 72,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 44,
+      "flow": 90,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 55,
+      "grip": 72,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 44,
+      "flow": 90,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 1,
+      "warning": 12,
+      "note": 2
+     },
+     "clearance": [],
+     "worst": [
+      "error self_clipping 339",
+      "warning rises_behind_feet 352",
+      "warning never_looks 157"
+     ],
+     "handInDoor": {
+      "metres": 0.0169,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 94,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0054,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 212,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 14.2
+     },
+     "stiffTorso": {
+      "seconds": 1.33,
+      "longest": 0.33
+     },
+     "grip": {
+      "errorMetres": 0.0136,
+      "driftMetres": 0.0151,
+      "turnsDegrees": 27.3,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        163,
+        322
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 16.7
+     }
+    }
+   ],
+   "cpuSeconds": 204.3,
+   "cpuSecondsPerSecond": 11.81,
+   "wallSeconds": 305.8
+  },
+  "example/car-full-cycle-low@once": {
+   "case": "example/car-full-cycle-low",
+   "way": "once",
+   "passed": false,
+   "score": 65,
+   "scoreV2": 65,
+   "frames": 519,
+   "takes": [
+    {
+     "passed": false,
+     "score": 65,
+     "scoreV2": 65,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 55,
+      "grip": 72,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 42,
+      "flow": 95,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 55,
+      "grip": 72,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 42,
+      "flow": 95,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 1,
+      "warning": 11,
+      "note": 2
+     },
+     "clearance": [],
+     "worst": [
+      "error self_clipping 339",
+      "warning rises_behind_feet 352",
+      "warning never_looks 157"
+     ],
+     "handInDoor": {
+      "metres": 0.016,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 209,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0054,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 211,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 14.2
+     },
+     "stiffTorso": {
+      "seconds": 1.57,
+      "longest": 0.33
+     },
+     "grip": {
+      "errorMetres": 0.0206,
+      "driftMetres": 0.019,
+      "turnsDegrees": 28.3,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        163,
+        322
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 16.0
+     }
+    }
+   ],
+   "cpuSeconds": 48.0,
+   "cpuSecondsPerSecond": 2.78,
+   "wallSeconds": 67.0
+  },
+  "example/car-full-cycle@delivered": {
+   "case": "example/car-full-cycle",
+   "way": "delivered",
+   "passed": true,
+   "score": 97,
+   "scoreV2": 97,
+   "frames": 462,
+   "takes": [
+    {
+     "passed": true,
+     "score": 97,
+     "scoreV2": 97,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 3
+     },
+     "clearance": [],
+     "worst": [
+      "note joint_wristSide 187",
+      "note frozen_part 211",
+      "note close_shave 161"
+     ],
+     "handInDoor": {
+      "metres": 0.0084,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 307,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0199,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 336,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 10.8
+     },
+     "stiffTorso": {
+      "seconds": 1.73,
+      "longest": 0.6
+     },
+     "grip": {
+      "errorMetres": 0.0151,
+      "driftMetres": 0.0089,
+      "turnsDegrees": 40.1,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        323,
+        355
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 24.4
+     }
+    }
+   ],
+   "cpuSeconds": 172.8,
+   "cpuSecondsPerSecond": 11.22,
+   "wallSeconds": 263.9
+  },
+  "example/car-full-cycle@once": {
+   "case": "example/car-full-cycle",
+   "way": "once",
+   "passed": true,
+   "score": 97,
+   "scoreV2": 97,
+   "frames": 462,
+   "takes": [
+    {
+     "passed": true,
+     "score": 97,
+     "scoreV2": 97,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 3
+     },
+     "clearance": [],
+     "worst": [
+      "note joint_wristSide 187",
+      "note frozen_part 211",
+      "note close_shave 161"
+     ],
+     "handInDoor": {
+      "metres": 0.0115,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 85,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0199,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 337,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 10.8
+     },
+     "stiffTorso": {
+      "seconds": 1.67,
+      "longest": 0.6
+     },
+     "grip": {
+      "errorMetres": 0.0197,
+      "driftMetres": 0.0084,
+      "turnsDegrees": 40.1,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        323,
+        355
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 24.4
+     }
+    }
+   ],
+   "cpuSeconds": 47.3,
+   "cpuSecondsPerSecond": 3.07,
+   "wallSeconds": 66.9
+  },
+  "example/carry-crate-together@delivered": {
+   "case": "example/carry-crate-together",
+   "way": "delivered",
+   "passed": true,
+   "score": 93,
+   "scoreV2": 93,
+   "frames": 246,
+   "takes": [
+    {
+     "performer": "a",
+     "passed": true,
+     "score": 93,
+     "scoreV2": 93,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning stop_and_go 112"
+     ],
+     "handInThings": {
+      "metres": 0.0168,
+      "hand": "left",
+      "thing": "box",
+      "frame": 197,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.6
+     },
+     "stiffTorso": {
+      "seconds": 1.0,
+      "longest": 0.17
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        33,
+        198
+       ],
+       "object": "crate"
+      },
+      "wristDegreesPerFrame": 3.4
+     }
+    },
+    {
+     "performer": "b",
+     "passed": true,
+     "score": 93,
+     "scoreV2": 93,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning stop_and_go 112"
+     ],
+     "handInThings": {
+      "metres": 0.0161,
+      "hand": "left",
+      "thing": "box",
+      "frame": 197,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.3
+     },
+     "stiffTorso": {
+      "seconds": 0.93,
+      "longest": 0.17
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        36,
+        200
+       ],
+       "object": "crate"
+      },
+      "wristDegreesPerFrame": 3.6
+     }
+    }
+   ],
+   "cpuSeconds": 49.7,
+   "cpuSecondsPerSecond": 6.06,
+   "wallSeconds": 83.9
+  },
+  "example/carry-crate-together@once": {
+   "case": "example/carry-crate-together",
+   "way": "once",
+   "passed": true,
+   "score": 93,
+   "scoreV2": 93,
+   "frames": 246,
+   "takes": [
+    {
+     "performer": "a",
+     "passed": true,
+     "score": 93,
+     "scoreV2": 93,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning stop_and_go 112"
+     ],
+     "handInThings": {
+      "metres": 0.0168,
+      "hand": "left",
+      "thing": "box",
+      "frame": 197,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.6
+     },
+     "stiffTorso": {
+      "seconds": 1.0,
+      "longest": 0.17
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        33,
+        198
+       ],
+       "object": "crate"
+      },
+      "wristDegreesPerFrame": 3.4
+     }
+    },
+    {
+     "performer": "b",
+     "passed": true,
+     "score": 93,
+     "scoreV2": 93,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning stop_and_go 112"
+     ],
+     "handInThings": {
+      "metres": 0.0168,
+      "hand": "left",
+      "thing": "box",
+      "frame": 197,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.3
+     },
+     "stiffTorso": {
+      "seconds": 0.93,
+      "longest": 0.17
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        36,
+        200
+       ],
+       "object": "crate"
+      },
+      "wristDegreesPerFrame": 3.7
+     }
+    }
+   ],
+   "cpuSeconds": 29.2,
+   "cpuSecondsPerSecond": 3.56,
+   "wallSeconds": 43.0
+  },
+  "example/climb-through-window@delivered": {
+   "case": "example/climb-through-window",
+   "way": "delivered",
+   "passed": true,
+   "score": 100,
+   "scoreV2": 100,
+   "frames": 143,
+   "takes": [
+    {
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "handInThings": {
+      "metres": 0.0201,
+      "hand": "right",
+      "thing": "sill",
+      "frame": 16,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.2
+     },
+     "stiffTorso": {
+      "seconds": 0.13,
+      "longest": 0.13
+     },
+     "grip": {
+      "errorMetres": 0.0002,
+      "driftMetres": 0.0002,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 16.4
+     }
+    }
+   ],
+   "cpuSeconds": 18.1,
+   "cpuSecondsPerSecond": 3.79,
+   "wallSeconds": 40.5
+  },
+  "example/climb-through-window@once": {
+   "case": "example/climb-through-window",
+   "way": "once",
+   "passed": true,
+   "score": 100,
+   "scoreV2": 100,
+   "frames": 143,
+   "takes": [
+    {
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "handInThings": {
+      "metres": 0.0201,
+      "hand": "right",
+      "thing": "sill",
+      "frame": 16,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.2
+     },
+     "stiffTorso": {
+      "seconds": 0.13,
+      "longest": 0.13
+     },
+     "grip": {
+      "errorMetres": 0.0002,
+      "driftMetres": 0.0002,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 16.4
+     }
+    }
+   ],
+   "cpuSeconds": 17.3,
+   "cpuSecondsPerSecond": 3.63,
+   "wallSeconds": 27.8
+  },
+  "example/combat-roll-forward@delivered": {
+   "case": "example/combat-roll-forward",
+   "way": "delivered",
+   "passed": true,
+   "score": 84,
+   "scoreV2": 84,
+   "frames": 124,
+   "takes": [
+    {
+     "passed": true,
+     "score": 84,
+     "scoreV2": 84,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 72,
+      "flow": 85,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 72,
+      "flow": 85,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 3,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning joint_wrist 41",
+      "warning pose_jump 60",
+      "warning joint_wrist 44"
+     ],
+     "wrist": {
+      "framesBeyond": 12,
+      "left": 6,
+      "right": 6,
+      "degreesBeyond": 9.2,
+      "frame": 41,
+      "hand": "right",
+      "bend": "wrist",
+      "degrees": -81.2
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.6
+     },
+     "stiffTorso": {
+      "seconds": 0.1,
+      "longest": 0.07
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 26.1
+     }
+    }
+   ],
+   "cpuSeconds": 20.8,
+   "cpuSecondsPerSecond": 5.04,
+   "wallSeconds": 39.3
+  },
+  "example/combat-roll-forward@once": {
+   "case": "example/combat-roll-forward",
+   "way": "once",
+   "passed": true,
+   "score": 84,
+   "scoreV2": 84,
+   "frames": 124,
+   "takes": [
+    {
+     "passed": true,
+     "score": 84,
+     "scoreV2": 84,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 72,
+      "flow": 85,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 72,
+      "flow": 85,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 3,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning joint_wrist 41",
+      "warning pose_jump 60",
+      "warning joint_wrist 44"
+     ],
+     "wrist": {
+      "framesBeyond": 12,
+      "left": 6,
+      "right": 6,
+      "degreesBeyond": 9.2,
+      "frame": 41,
+      "hand": "right",
+      "bend": "wrist",
+      "degrees": -81.2
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.6
+     },
+     "stiffTorso": {
+      "seconds": 0.1,
+      "longest": 0.07
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 26.1
+     }
+    }
+   ],
+   "cpuSeconds": 17.7,
+   "cpuSecondsPerSecond": 4.29,
+   "wallSeconds": 30.1
+  },
+  "example/dance-two-eights@delivered": {
+   "case": "example/dance-two-eights",
+   "way": "delivered",
+   "passed": true,
+   "score": 61,
+   "scoreV2": 61,
+   "frames": 241,
+   "takes": [
+    {
+     "passed": true,
+     "score": 61,
+     "scoreV2": 61,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 72,
+      "flow": 31,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 72,
+      "flow": 31,
+      "eyes": null
+     },
+     "counts": {
+      "error": 2,
+      "warning": 4,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "error pose_jump 61",
+      "error pose_jump 188",
+      "warning joint_shoulderBack 47"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 9.6
+     },
+     "stiffTorso": {
+      "seconds": 0.0,
+      "longest": 0.0
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 12.1
+     }
+    }
+   ],
+   "cpuSeconds": 32.0,
+   "cpuSecondsPerSecond": 3.99,
+   "wallSeconds": 59.5
+  },
+  "example/dance-two-eights@once": {
+   "case": "example/dance-two-eights",
+   "way": "once",
+   "passed": true,
+   "score": 61,
+   "scoreV2": 61,
+   "frames": 241,
+   "takes": [
+    {
+     "passed": true,
+     "score": 61,
+     "scoreV2": 61,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 72,
+      "flow": 31,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 72,
+      "flow": 31,
+      "eyes": null
+     },
+     "counts": {
+      "error": 2,
+      "warning": 4,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "error pose_jump 61",
+      "error pose_jump 188",
+      "warning joint_shoulderBack 47"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 9.6
+     },
+     "stiffTorso": {
+      "seconds": 0.0,
+      "longest": 0.0
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 12.1
+     }
+    }
+   ],
+   "cpuSeconds": 26.1,
+   "cpuSecondsPerSecond": 3.25,
+   "wallSeconds": 39.4
+  },
+  "example/draw-sword-from-back@delivered": {
+   "case": "example/draw-sword-from-back",
+   "way": "delivered",
+   "passed": true,
+   "score": 92,
+   "scoreV2": 92,
+   "frames": 158,
+   "takes": [
+    {
+     "passed": true,
+     "score": 92,
+     "scoreV2": 92,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 2
+     },
+     "clearance": [],
+     "worst": [
+      "warning moves_in_lockstep 110",
+      "note close_shave 89",
+      "note unknown_handle 108"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.8
+     },
+     "stiffTorso": {
+      "seconds": 1.33,
+      "longest": 0.7
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 2.4
+     }
+    }
+   ],
+   "cpuSeconds": 17.4,
+   "cpuSecondsPerSecond": 3.3,
+   "wallSeconds": 34.2
+  },
+  "example/draw-sword-from-back@once": {
+   "case": "example/draw-sword-from-back",
+   "way": "once",
+   "passed": true,
+   "score": 92,
+   "scoreV2": 92,
+   "frames": 158,
+   "takes": [
+    {
+     "passed": true,
+     "score": 92,
+     "scoreV2": 92,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 85,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 2
+     },
+     "clearance": [],
+     "worst": [
+      "warning moves_in_lockstep 110",
+      "note close_shave 89",
+      "note unknown_handle 108"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.8
+     },
+     "stiffTorso": {
+      "seconds": 1.33,
+      "longest": 0.7
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 2.4
+     }
+    }
+   ],
+   "cpuSeconds": 15.3,
+   "cpuSecondsPerSecond": 2.91,
+   "wallSeconds": 24.0
+  },
+  "example/enter-driver-seat-car@delivered": {
+   "case": "example/enter-driver-seat-car",
+   "way": "delivered",
+   "passed": true,
+   "score": 98,
+   "scoreV2": 98,
+   "frames": 161,
+   "takes": [
+    {
+     "passed": true,
+     "score": 98,
+     "scoreV2": 98,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note close_shave 104"
+     ],
+     "handInDoor": {
+      "metres": 0.0064,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 27,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0191,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 46,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 3.2
+     },
+     "stiffTorso": {
+      "seconds": 0.3,
+      "longest": 0.3
+     },
+     "grip": {
+      "errorMetres": 0.0156,
+      "driftMetres": 0.0104,
+      "turnsDegrees": 38.5,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        77,
+        131
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 14.7
+     }
+    }
+   ],
+   "cpuSeconds": 78.4,
+   "cpuSecondsPerSecond": 14.61,
+   "wallSeconds": 127.5
+  },
+  "example/enter-driver-seat-car@once": {
+   "case": "example/enter-driver-seat-car",
+   "way": "once",
+   "passed": false,
+   "score": 98,
+   "scoreV2": 98,
+   "frames": 161,
+   "takes": [
+    {
+     "passed": false,
+     "score": 98,
+     "scoreV2": 98,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note close_shave 104"
+     ],
+     "handInDoor": {
+      "metres": 0.0114,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 27,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0192,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 46,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 3.2
+     },
+     "stiffTorso": {
+      "seconds": 0.3,
+      "longest": 0.3
+     },
+     "grip": {
+      "errorMetres": 0.0249,
+      "driftMetres": 0.0099,
+      "turnsDegrees": 38.5,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        77,
+        131
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 14.9
+     }
+    }
+   ],
+   "cpuSeconds": 25.0,
+   "cpuSecondsPerSecond": 4.66,
+   "wallSeconds": 38.6
+  },
+  "example/enter-high-car-climb-in@delivered": {
+   "case": "example/enter-high-car-climb-in",
+   "way": "delivered",
+   "passed": true,
+   "score": 91,
+   "scoreV2": 91,
+   "frames": 179,
+   "takes": [
+    {
+     "passed": true,
+     "score": 91,
+     "scoreV2": 91,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 90,
+      "flow": 85,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 90,
+      "flow": 85,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 2
+     },
+     "clearance": [],
+     "worst": [
+      "warning single_frame_pop 48",
+      "warning close_shave 94",
+      "note joint_wrist 106"
+     ],
+     "handInDoor": {
+      "metres": 0.0079,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 30,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.019,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 44,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.3
+     },
+     "stiffTorso": {
+      "seconds": 0.43,
+      "longest": 0.3
+     },
+     "grip": {
+      "errorMetres": 0.0131,
+      "driftMetres": 0.0151,
+      "turnsDegrees": 27.4,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        61,
+        149
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 32.0
+     }
+    }
+   ],
+   "cpuSeconds": 98.3,
+   "cpuSecondsPerSecond": 16.47,
+   "wallSeconds": 157.2
+  },
+  "example/enter-high-car-climb-in@once": {
+   "case": "example/enter-high-car-climb-in",
+   "way": "once",
+   "passed": true,
+   "score": 92,
+   "scoreV2": 92,
+   "frames": 179,
+   "takes": [
+    {
+     "passed": true,
+     "score": 92,
+     "scoreV2": 92,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 90,
+      "flow": 85,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 90,
+      "flow": 85,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 3
+     },
+     "clearance": [],
+     "worst": [
+      "warning single_frame_pop 48",
+      "note joint_wrist 106",
+      "note joint_wristSide 78"
+     ],
+     "handInDoor": {
+      "metres": 0.0126,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 74,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.019,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 44,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.3
+     },
+     "stiffTorso": {
+      "seconds": 0.43,
+      "longest": 0.3
+     },
+     "grip": {
+      "errorMetres": 0.0132,
+      "driftMetres": 0.0152,
+      "turnsDegrees": 29.9,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        61,
+        149
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 32.0
+     }
+    }
+   ],
+   "cpuSeconds": 25.9,
+   "cpuSecondsPerSecond": 4.34,
+   "wallSeconds": 37.8
+  },
+  "example/enter-low-car-sit-first@delivered": {
+   "case": "example/enter-low-car-sit-first",
+   "way": "delivered",
+   "passed": true,
+   "score": 75,
+   "scoreV2": 75,
+   "frames": 193,
+   "takes": [
+    {
+     "passed": true,
+     "score": 75,
+     "scoreV2": 75,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 58,
+      "flow": 100,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 58,
+      "flow": 100,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 0,
+      "warning": 8,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning never_looks 99",
+      "warning self_clipping 40",
+      "warning mechanism 159"
+     ],
+     "handInDoor": {
+      "metres": 0.0169,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 36,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0054,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 154,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 3.5
+     },
+     "stiffTorso": {
+      "seconds": 0.33,
+      "longest": 0.27
+     },
+     "grip": {
+      "errorMetres": 0.0121,
+      "driftMetres": 0.0112,
+      "turnsDegrees": 25.8,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        118,
+        164
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 9.2
+     }
+    }
+   ],
+   "cpuSeconds": 105.9,
+   "cpuSecondsPerSecond": 16.46,
+   "wallSeconds": 167.3
+  },
+  "example/enter-low-car-sit-first@once": {
+   "case": "example/enter-low-car-sit-first",
+   "way": "once",
+   "passed": false,
+   "score": 75,
+   "scoreV2": 75,
+   "frames": 193,
+   "takes": [
+    {
+     "passed": false,
+     "score": 75,
+     "scoreV2": 75,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 58,
+      "flow": 100,
+      "eyes": 85
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 85,
+      "grip": 85,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 58,
+      "flow": 100,
+      "eyes": 85
+     },
+     "counts": {
+      "error": 0,
+      "warning": 8,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning never_looks 99",
+      "warning self_clipping 40",
+      "warning mechanism 159"
+     ],
+     "handInDoor": {
+      "metres": 0.0172,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 36,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0054,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 154,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 3.5
+     },
+     "stiffTorso": {
+      "seconds": 0.57,
+      "longest": 0.27
+     },
+     "grip": {
+      "errorMetres": 0.0249,
+      "driftMetres": 0.0112,
+      "turnsDegrees": 25.8,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        118,
+        164
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 11.8
+     }
+    }
+   ],
+   "cpuSeconds": 27.8,
+   "cpuSecondsPerSecond": 4.32,
+   "wallSeconds": 37.4
+  },
+  "example/enter-tight-gap@delivered": {
+   "case": "example/enter-tight-gap",
+   "way": "delivered",
+   "passed": true,
+   "score": 100,
+   "scoreV2": 100,
+   "frames": 161,
+   "takes": [
+    {
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "handInDoor": {
+      "metres": 0.004,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 29,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0198,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 47,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 2.4
+     },
+     "stiffTorso": {
+      "seconds": 0.3,
+      "longest": 0.3
+     },
+     "grip": {
+      "errorMetres": 0.0105,
+      "driftMetres": 0.0152,
+      "turnsDegrees": 28.9,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        77,
+        131
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 18.2
+     }
+    }
+   ],
+   "cpuSeconds": 97.6,
+   "cpuSecondsPerSecond": 18.18,
+   "wallSeconds": 155.8
+  },
+  "example/enter-tight-gap@once": {
+   "case": "example/enter-tight-gap",
+   "way": "once",
+   "passed": false,
+   "score": 93,
+   "scoreV2": 93,
+   "frames": 161,
+   "takes": [
+    {
+     "passed": false,
+     "score": 93,
+     "scoreV2": 93,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 0
+     },
+     "clearance": [
+      {
+       "part": "head",
+       "obstacle": "door-frame-top",
+       "depthMetres": 0.024,
+       "startFrame": 73,
+       "endFrame": 75
+      },
+      {
+       "part": "head",
+       "obstacle": "door-frame-front",
+       "depthMetres": 0.023,
+       "startFrame": 73,
+       "endFrame": 75
+      }
+     ],
+     "worst": [
+      "warning clipping 73"
+     ],
+     "handInDoor": {
+      "metres": 0.0051,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 16,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0199,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 47,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 2.4
+     },
+     "stiffTorso": {
+      "seconds": 0.3,
+      "longest": 0.3
+     },
+     "grip": {
+      "errorMetres": 0.0223,
+      "driftMetres": 0.0183,
+      "turnsDegrees": 28.2,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        77,
+        131
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 18.4
+     }
+    }
+   ],
+   "cpuSeconds": 25.8,
+   "cpuSecondsPerSecond": 4.81,
+   "wallSeconds": 36.8
+  },
+  "example/exit-driver-seat-car@delivered": {
+   "case": "example/exit-driver-seat-car",
+   "way": "delivered",
+   "passed": true,
+   "score": 98,
+   "scoreV2": 98,
+   "frames": 240,
+   "takes": [
+    {
+     "passed": true,
+     "score": 98,
+     "scoreV2": 98,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note close_shave 41"
+     ],
+     "handInDoor": {
+      "metres": 0.0082,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 85,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0198,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 119,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 5.7
+     },
+     "stiffTorso": {
+      "seconds": 0.73,
+      "longest": 0.23
+     },
+     "grip": {
+      "errorMetres": 0.0036,
+      "driftMetres": 0.0077,
+      "turnsDegrees": 40.2,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        101,
+        133
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 24.5
+     }
+    }
+   ],
+   "cpuSeconds": 40.9,
+   "cpuSecondsPerSecond": 5.11,
+   "wallSeconds": 74.0
+  },
+  "example/exit-driver-seat-car@once": {
+   "case": "example/exit-driver-seat-car",
+   "way": "once",
+   "passed": true,
+   "score": 98,
+   "scoreV2": 98,
+   "frames": 240,
+   "takes": [
+    {
+     "passed": true,
+     "score": 98,
+     "scoreV2": 98,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note close_shave 41"
+     ],
+     "handInDoor": {
+      "metres": 0.0082,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 85,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0198,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 119,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 5.7
+     },
+     "stiffTorso": {
+      "seconds": 0.73,
+      "longest": 0.23
+     },
+     "grip": {
+      "errorMetres": 0.0036,
+      "driftMetres": 0.0077,
+      "turnsDegrees": 40.2,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        101,
+        133
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 24.5
+     }
+    }
+   ],
+   "cpuSeconds": 30.9,
+   "cpuSecondsPerSecond": 3.86,
+   "wallSeconds": 46.6
+  },
+  "example/exit-high-car-climb-down@delivered": {
+   "case": "example/exit-high-car-climb-down",
+   "way": "delivered",
+   "passed": true,
+   "score": 92,
+   "scoreV2": 92,
+   "frames": 255,
+   "takes": [
+    {
+     "passed": true,
+     "score": 92,
+     "scoreV2": 92,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 85,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 85,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning mechanism 147",
+      "warning joint_ankle 110",
+      "note close_shave 92"
+     ],
+     "handInDoor": {
+      "metres": 0.0147,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 39,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0195,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 129,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 4.4
+     },
+     "stiffTorso": {
+      "seconds": 0.4,
+      "longest": 0.2
+     },
+     "grip": {
+      "errorMetres": 0.0046,
+      "driftMetres": 0.0062,
+      "turnsDegrees": 35.5,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        30,
+        47
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 14.9
+     }
+    }
+   ],
+   "cpuSeconds": 40.0,
+   "cpuSecondsPerSecond": 4.7,
+   "wallSeconds": 69.8
+  },
+  "example/exit-high-car-climb-down@once": {
+   "case": "example/exit-high-car-climb-down",
+   "way": "once",
+   "passed": true,
+   "score": 92,
+   "scoreV2": 92,
+   "frames": 255,
+   "takes": [
+    {
+     "passed": true,
+     "score": 92,
+     "scoreV2": 92,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 85,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 85,
+      "effort": 100,
+      "support": 100,
+      "joints": 85,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning mechanism 147",
+      "warning joint_ankle 110",
+      "note close_shave 92"
+     ],
+     "handInDoor": {
+      "metres": 0.0147,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 39,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0195,
+      "hand": "left",
+      "thing": "door-frame",
+      "frame": 129,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 4.4
+     },
+     "stiffTorso": {
+      "seconds": 0.4,
+      "longest": 0.2
+     },
+     "grip": {
+      "errorMetres": 0.0046,
+      "driftMetres": 0.0062,
+      "turnsDegrees": 35.5,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        30,
+        47
+       ],
+       "object": "door"
+      },
+      "wristDegreesPerFrame": 14.9
+     }
+    }
+   ],
+   "cpuSeconds": 30.6,
+   "cpuSecondsPerSecond": 3.6,
+   "wallSeconds": 51.3
+  },
+  "example/exit-low-car-both-feet@delivered": {
+   "case": "example/exit-low-car-both-feet",
+   "way": "delivered",
+   "passed": true,
+   "score": 77,
+   "scoreV2": 77,
+   "frames": 264,
+   "takes": [
+    {
+     "passed": true,
+     "score": 77,
+     "scoreV2": 77,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 65,
+      "grip": 85,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 72,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 65,
+      "grip": 85,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 72,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 1,
+      "warning": 6,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "error self_clipping 84",
+      "warning rises_behind_feet 97",
+      "warning joint_ankle 49"
+     ],
+     "handInDoor": {
+      "metres": 0.0023,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 158,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0045,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 79,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 8.7
+     },
+     "stiffTorso": {
+      "seconds": 0.7,
+      "longest": 0.37
+     },
+     "grip": {
+      "errorMetres": 0.0117,
+      "driftMetres": 0.0154,
+      "turnsDegrees": 32.8,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        0,
+        67
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 19.1
+     }
+    }
+   ],
+   "cpuSeconds": 73.1,
+   "cpuSecondsPerSecond": 8.31,
+   "wallSeconds": 113.7
+  },
+  "example/exit-low-car-both-feet@once": {
+   "case": "example/exit-low-car-both-feet",
+   "way": "once",
+   "passed": true,
+   "score": 77,
+   "scoreV2": 77,
+   "frames": 264,
+   "takes": [
+    {
+     "passed": true,
+     "score": 77,
+     "scoreV2": 77,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 65,
+      "grip": 85,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 72,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 65,
+      "grip": 85,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 72,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 1,
+      "warning": 6,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "error self_clipping 84",
+      "warning rises_behind_feet 97",
+      "warning joint_ankle 49"
+     ],
+     "handInDoor": {
+      "metres": 0.002,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 81,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0045,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 79,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 8.7
+     },
+     "stiffTorso": {
+      "seconds": 0.7,
+      "longest": 0.37
+     },
+     "grip": {
+      "errorMetres": 0.0116,
+      "driftMetres": 0.0167,
+      "turnsDegrees": 32.8,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        0,
+        67
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 19.1
+     }
+    }
+   ],
+   "cpuSeconds": 30.3,
+   "cpuSecondsPerSecond": 3.44,
+   "wallSeconds": 49.0
+  },
+  "example/get-on-bicycle@delivered": {
+   "case": "example/get-on-bicycle",
+   "way": "delivered",
+   "passed": true,
+   "score": 91,
+   "scoreV2": 91,
+   "frames": 112,
+   "takes": [
+    {
+     "passed": true,
+     "score": 91,
+     "scoreV2": 91,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 81,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 81,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning joint_ankle 47",
+      "note joint_wristSide 67"
+     ],
+     "handInThings": {
+      "metres": 0.0149,
+      "hand": "left",
+      "thing": "bar",
+      "frame": 107,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.0
+     },
+     "stiffTorso": {
+      "seconds": 0.03,
+      "longest": 0.03
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 6.7
+     }
+    }
+   ],
+   "cpuSeconds": 14.9,
+   "cpuSecondsPerSecond": 4.0,
+   "wallSeconds": 31.0
+  },
+  "example/get-on-bicycle@once": {
+   "case": "example/get-on-bicycle",
+   "way": "once",
+   "passed": true,
+   "score": 91,
+   "scoreV2": 91,
+   "frames": 112,
+   "takes": [
+    {
+     "passed": true,
+     "score": 91,
+     "scoreV2": 91,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 81,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 81,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning joint_ankle 47",
+      "note joint_wristSide 67"
+     ],
+     "handInThings": {
+      "metres": 0.0149,
+      "hand": "left",
+      "thing": "bar",
+      "frame": 107,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.0
+     },
+     "stiffTorso": {
+      "seconds": 0.03,
+      "longest": 0.03
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 6.7
+     }
+    }
+   ],
+   "cpuSeconds": 14.8,
+   "cpuSecondsPerSecond": 3.96,
+   "wallSeconds": 21.6
+  },
+  "example/handshake-pass-cup@delivered": {
+   "case": "example/handshake-pass-cup",
+   "way": "delivered",
+   "passed": true,
+   "score": 98,
+   "scoreV2": 98,
+   "frames": 220,
+   "takes": [
+    {
+     "performer": "a",
+     "passed": true,
+     "score": 98,
+     "scoreV2": 98,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note unknown_handle 141"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 2.3
+     },
+     "stiffTorso": {
+      "seconds": 0.63,
+      "longest": 0.43
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 5.6,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        138,
+        145
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 6.1
+     }
+    },
+    {
+     "performer": "b",
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.8
+     },
+     "stiffTorso": {
+      "seconds": 0.33,
+      "longest": 0.17
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 11.9,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        130,
+        145
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 6.0
+     }
+    }
+   ],
+   "cpuSeconds": 36.7,
+   "cpuSecondsPerSecond": 5.01,
+   "wallSeconds": 60.5
+  },
+  "example/handshake-pass-cup@once": {
+   "case": "example/handshake-pass-cup",
+   "way": "once",
+   "passed": true,
+   "score": 98,
+   "scoreV2": 98,
+   "frames": 220,
+   "takes": [
+    {
+     "performer": "a",
+     "passed": true,
+     "score": 98,
+     "scoreV2": 98,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note unknown_handle 141"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 2.3
+     },
+     "stiffTorso": {
+      "seconds": 0.63,
+      "longest": 0.43
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 5.6,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        138,
+        145
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 6.1
+     }
+    },
+    {
+     "performer": "b",
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.8
+     },
+     "stiffTorso": {
+      "seconds": 0.33,
+      "longest": 0.17
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 11.9,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        130,
+        145
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 6.0
+     }
+    }
+   ],
+   "cpuSeconds": 34.1,
+   "cpuSecondsPerSecond": 4.66,
+   "wallSeconds": 54.6
+  },
+  "example/present-three-things@delivered": {
+   "case": "example/present-three-things",
+   "way": "delivered",
+   "passed": true,
+   "score": 92,
+   "scoreV2": 92,
+   "frames": 210,
+   "takes": [
+    {
+     "passed": true,
+     "score": 92,
+     "scoreV2": 92,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 85,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 85,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning stop_and_go 103",
+      "note joint_forearm 49"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.0
+     },
+     "stiffTorso": {
+      "seconds": 1.17,
+      "longest": 0.3
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 2.9
+     }
+    }
+   ],
+   "cpuSeconds": 18.3,
+   "cpuSecondsPerSecond": 2.61,
+   "wallSeconds": 33.4
+  },
+  "example/present-three-things@once": {
+   "case": "example/present-three-things",
+   "way": "once",
+   "passed": true,
+   "score": 92,
+   "scoreV2": 92,
+   "frames": 210,
+   "takes": [
+    {
+     "passed": true,
+     "score": 92,
+     "scoreV2": 92,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 85,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 85,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning stop_and_go 103",
+      "note joint_forearm 49"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.0
+     },
+     "stiffTorso": {
+      "seconds": 1.17,
+      "longest": 0.3
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 2.9
+     }
+    }
+   ],
+   "cpuSeconds": 17.5,
+   "cpuSecondsPerSecond": 2.49,
+   "wallSeconds": 29.6
+  },
+  "example/pull-up-from-bench@delivered": {
+   "case": "example/pull-up-from-bench",
+   "way": "delivered",
+   "passed": true,
+   "score": 98,
+   "scoreV2": 98,
+   "frames": 135,
+   "takes": [
+    {
+     "performer": "a",
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.1
+     },
+     "stiffTorso": {
+      "seconds": 0.47,
+      "longest": 0.27
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 16.8,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        80,
+        98
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 10.8
+     }
+    },
+    {
+     "performer": "b",
+     "passed": true,
+     "score": 98,
+     "scoreV2": 98,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note joint_forearm 50"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.8
+     },
+     "stiffTorso": {
+      "seconds": 0.77,
+      "longest": 0.27
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 107.1,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        0,
+        135
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 8.9
+     }
+    }
+   ],
+   "cpuSeconds": 24.1,
+   "cpuSecondsPerSecond": 5.35,
+   "wallSeconds": 40.0
+  },
+  "example/pull-up-from-bench@once": {
+   "case": "example/pull-up-from-bench",
+   "way": "once",
+   "passed": true,
+   "score": 98,
+   "scoreV2": 98,
+   "frames": 135,
+   "takes": [
+    {
+     "performer": "a",
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.1
+     },
+     "stiffTorso": {
+      "seconds": 0.47,
+      "longest": 0.27
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 16.8,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        80,
+        98
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 10.8
+     }
+    },
+    {
+     "performer": "b",
+     "passed": true,
+     "score": 98,
+     "scoreV2": 98,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note joint_forearm 50"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.8
+     },
+     "stiffTorso": {
+      "seconds": 0.77,
+      "longest": 0.27
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 107.1,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        0,
+        135
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 8.9
+     }
+    }
+   ],
+   "cpuSeconds": 22.4,
+   "cpuSecondsPerSecond": 4.98,
+   "wallSeconds": 31.8
+  },
+  "example/read-bad-news@delivered": {
+   "case": "example/read-bad-news",
+   "way": "delivered",
+   "passed": true,
+   "score": 91,
+   "scoreV2": 91,
+   "frames": 360,
+   "takes": [
+    {
+     "passed": true,
+     "score": 91,
+     "scoreV2": 91,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 81,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 81,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning moves_in_lockstep 316",
+      "note frozen_part 322"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.0
+     },
+     "stiffTorso": {
+      "seconds": 1.03,
+      "longest": 0.97
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 3.2
+     }
+    }
+   ],
+   "cpuSeconds": 30.8,
+   "cpuSecondsPerSecond": 2.57,
+   "wallSeconds": 48.4
+  },
+  "example/read-bad-news@once": {
+   "case": "example/read-bad-news",
+   "way": "once",
+   "passed": true,
+   "score": 91,
+   "scoreV2": 91,
+   "frames": 360,
+   "takes": [
+    {
+     "passed": true,
+     "score": 91,
+     "scoreV2": 91,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 81,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 81,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 1,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "warning moves_in_lockstep 316",
+      "note frozen_part 322"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.0
+     },
+     "stiffTorso": {
+      "seconds": 1.03,
+      "longest": 0.97
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 3.2
+     }
+    }
+   ],
+   "cpuSeconds": 24.3,
+   "cpuSecondsPerSecond": 2.03,
+   "wallSeconds": 33.6
+  },
+  "example/ride-together@delivered": {
+   "case": "example/ride-together",
+   "way": "delivered",
+   "passed": true,
+   "score": 74,
+   "scoreV2": 74,
+   "frames": 524,
+   "takes": [
+    {
+     "performer": "driver",
+     "passed": true,
+     "score": 74,
+     "scoreV2": 74,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 45,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 45,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 4,
+      "note": 5
+     },
+     "clearance": [],
+     "worst": [
+      "warning frozen_part 483",
+      "warning frozen_part 423",
+      "note joint_wristSide 210"
+     ],
+     "handInDoor": {
+      "metres": 0.0118,
+      "hand": "left",
+      "thing": "left-door-leaf",
+      "frame": 429,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0196,
+      "hand": "left",
+      "thing": "left-door-frame",
+      "frame": 403,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 9.4
+     },
+     "stiffTorso": {
+      "seconds": 3.77,
+      "longest": 2.43
+     },
+     "grip": {
+      "errorMetres": 0.008,
+      "driftMetres": 0.0119,
+      "turnsDegrees": 40.0,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        380,
+        412
+       ],
+       "object": "left-door"
+      },
+      "wristDegreesPerFrame": 22.8
+     }
+    },
+    {
+     "performer": "passenger",
+     "passed": true,
+     "score": 83,
+     "scoreV2": 83,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 65,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 65,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 3
+     },
+     "clearance": [],
+     "worst": [
+      "warning frozen_part 478",
+      "warning frozen_part 416",
+      "note close_shave 208"
+     ],
+     "handInDoor": {
+      "metres": 0.0126,
+      "hand": "right",
+      "thing": "right-door-leaf",
+      "frame": 158,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0196,
+      "hand": "right",
+      "thing": "right-door-frame",
+      "frame": 385,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.4
+     },
+     "stiffTorso": {
+      "seconds": 4.1,
+      "longest": 2.67
+     },
+     "grip": {
+      "errorMetres": 0.0105,
+      "driftMetres": 0.0136,
+      "turnsDegrees": 40.1,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        369,
+        400
+       ],
+       "object": "right-door"
+      },
+      "wristDegreesPerFrame": 25.4
+     }
+    }
+   ],
+   "cpuSeconds": 102.4,
+   "cpuSecondsPerSecond": 5.86,
+   "wallSeconds": 181.8
+  },
+  "example/ride-together@once": {
+   "case": "example/ride-together",
+   "way": "once",
+   "passed": true,
+   "score": 74,
+   "scoreV2": 74,
+   "frames": 524,
+   "takes": [
+    {
+     "performer": "driver",
+     "passed": true,
+     "score": 74,
+     "scoreV2": 74,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 45,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 95,
+      "flow": 45,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 4,
+      "note": 5
+     },
+     "clearance": [],
+     "worst": [
+      "warning frozen_part 483",
+      "warning frozen_part 423",
+      "note joint_wristSide 210"
+     ],
+     "handInDoor": {
+      "metres": 0.0118,
+      "hand": "left",
+      "thing": "left-door-leaf",
+      "frame": 429,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0196,
+      "hand": "left",
+      "thing": "left-door-frame",
+      "frame": 403,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 9.4
+     },
+     "stiffTorso": {
+      "seconds": 3.77,
+      "longest": 2.43
+     },
+     "grip": {
+      "errorMetres": 0.008,
+      "driftMetres": 0.0119,
+      "turnsDegrees": 40.0,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        380,
+        412
+       ],
+       "object": "left-door"
+      },
+      "wristDegreesPerFrame": 22.8
+     }
+    },
+    {
+     "performer": "passenger",
+     "passed": true,
+     "score": 83,
+     "scoreV2": 83,
+     "scores": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 65,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 95,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 65,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 3
+     },
+     "clearance": [],
+     "worst": [
+      "warning frozen_part 478",
+      "warning frozen_part 416",
+      "note close_shave 208"
+     ],
+     "handInDoor": {
+      "metres": 0.0126,
+      "hand": "right",
+      "thing": "right-door-leaf",
+      "frame": 158,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0196,
+      "hand": "right",
+      "thing": "right-door-frame",
+      "frame": 385,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 7.4
+     },
+     "stiffTorso": {
+      "seconds": 4.1,
+      "longest": 2.67
+     },
+     "grip": {
+      "errorMetres": 0.0105,
+      "driftMetres": 0.0136,
+      "turnsDegrees": 40.1,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        369,
+        400
+       ],
+       "object": "right-door"
+      },
+      "wristDegreesPerFrame": 25.4
+     }
+    }
+   ],
+   "cpuSeconds": 101.5,
+   "cpuSecondsPerSecond": 5.81,
+   "wallSeconds": 150.5
+  },
+  "example/slip-hook-stagger@delivered": {
+   "case": "example/slip-hook-stagger",
+   "way": "delivered",
+   "passed": true,
+   "score": 69,
+   "scoreV2": 69,
+   "frames": 104,
+   "takes": [
+    {
+     "performer": "a",
+     "passed": true,
+     "score": 86,
+     "scoreV2": 86,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 72,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 72,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning moves_in_lockstep 5",
+      "warning moves_in_lockstep 74"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.6
+     },
+     "stiffTorso": {
+      "seconds": 0.2,
+      "longest": 0.2
+     },
+     "grip": {
+      "errorMetres": 0.0059,
+      "driftMetres": 0.0,
+      "turnsDegrees": 20.2,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        19,
+        29
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 0.4
+     }
+    },
+    {
+     "performer": "b",
+     "passed": true,
+     "score": 69,
+     "scoreV2": 69,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 65,
+      "joints": 100,
+      "flow": 42,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 65,
+      "joints": 100,
+      "flow": 42,
+      "eyes": null
+     },
+     "counts": {
+      "error": 2,
+      "warning": 2,
+      "note": 2
+     },
+     "clearance": [],
+     "worst": [
+      "error off_balance 62",
+      "error pose_jump 32",
+      "warning frozen_part 52"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.8
+     },
+     "stiffTorso": {
+      "seconds": 0.77,
+      "longest": 0.6
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 14.3,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        29,
+        32
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 0.0
+     }
+    }
+   ],
+   "cpuSeconds": 64.4,
+   "cpuSecondsPerSecond": 18.57,
+   "wallSeconds": 92.6
+  },
+  "example/slip-hook-stagger@once": {
+   "case": "example/slip-hook-stagger",
+   "way": "once",
+   "passed": true,
+   "score": 80,
+   "scoreV2": 80,
+   "frames": 104,
+   "takes": [
+    {
+     "performer": "a",
+     "passed": true,
+     "score": 86,
+     "scoreV2": 86,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 72,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": 100,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 72,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 2,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "warning moves_in_lockstep 5",
+      "warning moves_in_lockstep 74"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.6
+     },
+     "stiffTorso": {
+      "seconds": 0.2,
+      "longest": 0.2
+     },
+     "grip": {
+      "errorMetres": 0.0059,
+      "driftMetres": 0.0,
+      "turnsDegrees": 20.2,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        19,
+        29
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 0.4
+     }
+    },
+    {
+     "performer": "b",
+     "passed": true,
+     "score": 80,
+     "scoreV2": 80,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 65,
+      "joints": 100,
+      "flow": 65,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": 100,
+      "effort": 100,
+      "support": 65,
+      "joints": 100,
+      "flow": 65,
+      "eyes": null
+     },
+     "counts": {
+      "error": 2,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [
+      "error off_balance 62",
+      "error pose_jump 32"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.8
+     },
+     "stiffTorso": {
+      "seconds": 0.33,
+      "longest": 0.17
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 14.5,
+      "turnsIn": {
+       "joint": "left-hand",
+       "frames": [
+        29,
+        32
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 5.0
+     }
+    }
+   ],
+   "cpuSeconds": 29.0,
+   "cpuSecondsPerSecond": 8.37,
+   "wallSeconds": 41.3
+  },
+  "example/sword-combo-three-hits@delivered": {
+   "case": "example/sword-combo-three-hits",
+   "way": "delivered",
+   "passed": true,
+   "score": 98,
+   "scoreV2": 98,
+   "frames": 128,
+   "takes": [
+    {
+     "passed": true,
+     "score": 98,
+     "scoreV2": 98,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note unknown_handle 21"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.7
+     },
+     "stiffTorso": {
+      "seconds": 0.0,
+      "longest": 0.0
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 20.8
+     }
+    }
+   ],
+   "cpuSeconds": 25.7,
+   "cpuSecondsPerSecond": 6.02,
+   "wallSeconds": 41.1
+  },
+  "example/sword-combo-three-hits@once": {
+   "case": "example/sword-combo-three-hits",
+   "way": "once",
+   "passed": true,
+   "score": 98,
+   "scoreV2": 98,
+   "frames": 128,
+   "takes": [
+    {
+     "passed": true,
+     "score": 98,
+     "scoreV2": 98,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 95,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note unknown_handle 21"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 1.7
+     },
+     "stiffTorso": {
+      "seconds": 0.0,
+      "longest": 0.0
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 20.8
+     }
+    }
+   ],
+   "cpuSeconds": 22.0,
+   "cpuSecondsPerSecond": 5.15,
+   "wallSeconds": 36.5
+  },
+  "example/turn-with-cape@delivered": {
+   "case": "example/turn-with-cape",
+   "way": "delivered",
+   "passed": true,
+   "score": 97,
+   "scoreV2": 97,
+   "frames": 90,
+   "takes": [
+    {
+     "passed": true,
+     "score": 97,
+     "scoreV2": 97,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 95,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 95,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note frozen_part 72"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 2.5
+     },
+     "stiffTorso": {
+      "seconds": 0.63,
+      "longest": 0.63
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 1.0
+     }
+    }
+   ],
+   "cpuSeconds": 18.2,
+   "cpuSecondsPerSecond": 6.08,
+   "wallSeconds": 32.5
+  },
+  "example/turn-with-cape@once": {
+   "case": "example/turn-with-cape",
+   "way": "once",
+   "passed": true,
+   "score": 97,
+   "scoreV2": 97,
+   "frames": 90,
+   "takes": [
+    {
+     "passed": true,
+     "score": 97,
+     "scoreV2": 97,
+     "scores": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 95,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": null,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 95,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "note frozen_part 72"
+     ],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 2.5
+     },
+     "stiffTorso": {
+      "seconds": 0.63,
+      "longest": 0.63
+     },
+     "grip": {
+      "errorMetres": 0.0,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 1.0
+     }
+    }
+   ],
+   "cpuSeconds": 17.7,
+   "cpuSecondsPerSecond": 5.89,
+   "wallSeconds": 32.1
+  }
+ }
+}
