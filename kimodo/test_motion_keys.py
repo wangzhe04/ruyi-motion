@@ -242,18 +242,38 @@ class GeometryTests(KeyTests):
             with self.subTest(name):
                 self.assertLess(step(found), 1.6*step(held))
                 self.assertTrue(-72 < flex.min() and flex.max() < 85 and -50 < aside.min() and aside.max() < 40, (flex, aside))
+        # The hand by itself is bent both ways at once, so far that a person can only just do it. That is no leave to go beyond the limits elsewhere.
+        for asked in ((80., 25.), (80., -35.), (-70., 25.), (-70., -35.), (95., -20.)):
+            spare = .6 if asked[0] > 85 else 0.
+            low, high = [min(v, end)-spare for v, end in zip(asked, (-72, -50))], [max(v, end)+spare for v, end in zip(asked, (85, 40))]
+            natural = solver.wrist_bend(side, *asked).reshape(3, 3) @ relaxed
+            np.testing.assert_allclose([v[0] for v in solver.bent(side, natural[None], along[None], straight)], asked, atol=1.)
+            for k in range(24):
+                axis = rng.normal(size=3)
+                turns = Rotation.from_rotvec(np.radians(np.linspace(0, 100, frames))[:, None]*axis/np.linalg.norm(axis)).as_matrix()
+                held = natural @ turns
+                if (np.einsum("nji,j->ni", held, along) @ straight).min() < -.6:
+                    continue
+                found = solver.Solver.spared(body, side, np.tile(natural, (frames, 1, 1)), held, np.tile(along, (frames, 1)))
+                flex, aside = solver.bent(side, found, np.tile(along, (frames, 1)), straight)
+                with self.subTest(asked=asked, way=k):
+                    np.testing.assert_allclose(found[0], natural, atol=1e-6)
+                    self.assertLess(step(found), 2.8*step(held))
+                    self.assertTrue(low[0] < flex.min() and flex.max() < high[0] and low[1] < aside.min() and aside.max() < high[1], (flex, aside))
 
     def test_a_wrist_that_the_request_bends_holds_within_the_limits_too(self):
         import motion_around
         import motion_interaction
-        for bend, by in ((-60, -90), (75, 90)):
-            wheel = dict(name="wheel", origin=[.2, 1.15, .42], axis=[0, 1, 0], keys=[dict(frame=20, degrees=0), dict(frame=50, degrees=by)])
-            hold = dict(space="wheel", position=[0, 0, 0], wristDegrees=bend, fingers="grip")
+        for bend, aside, axis, by in ((-60, 0, [0, 1, 0], -90), (75, 0, [0, 1, 0], 90), (80, -35, [0, 1, 0], -90), (80, 25, [1, 0, 0], 90), (-70, 25, [0, 1, 0], 90), (-70, -35, [1, 0, 0], -90)):
+            wheel = dict(name="wheel", origin=[.2, 1.15, .42], axis=axis, keys=[dict(frame=20, degrees=0), dict(frame=50, degrees=by)])
+            hold = dict(space="wheel", position=[0, 0, 0], wristDegrees=bend, fingers="grip", **(dict(wristSideDegrees=aside) if aside else {}))
             args = dict(frames=70, objects=[wheel], poses=[dict(frame=0), dict(frame=20, leftHand=hold), dict(frame=50, leftHand=dict(hold)), dict(frame=69)],
                         contacts=[dict(joint="left-hand", startFrame=20, endFrame=60, object="wheel")])
-            with self.subTest(bend=bend):
-                flex = motion_interaction.angles(motion_around.of_request(args, self.author(**args)[2], SK))["wrist", "left"]
+            with self.subTest(bend=bend, aside=aside):
+                angles = motion_interaction.angles(motion_around.of_request(args, self.author(**args)[2], SK))
+                flex, side = angles["wrist", "left"], angles["wristSide", "left"]
                 self.assertTrue(-72 < flex.min() and flex.max() < 85, (flex.min(), flex.max()))
+                self.assertTrue(-50 < side.min() and side.max() < 40, (side.min(), side.max()))
 
     def test_a_take_of_the_old_rules_is_checked_by_the_old_rules(self):
         """An arm that swings over directly is solved again when its report is checked, and there the wrist has to be as free as it was."""

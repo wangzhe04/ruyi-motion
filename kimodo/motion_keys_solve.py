@@ -456,7 +456,12 @@ def wrist_bend(side, flex, aside):
 
 def bent(side, hands, along, straight):
     """Degrees that these hands are bent to the palm and to the thumb, the forearm pointing along. As motion_interaction measures a wrist."""
-    s, now = SIDES[side]["sign"], apply(inv(hands), along)
+    return bent_to(side, apply(inv(hands), along), straight)
+
+
+def bent_to(side, now, straight):
+    """The same for forearms that point along now, as the hand sees them."""
+    s = SIDES[side]["sign"]
     turned = lambda v: np.degrees(np.arctan2(v[..., 1], s*v[..., 0]))  # noqa: E731
     raised = lambda v: np.degrees(np.arctan2(v[..., 2], np.hypot(v[..., 0], v[..., 1])))  # noqa: E731
     return turned(now)-turned(straight), raised(straight)-raised(now)
@@ -3001,12 +3006,25 @@ class Solver:
             size, out = np.degrees(np.arccos(np.clip(there @ straight, -1., 1.))), there-(there @ straight)[:, None]*straight
             out = _unit(out, to_palm)
             return there, out, size, size*(out @ to_palm), size*(out @ to_thumb)
-        (_, _, _, *own), (there, out, size, *now) = bend(natural), bend(held)
+        (by_itself, _, _, *own), (there, out, size, *now) = bend(natural), bend(held)
         # What the request or the arm does by itself is easy, and it stays allowed where it is beyond the limit already.
         reach = []
         for k, power in ((1, 4.), (2, 2.)):
             wide = np.maximum(1., stretched(*own, [RANGES[name][k] for name in ("wrist", "wristSide")], power))
             reach.append(size/np.maximum(stretched(*now, [[v*wide for v in RANGES[name][k]] for name in ("wrist", "wristSide")], power), 1e-6))
+        # That is no leave to bend it as far in every other direction: there it ends where people do.
+        beyond = np.flatnonzero(wide > 1.)
+        if len(beyond):
+            asked = bent_to(side, by_itself[beyond], straight)
+            ends = [(np.minimum(low+.7, v)-1e-6, np.maximum(high-.7, v)+1e-6) for v, (low, high) in zip(asked, (RANGES["wrist"][2], RANGES["wristSide"][2]))]
+            near, far = np.zeros(len(beyond)), np.full(len(beyond), 170.)
+            for _ in range(30):
+                half = (near+far)/2
+                t = np.radians(half)[:, None]
+                inside = np.all([(low <= v) & (v <= high) for v, (low, high) in zip(bent_to(side, straight*np.cos(t)+out[beyond]*np.sin(t), straight), ends)], axis=0)
+                near, far = np.where(inside, half, near), np.where(inside, far, half)
+            for row in reach:
+                row[beyond] = np.minimum(row[beyond], near)
         easy, limit = reach
         room = np.maximum(.8*(limit-easy), .5)
         to = np.where(size > easy, easy+room*(1.-np.exp(-np.maximum(0., size-easy)/room)), size)
