@@ -15,6 +15,7 @@ import motion_alive
 import motion_flight
 import motion_hits
 import motion_readback
+import motion_rules
 import motion_surface
 from motion_keys import DIGITS, LIMBS, PIN, SCHEMA_ID, TARGET, implied, shared, sound, supports
 from motion_quality import contact_mask, pose_tracks
@@ -451,6 +452,22 @@ def wrist_bend(side, flex, aside):
     s = SIDES[side]["sign"]
     angles = np.stack(np.broadcast_arrays(np.multiply(-s, aside), np.multiply(-s, flex)), axis=-1).astype(float)
     return Rotation.from_euler("YZ", angles.reshape(-1, 2), degrees=True).as_matrix().reshape(*angles.shape[:-1], 3, 3)
+
+
+def bent(side, hands, along, straight):
+    """Degrees that these hands are bent to the palm and to the thumb, the forearm pointing along. As motion_interaction measures a wrist."""
+    s, now = SIDES[side]["sign"], apply(inv(hands), along)
+    turned = lambda v: np.degrees(np.arctan2(v[..., 1], s*v[..., 0]))  # noqa: E731
+    raised = lambda v: np.degrees(np.arctan2(v[..., 2], np.hypot(v[..., 0], v[..., 1])))  # noqa: E731
+    return turned(now)-turned(straight), raised(straight)-raised(now)
+
+
+def eased_to(value, easy, limit, own):
+    """An angle that gives way beyond what is easy and never gets to the limit. What the arm does by itself counts as easy."""
+    low, high = np.minimum(easy[0], own), np.maximum(easy[1], own)
+    room = [.8*max(1., abs(b-a)) for a, b in zip(easy, limit)]
+    value = np.where(value > high, high+room[1]*(1.-np.exp(-np.maximum(0., value-high)/room[1])), value)
+    return np.where(value < low, low-room[0]*(1.-np.exp(-np.maximum(0., low-value)/room[0])), value)
 
 
 def preset(name):
@@ -2940,12 +2957,12 @@ class Solver:
                 roll = (roll+before)/2
             before = roll
             mid = matrix(along*(roll*.5)[:, None]) @ mid
-            turned = self.hold_grip(matrix(along*roll[:, None]) @ turned, windows)
+            turned = self.hold_grip(matrix(along*roll[:, None]) @ turned, windows, side, along)
         return top, mid, turned, np.linalg.norm(end+apply(turned, offset)-point, axis=1)
 
-    def hold_grip(self, natural, windows):
-        """A hand in contact keeps its angle to the object while the wrist can still follow."""
-        result = natural.copy()
+    def hold_grip(self, natural, windows, side, along):
+        """A hand in contact keeps its angle to the object while the wrist can still follow. along is where the forearm points."""
+        result = natural
         for spec in windows:
             if spec.get("strike"):
                 continue                          # A fist does not stick to what it hits.
@@ -2963,6 +2980,23 @@ class Solver:
             # Who lies flat on a partner bends the wrist as far as it goes.
             weight *= yielding(np.linalg.norm(turn_vector, axis=1), np.radians(75. if "turned" in spec else 50.))
             result = result @ matrix(turn_vector*weight[:, None])
+        return result if motion_rules.rule() == motion_rules.OLD or result is natural else self.spared(side, natural, result, along)
+
+    def spared(self, side, natural, held, along):
+        """The hands that hold something, with no wrist bent farther than people can. What is too much for it turns the hand on the thing: around the
+        bar in the fist, or flat on the surface under the palm, by just that much. The palm stays where it is."""
+        from motion_interaction import RANGES
+        hand = SIDES[side]["arm"][3]
+        straight = self.sk.relaxed_hands_rest_pose.numpy()[hand].astype(float).T @ self.rest[hand]
+        now = np.array(bent(side, held, along, straight))
+        wish = np.array([eased_to(value, *RANGES[name][1:], own) for name, value, own in zip(("wrist", "wristSide"), now, bent(side, natural, along, straight))])
+        far = np.flatnonzero((np.abs(wish-now) > 1e-6).any(axis=0))
+        if not len(far):
+            return held
+        flex = np.radians(wish[0, far])+np.arctan2(straight[1], SIDES[side]["sign"]*straight[0])
+        raised = np.arctan2(straight[2], np.hypot(*straight[:2]))-np.radians(wish[1, far])
+        there, result = np.stack((SIDES[side]["sign"]*np.cos(raised)*np.cos(flex), np.cos(raised)*np.sin(flex), np.sin(raised)), axis=1), held.copy()
+        result[far] = _swing(apply(held[far], there), along[far]) @ held[far]
         return result
 
     def run(self):

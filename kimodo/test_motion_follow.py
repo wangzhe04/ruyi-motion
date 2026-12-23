@@ -260,7 +260,7 @@ class CopyTests(unittest.TestCase):
         self.assertEqual({c["name"]: c["status"] for c in link_["checks"]}, dict(follow_review="not_verified", artifact_integrity="passed"))
         Draft202012Validator(json.loads((Path(__file__).parents[1]/"docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))).validate(link_)
         self.assertEqual(plugin.call("kimodo_status", dict(id="a"*32, scope="masters"))["files"], [f"jobs/{'a'*32}/motion.npz"])
-        self.assertEqual(self.status["timing"]["lane"], "cpu")
+        self.assertIn(self.status["timing"]["lane"], ("cpu", "serial"))         # The second one where little memory is free.
 
     def test_the_player_and_a_glb_have_the_film_camera(self):
         import motion_glb
