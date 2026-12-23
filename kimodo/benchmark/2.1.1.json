@@ -1,10 +1,10 @@
 {
  "schema": "ruyi.motion.benchmark.v1",
  "engine": "2.1.1",
- "commit": "0268276b5",
+ "commit": "dc80f2839",
  "ways": {
-  "once": "solved a single time, nothing gives way",
-  "delivered": "the whole job with its rounds"
+  "delivered": "the whole job with its rounds",
+  "once": "solved a single time, nothing gives way"
  },
  "summary": {
   "example@once": {
@@ -23,7 +23,7 @@
    "wristFramesBeyond": 3,
    "footSlideCentimetres": 0.0,
    "stiffTorsoSeconds": 25.6,
-   "cpuSecondsPerSecond": 3.6
+   "cpuSecondsPerSecond": 3.8
   },
   "example@delivered": {
    "cases": 26,
@@ -41,7 +41,7 @@
    "wristFramesBeyond": 3,
    "footSlideCentimetres": 0.0,
    "stiffTorsoSeconds": 25.3,
-   "cpuSecondsPerSecond": 5.3
+   "cpuSecondsPerSecond": 6.0
   },
   "cycle@delivered": {
    "cases": 16,
@@ -59,7 +59,7 @@
    "wristFramesBeyond": 0,
    "footSlideCentimetres": 9.8,
    "stiffTorsoSeconds": 27.0,
-   "cpuSecondsPerSecond": 26.4
+   "cpuSecondsPerSecond": 30.9
   }
  },
  "cases": {
@@ -70,9 +70,9 @@
    "score": null,
    "frames": 0,
    "takes": [],
-   "cpuSeconds": 9.4,
+   "cpuSeconds": 9.7,
    "cpuSecondsPerSecond": null,
-   "wallSeconds": 15.7,
+   "wallSeconds": 24.6,
    "verdict": "cannot",
    "reason": "compact: poses[13].leftFoot.position[0]: no kit has a place 'step'. Known: ground, seat, cushion, seat-edge, sill, sill-inner, floor, foot-rest, roof-edge, hinge, belt, dash, front, handle-outside, door-edge, door-panel, door-ledge, pull, release, wheel, wheel-left, wheel-right, wheel-top-left, wheel-top-right, wheel-top, wheel-low, pedal-gas, pedal-brake."
   },
@@ -168,9 +168,9 @@
      }
     }
    ],
-   "cpuSeconds": 218.2,
-   "cpuSecondsPerSecond": 13.22,
-   "wallSeconds": 234.2,
+   "cpuSeconds": 248.6,
+   "cpuSecondsPerSecond": 15.07,
+   "wallSeconds": 326.9,
    "verdict": "passed",
    "rounds": 0
   },
@@ -181,9 +181,9 @@
    "score": null,
    "frames": 0,
    "takes": [],
-   "cpuSeconds": 8.3,
+   "cpuSeconds": 9.7,
    "cpuSecondsPerSecond": null,
-   "wallSeconds": 10.5,
+   "wallSeconds": 27.6,
    "verdict": "cannot",
    "reason": "sedan: poses[13].leftFoot.position[0]: no kit has a place 'step'. Known: ground, seat, cushion, seat-edge, sill, sill-inner, floor, foot-rest, roof-edge, hinge, belt, dash, front, handle-outside, door-edge, door-panel, door-ledge, pull, release, wheel, wheel-left, wheel-right, wheel-top-left, wheel-top-right, wheel-top, wheel-low, pedal-gas, pedal-brake."
   },
@@ -194,9 +194,9 @@
    "score": null,
    "frames": 0,
    "takes": [],
-   "cpuSeconds": 7.3,
+   "cpuSeconds": 9.9,
    "cpuSecondsPerSecond": null,
-   "wallSeconds": 9.2,
+   "wallSeconds": 28.1,
    "verdict": "cannot",
    "reason": "sports: poses[13].leftFoot.position[0]: no kit has a place 'step'. Known: ground, seat, cushion, seat-edge, sill, sill-inner, floor, foot-rest, roof-edge, hinge, belt, dash, front, handle-outside, door-edge, door-panel, door-ledge, pull, release, wheel, wheel-left, wheel-right, wheel-top-left, wheel-top-right, wheel-top, wheel-low, pedal-gas, pedal-brake."
   },
@@ -207,9 +207,9 @@
    "score": null,
    "frames": 0,
    "takes": [],
-   "cpuSeconds": 7.4,
+   "cpuSeconds": 9.5,
    "cpuSecondsPerSecond": null,
-   "wallSeconds": 9.0,
+   "wallSeconds": 25.8,
    "verdict": "cannot",
    "reason": "supercar: poses[13].leftFoot.position[0]: no kit has a place 'step'. Known: ground, seat, cushion, seat-edge, sill, sill-inner, floor, foot-rest, roof-edge, hinge, belt, dash, front, handle-outside, door-edge, door-panel, door-ledge, pull, release, wheel, wheel-left, wheel-right, wheel-top-left, wheel-top-right, wheel-top, wheel-low, pedal-gas, pedal-brake."
   },
@@ -220,9 +220,9 @@
    "score": null,
    "frames": 0,
    "takes": [],
-   "cpuSeconds": 8.8,
+   "cpuSeconds": 10.2,
    "cpuSecondsPerSecond": null,
-   "wallSeconds": 10.9,
+   "wallSeconds": 23.3,
    "verdict": "cannot",
    "reason": "suv: poses[13].leftFoot.position[0]: no kit has a place 'step'. Known: ground, seat, cushion, seat-edge, sill, sill-inner, floor, foot-rest, roof-edge, hinge, belt, dash, front, handle-outside, door-edge, door-panel, door-ledge, pull, release, grab, wheel, wheel-left, wheel-right, wheel-top-left, wheel-top-right, wheel-top, wheel-low, pedal-gas."
   },
@@ -318,9 +318,9 @@
      }
     }
    ],
-   "cpuSeconds": 310.8,
-   "cpuSecondsPerSecond": 18.95,
-   "wallSeconds": 320.5,
+   "cpuSeconds": 367.9,
+   "cpuSecondsPerSecond": 22.43,
+   "wallSeconds": 613.4,
    "verdict": "adjusted",
    "rounds": 1,
    "changes": [
@@ -465,9 +465,9 @@
      }
     }
    ],
-   "cpuSeconds": 515.2,
-   "cpuSecondsPerSecond": 30.31,
-   "wallSeconds": 541.0,
+   "cpuSeconds": 560.8,
+   "cpuSecondsPerSecond": 32.99,
+   "wallSeconds": 859.2,
    "verdict": "not possible",
    "rounds": 9,
    "changes": [
@@ -627,9 +627,9 @@
      }
     }
    ],
-   "cpuSeconds": 539.2,
-   "cpuSecondsPerSecond": 29.9,
-   "wallSeconds": 569.1,
+   "cpuSeconds": 608.5,
+   "cpuSecondsPerSecond": 33.74,
+   "wallSeconds": 1093.0,
    "verdict": "not possible",
    "rounds": 10,
    "changes": [
@@ -748,9 +748,9 @@
      }
     }
    ],
-   "cpuSeconds": 344.7,
-   "cpuSecondsPerSecond": 20.08,
-   "wallSeconds": 385.4,
+   "cpuSeconds": 373.8,
+   "cpuSecondsPerSecond": 21.77,
+   "wallSeconds": 522.6,
    "verdict": "not possible",
    "rounds": 6,
    "changes": [
@@ -861,9 +861,9 @@
      }
     }
    ],
-   "cpuSeconds": 220.2,
-   "cpuSecondsPerSecond": 12.73,
-   "wallSeconds": 227.9,
+   "cpuSeconds": 249.1,
+   "cpuSecondsPerSecond": 14.4,
+   "wallSeconds": 426.4,
    "verdict": "passed",
    "rounds": 0
   },
@@ -1002,9 +1002,9 @@
      }
     }
    ],
-   "cpuSeconds": 468.1,
-   "cpuSecondsPerSecond": 26.55,
-   "wallSeconds": 478.0,
+   "cpuSeconds": 547.5,
+   "cpuSecondsPerSecond": 31.05,
+   "wallSeconds": 1003.2,
    "verdict": "not possible",
    "rounds": 5,
    "changes": [
@@ -1163,9 +1163,9 @@
      }
     }
    ],
-   "cpuSeconds": 497.3,
-   "cpuSecondsPerSecond": 28.42,
-   "wallSeconds": 526.3,
+   "cpuSeconds": 540.2,
+   "cpuSecondsPerSecond": 30.87,
+   "wallSeconds": 737.7,
    "verdict": "not possible",
    "rounds": 10,
    "changes": [
@@ -1319,9 +1319,9 @@
      }
     }
    ],
-   "cpuSeconds": 588.0,
-   "cpuSecondsPerSecond": 32.79,
-   "wallSeconds": 599.9,
+   "cpuSeconds": 703.1,
+   "cpuSecondsPerSecond": 39.2,
+   "wallSeconds": 1177.4,
    "verdict": "not possible",
    "rounds": 10,
    "changes": [
@@ -1431,9 +1431,9 @@
      }
     }
    ],
-   "cpuSeconds": 184.9,
-   "cpuSecondsPerSecond": 12.11,
-   "wallSeconds": 201.0,
+   "cpuSeconds": 194.2,
+   "cpuSecondsPerSecond": 12.72,
+   "wallSeconds": 249.4,
    "verdict": "adjusted",
    "rounds": 5,
    "changes": [
@@ -1586,9 +1586,9 @@
      }
     }
    ],
-   "cpuSeconds": 514.4,
-   "cpuSecondsPerSecond": 31.95,
-   "wallSeconds": 536.7,
+   "cpuSeconds": 569.6,
+   "cpuSecondsPerSecond": 35.38,
+   "wallSeconds": 848.7,
    "verdict": "not possible",
    "rounds": 10,
    "changes": [
@@ -1699,9 +1699,9 @@
      }
     }
    ],
-   "cpuSeconds": 195.2,
-   "cpuSecondsPerSecond": 12.67,
-   "wallSeconds": 235.1,
+   "cpuSeconds": 209.6,
+   "cpuSecondsPerSecond": 13.61,
+   "wallSeconds": 337.2,
    "verdict": "passed",
    "rounds": 0
   },
@@ -1810,9 +1810,9 @@
      }
     }
    ],
-   "cpuSeconds": 572.0,
-   "cpuSecondsPerSecond": 36.98,
-   "wallSeconds": 587.8,
+   "cpuSeconds": 665.0,
+   "cpuSecondsPerSecond": 42.99,
+   "wallSeconds": 1232.6,
    "verdict": "not possible",
    "rounds": 19,
    "changes": [
@@ -1945,9 +1945,9 @@
      }
     }
    ],
-   "cpuSeconds": 531.7,
-   "cpuSecondsPerSecond": 33.58,
-   "wallSeconds": 542.0,
+   "cpuSeconds": 622.7,
+   "cpuSecondsPerSecond": 39.33,
+   "wallSeconds": 1147.1,
    "verdict": "not possible",
    "rounds": 10,
    "changes": [
@@ -2058,9 +2058,9 @@
      }
     }
    ],
-   "cpuSeconds": 303.7,
-   "cpuSecondsPerSecond": 19.55,
-   "wallSeconds": 324.1,
+   "cpuSeconds": 338.8,
+   "cpuSecondsPerSecond": 21.81,
+   "wallSeconds": 585.0,
    "verdict": "adjusted",
    "rounds": 5,
    "changes": [
@@ -2218,9 +2218,9 @@
      }
     }
    ],
-   "cpuSeconds": 416.7,
-   "cpuSecondsPerSecond": 26.26,
-   "wallSeconds": 426.8,
+   "cpuSeconds": 489.6,
+   "cpuSecondsPerSecond": 30.86,
+   "wallSeconds": 801.8,
    "verdict": "not possible",
    "rounds": 10,
    "changes": [
@@ -2306,9 +2306,9 @@
      }
     }
    ],
-   "cpuSeconds": 19.9,
-   "cpuSecondsPerSecond": 5.54,
-   "wallSeconds": 22.3
+   "cpuSeconds": 24.5,
+   "cpuSecondsPerSecond": 6.82,
+   "wallSeconds": 35.9
   },
   "example/backflip-off-box@once": {
    "case": "example/backflip-off-box",
@@ -2377,9 +2377,9 @@
      }
     }
    ],
-   "cpuSeconds": 20.6,
-   "cpuSecondsPerSecond": 5.73,
-   "wallSeconds": 24.1
+   "cpuSeconds": 20.5,
+   "cpuSecondsPerSecond": 5.7,
+   "wallSeconds": 24.6
   },
   "example/ball-behind-back-spear-throw@delivered": {
    "case": "example/ball-behind-back-spear-throw",
@@ -2448,9 +2448,9 @@
      }
     }
    ],
-   "cpuSeconds": 42.4,
-   "cpuSecondsPerSecond": 6.06,
-   "wallSeconds": 45.7
+   "cpuSeconds": 49.4,
+   "cpuSecondsPerSecond": 7.06,
+   "wallSeconds": 88.0
   },
   "example/ball-behind-back-spear-throw@once": {
    "case": "example/ball-behind-back-spear-throw",
@@ -2519,9 +2519,9 @@
      }
     }
    ],
-   "cpuSeconds": 19.4,
-   "cpuSecondsPerSecond": 2.77,
-   "wallSeconds": 23.0
+   "cpuSeconds": 19.7,
+   "cpuSecondsPerSecond": 2.82,
+   "wallSeconds": 25.1
   },
   "example/car-full-cycle-high@delivered": {
    "case": "example/car-full-cycle-high",
@@ -2615,9 +2615,9 @@
      }
     }
    ],
-   "cpuSeconds": 187.1,
-   "cpuSecondsPerSecond": 11.34,
-   "wallSeconds": 201.6
+   "cpuSeconds": 199.9,
+   "cpuSecondsPerSecond": 12.11,
+   "wallSeconds": 251.3
   },
   "example/car-full-cycle-high@once": {
    "case": "example/car-full-cycle-high",
@@ -2711,9 +2711,9 @@
      }
     }
    ],
-   "cpuSeconds": 45.2,
-   "cpuSecondsPerSecond": 2.74,
-   "wallSeconds": 56.2
+   "cpuSeconds": 46.1,
+   "cpuSecondsPerSecond": 2.8,
+   "wallSeconds": 60.5
   },
   "example/car-full-cycle-low@delivered": {
    "case": "example/car-full-cycle-low",
@@ -2807,9 +2807,9 @@
      }
     }
    ],
-   "cpuSeconds": 184.0,
-   "cpuSecondsPerSecond": 10.63,
-   "wallSeconds": 196.6
+   "cpuSeconds": 200.7,
+   "cpuSecondsPerSecond": 11.6,
+   "wallSeconds": 300.9
   },
   "example/car-full-cycle-low@once": {
    "case": "example/car-full-cycle-low",
@@ -2903,9 +2903,9 @@
      }
     }
    ],
-   "cpuSeconds": 44.6,
-   "cpuSecondsPerSecond": 2.58,
-   "wallSeconds": 54.5
+   "cpuSeconds": 45.1,
+   "cpuSecondsPerSecond": 2.61,
+   "wallSeconds": 63.4
   },
   "example/car-full-cycle@delivered": {
    "case": "example/car-full-cycle",
@@ -2999,9 +2999,9 @@
      }
     }
    ],
-   "cpuSeconds": 146.1,
-   "cpuSecondsPerSecond": 9.48,
-   "wallSeconds": 155.5
+   "cpuSeconds": 166.3,
+   "cpuSecondsPerSecond": 10.8,
+   "wallSeconds": 196.0
   },
   "example/car-full-cycle@once": {
    "case": "example/car-full-cycle",
@@ -3095,9 +3095,9 @@
      }
     }
    ],
-   "cpuSeconds": 44.9,
-   "cpuSecondsPerSecond": 2.92,
-   "wallSeconds": 55.5
+   "cpuSeconds": 45.9,
+   "cpuSecondsPerSecond": 2.98,
+   "wallSeconds": 64.2
   },
   "example/carry-crate-together@delivered": {
    "case": "example/carry-crate-together",
@@ -3256,9 +3256,9 @@
      }
     }
    ],
-   "cpuSeconds": 50.2,
-   "cpuSecondsPerSecond": 6.13,
-   "wallSeconds": 56.7
+   "cpuSeconds": 57.2,
+   "cpuSecondsPerSecond": 6.97,
+   "wallSeconds": 91.7
   },
   "example/carry-crate-together@once": {
    "case": "example/carry-crate-together",
@@ -3417,9 +3417,9 @@
      }
     }
    ],
-   "cpuSeconds": 27.5,
-   "cpuSecondsPerSecond": 3.36,
-   "wallSeconds": 32.9
+   "cpuSeconds": 27.2,
+   "cpuSecondsPerSecond": 3.32,
+   "wallSeconds": 35.2
   },
   "example/climb-through-window@delivered": {
    "case": "example/climb-through-window",
@@ -3493,9 +3493,9 @@
      }
     }
    ],
-   "cpuSeconds": 15.2,
-   "cpuSecondsPerSecond": 3.19,
-   "wallSeconds": 18.3
+   "cpuSeconds": 17.6,
+   "cpuSecondsPerSecond": 3.68,
+   "wallSeconds": 47.1
   },
   "example/climb-through-window@once": {
    "case": "example/climb-through-window",
@@ -3569,9 +3569,9 @@
      }
     }
    ],
-   "cpuSeconds": 15.6,
-   "cpuSecondsPerSecond": 3.28,
-   "wallSeconds": 18.7
+   "cpuSeconds": 15.8,
+   "cpuSecondsPerSecond": 3.31,
+   "wallSeconds": 20.3
   },
   "example/combat-roll-forward@delivered": {
    "case": "example/combat-roll-forward",
@@ -3642,9 +3642,9 @@
      }
     }
    ],
-   "cpuSeconds": 17.0,
-   "cpuSecondsPerSecond": 4.11,
-   "wallSeconds": 20.2
+   "cpuSeconds": 20.2,
+   "cpuSecondsPerSecond": 4.89,
+   "wallSeconds": 39.3
   },
   "example/combat-roll-forward@once": {
    "case": "example/combat-roll-forward",
@@ -3715,9 +3715,9 @@
      }
     }
    ],
-   "cpuSeconds": 15.9,
-   "cpuSecondsPerSecond": 3.84,
-   "wallSeconds": 19.0
+   "cpuSeconds": 16.4,
+   "cpuSecondsPerSecond": 3.97,
+   "wallSeconds": 20.0
   },
   "example/dance-two-eights@delivered": {
    "case": "example/dance-two-eights",
@@ -3787,9 +3787,9 @@
      }
     }
    ],
-   "cpuSeconds": 26.8,
-   "cpuSecondsPerSecond": 3.33,
-   "wallSeconds": 30.5
+   "cpuSeconds": 31.1,
+   "cpuSecondsPerSecond": 3.87,
+   "wallSeconds": 68.0
   },
   "example/dance-two-eights@once": {
    "case": "example/dance-two-eights",
@@ -3859,9 +3859,9 @@
      }
     }
    ],
-   "cpuSeconds": 23.8,
-   "cpuSecondsPerSecond": 2.96,
-   "wallSeconds": 28.0
+   "cpuSeconds": 24.9,
+   "cpuSecondsPerSecond": 3.1,
+   "wallSeconds": 36.3
   },
   "example/draw-sword-from-back@delivered": {
    "case": "example/draw-sword-from-back",
@@ -3931,9 +3931,9 @@
      }
     }
    ],
-   "cpuSeconds": 14.3,
-   "cpuSecondsPerSecond": 2.71,
-   "wallSeconds": 17.5
+   "cpuSeconds": 16.2,
+   "cpuSecondsPerSecond": 3.09,
+   "wallSeconds": 29.4
   },
   "example/draw-sword-from-back@once": {
    "case": "example/draw-sword-from-back",
@@ -4003,9 +4003,9 @@
      }
     }
    ],
-   "cpuSeconds": 14.4,
-   "cpuSecondsPerSecond": 2.74,
-   "wallSeconds": 18.4
+   "cpuSeconds": 15.1,
+   "cpuSecondsPerSecond": 2.87,
+   "wallSeconds": 21.2
   },
   "example/enter-driver-seat-car@delivered": {
    "case": "example/enter-driver-seat-car",
@@ -4097,9 +4097,9 @@
      }
     }
    ],
-   "cpuSeconds": 67.4,
-   "cpuSecondsPerSecond": 12.55,
-   "wallSeconds": 73.0
+   "cpuSeconds": 76.1,
+   "cpuSecondsPerSecond": 14.19,
+   "wallSeconds": 121.2
   },
   "example/enter-driver-seat-car@once": {
    "case": "example/enter-driver-seat-car",
@@ -4191,9 +4191,9 @@
      }
     }
    ],
-   "cpuSeconds": 23.5,
-   "cpuSecondsPerSecond": 4.37,
-   "wallSeconds": 28.8
+   "cpuSeconds": 23.8,
+   "cpuSecondsPerSecond": 4.44,
+   "wallSeconds": 33.7
   },
   "example/enter-high-car-climb-in@delivered": {
    "case": "example/enter-high-car-climb-in",
@@ -4286,9 +4286,9 @@
      }
     }
    ],
-   "cpuSeconds": 84.1,
-   "cpuSecondsPerSecond": 14.09,
-   "wallSeconds": 92.0
+   "cpuSeconds": 93.8,
+   "cpuSecondsPerSecond": 15.71,
+   "wallSeconds": 135.8
   },
   "example/enter-high-car-climb-in@once": {
    "case": "example/enter-high-car-climb-in",
@@ -4381,9 +4381,9 @@
      }
     }
    ],
-   "cpuSeconds": 23.5,
-   "cpuSecondsPerSecond": 3.94,
-   "wallSeconds": 28.7
+   "cpuSeconds": 26.3,
+   "cpuSecondsPerSecond": 4.41,
+   "wallSeconds": 43.2
   },
   "example/enter-low-car-sit-first@delivered": {
    "case": "example/enter-low-car-sit-first",
@@ -4477,9 +4477,9 @@
      }
     }
    ],
-   "cpuSeconds": 92.6,
-   "cpuSecondsPerSecond": 14.4,
-   "wallSeconds": 100.0
+   "cpuSeconds": 103.3,
+   "cpuSecondsPerSecond": 16.06,
+   "wallSeconds": 153.5
   },
   "example/enter-low-car-sit-first@once": {
    "case": "example/enter-low-car-sit-first",
@@ -4573,9 +4573,9 @@
      }
     }
    ],
-   "cpuSeconds": 25.0,
-   "cpuSecondsPerSecond": 3.88,
-   "wallSeconds": 29.8
+   "cpuSeconds": 26.6,
+   "cpuSecondsPerSecond": 4.14,
+   "wallSeconds": 37.9
   },
   "example/enter-tight-gap@delivered": {
    "case": "example/enter-tight-gap",
@@ -4665,9 +4665,9 @@
      }
     }
    ],
-   "cpuSeconds": 85.2,
-   "cpuSecondsPerSecond": 15.88,
-   "wallSeconds": 92.5
+   "cpuSeconds": 95.8,
+   "cpuSecondsPerSecond": 17.85,
+   "wallSeconds": 137.8
   },
   "example/enter-tight-gap@once": {
    "case": "example/enter-tight-gap",
@@ -4774,9 +4774,9 @@
      }
     }
    ],
-   "cpuSeconds": 24.5,
-   "cpuSecondsPerSecond": 4.56,
-   "wallSeconds": 28.8
+   "cpuSeconds": 24.8,
+   "cpuSecondsPerSecond": 4.63,
+   "wallSeconds": 31.8
   },
   "example/exit-driver-seat-car@delivered": {
    "case": "example/exit-driver-seat-car",
@@ -4868,9 +4868,9 @@
      }
     }
    ],
-   "cpuSeconds": 37.5,
-   "cpuSecondsPerSecond": 4.69,
-   "wallSeconds": 44.7
+   "cpuSeconds": 42.9,
+   "cpuSecondsPerSecond": 5.37,
+   "wallSeconds": 95.7
   },
   "example/exit-driver-seat-car@once": {
    "case": "example/exit-driver-seat-car",
@@ -4962,9 +4962,9 @@
      }
     }
    ],
-   "cpuSeconds": 28.1,
-   "cpuSecondsPerSecond": 3.52,
-   "wallSeconds": 33.9
+   "cpuSeconds": 28.8,
+   "cpuSecondsPerSecond": 3.61,
+   "wallSeconds": 42.4
   },
   "example/exit-high-car-climb-down@delivered": {
    "case": "example/exit-high-car-climb-down",
@@ -5058,9 +5058,9 @@
      }
     }
    ],
-   "cpuSeconds": 37.0,
-   "cpuSecondsPerSecond": 4.35,
-   "wallSeconds": 45.7
+   "cpuSeconds": 39.4,
+   "cpuSecondsPerSecond": 4.64,
+   "wallSeconds": 56.1
   },
   "example/exit-high-car-climb-down@once": {
    "case": "example/exit-high-car-climb-down",
@@ -5154,9 +5154,9 @@
      }
     }
    ],
-   "cpuSeconds": 27.4,
-   "cpuSecondsPerSecond": 3.23,
-   "wallSeconds": 33.2
+   "cpuSeconds": 29.9,
+   "cpuSecondsPerSecond": 3.52,
+   "wallSeconds": 47.3
   },
   "example/exit-low-car-both-feet@delivered": {
    "case": "example/exit-low-car-both-feet",
@@ -5250,9 +5250,9 @@
      }
     }
    ],
-   "cpuSeconds": 67.7,
-   "cpuSecondsPerSecond": 7.69,
-   "wallSeconds": 78.4
+   "cpuSeconds": 72.7,
+   "cpuSecondsPerSecond": 8.26,
+   "wallSeconds": 126.6
   },
   "example/exit-low-car-both-feet@once": {
    "case": "example/exit-low-car-both-feet",
@@ -5346,9 +5346,9 @@
      }
     }
    ],
-   "cpuSeconds": 26.3,
-   "cpuSecondsPerSecond": 2.99,
-   "wallSeconds": 31.4
+   "cpuSeconds": 28.8,
+   "cpuSecondsPerSecond": 3.28,
+   "wallSeconds": 47.7
   },
   "example/get-on-bicycle@delivered": {
    "case": "example/get-on-bicycle",
@@ -5425,9 +5425,9 @@
      }
     }
    ],
-   "cpuSeconds": 12.3,
-   "cpuSecondsPerSecond": 3.3,
-   "wallSeconds": 14.7
+   "cpuSeconds": 15.2,
+   "cpuSecondsPerSecond": 4.08,
+   "wallSeconds": 25.6
   },
   "example/get-on-bicycle@once": {
    "case": "example/get-on-bicycle",
@@ -5504,9 +5504,9 @@
      }
     }
    ],
-   "cpuSeconds": 13.6,
-   "cpuSecondsPerSecond": 3.65,
-   "wallSeconds": 17.2
+   "cpuSeconds": 15.5,
+   "cpuSecondsPerSecond": 4.14,
+   "wallSeconds": 25.8
   },
   "example/handshake-pass-cup@delivered": {
    "case": "example/handshake-pass-cup",
@@ -5647,9 +5647,9 @@
      }
     }
    ],
-   "cpuSeconds": 33.4,
-   "cpuSecondsPerSecond": 4.56,
-   "wallSeconds": 39.9
+   "cpuSeconds": 36.0,
+   "cpuSecondsPerSecond": 4.91,
+   "wallSeconds": 49.8
   },
   "example/handshake-pass-cup@once": {
    "case": "example/handshake-pass-cup",
@@ -5790,9 +5790,9 @@
      }
     }
    ],
-   "cpuSeconds": 30.5,
-   "cpuSecondsPerSecond": 4.15,
-   "wallSeconds": 35.5
+   "cpuSeconds": 33.2,
+   "cpuSecondsPerSecond": 4.52,
+   "wallSeconds": 45.5
   },
   "example/present-three-things@delivered": {
    "case": "example/present-three-things",
@@ -5861,9 +5861,9 @@
      }
     }
    ],
-   "cpuSeconds": 16.3,
-   "cpuSecondsPerSecond": 2.33,
-   "wallSeconds": 20.7
+   "cpuSeconds": 17.4,
+   "cpuSecondsPerSecond": 2.48,
+   "wallSeconds": 35.2
   },
   "example/present-three-things@once": {
    "case": "example/present-three-things",
@@ -5932,9 +5932,9 @@
      }
     }
    ],
-   "cpuSeconds": 15.5,
-   "cpuSecondsPerSecond": 2.22,
-   "wallSeconds": 19.2
+   "cpuSeconds": 17.2,
+   "cpuSecondsPerSecond": 2.46,
+   "wallSeconds": 27.9
   },
   "example/pull-up-from-bench@delivered": {
    "case": "example/pull-up-from-bench",
@@ -6075,9 +6075,9 @@
      }
     }
    ],
-   "cpuSeconds": 23.3,
-   "cpuSecondsPerSecond": 5.18,
-   "wallSeconds": 28.5
+   "cpuSeconds": 23.5,
+   "cpuSecondsPerSecond": 5.23,
+   "wallSeconds": 38.0
   },
   "example/pull-up-from-bench@once": {
    "case": "example/pull-up-from-bench",
@@ -6218,9 +6218,9 @@
      }
     }
    ],
-   "cpuSeconds": 20.5,
-   "cpuSecondsPerSecond": 4.55,
-   "wallSeconds": 24.9
+   "cpuSeconds": 22.1,
+   "cpuSecondsPerSecond": 4.91,
+   "wallSeconds": 33.8
   },
   "example/read-bad-news@delivered": {
    "case": "example/read-bad-news",
@@ -6289,9 +6289,9 @@
      }
     }
    ],
-   "cpuSeconds": 28.3,
-   "cpuSecondsPerSecond": 2.36,
-   "wallSeconds": 35.3
+   "cpuSeconds": 30.6,
+   "cpuSecondsPerSecond": 2.55,
+   "wallSeconds": 58.7
   },
   "example/read-bad-news@once": {
    "case": "example/read-bad-news",
@@ -6360,9 +6360,9 @@
      }
     }
    ],
-   "cpuSeconds": 21.9,
-   "cpuSecondsPerSecond": 1.82,
-   "wallSeconds": 26.8
+   "cpuSeconds": 23.9,
+   "cpuSecondsPerSecond": 1.99,
+   "wallSeconds": 36.7
   },
   "example/ride-together@delivered": {
    "case": "example/ride-together",
@@ -6541,9 +6541,9 @@
      }
     }
    ],
-   "cpuSeconds": 86.4,
-   "cpuSecondsPerSecond": 4.95,
-   "wallSeconds": 106.6
+   "cpuSeconds": 100.1,
+   "cpuSecondsPerSecond": 5.73,
+   "wallSeconds": 161.6
   },
   "example/ride-together@once": {
    "case": "example/ride-together",
@@ -6722,9 +6722,9 @@
      }
     }
    ],
-   "cpuSeconds": 95.1,
-   "cpuSecondsPerSecond": 5.44,
-   "wallSeconds": 119.0
+   "cpuSeconds": 93.2,
+   "cpuSecondsPerSecond": 5.33,
+   "wallSeconds": 118.7
   },
   "example/slip-hook-stagger@delivered": {
    "case": "example/slip-hook-stagger",
@@ -6870,9 +6870,9 @@
      }
     }
    ],
-   "cpuSeconds": 59.3,
-   "cpuSecondsPerSecond": 17.1,
-   "wallSeconds": 66.5
+   "cpuSeconds": 64.7,
+   "cpuSecondsPerSecond": 18.66,
+   "wallSeconds": 84.3
   },
   "example/slip-hook-stagger@once": {
    "case": "example/slip-hook-stagger",
@@ -7017,9 +7017,9 @@
      }
     }
    ],
-   "cpuSeconds": 24.9,
-   "cpuSecondsPerSecond": 7.19,
-   "wallSeconds": 32.0
+   "cpuSeconds": 28.8,
+   "cpuSecondsPerSecond": 8.31,
+   "wallSeconds": 41.8
   },
   "example/sword-combo-three-hits@delivered": {
    "case": "example/sword-combo-three-hits",
@@ -7087,9 +7087,9 @@
      }
     }
    ],
-   "cpuSeconds": 22.7,
-   "cpuSecondsPerSecond": 5.32,
-   "wallSeconds": 27.5
+   "cpuSeconds": 25.3,
+   "cpuSecondsPerSecond": 5.93,
+   "wallSeconds": 37.6
   },
   "example/sword-combo-three-hits@once": {
    "case": "example/sword-combo-three-hits",
@@ -7157,9 +7157,9 @@
      }
     }
    ],
-   "cpuSeconds": 19.3,
-   "cpuSecondsPerSecond": 4.53,
-   "wallSeconds": 22.5
+   "cpuSeconds": 20.8,
+   "cpuSecondsPerSecond": 4.88,
+   "wallSeconds": 28.9
   },
   "example/turn-with-cape@delivered": {
    "case": "example/turn-with-cape",
@@ -7227,9 +7227,9 @@
      }
     }
    ],
-   "cpuSeconds": 15.6,
-   "cpuSecondsPerSecond": 5.2,
-   "wallSeconds": 19.6
+   "cpuSeconds": 18.0,
+   "cpuSecondsPerSecond": 6.02,
+   "wallSeconds": 26.1
   },
   "example/turn-with-cape@once": {
    "case": "example/turn-with-cape",
@@ -7297,9 +7297,9 @@
      }
     }
    ],
-   "cpuSeconds": 13.9,
-   "cpuSecondsPerSecond": 4.65,
-   "wallSeconds": 18.2
+   "cpuSeconds": 18.1,
+   "cpuSecondsPerSecond": 6.04,
+   "wallSeconds": 28.0
   }
  }
 }
