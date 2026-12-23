@@ -700,6 +700,10 @@ class NoteTests(unittest.TestCase):
         for after in ([620, 20, 0, 1, 3], [500, 15, 0, 1, 3], [500, 20, 9, 1, 3]):
             row, = follow.camera_rows(shot, [500, 20, 0, 1, 3], after)
             self.assertIn("was focalPixels 500, pitch 20.0, roll 0.0 before", row["text"])
+        # Who has just given the value is not asked for it again, and what follows from it is no riddle either.
+        self.assertEqual(follow.camera_rows(shot, [500, 20, 0, 1, 3], [620, 15, 0, 1, 3], dict(focalPixels=620)), [])
+        # One that agrees with the earlier answer says nothing about the others.
+        self.assertEqual(len(follow.camera_rows(shot, [500, 20, 0, 1, 3], [505, 15, 0, 1, 3], dict(focalPixels=505, distance=3))), 1)
 
     def between(self, *notes):
         """Eleven frames of which only the first, the sixth and the last have a picture of their own."""

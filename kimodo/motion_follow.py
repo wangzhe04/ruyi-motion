@@ -698,9 +698,11 @@ def unmet_rows(shot, seen):
     return rows
 
 
-def camera_rows(shot, before, after):
-    """A camera that went elsewhere when a shot was fitted again. The earlier answer is as good a witness as the new one."""
-    if abs(after[0]/before[0]-1) < .12 and max(abs(after[1]-before[1]), abs(after[2]-before[2])) < 3:
+def camera_rows(shot, before, after, given=()):
+    """A camera that went elsewhere when a shot was fitted again. The earlier answer is as good a witness as the new one,
+    except where somebody has said since what is right."""
+    moved = dict(focalPixels=abs(after[0]/before[0]-1) >= .12, pitch=abs(after[1]-before[1]) >= 3, roll=abs(after[2]-before[2]) >= 3)
+    if not any(moved.values()) or any(moved.get(name) for name in given):
         return []
     return [dict(kind="camera", shot=shot.number, frame=shot.start, startFrame=shot.start, endFrame=shot.end, weight=4.5,
                  text=f"The camera of this shot was focalPixels {before[0]:.0f}, pitch {before[1]:.1f}, roll {before[2]:.1f} before and is {after[0]:.0f}, {after[1]:.1f}, {after[2]:.1f} now. Only one can be "
@@ -899,7 +901,7 @@ def follow(job, args, progress):
                                      proportions=asked[k]["proportions"], say=say, tick=getattr(progress, "check_cancel", lambda: None))
         answers[k].facts.update(effort="draft" if draft else "final", seconds=round(time.monotonic()-began, 1))
         if earlier:
-            cameras += camera_rows(shots[k], earlier.camera, answers[k].camera)
+            cameras += camera_rows(shots[k], earlier.camera, answers[k].camera, asked[k]["camera"])
     progress("joining the shots")
     turned, places, lens = joined(answers, shots)
     sk = skeleton(77)
