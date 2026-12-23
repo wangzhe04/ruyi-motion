@@ -1,10 +1,11 @@
-"""Upgrade the Motion bridge in a release archive or in the host builder's private stage.
+"""Upgrade the Motion bridge in a release archive.
 
 Workbench 3.1.0-rc.13 and later know the asset tools themselves and stay as they are. Since HyperLink modules exist there,
 the engine's tool list says how each tool is used, and the source says which version of that contract it reads.
 
 Only patch known, single-line Workbench 2.0 anchors. Preserve every source line range,
 reconstruct the server in manifest order and refuse stale, mixed or unknown layouts.
+Manifests up to 3.1.0-rc.14 say in which lines of the server every module is. Later ones only list the files.
 """
 import hashlib
 import json
@@ -149,8 +150,9 @@ def adapt(read):
         name = "app/src/" + module["file"]
         body = read(name)
         end = line + body.count(b"\n")
-        if (name in parts or not body or b"\r" in body or module.get("startLine") != line
-                or module.get("endLine") != end):
+        # The joined modules are compared with the server below. Line numbers are one more proof where the manifest has them.
+        if (name in parts or not body or b"\r" in body or module.get("startLine", line) != line
+                or module.get("endLine", end) != end):
             raise ValueError("Stale Workbench source manifest at " + name)
         line = end + 1
         parts[name] = body
@@ -164,12 +166,6 @@ def adapt(read):
     if previous != server:
         changed[SERVER] = server
     return changed
-
-
-def stage_host(stage):
-    """Only used before pkg compiles the standalone exe from a temporary git archive."""
-    for name, body in adapt(lambda key: (stage / key).read_bytes()).items():
-        (stage / name).write_bytes(body)
 
 
 def absent(archive):

@@ -60,6 +60,18 @@ class WorkbenchMotion(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bridge.adapt(partial.__getitem__)
 
+    def test_a_manifest_without_line_numbers_is_as_good(self):
+        files = fixture()
+        modules = json.loads(files[bridge.MODULES])["modules"]
+        bare = json.dumps(dict(modules=[dict(file=m["file"], note="what it is for") for m in modules])).encode()
+        self.assertEqual(bridge.adapt({**files, bridge.MODULES: bare}.__getitem__), bridge.adapt(files.__getitem__))
+        # The order and the server still have to fit, and numbers that are there have to be right.
+        turned = json.dumps(dict(modules=[dict(file=m["file"]) for m in modules[::-1]])).encode()
+        for wrong in ({bridge.MODULES: turned}, {bridge.MODULES: bare, bridge.SERVER: files[bridge.SERVER] + b"\n"},
+                      {bridge.MODULES: json.dumps(dict(modules=[dict(modules[0], endLine=modules[0]["endLine"]+1), *modules[1:]])).encode()}):
+            with self.assertRaises(ValueError):
+                bridge.adapt({**files, **wrong}.__getitem__)
+
     def test_native_support_stays_as_it_is(self):
         files = fixture()
         guide = b"// const assetGuide = 1; args.query==='assets'"
@@ -115,7 +127,8 @@ class WorkbenchMotion(unittest.TestCase):
                 path = stage / name
                 path.parent.mkdir(exist_ok=True, parents=True)
                 path.write_bytes(z.read(name))
-            bridge.stage_host(stage)
+            for name, body in bridge.adapt(lambda name: (stage / name).read_bytes()).items():
+                (stage / name).write_bytes(body)
             for name in names:
                 self.assertEqual((stage / name).read_bytes(), changes.get(name, z.read(name)))
             subprocess.run(["node", "app/build.js", "--check"], cwd=stage, check=True)
