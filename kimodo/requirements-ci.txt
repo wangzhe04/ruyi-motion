@@ -1,4 +1,4 @@
-# What the tests need, without bpy, MediaPipe, JAX and Gradio. Versions as in requirements-win.txt, which a test compares. torch comes from the CPU index.
+# What the tests need, without MediaPipe, JAX and Gradio. Versions as in requirements-win.txt, which a test compares. torch comes from the CPU index.
 accelerate==1.16.0
 annotated-types==0.8.0
 antlr4-python3-runtime==4.9.3
@@ -6,6 +6,7 @@ anyio==4.16.0
 attrs==26.1.0
 boto3==1.45.0
 botocore==1.45.0
+bpy==4.5.3
 brotli==1.2.1
 certifi==2026.11.20
 click==8.5.1
