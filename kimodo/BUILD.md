@@ -25,7 +25,7 @@ if ($LASTEXITCODE) { throw "Reference wheel build failed" }
 python "$src/public/build.py" $out --verified-seed "D:\input\RuyiMotionEngine-1.2.0-Windows-x64.zip"
 ```
 
-仅发布输出目录顶层的 RuyiMotionEngine-2.1.0-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无登录、无授权快照时应列出 8 个动作模型。用已获授权的账号运行 Login-HuggingFace.cmd 后再运行 Prepare.cmd，或导入正确的 gated 快照，应列出 9 个。公开版的在线准备和授权测试使用 huggingface-hub 1.26.1，离线运行时保留 Kimodo 依赖的版本。
+仅发布输出目录顶层的 RuyiMotionEngine-2.1.1-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无登录、无授权快照时应列出 8 个动作模型。用已获授权的账号运行 Login-HuggingFace.cmd 后再运行 Prepare.cmd，或导入正确的 gated 快照，应列出 9 个。公开版的在线准备和授权测试使用 huggingface-hub 1.26.1，离线运行时保留 Kimodo 依赖的版本。
 
 ## 内部个人副本
 
@@ -85,6 +85,27 @@ runtime/python.exe -I -m unittest discover -s "$src/../motion-reference/tests" -
 ```
 
 第一项将通过真正的 stdio 会话生成九个模型的短片、语义评分、多段约束、转换和 Blender 审片。省略 --full 可仅测试默认模型、双候选、路径约束、Blender 和 BVH 回读。第二项从工作台的 app/src 读取真实扫描与动作模块，测试组件开关以及运动文件发布接口，不启动用户会话。三项产生的测试文件留在测试目录。
+
+## 测试与基准
+
+在 kimodo 目录用带依赖的 Python 3.11 运行。都不用模型和显卡，最多四个进程并行，不碰本机的登记。
+
+```powershell
+python -B -X utf8 run_tests.py
+```
+
+不带参数只跑快测，`slow` 跑解算整段动作的慢测，`all` 全跑，`--part 1/4` 分给几台机器。GitHub 上每次推送跑快测，慢测和快速基准在 Actions 里手动启动。那里用的三个自编译 wheel 取自已发布的 2.1.0 安装包，并核对摘要，见 `.github/fetch_wheels.py`。
+
+```powershell
+python -B -X utf8 motion_bench.py run out.json --group quick
+```
+
+基准把同一批动作解一遍，写成一份 JSON：互动分、手陷进门板多深、手腕超过人体极限的帧数、脚滑厘米数、躯干僵住的秒数、每秒动画用多少 CPU 秒。除了分数，其余都在成片上另外测量，不给余量。
+
+- `quick` 是 26 个范例各解一次，约四分钟；`full` 是 26 个范例加三套整圈配七款车，每个都走完整作业，约一小时。中断后再运行会接着做，`--part 1/3` 可分给几台机器，`merge` 合并。
+- 每个分数都写明来历：`once` 只解一次，`delivered` 是完整作业交付的结果，`film` 是从成片读出来的。同一份请求三者可能差几分，只能同类相比。
+- `--engine <目录>` 用同一把尺子量另一个版本，`--keep` 保留成片，`rescore` 用当前引擎给它们重新打分，`compare` 输出两份快照的对照表。
+- 各版本的快照放在 `benchmark/`。发布说明里的数字只从这里取。改动让数字变了，就在同一次提交里更新快照并说明原因。
 
 ## 2.0.0 候选构建验收
 

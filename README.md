@@ -68,7 +68,7 @@
 在 `kimodo/` 目录用带依赖的 Python 3.11 运行，测试使用假后端，不需要模型或 GPU：
 
 ```powershell
-python -I -B -X utf8 -m unittest discover -s . -p "test*.py"
+python -B -X utf8 run_tests.py all
 ```
 
 ## 许可

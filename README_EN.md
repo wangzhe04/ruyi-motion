@@ -66,7 +66,7 @@ The two meet at the component registration (`%USERPROFILE%\.ruyi-toolbox\compone
 Run this in `kimodo/` with a Python 3.11 that has the dependencies. The tests use a fake backend and need neither models nor a GPU:
 
 ```powershell
-python -I -B -X utf8 -m unittest discover -s . -p "test*.py"
+python -B -X utf8 run_tests.py all
 ```
 
 ## License

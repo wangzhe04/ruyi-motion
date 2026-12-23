@@ -23,7 +23,7 @@ if ($LASTEXITCODE) { throw "Reference wheel build failed" }
 python "$src/public/build.py" $out --verified-seed "D:\input\RuyiMotionEngine-1.2.0-Windows-x64.zip"
 ```
 
-Publish only RuyiMotionEngine-2.1.0-Windows-x64.zip and SHA256SUMS.txt at the top level of the output directory. For testing, extract to another directory and run Prepare.cmd. Copy RuyiMotion to a new short path, isolate the registration directory as described below, and run Register.cmd and test_offline.py. With no login and no authorized snapshot, it should list 8 motion models. After running Login-HuggingFace.cmd with an authorized account and then running Prepare.cmd, or after importing the correct gated snapshot, it should list 9. Online preparation and authorization testing for the public version use huggingface-hub 1.26.1; offline runtime retains the version required by Kimodo.
+Publish only RuyiMotionEngine-2.1.1-Windows-x64.zip and SHA256SUMS.txt at the top level of the output directory. For testing, extract to another directory and run Prepare.cmd. Copy RuyiMotion to a new short path, isolate the registration directory as described below, and run Register.cmd and test_offline.py. With no login and no authorized snapshot, it should list 8 motion models. After running Login-HuggingFace.cmd with an authorized account and then running Prepare.cmd, or after importing the correct gated snapshot, it should list 9. Online preparation and authorization testing for the public version use huggingface-hub 1.26.1; offline runtime retains the version required by Kimodo.
 
 ## Internal personal copy
 
@@ -81,6 +81,27 @@ runtime/python.exe -I -m unittest discover -s "$src/../motion-reference/tests" -
 ```
 
 The first item uses a real stdio session to generate short clips for nine models, semantic scoring, multi-segment constraints, conversion, and a Blender review. Omit --full to test only the default model, two candidates, path constraints, Blender, and BVH read-back. The second item reads the real scanning and motion modules from the workbench's app/src, tests component toggles and the motion file publishing interface, and does not start a user session. The test files produced by the three items remain in the test directory.
+
+## Tests and benchmark
+
+Run these in the kimodo directory with a Python 3.11 that has the dependencies. They need no model and no graphics card, use at most four processes, and leave the registration of this computer alone.
+
+```powershell
+python -B -X utf8 run_tests.py
+```
+
+Without arguments it runs the fast tests. `slow` runs those that solve whole takes, `all` runs everything, `--part 1/4` splits the work over several machines. GitHub runs the fast tests on every push. The slow ones and the quick benchmark are started by hand in Actions. The three self-built wheels used there come out of the published 2.1.0 package and are checked by hash, see `.github/fetch_wheels.py`.
+
+```powershell
+python -B -X utf8 motion_bench.py run out.json --group quick
+```
+
+The benchmark solves the same performances every time and writes one JSON file: the interaction score, how deep a hand is in a door leaf, frames with a wrist beyond what people can do, foot slide in centimetres, seconds of stiff torso, and CPU seconds per second of animation. Everything but the score is measured separately on the delivered take, without any allowance.
+
+- `quick` solves each of the 26 examples once, in about four minutes. `full` takes the 26 examples and the three full cycles on seven cars through the whole job, in about an hour. A stopped run goes on where it was. `--part 1/3` splits it over several machines and `merge` puts the parts together.
+- Every score says where it comes from: `once` was solved a single time, `delivered` is what the whole job delivers, `film` was read from a finished file. The three may differ by a few points on the same request, so compare like with like.
+- `--engine <folder>` measures another version with the same ruler, `--keep` keeps the takes, `rescore` has them judged by this engine, and `compare` prints two snapshots side by side.
+- The snapshot of every version is in `benchmark/`. Numbers in release notes come from there and nowhere else. If a change moves them, update the snapshot in the same commit and say why.
 
 ## 2.0.0 Candidate Build Acceptance
 
