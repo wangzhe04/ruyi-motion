@@ -536,11 +536,12 @@ def depth_rows(fit):
             middle, apart = np.nanmedian(there, 0), np.nanstd(there, 0)
         here = mine[:, chains[limb][1:]]-mine[:, chains[limb][:1]]
         wrong = (np.abs(here-middle) > .22) & (apart < .12) & ~told[:, limb:limb+1]
+        far = np.where(wrong, np.abs(here-middle), 0.)           # Of a joint that nobody read, nothing is known.
         for found in _stretches(wrong.any(1), shot.at):
             if len(found) < min(3, len(shot.at)):
                 continue
-            k = max(found, key=lambda i: (np.abs(here-middle)*wrong)[i].max())
-            end = int((np.abs(here-middle)*wrong)[k].argmax())
+            k = max(found, key=lambda i: far[i].max())
+            end = int(far[k].argmax())
             part = (("elbow", "wrist") if limb < 2 else ("knee", "ankle"))[end]
             side = name.split("-")[0]
             words = lambda v: f"{abs(v):.2f} m {'before' if v > 0 else 'behind'}"  # noqa: E731
@@ -549,8 +550,9 @@ def depth_rows(fit):
                 kind="depth", limb=name, frame=_frame(shot, k), startFrame=first, endFrame=last, weight=.5*len(found),
                 text=f"The {side} {part} is {words(here[k, end])} the {'shoulder' if limb < 2 else 'hip'}, the reader says {words(middle[k, end])}. "
                      "Look which one is nearer to the camera. A depth note settles it.",
-                notes=[dict(kind="depth", startFrame=first, endFrame=last, limb=name,
-                          middle=round(float(middle[k, 0]), 2), end=round(float(middle[k, 1]), 2))]))
+                # The note takes both joints. With one of them read, there is none to offer.
+                **(dict(notes=[dict(kind="depth", startFrame=first, endFrame=last, limb=name, middle=round(float(middle[k, 0]), 2),
+                                    end=round(float(middle[k, 1]), 2))]) if np.isfinite(middle[k]).all() else {})))
     return rows
 
 

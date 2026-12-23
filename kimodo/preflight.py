@@ -7,7 +7,7 @@ import shutil
 import sys
 
 BASE = Path(__file__).resolve().parent
-LONGEST = 90                                   # characters of this folder. Some model files in it have very long names, and Windows stops at 260 in all
+LONGEST = 90                                   # characters of this folder. The longest name in it has 156, with what Python adds, and Windows stops at 260
 
 
 def place(base=BASE):

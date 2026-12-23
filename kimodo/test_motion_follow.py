@@ -230,6 +230,9 @@ class CopyTests(unittest.TestCase):
                 truth, _ = seen_by(film.tracks["posed_joints"][film.frames[i]], CAMERA)
                 body = [NAMES.index(n) for n in JOINTS]
                 self.assertLess(np.linalg.norm(uv-truth, axis=-1)[body].mean(), 8.)
+        # What was given is what the answer has, in every shot.
+        with np.load(self.home/"jobs"/("a"*32)/"solution.npz") as data:
+            np.testing.assert_allclose(data["camera"][:, :3], [[CAMERA[k] for k in ("focalPixels", "pitch", "roll")]]*2, rtol=1e-6)
 
     def test_the_answer_is_drawn_where_the_picture_shows_it(self):
         with np.load(self.home/"jobs"/("a"*32)/"drawn.npz") as data:
@@ -467,6 +470,32 @@ class NoteTests(unittest.TestCase):
         shoulder, elbow, wrist = (xyz[4, j, 2] for j in solver.ARMS[1][1:])
         self.assertLess(abs(float(elbow-shoulder)-.1), .09)
         self.assertLess(abs(float(wrist-shoulder)-.3), .09)
+
+    def test_a_joint_that_nobody_read_is_not_in_the_report(self):
+        film = copy.deepcopy(self.film)
+        film.points[:, :, 13, 6] -= .4                                           # The elbow is read far before the shoulder.
+        rows = lambda: [row for row in follow.depth_rows(self.fit(film=film, start=self.told)) if row["limb"] == "left-arm"]  # noqa: E731
+        row, = rows()
+        self.assertIn("left elbow", row["text"])
+        follow.validate(dict(notes=row["notes"]), 8)
+        film.points[:, :, 15, 4:7] = np.nan                                      # And the wrist not at all.
+        row, = rows()
+        self.assertIn("left elbow", row["text"])
+        self.assertNotIn("wrist", json.dumps(row, allow_nan=False))
+        self.assertNotIn("notes", row)                                           # A depth note needs both.
+
+    def test_camera_values_that_were_given_stay(self):
+        shot = self.told.shot
+        # The picture was taken by another camera and pulls at every one of them.
+        for known, free in ((dict(focalPixels=700., pitch=9., height=1.1), (2, 4)), (dict(CAMERA, pitch=7., distance=4.), ()), ({}, range(5))):
+            camera, spread = solver.camera_start(shot, known)
+            fit = solver.Fit(shot, camera, spread)
+            fit.run(40)
+            for k, key in enumerate(solver.CAMERA):
+                if key in known:
+                    self.assertAlmostEqual(float(fit.camera[k])/known[key], 1, 6, key)
+                self.assertEqual(abs(float(fit.camera[k])-camera[k]) > 1e-4, k in free, key)
+            self.assertTrue(math.isfinite(fit.cost()))
 
     def test_air_and_stand(self):
         _, world, xyz = self.after(dict(kind="air", startFrame=2, endFrame=6, side="right", height=.08), rounds=200)
@@ -801,6 +830,57 @@ class NoteTests(unittest.TestCase):
         self.assertLess(float(self.fit(film=film).hidden[4, 1]), .1)
         away = [dict(kind="facing", frame=k, pelvis=180, chest=180) for k in (0, 7)]
         self.assertEqual(float(self.fit(*away, film=film).hidden.max()), 0.)
+
+
+class SideTests(unittest.TestCase):
+    """Left and right of a person who turns past the side view, where the two hips are a few pixels apart."""
+
+    def turning(self, first, last, count=31, **more):
+        """Somebody in a stride on a turntable."""
+        r, p = (np.repeat(v[:1], count, 0) for v in authored(8, [dict(
+            frame=0, leftFoot=dict(position=[.12, 0, .17]), rightFoot=dict(position=[-.12, 0, -.17]))]))
+        a, spin = np.radians(np.linspace(first, last, count)), np.zeros((count, 3, 3))
+        spin[:, 0, 0] = spin[:, 2, 2] = np.cos(a)
+        spin[:, 0, 2], spin[:, 2, 0], spin[:, 1, 1] = np.sin(a), -np.sin(a), 1
+        r[:, 0] = spin@r[:, 0]
+        return Film(r, (spin@p[..., None])[..., 0], outline=False, **more)
+
+    def swaps(self, film):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = follow.cut_out(follow.load(film.save(Path(tmp)/"readings.npz")), 0)
+        (way, legs, *_), (_, arms, *_) = solver.facing(shot.points, shot.at, CAMERA["pitch"], shot.trunk, [])
+        return way, legs, arms
+
+    def test_an_even_turn_past_the_side_swaps_nothing(self):
+        for seed in range(6):
+            film, a = self.turning(30, 150, noise=3, seed=seed), math.radians(18)
+            # The reader's own idea of the body is a little ahead of the picture, as it was in a real film.
+            x, z = film.points[..., 4].copy(), film.points[..., 6].copy()
+            film.points[..., 4], film.points[..., 6] = x*math.cos(a)-z*math.sin(a), z*math.cos(a)+x*math.sin(a)
+            way, legs, arms = self.swaps(film)
+            self.assertLess(np.abs(way-np.linspace(30, 150, 31)).max(), 40)
+            self.assertEqual((np.argwhere(legs).tolist(), np.argwhere(arms).tolist()), ([], []), seed)
+
+    def test_a_stretch_that_was_read_the_other_way_round_is_changed_back(self):
+        for first, last in ((100, 160), (108, 108), (0, 0), (180, 180)):         # The second one is nearly from the side.
+            film = self.turning(first, last)
+            film.changed([0, 1], slice(8, 16))
+            wanted = np.zeros((3, 31), bool)
+            wanted[:2, 8:16] = True
+            _, legs, arms = self.swaps(film)
+            np.testing.assert_array_equal(legs, wanted, str(first))
+            np.testing.assert_array_equal(arms, wanted, str(first))
+
+    def test_one_picture_is_changed_only_if_the_legs_come_nearer_to_the_others(self):
+        for way in (10, 125):
+            film = self.turning(way, way)
+            old = film.points[:, 12].copy()
+            film.points[:, 12, 23:] = old[:, solver.MIRROR[23:]]                 # Both legs, and only they.
+            _, legs, arms = self.swaps(film)
+            self.assertEqual((np.flatnonzero(legs.all(0)).tolist(), legs.sum(), arms.sum()), ([12], 3, 0), way)
+            film.points[:, 12, 25:] = old[:, 25:]                                # The hips alone: the legs are where they were.
+            _, legs, arms = self.swaps(film)
+            self.assertEqual((legs.sum(), arms.sum()), (0, 0), way)
 
 
 class HandTests(unittest.TestCase):
