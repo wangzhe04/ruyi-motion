@@ -369,10 +369,19 @@ def companions(job, args, stage, scene, result, progress):
             progress("writing the GLB")
             rescued(scene["warnings"], "scene.glb could not be made", lambda: (motion_glb.write(job/"scene.glb", take or take_of(job, scene), name="Scene"), files.append("scene.glb")))
     if args.get("blender"):
+        from motion_solids import Solid
+        from plugin import save
         progress("putting everybody into one Blender file")
+        things = _read(job/"objects.json")
+        for box in things.get("obstacles", ()):
+            if box.get("shape", "box") != "box" or "turn" in box:
+                points, faces = Solid(box).mesh()
+                box["mesh"] = dict(points=np.asarray(points, float).tolist(), faces=[list(map(int, face)) for face in faces])
+        save(job/"blend-things.json", things)
         motion_child.run([sys.executable, "-I", "-X", "utf8", Path(__file__).with_name("motion_cast_blend.py")], cwd=job, timeout=900, progress=progress)
         result["blendReadback"] = _read(job/"blend-readback.json")
-        (job/"blend-readback.json").unlink()
+        for name in ("blend-readback.json", "blend-things.json"):
+            (job/name).unlink()
         files += ["scene.blend", "scene.fbx"]
     if files:
         result["files"] = files

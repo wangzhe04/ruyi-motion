@@ -19,7 +19,7 @@ RUNTIME = (
     "motion_listing.py", "motion_origin.py", "motion_timeline.py", "motion_alive.py", "motion_chains.py", "motion_carry.py", "motion_face.py", "motion_mask.py", "motion_speech.py", "motion_listen.py", "motion_perform.py",
     "motion_follow.py", "motion_follow_solve.py",
     "motion_cast.py", "motion_cast_solve.py", "motion_cast_body.py", "motion_cast_check.py", "motion_cast_files.py", "motion_cast_join.py",
-    "motion_cast_kit.py", "motion_mirror.py", "motion_cast_picture.py", "motion_cast_blend.py", "motion_react.py",
+    "motion_cast_kit.py", "motion_mirror.py", "motion_cast_picture.py", "motion_cast_picture_blender.py", "motion_cast_blend.py", "motion_react.py",
     "motion_asset.py", "motion_asset_rig.py", "motion_asset_blender.py", "motion_asset_gltf.py",
     "motion_asset_access.py", "motion_asset_ue.py", "motion_asset_unreal.py",
     "ASSET_PLAN.md", "ASSETS.md", "ASSET_UE.md", "ASSET_BLENDER.md",

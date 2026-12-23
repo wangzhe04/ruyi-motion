@@ -8,6 +8,8 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 import preflight
 
 
@@ -67,10 +69,26 @@ class EditorTests(unittest.TestCase):
         parts["kimodo.demo"].app = SimpleNamespace(Demo=Demo, Character=object)
         parts["kimodo.model.registry"].resolve_model_name = lambda name, kind: name
         parts["kimodo.viz"].viser_utils = SimpleNamespace(load_example_cases=lambda folder: {})
+        parts.update({"imageio": ModuleType("imageio"), "imageio.v3": ModuleType("imageio.v3")})
+        parts["imageio"].v3 = parts["imageio.v3"]
         with patch.dict(sys.modules, parts), patch.dict("os.environ"), patch.object(editor.webbrowser, "open", opened.append), contextlib.redirect_stdout(io.StringIO()) as said:
             __import__("os").environ.pop("RUYI_KIMODO_NO_BROWSER", None)
             editor.launch()
         self.assertEqual((opened, said.getvalue().strip(), started), (["http://127.0.0.1:7863/"], "http://127.0.0.1:7863/", [True]))
+        self.assertIs(parts["imageio.v3"].imwrite, editor.film)
+
+    def test_a_film_of_the_timeline_needs_no_library_of_ffmpeg_in_this_process(self):
+        import editor
+        frames = [np.full((64, 96, 3), k*8, np.uint8) for k in range(24)]
+        # As Kimodo asks for it.
+        made = editor.film("<bytes>", frames, extension=".mp4", fps=24., codec="h264", plugin="pyav")
+        self.assertEqual(made[4:8], b"ftyp")
+        self.assertGreater(len(made), 800)
+        self.assertNotIn("av", sys.modules)
+        self.assertNotRegex((Path(__file__).parent/"requirements-win.txt").read_text("utf8"), r"(?m)^av==")
+        for wrong in (dict(extension=".gif"), dict(frames=[np.zeros((63, 95, 3), np.uint8)])):
+            with self.subTest(**{k: str(type(v)) for k, v in wrong.items()}), self.assertRaisesRegex((ValueError, RuntimeError), "saves films as|not be encoded"):
+                editor.film("<bytes>", **{"frames": frames, **wrong})
 
 
 if __name__ == "__main__":

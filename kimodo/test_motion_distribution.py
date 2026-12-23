@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -100,6 +101,19 @@ class Distribution(unittest.TestCase):
         for name in ("motion_quality.py", "motion_edit.py", "motion_editor_rig.gd", "motion_hyperlink.py"):
             self.assertIn(name, RUNTIME)
         self.assertNotIn("test_motion_editor_character.gd", RUNTIME)
+
+    def test_no_module_of_the_engine_runs_in_the_process_of_blender(self):
+        """bpy is GPL. What runs beside it is Apache-2.0, down to the last import, and stands in LICENSING.md. The engine talks to it through files."""
+        free = set(re.findall(r"`kimodo/(\w+)\.py`", "".join(line for line in (HERE.parent/"LICENSING.md").read_text("utf8").splitlines() if "| Apache-2.0" in line)))
+        own, blender = {path.stem for path in HERE.glob("*.py")}, set()
+        for path in HERE.glob("*.py"):
+            used = {name.split(".")[0] for node in ast.walk(ast.parse(path.read_text("utf8"))) for name in (
+                [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else [])}
+            if "bpy" in used:
+                blender.add(path.stem)
+                self.assertIn(path.stem, free, "imports bpy")
+                self.assertLessEqual(used & own, free, path.name)
+        self.assertLessEqual({"bake", "motion_picture_blender", "motion_cast_picture_blender", "motion_cast_blend", "motion_editor_blender", "motion_asset_blender"}, blender)
 
     def test_nothing_that_may_not_be_passed_on_is_installed_or_packed(self):
         names = {line.split("==")[0].strip().lower() for line in (HERE/"requirements-win.txt").read_text("utf8").splitlines()}

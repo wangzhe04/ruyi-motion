@@ -1,14 +1,13 @@
 """Everybody of a scene in one picture: a film, a sheet of frames from two sides, and close-ups of every touch.
 
 Each performer has a colour, its left limbs are lighter and its right limbs darker. A ring marks a place where one body is in
-the other. Run as a script it draws, in a process of its own, because Blender takes its process down when it fails.
+the other. Blender draws in a process of its own, from motion_cast_picture_blender.py: it takes its process down when it fails, and its
+license does not go with that of the engine.
 """
 import json
 import math
-import os
 from pathlib import Path
 import subprocess
-import sys
 
 import numpy as np
 
@@ -70,18 +69,10 @@ def review(job, args, progress):
     with tempfile.TemporaryDirectory(prefix="ruyi-scene-", dir=job) as tmp:
         tmp = Path(tmp)
         plan = dict(folder=str(folder), fps=fps, film=film if args.get("film", True) else [], sheet=sheet, view=args.get("view", "side"), closeups=closeups(scene), description=args.get("description", ""))
-        (tmp/"plan.json").write_text(json.dumps(plan), "utf8")
         progress("drawing the scene")
-        for engine in ("workbench", "cycles"):
-            done = subprocess.run([sys.executable, "-I", "-X", "utf8", __file__, engine], cwd=tmp, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900,
-                                  env=dict(os.environ, RUYI_SCENE_DRAW="1"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            if done.returncode == 0:
-                break
-            print(done.stdout.decode(errors="replace")[-3000:])
-        else:
-            raise RuntimeError("The scene could not be drawn. See the local job log.")
+        engine = draw(plan, tmp)
         progress.check_cancel() if hasattr(progress, "check_cancel") else None
-        summary = json.loads((tmp/"drawn.json").read_text("utf8"))
+        summary = dict(film=bool(plan["film"]))
         summary.update(schema="ruyi.motion.scene.review.v1", engine=engine, source=args["source"], sourceSha256=sha256(path), frameCount=len(plan["film"]) or len(sheet), fps=fps, sourceStart=film[0], sourceEnd=film[-1]+1,
                        sourceFps=30, frameAligned=fps == 30, performers=[row["name"] for row in scene["performers"]], sheetFrames=sheet, view=plan["view"], closeups=[dict(row, frame=row["frame"]) for row in plan["closeups"]])
         save(tmp/"report.json", dict(summary=summary))
@@ -98,7 +89,7 @@ def published(summary):
     return [*(["review.mp4"] if summary["film"] else []), "sheet.png", *(["closeups.png"] if summary["closeups"] else []), "report.json"]
 
 
-# ---------------------------------------------------------------- the process that draws
+# ---------------------------------------------------------------- what is drawn
 
 class Shown:
     """The delivered scene, ready to be drawn: skins, things and cameras."""
@@ -157,6 +148,22 @@ class Shown:
             return row["points"]
         turned, at, _ = self.moving[row["carrier"]]
         return row["points"] @ turned[frame].T+at[frame]
+
+    def floor(self):
+        """A floor with a line every half metre, so that distances can be read: name, points, faces and colour of both."""
+        ground, spots = self.scene["groundMetres"], self.hips.reshape(-1, 3)
+        low, high = np.floor(spots.min(axis=0)-2.), np.ceil(spots.max(axis=0)+2.)
+        y = ground-.004
+        points, faces = [], []
+        for axis in (0, 2):
+            for k in np.arange(low[axis], high[axis]+.01, .5):
+                a, b = np.array([low[0], ground, low[2]]), np.array([high[0], ground, high[2]])
+                a[axis], b[axis] = k-.004, k+.004
+                i = len(points)
+                points += [[a[0], ground, a[2]], [a[0], ground, b[2]], [b[0], ground, b[2]], [b[0], ground, a[2]]]
+                faces.append([i, i+1, i+2, i+3])
+        return (("floor", [[low[0], y, low[2]], [low[0], y, high[2]], [high[0], y, high[2]], [high[0], y, low[2]]], [[0, 1, 2, 3]], (.78, .80, .82)),
+                ("lines", points, faces, (.60, .63, .67)))
 
     # ---- cameras
 
@@ -240,141 +247,84 @@ def zup(points):
     return np.asarray(points, float)[..., [0, 2, 1]]*[1., -1., 1.]
 
 
-class Canvas:
-    """Blender with everybody in it."""
+class Cells:
+    """The pictures that somebody wants: from where, of which frame and how large. Blender draws them all in one go, from files and in a process of its own,
+    and no module of the engine is loaded there. The rest is written on them here."""
 
-    def __init__(self, shown, engine):
-        import bpy
-        self.bpy, self.shown, self.engine = bpy, shown, engine
-        bpy.ops.wm.read_factory_settings(use_empty=True)
-        scene = self.scene = bpy.context.scene
-        scene.render.resolution_percentage = 100
-        scene.render.image_settings.file_format, scene.render.image_settings.color_mode, scene.render.image_settings.compression = "PNG", "RGB", 5
-        scene.view_settings.view_transform = "Standard"
-        scene.world = bpy.data.worlds.new("Air")
-        scene.world.color = (.86, .88, .90)
-        if engine == "workbench":
-            scene.render.engine = "BLENDER_WORKBENCH"
-            shading = scene.display.shading
-            shading.light, shading.color_type, shading.show_shadows, shading.shadow_intensity = "STUDIO", "MATERIAL", True, .3
-            shading.show_cavity, shading.cavity_type, shading.background_type, shading.show_specular_highlight = True, "BOTH", "WORLD", False
-            scene.display.light_direction, scene.display.render_aa = (.35, .5, .79), "8"
-        else:
-            scene.render.engine = "CYCLES"
-            scene.cycles.device, scene.cycles.samples, scene.cycles.max_bounces, scene.cycles.use_denoising = "CPU", 6, 2, False
-            scene.render.use_persistent_data = True
-            lamp = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
-            lamp.data.energy, lamp.rotation_euler = 2.4, (.6, .35, .3)
-            scene.collection.objects.link(lamp)
-        self.camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
-        self.camera.data.type, self.camera.data.clip_end = "ORTHO", 200.
-        scene.collection.objects.link(self.camera)
-        scene.camera = self.camera
-        self.bodies, self.solids = {}, []
-        for k, name in enumerate(shown.actors):
-            base = np.array(COLOURS[k % len(COLOURS)])
-            skins = [self.material(f"{name} {i}", colour) for i, colour in enumerate((base, base+(1.-base)*LIGHT, base*(1.-DARK)))]
-            self.bodies[name] = self.mesh(name, shown.skin(name, 0), shown.faces, skins, tone=shown.tone)
-        import motion_chains
-        looks = [self.material(f"Loose {kind}", colour) for kind, colour in motion_chains.COLORS.items()] if shown.loose else []
-        self.loose = {name: self.mesh(f"Loose {name}", points[0], faces, looks, tone=tone) for name, (points, faces, tone) in shown.loose.items()}
-        for k, row in enumerate(shown.solids):
-            self.solids.append((self.mesh(f"Thing {k}", shown.solid_at(row, 0), row["faces"], [self.material(f"Thing {k}", row["colour"][:3], row["colour"][3])]), row))
-        self.floor()
+    def __init__(self, shown, folder):
+        self.shown, self.folder, self.rows, self.frames = shown, folder, [], []
 
-    def material(self, name, colour, alpha=1.):
-        mat = self.bpy.data.materials.new(name)
-        mat.diffuse_color, mat.roughness = (*np.asarray(colour, float).tolist(), alpha), .6
-        if self.engine != "workbench":
-            mat.use_nodes = True
-            shader = mat.node_tree.nodes.get("Principled BSDF")
-            shader.inputs["Base Color"].default_value, shader.inputs["Alpha"].default_value = (*np.asarray(colour, float).tolist(), 1.), alpha
-        return mat
+    def ask(self, eye, frame, size, names=True):
+        """The number of a picture."""
+        if frame not in self.frames:
+            self.frames.append(frame)
+        self.rows.append(dict(eye=eye, frame=frame, size=size, names=names))
+        return len(self.rows)-1
 
-    def mesh(self, name, points, faces, materials, tone=None):
-        me = self.bpy.data.meshes.new(name)
+    def draw(self):
+        from motion_picture import run
+        things = [self.thing(f"body-{k}", np.stack([self.shown.skin(name, frame) for frame in self.frames]), self.shown.faces, [(colour, 1.) for colour in shades(k)], self.shown.tone)
+                  for k, name in enumerate(self.shown.actors)]
+        if self.shown.loose:
+            import motion_chains
+            things += [self.thing(f"loose-{k}", points[self.frames], faces, [(colour, 1.) for colour in motion_chains.COLORS.values()], tone)
+                       for k, (points, faces, tone) in enumerate(self.shown.loose.values())]
+        for k, row in enumerate(self.shown.solids):
+            points = [self.shown.solid_at(row, frame) for frame in (self.frames if row["carrier"] else self.frames[:1])]
+            things.append(self.thing(f"thing-{k}", np.stack(points), row["faces"], [(row["colour"][:3], row["colour"][3])]))
+        things += [self.thing(name, np.asarray(points)[None], faces, [(colour, 1.)]) for name, points, faces, colour in self.shown.floor()]
+        cells = [dict(pose=self.frames.index(row["frame"]), camera=placed(row["eye"], row["frame"]), span=row["eye"]["span"], size=row["size"]) for row in self.rows]
+        (self.folder/"cells.json").write_text(json.dumps(dict(things=things, cells=cells)), "utf8")
+        return run(self.folder, len(cells), script="motion_cast_picture_blender.py", timeout=900)
+
+    def thing(self, name, points, faces, colours, tone=None):
+        np.save(self.folder/f"{name}.npy", zup(points).astype(np.float32))
+        row = dict(name=name, points=f"{name}.npy", colours=[(np.asarray(colour, float).tolist(), alpha) for colour, alpha in colours])
         if isinstance(faces, np.ndarray):
-            me.vertices.add(len(points))
-            me.vertices.foreach_set("co", zup(points).astype(np.float32).ravel())
-            me.loops.add(faces.size)
-            me.loops.foreach_set("vertex_index", faces.ravel().astype(np.int32))
-            me.polygons.add(len(faces))
-            me.polygons.foreach_set("loop_start", np.arange(0, faces.size, 3, dtype=np.int32))
-            me.update(calc_edges=True)
+            np.save(self.folder/f"{name}-faces.npy", faces.astype(np.int32))
+            row["faces"] = f"{name}-faces.npy"
         else:
-            me.from_pydata(zup(points).tolist(), [], [list(map(int, face)) for face in faces])
-        for mat in materials:
-            me.materials.append(mat)
+            row["faces"] = [list(map(int, face)) for face in faces]
         if tone is not None:
-            me.polygons.foreach_set("material_index", tone.astype(np.int32))
-            me.polygons.foreach_set("use_smooth", np.ones(len(me.polygons), bool))
-        me.update()
-        ob = self.bpy.data.objects.new(name, me)
-        self.scene.collection.objects.link(ob)
-        return ob
+            np.save(self.folder/f"{name}-tone.npy", tone.astype(np.int32))
+            row["tone"] = f"{name}-tone.npy"
+        return row
 
-    def floor(self):
-        """A floor with a line every half metre, so that distances can be read."""
-        ground, spots = self.shown.scene["groundMetres"], self.shown.hips.reshape(-1, 3)
-        low, high = np.floor(spots.min(axis=0)-2.), np.ceil(spots.max(axis=0)+2.)
-        y = ground-.004
-        self.mesh("Floor", np.array([[low[0], y, low[2]], [low[0], y, high[2]], [high[0], y, high[2]], [high[0], y, low[2]]]), [[0, 1, 2, 3]], [self.material("Floor", (.78, .80, .82))])
-        points, faces = [], []
-        for axis in (0, 2):
-            for k in np.arange(low[axis], high[axis]+.01, .5):
-                a, b = np.array([low[0], ground, low[2]]), np.array([high[0], ground, high[2]])
-                a[axis], b[axis] = k-.004, k+.004
-                i = len(points)
-                points += [[a[0], ground, a[2]], [a[0], ground, b[2]], [b[0], ground, b[2]], [b[0], ground, a[2]]]
-                faces.append([i, i+1, i+2, i+3])
-        self.mesh("Lines", np.array(points), faces, [self.material("Lines", (.60, .63, .67))])
-
-    def pose(self, frame):
-        for name, ob in self.bodies.items():
-            ob.data.vertices.foreach_set("co", zup(self.shown.skin(name, frame)).astype(np.float32).ravel())
-            ob.data.update()
-        for name, ob in self.loose.items():
-            ob.data.vertices.foreach_set("co", zup(self.shown.loose[name][0][frame]).astype(np.float32).ravel())
-            ob.data.update()
-        for ob, row in self.solids:
-            if row["carrier"]:
-                ob.data.vertices.foreach_set("co", zup(self.shown.solid_at(row, frame)).astype(np.float32).ravel())
-                ob.data.update()
-
-    def shoot(self, eye, frame, size, names=True):
+    def picture(self, number):
         """One picture as BGR, with the names of the performers and rings where bodies are in each other."""
         import cv2
-        from mathutils import Matrix
-        axes = [zup(eye[key]) for key in ("right", "up", "back")]
-        at = zup(eye["at"](frame)+eye["back"]*30.)
-        matrix = Matrix.Identity(4)
-        for k, axis in enumerate(axes):
-            for i in range(3):
-                matrix[i][k] = float(axis[i])
-        for i in range(3):
-            matrix[i][3] = float(at[i])
-        self.camera.matrix_world, self.camera.data.ortho_scale = matrix, eye["span"]
-        self.scene.render.resolution_x, self.scene.render.resolution_y = size
-        path = str(Path("cell.png").resolve())
-        self.scene.render.filepath = path
-        self.bpy.ops.render.render(write_still=True)
-        image = cv2.imread(path)
+        row = self.rows[number]
+        eye, frame, size = row["eye"], row["frame"], row["size"]
+        image = cv2.imdecode(np.fromfile(self.folder/f"cell-{number}.png", np.uint8), cv2.IMREAD_COLOR)
         scale = size[0]/eye["span"]
 
         def pixel(point):
             way = np.asarray(point, float)-eye["at"](frame)
             return int(round(size[0]/2+float(way @ eye["right"])*scale)), int(round(size[1]/2-float(way @ eye["up"])*scale))
-        for row in self.shown.scene["between"]:
-            if row["startFrame"] <= frame < row["endFrame"]:
-                cv2.circle(image, pixel(row["at"]), max(9, size[0]//30), (40, 30, 225), 2, cv2.LINE_AA)
-        if names:
-            for k, (name, actor) in enumerate(self.shown.actors.items()):
-                x, y = pixel(actor.frame("head")[1][frame]+np.array([0., .26, 0.])*actor.size)
-                colour = tuple(int(255*v*.75) for v in COLOURS[k % len(COLOURS)][::-1])
-                font, large = (cv2.FONT_HERSHEY_SIMPLEX, max(.42, size[0]/900)), 1 if size[0] < 400 else 2
-                wide = cv2.getTextSize(name, *font, large)[0][0]
-                cv2.putText(image, name, (int(np.clip(x-wide//2, 3, max(3, size[0]-wide-3))), int(np.clip(y, 32, size[1]-4))), *font, colour, large, cv2.LINE_AA)
+        for spot in self.shown.scene["between"]:
+            if spot["startFrame"] <= frame < spot["endFrame"]:
+                cv2.circle(image, pixel(spot["at"]), max(9, size[0]//30), (40, 30, 225), 2, cv2.LINE_AA)
+        for k, (name, actor) in enumerate(self.shown.actors.items()) if row["names"] else ():
+            x, y = pixel(actor.frame("head")[1][frame]+np.array([0., .26, 0.])*actor.size)
+            colour = tuple(int(255*v*.75) for v in COLOURS[k % len(COLOURS)][::-1])
+            font, large = (cv2.FONT_HERSHEY_SIMPLEX, max(.42, size[0]/900)), 1 if size[0] < 400 else 2
+            wide = cv2.getTextSize(name, *font, large)[0][0]
+            cv2.putText(image, name, (int(np.clip(x-wide//2, 3, max(3, size[0]-wide-3))), int(np.clip(y, 32, size[1]-4))), *font, colour, large, cv2.LINE_AA)
         return image
+
+
+def shades(k):
+    """The colour of a performer for the trunk, for the left limbs and for the right ones."""
+    base = np.array(COLOURS[k % len(COLOURS)])
+    return base, base+(1.-base)*LIGHT, base*(1.-DARK)
+
+
+def placed(eye, frame):
+    """The camera as a matrix of Blender: its axes and its place are the columns."""
+    matrix = np.eye(4)
+    matrix[:3, :3] = np.stack([zup(eye[key]) for key in ("right", "up", "back")], axis=1)
+    matrix[:3, 3] = zup(eye["at"](frame)+eye["back"]*30.)
+    return matrix.tolist()
 
 
 def label(image, text, bad=False):
@@ -395,49 +345,44 @@ def tiled(rows, columns):
     return sheet
 
 
-def draw(engine):
+def draw(plan, folder):
+    """The pictures and the film of a plan, as files in this folder. Says which engine of Blender drew them."""
     import cv2
-    plan = json.loads(Path("plan.json").read_text("utf8"))
     shown = Shown(Path(plan["folder"]))
-    canvas = Canvas(shown, engine)
+    cells = Cells(shown, folder)
     # Two sides of every frame next to each other.
     frames, second = plan["sheet"], dict(side="front", front="side", back="side", top="side", follow="top")[plan["view"]]
     count = len(frames)
     columns = 1 if count == 1 else 2 if count <= 4 else 3 if count <= 12 else 4
     size = max(SMALLEST, min(CELL, (SHEET-GAP*2*columns)//(2*columns)))
-    cells = []
     # Every line of the sheet has cameras of its own, so that nobody is small because the scene goes far.
     eyes = {}
     for k in range(0, count, columns):
         line = frames[k:k+columns]
         eyes.update(dict.fromkeys(line, [shown.eye(view, line, loose=.5) for view in (plan["view"], second)]))
-    for frame in frames:
-        canvas.pose(frame)
-        pair = [canvas.shoot(eye, frame, (size, size)) for eye in eyes[frame]]
-        cells.append(np.concatenate((label(pair[0], str(frame)), pair[1]), axis=1))
-    cv2.imwrite("sheet.png", tiled(cells, columns))
-    if plan["closeups"]:
-        rows, size = [], min(CELL, SHEET//4)
-        for row in plan["closeups"]:
-            canvas.pose(row["frame"])
-            images = [canvas.shoot(shown.near(row, turn, tilt), row["frame"], (size, size), names=False) for turn, tilt in ((0, 8), (90, 12), (180, 8), (30, 65))]
+    pairs = [[cells.ask(eye, frame, (size, size)) for eye in eyes[frame]] for frame in frames]
+    close = min(CELL, SHEET//4)
+    near = [[cells.ask(shown.near(row, turn, tilt), row["frame"], (close, close), names=False) for turn, tilt in ((0, 8), (90, 12), (180, 8), (30, 65))] for row in plan["closeups"]]
+    eye = shown.eye(plan["view"], plan["film"], FILM[0]/FILM[1]) if plan["film"] else None
+    film = [cells.ask(eye, frame, FILM) for frame in plan["film"]]
+    engine = cells.draw()
+    sheet = [np.concatenate((label(cells.picture(one), str(frame)), cells.picture(two)), axis=1) for frame, (one, two) in zip(frames, pairs)]
+    cv2.imencode(".png", tiled(sheet, columns))[1].tofile(folder/"sheet.png")
+    if near:
+        rows = []
+        for row, numbers in zip(plan["closeups"], near):
+            images = [cells.picture(number) for number in numbers]
             label(images[0], f"{row['frame']}  {row['title']}", row["bad"])
-            rows.append(np.concatenate([part for image in images for part in (image, np.full((size, GAP, 3), 255, np.uint8))][:-1], axis=1))
-        cv2.imwrite("closeups.png", tiled(rows, 1))
-    if plan["film"]:
+            rows.append(np.concatenate([part for image in images for part in (image, np.full((close, GAP, 3), 255, np.uint8))][:-1], axis=1))
+        cv2.imencode(".png", tiled(rows, 1))[1].tofile(folder/"closeups.png")
+    if film:
         import imageio_ffmpeg
-        eye = shown.eye(plan["view"], plan["film"], FILM[0]/FILM[1])
         writer = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{FILM[0]}x{FILM[1]}", "-r", str(plan["fps"]), "-i", "-", "-an",
-                                   "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart", "review.mp4"], stdin=subprocess.PIPE)
-        for frame in plan["film"]:
-            canvas.pose(frame)
-            writer.stdin.write(label(canvas.shoot(eye, frame, FILM), str(frame)).tobytes())
+                                   "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart", str(folder/"review.mp4")], stdin=subprocess.PIPE,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for number, frame in zip(film, plan["film"]):
+            writer.stdin.write(label(cells.picture(number), str(frame)).tobytes())
         writer.stdin.close()
         if writer.wait(120):
             raise RuntimeError("The film could not be encoded")
-    Path("drawn.json").write_text(json.dumps(dict(film=bool(plan["film"]))), "utf8")
-
-
-if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    draw(sys.argv[1])
+    return engine
