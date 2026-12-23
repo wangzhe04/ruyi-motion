@@ -1114,12 +1114,16 @@ def feet(scene, request):
         return found                                           # The floor would run under a walk on the spot.
     rests, floor = join.stances(small), join.lowest(small)
     for k, side in enumerate(("left", "right")):
-        things = _under(scene, side)
-        # On the ground, and on everything that moves as that thing sees it: on a cart or a lift a foot goes along, and only its own way counts.
-        rows = [(a, b, way, small[:, k], rests[k]) for a, b, way in (join.drags(small[:, k], rests[k], floor) if rests[k] is not None else ()) if not any(on[a:b+1].mean() > .8 for on, _ in things)]
+        # On everything that moves as that thing sees it, and on the ground: on a cart or a lift a foot goes along, and only its own way counts.
+        things, rows = _under(scene, side), []
         for on, track in things:
             if (rest := join.standing(track[on])) is not None:
                 rows += [(a, b, way, track, rest) for a, b, way in join.drags(track, rest, np.percentile(track[on][:, 1, 1], 2)) if on[a:b+1].all()]
+        told = [row[:2] for row in rows]
+        for a, b, way in join.drags(small[:, k], rests[k], floor) if rests[k] is not None else ():
+            own = [_own_way(on, track, a, b) for on, track in things if on[a:b+1].mean() > .8]
+            if not own or min(own) > join.SLIDE and not any(c <= b and a <= d for c, d in told):
+                rows.append((a, b, min([way, *own]), small[:, k], rests[k]))
         for a, b, way, track, rest in rows:
             slid, way, f, key = (a, b) in [row[:2] for row in join.slides(track, rest)], way*stage.size, (a+b)//2, side+"Foot"
             if slid:
@@ -1135,9 +1139,16 @@ def feet(scene, request):
     return found
 
 
+def _own_way(on, track, a, b):
+    """Metres that a foot travels from frame a to b on a thing it is on most of that time, as the thing sees it. Nearly nothing when it goes along."""
+    there = a+np.flatnonzero(on[a:b+1])
+    way = np.linalg.norm((track[there[-1]]-track[there[0]])[:, [0, 2]], axis=1).min()
+    return float(way*(b-a)/max(1, there[-1]-there[0]))
+
+
 def _under(scene, side):
     """Everything that moves and that this foot is on: the frames, and its ankle and toe as the thing sees them, for a body of the reference size.
-    A contact says so, a place in the space of the thing, or a solid of it under the sole."""
+    A contact says so, a place in the space of the thing, or a solid of it under the sole. What passes beside the foot does not carry it."""
     stage, key, rows = scene.stage, side+"Foot", []
     points = np.stack([stage.joint(side.capitalize()+name) for name in ("Foot", "ToeBase")], axis=1)
     for name, (spin, at) in stage.moving.items():
@@ -1151,7 +1162,9 @@ def _under(scene, side):
                 on[row["frame"]:after["frame"]+1 if after else stage.n] = True
         for solid in stage.placed.solids:
             if solid.carrier == name and not solid.ghost:
-                on |= (solid.distance(scene.local(solid, scene.feet()[side]["points"])) < .035*stage.size).any(axis=1)
+                sole, near = scene.feet()[side]["points"], .035*stage.size
+                gap, above = (solid.distance(scene.local(solid, sole+[0., up, 0.])) for up in (0., near))
+                on |= ((gap < near) & (above-gap > near/2)).any(axis=1)
         if on.any():
             rows.append((on, np.einsum("nji,nkj->nki", spin, points-at[:, None])/stage.size))
     return rows

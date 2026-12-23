@@ -15,6 +15,7 @@ import motion_keys
 import motion_keys_solve as solver
 import motion_rules
 import motion_selfclip
+import motion_skin
 from motion_around import Stage, of_request
 from motion_quality import pose_tracks
 import plugin
@@ -462,6 +463,52 @@ class Interaction(unittest.TestCase):
         rows = [row for row in found(there(.12*np.clip((np.arange(90)-40)/12., 0., 1.))) if row["kind"] == "foot_slide"]
         self.assertEqual(sorted(row["part"] for row in rows), ["left-foot", "right-foot"])
         self.assertAlmostEqual(rows[0]["value"], .12, delta=.02)
+
+    def test_a_slide_is_told_when_the_contact_with_a_thing_ends_before_it(self):
+        r, p = standing(90, "stand", (0., float(solver.preset("stand")["height"]), 0.))
+        ramp = lambda a, b, metres: (metres*np.clip((np.arange(90)-a)/(b-a), 0., 1.))[:, None]*[0., 0., 1.]  # noqa: E731
+        def slid(own, thing, *held):
+            what = stage(r, p+own, objects=[dict(name="cart")], moving=dict(cart=(np.tile(np.eye(3), (90, 1, 1)), thing)), homes=dict(cart=np.zeros(3)),
+                         contacts=[dict(joint=s+"-foot", startFrame=a, endFrame=b, object="cart") for s in ("left", "right") for a, b in held])
+            return [(row["part"], round(row["value"], 1)) for row in found(what) if row["kind"].startswith("foot_")]
+        both, still = [("left-foot", .3), ("right-foot", .3)], np.zeros((90, 3))
+        for a, b in ((40, 48), (40, 70)):
+            own = ramp(a, b, .30)
+            for held in ((0, 90), (0, b+1), (0, b), (0, b-1), (0, b-3), (a+1, 90), (a+3, 90), (0, a)):
+                with self.subTest(slide=(a, b), contact=held):
+                    self.assertEqual(slid(own, still, held), both)
+        # The cart takes the feet along, and they are said to be on it for all but the first or the last frames of the way.
+        way = ramp(20, 60, 1.)
+        for held in ((0, 90), (0, 58), (0, 56), (22, 90)):
+            with self.subTest(ride=held):
+                self.assertEqual(slid(way, way, held), [])
+        # They slip on it: their own way counts, not that of the cart.
+        for held in ((0, 90), (0, 58)):
+            with self.subTest(slip=held):
+                self.assertEqual(slid(way+ramp(20, 60, .30), way, held), both)
+
+    def test_what_passes_beside_a_planted_foot_does_not_carry_it(self):
+        height = float(solver.preset("stand")["height"])
+        r, p = standing(90, "stand", (0., height, 0.))
+        sole = motion_skin.all_of("left-foot", stage(r, p).turned, stage(r, p).xyz)[0]
+        heel, toes, floor = sole[:, 2].min(), sole[:, 2].max(), sole[:, 1].min()
+        way = np.zeros((90, 3))
+        way[:, 0] = np.clip((np.arange(90)-30)/30., 0., 1.)
+        def slid(box, own=0., raised=0.):
+            what = stage(r, p+own*way+[0., raised, 0.], objects=[dict(name="crate")], moving=dict(crate=(np.tile(np.eye(3), (90, 1, 1)), way)), homes=dict(crate=np.zeros(3)),
+                         obstacles=[dict(name="side", object="crate", kind="panel", **box)])
+            return sorted(row["part"] for row in found(what) if row["kind"].startswith("foot_"))
+        for gap in (.01, .03):
+            for name, (a, b) in dict(behind=(heel-gap-.4, heel-gap), ahead=(toes+gap, toes+gap+.4)).items():
+                for low, high in ((floor+.005, floor+.5), (floor+.005, floor+.03), (floor-.05, floor+.5)):
+                    with self.subTest(place=name, gap=gap, low=low, high=high):
+                        self.assertEqual(slid(dict(boxMin=[-2., low, a], boxMax=[2., high, b])), [])
+        # The same crate under the feet carries them, also when they sink a little into it.
+        for deep in (0., .015, -.02):
+            deck = dict(boxMin=[-2., floor, -1.], boxMax=[2., floor+.2+deep, 1.])
+            with self.subTest(deep=deep):
+                self.assertEqual(slid(deck, 1., .2), [])
+                self.assertEqual(slid(deck, 0., .2), ["left-foot", "right-foot"])
 
     def test_two_places_one_frame_apart_are_named(self):
         """As a car take did: one pose lets go of the wheel, the next reaches for the door in the following frame."""
