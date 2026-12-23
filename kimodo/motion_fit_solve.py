@@ -62,6 +62,9 @@ def _way(look, a, b):
 
 # ---------------------------------------------------------------- one take
 
+LIFTS = 4                                      # rounds to lift hands out of what they sink into, after the others
+
+
 class Fitted:
     """The best version of the performance for one kit."""
 
@@ -104,17 +107,31 @@ class Fitted:
         return Look(motion_kit.expand(request.args))
 
     def repair(self):
-        """Rounds of repair. Every moment of the take keeps its change only if it got better there, and tries another mix if not."""
-        best, kept, memory, settled = self.look(self.request), copy.deepcopy(self.request), {}, []
-        self.scores.append(round(best.score, 2))
-        idle = 0
-        for k in range(self.rounds):
+        """Everything at once. If only hands are left over, once more in two steps: first the body gets everywhere, then the hands are lifted out that are a
+        little too deep. Who bends down to a handle has the hand in the door for a moment, and all at once that change counts as none for the better."""
+        first, settled = self.look(self.request), []
+        self.scores.append(round(first.score, 2))
+        self.best, kept = self.better(first, copy.deepcopy(self.request), self.rounds, Look.strict, [], self.scores)
+        left = [*(row["part"] for row in self.best.overlaps), *(row["limb"] for row in self.best.misses)]
+        if left and self.rounds and all(part.endswith("hand") for part in left):
+            look, other = self.better(first.patient(), copy.deepcopy(self.request), self.rounds, Look.patient, settled, [])
+            look, other = self.better(look.strict(), other, LIFTS, Look.strict, settled, [])
+            if look.score < self.best.score-.05:
+                self.best, kept = look, other
+                self.scores.append(round(look.score, 2))
+        self.request = kept
+
+    def better(self, best, kept, rounds, view, settled, scores):
+        """Rounds of repair. Every moment of the take keeps its change only if it got better there, and tries another mix if not. view says what
+        of a solved take counts, settled is what earlier rounds have put right."""
+        memory, idle = {}, 0
+        for k in range(rounds):
             groups = [(found, *memory.get(self.moment(found), (1., 0))) for found in scenes(best)]
             groups = [row for row in groups if row[1] > .2]
             if best.fine or not groups or idle >= len(TASTES):
                 break
             self.progress(f"round {k+1}: {len(best.overlaps)} overlaps, {len(best.misses)} places out of reach")
-            now, trial = self.tried(best, kept, groups, settled)
+            now, trial = self.tried(best, kept, groups, settled, view)
             if now is None:
                 break
             good = []
@@ -124,25 +141,25 @@ class Fitted:
                 good += [(found, gain, taste)]*better
                 memory[self.moment(found)] = (min(1.2, gain*1.1), taste) if better else (gain*.8, taste+1)
             if good and len(good) < len(groups):
-                now, trial = self.tried(best, kept, good, settled)
+                now, trial = self.tried(best, kept, good, settled, view)
             if now is not None and now.score < best.score-.05:
-                settled = [row for row in settled+[row for found, _, _ in good for row in found]][-24:]
+                settled[:] = [*settled, *(row for found, _, _ in good for row in found)][-24:]
                 best, kept, idle = now, trial, 0
             else:
                 idle += 1
-            self.scores.append(round(best.score, 2))
-        self.request, self.best = kept, best
+            scores.append(round(best.score, 2))
+        return best, kept
 
     @staticmethod
     def moment(found):
         return round(sum(row["frame"] for row in found)/len(found)/25)
 
-    def tried(self, look, request, groups, settled):
+    def tried(self, look, request, groups, settled, view):
         trial = copy.deepcopy(request)
         if not repair(look, trial, groups, settled):
             return None, None
         try:
-            return self.look(trial), trial
+            return view(self.look(trial)), trial
         except ValueError:
             return None, None
 
