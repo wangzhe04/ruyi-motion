@@ -213,6 +213,38 @@ class GeometryTests(KeyTests):
                         self.assertNotIn("joint_wristSide", [row["kind"] for row in result["keys"]["interaction"]["worst"]])
             self.assertLess(worst[motion_rules.NOW], max(0., worst[motion_rules.OLD])+1e-6)
 
+    def test_a_held_wrist_gives_way_without_a_whirl(self):
+        """The forearm passes close by the thumb of the held hand, where a small turn is a large change of the angle to the palm."""
+        frames, side = 41, "left"
+        hand, lower = solver.SIDES[side]["arm"][3], solver.SIDES[side]["arm"][2]
+        rest = SK.neutral_joints.numpy().astype(float)
+        relaxed, along = SK.relaxed_hands_rest_pose.numpy()[hand].astype(float), rest[hand]-rest[lower]
+        along = along/np.linalg.norm(along)
+        natural = np.tile(relaxed, (frames, 1, 1))
+        body = SimpleNamespace(sk=SK, rest=np.array([rest[j]-rest[p] if p >= 0 else rest[j] for j, p in enumerate(SK.joint_parents.tolist())]))
+        step = lambda r: np.degrees(Rotation.from_matrix(r[:-1].swapaxes(1, 2) @ r[1:]).magnitude()).max()  # noqa: E731
+        for beside in (25, 15, 8, 3):
+            t, m = np.radians(np.linspace(-60, 60, frames)), np.radians(beside)
+            seen = np.stack((np.sin(m)*np.cos(t), np.sin(t), np.cos(m)*np.cos(t)), axis=1)
+            held = np.stack([Rotation.align_vectors([along], [relaxed @ v])[0].as_matrix() @ relaxed for v in seen])
+            found = solver.Solver.spared(body, side, natural, held, np.tile(along, (frames, 1)))
+            flex, aside = solver.bent(side, found, np.tile(along, (frames, 1)), relaxed.T @ along)
+            with self.subTest(beside=beside):
+                self.assertLess(step(found), 2.5*step(held))
+                self.assertTrue(-72 < flex.min() and flex.max() < 85 and -50 < aside.min() and aside.max() < 40, (flex, aside))
+
+    def test_a_wrist_that_the_request_bends_holds_within_the_limits_too(self):
+        import motion_around
+        import motion_interaction
+        for bend, by in ((-60, -90), (75, 90)):
+            wheel = dict(name="wheel", origin=[.2, 1.15, .42], axis=[0, 1, 0], keys=[dict(frame=20, degrees=0), dict(frame=50, degrees=by)])
+            hold = dict(space="wheel", position=[0, 0, 0], wristDegrees=bend, fingers="grip")
+            args = dict(frames=70, objects=[wheel], poses=[dict(frame=0), dict(frame=20, leftHand=hold), dict(frame=50, leftHand=dict(hold)), dict(frame=69)],
+                        contacts=[dict(joint="left-hand", startFrame=20, endFrame=60, object="wheel")])
+            with self.subTest(bend=bend):
+                flex = motion_interaction.angles(motion_around.of_request(args, self.author(**args)[2], SK))["wrist", "left"]
+                self.assertTrue(-72 < flex.min() and flex.max() < 85, (flex.min(), flex.max()))
+
     def test_a_take_of_the_old_rules_is_checked_by_the_old_rules(self):
         """An arm that swings over directly is solved again when its report is checked, and there the wrist has to be as free as it was."""
         door = dict(name="door", origin=[.2, 0, .9], keys=[dict(frame=10, degrees=0), dict(frame=40, degrees=-75)])
@@ -226,6 +258,9 @@ class GeometryTests(KeyTests):
         self.assertNotIn("scoreV2", old["keys"]["interaction"])
         self.assertEqual(motion_keys.verify(data, args, old)["passed"], old["keys"]["passed"])
         self.assertEqual(motion_rules.rule(), motion_rules.NOW)
+        # A take that this engine has just made cannot ask for them.
+        with self.assertRaisesRegex(ValueError, "rules of an older engine"):
+            motion_keys.verify(data, args, old, new=True)
         # The same file by the rules of today: the hand is in the leaf, and that is told.
         now = motion_keys.assess(args, *motion_keys.walked(args, None, 80)[:2], {k: v for k, v in data.items()}, SK, None, {}, [])
         self.assertIn("scoreV2", now["interaction"])

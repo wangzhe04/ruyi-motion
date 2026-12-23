@@ -754,11 +754,6 @@ def crowded(now, eased, tracks, short, written, sk, frames, share, room, gait=()
     return motion_alive.crowded(tight, eased, share, frames, room) if tight else eased
 
 
-def alone(stepped, short, frames, sourced, sk):
-    """What the poses alone stay short of. A place that they do not reach is no reason to hold the style back. None while all is in reach."""
-    return None if all(row.max() <= .8*PIN for row in short.values()) else plainly(stepped, frames, sourced, sk)[1]
-
-
 def plainly(stepped, frames, sourced, sk):
     """The tracks of the poses alone, without life and style, and what they stay short of."""
     import motion_keys_solve as solver
@@ -1155,9 +1150,15 @@ def alike(a, b):
     return type(a) is type(b) and a == b
 
 
-def verify(data, args, result):
-    """Build the report again from the published file and the request. A receipt cannot claim what the NPZ misses."""
-    with motion_rules.by(motion_rules.of(result["keys"])):
+def verify(data, args, result, *, new=False):
+    """Build the report again from the published file and the request. A receipt cannot claim what the NPZ misses.
+
+    A report of an older engine is checked by the rules of that one. new says that this engine has just made the take: then only the rules of today
+    count, and a report that goes by older and milder ones is refused."""
+    rules = motion_rules.of(result["keys"])
+    if new and rules != motion_rules.NOW:
+        raise ValueError("Interaction does not match the delivered motion: the report goes by the rules of an older engine")
+    with motion_rules.by(rules):
         return _verified(data, args, result)
 
 

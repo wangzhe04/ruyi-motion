@@ -462,12 +462,14 @@ def bent(side, hands, along, straight):
     return turned(now)-turned(straight), raised(straight)-raised(now)
 
 
-def eased_to(value, easy, limit, own):
-    """An angle that gives way beyond what is easy and never gets to the limit. What the arm does by itself counts as easy."""
-    low, high = np.minimum(easy[0], own), np.maximum(easy[1], own)
-    room = [.8*max(1., abs(b-a)) for a, b in zip(easy, limit)]
-    value = np.where(value > high, high+room[1]*(1.-np.exp(-np.maximum(0., value-high)/room[1])), value)
-    return np.where(value < low, low-room[0]*(1.-np.exp(-np.maximum(0., low-value)/room[0])), value)
+def edge(start, way, side, straight, bounds):
+    """Degrees along these arcs, from the directions start towards the unit directions way square to them, until a wrist is bent as far as bounds."""
+    t = np.radians(np.arange(0., 171., 2.))[:, None, None]
+    flex, aside = bent(side, np.eye(3), start*np.cos(t)+way*np.sin(t), straight)
+    over = np.max([bounds[0][0]-flex, flex-bounds[0][1], bounds[1][0]-aside, aside-bounds[1][1]], axis=0)
+    k = np.where((over > 0).any(axis=0), (over > 0).argmax(axis=0), len(t)-1)
+    before, after = (np.take_along_axis(over, i[None], 0)[0] for i in (np.maximum(k-1, 0), k))
+    return np.degrees(t[1, 0, 0])*np.where(k > 0, k-1+np.clip(-before/np.maximum(after-before, 1e-9), 0., 1.), 0.)
 
 
 def preset(name):
@@ -2984,19 +2986,28 @@ class Solver:
 
     def spared(self, side, natural, held, along):
         """The hands that hold something, with no wrist bent farther than people can. What is too much for it turns the hand on the thing: around the
-        bar in the fist, or flat on the surface under the palm, by just that much. The palm stays where it is."""
+        bar in the fist, or flat on the surface under the palm, by just that much. The palm stays where it is.
+
+        A wrist gives way along the arc from the hand that nobody turns to the held one. Its two angles by themselves would whirl it, because
+        near the thumb a small turn is a large change of the angle to the palm.
+        """
         from motion_interaction import RANGES
         hand = SIDES[side]["arm"][3]
         straight = self.sk.relaxed_hands_rest_pose.numpy()[hand].astype(float).T @ self.rest[hand]
-        now = np.array(bent(side, held, along, straight))
-        wish = np.array([eased_to(value, *RANGES[name][1:], own) for name, value, own in zip(("wrist", "wristSide"), now, bent(side, natural, along, straight))])
-        far = np.flatnonzero((np.abs(wish-now) > 1e-6).any(axis=0))
-        if not len(far):
+        start, there = (apply(inv(hands), along) for hands in (natural, held))
+        far = np.degrees(np.arccos(np.clip(np.sum(start*there, axis=1), -1., 1.)))
+        way = _unit(Limb.across(there, start), np.cross(start, [0., 0., 1.]))
+        # What the request or the arm does by itself is easy, and it stays allowed where it is beyond the limit already.
+        own = bent(side, natural, along, straight)
+        easy, limit = ([(np.minimum(RANGES[name][k][0], v), np.maximum(RANGES[name][k][1], v)) for name, v in zip(("wrist", "wristSide"), own)] for k in (1, 2))
+        free = edge(start, way, side, straight, easy)
+        room = np.maximum(.8*(edge(start, way, side, straight, limit)-free), .5)
+        to = np.where(far > free, free+room*(1.-np.exp(-np.maximum(0., far-free)/room)), far)
+        busy = np.flatnonzero(far-to > 1e-6)
+        if not len(busy):
             return held
-        flex = np.radians(wish[0, far])+np.arctan2(straight[1], SIDES[side]["sign"]*straight[0])
-        raised = np.arctan2(straight[2], np.hypot(*straight[:2]))-np.radians(wish[1, far])
-        there, result = np.stack((SIDES[side]["sign"]*np.cos(raised)*np.cos(flex), np.cos(raised)*np.sin(flex), np.sin(raised)), axis=1), held.copy()
-        result[far] = _swing(apply(held[far], there), along[far]) @ held[far]
+        t, result = np.radians(to[busy])[:, None], held.copy()
+        result[busy] = _swing(apply(held[busy], start[busy]*np.cos(t)+way[busy]*np.sin(t)), along[busy]) @ held[busy]
         return result
 
     def run(self):
