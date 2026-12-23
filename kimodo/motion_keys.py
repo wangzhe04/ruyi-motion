@@ -13,6 +13,7 @@ import motion_hits
 import motion_continue
 import motion_kit
 import motion_readback
+import motion_rules
 import motion_speech
 import motion_steps
 import motion_timeline
@@ -1156,6 +1157,11 @@ def alike(a, b):
 
 def verify(data, args, result):
     """Build the report again from the published file and the request. A receipt cannot claim what the NPZ misses."""
+    with motion_rules.by(motion_rules.of(result["keys"])):
+        return _verified(data, args, result)
+
+
+def _verified(data, args, result):
     import motion_keys_solve as solver
     from compose import skeleton
     args = motion_kit.expand(args)

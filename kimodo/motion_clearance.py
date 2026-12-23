@@ -4,14 +4,16 @@ A quick look with round limbs finds the moments that matter. Only there the skin
 """
 import numpy as np
 
+import motion_rules
 from motion_solids import Placed, kind_of
 
 # Metres. How near a round limb has to come before the skin is asked, how far anything may move between two looks, and
 # how thick a thing has to be so that the skin alone tells how deep a limb is in it.
 _NEAR, _STEP, _THICK, _LOOKS = .06, .02, .24, 10
 CORE = .75                                     # share of its radius in which a limb is flesh for sure. Farther out the skin itself tells enough
-TOUCH, REST, HAND = .02, .10, .05             # skin and clothes, a cushion that carries the body, a hand on or around a thing
-FREE_HAND = .03                                # a hand that passes a thing and has no business there
+TOUCH, REST, HAND = .02, .10, .05             # skin and clothes, a cushion that carries the body, a hand around a bar
+PALM = .022                                    # a hand on a surface: its skin gives way, and nothing closes around anything
+FREE_HAND = .03                                # a hand that passes a bar and has no business there
 DASH = .04                                     # what brushes a thing for less than two frames and is less deep than this shows nowhere
 MARGIN = 8                                     # frames in which a support or a hold comes and goes
 _SEATED = "torso", "left-leg", "right-leg"
@@ -74,6 +76,23 @@ def thickness(solid):
     if solid.shape in ("capsule", "cylinder"):
         return 2*solid.radius if solid.shape == "capsule" else min(2*solid.radius, float(np.linalg.norm(solid.b-solid.a)))
     return float(min(np.ptp(solid.points @ way) for way in solid.planes()))
+
+
+def closes_around(solid, scale=1.):
+    """Can fingers close around it? A handle, a wheel, a bar. Not the leaf of a door, however thin it is."""
+    return solid.kind in ("handle", "wheel") or solid.slim < BAR*scale
+
+
+def hand_room(solid, touched=True, scale=1.):
+    """Metres that a hand may be in a solid. The solver, `passed`, the repair of motion_fit, the scores and the tests of the examples all ask here.
+
+    What a fist closes around is as deep in it as the fingers are thick. On a surface only the skin gives way, and a cushion as much as it is soft.
+    """
+    if motion_rules.rule() == motion_rules.OLD:
+        return max(TOUCH, solid.soft, HAND+(.02 if solid.kind in ("handle", "wheel") else 0.) if touched else FREE_HAND)
+    if not closes_around(solid, scale):
+        return max(PALM, solid.soft)
+    return max(solid.soft, HAND+(.02 if solid.kind in ("handle", "wheel") else 0.) if touched else FREE_HAND)
 
 
 def looks(gap, points, frames):
@@ -191,7 +210,7 @@ class Hand:
         x, found = placed.local(solid, self.limbs.xyz), {}
         for i, (f, share) in enumerate(moments):
             here = x[f]*(1-share)+x[min(f+1, len(x)-1)]*share
-            if solid.slim < BAR*self.limbs.scale and self.closed(here) > FIST:
+            if closes_around(solid, self.limbs.scale) and self.closed(here) > FIST:
                 continue
             for line in self.lines(here):
                 row = _past(line, normals, offsets)
@@ -314,15 +333,16 @@ def allowance(n, solid, part, rests, fists, touches, scale, told=True):
     allowed = np.full(n, max(TOUCH, solid.soft))
     if not told and part in _SEATED and kind_of(solid) == "seat":
         allowed[:] = np.maximum(allowed, REST*max(1., scale))
-    for who, a, b in rests.get(solid.name, []):
+    by_hand = part.endswith("hand") and motion_rules.rule() > motion_rules.OLD
+    for who, a, b in rests.get(solid.name, []) if not by_hand else ():
         if who == "pelvis" and part in _SEATED or who == part:
             allowed[max(0, a):b] = np.maximum(allowed[max(0, a):b], REST*max(1., scale))        # a bigger body is also thicker
     if part.endswith("hand"):
         # Whoever told what the hands touch gets a hand that only passes measured more closely.
-        allowed[:] = np.maximum(allowed, HAND if touches is None else FREE_HAND)
+        allowed[:] = np.maximum(allowed, hand_room(solid, touches is None, scale))
         for name, side, a, b in touches or ():
             if side+"-hand" == part and (name == solid.name or name is not None and name == solid.carrier or name is None):
-                allowed[max(0, a-MARGIN):b+MARGIN] = np.maximum(allowed[max(0, a-MARGIN):b+MARGIN], HAND+(.02 if solid.kind in ("handle", "wheel") else 0.))
+                allowed[max(0, a-MARGIN):b+MARGIN] = np.maximum(allowed[max(0, a-MARGIN):b+MARGIN], hand_room(solid, True, scale))
     for name, side, a, b in fists:
         # A thing in the fist touches that hand and its forearm, also while the hand comes and goes.
         if name == solid.carrier and part in (side+"-hand", side+"-arm"):

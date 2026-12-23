@@ -4,9 +4,12 @@ import unittest
 import numpy as np
 
 import compose
+import motion_clearance
 import motion_keys
 import motion_keys_solve as solver
 import motion_readback as back
+import motion_rules
+import motion_skin
 import motion_solids
 from motion_quality import pose_tracks
 from test_motion_keys import KeyTests
@@ -48,7 +51,6 @@ class ClearanceTest(unittest.TestCase):
         self.assertNotIn("left-leg", parts(back.clearance(t, SK, [leaf], objects=still, homes=homes)))
 
     def test_a_head_is_as_high_as_its_skin(self):
-        import motion_skin
         t = body(4)
         crown = float(motion_skin.vertices(t["global_rot_mats"][:1], t["posed_joints"][:1])[0, :, 1].max())
         roof = lambda y, thick=.05: dict(name="roof", boxMin=[-1, y, -1], boxMax=[1, y+thick, 1])  # noqa: E731
@@ -103,14 +105,36 @@ class ClearanceTest(unittest.TestCase):
         self.assertNotIn("torso", parts(back.clearance(t, SK, [seat], None)))
         self.assertIn("torso", parts(back.clearance(t, SK, [dict(seat, name="crate")], None)))
 
-    def test_a_hand_that_holds_may_touch_more_than_one_that_passes(self):
+    def test_a_hand_on_a_surface_sinks_in_less_than_one_around_a_bar(self):
         t = body(20)
         palm = solver.points(t, SK, "left-hand")[0]
-        shelf = dict(name="shelf", boxMin=[palm[0]-.3, palm[1]-.3, palm[2]-.3], boxMax=[palm[0]-.005, palm[1]+.3, palm[2]+.3])
-        ask = lambda **more: [row for row in back.clearance(t, SK, [shelf], **more) if row["part"] == "left-hand"]  # noqa: E731
-        self.assertTrue(ask(touches=[]))
-        self.assertFalse(ask(touches=[("shelf", "left", 0, 20)]))
-        self.assertTrue(ask(touches=[("shelf", "right", 0, 20)]))
+        skin = float(motion_skin.all_of("left-hand", t["global_rot_mats"][:1], t["posed_joints"][:1])[0, :, 0].min())
+        shelf = lambda deep, **more: dict(dict(name="shelf", boxMin=[skin-.6, palm[1]-.3, palm[2]-.3], boxMax=[skin+deep, palm[1]+.3, palm[2]+.3]), **more)  # noqa: E731
+        ask = lambda solid, **more: [row for row in back.clearance(t, SK, [solid], **more) if row["part"] == "left-hand"]  # noqa: E731
+        for touches in (None, [], [("shelf", "left", 0, 20)], [("shelf", "right", 0, 20)]):
+            with self.subTest(touches=touches):
+                self.assertEqual(ask(shelf(.018), touches=touches), [])
+                row, = ask(shelf(.035), touches=touches)
+                self.assertAlmostEqual(row["depthMetres"], .035, delta=.004)
+        # A cushion gives way as far as it is soft.
+        self.assertEqual(ask(shelf(.035, soft=.05), touches=[("shelf", "left", 0, 20)]), [])
+        # What a contact or a support says does not make a table soft. By the rules of 2.1.0 it did.
+        held = dict(poses=[dict(frame=0, support=["left-hand@shelf"])], touches=[("shelf", "left", 0, 20)])
+        self.assertTrue(ask(shelf(.035), **held))
+        with motion_rules.by(motion_rules.OLD):
+            self.assertEqual(ask(shelf(.035), **held), [])
+
+    def test_the_room_of_a_hand_goes_by_what_it_is_on(self):
+        solid = lambda **row: motion_solids.Solid(dict(name="s", **row))  # noqa: E731
+        leaf = solid(boxMin=[0, 0, 0], boxMax=[.06, .7, 1.], kind="panel", object="door")
+        pane, bar, rim = solid(boxMin=[0, 0, 0], boxMax=[.01, .7, 1.]), solid(shape="capsule", radius=.02, **{"from": [0, 0, 0], "to": [0, 1, 0]}), solid(
+            shape="ring", center=[0, 0, 0], axis=[0, 1, 0], radius=.19, thickness=.032, kind="wheel")
+        for flat in (leaf, pane, solid(shape="convex", points=[[x, y, z] for x in (0, .3) for y in (0, .4) for z in (0, .5)])):
+            self.assertEqual({motion_clearance.hand_room(flat, touched) for touched in (True, False)}, {motion_clearance.PALM})
+        self.assertEqual((motion_clearance.hand_room(bar), motion_clearance.hand_room(bar, False), motion_clearance.hand_room(rim)), (.05, .03, .07))
+        # A grown body closes its fist around what is a post to a child.
+        post = solid(shape="cylinder", radius=.045, **{"from": [0, 0, 0], "to": [0, 1, 0]})
+        self.assertEqual((motion_clearance.hand_room(post, True, 1.), motion_clearance.hand_room(post, True, 1.3)), (motion_clearance.PALM, .05))
 
     def test_the_way_out_leaves_every_shape(self):
         t, rng = body(3), np.random.default_rng(5)
@@ -171,7 +195,7 @@ class ThinTest(unittest.TestCase):
         deep, = self.hand(self.top(self.tip[1]+.07-.09, .09), touches=[("top", "right", 0, 12)])
         self.assertAlmostEqual(deep["depthMetres"], .07, delta=.015)
         self.assertNotIn("through", deep)
-        self.assertEqual(self.hand(self.top(self.tip[1]+.02-.09, .09), touches=[("top", "right", 0, 12)]), [])   # A palm that presses on it.
+        self.assertEqual(self.hand(self.top(self.tip[1]+.015-.09, .09), touches=[("top", "right", 0, 12)]), [])   # A palm that presses on it.
         self.assertEqual(self.hand(self.top(self.tip[1]-.10, .09)), [])
 
     def test_a_handle_and_what_the_hand_holds_may_be_in_the_hand(self):
