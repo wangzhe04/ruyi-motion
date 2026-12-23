@@ -13,6 +13,7 @@ import engine
 import motion_interaction as judge
 import motion_keys
 import motion_keys_solve as solver
+import motion_rules
 import motion_selfclip
 from motion_around import Stage, of_request
 from motion_quality import pose_tracks
@@ -409,6 +410,34 @@ class Interaction(unittest.TestCase):
         self.assertGreater(len(keys["steps"]), 4)
         self.assertEqual(self.leaps(what), [])
 
+    def test_a_foot_that_is_down_does_not_travel(self):
+        r, p = standing(90, "stand", (0., float(solver.preset("stand")["height"]), 0.))
+        self.assertEqual(kinds(found(stage(r, p))) & {"foot_slide", "foot_skate"}, set())
+        for metres, severity in ((.07, "warning"), (.30, "error")):
+            q = p.copy()
+            q[:, 0] += metres*np.clip((np.arange(90)-40)/12., 0., 1.)
+            rows = [row for row in found(stage(r, q)) if row["kind"] == "foot_slide"]
+            self.assertEqual({(row["part"], row["severity"], row["category"]) for row in rows}, {("left-foot", severity, "support"), ("right-foot", severity, "support")})
+            self.assertAlmostEqual(rows[0]["value"], metres, delta=.015)
+            self.assertTrue(36 <= rows[0]["frames"][0] <= rows[0]["frames"][1] <= 56, rows[0])
+        # score says what it always said. scoreV2 counts the feet.
+        judge.KNOWN.clear()
+        told = judge.report(stage(r, q))
+        self.assertEqual(told["scores"]["support"], 100)
+        self.assertLess(told["scoresV2"]["support"], 50)
+        self.assertLess(told["scoreV2"], told["score"])
+        with motion_rules.by(motion_rules.OLD):
+            old = judge.report(stage(r, q))
+        self.assertEqual((old["score"], old["scores"], "scoreV2" in old), (told["score"], told["scores"], False))
+        # Two clips that stand at slightly different heights: the foot is never lifted, and never as low as it stood before.
+        q = p.copy()
+        q[:, 0] += .16*np.clip((np.arange(90)-40)/4., 0., 1.)
+        q[41:, 1] += .018
+        self.assertIn("foot_skate", kinds(found(stage(r, q))))
+        # A walk on the spot has the floor running under it.
+        what, _ = self.take(dict(poses=[pose(0, [0, 1., 0], move="walk"), pose(60, [0, 1., 1.6])], frames=70))
+        self.assertEqual(kinds(found(what)) & {"foot_slide", "foot_skate"}, set())
+
     def test_two_places_one_frame_apart_are_named(self):
         """As a car take did: one pose lets go of the wheel, the next reaches for the door in the following frame."""
         near, far = dict(position=[.25, 1.1, .35]), dict(position=[.25, 1.25, .20])
@@ -530,6 +559,16 @@ class Interaction(unittest.TestCase):
         scores = short["scores"]
         self.assertEqual(set(scores), set(judge.CATEGORIES))
         self.assertTrue(all(value is None or 0 <= value <= 100 for value in scores.values()))
+
+    def test_a_hand_in_a_leaf_lowers_only_the_new_score(self):
+        # The leaf comes nearer to the bar, and the fingers around that are 4 cm in it.
+        thick = [dict(DOOR["obstacles"][0], boxMin=[-.5, .1, .765]), DOOR["obstacles"][1]]
+        judge.KNOWN.clear()
+        now = judge.report(self.door(obstacles=thick))
+        with motion_rules.by(motion_rules.OLD):
+            then = judge.report(self.door(obstacles=thick))
+        self.assertEqual((now["score"], now["scores"]), (then["score"], then["scores"]))
+        self.assertLess(now["scoresV2"]["clearance"], now["scores"]["clearance"])
 
     def test_old_receipts_without_the_report_stay_valid(self):
         self.take(DOOR)

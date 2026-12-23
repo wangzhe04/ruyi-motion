@@ -294,7 +294,7 @@ def take(job, k, spec, fitted, used, tried, say, save):
 def judged(keys):
     """How a take reads to an animator, which `passed` does not say: the score, how many findings of each weight, and the worst three with what to write."""
     told = keys.get("interaction") or {}
-    return dict(score=told.get("score"), counts=told.get("counts", {}), worst=[{k: row[k] for k in ("kind", "severity", "frame", "text", "fix") if k in row} for row in told.get("worst", ())[:3]])
+    return dict(score=told.get("score"), **({"scoreV2": told["scoreV2"]} if "scoreV2" in told else {}), counts=told.get("counts", {}), worst=[{k: row[k] for k in ("kind", "severity", "frame", "text", "fix") if k in row} for row in told.get("worst", ())[:3]])
 
 
 def _called(spec):
