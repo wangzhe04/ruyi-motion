@@ -1,4 +1,4 @@
-# 如意 Motion Engine 2.0 动作制作
+# 如意 Motion Engine 2.1 动作制作
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/MOTION_2_EN.md)
 
@@ -807,7 +807,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 - `result.keys.body` 给每个关键姿态一句话：骨盆高度和位置、朝向、前倾角、重心在哪只脚上或坐在哪里、两手两脚相对身体的位置、膝肘弯曲角。左右都指角色自己的左右。逐句对照你想要的动作，比只看 `passed` 可靠。
 - `obstacles` 写身体不该穿过的实心物件，例如车顶、门槛、座椅、桌面，最多 64 个。默认是 `boxMin`、`boxMax` 的盒子，`turn` 可让盒子绕自己中心转 `[俯仰, 偏航, 侧倾]` 度。`shape` 还可写 `capsule`（把手、立柱）、`cylinder`（轮子、圆桌）、`ring`（方向盘：`center`、`axis`、`radius`、`thickness`）、`convex`（4 到 32 个点的凸包，例如斜的 A 柱）。`soft` 是身体可陷入的米数（坐垫 0.06，靠背 0.04），`kind` 说明它是什么（seat、back、handle、wheel、panel、frame、floor、glass），图上的颜色和握法检查会用到，`ghost` 只画不查。会动的物件（车门）加 `object`，坐标写它在 0 度时的世界位置。手里东西的物件写在它第一个 `position` 旁边，没有 `keys` 时握柄就在原点，离得太远会被拒绝并告诉你握柄在哪。手里的长物穿过躯干、头或腿也会提示（`deep through`）。手在 `space` 里用的则是从物体 `origin` 量起的坐标，两者不同。
-- 穿过时 `clearance` 给出部位、哪一段（`where`，如 left shin）、深度、位置 `at`、帧段和最短的挪开方向 `moveMetres`，`passed` 为 false，并在 `warnings` 里说明。深度在标准体型的真实皮肤上量，快速扫过的门边在两帧之间也查（`betweenFrames`）。写了 `support` 的坐垫可陷 0.10 米，手扶或握着的地方 0.05 米，路过的手 0.03 米，其余 0.02 米，或按物件的 `soft`。手对门板、桌面、玻璃这类薄于 0.12 米的物件，从手伸进去的那一面量深度，从另一面穿出来就一定不通过，并写 `goes right through`，`through` 为 true。把手、方向盘、握拳抓住的细杆和手里拿着的东西除外。角色更胖、头更大时要留余量。
+- 穿过时 `clearance` 给出部位、哪一段（`where`，如 left shin）、深度、位置 `at`、帧段和最短的挪开方向 `moveMetres`，`passed` 为 false，并在 `warnings` 里说明。深度在标准体型的真实皮肤上量，快速扫过的门边在两帧之间也查（`betweenFrames`）。写了 `support` 的坐垫可陷 0.10 米，其余 0.02 米，或按物件的 `soft`。手分两种：按在门板、桌面这类面上时 0.022 米；手指能合拢握住的细杆 0.05 米，把手和方向盘 0.07 米，路过细杆 0.03 米。求解、`passed`、`motion_fit` 的自动修复和评分用同一条规则。2.1.0 及以前给按在面上的手留 0.05 米，手陷进门板 4 厘米也会通过。手对门板、桌面、玻璃这类薄于 0.12 米的物件，从手伸进去的那一面量深度，从另一面穿出来就一定不通过，并写 `goes right through`，`through` 为 true。把手、方向盘、握拳抓住的细杆和手里拿着的东西除外。角色更胖、头更大时要留余量。
 - 手脚穿过自己的身体不用写盒子也会查，例如 `The left forearm is 0.09 m inside the left thigh at frame 75 (frames 75 to 81).`。查腿与手臂、腿与腿、手臂和腿与躯干和头，按平均体型估算，最多三条，通常只提示。手臂插进躯干或头 0.12 米以上、手或前臂陷进皮肤 0.08 米以上、一条腿的皮肤陷进另一条腿 0.02 米以上（大腿对大腿也算）、脚踝拧过 120 度时 `passed` 为 false，这条提示排在最前，并以 `The take fails for it.` 结尾。对应帧列入 `reviewFrames`。叉腰、插兜、扶膝、抱膝、坐着交叠双腿、站着交叉双腿这类贴着身体的姿势不报。两条手臂互相穿过、四肢之间短于 0.1 秒的、`base` 里本来就有的不报。自动脚步中两腿的关系由脚步规划自己说明。手和前臂陷进躯干另按皮肤逐帧核对：手超过 0.02 米、前臂超过 0.025 米、连续 3 帧以上就会提示，写明肚子、胸口还是后背，例如 `The left hand is 0.07 m inside the belly at frame 0 (frames 0 to 20).`。
 - 写在 `pelvis`、`chest` 坐标里的手会放在皮肤上。关节坐标看不出身体多厚，叉腰、扶肚子、抱臂的手常常写进身体几厘米：引擎按标准体型的皮肤把手掌和手指推到体表，前臂靠转动手肘让出来，两个姿势之间从身体里穿过的路也会绕开。手仍贴着身体，皮肤约有 1 厘米的弹性。`result.keys.surface` 写明哪只手、哪些帧、最多移了多少米（`maxMovedMetres`），`targets` 里对应的手带 `movedToSkinMetres`，误差从移动后的位置算起。本来就在身体外面的手逐位不变。场景、物体坐标里的手和接触窗口照写的位置放，陷进身体时只提示。要完全照写的数值，写 `"surface": false`。
 - 躺、滚、撑地的动作会对照地面再查一遍，同样只提示、不影响 `passed`。躯干、头、手臂、手指或膝盖低于地面时写 `The right hand is 0.09 m below the floor`，手撑地要用负的 `wristDegrees` 把手掌放平。身体贴着地面平移时写 `The body slides 0.28 m over the floor`：翻滚时贴地的那一点不动，骨盆的水平路程要由转过的角度决定，不能匀速往前推。地面高度取 `groundMetres`。腿压进胸口只有两帧、手臂插进躯干或头只有一帧，也会提示。
@@ -816,11 +816,13 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 `result.keys.interaction` 像动画师那样看整段动作，从落盘的文件重新测量，不影响 `passed`。带物件的动作按它循环修改：
 
-- `score` 是 0 到 100 的总分，`scores` 按类给分，没有这类内容时为 null：`clearance` 身体与物件，`selfClipping` 身体各部位互相穿过，`grip` 手怎样握，`parts` 门、抽屉等会动的部件，`effort` 发力与起坐，`support` 靠什么支撑，`joints` 关节范围，`flow` 节奏与平滑，`eyes` 视线。
+- `score` 是 0 到 100 的总分，算法与 2.1.0 相同，新旧动作可以直接比。`scoreV2` 另外计入手陷进表面和脚滑（写作 `foot_slide`、`foot_skate`），从 2.1.1 起有，`worst`、`counts` 也按它的规则。比较时写明用的是哪一个。`scores` 和 `scoresV2` 按类给分，没有这类内容时为 null：`clearance` 身体与物件，`selfClipping` 身体各部位互相穿过，`grip` 手怎样握，`parts` 门、抽屉等会动的部件，`effort` 发力与起坐，`support` 靠什么支撑，`joints` 关节范围，`flow` 节奏与平滑，`eyes` 视线。
 - `worst` 是接下来最该改的三条，每条有 `severity`（error、warning、note）、帧段、最严重的一帧、`value` 对 `expected`，以及 `fix`：改哪个姿态的哪个字段、改成多少。`next` 再给最多六条，每条一句。其余用 `motion_analyze` 取。
 - `margins` 是头、腿、躯干离最近物件的空隙，为 0 表示碰到。人过车门上沿时头顶通常留 14 厘米左右。
 - 门这类部件：没有手、身体推着它就不能起动或加速，松手后只能均匀减速，关门边缘速度约 1.0 到 1.2 米每秒，2 米以上算摔门。由弹簧、电机或重力带动的，在 `objects` 该项写 `"mechanism":{"powered":true}`。
 - 手：掌心到把手表面 3 厘米以内，把手横过手指（夹角 50 到 90 度），手指合拢，先握住 3 帧以上门才动，伸手时先张开再合。要检查握法，把手得作为 `kind: "handle"` 的物件写进 `obstacles`。手按请求给它的位置来查：手掌张开按在 `door-panel` 上，就看它贴没贴住门板、朝没朝向门板，不管旁边有没有把手。
+- 脚踩着地还在平移超过 4 厘米写作 `foot_slide`，没抬脚就换了站的地方写作 `foot_skate`，超过 15 厘米算 error。按脚的高度判断，拖得再快也看得出来。原地走的循环不算。
+- 手抓着东西时，手腕总弯曲不超过人能做到的角度。门转得太多时，手先在把手上转，掌心位置不变。
 - 手、脚或头在一两帧里换了地方，或在几帧里从静止冲到静止，写作 `pose_jump`，看起来像剪断了一样：两个姿态隔开些，或去掉一个。写了 `hit` 的打击和抛接不算。它是 error，但不影响 `passed`。
 - 闲着的手臂一直弯在身体后面，写作 `arm_behind`；完全不动的写作 `frozen_part`。先用 `"rightHand":{"relax":true}` 加 `layers.alive` 让它垂下来，再考虑给位置。垂着的手掌心在 `pelvis` 空间的 `[0.22, -0.2, 0.1]`（右手 `-0.22`），写得更高或更靠后，手臂就会弯到背后去。
 - 起身时骨盆离座那一刻重心要在脚上方，坐下时骨盆碰到坐垫的速度 0.3 到 0.7 米每秒。支撑、关节、停顿、僵住的手臂和躯干、一帧内的跳动也在其中。
@@ -880,7 +882,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 每款是 `jobs/<id>/01/motion.npz`、`02/…`，旁边的 `request.json` 是可以直接交给 `motion_keyframe` 继续改的请求。要导入编辑器，先用 `motion_compose` 导出这一款。做不到的一款不影响其他款，作业仍为 done，回执的 `fit_takes` 写明通过了几款。请求点名了某款车根本没有的地点时，那一款不出文件，列在 `result.notMade`，写明缺哪个地点。
 - 款数多时要等。几款按顺序一款一款做，中途取消时，已经做好的几款文件还在。作业还在算，`kimodo_status` 的 `ready` 就已经列出做好的几款，`stage` 估计还要几分钟；`path` 可以马上交给 `kimodo_review`。
 
-`passed` 只说明接触、够得着和不穿模。好不好看写在同一行：`score`（0 到 100）、`counts`（error、warning、note 各几条）和 `worst`（最该改的三条，带改法，与 `result.keys.interaction` 相同）。通过的一款也可能有一只手在一帧里跳出去，用之前逐款读 `worst`。低于 80 左右或有 error 时，按 `worst` 改请求再改配一次。换车后顺序和轻重没变才算好，仍要逐款看预览。
+`passed` 只说明接触、够得着和不穿模。好不好看写在同一行：`score` 和 `scoreV2`（0 到 100）、`counts`（error、warning、note 各几条）和 `worst`（最该改的三条，带改法，与 `result.keys.interaction` 相同）。通过的一款也可能有一只手在一帧里跳出去，用之前逐款读 `worst`。低于 80 左右或有 error 时，按 `worst` 改请求再改配一次。换车后顺序和轻重没变才算好，仍要逐款看预览。
 
 ### 接着上一段做
 
