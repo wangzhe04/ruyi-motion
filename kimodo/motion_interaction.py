@@ -1114,13 +1114,16 @@ def feet(scene, request):
         return found                                           # The floor would run under a walk on the spot.
     rests, floor = join.stances(small), join.lowest(small)
     for k, side in enumerate(("left", "right")):
-        if rests[k] is None:
-            continue
-        slides = join.slides(small[:, k], rests[k])
-        for a, b, way in join.drags(small[:, k], rests[k], floor):
-            way, f, key = way*stage.size, (a+b)//2, side+"Foot"
-            if (a, b) in [row[:2] for row in slides]:
-                kind, text = "foot_slide", f"The {side} foot slides {way*100:.0f} cm over the ground while it is down (frames {a} to {b})."
+        things = _under(scene, side)
+        # On the ground, and on everything that moves as that thing sees it: on a cart or a lift a foot goes along, and only its own way counts.
+        rows = [(a, b, way, small[:, k], rests[k]) for a, b, way in (join.drags(small[:, k], rests[k], floor) if rests[k] is not None else ()) if not any(on[a:b+1].mean() > .8 for on, _ in things)]
+        for on, track in things:
+            if (rest := join.standing(track[on])) is not None:
+                rows += [(a, b, way, track, rest) for a, b, way in join.drags(track, rest, np.percentile(track[on][:, 1, 1], 2)) if on[a:b+1].all()]
+        for a, b, way, track, rest in rows:
+            slid, way, f, key = (a, b) in [row[:2] for row in join.slides(track, rest)], way*stage.size, (a+b)//2, side+"Foot"
+            if slid:
+                kind, text = "foot_slide", f"The {side} foot slides {way*100:.0f} cm while it is down (frames {a} to {b})."
                 one, other = request.where(a, key), request.where(b, key)
                 fix = (f"{key} is still down {one}, and it moves: lift it there by 5 cm (position, second number), or leave it where it stood." if one == other else
                        f"Keep {key}.position the same {one} and {other}, or lift it on the way: one more pose half way with the foot 5 cm up.")
@@ -1130,6 +1133,28 @@ def feet(scene, request):
             found.append(find(kind, "support", "error" if way > SLIDES*stage.size else "warning", (a, b+1), f, text, fix, value=way, expected=[0, join.SLIDE], unit="m",
                               part=side+"-foot", at=stage.joint(side.capitalize()+"ToeBase")[f], weight=1+6*way, wide=1.4))
     return found
+
+
+def _under(scene, side):
+    """Everything that moves and that this foot is on: the frames, and its ankle and toe as the thing sees them, for a body of the reference size.
+    A contact says so, a place in the space of the thing, or a solid of it under the sole."""
+    stage, key, rows = scene.stage, side+"Foot", []
+    points = np.stack([stage.joint(side.capitalize()+name) for name in ("Foot", "ToeBase")], axis=1)
+    for name, (spin, at) in stage.moving.items():
+        on = np.zeros(stage.n, bool)
+        for c in stage.contacts:
+            if c["joint"] == side+"-foot" and c.get("object") == name:
+                on[c["startFrame"]:c["endFrame"]] = True
+        placed = [row for row in stage.poses if key in row]
+        for row, after in zip(placed, [*placed[1:], None]):
+            if row[key].get("space") == name:
+                on[row["frame"]:after["frame"]+1 if after else stage.n] = True
+        for solid in stage.placed.solids:
+            if solid.carrier == name and not solid.ghost:
+                on |= (solid.distance(scene.local(solid, scene.feet()[side]["points"])) < .035*stage.size).any(axis=1)
+        if on.any():
+            rows.append((on, np.einsum("nji,nkj->nki", spin, points-at[:, None])/stage.size))
+    return rows
 
 
 # ---------------------------------------------------------------- 6: joints

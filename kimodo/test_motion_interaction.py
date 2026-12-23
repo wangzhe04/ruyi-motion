@@ -438,6 +438,31 @@ class Interaction(unittest.TestCase):
         what, _ = self.take(dict(poses=[pose(0, [0, 1., 0], move="walk"), pose(60, [0, 1., 1.6])], frames=70))
         self.assertEqual(kinds(found(what)) & {"foot_slide", "foot_skate"}, set())
 
+    def test_feet_that_a_thing_takes_along_do_not_slide(self):
+        board = dict(name="board", origin=[0, 0, 0], keys=[dict(frame=10, position=[0, 0, 0]), dict(frame=60, position=[0, 0, 1.6])])
+        deck = dict(name="deck", object="board", boxMin=[-.2, -.10, -.4], boxMax=[.2, 0., .4], kind="floor")
+        on = lambda f, z, back=0.: dict(frame=f, pelvis=dict(position=[0, .97, z]), leftFoot=dict(position=[.1, 0, back], space="board"), rightFoot=dict(position=[-.1, 0, 0], space="board"))  # noqa: E731
+        ride = dict(frames=75, objects=[board], poses=[on(0, 0), on(10, 0), on(60, 1.6), on(74, 1.6)])
+        slid = lambda rows: [(row["kind"], row["part"]) for row in rows if row["kind"].startswith("foot_")]  # noqa: E731
+        holds = [dict(joint=s+"-foot", startFrame=0, endFrame=75, object="board") for s in ("left", "right")]
+        for name, more in dict(space={}, contact=dict(contacts=holds), solid=dict(obstacles=[deck])).items():
+            with self.subTest(name):
+                self.assertEqual(slid(found(self.take(dict(ride, **more))[0])), [])
+        # A step on the board is a step.
+        steps = dict(ride, poses=[on(0, 0), on(10, 0), on(30, .64, 0.), on(42, 1.02, -.12), on(60, 1.6, -.12), on(74, 1.6, -.12)])
+        self.assertEqual(slid(found(self.take(steps)[0])), [])
+        # Feet that slide over it are told, with their own way and not that of the board.
+        r, p = standing(90, "stand", (0., float(solver.preset("stand")["height"]), 0.))
+        way = np.zeros((90, 3))
+        way[:, 2] = 1.6*np.clip((np.arange(90)-10)/50., 0., 1.)
+        moving = dict(board=(np.tile(np.eye(3), (90, 1, 1)), way))
+        there = lambda own: stage(r, p+way+own[:, None]*[1., 0., 0.], objects=[dict(name="board")], moving=moving, homes=dict(board=np.zeros(3)),  # noqa: E731
+                                  contacts=[dict(joint=s+"-foot", startFrame=0, endFrame=90, object="board") for s in ("left", "right")])
+        self.assertEqual(slid(found(there(np.zeros(90)))), [])
+        rows = [row for row in found(there(.12*np.clip((np.arange(90)-40)/12., 0., 1.))) if row["kind"] == "foot_slide"]
+        self.assertEqual(sorted(row["part"] for row in rows), ["left-foot", "right-foot"])
+        self.assertAlmostEqual(rows[0]["value"], .12, delta=.02)
+
     def test_two_places_one_frame_apart_are_named(self):
         """As a car take did: one pose lets go of the wheel, the next reaches for the door in the following frame."""
         near, far = dict(position=[.25, 1.1, .35]), dict(position=[.25, 1.25, .20])
