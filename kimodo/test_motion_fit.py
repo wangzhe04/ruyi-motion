@@ -3,6 +3,7 @@ import copy
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -197,6 +198,86 @@ class RepairTests(unittest.TestCase):
         guess = knee+leg.at(np.zeros(3), np.array([.03, 0, -.05]), 0.)-leg.first
         self.assertGreater(np.linalg.norm(there-knee), .02)
         self.assertLess(np.linalg.norm(guess-there), .015)
+
+
+class GripTests(unittest.TestCase):
+    """The last thing in the way is the hand of somebody who holds something. It may take hold a little farther along, or turn its elbow."""
+
+    def held(self, car, anchor, **more):
+        return repairs.Request(dict(kits=[dict(preset=car)], poses=[dict(frame=f, pelvis=dict(position=[.5, .95, -.3]), leftHand=dict(anchor=anchor, **copy.deepcopy(more))) for f in (0, 10, 20)]))
+
+    def test_a_hand_slides_along_a_thing_and_never_off_it(self):
+        for car, anchor, ways in (("sedan", "handle-outside", ["along"]), ("sedan", "pull", ["along"]), ("sedan", "door-edge", ["along"]), ("sedan", "door-panel", [1, 2]), ("sports", "door-edge", [0, 2]),
+                                  ("sedan", "release", []), ("sedan", "wheel-left", [])):
+            request = self.held(car, anchor)
+            kit, row = request.scene.anchors[anchor]
+            with self.subTest(car=car, anchor=anchor):
+                found = repairs.grasp(request, 10, "leftHand")
+                self.assertEqual([name for name, *_ in found], ways)
+                solids = [motion_solids.Solid(kit.solid(solid)) for solid in kit.solids if solid.get("object") == row.get("part")]
+                near = lambda place: min(abs(solid.distance(np.array(kit.place(place))[None])[0]) for solid in solids)  # noqa: E731
+                for name, way, back, on in found:
+                    self.assertLessEqual(max(back, on), .12)
+                    for far in (-back, on):
+                        self.assertLess(abs(near(np.add(row["position"], far*way))-near(row["position"])), .013, name)
+        # A raised palm on the top of a door without a frame would float: up is no way there.
+        self.assertNotIn(1, [name for name, *_ in repairs.grasp(self.held("sports", "door-edge"), 10, "leftHand")])
+
+    def test_steps_do_not_add_up_beyond_the_room(self):
+        request = self.held("sedan", "handle-outside")
+        self.assertTrue(repairs.slide_hold(request, "leftHand", "along", 10, .04))
+        self.assertEqual([pose["leftHand"]["offset"] for pose in request.poses], [[0, 0, .04]]*3)
+        self.assertTrue(repairs.slide_hold(request, "leftHand", "along", 10, .04))
+        self.assertFalse(repairs.slide_hold(request, "leftHand", "along", 10, .04))
+        self.assertLessEqual(request.poses[0]["leftHand"]["offset"][2], .0501)
+        # Hover is the way there and goes along, another place does not.
+        request = self.held("sedan", "handle-outside")
+        request.poses[0]["leftHand"]["hover"], request.poses[2]["leftHand"] = .08, dict(anchor="pull")
+        repairs.slide_hold(request, "leftHand", "along", 10, -.04)
+        self.assertEqual([pose["leftHand"].get("offset") for pose in request.poses], [[0, 0, -.04]]*2+[None])
+
+    def regripped(self, faults, request=None):
+        """Fitted.regripped with a stand-in for the solver. faults: {frame: which (kind, amount) puts it right}, amounts as the hand has them in the end."""
+        request = request or self.held("sedan", "handle-outside")
+        for k, extra in enumerate((60, 70, 80)):
+            request.poses.append(dict(copy.deepcopy(request.poses[k]), frame=extra))
+        solves = []
+
+        def look(request):
+            solves.append(copy.deepcopy(request.args))
+            rows = []
+            for frame, right in faults.items():
+                pose = min(request.poses, key=lambda pose: abs(pose["frame"]-frame))["leftHand"]
+                now = pose.get("swivelDegrees", 0.) if right and right[0] == "elbow" else pose.get("offset", [0, 0, 0])[2]
+                if right is None or abs(now-right[1]) > 1e-6:
+                    rows.append(dict(part="left-hand", obstacle="door-leaf", depthMetres=.03, startFrame=frame-2, endFrame=frame+2, peakFrame=frame, moveMetres=[0, .03, 0], at=[0, 0, 0]))
+            found = SimpleNamespace(overlaps=rows, misses=[], frames=90, plain=dict(poses=request.poses, contacts=[dict(joint="left-hand", startFrame=0, endFrame=90)]))
+            found.score = sum(4.+100.*row["depthMetres"] for row in rows)
+            return found
+        fit = object.__new__(fits.Fitted)
+        fit.look, fit.progress, fit.tries, fit.scores = look, lambda text: None, 0, []
+        best, kept = fit.regripped(look(request), request)
+        return best, kept, len(solves)-1, request
+
+    def test_every_moment_keeps_what_helps_it_and_nothing_else_changes(self):
+        best, kept, solves, _ = self.regripped({10: ("elbow", -20.)})
+        self.assertEqual((best.score, solves), (0, 1))                       # The first try was right and is not solved twice.
+        self.assertEqual([pose["leftHand"].get("swivelDegrees") for pose in kept.poses], [-20.]*3+[None]*3)
+        best, kept, solves, _ = self.regripped({10: ("elbow", 40.), 70: ("elbow", 20.)})
+        self.assertEqual((best.score, solves), (0, 5))
+        self.assertEqual([pose["leftHand"].get("swivelDegrees") for pose in kept.poses], [40.]*3+[20.]*3)
+        best, kept, solves, request = self.regripped({10: None})
+        self.assertGreater(best.score, 0)
+        self.assertIs(kept, request)
+        self.assertLessEqual(solves, len(repairs.TRIES))
+        # What was tried is told like every other change.
+        _, kept, _, _ = self.regripped({10: ("elbow", 40.)})
+        fit = object.__new__(fits.Fitted)
+        fit.request, fit.spec = kept, dict(preset="sedan")
+        self.assertEqual(fit.changes(), ["turns the left elbow out by 40 degrees at frame 10"])
+        _, kept, _, _ = self.regripped({10: ("hold", .04)})
+        fit.request = kept
+        self.assertEqual(fit.changes(), ["takes hold with the left hand 0.04 m farther along it at frame 10"])
 
 
 class JobTests(unittest.TestCase):

@@ -9,7 +9,7 @@ import motion_fit
 import motion_keys
 import motion_kit
 from motion_fit import LIMBS
-from motion_fit_repair import TASTES, Look, Request, pain, repair, scenes
+from motion_fit_repair import TASTES, TRIES, Look, Request, pain, regrip, repair, scenes
 
 # ---------------------------------------------------------------- timing
 
@@ -119,7 +119,44 @@ class Fitted:
             if look.score < self.best.score-.05:
                 self.best, kept = look, other
                 self.scores.append(round(look.score, 2))
+        left = [*(row["part"] for row in self.best.overlaps), *(row["limb"] for row in self.best.misses)]
+        if left and self.rounds and all(part.endswith(("hand", "arm")) for part in left):
+            self.best, kept = self.regripped(self.best, kept)
         self.request = kept
+
+    def regripped(self, best, kept):
+        """The last thing in the way is the hand or the arm of somebody who holds something. Every moment tries another elbow and a place beside, all moments
+        at once, and keeps what helps it most. Each try is one more solve, so this comes last and only for arms."""
+        moments = [(found, found[0]["frame"]-14, found[-1]["frame"]+14) for found in scenes(best)]
+        chosen, known = [(pain(best, a, b), None) for _, a, b in moments], (None, None)
+        for wish in TRIES:
+            trial = copy.deepcopy(kept)
+            tried = [least > 0. and any([regrip(best, trial, row, *wish) for row in one_per_hand(found)]) for (found, _, _), (least, _) in zip(moments, chosen)]
+            if not any(tried):
+                continue
+            self.progress(f"another grip for {sum(tried)} moments")
+            now = self.solved(trial)
+            if now is None:
+                continue
+            self.tries, known = self.tries+1, (trial.args, now)
+            chosen = [(hurt, wish) if there and (hurt := pain(now, a, b)) < least-.05 else (least, old) for there, (_, a, b), (least, old) in zip(tried, moments, chosen)]
+            if not any(least for least, _ in chosen):
+                break
+        trial = copy.deepcopy(kept)
+        for (found, _, _), (_, wish) in zip(moments, chosen):
+            for row in one_per_hand(found) if wish else ():
+                regrip(best, trial, row, *wish)
+        now = None if not any(wish for _, wish in chosen) else known[1] if trial.args == known[0] else self.solved(trial)
+        if now is None or now.score >= best.score-.05:
+            return best, kept
+        self.scores.append(round(now.score, 2))
+        return now, trial
+
+    def solved(self, request):
+        try:
+            return self.look(request)
+        except ValueError:
+            return None
 
     def better(self, best, kept, rounds, view, settled, scores):
         """Rounds of repair. Every moment of the take keeps its change only if it got better there, and tries another mix if not. view says what
@@ -159,10 +196,8 @@ class Fitted:
         trial = copy.deepcopy(request)
         if not repair(look, trial, groups, settled):
             return None, None
-        try:
-            return view(self.look(trial)), trial
-        except ValueError:
-            return None, None
+        now = self.solved(trial)
+        return (None, None) if now is None else (view(now), trial)
 
     def finished(self):
         """The plain request of this take where the kit really stands, ready for motion_keyframe."""
@@ -189,10 +224,10 @@ class Fitted:
             name = {"pelvis": "low" if channel[-1] == 1 else "", "spine": "lean" if channel[-1] == "leanDegrees" else "side", "head": "nod"}.get(kind, kind)
             who = LIMBS[limb].split("-") if limb in LIMBS else ["", ""]
             who = [motion_fit.SWAP.get(who[0], "") if right and who[0] else who[0], who[1]]
-            if kind in ("limb", "stance") or kind == "pelvis" and channel[-1] != 1:
+            if kind in ("limb", "stance", "hold") or kind == "pelvis" and channel[-1] != 1:
                 axis = channel[-1]
-                way = (("away from the kit", "towards the kit"), ("higher", "lower"), ("to the front", "to the back"))[axis][size < 0]
-                what = "moves the pelvis" if kind == "pelvis" else f"puts the {who[0]} foot" if kind == "stance" else f"takes the {who[0]} {who[1]}"
+                way = "farther along it" if axis == "along" else (("away from the kit", "towards the kit"), ("higher", "lower"), ("to the front", "to the back"))[axis][size < 0]
+                what = "moves the pelvis" if kind == "pelvis" else f"puts the {who[0]} foot" if kind == "stance" else f"takes hold with the {who[0]} hand" if kind == "hold" else f"takes the {who[0]} {who[1]}"
                 rows.append((abs(size)/.03, f"{what} {abs(size):.2f} m {way} at frame {frame}"))
             else:
                 if name == "side" and right:
@@ -215,6 +250,11 @@ class Fitted:
         for row in look.misses[:2]:
             rows.append(f"the {row['limb'].replace('-', ' ')} stays {row['miss']:.2f} m short of its place at frame {row['frame']}")
         return "; ".join(rows)
+
+
+def one_per_hand(found):
+    """The worst problem of each hand in this moment."""
+    return list({row["part"].split("-")[0]: row for row in reversed(found)}.values())
 
 
 def request_items(request):

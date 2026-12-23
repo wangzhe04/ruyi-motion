@@ -11,6 +11,8 @@ import motion_kit
 import motion_readback
 from motion_fit import LIMBS
 import motion_rules as rules
+from motion_clearance import closes_around
+from motion_solids import Solid
 
 NEAR, MARGIN = 12, .012                       # frames over which a change fades, metres that a repair goes beyond the edge
 # How much of each change a round may make, and all rounds together. Metres and degrees.
@@ -18,6 +20,7 @@ STEP = dict(pelvis=.05, low=.07, tilt=6., lean=9., side=9., nod=10., foot=.07, h
 MOST = dict(pelvis=.16, low=.16, tilt=12., lean=26., side=22., nod=24., foot=.22, hand=.22, elbow=60., knee=40., stance=.18)
 UPPER = "head", "torso", "left-arm", "right-arm", "left-hand", "right-hand"
 LEAN, SIDE, NOD, TILT = (-20., 72.), (-42., 42.), (-30., 52.), (-40., 20.)
+SLIDES, PALM, SLIPS = 12, .03, .008           # centimetres that a hand may slide on a thing, metres of half a palm, and how much nearer or farther its place may get
 
 
 class Look:
@@ -403,6 +406,98 @@ def _held(plain, f, joint):
     """Is this hand or foot fixed at this frame?"""
     rows = [*plain.get("contacts", ()), *motion_keys.implied(plain)]
     return any(row["joint"] == joint and row["startFrame"]-1 <= f <= row["endFrame"] for row in rows)
+
+
+def _grasped(request, f, key):
+    """The poses in which this hand keeps to one named place around this frame, on its way there too."""
+    mine = [pose for pose in request.poses if {"position", "anchor"} & pose.get(key, {}).keys()]
+    k = min((i for i, pose in enumerate(mine) if "anchor" in pose[key] and not pose[key].get("hover")), key=lambda i: abs(mine[i]["frame"]-f), default=None)
+    if k is None:
+        return []
+    a, b, name = k, k+1, mine[k][key]["anchor"]
+    while a and mine[a-1][key].get("anchor") == name:
+        a -= 1
+    while b < len(mine) and mine[b][key].get("anchor") == name:
+        b += 1
+    return [mine[k], *mine[a:k], *mine[k+1:b]]
+
+
+def grasp(request, f, key):
+    """Where a hand that holds something can slide on it: (name, direction in the axes of its kit, metres back, metres on). Along a bar, over the leaf of
+    a door, along an edge. Never off the thing, not around it, and never farther than SLIDES from the place that the kit names."""
+    poses = _grasped(request, f, key)
+    if not poses:
+        return []
+    spec, scene = poses[0][key], request.scene
+    kit, row = scene.anchors[spec["anchor"]]
+    part, flat, offset = row.get("part"), row.get("grip", "flat") in ("flat", "edge"), np.array(spec.get("offset", (0., 0., 0.)), float)
+    base = np.array(kit.place(row["position"]))
+    solids = [solid for solid in (Solid(kit.solid(solid)) for solid in kit.solids if solid.get("object") == part) if flat or closes_around(solid)]
+    gap = lambda solid, place: float(solid.distance(place[None])[0])  # noqa: E731
+    solid = min(solids, key=lambda solid: abs(gap(solid, base)), default=None)
+    if solid is None or abs(gap(solid, base)) > PALM:
+        return []
+    axes = np.array([kit.way(axis) for axis in np.eye(3)])                    # rows: the axes of the kit in the scene
+    slid = offset @ axes
+    if flat:
+        # Across the way in which the palm presses, or along the thumb where only that is said.
+        palm, thumb = motion_kit._palm(row, True), (row.get("thumbs") or [row.get("thumb")])[0]
+        ways = [(k, axis) for k, axis in enumerate(axes) if (abs(palm[k]) < .5*np.linalg.norm(palm) if palm else thumb and abs(thumb[k]) > .8*np.linalg.norm(thumb))]
+    else:
+        ways = [("along", (solid.b-solid.a)/np.linalg.norm(solid.b-solid.a))] if solid.shape in ("capsule", "cylinder") else []
+    here, rows = gap(solid, base), []
+    for name, way in ways:
+        room = []
+        for sign in (-1., 1.):
+            steps = 0
+            while steps < SLIDES and sign*(slid @ way)+.01*(steps+1) <= .01*SLIDES and all(abs(gap(solid, base+slid+sign*(.01*(steps+1)+more)*way)-here) < SLIPS for more in (0., PALM)):
+                steps += 1
+            room.append(.01*steps)
+        if sum(room) > .015:
+            rows.append((name, axes @ way, *room))
+    return rows
+
+
+def slide_hold(request, key, name, frame, size):
+    """The hand takes hold this much farther along the thing, in every pose in which it is there. Says whether it had room for that."""
+    for found, way, back, on in grasp(request, frame, key):
+        if found == name:
+            move = float(np.clip(size, -back, on))*way
+            for pose in _grasped(request, frame, key):
+                pose[key]["offset"] = [round(float(a+b), 4) for a, b in zip(pose[key].get("offset", (0., 0., 0.)), move)]
+            return bool(np.linalg.norm(move) > .005)
+    return False
+
+
+# What a hand that has to stay on a thing can do about its wrist, in this order: another elbow, or a place beside. Degrees and metres.
+TRIES = tuple(("elbow", v) for v in (-20., 20., -40., 40.))+tuple(("hold", v) for v in (.04, -.04, .08, -.08))
+
+
+def regrip(look, request, found, kind, amount):
+    """Try this for the held hand that a problem is about. How far an elbow has to turn until the wrist is easy again, no lever can say: the solver turns
+    the hand on what it holds as far as the wrist needs, and that shows only when it is solved. Says whether there is anything to change."""
+    side = found["part"].split("-")[0]
+    key, f = side+"Hand", found["frame"]
+    if not found["part"].endswith(("hand", "arm")) or not _held(look.plain, f, side+"-hand"):
+        return False
+    channel = ("elbow", key)
+    if kind == "hold":
+        # Where it has the most room.
+        name = max(grasp(request, f, key), key=lambda row: row[2]+row[3], default=(None,))[0]
+        channel = ("hold", key, name)
+        if name is None or not slide_hold(request, key, name, f, amount):
+            return False
+    else:
+        poses = [pose for pose in _grasped(request, f, key) or request.poses if {"position", "anchor"} & pose.get(key, {}).keys()
+                 and found["span"][0]-12 <= pose["frame"] <= found["span"][1]+12]
+        for pose in poses:
+            pose[key]["swivelDegrees"] = round(float(np.clip(pose[key].get("swivelDegrees", 0.)+amount, -80., 100.)), 1)
+        if not poses:
+            return False
+    place = channel, round(f/12)
+    request.total[place] = request.total.get(place, 0.)+amount
+    request.at[place] = f, request.total[place]
+    return True
 
 
 def _named(request, f, key):
