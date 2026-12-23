@@ -71,7 +71,7 @@ class Fitted:
     def __init__(self, request, spec, own, options, progress):
         source = (request.get("kits") or [own])[0]
         self.spec, self.progress, self.notes = motion_fit.settled(spec, source), progress, {}
-        self.rounds, self.scores = options.get("rounds", motion_fit.ROUNDS), []
+        self.rounds, self.scores, self.tries = options.get("rounds", motion_fit.ROUNDS), [], 0
         self.request, self.retiming = self.carried(request, own, options)
         self.repair()
 
@@ -148,6 +148,7 @@ class Fitted:
             else:
                 idle += 1
             scores.append(round(best.score, 2))
+            self.tries += 1
         return best, kept
 
     @staticmethod
@@ -285,7 +286,7 @@ def take(job, k, spec, fitted, used, tried, say, save):
     save(folder/"keys.json", dict(keys=keys))
     changes = fitted.changes()
     verdict = "passed" if keys["passed"] and not changes else "adjusted" if keys["passed"] else "not possible"
-    row = dict(take=k, kit=_called(spec), passed=bool(keys["passed"]), verdict=verdict, path=f"jobs/{job.name}/{k:02d}/motion.npz", frames=result["frames"], rounds=len(fitted.scores)-1)
+    row = dict(take=k, kit=_called(spec), passed=bool(keys["passed"]), verdict=verdict, path=f"jobs/{job.name}/{k:02d}/motion.npz", frames=result["frames"], rounds=fitted.tries)
     row.update(judged(keys))
     if used:
         row["variant"] = used
@@ -320,7 +321,7 @@ def _called(spec):
     return " ".join([spec.get("name") or spec["preset"], *more])+(f" ({', '.join(sizes)})" if sizes else "")
 
 
-def verify(folder, stated):
+def verify(folder, stated, *, new=False):
     """Measure a take again from its files, as every key-pose job is."""
     from engine import arrays
     from plugin import read
@@ -328,7 +329,9 @@ def verify(folder, stated):
     result = json.loads(json.dumps(result))
     for row in result["keys"].get("pins", ()):
         row["source"] = f"jobs/{folder.parent.name}/motion.npz"
-    outcome = motion_keys.verify(arrays(folder/"motion.npz"), request["args"], result)
-    _same = outcome["passed"] == stated["passed"] and stated.get("score", outcome.get("score")) == outcome.get("score")
+    outcome = motion_keys.verify(arrays(folder/"motion.npz"), request["args"], result, new=new)
+    told = result["keys"].get("interaction") or {}
+    _same = outcome["passed"] == stated["passed"] and stated.get("score", outcome.get("score")) == outcome.get("score") and all(
+        stated[key] == told.get(key) for key in ("scoreV2", "counts") if key in stated)
     motion_fit._require(_same, "The table of the fit disagrees with its takes")
     return outcome

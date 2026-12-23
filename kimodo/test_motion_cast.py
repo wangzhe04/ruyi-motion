@@ -878,6 +878,20 @@ class JobTests(unittest.TestCase):
         # Nobody is blamed for the door of the other one, or for the other one's head.
         self.assertEqual([[at for at in row["interaction"]["worst"] if at["category"] == "parts" and at["severity"] == "error"] for row in result["performers"]], [[], []])
 
+    def test_what_the_poses_do_by_themselves_does_not_cost_the_life(self):
+        """The crate as 2.1.0 shipped it: the poses put all hands 4 cm into it. That is told, and holding back breath and sway would not change it."""
+        request = plugin.call("motion_guide", dict(example="carry-crate-together"))["example"]["request"]
+        for spec in request["performers"].values():
+            spec["poses"] = [row for row in spec["poses"] if "beside the crate" not in row.get("name", "") and "to the sides" not in row.get("name", "")]
+            for row in spec["poses"]:
+                for key in ("leftHand", "rightHand"):
+                    if row.get(key, {}).get("space") == "crate":
+                        row[key].update(position=[np.sign(row[key]["position"][0])*.27, *row[key]["position"][1:]], fingers=dict(thumb=.35, index=.55, middle=.6, ring=.6, pinky=.6))
+        stage = cast_solve.Stage(checked(request))
+        stage.play()
+        self.assertEqual([actor.eased for actor in stage.actors.values()], [[], []])
+        self.assertTrue(all(actor.plain is not None for actor in stage.actors.values()))
+
     def test_shipped_scenes_are_clean(self):
         for name in ("handshake-pass-cup", "slip-hook-stagger", "carry-crate-together", "pull-up-from-bench"):
             with self.subTest(name):

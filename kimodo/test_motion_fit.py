@@ -257,6 +257,9 @@ class JobTests(unittest.TestCase):
                              [(item["kind"], item["severity"], item["frame"], item["text"], item["fix"]) for item in told["worst"][:3]])
             self.assertIn("score", result["read"])
         self.assertIn("reach, contacts and clearance", plugin.TOOLS["motion_fit"]["description"])
+        for key, value in (("scoreV2", 1), ("counts", dict(error=9, warning=9, note=9))):
+            with self.assertRaisesRegex(ValueError, "disagrees with its takes"):
+                fits.verify(self.home/Path(result["takes"][0]["path"]).parent, dict(result["takes"][0], **{key: value}))
         # The second one stands turned in the scene, and so does the person on it.
         data = engine.arrays(self.home/Path(result["takes"][1]["path"]))
         np.testing.assert_allclose(data["root_positions"][-1][[0, 2]], [1.-.02, 2.], atol=.02)

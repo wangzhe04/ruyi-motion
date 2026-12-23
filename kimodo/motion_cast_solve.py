@@ -58,7 +58,7 @@ class Actor:
         self.name, self.asked, self.size, self.ground = name, spec, spec.get("characterScale", 1.), ground
         self.base = self.labels = self.clip = None
         self.r = self.p = self.tracks = self.place = None
-        self.leans, self.detours, self.sourced, self.parts, self.told, self.eased, self.alone = [], [], {}, {}, [], [], None
+        self.leans, self.detours, self.sourced, self.parts, self.told, self.eased, self.alone, self.plain = [], [], {}, {}, [], [], None, None
         self.roomy = False
         self.glances, self.solved = {}, None        # what gazes follow, and the digest of the request that gave this motion
 
@@ -623,9 +623,12 @@ class Stage:
         stepped, _, sourced = self.walked(actor, asked)
         tracks = dict(actor.tracks, local_rot_mats=actor.r)
         short = {joint: row*actor.size for joint, row in solver.trace(stepped, None, self.n, sourced, tracks, actor.detours)["clamps"].items()}
-        if actor.alone is None:
-            actor.alone = keys.alone(stepped, short, self.n, sourced, skeleton(77))
-        eased = keys.crowded(asked, actor.eased, tracks, short, actor.alone or {}, skeleton(77), self.n, share, room, stepped.get("gait", ()))
+        ask = lambda: keys.crowded(asked, actor.eased, tracks, short, actor.alone or {}, skeleton(77), self.n, share, room, stepped.get("gait", ()), actor.plain)  # noqa: E731
+        eased = ask()
+        if eased is not actor.eased and actor.plain is None:
+            # Is it the life, or do the poses put it there? What they do by themselves is no reason to hold the life back.
+            actor.plain, actor.alone = keys.plainly(stepped, self.n, sourced, skeleton(77))
+            eased = ask()
         if eased is actor.eased:
             if not eased:
                 actor.roomy = actor.solved              # All of the life fits. That stays so until this performer moves.
