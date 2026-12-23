@@ -1,4 +1,4 @@
-# 如意动作引擎 · Ruyi Motion Engine 2.1.1
+# 如意动作引擎 · Ruyi Motion Engine 2.2.0
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/README_EN.md)
 

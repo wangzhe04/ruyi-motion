@@ -15,7 +15,7 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "kimodo")]
 from runtime_payload import RUNTIME
 import workbench_motion
 
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 REFERENCE_WHEEL = "ruyi_motion_reference-0.3.5-py3-none-any.whl"
 
 
