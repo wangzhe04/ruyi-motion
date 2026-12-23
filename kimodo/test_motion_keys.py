@@ -223,14 +223,24 @@ class GeometryTests(KeyTests):
         natural = np.tile(relaxed, (frames, 1, 1))
         body = SimpleNamespace(sk=SK, rest=np.array([rest[j]-rest[p] if p >= 0 else rest[j] for j, p in enumerate(SK.joint_parents.tolist())]))
         step = lambda r: np.degrees(Rotation.from_matrix(r[:-1].swapaxes(1, 2) @ r[1:]).magnitude()).max()  # noqa: E731
+        t, paths, rng = np.radians(np.linspace(-60, 60, frames)), {}, np.random.default_rng(7)
         for beside in (25, 15, 8, 3):
-            t, m = np.radians(np.linspace(-60, 60, frames)), np.radians(beside)
-            seen = np.stack((np.sin(m)*np.cos(t), np.sin(t), np.cos(m)*np.cos(t)), axis=1)
+            m = np.radians(beside)
+            paths[f"{beside} degrees beside the thumb"] = np.stack((np.sin(m)*np.cos(t), np.sin(t), np.cos(m)*np.cos(t)), axis=1)
+        for k in range(60):
+            # Any other way, also those that touch the edge of the range and come back.
+            one, other = rng.normal(size=(2, 3))+[1.2, 0., 0.]
+            one, other = one/np.linalg.norm(one), other-(other @ one)/(one @ one)*one
+            paths[f"way {k}"] = one*np.cos(t)[:, None]+other/np.linalg.norm(other)*np.sin(t)[:, None]
+        straight = relaxed.T @ along
+        for name, seen in paths.items():
+            if (seen @ straight).min() < -.6:
+                continue                                       # Turned right round there is no shorter way back.
             held = np.stack([Rotation.align_vectors([along], [relaxed @ v])[0].as_matrix() @ relaxed for v in seen])
             found = solver.Solver.spared(body, side, natural, held, np.tile(along, (frames, 1)))
-            flex, aside = solver.bent(side, found, np.tile(along, (frames, 1)), relaxed.T @ along)
-            with self.subTest(beside=beside):
-                self.assertLess(step(found), 2.5*step(held))
+            flex, aside = solver.bent(side, found, np.tile(along, (frames, 1)), straight)
+            with self.subTest(name):
+                self.assertLess(step(found), 1.6*step(held))
                 self.assertTrue(-72 < flex.min() and flex.max() < 85 and -50 < aside.min() and aside.max() < 40, (flex, aside))
 
     def test_a_wrist_that_the_request_bends_holds_within_the_limits_too(self):
