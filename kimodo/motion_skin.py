@@ -94,6 +94,13 @@ def _every(part):
     return Patch(np.flatnonzero(data["part"] == PARTS.index(part)), *(data[key] for key in ("points", "normals", "joints", "weights", "bind")))
 
 
+@lru_cache(maxsize=None)
+def owners(part):
+    """The joint that carries each point of all_of."""
+    data = body()
+    return data["owner"][data["part"] == PARTS.index(part)]
+
+
 def all_of(part, turned, xyz, size=1.):
     """Every point of the skin of one part, (frames, points, 3)."""
     return _at(_every(part), turned, xyz, size)

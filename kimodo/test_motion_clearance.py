@@ -124,6 +124,19 @@ class ClearanceTest(unittest.TestCase):
         with motion_rules.by(motion_rules.OLD):
             self.assertEqual(ask(shelf(.035), **held), [])
 
+    def test_every_point_of_a_hand_is_asked(self):
+        """A few hundred spots miss the deepest one by a millimetre or two, and a limit of two centimetres means what it says."""
+        t = body(3)
+        every, some = (get("left-hand", t["global_rot_mats"][:1], t["posed_joints"][:1])[0] for get in (motion_skin.all_of, motion_skin.spots))
+        self.assertEqual(len(motion_skin.owners("left-hand")), len(every))
+        self.assertGreater(len(every), 4*len(some))
+        low, high = every.min(axis=0), every.max(axis=0)
+        wall = dict(name="wall", boxMin=[high[0]-.03, low[1]-.2, low[2]-.2], boxMax=[high[0]+.3, high[1]+.2, high[2]+.2])
+        row, = [row for row in back.clearance(t, SK, [wall]) if row["part"] == "left-hand"]
+        self.assertAlmostEqual(row["depthMetres"], .03, delta=1e-3)
+        with motion_rules.by(motion_rules.OLD):
+            self.assertEqual([row for row in back.clearance(t, SK, [wall]) if row["part"] == "left-hand"], [])
+
     def test_the_room_of_a_hand_goes_by_what_it_is_on(self):
         solid = lambda **row: motion_solids.Solid(dict(name="s", **row))  # noqa: E731
         leaf = solid(boxMin=[0, 0, 0], boxMax=[.06, .7, 1.], kind="panel", object="door")

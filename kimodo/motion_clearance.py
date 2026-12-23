@@ -48,9 +48,13 @@ class Limbs:
         gone = [f for f in frames if (part, f) not in self.found]
         for k in range(0, len(gone), 64):
             some = gone[k:k+64]
-            for f, points in zip(some, self.skin.spots(part, self.turned[some], self.xyz[some], self.scale)):
+            for f, points in zip(some, (self.skin.all_of if self.whole(part) else self.skin.spots)(part, self.turned[some], self.xyz[some], self.scale)):
                 self.found[part, f] = points
         return np.stack([self.found[part, f] for f in frames])
+
+    def whole(self, part):
+        """Is every point of the skin of this part asked? Of a hand, because a millimetre counts there and a few spots miss up to two."""
+        return part.endswith("hand") and motion_rules.rule() > motion_rules.OLD
 
     def shells(self, part, frames):
         """The closed skin around a part in these frames, {frame: (spots, ways out of them)}, and which of them belong to the part."""
@@ -64,7 +68,7 @@ class Limbs:
         return {f: self.closed[part, f] for f in frames}, own
 
     def owner(self, part, k):
-        return self.skin.spot_of(self.names[self.skin.patches()[part][1][k]])
+        return self.skin.spot_of(self.names[(self.skin.owners(part) if self.whole(part) else self.skin.patches()[part][1])[k]])
 
 
 def thickness(solid):
