@@ -40,6 +40,6 @@ Without a login or a license you still get the 8 public models. You can also put
 
 ## Upstream components
 
-The Kimodo in this package comes without `beta.npy` and `mean_hands.npy`. They look like data of the SMPL-X body model, which may not be passed on. Without them, SMPL-X motion exported to AMASS gets the standard body shape and flat hands. Nothing else changes.
+The Kimodo in this package comes without `beta.npy` and `mean_hands.npy`. They look like data of the SMPL-X body model, which may not be passed on. Without them, SMPL-X motion exported to AMASS gets the standard body shape and flat hands. If you add your own `SMPLX_NEUTRAL.npz`, the body in the timeline has them too. Nothing else changes.
 
 The package contains the prebuilt Kimodo, MotionCorrection, Viser, SOMA-X, the Ruyi reference motion component and uv. Their licenses are in RuyiMotion/notices. MotionCorrection uses the [Eigen 3.4.0 sources](https://gitlab.com/libeigen/eigen/-/tree/3.4.0) and [pybind11 v2.11.1](https://github.com/pybind/pybind11/tree/v2.11.1). Component versions and build steps are in [BUILD](../BUILD_EN.md).

@@ -1,6 +1,6 @@
 @echo off
 setlocal
-cd /d "%~dp0" || exit /b 1
+cd /d "%~dp0" 2>nul || goto network
 chcp 65001 >nul
 if not exist "tools\uv.exe" goto unpack
 echo Ruyi Motion Engine 2.1 - online preparation for Windows x64
@@ -24,7 +24,7 @@ if /I "%~1"=="login" (
     pause
     exit /b 0
 )
-%RUN% python -I -X utf8 -u tools\prepare.py || goto fail
+%RUN% python -I -X utf8 -u tools\prepare.py %~1 || goto fail
 if /I "%~1"=="register" (
     RuyiMotion\runtime\python.exe -I -X utf8 RuyiMotion\install.py register || goto fail
     echo Registered. Restart Ruyi Workbench.
@@ -39,5 +39,11 @@ exit /b 1
 :unpack
 echo 请先把整个 ZIP 完整解压出来，再运行解压后的这个文件。
 echo Extract the whole ZIP first, then run this file in the extracted folder.
+if /I not "%~1"=="unattended" pause
+exit /b 1
+:network
+chcp 65001 >nul
+echo 不能在网络路径里运行。请把整个文件夹复制到本机硬盘，例如 D:\RM，再运行一次。
+echo This cannot run from a network path. Copy the whole folder to a drive of this computer, such as D:\RM, and run this again.
 if /I not "%~1"=="unattended" pause
 exit /b 1

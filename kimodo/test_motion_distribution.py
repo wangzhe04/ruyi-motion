@@ -7,6 +7,8 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -146,6 +148,17 @@ class Distribution(unittest.TestCase):
             self.assertTrue("Prepare.cmd" in script and "chcp 65001" in script and lines[-1] == "exit /b 1", name)
         prepare = (HERE/"public/Prepare.cmd").read_text("utf8")
         self.assertLess(prepare.index("goto unpack"), prepare.index("tools\\uv.exe python install"))
+        self.assertIn("tools\\prepare.py %~1 ||", prepare)                                 # Install.cmd says there that the engine is to run here.
+
+    @unittest.skipUnless(sys.platform == "win32", "runs cmd")
+    def test_a_start_file_that_is_opened_from_a_network_path_says_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = dict(COMMANDS, Prepare=(HERE/"public/Prepare.cmd").read_text("utf8"))
+            for name, script in scripts.items():
+                (Path(tmp)/f"{name}.cmd").write_bytes(script.replace("cd /d \"%~dp0\"", "cd /d \"%~dp0missing\"").strip().replace("\n", "\r\n").encode()+b"\r\n")
+                done = subprocess.run(["cmd", "/d", "/c", str(Path(tmp)/f"{name}.cmd")], cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True)
+                self.assertEqual(done.returncode, 1, name)
+                self.assertIn("This cannot run from a network path", done.stdout.decode("utf8", "replace"), name)
 
     def test_unreviewed_seed_and_installed_tree_are_refused(self):
         motion = module("motion_public", HERE / "public/build.py")

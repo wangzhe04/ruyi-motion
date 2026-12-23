@@ -53,6 +53,30 @@ class PreparationTests(unittest.TestCase):
         self.gated.rename("removed")
         self.assertEqual(prepare.select_models(), self.lock)
 
+    def test_what_stops_the_engine_is_told_before_the_download(self):
+        import contextlib
+        import io
+        import preflight
+        lacks = ("缺少媒体组件", "The Media Feature Pack is missing")
+        with patch.object(prepare, "BASE", self.root), patch.object(prepare, "fetch") as fetch, patch.object(prepare, "select_models", side_effect=InterruptedError) as models:
+            for wrong in ("place", "writable"):
+                with patch.object(preflight, wrong, return_value=lacks), self.assertRaisesRegex(SystemExit, "Media Feature Pack"):
+                    prepare.main()
+            fetch.assert_not_called()
+            fine = dict(place=lambda base: None, writable=lambda base: None)
+            with patch.multiple(preflight, **fine, system=lambda: lacks):
+                # Install.cmd stops, and the file that the message may name is there by then.
+                with patch.object(sys, "argv", ["prepare.py", "register"]), self.assertRaisesRegex(SystemExit, "Media Feature Pack"):
+                    prepare.main()
+                self.assertEqual([call.args[0].name for call in fetch.call_args_list], ["VC_redist.x64.exe"])
+                models.assert_not_called()
+                # Prepare.cmd may work for another computer, so it says so and goes on.
+                with patch.object(sys, "argv", ["prepare.py"]), contextlib.redirect_stdout(io.StringIO()) as said, self.assertRaises(InterruptedError):
+                    prepare.main()
+                self.assertIn("Media Feature Pack", said.getvalue())
+            with patch.multiple(preflight, **fine, system=lambda: None), patch.object(sys, "argv", ["prepare.py", "register"]), self.assertRaises(InterruptedError):
+                prepare.main()
+
     def test_public_model_list(self):
         with patch.object(prepare, "TOOLS", SRC):
             entries = prepare.select_models()

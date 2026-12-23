@@ -163,8 +163,8 @@ def build(out, seed=None):
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
         prefix = "RuyiMotion/"
         cmd(z, "Prepare", (HERE / "Prepare.cmd").read_text("utf8"))
-        cmd(z, "Install", '@echo off\ncd /d "%~dp0" || exit /b 1\nPrepare.cmd register')
-        cmd(z, "Login-HuggingFace", '@echo off\ncd /d "%~dp0" || exit /b 1\nPrepare.cmd login')
+        cmd(z, "Install", '@echo off\n"%~dp0Prepare.cmd" register')
+        cmd(z, "Login-HuggingFace", '@echo off\n"%~dp0Prepare.cmd" login')
         z.write(HERE / "README.md", "README.md")
         z.write(HERE / "prepare.py", "tools/prepare.py")
         for file in ("stage_models.py", "models.json"):

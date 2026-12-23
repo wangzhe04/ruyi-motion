@@ -49,15 +49,21 @@ RUNTIME = (
 )
 
 
+# cmd cannot work in a folder of the kind \\server\share, and the engine cannot run from there.
+NETWORK = (":network\nchcp 65001 >nul\n"
+           "echo 不能在网络路径里运行。请把整个文件夹复制到本机硬盘，例如 D:\\RM，再运行一次。\n"
+           "echo This cannot run from a network path. Copy the whole folder to a drive of this computer, such as D:\\RM, and run this again.\n")
+
+
 def launcher(arguments, check=True):
     """The text of a .cmd file beside runtime: it says what to do if the folder is not complete, or not in a place where it can work."""
     first = "runtime\\python.exe -I -X utf8 preflight.py || goto end\n" if check else ""
-    return ('@echo off\ncd /d "%~dp0" 2>nul\nif not exist "runtime\\python.exe" goto unpack\n'+first+
+    return ('@echo off\ncd /d "%~dp0" 2>nul || goto network\nif not exist "runtime\\python.exe" goto unpack\n'+first+
             "runtime\\python.exe -I -X utf8 "+arguments+'\n:end\nset "RC=%errorlevel%"\npause\nexit /b %RC%\n'
             ":unpack\nchcp 65001 >nul\n"
             "echo 这里还没有运行环境。请先完整解压整个 ZIP。用公开安装包时，再运行上一级文件夹里的 Prepare.cmd 或 Install.cmd。\n"
             "echo The runtime is not here yet. Extract the whole ZIP first. With the public package, then run Prepare.cmd or Install.cmd in the folder above.\n"
-            "pause\nexit /b 1\n")
+            "pause\nexit /b 1\n"+NETWORK+"pause\nexit /b 1\n")
 
 
 COMMANDS = {"Register": launcher("install.py register"), "Unregister": launcher("install.py unregister", check=False), "Check": launcher("install.py check"),

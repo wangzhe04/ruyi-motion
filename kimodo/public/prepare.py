@@ -187,17 +187,30 @@ def dependencies(public):
             raise ValueError("Unexpected Kimodo registry")
         registry.write_text("# Modified for Ruyi Windows build: omit uninstalled SMPL-X.\n"
                             + text.replace(line, ""), "utf8")
+
+
+def redistributable():
     fetch(BASE / "VC_redist.x64.exe", "https://download.visualstudio.microsoft.com/download/pr/"
           "ced55bd0-7b56-4221-832d-ba87f2f40e8c/" + VC_HASH.upper() + "/VC_redist.x64.exe",
           25635768, VC_HASH)
 
 
-def main():
+def ready(here):
+    """What stops the engine is told before 32 GB are loaded. here: it is to run on this computer, not only to be prepared for another one."""
     sys.path.insert(0, str(BASE))
     import preflight
-    # Before 32 GB are loaded into a folder in which the engine cannot run.
     if found := preflight.place(BASE) or preflight.writable(BASE):
         raise SystemExit("\n" + "\n\n".join(found))
+    # The next check may send people to this file.
+    redistributable()
+    if found := preflight.system():
+        if here:
+            raise SystemExit("\n" + "\n\n".join(found))
+        print("\n" + "\n\n".join(found) + "\n", flush=True)
+
+
+def main():
+    ready("register" in sys.argv[1:])
     os.chdir(BASE)
     entries = select_models()
     print("[1/3] Installing Python packages and CUDA runtime...", flush=True)

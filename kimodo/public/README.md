@@ -36,6 +36,6 @@
 
 ## 上游组件
 
-随包的 Kimodo 去掉了 `beta.npy` 和 `mean_hands.npy` 两个文件，它们看起来是 SMPL-X 人体模型的数据，不能转发。没有它们时，SMPL-X 动作导出为 AMASS 会写入标准体型和平伸的手，其余功能不受影响。
+随包的 Kimodo 去掉了 `beta.npy` 和 `mean_hands.npy` 两个文件，它们看起来是 SMPL-X 人体模型的数据，不能转发。没有它们时，SMPL-X 动作导出为 AMASS 会写入标准体型和平伸的手。自己加了 `SMPLX_NEUTRAL.npz` 的话，时间轴里的人体也是这样。其余功能不受影响。
 
 本发行包包含预编译的 Kimodo、MotionCorrection、Viser、SOMA-X、如意参考动作组件及 uv。许可证见 RuyiMotion/notices。MotionCorrection 使用 [Eigen 3.4.0 源码](https://gitlab.com/libeigen/eigen/-/tree/3.4.0) 和 [pybind11 v2.11.1](https://github.com/pybind/pybind11/tree/v2.11.1)。组件版本和构建步骤见仓库 kimodo/BUILD.md。
