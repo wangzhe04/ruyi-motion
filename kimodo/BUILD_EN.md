@@ -15,7 +15,7 @@ foreach ($dir in "upstream","viser","soma","$src/../motion-reference") {
 python "$src/public/build.py" $out
 ```
 
-You can also extract uv, three third-party wheels, licenses, and upstream documentation from the verified public 1.2.0 package. The builder pins the SHA-256 of input files. Both build methods must build Motion Reference 0.3.5 from the current source, compare modules, dependencies, and the wheel's RECORD file by file, then package according to the manifest in runtime_payload.py. When reusing an old installation directory, complete preparation in a new directory first, and do not mix in the old video tracking module.
+You can also extract uv, three third-party wheels, licenses, and upstream documentation from the verified public 1.2.0 package. The builder pins the SHA-256 of input files and takes `beta.npy` and `mean_hands.npy` out of the kimodo wheel: they look like SMPL-X body data, which may not be passed on. If one of the two names shows up in a finished wheel, the build stops. Both build methods must build Motion Reference 0.3.5 from the current source, compare modules, dependencies, and the wheel's RECORD file by file, then package according to the manifest in runtime_payload.py. When reusing an old installation directory, complete preparation in a new directory first, and do not mix in the old video tracking module.
 
 ```powershell
 uv build "$src/../motion-reference" --wheel -p 3.11 -o "$out/wheels"

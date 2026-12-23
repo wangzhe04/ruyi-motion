@@ -193,6 +193,11 @@ def dependencies(public):
 
 
 def main():
+    sys.path.insert(0, str(BASE))
+    import preflight
+    # Before 32 GB are loaded into a folder in which the engine cannot run.
+    if found := preflight.place(BASE) or preflight.writable(BASE):
+        raise SystemExit("\n" + "\n\n".join(found))
     os.chdir(BASE)
     entries = select_models()
     print("[1/3] Installing Python packages and CUDA runtime...", flush=True)

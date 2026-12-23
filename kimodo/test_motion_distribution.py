@@ -12,7 +12,7 @@ import tomllib
 import unittest
 import zipfile
 
-from runtime_payload import RUNTIME, version
+from runtime_payload import COMMANDS, RUNTIME, version
 
 HERE = Path(__file__).resolve().parent
 
@@ -98,6 +98,54 @@ class Distribution(unittest.TestCase):
         for name in ("motion_quality.py", "motion_edit.py", "motion_editor_rig.gd", "motion_hyperlink.py"):
             self.assertIn(name, RUNTIME)
         self.assertNotIn("test_motion_editor_character.gd", RUNTIME)
+
+    def test_nothing_that_may_not_be_passed_on_is_installed_or_packed(self):
+        names = {line.split("==")[0].strip().lower() for line in (HERE/"requirements-win.txt").read_text("utf8").splitlines()}
+        # smplx is for non-commercial research and may not be passed on, cholespy has GPL parts of CHOLMOD inside. Nothing here imports them.
+        self.assertFalse(names & {"smplx", "cholespy"})
+        for path in HERE.glob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text("utf8"))):
+                used = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else []
+                self.assertFalse({name.split(".")[0] for name in used} & {"smplx", "cholespy"}, path.name)
+        build = module("motion_public", HERE/"public/build.py")
+        folder, info = "kimodo/assets/skeletons/smplx22/", "kimodo-1.0.0.dist-info/"
+        inside = {folder+"beta.npy": b"shape", folder+"mean_hands.npy": b"hands", folder+"joints.p": b"joints", "kimodo/__init__.py": b"", info+"WHEEL": b"Wheel-Version: 1.0\n"}
+
+        def wheel(files):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as z:
+                for name, raw in files.items():
+                    z.writestr(name, raw)
+                z.writestr(info+"RECORD", "".join(f"{name},sha256=x,{len(raw)}\n" for name, raw in files.items())+info+"RECORD,,\n")
+            return data.getvalue()
+        for name in ("beta.npy", "mean_hands.npy"):
+            with self.assertRaisesRegex(ValueError, name):
+                build.public_wheel("kimodo", wheel({folder+name: b"x"}))
+        clean = build.public_wheel("kimodo", build.without_body_data(wheel(inside)))
+        with zipfile.ZipFile(io.BytesIO(clean)) as z:
+            self.assertIsNone(z.testzip())
+            listed = [line.split(",")[0] for line in z.read(info+"RECORD").decode().splitlines()]
+            self.assertEqual(sorted(listed), sorted(z.namelist()))
+            self.assertEqual(set(z.namelist()), {folder+"joints.p", "kimodo/__init__.py", info+"WHEEL", info+"RECORD"})
+        plain = wheel({"viser/__init__.py": b""})
+        self.assertIs(build.without_body_data(plain), plain)
+
+    def test_the_guide_of_a_public_package_describes_the_public_package(self):
+        for name in ("README.md", "README_EN.md"):
+            text = (HERE/name).read_text("utf8")
+            for gone in ("Setup.exe", "Motion.zip", "内部研究包", "internal research package"):
+                self.assertNotIn(gone, text, name)
+            for there in ("Install.cmd", "Prepare.cmd", "Register.cmd", "D:\\RM"):
+                self.assertIn(there, text, name)
+
+    def test_every_start_file_says_what_to_do_in_an_incomplete_folder(self):
+        for name, script in COMMANDS.items():
+            lines = script.splitlines()
+            self.assertEqual(lines[2], 'if not exist "runtime\\python.exe" goto unpack', name)
+            self.assertEqual("preflight.py" in script, name != "Unregister")            # Whoever moves the folder has to get rid of the old entry first.
+            self.assertTrue("Prepare.cmd" in script and "chcp 65001" in script and lines[-1] == "exit /b 1", name)
+        prepare = (HERE/"public/Prepare.cmd").read_text("utf8")
+        self.assertLess(prepare.index("goto unpack"), prepare.index("tools\\uv.exe python install"))
 
     def test_unreviewed_seed_and_installed_tree_are_refused(self):
         motion = module("motion_public", HERE / "public/build.py")

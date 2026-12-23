@@ -8,14 +8,16 @@
 
 [现成动画导入](ASSETS.md)说明如何检查和复用 FBX、Blender Action、GLB、glTF、通用 BVH 及授权 UE 序列。先看 `kimodo_info.rlink.agent.routes`，再用 `motion_guide` 的 `engine`、`assets`、`delivery` 主题获取操作示例。
 
-## Windows x64 断网安装
+## 安装
 
-公开版请使用 [Windows 安装指南](public/README.md) 完成联网准备。以下 Setup.exe 步骤仅适用于个人已授权的整包副本。
+需要 Windows 10 或 11（64 位）和支持 AVX 的处理器，建议 32 GB 内存。用一句话生成动作时，建议用支持 CUDA 12.8 的 NVIDIA 显卡；只用关键姿态做动作不需要显卡。
 
-1. 请先阅读 [NOTICE.md](NOTICE.md)。这是含受限 SMPL-X 权重的个人内部研究包，不得分发。将整个安装目录放在 NTFS 或 exFAT 磁盘的短路径下，例如 D:\MotionKit。保留 Setup.exe 和 Motion.zip 并排，**无需解压**。连同压缩包建议预留 80 GB 空间。
-2. 双击 Setup.exe。程序验证压缩包 SHA-256，在同级 RuyiMotion 下展开文件，自检并为当前用户登记。无需安装 Python、Git、Node、Blender、CUDA Toolkit 或下载模型。需要 Windows 10/11 x64、.NET Framework 4.8、支持 AVX 的 CPU，建议至少 32 GB 内存、NVIDIA 显卡和兼容 CUDA 12.8 的驱动。首次解压文件多，请等控制台提示完成。
-3. 重启如意工作台，在扩展组件里确认如意动作引擎已启用。若会话限制了 MCP，请选中 toolbox-kimodo。需要离线对话时，另在工作台中选用已经部署好的本地对话模型。若未安装工作台，仍可使用 Editor.cmd 和下方手动命令。
+1. 从[发布页](https://github.com/wangzhe04/ruyi-motion/releases)下载 `RuyiMotionEngine-<版本>-Windows-x64.zip`，完整解压到短路径，例如 `D:\RM`。路径只能有英文字母、数字和空格，否则预览和审片打不开文件，程序会先提醒你换位置。
+2. 装在这台电脑：双击 `Install.cmd`。首次准备约下载 32 GB，建议预留 60 GB，中断后重跑会接着下。给断网电脑：先在联网电脑运行 `Prepare.cmd`，把整个 `RuyiMotion` 文件夹复制过去，再双击里面的 `Register.cmd`。
+3. 重启如意工作台，在扩展组件里确认如意动作引擎已启用。若会话限制了 MCP，请选中 toolbox-kimodo。没有安装工作台时，仍可使用 Editor.cmd 和下方手动命令。
 4. 可以直接对 Agent 说「用 Kimodo 生成两个候选，先向前走两秒，再停下挥手两秒。按文字匹配度排序，把更合适的动作做成 Blender 工程和对比视频，给我完整文件路径。」建议让 Agent 把动作改写成英文短句，保留左右侧、速度和时长。中文原文可留作审片说明。
+
+登录 SMPL-X、升级和排查问题见[安装说明](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/public/README.md)。公开安装包不含模型权重。准备好的 `RuyiMotion` 文件夹里有各家的模型和程序库，请勿转发，见 [NOTICE.md](NOTICE.md)。
 
 默认在 CPU 上运行 LLM2Vec，在 GPU 上运行扩散模型。无 CUDA 时会尝试 CPU，速度和内存需求可能较高。显存充足时可将环境变量 RUYI_KIMODO_ENCODER 设为 cuda 后重启。32 GB 内存机器建议分开使用时间轴和 Agent 生成，完成后关闭编辑器。模型进程按任务退出。
 
@@ -112,7 +114,7 @@
 
 ## 时间轴与维护
 
-双击 Editor.cmd，启动后浏览器打开 http://127.0.0.1:7860/ 。需要保持控制台打开，用完按 Ctrl+C。Examples 中可载入匹配当前模型的已完成任务，刷新页面重读列表。可编辑姿态、手脚、根轨迹及多段提示，生成并导出。未提供单独授权的人体网格时 SMPL-X 显示骨架。已有授权的用户可把去发髻版 SMPLX_NEUTRAL.npz 放在 runtime/Lib/site-packages/kimodo/assets/skeletons/smplx22/ 后重开。
+双击 Editor.cmd，启动后浏览器自动打开时间轴，一般在 http://127.0.0.1:7860/ 。这个端口被别的程序占用时会换一个，以窗口里显示的地址为准。首次启动要载入模型，需要几分钟。需要保持控制台打开，用完按 Ctrl+C。Examples 中可载入匹配当前模型的已完成任务，刷新页面重读列表。可编辑姿态、手脚、根轨迹及多段提示，生成并导出。未提供单独授权的人体网格时 SMPL-X 显示骨架。已有授权的用户可把去发髻版 SMPLX_NEUTRAL.npz 放在 runtime/Lib/site-packages/kimodo/assets/skeletons/smplx22/ 后重开。
 
 - Check.cmd 运行离线自检。组件登记位于 %USERPROFILE%\.ruyi-toolbox\components 或 RUYI_TOOLBOX_HOME 指定位置。程序保留已有的独立 motion-reference 登记。
 - Unregister.cmd 仅移除本副本的登记，项目和模型保持原样。移动前先注销，移动后运行 Register.cmd。若安装失败，检查路径、磁盘、驱动及错误提示。已解压完成时可修复后运行 Register.cmd。

@@ -27,7 +27,7 @@ RUNTIME = (
     "motion_take.py", "motion_rigs.py", "motion_body.py", "motion_view.py", "motion_glb.py",
     "motion_child.py", "motion_editor.py", "motion_editor_rig.py", "motion_editor_rig.gd", "motion_editor_fingers.py", "motion_editor_comparison.py",
     "motion_editor_blender.py", "motion_editor_ue.py", "motion_editor_godot.gd",
-    "EDITORS.md", "MOTION_2.md", "verify_editors.py", "editor.py", "install.py",
+    "EDITORS.md", "MOTION_2.md", "verify_editors.py", "editor.py", "install.py", "preflight.py",
     "test_offline.py", "prepare_runtime.py", "requirements-win.txt", "NOTICE.md",
     "guide/examples/enter-driver-seat-car.json", "guide/examples/exit-driver-seat-car.json",
     "guide/examples/car-full-cycle.json", "guide/examples/car-full-cycle-low.json", "guide/examples/car-full-cycle-high.json", "guide/examples/enter-low-car-sit-first.json",
@@ -47,6 +47,21 @@ RUNTIME = (
         "timing", "music", "speech", "contact", "joints", "natural", "style", "character", "everyday", "props", "burst", "vehicle", "kits", "multi", "together",
         "acceptance", "review", "video", "engine", "assets", "delivery")),
 )
+
+
+def launcher(arguments, check=True):
+    """The text of a .cmd file beside runtime: it says what to do if the folder is not complete, or not in a place where it can work."""
+    first = "runtime\\python.exe -I -X utf8 preflight.py || goto end\n" if check else ""
+    return ('@echo off\ncd /d "%~dp0" 2>nul\nif not exist "runtime\\python.exe" goto unpack\n'+first+
+            "runtime\\python.exe -I -X utf8 "+arguments+'\n:end\nset "RC=%errorlevel%"\npause\nexit /b %RC%\n'
+            ":unpack\nchcp 65001 >nul\n"
+            "echo 这里还没有运行环境。请先完整解压整个 ZIP。用公开安装包时，再运行上一级文件夹里的 Prepare.cmd 或 Install.cmd。\n"
+            "echo The runtime is not here yet. Extract the whole ZIP first. With the public package, then run Prepare.cmd or Install.cmd in the folder above.\n"
+            "pause\nexit /b 1\n")
+
+
+COMMANDS = {"Register": launcher("install.py register"), "Unregister": launcher("install.py unregister", check=False), "Check": launcher("install.py check"),
+            "Editor": launcher("plugin.py demo")}
 
 
 def version():

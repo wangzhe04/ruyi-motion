@@ -1,6 +1,8 @@
 @echo off
 setlocal
 cd /d "%~dp0" || exit /b 1
+chcp 65001 >nul
+if not exist "tools\uv.exe" goto unpack
 echo Ruyi Motion Engine 2.1 - online preparation for Windows x64
 echo Read README.md and RuyiMotion\NOTICE.md before use.
 echo Keep this window open. The first download needs about 32 GB.
@@ -32,5 +34,10 @@ if /I not "%~1"=="unattended" pause
 exit /b 0
 :fail
 echo Preparation failed. Check the message above, then run this file again to resume.
+if /I not "%~1"=="unattended" pause
+exit /b 1
+:unpack
+echo 请先把整个 ZIP 完整解压出来，再运行解压后的这个文件。
+echo Extract the whole ZIP first, then run this file in the extracted folder.
 if /I not "%~1"=="unattended" pause
 exit /b 1

@@ -16,7 +16,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent
 sys.path.insert(0, str(SRC))
-from runtime_payload import LICENSES, RUNTIME, version
+from runtime_payload import COMMANDS, LICENSES, RUNTIME, version
 
 PUBLIC_120 = "9d2f93dfea3cd99511d248ac94781b975fa4885e9885f46000c368c897f20256"
 REFERENCE = SRC.parent / "motion-reference"
@@ -25,6 +25,7 @@ WHEELS = (
     "kimodo-1.0.0-cp311-cp311-win_amd64.whl", "py_soma_x-0.3.6-py3-none-any.whl",
     REFERENCE_WHEEL, "viser-1.0.16-py3-none-any.whl",
 )
+BODY_DATA = "beta.npy", "mean_hands.npy"      # in kimodo/assets/skeletons/smplx22
 
 
 def client_licenses(client):
@@ -52,6 +53,33 @@ def verified_dependencies(source):
             return {key: archive.read(key) for key in archive.namelist()
                     if key == "tools/uv.exe" or key in {"tools/wheels/" + name for name in WHEELS}
                     or key.startswith(("RuyiMotion/notices/", "RuyiMotion/benchmark/", "RuyiMotion/docs/source/"))}
+
+
+def without_body_data(data):
+    """The same wheel without two arrays that look like data of the SMPL-X body model, which may not be passed on. Kimodo writes zeros without them."""
+    with zipfile.ZipFile(io.BytesIO(data)) as wheel:
+        names = wheel.namelist()
+        gone = {name for name in names if name.rsplit("/", 1)[-1] in BODY_DATA}
+        if not gone:
+            return data
+        record, = (name for name in names if name.endswith(".dist-info/RECORD"))
+        rows = [line for line in wheel.read(record).decode("utf8").splitlines(keepends=True) if next(csv.reader([line]))[0] not in gone]
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as fresh:
+            for entry in wheel.infolist():
+                if entry.filename not in gone:
+                    fresh.writestr(entry, "".join(rows) if entry.filename == record else wheel.read(entry))
+        return out.getvalue()
+
+
+def public_wheel(name, data):
+    """Refuse a wheel with anything in it that must not be passed on."""
+    with zipfile.ZipFile(io.BytesIO(data)) as w:
+        for file in w.namelist():
+            if (file.lower().endswith((".safetensors", ".pt", ".ckpt", ".bin", "smplx_neutral.npz", ".env", ".log", "direct_url.json"))
+                    or file.lower().rsplit("/", 1)[-1] in BODY_DATA):
+                raise ValueError(f"{name} holds {file}, which must not be passed on")
+    return data
 
 
 def verify_reference(data):
@@ -109,13 +137,8 @@ def third_party(z, out, prefix, uv, payload):
             data = (out / "wheels" / name).read_bytes()
             verify_reference(data)
         else:
-            data = payload["tools/wheels/" + name] if payload else (out / "wheels" / name).read_bytes()
-        with zipfile.ZipFile(io.BytesIO(data)) as w:
-            for file in w.namelist():
-                if file.lower().endswith((".safetensors", ".pt", ".ckpt", ".bin", "smplx_neutral.npz",
-                                          ".env", ".log", "direct_url.json")):
-                    raise ValueError(file)
-        z.writestr("tools/wheels/" + name, data, compress_type=zipfile.ZIP_STORED)
+            data = without_body_data(payload["tools/wheels/" + name] if payload else (out / "wheels" / name).read_bytes())
+        z.writestr("tools/wheels/" + name, public_wheel(name, data), compress_type=zipfile.ZIP_STORED)
     if payload:
         return
     for path in ("upstream/LICENSE", "upstream/ATTRIBUTIONS.MD", "soma/LICENSE", "soma/ATTRIBUTIONS.MD",
@@ -139,7 +162,7 @@ def build(out, seed=None):
     temp = package.with_suffix(".zip.partial")
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
         prefix = "RuyiMotion/"
-        cmd(z, "Prepare", (HERE / "Prepare.cmd").read_text("ascii"))
+        cmd(z, "Prepare", (HERE / "Prepare.cmd").read_text("utf8"))
         cmd(z, "Install", '@echo off\ncd /d "%~dp0" || exit /b 1\nPrepare.cmd register')
         cmd(z, "Login-HuggingFace", '@echo off\ncd /d "%~dp0" || exit /b 1\nPrepare.cmd login')
         z.write(HERE / "README.md", "README.md")
@@ -152,13 +175,9 @@ def build(out, seed=None):
         z.write(SRC.parent / "motion-reference/blender_import.py", prefix + "blender_import.py")
         for name in LICENSES:
             z.write(SRC.parent / name, prefix + name)
-        guide = (SRC / "README.md").read_text("utf8")
-        guide = guide[:guide.index("## Windows")] + "## 安装\n\n运行 Register.cmd 登记。\n\n" + guide[guide.index("3. 重启"):]
-        z.writestr(prefix + "README.md", guide.replace("3. 重启", "1. 重启").replace("4. 可以", "2. 可以"))
-        for command, args in (("Register", "install.py register"), ("Unregister", "install.py unregister"),
-                              ("Check", "install.py check"), ("Editor", "plugin.py demo")):
-            cmd(z, prefix + command, '@echo off\ncd /d "%~dp0" || exit /b 1\n'
-                'runtime\\python.exe -I -X utf8 ' + args + '\nset "RC=%errorlevel%"\npause\nexit /b %RC%')
+        z.write(SRC / "README.md", prefix + "README.md")
+        for command, script in COMMANDS.items():
+            cmd(z, prefix + command, script)
     with zipfile.ZipFile(temp) as check:
         if len(check.namelist()) != len(set(check.namelist())) or check.testzip():
             raise ValueError("Corrupt Motion package")
