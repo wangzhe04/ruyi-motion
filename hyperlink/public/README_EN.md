@@ -1,8 +1,8 @@
-# Ruyi HyperLink 2.1.0 · Windows x64
+# Ruyi HyperLink 2.1.1 · Windows x64
 
 [中文](README.md) · **English**
 
-This candidate package contains the preparation programs for Ruyi Workbench Full with HyperLink 2.0 integrated, Motion Engine 2.1.0, and ASR 0.2.0. The workbench is based on the media branch of 3.1 Preview 4. Open the HyperLink project panel in the session to review, compare, save plans, align subtitles, and restore edits. See ruyi-hyperlink-project.md in Offline/docs for details. Existing MCP clients can still use the motion tools.
+This candidate package contains the preparation programs for Ruyi Workbench Full with HyperLink 2.0 integrated, Motion Engine 2.1.1, and ASR 0.2.0. The workbench is based on the media branch of 3.1 Preview 4. Open the HyperLink project panel in the session to review, compare, save plans, align subtitles, and restore edits. See ruyi-hyperlink-project.md in Offline/docs for details. Existing MCP clients can still use the motion tools.
 
 ## Prepare on an online computer
 

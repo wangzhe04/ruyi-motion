@@ -27,7 +27,7 @@ HUB = BASE / "models/hub"
 LOCK = json.loads((BASE / "models.json").read_text("utf8"))
 MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
 DEFAULT = "Kimodo-SOMA-RP-v1.2"
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 TOOLS = {}
 
 

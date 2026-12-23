@@ -18,7 +18,7 @@
 git clone https://github.com/wangzhe04/ruyi-motion.git D:\Lab\ruyi-motion
 ```
 
-安装包 `RuyiMotionEngine-2.1.0-Windows-x64.zip`（版本号以[发布页](https://github.com/wangzhe04/ruyi-motion/releases)为准）下载到 `D:\Lab\package`。
+安装包 `RuyiMotionEngine-2.1.1-Windows-x64.zip`（版本号以[发布页](https://github.com/wangzhe04/ruyi-motion/releases)为准）下载到 `D:\Lab\package`。
 
 ```powershell
 git clone -b codex/hyperlink-2.0 --single-branch https://github.com/wangzhe04/ruyi-workbench-oss.git D:\Lab\ruyi-workbench-oss
@@ -27,7 +27,7 @@ git clone -b codex/hyperlink-2.0 --single-branch https://github.com/wangzhe04/ru
 **3. 下载运行时和模型**，约 32 GB。先解压，再运行 `Prepare.cmd`：
 
 ```powershell
-Expand-Archive D:\Lab\package\RuyiMotionEngine-2.1.0-Windows-x64.zip D:\Lab\RM
+Expand-Archive D:\Lab\package\RuyiMotionEngine-2.1.1-Windows-x64.zip D:\Lab\RM
 ```
 
 ```powershell
