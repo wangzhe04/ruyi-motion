@@ -351,10 +351,6 @@
 
 源码目录中用 Motion Python 运行 `python -I -B -X utf8 test_motion_step.py --apex-study` 可复现 210 组合成双抬脚试验。每组以 30 fps 在 SOMA 77 上用双腿 IK 做同侧的两次抬脚。7 种摆动时长为 9 至 40 帧，10 种高度为 1.5 至 16.5 厘米，落地停留 2、4 或 7 帧。原口径准确 75 组、少计 54 组、多计 81 组。仅在试验中假设舍去顶点疑点，分别为 156、54、0 组。这些数字反映固定骨架和脚轨迹下的敏感度，无法外推为真实动作识别准确率。轻缓抬脚未离开速度和高度阈值、或二次落脚只停一帧，都可能被漏计。实际工具不自动扣减步数。
 
-开发环境可在 `kimodo` 源码目录用 Motion Python 运行 `python -I -B -X utf8 verify_motion_phases.py --source <五动作282帧主件.npz> --output <新目录>`。该脚本只适用于上述五段验收素材，会通过隔离的 MCP 服务复核正常、路线与转向偏差、稀疏支撑、超出片长和意图冲突五组结果，并检查每次重试能取回原作业。输出目录含测试动作副本、请求和回执。
-
-对连续 300 帧的右手挥手样片及仅在 `[246,294)` 修改右臂的示停样片，可运行 `python -I -B -X utf8 verify_motion_gestures.py --source <原片.npz> --revision <修订片.npz> --output <新目录>`。该专用验收脚本核实原定五段中的两次落脚、跑动速度、制动降速、左转和末段手势，并测试左手误选、窗口不全、跨段落脚和急停意图。原片制动段虽然降速超过 70%，但末段仍在移动，因此严格要求停稳时不会自动推荐。
-
 ### 六点足底检查
 
 `kimodo_info.rlink.capabilities.footClearance` 为 true 时，`motion_analyze` 在 `analysis.metrics.footClearance` 另列双脚踝、趾根与趾端六个骨骼测点。原有四通道的 `maxPenetrationMetres`、接触估计和步数不会被替换。SOMA 77 实际有左右脚趾端，工具核对名称、索引、父子关系和静止骨长。SOMA 30、SMPL-X 22、G1 34、关节缺失、由简化姿态估算的源均无法给出六点证据。
@@ -378,20 +374,6 @@
 - `status=measured`、`points=6` 时，`minimumMetres` 是世界坐标最低 Y 值，`firstPeakFrame` 是首次达到该值的绝对源帧。即便没有穿入，仍返回最低点。相同帧的并列测点先左脚后右脚，依次为踝、趾根和趾端。`side` 为 `left` 或 `right`，`joint` 例如 `right-toe-end`。穿入深度为地面高度减最低 Y 后与 0 取最大值。单独分析未指定地面时，仍给出高度，深度为 null。
 - 检查涵盖相邻帧端点及其位置的线性插值。游戏引擎的旋转插值、鞋底网格和重定向后的角色可能有不同最低点，仍需在目标角色上复查。
 - 六点检查属于源骨架筛选，与目标角色的帧间回放分开验收。前者只回答源动作的骨骼测点是否穿地，后者要在目标引擎里按蒙皮鞋底和帧间插值复查。2.0 候选包的 8 条真实生成样片中，7 条的趾端在蹬地或落脚附近低于地面约 4 至 18 毫米，原四通道均未穿入。这是模型把脚趾弯得过深，源骨架整帧上已存在，按逐骨球面插值再加深 0 至 4 毫米。阈值设为 0 时，多数行走、奔跑和跳跃会判为不合格。请按项目镜头距离设定容差，例如 1 至 2 厘米，并在目标角色上复核。当前没有只修正趾端的自动修复。
-
-### 一条对白的低成本修订样例
-
-在 `kimodo` 源码目录运行以下命令，使用 Motion Python 和自行持有的原始样片。演示脚本与素材不随运行时分发。
-
-```text
-python -I -B -X utf8 verify_motion_dialogue.py --source <原始对白主件.npz> --output <新目录>
-```
-
-脚本限定 SHA-256 为 `6228c5c540cbce762834fa2aa9f9e3088c0f3385e9ee20ef70e4cfcd2052b965` 的 270 帧 SOMA 77 样片。脚本复制原件，提取开头迈步和结尾静止姿态，分别重定时右臂与下身，约束两脚并用双骨骼 IK 解算。起始站姿、落脚坐标、混合曲线、脚趾弯曲和额外抬高均按本片人工设定。该样例改变了原片的空间位移，不能直接套到另一个角色、道具或场景上。可复用的是局部采样、骨架解算、分段试镜和导出复查。脚本不调用模型。
-
-`summary.json` 记录帧映射、全片落脚、双支撑区间、肩肘腕与腿部的局部角速度峰值、各台词边界的角速度及根运动。脚本在本地 MCP 对两片先按原来的 `walk` 条件检查，再用 `step`、全片一次落脚和新增的 Y=0 六点不穿地要求复查。四个对白时窗固定。原片全片 15 次、第二段 3 次，未通过。修订片均为 1 次，重新导出后按主件摘要再次试镜。输出目录中的 `legacy.json`、`strict.json`、`compose.json`、`review.json` 保存每次请求和回执，技术通过后仍需审片。
-
-该样例只验证了这一条对白，修订方法未在其他动作上验证。目标角色重定向按骨骼关节而非鞋底网格校准地面高度。在随附的 Walker 角色上，双脚支撑期鞋底网格最低约 −6.3 毫米，而该角色静止站姿本身约 −5.5 毫米，三个修订版本相差不到 0.1 毫米。源骨架六点始终高于地面 3 毫米以上。
 
 ## 原片等长局部变速与停驻
 
@@ -429,8 +411,6 @@ python -I -B -X utf8 verify_motion_dialogue.py --source <原始对白主件.npz>
 
 `reverted` 时作业仍是完成状态，交出的是原片。结果顶层的 `warnings` 会写明没有变速、原因和下一步。`timeMap` 保持首尾帧不动，不能缩短整段。要让整段更快或更慢，改用 `motion_compose` 的 `speed`，见“整段变速与带着物件”一节。
 
-开发验收可运行 `python -I -B -X utf8 verify_motion_time_map.py --source <300帧挥手生成作业/01/motion.npz> --output <新目录>`。该脚本在隔离 MCP 服务上检查局部停驻、穿地回退、来源摘要和窗外逐帧一致性，再按原五段试镜原片与两个输出。示例中的两步、跑动速度、制动、左转和挥手条件保持不变。检查角度与接触证据后仍需审片。
-
 ### 只试算一次制动建议
 
 当 `kimodo_info.rlink.capabilities.suggestTimeMap` 为 true，且已有一条动作正确、制动后仍有移动的候选时，可在 `motion_audition` 请求中显式加入 `suggestTimeMap`。以下示例授权在第 120 至 239 帧内考虑变速，根部同帧位移变化不得超过 0.35 米。此值仅为示例。道具、墙体或机位限制严格的镜头应按实际情况收紧，并将具体约束加入原试镜。
@@ -459,8 +439,6 @@ python -I -B -X utf8 verify_motion_dialogue.py --source <原始对白主件.npz>
 回执 `rlink.audition.timeMapSuggestion` 的 `sourceSha256`、`phaseIndex` 和 `authorization` 绑定原片、阶段与授权。`trialCount` 记录试算次数，`rechecked` 说明是否把原条件完整复评过。仅当 `status` 为 `proposed` 时才有可复现的 `timeMap`、`before`、`after` 和 `trialStatus`。建议只描述预测结果，原片的状态、推荐编号、文件内容都不改变。`reviewRequired` 始终为 true。
 
 若为 `unavailable`，不要自动增加次数或放宽条件。`other_conflict` 表示先处理其他冲突，`constraints_unmet` 表示完整复评未通过，`guard_rejected` 表示局部指标退化或支撑证据不足，`offset_limit` 表示位移超限。只有得到明确建议后，才考虑在相同来源摘要和地面下单独调用一次 `motion_compose`。核实 `outside_unchanged` 与 `time_map_guard`，再对新主件按原条件复评并审片。不要将试算当作完成交付。
-
-在上述 300 帧验收样片上可运行 `python -I -B -X utf8 verify_motion_time_suggestion.py --source <生成作业/01/motion.npz> --output <新目录>`，验证一次建议、三种拒绝、单独执行以及按原阶段再次试镜，比较试算与实际制动数据。
 
 ## 双手握距
 

@@ -375,13 +375,9 @@ def main():
     parser.add_argument("--source", required=True, help="Original jobs/<id>/<candidate>/motion.npz")
     parser.add_argument("--patch", required=True, help="Right-arm replacement jobs/<id>/<candidate>/motion.npz")
     parser.add_argument("--require-after-8s", action="store_true", help="Require native movement at frame 240 or later")
-    parser.add_argument("--refine-arm", action="store_true", help="Separately review restoring adjacent arm keys")
-    parser.add_argument("--solver-steps", type=int, default=0, help="Optional iterations per edge with --refine-arm")
     parser.add_argument("--editor", type=Path, action="append", required=True, help="Godot 4. Repeat for other builds")
     parser.add_argument("--output", type=Path, required=True, help="New independent directory for this review")
     args = parser.parse_args()
-    if not 0 <= args.solver_steps <= 80 or args.solver_steps and not args.refine_arm:
-        parser.error("Use 1 to 80 solver steps only with --refine-arm")
     studio = direct(args.source_root, directory=True)
     editors = [direct(editor) for editor in args.editor]
     root = args.output.absolute()
@@ -391,10 +387,6 @@ def main():
     selection, spec = select(studio, args.source, args.patch, root, args.require_after_8s)
     rows = produce(root, selection, spec, editors[0])
     finish(root, editors, selection, spec, rows, args.require_after_8s)
-    if args.refine_arm:
-        from refine_motion_patch import exercise
-        exercise(root, root / "ArmRefinement", editors, args.solver_steps, integrated=True)
-        selection.check()
 
 
 if __name__ == "__main__":
