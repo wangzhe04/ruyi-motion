@@ -15,21 +15,7 @@
 
 ```powershell
 $wb = 'D:\build\ruyi-workbench-oss'
-python hyperlink/public/build.py D:\release "$wb\ruyi-workbench\dist\Ruyi-full.zip" D:\release\RuyiMotionEngine-2.1.0-Windows-x64.zip D:\release\RuyiASR-0.2.0-Windows-x64.zip $wb
+python hyperlink/public/build.py D:\release "$wb\ruyi-workbench\dist\Ruyi-full.zip" D:\release\RuyiMotionEngine-2.1.1-Windows-x64.zip D:\release\RuyiASR-0.2.0-Windows-x64.zip $wb
 ```
 
 For non-interactive acceptance, use `Prepare.cmd unattended`. After preparation, copy the entire Offline directory to an empty path. In the same PowerShell process, set `$env:RUYI_TOOLBOX_HOME` to an empty directory for testing, then set `$env:RUYI_TOOLBOX_COMPONENTS_DIR` to `Join-Path $env:RUYI_TOOLBOX_HOME components`. The former specifies the root directory for the workbench and Motion; the latter specifies the ASR registration directory. After setting both, run `Install.cmd unattended`. Confirm that all three component registrations point to the new directory. In the workbench, run `dev-harness/ruyi-hyperlink.e2e.js` with additional arguments: the registration root directory, the multi-candidate job ID, the job ID after partial replacement, and the original candidate number. The test creates a new join job in the specified engine. The editor test also requires a trusted one-off project.
-
-### Reuse pinned dependencies from a verified workbench Full
-
-When the workbench native shell, runtime, ACC, and semantic engine are the same as in 3.1 Preview 4, you can use the following command instead of step 2. The builder rejects mismatched ZIP digests, non-descendant commits, and release changes outside the application and manual scope. It reassembles the application from the specified Git commit, checks source and server consistency, and rebuilds Ruyi.exe. Packaging reads only committed content and does not include uncommitted files. The ACC lookup hint in pkg corresponds to a separate external directory in the Full package. It must be re-verified in the complete extracted directory.
-
-```powershell
-$builder = 'D:\build\host-builder'
-New-Item -ItemType Directory -Path $builder
-Copy-Item "$wb\ruyi-workbench\package*.json" -Destination $builder
-npm.cmd ci --prefix $builder --ignore-scripts --no-audit --no-fund
-python hyperlink/public/build_host.py D:\release $wb D:\input\Ruyi-v3.1.0-preview.4-full.zip "$builder\node_modules\@yao-pkg\pkg" --revision HEAD
-```
-
-Change the workbench path in step 3 to the newly generated `Ruyi-HyperLink-2.0.0-<first nine commit characters>-full.zip`. This method is for local candidate acceptance. Before release, still perform the public package content, startup, and offline checks.

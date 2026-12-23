@@ -15,6 +15,7 @@ import motion_alive
 import motion_flight
 import motion_hits
 import motion_readback
+import motion_rules
 import motion_surface
 from motion_keys import DIGITS, LIMBS, PIN, SCHEMA_ID, TARGET, implied, shared, sound, supports
 from motion_quality import contact_mask, pose_tracks
@@ -451,6 +452,26 @@ def wrist_bend(side, flex, aside):
     s = SIDES[side]["sign"]
     angles = np.stack(np.broadcast_arrays(np.multiply(-s, aside), np.multiply(-s, flex)), axis=-1).astype(float)
     return Rotation.from_euler("YZ", angles.reshape(-1, 2), degrees=True).as_matrix().reshape(*angles.shape[:-1], 3, 3)
+
+
+def bent(side, hands, along, straight):
+    """Degrees that these hands are bent to the palm and to the thumb, the forearm pointing along. As motion_interaction measures a wrist."""
+    return bent_to(side, apply(inv(hands), along), straight)
+
+
+def bent_to(side, now, straight):
+    """The same for forearms that point along now, as the hand sees them."""
+    s = SIDES[side]["sign"]
+    turned = lambda v: np.degrees(np.arctan2(v[..., 1], s*v[..., 0]))  # noqa: E731
+    raised = lambda v: np.degrees(np.arctan2(v[..., 2], np.hypot(v[..., 0], v[..., 1])))  # noqa: E731
+    return turned(now)-turned(straight), raised(straight)-raised(now)
+
+
+def stretched(flex, aside, ranges, power):
+    """How far a bend is out of a rounded region around the straight wrist: 1 on its edge. ranges are its ends to the back and the palm, the little finger
+    and the thumb. A wrist that is bent both ways at once reaches less far in each of them."""
+    parts = [np.abs(v)/np.where(v < 0, -np.minimum(low, -1.), np.maximum(high, 1.)) for v, (low, high) in zip((flex, aside), ranges)]
+    return (parts[0]**power+parts[1]**power)**(1./power)
 
 
 def preset(name):
@@ -2940,12 +2961,12 @@ class Solver:
                 roll = (roll+before)/2
             before = roll
             mid = matrix(along*(roll*.5)[:, None]) @ mid
-            turned = self.hold_grip(matrix(along*roll[:, None]) @ turned, windows)
+            turned = self.hold_grip(matrix(along*roll[:, None]) @ turned, windows, side, along)
         return top, mid, turned, np.linalg.norm(end+apply(turned, offset)-point, axis=1)
 
-    def hold_grip(self, natural, windows):
-        """A hand in contact keeps its angle to the object while the wrist can still follow."""
-        result = natural.copy()
+    def hold_grip(self, natural, windows, side, along):
+        """A hand in contact keeps its angle to the object while the wrist can still follow. along is where the forearm points."""
+        result = natural
         for spec in windows:
             if spec.get("strike"):
                 continue                          # A fist does not stick to what it hits.
@@ -2963,6 +2984,55 @@ class Solver:
             # Who lies flat on a partner bends the wrist as far as it goes.
             weight *= yielding(np.linalg.norm(turn_vector, axis=1), np.radians(75. if "turned" in spec else 50.))
             result = result @ matrix(turn_vector*weight[:, None])
+        return result if motion_rules.rule() == motion_rules.OLD or result is natural else self.spared(side, natural, result, along)
+
+    def spared(self, side, natural, held, along):
+        """The hands that hold something, with no wrist bent farther than people can. What is too much for it turns the hand on the thing: around the
+        bar in the fist, or flat on the surface under the palm, by just that much. The palm stays where it is.
+
+        The bend is taken as one way from the straight wrist, and what is beyond the easy region is drawn back along it. Two angles held in bounds one
+        by one would whirl the hand, because near the thumb a small turn is a large change of the angle to the palm.
+        """
+        from motion_interaction import RANGES
+        hand, s = SIDES[side]["arm"][3], SIDES[side]["sign"]
+        straight = _unit(self.sk.relaxed_hands_rest_pose.numpy()[hand].astype(float).T @ self.rest[hand], np.array([s, 0., 0.]))
+        level = np.hypot(straight[0], straight[1])
+        to_palm = np.array([-straight[1], straight[0], 0.])*s/level
+        to_thumb = np.array([straight[0]*straight[2]/level, straight[1]*straight[2]/level, -level])
+
+        def bend(hands):
+            """Degrees from straight, and their parts to the palm and to the thumb."""
+            there = apply(inv(hands), along)
+            size, out = np.degrees(np.arccos(np.clip(there @ straight, -1., 1.))), there-(there @ straight)[:, None]*straight
+            out = _unit(out, to_palm)
+            return there, out, size, size*(out @ to_palm), size*(out @ to_thumb)
+        (by_itself, _, _, *own), (there, out, size, *now) = bend(natural), bend(held)
+        # What the request or the arm does by itself is easy, and it stays allowed where it is beyond the limit already.
+        reach = []
+        for k, power in ((1, 4.), (2, 2.)):
+            wide = np.maximum(1., stretched(*own, [RANGES[name][k] for name in ("wrist", "wristSide")], power))
+            reach.append(size/np.maximum(stretched(*now, [[v*wide for v in RANGES[name][k]] for name in ("wrist", "wristSide")], power), 1e-6))
+        # That is no leave to bend it as far in every other direction: there it ends where people do.
+        beyond = np.flatnonzero(wide > 1.)
+        if len(beyond):
+            asked = bent_to(side, by_itself[beyond], straight)
+            ends = [(np.minimum(low+.7, v)-1e-6, np.maximum(high-.7, v)+1e-6) for v, (low, high) in zip(asked, (RANGES["wrist"][2], RANGES["wristSide"][2]))]
+            near, far = np.zeros(len(beyond)), np.full(len(beyond), 170.)
+            for _ in range(30):
+                half = (near+far)/2
+                t = np.radians(half)[:, None]
+                inside = np.all([(low <= v) & (v <= high) for v, (low, high) in zip(bent_to(side, straight*np.cos(t)+out[beyond]*np.sin(t), straight), ends)], axis=0)
+                near, far = np.where(inside, half, near), np.where(inside, far, half)
+            for row in reach:
+                row[beyond] = np.minimum(row[beyond], near)
+        easy, limit = reach
+        room = np.maximum(.8*(limit-easy), .5)
+        to = np.where(size > easy, easy+room*(1.-np.exp(-np.maximum(0., size-easy)/room)), size)
+        busy = np.flatnonzero(size-to > 1e-6)
+        if not len(busy):
+            return held
+        t, result = np.radians(to[busy])[:, None], held.copy()
+        result[busy] = _swing(apply(held[busy], straight*np.cos(t)+out[busy]*np.sin(t)), along[busy]) @ held[busy]
         return result
 
     def run(self):

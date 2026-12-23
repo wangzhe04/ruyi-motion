@@ -8,7 +8,7 @@ import sys
 import zipfile
 
 from stage_models import manifest
-from runtime_payload import LICENSES, RUNTIME
+from runtime_payload import COMMANDS, LICENSES, RUNTIME
 
 SRC = Path(__file__).resolve().parent
 RELEASE = Path(sys.argv[1]).resolve()
@@ -46,10 +46,8 @@ def bundle():
             for path in Path(folder).rglob("*"):
                 if path.suffix in (".py", ".md"):
                     include(z, path, path.relative_to("upstream").as_posix())
-        for command, args in (("Register", "install.py register"), ("Unregister", "install.py unregister"),
-                              ("Check", "install.py check"), ("Editor", "plugin.py demo")):
-            z.writestr(command + ".cmd", '@echo off\r\ncd /d "%~dp0"\r\n'
-                       'runtime\\python.exe -I -X utf8 ' + args + '\r\npause\r\n')
+        for command, script in COMMANDS.items():
+            z.writestr(command + ".cmd", script.replace("\n", "\r\n"))
     ARCHIVE.with_suffix(".tmp").replace(ARCHIVE)
 
 

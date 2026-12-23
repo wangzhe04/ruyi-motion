@@ -13,7 +13,9 @@ import engine
 import motion_interaction as judge
 import motion_keys
 import motion_keys_solve as solver
+import motion_rules
 import motion_selfclip
+import motion_skin
 from motion_around import Stage, of_request
 from motion_quality import pose_tracks
 import plugin
@@ -409,6 +411,105 @@ class Interaction(unittest.TestCase):
         self.assertGreater(len(keys["steps"]), 4)
         self.assertEqual(self.leaps(what), [])
 
+    def test_a_foot_that_is_down_does_not_travel(self):
+        r, p = standing(90, "stand", (0., float(solver.preset("stand")["height"]), 0.))
+        self.assertEqual(kinds(found(stage(r, p))) & {"foot_slide", "foot_skate"}, set())
+        for metres, severity in ((.07, "warning"), (.30, "error")):
+            q = p.copy()
+            q[:, 0] += metres*np.clip((np.arange(90)-40)/12., 0., 1.)
+            rows = [row for row in found(stage(r, q)) if row["kind"] == "foot_slide"]
+            self.assertEqual({(row["part"], row["severity"], row["category"]) for row in rows}, {("left-foot", severity, "support"), ("right-foot", severity, "support")})
+            self.assertAlmostEqual(rows[0]["value"], metres, delta=.015)
+            self.assertTrue(36 <= rows[0]["frames"][0] <= rows[0]["frames"][1] <= 56, rows[0])
+        # score says what it always said. scoreV2 counts the feet.
+        judge.KNOWN.clear()
+        told = judge.report(stage(r, q))
+        self.assertEqual(told["scores"]["support"], 100)
+        self.assertLess(told["scoresV2"]["support"], 50)
+        self.assertLess(told["scoreV2"], told["score"])
+        with motion_rules.by(motion_rules.OLD):
+            old = judge.report(stage(r, q))
+        self.assertEqual((old["score"], old["scores"], "scoreV2" in old), (told["score"], told["scores"], False))
+        # Two clips that stand at slightly different heights: the foot is never lifted, and never as low as it stood before.
+        q = p.copy()
+        q[:, 0] += .16*np.clip((np.arange(90)-40)/4., 0., 1.)
+        q[41:, 1] += .018
+        self.assertIn("foot_skate", kinds(found(stage(r, q))))
+        # A walk on the spot has the floor running under it.
+        what, _ = self.take(dict(poses=[pose(0, [0, 1., 0], move="walk"), pose(60, [0, 1., 1.6])], frames=70))
+        self.assertEqual(kinds(found(what)) & {"foot_slide", "foot_skate"}, set())
+
+    def test_feet_that_a_thing_takes_along_do_not_slide(self):
+        board = dict(name="board", origin=[0, 0, 0], keys=[dict(frame=10, position=[0, 0, 0]), dict(frame=60, position=[0, 0, 1.6])])
+        deck = dict(name="deck", object="board", boxMin=[-.2, -.10, -.4], boxMax=[.2, 0., .4], kind="floor")
+        on = lambda f, z, back=0.: dict(frame=f, pelvis=dict(position=[0, .97, z]), leftFoot=dict(position=[.1, 0, back], space="board"), rightFoot=dict(position=[-.1, 0, 0], space="board"))  # noqa: E731
+        ride = dict(frames=75, objects=[board], poses=[on(0, 0), on(10, 0), on(60, 1.6), on(74, 1.6)])
+        slid = lambda rows: [(row["kind"], row["part"]) for row in rows if row["kind"].startswith("foot_")]  # noqa: E731
+        holds = [dict(joint=s+"-foot", startFrame=0, endFrame=75, object="board") for s in ("left", "right")]
+        for name, more in dict(space={}, contact=dict(contacts=holds), solid=dict(obstacles=[deck])).items():
+            with self.subTest(name):
+                self.assertEqual(slid(found(self.take(dict(ride, **more))[0])), [])
+        # A step on the board is a step.
+        steps = dict(ride, poses=[on(0, 0), on(10, 0), on(30, .64, 0.), on(42, 1.02, -.12), on(60, 1.6, -.12), on(74, 1.6, -.12)])
+        self.assertEqual(slid(found(self.take(steps)[0])), [])
+        # Feet that slide over it are told, with their own way and not that of the board.
+        r, p = standing(90, "stand", (0., float(solver.preset("stand")["height"]), 0.))
+        way = np.zeros((90, 3))
+        way[:, 2] = 1.6*np.clip((np.arange(90)-10)/50., 0., 1.)
+        moving = dict(board=(np.tile(np.eye(3), (90, 1, 1)), way))
+        there = lambda own: stage(r, p+way+own[:, None]*[1., 0., 0.], objects=[dict(name="board")], moving=moving, homes=dict(board=np.zeros(3)),  # noqa: E731
+                                  contacts=[dict(joint=s+"-foot", startFrame=0, endFrame=90, object="board") for s in ("left", "right")])
+        self.assertEqual(slid(found(there(np.zeros(90)))), [])
+        rows = [row for row in found(there(.12*np.clip((np.arange(90)-40)/12., 0., 1.))) if row["kind"] == "foot_slide"]
+        self.assertEqual(sorted(row["part"] for row in rows), ["left-foot", "right-foot"])
+        self.assertAlmostEqual(rows[0]["value"], .12, delta=.02)
+
+    def test_a_slide_is_told_when_the_contact_with_a_thing_ends_before_it(self):
+        r, p = standing(90, "stand", (0., float(solver.preset("stand")["height"]), 0.))
+        ramp = lambda a, b, metres: (metres*np.clip((np.arange(90)-a)/(b-a), 0., 1.))[:, None]*[0., 0., 1.]  # noqa: E731
+        def slid(own, thing, *held):
+            what = stage(r, p+own, objects=[dict(name="cart")], moving=dict(cart=(np.tile(np.eye(3), (90, 1, 1)), thing)), homes=dict(cart=np.zeros(3)),
+                         contacts=[dict(joint=s+"-foot", startFrame=a, endFrame=b, object="cart") for s in ("left", "right") for a, b in held])
+            return [(row["part"], round(row["value"], 1)) for row in found(what) if row["kind"].startswith("foot_")]
+        both, still = [("left-foot", .3), ("right-foot", .3)], np.zeros((90, 3))
+        for a, b in ((40, 48), (40, 70)):
+            own = ramp(a, b, .30)
+            for held in ((0, 90), (0, b+1), (0, b), (0, b-1), (0, b-3), (a+1, 90), (a+3, 90), (0, a)):
+                with self.subTest(slide=(a, b), contact=held):
+                    self.assertEqual(slid(own, still, held), both)
+        # The cart takes the feet along, and they are said to be on it for all but the first or the last frames of the way.
+        way = ramp(20, 60, 1.)
+        for held in ((0, 90), (0, 58), (0, 56), (22, 90)):
+            with self.subTest(ride=held):
+                self.assertEqual(slid(way, way, held), [])
+        # They slip on it: their own way counts, not that of the cart.
+        for held in ((0, 90), (0, 58)):
+            with self.subTest(slip=held):
+                self.assertEqual(slid(way+ramp(20, 60, .30), way, held), both)
+
+    def test_what_passes_beside_a_planted_foot_does_not_carry_it(self):
+        height = float(solver.preset("stand")["height"])
+        r, p = standing(90, "stand", (0., height, 0.))
+        sole = motion_skin.all_of("left-foot", stage(r, p).turned, stage(r, p).xyz)[0]
+        heel, toes, floor = sole[:, 2].min(), sole[:, 2].max(), sole[:, 1].min()
+        way = np.zeros((90, 3))
+        way[:, 0] = np.clip((np.arange(90)-30)/30., 0., 1.)
+        def slid(box, own=0., raised=0.):
+            what = stage(r, p+own*way+[0., raised, 0.], objects=[dict(name="crate")], moving=dict(crate=(np.tile(np.eye(3), (90, 1, 1)), way)), homes=dict(crate=np.zeros(3)),
+                         obstacles=[dict(name="side", object="crate", kind="panel", **box)])
+            return sorted(row["part"] for row in found(what) if row["kind"].startswith("foot_"))
+        for gap in (.01, .03):
+            for name, (a, b) in dict(behind=(heel-gap-.4, heel-gap), ahead=(toes+gap, toes+gap+.4)).items():
+                for low, high in ((floor+.005, floor+.5), (floor+.005, floor+.03), (floor-.05, floor+.5)):
+                    with self.subTest(place=name, gap=gap, low=low, high=high):
+                        self.assertEqual(slid(dict(boxMin=[-2., low, a], boxMax=[2., high, b])), [])
+        # The same crate under the feet carries them, also when they sink a little into it.
+        for deep in (0., .015, -.02):
+            deck = dict(boxMin=[-2., floor, -1.], boxMax=[2., floor+.2+deep, 1.])
+            with self.subTest(deep=deep):
+                self.assertEqual(slid(deck, 1., .2), [])
+                self.assertEqual(slid(deck, 0., .2), ["left-foot", "right-foot"])
+
     def test_two_places_one_frame_apart_are_named(self):
         """As a car take did: one pose lets go of the wheel, the next reaches for the door in the following frame."""
         near, far = dict(position=[.25, 1.1, .35]), dict(position=[.25, 1.25, .20])
@@ -530,6 +631,16 @@ class Interaction(unittest.TestCase):
         scores = short["scores"]
         self.assertEqual(set(scores), set(judge.CATEGORIES))
         self.assertTrue(all(value is None or 0 <= value <= 100 for value in scores.values()))
+
+    def test_a_hand_in_a_leaf_lowers_only_the_new_score(self):
+        # The leaf comes nearer to the bar, and the fingers around that are 4 cm in it.
+        thick = [dict(DOOR["obstacles"][0], boxMin=[-.5, .1, .765]), DOOR["obstacles"][1]]
+        judge.KNOWN.clear()
+        now = judge.report(self.door(obstacles=thick))
+        with motion_rules.by(motion_rules.OLD):
+            then = judge.report(self.door(obstacles=thick))
+        self.assertEqual((now["score"], now["scores"]), (then["score"], then["scores"]))
+        self.assertLess(now["scoresV2"]["clearance"], now["scores"]["clearance"])
 
     def test_old_receipts_without_the_report_stay_valid(self):
         self.take(DOOR)

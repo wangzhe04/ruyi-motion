@@ -12,9 +12,8 @@ The workbench first filters tools by the existing permissions and component conf
 
 Ruyi Workbench has included these entry points since 3.1.0-rc.13. The build takes them as they are. Versions with HyperLink modules (`RUYI_HYPERLINK_CONTRACT = 1` in the source) read the descriptions in the motion engine's own tool list. The update steps below apply only to earlier workbench versions.
 
-- When building from workbench source code, `build_host.py` checks and updates the workbench modules in a temporary directory, rebuilds the server script, and then packages the standalone Ruyi.exe. This path lets both entry points use the same bridge code.
-- When a trusted Workbench Full archive is available, `build.py` replaces only the relevant JS modules in the output, app/server.js, and the server digest and bridge markers in the existing HyperLink-build.json when generating the integrated package. The input archive, the installed workbench, and the precompiled Ruyi.exe remain unchanged. To update the standalone Ruyi.exe, first rebuild the host using the previous path.
-- Use Node 24 and Python 3.11 or later. The build checks the module manifest, line numbers, the original server.js, declared digests, and known code locations, and uses Node to check the syntax of the new scripts. It stops on incompatible source code or partial upgrades. First verify the workbench version and modification points. Repeated builds do not insert the prompt more than once.
+- When a trusted Workbench Full archive is available, `build.py` replaces only the relevant JS modules in the output, app/server.js, and the server digest and bridge markers in the existing HyperLink-build.json when generating the integrated package. The input archive, the installed workbench, and the precompiled Ruyi.exe remain unchanged.
+- Use Node 24 and Python 3.11 or later. The build checks the module manifest, the original server.js (and line numbers where the manifest has them; the workbench stopped writing them on 2026-12-23), declared digests, and known code locations, and uses Node to check the syntax of the new scripts. It stops on incompatible source code or partial upgrades. First verify the workbench version and modification points. Repeated builds do not insert the prompt more than once.
 
 ## Local Retest
 

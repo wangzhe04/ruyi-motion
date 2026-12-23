@@ -40,7 +40,8 @@ def launch():
     app.Character = Character
     viser_utils.load_example_cases = examples
     demo = app.Demo(default_model_name=resolve_model_name(DEFAULT, "Kimodo"))
-    url = "http://127.0.0.1:7860/"
+    # Viser takes the next free port when somebody else has the one that was asked for.
+    url = f"http://127.0.0.1:{demo.server.get_port()}/"
     print(url, flush=True)
     import os
     if not os.getenv("RUYI_KIMODO_NO_BROWSER"):

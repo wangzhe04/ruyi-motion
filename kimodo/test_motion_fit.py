@@ -257,6 +257,9 @@ class JobTests(unittest.TestCase):
                              [(item["kind"], item["severity"], item["frame"], item["text"], item["fix"]) for item in told["worst"][:3]])
             self.assertIn("score", result["read"])
         self.assertIn("reach, contacts and clearance", plugin.TOOLS["motion_fit"]["description"])
+        for key, value in (("scoreV2", 1), ("counts", dict(error=9, warning=9, note=9))):
+            with self.assertRaisesRegex(ValueError, "disagrees with its takes"):
+                fits.verify(self.home/Path(result["takes"][0]["path"]).parent, dict(result["takes"][0], **{key: value}))
         # The second one stands turned in the scene, and so does the person on it.
         data = engine.arrays(self.home/Path(result["takes"][1]["path"]))
         np.testing.assert_allclose(data["root_positions"][-1][[0, 2]], [1.-.02, 2.], atol=.02)
@@ -283,6 +286,32 @@ class JobTests(unittest.TestCase):
         self.assertEqual(checks["fit_takes"], "inconclusive")
         with self.assertRaisesRegex(ValueError, "no kit has a place 'mark'"):
             fits.fit(self.home/"jobs"/("c"*32), dict(request=request, kits=kits[:1], rounds=1), lambda stage: None)
+
+    def test_hands_a_little_too_deep_can_wait_until_the_body_is_right(self):
+        look = repairs.Look(motion_kit.expand(sitting()))
+        row = lambda part, deep, **more: dict(more, part=part, obstacle="leaf", depthMetres=deep, peakFrame=9)  # noqa: E731
+        look.overlaps = [row("left-hand", .03), row("left-leg", .03), row("right-hand", .06), row("right-hand", .03, through=True)]
+        waits = look.patient()
+        self.assertEqual([(r["part"], r["depthMetres"]) for r in waits.sunk], [("left-hand", .03)])
+        self.assertEqual(len(waits.overlaps), 3)
+        self.assertAlmostEqual(look.score-waits.score, 7.)
+        self.assertEqual((len(waits.strict().overlaps), waits.strict().sunk, len(look.overlaps)), (4, [], 4))
+        # Nothing is waved through: with only the hand left it is not fine yet.
+        look.overlaps = [row("left-hand", .03)]
+        self.assertTrue(look.patient().fine)
+        self.assertFalse(look.patient().strict().fine)
+
+    @unittest.skipUnless(SHAPES, "round limbs against upright boxes are too coarse for the opening of a car")
+    def test_the_whole_cycle_on_an_suv_keeps_the_hands_out_of_the_door(self):
+        """The take that was published with 2.1.0 had a hand 4 cm in the door in frames 109 to 111, and it passed."""
+        import motion_around
+        import motion_bench
+        found = fitted(motion_recipes.example("car-full-cycle")["request"], dict(preset="suv"))
+        self.assertTrue(found.best.fine, found.reason())
+        look = repairs.Look(motion_kit.expand(found.finished()))
+        stage = motion_around.of_request(look.plain, look.tracks, look.sk)
+        self.assertEqual(motion_bench.in_things(stage)["handInDoor"]["framesOver"], 0)
+        self.assertEqual(motion_bench.wrists(stage)["framesBeyond"], 0)
 
     @unittest.skipUnless(SHAPES, "round limbs against upright boxes are too coarse for the opening of a car")
     def test_the_shipped_entry_fits_a_higher_and_a_mirrored_car(self):

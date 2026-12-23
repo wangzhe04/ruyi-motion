@@ -1,21 +1,23 @@
-# 如意动作引擎 · Ruyi Motion Engine 2.1.0
+# 如意动作引擎 · Ruyi Motion Engine 2.1.1
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/README_EN.md)
 
-[2.0 操作与验收说明](MOTION_2.md)涵盖按合格数补样、身体局部重做、动作诊断、循环与显式修复。[编辑器指南](EDITORS.md)说明授权、断点恢复和 Godot 蒙皮角色连续播放。
+[操作与验收说明](MOTION_2.md)涵盖按合格数补样、身体局部重做、动作诊断、循环与显式修复。[编辑器指南](EDITORS.md)说明授权、断点恢复和 Godot 蒙皮角色连续播放。
 
 通过如意工作台的 Toolbox 登记接入，支持按会话选择 MCP。生成与审片都是本地任务。编辑器、命令行和 MCP 共用一套模型。工作台、Agent 的聊天模型与显卡驱动由目标机提供。本包内的 Llama 3 用于动作文本编码，不能替代工作台的对话服务。
 
 [现成动画导入](ASSETS.md)说明如何检查和复用 FBX、Blender Action、GLB、glTF、通用 BVH 及授权 UE 序列。先看 `kimodo_info.rlink.agent.routes`，再用 `motion_guide` 的 `engine`、`assets`、`delivery` 主题获取操作示例。
 
-## Windows x64 断网安装
+## 安装
 
-公开版请使用 [Windows 安装指南](public/README.md) 完成联网准备。以下 Setup.exe 步骤仅适用于个人已授权的整包副本。
+需要 Windows 10 或 11（64 位）和支持 AVX 的处理器，建议 32 GB 内存。用一句话生成动作时，建议用支持 CUDA 12.8 的 NVIDIA 显卡；只用关键姿态做动作不需要显卡。
 
-1. 请先阅读 [NOTICE.md](NOTICE.md)。这是含受限 SMPL-X 权重的个人内部研究包，不得分发。将整个安装目录放在 NTFS 或 exFAT 磁盘的短路径下，例如 D:\MotionKit。保留 Setup.exe 和 Motion.zip 并排，**无需解压**。连同压缩包建议预留 80 GB 空间。
-2. 双击 Setup.exe。程序验证压缩包 SHA-256，在同级 RuyiMotion 下展开文件，自检并为当前用户登记。无需安装 Python、Git、Node、Blender、CUDA Toolkit 或下载模型。需要 Windows 10/11 x64、.NET Framework 4.8、支持 AVX 的 CPU，建议至少 32 GB 内存、NVIDIA 显卡和兼容 CUDA 12.8 的驱动。首次解压文件多，请等控制台提示完成。
-3. 重启如意工作台，在扩展组件里确认如意动作引擎已启用。若会话限制了 MCP，请选中 toolbox-kimodo。需要离线对话时，另在工作台中选用已经部署好的本地对话模型。若未安装工作台，仍可使用 Editor.cmd 和下方手动命令。
+1. 从[发布页](https://github.com/wangzhe04/ruyi-motion/releases)下载 `RuyiMotionEngine-<版本>-Windows-x64.zip`，完整解压到短路径，例如 `D:\RM`。路径只能有英文字母、数字和空格，否则预览和审片打不开文件，程序会先提醒你换位置。
+2. 装在这台电脑：双击 `Install.cmd`。首次准备约下载 32 GB，建议预留 60 GB，中断后重跑会接着下。给断网电脑：先在联网电脑运行 `Prepare.cmd`，把整个 `RuyiMotion` 文件夹复制过去，再双击里面的 `Register.cmd`。
+3. 重启如意工作台，在扩展组件里确认如意动作引擎已启用。若会话限制了 MCP，请选中 toolbox-kimodo。没有安装工作台时，仍可使用 Editor.cmd 和下方手动命令。
 4. 可以直接对 Agent 说「用 Kimodo 生成两个候选，先向前走两秒，再停下挥手两秒。按文字匹配度排序，把更合适的动作做成 Blender 工程和对比视频，给我完整文件路径。」建议让 Agent 把动作改写成英文短句，保留左右侧、速度和时长。中文原文可留作审片说明。
+
+登录 SMPL-X、升级和排查问题见[安装说明](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/public/README.md)。公开安装包不含模型权重。准备好的 `RuyiMotion` 文件夹里有各家的模型和程序库，请勿转发，见 [NOTICE.md](NOTICE.md)。
 
 默认在 CPU 上运行 LLM2Vec，在 GPU 上运行扩散模型。无 CUDA 时会尝试 CPU，速度和内存需求可能较高。显存充足时可将环境变量 RUYI_KIMODO_ENCODER 设为 cuda 后重启。32 GB 内存机器建议分开使用时间轴和 Agent 生成，完成后关闭编辑器。模型进程按任务退出。
 
@@ -43,7 +45,7 @@
 - 自动对齐水平位置和朝向，以四元数等价的连续轴角插值混合逐关节旋转。接缝附近两段都在移动时按行进方向对齐，否则按髋部朝向；`seams[].headingDeltaDegrees` 是转过的角度，超过 5 度时 `warnings` 会提示。可关闭 alignHeading 保留原朝向。stabilizeFeet 对接缝附近可能着地的脚做有限的根轨迹修正，仍需检查脚滑、穿地和不同接触相位。原始输入不会改写。
 - 同一骨架保留全部关节。混合人体骨架时统一到 SOMA 77：SOMA 30 沿用同名关节，SMPL-X 22 修正肢体方向；不按目标骨长缩放。SMPL-X 22、SOMA 30 无法补回不存在的手指细节。G1 34 只能与 G1 拼接，默认跳过 UE。BVH、AMASS、G1 CSV 先用 kimodo_convert 转成 Kimodo NPZ。视频可先用 kimodo_review 提取 motion.json，再作为片段输入；15 点轨迹只能估算身体姿态，无法恢复真实手指和轴向扭转。
 - motion.npz 保存骨骼旋转、位置、接触和朝向，可再次拼接。edit.json 记录来源、裁切和接缝数据。full.blend 和 source.fbx 为带动画的完整源骨架，不含人物网格。用 Blender 回读 FBX 时将 Animation Offset 设为 0。原有 kimodo_review 仍生成 15 点代理对比片，便于快速审片。
-- `glb=true` 另写 `motion.glb`：骨架、蒙皮素体、动画和场景物体，一秒内完成，可直接拖进 Godot、Unity、three.js 或 Blender。主件旁的 `view.json` 供工作台直接播放。两者的内容和坐标约定见 [ASSETS.md](ASSETS.md)。
+- `glb=true` 另写 `motion.glb`：骨架、蒙皮素体、动画和场景物体，一秒内完成，可放进 Godot、three.js 或 Blender（Unity 没有实测过）。主件旁的 `view.json` 供工作台直接播放。两者的内容和坐标约定见 [ASSETS.md](ASSETS.md)。
 
 ### UE 5.5 / 5.9 导入
 
@@ -88,7 +90,7 @@
 | kimodo_status | 传 id 和可选 wait（0–15 秒），直到 done、failed 或 cancelled。结果 files 相对工作目录，失败详情见任务内 log.txt。 |
 | kimodo_cancel | 请求取消，等待当前加载、推理步或渲染子进程完成。保留已写出的文件。 |
 | kimodo_score | 传 text 和 motions（SOMA NPZ 路径数组），用 TMR 返回余弦相似度降序，辅助筛选，不代表动作质量。 |
-| kimodo_convert | 传 source 和 to，在 kimodo NPZ 与 soma-bvh、g1-csv、amass 之间按同一骨架双向转换。支持帧率、上下轴、MuJoCo 零位、标准 T 姿态。`to=glb` 把任何主动作原样导出成 `motion.glb`，给 Godot、Unity 和 three.js 用，见 [ASSETS.md](ASSETS.md)。 |
+| kimodo_convert | 传 source 和 to，在 kimodo NPZ 与 soma-bvh、g1-csv、amass 之间按同一骨架双向转换。支持帧率、上下轴、MuJoCo 零位、标准 T 姿态。`to=glb` 把任何主动作原样导出成 `motion.glb`，给 Godot 和 three.js 用（Unity 没有实测过），见 [ASSETS.md](ASSETS.md)。 |
 | kimodo_review | 带物件的动作传 views 或 problems，几十秒得到静帧图 views.png、problems.png：真实皮肤、物件实体、穿模标红。不传时出整片：传 source，可用视频、NPZ 或 motion.json。可指定开始秒、时长、帧率、骨架比例和拟合轮次。最多 240 帧；视频和 JSON 沿用 motion-reference 的单人姿态限制（JSON 输入最多 3600 帧），Kimodo NPZ 源最多 9600 帧。`viewOnly=true` 不渲染影片，只写工作台播放器用的 `view.json`。 |
 
 生成示例，30 fps，单位米，Y 向上。可在 constraints 中传官方约束对象数组，也可用 constraintFile 引用时间轴导出的 JSON。连续每帧填入坐标就是密集路径。单段 1–10 秒，首选 2–10 秒。引导 regular 传一个权重，separated 传文字和约束两个权重，nocfg 不传。
@@ -112,7 +114,7 @@
 
 ## 时间轴与维护
 
-双击 Editor.cmd，启动后浏览器打开 http://127.0.0.1:7860/ 。需要保持控制台打开，用完按 Ctrl+C。Examples 中可载入匹配当前模型的已完成任务，刷新页面重读列表。可编辑姿态、手脚、根轨迹及多段提示，生成并导出。未提供单独授权的人体网格时 SMPL-X 显示骨架。已有授权的用户可把去发髻版 SMPLX_NEUTRAL.npz 放在 runtime/Lib/site-packages/kimodo/assets/skeletons/smplx22/ 后重开。
+双击 Editor.cmd，启动后浏览器自动打开时间轴，一般在 http://127.0.0.1:7860/ 。这个端口被别的程序占用时会换一个，以窗口里显示的地址为准。首次启动要载入模型，需要几分钟。需要保持控制台打开，用完按 Ctrl+C。Examples 中可载入匹配当前模型的已完成任务，刷新页面重读列表。可编辑姿态、手脚、根轨迹及多段提示，生成并导出。未提供单独授权的人体网格时 SMPL-X 显示骨架。已有授权的用户可把去发髻版 SMPLX_NEUTRAL.npz 放在 runtime/Lib/site-packages/kimodo/assets/skeletons/smplx22/ 后重开。
 
 - Check.cmd 运行离线自检。组件登记位于 %USERPROFILE%\.ruyi-toolbox\components 或 RUYI_TOOLBOX_HOME 指定位置。程序保留已有的独立 motion-reference 登记。
 - Unregister.cmd 仅移除本副本的登记，项目和模型保持原样。移动前先注销，移动后运行 Register.cmd。若安装失败，检查路径、磁盘、驱动及错误提示。已解压完成时可修复后运行 Register.cmd。

@@ -66,7 +66,9 @@ The following is a clip selection example for `motion_asset_import`. Replace nam
 - Coordinates: metres, Y up, the person faces +Z with the left hand at +X. The bind pose is a T-pose and the joints have no rotation of their own, so a rotation in the file is the rotation of the master. Horizontal travel and the heading of the body are on the bone `Root` on the floor, ready for root motion in an engine. Height and the sway of every step stay on `Hips`. A job with `characterScale` is exported in the real size of that character, matching its objects.
 - The clip name of a loop ends in `-loop`, so Godot sets it to loop on import. Godot's default animation optimizer adds an error of about 2 mm. Turn Optimizer off in the import settings when every frame has to match.
 
-### Into Unity
+### Into Unity (never tested)
+
+These steps follow from the file format and from the bone names of Unity. Nobody has run them in Unity. Start with a short motion and check feet, hands and root travel.
 
 glTFast imports it as a Generic animation. Choose `Root` as the root node. To put it on a Humanoid character of your own, take `source.fbx` from `blender=true` instead: set Rig to Humanoid and check the table below in Configure. In these names `LeftLeg` is the thigh and `LeftShin` the lower leg, which automatic mapping easily gets wrong.
 
@@ -81,7 +83,7 @@ glTFast imports it as a Generic animation. Choose `Root` as the root node. To pu
 
 The right side is the same, and the middle, ring and little finger (`Little` is `Pinky` here) follow the index finger. The complete table is in the GLB under `extras.characters[].humanoid`: the keys of `unity` are the names of `HumanTrait.BoneName`, those of `godot` the names of `SkeletonProfileHumanoid`.
 
-Checked by opening files in Blender 4.5, Godot 4.7, three.js and the importer of this engine. Not tested in Unity or Windows 3D Viewer, so look at feet, hands and root travel in the target project. Developers can run `verify_motion_glb.py motion.glb motion.npz` for a check with Blender.
+Checked by opening files in Blender 4.5, Godot 4.7, three.js and the importer of this engine. Not tested in Unity or Windows 3D Viewer, so look at feet, hands and root travel in the target project. The GLB holds the skeleton and the figure of the engine. It does not go onto your own character by itself. For that see [EDITORS_EN.md](EDITORS_EN.md): Godot recognises bones by shape, Unreal takes only a mesh compatible with Manny or Quinn. Developers can run `verify_motion_glb.py motion.glb motion.npz` for a check with Blender.
 
 ## Playing at once: view.json
 

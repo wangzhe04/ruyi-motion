@@ -18,11 +18,13 @@ from scipy.spatial.transform import Rotation
 
 import compose
 import engine
+import motion_clearance
 import motion_hyperlink as link
 import motion_fit
 import motion_keys
 import motion_keys_solve as solver
 import motion_readback
+import motion_rules
 import motion_skin
 import motion_solids
 import plugin
@@ -174,18 +176,126 @@ class GeometryTests(KeyTests):
         local = np.einsum("nij,ni->nj", turn, hand-origin)
         self.assertLess(np.linalg.norm(local[10:41]-[0, 1.1, -.45], axis=1).max(), .004)
         self.assertGreater(np.linalg.norm(hand[40]-hand[10]), .3)
-        # The gripping hand turns with the door until the wrist reaches its limit, then hangs beside the body again.
+        # The gripping hand turns with the door while that is easy for the wrist, then on the handle, and hangs beside the body again.
         wrist = ARM["left"][2]
-        bend = np.degrees(Rotation.from_matrix(tracks["local_rot_mats"][:, wrist]).magnitude())
+        bend, aside = np.array([solver.wrist_angles(tracks, SK, "left", f) for f in range(80)]).T
+        easy = ((np.abs(bend) < 45) & (aside > -33) & (aside < 23))[11:41]
         along = rotation_steps((turn.swapaxes(-1, -2) @ tracks["global_rot_mats"][:, wrist])[:, None])[:, 0]
-        self.assertLess(along[10:40][bend[11:41] < 49.9].max(), .1)
-        self.assertLess(bend.max(), 50.1)
-        self.assertGreater((bend[11:41] < 49.9).sum(), 12)
+        self.assertLess(along[10:40][easy].max(), .1)
+        self.assertGreater(easy.sum(), 8)
+        self.assertTrue((np.abs(bend) < 60).all() and (aside > -50).all() and (aside < 40).all(), (bend, aside))
         self.assertLess(hand[79, 1], tracks["root_positions"][79, 1]-.05)
         self.assertLess(np.linalg.norm(np.diff(hand, axis=0), axis=1).max()*30, 3.)
         saved = json.loads((self.home / "jobs" / f"{1:032x}" / "objects.json").read_text("utf8"))
         self.assertEqual((saved["frames"], len(saved["objects"][0]["positions"])), (80, 80))
         np.testing.assert_allclose(Rotation.from_quat(saved["objects"][0]["quaternions"]).as_matrix(), turn, atol=1e-6)
+
+    def test_a_wrist_that_holds_something_stays_a_wrist(self):
+        """Whichever way the thing turns, the hand turns on it before the wrist goes where none goes, and the palm stays in its place."""
+        import motion_around
+        import motion_interaction
+        for axis, by in (([0, 1, 0], -90), ([0, 1, 0], 90), ([1, 0, 0], 90), ([1, 0, 0], -90), ([0, 0, 1], 90), ([0, 0, 1], -90)):
+            wheel = dict(name="wheel", origin=[.2, 1.15, .42], axis=axis, keys=[dict(frame=20, degrees=0), dict(frame=50, degrees=by)])
+            hold = dict(space="wheel", position=[0, 0, 0], palm=[0, 0, 1], fingers="grip")
+            args = dict(frames=70, objects=[wheel], poses=[dict(frame=0), dict(frame=20, leftHand=hold), dict(frame=50, leftHand=dict(space="wheel", position=[0, 0, 0])), dict(frame=69)],
+                        contacts=[dict(joint="left-hand", startFrame=20, endFrame=60, object="wheel")])
+            worst = {}
+            for rule in (motion_rules.OLD, motion_rules.NOW):
+                with self.subTest(axis=axis, by=by, rule=rule), motion_rules.by(rule):
+                    result, _, tracks = self.author(**args)
+                    angles = motion_interaction.angles(motion_around.of_request(args, tracks, SK))
+                    worst[rule] = max(float(np.maximum(low-angles[name, "left"], angles[name, "left"]-high).max()) for name in ("wrist", "wristSide") for low, high in [motion_interaction.RANGES[name][2]])
+                    self.assertLess(max(row["maxDriftMetres"] for row in result["keys"]["contacts"]), .004)
+                    if rule == motion_rules.NOW:
+                        self.assertLess(worst[rule], 0.)
+                        self.assertLess(rotation_steps(tracks["local_rot_mats"][:, ARM["left"]])[:, 2].max(), 20.)
+                        # The report is built from the file, and says the same.
+                        self.assertNotIn("joint_wristSide", [row["kind"] for row in result["keys"]["interaction"]["worst"]])
+            self.assertLess(worst[motion_rules.NOW], max(0., worst[motion_rules.OLD])+1e-6)
+
+    def test_a_held_wrist_gives_way_without_a_whirl(self):
+        """The forearm passes close by the thumb of the held hand, where a small turn is a large change of the angle to the palm."""
+        frames, side = 41, "left"
+        hand, lower = solver.SIDES[side]["arm"][3], solver.SIDES[side]["arm"][2]
+        rest = SK.neutral_joints.numpy().astype(float)
+        relaxed, along = SK.relaxed_hands_rest_pose.numpy()[hand].astype(float), rest[hand]-rest[lower]
+        along = along/np.linalg.norm(along)
+        natural = np.tile(relaxed, (frames, 1, 1))
+        body = SimpleNamespace(sk=SK, rest=np.array([rest[j]-rest[p] if p >= 0 else rest[j] for j, p in enumerate(SK.joint_parents.tolist())]))
+        step = lambda r: np.degrees(Rotation.from_matrix(r[:-1].swapaxes(1, 2) @ r[1:]).magnitude()).max()  # noqa: E731
+        t, paths, rng = np.radians(np.linspace(-60, 60, frames)), {}, np.random.default_rng(7)
+        for beside in (25, 15, 8, 3):
+            m = np.radians(beside)
+            paths[f"{beside} degrees beside the thumb"] = np.stack((np.sin(m)*np.cos(t), np.sin(t), np.cos(m)*np.cos(t)), axis=1)
+        for k in range(60):
+            # Any other way, also those that touch the edge of the range and come back.
+            one, other = rng.normal(size=(2, 3))+[1.2, 0., 0.]
+            one, other = one/np.linalg.norm(one), other-(other @ one)/(one @ one)*one
+            paths[f"way {k}"] = one*np.cos(t)[:, None]+other/np.linalg.norm(other)*np.sin(t)[:, None]
+        straight = relaxed.T @ along
+        for name, seen in paths.items():
+            if (seen @ straight).min() < -.6:
+                continue                                       # Turned right round there is no shorter way back.
+            held = np.stack([Rotation.align_vectors([along], [relaxed @ v])[0].as_matrix() @ relaxed for v in seen])
+            found = solver.Solver.spared(body, side, natural, held, np.tile(along, (frames, 1)))
+            flex, aside = solver.bent(side, found, np.tile(along, (frames, 1)), straight)
+            with self.subTest(name):
+                self.assertLess(step(found), 1.6*step(held))
+                self.assertTrue(-72 < flex.min() and flex.max() < 85 and -50 < aside.min() and aside.max() < 40, (flex, aside))
+        # The hand by itself is bent both ways at once, so far that a person can only just do it. That is no leave to go beyond the limits elsewhere.
+        for asked in ((80., 25.), (80., -35.), (-70., 25.), (-70., -35.), (95., -20.)):
+            spare = .6 if asked[0] > 85 else 0.
+            low, high = [min(v, end)-spare for v, end in zip(asked, (-72, -50))], [max(v, end)+spare for v, end in zip(asked, (85, 40))]
+            natural = solver.wrist_bend(side, *asked).reshape(3, 3) @ relaxed
+            np.testing.assert_allclose([v[0] for v in solver.bent(side, natural[None], along[None], straight)], asked, atol=1.)
+            for k in range(24):
+                axis = rng.normal(size=3)
+                turns = Rotation.from_rotvec(np.radians(np.linspace(0, 100, frames))[:, None]*axis/np.linalg.norm(axis)).as_matrix()
+                held = natural @ turns
+                if (np.einsum("nji,j->ni", held, along) @ straight).min() < -.6:
+                    continue
+                found = solver.Solver.spared(body, side, np.tile(natural, (frames, 1, 1)), held, np.tile(along, (frames, 1)))
+                flex, aside = solver.bent(side, found, np.tile(along, (frames, 1)), straight)
+                with self.subTest(asked=asked, way=k):
+                    np.testing.assert_allclose(found[0], natural, atol=1e-6)
+                    self.assertLess(step(found), 2.8*step(held))
+                    self.assertTrue(low[0] < flex.min() and flex.max() < high[0] and low[1] < aside.min() and aside.max() < high[1], (flex, aside))
+
+    def test_a_wrist_that_the_request_bends_holds_within_the_limits_too(self):
+        import motion_around
+        import motion_interaction
+        for bend, aside, axis, by in ((-60, 0, [0, 1, 0], -90), (75, 0, [0, 1, 0], 90), (80, -35, [0, 1, 0], -90), (80, 25, [1, 0, 0], 90), (-70, 25, [0, 1, 0], 90), (-70, -35, [1, 0, 0], -90)):
+            wheel = dict(name="wheel", origin=[.2, 1.15, .42], axis=axis, keys=[dict(frame=20, degrees=0), dict(frame=50, degrees=by)])
+            hold = dict(space="wheel", position=[0, 0, 0], wristDegrees=bend, fingers="grip", **(dict(wristSideDegrees=aside) if aside else {}))
+            args = dict(frames=70, objects=[wheel], poses=[dict(frame=0), dict(frame=20, leftHand=hold), dict(frame=50, leftHand=dict(hold)), dict(frame=69)],
+                        contacts=[dict(joint="left-hand", startFrame=20, endFrame=60, object="wheel")])
+            with self.subTest(bend=bend, aside=aside):
+                angles = motion_interaction.angles(motion_around.of_request(args, self.author(**args)[2], SK))
+                flex, side = angles["wrist", "left"], angles["wristSide", "left"]
+                self.assertTrue(-72 < flex.min() and flex.max() < 85, (flex.min(), flex.max()))
+                self.assertTrue(-50 < side.min() and side.max() < 40, (side.min(), side.max()))
+
+    def test_a_take_of_the_old_rules_is_checked_by_the_old_rules(self):
+        """An arm that swings over directly is solved again when its report is checked, and there the wrist has to be as free as it was."""
+        door = dict(name="door", origin=[.2, 0, .9], keys=[dict(frame=10, degrees=0), dict(frame=40, degrees=-75)])
+        hand = dict(space="door", position=[0, 1.1, -.45], fingers="grip")
+        args = dict(frames=80, objects=[door], poses=[dict(frame=0), dict(frame=10, leftHand=hand), dict(frame=40, pelvis=dict(position=[.1, .97, .14]), leftHand=hand),
+                                                      dict(frame=70, leftHand=dict(relax=True))],
+                    obstacles=[dict(name="leaf", object="door", boxMin=[.17, .2, .0], boxMax=[.215, 1.9, .9], kind="panel")],
+                    contacts=[dict(joint="left-hand", startFrame=10, endFrame=41, object="door")])
+        with motion_rules.by(motion_rules.OLD):
+            old, data, _ = self.author(**args)
+        self.assertNotIn("scoreV2", old["keys"]["interaction"])
+        self.assertEqual(motion_keys.verify(data, args, old)["passed"], old["keys"]["passed"])
+        self.assertEqual(motion_rules.rule(), motion_rules.NOW)
+        # A take that this engine has just made cannot ask for them.
+        with self.assertRaisesRegex(ValueError, "rules of an older engine"):
+            motion_keys.verify(data, args, old, new=True)
+        # The same file by the rules of today: the hand is in the leaf, and that is told.
+        now = motion_keys.assess(args, *motion_keys.walked(args, None, 80)[:2], {k: v for k, v in data.items()}, SK, None, {}, [])
+        self.assertIn("scoreV2", now["interaction"])
+        self.assertEqual(now["interaction"]["score"], old["keys"]["interaction"]["score"])
+        self.assertGreaterEqual(len(now["clearance"]), len(old["keys"]["clearance"]))
 
     def test_rotations_take_the_short_way_through_half_a_turn(self):
         _, _, tracks = self.author(frames=31, poses=[
@@ -1749,6 +1859,19 @@ class ContractTests(KeyTests):
                         want = solver.body(**{name.replace("Degrees", ""): goal/2})
                         self.assertLess(np.abs(turned-want).max(), .02)
 
+    def hands_stay_out(self, request, tracks):
+        """No hand is deeper in a door than the engine lets it be. Measured here on every point of the skin."""
+        plain = motion_keys.motion_kit.expand(request)
+        homes = {row["name"]: solver.home_of(row) for row in plain["objects"]}
+        placed = motion_solids.Placed(plain["obstacles"], solver.object_tracks(plain["objects"], len(tracks["root_positions"])), homes)
+        leaves = [solid for solid in placed if solid.carrier == "door" and not solid.ghost]
+        self.assertTrue(any(solid.name.startswith("door-leaf") for solid in leaves))
+        for side in ("left", "right"):
+            skin = motion_skin.all_of(side+"-hand", tracks["global_rot_mats"], tracks["posed_joints"])
+            for solid in leaves:
+                deep = -solid.distance(placed.local(solid, skin)).min(axis=1)
+                self.assertLess(deep.max(), motion_clearance.hand_room(solid)+.001, f"{side} hand in {solid.name} at frame {deep.argmax()}")
+
     @unittest.skipUnless("shape" in motion_readback.OBSTACLES["items"]["properties"], "round limbs against upright boxes are too coarse for the opening of a car")
     def test_shipped_examples_are_clean_and_act_like_people(self):
         import motion_kit
@@ -1795,13 +1918,8 @@ class ContractTests(KeyTests):
                 self.assertGreater(kit.measures["roofHeight"]-head[under, 1].max(), .03)
                 if name.startswith("enter"):
                     self.assertGreater(int(np.flatnonzero(under)[0]), int(hips[0]))
-                # The skin of the hand holds the bar, the window frame or the top of the door, and does not sink into the leaf.
-                plain = motion_kit.expand(request)
-                homes = {row["name"]: solver.home_of(row) for row in plain["objects"]}
-                placed = motion_solids.Placed(plain["obstacles"], solver.object_tracks(plain["objects"], len(data["root_positions"])), homes)
-                skin = motion_skin.all_of("left-hand", tracks["global_rot_mats"], tracks["posed_joints"])
-                leaf = next(solid for solid in placed if solid.name.startswith("door-leaf"))
-                self.assertGreater(leaf.distance(placed.local(leaf, skin)).min(), -.022)
+                # The skin of the hands holds the bar, the window frame or the top of the door, and does not sink into the leaf.
+                self.hands_stay_out(request, tracks)
         known = ", ".join(sorted(p.stem for p in Path(__file__).with_name("guide").joinpath("examples").glob("*.json")))
         with self.assertRaisesRegex(ValueError, f"No example called '../method'. Known: {known}"):
             plugin.call("motion_guide", dict(example="../method"))
@@ -1819,9 +1937,23 @@ class ContractTests(KeyTests):
         # The cycle walks up to the car first.
         walk = parts[2]["poses"][1]["frame"]
         self.assertEqual((parts[2]["poses"][0]["move"], walk > 40), ("walk", True))
+        self.hands_stay_out(parts[2], tracks)
         seam = walk+one["frame"]
         self.assertLess(np.abs(np.diff(tracks["root_positions"][seam-5:seam+20], n=2, axis=0)).max(), .004)
         self.assertLess(rotation_steps(data["local_rot_mats"].astype(float))[seam-5:seam+16].max(), 8.)
+
+    @unittest.skipUnless("shape" in motion_readback.OBSTACLES["items"]["properties"], "round limbs against upright boxes are too coarse for the opening of a car")
+    def test_the_cycles_of_a_low_and_a_high_car_keep_hands_and_wrists_in_bounds(self):
+        import motion_bench
+        for name in ("car-full-cycle-low", "car-full-cycle-high"):
+            with self.subTest(name):
+                request = plugin.call("motion_guide", dict(example=name))["example"]["request"]
+                args = motion_keys.prepared(request)
+                result, data, tracks = self.author(**args)
+                self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+                self.hands_stay_out(request, tracks)
+                told = motion_bench.wrists(motion_bench.stage_of(self.home/"jobs"/f"{self.count:032x}"/"motion.npz", args)[0])
+                self.assertLess(told["degreesBeyond"], 6., told)
 
     def test_shipped_window_and_bicycle_stay_clear_and_turn_no_ankle(self):
         for name, part, box, top in (("climb-through-window", "left-foot", "sill", .8), ("get-on-bicycle", "right-foot", "saddle", .84)):

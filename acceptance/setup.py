@@ -92,7 +92,7 @@ def main():
         unreal_project(bench / folder, characters)
     home = str(bench / "kimodo")
     (bench / "registry/components/kimodo.json").write_text(json.dumps(dict(
-        schema=1, kind="mcp", id="kimodo", name="Ruyi Motion Engine", version="2.1.0",
+        schema=1, kind="mcp", id="kimodo", name="Ruyi Motion Engine", version="2.1.1",
         run=dict(command=str(python), args=["-I", "-B", "-X", "utf8", str(bench / "kimodo/plugin.py"), "serve"], cwd=home,
                  env=dict(RUYI_COMPUTE_HOME=str(bench / "compute"))))), encoding="utf8")
     grant = f"""

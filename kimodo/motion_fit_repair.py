@@ -9,6 +9,7 @@ import motion_keys
 import motion_keys_solve as solver
 import motion_kit
 import motion_readback
+from motion_clearance import HAND
 from motion_fit import LIMBS
 
 NEAR, MARGIN = 12, .012                       # frames over which a change fades, metres that a repair goes beyond the edge
@@ -34,9 +35,26 @@ class Look:
         turned, xyz = solver.forward(local, origin, sk, self.solver.rest)
         self.tracks = dict(posed_joints=xyz, global_rot_mats=turned, root_positions=origin, local_rot_mats=local)
         self.xyz, self.turned, self.sk, self.names = xyz*self.size, turned, sk, list(sk.bone_order_names)
-        self.overlaps = motion_keys.overlaps(plain, self.tracks, sk)+self._legs()
+        self.overlaps, self.sunk = motion_keys.overlaps(plain, self.tracks, sk)+self._legs(), []
         self.misses = self._misses()
-        self.score = sum(4.+100.*row["depthMetres"] for row in self.overlaps)+sum(2.+60.*row["miss"] for row in self.misses)
+
+    @property
+    def score(self):
+        return sum(4.+100.*row["depthMetres"] for row in self.overlaps)+sum(2.+60.*row["miss"] for row in self.misses)
+
+    def patient(self):
+        """The same with the hands put aside that are only a little too deep in what they are on."""
+        look = copy.copy(self)
+        look.overlaps, look.sunk = [], []
+        for row in self.sunk+self.overlaps:
+            (look.sunk if row["part"].endswith("hand") and row["depthMetres"] < HAND and not row.get("through") else look.overlaps).append(row)
+        return look
+
+    def strict(self):
+        """The same with every overlap."""
+        look = copy.copy(self)
+        look.overlaps, look.sunk = self.sunk+self.overlaps, []
+        return look
 
     def _legs(self):
         """Legs that go through each other, for both of them: each has half of the way to go."""

@@ -16,8 +16,8 @@ It is an optional component of [Ruyi Workbench](https://github.com/wangzhe04/ruy
 - **Props follow the hand**: swords, guns, crates and tools keep their grip. Bags, buckets and lanterns hang naturally.
 - **Edit and join**: change one hand or one stretch of time and leave the rest as it was. Join clips, change their speed, or make a loop.
 - **Checks and review**: reports foot sliding, body parts passing through each other, joints turned too far and lost balance, and gives you a contact sheet and a preview film.
-- **Delivery and read-back**: imports into Unreal, Godot and Blender, then reads the result back and compares it. Works with Manny, Quinn and third-party skeletons.
-- **GLB export**: writes `motion.glb` in under a second, with skeleton, skinned figure, animation and the objects of the scene. A whole set of moves fits into one file. Drop it into Godot, Unity, three.js or Blender.
+- **Delivery and read-back**: imports into Unreal, Godot and Blender, then reads the result back and compares it. What each program needs: Unreal needs a mesh that is compatible with Manny or Quinn. Godot can use a character of your own, and recognises its bones by shape when their names say nothing. Blender gets the skeleton of the engine itself. Unity was never tested.
+- **GLB export**: writes `motion.glb` in under a second, with skeleton, skinned figure, animation and the objects of the scene. A whole set of moves fits into one file. Use it in Godot, three.js or Blender. Unity reads GLB too, but that was never tested.
 - **Reuse existing animations** from binary FBX, Blender Actions and NLA, GLB, glTF, BVH or locally granted UE Animation Sequences. Inspect the rig and takes with `motion_asset_inspect`, then use `motion_asset_import` to retarget to SOMA 77. See [reusing existing animation](kimodo/ASSETS_EN.md).
 - **Local video as reference**: an optional component turns a video of one person into an editable motion reference.
 
@@ -51,7 +51,7 @@ Passing the checks does not mean it looks good. Watch the result yourself.
 
 | Folder | Content |
 |---|---|
-| [kimodo/](kimodo/README_EN.md) | Motion Engine: MCP server, generation, quality checks, delivery to editors. [2.0 features](kimodo/MOTION_2_EN.md), [editors](kimodo/EDITORS_EN.md), [building](kimodo/BUILD_EN.md) |
+| [kimodo/](kimodo/README_EN.md) | Motion Engine: MCP server, generation, quality checks, delivery to editors. [features](kimodo/MOTION_2_EN.md), [editors](kimodo/EDITORS_EN.md), [building](kimodo/BUILD_EN.md) |
 | [motion-reference/](motion-reference/README_EN.md) | Optional video reference and Blender project component (Apache-2.0) |
 | [hyperlink/](hyperlink/README_EN.md) | Build scripts for the HyperLink bundle (workbench + Motion + ASR) |
 | [acceptance/](acceptance/README_EN.md) | Acceptance bench: lets an agent make motions in isolation, imports them into Godot and UE, and films the result |
@@ -66,7 +66,7 @@ The two meet at the component registration (`%USERPROFILE%\.ruyi-toolbox\compone
 Run this in `kimodo/` with a Python 3.11 that has the dependencies. The tests use a fake backend and need neither models nor a GPU:
 
 ```powershell
-python -I -B -X utf8 -m unittest discover -s . -p "test*.py"
+python -B -X utf8 run_tests.py all
 ```
 
 ## License

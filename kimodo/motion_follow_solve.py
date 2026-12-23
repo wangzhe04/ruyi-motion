@@ -55,6 +55,7 @@ for k, sign in enumerate((1, -1)):
 MIRROR = np.array([0, 4, 5, 6, 1, 2, 3, 8, 7, 10, 9]+[i+(1 if i % 2 else -1) for i in range(11, 33)])
 DEEP = [0, 11, 12, 13, 14, 15, 16, 25, 26, 27, 28]           # points whose depth reading is worth something
 PIXELS = 130.                                                # the length of trunk that pixel numbers are given for
+WIDE = .39, .64                                              # hips and shoulders seen from the front, in lengths of the trunk
 # Share of the body weight between two joints and where on that line it sits (Dempster).
 MASS = ((HIPS, CHEST, .5, .36), (CHEST, NECK1, .5, .14), (HEAD, HEAD, 0, .08),
         *(row for arm, leg in zip(ARMS, LEGS) for row in (
@@ -348,7 +349,7 @@ def facing(points, at, pitch, trunk, told):
     left and right changed, which have no useful depth, the best way through every picture that faces somewhere else
     altogether, and how much more that one costs.
     """
-    hint, grid, rows = level(points[..., 4:7], pitch), np.arange(-180, 180, 5.), []
+    hint, grid, rows, swaps = level(points[..., 4:7], pitch), np.arange(-180, 180, 5.), [], []
     count, gaps = points.shape[1], np.diff(at)
     for part, (i, j) in enumerate(((23, 24), (11, 12))):
         line = hint[..., i, :]-hint[..., j, :]
@@ -379,12 +380,38 @@ def facing(points, at, pitch, trunk, told):
             passed[t-1] = passed[t-1]+ahead
         passed = np.where(_turned(grid[None]-way[:, None]) > 100, np.array(passed), np.inf)
         other, more = grid[passed.argmin(1)], passed.min(1)-total.min()
-        # Left and right are judged by the picture, where they lie beside each other; depth by the angle.
+        # Left and right are judged by the picture, where they lie beside each other; depth by the angle. Seen nearly from the
+        # side they are a few pixels apart, and the way is not known to the degree. Where a turn of up to 40 degrees explains
+        # the picture as it was read, the depth has to say the same before anything is changed.
         flat = points[..., i, 0]-points[..., j, 0]
         side = np.cos(np.radians(way))[None]
-        changed = np.where(np.abs(side) > .2, np.sign(flat) != np.sign(side), _turned(read-way) > 90) & (np.abs(flat) > .04*trunk)
-        rows.append((way, changed, _turned(np.where(changed, read+180, read)-way) > 55, other, more))
-    return rows
+        seen = np.degrees(np.arccos(np.clip(flat/(WIDE[part]*trunk), -1, 1)))
+        around = _turned(read-way) > 90
+        across = (np.sign(flat) != np.sign(side)) & (around | (np.abs(seen-_turned(way)) > 40))
+        swaps.append(np.where(np.abs(side) > .2, across, around) & (np.abs(flat) > .04*trunk))
+        rows.append((way, read, other, more))
+    alone = [lonely(points[:, :, limbs, :2], swaps[k], swaps[1-k], trunk) for k, limbs in enumerate((slice(25, 29), slice(13, 17)))]
+    return [(way, changed, _turned(np.where(changed, read+180, read)-way) > 55, other, more)
+            for (way, read, other, more), changed in zip(rows, (swap & ~one for swap, one in zip(swaps, alone)))]
+
+
+def lonely(points, changed, others, trunk):
+    """Changes of left and right that last one or two pictures, that the other half of the body does not share, and that bring
+    knees and ankles, or elbows and wrists, not clearly nearer to where the pictures beside them have them.
+
+    points: passes x pictures x 4 x 2, left and right in turn. changed, others: passes x pictures.
+    """
+    found = np.zeros_like(changed)
+    for xy, row, rest, mark in zip(points, changed, others, found):
+        for a, b in runs(row):
+            beside = xy[[k for k in (a-1, b) if 0 <= k < len(xy)]]
+            if b-a > 2 or rest[a:b].any() or not len(beside):
+                continue
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                kept, turned = (np.nanmean(np.linalg.norm(v[:, None]-beside[None], axis=-1)) for v in (xy[a:b], xy[a:b][:, [1, 0, 3, 2]]))
+            mark[a:b] = not kept-turned > .1*trunk                   # Also if there is nothing to compare.
+    return found
 
 
 def blurred(v):
@@ -472,7 +499,8 @@ def tensor(a):
 
 
 class Fit:
-    """Body and camera of one shot. camera and spread: focal pixels, pitch, roll, height, distance."""
+    """Body and camera of one shot. camera and spread: focal pixels, pitch, roll, height, distance. A value whose spread is 0 was
+    given by somebody and stays as it is."""
 
     def __init__(self, shot, camera, spread, size=None, tick=lambda: None):
         self.shot, self.n, self.tick = shot, shot.count, tick
@@ -482,6 +510,7 @@ class Fit:
         self.part = tensor(shot.at-low)
         self.camera = self.camera0 = tensor(camera)
         self.spread = tensor(spread)
+        self.loose = self.spread > 0
         self.size = self.size0 = torch.ones(len(PROPORTIONS)) if size is None else tensor(size)
         self.skim = 1., 12.                                  # how much a low foot that moves is lifted, and where it stops
         self.contact, self.free = None, np.zeros((self.n, 2), bool)
@@ -726,7 +755,7 @@ class Fit:
             off, sure = unbalanced(xyz, soles)
             e["balance"] = (sure.detach()*soft((torch.relu(off-.03)/.05)**2, 3.)).sum()*.6*balance
         e.update(self._arms(world, xyz, camera))
-        e["camera"] = (((size-self.size0)/.05)**2).sum()*3+(((camera-self.camera0)/self.spread)**2).sum()*3
+        e["camera"] = (((size-self.size0)/.05)**2).sum()*3+(((camera-self.camera0)[self.loose]/self.spread[self.loose])**2).sum()*3
         return e, world, xyz
 
     def _feet(self, soles, smooth):
@@ -790,7 +819,7 @@ class Fit:
     def run(self, rounds, rate=1., camera=True, size=False, **weights):
         """Adam on everything at once. Returns the last cost."""
         base = [self.p, self.root, self.q, self.camera, self.size]
-        unit = [.02, 3., 3., torch.tensor([.015*float(self.camera0[0]), 1.5, .5, .06, .08]), .02]
+        unit = [.02, 3., 3., torch.tensor([.015*float(self.camera0[0]), 1.5, .5, .06, .08])*self.loose, .02]
         move = [torch.zeros_like(v, requires_grad=True) for v in base]
         asked = move[:3]+[move[3]]*camera+[move[4]]*size
         now = lambda: [b+v*k for b, v, k in zip(base, move, unit)]  # noqa: E731
@@ -1304,8 +1333,9 @@ CAMERA = ("focalPixels", "pitch", "roll", "height", "distance")
 
 
 def camera_start(shot, known, higher=0.):
-    """Camera values to start from, and how far each may go. What somebody gave is held tightly, the rest follows from the
-    pictures and the reader's idea of upright: people stand straight on average. It sees a tilted camera as less tilted than it is."""
+    """Camera values to start from, and how far each may go. What somebody gave does not move: two people who are copied one by
+    one fit together only in the same camera. The rest follows from the pictures and the reader's idea of upright: people stand
+    straight on average. It sees a tilted camera as less tilted than it is."""
     middle, long = np.array(shot.size)/2, max(shot.size)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -1320,11 +1350,10 @@ def camera_start(shot, known, higher=0.):
     depth = float(np.median(focal/scale(seen, hint)))
     down = -(float(np.nanmedian(seen[:, [23, 24], 1]))-middle[1])/focal*depth
     a = math.radians(pitch)
-    distance = max(.5, known.get("distance", depth*math.cos(a)-down*math.sin(a)))
+    distance = known.get("distance", max(.5, depth*math.cos(a)-down*math.sin(a)))
     height = known.get("height", high-(down*math.cos(a)+depth*math.sin(a)))
-    spread = ((.01 if "focalPixels" in known else .08)*focal, .5 if "pitch" in known else 5., .3 if "roll" in known else 1.5,
-              .25 if "height" in known else .5, .35*distance)
-    return (focal, pitch, roll, height, distance), spread
+    usual = .08*focal, 5., 1.5, .5, .35*distance
+    return (focal, pitch, roll, height, distance), tuple(0. if key in known else far for key, far in zip(CAMERA, usual))
 
 
 class Answer:

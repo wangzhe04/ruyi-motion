@@ -20,7 +20,8 @@ FOLDER = Path(__file__).with_name("published")
 # such a fault is told and not waved through. Every other fault in an old request is one of the engine. guide/examples has these two repaired.
 SEEN_NOW = {
     "get-on-bicycle": (r"right-leg is 0\.04 m inside 'saddle' at frame 51 ", r"right-hand is 0\.07 m inside 'saddle' at frame 4 "),
-    "enter-driver-seat-car": (r"The right foot is 0\.0[34] m inside the left thigh at frame 9[5-7] ",)}
+    # Since 2.1.1 a hand on a door leaf has 2 cm and not 5. The fingers pass through its upper edge between two frames.
+    "enter-driver-seat-car": (r"The right foot is 0\.0[34] m inside the left thigh at frame 9[5-7] ", r"left-hand is 0\.0[56] m inside 'door-leaf' at frame 7[23] ")}
 
 
 class PublishedTests(unittest.TestCase):

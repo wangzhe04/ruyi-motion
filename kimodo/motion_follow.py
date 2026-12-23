@@ -536,11 +536,12 @@ def depth_rows(fit):
             middle, apart = np.nanmedian(there, 0), np.nanstd(there, 0)
         here = mine[:, chains[limb][1:]]-mine[:, chains[limb][:1]]
         wrong = (np.abs(here-middle) > .22) & (apart < .12) & ~told[:, limb:limb+1]
+        far = np.where(wrong, np.abs(here-middle), 0.)           # Of a joint that nobody read, nothing is known.
         for found in _stretches(wrong.any(1), shot.at):
             if len(found) < min(3, len(shot.at)):
                 continue
-            k = max(found, key=lambda i: (np.abs(here-middle)*wrong)[i].max())
-            end = int((np.abs(here-middle)*wrong)[k].argmax())
+            k = max(found, key=lambda i: far[i].max())
+            end = int(far[k].argmax())
             part = (("elbow", "wrist") if limb < 2 else ("knee", "ankle"))[end]
             side = name.split("-")[0]
             words = lambda v: f"{abs(v):.2f} m {'before' if v > 0 else 'behind'}"  # noqa: E731
@@ -549,8 +550,9 @@ def depth_rows(fit):
                 kind="depth", limb=name, frame=_frame(shot, k), startFrame=first, endFrame=last, weight=.5*len(found),
                 text=f"The {side} {part} is {words(here[k, end])} the {'shoulder' if limb < 2 else 'hip'}, the reader says {words(middle[k, end])}. "
                      "Look which one is nearer to the camera. A depth note settles it.",
-                notes=[dict(kind="depth", startFrame=first, endFrame=last, limb=name,
-                          middle=round(float(middle[k, 0]), 2), end=round(float(middle[k, 1]), 2))]))
+                # The note takes both joints. With one of them read, there is none to offer.
+                **(dict(notes=[dict(kind="depth", startFrame=first, endFrame=last, limb=name, middle=round(float(middle[k, 0]), 2),
+                                    end=round(float(middle[k, 1]), 2))]) if np.isfinite(middle[k]).all() else {})))
     return rows
 
 
@@ -696,9 +698,11 @@ def unmet_rows(shot, seen):
     return rows
 
 
-def camera_rows(shot, before, after):
-    """A camera that went elsewhere when a shot was fitted again. The earlier answer is as good a witness as the new one."""
-    if abs(after[0]/before[0]-1) < .12 and max(abs(after[1]-before[1]), abs(after[2]-before[2])) < 3:
+def camera_rows(shot, before, after, given=()):
+    """A camera that went elsewhere when a shot was fitted again. The earlier answer is as good a witness as the new one,
+    except where somebody has said since what is right."""
+    moved = dict(focalPixels=abs(after[0]/before[0]-1) >= .12, pitch=abs(after[1]-before[1]) >= 3, roll=abs(after[2]-before[2]) >= 3)
+    if not any(moved.values()) or any(moved.get(name) for name in given):
         return []
     return [dict(kind="camera", shot=shot.number, frame=shot.start, startFrame=shot.start, endFrame=shot.end, weight=4.5,
                  text=f"The camera of this shot was focalPixels {before[0]:.0f}, pitch {before[1]:.1f}, roll {before[2]:.1f} before and is {after[0]:.0f}, {after[1]:.1f}, {after[2]:.1f} now. Only one can be "
@@ -897,7 +901,7 @@ def follow(job, args, progress):
                                      proportions=asked[k]["proportions"], say=say, tick=getattr(progress, "check_cancel", lambda: None))
         answers[k].facts.update(effort="draft" if draft else "final", seconds=round(time.monotonic()-began, 1))
         if earlier:
-            cameras += camera_rows(shots[k], earlier.camera, answers[k].camera)
+            cameras += camera_rows(shots[k], earlier.camera, answers[k].camera, asked[k]["camera"])
     progress("joining the shots")
     turned, places, lens = joined(answers, shots)
     sk = skeleton(77)

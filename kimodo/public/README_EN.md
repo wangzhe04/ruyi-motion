@@ -1,4 +1,4 @@
-# Ruyi Motion Engine 2.1.0
+# Ruyi Motion Engine 2.1.1
 
 [中文](README.md) · **English**
 
@@ -14,7 +14,7 @@ If you have a 1.x project, keep its working folder. Try your workflow and your f
 
 ## Install on a PC without internet access
 
-1. On a connected Windows PC, extract the whole ZIP to a short path, such as `D:\RM`. If you need SMPL-X, log in once as described below. Double-click **Prepare.cmd**. It sets up a separate Python, PyTorch with CUDA, the local text encoder, 8 or 9 motion models, the scoring model, Blender and the video tools in the current folder, checks the model files and tests itself. Copy the files only after you see READY. This step does not register the plug-in on this PC.
+1. On a connected Windows PC, extract the whole ZIP to a short path, such as `D:\RM`. The path may only have English letters, digits and spaces, also on the target PC. If you need SMPL-X, log in once as described below. Double-click **Prepare.cmd**. It sets up a separate Python, PyTorch with CUDA, the local text encoder, 8 or 9 motion models, the scoring model, Blender and the video tools in the current folder, checks the model files and tests itself. Copy the files only after you see READY. This step does not register the plug-in on this PC.
 2. Copy only the whole **RuyiMotion** folder to the offline PC, for example to `D:\RuyiMotion`, and keep its structure. Double-click **Register.cmd** in it to check and register. Restart Ruyi Workbench and enable Ruyi Motion Engine. If the PC reports a missing runtime such as MSVCP140, run Microsoft's VC_redist.x64.exe in that folder first, then register.
 3. Double-click **Editor.cmd** to open the local timeline by itself. For other functions, examples and removal, see the [manual](../README_EN.md). You install the workbench, the chat model service and the graphics driver yourself. The Llama 3 model in this engine only encodes motion text.
 
@@ -22,7 +22,7 @@ To install only on the connected PC you are using, double-click **Install.cmd**.
 
 ## Upgrade and use
 
-To upgrade from 1.x or 2.0, keep the old folder and your files, and prepare 2.1.0 in a new folder. Close the tools in use. Copy studio/jobs, studio/motions and studio/inbox into the empty folders of the new version. Do not copy local project grants. Run Unregister.cmd of the old version, then Register.cmd of the new one. Ruyi still uses toolbox-kimodo, and existing calls to kimodo_* and motion_compose keep working. After a change of the installation path, query old jobs again by their ID. Files sealed by 1.2 are checked against their original receipt. Checksums that older versions did not record stay unknown.
+To upgrade from 1.x, 2.0 or 2.1.0, keep the old folder and your files, and prepare 2.1.1 in a new folder. Close the tools in use. Copy studio/jobs, studio/motions and studio/inbox into the empty folders of the new version. Do not copy local project grants. Run Unregister.cmd of the old version, then Register.cmd of the new one. Ruyi still uses toolbox-kimodo, and existing calls to kimodo_* and motion_compose keep working. After a change of the installation path, query old jobs again by their ID. Files sealed by 1.2 are checked against their original receipt. Checksums that older versions did not record stay unknown.
 
 If review files are lost, first query the full job state with kimodo_status. To recover the master motion, add `"scope":"masters"` to check all master files on their own, then use kimodo_review to rebuild the film of the candidate you choose. The complete delivery state of the original job does not change. See [MOTION_2](../MOTION_2_EN.md) for usage and limits.
 
@@ -39,5 +39,7 @@ Tell the agent: "Use motion_compose to join these two motions and export them fo
 Without a login or a license you still get the 8 public models. You can also put a snapshot you already have into the gated folder next to Prepare.cmd. It is used first (revision `1419ba56b734c48bbafb41fefa84088ca94583b5`, keep the stats subfolder). Keep the Hugging Face login cache outside RuyiMotion. Copy only RuyiMotion, never tools, gated, tokens or the login cache. SMPL-X is for licensed non-commercial internal research only and must not be passed on. The body mesh needs its own license.
 
 ## Upstream components
+
+The Kimodo in this package comes without `beta.npy` and `mean_hands.npy`. They look like data of the SMPL-X body model, which may not be passed on. Without them, SMPL-X motion exported to AMASS gets the standard body shape and flat hands. If you add your own `SMPLX_NEUTRAL.npz`, the body in the timeline has them too. Nothing else changes.
 
 The package contains the prebuilt Kimodo, MotionCorrection, Viser, SOMA-X, the Ruyi reference motion component and uv. Their licenses are in RuyiMotion/notices. MotionCorrection uses the [Eigen 3.4.0 sources](https://gitlab.com/libeigen/eigen/-/tree/3.4.0) and [pybind11 v2.11.1](https://github.com/pybind/pybind11/tree/v2.11.1). Component versions and build steps are in [BUILD](../BUILD_EN.md).

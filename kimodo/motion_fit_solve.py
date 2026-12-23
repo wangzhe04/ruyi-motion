@@ -62,13 +62,16 @@ def _way(look, a, b):
 
 # ---------------------------------------------------------------- one take
 
+LIFTS = 4                                      # rounds to lift hands out of what they sink into, after the others
+
+
 class Fitted:
     """The best version of the performance for one kit."""
 
     def __init__(self, request, spec, own, options, progress):
         source = (request.get("kits") or [own])[0]
         self.spec, self.progress, self.notes = motion_fit.settled(spec, source), progress, {}
-        self.rounds, self.scores = options.get("rounds", motion_fit.ROUNDS), []
+        self.rounds, self.scores, self.tries = options.get("rounds", motion_fit.ROUNDS), [], 0
         self.request, self.retiming = self.carried(request, own, options)
         self.repair()
 
@@ -104,17 +107,31 @@ class Fitted:
         return Look(motion_kit.expand(request.args))
 
     def repair(self):
-        """Rounds of repair. Every moment of the take keeps its change only if it got better there, and tries another mix if not."""
-        best, kept, memory, settled = self.look(self.request), copy.deepcopy(self.request), {}, []
-        self.scores.append(round(best.score, 2))
-        idle = 0
-        for k in range(self.rounds):
+        """Everything at once. If only hands are left over, once more in two steps: first the body gets everywhere, then the hands are lifted out that are a
+        little too deep. Who bends down to a handle has the hand in the door for a moment, and all at once that change counts as none for the better."""
+        first, settled = self.look(self.request), []
+        self.scores.append(round(first.score, 2))
+        self.best, kept = self.better(first, copy.deepcopy(self.request), self.rounds, Look.strict, [], self.scores)
+        left = [*(row["part"] for row in self.best.overlaps), *(row["limb"] for row in self.best.misses)]
+        if left and self.rounds and all(part.endswith("hand") for part in left):
+            look, other = self.better(first.patient(), copy.deepcopy(self.request), self.rounds, Look.patient, settled, [])
+            look, other = self.better(look.strict(), other, LIFTS, Look.strict, settled, [])
+            if look.score < self.best.score-.05:
+                self.best, kept = look, other
+                self.scores.append(round(look.score, 2))
+        self.request = kept
+
+    def better(self, best, kept, rounds, view, settled, scores):
+        """Rounds of repair. Every moment of the take keeps its change only if it got better there, and tries another mix if not. view says what
+        of a solved take counts, settled is what earlier rounds have put right."""
+        memory, idle = {}, 0
+        for k in range(rounds):
             groups = [(found, *memory.get(self.moment(found), (1., 0))) for found in scenes(best)]
             groups = [row for row in groups if row[1] > .2]
             if best.fine or not groups or idle >= len(TASTES):
                 break
             self.progress(f"round {k+1}: {len(best.overlaps)} overlaps, {len(best.misses)} places out of reach")
-            now, trial = self.tried(best, kept, groups, settled)
+            now, trial = self.tried(best, kept, groups, settled, view)
             if now is None:
                 break
             good = []
@@ -124,25 +141,26 @@ class Fitted:
                 good += [(found, gain, taste)]*better
                 memory[self.moment(found)] = (min(1.2, gain*1.1), taste) if better else (gain*.8, taste+1)
             if good and len(good) < len(groups):
-                now, trial = self.tried(best, kept, good, settled)
+                now, trial = self.tried(best, kept, good, settled, view)
             if now is not None and now.score < best.score-.05:
-                settled = [row for row in settled+[row for found, _, _ in good for row in found]][-24:]
+                settled[:] = [*settled, *(row for found, _, _ in good for row in found)][-24:]
                 best, kept, idle = now, trial, 0
             else:
                 idle += 1
-            self.scores.append(round(best.score, 2))
-        self.request, self.best = kept, best
+            scores.append(round(best.score, 2))
+            self.tries += 1
+        return best, kept
 
     @staticmethod
     def moment(found):
         return round(sum(row["frame"] for row in found)/len(found)/25)
 
-    def tried(self, look, request, groups, settled):
+    def tried(self, look, request, groups, settled, view):
         trial = copy.deepcopy(request)
         if not repair(look, trial, groups, settled):
             return None, None
         try:
-            return self.look(trial), trial
+            return view(self.look(trial)), trial
         except ValueError:
             return None, None
 
@@ -268,7 +286,7 @@ def take(job, k, spec, fitted, used, tried, say, save):
     save(folder/"keys.json", dict(keys=keys))
     changes = fitted.changes()
     verdict = "passed" if keys["passed"] and not changes else "adjusted" if keys["passed"] else "not possible"
-    row = dict(take=k, kit=_called(spec), passed=bool(keys["passed"]), verdict=verdict, path=f"jobs/{job.name}/{k:02d}/motion.npz", frames=result["frames"], rounds=len(fitted.scores)-1)
+    row = dict(take=k, kit=_called(spec), passed=bool(keys["passed"]), verdict=verdict, path=f"jobs/{job.name}/{k:02d}/motion.npz", frames=result["frames"], rounds=fitted.tries)
     row.update(judged(keys))
     if used:
         row["variant"] = used
@@ -294,7 +312,7 @@ def take(job, k, spec, fitted, used, tried, say, save):
 def judged(keys):
     """How a take reads to an animator, which `passed` does not say: the score, how many findings of each weight, and the worst three with what to write."""
     told = keys.get("interaction") or {}
-    return dict(score=told.get("score"), counts=told.get("counts", {}), worst=[{k: row[k] for k in ("kind", "severity", "frame", "text", "fix") if k in row} for row in told.get("worst", ())[:3]])
+    return dict(score=told.get("score"), **({"scoreV2": told["scoreV2"]} if "scoreV2" in told else {}), counts=told.get("counts", {}), worst=[{k: row[k] for k in ("kind", "severity", "frame", "text", "fix") if k in row} for row in told.get("worst", ())[:3]])
 
 
 def _called(spec):
@@ -303,7 +321,7 @@ def _called(spec):
     return " ".join([spec.get("name") or spec["preset"], *more])+(f" ({', '.join(sizes)})" if sizes else "")
 
 
-def verify(folder, stated):
+def verify(folder, stated, *, new=False):
     """Measure a take again from its files, as every key-pose job is."""
     from engine import arrays
     from plugin import read
@@ -311,7 +329,9 @@ def verify(folder, stated):
     result = json.loads(json.dumps(result))
     for row in result["keys"].get("pins", ()):
         row["source"] = f"jobs/{folder.parent.name}/motion.npz"
-    outcome = motion_keys.verify(arrays(folder/"motion.npz"), request["args"], result)
-    _same = outcome["passed"] == stated["passed"] and stated.get("score", outcome.get("score")) == outcome.get("score")
+    outcome = motion_keys.verify(arrays(folder/"motion.npz"), request["args"], result, new=new)
+    told = result["keys"].get("interaction") or {}
+    _same = outcome["passed"] == stated["passed"] and stated.get("score", outcome.get("score")) == outcome.get("score") and all(
+        stated[key] == told.get(key) for key in ("scoreV2", "counts") if key in stated)
     motion_fit._require(_same, "The table of the fit disagrees with its takes")
     return outcome

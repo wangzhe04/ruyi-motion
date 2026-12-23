@@ -1,4 +1,4 @@
-# 如意动作引擎 · Ruyi Motion Engine 2.1.0
+# 如意动作引擎 · Ruyi Motion Engine 2.1.1
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/public/README_EN.md)
 
@@ -10,7 +10,7 @@
 
 ## 给断网电脑安装
 
-1. 在联网 Windows 电脑上把 ZIP 完整解压到短路径，例如 `D:\RM`。如需 SMPL-X，先按下文完成一次登录。双击 **Prepare.cmd**。它在当前目录准备独立 Python、CUDA 版 PyTorch、本地文本编码器、8 或 9 个动作模型、评分模型、Blender 和视频工具，校验模型文件并自检。看到 READY 后再复制。准备过程不在这台电脑登记插件。
+1. 在联网 Windows 电脑上把 ZIP 完整解压到短路径，例如 `D:\RM`。路径只能有英文字母、数字和空格，目标电脑上也一样。如需 SMPL-X，先按下文完成一次登录。双击 **Prepare.cmd**。它在当前目录准备独立 Python、CUDA 版 PyTorch、本地文本编码器、8 或 9 个动作模型、评分模型、Blender 和视频工具，校验模型文件并自检。看到 READY 后再复制。准备过程不在这台电脑登记插件。
 2. 只需把整个 **RuyiMotion** 子目录复制到断网电脑，例如 `D:\RuyiMotion`。保留目录结构。双击其中的 **Register.cmd** 完成检查和登记，重启如意工作台，启用如意动作引擎。若目标机提示缺少 MSVCP140 等运行库，先运行目录内的微软 VC_redist.x64.exe，再登记。
 3. 双击 **Editor.cmd** 可以独立打开本机时间轴。其余功能、示例和卸载方法见 [操作手册](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/README.md)。工作台、Agent 对话服务和显卡驱动需自行部署。包内的 Llama 3 只用于动作文本编码。
 
@@ -18,7 +18,7 @@
 
 ## 升级与使用
 
-升级 1.x 或 2.0 时请先保留旧目录和素材，在新目录准备 2.1.0。关闭在用工具，将所需的 studio/jobs、studio/motions 和 studio/inbox 复制到新版空目录。不要复制本地工程授权。执行旧版 Unregister.cmd，再执行新版 Register.cmd。如意里仍使用 toolbox-kimodo，原 kimodo_* 和 motion_compose 调用继续可用。更换安装路径后需要按 ID 重新查询旧作业。1.2 已封存的文件会按原凭证核验，更早版本缺少的校验值会保留为未知。
+升级 1.x、2.0 或 2.1.0 时请先保留旧目录和素材，在新目录准备 2.1.1。关闭在用工具，将所需的 studio/jobs、studio/motions 和 studio/inbox 复制到新版空目录。不要复制本地工程授权。执行旧版 Unregister.cmd，再执行新版 Register.cmd。如意里仍使用 toolbox-kimodo，原 kimodo_* 和 motion_compose 调用继续可用。更换安装路径后需要按 ID 重新查询旧作业。1.2 已封存的文件会按原凭证核验，更早版本缺少的校验值会保留为未知。
 
 如果丢失审片文件，先查 kimodo_status 的完整作业状态。需要找回主动作时可加 `"scope":"masters"` 单独检查所有主文件，再用 kimodo_review 对指定候选补片。原任务的完整交付状态保持不变。用法和约束见 RuyiMotion/MOTION_2.md。
 
@@ -35,5 +35,7 @@
 未登录或没有权限时仍可准备 8 个公开模型。已有授权快照也可放在 Prepare.cmd 旁的 gated 目录，优先使用该快照（版本 `1419ba56b734c48bbafb41fefa84088ca94583b5`，保留 stats 子目录）。请保持 Hugging Face 的登录缓存位于 RuyiMotion 之外，只复制 RuyiMotion，不要复制 tools、gated、令牌或登录缓存。SMPL-X 限获授权的非商用内部科研使用，不得转发。人体网格需另行授权。
 
 ## 上游组件
+
+随包的 Kimodo 去掉了 `beta.npy` 和 `mean_hands.npy` 两个文件，它们看起来是 SMPL-X 人体模型的数据，不能转发。没有它们时，SMPL-X 动作导出为 AMASS 会写入标准体型和平伸的手。自己加了 `SMPLX_NEUTRAL.npz` 的话，时间轴里的人体也是这样。其余功能不受影响。
 
 本发行包包含预编译的 Kimodo、MotionCorrection、Viser、SOMA-X、如意参考动作组件及 uv。许可证见 RuyiMotion/notices。MotionCorrection 使用 [Eigen 3.4.0 源码](https://gitlab.com/libeigen/eigen/-/tree/3.4.0) 和 [pybind11 v2.11.1](https://github.com/pybind/pybind11/tree/v2.11.1)。组件版本和构建步骤见仓库 kimodo/BUILD.md。

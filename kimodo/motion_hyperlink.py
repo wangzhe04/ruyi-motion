@@ -714,7 +714,7 @@ def describe(job, operation, args, result, hashes):
                                    reason="Inspect root, handedness, fingers and contacts on the target rig."))
             if operation == "motion_fit":
                 from motion_fit_solve import verify as verify_take
-                item["keys"] = verify_take(path.parent, result["takes"][item["candidate"]-1])
+                item["keys"] = verify_take(path.parent, result["takes"][item["candidate"]-1], new=True)
             if operation == "motion_follow":
                 item.update(metrics=result["metrics"], profile=result["profile"])
                 # Never "passed" or "failed": only a person or an agent who looks at the pictures can say whether it is the same movement.
@@ -728,7 +728,7 @@ def describe(job, operation, args, result, hashes):
                     {} if result.get("handsKnown", True) else {"reason": "Nobody wrote down what the hands of this take are on. Name it in keep, or look."})))
             if operation == "motion_keyframe":
                 from motion_keys import verify as verify_keys
-                outcome = verify_keys(data, args, result)
+                outcome = verify_keys(data, args, result, new=True)
                 item.update(metrics=result["metrics"], profile=result["profile"], keys=outcome)
                 if outcome["targets"] or outcome["contacts"]:
                     missed = outcome["failedTargets"]+outcome["failedContacts"]
