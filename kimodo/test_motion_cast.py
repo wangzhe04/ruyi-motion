@@ -3,6 +3,7 @@ import copy
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -746,6 +747,37 @@ class JobTests(unittest.TestCase):
         # And a place that is asked for counts more.
         asked = self.job("motion_scene", dict(performers=dict(a=first, b=dict(second, place=beside)), touches=[dict(hold[0], meetAt=[.37, 1.2, .3])]))
         self.assertLess(np.linalg.norm(hand(asked, 0, "left")[1][10]-[.37, 1.2, .3]), .05)
+
+    def test_held_hands_turn_calmly_wherever_the_takes_have_them(self):
+        """Only the numbers, without a solver: arms that rise at the sides point at each other, and how far they are raised hangs on a few centimetres."""
+        n, up, ahead, left = 60, *np.eye(3)[[1, 2, 0]]
+        frame = dict(a=np.tile(ahead, (n, 1)), b=np.tile(ahead, (n, 1)))
+        noise = np.random.default_rng(2).normal(0, .01, (2, n, 3))
+
+        def held(first, second):
+            """The two finger directions of the takes in, those of the held hands and the back of the leading one out."""
+            def actor(way, sign):
+                way = way/np.linalg.norm(way, axis=1, keepdims=True)
+                axes = np.zeros((n, 3, 3))
+                axes[:, :, 0] = way*sign
+                return SimpleNamespace(brought=lambda part: (axes, None))
+            still = SimpleNamespace(n=n, fronts=frame.__getitem__, actors=dict(a=actor(first, solver.SIDES["left"]["sign"]), b=actor(second, solver.SIDES["right"]["sign"])))
+            fingers, back = cast_solve.Stage.holding(still, dict(who="a.left-hand", on="b.right-hand", kind="hold"))
+            return fingers["a.left-hand"], fingers["b.right-hand"], back
+        high = np.radians(np.linspace(-20, 40, n))[:, None]
+        rising = [sign*left*np.cos(high)+up*np.sin(high)+row for sign, row in zip((1, -1), noise)]
+        hanging, forward = (np.tile(way, (n, 1)) for way in (-up+.2*ahead, ahead+.2*up))
+        for name, ways in dict(rising=rising, hanging=[hanging]*2, forward=[forward]*2, raised=[np.tile(up+.1*ahead, (n, 1))]*2, against=[np.tile(left, (n, 1)), np.tile(-left, (n, 1))]).items():
+            with self.subTest(name):
+                one, other, back = held(*ways)
+                for v in (one, other, back):
+                    np.testing.assert_allclose(np.linalg.norm(v, axis=1), 1., atol=1e-9)
+                    self.assertLess(np.degrees(np.arccos(np.clip((v[1:]*v[:-1]).sum(1), -1, 1))).max(), 12.)
+                for v in (one, other):                      # The palms lie on each other, whatever way the fingers go.
+                    np.testing.assert_allclose((v*back).sum(1), 0., atol=1e-9)
+        self.assertGreater(float((held(hanging, hanging)[0] @ -up).min()), .95)
+        self.assertGreater(float((held(forward, forward)[0]*forward).sum(1).min()), .99)
+        self.assertGreater(float((held(forward, forward)[2] @ up).min()), .95)
 
     def test_whole_scenes_are_cut_and_looped_in_step(self):
         lean = dict(pelvis=dict(position=[0, .99, .03]), spine=dict(leanDegrees=7, twistDegrees=12))

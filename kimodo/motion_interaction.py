@@ -1380,32 +1380,47 @@ def flow(scene, request):
     return leaps+found+_spinning(stage, blows, found)+_frozen(scene, request)+_folded(scene, request)+_one_frame(scene, request)
 
 
+def _alone(stage, bone, end, trunk):
+    """Degrees that a bone turns about itself from each frame to the next, against the trunk, as far as the bone after it does not come along. In a throw the
+    forearm swings with the upper arm, and a hand that is turned goes with the forearm: nothing of that is left here."""
+    tip, rest = stage.names.index(end), stage.sk.neutral_joints.numpy().astype(float)
+    along = rest[tip]-rest[stage.sk.joint_parents.tolist()[tip]]
+    along /= np.linalg.norm(along)
+    against = lambda a, b: np.einsum("nji,njk->nik", a, b)  # noqa: E731
+
+    def about(turns):
+        q = Rotation.from_matrix(turns).as_quat()
+        return (np.degrees(2*np.arctan2(q[:, :3] @ along, q[:, 3]))+180) % 360-180
+    own, bend = against(stage.turn(trunk), stage.turn(bone)), against(stage.turn(bone), stage.turn(end))
+    step = against(own[:-1], own[1:])
+    turned, carried = about(step), about(step @ bend[1:] @ bend[:-1].swapaxes(1, 2))
+    way = np.sign(turned)
+    return way*np.clip(way*(turned-carried), 0., np.abs(turned))
+
+
 def _spinning(stage, blows, told):
-    """A bone that turns about itself and back. Its joints stay where they are, so whatever compares places sees nothing, and a skin flickers."""
+    """A bone that turns about itself and back, alone. Its joints stay where they are, so whatever compares places sees nothing, and a skin flickers."""
     limits, found = FINDINGS["bone_spins"], []
     if motion_rules.rule() < limits.since or stage.local is None:
         return found
-    rest, parents = stage.sk.neutral_joints.numpy().astype(float), stage.sk.joint_parents.tolist()
     for side in ("left", "right"):
-        for words, bone, end, part in (("upper arm", "Arm", "ForeArm", "arm"), ("forearm", "ForeArm", "Hand", "arm"), ("thigh", "Leg", "Shin", "leg"), ("shin", "Shin", "Foot", "leg")):
+        for words, bone, next_, end, part, trunk in (("upper arm", "Arm", "forearm", "ForeArm", "arm", "Chest"), ("forearm", "ForeArm", "hand", "Hand", "arm", "Chest"),
+                                                     ("thigh", "Leg", "shin", "Shin", "leg", "Hips"), ("shin", "Shin", "foot", "Foot", "leg", "Hips")):
             cap = side.capitalize()
-            local, tip = stage.local[:, stage.names.index(cap+bone)], stage.names.index(cap+end)
-            along = rest[tip]-rest[parents[tip]]
-            step = Rotation.from_matrix(np.einsum("nji,njk->nik", local[:-1], local[1:])).as_quat()
-            turned = np.degrees(2*np.arctan2(step[:, :3] @ along/np.linalg.norm(along), step[:, 3]))
-            turned = (turned+180) % 360-180                       # turned[f] is from frame f to f+1
+            turned = _alone(stage, cap+bone, cap+end, trunk)          # turned[f] is from frame f to f+1
+            # What is told already is not told twice, and does not hide the frames around it.
+            for a, b in [(int(h["frame"])-3, int(h["frame"]+h["pause"])+3) for h in blows]+[
+                    (row["frames"][0]-1, row["frames"][1]+1) for row in told if row["kind"] in ("single_frame_pop", "pose_jump") and row.get("part") == f"{side}-{part}"]:
+                turned[max(0, a):max(0, b)] = 0.
             for a, b in runs(np.abs(turned) > limits.warning, 1, limits.window):
                 way, count = turned[a:b], int((np.abs(turned[a:b]) > limits.warning).sum())
                 if way.max() < limits.warning or way.min() > -limits.warning:
-                    continue                                       # It goes on in one direction, as in a throw.
-                if any(a < h["frame"]+h["pause"]+3 and b > h["frame"]-3 for h in blows) or any(
-                        row["kind"] in ("single_frame_pop", "pose_jump") and row.get("part") == f"{side}-{part}" and row["frames"][0] < b+2 and a < row["frames"][1]+2 for row in told):
-                    continue
+                    continue                                       # It goes on in one direction.
                 f = a+int(np.abs(way).argmax())
                 key = side+("Hand" if part == "arm" else "Foot")
                 found.append(find("bone_spins", "error" if abs(turned[f]) > limits.error or count >= limits.frames else "warning", (a, b+1), f+1,
                                   f"The {side} {words} turns about itself by {abs(turned[f]):.0f} degrees from frame {f} to {f+1} and back again, {count} times over {limits.warning} degrees in frames {a} to {b}. "
-                                  "Every joint stays in its place, so only a skin shows it.",
+                                  f"The {next_} does not come along, so every joint stays in its place and only a skin shows it.",
                                   f"Write the same {key}.swivelDegrees in the poses around it. In a copied or generated clip key {key} over these frames with the clip as base.",
                                   value=abs(turned[f]), part=f"{side}-{part}", at=stage.joint(cap+end)[f], weight=1.+abs(turned[f])/45, wide=1.))
     return found
@@ -1654,8 +1669,14 @@ def _judge(stage, overlaps, before):
     if motion_rules.rule() == motion_rules.OLD:
         now = then = settled(now, old[1])
     else:
-        now, then = settled(now+feet(scene, request), old[0]), settled([*clearance(scene, request, lenient(stage, overlaps)), *beside], old[1])
+        first = [row for row in beside if since(row["kind"]) <= motion_rules.OLD]
+        now, then = settled(now+feet(scene, request), old[0]), settled([*clearance(scene, request, lenient(stage, overlaps)), *first], old[1])
     return scene, now, then
+
+
+def since(kind):
+    """The version of the rules that this finding came with."""
+    return (JOINTS.get(kind[6:], {}) if kind.startswith("joint_") else FINDINGS.get(kind, {})).get("since", motion_rules.OLD)
 
 
 def lenient(stage, rows):
@@ -1746,8 +1767,8 @@ def worst(found, count=TOP):
 def report(stage, *, overlaps=None, before=None, every=False, category=None):
     """The short answer: scores, the three worst with what to write, the next few in one line each.
 
-    score keeps the meaning that it had up to 2.1.0, so that old and new takes compare. scoreV2 also counts a hand that sinks into a surface and
-    feet that slide, and everything else in the report goes by the same rules as scoreV2."""
+    score keeps the meaning that it had up to 2.1.0, so that old and new takes compare. scoreV2 also counts what the rules in force added since then:
+    a hand that sinks into a surface, feet that slide, bones that spin. Everything else in the report goes by the same rules as scoreV2."""
     scene, found, then = judge(stage, overlaps=overlaps, before=before)
     points, total = scores(scene, then)
     top = worst(found)

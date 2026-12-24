@@ -25,6 +25,7 @@ UP = np.array([0., 1., 0.])
 LYING = dict(rest=.016, grip=.022)             # metres that the skin of a hand may be in what it lies on
 # How two hands lie in each other: metres that each palm reaches past the middle and stays off it, and how far the fingers dip.
 CLASP = dict(shake=(.024, .008, 14.), clap=(0., .004, 0.), hold=(.006, .006, 12.), clasp=(.10, .004, 5.))
+HANG, LEAN = 14., 60.                          # degrees that held hands point forward when they hang, and that one of two may lean to its side
 # Where a hand is before it touches and after it has let go, in its own axes: towards the fingers, off its back, towards the thumb.
 HOVER, WAIT = dict(shake=(-.10, .05, 0.), clap=(0., .10, 0.), hold=(0., .07, 0.), clasp=(-.10, .06, 0.), rest=(-.02, .09, 0.), grip=(-.02, .09, 0.), take=(-.02, .07, 0.)), 6
 FINGERS = dict(shake=dict(thumb=.58, index=.35, middle=.4, ring=.45, pinky=.5), clap=dict(shape="open", spread=.35), hold=dict(thumb=.45, index=.5, middle=.55, ring=.55, pinky=.55),
@@ -276,7 +277,7 @@ class Stage:
         """The two hands of a clasp: joint, rotation and palm centre of each in every frame."""
         spot, way = self.middle(touch)
         past, off, dip = CLASP[touch["kind"]]
-        rows = []
+        rows, taken = [], self.holding(touch) if touch["kind"] == "hold" else None
         for text, sign in ((touch["who"], 1.), (touch["on"], -1.)):
             name, part = text.split(".")
             side, ahead = part.split("-")[0], way*sign
@@ -289,32 +290,44 @@ class Stage:
             else:
                 # Hand in hand beside each other: who leads has the back of the hand in front.
                 front = self.fronts(name)
-                if (points := self.pointing(touch, front)) is not None:
-                    fingers, back = points
-                    turned = hand_axes(side, fingers, -back*sign)
-                    rows.append((name, part, turned, spot+off*back*sign))
-                    continue
                 faces = -front if sign > 0 else front
                 fingers = -np.tile(UP, (self.n, 1))+.25*front
+                if taken is not None:
+                    fingers, faces = taken[0][text], -sign*taken[1]
             turned = hand_axes(side, fingers, faces)
             rows.append((name, part, turned, spot+past*(ahead if touch["kind"] != "hold" else 0.)-off*faces))
         return rows if "meetAt" in touch else self.nearer(rows)
 
-    def pointing(self, touch, front):
-        """Where the fingers point of hands that hold each other in finished takes, and what is in front of them then. Arms that hang have the back of the
-        hand in front, and the same hands held up have the palm there, as an arm turns that is lifted forward. None without a take: such hands hang."""
-        ways = []
-        for text in (touch["who"], touch["on"]):
+    def holding(self, touch):
+        """How hands that hold each other in finished takes lie: where the fingers of each point, and where the back of the leading hand looks. None
+        without a take: such hands hang.
+
+        The palms lie on each other, so both hands are raised by the same angle, the mean of the takes: 0 hangs down with the back of the hand in front,
+        90 points ahead, 180 points up with the palm in front, as an arm turns that is lifted forward. On the other palm each leans to its side as it did."""
+        texts = touch["who"], touch["on"]
+        one, other = (self.fronts(text.split(".")[0]) for text in texts)
+        front = one+other if np.sum(one*other, axis=1).min() > 0. else one
+        front = front/np.maximum(np.linalg.norm(front, axis=1, keepdims=True), 1e-9)
+        left, ways = np.cross(UP, front), {}
+        for text in texts:
             name, part = text.split(".")
             if (came := self.actors[name].brought(part)) is not None:
-                ways.append(came[0][:, :, 0]*SIDES[part.split("-")[0]]["sign"])
+                ways[text] = came[0][:, :, 0]*SIDES[part.split("-")[0]]["sign"]
         if not ways:
             return None
-        left = np.cross(UP, front)
-        way = np.mean(ways, axis=0)
-        way = way-left*np.sum(way*left, axis=1, keepdims=True)-.15*UP          # Two hands that point at each other have no other way than down.
-        way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9)
-        return way, np.cross(way, left)
+        calm = lambda v: np.radians(solver.smooth(v, mode="reflect", reflect_type="odd"))[:, None]  # noqa: E731
+        way = np.mean(list(ways.values()), axis=0)
+        down, ahead = -way[:, 1], np.sum(way*front, axis=1)
+        raised = (np.degrees(np.arctan2(ahead, down))+135.) % 360.-135.
+        # Hands that point at each other do not say how far they are raised. The less they say, the more they hang.
+        raised = calm(HANG+(raised-HANG)*ease(np.hypot(down, ahead)/.5))
+        middle, back = front*np.sin(raised)-UP*np.cos(raised), front*np.cos(raised)+UP*np.sin(raised)
+        fingers = {}
+        for text in texts:
+            aside = np.sum(ways[text]*left, axis=1) if text in ways else np.zeros(self.n)
+            lean = calm(np.clip(np.degrees(np.arcsin(np.clip(aside, -1., 1.))), -LEAN, LEAN))
+            fingers[text] = middle*np.cos(lean)+left*np.sin(lean)
+        return fingers, back
 
     def nearer(self, rows):
         """Hands that meet go towards the one who cannot reach that far, as long as the other one can."""

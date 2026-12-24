@@ -20,7 +20,7 @@ DESCRIPTION = ("Fit one key-pose performance to other cars, doors, chairs or any
                "or an error in counts, change what worst names and fit again before you hand it over. The other side of a car mirrors the whole performance. Poll kimodo_status, then look at the takes with kimodo_review.")
 
 READ = ("passed means that hands and feet reach their places and nothing runs into anything. It is no verdict on how the take looks: that is score, scoreV2, counts and worst "
-        "of the same row. score compares with takes of older engines, scoreV2 also counts hands that sink into a surface and feet that slide. Write what worst says into the request, "
+        "of the same row. score compares with takes of older engines, scoreV2 also counts what newer checks find, such as hands that sink into a surface and feet that slide. Write what worst says into the request, "
         "fit again, and look at every take.")
 
 

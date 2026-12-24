@@ -741,15 +741,15 @@ def spin_rows(fit):
         for a, b in solver.runs(near_any(abs(turned[:, k]) > 25., 5)):
             t = a+int(abs(turned[a:b, k]).argmax())
             rows.append(dict(kind="spin", side=side, frame=start+t+1, startFrame=start+a, endFrame=start+b+1, degrees=round(float(turned[t, k])), weight=1.+abs(float(turned[t, k]))/60,
-                             text=f"The {side} upper arm turns about itself by {abs(turned[t, k]):.0f} degrees in one frame. Its elbow and wrist are in place, so only a skin shows it. If the arm does "
-                                  "not throw or strike there, key this hand over these frames with motion_keyframe and this take as base."))
+                             text=f"The {side} upper arm turns about itself by {abs(turned[t, k]):.0f} degrees in one frame. The forearm does not come along, so elbow and wrist are in "
+                                  "place and only a skin shows it. Key this hand over these frames with motion_keyframe and this take as base."))
     return rows, {side: int((abs(turned[:, k]) > 20.).sum()) for k, side in enumerate(("left", "right"))}
 
 
 def near_any(mask, near):
     """True wherever something is true within so many frames."""
     import numpy as np
-    return np.convolve(mask, np.ones(2*near+1), "same") > 0
+    return np.convolve(mask, np.ones(2*near+1))[near:near+len(mask)] > .5
 
 
 def unseen_rows(shot):
