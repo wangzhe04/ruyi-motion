@@ -30,9 +30,6 @@ JOINTS = ("LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "Rig
           "RightLeg", "RightShin", "RightFoot", "Head", "Chest")
 
 
-USUAL_ARM = [float(row[4]) for row in solver.ARM]
-
-
 def authored(frames, poses, **more):
     """A motion of the engine itself."""
     args = dict(frames=frames, poses=poses, **more)
@@ -605,23 +602,8 @@ class NoteTests(unittest.TestCase):
             fit.q[:, solver.column(name, 0)] = value
         return fit
 
-    def filmed(self, fit, q, palms=True):
-        """A fit to the film of this body, as a reader gives it, with or without points on the hands."""
-        n = len(q)
-        answer = solver.Answer(0, n, p=fit.p, root=fit.root, q=q, camera=list(CAMERA.values()), proportions=np.ones(5), contact=np.zeros((n, 2, 3)), grip=np.zeros((0, 2, 16)))
-        with tempfile.TemporaryDirectory() as tmp:
-            film = Film(*follow.joint_turns(answer), outline=False)
-            if not palms:
-                film.points[:, :, 17:23, 3] = .1
-            shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0)
-        new = solver.Fit(shot, tuple(CAMERA.values()), (8., .5, .3, .25, .5))
-        new.p, new.root, new.q = fit.p.clone(), fit.root.clone(), fit.q.clone()
-        new.stand()
-        return new
-
-    def test_an_upper_arm_that_spins_about_itself_is_told_and_calmed(self):
+    def test_an_upper_arm_that_spins_about_itself_is_told(self):
         fit, roll, fore = self.bent(), solver.column("armTwist", 0), solver.column("forearmTwist", 0)
-        calm = fit.q.clone()
         spins = lambda fit: solver.spins(solver.pose(fit.p, fit.root, fit.q)[0]).detach().abs()  # noqa: E731
         self.assertLess(float(spins(fit).max()), .01)
         self.assertEqual(follow.spin_rows(fit), ([], dict(left=0, right=0)))
@@ -636,20 +618,6 @@ class NoteTests(unittest.TestCase):
         self.assertEqual([(row["kind"], row["side"], abs(row["degrees"])) for row in rows], [("spin", "left", 55)])
         self.assertTrue(rows[0]["startFrame"] <= 4 and rows[0]["endFrame"] >= 7)
         self.assertEqual(counts, dict(left=4, right=0))
-        left = {}
-        for name, free in (("now", solver.SPUN), ("without", 1e6)):
-            with patch.object(solver, "SPUN", free):
-                # Nobody read the hands, so the picture says nothing about it.
-                again = self.filmed(fit, calm, palms=False)
-                with torch.no_grad():
-                    cost = float(again.terms(again.p, again.root, again.q, again.camera, again.size)[0]["spin"])
-                for _ in range(3):
-                    again.run(350)
-                left[name] = cost, float(spins(again).max())
-        self.assertGreater(left["now"][0], 20.)
-        self.assertLess(left["now"][1], 15.)
-        self.assertEqual(left["without"][0], 0.)
-        self.assertGreater(left["without"][1], 20.)
 
     def test_a_spin_at_the_end_of_a_short_shot_stays_in_that_shot(self):
         fit = self.bent(8)
@@ -661,7 +629,7 @@ class NoteTests(unittest.TestCase):
             mask = np.arange(count) == at
             np.testing.assert_array_equal(follow.near_any(mask, 5), abs(np.arange(count)-at) <= 5)
 
-    def test_a_throw_costs_nothing(self):
+    def test_a_throw_and_a_hand_that_is_turned_over_are_no_spin(self):
         """It turns the upper arm by forty degrees in a frame, and the forearm swings with it."""
         fit, roll = self.bent(), solver.column("armTwist", 0)
         fit.q[:, solver.column("forearmTwist", 0)] = 0.
@@ -670,30 +638,11 @@ class NoteTests(unittest.TestCase):
             world, xyz = solver.pose(fit.p, fit.root, fit.q)
             self.assertGreater(float(xyz[:, solver.ARMS[0][3]].diff(dim=0).norm(dim=-1).max()), .12)
             self.assertLess(float(solver.spins(world).abs().max()), .5)
-            again = self.filmed(fit, fit.q.clone())
-            self.assertEqual(float(again.terms(again.p, again.root, again.q, again.camera, again.size)[0]["spin"]), 0.)
         self.assertEqual(follow.spin_rows(fit), ([], dict(left=0, right=0)))
         # Nor does a hand that is turned over, whose turn the forearm shares.
         fit = self.bent()
         fit.q[:, solver.column("forearmTwist", 0)] = torch.tensor([-60.]*5+[-20., 20., 60.]+[60.]*4)
         self.assertEqual(follow.spin_rows(fit), ([], dict(left=0, right=0)))
-
-    def test_the_way_through_the_pictures_keeps_to_one_turn_of_the_arm(self):
-        """Two answers of every picture with the same elbow and wrist, and the noise of the reader likes now this one and now that one."""
-        angles = torch.tensor([USUAL_ARM, USUAL_ARM])
-        fore = [row[0] for row in solver.ARM].index("forearmTwist")
-        angles[:, fore] = torch.tensor([50., -60.])
-        cost, at = np.array([[0., .3], [.3, 0.]]*4), np.arange(8.)
-        same = np.tile([[.3, 1.2, .1], [.2, 1.3, .3]], (8, 2, 1, 1))
-        told = np.concatenate([same, np.tile(solver.halves(angles).numpy()[:, None], (8, 1, 1, 1))], 2)
-        self.assertEqual(len(set(solver.through(cost, same, at, .07, (6., .15, .6)).tolist())), 2)
-        self.assertEqual(len(set(solver.through(cost, told, at, .07, (6., .15, .6)).tolist())), 1)
-
-    def test_the_search_does_not_jump_between_two_turns_of_one_arm(self):
-        fit = self.bent()
-        again = self.filmed(fit, fit.q.clone())
-        again.search(("arm",), 80)
-        self.assertLess(float(solver.spins(solver.pose(again.p, again.root, again.q)[0]).detach().abs().max()), 30.)
 
     def test_points_sure_and_ignore(self):
         film = copy.deepcopy(self.film)

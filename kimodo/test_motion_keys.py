@@ -1475,7 +1475,8 @@ class GeometryTests(KeyTests):
         for key, value in first[1].items():
             self.assertEqual(value.tobytes(), second[1][key].tobytes(), key)
         for result in (first[0], second[0]):
-            result["keys"].pop("pins")
+            for name in ("pins", "fewerPins"):                # Both name the job.
+                result["keys"].pop(name)
         self.assertEqual(first[0], second[0])
 
 
