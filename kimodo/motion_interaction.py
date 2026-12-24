@@ -1131,17 +1131,17 @@ def feet(scene, request):
                 rows.append((a, b, min([way, *own]), small[:, k], rests[k]))
         for a, b, way, track, rest in rows:
             slid, way, f, key = (a, b) in [row[:2] for row in join.slides(track, rest)], way*stage.size, (a+b)//2, side+"Foot"
+            # The foot of somebody who sits carries nothing. People shift it a centimetre or two over the floor, and drag it for a short way.
+            sits = motion_rules.rule() >= 3 and scene.carried()[1][a:b+1].mean() > .8
             if slid:
                 kind, text = "foot_slide", f"The {side} foot slides {way*100:.0f} cm while it is down (frames {a} to {b})."
                 one, other = request.where(a, key), request.where(b, key)
                 fix = (f"{key} is still down {one}, and it moves: lift it there by 5 cm (position, second number), or leave it where it stood." if one == other else
                        f"Keep {key}.position the same {one} and {other}, or lift it on the way: one more pose half way with the foot 5 cm up.")
             else:
-                kind, text = "foot_skate", f"The {side} foot stands, and stands {way*100:.0f} cm farther on {(b-a)/FPS:.1f} s later without being lifted (frames {a} to {b})."
+                kind, text = "foot_skate", f"The {side} foot stands, and stands {way*100:.0f} cm farther on {(b-a)/FPS:.1f} s later {'and was hardly' if sits else 'without being'} lifted (frames {a} to {b})."
                 fix = f"Make it a step: one more pose near frame {f} with {key} 6 to 10 cm up, or leave the foot where it stood."
-            # The foot of somebody who sits carries nothing, and people shift it like that.
-            sits = motion_rules.rule() >= 3 and scene.carried()[1][a:b+1].mean() > .8
-            severity = ("warning" if way > FINDINGS[kind].error*stage.size else "note") if sits else grade(way/stage.size, FINDINGS[kind])
+            severity = ("warning" if slid and way > FINDINGS[kind].error*stage.size else "note") if sits else grade(way/stage.size, FINDINGS[kind])
             found.append(find(kind, severity, (a, b+1), f, text, fix, value=way,
                               part=side+"-foot", at=stage.joint(side.capitalize()+"ToeBase")[f], weight=1+6*way, wide=1.4))
     return found

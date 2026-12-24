@@ -123,7 +123,7 @@
  "floats": {"category": "support", "unit": "s", "expected": [0, 0.1], "warning": 6, "error": 12, "means": "Frames in which nothing carries the body and it does not fall."},
  "off_balance": {"category": "support", "unit": "m", "expected": [0, 0.08], "warning": 0.1, "error": 0.22, "frames": 8, "errorFrames": 12, "means": "The weight outside of everything that carries a slow body."},
  "foot_slide": {"since": 2, "category": "support", "unit": "m", "expected": [0, 0.04], "error": 0.15, "means": "A foot that is down and travels (feet.slide), a warning below error. Of somebody who sits it carries nothing: a note, and a warning from error on (since version 3)."},
- "foot_skate": {"since": 2, "category": "support", "unit": "m", "expected": [0, 0.04], "error": 0.15, "means": "A foot that stands somewhere else without having been lifted (feet.skate). Graded like foot_slide."},
+ "foot_skate": {"since": 2, "category": "support", "unit": "m", "expected": [0, 0.04], "error": 0.15, "means": "A foot that stands somewhere else without having been lifted (feet.skate). Graded like foot_slide, but of somebody who sits always a note (since version 3): people shift a foot a centimetre or two over the floor."},
 
  "joint_*": {"category": "joints", "unit": "degrees", "note": {"frames": 36}, "warning": {"beyond": 2, "frames": 3}, "error": {"beyond": 18, "frames": 5}, "means": "A region of `joints` stays beyond easy for so long, or goes beyond its limit by so much for so long."},
 

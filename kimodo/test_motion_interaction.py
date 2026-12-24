@@ -529,6 +529,20 @@ class Interaction(unittest.TestCase):
                         for row in rows:
                             self.assertAlmostEqual(row["value"], own, delta=.01)
 
+    def test_somebody_who_sits_may_shift_a_foot_over_the_floor(self):
+        """Dragged with the sole down over a long way it is told, lifted a centimetre or two it is a note, and a step is nothing."""
+        still = pose(0, [0, .55, 0], support=["pelvis@chair", *FLOOR], pose=dict(preset="seated"), leftFoot=dict(position=[.12, 0, .30]), rightFoot=dict(position=[-.12, 0, .16]))
+        seated, _ = self.take(dict(frames=60, obstacles=[CHAIR], layers=dict(alive=0), poses=[still, dict(still, frame=59)]))
+        moved, high = np.clip((np.arange(60)-20)/12., 0., 1.), np.sin(np.pi*np.clip((np.arange(60)-20)/12., 0., 1.))
+        foot = [k for k, name in enumerate(NAMES) if name.startswith(("RightFoot", "RightToe"))]
+        for way, lift, wanted in ((.25, 0., ["warning"]), (.10, 0., ["note"]), (.25, .016, ["note"]), (.25, .06, [])):
+            what = copy.copy(seated)
+            what.__dict__.pop("tracks", None)
+            what.xyz = seated.xyz.copy()
+            what.xyz[:, foot] += (way*moved[:, None]*[0., 0., 1.]+lift*high[:, None]*[0., 1., 0.])[:, None]
+            with self.subTest(way=way, lift=lift):
+                self.assertEqual([row["severity"] for row in found(what) if row["kind"] in ("foot_slide", "foot_skate")], wanted)
+
     def spun(self, r, bone, end, degrees, alone=True):
         """The bone turned about itself, and the next one back, as a fit to a film does it. Or with all that hangs on it, as people turn an arm."""
         one, next_ = NAMES.index(bone), NAMES.index(end)
