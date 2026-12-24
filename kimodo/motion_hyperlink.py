@@ -261,6 +261,36 @@ def asked(args):
     return hashlib.sha256(json.dumps(dict(plain, expectedSources=plain.get("expectedSources") or {}), sort_keys=True).encode()).hexdigest()
 
 
+REQUEST = "ruyi.motion.request.v1"
+
+
+def request_digest(name, args):
+    """One number for a complete request: for the card that a person says yes to, for the ledger of a workbench and for the receipt. It covers the words
+    of the caller, as `asked` does, and the rules that the answer will go by, so a yes ends when the rules change. The key and the place in the line
+    are left out. Only the engine works it out: two languages write one number in different ways.
+
+    It tells one request from another. It is no protection against a program that writes into the studio."""
+    import math
+    import struct
+    import motion_rules
+
+    def plain(value):
+        if type(value) in (int, float):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("A request has no infinite numbers")
+            # From here on a float skips whole numbers, and 8 bytes would make two seeds one.
+            return f"@i{int(value)}" if abs(value) > 2**53 else "@"+struct.pack(">d", value or 0.).hex()
+        if isinstance(value, str):
+            return "@"+value if value.startswith("@") else value
+        if isinstance(value, dict):
+            return {key: plain(item) for key, item in value.items()}
+        return [plain(item) for item in value] if isinstance(value, list) else value
+    words = {k: v for k, v in args.items() if k not in ("idempotencyKey", "priority")}
+    body = [REQUEST, name, motion_rules.versions(name), dict(words, expectedSources=words.get("expectedSources") or {})]
+    # Escaped, not UTF-8: a sentence that was cut in the middle of an emoji has a digest too.
+    return hashlib.sha256(json.dumps(plain(body), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 # What may read a draft: whatever only looks at it, and the fit, which takes its request and not its frames.
 LOOKING = ("kimodo_review", "motion_analyze", "motion_fit")
 

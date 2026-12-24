@@ -1,4 +1,5 @@
 """What is said before anything starts, and the address of the timeline."""
+import ast
 import contextlib
 import io
 import json
@@ -82,6 +83,58 @@ class PreflightTests(unittest.TestCase):
     def test_the_version_of_a_system_library_is_read(self):
         self.assertGreaterEqual(preflight.version("kernel32.dll"), (6, 0))
         self.assertEqual(preflight.version("no-such-library.dll"), (0, 0))
+
+
+class RegistrationTests(unittest.TestCase):
+    """What the two components say about themselves to a workbench."""
+
+    def said(self, *models):
+        import install
+        with patch.object(install, "MODELS", list(models)), patch.object(install, "ready_models", return_value=list(models)):
+            return {item["id"]: item for _, item in install.entries()}
+
+    def test_the_statement_fits_the_contract_of_the_workbench(self):
+        rows = self.said("Kimodo-SOMA-RP-v1.2", "Kimodo-SMPLX-RP-v1")
+        self.assertEqual(set(rows), {"kimodo", "motion-reference"})
+        old = {"schema", "id", "kind", "name", "version", "run", "registeredAt"}
+        self.assertEqual(set(rows["kimodo"]), old | {"mcp", "storesText", "sendsOut", "needs", "licences"})
+        self.assertEqual(set(rows["motion-reference"]), old | {"protocol", "storesText", "sendsOut", "licences"})
+        # A workbench version here would stop the whole engine in every older Ruyi.
+        self.assertEqual(rows["kimodo"]["needs"], dict(contract=[1, 1]))
+        for item in rows.values():
+            self.assertEqual((item["storesText"], item["sendsOut"]), (True, False))
+            self.assertLess(len(json.dumps(item).encode()), 32*1024)
+            self.assertEqual([row["part"] for row in item["licences"]].count("code"), 1)
+            for row in item["licences"]:
+                self.assertEqual(set(row), {"part", "name", "licence"})
+                self.assertIn(row["part"], ("code", "library", "embedded", "weights"))
+                # Longer texts are cut there.
+                self.assertTrue(0 < len(row["name"]) <= 80 and 0 < len(row["licence"]) <= 160, row)
+
+    def test_licences_name_only_the_models_that_are_there(self):
+        weights = lambda *models: [row["name"].split()[0] for row in self.said(*models)["kimodo"]["licences"] if row["part"] == "weights"]  # noqa: E731
+        self.assertEqual(weights(), [])
+        self.assertEqual(set(self.said()), {"kimodo"})
+        self.assertEqual(weights("Kimodo-G1-RP-v1"), ["Kimodo", "Meta"])
+        self.assertEqual(weights("Kimodo-G1-RP-v1", "Kimodo-SMPLX-RP-v1"), ["Kimodo", "Kimodo-SMPLX-RP-v1", "Meta"])
+        for row in self.said("Kimodo-G1-RP-v1", "Kimodo-SMPLX-RP-v1")["kimodo"]["licences"]:
+            self.assertEqual("Non-commercial" in row["licence"], "SMPLX" in row["name"])
+
+    def test_nothing_that_runs_opens_a_connection(self):
+        """sendsOut=false stands on this. The setup downloads, but it is no part of the component."""
+        from runtime_payload import RUNTIME
+        here = Path(preflight.__file__).resolve().parent
+        files = [here/name for name in RUNTIME if name.endswith(".py") and name not in ("prepare_runtime.py", "install.py")]
+        files += sorted((here.parent/"motion-reference/ruyi_motion_reference").glob("*.py"))
+        self.assertGreater(len(files), 80)
+        online = {"socket", "ssl", "http", "urllib.request", "ftplib", "smtplib", "requests", "httpx", "aiohttp", "websocket", "websockets", "huggingface_hub"}
+        found = []
+        for path in files:
+            for node in ast.walk(ast.parse(path.read_text("utf8"))):
+                names = [row.name for row in node.names] if isinstance(node, ast.Import) else [node.module, *(f"{node.module}.{row.name}" for row in node.names)] if isinstance(
+                    node, ast.ImportFrom) and node.module else []
+                found += [f"{path.name}: {name}" for name in names if name in online or name.split(".")[0] in online]
+        self.assertEqual(found, [])
 
 
 class EditorTests(unittest.TestCase):

@@ -60,6 +60,8 @@
         },
         "scope": { "const": "masters" },
         "originDigest": { "$ref": "#/$defs/digest" },
+        "request": { "$ref": "#/$defs/digest" },
+        "rules": { "type": "integer", "minimum": 1 },
         "sources": {
           "type": "array",
           "items": {

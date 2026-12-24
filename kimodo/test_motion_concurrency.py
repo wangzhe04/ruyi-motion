@@ -31,7 +31,7 @@ class ConnectionTests(unittest.TestCase):
     def test_waiting_calls_do_not_hold_up_the_connection(self):
         release, answered = threading.Event(), threading.Event()
 
-        def call(name, args):
+        def call(name, args, meta):
             if name == "kimodo_status":
                 self.assertTrue(release.wait(20))
                 return dict(id=args["id"])
@@ -56,7 +56,7 @@ class ConnectionTests(unittest.TestCase):
     def test_one_wait_too_many_is_answered_at_once(self):
         release, over = threading.Event(), []
 
-        def call(name, args):
+        def call(name, args, meta):
             if name == "kimodo_status" and args["wait"]:
                 self.assertTrue(release.wait(20))
             elif name == "kimodo_status":
