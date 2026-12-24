@@ -405,6 +405,43 @@ class HandTests(unittest.TestCase):
             with self.subTest(mode):
                 np.testing.assert_allclose(hips-hips[0], goal, atol=2e-3)
 
+    def test_the_actor_does_not_whirl_round_while_the_body_rolls(self):
+        """Upside down a body faces nowhere. The root went once round the vertical there, up to 160 degrees in a frame."""
+        for lean, turn in ((3, 0), (10, 0), (30, 60), (-8, -40)):
+            tips = ((0, 0, 0, 0), (12, 90, lean, turn*.3), (20, 200, lean, turn*.6), (32, 360, 0, turn))
+            data, _, _ = self.packet(poses=[dict(frame=f, pelvis=dict(position=[0., 1.1, f/40], pitchDegrees=pitch, rollDegrees=roll, yawDegrees=yaw)) for f, pitch, roll, yaw in tips])
+            tracks = ue.solve(data, self.local, self.bind)
+            way = np.degrees(np.unwrap([2*math.atan2(q[2], q[3]) for q in tracks["root"][1]], period=2*math.pi))
+            with self.subTest(lean=lean, turn=turn):
+                self.assertLess(abs(np.diff(way)).max(), 20.)
+                self.assertAlmostEqual(abs(way[-1]-way[0]), abs(turn), delta=2.)
+                # Where the body is does not depend on it.
+                still = ue.solve(dict(data, rootMotion="inPlace"), self.local, self.bind)
+                for frame in (6, 14, 18, 26):
+                    a, b = (play(self.local, t, frame)["head"][1] for t in (tracks, still))
+                    self.assertLess(angle(a, b), .1)
+
+    def test_what_a_hand_holds_goes_along_with_a_root_of_its_own(self):
+        """The root of an Unreal clip walks its whole way on a character of any size. The place of the hand has to walk as far."""
+        data, _, _ = self.packet(**self.held())
+        self.assertGreater(max(data["hands"][0]["weight"]), .99)
+        n, axis = len(data["pelvisCm"]), ue.facing(self.bind)
+        self.assertGreater(abs(ue.proportion(self.bind, dict(zip(data["names"], data["referenceCm"])))-1), .02)
+        for far in (0., 200., 400.):
+            way = [(.3*far*k/(n-1), far*k/(n-1), 0.) for k in range(n)]
+            moved = json.loads(json.dumps(data))
+            moved["pelvisCm"] = [ue.add(p, w) for p, w in zip(moved["pelvisCm"], way)]
+            for row in moved["hands"]:
+                row["goalCm"] = [ue.add(p, w) for p, w in zip(row["goalCm"], way)]
+            moved["rootXYCmYaw"] = [(*ue.apply(axis, w)[:2], 0.) for w in way]
+            tracks, frame = ue.solve(moved, self.local, self.bind), int(np.argmax(moved["hands"][0]["weight"]))
+            frames = [f for f in range(n) if moved["hands"][0]["weight"][f] > .99]
+            seen = [np.subtract(play(self.local, tracks, f)["hand_l"][0], play(self.local, tracks, f)["pelvis"][0]) for f in frames]
+            if not far:
+                want = seen
+            with self.subTest(far=far):
+                np.testing.assert_allclose(seen, want, atol=.05)
+
     def test_every_human_skeleton_is_served(self):
         """Wrist targets of motion_compose, also on the two smaller skeletons, whose joints have other names or are fewer."""
         for n in (22, 30):

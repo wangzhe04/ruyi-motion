@@ -85,7 +85,7 @@ def autodetect(names):
             pair("toes", "foot")
         else:
             pair("foot", "foot")
-            pair("toes", "toes", "toebase", "toe")
+            pair("toes", "toes", "toebase", "toe", "toe0")
     return out
 
 

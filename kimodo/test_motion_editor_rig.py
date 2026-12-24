@@ -201,6 +201,8 @@ class RigTests(unittest.TestCase):
         self.assertEqual(mix["chest"], "Spine2")
         self.assertEqual(mix["spine2"], "Spine1")
         self.assertEqual(mix["rightupperarm"], "upper_arm.R")
+        biped = rig.autodetect(["Bip001 Pelvis", "Bip001 L Thigh", "Bip001 L Calf", "Bip001 L Foot", "Bip001 L Toe0", "Bip001 R Foot", "Bip001 R Toe0"])
+        self.assertEqual([biped.get(role) for role in ("leftfoot", "lefttoes", "righttoes")], ["Bip001 L Foot", "Bip001 L Toe0", "Bip001 R Toe0"])
         smpl = rig.autodetect(["pelvis", "left_collar", "left_shoulder", "left_ankle", "left_foot"])
         self.assertEqual(smpl["leftupperarm"], "left_shoulder")
         self.assertEqual(smpl["leftfoot"], "left_ankle")
