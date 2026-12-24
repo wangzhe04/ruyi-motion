@@ -36,7 +36,7 @@
   "craft": ["additive", "burst", "everyday", "functional", "interaction", "locomotion", "loop", "multi", "transition"]
  },
  "added": {
-  "rlink": {"rules": "New field of the receipt since 2.3: the version of the rules. Ruyi 3.1 and 3.2 skip fields of the receipt that they do not know.", "request": "New field of the receipt since 2.3: the digest of the request. Ruyi 3.1 and 3.2 skip fields of the receipt that they do not know.", "film": "New field of the receipt of motion_follow since 2.3: what the readings say about the film itself. Ruyi 3.1 and 3.2 skip fields of the receipt that they do not know."},
+  "rlink": {"rules": "New field of the receipt since 2.3: the version of the rules. Ruyi 3.1 and 3.2 skip fields of the receipt that they do not know.", "request": "New field of the receipt since 2.3: the digest of the request. Ruyi 3.1 and 3.2 skip fields of the receipt that they do not know.", "findings": "New field of the receipt since 2.3, only for a host that asks for it and never saved. Ruyi 3.1 and 3.2 do not ask.", "film": "New field of the receipt of motion_follow since 2.3: what the readings say about the film itself. Ruyi 3.1 and 3.2 skip fields of the receipt that they do not know."},
   "result": {"motion_follow film": "It stands in the file follow.json and in rlink.film only. The result has no field of this name, which test_motion_follow checks.", "motion_follow rules": "The version of the limits inside of film, in follow.json and rlink.film."}
  },
  "gone": {},
