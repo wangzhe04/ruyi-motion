@@ -98,6 +98,11 @@ class Look:
     def fine(self):
         return not self.overlaps and not self.misses
 
+    def grave(self):
+        """What else fails a take: an arm in the trunk, a hand under the skin, an ankle turned round."""
+        texts = [text for found in (motion_readback.tangled, motion_readback.pressed) for text in found(self.tracks, self.sk, scale=self.size)[0]]
+        return [text for text in texts if text.endswith(motion_readback.FAILS)]
+
 
 # ---------------------------------------------------------------- the pose list as channels
 
@@ -411,8 +416,8 @@ def _held(plain, f, joint):
 def _grasped(request, f, key):
     """The poses in which this hand keeps to one named place around this frame, on its way there too."""
     mine = [pose for pose in request.poses if {"position", "anchor"} & pose.get(key, {}).keys()]
-    k = min((i for i, pose in enumerate(mine) if "anchor" in pose[key] and not pose[key].get("hover")), key=lambda i: abs(mine[i]["frame"]-f), default=None)
-    if k is None:
+    k = min((i for i, pose in enumerate(mine) if not pose[key].get("hover")), key=lambda i: (abs(mine[i]["frame"]-f), "anchor" not in mine[i][key]), default=None)
+    if k is None or "anchor" not in mine[k][key]:
         return []
     a, b, name = k, k+1, mine[k][key]["anchor"]
     while a and mine[a-1][key].get("anchor") == name:
@@ -430,7 +435,7 @@ def grasp(request, f, key):
         return []
     spec, scene = poses[0][key], request.scene
     kit, row = scene.anchors[spec["anchor"]]
-    part, flat, offset = row.get("part"), row.get("grip", "flat") in ("flat", "edge"), np.array(spec.get("offset", (0., 0., 0.)), float)
+    part, flat = row.get("part"), row.get("grip", "flat") in ("flat", "edge")
     base = np.array(kit.place(row["position"]))
     solids = [solid for solid in (Solid(kit.solid(solid)) for solid in kit.solids if solid.get("object") == part) if flat or closes_around(solid)]
     gap = lambda solid, place: float(solid.distance(place[None])[0])  # noqa: E731
@@ -438,19 +443,22 @@ def grasp(request, f, key):
     if solid is None or abs(gap(solid, base)) > PALM:
         return []
     axes = np.array([kit.way(axis) for axis in np.eye(3)])                    # rows: the axes of the kit in the scene
-    slid = offset @ axes
     if flat:
         # Across the way in which the palm presses, or along the thumb where only that is said.
         palm, thumb = motion_kit._palm(row, True), (row.get("thumbs") or [row.get("thumb")])[0]
         ways = [(k, axis) for k, axis in enumerate(axes) if (abs(palm[k]) < .5*np.linalg.norm(palm) if palm else thumb and abs(thumb[k]) > .8*np.linalg.norm(thumb))]
     else:
         ways = [("along", (solid.b-solid.a)/np.linalg.norm(solid.b-solid.a))] if solid.shape in ("capsule", "cylinder") else []
-    here, rows = gap(solid, base), []
+    # All poses of the hold move by as much, so the one with the least room says how far. One that is held off the thing on purpose stays as far off.
+    slid = [np.array(pose[key].get("offset", (0., 0., 0.)), float) @ axes for pose in poses if not pose[key].get("hover")]
+    away, rows = [gap(solid, base+v) for v in slid], []
+    away = [here if abs(here-gap(solid, base)) > SLIPS else gap(solid, base) for here in away]
     for name, way in ways:
         room = []
         for sign in (-1., 1.):
             steps = 0
-            while steps < SLIDES and sign*(slid @ way)+.01*(steps+1) <= .01*SLIDES and all(abs(gap(solid, base+slid+sign*(.01*(steps+1)+more)*way)-here) < SLIPS for more in (0., PALM)):
+            while steps < SLIDES and all(sign*(v @ way)+.01*(steps+1) <= .01*SLIDES and all(abs(gap(solid, base+v+sign*(.01*(steps+1)+more)*way)-here) < SLIPS for more in (0., PALM))
+                                         for v, here in zip(slid, away)):
                 steps += 1
             room.append(.01*steps)
         if sum(room) > .015:
@@ -459,18 +467,26 @@ def grasp(request, f, key):
 
 
 def slide_hold(request, key, name, frame, size):
-    """The hand takes hold this much farther along the thing, in every pose in which it is there. Says whether it had room for that."""
+    """The hand takes hold this much farther along the thing, in every pose in which it is there. Returns the metres that it had room for, 0 for none."""
     for found, way, back, on in grasp(request, frame, key):
-        if found == name:
-            move = float(np.clip(size, -back, on))*way
+        if found == name and abs(far := float(np.clip(size, -back, on))) > .005:
             for pose in _grasped(request, frame, key):
-                pose[key]["offset"] = [round(float(a+b), 4) for a, b in zip(pose[key].get("offset", (0., 0., 0.)), move)]
-            return bool(np.linalg.norm(move) > .005)
-    return False
+                pose[key]["offset"] = [round(float(a+b), 4) for a, b in zip(pose[key].get("offset", (0., 0., 0.)), far*way)]
+            return round(far, 4)
+    return 0.
 
 
 # What a hand that has to stay on a thing can do about its wrist, in this order: another elbow, or a place beside. Degrees and metres.
 TRIES = tuple(("elbow", v) for v in (-20., 20., -40., 40.))+tuple(("hold", v) for v in (.04, -.04, .08, -.08))
+
+
+def one_per_hand(found, plain):
+    """The worst problem of each hand in this moment, of those where it holds something if there are any: on its way there no other grip helps."""
+    rows = {}
+    for row in sorted(found, key=lambda row: (_held(plain, row["frame"], row["part"].split("-")[0]+"-hand"), row["weight"])):
+        if row["part"].endswith(("hand", "arm")):
+            rows[row["part"].split("-")[0]] = row
+    return list(rows.values())
 
 
 def regrip(look, request, found, kind, amount):
@@ -485,7 +501,8 @@ def regrip(look, request, found, kind, amount):
         # Where it has the most room.
         name = max(grasp(request, f, key), key=lambda row: row[2]+row[3], default=(None,))[0]
         channel = ("hold", key, name)
-        if name is None or not slide_hold(request, key, name, f, amount):
+        amount = 0. if name is None else slide_hold(request, key, name, f, amount)
+        if not amount:
             return False
     else:
         poses = [pose for pose in _grasped(request, f, key) or request.poses if {"position", "anchor"} & pose.get(key, {}).keys()

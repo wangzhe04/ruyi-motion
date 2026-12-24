@@ -1,4 +1,5 @@
-"""By which rules a take is made and judged. The numbers are in motion_rules.json, which other programs may read too, and nowhere else.
+"""By which rules a take is made and judged. The numbers are in motion_rules.json, which other programs may read too, and nowhere else, but for
+the findings that are measured by motion_craft.py and say so in the table.
 
 A report is checked by building it again, so a take of an older engine is checked by the rules of that one."""
 from contextlib import contextmanager

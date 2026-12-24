@@ -568,7 +568,8 @@ def pins(name, args, frames):
 
 def fewer(rows, args, tracks, sk):
     """The same pins farther apart, so that the model has room between them: dense where the motion is fast, and rather where something is taken or let go."""
-    touched = [f for c in args.get("contacts", ()) for f in (c["startFrame"], c["endFrame"])]
+    # A contact ends after its last pose, a thing in the hand often with the pose that lets it go.
+    touched = [f for c in (*args.get("contacts", ()), *(hold for thing in args.get("objects", ()) for hold in thing.get("held", ()))) for f in (c["startFrame"], c["endFrame"]-1, c["endFrame"])]
     fast = motion_pins.fast_parts(tracks, list(sk.bone_order_names), args.get("characterScale", 1.)) if rows else ()
     return [dict(row, frames=motion_pins.spread(row["frames"], fast, touched)) for row in rows]
 

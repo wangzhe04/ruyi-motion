@@ -1,4 +1,4 @@
-# 如意 Motion Engine 2.1 动作制作
+# 如意 Motion Engine 2.2 动作制作
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/MOTION_2_EN.md)
 
@@ -779,7 +779,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `reach` 给出受臂长或腿长限制的帧段。任何一段超过 0.02 米，即使没有写目标，`passed` 也是 false，回执的 `limb_reach` 为 `failed`，文件仍会交付。`foot_contacts` 只标记实测着地的脚，以及接触通过、位于地面高度或静止物体上的脚，腾空段内不标记。`minFootHeightMetres` 低于 0 表示穿地，脚尖也算在内（没被踩住的脚把脚跟抬到 60 度、高度仍写 0 时，脚尖会低 0.01 米，按提示抬高即可），`pelvisLoweredMetres` 是为了让支撑脚够到地面而自动降低骨盆的最大量，包括自动脚步自己的起伏（普通走路 0.02 到 0.05 米），上限 0.08 米。写了 `characterScale` 时，这两个数都要乘以它。到了上限腿仍够不到，就记入 `reach`，`passed` 为 false。
 - `placement` 给出第 0 帧角色该站的位置（米）。导入 UE 和按角色骨架授权的 Godot 项目时，动作从角色所在处开始，不带这个起始坐标：有车、门、椅子时，要把角色放到物体坐标系里的这个位置，否则整段会平移，例如坐不到座椅上。导入 Blender 和没有角色骨架授权的 Godot 项目时，起始坐标已经在动画里，角色留在原点即可，不要再加一次。写了 `characterScale` 时，`placement` 是场景里的真实米数，动画文件里存的是除以它之后的参考体型坐标。`motion_editor_import` 的结果只在需要摆放时带 `placement`。带 `yawDegrees` 时还要把角色绕竖直轴转这个角度：有的角色在自己的场景里本来就站歪了，不转的话走得越远偏得越多。起点就在原点时没有这一项。
 - `interaction` 给出分数和最该改的三处，见下文「互动对不对」。
-- 想先看姿势和时间对不对，加 `"draft":true`：只求解一次，4 到 5 秒的片段约 1 到 3 秒，15 秒的整圈约 10 秒。草稿不做避让，也不测量，永远不算通过，没有分数，也不能送进编辑器。满意后去掉 `draft` 再提交同一份请求。`motion_fit` 也有 `draft`，几十秒看完整套动作搬到几款车上的样子。
+- 想先看姿势和时间对不对，加 `"draft":true`：只求解一次，4 到 5 秒的片段约 1 到 3 秒，15 秒的整圈约 10 秒。草稿不做避让，也不测量，永远不算通过，没有分数。它只能用 `kimodo_review` 看、用 `motion_analyze` 分析、用 `motion_fit` 换车，别的工具会拒绝它。满意后去掉 `draft` 再提交同一份请求。`motion_fit` 也有 `draft`，几十秒看完整套动作搬到几款车上的样子。
 - 用 `kimodo_review` 查看：带物件的先传 `views` 或 `problems` 看静帧，再看整片，优先看 `reviewFrames`。全部通过只说明手脚位置正确、身体没有穿过给出的障碍物，不能说明表演自然。
 
 ### 看不到画面时：读 `body` 和 `clearance`
@@ -796,7 +796,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 `result.keys.interaction` 像动画师那样看整段动作，从落盘的文件重新测量，不影响 `passed`。带物件的动作按它循环修改：
 
 - `score` 是 0 到 100 的总分，算法与 2.1.0 相同，新旧动作可以直接比。`scoreV2` 从 2.1.1 起有，另外计入后来新加的检查：手陷进表面，脚滑（`foot_slide`、`foot_skate`），从 2.2.0 起还有骨头绕自身乱转（`bone_spins`）和膝盖拧过头（`joint_kneeTurn`）。`worst`、`counts` 也按它的规则。比较时写明用的是哪一个。`scores` 和 `scoresV2` 按类给分，没有这类内容时为 null：`clearance` 身体与物件，`selfClipping` 身体各部位互相穿过，`grip` 手怎样握，`parts` 门、抽屉等会动的部件，`effort` 发力与起坐，`support` 靠什么支撑，`joints` 关节范围，`flow` 节奏与平滑，`eyes` 视线。
-- 所有判据的数字都在引擎目录的 `motion_rules.json` 里：手能陷多深、关节能弯多少、每种问题从多少算提醒或错误、分数怎么算。求解、`passed`、自动修复和评分都读这一份，`kimodo_info` 的 `rules` 给出它的位置、版本和校验值。别的程序请直接读这个文件，不要照抄数字。报告里的 `result.keys.rules` 是它所依据的版本，版本变了，同一个动作的结论就可能不同。
+- 所有判据的数字都在引擎目录的 `motion_rules.json` 里：手能陷多深、关节能弯多少、每种问题从多少算提醒或错误、分数怎么算。求解、`passed`、自动修复和评分都读这一份；只有由 `motion_analyze` 的 `craft` 测量的几种问题（表里有注明）界线在代码里。`kimodo_info` 的 `rules` 给出它的位置、版本和校验值。别的程序请直接读这个文件，不要照抄数字。报告里的 `result.keys.rules` 是它所依据的版本，版本变了，同一个动作的结论就可能不同。
 - `worst` 是接下来最该改的三条，每条有 `severity`（error、warning、note）、帧段、最严重的一帧、`value` 对 `expected`，以及 `fix`：改哪个姿态的哪个字段、改成多少。`next` 再给最多六条，每条一句。其余用 `motion_analyze` 取。
 - `margins` 是头、腿、躯干离最近物件的空隙，为 0 表示碰到。人过车门上沿时头顶通常留 14 厘米左右。
 - 门这类部件：没有手、身体推着它就不能起动或加速，松手后只能均匀减速，关门边缘速度约 1.0 到 1.2 米每秒，2 米以上算摔门。由弹簧、电机或重力带动的，在 `objects` 该项写 `"mechanism":{"powered":true}`。

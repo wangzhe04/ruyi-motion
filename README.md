@@ -31,7 +31,7 @@
 2. 双击 `Install.cmd`。首次准备约下载 32 GB，建议预留 60 GB。
 3. 重启如意工作台，启用如意动作引擎。
 
-**不带模型的安装**：只用关键姿态做动作、换车、审片和导出时，双击 `Install-Light.cmd`（断网电脑先运行 `Prepare.cmd light`）。约下载 1 GB，装好约 2 GB，不需要显卡。没有一句话生成、评分、时间轴编辑器和读视频，其余功能相同。以后想要这些，在同一目录再运行 `Install.cmd`。
+**不带模型的安装**：只用关键姿态做动作、换车、审片和导出时，双击 `Install-Light.cmd`（断网电脑先运行 `Prepare.cmd light`）。约下载 1 GB，装好约 2 GB，不需要显卡。没有一句话生成、按句子评分（`kimodo_score`）、时间轴编辑器和读视频，其余功能相同。以后想要这些，在同一目录再运行 `Install.cmd`。
 
 要装到断网电脑，先在联网电脑运行 `Prepare.cmd`，再复制 `RuyiMotion` 目录并双击 `Register.cmd`。完整步骤见[安装说明](kimodo/public/README.md)。
 

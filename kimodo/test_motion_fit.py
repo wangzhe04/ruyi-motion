@@ -236,8 +236,9 @@ class GripTests(unittest.TestCase):
         repairs.slide_hold(request, "leftHand", "along", 10, -.04)
         self.assertEqual([pose["leftHand"].get("offset") for pose in request.poses], [[0, 0, -.04]]*2+[None])
 
-    def regripped(self, faults, request=None):
-        """Fitted.regripped with a stand-in for the solver. faults: {frame: which (kind, amount) puts it right}, amounts as the hand has them in the end."""
+    def regripped(self, faults, request=None, grave=()):
+        """Fitted.regripped with a stand-in for the solver. faults: {frame: which (kind, amount) puts it right}, amounts as the hand has them in the end.
+        grave: turns of the elbow with which the arm goes into the ribs."""
         request = request or self.held("sedan", "handle-outside")
         for k, extra in enumerate((60, 70, 80)):
             request.poses.append(dict(copy.deepcopy(request.poses[k]), frame=extra))
@@ -251,7 +252,8 @@ class GripTests(unittest.TestCase):
                 now = pose.get("swivelDegrees", 0.) if right and right[0] == "elbow" else pose.get("offset", [0, 0, 0])[2]
                 if right is None or abs(now-right[1]) > 1e-6:
                     rows.append(dict(part="left-hand", obstacle="door-leaf", depthMetres=.03, startFrame=frame-2, endFrame=frame+2, peakFrame=frame, moveMetres=[0, .03, 0], at=[0, 0, 0]))
-            found = SimpleNamespace(overlaps=rows, misses=[], frames=90, plain=dict(poses=request.poses, contacts=[dict(joint="left-hand", startFrame=0, endFrame=90)]))
+            found = SimpleNamespace(overlaps=rows, misses=[], frames=90, plain=dict(poses=request.poses, contacts=[dict(joint="left-hand", startFrame=0, endFrame=90)]),
+                                    grave=lambda: [row for pose in request.poses for row in grave if pose["leftHand"].get("swivelDegrees") == row])
             found.score = sum(4.+100.*row["depthMetres"] for row in rows)
             return found
         fit = object.__new__(fits.Fitted)
@@ -278,6 +280,86 @@ class GripTests(unittest.TestCase):
         _, kept, _, _ = self.regripped({10: ("hold", .04)})
         fit.request = kept
         self.assertEqual(fit.changes(), ["takes hold with the left hand 0.04 m farther along it at frame 10"])
+
+    def test_a_new_grip_that_fails_the_take_in_another_way_is_none(self):
+        best, kept, _, request = self.regripped({10: ("elbow", -20.)}, grave=(-20.,))
+        self.assertGreater(best.score, 0)
+        self.assertIs(kept, request)
+
+    def test_the_hand_that_holds_is_asked_and_not_the_one_on_its_way(self):
+        plain = dict(poses=[], contacts=[dict(joint="left-hand", startFrame=40, endFrame=61)])
+        row = lambda part, frame, weight: dict(part=part, frame=frame, weight=weight)  # noqa: E731
+        found = [row("left-hand", 36, 9.), row("left-leg", 40, 20.), row("left-hand", 42, 2.), row("left-arm", 46, 3.), row("right-hand", 44, 1.)]
+        self.assertEqual({r["part"]: r["frame"] for r in repairs.one_per_hand(found, plain)}, {"left-arm": 46, "right-hand": 44})
+
+    def test_the_pose_with_the_least_room_counts_for_the_whole_hold(self):
+        request = self.held("sedan", "door-panel")
+        free = {name: (back, on) for name, _, back, on in repairs.grasp(request, 10, "leftHand")}
+        request.poses[2]["leftHand"]["offset"] = [0., 0., .10]
+        self.assertGreater(free[2][1], .05)
+        tight = {name: (back, on) for name, _, back, on in repairs.grasp(request, 10, "leftHand")}
+        self.assertLessEqual(tight[2][1], .021)
+        repairs.slide_hold(request, "leftHand", 2, 10, .08)
+        self.assertAlmostEqual(max(pose["leftHand"].get("offset", [0, 0, 0])[2] for pose in request.poses), .12, delta=.0101)
+
+    def test_a_hand_held_by_numbers_is_not_taken_for_the_one_on_the_handle(self):
+        request = self.held("sedan", "handle-outside")
+        request.poses.extend(dict(frame=f, leftHand=dict(position=[.9, .8, .4])) for f in (100, 110, 120))
+        self.assertEqual(repairs.grasp(request, 110, "leftHand"), [])
+        look = SimpleNamespace(plain=dict(poses=[], contacts=[dict(joint="left-hand", startFrame=100, endFrame=121)]))
+        problem = dict(part="left-hand", frame=110, span=(108, 112))
+        self.assertFalse(repairs.regrip(look, request, problem, "hold", .04))
+        self.assertTrue(repairs.regrip(look, request, problem, "elbow", 20.))
+        self.assertEqual([pose["leftHand"].get("swivelDegrees") for pose in request.poses], [None]*3+[20.]*3)
+
+    def test_the_report_says_how_far_the_hand_went_and_not_how_far_it_wanted(self):
+        request = self.held("sedan", "handle-outside")
+        look = SimpleNamespace(plain=dict(poses=[], contacts=[dict(joint="left-hand", startFrame=0, endFrame=21)]))
+        self.assertTrue(repairs.regrip(look, request, dict(part="left-hand", frame=10, span=(8, 12)), "hold", .08))
+        self.assertEqual(list(request.total.values()), [request.poses[0]["leftHand"]["offset"][2]])
+        self.assertLess(request.poses[0]["leftHand"]["offset"][2], .06)
+
+
+class DraftTests(unittest.TestCase):
+    """A draft may be looked at. Nothing that comes out of it may pass for a take."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        for name, draft in (("a"*32, True), ("b"*32, False)):
+            for folder in (self.home/"jobs"/name, self.home/"jobs"/name/"01"):
+                folder.mkdir(parents=True)
+                np.savez(folder/"motion.npz", posed_joints=np.zeros((30, 77, 3)))
+                plugin.save(folder/"request.json", dict(name="motion_keyframe", args=dict(sitting(), **({"draft": True} if draft else {}))))
+        for module in (plugin, engine):
+            self.enterContext(patch.object(module, "HOME", self.home))
+
+    def test_every_tool_that_makes_something_of_a_take_refuses_a_draft(self):
+        for name in ("a"*32, "b"*32):
+            for path in (f"jobs/{name}/motion.npz", f"jobs/{name}/01/motion.npz"):
+                for tool, args in dict(motion_compose=dict(clips=[dict(source="inbox/x.npz"), dict(source=path)]), motion_loop=dict(source=path), motion_perform=dict(source=path), kimodo_convert=dict(source=path, to="glb"),
+                                       motion_audition=dict(motions=["inbox/x.npz", path]), motion_keyframe=dict(base=dict(source=path), poses=[dict(frame=0)]), motion_editor_import=dict(source=path, project="p"),
+                                       motion_scene=dict(performers=dict(a=dict(source=path), b=dict(poses=[dict(frame=0)]))), kimodo_generate=dict(segments=[], pins=[dict(source=path, type="fullbody", frames=[0])])).items():
+                    with self.subTest(tool=tool, path=path):
+                        if name[0] == "a":
+                            with self.assertRaisesRegex(ValueError, "is a draft: solved once and not checked"):
+                                link.refuse_drafts(tool, args, self.home)
+                        else:
+                            link.refuse_drafts(tool, args, self.home)
+                for tool in ("kimodo_review", "motion_analyze", "motion_fit"):
+                    link.refuse_drafts(tool, dict(source=path), self.home)
+
+    def test_the_door_is_shut_at_admission(self):
+        with patch.object(plugin.subprocess, "Popen") as spawn, self.assertRaisesRegex(ValueError, "is a draft"):
+            plugin.call("motion_compose", dict(clips=[dict(source="jobs/"+"a"*32+"/motion.npz")]))
+        spawn.assert_not_called()
+
+    def test_a_fit_takes_the_poses_of_a_draft_and_makes_whole_takes(self):
+        for args in (dict(source="jobs/"+"a"*32+"/motion.npz"), dict(request=dict(sitting(), draft=True))):
+            (_, request, _), = motion_fit.told(args, plugin.read, self.home)
+            self.assertNotIn("draft", request)
+            self.assertEqual(len(request["poses"]), 4)
 
 
 class JobTests(unittest.TestCase):

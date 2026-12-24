@@ -597,7 +597,7 @@ def _method(args, poses, gaps, models=True):
 
 def _pinned(args, poses):
     """Which of these poses to pin if a model fills in the rest. Where the action is fast nobody has measured yet, so it is guessed from the plan: a blow, a flight,
-    a run, or a hand or the hips that go far in little time."""
+    a run, or a hand or foot that goes far or hips that turn far in little time."""
     frames = [p["frame"] for p in poses]
     if len(frames) < 3 or frames[-1]-frames[0] < 30:
         return {}
@@ -606,8 +606,9 @@ def _pinned(args, poses):
         span, limbs = b["frame"]-a["frame"], ("leftHand", "rightHand", "leftFoot", "rightFoot")
         places = [(_numbers(x.get("position") if isinstance(x, dict) else x), _numbers(y.get("position") if isinstance(y, dict) else y)) for x, y in (
             (a.get(key), b.get(key)) for key in limbs) if (x or {}).get("space", "world") == (y or {}).get("space", "world")] if span else []
-        quick = any(x and y and math.dist(x, y)*FPS/span > motion_pins.PACE for x, y in places)
-        if quick or not a["support"] or a.get("move") in ("jump", "fall") or "hit" in b:
+        way = [pose.get("yawDegrees") for pose in (a, b)]
+        quick = any(x and y and math.dist(x, y)*FPS/span > motion_pins.PACE for x, y in places) or span and None not in way and abs(way[1]-way[0])*FPS/span > motion_pins.SPIN
+        if quick or not a["support"] or a.get("move") in ("jump", "fall", "run") or "hit" in b:
             fast.append((a["frame"], b["frame"]))
     keep = [b["frame"] for a, b in zip(poses, poses[1:]) if _sets(a) != _sets(b)]
     chosen = motion_pins.spread(frames, fast, keep)

@@ -235,9 +235,13 @@ class Short:
         """The engine's own words about a request that its contract does not allow, and where to read on. None if it was about something else."""
         from jsonschema import ValidationError
         broken = exc if isinstance(exc, ValidationError) else exc.__context__
-        if not isinstance(broken, ValidationError):
-            return None
         text = str(exc)
+        if not isinstance(broken, ValidationError):
+            # A rule that no schema can say begins with the field that it is about. Anything else, like a missing file, has nothing to do with the contract.
+            word = re.match(r"[A-Za-z]\w*", text)
+            if type(exc) is not ValueError or name not in self.tools or not word or word[0] not in self.rules(name).get("properties", {}):
+                return None
+            return text[:700].rstrip(". ")+f". See {ASK} {json.dumps(dict(tool=name, fields=[word[0]]))}."
         if exc is broken:
             where = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in exc.absolute_path).lstrip(".") or "request"
             text = f"{where}: {exc.message[:300]}"
@@ -246,6 +250,8 @@ class Short:
                 if len(rule) > 500:                    # a whole field list: only what was broken in it
                     rule = json.dumps({exc.validator: exc.validator_value}, ensure_ascii=False)
                 text += f". The rule: {rule if len(rule) <= 500 else rule[:500]+' (cut)'}"
+        if name == "motion_fit" and text.startswith("request."):
+            name = "motion_keyframe"                   # motion_fit only says that it is a whole request of that tool.
         return text[:700].rstrip(". ")+f". See {ASK} {json.dumps(dict(tool=name, **self.path(name, broken)))}."
 
     def path(self, name, error):

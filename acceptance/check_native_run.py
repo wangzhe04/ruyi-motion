@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -14,23 +15,13 @@ from check_asset_run import read, require, sha
 
 
 def check_blender(output, asset, names, expected):
-    import bpy
-    status = bpy.ops.wm.open_mainfile(filepath=str(output), load_ui=False, use_scripts=False)
-    scene = bpy.context.scene
-    require("FINISHED" in status and (scene.frame_start, scene.frame_end) == (1, 61)
-            and scene.render.fps / scene.render.fps_base == 30, "Wrong scene range or rate")
-    require("Actor" in scene.objects and {"Raise", "Lower"} <= set(bpy.data.actions.keys()), "Original contents missing")
-    rig = scene.objects[asset]
-    require(len(rig.pose.bones) == 77 and tuple(rig.animation_data.action.frame_range) == (1, 61), "Wrong action")
-    peak = 0.
-    for i, row in enumerate(expected):
-        scene.frame_set(i+1)
-        xyz = np.array([tuple(rig.matrix_world @ rig.pose.bones[n].head) for n in names])
-        error = float(np.linalg.norm(xyz-row[:, [0, 2, 1]]*[1, -1, 1], axis=1).max())
-        require(error <= .0002, "Native Blender pose mismatch")
-        peak = max(peak, error)
-    return dict(maxPositionErrorMetres=peak, framesChecked=61, originalActions=["Raise", "Lower"],
-                newAction=rig.animation_data.action.name)
+    """bpy is GPL, so it is asked in a process of its own."""
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "ask.json").write_text(json.dumps(dict(output=str(output), asset=asset, names=names)), "utf8")
+        np.save(folder / "poses.npy", np.asarray(expected))
+        subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(Path(__file__).with_name("native_blender.py")), tmp], check=True)
+        return read(folder / "told.json")
 
 
 def check_ue(project, editor, package, source, receipt):

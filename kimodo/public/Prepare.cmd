@@ -1,8 +1,5 @@
 @echo off
 setlocal
-cd /d "%~dp0" 2>nul || goto network
-chcp 65001 >nul
-if not exist "tools\uv.exe" goto unpack
 set "REGISTER="
 set "LIGHT="
 set "LOGIN="
@@ -13,6 +10,9 @@ for %%A in (%*) do (
     if /I "%%~A"=="login" set "LOGIN=login"
     if /I "%%~A"=="unattended" set "QUIET=unattended"
 )
+cd /d "%~dp0" 2>nul || goto network
+chcp 65001 >nul
+if not exist "tools\uv.exe" goto unpack
 echo Ruyi Motion Engine 2.2 - online preparation for Windows x64
 echo Read README.md and RuyiMotion\NOTICE.md before use.
 if defined LIGHT echo Keep this window open. Without models, the first download needs about 1 GB.
@@ -44,17 +44,17 @@ if not defined REGISTER echo To install here, run RuyiMotion\Register.cmd.
 if not defined QUIET pause
 exit /b 0
 :fail
-echo Preparation failed. Check the message above, then run this file again to resume.
+echo Preparation failed. The message above says why. After a lost connection run this file again: it goes on where it stopped.
 if not defined QUIET pause
 exit /b 1
 :unpack
 echo 请先把整个 ZIP 完整解压出来，再运行解压后的这个文件。
 echo Extract the whole ZIP first, then run this file in the extracted folder.
-if /I not "%~1"=="unattended" pause
+if not defined QUIET pause
 exit /b 1
 :network
 chcp 65001 >nul
 echo 不能在网络路径里运行。请把整个文件夹复制到本机硬盘，例如 D:\RM，再运行一次。
 echo This cannot run from a network path. Copy the whole folder to a drive of this computer, such as D:\RM, and run this again.
-if /I not "%~1"=="unattended" pause
+if not defined QUIET pause
 exit /b 1

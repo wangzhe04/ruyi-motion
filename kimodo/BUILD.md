@@ -60,7 +60,7 @@ uv pip install @opt 'torch==2.9.1+cu128' --index-url https://download.pytorch.or
 $whl = Get-ChildItem wheels/*.whl | ForEach-Object { $_.FullName }
 uv pip install @opt $whl ./soma "$src/../motion-reference"
 Copy-Item 'C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT/*.dll' runtime
-Copy-Item "$src/*.py","$src/models.json" .
+Copy-Item "$src/*.py","$src/*.json" .
 python prepare_runtime.py
 hf auth login
 hf download nvidia/Kimodo-SMPLX-RP-v1 --revision 1419ba56b734c48bbafb41fefa84088ca94583b5 --local-dir gated

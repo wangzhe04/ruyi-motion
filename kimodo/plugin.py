@@ -28,6 +28,8 @@ HOME = (BASE / "studio").resolve()
 HUB = BASE / "models/hub"
 LOCK = json.loads((BASE / "models.json").read_text("utf8"))
 MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
+WITHOUT = ("This is the installation without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries work. "
+           "For motion from a sentence, its scores and for reading films run Install.cmd of the public package.")
 DEFAULT = "Kimodo-SOMA-RP-v1.2"
 VERSION = "2.2.0"
 TOOLS = {}
@@ -184,7 +186,7 @@ tool("kimodo_info", "Start here. Find live tools by task in rlink.agent.routes, 
 tool("kimodo_generate", "Create local 3D motion. One English prompt per segment. "
      "Returns a job id. Poll kimodo_status. NPZ + demo examples + skeleton-specific export. "
      "Use pins to preserve key poses or hands/feet from previous NPZ. 30 fps, metres, Y up.", {
-         "model": enum(*(MODELS or [DEFAULT])),
+         "model": enum(*MODELS) if MODELS else dict(type="string", description="None is installed here."),
          "device": enum("auto", "cuda", "cpu"),
          "segments": array(dict(type="object", properties={
              "text": dict(type="string", maxLength=512, description="English. Empty for constraints only."),
@@ -483,7 +485,7 @@ def info():
     if rlink.ASSETS:
         from motion_asset_access import registered
         sequences = registered()
-    return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), **({} if MODELS else {"installation": "without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries, no motion from a sentence"}), default=DEFAULT,
+    return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), **({} if MODELS else {"installation": "without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries. No kimodo_generate, no kimodo_score, no film as source of kimodo_review"}), default=DEFAULT,
                 rlink=rlink.capabilities(), rules=motion_rules.told(), compute=compute.snapshot(), assetSequences=sequences,
                 editor=str(BASE / "Editor.cmd"), smplxUse="Internal non-commercial research only",
                 ruyiLibrary=str(HOME / "motions"),
@@ -784,8 +786,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
             raise ValueError("reviewCandidate requires review=true and a requested sample index")
         if args.get("model", DEFAULT) not in ready_models():
             raise ValueError(f"The model {args.get('model', DEFAULT)} is not installed. "+(
-                "This is the installation without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries work. For motion from a sentence run Install.cmd of the public package."
-                if not MODELS else f"Installed are {', '.join(ready_models()) or 'none'}. Run Prepare.cmd of the public package again."))
+                WITHOUT if not MODELS else f"Installed are {', '.join(ready_models()) or 'none'}. Run Prepare.cmd of the public package again."))
         mode = args.get("guidance")
         if len(args.get("weights", [])) != {"regular": 1, "separated": 2}.get(mode, 0):
             raise ValueError("regular needs one weight, separated needs two, otherwise omit weights")
@@ -819,6 +820,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         if "verifyOnlyId" in args and not rlink.capabilities()["capabilities"]["editorVerifyOnly"]:
             raise ValueError("This editor cannot perform verification-only recovery")
         from motion_editor import authorize, check_companions
+        rlink.refuse_drafts(name, args, HOME)                  # Before anybody is told to make the files for the editor out of it.
         check_companions(args, authorize(args, expected, HOME))
     elif name == "motion_editor_playback":
         if not rlink.capabilities()["capabilities"]["editorPlayback"]:
@@ -826,6 +828,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         from motion_editor import authorize_playback
         authorize_playback(args, expected, HOME)
     elif name in ("kimodo_score", "motion_audition"):
+        if name == "kimodo_score" and not MODELS:
+            raise ValueError("kimodo_score compares motions with a sentence, and the model for that is not installed. "+WITHOUT)
         for path in args["motions"]:
             source(path, {".npz"})
         if name == "motion_audition":
@@ -901,6 +905,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         raise ValueError("others belongs to viewOnly=true of kimodo_review and to glb of kimodo_convert, clips and clipName to glb alone. A film shows one person.")
     elif name == "kimodo_review":
         path = source(args["source"], {".json", ".npz", ".mp4", ".webm"}, 128)
+        if path.suffix.lower() in (".mp4", ".webm") and not MODELS:
+            raise ValueError("The component that reads a film is not installed. "+WITHOUT)
         motion_views.validate(args, path.suffix.lower())
         report = path.parent / "report.json"
         if path.name == "motion.npz" and args.get("start") and report.is_file():
@@ -919,6 +925,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         source(args["source"], {".npz", ".bvh", ".csv"})
     if job.parent.resolve() != HOME.resolve() / "jobs":
         raise ValueError("Invalid job directory")
+    rlink.refuse_drafts(name, args, HOME)
     rlink.verify_inputs(args, expected, source)
     job.mkdir(exist_ok=never_started(job))
     if job.resolve() != HOME.resolve() / "jobs" / job.name:

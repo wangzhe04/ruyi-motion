@@ -9,7 +9,7 @@ import motion_fit
 import motion_keys
 import motion_kit
 from motion_fit import LIMBS
-from motion_fit_repair import TASTES, TRIES, Look, Request, pain, regrip, repair, scenes
+from motion_fit_repair import TASTES, TRIES, Look, Request, one_per_hand, pain, regrip, repair, scenes
 
 # ---------------------------------------------------------------- timing
 
@@ -132,7 +132,7 @@ class Fitted:
         chosen, known = [(pain(best, a, b), None) for _, a, b in moments], (None, None)
         for wish in TRIES:
             trial = copy.deepcopy(kept)
-            tried = [least > 0. and any([regrip(best, trial, row, *wish) for row in one_per_hand(found)]) for (found, _, _), (least, _) in zip(moments, chosen)]
+            tried = [least > 0. and any([regrip(best, trial, row, *wish) for row in one_per_hand(found, best.plain)]) for (found, _, _), (least, _) in zip(moments, chosen)]
             if not any(tried):
                 continue
             self.progress(f"another grip for {sum(tried)} moments")
@@ -145,10 +145,11 @@ class Fitted:
                 break
         trial = copy.deepcopy(kept)
         for (found, _, _), (_, wish) in zip(moments, chosen):
-            for row in one_per_hand(found) if wish else ():
+            for row in one_per_hand(found, best.plain) if wish else ():
                 regrip(best, trial, row, *wish)
         now = None if not any(wish for _, wish in chosen) else known[1] if trial.args == known[0] else self.solved(trial)
-        if now is None or now.score >= best.score-.05:
+        # An elbow that goes into the ribs for it fails the take all the same, and nobody would try another variant any more.
+        if now is None or now.score >= best.score-.05 or len(now.grave()) > len(best.grave()):
             return best, kept
         self.scores.append(round(now.score, 2))
         return now, trial
@@ -251,11 +252,6 @@ class Fitted:
         for row in look.misses[:2]:
             rows.append(f"the {row['limb'].replace('-', ' ')} stays {row['miss']:.2f} m short of its place at frame {row['frame']}")
         return "; ".join(rows)
-
-
-def one_per_hand(found):
-    """The worst problem of each hand in this moment."""
-    return list({row["part"].split("-")[0]: row for row in reversed(found)}.values())
 
 
 def request_items(request):

@@ -1332,7 +1332,6 @@ _TRY = dict(moves_in_lockstep="Let the hips lead by 2 to 4 frames, then chest, t
             constant_speed_move="Leave ease linear out there, or add a pose near the end so that it slows into its place.",
             ruler_straight_path="Add one pose half way with the hand 2 to 4 cm off the line.",
             mirrored_arms="Let one hand lead by 3 to 5 frames and give the elbows different heights.")
-WHIP = 25.                                     # degrees that an arm may flick in the last frames of a blow
 _WORDS = dict(moves_in_lockstep="{n} joints start, peak and arrive within {value:.0f} ms of each other. It reads as one pose turning into the next.",
               mirrored_arms="Both arms do the same thing at the same time ({value:.0%} of the movement).")
 
@@ -1354,7 +1353,7 @@ def flow(scene, request):
             continue                                   # Joints, legs and balance have checks of their own here.
         a, c = note["frames"]
         part = (note.get("parts") or [""])[0]
-        if (kind == "pose_jump" or kind == "single_frame_pop" and note["value"] < WHIP) and part.endswith("arm") and any(
+        if (kind == "pose_jump" or kind == "single_frame_pop" and note["value"] < FINDINGS["single_frame_pop"].inBlow) and part.endswith("arm") and any(
                 a < h["frame"]+h["pause"]+3 and c > h["frame"]-3 for h in blows):
             continue                                   # A blow that was asked for ends in one frame, and the wrist swings about a palm that turns so fast.
         busy = sum(max(0, min(c, e)-max(a, s)) for s, e in both+holds) > .4*(c-a)

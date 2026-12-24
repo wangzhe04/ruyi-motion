@@ -12,7 +12,7 @@ The public ZIP contains no weights. The setup downloads models and runtimes from
 
 If you have a 1.x project, keep its working folder. Try your workflow and your files in a new folder before you change the registration.
 
-**Installation without models**: if you only make motion from key poses, fit it, review it and export it, run `Install-Light.cmd` (for a PC without a network run `Prepare.cmd light` first). It downloads about 1 GB, takes about 2 GB and needs no graphics card. Motion from a sentence, scoring, the timeline editor and reading videos are missing, everything else is the same. To add them later, run `Install.cmd` in the same folder.
+**Installation without models**: if you only make motion from key poses, fit it, review it and export it, run `Install-Light.cmd` (for a PC without a network run `Prepare.cmd light` first). It downloads about 1 GB, takes about 2 GB and needs no graphics card. Motion from a sentence, scores against a sentence (`kimodo_score`), the timeline editor and reading videos are missing, everything else is the same. To add them later, run `Install.cmd` in the same folder.
 
 ## Install on a PC without internet access
 

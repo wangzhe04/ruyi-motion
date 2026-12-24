@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -258,6 +259,22 @@ def asked(args):
     """The digest of a request as its caller wrote it, before the engine worked anything out."""
     plain = {k: v for k, v in args.items() if k not in ("idempotencyKey", "priority")}
     return hashlib.sha256(json.dumps(dict(plain, expectedSources=plain.get("expectedSources") or {}), sort_keys=True).encode()).hexdigest()
+
+
+# What may read a draft: whatever only looks at it, and the fit, which takes its request and not its frames.
+LOOKING = ("kimodo_review", "motion_analyze", "motion_fit")
+
+
+def refuse_drafts(name, args, home):
+    """A draft was solved once and never checked. Whatever is made of it would no longer say so."""
+    for path in () if name in LOOKING else sources(args):
+        request = (home/path).with_name("request.json")
+        if not re.fullmatch(r"jobs/[a-f0-9]{32}/(?:[0-9]{2}/)?motion\.npz", path) or not request.is_file():
+            continue
+        made = json.loads(request.read_text("utf8"))
+        if made.get("name") == "motion_keyframe" and made.get("args", {}).get("draft"):
+            raise ValueError(f"{path} is a draft: solved once and not checked. kimodo_review and motion_analyze show it, motion_fit takes its poses to other kits. "
+                             "For anything else send its request again without draft and use that take.")
 
 
 def verify_inputs(args, expected, source):

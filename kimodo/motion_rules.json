@@ -1,7 +1,7 @@
 {
 "schema": "ruyi.motion.rules.v1",
 "version": 3,
-"about": "Every number by which this engine judges a motion. The solver aims by it, `passed` goes by it, the repair works until it holds, and the scores count by it. Other programs may read this file instead of copying numbers. Lengths are metres of a body of the reference size (characterScale 1) unless a row says otherwise. `version` goes up whenever a take could be judged differently; a report names the version it was written by in keys.rules, and reports without that are version 2 if they have scoreV2 and 1 if not.",
+"about": "Every number by which this engine judges a motion. The solver aims by it, `passed` goes by it, the repair works until it holds, and the scores count by it. Other programs may read this file instead of copying numbers. The findings that say so here have their limits in motion_craft.py. Lengths are metres of a body of the reference size (characterScale 1) unless a row says otherwise. `version` goes up whenever a take could be judged differently; a report names the version it was written by in keys.rules, and reports without that are version 2 if they have scoreV2 and 1 if not.",
 "versions": {
  "1": "Engines up to 2.1.0. A hand has 5 cm of room in everything. The field `score` of every engine still goes by this version, so that old and new takes compare.",
  "2": "Since 2.1.1. A hand on a surface has 2.2 cm, the whole wrist has a limit, and feet that slide count. `passed` and the field `scoreV2` go by the version of the report, `score` never does.",
@@ -128,7 +128,7 @@
  "joint_*": {"category": "joints", "unit": "degrees", "note": {"frames": 36}, "warning": {"beyond": 2, "frames": 3}, "error": {"beyond": 18, "frames": 5}, "means": "A region of `joints` stays beyond easy for so long, or goes beyond its limit by so much for so long."},
 
  "pose_jump": {"category": "flow", "unit": "cm", "expected": [0, 8], "error": 0.08, "calm": 0.4, "dash": 0.15, "rushed": 5, "still": 0.12, "means": "A hand, a foot or the head that is somewhere else after a frame: error metres in one step, with less than calm of it in the steps beside. dash metres a step for up to `rushed` frames from rest (still) to rest."},
- "single_frame_pop": {"category": "flow", "unit": "degrees", "note": 0, "warning": 8, "error": 14, "errorLeg": 20, "means": "A joint that turns out and back, or jumps, in one frame."},
+ "single_frame_pop": {"category": "flow", "unit": "degrees", "note": 0, "warning": 8, "error": 14, "errorLeg": 20, "inBlow": 25, "means": "A joint that turns out and back, or jumps, in one frame. An arm may flick by inBlow in the last frames of a blow that was asked for."},
  "bone_spins": {"since": 3, "category": "flow", "unit": "degrees", "expected": [0, 15], "warning": 20, "error": 45, "frames": 6, "window": 9, "means": "An upper arm, a forearm, a thigh or a shin turns about itself so far in one frame while the bone after it does not come along, and back within `window` frames. Every joint stays in its place, so only a skin shows it. An error from `error` degrees, or when it happens in so many frames."},
  "frozen_part": {"category": "flow", "unit": "s", "expected": [0, 0.7], "note": 24, "warning": 45, "means": "Frames in which a part stays stiff while the rest of the body moves."},
  "arm_behind": {"category": "flow", "unit": "s", "expected": [0, 0.5], "warning": 22, "means": "Frames in which an arm with nothing to do stays bent behind the trunk."},

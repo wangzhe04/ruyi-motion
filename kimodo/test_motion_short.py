@@ -111,6 +111,12 @@ class ShortList(unittest.TestCase):
                 self.assertIn(text, said)
                 self.assertTrue(said.endswith(f"See motion_contract {json.dumps(dict(tool=name, **(dict(fields=[field]) if field else {})))}."), said)
         self.assertIsNone(SHORT.refused("motion_keyframe", ValueError("There is no file inbox/a.npz")))
+        # What no schema can say begins with its field.
+        self.assertIn('See motion_contract {"tool": "motion_keyframe", "fields": ["offsets"]}.', SHORT.refused("motion_keyframe", ValueError("offsets names the same part twice.")))
+        # A whole request inside another one has its contract at the tool that it belongs to.
+        with self.assertRaises(ValueError) as caught:
+            plugin.call("motion_fit", dict(request=dict(poses=[dict(frame=0, leftHand=dict(positoin=[0, 1, 0]))]), kits=[dict(preset="suv")]))
+        self.assertIn('See motion_contract {"tool": "motion_keyframe", "fields": ["poses.leftHand"]}.', SHORT.refused("motion_fit", caught.exception))
 
 
 class Server(unittest.TestCase):

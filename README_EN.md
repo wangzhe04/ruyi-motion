@@ -29,7 +29,7 @@ It is an optional component of [Ruyi Workbench](https://github.com/wangzhe04/ruy
 2. Double-click `Install.cmd`. The first setup downloads about 32 GB. Keep 60 GB free.
 3. Restart Ruyi Workbench and enable Ruyi Motion Engine.
 
-**Installation without models**: if you only make motion from key poses, fit it, review it and export it, run `Install-Light.cmd` (for a PC without a network run `Prepare.cmd light` first). It downloads about 1 GB, takes about 2 GB and needs no graphics card. Motion from a sentence, scoring, the timeline editor and reading videos are missing, everything else is the same. To add them later, run `Install.cmd` in the same folder.
+**Installation without models**: if you only make motion from key poses, fit it, review it and export it, run `Install-Light.cmd` (for a PC without a network run `Prepare.cmd light` first). It downloads about 1 GB, takes about 2 GB and needs no graphics card. Motion from a sentence, scores against a sentence (`kimodo_score`), the timeline editor and reading videos are missing, everything else is the same. To add them later, run `Install.cmd` in the same folder.
 
 To install on a PC without internet access, run `Prepare.cmd` on a connected PC, copy the `RuyiMotion` folder over, and double-click `Register.cmd`. See the [installation guide](kimodo/public/README_EN.md) for all steps.
 

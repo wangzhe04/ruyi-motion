@@ -81,10 +81,13 @@ def selfcheck():
 
 def without_models():
     """The installation for people who only solve and export: everything that a job of theirs loads has to be there."""
+    import bvhio  # noqa: F401 - this one, glm and SpatialTransform write BVH
     import cv2  # noqa: F401
+    import glm  # noqa: F401
     import imageio_ffmpeg
     import jsonschema
     import scipy  # noqa: F401
+    import SpatialTransform  # noqa: F401
     import torch  # noqa: F401
     import compose  # noqa: F401
     import motion_correction  # noqa: F401 - native module smoke test

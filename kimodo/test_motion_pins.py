@@ -4,6 +4,7 @@ from unittest import mock
 
 import numpy as np
 
+import motion_keys
 import motion_pins as pins
 import motion_plan
 import plugin
@@ -79,6 +80,22 @@ class Plan(unittest.TestCase):
         frames = motion_plan.plan(dict(poses=poses))["method"]["pins"]["frames"]
         self.assertLessEqual({40, 45, 50, 55, 60}, set(frames))
         self.assertLess(len([f for f in frames if f < 40]), 4)
+
+    def test_a_run_and_hips_that_turn_quickly_get_more_pins_too(self):
+        def frames(change):
+            poses = [pose(f, f"at {f}", GROUND, pelvis=dict(position=[0, 1, 0], yawDegrees=0)) for f in range(0, 101, 5)]
+            change(poses)
+            return motion_plan.plan(dict(poses=poses))["method"]["pins"]["frames"]
+        self.assertFalse({45, 55} & set(frames(lambda poses: None)))
+        self.assertLessEqual({45, 50, 55}, set(frames(lambda poses: [row.update(move="run") for row in poses if 40 <= row["frame"] < 60])))
+        self.assertLessEqual({45, 50, 55}, set(frames(lambda poses: [row["pelvis"].update(yawDegrees=45*min(4, max(0, (row["frame"]-40)//5))) for row in poses])))
+
+    def test_the_pose_that_lets_go_is_preferred(self):
+        rows = [dict(source="x", frames=[0, 20, 40, 60, 65, 90])]
+        with mock.patch.object(pins, "fast_parts", return_value=[]):
+            for args in (dict(contacts=[dict(joint="left-hand", startFrame=40, endFrame=61)]), dict(objects=[dict(name="cup", held=[dict(joint="left-hand", startFrame=40, endFrame=60)]), dict(name="box")])):
+                self.assertEqual(motion_keys.fewer(rows, args, {}, SK)[0]["frames"], [0, 20, 40, 60, 90])
+            self.assertEqual(motion_keys.fewer(rows, {}, {}, SK)[0]["frames"], [0, 20, 40, 65, 90])
 
 
 if __name__ == "__main__":
