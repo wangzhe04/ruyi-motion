@@ -297,6 +297,40 @@ class GeometryTests(KeyTests):
         self.assertEqual(now["interaction"]["score"], old["keys"]["interaction"]["score"])
         self.assertGreaterEqual(len(now["clearance"]), len(old["keys"]["clearance"]))
 
+    def test_a_hand_turns_over_calmly_around_a_pose_without_a_palm(self):
+        """Nobody asks for a palm in the pose between. It used to change over halfway between the others, where one of them was still asked for."""
+        at, hand = [.28, 1.15, .38], SK.bone_order_names.index("LeftHand")
+        for middle, end, most in ((10, 60, 16.), (10, 100, 16.), (20, 100, 9.), (30, 60, 9.)):
+            _, _, tracks = self.author(frames=end+1, layers=dict(alive=0), poses=[dict(frame=0, leftHand=dict(position=at, palm=[0, -1, 0])), dict(frame=middle, leftHand=dict(position=at)),
+                                                                                  dict(frame=end, leftHand=dict(position=at, palm=[0, 1, 0]))])
+            with self.subTest(middle=middle, end=end):
+                self.assertLess(rotation_steps(tracks["global_rot_mats"][:, hand:hand+1]).max(), most)
+
+    def test_toes_that_the_clip_has_bent_are_not_bent_again(self):
+        toe, foot = (SK.bone_order_names.index(name) for name in ("LeftToeBase", "LeftFoot"))
+        up = lambda tracks, joint: np.degrees(np.arcsin(np.clip(-tracks["global_rot_mats"][:, joint, 1, 2], -1, 1)))  # noqa: E731
+        step = lambda pitch, frame, high=0.: dict(frame=frame, leftFoot=dict(position=[.12, high, 0], pitchDegrees=pitch))  # noqa: E731
+        _, clip, tracks = self.author(frames=90, layers=dict(alive=0), poses=[step(0, 0), step(40, 45), step(0, 89)])
+        np.testing.assert_allclose(up(tracks, toe), 0, atol=.5)                                  # Flat on the floor under a heel that rises and sinks.
+        np.savez(self.home/"inbox/heel.npz", local_rot_mats=clip["local_rot_mats"], root_positions=clip["root_positions"])
+        for pitch in (0, 30, 50):
+            _, _, tracks = self.author(base=dict(source="inbox/heel.npz"), layers=dict(alive=0), poses=[step(pitch, 45)])
+            with self.subTest(pitch=pitch):
+                self.assertAlmostEqual(up(tracks, foot)[45], pitch, delta=1.)
+                np.testing.assert_allclose(up(tracks, toe), 0, atol=1.5)
+        # A pose that is taken from the clip has the toes of the clip.
+        _, _, tracks = self.author(frames=30, layers=dict(alive=0), poses=[dict(frame=f, pose=dict(source="inbox/heel.npz", frame=45)) for f in (0, 29)])
+        self.assertAlmostEqual(up(tracks, foot)[15], 40, delta=1.)
+        np.testing.assert_allclose(up(tracks, toe), 0, atol=1.5)
+        # Toes that hang straight in a swing stay straight when that foot is set down flat: they come down with it and do not curl.
+        _, clip, _ = self.author(frames=90, layers=dict(alive=0), poses=[step(40, 0, .2), step(40, 89, .2)])
+        local = clip["local_rot_mats"].copy()
+        local[:, toe] = np.eye(3)
+        np.savez(self.home/"inbox/swing.npz", local_rot_mats=local, root_positions=clip["root_positions"])
+        _, _, tracks = self.author(base=dict(source="inbox/swing.npz"), layers=dict(alive=0), poses=[step(0, 45)])
+        np.testing.assert_allclose(up(tracks, toe), up(tracks, foot), atol=1.)
+        self.assertAlmostEqual(up(tracks, toe)[45], 0, delta=1.)
+
     def test_rotations_take_the_short_way_through_half_a_turn(self):
         _, _, tracks = self.author(frames=31, poses=[
             {"frame": 0, "pelvis": {"yawDegrees": 170}, "head": {"yawDegrees": 60}},

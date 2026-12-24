@@ -175,7 +175,7 @@ class Request:
         gaps = {k: abs(pose["frame"]-frame) for k, pose in near.items()}
         if min(gaps.values()) > 6 and channel[0] in ("pelvis", "spine") and before and after:
             pose = self.insert(frame, channel, before[-1], after[0])
-            near, gaps = {id(pose): pose}, {id(pose): 0}
+            near, gaps, mine = {id(pose): pose}, {id(pose): 0}, [*(p for p in mine if p is not pose), pose]
         elif min(gaps.values()) <= 3:
             least = min(gaps.values())
             near = {k: pose for k, pose in near.items() if gaps[k] <= max(3, least)}

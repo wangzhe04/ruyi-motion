@@ -75,6 +75,7 @@ FACE = np.array([0., -1., 0.])                 # where the palm of either hand l
 # Degrees that a handle lies diagonally in the fist, its tip towards the fingers. A sword that points on along the arm does so.
 LEAN = -10., 50.
 LINGER = 8                                    # frames
+TOES = 68.                                    # degrees that toes bend against a raised heel
 LANDS = 3                                     # frames in which a hand that a pose only names comes down to the place that the next one writes
 GRIP, AIM = 30., 20.                          # degrees that a handle may lie askew in the fist, and that an aimed fist may miss
 ASTRAY = 45.                                  # beyond this the thing points somewhere else, and the pose is not met
@@ -857,6 +858,11 @@ def offsets_of(sk):
     return np.array([rest[j]-rest[p] if p >= 0 else rest[j] for j, p in enumerate(sk.joint_parents.tolist())])
 
 
+def heel_up(rotations):
+    """Degrees by which the heel of these feet is higher than the ball, 0 for toes that are up, as far as toes can bend for it."""
+    return np.clip(np.degrees(np.arcsin(np.clip(-rotations[:, 1, 2], -1., 1.))), 0., TOES)
+
+
 def foot_height(rotation, pitch):
     """Ankle height above the lowest sole point. A raised heel pivots on the ball and leaves the toes flat."""
     return -apply(rotation[:, None], SOLE)[..., 1].min(axis=1)
@@ -1207,6 +1213,8 @@ class Solver:
                 value = None
                 if self.covers(i, j):
                     value, lent = (self.presets[i]["joints"] if i in self.presets else self.sourced[i][0])[j], i in self.sourced
+                    if lent and (side := next((side for side, spec in SIDES.items() if spec["toe"] == j), None)):
+                        value = self.unbent(i, side) @ value
                 elif lent and not self.based and any(k in row for k in PART_FIELDS.get(j, ())):
                     # From here on the request says itself how this part is. What a clip lent it is over.
                     value, lent = preset("stand")["joints"][j], False
@@ -1243,6 +1251,13 @@ class Solver:
             fade, ids = ease(1.-np.maximum(np.maximum(row["startFrame"]-self.t, self.t-row["endFrame"]+1), 0.)/8.), list(SIDES[row["side"]]["fingers"])
             goal = finger_joints(row["side"], row["fingers"])
             self.r[:, ids] = self.r[:, ids] @ matrix(vector(inv(self.r[:, ids]) @ goal)*fade[:, None, None])
+
+    def unbent(self, i, side):
+        """Takes out of the toes of a pose from a clip what legs() puts in for the raised heel of that pose."""
+        local, frame = self.sourced[i][0], self.args["poses"][i]["frame"]
+        root = local[0] if self.whole(i) else self.r[frame, 0]
+        up = heel_up(chain(root[None], np.zeros((1, 3)), local[None], SIDES[side]["leg"], self.rest)[0])[0]-self.raised(side)[frame]
+        return matrix(np.radians(up)*np.array([1., 0., 0.]))
 
     def spread(self, weights, rotation, active):
         """Share one rotation over consecutive joints, about the same axis."""
@@ -1663,8 +1678,21 @@ class Solver:
             if not self.based:
                 self.screw(side)
             toe = SIDES[side]["toe"]
+            if self.based:
+                # The toes of the clip are bent against its own heel already. Only what the heel does beyond that counts, and toes that hang straight in a
+                # swing are not curled when the foot is set down flat.
+                more = np.clip(pitch, 0., self.give(side))-self.raised(side)
+                more = np.maximum(more, np.minimum(0., np.degrees(roll(self.r[:, toe], np.array([1., 0., 0.])))))
+                self.r[active, toe] = (matrix(np.radians(more)[:, None]*[-1., 0., 0.]) @ self.r[:, toe])[active]
+                continue
             bent = active & (pitch > .5)
             self.r[bent, toe] = self.flat_toes(side, pitch)[bent] @ self.r[bent, toe]
+
+    def raised(self, side):
+        """Degrees by which the heel of the base clip is up in every frame, as far as toes can bend for it. 0 without a base."""
+        if not self.based:
+            return np.zeros(self.n)
+        return heel_up(chain(self.base_r[:, 0], self.base_p, self.base_r, SIDES[side]["leg"], self.rest)[0])
 
     def catch(self, plans):
         """A body that is thrown off its place steps after it, on top of what the poses ask of the feet. A foot on a thing stays there."""
@@ -1698,10 +1726,14 @@ class Solver:
 
     def flat_toes(self, side, pitch, span=slice(None)):
         """How the toes turn against a raised heel, in these frames."""
-        most = np.full(self.n, 68.)
+        return matrix(np.radians(np.clip(pitch, 0., self.give(side))[span])[:, None]*[-1., 0., 0.])
+
+    def give(self, side):
+        """How far the toes bend in every frame at most."""
+        most = np.full(self.n, TOES)
         for a, b, _ in self.rolls.get(side+"-foot", ()):
             most[a:b] = 75.                      # Toes that carry the body stay flat on the floor.
-        return matrix(np.radians(np.clip(pitch, 0., most)[span])[:, None]*[-1., 0., 0.])
+        return most
 
     def screw(self, side):
         """A bent knee takes some of the turn of the foot about the shin. No joint changes its place."""
@@ -2796,7 +2828,13 @@ class Solver:
             return palms
         last, following = np.maximum.accumulate(np.where(asked > .98, self.wound, -1)), np.minimum.accumulate(np.where(asked > .98, self.wound, self.n)[::-1])[::-1]
         left = [np.where(there, 1.-np.abs(self.wound-at)/LINGER, 0.) for there, at in ((last >= 0, last), (following < self.n, following))]
-        near = np.where((left[0] >= left[1]) & (last >= 0) | (following == self.n), last, following)
+        until = np.full(self.n, self.n)                # Up to this frame the palm before counts.
+        for a, b in zip(sure, sure[1:]):
+            if b-a > 1:
+                # It changes over where nobody asks for either, or one would take the place of the other at full strength in a single frame.
+                middle, weak = (a+b)//2, a+1+np.flatnonzero(asked[a+1:b] < asked[a+1:b].min()+1e-9)
+                until[a+1:b] = int(np.clip(weak[np.abs(weak-middle).argmin()], a+LINGER, b-LINGER)) if b-a >= 2*LINGER else middle
+        near = np.where((self.wound <= until) & (last >= 0) | (following == self.n), last, following)
         size, open_ = np.maximum(asked, np.clip(np.maximum(*left), 0., 1.)), asked <= .98
         self.wound = np.where(open_, near, self.wound)
         return np.where(open_[:, None], palms[near]*size[:, None], palms)

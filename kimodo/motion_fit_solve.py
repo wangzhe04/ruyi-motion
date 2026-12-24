@@ -50,8 +50,14 @@ def retimed(request, old, new):
             row["startFrame"] = new_frame(row["startFrame"])
             if "endFrame" in row:
                 row["endFrame"] = new_frame(row["endFrame"])
+        ends = {row["endFrame"]: new_frame(row["endFrame"]-1)+1 for row in thing.get("held", ())}
         for row in thing.get("held", ()):
-            row["startFrame"], row["endFrame"] = new_frame(row["startFrame"]), new_frame(row["endFrame"]-1)+1
+            row["startFrame"], row["endFrame"] = new_frame(row["startFrame"]), ends[row["endFrame"]]
+        for row in thing.get("flights", ()):
+            # It flies from the frame on in which the hand lets go, up to the one in which it is caught or lands.
+            row["startFrame"] = ends.get(row["startFrame"], new_frame(row["startFrame"]))
+            if "endFrame" in row:
+                row["endFrame"] = new_frame(row["endFrame"])
     return result, dict(before=request.get("frames", frames[-1]+1), after=result.get("frames", result["poses"][-1]["frame"]+1))
 
 

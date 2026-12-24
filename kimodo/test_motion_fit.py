@@ -200,6 +200,39 @@ class RepairTests(unittest.TestCase):
         self.assertLess(np.linalg.norm(guess-there), .015)
 
 
+class WrittenTests(unittest.TestCase):
+    """What a repair or a change of pace writes into the request."""
+
+    def test_a_pose_that_a_repair_puts_in_gets_the_change(self):
+        for channel, change, read in ((("pelvis", 1), -.07, lambda pose: pose["pelvis"]["position"][1]-1.), (("spine", "leanDegrees"), 9., lambda pose: pose.get("spine", {}).get("leanDegrees", 0.))):
+            for frame in (8, 20, 30, 52):
+                request = repairs.Request(dict(kits=[dict(preset="sedan")], poses=[dict(frame=f, pelvis=dict(position=[.5, 1., -.3]), spine=dict(leanDegrees=0.)) for f in (0, 60)]))
+                request.add(channel, frame, change)
+                with self.subTest(channel=channel, frame=frame):
+                    self.assertEqual([pose["frame"] for pose in request.poses], [0, frame, 60])
+                    self.assertAlmostEqual(read(request.poses[1]), change, places=3)
+                    for pose in (request.poses[0], request.poses[2]):
+                        self.assertLess(abs(read(pose)), .35*abs(change))
+
+    def test_the_flight_of_a_thing_keeps_to_the_hands_that_throw_and_catch_it(self):
+        import motion_throw
+        request = dict(frames=101, poses=[dict(frame=f, pelvis=dict(position=[0, 1, 0])) for f in range(0, 101, 20)], objects=[
+            dict(name="ball", held=[dict(joint="right-hand", startFrame=0, endFrame=40), dict(joint="left-hand", startFrame=60, endFrame=101)], flights=[dict(startFrame=40, endFrame=60)]),
+            dict(name="hat", held=[dict(joint="left-hand", startFrame=0, endFrame=40)], flights=[dict(startFrame=40, endFrame=60, to=[1, 0, 1])]),
+            dict(name="cap", held=[dict(joint="left-hand", startFrame=0, endFrame=40)], flights=[dict(startFrame=40)])])
+        motion_throw.validate(request, 101)
+        for pace in (.8, .93, 1.13, 1.3):
+            # A look at the old and the new way: the hips go this much farther in the same frames.
+            look = [SimpleNamespace(names=["Hips", "LeftHand", "RightHand", "LeftFoot", "RightFoot"], xyz=np.linspace(0, far, 101)[:, None, None]*np.ones((1, 5, 1))*[1., 0., 0.]) for far in (5., 5.*pace)]
+            now, told = fits.retimed(request, *look)
+            with self.subTest(pace=pace):
+                self.assertEqual(told == {}, abs(pace-1) < .1)
+                motion_throw.validate(now, now["frames"])
+                for thing in now["objects"]:
+                    self.assertEqual(thing["flights"][0]["startFrame"], thing["held"][0]["endFrame"], thing["name"])
+                self.assertEqual(now["objects"][0]["flights"][0]["endFrame"], now["objects"][0]["held"][1]["startFrame"])
+
+
 class GripTests(unittest.TestCase):
     """The last thing in the way is the hand of somebody who holds something. It may take hold a little farther along, or turn its elbow."""
 
