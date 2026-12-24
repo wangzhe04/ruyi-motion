@@ -535,7 +535,7 @@ class Interaction(unittest.TestCase):
         seated, _ = self.take(dict(frames=60, obstacles=[CHAIR], layers=dict(alive=0), poses=[still, dict(still, frame=59)]))
         moved, high = np.clip((np.arange(60)-20)/12., 0., 1.), np.sin(np.pi*np.clip((np.arange(60)-20)/12., 0., 1.))
         foot = [k for k, name in enumerate(NAMES) if name.startswith(("RightFoot", "RightToe"))]
-        for way, lift, wanted in ((.25, 0., ["warning"]), (.10, 0., ["note"]), (.25, .016, ["note"]), (.25, .06, [])):
+        for way, lift, wanted in ((.25, 0., ["warning"]), (.13, 0., ["note"]), (.07, 0., []), (.25, .016, ["note"]), (.25, .06, [])):
             what = copy.copy(seated)
             what.__dict__.pop("tracks", None)
             what.xyz = seated.xyz.copy()

@@ -1133,6 +1133,8 @@ def feet(scene, request):
             slid, way, f, key = (a, b) in [row[:2] for row in join.slides(track, rest)], way*stage.size, (a+b)//2, side+"Foot"
             # The foot of somebody who sits carries nothing. People shift it a centimetre or two over the floor, and drag it for a short way.
             sits = motion_rules.rule() >= 3 and scene.carried()[1][a:b+1].mean() > .8
+            if sits and way < motion_rules.at("feet.seated")*stage.size:
+                continue
             if slid:
                 kind, text = "foot_slide", f"The {side} foot slides {way*100:.0f} cm while it is down (frames {a} to {b})."
                 one, other = request.where(a, key), request.where(b, key)
