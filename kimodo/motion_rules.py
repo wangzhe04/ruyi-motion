@@ -41,6 +41,12 @@ def film(name):
     return TABLE["film"]["values"][name]["value"]
 
 
+def versions(operation):
+    """The numbers of the rules that a new answer of this operation goes by. Limits for what is said about a film have a number of their own in the
+    table."""
+    return dict(rules=NOW, **({"film": TABLE["film"]["version"]} if operation == "motion_follow" else {}))
+
+
 def told():
     """Where the table is and which one it is, for whoever judges by it."""
     import hashlib
