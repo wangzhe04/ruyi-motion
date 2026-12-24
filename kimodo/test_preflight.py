@@ -1,6 +1,8 @@
 """What is said before anything starts, and the address of the timeline."""
 import contextlib
 import io
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -51,6 +53,30 @@ class PreflightTests(unittest.TestCase):
                     self.assertIsNone(preflight.problem(base))
                     with patch.object(Path, "mkdir", side_effect=PermissionError):
                         self.assertIn("No permission", preflight.problem(base)[1])
+
+    def test_another_copy_that_is_still_registered_is_named_before_anything_is_downloaded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, new, registry = Path(tmp)/"Old/RuyiMotion", Path(tmp)/"New/RuyiMotion", Path(tmp)/"registry/components"
+            (old/"runtime").mkdir(parents=True)
+            registry.mkdir(parents=True)
+            write = lambda folder: (registry/"kimodo.json").write_text(json.dumps(dict(run=dict(command=str(folder/"runtime/python.exe")))), "utf-8-sig")  # noqa: E731
+            with patch.dict(os.environ, RUYI_TOOLBOX_HOME=str(registry.parent)):
+                self.assertIsNone(preflight.occupied(new))
+                write(old)
+                self.assertIsNone(preflight.occupied(new))                          # That folder is gone.
+                (old/"runtime/python.exe").touch()
+                for text in preflight.occupied(new):
+                    self.assertIn(str(old), text)
+                    self.assertIn("Unregister.cmd", text)
+                self.assertIsNone(preflight.occupied(old))                          # It is this one.
+                # The registration says it, too, and before it has checked gigabytes of models.
+                import install
+                with patch.object(install, "BASE", new), patch.object(install, "REGISTRY", registry), patch.object(install, "selfcheck", side_effect=AssertionError("too late")), \
+                        self.assertRaisesRegex(SystemExit, "Unregister.cmd"):
+                    install.register()
+                for broken in ("", "{}", "[]", '{"run": 5}'):
+                    (registry/"kimodo.json").write_text(broken, "utf8")
+                    self.assertIsNone(preflight.occupied(new))
 
     @unittest.skipUnless(sys.platform == "win32", "asks Windows")
     def test_the_version_of_a_system_library_is_read(self):

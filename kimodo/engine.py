@@ -59,7 +59,11 @@ class JobProgress:
     def __call__(self, stage):
         self.check_cancel()
         save(self.job / "status.json", dict(id=self.job.name, state="running", stage=stage,
-                                            timing=self.snapshot(), **({"ready": list(self.ready)} if self.ready else {})))
+                                            timing=self.snapshot(), **self.left()))
+
+    def left(self):
+        """The results that can be used already, whatever becomes of the job."""
+        return {"ready": list(self.ready)} if self.ready else {}
 
 
 @contextmanager
@@ -896,7 +900,7 @@ def work(job):
             save(job / "delivery.json", dict(sha256=rlink.delivery_digest(done)))
             save(status, done)
     except InterruptedError:
-        save(status, dict(id=job.name, state="cancelled", timing=progress.snapshot()))
+        save(status, dict(id=job.name, state="cancelled", timing=progress.snapshot(), **progress.left()))
     except PromptBatchTimeout as exc:
         save(status, dict(id=job.name, state="failed", code="motion.prompt_batch_timeout",
                           error=str(exc), timing=progress.snapshot()))
@@ -907,4 +911,4 @@ def work(job):
         error = ("Prompt batch failed. Inspect the local job log."
                  if progress.deadline is not None and not report else str(exc)[:800])
         save(status, dict(id=job.name, state="failed", error=error, log=f"jobs/{job.name}/log.txt",
-                          timing=progress.snapshot(), **report))
+                          timing=progress.snapshot(), **progress.left(), **report))

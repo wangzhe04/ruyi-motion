@@ -1143,7 +1143,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 ## 照着视频复刻动作
 
-确认 `kimodo_info.rlink.capabilities.follow` 为 true 后，可用 `motion_follow` 把单人视频里的动作搬到引擎骨架上。它不看视频本身，只读一份读数文件。读数由 [motion-reference](../motion-reference/README.md) 组件写出，引擎运行环境不新增依赖。写备注前先读 `motion_guide` 的 `video` 主题。
+确认 `kimodo_info.rlink.capabilities.follow` 为 true 后，可用 `motion_follow` 把单人视频里的动作搬到引擎骨架上。它不看视频本身，只读一份读数文件。读数由 [motion-reference](https://github.com/wangzhe04/ruyi-motion/blob/main/motion-reference/README.md) 组件写出，引擎运行环境不新增依赖。写备注前先读 `motion_guide` 的 `video` 主题。
 
 ```powershell
 python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 20

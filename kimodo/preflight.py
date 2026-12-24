@@ -65,6 +65,20 @@ def system():
     return None
 
 
+def occupied(base=BASE):
+    """Another copy of the engine is registered on this computer and still there. Two would write into each other's jobs."""
+    registry = Path(os.environ.get("RUYI_TOOLBOX_HOME") or Path.home()/".ruyi-toolbox")/"components"
+    try:
+        python = Path(json.loads((registry/"kimodo.json").read_text("utf-8-sig"))["run"]["command"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if python == base/"runtime/python.exe" or not python.exists():
+        return None
+    old = python.parents[1]
+    return (f"这台电脑上登记的还是另一份动作引擎：{old}\n请先双击那个文件夹里的 Unregister.cmd，再运行一次。它只取消登记，不会删除作品。\n下载期间还想用旧版：先运行 Prepare.cmd，准备好以后再运行旧的 Unregister.cmd 和新的 Register.cmd。",
+            f"Another copy of the engine is still registered on this computer: {old}\nRun Unregister.cmd in that folder first, then run this again. It only takes back the registration and deletes nothing.\nTo keep the old one in use while the new one is downloaded, run Prepare.cmd first, and then Unregister.cmd of the old and Register.cmd of the new folder.")
+
+
 def light(base=BASE):
     """Is this the installation without models? Its list of models is there and empty."""
     try:

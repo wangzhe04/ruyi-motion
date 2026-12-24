@@ -60,6 +60,8 @@ class ShortList(unittest.TestCase):
             props = SHORT.shown[name]["inputSchema"]["properties"]
             if role["role"] == "submit":
                 self.assertTrue(role["key"] and {"idempotencyKey", "expectedSources"} <= props.keys(), name)
+                # What a call cannot do without has its words here, too.
+                self.assertEqual("description" in props["expectedSources"], "expectedSources" in FULL[name]["inputSchema"].get("required", ()), name)
         mine, whole = (tools["motion_audition"]["inputSchema"]["properties"] for tools in (SHORT.shown, FULL))
         for key in ("phases", "criteria"):
             inner = lambda row: (row.get("items") or row)["properties"]  # noqa: E731

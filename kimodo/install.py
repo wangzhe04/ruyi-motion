@@ -25,8 +25,6 @@ def selfcheck():
         raise RuntimeError("Run using the bundled runtime")
     if ready_models() != MODELS:
         raise RuntimeError("Incomplete Kimodo weights")
-    if not MODELS:
-        return without_models()
     if os.name == "nt":
         import ctypes
         try:
@@ -34,6 +32,8 @@ def selfcheck():
                 ctypes.WinDLL(name)
         except OSError:
             raise RuntimeError("Install VC_redist.x64.exe from RuyiMotion, then retry on this PC.") from None
+    if not MODELS:
+        return without_models()
     print("Checking local model hashes. This can take a few minutes...", flush=True)
     for repo, item in LOCK.items():
         if repo.startswith("meta-llama/"):
@@ -124,6 +124,10 @@ def entries():
 
 def register(remove=False):
     if not remove:
+        import preflight
+        # Before minutes of checking the models.
+        if found := preflight.occupied(BASE):
+            raise SystemExit("\n" + "\n\n".join(found))
         selfcheck()
         REGISTRY.mkdir(exist_ok=True, parents=True)
     planned = []

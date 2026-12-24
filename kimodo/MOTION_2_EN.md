@@ -1143,7 +1143,7 @@ Every step, seat, and hand on the scene is put back in place with IK. `result.ke
 
 ## Reproduce motion from a video
 
-After confirming `kimodo_info.rlink.capabilities.follow` is true, use `motion_follow` to transfer motion from a single-person video to the engine skeleton. It does not look at the video itself; it reads only a readings file. The readings are written by the [motion-reference](../motion-reference/README_EN.md) component, and the engine runtime adds no new dependencies. Before writing notes, read the `video` topic of `motion_guide`.
+After confirming `kimodo_info.rlink.capabilities.follow` is true, use `motion_follow` to transfer motion from a single-person video to the engine skeleton. It does not look at the video itself; it reads only a readings file. The readings are written by the [motion-reference](https://github.com/wangzhe04/ruyi-motion/blob/main/motion-reference/README_EN.md) component, and the engine runtime adds no new dependencies. Before writing notes, read the `video` topic of `motion_guide`.
 
 ```powershell
 python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 20

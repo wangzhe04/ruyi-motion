@@ -13,8 +13,8 @@
 需要 Windows 10 或 11（64 位）和支持 AVX 的处理器，建议 32 GB 内存。用一句话生成动作时，建议用支持 CUDA 12.8 的 NVIDIA 显卡；只用关键姿态做动作不需要显卡。
 
 1. 从[发布页](https://github.com/wangzhe04/ruyi-motion/releases)下载 `RuyiMotionEngine-<版本>-Windows-x64.zip`，完整解压到短路径，例如 `D:\RM`。路径只能有英文字母、数字和空格，否则预览和审片打不开文件，程序会先提醒你换位置。
-2. 装在这台电脑：双击 `Install.cmd`。首次准备约下载 32 GB，建议预留 60 GB，中断后重跑会接着下。给断网电脑：先在联网电脑运行 `Prepare.cmd`，把整个 `RuyiMotion` 文件夹复制过去，再双击里面的 `Register.cmd`。
-   **不带模型的安装**：只用关键姿态做动作、换车、审片和导出时，双击 `Install-Light.cmd`（断网电脑先运行 `Prepare.cmd light`）。约下载 1 GB，装好约 2 GB，不需要显卡。没有一句话生成、按句子评分（`kimodo_score`）、时间轴编辑器和读视频，其余功能相同。以后想要这些，在同一目录再运行 `Install.cmd`。
+2. 装在这台电脑：双击 `Install.cmd`。首次准备约下载 32 GB，建议预留 60 GB，中断后重跑会接着下。装过旧版的，先双击旧文件夹里的 `Unregister.cmd`，它不会删除作品。给断网电脑：先在联网电脑运行 `Prepare.cmd`，把整个 `RuyiMotion` 文件夹复制过去，再双击里面的 `Register.cmd`。
+   **不带模型的安装**：只用关键姿态做动作、换车、审片和导出时，双击 `Install-Light.cmd`（断网电脑先运行 `Prepare.cmd light`）。约下载 1 GB，装好约 2 GB，不需要显卡。没有一句话生成、按句子评分（`kimodo_score`）、时间轴编辑器、读视频和工作台的 `motion_build`（NPZ 和 motion.json 用 `kimodo_review` 看），其余功能相同。以后想要这些，在同一目录再运行 `Install.cmd`。
 3. 重启如意工作台，在扩展组件里确认如意动作引擎已启用。若会话限制了 MCP，请选中 toolbox-kimodo。没有安装工作台时，仍可使用 Editor.cmd 和下方手动命令。
 4. 可以直接对 Agent 说「用 Kimodo 生成两个候选，先向前走两秒，再停下挥手两秒。按文字匹配度排序，把更合适的动作做成 Blender 工程和对比视频，给我完整文件路径。」建议让 Agent 把动作改写成英文短句，保留左右侧、速度和时长。中文原文可留作审片说明。
 
@@ -82,7 +82,7 @@
 {"mcpServers": {"ruyi-motion": {"command": "D:\\RM\\RuyiMotion\\runtime\\python.exe", "args": ["-I", "-X", "utf8", "D:\\RM\\RuyiMotion\\plugin.py", "serve", "--short"]}}}
 ```
 
-路径换成自己的安装位置。`--short` 是可选的：默认清单把每个字段的完整约定都写出来，约 16 万字符，不会按需加载工具的程序会在整段对话里一直带着它。精简清单约 7.6 万字符，每个字段只留名字、类型和一行说明，另有一个工具 `motion_contract` 按需返回完整约定，字段写错被拒绝时，也会指出该读哪一部分。工具、字段、请求和结果都不变。还没有用多次对比证明模型用精简清单同样可靠，所以它不是默认。也可以设环境变量 `RUYI_MOTION_TOOLS=short`。如意工作台会按需加载，始终拿到完整清单。
+路径换成自己的安装位置。`--short` 是可选的：默认清单把每个字段的完整约定都写出来，约 16 万字符，不会按需加载工具的程序会在整段对话里一直带着它。精简清单约 7.6 万字符，每个字段只留名字、类型和一行说明（通用的 `priority`、`idempotencyKey` 和 `expectedSources` 在不必填时只留类型），另有一个工具 `motion_contract` 按需返回完整约定，字段写错被拒绝时，也会指出该读哪一部分。工具、字段、请求和结果都不变。还没有用多次对比证明模型用精简清单同样可靠，所以它不是默认。也可以设环境变量 `RUYI_MOTION_TOOLS=short`。如意工作台会按需加载，始终拿到完整清单。
 
 ### 基础调用
 

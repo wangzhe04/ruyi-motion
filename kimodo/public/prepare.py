@@ -216,7 +216,7 @@ def ready(here):
     """What stops the engine is told before 32 GB are loaded. here: it is to run on this computer, not only to be prepared for another one."""
     sys.path.insert(0, str(BASE))
     import preflight
-    if found := preflight.place(BASE) or preflight.writable(BASE):
+    if found := preflight.place(BASE) or preflight.writable(BASE) or here and preflight.occupied(BASE):
         raise SystemExit("\n" + "\n\n".join(found))
     # The next check may send people to this file.
     redistributable()

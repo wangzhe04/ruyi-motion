@@ -172,7 +172,7 @@ class Short:
         schema, props = row["inputSchema"], {}
         keys = self.listed.get("motion_keyframe", {}).get("inputSchema", {}).get("properties", {})
         for key, value in schema["properties"].items():
-            if key in BY_HOSTS:
+            if key in BY_HOSTS and key not in schema.get("required", ()):
                 props[key] = skeleton(value, 0)
             elif key in READ_BY_HOSTS.get(name, ()):
                 props[key] = dict(skeleton(value, 2), description=first(value.get("description"), limit))

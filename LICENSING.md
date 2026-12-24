@@ -20,7 +20,7 @@ Code and releases already made public in ruyi-toolbox under Apache-2.0 keep that
 
 ## 第三方组件 / Third-party components
 
-模型、权重和第三方库不采用本仓库的许可，各自遵循原许可，见 [kimodo/NOTICE.md](kimodo/NOTICE.md)。其中 Kimodo-SMPLX-RP-v1 仅限非商用，取得本仓库的商业授权也不代表可以商用该模型。
+模型、权重和第三方库不采用本仓库的许可，各自遵循原许可，见 [kimodo/NOTICE.md](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/NOTICE.md)。其中 Kimodo-SMPLX-RP-v1 仅限非商用，取得本仓库的商业授权也不代表可以商用该模型。
 
 Models, weights and third-party libraries keep their own licenses; see kimodo/NOTICE.md. Kimodo-SMPLX-RP-v1 is non-commercial only; a commercial license for this repository does not extend to that model.
 

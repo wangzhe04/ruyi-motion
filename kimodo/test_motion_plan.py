@@ -435,6 +435,13 @@ class PlanTest(unittest.TestCase):
         self.assertIn("single_pose", kinds(plan([CAR[0]])))
         self.assertNotIn("single_pose", kinds(plan([CAR[0]], types=["additive"])))
 
+    def test_one_request_serves_the_plan_and_the_take(self):
+        jobs = {"idempotencyKey", "priority", "expectedSources"}
+        mine, take = (plugin.TOOLS[name]["inputSchema"]["properties"].keys() for name in ("motion_plan", "motion_keyframe"))
+        self.assertEqual(take-jobs-mine, set())
+        for draft in (True, False):
+            self.assertTrue(plan([CAR[0]], draft=draft, surface=False)["gaps"])
+
     def test_guide_ships_and_is_bounded(self):
         from runtime_payload import RUNTIME
         listed = plugin.call("motion_guide", {})["topics"]
