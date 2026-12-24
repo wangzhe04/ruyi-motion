@@ -62,6 +62,7 @@
         "originDigest": { "$ref": "#/$defs/digest" },
         "request": { "$ref": "#/$defs/digest" },
         "rules": { "type": "integer", "minimum": 1 },
+        "findings": { "$ref": "#/$defs/findings" },
         "sources": {
           "type": "array",
           "items": {
@@ -398,6 +399,38 @@
         "sha256",
         "path"
       ]
+    },
+    "findings": {
+      "type": "object",
+      "properties": {
+        "schema": { "const": "ruyi.motion.findings.v1" },
+        "rules": { "type": ["integer", "null"], "minimum": 1 },
+        "more": { "type": "integer", "minimum": 0 },
+        "complete": { "type": "boolean" },
+        "rows": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,47}$" },
+              "group": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,47}$" },
+              "status": { "enum": ["failed", "warning", "unknown", "note"] },
+              "text": { "type": "string" },
+              "fix": { "type": "string" },
+              "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 },
+              "frame": { "type": "integer", "minimum": 0 },
+              "value": {},
+              "limit": {},
+              "unit": { "type": "string" },
+              "part": { "type": "string" },
+              "take": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["code", "group", "status", "text"]
+          }
+        }
+      },
+      "required": ["schema", "rules", "rows", "more", "complete"]
     },
     "interval": {
       "type": "object",
