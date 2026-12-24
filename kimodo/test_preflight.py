@@ -72,7 +72,13 @@ class PreflightTests(unittest.TestCase):
                 if sys.platform == "win32":
                     import _winapi
                     _winapi.CreateJunction(str(old.parent), str(Path(tmp)/"Other name"))
-                    self.assertIsNone(preflight.occupied(Path(tmp)/"Other name/RuyiMotion"))        # So is this, by another name.
+                    other = Path(tmp)/"Other name/RuyiMotion"
+                    self.assertIsNone(preflight.occupied(other))                    # So is this, by another name.
+                    import install
+                    with patch.object(install, "REGISTRY", registry), patch.object(sys, "executable", str(other/"runtime/python.exe")), contextlib.redirect_stdout(io.StringIO()):
+                        install.register(remove=True)
+                    self.assertFalse((registry/"kimodo.json").exists())             # And it can take itself back by either.
+                    write(old)
                 # The registration says it, too, and before it has checked gigabytes of models.
                 import install
                 with patch.object(install, "BASE", new), patch.object(install, "REGISTRY", registry), patch.object(install, "selfcheck", side_effect=AssertionError("too late")), \

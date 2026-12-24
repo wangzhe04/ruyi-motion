@@ -322,13 +322,15 @@ class GeometryTests(KeyTests):
         _, _, tracks = self.author(frames=30, layers=dict(alive=0), poses=[dict(frame=f, pose=dict(source="inbox/heel.npz", frame=45)) for f in (0, 29)])
         self.assertAlmostEqual(up(tracks, foot)[15], 40, delta=1.)
         np.testing.assert_allclose(up(tracks, toe), 0, atol=1.5)
-        # Toes that hang straight in a swing stay straight when that foot is set down flat: they come down with it and do not curl.
+        # Toes that hang straight in a swing come down with a foot that is set down flat. They neither curl up nor snap into place.
         _, clip, _ = self.author(frames=90, layers=dict(alive=0), poses=[step(40, 0, .2), step(40, 89, .2)])
         local = clip["local_rot_mats"].copy()
         local[:, toe] = np.eye(3)
         np.savez(self.home/"inbox/swing.npz", local_rot_mats=local, root_positions=clip["root_positions"])
         _, _, tracks = self.author(base=dict(source="inbox/swing.npz"), layers=dict(alive=0), poses=[step(0, 45)])
-        np.testing.assert_allclose(up(tracks, toe), up(tracks, foot), atol=1.)
+        self.assertGreater(up(tracks, toe).min(), -1.)
+        self.assertLess((up(tracks, toe)-up(tracks, foot)).max(), 1.)
+        self.assertLess(rotation_steps(tracks["global_rot_mats"][:, toe:toe+1]).max(), 20.)
         self.assertAlmostEqual(up(tracks, toe)[45], 0, delta=1.)
         # The legs are solved anew when the hips move. A foot that no pose mentions keeps the toes that the clip has under its raised heel.
         height, heel = float(clip["root_positions"][0, 1]), dict(source="inbox/heel.npz")
@@ -338,13 +340,19 @@ class GeometryTests(KeyTests):
             _, _, tracks = self.author(base=heel, layers=dict(alive=alive), poses=poses)
             with self.subTest(name):
                 np.testing.assert_allclose(up(tracks, toe), 0, atol=1.5)
-        # Toes that hang in a pose from a clip hang no longer once the request, or a planned walk, puts that foot on the floor.
-        swing = lambda **more: dict(frame=0, pose=dict(source="inbox/swing.npz", frame=10, **more))  # noqa: E731
-        for part in ({}, dict(bodyPart="lower-body")):
-            _, _, tracks = self.author(frames=60, layers=dict(alive=0), poses=[swing(**part), step(0, 30), step(0, 59)])
-            with self.subTest(part=part):
-                self.assertAlmostEqual(up(tracks, toe)[0], 40, delta=1.)
-                np.testing.assert_allclose(up(tracks, toe), up(tracks, foot), atol=1.)
+        # Toes that hang straight in a pose from a clip never point into the floor when the request, in the same pose or a later one, or a planned walk puts
+        # that foot down flat.
+        swing = lambda frame=0, part=None, **more: dict(frame=frame, pose=dict(source="inbox/swing.npz", frame=10, **(dict(bodyPart=part) if part else {})), **more)  # noqa: E731
+        flat = dict(leftFoot=dict(position=[.12, 0, 0]))
+        for name, more, poses in (("later", dict(frames=60), [swing(), step(0, 30), step(0, 59)]), ("later, legs only", dict(frames=60), [swing(part="lower-body"), step(0, 30), step(0, 59)]),
+                                  ("in the same pose", dict(frames=60), [swing(**flat), swing(59, **flat)]), ("in the same pose, on a clip", dict(base=heel), [swing(40, **flat), swing(50, **flat)]),
+                                  ("between two such poses", dict(base=heel), [swing(20), step(0, 35), swing(50)]), ("soon after", dict(base=heel), [swing(30), step(0, 35), step(0, 60)]),
+                                  # The foot swings in the clip and stands on its ball where the request puts it.
+                                  ("on its ball", dict(base=dict(source="inbox/swing.npz")), [step(50, 45)]), ("on its ball, from a pose", dict(base=heel), [swing(45, leftFoot=step(50, 45)["leftFoot"])])):
+            _, _, tracks = self.author(layers=dict(alive=0), poses=poses, **more)
+            with self.subTest(name):
+                self.assertGreater(tracks["posed_joints"][:, toe+1, 1].min(), -.005)       # Flat toes under a heel that is up by 50 degrees: -.0036.
+                np.testing.assert_allclose(up(tracks, toe)[up(tracks, foot) < 1.], 0, atol=1.5)
         both = ["left-foot@ground", "right-foot@ground"]
         result, _, tracks = self.author(frames=100, layers=dict(alive=0), poses=[
             swing(), dict(frame=20, move="walk", support=both, pelvis=dict(position=[0, .95, .1])), dict(frame=90, support=both, pelvis=dict(position=[0, .95, 1.8]))])

@@ -1214,7 +1214,7 @@ class Solver:
                 if self.covers(i, j):
                     value, lent = (self.presets[i]["joints"] if i in self.presets else self.sourced[i][0])[j], i in self.sourced
                     if side := next((side for side, spec in SIDES.items() if spec["toe"] == j), None):
-                        value = self.unbent(i, side) @ value
+                        value = self.unbent(i, side, value) @ value
                 elif lent and not self.based and any(k in row for k in PART_FIELDS.get(j, ())):
                     # From here on the request says itself how this part is. What a clip lent it is over.
                     value, lent = preset("stand")["joints"][j], False
@@ -1252,16 +1252,18 @@ class Solver:
             goal = finger_joints(row["side"], row["fingers"])
             self.r[:, ids] = self.r[:, ids] @ matrix(vector(inv(self.r[:, ids]) @ goal)*fade[:, None, None])
 
-    def unbent(self, i, side):
+    def unbent(self, i, side, toes):
         """Takes out of the toes of this pose what legs() puts in: against the raised heel of a pose from a clip, whose toes are bent already, and what the
-        base clip has. The toes of a preset are straight, their heel counts in legs() only."""
+        base clip has. The toes of a preset are straight, their heel counts in legs() only. Never more than these toes are bent: toes that hang straight
+        in a swing would point down for good once the foot is flat, in this pose or a later one, and go through the floor."""
         frame, up = self.args["poses"][i]["frame"], 0.
         if i in self.sourced:
             local = self.sourced[i][0]
             root = local[0] if self.whole(i) else self.r[frame, 0]
             up = heel_up(chain(root[None], np.zeros((1, 3)), local[None], SIDES[side]["leg"], self.rest)[0])[0]
-        up = up-self.raised(side)[frame]
-        return matrix(np.radians(up)*np.array([1., 0., 0.]))
+        across = np.array([1., 0., 0.])
+        up = min(np.radians(up-self.raised(side)[frame]), max(0., -float(roll(toes[None], across)[0])))
+        return matrix(up*across)
 
     def spread(self, weights, rotation, active):
         """Share one rotation over consecutive joints, about the same axis."""
@@ -1688,9 +1690,21 @@ class Solver:
                 more = np.clip(pitch, 0., self.give(side))-self.raised(side)
                 more = np.maximum(more, np.minimum(0., np.degrees(roll(self.r[:, toe], np.array([1., 0., 0.])))))
                 self.r[active, toe] = (matrix(np.radians(more)[:, None]*[-1., 0., 0.]) @ self.r[:, toe])[active]
+                bent = active & ((over := self.hanging(side, target, turned)) > 1e-6)
+                self.r[bent, toe] = (matrix(over[:, None]*[-1., 0., 0.]) @ self.r[:, toe])[bent]
                 continue
             bent = active & (pitch > .5)
             self.r[bent, toe] = self.flat_toes(side, pitch)[bent] @ self.r[bent, toe]
+
+    def hanging(self, side, ankle, turned):
+        """How much too far the toes point down on a clip, in radians. Their tip may be as low as in the clip or as low as flat toes at the ball of this foot,
+        whichever is lower. Toes that hang in a swing would go through the floor when the request puts that foot there on its ball."""
+        toe, (_, rise, reach) = SIDES[side]["toe"], self.rest[SIDES[side]["toe"]+1]
+        _, clip = chain(self.base_r[:, 0], self.base_p, self.base_r, [*SIDES[side]["leg"], toe, toe+1], self.rest)
+        ball, toes = (ankle+apply(turned, self.rest[toe]))[:, 1], turned @ self.r[:, toe]
+        least = np.minimum(clip[:, 1]-ball, rise)      # Measured from the ball of the foot.
+        most = np.arccos(np.clip(least/np.hypot(rise, reach), -1., 1.))-np.arctan2(reach, rise)
+        return np.where(apply(toes, self.rest[toe+1])[:, 1] < least-1e-6, np.arcsin(np.clip(-toes[:, 1, 2], -1., 1.))-most, 0.)
 
     def raised(self, side):
         """Degrees by which the heel of the base clip is up in every frame, as far as toes can bend for it. 0 without a base."""

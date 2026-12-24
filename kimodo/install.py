@@ -138,7 +138,7 @@ def register(remove=False):
                 command = Path(old["run"]["command"])
             except (ValueError, KeyError, TypeError) as exc:
                 raise ValueError(f"Invalid existing registration: {path}") from exc
-            if command != Path(sys.executable) and (remove or command.exists()):
+            if command.resolve() != Path(sys.executable).resolve() and (remove or command.exists()):
                 if item["id"] == "kimodo" and not remove:
                     raise RuntimeError(f"Existing Kimodo registration: {path}. Unregister that copy first.")
                 print("Keeping existing registration", path)
