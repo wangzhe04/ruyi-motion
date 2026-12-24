@@ -298,9 +298,13 @@ def commit(engine):
     return found.stdout.strip() or None
 
 
-def snapshot(engine, rows, *, label=None):
+LOADED = "measured under load, not comparable"
+
+
+def snapshot(engine, rows, *, label=None, loaded=False):
+    """loaded: other work ran on this computer. The takes and their scores are the same then, the seconds are not worth anything."""
     rows = {f"{row['case']}@{row['way']}": row for row in rows}
-    return dict(schema=SCHEMA, engine=label or version(engine), commit=commit(engine), ways={way: text for way, text in dict(
+    return dict(schema=SCHEMA, engine=label or version(engine), commit=commit(engine), **({"times": LOADED} if loaded else {}), ways={way: text for way, text in dict(
         once="solved a single time, nothing gives way", delivered="the whole job with its rounds", film="read from a finished file").items() if any(row["way"] == way for row in rows.values())},
         summary=summed(rows.values()), cases=dict(sorted(rows.items())))
 
@@ -358,7 +362,7 @@ def run(args):
         for done in concurrent.futures.as_completed([pool.submit(solve, engine, *row, parts, args.keep and args.keep.resolve()) for row in chosen]):
             rows.append(row := done.result())
             print(f"{len(rows)}/{len(chosen)} {time.monotonic()-begun:5.0f} s  {line(row)}", flush=True)
-    write(args.out, snapshot(engine, rows, label=args.label))
+    write(args.out, snapshot(engine, rows, label=args.label, loaded=args.loaded))
     if failed := [row["case"] for row in rows if "error" in row]:
         raise SystemExit("Not solved: "+", ".join(failed))
 
@@ -399,6 +403,9 @@ def compare(args):
     columns = {"score": lambda row: row["score"], "scoreV2": lambda row: row.get("scoreV2", "-"), "passed": lambda row: "yes" if row["passed"] else "no",
                "hand in door, cm": most("handInDoor", "metres", 100), "wrist frames beyond": lambda row: sum(t["wrist"]["framesBeyond"] for t in row["takes"]),
                "feet slid, cm": most("feet", "slidCentimetres"), "stiff torso, s": most("stiffTorso", "seconds"), "CPU s per s": lambda row: row.get("cpuSecondsPerSecond", "-")}
+    if loaded := [found["engine"] for found in (before, after) if "times" in found]:
+        columns.pop("CPU s per s")
+        print(f"No CPU times: those of {' and '.join(loaded)} were {LOADED}.\n")
     print(f"{before['engine']} -> {after['engine']}\n\n| case | way | "+" | ".join(columns)+" |\n"+"|---"*(len(columns)+2)+"|")
     for key, new in after["cases"].items():
         old = before["cases"].get(key)
@@ -423,6 +430,7 @@ def main(argv=None):
     job.add_argument("--part", help="1/3: the first of three parts, for machines side by side")
     job.add_argument("--parts", type=Path, help="folder for the finished cases, so that a stopped run goes on")
     job.add_argument("--keep", type=Path, help="keep every take in this folder")
+    job.add_argument("--loaded", action="store_true", help="other work runs on this computer: the scores count, the times are marked as not comparable")
     again = sub.add_parser("rescore")
     again.add_argument("folder", type=Path)
     again.add_argument("out", type=Path)
@@ -448,7 +456,7 @@ def main(argv=None):
         if len({(row["engine"], row["commit"]) for row in found}) > 1:
             raise SystemExit("These parts come from different engines")
         cases_ = {key: row for part in found for key, row in part["cases"].items()}
-        write(args.out, dict(found[0], ways={k: v for part in found for k, v in part["ways"].items()}, summary=summed(cases_.values()), cases=dict(sorted(cases_.items()))))
+        write(args.out, dict(found[0], **{key: part[key] for part in found for key in ("times",) if key in part}, ways={k: v for part in found for k, v in part["ways"].items()}, summary=summed(cases_.values()), cases=dict(sorted(cases_.items()))))
     else:
         dict(run=run, rescore=rescore, compare=compare)[args.command](args)
 
