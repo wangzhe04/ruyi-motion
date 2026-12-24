@@ -306,6 +306,25 @@ class GeometryTests(KeyTests):
             with self.subTest(middle=middle, end=end):
                 self.assertLess(rotation_steps(tracks["global_rot_mats"][:, hand:hand+1]).max(), most)
 
+    def test_toes_do_not_snap_when_a_foot_in_a_swing_is_moved_a_little(self):
+        """In this clip the shin folds back until the foot is beyond the vertical, and its toes hang. They went back and forth by 82 degrees in a frame."""
+        import kimodo
+        path = Path(kimodo.__file__).parent/"assets/demo/examples/kimodo-soma-rp/01_single_text_prompt/motion.npz"
+        if not path.is_file():
+            self.skipTest("Kimodo sample clips are not installed")
+        with np.load(path) as clip:
+            world, points = clip["global_rot_mats"].astype(float)[:110], clip["posed_joints"].astype(float)[:110]
+        parents = compose.skeleton(30).joint_parents.tolist()
+        local = np.stack([world[:, j] if p < 0 else world[:, p].swapaxes(-1, -2) @ world[:, j] for j, p in enumerate(parents)], axis=1)
+        np.savez(self.home/"inbox/sample.npz", local_rot_mats=local.astype(np.float32), root_positions=points[:, 0].astype(np.float32))
+        toes = [SK.bone_order_names.index(side+"ToeBase") for side in ("Left", "Right")]
+        turns = {}
+        for name, poses in (("as it is", [dict(frame=54, head=dict(yawDegrees=1))]), ("moved", [dict(frame=54, leftFoot=dict(position=[-.117, .135, 2.225], pitchDegrees=71.1, yawDegrees=-17.9))])):
+            _, _, tracks = self.author(base=dict(source="inbox/sample.npz"), layers=dict(alive=0), poses=poses)
+            turns[name] = [rotation_steps(tracks["global_rot_mats"][:, toe:toe+1]) for toe in toes]
+        self.assertLess(turns["moved"][0].max(), max(turns["as it is"][0].max(), 25.)+10.)
+        np.testing.assert_allclose(turns["moved"][1], turns["as it is"][1], atol=1e-3)            # Nobody mentions the other foot.
+
     def test_toes_that_the_clip_has_bent_are_not_bent_again(self):
         toe, foot = (SK.bone_order_names.index(name) for name in ("LeftToeBase", "LeftFoot"))
         up = lambda tracks, joint: np.degrees(np.arcsin(np.clip(-tracks["global_rot_mats"][:, joint, 1, 2], -1, 1)))  # noqa: E731

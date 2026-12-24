@@ -1690,13 +1690,13 @@ class Solver:
                 more = np.clip(pitch, 0., self.give(side))-self.raised(side)
                 more = np.maximum(more, np.minimum(0., np.degrees(roll(self.r[:, toe], np.array([1., 0., 0.])))))
                 self.r[active, toe] = (matrix(np.radians(more)[:, None]*[-1., 0., 0.]) @ self.r[:, toe])[active]
-                bent = active & ((over := self.hanging(side, target, turned)) > 1e-6)
+                bent = active & (grip > 1e-9) & ((over := self.hanging(side, target, turned, grip)) > 1e-6)      # Not a foot that only goes along with the hips.
                 self.r[bent, toe] = (matrix(over[:, None]*[-1., 0., 0.]) @ self.r[:, toe])[bent]
                 continue
             bent = active & (pitch > .5)
             self.r[bent, toe] = self.flat_toes(side, pitch)[bent] @ self.r[bent, toe]
 
-    def hanging(self, side, ankle, turned):
+    def hanging(self, side, ankle, turned, grip):
         """How much too far the toes point down on a clip, in radians. Their tip may be as low as in the clip or as low as flat toes at the ball of this foot,
         whichever is lower. Toes that hang in a swing would go through the floor when the request puts that foot there on its ball."""
         toe, (_, rise, reach) = SIDES[side]["toe"], self.rest[SIDES[side]["toe"]+1]
@@ -1704,7 +1704,15 @@ class Solver:
         ball, toes = (ankle+apply(turned, self.rest[toe]))[:, 1], turned @ self.r[:, toe]
         least = np.minimum(clip[:, 1]-ball, rise)      # Measured from the ball of the foot.
         most = np.arccos(np.clip(least/np.hypot(rise, reach), -1., 1.))-np.arctan2(reach, rise)
-        return np.where(apply(toes, self.rest[toe+1])[:, 1] < least-1e-6, np.arcsin(np.clip(-toes[:, 1, 2], -1., 1.))-most, 0.)
+        down = np.arcsin(np.clip(-toes[:, 1, 2], -1., 1.))
+        over = np.maximum(0., np.where(apply(toes, self.rest[toe+1])[:, 1] < least-1e-6, down-most, 0.))
+        # Beyond 76 degrees the tip rises again, and all of it would come or go in the frame in which it passes that height. So it sets in and ends over some
+        # frames, as far as the edit has a hold of the foot already. The toes never go up beyond flat for that.
+        soft = over.copy()
+        for k in range(1, LINGER):
+            soft[k:] = np.maximum(soft[k:], ease(1.-k/LINGER)*over[:-k])
+            soft[:-k] = np.maximum(soft[:-k], ease(1.-k/LINGER)*over[k:])
+        return over+(np.maximum(over, np.minimum(soft, down))-over)*grip
 
     def raised(self, side):
         """Degrees by which the heel of the base clip is up in every frame, as far as toes can bend for it. 0 without a base."""
