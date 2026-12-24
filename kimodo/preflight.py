@@ -72,7 +72,8 @@ def occupied(base=BASE):
         python = Path(json.loads((registry/"kimodo.json").read_text("utf-8-sig"))["run"]["command"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if python == base/"runtime/python.exe" or not python.exists():
+    # The same folder can have two names, through a junction or a drive letter of its own.
+    if not python.exists() or python.resolve() == (base/"runtime/python.exe").resolve():
         return None
     old = python.parents[1]
     return (f"这台电脑上登记的还是另一份动作引擎：{old}\n请先双击那个文件夹里的 Unregister.cmd，再运行一次。它只取消登记，不会删除作品。\n下载期间还想用旧版：先运行 Prepare.cmd，准备好以后再运行旧的 Unregister.cmd 和新的 Register.cmd。",

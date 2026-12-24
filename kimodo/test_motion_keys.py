@@ -330,6 +330,26 @@ class GeometryTests(KeyTests):
         _, _, tracks = self.author(base=dict(source="inbox/swing.npz"), layers=dict(alive=0), poses=[step(0, 45)])
         np.testing.assert_allclose(up(tracks, toe), up(tracks, foot), atol=1.)
         self.assertAlmostEqual(up(tracks, toe)[45], 0, delta=1.)
+        # The legs are solved anew when the hips move. A foot that no pose mentions keeps the toes that the clip has under its raised heel.
+        height, heel = float(clip["root_positions"][0, 1]), dict(source="inbox/heel.npz")
+        lower = lambda frame, **more: dict(frame=frame, pelvis=dict(position=[0, round(height-.03, 3), 0]), **more)  # noqa: E731
+        for name, alive, poses in (("hips", 0, [lower(30), lower(60)]), ("hips and the other foot", 0, [lower(f, rightFoot=dict(position=[-.12, 0, .1])) for f in (30, 60)]),
+                                   ("breath only", 1, [dict(frame=45, head=dict(yawDegrees=20))]), ("a preset", 0, [dict(frame=45, pose=dict(preset="stand"))])):
+            _, _, tracks = self.author(base=heel, layers=dict(alive=alive), poses=poses)
+            with self.subTest(name):
+                np.testing.assert_allclose(up(tracks, toe), 0, atol=1.5)
+        # Toes that hang in a pose from a clip hang no longer once the request, or a planned walk, puts that foot on the floor.
+        swing = lambda **more: dict(frame=0, pose=dict(source="inbox/swing.npz", frame=10, **more))  # noqa: E731
+        for part in ({}, dict(bodyPart="lower-body")):
+            _, _, tracks = self.author(frames=60, layers=dict(alive=0), poses=[swing(**part), step(0, 30), step(0, 59)])
+            with self.subTest(part=part):
+                self.assertAlmostEqual(up(tracks, toe)[0], 40, delta=1.)
+                np.testing.assert_allclose(up(tracks, toe), up(tracks, foot), atol=1.)
+        both = ["left-foot@ground", "right-foot@ground"]
+        result, _, tracks = self.author(frames=100, layers=dict(alive=0), poses=[
+            swing(), dict(frame=20, move="walk", support=both, pelvis=dict(position=[0, .95, .1])), dict(frame=90, support=both, pelvis=dict(position=[0, .95, 1.8]))])
+        self.assertGreater(len(result["keys"]["steps"]), 2)
+        self.assertLess(up(tracks, toe)[35:].max(), 5.)
 
     def test_rotations_take_the_short_way_through_half_a_turn(self):
         _, _, tracks = self.author(frames=31, poses=[

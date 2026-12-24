@@ -69,6 +69,10 @@ class PreflightTests(unittest.TestCase):
                     self.assertIn(str(old), text)
                     self.assertIn("Unregister.cmd", text)
                 self.assertIsNone(preflight.occupied(old))                          # It is this one.
+                if sys.platform == "win32":
+                    import _winapi
+                    _winapi.CreateJunction(str(old.parent), str(Path(tmp)/"Other name"))
+                    self.assertIsNone(preflight.occupied(Path(tmp)/"Other name/RuyiMotion"))        # So is this, by another name.
                 # The registration says it, too, and before it has checked gigabytes of models.
                 import install
                 with patch.object(install, "BASE", new), patch.object(install, "REGISTRY", registry), patch.object(install, "selfcheck", side_effect=AssertionError("too late")), \

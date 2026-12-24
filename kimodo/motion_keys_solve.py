@@ -89,7 +89,7 @@ FOOT = .3                                     # metres beyond the ankle in which
 PARTED = {}                                   # the legs of the last requests, kept apart
 # The fields of a pose that decide a joint.
 PART_FIELDS = {**{j: ("spine",) for j in SPINE}, **{j: ("head",) for j in range(4, 11)},
-               **{j: (side+"Hand",) for side in SIDES for j in SIDES[side]["arm"]}}
+               **{j: (side+"Hand",) for side in SIDES for j in SIDES[side]["arm"]}, **{SIDES[side]["toe"]: (side+"Foot",) for side in SIDES}}
 BODY = [j for j in range(77) if not any(j in SIDES[side]["fingers"] for side in SIDES)]
 
 
@@ -1213,7 +1213,7 @@ class Solver:
                 value = None
                 if self.covers(i, j):
                     value, lent = (self.presets[i]["joints"] if i in self.presets else self.sourced[i][0])[j], i in self.sourced
-                    if lent and (side := next((side for side, spec in SIDES.items() if spec["toe"] == j), None)):
+                    if side := next((side for side, spec in SIDES.items() if spec["toe"] == j), None):
                         value = self.unbent(i, side) @ value
                 elif lent and not self.based and any(k in row for k in PART_FIELDS.get(j, ())):
                     # From here on the request says itself how this part is. What a clip lent it is over.
@@ -1253,10 +1253,14 @@ class Solver:
             self.r[:, ids] = self.r[:, ids] @ matrix(vector(inv(self.r[:, ids]) @ goal)*fade[:, None, None])
 
     def unbent(self, i, side):
-        """Takes out of the toes of a pose from a clip what legs() puts in for the raised heel of that pose."""
-        local, frame = self.sourced[i][0], self.args["poses"][i]["frame"]
-        root = local[0] if self.whole(i) else self.r[frame, 0]
-        up = heel_up(chain(root[None], np.zeros((1, 3)), local[None], SIDES[side]["leg"], self.rest)[0])[0]-self.raised(side)[frame]
+        """Takes out of the toes of this pose what legs() puts in: against the raised heel of a pose from a clip, whose toes are bent already, and what the
+        base clip has. The toes of a preset are straight, their heel counts in legs() only."""
+        frame, up = self.args["poses"][i]["frame"], 0.
+        if i in self.sourced:
+            local = self.sourced[i][0]
+            root = local[0] if self.whole(i) else self.r[frame, 0]
+            up = heel_up(chain(root[None], np.zeros((1, 3)), local[None], SIDES[side]["leg"], self.rest)[0])[0]
+        up = up-self.raised(side)[frame]
         return matrix(np.radians(up)*np.array([1., 0., 0.]))
 
     def spread(self, weights, rotation, active):
@@ -1648,9 +1652,9 @@ class Solver:
         self.step(plans)
         self.leg_keys = {side: keys for side, (keys, _) in plans.items()}
         self.loose = {side: np.ones(self.n) for side in plans}
-        still = np.zeros(self.n), np.zeros(self.n)
+        # A foot that nobody mentions keeps the heel of the clip where it is, or its toes would lose the bend that goes with it.
         plans = {side: self.foot_track(side, keys, free) if keys or self.flights
-                 else (free.point, free.rotation, free.swivel, *still) for side, (keys, free) in plans.items()}
+                 else (free.point, free.rotation, free.swivel, np.zeros(self.n), self.raised(side)) for side, (keys, free) in plans.items()}
         if "feet" in self.impulse:
             self.catch(plans)
         self.drop(plans)
