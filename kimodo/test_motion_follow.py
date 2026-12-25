@@ -1126,6 +1126,10 @@ class ContractTests(unittest.TestCase):
                 push = f*np.tan(np.radians(2*np.sin(2*np.pi*np.arange(count)/30+phase)))
                 rows, facts = self.told(shot, f, steady=np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in push]))
                 self.assertEqual(rows, [], (count, phase, facts))
+        # A quick pan in a short shot is no shake.
+        shot.points, shot.frames, shot.count = np.tile(film.points[:, :1], (1, 42, 1, 1)), np.arange(42), 42
+        rows, _ = self.told(shot, f, steady=np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in f*np.tan(np.radians(np.linspace(0, 20, 42)))]))
+        self.assertEqual([row["kind"] for row in rows], ["camera"])
 
     def shot_of(self, film, size, steady):
         with tempfile.TemporaryDirectory() as tmp:

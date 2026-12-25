@@ -30,6 +30,7 @@ WATCHED = "LeftHand", "RightHand", "LeftFoot", "RightFoot", "LeftToeBase", "Righ
 THERE = dict(zip(WATCHED, (13, 19, 24, 28, 25, 29)))
 PARENTS = [-1, 0, 1, 2, 3, 4, 5, 6, 6, 6, 3, 10, 11, 12, 13, 13, 3, 16, 17, 18, 19, 19, 0, 22, 23, 24, 0, 26, 27, 28]
 HEEL, BALL = (0., -0.071, -.055), (0., -0.071, .132)    # below the ankle of a level foot
+PALM = .085, -.02, 0.                          # from the left wrist to the middle of the palm, which a request puts at its place
 KINDS = dict(hips=.14, foot=.15, near=.15, step=.15, pose=.16, hand=.17, head=.08)
 # What a new engine may not do, see docs of 2.3. Written down before the first run.
 TURNED, MOVED = .01, .1                        # degrees and centimetres that a part may leave the clip if nobody mentions it
@@ -184,6 +185,8 @@ def run(args):
                         if part == "Foot":
                             # The place of a foot is the sole under its ankle.
                             there[1] += (take.turned[f, k] @ np.array([HEEL, BALL]).T)[1].min()
+                        else:
+                            there += take.turned[f, k] @ (np.array(PALM)*[1 if row["side"] == "left" else -1, 1, 1])
                         miss = max(miss, 100*float(np.linalg.norm(there-pose[row["side"]+part]["position"])))
             results.append(np.pad(take.frames(), ((0, LONG-len(root)), (0, 0)), mode="edge"))
             marks.append(np.concatenate([turns, away, [miss]]))

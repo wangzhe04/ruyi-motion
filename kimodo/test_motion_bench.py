@@ -86,7 +86,9 @@ class RulerTests(unittest.TestCase):
             self.assertAlmostEqual(slid[side]["deck"], 20., delta=1.)
         # A soft mat and the sill of a car carry a foot as well. A thing that is a seat or a door by its name does not.
         self.assertAlmostEqual(bench.soles(standing(60, obstacles=[dict(deck, soft=.03)])[2](p=gone))["left"]["deck"], 20., delta=1.5)
-        self.assertEqual(bench.soles(standing(60, obstacles=[dict(deck, name="car door")])[2](p=gone)), dict(left={}, right={}))
+        self.assertEqual(bench.soles(standing(60, obstacles=[dict(deck, kind="panel")])[2](p=gone)), dict(left={}, right={}))
+        self.assertAlmostEqual(bench.soles(standing(60, obstacles=[dict(deck, name="doorstep")])[2](p=gone))["left"]["doorstep"], 20., delta=1.)
+        self.assertEqual(bench.soles(standing(60, obstacles=[dict(deck, name="car door", boxMin=[-1, .1, .1])])[2](p=gone)), dict(left={}, right={}))      # Only the toes are over it.
         twice = bench.soles(standing(60, obstacles=[deck, dict(deck, boxMax=[1, .3, .9])])[2](p=gone))
         self.assertAlmostEqual(twice["left"]["deck"], 20., delta=1.)
         # A deck that moves takes the feet along, and somebody who stays behind slides on it.

@@ -134,7 +134,8 @@ def soles(stage):
     from motion_interaction import Scene
     from motion_solids import kind_of
     scene, size, result = Scene(stage), stage.size, {}
-    floors = [solid for solid in stage.placed.solids if not solid.ghost and kind_of(solid) not in ("handle", "wheel", "panel", "glass", "seat", "back")]
+    beside = "handle", "wheel", "panel", "glass", "seat", "back"
+    floors = [solid for solid in stage.placed.solids if not solid.ghost and solid.kind not in beside]
     for side in ("left", "right"):
         points, rows = scene.feet()[side]["points"], {}
         carried = np.zeros(points.shape[:2])
@@ -146,6 +147,9 @@ def soles(stage):
                 here = scene.local(solid, points)
                 gap, above = (solid.distance(scene.local(solid, points+[0., up, 0.])) for up in (0., .035*size))
                 under = above-gap > .0175*size
+                if kind_of(solid) in beside:
+                    # Only its name says so, and a doorstep, a step stool and a railway platform sound like that as well. Then a whole foot has to be on it.
+                    under &= ((gap < UP*size) & under)[:, :2].all(axis=1, keepdims=True)
             down = np.clip((UP*size-gap)/((UP-DOWN)*size), 0., 1.)*under
             carried = np.maximum(carried, down)
             both, step = np.minimum(down[1:], down[:-1]), 100*np.linalg.norm(np.diff(here, axis=0)[..., [0, 2]], axis=-1)

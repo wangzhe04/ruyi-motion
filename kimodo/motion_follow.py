@@ -803,7 +803,7 @@ def travel_rows(shot, f):
     calm /= np.linalg.norm(calm, axis=1, keepdims=True)
     apart = np.degrees(2*np.arcsin(np.clip(np.linalg.norm(calm[:, None]-calm[None], axis=-1)/2, 0, 1)))
     most = float(apart.max())
-    if most <= limit("camera.moves") or shot.count < 30*limit("camera.shortest"):
+    if most <= limit("camera.moves" if shot.count >= 30*limit("camera.short") else "camera.movesInShort"):
         return [], most
     a, b = sorted(np.unravel_index(int(apart.argmax()), apart.shape))
     return [dict(kind="camera", frame=_frame(shot, b), startFrame=shot.start, endFrame=shot.end, weight=3.+most/10,

@@ -129,7 +129,10 @@ def one(engine_folder, films, name, out, keep, again=""):
         plugin.HOME = engine.HOME = home
         shutil.copyfile(films/f"{name}.npz", home/"inbox/film.npz")
         job, spent = home/"jobs"/("0"*31+"1"), 0.
+        drawn = digest((films/f"{name}.npz").read_bytes())
         if again:
+            if (home/"result.json").is_file() and json.loads((home/"result.json").read_text("utf8")).get("drawn", drawn) != drawn:
+                raise SystemExit("What was kept is the copy of another film")
             result = json.loads((home/"result.json").read_text("utf8")) if (home/"result.json").is_file() else dict(look=json.loads((job/"follow.json").read_text("utf8"))["look"][:24])
         else:
             shutil.rmtree(job, ignore_errors=True)
@@ -137,7 +140,7 @@ def one(engine_folder, films, name, out, keep, again=""):
             begun = time.process_time()
             result = motion_follow.follow(job, dict(source="inbox/film.npz"), lambda text: None)
             spent = time.process_time()-begun
-            (home/"result.json").write_text(json.dumps(dict(look=result["look"])), "utf8")
+            (home/"result.json").write_text(json.dumps(dict(look=result["look"], drawn=drawn)), "utf8")
         sk, data = skeleton(77), engine.arrays(job/"motion.npz")
         report = json.loads((job/"follow.json").read_text("utf8"))
         # Seconds are never the same twice, and film is the part that says by which limits the report was made.

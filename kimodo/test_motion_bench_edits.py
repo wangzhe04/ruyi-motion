@@ -78,6 +78,9 @@ class EditTests(unittest.TestCase):
                 subprocess.run([sys.executable, "-B", "-X", "utf8", "motion_bench_edits.py", "run", str(path), "--count", "24"], cwd=HERE, check=True, capture_output=True)
             found = edits.load(two)
             self.assertEqual((len(found["rows"]), found["refused"]), (24, {}))
+            # The palm and the sole are where the request puts them. The wrist is 9 cm off, and a palm that slips would not show in that.
+            for kind, most in (("hand", .1), ("near", 1.5)):          # A foot that rolls inwards in the clip is a little higher at its ankle.
+                self.assertLess(max(found["marks"][n, 12] for n, row in enumerate(found["rows"]) if row["kind"] == kind), most)
 
             def said(*more):
                 with contextlib.redirect_stdout(io.StringIO()) as text, self.assertRaises(SystemExit) as end:
