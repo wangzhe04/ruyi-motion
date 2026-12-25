@@ -784,6 +784,21 @@ class GeometryTests(KeyTests):
                                        "leftFoot": dict(space="pelvis", position=[.1, -.5, .3], pitchDegrees=20)} for f in (0, 4)])[2]
             np.testing.assert_allclose(foot["global_rot_mats"][2, LEG["left"][2]], solver.body(5., 20.), atol=1e-5)
 
+    def test_a_foot_in_the_space_of_the_body_goes_down_with_it(self):
+        """The engine lowers a body whose standing foot is too far away. A foot that is written from the body stayed behind by up to 8 cm."""
+        standing = [dict(joint="left-foot", startFrame=0, endFrame=40)]
+        poses = lambda **right: [dict(frame=f, leftFoot=dict(position=[.1, 0, .4]), rightFoot=dict(right)) for f in (0, 20, 39)]  # noqa: E731
+        keys = self.author(frames=40, contacts=standing, poses=poses(space="pelvis", position=[-.12, -.55, .2]))[0]["keys"]
+        self.assertGreater(keys["pelvisLoweredMetres"], .05)
+        self.assertTrue(keys["passed"], keys)
+        self.assertLess(max(row["errorMetres"] for row in keys["targets"] if row["joint"] == "right-foot"), .005)
+        # Hanging in the air it asks for nothing: a leg that would be too long does not pull the body down by itself.
+        hangs = self.author(frames=40, contacts=standing, poses=[dict(row, leftFoot=dict(position=[.1, 0, .05])) for row in poses(space="pelvis", position=[-.12, -.95, .1])])
+        self.assertLess(hangs[0]["keys"]["pelvisLoweredMetres"], .005)
+        # Between a key from the body and one on the floor it changes over without a jump.
+        half = self.author(frames=40, contacts=standing, poses=[*poses(space="pelvis", position=[-.12, -.55, .2])[:1], *poses(position=[-.1, 0, 0])[1:]])
+        self.assertLess(max(row["errorMetres"] for row in half[0]["keys"]["targets"]), .02)
+
     def test_a_palm_in_the_space_of_the_body_turns_with_it(self):
         for turn in (dict(pitchDegrees=180), dict(rollDegrees=180), dict(pitchDegrees=90, yawDegrees=40)):
             keys = self.author(poses=[{"frame": f, "support": [], "pelvis": dict(turn, position=[0, 1.5, 0]),
