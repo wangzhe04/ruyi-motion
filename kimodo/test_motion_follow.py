@@ -40,8 +40,45 @@ def authored(frames, poses, **more):
     return np.asarray(r, float), np.asarray(p, float)
 
 
+def lens(eye, look, roll=0., focal=CAMERA["focalPixels"]):
+    """A camera of its own for every frame, in the numbers of lens.json: eye, look, roll, fov."""
+    eye, look, roll, focal = np.asarray(eye, float), np.asarray(look, float), *(np.broadcast_to(v, len(eye)) for v in (roll, focal))
+    return np.concatenate([eye, look, roll[:, None], np.degrees(2*np.arctan(SIZE[1]/2/focal))[:, None]], 1)
+
+
+def standing(frames, camera=CAMERA):
+    """The one camera of the made-up films as such a path."""
+    a, eye = math.radians(camera["pitch"]), np.array([0, camera["height"], camera["distance"]])
+    return lens(np.tile(eye, (frames, 1)), np.tile(eye+[0, math.sin(a), -math.cos(a)], (frames, 1)), camera["roll"], camera["focalPixels"])
+
+
+def going(frames, metres=1., degrees=20.):
+    """One that goes to the right and turns to the left meanwhile, a little higher and nearer at the end."""
+    s = np.linspace(0, 1, frames)
+    a, eye = np.radians(degrees*(s-.5)), np.stack([metres*(s-.5), 1.2+.2*s, 3.7-.4*s], 1)
+    return lens(eye, eye+np.stack([-np.sin(a), 0*a-.06, -np.cos(a)], 1), 2*s)
+
+
+def axes(path):
+    """Right, up and ahead of every camera of a path, without its roll."""
+    unit = lambda v: v/np.linalg.norm(v, axis=1, keepdims=True)  # noqa: E731
+    ahead = unit(path[:, 3:6]-path[:, :3])
+    right = unit(np.cross(ahead, [0, 1., 0]))
+    return right, np.cross(right, ahead), ahead
+
+
+def seen_along(points, path):
+    """What seen_by says, by the camera of every moment. points: moments x 3 or moments x any x 3."""
+    x, y, z = (np.einsum("kpi,ki->kp", points.reshape(len(path), -1, 3)-path[:, None, :3], axis) for axis in axes(path))
+    f, b = SIZE[1]/2/np.tan(np.radians(path[:, 7:]/2)), np.radians(path[:, 6:7])
+    u, v = f*x/z, -f*y/z
+    return np.stack([SIZE[0]/2+u*np.cos(b)-v*np.sin(b), SIZE[1]/2+u*np.sin(b)+v*np.cos(b)], -1).reshape(*points.shape[:-1], 2), z.reshape(points.shape[:-1])
+
+
 def seen_by(points, camera):
     """Pixels and metres along the axis, by a plain look-at camera."""
+    if isinstance(camera, np.ndarray):
+        return seen_along(points, camera)
     a, b = math.radians(camera["pitch"]), math.radians(camera["roll"])
     ahead, up = np.array([0, math.sin(a), -math.cos(a)]), np.array([0, math.cos(a), math.sin(a)])
     off = points-np.array([0, camera["height"], camera["distance"]])
@@ -62,7 +99,7 @@ def filmed(points, row):
 
 
 class Film:
-    """Readings of a motion as a pose reader would give them, and the places to spoil them."""
+    """Readings of a motion as a pose reader would give them, and the places to spoil them. camera: one that stands, or a path with a row for every frame."""
 
     def __init__(self, r, p, camera=CAMERA, *, frames=None, passes=3, noise=1.5, seed=3, outline=True):
         rng = np.random.default_rng(seed)
@@ -72,12 +109,17 @@ class Film:
         ids = [NAMES.index(solver.NAMES[row[1]]) for row in solver.MARKS]
         marks = xyz[:, ids]+np.einsum("nkij,kj->nki", turned[:, ids], np.array([row[2] for row in solver.MARKS], float))
         self.marks = marks[self.frames]
+        moves = isinstance(camera, np.ndarray)
+        camera = camera[self.frames] if moves else camera
         uv, _ = seen_by(self.marks, camera)
-        a = math.radians(camera["pitch"])
         body = self.marks-self.marks[:, [23, 24]].mean(1, keepdims=True)
         # The reader's metres: x right, y down, z away from the camera, flatter than the truth.
-        hint = np.stack([body[..., 0], -(body[..., 1]*math.cos(a)+body[..., 2]*math.sin(a)),
-                         .85*(body[..., 1]*math.sin(a)-body[..., 2]*math.cos(a))], -1)
+        if moves:
+            hint = np.stack([k*np.einsum("kpi,ki->kp", body, axis) for k, axis in zip((1, -1, .85), axes(camera))], -1)
+        else:
+            a = math.radians(camera["pitch"])
+            hint = np.stack([body[..., 0], -(body[..., 1]*math.cos(a)+body[..., 2]*math.sin(a)),
+                             .85*(body[..., 1]*math.sin(a)-body[..., 2]*math.cos(a))], -1)
         shape = (passes, *uv.shape[:2])
         self.points = np.concatenate([uv+rng.normal(0, noise, (*shape, 2)), np.zeros((*shape, 1)), np.full((*shape, 1), .95),
                                       hint+rng.normal(0, .025, (*shape, 3))], -1)
@@ -93,12 +135,13 @@ class Film:
             (side+a, side+b, w) for side in ("Left", "Right") for a, b, w in (
                 ("Arm", "ForeArm", .07), ("ForeArm", "Hand", .06), ("Hand", "HandMiddleEnd", .06), ("Leg", "Shin", .1),
                 ("Shin", "Foot", .08), ("Foot", "ToeEnd", .07)))]
+        focal = SIZE[1]/2/np.tan(np.radians(camera[:, 7]/2)) if isinstance(camera, np.ndarray) else [camera["focalPixels"]]*len(xyz)
         for a, b, width in bones:
             (p, z), (q, _) = (seen_by(xyz[:, NAMES.index(name)], camera) for name in (a, b))
             for k in range(len(xyz)):
                 line = q[k]-p[k]
                 t = np.clip(((grid-p[k])@line)/max(line@line, 1e-6), 0, 1)
-                mask[k] |= np.linalg.norm(grid-p[k]-t[..., None]*line, axis=-1) < width*camera["focalPixels"]/z[k]
+                mask[k] |= np.linalg.norm(grid-p[k]-t[..., None]*line, axis=-1) < width*focal[k]/z[k]
         return mask
 
     def changed(self, rows, pictures):
@@ -892,6 +935,152 @@ class NoteTests(unittest.TestCase):
         self.assertLess(float(self.fit(film=film).hidden[4, 1]), .1)
         away = [dict(kind="facing", frame=k, pelvis=180, chest=180) for k in (0, 7)]
         self.assertEqual(float(self.fit(*away, film=film).hidden.max()), 0.)
+
+
+class PathTests(unittest.TestCase):
+    """A camera that moves and is known for every frame. Whatever asks for the way to the camera asks each frame's own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.n = 12
+        hand = dict(position=[-.1, 1.3, .42])
+        cls.motion = authored(cls.n, [dict(frame=0, pelvis=dict(yawDegrees=25), leftFoot=dict(position=[.12, 0, 0]), rightFoot=dict(position=[-.1, 0, .02])), dict(frame=8, rightHand=hand)])
+
+    def shot(self, film, path=None, notes=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            readings = follow.load(film.save(Path(tmp)/"readings.npz"))
+        shot = follow.cut_out(readings, 0, notes)
+        return shot if path is None else solver.Shot(0, 0, shot.count, shot.at, readings["points"], shot.size, readings["steady"], readings["outline"], readings["hands"], notes, path)
+
+    def fit(self, shot, camera=CAMERA):
+        return solver.Fit(shot, tuple(camera.values()), (0.,)*5)
+
+    def test_every_moment_has_a_room_of_its_own(self):
+        rng, s = np.random.default_rng(0), np.linspace(0, 1, 40)
+        eye = np.stack([-2+3*s, 1.2+.4*s, 3.6-1.5*s], 1)
+        a, b = np.radians(400*s-90), np.radians(50*np.sin(5*s))
+        path = lens(eye, eye+np.stack([np.sin(a)*np.cos(b), np.sin(b), -np.cos(a)*np.cos(b)], 1), 30*np.sin(6*s), 800*1.5**s)
+        # Points in front of every camera, wherever it looks.
+        right, up, ahead = axes(path)
+        xyz = path[:, None, :3]+sum(rng.uniform(low, high, (40, 9, 1))*axis[:, None] for axis, low, high in ((right, -1, 1), (up, -1, 1), (ahead, 2, 5)))
+        rooms = solver.Rooms(path, np.arange(40), SIZE)
+        own = rooms.inside(solver.tensor(xyz))
+        uv, z = seen_along(xyz, path)
+        np.testing.assert_allclose(solver.project(own, rooms.camera, rooms.middle).numpy(), uv, atol=.01)
+        np.testing.assert_allclose(solver.away(own, rooms.camera).numpy(), z, atol=1e-5)
+        np.testing.assert_allclose(rooms.outside(own).numpy(), xyz, atol=2e-6)
+        np.testing.assert_allclose(rooms.outside(own[[7, 7, 3]], torch.tensor([7, 7, 3])).numpy(), xyz[[7, 7, 3]], atol=2e-6)
+        # A picture between two frames has a camera between theirs, also where the turn passes the back.
+        half = solver.Rooms(path, [10.5, 26.25, 39.75], SIZE)
+        np.testing.assert_allclose(half.values[0], rooms.values[10:12].mean(0))
+        self.assertAlmostEqual(float(half.yaw[1]), float(rooms.yaw[26]*.75+rooms.yaw[27]*.25), 3)
+        np.testing.assert_allclose(half.values[2], rooms.values[39])
+        # What is far away stands still once the turn is taken out of the pictures, and what a zoom does too.
+        turning = lens(np.tile([1., 1.5, 2.], (40, 1)), [1., 1.5, 2.]+np.stack([np.sin(a), .1+0*a, -np.cos(a)], 1), 30*np.sin(6*s), 800*1.5**s)
+        there = turning[:, None, :3]+4*axes(turning)[2][10:11, None]+[[0, .3, 0], [.1, 0, 0]]
+        seen = solver.Rooms(turning, np.arange(40), SIZE).still(seen_along(there, turning)[0])
+        # The camera comes round again at the end. The angles go on counting there, so that every picture can be held against the one before it.
+        inside = np.flatnonzero(seen_along(there, turning)[1][:30].min(1) > 1.)
+        self.assertGreater(len(inside), 10)
+        np.testing.assert_allclose(seen[inside], np.broadcast_to(seen[10], seen[inside].shape), atol=.01)
+
+    def test_a_camera_that_stands_counts_the_same_as_a_path(self):
+        film = Film(*self.motion, frames=[0, 1, 2, 4, 5, 7, 8, 9, 11])
+        notes = [dict(kind="depth", startFrame=2, endFrame=9, limb="right-arm", middle=.1, end=.3), dict(kind="facing", frame=4, pelvis=20, chest=25)]
+        one, other = self.fit(self.shot(film, None, notes)), self.fit(self.shot(film, standing(self.n), notes))
+        np.testing.assert_allclose(other.five()[:4], one.camera[:4], rtol=1e-5)
+        np.testing.assert_allclose(other.way, one.way, atol=1e-4)
+        np.testing.assert_allclose(other.p, one.p, atol=.12)                     # Nobody told the path how far away the person stands.
+        for key in ("p", "root", "q"):
+            setattr(other, key, getattr(one, key).clone())
+        self.assertAlmostEqual(float(other.five()[4]), CAMERA["distance"], delta=.1)
+
+        def same():
+            rows = []
+            for fit in (one, other):
+                v = [getattr(fit, key).detach().clone().requires_grad_() for key in ("p", "root", "q")]
+                e = fit.terms(*v, fit.camera, fit.size)[0]
+                rows.append(({key: float(value.detach()) for key, value in e.items()}, torch.autograd.grad(sum(e.values()), v)))
+            for key in rows[0][0]:
+                self.assertAlmostEqual(rows[1][0][key]/max(rows[0][0][key], 1), rows[0][0][key]/max(rows[0][0][key], 1), 3, key)
+            for a, b in zip(rows[0][1], rows[1][1]):
+                self.assertLess(float((a-b).norm()), 2e-3*float(a.norm()))
+            np.testing.assert_allclose(other.miss(), one.miss(), atol=1e-4)
+            self.assertEqual([(row["limb"], row["frame"]) for row in other.flips()], [(row["limb"], row["frame"]) for row in one.flips()])
+            a, b = follow.drawn(one), follow.drawn(other)
+            for key, off in (("marks", .02), ("nearer", 1e-4), ("faces", .01)):
+                np.testing.assert_allclose(a[key], b[key], atol=off)
+        same()
+        one.q[5:7, solver.column("armForward", 0)] += 70                         # An arm that jumps, to have something to tell.
+        other.q = one.q.clone()
+        same()
+        for limb in range(4):
+            self.assertEqual(one.shows(limb, 4, 7), other.shows(limb, 4, 7))
+        texts = [[row["text"] for rows in (follow.depth_rows, follow.turn_rows, follow.flip_rows) for row in rows(fit)] for fit in (one, other)]
+        self.assertEqual(*texts)
+        self.assertTrue(texts[0])
+
+    def test_where_the_world_begins_and_which_way_it_faces_changes_nothing(self):
+        path = going(self.n)
+        film, spin, shift = Film(*self.motion, path), rotation(130.), np.array([5., 0, -3])
+        away = path.copy()
+        away[:, :3], away[:, 3:6] = path[:, :3]@spin.T+shift, path[:, 3:6]@spin.T+shift
+        note = dict(kind="facing", frame=4, pelvis=20, chest=25)
+        here, there = (self.fit(self.shot(film, row, [note])) for row in (path, away))
+        np.testing.assert_allclose((there.way-here.way-130+180) % 360-180, 0, atol=.01)
+        np.testing.assert_allclose(there.hidden, here.hidden, atol=1e-5)
+        np.testing.assert_allclose(there.p, here.p@spin.T.astype(np.float32)+shift, atol=2e-5)
+        np.testing.assert_allclose(there.q, here.q, atol=1e-2)
+        there.q = here.q.clone()
+        a, b = (fit.terms(fit.p, fit.root, fit.q, fit.camera, fit.size)[0] for fit in (here, there))
+        for key in a:
+            self.assertAlmostEqual(float(a[key])/max(float(a[key]), 1), float(b[key])/max(float(a[key]), 1), 2, key)
+        for key, off in (("marks", .05), ("nearer", 1e-3), ("faces", .05)):
+            np.testing.assert_allclose(follow.drawn(here)[key], follow.drawn(there)[key], atol=off)
+        for fit in (here, there):
+            fit.search(("arm",), 30)
+        np.testing.assert_allclose(there.miss()[:, 13:17], here.miss()[:, 13:17], atol=.03)
+
+    def test_who_stands_does_not_walk_because_the_camera_does(self):
+        r, p = (np.repeat(v[:1], self.n, 0) for v in self.motion)
+        path = going(self.n)
+        film = Film(r, p, path, outline=False)
+        still, known = self.fit(self.shot(film), dict(CAMERA, height=1.3, pitch=-3.5)), self.fit(self.shot(film, path))
+        self.assertGreater(float(np.ptp(still.p[:, 0].numpy())), .2)             # What the solver makes of it without the path.
+        self.assertLess(float(np.ptp(known.p.numpy(), axis=0).max()), .12)
+        self.assertLess(float((known.p-solver.tensor(p)).abs().max()), .15)
+        turned = np.degrees(np.arctan2(r[0, 0, 0, 2], r[0, 0, 2, 2]))
+        self.assertLess(float((known.way[:, 0]-turned).abs().max()), 15)
+        # A note says how somebody faces as the picture shows it, also where the camera has turned.
+        told = self.fit(self.shot(film, path, [dict(kind="facing", frame=k, pelvis=90, chest=90) for k in range(self.n)]))
+        np.testing.assert_allclose(told.way[:, 0].numpy()-told.frame_yaw, 90, atol=6)
+        self.assertGreater(float(np.ptp(told.frame_yaw)), 19)
+
+    def test_all_rounds_go_with_a_path_and_leave_it_alone(self):
+        path = going(self.n)
+        film = Film(*self.motion, path)
+        shot = self.shot(film, path)
+        fit = self.fit(shot)
+        before = fit.camera.clone()
+        fit.run(60, size=True)
+        fit.search(rounds=40)
+        for _ in range(3):
+            fit.stand()
+            fit.bridge()
+            fit.run(80, rate=.6)
+        self.assertTrue(torch.equal(fit.camera, before))
+        self.assertLess(float(np.nanmedian(fit.miss())), .06)
+        body = pose_tracks(*follow.joint_turns(solver.Answer(0, self.n, p=fit.p, root=fit.root, q=fit.q, camera=fit.five(), proportions=np.ones(5), contact=fit.contact,
+                                                             grip=np.zeros((0, 2, 16)))), SK, 30)["posed_joints"]
+        off = np.linalg.norm(body-film.tracks["posed_joints"], axis=-1)[:, [NAMES.index(name) for name in JOINTS]]
+        self.assertLess(np.median(off), .08)                                     # Places in the world, not against the pelvis.
+        self.assertEqual(solver.camera_start(shot, {})[1], (0.,)*5)
+
+
+def rotation(degrees):
+    """A turn about the vertical."""
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    return np.array([[c, 0, s], [0, 1., 0], [-s, 0, c]])
 
 
 class SideTests(unittest.TestCase):

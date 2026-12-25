@@ -543,9 +543,9 @@ def depth_rows(fit):
     import motion_follow_solve as solver
     shot, rows = fit.shot, []
     with torch.no_grad():
-        mine = fit.picked(solver.pose(fit.p, fit.root, fit.q, fit.size)[1][..., 2]).numpy()
+        mine = fit.own(fit.picked(solver.pose(fit.p, fit.root, fit.q, fit.size)[1]))[..., 2].numpy()
     told = fit.picked(fit.told).numpy() > 0
-    read = solver.level(fit.reads, float(fit.camera[1]))[..., 2]
+    read = solver.level(fit.reads, float(fit.camera[1]) if fit.rooms is None else fit.rooms.values[:, 1:2])[..., 2]
     chains = [arm[1:] for arm in solver.ARMS]+[leg[:3] for leg in solver.LEGS]
     for limb, name in enumerate(LIMBS):
         marks = [(11, 13, 15), (12, 14, 16), (23, 25, 27), (24, 26, 28)][limb]
@@ -605,6 +605,7 @@ def body_rows(fit, skin):
         world, xyz = solver.pose(fit.p, fit.root, fit.q, fit.size)
         soles, legs = solver.sole(world, xyz).numpy(), solver.in_legs(world, xyz).flatten(1).amax(1).numpy()
         head = solver.in_head(world, xyz).flatten(2).amax(2).numpy()
+        xyz = fit.own_frames(xyz)
     window = lambda a, b: dict(startFrame=start+a, endFrame=start+b)  # noqa: E731
     for k, side in enumerate(("left", "right")):
         for row in solver.slides(soles[:, k]):
@@ -654,7 +655,8 @@ def body_rows(fit, skin):
     changed = np.nan_to_num(fit.changed.mean(1)).max(0) >= limit("sides.changed")
     for found in _stretches(changed, fit.shot.at):
         a, b = int(fit.shot.at[found[0]]), int(np.ceil(fit.shot.at[found[-1]]))+1
-        way = [round(float((v+180) % 360-180)) for v in fit.way[(a+b)//2 if (a+b)//2 < fit.n else a]]
+        k = (a+b)//2 if (a+b)//2 < fit.n else a
+        way = [round(float((v+180) % 360-180)) for v in fit.way[k]-float(fit.frame_yaw[k])]
         rows.append(dict(kind="sides", frame=start+min((a+b)//2, fit.n-1), **window(a, min(b, fit.n)), weight=1.+.1*len(found),
                          text=f"Left and right were read the other way round here and were changed back: the pelvis faces {way[0]} degrees, the chest "
                               f"{way[1]} (0 to the camera, 90 to the right edge, 180 away). If the person faces another way, give a facing note.",
@@ -669,9 +671,11 @@ def turn_rows(fit):
     for found in _stretches(fit.surer.min(1) < limit("turn.sure"), at):
         if len(found) < 3:
             continue
-        way = fit.way.numpy()[np.round(at[found]).astype(int).clip(0, fit.n-1)]
-        k = int(np.abs((fit.other[found]-way+180) % 360-180).sum(1).argmax())
-        taken, other = ([round(float((v+180) % 360-180)) for v in row] for row in (way[k], fit.other[found[k]]))
+        near = np.round(at[found]).astype(int).clip(0, fit.n-1)
+        # Told as seen from the camera, like the notes.
+        way, others = fit.way.numpy()[near]-fit.frame_yaw[near, None], fit.other[found]-fit.yaw[found, None]
+        k = int(np.abs((others-way+180) % 360-180).sum(1).argmax())
+        taken, other = ([round(float((v+180) % 360-180)) for v in row] for row in (way[k], others[k]))
         frame = _frame(fit.shot, found[k])
         rows.append(dict(
             kind="turn", frame=frame, startFrame=int(at[found[0]])+start,
@@ -735,7 +739,7 @@ def flip_rows(fit):
     import motion_follow_solve as solver
     start, rows = fit.shot.start, []
     with torch.no_grad():
-        z = solver.pose(fit.p, fit.root, fit.q, fit.size)[1][..., 2].numpy()
+        z = fit.own_frames(solver.pose(fit.p, fit.root, fit.q, fit.size)[1])[..., 2].numpy()
     for row in fit.flips():
         name, t, (base, *chain) = LIMBS[row["limb"]], row["frame"], (solver.ARMS[row["limb"]][1:] if row["limb"] < 2 else solver.LEGS[row["limb"]-2][:3])
         part = f"{name.split('-')[0]} {(('elbow', 'wrist') if row['limb'] < 2 else ('knee', 'ankle'))[row['part']]}"
@@ -938,8 +942,8 @@ def drawn(fit):
     import motion_follow_solve as solver
     with torch.no_grad():
         world, xyz = solver.pose(fit.p, fit.root, fit.q, fit.size)
-        marks = solver.project(fit.picked(solver.SPOTS(world, xyz)), fit.camera, fit.middle).numpy()
-        xyz = fit.picked(xyz).numpy()
+        marks = solver.project(fit.own(fit.picked(solver.SPOTS(world, xyz))), fit.camera, fit.middle).numpy()
+        xyz = fit.own(fit.picked(xyz)).numpy()
     back = np.einsum("kij,kmj->kmi", np.linalg.inv(fit.shot.steady), np.concatenate([marks, np.ones_like(marks[..., :1])], -1))
     chains = [arm[1:] for arm in solver.ARMS]+[leg[:3] for leg in solver.LEGS]
     nearer = np.stack([xyz[:, chain[1:], 2]-xyz[:, chain[:1], 2] for chain in chains], 1)
