@@ -1,5 +1,7 @@
 """A known motion filmed by a known camera, read badly on purpose, and copied back. Nothing here comes from a real video."""
+from contextlib import redirect_stderr
 import copy
+import io
 import json
 import math
 import re
@@ -1077,6 +1079,246 @@ class PathTests(unittest.TestCase):
         self.assertEqual(solver.camera_start(shot, {})[1], (0.,)*5)
 
 
+def rows_of(path, frames=None):
+    """A path as the rows of lens.json."""
+    return [dict(frame=int(k), eye=row[:3].round(5).tolist(), look=row[3:6].round(5).tolist(), roll=round(float(row[6]), 4), fov=round(float(row[7]), 4))
+            for k, row in zip(range(len(path)) if frames is None else frames, path)]
+
+
+class GivenPathTests(unittest.TestCase):
+    """cameraPath from the request to the files, with a solver that hands back what it got. No fit."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.home = Path(tmp.name).resolve()
+        for sub in ("jobs", "inbox", "motions"):
+            (cls.home/sub).mkdir()
+        for module in (plugin, engine):
+            cls.enterClassContext(patch.object(module, "HOME", cls.home))
+        film = Film(*authored(4, [dict(frame=0)]), outline=False)
+        # Three shots of 5, 4 and 6 frames, and a shake that the reader took out.
+        cls.edges, cls.count = [(0, 5), (5, 9), (9, 15)], 15
+        steady = np.tile(np.eye(3), (15, 1, 1))
+        steady[:, 0, 2] = np.sin(np.arange(15))*6
+        film.save(cls.home/"inbox/readings.npz", count=15, frames=np.arange(15.), cuts=np.array([5, 9]), steady=steady, points=np.repeat(film.points[:, :1], 15, 1).astype(np.float32))
+        cls.path = np.concatenate([going(5), going(4)+[3, 0, 0, 3, 0, 0, 0, 0], going(6)+[0, .5, 0, 0, .5, 0, 0, 0]])
+        cls.path[9:, 7] = np.linspace(58.6, 40, 6)                               # A zoom.
+        cls.write("inbox/path.json", rows_of(cls.path))
+        cls.number = 0
+
+    @classmethod
+    def write(cls, name, value):
+        (cls.home/name).parent.mkdir(parents=True, exist_ok=True)
+        (cls.home/name).write_text(value if isinstance(value, str) else json.dumps(value), "utf8")
+        return name
+
+    def run_it(self, **args):
+        """One job through the worker. The solver puts everybody a little aside of the zero of the world and says what it was given."""
+        type(self).number += 1
+        name = f"{self.number:032x}"
+        job, asked = self.home/"jobs"/name, []
+
+        def solve(shot, known, **kw):
+            n = shot.count
+            asked.append((shot.number, known, kw["before"] is not None, kw["starts"]))
+            self.shots = {**getattr(self, "shots", {}), shot.number: shot}
+            p, root = np.tile([.4, .93, -.2], (n, 1))+np.arange(n)[:, None]*[.01, 0, 0], np.tile([30.+shot.number, 0, 0], (n, 1))
+            return None, solver.Answer(shot.start, shot.end, {}, shot.path, p=p, root=root, q=solver.USUAL.repeat(n, 1), camera=list(CAMERA.values()), proportions=np.ones(5),
+                                       contact=np.zeros((n, 2, 3)), grip=np.zeros((0, 2, 16)))
+        job.mkdir()
+        plugin.save(job/"request.json", dict(name="motion_follow", args=dict(source="inbox/readings.npz", **args), expectedSources={}))
+        plugin.save(job/"status.json", dict(id=name, state="running", stage="queued"))
+        with patch.object(solver, "solve", solve), redirect_stderr(io.StringIO()):
+            engine.work(job)
+        status = plugin.read(job/"status.json")
+        if status["state"] != "done":
+            raise ValueError(f"{status.get('error')} {status}")
+        lens = json.loads((job/"lens.json").read_text("utf8"))
+        return SimpleNamespace(id=name, job=job, asked=asked, status=status, result=status["result"], link=status["rlink"], lens=lens, data=engine.arrays(job/"motion.npz"))
+
+    def answers(self, done):
+        return follow.load_answers(done.job/"solution.npz", link.sha256(self.home/"inbox/readings.npz"), self.edges)
+
+    def test_a_shot_with_a_path_stays_where_the_path_puts_it(self):
+        done = self.run_it(cameraPath="inbox/path.json", effort="draft")
+        self.assertEqual(done.asked, [(k, {}, False, 1) for k in range(3)])
+        for k, (start, end) in enumerate(self.edges):
+            np.testing.assert_allclose(self.shots[k].path, self.path[start:end], atol=1e-4)
+            # The shake is in the path, so it is not taken out of the pictures too.
+            np.testing.assert_array_equal(self.shots[k].steady, np.tile(np.eye(3), (end-start, 1, 1)))
+        self.assertEqual(done.lens, rows_of(self.path))
+        # Nobody was moved or turned at a cut.
+        want = np.concatenate([np.tile([.4, .93, -.2], (end-start, 1))+np.arange(end-start)[:, None]*[.01, 0, 0] for start, end in self.edges])
+        np.testing.assert_allclose(done.data["root_positions"], want, atol=1e-5)
+        turned = done.data["local_rot_mats"][:, 0]
+        np.testing.assert_allclose(np.degrees(np.arctan2(turned[:, 0, 2], turned[:, 2, 2])), np.repeat([30, 31, 32], [5, 4, 6]), atol=.01)
+        self.assertIn("The shots [0, 1, 2] have the camera of cameraPath", done.result["note"])
+        # The receipt names the file, and programs find which shots have a path. A camera that is known is not warned of.
+        self.assertEqual(done.link["sources"], ["inbox/readings.npz", "inbox/path.json"])
+        self.assertEqual([row.get("cameraPath") for row in done.link["film"]["shots"]], [True]*3)
+        self.assertFalse([row for row in done.result["look"] if row["kind"] == "camera"])
+        self.assertGreater(done.link["film"]["shots"][0]["cameraDegrees"], 5)
+        Draft202012Validator(json.loads((Path(__file__).parents[1]/"docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))).validate(done.link)
+
+    def test_a_request_without_a_path_is_what_it_was(self):
+        done = self.run_it(effort="draft")
+        self.assertEqual([set(json.loads(str(row))) for row in engine.arrays(done.job/"solution.npz")["asked"]], [{"camera", "proportions", "notes"}]*3)
+        self.assertNotIn("path", engine.arrays(done.job/"solution.npz"))
+        self.assertFalse([row for row in done.link["film"]["shots"] if "cameraPath" in row] or "cameraPath" in done.result["note"])
+        self.assertNotEqual(float(np.abs(self.shots[0].steady-np.eye(3)).max()), 0.)
+        np.testing.assert_allclose(done.data["root_positions"][5, [0, 2]], [.45, -.2], atol=1e-4)                   # It goes on at the cut.
+        again = self.run_it(effort="draft", previous=f"jobs/{done.id}/solution.npz")
+        self.assertEqual(again.asked, [])
+
+    def test_a_second_round_fits_only_the_shots_whose_camera_is_new(self):
+        first = self.run_it(cameraPath="inbox/path.json", effort="draft")
+        previous = f"jobs/{first.id}/solution.npz"
+        # The same path from another file, here the one that the first job wrote, is the same request.
+        same = self.run_it(cameraPath=f"jobs/{first.id}/lens.json", effort="draft", previous=previous)
+        self.assertEqual((same.asked, same.lens), ([], first.lens))
+        np.testing.assert_array_equal(same.data["root_positions"], first.data["root_positions"])
+        other = self.path.copy()
+        other[5:9, [1, 4]] += .1
+        self.write("inbox/other.json", rows_of(other))
+        note = dict(kind="hand", startFrame=10, endFrame=12, side="left", place="belt")
+        # An answer in the world of another camera is no start, one in the same is.
+        self.assertEqual(self.run_it(cameraPath="inbox/other.json", effort="draft", previous=previous, notes=[note]).asked, [(1, {}, False, 1), (2, {}, True, 1)])
+        part = self.run_it(cameraPath="inbox/other.json", previous=previous, shots=[1])
+        self.assertEqual((part.asked, part.result["notFitted"]), ([(1, {}, False, 2)], [0, 2]))
+        self.assertEqual(part.lens, rows_of(other))
+        # Taken over without the file: the answer brings its path along.
+        kept = self.run_it(effort="draft", previous=previous, shots=[0])
+        self.assertEqual((kept.asked, kept.lens[5:]), ([(0, {}, False, 1)], first.lens[5:]))
+        self.assertEqual([row.get("cameraPath") for row in kept.link["film"]["shots"]], [None, True, True])
+        # A path for one shot of a film that has an answer: the others stay.
+        plain = self.run_it(effort="draft")
+        self.write("inbox/one.json", rows_of(self.path[5:9], range(5, 9)))
+        one = self.run_it(effort="draft", previous=f"jobs/{plain.id}/solution.npz", cameraPath="inbox/one.json", cameras=[dict(pitch=3)], shots=[1])
+        self.assertEqual((one.asked, one.lens[5:9]), ([(1, {}, False, 1)], rows_of(self.path[5:9], range(5, 9))))
+        # They also take part in the next round, still without.
+        more = self.run_it(effort="draft", previous=f"jobs/{one.id}/solution.npz", cameraPath="inbox/one.json", cameras=[dict(pitch=3)], notes=[note])
+        self.assertEqual((more.asked, more.lens[5:9]), ([(0, dict(pitch=3), True, 1), (2, dict(pitch=3), True, 1)], one.lens[5:9]))
+
+    def test_a_lens_file_counts_the_frames_of_its_own_take(self):
+        plain = self.run_it(cameraPath="inbox/path.json", effort="draft", shots=[0, 2])
+        self.assertEqual([row["frame"] for row in plain.lens], list(range(11)))
+        paths, without = follow.given_path(f"jobs/{plain.id}/lens.json", self.edges)
+        self.assertEqual((sorted(paths), list(without)), ([0, 2], [1]))
+        np.testing.assert_allclose(paths[2], self.path[9:], atol=1e-4)
+        with self.assertRaisesRegex(ValueError, r"cameraPath has no camera for shot 1 \(frames 5 to 8\). A shot that is fitted needs its whole camera there. Leave the shot out with shots"):
+            self.run_it(cameraPath=f"jobs/{plain.id}/lens.json")
+        self.assertEqual(self.run_it(cameraPath=f"jobs/{plain.id}/lens.json", shots=[2]).lens, rows_of(self.path[9:]))
+        # Somebody else was read with other cuts: a part of a shot fits, two shots in one do not.
+        paths, without = follow.given_path(f"jobs/{plain.id}/lens.json", [(0, 2), (2, 5), (5, 10), (10, 15)])
+        self.assertEqual((sorted(paths), without), ([0, 1, 3], {2: "cameraPath has no camera for 4 of the 5 frames of shot 2 (frames 5 to 9), the first of them is frame 5"}))
+        whole = self.run_it(cameraPath="inbox/path.json", effort="draft")
+        self.assertIn("has a cut before frame 5, inside of shot 0", follow.given_path(f"jobs/{whole.id}/lens.json", [(0, 15)])[1][0])
+        with self.assertRaisesRegex(ValueError, "goes to frame 14, and these readings have 12 frames. Both have to count from the same moment"):
+            follow.given_path(f"jobs/{plain.id}/lens.json", [(0, 5), (5, 12)])
+
+    def test_a_lens_file_of_an_older_engine_is_refused_with_the_way_out(self):
+        done = self.run_it(cameraPath="inbox/path.json", effort="draft")
+        report = json.loads((done.job/"follow.json").read_text("utf8"))
+        self.write("jobs/"+"d"*32+"/lens.json", done.lens)
+        self.write("jobs/"+"d"*32+"/follow.json", {key: value for key, value in report.items() if key != "film"})
+        with self.assertRaisesRegex(ValueError, "written by an engine before 2.3, and in it the camera turns only half as far.*previous=jobs/<its id>/solution.npz: nothing is fitted again"):
+            self.run_it(cameraPath="jobs/"+"d"*32+"/lens.json")
+        # Sent again with previous, the job writes both files anew without a fit.
+        plain = self.run_it(effort="draft")
+        old = json.loads((plain.job/"follow.json").read_text("utf8"))
+        (plain.job/"follow.json").write_text(json.dumps({key: value for key, value in old.items() if key != "film"}), "utf8")
+        with self.assertRaisesRegex(ValueError, "before 2.3"):
+            follow.given_path(f"jobs/{plain.id}/lens.json", self.edges)
+        again = self.run_it(effort="draft", previous=f"jobs/{plain.id}/solution.npz")
+        self.assertEqual((again.asked, sorted(follow.given_path(f"jobs/{again.id}/lens.json", self.edges)[0])), ([], [0, 1, 2]))
+
+    def test_a_path_that_does_not_fit_is_refused_in_plain_words(self):
+        good, name = rows_of(self.path), "inbox/bad.json"
+
+        def changed(k, **more):
+            return [dict(row, **more) if i == k else row for i, row in enumerate(good)]
+        for value, words in (
+                ("no json", "it cannot be read as JSON"), ("[1e999]", "row 0 is not right"), ("[NaN]", "cannot be read as JSON"), ({}, "it is no list of rows"), ([], "it is no list of rows"),
+                (changed(3, eye=[0, 1]), "row 3 is not right at eye"), (changed(3, fov="50"), "row 3 is not right at fov"), (changed(3, focal=50), "row 3 is not right"),
+                ([{k: v for k, v in row.items() if k != "roll"} for row in good], "row 0 is not right"), (changed(3, frame=2), "its frames have to rise"),
+                (changed(3, look=good[3]["eye"]), "look lies on the eye"), (changed(3, look=[good[3]["eye"][0], 0, good[3]["eye"][2]]), "by more than 80 degrees"),
+                (good+[dict(good[-1], frame=15)], "goes to frame 15, and these readings have 15 frames")):
+            with self.subTest(words), self.assertRaisesRegex(ValueError, words):
+                follow.given_path(self.write(name, value), self.edges)
+        for value, shot, words in (
+                (good[:7], 1, "no camera for 2 of the 4 frames of shot 1 .frames 5 to 8., the first of them is frame 7"), (good[:5], 2, "no camera for shot 2 .frames 9 to 14."),
+                (changed(11, eye=[9, 1, 9]), 2, "has a cut before frame 11, inside of shot 2"),
+                (changed(11, look=(2*np.array(good[11]["eye"])-good[11]["look"]).tolist()), 2, "has a cut before frame 11")):
+            with self.subTest(words):
+                self.assertRegex(follow.given_path(self.write(name, value), self.edges)[1][shot], words)
+        for cameras, words in (([dict(shot=1, pitch=3)], "whole camera of shot 1, and cameras gives values for it too"), ([dict(pitch=3)], "whole camera of every shot, and cameras")):
+            with self.assertRaisesRegex(ValueError, words):
+                self.run_it(cameraPath="inbox/path.json", cameras=cameras)
+        # Before the job is queued already: a file that is not there, and one of another kind.
+        for name, words in (("inbox/nothing.json", "does not exist"), ("inbox/readings.npz", "takes .json")):
+            with self.assertRaisesRegex((ValueError, FileNotFoundError), words):
+                plugin.call("motion_follow", dict(source="inbox/readings.npz", cameraPath=name))
+
+    def test_a_damaged_path_in_an_earlier_answer_is_refused(self):
+        done = self.run_it(cameraPath="inbox/path.json", effort="draft")
+        good, digest = engine.arrays(done.job/"solution.npz"), link.sha256(self.home/"inbox/readings.npz")
+        moved, holed = good["path"].copy(), good["path"].copy()
+        moved[2, 0] += .01
+        holed[2, 0] = np.nan
+        for value, words in ((moved, "path of shot 0 is damaged"), (holed, "path of shot 0 is damaged"), (None, "path of shot 0 is damaged"), (good["path"][:9], "path has the shape")):
+            np.savez(self.home/"inbox/broken.npz", **{k: v for k, v in dict(good, path=value).items() if v is not None})
+            with self.subTest(words), self.assertRaisesRegex(ValueError, words):
+                follow.load_answers(self.home/"inbox/broken.npz", digest, self.edges)
+        np.testing.assert_allclose(self.answers(done)[0][2].path, self.path[9:], atol=1e-4)
+
+    def test_a_zoom_is_one_camera_and_not_one_for_every_frame(self):
+        import motion_glb
+        import motion_take
+        done = self.run_it(cameraPath="inbox/path.json", effort="draft")
+        films = motion_take.cameras(done.job/"lens.json", 15)
+        self.assertEqual([(row["name"], row["start"], len(row["eye"])) for row in films], [("film-1", 0, 5), ("film-2", 5, 4), ("film-3", 9, 6)])
+        np.testing.assert_allclose(films[2]["fov"], self.path[9:, 7], atol=1e-4)
+        view = json.loads((done.job/"view.json").read_text("utf8"))
+        self.assertEqual([row["frame"] for row in view["cameras"][0]["keys"]], list(range(15)))
+        take = motion_take.existing(f"jobs/{done.id}/motion.npz")
+        self.assertEqual(len(motion_glb.read(motion_glb.build(take))[0]["cameras"]), 3)
+        note, = motion_glb.lenses(take)
+        self.assertIn("The lens of film-3 changes on the way", note)
+        # Without a path the numbers alone tell the cuts, as before.
+        plain = self.run_it(effort="draft")
+        self.write(f"jobs/{plain.id}/lens.json", done.lens)
+        self.assertEqual(len(motion_take.cameras(plain.job/"lens.json", 15)), 8)
+        self.assertEqual(motion_glb.lenses(motion_take.existing(f"jobs/{plain.id}/motion.npz")), [])
+
+
+class PathFitTests(unittest.TestCase):
+    """Real fits with a path, minutes each."""
+
+    def solved(self, film, path=None, known=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = follow.cut_out(follow.load(film.save(Path(tmp)/"readings.npz")), 0, (), path)
+        return solver.solve(shot, known or {}, starts=1, effort=follow.DRAFT)[1]
+
+    def test_a_camera_that_stands_gives_the_same_as_a_path(self):
+        film = Film(*step(27), outline=False)
+        one, other = self.solved(film, None, CAMERA), self.solved(film, standing(27))
+        places = [follow.joint_turns(answer) for answer in (one, other)]
+        a, b = (pose_tracks(*place, SK, 30)["posed_joints"] for place in places)
+        # Both cameras stand at the same place of the world, so the person does too. The first fit starts from the distance that was given, the second one has to
+        # find it from the size in the picture.
+        self.assertLess(np.linalg.norm(a-b, axis=-1).max(), .001)
+
+    def test_a_camera_that_goes_and_turns_is_hardly_worse_than_one_that_stands(self):
+        motion, off = step(27), {}
+        for name, path in (("stands", standing(27)), ("goes", going(27))):
+            film = Film(*motion, path, outline=False)
+            body = pose_tracks(*follow.joint_turns(self.solved(film, path)), SK, 30)["posed_joints"]
+            off[name] = np.linalg.norm(body-film.tracks["posed_joints"], axis=-1)[:, [NAMES.index(name) for name in JOINTS]].mean()
+        self.assertLess(off["goes"], 1.2*off["stands"], off)
+
+
 def rotation(degrees):
     """A turn about the vertical."""
     c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
@@ -1424,6 +1666,8 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             Draft202012Validator(schema).validate(dict(source="inbox/a.npz", shots=[]))
         self.assertEqual(link.sources(dict(source="a", previous="b")), ["a", "b"])
+        self.assertEqual(link.sources(dict(source="a", previous="b", cameraPath="c")), ["a", "b", "c"])
+        self.assertEqual(follow.sources(dict(source="a", previous="b", cameraPath="c")), ["a", "b", "c"])
 
 
 if __name__ == "__main__":

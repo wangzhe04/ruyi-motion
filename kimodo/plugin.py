@@ -940,7 +940,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
     elif name == "motion_follow":
         motion_follow.validate(args)
         for path in motion_follow.sources(args):
-            source(path, {".npz"})
+            source(path, {".json"} if path == args.get("cameraPath") else {".npz"})
     elif rlink.light(name, args):
         if name == "kimodo_review":
             motion_views.validate(args, ".npz")

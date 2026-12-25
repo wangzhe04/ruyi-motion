@@ -1481,8 +1481,8 @@ class Answer:
 
     KEYS = ("p", "root", "q", "camera", "proportions", "contact", "grip")
 
-    def __init__(self, start, end, facts=None, **values):
-        self.start, self.end, self.facts = start, end, facts or {}
+    def __init__(self, start, end, facts=None, path=None, **values):
+        self.start, self.end, self.facts, self.path = start, end, facts or {}, path
         for key in self.KEYS:
             setattr(self, key, np.asarray(values[key], np.float32))
 
@@ -1546,5 +1546,5 @@ def solve(shot, known, *, starts=2, effort=1., before=None, proportions=None, sa
         hands.run(times(250), .5)
         grip = hands.grip.numpy()
     facts = dict(starts=[dict(row, chosen=k == best) for k, (_, _, row) in enumerate(rows)], doubts=open_, moves=fit.moves)
-    return fit, Answer(shot.start, shot.end, facts, p=fit.p, root=fit.root, q=fit.q, camera=fit.five(), proportions=measured,
+    return fit, Answer(shot.start, shot.end, facts, shot.path, p=fit.p, root=fit.root, q=fit.q, camera=fit.five(), proportions=measured,
                        contact=fit.contact, grip=grip)

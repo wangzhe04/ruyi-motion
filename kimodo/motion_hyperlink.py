@@ -229,7 +229,7 @@ def sha256(path):
 
 
 def sources(args):
-    names = [args[key] for key in ("source", "previous", "constraintFile") if key in args]
+    names = [args[key] for key in ("source", "previous", "cameraPath", "constraintFile") if key in args]
     names.extend(args.get("buffers", []))
     names.extend(args.get("others", []))
     names.extend(args.get("motions", []))
