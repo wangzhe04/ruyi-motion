@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import subprocess
 import sys
@@ -220,6 +221,9 @@ class ReportTests(Rows):
                          ([], ["keys.warnings"], ["keys.warnings"]))
         far = [dict(joint="left-hand", startFrame=k, endFrame=k+1, maxShortfallMetres=.006, peakFrame=k) for k in range(24)]
         self.assertEqual((missing(keys=dict(reach=far[:23])), missing(keys=dict(reach=far))), ([], ["keys.reach"]))
+        # Both in one report, as the solver cuts them, and not a number anywhere.
+        rows, info = self.rows(status(keys=dict(reach=far, warnings=texts[:10])))
+        self.assertEqual((info["complete"], info["more"], info["missing"], len(rows)), (False, 0, ["keys.reach", "keys.warnings"], 10))
         leaps = [dict(metric="rootLeapMetres", value=2., limit=.5, frames=[k, k+2]) for k in range(6)]
         self.assertEqual((missing("motion_analyze", artifacts=[], issues=leaps[:5]), missing("motion_analyze", artifacts=[], issues=leaps)), ([], ["issues"]))
         person, through = dict(name="a", passed=True, warnings=[]), ["'staff' of a goes through b's chest at frame 5.", "'cup' floats 0.10 m from a's left hand.", "'rope' of a goes right through b's head at frame 9."]
@@ -323,14 +327,39 @@ class ReportTests(Rows):
         codes = [row["code"] for row in rows]
         self.assertEqual({code: codes.count(code) for code in codes}, dict(effector_targets=1, target_missed=8, clipping=7, touch_missed=1, bodies_overlap=1, score=1, warning=7))
         # The frames of a row belong to the motion of that person. A row about two of them goes to the first.
-        self.assertEqual({row["code"]: (row.get("of"), row["args"]["performer"]) for row in rows if row["code"] in ("target_missed", "touch_missed", "bodies_overlap", "score")},
-                         dict(target_missed=(0, "b"), touch_missed=(1, "a"), bodies_overlap=(0, "b"), score=(0, "b")))
+        # A touch was missed too, so nobody can say whose fault the check is, and the file of the scene is nobody's.
+        owner = lambda row: (row.get("of"), row.get("args", {}).get("performer"))  # noqa: E731
+        self.assertEqual({row["code"]: owner(row) for row in rows if row["code"] != "warning"},
+                         dict(effector_targets=(None, None), target_missed=(0, "b"), clipping=(0, "b"), touch_missed=(1, "a"), bodies_overlap=(0, "b"), score=(0, "b")))
+        self.assertEqual({owner(row) for row in rows if row["code"] == "warning"}, {(0, "b"), (None, None)})
+        self.assertEqual([owner(row) for row in rows if "scene.glb" in row["text"]], [(None, None)])
         self.assertEqual(next(row for row in rows if row["code"] == "bodies_overlap")["fix"], "Move it.")
         self.assertEqual((info["more"], info["missing"]), (5, ["performers.missedTargets", "performers.clearance", "performers.warnings", "performers.contacts"]))
         # Three findings are the most that a summary has. One warning alone is all there was.
         for worst, more in (([finding(3)], []), ([finding(3, "error")], ["performers.interaction"]), ([finding(k, category="cba"[k]) for k in range(3)], ["performers.interaction"])):
             saved["performers"] = [person("a", dict(good, interaction=dict(score=1, scores={}, worst=worst)))]
             self.assertEqual(self.rows(status("motion_scene", artifacts=clips, **json.loads(json.dumps(summary(saved, {})))))[1]["missing"], more)
+
+    def test_a_check_of_a_scene_is_not_blamed_on_whoever_comes_first(self):
+        clips = [dict(CLIP, performer="anna"), dict(CLIP, performer="ben")]
+        checks = [dict(name=name, status="failed") for name in ("effector_targets", "limb_reach", "body_clearance")]+[dict(name="ue_asset_reload", status="not_verified")]
+        hole = dict(part="head", obstacle="bar", startFrame=1, endFrame=3, peakFrame=1, depthMetres=.1)
+        anna, ben = dict(name="anna", passed=True, warnings=[]), dict(name="ben", passed=False, warnings=[], missedTargets=[dict(frame=4, joint="left-foot", errorMetres=.3, passed=False)])
+        whose = lambda *people, **more: {row["code"]: (row.get("of"), row.get("args", {}).get("performer")) for row in self.rows(  # noqa: E731
+            status("motion_scene", checks=checks, artifacts=clips, performers=list(people), warnings=["scene.glb could not be made"], **more))[0]}
+        nobody, bens = (None, None), (1, "ben")
+        self.assertEqual(whose(anna, ben), dict(effector_targets=bens, limb_reach=bens, body_clearance=nobody, ue_asset_reload=nobody, target_missed=bens, warning=nobody))
+        self.assertEqual(whose(anna, dict(ben, clearance=[hole]))["body_clearance"], bens)
+        # Two who did not pass, a touch that was missed, and one body in the other are the fault of nobody alone.
+        both = whose(dict(anna, passed=False), dict(ben, clearance=[hole]))
+        self.assertEqual((both["effector_targets"], both["limb_reach"], both["body_clearance"]), (nobody, nobody, bens))
+        self.assertEqual(whose(anna, ben, touches=[dict(who="anna.left-hand", on="ben.chest", passed=False)])["effector_targets"], nobody)
+        self.assertEqual(whose(anna, dict(ben, clearance=[hole]), between=[dict(parts=["ben.head", "anna.chest"], metres=.1, peakFrame=2)])["body_clearance"], nobody)
+        # A name can be a word. It counts where the engine writes a name, and not in every "a".
+        for text, name in (("a's left foot slides 0.10 m while it is down.", "a"), ("b is 0.40 m away from where scene 1 left b.", "b"), ("The files of b for Unreal or Blender could not be made.", "b"),
+                           ("The life of a and b has no room.", "a"), ("touches[0]: b.left-hand is near.", "b"), ("Not all files beside a motion could be made.", None), ("a.glb could not be made.", None)):
+            row, = self.rows(status("motion_scene", artifacts=[dict(CLIP, performer="a"), dict(CLIP, performer="b")], performers=[dict(name=name, passed=True) for name in "ab"], warnings=[text]))[0]
+            self.assertEqual((row.get("args", {}).get("performer"), "of" in row), (name, name is not None), text)
 
     def test_a_film(self):
         look = [dict(kind="hidden-hand", side="left", shot=2, frame=54, startFrame=52, endFrame=58, text="Where is it?"),
@@ -344,6 +373,14 @@ class ReportTests(Rows):
                          [("follow_review", "inconclusive", None, None), ("look_unseen", "inconclusive", [10, 11], 10), ("look_camera", "warning", [0, 29], 0), ("shots_not_fitted", "warning", None, None),
                           ("look_hidden-hand", "note", [2, 7], 4), ("notes_not_used", "note", None, None)])
         self.assertEqual((info["more"], info["missing"]), (6, []))
+        # Whether the camera moved could not be seen: the sentence as motion_follow writes it.
+        import numpy as np
+        from motion_follow import travel_rows
+        lost = SimpleNamespace(followed=np.zeros(9, bool), at=np.arange(9), start=50, end=80, count=30)
+        (camera,), degrees = travel_rows(lost, 1000.)
+        self.assertIsNone(degrees)
+        rows, _ = self.rows(status("motion_follow", link=dict(film=dict(rules=1, shots=[dict(shot=2, cameraDegrees=None, backgroundLost=True)])), shots=shots, look=[dict(camera, shot=2)], lookCount=1))
+        self.assertEqual([(row["code"], row["status"], "level" in row, row["frames"]) for row in rows], [("look_camera", "inconclusive", False, [0, 29])])
 
     def test_a_review_and_a_generation(self):
         film = dict(path="motions/a/sheet.png", type="image", role="preview", sourceSha256="0"*64)
@@ -401,6 +438,42 @@ class ReportTests(Rows):
             self.assertFalse(self.rows(broken)[1]["complete"])
         for other in (None, [], dict(state="running"), dict(id="a", state="failed", error="no"), dict(status(), result=None), {k: v for k, v in status().items() if k != "result"}):
             self.assertIs(findings.beside(other), other)
+
+    def test_a_damaged_answer_costs_at_most_the_list(self):
+        """Numbers that no float can hold, wrong kinds of values and missing fields, thousands of them, always the same ones."""
+        huge, chance = 10**400, random.Random(23)
+        rows, info = self.rows(status(checks=[dict(name="limb_reach", status="failed")], keys=dict(targets=[dict(frame=4, joint="left-hand", errorMetres=huge, passed=False), dict(frame=5, joint="left-hand", errorMetres=.05, passed=False)])))
+        self.assertEqual(([row["code"] for row in rows], info["missing"]), (["limb_reach", "target_missed"], ["keys.targets"]))
+        self.assertEqual(self.rows(status(interaction=dict(findings=[], counts=dict(error=huge))))[1]["missing"], ["interaction"])
+        # The sentence of a finding is good without its number.
+        row, = self.rows(status(interaction=dict(findings=[finding(3, value=huge)], counts=dict(warning=1))))[0]
+        self.assertEqual((row["text"], {"value", "limit", "unit"} & set(row)), ("Finding 3", set()))
+        with patch.object(findings, "build", side_effect=RecursionError):
+            answer = status(keys={})
+            found = findings.beside(answer)
+        self.assertEqual({k: v for k, v in found["rlink"].items() if k not in ("findings", "findingsInfo")}, answer["rlink"])
+        self.assertEqual((found["rlink"]["findingsInfo"]["missing"], found["rlink"]["findingsInfo"]["complete"], [row["code"] for row in found["rlink"]["findings"]]), (["everything"], False, ["not_everything"]))
+        values = huge, -huge, None, "x", "", [], {}, 0, -1, .5, float("nan"), True, [None], dict(status="failed"), "at frame 7", 10**20
+
+        def places(node):
+            for key, value in list(node.items() if isinstance(node, dict) else enumerate(node)):
+                yield node, key
+                if isinstance(value, (dict, list)):
+                    yield from places(value)
+        # Without what is only big: the measurements.
+        small = [json.dumps({k: {n: v for n, v in answer[k].items() if n not in ("metrics", "profile", "timing", "analysis", "audition")} if k in ("rlink", "result") else v for k, v in answer.items()}) for answer in (
+            *RECORDED.values(), status(keys=dict(clearance=[dict(part="head", obstacle="bar", startFrame=1, endFrame=3, peakFrame=1, depthMetres=.1)], interaction=dict(score=3, counts=dict(error=1), worst=[finding(3)]))),
+            status("motion_scene", performers=[dict(name="a", passed=False, warnings=["x"])], touches=[dict(who="a.left-hand", on="b.chest", passed=False)], between=[dict(parts=["a.head", "b.chest"], metres=.1, peakFrame=2)]))]
+        for _ in range(1500):
+            answer = json.loads(chance.choice(small))
+            for _ in range(chance.randint(1, 3)):
+                node, key = chance.choice([*places(answer["result"]), *places(answer["rlink"])])
+                if chance.random() < .2:
+                    node.pop(key)
+                else:
+                    node[key] = chance.choice(values)
+            made = findings.build(answer)["findings"]
+            self.assertTrue(len(made) <= 64 and len(json.dumps(made, allow_nan=False)) and all(row["text"] and len(row["text"]) <= 300 for row in made))
 
     def test_only_a_clear_wish_counts(self):
         self.assertTrue(findings.asked(ASKS))
