@@ -59,6 +59,26 @@
           ]
         },
         "scope": { "const": "masters" },
+        "film": {
+          "type": "object",
+          "required": ["rules", "shots"],
+          "properties": {
+            "rules": { "type": "integer", "minimum": 1 },
+            "shots": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["shot", "cameraDegrees", "legsOutsideSeconds", "otherPersonFrames"],
+                "properties": {
+                  "shot": { "type": "integer", "minimum": 0 },
+                  "cameraDegrees": { "type": "number", "minimum": 0 },
+                  "legsOutsideSeconds": { "type": "object", "properties": { "left": { "type": "number" }, "right": { "type": "number" } } },
+                  "otherPersonFrames": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+                }
+              }
+            }
+          }
+        },
         "originDigest": { "$ref": "#/$defs/digest" },
         "sources": {
           "type": "array",
