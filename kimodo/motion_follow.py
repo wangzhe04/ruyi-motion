@@ -1062,6 +1062,12 @@ def film_rows(shot, camera):
                       **({} if shot.path is None else {"cameraPath": True}))
 
 
+def end_rows(edges, short):
+    """A film that ends before its time, as motion_film.shortness tells it. It stands where the take ends, before the other rows about the film."""
+    end = edges[-1][1]
+    return [dict(kind="unseen", shot=len(edges)-1, frame=end-1, startFrame=end-1, endFrame=end, weight=99., text=short, notes=[])] if short else []
+
+
 def listed(look, newer):
     """The rows of the answer and those of follow.json, the heaviest first. What is said about the film itself comes after the others and pushes none of
     them out: programs that are older than these rows read some of the 24."""
@@ -1193,7 +1199,7 @@ def follow(job, args, progress):
     import motion_surface
     from plugin import save, source
     film = motion_film.is_film(args["source"])
-    path = motion_film.read(job, args, progress) if film else None
+    path, short = motion_film.read(job, args, progress) if film else (None, "")
     progress("reading the pictures' readings")
     path = path or source(args["source"], {".npz"})
     readings, digest = load(path), sha256(path)
@@ -1263,6 +1269,7 @@ def follow(job, args, progress):
         newer += more
     np.savez_compressed(job/"drawn.npz", schema=DRAWN, readings=digest, size=np.array(readings["size"]),
                         **{key: np.concatenate([row[key] for row in places_seen]).astype(np.float32) for key in places_seen[0]})
+    newer += end_rows(edges, short)
     motion_film.reworded(args["source"], (*look, *newer))
     shown, written = listed(look, newer)
     placed = [k for k in sorted(answers) if answers[k].path is not None]
@@ -1273,7 +1280,7 @@ def follow(job, args, progress):
     evidence_row = evidence(values, sk, ground=0., contact_source="fitted_to_video")
     return dict(skeleton=sk.name, joints=77, fps=FPS, frames=len(places), clips=[], seams=[], inputs=["video"], unreal=False,
                 metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=shown, lookCount=len(look)+len(newer), **extra,
-                note=(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
+                note=(short+" " if short else "")+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
                       "drafts. Name them in shots, or leave shots out. " if left_over else "")
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "
@@ -1281,5 +1288,6 @@ def follow(job, args, progress):
                 + (f"The shots {placed} have the camera of cameraPath and stand where it puts them: no cut moves or turns them. " if placed else "")
                 + "The notes of a row are possible answers, take the one that the picture shows. Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
                      else ", which is not the take's own count because shots were left out. takeStart says where a shot begins in motion.npz.")
-                + " Look at those pictures, with --fitted jobs/<id>/drawn.npz the answer is drawn into them, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json."
+                + " Look at those pictures, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json. "
+                + motion_film.looking(args, job, shown[0]["frame"] if shown else 0)
                 + (f" The film is read already: from now on give source=jobs/{job.name}/{motion_film.NAME} instead of it, without read." if film else ""))

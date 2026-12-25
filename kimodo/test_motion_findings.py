@@ -376,7 +376,7 @@ class ReportTests(Rows):
         # Whether the camera moved could not be seen: the sentence as motion_follow writes it.
         import numpy as np
         from motion_follow import travel_rows
-        lost = SimpleNamespace(followed=np.zeros(9, bool), at=np.arange(9), start=50, end=80, count=30)
+        lost = SimpleNamespace(followed=np.zeros(9, bool), went=None, path=None, size=(480, 854), steady=np.tile(np.eye(3), (9, 1, 1)), at=np.arange(9), start=50, end=80, count=30)
         (camera,), degrees = travel_rows(lost, 1000.)
         self.assertIsNone(degrees)
         rows, _ = self.rows(status("motion_follow", link=dict(film=dict(rules=1, shots=[dict(shot=2, cameraDegrees=None, backgroundLost=True)])), shots=shots, look=[dict(camera, shot=2)], lookCount=1))

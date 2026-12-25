@@ -1150,8 +1150,11 @@ After confirming `kimodo_info.rlink.capabilities.follow` is true, use `motion_fo
 ```
 
 - The job reads the video first and fits then. Reading takes minutes too; the progress says which second it has reached, and it can be cancelled meanwhile. MP4, MOV, MKV and WebM are read, up to 128 MiB and up to 120 seconds at once.
+- If the fit would take more than 60 minutes, the request is refused before the video is read, and the answer says what works: `effort` `draft`, a shorter part, or one shot after the other with `shots`. With the default settings one shot can have about 76 seconds.
+- If the file was not copied to its end or is damaged in the middle, the take ends at the last second that could be read, and `note` and `look` say how many seconds that were. Of a file that does not say how long it is only the first 120 seconds are read, and that is said too.
 - Without `read` the whole video is read. `start` and `seconds` say where to begin and how much to read; `cuts` are the seconds at which a new shot begins, counted from the beginning of the video and not from `start`, found by itself if left out, `[]` for none; `crop` is `[x, y, width, height]` and reads only this part of the picture.
-- The readings stay as `jobs/<job ID>/readings.npz`. Name them as `source` in every later round, without `read`. They are also there if the fit fails, is cancelled or is refused because it would take more than 60 minutes; the answer gives the path, and nothing has to be read twice.
+- The readings stay as `jobs/<job ID>/readings.npz`. Name them as `source` in every later round, without `read`. They are also there if the fit fails or is cancelled; the answer gives the path, and nothing has to be read twice.
+- `note` has a ready request of `kimodo_review` that shows the first frame named, without a command line as well.
 - The installation without models has no component that reads videos and says so before a job is queued. A video taken with the phone held upright is turned the right way by itself. Readers before 0.3.6 read the people in it as lying down, and such readings have to be made again.
 
 The command line still works, and is the only way for larger videos. The [motion-reference](https://github.com/wangzhe04/ruyi-motion/blob/main/motion-reference/README_EN.md) component writes the readings; put `readings.npz` in `inbox` and name `inbox/readings.npz` as `source`:

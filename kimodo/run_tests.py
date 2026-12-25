@@ -22,7 +22,7 @@ import time
 HERE = Path(__file__).resolve().parent
 MOST = 4
 # Files that solve many takes, with the seconds they took on a busy desktop with four files side by side. None of the others needed 100.
-SLOW = dict(test_motion_keys=1978, test_motion_cast=814, test_motion_gait=778, test_motion_follow=412, test_motion_fit=360, test_motion_interaction=335,
+SLOW = dict(test_motion_keys=1978, test_motion_cast=814, test_motion_gait=778, test_motion_follow=412, test_motion_film=380, test_motion_fit=360, test_motion_interaction=335,
             test_motion_speech=245, test_motion_craft=194, test_motion_surface=172, test_motion_flight=150, test_motion_run=130, test_motion_through=124,
             test_motion_alive=120, test_motion_pipeline=106)
 # Tests beside this folder: where they run, and how.

@@ -345,6 +345,40 @@ class ReadingsTest(unittest.TestCase):
             self.assertEqual(followed, after)
             np.testing.assert_allclose(went, np.full((3, 2), np.nan) if way is None else way)
 
+    def test_a_film_that_was_taken_upright_is_upright_in_both_ways_to_read_it(self):
+        try:
+            import imageio_ffmpeg
+        except ImportError:
+            self.skipTest("ffmpeg is not installed here")
+        import subprocess
+        from types import SimpleNamespace
+        from ruyi_motion_reference import reference
+        seen = []
+
+        class Pose:
+            def __init__(self, **options):
+                pass
+
+            __enter__ = lambda self: self  # noqa: E731
+            __exit__ = lambda self, *error: None  # noqa: E731
+
+            def process(self, image):
+                seen.append(image.shape[:2])
+                return SimpleNamespace(pose_landmarks=None)
+        stub = SimpleNamespace(solutions=SimpleNamespace(pose=SimpleNamespace(Pose=Pose)))
+        with tempfile.TemporaryDirectory() as tmp:
+            lying, phone = Path(tmp)/"lying.mp4", Path(tmp)/"phone.mp4"
+            film(lying, [room(1)]*6)
+            subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-display_rotation", "90", "-i", str(lying), "-c", "copy", str(phone)], check=True)
+            for path, size in ((lying, (H, W)), (phone, (W, H))):
+                seen.clear()
+                with patch.dict(sys.modules, mediapipe=stub), self.assertRaisesRegex(Exception, "person_not_tracked"):
+                    reference.track_video(path, [0., .1])
+                self.assertEqual(set(seen), {size}, path.name)
+                reader, _ = readings.video(path)
+                self.assertEqual(reader.read()[1].shape[:2], size)
+                reader.release()
+
     def test_bad_input_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             for arguments, text in ((["read", tmp+"/no.mp4", "a.npz"], "No such video"), (["read", "a.mp4", "a.npz", "--passes", "best"], "passes are some of"),
