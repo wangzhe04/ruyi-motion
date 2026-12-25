@@ -244,6 +244,18 @@ def own_things(args, name):
     return rows
 
 
+# Twelve frames in common and a blend as long: with one shared frame the joined scene loses frames and ends somewhere else.
+LONGER = (f"For a longer scene, make parts that show its frames 0 to 1500, 1488 to 2988 and 2976 to the end, each counting from its own frame 0, with the same names and places and no touch "
+          f"that begins or ends in the 12 frames two parts share. Join them with motion_compose and blendFrames 12, at most 3600 frames together.")
+
+
+def longer(error):
+    """What to add to a refusal by the contract: nothing, unless a frame lies beyond the end of the longest scene."""
+    path = list(error.absolute_path)
+    beyond = error.validator == "maximum" and error.validator_value in (MAX_FRAMES-1, MAX_FRAMES) and path and str(path[-1]).lower().endswith(("frame", "frames"))
+    return f". {LONGER}" if beyond else ""
+
+
 def validate(args):
     """Refuse contradictions before a job exists."""
     people = args["performers"]
@@ -268,7 +280,7 @@ def validate(args):
                 known = [*things, *(() if place.endswith("space") else ())]
                 _require(text in known, f"{place} is {text!r}. Name a place on a partner (b.head) or a thing ({', '.join(things) or 'none'}).")
         _alone(args, name, spec, frames)
-    _require(max(ends, default=0) <= MAX_FRAMES, f"A scene has at most {MAX_FRAMES} frames, the last pose is at {max(ends, default=0)-1}. Make it in parts and join them with motion_compose.")
+    _require(max(ends, default=0) <= MAX_FRAMES, f"A scene has at most {MAX_FRAMES} frames, the last pose is at {max(ends, default=0)-1}. {LONGER}")
     _starts(people)
     _things(args, frames)
     _touches(args, frames, things)

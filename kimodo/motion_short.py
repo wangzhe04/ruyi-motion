@@ -7,17 +7,51 @@ import json
 import re
 
 ASK = "motion_contract"
-# A host that knows the engine by itself. It shows a model one tool at a time and reads the full contracts for that.
-KNOWS = "ruyi",
+# Hosts that know the engine by themselves. They show a model one tool at a time and read the full contracts for that. The second name is that of the 3.0 previews.
+KNOWS = "ruyi", "win-claude-workbench"
 # Hosts write these into a submission, and tell by them that this is a Motion 2 engine. A model rarely needs them, so they are listed without a word.
 BY_HOSTS = "priority", "idempotencyKey", "expectedSources"
-# Names inside these fields tell a host what this engine can check.
-READ_BY_HOSTS = {"motion_audition": ("phases", "criteria")}
 LINE = 320                                     # characters of prose for one field
 ENTIRE = "poses",                              # says which way the character faces: without it left and right change places unnoticed
 INSIDE = 1500                                  # characters for the names inside one field
-WHOLE = 20000                                  # a longer answer of motion_contract is an overview first
+WHOLE = 36000                                  # a longer answer of motion_contract is an overview first. poses, objects and kits of motion_keyframe fit into one.
 EACH = "items", "additionalProperties"         # the contract of every row of a list, or of every name of a map
+# What the engine takes without a word although it is wrong: signs, units, what a number counts from, which frame still counts. A refusal tells the rest.
+FACTS = {
+    "motion_keyframe": dict(
+        poses="Not refused if wrong: metres and degrees, 30 fps. pelvis position y is 1.0 standing and about 0.55 seated, above the floor. pelvis yawDegrees 0 faces +Z, 90 faces +X; "
+              "pitchDegrees + tips forward, rollDegrees + leans to the left. spine leanDegrees + is forward, sideDegrees + to the left, twistDegrees + turns left. head yawDegrees + "
+              "turns left, pitchDegrees + looks down, rollDegrees + tilts left. A hand position is the centre of the palm, a foot position the sole under the ankle: on the floor its "
+              "y is groundMetres. space is world unless given; pelvis and chest measure [left, up, forward] from that joint, an object name from its origin, turning with it. "
+              "swivelDegrees + turns an elbow or knee outwards, wristDegrees + bends the hand towards its palm, wristSideDegrees + towards the thumb, foot pitchDegrees + raises "
+              "the heel. fingers: 0 straight, 1 closed. A hand with nothing to do gets relax: true, not a target. support names what carries weight, e.g. left-foot@ground, [] in "
+              "the air. move stands on the pose where the way starts; with walk, turn or run the engine places the steps, so write the pelvis at both ends and no feet. With kits a "
+              "position may be a sum of places, [\"sill+0.3\", \"ground\", \"seat-0.1\"]: then all three numbers are in the axes of the kit, x away from the used side, y up, z to "
+              "its front, as for offset. anchor names one place instead of position; a hand gets palm and fingers with it. hit marks the pose in which a blow lands.",
+        objects="Not refused if wrong: held.endFrame is the first frame without the hold. For a thing in a hand, origin is where the hand closes and points runs from there to the tip; "
+                "snap: true puts it into the palm, without it it stays as it lay. keys.degrees + turns from +Z to +X about the upright axis. drive.strokes.to is how far it is open, "
+                "counted from shut and not from the stroke before; on a hinge of your own the sign of the first number says which way it opens. A hand has to be on the part at "
+                "startFrame. flights.startFrame is the endFrame of the hold before.",
+        obstacles="Not refused if wrong: a box with object moves with that object but is still written in world metres, where it stands at first, with the object at its origin and "
+                  "0 degrees. turn is [pitch, yaw, roll] with the signs of the pelvis.",
+        kits="side is left or right for somebody who faces the front of the thing. yawDegrees says where that front points, 0 is +Z, 90 is +X."),
+    "motion_scene": dict(
+        performers="Not refused if wrong: poses have the units and signs of motion_keyframe. With place, write each person as if alone at the origin facing +Z, +X on their left. "
+                   "place.yawDegrees 0 faces +Z, 90 faces +X. Things, obstacles, places on partners and space \"scene\" stay in metres of the scene. Places on a partner, for space "
+                   "or lookAt: b.left-shoulder, b.head, b.right-hand.",
+        touches="Not refused if wrong: who is the hand or foot that goes there, on the place where it goes, e.g. a.right-hand on b.left-shoulder; left and right are each person's "
+                "own. endFrame is the first frame without the touch. as: shake, clap, hold and clasp meet in the middle; rest is a palm on the skin; grip closes round an arm or a "
+                "leg; strike arrives at full speed at startFrame; take: the thing goes over to the hand in who. offset is [left, up, forward] of the partner."),
+    "motion_follow": dict(
+        cameras="pitch above 0 looks up, height is metres above the floor.",
+        notes="Not refused if wrong: left and right are the person's own. pelvis and chest: 0 faces the camera, 90 the right edge of the picture, 180 away, -90 the left edge. points "
+              "are pixels of the picture that was read, y down; after --crop, of the part that was cut out. depth: middle (elbow or knee) and end (wrist or ankle) are metres "
+              "nearer to the camera (+) or farther (-) than the shoulder or hip. endFrame is exclusive."),
+    "kimodo_review": dict(
+        views="A camera of your own: yawDegrees 0 looks at the front of someone who faces +Z, 90 stands at +X; pitchDegrees above 0 stands higher than what it looks at. "
+              "Give position and target, or leave position out and orbit."),
+    "kimodo_generate": dict(segments="text is English."),
+}
 CONTRACT = dict(
     name=ASK,
     description="Read-only. The list of tools here is short: names, types and a few words for each field. * marks what is required, ... what was cut. This returns the whole contract "
@@ -114,10 +148,11 @@ def nested(schema):
     return bool(schema.get("properties")) or any(isinstance(schema.get(k), dict) and nested(schema[k]) for k in EACH)
 
 
-def field(schema, limit=LINE):
+def field(schema, limit=LINE, facts=""):
     out, text = loose(schema), first(schema.get("description"), limit)
     if "default" in schema and "default" not in text.lower():
         text = f"{text} Default {json.dumps(schema['default'])}."
+    text = f"{text} {facts}"
     if nested(schema) and not re.search(r"Fields as (?:in|kits of) \w+\.", schema.get("description", "")):
         text += " "+noted(schema)
     return dict(out, description=text.strip()) if text.strip() else out
@@ -174,10 +209,8 @@ class Short:
         for key, value in schema["properties"].items():
             if key in BY_HOSTS and key not in schema.get("required", ()):
                 props[key] = skeleton(value, 0)
-            elif key in READ_BY_HOSTS.get(name, ()):
-                props[key] = dict(skeleton(value, 2), description=first(value.get("description"), limit))
             else:
-                props[key] = field(value, 10**6 if key in ENTIRE else limit)
+                props[key] = field(value, 10**6 if key in ENTIRE else limit, FACTS.get(name, {}).get(key, ""))
                 if not {"type", "enum", "anyOf"} & props[key].keys():
                     # motion_plan takes the fields of motion_keyframe and says so. Their types save a request that cannot work.
                     props[key] = {**loose(keys.get(key, {})), **props[key]}
@@ -213,15 +246,18 @@ class Short:
         if between(full):
             out["rules"] = between(full)
         out["fields"], short = {}, []
-        for path in dict.fromkeys(args["fields"]):
-            schema = at(full, path)
-            if size(schema) > left:
-                # The listed form names a part that repeats another one instead of writing it out again.
-                try:
-                    schema = at(listed, path)
-                    out["note"] = SHORTENED
-                except ValueError:
-                    pass
+        got = {path: at(full, path) for path in dict.fromkeys(args["fields"])}
+        # The listed form names a part that repeats another one instead of writing it out again. The largest first, until all of them fit.
+        for path in sorted(got, key=lambda path: -size(got[path])):
+            if sum(map(size, got.values())) <= WHOLE:
+                break
+            try:
+                less = at(listed, path)
+            except ValueError:
+                continue
+            if less != got[path]:
+                got[path], out["note"] = less, SHORTENED
+        for path, schema in got.items():
             if size(schema) > left:
                 schema = dict(overview=overview(schema))
                 short.append(path)

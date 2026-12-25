@@ -160,6 +160,8 @@ class Stage:
         self.brought()
         self.ways, self.round, self.rounds, self.lifts = {}, 0, [], {}
         self.notes, self.passes, self.begun = [], (1, 1), 0.         # what to tell, this pass and the most there can be, and the metres that it began with
+        if "frames" not in args and max(ends) > cast.MAX_FRAMES:
+            self.notes.append(f"The finished takes go on to frame {max(ends)}, and a scene has at most {cast.MAX_FRAMES} frames. The rest was left out. {cast.LONGER}")
         self.edits = {name: self.edited(name) for name in self.actors}
 
     def brought(self):

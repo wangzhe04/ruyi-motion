@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,54 @@ import plugin
 
 HERE = Path(__file__).resolve().parent
 FULL, SHORT = plugin.LISTED, plugin.shorter()
+
+
+# What motion_keyframe takes without a word although it is wrong: how the full contract says it, and how the short list does.
+FACTS = (
+    ("which way it faces", r"faces \+Z, \+X is its left", r"faces \+Z, \+X is its left"),
+    ("Y up, metres", r"World is Y up, metres", r"World is Y up, metres"),
+    ("standing and seated", r"People stand at 1\.0 .*Seated is about 0\.55", r"y is 1\.0 standing and about 0\.55 seated"),
+    ("pelvis yaw", r"Yaw 0 faces \+Z, 90 faces \+X", r"pelvis yawDegrees 0 faces \+Z, 90 faces \+X"),
+    ("pelvis pitch and roll", r"pitch \+ tips forward, roll \+ to the left", r"pitchDegrees \+ tips forward, rollDegrees \+ leans to the left"),
+    ("spine", r"\+ is forward, to the left, turned left", r"spine leanDegrees \+ is forward, sideDegrees \+ to the left, twistDegrees \+ turns left"),
+    ("head", r"\+ is left, down, left", r"head yawDegrees \+ turns left, pitchDegrees \+ looks down, rollDegrees \+ tilts left"),
+    ("hand is the palm", r"position is the centre of the palm", r"hand position is the centre of the palm"),
+    ("foot is the sole", r"position is the sole under the ankle.*its y equals groundMetres", r"foot position the sole under the ankle: on the floor its y is groundMetres"),
+    ("space left out", r"world \(default\), pelvis, chest or an object name", r"space is world unless given"),
+    ("order in a body space", r"measure \[left, up, forward\] from the joint", r"pelvis and chest measure \[left, up, forward\]"),
+    ("elbow and knee", r"elbow or knee outwards \(\+\)", r"swivelDegrees \+ turns an elbow or knee outwards"),
+    ("wrist", r"\+ bends the hand towards its palm", r"wristDegrees \+ bends the hand towards its palm"),
+    ("finger curl", r"0 straight, 1 closed", r"0 straight, 1 closed"),
+    ("an idle hand", r"For a hand that has nothing to do", r"nothing to do gets relax: true, not a target"),
+    ("who places the steps", r"the engine places the footsteps.*give only the pelvis at both ends", r"the engine places the steps, so write the pelvis at both ends"),
+    ("sums of places", r"x away from the used side", r"x away from the used side, y up, z to its front"),
+    ("end of a hold", r"endFrame is the first frame without the hold", r"held\.endFrame is the first frame without the hold"),
+    ("door sign", r"\+ turns from \+Z to \+X", r"keys\.degrees \+ turns from \+Z to \+X"),
+    ("drive counts from shut", r"Numbers count from shut", r"counted from shut and not from the stroke before"),
+    ("a solid on a thing", r"still given in world metres", r"still written in world metres"),
+    ("left out is not 0", r"is not 0", r"is not 0"),
+)
+# The same for the other tools whose numbers have a direction: tool, field and what has to be read there.
+SAID = (
+    ("motion_keyframe", "poses", r"wristSideDegrees \+ towards the thumb"), ("motion_keyframe", "poses", r"move stands on the pose where the way starts"),
+    ("motion_scene", "performers", r"as if alone at the origin facing \+Z"), ("motion_scene", "touches", r"endFrame is the first frame without the touch"),
+    ("motion_scene", "touches", r"offset is \[left, up, forward\] of the partner"), ("motion_follow", "cameras", r"pitch above 0 looks up"),
+    ("motion_follow", "notes", r"0 faces the camera, 90 the right edge"), ("motion_follow", "notes", r"nearer to the camera \(\+\) or farther \(-\) than the shoulder or hip"),
+    ("kimodo_review", "views", r"yawDegrees 0 looks at the front of someone who faces \+Z, 90 stands at \+X"), ("kimodo_generate", "segments", r"text is English"),
+)
+
+
+def words(value):
+    """A contract or a list as one text, the quotes as they are read."""
+    return json.dumps(value, ensure_ascii=False).replace('\\"', '"')
+
+
+def named(schema):
+    """The names inside a contract."""
+    found = set(schema.get("properties", ()))
+    for row in (*schema.get("properties", {}).values(), *schema.get("anyOf", ()), *(schema[k] for k in ("items", "additionalProperties") if isinstance(schema.get(k), dict))):
+        found |= named(row)
+    return found
 
 
 def requests(value):
@@ -33,8 +82,8 @@ class ShortList(unittest.TestCase):
     def test_it_is_short_and_leaves_no_field_out(self):
         self.assertEqual(list(SHORT.shown), [short.ASK, *FULL])
         whole = short.size(list(SHORT.shown.values()))
-        self.assertLess(whole, 90000)
-        self.assertLess(short.size(SHORT.shown["motion_keyframe"]), 22000)
+        self.assertLessEqual(whole, 80000)
+        self.assertLessEqual(short.size(SHORT.shown["motion_keyframe"]), 14000)
         self.assertLess(whole, .6*short.size(list(FULL.values())))
         for name, tool in FULL.items():
             with self.subTest(tool=name):
@@ -53,20 +102,35 @@ class ShortList(unittest.TestCase):
                     elif isinstance(row, list):
                         stack += row
 
+    def test_what_no_refusal_would_tell_is_in_both_lists(self):
+        full, mine = words(plugin.TOOLS["motion_keyframe"]["inputSchema"]), words(SHORT.shown["motion_keyframe"])
+        self.assertEqual(len(FACTS), 22)
+        for name, there, here in FACTS:
+            with self.subTest(fact=name):
+                self.assertRegex(full, there)
+                self.assertRegex(mine, here)
+        for tool, key, text in SAID:
+            with self.subTest(tool=tool, field=key, says=text):
+                self.assertRegex(SHORT.shown[tool]["inputSchema"]["properties"][key]["description"], text)
+
     def test_a_host_still_sees_a_motion_2_engine(self):
-        """As the workbench decides it: a tool with a key takes idempotencyKey and expectedSources, and the audition names its phases and criteria."""
+        """A host that tells the engine by its list gets the full one: there a tool with a key takes idempotencyKey and expectedSources, and the audition
+        names its phases and criteria. A model with the short list still reads those names, and writes the same fields into a submission."""
         for name, tool in FULL.items():
             role = tool["_meta"]["ruyi.hyperlink/tool"]
-            props = SHORT.shown[name]["inputSchema"]["properties"]
             if role["role"] == "submit":
-                self.assertTrue(role["key"] and {"idempotencyKey", "expectedSources"} <= props.keys(), name)
-                # What a call cannot do without has its words here, too.
-                self.assertEqual("description" in props["expectedSources"], "expectedSources" in FULL[name]["inputSchema"].get("required", ()), name)
-        mine, whole = (tools["motion_audition"]["inputSchema"]["properties"] for tools in (SHORT.shown, FULL))
+                for props in (tool["inputSchema"]["properties"], SHORT.shown[name]["inputSchema"]["properties"]):
+                    self.assertTrue(role["key"] and {"idempotencyKey", "expectedSources"} <= props.keys(), name)
+                # What a call cannot do without has its words in the short list, too.
+                mine = SHORT.shown[name]["inputSchema"]["properties"]["expectedSources"]
+                self.assertEqual("description" in mine, "expectedSources" in tool["inputSchema"].get("required", ()), name)
+        whole, mine = (tools["motion_audition"]["inputSchema"]["properties"] for tools in (FULL, SHORT.shown))
+        inner = lambda row: (row.get("items") or row)["properties"]  # noqa: E731
+        self.assertTrue({"intent", "startFrame", "endFrame", "criteria"} <= inner(whole["phases"]).keys())
+        self.assertEqual(inner(whole["phases"])["criteria"]["properties"].keys() - inner(whole["criteria"]).keys(), set())
         for key in ("phases", "criteria"):
-            inner = lambda row: (row.get("items") or row)["properties"]  # noqa: E731
-            self.assertEqual(inner(mine[key]).keys(), inner(whole[key]).keys())
-        self.assertEqual(inner(mine["phases"])["criteria"]["properties"].keys(), inner(whole["phases"])["criteria"]["properties"].keys())
+            self.assertNotIn("properties", mine[key].get("items", mine[key]))
+            self.assertEqual([name for name in inner(whole[key]) if not re.search(rf"\b{name}\b", mine[key]["description"])], [], key)
 
     def test_every_request_of_the_guide_is_allowed_by_it(self):
         seen = 0
@@ -93,6 +157,15 @@ class ShortList(unittest.TestCase):
         self.assertEqual(ask(dict(tool="motion_keyframe", fields="poses[].hit"))["fields"].keys(), {"poses[].hit"})
         # The poses of a performer are those of motion_keyframe, which the list shows only there.
         self.assertIn("position", ask(dict(tool="motion_scene", fields=["performers.poses.leftHand"]))["fields"]["performers.poses.leftHand"]["properties"])
+        # One question for the three large fields of key poses is answered whole.
+        three = ask(dict(tool="motion_keyframe", fields=["poses", "objects", "kits"]))
+        self.assertNotIn("next", three)
+        self.assertEqual(three["note"], short.SHORTENED)
+        fields = plugin.TOOLS["motion_keyframe"]["inputSchema"]["properties"]
+        for key in ("poses", "objects", "kits"):
+            self.assertEqual(named(three["fields"][key]), named(fields[key]), key)
+        # Only the poses are written shorter, where the right hand and foot are as the left ones.
+        self.assertEqual([key for key in three["fields"] if three["fields"][key] != fields[key]], ["poses"])
         for name in plugin.TOOLS:
             for args in (dict(tool=name), dict(tool=name, fields=list(plugin.TOOLS[name]["inputSchema"]["properties"]))):
                 self.assertLess(short.size(ask(args)), 60000, name)
@@ -143,12 +216,14 @@ class Server(unittest.TestCase):
             with self.subTest(flags=flags):
                 _, listed, contract, refused = self.talk(*flags, **environment)
                 self.assertEqual(listed["tools"][0]["name"], "motion_contract")
-                self.assertLess(short.size(listed["tools"]), 90000)
+                self.assertLessEqual(short.size(listed["tools"]), 80000)
                 self.assertEqual(contract["structuredContent"]["tool"], "kimodo_status")
                 self.assertIn("See motion_contract", refused["content"][0]["text"])
-        _, listed, contract, _ = self.talk("--short", client="ruyi")
-        self.assertEqual(listed["tools"], list(json.loads(json.dumps(list(FULL.values())))))
-        self.assertTrue(contract["isError"])
+        for client in ("ruyi", "win-claude-workbench"):
+            with self.subTest(client=client):
+                _, listed, contract, _ = self.talk("--short", client=client)
+                self.assertEqual(listed["tools"], json.loads(json.dumps(list(FULL.values()))))
+                self.assertTrue(contract["isError"])
 
 
 if __name__ == "__main__":

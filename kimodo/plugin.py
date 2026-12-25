@@ -622,14 +622,14 @@ def call(name, args, meta=None):
         if name not in ("motion_keyframe", "motion_scene", "motion_perform", "motion_listen", "motion_fit", "motion_follow", "motion_plan", "motion_guide"):
             raise
         from motion_keys import explain
-        raise ValueError(explain(exc)) from None
+        raise ValueError(explain(exc)+(motion_cast.longer(exc) if name == "motion_scene" else "")) from None
     if name == "motion_scene":
         # The list of tools shows the poses once, in motion_keyframe. Here they meet their full rules.
         try:
             validate({k: v for k, v in args.items() if k in motion_cast.FULL["properties"]}, motion_cast.FULL)
         except ValidationError as exc:
             from motion_keys import explain
-            raise ValueError(explain(exc)) from None
+            raise ValueError(explain(exc)+motion_cast.longer(exc)) from None
         schema = motion_cast.FULL
     args = typed_arguments(args, schema)
     authored, asked = args, rlink.asked(args)

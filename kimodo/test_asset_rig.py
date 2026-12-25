@@ -194,6 +194,17 @@ class AssetRigTests(unittest.TestCase):
         self.assertEqual(report["mapping"]["leftupperleg"], "joint9")
         self.assertEqual(report["mapping"]["righthand"], "joint16")
 
+    def test_a_foot_with_a_bone_below_it_and_no_toes_is_told(self):
+        data = clip(digits=())
+        told = lambda **args: [w for w in asset.inspect_rig(data, args)["warnings"] if w.startswith("No toes")]  # noqa: E731
+        self.assertEqual(told(), [])
+        toes = asset.inspect_rig(data, {})["mapping"]["lefttoes"]
+        data["names"][data["names"].index(toes)] = "forepaw"
+        self.assertEqual(told(), ["No toes were recognised for the left foot, though it has a bone below it: forepaw. If that is the toes, name it as lefttoes in mapping."])
+        self.assertEqual(told(mapping=dict(lefttoes="forepaw")), [])
+        # Who leaves the toes out on purpose is not asked about them.
+        self.assertEqual(told(mapping=dict(lefttoes=None)), [])
+
     def test_a_bvh_on_its_side_names_the_axes_that_fit(self):
         data = clip()
         upright = asset.inspect_rig(data, dict(source="inbox/a.bvh"))

@@ -65,14 +65,18 @@ def autodetect(names):
     find("neck2", "neck2", "neck02")
     find("head", "head", "head1", "head01")
     for side in SIDES:
+        def written(*variants):
+            return [v for candidate in variants for v in (side + candidate, candidate + side[0], side[0] + candidate)]
+
         def pair(role, *variants):
-            options = [v for candidate in variants for v in (
-                side + candidate, candidate + side[0], side[0] + candidate)]
-            find(side + role, *options)
-        # SMPL uses shoulder for the upper arm and collar for the clavicle.
-        if side + "collar" in index:
-            pair("shoulder", "collar")
-            pair("upperarm", "shoulder")
+            find(side + role, *written(*variants))
+
+        def has(*variants):
+            return any(v in index for v in written(*variants))
+        # SMPL uses shoulder for the upper arm and collar for the clavicle. A clavicle with a shoulder and no bone for the upper arm means the same.
+        if has("collar") or has("clavicle") and has("shoulder") and not has("upperarm", "arm"):
+            pair("shoulder", "collar", "clavicle")
+            pair("upperarm", "shoulder", "upperarm", "arm")
         else:
             pair("shoulder", "shoulder", "clavicle")
             pair("upperarm", "upperarm", "arm")
@@ -80,12 +84,16 @@ def autodetect(names):
         pair("hand", "hand", "wrist")
         pair("upperleg", "upperleg", "upleg", "thigh", "hip", "leg")
         pair("lowerleg", "lowerleg", "shin", "knee", "calf", "leg")
-        if side + "ankle" in index:
+        # Beside an ankle, SMPL calls the toes a foot. Without such a foot the ankle has toes of the usual names below it.
+        ends = "toes", "toebase", "toe", "toe0"
+        # A game rig may have a helper of that name beside a real foot with a ball or toes of its own.
+        helper = side+"ankle" not in index and has("foot") and has(*ends, "ball")
+        if has("ankle") and not helper:
             pair("foot", "ankle")
-            pair("toes", "foot")
+            pair("toes", "foot", *ends)
         else:
             pair("foot", "foot")
-            pair("toes", "toes", "toebase", "toe", "toe0")
+            pair("toes", *ends)
     return out
 
 
