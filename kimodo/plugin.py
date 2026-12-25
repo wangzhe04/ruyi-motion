@@ -950,6 +950,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
             source(args["source"], {".npz", *motion_film.FILMS})
             if "previous" in args:
                 source(args["previous"], {".npz"})
+        if "cameraPath" in args:
+            source(args["cameraPath"], {".json"})
     elif rlink.light(name, args):
         if name == "kimodo_review":
             motion_views.validate(args, ".npz")

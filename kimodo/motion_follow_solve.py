@@ -342,7 +342,8 @@ def unbalanced(xyz, soles):
 # ---- what the reading means -------------------------------------------------------------------------------------------
 
 def level(world_hint, pitch):
-    """The reader's own guess of the body in metres, turned from the camera's axes into the room. Y up, Z to the camera."""
+    """The reader's own guess of the body in metres, turned from the camera's axes into the room. Y up, Z to the camera.
+    pitch: one for the shot, or pictures x 1."""
     x, y, z = (world_hint[..., k] for k in range(3))
     a = pitch*RAD
     return np.stack([x, -y*np.cos(a)+z*np.sin(a), -y*np.sin(a)-z*np.cos(a)], -1)
@@ -352,20 +353,22 @@ def _turned(angle):
     return np.abs((angle+180) % 360-180)
 
 
-def facing(points, at, pitch, trunk, told):
+def facing(points, at, pitch, trunk, told, yaw=None, still=None):
     """Where pelvis and chest face, each followed through time. A back seen from behind is often read as a front with left
     and right changed.
 
-    points: passes x pictures x 33 x 7. told: rows of frame, pelvis, chest from somebody who looked.
+    points: passes x pictures x 33 x 7. told: rows of frame, pelvis, chest from somebody who looked. For a camera that moves, yaw: how far it is
+    turned in every picture, and still: the points as a camera would show them that does not turn. The ways are those in the world then.
     Per part: the way in degrees per picture (0 to the camera, 90 to the right edge of the picture), which readings have
     left and right changed, which have no useful depth, the best way through every picture that faces somewhere else
     altogether, and how much more that one costs.
     """
     hint, grid, rows, swaps = level(points[..., 4:7], pitch), np.arange(-180, 180, 5.), [], []
     count, gaps = points.shape[1], np.diff(at)
+    yaw, still = np.zeros(count, np.float32) if yaw is None else yaw, points[..., :2] if still is None else still
     for part, (i, j) in enumerate(((23, 24), (11, 12))):
         line = hint[..., i, :]-hint[..., j, :]
-        read = np.degrees(np.arctan2(-line[..., 2], line[..., 0]))
+        read = np.degrees(np.arctan2(-line[..., 2], line[..., 0]))+yaw
         cost = np.zeros((count, len(grid)))
         for one in read:
             # Read right; left and right changed; changed, and near and far changed too; or no use at all.
@@ -373,7 +376,8 @@ def facing(points, at, pitch, trunk, told):
                                    (_turned(grid+one[:, None]-180)/25)**2+2., np.full(cost.shape, 5.)])
             cost += np.where(np.isnan(e), 5., e)/len(read)*4
         for row in told:
-            cost[int(np.abs(at-row["frame"]).argmin())] += (_turned(grid-row[("pelvis", "chest")[part]])/5)**2
+            t = int(np.abs(at-row["frame"]).argmin())
+            cost[t] += (_turned(grid-row[("pelvis", "chest")[part]]-yaw[t])/5)**2
         apart, total, back, passed = _turned(grid-grid[:, None]), cost[0].copy(), [], [cost[0]]
         for t in range(1, count):
             step = total[None]+(apart/(14*gaps[t-1]+6))**2*1.5
@@ -396,13 +400,13 @@ def facing(points, at, pitch, trunk, told):
         # side they are a few pixels apart, and the way is not known to the degree. Where a turn of up to 40 degrees explains
         # the picture as it was read, the depth has to say the same before anything is changed.
         flat = points[..., i, 0]-points[..., j, 0]
-        side = np.cos(np.radians(way))[None]
+        side = np.cos(np.radians(way-yaw))[None]
         seen = np.degrees(np.arccos(np.clip(flat/(WIDE[part]*trunk), -1, 1)))
         around = _turned(read-way) > 90
-        across = (np.sign(flat) != np.sign(side)) & (around | (np.abs(seen-_turned(way)) > 40))
+        across = (np.sign(flat) != np.sign(side)) & (around | (np.abs(seen-_turned(way-yaw)) > 40))
         swaps.append(np.where(np.abs(side) > .2, across, around) & (np.abs(flat) > .04*trunk))
         rows.append((way, read, other, more))
-    alone = [lonely(points[:, :, limbs, :2], swaps[k], swaps[1-k], trunk) for k, limbs in enumerate((slice(25, 29), slice(13, 17)))]
+    alone = [lonely(still[:, :, limbs], swaps[k], swaps[1-k], trunk) for k, limbs in enumerate((slice(25, 29), slice(13, 17)))]
     return [(way, changed, _turned(np.where(changed, read+180, read)-way) > 55, other, more)
             for (way, read, other, more), changed in zip(rows, (swap & ~one for swap, one in zip(swaps, alone)))]
 
@@ -437,19 +441,60 @@ def runs(mask):
     return list(zip(edge[::2].tolist(), edge[1::2].tolist()))
 
 
+class Rooms:
+    """A camera of its own for every moment, given in the world. Each camera has a room: there it stands at x = 0 and z = 0 and looks along -Z. Whatever
+    asks what is nearer to the camera, or what the picture shows, asks in that room. Whatever goes by time, the floor or the body stays in the world.
+
+    path: frames x 8, eye, look, roll and the angle of view from top to bottom, as lens.json has them. at: the moments, in frames, may lie between two.
+    """
+
+    def __init__(self, path, at, size):
+        path, at = np.asarray(path, float), np.asarray(at, float)
+        ahead = path[:, 3:6]-path[:, :3]
+        ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
+        yaw = np.unwrap(np.degrees(np.arctan2(-ahead[:, 0], -ahead[:, 2])), period=360)
+        rows = np.stack([size[1]/2/np.tan(path[:, 7]/2*RAD), np.degrees(np.arcsin(ahead[:, 1])), np.unwrap(path[:, 6], period=360), path[:, 1],
+                         np.zeros(len(path)), yaw, path[:, 0], path[:, 2]], 1)
+        rows = np.stack([np.interp(at, np.arange(len(path)), v) for v in rows.T], 1)
+        self.middle = size[0]/2, size[1]/2
+        self.values, self.yaw = rows[:, :5], rows[:, 5].astype(np.float32)       # The five numbers of a camera, and degrees from -Z to the left.
+        self.camera, a = tensor(self.values.T)[..., None], rows[:, 5]*RAD        # As project and away take it: 5 x moments x 1.
+        c, s, zero = np.cos(a), np.sin(a), np.zeros(len(a))
+        self.turn = tensor(np.stack([c, zero, s, zero, zero+1, zero, -s, zero, c], 1).reshape(-1, 3, 3))
+        self.eye = tensor(np.stack([rows[:, 6], zero, rows[:, 7]], 1))
+
+    def inside(self, points):
+        """Points of the world, moments x any x 3, each in the room of its moment."""
+        return (points-self.eye[:, None])@self.turn
+
+    def outside(self, points, rows=slice(None)):
+        """And back. rows: the moment of each row of points."""
+        return points@self.turn[rows].transpose(1, 2)+self.eye[rows, None]
+
+    def still(self, xy):
+        """Pixels as a camera would show them that stands there and does not turn. xy: ... x moments x points x 2."""
+        (f, a, b), (u, v) = self.values[:, :3].T[..., None], (xy[..., k]-self.middle[k] for k in (0, 1))
+        a, b = a*RAD, b*RAD
+        u, v = (u*np.cos(b)+v*np.sin(b))/f, (v*np.cos(b)-u*np.sin(b))/f
+        up, ahead = np.sin(a)-v*np.cos(a), np.cos(a)+v*np.sin(a)
+        return np.stack([np.arctan2(u, ahead)-self.yaw[:, None]*RAD, -np.arctan2(up, np.hypot(u, ahead))], -1)*np.median(f)
+
+
 class Shot:
     """The readings of one shot, with the camera's shake taken out, and what somebody noted about it.
 
     start, end: frames of the take. at: the pictures, in frames from the start, may lie between two frames.
     points: passes x pictures x 33 x 7. outline: pictures x h x w masks or None. hands: pictures x 2 x 21 x 4 or None.
-    steady: pictures x 3 x 3, from each picture to the still one. followed: pictures, whether the background was, or None.
-    picture: width and height of the whole picture of the film, corner: where the part of size lies in it, or both None.
+    steady: pictures x 3 x 3, from each picture to the still one. path: the camera of every frame, see Rooms, or None for one camera
+    that stands. With a path the pictures are taken as they are: the shake is in the path, and steady has to change nothing.
+    followed: pictures, whether the background was, or None. picture: width and height of the whole picture of the film, corner: where the
+    part of size lies in it, or both None.
     """
 
-    def __init__(self, number, start, end, at, points, size, steady, outline=None, hands=None, notes=(), *, followed=None, picture=None, corner=None):
+    def __init__(self, number, start, end, at, points, size, steady, outline=None, hands=None, notes=(), path=None, *, followed=None, picture=None, corner=None):
         self.followed, self.picture, self.corner = followed, picture, corner
         self.number, self.start, self.end, self.count = number, start, end, end-start
-        self.at, self.size, self.steady, self.notes = np.asarray(at, float), size, steady, list(notes)
+        self.at, self.size, self.steady, self.notes, self.path = np.asarray(at, float), size, steady, list(notes), path
         self.points, self.hands = points.copy(), None if hands is None else hands.copy()
         self.points[..., :2] = self._still(self.points[..., :2])
         if hands is not None:
@@ -514,7 +559,7 @@ def tensor(a):
 
 class Fit:
     """Body and camera of one shot. camera and spread: focal pixels, pitch, roll, height, distance. A value whose spread is 0 was
-    given by somebody and stays as it is."""
+    given by somebody and stays as it is. If the shot has a path, that is the camera, and nothing of it moves."""
 
     def __init__(self, shot, camera, spread, size=None, tick=lambda: None):
         self.shot, self.n, self.tick = shot, shot.count, tick
@@ -524,12 +569,19 @@ class Fit:
         self.part = tensor(shot.at-low)
         self.camera = self.camera0 = tensor(camera)
         self.spread = tensor(spread)
+        self.rooms = self.frame_rooms = None                 # of the pictures and of the frames
+        self.yaw, self.frame_yaw = np.zeros(len(low), np.float32), np.zeros(self.n, np.float32)
+        if shot.path is not None:
+            self.rooms, self.frame_rooms = (Rooms(shot.path, at, shot.size) for at in (shot.at, np.arange(self.n)))
+            self.yaw, self.frame_yaw = self.rooms.yaw, self.frame_rooms.yaw
+            self.camera = self.camera0 = self.rooms.camera
+            self.spread = torch.zeros(len(CAMERA))
         self.loose = self.spread > 0
         self.size = self.size0 = torch.ones(len(PROPORTIONS)) if size is None else tensor(size)
         self.skim = 1., 12.                                  # how much a low foot that moves is lifted, and where it stops
         self.contact, self.free = None, np.zeros((self.n, 2), bool)
         self.moves = []                                      # fast ways towards the camera and back, see bridge
-        self._read(camera[1])
+        self._read(camera[1] if self.rooms is None else self.rooms.values[:, 1:2])
         self._note()
         self._palms()
         self._start(camera)
@@ -538,7 +590,8 @@ class Fit:
 
     def _read(self, pitch):
         shot, points = self.shot, self.shot.points.copy()
-        (hips, legs, hips_bad, *hips_other), (chest, arms, chest_bad, *chest_other) = facing(points, shot.at+shot.start, pitch, shot.trunk, shot.noted("facing"))
+        (hips, legs, hips_bad, *hips_other), (chest, arms, chest_bad, *chest_other) = facing(points, shot.at+shot.start, pitch, shot.trunk, shot.noted("facing"),
+                                                                                          *(() if self.rooms is None else (self.yaw, self.rooms.still(points[..., :2]))))
         for note in shot.noted("sides"):
             inside = shot.shown(note)
             for part, changed in (("arms", arms), ("legs", legs)):
@@ -604,7 +657,7 @@ class Fit:
         self.way = tensor(per_frame(np.stack([hips, chest], 1)))
         # A hand that nobody can see is behind the body, if the chest faces the camera. Seen from the back it is in front.
         hidden = 1/(1+np.exp(np.clip((per_frame(blurred(visible))-.30)/.05, -30, 30)))
-        self.hidden = hidden*(_turned(self.way[:, 1].numpy()) < 75)[:, None]
+        self.hidden = hidden*(_turned(self.way[:, 1].numpy()-self.frame_yaw) < 75)[:, None]
         outline = shot.distance
         if outline is not None:
             self.outline = tensor(outline)[:, None]
@@ -682,9 +735,9 @@ class Fit:
 
     def _start(self, camera):
         """A standing body that faces the right way, where the picture shows it."""
-        f, pitch, _, height, distance = camera
+        f, pitch, _, height, distance = camera if self.rooms is None else self.rooms.values.T
         shot, t, a = self.shot, np.arange(self.n), pitch*RAD
-        body = level(self.hint, pitch)
+        body = level(self.hint, pitch if self.rooms is None else pitch[:, None])
         frames = lambda v: np.interp(t, shot.at, v)  # noqa: E731
         p, root, q = np.zeros((self.n, 3)), np.zeros((self.n, 3)), np.tile(USUAL.numpy(), (self.n, 1))
         root[:, 0] = self.way[:, 0]
@@ -692,17 +745,31 @@ class Fit:
         high = np.clip(.03-lowest, .5, 1.05)
         # How far away: the metres of the hint against their pixels.
         depth = blur(f/scale(unread(self.seen, self.stands), self.hint), shot.at, 4.)
-        near = distance-(depth/np.median(depth)*(distance*np.cos(a)+(np.median(high)-height)*np.sin(a))-(high-height)*np.sin(a))/np.cos(a)
-        near = np.clip(near-np.median(near), -.6*distance, .6*distance)
-        hips = fill(self.seen[:, [23, 24]].mean(1), shot.at)
-        p[:, 1], p[:, 2] = frames(high), frames(near)
-        p[:, 0] = frames((hips[:, 0]-self.middle[0])/f*((distance-near)*np.cos(a)+(high-height)*np.sin(a)))
+        if self.rooms is None:
+            near = distance-(depth/np.median(depth)*(distance*np.cos(a)+(np.median(high)-height)*np.sin(a))-(high-height)*np.sin(a))/np.cos(a)
+            near = np.clip(near-np.median(near), -.6*distance, .6*distance)
+            hips = fill(self.seen[:, [23, 24]].mean(1), shot.at)
+            p[:, 1], p[:, 2] = frames(high), frames(near)
+            p[:, 0] = frames((hips[:, 0]-self.middle[0])/f*((distance-near)*np.cos(a)+(high-height)*np.sin(a)))
+        else:
+            for k, places in enumerate(self._places(depth, high).T):
+                p[:, k] = frames(places)
         q[:, column("twist")] = np.clip((self.way[:, 1]-self.way[:, 0]).numpy(), -45, 45)
         lean = body[:, [11, 12]].mean(1)-body[:, [23, 24]].mean(1)
-        ahead = np.radians(np.interp(shot.at, t, root[:, 0]))
+        ahead = np.radians(np.interp(shot.at, t, root[:, 0])-self.yaw)
         lean = frames(np.clip(np.degrees(np.arctan2(lean[:, 0]*np.sin(ahead)+lean[:, 2]*np.cos(ahead), lean[:, 1])), -15, 70))
         root[:, 1], q[:, column("lean")], q[:, column("nod")] = lean*.35, lean*.65, -lean*.4
         self.p, self.root, self.q = map(tensor, (p, root, q))
+
+    def _places(self, depth, high):
+        """The pelvis in the world at every picture of a camera that moves. Nothing says here that the person is at zero: how large the body is in the
+        picture tells how far away it stands, and the path tells from where. Pictures without a person take the way between the others, in the world."""
+        f, a, b, *_ = self.rooms.values.T
+        a, b, depth = a*RAD, b*RAD, np.clip(depth, np.median(depth)/4, np.median(depth)*4)
+        u, v = (self.seen[:, [23, 24]].mean(1)-self.middle).T/f*depth
+        u, v = u*np.cos(b)+v*np.sin(b), v*np.cos(b)-u*np.sin(b)
+        own = np.stack([u, high, -depth*np.cos(a)-v*np.sin(a)], 1)
+        return fill(self.rooms.outside(tensor(own)[:, None])[:, 0].numpy(), self.shot.at)
 
     def go_on(self, before):
         """The pose of an earlier answer. Where facing notes turn the body far round it stands up anew, as small steps do not
@@ -719,6 +786,34 @@ class Fit:
             for mine, usual in ((root, self.root), (q, self.q)):
                 mine[anew] = usual.numpy()[anew]
         self.p, self.root, self.q, self.anew = tensor(p), tensor(root), tensor(q), anew
+
+    # -- one camera for the shot, or one for every moment. With one, all of this hands back what it was given.
+
+    def own(self, points):
+        """Points at the pictures, each in the room of its camera: +Z is towards it."""
+        return points if self.rooms is None else self.rooms.inside(points)
+
+    def own_frames(self, points):
+        """The same for points at the frames."""
+        return points if self.rooms is None else self.frame_rooms.inside(points)
+
+    def lens(self, rows):
+        """The camera for points of which each row belongs to one of these pictures."""
+        return self.camera if self.rooms is None else self.camera[:, rows]
+
+    def posed(self):
+        """Place, attitude and angles at the pictures, for a pose in the room of each camera."""
+        p, root, q = (self.picked(v) for v in (self.p, self.root, self.q))
+        if self.rooms is not None:
+            p, root = self.own(p[:, None])[:, 0], torch.cat([root[:, :1]-tensor(self.yaw)[:, None], root[:, 1:]], 1)
+        return p, root, q
+
+    def five(self):
+        """The camera in five numbers. Of one that moves: how it is in the middle of the shot, and how far away the person is then."""
+        if self.rooms is None:
+            return self.camera
+        k = self.n//2
+        return torch.cat([self.frame_rooms.camera[:4, k, 0], -self.own_frames(self.p[:, None])[k, :, 2]])
 
     # -- the cost
 
@@ -739,7 +834,7 @@ class Fit:
         """What every wish costs. The numbers below a difference are what counts as one unit of wrong."""
         world, xyz = pose(p, root, q, size)
         marks, soles = SPOTS(world, xyz), sole(world, xyz)
-        shown, e = self.picked(marks), {}
+        shown, e = self.own(self.picked(marks)), {}
         miss = ((project(shown, camera, self.middle)[None]-self.xy)**2).sum(-1)*self.weight**2
         e["picture"] = soft(miss, limit).sum()/len(self.xy)
         if self.sure.any():
@@ -796,7 +891,7 @@ class Fit:
 
     def _outline(self, xyz, camera):
         """Nothing of the body is outside of its outline."""
-        u = project(self.picked(INNER(xyz)), camera, self.middle)
+        u = project(self.own(self.picked(INNER(xyz))), camera, self.middle)
         raw = torch.cat([u, torch.ones_like(u[..., :1])], -1)@self.unsteady.transpose(1, 2)
         grid = torch.stack([raw[..., k]/raw[..., 2]/self.middle[k]-1 for k in (0, 1)], -1)
         off = torch.nn.functional.grid_sample(self.outline, grid[:, :, None].clamp(-1, 1), align_corners=False)[:, 0, :, 0]
@@ -812,11 +907,11 @@ class Fit:
         e["trunk"] = ((deep/.012)**2).sum()*.7
         e["hidden"] = (self.hidden*(soft((torch.relu(wrist+.12)/.05)**2, 4.)*1.2+soft((torch.relu(-.21-wrist)/.04)**2, 3.)*.5)).sum()
         if self.told.any():
-            limbs = [arm[1:] for arm in ARMS]+[leg[:3] for leg in LEGS]
-            mine = torch.stack([xyz[:, [limb[k] for limb in limbs], 2]-xyz[:, [limb[0] for limb in limbs], 2] for k in (1, 2)], -1)
+            limbs, near = [arm[1:] for arm in ARMS]+[leg[:3] for leg in LEGS], self.own_frames(xyz)
+            mine = torch.stack([near[:, [limb[k] for limb in limbs], 2]-near[:, [limb[0] for limb in limbs], 2] for k in (1, 2)], -1)
             e["told"] = (self.told[..., None]*(torch.relu((mine-self.deep).abs()-.05)/.06)**2).sum()*.35
         if self.palm.any():
-            e["palm"] = self.too_far(self.picked(xyz[:, [arm[3] for arm in ARMS]]), camera, self.palm).sum()
+            e["palm"] = self.too_far(self.own(self.picked(xyz[:, [arm[3] for arm in ARMS]])), camera, self.palm).sum()
         if self.noted:
             e["hand"] = self.hand_places(world, xyz, self.back, self.belt, self.rest, self.front).sum()
         return e
@@ -834,7 +929,8 @@ class Fit:
     def run(self, rounds, rate=1., camera=True, size=False, **weights):
         """Adam on everything at once. Returns the last cost."""
         base = [self.p, self.root, self.q, self.camera, self.size]
-        unit = [.02, 3., 3., torch.tensor([.015*float(self.camera0[0]), 1.5, .5, .06, .08])*self.loose, .02]
+        camera = camera and self.rooms is None               # A path is given, whole.
+        unit = [.02, 3., 3., torch.tensor([.015*float(self.camera0[0]), 1.5, .5, .06, .08])*self.loose if self.rooms is None else 0., .02]
         move = [torch.zeros_like(v, requires_grad=True) for v in base]
         asked = move[:3]+[move[3]]*camera+[move[4]]*size
         now = lambda: [b+v*k for b, v, k in zip(base, move, unit)]  # noqa: E731
@@ -863,7 +959,9 @@ class Fit:
         deep = [j for j in points if j in DEEP]
         m, many = len(self.low), len(starts)+1
         wide = lambda v: v.repeat_interleave(many, 0)  # noqa: E731
-        p, root, q = (wide(self.picked(v)) for v in (self.p, self.root, self.q))
+        # Every picture stands alone here, so all of it goes on in the room of its camera.
+        p, root, q = map(wide, self.posed())
+        picture = wide(torch.arange(m))
         first = q[:, cols].reshape(m, many, -1).clone()
         still = pose(p, root, q, self.size)
         for k, start in enumerate(starts, 1):
@@ -887,7 +985,8 @@ class Fit:
             local = (arm_turns if arm else leg_turns)(v[:, None]*RAD, sign)[:, 0]
             world, xyz = moved(still[0][rows], still[1][rows], limb, local, self.size)
             marks = spots(world, xyz)
-            uv = project(marks, self.camera, self.middle)
+            camera = self.lens(picture[rows])
+            uv = project(marks, camera, self.middle)
             miss = ((uv[None]-xy[:, rows])**2).sum(-1)*weight[:, rows]**2
             e = soft(miss, 8.).sum(-1).sum(0)/len(xy)+self.insisted(uv, median[rows], sure[rows]).sum(-1)
             e = e+((torch.relu(v-HIGH[cols])+torch.relu(LOW[cols]-v))/2).pow(2).sum(-1)+(((v-USUAL[cols])/SPREAD[cols])**2).sum(-1)*.09
@@ -901,7 +1000,7 @@ class Fit:
                 e = (e+((inside/.012)**2).sum((1, 2))*.35+((in_head(world, xyz, (side,))/.012)**2).sum((1, 2, 3))*.35
                      + unseen*soft((torch.relu(wrist[:, 0]+.12)/.05)**2, 4.)*1.2
                      + soft((torch.relu(torch.tensor([-.16, -.10])-ahead)/.05)**2, 4.).sum(1)*.8*(1-unseen)*(1-told[rows]))
-                e = e+self.too_far(xyz[:, joints[-1:]], self.camera, palm[rows])[:, 0]
+                e = e+self.too_far(xyz[:, joints[-1:]], camera, palm[rows])[:, 0]
                 if places:
                     e = e+self.hand_places(world, xyz, *(v[rows] for v in places))[:, side]
             else:
@@ -913,6 +1012,8 @@ class Fit:
         (x,), rows, kept = narrowed(cost, [torch.zeros_like(first)], m, many, rounds, .25, self.tick)
         with torch.no_grad():
             e, v, ends = cost(x, rows)
+            if self.rooms is not None:                       # From picture to picture a limb moves in the world.
+                ends = self.rooms.outside(ends, picture[rows])
         way = through(e.reshape(m, kept).numpy(), ends.reshape(m, kept, -1, 3).numpy(), self.shot.at, .07, (6., .15, .6))
         self.q[:, cols] = self.per_frame(v.reshape(m, kept, -1)[torch.arange(m), torch.tensor(way)].numpy())
 
@@ -925,11 +1026,13 @@ class Fit:
         changes between the two answers a picture allows. Rows of limb, first frame after the jump, and metres."""
         rows = []
         with torch.no_grad():
-            xyz = pose(self.p, self.root, self.q, self.size)[1]
-            z, uv = away(xyz, self.camera), project(xyz, self.camera, self.middle)
+            xyz = self.own_frames(pose(self.p, self.root, self.q, self.size)[1])
+            camera = self.camera if self.rooms is None else self.frame_rooms.camera
+            z, uv = away(xyz, camera), project(xyz, camera, self.middle)
+            focal = camera[0] if self.rooms is None else camera[0][1:]
         for limb, (base, *chain) in enumerate([arm[1:] for arm in ARMS]+[leg[:3] for leg in LEGS]):
             jump = (z[:, chain]-z[:, [base]]).diff(dim=0).numpy()
-            shown = ((uv[:, chain]-uv[:, [base]]).diff(dim=0).norm(dim=-1)*z[1:, chain]/self.camera[0]).numpy()
+            shown = ((uv[:, chain]-uv[:, [base]]).diff(dim=0).norm(dim=-1)*z[1:, chain]/focal).numpy()
             for t in np.flatnonzero(((np.abs(jump) > deep) & (np.abs(jump) > 2*shown)).any(1)):
                 k = int(np.abs(jump[t]).argmax())
                 rows.append(dict(limb=limb, part=k, frame=int(t)+1, depth=-float(jump[t, k]), picture=float(shown[t, k])))
@@ -946,7 +1049,8 @@ class Fit:
         base, *marks = ((11, 13, 15), (12, 14, 16), (23, 25, 27), (24, 26, 28))[limb]
         chain = ARMS[limb][1:] if limb < 2 else LEGS[limb-2][:3]
         with torch.no_grad():
-            xyz = pose(self.p, self.root, self.q, self.size)[1]
+            xyz = self.own_frames(pose(self.p, self.root, self.q, self.size)[1])
+            focal = lambda rows: self.camera[0] if self.rooms is None else self.camera[0][rows, 0]  # noqa: E731
             mine, read = self.picked(xyz[:, chain[1:], 2]-xyz[:, chain[:1], 2]), self.depth_hint(self.camera)
             read = read[:, marks]-read[:, [base]]
             mine, read = (v[inside]-v[around].mean(0) for v in (mine, read))
@@ -956,13 +1060,13 @@ class Fit:
                 return True
             if limb > 1:
                 return False
-            z = self.picked(away(xyz[:, chain[2:]], self.camera))[:, 0]
+            z = self.picked(away(xyz[:, chain[2:]], self.camera if self.rooms is None else self.frame_rooms.camera))[:, 0]
             share = tensor((t[inside]-start)/(end-start))
             between = z[around[0]]*(1-share)+z[around[1]]*share
             # How much larger the palm is than it can be on that way, against what the movement asks for. Somebody with large
             # hands shows them before and after it too.
-            usual = max(1., float((z[around]*self.palm[around, limb]/self.camera[0]).max()))
-            grown = float((between*self.palm[inside, limb]/self.camera[0]/usual-1).mean())
+            usual = max(1., float((z[around]*self.palm[around, limb]/focal(around)).max()))
+            grown = float((between*self.palm[inside, limb]/focal(inside)/usual-1).mean())
             return grown > max(.04, .5*float((between/z[inside]-1).mean()))
 
     def bridge(self, longest=6):
@@ -970,7 +1074,7 @@ class Fit:
         readings show the movement: a punch at the camera and back is one too. Every such movement is listed for the report."""
         rows = self.flips()
         with torch.no_grad():
-            z = pose(self.p, self.root, self.q, self.size)[1][..., 2].numpy()
+            z = self.own_frames(pose(self.p, self.root, self.q, self.size)[1])[..., 2].numpy()
         for limb in range(4):
             mine, last = [row for row in rows if row["limb"] == limb], -1
             cols = [column(row[0], limb % 2) for row in (ARM if limb < 2 else LEG)]
@@ -995,7 +1099,7 @@ class Fit:
         """How far every point is from the picture, share of the trunk. NaN where nothing was read."""
         with torch.no_grad():
             world, xyz = pose(self.p, self.root, self.q, self.size)
-            return np.linalg.norm(project(self.picked(SPOTS(world, xyz)), self.camera, self.middle).numpy()-self.seen, axis=-1)/self.shot.trunk
+            return np.linalg.norm(project(self.own(self.picked(SPOTS(world, xyz))), self.camera, self.middle).numpy()-self.seen, axis=-1)/self.shot.trunk
 
     def stand(self, high=.035, slow=.7, off=.11):
         """Which points of the soles stand, from the last fit: low and slow, at least three frames. A foot that the picture
@@ -1253,7 +1357,7 @@ class Hands:
         starts = [(a, b, c) for a in (-80, -25, 30, 80) for b in (-45, 0, 40) for c in (.05, .75)]
         m, many = len(fit.low), len(starts)+1
         wide = lambda v: v.repeat_interleave(many, 0)  # noqa: E731
-        p, root, q = (wide(fit.picked(v)) for v in (fit.p, fit.root, fit.q))
+        p, root, q = map(wide, fit.posed())
         picture = wide(torch.arange(m))
         for side in (0, 1):
             if not self.seen[:, side].any():
@@ -1276,8 +1380,9 @@ class Hands:
                 a[:, inner] = v                                                                       # noqa: B023
                 world, xyz = moved(still[0][rows], still[1][rows], arm, arm_turns(a[:, None]*RAD, sign)[:, 0], fit.size)  # noqa: B023
                 points = finger_points(world[:, hand], xyz[:, hand], g, side)                         # noqa: B023
-                u = project(xyz[:, [hand, hand-1]], fit.camera, fit.middle)                           # noqa: B023
-                e = (self.off(points, side, picture[rows], fit.camera)+self.habit(g)                  # noqa: B023
+                camera = fit.lens(picture[rows])
+                u = project(xyz[:, [hand, hand-1]], camera, fit.middle)                               # noqa: B023
+                e = (self.off(points, side, picture[rows], camera)+self.habit(g)                      # noqa: B023
                      + ((torch.relu(v-HIGH[cols])+torch.relu(LOW[cols]-v))/3).pow(2).sum(-1)          # noqa: B023
                      + (((v-USUAL[cols])/SPREAD[cols])**2).sum(-1)*.15                                # noqa: B023
                      + soft(((u[None]-xy[:, rows])**2).sum(-1)*weight[:, rows]**2, 6.).sum(-1).sum(0)/len(xy))  # noqa: B023
@@ -1286,6 +1391,8 @@ class Hands:
             (x, y), rows, kept = narrowed(cost, [torch.zeros_like(first), torch.zeros_like(grip)], m, many, rounds, .12, fit.tick)
             with torch.no_grad():
                 e, v, g, points = cost(x, y, rows)
+                if fit.rooms is not None:
+                    points = fit.rooms.outside(points, picture[rows])
             shape = (points-points[:, :1])[:, [4, 5, 8, 12, 17, 20]].reshape(m, kept, -1, 3).numpy()
             way = torch.tensor(through(e.reshape(m, kept).numpy(), shape, fit.shot.at, .045, (5., .1, .35)))
             pick = torch.arange(m)
@@ -1317,7 +1424,7 @@ class Hands:
             for k in (0, 1):
                 hand = ARMS[k][3]
                 points = finger_points(fit.picked(world[:, hand]), fit.picked(xyz[:, hand]), fit.picked(g[:, k]), k)
-                total = total+self.off(points, k, rows, fit.camera).sum()
+                total = total+self.off(fit.own(points), k, rows, fit.camera).sum()
             total.backward()
         with torch.no_grad():
             q, g = now()
@@ -1355,7 +1462,7 @@ def doubts(fit, other, apart=.15):
     """Limbs that another start put nearer or farther at about the same cost: the picture alone does not settle them."""
     rows, chains = [], [arm[1:] for arm in ARMS]+[leg[:3] for leg in LEGS]
     with torch.no_grad():
-        a, b = (pose(f.p, f.root, f.q, f.size)[1][..., 2] for f in (fit, other))
+        a, b = (f.own_frames(pose(f.p, f.root, f.q, f.size)[1])[..., 2] for f in (fit, other))
     for limb, chain in enumerate(chains):
         mine, theirs = ((z[:, chain[1:]]-z[:, chain[:1]]).numpy() for z in (a, b))
         for start, end in runs((np.abs(mine-theirs).max(1) > apart) & (fit.told[:, limb] == 0).numpy()):
@@ -1372,6 +1479,8 @@ def camera_start(shot, known, higher=0.):
     """Camera values to start from, and how far each may go. What somebody gave does not move: two people who are copied one by
     one fit together only in the same camera. The rest follows from the pictures and the reader's idea of upright: people stand
     straight on average. It sees a tilted camera as less tilted than it is."""
+    if shot.path is not None:
+        return tuple(Rooms(shot.path, [shot.count//2], shot.size).values[0].tolist()), (0.,)*len(CAMERA)
     middle, long = np.array(shot.size)/2, max(shot.size)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -1398,8 +1507,8 @@ class Answer:
 
     KEYS = ("p", "root", "q", "camera", "proportions", "contact", "grip")
 
-    def __init__(self, start, end, facts=None, **values):
-        self.start, self.end, self.facts = start, end, facts or {}
+    def __init__(self, start, end, facts=None, path=None, **values):
+        self.start, self.end, self.facts, self.path = start, end, facts or {}, path
         for key in self.KEYS:
             setattr(self, key, np.asarray(values[key], np.float32))
 
@@ -1463,5 +1572,5 @@ def solve(shot, known, *, starts=2, effort=1., before=None, proportions=None, sa
         hands.run(times(250), .5)
         grip = hands.grip.numpy()
     facts = dict(starts=[dict(row, chosen=k == best) for k, (_, _, row) in enumerate(rows)], doubts=open_, moves=fit.moves)
-    return fit, Answer(shot.start, shot.end, facts, p=fit.p, root=fit.root, q=fit.q, camera=fit.camera, proportions=measured,
+    return fit, Answer(shot.start, shot.end, facts, shot.path, p=fit.p, root=fit.root, q=fit.q, camera=fit.five(), proportions=measured,
                        contact=fit.contact, grip=grip)

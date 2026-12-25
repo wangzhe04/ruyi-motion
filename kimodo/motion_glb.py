@@ -388,6 +388,13 @@ def camera(glb, film, movie):
         movie.track(node, "rotation", turns, film["start"])
 
 
+def lenses(take):
+    """The cameras whose lens changes on the way, in words. Only a path that somebody gave can do that."""
+    names = [film["name"] for film in take["cameras"] if max(film["fov"])-min(film["fov"]) > .01]
+    return [f"The lens of {', '.join(names[:8])}{' and more' if len(names) > 8 else ''} changes on the way. A camera in a GLB has one lens, here the one of its first frame. lens.json has "
+            "that of every frame."] if names else []
+
+
 def told(take, name):
     """What extras say about one clip."""
     return dict(name=name, frames=take["frames"], fps=take["fps"], **({"loop": True} if take["loop"] else {}), **({"sourceSha256": take["sha256"]} if take["sha256"] else {}),
@@ -544,8 +551,8 @@ def write(path, take, name="Motion", more=()):
     tmp.write_bytes(raw)
     tmp.replace(path)
     doc, _ = read(raw)
-    moving = sum(not row["fixed"] for row in take["things"])
+    moving, notes = sum(not row["fixed"] for row in take["things"]), take["notes"]+([] if more else lenses(take))
     return dict(file=path.name, bytes=len(raw), frames=take["frames"], fps=take["fps"], joints=len(take["bodies"][0]["rig"]["names"]), characters=len(take["bodies"]),
                 clips=[{key: clip[key] for key in ("name", "frames", "loop") if key in clip} for clip in doc["extras"]["clips"]],
                 **(dict(movingThings=moving, standingThings=len(take["things"])-moving, cameras=len(take["cameras"])) if not more else {}),
-                framesChecked=checked, maxPositionErrorMetres=round(error, 7), **({"notes": take["notes"]} if take["notes"] else {}))
+                framesChecked=checked, maxPositionErrorMetres=round(error, 7), **({"notes": notes} if notes else {}))
