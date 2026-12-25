@@ -182,6 +182,7 @@ def load(path):
       picture                     optional: width and height of the whole picture of the film, of which size may be a part
       crop                        x, y, width, height of that part in the whole picture. Looked at only with picture
       followed    K               optional: whether the background was followed in each picture. Where not, steady says nothing
+      went        K x 2           optional: how many pixels the middle of the picture went, in a shot that goes too far for steady. Else NaN
       frames      K               the moments of the distinct pictures, rising, may lie between two frames
       cuts        any             first frame of every shot but the first
       points      P x K x 33 x 7  P passes of a pose reader: x, y in pixels (y down), z, visibility 0..1, then the body in metres
@@ -255,8 +256,9 @@ def load(path):
         followed = _numbers(data, "followed", (k,), say)
         _require(np.isin(followed, (0, 1)).all(), say("followed has to say true or false"))
         followed = followed > .5
+    went = _numbers(data, "went", (k, 2), say, True) if "went" in data else None
     return dict(size=tuple(size.tolist()), count=count, frames=frames*rate, shots=list(zip(edges, edges[1:])), points=points, outline=outline,
-                steady=steady, hands=hands, picture=picture, corner=corner, followed=followed)
+                steady=steady, hands=hands, picture=picture, corner=corner, followed=followed, went=went)
 
 
 _PLACE = dict(type="array", minItems=3, maxItems=3, items=_number(-500, 500))
@@ -381,7 +383,7 @@ def cut_out(readings, number, notes=(), path=None):
     _require(len(mine), f"{name} has no picture in the readings. Leave it out with shots")
     # A path has the shake in it. Taking it out of the pictures as well would count it twice.
     shot = Shot(number, start, end, readings["frames"][mine]-start, points, readings["size"], part("steady") if path is None else np.tile(np.eye(3), (len(mine), 1, 1)),
-                part("outline"), part("hands"), about(notes, start, end), path, followed=part("followed"), picture=readings["picture"], corner=readings["corner"])
+                part("outline"), part("hands"), about(notes, start, end), path, followed=part("followed"), went=part("went"), picture=readings["picture"], corner=readings["corner"])
     seen, least = int(shot.there.sum()), min(len(mine), max(3, math.ceil(len(mine)/3)))
     _require(seen >= least, f"{name} shows a person with shoulders and hips in {seen} of its {len(mine)} pictures, at least {least} are needed "
              "(a third of the shot, and three if it has that many). Leave the shot out with shots, or read the video again with --cuts around the part with the person")
@@ -952,23 +954,29 @@ def seconds(shot, first, last):
 
 def travel_rows(shot, f):
     """A camera that moves. The fit takes it as still, so its way becomes a way of the person. A shake is averaged out before. (rows, degrees),
-    degrees None where the background was lost too often to tell. With a path the fit goes along with the camera, and there is nothing to warn of."""
+    degrees None where the background was lost too often to tell, and the rest of the shot shows no movement either. With a path the fit goes along with
+    the camera, and there is nothing to warn of."""
     import numpy as np
-    if shot.path is None and shot.followed is not None and (~shot.followed).mean() > limit("background.lost"):
-        lost = np.flatnonzero(~shot.followed)
-        return [dict(kind="camera", frame=_frame(shot, int(lost[0])), startFrame=shot.start, endFrame=shot.end, weight=3.,
-                     text=f"Nobody could see whether the camera of this shot moved: in {len(lost)} of its {len(shot.followed)} pictures the background was lost. It is plain, or covered, or "
-                          "it went by too far. If the camera stood still, nothing is wrong. If it moved, places and steps of this take are not to be trusted.")], None
-    way, half = aims(shot, f), min(limit("camera.calm")*30, shot.count/2)/2
+    # A shot that goes over more than a picture has its way in went, and steady is empty.
+    far = shot.path is None and shot.went is not None and np.isfinite(shot.went).all()
+    way, half = shot.went/f if far else aims(shot, f), min(limit("camera.calm")*30, shot.count/2)/2
     if shot.path is not None:
         way = np.stack([np.interp(shot.at, np.arange(shot.count), v) for v in (shot.path[:, 3:6]-shot.path[:, :3]).T], 1)
         way /= np.linalg.norm(way, axis=1, keepdims=True)
     calm = np.stack([way[abs(shot.at-t) <= half+1e-6].mean(0) for t in shot.at])
-    calm /= np.linalg.norm(calm, axis=1, keepdims=True)
-    apart = np.degrees(2*np.arcsin(np.clip(np.linalg.norm(calm[:, None]-calm[None], axis=-1)/2, 0, 1)))
+    if far:
+        apart = np.degrees(np.linalg.norm(calm[:, None]-calm[None], axis=-1))
+    else:
+        calm /= np.linalg.norm(calm, axis=1, keepdims=True)
+        apart = np.degrees(2*np.arcsin(np.clip(np.linalg.norm(calm[:, None]-calm[None], axis=-1)/2, 0, 1)))
     most = float(apart.max())
     if shot.path is not None or most <= limit("camera.moves" if shot.count >= 30*limit("camera.short") else "camera.movesInShort"):
-        return [], most
+        if shot.path is not None or shot.followed is None or (~shot.followed).mean() <= limit("background.lost"):
+            return [], most
+        lost = np.flatnonzero(~shot.followed)
+        return [dict(kind="camera", frame=_frame(shot, int(lost[0])), startFrame=shot.start, endFrame=shot.end, weight=3.,
+                     text=f"Nobody could see whether the camera of this shot moved: in {len(lost)} of its {len(shot.followed)} pictures the background was lost, because it is plain or "
+                          "covered. If the camera stood still, nothing is wrong. If it moved, places and steps of this take are not to be trusted.")], None
     a, b = sorted(np.unravel_index(int(apart.argmax()), apart.shape))
     return [dict(kind="camera", frame=_frame(shot, b), startFrame=shot.start, endFrame=shot.end, weight=3.+most/10,
                  text=f"The camera of this shot moves: from {shot.at[a]+shot.start:.0f} to {shot.at[b]+shot.start:.0f} the middle of the picture goes over the background by about {most:.0f} "

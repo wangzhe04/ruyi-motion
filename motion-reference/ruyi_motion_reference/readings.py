@@ -134,18 +134,23 @@ class Shake:
 
 
 def steadied(ways, size, followed=None):
-    """From each picture to the middle one of its shot. A camera on a stand stays exactly still. A shot that is given up is
-    marked in followed, one truth value per picture."""
+    """(from each picture to the middle one of its shot, how many pixels the middle of each picture went). A camera on a stand stays exactly still.
+    A shot whose way leads far off is given up and taken as it is. If its background was lost, all of it is marked so in followed, one truth value per
+    picture. If it was seen all along, the camera really went that far, and the second part says how far. It is empty (NaN) for every other shot."""
     middle = np.linalg.inv(ways[len(ways)//2])
     ways = np.stack([middle@way for way in ways])
     corners = np.array([[0, 0, 1.], [size[0], 0, 1], [0, size[1], 1], [size[0], size[1], 1]])
     moved = np.linalg.norm((np.einsum("kij,cj->kci", ways, corners)-corners)[..., :2], axis=-1)
     turned = np.linalg.det(ways[:, :2, :2])
     # Where the background was lost, the way leads far off. Such a shot is taken as it is.
-    lost = moved.max() > max(size) or turned.min() < .25 or turned.max() > 4
+    lost, went = moved.max() > max(size) or turned.min() < .25 or turned.max() > 4, np.full((len(ways), 2), np.nan)
     if lost and followed is not None:
-        followed[:] = [False]*len(followed)
-    return np.tile(np.eye(3), (len(ways), 1, 1)) if lost or np.percentile(moved, 90) < .0012*max(size) else ways
+        if np.mean(followed) >= 2/3:
+            middle = np.array([size[0]/2, size[1]/2, 1.])
+            went = (ways@middle)[:, :2]-middle[:2]
+        else:
+            followed[:] = [False]*len(followed)
+    return np.tile(np.eye(3), (len(ways), 1, 1)) if lost or np.percentile(moved, 90) < .0012*max(size) else ways, went
 
 
 class Reader:
@@ -260,7 +265,7 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
     video(path)[0].release()
     changes, shake, reader = Changes(), None, Reader(passes, hands)
     frames, edges, points, outlines, fingers, steady, ways, count, size = [], [], [], [], [], [], [], 0, None
-    whole, followed, seen = [], [], []                  # seen: followed, of the shot that is being read
+    whole, followed, seen, went = [], [], [], []        # seen: followed, of the shot that is being read
     # A cut at the start or before it is not in this part.
     asked = None if cuts is None else sorted((t-start)*FPS for t in cuts if (t-start)*FPS > .5)
     try:
@@ -286,7 +291,9 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
                     for kept in (frames, points, outlines, fingers, ways, seen):
                         kept.pop()
                 if ways:
-                    steady.append(steadied(ways, size, seen))
+                    still, far = steadied(ways, size, seen)
+                    steady.append(still)
+                    went.append(far)
                     followed += seen
                     edges.append(edge)
                     require(len(edges) < MAX_SHOTS, f"More than {MAX_SHOTS} shots. Read a part with --start and --seconds, or name the cuts with --cuts")
@@ -312,13 +319,15 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
     require(count >= MIN_FRAMES, f"This part of the video has {count} frames at {FPS:.0f} per second, at least {MIN_FRAMES} are needed")
     require(not all(np.isnan(row[:, 0, 0]).all() for row in points), "Nobody was found in any picture of this part of the video. The whole person "
             "has to be visible; read another part with --start and --seconds, or cut out the film with --crop")
-    steady.append(steadied(ways, size, seen))
+    still, far = steadied(ways, size, seen)
+    steady.append(still)
+    went.append(far)
     followed += seen
     points = np.stack(points, 1).astype(np.float32)
     missing = [int(f) for f, lost in zip(frames, np.isnan(points[:, :, 0, 0]).all(0)) if lost]
     data = dict(schema=SCHEMA, fps=FPS, count=count, size=np.array(size), frames=np.array(frames), cuts=np.array(edges, int), points=points,
                 steady=np.concatenate(steady), outline=np.stack(outlines), outline_width=cells[0], passes=np.array([name for name in PASSES if name in passes]), start=start,
-                crop=np.array(crop or (0, 0, *size)), picture=np.array(whole), followed=np.array(followed))
+                crop=np.array(crop or (0, 0, *size)), picture=np.array(whole), followed=np.array(followed), went=np.concatenate(went))
     if hands:
         data["hands"] = np.stack(fingers).astype(np.float32)
     temp = target.with_suffix(".part.npz")
