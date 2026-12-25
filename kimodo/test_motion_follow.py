@@ -1237,6 +1237,12 @@ class GivenPathTests(unittest.TestCase):
         self.assertIn("from x 100, y 0 on", self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft").result["note"])
         self.assertIn("the middle of the part that was read", follow.PROPERTIES["cameraPath"]["description"])
 
+    def test_an_angle_of_view_in_radians_is_refused(self):
+        rows = [dict(row, fov=round(math.radians(row["fov"]), 4)) for row in rows_of(self.path)]
+        with self.assertRaisesRegex(ValueError, "row 0 is not right at fov, which is in degrees, 5 to 170"):
+            follow.given_path(self.write("inbox/radians.json", rows), self.edges)
+        self.assertEqual(len(follow.given_path(self.write("inbox/long.json", [dict(row, fov=5) for row in rows]), self.edges)[0]), 3)
+
     def test_a_lens_file_counts_the_frames_of_its_own_take(self):
         plain = self.run_it(cameraPath="inbox/path.json", effort="draft", shots=[0, 2])
         self.assertEqual([row["frame"] for row in plain.lens], list(range(11)))

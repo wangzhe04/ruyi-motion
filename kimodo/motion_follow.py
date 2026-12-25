@@ -25,6 +25,7 @@ POINTS = ("nose", *(side+name for side in ("left", "right") for name in (
     "Shoulder", "Elbow", "Wrist", "Hip", "Knee", "Ankle", "Heel", "Toe")))
 CAMERA = ("focalPixels", "pitch", "roll", "height", "distance")
 LEAP, SWING = .5, 30.                         # metres and degrees that a camera moves in a frame at most. Beyond it is a cut
+WIDEST = 5, 170                               # degrees of an angle of view. Radians lie below: 170 degrees are 2.97
 STEEPEST = 80.                                # degrees up or down. Straight up or down nothing says which way a camera faces
 
 
@@ -265,7 +266,7 @@ def load(path):
 _PLACE = dict(type="array", minItems=3, maxItems=3, items=_number(-500, 500))
 _LENS = dict(type="array", minItems=1, maxItems=MAX_FRAMES, items=dict(
     type="object", additionalProperties=False, required=["frame", "eye", "look", "roll", "fov"], properties=dict(
-        frame=_number(0, MAX_FRAMES-1, kind="integer"), eye=_PLACE, look=_PLACE, roll=_number(-360, 360), fov=_number(1, 170))))
+        frame=_number(0, MAX_FRAMES-1, kind="integer"), eye=_PLACE, look=_PLACE, roll=_number(-360, 360), fov=_number(*WIDEST))))
 
 
 def _seen_through(path):
@@ -306,7 +307,7 @@ def given_path(name, shots):
     rows, count = read(source(name, {".json"}), "it"), shots[-1][1]
     for error in Draft202012Validator(_LENS).iter_errors(rows):                  # The first one, by the order of the rows.
         where = list(error.absolute_path)
-        raise ValueError(say((f"row {where[0]} is not right"+(f" at {where[1]}" if len(where) > 1 else "")) if where else "it is no list of rows"))
+        raise ValueError(say((f"row {where[0]} is not right"+(f" at {where[1]}" if len(where) > 1 else "")+(", which is in degrees, {} to {}".format(*WIDEST) if where[1:] == ["fov"] else "")) if where else "it is no list of rows"))
     frames = np.array([row["frame"] for row in rows])
     # As fine as lens.json is written, so that the path that comes out is the one that went in.
     values = np.array([[*np.round(row["eye"], 5), *np.round(row["look"], 5), round(row["roll"], 4), round(row["fov"], 4)] for row in rows], float)
@@ -504,7 +505,7 @@ def load_answers(path, digest, shots):
         _require(good, say(f"facts or asked of shot {k} are damaged"))
         path = None if np.isnan(paths[at:at+end-start]).all() else paths[at:at+end-start]
         _require(("cameraPath" in before) == (path is not None) and (path is None or not np.isnan(path).any() and np.abs(path).max() <= 500 and not _seen_through(path)
-                                                                    and (path[:, 7] >= 1).all() and (path[:, 7] <= 170).all() and path_digest(path) == before["cameraPath"]),
+                                                                    and (path[:, 7] >= WIDEST[0]).all() and (path[:, 7] <= WIDEST[1]).all() and path_digest(path) == before["cameraPath"]),
                  say(f"path of shot {k} is damaged"))
         row = {key: values[key][at:at+end-start] for key in ("p", "root", "q", "contact", "grip")}
         at += end-start
