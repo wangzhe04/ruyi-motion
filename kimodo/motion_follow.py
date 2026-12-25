@@ -815,7 +815,8 @@ def travel_rows(shot, f):
     if shot.followed is not None and (~shot.followed).mean() > limit("background.lost"):
         lost = np.flatnonzero(~shot.followed)
         return [dict(kind="camera", frame=_frame(shot, int(lost[0])), startFrame=shot.start, endFrame=shot.end, weight=3.,
-                     text=f"Nobody could see whether the camera of this shot moved, because the background was lost in {len(lost)} of its {len(shot.followed)} pictures.")], None
+                     text=f"Nobody could see whether the camera of this shot moved: in {len(lost)} of its {len(shot.followed)} pictures the background was lost. It is plain, or covered, or "
+                          "it went by too far. If the camera stood still, nothing is wrong. If it moved, places and steps of this take are not to be trusted.")], None
     way, half = aims(shot, f), min(limit("camera.calm")*30, shot.count/2)/2
     calm = np.stack([way[abs(shot.at-t) <= half+1e-6].mean(0) for t in shot.at])
     calm /= np.linalg.norm(calm, axis=1, keepdims=True)

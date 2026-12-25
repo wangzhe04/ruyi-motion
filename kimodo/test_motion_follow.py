@@ -1145,7 +1145,7 @@ class ContractTests(unittest.TestCase):
                 check.validate(facts)
                 if told is None:
                     self.assertEqual((facts["cameraDegrees"], facts["backgroundLost"]), (None, True))
-                    self.assertEqual(rows[0]["text"], "Nobody could see whether the camera of this shot moved, because the background was lost in 11 of its 30 pictures.")
+                    self.assertRegex(rows[0]["text"], "^Nobody could see whether the camera of this shot moved: in 11 of its 30 pictures the background was lost.*If the camera stood still, nothing is wrong")
                 else:
                     self.assertNotIn("backgroundLost", facts)
                     self.assertGreater(facts["cameraDegrees"], 2.5)
