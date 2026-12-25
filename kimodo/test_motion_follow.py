@@ -1201,6 +1201,21 @@ class GivenPathTests(unittest.TestCase):
         more = self.run_it(effort="draft", previous=f"jobs/{one.id}/solution.npz", cameraPath="inbox/one.json", cameras=[dict(pitch=3)], notes=[note])
         self.assertEqual((more.asked, more.lens[5:9]), ([(0, dict(pitch=3), True, 1), (2, dict(pitch=3), True, 1)], one.lens[5:9]))
 
+    def test_a_round_that_forgets_the_path_is_told(self):
+        first, note = self.run_it(cameraPath="inbox/path.json", effort="draft"), dict(kind="hand", startFrame=10, endFrame=12, side="left", place="belt")
+        self.assertIn("fit again with previous=jobs/<id>/solution.npz and cameraPath=inbox/path.json", first.result["note"])
+        previous = f"jobs/{first.id}/solution.npz"
+        lost = self.run_it(previous=previous, notes=[note], effort="draft")
+        self.assertEqual([row[0] for row in lost.asked], [0, 1, 2])
+        self.assertTrue(lost.result["note"].startswith("The shots [0, 1, 2] had a camera path in previous, and this request has no cameraPath: "), lost.result["note"])
+        self.assertIn("fit again with previous=jobs/<id>/solution.npz.", lost.result["note"])            # Now there is none any more.
+        kept = self.run_it(cameraPath="inbox/path.json", previous=previous, notes=[note], effort="draft")
+        self.assertEqual(([row[0] for row in kept.asked], "had a camera path" in kept.result["note"]), ([2], False))
+        # Some shots still have theirs, though nobody named the file again.
+        part = self.run_it(previous=previous, shots=[0], effort="draft").result["note"]
+        self.assertIn("The shots [0] had a camera path in previous", part)
+        self.assertIn("solution.npz and the cameraPath of the earlier request", part)
+
     def test_a_lens_file_counts_the_frames_of_its_own_take(self):
         plain = self.run_it(cameraPath="inbox/path.json", effort="draft", shots=[0, 2])
         self.assertEqual([row["frame"] for row in plain.lens], list(range(11)))

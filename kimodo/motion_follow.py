@@ -1218,6 +1218,8 @@ def follow(job, args, progress):
     # What is taken over stays what it was asked for, and is told apart from what is asked now.
     left_over = [k for k in new if k not in todo]
     asked = {k: asked[k] if k in todo else before[k] for k in sorted({*todo, *answers})}
+    # Nothing else would tell: these shots are fitted with one still camera, minutes long, and look like an answer to the same question.
+    forgotten = [k for k in todo if "cameraPath" in before.get(k, {}) and "cameraPath" not in asked[k]]
     # An answer that stands in the world of another camera is no start for this one.
     goes_on = {k for k in answers if asked[k].get("cameraPath") == before[k].get("cameraPath")}
     shots = {k: cut_out(readings, k, row["notes"], paths.get(k) if k in todo else answers[k].path) for k, row in asked.items()}
@@ -1273,7 +1275,9 @@ def follow(job, args, progress):
     evidence_row = evidence(values, sk, ground=0., contact_source="fitted_to_video")
     return dict(skeleton=sk.name, joints=77, fps=FPS, frames=len(places), clips=[], seams=[], inputs=["video"], unreal=False,
                 metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=shown, lookCount=len(look)+len(newer), **extra,
-                note=(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
+                note=(f"The shots {forgotten} had a camera path in previous, and this request has no cameraPath: they were fitted anew with one camera that stands. If "
+                      "that was not meant, send the request again with previous as it was and with cameraPath. " if forgotten else "")
+                + (f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
                       "drafts. Name them in shots, or leave shots out. " if left_over else "")
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "
@@ -1281,5 +1285,6 @@ def follow(job, args, progress):
                 + (f"The shots {placed} have the camera of cameraPath and stand where it puts them: no cut moves or turns them. " if placed else "")
                 + "The notes of a row are possible answers, take the one that the picture shows. Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
                      else ", which is not the take's own count because shots were left out. takeStart says where a shot begins in motion.npz.")
-                + " Look at those pictures, with --fitted jobs/<id>/drawn.npz the answer is drawn into them, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json."
+                + " Look at those pictures, with --fitted jobs/<id>/drawn.npz the answer is drawn into them, add notes and fit again with previous=jobs/<id>/solution.npz"
+                + (f" and {'cameraPath='+args['cameraPath'] if 'cameraPath' in args else 'the cameraPath of the earlier request'}" if placed else "")+". All rows are in follow.json."
                 + (f" The film is read already: from now on give source=jobs/{job.name}/{motion_film.NAME} instead of it, without read." if film else ""))
