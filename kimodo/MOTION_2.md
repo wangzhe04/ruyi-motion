@@ -1,4 +1,4 @@
-# 如意 Motion Engine 2.2 动作制作
+# 如意 Motion Engine 2.3 动作制作
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/MOTION_2_EN.md)
 

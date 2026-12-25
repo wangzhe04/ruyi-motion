@@ -245,8 +245,10 @@ def own_things(args, name):
 
 
 # Twelve frames in common and a blend as long: with one shared frame the joined scene loses frames and ends somewhere else.
-LONGER = (f"For a longer scene, make parts that show its frames 0 to 1500, 1488 to 2988 and 2976 to the end, each counting from its own frame 0, with the same names and places and no touch "
-          f"that begins or ends in the 12 frames two parts share. Join them with motion_compose and blendFrames 12, at most 3600 frames together.")
+# Every part begins and ends at rest, and a part without frames ends with its last pose: the joined scene is short then, and nobody says so but expectedFrames.
+LONGER = ("For a longer scene, make parts that show its frames 0 to 1500, 1488 to 2988 and 2976 to the end. Each counts from its own frame 0, names its frames, and has the same names, places and "
+          "objects. In the 12 frames that two parts share everybody stands calm, no touch begins or ends, and things are where they were. Join the parts with motion_compose, blendFrames 12 and "
+          "expectedFrames, the length you planned, at most 3600.")
 
 
 def longer(error):

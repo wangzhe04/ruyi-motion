@@ -127,11 +127,12 @@ class RegistrationTests(unittest.TestCase):
         import plugin
         item = self.said("Kimodo-SOMA-RP-v1.2")["kimodo"]
         calls, first = item["triggers"], item["triggers"]["first"]
-        lists = [(calls["words"], 64), (first["words"], 64), *((case["words"], 32) for case in first["cases"]), *((pair[side], 12) for pair in calls["pairs"] for side in ("first", "then"))]
-        for words, most in lists:
+        # One letter is enough in pairs only, where another word has to follow.
+        lists = [(calls["words"], 64, 2), (first["words"], 64, 2), *((case["words"], 32, 2) for case in first["cases"]), *((pair[side], 12, 1) for pair in calls["pairs"] for side in ("first", "then"))]
+        for words, most, least in lists:
             self.assertTrue(0 < len(words) <= most, words)
             self.assertEqual(len({word.lower() for word in words}), len(words), words)
-            self.assertEqual([word for word in words if not 2 <= len(word) <= 32 or word != word.strip()], [])
+            self.assertEqual([word for word in words if not least <= len(word) <= 32 or word != word.strip()], [])
         self.assertLessEqual(len(calls["pairs"]), 4)
         self.assertTrue(all(1 <= pair["within"] <= 40 for pair in calls["pairs"]))
         self.assertLessEqual(len(first["cases"]), 4)
