@@ -35,6 +35,8 @@ MOST = 4                                       # solvers side by side. More of t
 SUNK = .022                                    # metres that the skin of a hand may be in a door
 WRIST, WRIST_SIDE = (-72., 85.), (-50., 40.)   # degrees that people reach: back and to the palm, to the little finger and to the thumb
 FPS = 30
+DOWN, UP = .005, .015                          # metres over the floor up to which a sole counts as down, and from which on it is up
+SLID, MORE = 2., 1.2                           # a sole slides farther than before if it is so many centimetres and so many times as much
 
 
 def cases(engine, group):
@@ -124,6 +126,48 @@ def feet(stage):
                 **(dict(worstCentimetres=round(100*worst[0]*stage.size, 1), frames=[worst[1], worst[2]], foot=worst[3]) if worst else {}))
 
 
+def soles(stage):
+    """Centimetres that each sole slides on what is under it, for people who sit as well: {side: {floor: cm}}. feet() goes by the lowest place where a foot
+    ever stood, so a foot that rubs over the floor of a car does not show there. Only what carries the sole counts, not the seat beside it, and on
+    a thing that moves its own space. A foot that turns on its ball does not slide: the point that moves least says how far it went."""
+    import numpy as np
+    from motion_interaction import Scene
+    scene, size, result = Scene(stage), stage.size, {}
+    floors = [solid for solid in stage.placed.solids if not solid.ghost and not solid.soft and solid.kind not in ("handle", "wheel", "panel", "glass")]
+    for side in ("left", "right"):
+        points, rows = scene.feet()[side]["points"], {}
+        for solid in (None, *floors):
+            if solid is None:
+                here, gap, under = points, points[..., 1]-stage.ground, True
+            else:
+                here = scene.local(solid, points)
+                gap, above = (solid.distance(scene.local(solid, points+[0., up, 0.])) for up in (0., .035*size))
+                under = above-gap > .0175*size
+            down = np.clip((UP*size-gap)/((UP-DOWN)*size), 0., 1.)*under
+            both, step = np.minimum(down[1:], down[:-1]), 100*np.linalg.norm(np.diff(here, axis=0)[..., [0, 2]], axis=-1)
+            # Points come down and leave little by little. One that is hardly down hardly has a say.
+            most, far = both.max(axis=1), np.where(both > 0, step, 0.).max(axis=1)
+            way = float(np.min(both*step+(most[:, None]-both)*far[:, None], axis=1).sum())
+            if way >= .05:
+                name = solid.name if solid else "ground"
+                rows[name] = round(rows.get(name, 0.)+way, 1)
+        result[side] = rows
+    return result
+
+
+def slid_farther(before, after):
+    """[(case, side, floor, centimetres before, and now)] where a sole slides clearly farther than in the older snapshot."""
+    rows = []
+    for key, new in after["cases"].items():
+        for one, two in zip(before["cases"].get(key, {}).get("takes", ()), new["takes"]):
+            for side in ("left", "right") if "soles" in one and "soles" in two else ():
+                for floor, way in two["soles"][side].items():
+                    was = one["soles"][side].get(floor, 0.)
+                    if way > was+SLID and way > MORE*was:
+                        rows.append((key, side, floor, was, way))
+    return rows
+
+
 def torso(stage):
     """Seconds in which the spine stands still like wood while an arm, a leg or the pelvis works."""
     import numpy as np
@@ -171,7 +215,7 @@ def take(stage, keys, told=None):
     row = dict(passed=keys.get("passed"), score=told.get("score"), **{key: told[key] for key in ("scoreV2", "scores", "scoresV2", "counts", "per10Seconds") if key in told})
     row["clearance"] = [{k: r[k] for k in ("part", "obstacle", "depthMetres", "startFrame", "endFrame")} for r in keys.get("clearance", ())][:6]
     row["worst"] = [f"{r['severity']} {r['kind']} {r['frame']}" for r in told.get("worst", ())]
-    row.update(in_things(stage), wrist=wrists(stage), feet=feet(stage), stiffTorso=torso(stage), grip=grips(stage, keys))
+    row.update(in_things(stage), wrist=wrists(stage), feet=feet(stage), soles=soles(stage), stiffTorso=torso(stage), grip=grips(stage, keys))
     return row
 
 
@@ -414,6 +458,13 @@ def compare(args):
             a, b = (("-" if row is None else "error" if "error" in row else read(row) if row["takes"] else "cannot") for row in (old, new))
             cells.append(str(b) if a == b else f"{a} -> **{b}**")
         print(f"| {new['case']} | {new['way']} | "+" | ".join(cells)+" |")
+    # The right foot of the sedan cycle in the two low cars. 2.2 repaired it for one of them, and the other got worse by that.
+    named = [f"cycle/car-full-cycle/{car}@delivered" for car in ("sports", "supercar")]
+    known = lambda key, found: [take["soles"]["right"] for take in found["cases"].get(key, {}).get("takes", ()) if "soles" in take]  # noqa: E731
+    if any(known(key, found) for key in named for found in (before, after)):
+        print("\nSoles, centimetres on each floor. "+"  ".join(f"{key.split('/')[-1].split('@')[0]}, right: {known(key, before)} -> {known(key, after)}." for key in named))
+        farther = slid_farther(before, after)
+        print("No sole slides farther than before." if not farther else "Farther than before: "+"; ".join(f"{key} {side} on {floor} {was} -> {way}" for key, side, floor, was, way in farther))
 
 
 def main(argv=None):

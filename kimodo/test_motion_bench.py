@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 import compose
 import motion_bench as bench
@@ -68,6 +69,44 @@ class RulerTests(unittest.TestCase):
         swung = r.copy()
         swung[:, solver.SIDES["left"]["arm"][1]] = solver.turn("x", 60.*np.sin(np.arange(60)[:, None]*.2)) @ swung[:, solver.SIDES["left"]["arm"][1]]
         self.assertGreater(bench.torso(stage(r=swung))["seconds"], 1.)
+
+
+    def test_a_sole_slides_only_on_what_carries_it(self):
+        """The right foot of somebody who got out of a car rubbed 34 cm over its floor, and nothing in a snapshot showed it."""
+        box = lambda name, low, high, **more: dict(dict(name=name, boxMin=low, boxMax=high), **more)  # noqa: E731
+        deck, seat = box("deck", [-1, .1, -1], [1, .3, 1]), box("seat", [.0, .3, -.6], [.8, .75, .8])
+        r, p, stage = standing(60)
+        way = np.clip((np.arange(60)-20)/20., 0., 1.)
+        up, gone = p+[0, .3, 0], p+[0, .3, 0]+.2*way[:, None]*[1, 0, 0]
+        self.assertEqual(bench.soles(stage(p=up)), dict(left={}, right={}))                                      # In the air.
+        self.assertEqual(bench.soles(standing(60, obstacles=[deck])[2](p=up)), dict(left={}, right={}))
+        slid = bench.soles(standing(60, obstacles=[deck, seat])[2](p=gone))
+        self.assertEqual([list(slid[side]) for side in slid], [["deck"], ["deck"]])                              # Not the seat that the left foot is in.
+        for side in slid:
+            self.assertAlmostEqual(slid[side]["deck"], 20., delta=1.)
+        # A deck that moves takes the feet along, and somebody who stays behind slides on it.
+        moving = dict(lift=(np.tile(np.eye(3), (60, 1, 1)), .2*way[:, None]*[1, 0, 0]))
+        lift = standing(60, obstacles=[dict(deck, object="lift")], objects=[dict(name="lift")], moving=moving, homes=dict(lift=np.zeros(3)))[2]
+        self.assertEqual(bench.soles(lift(p=gone)), dict(left={}, right={}))
+        self.assertAlmostEqual(bench.soles(lift(p=up))["left"]["deck"], 20., delta=1.)
+        # On the ball of a foot one can turn round on the spot.
+        still = stage()
+        ball = still.joint("LeftToeBase")[0]*[1, 0, 1]
+        turns = Rotation.from_euler("y", 90*way[:, None], degrees=True).as_matrix()
+        turned = r.copy()
+        turned[:, 0] = turns @ r[:, 0]
+        found = bench.soles(stage(r=turned, p=np.einsum("nij,nj->ni", turns, p-ball)+ball))
+        self.assertLess(found["left"].get("ground", 0.), 2.)
+        self.assertGreater(found["right"]["ground"], 25.)
+
+    def test_a_sole_that_slides_farther_than_before_is_named(self):
+        found = lambda **ways: dict(cases={"cycle/car-full-cycle/sports@delivered": dict(takes=[dict(soles=dict(left={}, right=dict(ways)))])})  # noqa: E731
+        name = "cycle/car-full-cycle/sports@delivered", "right"
+        self.assertEqual(bench.slid_farther(found(floor=6.1), found(floor=33.)), [(*name, "floor", 6.1, 33.)])
+        self.assertEqual(bench.slid_farther(found(), found(deck=2.4)), [(*name, "deck", 0., 2.4)])
+        for old, new in ((6.1, 8.), (20., 23.5), (33., 6.1)):                                                       # Two centimetres, and a fifth.
+            self.assertEqual(bench.slid_farther(found(floor=old), found(floor=new)), [])
+        self.assertEqual(bench.slid_farther(dict(cases={}), found(floor=9.)), [])                                 # Nothing to compare with.
 
 
 class SnapshotTests(unittest.TestCase):
