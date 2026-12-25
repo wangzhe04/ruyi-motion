@@ -166,8 +166,9 @@
   "spin.counted": {"value": 20.0, "unit": "degrees", "means": "And counted in framesWithSpinningArm from here on."},
   "camera.moves": {"value": 2.5, "unit": "degrees", "means": "The camera of a shot moves if the middle of its picture, averaged over camera.calm, points into two directions so far apart (`camera`). Since film version 1."},
   "camera.calm": {"value": 1.0, "unit": "s", "means": "A hand that shakes is averaged out over this time, or over half a shot that is shorter than two of them."},
+  "camera.shortest": {"value": 1.5, "unit": "s", "means": "Nothing is said about a shorter shot: a hand that shakes once a second does not average out in it."},
   "legs.unsure": {"value": 0.3, "unit": "share", "means": "An ankle, heel and toe outside the picture were not seen if the reader is less sure than this (`unseen`)."},
-  "other.jump": {"value": 0.5, "unit": "trunk per frame squared", "means": "The trunk of one person does not change its speed by more in a frame (`unseen`)."},
+  "other.jump": {"value": 0.5, "unit": "trunk per frame squared", "means": "The trunk of one person does not change its speed by more in a frame (`unseen`). With 15 pictures per second and fewer, somebody 0.4 m beside is not found by it, 0.8 m is."},
   "other.apart": {"value": 0.6, "unit": "trunk", "means": "And the passes do not lie farther apart on one person."}
  }
 },

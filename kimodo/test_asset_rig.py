@@ -294,6 +294,10 @@ class AssetRigTests(unittest.TestCase):
                     for file, places in rests.items():
                         way = places[name]-places[parent]
                         self.assertGreater(way@wanted/np.linalg.norm(way)/np.linalg.norm(wanted), math.cos(math.radians(1.)), (file, name))
+            # And it stands: Unity and Godot take the size of a body from the height of its hips at rest.
+            places = np.array(list(rests["source.fbx"].values()))
+            self.assertAlmostEqual(places[:, 2].min(), 0., places=3)
+            self.assertAlmostEqual(rests["source.fbx"][sk.bone_order_names[0]][2], rest[sk.bone_order_names[0]][2]-min(place[2] for place in rest.values()), places=3)
 
 
     @unittest.skipUnless(os.getenv("RUYI_TEST_BLENDER") == "1", "Set RUYI_TEST_BLENDER=1 for real export and import")

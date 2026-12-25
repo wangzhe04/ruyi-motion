@@ -459,6 +459,9 @@ def _compose(job, args, progress):
     from motion_join import remeasure
     from motion_quality import cycle_evidence, evidence, leap_warning, motion_profile, pose_tracks, target_evidence
     edits, seams, warnings, gaits = [], [], [], []
+    if _SHORT_ENDS.get():
+        warnings.append("expectedFrames names the length that engines up to 2.2 gave, so the last frame of a clip of more than 30 frames per second is left out as they did. "
+                        "Without expectedFrames, or with the new length, the clip keeps its end.")
     native, rounds = {}, False
     for i, spec in enumerate(args["clips"]):
         progress(f"reading clip {i+1}")

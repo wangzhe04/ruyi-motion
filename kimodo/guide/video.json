@@ -12,7 +12,7 @@
     {
       "id": "read-video",
       "do": "先在 motion-reference 组件的环境里读视频：python -m ruyi_motion_reference read clip.mp4 readings.npz，可加 --start、--seconds、--crop x,y,宽,高。把 readings.npz 放进 inbox。它会找出不重复的画面、剪辑点、轮廓、双手和镜头晃动。",
-      "check": "看它打印的 cuts 是否就是剪辑点，不对就用 --cuts 写明秒数；withoutPerson 列出没看见人的帧，大半没人的镜头 motion_follow 会拒绝，用 shots 留在外面。look 里的 unseen 是镜头中间没读到人的一段，或者脚在画面外的几秒，那里的动作是补出来的；它也会说读数像是跳到了别人身上。写着镜头在动的那一行说明位置和步子不可信，姿势仍然能用。"
+      "check": "看它打印的 cuts 是否就是剪辑点，不对就用 --cuts 写明秒数；withoutPerson 列出没看见人的帧，大半没人的镜头 motion_follow 会拒绝，用 shots 留在外面。look 里的 unseen 是镜头中间没读到人的一段，或者脚在画面外的几秒，那里的动作是补出来的；它也会说读数像是跳到了别人身上。写着镜头在动的那一行说明位置和步子不可信，姿势仍然能用。用 --crop 裁在画面一边、镜头又在变焦时，它可能多说一次。"
     },
     {
       "id": "draft-first",

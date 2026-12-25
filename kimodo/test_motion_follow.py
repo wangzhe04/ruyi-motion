@@ -1116,6 +1116,17 @@ class ContractTests(unittest.TestCase):
                         self.assertEqual(moves, facts["cameraDegrees"] > 2.5)
         self.assertIn("about 1", follow.film_rows(SimpleNamespace(**{**vars(self.shot_of(still, size, steady)), "there": np.ones(count, bool)}), [f])[0][0]["text"])
 
+    def test_a_hand_that_shakes_is_not_told_in_short_shots_either(self):
+        """Films with quick cuts: two degrees to each side, once a second, does not average out over half a second."""
+        film, f = Film(*authored(3, [dict(frame=0)]), outline=False, noise=0.), 1088.
+        for count in (15, 21, 30, 44, 45, 60, 90):
+            shot = copy.deepcopy(film)
+            shot.points, shot.frames, shot.count = np.tile(film.points[:, :1], (1, count, 1, 1)), np.arange(count), count
+            for phase in np.linspace(0, 2*np.pi, 12, endpoint=False):
+                push = f*np.tan(np.radians(2*np.sin(2*np.pi*np.arange(count)/30+phase)))
+                rows, facts = self.told(shot, f, steady=np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in push]))
+                self.assertEqual(rows, [], (count, phase, facts))
+
     def shot_of(self, film, size, steady):
         with tempfile.TemporaryDirectory() as tmp:
             return follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz", size=size, steady=steady)), 0)
@@ -1127,8 +1138,9 @@ class ContractTests(unittest.TestCase):
         plain = [{key: value for key, value in row.items() if key != "weight"} for row in sorted(old, key=lambda row: -row["weight"])]
         self.assertEqual(before, (plain[:24], plain[:200]))
         self.assertEqual((answer[:24], file[:200]), before)
+        self.assertEqual([row["frame"] for row in file[200:]], list(range(9)))                              # The file has all of them, as the answer says.
         self.assertEqual([row["frame"] for row in answer[24:]], list(range(follow.MORE_ROWS)))
-        self.assertEqual((len(answer), len(file), any("weight" in row for row in answer+file)), (30, 206, False))
+        self.assertEqual((len(answer), len(file), any("weight" in row for row in answer+file)), (30, 209, False))
 
     def test_legs_outside_the_picture_are_told_with_their_seconds(self):
         film = Film(*authored(60, [dict(frame=0)]), outline=False)

@@ -117,6 +117,21 @@ def build(scene, sk, local, root, name="Armature", title="Ruyi Motion"):
     return rig
 
 
+def at_rest(scene, people):
+    """The FBX exporter takes the pose of this moment for the rest pose of the bones. Other programs look for a T-pose there, on its feet: they take the
+    size of the body from the height of the hips. So the frame before the clip is one. The range of the scene stays as it is, so the file has no frame
+    more than before. people: (armature, skeleton)."""
+    for rig, sk in people:
+        rest = np.asarray(sk["rest"]) @ AXES.T
+        bone = rig.pose.bones[sk["names"][sk["parents"].index(-1)]]
+        stands = np.array([0., 0., rest[0, 2]-rest[:, 2].min()]) @ np.array(bone.bone.matrix_local.to_3x3())
+        for curve in rig.animation_data.action.fcurves:
+            turns = curve.data_path.endswith("rotation_quaternion")
+            curve.keyframe_points.insert(0, float(curve.array_index == 0) if turns else stands[curve.array_index], options={"FAST"}).interpolation = "CONSTANT"
+            curve.update()
+    scene.frame_set(0)
+
+
 def bake():
     master = digest("motion.npz")
     sk = json.loads(Path("skeleton.json").read_text("utf8"))
@@ -139,12 +154,7 @@ def bake():
     scene.frame_set(1)
     if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(Path("full.blend").resolve())):
         raise RuntimeError("Blender save failed")
-    # The FBX exporter takes the pose of this moment for the rest pose of the bones. Unity and others look for a T-pose there, so the frame before the clip
-    # is one. The range of the scene stays as it is, and the file has no other frame than before.
-    for curve in rig.animation_data.action.fcurves:
-        curve.keyframe_points.insert(0, 1. if curve.data_path.endswith("rotation_quaternion") and curve.array_index == 0 else 0., options={"FAST"}).interpolation = "CONSTANT"
-        curve.update()
-    scene.frame_set(0)
+    at_rest(scene, [(rig, sk)])
     result = bpy.ops.export_scene.fbx(filepath=str(Path("source.fbx").resolve()), object_types={"ARMATURE"},
                                       add_leaf_bones=False, bake_anim_use_all_actions=False,
                                       bake_anim_use_nla_strips=False, bake_anim_simplify_factor=0.,

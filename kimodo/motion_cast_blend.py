@@ -12,7 +12,7 @@ import bpy
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from bake import AXES, build, digest, tolerance
+from bake import at_rest, AXES, build, digest, tolerance
 
 
 def cube(low, high):
@@ -85,7 +85,7 @@ def main():
     sk = json.loads(Path("01/skeleton.json").read_text("utf8"))
     things = json.loads(Path("blend-things.json").read_text("utf8"))
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene, people = bpy.context.scene, {}
+    scene, people, rigs = bpy.context.scene, {}, []
     scene.render.fps, scene.frame_start, scene.frame_end = told["fps"], 1, told["frames"]
     for row in told["performers"]:
         with np.load(f"{row['number']:02d}/motion.npz", allow_pickle=False) as clip:
@@ -93,6 +93,7 @@ def main():
         for ob in bpy.context.selected_objects:
             ob.select_set(False)
         rig = build(scene, sk, local, root, name=row["name"], title=row["name"])
+        rigs.append((rig, sk))
         rig.scale = (row["characterScale"],)*3
         people[row["name"]] = sk["names"], posed*row["characterScale"]
     boxes, homes = things.get("obstacles", ()), {row["name"]: np.array(row["origin"], float) for row in things["objects"]}
@@ -120,6 +121,7 @@ def main():
     scene.frame_set(1)
     if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(Path("scene.blend").resolve())):
         raise RuntimeError("Blender save failed")
+    at_rest(scene, rigs)
     if "FINISHED" not in bpy.ops.export_scene.fbx(filepath=str(Path("scene.fbx").resolve()), object_types={"ARMATURE", "MESH"}, add_leaf_bones=False, bake_anim_use_all_actions=False,
                                                   bake_anim_use_nla_strips=False, bake_anim_simplify_factor=0., axis_forward="-Y", axis_up="Z"):
         raise RuntimeError("FBX export failed")

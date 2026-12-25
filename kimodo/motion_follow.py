@@ -803,7 +803,7 @@ def travel_rows(shot, f):
     calm /= np.linalg.norm(calm, axis=1, keepdims=True)
     apart = np.degrees(2*np.arcsin(np.clip(np.linalg.norm(calm[:, None]-calm[None], axis=-1)/2, 0, 1)))
     most = float(apart.max())
-    if most <= limit("camera.moves"):
+    if most <= limit("camera.moves") or shot.count < 30*limit("camera.shortest"):
         return [], most
     a, b = sorted(np.unravel_index(int(apart.argmax()), apart.shape))
     return [dict(kind="camera", frame=_frame(shot, b), startFrame=shot.start, endFrame=shot.end, weight=3.+most/10,
@@ -876,8 +876,8 @@ def listed(look, newer):
     """The rows of the answer and those of follow.json, the heaviest first. What is said about the film itself comes after the others and pushes none of
     them out: programs that are older than these rows read some of the 24."""
     look, newer = (sorted(rows, key=lambda row: -row["weight"]) for rows in (look, newer))
-    look, newer = ([{key: value for key, value in row.items() if key != "weight"} for row in rows] for rows in (look, newer[:MORE_ROWS]))
-    return look[:24]+newer, look[:200]+newer
+    look, newer = ([{key: value for key, value in row.items() if key != "weight"} for row in rows] for rows in (look, newer))
+    return look[:24]+newer[:MORE_ROWS], look[:200]+newer
 
 
 def idle_rows(shot, camera):

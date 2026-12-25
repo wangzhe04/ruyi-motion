@@ -1458,6 +1458,18 @@ class GeometryTests(KeyTests):
         args = motion_keys.prepared(plugin.typed_arguments(args, plugin.TOOLS["motion_keyframe"]["inputSchema"]))
         for data, result in ((before, older), (after, newer)):
             self.assertEqual(motion_keys.verify(data, args, result)["passed"], result["keys"]["passed"])
+        # The report says how many frames of the base were left out, so a request that names its length depends on it as well.
+        for frames in (31, 30, 29, 20):
+            asked = dict(args, frames=frames)
+            _, data, _ = made = self.author(**asked)
+            motion_keys.verify(data, asked, made[0], new=True)
+            if frames < 31:
+                with compose.short_ends():
+                    result, data, _ = self.author(**asked)
+                motion_keys.verify(data, asked, result)
+                if frames < 30:
+                    with self.assertRaisesRegex(ValueError, "does not match"):
+                        motion_keys.verify(data, asked, result, new=True)
         with self.assertRaises(ValueError):
             motion_keys.verify({key: value[:-1] if len(value) == 31 else value for key, value in after.items()}, args, newer)
 

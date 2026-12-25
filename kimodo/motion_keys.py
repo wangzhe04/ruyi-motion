@@ -1,4 +1,5 @@
 """Author a motion from key poses. Admission uses only the standard library, workers load the solver."""
+from contextlib import suppress
 import inspect
 import json
 import math
@@ -1184,12 +1185,21 @@ def verify(data, args, result, *, new=False):
     if new and rules != motion_rules.NOW:
         raise ValueError("Interaction does not match the delivered motion: the report goes by the rules of an older engine")
     with motion_rules.by(rules):
-        return _verified(data, args, result)
+        try:
+            return _verified(data, args, result)
+        except ValueError:
+            if new or "base" not in args:
+                raise
+            # Engines up to 2.2 read some fast clips one frame shorter, and their report counts the frames of the clip.
+            from compose import short_ends
+            with short_ends(), suppress(ValueError):
+                return _verified(data, args, result)
+            raise
 
 
 def _verified(data, args, result):
     import motion_keys_solve as solver
-    from compose import short_ends, skeleton
+    from compose import skeleton
     args = motion_kit.expand(args)
     stated, frames, sk = json.loads(json.dumps(result["keys"])), len(data["root_positions"]), skeleton(77)
     if args.get("draft") or stated.get("draft"):
@@ -1200,10 +1210,6 @@ def _verified(data, args, result):
         return dict(schema=SCHEMA_ID, draft=True, passed=False, poses=len(args["poses"]), overlaps=None, targets=0, failedTargets=0, contacts=0, failedContacts=0, outOfReach=None,
                     maxTargetErrorMetres=None, maxContactDriftMetres=None)
     base, _ = solver.read_base(args)
-    if base is not None and len(base[1]) == frames+1:
-        with short_ends():
-            older, _ = solver.read_base(args)
-        base = older if len(older[1]) == frames else base
     stepped, notes, sourced = walked(args, base, frames)
     if "eased" in stated:
         eased = [dict(startFrame=int(row["startFrame"]), endFrame=int(row["endFrame"]), share=float(row["share"])) for row in stated["eased"]]
