@@ -108,8 +108,8 @@ class RequestTests(unittest.TestCase):
         self.refuse("Write one touch instead: \\{who: a.right-hand, on: b.right-hand, as: clasp\\}", both)
 
     def test_a_scene_that_is_too_long_is_told_how_to_make_it_in_parts(self):
-        recipe = ("0 to 1500, 1488 to 2988 and 2976 to the end.*same names and places.*no touch that begins or ends in the 12 frames two parts share. "
-                  "Join them with motion_compose and blendFrames 12, at most 3600 frames together.")
+        recipe = ("0 to 1500, 1488 to 2988 and 2976 to the end.*names its frames.*same names, places and objects.*12 frames.*everybody stands calm, no touch begins or ends.*"
+                  "motion_compose, blendFrames 12 and expectedFrames, the length you planned, at most 3600.")
         # A caller meets the contract first, which only knows that a number is too large.
         for more in (dict(frames=2000), dict(performers=pair([pose(0), pose(1600)])["performers"]), dict(touches=[touch("a.right-hand", "b.right-hand", 1490, 1510)])):
             with self.subTest(list(more)), self.assertRaisesRegex(ValueError, "greater than the maximum of 1(499|500)\\. .*"+recipe):

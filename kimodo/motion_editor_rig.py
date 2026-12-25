@@ -74,7 +74,9 @@ def autodetect(names):
         def has(*variants):
             return any(v in index for v in written(*variants))
         # SMPL uses shoulder for the upper arm and collar for the clavicle. A clavicle with a shoulder and no bone for the upper arm means the same.
-        if has("collar") or has("clavicle") and has("shoulder") and not has("upperarm", "arm"):
+        # Beside a clavicle, or a shoulder with an upper arm, collar_l is a piece of cloth.
+        clavicle = not has("upperarm", "arm") if has("shoulder") else has("collar") and not has("clavicle")
+        if side+"collar" in index or clavicle and has("collar", "clavicle"):
             pair("shoulder", "collar", "clavicle")
             pair("upperarm", "shoulder", "upperarm", "arm")
         else:
@@ -86,9 +88,9 @@ def autodetect(names):
         pair("lowerleg", "lowerleg", "shin", "knee", "calf", "leg")
         # Beside an ankle, SMPL calls the toes a foot. Without such a foot the ankle has toes of the usual names below it.
         ends = "toes", "toebase", "toe", "toe0"
-        # A game rig may have a helper of that name beside a real foot with a ball or toes of its own.
-        helper = side+"ankle" not in index and has("foot") and has(*ends, "ball")
-        if has("ankle") and not helper:
+        # A game rig may have a helper called ankle_l beside its foot. SMPL names all joints of the leg that way and has no calf, no ball and no other toes.
+        joints = has("knee") and not has("calf", "shin", "lowerleg", *ends, "ball")
+        if side+"ankle" in index or has("ankle") and (joints or not has("foot")):
             pair("foot", "ankle")
             pair("toes", "foot", *ends)
         else:
