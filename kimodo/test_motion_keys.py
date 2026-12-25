@@ -325,6 +325,18 @@ class GeometryTests(KeyTests):
         self.assertLess(turns["moved"][0].max(), max(turns["as it is"][0].max(), 25.)+10.)
         np.testing.assert_allclose(turns["moved"][1], turns["as it is"][1], atol=1e-3)            # Nobody mentions the other foot.
 
+    def test_a_foot_goes_back_to_a_clip_that_spins_round_one_side(self):
+        """The clip turns more than half round while an edit fades in or out. The short way changed sides then, and in a sample clip the foot flipped by 156
+        degrees in a frame. Followed from the clip and not from the key it would go the long way round."""
+        r, p = np.tile(solver.preset("stand")["joints"], (60, 1, 1, 1)), np.tile([0., .95, 0.], (60, 1))
+        for way in (1, -1):
+            r[:, 0] = solver.body(way*24.*np.arange(60))
+            np.savez(self.home/"inbox/spin.npz", local_rot_mats=r.astype(np.float32), root_positions=p.astype(np.float32))
+            _, _, tracks = self.author(base=dict(source="inbox/spin.npz"), layers=dict(alive=0), poses=[
+                dict(frame=20, rightFoot=dict(position=[-.1, .1, .1], yawDegrees=way*480))])
+            foot = SK.bone_order_names.index("RightFoot")
+            self.assertLess(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1]).max(), 60., way)          # 78 before, and 24 in the clip
+
     def test_toes_that_the_clip_has_bent_are_not_bent_again(self):
         toe, foot = (SK.bone_order_names.index(name) for name in ("LeftToeBase", "LeftFoot"))
         up = lambda tracks, joint: np.degrees(np.arcsin(np.clip(-tracks["global_rot_mats"][:, joint, 1, 2], -1, 1)))  # noqa: E731
@@ -783,6 +795,21 @@ class GeometryTests(KeyTests):
             foot = self.author(poses=[{"frame": f, "support": [], "pelvis": dict(position=[0, 1.5, 0], pitchDegrees=pitch),
                                        "leftFoot": dict(space="pelvis", position=[.1, -.5, .3], pitchDegrees=20)} for f in (0, 4)])[2]
             np.testing.assert_allclose(foot["global_rot_mats"][2, LEG["left"][2]], solver.body(5., 20.), atol=1e-5)
+
+    def test_a_foot_in_the_space_of_the_body_goes_down_with_it(self):
+        """The engine lowers a body whose standing foot is too far away. A foot that is written from the body stayed behind by up to 8 cm."""
+        standing = [dict(joint="left-foot", startFrame=0, endFrame=40)]
+        poses = lambda **right: [dict(frame=f, leftFoot=dict(position=[.1, 0, .4]), rightFoot=dict(right)) for f in (0, 20, 39)]  # noqa: E731
+        keys = self.author(frames=40, contacts=standing, poses=poses(space="pelvis", position=[-.12, -.55, .2]))[0]["keys"]
+        self.assertGreater(keys["pelvisLoweredMetres"], .05)
+        self.assertTrue(keys["passed"], keys)
+        self.assertLess(max(row["errorMetres"] for row in keys["targets"] if row["joint"] == "right-foot"), .005)
+        # Hanging in the air it asks for nothing: a leg that would be too long does not pull the body down by itself.
+        hangs = self.author(frames=40, contacts=standing, poses=[dict(row, leftFoot=dict(position=[.1, 0, .05])) for row in poses(space="pelvis", position=[-.12, -.95, .1])])
+        self.assertLess(hangs[0]["keys"]["pelvisLoweredMetres"], .005)
+        # Between a key from the body and one on the floor it changes over without a jump.
+        half = self.author(frames=40, contacts=standing, poses=[*poses(space="pelvis", position=[-.12, -.55, .2])[:1], *poses(position=[-.1, 0, 0])[1:]])
+        self.assertLess(max(row["errorMetres"] for row in half[0]["keys"]["targets"]), .02)
 
     def test_a_palm_in_the_space_of_the_body_turns_with_it(self):
         for turn in (dict(pitchDegrees=180), dict(rollDegrees=180), dict(pitchDegrees=90, yawDegrees=40)):

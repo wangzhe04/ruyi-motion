@@ -910,6 +910,7 @@ class Solver:
         self.wound = slice(None)                  # The frame that tells how far a forearm is turned, for frames in which nobody asks.
         self.asks = ()                            # Frames in which a key says where a palm faces.
         self.loose = {}                           # How open the request leaves each knee, over time.
+        self.owned = {}                           # How far each foot is written from the body, over time.
         # A scene with partners adds these: a pelvis that another body carries, and how a blow moves this one on top of its poses.
         self.rides, self.impulse, self.pushed = args.get("rides", ()), args.get("impulse", {}), {}
         for i, row in enumerate(args["poses"]):
@@ -1654,6 +1655,7 @@ class Solver:
         self.step(plans)
         self.leg_keys = {side: keys for side, (keys, _) in plans.items()}
         self.loose = {side: np.ones(self.n) for side in plans}
+        self.owned = {side: np.zeros(self.n) for side in plans}
         # A foot that nobody mentions keeps the heel of the clip where it is, or its toes would lose the bend that goes with it.
         plans = {side: self.foot_track(side, keys, free) if keys or self.flights
                  else (free.point, free.rotation, free.swivel, np.zeros(self.n), self.raised(side)) for side, (keys, free) in plans.items()}
@@ -2272,7 +2274,11 @@ class Solver:
         at = np.arange(self.n)
 
         def facing(turns):
-            way = lambda k, t: vector(inv(turns[k, t]) @ turns[k+1, t])  # noqa: E731
+            def way(k, t):
+                # A clip that turns away from a key by more than half a turn is followed round the same side, beginning at the key. The short way would change
+                # sides in one frame.
+                steps, back = vector(inv(turns[k, t]) @ turns[k+1, t]), -1 if states[k].free and not states[k+1].free else 1
+                return one_way(steps[::back], np.zeros(len(t), int))[::back]
             return turns[i, at] @ matrix(through(frames, modes, times, way, -1, self.under_way(frames), struck)) if len(frames) > 1 else turns[0]
         turned, pitch = facing(turns), np.zeros(self.n)
         self.loose[side] = loose[i, at]+(loose[after, at]-loose[i, at])*w
@@ -2325,6 +2331,7 @@ class Solver:
         tilt = np.degrees(np.arcsin(np.clip(-turned[:, 1, 2], -1., 1.)))
         mine = np.array([1. if s.body else 0. for s in states])
         mine = mine[i]+(mine[after]-mine[i])*w
+        self.owned[side] = mine.copy()
         mine[self.share == 0.] = 0.
         if mine.any():
             own = (inv(self.lean) @ turned)[:, 1, 2]
@@ -2336,6 +2343,7 @@ class Solver:
             x, low, z, yaw, roll = np.array(journey["feet"][side]).T
             span = slice(journey["startFrame"], journey["endFrame"]+1)
             point[span], turned[span], tilt[span] = np.stack((x, low, z), axis=1), body(yaw, roll), roll
+            self.owned[side][span] = 0.
         grip = np.array([0. if s.free else 1. for s in states])
         return point, turned, swivel, grip[i]+(grip[after]-grip[i])*w, tilt
 
@@ -2370,7 +2378,8 @@ class Solver:
             full = .99*(np.linalg.norm(self.rest[knee])+np.linalg.norm(self.rest[ankle]))
             gap = start-target
             level = np.sqrt(np.maximum(0., full**2-gap[:, 0]**2-gap[:, 2]**2))
-            pull = np.where(speed < .1, np.clip(gap[:, 1]-level, 0., room), 0.)
+            # A foot that is written from the body hangs on it. It pulls nothing down, however still it is.
+            pull = np.where(speed < .1, np.clip(gap[:, 1]-level, 0., room), 0.)*(1.-self.owned[side])
             for a, b in self.flights:
                 pull[a:b+1] = 0.
             if pull.max() > needed.max():
@@ -2386,6 +2395,10 @@ class Solver:
         drop = np.minimum(drop, room)
         self.p[:, 1] -= drop
         self.lowered = drop
+        for side, (point, *rest) in plans.items():
+            if (hangs := drop*self.owned[side]).any():
+                # And it goes down with the body, or it would be left behind by as much and miss its place.
+                plans[side] = point-hangs[:, None]*[0., 1., 0.], *rest
 
     def holders(self):
         """Both sides, first the hand that holds what the other one reaches for."""
