@@ -12,6 +12,7 @@ import motion_asset_gltf
 import motion_body
 import motion_glb
 import motion_hyperlink as link
+import motion_mask
 import motion_take
 import plugin
 from test_motion_view import Studio, hanging, moving
@@ -393,6 +394,20 @@ class Scene(unittest.TestCase):
         for other in (take_of(moving(9, 34)), take_of(moving(9), size=.7)):
             with self.assertRaisesRegex(ValueError, "clips of one character"):
                 motion_glb.alike(walk, [(other, "other")])
+
+    def test_a_face_is_kept_if_only_a_later_clip_has_one(self):
+        """The figure was made from the first clip alone, and without a face there the others lost theirs without a word."""
+        plain, faced = (take_of(moving(20)) for _ in range(2))
+        name = motion_mask.TARGETS[0]
+        faced["bodies"][0]["face"] = {name: np.linspace(0, 1, faced["frames"])}
+        for first, second, which in ((plain, faced, 1), (faced, plain, 0)):
+            file = File(motion_glb.build(first, "one", [(second, "two")]))
+            tracks = [[channel for channel in clip["channels"] if channel["target"]["path"] == "weights"] for clip in file.doc["animations"]]
+            self.assertEqual([len(row) for row in tracks], [1, 1])
+            values = [file.numbers(clip["samplers"][row[0]["sampler"]]["output"]).max() for clip, row in zip(file.doc["animations"], tracks)]
+            self.assertAlmostEqual(values[which], 1., places=5)
+            self.assertEqual(values[1-which], 0.)
+        self.assertFalse(any("targetNames" in str(mesh) for mesh in File(motion_glb.build(plain, "one", [(plain, "two")])).doc["meshes"]))
 
     def test_two_characters_do_not_share_bones(self):
         one, two = (dict(take_of(moving(20+5*k, seed=k)), notes=[]) for k in range(2))

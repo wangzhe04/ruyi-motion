@@ -1446,6 +1446,21 @@ class GeometryTests(KeyTests):
         self.assertFalse(seated[1]["foot_contacts"].any())
         self.assertTrue(seated[0]["keys"]["passed"])
 
+    def test_a_take_that_2_2_made_on_a_fast_clip_is_still_right(self):
+        """2.2 read 61 frames at 60 per second as 30, one too few. What it made is checked as it was made."""
+        _, clip, _ = self.author(frames=61, layers=dict(alive=0), poses=[dict(frame=0), dict(frame=30, rightHand=dict(position=[-.2, 1.2, .4])), dict(frame=60)])
+        np.savez(self.home/"inbox/fast.npz", local_rot_mats=clip["local_rot_mats"], root_positions=clip["root_positions"])
+        args = dict(base=dict(source="inbox/fast.npz", sourceFps=60), layers=dict(alive=0), poses=[dict(frame=15, leftHand=dict(position=[.2, 1.2, .4]))])
+        with compose.short_ends():
+            older, before, _ = self.author(**args)
+        newer, after, _ = self.author(**args)
+        self.assertEqual((len(before["root_positions"]), len(after["root_positions"])), (30, 31))
+        args = motion_keys.prepared(plugin.typed_arguments(args, plugin.TOOLS["motion_keyframe"]["inputSchema"]))
+        for data, result in ((before, older), (after, newer)):
+            self.assertEqual(motion_keys.verify(data, args, result)["passed"], result["keys"]["passed"])
+        with self.assertRaises(ValueError):
+            motion_keys.verify({key: value[:-1] if len(value) == 31 else value for key, value in after.items()}, args, newer)
+
     def test_base_stays_bit_identical_outside_the_edit(self):
         source, r, p = self.walk()
         result, data, tracks = self.author(

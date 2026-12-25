@@ -285,7 +285,7 @@ def act(movie, made, body, ground=0., loop=False):
         movie.track(node, "rotation", turns[:, j])
     if made.get("mask") is not None:
         import motion_mask
-        movie.track(made["mask"], "weights", motion_mask.weights(body["face"], len(turns)))
+        movie.track(made["mask"], "weights", motion_mask.weights(body["face"] or {}, len(turns)))
     for bones, row in zip(made["strands"], body["chains"]):
         turned, moved, _ = strand_poses(body, row)
         turned = quaternions(turned)
@@ -400,7 +400,9 @@ def build(take, name="Motion", more=()):
     glb = Glb()
     # Godot plays a clip in a circle when its name ends like this. Other programs show the name only.
     clips = [(row, title+"-loop" if row["loop"] else title) for row, title in ((take, name), *more)]
-    people = [character(glb, body) for body in take["bodies"]]
+    # The figure has a face if any of its clips moves one.
+    faces = [next((row["bodies"][k]["face"] for row, _ in clips if row["bodies"][k]["face"]), body["face"]) for k, body in enumerate(take["bodies"])]
+    people = [character(glb, dict(body, face=face)) for body, face in zip(take["bodies"], faces)]
     for row, title in clips:
         movie = Animation(glb, title, row["frames"], row["fps"])
         for (made, _), body in zip(people, row["bodies"]):

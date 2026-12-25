@@ -1,5 +1,6 @@
 """Synthetic motion transfers. Set RUYI_TEST_BLENDER=1 to include a real bpy round trip."""
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -268,6 +269,7 @@ class AssetRigTests(unittest.TestCase):
             self.assertEqual((proof["joints"], proof["framesChecked"], proof["fps"]), (77, len(root), 30))
             import hashlib
             self.assertEqual(proof["masterSha256"], hashlib.sha256((folder/"motion.npz").read_bytes()).hexdigest())
+            rests = {}
             for file in ("source.fbx", "full.blend"):
                 with self.subTest(file=file):
                     self.assertEqual(proof["files"][file]["sha256"], hashlib.sha256((folder/file).read_bytes()).hexdigest())
@@ -276,6 +278,7 @@ class AssetRigTests(unittest.TestCase):
                     subprocess.run(cmd+[scripts/"motion_asset_blender.py", "request.json"], cwd=tmp, timeout=180, check=True)
                     data = json.loads((folder/"result.json").read_text("utf8"))
                     self.assertNotIn("error", data)
+                    rests[file] = {name: np.asarray(place[:3], float) for name, place in zip(data["names"], data["rest"])}
                     actual, p, report = asset.retarget(data, {})
                     self.assertEqual(report["fingerJoints"], 38)
                     after, _ = posed(sk, actual, p)
@@ -283,6 +286,14 @@ class AssetRigTests(unittest.TestCase):
                     # even when its exact axial twist can't. Compare all positions including the tips.
                     np.testing.assert_allclose(p-p[0], root-root[0], atol=2e-5)
                     np.testing.assert_allclose(after-after[:, :1], xyz-xyz[:, :1], atol=2e-5)
+            # The bones of the FBX rest in the T-pose of the skeleton, not in the first frame of the clip. The other programs measure from there.
+            rest = {name: place for name, place in zip(spec["names"], np.asarray(spec["rest"], float) @ [[1, 0, 0], [0, 0, 1], [0, -1, 0]])}      # Z is up in both files.
+            for name, parent in ((sk.bone_order_names[j], sk.bone_order_names[p]) for j, p in enumerate(spec["parents"]) if p > 0):
+                wanted = rest[name]-rest[parent]
+                if np.linalg.norm(wanted) > .02:
+                    for file, places in rests.items():
+                        way = places[name]-places[parent]
+                        self.assertGreater(way@wanted/np.linalg.norm(way)/np.linalg.norm(wanted), math.cos(math.radians(1.)), (file, name))
 
 
     @unittest.skipUnless(os.getenv("RUYI_TEST_BLENDER") == "1", "Set RUYI_TEST_BLENDER=1 for real export and import")
