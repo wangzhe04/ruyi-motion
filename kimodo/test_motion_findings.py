@@ -445,6 +445,9 @@ class ReportTests(Rows):
         rows, info = self.rows(status(checks=[dict(name="limb_reach", status="failed")], keys=dict(targets=[dict(frame=4, joint="left-hand", errorMetres=huge, passed=False), dict(frame=5, joint="left-hand", errorMetres=.05, passed=False)])))
         self.assertEqual(([row["code"] for row in rows], info["missing"]), (["limb_reach", "target_missed"], ["keys.targets"]))
         self.assertEqual(self.rows(status(interaction=dict(findings=[], counts=dict(error=huge))))[1]["missing"], ["interaction"])
+        # The sentence of a finding is good without its number.
+        row, = self.rows(status(interaction=dict(findings=[finding(3, value=huge)], counts=dict(warning=1))))[0]
+        self.assertEqual((row["text"], {"value", "limit", "unit"} & set(row)), ("Finding 3", set()))
         with patch.object(findings, "build", side_effect=RecursionError):
             answer = status(keys={})
             found = findings.beside(answer)
