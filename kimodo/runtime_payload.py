@@ -27,7 +27,7 @@ RUNTIME = (
     "motion_take.py", "motion_rigs.py", "motion_body.py", "motion_view.py", "motion_glb.py",
     "motion_child.py", "motion_editor.py", "motion_editor_rig.py", "motion_editor_rig.gd", "motion_editor_fingers.py", "motion_editor_comparison.py",
     "motion_editor_blender.py", "motion_editor_ue.py", "motion_editor_godot.gd",
-    "EDITORS.md", "MOTION_2.md", "verify_editors.py", "editor.py", "install.py", "preflight.py",
+    "EDITORS.md", "MOTION_2.md", "verify_editors.py", "editor.py", "install.py", "registration.json", "preflight.py",
     "test_offline.py", "prepare_runtime.py", "requirements-win.txt", "requirements-light.txt", "NOTICE.md",
     "guide/examples/enter-driver-seat-car.json", "guide/examples/exit-driver-seat-car.json",
     "guide/examples/car-full-cycle.json", "guide/examples/car-full-cycle-low.json", "guide/examples/car-full-cycle-high.json", "guide/examples/enter-low-car-sit-first.json",

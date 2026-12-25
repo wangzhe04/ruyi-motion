@@ -129,7 +129,14 @@ def statement(mcp):
     storesText: a job keeps its request, and that holds the sentences and the words to be spoken. sendsOut: nothing here opens a connection, and offline()
     tells the libraries to stay offline too. An editor that an import starts is a program of the user's own. needs: only the contract. The oldest
     workbench is left out on purpose, because naming one would stop the whole engine there. The reference component does not speak HyperLink."""
-    return dict(storesText=True, sendsOut=False, **({"needs": dict(contract=[1, 1])} if mcp else {}), licences=licences(mcp))
+    return dict(storesText=True, sendsOut=False, **({"needs": dict(contract=[1, 1])} if mcp else {}), licences=licences(mcp), **(calling() if mcp else {}))
+
+
+def calling():
+    """Which words call this engine, the short rules that a model gets with it, and the tools that only read. The format is registration-v2 of the workbench.
+
+    They say the same as what Ruyi 3.1 to 3.3 have built in, word for word. A workbench that reads them uses them instead of its own, older ones skip them."""
+    return json.loads((BASE/"registration.json").read_text(encoding="utf-8"))
 
 
 def entries():

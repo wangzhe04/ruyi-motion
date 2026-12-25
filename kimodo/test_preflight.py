@@ -107,19 +107,46 @@ class RegistrationTests(unittest.TestCase):
         rows = self.said("Kimodo-SOMA-RP-v1.2", "Kimodo-SMPLX-RP-v1")
         self.assertEqual(set(rows), {"kimodo", "motion-reference"})
         old = {"schema", "id", "kind", "name", "version", "run", "registeredAt"}
-        self.assertEqual(set(rows["kimodo"]), old | {"mcp", "storesText", "sendsOut", "needs", "licences"})
+        self.assertEqual(set(rows["kimodo"]), old | {"mcp", "storesText", "sendsOut", "needs", "licences", "triggers", "rules", "readOnly"})
         self.assertEqual(set(rows["motion-reference"]), old | {"protocol", "storesText", "sendsOut", "licences"})
         # A workbench version here would stop the whole engine in every older Ruyi.
         self.assertEqual(rows["kimodo"]["needs"], dict(contract=[1, 1]))
         for item in rows.values():
             self.assertEqual((item["storesText"], item["sendsOut"]), (True, False))
-            self.assertLess(len(json.dumps(item).encode()), 32*1024)
+            # As install.py writes it. A larger file counts as not installed in every workbench.
+            self.assertLess(len(json.dumps(item, ensure_ascii=False, indent=2).encode()), 24*1024)
             self.assertEqual([row["part"] for row in item["licences"]].count("code"), 1)
             for row in item["licences"]:
                 self.assertEqual(set(row), {"part", "name", "licence"})
                 self.assertIn(row["part"], ("code", "library", "embedded", "weights"))
                 # Longer texts are cut there.
                 self.assertTrue(0 < len(row["name"]) <= 80 and 0 < len(row["licence"]) <= 160, row)
+
+    def test_words_rules_and_reading_tools_keep_the_limits_of_the_workbench(self):
+        """registration-v2 of the workbench. A field with a single fault is not used at all there."""
+        import plugin
+        item = self.said("Kimodo-SOMA-RP-v1.2")["kimodo"]
+        calls, first = item["triggers"], item["triggers"]["first"]
+        lists = [(calls["words"], 64), (first["words"], 64), *((case["words"], 32) for case in first["cases"]), *((pair[side], 12) for pair in calls["pairs"] for side in ("first", "then"))]
+        for words, most in lists:
+            self.assertTrue(0 < len(words) <= most, words)
+            self.assertEqual(len({word.lower() for word in words}), len(words), words)
+            self.assertEqual([word for word in words if not 2 <= len(word) <= 32 or word != word.strip()], [])
+        self.assertLessEqual(len(calls["pairs"]), 4)
+        self.assertTrue(all(1 <= pair["within"] <= 40 for pair in calls["pairs"]))
+        self.assertLessEqual(len(first["cases"]), 4)
+        for tools in (first["tools"], *(case["tools"] for case in first["cases"])):
+            self.assertLessEqual(len(tools), 8)
+            self.assertLessEqual(set(tools), set(plugin.TOOLS))
+        self.assertLessEqual(len(item["rules"]), 3)
+        for tongue in ("zh", "en"):
+            self.assertTrue(all(0 < len(rule[tongue]) <= 2000 and rule[tongue].isprintable() for rule in item["rules"]))
+            self.assertLessEqual(sum(len(rule[tongue]) for rule in item["rules"]), 4000)
+        self.assertLessEqual({rule["when"] for rule in item["rules"] if "when" in rule}, set(plugin.TOOLS))
+        # Asking for the reading level is for tools that start nothing, stop nothing and need no card.
+        roles = {name: plugin.TOOLS[name]["_meta"]["ruyi.hyperlink/tool"] for name in item["readOnly"]}
+        self.assertEqual({row["role"] for row in roles.values()} | {row.get("gpu", False) for row in roles.values()}, {"info", "status", False})
+        self.assertNotIn("motion_editor_inspect", item["readOnly"])      # It looks into the project of another program.
 
     def test_licences_name_only_the_models_that_are_there(self):
         weights = lambda *models: [row["name"].split()[0] for row in self.said(*models)["kimodo"]["licences"] if row["part"] == "weights"]  # noqa: E731
