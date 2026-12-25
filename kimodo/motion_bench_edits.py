@@ -35,7 +35,7 @@ KINDS = dict(hips=.14, foot=.15, near=.15, step=.15, pose=.16, hand=.17, head=.0
 TURNED, MOVED = .01, .1                        # degrees and centimetres that a part may leave the clip if nobody mentions it
 SNAP, NEAR = 10., 10                           # degrees in a frame beyond the largest step of the clip and of the old engine within so many frames
 DOWN, DEEP = 2., .5                            # degrees that toes point down, and centimetres that their tip is in the floor
-MISSED = 1.                                    # centimetres farther from what was asked
+MISSED = 1.                                    # centimetres farther from what was asked, height included
 
 
 def clips():
@@ -98,7 +98,10 @@ def digest(rows):
 def said(row):
     """Which of WATCHED the request has something to do with."""
     side = row["side"].capitalize()
-    return {"pose": set(WATCHED), "hand": {side+"Hand"}}.get(row["kind"], {side+"Foot", side+"ToeBase"} if row["kind"] in ("foot", "near", "step") else set())
+    if row["kind"] == "pose":
+        whole = any(pose["pose"]["bodyPart"] == "fullbody" for pose in row["poses"])
+        return set(WATCHED) if whole else set(WATCHED)-{"LeftHand", "RightHand"}
+    return {"hand": {side+"Hand"}}.get(row["kind"], {side+"Foot", side+"ToeBase"} if row["kind"] in ("foot", "near", "step") else set())
 
 
 # ---------------------------------------------------------------- one engine
@@ -172,11 +175,16 @@ def run(args):
                 continue
             clip, take = own[row["clip"]], Seen(pose_tracks(local, root, sk, 30), names)
             turns, away = angles(clip.own, take.own).max(axis=0), 100*np.linalg.norm(clip.near-take.near, axis=-1).max(axis=0)
-            miss, part = 0., row["side"].capitalize()+("Hand" if row["kind"] == "hand" else "Foot")
+            miss = 0.
             for pose in row["poses"]:
-                if row["kind"] in ("hand", "foot", "near", "step"):
-                    goal, there = np.array(pose[row["side"]+("Hand" if row["kind"] == "hand" else "Foot")]["position"]), take.places[pose["frame"], WATCHED.index(part)]
-                    miss = max(miss, 100*float(np.linalg.norm((there-goal)[[0, 1, 2] if row["kind"] == "hand" else [0, 2]])))
+                for part in ("Hand", "Foot"):
+                    if row["side"]+part in pose:
+                        k, f = WATCHED.index(row["side"].capitalize()+part), pose["frame"]
+                        there = take.places[f, k].copy()
+                        if part == "Foot":
+                            # The place of a foot is the sole under its ankle.
+                            there[1] += (take.turned[f, k] @ np.array([HEEL, BALL]).T)[1].min()
+                        miss = max(miss, 100*float(np.linalg.norm(there-pose[row["side"]+part]["position"])))
             results.append(np.pad(take.frames(), ((0, LONG-len(root)), (0, 0)), mode="edge"))
             marks.append(np.concatenate([turns, away, [miss]]))
             rows[n]["sha"] = hashlib.sha256(np.ascontiguousarray(local).tobytes()+np.ascontiguousarray(root).tobytes()).hexdigest()[:16]

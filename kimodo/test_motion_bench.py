@@ -84,11 +84,18 @@ class RulerTests(unittest.TestCase):
         self.assertEqual([list(slid[side]) for side in slid], [["deck"], ["deck"]])                              # Not the seat that the left foot is in.
         for side in slid:
             self.assertAlmostEqual(slid[side]["deck"], 20., delta=1.)
+        # A soft mat and the sill of a car carry a foot as well. A thing that is a seat or a door by its name does not.
+        self.assertAlmostEqual(bench.soles(standing(60, obstacles=[dict(deck, soft=.03)])[2](p=gone))["left"]["deck"], 20., delta=1.5)
+        self.assertEqual(bench.soles(standing(60, obstacles=[dict(deck, name="car door")])[2](p=gone)), dict(left={}, right={}))
+        twice = bench.soles(standing(60, obstacles=[deck, dict(deck, boxMax=[1, .3, .9])])[2](p=gone))
+        self.assertAlmostEqual(twice["left"]["deck"], 20., delta=1.)
         # A deck that moves takes the feet along, and somebody who stays behind slides on it.
         moving = dict(lift=(np.tile(np.eye(3), (60, 1, 1)), .2*way[:, None]*[1, 0, 0]))
         lift = standing(60, obstacles=[dict(deck, object="lift")], objects=[dict(name="lift")], moving=moving, homes=dict(lift=np.zeros(3)))[2]
         self.assertEqual(bench.soles(lift(p=gone)), dict(left={}, right={}))
         self.assertAlmostEqual(bench.soles(lift(p=up))["left"]["deck"], 20., delta=1.)
+        board = dict(name="board", boxMin=[-1, 0, -1], boxMax=[1, .01, 1], object="lift")
+        self.assertEqual(bench.soles(standing(60, obstacles=[board], objects=[dict(name="lift")], moving=moving, homes=dict(lift=np.zeros(3)))[2](p=gone-[0, .29, 0])), dict(left={}, right={}))
         # On the ball of a foot one can turn round on the spot.
         still = stage()
         ball = still.joint("LeftToeBase")[0]*[1, 0, 1]
@@ -106,7 +113,12 @@ class RulerTests(unittest.TestCase):
         self.assertEqual(bench.slid_farther(found(), found(deck=2.4)), [(*name, "deck", 0., 2.4)])
         for old, new in ((6.1, 8.), (20., 23.5), (33., 6.1)):                                                       # Two centimetres, and a fifth.
             self.assertEqual(bench.slid_farther(found(floor=old), found(floor=new)), [])
-        self.assertEqual(bench.slid_farther(dict(cases={}), found(floor=9.)), [])                                 # Nothing to compare with.
+        self.assertEqual(bench.slid_farther(dict(cases={}), found(floor=9.)), [])                                 # Nothing to compare with, and that is told.
+        self.assertEqual((bench.without_soles(dict(cases={}), found(floor=9.)), bench.without_soles(found(), found(floor=9.))), ([name[0]], []))
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            bench.main(["compare", str(HERE/"benchmark/2.1.1.json"), str(HERE/"benchmark/2.2.0.json")])
+        self.assertIn("Not compared, because their soles were not measured: 68 cases", said.getvalue())
+        self.assertNotIn("No sole slides farther", said.getvalue())
 
 
 class SnapshotTests(unittest.TestCase):

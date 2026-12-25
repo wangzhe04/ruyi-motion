@@ -132,27 +132,37 @@ def soles(stage):
     a thing that moves its own space. A foot that turns on its ball does not slide: the point that moves least says how far it went."""
     import numpy as np
     from motion_interaction import Scene
+    from motion_solids import kind_of
     scene, size, result = Scene(stage), stage.size, {}
-    floors = [solid for solid in stage.placed.solids if not solid.ghost and not solid.soft and solid.kind not in ("handle", "wheel", "panel", "glass")]
+    floors = [solid for solid in stage.placed.solids if not solid.ghost and kind_of(solid) not in ("handle", "wheel", "panel", "glass", "seat", "back")]
     for side in ("left", "right"):
         points, rows = scene.feet()[side]["points"], {}
-        for solid in (None, *floors):
+        carried = np.zeros(points.shape[:2])
+        for solid in (*floors, None):
             if solid is None:
-                here, gap, under = points, points[..., 1]-stage.ground, True
+                # What lies on the ground carries the foot there, and not the ground a centimetre below it.
+                here, gap, under = points, points[..., 1]-stage.ground, 1.-carried
             else:
                 here = scene.local(solid, points)
                 gap, above = (solid.distance(scene.local(solid, points+[0., up, 0.])) for up in (0., .035*size))
                 under = above-gap > .0175*size
             down = np.clip((UP*size-gap)/((UP-DOWN)*size), 0., 1.)*under
+            carried = np.maximum(carried, down)
             both, step = np.minimum(down[1:], down[:-1]), 100*np.linalg.norm(np.diff(here, axis=0)[..., [0, 2]], axis=-1)
             # Points come down and leave little by little. One that is hardly down hardly has a say.
             most, far = both.max(axis=1), np.where(both > 0, step, 0.).max(axis=1)
             way = float(np.min(both*step+(most[:, None]-both)*far[:, None], axis=1).sum())
             if way >= .05:
                 name = solid.name if solid else "ground"
-                rows[name] = round(rows.get(name, 0.)+way, 1)
+                rows[name] = max(rows.get(name, 0.), round(way, 1))      # Parts of one name lie side by side or in each other.
         result[side] = rows
     return result
+
+
+def without_soles(before, after):
+    """Cases of the newer snapshot that cannot be compared, because one of the two does not have them or their soles."""
+    whole = lambda found, key: bool(rows := found["cases"].get(key, {}).get("takes")) and all("soles" in take for take in rows)  # noqa: E731
+    return [key for key, row in after["cases"].items() if row["takes"] and not (whole(before, key) and whole(after, key))]
 
 
 def slid_farther(before, after):
@@ -463,8 +473,11 @@ def compare(args):
     known = lambda key, found: [take["soles"]["right"] for take in found["cases"].get(key, {}).get("takes", ()) if "soles" in take]  # noqa: E731
     if any(known(key, found) for key in named for found in (before, after)):
         print("\nSoles, centimetres on each floor. "+"  ".join(f"{key.split('/')[-1].split('@')[0]}, right: {known(key, before)} -> {known(key, after)}." for key in named))
-        farther = slid_farther(before, after)
-        print("No sole slides farther than before." if not farther else "Farther than before: "+"; ".join(f"{key} {side} on {floor} {was} -> {way}" for key, side, floor, was, way in farther))
+        farther, open_ = slid_farther(before, after), without_soles(before, after)
+        if len(open_) < sum(bool(row["takes"]) for row in after["cases"].values()):
+            print("No sole slides farther than before." if not farther else "Farther than before: "+"; ".join(f"{key} {side} on {floor} {was} -> {way}" for key, side, floor, was, way in farther))
+        if open_:
+            print(f"Not compared, because their soles were not measured: {len(open_)} cases, {', '.join(open_[:4])}{' ...' if len(open_) > 4 else ''}")
 
 
 def main(argv=None):

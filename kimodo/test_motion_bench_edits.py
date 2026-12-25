@@ -59,6 +59,11 @@ class EditTests(unittest.TestCase):
         self.assertEqual(worse(self.made(marks=marked(1, foot, 30.))), {})                                    # This foot was to turn.
         self.assertEqual(worse(self.made(marks=marked(1, 12, 1.5))), {"farther from what was asked": [(1, "near", "left")]})
         self.assertEqual(worse(self.made(refused={"1": "no"})), {"refused": [(1, "near", "new")]})
+        # A pose of which only the legs are borrowed has nothing to do with the hands.
+        for part, seen in (("lower-body", {"unmentioned part turned": [(1, "pose", "LeftHand")]}), ("fullbody", {})):
+            borrowed = self.made(marks=marked(1, edits.WATCHED.index("LeftHand"), 40.))
+            borrowed["rows"][1] = dict(kind="pose", clip=0, side="left", poses=[dict(pose=dict(bodyPart=part))], sha="b")
+            self.assertEqual(worse(borrowed), seen)
         snap = self.made(frames=framed(1, [(50, toe, 12.)]))
         self.assertEqual(worse(snap), {"snap": [(1, "near", "LeftToeBase")]})
         self.assertEqual(worse(snap, self.made(frames=framed(1, [(42, toe, 12.)]))), {})                      # As fast as before, a few frames later.

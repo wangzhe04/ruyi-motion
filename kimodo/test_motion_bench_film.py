@@ -31,7 +31,7 @@ class FilmRulerTests(unittest.TestCase):
         r, p = standing()
         truth = pose_tracks(r, p, SK, 30)
         ruled = lambda r, p, ends=(40,): film.measured(pose_tracks(r, p, SK, 30), truth, NAMES, list(ends))  # noqa: E731
-        good = dict(jointMedianCm=0., joint95Cm=0., pelvisHeightCm=0., feetSlideCm=0., spinningFrames=0)
+        good = dict.fromkeys(film.LIMITS, 0.)
         self.assertEqual(ruled(r, p), good)
         turn = Rotation.from_euler("y", 70, degrees=True).as_matrix()
         away = r.copy()
@@ -46,12 +46,14 @@ class FilmRulerTests(unittest.TestCase):
         self.assertGreater(off["joint95Cm"], film.LIMITS["joint95Cm"])
         self.assertAlmostEqual(ruled(r, p+[0, .02, 0])["pelvisHeightCm"], 2., places=1)
         self.assertAlmostEqual(ruled(r, p+np.linspace(0, .1, 40)[:, None]*[1, 0, 0])["feetSlideCm"], 20., delta=.2)      # Both feet.
+        # Somebody who hops and lands a metre beside is not the same movement, though every joint is where the pelvis expects it.
+        self.assertAlmostEqual(ruled(r, p+np.clip(np.arange(40)-10, 0, 10)[:, None]*[.1, 0, 0])["pelvisWayCm"], 100., delta=1.)
         spun = r.copy()
         spun[20:, NAMES.index("LeftArm")] = r[20:, NAMES.index("LeftArm")] @ Rotation.from_euler("x", 40, degrees=True).as_matrix()
         self.assertEqual(ruled(spun, p)["spinningFrames"], 1)
 
     def test_worse_and_other_are_two_answers(self):
-        row = dict(jointMedianCm=1.5, joint95Cm=4., pelvisHeightCm=1., feetSlideCm=1., spinningFrames=0, sha=dict(motion="a", lens="b", report="c"))
+        row = dict(jointMedianCm=1.5, joint95Cm=4., pelvisHeightCm=1., pelvisWayCm=5., feetSlideCm=1., spinningFrames=0, sha=dict(motion="a", lens="b", report="c"))
         found = lambda **more: dict(drawn=dict(lift="x"), films=dict(lift=dict(copy.deepcopy(row), **more)))  # noqa: E731
         self.assertEqual(film.judged(found(), found()), ({}, {}))
         self.assertEqual(film.judged(found(), found(sha=dict(motion="z", lens="b", report="c"))), ({}, dict(lift=["motion"])))
@@ -64,9 +66,9 @@ class FilmRulerTests(unittest.TestCase):
             paths = [Path(tmp)/name for name in ("old.json", "new.json")]
             for path, more in zip(paths, ({}, dict(sha=dict(motion="z", lens="b", report="c")))):
                 path.write_text(json.dumps(found(**more)), "utf8")
-            for same, code in ((False, False), (True, True)):
+            for same, code in (([], False), (["--same"], True), (["--same", "--but", "lift:lens"], True), (["--same", "--but", "lift:motion"], False)):
                 with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
-                    film.main(["judge", *map(str, paths), *(["--same"] if same else [])])
+                    film.main(["judge", *map(str, paths), *same])
                 self.assertEqual(end.exception.code, code)
 
     def test_the_films_are_what_their_names_say(self):
