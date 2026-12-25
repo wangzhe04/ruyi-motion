@@ -5,6 +5,8 @@ of its own, and frozen_2_2.json lists the words of 2.2. A new word turns this te
 with the reason. Two halves, because neither sees everything:
 
   Words    what the source can say, collected without running it. This also covers the tools that need a solver, a model or an editor.
+           A name is followed to what its function assigns to it, a call to the returns of a function of the same file. CARELESS changes
+           today's source in memory and proves that this still sees it.
   Answers  what small jobs really say, field by field, beside the answers that 2.2 gave to the same requests.
 
 Tools without a recorded answer stand under "notRecorded" with the reason. For them only the first half speaks.
@@ -33,7 +35,11 @@ FROZEN, ANSWERS = HERE/"frozen_2_2.json", HERE/"frozen_2_2_answers.json"
 WORD = re.compile(r"[A-Za-z][\w.-]{0,59}")
 HEX = re.compile(r"[a-f0-9]{32,64}")
 # Fields of an answer that hold one of a few words. A host or a model decides by them.
-FIELDS = "status", "state", "code", "stage", "kind", "fidelity", "schema", "action", "metric", "reason"
+FIELDS = "status", "state", "code", "stage", "kind", "fidelity", "schema", "action", "metric", "reason", "reasons", "unit", "role", "type", "source"
+# The contracts of requests are full of type and role words, and of sources that only describe an argument. These three count where answers are written.
+ONLY = dict.fromkeys(("role", "type", "source"), ("engine.py", "motion_hyperlink.py", "motion_cast_files.py", "motion_quality.py", "motion_biomechanics.py"))
+# What the editor bridge grants is narrower than what motion_compose takes: a host knows only travel and inPlace for a character.
+SCOPES = ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda
 # Where the tools that cannot be asked here put their results together. The names that are written down in these functions are the fields.
 RESULTS = {"motion_follow.py": ("follow",), "motion_keys.py": ("keyframe", "extras", "drafted", "assess", "read_back", "_verified"), "motion_fit_solve.py": ("fit", "take", "judged"),
            "motion_cast_files.py": ("deliver", "summary"), "motion_interaction.py": ("report", "of_file", "public", "worst"), "motion_asset.py": ("execute",),
@@ -52,26 +58,134 @@ def shipped(folder=HERE):
     return {name: (folder/name).read_text("utf8") for name in RUNTIME if name.endswith(".py") and "/" not in name and name not in TOOLS}
 
 
-def constants(node, around=()):
-    """The words that this expression can be. What is put together while running, or comes from elsewhere, stands as it is written, so that a change shows."""
+class Text(str):
+    """What nobody can tell from the text alone: it stands as it is written."""
+
+
+def written_as(node):
+    return {Text(ast.unparse(node))}
+
+
+def constants(node, around=(), seen=frozenset()):
+    """The words that this expression can be. A name is followed to what its function gives it, a call to what a function of the same file returns."""
+    of = lambda *nodes: set().union(*(constants(part, around, seen) for part in nodes))  # noqa: E731
     if isinstance(node, ast.Constant):
         return {node.value} if isinstance(node.value, str) else set()
     if isinstance(node, ast.IfExp):
-        return constants(node.body, around) | constants(node.orelse, around)
+        return of(node.body, node.orelse)
     if isinstance(node, ast.BoolOp):
-        return set().union(*(constants(value, around) for value in node.values))
+        return of(*node.values)
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return of(*node.elts)
+    if isinstance(node, ast.Starred):
+        return of(node.value)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and any(isinstance(side, (ast.List, ast.Tuple)) for side in (node.left, node.right)):
+        return of(node.left, node.right)                      # Two lists. Two strings put together stay text.
+    if isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.SetComp)):
+        return constants(node.elt, (node, *around), seen)
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+        return of(node.value)
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Dict):
+        return of(*node.value.values)
+    if isinstance(node, ast.Call):
+        if ast.unparse(node.func) == "next" and node.args:
+            return of(*node.args)
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "get" and isinstance(node.func.value, ast.Dict):
+            return of(*node.func.value.values, *node.args[1:])
+        returns = returned(node, around, seen)
+        return written_as(node) if returns is None else set().union(*(constants(value, inside, then) for value, inside, then in returns))
     if isinstance(node, ast.Name):
-        for loop in around:                                    # for name in ("effector_targets", "limb_reach")
-            for step in getattr(loop, "generators", [loop]):
-                if isinstance(step.target, ast.Name) and step.target.id == node.id and isinstance(step.iter, (ast.Tuple, ast.List)):
-                    return set().union(*(constants(value, around) for value in step.iter.elts))
-    return {ast.unparse(node)}
+        return name_words(node.id, around, seen)
+    return written_as(node)
+
+
+def name_words(name, around, seen):
+    for loop in around:                                        # for name in ("effector_targets", "limb_reach")
+        for step in getattr(loop, "generators", [loop] if isinstance(loop, ast.For) else []):
+            targets = step.target.elts if isinstance(step.target, ast.Tuple) else [step.target]
+            for place, target in enumerate(targets):
+                if isinstance(target, ast.Name) and target.id == name:
+                    if not isinstance(step.iter, (ast.Tuple, ast.List)):
+                        return {Text(name)}
+                    return set().union(*(taken(value, place if isinstance(step.target, ast.Tuple) else None, around[1:], seen) for value in step.iter.elts))
+    scopes = [node for node in around if isinstance(node, SCOPES)]
+    for k, scope in enumerate(scopes):
+        given = {arg.arg for arg in ast.walk(scope.args) if isinstance(arg, ast.arg)} if hasattr(scope, "args") else set()
+        rows = bindings(scope, tuple(scopes[k+1:])).get(name)
+        if rows is None and name not in given:
+            continue
+        if (scope, name) in seen:                              # reasons = reasons[:2] + ["weak_cues"]
+            return set()
+        found = {Text(name)} if name in given else set()
+        return found.union(*({Text(name)} if value is None else taken(value, place, inside, seen | {(scope, name)}) for value, place, inside in rows or ()))
+    return {Text(name)}
+
+
+def taken(value, place, around, seen):
+    """What a name gets from this expression, or from this place of it when a row of names takes it apart."""
+    if place is None:
+        return constants(value, around, seen)
+    if isinstance(value, (ast.Tuple, ast.List)) and place < len(value.elts):
+        return constants(value.elts[place], around, seen)
+    if isinstance(value, ast.IfExp):
+        return taken(value.body, place, around, seen) | taken(value.orelse, place, around, seen)
+    returns = returned(value, around, seen) if isinstance(value, ast.Call) else None
+    return written_as(value) if returns is None else set().union(*(taken(part, place, inside, then) for part, inside, then in returns))
+
+
+def bindings(scope, outer):
+    """Name -> everything that this function, or the file itself, gives it: (expression, place in it, what stands around)."""
+    if not hasattr(scope, "bound"):
+        scope.bound = {}
+
+        def bind(target, value, inside, place=None):
+            if isinstance(target, ast.Name):
+                scope.bound.setdefault(target.id, []).append((value, place, inside))
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                for k, part in enumerate(target.elts):
+                    if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts):
+                        bind(part, value.elts[k], inside)
+                    else:
+                        bind(part, value, inside, k)
+
+        for node, inside in walk(scope, outer):
+            if next((part for part in inside if isinstance(part, SCOPES)), None) is not scope:
+                continue
+            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value is not None:
+                for target in getattr(node, "targets", None) or [node.target]:
+                    bind(target, node.value, inside)
+            elif isinstance(node, ast.For):
+                bind(node.target, None, inside)
+            elif isinstance(node, ast.Call) and getattr(node.func, "attr", "") in ("append", "extend") and isinstance(node.func.value, ast.Name) and node.args:
+                scope.bound.setdefault(node.func.value.id, []).append((node.args[0], None, inside))
+    return scope.bound
+
+
+def returned(call, around, seen):
+    """(value, what stands around, seen) of every return of the function of this file that is called here. None if there is no such function."""
+    name = call.func.id if isinstance(call.func, ast.Name) else call.func.attr if isinstance(call.func, ast.Attribute) and ast.unparse(call.func.value) == "self" else None
+    module = around[-1] if around else None
+    if not isinstance(module, ast.Module):
+        return None
+    if not hasattr(module, "defs"):
+        module.defs = {}
+        for node, inside in walk(module):
+            if isinstance(node, ast.FunctionDef):
+                module.defs.setdefault(node.name, []).append((node, inside))
+    found = []
+    for function, outer in module.defs.get(name, ()):
+        if function in seen:
+            return []
+        for node, inside in walk(function, outer):
+            if isinstance(node, ast.Return) and node.value is not None and next(part for part in inside if isinstance(part, SCOPES)) is function:
+                found.append((node.value, inside, seen | {function}))
+    return found or None
 
 
 def walk(node, around=()):
-    """Every node with the loops around it, the nearest first."""
+    """Every node with the loops, functions and the file around it, the nearest first."""
     yield node, around
-    if isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.SetComp, ast.DictComp, ast.For)):
+    if isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.SetComp, ast.DictComp, ast.For, *SCOPES)):
         around = (node, *around)
     for child in ast.iter_child_nodes(node):
         yield from walk(child, around)
@@ -95,7 +209,7 @@ def named(node):
 
 def collect(sources):
     """Field -> words, from the text of the engine's files."""
-    found = {name: set() for name in (*FIELDS, "check", "review", "file", "setting", "rlink", "artifact", "progress", "result", "look", "measure", "unclear")}
+    found = {name: set() for name in (*FIELDS, "check", "review", "file", "setting", "rlink", "artifact", "progress", "result", "look", "measure", "editorRootMotion", "unclear")}
     for name, text in sources.items():
         for node, around in walk(ast.parse(text)):
             row = pairs(node)
@@ -104,12 +218,17 @@ def collect(sources):
             if name == "motion_follow.py" and "kind" in row:
                 found["look"] |= set(row)
             written = {**row, **{key: node.value for key in (named(node) if isinstance(node, ast.Assign) else ())}}
-            for field in FIELDS:
-                if field in written:
-                    for word in constants(written[field], around):
-                        plain = WORD.fullmatch(word) and word != ast.unparse(written[field])
-                        # What nobody can tell from the text alone is written down as it stands there. Whoever adds such a place has to say what it can be.
-                        found[field if plain else "unclear"].add(word if plain else f"{name[:-3]} {field}: {' '.join(word.split())[:80]}")
+            said = [(field, value) for field, value in written.items() if field in FIELDS and name in ONLY.get(field, (name,))]
+            said += [("reasons", value) for value in listed(node, "reasons")]
+            if name.startswith("motion_editor"):
+                said += [("editorRootMotion", value) for value in (*([written["rootMotion"]] if "rootMotion" in written else []), *granted(node))]
+            for field, value in said:
+                for word in constants(value, around):
+                    plain = not isinstance(word, Text) and WORD.fullmatch(word)
+                    # What nobody can tell from the text alone is written down as it stands there. Whoever adds such a place has to say what it can be.
+                    found[field if plain else "unclear"].add(word if plain else f"{name[:-3]} {field}: {' '.join(word.split())[:80]}")
+            if name in MEASURES:                               # metrics.update(heelLiftMetres=1.)
+                found["measure"] |= {key for key in named(node) if isinstance(key, str) and MEASURE.fullmatch(key)}
             if name in MEASURES and isinstance(node, ast.Constant) and isinstance(node.value, str) and MEASURE.fullmatch(node.value):
                 found["measure"].add(node.value)
             if "name" in row and "status" in row and name in ("motion_hyperlink.py", "motion_cast_files.py", "engine.py", "plugin.py"):
@@ -117,10 +236,30 @@ def collect(sources):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.fullmatch(r"review_[a-z_]+|[a-z]+_evidence", node.value):
                 found["review"].add(node.value)
             if isinstance(node, ast.Call) and node.args and "progress" in ast.unparse(node.func):
-                found["progress"] |= {word for word in constants(node.args[0], around) if word != ast.unparse(node.args[0])}
+                found["progress"] |= {word for word in constants(node.args[0], around) if not isinstance(word, Text)}
             if name in ("motion_hyperlink.py", "motion_cast_files.py", "engine.py"):
                 receipt(node, row, found)
     return {field: sorted(words) for field, words in found.items()}
+
+
+def listed(node, field):
+    """What goes into a list of this name after it was made: reasons = [...], reasons.append(...), row["reasons"] += [...]."""
+    is_it = lambda part: isinstance(part, ast.Name) and part.id == field or isinstance(part, ast.Subscript) and getattr(part.slice, "value", None) == field  # noqa: E731
+    if isinstance(node, (ast.Assign, ast.AugAssign)):
+        return [node.value] if any(map(is_it, getattr(node, "targets", None) or [node.target])) else []
+    return node.args[:1] if isinstance(node, ast.Call) and getattr(node.func, "attr", "") in ("append", "extend") and is_it(node.func.value) else []
+
+
+def granted(node):
+    """The words of root motion that the editor bridge takes: what it compares with, falls back on, or offers on the command line."""
+    about = lambda part: re.search("root_?[Mm]otion", ast.unparse(part))  # noqa: E731
+    if isinstance(node, ast.Compare) and about(node.left):
+        return node.comparators
+    if isinstance(node, ast.BoolOp) and isinstance(node.values[0], (ast.Name, ast.Subscript)) and about(node.values[0]):
+        return node.values[1:]
+    if isinstance(node, ast.Call) and node.args and getattr(node.args[0], "value", None) == "--root-motion":
+        return [word.value for word in node.keywords if word.arg in ("choices", "default")]
+    return []
 
 
 def receipt(node, row, found):
@@ -133,16 +272,22 @@ def receipt(node, row, found):
         for target in node.targets:
             if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
                 owner, key = ast.unparse(target.value), target.slice.value
-                if owner in ("manifest", "item"):
-                    found["rlink" if owner == "manifest" else "artifact"].add(key)
+                if owner == "item":
+                    found["artifact"].add(key)
+                if is_receipt(owner):
+                    found["rlink"].add(key)
                 if owner == "manifest['settings']":
                     found["setting"].add(key)
                 if (owner, key) == ("manifest", "settings"):
                     found["setting"] |= set().union(*map(constants, node.value.generators[0].iter.elts)) if isinstance(node.value, ast.DictComp) else set(pairs(node.value))
             elif isinstance(target, ast.Name) and target.id == "item":
                 found["artifact"] |= set(row_of(node.value))
-    # The same fields by other ways: manifest.update(film=...), manifest |= dict(...), manifest.setdefault("film", ...).
-    if isinstance(node, ast.Call) and ast.unparse(node.func) == "manifest.update":
+    # The same fields by other ways: dict(manifest, film=...), {**manifest, ...}, manifest.update(film=...), |= and setdefault.
+    base = node.args[0] if isinstance(node, ast.Call) and ast.unparse(node.func) == "dict" and node.args else \
+        next((value for key, value in zip(node.keys, node.values) if key is None), None) if isinstance(node, ast.Dict) else None
+    if base is not None and is_receipt(ast.unparse(base)):
+        found["rlink"] |= set(pairs(node))
+    if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "update" and is_receipt(ast.unparse(node.func.value)):
         found["rlink"] |= set(pairs(node)).union(*(pairs(part) for part in node.args))
     if isinstance(node, ast.Call) and ast.unparse(node.func) == "manifest.setdefault" and isinstance(node.args[0], ast.Constant):
         found["rlink"].add(node.args[0].value)
@@ -157,6 +302,10 @@ def receipt(node, row, found):
         found["file"] |= {" ".join(ast.unparse(part).strip("'") for part in told.value.elts) for told in ast.walk(node) if isinstance(told, ast.Return)}
     if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "KINDS" and isinstance(node.value, ast.Dict):
         found["file"] |= {" ".join(ast.literal_eval(value)) for value in node.value.values}
+
+
+def is_receipt(owner):
+    return owner == "manifest" or owner.endswith("['rlink']")
 
 
 def row_of(node):
@@ -226,13 +375,15 @@ def differences(old, new, added=()):
     return sorted(rows+[f"{at} says {what}" for at in now if at in was for what in now[at]-was[at]])
 
 
-JUDGED = "status", "state", "passed", "eligible", "recommendedIndex", "limit", "score", "selectionScore", "code"
+JUDGED = "status", "state", "passed", "eligible", "recommendedIndex", "limit", "score", "selectionScore", "code", "phaseIntentStatus", "ranking", "reasons"
 
 
 def verdicts(node, at=""):
     """Where -> verdict, for every single row. shape() puts the rows of a list together, so a check that goes from failed to passed would not show."""
     if isinstance(node, dict):
         own = {f"{at}.{key}": value for key, value in node.items() if key in JUDGED and not isinstance(value, (dict, list))}
+        own.update({f"{at}.{key}[{k}]": part for key, value in node.items() if key in JUDGED and isinstance(value, list)
+                    for k, part in enumerate(value) if not isinstance(part, (dict, list))})
         name = node.get("name") if isinstance(node.get("name"), str) else ""
         own = {f"{key} ({name})" if name else key: value for key, value in own.items()}
         return own | {place: value for key, part in node.items() for place, value in verdicts(part, f"{at}.{key}").items()}
@@ -369,6 +520,34 @@ def record(folder):
     ANSWERS.write_text(f'{{"engine": {json.dumps(frozen["engine"])}, "answers": {{\n{text(rows)}\n}}}}\n', "utf8", newline="\n")
 
 
+# What a review changed in the source while the test stayed green: module, old text, new text, what has to be reported.
+CARELESS = (
+    # A new value of a variable, or of what a function returns, where the field only names it.
+    ("motion_quality.py", 'status = "no_support" if not supported', 'status = "one_foot" if not supported', "status: one_foot"),
+    ("motion_quality.py", 'status = ("measured" if not limits', 'status = ("glanced" if not limits', "status: glanced"),
+    ("motion_biomechanics.py", 'else "inconclusive" if not finite.all() else "passed"', 'else "inconclusive" if not finite.all() else "borderline"', "status: borderline"),
+    ("motion_biomechanics.py", 'reason = "displacement_limit"', 'reason = "too_far"', "reason: too_far"),
+    ("motion_scene.py", 'return "displacement_limit"', 'return "too_far"', "reason: too_far"),
+    ("motion_audition.py", 'return "inconclusive"', 'return "undecided"', "status: undecided"),
+    ("motion_hyperlink.py", 'status = "passed" if hard else "measured"', 'status = "passed" if hard else "guessed"', "status: guessed"),
+    # Fields that hold words beside the status.
+    ("motion_intent.py", 'reasons.append("slowing")', 'reasons.append("off_beat")', "reasons: off_beat"),
+    ("motion_hyperlink.py", 'return "motion.sampled", "source"', 'return "motion.lens", "sidecar"', "type: motion.lens"),
+    ("motion_hyperlink.py", 'return "motion.sampled", "source"', 'return "motion.lens", "sidecar"', "role: sidecar"),
+    ("motion_hyperlink.py", 'item["frameAligned"] = False', 'item["unit"] = "cm"', "unit: cm"),
+    # A measure as a keyword.
+    ("motion_audition.py", 'metrics.update(report["measurements"])', 'metrics.update(heelLiftMetres=1.)', "measure: heelLiftMetres"),
+    # A new field of the receipt.
+    ("motion_hyperlink.py", 'manifest["ranking"] = result["ranking"]', 'manifest = dict(manifest, skin=1)', "rlink: skin"),
+    ("motion_hyperlink.py", 'manifest["ranking"] = result["ranking"]', 'manifest = {**manifest, "skin": 1}', "rlink: skin"),
+    ("motion_hyperlink.py", 'manifest["ranking"] = result["ranking"]', 'done["rlink"]["skin"] = 1', "rlink: skin"),
+    # motion_compose takes pelvis, the editor bridge does not.
+    ("motion_editor.py", 'rootMotion=rig["rootMotion"], skinnedMeshes', 'rootMotion="pelvis", skinnedMeshes', "editorRootMotion: pelvis"),
+    ("motion_editor.py", 'root_motion or "travel"', 'root_motion or "pelvis"', "editorRootMotion: pelvis"),
+    ("motion_editor_rig.py", 'root_motion not in ("travel", "inPlace")', 'root_motion not in ("travel", "inPlace", "pelvis")', "editorRootMotion: pelvis"),
+)
+
+
 class Words(unittest.TestCase):
     def setUp(self):
         self.frozen = json.loads(FROZEN.read_text("utf8"))
@@ -380,6 +559,14 @@ class Words(unittest.TestCase):
         gone = [f"{field}: {word}" for field, rows in self.frozen["words"].items() for word in rows if word not in found[field] and word not in self.frozen["gone"].get(field, {})]
         self.assertEqual(gone, [])
         self.assertTrue(all(len(reason) > 20 for rows in (*self.frozen["added"].values(), *self.frozen["gone"].values(), self.frozen["notRecorded"]) for reason in (rows.values() if isinstance(rows, dict) else [rows])))
+
+    def test_a_change_inside_of_the_source_is_seen(self):
+        """Each row of CARELESS changes a line that is there today, in memory only. A row whose old text is gone has to be written anew."""
+        sources = shipped()
+        for name, old, new, seen in CARELESS:
+            with self.subTest(f"{name}: {new}"):
+                self.assertIn(old, sources[name])
+                self.assertIn(seen, news(collect({name: sources[name].replace(old, new, 1)}), self.frozen))
 
     def test_every_kind_of_new_word_is_seen(self):
         """Each line below is what a careless change would look like."""
@@ -397,7 +584,7 @@ class Words(unittest.TestCase):
                 ("motion_hyperlink.py", 'item["skin"] = 1', "artifact: skin"),
                 ("motion_hyperlink.py", 'item.update(skin=1)', "artifact: skin"),
                 ("motion_hyperlink.py", 'manifest["settings"]["unity"] = True', "setting: unity"),
-                ("motion_hyperlink.py", 'def kind(name, args):\n    return "motion.findings", "metadata"', "file: motion.findings metadata"),
+                ("motion_hyperlink.py", 'def kind(name, args):\n    return "motion.findings", "metadata"', ["type: motion.findings", "file: motion.findings metadata"]),
                 ("motion_follow.py", 'look.append(dict(kind="unseen", seconds=2.))', "look: seconds"),
                 ("motion_follow.py", 'def follow(job, args, progress):\n    return dict(skin=dict(steady=1))', ["result: motion_follow skin", "result: motion_follow steady"]),
                 ("motion_keys.py", 'def assess():\n    keys["base"] = 1', "result: motion_keys base"),
@@ -433,6 +620,10 @@ class Answers(unittest.TestCase):
         self.assertEqual(after(lambda a: a["result"]["takes"][0].update(score=70.0001)), [])
         self.assertEqual(after(lambda a: a["rlink"]["checks"][1].update(status="passed")), [".rlink.checks[1].status (seams): failed -> passed"])
         self.assertEqual(after(lambda a: a["result"].update(recommendedIndex=0)), [".result.recommendedIndex: 1 -> 0"])
+        # Two candidates that swap their verdicts, and an order that turns round, look the same when the rows of a list are put together.
+        old["result"].update(ranking=[1, 0], candidates=[dict(phaseIntentStatus="conflict"), dict(phaseIntentStatus="supported")])
+        self.assertEqual(after(lambda a: a["result"]["candidates"].reverse()), [".result.candidates[0].phaseIntentStatus: conflict -> supported", ".result.candidates[1].phaseIntentStatus: supported -> conflict"])
+        self.assertEqual(after(lambda a: a["result"]["ranking"].reverse()), [".result.ranking[0]: 1 -> 0", ".result.ranking[1]: 0 -> 1"])
         self.assertEqual(after(lambda a: a["result"]["takes"][1].update(eligible=True)), [".result.takes[1].eligible: False -> True"])
         self.assertEqual(after(lambda a: a["result"]["takes"][1]["limits"][0].update(limit=.06, passed=True)), [".result.takes[1].limits[0].limit: 0.05 -> 0.06", ".result.takes[1].limits[0].passed: False -> True"])
 
