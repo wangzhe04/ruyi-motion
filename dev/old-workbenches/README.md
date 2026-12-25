@@ -15,7 +15,7 @@ mkdir -p <exports>/w31 && git archive v3.1.0 | tar -x -C <exports>/w31
 mkdir -p <exports>/w320 && git archive v3.2.0 | tar -x -C <exports>/w320
 ```
 
-The third one of the recorded run, `w33`, was a development tree on the way to 3.3 (it still said 3.2.0 inside; its commit was not written down). Take the 3.3 line, or `v3.3.0` once that tag exists.
+The third one of the recorded run, `w33`, was a development tree on the way to 3.3 (it still said 3.2.0 inside; commit 365b2fcb9 of the branch int/3.3). Take the 3.3 line, or `v3.3.0` once that tag exists.
 
 ## Engine folders and films
 

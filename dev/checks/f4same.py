@@ -1,6 +1,6 @@
 """People whose legs are outside the picture and about whom nothing was noted: is the start of the film solver the same to the last bit, old against new?
 Call: python f4same.py ENGINE OLD_SOLVE.py  (OLD_SOLVE.py: e.g. `git show COMMIT:kimodo/motion_follow_solve.py > OLD_SOLVE.py`, outside the repository).
-Needs: a Python with the engine's dependencies. The old file of the first run was a copy taken during the work on 2.3.0 and was not kept."""
+Needs: a Python with the engine's dependencies. The old file of the first run was that of commit 755f395."""
 import sys,tempfile,importlib.util,types
 from pathlib import Path
 if len(sys.argv)<3 or sys.argv[1] in('-h','--help'): raise SystemExit(__doc__)
