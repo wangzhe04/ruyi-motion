@@ -446,8 +446,8 @@ class Shot:
     picture: width and height of the whole picture of the film, corner: where the part of size lies in it, or both None.
     """
 
-    def __init__(self, number, start, end, at, points, size, steady, outline=None, hands=None, notes=(), *, followed=None, picture=None, corner=None):
-        self.followed, self.picture, self.corner = followed, picture, corner
+    def __init__(self, number, start, end, at, points, size, steady, outline=None, hands=None, notes=(), *, followed=None, went=None, picture=None, corner=None):
+        self.followed, self.went, self.picture, self.corner = followed, went, picture, corner
         self.number, self.start, self.end, self.count = number, start, end, end-start
         self.at, self.size, self.steady, self.notes = np.asarray(at, float), size, steady, list(notes)
         self.points, self.hands = points.copy(), None if hands is None else hands.copy()

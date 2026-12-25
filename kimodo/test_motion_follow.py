@@ -1137,7 +1137,7 @@ class ContractTests(unittest.TestCase):
         pan = np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in np.linspace(0, 400, count)])
         schema = json.loads((Path(plugin.__file__).resolve().parents[1]/"docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))
         check = Draft202012Validator(schema["oneOf"][0]["properties"]["film"]["properties"]["shots"]["items"])
-        for lost, steady, told in ((None, pan, True), (10, pan, True), (11, pan, None), (11, np.tile(np.eye(3), (count, 1, 1)), None), (0, pan, True)):
+        for lost, steady, told in ((None, pan, True), (10, pan, True), (11, pan, True), (11, np.tile(np.eye(3), (count, 1, 1)), None), (0, pan, True)):
             followed = {} if lost is None else dict(followed=np.arange(count) >= lost)
             rows, facts = self.told(film, steady=steady, **followed)
             with self.subTest(lost=lost, pans=told):
@@ -1149,6 +1149,14 @@ class ContractTests(unittest.TestCase):
                 else:
                     self.assertNotIn("backgroundLost", facts)
                     self.assertGreater(facts["cameraDegrees"], 2.5)
+        # A pan over two pictures is too far for steady. The reader saw it all along and says how far it went, also where a few pictures were lost.
+        wide = np.stack([np.linspace(-SIZE[0], SIZE[0], count), np.zeros(count)], 1)
+        for followed in (np.ones(count, bool), np.arange(count) > 5):
+            rows, facts = self.told(film, went=wide, followed=followed)
+            self.assertRegex(rows[0]["text"], "^The camera of this shot moves: ")
+            self.assertAlmostEqual(facts["cameraDegrees"], np.degrees(2*SIZE[0]/CAMERA["focalPixels"])*22/29, delta=.2)      # Between the averages of the first and the last eight pictures.
+            self.assertNotIn("backgroundLost", facts)
+        self.assertEqual(self.told(film, went=np.full((count, 2), np.nan), followed=np.ones(count, bool))[0], [])
         for wrong in (dict(facts, cameraDegrees=None), dict(facts, backgroundLost=True)):
             with self.assertRaises(ValidationError):
                 check.validate(wrong)

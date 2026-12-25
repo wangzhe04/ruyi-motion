@@ -336,12 +336,14 @@ class ReadingsTest(unittest.TestCase):
         _, data = self.read([walker(room(1), 20+8*k) for k in range(6)]+[walker(noise[k], 20+8*(k+6)) for k in range(6)]+[walker(room(2), 20+8*k) for k in range(6)], cuts=[12/30])
         self.assertEqual(data["followed"].tolist(), [True]*6+[False]*6+[True]*6)
 
-    def test_a_shot_that_is_given_up_was_not_followed(self):
-        far = np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in (0, 0, 2*H)])
-        for ways, expected in ((far, False), (np.tile(np.eye(3), (3, 1, 1)), True)):
-            followed = [True]*3
-            readings.steadied(ways, (W, H), followed)
-            self.assertEqual(followed, [expected]*3)
+    def test_a_shot_that_is_given_up_says_whether_the_camera_went_that_far(self):
+        far, rest = np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in (0, 1.5*H, 3*H)]), np.tile(np.eye(3), (3, 1, 1))
+        for ways, before, after, way in ((far, [True]*3, [True]*3, [[-1.5*H, 0], [0, 0], [1.5*H, 0]]), (far, [True, False, False], [False]*3, None), (rest, [True]*3, [True]*3, None)):
+            followed = list(before)
+            still, went = readings.steadied(ways, (W, H), followed)
+            np.testing.assert_array_equal(still, rest)
+            self.assertEqual(followed, after)
+            np.testing.assert_allclose(went, np.full((3, 2), np.nan) if way is None else way)
 
     def test_bad_input_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

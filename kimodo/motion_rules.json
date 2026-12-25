@@ -146,7 +146,7 @@
  "looks_late": {"category": "eyes", "unit": "s", "expected": [0.33, 0.67], "note": 4, "means": "The eyes reach it fewer than so many frames before the hand does."}
 },
 "film": {
- "version": 1,
+ "version": 2,
  "about": "The limits of a report on a film that was copied (motion_follow). They have a number of their own, because no take is passed or failed by them: they only decide which places a person is asked to look at. `trunk` is the length of the trunk in the picture. The number is in rlink.film and in follow.json; a report without it is older.",
  "values": {
   "picture.off": {"value": 0.22, "unit": "trunk", "means": "A joint may be so far from where the passes agree to see it (`picture`)."},
