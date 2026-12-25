@@ -744,8 +744,9 @@ class Fit:
         lowest = np.minimum(body[:, [27, 28], 1].min(1), body[:, [31, 32], 1].min(1))
         high = np.clip(.03-lowest, .5, 1.05)
         # How far away: the metres of the hint against their pixels.
-        depth = blur(f/scale(unread(self.seen, self.stands), self.hint), shot.at, 4.)
+        depth = f/scale(unread(self.seen, self.stands), self.hint)
         if self.rooms is None:
+            depth = blur(depth, shot.at, 4.)
             near = distance-(depth/np.median(depth)*(distance*np.cos(a)+(np.median(high)-height)*np.sin(a))-(high-height)*np.sin(a))/np.cos(a)
             near = np.clip(near-np.median(near), -.6*distance, .6*distance)
             hips = fill(self.seen[:, [23, 24]].mean(1), shot.at)
@@ -764,12 +765,16 @@ class Fit:
     def _places(self, depth, high):
         """The pelvis in the world at every picture of a camera that moves. Nothing says here that the person is at zero: how large the body is in the
         picture tells how far away it stands, and the path tells from where. Pictures without a person take the way between the others, in the world."""
-        f, a, b, *_ = self.rooms.values.T
+        at, (f, a, b, *_) = self.shot.at, self.rooms.values.T
         a, b, depth = a*RAD, b*RAD, np.clip(depth, np.median(depth)/4, np.median(depth)*4)
-        u, v = (self.seen[:, [23, 24]].mean(1)-self.middle).T/f*depth
+        u, v = (self.seen[:, [23, 24]].mean(1)-self.middle).T/f
         u, v = u*np.cos(b)+v*np.sin(b), v*np.cos(b)-u*np.sin(b)
-        own = np.stack([u, high, -depth*np.cos(a)-v*np.sin(a)], 1)
-        return fill(self.rooms.outside(tensor(own)[:, None])[:, 0].numpy(), self.shot.at)
+        along = np.cos(a)+v*np.sin(a)                        # Level with the floor, for a metre along the axis.
+        places = lambda depth: fill(self.rooms.outside(tensor(np.stack([u*depth, high, -depth*along], 1))[:, None])[:, 0].numpy(), at)  # noqa: E731
+        # The size in the picture wavers, so the way to the person is smoothed over time, but in the world: that the camera comes nearer is no error.
+        raw = places(depth)
+        calm = np.stack([blur(way, at, 4.) for way in raw.T], 1)
+        return places(depth-((calm-raw)*self.rooms.turn[:, :, 2].numpy()).sum(1)/along)
 
     def go_on(self, before):
         """The pose of an earlier answer. Where facing notes turn the body far round it stands up anew, as small steps do not
