@@ -1,0 +1,131 @@
+{
+ "schema": "ruyi.motion.benchmark.film.v1",
+ "drawn": {
+  "lift": "91828abb900f9aa3",
+  "hop": "80f91c9ac9c62e35",
+  "turn": "4307ea76baad28e4",
+  "walk": "e6effd34ac7062da",
+  "seated": "0cf1f72f16c37121",
+  "cut": "55f1595c8a2e8466",
+  "hand-held": "fe2b091fdcb61c61"
+ },
+ "films": {
+  "lift": {
+   "film": "lift",
+   "jointMedianCm": 1.51,
+   "joint95Cm": 3.9,
+   "pelvisHeightCm": 1.06,
+   "feetSlideCm": 1.1,
+   "spinningFrames": 0,
+   "look": [],
+   "sha": {
+    "motion": "fda36962d03ad7eb",
+    "lens": "20a75c4d6f58616b",
+    "report": "04fbb8603816bb52"
+   },
+   "cpuSeconds": 369.0
+  },
+  "hop": {
+   "film": "hop",
+   "jointMedianCm": 1.74,
+   "joint95Cm": 5.58,
+   "pelvisHeightCm": 1.76,
+   "feetSlideCm": 1.53,
+   "spinningFrames": 0,
+   "look": [],
+   "sha": {
+    "motion": "87e2ef2b1a0e7e67",
+    "lens": "0e24d769fb30f8ed",
+    "report": "af918909767b8263"
+   },
+   "cpuSeconds": 360.8
+  },
+  "turn": {
+   "film": "turn",
+   "jointMedianCm": 6.26,
+   "joint95Cm": 18.1,
+   "pelvisHeightCm": 2.48,
+   "feetSlideCm": 34.92,
+   "spinningFrames": 0,
+   "look": [
+    "either-way 25",
+    "either-way 27",
+    "depth 25",
+    "depth 37",
+    "slide 22",
+    "slide 21"
+   ],
+   "sha": {
+    "motion": "9b8677f141e2be71",
+    "lens": "c6263fa9c2bd9d0e",
+    "report": "bea964daf89e1624"
+   },
+   "cpuSeconds": 431.9
+  },
+  "walk": {
+   "film": "walk",
+   "jointMedianCm": 1.45,
+   "joint95Cm": 3.91,
+   "pelvisHeightCm": 0.24,
+   "feetSlideCm": 1.88,
+   "spinningFrames": 0,
+   "look": [],
+   "sha": {
+    "motion": "ae6ab3473620d3c0",
+    "lens": "d373406b45119299",
+    "report": "598adf8e32c8d370"
+   },
+   "cpuSeconds": 512.4
+  },
+  "seated": {
+   "film": "seated",
+   "jointMedianCm": 19.31,
+   "joint95Cm": 37.48,
+   "pelvisHeightCm": 6.47,
+   "feetSlideCm": 1.3,
+   "spinningFrames": 0,
+   "look": [],
+   "sha": {
+    "motion": "e17c1665783a7337",
+    "lens": "6948413b0c6fa93e",
+    "report": "8bcae465fe812572"
+   },
+   "cpuSeconds": 456.2
+  },
+  "cut": {
+   "film": "cut",
+   "jointMedianCm": 2.11,
+   "joint95Cm": 11.72,
+   "pelvisHeightCm": 1.15,
+   "pelvisWayCm": 4.94,
+   "feetSlideCm": 3.2,
+   "spinningFrames": 0,
+   "look": [
+    "either-way 39",
+    "either-way 39"
+   ],
+   "sha": {
+    "motion": "942ba73f249baa78",
+    "lens": "34868aa3f578f654",
+    "report": "75397ac606882161"
+   },
+   "cpuSeconds": 837.7
+  },
+  "hand-held": {
+   "film": "hand-held",
+   "jointMedianCm": 1.53,
+   "joint95Cm": 3.89,
+   "pelvisHeightCm": 1.08,
+   "pelvisWayCm": 4.87,
+   "feetSlideCm": 1.1,
+   "spinningFrames": 0,
+   "look": [],
+   "sha": {
+    "motion": "3ba81af6b70892d9",
+    "lens": "0ee67c37d63d040b",
+    "report": "a9658a45aa4d8367"
+   },
+   "cpuSeconds": 426.2
+  }
+ }
+}

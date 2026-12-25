@@ -12,6 +12,10 @@ This repository contains code under two licenses. Every file not listed below is
 | `kimodo/stage_models.py` | Apache-2.0 | 与 Ruyi ASR 安装包共用的模型准备脚本 / model staging script shared with the Ruyi ASR installer |
 | `docs/10-ruyi-hyperlink.md`、`docs/10-ruyi-hyperlink_EN.md`、`docs/ruyi-hyperlink-v1.schema.json` | Apache-2.0 | 开源工作台实现的公开协议 / public protocol implemented by the open-source workbench |
 
+`dev/`（开发用脚本与样本，不随发行包分发）没有例外，适用 BSL 1.1。
+
+`dev/` (scripts and fixtures for development, not shipped) has no exception: BSL 1.1.
+
 ## 历史版本 / Earlier versions
 
 此前已在 [ruyi-toolbox](https://github.com/wangzhe04/ruyi-toolbox) 以 Apache-2.0 公开的代码和发行包，原有授权继续有效，不受本仓库许可变更影响。本仓库从加入 LICENSE 的提交起，除上表所列外，均按 BSL 1.1 授权。
