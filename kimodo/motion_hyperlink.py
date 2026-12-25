@@ -17,7 +17,7 @@ if all(Path(__file__).with_name(name).is_file() for name in ("motion_keys.py", "
                                                               "motion_clearance.py", "motion_skin.py", "motion_hits.py", "motion_throw.py", "motion_flight.py",
                                                               "motion_run.py")):
     SUBMIT += ("motion_keyframe",)
-if all(Path(__file__).with_name(name).is_file() for name in ("motion_follow.py", "motion_follow_solve.py", "motion_keys.py", "motion_keys_solve.py",
+if all(Path(__file__).with_name(name).is_file() for name in ("motion_follow.py", "motion_follow_solve.py", "motion_film.py", "motion_keys.py", "motion_keys_solve.py",
                                                               "motion_surface.py")):
     SUBMIT += ("motion_follow",)
 # Several performers in one scene.
@@ -34,7 +34,7 @@ if all(Path(__file__).with_name("motion_asset" + suffix + ".py").is_file()
        for suffix in ("", "_blender", "_rig", "_access", "_gltf", "_ue", "_unreal")):
     from motion_asset import OPERATIONS as ASSETS
     SUBMIT += ASSETS
-INPUTS = {".wav", ".json", ".npz", ".bvh", ".csv", ".webm", ".mp4", ".fbx", ".gltf", ".glb", ".blend", ".bin"}
+INPUTS = {".wav", ".json", ".npz", ".bvh", ".csv", ".webm", ".mp4", ".mov", ".mkv", ".fbx", ".gltf", ".glb", ".blend", ".bin"}
 SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 
 # Each worker owns exactly one job and one private copy of its named inputs.
@@ -525,6 +525,9 @@ def outputs(operation, args, result):
                 yield f"{row['take']:02d}/{name}"
     elif operation == "motion_follow":
         yield from ("motion.npz", "follow.json", "lens.json", "solution.npz", "drawn.npz")
+        from motion_film import NAME, is_film
+        if is_film(args["source"]):
+            yield NAME
     elif operation in ("motion_editor_import", "motion_editor_playback"):
         yield "editor.json"
     elif operation == "motion_analyze":
@@ -557,6 +560,9 @@ def kind(name, args):
         return "motion.solution", "metadata"
     if name == "drawn.npz":
         return "motion.drawn", "metadata"
+    if name == "readings.npz":
+        # No new word: the released versions of Ruyi know this one, and do not hand the file out as a result.
+        return "metadata", "metadata"
     if name == "view.json":
         # A role of its own. Workbenches before 3.1 refuse a partial delivery that has a preview.
         return "motion.view", "view"

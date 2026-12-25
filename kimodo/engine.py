@@ -42,6 +42,7 @@ class JobProgress:
         self.rounds = []
         self.active = {}
         self.ready = []                           # Results that can be used while the job goes on.
+        self.kept = ""                            # What to do with them if the job does not get to its end.
 
     def snapshot(self, preview=False):
         now = time.perf_counter_ns()
@@ -781,8 +782,9 @@ def operate(job, operation, args, progress):
         from motion_fit_solve import fit
         result = fit(job, args, progress)
     elif operation == "motion_follow":
+        from motion_film import in_these_words
         from motion_follow import follow
-        with timed(progress, "analysisMs"):
+        with timed(progress, "analysisMs"), in_these_words(args["source"]):
             result = follow(job, args, progress)
     elif operation == "motion_editor_import":
         from motion_editor import deliver
@@ -908,7 +910,7 @@ def work(job):
             save(job / "delivery.json", dict(sha256=rlink.delivery_digest(done)))
             save(status, done)
     except InterruptedError:
-        save(status, dict(id=job.name, state="cancelled", timing=progress.snapshot(), **progress.left()))
+        save(status, dict(id=job.name, state="cancelled", timing=progress.snapshot(), **progress.left(), **({"message": progress.kept} if progress.kept else {})))
     except PromptBatchTimeout as exc:
         save(status, dict(id=job.name, state="failed", code="motion.prompt_batch_timeout",
                           error=str(exc), timing=progress.snapshot()))
@@ -918,5 +920,7 @@ def work(job):
         # Upstream encoder errors can include their raw text input.
         error = ("Prompt batch failed. Inspect the local job log."
                  if progress.deadline is not None and not report else str(exc)[:800])
+        if progress.kept:
+            error = f"{error.rstrip('. ') or type(exc).__name__}. {progress.kept}"
         save(status, dict(id=job.name, state="failed", error=error, log=f"jobs/{job.name}/log.txt",
                           timing=progress.snapshot(), **progress.left(), **report))
