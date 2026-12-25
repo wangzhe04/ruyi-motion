@@ -336,6 +336,23 @@ class GeometryTests(KeyTests):
                 dict(frame=20, rightFoot=dict(position=[-.1, .1, .1], yawDegrees=way*480))])
             foot = SK.bone_order_names.index("RightFoot")
             self.assertLess(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1]).max(), 60., way)          # 78 before, and 24 in the clip
+        # A long fade, in which the clip goes on beyond a whole turn.
+        _, _, tracks = self.author(base=dict(source="inbox/spin.npz", blendFrames=20), layers=dict(alive=0), poses=[dict(frame=30, rightFoot=dict(position=[-.1, .1, .1], yawDegrees=-720))])
+        self.assertLess(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1]).max(), 60.)
+
+    def test_a_foot_changes_over_from_a_body_that_turns_round_one_side(self):
+        """A turning kick: the foot is written from the body, and on the floor again after more than half a turn. It flipped by up to 163 degrees in a frame."""
+        foot = SK.bone_order_names.index("RightFoot")
+        for space, low, turns in (("pelvis", -.6, (200, -250)), ("chest", -1., (200,))):
+            for turn in turns:
+                a, away = np.radians(turn), dict(space=space, position=[-.12, low, .25], pitchDegrees=20)
+                floor = dict(position=[-.1*np.cos(a), 0, .1*np.sin(a)], yawDegrees=turn)
+                for name, first, last in (("to the floor", away, floor), ("from the floor", dict(position=[-.1, 0, 0], yawDegrees=0), away)):
+                    _, _, tracks = self.author(frames=60, layers=dict(alive=0), poses=[
+                        dict(frame=10, pelvis=dict(position=[0, .92, 0], yawDegrees=0), rightFoot=first),
+                        dict(frame=40, pelvis=dict(position=[0, .92, 0], yawDegrees=turn), rightFoot=last)])
+                    with self.subTest(space=space, turn=turn, way=name):
+                        self.assertLess(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1]).max(), 35.)
 
     def test_toes_that_the_clip_has_bent_are_not_bent_again(self):
         toe, foot = (SK.bone_order_names.index(name) for name in ("LeftToeBase", "LeftFoot"))

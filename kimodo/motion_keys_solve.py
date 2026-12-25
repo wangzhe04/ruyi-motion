@@ -798,6 +798,18 @@ def one_way(vectors, segment):
     return result
 
 
+def whole_turns(vectors):
+    """Rotation vectors of a turn that goes on for as long as it likes, whole turns included: each is the one nearest to the one before."""
+    result, last = vectors.copy(), vectors[0]
+    for k in range(1, len(result)):
+        size = np.linalg.norm(result[k])
+        axis = result[k]/size if size > 1e-9 else last/max(np.linalg.norm(last), 1e-9)
+        if more := np.round((last @ axis-size)/(2*np.pi)):
+            result[k] = axis*(size+2*np.pi*more)
+        last = result[k]
+    return result
+
+
 def way_round(a, b):
     """The turn from one direction to another in consecutive frames, always round the same side. None where one of them has no length."""
     both = np.minimum(np.linalg.norm(a, axis=1), np.linalg.norm(b, axis=1))[:, None] > 1e-6
@@ -2275,10 +2287,11 @@ class Solver:
 
         def facing(turns):
             def way(k, t):
-                # A clip that turns away from a key by more than half a turn is followed round the same side, beginning at the key. The short way would change
-                # sides in one frame.
-                steps, back = vector(inv(turns[k, t]) @ turns[k+1, t]), -1 if states[k].free and not states[k+1].free else 1
-                return one_way(steps[::back], np.zeros(len(t), int))[::back]
+                # What turns away by more than half a turn while the foot changes over is followed round the same side. The short way would change sides in one
+                # frame. The count begins at the key that stands still: a clip turns away from it, and so do a body and a thing that the foot is written from.
+                loose = [2 if states[m].free else int(np.ptp(turns[m, t], axis=0).max() > 1e-6) for m in (k, k+1)]
+                back = -1 if loose[0] > loose[1] else 1
+                return whole_turns(vector(inv(turns[k, t]) @ turns[k+1, t])[::back])[::back]
             return turns[i, at] @ matrix(through(frames, modes, times, way, -1, self.under_way(frames), struck)) if len(frames) > 1 else turns[0]
         turned, pitch = facing(turns), np.zeros(self.n)
         self.loose[side] = loose[i, at]+(loose[after, at]-loose[i, at])*w
