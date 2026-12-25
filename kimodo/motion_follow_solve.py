@@ -442,10 +442,12 @@ class Shot:
 
     start, end: frames of the take. at: the pictures, in frames from the start, may lie between two frames.
     points: passes x pictures x 33 x 7. outline: pictures x h x w masks or None. hands: pictures x 2 x 21 x 4 or None.
-    steady: pictures x 3 x 3, from each picture to the still one.
+    steady: pictures x 3 x 3, from each picture to the still one. followed: pictures, whether the background was, or None.
+    picture: width and height of the whole picture of the film, corner: where the part of size lies in it, or both None.
     """
 
-    def __init__(self, number, start, end, at, points, size, steady, outline=None, hands=None, notes=()):
+    def __init__(self, number, start, end, at, points, size, steady, outline=None, hands=None, notes=(), *, followed=None, picture=None, corner=None):
+        self.followed, self.picture, self.corner = followed, picture, corner
         self.number, self.start, self.end, self.count = number, start, end, end-start
         self.at, self.size, self.steady, self.notes = np.asarray(at, float), size, steady, list(notes)
         self.points, self.hands = points.copy(), None if hands is None else hands.copy()

@@ -155,6 +155,9 @@ def load(path):
     npz, schema ruyi.motion.readings.v1:
       schema, fps, count          text; frames per second and number of frames that the numbers below count in
       size                        width and height of the picture in pixels
+      picture                     optional: width and height of the whole picture of the film, of which size may be a part
+      crop                        x, y, width, height of that part in the whole picture. Looked at only with picture
+      followed    K               optional: whether the background was followed in each picture. Where not, steady says nothing
       frames      K               the moments of the distinct pictures, rising, may lie between two frames
       cuts        any             first frame of every shot but the first
       points      P x K x 33 x 7  P passes of a pose reader: x, y in pixels (y down), z, visibility 0..1, then the body in metres
@@ -218,8 +221,18 @@ def load(path):
         hands[np.isnan(hands).any((2, 3))] = np.nan
         with np.errstate(invalid="ignore"):
             _require(not (np.abs(hands[..., :2]) > 10*size.max()).any(), say("hands lie far outside of the picture. x and y are pixels"))
+    picture = corner = followed = None
+    if "picture" in data:
+        picture = _numbers(data, "picture", (2,), say)
+        corner = _numbers(data, "crop", (4,), say)[:2] if "crop" in data else np.zeros(2)
+        _require(picture.max() <= 16384 and (corner >= 0).all() and (corner+size <= picture).all(), say("picture has to hold the part that was read, at most 16384 pixels along a side"))
+        picture, corner = tuple(picture.tolist()), tuple(corner.tolist())
+    if "followed" in data:
+        followed = _numbers(data, "followed", (k,), say)
+        _require(np.isin(followed, (0, 1)).all(), say("followed has to say true or false"))
+        followed = followed > .5
     return dict(size=tuple(size.tolist()), count=count, frames=frames*rate, shots=list(zip(edges, edges[1:])), points=points, outline=outline,
-                steady=steady, hands=hands)
+                steady=steady, hands=hands, picture=picture, corner=corner, followed=followed)
 
 
 def about(notes, start, end):
@@ -246,7 +259,7 @@ def cut_out(readings, number, notes=()):
     name = f"Shot {number} (frames {start} to {end-1})"
     _require(len(mine), f"{name} has no picture in the readings. Leave it out with shots")
     shot = Shot(number, start, end, readings["frames"][mine]-start, points, readings["size"], part("steady"), part("outline"), part("hands"),
-                about(notes, start, end))
+                about(notes, start, end), followed=part("followed"), picture=readings["picture"], corner=readings["corner"])
     seen, least = int(shot.there.sum()), min(len(mine), max(3, math.ceil(len(mine)/3)))
     _require(seen >= least, f"{name} shows a person with shoulders and hips in {seen} of its {len(mine)} pictures, at least {least} are needed "
              "(a third of the shot, and three if it has that many). Leave the shot out with shots, or read the video again with --cuts around the part with the person")
@@ -796,8 +809,13 @@ def seconds(shot, first, last):
 
 
 def travel_rows(shot, f):
-    """A camera that moves. The fit takes it as still, so its way becomes a way of the person. A shake is averaged out before. (rows, degrees)"""
+    """A camera that moves. The fit takes it as still, so its way becomes a way of the person. A shake is averaged out before. (rows, degrees),
+    degrees None where the background was lost too often to tell."""
     import numpy as np
+    if shot.followed is not None and (~shot.followed).mean() > limit("background.lost"):
+        lost = np.flatnonzero(~shot.followed)
+        return [dict(kind="camera", frame=_frame(shot, int(lost[0])), startFrame=shot.start, endFrame=shot.end, weight=3.,
+                     text=f"Nobody could see whether the camera of this shot moved, because the background was lost in {len(lost)} of its {len(shot.followed)} pictures.")], None
     way, half = aims(shot, f), min(limit("camera.calm")*30, shot.count/2)/2
     calm = np.stack([way[abs(shot.at-t) <= half+1e-6].mean(0) for t in shot.at])
     calm /= np.linalg.norm(calm, axis=1, keepdims=True)
@@ -869,7 +887,8 @@ def film_rows(shot, camera):
     rows = moving+legs+other
     for row in rows:
         row["shot"] = shot.number
-    return rows, dict(shot=shot.number, cameraDegrees=round(degrees, 1), legsOutsideSeconds={side: round(value, 1) for side, value in long.items()}, otherPersonFrames=frames[:20])
+    camera = dict(cameraDegrees=None, backgroundLost=True) if degrees is None else dict(cameraDegrees=round(degrees, 1))
+    return rows, dict(shot=shot.number, **camera, legsOutsideSeconds={side: round(value, 1) for side, value in long.items()}, otherPersonFrames=frames[:20])
 
 
 def listed(look, newer):

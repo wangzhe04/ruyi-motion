@@ -1131,6 +1131,42 @@ class ContractTests(unittest.TestCase):
         rows, _ = self.told(shot, f, steady=np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in f*np.tan(np.radians(np.linspace(0, 20, 42)))]))
         self.assertEqual([row["kind"] for row in rows], ["camera"])
 
+    def test_a_lost_background_is_told_and_not_taken_for_a_camera_that_rests(self):
+        film, count = Film(*authored(3, [dict(frame=0)]), outline=False, noise=0.), 30
+        film.points, film.frames, film.count = np.tile(film.points[:, :1], (1, count, 1, 1)), np.arange(count), count
+        pan = np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in np.linspace(0, 400, count)])
+        schema = json.loads((Path(plugin.__file__).resolve().parents[1]/"docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))
+        check = Draft202012Validator(schema["oneOf"][0]["properties"]["film"]["properties"]["shots"]["items"])
+        for lost, steady, told in ((None, pan, True), (10, pan, True), (11, pan, None), (11, np.tile(np.eye(3), (count, 1, 1)), None), (0, pan, True)):
+            followed = {} if lost is None else dict(followed=np.arange(count) >= lost)
+            rows, facts = self.told(film, steady=steady, **followed)
+            with self.subTest(lost=lost, pans=told):
+                self.assertEqual([row["kind"] for row in rows], ["camera"])
+                check.validate(facts)
+                if told is None:
+                    self.assertEqual((facts["cameraDegrees"], facts["backgroundLost"]), (None, True))
+                    self.assertEqual(rows[0]["text"], "Nobody could see whether the camera of this shot moved, because the background was lost in 11 of its 30 pictures.")
+                else:
+                    self.assertNotIn("backgroundLost", facts)
+                    self.assertGreater(facts["cameraDegrees"], 2.5)
+        for wrong in (dict(facts, cameraDegrees=None), dict(facts, backgroundLost=True)):
+            with self.assertRaises(ValidationError):
+                check.validate(wrong)
+
+    def test_the_whole_picture_reaches_the_shot(self):
+        film = Film(*authored(8, [dict(frame=0)]), outline=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"a.npz"
+            old = follow.cut_out(follow.load(film.save(path)), 0)
+            self.assertEqual((old.picture, old.corner, old.followed), (None, None, None))
+            whole = [SIZE[0]+100, SIZE[1]+40]
+            new = follow.cut_out(follow.load(film.save(path, picture=np.array(whole), crop=np.array([60, 30, *SIZE]), followed=np.arange(8) > 0)), 0)
+            self.assertEqual((new.picture, new.corner, new.followed.tolist()), (tuple(whole), (60., 30.), [False]+[True]*7))
+            for change, text in ((dict(picture=np.array(SIZE), crop=np.array([1, 0, *SIZE])), "picture has to hold"), (dict(followed=np.ones(7, bool)), "followed has the shape"),
+                                 (dict(followed=np.full(8, 2)), "followed has to say")):
+                with self.assertRaisesRegex(ValueError, text):
+                    follow.load(film.save(path, **change))
+
     def shot_of(self, film, size, steady):
         with tempfile.TemporaryDirectory() as tmp:
             return follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz", size=size, steady=steady)), 0)

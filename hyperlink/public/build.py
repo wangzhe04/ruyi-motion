@@ -16,7 +16,7 @@ from runtime_payload import RUNTIME
 import workbench_motion
 
 VERSION = "2.2.0"
-REFERENCE_WHEEL = "ruyi_motion_reference-0.3.5-py3-none-any.whl"
+REFERENCE_WHEEL = "ruyi_motion_reference-0.3.6-py3-none-any.whl"
 
 
 def copy_zip(out, source, prefix, required, names):

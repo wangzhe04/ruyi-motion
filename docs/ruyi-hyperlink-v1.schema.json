@@ -71,10 +71,14 @@
                 "required": ["shot", "cameraDegrees", "legsOutsideSeconds", "otherPersonFrames"],
                 "properties": {
                   "shot": { "type": "integer", "minimum": 0 },
-                  "cameraDegrees": { "type": "number", "minimum": 0 },
+                  "cameraDegrees": { "type": ["number", "null"], "minimum": 0 },
+                  "backgroundLost": { "const": true },
                   "legsOutsideSeconds": { "type": "object", "properties": { "left": { "type": "number" }, "right": { "type": "number" } } },
                   "otherPersonFrames": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
-                }
+                },
+                "if": { "required": ["backgroundLost"] },
+                "then": { "properties": { "cameraDegrees": { "type": "null" } } },
+                "else": { "properties": { "cameraDegrees": { "type": "number" } } }
               }
             }
           }

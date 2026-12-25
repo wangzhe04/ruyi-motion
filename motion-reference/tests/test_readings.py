@@ -315,6 +315,34 @@ class ReadingsTest(unittest.TestCase):
         still = spots[:, :2]/spots[:, 2:]-moves
         self.assertLess(np.abs(still-np.median(still, 0)).max(), 1.5)
 
+    def test_the_size_of_the_whole_picture_is_kept_beside_the_cut_out_part(self):
+        pictures = [walker(room(1), 20+8*k) for k in range(8)]
+        for crop, part in ((None, (0, 0, W, H)), ((10, 100, 300, 320), (10, 100, 300, 320))):
+            _, data = self.read(pictures, crop=crop)
+            self.assertEqual((data["picture"].tolist(), data["crop"].tolist(), data["size"].tolist()), ([W, H], list(part), list(part[2:])))
+            if hasattr(self, "loaded"):
+                self.assertEqual((self.loaded["picture"], self.loaded["corner"]), ((W, H), part[:2]))
+
+    def test_a_lost_background_is_not_taken_for_a_camera_that_stood_still(self):
+        _, data = self.read([walker(room(1), 20+8*k) for k in range(12)], cuts=[])
+        self.assertEqual((data["followed"].dtype, data["followed"].tolist()), (bool, [True]*12))
+        # A bare wall: nothing to follow from the second picture on.
+        wall = np.full((H, W, 3), 140, np.uint8)
+        _, data = self.read([walker(wall, 20+8*k) for k in range(12)], cuts=[])
+        self.assertEqual(data["followed"].tolist(), [True]+[False]*11)
+        np.testing.assert_array_equal(data["steady"], np.tile(np.eye(3), (12, 1, 1)))
+        # A background that is another one in every picture, in the middle of a shot. The next shot starts afresh.
+        noise = np.random.default_rng(7).integers(0, 255, (6, H, W, 3), np.uint8)
+        _, data = self.read([walker(room(1), 20+8*k) for k in range(6)]+[walker(noise[k], 20+8*(k+6)) for k in range(6)]+[walker(room(2), 20+8*k) for k in range(6)], cuts=[12/30])
+        self.assertEqual(data["followed"].tolist(), [True]*6+[False]*6+[True]*6)
+
+    def test_a_shot_that_is_given_up_was_not_followed(self):
+        far = np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in (0, 0, 2*H)])
+        for ways, expected in ((far, False), (np.tile(np.eye(3), (3, 1, 1)), True)):
+            followed = [True]*3
+            readings.steadied(ways, (W, H), followed)
+            self.assertEqual(followed, [expected]*3)
+
     def test_bad_input_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             for arguments, text in ((["read", tmp+"/no.mp4", "a.npz"], "No such video"), (["read", "a.mp4", "a.npz", "--passes", "best"], "passes are some of"),
