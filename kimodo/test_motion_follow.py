@@ -594,6 +594,56 @@ class NoteTests(unittest.TestCase):
         self.assertEqual(fit.flips(), [])
         np.testing.assert_allclose(fit.q[3:5], fit.q[:2], atol=1e-3)
 
+    def bent(self, frames=12):
+        """The body of the first answer with a bent left arm before the chest, the same in every frame."""
+        fit = copy.copy(self.told)
+        fit.p, fit.root, fit.q = (v[:1].expand(frames, -1).clone() for v in (self.told.p, self.told.root, self.told.q))
+        for name, value in dict(armForward=25., armUp=-35., armTwist=-20., elbow=90., forearmTwist=50., wristBend=0., wristAside=0.).items():
+            fit.q[:, solver.column(name, 0)] = value
+        return fit
+
+    def test_an_upper_arm_that_spins_about_itself_is_told(self):
+        fit, roll, fore = self.bent(), solver.column("armTwist", 0), solver.column("forearmTwist", 0)
+        spins = lambda fit: solver.spins(solver.pose(fit.p, fit.root, fit.q)[0]).detach().abs()  # noqa: E731
+        self.assertLess(float(spins(fit).max()), .01)
+        self.assertEqual(follow.spin_rows(fit), ([], dict(left=0, right=0)))
+        before = solver.pose(fit.p, fit.root, fit.q)[1]
+        fit.q[[4, 6], roll] += 55
+        fit.q[[4, 6], fore] -= 110
+        # Shoulder, elbow and wrist are where they were. Only the arm between them has turned.
+        after = solver.pose(fit.p, fit.root, fit.q)[1]
+        np.testing.assert_allclose(after[:, solver.ARMS[0]], before[:, solver.ARMS[0]], atol=5e-3)
+        self.assertEqual(fit.flips(), [])
+        rows, counts = follow.spin_rows(fit)
+        self.assertEqual([(row["kind"], row["side"], abs(row["degrees"])) for row in rows], [("spin", "left", 55)])
+        self.assertTrue(rows[0]["startFrame"] <= 4 and rows[0]["endFrame"] >= 7)
+        self.assertEqual(counts, dict(left=4, right=0))
+
+    def test_a_spin_at_the_end_of_a_short_shot_stays_in_that_shot(self):
+        fit = self.bent(8)
+        fit.q[6:, solver.column("armTwist", 0)] += 55
+        fit.q[6:, solver.column("forearmTwist", 0)] -= 110
+        (row,), counts = follow.spin_rows(fit)
+        self.assertEqual((row["frame"], row["startFrame"], row["endFrame"], counts["left"]), (6, 0, 8, 1))
+        for count, at in ((2, 1), (7, 3), (11, 0), (30, 20)):
+            mask = np.arange(count) == at
+            np.testing.assert_array_equal(follow.near_any(mask, 5), abs(np.arange(count)-at) <= 5)
+
+    def test_a_throw_and_a_hand_that_is_turned_over_are_no_spin(self):
+        """It turns the upper arm by forty degrees in a frame, and the forearm swings with it."""
+        fit, roll = self.bent(), solver.column("armTwist", 0)
+        fit.q[:, solver.column("forearmTwist", 0)] = 0.
+        fit.q[:, roll] = torch.tensor([-60.]*5+[-20., 20., 50.]+[50.]*4)
+        with torch.no_grad():
+            world, xyz = solver.pose(fit.p, fit.root, fit.q)
+            self.assertGreater(float(xyz[:, solver.ARMS[0][3]].diff(dim=0).norm(dim=-1).max()), .12)
+            self.assertLess(float(solver.spins(world).abs().max()), .5)
+        self.assertEqual(follow.spin_rows(fit), ([], dict(left=0, right=0)))
+        # Nor does a hand that is turned over, whose turn the forearm shares.
+        fit = self.bent()
+        fit.q[:, solver.column("forearmTwist", 0)] = torch.tensor([-60.]*5+[-20., 20., 60.]+[60.]*4)
+        self.assertEqual(follow.spin_rows(fit), ([], dict(left=0, right=0)))
+
     def test_points_sure_and_ignore(self):
         film = copy.deepcopy(self.film)
         spot = film.points[:, :, 15, :2].mean((0, 1))+[70, -90]

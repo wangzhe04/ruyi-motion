@@ -204,7 +204,7 @@ class GeometryTests(KeyTests):
                 with self.subTest(axis=axis, by=by, rule=rule), motion_rules.by(rule):
                     result, _, tracks = self.author(**args)
                     angles = motion_interaction.angles(motion_around.of_request(args, tracks, SK))
-                    worst[rule] = max(float(np.maximum(low-angles[name, "left"], angles[name, "left"]-high).max()) for name in ("wrist", "wristSide") for low, high in [motion_interaction.RANGES[name][2]])
+                    worst[rule] = max(float(np.maximum(low-angles[name, "left"], angles[name, "left"]-high).max()) for name in ("wrist", "wristSide") for low, high in [motion_rules.JOINTS[name]["limit"]])
                     self.assertLess(max(row["maxDriftMetres"] for row in result["keys"]["contacts"]), .004)
                     if rule == motion_rules.NOW:
                         self.assertLess(worst[rule], 0.)
@@ -296,6 +296,87 @@ class GeometryTests(KeyTests):
         self.assertIn("scoreV2", now["interaction"])
         self.assertEqual(now["interaction"]["score"], old["keys"]["interaction"]["score"])
         self.assertGreaterEqual(len(now["clearance"]), len(old["keys"]["clearance"]))
+
+    def test_a_hand_turns_over_calmly_around_a_pose_without_a_palm(self):
+        """Nobody asks for a palm in the pose between. It used to change over halfway between the others, where one of them was still asked for."""
+        at, hand = [.28, 1.15, .38], SK.bone_order_names.index("LeftHand")
+        for middle, end, most in ((10, 60, 16.), (10, 100, 16.), (20, 100, 9.), (30, 60, 9.)):
+            _, _, tracks = self.author(frames=end+1, layers=dict(alive=0), poses=[dict(frame=0, leftHand=dict(position=at, palm=[0, -1, 0])), dict(frame=middle, leftHand=dict(position=at)),
+                                                                                  dict(frame=end, leftHand=dict(position=at, palm=[0, 1, 0]))])
+            with self.subTest(middle=middle, end=end):
+                self.assertLess(rotation_steps(tracks["global_rot_mats"][:, hand:hand+1]).max(), most)
+
+    def test_toes_do_not_snap_when_a_foot_in_a_swing_is_moved_a_little(self):
+        """In this clip the shin folds back until the foot is beyond the vertical, and its toes hang. They went back and forth by 82 degrees in a frame."""
+        import kimodo
+        path = Path(kimodo.__file__).parent/"assets/demo/examples/kimodo-soma-rp/01_single_text_prompt/motion.npz"
+        if not path.is_file():
+            self.skipTest("Kimodo sample clips are not installed")
+        with np.load(path) as clip:
+            world, points = clip["global_rot_mats"].astype(float)[:110], clip["posed_joints"].astype(float)[:110]
+        parents = compose.skeleton(30).joint_parents.tolist()
+        local = np.stack([world[:, j] if p < 0 else world[:, p].swapaxes(-1, -2) @ world[:, j] for j, p in enumerate(parents)], axis=1)
+        np.savez(self.home/"inbox/sample.npz", local_rot_mats=local.astype(np.float32), root_positions=points[:, 0].astype(np.float32))
+        toes = [SK.bone_order_names.index(side+"ToeBase") for side in ("Left", "Right")]
+        turns = {}
+        for name, poses in (("as it is", [dict(frame=54, head=dict(yawDegrees=1))]), ("moved", [dict(frame=54, leftFoot=dict(position=[-.117, .135, 2.225], pitchDegrees=71.1, yawDegrees=-17.9))])):
+            _, _, tracks = self.author(base=dict(source="inbox/sample.npz"), layers=dict(alive=0), poses=poses)
+            turns[name] = [rotation_steps(tracks["global_rot_mats"][:, toe:toe+1]) for toe in toes]
+        self.assertLess(turns["moved"][0].max(), max(turns["as it is"][0].max(), 25.)+10.)
+        np.testing.assert_allclose(turns["moved"][1], turns["as it is"][1], atol=1e-3)            # Nobody mentions the other foot.
+
+    def test_toes_that_the_clip_has_bent_are_not_bent_again(self):
+        toe, foot = (SK.bone_order_names.index(name) for name in ("LeftToeBase", "LeftFoot"))
+        up = lambda tracks, joint: np.degrees(np.arcsin(np.clip(-tracks["global_rot_mats"][:, joint, 1, 2], -1, 1)))  # noqa: E731
+        step = lambda pitch, frame, high=0.: dict(frame=frame, leftFoot=dict(position=[.12, high, 0], pitchDegrees=pitch))  # noqa: E731
+        _, clip, tracks = self.author(frames=90, layers=dict(alive=0), poses=[step(0, 0), step(40, 45), step(0, 89)])
+        np.testing.assert_allclose(up(tracks, toe), 0, atol=.5)                                  # Flat on the floor under a heel that rises and sinks.
+        np.savez(self.home/"inbox/heel.npz", local_rot_mats=clip["local_rot_mats"], root_positions=clip["root_positions"])
+        for pitch in (0, 30, 50):
+            _, _, tracks = self.author(base=dict(source="inbox/heel.npz"), layers=dict(alive=0), poses=[step(pitch, 45)])
+            with self.subTest(pitch=pitch):
+                self.assertAlmostEqual(up(tracks, foot)[45], pitch, delta=1.)
+                np.testing.assert_allclose(up(tracks, toe), 0, atol=1.5)
+        # A pose that is taken from the clip has the toes of the clip.
+        _, _, tracks = self.author(frames=30, layers=dict(alive=0), poses=[dict(frame=f, pose=dict(source="inbox/heel.npz", frame=45)) for f in (0, 29)])
+        self.assertAlmostEqual(up(tracks, foot)[15], 40, delta=1.)
+        np.testing.assert_allclose(up(tracks, toe), 0, atol=1.5)
+        # Toes that hang straight in a swing come down with a foot that is set down flat. They neither curl up nor snap into place.
+        _, clip, _ = self.author(frames=90, layers=dict(alive=0), poses=[step(40, 0, .2), step(40, 89, .2)])
+        local = clip["local_rot_mats"].copy()
+        local[:, toe] = np.eye(3)
+        np.savez(self.home/"inbox/swing.npz", local_rot_mats=local, root_positions=clip["root_positions"])
+        _, _, tracks = self.author(base=dict(source="inbox/swing.npz"), layers=dict(alive=0), poses=[step(0, 45)])
+        self.assertGreater(up(tracks, toe).min(), -1.)
+        self.assertLess((up(tracks, toe)-up(tracks, foot)).max(), 1.)
+        self.assertLess(rotation_steps(tracks["global_rot_mats"][:, toe:toe+1]).max(), 20.)
+        self.assertAlmostEqual(up(tracks, toe)[45], 0, delta=1.)
+        # The legs are solved anew when the hips move. A foot that no pose mentions keeps the toes that the clip has under its raised heel.
+        height, heel = float(clip["root_positions"][0, 1]), dict(source="inbox/heel.npz")
+        lower = lambda frame, **more: dict(frame=frame, pelvis=dict(position=[0, round(height-.03, 3), 0]), **more)  # noqa: E731
+        for name, alive, poses in (("hips", 0, [lower(30), lower(60)]), ("hips and the other foot", 0, [lower(f, rightFoot=dict(position=[-.12, 0, .1])) for f in (30, 60)]),
+                                   ("breath only", 1, [dict(frame=45, head=dict(yawDegrees=20))]), ("a preset", 0, [dict(frame=45, pose=dict(preset="stand"))])):
+            _, _, tracks = self.author(base=heel, layers=dict(alive=alive), poses=poses)
+            with self.subTest(name):
+                np.testing.assert_allclose(up(tracks, toe), 0, atol=1.5)
+        # Toes that hang straight in a pose from a clip never point into the floor when the request, in the same pose or a later one, or a planned walk puts
+        # that foot down flat.
+        swing = lambda frame=0, part=None, **more: dict(frame=frame, pose=dict(source="inbox/swing.npz", frame=10, **(dict(bodyPart=part) if part else {})), **more)  # noqa: E731
+        flat = dict(leftFoot=dict(position=[.12, 0, 0]))
+        for name, more, poses in (("later", dict(frames=60), [swing(), step(0, 30), step(0, 59)]), ("later, legs only", dict(frames=60), [swing(part="lower-body"), step(0, 30), step(0, 59)]),
+                                  ("in the same pose", dict(frames=60), [swing(**flat), swing(59, **flat)]), ("in the same pose, on a clip", dict(base=heel), [swing(40, **flat), swing(50, **flat)]),
+                                  ("between two such poses", dict(base=heel), [swing(20), step(0, 35), swing(50)]), ("soon after", dict(base=heel), [swing(30), step(0, 35), step(0, 60)]),
+                                  # The foot swings in the clip and stands on its ball where the request puts it.
+                                  ("on its ball", dict(base=dict(source="inbox/swing.npz")), [step(50, 45)]), ("on its ball, from a pose", dict(base=heel), [swing(45, leftFoot=step(50, 45)["leftFoot"])])):
+            _, _, tracks = self.author(layers=dict(alive=0), poses=poses, **more)
+            with self.subTest(name):
+                self.assertGreater(tracks["posed_joints"][:, toe+1, 1].min(), -.005)       # Flat toes under a heel that is up by 50 degrees: -.0036.
+                np.testing.assert_allclose(up(tracks, toe)[up(tracks, foot) < 1.], 0, atol=1.5)
+        both = ["left-foot@ground", "right-foot@ground"]
+        result, _, tracks = self.author(frames=100, layers=dict(alive=0), poses=[
+            swing(), dict(frame=20, move="walk", support=both, pelvis=dict(position=[0, .95, .1])), dict(frame=90, support=both, pelvis=dict(position=[0, .95, 1.8]))])
+        self.assertGreater(len(result["keys"]["steps"]), 2)
+        self.assertLess(up(tracks, toe)[35:].max(), 5.)
 
     def test_rotations_take_the_short_way_through_half_a_turn(self):
         _, _, tracks = self.author(frames=31, poses=[
@@ -1475,7 +1556,8 @@ class GeometryTests(KeyTests):
         for key, value in first[1].items():
             self.assertEqual(value.tobytes(), second[1][key].tobytes(), key)
         for result in (first[0], second[0]):
-            result["keys"].pop("pins")
+            for name in ("pins", "fewerPins"):                # Both name the job.
+                result["keys"].pop(name)
         self.assertEqual(first[0], second[0])
 
 
@@ -1687,6 +1769,38 @@ class ContractTests(KeyTests):
         with self.assertRaisesRegex(ValueError, "disagrees"):
             motion_keys.verify(data, dict(poses=far), result)
 
+    def test_a_draft_is_quick_and_never_passes(self):
+        table = dict(name="table", boxMin=[-1, 0, .2], boxMax=[1, .9, 1])
+        poses = [{"frame": 0}, {"frame": 30, "rightHand": {"position": [-.2, 1.1, .4]}, "name": "reaches"}, {"frame": 59}]
+        args = dict(poses=poses, obstacles=[table], layers=dict(alive=.6), draft=True)
+        with patch.object(motion_keys, "overlaps", side_effect=AssertionError("measured")), patch.object(motion_keys, "crowded", side_effect=AssertionError("another round")):
+            job, status = self.run_job(**args)
+        self.assertEqual(status["state"], "done", status)
+        keys = status["result"]["keys"]
+        self.assertEqual((keys["draft"], keys["passed"]), (True, False))
+        self.assertIn("draft", keys["warnings"][0])
+        self.assertFalse({"interaction", "clearance", "pins", "fewerPins"} & keys.keys())
+        self.assertEqual([row["name"] for row in keys["body"] if "name" in row] or ["reaches"], ["reaches"])
+        checks = {c["name"]: c["status"] for c in status["rlink"]["checks"]}
+        self.assertEqual({checks[name] for name in ("effector_targets", "limb_reach", "body_clearance")}, {"not_verified"})
+        Draft202012Validator(json.loads((Path(__file__).resolve().parents[1] / "docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))).validate(status["rlink"])
+        self.assertTrue(link.capabilities()["capabilities"]["draft"])
+        # The same solve as the first one of the take, on the same file layout.
+        data = engine.arrays(job/"motion.npz")
+        whole = dict(plugin.read(job/"request.json")["args"])
+        stepped, _, sourced = motion_keys.walked(whole, None, 60)
+        np.testing.assert_allclose(data["local_rot_mats"][:, 20], solver.solve(stepped, None, 60, sourced)[0][:, 20], atol=1e-6)
+        # Nobody can turn it into a take by hand, and no take into a draft.
+        for change in (dict(passed=True), dict(draft=False), dict(warnings=[]), dict(targets=[dict(passed=True)])):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "[Dd]raft|disagrees|match"):
+                motion_keys.verify(data, whole, dict(keys=dict(keys, **change)))
+        with self.assertRaisesRegex(ValueError, "Draft does not match"):
+            motion_keys.verify(data, {k: v for k, v in whole.items() if k != "draft"}, dict(keys=keys))
+        for extra in ("unreal", "blender", "glb"):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, f"Leave out {extra}"):
+                motion_keys.validate(dict(poses=poses, draft=True, **{extra: True}))
+        motion_keys.validate(dict(poses=poses, draft=False, glb=True))
+
     def test_a_job_without_sources_is_a_native_master(self):
         _, status = self.run_job(poses=[{"frame": 0}, {"frame": 20, "pose": {"preset": "seated"}}], unreal=True)
         self.assertEqual(status["state"], "done", status)
@@ -1711,7 +1825,7 @@ class ContractTests(KeyTests):
         self.assertEqual(keys["warnings"], [])
         self.assertEqual([row["name"] for row in keys["poses"]], [row["name"] for row in example["poses"]])
         # The hand-off in the guide is what the report suggests, apart from the job id and the text.
-        self.assertEqual(hybrid["pins"][0]["frames"], keys["pins"][0]["frames"])
+        self.assertEqual(hybrid["pins"][0]["frames"], keys["fewerPins"][0]["frames"])
         self.assertEqual([row["seconds"] for row in hybrid["segments"]], [row["seconds"] for row in keys["segments"]])
         keys = self.author(**door)[0]["keys"]
         self.assertTrue(keys["passed"], keys["warnings"])

@@ -219,6 +219,10 @@ func new_rig() -> Node3D:
 	var rig := Node3D.new()
 	rig.name = request.asset
 	character.name = "Character"
+	# A scene may have been saved in a pose. What nothing animates has to be as the worker knows it, at rest.
+	var bones := find_bones(character)
+	if bones:
+		bones.reset_bone_poses()
 	rig.add_child(character)
 	character.owner = rig
 	var player := AnimationPlayer.new()
@@ -239,7 +243,7 @@ func load_rig(path: String) -> Node3D:
 	return scene.instantiate() as Node3D if scene else null
 
 
-func build_animation() -> Animation:
+func build_animation(size: float) -> Animation:
 	var animation := Animation.new()
 	animation.length = (request.frames - 1) / 30.0
 	animation.step = 1.0 / 30.0
@@ -252,7 +256,8 @@ func build_animation() -> Animation:
 	var root_track := animation.add_track(Animation.TYPE_POSITION_3D)
 	animation.track_set_path(root_track, NodePath(request.skeleton + ":" + motion.names[int(motion.root)]))
 	for t in int(request.frames):
-		animation.position_track_insert_key(root_track, t / 30.0, vector(motion.origin[t]))
+		# Godot multiplies the places of a track by the motion scale, which an import with a humanoid BoneMap sets to the height of the hips.
+		animation.position_track_insert_key(root_track, t / 30.0, vector(motion.origin[t]) / size)
 	return animation
 
 
@@ -534,7 +539,10 @@ func run() -> Dictionary:
 		if not rig:
 			return {}
 		var library := AnimationLibrary.new()
-		library.add_animation("RuyiMotion", build_animation())
+		var bones := find_bones(rig.get_node("Character"))
+		if not bones or bones.motion_scale <= 0.0:
+			return {}
+		library.add_animation("RuyiMotion", build_animation(bones.motion_scale))
 		rig.get_node("RuyiMotionPlayer").add_animation_library("", library)
 		if not save_rig(rig, output):
 			return {}

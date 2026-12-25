@@ -260,6 +260,11 @@ class FingerTests(unittest.TestCase):
                       ["f_index.01.L", "f_index.02.L", "f_index.03.L", "f_index.03.L_end"], ["IndexFinger1_L", "IndexFinger2_L", "IndexFinger3_L"],
                       ["Bip001 L Finger1", "Bip001 L Finger11", "Bip001 L Finger12", "Bip001 L Finger1Nub"], ["left_index1", "left_index2", "left_index3"]):
             self.assertEqual(lines("lefthand", chain), dict(zip(index, chain)))
+        # The name of the character may contain a finger, a tip or a helper.
+        for space in ("mixamorig:", "Spring:", "Midori:", "Legend:", "Defender:", "Pippa:", "Helper:", "Armature|"):
+            for chain in (["LeftHandIndex1", "LeftHandIndex2", "LeftHandIndex3", "LeftHandIndex4"], ["Bip001 L Finger1", "Bip001 L Finger11", "Bip001 L Finger12", "Bip001 L Finger1Nub"]):
+                chain = [space+name for name in chain]
+                self.assertEqual(lines("lefthand", chain), dict(zip(index, chain)), space)
         little = ["LeftLittleProximal", "LeftLittleIntermediate", "LeftLittleDistal"]
         self.assertEqual(list(lines("lefthand", little)), [n.replace("index", "pinky") for n in index])
         meta = ["index_metacarpal_l", "index_01_l", "index_02_l", "index_03_l"]

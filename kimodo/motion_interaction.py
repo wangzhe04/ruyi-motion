@@ -15,21 +15,27 @@ from scipy.spatial.transform import Rotation
 from motion_around import FPS
 import motion_hits
 import motion_rules
+from motion_rules import FINDINGS, JOINTS
 from motion_solids import kind_of
 
 SCHEMA = "ruyi.motion.interaction.v1"
-CATEGORIES = dict(clearance="body against things", selfClipping="body against itself", grip="hands on things", parts="doors and other moving parts",
-                  effort="weight and force", support="what carries the body", joints="joint ranges", flow="timing and smoothness", eyes="where it looks")
-WEIGHT = dict(error=.35, warning=.15, note=.05)
+CATEGORIES, WEIGHT = motion_rules.SCORE.categories, motion_rules.SCORE.lost
 TOP, REST = 3, 6                               # findings told in full, and in one line
 RAD = 180./math.pi
 
 
-def find(kind, category, severity, frames, peak, text, fix, *, value=None, expected=None, unit=None, part=None, at=None, move=None, weight=1., wide=None, across=None):
-    """One finding. weight orders findings of the same severity. For a picture: at is the place, move the way out, across the way to look along, wide the metres shown."""
-    row = dict(kind=kind, category=category, severity=severity, frames=[int(frames[0]), int(frames[1])], frame=int(peak), text=text, fix=fix)
+def grade(value, limits, mild="warning"):
+    """error from the limit for it on, else the milder one."""
+    return "error" if value > limits.error else mild
+
+
+def find(kind, severity, frames, peak, text, fix, *, value=None, expected=None, unit=None, part=None, at=None, move=None, weight=1., wide=None, across=None):
+    """One finding. Its category and, if they are not given, its unit and what is expected stand in motion_rules.json. weight orders findings of the same severity. For a picture: at is the place, move the way out, across the way to look along, wide the metres shown."""
+    rule = FINDINGS["joint_*" if kind.startswith("joint_") else kind]
+    row = dict(kind=kind, category=rule.category, severity=severity, frames=[int(frames[0]), int(frames[1])], frame=int(peak), text=text, fix=fix)
     if value is not None:
-        row.update(value=round(float(value), 3), expected=expected, unit=unit)
+        usual = rule.get("unit")
+        row.update(value=round(float(value), 3), expected=rule.get("expected") if expected is None and unit in (None, usual) else expected, unit=unit or usual)
     if part:
         row["part"] = part
     row["_"] = dict(weight=float(weight), at=None if at is None else [float(v) for v in at], move=None if move is None else [float(v) for v in move], wide=wide,
@@ -361,21 +367,21 @@ def step_in_words(move):
 
 def clearance(scene, request, rows):
     """Overlaps with things, each with a change that takes the part out."""
-    stage, found = scene.stage, []
+    stage, found, limits = scene.stage, [], FINDINGS["clipping"]
     for row in rows:
         deep, f, part = row["depthMetres"], row["peakFrame"], row["part"]
         long = row["endFrame"]-row["startFrame"]
-        severity = "error" if deep >= .05 or long >= 10 and deep >= .035 or row.get("through") else "warning"
+        severity = "error" if deep >= limits.error or long >= limits.lasting["frames"] and deep >= limits.lasting["error"] or row.get("through") else "warning"
         move = np.array(row["moveMetres"], float)
         text = f"The {row['where']} {'are' if row['where'].endswith(('fingers', 'toes')) else 'is'} {deep*100:.0f} cm inside {row['obstacle']} at frame {f}"+(
             f" (between two frames, gone by {f+1})" if long < 2 and "betweenFrames" in row else f" (frames {row['startFrame']} to {row['endFrame']-1})")+"."
         if row.get("through"):
             text = f"The {row['where']} {'go' if row['where'].endswith('fingers') else 'goes'} right through {row['obstacle']} at frame {f} (frames {row['startFrame']} to {row['endFrame']-1}), {deep*100:.0f} cm past the side where {'they' if row['where'].endswith('fingers') else 'it'} went in."
             if scene.touches or scene.declared:
-                found.append(find("hand_through", "grip", "warning", (row["startFrame"], row["endFrame"]), f, text, "Put the palm on the side of the thing that the hand comes from.", value=deep,
-                                  expected=[0, .02], unit="m", part=part, at=row["at"], move=move, weight=.1, wide=.7))
-        found.append(find("clipping", "clearance", severity, (row["startFrame"], row["endFrame"]), f, text, _way_clear(stage, request, row, move), value=deep,
-                          expected=[0, .02], unit="m", part=part, at=row["at"], move=move, weight=1+10*deep+.02*min(30, long), wide=.7 if "hand" in part else 1.1))
+                found.append(find("hand_through", "warning", (row["startFrame"], row["endFrame"]), f, text, "Put the palm on the side of the thing that the hand comes from.", value=deep,
+                                  part=part, at=row["at"], move=move, weight=.1, wide=.7))
+        found.append(find("clipping", severity, (row["startFrame"], row["endFrame"]), f, text, _way_clear(stage, request, row, move), value=deep,
+                          part=part, at=row["at"], move=move, weight=1+10*deep+.02*min(30, long), wide=.7 if "hand" in part else 1.1))
     return found
 
 
@@ -425,19 +431,16 @@ def _way_clear(stage, request, row, move):
     return more+f", or lead it around {row['obstacle']} with one more pose before."
 
 
-SELF = dict(leg=(.030, .055), trunk=(.030, .060), hand=(.030, .070))      # metres that show as a slip and as a mistake
-
-
 def self_clipping(scene, request, before=None):
     """The skin of one part in another: legs, arms and hands in the trunk, hands in the thighs, also between two frames."""
     import motion_selfclip
     stage, found = scene.stage, []
     for row in motion_selfclip.measure(stage.turned, stage.xyz, stage.size, before=before):
         f, a, b = row["peakFrame"], row["part"], row["other"]
-        slip, wrong = SELF["leg" if a.endswith(("leg", "foot")) and b.endswith(("leg", "foot")) else "hand" if a.endswith("hand") else "trunk"]
-        if row["depthMetres"] < slip*stage.size:
+        limits = FINDINGS["self_clipping"]["legs" if a.endswith(("leg", "foot")) and b.endswith(("leg", "foot")) else "hand" if a.endswith("hand") else "trunk"]
+        if row["depthMetres"] < limits.warning*stage.size:
             continue
-        severity = "error" if row["depthMetres"] >= wrong*stage.size else "warning"
+        severity = "error" if row["depthMetres"] >= limits.error*stage.size else "warning"
         text = f"The {row['where']} {'are' if row['where'].endswith(('fingers', 'toes')) else 'is'} {row['depthMetres']*100:.0f} cm inside the {row['in']} at frame {f} (frames {row['startFrame']} to {row['endFrame']-1})."
         side, _, limb = a.partition("-")
         move = np.array(row["moveMetres"], float)
@@ -451,8 +454,8 @@ def self_clipping(scene, request, before=None):
             fix = f"Turn the elbow out: {side}Hand.swivelDegrees +{min(40, 10+400*row['depthMetres']):.0f} {request.where(f, side+'Hand')}, or move the hand {step_in_words(move*1.3)}."
         else:
             fix = f"Move the {row['where']} {step_in_words(move)} {request.where(f)}, or lean the trunk less there."
-        found.append(find("self_clipping", "selfClipping", severity, (row["startFrame"], row["endFrame"]), f, text, fix, value=row["depthMetres"], expected=[0, slip],
-                          unit="m", part=a, at=row["at"], move=move, weight=1+10*row["depthMetres"], wide=.8))
+        found.append(find("self_clipping", severity, (row["startFrame"], row["endFrame"]), f, text, fix, value=row["depthMetres"], expected=[0, limits.warning],
+                          part=a, at=row["at"], move=move, weight=1+10*row["depthMetres"], wide=.8))
         found[-1]["_"]["into"] = b
     return found+_estimated(stage, found, before)
 
@@ -473,8 +476,8 @@ def _estimated(stage, found, before):
         if part.endswith("leg") and other.split()[-1] in ("thigh", "shin", "foot") or any(
                 row["part"] in (part, f"{side}-foot" if part.endswith("leg") else part) and row["frames"][0]-4 <= f < row["frames"][1]+4 for row in found):
             continue                                   # Legs in a walk have a check of their own.
-        rows.append(find("self_clipping", "selfClipping", "warning", (max(0, f-1), min(stage.n, f+2)), f, text.split(". ")[0]+".",
-                         "Move one of them, turn its elbow or knee with swivelDegrees, or add a pose that goes around.", value=float(deep), expected=[0, .02], unit="m",
+        rows.append(find("self_clipping", "warning", (max(0, f-1), min(stage.n, f+2)), f, text.split(". ")[0]+".",
+                         "Move one of them, turn its elbow or knee with swivelDegrees, or add a pose that goes around.", value=float(deep),
                          part=part, at=stage.joint(side.capitalize()+dict(hand="Hand", leg="Shin").get(part.split("-")[1], "ForeArm"))[f], weight=1+10*float(deep), wide=.8))
         rows[-1]["_"]["into"] = other
     return rows
@@ -516,20 +519,20 @@ def _gap_there(scene, solid, part, f):
 
 def shaves(scene, request, air):
     """A head that passes an edge with a finger's breadth of air. People keep 14 cm, give or take 4, below a car's roof edge."""
-    row = air.get("head")
-    if row is None or not 0 < row["metres"] < .05:
+    row, limits = air.get("head"), FINDINGS["close_shave"]
+    if row is None or not 0 < row["metres"] < limits.note:
         return []
-    f = row["frame"]
-    return [find("close_shave", "clearance", "warning" if row["metres"] < .02 else "note", (f, f+1), f,
-                 f"The head passes {row['to']} with {row['metres']*100:.0f} cm of air at frame {f}. People keep 8 to 14 cm.",
-                 f"Bend {(.08-row['metres'])*100:.0f} cm lower {request.where(f)}: neck first (head.pitchDegrees +10), then spine.leanDegrees +8.", value=row["metres"], expected=[.08, .14],
-                 unit="m", part="head", at=scene.stage.joint("HeadEnd")[f], weight=.9, wide=1.2)]
+    f, (least, most) = row["frame"], limits.expected
+    return [find("close_shave", "warning" if row["metres"] < limits.warning else "note", (f, f+1), f,
+                 f"The head passes {row['to']} with {row['metres']*100:.0f} cm of air at frame {f}. People keep {100*least:.0f} to {100*most:.0f} cm.",
+                 f"Bend {(least-row['metres'])*100:.0f} cm lower {request.where(f)}: neck first (head.pitchDegrees +10), then spine.leanDegrees +8.", value=row["metres"],
+                 part="head", at=scene.stage.joint("HeadEnd")[f], weight=.9, wide=1.2)]
 
 
 # ---------------------------------------------------------------- 1: grips
 
-FIST, OPEN = 105., 55.                         # degrees of curl from which fingers hold something, and below which they do not
-BESIDE = .045                                  # metres from a handle at which a place that the request names is no longer on it
+FIST, OPEN, TIGHT = motion_rules.at("grip.curl").values()                   # degrees of curl
+BESIDE = motion_rules.at("grip.beside")
 
 
 def grips(scene, request):
@@ -561,30 +564,32 @@ def grips(scene, request):
         middle = float(np.median(off))
         # The palm may be a finger's length off when the fingers hook around it.
         hooks = np.median(around) >= 3 and np.median(hand["curl"][a:b]) > OPEN
-        if middle > (.055 if hooks else .035)*size:
+        limits = FINDINGS["grip_beside"]
+        if middle > (limits.hooked if hooks else limits.warning)*size:
             goal = _home(stage, solid, touch, line(palm[mid][None])[0][0])
-            found.append(find("grip_beside", "grip", "error" if middle > .09*size else "warning", (a, b), mid,
+            found.append(find("grip_beside", grade(middle/size, limits), (a, b), mid,
                               f"The {side} palm is {middle*100:.0f} cm beside {name} while the hand is on it (frames {a} to {b-1}).",
-                              f"Put the palm on it: {key}.position {say(goal[0])}{goal[1]}.", value=middle, expected=[0, .03], unit="m", part=side+"-hand", at=at, weight=1+8*middle, wide=.5))
+                              f"Put the palm on it: {key}.position {say(goal[0])}{goal[1]}.", value=middle, part=side+"-hand", at=at, weight=1+8*middle, wide=.5))
         facing = float(np.median(between(way, normal))) if np.median(norm(way)) > .015*size else 0.
         lies = float(np.median(np.minimum(between(axis, fingers), 180-between(axis, fingers))))
         direction = np.median(np.einsum("nij,nj->ni", turn[a:b], axis), axis=0)
         aim = direction*(1. if direction @ np.median(hand["thumb"][a:b], axis=0) >= 0 else -1.)
-        if facing > 75 and middle > .02*size:
-            found.append(find("grip_faces_away", "grip", "error" if facing > 115 else "warning", (a, b), mid,
-                              f"{name} is {'behind' if facing > 115 else 'beside'} the {side} hand: the palm faces {facing:.0f} degrees away from it.",
-                              f"Write {key}.thumb {say(aim)} (along {name}) instead of palm, and the engine finds the palm.", value=facing, expected=[0, 60], unit="degrees",
+        limits = FINDINGS["grip_faces_away"]
+        if facing > limits.warning and middle > limits.off*size:
+            found.append(find("grip_faces_away", grade(facing, limits), (a, b), mid,
+                              f"{name} is {'behind' if facing > limits.error else 'beside'} the {side} hand: the palm faces {facing:.0f} degrees away from it.",
+                              f"Write {key}.thumb {say(aim)} (along {name}) instead of palm, and the engine finds the palm.", value=facing,
                               part=side+"-hand", at=at, weight=1+facing/90, wide=.5))
-        elif lies < 40:
-            found.append(find("grip_along", "grip", "warning", (a, b), mid,
+        elif lies < FINDINGS["grip_along"].warning:
+            found.append(find("grip_along", "warning", (a, b), mid,
                               f"{name} runs along the fingers of the {side} hand ({lies:.0f} degrees between them), so they cannot close around it. In a grip it lies across them.",
-                              f"Write {key}.thumb {say(aim)}: the thumb side of a fist points along the handle.", value=lies, expected=[50, 90], unit="degrees", part=side+"-hand",
+                              f"Write {key}.thumb {say(aim)}: the thumb side of a fist points along the handle.", value=lies, part=side+"-hand",
                               at=at, weight=1.2, wide=.5))
         curl = float(np.median(hand["curl"][a:b]))
-        if curl < OPEN and np.median(around) < 3 and b-a >= 6 and (moves or solid.kind in ("handle", "wheel")):
-            found.append(find("grip_open", "grip", "warning" if moves else "note", (a, b), mid,
-                              f"The fingers of the {side} hand stay open on {name} (bent {curl:.0f} degrees in all, a grip has {FIST:.0f} to 220).",
-                              f"Write {key}.fingers \"grip\" in the poses from frame {a} to {b-1}, and \"open\" 5 frames before.", value=curl, expected=[FIST, 220], unit="degrees",
+        if curl < OPEN and np.median(around) < 3 and b-a >= FINDINGS["grip_open"].frames and (moves or solid.kind in ("handle", "wheel")):
+            found.append(find("grip_open", "warning" if moves else "note", (a, b), mid,
+                              f"The fingers of the {side} hand stay open on {name} (bent {curl:.0f} degrees in all, a grip has {FIST:.0f} to {TIGHT:.0f}).",
+                              f"Write {key}.fingers \"grip\" in the poses from frame {a} to {b-1}, and \"open\" 5 frames before.", value=curl,
                               part=side+"-hand", at=at, weight=1.1 if moves else .8, wide=.5))
         found += _arrival(scene, request, touch, line, thick)
         found += _slip(scene, request, touch, palm)
@@ -596,10 +601,10 @@ def nameless(scene, request):
     rows = []
     for side, thing, a, b in scene.declared:
         solids = [s for s in scene.stage.placed.solids if s.carrier == thing and thing is not None and solid_to_hand(s)]
-        if b-a < 6 or not solids or any(t["side"] == side and t["thing"] == thing and t["start"] < b and a < t["end"] for t in scene.touches):
+        if b-a < FINDINGS["unknown_handle"].frames or not solids or any(t["side"] == side and t["thing"] == thing and t["start"] < b and a < t["end"] for t in scene.touches):
             continue
         spot = scene.hands[side]["palm"][(a+b)//2]
-        rows.append(find("unknown_handle", "grip", "note", (a, b), (a+b)//2, f"The {side} hand holds something of {thing} in frames {a} to {b-1} that is not described, so its grip is not checked.",
+        rows.append(find("unknown_handle", "note", (a, b), (a+b)//2, f"The {side} hand holds something of {thing} in frames {a} to {b-1} that is not described, so its grip is not checked.",
                          f"Add what it holds as an obstacle: {{name: handle, shape: capsule, from, to, radius: .012, kind: handle, object: {thing}}} around {say(spot)}.",
                          part=side+"-hand", at=spot, weight=.6, wide=.6))
     return rows[:2]
@@ -639,12 +644,12 @@ def _press(scene, request, touch):
     f = int(fast[len(fast)//2])
     push = float(np.median(between(speed[fast], hand["normal"][fast])))
     around = np.median(hand["curl"][fast])
-    if push < 80 or around > OPEN+15:
+    if push < FINDINGS["open_hand_pulls"].warning or around > OPEN+15:
         return []
-    return [find("open_hand_pulls", "grip", "warning", (a, b), f,
+    return [find("open_hand_pulls", "warning", (a, b), f,
                  f"The {side} hand moves {touch['thing']} with open fingers and the palm {push:.0f} degrees away from the way it goes: nothing holds it.",
                  f"To pull, hold something: {side}Hand on a handle or around the edge with fingers \"grip\". To push, turn the palm to the way it goes, thumb up.",
-                 value=push, expected=[0, 60], unit="degrees", part=side+"-hand", at=hand["palm"][f], weight=1.1, wide=.6)]
+                 value=push, part=side+"-hand", at=hand["palm"][f], weight=1.1, wide=.6)]
 
 
 def _laid(scene, request, touch):
@@ -659,20 +664,21 @@ def _laid(scene, request, touch):
     looks = between(-out, np.einsum("nji,nj->ni", turn, hand["normal"][a:b]))
     mid = a+int(np.argsort(looks)[len(looks)//2])
     away, off, at = float(np.median(looks)), float(np.median(gap)), hand["palm"][mid]
-    if away > 55:
+    limits = FINDINGS["palm_off_surface"]
+    if away > limits.warning:
         facing = stage.turn("Hips")[mid][:, 2]
         yaw = math.atan2(facing[0], facing[2])
         to = turn[mid-a] @ -out[mid-a]
         to = np.array([math.cos(yaw)*to[0]-math.sin(yaw)*to[2], to[1], math.sin(yaw)*to[0]+math.cos(yaw)*to[2]])
         k = int(np.abs(to).argmax())
         word = ("outward" if (to[0] > 0) == (side == "left") else "inward", "up" if to[1] > 0 else "down", "forward" if to[2] > 0 else "backward")[k]
-        return [find("palm_off_surface", "grip", "error" if away > 115 else "warning", (a, b), mid,
+        return [find("palm_off_surface", grade(away, limits), (a, b), mid,
                      f"The open {side} hand is put on {solid.name}, but its palm looks {away:.0f} degrees past it (frames {a} to {b-1}).",
-                     f"Turn the palm to the surface: {key}.palm \"{word}\" and no thumb, with the elbow lower than the hand.", value=away, expected=[0, 40], unit="degrees",
+                     f"Turn the palm to the surface: {key}.palm \"{word}\" and no thumb, with the elbow lower than the hand.", value=away,
                      part=side+"-hand", at=at, weight=1+away/90, wide=.5)]
-    if off > .035*stage.size:
-        return [find("palm_beside_surface", "grip", "warning", (a, b), mid, f"The open {side} hand is put on {solid.name}, but its palm stays {off*100:.0f} cm in front of it (frames {a} to {b-1}).",
-                     f"Move {key} by {step_in_words(turn[mid-a] @ (-out[mid-a]/max(1e-9, norm(out[mid-a]))*off))} there.", value=off, expected=[0, .03], unit="m", part=side+"-hand", at=at, weight=1+8*off, wide=.5)]
+    if off > FINDINGS["palm_beside_surface"].warning*stage.size:
+        return [find("palm_beside_surface", "warning", (a, b), mid, f"The open {side} hand is put on {solid.name}, but its palm stays {off*100:.0f} cm in front of it (frames {a} to {b-1}).",
+                     f"Move {key} by {step_in_words(turn[mid-a] @ (-out[mid-a]/max(1e-9, norm(out[mid-a]))*off))} there.", value=off, part=side+"-hand", at=at, weight=1+8*off, wide=.5)]
     return []
 
 
@@ -703,19 +709,21 @@ def _arrival(scene, request, touch, line, thick):
     if len(before) and a >= 8:
         f = max(0, a-20)+int(before[-1])
         come = float(hand["curl"][max(0, f-1):f+1].min())
-        if come > .8*held:
-            found.append(find("arrives_closed", "grip", "warning" if kind_of(solid) in ("handle", "wheel") else "note", (max(0, f-3), a+1), f,
+        limits = FINDINGS["arrives_closed"]
+        if come > limits.warning*held:
+            found.append(find("arrives_closed", "warning" if kind_of(solid) in ("handle", "wheel") else "note", (max(0, f-3), a+1), f,
                               f"The {side} hand comes to {solid.name} as a closed fist ({come:.0f} degrees of curl at frame {f}, still a hand's breadth away), so the handle passes through the fingers.",
-                              f"Write {key}.fingers \"open\" {request.where(max(0, f-2), key)} and \"grip\" at frame {a+1}.", value=come, expected=[0, .6*held], unit="degrees",
+                              f"Write {key}.fingers \"open\" {request.where(max(0, f-2), key)} and \"grip\" at frame {a+1}.", value=come, expected=[0, limits.expected*held],
                               part=side+"-hand", at=hand["palm"][f], weight=1., wide=.5))
     after = np.flatnonzero(apart[b:b+20])
     if len(after):
         f = b+int(after[0])
         go = float(hand["curl"][f:f+2].min())
-        if go > .85*held:
-            found.append(find("leaves_closed", "grip", "note", (b-1, f+1), f,
+        limits = FINDINGS["leaves_closed"]
+        if go > limits.note*held:
+            found.append(find("leaves_closed", "note", (b-1, f+1), f,
                               f"The {side} hand leaves {solid.name} at frame {b} and is a hand's breadth away at frame {f} with its fingers still closed.",
-                              f"Open it first: {key}.fingers \"open\" {request.where(b, key)}, and move the hand away 2 to 4 frames later.", value=go, expected=[0, .7*held], unit="degrees",
+                              f"Open it first: {key}.fingers \"open\" {request.where(b, key)}, and move the hand away 2 to 4 frames later.", value=go, expected=[0, limits.expected*held],
                               part=side+"-hand", at=hand["palm"][f], weight=.9, wide=.5))
     return found
 
@@ -726,20 +734,18 @@ def _slip(scene, request, touch, palm):
     if b-a < 6 or not _said(scene, touch):
         return []
     way = norm(palm[a+2:b-2]-np.median(palm[a+2:b-2], axis=0)) if b-a > 8 else np.zeros(1)
-    if way.max() < .045*scene.stage.size:
+    if way.max() < FINDINGS["grip_slides"].warning*scene.stage.size:
         return []
     f = a+2+int(way.argmax())
-    return [find("grip_slides", "grip", "warning", (a, b), f, f"The {side} hand slides {way.max()*100:.0f} cm along {solid.name} while it holds it.",
-                 f"Give it one place there in all poses from frame {a} to {b-1}, or a contact with object, or open the hand before it moves on.", value=way.max(), expected=[0, .03], unit="m",
+    return [find("grip_slides", "warning", (a, b), f, f"The {side} hand slides {way.max()*100:.0f} cm along {solid.name} while it holds it.",
+                 f"Give it one place there in all poses from frame {a} to {b-1}, or a contact with object, or open the hand before it moves on.", value=way.max(),
                  part=side+"-hand", at=scene.hands[side]["palm"][f], wide=.5)]
 
 
 # ---------------------------------------------------------------- 3: doors, drawers and other moving parts
 
-# Metres per second at the free edge: a gain without a hand, the hardest that a door may hit its latch, the fastest that a person moves one. Car doors
-# are shut with 1.0 to 1.2 m/s, need 0.75 to latch, and a slam has 1.4 (published closing tests).
-ALONE, SLAM, RUSH = .12, 2., 2.7
-BRAKE = .45                                    # what a free part may lose in one frame, m/s: friction takes a tenth of that
+# Car doors are shut with 1.0 to 1.2 m/s at the free edge, need 0.75 to latch, and a slam has 1.4 (published closing tests).
+JUMPS, ALONE, BRAKES, STOPS, FAST = (FINDINGS[kind] for kind in ("part_jumps", "moves_alone", "brakes_alone", "stops_dead", "part_too_fast"))
 
 
 def parts(scene, request):
@@ -767,52 +773,52 @@ def parts(scene, request):
         spins = turning.max() > 5
         unit = lambda f: f"{turning[f]:.0f} degrees/s" if spins else f"{speed[f]:.2f} m/s"  # noqa: B023,E731
         driven = _springs(row, stage)
-        jumps = [f for f in range(len(speed)) if speed[f] > 2.4 and max(speed[f-1] if f else 0., speed[f+1] if f+1 < len(speed) else 0.) < .25*speed[f]]
+        jumps = [f for f in range(len(speed)) if speed[f] > JUMPS.error and max(speed[f-1] if f else 0., speed[f+1] if f+1 < len(speed) else 0.) < .25*speed[f]]
         for f in jumps:
-            found.append(find("part_jumps", "parts", "error", (f, f+2), f, f"{name} jumps by {turning[f]/FPS:.0f} degrees ({speed[f]/FPS:.2f} m at its edge) between frames {f} and {f+1}.",
+            found.append(find("part_jumps", "error", (f, f+2), f, f"{name} jumps by {turning[f]/FPS:.0f} degrees ({speed[f]/FPS:.2f} m at its edge) between frames {f} and {f+1}.",
                               f"At a join both clips have to show {name} alike: end the first clip or start the second where it stands the same, or key it in the second from where the first one leaves it.",
-                              value=speed[f]/FPS, expected=[0, .1], unit="m", part=name, at=track[f], weight=2+speed[f]/10, wide=2.2))
+                              value=speed[f]/FPS, part=name, at=track[f], weight=2+speed[f]/10, wide=2.2))
             speed[f] = turning[f] = 0.
         for a, b in runs(~held & (speed > .05), 1):
             # Two frames of doubt at both ends, where a hand comes and goes.
             gain = speed[a:b]-np.minimum.accumulate(np.r_[speed[max(0, a-1)] if a else 0., speed[a:b]])[:-1]
             k = a+int(gain.argmax())
-            if gain.max() > ALONE and not driven:
+            if gain.max() > ALONE.note and not driven:
                 start = a+int(np.argmin(speed[a:k+1]))
                 still = speed[max(0, a-1)] < .05 and a > 0 or speed[a] < .05
-                severity = "error" if gain.max() > .4 or still else "warning" if gain.max() > .25 or k-a > 3 else "note"      # A hand lets go within a frame or two.
+                severity = "error" if gain.max() > ALONE.error or still else "warning" if gain.max() > ALONE.warning or k-a > 3 else "note"      # A hand lets go within a frame or two.
                 far = min(float(solid.distance(scene.local(solid, hand["palm"]))[a:b+1].min()) for solid in solids for hand in scene.hands.values()) if solids else 1.
                 if far < .22 and not any(thing == name for _, thing, _, _ in scene.declared) and not stage.poses:
                     severity = "note"                  # Perhaps it has a handle that nobody described.
-                found.append(find("moves_alone", "parts", severity, (a, b+1), k,
+                found.append(find("moves_alone", severity, (a, b+1), k,
                                   f"{name} {'starts to move' if still else 'speeds up'} by itself: from {unit(start)} at frame {start} to {unit(k)} at frame {k}, and nothing holds or pushes it in "
                                   f"frames {a} to {b} (the nearest palm is {max(0., far)*100:.0f} cm away).",
                                   f"Hold it with a hand while it gains speed (contacts with object {name}, or hand poses in its space over frames {max(0, start-2)} to {k+2}), or let its keys only lose speed "
-                                  "after the hand has let go.", value=gain.max(), expected=[0, .1], unit="m/s", part=name, at=track[k], weight=1.5+gain.max(), wide=2.2))
+                                  "after the hand has let go.", value=gain.max(), part=name, at=track[k], weight=1.5+gain.max(), wide=2.2))
         for f in range(1, len(speed)):
             # It loses nearly all in one frame. Shut in its latch that is what doors do, if they do not come too fast.
-            if speed[f-1]-speed[f] > BRAKE and speed[f] >= .12*speed[f-1] and not near[max(0, f-1):f+2].any() and not driven:
-                found.append(find("brakes_alone", "parts", "warning", (f-1, f+2), f,
+            if speed[f-1]-speed[f] > BRAKES.warning and speed[f] >= .12*speed[f-1] and not near[max(0, f-1):f+2].any() and not driven:
+                found.append(find("brakes_alone", "warning", (f-1, f+2), f,
                                   f"{name} brakes by itself at frame {f}: from {unit(f-1)} to {unit(f)} in one frame with nothing on it. Friction slows a door evenly, by about 1 degree/s in a frame.",
-                                  f"Let its keys run on evenly after the hand has let go, over 10 to 20 frames, or keep the hand on it.", value=speed[f-1]-speed[f], expected=[0, .1], unit="m/s",
+                                  f"Let its keys run on evenly after the hand has let go, over 10 to 20 frames, or keep the hand on it.", value=speed[f-1]-speed[f],
                                   part=name, at=track[f], weight=1.+speed[f-1]-speed[f], wide=2.2))
-            if speed[f-1] > .5 and speed[f] < .12*speed[f-1]:
+            if speed[f-1] > STOPS.warning and speed[f] < .12*speed[f-1]:
                 shut = angle[f] < 1.5 and norm(track[f]-track[0]) < .03
-                if shut and speed[f-1] <= SLAM:
+                if shut and speed[f-1] <= STOPS.latch.warning:
                     continue
-                if near[f] and not shut and speed[f-1] < .9:
+                if near[f] and not shut and speed[f-1] < STOPS.held:
                     continue
-                found.append(find("stops_dead", "parts", "warning" if speed[f-1] < 1.6 or shut else "error", (f-1, f+1), f,
+                found.append(find("stops_dead", "warning" if speed[f-1] < STOPS.error or shut else "error", (f-1, f+1), f,
                                   f"{name} stops dead at frame {f}{' in its latch' if shut else ''}: from {unit(f-1)} ({speed[f-1]:.1f} m/s at its edge) to nothing in one frame.",
                                   f"Doors are shut with 1.0 to 1.2 m/s at the edge, 1.6 is a slam: its last key later, about {int(math.ceil((speed[f-1]/1.2-1)*8))} frames more for the way." if shut else
                                   f"Let it run out over 4 to 8 frames: a last key at frame {f+6} with ease smooth, or a small swing back from its stop.", value=speed[f-1],
-                                  expected=[.8, 1.6] if shut else [0, .5], unit="m/s", part=name, at=track[f], weight=1+.4*speed[f-1], wide=2.2))
-        if speed.max() > RUSH:
+                                  expected=STOPS.latch.expected if shut else STOPS.expected, part=name, at=track[f], weight=1+.4*speed[f-1], wide=2.2))
+        if speed.max() > FAST.warning:
             f = int(speed.argmax())
             a, b = next((a, b) for a, b in runs(speed > .6*speed.max()) if a <= f < b)
-            found.append(find("part_too_fast", "parts", "error" if speed.max() > 1.5*RUSH else "warning", (a, b), f,
+            found.append(find("part_too_fast", grade(speed.max(), FAST), (a, b), f,
                               f"The edge of {name} goes {speed.max():.1f} m/s at frame {f} ({unit(f)}). People open and close such a part with 0.6 to 2 m/s.",
-                              f"Give the way {speed.max()/1.8:.1f} times as many frames, and the arm and body with it.", value=speed.max(), expected=[.4, 2.], unit="m/s", part=name, at=track[f],
+                              f"Give the way {speed.max()/1.8:.1f} times as many frames, and the arm and body with it.", value=speed.max(), part=name, at=track[f],
                               weight=1+.3*speed.max(), wide=2.2))
         found += _hand_and_part(scene, request, name, speed, solids)
         if name in stage.measured:
@@ -820,13 +826,10 @@ def parts(scene, request):
             found = [row_ for row_ in found if row_.get("part") != name or row_["kind"] == "part_jumps"]
             for flag in stage.measured[name].get("flags", ()):
                 f = int(np.clip(stage.measured[name].get("peakFrame", 0), 0, len(track)-1))
-                found.append(find("mechanism", "parts", "warning", (0, stage.n), f, f"{name} {flag}", f"See result.keys.parts for {name}.", part=name, at=track[f], weight=1.3, wide=2.2))
+                found.append(find("mechanism", "warning", (0, stage.n), f, f"{name} {flag}", f"See result.keys.parts for {name}.", part=name, at=track[f], weight=1.3, wide=2.2))
         elif not driven:
             found += _force(scene, row, solids, spin, at, home)
     return found
-
-
-PULL, HAND_PACE = 150., 2.4                    # newtons that a standing person gives a door in passing, metres per second of a hand that leads one
 
 
 def _mass(row, solids):
@@ -863,18 +866,20 @@ def _force(scene, row, solids, spin, at, home):
         with_it = np.sign(pace[a:b])*gain[a:b] > 0
         newton = np.where(with_it, np.abs(gain[a:b])*load/lever, 0.)
         k = int(newton.argmax())
-        if newton[k] > PULL:
+        limits = FINDINGS["too_heavy"]
+        if newton[k] > limits.warning:
             more = math.sqrt(newton[k]/100.)
-            found.append(find("too_heavy", "effort", "error" if newton[k] > 2.5*PULL else "warning", (a, b), a+k,
+            found.append(find("too_heavy", grade(newton[k], limits), (a, b), a+k,
                               f"The {side} hand would have to give {newton[k]:.0f} N at frame {a+k} to bring {name} (about {mass:.0f} kg) up to speed. A person gives 40 to 120.",
-                              f"Give the way {more:.1f} times as many frames, or a softer start: ease accelerate over the first 6 to 10 frames of the move.", value=newton[k], expected=[20, PULL],
-                              unit="N", part=side+"-hand", at=palm[a+k], weight=1+newton[k]/300, wide=1.8))
+                              f"Give the way {more:.1f} times as many frames, or a softer start: ease accelerate over the first 6 to 10 frames of the move.", value=newton[k],
+                              part=side+"-hand", at=palm[a+k], weight=1+newton[k]/300, wide=1.8))
         quick = rate(palm)[a:b]
         k = int(quick.argmax())
-        if quick[k] > HAND_PACE*stage.size:
-            found.append(find("hand_flies", "parts", "error" if quick[k] > 1.6*HAND_PACE*stage.size else "warning", (a, b), a+k,
+        limits = FINDINGS["hand_flies"]
+        if quick[k] > limits.warning*stage.size:
+            found.append(find("hand_flies", grade(quick[k]/stage.size, limits), (a, b), a+k,
                               f"The {side} hand goes {quick[k]:.1f} m/s with {name} at frame {a+k}. Leading a door it does about 1, in a hurry 1.6.",
-                              f"Let {name} take {quick[k]/1.4:.1f} times as long there, or let go earlier and let it run on.", value=quick[k], expected=[.3, 1.6], unit="m/s", part=side+"-hand",
+                              f"Let {name} take {quick[k]/1.4:.1f} times as long there, or let go earlier and let it run on.", value=quick[k], part=side+"-hand",
                               at=palm[a+k], weight=1+.3*quick[k], wide=1.6))
     return found
 
@@ -933,11 +938,11 @@ def _hand_and_part(scene, request, name, speed, solids):
         mine = [t for t in scene.touches if t["thing"] == name and t["start"] <= a+2 and t["end"] > a]
         # A flat hand pushes as soon as it is there. What is pulled has to be held first.
         mine = [t for t in mine if t["start"] > a or np.median(scene.hands[t["side"]]["curl"][t["start"]:t["end"]]) > OPEN]
-        if mine and (wait := a-min(t["start"] for t in mine)) < 2:
+        if mine and (wait := a-min(t["start"] for t in mine)) < FINDINGS["no_grip_first"].frames:
             t = mine[0]
-            found.append(find("no_grip_first", "grip", "warning", (max(0, a-3), a+3), a,
+            found.append(find("no_grip_first", "warning", (max(0, a-3), a+3), a,
                               f"{name} moves at frame {a}, {'in the same frame in which' if wait <= 0 else 'one frame after'} the {t['side']} hand gets there. Fingers close first, then the arm pulls.",
-                              f"Let the hand arrive 3 to 6 frames earlier, or start the move of {name} at frame {a+4}.", value=wait/FPS, expected=[.1, .3], unit="s", part=t["side"]+"-hand",
+                              f"Let the hand arrive 3 to 6 frames earlier, or start the move of {name} at frame {a+4}.", value=wait/FPS, part=t["side"]+"-hand",
                               at=scene.hands[t["side"]]["palm"][a], weight=1., wide=.7))
     for side, thing, a, b in scene.declared:
         if thing != name or b-a < 3:
@@ -945,10 +950,11 @@ def _hand_and_part(scene, request, name, speed, solids):
         points = np.concatenate([scene.hands[side][k] if scene.hands[side][k].ndim == 3 else scene.hands[side][k][:, None] for k in ("palm", "tips", "knuckles", "mids")], axis=1)
         gap = np.min([solid.distance(scene.local(solid, points)).min(axis=1) for solid in solids], axis=0) if solids else np.zeros(stage.n)
         k = a+int(gap[a:b-2 if b-a > 5 else b].argmax())          # In the last frames the thing may run on.
-        if gap[k] > .06*stage.size and speed[min(k, len(speed)-1)] > .1:
-            found.append(find("hand_left_behind", "grip", "error" if gap[k] > .12*stage.size else "warning", (a, b), k,
+        limits = FINDINGS["hand_left_behind"]
+        if gap[k] > limits.warning*stage.size and speed[min(k, len(speed)-1)] > .1:
+            found.append(find("hand_left_behind", grade(gap[k]/stage.size, limits), (a, b), k,
                               f"{name} runs away from the {side} hand that should hold it: {gap[k]*100:.0f} cm between them at frame {k}.",
-                              f"Bring the body along (pelvis towards the hand, one step), slow {name} down there, or let go earlier than frame {k}.", value=gap[k], expected=[0, .03], unit="m",
+                              f"Bring the body along (pelvis towards the hand, one step), slow {name} down there, or let go earlier than frame {k}.", value=gap[k],
                               part=side+"-hand", at=scene.hands[side]["palm"][k], weight=1.2+5*gap[k], wide=.8))
     return found
 
@@ -971,17 +977,18 @@ def effort(scene, request):
         lo, hi = max(0, going[0]-8), min(stage.n, going[-1]+4)
         moved = max(np.ptp(hips[lo:hi, [0, 2]], axis=0).max(), np.ptp(chest[lo:hi, [0, 2]], axis=0).max())/stage.size
         twist = float(np.ptp(np.unwrap(np.arctan2(stage.turn("Chest")[lo:hi, 0, 2], stage.turn("Chest")[lo:hi, 2, 2])))*RAD)
-        if moved < .03 and twist < 5:
+        limits = FINDINGS["arm_alone"]
+        if moved < limits.warning and twist < limits.turned:
             f = int(going[len(going)//2])
-            found.append(find("arm_alone", "effort", "warning", (int(going[0]), int(going[-1])+1), f,
+            found.append(find("arm_alone", "warning", (int(going[0]), int(going[-1])+1), f,
                               f"The {side} arm alone moves {touch['thing']}: chest and hips stay within {moved*100:.0f} cm and {twist:.0f} degrees. A door is pulled with the weight of the body.",
                               f"Shift the pelvis 4 to 10 cm with the pull and turn the spine 8 to 15 degrees (spine.twistDegrees) {request.where(f)}, starting 3 frames before the door.",
-                              value=moved, expected=[.04, .3], unit="m", part="torso", at=chest[f], weight=1.1, wide=1.8))
+                              value=moved, part="torso", at=chest[f], weight=1.1, wide=1.8))
         planted = np.stack([row["on"].any(axis=1) for row in scene.feet().values()]).any(axis=0) | scene.carried()[1]
-        loose = runs(~planted[lo:hi], 4)
+        loose = runs(~planted[lo:hi], FINDINGS["no_brace"].frames)
         if loose:
             f = lo+loose[0][0]
-            found.append(find("no_brace", "effort", "warning", (lo+loose[0][0], lo+loose[0][1]), f, f"No foot stands while the {side} hand moves {touch['thing']}. Nothing holds against the pull.",
+            found.append(find("no_brace", "warning", (lo+loose[0][0], lo+loose[0][1]), f, f"No foot stands while the {side} hand moves {touch['thing']}. Nothing holds against the pull.",
                               f"Plant a foot {request.where(f)} (support left-foot or right-foot in the poses around it) and step before or after the pull.", part="feet", at=hips[f], weight=1., wide=1.8))
     return found+_rising(scene, request)
 
@@ -1006,28 +1013,30 @@ def _rising(scene, request):
             feet = [row["points"][f, k, [0, 2]] for row in scene.feet().values() for k in (0, 1) if row["on"][f].any()]
             hand = [t for t in scene.touches if t["start"] <= f+2 and t["end"] > f-2]
             if not feet:
-                found.append(find("rises_without_feet", "effort", "error", (max(0, f-4), f+4), f, f"The hips leave the seat at frame {f} and no foot stands on the ground.",
+                found.append(find("rises_without_feet", "error", (max(0, f-4), f+4), f, f"The hips leave the seat at frame {f} and no foot stands on the ground.",
                                   f"Set a foot flat under the knee before frame {f-6} (support left-foot or right-foot) and rise after that.", part="feet", at=hips[f], weight=2., wide=1.8))
             else:
                 # Who swings up brings some speed along.
                 lead = scene.com[f, [0, 2]]+drift[f]*math.sqrt(max(.3, scene.com[f, 1]-stage.ground)/9.81)*.6
                 away = _outside(lead, feet)/stage.size
-                most = .12+.12*bool(hand)
+                limits = FINDINGS["rises_behind_feet"]
+                most = limits.withHand if hand else limits.warning
                 if away > most:
                     lean = _lean(stage, f)
-                    found.append(find("rises_behind_feet", "effort", "error" if away > most+.12 else "warning", (max(0, f-6), f+4), f,
+                    found.append(find("rises_behind_feet", "error" if away > most+limits.beyond else "warning", (max(0, f-6), f+4), f,
                                       f"The weight is {away*100:.0f} cm away from the feet when the hips leave the seat at frame {f}{' (a hand helps)' if hand else ''}. It rises as if lifted.",
                                       f"Lean forward before that: spine.leanDegrees {min(55, lean+15+100*(away-most)):.0f} instead of {lean:.0f} at frame {max(0, f-3)}, or set the feet {(away-most)+.05:.2f} m nearer to the seat.",
-                                      value=away, expected=[0, most], unit="m", part="torso", at=hips[f], weight=1.4+3*(away-most), wide=1.9))
+                                      value=away, expected=[0, most], part="torso", at=hips[f], weight=1.4+3*(away-most), wide=1.9))
         down = hips[max(0, a-15), 1]-hips[a, 1] if a > 4 else 0.
         if down > .15*stage.size:
             fall = float(-sink[max(0, a-3):a+2].min())
-            if fall > .85:
+            limits = FINDINGS["drops_on_seat"]
+            if fall > limits.warning:
                 f = max(0, a-3)+int(sink[max(0, a-3):a+2].argmin())
-                found.append(find("drops_on_seat", "effort", "error" if fall > 1.5 else "warning", (max(0, a-6), a+3), f,
+                found.append(find("drops_on_seat", grade(fall, limits), (max(0, a-6), a+3), f,
                                   f"The hips hit the seat at {fall:.1f} m/s at frame {a}. The legs let a body down with 0.3 to 0.7.",
                                   f"Give the way down {max(3, round((fall/.6-1)*10))} more frames and slow it at the end: a pose with the pelvis 5 cm above the seat 5 frames before it touches.",
-                                  value=fall, expected=[.2, .8], unit="m/s", part="torso", at=hips[a], weight=1.1+.5*fall, wide=1.8))
+                                  value=fall, part="torso", at=hips[a], weight=1.1+.5*fall, wide=1.8))
     return found
 
 
@@ -1063,7 +1072,7 @@ def support(scene, request):
     # A foot that slides over the floor carries too, though it should not slide.
     empty = np.array([not row for row in spots]) & (np.min([row["gap"].min(axis=1) for row in scene.feet().values()], axis=0) > .04*stage.size)
     args, height = stage.args or {}, scene.com[:, 1]/stage.size
-    for a, b in runs(empty, 6):
+    for a, b in runs(empty, FINDINGS["floats"].warning):
         if any(row["startFrame"] <= a+3 and b-3 <= row["endFrame"] for row in args.get("ballistic", ())):
             continue
         t = np.arange(a, b)/FPS
@@ -1073,34 +1082,30 @@ def support(scene, request):
         f = (a+b)//2
         if not stage.obstacles and np.median(rate(stage.joint("Hips"))[a:b]) < .6:
             # Nobody said what stands around it. A body that rests in the air sits or lies on something.
-            found.append(find("unknown_support", "support", "note", (a, b), f, f"The body rests on something that nobody described in frames {a} to {b-1}, so seat, balance and clipping are not checked.",
+            found.append(find("unknown_support", "note", (a, b), f, f"The body rests on something that nobody described in frames {a} to {b-1}, so seat, balance and clipping are not checked.",
                               "Give the thing as an obstacle (motion_analyze: interaction.scene.obstacles) and the poses support, for example [\"pelvis@seat\"].", part="torso",
                               at=stage.joint("Hips")[f], weight=.5, wide=2.))
             continue
         low = min(float(row["gap"][f].min()) for row in scene.feet().values())
-        found.append(find("floats", "support", "error" if b-a >= 12 else "warning", (a, b), f, f"Nothing carries the body in frames {a} to {b-1}: the lower foot is {low*100:.0f} cm above anything it could stand on, "
+        found.append(find("floats", "error" if b-a >= FINDINGS["floats"].error else "warning", (a, b), f, f"Nothing carries the body in frames {a} to {b-1}: the lower foot is {low*100:.0f} cm above anything it could stand on, "
                           "and the body does not fall.", f"Keep a foot on the ground or the pelvis on its seat there: raise or lower the pelvis {request.where(f)}, or name the flight in ballistic.",
-                          value=(b-a)/FPS, expected=[0, .1], unit="s", part="feet", at=stage.joint("Hips")[f], weight=1.5+(b-a)/30, wide=2.2))
+                          value=(b-a)/FPS, part="feet", at=stage.joint("Hips")[f], weight=1.5+(b-a)/30, wide=2.2))
     ground = scene.com[:, [0, 2]]
     drift = np.gradient(ground, axis=0)*FPS if stage.n > 1 else np.zeros_like(ground)
     smooth = np.stack([np.convolve(np.pad(drift[:, k], 2, mode="edge"), np.ones(5)/5, "valid") for k in (0, 1)], axis=1)
     lead = ground+smooth*np.sqrt(np.maximum(scene.com[:, 1]-stage.ground, .3)/9.81)[:, None]
     away = np.array([_outside(lead[f], spots[f]) if spots[f] else 0. for f in range(stage.n)])/stage.size
-    slow = norm(smooth)/stage.size < .35
-    for a, b in runs((away > .1) & slow, 8, 2):
+    slow, limits = norm(smooth)/stage.size < .35, FINDINGS["off_balance"]
+    for a, b in runs((away > limits.warning) & slow, limits.frames, 2):
         f = a+int(away[a:b].argmax())
         nearest = np.mean(spots[f], axis=0)-ground[f]
         move = nearest/max(np.linalg.norm(nearest), 1e-9)*(away[f]-.02)*stage.size
         known = stage.obstacles or stage.args
-        found.append(find("off_balance", "support", "note" if not known else "error" if away[f] > .22 and b-a > 12 else "warning", (a, b), f,
+        found.append(find("off_balance", "note" if not known else "error" if away[f] > limits.error and b-a > limits.errorFrames else "warning", (a, b), f,
                           f"The weight hangs {away[f]*100:.0f} cm outside everything that carries the body in frames {a} to {b-1}, and it neither falls nor steps.",
-                          f"Shift the pelvis {step_in_words([move[0], 0., move[1]])} {request.where(f)}, set a foot under it, or let a hand hold on.", value=away[f], expected=[0, .08], unit="m",
+                          f"Shift the pelvis {step_in_words([move[0], 0., move[1]])} {request.where(f)}, set a foot under it, or let a hand hold on.", value=away[f],
                           part="torso", at=stage.joint("Hips")[f], weight=1+4*away[f], wide=2.))
     return found
-
-
-# Metres that a foot may slide before it is a mistake that nobody overlooks. What counts as sliding at all says motion_join.
-SLIDES = .15
 
 
 def feet(scene, request):
@@ -1114,7 +1119,7 @@ def feet(scene, request):
         return found                                           # The floor would run under a walk on the spot.
     rests, floor = join.stances(small), join.lowest(small)
     for k, side in enumerate(("left", "right")):
-        # On everything that moves as that thing sees it, and on the ground: on a cart or a lift a foot goes along, and only its own way counts.
+        # On everything that moves as that thing sees it, on every platform, and on the ground: on a cart or a lift a foot goes along, and only its own way counts.
         things, rows = _under(scene, side), []
         for on, track in things:
             if (rest := join.standing(track[on])) is not None:
@@ -1126,15 +1131,20 @@ def feet(scene, request):
                 rows.append((a, b, min([way, *own]), small[:, k], rests[k]))
         for a, b, way, track, rest in rows:
             slid, way, f, key = (a, b) in [row[:2] for row in join.slides(track, rest)], way*stage.size, (a+b)//2, side+"Foot"
+            # The foot of somebody who sits carries nothing. People shift it a centimetre or two over the floor, and drag it for a short way.
+            sits = motion_rules.rule() >= 3 and scene.carried()[1][a:b+1].mean() > .8
+            if sits and way < motion_rules.at("feet.seated")*stage.size:
+                continue
             if slid:
                 kind, text = "foot_slide", f"The {side} foot slides {way*100:.0f} cm while it is down (frames {a} to {b})."
                 one, other = request.where(a, key), request.where(b, key)
                 fix = (f"{key} is still down {one}, and it moves: lift it there by 5 cm (position, second number), or leave it where it stood." if one == other else
                        f"Keep {key}.position the same {one} and {other}, or lift it on the way: one more pose half way with the foot 5 cm up.")
             else:
-                kind, text = "foot_skate", f"The {side} foot stands, and stands {way*100:.0f} cm farther on {(b-a)/FPS:.1f} s later without being lifted (frames {a} to {b})."
+                kind, text = "foot_skate", f"The {side} foot stands, and stands {way*100:.0f} cm farther on {(b-a)/FPS:.1f} s later {'and was hardly' if sits else 'without being'} lifted (frames {a} to {b})."
                 fix = f"Make it a step: one more pose near frame {f} with {key} 6 to 10 cm up, or leave the foot where it stood."
-            found.append(find(kind, "support", "error" if way > SLIDES*stage.size else "warning", (a, b+1), f, text, fix, value=way, expected=[0, join.SLIDE], unit="m",
+            severity = ("warning" if slid and way > FINDINGS[kind].error*stage.size else "note") if sits else grade(way/stage.size, FINDINGS[kind])
+            found.append(find(kind, severity, (a, b+1), f, text, fix, value=way,
                               part=side+"-foot", at=stage.joint(side.capitalize()+"ToeBase")[f], weight=1+6*way, wide=1.4))
     return found
 
@@ -1147,10 +1157,16 @@ def _own_way(on, track, a, b):
 
 
 def _under(scene, side):
-    """Everything that moves and that this foot is on: the frames, and its ankle and toe as the thing sees them, for a body of the reference size.
-    A contact says so, a place in the space of the thing, or a solid of it under the sole. What passes beside the foot does not carry it."""
+    """Everything that moves or stands higher than the ground and that this foot is on: the frames, and its ankle and toe as the thing sees them, for a body
+    of the reference size. A contact says so, a place in the space of the thing, or a solid of it under the sole. What passes beside the foot does not
+    carry it."""
     stage, key, rows = scene.stage, side+"Foot", []
     points = np.stack([stage.joint(side.capitalize()+name) for name in ("Foot", "ToeBase")], axis=1)
+
+    def carries(solid):
+        sole, near = scene.feet()[side]["points"], .035*stage.size
+        gap, above = (solid.distance(scene.local(solid, sole+[0., up, 0.])) for up in (0., near))
+        return ((gap < near) & (above-gap > near/2)).any(axis=1)
     for name, (spin, at) in stage.moving.items():
         on = np.zeros(stage.n, bool)
         for c in stage.contacts:
@@ -1162,37 +1178,20 @@ def _under(scene, side):
                 on[row["frame"]:after["frame"]+1 if after else stage.n] = True
         for solid in stage.placed.solids:
             if solid.carrier == name and not solid.ghost:
-                sole, near = scene.feet()[side]["points"], .035*stage.size
-                gap, above = (solid.distance(scene.local(solid, sole+[0., up, 0.])) for up in (0., near))
-                on |= ((gap < near) & (above-gap > near/2)).any(axis=1)
+                on |= carries(solid)
         if on.any():
             rows.append((on, np.einsum("nji,nkj->nki", spin, points-at[:, None])/stage.size))
+    if motion_rules.rule() >= 3:
+        for solid in stage.placed.solids:
+            # What a foot stands on is measured by the lowest place where it ever stood. Up here it needs a rest of its own.
+            if solid.carrier not in stage.moving and not solid.ghost and solid.bounds[1][1] > stage.ground+.05*stage.size and (on := carries(solid)).any():
+                rows.append((on, points/stage.size))
     return rows
 
 
 # ---------------------------------------------------------------- 6: joints
 
-# Region: what it measures, degrees at which it gets uncomfortable (low, high), at which people cannot (low, high).
-RANGES = {
-    "wrist": (("bent to the palm", "bent back"), (-50, 55), (-72, 85)),
-    "wristSide": (("bent to the thumb", "bent to the little finger"), (-35, 25), (-50, 40)),
-    "forearm": (("turned about itself",)*2, (-80, 80), (-100, 100)),
-    "elbow": (("bent", "bent the wrong way"), (-1, 142), (-6, 155)),
-    "shoulderUp": (("raised from the side of the trunk",)*2, (0, 135), (0, 172)),
-    "shoulderBack": (("behind the trunk",)*2, (0, 48), (0, 68)),
-    "shoulderAcross": (("across the chest",)*2, (0, 50), (0, 68)),
-    "knee": (("bent", "bent the wrong way"), (-1, 145), (-6, 160)),
-    "hipBend": (("bent forward", "stretched back"), (-30, 128), (-45, 150)),
-    "hipSide": (("spread", "crossed"), (-30, 48), (-42, 65)),
-    "ankle": (("bent up", "stretched"), (-52, 32), (-70, 45)),
-    "foot": (("turned about the shin",)*2, (-38, 38), (-55, 55)),
-    "neckTurn": (("turned from the chest",)*2, (-68, 68), (-88, 88)),
-    "neckNod": (("nodded forward", "bent back"), (-48, 48), (-68, 65)),
-    "neckTilt": (("tilted",)*2, (-38, 38), (-52, 52)),
-    "spineBend": (("bent forward from the pelvis", "bent back"), (-22, 62), (-38, 85)),
-    "spineSide": (("bent to the side",)*2, (-30, 30), (-45, 45)),
-    "spineTurn": (("turned from the pelvis",)*2, (-42, 42), (-58, 58)),
-}
+BEYOND = FINDINGS["joint_*"]
 _FIXES = {
     "wrist": "Turn the whole hand, not the wrist: move the elbow with {side}Hand.swivelDegrees, or write thumb and let the engine find the wrist {where}.",
     "wristSide": "Raise or lower the elbow with {side}Hand.swivelDegrees {where}, so that the forearm runs on into the hand.",
@@ -1202,6 +1201,7 @@ _FIXES = {
     "shoulderBack": "Turn the trunk to the hand {where}: spine.twistDegrees or pelvis.yawDegrees by 20 towards the {side}.",
     "shoulderAcross": "Turn the trunk to the hand {where}: spine.twistDegrees or pelvis.yawDegrees by 20 away from the {side}, or use the other hand.",
     "knee": "Raise the pelvis or set the {side} foot farther from it {where}.",
+    "kneeTurn": "Turn the {side} foot the way its knee points (yawDegrees), or the knee with {side}Foot.swivelDegrees {where}. In a copied or generated clip key this foot with the clip as base.",
     "hipBend": "Lean the trunk less or set the {side} foot lower or farther away {where}.",
     "hipSide": "Bring the feet nearer together or turn the pelvis to the {side} foot {where}.",
     "ankle": "Raise the {side} heel (pitchDegrees +) or set the foot farther forward {where}.",
@@ -1213,11 +1213,11 @@ _FIXES = {
     "spineSide": "Shift the pelvis sideways instead {where}.",
     "spineTurn": "Turn the pelvis or step round {where}: pelvis.yawDegrees 15 to 25 farther.",
 }
-_NAMES = dict(wrist="wrist", wristSide="wrist", forearm="forearm", elbow="elbow", shoulderUp="arm", shoulderBack="arm", shoulderAcross="arm", knee="knee",
+_NAMES = dict(wrist="wrist", wristSide="wrist", forearm="forearm", elbow="elbow", shoulderUp="arm", shoulderBack="arm", shoulderAcross="arm", knee="knee", kneeTurn="knee",
               hipBend="hip", hipSide="hip", ankle="ankle", foot="foot", neckTurn="head", neckNod="head", neckTilt="head", spineBend="back", spineSide="back", spineTurn="back")
 
 
-_AT = dict(wrist="Hand", wristSide="Hand", forearm="ForeArm", elbow="ForeArm", shoulderUp="Arm", shoulderBack="Arm", shoulderAcross="Arm", knee="Shin", hipBend="Leg",
+_AT = dict(wrist="Hand", wristSide="Hand", forearm="ForeArm", elbow="ForeArm", shoulderUp="Arm", shoulderBack="Arm", shoulderAcross="Arm", knee="Shin", kneeTurn="Shin", hipBend="Leg",
            hipSide="Leg", ankle="Foot", foot="Foot")
 
 
@@ -1246,6 +1246,7 @@ def angles(stage):
             whole = lambda v: v-360*np.round(np.median(v)/360)  # noqa: E731
             result["forearm", side] = whole(roll("ForeArm", "Hand")+roll("Hand", "Hand"))
             result["foot", side] = whole(roll("Foot", "Foot"))
+            result["kneeTurn", side] = sign*whole(roll("Shin", "Foot"))
         result["elbow", side] = _direction(at["ForeArm"]-at["Arm"], arm)
         result["knee", side] = _direction(at["Shin"]-at["Leg"], at["Foot"]-at["Shin"])
         up = np.einsum("nji,nj->ni", chest, at["ForeArm"]-at["Arm"])
@@ -1299,31 +1300,32 @@ def joints(scene, request):
     """Where a joint goes farther than people can, or stays where nobody keeps it."""
     stage, found = scene.stage, []
     for (key, side), track in angles(stage).items():
-        what, easy, limit = RANGES[key]
+        if JOINTS[key].get("since", 1) > motion_rules.rule():
+            continue
+        easy, limit = JOINTS[key]["easy"], JOINTS[key]["limit"]
         beyond = np.maximum(limit[0]-track, track-limit[1])
         strained = np.maximum(easy[0]-track, track-easy[1])
-        for mask, over, severity, least in ((beyond > 2, beyond, "warning", 3), (strained > 0, strained, "note", 36)):
+        for mask, over, severity, least in ((beyond > BEYOND.warning.beyond, beyond, "warning", BEYOND.warning.frames), (strained > 0, strained, "note", BEYOND.note.frames)):
             for a, b in runs(mask, least, 2):
                 f = a+int(over[a:b].argmax())
-                if severity == "note" and (beyond[a:b] > 2).sum() >= 3:
+                if severity == "note" and (beyond[a:b] > BEYOND.warning.beyond).sum() >= BEYOND.warning.frames:
                     continue
                 name = f"{side} {_NAMES[key]}".strip()
-                hard = severity == "warning" and over[f] > 18 and b-a >= 5
-                text = (f"The {name} is {what[int(track[f] < 0)]} by {abs(track[f]):.0f} degrees at frame {f} "+
+                hard = severity == "warning" and over[f] > BEYOND.error.beyond and b-a >= BEYOND.error.frames
+                text = (f"The {name} is {JOINTS[key]['low' if track[f] < 0 else 'high']} by {abs(track[f]):.0f} degrees at frame {f} "+
                         (f"(frames {a} to {b-1}), people reach about {abs(limit[1] if track[f] > limit[1] else limit[0])}." if severity == "warning" else
                          f"and stays beyond {abs(easy[1] if track[f] > easy[1] else easy[0])} for {(b-a)/FPS:.1f} s. That is a strain."))
                 fix = _FIXES[key].format(side=side, where=request.where(f), closer="farther from" if track[f] > 90 else "nearer to")
                 spot = stage.joint(side.capitalize()+_AT[key] if key in _AT else "Head" if key.startswith("neck") else "Spine2")[f]
-                found.append(find("joint_"+key, "joints", "error" if hard else severity, (a, b), f, text, fix, value=track[f], expected=list(limit if severity == "warning" else easy),
-                                  unit="degrees", part=f"{side}-{_NAMES[key]}" if side else _NAMES[key], at=spot, weight=1+over[f]/25+(b-a)/120, wide=.9,
+                found.append(find("joint_"+key, "error" if hard else severity, (a, b), f, text, fix, value=track[f], expected=list(limit if severity == "warning" else easy),
+                                  part=f"{side}-{_NAMES[key]}" if side else _NAMES[key], at=spot, weight=1+over[f]/25+(b-a)/120, wide=.9,
                                   across=_plane(stage, key, side, f)))
     return found
 
 
 # ---------------------------------------------------------------- 4: flow
 
-_SEVERE = dict(single_frame_pop="error", pose_jump="error", limb_snap="warning", moves_in_lockstep="warning", constant_speed_move="note", ruler_straight_path="note", mirrored_arms="warning",
-               dead_hold="warning", stop_and_go="warning")
+_TOLD = {"single_frame_pop", "pose_jump", *(kind for kind, row in FINDINGS.items() if "severity" in row)}
 _TRY = dict(moves_in_lockstep="Let the hips lead by 2 to 4 frames, then chest, then arms: move the pelvis key earlier, or offsets [{part: spine, frames: 2}, {part: head, frames: 3}].",
             dead_hold="Set layers.breath and layers.settle, and give the pelvis a shift of 1 to 2 cm during the hold.",
             single_frame_pop="Look at the poses on both sides of it: a key too much, or an elbow or knee that flips (write the same swivelDegrees in both).",
@@ -1332,7 +1334,6 @@ _TRY = dict(moves_in_lockstep="Let the hips lead by 2 to 4 frames, then chest, t
             constant_speed_move="Leave ease linear out there, or add a pose near the end so that it slows into its place.",
             ruler_straight_path="Add one pose half way with the hand 2 to 4 cm off the line.",
             mirrored_arms="Let one hand lead by 3 to 5 frames and give the elbows different heights.")
-WHIP = 25.                                     # degrees that an arm may flick in the last frames of a blow
 _WORDS = dict(moves_in_lockstep="{n} joints start, peak and arrive within {value:.0f} ms of each other. It reads as one pose turning into the next.",
               mirrored_arms="Both arms do the same thing at the same time ({value:.0%} of the movement).")
 
@@ -1350,20 +1351,20 @@ def flow(scene, request):
     blows = motion_hits.rows(dict(poses=request.poses))
     for note in notes:
         kind = note["kind"]
-        if kind not in _SEVERE:
+        if kind not in _TOLD:
             continue                                   # Joints, legs and balance have checks of their own here.
         a, c = note["frames"]
         part = (note.get("parts") or [""])[0]
-        if (kind == "pose_jump" or kind == "single_frame_pop" and note["value"] < WHIP) and part.endswith("arm") and any(
+        if (kind == "pose_jump" or kind == "single_frame_pop" and note["value"] < FINDINGS["single_frame_pop"].inBlow) and part.endswith("arm") and any(
                 a < h["frame"]+h["pause"]+3 and c > h["frame"]-3 for h in blows):
             continue                                   # A blow that was asked for ends in one frame, and the wrist swings about a palm that turns so fast.
         busy = sum(max(0, min(c, e)-max(a, s)) for s, e in both+holds) > .4*(c-a)
         if kind in ("mirrored_arms", "constant_speed_move", "ruler_straight_path") and busy:
             continue                                   # What a hand holds or stands on gives it its way.
         f = min(stage.n-1, (a+c)//2)
-        severity = _SEVERE[kind]
-        if kind in ("single_frame_pop", "pose_jump") and note["value"] < (20 if part.endswith("leg") else 14):
-            severity = "warning" if note["value"] > 8 else "note"      # A heel strike turns a knee by 9 degrees and back.
+        severity, limits = FINDINGS[kind].get("severity", "error"), FINDINGS["single_frame_pop"]
+        if kind in ("single_frame_pop", "pose_jump") and note["value"] < (limits.errorLeg if part.endswith("leg") else limits.error):
+            severity = "warning" if note["value"] > limits.warning else "note"      # A heel strike turns a knee by 9 degrees and back.
         side, _, limb = part.partition("-")
         joint = side.capitalize()+spots[limb] if limb in spots else dict(head="Head", torso="Chest").get(part, "Hips")
         words = _WORDS.get(kind, note["why"]).format(n="Many", value=note["value"]) if kind in _WORDS else note["why"]
@@ -1371,20 +1372,65 @@ def flow(scene, request):
             words = f"The {part.replace('-', ' ')} {'flicks out and back' if kind == 'single_frame_pop' else 'jumps'} by {note['value']:.0f} degrees in one frame at {a+1}."
         elif kind != "stop_and_go":
             words += f" Frames {a} to {c-1}."
-        found.append(find(kind, "flow", severity, (a, c), a+1 if "pop" in kind or "jump" in kind else f, words, _TRY.get(kind, note["try"]), value=note["value"], unit=note["unit"],
+        found.append(find(kind, severity, (a, c), a+1 if "pop" in kind or "jump" in kind else f, words, _TRY.get(kind, note["try"]), value=note["value"], unit=note["unit"],
                           part=part or None, at=stage.joint(joint)[f], weight=.6+note["_rank"]/12, wide=1.8))
     leaps = _leaps(scene, request, blows)
     # A hand that is somewhere else in the next frame says it better than the joint that took it there.
     found = [row for row in found if row["kind"] != "pose_jump" or not any(
         leap["part"] in (row.get("part"), str(row.get("part")).replace("arm", "hand").replace("leg", "foot")) and row["frames"][0] < leap["frames"][1]+2 and leap["frames"][0] < row["frames"][1]+2 for leap in leaps)]
-    return leaps+found+_frozen(scene, request)+_folded(scene, request)+_one_frame(scene, request)
+    return leaps+found+_spinning(stage, blows, found)+_frozen(scene, request)+_folded(scene, request)+_one_frame(scene, request)
+
+
+def _alone(stage, bone, end, trunk):
+    """Degrees that a bone turns about itself from each frame to the next, against the trunk, as far as the bone after it does not come along. In a throw the
+    forearm swings with the upper arm, and a hand that is turned goes with the forearm: nothing of that is left here."""
+    tip, rest = stage.names.index(end), stage.sk.neutral_joints.numpy().astype(float)
+    along = rest[tip]-rest[stage.sk.joint_parents.tolist()[tip]]
+    along /= np.linalg.norm(along)
+    against = lambda a, b: np.einsum("nji,njk->nik", a, b)  # noqa: E731
+
+    def about(turns):
+        q = Rotation.from_matrix(turns).as_quat()
+        return (np.degrees(2*np.arctan2(q[:, :3] @ along, q[:, 3]))+180) % 360-180
+    own, bend = against(stage.turn(trunk), stage.turn(bone)), against(stage.turn(bone), stage.turn(end))
+    step = against(own[:-1], own[1:])
+    turned, carried = about(step), about(step @ bend[1:] @ bend[:-1].swapaxes(1, 2))
+    way = np.sign(turned)
+    return way*np.clip(way*(turned-carried), 0., np.abs(turned))
+
+
+def _spinning(stage, blows, told):
+    """A bone that turns about itself and back, alone. Its joints stay where they are, so whatever compares places sees nothing, and a skin flickers."""
+    limits, found = FINDINGS["bone_spins"], []
+    if motion_rules.rule() < limits.since or stage.local is None:
+        return found
+    for side in ("left", "right"):
+        for words, bone, next_, end, part, trunk in (("upper arm", "Arm", "forearm", "ForeArm", "arm", "Chest"), ("forearm", "ForeArm", "hand", "Hand", "arm", "Chest"),
+                                                     ("thigh", "Leg", "shin", "Shin", "leg", "Hips"), ("shin", "Shin", "foot", "Foot", "leg", "Hips")):
+            cap = side.capitalize()
+            turned = _alone(stage, cap+bone, cap+end, trunk)          # turned[f] is from frame f to f+1
+            # What is told already is not told twice, and does not hide the frames around it.
+            for a, b in [(int(h["frame"])-3, int(h["frame"]+h["pause"])+3) for h in blows]+[
+                    (row["frames"][0]-1, row["frames"][1]+1) for row in told if row["kind"] in ("single_frame_pop", "pose_jump") and row.get("part") == f"{side}-{part}"]:
+                turned[max(0, a):max(0, b)] = 0.
+            for a, b in runs(np.abs(turned) > limits.warning, 1, limits.window):
+                way, count = turned[a:b], int((np.abs(turned[a:b]) > limits.warning).sum())
+                if way.max() < limits.warning or way.min() > -limits.warning:
+                    continue                                       # It goes on in one direction.
+                f = a+int(np.abs(way).argmax())
+                key = side+("Hand" if part == "arm" else "Foot")
+                found.append(find("bone_spins", "error" if abs(turned[f]) > limits.error or count >= limits.frames else "warning", (a, b+1), f+1,
+                                  f"The {side} {words} turns about itself by {abs(turned[f]):.0f} degrees from frame {f} to {f+1} and back again, {count} times over {limits.warning} degrees in frames {a} to {b}. "
+                                  f"The {next_} does not come along, so every joint stays in its place and only a skin shows it.",
+                                  f"Write the same {key}.swivelDegrees in the poses around it. In a copied or generated clip key {key} over these frames with the clip as base.",
+                                  value=abs(turned[f]), part=f"{side}-{part}", at=stage.joint(cap+end)[f], weight=1.+abs(turned[f])/45, wide=1.))
+    return found
 
 
 # Metres in one frame, for a body of the reference size: one frame or two out of calm, which is less than this share of it in the two frames on each side.
-JUMP, CALM = .08, .4
-# The same for a dash from rest to rest in so few frames. A blow, a kick or a somersault runs up to its peak or runs out after it, a hand on its way to
-# a thing takes 8 to 20 frames.
-DASH, RUSHED, STILL = .15, 5, .12
+# Then the same for a dash from rest to rest in so few frames. A blow, a kick or a somersault runs up to its peak or runs out after it, a hand on its way
+# to a thing takes 8 to 20 frames.
+JUMP, CALM, DASH, RUSHED, STILL = (FINDINGS["pose_jump"][k] for k in ("error", "calm", "dash", "rushed", "still"))
 
 
 def _leaps(scene, request, blows):
@@ -1450,8 +1496,8 @@ def _leap(stage, request, part, field, track, steps, a, b):
     if left is not None and taken is not None and taken-left < 24:
         fix += f" The contact before ends at frame {left} and the next one begins at {taken}: end the first earlier or begin the next later."
     calm = float(np.r_[steps[max(0, a-2):a], steps[b:b+2]].max())
-    return find("pose_jump", "flow", "error", (a, b+1), a+1, f"The {name} travels {100*metres:.0f} cm in {many}, from frame {a} to {b} ({steps[a:b].max()*FPS:.1f} m/s), and at most {100*calm:.0f} cm in a frame "
-                "before and after. It looks like a cut.", fix, value=100*metres, expected=[0, round(100*JUMP*stage.size)], unit="cm", part=part, at=track[b], weight=1.4+metres, wide=1.8)
+    return find("pose_jump", "error", (a, b+1), a+1, f"The {name} travels {100*metres:.0f} cm in {many}, from frame {a} to {b} ({steps[a:b].max()*FPS:.1f} m/s), and at most {100*calm:.0f} cm in a frame "
+                "before and after. It looks like a cut.", fix, value=100*metres, expected=[0, round(100*JUMP*stage.size)], part=part, at=track[b], weight=1.4+metres, wide=1.8)
 
 
 
@@ -1483,7 +1529,7 @@ def _frozen(scene, request):
             side = part.split("-")[0]
             for a, b in [(t["start"], t["end"]) for t in scene.touches if t["side"] == side]+[(a, b) for _, joint, a, b, _ in stage.holds() if joint == side+"-hand"]:
                 busy[a:b] = True
-        for a, b in runs((pace[part] < 2.) & ~busy, 24, 1):
+        for a, b in runs((pace[part] < 2.) & ~busy, FINDINGS["frozen_part"].note, 1):
             if np.median(rest[a:b]) < 25 or (rest[a:b] > 40).mean() < .35:
                 continue
             f = (a+b)//2
@@ -1491,8 +1537,8 @@ def _frozen(scene, request):
             fix = dict(head="Give the head something to look at: head.lookAt on the next thing 6 to 10 frames before the hand goes there, and layers.breath.",
                        torso="Let the trunk take part: spine.leanDegrees and twistDegrees 5 to 12 in the poses there, 2 to 4 frames after the pelvis.").get(
                 part, f"Let the {words} hang and live: {_hangs(part, stage)} Only a hand that does something gets a target, in front of the body.")
-            found.append(find("frozen_part", "flow", "warning" if b-a >= 45 else "note", (a, b+1), f,
-                              f"The {words} stays stiff for {(b-a)/FPS:.1f} s (frames {a} to {b}) while the rest of the body moves.", fix, value=(b-a)/FPS, expected=[0, .7], unit="s", part=part,
+            found.append(find("frozen_part", "warning" if b-a >= FINDINGS["frozen_part"].warning else "note", (a, b+1), f,
+                              f"The {words} stays stiff for {(b-a)/FPS:.1f} s (frames {a} to {b}) while the rest of the body moves.", fix, value=(b-a)/FPS, part=part,
                               at=stage.joint(dict(head="Head", torso="Chest").get(part, part.split("-")[0].capitalize()+"ForeArm"))[f], weight=.8+(b-a)/90, wide=1.8))
     return found
 
@@ -1527,14 +1573,14 @@ def _folded(scene, request):
     turn = np.degrees(np.arccos(np.clip((np.einsum("nij,nij->n", chest[:-1], chest[1:])-1)/2, -1., 1.)))*FPS
     for side, other in (("left", "right"), ("right", "left")):
         takes = [t["start"] for t in scene.touches if t["side"] == side]+[a for _, joint, a, _, _ in stage.holds() if joint == side+"-hand"]
-        for a, b in runs(masks[side], 22, 6):
+        for a, b in runs(masks[side], FINDINGS["arm_behind"].warning, 6):
             if turn[max(0, a-12):b].max() > 250 or any(b-4 <= f <= b+15 for f in takes):
                 continue                                       # It balances a throw or a blow, or it is on its way to something behind the body.
             if masks[other][a:b].mean() > .5 or np.median(ahead[side][a:b]) > .04:
                 continue                                       # Both hands behind the back are meant, and a hand kept ready in front of the hip looks like it.
             f = a+int(np.argmin(np.einsum("nji,nj->ni", chest[a:b], stage.joint(side.capitalize()+"ForeArm")[a:b]-stage.joint("Chest")[a:b])[:, 2]))
-            found.append(find("arm_behind", "flow", "warning", (a, b), f, f"The {side} arm has nothing to do and stays bent behind the trunk for {(b-a)/FPS:.1f} s (frames {a} to {b-1}), like a hand on the hip.",
-                              f"Let it hang: {_hangs(side+'-arm', stage)}", value=(b-a)/FPS, expected=[0, .5], unit="s", part=side+"-arm",
+            found.append(find("arm_behind", "warning", (a, b), f, f"The {side} arm has nothing to do and stays bent behind the trunk for {(b-a)/FPS:.1f} s (frames {a} to {b-1}), like a hand on the hip.",
+                              f"Let it hang: {_hangs(side+'-arm', stage)}", value=(b-a)/FPS, part=side+"-arm",
                               at=stage.joint(side.capitalize()+"ForeArm")[f], weight=.9+(b-a)/90, wide=1.6))
     return found
 
@@ -1554,9 +1600,9 @@ def _one_frame(scene, request):
                 quiet = row[max(0, a-4):a] if name == "starts" else row[b:b+4]
                 if len(quiet) >= 3 and quiet.max() < .25*row[a:b].max():
                     hits[min(stage.n-2, k)] += 1
-        for f in np.flatnonzero(hits >= 5):
-            found.append(find("all_at_once", "flow", "warning", (max(0, f-before), f+after), f, f"{hits[f]} of 6 body parts {'start' if name == 'starts' else 'stop'} in frame {f}.",
-                              "Spread it over 3 to 8 frames: eyes and head first, then pelvis, chest and hands; or offsets for spine, head and arms.", value=int(hits[f]), expected=[0, 3], unit="parts",
+        for f in np.flatnonzero(hits >= FINDINGS["all_at_once"].warning):
+            found.append(find("all_at_once", "warning", (max(0, f-before), f+after), f, f"{hits[f]} of 6 body parts {'start' if name == 'starts' else 'stop'} in frame {f}.",
+                              "Spread it over 3 to 8 frames: eyes and head first, then pelvis, chest and hands; or offsets for spine, head and arms.", value=int(hits[f]),
                               at=stage.joint("Chest")[f], weight=1., wide=1.9))
     return found
 
@@ -1580,16 +1626,16 @@ def eyes(scene, request):
         lo = max(0, a-36)
         off = between(spot-head[lo:a], front[lo:a])
         least = float(off.min())
-        if least > 48:
+        if least > FINDINGS["never_looks"].note:
             f = max(0, a-6)
-            found.append(find("never_looks", "eyes", "warning" if least > 65 else "note", (lo, a+1), f,
+            found.append(find("never_looks", "warning" if least > FINDINGS["never_looks"].warning else "note", (lo, a+1), f,
                               f"The eyes never go to {touch['solid'].name} before the {side} hand takes it at frame {a}: the head points {least:.0f} degrees past it at best.",
-                              f"head.lookAt {say(spot)} in a pose at frame {max(0, a-17)}: the eyes are there about 17 frames before the hand and leave again before it is done.", value=least, expected=[0, 40], unit="degrees",
+                              f"head.lookAt {say(spot)} in a pose at frame {max(0, a-17)}: the eyes are there about 17 frames before the hand and leave again before it is done.", value=least,
                               part="head", at=head[f], weight=.9+least/120, wide=1.6))
-        elif (first := lo+int(np.argmax(off < max(30., least+5)))) > a-4 and least < off[0]-15:
-            found.append(find("looks_late", "eyes", "note", (first, a+1), first,
+        elif (first := lo+int(np.argmax(off < max(30., least+5)))) > a-FINDINGS["looks_late"].note and least < off[0]-15:
+            found.append(find("looks_late", "note", (first, a+1), first,
                               f"The eyes reach {touch['solid'].name} at frame {first}, only {(a-first)/FPS:.1f} s before the hand does. People look 10 to 20 frames ahead of the hand.",
-                              f"Move head.lookAt {say(spot)} to frame {max(0, a-17)}.", value=(a-first)/FPS, expected=[.33, .67], unit="s", part="head", at=head[first], weight=.7, wide=1.6))
+                              f"Move head.lookAt {say(spot)} to frame {max(0, a-17)}.", value=(a-first)/FPS, part="head", at=head[first], weight=.7, wide=1.6))
     return found
 
 
@@ -1624,8 +1670,14 @@ def _judge(stage, overlaps, before):
     if motion_rules.rule() == motion_rules.OLD:
         now = then = settled(now, old[1])
     else:
-        now, then = settled(now+feet(scene, request), old[0]), settled([*clearance(scene, request, lenient(stage, overlaps)), *beside], old[1])
+        first = [row for row in beside if since(row["kind"]) <= motion_rules.OLD]
+        now, then = settled(now+feet(scene, request), old[0]), settled([*clearance(scene, request, lenient(stage, overlaps)), *first], old[1])
     return scene, now, then
+
+
+def since(kind):
+    """The version of the rules that this finding came with."""
+    return (JOINTS.get(kind[6:], {}) if kind.startswith("joint_") else FINDINGS.get(kind, {})).get("since", motion_rules.OLD)
 
 
 def lenient(stage, rows):
@@ -1692,7 +1744,7 @@ def scores(scene, found):
                 left *= 1.-WEIGHT[row["severity"]]
         result[name] = round(100*left)
     known = [value for value in result.values() if value is not None]
-    return result, round(.6*sum(known)/len(known)+.4*min(known))
+    return result, round(motion_rules.SCORE.mean*sum(known)/len(known)+motion_rules.SCORE.least*min(known))
 
 
 def public(row, short=False):
@@ -1716,8 +1768,8 @@ def worst(found, count=TOP):
 def report(stage, *, overlaps=None, before=None, every=False, category=None):
     """The short answer: scores, the three worst with what to write, the next few in one line each.
 
-    score keeps the meaning that it had up to 2.1.0, so that old and new takes compare. scoreV2 also counts a hand that sinks into a surface and
-    feet that slide, and everything else in the report goes by the same rules as scoreV2."""
+    score keeps the meaning that it had up to 2.1.0, so that old and new takes compare. scoreV2 also counts what the rules in force added since then:
+    a hand that sinks into a surface, feet that slide, bones that spin. Everything else in the report goes by the same rules as scoreV2."""
     scene, found, then = judge(stage, overlaps=overlaps, before=before)
     points, total = scores(scene, then)
     top = worst(found)

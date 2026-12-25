@@ -226,6 +226,18 @@ def pose(p, root, q, size=None):
             torch.cat([torch.stack(xyz, 1), torch.stack(chain_x, 2).flatten(1, 2)], 1))
 
 
+def spins(world):
+    """Degrees that each upper arm turns about itself from one frame to the next, against the chest, as far as the forearm does not come along, (n-1) x 2.
+    Shoulder, elbow and wrist stay where they are then, and a picture hardly shows it. In a throw the forearm swings with the upper arm: that is nothing here."""
+    chest = world[:, CHEST].transpose(-1, -2)[:, None]
+    arm, fore = (chest@world[:, [limb[k] for limb in ARMS]] for k in (1, 2))
+    step, bend = arm[:-1].transpose(-1, -2)@arm[1:], arm.transpose(-1, -2)@fore
+    about = lambda r: torch.atan2(r[..., 2, 1]-r[..., 1, 2], r[..., 1, 1]+r[..., 2, 2])/RAD  # noqa: E731
+    turned, carried = about(step), about(step@bend[1:]@bend[:-1].transpose(-1, -2))
+    way = turned.sign()
+    return way*torch.minimum(torch.relu(way*(turned-carried)), turned.abs())
+
+
 def sole(world, xyz):
     """n x 2 feet x heel, ball, tip."""
     return SOLE(world, xyz).reshape(-1, 2, 3, 3)

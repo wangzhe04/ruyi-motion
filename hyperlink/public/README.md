@@ -1,19 +1,19 @@
-# 如意 Ruyi HyperLink 2.1.1 · Windows x64
+# 如意 Ruyi HyperLink 2.2.0 · Windows x64
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/hyperlink/public/README_EN.md)
 
-这份候选包包含集成 HyperLink 2.0 的如意工作台 Full、Motion Engine 2.1.1 和 ASR 0.2.0 的准备程序。工作台基于 3.1 Preview 4 的媒体分支。打开会话里的 HyperLink 项目面板可审片、对比、保存计划、对齐字幕和恢复剪辑。详见 Offline/docs 里的 ruyi-hyperlink-project.md。已有的 MCP 客户端仍可使用动作工具。
+这份候选包包含集成 HyperLink 2.0 的如意工作台 Full、Motion Engine 2.2.0 和 ASR 0.2.0 的准备程序。工作台基于 3.1 Preview 4 的媒体分支。打开会话里的 HyperLink 项目面板可审片、对比、保存计划、对齐字幕和恢复剪辑。详见 Offline/docs 里的 ruyi-hyperlink-project.md。已有的 MCP 客户端仍可使用动作工具。
 
 ## 在联网电脑准备
 
-1. 解压到新的短路径，例如 `D:\RL`。准备机可以是 AMD 电脑。优先使用 NTFS，预留至少 85 GB。请先阅读 `Online\Motion\RuyiMotion\NOTICE.md`、`Online\Motion\README.md` 和 `Online\ASR\README.md`。
+1. 解压到新的短路径，例如 `D:\RL`。路径只能有英文字母、数字和空格。准备机可以是 AMD 电脑。优先使用 NTFS，预留至少 85 GB。请先阅读 `Online\Motion\RuyiMotion\NOTICE.md`、`Online\Motion\README.md` 和 `Online\ASR\README.md`。
 2. 如需 SMPL-X，先用已获许可的 Hugging Face 账号运行根目录 `Login-HuggingFace.cmd`。已在该电脑登录 HF CLI 的同一 Windows 用户可直接继续。浏览器登录不会自动登录命令行。SMPL-X 权重仅限许可范围内的内部非商用研究。
 3. 双击根目录 `Prepare.cmd`。它先准备 Motion，再复用校验过的 CUDA 安装文件准备 ASR。初次准备约需下载 35 GB，网络中断后可重试。没有 SMPL-X 权限时仍可使用其余八个动作模型。需要第九个模型时请确认 Motion 显示 `SMPL-X included`，完成后应看到总的 READY 提示。
 4. 将整个 `Offline` 文件夹复制到移动盘。目录应包含 Workbench、RuyiMotion、RuyiASR 和 Install.cmd。勿拷贝 Online、HF 登录缓存或已授权工程配置。准备好的目录仅供授权用户在许可范围内使用，请勿公开再分发。
 
 ## 在离线 NVIDIA 电脑安装
 
-1. 将 Offline 完整复制到本机短路径，例如 `D:\RL`。建议 Windows x64、32 GB 以上内存、支持 CUDA 12.8 的 NVIDIA 驱动，预留 60 GB 以上。若缺微软运行库，先安装 RuyiMotion 内随附的 `VC_redist.x64.exe`。
+1. 将 Offline 完整复制到本机短路径，例如 `D:\RL`。路径只能有英文字母、数字和空格。建议 Windows x64、32 GB 以上内存、支持 CUDA 12.8 的 NVIDIA 驱动，预留 60 GB 以上。若缺微软运行库，先安装 RuyiMotion 内随附的 `VC_redist.x64.exe`。
 2. 关闭如意，双击 `Install.cmd`，等待模型摘要验证和注册。已有活动 Motion 副本时先在旧目录运行 Unregister.cmd。ASR 会更新当前用户的同名登记。移动安装目录后需重新登记。卸载时分别运行两个组件的 Unregister.cmd。
 3. 运行 `Workbench\Start-Workbench.cmd`。启用 Toolbox 自动发现，在会话中允许 toolbox-kimodo，在语音设置中选择本机 ASR。对话、视觉模型和 UE、Godot 编辑器由用户自行配置。离线使用时请选择支持工具调用的本地模型。Motion 的文本编码器和 ASR 权重在准备阶段获取，不能代替工作台的对话模型。
 4. 在固定项目目录工作。工程写入另需在本地授权。打开 `RuyiMotion\EDITORS.md`，仅对可信工程和编辑器授予写权限。Blender 使用随附 bpy。UE5 适配 Manny/Quinn，Godot 4 生成含骨架及动画播放器的场景。新建产物并在另一个进程回读，不覆盖用户原动画。

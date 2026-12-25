@@ -91,7 +91,7 @@ def produce(source, root, godot):
     game.mkdir(parents=True)
     clips.mkdir()
     save(root / "original.json", initial)
-    for pattern in ("*.py", "*.gd", "models.json"):
+    for pattern in ("*.py", "*.gd", "*.json"):
         for path in BASE.glob(pattern):
             shutil.copyfile(path, stage / path.name)
     for job, status in jobs.values():
@@ -146,7 +146,7 @@ def corrected(root, godot, rows):
     game.mkdir(parents=True)
     clips.mkdir()
     baseline = snapshot((root / "Clips").glob("*.tscn"))
-    for pattern in ("*.py", "*.gd", "models.json"):
+    for pattern in ("*.py", "*.gd", "*.json"):
         for path in BASE.glob(pattern):
             shutil.copyfile(path, stage / path.name)
     character = root / "Clips" / "Walker.tscn"

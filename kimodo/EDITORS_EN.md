@@ -326,33 +326,7 @@ Use a complete generated master and a candidate generated from it by running `re
 
 In `windowPeaks` from the source clip and each engine readback, inspect respectively the local arm angular velocity, wrist velocity, and adjacent velocity vector difference peaks for the original clip and the edited version. The measurement interval covers the edit window and one frame before and after it. Record the left-closed, right-open frame interval corresponding to each peak. The source clip contains source finger bones; the character has only the four arm tracks that are actually mapped. Character scale must also be considered when comparing velocities. Measured seams and maximum displacement cannot replace motion semantics, finger, or collision validation. When sharing, provide only reviewed receipts or demo projects. Do not include the `stage` directory with local access grants.
 
-## 12. Optional right-arm adjacent-key correction at both ends
-
-This is the development acceptance tool for the original 21-bone character in section 11. It uses a copy of the native scene and tries at each end to restore the first step into the orientation window. Keep both endpoints, the middle of the motion, the root track, and other bones unchanged. The tool applies only to 30 fps right-arm generated clips that have passed section 11. It must not be used for arbitrary Godot projects, hand-held constraints, other characters, or contact repair.
-
-Append `--refine-arm` to the section 11 command. The result is saved separately in `ArmRefinement`. If a trusted complete local acceptance directory already exists, the two masters and the native scene can be reused directly, without generating, importing, or reading access grants. The following command requires `selection.json`, `receipt.json`, `Godot`, and `stage/studio/inbox` to be retained locally.
-
-```powershell
-& $python -I -B -X utf8 refine_motion_patch.py --review 'D:\Review\Arm' --output 'D:\Review\Refined' --editor $godot45 --editor $godot47 --solver-steps 16
-```
-
-By default, only a limited set of gradient curves is tried. After explicitly passing `--solver-steps 1` through `--solver-steps 80`, if all simple curves fail, SciPy already in the runtime environment may be used to search for the first feasible parameter set over at most 11 keys per end and the four rotation tracks. This number is the per-end iteration limit. Set it to 0 to disable solving. Each end needs one neighboring frame outside the window. The number of blend frames B is between 3 and 12. The edit window must be at least 2B+2 frames long. Relative to the partial redo version, the candidate may correct at most 6° per key per track, and the wrist and palm markers may each move at most 35 mm.
-
-Save each candidate separately to a temporary scene and play it again in each specified Godot version. Check the time, key values, transition parameters, and interpolation mode of the 22 tracks. Adjacent keys at the correction location must match the master clip key by key, and the wrist velocity must differ from the master clip by no more than 0.001 m/s. Using the original blend regions at each end of the redo clip as the baseline, measure five groups of velocity peaks and adjacent velocity vector difference peaks, 10 items in total. Angular velocity is in degrees/second, linear velocity in meters/second. When calculating velocity differences, take one extra interval on each side of the blend region.
-
-| Receipt field prefix | Range for peaks |
-| --- | --- |
-| `localAngular`, `worldAngular` | Local or world orientation of the shoulder, upper arm, forearm, and hand tracks |
-| `point` | Position of the origins of the same four bones in world space |
-| `wrist`, `palm` | World positions of the right wrist and right palm center markers, respectively |
-
-If any item rises, reject that end. The velocity of an individual bone in the group may still rise. Check `beforePerJoint` and `afterPerJoint` for each engine version in `attempts`. These sampled values cannot guarantee frame-to-frame continuity, collision safety, or more natural motion.
-
-In `receipt.json`, `entry` and `exit` give the processing status respectively. `forced_peak` means restoring the adjacent keys alone would exceed the current peak. `forced_displacement` means the necessary correction magnitude is already over the limit. `no_safe_curve` or `search_budget` means no safe candidate was found in this search. `native_limit` means the actual measurement is out of bounds. `already_preserved` means the original keys are already identical. Skip when context or the interval is insufficient. If neither end passes, keep the original scene; if only one end passes, the overall status is `partial`. A readback error reports failure and stops; an unverified scene is not published.
-
-Only corrections that pass readback are written to `Godot/Adjusted.tscn` in the new directory. Select `Patched.tscn` in the same directory to roll back to the partial redo version, or `Original.tscn` to return to the master clip. The original generated master, delivered project, and old receipts remain unchanged. This step does not produce a new Motion master or editor access grant.
-
-## 13. Verify the actual character and soles after single-clip retiming
+## 12. Verify the actual character and soles after single-clip retiming
 
 The following development script takes the completed original generated candidate and the `timeMap` master from that clip as input. Optionally pass the fallback master from the same source and the segmented audition task number. The audition input order must be the original generated candidate, the accepted retimed clip, and the optional fallback clip. Repeat `--editor` to reload and play the same batch of native scenes in multiple Godot versions.
 
@@ -368,50 +342,3 @@ The script calculates the world-space height of each vertex of the left and righ
 
 During review, check the whole clip, the requested window, the actual change span, the sudden stop phase, and each stationary interval separately. The sudden-stop deceleration ratio compares the average horizontal speed over the first 20% and the last 20% of that segment's duration. Stationary intervals report the full pose offset, horizontal path length, and the number of low-speed near-ground intervals. Skeleton screening of the source clip may not detect the target character's soles clipping through the ground. Share only reviewed receipts or demo projects. Do not share a `stage` containing access grants and task copies.
 
-## Standalone review tool for rigid soles on flat ground
-
-`refine_motion_sole.py` is an offline development tool and is not installed with Motion Engine. It does not modify import settings, project access grants, original animations, height calibration, or models. It only generates the same Walker character as the test fixture in a temporary directory and rebuilds a playback copy using 22 verified numeric tracks. Inputs are not opened as Godot projects, scripts, or resources. Passing a personal character's scene file directly is not currently supported.
-
-### Running from a standalone reproduction package
-
-The repository currently has no packaging command. A developer creates a reproduction package by copying `refine_motion_sole.py`, `motion_sole.py`, `motion_sole.gd`, and three `test_motion_*.gd` fixture scripts from `kimodo/`, and attaching the verified sample `timing.json`. The sample is extracted by `make_sample` from a trusted Walker playback. It has no command-line entry point yet. If you do not have such a reproduction package, do not assemble one yourself as described below.
-
-Extract to a new directory. Use `runtime/python.exe` from the local Motion installation directory, or a Python 3.10 or later environment with NumPy and SciPy installed. Use your own installation of Godot 4.5.1 or 4.7.2. In the PowerShell example below, `$Python` and `$Godot` are the paths to these two executables. The output directory must not already exist.
-
-```powershell
-& $Python -I -B -X utf8 .\refine_motion_sole.py --godot $Godot --sample .\timing.json --sha256 5f07ad225c8b8588210dca9a70dd7a4f7fd866198ad471d917c5401f1857f598 --start 0 --end 300 --reserve-eighths --output .\sole-review
-```
-
-* Adding `--check-godot` and a second executable path rechecks the same batch of saved scenes. Only if all specified versions pass is a new directory written. The development tool uses the three bundled test scripts to generate the character, play back the skeleton, and read the rigid soles. No GPU or model inference is required.
-* Frame numbers start at 0. The start is included and the end is excluded. The first key of a local window must remain in place to prevent changes in interpolation from the previous frame. It checks peaks inside the window, across the boundary, and across the whole clip, as well as original keys and samples outside the window. Existing clipping through the ground outside the window is not changed as a side effect.
-* By default, the tool solves against the full-frame lowest point. Only when `--reserve-eighths` is added explicitly does it try to leave a margin based on the measured dip at 8 equal divisions of each original animation frame. The 1.25× dip is a search heuristic. With either method, independently check all full frames and the 7 mid-frame times after saving. Do not worsen existing interpolation clipping through the ground.
-* With `--require-clear-eighths`, the tool keeps the original clip if any sample in the window still clips through the ground. Without this parameter, `reviewed` means full frames pass and existing interpolation clipping is not worsened. Still check `versions[].adjusted.eighths`. No guarantee is made for unsampled times.
-* The tool solves only at full frames. Inter-frame interpolation can still leave sub-millimeter clipping through the ground. For the 2.0 sample, the full-frame minimum is +0.1 mm, and 19 of the one-eighth-frame samples are still below the ground, with a minimum of about −0.55 mm. Therefore, when `--require-clear-eighths` is required, this sample keeps the original clip and no correction is published.
-* Exit code 0 saves `Original.tscn`, `Adjusted.tscn`, `Walker.tscn`, `project.godot`, and `review.json` as separate files. After opening a scene, select RuyiMotion in AnimationPlayer for comparison. Exit code 3 corresponds to `kept` and writes only the rejection reason and validation record. If native readback exceeds the precision gate or the candidate fails review, it is also handled as `kept`. A sample digest mismatch, character calibration anomaly, or Godot runtime failure stops with an error and exit code 2. Original assets always remain unchanged.
-
----
-
-### Protection scope and measurement precision
-
-The two direct hip, knee, and ankle chains are solved separately. At most 11 candidates per frame, using the states from the previous two frames to check velocity and velocity change. Only the rotation keys of the left and right thigh, shin, and ankle may be changed. The existing foot orientation, horizontal paths of the ankle and toe, hip root, bone lengths, rest intervals, and all other tracks are protected. The maximum position correction for a single joint is 60 mm, and the maximum rotation is 15 degrees. Each leg independently constrains the knee bend range, local and world angular velocity, linear velocity of the knee, ankle, and toe, the velocity of the lowest material point, and its peak adjacent difference. Additionally check whole-body height changes formed by mesh vertices, existing low-speed near-ground intervals, support horizontal offset, and source clip contact markers. Only existing horizontal trajectories are protected; original foot sliding cannot be eliminated.
-
-Each time, the original poses are written back to the 6 leg tracks, saved, and replayed. This zero-revision control does not participate in candidate solving. The 300-frame sample of the test character in the floating-point readbacks of two Godot versions gives a maximum foot orientation deviation of about 0.000168 degrees, a maximum difference in angular velocity change of about 0.009806 degrees/s, and a maximum difference in linear velocity change of about 0.000187 m/s. The precision gates apply only to native readback: position 0.005 mm, orientation 0.0003 degrees, angular velocity and its adjacent difference 0.01 degrees/s, and linear velocity and its adjacent difference 0.0003 m/s. The solving stage does not use these extra margins. The `control`, `prediction`, and `adjusted` values in the result correspond to zero revision, numerical prediction, and native candidate measurement, respectively. The actual amplification is indicated by `roundTripSampleDifferences` in the same batch.
-
-### Prerequisites for validating another character
-
-The standalone `motion_sole.calibrate(...)` and `motion_sole.solve(calibration, start, end, reserve_eighths=True)` can be called by other explicitly prepared numerical calibration trials. First, verify on an isolated copy of a trusted project that real skinning is active, and record digests of the character, motion, skeleton, tracks, and bind pose. Extract all sole vertices of the left and right feet and transform them to the corresponding foot bone's local coordinates using the inverse bind pose. Each vertex must have only one binding with weight 1, and the left and right foot shells each require 4 to 4,096 vertices. Verify that joints are connected by direct parent-child chains, and check that no lower affected part exists outside the soles.
-
-Input is 30 fps, 4 to 360 frames, metric, Y-axis up, ground Y=0. The left and right feet are ordered left, right. Quaternions are in XYZW order and must be normalized.
-
-| Parameter | Shape or meaning |
-| --- | --- |
-| `parent_rotations` | N × 2 × 4, world rotations of the thigh parent node for each leg |
-| `leg_rotations` | N × 2 × 3 × 4, local rotations of the thigh, shin, and ankle |
-| `joints` | N × 2 × 4 × 3, world positions of the hip, knee, ankle, and toe |
-| `foot_vertices` | two sets, left and right, of V × 3 foot-bone local vertices |
-| `source_contacts` | N × 2, original contact markers for the left and right feet, Boolean or integer 0, 1 |
-| `lowest_y`, `point_speed` | N × 2 actual minimum sole heights, (N−1) × 2 velocities of the same lowest vertex at the next frame |
-| `top_y` | N heights of the highest point of the actual mesh |
-| `eighths` | (8 × (N−1) + 1) × 2 engine-measured sole heights, required when the interpolation reserve is enabled |
-
-The pure functions only return candidate values or throw `Rejected`. Custom collectors must verify source, weights, and binding proof themselves. The output is not yet a deliverable asset. Write the candidate to a temporary copy, recollect the same evidence, run `readback`, compare the protected tracks and out-of-window playback, and review manually. Shoes with multi-bone mixed weights, extra twist chains, variable bone lengths, slopes, steps, moving ground, human soft tissue, and uncalibrated projects are outside the validation scope.

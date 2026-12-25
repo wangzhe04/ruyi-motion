@@ -4,6 +4,8 @@ from functools import lru_cache
 import hashlib
 import json
 import math
+import pickle
+from types import SimpleNamespace
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -73,6 +75,7 @@ FACE = np.array([0., -1., 0.])                 # where the palm of either hand l
 # Degrees that a handle lies diagonally in the fist, its tip towards the fingers. A sword that points on along the arm does so.
 LEAN = -10., 50.
 LINGER = 8                                    # frames
+TOES = 68.                                    # degrees that toes bend against a raised heel
 LANDS = 3                                     # frames in which a hand that a pose only names comes down to the place that the next one writes
 GRIP, AIM = 30., 20.                          # degrees that a handle may lie askew in the fist, and that an aimed fist may miss
 ASTRAY = 45.                                  # beyond this the thing points somewhere else, and the pose is not met
@@ -86,7 +89,7 @@ FOOT = .3                                     # metres beyond the ankle in which
 PARTED = {}                                   # the legs of the last requests, kept apart
 # The fields of a pose that decide a joint.
 PART_FIELDS = {**{j: ("spine",) for j in SPINE}, **{j: ("head",) for j in range(4, 11)},
-               **{j: (side+"Hand",) for side in SIDES for j in SIDES[side]["arm"]}}
+               **{j: (side+"Hand",) for side in SIDES for j in SIDES[side]["arm"]}, **{SIDES[side]["toe"]: (side+"Foot",) for side in SIDES}}
 BODY = [j for j in range(77) if not any(j in SIDES[side]["fingers"] for side in SIDES)]
 
 
@@ -855,6 +858,11 @@ def offsets_of(sk):
     return np.array([rest[j]-rest[p] if p >= 0 else rest[j] for j, p in enumerate(sk.joint_parents.tolist())])
 
 
+def heel_up(rotations):
+    """Degrees by which the heel of these feet is higher than the ball, 0 for toes that are up, as far as toes can bend for it."""
+    return np.clip(np.degrees(np.arcsin(np.clip(-rotations[:, 1, 2], -1., 1.))), 0., TOES)
+
+
 def foot_height(rotation, pitch):
     """Ankle height above the lowest sole point. A raised heel pivots on the ball and leaves the toes flat."""
     return -apply(rotation[:, None], SOLE)[..., 1].min(axis=1)
@@ -1205,6 +1213,8 @@ class Solver:
                 value = None
                 if self.covers(i, j):
                     value, lent = (self.presets[i]["joints"] if i in self.presets else self.sourced[i][0])[j], i in self.sourced
+                    if side := next((side for side, spec in SIDES.items() if spec["toe"] == j), None):
+                        value = self.unbent(i, side, value) @ value
                 elif lent and not self.based and any(k in row for k in PART_FIELDS.get(j, ())):
                     # From here on the request says itself how this part is. What a clip lent it is over.
                     value, lent = preset("stand")["joints"][j], False
@@ -1241,6 +1251,19 @@ class Solver:
             fade, ids = ease(1.-np.maximum(np.maximum(row["startFrame"]-self.t, self.t-row["endFrame"]+1), 0.)/8.), list(SIDES[row["side"]]["fingers"])
             goal = finger_joints(row["side"], row["fingers"])
             self.r[:, ids] = self.r[:, ids] @ matrix(vector(inv(self.r[:, ids]) @ goal)*fade[:, None, None])
+
+    def unbent(self, i, side, toes):
+        """Takes out of the toes of this pose what legs() puts in: against the raised heel of a pose from a clip, whose toes are bent already, and what the
+        base clip has. The toes of a preset are straight, their heel counts in legs() only. Never more than these toes are bent: toes that hang straight
+        in a swing would point down for good once the foot is flat, in this pose or a later one, and go through the floor."""
+        frame, up = self.args["poses"][i]["frame"], 0.
+        if i in self.sourced:
+            local = self.sourced[i][0]
+            root = local[0] if self.whole(i) else self.r[frame, 0]
+            up = heel_up(chain(root[None], np.zeros((1, 3)), local[None], SIDES[side]["leg"], self.rest)[0])[0]
+        across = np.array([1., 0., 0.])
+        up = min(np.radians(up-self.raised(side)[frame]), max(0., -float(roll(toes[None], across)[0])))
+        return matrix(up*across)
 
     def spread(self, weights, rotation, active):
         """Share one rotation over consecutive joints, about the same axis."""
@@ -1631,9 +1654,9 @@ class Solver:
         self.step(plans)
         self.leg_keys = {side: keys for side, (keys, _) in plans.items()}
         self.loose = {side: np.ones(self.n) for side in plans}
-        still = np.zeros(self.n), np.zeros(self.n)
+        # A foot that nobody mentions keeps the heel of the clip where it is, or its toes would lose the bend that goes with it.
         plans = {side: self.foot_track(side, keys, free) if keys or self.flights
-                 else (free.point, free.rotation, free.swivel, *still) for side, (keys, free) in plans.items()}
+                 else (free.point, free.rotation, free.swivel, np.zeros(self.n), self.raised(side)) for side, (keys, free) in plans.items()}
         if "feet" in self.impulse:
             self.catch(plans)
         self.drop(plans)
@@ -1661,8 +1684,41 @@ class Solver:
             if not self.based:
                 self.screw(side)
             toe = SIDES[side]["toe"]
+            if self.based:
+                # The toes of the clip are bent against its own heel already. Only what the heel does beyond that counts, and toes that hang straight in a
+                # swing are not curled when the foot is set down flat.
+                more = np.clip(pitch, 0., self.give(side))-self.raised(side)
+                more = np.maximum(more, np.minimum(0., np.degrees(roll(self.r[:, toe], np.array([1., 0., 0.])))))
+                self.r[active, toe] = (matrix(np.radians(more)[:, None]*[-1., 0., 0.]) @ self.r[:, toe])[active]
+                bent = active & (grip > 1e-9) & ((over := self.hanging(side, target, turned, grip)) > 1e-6)      # Not a foot that only goes along with the hips.
+                self.r[bent, toe] = (matrix(over[:, None]*[-1., 0., 0.]) @ self.r[:, toe])[bent]
+                continue
             bent = active & (pitch > .5)
             self.r[bent, toe] = self.flat_toes(side, pitch)[bent] @ self.r[bent, toe]
+
+    def hanging(self, side, ankle, turned, grip):
+        """How much too far the toes point down on a clip, in radians. Their tip may be as low as in the clip or as low as flat toes at the ball of this foot,
+        whichever is lower. Toes that hang in a swing would go through the floor when the request puts that foot there on its ball."""
+        toe, (_, rise, reach) = SIDES[side]["toe"], self.rest[SIDES[side]["toe"]+1]
+        _, clip = chain(self.base_r[:, 0], self.base_p, self.base_r, [*SIDES[side]["leg"], toe, toe+1], self.rest)
+        ball, toes = (ankle+apply(turned, self.rest[toe]))[:, 1], turned @ self.r[:, toe]
+        least = np.minimum(clip[:, 1]-ball, rise)      # Measured from the ball of the foot.
+        most = np.arccos(np.clip(least/np.hypot(rise, reach), -1., 1.))-np.arctan2(reach, rise)
+        down = np.arcsin(np.clip(-toes[:, 1, 2], -1., 1.))
+        over = np.maximum(0., np.where(apply(toes, self.rest[toe+1])[:, 1] < least-1e-6, down-most, 0.))
+        # Beyond 76 degrees the tip rises again, and all of it would come or go in the frame in which it passes that height. So it sets in and ends over some
+        # frames, as far as the edit has a hold of the foot already. The toes never go up beyond flat for that.
+        soft = over.copy()
+        for k in range(1, LINGER):
+            soft[k:] = np.maximum(soft[k:], ease(1.-k/LINGER)*over[:-k])
+            soft[:-k] = np.maximum(soft[:-k], ease(1.-k/LINGER)*over[k:])
+        return over+(np.maximum(over, np.minimum(soft, down))-over)*grip
+
+    def raised(self, side):
+        """Degrees by which the heel of the base clip is up in every frame, as far as toes can bend for it. 0 without a base."""
+        if not self.based:
+            return np.zeros(self.n)
+        return heel_up(chain(self.base_r[:, 0], self.base_p, self.base_r, SIDES[side]["leg"], self.rest)[0])
 
     def catch(self, plans):
         """A body that is thrown off its place steps after it, on top of what the poses ask of the feet. A foot on a thing stays there."""
@@ -1696,10 +1752,14 @@ class Solver:
 
     def flat_toes(self, side, pitch, span=slice(None)):
         """How the toes turn against a raised heel, in these frames."""
-        most = np.full(self.n, 68.)
+        return matrix(np.radians(np.clip(pitch, 0., self.give(side))[span])[:, None]*[-1., 0., 0.])
+
+    def give(self, side):
+        """How far the toes bend in every frame at most."""
+        most = np.full(self.n, TOES)
         for a, b, _ in self.rolls.get(side+"-foot", ()):
             most[a:b] = 75.                      # Toes that carry the body stay flat on the floor.
-        return matrix(np.radians(np.clip(pitch, 0., most)[span])[:, None]*[-1., 0., 0.])
+        return most
 
     def screw(self, side):
         """A bent knee takes some of the turn of the foot about the shin. No joint changes its place."""
@@ -2719,8 +2779,12 @@ class Solver:
 
     def solved_again(self):
         if self.again is None:
-            self.again = Solver(self.args, self.given, self.n, self.sourced, flown=self.flown)
-            self.again.run()
+            which = request_of(self.args, self.given, self.n, self.sourced, self.flown)
+            if which not in SOLVED:
+                self.again = Solver(self.args, self.given, self.n, self.sourced, flown=self.flown)
+                self.again.run()
+                remember(which, self.again)
+            self.again = SOLVED[which]
         return self.again
 
     def arm(self, side):
@@ -2790,7 +2854,13 @@ class Solver:
             return palms
         last, following = np.maximum.accumulate(np.where(asked > .98, self.wound, -1)), np.minimum.accumulate(np.where(asked > .98, self.wound, self.n)[::-1])[::-1]
         left = [np.where(there, 1.-np.abs(self.wound-at)/LINGER, 0.) for there, at in ((last >= 0, last), (following < self.n, following))]
-        near = np.where((left[0] >= left[1]) & (last >= 0) | (following == self.n), last, following)
+        until = np.full(self.n, self.n)                # Up to this frame the palm before counts.
+        for a, b in zip(sure, sure[1:]):
+            if b-a > 1:
+                # It changes over where nobody asks for either, or one would take the place of the other at full strength in a single frame.
+                middle, weak = (a+b)//2, a+1+np.flatnonzero(asked[a+1:b] < asked[a+1:b].min()+1e-9)
+                until[a+1:b] = int(np.clip(weak[np.abs(weak-middle).argmin()], a+LINGER, b-LINGER)) if b-a >= 2*LINGER else middle
+        near = np.where((self.wound <= until) & (last >= 0) | (following == self.n), last, following)
         size, open_ = np.maximum(asked, np.clip(np.maximum(*left), 0., 1.)), asked <= .98
         self.wound = np.where(open_, near, self.wound)
         return np.where(open_[:, None], palms[near]*size[:, None], palms)
@@ -2993,7 +3063,6 @@ class Solver:
         The bend is taken as one way from the straight wrist, and what is beyond the easy region is drawn back along it. Two angles held in bounds one
         by one would whirl the hand, because near the thumb a small turn is a large change of the angle to the palm.
         """
-        from motion_interaction import RANGES
         hand, s = SIDES[side]["arm"][3], SIDES[side]["sign"]
         straight = _unit(self.sk.relaxed_hands_rest_pose.numpy()[hand].astype(float).T @ self.rest[hand], np.array([s, 0., 0.]))
         level = np.hypot(straight[0], straight[1])
@@ -3009,14 +3078,15 @@ class Solver:
         (by_itself, _, _, *own), (there, out, size, *now) = bend(natural), bend(held)
         # What the request or the arm does by itself is easy, and it stays allowed where it is beyond the limit already.
         reach = []
-        for k, power in ((1, 4.), (2, 2.)):
-            wide = np.maximum(1., stretched(*own, [RANGES[name][k] for name in ("wrist", "wristSide")], power))
-            reach.append(size/np.maximum(stretched(*now, [[v*wide for v in RANGES[name][k]] for name in ("wrist", "wristSide")], power), 1e-6))
+        ranges = motion_rules.JOINTS
+        for k, power in (("easy", 4.), ("limit", 2.)):
+            wide = np.maximum(1., stretched(*own, [ranges[name][k] for name in ("wrist", "wristSide")], power))
+            reach.append(size/np.maximum(stretched(*now, [[v*wide for v in ranges[name][k]] for name in ("wrist", "wristSide")], power), 1e-6))
         # That is no leave to bend it as far in every other direction: there it ends where people do.
         beyond = np.flatnonzero(wide > 1.)
         if len(beyond):
             asked = bent_to(side, by_itself[beyond], straight)
-            ends = [(np.minimum(low+.7, v)-1e-6, np.maximum(high-.7, v)+1e-6) for v, (low, high) in zip(asked, (RANGES["wrist"][2], RANGES["wristSide"][2]))]
+            ends = [(np.minimum(low+.7, v)-1e-6, np.maximum(high-.7, v)+1e-6) for v, (low, high) in zip(asked, (ranges["wrist"]["limit"], ranges["wristSide"]["limit"]))]
             near, far = np.zeros(len(beyond)), np.full(len(beyond), 170.)
             for _ in range(30):
                 half = (near+far)/2
@@ -3063,10 +3133,26 @@ def scene(args, base=None, n=None, sourced=None):
     return solver
 
 
+SOLVED = {}                                    # the last request that was solved: to measure what came of it, the same one is asked for again
+
+
+def request_of(args, base, n, sourced, flown):
+    """Everything that an answer of the solver depends on, as a number."""
+    return hashlib.sha256(pickle.dumps((args, base, n, sourced, flown, motion_rules.rule()))).digest()
+
+
+def remember(which, solver):
+    # What the skin did to its hands, the arms that swing over directly, and the rotations. A copy: the caller goes on with the arrays of the solver.
+    SOLVED.clear()
+    SOLVED[which] = SimpleNamespace(surfaced={joint: track.copy() for joint, track in solver.surfaced.items()}, detours=[dict(row) for row in solver.detours], r=solver.r.copy())
+
+
 def solve(args, base, n, sourced):
     """Rotations and pelvis, the contacts in them, and the frames in which an arm swings over directly."""
-    solver = Solver(args, base, n, sourced)
+    which, solver = request_of(args, base, n, sourced, None), Solver(args, base, n, sourced)
     r, p = solver.run()
+    if not solver.flights:
+        remember(which, solver)
     for _ in range(4 if solver.flights else 0):
         flown, error = motion_flight.rounds(solver, r, p)
         if error < motion_flight.NEAR:

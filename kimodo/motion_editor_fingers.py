@@ -19,9 +19,14 @@ _HELPER = re.compile("twist|half|bulge|mcp|pip|dip|slide|helper|correct|socket|a
 _TIP = re.compile("end|tip|nub|leaf")
 
 
+def own(name):
+    """The name of a bone without the namespace of its character, which may well contain a finger or a tip: Legend:, Spring:, Helper:."""
+    return re.split("[:|]", name)[-1].lower()
+
+
 def digit_of(name):
     """thumb to pinky, fingers for a bone that carries all of them, or None."""
-    word = re.sub("[^a-z0-9]", "", name.lower())
+    word = re.sub("[^a-z0-9]", "", own(name))
     if _HELPER.search(word):
         return None
     # 3ds Max Biped numbers its fingers: Finger0 and Finger01 are the thumb, Finger1 and Finger11 the index.
@@ -72,7 +77,7 @@ def detect(names, parents, rest, mapping):
         hand = names.index(mapping[side+"hand"])
         for digit, line in _lines(names, parents, hand).items():
             line = list(line)
-            while len(line) > 1 and _TIP.search(re.sub("[^a-z]", "", names[line[-1]].lower())):
+            while len(line) > 1 and _TIP.search(re.sub("[^a-z]", "", own(names[line[-1]]))):
                 line.pop()
             step = lambda k: _length(rest[line[k+1]]-rest[line[k]])  # noqa: E731
             near = _length(rest[line[0]]-rest[hand])
@@ -80,9 +85,9 @@ def detect(names, parents, rest, mapping):
             if digit == "thumb":
                 if len(line) == 2 and near > 1.5*step(0):
                     roles = roles[1:]                             # It begins at the knuckle.
-            elif "carp" in names[line[0]].lower() or len(line) > 2 and near < (.7 if len(line) == 3 else 1.)*step(0):
+            elif "carp" in own(names[line[0]]) or len(line) > 2 and near < (.7 if len(line) == 3 else 1.)*step(0):
                 pass                                              # The first joint lies at the wrist.
-            elif above != hand and re.search("palm|carp", names[above].lower()) and sum(
+            elif above != hand and re.search("palm|carp", own(names[above])) and sum(
                     parent == above and digit_of(names[i]) is not None for i, parent in enumerate(parents)) == 1:
                 line.insert(0, above)
             else:
@@ -98,8 +103,8 @@ def detect(names, parents, rest, mapping):
 
 def _tip(names, parents, rest, joint):
     """The joint at the end of the last bone, if there is one."""
-    ends = [i for i, parent in enumerate(parents) if parent == joint and not _HELPER.search(names[i].lower())
-            and (digit_of(names[i]) or _TIP.search(names[i].lower()))
+    ends = [i for i, parent in enumerate(parents) if parent == joint and not _HELPER.search(own(names[i]))
+            and (digit_of(names[i]) or _TIP.search(own(names[i])))
             and _length(rest[i]-rest[joint]) > .1*_length(rest[joint]-rest[parents[joint]])]
     return ends[0] if len(ends) == 1 else None
 

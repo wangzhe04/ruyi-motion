@@ -604,13 +604,13 @@ def _cut(arrays, stage, frame, plane, alpha):
     return alpha, cuts
 
 
-def run(folder, count, engine=None, name=None):
+def run(folder, count, engine=None, name=None, script="motion_picture_blender.py", timeout=600):
     """Blender in a process of its own. Without a graphics card, or when its driver gives up, the CPU draws."""
-    script = Path(__file__).with_name("motion_picture_blender.py")
+    script = Path(__file__).with_name(script)
     said, last = "", folder / (name or f"cell-{count-1}.png")
     for kind in ([engine] if engine else ["workbench", "cycles"]):
         proc = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(script), kind], cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.PIPE, timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                              stderr=subprocess.PIPE, timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if (folder / "drawn").is_file() and last.is_file() and (name or not _blank(last)):
             return kind
         said = proc.stderr.decode(errors="replace")[-300:]

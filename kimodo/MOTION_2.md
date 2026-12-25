@@ -1,4 +1,4 @@
-# 如意 Motion Engine 2.1 动作制作
+# 如意 Motion Engine 2.2 动作制作
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/MOTION_2_EN.md)
 
@@ -351,10 +351,6 @@
 
 源码目录中用 Motion Python 运行 `python -I -B -X utf8 test_motion_step.py --apex-study` 可复现 210 组合成双抬脚试验。每组以 30 fps 在 SOMA 77 上用双腿 IK 做同侧的两次抬脚。7 种摆动时长为 9 至 40 帧，10 种高度为 1.5 至 16.5 厘米，落地停留 2、4 或 7 帧。原口径准确 75 组、少计 54 组、多计 81 组。仅在试验中假设舍去顶点疑点，分别为 156、54、0 组。这些数字反映固定骨架和脚轨迹下的敏感度，无法外推为真实动作识别准确率。轻缓抬脚未离开速度和高度阈值、或二次落脚只停一帧，都可能被漏计。实际工具不自动扣减步数。
 
-开发环境可在 `kimodo` 源码目录用 Motion Python 运行 `python -I -B -X utf8 verify_motion_phases.py --source <五动作282帧主件.npz> --output <新目录>`。该脚本只适用于上述五段验收素材，会通过隔离的 MCP 服务复核正常、路线与转向偏差、稀疏支撑、超出片长和意图冲突五组结果，并检查每次重试能取回原作业。输出目录含测试动作副本、请求和回执。
-
-对连续 300 帧的右手挥手样片及仅在 `[246,294)` 修改右臂的示停样片，可运行 `python -I -B -X utf8 verify_motion_gestures.py --source <原片.npz> --revision <修订片.npz> --output <新目录>`。该专用验收脚本核实原定五段中的两次落脚、跑动速度、制动降速、左转和末段手势，并测试左手误选、窗口不全、跨段落脚和急停意图。原片制动段虽然降速超过 70%，但末段仍在移动，因此严格要求停稳时不会自动推荐。
-
 ### 六点足底检查
 
 `kimodo_info.rlink.capabilities.footClearance` 为 true 时，`motion_analyze` 在 `analysis.metrics.footClearance` 另列双脚踝、趾根与趾端六个骨骼测点。原有四通道的 `maxPenetrationMetres`、接触估计和步数不会被替换。SOMA 77 实际有左右脚趾端，工具核对名称、索引、父子关系和静止骨长。SOMA 30、SMPL-X 22、G1 34、关节缺失、由简化姿态估算的源均无法给出六点证据。
@@ -378,20 +374,6 @@
 - `status=measured`、`points=6` 时，`minimumMetres` 是世界坐标最低 Y 值，`firstPeakFrame` 是首次达到该值的绝对源帧。即便没有穿入，仍返回最低点。相同帧的并列测点先左脚后右脚，依次为踝、趾根和趾端。`side` 为 `left` 或 `right`，`joint` 例如 `right-toe-end`。穿入深度为地面高度减最低 Y 后与 0 取最大值。单独分析未指定地面时，仍给出高度，深度为 null。
 - 检查涵盖相邻帧端点及其位置的线性插值。游戏引擎的旋转插值、鞋底网格和重定向后的角色可能有不同最低点，仍需在目标角色上复查。
 - 六点检查属于源骨架筛选，与目标角色的帧间回放分开验收。前者只回答源动作的骨骼测点是否穿地，后者要在目标引擎里按蒙皮鞋底和帧间插值复查。2.0 候选包的 8 条真实生成样片中，7 条的趾端在蹬地或落脚附近低于地面约 4 至 18 毫米，原四通道均未穿入。这是模型把脚趾弯得过深，源骨架整帧上已存在，按逐骨球面插值再加深 0 至 4 毫米。阈值设为 0 时，多数行走、奔跑和跳跃会判为不合格。请按项目镜头距离设定容差，例如 1 至 2 厘米，并在目标角色上复核。当前没有只修正趾端的自动修复。
-
-### 一条对白的低成本修订样例
-
-在 `kimodo` 源码目录运行以下命令，使用 Motion Python 和自行持有的原始样片。演示脚本与素材不随运行时分发。
-
-```text
-python -I -B -X utf8 verify_motion_dialogue.py --source <原始对白主件.npz> --output <新目录>
-```
-
-脚本限定 SHA-256 为 `6228c5c540cbce762834fa2aa9f9e3088c0f3385e9ee20ef70e4cfcd2052b965` 的 270 帧 SOMA 77 样片。脚本复制原件，提取开头迈步和结尾静止姿态，分别重定时右臂与下身，约束两脚并用双骨骼 IK 解算。起始站姿、落脚坐标、混合曲线、脚趾弯曲和额外抬高均按本片人工设定。该样例改变了原片的空间位移，不能直接套到另一个角色、道具或场景上。可复用的是局部采样、骨架解算、分段试镜和导出复查。脚本不调用模型。
-
-`summary.json` 记录帧映射、全片落脚、双支撑区间、肩肘腕与腿部的局部角速度峰值、各台词边界的角速度及根运动。脚本在本地 MCP 对两片先按原来的 `walk` 条件检查，再用 `step`、全片一次落脚和新增的 Y=0 六点不穿地要求复查。四个对白时窗固定。原片全片 15 次、第二段 3 次，未通过。修订片均为 1 次，重新导出后按主件摘要再次试镜。输出目录中的 `legacy.json`、`strict.json`、`compose.json`、`review.json` 保存每次请求和回执，技术通过后仍需审片。
-
-该样例只验证了这一条对白，修订方法未在其他动作上验证。目标角色重定向按骨骼关节而非鞋底网格校准地面高度。在随附的 Walker 角色上，双脚支撑期鞋底网格最低约 −6.3 毫米，而该角色静止站姿本身约 −5.5 毫米，三个修订版本相差不到 0.1 毫米。源骨架六点始终高于地面 3 毫米以上。
 
 ## 原片等长局部变速与停驻
 
@@ -429,8 +411,6 @@ python -I -B -X utf8 verify_motion_dialogue.py --source <原始对白主件.npz>
 
 `reverted` 时作业仍是完成状态，交出的是原片。结果顶层的 `warnings` 会写明没有变速、原因和下一步。`timeMap` 保持首尾帧不动，不能缩短整段。要让整段更快或更慢，改用 `motion_compose` 的 `speed`，见“整段变速与带着物件”一节。
 
-开发验收可运行 `python -I -B -X utf8 verify_motion_time_map.py --source <300帧挥手生成作业/01/motion.npz> --output <新目录>`。该脚本在隔离 MCP 服务上检查局部停驻、穿地回退、来源摘要和窗外逐帧一致性，再按原五段试镜原片与两个输出。示例中的两步、跑动速度、制动、左转和挥手条件保持不变。检查角度与接触证据后仍需审片。
-
 ### 只试算一次制动建议
 
 当 `kimodo_info.rlink.capabilities.suggestTimeMap` 为 true，且已有一条动作正确、制动后仍有移动的候选时，可在 `motion_audition` 请求中显式加入 `suggestTimeMap`。以下示例授权在第 120 至 239 帧内考虑变速，根部同帧位移变化不得超过 0.35 米。此值仅为示例。道具、墙体或机位限制严格的镜头应按实际情况收紧，并将具体约束加入原试镜。
@@ -459,8 +439,6 @@ python -I -B -X utf8 verify_motion_dialogue.py --source <原始对白主件.npz>
 回执 `rlink.audition.timeMapSuggestion` 的 `sourceSha256`、`phaseIndex` 和 `authorization` 绑定原片、阶段与授权。`trialCount` 记录试算次数，`rechecked` 说明是否把原条件完整复评过。仅当 `status` 为 `proposed` 时才有可复现的 `timeMap`、`before`、`after` 和 `trialStatus`。建议只描述预测结果，原片的状态、推荐编号、文件内容都不改变。`reviewRequired` 始终为 true。
 
 若为 `unavailable`，不要自动增加次数或放宽条件。`other_conflict` 表示先处理其他冲突，`constraints_unmet` 表示完整复评未通过，`guard_rejected` 表示局部指标退化或支撑证据不足，`offset_limit` 表示位移超限。只有得到明确建议后，才考虑在相同来源摘要和地面下单独调用一次 `motion_compose`。核实 `outside_unchanged` 与 `time_map_guard`，再对新主件按原条件复评并审片。不要将试算当作完成交付。
-
-在上述 300 帧验收样片上可运行 `python -I -B -X utf8 verify_motion_time_suggestion.py --source <生成作业/01/motion.npz> --output <新目录>`，验证一次建议、三种拒绝、单独执行以及按原阶段再次试镜，比较试算与实际制动数据。
 
 ## 双手握距
 
@@ -801,6 +779,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `reach` 给出受臂长或腿长限制的帧段。任何一段超过 0.02 米，即使没有写目标，`passed` 也是 false，回执的 `limb_reach` 为 `failed`，文件仍会交付。`foot_contacts` 只标记实测着地的脚，以及接触通过、位于地面高度或静止物体上的脚，腾空段内不标记。`minFootHeightMetres` 低于 0 表示穿地，脚尖也算在内（没被踩住的脚把脚跟抬到 60 度、高度仍写 0 时，脚尖会低 0.01 米，按提示抬高即可），`pelvisLoweredMetres` 是为了让支撑脚够到地面而自动降低骨盆的最大量，包括自动脚步自己的起伏（普通走路 0.02 到 0.05 米），上限 0.08 米。写了 `characterScale` 时，这两个数都要乘以它。到了上限腿仍够不到，就记入 `reach`，`passed` 为 false。
 - `placement` 给出第 0 帧角色该站的位置（米）。导入 UE 和按角色骨架授权的 Godot 项目时，动作从角色所在处开始，不带这个起始坐标：有车、门、椅子时，要把角色放到物体坐标系里的这个位置，否则整段会平移，例如坐不到座椅上。导入 Blender 和没有角色骨架授权的 Godot 项目时，起始坐标已经在动画里，角色留在原点即可，不要再加一次。写了 `characterScale` 时，`placement` 是场景里的真实米数，动画文件里存的是除以它之后的参考体型坐标。`motion_editor_import` 的结果只在需要摆放时带 `placement`。带 `yawDegrees` 时还要把角色绕竖直轴转这个角度：有的角色在自己的场景里本来就站歪了，不转的话走得越远偏得越多。起点就在原点时没有这一项。
 - `interaction` 给出分数和最该改的三处，见下文「互动对不对」。
+- 想先看姿势和时间对不对，加 `"draft":true`：只求解一次，4 到 5 秒的片段约 1 到 3 秒，15 秒的整圈约 10 秒。草稿不做避让，也不测量，永远不算通过，没有分数。它只能用 `kimodo_review` 看、用 `motion_analyze` 分析、用 `motion_fit` 换车，别的工具会拒绝它。满意后去掉 `draft` 再提交同一份请求。`motion_fit` 也有 `draft`，几十秒看完整套动作搬到几款车上的样子。
 - 用 `kimodo_review` 查看：带物件的先传 `views` 或 `problems` 看静帧，再看整片，优先看 `reviewFrames`。全部通过只说明手脚位置正确、身体没有穿过给出的障碍物，不能说明表演自然。
 
 ### 看不到画面时：读 `body` 和 `clearance`
@@ -816,14 +795,16 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 `result.keys.interaction` 像动画师那样看整段动作，从落盘的文件重新测量，不影响 `passed`。带物件的动作按它循环修改：
 
-- `score` 是 0 到 100 的总分，算法与 2.1.0 相同，新旧动作可以直接比。`scoreV2` 另外计入手陷进表面和脚滑（写作 `foot_slide`、`foot_skate`），从 2.1.1 起有，`worst`、`counts` 也按它的规则。比较时写明用的是哪一个。`scores` 和 `scoresV2` 按类给分，没有这类内容时为 null：`clearance` 身体与物件，`selfClipping` 身体各部位互相穿过，`grip` 手怎样握，`parts` 门、抽屉等会动的部件，`effort` 发力与起坐，`support` 靠什么支撑，`joints` 关节范围，`flow` 节奏与平滑，`eyes` 视线。
+- `score` 是 0 到 100 的总分，算法与 2.1.0 相同，新旧动作可以直接比。`scoreV2` 从 2.1.1 起有，另外计入后来新加的检查：手陷进表面，脚滑（`foot_slide`、`foot_skate`），从 2.2.0 起还有骨头绕自身乱转（`bone_spins`）和膝盖拧过头（`joint_kneeTurn`）。`worst`、`counts` 也按它的规则。比较时写明用的是哪一个。`scores` 和 `scoresV2` 按类给分，没有这类内容时为 null：`clearance` 身体与物件，`selfClipping` 身体各部位互相穿过，`grip` 手怎样握，`parts` 门、抽屉等会动的部件，`effort` 发力与起坐，`support` 靠什么支撑，`joints` 关节范围，`flow` 节奏与平滑，`eyes` 视线。
+- 所有判据的数字都在引擎目录的 `motion_rules.json` 里：手能陷多深、关节能弯多少、每种问题从多少算提醒或错误、分数怎么算。求解、`passed`、自动修复和评分都读这一份；只有由 `motion_analyze` 的 `craft` 测量的几种问题（表里有注明）界线在代码里。`kimodo_info` 的 `rules` 给出它的位置、版本和校验值。别的程序请直接读这个文件，不要照抄数字。报告里的 `result.keys.rules` 是它所依据的版本，版本变了，同一个动作的结论就可能不同。
 - `worst` 是接下来最该改的三条，每条有 `severity`（error、warning、note）、帧段、最严重的一帧、`value` 对 `expected`，以及 `fix`：改哪个姿态的哪个字段、改成多少。`next` 再给最多六条，每条一句。其余用 `motion_analyze` 取。
 - `margins` 是头、腿、躯干离最近物件的空隙，为 0 表示碰到。人过车门上沿时头顶通常留 14 厘米左右。
 - 门这类部件：没有手、身体推着它就不能起动或加速，松手后只能均匀减速，关门边缘速度约 1.0 到 1.2 米每秒，2 米以上算摔门。由弹簧、电机或重力带动的，在 `objects` 该项写 `"mechanism":{"powered":true}`。
 - 手：掌心到把手表面 3 厘米以内，把手横过手指（夹角 50 到 90 度），手指合拢，先握住 3 帧以上门才动，伸手时先张开再合。要检查握法，把手得作为 `kind: "handle"` 的物件写进 `obstacles`。手按请求给它的位置来查：手掌张开按在 `door-panel` 上，就看它贴没贴住门板、朝没朝向门板，不管旁边有没有把手。
-- 脚踩着地还在平移超过 4 厘米写作 `foot_slide`，没抬脚就换了站的地方写作 `foot_skate`，超过 15 厘米算 error。按脚的高度判断，拖得再快也看得出来。原地走的循环、站在会动的物件上被带着走不算。只查这段动作里脚站得最低的那一层，先站地面、后来在台子上滑，查不出来。
+- 脚踩着地还在平移超过 4 厘米写作 `foot_slide`，没抬脚就换了站的地方写作 `foot_skate`，超过 15 厘米算 error。按脚的高度判断，拖得再快也看得出来。原地走的循环、站在会动的物件上被带着走不算。后来上了台子、台阶或车内地板，在上面滑也算（2.2.0 起），前提是它写在 `obstacles` 里或属于会动的物件。
 - 手抓着东西时，手腕总弯曲不超过人能做到的角度，请求自己用 `wristDegrees` 或 `wristSideDegrees` 弯手腕时也一样。只有被修改的旧动作里本来就折过头的手腕保持原样。门转得太多时，手先在把手上转，掌心位置不变。
 - 手、脚或头在一两帧里换了地方，或在几帧里从静止冲到静止，写作 `pose_jump`，看起来像剪断了一样：两个姿态隔开些，或去掉一个。写了 `hit` 的打击和抛接不算。它是 error，但不影响 `passed`。
+- 上臂、前臂、大腿或小腿绕自身来回乱转，下一节骨头却没有跟着转，写作 `bone_spins`；膝盖绕小腿拧过头，写作 `joint_kneeTurn`。这时每个关节的位置都对，火柴人和关节误差都看不出来，带皮肤的角色会闪或拧成麻花。
 - 闲着的手臂一直弯在身体后面，写作 `arm_behind`；完全不动的写作 `frozen_part`。先用 `"rightHand":{"relax":true}` 加 `layers.alive` 让它垂下来，再考虑给位置。垂着的手掌心在 `pelvis` 空间的 `[0.22, -0.2, 0.1]`（右手 `-0.22`），写得更高或更靠后，手臂就会弯到背后去。
 - 起身时骨盆离座那一刻重心要在脚上方，坐下时骨盆碰到坐垫的速度 0.3 到 0.7 米每秒。支撑、关节、停顿、僵住的手臂和躯干、一帧内的跳动也在其中。
 - 编辑 `base` 时，原片本来就有的问题不算。
@@ -991,7 +972,13 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 ### 用关键姿态引导模型补中间
 
-手工姿势准确，模型的中间动作更自然，两者可以组合。先用 `motion_keyframe` 把关键姿态调到通过并审片，再把 `result.keys.pins` 交给 `kimodo_generate`。`result.keys.segments` 给出对应时长，只需填入英文动作描述。
+手工姿势准确，模型的中间动作更自然，两者可以组合。分三步：
+
+1. 用 `motion_keyframe` 把关键姿态调到通过并审片。
+2. 把 `result.keys.fewerPins` 交给 `kimodo_generate`。`result.keys.segments` 给出对应时长，只需填入英文动作描述。
+3. 把选中的生成结果作为 `base`，再用一次 `motion_keyframe`，重新固定手、脚和躯干。模型不知道门、座椅和把手在哪里，所以这一步不能省。
+
+`fewerPins` 从全部关键姿态里按快慢挑出要钉的：普通动作每 15 到 30 帧一个，快的部分每 5 到 8 帧一个，手脚接触和松开的姿态优先。`motion_plan` 的 `method.pins` 在动手前先给出估计。每个姿态都钉（`result.keys.pins`）时，结果几乎是手键动作的复制，往往更抖；只钉首尾时，模型会走捷径。实测六段动作，间隔 30 到 45 帧时离手键姿态 20 厘米，15 到 30 帧时 8 到 12 厘米，5 到 8 帧时 4 厘米。
 
 ```json
 {
@@ -1067,7 +1054,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 | `as` | 做什么 |
 |---|---|
-| `shake`、`clap`、`hold`、`clasp` | 两只手一起动：握手并上下摇、击掌、牵手、互相扣住前臂。默认在两人都够得到的中间相遇，`meetAt` 可以指定场景里的点 |
+| `shake`、`clap`、`hold`、`clasp` | 两只手一起动：握手并上下摇、击掌、牵手、互相扣住前臂。默认在两人都够得到的中间相遇，`meetAt` 可以指定场景里的点。做好的动作里牵着的手，在两段动作各自的手的正中间相遇；两只手掌贴着，抬起的角度取两段的平均，各自往旁边偏的角度照原来的动作 |
 | `rest` | 手掌贴在对方皮肤上，跟着走 |
 | `grip` | 手指环住对方的手腕、前臂、上臂或小腿 |
 | `strike` | 拳、掌、肘、膝或脚在 `startFrame` 全速到达 |
@@ -1156,7 +1143,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 ## 照着视频复刻动作
 
-确认 `kimodo_info.rlink.capabilities.follow` 为 true 后，可用 `motion_follow` 把单人视频里的动作搬到引擎骨架上。它不看视频本身，只读一份读数文件。读数由 [motion-reference](../motion-reference/README.md) 组件写出，引擎运行环境不新增依赖。写备注前先读 `motion_guide` 的 `video` 主题。
+确认 `kimodo_info.rlink.capabilities.follow` 为 true 后，可用 `motion_follow` 把单人视频里的动作搬到引擎骨架上。它不看视频本身，只读一份读数文件。读数由 [motion-reference](https://github.com/wangzhe04/ruyi-motion/blob/main/motion-reference/README.md) 组件写出，引擎运行环境不新增依赖。写备注前先读 `motion_guide` 的 `video` 主题。
 
 ```powershell
 python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 20
@@ -1191,7 +1178,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - `cameras` 的一行不写 `shot` 时用于所有没有单独一行的镜头。给出的值不动，没给的由引擎求。`pitch` 大于 0 是镜头朝上看，`height` 和 `distance` 的单位是米。
 - 备注有九种。`facing` 某一帧骨盆和胸口的朝向，`points` 关节在画面里的真实位置，`sides` 左右读数是否对调，`hand` 手在背后、腰带、身上或身前，`depth` 肘膝和腕踝比肩髋离镜头近多少米，`air` 脚离地至少多高，`stand` 脚站住不动（默认整只脚，`on` 写 `toes` 或 `heel` 就只钉住脚尖或脚跟；脚贴着地转的那几帧不写，转完另写一条），`sure` 读数是对的、必须跟上，`ignore` 这段不看这条手脚。
 - `motion.npz` 是普通主件，可以交给 `motion_compose`。`lens.json` 给 `acceptance/film.py --lens` 用，拍出与原视频相同的画面。`follow.json` 是完整报告，`solution.npz` 给下一轮的 `previous` 用，`drawn.npz` 给 `pictures` 命令的 `--fitted` 用，把拟合结果画到原画面上。
-- `look` 的种类：`turn` 这里可能朝着另一个方向（背面常被读成正面，先看这条），`picture` 姿势与画面读数不符，`depth` 前后与读数不符，`either-way` 两次起步的答案前后不同，`flip` 手脚一帧之内忽近忽远，`fast-depth` 手脚几帧内冲向镜头又收回（`kept` 说明保留了还是抹平了），`unseen` 一段画面没读到人、动作是补出来的（给那张画面写了 `points` 就不再列出），`note-without-effect` 没起作用的备注，`slide` 脚滑，`hand-in-body`、`hand-in-head`、`leg-in-leg` 穿模，`hidden-hand` 没人看见的手，`sides` 左右被换回。`unmet-note` 写了 `facing`、`points` 或 `depth` 备注但答案没做到，`camera` 重新拟合后镜头参数跑到了别处。`look` 按要紧程度排列，`follow.json` 里最多 200 条，`lookCount` 是总数；先改前面的，后面几条常随之消失。除 `unseen`、`note-without-effect`、`unmet-note` 和 `camera` 外，每条都附备注，照画面挑一条抄，多条是互相排斥的备选，不要全抄。
+- `look` 的种类：`turn` 这里可能朝着另一个方向（背面常被读成正面，先看这条），`picture` 姿势与画面读数不符，`depth` 前后与读数不符，`either-way` 两次起步的答案前后不同，`flip` 手脚一帧之内忽近忽远，`spin` 上臂一帧之内绕自身转了很多（肘和腕的位置都对，只有皮肤看得出来，镜头的 `framesWithSpinningArm` 是超过 20 度的帧数），`fast-depth` 手脚几帧内冲向镜头又收回（`kept` 说明保留了还是抹平了），`unseen` 一段画面没读到人、动作是补出来的（给那张画面写了 `points` 就不再列出），`note-without-effect` 没起作用的备注，`slide` 脚滑，`hand-in-body`、`hand-in-head`、`leg-in-leg` 穿模，`hidden-hand` 没人看见的手，`sides` 左右被换回。`unmet-note` 写了 `facing`、`points` 或 `depth` 备注但答案没做到，`camera` 重新拟合后镜头参数跑到了别处。`look` 按要紧程度排列，`follow.json` 里最多 200 条，`lookCount` 是总数；先改前面的，后面几条常随之消失。除 `unseen`、`spin`、`note-without-effect`、`unmet-note` 和 `camera` 外，每条都附备注，照画面挑一条抄，多条是互相排斥的备选，不要全抄。
 - 报告不评判像不像。回执里的 `follow_review` 一直是 `not_verified`，要由人或 Agent 把成片与原视频并排看过。
 - 单个镜头的深度只能估计。焦距和仰角不给也能求，手脚的前后误差会大几倍。镜头跟拍、推拉和多人画面不适用。
 

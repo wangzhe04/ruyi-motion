@@ -6,7 +6,9 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -71,7 +73,9 @@ class Distribution(unittest.TestCase):
             build.verify_reference(build_wheel())
 
     def test_runtime_is_complete_and_source_only(self):
-        self.assertEqual(version(), "2.1.1")
+        self.assertEqual(version(), "2.2.0")
+        for name in ("MOTION_2.md", "MOTION_2_EN.md", "public/Prepare.cmd"):
+            self.assertIn("Motion Engine "+version().rsplit(".", 1)[0], (HERE/name).read_text("utf8")[:900], name)
         self.assertEqual(len(RUNTIME), len(set(s.lower() for s in RUNTIME)))
         names = {p.stem: p.name for p in HERE.glob("*.py")}
         for entry in RUNTIME:
@@ -82,7 +86,7 @@ class Distribution(unittest.TestCase):
                 json.loads(file.read_text("utf8"))
                 continue
             self.assertEqual(file.name, entry)
-            self.assertIn(file.suffix, (".py", ".gd", ".txt", ".md"))
+            self.assertTrue(file.suffix in (".py", ".gd", ".txt", ".md") or entry == "motion_rules.json", entry)
             if file.suffix != ".py":
                 continue
             tree = ast.parse(file.read_text("utf8"))
@@ -100,6 +104,55 @@ class Distribution(unittest.TestCase):
         for name in ("motion_quality.py", "motion_edit.py", "motion_editor_rig.gd", "motion_hyperlink.py"):
             self.assertIn(name, RUNTIME)
         self.assertNotIn("test_motion_editor_character.gd", RUNTIME)
+
+    def test_no_module_of_the_engine_runs_in_the_process_of_blender(self):
+        """bpy is GPL. What runs beside it is Apache-2.0, down to the last import, and stands in LICENSING.md. The engine talks to it through files."""
+        free = set(re.findall(r"`(?:kimodo|acceptance)/(\w+)\.py`", "".join(line for line in (HERE.parent/"LICENSING.md").read_text("utf8").splitlines() if "| Apache-2.0" in line)))
+        # motion-reference is Apache-2.0 as a whole.
+        files = [path for path in HERE.parent.rglob("*.py") if path.relative_to(HERE.parent).parts[0] != "motion-reference"]
+        own, blender, loads = {path.stem for path in files}, set(), {}
+        for path in files:
+            used = {name.split(".")[0] for node in ast.walk(ast.parse(path.read_text("utf8"))) for name in (
+                [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else [])}
+            loads[path.name] = used
+            if "bpy" in used:
+                blender.add(path.stem)
+                self.assertIn(path.stem, free, "imports bpy")
+                self.assertLessEqual(used & own, free, path.name)
+        self.assertLessEqual({"bake", "motion_picture_blender", "motion_cast_picture_blender", "motion_cast_blend", "motion_editor_blender", "motion_asset_blender", "native_blender"}, blender)
+        # And nothing of the engine takes one of them into its own process.
+        self.assertEqual({name: used & blender for name, used in loads.items() if used & blender and Path(name).stem not in free and not name.startswith("test_")}, {})
+
+    def test_the_installation_without_models_has_every_package_that_its_jobs_load(self):
+        """Run in a process of its own, so that only what these jobs load is there."""
+        script = """if True:
+            import importlib.metadata, json, sys, tempfile
+            from pathlib import Path
+            import engine, plugin
+            home = Path(tempfile.mkdtemp()).resolve()
+            for name in ("jobs", "inbox", "motions"):
+                (home/name).mkdir()
+            plugin.HOME = engine.HOME = home
+            made = f"jobs/{1:032x}/motion.npz"
+            for number, tool, args in ((1, "motion_keyframe", dict(poses=[dict(frame=0), dict(frame=20)])), (2, "motion_analyze", dict(source=made, interaction={})), (3, "motion_loop", dict(source=made)),
+                                       *((k, "kimodo_convert", dict(source=made, to=kind)) for k, kind in enumerate(("soma-bvh", "glb"), 4))):
+                job = home/"jobs"/f"{number:032x}"
+                job.mkdir()
+                plugin.save(job/"request.json", dict(name=tool, args=args, expectedSources={}))
+                plugin.save(job/"status.json", dict(id=job.name, state="running", stage="queued"))
+                engine.work(job)
+                status = plugin.read(job/"status.json")
+                assert status["state"] == "done", (tool, args, status.get("error"))
+            owners = importlib.metadata.packages_distributions()
+            print(json.dumps(sorted({owner.lower().replace("_", "-").replace(".", "-") for name in list(sys.modules) if "." not in name for owner in owners.get(name, ())})))
+        """
+        done = subprocess.run([sys.executable, "-B", "-X", "utf8", "-c", script], cwd=HERE, capture_output=True, text=True, encoding="utf8", errors="replace", env=dict(os.environ, CUDA_VISIBLE_DEVICES="-1", PYTHONDONTWRITEBYTECODE="1"))
+        self.assertEqual(done.returncode, 0, done.stderr[-1500:])
+        loaded = set(json.loads(done.stdout.strip().splitlines()[-1]))
+        listed = {line.split("==")[0].strip().lower().replace("_", "-").replace(".", "-") for line in (HERE/"requirements-light.txt").read_text("utf8").splitlines() if "==" in line}
+        self.assertLessEqual({"bvhio", "pyglm", "spatial-transform", "numpy"}, loaded)
+        # These come as wheels of their own, and torch takes opt-einsum only where it is there.
+        self.assertLessEqual(loaded-listed, {"opt-einsum", "torch", "kimodo", "viser", "py-soma-x", "motion-correction", "ruyi-motion-reference", "pip", "setuptools"})
 
     def test_nothing_that_may_not_be_passed_on_is_installed_or_packed(self):
         names = {line.split("==")[0].strip().lower() for line in (HERE/"requirements-win.txt").read_text("utf8").splitlines()}
@@ -148,7 +201,33 @@ class Distribution(unittest.TestCase):
             self.assertTrue("Prepare.cmd" in script and "chcp 65001" in script and lines[-1] == "exit /b 1", name)
         prepare = (HERE/"public/Prepare.cmd").read_text("utf8")
         self.assertLess(prepare.index("goto unpack"), prepare.index("tools\\uv.exe python install"))
-        self.assertIn("tools\\prepare.py %~1 ||", prepare)                                 # Install.cmd says there that the engine is to run here.
+        self.assertIn("tools\\prepare.py %REGISTER% %LIGHT% ||", prepare)                  # Install.cmd says there that the engine is to run here.
+        # What is typed behind it, in any order. Only these four words count.
+        for word in ("register", "light", "login", "unattended"):
+            self.assertEqual(prepare.count(f'if /I "%%~A"=="{word}" set '), 1)
+
+    @unittest.skipUnless(sys.platform == "win32", "runs cmd")
+    def test_the_start_files_pass_on_what_is_to_be_installed(self):
+        prepare = (HERE/"public/Prepare.cmd").read_text("utf8")
+        # In place of uv something that writes down how it was called.
+        script = prepare.replace("tools\\uv.exe python install --no-config --no-bin --no-registry 3.11.15 || goto fail", "rem").replace(
+            'set "RUN=tools\\uv.exe run --no-config --no-project --managed-python --python 3.11.15 --with huggingface-hub==1.26.1"', 'set "RUN=call "%~dp0note.cmd""').replace(
+            "RuyiMotion\\runtime\\python.exe -I -X utf8 RuyiMotion\\install.py register", 'call "%~dp0note.cmd" registered')
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home/"tools").mkdir()
+            (home/"tools/uv.exe").touch()
+            (home/"note.cmd").write_text('@echo %*>>"%~dp0said.txt"\r\n')
+            for name, text in dict(Prepare=script, Install='@echo off\n"%~dp0Prepare.cmd" register', Light='@echo off\n"%~dp0Prepare.cmd" register light').items():
+                (home/f"{name}.cmd").write_bytes(text.strip().replace("\r\n", "\n").replace("\n", "\r\n").encode("utf8")+b"\r\n")
+            for call, told, about in ((["Install.cmd"], ["register", "registered"], b"about 32 GB"), (["Light.cmd"], ["register light", "registered"], b"about 1 GB"), (["Prepare.cmd", "light"], ["light"], b"about 1 GB"),
+                                      (["Prepare.cmd", "LIGHT", "unattended"], ["light"], b"about 1 GB"), (["Prepare.cmd"], [""], b"about 32 GB")):
+                (home/"said.txt").unlink(missing_ok=True)
+                done = subprocess.run(["cmd", "/d", "/c", str(home/call[0]), *call[1:]], cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                said = [line.strip().removeprefix("python -I -X utf8 -u tools\\prepare.py").strip() for line in (home/"said.txt").read_text("utf8").splitlines()]
+                with self.subTest(call=call):
+                    self.assertEqual((done.returncode, said), (0, told), done.stdout.decode("utf8", "replace"))
+                    self.assertIn(about, done.stdout)
 
     @unittest.skipUnless(sys.platform == "win32", "runs cmd")
     def test_a_start_file_that_is_opened_from_a_network_path_says_so(self):
@@ -159,6 +238,18 @@ class Distribution(unittest.TestCase):
                 done = subprocess.run(["cmd", "/d", "/c", str(Path(tmp)/f"{name}.cmd")], cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True)
                 self.assertEqual(done.returncode, 1, name)
                 self.assertIn("This cannot run from a network path", done.stdout.decode("utf8", "replace"), name)
+
+    @unittest.skipUnless(sys.platform == "win32", "runs cmd")
+    def test_nobody_is_asked_for_a_key_where_nobody_sits(self):
+        script = (HERE/"public/Prepare.cmd").read_text("utf8").replace("\r\n", "\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            for text, last in ((script, b"run this file in the extracted folder."), (script.replace("cd /d \"%~dp0\"", "cd /d \"%~dp0missing\""), b"and run this again.")):
+                (Path(tmp)/"Prepare.cmd").write_bytes(text.strip().replace("\n", "\r\n").encode("utf8")+b"\r\n")
+                for words, quiet in ((("unattended",), True), (("light", "unattended"), True), (("light",), False), ((), False)):
+                    done = subprocess.run(["cmd", "/d", "/c", str(Path(tmp)/"Prepare.cmd"), *words], cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                    with self.subTest(words=words, last=last):
+                        # What `pause` says comes after everything else.
+                        self.assertEqual((done.returncode, done.stdout.rstrip().endswith(last)), (1, quiet), done.stdout[-300:])
 
     def test_unreviewed_seed_and_installed_tree_are_refused(self):
         motion = module("motion_public", HERE / "public/build.py")

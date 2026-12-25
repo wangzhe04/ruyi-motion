@@ -1,12 +1,16 @@
 """What is said before anything starts, and the address of the timeline."""
 import contextlib
 import io
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
+
+import numpy as np
 
 import preflight
 
@@ -42,8 +46,47 @@ class PreflightTests(unittest.TestCase):
                         (base/name).touch()
                     self.assertIsNone(preflight.problem(base))
                     self.assertEqual(sorted(path.name for path in base.iterdir()), ["install.py", "models", "models.json", "plugin.py"])
+                    # The installation without models has an empty list of them, and nothing is missing.
+                    (base/"models/hub").rmdir()
+                    self.assertIn("models/hub", preflight.problem(base)[1])
+                    (base/"models.json").write_text("{}", "utf8")
+                    self.assertIsNone(preflight.problem(base))
                     with patch.object(Path, "mkdir", side_effect=PermissionError):
                         self.assertIn("No permission", preflight.problem(base)[1])
+
+    def test_another_copy_that_is_still_registered_is_named_before_anything_is_downloaded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, new, registry = Path(tmp)/"Old/RuyiMotion", Path(tmp)/"New/RuyiMotion", Path(tmp)/"registry/components"
+            (old/"runtime").mkdir(parents=True)
+            registry.mkdir(parents=True)
+            write = lambda folder: (registry/"kimodo.json").write_text(json.dumps(dict(run=dict(command=str(folder/"runtime/python.exe")))), "utf-8-sig")  # noqa: E731
+            with patch.dict(os.environ, RUYI_TOOLBOX_HOME=str(registry.parent)):
+                self.assertIsNone(preflight.occupied(new))
+                write(old)
+                self.assertIsNone(preflight.occupied(new))                          # That folder is gone.
+                (old/"runtime/python.exe").touch()
+                for text in preflight.occupied(new):
+                    self.assertIn(str(old), text)
+                    self.assertIn("Unregister.cmd", text)
+                self.assertIsNone(preflight.occupied(old))                          # It is this one.
+                if sys.platform == "win32":
+                    import _winapi
+                    _winapi.CreateJunction(str(old.parent), str(Path(tmp)/"Other name"))
+                    other = Path(tmp)/"Other name/RuyiMotion"
+                    self.assertIsNone(preflight.occupied(other))                    # So is this, by another name.
+                    import install
+                    with patch.object(install, "REGISTRY", registry), patch.object(sys, "executable", str(other/"runtime/python.exe")), contextlib.redirect_stdout(io.StringIO()):
+                        install.register(remove=True)
+                    self.assertFalse((registry/"kimodo.json").exists())             # And it can take itself back by either.
+                    write(old)
+                # The registration says it, too, and before it has checked gigabytes of models.
+                import install
+                with patch.object(install, "BASE", new), patch.object(install, "REGISTRY", registry), patch.object(install, "selfcheck", side_effect=AssertionError("too late")), \
+                        self.assertRaisesRegex(SystemExit, "Unregister.cmd"):
+                    install.register()
+                for broken in ("", "{}", "[]", '{"run": 5}'):
+                    (registry/"kimodo.json").write_text(broken, "utf8")
+                    self.assertIsNone(preflight.occupied(new))
 
     @unittest.skipUnless(sys.platform == "win32", "asks Windows")
     def test_the_version_of_a_system_library_is_read(self):
@@ -67,10 +110,32 @@ class EditorTests(unittest.TestCase):
         parts["kimodo.demo"].app = SimpleNamespace(Demo=Demo, Character=object)
         parts["kimodo.model.registry"].resolve_model_name = lambda name, kind: name
         parts["kimodo.viz"].viser_utils = SimpleNamespace(load_example_cases=lambda folder: {})
+        parts.update({"imageio": ModuleType("imageio"), "imageio.v3": ModuleType("imageio.v3")})
+        parts["imageio"].v3 = parts["imageio.v3"]
         with patch.dict(sys.modules, parts), patch.dict("os.environ"), patch.object(editor.webbrowser, "open", opened.append), contextlib.redirect_stdout(io.StringIO()) as said:
             __import__("os").environ.pop("RUYI_KIMODO_NO_BROWSER", None)
             editor.launch()
         self.assertEqual((opened, said.getvalue().strip(), started), (["http://127.0.0.1:7863/"], "http://127.0.0.1:7863/", [True]))
+        self.assertIs(parts["imageio.v3"].imwrite, editor.film)
+
+    def test_without_models_the_timeline_says_what_is_missing(self):
+        import editor
+        import plugin
+        with patch.object(plugin, "MODELS", []), self.assertRaisesRegex(SystemExit, "Install.cmd"):
+            editor.launch()
+
+    def test_a_film_of_the_timeline_needs_no_library_of_ffmpeg_in_this_process(self):
+        import editor
+        frames = [np.full((64, 96, 3), k*8, np.uint8) for k in range(24)]
+        # As Kimodo asks for it.
+        made = editor.film("<bytes>", frames, extension=".mp4", fps=24., codec="h264", plugin="pyav")
+        self.assertEqual(made[4:8], b"ftyp")
+        self.assertGreater(len(made), 800)
+        self.assertNotIn("av", sys.modules)
+        self.assertNotRegex((Path(__file__).parent/"requirements-win.txt").read_text("utf8"), r"(?m)^av==")
+        for wrong in (dict(extension=".gif"), dict(frames=[np.zeros((63, 95, 3), np.uint8)])):
+            with self.subTest(**{k: str(type(v)) for k, v in wrong.items()}), self.assertRaisesRegex((ValueError, RuntimeError), "saves films as|not be encoded"):
+                editor.film("<bytes>", **{"frames": frames, **wrong})
 
 
 if __name__ == "__main__":

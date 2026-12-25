@@ -174,6 +174,12 @@ class EditorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             editor.authorize(self.args, self.hashes, self.home)
 
+    def test_a_draft_is_not_delivered(self):
+        item = dict(path=self.source, sha256=self.hashes[self.source], keys=dict(draft=True, passed=False))
+        with patch.object(link, "source_artifact", return_value=item), self.assertRaisesRegex(ValueError, "is a draft"):
+            editor.deliver(self.job, self.args, lambda stage: None)
+        self.assertFalse(self.asset.exists())
+
     def test_changed_marker_or_binary(self):
         self.marker.write_bytes(b"modified")
         with self.assertRaisesRegex(ValueError, "changed"):

@@ -81,6 +81,46 @@ def unwrapped(angle, previous):
     return previous + math.remainder(angle-previous, 2*math.pi)
 
 
+def headings(turns):
+    """Where the body faces in every frame, in radians about the vertical, from the rotations of the hips.
+
+    A body that is upside down in a roll faces nowhere. There the heading goes over from before to after, or the actor whirls round once in a few
+    frames. The hips are placed against it, so no pose changes. As motion_glb.heading, without NumPy and without its calm curve."""
+    sure, last = [], 0.
+    for frame, (_, _, z, w) in enumerate(turns):
+        if math.hypot(z, w) > .5:
+            last = unwrapped(2*math.atan2(z, w), last)
+            sure.append((frame, last))
+    if not sure:
+        return [0.]*len(turns)
+    result = [sure[0][1]]*sure[0][0]+[sure[0][1]]
+    for (a, one), (b, two) in zip(sure, sure[1:]):
+        result += [one+(two-one)*(k-a)/(b-a) for k in range(a+1, b+1)]
+    return result+[sure[-1][1]]*(len(turns)-len(result))
+
+
+def wound(angles):
+    """The twist of a joint over time, given between -pi and pi, without a jump where it passes half a turn and comes back.
+
+    A joint has no second turn. When it goes on to the other side it counts from there, so that a few bad frames do not leave a whole turn in the
+    rest of the clip: a twist bone takes a part of this angle, and a part of a whole turn wrings the skin. As motion_edit.wound, without NumPy."""
+    result, first = list(angles), None
+    for i, angle in enumerate((*angles, 0.)):
+        if abs(angle) > math.pi/2 and i < len(angles):
+            if first is None:
+                first = i
+            else:
+                result[i] = unwrapped(angle, result[i-1])
+        elif first is not None:
+            # Where the last passage was, if it ends on the other side.
+            beyond = [abs(result[k]-angles[k]) > 1. for k in range(first, i)]
+            if beyond[-1]:
+                last = first+max(k for k in range(len(beyond)) if k == 0 or not beyond[k-1])
+                result[last:i] = angles[last:i]
+            first = None
+    return result
+
+
 def reference(mesh):
     import unreal as ue
     component = ue.SkeletalMeshComponent()
@@ -516,6 +556,9 @@ def hand_goals(data, bind, mapping, skin=None):
         names = ("pelvis", [f"spine_0{i}" for i in range(1, 6)], [part+side for part in ("clavicle", "upperarm", "lowerarm")], hand,
                  ("thigh_l", "thigh_r"), ("upperarm_l", "upperarm_r"))
         arms[side] = arm_goals(row, bind, names, axis, mapping[hand][1], ratio, grown, apply(axis, (0., -1., 0.)))
+        if "rootXYCmYaw" in data and "scene" in arms[side]:
+            # A clip with a root of its own walks its whole way, whatever the size of this character. What the hands hold lies on that way.
+            arms[side]["scene"]["goals"] = [add(goal, scale((x, y, 0.), 1.-ratio)) for goal, (x, y, _) in zip(arms[side]["scene"]["goals"], data["rootXYCmYaw"])]
         if skin and body and "clearCm" in body:
             arms[side].update(skin=skin, part=row["side"])
     return list(arms.values())
@@ -785,12 +828,13 @@ def retarget(data, local, bind, skin=None, arms=None):
               for k, side in enumerate(("_l", "_r")) if any(base == "lowerarm"+side for base, *_ in twist.values())]
     active = set(mapping) | set(twist) | set(ik) | set(spine) | {"root"}
     tracks = {name: ([], []) for name in local if name in active}
-    previous_twist = {}
-    heading = 0.
-    for frame, (xyz, quats) in enumerate(zip(data["pelvisCm"], data["rotations"])):
+    twisted = {name: ([], []) for name in twist}                  # each frame without its twist, and the whole angle of the joint
+    for xyz, quats in zip(data["pelvisCm"], data["rotations"]):
         if (len(quats) != len(names) or any(len(q) != 4 or abs(dot(q, q)-1) > .005 for q in quats)
                 or len(xyz) != 3 or not all(math.isfinite(x) and abs(x) < 1e6 for x in xyz)):
             raise ValueError("Invalid root or joint tracks")
+    facing_ = headings([mul(mul(axis, unit(quats[names.index("Hips")])), inv(axis)) for quats in data["rotations"]])
+    for frame, (xyz, quats) in enumerate(zip(data["pelvisCm"], data["rotations"])):
         source = {k: mul(mul(axis, unit(q)), inv(axis)) for k, q in zip(names, quats)}
         rot = {k: mul(source[src], base) for k, (src, base) in mapping.items()}
         for bone, upper, line, k in spread:
@@ -809,13 +853,8 @@ def retarget(data, local, bind, skin=None, arms=None):
         travel = apply(axis, (xyz[0]*ratio, xyz[1]*ratio, 0.))
         if mode == "inPlace":
             travel = ZERO
-        # Absolute vertical twist avoids accumulating spurious yaw over a looping sway.
         hips = source["Hips"]
-        if math.hypot(hips[2], hips[3]) > 1e-6:
-            heading = unwrapped(2*math.atan2(hips[2], hips[3]), heading)
-        if not tracks["root"][0]:
-            initial = heading
-        turn = yaw(heading-initial) if mode == "travel" else IDENTITY
+        turn = yaw(facing_[frame]-facing_[0]) if mode == "travel" else IDENTITY
         root = travel if mode == "travel" else ZERO
         if "rootXYCmYaw" in data:
             # The source root is in UE space already. Fit pelvic sway to the mesh, never scale locomotion.
@@ -843,18 +882,23 @@ def retarget(data, local, bind, skin=None, arms=None):
                 base, tip, line, fraction = twist[name]
                 joint = mul(mul(inv(rot[base]), rot[tip]), inv(local[tip][2]))
                 sin_half = dot(line, joint[:3])
-                angle = previous_twist.get(name, 0.)
-                if math.hypot(sin_half, joint[3]) > 1e-7:
-                    angle = unwrapped(2*math.atan2(sin_half, joint[3]), angle)
-                previous_twist[name] = angle
-                half = angle*fraction/2
-                q = mul((*scale(line, math.sin(half)), math.cos(half)), q)
+                plain, angles = twisted[name]
+                # What the angle counts from is known when all frames are. The twist is put in then.
+                angles.append(math.remainder(2*math.atan2(sin_half, joint[3]), 2*math.pi) if math.hypot(sin_half, joint[3]) > 1e-7 else angles[-1] if angles else 0.)
+                plain.append(q)
             q = unit(q)
             world[name] = add(origin, apply(rotation, p)), mul(rotation, q)
             if name in tracks:
                 positions, rotations = tracks[name]
                 positions.append(p)
                 rotations.append(scale(q, -1.) if rotations and dot(q, rotations[-1]) < 0 else q)
+    for name, (plain, angles) in twisted.items():
+        line, fraction = twist[name][2:]
+        rotations = tracks[name][1]
+        for frame, (q, angle) in enumerate(zip(plain, wound(angles))):
+            half = angle*fraction/2
+            q = unit(mul((*scale(line, math.sin(half)), math.cos(half)), q))
+            rotations[frame] = scale(q, -1.) if frame and dot(q, rotations[frame-1]) < 0 else q
     return retarget(data, local, bind, None, arms) if skin and steady(arms) else (tracks, arms)
 
 

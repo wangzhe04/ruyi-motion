@@ -1,4 +1,4 @@
-# Ruyi Motion Engine 2.1.1
+# Ruyi Motion Engine 2.2.0
 
 [中文](README.md) · **English**
 
@@ -13,7 +13,8 @@ For existing animations, consult `kimodo_info.rlink.agent.routes` and request `m
 You need Windows 10 or 11 (64 bit) and a processor with AVX. 32 GB of memory are recommended. For motion from a sentence, an NVIDIA card that supports CUDA 12.8 is recommended. Motion from key poses needs no graphics card.
 
 1. Download `RuyiMotionEngine-<version>-Windows-x64.zip` from the [releases page](https://github.com/wangzhe04/ruyi-motion/releases) and extract all of it to a short path, such as `D:\RM`. The path may only have English letters, digits and spaces. Previews and reviews cannot open their files otherwise, and the program asks you to move the folder first.
-2. For this computer, run `Install.cmd`. The first setup downloads about 32 GB, so keep 60 GB free. If it is interrupted, run it again and it goes on. For a computer without a network, run `Prepare.cmd` on a connected one, copy the whole `RuyiMotion` folder over, and run `Register.cmd` in it.
+2. For this computer, run `Install.cmd`. The first setup downloads about 32 GB, so keep 60 GB free. If it is interrupted, run it again and it goes on. If an older version is installed, run `Unregister.cmd` in its folder first; it deletes nothing. For a computer without a network, run `Prepare.cmd` on a connected one, copy the whole `RuyiMotion` folder over, and run `Register.cmd` in it.
+   **Installation without models**: if you only make motion from key poses, fit it, review it and export it, run `Install-Light.cmd` (for a PC without a network run `Prepare.cmd light` first). It downloads about 1 GB, takes about 2 GB and needs no graphics card. Motion from a sentence, scores against a sentence (`kimodo_score`), the timeline editor, reading videos and `motion_build` of the workbench are missing (`kimodo_review` shows NPZ files and motion.json), everything else is the same. To add them later, run `Install.cmd` in the same folder.
 3. Restart Ruyi Workbench and confirm in the extension components that Ruyi Motion Engine is enabled. If the session restricts MCP, select toolbox-kimodo. If the workbench is not installed, you can still use Editor.cmd and the manual commands below.
 4. You can say directly to the agent: "Use Kimodo to generate two candidates: first walk forward for two seconds, then stop and wave for two seconds. Sort by text match, make the more suitable motion into a Blender project and a comparison video, and give me the full file paths." Let the agent write the motion as short sentences that keep left and right, speed and duration.
 
@@ -73,6 +74,16 @@ The `done` status of a new task includes `rlink`. Within it, `sources` lists the
 The `timeline.ranges` of a join task gives source ranges and 30 fps output ranges; frame numbers start at zero and the right end is exclusive. Overlapping regions retain both sources. The `peakPair` in `seams` is the pair of adjacent frames with the maximum root displacement in the overlap. `contactPairs` counts the number of pairs of adjacent frames where at least one foot channel has continuous contact; `maxContactStepMetres` measures horizontal displacement only on those channels and is null when the evidence is empty. Contact labels depend on velocity and cannot be used to determine that there is no foot sliding. `checks` keeps foot sliding as pending verification, and generating a UE package does not automatically claim acceptance in the target project.
 
 Each new job writes the checksums of the results and manifest to a separate `delivery.json` before entering `done`. Keep the complete job directory when moving or backing up. Checksums can detect accidental modifications. Anyone with write permission to the directory can also rewrite the checksums, so this provides no authentication and cannot replace the trust check for import scripts.
+
+### Other MCP programs, and the short list of tools
+
+The Ruyi workbench registers and starts the engine by itself. In any other program that speaks MCP, add this to its settings:
+
+```json
+{"mcpServers": {"ruyi-motion": {"command": "D:\\RM\\RuyiMotion\\runtime\\python.exe", "args": ["-I", "-X", "utf8", "D:\\RM\\RuyiMotion\\plugin.py", "serve", "--short"]}}}
+```
+
+Use the paths of your own installation. `--short` is an option: the usual list holds the whole contract of every field, about 162,000 characters, and a program that does not load tools on demand carries it through the entire conversation. The short list has about 76,000: names, types and one line for each field (the common `priority`, `idempotencyKey` and `expectedSources` only have their type where they are optional), and one more tool, `motion_contract`, that returns the whole contract when it is needed. If a field is refused, the answer says which part to read. Tools, fields, requests and results are the same. Repeated trials that show a model to be as reliable with it are still missing, so it is not the default. The environment variable `RUYI_MOTION_TOOLS=short` does the same. The Ruyi workbench loads on demand and always gets the full list.
 
 ### Basic invocation
 

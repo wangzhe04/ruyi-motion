@@ -179,7 +179,7 @@ class Interaction(unittest.TestCase):
     def test_nobody_throws_a_door_at_five_metres_a_second(self):
         fast = self.keyed((0, 0, {}), (32, 0, {}), (40, 70, {}))
         row = self.told(fast, "part_too_fast", "edge of door goes")
-        self.assertGreater(row["value"], judge.RUSH)
+        self.assertGreater(row["value"], motion_rules.FINDINGS["part_too_fast"].warning)
         self.assertNotIn("part_too_fast", kinds(found(self.keyed((0, 0, {}), (32, 0, {}), (62, 48, {})))))
 
     def test_fingers_close_before_the_door_moves(self):
@@ -509,6 +509,113 @@ class Interaction(unittest.TestCase):
             with self.subTest(deep=deep):
                 self.assertEqual(slid(deck, 1., .2), [])
                 self.assertEqual(slid(deck, 0., .2), ["left-foot", "right-foot"])
+
+    def test_a_foot_that_stood_on_the_floor_is_seen_sliding_on_a_platform(self):
+        height = float(solver.preset("stand")["height"])
+        r, p = standing(120, "stand", (0., height, 0.))
+        floor = motion_skin.all_of("left-foot", stage(r, p).turned, stage(r, p).xyz)[0][:, 1].min()
+        ramp = lambda a, b: np.clip((np.arange(120)-a)/(b-a), 0., 1.)  # noqa: E731
+        for top in (.08, .25, .6):
+            for own in (0., .10):
+                # On the floor, up and over in half a second, then it stands there and slides.
+                way = np.zeros((120, 3))
+                way[:, 1], way[:, 2] = (top+.1)*ramp(40, 48)-.1*ramp(60, 66), .6*ramp(48, 60)
+                way[:, 0] = own*ramp(80, 92)
+                what = stage(r, p+way, obstacles=[dict(name="deck", boxMin=[-2., floor-.01, .3], boxMax=[2., floor+top, 2.])])
+                for number in (2, 3):
+                    with self.subTest(top=top, own=own, rules=number), motion_rules.by(number):
+                        rows = [row for row in found(what) if row["kind"] == "foot_slide"]
+                        self.assertEqual(sorted(row["part"] for row in rows), ["left-foot", "right-foot"] if own and number == 3 else [])
+                        for row in rows:
+                            self.assertAlmostEqual(row["value"], own, delta=.01)
+
+    def test_somebody_who_sits_may_shift_a_foot_over_the_floor(self):
+        """Dragged with the sole down over a long way it is told, lifted a centimetre or two it is a note, and a step is nothing."""
+        still = pose(0, [0, .55, 0], support=["pelvis@chair", *FLOOR], pose=dict(preset="seated"), leftFoot=dict(position=[.12, 0, .30]), rightFoot=dict(position=[-.12, 0, .16]))
+        seated, _ = self.take(dict(frames=60, obstacles=[CHAIR], layers=dict(alive=0), poses=[still, dict(still, frame=59)]))
+        moved, high = np.clip((np.arange(60)-20)/12., 0., 1.), np.sin(np.pi*np.clip((np.arange(60)-20)/12., 0., 1.))
+        foot = [k for k, name in enumerate(NAMES) if name.startswith(("RightFoot", "RightToe"))]
+        for way, lift, wanted in ((.25, 0., ["warning"]), (.13, 0., ["note"]), (.07, 0., []), (.25, .016, ["note"]), (.25, .06, [])):
+            what = copy.copy(seated)
+            what.__dict__.pop("tracks", None)
+            what.xyz = seated.xyz.copy()
+            what.xyz[:, foot] += (way*moved[:, None]*[0., 0., 1.]+lift*high[:, None]*[0., 1., 0.])[:, None]
+            with self.subTest(way=way, lift=lift):
+                self.assertEqual([row["severity"] for row in found(what) if row["kind"] in ("foot_slide", "foot_skate")], wanted)
+
+    def spun(self, r, bone, end, degrees, alone=True):
+        """The bone turned about itself, and the next one back, as a fit to a film does it. Or with all that hangs on it, as people turn an arm."""
+        one, next_ = NAMES.index(bone), NAMES.index(end)
+        along = SK.neutral_joints.numpy().astype(float)[next_]-SK.neutral_joints.numpy().astype(float)[SK.joint_parents.tolist()[next_]]
+        turn = Rotation.from_rotvec(np.radians(np.broadcast_to(np.asarray(degrees, float), len(r)))[:, None]*along/np.linalg.norm(along)).as_matrix()
+        q = r.copy()
+        q[:, one] = r[:, one] @ turn
+        if alone:
+            q[:, next_] = turn.swapaxes(1, 2) @ r[:, next_]
+        return q
+
+    # Turned to and fro, 40 degrees in every other frame. There is no calm frame before a jump, and no frame that is alone, so nothing else tells.
+    RESTLESS = np.array([0., 40., 52., 12.])[np.arange(90) % 4]*(np.arange(90) > 20)
+
+    def test_a_bone_that_spins_about_itself_is_seen_though_every_joint_is_in_place(self):
+        names = NAMES
+        r, p = standing(90, "relaxed", (0., float(solver.preset("relaxed")["height"]), 0.))
+        spun = lambda *a, **k: self.spun(r, *a, **k)  # noqa: E731
+        jitter, throw, slow = np.zeros(90), np.zeros(90), 60*np.sin(np.arange(90)/8.)
+        for f, v in ((30, 40), (31, -20), (33, 50), (34, 5), (36, -35)):
+            jitter[f] = v
+        throw[40:] = np.clip(np.arange(50)*30., 0, 90)
+        for bone, end, part in (("LeftArm", "LeftForeArm", "left-arm"), ("RightForeArm", "RightHand", "right-arm"), ("LeftLeg", "LeftShin", "left-leg")):
+            q = spun(bone, end, jitter)
+            np.testing.assert_allclose(pose_tracks(q, p, SK, 30)["posed_joints"][:, names.index(end)], pose_tracks(r, p, SK, 30)["posed_joints"][:, names.index(end)], atol=1e-9)
+            told = [row for row in found(stage(q, p)) if row["kind"] in ("bone_spins", "single_frame_pop", "pose_jump") and row.get("part") == part]
+            self.assertTrue(told, bone)
+            for calm in (throw, slow):
+                self.assertNotIn("bone_spins", kinds(found(stage(spun(bone, end, calm), p))), bone)
+            with motion_rules.by(2):
+                self.assertNotIn("bone_spins", kinds(found(stage(q, p))))
+        spins = lambda q: [row for row in found(stage(q, p)) if row["kind"] == "bone_spins"]  # noqa: E731
+        # One frame that is told as something else does not hide the others.
+        popped = np.where(np.arange(90) == 50, 50., self.RESTLESS*(abs(np.arange(90)-50) > 1))
+        for way in (self.RESTLESS, popped):
+            rows = spins(spun("LeftArm", "LeftForeArm", way))
+            self.assertEqual([(row["part"], row["severity"]) for row in rows], [("left-arm", "error")])
+            self.assertIn("leftHand.swivelDegrees", rows[0]["fix"])
+            self.assertIn("The forearm does not come along", rows[0]["text"])
+        # The whole arm turned about itself while the hand stays: the forearm tells.
+        whole = self.spun(r, "LeftArm", "LeftForeArm", self.RESTLESS, alone=False)
+        hand = NAMES.index("LeftHand")
+        held, now = pose_tracks(r, p, SK, 30)["global_rot_mats"][:, hand], pose_tracks(whole, p, SK, 30)["global_rot_mats"]
+        whole[:, hand] = now[:, SK.joint_parents.tolist()[hand]].swapaxes(1, 2) @ held
+        self.assertEqual([row["part"] for row in spins(whole)], ["left-arm"])
+
+    def test_an_arm_that_turns_with_all_that_hangs_on_it_is_no_fault(self):
+        """People shake a hand, wave and wind up for a throw as fast as that, and there the next bone comes along."""
+        r, p = standing(90, "relaxed", (0., float(solver.preset("relaxed")["height"]), 0.))
+        for bone, end in (("LeftArm", "LeftForeArm"), ("RightForeArm", "RightHand"), ("LeftLeg", "LeftShin")):
+            with self.subTest(bone):
+                self.assertNotIn("bone_spins", kinds(found(stage(self.spun(r, bone, end, self.RESTLESS, alone=False), p))))
+
+    def test_checks_that_came_later_leave_the_old_score_alone(self):
+        r, p = standing(90, "relaxed", (0., float(solver.preset("relaxed")["height"]), 0.))
+        r = self.spun(self.spun(r, "LeftArm", "LeftForeArm", self.RESTLESS), "RightShin", "RightFoot", 60., alone=False)
+        now = judge.report(stage(r, p), every=True)
+        self.assertLessEqual({"bone_spins", "joint_kneeTurn"}, kinds(now["findings"]))
+        with motion_rules.by(motion_rules.OLD):
+            old = judge.report(stage(r, p), every=True)
+        self.assertEqual((now["score"], now["scores"]), (old["score"], old["scores"]))
+        self.assertLess(now["scoreV2"], now["score"])
+        self.assertLess(now["scoresV2"]["joints"], now["scores"]["joints"])
+
+    def test_a_knee_is_no_joint_that_turns(self):
+        r, p = standing(60, "relaxed", (0., float(solver.preset("relaxed")["height"]), 0.))
+        for degrees, told in ((0, []), (15, []), (-15, []), (70, [("left-knee", "error")]), (-70, [("left-knee", "error")])):
+            q = self.spun(r, "LeftShin", "LeftFoot", degrees, alone=False)
+            rows = [row for row in found(stage(q, p)) if row["kind"] == "joint_kneeTurn"]
+            with self.subTest(degrees=degrees):
+                self.assertEqual([(row["part"], row["severity"]) for row in rows], told)
+        with motion_rules.by(2):
+            self.assertNotIn("joint_kneeTurn", kinds(found(stage(q, p))))
 
     def test_two_places_one_frame_apart_are_named(self):
         """As a car take did: one pose lets go of the wheel, the next reaches for the door in the following frame."""

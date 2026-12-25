@@ -17,7 +17,7 @@ def measure(root, source):
     stage = root / "stage"
     target = stage / "studio" / "inbox" / "walk.npz"
     target.parent.mkdir(parents=True)
-    for pattern in ("*.py", "*.gd", "models.json"):
+    for pattern in ("*.py", "*.gd", "*.json"):
         for file in BASE.glob(pattern):
             shutil.copyfile(file, stage / file.name)
     fingerprint = digest(source)

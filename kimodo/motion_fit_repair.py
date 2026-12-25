@@ -9,8 +9,10 @@ import motion_keys
 import motion_keys_solve as solver
 import motion_kit
 import motion_readback
-from motion_clearance import HAND
 from motion_fit import LIMBS
+import motion_rules as rules
+from motion_clearance import closes_around
+from motion_solids import Solid
 
 NEAR, MARGIN = 12, .012                       # frames over which a change fades, metres that a repair goes beyond the edge
 # How much of each change a round may make, and all rounds together. Metres and degrees.
@@ -18,12 +20,13 @@ STEP = dict(pelvis=.05, low=.07, tilt=6., lean=9., side=9., nod=10., foot=.07, h
 MOST = dict(pelvis=.16, low=.16, tilt=12., lean=26., side=22., nod=24., foot=.22, hand=.22, elbow=60., knee=40., stance=.18)
 UPPER = "head", "torso", "left-arm", "right-arm", "left-hand", "right-hand"
 LEAN, SIDE, NOD, TILT = (-20., 72.), (-42., 42.), (-30., 52.), (-40., 20.)
+SLIDES, PALM, SLIPS = 12, .03, .008           # centimetres that a hand may slide on a thing, metres of half a palm, and how much nearer or farther its place may get
 
 
 class Look:
-    """One solved request: where the joints are and what is wrong."""
+    """One solved request: where the joints are and what is wrong. Not measured, it only tells where the joints are, in a third of the time."""
 
-    def __init__(self, plain):
+    def __init__(self, plain, measured=True):
         motion_keys.validate(plain)
         self.plain, self.size = plain, plain.get("characterScale", 1.)
         self.frames = motion_keys.length(plain)
@@ -35,8 +38,8 @@ class Look:
         turned, xyz = solver.forward(local, origin, sk, self.solver.rest)
         self.tracks = dict(posed_joints=xyz, global_rot_mats=turned, root_positions=origin, local_rot_mats=local)
         self.xyz, self.turned, self.sk, self.names = xyz*self.size, turned, sk, list(sk.bone_order_names)
-        self.overlaps, self.sunk = motion_keys.overlaps(plain, self.tracks, sk)+self._legs(), []
-        self.misses = self._misses()
+        self.overlaps, self.sunk = motion_keys.overlaps(plain, self.tracks, sk)+self._legs() if measured else [], []
+        self.misses = self._misses() if measured else []
 
     @property
     def score(self):
@@ -47,7 +50,7 @@ class Look:
         look = copy.copy(self)
         look.overlaps, look.sunk = [], []
         for row in self.sunk+self.overlaps:
-            (look.sunk if row["part"].endswith("hand") and row["depthMetres"] < HAND and not row.get("through") else look.overlaps).append(row)
+            (look.sunk if row["part"].endswith("hand") and row["depthMetres"] < rules.at("hand.aroundBar") and not row.get("through") else look.overlaps).append(row)
         return look
 
     def strict(self):
@@ -94,6 +97,11 @@ class Look:
     @property
     def fine(self):
         return not self.overlaps and not self.misses
+
+    def grave(self):
+        """What else fails a take: an arm in the trunk, a hand under the skin, an ankle turned round."""
+        texts = [text for found in (motion_readback.tangled, motion_readback.pressed) for text in found(self.tracks, self.sk, scale=self.size)[0]]
+        return [text for text in texts if text.endswith(motion_readback.FAILS)]
 
 
 # ---------------------------------------------------------------- the pose list as channels
@@ -167,7 +175,7 @@ class Request:
         gaps = {k: abs(pose["frame"]-frame) for k, pose in near.items()}
         if min(gaps.values()) > 6 and channel[0] in ("pelvis", "spine") and before and after:
             pose = self.insert(frame, channel, before[-1], after[0])
-            near, gaps = {id(pose): pose}, {id(pose): 0}
+            near, gaps, mine = {id(pose): pose}, {id(pose): 0}, [*(p for p in mine if p is not pose), pose]
         elif min(gaps.values()) <= 3:
             least = min(gaps.values())
             near = {k: pose for k, pose in near.items() if gaps[k] <= max(3, least)}
@@ -403,6 +411,110 @@ def _held(plain, f, joint):
     """Is this hand or foot fixed at this frame?"""
     rows = [*plain.get("contacts", ()), *motion_keys.implied(plain)]
     return any(row["joint"] == joint and row["startFrame"]-1 <= f <= row["endFrame"] for row in rows)
+
+
+def _grasped(request, f, key):
+    """The poses in which this hand keeps to one named place around this frame, on its way there too."""
+    mine = [pose for pose in request.poses if {"position", "anchor"} & pose.get(key, {}).keys()]
+    k = min((i for i, pose in enumerate(mine) if not pose[key].get("hover")), key=lambda i: (abs(mine[i]["frame"]-f), "anchor" not in mine[i][key]), default=None)
+    if k is None or "anchor" not in mine[k][key]:
+        return []
+    a, b, name = k, k+1, mine[k][key]["anchor"]
+    while a and mine[a-1][key].get("anchor") == name:
+        a -= 1
+    while b < len(mine) and mine[b][key].get("anchor") == name:
+        b += 1
+    return [mine[k], *mine[a:k], *mine[k+1:b]]
+
+
+def grasp(request, f, key):
+    """Where a hand that holds something can slide on it: (name, direction in the axes of its kit, metres back, metres on). Along a bar, over the leaf of
+    a door, along an edge. Never off the thing, not around it, and never farther than SLIDES from the place that the kit names."""
+    poses = _grasped(request, f, key)
+    if not poses:
+        return []
+    spec, scene = poses[0][key], request.scene
+    kit, row = scene.anchors[spec["anchor"]]
+    part, flat = row.get("part"), row.get("grip", "flat") in ("flat", "edge")
+    base = np.array(kit.place(row["position"]))
+    solids = [solid for solid in (Solid(kit.solid(solid)) for solid in kit.solids if solid.get("object") == part) if flat or closes_around(solid)]
+    gap = lambda solid, place: float(solid.distance(place[None])[0])  # noqa: E731
+    solid = min(solids, key=lambda solid: abs(gap(solid, base)), default=None)
+    if solid is None or abs(gap(solid, base)) > PALM:
+        return []
+    axes = np.array([kit.way(axis) for axis in np.eye(3)])                    # rows: the axes of the kit in the scene
+    if flat:
+        # Across the way in which the palm presses, or along the thumb where only that is said.
+        palm, thumb = motion_kit._palm(row, True), (row.get("thumbs") or [row.get("thumb")])[0]
+        ways = [(k, axis) for k, axis in enumerate(axes) if (abs(palm[k]) < .5*np.linalg.norm(palm) if palm else thumb and abs(thumb[k]) > .8*np.linalg.norm(thumb))]
+    else:
+        ways = [("along", (solid.b-solid.a)/np.linalg.norm(solid.b-solid.a))] if solid.shape in ("capsule", "cylinder") else []
+    # All poses of the hold move by as much, so the one with the least room says how far. One that is held off the thing on purpose stays as far off.
+    slid = [np.array(pose[key].get("offset", (0., 0., 0.)), float) @ axes for pose in poses if not pose[key].get("hover")]
+    away, rows = [gap(solid, base+v) for v in slid], []
+    away = [here if abs(here-gap(solid, base)) > SLIPS else gap(solid, base) for here in away]
+    for name, way in ways:
+        room = []
+        for sign in (-1., 1.):
+            steps = 0
+            while steps < SLIDES and all(sign*(v @ way)+.01*(steps+1) <= .01*SLIDES and all(abs(gap(solid, base+v+sign*(.01*(steps+1)+more)*way)-here) < SLIPS for more in (0., PALM))
+                                         for v, here in zip(slid, away)):
+                steps += 1
+            room.append(.01*steps)
+        if sum(room) > .015:
+            rows.append((name, axes @ way, *room))
+    return rows
+
+
+def slide_hold(request, key, name, frame, size):
+    """The hand takes hold this much farther along the thing, in every pose in which it is there. Returns the metres that it had room for, 0 for none."""
+    for found, way, back, on in grasp(request, frame, key):
+        if found == name and abs(far := float(np.clip(size, -back, on))) > .005:
+            for pose in _grasped(request, frame, key):
+                pose[key]["offset"] = [round(float(a+b), 4) for a, b in zip(pose[key].get("offset", (0., 0., 0.)), far*way)]
+            return round(far, 4)
+    return 0.
+
+
+# What a hand that has to stay on a thing can do about its wrist, in this order: another elbow, or a place beside. Degrees and metres.
+TRIES = tuple(("elbow", v) for v in (-20., 20., -40., 40.))+tuple(("hold", v) for v in (.04, -.04, .08, -.08))
+
+
+def one_per_hand(found, plain):
+    """The worst problem of each hand in this moment, of those where it holds something if there are any: on its way there no other grip helps."""
+    rows = {}
+    for row in sorted(found, key=lambda row: (_held(plain, row["frame"], row["part"].split("-")[0]+"-hand"), row["weight"])):
+        if row["part"].endswith(("hand", "arm")):
+            rows[row["part"].split("-")[0]] = row
+    return list(rows.values())
+
+
+def regrip(look, request, found, kind, amount):
+    """Try this for the held hand that a problem is about. How far an elbow has to turn until the wrist is easy again, no lever can say: the solver turns
+    the hand on what it holds as far as the wrist needs, and that shows only when it is solved. Says whether there is anything to change."""
+    side = found["part"].split("-")[0]
+    key, f = side+"Hand", found["frame"]
+    if not found["part"].endswith(("hand", "arm")) or not _held(look.plain, f, side+"-hand"):
+        return False
+    channel = ("elbow", key)
+    if kind == "hold":
+        # Where it has the most room.
+        name = max(grasp(request, f, key), key=lambda row: row[2]+row[3], default=(None,))[0]
+        channel = ("hold", key, name)
+        amount = 0. if name is None else slide_hold(request, key, name, f, amount)
+        if not amount:
+            return False
+    else:
+        poses = [pose for pose in _grasped(request, f, key) or request.poses if {"position", "anchor"} & pose.get(key, {}).keys()
+                 and found["span"][0]-12 <= pose["frame"] <= found["span"][1]+12]
+        for pose in poses:
+            pose[key]["swivelDegrees"] = round(float(np.clip(pose[key].get("swivelDegrees", 0.)+amount, -80., 100.)), 1)
+        if not poses:
+            return False
+    place = channel, round(f/12)
+    request.total[place] = request.total.get(place, 0.)+amount
+    request.at[place] = f, request.total[place]
+    return True
 
 
 def _named(request, f, key):

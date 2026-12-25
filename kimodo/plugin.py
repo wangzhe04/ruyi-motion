@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,6 +18,8 @@ if __name__ == "__main__":
 import motion_hyperlink as rlink
 import motion_listing
 from motion_quality import LIMITS, quality_policy, requirements
+import motion_rules
+import motion_short
 import motion_views
 import ruyi_compute as compute
 
@@ -26,8 +29,10 @@ HOME = (BASE / "studio").resolve()
 HUB = BASE / "models/hub"
 LOCK = json.loads((BASE / "models.json").read_text("utf8"))
 MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
+WITHOUT = ("This is the installation without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries work. "
+           "For motion from a sentence, its scores and for reading films run Install.cmd of the public package.")
 DEFAULT = "Kimodo-SOMA-RP-v1.2"
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 TOOLS = {}
 
 
@@ -182,7 +187,7 @@ tool("kimodo_info", "Start here. Find live tools by task in rlink.agent.routes, 
 tool("kimodo_generate", "Create local 3D motion. One English prompt per segment. "
      "Returns a job id. Poll kimodo_status. NPZ + demo examples + skeleton-specific export. "
      "Use pins to preserve key poses or hands/feet from previous NPZ. 30 fps, metres, Y up.", {
-         "model": enum(*MODELS),
+         "model": enum(*MODELS) if MODELS else dict(type="string", description="None is installed here."),
          "device": enum("auto", "cuda", "cpu"),
          "segments": array(dict(type="object", properties={
              "text": dict(type="string", maxLength=512, description="English. Empty for constraints only."),
@@ -476,14 +481,23 @@ tool("motion_editor_playback", "WRITE a new action set into a locally granted Go
      ["project", "expectedRevision", "actions", "expectedSources"])
 
 
+def offered():
+    """What this installation can do. Without models that is nothing of what a model makes."""
+    found = rlink.capabilities()
+    if not MODELS:
+        found["capabilities"].update(dict.fromkeys(("localRegeneration", "promptBatch", "generationFingerprint", "reviewCandidate"), False))
+        found["agent"]["routes"].pop("textOrPins", None)
+    return found
+
+
 def info():
     sequences = []
     if rlink.ASSETS:
         from motion_asset_access import registered
         sequences = registered()
-    return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), default=DEFAULT,
-                rlink=rlink.capabilities(), compute=compute.snapshot(), assetSequences=sequences,
-                editor=str(BASE / "Editor.cmd"), smplxUse="Internal non-commercial research only",
+    return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), **({} if MODELS else {"default": None, "installation": "without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries. No kimodo_generate, no kimodo_score, no film as source of kimodo_review"}), **({"default": DEFAULT} if MODELS else {}),
+                rlink=offered(), rules=motion_rules.told(), compute=compute.snapshot(), assetSequences=sequences,
+                editor=str(BASE / "Editor.cmd") if MODELS else None, smplxUse="Internal non-commercial research only",
                 ruyiLibrary=str(HOME / "motions"),
                 inbox=[p.name for p in (HOME / "inbox").iterdir() if p.is_file()][:80],
                 recent=[p.name for p in sorted((HOME / "jobs").iterdir(),
@@ -646,7 +660,8 @@ def call(name, args):
                 if not alive:
                     status = read(job / "status.json")
                     if status["state"] == "running":
-                        return dict(id=job.name, state="failed", code="motion.worker_stopped", error=stopped(job))
+                        ready = status.get("ready") or []
+                        return dict(id=job.name, state="failed", code="motion.worker_stopped", error=stopped(job, ready), **({"ready": ready} if ready else {}))
                     return rlink.checked_status(job, status, masters=masters)
             elif name == "kimodo_status" and time.time() - (job / "status.json").stat().st_mtime > 30:
                 if status.get("stage") != "queued":
@@ -733,9 +748,12 @@ def never_started(job):
     return not any((job / name).exists() for name in ("log.txt", "status.json", "process.json"))
 
 
-def stopped(job):
-    """Tell the caller what is left of a job whose worker vanished, and what to do next."""
+def stopped(job, ready=()):
+    """Tell the caller what is left of a job whose worker vanished, and what to do next. ready are the results that were finished before."""
     text = "Worker stopped before it finished, for example because the workbench or the computer was restarted. "
+    free = shutil.disk_usage(HOME).free
+    if free < 50*1024**2:
+        text = f"Worker stopped before it finished. The drive of the studio has {free/1024**2:.0f} MB left, so it could write nothing more. Free some space before sending anything again. "
     try:
         name = read(job / "request.json")["name"]
     except (OSError, KeyError, TypeError, ValueError):
@@ -744,6 +762,8 @@ def stopped(job):
         return text + ("The project may already hold its asset. Call motion_editor_inspect" +
                        (f" with asset Ruyi_{job.name}" if name == "motion_editor_import" else "") +
                        " before importing again.")
+    if ready:
+        return text + "These results were finished before that and can be used: " + ", ".join(f"{row['path']} ({row['kit']})" if "kit" in row else row["path"] for row in ready) + ". Send a new job for what is missing only."
     return text + "Nothing was delivered. Send the request again as a new job."
 
 
@@ -781,7 +801,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         if "reviewCandidate" in args and (not args.get("review") or args["reviewCandidate"] > samples):
             raise ValueError("reviewCandidate requires review=true and a requested sample index")
         if args.get("model", DEFAULT) not in ready_models():
-            raise ValueError("Missing model in offline package")
+            raise ValueError(f"The model {args.get('model', DEFAULT)} is not installed. "+(
+                WITHOUT if not MODELS else f"Installed are {', '.join(ready_models()) or 'none'}. Run Prepare.cmd of the public package again."))
         mode = args.get("guidance")
         if len(args.get("weights", [])) != {"regular": 1, "separated": 2}.get(mode, 0):
             raise ValueError("regular needs one weight, separated needs two, otherwise omit weights")
@@ -815,6 +836,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         if "verifyOnlyId" in args and not rlink.capabilities()["capabilities"]["editorVerifyOnly"]:
             raise ValueError("This editor cannot perform verification-only recovery")
         from motion_editor import authorize, check_companions
+        rlink.refuse_drafts(name, args, HOME)                  # Before anybody is told to make the files for the editor out of it.
         check_companions(args, authorize(args, expected, HOME))
     elif name == "motion_editor_playback":
         if not rlink.capabilities()["capabilities"]["editorPlayback"]:
@@ -822,6 +844,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         from motion_editor import authorize_playback
         authorize_playback(args, expected, HOME)
     elif name in ("kimodo_score", "motion_audition"):
+        if name == "kimodo_score" and not MODELS:
+            raise ValueError("kimodo_score compares motions with a sentence, and the model for that is not installed. "+WITHOUT)
         for path in args["motions"]:
             source(path, {".npz"})
         if name == "motion_audition":
@@ -897,6 +921,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         raise ValueError("others belongs to viewOnly=true of kimodo_review and to glb of kimodo_convert, clips and clipName to glb alone. A film shows one person.")
     elif name == "kimodo_review":
         path = source(args["source"], {".json", ".npz", ".mp4", ".webm"}, 128)
+        if path.suffix.lower() in (".mp4", ".webm") and not MODELS:
+            raise ValueError("The component that reads a film is not installed. "+WITHOUT)
         motion_views.validate(args, path.suffix.lower())
         report = path.parent / "report.json"
         if path.name == "motion.npz" and args.get("start") and report.is_file():
@@ -915,6 +941,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         source(args["source"], {".npz", ".bvh", ".csv"})
     if job.parent.resolve() != HOME.resolve() / "jobs":
         raise ValueError("Invalid job directory")
+    rlink.refuse_drafts(name, args, HOME)
     rlink.verify_inputs(args, expected, source)
     job.mkdir(exist_ok=never_started(job))
     if job.resolve() != HOME.resolve() / "jobs" / job.name:
@@ -1000,9 +1027,17 @@ def local_cli(command, options):
 MAX_WAITS = 32
 
 
-def serve():
-    """One connection carries every session of a host. A call that only waits must not hold up the others."""
-    structured = False
+def shorter():
+    """The short list of the tools, see motion_short."""
+    from motion_short import Short
+    # The people of a scene have the poses of motion_keyframe, which the list shows only there.
+    return Short(TOOLS, LISTED, {"motion_scene": motion_cast.FULL["properties"]} if "motion_scene" in TOOLS else {})
+
+
+def serve(short=None):
+    """One connection carries every session of a host. A call that only waits must not hold up the others. short is the list for programs that
+    keep every contract in the conversation."""
+    structured, brief = False, None
     output = threading.Lock()
     waits = threading.BoundedSemaphore(MAX_WAITS)
 
@@ -1012,14 +1047,15 @@ def serve():
 
     def run(params, structured):
         try:
-            payload = call(params["name"], params.get("arguments", {}))
+            payload = brief.contract(params.get("arguments", {})) if brief and params["name"] == motion_short.ASK else call(params["name"], params.get("arguments", {}))
             result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
             if structured:
                 result["structuredContent"] = payload
         except Exception as exc:
-            result = {"isError": True, "content": [{"type": "text", "text": reason(exc)}]}
+            said = brief and isinstance(params, dict) and params.get("name") in TOOLS and brief.refused(params["name"], exc) or reason(exc)
+            result = {"isError": True, "content": [{"type": "text", "text": said}]}
             if structured and turned_down(params):
-                result["structuredContent"] = dict(code="motion.refused", executed=False, error=reason(exc))
+                result["structuredContent"] = dict(code="motion.refused", executed=False, error=said)
         return result
 
     def wait(ident, params, structured):
@@ -1054,10 +1090,12 @@ def serve():
                     "delivery for review, HyperLink and editor handoff. Prefer existing masters to video proxies. "
                     "Poll queued work with kimodo_status. A done job can still require review.")
                 structured = result["protocolVersion"] in ("2025-06-18", "2025-11-25")
+                # A host that knows this engine opens contracts on demand itself, and needs them whole for that.
+                brief = short if short and (params.get("clientInfo") or {}).get("name") not in motion_short.KNOWS else None
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": list(LISTED.values())}
+                result = {"tools": list((brief.shown if brief else LISTED).values())}
             elif method == "tools/call":
                 if waiting(params):
                     if waits.acquire(blocking=False):
@@ -1084,7 +1122,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "serve":
         from motion_warm import Ready
         READY = Ready(Path(__file__).resolve(), cpu_environment)
-        serve()
+        serve(shorter() if "--short" in sys.argv[2:] or os.getenv("RUYI_MOTION_TOOLS") == "short" else None)
         READY.close()
     elif sys.argv[1] == "worker":
         if not re.fullmatch(ID["pattern"], sys.argv[2]):

@@ -1,4 +1,4 @@
-# Ruyi Motion Engine 2.1.1
+# Ruyi Motion Engine 2.2.0
 
 [中文](README.md) · **English**
 
@@ -12,6 +12,8 @@ The public ZIP contains no weights. The setup downloads models and runtimes from
 
 If you have a 1.x project, keep its working folder. Try your workflow and your files in a new folder before you change the registration.
 
+**Installation without models**: if you only make motion from key poses, fit it, review it and export it, run `Install-Light.cmd` (for a PC without a network run `Prepare.cmd light` first). It downloads about 1 GB, takes about 2 GB and needs no graphics card. Motion from a sentence, scores against a sentence (`kimodo_score`), the timeline editor, reading videos and `motion_build` of the workbench are missing (`kimodo_review` shows NPZ files and motion.json), everything else is the same. To add them later, run `Install.cmd` in the same folder.
+
 ## Install on a PC without internet access
 
 1. On a connected Windows PC, extract the whole ZIP to a short path, such as `D:\RM`. The path may only have English letters, digits and spaces, also on the target PC. If you need SMPL-X, log in once as described below. Double-click **Prepare.cmd**. It sets up a separate Python, PyTorch with CUDA, the local text encoder, 8 or 9 motion models, the scoring model, Blender and the video tools in the current folder, checks the model files and tests itself. Copy the files only after you see READY. This step does not register the plug-in on this PC.
@@ -22,7 +24,7 @@ To install only on the connected PC you are using, double-click **Install.cmd**.
 
 ## Upgrade and use
 
-To upgrade from 1.x, 2.0 or 2.1.0, keep the old folder and your files, and prepare 2.1.1 in a new folder. Close the tools in use. Copy studio/jobs, studio/motions and studio/inbox into the empty folders of the new version. Do not copy local project grants. Run Unregister.cmd of the old version, then Register.cmd of the new one. Ruyi still uses toolbox-kimodo, and existing calls to kimodo_* and motion_compose keep working. After a change of the installation path, query old jobs again by their ID. Files sealed by 1.2 are checked against their original receipt. Checksums that older versions did not record stay unknown.
+To upgrade from 1.x, 2.0 or 2.1, keep the old folder and your files, and prepare 2.2.0 in a new folder. Close the tools in use. Copy studio/jobs, studio/motions and studio/inbox into the empty folders of the new version. Do not copy local project grants. Run Unregister.cmd of the old version, then Register.cmd of the new one. Ruyi still uses toolbox-kimodo, and existing calls to kimodo_* and motion_compose keep working. After a change of the installation path, query old jobs again by their ID. Files sealed by 1.2 are checked against their original receipt. Checksums that older versions did not record stay unknown.
 
 If review files are lost, first query the full job state with kimodo_status. To recover the master motion, add `"scope":"masters"` to check all master files on their own, then use kimodo_review to rebuild the film of the candidate you choose. The complete delivery state of the original job does not change. See [MOTION_2](../MOTION_2_EN.md) for usage and limits.
 

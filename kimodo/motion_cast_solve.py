@@ -25,6 +25,7 @@ UP = np.array([0., 1., 0.])
 LYING = dict(rest=.016, grip=.022)             # metres that the skin of a hand may be in what it lies on
 # How two hands lie in each other: metres that each palm reaches past the middle and stays off it, and how far the fingers dip.
 CLASP = dict(shake=(.024, .008, 14.), clap=(0., .004, 0.), hold=(.006, .006, 12.), clasp=(.10, .004, 5.))
+HANG, LEAN = 14., 60.                          # degrees that held hands point forward when they hang, and that one of two may lean to its side
 # Where a hand is before it touches and after it has let go, in its own axes: towards the fingers, off its back, towards the thumb.
 HOVER, WAIT = dict(shake=(-.10, .05, 0.), clap=(0., .10, 0.), hold=(0., .07, 0.), clasp=(-.10, .06, 0.), rest=(-.02, .09, 0.), grip=(-.02, .09, 0.), take=(-.02, .07, 0.)), 6
 FINGERS = dict(shake=dict(thumb=.58, index=.35, middle=.4, ring=.45, pinky=.5), clap=dict(shape="open", spread=.35), hold=dict(thumb=.45, index=.5, middle=.55, ring=.55, pinky=.55),
@@ -56,7 +57,7 @@ class Actor:
 
     def __init__(self, name, spec, ground):
         self.name, self.asked, self.size, self.ground = name, spec, spec.get("characterScale", 1.), ground
-        self.base = self.labels = self.clip = None
+        self.base = self.labels = self.clip = self.came = None
         self.r = self.p = self.tracks = self.place = None
         self.leans, self.detours, self.sourced, self.parts, self.told, self.eased, self.alone, self.plain = [], [], {}, {}, [], [], None, None
         self.roomy = False
@@ -75,6 +76,15 @@ class Actor:
         if part not in self.parts:
             self.parts[part] = body.frame(self.tracks, part, self.size)
         return self.parts[part]
+
+    def brought(self, part):
+        """Rotation and place of this part in the finished take that the performer came with, before the scene moves anything. None without one."""
+        if self.base is None:
+            return None
+        if self.came is None:
+            turned, xyz = solver.forward(*self.base, skeleton(77), offsets())
+            self.came = dict(global_rot_mats=turned, posed_joints=xyz, root_positions=self.base[1])
+        return body.frame(self.came, part, self.size)
 
 
 def offsets():
@@ -245,6 +255,9 @@ class Stage:
             spot[:, 1] = high("chest")-.06*(first.size+second.size)/2
         elif kind == "clap":
             spot[:, 1] = high("head")+.02
+        elif hands := [at for actor, part in ((first, one), (second, other)) if (at := actor.brought(part)) is not None]:
+            # Finished takes know where these hands are. Halfway between them both have the least way to go, and one take alone shows the other where to come.
+            spot = np.mean([at for _, at in hands], axis=0)
         else:
             spot[:, 1] = high("pelvis")-.21*(first.size+second.size)/2
         # Both bodies sway. Hands that hold each other follow slowly.
@@ -264,7 +277,7 @@ class Stage:
         """The two hands of a clasp: joint, rotation and palm centre of each in every frame."""
         spot, way = self.middle(touch)
         past, off, dip = CLASP[touch["kind"]]
-        rows = []
+        rows, taken = [], self.holding(touch) if touch["kind"] == "hold" else None
         for text, sign in ((touch["who"], 1.), (touch["on"], -1.)):
             name, part = text.split(".")
             side, ahead = part.split("-")[0], way*sign
@@ -279,9 +292,42 @@ class Stage:
                 front = self.fronts(name)
                 faces = -front if sign > 0 else front
                 fingers = -np.tile(UP, (self.n, 1))+.25*front
+                if taken is not None:
+                    fingers, faces = taken[0][text], -sign*taken[1]
             turned = hand_axes(side, fingers, faces)
             rows.append((name, part, turned, spot+past*(ahead if touch["kind"] != "hold" else 0.)-off*faces))
         return rows if "meetAt" in touch else self.nearer(rows)
+
+    def holding(self, touch):
+        """How hands that hold each other in finished takes lie: where the fingers of each point, and where the back of the leading hand looks. None
+        without a take: such hands hang.
+
+        The palms lie on each other, so both hands are raised by the same angle, the mean of the takes: 0 hangs down with the back of the hand in front,
+        90 points ahead, 180 points up with the palm in front, as an arm turns that is lifted forward. On the other palm each leans to its side as it did."""
+        texts = touch["who"], touch["on"]
+        one, other = (self.fronts(text.split(".")[0]) for text in texts)
+        front = one+other if np.sum(one*other, axis=1).min() > 0. else one
+        front = front/np.maximum(np.linalg.norm(front, axis=1, keepdims=True), 1e-9)
+        left, ways = np.cross(UP, front), {}
+        for text in texts:
+            name, part = text.split(".")
+            if (came := self.actors[name].brought(part)) is not None:
+                ways[text] = came[0][:, :, 0]*SIDES[part.split("-")[0]]["sign"]
+        if not ways:
+            return None
+        calm = lambda v: np.radians(solver.smooth(v, mode="reflect", reflect_type="odd"))[:, None]  # noqa: E731
+        way = np.mean(list(ways.values()), axis=0)
+        down, ahead = -way[:, 1], np.sum(way*front, axis=1)
+        raised = (np.degrees(np.arctan2(ahead, down))+135.) % 360.-135.
+        # Hands that point at each other do not say how far they are raised. The less they say, the more they hang.
+        raised = calm(HANG+(raised-HANG)*ease(np.hypot(down, ahead)/.5))
+        middle, back = front*np.sin(raised)-UP*np.cos(raised), front*np.cos(raised)+UP*np.sin(raised)
+        fingers = {}
+        for text in texts:
+            aside = np.sum(ways[text]*left, axis=1) if text in ways else np.zeros(self.n)
+            lean = calm(np.clip(np.degrees(np.arcsin(np.clip(aside, -1., 1.))), -LEAN, LEAN))
+            fingers[text] = middle*np.cos(lean)+left*np.sin(lean)
+        return fingers, back
 
     def nearer(self, rows):
         """Hands that meet go towards the one who cannot reach that far, as long as the other one can."""

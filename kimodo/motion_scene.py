@@ -4,6 +4,7 @@ import math
 import numpy as np
 
 from motion_quality import effector_index, foot_indices, pose_tracks
+import motion_rules as rules
 
 
 MAX_STEP = .08
@@ -19,7 +20,7 @@ def _vector(value):
 
 def _constraint(raw, index, offset, stop):
     start, end = raw.get("startFrame", offset), raw.get("endFrame", stop)
-    radius, tolerance = raw.get("radiusMetres", 0.), raw.get("toleranceMetres", .005)
+    radius, tolerance = raw.get("radiusMetres", 0.), raw.get("toleranceMetres", rules.at("reach.scene"))
     if (type(start) is int and type(end) is int and 0 <= start < 9600 and 0 < end <= 9600
             and start >= end and ("startFrame" not in raw or "endFrame" not in raw)):
         from motion_quality import TargetWindowError

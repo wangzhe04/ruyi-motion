@@ -20,7 +20,7 @@ DESCRIPTION = ("Fit one key-pose performance to other cars, doors, chairs or any
                "or an error in counts, change what worst names and fit again before you hand it over. The other side of a car mirrors the whole performance. Poll kimodo_status, then look at the takes with kimodo_review.")
 
 READ = ("passed means that hands and feet reach their places and nothing runs into anything. It is no verdict on how the take looks: that is score, scoreV2, counts and worst "
-        "of the same row. score compares with takes of older engines, scoreV2 also counts hands that sink into a surface and feet that slide. Write what worst says into the request, "
+        "of the same row. score compares with takes of older engines, scoreV2 also counts what newer checks find, such as hands that sink into a surface and feet that slide. Write what worst says into the request, "
         "fit again, and look at every take.")
 
 
@@ -37,6 +37,8 @@ def properties(file):
         **{"from": dict(one, description="The kit that the source was made on. Only needed when its request has raw numbers and no kits.")},
         kits=kits,
         rounds=dict(type="integer", minimum=0, maximum=16, description=f"Most rounds of repair per take. Default {ROUNDS}. 0 only fits and measures."),
+        draft=dict(type="boolean", description="Default false. true moves the performance to every kit, gives it its time and solves it once: a look within seconds, with nothing repaired or "
+                   "measured, and never passed. Send the same request without draft for the takes."),
         retime=dict(type="boolean", description="Default true: intervals get longer or shorter where the way does by more than a tenth."),
         variants=dict(type="boolean", description="Default true: if a shipped example cannot work on a kit, the variant that it names for this is tried."))
 
@@ -90,12 +92,17 @@ def told(args, read, home):
         return [(row["id"], copy.deepcopy(row["request"]), row.get("suits", {})) for row in rows]
     if "request" in args:
         from motion_keys import timed
-        return [(None, timed(copy.deepcopy(args["request"])), {})]
+        return [(None, _whole(timed(copy.deepcopy(args["request"]))), {})]
     file = (home/args["source"]).parent/"request.json"
     _require(file.is_file(), f"{args['source']} does not come from motion_keyframe: there is no request beside it. Give request, or fit the job that it was composed from.")
     saved = read(file)
     _require(saved.get("name") == "motion_keyframe", f"{args['source']} comes from {saved.get('name')}. motion_fit reads the poses of a motion_keyframe job.")
-    return [(None, copy.deepcopy(saved.get("authored") or saved["args"]), {})]
+    return [(None, _whole(copy.deepcopy(saved.get("authored") or saved["args"])), {})]
+
+
+def _whole(request):
+    """Whether the takes are drafts is asked of motion_fit. A performance that was looked at as a draft is fitted like any other."""
+    return {key: value for key, value in request.items() if key != "draft"}
 
 
 def by_size(choices, spec):

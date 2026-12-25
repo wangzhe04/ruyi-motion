@@ -37,7 +37,7 @@ class NativeEditors(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         cls.base = Path(temp.name).resolve()
         cls.studio = cls.base / "studio"
-        for pattern in ("*.py", "*.gd", "models.json"):
+        for pattern in ("*.py", "*.gd", "*.json"):
             for file in editor.BASE.glob(pattern):
                 shutil.copyfile(file, cls.base / file.name)
         for module, name, value in ((plugin, "HOME", cls.studio), (editor, "BASE", cls.base),
@@ -340,6 +340,18 @@ class NativeEditors(unittest.TestCase):
             editor.bind(alias, "godot", marker, binary=Path(GODOT), writable=True, character=scene, root_motion="travel")
             facing.append(self.import_character(alias)["rlink"]["editor"]["targetRig"]["facingDegrees"])
         self.assertAlmostEqual((facing[1]-facing[0]+180) % 360-180, 40, delta=.1)
+
+    @unittest.skipUnless(GODOT, "No test Godot executable")
+    def test_a_character_with_a_motion_scale_or_saved_in_a_pose_receives_the_motion(self):
+        """A humanoid BoneMap sets the scale to the height of the hips, and nobody has to put a character back to rest before it is saved."""
+        marker = self.game("scaled")
+        for name, line in dict(Mapped="motion_scale = 0.93", Posed="bones/4/rotation = Quaternion(0.0871557, 0, 0, 0.9961947)").items():
+            (marker.parent / f"{name}.tscn").write_text(
+                '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="PackedScene" path="res://Walker.tscn" id="1"]\n\n'
+                f'[node name="Walker" instance=ExtResource("1")]\n\n[node name="CharacterRig" parent="Body" index="0"]\n{line}\n', "utf8")
+            with self.subTest(name):
+                editor.bind(name.lower(), "godot", marker, binary=Path(GODOT), writable=True, character=f"res://{name}.tscn", skeleton="Body/CharacterRig", root_motion="travel")
+                self.import_character(name.lower())
 
     @unittest.skipUnless(GODOT, "No test Godot executable")
     def test_cycle_readback_failure_recovers_without_rewriting_the_asset(self):

@@ -3,6 +3,7 @@ import copy
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -199,6 +200,201 @@ class RepairTests(unittest.TestCase):
         self.assertLess(np.linalg.norm(guess-there), .015)
 
 
+class WrittenTests(unittest.TestCase):
+    """What a repair or a change of pace writes into the request."""
+
+    def test_a_pose_that_a_repair_puts_in_gets_the_change(self):
+        for channel, change, read in ((("pelvis", 1), -.07, lambda pose: pose["pelvis"]["position"][1]-1.), (("spine", "leanDegrees"), 9., lambda pose: pose.get("spine", {}).get("leanDegrees", 0.))):
+            for frame in (8, 20, 30, 52):
+                request = repairs.Request(dict(kits=[dict(preset="sedan")], poses=[dict(frame=f, pelvis=dict(position=[.5, 1., -.3]), spine=dict(leanDegrees=0.)) for f in (0, 60)]))
+                request.add(channel, frame, change)
+                with self.subTest(channel=channel, frame=frame):
+                    self.assertEqual([pose["frame"] for pose in request.poses], [0, frame, 60])
+                    self.assertAlmostEqual(read(request.poses[1]), change, places=3)
+                    for pose in (request.poses[0], request.poses[2]):
+                        self.assertLess(abs(read(pose)), .35*abs(change))
+
+    def test_the_flight_of_a_thing_keeps_to_the_hands_that_throw_and_catch_it(self):
+        import motion_throw
+        request = dict(frames=101, poses=[dict(frame=f, pelvis=dict(position=[0, 1, 0])) for f in range(0, 101, 20)], objects=[
+            dict(name="ball", held=[dict(joint="right-hand", startFrame=0, endFrame=40), dict(joint="left-hand", startFrame=60, endFrame=101)], flights=[dict(startFrame=40, endFrame=60)]),
+            dict(name="hat", held=[dict(joint="left-hand", startFrame=0, endFrame=40)], flights=[dict(startFrame=40, endFrame=60, to=[1, 0, 1])]),
+            dict(name="cap", held=[dict(joint="left-hand", startFrame=0, endFrame=40)], flights=[dict(startFrame=40)])])
+        motion_throw.validate(request, 101)
+        for pace in (.8, .93, 1.13, 1.3):
+            # A look at the old and the new way: the hips go this much farther in the same frames.
+            look = [SimpleNamespace(names=["Hips", "LeftHand", "RightHand", "LeftFoot", "RightFoot"], xyz=np.linspace(0, far, 101)[:, None, None]*np.ones((1, 5, 1))*[1., 0., 0.]) for far in (5., 5.*pace)]
+            now, told = fits.retimed(request, *look)
+            with self.subTest(pace=pace):
+                self.assertEqual(told == {}, abs(pace-1) < .1)
+                motion_throw.validate(now, now["frames"])
+                for thing in now["objects"]:
+                    self.assertEqual(thing["flights"][0]["startFrame"], thing["held"][0]["endFrame"], thing["name"])
+                self.assertEqual(now["objects"][0]["flights"][0]["endFrame"], now["objects"][0]["held"][1]["startFrame"])
+
+
+class GripTests(unittest.TestCase):
+    """The last thing in the way is the hand of somebody who holds something. It may take hold a little farther along, or turn its elbow."""
+
+    def held(self, car, anchor, **more):
+        return repairs.Request(dict(kits=[dict(preset=car)], poses=[dict(frame=f, pelvis=dict(position=[.5, .95, -.3]), leftHand=dict(anchor=anchor, **copy.deepcopy(more))) for f in (0, 10, 20)]))
+
+    def test_a_hand_slides_along_a_thing_and_never_off_it(self):
+        for car, anchor, ways in (("sedan", "handle-outside", ["along"]), ("sedan", "pull", ["along"]), ("sedan", "door-edge", ["along"]), ("sedan", "door-panel", [1, 2]), ("sports", "door-edge", [0, 2]),
+                                  ("sedan", "release", []), ("sedan", "wheel-left", [])):
+            request = self.held(car, anchor)
+            kit, row = request.scene.anchors[anchor]
+            with self.subTest(car=car, anchor=anchor):
+                found = repairs.grasp(request, 10, "leftHand")
+                self.assertEqual([name for name, *_ in found], ways)
+                solids = [motion_solids.Solid(kit.solid(solid)) for solid in kit.solids if solid.get("object") == row.get("part")]
+                near = lambda place: min(abs(solid.distance(np.array(kit.place(place))[None])[0]) for solid in solids)  # noqa: E731
+                for name, way, back, on in found:
+                    self.assertLessEqual(max(back, on), .12)
+                    for far in (-back, on):
+                        self.assertLess(abs(near(np.add(row["position"], far*way))-near(row["position"])), .013, name)
+        # A raised palm on the top of a door without a frame would float: up is no way there.
+        self.assertNotIn(1, [name for name, *_ in repairs.grasp(self.held("sports", "door-edge"), 10, "leftHand")])
+
+    def test_steps_do_not_add_up_beyond_the_room(self):
+        request = self.held("sedan", "handle-outside")
+        self.assertTrue(repairs.slide_hold(request, "leftHand", "along", 10, .04))
+        self.assertEqual([pose["leftHand"]["offset"] for pose in request.poses], [[0, 0, .04]]*3)
+        self.assertTrue(repairs.slide_hold(request, "leftHand", "along", 10, .04))
+        self.assertFalse(repairs.slide_hold(request, "leftHand", "along", 10, .04))
+        self.assertLessEqual(request.poses[0]["leftHand"]["offset"][2], .0501)
+        # Hover is the way there and goes along, another place does not.
+        request = self.held("sedan", "handle-outside")
+        request.poses[0]["leftHand"]["hover"], request.poses[2]["leftHand"] = .08, dict(anchor="pull")
+        repairs.slide_hold(request, "leftHand", "along", 10, -.04)
+        self.assertEqual([pose["leftHand"].get("offset") for pose in request.poses], [[0, 0, -.04]]*2+[None])
+
+    def regripped(self, faults, request=None, grave=()):
+        """Fitted.regripped with a stand-in for the solver. faults: {frame: which (kind, amount) puts it right}, amounts as the hand has them in the end.
+        grave: turns of the elbow with which the arm goes into the ribs."""
+        request = request or self.held("sedan", "handle-outside")
+        for k, extra in enumerate((60, 70, 80)):
+            request.poses.append(dict(copy.deepcopy(request.poses[k]), frame=extra))
+        solves = []
+
+        def look(request):
+            solves.append(copy.deepcopy(request.args))
+            rows = []
+            for frame, right in faults.items():
+                pose = min(request.poses, key=lambda pose: abs(pose["frame"]-frame))["leftHand"]
+                now = pose.get("swivelDegrees", 0.) if right and right[0] == "elbow" else pose.get("offset", [0, 0, 0])[2]
+                if right is None or abs(now-right[1]) > 1e-6:
+                    rows.append(dict(part="left-hand", obstacle="door-leaf", depthMetres=.03, startFrame=frame-2, endFrame=frame+2, peakFrame=frame, moveMetres=[0, .03, 0], at=[0, 0, 0]))
+            found = SimpleNamespace(overlaps=rows, misses=[], frames=90, plain=dict(poses=request.poses, contacts=[dict(joint="left-hand", startFrame=0, endFrame=90)]),
+                                    grave=lambda: [row for pose in request.poses for row in grave if pose["leftHand"].get("swivelDegrees") == row])
+            found.score = sum(4.+100.*row["depthMetres"] for row in rows)
+            return found
+        fit = object.__new__(fits.Fitted)
+        fit.look, fit.progress, fit.tries, fit.scores = look, lambda text: None, 0, []
+        best, kept = fit.regripped(look(request), request)
+        return best, kept, len(solves)-1, request
+
+    def test_every_moment_keeps_what_helps_it_and_nothing_else_changes(self):
+        best, kept, solves, _ = self.regripped({10: ("elbow", -20.)})
+        self.assertEqual((best.score, solves), (0, 1))                       # The first try was right and is not solved twice.
+        self.assertEqual([pose["leftHand"].get("swivelDegrees") for pose in kept.poses], [-20.]*3+[None]*3)
+        best, kept, solves, _ = self.regripped({10: ("elbow", 40.), 70: ("elbow", 20.)})
+        self.assertEqual((best.score, solves), (0, 5))
+        self.assertEqual([pose["leftHand"].get("swivelDegrees") for pose in kept.poses], [40.]*3+[20.]*3)
+        best, kept, solves, request = self.regripped({10: None})
+        self.assertGreater(best.score, 0)
+        self.assertIs(kept, request)
+        self.assertLessEqual(solves, len(repairs.TRIES))
+        # What was tried is told like every other change.
+        _, kept, _, _ = self.regripped({10: ("elbow", 40.)})
+        fit = object.__new__(fits.Fitted)
+        fit.request, fit.spec = kept, dict(preset="sedan")
+        self.assertEqual(fit.changes(), ["turns the left elbow out by 40 degrees at frame 10"])
+        _, kept, _, _ = self.regripped({10: ("hold", .04)})
+        fit.request = kept
+        self.assertEqual(fit.changes(), ["takes hold with the left hand 0.04 m farther along it at frame 10"])
+
+    def test_a_new_grip_that_fails_the_take_in_another_way_is_none(self):
+        best, kept, _, request = self.regripped({10: ("elbow", -20.)}, grave=(-20.,))
+        self.assertGreater(best.score, 0)
+        self.assertIs(kept, request)
+
+    def test_the_hand_that_holds_is_asked_and_not_the_one_on_its_way(self):
+        plain = dict(poses=[], contacts=[dict(joint="left-hand", startFrame=40, endFrame=61)])
+        row = lambda part, frame, weight: dict(part=part, frame=frame, weight=weight)  # noqa: E731
+        found = [row("left-hand", 36, 9.), row("left-leg", 40, 20.), row("left-hand", 42, 2.), row("left-arm", 46, 3.), row("right-hand", 44, 1.)]
+        self.assertEqual({r["part"]: r["frame"] for r in repairs.one_per_hand(found, plain)}, {"left-arm": 46, "right-hand": 44})
+
+    def test_the_pose_with_the_least_room_counts_for_the_whole_hold(self):
+        request = self.held("sedan", "door-panel")
+        free = {name: (back, on) for name, _, back, on in repairs.grasp(request, 10, "leftHand")}
+        request.poses[2]["leftHand"]["offset"] = [0., 0., .10]
+        self.assertGreater(free[2][1], .05)
+        tight = {name: (back, on) for name, _, back, on in repairs.grasp(request, 10, "leftHand")}
+        self.assertLessEqual(tight[2][1], .021)
+        repairs.slide_hold(request, "leftHand", 2, 10, .08)
+        self.assertAlmostEqual(max(pose["leftHand"].get("offset", [0, 0, 0])[2] for pose in request.poses), .12, delta=.0101)
+
+    def test_a_hand_held_by_numbers_is_not_taken_for_the_one_on_the_handle(self):
+        request = self.held("sedan", "handle-outside")
+        request.poses.extend(dict(frame=f, leftHand=dict(position=[.9, .8, .4])) for f in (100, 110, 120))
+        self.assertEqual(repairs.grasp(request, 110, "leftHand"), [])
+        look = SimpleNamespace(plain=dict(poses=[], contacts=[dict(joint="left-hand", startFrame=100, endFrame=121)]))
+        problem = dict(part="left-hand", frame=110, span=(108, 112))
+        self.assertFalse(repairs.regrip(look, request, problem, "hold", .04))
+        self.assertTrue(repairs.regrip(look, request, problem, "elbow", 20.))
+        self.assertEqual([pose["leftHand"].get("swivelDegrees") for pose in request.poses], [None]*3+[20.]*3)
+
+    def test_the_report_says_how_far_the_hand_went_and_not_how_far_it_wanted(self):
+        request = self.held("sedan", "handle-outside")
+        look = SimpleNamespace(plain=dict(poses=[], contacts=[dict(joint="left-hand", startFrame=0, endFrame=21)]))
+        self.assertTrue(repairs.regrip(look, request, dict(part="left-hand", frame=10, span=(8, 12)), "hold", .08))
+        self.assertEqual(list(request.total.values()), [request.poses[0]["leftHand"]["offset"][2]])
+        self.assertLess(request.poses[0]["leftHand"]["offset"][2], .06)
+
+
+class DraftTests(unittest.TestCase):
+    """A draft may be looked at. Nothing that comes out of it may pass for a take."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        for name, draft in (("a"*32, True), ("b"*32, False)):
+            for folder in (self.home/"jobs"/name, self.home/"jobs"/name/"01"):
+                folder.mkdir(parents=True)
+                np.savez(folder/"motion.npz", posed_joints=np.zeros((30, 77, 3)))
+                plugin.save(folder/"request.json", dict(name="motion_keyframe", args=dict(sitting(), **({"draft": True} if draft else {}))))
+        for module in (plugin, engine):
+            self.enterContext(patch.object(module, "HOME", self.home))
+
+    def test_every_tool_that_makes_something_of_a_take_refuses_a_draft(self):
+        for name in ("a"*32, "b"*32):
+            for path in (f"jobs/{name}/motion.npz", f"jobs/{name}/01/motion.npz"):
+                for tool, args in dict(motion_compose=dict(clips=[dict(source="inbox/x.npz"), dict(source=path)]), motion_loop=dict(source=path), motion_perform=dict(source=path), kimodo_convert=dict(source=path, to="glb"),
+                                       motion_audition=dict(motions=["inbox/x.npz", path]), motion_keyframe=dict(base=dict(source=path), poses=[dict(frame=0)]), motion_editor_import=dict(source=path, project="p"),
+                                       motion_scene=dict(performers=dict(a=dict(source=path), b=dict(poses=[dict(frame=0)]))), kimodo_generate=dict(segments=[], pins=[dict(source=path, type="fullbody", frames=[0])])).items():
+                    with self.subTest(tool=tool, path=path):
+                        if name[0] == "a":
+                            with self.assertRaisesRegex(ValueError, "is a draft: solved once and not checked"):
+                                link.refuse_drafts(tool, args, self.home)
+                        else:
+                            link.refuse_drafts(tool, args, self.home)
+                for tool in ("kimodo_review", "motion_analyze", "motion_fit"):
+                    link.refuse_drafts(tool, dict(source=path), self.home)
+
+    def test_the_door_is_shut_at_admission(self):
+        with patch.object(plugin.subprocess, "Popen") as spawn, self.assertRaisesRegex(ValueError, "is a draft"):
+            plugin.call("motion_compose", dict(clips=[dict(source="jobs/"+"a"*32+"/motion.npz")]))
+        spawn.assert_not_called()
+
+    def test_a_fit_takes_the_poses_of_a_draft_and_makes_whole_takes(self):
+        for args in (dict(source="jobs/"+"a"*32+"/motion.npz"), dict(request=dict(sitting(), draft=True))):
+            (_, request, _), = motion_fit.told(args, plugin.read, self.home)
+            self.assertNotIn("draft", request)
+            self.assertEqual(len(request["poses"]), 4)
+
+
 class JobTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -272,6 +468,24 @@ class JobTests(unittest.TestCase):
         forged["takes"][1]["score"] = 100 if forged["takes"][1]["score"] != 100 else 99
         with self.assertRaisesRegex(ValueError, "disagrees with its takes"):
             link.describe(job, "motion_fit", args, forged, {})
+
+    def test_a_draft_of_every_kit_is_solved_once_and_not_measured(self):
+        args = dict(request=sitting(), kits=[dict(preset="stool", measures=dict(seatHeight=.52)), dict(preset="chair", side="right")], draft=True)
+        validate(args, plugin.TOOLS["motion_fit"]["inputSchema"])
+        job = self.home/"jobs"/("a"*32)
+        job.mkdir()
+        with patch.object(motion_keys, "overlaps", side_effect=AssertionError("measured")):
+            result = json.loads(json.dumps(engine.execute(job, "motion_fit", args, engine.JobProgress(job))))
+        self.assertEqual([(row["verdict"], row["passed"], row["score"], row["rounds"]) for row in result["takes"]], [("draft", False, None, 0)]*2)
+        self.assertEqual((result["passed"], result["count"]), (0, 2))
+        check = next(check for check in link.describe(job, "motion_fit", args, result, {})["checks"] if check["name"] == "fit_takes")
+        self.assertEqual(check["status"], "not_verified")
+        for row in result["takes"]:
+            saved = plugin.read(self.home/Path(row["path"]).parent/"request.json")
+            # The request to go on with is that of the take.
+            self.assertTrue(saved["args"]["draft"])
+            self.assertNotIn("draft", saved["authored"])
+            self.assertFalse(fits.verify(self.home/Path(row["path"]).parent, row)["passed"])
 
     def test_a_kit_without_the_named_place_does_not_stop_the_others(self):
         request = dict(sitting(), kits=[dict(preset="chair", anchors=dict(mark=dict(position=[0, .9, -.6])))])

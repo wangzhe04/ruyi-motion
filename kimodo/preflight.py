@@ -1,6 +1,7 @@
 """What has to be right before anything else runs. Says one thing to do, in Chinese and English. Standard library only, so that it can still speak
 where nothing else starts."""
 import ctypes
+import json
 import os
 from pathlib import Path
 import shutil
@@ -64,8 +65,31 @@ def system():
     return None
 
 
+def occupied(base=BASE):
+    """Another copy of the engine is registered on this computer and still there. Two would write into each other's jobs."""
+    registry = Path(os.environ.get("RUYI_TOOLBOX_HOME") or Path.home()/".ruyi-toolbox")/"components"
+    try:
+        python = Path(json.loads((registry/"kimodo.json").read_text("utf-8-sig"))["run"]["command"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    # The same folder can have two names, through a junction or a drive letter of its own.
+    if not python.exists() or python.resolve() == (base/"runtime/python.exe").resolve():
+        return None
+    old = python.parents[1]
+    return (f"这台电脑上登记的还是另一份动作引擎：{old}\n请先双击那个文件夹里的 Unregister.cmd，再运行一次。它只取消登记，不会删除作品。\n下载期间还想用旧版：先运行 Prepare.cmd，准备好以后再运行旧的 Unregister.cmd 和新的 Register.cmd。",
+            f"Another copy of the engine is still registered on this computer: {old}\nRun Unregister.cmd in that folder first, then run this again. It only takes back the registration and deletes nothing.\nTo keep the old one in use while the new one is downloaded, run Prepare.cmd first, and then Unregister.cmd of the old and Register.cmd of the new folder.")
+
+
+def light(base=BASE):
+    """Is this the installation without models? Its list of models is there and empty."""
+    try:
+        return json.loads((base/"models.json").read_text("utf8")) == {}
+    except (OSError, ValueError):
+        return False
+
+
 def files(base=BASE):
-    missing = [name for name in ("models/hub", "models.json", "plugin.py", "install.py") if not (base/name).exists()]
+    missing = [name for name in (*(() if light(base) else ("models/hub",)), "models.json", "plugin.py", "install.py") if not (base/name).exists()]
     if missing:
         return (f"文件不完整，缺少 {', '.join(missing)}。请重新完整解压，公开安装包还要再运行一次 Prepare.cmd。",
                 f"Files are missing: {', '.join(missing)}. Extract the whole ZIP again. With the public package run Prepare.cmd again as well.")

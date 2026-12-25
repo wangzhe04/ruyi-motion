@@ -93,7 +93,16 @@ class SnapshotTests(unittest.TestCase):
             bench.write(later, bench.snapshot(HERE, [row("example/a", score=85), row("example/b", "once", score=90), row("example/c", takes=[], score=None, passed=False, verdict="cannot", reason="no step")]))
             said.truncate(0)
             bench.main(["compare", str(both), str(later)])
-        text = said.getvalue()
+            # Seconds that were taken beside other work are marked, stay marked when parts are put together, and are not compared.
+            self.assertNotIn("times", json.loads(both.read_text("utf8")))
+            text = said.getvalue()
+            self.assertIn("CPU s per s", text)
+            bench.write(two, bench.snapshot(HERE, [row("example/b", score=90)], loaded=True))
+            bench.main(["merge", str(both), str(one), str(two)])
+            self.assertEqual(json.loads(both.read_text("utf8"))["times"], "measured under load, not comparable")
+            said.truncate(0)
+            bench.main(["compare", str(both), str(later)])
+            self.assertNotIn("CPU s per s", said.getvalue())
         self.assertIn("| example/a | delivered | 80 -> **85** |", text)
         self.assertIn("| example/b | once | - -> **90** |", text)
         self.assertRegex(text, r"example/c \| delivered \| cannot")
@@ -115,7 +124,7 @@ class SnapshotTests(unittest.TestCase):
 class PackagesTests(unittest.TestCase):
     def test_the_tests_on_github_use_the_versions_of_the_package(self):
         lines = lambda name: {line.strip() for line in (HERE/name).read_text("utf8").splitlines() if line.strip() and not line.startswith("#")}  # noqa: E731
-        self.assertEqual(lines("requirements-ci.txt")-lines("requirements-win.txt"), set())
+        self.assertEqual(lines("requirements-light.txt")-lines("requirements-win.txt"), set())
 
 
 if __name__ == "__main__":

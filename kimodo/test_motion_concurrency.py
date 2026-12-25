@@ -215,9 +215,43 @@ class AdmissionTests(HyperLinkTests):
         self.submit()
         plugin.save(self.job / "process.json", dict(pid=os.getpid(), created=1.))
         self.assertIn("as a new job", plugin.call("kimodo_status", dict(id=self.key))["error"])
+        # What was finished before that is not thrown away.
+        done = dict(take=1, kit="suv", passed=True, verdict="adjusted", path=f"jobs/{self.key}/01/motion.npz")
+        plugin.save(self.job / "status.json", dict(id=self.key, state="running", stage="kit 2 of 3", ready=[done]))
+        status = plugin.call("kimodo_status", dict(id=self.key))
+        self.assertEqual((status["state"], status["ready"]), ("failed", [done]))
+        self.assertIn(f"{done['path']} (suv)", status["error"])
+        self.assertNotIn("Nothing was delivered", status["error"])
+        # A drive without room is no restart, and the same request would fail again.
+        with patch.object(plugin.shutil, "disk_usage", return_value=SimpleNamespace(free=3*1024**2)):
+            self.assertRegex(plugin.call("kimodo_status", dict(id=self.key))["error"], "has 3 MB left.*Free some space")
         plugin.save(self.job / "request.json", dict(name="motion_editor_import", args={}))
         self.assertIn("motion_editor_inspect with asset Ruyi_" + self.key,
                       plugin.call("kimodo_status", dict(id=self.key))["error"])
+
+    def test_a_job_that_ends_early_names_what_is_finished(self):
+        done = dict(take=1, kit="suv", path=f"jobs/{self.key}/01/motion.npz")
+        for error, state in ((InterruptedError(), "cancelled"), (RuntimeError("no more"), "failed")):
+            def execute(job, name, args, progress, error=error):
+                progress.ready.append(done)
+                raise error
+            self.job.mkdir(exist_ok=True)
+            plugin.save(self.job / "request.json", dict(name="motion_fit", args=dict(example="enter-driver-seat-car", kits=[dict(preset="suv")]), expectedSources={}))
+            with patch.object(engine, "execute", execute), self.subTest(state):
+                engine.work(self.job)
+                status = plugin.read(self.job / "status.json")
+                self.assertEqual((status["state"], status["ready"]), (state, [done]))
+
+    def test_an_installation_without_models_offers_none(self):
+        whole = plugin.info()
+        with patch.object(plugin, "MODELS", []), patch.object(plugin, "ready_models", return_value=[]):
+            light = plugin.info()
+        self.assertEqual((light["default"], light["editor"], light["models"]), (None, None, []))
+        for name in ("localRegeneration", "promptBatch", "generationFingerprint", "reviewCandidate"):
+            self.assertEqual((whole["rlink"]["capabilities"][name], light["rlink"]["capabilities"][name]), (True, False), name)
+        self.assertNotIn("textOrPins", light["rlink"]["agent"]["routes"])
+        self.assertEqual(whole["rlink"]["agent"]["routes"].keys()-light["rlink"]["agent"]["routes"].keys(), {"textOrPins"})
+        self.assertNotIn("installation", whole)
 
     def test_busy_admission_names_the_way_out(self):
         class Busy(FileLock):

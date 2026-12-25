@@ -25,7 +25,7 @@ if ($LASTEXITCODE) { throw "Reference wheel build failed" }
 python "$src/public/build.py" $out --verified-seed "D:\input\RuyiMotionEngine-1.2.0-Windows-x64.zip"
 ```
 
-仅发布输出目录顶层的 RuyiMotionEngine-2.1.1-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无登录、无授权快照时应列出 8 个动作模型。用已获授权的账号运行 Login-HuggingFace.cmd 后再运行 Prepare.cmd，或导入正确的 gated 快照，应列出 9 个。公开版的在线准备和授权测试使用 huggingface-hub 1.26.1，离线运行时保留 Kimodo 依赖的版本。
+仅发布输出目录顶层的 RuyiMotionEngine-2.2.0-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无登录、无授权快照时应列出 8 个动作模型。用已获授权的账号运行 Login-HuggingFace.cmd 后再运行 Prepare.cmd，或导入正确的 gated 快照，应列出 9 个。公开版的在线准备和授权测试使用 huggingface-hub 1.26.1，离线运行时保留 Kimodo 依赖的版本。
 
 ## 内部个人副本
 
@@ -60,7 +60,7 @@ uv pip install @opt 'torch==2.9.1+cu128' --index-url https://download.pytorch.or
 $whl = Get-ChildItem wheels/*.whl | ForEach-Object { $_.FullName }
 uv pip install @opt $whl ./soma "$src/../motion-reference"
 Copy-Item 'C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT/*.dll' runtime
-Copy-Item "$src/*.py","$src/models.json" .
+Copy-Item "$src/*.py","$src/*.json" .
 python prepare_runtime.py
 hf auth login
 hf download nvidia/Kimodo-SMPLX-RP-v1 --revision 1419ba56b734c48bbafb41fefa84088ca94583b5 --local-dir gated
@@ -102,7 +102,7 @@ python -B -X utf8 motion_bench.py run out.json --group quick
 
 基准把同一批动作解一遍，写成一份 JSON：互动分、手陷进门板多深、手腕超过人体极限的帧数、脚滑厘米数、躯干僵住的秒数、每秒动画用多少 CPU 秒。除了分数，其余都在成片上另外测量，不给余量。
 
-- `quick` 是 26 个范例各解一次，约四分钟；`full` 是 26 个范例加三套整圈配七款车，每个都走完整作业，约一小时。中断后再运行会接着做，`--part 1/3` 可分给几台机器，`merge` 合并。
+- `quick` 是 26 个范例各解一次，约四分钟；`full` 是 26 个范例加三套整圈配七款车，每个都走完整作业，约一小时。中断后再运行会接着做，`--part 1/3` 可分给几台机器，`merge` 合并。电脑上还有别的活在跑时加 `--loaded`：分数不受影响，用时会标成不可比，`compare` 也不再列出。
 - 每个分数都写明来历：`once` 只解一次，`delivered` 是完整作业交付的结果，`film` 是从成片读出来的。同一份请求三者可能差几分，只能同类相比。
 - `--engine <目录>` 用同一把尺子量另一个版本，`--keep` 保留成片，`rescore` 用当前引擎给它们重新打分，`compare` 输出两份快照的对照表。
 - 各版本的快照放在 `benchmark/`。发布说明里的数字只从这里取。改动让数字变了，就在同一次提交里更新快照并说明原因。

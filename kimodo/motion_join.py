@@ -7,10 +7,10 @@ foot keeps its ankle or its toe in place.
 """
 import numpy as np
 
+import motion_rules as rules
+
 FPS = 30
-PACE = .08      # metres per second over which a low foot counts as moving
-SLIDE = .04     # metres one foot may travel while it is down before it is reported
-SKATE = .1      # metres between two stands of one foot that was not lifted in between
+PACE, SLIDE, SKATE = rules.at("feet.moving"), rules.at("feet.slide"), rules.at("feet.skate")
 
 
 def _runs(mask):

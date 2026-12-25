@@ -1,23 +1,12 @@
 """Single-foot transfer cues for an explicit one-step phase on an approximately level floor."""
 import math
 
+from motion_rules import AUDITION
+
 EXTRA = ("stepFoot", "takeoffFrame", "landingFrame", "swingLiftMetres", "swingTravelMetres", "stanceDriftMetres")
 # Ordinal ranking bands, not statistical confidence. Exact step count remains
 # an independently checked criterion, never inferred from the soft cue.
-RESULTS = {
-    "single_step": ("supported", 90.),
-    "subtle_step": ("weak", 55.),
-    "in_place": ("weak", 45.),
-    "stance_unsteady": ("weak", 35.),
-    "step_count": ("conflict", 0.),
-    "apex_contact": ("conflict", 0.),
-    "two_foot_takeoff": ("conflict", 0.),
-    "sliding_foot": ("conflict", 0.),
-    "ground_conflict": ("conflict", 0.),
-    "missing_evidence": ("inconclusive", None),
-    "support_uncertain": ("inconclusive", None),
-    "step_window": ("inconclusive", None),
-}
+RESULTS = {reason: tuple(row) for reason, row in AUDITION.step.items()}
 
 
 def _report(signals, reason, **measures):

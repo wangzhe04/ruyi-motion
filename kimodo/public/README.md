@@ -1,4 +1,4 @@
-# 如意动作引擎 · Ruyi Motion Engine 2.1.1
+# 如意动作引擎 · Ruyi Motion Engine 2.2.0
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/public/README_EN.md)
 
@@ -7,6 +7,8 @@
 已有动画请阅读包内 `RuyiMotion/ASSETS.md`。支持二进制 FBX、Blender Action 和 NLA、GLB、glTF、BVH 及本地授权的 UE Animation Sequence。让 Agent 先调用 `kimodo_info` 和 `motion_guide`，查询引擎能力及各格式的操作示例。
 
 联网准备电脑可使用 AMD CPU 或 AMD 显卡。目标电脑建议使用 Windows 10/11 x64、支持 AVX 的处理器、至少 32 GB 内存和支持 CUDA 12.8 的 NVIDIA 显卡及驱动。请先阅读 [使用许可](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/NOTICE.md)。公开压缩包不含权重，准备时会从原站下载模型和运行库，下载即表示你接受它们各自的许可，包括 Meta Llama 3 Community License 和 NVIDIA Open Model License。首次准备需要访问 GitHub、PyPI、PyTorch、Microsoft 和 Hugging Face，预计下载约 32 GB。请在 NTFS 或 exFAT 磁盘上预留 60 GB 以上空间，目标机预留 45 GB 以上。
+
+**不带模型的安装**：只用关键姿态做动作、换车、审片和导出时，双击 `Install-Light.cmd`（断网电脑先运行 `Prepare.cmd light`）。约下载 1 GB，装好约 2 GB，不需要显卡。没有一句话生成、按句子评分（`kimodo_score`）、时间轴编辑器、读视频和工作台的 `motion_build`（NPZ 和 motion.json 用 `kimodo_review` 看），其余功能相同。以后想要这些，在同一目录再运行 `Install.cmd`。
 
 ## 给断网电脑安装
 
@@ -18,7 +20,7 @@
 
 ## 升级与使用
 
-升级 1.x、2.0 或 2.1.0 时请先保留旧目录和素材，在新目录准备 2.1.1。关闭在用工具，将所需的 studio/jobs、studio/motions 和 studio/inbox 复制到新版空目录。不要复制本地工程授权。执行旧版 Unregister.cmd，再执行新版 Register.cmd。如意里仍使用 toolbox-kimodo，原 kimodo_* 和 motion_compose 调用继续可用。更换安装路径后需要按 ID 重新查询旧作业。1.2 已封存的文件会按原凭证核验，更早版本缺少的校验值会保留为未知。
+升级 1.x、2.0 或 2.1 时请先保留旧目录和素材，在新目录准备 2.2.0。关闭在用工具，将所需的 studio/jobs、studio/motions 和 studio/inbox 复制到新版空目录。不要复制本地工程授权。执行旧版 Unregister.cmd，再执行新版 Register.cmd。如意里仍使用 toolbox-kimodo，原 kimodo_* 和 motion_compose 调用继续可用。更换安装路径后需要按 ID 重新查询旧作业。1.2 已封存的文件会按原凭证核验，更早版本缺少的校验值会保留为未知。
 
 如果丢失审片文件，先查 kimodo_status 的完整作业状态。需要找回主动作时可加 `"scope":"masters"` 单独检查所有主文件，再用 kimodo_review 对指定候选补片。原任务的完整交付状态保持不变。用法和约束见 RuyiMotion/MOTION_2.md。
 

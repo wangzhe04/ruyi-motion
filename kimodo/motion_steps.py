@@ -5,6 +5,8 @@ when the body, the heels and the landings agree. The lifts and landings are also
 """
 import math
 
+import motion_rules as rules
+
 # Longest step, degrees per step, half the distance between the feet when standing and when walking.
 STRIDE, SWIVEL, WIDTH, TRACK = .78, 65., .095, .07
 # Frames: speeding up or slowing down, longest swing, shortest time between two landings, from heel strike to flat.
@@ -772,7 +774,7 @@ def _held(args, gait, side, first, final):
         inside = track[max(a, first)-first:min(b-1, final)-first+1]
         # What begins under way is meant for the place where the foot arrives.
         stay = track[-1] if a > first and b-1 > final else inside[0]
-        away = np.linalg.norm(inside-stay, axis=1)*args.get("characterScale", 1.) > row.get("toleranceMetres", .01)
+        away = np.linalg.norm(inside-stay, axis=1)*args.get("characterScale", 1.) > row.get("toleranceMetres", rules.at("reach.contact"))
         if not away.any():
             continue
         leaves = max(a, first)+int(away.argmax())

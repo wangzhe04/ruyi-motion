@@ -1,15 +1,45 @@
-"""By which rules a take is made and judged. A report is checked by building it again, so a take of an older engine is checked by the rules of that one."""
+"""By which rules a take is made and judged. The numbers are in motion_rules.json, which other programs may read too, and nowhere else, but for
+the findings that are measured by motion_craft.py and say so in the table.
+
+A report is checked by building it again, so a take of an older engine is checked by the rules of that one."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+import json
+from pathlib import Path
 
-# 1: engines up to 2.1.0. 2: since 2.1.1 a hand on a surface may sink in less than a fist around a bar, the whole wrist has a limit and not only its
-# correction, and feet that slide count in scoreV2. `score` always goes by rule 1, so that it says the same of every take, whoever made it.
-OLD, NOW = 1, 2
+FILE = Path(__file__).with_name("motion_rules.json")
+TABLE = json.loads(FILE.read_text("utf8"))
+# `score` always goes by rule 1, so that it says the same of every take, whoever made it. What the versions are stands in the table.
+OLD, NOW = 1, TABLE["version"]
 _RULE = ContextVar("motion_rule", default=NOW)
+
+
+class Row(dict):
+    """A row of the table with its fields as attributes."""
+    __getattr__ = dict.__getitem__
+
+
+FINDINGS = {kind: Row({k: Row(v) if isinstance(v, dict) else v for k, v in row.items()}) for kind, row in TABLE["findings"].items()}
+JOINTS, SCORE, AUDITION = (Row(row) for row in (TABLE["joints"]["regions"], TABLE["score"], TABLE["audition"]))
 
 
 def rule():
     return _RULE.get()
+
+
+def at(name):
+    """The value of this name by the rules in force."""
+    row = TABLE["values"][name]
+    for number, value in sorted(row.get("before", {}).items(), key=lambda item: int(item[0])):
+        if _RULE.get() <= int(number):
+            return value
+    return row["value"]
+
+
+def told():
+    """Where the table is and which one it is, for whoever judges by it."""
+    import hashlib
+    return dict(schema=TABLE["schema"], version=NOW, file=str(FILE), sha256=hashlib.sha256(FILE.read_bytes()).hexdigest())
 
 
 @contextmanager
@@ -24,4 +54,7 @@ def by(number):
 
 def of(keys):
     """The rules that a saved report was written by."""
-    return NOW if "scoreV2" in (keys.get("interaction") or {}) else OLD
+    number = keys.get("rules", 2 if "scoreV2" in (keys.get("interaction") or {}) else OLD)
+    if type(number) is not int or not OLD <= number <= NOW:
+        raise ValueError(f"This report goes by version {number} of the rules, and this engine knows versions {OLD} to {NOW}")
+    return number

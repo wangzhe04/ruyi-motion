@@ -730,6 +730,28 @@ def flip_rows(fit):
     return rows
 
 
+def spin_rows(fit):
+    """Upper arms that turn about themselves in one frame. Elbow and wrist are where they should be, a stick figure looks right, and a skin flickers."""
+    import torch
+    import motion_follow_solve as solver
+    start, rows = fit.shot.start, []
+    with torch.no_grad():
+        turned = solver.spins(solver.pose(fit.p, fit.root, fit.q, fit.size)[0]).numpy()
+    for k, side in enumerate(("left", "right")):
+        for a, b in solver.runs(near_any(abs(turned[:, k]) > 25., 5)):
+            t = a+int(abs(turned[a:b, k]).argmax())
+            rows.append(dict(kind="spin", side=side, frame=start+t+1, startFrame=start+a, endFrame=start+b+1, degrees=round(float(turned[t, k])), weight=1.+abs(float(turned[t, k]))/60,
+                             text=f"The {side} upper arm turns about itself by {abs(turned[t, k]):.0f} degrees in one frame. The forearm does not come along, so elbow and wrist are in "
+                                  "place and only a skin shows it. Key this hand over these frames with motion_keyframe and this take as base."))
+    return rows, {side: int((abs(turned[:, k]) > 20.).sum()) for k, side in enumerate(("left", "right"))}
+
+
+def near_any(mask, near):
+    """True wherever something is true within so many frames."""
+    import numpy as np
+    return np.convolve(mask, np.ones(2*near+1))[near:near+len(mask)] > .5
+
+
 def unseen_rows(shot):
     """Pictures in which no pass found a person with shoulders and hips. The movement there is only a guess."""
     import numpy as np
@@ -830,7 +852,8 @@ def examine(shot, answer, skin):
     moves = move_rows(shot, facts.pop("moves", ()))
     flips = [row for row in flip_rows(fit) if not any(
         move["limb"] == row["limb"] and move["startFrame"] <= row["frame"] <= move["endFrame"] for move in moves)]
-    rows = (unseen_rows(shot)+picture_rows(fit)+depth_rows(fit)+body_rows(fit, skin)+turn_rows(fit)+moves+flips+idle_rows(shot, answer.camera)
+    spun, facts["framesWithSpinningArm"] = spin_rows(fit)
+    rows = (unseen_rows(shot)+picture_rows(fit)+depth_rows(fit)+body_rows(fit, skin)+turn_rows(fit)+moves+flips+spun+idle_rows(shot, answer.camera)
             + doubt_rows(shot, facts.pop("doubts", ())))
     seen = drawn(fit)
     unmet = unmet_rows(shot, seen)

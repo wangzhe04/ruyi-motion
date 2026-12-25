@@ -28,8 +28,10 @@
 ## 安装
 
 1. 从[发布页](https://github.com/wangzhe04/ruyi-motion/releases)下载 Windows x64 安装包，完整解压到短路径，例如 `D:\RM`。
-2. 双击 `Install.cmd`。首次准备约下载 32 GB，建议预留 60 GB。
+2. 双击 `Install.cmd`。首次准备约下载 32 GB，建议预留 60 GB。装过旧版的，先双击旧文件夹里的 `Unregister.cmd`，它不会删除作品。
 3. 重启如意工作台，启用如意动作引擎。
+
+**不带模型的安装**：只用关键姿态做动作、换车、审片和导出时，双击 `Install-Light.cmd`（断网电脑先运行 `Prepare.cmd light`）。约下载 1 GB，装好约 2 GB，不需要显卡。没有一句话生成、按句子评分（`kimodo_score`）、时间轴编辑器、读视频和工作台的 `motion_build`（NPZ 和 motion.json 用 `kimodo_review` 看），其余功能相同。以后想要这些，在同一目录再运行 `Install.cmd`。
 
 要装到断网电脑，先在联网电脑运行 `Prepare.cmd`，再复制 `RuyiMotion` 目录并双击 `Register.cmd`。完整步骤见[安装说明](kimodo/public/README.md)。
 

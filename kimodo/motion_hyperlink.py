@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -203,7 +204,7 @@ def capabilities():
                                   pinTargets=audition_support("pinTargets"),
                                   phaseGestures=audition_support("phaseGestures"),
                                   trajectoryXZ=audition_support("trajectoryXZ"),
-                                  keyframe="motion_keyframe" in SUBMIT, motionScene="motion_scene" in SUBMIT, **solver(), **looks(),
+                                  keyframe="motion_keyframe" in SUBMIT, draft="motion_keyframe" in SUBMIT, fewerPins="motion_keyframe" in SUBMIT, motionScene="motion_scene" in SUBMIT, **solver(), **looks(),
                                   performance="motion_perform" in SUBMIT, styles=_styles(), looseParts="motion_perform" in SUBMIT, face="motion_perform" in SUBMIT,
                                   beatsAndWords="motion_perform" in SUBMIT, listen="motion_listen" in SUBMIT,
                                   kits=kits(), drivenParts="motion_fit" in SUBMIT, fit="motion_fit" in SUBMIT, continues="motion_keyframe" in SUBMIT,
@@ -258,6 +259,22 @@ def asked(args):
     """The digest of a request as its caller wrote it, before the engine worked anything out."""
     plain = {k: v for k, v in args.items() if k not in ("idempotencyKey", "priority")}
     return hashlib.sha256(json.dumps(dict(plain, expectedSources=plain.get("expectedSources") or {}), sort_keys=True).encode()).hexdigest()
+
+
+# What may read a draft: whatever only looks at it, and the fit, which takes its request and not its frames.
+LOOKING = ("kimodo_review", "motion_analyze", "motion_fit")
+
+
+def refuse_drafts(name, args, home):
+    """A draft was solved once and never checked. Whatever is made of it would no longer say so."""
+    for path in () if name in LOOKING else sources(args):
+        request = (home/path).with_name("request.json")
+        if not re.fullmatch(r"jobs/[a-f0-9]{32}/(?:[0-9]{2}/)?motion\.npz", path) or not request.is_file():
+            continue
+        made = json.loads(request.read_text("utf8"))
+        if made.get("name") == "motion_keyframe" and made.get("args", {}).get("draft"):
+            raise ValueError(f"{path} is a draft: solved once and not checked. kimodo_review and motion_analyze show it, motion_fit takes its poses to other kits. "
+                             "For anything else send its request again without draft and use that take.")
 
 
 def verify_inputs(args, expected, source):
@@ -730,12 +747,15 @@ def describe(job, operation, args, result, hashes):
                 from motion_keys import verify as verify_keys
                 outcome = verify_keys(data, args, result, new=True)
                 item.update(metrics=result["metrics"], profile=result["profile"], keys=outcome)
-                if outcome["targets"] or outcome["contacts"]:
-                    missed = outcome["failedTargets"]+outcome["failedContacts"]
-                    checks.append(dict(name="effector_targets", status="failed" if missed else "passed"))
-                checks.append(dict(name="limb_reach", status="failed" if outcome["outOfReach"] else "passed"))
-                if "obstacles" in args:
-                    checks.append(dict(name="body_clearance", status="failed" if outcome["overlaps"] else "passed"))
+                if outcome.get("draft"):
+                    checks += [dict(name=name, status="not_verified", reason="This is a draft. Nothing was measured.") for name in ("effector_targets", "limb_reach", "body_clearance")]
+                else:
+                    if outcome["targets"] or outcome["contacts"]:
+                        missed = outcome["failedTargets"]+outcome["failedContacts"]
+                        checks.append(dict(name="effector_targets", status="failed" if missed else "passed"))
+                    checks.append(dict(name="limb_reach", status="failed" if outcome["outOfReach"] else "passed"))
+                    if "obstacles" in args:
+                        checks.append(dict(name="body_clearance", status="failed" if outcome["overlaps"] else "passed"))
         elif review and role in ("proxy", "preview"):
             item.update(frames=review["frameCount"], fps=review["fps"],
                         skeleton="ruyi.motion.v1", joints=15, fidelity="proxy")
@@ -760,7 +780,8 @@ def describe(job, operation, args, result, hashes):
     if operation == "motion_fit":
         # One take that does not fit is an answer, not a broken job. It is told per take.
         looks = ", ".join(str(row["score"]) for row in result["takes"] if row.get("score") is not None)
-        checks.append(dict(name="fit_takes", status="passed" if result["passed"] == result["count"] else "inconclusive",
+        checks.append(dict(name="fit_takes", status="not_verified", reason="These are drafts. Nothing was repaired or measured.") if args.get("draft") else dict(
+            name="fit_takes", status="passed" if result["passed"] == result["count"] else "inconclusive",
                            reason=f"{result['passed']} of {result['count']} kits passed reach, contacts and clearance. See result.takes for the others." + (f" How the takes look, 0 to 100: {looks}." if looks else "")))
     if items:
         checks.append(dict(name="artifact_integrity", status="passed"))

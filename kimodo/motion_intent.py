@@ -3,8 +3,10 @@
 These are ranking heuristics in a canonical rig, not action recognition. Never
 infer author intent, ground reaction forces or a universal speed for a gait.
 """
+from motion_rules import AUDITION
+
 ACTIVITIES = ("idle", "walk", "run", "turn", "stop", "jump", "slide")
-ORDER = ("supported", "weak", "inconclusive", "conflict")
+ORDER = tuple(AUDITION.cues)
 RULES = {
     "startSpeedMin": (0, 1000, "startSpeedMetresPerSecond", "measurements", "min"),
     "endSpeedMax": (0, 1000, "endSpeedMetresPerSecond", "measurements", "max"),
@@ -310,5 +312,5 @@ def assess(activity, evidence):
     if not support:
         reasons.append("support_uncertain")
     score = round(float(value)*100., 3)
-    status = "supported" if score >= 70. else "weak" if score >= 25. else "conflict"
+    status = next((name for name, least in AUDITION.cueScore.items() if score >= least), "conflict")
     return dict(activity=activity, status=status, score=score, signals=compact, reasons=reasons)

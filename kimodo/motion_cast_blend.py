@@ -1,6 +1,7 @@
 """One Blender file and one FBX with everybody of a scene: an armature per performer on a common clock, and the things between them.
 
-Runs in a process of its own, in the folder of the job. It reads only the job's own files and opens what it wrote once more.
+Runs in a process of its own, in the folder of the job. It reads only the job's own files and opens what it wrote once more. The surfaces of things
+that are no plain boxes come from the engine as points and faces: no module of it is loaded here.
 """
 import json
 from pathlib import Path
@@ -20,11 +21,7 @@ def cube(low, high):
 
 
 def shape(box, home):
-    if box.get("shape", "box") == "box" and "turn" not in box:
-        points, faces = cube(box["boxMin"], box["boxMax"])
-    else:
-        from motion_solids import Solid
-        points, faces = Solid(box).mesh()
+    points, faces = (box["mesh"]["points"], box["mesh"]["faces"]) if "mesh" in box else cube(box["boxMin"], box["boxMax"])
     return np.asarray(points, float)-home, [list(map(int, face)) for face in faces]
 
 
@@ -86,7 +83,7 @@ def readback(people, count, fps):
 def main():
     told = json.loads(Path("scene.json").read_text("utf8"))
     sk = json.loads(Path("01/skeleton.json").read_text("utf8"))
-    things = json.loads(Path("objects.json").read_text("utf8"))
+    things = json.loads(Path("blend-things.json").read_text("utf8"))
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene, people = bpy.context.scene, {}
     scene.render.fps, scene.frame_start, scene.frame_end = told["fps"], 1, told["frames"]
