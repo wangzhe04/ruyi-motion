@@ -86,7 +86,7 @@ class Distribution(unittest.TestCase):
                 json.loads(file.read_text("utf8"))
                 continue
             self.assertEqual(file.name, entry)
-            self.assertTrue(file.suffix in (".py", ".gd", ".txt", ".md") or entry == "motion_rules.json", entry)
+            self.assertTrue(file.suffix in (".py", ".gd", ".txt", ".md") or entry in ("motion_rules.json", "registration.json"), entry)
             if file.suffix != ".py":
                 continue
             tree = ast.parse(file.read_text("utf8"))
