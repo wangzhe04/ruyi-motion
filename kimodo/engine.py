@@ -12,6 +12,7 @@ import time
 import traceback
 import zipfile
 
+from motion_film import FILMS
 import motion_hyperlink as rlink
 import motion_rules
 import ruyi_compute as compute
@@ -743,7 +744,7 @@ def operate(job, operation, args, progress):
             result = dict(format="glb", glb=motion_glb.convert(job, args, progress))
     elif operation == "kimodo_review":
         with timed(progress, "previewMs"):
-            result = review(job, source(args["source"], {".npz", ".mp4", ".webm", ".json"}, 128), args)
+            result = review(job, source(args["source"], {".npz", ".json", *FILMS}, 128), args)
     elif operation == "kimodo_score":
         result = score(args, progress)
     elif operation == "motion_analyze":

@@ -342,7 +342,9 @@ def capture_inputs(job, args, expected, source):
         try:
             for index, name in enumerate(sources(args)):
                 path = source(name, INPUTS, 128)
-                local = Path(tmp) / (str(index) + path.suffix.lower())
+                kind = path.suffix.lower()
+                # The worker for previews knows two endings of a film. Whoever opens one looks into the file for what it is.
+                local = Path(tmp) / (str(index) + {".mov": ".mp4", ".mkv": ".mp4"}.get(kind, kind))
                 shutil.copyfile(path, local)
                 snapshots[name] = local
             verify_inputs(args, expected, source)
