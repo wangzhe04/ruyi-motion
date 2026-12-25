@@ -90,7 +90,8 @@ PROPERTIES = dict(
         description="Camera values you are sure of. What is missing is found with the pose."),
     cameraPath=dict(FILE, description="The camera of every frame where it moves and you know how: jobs/<id>/lens.json of a motion_follow of the same film, or a file of the same "
                                       "form, a list with one row per frame: {frame, eye [x, y, z], look [x, y, z], roll, fov}. 30 rows per second counted like the readings, metres, Y up, "
-                                      "floor at 0, fov in degrees from the top to the bottom of the picture that was read, roll as in cameras. A shot with a path keeps its place in that world."),
+                                      "floor at 0, fov in degrees from the top to the bottom of the picture that was read, roll as in cameras. After a crop look goes through the middle of the part that was read, "
+                                      "and fov is that of the part. A shot with a path keeps its place in that world."),
     proportions=dict(type="object", additionalProperties=False, properties={
         k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},
         description="The person's size against the engine's body, 1 is the same. Left out, every shot finds its own. The take always has "
@@ -356,6 +357,29 @@ def given_path(name, shots):
         else:
             paths[k] = mine.copy()
     return paths, without
+
+
+def same_part(name, readings, digest):
+    """Whether a camera path belongs to the part of the picture that was read, as a sentence if nobody can tell. The angle of view and the middle of the picture
+    are those of that part: with the path of another one the person stands aside, and every row of the report is content. digest: of the readings."""
+    from plugin import source
+    size, drawn = readings["size"], None
+    if name.split("/")[-1] == "lens.json":
+        try:
+            beside = source(name[:-len("lens.json")]+"drawn.npz", {".npz"})
+        except FileNotFoundError:
+            beside = None
+        if beside is not None:
+            say = lambda text: f"cameraPath cannot be used, the drawn.npz beside it is damaged: {text}"  # noqa: E731
+            drawn = _opened(beside, say)
+            _require({"size", "readings"} <= drawn.keys(), say("size or readings are missing"))
+            wide, high = _numbers(drawn, "size", (2,), say).tolist()
+            _require((wide, high) == tuple(size), f"cameraPath belongs to a picture of {wide:.0f} x {high:.0f} pixels, and these readings to one of {size[0]:.0f} x {size[1]:.0f}. A camera path "
+                     "holds for the part of the picture that was read. Read the film with the same --crop as there, or give a path for this part")
+    if not readings["picture"] or tuple(readings["picture"]) == tuple(size) or drawn is not None and str(drawn["readings"]) == digest:
+        return ""
+    return ("These readings are only a part of the picture, {:.0f} x {:.0f} pixels from x {:.0f}, y {:.0f} on, and nothing tells whether cameraPath means the same part. It has to: look goes through the "
+            "middle of that part, and fov from its top to its bottom. With the path of the whole picture the person stands in a wrong place. ".format(*size, *readings["corner"]))
 
 
 def about(notes, start, end):
@@ -1204,6 +1228,7 @@ def follow(job, args, progress):
         _require(all(k < len(edges) for k in numbers), f"{name}: the readings have the shots 0 to {len(edges)-1}")
     draft = args.get("effort", "final") == "draft"
     paths, without = given_path(args["cameraPath"], edges) if "cameraPath" in args else ({}, {})
+    part = same_part(args["cameraPath"], readings, digest) if "cameraPath" in args else ""
     for row in args.get("cameras", ()) if paths else ():
         _require(row["shot"] not in paths if "shot" in row else without, f"cameraPath gives the whole camera of {'shot '+str(row['shot']) if 'shot' in row else 'every shot'}, and "
                  "cameras gives values for it too. Leave one of them out")
@@ -1277,7 +1302,7 @@ def follow(job, args, progress):
                 metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=shown, lookCount=len(look)+len(newer), **extra,
                 note=(f"The shots {forgotten} had a camera path in previous, and this request has no cameraPath: they were fitted anew with one camera that stands. If "
                       "that was not meant, send the request again with previous as it was and with cameraPath. " if forgotten else "")
-                + (f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
+                + part+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
                       "drafts. Name them in shots, or leave shots out. " if left_over else "")
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "
