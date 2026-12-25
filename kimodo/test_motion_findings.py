@@ -1,4 +1,5 @@
 """The list of what did not pass in a job: from recorded answers, from every form of report, and through the connection. No solver."""
+import ast
 from contextlib import redirect_stdout
 import io
 import json
@@ -42,7 +43,7 @@ def finding(k, severity="warning", **more):
 
 def level(one):
     """The grade behind a word of the workbench."""
-    return one.get("args", {}).get("level", one["status"])
+    return one.get("level", one["status"])
 
 
 class Rows(unittest.TestCase):
@@ -57,11 +58,12 @@ class Rows(unittest.TestCase):
         for row in rows:
             with self.subTest(row):
                 self.assertLessEqual({"code", "status", "text"}, set(row))
-                self.assertLessEqual(set(row), {"code", "group", "status", "text", "of", "frames", "at", "value", "limit", "before", "unit", "args", "fix"})
+                self.assertLessEqual(set(row), {"code", "group", "status", "level", "text", "of", "source", "frames", "at", "value", "limit", "before", "unit", "args", "fix"})
                 self.assertRegex(row["code"], NAME)
                 self.assertRegex(row["group"], NAME)
                 self.assertTrue(NAME.fullmatch(row["code"]) and NAME.fullmatch(row["group"]))
                 self.assertIn(row["status"], ("passed", "failed", "inconclusive", "measured"))
+                self.assertTrue("level" not in row or row["status"] == "measured" and row["level"] in ("warning", "note"))
                 for text in (row["text"], row.get("fix", "x")):
                     self.assertTrue(0 < len(text) <= 300 and text == " ".join(text.split()) and text.isprintable(), text)
                 for key in {"value", "limit", "before"} & set(row):
@@ -69,13 +71,19 @@ class Rows(unittest.TestCase):
                 self.assertLessEqual(len(row.get("unit", "")), 12)
                 if "of" in row:
                     self.assertEqual(answer["rlink"]["artifacts"][row["of"]]["type"], "motion.clip")
-                self.assertLessEqual("frames" in row, "of" in row)
+                self.assertFalse({"of", "source"} <= set(row))
+                if "source" in row:
+                    self.assertTrue(type(row["source"]) is int and 0 <= row["source"] < len(answer["rlink"]["sources"]))
+                self.assertLessEqual("frames" in row, "of" in row or "source" in row)
                 self.assertLessEqual("at" in row, "frames" in row)
                 if "frames" in row:
                     first, last = row["frames"]
-                    self.assertTrue(type(first) is type(last) is int and 0 <= first <= last < answer["rlink"]["artifacts"][row["of"]]["frames"], row)
+                    self.assertTrue(type(first) is type(last) is int and 0 <= first <= last, row)
+                    if "of" in row:
+                        self.assertLess(last, answer["rlink"]["artifacts"][row["of"]]["frames"])
                     self.assertTrue(first <= row.get("at", first) <= last)
                 args = row.get("args", {})
+                self.assertNotIn("level", args)
                 self.assertLessEqual(len(args), 6)
                 for key, value in args.items():
                     self.assertTrue(NAME.fullmatch(key) and (type(value) in (int, float) and math.isfinite(value) or type(value) is str and len(value) <= 80), args)
@@ -145,16 +153,15 @@ class RecordedTests(Rows):
         self.assertEqual((level(join["seam_sliding"]), round(join["seam_sliding"]["value"], 2), join["seam_sliding"]["args"]["part"], join["seam_sliding"]["frames"]), ("warning", .23, "right-foot", [55, 58]))
         self.assertTrue(join["seam_sliding"]["fix"].startswith("Join where that foot is in the air"))
         self.assertEqual(join["seam_slide"]["args"]["part"], "left-foot")
-        # An analysis measures a file of another job, so its frames have no file in this answer. The sentence and args name them.
+        # An analysis measures a file that was handed in. It is not among the artifacts but among the sources.
         everything, _ = self.by(RECORDED["measure everything"])
         step = everything["max_root_step_metres"]
-        self.assertFalse({"of", "frames"} & set(step))
-        self.assertEqual(step["args"], dict(source="inbox/walk.npz", first=38, last=39))
-        self.assertIn("frames 38 to 39", step["text"])
+        self.assertEqual((step["source"], step["frames"], "args" in step), (0, [38, 39], False))
+        self.assertEqual({row.get("source") for row in everything.values()}, {0})
         self.assertEqual(everything["max_contact_step_metres"]["status"], "inconclusive")
         phases, _ = self.rows(RECORDED["choose by phases"])
-        self.assertEqual([(row["code"], level(row), row["args"].get("take"), row["args"].get("first")) for row in phases],
-                         [("intent_conflict", "warning", 1, 30), ("intent_conflict", "warning", 2, 0), ("nothing_recommended", "warning", None, None), ("intent_weak", "note", 1, 0)])
+        self.assertEqual([(row["code"], level(row), row.get("args", {}).get("take"), row.get("source"), row.get("frames")) for row in phases],
+                         [("intent_conflict", "warning", 1, 0, [30, 60]), ("intent_conflict", "warning", 2, 1, [0, 29]), ("nothing_recommended", "warning", None, None, None), ("intent_weak", "note", 1, 0, [0, 29])])
         around, _ = self.by(RECORDED["judge what stands around"])
         self.assertEqual((around["score"]["value"], around["score"]["status"], around["score"]["args"]), (71, "measured", dict(rules=1)))
 
@@ -164,6 +171,11 @@ class RecordedTests(Rows):
         names = {row.split(" ", 1)[1] for row in (*frozen["words"]["result"], *frozen["added"]["result"])}
         self.assertEqual(names-findings.READ-findings.PLAIN-findings.QUIET-INNER, set())
         self.assertEqual(INNER & (findings.READ | findings.PLAIN), set())
+        # The solver makes the first half of a key pose report.
+        made = next(node for node in ast.parse((HERE/"motion_keys_solve.py").read_text("utf8")).body if isinstance(node, ast.FunctionDef) and node.name == "report").body[-1]
+        names = {word.arg for node in ast.walk(made) if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "dict" for word in node.keywords if word.arg}
+        self.assertLessEqual({"targets", "reach", "surface"}, names)
+        self.assertEqual(names-findings.READ-findings.PLAIN-INNER, set())
         rows, info = self.rows(status("motion_compose", novelty=dict(status="failed", reason="too_new"), other=5))
         self.assertEqual([(row["code"], row["status"]) for row in rows], [("novelty_failed", "failed")])
         self.assertEqual(info["missing"], ["result.novelty", "result.other"])
@@ -200,6 +212,18 @@ class ReportTests(Rows):
         # "frames 60" is a length, and a frame of a source is none of the take.
         rows, _ = self.rows(status("motion_compose", warnings=["frames 60 leaves out the last 30 frames of base.", "Clip 2 ends at frame 50 of its source."]))
         self.assertFalse([row for row in rows if "frames" in row])
+
+    def test_a_report_that_was_cut_without_a_word_is_not_everything(self):
+        missing = lambda *a, **k: self.rows(status(*a, **k))[1]["missing"]  # noqa: E731
+        texts = [f"Sentence {k}." for k in range(12)]
+        self.assertEqual((missing(keys=dict(warnings=texts[:9])), missing(keys=dict(warnings=texts[:10])), missing(keys=dict(warnings=[*texts[:3], "7 more warnings are left out, the next ones show."]))),
+                         ([], ["keys.warnings"], ["keys.warnings"]))
+        far = [dict(joint="left-hand", startFrame=k, endFrame=k+1, maxShortfallMetres=.006, peakFrame=k) for k in range(24)]
+        self.assertEqual((missing(keys=dict(reach=far[:23])), missing(keys=dict(reach=far))), ([], ["keys.reach"]))
+        leaps = [dict(metric="rootLeapMetres", value=2., limit=.5, frames=[k, k+2]) for k in range(6)]
+        self.assertEqual((missing("motion_analyze", artifacts=[], issues=leaps[:5]), missing("motion_analyze", artifacts=[], issues=leaps)), ([], ["issues"]))
+        person, through = dict(name="a", passed=True, warnings=[]), ["'staff' of a goes through b's chest at frame 5.", "'cup' floats 0.10 m from a's left hand.", "'rope' of a goes right through b's head at frame 9."]
+        self.assertEqual((missing("motion_scene", performers=[person], warnings=through[:2]), missing("motion_scene", performers=[person], warnings=through)), ([], ["result.warnings"]))
 
     def test_one_overlap_is_told_once(self):
         """As in the benchmark report of the low supercar, which had it as a measurement, twice as a finding and as a sentence."""
@@ -278,7 +302,9 @@ class ReportTests(Rows):
         self.assertEqual((rows[5]["frames"], rows[4]["value"], rows[4]["args"]["rules"]), ([5, 5], 80, 1))
         # 19 findings, 1 target and 1 limb of the first take, 2 and 1 of the second. The second may have more than three warnings.
         self.assertEqual((info["more"], info["missing"]), (19+2+3, ["takes.warnings"]))
-        self.assertEqual(self.rows(status("motion_fit", artifacts=[], takes=[dict(takes[0])]))[1]["missing"], ["takes.targets"])
+        lost = status("motion_fit", artifacts=[], takes=[dict(takes[0])])
+        self.assertEqual(self.rows(lost)[1]["missing"], ["takes.targets"])
+        self.assertEqual(findings.build(lost)["findings"][-1]["text"], "This list is not everything: nobody can tell how much is missing from the targets of the takes.")
 
     def test_a_scene_as_its_summary_tells_it(self):
         from motion_cast_files import summary
@@ -300,7 +326,7 @@ class ReportTests(Rows):
         self.assertEqual({row["code"]: (row.get("of"), row["args"]["performer"]) for row in rows if row["code"] in ("target_missed", "touch_missed", "bodies_overlap", "score")},
                          dict(target_missed=(0, "b"), touch_missed=(1, "a"), bodies_overlap=(0, "b"), score=(0, "b")))
         self.assertEqual(next(row for row in rows if row["code"] == "bodies_overlap")["fix"], "Move it.")
-        self.assertEqual((info["more"], info["missing"]), (5, ["performers.missedTargets", "performers.clearance", "performers.contacts"]))
+        self.assertEqual((info["more"], info["missing"]), (5, ["performers.missedTargets", "performers.clearance", "performers.warnings", "performers.contacts"]))
         # Three findings are the most that a summary has. One warning alone is all there was.
         for worst, more in (([finding(3)], []), ([finding(3, "error")], ["performers.interaction"]), ([finding(k, category="cba"[k]) for k in range(3)], ["performers.interaction"])):
             saved["performers"] = [person("a", dict(good, interaction=dict(score=1, scores={}, worst=worst)))]
@@ -321,8 +347,16 @@ class ReportTests(Rows):
 
     def test_a_review_and_a_generation(self):
         film = dict(path="motions/a/sheet.png", type="image", role="preview", sourceSha256="0"*64)
-        rows, info = self.rows(status("kimodo_review", artifacts=[film], link=dict(sourceHashes={"jobs/b/motion.npz": "0"*64}), performers=["a", "b"], problems=[dict(frame=7, text="The left thigh is inside sill at frame 7.")]))
-        self.assertEqual(([(row["code"], level(row), row["args"]["source"], row["args"]["first"]) for row in rows], info["missing"]), ([("problem", "warning", "jobs/b/motion.npz", 7)], ["problems"]))
+        hashes, shown = {"jobs/c/motion.npz": "2"*64, "jobs/b/motion.npz": "0"*64}, dict(performers=["a", "b"], problems=[dict(frame=7, text="The left thigh is inside sill.")])
+        rows, info = self.rows(status("kimodo_review", artifacts=[film], link=dict(sources=list(hashes), sourceHashes=hashes), **shown))
+        self.assertEqual(([(row["code"], level(row), row["source"], row["frames"], "args" in row) for row in rows], info["missing"]), ([("problem", "warning", 1, [7, 7], False)], ["problems"]))
+        # Only where the answer does not list the file do the sentence and args name it and its frames.
+        for link, args in ((dict(sources=["jobs/c/motion.npz"], sourceHashes=hashes), dict(source="jobs/b/motion.npz", first=7, last=7)), (dict(sources=[]), dict(first=7, last=7))):
+            row, = self.rows(status("kimodo_review", artifacts=[film], link=link, **shown))[0]
+            self.assertEqual((row["args"], row["text"], {"of", "source", "frames"} & set(row)), (args, "The left thigh is inside sill (frame 7).", set()))
+        rows, _ = self.rows(status("motion_editor_import", artifacts=[dict(path="a/editor.json", type="editor.report", role="metadata")], link=dict(sources=["jobs/b/motion.npz"], sourceHashes={"jobs/b/motion.npz": "0"*64}),
+                                   frames=60, hands=[dict(joint="left-hand", on="body", frames=5, missedFrames=2, peakFrame=31, passed=False)]))
+        self.assertEqual([(row["status"], row["source"], row["frames"], row["at"], row["args"]) for row in rows], [("failed", 0, [31, 31], 31, dict(part="left-hand"))])
         take = lambda k, **more: dict(dict(candidate=k, sha256="0"*64, metrics={}, profile={}, generationFingerprint="1"*64, seed=1, batch=1, sample=k, batchSize=2, sceneSummary=dict(status="passed")), **more)  # noqa: E731
         bio = dict(activity="walk", status="measured", softWarnings=5, hardFailures=0, unknownCount=0, highlights=[dict(metric="airFraction", kind="soft", status="failed", value=.4, limit=.25, action="review_support", peakFrame=None)]*4)
         rows, info = self.rows(status("kimodo_generate", artifacts=[dict(CLIP, candidate=1), dict(CLIP, candidate=2)], candidates=[take(1), take(2, biomechanics=bio)], samples=2, model="x", device="cpu", seed=1,
@@ -416,7 +450,9 @@ class ConnectionTests(unittest.TestCase):
         whole = findings.beside(saved)["rlink"]
         self.assertTrue(whole["findings"])
         jsonschema.validate(whole, schema)
-        for wrong in (dict(status="warning"), dict(text="x"*301), dict(value="3"), dict(frames=[1, 2]), dict(args=dict(camelCase=1))):
+        for right in (dict(status="measured", level="note"), dict(source=0, frames=[1, 2], at=1), dict(of=0, frames=[1, 2])):
+            jsonschema.validate(dict(whole, findings=[dict(dict(code="a", text="b", status="failed"), **right)]), schema)
+        for wrong in (dict(status="warning"), dict(text="x"*301), dict(value="3"), dict(frames=[1, 2]), dict(args=dict(camelCase=1)), dict(level="note"), dict(status="measured", level="bad"), dict(of=0, source=0)):
             with self.subTest(wrong), self.assertRaises(jsonschema.ValidationError):
                 jsonschema.validate(dict(whole, findings=[dict(dict(code="a", text="b", status="failed"), **wrong)]), schema)
         self.assertEqual(path.read_bytes(), sealed)
