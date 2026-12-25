@@ -2274,7 +2274,11 @@ class Solver:
         at = np.arange(self.n)
 
         def facing(turns):
-            way = lambda k, t: vector(inv(turns[k, t]) @ turns[k+1, t])  # noqa: E731
+            def way(k, t):
+                # A clip that turns away from a key by more than half a turn is followed round the same side, beginning at the key. The short way would change
+                # sides in one frame.
+                steps, back = vector(inv(turns[k, t]) @ turns[k+1, t]), -1 if states[k].free and not states[k+1].free else 1
+                return one_way(steps[::back], np.zeros(len(t), int))[::back]
             return turns[i, at] @ matrix(through(frames, modes, times, way, -1, self.under_way(frames), struck)) if len(frames) > 1 else turns[0]
         turned, pitch = facing(turns), np.zeros(self.n)
         self.loose[side] = loose[i, at]+(loose[after, at]-loose[i, at])*w

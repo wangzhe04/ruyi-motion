@@ -325,6 +325,18 @@ class GeometryTests(KeyTests):
         self.assertLess(turns["moved"][0].max(), max(turns["as it is"][0].max(), 25.)+10.)
         np.testing.assert_allclose(turns["moved"][1], turns["as it is"][1], atol=1e-3)            # Nobody mentions the other foot.
 
+    def test_a_foot_goes_back_to_a_clip_that_spins_round_one_side(self):
+        """The clip turns more than half round while an edit fades in or out. The short way changed sides then, and in a sample clip the foot flipped by 156
+        degrees in a frame. Followed from the clip and not from the key it would go the long way round."""
+        r, p = np.tile(solver.preset("stand")["joints"], (60, 1, 1, 1)), np.tile([0., .95, 0.], (60, 1))
+        for way in (1, -1):
+            r[:, 0] = solver.body(way*24.*np.arange(60))
+            np.savez(self.home/"inbox/spin.npz", local_rot_mats=r.astype(np.float32), root_positions=p.astype(np.float32))
+            _, _, tracks = self.author(base=dict(source="inbox/spin.npz"), layers=dict(alive=0), poses=[
+                dict(frame=20, rightFoot=dict(position=[-.1, .1, .1], yawDegrees=way*480))])
+            foot = SK.bone_order_names.index("RightFoot")
+            self.assertLess(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1]).max(), 60., way)          # 78 before, and 24 in the clip
+
     def test_toes_that_the_clip_has_bent_are_not_bent_again(self):
         toe, foot = (SK.bone_order_names.index(name) for name in ("LeftToeBase", "LeftFoot"))
         up = lambda tracks, joint: np.degrees(np.arcsin(np.clip(-tracks["global_rot_mats"][:, joint, 1, 2], -1, 1)))  # noqa: E731
