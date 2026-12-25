@@ -59,7 +59,11 @@ PLAIN = frozenset("""accents activity angles artifacts asset assetSha256 alias b
     silhouetteTrials focusFrame initialKeys finalKeys beforePx afterPx width height""".split())
 # They hold the usual words and mean no fault of this job: tries that were thrown away, numbers that nobody gave a limit.
 QUIET = frozenset(("metrics", "profile", "ranking", "promptBatch", "compute", "timing", "counts", "scores", "scoresV2", "rules", "before", "after", "trial", "proposed", "delivered"))
-ODD = KeyError, IndexError, TypeError, ValueError, AttributeError
+# The same words in a sentence.
+SAYS = dict(failed="did not pass", partial="was reached only in part", reverted="was taken back", rejected="was given up", conflict="does not fit what was asked", inconclusive="could not be decided",
+            unavailable="could not be measured", not_verified="was not checked")
+ODD = KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError
+MOST = 2**53                                   # From here on a whole number is not exact in every program, and nothing in a report counts as far as that.
 
 
 class Left:
@@ -69,7 +73,7 @@ class Left:
         self.more, self.missing = 0, []
 
     def out(self, part, count=None):
-        if count is not None:
+        if type(count) is int and count < MOST:
             self.more += max(0, count)
         elif part not in self.missing:
             self.missing.append(part)
@@ -108,18 +112,18 @@ def short(value):
 
 
 def number(value):
-    return value if type(value) in (int, float) and math.isfinite(value) else None
+    return value if type(value) is float and math.isfinite(value) or type(value) is int and abs(value) < MOST else None
 
 
 def row(name, group, status, text, *, fix=None, frames=None, frame=None, value=None, limit=None, before=None, unit=None, part=None, take=None, rules=None):
     """What does not fit into one sentence goes on in `fix`, if the report has none."""
     text, rest = cut(" ".join(str(text).split()))
     fix = cut(" ".join(str(fix or rest).split()))[0]
-    if not (isinstance(frames, (list, tuple)) and len(frames) == 2 and all(type(k) is int for k in frames) and 0 <= frames[0] < frames[1]):
+    if not (isinstance(frames, (list, tuple)) and len(frames) == 2 and all(type(k) is int for k in frames) and 0 <= frames[0] < frames[1] < MOST):
         frames = None
-    value, frame = number(value), frame if type(frame) is int and frame >= 0 else None
+    value, frame = number(value), frame if type(frame) is int and 0 <= frame < MOST-1 else None
     more = dict(frames=frames and list(frames), frame=frame, value=value, limit=None if value is None else number(limit), before=None if value is None else number(before),
-                unit=None if value is None else unit, part=part and str(part), take=take, rules=rules, fix=fix or None)
+                unit=unit if value is not None and isinstance(unit, str) and 0 < len(unit) <= 12 else None, part=part and str(part), take=take, rules=rules, fix=fix or None)
     return dict(code=code(name), group=code(group), status=status, text=text, **{key: value for key, value in more.items() if value is not None})
 
 
@@ -180,11 +184,11 @@ def sweep(name, node, who=None):
     word = node.get("status")
     grade = WORDS.get(word) if isinstance(word, str) else None
     if grade is None and node.get("passed") is False:
-        word, grade = "not passed", "failed"
+        word, grade = "failed", "failed"
     if grade and not found:                                  # Else one of its parts has said it, and more exactly.
         what = next((node[key] for key in ("stage", "name", "joint", "side", "kind") if isinstance(node.get(key), str)), "")
         reason = node.get("reason")
-        found.append(row(f"{name}_{word}", name, grade, f"{big(words(name))}{what and ', '+words(what)}: {words(word)}{f' ({words(reason)})' if isinstance(reason, str) else ''}.",
+        found.append(row(f"{name}_{word}", name, grade, f"{big(words(name))}{what and ', '+words(what)} {SAYS[word]}{f': {words(reason)}' if isinstance(reason, str) else ''}.",
                          frames=span(node.get("startFrame"), node.get("endFrame")), frame=node.get("peakFrame", node.get("frame")), part=node.get("joint"), **who or {}))
     if isinstance(node.get("warnings"), list):
         found += [one for text in node["warnings"] if isinstance(text, str) for one in advice([text], [], Left(), who)]
@@ -302,11 +306,25 @@ def checks(link, result, left):
         elif name == "preview_unavailable":
             text = dict(preview_failed="The picture program failed. Make the preview again with kimodo_review.",
                         candidate_not_accepted="The take for the preview was not accepted.").get(reason, means)
-        return [row(name, group, status, text, take=one.get("candidate"), **more)]
+        person = whose(name, result) if status == "failed" else None
+        if person:
+            text = f"{result['performers'][person-1]['name']}: {text}"
+        return [row(name, group, status, text, take=person or one.get("candidate"), **more)]
     found = each(link.get("checks"), "checks", left, one_check)
     if "checks" not in link:
         left.out("checks")
     return found+[row("seam_slide", "joins", "note" if one["inSource"] else "warning", **slide(number, one)) for number, one in slides]
+
+
+def whose(name, result):
+    """Whose fault a failed check of a scene is, counted from 1, if it can only be one person's. What two people do to each other belongs to nobody alone."""
+    people = result.get("performers")
+    if name not in ("effector_targets", "limb_reach", "body_clearance") or not isinstance(people, list) or not all(isinstance(one, dict) for one in people):
+        return None
+    if name == "effector_targets" and any(one.get("passed") is False for one in result.get("touches") or ()) or name == "body_clearance" and result.get("between"):
+        return None
+    faulty = [k for k, one in enumerate(people, 1) if (one.get("clearance") if name == "body_clearance" else one.get("passed") is False)]
+    return faulty[0] if len(faulty) == 1 else None
 
 
 def slide(number, one):
@@ -548,9 +566,15 @@ def audition(result, left):
             found += rest("candidates.phases", stage, ("issues", "craft", "intent", "gesture", "status", "checks"), left, who)
         if "biomechanics" in (one.get("checks") or {}) and one.get("score") != 100:
             left.out("candidates.biomechanics")              # Something was taken off the score, and the row does not say for what.
+        beside = one.get("reference")
+        if isinstance(beside, dict) and beside.get("status") == "inconclusive":
+            why = dict(static_motion="it hardly moves", insufficient_evidence="too little of it could be measured", reference_unavailable="the reference itself could not be measured",
+                       estimated_source="its joints are only estimated", skeleton_mismatch="the two have different skeletons", unsupported_skeleton="this kind of skeleton cannot be compared")
+            reason = beside.get("reason")
+            found.append(row("reference_not_compared", "takes", "unknown", f"This take could not be compared with the reference: {why.get(reason, words(reason))}.", **who))
         if one.get("eligible") is False and not found:
             found.append(row("take_failed", "takes", "failed", "This take did not pass, and the answer does not say why.", **who))
-        return found+rest("candidates", one, ("issues", "phases", "craft", "intent", "gesture", "status", "checks", "phaseIntentStatus", "phaseGestureStatus", "selectionScore"), left, who)
+        return found+rest("candidates", one, ("issues", "phases", "craft", "intent", "gesture", "status", "checks", "phaseIntentStatus", "phaseGestureStatus", "selectionScore", "reference"), left, who)
     found = each(result["candidates"], "candidates", left, take)
     if result.get("recommendedIndex", 0) is None and result.get("eligibleCount"):
         text = f"No take is recommended, though {result['eligibleCount']} of {result.get('count')} passed the checks: what they show is in conflict with what was asked."
@@ -615,8 +639,9 @@ def film(result, left):
         # They count in the film. The take begins later where shots were left out, and the player shows the take.
         away = shots.get(one.get("shot"), 0)
         at = lambda key: None if one.get(key) is None else one[key]+away  # noqa: E731
-        # Nothing was read there, or not from this person. A moving camera shows as steps that nobody made. The others are places to compare.
-        status = dict(unseen="unknown", camera="warning").get(one["kind"], "note")
+        # Nothing was read there, or not from this person. A moving camera shows as steps that nobody made, unless nobody could see whether it moved. The
+        # others are places to compare.
+        status = "unknown" if one["text"].startswith("Nobody could see") else dict(unseen="unknown", camera="warning").get(one["kind"], "note")
         return [row("look_"+one["kind"], "review", status, one["text"], frames=span(at("startFrame"), at("endFrame")), frame=at("frame"), part=one.get("limb") or one.get("joint") or one.get("side"))]
     found = each(result.get("look"), "look", left, place)
     left.out("look", result.get("lookCount", 0)-len(result.get("look") or ()))
@@ -734,40 +759,48 @@ def rules(status):
 class Clock:
     """Which file of the answer a row is about. Frames only mean something together with the file that they count in."""
 
-    def __init__(self, status):
+    def __init__(self, status, left):
         link, result = status["rlink"], status["result"]
-        self.files = [(k, one) for k, one in enumerate(link.get("artifacts") or ()) if isinstance(one, dict) and one.get("type") == "motion.clip" and one.get("role") == "master"]
-        people = result.get("performers") if isinstance(result.get("performers"), list) else []
-        self.names = [one.get("name") if isinstance(one, dict) else None for one in people] if any(isinstance(one, dict) for one in people) else []
+        if not isinstance(link.get("artifacts", []), list):
+            left.out("artifacts")
+        rows = lambda value: [(k, one) for k, one in enumerate(value) if isinstance(one, dict)] if isinstance(value, list) else []  # noqa: E731
+        files = rows(link.get("artifacts"))
+        self.files = [(k, one) for k, one in files if one.get("type") == "motion.clip" and one.get("role") == "master"]
+        people = result.get("performers") if rows(result.get("performers")) else []
+        self.names = [one["name"] if isinstance(one, dict) and isinstance(one.get("name"), str) else None for one in people]
         # An analysis, an audition and a review judge files that were handed in, and so does an import into an editor. These are no artifacts of the answer
         # but stand in its sources: take -> (number there, how many frames, name).
         self.given, operation = {}, link.get("operation")
         names, hashes = link.get("sources") if isinstance(link.get("sources"), list) else [], link.get("sourceHashes") if isinstance(link.get("sourceHashes"), dict) else {}
 
         def place(digest, count=None):
-            name = next((name for name in (*names, *hashes) if digest and hashes.get(name) == digest), None)
+            name = next((name for name in (*names, *hashes) if isinstance(name, str) and isinstance(digest, str) and hashes.get(name) == digest), None)
             return names.index(name) if name in names else None, count, name
         if operation == "motion_audition":
-            self.given = {one.get("index"): place(one.get("sha256"), one.get("frames")) for one in result.get("candidates") or () if isinstance(one, dict)}
+            self.given = {one["index"]: place(one.get("sha256"), one.get("frames")) for _, one in rows(result.get("candidates")) if type(one.get("index")) is int}
         elif operation in ("motion_analyze", "kimodo_review"):
-            digest = next((one["sourceSha256"] for one in link.get("artifacts") or () if isinstance(one, dict) and "sourceSha256" in one), None)
+            digest = next((one["sourceSha256"] for _, one in files if "sourceSha256" in one), None)
             self.given = {None: place(digest, result.get("sourceEnd") if operation == "motion_analyze" else None)}
         elif operation == "motion_editor_import" and len(names) == 1:
             self.given = {None: (0, result.get("frames"), names[0])}
 
     def person(self, one):
-        """Whose row this is in a scene. All of them count alike, so a row about two people goes to the first."""
+        """Whose row this is in a scene, or None if it is about the whole scene. All of them count alike, so a row about two people goes to the first. A name can
+        be a word like a, so it only counts where the engine writes one."""
         if one.get("take"):
             return self.names[one["take"]-1]
-        text = f"{one.get('part', '')} {one['text']}"
-        found = [(place.start(), name) for name in self.names if name and (place := re.search(rf"(?<!\w){re.escape(name)}(?:'s|\.| )", text))]
-        return min(found)[1] if found else self.names[0]
+        owner, dot, _ = str(one.get("part", "")).partition(".")
+        if dot and owner in self.names:
+            return owner
+        ways = r"(?<!\w){0}(?:'s |\.(?:left|right|head|neck|chest|torso|pelvis)\b)|^{0} (?:is|and|travels) |\bof {0} (?:could|for|goes|and|has) "
+        found = [(place.start(), name) for name in self.names if name and (place := re.search(ways.format(re.escape(name)), one["text"]))]
+        return min(found)[1] if found else None
 
     def file(self, one):
         """({"of": number in artifacts} or {"source": number in sources} or nothing, how many frames that file has)"""
         if self.names:
             who = self.person(one)
-            mine = [(k, item) for k, item in self.files if item.get("performer") == who][:1]
+            mine = [(k, item) for k, item in self.files if who and item.get("performer") == who][:1]
         else:
             mine = [(k, item) for k, item in self.files if item.get("candidate") == one.get("take")]
         if len(mine) == 1:
@@ -780,8 +813,9 @@ class Clock:
         sentence and args name the frames."""
         (shown, count), frames, at = self.file(one), one.get("frames"), one.get("frame")
         frames = frames or (None if at is None else [at, at+1])
-        args = {key: str(value)[:80] if isinstance(value, str) else value for key, value in dict(
-            part=one.get("part"), rules=one.get("rules"), **(dict(performer=self.person(one)) if self.names else dict(take=one.get("take")))).items() if value is not None}
+        args = {key: value[:80] if isinstance(value, str) else number(value) for key, value in dict(
+            part=one.get("part"), rules=one.get("rules"), **(dict(performer=self.person(one)) if self.names else dict(take=one.get("take")))).items()}
+        args = {key: value for key, value in args.items() if value is not None}
         text = one["text"]
         if frames and shown:
             first, last = frames[0], (frames[1] if type(count) is not int else min(frames[1], count))-1
@@ -815,15 +849,10 @@ def build(status):
     out, missing names the parts of the answer that have more or could not be read, without anybody knowing how much, and complete says that there is
     neither. rules are those of the report, or None if nobody can know."""
     left = Left()
-    try:
-        found, number = everything(status, left), rules(status)
-        clock = Clock(status)
-        found.sort(key=lambda one: ORDER.index(one["status"]))
-        rows = each(found, "result", left, lambda one: [clock.told(one)])
-    except ODD:
-        # The list is a service, and the job is as good without it. But nobody may take silence for a good job.
-        rows, number = [], None
-        left.out("result")
+    found, number = everything(status, left), rules(status)
+    clock = Clock(status, left)
+    found.sort(key=lambda one: ORDER.index(one["status"]))
+    rows = each(found, "result", left, lambda one: [clock.told(one)])
     missing = [name[:60] for name in left.missing]
     missing = missing[:NAMES-1]+["others"] if len(missing) > NAMES else missing
     kept, last = rows, []
@@ -848,4 +877,10 @@ def beside(answer):
     result to read."""
     if not isinstance(answer, dict) or answer.get("state") not in ("done", "partial") or not isinstance(answer.get("rlink"), dict) or not isinstance(answer.get("result"), dict):
         return answer
-    return dict(answer, rlink=dict(answer["rlink"], **build(answer)))
+    try:
+        made = build(answer)
+    except Exception:                                        # noqa: BLE001
+        # The list is a service, and the job is as good without it. But nobody may take silence for a good job.
+        made = dict(findings=[dict(code="not_everything", group="list", status="inconclusive", text="The list of what did not pass could not be made. The result of the job says it in its own form.")],
+                    findingsInfo=dict(schema=SCHEMA, rules=None, more=0, missing=["everything"], complete=False))
+    return dict(answer, rlink=dict(answer["rlink"], **made))
