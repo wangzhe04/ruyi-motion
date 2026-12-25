@@ -40,7 +40,7 @@ NOTES = {
     "facing": ("frame", "pelvis", "chest"), "points": ("frame", "points"), "sides": (*WINDOW, "reading"),
     "hand": (*WINDOW, "side", "place"), "depth": (*WINDOW, "limb", "middle", "end"), "air": (*WINDOW, "side", "height"),
     "stand": (*WINDOW, "side"), "sure": (*WINDOW, "joints"), "ignore": (*WINDOW, "limbs")}
-EXTRA = {"sides": ("part",), "stand": ("on",)}
+EXTRA = {"sides": ("part",), "stand": ("on",), "ignore": ("as",)}
 NOTE = dict(type="object", additionalProperties=False, required=["kind"], properties=dict(
     kind=_enum(*NOTES, description=(
         "facing: the way pelvis and chest face at a frame. points: where joints are in the picture at a frame. sides: left and right "
@@ -62,7 +62,9 @@ NOTE = dict(type="object", additionalProperties=False, required=["kind"], proper
     limbs=dict(type="array", minItems=1, maxItems=5, uniqueItems=True, items=_enum(*LIMBS, "head")),
     middle=_number(-1, 1, "Metres towards the camera, level with the floor: elbow or knee"),
     end=_number(-1.2, 1.2, "Metres towards the camera: wrist or ankle"), height=_number(.005, 2, "Metres off the floor"),
-    why=dict(type="string", maxLength=300, description="What you saw. Kept with the note.")))
+    why=dict(type="string", maxLength=300, description="What you saw. Kept with the note."),
+    **{"as": _enum("standing", description="Only with ignore, for legs that the picture cuts off: the person stands, so fill them in straight. Look first: "
+                                           "somebody who sits, squats or kneels would be lifted by half a metre")}))
 PROPERTIES = dict(
     source=dict(FILE, description="Readings of a video, e.g. inbox/readings.npz, made by python -m ruyi_motion_reference read"),
     previous=dict(FILE, description="jobs/<id>/solution.npz of an earlier motion_follow on the same readings. Shots whose notes or camera "
@@ -107,6 +109,9 @@ def validate(args, frames=None):
         _require(not missing, f"{where} needs {', '.join(missing)}")
         strange = sorted(set(note)-{"kind", "why", *NOTES[kind], *EXTRA.get(kind, ())})
         _require(not strange, f"{where} does not take {', '.join(strange)}. It takes {', '.join((*NOTES[kind], *EXTRA.get(kind, ())))}")
+        if "as" in note:
+            strange = sorted(set(note["limbs"])-{"left-leg", "right-leg"})
+            _require(not strange, f"{where}: as says how legs stand that the picture cuts off. {', '.join(strange)} needs a note of its own without as")
         if "startFrame" in note:
             _require(note["startFrame"] < note["endFrame"], f"{where}: endFrame is exclusive and has to be greater than startFrame")
         last = note["endFrame"]-1 if "endFrame" in note else note["frame"]
@@ -816,6 +821,7 @@ def legs_rows(shot):
     """Legs that are outside the picture. The reader gives them all the same, too short, and is not sure. (rows, seconds of each leg)"""
     import warnings
     import numpy as np
+    from motion_follow_solve import stood
     raw = np.einsum("kij,akpj->akpi", np.linalg.inv(shot.steady), np.concatenate([shot.points[..., :2], np.ones((*shot.points.shape[:3], 1))], -1))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -832,10 +838,22 @@ def legs_rows(shot):
     for side, parts in missing.items():
         words.append(f"the {side} leg from "+", ".join(text for text, _ in parts))
     found = [k for parts in missing.values() for _, pictures in parts for k in pictures]
-    first, last = int(shot.at[min(found)])+shot.start, min(int(np.ceil(shot.at[max(found)]))+shot.start+1, shot.end)
-    return [dict(kind="unseen", frame=(first+last-1)//2, startFrame=first, endFrame=last, weight=3.+max(long.values())/10,
-                 text=f"The feet are outside the picture: {' and '.join(words)}. What the legs do there is made up, and the height of the hips with them. Does the person sit or stand? "
-                      "Look at the picture. For somebody who stands, give the feet stand notes.", notes=[])], long
+    span = lambda pictures: (int(shot.at[min(pictures)])+shot.start, min(int(np.ceil(shot.at[max(pictures)]))+shot.start+1, shot.end))  # noqa: E731
+    first, last = span(found)
+    row = dict(kind="unseen", frame=(first+last-1)//2, startFrame=first, endFrame=last, weight=3.+max(long.values())/10)
+    ankle, known = dict(left=27, right=28), stood(shot)
+    if all(known[pictures, ankle[side]].all() for side, parts in missing.items() for _, pictures in parts):
+        return [dict(row, text=f"The feet are outside the picture: {' and '.join(words)}. The legs are filled in standing there, as your notes say. What they really do nobody saw.",
+                     notes=[])], long
+    # The same frames of both legs make one note.
+    windows = {}
+    for side, parts in missing.items():
+        for _, pictures in parts:
+            if not known[pictures, ankle[side]].all():
+                windows.setdefault(span(pictures), []).append(side+"-leg")
+    notes = [{"kind": "ignore", "startFrame": a, "endFrame": b, "limbs": limbs, "as": "standing"} for (a, b), limbs in windows.items()]
+    return [dict(row, text=f"The feet are outside the picture: {' and '.join(words)}. What the legs do there is made up, and the height of the hips with them. Does the person sit or stand? "
+                           "Look at the picture. Only for somebody who stands take these notes, and give the feet stand notes.", notes=notes[:6])], long
 
 
 def other_rows(shot):

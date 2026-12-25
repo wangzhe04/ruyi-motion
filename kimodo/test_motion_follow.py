@@ -1165,6 +1165,57 @@ class ContractTests(unittest.TestCase):
             other.points[:, :, 27:33, column] = value
             self.assertEqual(self.told(other)[0], [])
 
+    @staticmethod
+    def below(film, *marks):
+        """The picture ends above these marks. A reader puts them below its edge, makes the leg a third too short, and is not sure."""
+        film = copy.deepcopy(film)
+        for j in marks:
+            film.points[..., j, 1], film.points[..., j, 3] = SIZE[1]+40., .05
+        film.points[..., 25:33, 4:7] *= .56/.84
+        return film
+
+    def begun(self, film, *notes):
+        """Where a fit begins: the camera, and the fit itself."""
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0, notes)
+        camera, spread = solver.camera_start(shot, {})
+        return camera, solver.Fit(shot, camera, spread)
+
+    def test_legs_that_nobody_filmed_stand_only_if_a_note_says_so(self):
+        whole = Film(*authored(20, [dict(frame=0)]), outline=False)
+        film, true = self.below(whole, *range(27, 33)), float(self.begun(whole)[1].p[:, 1].median())       # where a fit begins that sees the legs
+        note = {"kind": "ignore", "startFrame": 0, "endFrame": 20, "limbs": ["left-leg", "right-leg"], "as": "standing"}
+        follow.validate(dict(notes=[note]), 20)
+        Draft202012Validator(follow.NOTE).validate(note)
+        for name, notes, low, high in (("nothing said", (), .5, true-.1), ("a plain ignore", ({k: v for k, v in note.items() if k != "as"},), .5, true-.1),
+                                       ("standing", (note,), true-.03, true+.03)):
+            with self.subTest(name):
+                camera, fit = self.begun(film, *notes)
+                self.assertTrue(low < float(fit.p[:, 1].median()) < high, (float(fit.p[:, 1].median()), true))
+                # Only the note lets go of the depth as well. Hips and shoulders are always followed, or the shot would be refused.
+                self.assertEqual(bool(fit.known[:, 25:33].any()), name != "standing")
+                self.assertTrue(fit.known[:, [11, 12, 23, 24]].all())
+        # A plain ignore asks for the same start as before, to the last bit.
+        (one, a), (two, b) = self.begun(film), self.begun(film, {k: v for k, v in note.items() if k != "as"})
+        self.assertEqual(one, two)
+        self.assertTrue(np.array_equal(a.hint, b.hint) and torch.equal(a.p, b.p))
+
+    def test_the_hint_about_legs_brings_the_note_and_says_when_it_was_taken(self):
+        film = self.below(Film(*authored(60, [dict(frame=0)]), outline=False), *range(27, 33))
+        row, = self.told(film)[0]
+        self.assertEqual(row["notes"], [{"kind": "ignore", "startFrame": 0, "endFrame": 60, "limbs": ["left-leg", "right-leg"], "as": "standing"}])
+        self.assertIn("Only for somebody who stands", row["text"])
+        follow.validate(dict(notes=row["notes"]), 60)
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0, row["notes"])
+        again, = follow.film_rows(shot, [CAMERA["focalPixels"]])[0]
+        self.assertEqual((again["kind"], again["notes"]), ("unseen", []))
+        self.assertIn("filled in standing there, as your notes say", again["text"])
+        # Frames that the note does not reach are still asked about.
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0, [dict(row["notes"][0], endFrame=20)])
+        self.assertIn("sit or stand?", follow.film_rows(shot, [CAMERA["focalPixels"]])[0][0]["text"])
+
     def test_a_reading_that_jumps_to_somebody_else_is_told_and_a_fast_body_is_not(self):
         kick = authored(40, [dict(frame=0, rightFoot=dict(position=[-.1, 0, 0]), leftFoot=dict(position=[.1, 0, 0])), dict(frame=16, rightFoot=dict(position=[-.1, 0, 0])),
                              dict(frame=19, rightFoot=dict(position=[-.1, .9, .7]), pelvis=dict(position=[.04, .95, .05])), dict(frame=22, rightFoot=dict(position=[-.1, 0, 0])), dict(frame=39)])
@@ -1186,6 +1237,8 @@ class ContractTests(unittest.TestCase):
 
     def test_notes_say_what_is_missing(self):
         for note, text in ((dict(kind="air", startFrame=0, endFrame=3, side="left"), r"notes\[0\] \(air\) needs height"),
+                           ({"kind": "ignore", "startFrame": 0, "endFrame": 3, "limbs": ["left-leg", "left-arm"], "as": "standing"}, "left-arm needs a note of its own without as"),
+                           ({"kind": "sure", "startFrame": 0, "endFrame": 3, "joints": ["leftKnee"], "as": "standing"}, "does not take as"),
                            (dict(kind="stand", startFrame=0, endFrame=3, side="left", height=.1), "does not take height. It takes startFrame, endFrame, side, on"),
                            (dict(kind="stand", startFrame=3, endFrame=3, side="left"), "endFrame is exclusive"),
                            (dict(kind="facing", frame=70, pelvis=0, chest=0), "frame 70 is outside of the take, which has 60 frames")):

@@ -574,9 +574,10 @@ class Fit:
             for j in (POINTS[name] for name in note["joints"]):
                 inside = np.flatnonzero(shot.shown(note) & ~ignored[:, j] & ~np.isnan(points[..., j, 0]).all(0))
                 points[:, inside, j, 3], placed[inside, j] = np.maximum(np.nan_to_num(points[:, inside, j, 3]), .6), True
-        hint = points[..., 4:7].copy()
+        hint, self.stands = points[..., 4:7].copy(), stood(shot)
         if not (wrong | np.isnan(points[..., 11, 4])).all():
             hint[wrong] = np.nan
+        hint[:, self.stands] = np.nan
         self.reads = hint
         known = ~np.isnan(hint).all(0).any(-1)
         with warnings.catch_warnings():
@@ -587,7 +588,7 @@ class Fit:
             hint, visible = np.nanmedian(hint, 0), np.nan_to_num(np.nanmean(points[:, :, [15, 16], 3], 0))
         # A picture without a person says nothing about hidden hands.
         visible = np.stack([np.interp(shot.at, shot.at[shot.there], visible[shot.there, k]) for k in (0, 1)], 1)
-        hint = filled(hint, shot.at)
+        hint = filled(hint, shot.at, self.stands)
         self.sure, self.median = tensor(placed & ~np.isnan(self.seen[..., 0])), tensor(np.nan_to_num(self.seen))
         self.hint, self.known = hint, tensor(known & known[:, 23:24] & known[:, 24:25])
         self.xy = tensor(np.nan_to_num(points[..., :2], nan=-1e4))
@@ -688,7 +689,7 @@ class Fit:
         lowest = np.minimum(body[:, [27, 28], 1].min(1), body[:, [31, 32], 1].min(1))
         high = np.clip(.03-lowest, .5, 1.05)
         # How far away: the metres of the hint against their pixels.
-        depth = blur(f/scale(self.seen, self.hint), shot.at, 4.)
+        depth = blur(f/scale(unread(self.seen, self.stands), self.hint), shot.at, 4.)
         near = distance-(depth/np.median(depth)*(distance*np.cos(a)+(np.median(high)-height)*np.sin(a))-(high-height)*np.sin(a))/np.cos(a)
         near = np.clip(near-np.median(near), -.6*distance, .6*distance)
         hips = fill(self.seen[:, [23, 24]].mean(1), shot.at)
@@ -1106,20 +1107,41 @@ def fill(v, at):
     return v
 
 
-def filled(hint, at):
-    """The reader's metres without gaps. A joint that no picture shows gets the height it has on somebody who stands."""
+def filled(hint, at, stands=None):
+    """The reader's metres without gaps. A joint that no picture shows gets the height it has on somebody who stands.
+    stands: pictures x 33, joints of which a note says so."""
     good = np.isfinite(hint).all(-1).any(0)
     out = fill(hint, at)
     with torch.no_grad():
         marks = SPOTS(*pose(torch.zeros(1, 3), torch.zeros(1, 3), USUAL[None])).numpy()[0]
     out[:, ~good] = out[:, [23, 24]].mean(1, keepdims=True)
     out[:, ~good, 1] -= (marks[:, 1]-marks[[23, 24], 1].mean())[~good]
+    if stands is not None and stands.any():
+        hang = np.repeat(out[:, [23, 24]].mean(1, keepdims=True), 33, 1)
+        hang[..., 1] -= marks[:, 1]-marks[[23, 24], 1].mean()
+        out[stands] = hang[stands]
     return out
+
+
+def stood(shot):
+    """Pictures x 33: the legs that nobody filmed and that stand, as a note says. A reader makes such legs too short, and the camera and the hips came
+    out too low with them. The engine never decides this by itself: who sits, squats or kneels outside the picture would be lifted by half a metre."""
+    mask = np.zeros((len(shot.at), 33), bool)
+    for note in shot.noted("ignore"):
+        if note.get("as") == "standing":
+            for limb in note["limbs"]:
+                mask[np.ix_(shot.shown(note), LIMBS[limb])] = True
+    return mask
 
 
 def blur(v, at, width):
     share = np.exp(-.5*((at[:, None]-at[None])/width)**2)
     return (share@v)/share.sum(1)
+
+
+def unread(seen, stands):
+    """The places of the picture without the legs that only a note knows. Their pixels are guessed, and the metres are not those of the reader."""
+    return np.where(stands[..., None], np.nan, seen) if stands.any() else seen
 
 
 def scale(seen, hint):
@@ -1352,14 +1374,15 @@ def camera_start(shot, known, higher=0.):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         read = np.nanmedian(shot.points, 0)
-    seen, hint = read[..., :2], filled(read[..., 4:7], shot.at)
+    stands = stood(shot)
+    seen, hint = read[..., :2], filled(read[..., 4:7], shot.at, stands)
     line = hint[:, [11, 12]].mean(1)-hint[:, [27, 28]].mean(1)
     upright = float(np.median(np.degrees(np.arctan2(line[:, 2], -line[:, 1]))))
     focal, roll = known.get("focalPixels", .85*long), known.get("roll", 0.)
     pitch = known.get("pitch", float(np.clip(upright+higher, -45, 50)))
     body = level(hint, pitch)
     high = float(np.median(np.clip(.03-np.minimum(body[:, 27:29, 1].min(1), body[:, 31:33, 1].min(1)), .5, 1.05)))
-    depth = float(np.median(focal/scale(seen, hint)))
+    depth = float(np.median(focal/scale(unread(seen, stands), hint)))
     down = -(float(np.nanmedian(seen[:, [23, 24], 1]))-middle[1])/focal*depth
     a = math.radians(pitch)
     distance = known.get("distance", max(.5, depth*math.cos(a)-down*math.sin(a)))
