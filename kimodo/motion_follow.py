@@ -1,6 +1,8 @@
 """A filmed person on the engine's own skeleton: readings of a video in, a take, its camera and a list of frames to look at out."""
 import json
 
+import motion_rules
+
 SCHEMA_ID = "ruyi.motion.follow.v1"
 DRAWN = "ruyi.motion.drawn.v1"                # drawn.npz, read by the pictures command of motion-reference
 READINGS = "ruyi.motion.readings.v1"
@@ -16,6 +18,8 @@ MAX_MINUTES = 60                              # of one job, estimated
 COST_FIRST, COST_EARLIER, COST_MORE, COST_END = (3250, 2), (1700, 1), (3370, 3), (3000, .65)
 COST_ROUND, COST_SEARCH = (.0125, .00005), (1.5, .185)
 LIMBS = ("left-arm", "right-arm", "left-leg", "right-leg")
+MORE_ROWS = 6                                 # hints about the film itself, after the 24 places to look at
+limit = motion_rules.film
 POINTS = ("nose", *(side+name for side in ("left", "right") for name in (
     "Shoulder", "Elbow", "Wrist", "Hip", "Knee", "Ankle", "Heel", "Toe")))
 CAMERA = ("focalPixels", "pitch", "roll", "height", "distance")
@@ -416,6 +420,24 @@ def joint_turns(answer):
     return u@v, answer.p.astype(float)
 
 
+def aims(shot, f, beside=(0., 0.)):
+    """Where the middle of every picture, or a place so many pixels beside it, points to: a direction as the still picture of the shot has it."""
+    import numpy as np
+    there = np.einsum("kij,j->ki", shot.steady, [shot.size[0]/2+beside[0], shot.size[1]/2+beside[1], 1.])
+    way = np.concatenate([(there[:, :2]/there[:, 2:]-np.divide(shot.size, 2.))/f, np.ones((len(there), 1))], 1)
+    return way/np.linalg.norm(way, axis=1, keepdims=True)
+
+
+def turns(shot, f):
+    """The turn of the camera in every picture, from its still picture. The reader writes how a picture was pushed, turned and enlarged, and not what the
+    camera did. The rotation that comes nearest to a push has half its angle, so this asks where the middle of the picture points to, and which way is right."""
+    import numpy as np
+    ahead, right = aims(shot, f), aims(shot, f, (1., 0.))
+    right = right-(right*ahead).sum(1, keepdims=True)*ahead
+    right /= np.linalg.norm(right, axis=1, keepdims=True)
+    return np.stack([right, np.cross(ahead, right), ahead], 1)
+
+
 def views(shot, camera):
     """The film camera of every frame of a shot, as film.py --lens takes it. The hand shake between two pictures is interpolated."""
     import math
@@ -423,10 +445,7 @@ def views(shot, camera):
     from scipy.spatial.transform import Rotation
     f, pitch, roll, height, distance = (float(v) for v in camera)
     a, b = math.radians(pitch), math.radians(roll)
-    lens = np.array([[f, 0, shot.size[0]/2], [0, f, shot.size[1]/2], [0, 0, 1.]])
-    shaken = np.linalg.inv(lens)@np.linalg.inv(shot.steady)@lens
-    u, _, v = np.linalg.svd(shaken/np.cbrt(np.linalg.det(shaken))[:, None, None])
-    shake = Rotation.from_matrix(u@v).as_rotvec()
+    shake = Rotation.from_matrix(turns(shot, f)).as_rotvec()
     t = np.arange(shot.count)
     shake = Rotation.from_rotvec(np.stack([np.interp(t, shot.at, shake[:, k]) for k in range(3)], 1)).as_matrix()
     right, down, ahead = np.array([1., 0, 0]), np.array([0, -math.cos(a), -math.sin(a)]), np.array([0, math.sin(a), -math.cos(a)])
@@ -498,8 +517,8 @@ def picture_rows(fit):
     shot, off, rows = fit.shot, fit.miss(), []
     weight = fit.weight.numpy().max(0)
     for name, j in _JOINTS.items():
-        wide = np.nan_to_num(off[:, j])*(weight[:, j] > 0)*(np.nan_to_num(fit.apart[:, j], nan=9.) < .15)
-        for found in _stretches(wide > .22, shot.at):
+        wide = np.nan_to_num(off[:, j])*(weight[:, j] > 0)*(np.nan_to_num(fit.apart[:, j], nan=9.) < limit("picture.agree"))
+        for found in _stretches(wide > limit("picture.off"), shot.at):
             k = max(found, key=lambda i: wide[i])
             frame, xy = _frame(shot, k), np.linalg.inv(shot.steady[k])@[*fit.seen[k, j], 1.]
             spot = [round(float(v)) for v in xy[:2]/xy[2]]
@@ -535,7 +554,7 @@ def depth_rows(fit):
             there = read[:, :, marks[1:]]-read[:, :, marks[:1]]
             middle, apart = np.nanmedian(there, 0), np.nanstd(there, 0)
         here = mine[:, chains[limb][1:]]-mine[:, chains[limb][:1]]
-        wrong = (np.abs(here-middle) > .22) & (apart < .12) & ~told[:, limb:limb+1]
+        wrong = (np.abs(here-middle) > limit("depth.off")) & (apart < limit("depth.agree")) & ~told[:, limb:limb+1]
         far = np.where(wrong, np.abs(here-middle), 0.)           # Of a joint that nobody read, nothing is known.
         for found in _stretches(wrong.any(1), shot.at):
             if len(found) < min(3, len(shot.at)):
@@ -589,7 +608,7 @@ def body_rows(fit, skin):
     window = lambda a, b: dict(startFrame=start+a, endFrame=start+b)  # noqa: E731
     for k, side in enumerate(("left", "right")):
         for row in solver.slides(soles[:, k]):
-            if row["metres"] < .02:
+            if row["metres"] < limit("slide"):
                 continue
             a, b = row["startFrame"], row["endFrame"]
             rows.append(dict(
@@ -598,7 +617,7 @@ def body_rows(fit, skin):
                      "that end of it stays; if it is in the air, an air note.", notes=[dict(kind="stand", side=side, **window(a, b)),
                                                             dict(kind="air", side=side, height=.03, **window(a, b))]))
         front = (xyz[:, solver.ARMS[k][3], 2]-xyz[:, solver.HEAD, 2]).numpy()
-        for a, b, other in passages(solver.runs(head[:, k] > .015), front):
+        for a, b, other in passages(solver.runs(head[:, k] > limit("inside")), front):
             if other:
                 # A note for each of the two moments alone would leave the hand on the wrong side between them, and nothing would say so.
                 here, there = ("before", "behind") if front[a-1] > 0 else ("behind", "before")
@@ -615,7 +634,7 @@ def body_rows(fit, skin):
                              notes=[dict(kind="depth", limb=side+"-arm", middle=.15, end=.2, **window(a, b))]))
         for part in ("hand", "forearm"):
             deep = skin[side, part]
-            for a, b in solver.runs(deep > .015):
+            for a, b in solver.runs(deep > limit("inside")):
                 if b-a >= 3:
                     rows.append(dict(kind="hand-in-body", side=side, part=part, frame=start+a+int(deep[a:b].argmax()), **window(a, b), weight=2.,
                                      metres=round(float(deep[a:b].max()), 3), text=f"The {side} {part} is {deep[a:b].max()*100:.0f} cm inside the trunk. "
@@ -628,11 +647,11 @@ def body_rows(fit, skin):
                                  text=f"Nobody saw the {side} hand here, so it went behind the body. Say where it is: behind-back, on the belt, on the "
                                       "body, or away from it with a depth note.", notes=[
                                      dict(kind="hand", side=side, place=place, **window(a, b)) for place in ("behind-back", "belt", "body")]))
-    for a, b in solver.runs(legs > .015):
+    for a, b in solver.runs(legs > limit("inside")):
         rows.append(dict(kind="leg-in-leg", frame=start+a+int(legs[a:b].argmax()), **window(a, b), metres=round(float(legs[a:b].max()), 3), weight=3.,
                          text=f"One leg is {legs[a:b].max()*100:.0f} cm inside the other. Look which one is nearer to the camera and say it with a depth note.",
                          notes=[dict(kind="depth", limb="left-leg", middle=.1, end=.1, **window(a, b))]))
-    changed = np.nan_to_num(fit.changed.mean(1)).max(0) >= .5
+    changed = np.nan_to_num(fit.changed.mean(1)).max(0) >= limit("sides.changed")
     for found in _stretches(changed, fit.shot.at):
         a, b = int(fit.shot.at[found[0]]), int(np.ceil(fit.shot.at[found[-1]]))+1
         way = [round(float((v+180) % 360-180)) for v in fit.way[(a+b)//2 if (a+b)//2 < fit.n else a]]
@@ -647,7 +666,7 @@ def turn_rows(fit):
     """Stretches in which the person may as well face another way: a back is often read as a front, by every pass."""
     import numpy as np
     start, at, rows = fit.shot.start, fit.shot.at, []
-    for found in _stretches(fit.surer.min(1) < 26, at):
+    for found in _stretches(fit.surer.min(1) < limit("turn.sure"), at):
         if len(found) < 3:
             continue
         way = fit.way.numpy()[np.round(at[found]).astype(int).clip(0, fit.n-1)]
@@ -678,20 +697,20 @@ def unmet_rows(shot, seen):
     for note in shot.noted("facing"):
         way = seen["faces"][shot.nearest(note["frame"])]
         off = [abs((float(v)-note[part]+180) % 360-180) for v, part in zip(way, ("pelvis", "chest"))]
-        if max(off) > 20:
+        if max(off) > limit("note.facing"):
             add(note, note["frame"], "The facing note is not met: asked for pelvis {:.0f} and chest {:.0f} degrees, the answer has {:.0f} and {:.0f}.".format(
                 note["pelvis"], note["chest"], *way), 4.+max(off)/60)
     for note in shot.noted("points"):
         k = shot.nearest(note["frame"])
         for name, xy in note["points"].items():
             off = float(np.linalg.norm(seen["marks"][k, MARK[name]]-xy))/shot.trunk
-            if off > .15:
+            if off > limit("note.points"):
                 add(note, note["frame"], f"The {_words(name)} is {off*100:.0f} % of the trunk's length away from the place in the points note.", 3.+off, joint=name)
     for note in shot.noted("depth"):
         inside = np.flatnonzero(shot.shown(note))
         near = seen["nearer"][inside, LIMBS.index(note["limb"])]
         off = np.abs(near-[note["middle"], note["end"]]).max(1)
-        if off.mean() > .12:
+        if off.mean() > limit("note.depth"):
             k = int(off.argmax())
             add(note, _frame(shot, inside[k]), "The depth note for the {} is not met: asked for {:+.2f} and {:+.2f} m, the answer has "
                 "{:+.2f} and {:+.2f} there.".format(note["limb"].replace("-", " "), note["middle"], note["end"], *near[k]), 3.+float(off.mean()), limb=note["limb"])
@@ -701,7 +720,8 @@ def unmet_rows(shot, seen):
 def camera_rows(shot, before, after, given=()):
     """A camera that went elsewhere when a shot was fitted again. The earlier answer is as good a witness as the new one,
     except where somebody has said since what is right."""
-    moved = dict(focalPixels=abs(after[0]/before[0]-1) >= .12, pitch=abs(after[1]-before[1]) >= 3, roll=abs(after[2]-before[2]) >= 3)
+    moved = dict(focalPixels=abs(after[0]/before[0]-1) >= limit("camera.focal"), pitch=abs(after[1]-before[1]) >= limit("camera.turn"),
+                 roll=abs(after[2]-before[2]) >= limit("camera.turn"))
     if not any(moved.values()) or any(moved.get(name) for name in given):
         return []
     return [dict(kind="camera", shot=shot.number, frame=shot.start, startFrame=shot.start, endFrame=shot.end, weight=4.5,
@@ -738,12 +758,12 @@ def spin_rows(fit):
     with torch.no_grad():
         turned = solver.spins(solver.pose(fit.p, fit.root, fit.q, fit.size)[0]).numpy()
     for k, side in enumerate(("left", "right")):
-        for a, b in solver.runs(near_any(abs(turned[:, k]) > 25., 5)):
+        for a, b in solver.runs(near_any(abs(turned[:, k]) > limit("spin.told"), 5)):
             t = a+int(abs(turned[a:b, k]).argmax())
             rows.append(dict(kind="spin", side=side, frame=start+t+1, startFrame=start+a, endFrame=start+b+1, degrees=round(float(turned[t, k])), weight=1.+abs(float(turned[t, k]))/60,
                              text=f"The {side} upper arm turns about itself by {abs(turned[t, k]):.0f} degrees in one frame. The forearm does not come along, so elbow and wrist are in "
                                   "place and only a skin shows it. Key this hand over these frames with motion_keyframe and this take as base."))
-    return rows, {side: int((abs(turned[:, k]) > 20.).sum()) for k, side in enumerate(("left", "right"))}
+    return rows, {side: int((abs(turned[:, k]) > limit("spin.counted")).sum()) for k, side in enumerate(("left", "right"))}
 
 
 def near_any(mask, near):
@@ -767,6 +787,97 @@ def unseen_rows(shot):
             text=f"Nobody was read in {b-a} picture{'s' if b-a > 1 else ''} here, so the movement is made up from the pictures around. If the person is visible, "
                  "give some joints with points notes, one for every picture that counts. If nobody is there, end the shot before with --cuts.", notes=[]))
     return rows
+
+
+def seconds(shot, first, last):
+    """Seconds of the film from picture to picture, both included, as a player shows them."""
+    a, b = shot.at[first]+shot.start, min(shot.at[last]+1, shot.count)+shot.start
+    return f"{a/30:.1f} to {b/30:.1f} s", float(b-a)/30
+
+
+def travel_rows(shot, f):
+    """A camera that moves. The fit takes it as still, so its way becomes a way of the person. A shake is averaged out before. (rows, degrees)"""
+    import numpy as np
+    way, half = aims(shot, f), min(limit("camera.calm")*30, shot.count/2)/2
+    calm = np.stack([way[abs(shot.at-t) <= half+1e-6].mean(0) for t in shot.at])
+    calm /= np.linalg.norm(calm, axis=1, keepdims=True)
+    apart = np.degrees(2*np.arcsin(np.clip(np.linalg.norm(calm[:, None]-calm[None], axis=-1)/2, 0, 1)))
+    most = float(apart.max())
+    if most <= limit("camera.moves"):
+        return [], most
+    a, b = sorted(np.unravel_index(int(apart.argmax()), apart.shape))
+    return [dict(kind="camera", frame=_frame(shot, b), startFrame=shot.start, endFrame=shot.end, weight=3.+most/10,
+                 text=f"The camera of this shot moves: from {shot.at[a]+shot.start:.0f} to {shot.at[b]+shot.start:.0f} the middle of the picture goes over the background by about {most:.0f} "
+                      "degrees. The fit takes the camera as still, so places and steps of the person may be wrong. Use the take for its poses, or a part of the film in "
+                      "which the camera rests.")], most
+
+
+def legs_rows(shot):
+    """Legs that are outside the picture. The reader gives them all the same, too short, and is not sure. (rows, seconds of each leg)"""
+    import warnings
+    import numpy as np
+    raw = np.einsum("kij,akpj->akpi", np.linalg.inv(shot.steady), np.concatenate([shot.points[..., :2], np.ones((*shot.points.shape[:3], 1))], -1))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        places, sure = np.nanmedian(raw[..., :2]/raw[..., 2:], 0), np.nanmedian(shot.points[..., 3], 0)
+        out = ((places < 0) | (places > np.asarray(shot.size, float))).any(-1) & (sure < limit("legs.unsure"))
+    missing, long, words = {}, dict(left=0., right=0.), []
+    for side, marks in (("left", (27, 29, 31)), ("right", (28, 30, 32))):
+        for found in _stretches(out[:, marks].all(1) & shot.there, shot.at):
+            text, length = seconds(shot, found[0], found[-1])
+            long[side] += length
+            missing.setdefault(side, []).append((text, found))
+    if not missing:
+        return [], long
+    for side, parts in missing.items():
+        words.append(f"the {side} leg from "+", ".join(text for text, _ in parts))
+    found = [k for parts in missing.values() for _, pictures in parts for k in pictures]
+    first, last = int(shot.at[min(found)])+shot.start, min(int(np.ceil(shot.at[max(found)]))+shot.start+1, shot.end)
+    return [dict(kind="unseen", frame=(first+last-1)//2, startFrame=first, endFrame=last, weight=3.+max(long.values())/10,
+                 text=f"The feet are outside the picture: {' and '.join(words)}. What the legs do there is made up, and the height of the hips with them. Does the person sit or stand? "
+                      "Look at the picture. For somebody who stands, give the feet stand notes.", notes=[])], long
+
+
+def other_rows(shot):
+    """A reading that lies on somebody else: the trunk goes faster than a body can, or the passes are on two people. (rows, frames)"""
+    import warnings
+    import numpy as np
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        trunks = shot.points[:, :, [11, 12, 23, 24], :2].mean(2)/shot.trunk
+        one = np.nanmedian(trunks, 0)
+        apart = np.nanmax(np.linalg.norm(trunks[:, None]-trunks[None], axis=-1), (0, 1))
+    there = np.flatnonzero(shot.there & np.isfinite(one).all(1))
+    wrong = shot.there & (np.nan_to_num(apart) > limit("other.apart"))
+    if len(there) > 2:
+        speed = np.diff(one[there], axis=0)/np.maximum(np.diff(shot.at[there]), 1.)[:, None]
+        wrong[there[1:-1][np.linalg.norm(np.diff(speed, axis=0), axis=1) > limit("other.jump")]] = True
+    frames = sorted({_frame(shot, int(k)) for k in np.flatnonzero(wrong)})
+    if not frames:
+        return [], []
+    return [dict(kind="unseen", frame=frames[0], startFrame=frames[0], endFrame=frames[-1]+1, pictures=len(frames), weight=6.,
+                 text=f"The reading probably lies on somebody else, or jumps to another place, at the frames {', '.join(map(str, frames[:8]))}{' and more' if len(frames) > 8 else ''}: the trunk "
+                      "goes faster there than a body can, or the passes of the reader do not agree on a person. Look at the pictures before and after. Read the film again "
+                      "with another cut or with --crop around the right person, or leave these frames out. A note does not help here.", notes=[])], frames
+
+
+def film_rows(shot, camera):
+    """What only shows from the readings and not from the answer. These rows are newer than the others and come after them."""
+    moving, degrees = travel_rows(shot, float(camera[0]))
+    legs, long = legs_rows(shot)
+    other, frames = other_rows(shot)
+    rows = moving+legs+other
+    for row in rows:
+        row["shot"] = shot.number
+    return rows, dict(shot=shot.number, cameraDegrees=round(degrees, 1), legsOutsideSeconds={side: round(value, 1) for side, value in long.items()}, otherPersonFrames=frames[:20])
+
+
+def listed(look, newer):
+    """The rows of the answer and those of follow.json, the heaviest first. What is said about the film itself comes after the others and pushes none of
+    them out: programs that are older than these rows read some of the 24."""
+    look, newer = (sorted(rows, key=lambda row: -row["weight"]) for rows in (look, newer))
+    look, newer = ([{key: value for key, value in row.items() if key != "weight"} for row in rows] for rows in (look, newer[:MORE_ROWS]))
+    return look[:24]+newer, look[:200]+newer
 
 
 def idle_rows(shot, camera):
@@ -936,7 +1047,7 @@ def follow(job, args, progress):
     values = arrays(job/"motion.npz")
     progress("looking for frames worth a look")
     skin = {key: depth for key, (depth, _) in motion_surface.depths(values["global_rot_mats"], values["posed_joints"]).items()}
-    rows, look, places_seen, at = [], cameras, [], 0
+    rows, look, places_seen, at, films, newer = [], cameras, [], 0, [], []
     for k in sorted(answers):
         count = shots[k].count
         row, found, seen = examine(shots[k], answers[k], {key: depth[at:at+count] for key, depth in skin.items()})
@@ -944,16 +1055,19 @@ def follow(job, args, progress):
         at += count
         look += found
         places_seen.append(seen)
+        more, told = film_rows(shots[k], answers[k].camera)
+        films.append(told)
+        newer += more
     np.savez_compressed(job/"drawn.npz", schema=DRAWN, readings=digest, size=np.array(readings["size"]),
                         **{key: np.concatenate([row[key] for row in places_seen]).astype(np.float32) for key in places_seen[0]})
-    look.sort(key=lambda row: -row.pop("weight"))
+    shown, written = listed(look, newer)
     extra = dict(minutesEstimated=round(sum(plan.values()), 1), **{key: value for key, value in dict(
         notesNoLongerGiven=gone, notFitted=left_over, notesNotUsed=unused).items() if value})
-    report = dict(schema=SCHEMA_ID, fps=FPS, frames=len(places), shots=rows, look=look[:200], lookCount=len(look), **extra)
+    report = dict(schema=SCHEMA_ID, fps=FPS, frames=len(places), shots=rows, look=written, lookCount=len(look)+len(newer), **extra, film=dict(rules=motion_rules.TABLE["film"]["version"], shots=films))
     save(job/"follow.json", report)
     evidence_row = evidence(values, sk, ground=0., contact_source="fitted_to_video")
     return dict(skeleton=sk.name, joints=77, fps=FPS, frames=len(places), clips=[], seams=[], inputs=["video"], unreal=False,
-                metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=look[:24], lookCount=len(look), **extra,
+                metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=shown, lookCount=len(look)+len(newer), **extra,
                 note=(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
                       "drafts. Name them in shots, or leave shots out. " if left_over else "")
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")

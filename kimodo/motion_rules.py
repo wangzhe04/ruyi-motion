@@ -36,6 +36,11 @@ def at(name):
     return row["value"]
 
 
+def film(name):
+    """A limit of the report on a copied film. They have a version of their own, `film.version` in the table."""
+    return TABLE["film"]["values"][name]["value"]
+
+
 def told():
     """Where the table is and which one it is, for whoever judges by it."""
     import hashlib

@@ -145,6 +145,32 @@
  "never_looks": {"category": "eyes", "unit": "degrees", "expected": [0, 40], "note": 48, "warning": 65, "means": "The eyes never go to a thing before the hand takes it."},
  "looks_late": {"category": "eyes", "unit": "s", "expected": [0.33, 0.67], "note": 4, "means": "The eyes reach it fewer than so many frames before the hand does."}
 },
+"film": {
+ "version": 1,
+ "about": "The limits of a report on a film that was copied (motion_follow). They have a number of their own, because no take is passed or failed by them: they only decide which places a person is asked to look at. `trunk` is the length of the trunk in the picture. The number is in rlink.film and in follow.json; a report without it is older.",
+ "values": {
+  "picture.off": {"value": 0.22, "unit": "trunk", "means": "A joint may be so far from where the passes agree to see it (`picture`)."},
+  "picture.agree": {"value": 0.15, "unit": "trunk", "means": "The passes agree on a place in the picture if they are not farther apart."},
+  "depth.off": {"value": 0.22, "unit": "m", "means": "An elbow, wrist, knee or ankle may be so much nearer or farther than most passes say (`depth`)."},
+  "depth.agree": {"value": 0.12, "unit": "m", "means": "The passes agree on a depth if they do not vary more."},
+  "slide": {"value": 0.02, "unit": "m", "means": "A foot on the floor may travel so far (`slide`)."},
+  "inside": {"value": 0.015, "unit": "m", "means": "A hand in the head or the trunk and a leg in the other one are told beyond this (`hand-in-head`, `hand-in-body`, `leg-in-leg`)."},
+  "sides.changed": {"value": 0.5, "unit": "share", "means": "So much of a stretch had left and right changed back (`sides`)."},
+  "turn.sure": {"value": 26, "unit": "degrees", "means": "Below this the reading allows two ways to face (`turn`)."},
+  "note.facing": {"value": 20, "unit": "degrees", "means": "A facing note is met within this (`unmet-note`)."},
+  "note.points": {"value": 0.15, "unit": "trunk", "means": "A points note is met within this."},
+  "note.depth": {"value": 0.12, "unit": "m", "means": "A depth note is met within this."},
+  "camera.focal": {"value": 0.12, "unit": "share", "means": "A camera that was fitted again went elsewhere if its focal length changed by so much (`camera`)."},
+  "camera.turn": {"value": 3, "unit": "degrees", "means": "The same for its pitch and roll."},
+  "spin.told": {"value": 25.0, "unit": "degrees", "means": "An upper arm that turns about itself by more in a frame is told (`spin`)."},
+  "spin.counted": {"value": 20.0, "unit": "degrees", "means": "And counted in framesWithSpinningArm from here on."},
+  "camera.moves": {"value": 2.5, "unit": "degrees", "means": "The camera of a shot moves if the middle of its picture, averaged over camera.calm, points into two directions so far apart (`camera`). Since film version 1."},
+  "camera.calm": {"value": 1.0, "unit": "s", "means": "A hand that shakes is averaged out over this time, or over half a shot that is shorter than two of them."},
+  "legs.unsure": {"value": 0.3, "unit": "share", "means": "An ankle, heel and toe outside the picture were not seen if the reader is less sure than this (`unseen`)."},
+  "other.jump": {"value": 0.5, "unit": "trunk per frame squared", "means": "The trunk of one person does not change its speed by more in a frame (`unseen`)."},
+  "other.apart": {"value": 0.6, "unit": "trunk", "means": "And the passes do not lie farther apart on one person."}
+ }
+},
 "audition": {
  "about": "How motion_audition orders candidates and scores them against a reference clip. The scores of an audition have nothing to do with `score` above.",
  "order": ["status", "cue", "reference that could not be compared last", "score, less the cost of sliding feet", "strength of the cue", "index"],

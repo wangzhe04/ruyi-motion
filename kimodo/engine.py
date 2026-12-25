@@ -883,6 +883,9 @@ def work(job):
             progress("finalizing")
             with timed(progress, "validationMs"):
                 manifest = rlink.describe(job, req["name"], args, result, hashes)
+            if req["name"] == "motion_follow":
+                # Numbers for programs, in a field of their own. In the result every model would have to read them.
+                manifest["film"] = json.loads((job/"follow.json").read_text("utf8"))["film"]
             files = [item["path"] for item in manifest["artifacts"]]
             progress("publishing")
             preview = any(item["role"] == "preview" for item in manifest["artifacts"])
