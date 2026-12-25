@@ -445,9 +445,11 @@
           "code": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,47}$" },
           "group": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,47}$" },
           "status": { "enum": ["passed", "failed", "inconclusive", "measured"] },
+          "level": { "enum": ["warning", "note"] },
           "text": { "type": "string", "minLength": 1, "maxLength": 300 },
           "fix": { "type": "string", "minLength": 1, "maxLength": 300 },
           "of": { "type": "integer", "minimum": 0 },
+          "source": { "type": "integer", "minimum": 0 },
           "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 },
           "at": { "type": "integer", "minimum": 0 },
           "value": { "type": "number" },
@@ -462,7 +464,12 @@
           }
         },
         "required": ["code", "status", "text"],
-        "dependentRequired": { "frames": ["of"], "at": ["frames"] }
+        "dependentRequired": { "at": ["frames"] },
+        "dependentSchemas": {
+          "frames": { "anyOf": [{ "required": ["of"] }, { "required": ["source"] }] },
+          "level": { "properties": { "status": { "const": "measured" } } }
+        },
+        "not": { "required": ["of", "source"] }
       }
     },
     "interval": {

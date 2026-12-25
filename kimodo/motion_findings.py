@@ -24,11 +24,13 @@ VERSIONS = 1,                                  # what a host may ask for: _meta[
 ROWS, BYTES, TEXT, NAMES = 64, 24*1024, 300, 12
 # failed: a limit is broken. unknown: nobody could measure or check it. score: a number for the whole take. warning: it will be seen. note: worth a look.
 ORDER = "failed", "unknown", "score", "warning", "note"
-# The words of the workbench. It has none for what shows and breaks no limit. Such a row is a measurement, and args.level tells how much it matters.
+# The words of the workbench. What shows and breaks no limit is a measurement there, and the field level tells how much it matters.
 STATUS = dict(failed="failed", unknown="inconclusive", score="measured", warning="measured", note="measured")
+LEVELS = "warning", "note"
 GRADE = dict(error="failed", warning="warning", note="note")
 # The words by which any part of a report says that something is wrong.
 WORDS = dict(failed="failed", partial="failed", reverted="failed", rejected="warning", conflict="warning", inconclusive="unknown", unavailable="unknown", not_verified="unknown")
+LEFT_OUT = re.compile(r"(\d+) more [a-z ]+ are left out")
 FAILS = "The take fails for it."                # motion_readback ends a sentence with it. That file needs numpy.
 # What a check that did not pass means, for a person who has never seen its name.
 CHECKS = dict(
@@ -51,7 +53,7 @@ PLAIN = frozenset("""accents activity angles artifacts asset assetSha256 alias b
     note numericStatus objects obstacles otherPace output package parts path pauses pelvisLoweredMetres phaseCount phasesSha256 pinTargets pins placement points poseDifference poses profile
     project projectRelativePath promptBatch ranking read reactions reference reloaded repair replaceRange retimed review reviewFrames reviewRequired revision rhythm rootMotion rootReadback
     rounds rules sampledFrames samples schema score scores scoresV2 scoreV2 seams seconds seed segments sha256 shots size skeleton sheet solids source sourceEnd sourceSha256 sourceStart
-    start startFrame endFrame step steps strength support take target targetRevision targetRig tracks travel unreal variant verdict verifyOnlyId view viewOnly weight words
+    start startFrame endFrame step steps strength support surface take target targetRevision targetRig tracks travel unreal variant verdict verifyOnlyId view viewOnly weight words
     ueRoot exportReadback sourceAssets resource passes rig sourceFps frameCount options comparison fitted effort takeStart notes meets number sceneSummary spaceSummary promptIndex
     sheets sheetFrames closeups tags sideCorrections facingEvidence framing pathInset silhouetteTarget silhouetteIoU lowConfidenceFraction worstFrames
     silhouetteTrials focusFrame initialKeys finalKeys beforePx afterPx width height""".split())
@@ -233,7 +235,7 @@ def advice(texts, rows, left, who=None, part="warnings"):
     found = []
 
     def say(text):
-        gone = re.match(r"(\d+) more [a-z ]+ are left out", text)
+        gone = LEFT_OUT.match(text)
         if gone:
             left.out(part, int(gone[1]))
             return []
@@ -360,9 +362,19 @@ def poses(keys, left, who=None, part="keys", edited=False, number=None):
             frames=span(one["startFrame"], one["endFrame"]), frame=one["driftFrame"], value=one["maxDriftMetres"], limit=one.get("toleranceMetres"), unit="m", part=one["joint"], **who)]
     found = each(keys.get("reach"), part+".reach", left, reach)+each(targets, part+".targets", left, target)+each(keys.get("contacts"), part+".contacts", left, contact)
     found += interaction(keys.get("interaction"), left, who, part+".interaction", keys.get("clearance"), edited, number)
+    full(keys.get("reach"), 24, part+".reach", left)
     full(keys.get("clearance"), 24, part+".clearance", left)
+    spoken(keys.get("warnings"), 0, part+".warnings", left)
     found += advice(keys.get("warnings"), found, left, who, part+".warnings")
     return found+rest(part, keys, ("targets", "contacts", "reach", "clearance", "interaction", "warnings", "passed"), left, who)
+
+
+def spoken(texts, more, part, left):
+    """The solver hands on ten sentences at most, and does not say when it had others. From ten on nobody knows."""
+    if isinstance(texts, list):
+        gone = [found and int(found[1]) for found in (LEFT_OUT.match(text) for text in texts if isinstance(text, str))]
+        if sum(1 if count is None else count for count in gone)+more >= 10:
+            left.out(part)
 
 
 def score(report, number, who):
@@ -430,6 +442,8 @@ def issues(rows, left, who=None, count=None, part="issues"):
                 f"{what} is {short(seen)}{' '+unit if unit else ''} where it could be measured, but that is too little to decide{edge}." if seen is not None else f"{what} could not be measured{edge}.")
         return [row(name, "numbers", "unknown" if value is None else "failed", text, frames=one.get("frames"), value=value if seen is None else seen, limit=limit, unit=unit, part=one.get("joint"), **who or {})]
     left.out(part, (count or 0)-len(rows or ()))
+    # An analysis has the first six jumps of the root.
+    full([one for one in rows or () if isinstance(one, dict) and one.get("metric") == "rootLeapMetres"], 6, part, left)
     return each(rows, part, left, issue)
 
 
@@ -648,6 +662,7 @@ def scene(result, link, left):
         full(one.get("missedTargets"), 8, "performers.missedTargets", left)
         full(one.get("clearance"), 6, "performers.clearance", left)
         left.out("performers.warnings", one.get("moreWarnings", 0))
+        spoken(one.get("warnings"), one.get("moreWarnings", 0), "performers.warnings", left)
         if one.get("passed") is False and missed:
             left.out("performers.contacts")                  # Its holds and its reach are in scene.json only.
         if one.get("passed") is False and not any(row["status"] == "failed" for row in found):
@@ -658,6 +673,8 @@ def scene(result, link, left):
                 line.setdefault("fix", cut(more)[0])
         return found+rest("performers", one, (*keys, "missedTargets", "moreWarnings", "passed", "targets"), left, who)
     people = result["performers"]
+    # Three sentences about things that go through somebody or float are the most that a scene has.
+    full([text for text in result.get("warnings") or () if re.match(r"(?:'[^']+'|\"[^\"]+\") (?:of .+? goes|floats) ", str(text))], 3, "result.warnings", left)
     return each(people, "performers", left, person)+meetings(result, left, "result")
 
 
@@ -722,13 +739,21 @@ class Clock:
         self.files = [(k, one) for k, one in enumerate(link.get("artifacts") or ()) if isinstance(one, dict) and one.get("type") == "motion.clip" and one.get("role") == "master"]
         people = result.get("performers") if isinstance(result.get("performers"), list) else []
         self.names = [one.get("name") if isinstance(one, dict) else None for one in people] if any(isinstance(one, dict) for one in people) else []
-        self.sources = {digest: name for name, digest in (link.get("sourceHashes") or {}).items()} if isinstance(link.get("sourceHashes"), dict) else {}
-        self.measured = {}
-        # An analysis and an audition measure files of other jobs. These are not among the files of the answer.
-        if link.get("operation") == "motion_audition":
-            self.measured = {one.get("index"): self.sources.get(one.get("sha256")) for one in result.get("candidates") or () if isinstance(one, dict)}
-        elif link.get("operation") in ("motion_analyze", "kimodo_review"):
-            self.measured = {None: next((self.sources.get(one.get("sourceSha256")) for one in link.get("artifacts") or () if isinstance(one, dict) and "sourceSha256" in one), None)}
+        # An analysis, an audition and a review judge files that were handed in, and so does an import into an editor. These are no artifacts of the answer
+        # but stand in its sources: take -> (number there, how many frames, name).
+        self.given, operation = {}, link.get("operation")
+        names, hashes = link.get("sources") if isinstance(link.get("sources"), list) else [], link.get("sourceHashes") if isinstance(link.get("sourceHashes"), dict) else {}
+
+        def place(digest, count=None):
+            name = next((name for name in (*names, *hashes) if digest and hashes.get(name) == digest), None)
+            return names.index(name) if name in names else None, count, name
+        if operation == "motion_audition":
+            self.given = {one.get("index"): place(one.get("sha256"), one.get("frames")) for one in result.get("candidates") or () if isinstance(one, dict)}
+        elif operation in ("motion_analyze", "kimodo_review"):
+            digest = next((one["sourceSha256"] for one in link.get("artifacts") or () if isinstance(one, dict) and "sourceSha256" in one), None)
+            self.given = {None: place(digest, result.get("sourceEnd") if operation == "motion_analyze" else None)}
+        elif operation == "motion_editor_import" and len(names) == 1:
+            self.given = {None: (0, result.get("frames"), names[0])}
 
     def person(self, one):
         """Whose row this is in a scene. All of them count alike, so a row about two people goes to the first."""
@@ -739,34 +764,35 @@ class Clock:
         return min(found)[1] if found else self.names[0]
 
     def file(self, one):
-        """(index into artifacts, that file) or (None, None)"""
+        """({"of": number in artifacts} or {"source": number in sources} or nothing, how many frames that file has)"""
         if self.names:
             who = self.person(one)
-            return next(((k, item) for k, item in self.files if item.get("performer") == who), (None, None))
-        mine = [(k, item) for k, item in self.files if item.get("candidate") == one.get("take")]
-        return mine[0] if len(mine) == 1 else (None, None)
+            mine = [(k, item) for k, item in self.files if item.get("performer") == who][:1]
+        else:
+            mine = [(k, item) for k, item in self.files if item.get("candidate") == one.get("take")]
+        if len(mine) == 1:
+            return dict(of=mine[0][0]), mine[0][1].get("frames")
+        number, count, _ = self.given.get(one.get("take"), (None, None, None))
+        return ({}, None) if number is None else (dict(source=number), count)
 
     def told(self, one):
-        """A row in the form of the workbench: frames as [first, last], and only with `of`. Without a file of the answer the sentence names them."""
-        (of, item), frames, at = self.file(one), one.get("frames"), one.get("frame")
+        """A row in the form of the workbench: frames as [first, last], and only with the file that they count in. If the answer does not name that file, the
+        sentence and args name the frames."""
+        (shown, count), frames, at = self.file(one), one.get("frames"), one.get("frame")
         frames = frames or (None if at is None else [at, at+1])
         args = {key: str(value)[:80] if isinstance(value, str) else value for key, value in dict(
-            level=one["status"] if one["status"] in ("warning", "note") else None, part=one.get("part"), rules=one.get("rules"),
-            **(dict(performer=self.person(one)) if self.names else dict(take=one.get("take")))).items() if value is not None}
-        text, shown = one["text"], {}
-        if frames and of is not None:
-            count = item.get("frames")
-            first, last = frames[0], frames[1]-1 if type(count) is not int else min(frames[1], count)-1
+            part=one.get("part"), rules=one.get("rules"), **(dict(performer=self.person(one)) if self.names else dict(take=one.get("take")))).items() if value is not None}
+        text = one["text"]
+        if frames and shown:
+            first, last = frames[0], (frames[1] if type(count) is not int else min(frames[1], count))-1
             if first <= last:
-                shown = dict(of=of, frames=[first, last], **({"at": at} if at is not None and first <= at <= last else {}))
-        elif of is not None:
-            shown = dict(of=of)
+                shown.update(frames=[first, last], **({"at": at} if at is not None and first <= at <= last else {}))
         elif frames:
-            source = self.measured.get(one.get("take"))
-            args.update({key: value for key, value in dict(source=source if source and len(source) <= 80 else None, first=frames[0], last=frames[1]-1).items() if value is not None})
+            name = self.given.get(one.get("take"), (None, None, None))[2]
+            args.update(dict(source=name) if name and len(name) <= 80 else {}, first=frames[0], last=frames[1]-1)
             if not re.search(r"\b[Ff]rames? \d", text):
                 text = cut(text.rstrip(".")+(f" (frame {frames[0]})." if frames[1]-frames[0] == 1 else f" (frames {frames[0]} to {frames[1]-1})."))[0]
-        return dict(code=one["code"], group=one["group"], status=STATUS[one["status"]], text=text, **shown,
+        return dict(code=one["code"], group=one["group"], status=STATUS[one["status"]], **(dict(level=one["status"]) if one["status"] in LEVELS else {}), text=text, **shown,
                     **{key: one[key] for key in ("value", "limit", "before", "unit", "fix") if key in one}, **({"args": args} if args else {}))
 
 
@@ -777,7 +803,8 @@ def weight(rows):
 
 def remainder(more, missing):
     """The last row of a list that is not everything."""
-    names = [" of ".join(words(name) for name in reversed(part.split("."))) for part in missing]
+    called = dict(keys="key pose report", candidates="takes", performers="people", result="answer")
+    names = [" of the ".join(called.get(name, words(name)) for name in reversed(part.split("."))) for part in missing]
     names = ", ".join(names[:3])+(f" and {len(names)-3} more parts" if len(names) > 3 else "")
     why = [text for text in (more and f"{more} more {'is' if more == 1 else 'are'} known", names and f"nobody can tell how much is missing from the {names}") if text]
     return dict(code="not_everything", group="list", status="inconclusive", text=cut(f"This list is not everything: {' and '.join(why)}.")[0], **({"value": more} if more else {}))
