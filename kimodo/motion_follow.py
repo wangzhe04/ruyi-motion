@@ -993,10 +993,18 @@ def legs_rows(shot):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         places, sure = np.nanmedian(raw[..., :2]/raw[..., 2:], 0), np.nanmedian(shot.points[..., 3], 0)
-        out = ((places < 0) | (places > np.asarray(shot.size, float))).any(-1) & (sure < limit("legs.unsure"))
+        beyond = ((places < 0) | (places > np.asarray(shot.size, float))).any(-1)
+        out = beyond & (sure < limit("legs.unsure"))
     missing, long, words = {}, dict(left=0., right=0.), []
     for side, marks in (("left", (27, 29, 31)), ("right", (28, 30, 32))):
+        # A reader that wavers for a few pictures has not seen the foot, as long as the foot stays outside. Two notes with a gap would make the hips bob.
+        stretches = []
         for found in _stretches(out[:, marks].all(1) & shot.there, shot.at):
+            if stretches and beyond[stretches[-1][-1]:found[0]+1, :][:, marks].all():
+                stretches[-1] = [*stretches[-1], *found]
+            else:
+                stretches.append(found)
+        for found in stretches:
             text, length = seconds(shot, found[0], found[-1])
             long[side] += length
             missing.setdefault(side, []).append((text, found))
@@ -1020,7 +1028,7 @@ def legs_rows(shot):
                 windows.setdefault(span(pictures), []).append(side+"-leg")
     notes = [{"kind": "ignore", "startFrame": a, "endFrame": b, "limbs": limbs, "as": "standing"} for (a, b), limbs in windows.items()]
     return [dict(row, text=f"The feet are outside the picture: {' and '.join(words)}. What the legs do there is made up, and the height of the hips with them. Does the person sit or stand? "
-                           "Look at the picture. Only for somebody who stands take these notes, and give the feet stand notes.", notes=notes[:6])], long
+                           "Look at the picture. Only for somebody who stands take these notes, all of them together, and give the feet stand notes.", notes=notes[:12])], long
 
 
 def other_rows(shot):
@@ -1279,7 +1287,7 @@ def follow(job, args, progress):
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "
                       "notes is always the whole list. " if gone else "")
                 + (f"The shots {placed} have the camera of cameraPath and stand where it puts them: no cut moves or turns them. " if placed else "")
-                + "The notes of a row are possible answers, take the one that the picture shows. Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
+                + "The notes of a row are possible answers, take the one that the picture shows; those about legs outside the picture belong together. Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
                      else ", which is not the take's own count because shots were left out. takeStart says where a shot begins in motion.npz.")
                 + " Look at those pictures, with --fitted jobs/<id>/drawn.npz the answer is drawn into them, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json."
                 + (f" The film is read already: from now on give source=jobs/{job.name}/{motion_film.NAME} instead of it, without read." if film else ""))

@@ -643,7 +643,7 @@ class Fit:
             hint, visible = np.nanmedian(hint, 0), np.nan_to_num(np.nanmean(points[:, :, [15, 16], 3], 0))
         # A picture without a person says nothing about hidden hands.
         visible = np.stack([np.interp(shot.at, shot.at[shot.there], visible[shot.there, k]) for k in (0, 1)], 1)
-        hint = filled(hint, shot.at, self.stands)
+        hint = filled(hint, shot.at, self.stands, np.asarray(pitch, float))
         self.sure, self.median = tensor(placed & ~np.isnan(self.seen[..., 0])), tensor(np.nan_to_num(self.seen))
         self.hint, self.known = hint, tensor(known & known[:, 23:24] & known[:, 24:25])
         self.xy = tensor(np.nan_to_num(points[..., :2], nan=-1e4))
@@ -1104,7 +1104,7 @@ class Fit:
         """How far every point is from the picture, share of the trunk. NaN where nothing was read."""
         with torch.no_grad():
             world, xyz = pose(self.p, self.root, self.q, self.size)
-            return np.linalg.norm(project(self.own(self.picked(SPOTS(world, xyz))), self.camera, self.middle).numpy()-self.seen, axis=-1)/self.shot.trunk
+            return np.linalg.norm(project(self.own(self.picked(SPOTS(world, xyz))), self.camera, self.middle).numpy()-unread(self.seen, self.stands), axis=-1)/self.shot.trunk
 
     def stand(self, high=.035, slow=.7, off=.11):
         """Which points of the soles stand, from the last fit: low and slow, at least three frames. A foot that the picture
@@ -1150,7 +1150,7 @@ def idle(shot, camera):
         bare.notes, bare.distance = notes, None
         fit = Fit(bare, camera, (1.,)*len(CAMERA))
         return fit.way.numpy(), [np.asarray(getattr(fit, key), float) for key in (
-            "xy", "weight", "sure", "median", "reads", "changed", "hidden", "back", "belt", "rest", "front", "unseen", "deep", "told", "air", "held")]
+            "xy", "weight", "sure", "median", "reads", "changed", "hidden", "back", "belt", "rest", "front", "unseen", "deep", "told", "air", "held", "stands")]
     kept, rows = list(shot.notes), []
     way, rest = wishes(kept) if kept else (None, None)
     for note in shot.notes:
@@ -1218,9 +1218,9 @@ def fill(v, at):
     return v
 
 
-def filled(hint, at, stands=None):
+def filled(hint, at, stands=None, pitch=0.):
     """The reader's metres without gaps. A joint that no picture shows gets the height it has on somebody who stands.
-    stands: pictures x 33, joints of which a note says so."""
+    stands: pictures x 33, joints of which a note says so. They hang straight down in the world, which a camera with this pitch does not see as down."""
     good = np.isfinite(hint).all(-1).any(0)
     out = fill(hint, at)
     with torch.no_grad():
@@ -1228,8 +1228,9 @@ def filled(hint, at, stands=None):
     out[:, ~good] = out[:, [23, 24]].mean(1, keepdims=True)
     out[:, ~good, 1] -= (marks[:, 1]-marks[[23, 24], 1].mean())[~good]
     if stands is not None and stands.any():
-        hang = np.repeat(out[:, [23, 24]].mean(1, keepdims=True), 33, 1)
-        hang[..., 1] -= marks[:, 1]-marks[[23, 24], 1].mean()
+        hang, down = np.repeat(out[:, [23, 24]].mean(1, keepdims=True), 33, 1), marks[[23, 24], 1].mean()-marks[:, 1]
+        hang[..., 1] += down*np.cos(pitch*RAD)
+        hang[..., 2] -= down*np.sin(pitch*RAD)
         out[stands] = hang[stands]
     return out
 
@@ -1492,10 +1493,13 @@ def camera_start(shot, known, higher=0.):
         read = np.nanmedian(shot.points, 0)
     stands = stood(shot)
     seen, hint = read[..., :2], filled(read[..., 4:7], shot.at, stands)
-    line = hint[:, [11, 12]].mean(1)-hint[:, [27, 28]].mean(1)
+    # Where only a note knows the legs, the trunk alone tells what is upright.
+    line = hint[:, [11, 12]].mean(1)-np.where(stands[:, [27, 28]].any(1)[:, None], hint[:, [23, 24]].mean(1), hint[:, [27, 28]].mean(1))
     upright = float(np.median(np.degrees(np.arctan2(line[:, 2], -line[:, 1]))))
     focal, roll = known.get("focalPixels", .85*long), known.get("roll", 0.)
     pitch = known.get("pitch", float(np.clip(upright+higher, -45, 50)))
+    if stands.any():
+        hint = filled(read[..., 4:7], shot.at, stands, pitch)
     body = level(hint, pitch)
     high = float(np.median(np.clip(.03-np.minimum(body[:, 27:29, 1].min(1), body[:, 31:33, 1].min(1)), .5, 1.05)))
     depth = float(np.median(focal/scale(unread(seen, stands), hint)))

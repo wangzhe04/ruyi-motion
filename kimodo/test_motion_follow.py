@@ -1675,6 +1675,33 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(one, two)
         self.assertTrue(np.array_equal(a.hint, b.hint) and torch.equal(a.p, b.p))
 
+    def test_noted_legs_hang_down_in_the_world_and_not_in_the_picture(self):
+        """A camera that looks down sees them come towards it. Hung along the picture they took two thirds of its tilt away."""
+        note = {"kind": "ignore", "startFrame": 0, "endFrame": 20, "limbs": ["left-leg", "right-leg"], "as": "standing"}
+        for pitch, height in ((-25., 2.4), (20., .3)):
+            camera = dict(CAMERA, pitch=pitch, height=height)
+            whole = Film(*authored(20, [dict(frame=0)]), camera, outline=False)
+            (seen, fit), (told, noted) = self.begun(whole), self.begun(self.below(whole, *range(27, 33)), note)
+            with self.subTest(pitch=pitch):
+                self.assertLess(abs(told[1]-seen[1]), 6.)
+                # With the tilt given, the body begins where it does if the legs are seen.
+                with tempfile.TemporaryDirectory() as tmp:
+                    rows = [follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0, notes) for film, notes in ((whole, ()), (self.below(whole, *range(27, 33)), [note]))]
+                high = [float(solver.Fit(shot, *solver.camera_start(shot, dict(pitch=pitch))).p[:, 1].median()) for shot in rows]
+                self.assertAlmostEqual(high[1], high[0], delta=.03)
+
+    def test_a_reader_that_wavers_makes_one_note_and_feet_that_stand_by_it_stay(self):
+        film = self.below(Film(*authored(60, [dict(frame=0)]), outline=False), *range(27, 33))
+        for pictures in (slice(12, 16), slice(30, 35), slice(48, 52)):
+            film.points[:, pictures, 27:33, 3] = .35                             # Hardly sure, and still outside.
+        row, = self.told(film)[0]
+        self.assertEqual([(note["startFrame"], note["endFrame"], len(note["limbs"])) for note in row["notes"]], [(0, 60, 2)])
+        _, fit = self.begun(film, *row["notes"])
+        for _ in range(3):
+            fit.stand()
+        self.assertGreater(int((fit.contact.numpy().max(-1) > 0).any(1).sum()), 10)
+        self.assertFalse(fit.free.any())
+
     def test_the_hint_about_legs_brings_the_note_and_says_when_it_was_taken(self):
         film = self.below(Film(*authored(60, [dict(frame=0)]), outline=False), *range(27, 33))
         row, = self.told(film)[0]
