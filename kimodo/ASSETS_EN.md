@@ -23,7 +23,7 @@ For example, you can say directly: "Inspect the knight FBX in inbox, list each T
 | Sampled `*.ruyi.json` | `motion_asset_inspect` | Comes with its own skeleton, frame rate, and a single action. No need to select Action again on import |
 | Native SOMA BVH, SMPL-X AMASS, G1 MuJoCo CSV | `kimodo_convert` | Prefer to keep the native skeleton. Handle G1 separately from the human body |
 | Kimodo NPZ master motion | `motion_analyze` or `motion_audition` | Select clips, edit, and export directly |
-| Single-person video or 15-point `motion.json` | Use `kimodo_review` for a preview, or, per the `video` topic, use `motion_follow` to reproduce from video readings | Estimated motion requires manual review |
+| Single-person video or 15-point `motion.json` | Use `kimodo_review` for a preview, or, per the `video` topic, use `motion_follow` to copy the person in the video | Estimated motion requires manual review |
 
 ## Starting an import from inspection results
 

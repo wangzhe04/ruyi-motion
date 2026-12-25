@@ -1143,23 +1143,28 @@ Every step, seat, and hand on the scene is put back in place with IK. `result.ke
 
 ## Reproduce motion from a video
 
-After confirming `kimodo_info.rlink.capabilities.follow` is true, use `motion_follow` to transfer motion from a single-person video to the engine skeleton. It does not look at the video itself; it reads only a readings file. The readings are written by the [motion-reference](https://github.com/wangzhe04/ruyi-motion/blob/main/motion-reference/README_EN.md) component, and the engine runtime adds no new dependencies. Before writing notes, read the `video` topic of `motion_guide`.
+After confirming `kimodo_info.rlink.capabilities.follow` is true, use `motion_follow` to transfer motion from a single-person video to the engine skeleton. Put the video in `inbox`, name it as `source` and produce a draft first. No command line is needed. Before writing notes, read the `video` topic of `motion_guide`.
+
+```json
+{"source":"inbox/clip.mp4", "read":{"start":3, "seconds":20}, "effort":"draft", "cameras":[{"focalPixels":1200, "pitch":5}]}
+```
+
+- The job reads the video first and fits then. Reading takes minutes too; the progress says which second it has reached, and it can be cancelled meanwhile. MP4, MOV, MKV and WebM are read, up to 128 MiB and up to 120 seconds at once.
+- Without `read` the whole video is read. `start` and `seconds` say where to begin and how much to read; `cuts` are the seconds at which a new shot begins, counted from the beginning of the video and not from `start`, found by itself if left out, `[]` for none; `crop` is `[x, y, width, height]` and reads only this part of the picture.
+- The readings stay as `jobs/<job ID>/readings.npz`. Name them as `source` in every later round, without `read`. They are also there if the fit fails, is cancelled or is refused because it would take more than 60 minutes; the answer gives the path, and nothing has to be read twice.
+- The installation without models has no component that reads videos and says so before a job is queued. If a video taken with the phone held upright is stored sideways in its file, you are asked to save it once more in the editor of the phone or the computer.
+
+The command line still works, and is the only way for larger videos. The [motion-reference](https://github.com/wangzhe04/ruyi-motion/blob/main/motion-reference/README_EN.md) component writes the readings; put `readings.npz` in `inbox` and name `inbox/readings.npz` as `source`:
 
 ```powershell
 python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 20
-```
-
-Put `readings.npz` in `inbox` and produce a draft first:
-
-```json
-{"source":"inbox/readings.npz", "effort":"draft", "cameras":[{"focalPixels":1200, "pitch":5}]}
 ```
 
 After viewing the pictures named by `result.look`, write notes and refit on top of the previous round:
 
 ```json
 {
-  "source":"inbox/readings.npz",
+  "source":"jobs/<first job ID>/readings.npz",
   "previous":"jobs/<previous job ID>/solution.npz",
   "cameras":[{"focalPixels":1200, "pitch":5}],
   "notes":[
@@ -1172,8 +1177,8 @@ After viewing the pictures named by `result.look`, write notes and refit on top 
 
 - Frame numbers follow the readings: 30 frames per second, starting at 0, with `endFrame` excluded. `shots` fits only the listed shots.
 - `notes` is the complete list every time. The same applies when `previous` is given: omitted old notes no longer count, and the result's `notesNoLongerGiven` lists them. Shots whose notes, camera parameters and body shape are unchanged keep the previous round's pose; if the previous round was a draft and this one is `final`, they are recomputed. If a new `facing` differs from the previous round's facing by 60° or more, those frames stand up again and are refitted, while the rest keep the previous round's pose. Kept shots continue the preceding shot's position and orientation in `motion.npz`: if the preceding shot, after recomputation, stops elsewhere or turns, they also move and turn as a whole, with pose unchanged. If `shots` is given, only the listed shots are fitted; the others are kept as they are (a draft remains a draft); those among them whose notes, camera parameters or body shape have changed are listed in `notFitted`, and notes not used this time are listed in `notesNotUsed`.
-- If the frame written in a note falls between two pictures, use the nearest one in the shot. The pixels of `points` are based on the picture as read from the video; if `--crop` was used, they are pixels of the cropped area, and the scale drawn by the `pictures` command uses them too. The same foot cannot be both `stand` and `air` in the same frame.
-- The start of the progress output and the result's `minutesEstimated` give the estimated minutes, estimated on one idle core. Fitting occupies the CPU channel; other CPU jobs must wait for it. Requests estimated to take more than 60 minutes are rejected and list the `shots` for each batch; submit them as listed, using the previous batch's `previous` for the next batch.
+- If the frame written in a note falls between two pictures, use the nearest one in the shot. The pixels of `points` are based on the picture as read from the video; if `read.crop` or `--crop` was used, they are pixels of the cropped area, and the scale drawn by the `pictures` command uses them too. The same foot cannot be both `stand` and `air` in the same frame.
+- The progress at the start of the fit and the result's `minutesEstimated` give the estimated minutes, estimated on one idle core. Fitting occupies the CPU channel; other CPU jobs must wait for it. Requests estimated to take more than 60 minutes are rejected and list the `shots` for each batch; submit them as listed, using the previous batch's `previous` for the next batch.
 - A shot must show the shoulders and hips in at least one third of its pictures, and in no fewer than three pictures (if there are fewer than three pictures in total, all must show them); otherwise it is rejected.
 - A `cameras` row without `shot` applies to every shot that has no row of its own. Given values are not changed; missing values are solved by the engine. `pitch` greater than 0 means the camera looks up; `height` and `distance` are in meters.
 - There are nine types of notes. `facing`: orientation of the pelvis and chest in a frame; `points`: true position of a joint in the picture; `sides`: whether the left and right readings are swapped; `hand`: hand behind the back, at the waist, on the body or in front of the body; `depth`: how many meters nearer the camera the elbows and knees, and the wrists and ankles, are than the shoulders and hips; `air`: minimum height of a foot off the ground; `stand`: the foot stays still (the whole foot by default; with `on` set to `toes` or `heel`, pin only the toes or heel; do not write it for frames where the foot turns while touching the ground; write a separate note after the turn); `sure`: the reading is correct and must be followed; `ignore`: do not look at this hand or foot for this segment.

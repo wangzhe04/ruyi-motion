@@ -43,9 +43,11 @@ FACTS = {
                 "own. endFrame is the first frame without the touch. as: shake, clap, hold and clasp meet in the middle; rest is a palm on the skin; grip closes round an arm or a "
                 "leg; strike arrives at full speed at startFrame; take: the thing goes over to the hand in who. offset is [left, up, forward] of the partner."),
     "motion_follow": dict(
+        read="Not refused if wrong: start and cuts are seconds from the beginning of the film, cuts also with a start. crop is [x, y, width, height] in pixels, and from then on "
+             "points notes count from its corner.",
         cameras="pitch above 0 looks up, height is metres above the floor.",
         notes="Not refused if wrong: left and right are the person's own. pelvis and chest: 0 faces the camera, 90 the right edge of the picture, 180 away, -90 the left edge. points "
-              "are pixels of the picture that was read, y down; after --crop, of the part that was cut out. depth: middle (elbow or knee) and end (wrist or ankle) are metres "
+              "are pixels of the picture that was read, y down; after read.crop or --crop, of the part that was cut out. depth: middle (elbow or knee) and end (wrist or ankle) are metres "
               "nearer to the camera (+) or farther (-) than the shoulder or hip. endFrame is exclusive."),
     "kimodo_review": dict(
         views="A camera of your own: yawDegrees 0 looks at the front of someone who faces +Z, 90 stands at +X; pitchDegrees above 0 stands higher than what it looks at. "

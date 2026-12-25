@@ -136,7 +136,7 @@
     },
     {
       "id": "video",
-      "do": "要复刻单人视频，先读 video 主题，提取 readings.npz 再用 motion_follow。只做简化预览可直接 kimodo_review。",
+      "do": "要复刻单人视频，先读 video 主题，再用 motion_follow，source 直接写 inbox 里的视频。只做简化预览可直接 kimodo_review。",
       "check": "检查左右手、转身和遮挡。15 点预览无法确认手指与轴向扭转。",
       "example": {
         "tool": "motion_guide",

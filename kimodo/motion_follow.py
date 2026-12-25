@@ -1,6 +1,7 @@
 """A filmed person on the engine's own skeleton: readings of a video in, a take, its camera and a list of frames to look at out."""
 import json
 
+import motion_film
 import motion_rules
 
 SCHEMA_ID = "ruyi.motion.follow.v1"
@@ -64,7 +65,15 @@ NOTE = dict(type="object", additionalProperties=False, required=["kind"], proper
     end=_number(-1.2, 1.2, "Metres towards the camera: wrist or ankle"), height=_number(.005, 2, "Metres off the floor"),
     why=dict(type="string", maxLength=300, description="What you saw. Kept with the note.")))
 PROPERTIES = dict(
-    source=dict(FILE, description="Readings of a video, e.g. inbox/readings.npz, made by python -m ruyi_motion_reference read"),
+    source=dict(FILE, description="The film itself, e.g. inbox/film.mp4 (mp4, mov, mkv or webm, up to 128 MiB), or its readings: jobs/<id>/readings.npz of an earlier "
+                                  "request, or inbox/readings.npz made by python -m ruyi_motion_reference read"),
+    read=dict(type="object", additionalProperties=False, description="Only with a film as source: which part of it to read. Left out, all of it.", properties=dict(
+        start=_number(0, 86400, "Seconds of the film at which to begin. Default 0. Frame 0 of the take is there"),
+        seconds=_number(.1, motion_film.LONGEST, "How much of it. Default up to the end"),
+        cuts=dict(type="array", maxItems=1000, items=_number(0, 86400), description="Seconds at which a new shot begins, counted from the beginning of the film and not from "
+                  "start. Left out they are found, [] for none"),
+        crop=dict(type="array", minItems=4, maxItems=4, items=_number(0, 16384, kind="integer"), description="[x, y, width, height] in pixels, to read only this part of the "
+                  "picture, e.g. around the right person. From then on pixels are those of the part, also in points notes"))),
     previous=dict(FILE, description="jobs/<id>/solution.npz of an earlier motion_follow on the same readings. Shots whose notes or camera "
                                     "are new are fitted again from there, and drafts if effort is final now. The others are taken over."),
     shots=dict(type="array", minItems=1, maxItems=MAX_SHOTS, uniqueItems=True, items=_number(0, MAX_SHOTS-1, kind="integer"),
@@ -83,10 +92,11 @@ PROPERTIES = dict(
                "wrong. Always the whole list: with previous too, a note that is left out no longer counts"),
     starts=dict(_number(1, 3, "Fits from different starts, the best is kept. Default 2, with previous or draft 1", kind="integer")),
     effort=_enum("draft", "final", description="draft takes less than half the time, enough to see which notes are missing. Default final"))
-DESCRIPTION = ("Copy a filmed person onto the full 77-joint skeleton. CPU, minutes per shot. Give the readings of a video, get motion.npz, "
-               "the film camera of every frame (lens.json) and a report that names the frames worth a look and the notes that settle them. "
+DESCRIPTION = ("Copy a filmed person onto the full 77-joint skeleton. source: the film itself (mp4, mov, mkv, webm) or its readings. CPU, minutes per shot. "
+               "Get motion.npz, the film camera of every frame (lens.json) and a report that names the frames worth a look and the notes that settle them. "
+               "A film is read first and stays as jobs/<id>/readings.npz, the source of every later round. "
                "Work in rounds: fit, read result.look, look at those pictures, add to the notes, fit again with previous and the whole list of "
-               "notes. The first progress line says how long it takes; other CPU jobs wait meanwhile. Read motion_guide "
+               "notes. The progress says how long it takes; other CPU jobs wait meanwhile. Read motion_guide "
                "topic video first. One visible person per shot. Poll kimodo_status.")
 
 
@@ -101,6 +111,10 @@ def sources(args):
 
 def validate(args, frames=None):
     """What the schema cannot say, in words a chat model can act on. frames: length of the take, once it is known."""
+    if "read" in args:
+        _require(motion_film.is_film(args.get("source")), "read says which part of a film to read, and source is no film (mp4, mov, mkv, webm). These readings are made already: "
+                 "leave read out. For another part of the film name the film itself as source")
+        _require(min(args["read"].get("crop", (0, 0, 16, 16))[2:]) >= 16, "read.crop is [x, y, width, height]: width and height are 16 pixels or more")
     for i, note in enumerate(args.get("notes", ())):
         kind, where = note["kind"], f"notes[{i}] ({note['kind']})"
         missing = [key for key in NOTES[kind] if key not in note]
@@ -1021,8 +1035,10 @@ def follow(job, args, progress):
     from motion_quality import evidence, motion_profile
     import motion_surface
     from plugin import save, source
+    film = motion_film.is_film(args["source"])
+    path = motion_film.read(job, args, progress) if film else None
     progress("reading the pictures' readings")
-    path = source(args["source"], {".npz"})
+    path = path or source(args["source"], {".npz"})
     readings, digest = load(path), sha256(path)
     validate(args, readings["count"])
     edges = readings["shots"]
@@ -1080,6 +1096,7 @@ def follow(job, args, progress):
         newer += more
     np.savez_compressed(job/"drawn.npz", schema=DRAWN, readings=digest, size=np.array(readings["size"]),
                         **{key: np.concatenate([row[key] for row in places_seen]).astype(np.float32) for key in places_seen[0]})
+    motion_film.reworded(args["source"], (*look, *newer))
     shown, written = listed(look, newer)
     extra = dict(minutesEstimated=round(sum(plan.values()), 1), **{key: value for key, value in dict(
         notesNoLongerGiven=gone, notFitted=left_over, notesNotUsed=unused).items() if value})
@@ -1095,4 +1112,5 @@ def follow(job, args, progress):
                       "notes is always the whole list. " if gone else "")
                 + "The notes of a row are possible answers, take the one that the picture shows. Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
                      else ", which is not the take's own count because shots were left out. takeStart says where a shot begins in motion.npz.")
-                + " Look at those pictures, with --fitted jobs/<id>/drawn.npz the answer is drawn into them, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json.")
+                + " Look at those pictures, with --fitted jobs/<id>/drawn.npz the answer is drawn into them, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json."
+                + (f" The film is read already: from now on give source=jobs/{job.name}/{motion_film.NAME} instead of it, without read." if film else ""))

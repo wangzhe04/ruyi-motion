@@ -11,40 +11,39 @@
     },
     {
       "id": "read-video",
-      "do": "先在 motion-reference 组件的环境里读视频：python -m ruyi_motion_reference read clip.mp4 readings.npz，可加 --start、--seconds、--crop x,y,宽,高。把 readings.npz 放进 inbox。它会找出不重复的画面、剪辑点、轮廓、双手和镜头晃动。",
-      "check": "看它打印的 cuts 是否就是剪辑点，不对就用 --cuts 写明秒数；withoutPerson 列出没看见人的帧，大半没人的镜头 motion_follow 会拒绝，用 shots 留在外面。look 里的 unseen 是没读到人、脚在画面外，或读数像是跳到了别人身上的几秒，前两种是补出来的。说镜头在动时，位置和步子不可信。"
+      "do": "把视频放进 inbox，source 直接写它，最大 128 MiB，一次读 120 秒以内。只要一段就写 read：start、seconds、cuts 是秒，crop 是 [x,y,宽,高]。作业先读视频再拟合，读数存成 jobs/<id>/readings.npz：以后每一轮，还有拟合失败或取消后，source 都写它，不写 read，就不用重读。更大的视频先剪短，或用命令行读，再把 readings.npz 放进 inbox：python -m ruyi_motion_reference read clip.mp4 readings.npz，选项同名，如 --start 3。",
+      "check": "看 shots 的 startFrame 是否就是剪辑点，不对就在 read.cuts 写明秒数（从片头算起）再读一遍。大半没人的镜头会被拒绝，用 shots 留在外面。look 里的 unseen 是没读到人、脚在画面外，或读数像是跳到了别人身上的几秒，前两种是补出来的。说镜头在动时，位置和步子不可信。"
     },
     {
       "id": "draft-first",
-      "do": "第一遍用 effort=draft，长片先用 shots 挑一个镜头；进度的开头会报预计分钟数，这期间其他 CPU 作业要等，估计太久的会被拒绝，并告诉你怎么分批。知道拍摄参数就写进 cameras：focalPixels 和 pitch 最有用，pitch 大于 0 是镜头朝上看。没有就不写，引擎一起求。",
+      "do": "第一遍用 effort=draft，长片先用 shots 挑一个镜头；进度会报预计分钟数，这期间其他 CPU 作业要等，估计太久的会被拒绝，并告诉你怎么分批。知道拍摄参数就写进 cameras：focalPixels 和 pitch 最有用，pitch 大于 0 是镜头朝上看。没有就不写，引擎一起求。",
       "why": "草稿花不到一半时间，足够看出哪里缺备注。镜头仰角和焦距猜错时，人离镜头的远近和腿的前后会跟着错，画面上却看不出来。",
-      "check": "看 shots 里每个镜头的 offPicturePercentOfTrunk 和 camera：同一台机位、同样景别的镜头，焦距和仰角应当相近；换了机位或景别，差得多是正常的，不要硬改成一样。拿不准时看画面里的竖直边线和地面，再决定写不写进 cameras。look 里的 camera 表示重算后镜头参数跑了，把对的那组写进 cameras 固定住。",
-      "numbers": "实测 9 帧的镜头：给出焦距和仰角、再补一条必要的备注，姿势与逐帧审过的版本平均差 1 厘米左右；不给镜头参数，差 3 到 9 厘米。"
+      "check": "看 shots 里每个镜头的 offPicturePercentOfTrunk 和 camera：同一台机位、同样景别的镜头，焦距和仰角应当相近；换了机位或景别，差得多是正常的，不要硬改成一样。拿不准时看画面里的竖直边线和地面。look 里的 camera 表示重算后镜头参数跑了，把对的那组写进 cameras 固定住。",
+      "numbers": "实测 9 帧的镜头：给出焦距、仰角和一条必要的备注，姿势平均差 1 厘米左右；不给镜头参数，差 3 到 9 厘米。"
     },
     {
       "id": "the-loop",
-      "do": "按轮次做：提交，读 result.look，用 python -m ruyi_motion_reference pictures 视频 readings.npz 看图.jpg --frames 45,46 --fitted jobs/<id>/drawn.npz 打开点名的帧，写备注，把上一轮的 jobs/<id>/solution.npz 填进 previous 再提交。notes 每次都要交完整的清单：上一轮的备注也要带上，漏掉的不再算数，结果里的 notesNoLongerGiven 会列出来。只想重算几个镜头就写 shots，notFitted 会点名那些备注已改却没重算的。备注没变的镜头沿用；上一轮是草稿、这次要 final 的会重算。",
-      "avoid": "只提交新写的几条备注。把 look 附的备注不看图就全抄上：一条 look 附几条时是备选，最多选一条。只盯 cost。读数错的地方，cost 低反而说明照着错的做了。",
-      "check": "look 按要紧程度排，从前往后处理；同一段里几条互相矛盾时，先解决朝向和左右，其他的多半随之消失。每条 look 都要看过原画面再决定。unmet-note 表示备注写了没做到，先查它和旁边的备注是否矛盾。图上粗线是读数，细线带圆点是拟合；先看左上角的骨盆和胸口朝向，看得到后背却写着 0 附近，就是转身认反了，先写 facing 再管手脚。圆点旁的数字是离镜头近多少米，和 depth 备注同义。量位置时加 --part x,y,宽,高 放大。图上写着 still the picture of 的是重复画面，别照着它改。最后把成片和原视频用同一个镜头并排看，以眼睛为准。"
+      "do": "按轮次做：提交，读 result.look，打开点名的帧，写备注，把上一轮的 jobs/<id>/solution.npz 填进 previous 再提交。notes 每次都要交完整的清单：上一轮的备注也要带上，漏掉的不再算数，结果里的 notesNoLongerGiven 会列出来。只想重算几个镜头就写 shots，notFitted 会点名那些备注已改却没重算的。备注没变的镜头沿用；上一轮是草稿、这次要 final 的会重算。",
+      "avoid": "把 look 附的备注不看图就全抄上：一条 look 附几条时是备选，最多选一条。只盯 cost。读数错的地方，cost 低反而说明照着错的做了。",
+      "check": "看帧用 kimodo_review：source 写视频（mp4 或 webm），frames 写帧号，读时写过 start 就加上 30×start，start 和 seconds 框住它们。要量像素或看拟合叠在画面上，用命令行：python -m ruyi_motion_reference pictures 视频 readings.npz 看图.jpg --frames 45,46 --fitted jobs/<id>/drawn.npz。look 按要紧程度排，从前往后处理；同一段里几条互相矛盾时，先解决朝向和左右，其他的多半随之消失。unmet-note 表示备注写了没做到，先查它和旁边的备注是否矛盾。图上粗线是读数，细线带圆点是拟合；先看左上角的骨盆和胸口朝向，看得到后背却写着 0 附近，就是转身认反了，先写 facing 再管手脚。圆点旁的数字是离镜头近多少米，和 depth 备注同义。量位置时加 --part x,y,宽,高 放大。图上写着 still the picture of 的是重复画面，别照着它改。最后把成片和原视频用同一个镜头并排看，以眼睛为准。"
     },
     {
       "id": "reading-or-fit",
       "do": "look 里的 picture 表示几遍读数彼此一致、姿势却不在那里。有两种可能，看图分清：读数错了，写 points 给出你看到的位置，被挡住的手写 hand 或 depth，实在看不清写 ignore；读数对、姿势没跟上，写 sure。",
       "why": "离得太远的读数会被当成误读放掉，只有 sure 会让它一直拉着。",
-      "check": "改完后同一帧不应再出现在 look 里；还在，就换另一种解释。",
-      "numbers": "两种都常见，读数错的更多，所以先怀疑读数，再怀疑拟合。"
+      "check": "改完后同一帧还在 look 里，就换另一种解释。",
+      "numbers": "两种都常见，读数错的更多，先怀疑它。"
     },
     {
       "id": "whose-reading",
-      "do": "画面里不止一个人时，先确认每段读数是同一个人：两副骨架叠在一起，或者一帧之内横跨画面，多半是读数跳到了别人身上。读视频时用 --crop 只框住要的人。跳错的几帧写 ignore 没有用：换个剪辑点重读，或留在外面。几个人要合在一起时别各用各的 --crop，距离会丢。",
-      "avoid": "把跳到别人身上的读数当成快动作去平滑。",
-      "check": "逐个剪辑点和两人交错的时刻看一遍叠图，每副骨架始终在同一个人身上。"
+      "do": "画面里不止一个人时，先确认每段读数是同一个人：两副骨架叠在一起，或者一帧之内横跨画面，多半是读数跳到了别人身上。用 read.crop 只框住要的人。跳错的几帧写 ignore 没有用：换个剪辑点重读，或留在外面。几个人要合在一起时别各裁各的，距离会丢。",
+      "check": "剪辑点和两人交错的时刻看叠图，骨架始终在同一个人身上。"
     },
     {
       "id": "hands-note",
-      "do": "手看不见或贴着身体时写 hand：behind-back 在背后，belt 在腰带前面，front-of-body 在身前贴着，body 贴着身体但前后由画面决定。报告里的 hidden-hand 就是在问这个。",
+      "do": "手看不见或贴着身体时写 hand：behind-back 在背后，belt 在腰带前面，front-of-body 在身前贴着，body 贴着身体但前后由画面决定。hidden-hand 问的就是这个。",
       "why": "没人看见的手，引擎只在胸口朝着镜头时放到身后，这是猜的。",
-      "check": "写完看 look 里的 hand-in-body 和 hidden-hand 是否消失，再看手有没有穿过腰侧。"
+      "check": "写完看 hand-in-body 和 hidden-hand 是否消失，手有没有穿过腰侧。"
     },
     {
       "id": "depth-note",
@@ -54,7 +53,7 @@
     {
       "id": "turns",
       "do": "转身和背对镜头时，检测器常把背当成胸、左右对调。看到 turn 或 sides 提示就核对朝向，turn 要先处理：不对就在转身的开头、中间、结尾各写一条 facing，pelvis 和 chest 分开给。0 朝镜头，90 朝画面右边，180 背对。朝向对、只是左右判错，用 sides。",
-      "check": "重新拟合后，sides 提示里写的朝向应当和画面一致；再看成片，转身要一路连着转，没有一帧突然翻面。"
+      "check": "重新拟合后，sides 提示里写的朝向应当和画面一致；成片里转身要一路连着，没有一帧突然翻面。"
     },
     {
       "id": "feet",
@@ -63,9 +62,9 @@
     },
     {
       "id": "use-the-take",
-      "do": "motion.npz 是普通的完整骨架动作，交给 motion_compose 再导入 Blender、Godot 或 UE。lens.json 是每一帧的拍摄镜头，直接给 acceptance/film.py 的 --lens，就能和原视频同画面对比。多个镜头接成一条连续的动作：剪辑处人的位置和朝向接得上，姿势会跳，因为画面本来就跳了。",
+      "do": "motion.npz 是普通的完整骨架动作，交给 motion_compose 再导入 Blender、Godot 或 UE。lens.json 是每一帧的拍摄镜头，直接给 acceptance/film.py 的 --lens，就能和原视频同画面对比。多个镜头接成一条连续的动作：剪辑处人的位置和朝向接得上，姿势会跳，画面本来就跳了。",
       "avoid": "把整条带剪辑跳变的动作直接当游戏动作用。按 shots 里的 takeStart 裁成一段一段。",
-      "check": "逐镜头看交界前后几帧，确认没有把剪辑跳变当成动作。配原声对比时，读视频用过 --start 的，声音也要从同一秒开始；拿几个剪辑点对一下拍子，差十分之一秒就看得出来。"
+      "check": "逐镜头看交界前后几帧。配原声对比时，读视频写过 start 的，声音也从同一秒开始，差十分之一秒就看得出来。"
     },
     {
       "id": "limits",
