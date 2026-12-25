@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import cv2
 from jsonschema import Draft202012Validator
 import numpy as np
 
@@ -325,15 +326,22 @@ class ReaderTests(Studio):
                 failed = self.ask(source="inbox/"+name)
                 self.assertEqual((failed["state"], "ready" in failed), ("failed", False))
                 self.assertRegex(failed["error"], "^This file cannot be opened as a film. .*only sound and no pictures")
-        # A phone notes how it was held. Either the reader follows the note, or nobody lets it read a person who lies on the side.
-        reader, _ = readings.video(inbox/"phone.mov")
-        upright = reader.read()[1].shape[:2] == (320, 240)
-        reader.release()
-        if upright:
-            self.assertTrue(film.length(inbox/"phone.mov"))
-        else:
-            with self.assertRaisesRegex(ValueError, "pictures lie turned by 270 degrees in the file.*save it as a new film"):
-                film.length(inbox/"phone.mov")
+        # A phone notes how it was held. The reader follows the note to the same side as a player does.
+        make("-display_rotation", "-90", "-i", str(inbox/"plain.mp4"), "-c", "copy", str(inbox/"other.mov"))
+        for name in ("phone.mov", "other.mov"):
+            with self.subTest(name):
+                make("-i", str(inbox/name), "-frames:v", "1", str(inbox/"shown.png"))
+                reader, _ = readings.video(inbox/name)
+                seen, shown = reader.read()[1], cv2.imdecode(np.fromfile(inbox/"shown.png", np.uint8), cv2.IMREAD_COLOR)
+                reader.release()
+                self.assertEqual(seen.shape[:2], (320, 240))
+                self.assertLess(np.abs(seen.astype(int)-shown).mean(), 6.)
+                self.assertGreater(np.abs(seen[::-1, ::-1].astype(int)-shown).mean(), 30.)
+                self.assertTrue(film.length(inbox/name))
+        # A build of OpenCV that cannot do it does not get to read a person who lies on the side.
+        blind = SimpleNamespace(get=lambda key: {cv2.CAP_PROP_FRAME_COUNT: 60., cv2.CAP_PROP_ORIENTATION_META: 90.}.get(key, 0.), release=lambda: None)
+        with patch.object(readings, "video", return_value=(blind, 30.)), self.assertRaisesRegex(ValueError, "pictures lie turned by 90 degrees in the file.*save it as a new film"):
+            film.length(inbox/"phone.mov")
 
 
 if __name__ == "__main__":

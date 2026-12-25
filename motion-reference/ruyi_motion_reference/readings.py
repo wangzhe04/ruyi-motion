@@ -33,6 +33,8 @@ def video(path):
     # Local files only. Forbid nested protocols and external references, as the worker does.
     os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "protocol_whitelist;file,crypto,data|format_whitelist;mov,matroska,webm|max_pixels;8294400"
     reader = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
+    # A phone writes the picture as its sensor lies and notes how it was held. Without this everybody in a film that was taken upright lies on the side.
+    reader.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
     rate = reader.get(cv2.CAP_PROP_FPS)
     require(reader.isOpened() and 1 <= rate <= 240, "The video cannot be read. Use a local MP4, MOV, MKV or WebM with 1 to 240 pictures per second")
     return reader, rate
