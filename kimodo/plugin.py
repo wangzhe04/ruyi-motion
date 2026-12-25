@@ -15,6 +15,7 @@ import uuid
 BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
+import motion_findings
 import motion_hyperlink as rlink
 import motion_listing
 from motion_quality import LIMITS, quality_policy, requirements
@@ -1093,6 +1094,8 @@ def serve(short=None):
     def run(params, structured):
         try:
             payload = brief.contract(params.get("arguments", {})) if brief and params["name"] == motion_short.ASK else call(params["name"], params.get("arguments", {}), params.get("_meta"))
+            if motion_findings.asked(params.get("_meta")):
+                payload = motion_findings.beside(payload)
             result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
             if structured:
                 result["structuredContent"] = payload
