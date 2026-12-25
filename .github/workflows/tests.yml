@@ -113,8 +113,9 @@ jobs:
           path: kimodo/bench.json
           if-no-files-found: ignore
 
-  # 3,000 random edits of the clips that come with Kimodo, by this engine and by the last one that was published, on the same machine. This version does
-  # not change the solver, so every number has to be the same. Copied films take most of an hour per engine and are compared by hand (motion_bench_film.py).
+  # 3,000 random edits of the clips that come with Kimodo, by this engine and by the last one that was published, on the same machine. 2.3.2 changes the
+  # solver, so numbers may differ, and judge fails if an edit got worse. 2.3.0 and 2.3.1 asked for the same numbers (--same). Copied films take most of
+  # an hour per engine and are compared by hand (motion_bench_film.py).
   edits:
     if: github.event_name == 'workflow_dispatch' && inputs.group == 'slow'
     runs-on: windows-latest
@@ -135,4 +136,4 @@ jobs:
         run: |
           python motion_bench_edits.py run old.npz --engine ../before/kimodo
           python motion_bench_edits.py run new.npz
-          python motion_bench_edits.py judge old.npz new.npz --same
+          python motion_bench_edits.py judge old.npz new.npz
