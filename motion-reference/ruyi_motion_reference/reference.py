@@ -130,6 +130,8 @@ def track_video(path, times, *, evidence=None):
     # The staged inputs are local video files. Forbid nested protocols and external data references.
     os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "protocol_whitelist;ruyi-local|format_whitelist;mov,matroska,webm|max_pixels;8294400"
     cap = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
+    # A phone notes how it was held, see readings.video. Without this everybody in a film that was taken upright lies on the side.
+    cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
     rate, count = cap.get(cv2.CAP_PROP_FPS), cap.get(cv2.CAP_PROP_FRAME_COUNT)
     require(cap.isOpened() and 1 <= rate <= 120 and count > 1, "video_unreadable")
     require(times[0] < count / rate, "outside_clip")
