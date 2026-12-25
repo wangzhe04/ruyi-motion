@@ -1128,7 +1128,7 @@ class GivenPathTests(unittest.TestCase):
             return None, solver.Answer(shot.start, shot.end, {}, shot.path, p=p, root=root, q=solver.USUAL.repeat(n, 1), camera=list(CAMERA.values()), proportions=np.ones(5),
                                        contact=np.zeros((n, 2, 3)), grip=np.zeros((0, 2, 16)))
         job.mkdir()
-        plugin.save(job/"request.json", dict(name="motion_follow", args=dict(source="inbox/readings.npz", **args), expectedSources={}))
+        plugin.save(job/"request.json", dict(name="motion_follow", args=dict(dict(source="inbox/readings.npz"), **args), expectedSources={}))
         plugin.save(job/"status.json", dict(id=name, state="running", stage="queued"))
         with patch.object(solver, "solve", solve), redirect_stderr(io.StringIO()):
             engine.work(job)
@@ -1200,6 +1200,48 @@ class GivenPathTests(unittest.TestCase):
         # They also take part in the next round, still without.
         more = self.run_it(effort="draft", previous=f"jobs/{one.id}/solution.npz", cameraPath="inbox/one.json", cameras=[dict(pitch=3)], notes=[note])
         self.assertEqual((more.asked, more.lens[5:9]), ([(0, dict(pitch=3), True, 1), (2, dict(pitch=3), True, 1)], one.lens[5:9]))
+
+    def test_a_round_that_forgets_the_path_is_told(self):
+        first, note = self.run_it(cameraPath="inbox/path.json", effort="draft"), dict(kind="hand", startFrame=10, endFrame=12, side="left", place="belt")
+        self.assertIn("fit again with previous=jobs/<id>/solution.npz and cameraPath=inbox/path.json", first.result["note"])
+        previous = f"jobs/{first.id}/solution.npz"
+        lost = self.run_it(previous=previous, notes=[note], effort="draft")
+        self.assertEqual([row[0] for row in lost.asked], [0, 1, 2])
+        self.assertTrue(lost.result["note"].startswith("The shots [0, 1, 2] had a camera path in previous, and this request has no cameraPath: "), lost.result["note"])
+        self.assertIn("fit again with previous=jobs/<id>/solution.npz.", lost.result["note"])            # Now there is none any more.
+        kept = self.run_it(cameraPath="inbox/path.json", previous=previous, notes=[note], effort="draft")
+        self.assertEqual(([row[0] for row in kept.asked], "had a camera path" in kept.result["note"]), ([2], False))
+        # Some shots still have theirs, though nobody named the file again.
+        part = self.run_it(previous=previous, shots=[0], effort="draft").result["note"]
+        self.assertIn("The shots [0] had a camera path in previous", part)
+        self.assertIn("solution.npz and the cameraPath of the earlier request", part)
+
+    def test_a_path_of_another_part_of_the_picture_is_refused_or_told(self):
+        """The whole picture is 480 wide. Read from x = 160 on, its middle is another one, and the person would stand aside without a word."""
+        with np.load(self.home/"inbox/readings.npz") as data:
+            whole = {key: data[key] for key in data.files}
+        points = whole["points"].copy()
+        points[..., 0] -= 160
+        np.savez(self.home/"inbox/part.npz", **{**whole, "points": points, "size": np.array([320, 854]), "picture": np.array(SIZE), "crop": np.array([160, 0, 320, 854])})
+        of_whole = self.run_it(cameraPath="inbox/path.json", effort="draft")
+        with self.assertRaisesRegex(ValueError, "belongs to a picture of 480 x 854 pixels, and these readings to one of 320 x 854"):
+            self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{of_whole.id}/lens.json", effort="draft")
+        # Nobody can tell which part a file of somebody else means.
+        part, words = self.run_it(source="inbox/part.npz", cameraPath="inbox/path.json", effort="draft"), "These readings are only a part of the picture, 320 x 854 pixels from x 160, y 0 on"
+        self.assertIn(words, part.result["note"])
+        # A job of the same readings meant the same part, and the whole picture is no part.
+        own = self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
+        self.assertNotIn(words, own.result["note"]+of_whole.result["note"])
+        # Another part of the same size cannot be told from this one.
+        np.savez(self.home/"inbox/beside.npz", **{**whole, "points": points, "size": np.array([320, 854]), "picture": np.array(SIZE), "crop": np.array([100, 0, 320, 854])})
+        self.assertIn("from x 100, y 0 on", self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft").result["note"])
+        self.assertIn("the middle of the part that was read", follow.PROPERTIES["cameraPath"]["description"])
+
+    def test_an_angle_of_view_in_radians_is_refused(self):
+        rows = [dict(row, fov=round(math.radians(row["fov"]), 4)) for row in rows_of(self.path)]
+        with self.assertRaisesRegex(ValueError, "row 0 is not right at fov, which is in degrees, 5 to 170"):
+            follow.given_path(self.write("inbox/radians.json", rows), self.edges)
+        self.assertEqual(len(follow.given_path(self.write("inbox/long.json", [dict(row, fov=5) for row in rows]), self.edges)[0]), 3)
 
     def test_a_lens_file_counts_the_frames_of_its_own_take(self):
         plain = self.run_it(cameraPath="inbox/path.json", effort="draft", shots=[0, 2])

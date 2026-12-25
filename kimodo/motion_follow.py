@@ -25,6 +25,7 @@ POINTS = ("nose", *(side+name for side in ("left", "right") for name in (
     "Shoulder", "Elbow", "Wrist", "Hip", "Knee", "Ankle", "Heel", "Toe")))
 CAMERA = ("focalPixels", "pitch", "roll", "height", "distance")
 LEAP, SWING = .5, 30.                         # metres and degrees that a camera moves in a frame at most. Beyond it is a cut
+WIDEST = 5, 170                               # degrees of an angle of view. Radians lie below: 170 degrees are 2.97
 STEEPEST = 80.                                # degrees up or down. Straight up or down nothing says which way a camera faces
 
 
@@ -90,7 +91,8 @@ PROPERTIES = dict(
         description="Camera values you are sure of. What is missing is found with the pose."),
     cameraPath=dict(FILE, description="The camera of every frame where it moves and you know how: jobs/<id>/lens.json of a motion_follow of the same film, or a file of the same "
                                       "form, a list with one row per frame: {frame, eye [x, y, z], look [x, y, z], roll, fov}. 30 rows per second counted like the readings, metres, Y up, "
-                                      "floor at 0, fov in degrees from the top to the bottom of the picture that was read, roll as in cameras. A shot with a path keeps its place in that world."),
+                                      "floor at 0, fov in degrees from the top to the bottom of the picture that was read, roll as in cameras. After a crop look goes through the middle of the part that was read, "
+                                      "and fov is that of the part. A shot with a path keeps its place in that world."),
     proportions=dict(type="object", additionalProperties=False, properties={
         k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},
         description="The person's size against the engine's body, 1 is the same. Left out, every shot finds its own. The take always has "
@@ -264,7 +266,7 @@ def load(path):
 _PLACE = dict(type="array", minItems=3, maxItems=3, items=_number(-500, 500))
 _LENS = dict(type="array", minItems=1, maxItems=MAX_FRAMES, items=dict(
     type="object", additionalProperties=False, required=["frame", "eye", "look", "roll", "fov"], properties=dict(
-        frame=_number(0, MAX_FRAMES-1, kind="integer"), eye=_PLACE, look=_PLACE, roll=_number(-360, 360), fov=_number(1, 170))))
+        frame=_number(0, MAX_FRAMES-1, kind="integer"), eye=_PLACE, look=_PLACE, roll=_number(-360, 360), fov=_number(*WIDEST))))
 
 
 def _seen_through(path):
@@ -305,7 +307,7 @@ def given_path(name, shots):
     rows, count = read(source(name, {".json"}), "it"), shots[-1][1]
     for error in Draft202012Validator(_LENS).iter_errors(rows):                  # The first one, by the order of the rows.
         where = list(error.absolute_path)
-        raise ValueError(say((f"row {where[0]} is not right"+(f" at {where[1]}" if len(where) > 1 else "")) if where else "it is no list of rows"))
+        raise ValueError(say((f"row {where[0]} is not right"+(f" at {where[1]}" if len(where) > 1 else "")+(", which is in degrees, {} to {}".format(*WIDEST) if where[1:] == ["fov"] else "")) if where else "it is no list of rows"))
     frames = np.array([row["frame"] for row in rows])
     # As fine as lens.json is written, so that the path that comes out is the one that went in.
     values = np.array([[*np.round(row["eye"], 5), *np.round(row["look"], 5), round(row["roll"], 4), round(row["fov"], 4)] for row in rows], float)
@@ -356,6 +358,29 @@ def given_path(name, shots):
         else:
             paths[k] = mine.copy()
     return paths, without
+
+
+def same_part(name, readings, digest):
+    """Whether a camera path belongs to the part of the picture that was read, as a sentence if nobody can tell. The angle of view and the middle of the picture
+    are those of that part: with the path of another one the person stands aside, and every row of the report is content. digest: of the readings."""
+    from plugin import source
+    size, drawn = readings["size"], None
+    if name.split("/")[-1] == "lens.json":
+        try:
+            beside = source(name[:-len("lens.json")]+"drawn.npz", {".npz"})
+        except FileNotFoundError:
+            beside = None
+        if beside is not None:
+            say = lambda text: f"cameraPath cannot be used, the drawn.npz beside it is damaged: {text}"  # noqa: E731
+            drawn = _opened(beside, say)
+            _require({"size", "readings"} <= drawn.keys(), say("size or readings are missing"))
+            wide, high = _numbers(drawn, "size", (2,), say).tolist()
+            _require((wide, high) == tuple(size), f"cameraPath belongs to a picture of {wide:.0f} x {high:.0f} pixels, and these readings to one of {size[0]:.0f} x {size[1]:.0f}. A camera path "
+                     "holds for the part of the picture that was read. Read the film with the same --crop as there, or give a path for this part")
+    if not readings["picture"] or tuple(readings["picture"]) == tuple(size) or drawn is not None and str(drawn["readings"]) == digest:
+        return ""
+    return ("These readings are only a part of the picture, {:.0f} x {:.0f} pixels from x {:.0f}, y {:.0f} on, and nothing tells whether cameraPath means the same part. It has to: look goes through the "
+            "middle of that part, and fov from its top to its bottom. With the path of the whole picture the person stands in a wrong place. ".format(*size, *readings["corner"]))
 
 
 def about(notes, start, end):
@@ -480,7 +505,7 @@ def load_answers(path, digest, shots):
         _require(good, say(f"facts or asked of shot {k} are damaged"))
         path = None if np.isnan(paths[at:at+end-start]).all() else paths[at:at+end-start]
         _require(("cameraPath" in before) == (path is not None) and (path is None or not np.isnan(path).any() and np.abs(path).max() <= 500 and not _seen_through(path)
-                                                                    and (path[:, 7] >= 1).all() and (path[:, 7] <= 170).all() and path_digest(path) == before["cameraPath"]),
+                                                                    and (path[:, 7] >= WIDEST[0]).all() and (path[:, 7] <= WIDEST[1]).all() and path_digest(path) == before["cameraPath"]),
                  say(f"path of shot {k} is damaged"))
         row = {key: values[key][at:at+end-start] for key in ("p", "root", "q", "contact", "grip")}
         at += end-start
@@ -1218,6 +1243,7 @@ def follow(job, args, progress):
         _require(all(k < len(edges) for k in numbers), f"{name}: the readings have the shots 0 to {len(edges)-1}")
     draft = args.get("effort", "final") == "draft"
     paths, without = given_path(args["cameraPath"], edges) if "cameraPath" in args else ({}, {})
+    part = same_part(args["cameraPath"], readings, digest) if "cameraPath" in args else ""
     for row in args.get("cameras", ()) if paths else ():
         _require(row["shot"] not in paths if "shot" in row else without, f"cameraPath gives the whole camera of {'shot '+str(row['shot']) if 'shot' in row else 'every shot'}, and "
                  "cameras gives values for it too. Leave one of them out")
@@ -1232,6 +1258,8 @@ def follow(job, args, progress):
     # What is taken over stays what it was asked for, and is told apart from what is asked now.
     left_over = [k for k in new if k not in todo]
     asked = {k: asked[k] if k in todo else before[k] for k in sorted({*todo, *answers})}
+    # Nothing else would tell: these shots are fitted with one still camera, minutes long, and look like an answer to the same question.
+    forgotten = [k for k in todo if "cameraPath" in before.get(k, {}) and "cameraPath" not in asked[k]]
     # An answer that stands in the world of another camera is no start for this one.
     goes_on = {k for k in answers if asked[k].get("cameraPath") == before[k].get("cameraPath")}
     shots = {k: cut_out(readings, k, row["notes"], paths.get(k) if k in todo else answers[k].path) for k, row in asked.items()}
@@ -1288,7 +1316,9 @@ def follow(job, args, progress):
     evidence_row = evidence(values, sk, ground=0., contact_source="fitted_to_video")
     return dict(skeleton=sk.name, joints=77, fps=FPS, frames=len(places), clips=[], seams=[], inputs=["video"], unreal=False,
                 metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=shown, lookCount=len(look)+len(newer), **extra,
-                note=(short+" " if short else "")+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
+                note=(short+" " if short else "")+(f"The shots {forgotten} had a camera path in previous, and this request has no cameraPath: they were fitted anew with one camera that stands. If "
+                      "that was not meant, send the request again with previous as it was and with cameraPath. " if forgotten else "")
+                + part+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
                       "drafts. Name them in shots, or leave shots out. " if left_over else "")
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "
@@ -1296,6 +1326,7 @@ def follow(job, args, progress):
                 + (f"The shots {placed} have the camera of cameraPath and stand where it puts them: no cut moves or turns them. " if placed else "")
                 + "The notes of a row are possible answers, take the one that the picture shows; those about legs outside the picture belong together. Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
                      else ", which is not the take's own count because shots were left out. takeStart says where a shot begins in motion.npz.")
-                + " Look at those pictures, add notes and fit again with previous=jobs/<id>/solution.npz. All rows are in follow.json. "
+                + " Look at those pictures, add notes and fit again with previous=jobs/<id>/solution.npz"
+                + (f" and {'cameraPath='+args['cameraPath'] if 'cameraPath' in args else 'the cameraPath of the earlier request'}" if placed else "")+". All rows are in follow.json. "
                 + motion_film.looking(args, job, shown[0]["frame"] if shown else 0)
                 + (f" The film is read already: from now on give source=jobs/{job.name}/{motion_film.NAME} instead of it, without read." if film else ""))
