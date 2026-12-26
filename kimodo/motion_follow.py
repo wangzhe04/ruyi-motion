@@ -333,7 +333,7 @@ def path_file(name):
                 raise ValueError(say("the follow.json beside it is damaged")) from None
             # Nothing in the file itself says which engine wrote it. The report has this part since 2.3.
             _require(not old, "cameraPath cannot be used: this lens.json was written by an engine before 2.3, and in it the camera turns only half as far as in the film. Send that "
-                     "motion_follow again as it was, with previous=jobs/<its id>/solution.npz: nothing is fitted again, the files are only written anew. Then give the lens.json of the new job")
+                     "motion_follow again with previous=jobs/<its id>/solution.npz and without shots: nothing is fitted again, the files are only written anew. Then give the lens.json of the new job")
             _require(np.array_equal(frames, np.arange(ends[-1])), say(f"it has {len(frames)} rows and the follow.json beside it tells of {ends[-1]} frames"))
     return frames, values, parts
 

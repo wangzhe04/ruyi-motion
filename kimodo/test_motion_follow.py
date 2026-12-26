@@ -1380,7 +1380,7 @@ class GivenPathTests(unittest.TestCase):
         report = json.loads((done.job/"follow.json").read_text("utf8"))
         self.write("jobs/"+"d"*32+"/lens.json", done.lens)
         self.write("jobs/"+"d"*32+"/follow.json", {key: value for key, value in report.items() if key != "film"})
-        with self.assertRaisesRegex(ValueError, "written by an engine before 2.3, and in it the camera turns only half as far.*previous=jobs/<its id>/solution.npz: nothing is fitted again"):
+        with self.assertRaisesRegex(ValueError, "written by an engine before 2.3, and in it the camera turns only half as far.*previous=jobs/<its id>/solution.npz and without shots: nothing is fitted again"):
             self.run_it(cameraPath="jobs/"+"d"*32+"/lens.json")
         # Sent again with previous, the job writes both files anew without a fit.
         plain = self.run_it(effort="draft")
