@@ -1470,28 +1470,39 @@ class GivenPathTests(unittest.TestCase):
 
 
 class PathFitTests(unittest.TestCase):
-    """Real fits with a path, minutes each."""
+    """Real fits with a path, about a minute each."""
 
-    def solved(self, film, path=None, known=None):
+    def shot(self, film, path=None):
         with tempfile.TemporaryDirectory() as tmp:
-            shot = follow.cut_out(follow.load(film.save(Path(tmp)/"readings.npz")), 0, (), path)
-        return solver.solve(shot, known or {}, starts=1, effort=follow.DRAFT)[1]
+            return follow.cut_out(follow.load(film.save(Path(tmp)/"readings.npz")), 0, (), path)
+
+    def solved(self, shot, known=None):
+        return pose_tracks(*follow.joint_turns(solver.solve(shot, known or {}, starts=1, effort=follow.DRAFT)[1]), SK, 30)["posed_joints"]
 
     def test_a_camera_that_stands_gives_the_same_as_a_path(self):
-        film = Film(*step(27), outline=False)
-        one, other = self.solved(film, None, CAMERA), self.solved(film, standing(27))
-        places = [follow.joint_turns(answer) for answer in (one, other)]
-        a, b = (pose_tracks(*place, SK, 30)["posed_joints"] for place in places)
-        # Both cameras stand at the same place of the world, so the person does too. The first fit starts from the distance that was given, the second one has to
-        # find it from the size in the picture.
-        self.assertLess(np.linalg.norm(a-b, axis=-1).max(), .001)
+        """From one start. A fit is not repeatable to the millimetre: a start that was moved by a hundredth of one gave 2.6 mm in the mean of all joints and 35 at
+        the worst place. With a path they were 1.5 and 8. That both count the same in one pose is in PathTests."""
+        film, real = Film(*step(27), outline=False, tilted=True), solver.Fit._start
+        one, other = self.shot(film), self.shot(film, standing(27))
+        begun = solver.Fit(one, *solver.camera_start(one, CAMERA))
 
-    def test_a_camera_that_goes_and_turns_is_hardly_worse_than_one_that_stands(self):
+        def start(fit, camera):
+            real(fit, camera)
+            for key in ("p", "root", "q"):
+                setattr(fit, key, getattr(begun, key).clone())
+        there = self.solved(one, CAMERA)
+        with patch.object(solver.Fit, "_start", start):
+            here = self.solved(other)
+        self.assertLess(np.linalg.norm(here-there, axis=-1).mean(), .005)
+
+    def test_a_path_is_hardly_worse_than_a_camera_that_stands(self):
+        """Each from a start of its own: with a path the distance has to be found from the size in the picture. One film alone says little: over six kinds of noise
+        the camera that goes was 1.05 to 1.21 times as far off as the one that stands, and 1.15 in the mean."""
         motion, off = step(27), {}
-        for name, path in (("stands", standing(27)), ("goes", going(27))):
-            film = Film(*motion, path, outline=False)
-            body = pose_tracks(*follow.joint_turns(self.solved(film, path)), SK, 30)["posed_joints"]
-            off[name] = np.linalg.norm(body-film.tracks["posed_joints"], axis=-1)[:, [NAMES.index(name) for name in JOINTS]].mean()
+        for name, path, known in (("one camera", None, CAMERA), ("stands", standing(27), None), ("goes", going(27), None)):
+            films = [Film(*motion, CAMERA if path is None else path, outline=False, tilted=True, seed=seed) for seed in (3, 4, 5)]
+            off[name] = np.mean([np.linalg.norm(self.solved(self.shot(film, path), known)-film.tracks["posed_joints"], axis=-1)[:, [NAMES.index(name) for name in JOINTS]].mean() for film in films])
+        self.assertLess(off["stands"], 1.2*off["one camera"], off)
         self.assertLess(off["goes"], 1.2*off["stands"], off)
 
 
