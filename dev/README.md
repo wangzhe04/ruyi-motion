@@ -33,6 +33,7 @@ Run scripts with `-B` so that no `__pycache__` appears beside an engine.
 | `film-studies/lens_turn.py` | how much of a camera's motion reaches `lens.json` | `python -I -B lens_turn.py <engine>` | engine Python |
 | `film-studies/pair.py` | two people of one film with one camera | `python -I -B pair.py <engine>` | engine Python |
 | `film-studies/pictures.py` | draws films of a room and runs steadying on them | `python -I -B pictures.py <engine>` | engine Python |
+| `film-studies/room.py` | two people of one film in one room, through the worker | `python ../dev/film-studies/room.py <empty folder> [draft\|final] [tall]` in `kimodo` | engine Python; ten minutes |
 | `film-studies/seam.py` | joining the parts of one long take | `python -I -B seam.py <engine>` | engine Python |
 | `film-studies/whose.py` | does a reading jump onto somebody else | `python -I -B whose.py <engine> [motion.npz...]` | engine Python |
 | `fixtures/findings-rows.json` | real lists of findings (see its `note`); kept byte for byte | | |
