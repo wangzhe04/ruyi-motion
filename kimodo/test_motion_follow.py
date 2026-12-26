@@ -1133,6 +1133,8 @@ class PathTests(unittest.TestCase):
                 shot.roll = roll
                 start, spread = solver.camera_start(shot, dict(roll=roll))
                 self.assertEqual((start[2], spread[2]), (roll, 0.))
+                # Given in an earlier round and not named now, it may move a little, and every start begins there.
+                self.assertEqual([row[2] for row in solver.camera_start(shot, {})], [roll, 1.5])
                 self.assertLess(abs(start[1]+20), 8, roll)
                 self.assertLess(max(abs(start[3]-2.3), abs(start[4]-CAMERA["distance"])), .55, (roll, start))
                 # The report looks at the answer with all of the camera loose, and has to read the pictures as the fit did.

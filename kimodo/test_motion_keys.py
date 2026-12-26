@@ -419,6 +419,18 @@ class GeometryTests(KeyTests):
             passing.append(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1].astype(float))[key-1:key+1].mean())
         self.assertLess(abs(passing[0]-passing[1]), 2, passing)
 
+    def test_every_lowered_take_off_can_be_told(self):
+        """Two hops from where the body stands free, and a third one that a far foot lowers."""
+        near, far = dict(position=[.1, 0, 0]), dict(position=[.1, 0, .4])
+        right = lambda z: dict(position=[-.1, 0, z])  # noqa: E731
+        poses = [dict(frame=f, leftFoot=near, rightFoot=right(0), pelvis=dict(position=[0, .9, 0])) for f in (0, 10, 20, 30, 40)]
+        poses += [dict(frame=48, leftFoot=far, rightFoot=right(0), pelvis=dict(position=[0, .97, 0])), dict(frame=60, leftFoot=far, rightFoot=right(0), pelvis=dict(position=[0, .97, 0]))]
+        poses += [dict(frame=74, leftFoot=dict(position=[.1, 0, .3]), rightFoot=right(.3), pelvis=dict(position=[0, .9, .3]))]
+        result = self.author(frames=80, layers=dict(alive=0), contacts=[dict(joint="left-foot", startFrame=48, endFrame=60)], poses=poses,
+                             ballistic=[dict(startFrame=a, endFrame=a+6) for a in (12, 32, 61)])[0]
+        told = [text for text in result["keys"]["warnings"] if "The pelvis was lowered" in text]
+        self.assertTrue(told and "At the take-off at frame 61" in told[0], result["keys"]["warnings"])
+
     def test_a_foot_stays_upright_beyond_a_whole_turn(self):
         """It lay upside down there."""
         self.turning_kicks("a turn and a half", "a turn and a half, up", "a whole turn from a steep foot")

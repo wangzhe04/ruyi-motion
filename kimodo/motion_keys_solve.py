@@ -3701,7 +3701,7 @@ def report(args, values, sk, trace):
                              stands+", or lower the pelvis key." if stands else
                              "Let it step earlier, shorten the step or lower the pelvis key.")
                          + "".join(f" At the take-off at frame {row['startFrame']} it is still {lowered[row['startFrame']]:.2f} m lower, so hands reach less high in that flight."
-                                   for row in args.get("ballistic", ())[:2] if lowered[row["startFrame"]] > .01)))
+                                   for row in [row for row in args.get("ballistic", ()) if lowered[row["startFrame"]] > .01][:2])))
     stepped = trace["stepped"]*size
     if stepped.max(initial=0.) > EASY*size:
         peak = int(stepped.argmax())

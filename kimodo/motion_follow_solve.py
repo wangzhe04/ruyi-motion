@@ -1512,7 +1512,7 @@ def camera_start(shot, known, higher=0.):
     # Where only a note knows the legs, the trunk alone tells what is upright.
     line = hint[:, [11, 12]].mean(1)-np.where(stands[:, [27, 28]].any(1)[:, None], hint[:, [23, 24]].mean(1), hint[:, [27, 28]].mean(1))
     upright = float(np.median(np.degrees(np.arctan2(line[:, 2], -line[:, 1]))))
-    focal, roll = known.get("focalPixels", .85*long), known.get("roll", 0.)
+    focal, roll = known.get("focalPixels", .85*long), known.get("roll", shot.roll or 0.)
     pitch = known.get("pitch", float(np.clip(upright+higher, -45, 50)))
     if stands.any():
         hint = filled(read[..., 4:7], shot.at, stands, pitch)
