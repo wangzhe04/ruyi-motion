@@ -871,6 +871,20 @@ class GeometryTests(KeyTests):
         half = self.author(frames=40, contacts=standing, poses=[*poses(space="pelvis", position=[-.12, -.55, .2])[:1], *poses(position=[-.1, 0, 0])[1:]])
         self.assertLess(max(row["errorMetres"] for row in half[0]["keys"]["targets"]), .02)
 
+    def test_a_foot_of_the_body_goes_over_to_steps_and_to_a_contact_calmly(self):
+        """The standing leg lowers the body meanwhile. The foot that is written from the body goes with it, and then stands by itself."""
+        there, foot = dict(position=[.1, 0, .4]), NAMES.index("RightFoot")
+        stand = dict(joint="left-foot", startFrame=0, endFrame=21)
+        for hangs in (dict(space="pelvis", position=[-.12, -.75, .05]), dict(space="chest", position=[-.12, -1.15, .05])):
+            begun = [dict(frame=0, leftFoot=there, rightFoot=hangs), dict(frame=20, leftFoot=there, rightFoot=hangs)]
+            for name, contacts, poses in (("steps", [stand], [begun[0], dict(begun[1], move="walk"), dict(frame=59, pelvis=dict(position=[0, .95, 1.5]))]),
+                                          ("a contact", [stand, dict(joint="right-foot", startFrame=30, endFrame=60)], [*begun, dict(frame=30, rightFoot=dict(position=[-.1, 0, 0])), dict(frame=59)])):
+                _, _, tracks = self.author(frames=60, contacts=contacts, poses=poses)
+                way = np.linalg.norm(np.diff(tracks["posed_joints"][:, foot], axis=0), axis=1)
+                with self.subTest(space=hangs["space"], then=name):
+                    self.assertLess(way[:32].max(), .05)
+                    self.assertLess(np.abs(np.diff(way[:32])).max(), .025)
+
     def test_a_lowered_body_takes_off_from_where_it_is(self):
         """A standing foot that is too far away lowers the body. At the take-off it sprang back up within one frame, by 10 cm, and took both feet along."""
         there, ahead = dict(position=[.1, 0, .4]), dict(position=[0, .95, .5])

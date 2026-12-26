@@ -1027,6 +1027,62 @@ class PathTests(unittest.TestCase):
         self.assertEqual(*texts)
         self.assertTrue(texts[0])
 
+    def hands(self, film, camera):
+        """What a reader of hands says about open hands that hang on these wrists."""
+        rows = np.full((len(film.frames), 2, 21, 4), np.nan)
+        for side, name in enumerate(("LeftHand", "RightHand")):
+            at, turn = (torch.tensor(film.tracks[key][film.frames, NAMES.index(name)], dtype=torch.float32) for key in ("posed_joints", "global_rot_mats"))
+            uv, z = seen_by(solver.finger_points(turn, at, solver.OPEN.repeat(len(at), 1), side).numpy().astype(float), camera)
+            rows[:, side] = np.concatenate([uv, (z-z[:, :1])[..., None]*300, np.full((*z.shape, 1), .9)], -1)
+        return rows
+
+    def test_hands_and_arms_that_jump_are_the_same_with_a_path(self):
+        camera = dict(CAMERA, pitch=-20., roll=20., height=2.4)
+        film = Film(*self.motion, camera, tilted=True, outline=False)
+        film.more["hands"] = self.hands(film, camera)
+        one, other = self.fit(self.shot(film), camera), self.fit(self.shot(film, standing(self.n, camera)))
+        for key in ("p", "root", "q"):
+            setattr(other, key, getattr(one, key).clone())
+        np.testing.assert_array_equal(one.hands_seen, other.hands_seen)
+        self.assertTrue(one.hands_seen.any(0).all())
+        np.testing.assert_allclose(other.palm, one.palm, atol=1e-3)
+        fingers = [solver.Hands(fit) for fit in (one, other)]
+        for hand in fingers:
+            hand.search(16)
+        np.testing.assert_allclose(other.q, one.q, atol=.2)
+        np.testing.assert_allclose(fingers[1].grip, fingers[0].grip, atol=.02)
+        other.q = one.q.clone()
+        # Two answers of one picture, and an arm that goes to the camera and back.
+        for fit in (one, other):
+            fit.apart = copy.copy(fit)
+            fit.apart.q = fit.q.clone()
+            fit.apart.q[2:8, solver.column("armForward", 0)] += 60
+        rows = [solver.doubts(fit, fit.apart) for fit in (one, other)]
+        self.assertEqual([[(row["limb"], row["startFrame"], row["endFrame"]) for row in found] for found in rows], [[(0, 2, 8)]]*2)
+        np.testing.assert_allclose(rows[1][0]["here"]+rows[1][0]["there"], rows[0][0]["here"]+rows[0][0]["there"], atol=.011)
+        for fit in (one, other):
+            fit.q[5:7, solver.column("armForward", 0)] += 70
+            fit.bridge()
+        self.assertEqual([[(row["limb"], row["startFrame"], row["endFrame"], row["kept"]) for row in fit.moves] for fit in (one, other)][0],
+                         [(row["limb"], row["startFrame"], row["endFrame"], row["kept"]) for row in other.moves])
+        self.assertTrue(one.moves)
+        np.testing.assert_allclose(other.q, one.q, atol=.01)
+
+    def test_hands_do_not_care_where_the_world_begins(self):
+        path = going(self.n)
+        film, spin, shift = Film(*self.motion, path, outline=False), rotation(130.), np.array([5., 0, -3])
+        film.more["hands"], away, got = self.hands(film, path), path.copy(), []
+        away[:, :3], away[:, 3:6] = path[:, :3]@spin.T+shift, path[:, 3:6]@spin.T+shift
+        here, there = (self.fit(self.shot(film, row)) for row in (path, away))
+        there.q = here.q.clone()
+        for fit in (here, there):
+            hand = solver.Hands(fit)
+            hand.search(16)
+            got.append((fit.q.clone(), hand.grip.clone()))
+        np.testing.assert_allclose(got[1][0], got[0][0], atol=.3)
+        np.testing.assert_allclose(got[1][1], got[0][1], atol=.03)
+        self.assertLess(float((got[0][1]-solver.OPEN).abs().median()), .25)
+
     def test_where_the_world_begins_and_which_way_it_faces_changes_nothing(self):
         path = going(self.n)
         film, spin, shift = Film(*self.motion, path), rotation(130.), np.array([5., 0, -3])
