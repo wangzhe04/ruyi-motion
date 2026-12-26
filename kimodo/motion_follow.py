@@ -379,6 +379,13 @@ def view_of(readings, path=None):
     return np.array([x+corner[0], y+corner[1], high])
 
 
+def views_of(readings, answers):
+    """What the cameras of lens.json mean, for drawn.npz: somebody else of the same film may be copied into this room. Nothing if the readings do not know the
+    whole picture."""
+    import numpy as np
+    return {"picture": np.array(readings["picture"]), "views": np.stack([view_of(readings, answers[k].path) for k in sorted(answers)])} if readings["picture"] else {}
+
+
 def seen_from(name, readings, digest):
     """Which part of the picture a camera path was made for: the middle of the picture and the angle of view are those of that part. With the path of another
     one the person would stand aside, and every row of the report would be content. Gives a sentence for people, and for each shot of the file the middle of its
@@ -1348,9 +1355,7 @@ def follow(job, args, progress):
         more, told = film_rows(shots[k], answers[k].camera)
         films.append(told)
         newer += more
-    # What the cameras of lens.json mean, for somebody else of the same film who is copied into this room.
-    whole = dict(picture=np.array(readings["picture"]), views=np.stack([view_of(readings, answers[k].path) for k in sorted(answers)])) if readings["picture"] else {}
-    np.savez_compressed(job/"drawn.npz", schema=DRAWN, readings=digest, size=np.array(readings["size"]), **whole,
+    np.savez_compressed(job/"drawn.npz", schema=DRAWN, readings=digest, size=np.array(readings["size"]), **views_of(readings, answers),
                         **{key: np.concatenate([row[key] for row in places_seen]).astype(np.float32) for key in places_seen[0]})
     newer += end_rows(edges, short)
     motion_film.reworded(args["source"], (*look, *newer))
