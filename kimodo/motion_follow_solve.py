@@ -457,7 +457,9 @@ class Rooms:
     """A camera of its own for every moment, given in the world. Each camera has a room: there it stands at x = 0 and z = 0 and looks along -Z. Whatever
     asks what is nearer to the camera, or what the picture shows, asks in that room. Whatever goes by time, the floor or the body stays in the world.
 
-    path: frames x 8, eye, look, roll and the angle of view from top to bottom, as lens.json has them. at: the moments, in frames, may lie between two.
+    path: frames x 8, eye, look, roll and the angle of view from top to bottom, as lens.json has them. Where it was made for another part of the picture than
+    the one that was read, three more columns say so: the middle of that part, in pixels of this one, and its height. at: the moments, in frames, may lie
+    between two.
     """
 
     def __init__(self, path, at, size):
@@ -465,10 +467,10 @@ class Rooms:
         ahead = path[:, 3:6]-path[:, :3]
         ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
         yaw = np.unwrap(np.degrees(np.arctan2(-ahead[:, 0], -ahead[:, 2])), period=360)
-        rows = np.stack([size[1]/2/np.tan(path[:, 7]/2*RAD), np.degrees(np.arcsin(ahead[:, 1])), np.unwrap(path[:, 6], period=360), path[:, 1],
+        *self.middle, high = path[0, 8:].tolist() or (size[0]/2, size[1]/2, size[1])
+        rows = np.stack([high/2/np.tan(path[:, 7]/2*RAD), np.degrees(np.arcsin(ahead[:, 1])), np.unwrap(path[:, 6], period=360), path[:, 1],
                          np.zeros(len(path)), yaw, path[:, 0], path[:, 2]], 1)
         rows = np.stack([np.interp(at, np.arange(len(path)), v) for v in rows.T], 1)
-        self.middle = size[0]/2, size[1]/2
         self.values, self.yaw = rows[:, :5], rows[:, 5].astype(np.float32)       # The five numbers of a camera, and degrees from -Z to the left.
         self.camera, a = tensor(self.values.T)[..., None], rows[:, 5]*RAD        # As project and away take it: 5 x moments x 1.
         c, s, zero = np.cos(a), np.sin(a), np.zeros(len(a))
@@ -586,7 +588,8 @@ class Fit:
         if shot.path is not None:
             self.rooms, self.frame_rooms = (Rooms(shot.path, at, shot.size) for at in (shot.at, np.arange(self.n)))
             self.yaw, self.frame_yaw = self.rooms.yaw, self.frame_rooms.yaw
-            self.camera = self.camera0 = self.rooms.camera
+            self.camera, self.middle = self.rooms.camera, self.rooms.middle
+            self.camera0 = self.camera
             self.spread = torch.zeros(len(CAMERA))
         self.loose = self.spread > 0
         self.size = self.size0 = torch.ones(len(PROPORTIONS)) if size is None else tensor(size)
@@ -914,7 +917,7 @@ class Fit:
         """Nothing of the body is outside of its outline."""
         u = project(self.own(self.picked(INNER(xyz))), camera, self.middle)
         raw = torch.cat([u, torch.ones_like(u[..., :1])], -1)@self.unsteady.transpose(1, 2)
-        grid = torch.stack([raw[..., k]/raw[..., 2]/self.middle[k]-1 for k in (0, 1)], -1)
+        grid = torch.stack([raw[..., k]/raw[..., 2]/(self.shot.size[k]/2)-1 for k in (0, 1)], -1)
         off = torch.nn.functional.grid_sample(self.outline, grid[:, :, None].clamp(-1, 1), align_corners=False)[:, 0, :, 0]
         return soft((off*(grid.abs() < 1).all(-1)/(7.*self.scale))**2, 4.).sum()*.35
 
