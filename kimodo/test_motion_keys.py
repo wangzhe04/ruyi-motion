@@ -325,6 +325,116 @@ class GeometryTests(KeyTests):
         self.assertLess(turns["moved"][0].max(), max(turns["as it is"][0].max(), 25.)+10.)
         np.testing.assert_allclose(turns["moved"][1], turns["as it is"][1], atol=1e-3)            # Nobody mentions the other foot.
 
+    def test_a_foot_goes_back_to_a_clip_that_spins_round_one_side(self):
+        """The clip turns more than half round while an edit fades in or out. The short way changed sides then, and in a sample clip the foot flipped by 156
+        degrees in a frame. Followed from the clip and not from the key it would go the long way round."""
+        r, p = np.tile(solver.preset("stand")["joints"], (60, 1, 1, 1)), np.tile([0., .95, 0.], (60, 1))
+        for way in (1, -1):
+            r[:, 0] = solver.body(way*24.*np.arange(60))
+            np.savez(self.home/"inbox/spin.npz", local_rot_mats=r.astype(np.float32), root_positions=p.astype(np.float32))
+            _, _, tracks = self.author(base=dict(source="inbox/spin.npz"), layers=dict(alive=0), poses=[
+                dict(frame=20, rightFoot=dict(position=[-.1, .1, .1], yawDegrees=way*480))])
+            foot = SK.bone_order_names.index("RightFoot")
+            self.assertLess(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1]).max(), 60., way)          # 78 before, and 24 in the clip
+        # A long fade, in which the clip goes on beyond a whole turn.
+        _, _, tracks = self.author(base=dict(source="inbox/spin.npz", blendFrames=20), layers=dict(alive=0), poses=[dict(frame=30, rightFoot=dict(position=[-.1, .1, .1], yawDegrees=-720))])
+        self.assertLess(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1]).max(), 60.)
+
+    def test_a_foot_changes_over_from_a_body_that_turns_round_one_side(self):
+        """A turning kick: the foot is written from the body, and on the floor again after more than half a turn. It flipped by up to 163 degrees in a frame."""
+        foot = SK.bone_order_names.index("RightFoot")
+        for space, low, turns in (("pelvis", -.6, (200, -250)), ("chest", -1., (200,))):
+            for turn in turns:
+                a, away = np.radians(turn), dict(space=space, position=[-.12, low, .25], pitchDegrees=20)
+                floor = dict(position=[-.1*np.cos(a), 0, .1*np.sin(a)], yawDegrees=turn)
+                for name, first, last in (("to the floor", away, floor), ("from the floor", dict(position=[-.1, 0, 0], yawDegrees=0), away)):
+                    _, _, tracks = self.author(frames=60, layers=dict(alive=0), poses=[
+                        dict(frame=10, pelvis=dict(position=[0, .92, 0], yawDegrees=0), rightFoot=first),
+                        dict(frame=40, pelvis=dict(position=[0, .92, 0], yawDegrees=turn), rightFoot=last)])
+                    with self.subTest(space=space, turn=turn, way=name):
+                        self.assertLess(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1]).max(), 35.)
+
+    def turning_kicks(self, *names):
+        foot, up = SK.bone_order_names.index("RightFoot"), lambda turn: dict(position=[0, .92, 0], yawDegrees=turn)  # noqa: E731
+        kick = lambda pitch=20: dict(space="pelvis", position=[-.12, -.6, .25], pitchDegrees=pitch)  # noqa: E731
+        down = lambda turn, **more: dict(position=[-.1*np.cos(np.radians(turn)), 0, .1*np.sin(np.radians(turn))], yawDegrees=turn, **more)  # noqa: E731
+        board = lambda *keys: [dict(name="board", keys=[dict(frame=f, position=[0, 0, 0], degrees=a) for f, a in keys])]  # noqa: E731
+        spin, held = 8*np.arange(90.), dict(position=[-.1*np.cos(np.radians(200)), .1, .1*np.sin(np.radians(200))], yawDegrees=200)
+        cases = {
+            "the body turns after the foot is down": (0, 20, 8, dict(frames=60, poses=[
+                dict(frame=0, pelvis=up(0), rightFoot=kick()), dict(frame=20, pelvis=up(0), rightFoot=down(0)), dict(frame=59, pelvis=up(250))])),
+            "a clip that turns before the fade": (25, 55, 16, dict(base=dict(source="inbox/spin.npz", blendFrames=30), poses=[dict(frame=25, rightFoot=held)])),
+            "a board that sways": (10, 40, 15, dict(frames=60, objects=board((0, 0), (59, 1)), poses=[
+                dict(frame=10, pelvis=up(0), rightFoot=kick()), dict(frame=40, pelvis=up(200), rightFoot=down(200, space="board"))])),
+            "a board that turns later": (10, 40, 15, dict(frames=60, objects=board((0, 0), (42, 0), (59, 30)), poses=[
+                dict(frame=10, pelvis=up(0), rightFoot=kick()), dict(frame=40, pelvis=up(200), rightFoot=down(200, space="board"))])),
+            "a turn and a half": (10, 40, 40, dict(frames=60, poses=[dict(frame=10, pelvis=up(0), rightFoot=kick()), dict(frame=40, pelvis=up(540), rightFoot=down(540))])),
+            "a turn and a half, up": (10, 40, 40, dict(frames=60, poses=[dict(frame=10, pelvis=up(0), rightFoot=down(0)), dict(frame=40, pelvis=up(540), rightFoot=kick())])),
+            "a whole turn from a steep foot": (10, 40, 28, dict(frames=60, poses=[dict(frame=10, pelvis=up(0), rightFoot=kick(45)), dict(frame=40, pelvis=up(360), rightFoot=down(360))]))}
+        cases["a board that rocks"] = (10, 40, 22, dict(frames=60, objects=board(*((f, float(20*np.sin(np.pi*(f-10)/5))) for f in range(0, 60, 2))), poses=[
+            dict(frame=10, pelvis=up(0), rightFoot=kick()), dict(frame=40, pelvis=up(200), rightFoot=down(200, space="board"))]))
+        r, p = np.tile(solver.preset("stand")["joints"], (90, 1, 1, 1)), np.tile([0., .95, 0.], (90, 1))
+        r[:, 0] = solver.body(spin)
+        np.savez(self.home/"inbox/spin.npz", local_rot_mats=r.astype(np.float32), root_positions=p.astype(np.float32))
+        for name in names:
+            a, b, most, request = cases[name]
+            turned = self.author(layers=dict(alive=0), **request)[2]["global_rot_mats"].astype(float)
+            way = [np.degrees(np.unwrap(np.arctan2(turned[:, j, 0, 2], turned[:, j, 2, 2]))) for j in (0, foot)]
+            pelvis, own = (row[b]-row[a] for row in way)
+            tilt = np.degrees(np.arccos(np.clip(turned[a:b+1, foot, 1, 1], -1, 1)))
+            with self.subTest(name):
+                self.assertLess(abs(own-pelvis), 10, (own, pelvis))
+                self.assertLess(rotation_steps(turned[a:b+1, foot]).max(), most)
+                self.assertLess(tilt.max(), max(tilt[0], tilt[-1])+15)
+
+    def test_a_foot_turns_only_while_the_body_does(self):
+        """One spun once more in a stretch where nobody turned, because the clip or the body turned before or after it."""
+        self.turning_kicks("the body turns after the foot is down", "a clip that turns before the fade")
+
+    def test_a_foot_goes_with_the_body_whatever_it_steps_on(self):
+        """It went against the body because the board under it moved by a degree."""
+        self.turning_kicks("a board that sways", "a board that turns later", "a board that rocks")
+
+    def test_a_foot_passes_a_key_between_two_turns_calmly(self):
+        """Round first and then over the head: the speed of the one went on as a speed of the other, 25 degrees a frame."""
+        foot, high = SK.bone_order_names.index("RightFoot"), lambda f, **more: dict(frame=f, support=[], pelvis=dict(position=[0, 1.6, 0], **more))  # noqa: E731
+        there = np.radians(250)
+        for pitch in (360, -360):
+            _, _, tracks = self.author(frames=60, layers=dict(alive=0), poses=[
+                dict(high(10, yawDegrees=0, pitchDegrees=0), rightFoot=dict(position=[-.1, .7, 0], yawDegrees=0)),
+                dict(high(30, yawDegrees=250, pitchDegrees=0), rightFoot=dict(space="pelvis", position=[-.12, -.7, .1])),
+                dict(high(50, yawDegrees=250, pitchDegrees=pitch), rightFoot=dict(position=[-.1*np.cos(there), .7, .1*np.sin(there)], yawDegrees=250))])
+            turned = tracks["global_rot_mats"][:, foot].astype(float)
+            speed = Rotation.from_matrix(turned[1:] @ turned[:-1].swapaxes(1, 2)).as_rotvec(degrees=True)
+            self.assertLess(np.linalg.norm(speed[30]-speed[29]), 12, pitch)
+
+    def test_a_foot_does_not_brake_at_a_key_half_a_turn_on(self):
+        """The body turns evenly. With the key two frames later the foot fell from 17 degrees a frame to 9 there: one side of the key was counted in another way."""
+        foot, turn, passing = SK.bone_order_names.index("RightFoot"), lambda f: 8*(f-10.), []  # noqa: E731
+        end, high = np.radians(turn(50)), lambda f: dict(frame=f, support=[], pelvis=dict(position=[0, 1.6, 0], yawDegrees=turn(f)))  # noqa: E731
+        for key in (32, 34):
+            _, _, tracks = self.author(frames=60, layers=dict(alive=0), poses=[
+                dict(high(10), rightFoot=dict(position=[-.1, .7, 0], yawDegrees=0)), dict(high(key), rightFoot=dict(space="pelvis", position=[-.12, -.7, .1])),
+                dict(high(50), rightFoot=dict(position=[-.1*np.cos(end), .7, .1*np.sin(end)], yawDegrees=turn(50)))])
+            passing.append(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1].astype(float))[key-1:key+1].mean())
+        self.assertLess(abs(passing[0]-passing[1]), 2, passing)
+
+    def test_every_lowered_take_off_can_be_told(self):
+        """Two hops from where the body stands free, and a third one that a far foot lowers."""
+        near, far = dict(position=[.1, 0, 0]), dict(position=[.1, 0, .4])
+        right = lambda z: dict(position=[-.1, 0, z])  # noqa: E731
+        poses = [dict(frame=f, leftFoot=near, rightFoot=right(0), pelvis=dict(position=[0, .9, 0])) for f in (0, 10, 20, 30, 40)]
+        poses += [dict(frame=48, leftFoot=far, rightFoot=right(0), pelvis=dict(position=[0, .97, 0])), dict(frame=60, leftFoot=far, rightFoot=right(0), pelvis=dict(position=[0, .97, 0]))]
+        poses += [dict(frame=74, leftFoot=dict(position=[.1, 0, .3]), rightFoot=right(.3), pelvis=dict(position=[0, .9, .3]))]
+        result = self.author(frames=80, layers=dict(alive=0), contacts=[dict(joint="left-foot", startFrame=48, endFrame=60)], poses=poses,
+                             ballistic=[dict(startFrame=a, endFrame=a+6) for a in (12, 32, 61)])[0]
+        told = [text for text in result["keys"]["warnings"] if "The pelvis was lowered" in text]
+        self.assertTrue(told and "At the take-off at frame 61" in told[0], result["keys"]["warnings"])
+
+    def test_a_foot_stays_upright_beyond_a_whole_turn(self):
+        """It lay upside down there."""
+        self.turning_kicks("a turn and a half", "a turn and a half, up", "a whole turn from a steep foot")
+
     def test_toes_that_the_clip_has_bent_are_not_bent_again(self):
         toe, foot = (SK.bone_order_names.index(name) for name in ("LeftToeBase", "LeftFoot"))
         up = lambda tracks, joint: np.degrees(np.arcsin(np.clip(-tracks["global_rot_mats"][:, joint, 1, 2], -1, 1)))  # noqa: E731
@@ -783,6 +893,52 @@ class GeometryTests(KeyTests):
             foot = self.author(poses=[{"frame": f, "support": [], "pelvis": dict(position=[0, 1.5, 0], pitchDegrees=pitch),
                                        "leftFoot": dict(space="pelvis", position=[.1, -.5, .3], pitchDegrees=20)} for f in (0, 4)])[2]
             np.testing.assert_allclose(foot["global_rot_mats"][2, LEG["left"][2]], solver.body(5., 20.), atol=1e-5)
+
+    def test_a_foot_in_the_space_of_the_body_goes_down_with_it(self):
+        """The engine lowers a body whose standing foot is too far away. A foot that is written from the body stayed behind by up to 8 cm."""
+        standing = [dict(joint="left-foot", startFrame=0, endFrame=40)]
+        poses = lambda **right: [dict(frame=f, leftFoot=dict(position=[.1, 0, .4]), rightFoot=dict(right)) for f in (0, 20, 39)]  # noqa: E731
+        keys = self.author(frames=40, contacts=standing, poses=poses(space="pelvis", position=[-.12, -.55, .2]))[0]["keys"]
+        self.assertGreater(keys["pelvisLoweredMetres"], .05)
+        self.assertTrue(keys["passed"], keys)
+        self.assertLess(max(row["errorMetres"] for row in keys["targets"] if row["joint"] == "right-foot"), .005)
+        # Hanging in the air it asks for nothing: a leg that would be too long does not pull the body down by itself.
+        hangs = self.author(frames=40, contacts=standing, poses=[dict(row, leftFoot=dict(position=[.1, 0, .05])) for row in poses(space="pelvis", position=[-.12, -.95, .1])])
+        self.assertLess(hangs[0]["keys"]["pelvisLoweredMetres"], .005)
+        # Between a key from the body and one on the floor it changes over without a jump.
+        half = self.author(frames=40, contacts=standing, poses=[*poses(space="pelvis", position=[-.12, -.55, .2])[:1], *poses(position=[-.1, 0, 0])[1:]])
+        self.assertLess(max(row["errorMetres"] for row in half[0]["keys"]["targets"]), .02)
+
+    def test_a_foot_of_the_body_goes_over_to_steps_and_to_a_contact_calmly(self):
+        """The standing leg lowers the body meanwhile. The foot that is written from the body goes with it, and then stands by itself."""
+        there, foot = dict(position=[.1, 0, .4]), NAMES.index("RightFoot")
+        stand = dict(joint="left-foot", startFrame=0, endFrame=21)
+        for hangs in (dict(space="pelvis", position=[-.12, -.75, .05]), dict(space="chest", position=[-.12, -1.15, .05])):
+            begun = [dict(frame=0, leftFoot=there, rightFoot=hangs), dict(frame=20, leftFoot=there, rightFoot=hangs)]
+            for name, contacts, poses in (("steps", [stand], [begun[0], dict(begun[1], move="walk"), dict(frame=59, pelvis=dict(position=[0, .95, 1.5]))]),
+                                          ("a contact", [stand, dict(joint="right-foot", startFrame=30, endFrame=60)], [*begun, dict(frame=30, rightFoot=dict(position=[-.1, 0, 0])), dict(frame=59)])):
+                _, _, tracks = self.author(frames=60, contacts=contacts, poses=poses)
+                way = np.linalg.norm(np.diff(tracks["posed_joints"][:, foot], axis=0), axis=1)
+                with self.subTest(space=hangs["space"], then=name):
+                    self.assertLess(way[:32].max(), .05)
+                    self.assertLess(np.abs(np.diff(way[:32])).max(), .025)
+
+    def test_a_lowered_body_takes_off_from_where_it_is(self):
+        """A standing foot that is too far away lowers the body. At the take-off it sprang back up within one frame, by 10 cm, and took both feet along."""
+        there, ahead = dict(position=[.1, 0, .4]), dict(position=[0, .95, .5])
+        for right in (dict(space="pelvis", position=[-.12, -.75, .05]), dict(position=[-.1, 0, 0])):
+            result, _, tracks = self.author(frames=60, contacts=[dict(joint="left-foot", startFrame=0, endFrame=21)], ballistic=[dict(startFrame=22, endFrame=34)], poses=[
+                dict(frame=0, leftFoot=there, rightFoot=right), dict(frame=20, leftFoot=there, rightFoot=right), dict(frame=28, pelvis=dict(position=[0, 1.2, .3])),
+                dict(frame=40, pelvis=ahead, leftFoot=dict(position=[.1, 0, .5]), rightFoot=dict(position=[-.1, 0, .5]))])
+            self.assertTrue(any("At the take-off at frame 22 it is still 0.08 m lower, so hands reach less high in that flight" in text for text in result["keys"]["warnings"]), result["keys"]["warnings"])
+            high = tracks["posed_joints"][:, 0, 1]
+            step = np.diff(high)
+            self.assertLess(high[21], 1.09)                                      # It is lowered, or this measures nothing.
+            self.assertLess(step.max(), .07, right)
+            # In the air gravity alone changes the speed of the mass. The hips move about it a little.
+            self.assertLess(np.abs(np.diff(step[23:32])+9.81/900).max(), .004, right)
+            for foot in ("LeftFoot", "RightFoot"):                                # 10 cm in frame 21. The landing is as fast as it was.
+                self.assertLess(np.linalg.norm(np.diff(tracks["posed_joints"][:30, NAMES.index(foot)], axis=0), axis=1).max(), .07, (right, foot))
 
     def test_a_palm_in_the_space_of_the_body_turns_with_it(self):
         for turn in (dict(pitchDegrees=180), dict(rollDegrees=180), dict(pitchDegrees=90, yawDegrees=40)):

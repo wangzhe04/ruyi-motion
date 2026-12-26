@@ -74,7 +74,8 @@
                   "cameraDegrees": { "type": ["number", "null"], "minimum": 0 },
                   "backgroundLost": { "const": true },
                   "legsOutsideSeconds": { "type": "object", "properties": { "left": { "type": "number" }, "right": { "type": "number" } } },
-                  "otherPersonFrames": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+                  "otherPersonFrames": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+                  "cameraPath": { "const": true }
                 },
                 "if": { "required": ["backgroundLost"] },
                 "then": { "properties": { "cameraDegrees": { "type": "null" } } },

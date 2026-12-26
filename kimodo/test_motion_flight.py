@@ -58,7 +58,13 @@ class BodyTests(KeyTests):
             seen = np.einsum("nji,nkj->nki", turned, tracks["posed_joints"][10:31]-tracks["root_positions"][10:31, None])
             return result, tracks, motion_flight.momentum(turned, seen)[1:-1, 0]
         result, tracks, free = drive(turn="free")
-        self.assertLess(np.ptp(free), .15*np.abs(free).mean())
+        # It was .145 up to 2.3.1, with feet that turned over by 105 degrees in one frame, and is .166 with feet that go along with the body.
+        self.assertLess(np.ptp(free), .18*np.abs(free).mean())
+        for side in ("left", "right"):
+            _, knee, ankle = solver.SIDES[side]["leg"]
+            foot, shin = tracks["global_rot_mats"][8:35, ankle].astype(float), tracks["global_rot_mats"][8:35, knee].astype(float)
+            self.assertLess(np.degrees(np.linalg.norm(solver.vector(solver.inv(foot[:-1]) @ foot[1:]), axis=1)).max(), 55)
+            self.assertLess(np.degrees(np.linalg.norm(solver.vector(solver.inv(shin) @ foot), axis=1)).max(), 60)
         self.assertLess(free.mean(), 0)
         asked, _, keyed = drive()
         self.assertGreater(np.ptp(keyed), .5*np.abs(keyed).mean())

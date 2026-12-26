@@ -221,8 +221,23 @@ def scale_of(args, file):
 
 # ---- cameras ----------------------------------------------------------------------------------------------------------
 
+def _shots(file, frames):
+    """Where the shots of a followed video begin, if somebody gave the path of its camera, or None. A lens that changes from frame to frame is no cut then."""
+    from plugin import read
+    try:
+        report = read(file)
+        if not any(row.get("cameraPath") for row in report["film"]["shots"]):
+            return None
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return None                                          # No path, or a job from before there were any.
+    starts = [row["takeStart"] for row in report["shots"]]
+    if starts[:1] != [0] or not all(type(k) is int for k in starts) or not all(a < b for a, b in zip(starts, [*starts[1:], frames])):
+        raise ValueError("Invalid follow.json")
+    return starts[1:]
+
+
 def cameras(file, frames):
-    """The film camera of a followed video, one row per shot: a cut and another lens start a new one."""
+    """The film camera of a followed video, one row per shot: a cut and another lens start a new one. With a given path the shots themselves tell it."""
     if not file.is_file():
         return []
     from plugin import read
@@ -232,8 +247,10 @@ def cameras(file, frames):
     if eye.shape != (frames, 3) or look.shape != (frames, 3) or not all(np.isfinite(v).all() for v in (eye, look, roll, fov)) or not (
             (fov > 1) & (fov < 179)).all() or np.linalg.norm(look-eye, axis=1).min() < 1e-6:
         raise ValueError("Invalid lens.json")
-    cuts = np.flatnonzero((np.linalg.norm(np.diff(eye, axis=0), axis=1) > .5) | (np.abs(np.diff(fov)) > .01))+1
-    edges = [0, *cuts.tolist(), frames]
+    cuts = _shots(file.with_name("follow.json"), frames)
+    if cuts is None:
+        cuts = (np.flatnonzero((np.linalg.norm(np.diff(eye, axis=0), axis=1) > .5) | (np.abs(np.diff(fov)) > .01))+1).tolist()
+    edges = [0, *cuts, frames]
     return [dict(name=f"film-{k+1}" if len(edges) > 2 else "film", start=a, eye=eye[a:b], look=look[a:b], roll=roll[a:b], fov=fov[a:b])
             for k, (a, b) in enumerate(zip(edges, edges[1:]))]
 

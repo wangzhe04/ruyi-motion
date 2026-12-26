@@ -798,6 +798,35 @@ def one_way(vectors, segment):
     return result
 
 
+def round_one_axis(rotations, inside=slice(None)):
+    """Rotations as an angle about the axis that they turn about most, whole turns included, and that axis. inside: the frames that say which it is."""
+    turn = Rotation.from_matrix(rotations).as_quat()
+    axis = np.linalg.eigh(turn[inside, :3].T @ turn[inside, :3])[1][:, -1]
+    return np.unwrap(2.*np.arctan2(turn[:, :3] @ axis, turn[:, 3])), axis
+
+
+def changes_sides(first, last):
+    """Whether two rotations turn away from each other by more than half a turn: the short way from one to the other changes sides in one frame then."""
+    way = vector(inv(first) @ last)
+    return bool(((np.linalg.norm(way[1:], axis=1) > np.pi/2) & ((way[1:]*way[:-1]).sum(1) < 0.)).any())
+
+
+def apart(first, last, inside):
+    """The turn from one rotation to another that both go on turning: an axis in the axes of `first`, the same one in the world, how far to turn about it as a
+    rotation vector of the world, and the rotation vector of the rest, which comes after it. inside: the frames from the one key to the other.
+
+    One rotation vector for all of it changes sides after half a turn. It cannot go on beyond a whole turn either: unless the axis is met to a hair, the
+    foot tips over there. So what the two turn against each other is counted as an angle about one axis, whole turns included, from the key whose side
+    turns less, and what else lies between them stays short."""
+    # Not how much a side moves, but how far it gets: what rocks to and fro stands still.
+    far = [np.abs(np.ptp(round_one_axis(own[inside] @ own[inside[0]].T)[0][[0, -1]])) for own in (first, last)]
+    k = inside[-1 if far[0] > far[1] else 0]
+    angle, axis = round_one_axis(first[k] @ inv(first) @ last @ last[k].T, inside)
+    angle, own, same = angle-2*np.pi*np.round(angle[k]/(2*np.pi)), first[k].T @ axis, np.zeros(len(first), int)
+    rest = vector(matrix(-angle[:, None]*own) @ inv(first) @ last)
+    return own, axis, angle[:, None]*axis, np.concatenate((one_way(rest[k::-1], same)[:0:-1], one_way(rest[k:], same)))
+
+
 def way_round(a, b):
     """The turn from one direction to another in consecutive frames, always round the same side. None where one of them has no length."""
     both = np.minimum(np.linalg.norm(a, axis=1), np.linalg.norm(b, axis=1))[:, None] > 1e-6
@@ -910,6 +939,7 @@ class Solver:
         self.wound = slice(None)                  # The frame that tells how far a forearm is turned, for frames in which nobody asks.
         self.asks = ()                            # Frames in which a key says where a palm faces.
         self.loose = {}                           # How open the request leaves each knee, over time.
+        self.owned = {}                           # How far each foot is written from the body, over time.
         # A scene with partners adds these: a pelvis that another body carries, and how a blow moves this one on top of its poses.
         self.rides, self.impulse, self.pushed = args.get("rides", ()), args.get("impulse", {}), {}
         for i, row in enumerate(args["poses"]):
@@ -1654,6 +1684,7 @@ class Solver:
         self.step(plans)
         self.leg_keys = {side: keys for side, (keys, _) in plans.items()}
         self.loose = {side: np.ones(self.n) for side in plans}
+        self.owned = {side: np.zeros(self.n) for side in plans}
         # A foot that nobody mentions keeps the heel of the clip where it is, or its toes would lose the bend that goes with it.
         plans = {side: self.foot_track(side, keys, free) if keys or self.flights
                  else (free.point, free.rotation, free.swivel, np.zeros(self.n), self.raised(side)) for side, (keys, free) in plans.items()}
@@ -2272,8 +2303,23 @@ class Solver:
         at = np.arange(self.n)
 
         def facing(turns):
-            way = lambda k, t: vector(inv(turns[k, t]) @ turns[k+1, t])  # noqa: E731
-            return turns[i, at] @ matrix(through(frames, modes, times, way, -1, self.under_way(frames), struck)) if len(frames) > 1 else turns[0]
+            if len(frames) == 1:
+                return turns[0]
+            flow, spans = self.under_way(frames), [np.arange(a, b+1) for a, b in zip(frames, frames[1:])]
+            if not any(changes_sides(turns[k, span], turns[k+1, span]) for k, span in enumerate(spans)):
+                return turns[i, at] @ matrix(through(frames, modes, times, lambda k, t: vector(inv(turns[k, t]) @ turns[k+1, t]), -1, flow, struck))
+            # One way for the whole track, or the foot would brake at a key between two of them. A key passes its speed on in the world: two turns about
+            # different axes have little to do with each other.
+            parts = {}
+
+            def part(k, t):
+                if k not in parts:
+                    parts[k] = apart(turns[k, t], turns[k+1, t], np.flatnonzero((t >= frames[k]) & (t <= frames[k+1])))
+                return parts[k]
+            rest = through(frames, modes, times, lambda k, t: part(k, t)[3], -1, flow, struck)
+            spun = through(frames, modes, times, lambda k, t: part(k, t)[2], 0, flow, struck)
+            own, world = (np.array([parts[k][j] for k in range(len(spans))])[i] for j in (0, 1))
+            return turns[i, at] @ matrix(own*(spun*world).sum(1)[:, None]) @ matrix(rest)
         turned, pitch = facing(turns), np.zeros(self.n)
         self.loose[side] = loose[i, at]+(loose[after, at]-loose[i, at])*w
         air = np.zeros(len(frames), bool)
@@ -2325,6 +2371,7 @@ class Solver:
         tilt = np.degrees(np.arcsin(np.clip(-turned[:, 1, 2], -1., 1.)))
         mine = np.array([1. if s.body else 0. for s in states])
         mine = mine[i]+(mine[after]-mine[i])*w
+        self.owned[side] = mine.copy()
         mine[self.share == 0.] = 0.
         if mine.any():
             own = (inv(self.lean) @ turned)[:, 1, 2]
@@ -2336,6 +2383,7 @@ class Solver:
             x, low, z, yaw, roll = np.array(journey["feet"][side]).T
             span = slice(journey["startFrame"], journey["endFrame"]+1)
             point[span], turned[span], tilt[span] = np.stack((x, low, z), axis=1), body(yaw, roll), roll
+            self.owned[side][span] = 0.
         grip = np.array([0. if s.free else 1. for s in states])
         return point, turned, swivel, grip[i]+(grip[after]-grip[i])*w, tilt
 
@@ -2370,7 +2418,8 @@ class Solver:
             full = .99*(np.linalg.norm(self.rest[knee])+np.linalg.norm(self.rest[ankle]))
             gap = start-target
             level = np.sqrt(np.maximum(0., full**2-gap[:, 0]**2-gap[:, 2]**2))
-            pull = np.where(speed < .1, np.clip(gap[:, 1]-level, 0., room), 0.)
+            # A foot that is written from the body hangs on it. It pulls nothing down, however still it is.
+            pull = np.where(speed < .1, np.clip(gap[:, 1]-level, 0., room), 0.)*(1.-self.owned[side])
             for a, b in self.flights:
                 pull[a:b+1] = 0.
             if pull.max() > needed.max():
@@ -2381,11 +2430,17 @@ class Solver:
             weight = ease(1.-k/8)
             drop[k:] = np.maximum(drop[k:], weight*needed[:-k])
             drop[:-k] = np.maximum(drop[:-k], weight*needed[k:])
-        for a, b in self.flights:
-            drop[a:b+1] = 0.
+        for a, b, begin, end in [(a, b, drop[a], drop[b]) for a, b in self.flights]:
+            # Nothing pulls in the air, and a body does not spring back at the take-off. It leaves the ground as low as it is and lands as low as it has to be.
+            # An even way between the two leaves gravity as it is.
+            drop[a:b+1] = np.linspace(begin, end, b-a+1)
         drop = np.minimum(drop, room)
         self.p[:, 1] -= drop
         self.lowered = drop
+        for side, (point, *rest) in plans.items():
+            if (hangs := drop*self.owned[side]).any():
+                # And it goes down with the body, or it would be left behind by as much and miss its place.
+                plans[side] = point-hangs[:, None]*[0., 1., 0.], *rest
 
     def holders(self):
         """Both sides, first the hand that holds what the other one reaches for."""
@@ -3644,7 +3699,9 @@ def report(args, values, sk, trace):
         warnings.append((-.01, f"The pelvis was lowered {lowered[peak]:.2f} m at frame {peak}, because the body moves on "
                          f"while the {joint.replace('-', ' ')} still stands at frame {frame}. " + (
                              stands+", or lower the pelvis key." if stands else
-                             "Let it step earlier, shorten the step or lower the pelvis key.")))
+                             "Let it step earlier, shorten the step or lower the pelvis key.")
+                         + "".join(f" At the take-off at frame {row['startFrame']} it is still {lowered[row['startFrame']]:.2f} m lower, so hands reach less high in that flight."
+                                   for row in [row for row in args.get("ballistic", ()) if lowered[row["startFrame"]] > .01][:2])))
     stepped = trace["stepped"]*size
     if stepped.max(initial=0.) > EASY*size:
         peak = int(stepped.argmax())

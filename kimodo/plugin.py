@@ -34,7 +34,7 @@ MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
 WITHOUT = ("This is the installation without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries work. "
            "For motion from a sentence, its scores and for reading films run Install.cmd of the public package.")
 DEFAULT = "Kimodo-SOMA-RP-v1.2"
-VERSION = "2.3.1"
+VERSION = "2.3.2"
 TOOLS = {}
 
 
@@ -956,6 +956,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
             source(args["source"], {".npz", *motion_film.FILMS})
             if "previous" in args:
                 source(args["previous"], {".npz"})
+        if "cameraPath" in args:
+            motion_follow.path_file(args["cameraPath"])           # Whether it fits the readings shows when there are some. The rest is told now.
     elif rlink.light(name, args):
         if name == "kimodo_review":
             motion_views.validate(args, ".npz")
