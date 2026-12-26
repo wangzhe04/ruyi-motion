@@ -354,6 +354,49 @@ class GeometryTests(KeyTests):
                     with self.subTest(space=space, turn=turn, way=name):
                         self.assertLess(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1]).max(), 35.)
 
+    def turning_kicks(self, *names):
+        foot, up = SK.bone_order_names.index("RightFoot"), lambda turn: dict(position=[0, .92, 0], yawDegrees=turn)  # noqa: E731
+        kick = lambda pitch=20: dict(space="pelvis", position=[-.12, -.6, .25], pitchDegrees=pitch)  # noqa: E731
+        down = lambda turn, **more: dict(position=[-.1*np.cos(np.radians(turn)), 0, .1*np.sin(np.radians(turn))], yawDegrees=turn, **more)  # noqa: E731
+        board = lambda *keys: [dict(name="board", keys=[dict(frame=f, position=[0, 0, 0], degrees=a) for f, a in keys])]  # noqa: E731
+        spin, held = 8*np.arange(90.), dict(position=[-.1*np.cos(np.radians(200)), .1, .1*np.sin(np.radians(200))], yawDegrees=200)
+        cases = {
+            "the body turns after the foot is down": (0, 20, 8, dict(frames=60, poses=[
+                dict(frame=0, pelvis=up(0), rightFoot=kick()), dict(frame=20, pelvis=up(0), rightFoot=down(0)), dict(frame=59, pelvis=up(250))])),
+            "a clip that turns before the fade": (25, 55, 16, dict(base=dict(source="inbox/spin.npz", blendFrames=30), poses=[dict(frame=25, rightFoot=held)])),
+            "a board that sways": (10, 40, 15, dict(frames=60, objects=board((0, 0), (59, 1)), poses=[
+                dict(frame=10, pelvis=up(0), rightFoot=kick()), dict(frame=40, pelvis=up(200), rightFoot=down(200, space="board"))])),
+            "a board that turns later": (10, 40, 15, dict(frames=60, objects=board((0, 0), (42, 0), (59, 30)), poses=[
+                dict(frame=10, pelvis=up(0), rightFoot=kick()), dict(frame=40, pelvis=up(200), rightFoot=down(200, space="board"))])),
+            "a turn and a half": (10, 40, 40, dict(frames=60, poses=[dict(frame=10, pelvis=up(0), rightFoot=kick()), dict(frame=40, pelvis=up(540), rightFoot=down(540))])),
+            "a turn and a half, up": (10, 40, 40, dict(frames=60, poses=[dict(frame=10, pelvis=up(0), rightFoot=down(0)), dict(frame=40, pelvis=up(540), rightFoot=kick())])),
+            "a whole turn from a steep foot": (10, 40, 28, dict(frames=60, poses=[dict(frame=10, pelvis=up(0), rightFoot=kick(45)), dict(frame=40, pelvis=up(360), rightFoot=down(360))]))}
+        r, p = np.tile(solver.preset("stand")["joints"], (90, 1, 1, 1)), np.tile([0., .95, 0.], (90, 1))
+        r[:, 0] = solver.body(spin)
+        np.savez(self.home/"inbox/spin.npz", local_rot_mats=r.astype(np.float32), root_positions=p.astype(np.float32))
+        for name in names:
+            a, b, most, request = cases[name]
+            turned = self.author(layers=dict(alive=0), **request)[2]["global_rot_mats"].astype(float)
+            way = [np.degrees(np.unwrap(np.arctan2(turned[:, j, 0, 2], turned[:, j, 2, 2]))) for j in (0, foot)]
+            pelvis, own = (row[b]-row[a] for row in way)
+            tilt = np.degrees(np.arccos(np.clip(turned[a:b+1, foot, 1, 1], -1, 1)))
+            with self.subTest(name):
+                self.assertLess(abs(own-pelvis), 10, (own, pelvis))
+                self.assertLess(rotation_steps(turned[a:b+1, foot]).max(), most)
+                self.assertLess(tilt.max(), max(tilt[0], tilt[-1])+15)
+
+    def test_a_foot_turns_only_while_the_body_does(self):
+        """One spun once more in a stretch where nobody turned, because the clip or the body turned before or after it."""
+        self.turning_kicks("the body turns after the foot is down", "a clip that turns before the fade")
+
+    def test_a_foot_goes_with_the_body_whatever_it_steps_on(self):
+        """It went against the body because the board under it moved by a degree."""
+        self.turning_kicks("a board that sways", "a board that turns later")
+
+    def test_a_foot_stays_upright_beyond_a_whole_turn(self):
+        """It lay upside down there."""
+        self.turning_kicks("a turn and a half", "a turn and a half, up", "a whole turn from a steep foot")
+
     def test_toes_that_the_clip_has_bent_are_not_bent_again(self):
         toe, foot = (SK.bone_order_names.index(name) for name in ("LeftToeBase", "LeftFoot"))
         up = lambda tracks, joint: np.degrees(np.arcsin(np.clip(-tracks["global_rot_mats"][:, joint, 1, 2], -1, 1)))  # noqa: E731

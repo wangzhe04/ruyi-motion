@@ -21,6 +21,7 @@ Run scripts with `-B` so that no `__pycache__` appears beside an engine.
 | `checks/q3.py` | a foot in pelvis space | `python q3.py ENGINE` | engine Python |
 | `checks/f4same.py` | legs outside the picture, old solver against new | `python f4same.py ENGINE OLD_SOLVE.py` | engine Python, an older `motion_follow_solve.py` |
 | `checks/names.py` | bone names of real programs, old rules against new | `python names.py [OLD_RIG.py]` | numpy, git |
+| `checks/review-2.3.2/way.py` | how a foot turns while it changes over, one line per case | `python way.py ENGINE CASE...` | engine Python |
 | `checks/one.sh` | one test process at a time, first come first served | `bash one.sh <command...>` | bash |
 | `checks/film-bitwise/dump.py` | film solver and report written to the last bit | `python dump.py <modules first> <kimodo> out.pt [fit]` | engine Python |
 | `checks/film-bitwise/jobs.py` | whole film jobs written to the last bit | `python jobs.py <modules first> <kimodo> out.pt` | engine Python |

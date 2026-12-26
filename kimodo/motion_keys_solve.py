@@ -798,16 +798,25 @@ def one_way(vectors, segment):
     return result
 
 
-def whole_turns(vectors):
-    """Rotation vectors of a turn that goes on for as long as it likes, whole turns included: each is the one nearest to the one before."""
-    result, last = vectors.copy(), vectors[0]
-    for k in range(1, len(result)):
-        size = np.linalg.norm(result[k])
-        axis = result[k]/size if size > 1e-9 else last/max(np.linalg.norm(last), 1e-9)
-        if more := np.round((last @ axis-size)/(2*np.pi)):
-            result[k] = axis*(size+2*np.pi*more)
-        last = result[k]
-    return result
+def apart(first, last, t, a, b):
+    """The turn from one rotation to another in the frames t, both of which may turn: (axis, radians about it, rotation vector of the rest). First comes the
+    turn about the axis and then the rest, all in the axes of `first`. a, b: the keys between which it is wanted.
+
+    As long as the short way stays on one side it is all of it. Where the two turn away from each other by more than half a turn, it would change sides in
+    one frame. A rotation vector cannot go on beyond a whole turn either: unless the axis is met to a hair, the foot tips over there. So what they turn against
+    each other is counted as an angle about one axis, whole turns included, from the key whose side turns less, and what else lies between them stays short."""
+    between, inside = vector(inv(first) @ last), np.flatnonzero((t >= a) & (t <= b))
+    way = between[inside]
+    if not ((np.linalg.norm(way[1:], axis=1) > np.pi/2) & ((way[1:]*way[:-1]).sum(1) < 0.)).any():
+        return np.zeros(3), np.zeros((len(t), 1)), between
+    k = inside[-1 if angles(first[inside]).sum() > angles(last[inside]).sum() else 0]
+    turn = Rotation.from_matrix(first[k] @ inv(first) @ last @ last[k].T).as_quat()
+    axis = np.linalg.eigh(turn[inside, :3].T @ turn[inside, :3])[1][:, -1]
+    axis = axis*np.sign(axis[np.abs(axis).argmax()])                             # The same one in two segments that turn alike.
+    round_ = np.unwrap(2.*np.arctan2(turn[:, :3] @ axis, turn[:, 3]))
+    round_, axis = round_-2*np.pi*np.round(round_[k]/(2*np.pi)), first[k].T @ axis
+    rest, same = vector(matrix(-round_[:, None]*axis) @ inv(first) @ last), np.zeros(len(t), int)
+    return axis, round_[:, None], np.concatenate((one_way(rest[k::-1], same)[:0:-1], one_way(rest[k:], same)))
 
 
 def way_round(a, b):
@@ -2286,13 +2295,19 @@ class Solver:
         at = np.arange(self.n)
 
         def facing(turns):
-            def way(k, t):
-                # What turns away by more than half a turn while the foot changes over is followed round the same side. The short way would change sides in one
-                # frame. The count begins at the key that stands still: a clip turns away from it, and so do a body and a thing that the foot is written from.
-                loose = [2 if states[m].free else int(np.ptp(turns[m, t], axis=0).max() > 1e-6) for m in (k, k+1)]
-                back = -1 if loose[0] > loose[1] else 1
-                return whole_turns(vector(inv(turns[k, t]) @ turns[k+1, t])[::back])[::back]
-            return turns[i, at] @ matrix(through(frames, modes, times, way, -1, self.under_way(frames), struck)) if len(frames) > 1 else turns[0]
+            if len(frames) == 1:
+                return turns[0]
+            parts, flow = {}, self.under_way(frames)
+
+            def part(k, t):
+                if k not in parts:
+                    parts[k] = apart(turns[k, t], turns[k+1, t], t, frames[k], frames[k+1])
+                return parts[k]
+            rest = through(frames, modes, times, lambda k, t: part(k, t)[2], -1, flow, struck)
+            if not any(axis.any() for axis, *_ in parts.values()):
+                return turns[i, at] @ matrix(rest)
+            spun = through(frames, modes, times, lambda k, t: part(k, t)[1], 0, flow, struck)
+            return turns[i, at] @ matrix(np.array([parts[k][0] for k in range(len(frames)-1)])[i]*spun) @ matrix(rest)
         turned, pitch = facing(turns), np.zeros(self.n)
         self.loose[side] = loose[i, at]+(loose[after, at]-loose[i, at])*w
         air = np.zeros(len(frames), bool)
