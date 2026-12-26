@@ -341,8 +341,20 @@ def unbalanced(xyz, soles):
 
 # ---- what the reading means -------------------------------------------------------------------------------------------
 
+def untilted(points, roll, middle):
+    """Readings as a camera without this roll would have them: the pixels about the middle of the picture, and the reader's metres, which lie in the picture as
+    tilted as the pixels do. points: ... x pictures x points x 7. roll: one for the shot, or pictures x 1."""
+    if not np.any(roll):
+        return points
+    c, s, out = np.cos(roll*RAD), np.sin(roll*RAD), points.copy()
+    for k, (x0, y0) in ((0, middle), (4, (0., 0.))):
+        x, y = points[..., k]-x0, points[..., k+1]-y0
+        out[..., k], out[..., k+1] = x0+x*c+y*s, y0+y*c-x*s
+    return out
+
+
 def level(world_hint, pitch):
-    """The reader's own guess of the body in metres, turned from the camera's axes into the room. Y up, Z to the camera.
+    """The reader's own guess of the body in metres, turned from the axes of a camera without roll into the room. Y up, Z to the camera.
     pitch: one for the shot, or pictures x 1."""
     x, y, z = (world_hint[..., k] for k in range(3))
     a = pitch*RAD
@@ -581,6 +593,8 @@ class Fit:
         self.skim = 1., 12.                                  # how much a low foot that moves is lifted, and where it stops
         self.contact, self.free = None, np.zeros((self.n, 2), bool)
         self.moves = []                                      # fast ways towards the camera and back, see bridge
+        # The roll that somebody gave. One that the fit looks for itself stays within a few degrees, and the readings are taken as they are.
+        self.roll = self.rooms.values[:, 2:3] if self.rooms is not None else 0. if spread[2] else float(camera[2])
         self._read(camera[1] if self.rooms is None else self.rooms.values[:, 1:2])
         self._note()
         self._palms()
@@ -590,7 +604,7 @@ class Fit:
 
     def _read(self, pitch):
         shot, points = self.shot, self.shot.points.copy()
-        (hips, legs, hips_bad, *hips_other), (chest, arms, chest_bad, *chest_other) = facing(points, shot.at+shot.start, pitch, shot.trunk, shot.noted("facing"),
+        (hips, legs, hips_bad, *hips_other), (chest, arms, chest_bad, *chest_other) = facing(untilted(points, self.roll, self.middle), shot.at+shot.start, pitch, shot.trunk, shot.noted("facing"),
                                                                                           *(() if self.rooms is None else (self.yaw, self.rooms.still(points[..., :2]))))
         for note in shot.noted("sides"):
             inside = shot.shown(note)
@@ -629,7 +643,8 @@ class Fit:
             for j in (POINTS[name] for name in note["joints"]):
                 inside = np.flatnonzero(shot.shown(note) & ~ignored[:, j] & ~np.isnan(points[..., j, 0]).all(0))
                 points[:, inside, j, 3], placed[inside, j] = np.maximum(np.nan_to_num(points[:, inside, j, 3]), .6), True
-        hint, self.stands = points[..., 4:7].copy(), stood(shot)
+        # The pixels stay those of the picture. The metres are upright from here on.
+        hint, self.stands = untilted(points, self.roll, self.middle)[..., 4:7].copy(), stood(shot)
         if not (wrong | np.isnan(points[..., 11, 4])).all():
             hint[wrong] = np.nan
         hint[:, self.stands] = np.nan
@@ -744,12 +759,13 @@ class Fit:
         lowest = np.minimum(body[:, [27, 28], 1].min(1), body[:, [31, 32], 1].min(1))
         high = np.clip(.03-lowest, .5, 1.05)
         # How far away: the metres of the hint against their pixels.
-        depth = f/scale(unread(self.seen, self.stands), self.hint)
+        seen = untilted(np.concatenate([self.seen, np.zeros((*self.seen.shape[:2], 5))], -1), self.roll, self.middle)[..., :2]
+        depth = f/scale(unread(seen, self.stands), self.hint)
         if self.rooms is None:
             depth = blur(depth, shot.at, 4.)
             near = distance-(depth/np.median(depth)*(distance*np.cos(a)+(np.median(high)-height)*np.sin(a))-(high-height)*np.sin(a))/np.cos(a)
             near = np.clip(near-np.median(near), -.6*distance, .6*distance)
-            hips = fill(self.seen[:, [23, 24]].mean(1), shot.at)
+            hips = fill(seen[:, [23, 24]].mean(1), shot.at)
             p[:, 1], p[:, 2] = frames(high), frames(near)
             p[:, 0] = frames((hips[:, 0]-self.middle[0])/f*((distance-near)*np.cos(a)+(high-height)*np.sin(a)))
         else:
@@ -1490,7 +1506,7 @@ def camera_start(shot, known, higher=0.):
     middle, long = np.array(shot.size)/2, max(shot.size)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        read = np.nanmedian(shot.points, 0)
+        read = untilted(np.nanmedian(shot.points, 0), known.get("roll", 0.), middle)
     stands = stood(shot)
     seen, hint = read[..., :2], filled(read[..., 4:7], shot.at, stands)
     # Where only a note knows the legs, the trunk alone tells what is upright.

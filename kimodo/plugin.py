@@ -957,7 +957,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
             if "previous" in args:
                 source(args["previous"], {".npz"})
         if "cameraPath" in args:
-            source(args["cameraPath"], {".json"})
+            motion_follow.path_file(args["cameraPath"])           # Whether it fits the readings shows when there are some. The rest is told now.
     elif rlink.light(name, args):
         if name == "kimodo_review":
             motion_views.validate(args, ".npz")

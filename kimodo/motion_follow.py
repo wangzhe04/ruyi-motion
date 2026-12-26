@@ -288,11 +288,12 @@ def path_digest(path):
     return hashlib.sha256((np.asarray(path, "<f8")+0.).tobytes()).hexdigest()
 
 
-def given_path(name, shots):
-    """The camera of every frame from a file of the form of lens.json: shot -> frames x 8 (eye, look, roll, fov), and for each other shot why it has none.
+def path_file(name):
+    """What a file of the form of lens.json says by itself, before there are readings: the frames of its rows, rows x 8 (eye, look, roll, fov), and the parts of the film
+    that they belong to (first frame, frame after the last, first row), none where the rows count like the readings.
 
     A lens.json counts the frames of its take. If that job left shots out, these are not the frames of the readings, and the follow.json beside it
-    says which ones they are. What does not fit is refused: a camera of another moment would only show as a person in the wrong place."""
+    says which ones they are."""
     from jsonschema import Draft202012Validator
     import numpy as np
     from plugin import source
@@ -304,7 +305,7 @@ def given_path(name, shots):
             return _json(file.read_text("utf8"))
         except (OSError, ValueError, RecursionError) as error:
             raise ValueError(say(f"{what} cannot be read as JSON ({type(error).__name__})")) from None
-    rows, count = read(source(name, {".json"}), "it"), shots[-1][1]
+    rows = read(source(name, {".json"}), "it")
     for error in Draft202012Validator(_LENS).iter_errors(rows):                  # The first one, by the order of the rows.
         where = list(error.absolute_path)
         raise ValueError(say((f"row {where[0]} is not right"+(f" at {where[1]}" if len(where) > 1 else "")+(", which is in degrees, {} to {}".format(*WIDEST) if where[1:] == ["fov"] else "")) if where else "it is no list of rows"))
@@ -314,7 +315,7 @@ def given_path(name, shots):
     _require((np.diff(frames) > 0).all(), say("its frames have to rise"))
     wrong = _seen_through(values)
     _require(not wrong, say(wrong or ""))
-    parts = []                                               # first frame, frame after the last, first row
+    parts = []
     if name.split("/")[-1] == "lens.json":
         try:
             beside = source(name[:-len("lens.json")]+"follow.json", {".json"})
@@ -334,6 +335,14 @@ def given_path(name, shots):
             _require(not old, "cameraPath cannot be used: this lens.json was written by an engine before 2.3, and in it the camera turns only half as far as in the film. Send that "
                      "motion_follow again as it was, with previous=jobs/<its id>/solution.npz: nothing is fitted again, the files are only written anew. Then give the lens.json of the new job")
             _require(np.array_equal(frames, np.arange(ends[-1])), say(f"it has {len(frames)} rows and the follow.json beside it tells of {ends[-1]} frames"))
+    return frames, values, parts
+
+
+def given_path(name, shots):
+    """The camera of every frame from such a file: shot -> frames x 8, and for each other shot why it has none. What does not fit is refused: a camera of
+    another moment would only show as a person in the wrong place."""
+    import numpy as np
+    (frames, values, parts), count = path_file(name), shots[-1][1]
     last = max((end for _, end, _ in parts), default=int(frames[-1])+1)
     _require(last <= count, f"cameraPath goes to frame {last-1}, and these readings have {count} frames. Both have to count from the same moment of the film: read it with the same --start "
              "and --seconds, or number the rows like the readings")
@@ -1046,14 +1055,18 @@ def legs_rows(shot):
         return [dict(row, text=f"The feet are outside the picture: {' and '.join(words)}. The legs are filled in standing there, as your notes say. What they really do nobody saw.",
                      notes=[])], long
     # The same frames of both legs make one note.
-    windows = {}
+    windows, half = {}, ""
     for side, parts in missing.items():
+        other = "left" if side == "right" else "right"
         for _, pictures in parts:
             if not known[pictures, ankle[side]].all():
                 windows.setdefault(span(pictures), []).append(side+"-leg")
+                if (known[pictures, ankle[other]] & ~known[pictures, ankle[side]]).any():
+                    half = (f" Your notes let the {other} leg stand there. The {side} leg is outside too and has no such note, so its reading still counts. It is too short, and with it "
+                            "the person comes out too near to the camera.")
     notes = [{"kind": "ignore", "startFrame": a, "endFrame": b, "limbs": limbs, "as": "standing"} for (a, b), limbs in windows.items()]
     return [dict(row, text=f"The feet are outside the picture: {' and '.join(words)}. What the legs do there is made up, and the height of the hips with them. Does the person sit or stand? "
-                           "Look at the picture. Only for somebody who stands take these notes, all of them together, and give the feet stand notes.", notes=notes[:12])], long
+                           "Look at the picture. Only for somebody who stands take these notes, all of them together, and give the feet stand notes."+half, notes=notes[:12])], long
 
 
 def other_rows(shot):

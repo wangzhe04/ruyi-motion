@@ -101,9 +101,10 @@ def filmed(points, row):
 
 
 class Film:
-    """Readings of a motion as a pose reader would give them, and the places to spoil them. camera: one that stands, or a path with a row for every frame."""
+    """Readings of a motion as a pose reader would give them, and the places to spoil them. camera: one that stands, or a path with a row for every frame.
+    tilted: the metres lie in the picture as the pixels do, as those of the reader. The films that two engines are compared with were made without it."""
 
-    def __init__(self, r, p, camera=CAMERA, *, frames=None, passes=3, noise=1.5, seed=3, outline=True):
+    def __init__(self, r, p, camera=CAMERA, *, frames=None, passes=3, noise=1.5, seed=3, outline=True, tilted=False):
         rng = np.random.default_rng(seed)
         self.tracks = pose_tracks(r, p, SK, 30)
         xyz, turned = self.tracks["posed_joints"], self.tracks["global_rot_mats"]
@@ -122,6 +123,9 @@ class Film:
             a = math.radians(camera["pitch"])
             hint = np.stack([body[..., 0], -(body[..., 1]*math.cos(a)+body[..., 2]*math.sin(a)),
                              .85*(body[..., 1]*math.sin(a)-body[..., 2]*math.cos(a))], -1)
+        if tilted:
+            b = np.radians(camera[:, 6:7] if moves else camera["roll"])
+            hint[..., :2] = np.stack([hint[..., 0]*np.cos(b)-hint[..., 1]*np.sin(b), hint[..., 0]*np.sin(b)+hint[..., 1]*np.cos(b)], -1)
         shape = (passes, *uv.shape[:2])
         self.points = np.concatenate([uv+rng.normal(0, noise, (*shape, 2)), np.zeros((*shape, 1)), np.full((*shape, 1), .95),
                                       hint+rng.normal(0, .025, (*shape, 3))], -1)
@@ -1058,6 +1062,32 @@ class PathTests(unittest.TestCase):
         np.testing.assert_allclose(told.way[:, 0].numpy()-told.frame_yaw, 90, atol=6)
         self.assertGreater(float(np.ptp(told.frame_yaw)), 19)
 
+    def test_the_metres_of_the_reader_lie_as_tilted_as_the_picture(self):
+        """Its idea of the body turns with the picture. Taken as upright, somebody who stands began up to a metre too low and faced another way."""
+        for roll in (0., 25., -40., 120., 180.):
+            path = going(self.n)
+            path[:, 6] = roll+np.linspace(0, 4, self.n)
+            film = Film(*self.motion, path, tilted=True)
+            fits = [self.fit(self.shot(film, path))]
+            if abs(roll) <= 45:                                                  # What cameras takes.
+                camera = dict(CAMERA, pitch=-20., roll=roll, height=2.3)
+                fits.append(self.fit(self.shot(Film(*self.motion, camera, tilted=True)), camera))
+                shot = self.shot(Film(*self.motion, camera, tilted=True))
+                start, spread = solver.camera_start(shot, dict(roll=roll))
+                self.assertEqual((start[2], spread[2]), (roll, 0.))
+                self.assertLess(abs(start[1]+20), 8, roll)
+                self.assertLess(max(abs(start[3]-2.3), abs(start[4]-CAMERA["distance"])), .55, (roll, start))
+            for fit in fits:
+                with self.subTest(roll=roll, path=fit.rooms is not None):
+                    self.assertLess(float((fit.p-solver.tensor(self.motion[1])).abs().max()), .2)
+                    self.assertLess(float((fit.way-25+180).remainder(360).sub(180).abs().max()), 15)
+                    self.assertLess(float(fit.root[:, 1].abs().max()), 6)
+                    self.assertFalse(fit.changed.any())
+                    # And so do the depths that the fit goes by, and those that the report compares.
+                    deep = fit.own(solver.tensor(film.marks if fit.rooms is not None else Film(*self.motion, camera).marks))[..., 2].numpy()
+                    read = fit.depth_hint(fit.camera).numpy()
+                    np.testing.assert_allclose((read-read[:, 23:25].mean(1, keepdims=True))[:, 11:29], .85*(deep-deep[:, 23:25].mean(1, keepdims=True))[:, 11:29], atol=.16)
+
     def test_all_rounds_go_with_a_path_and_leave_it_alone(self):
         path = going(self.n)
         film = Film(*self.motion, path)
@@ -1298,10 +1328,25 @@ class GivenPathTests(unittest.TestCase):
         for cameras, words in (([dict(shot=1, pitch=3)], "whole camera of shot 1, and cameras gives values for it too"), ([dict(pitch=3)], "whole camera of every shot, and cameras")):
             with self.assertRaisesRegex(ValueError, words):
                 self.run_it(cameraPath="inbox/path.json", cameras=cameras)
-        # Before the job is queued already: a file that is not there, and one of another kind.
-        for name, words in (("inbox/nothing.json", "does not exist"), ("inbox/readings.npz", "takes .json")):
-            with self.assertRaisesRegex((ValueError, FileNotFoundError), words):
-                plugin.call("motion_follow", dict(source="inbox/readings.npz", cameraPath=name))
+
+    def test_what_is_wrong_with_the_file_itself_is_told_before_there_is_a_job(self):
+        """With a film as source it took the minutes of reading before anybody heard of it."""
+        good, old = rows_of(self.path), "jobs/"+"e"*32
+        report = dict(schema=follow.SCHEMA_ID, shots=[dict(startFrame=0, endFrame=15, takeStart=0)])
+        self.write(old+"/lens.json", good)
+        self.write(old+"/follow.json", report)
+        self.write(old.replace("e", "f")+"/lens.json", good[:9])
+        self.write(old.replace("e", "f")+"/follow.json", dict(report, film={}))
+        (self.home/"inbox/film.mp4").write_bytes(b"no film")
+        before = sorted((self.home/"jobs").iterdir())
+        for name, words in (("inbox/nothing.json", "does not exist"), ("inbox/readings.npz", "takes .json"), (self.write("inbox/text.json", "no json"), "cannot be read as JSON"),
+                            (self.write("inbox/short.json", [dict(good[0], fov=1.)]), "row 0 is not right at fov"), (old+"/lens.json", "written by an engine before 2.3"),
+                            (self.write("inbox/falls.json", good[::-1]), "its frames have to rise"), (old.replace("e", "f")+"/lens.json", "it has 9 rows and the follow.json beside it tells of 15")):
+            for film in ("inbox/readings.npz", "inbox/film.mp4"):
+                with self.subTest(name, source=film), patch("motion_film.installed", lambda: True), patch.object(plugin, "MODELS", True), \
+                        self.assertRaisesRegex((ValueError, FileNotFoundError), words):
+                    plugin.call("motion_follow", dict(source=film, cameraPath=name))
+        self.assertEqual(sorted((self.home/"jobs").iterdir()), before)
 
     def test_a_damaged_path_in_an_earlier_answer_is_refused(self):
         done = self.run_it(cameraPath="inbox/path.json", effort="draft")
@@ -1759,6 +1804,25 @@ class ContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0, [dict(row["notes"][0], endFrame=20)])
         self.assertIn("sit or stand?", follow.film_rows(shot, [CAMERA["focalPixels"]])[0][0]["text"])
+        self.assertNotIn("still counts", row["text"]+follow.film_rows(shot, [CAMERA["focalPixels"]])[0][0]["text"])
+
+    def test_a_note_for_one_of_two_legs_outside_says_what_the_other_one_does(self):
+        """The reading of the other leg was still believed, and the person came out at 2.3 m from the camera instead of 3.6."""
+        film = self.below(Film(*authored(60, [dict(frame=0)]), outline=False), *range(27, 33))
+        note = {"kind": "ignore", "startFrame": 0, "endFrame": 60, "limbs": ["left-leg"], "as": "standing"}
+        for limb, other in (("left-leg", "right-leg"), ("right-leg", "left-leg")):
+            with tempfile.TemporaryDirectory() as tmp:
+                shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0, [dict(note, limbs=[limb])])
+            row, = follow.legs_rows(shot)[0]
+            self.assertIn(f"Your notes let the {limb.replace('-', ' ')} stand there. The {other.replace('-', ' ')} is outside too and has no such note, so its reading still counts", row["text"])
+            self.assertEqual(row["notes"], [dict(note, limbs=[other])])
+        # A foot that the picture shows needs none.
+        seen = copy.deepcopy(film)
+        seen.points[..., [28, 30, 32], 1], seen.points[..., [28, 30, 32], 3] = SIZE[1]-40., .9
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = follow.cut_out(follow.load(seen.save(Path(tmp)/"a.npz")), 0, [note])
+        row, = follow.legs_rows(shot)[0]
+        self.assertNotIn("still counts", row["text"])
 
     def test_a_reading_that_jumps_to_somebody_else_is_told_and_a_fast_body_is_not(self):
         kick = authored(40, [dict(frame=0, rightFoot=dict(position=[-.1, 0, 0]), leftFoot=dict(position=[.1, 0, 0])), dict(frame=16, rightFoot=dict(position=[-.1, 0, 0])),
