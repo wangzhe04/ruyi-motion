@@ -500,7 +500,7 @@ class Shot:
     steady: pictures x 3 x 3, from each picture to the still one. path: the camera of every frame, see Rooms, or None for one camera
     that stands. With a path the pictures are taken as they are: the shake is in the path, and steady has to change nothing.
     roll: degrees of the camera's roll that somebody gave, in this round or an earlier one, or None. followed: pictures, whether the background was, or None. picture: width and height of the whole picture of the film, corner: where the
-    part of size lies in it, or both None.
+    part of size lies in it. Each may be None: readers before 0.3.6 say only the corner.
     """
 
     def __init__(self, number, start, end, at, points, size, steady, outline=None, hands=None, notes=(), path=None, *, followed=None, went=None, picture=None, corner=None, roll=None):
