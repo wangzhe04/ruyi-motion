@@ -1,7 +1,7 @@
 """How a foot turns while it changes over between a turning body, a clip, a board and the floor: whole solves, one line each.
 From the second review of 2.3.2. Call: python -B -X utf8 way.py <engine>/kimodo CASE [CASE ...]   To see another solver in the same engine, put <folder with motion_keys_solve.py>:: before
 the engine, e.g. old::<engine>/kimodo. Cases: down:540:20:pelvis, upto:200:20:chest, after:250, first:8:25:30:0, last:8:25:30, mid:24:30:20, board:200:1, later:200:30, world:200,
-sample:540:30:20, jump:540:20, afterkick:200, chest:250, see case(). Needs: a Python with the libraries of the engine."""
+sample:540:30:20, jump:540:20, afterkick:200, chest:250, spinflip:360, rock:200:20:3, see case(). Needs: a Python with the libraries of the engine."""
 import sys,tempfile; from pathlib import Path
 if len(sys.argv)<3: raise SystemExit(__doc__)
 sys.dont_write_bytecode=True; *other,engine_=sys.argv[1].split('::'); version=other[0] if other else 'new'
@@ -81,6 +81,22 @@ def case(c):
         turn,sway=v
         tell(c,10,40,[10,40],frames=60,objects=[dict(name='board',keys=[dict(frame=0,position=[0,0,0],degrees=0),dict(frame=42,position=[0,0,0],degrees=0),dict(frame=59,position=[0,0,0],degrees=sway)])],
              poses=[dict(frame=10,pelvis=P(0),rightFoot=AWAY()),dict(frame=40,pelvis=P(turn),rightFoot=dict(floor(turn),space='board'))])
+    if k=='spinflip':   # yaw to 250 with the foot from the floor to the body, then over the head by `pitch` with the foot back to the world
+        pitch,=v
+        tell(c,10,50,[10,30,50],frames=60,poses=[dict(frame=10,support=[],pelvis=dict(position=[0,1.6,0],yawDegrees=0,pitchDegrees=0),rightFoot=dict(position=[-.1,.7,0],yawDegrees=0)),dict(frame=30,support=[],pelvis=dict(position=[0,1.6,0],yawDegrees=250,pitchDegrees=0),rightFoot=dict(space='pelvis',position=[-.12,-.7,.1])),dict(frame=50,support=[],pelvis=dict(position=[0,1.6,0],yawDegrees=250,pitchDegrees=pitch),rightFoot=dict(position=[-.1*np.cos(np.radians(250)),.7,.1*np.sin(np.radians(250))],yawDegrees=250))])
+    if k=='turnback':   # over the head by 250 and back, at this heading
+        h,=v; r=np.radians(h)
+        tell(c,10,50,[10,30,50],frames=60,poses=[dict(frame=10,support=[],pelvis=dict(position=[0,1.6,0],yawDegrees=h),rightFoot=dict(position=[-.1*np.cos(r),.7,.1*np.sin(r)],yawDegrees=h)),dict(frame=30,support=[],pelvis=dict(position=[0,1.6,0],yawDegrees=h,pitchDegrees=250),rightFoot=dict(space='pelvis',position=[-.12,-.7,.1])),dict(frame=50,support=[],pelvis=dict(position=[0,1.6,0],yawDegrees=h),rightFoot=dict(position=[-.1*np.cos(r),.7,.1*np.sin(r)],yawDegrees=h))])
+    if k=='rock':       # the board rocks by `size` degrees `times` times while the body turns by `turn`
+        turn,size,times=v; f=np.arange(0,60,2)
+        tell(c,10,40,[10,40],frames=60,objects=[dict(name='board',keys=[dict(frame=int(x),position=[0,0,0],degrees=float(size*np.sin(2*np.pi*times*(x-10)/30))) for x in f])],
+             poses=[dict(frame=10,pelvis=P(0),rightFoot=AWAY()),dict(frame=40,pelvis=P(turn),rightFoot=dict(floor(turn),space='board'))])
+    if k=='opposite':   # speed of the clip, how far the key is from it, fade
+        sp,off,fade=v; fade=int(fade)
+        tell(c,45-fade,45+fade,[45-fade,45,45+fade],base=dict(source=clip(sp*(np.arange(90.)-45)),blendFrames=fade),poses=[dict(frame=45,rightFoot=dict(position=[-.1,.1,0],yawDegrees=off))])
+    if k=='twist':      # a jump with a somersault and a turn, the feet tucked in the air
+        turn,pitch=v; r=np.radians(turn)
+        tell(c,10,34,[10,22,34],frames=50,ballistic=[dict(startFrame=10,endFrame=34)],poses=[dict(frame=0),dict(frame=10,pelvis=P(0),leftFoot=dict(position=[.1,0,0]),rightFoot=floor(0)),dict(frame=22,support=[],pelvis=dict(yawDegrees=turn/2,pitchDegrees=pitch/2),leftFoot=dict(space='pelvis',position=[.12,-.5,.25]),rightFoot=dict(space='pelvis',position=[-.12,-.5,.25])),dict(frame=34,pelvis=dict(position=[0,.92,0],yawDegrees=turn,pitchDegrees=pitch),rightFoot=floor(turn),leftFoot=dict(position=[.1*np.cos(r),0,-.1*np.sin(r)],yawDegrees=turn)),dict(frame=49)])
 for c in sys.argv[2:]:
     try: case(c)
     except Exception as x: print(version,c,type(x).__name__,str(x)[:400])

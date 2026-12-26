@@ -798,9 +798,16 @@ def one_way(vectors, segment):
     return result
 
 
+def round_one_axis(rotations, inside=slice(None)):
+    """Rotations as an angle about the axis that they turn about most, whole turns included, and that axis. inside: the frames that say which it is."""
+    turn = Rotation.from_matrix(rotations).as_quat()
+    axis = np.linalg.eigh(turn[inside, :3].T @ turn[inside, :3])[1][:, -1]
+    return np.unwrap(2.*np.arctan2(turn[:, :3] @ axis, turn[:, 3])), axis
+
+
 def apart(first, last, t, a, b):
-    """The turn from one rotation to another in the frames t, both of which may turn: (axis, radians about it, rotation vector of the rest). First comes the
-    turn about the axis and then the rest, all in the axes of `first`. a, b: the keys between which it is wanted.
+    """The turn from one rotation to another in the frames t, both of which may turn: an axis in the axes of `first`, the same one in the world, how far to turn
+    about it as a rotation vector of the world, and the rotation vector of the rest, which comes after it. a, b: the keys between which it is wanted.
 
     As long as the short way stays on one side it is all of it. Where the two turn away from each other by more than half a turn, it would change sides in
     one frame. A rotation vector cannot go on beyond a whole turn either: unless the axis is met to a hair, the foot tips over there. So what they turn against
@@ -808,15 +815,14 @@ def apart(first, last, t, a, b):
     between, inside = vector(inv(first) @ last), np.flatnonzero((t >= a) & (t <= b))
     way = between[inside]
     if not ((np.linalg.norm(way[1:], axis=1) > np.pi/2) & ((way[1:]*way[:-1]).sum(1) < 0.)).any():
-        return np.zeros(3), np.zeros((len(t), 1)), between
-    k = inside[-1 if angles(first[inside]).sum() > angles(last[inside]).sum() else 0]
-    turn = Rotation.from_matrix(first[k] @ inv(first) @ last @ last[k].T).as_quat()
-    axis = np.linalg.eigh(turn[inside, :3].T @ turn[inside, :3])[1][:, -1]
-    axis = axis*np.sign(axis[np.abs(axis).argmax()])                             # The same one in two segments that turn alike.
-    round_ = np.unwrap(2.*np.arctan2(turn[:, :3] @ axis, turn[:, 3]))
-    round_, axis = round_-2*np.pi*np.round(round_[k]/(2*np.pi)), first[k].T @ axis
-    rest, same = vector(matrix(-round_[:, None]*axis) @ inv(first) @ last), np.zeros(len(t), int)
-    return axis, round_[:, None], np.concatenate((one_way(rest[k::-1], same)[:0:-1], one_way(rest[k:], same)))
+        return np.zeros(3), np.zeros(3), np.zeros((len(t), 3)), between
+    # Not how much a side moves, but how far it gets: what rocks to and fro stands still.
+    far = [np.abs(np.ptp(round_one_axis(own[inside] @ own[inside[0]].T)[0][[0, -1]])) for own in (first, last)]
+    k = inside[-1 if far[0] > far[1] else 0]
+    angle, axis = round_one_axis(first[k] @ inv(first) @ last @ last[k].T, inside)
+    angle, own, same = angle-2*np.pi*np.round(angle[k]/(2*np.pi)), first[k].T @ axis, np.zeros(len(t), int)
+    rest = vector(matrix(-angle[:, None]*own) @ inv(first) @ last)
+    return own, axis, angle[:, None]*axis, np.concatenate((one_way(rest[k::-1], same)[:0:-1], one_way(rest[k:], same)))
 
 
 def way_round(a, b):
@@ -2303,11 +2309,13 @@ class Solver:
                 if k not in parts:
                     parts[k] = apart(turns[k, t], turns[k+1, t], t, frames[k], frames[k+1])
                 return parts[k]
-            rest = through(frames, modes, times, lambda k, t: part(k, t)[2], -1, flow, struck)
-            if not any(axis.any() for axis, *_ in parts.values()):
+            rest = through(frames, modes, times, lambda k, t: part(k, t)[3], -1, flow, struck)
+            own, world = (np.array([parts[k][j] for k in range(len(frames)-1)]) for j in (0, 1))
+            if not own.any():
                 return turns[i, at] @ matrix(rest)
-            spun = through(frames, modes, times, lambda k, t: part(k, t)[1], 0, flow, struck)
-            return turns[i, at] @ matrix(np.array([parts[k][0] for k in range(len(frames)-1)])[i]*spun) @ matrix(rest)
+            # A key passes its speed on in the world: two turns about different axes have little to do with each other.
+            spun = through(frames, modes, times, lambda k, t: part(k, t)[2], 0, flow, struck)
+            return turns[i, at] @ matrix(own[i]*(spun*world[i]).sum(1)[:, None]) @ matrix(rest)
         turned, pitch = facing(turns), np.zeros(self.n)
         self.loose[side] = loose[i, at]+(loose[after, at]-loose[i, at])*w
         air = np.zeros(len(frames), bool)
