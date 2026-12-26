@@ -182,7 +182,7 @@ def load(path):
       schema, fps, count          text; frames per second and number of frames that the numbers below count in
       size                        width and height of the picture in pixels
       picture                     optional: width and height of the whole picture of the film, of which size may be a part
-      crop                        x, y, width, height of that part in the whole picture. Looked at only with picture
+      crop                        x, y, width, height of that part in the whole picture. Without picture only x and y are looked at
       followed    K               optional: whether the background was followed in each picture. Where not, steady says nothing
       went        K x 2           optional: how many pixels the middle of the picture went, in a shot that goes too far for steady. Else NaN
       frames      K               the moments of the distinct pictures, rising, may lie between two frames
@@ -254,6 +254,8 @@ def load(path):
         corner = _numbers(data, "crop", (4,), say)[:2] if "crop" in data else np.zeros(2)
         _require(picture.max() <= 16384 and (corner >= 0).all() and (corner+size <= picture).all(), say("picture has to hold the part that was read, at most 16384 pixels along a side"))
         picture, corner = tuple(picture.tolist()), tuple(corner.tolist())
+    elif np.shape(data.get("crop")) == (4,) and np.asarray(data["crop"]).dtype.kind in "iuf" and np.any(data["crop"][:2] > 0):
+        corner = tuple(np.asarray(data["crop"][:2], float).tolist())             # A part of the film, by a reader that did not say of how large a picture.
     if "followed" in data:
         followed = _numbers(data, "followed", (k,), say)
         _require(np.isin(followed, (0, 1)).all(), say("followed has to say true or false"))
@@ -426,7 +428,8 @@ def seen_from(name, readings, digest):
                         "A camera path holds for the part of the picture that was read. Read the film with the same --crop as there, or give a path for this part"))
             if told and (wide, high) != tuple(_numbers(drawn, "picture", (2,), say).tolist()) and str(drawn["readings"]) != digest:
                 return unsaid+"a part of it. If that is not the same part, the person stands in a wrong place. Reader 0.3.6 or later says which part it read. ", None
-    if not readings["picture"] or tuple(readings["picture"]) == tuple(size) or drawn is not None and str(drawn["readings"]) == digest:
+    entire = tuple(readings["picture"]) == tuple(size) if readings["picture"] else readings["corner"] is None
+    if entire or drawn is not None and str(drawn["readings"]) == digest:
         return "", None
     return ("These readings are only a part of the picture, {:.0f} x {:.0f} pixels from x {:.0f}, y {:.0f} on, and nothing tells whether cameraPath means the same part. It has to: look goes through the "
             "middle of that part, and fov from its top to its bottom. With the path of the whole picture the person stands in a wrong place. ".format(*size, *readings["corner"]), None)
