@@ -499,7 +499,7 @@ class Shot:
     points: passes x pictures x 33 x 7. outline: pictures x h x w masks or None. hands: pictures x 2 x 21 x 4 or None.
     steady: pictures x 3 x 3, from each picture to the still one. path: the camera of every frame, see Rooms, or None for one camera
     that stands. With a path the pictures are taken as they are: the shake is in the path, and steady has to change nothing.
-    roll: degrees of the camera's roll that somebody gave, or None. followed: pictures, whether the background was, or None. picture: width and height of the whole picture of the film, corner: where the
+    roll: degrees of the camera's roll that somebody gave, in this round or an earlier one, or None. followed: pictures, whether the background was, or None. picture: width and height of the whole picture of the film, corner: where the
     part of size lies in it, or both None.
     """
 
@@ -569,9 +569,6 @@ def tensor(a):
     return torch.tensor(np.asarray(a), dtype=torch.float32)
 
 
-FOUND = 10.                                                           # degrees of roll that no fit goes from an upright camera by itself, see usual in camera_start
-
-
 class Fit:
     """Body and camera of one shot. camera and spread: focal pixels, pitch, roll, height, distance. A value whose spread is 0 was
     given by somebody and stays as it is. If the shot has a path, that is the camera, and nothing of it moves."""
@@ -596,8 +593,8 @@ class Fit:
         self.skim = 1., 12.                                  # how much a low foot that moves is lifted, and where it stops
         self.contact, self.free = None, np.zeros((self.n, 2), bool)
         self.moves = []                                      # fast ways towards the camera and back, see bridge
-        # The roll that somebody gave, now or in an earlier round. One that the fit found itself is a few degrees, and the readings are taken as they are.
-        self.roll = self.rooms.values[:, 2:3] if self.rooms is not None else shot.roll if shot.roll is not None else float(camera[2]) if abs(camera[2]) > FOUND else 0.
+        # Only a roll that somebody gave. With one that the fit finds by itself the readings are taken as they are, as ever.
+        self.roll = self.rooms.values[:, 2:3] if self.rooms is not None else shot.roll or 0.
         self._read(camera[1] if self.rooms is None else self.rooms.values[:, 1:2])
         self._note()
         self._palms()
@@ -1543,6 +1540,7 @@ class Answer:
 
 def solve(shot, known, *, starts=2, effort=1., before=None, proportions=None, say=lambda text: None, tick=lambda: None):
     """Fit one shot. known: camera values somebody is sure of. before: an earlier answer to go on from."""
+    shot = copy.copy(shot)
     shot.roll = known.get("roll", shot.roll)
     times = lambda rounds: max(20, round(rounds*effort))  # noqa: E731
     # Without given proportions every fit finds them. An earlier answer stands in the standard body, so it starts from there too.

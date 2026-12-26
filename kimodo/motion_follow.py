@@ -449,7 +449,7 @@ def _facts(count):
     cost, frame, limb = _number(-1e12, 1e12), _number(0, count, kind="integer"), _number(0, 3, kind="integer")
     deep, yes = dict(type="array", minItems=2, maxItems=2, items=_number(-100, 100)), dict(type="boolean")
     most = 4*count
-    facts = row(effort=_enum("draft", "final"), seconds=_number(0, 1e7),
+    facts = row(effort=_enum("draft", "final"), seconds=_number(0, 1e7), roll=PROPERTIES["cameras"]["items"]["properties"]["roll"],
                 starts=rows(4, start=_enum(*STARTS), cost=cost, slidesCm=cost, deepestCrossingCm=cost, chosen=yes),
                 doubts=rows(most, limb=limb, startFrame=frame, endFrame=frame, here=deep, there=deep),
                 moves=rows(most, limb=limb, startFrame=frame, endFrame=frame, frame=frame, kept=yes, part=_number(0, 1, kind="integer"), peak=deep, between=deep))
@@ -1056,7 +1056,7 @@ def legs_rows(shot):
                      notes=[])], long
     # The same frames of both legs make one note.
     windows, half = {}, ""
-    beside = {side: np.isin(np.arange(len(out)), [k for _, pictures in parts for k in pictures]) for side, parts in missing.items()}
+    beside = {side: np.isin(np.arange(len(out)), [k for _, pictures in parts for k in range(pictures[0], pictures[-1]+1)]) for side, parts in missing.items()}
     for side, parts in missing.items():
         for _, pictures in parts:
             if not known[pictures, ankle[side]].all():
@@ -1064,7 +1064,7 @@ def legs_rows(shot):
     if len(beside) > 1:
         for side, other in (("right", "left"), ("left", "right")):
             # A few pictures more in one note than in the other do no harm.
-            for found in _stretches(beside[side] & beside[other] & known[:, ankle[other]] & ~known[:, ankle[side]], shot.at):
+            for found in _stretches(beside[side] & beside[other] & known[:, ankle[other]] & ~known[:, ankle[side]], np.arange(len(out)), 1.):
                 if len(found) > 2:
                     half += (f" Your notes let the {other} leg stand, but not the {side} leg, which is outside too from {seconds(shot, found[0], found[-1])[0]}. Its reading still counts there. It is "
                              "too short, and with it the person comes out too near to the camera.")
@@ -1205,7 +1205,7 @@ def examine(shot, answer, skin):
         parts = {k: round(float(v), 1) for k, v in fit.terms(fit.p, fit.root, fit.q, fit.camera, fit.size)[0].items()}
     slid, deep = solver.faults(fit)
     off = fit.miss()[shot.there, 11:33]
-    facts = dict(answer.facts)
+    facts = {key: value for key, value in answer.facts.items() if key != "roll"}
     moves = move_rows(shot, facts.pop("moves", ()))
     flips = [row for row in flip_rows(fit) if not any(
         move["limb"] == row["limb"] and move["startFrame"] <= row["frame"] <= move["endFrame"] for move in moves)]
@@ -1233,6 +1233,18 @@ def asked_for(args, number, shot, path=None):
     cameras = {row.get("shot"): {k: v for k, v in row.items() if k != "shot"} for row in args.get("cameras", ())}
     return dict(camera=cameras.get(number, cameras.get(None, {})) if path is None else {}, proportions=args.get("proportions", {}),
                 notes=[plain(note) for note in about(args.get("notes", ()), *shot)], **({} if path is None else {"cameraPath": path_digest(path)}))
+
+
+def remember(answer, roll):
+    """The roll that somebody gave goes into the file of the answer. A later round starts from the camera that has it, also if the request no longer names it, and
+    has to read the pictures as tilted as this one did."""
+    if roll:
+        answer.facts["roll"] = roll
+
+
+def given_before(answer, before):
+    """That roll, or the one that an older engine was asked for."""
+    return answer.facts.get("roll", before["camera"].get("roll"))
 
 
 def follow(job, args, progress):
@@ -1279,7 +1291,8 @@ def follow(job, args, progress):
     forgotten = [k for k in todo if "cameraPath" in before.get(k, {}) and "cameraPath" not in asked[k]]
     # An answer that stands in the world of another camera is no start for this one.
     goes_on = {k for k in answers if asked[k].get("cameraPath") == before[k].get("cameraPath")}
-    shots = {k: cut_out(readings, k, row["notes"], paths.get(k) if k in todo else answers[k].path, row["camera"].get("roll")) for k, row in asked.items()}
+    rolls = {k: row["camera"].get("roll", given_before(answers[k], before[k]) if k in goes_on else None) for k, row in asked.items()}
+    shots = {k: cut_out(readings, k, row["notes"], paths.get(k) if k in todo else answers[k].path, rolls[k]) for k, row in asked.items()}
     used = [note for row in asked.values() for note in row["notes"]]
     unused = [note for note in map(plain, args.get("notes", ())) if note not in used]
     effort = DRAFT if draft else 1.
@@ -1296,6 +1309,7 @@ def follow(job, args, progress):
         _, answers[k] = solver.solve(shots[k], asked[k]["camera"], starts=starts[k], effort=effort, before=earlier,
                                      proportions=asked[k]["proportions"], say=say, tick=getattr(progress, "check_cancel", lambda: None))
         answers[k].facts.update(effort="draft" if draft else "final", seconds=round(time.monotonic()-began, 1))
+        remember(answers[k], rolls[k])
         if earlier and earlier.path is None:
             cameras += camera_rows(shots[k], earlier.camera, answers[k].camera, asked[k]["camera"])
     progress("joining the shots")

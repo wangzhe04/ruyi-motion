@@ -805,22 +805,24 @@ def round_one_axis(rotations, inside=slice(None)):
     return np.unwrap(2.*np.arctan2(turn[:, :3] @ axis, turn[:, 3])), axis
 
 
-def apart(first, last, t, a, b):
-    """The turn from one rotation to another in the frames t, both of which may turn: an axis in the axes of `first`, the same one in the world, how far to turn
-    about it as a rotation vector of the world, and the rotation vector of the rest, which comes after it. a, b: the keys between which it is wanted.
+def changes_sides(first, last):
+    """Whether two rotations turn away from each other by more than half a turn: the short way from one to the other changes sides in one frame then."""
+    way = vector(inv(first) @ last)
+    return bool(((np.linalg.norm(way[1:], axis=1) > np.pi/2) & ((way[1:]*way[:-1]).sum(1) < 0.)).any())
 
-    As long as the short way stays on one side it is all of it. Where the two turn away from each other by more than half a turn, it would change sides in
-    one frame. A rotation vector cannot go on beyond a whole turn either: unless the axis is met to a hair, the foot tips over there. So what they turn against
-    each other is counted as an angle about one axis, whole turns included, from the key whose side turns less, and what else lies between them stays short."""
-    between, inside = vector(inv(first) @ last), np.flatnonzero((t >= a) & (t <= b))
-    way = between[inside]
-    if not ((np.linalg.norm(way[1:], axis=1) > np.pi/2) & ((way[1:]*way[:-1]).sum(1) < 0.)).any():
-        return np.zeros(3), np.zeros(3), np.zeros((len(t), 3)), between
+
+def apart(first, last, inside):
+    """The turn from one rotation to another that both go on turning: an axis in the axes of `first`, the same one in the world, how far to turn about it as a
+    rotation vector of the world, and the rotation vector of the rest, which comes after it. inside: the frames from the one key to the other.
+
+    One rotation vector for all of it changes sides after half a turn. It cannot go on beyond a whole turn either: unless the axis is met to a hair, the
+    foot tips over there. So what the two turn against each other is counted as an angle about one axis, whole turns included, from the key whose side
+    turns less, and what else lies between them stays short."""
     # Not how much a side moves, but how far it gets: what rocks to and fro stands still.
     far = [np.abs(np.ptp(round_one_axis(own[inside] @ own[inside[0]].T)[0][[0, -1]])) for own in (first, last)]
     k = inside[-1 if far[0] > far[1] else 0]
     angle, axis = round_one_axis(first[k] @ inv(first) @ last @ last[k].T, inside)
-    angle, own, same = angle-2*np.pi*np.round(angle[k]/(2*np.pi)), first[k].T @ axis, np.zeros(len(t), int)
+    angle, own, same = angle-2*np.pi*np.round(angle[k]/(2*np.pi)), first[k].T @ axis, np.zeros(len(first), int)
     rest = vector(matrix(-angle[:, None]*own) @ inv(first) @ last)
     return own, axis, angle[:, None]*axis, np.concatenate((one_way(rest[k::-1], same)[:0:-1], one_way(rest[k:], same)))
 
@@ -2303,19 +2305,21 @@ class Solver:
         def facing(turns):
             if len(frames) == 1:
                 return turns[0]
-            parts, flow = {}, self.under_way(frames)
+            flow, spans = self.under_way(frames), [np.arange(a, b+1) for a, b in zip(frames, frames[1:])]
+            if not any(changes_sides(turns[k, span], turns[k+1, span]) for k, span in enumerate(spans)):
+                return turns[i, at] @ matrix(through(frames, modes, times, lambda k, t: vector(inv(turns[k, t]) @ turns[k+1, t]), -1, flow, struck))
+            # One way for the whole track, or the foot would brake at a key between two of them. A key passes its speed on in the world: two turns about
+            # different axes have little to do with each other.
+            parts = {}
 
             def part(k, t):
                 if k not in parts:
-                    parts[k] = apart(turns[k, t], turns[k+1, t], t, frames[k], frames[k+1])
+                    parts[k] = apart(turns[k, t], turns[k+1, t], np.flatnonzero((t >= frames[k]) & (t <= frames[k+1])))
                 return parts[k]
             rest = through(frames, modes, times, lambda k, t: part(k, t)[3], -1, flow, struck)
-            own, world = (np.array([parts[k][j] for k in range(len(frames)-1)]) for j in (0, 1))
-            if not own.any():
-                return turns[i, at] @ matrix(rest)
-            # A key passes its speed on in the world: two turns about different axes have little to do with each other.
             spun = through(frames, modes, times, lambda k, t: part(k, t)[2], 0, flow, struck)
-            return turns[i, at] @ matrix(own[i]*(spun*world[i]).sum(1)[:, None]) @ matrix(rest)
+            own, world = (np.array([parts[k][j] for k in range(len(spans))])[i] for j in (0, 1))
+            return turns[i, at] @ matrix(own*(spun*world).sum(1)[:, None]) @ matrix(rest)
         turned, pitch = facing(turns), np.zeros(self.n)
         self.loose[side] = loose[i, at]+(loose[after, at]-loose[i, at])*w
         air = np.zeros(len(frames), bool)
@@ -3696,7 +3700,8 @@ def report(args, values, sk, trace):
                          f"while the {joint.replace('-', ' ')} still stands at frame {frame}. " + (
                              stands+", or lower the pelvis key." if stands else
                              "Let it step earlier, shorten the step or lower the pelvis key.")
-                         + (" It leaves the ground as low as that, so hands reach less high in the flight." if any(lowered[row["startFrame"]] > .01 for row in args.get("ballistic", ())) else "")))
+                         + "".join(f" At the take-off at frame {row['startFrame']} it is still {lowered[row['startFrame']]:.2f} m lower, so hands reach less high in that flight."
+                                   for row in args.get("ballistic", ())[:2] if lowered[row["startFrame"]] > .01)))
     stepped = trace["stepped"]*size
     if stepped.max(initial=0.) > EASY*size:
         peak = int(stepped.argmax())

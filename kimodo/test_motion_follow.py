@@ -1135,13 +1135,15 @@ class PathTests(unittest.TestCase):
                 self.assertEqual((start[2], spread[2]), (roll, 0.))
                 self.assertLess(abs(start[1]+20), 8, roll)
                 self.assertLess(max(abs(start[3]-2.3), abs(start[4]-CAMERA["distance"])), .55, (roll, start))
-                # The report looks at the answer with all of the camera loose, and has to read the pictures as the fit did. So does a later round that no longer names the roll.
+                # The report looks at the answer with all of the camera loose, and has to read the pictures as the fit did.
                 given = fits[-1]
-                report, later = solver.Fit(given.shot, tuple(camera.values()), (1e6,)*5), copy.copy(given.shot)
-                later.roll = None
-                for fit in (report, *([solver.Fit(later, tuple(camera.values()), (1.5,)*5)] if roll else [])):
-                    np.testing.assert_array_equal(fit.reads, given.reads)
-                    np.testing.assert_array_equal(fit.way, given.way)
+                report = solver.Fit(given.shot, tuple(camera.values()), (1e6,)*5)
+                np.testing.assert_array_equal(report.reads, given.reads)
+                np.testing.assert_array_equal(report.way, given.way)
+                # A roll that nobody gave, however large it has become over the rounds, turns nothing.
+                free = copy.copy(given.shot)
+                free.roll = None
+                np.testing.assert_allclose(solver.Fit(free, tuple(camera.values()), (1.5,)*5).reads, free.points[..., 4:7], equal_nan=True)
             for fit in fits:
                 with self.subTest(roll=roll, path=fit.rooms is not None):
                     self.assertLess(float((fit.p-solver.tensor(self.motion[1])).abs().max()), .2)
@@ -1295,6 +1297,22 @@ class GivenPathTests(unittest.TestCase):
         # They also take part in the next round, still without.
         more = self.run_it(effort="draft", previous=f"jobs/{one.id}/solution.npz", cameraPath="inbox/one.json", cameras=[dict(pitch=3)], notes=[note])
         self.assertEqual((more.asked, more.lens[5:9]), ([(0, dict(pitch=3), True, 1), (2, dict(pitch=3), True, 1)], one.lens[5:9]))
+
+    def test_a_roll_that_was_given_stays_with_the_shot(self):
+        """Later rounds start from the camera of the first one, so the pictures have to be read as tilted as there, also if nobody names the roll again."""
+        rolls = lambda: [self.shots[k].roll for k in range(3)]  # noqa: E731
+        note = lambda place: [dict(kind="hand", startFrame=1, endFrame=3, side="left", place=place)]  # noqa: E731
+        first = self.run_it(cameras=[dict(shot=0, roll=9.), dict(shot=1, roll=-40.)], effort="draft")
+        self.assertEqual(rolls(), [9., -40., None])
+        second = self.run_it(previous=f"jobs/{first.id}/solution.npz", notes=note("belt"), shots=[0, 1], effort="draft")
+        self.assertEqual((rolls(), [row[1] for row in second.asked]), ([9., -40., None], [{}, {}]))
+        third = self.run_it(previous=f"jobs/{second.id}/solution.npz", notes=note("body"), cameras=[dict(shot=1, roll=0.)], effort="draft")
+        self.assertEqual((rolls(), [row[0] for row in third.asked]), ([9., 0., None], [0, 1]))
+        self.assertNotIn("roll", third.result["shots"][0])
+        # Fitted without one, it has none, however tilted the answer is.
+        plain = self.run_it(effort="draft")
+        self.run_it(previous=f"jobs/{plain.id}/solution.npz", notes=note("belt"), effort="draft")
+        self.assertEqual(rolls(), [None]*3)
 
     def test_a_round_that_forgets_the_path_is_told(self):
         first, note = self.run_it(cameraPath="inbox/path.json", effort="draft"), dict(kind="hand", startFrame=10, endFrame=12, side="left", place="belt")
@@ -1894,6 +1912,14 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(row["text"].count("still counts"), len(words), row["text"])
             for text in words:
                 self.assertIn(text, row["text"])
+        # Ten pictures a second, or a reader that wavers: still one sentence.
+        few, wavers = copy.deepcopy(film), copy.deepcopy(film)
+        few.frames, few.points = film.frames[::3], film.points[:, ::3]
+        wavers.points[:, np.arange(60) % 6 < 3, 28:33:2, 3] = .35
+        for other in (few, wavers):
+            with tempfile.TemporaryDirectory() as tmp:
+                shot = follow.cut_out(follow.load(other.save(Path(tmp)/"a.npz")), 0, [note])
+            self.assertEqual(follow.legs_rows(shot)[0][0]["text"].count("still counts"), 1)
         # A foot that the picture shows needs none.
         seen = copy.deepcopy(film)
         seen.points[..., [28, 30, 32], 1], seen.points[..., [28, 30, 32], 3] = SIZE[1]-40., .9

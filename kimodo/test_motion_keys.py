@@ -408,6 +408,17 @@ class GeometryTests(KeyTests):
             speed = Rotation.from_matrix(turned[1:] @ turned[:-1].swapaxes(1, 2)).as_rotvec(degrees=True)
             self.assertLess(np.linalg.norm(speed[30]-speed[29]), 12, pitch)
 
+    def test_a_foot_does_not_brake_at_a_key_half_a_turn_on(self):
+        """The body turns evenly. With the key two frames later the foot fell from 17 degrees a frame to 9 there: one side of the key was counted in another way."""
+        foot, turn, passing = SK.bone_order_names.index("RightFoot"), lambda f: 8*(f-10.), []  # noqa: E731
+        end, high = np.radians(turn(50)), lambda f: dict(frame=f, support=[], pelvis=dict(position=[0, 1.6, 0], yawDegrees=turn(f)))  # noqa: E731
+        for key in (32, 34):
+            _, _, tracks = self.author(frames=60, layers=dict(alive=0), poses=[
+                dict(high(10), rightFoot=dict(position=[-.1, .7, 0], yawDegrees=0)), dict(high(key), rightFoot=dict(space="pelvis", position=[-.12, -.7, .1])),
+                dict(high(50), rightFoot=dict(position=[-.1*np.cos(end), .7, .1*np.sin(end)], yawDegrees=turn(50)))])
+            passing.append(rotation_steps(tracks["global_rot_mats"][:, foot:foot+1].astype(float))[key-1:key+1].mean())
+        self.assertLess(abs(passing[0]-passing[1]), 2, passing)
+
     def test_a_foot_stays_upright_beyond_a_whole_turn(self):
         """It lay upside down there."""
         self.turning_kicks("a turn and a half", "a turn and a half, up", "a whole turn from a steep foot")
@@ -907,7 +918,7 @@ class GeometryTests(KeyTests):
             result, _, tracks = self.author(frames=60, contacts=[dict(joint="left-foot", startFrame=0, endFrame=21)], ballistic=[dict(startFrame=22, endFrame=34)], poses=[
                 dict(frame=0, leftFoot=there, rightFoot=right), dict(frame=20, leftFoot=there, rightFoot=right), dict(frame=28, pelvis=dict(position=[0, 1.2, .3])),
                 dict(frame=40, pelvis=ahead, leftFoot=dict(position=[.1, 0, .5]), rightFoot=dict(position=[-.1, 0, .5]))])
-            self.assertTrue(any("It leaves the ground as low as that, so hands reach less high in the flight" in text for text in result["keys"]["warnings"]), result["keys"]["warnings"])
+            self.assertTrue(any("At the take-off at frame 22 it is still 0.08 m lower, so hands reach less high in that flight" in text for text in result["keys"]["warnings"]), result["keys"]["warnings"])
             high = tracks["posed_joints"][:, 0, 1]
             step = np.diff(high)
             self.assertLess(high[21], 1.09)                                      # It is lowered, or this measures nothing.
