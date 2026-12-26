@@ -257,7 +257,7 @@ class CopyTests(unittest.TestCase):
     def test_the_numbers_about_the_film_are_for_programs(self):
         report = json.loads((self.home/"jobs"/("a"*32)/"follow.json").read_text("utf8"))
         self.assertEqual(self.status["rlink"]["film"], report["film"])
-        self.assertEqual((report["film"]["rules"], [row["shot"] for row in report["film"]["shots"]]), (1, [0, 1]))
+        self.assertEqual((report["film"]["rules"], [row["shot"] for row in report["film"]["shots"]]), (2, [0, 1]))
         self.assertEqual([(row["cameraDegrees"], row["legsOutsideSeconds"], row["otherPersonFrames"]) for row in report["film"]["shots"]], [(0., dict(left=0., right=0.), [])]*2)
         self.assertNotIn("film", self.result)
 
