@@ -394,7 +394,7 @@ def views_of(readings, answers):
 def seen_from(name, readings, digest):
     """Which part of the picture a camera path was made for: the middle of the picture and the angle of view are those of that part. With the path of another
     one the person would stand aside, and every row of the report would be content. Gives a sentence for people where nobody can tell, and for each shot of the
-    file the middle of its part in pixels of these readings and its height, NaN where it is the part that was read, or None if all are that one or nothing is known.
+    file the middle of its part in pixels of these readings and its height, NaN where it is the part that was read, or None if nothing is known of it.
     digest: of the readings."""
     import numpy as np
     from plugin import source
@@ -417,14 +417,14 @@ def seen_from(name, readings, digest):
                 _require(tuple(whole.tolist()) == tuple(readings["picture"]), "cameraPath belongs to a film of {:.0f} x {:.0f} pixels, and these readings to one of {:.0f} x {:.0f}. A camera path "
                          "holds for the film that it was made with: read that one".format(*whole, *readings["picture"]))
                 other = (np.abs(views-view_of(readings)) > .01).any(1)
-                return "", None if len(views) and not other.any() else np.where(other[:, None], views-[*readings["corner"], 0.], np.nan)
+                return "", np.where(other[:, None], views-[*readings["corner"], 0.], np.nan)
             unsaid = "These readings do not say which part of the film they show, and cameraPath is for "
             _require(wide, unsaid+"another part than its own job read. Read the film again, with reader 0.3.6 or later")
             _require((wide, high) == tuple(size), f"cameraPath belongs to a picture of {wide:.0f} x {high:.0f} pixels, and these readings to one of {size[0]:.0f} x {size[1]:.0f}. "
                      + ("Nothing says where that part lies. If its film was read by reader 0.3.6 or later, send that motion_follow again with previous=jobs/<its id>/solution.npz and without "
-                        "shots: nothing is fitted again, the files are only written anew. Then give the lens.json of the new job. If not, read that film again first" if readings["picture"] and not told else
+                        "shots: nothing is fitted again, the files are only written anew. Then give the lens.json of the new job. If not, read that film again and fit it anew, without previous" if readings["picture"] and not told else
                         "A camera path holds for the part of the picture that was read. Read the film with the same --crop as there, or give a path for this part"))
-            if told and (wide, high) != tuple(drawn["picture"].tolist()) and str(drawn["readings"]) != digest:
+            if told and (wide, high) != tuple(_numbers(drawn, "picture", (2,), say).tolist()) and str(drawn["readings"]) != digest:
                 return unsaid+"a part of it. If that is not the same part, the person stands in a wrong place. Reader 0.3.6 or later says which part it read. ", None
     if not readings["picture"] or tuple(readings["picture"]) == tuple(size) or drawn is not None and str(drawn["readings"]) == digest:
         return "", None

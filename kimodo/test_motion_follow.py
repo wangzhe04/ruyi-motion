@@ -1422,7 +1422,7 @@ class GivenPathTests(unittest.TestCase):
         of_whole = self.run_it(cameraPath="inbox/path.json", effort="draft")
         # These readings do not say what they are a part of.
         with self.assertRaisesRegex(ValueError, "belongs to a picture of 480 x 854 pixels, and these readings to one of 320 x 854. Nothing says where that part lies. If its film was read by reader "
-                                    "0.3.6 or later, send .* If not, read that film again first"):
+                                    "0.3.6 or later, send .* If not, read that film again and fit it anew, without previous"):
             self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{of_whole.id}/lens.json", effort="draft")
         # Nobody can tell which part a file of somebody else means.
         part, words = self.run_it(source="inbox/part.npz", cameraPath="inbox/path.json", effort="draft"), "These readings are only a part of the picture, 320 x 854 pixels from x 160, y 0 on"
@@ -1474,13 +1474,13 @@ class GivenPathTests(unittest.TestCase):
         self.assertNotIn("beside that of the whole picture", again.result["note"])                                   # Only what is fitted now is told.
         third = self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{moved.id}/lens.json", effort="draft")
         self.assertEqual((self.shots[0].path.shape[1], third.lens), (8, part.lens))
-        # Two files of a job that read the same picture, without the third one: nothing is another part, so it is as if there were no views.
+        # Two files of a job without the third one: it had three shots, and nothing says which frames they are. A path that fits by chance would be worse than none.
         np.savez(self.home/"inbox/entire.npz", **{**whole, "picture": np.array(SIZE)})
         entire = self.run_it(source="inbox/entire.npz", cameraPath="inbox/path.json", effort="draft")
         self.write("jobs/"+"e"*32+"/lens.json", entire.lens)
         (self.home/"jobs"/("e"*32)/"drawn.npz").write_bytes((entire.job/"drawn.npz").read_bytes())
-        two = self.run_it(source="inbox/entire.npz", cameraPath="jobs/"+"e"*32+"/lens.json", effort="draft")
-        self.assertEqual((self.shots[0].path.shape[1], two.lens), (8, entire.lens))
+        with self.assertRaisesRegex(ValueError, "tells of 3 shots and there is no follow.json"):
+            self.run_it(source="inbox/entire.npz", cameraPath="jobs/"+"e"*32+"/lens.json", effort="draft")
         # Without the path one shot is fitted anew, with a camera of its own: each shot says what its camera means.
         mixed = self.run_it(source="inbox/beside.npz", previous=f"jobs/{moved.id}/solution.npz", shots=[1], effort="draft")
         with np.load(mixed.job/"drawn.npz") as drawn:
