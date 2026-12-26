@@ -1445,11 +1445,11 @@ class GivenPathTests(unittest.TestCase):
         sized = lambda done: np.load(done.job/"drawn.npz")["size"].tolist()  # noqa: E731
         self.assertEqual((sized(part), sized(moved)), ([320, 854], [0, 0]))
         np.savez(self.home/"inbox/unknown.npz", **{**whole, "points": points, "size": np.array([320, 854])})
-        with self.assertRaisesRegex(ValueError, "do not say which part of the film they show, and cameraPath is for another part than its own job read"):
+        with self.assertRaisesRegex(ValueError, "do not say how large the whole picture of the film is, and cameraPath is for another part than its own job read"):
             self.run_it(source="inbox/unknown.npz", cameraPath=f"jobs/{moved.id}/lens.json", effort="draft")
         # As large as the part of the other job, and nobody knows whether it is that one.
         same = self.run_it(source="inbox/unknown.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
-        self.assertIn("do not say which part of the film they show, and cameraPath is for a part of it. If that is not the same part", same.result["note"])
+        self.assertIn("do not say how large the whole picture of the film is, and cameraPath is for a part of it. If that is not the same part", same.result["note"])
         # A job of an engine that did not write views is told how to get them.
         with np.load(part.job/"drawn.npz") as drawn:
             older = {key: drawn[key] for key in drawn.files if key not in ("picture", "views")}

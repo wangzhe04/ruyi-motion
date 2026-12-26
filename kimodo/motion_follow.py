@@ -420,7 +420,7 @@ def seen_from(name, readings, digest):
                          "holds for the film that it was made with: read that one".format(*whole, *readings["picture"]))
                 other = (np.abs(views-view_of(readings)) > .01).any(1)
                 return "", np.where(other[:, None], views-[*readings["corner"], 0.], np.nan)
-            unsaid = "These readings do not say which part of the film they show, and cameraPath is for "
+            unsaid = "These readings do not say how large the whole picture of the film is, and cameraPath is for "
             _require(wide, unsaid+"another part than its own job read. Read the film again, with reader 0.3.6 or later")
             _require((wide, high) == tuple(size), f"cameraPath belongs to a picture of {wide:.0f} x {high:.0f} pixels, and these readings to one of {size[0]:.0f} x {size[1]:.0f}. "
                      + ("Nothing says where that part lies. If its film was read by reader 0.3.6 or later, send that motion_follow again with previous=jobs/<its id>/solution.npz and without "
