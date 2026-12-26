@@ -23,7 +23,7 @@ if ($LASTEXITCODE) { throw "Reference wheel build failed" }
 python "$src/public/build.py" $out --verified-seed "D:\input\RuyiMotionEngine-1.2.0-Windows-x64.zip"
 ```
 
-Publish only RuyiMotionEngine-2.3.0-Windows-x64.zip and SHA256SUMS.txt at the top level of the output directory. For testing, extract to another directory and run Prepare.cmd. Copy RuyiMotion to a new short path, isolate the registration directory as described below, and run Register.cmd and test_offline.py. With no login and no authorized snapshot, it should list 8 motion models. After running Login-HuggingFace.cmd with an authorized account and then running Prepare.cmd, or after importing the correct gated snapshot, it should list 9. Online preparation and authorization testing for the public version use huggingface-hub 1.26.1; offline runtime retains the version required by Kimodo.
+Publish only RuyiMotionEngine-2.3.1-Windows-x64.zip and SHA256SUMS.txt at the top level of the output directory. For testing, extract to another directory and run Prepare.cmd. Copy RuyiMotion to a new short path, isolate the registration directory as described below, and run Register.cmd and test_offline.py. With no login and no authorized snapshot, it should list 8 motion models. After running Login-HuggingFace.cmd with an authorized account and then running Prepare.cmd, or after importing the correct gated snapshot, it should list 9. Online preparation and authorization testing for the public version use huggingface-hub 1.26.1; offline runtime retains the version required by Kimodo.
 
 ## Internal personal copy
 

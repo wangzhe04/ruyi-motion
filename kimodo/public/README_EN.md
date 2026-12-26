@@ -1,4 +1,4 @@
-# Ruyi Motion Engine 2.3.0
+# Ruyi Motion Engine 2.3.1
 
 [中文](README.md) · **English**
 
@@ -24,7 +24,7 @@ To install only on the connected PC you are using, double-click **Install.cmd**.
 
 ## Upgrade and use
 
-To upgrade from 1.x, 2.0, 2.1 or 2.2, keep the old folder and your files, and prepare 2.3.0 in a new folder. Close the tools in use. Copy studio/jobs, studio/motions and studio/inbox into the empty folders of the new version. Do not copy local project grants. Run Unregister.cmd of the old version, then Register.cmd of the new one. Ruyi still uses toolbox-kimodo, and existing calls to kimodo_* and motion_compose keep working. After a change of the installation path, query old jobs again by their ID. Files sealed by 1.2 are checked against their original receipt. Checksums that older versions did not record stay unknown.
+To upgrade from 1.x, 2.0, 2.1, 2.2 or 2.3.0, keep the old folder and your files, and prepare 2.3.1 in a new folder. Close the tools in use. Copy studio/jobs, studio/motions and studio/inbox into the empty folders of the new version. Do not copy local project grants. Run Unregister.cmd of the old version, then Register.cmd of the new one. Ruyi still uses toolbox-kimodo, and existing calls to kimodo_* and motion_compose keep working. After a change of the installation path, query old jobs again by their ID. Files sealed by 1.2 are checked against their original receipt. Checksums that older versions did not record stay unknown.
 
 If review files are lost, first query the full job state with kimodo_status. To recover the master motion, add `"scope":"masters"` to check all master files on their own, then use kimodo_review to rebuild the film of the candidate you choose. The complete delivery state of the original job does not change. See [MOTION_2](../MOTION_2_EN.md) for usage and limits.
 
