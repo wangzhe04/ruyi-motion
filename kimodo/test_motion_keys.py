@@ -828,6 +828,22 @@ class GeometryTests(KeyTests):
         half = self.author(frames=40, contacts=standing, poses=[*poses(space="pelvis", position=[-.12, -.55, .2])[:1], *poses(position=[-.1, 0, 0])[1:]])
         self.assertLess(max(row["errorMetres"] for row in half[0]["keys"]["targets"]), .02)
 
+    def test_a_lowered_body_takes_off_from_where_it_is(self):
+        """A standing foot that is too far away lowers the body. At the take-off it sprang back up within one frame, by 10 cm, and took both feet along."""
+        there, ahead = dict(position=[.1, 0, .4]), dict(position=[0, .95, .5])
+        for right in (dict(space="pelvis", position=[-.12, -.75, .05]), dict(position=[-.1, 0, 0])):
+            _, _, tracks = self.author(frames=60, contacts=[dict(joint="left-foot", startFrame=0, endFrame=21)], ballistic=[dict(startFrame=22, endFrame=34)], poses=[
+                dict(frame=0, leftFoot=there, rightFoot=right), dict(frame=20, leftFoot=there, rightFoot=right), dict(frame=28, pelvis=dict(position=[0, 1.2, .3])),
+                dict(frame=40, pelvis=ahead, leftFoot=dict(position=[.1, 0, .5]), rightFoot=dict(position=[-.1, 0, .5]))])
+            high = tracks["posed_joints"][:, 0, 1]
+            step = np.diff(high)
+            self.assertLess(high[21], 1.09)                                      # It is lowered, or this measures nothing.
+            self.assertLess(step.max(), .07, right)
+            # In the air gravity alone changes the speed of the mass. The hips move about it a little.
+            self.assertLess(np.abs(np.diff(step[23:32])+9.81/900).max(), .004, right)
+            for foot in ("LeftFoot", "RightFoot"):                                # 10 cm in frame 21. The landing is as fast as it was.
+                self.assertLess(np.linalg.norm(np.diff(tracks["posed_joints"][:30, NAMES.index(foot)], axis=0), axis=1).max(), .07, (right, foot))
+
     def test_a_palm_in_the_space_of_the_body_turns_with_it(self):
         for turn in (dict(pitchDegrees=180), dict(rollDegrees=180), dict(pitchDegrees=90, yawDegrees=40)):
             keys = self.author(poses=[{"frame": f, "support": [], "pelvis": dict(turn, position=[0, 1.5, 0]),

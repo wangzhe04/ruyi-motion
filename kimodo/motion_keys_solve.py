@@ -2403,8 +2403,10 @@ class Solver:
             weight = ease(1.-k/8)
             drop[k:] = np.maximum(drop[k:], weight*needed[:-k])
             drop[:-k] = np.maximum(drop[:-k], weight*needed[k:])
-        for a, b in self.flights:
-            drop[a:b+1] = 0.
+        for a, b, begin, end in [(a, b, drop[a], drop[b]) for a, b in self.flights]:
+            # Nothing pulls in the air, and a body does not spring back at the take-off. It leaves the ground as low as it is and lands as low as it has to be.
+            # An even way between the two leaves gravity as it is.
+            drop[a:b+1] = np.linspace(begin, end, b-a+1)
         drop = np.minimum(drop, room)
         self.p[:, 1] -= drop
         self.lowered = drop
