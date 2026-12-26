@@ -18,7 +18,7 @@ Everything below goes in `D:\Lab`. If you change the location, change all of the
 git clone https://github.com/wangzhe04/ruyi-motion.git D:\Lab\ruyi-motion
 ```
 
-Download the package `RuyiMotionEngine-2.2.0-Windows-x64.zip` (the version number is as shown on the [releases page](https://github.com/wangzhe04/ruyi-motion/releases)) to `D:\Lab\package`.
+Download the package `RuyiMotionEngine-2.3.0-Windows-x64.zip` (the version number is as shown on the [releases page](https://github.com/wangzhe04/ruyi-motion/releases)) to `D:\Lab\package`.
 
 ```powershell
 git clone -b codex/hyperlink-2.0 --single-branch https://github.com/wangzhe04/ruyi-workbench-oss.git D:\Lab\ruyi-workbench-oss
@@ -27,7 +27,7 @@ git clone -b codex/hyperlink-2.0 --single-branch https://github.com/wangzhe04/ru
 **3. Download the runtime and models**, about 32 GB. Extract first, then run `Prepare.cmd`:
 
 ```powershell
-Expand-Archive D:\Lab\package\RuyiMotionEngine-2.2.0-Windows-x64.zip D:\Lab\RM
+Expand-Archive D:\Lab\package\RuyiMotionEngine-2.3.0-Windows-x64.zip D:\Lab\RM
 ```
 
 ```powershell

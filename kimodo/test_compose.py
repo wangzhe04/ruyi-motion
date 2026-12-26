@@ -161,6 +161,37 @@ class MotionTests(unittest.TestCase):
             self.run_job([self.clip(34)], unreal=True)
         self.assertFalse(self.run_job([self.clip(34)])["unreal"])
 
+    def test_a_fast_clip_keeps_its_end(self):
+        """Counting by rounding left out the last moment of 61 frames at 60 per second, and a closed loop came out open."""
+        turn = lambda n: (np.tile(np.eye(3), (n, 2, 1, 1)), np.c_[np.arange(n, dtype=float), np.zeros((n, 2))])  # noqa: E731
+        for rate in (60, 72, 90, 100, 120, 144, 240):
+            for speed in (1, .5, 1.3, 2):
+                for n in (*range(6, 400), 600):
+                    if not 3 <= round(n*30/rate/speed) <= 3000 or n < rate*speed/10:
+                        continue
+                    r, p = compose.resample(*turn(n), rate, speed)
+                    left = (n-1-p[-1, 0])*30/(rate*speed)              # Frames of the result that the clip would still have.
+                    self.assertLess(left, 1.-1e-6, (rate, speed, n, len(p)))
+        for rate, n, count in ((60, 61, 31), (120, 121, 31), (120, 241, 61), (60, 60, 30)):
+            r, p = compose.resample(*turn(n), rate)
+            self.assertEqual((len(p), p[-1, 0]), (count, min(n-1, (count-1)*rate/30)))
+        # Everything up to 50 per second was right and stays as it is.
+        for rate in (24, 25, 29.97, 50):
+            for n in range(6, 601):
+                today = compose.resample(*turn(n), rate)
+                with compose.short_ends():
+                    before = compose.resample(*turn(n), rate)
+                self.assertEqual(len(before[1]), round(n*30/rate))
+                np.testing.assert_array_equal(today[1], before[1])
+
+    def test_a_length_that_an_older_engine_gave_is_still_accepted(self):
+        r, p = idle(61, 22)
+        np.savez(self.root/"inbox/fast.npz", local_rot_mats=r, root_positions=p)
+        clip = dict(source="inbox/fast.npz", sourceFps=60)
+        self.assertEqual([self.run_job([clip], **more)["frames"] for more in ({}, dict(expectedFrames=31), dict(expectedFrames=30))], [31, 31, 30])
+        with self.assertRaisesRegex(ValueError, "Expected 29 frames after blending, got 31"):
+            self.run_job([clip], expectedFrames=29)
+
     def test_invalid_input(self):
         spec = self.clip(22)
         r, p = idle(12, 22)

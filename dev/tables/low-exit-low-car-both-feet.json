@@ -1,0 +1,137 @@
+{
+ "schema": "ruyi.motion.benchmark.v1",
+ "engine": "2.2.0",
+ "commit": "27662aecd",
+ "times": "measured under load, not comparable",
+ "ways": {
+  "once": "solved a single time, nothing gives way"
+ },
+ "summary": {
+  "example@once": {
+   "cases": 1,
+   "passed": 1,
+   "score": {
+    "least": 77,
+    "median": 77
+   },
+   "scoreV2": {
+    "least": 77,
+    "median": 77
+   },
+   "handInDoorMetres": 0.0067,
+   "handInDoorFramesOver": 0,
+   "wristFramesBeyond": 0,
+   "footSlideCentimetres": 0.0,
+   "stiffTorsoSeconds": 0.7,
+   "cpuSecondsPerSecond": 3.2
+  }
+ },
+ "cases": {
+  "example/exit-low-car-both-feet@once": {
+   "case": "example/exit-low-car-both-feet",
+   "way": "once",
+   "passed": true,
+   "score": 77,
+   "scoreV2": 77,
+   "frames": 264,
+   "takes": [
+    {
+     "passed": true,
+     "score": 77,
+     "scoreV2": 77,
+     "scores": {
+      "clearance": 85,
+      "selfClipping": 65,
+      "grip": 85,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 72,
+      "flow": 95,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 85,
+      "selfClipping": 65,
+      "grip": 85,
+      "parts": 85,
+      "effort": 85,
+      "support": 100,
+      "joints": 72,
+      "flow": 95,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 1,
+      "warning": 6,
+      "note": 1
+     },
+     "clearance": [],
+     "worst": [
+      "error self_clipping 84",
+      "warning rises_behind_feet 97",
+      "warning joint_ankle 49"
+     ],
+     "handInDoor": {
+      "metres": 0.0067,
+      "hand": "left",
+      "thing": "door-leaf",
+      "frame": 158,
+      "framesOver": 0,
+      "over": []
+     },
+     "handInThings": {
+      "metres": 0.0046,
+      "hand": "left",
+      "thing": "door-armrest",
+      "frame": 76,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 8.7
+     },
+     "soles": {
+      "left": {
+       "floor": 1.2,
+       "ground": 3.7
+      },
+      "right": {
+       "floor": 5.2,
+       "ground": 7.2
+      }
+     },
+     "stiffTorso": {
+      "seconds": 0.7,
+      "longest": 0.37
+     },
+     "grip": {
+      "errorMetres": 0.0117,
+      "driftMetres": 0.0168,
+      "turnsDegrees": 31.5,
+      "turnsIn": {
+       "joint": "right-hand",
+       "frames": [
+        0,
+        67
+       ],
+       "object": null
+      },
+      "wristDegreesPerFrame": 19.1
+     }
+    }
+   ],
+   "cpuSeconds": 28.4,
+   "cpuSecondsPerSecond": 3.23,
+   "wallSeconds": 94.7
+  }
+ }
+}

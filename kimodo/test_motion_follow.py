@@ -5,6 +5,7 @@ import math
 import re
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -252,6 +253,13 @@ class CopyTests(unittest.TestCase):
             turned = np.degrees(np.arctan2(-side[:, 2], side[:, 0]))
             apart_ = (drawn["faces"][rows, 0]-turned-np.median(drawn["faces"][rows, 0]-turned)+180) % 360-180
             self.assertLess(np.abs(apart_).max(), 3.)
+
+    def test_the_numbers_about_the_film_are_for_programs(self):
+        report = json.loads((self.home/"jobs"/("a"*32)/"follow.json").read_text("utf8"))
+        self.assertEqual(self.status["rlink"]["film"], report["film"])
+        self.assertEqual((report["film"]["rules"], [row["shot"] for row in report["film"]["shots"]]), (1, [0, 1]))
+        self.assertEqual([(row["cameraDegrees"], row["legsOutsideSeconds"], row["otherPersonFrames"]) for row in report["film"]["shots"]], [(0., dict(left=0., right=0.), [])]*2)
+        self.assertNotIn("film", self.result)
 
     def test_the_receipt_names_every_file_and_passes_no_judgement(self):
         link_ = self.status["rlink"]
@@ -1050,6 +1058,131 @@ class ContractTests(unittest.TestCase):
         np.testing.assert_allclose(shot.points[..., :2], film.points[..., :2], atol=1e-6)
         for k, row in enumerate(follow.views(shot, [CAMERA[key] for key in follow.CAMERA])):
             np.testing.assert_allclose(filmed(film.marks[k], row), shaken[0, k, :, :2], atol=.05)
+
+    def test_the_lens_turns_as_far_as_the_camera_did(self):
+        """The reader writes a push, a turn and a size, never the way of a real camera. A pan was half as wide in lens.json as in the film."""
+        import cv2
+        size, f = (1280, 720), 1088.
+        pushed = lambda x: np.array([[1., 0, -x], [0, 1, 0], [0, 0, 1]])  # noqa: E731
+        shot = lambda steady: SimpleNamespace(size=size, steady=np.array(steady), count=len(steady), at=np.arange(len(steady), dtype=float))  # noqa: E731
+
+        def middle(row, back):
+            """Pixels between the middle of the still picture as lens.json shows it, and where it is in this picture."""
+            ahead = np.subtract(row["look"], row["eye"])
+            right = np.cross(ahead, [0, 1., 0])
+            up, off = np.cross(right/np.linalg.norm(right), ahead), np.array([0, 0, -1.])
+            seen = [size[0]/2+f*(off@right)/np.linalg.norm(right)/(off@ahead), size[1]/2-f*(off@up)/(off@ahead)]
+            return float(np.linalg.norm(np.subtract(seen, back)))
+        level = [f, 0., 0., 1., 4.]
+        for degrees in (.5, 2., 5., 20.):
+            way = f*math.tan(math.radians(degrees))
+            row = follow.views(shot([np.eye(3), pushed(way)]), level)[1]
+            self.assertLess(middle(row, [size[0]/2+way, size[1]/2]), .1, degrees)
+        # And with the estimate that the reader makes from points of the background.
+        rng, lens = np.random.default_rng(1), np.array([[f, 0, size[0]/2], [0, f, size[1]/2], [0, 0, 1.]])
+        for degrees in (-2., 2.):
+            c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+            turned = lens@np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])@np.linalg.inv(lens)
+            points = np.c_[rng.uniform(0, size[0], 500), rng.uniform(0, size[1], 500), np.ones(500)]
+            seen = points@turned.T
+            told, _ = cv2.estimateAffinePartial2D((seen[:, :2]/seen[:, 2:]).astype(np.float32), points[:, :2].astype(np.float32), method=cv2.RANSAC, ransacReprojThreshold=3.)
+            row = follow.views(shot([np.eye(3), np.vstack([told, [0, 0, 1.]])]), level)[1]
+            self.assertLess(middle(row, [size[0]/2+f*math.tan(math.radians(degrees)), size[1]/2]), 2., degrees)
+
+    def told(self, film, camera=None, **more):
+        """What the report says about the film itself, by the readings alone."""
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz", **more)), 0)
+        return follow.film_rows(shot, [CAMERA["focalPixels"] if camera is None else camera])
+
+    def test_a_camera_that_moves_is_told_and_a_hand_that_shakes_is_not(self):
+        still, count = Film(*authored(3, [dict(frame=0)]), outline=False, noise=0.), 60
+        still.points, still.frames, still.count = np.tile(still.points[:, :1], (1, count, 1, 1)), np.arange(count), count
+        t = np.arange(count)/30
+        for size in ((1280, 720), (720, 1280)):
+            for long in (.85, 1.2):
+                f = long*max(size)
+                still.points[..., :2] *= 0
+                still.points[..., :2] += np.array(size)/2+np.linspace(-90, 90, 33)[:, None]
+                push = lambda x, y=0., grow=1.: np.stack([[[g, 0, a+(1-g)*size[0]/2], [0, g, b+(1-g)*size[1]/2], [0, 0, 1.]] for a, b, g in np.broadcast(x, y, grow)])  # noqa: B023,E731
+                turned = lambda degrees: f*np.tan(np.radians(degrees))  # noqa: B023,E731
+                for name, steady, moves in (
+                        ("rests", push(0*t), False), ("one degree to each side, slowly", push(turned(np.sin(2*np.pi*.5*t))), False), ("two degrees, once a second", push(turned(2*np.sin(2*np.pi*t))), False),
+                        ("two degrees up and down, twice a second", push(0*t, turned(2*np.sin(4*np.pi*t))), False), ("zoom by a tenth", push(0*t, 0., np.linspace(1., 1.1, count)), False),
+                        ("half a metre sideways, wall at 7 m", push(-f*.5*t/t[-1]/7), True), ("a pan of 20 degrees", push(turned(np.linspace(0, 20, count))), True)):
+                    rows, facts = self.told(still, f, size=size, steady=steady)
+                    with self.subTest(name, size=size, focal=long):
+                        self.assertEqual([row["kind"] for row in rows], ["camera"]*moves, facts)
+                        self.assertEqual(moves, facts["cameraDegrees"] > 2.5)
+        self.assertIn("about 1", follow.film_rows(SimpleNamespace(**{**vars(self.shot_of(still, size, steady)), "there": np.ones(count, bool)}), [f])[0][0]["text"])
+
+    def test_a_hand_that_shakes_is_not_told_in_short_shots_either(self):
+        """Films with quick cuts: two degrees to each side, once a second, does not average out over half a second."""
+        film, f = Film(*authored(3, [dict(frame=0)]), outline=False, noise=0.), 1088.
+        for count in (15, 21, 30, 44, 45, 60, 90):
+            shot = copy.deepcopy(film)
+            shot.points, shot.frames, shot.count = np.tile(film.points[:, :1], (1, count, 1, 1)), np.arange(count), count
+            for phase in np.linspace(0, 2*np.pi, 12, endpoint=False):
+                push = f*np.tan(np.radians(2*np.sin(2*np.pi*np.arange(count)/30+phase)))
+                rows, facts = self.told(shot, f, steady=np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in push]))
+                self.assertEqual(rows, [], (count, phase, facts))
+        # A quick pan in a short shot is no shake.
+        shot.points, shot.frames, shot.count = np.tile(film.points[:, :1], (1, 42, 1, 1)), np.arange(42), 42
+        rows, _ = self.told(shot, f, steady=np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in f*np.tan(np.radians(np.linspace(0, 20, 42)))]))
+        self.assertEqual([row["kind"] for row in rows], ["camera"])
+
+    def shot_of(self, film, size, steady):
+        with tempfile.TemporaryDirectory() as tmp:
+            return follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz", size=size, steady=steady)), 0)
+
+    def test_what_is_said_about_the_film_pushes_nothing_out_of_the_answer(self):
+        old = [dict(kind="depth", frame=k, weight=float(k % 7), limb="left-arm") for k in range(230)]
+        new = [dict(kind="unseen", frame=k, weight=99.-k) for k in range(9)]
+        before, (answer, file) = follow.listed(old, []), follow.listed(old, new)
+        plain = [{key: value for key, value in row.items() if key != "weight"} for row in sorted(old, key=lambda row: -row["weight"])]
+        self.assertEqual(before, (plain[:24], plain[:200]))
+        self.assertEqual((answer[:24], file[:200]), before)
+        self.assertEqual([row["frame"] for row in file[200:]], list(range(9)))                              # The file has all of them, as the answer says.
+        self.assertEqual([row["frame"] for row in answer[24:]], list(range(follow.MORE_ROWS)))
+        self.assertEqual((len(answer), len(file), any("weight" in row for row in answer+file)), (30, 209, False))
+
+    def test_legs_outside_the_picture_are_told_with_their_seconds(self):
+        film = Film(*authored(60, [dict(frame=0)]), outline=False)
+        self.assertEqual(self.told(film)[0], [])
+        cut = copy.deepcopy(film)
+        for marks, pictures in (((27, 29, 31), slice(30, 60)), ((28, 30, 32), slice(12, 60))):
+            for j in marks:
+                cut.points[:, pictures, j, 1], cut.points[:, pictures, j, 3] = SIZE[1]+40., .05
+        rows, facts = self.told(cut)
+        self.assertEqual([(row["kind"], row["startFrame"], row["endFrame"]) for row in rows], [("unseen", 12, 60)])
+        self.assertAlmostEqual(facts["legsOutsideSeconds"]["left"], 1., delta=.2)
+        self.assertAlmostEqual(facts["legsOutsideSeconds"]["right"], 1.6, delta=.2)
+        for text in ("the left leg from 1.0 to 2.0 s", "the right leg from 0.4 to 2.0 s", "sit or stand?"):
+            self.assertIn(text, rows[0]["text"])
+        # Covered by a table and inside the picture, or outside and seen well by a wide lens: something else.
+        for column, value in ((1, SIZE[1]-40.), (3, .9)):
+            other = copy.deepcopy(cut)
+            other.points[:, :, 27:33, column] = value
+            self.assertEqual(self.told(other)[0], [])
+
+    def test_a_reading_that_jumps_to_somebody_else_is_told_and_a_fast_body_is_not(self):
+        kick = authored(40, [dict(frame=0, rightFoot=dict(position=[-.1, 0, 0]), leftFoot=dict(position=[.1, 0, 0])), dict(frame=16, rightFoot=dict(position=[-.1, 0, 0])),
+                             dict(frame=19, rightFoot=dict(position=[-.1, .9, .7]), pelvis=dict(position=[.04, .95, .05])), dict(frame=22, rightFoot=dict(position=[-.1, 0, 0])), dict(frame=39)])
+        for name, film in (("a step", Film(*step())), ("a hop", Film(*hop())), ("a kick of 6 frames", Film(*kick))):
+            with self.subTest(name):
+                self.assertEqual(self.told(film)[0], [])
+        film = Film(*step(), outline=False)
+        beside = .4*CAMERA["focalPixels"]/CAMERA["distance"]
+        for name, passes, pictures, frames in (("all passes", slice(None), slice(14, 18), {13, 14, 17, 18}), ("one of three", slice(1), slice(14, 18), None)):
+            jumped = copy.deepcopy(film)
+            jumped.points[passes, pictures, :, 0] += beside
+            rows, facts = self.told(jumped)
+            with self.subTest(name):
+                self.assertEqual([row["kind"] for row in rows], ["unseen"])
+                self.assertTrue(set(facts["otherPersonFrames"]) <= set(range(13, 19)), facts)
+                self.assertIn("somebody else", rows[0]["text"])
+                if frames:
+                    self.assertTrue(frames & set(facts["otherPersonFrames"]))
 
     def test_notes_say_what_is_missing(self):
         for note, text in ((dict(kind="air", startFrame=0, endFrame=3, side="left"), r"notes\[0\] \(air\) needs height"),

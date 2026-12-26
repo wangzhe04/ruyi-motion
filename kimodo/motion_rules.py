@@ -36,6 +36,17 @@ def at(name):
     return row["value"]
 
 
+def film(name):
+    """A limit of the report on a copied film. They have a version of their own, `film.version` in the table."""
+    return TABLE["film"]["values"][name]["value"]
+
+
+def versions(operation):
+    """The numbers of the rules that a new answer of this operation goes by. Limits for what is said about a film have a number of their own in the
+    table."""
+    return dict(rules=NOW, **({"film": TABLE["film"]["version"]} if operation == "motion_follow" else {}))
+
+
 def told():
     """Where the table is and which one it is, for whoever judges by it."""
     import hashlib

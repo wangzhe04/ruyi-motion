@@ -244,6 +244,20 @@ def own_things(args, name):
     return rows
 
 
+# Twelve frames in common and a blend as long: with one shared frame the joined scene loses frames and ends somewhere else.
+# Every part begins and ends at rest, and a part without frames ends with its last pose: the joined scene is short then, and nobody says so but expectedFrames.
+LONGER = ("For a longer scene, make parts that show its frames 0 to 1500, 1488 to 2988 and 2976 to the end. Each counts from its own frame 0, names its frames, and has the same names, places and "
+          "objects. In the 12 frames that two parts share everybody stands calm, no touch begins or ends, and things are where they were. Join the parts with motion_compose, blendFrames 12 and "
+          "expectedFrames, the length you planned, at most 3600.")
+
+
+def longer(error):
+    """What to add to a refusal by the contract: nothing, unless a frame lies beyond the end of the longest scene."""
+    path = list(error.absolute_path)
+    beyond = error.validator == "maximum" and error.validator_value in (MAX_FRAMES-1, MAX_FRAMES) and path and str(path[-1]).lower().endswith(("frame", "frames"))
+    return f". {LONGER}" if beyond else ""
+
+
 def validate(args):
     """Refuse contradictions before a job exists."""
     people = args["performers"]
@@ -268,7 +282,7 @@ def validate(args):
                 known = [*things, *(() if place.endswith("space") else ())]
                 _require(text in known, f"{place} is {text!r}. Name a place on a partner (b.head) or a thing ({', '.join(things) or 'none'}).")
         _alone(args, name, spec, frames)
-    _require(max(ends, default=0) <= MAX_FRAMES, f"A scene has at most {MAX_FRAMES} frames, the last pose is at {max(ends, default=0)-1}. Make it in parts and join them with motion_compose.")
+    _require(max(ends, default=0) <= MAX_FRAMES, f"A scene has at most {MAX_FRAMES} frames, the last pose is at {max(ends, default=0)-1}. {LONGER}")
     _starts(people)
     _things(args, frames)
     _touches(args, frames, things)

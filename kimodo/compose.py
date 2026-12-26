@@ -1,6 +1,9 @@
 """Ruyi Motion Engine. Edit rotations at source resolution, never on a review proxy."""
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from functools import lru_cache
 import json
+import math
 from pathlib import Path
 import shutil
 import sys
@@ -54,6 +57,20 @@ def mix(a, b, weight, *, continuous=False):
     return a @ Rotation.from_rotvec((axis * weight).reshape(-1, 3)).as_matrix().reshape(a.shape)
 
 
+# Engines up to 2.2 dropped the end of many clips of more than 60 frames per second. What they made on such a clip is one frame shorter, and still right.
+_SHORT_ENDS = ContextVar("short_ends", default=False)
+
+
+@contextmanager
+def short_ends():
+    """Clips as the engines up to 2.2 read them, in this thread only."""
+    token = _SHORT_ENDS.set(True)
+    try:
+        yield
+    finally:
+        _SHORT_ENDS.reset(token)
+
+
 def resample(r, p, rate, speed=1):
     """Samples at 30 fps. speed above 1 makes the clip shorter: its last frame is still its last frame."""
     if rate == FPS and speed == 1:
@@ -61,6 +78,9 @@ def resample(r, p, rate, speed=1):
     count = round(len(p) * FPS / rate)
     if speed != 1:
         count = round((count-1) / speed) + 1
+    if not _SHORT_ENDS.get():
+        # Every moment of the result that the clip still has. Rounding alone left the last one out of 61 frames at 60.
+        count = max(count, math.floor((len(p)-1) * FPS / (rate*speed) + 1e-6) + 1)
     if not 3 <= count <= MAX_FRAMES:
         raise ValueError("Clip outside 3..3600 frames after resampling and speed. Change speed or select other frames.")
     t = np.minimum(np.arange(count) * (rate * speed) / FPS, len(p) - 1)
@@ -420,11 +440,28 @@ def export(job, motion, sk, report, progress, *, unreal, blender):
             proof.unlink()
 
 
+class OtherLength(ValueError):
+    """The result has not as many frames as expectedFrames says."""
+
+
 def compose(job, args, progress):
+    try:
+        return _compose(job, args, progress)
+    except OtherLength:
+        # Somebody may have written down the length that an engine up to 2.2 gave.
+        with short_ends(), suppress(OtherLength):
+            return _compose(job, args, progress)
+        raise
+
+
+def _compose(job, args, progress):
     from motion_edit import close_cycle, cycle_window, fit_targets, repair_metrics, repair_motion
     from motion_join import remeasure
     from motion_quality import cycle_evidence, evidence, leap_warning, motion_profile, pose_tracks, target_evidence
     edits, seams, warnings, gaits = [], [], [], []
+    if _SHORT_ENDS.get():
+        warnings.append("expectedFrames names the length that engines up to 2.2 gave, so the last frame of a clip of more than 30 frames per second is left out as they did. "
+                        "Without expectedFrames, or with the new length, the clip keeps its end.")
     native, rounds = {}, False
     for i, spec in enumerate(args["clips"]):
         progress(f"reading clip {i+1}")
@@ -502,7 +539,7 @@ def compose(job, args, progress):
                     before=cycle_evidence(pose_tracks(r, p, sk, FPS, ground), sk, FPS, mode))
         r, p = close_cycle(r, p, "travel" if editing else mode, blend)
     if "expectedFrames" in args and args["expectedFrames"] != len(r):
-        raise ValueError(f"Expected {args['expectedFrames']} frames after blending, got {len(r)}")
+        raise OtherLength(f"Expected {args['expectedFrames']} frames after blending, got {len(r)}")
     if editing:
         progress("checking bounded repairs against the original support intervals")
         r, p, repair, support = repair_motion(r, p, sk, ground=ground, automatic=automatic,

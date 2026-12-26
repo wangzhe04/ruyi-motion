@@ -1,8 +1,8 @@
-# 如意 Ruyi HyperLink 2.2.0 · Windows x64
+# 如意 Ruyi HyperLink 2.3.0 · Windows x64
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/hyperlink/public/README_EN.md)
 
-这份候选包包含集成 HyperLink 2.0 的如意工作台 Full、Motion Engine 2.2.0 和 ASR 0.2.0 的准备程序。工作台基于 3.1 Preview 4 的媒体分支。打开会话里的 HyperLink 项目面板可审片、对比、保存计划、对齐字幕和恢复剪辑。详见 Offline/docs 里的 ruyi-hyperlink-project.md。已有的 MCP 客户端仍可使用动作工具。
+这份候选包包含集成 HyperLink 2.0 的如意工作台 Full、Motion Engine 2.3.0 和 ASR 0.2.0 的准备程序。工作台基于 3.1 Preview 4 的媒体分支。打开会话里的 HyperLink 项目面板可审片、对比、保存计划、对齐字幕和恢复剪辑。详见 Offline/docs 里的 ruyi-hyperlink-project.md。已有的 MCP 客户端仍可使用动作工具。
 
 ## 在联网电脑准备
 

@@ -73,7 +73,7 @@ class Distribution(unittest.TestCase):
             build.verify_reference(build_wheel())
 
     def test_runtime_is_complete_and_source_only(self):
-        self.assertEqual(version(), "2.2.0")
+        self.assertEqual(version(), "2.3.0")
         for name in ("MOTION_2.md", "MOTION_2_EN.md", "public/Prepare.cmd"):
             self.assertIn("Motion Engine "+version().rsplit(".", 1)[0], (HERE/name).read_text("utf8")[:900], name)
         self.assertEqual(len(RUNTIME), len(set(s.lower() for s in RUNTIME)))
@@ -86,7 +86,7 @@ class Distribution(unittest.TestCase):
                 json.loads(file.read_text("utf8"))
                 continue
             self.assertEqual(file.name, entry)
-            self.assertTrue(file.suffix in (".py", ".gd", ".txt", ".md") or entry == "motion_rules.json", entry)
+            self.assertTrue(file.suffix in (".py", ".gd", ".txt", ".md") or entry in ("motion_rules.json", "registration.json"), entry)
             if file.suffix != ".py":
                 continue
             tree = ast.parse(file.read_text("utf8"))

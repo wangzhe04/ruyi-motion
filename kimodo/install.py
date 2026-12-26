@@ -104,6 +104,41 @@ def without_models():
     print("Ruyi Motion Engine offline runtime OK, without models.")
 
 
+def licences(mcp):
+    """What stands in NOTICE.md and LICENSING.md, as rows for the settings page of a workbench. Weights are named only where they are installed."""
+    row = lambda part, name, licence: dict(part=part, name=name, licence=licence)  # noqa: E731
+    if not mcp:
+        return [row("code", "Ruyi Motion Reference", "Apache-2.0"), row("library", "Blender (bpy), MediaPipe, OpenCV, FFmpeg", "Their own licences, see NOTICE.md")]
+    models = ready_models()
+    rows = [row("code", "Ruyi Motion Engine", "Business Source License 1.1, see LICENSE"), row("library", "Kimodo (NVIDIA)", "Apache-2.0"),
+            row("library", "PyTorch, Blender (bpy), OpenCV, FFmpeg and others", "Their own licences, see NOTICE.md and the notices folder")]
+    skeletons = [name for name in ("SOMA", "G1") if any(model.startswith("Kimodo-"+name) for model in models)]
+    open_ = ([f"Kimodo for the {' and '.join(skeletons)} skeleton{'s' if len(skeletons) > 1 else ''}"] if skeletons else [])+["TMR"]*any(model.startswith("TMR") for model in models)
+    if open_:
+        rows.append(row("weights", f"{', '.join(open_)} (NVIDIA)", "NVIDIA Open Model License"))
+    if any("SMPLX" in name for name in models):
+        rows.append(row("weights", "Kimodo-SMPLX-RP-v1 (NVIDIA)", "Non-commercial research only: NVIDIA Internal Scientific Research and Development Model License"))
+    if models:
+        rows.append(row("weights", "Meta Llama 3 8B Instruct with LLM2Vec adapters", "Meta Llama 3 Community License. Built with Meta Llama 3"))
+    return rows
+
+
+def statement(mcp):
+    """What a component says about itself, see "Rules every component states" of the Ruyi workbench. Workbenches before 3.2 skip these fields.
+
+    storesText: a job keeps its request, and that holds the sentences and the words to be spoken. sendsOut: nothing here opens a connection, and offline()
+    tells the libraries to stay offline too. An editor that an import starts is a program of the user's own. needs: only the contract. The oldest
+    workbench is left out on purpose, because naming one would stop the whole engine there. The reference component does not speak HyperLink."""
+    return dict(storesText=True, sendsOut=False, **({"needs": dict(contract=[1, 1])} if mcp else {}), licences=licences(mcp), **(calling() if mcp else {}))
+
+
+def calling():
+    """Which words call this engine, the short rules that a model gets with it, and the tools that only read. The format is registration-v2 of the workbench.
+
+    They say the same as what Ruyi 3.1 to 3.3 have built in, word for word. A workbench that reads them uses them instead of its own, older ones skip them."""
+    return json.loads((BASE/"registration.json").read_text(encoding="utf-8"))
+
+
 def entries():
     # Without models there is no MediaPipe either, which the component for videos needs.
     for mcp in (True, False) if MODELS else (True,):
@@ -119,6 +154,7 @@ def entries():
             item["mcp"] = {"transport": "stdio"}
         else:
             item["protocol"] = "ruyi.motion.v1"
+        item.update(statement(mcp))
         yield REGISTRY / (name + ".json"), item
 
 

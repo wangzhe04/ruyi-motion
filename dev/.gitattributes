@@ -1,0 +1,2 @@
+# Real lists, kept byte for byte.
+fixtures/findings-rows.json -text

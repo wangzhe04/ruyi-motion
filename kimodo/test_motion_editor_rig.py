@@ -1,5 +1,6 @@
 """Target character mapping, retargeting, motion checks and local grant boundaries."""
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
@@ -192,6 +193,51 @@ class RigTests(unittest.TestCase):
                         dict(seams=[dict(seams[0], peakRotationDegrees=float("nan")), seams[1]])):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 editor.validate_runtime({**valid, **invalid}, clips, 8, 74, 1)
+
+    def test_names_of_known_skeletons_give_their_roles(self):
+        # Per side: shoulder, upper arm, lower arm, hand, upper leg, lower leg, foot, toes. {S} is Left or Right, {s} L or R, {w} left or right. "-" is a role without a bone.
+        smpl = "collar shoulder elbow wrist hip knee ankle foot"
+        godot = "{S}Shoulder {S}UpperArm {S}LowerArm {S}Hand {S}UpperLeg {S}LowerLeg {S}Foot {S}Toes"
+        table = [
+            ("Mixamo", " ".join("mixamorig:{S}"+n for n in "Shoulder Arm ForeArm Hand UpLeg Leg Foot ToeBase".split())),
+            ("SOMA, CMU", "{S}Shoulder {S}Arm {S}ForeArm {S}Hand {S}Leg {S}Shin {S}Foot {S}ToeBase"),
+            ("Godot, VRM", godot),
+            ("Unreal, ball joints are read by the asset import", "clavicle_{s} upperarm_{s} lowerarm_{s} hand_{s} thigh_{s} calf_{s} foot_{s} ball_{s}",
+             "clavicle_{s} upperarm_{s} lowerarm_{s} hand_{s} thigh_{s} calf_{s} foot_{s} -"),
+            ("a helper at the ankle beside a real foot", "clavicle_{s} upperarm_{s} lowerarm_{s} hand_{s} thigh_{s} calf_{s} foot_{s} ball_{s}",
+             "clavicle_{s} upperarm_{s} lowerarm_{s} hand_{s} thigh_{s} calf_{s} foot_{s} -", "ankle_{s}"),
+            ("the same helper beside a foot without toes", "clavicle_{s} upperarm_{s} lowerarm_{s} hand_{s} thigh_{s} calf_{s} foot_{s}",
+             "clavicle_{s} upperarm_{s} lowerarm_{s} hand_{s} thigh_{s} calf_{s} foot_{s} -", "ankle_{s}"),
+            ("a collar of cloth beside a clavicle", "clavicle_{s} upperarm_{s} lowerarm_{s} hand_{s} thigh_{s} calf_{s} foot_{s} toe_{s}", None, "collar_{s}"),
+            ("a collar of cloth beside a shoulder", "shoulder.{s} arm.{s} forearm.{s} hand.{s} thigh.{s} shin.{s} foot.{s} toe.{s}", None, "collar.{s}"),
+            ("a collar that is the clavicle, as in Daz", "{s}Collar {s}UpperArm {s}ForeArm {s}Hand {s}Thigh {s}Shin {s}Foot {s}Toe"),
+            ("Rigify", " ".join("DEF-"+n+".{s}" for n in "shoulder upper_arm forearm hand thigh shin foot toe".split())),
+            ("Biped", " ".join("Bip001 {s} "+n for n in ("Clavicle", "UpperArm", "Forearm", "Hand", "Thigh", "Calf", "Foot", "Toe0"))),
+            ("SMPL", " ".join("{w}_"+n for n in smpl.split())),
+            ("SMPL, short sides in front", " ".join("{s}_"+n.title() for n in smpl.split())),
+            ("SMPL, short sides behind", " ".join(n+"_{s}" for n in smpl.split())),
+            ("a clavicle that is called so, and a shoulder for the upper arm", "{s}_Clavicle {s}_Shoulder {s}_Elbow {s}_Wrist {s}_Hip {s}_Knee {s}_Ankle {s}_Toe"),
+            ("a clavicle, a shoulder and an upper arm: the roles stay as before", "{s}_Clavicle {s}_UpperArm {s}_Elbow {s}_Wrist {s}_Hip {s}_Knee {s}_Foot {s}_Toe",
+             "{s}_Shoulder {s}_UpperArm {s}_Elbow {s}_Wrist {s}_Hip {s}_Knee {s}_Foot {s}_Toe", "{s}_Shoulder"),
+            ("a shoulder that is the clavicle", "{S}Shoulder {S}Arm {S}ForeArm {S}Hand {S}UpLeg {S}Leg {S}Foot {S}Toe_End", "{S}Shoulder {S}Arm {S}ForeArm {S}Hand {S}UpLeg {S}Leg {S}Foot -"),
+            ("a collar and an upper arm", "{S}Collar {S}UpperArm {S}Elbow {S}Wrist {S}Hip {S}Knee {S}Foot {S}Toes"),
+            *((f"an ankle with {toe} below it", "{S}Shoulder {S}UpperArm {S}LowerArm {S}Hand {S}UpperLeg {S}LowerLeg {S}Ankle {S}"+toe) for toe in ("Toe", "ToeBase", "Toes", "Toe0")),
+            ("short sides, an ankle and a toe", "{s}_Shoulder {s}_UpperArm {s}_Elbow {s}_Wrist {s}_Hip {s}_Knee {s}_Ankle {s}_Toe"),
+        ]
+        for label, names, *more in table:
+            expected, extra = (more+[None, None])[:2]
+            sides = [dict(S=side, s=side[0], w=side.lower()) for side in ("Left", "Right")]
+            given = [name for words in sides for name in self.split(f"{names} {extra or ''}", words)]
+            found = rig.autodetect(given)
+            for words in sides:
+                with self.subTest(label, side=words["S"]):
+                    want = self.split(expected or names, words)
+                    self.assertEqual([found.get(words["w"]+limb, "-") for limb in rig.LIMB], want)
+
+    @staticmethod
+    def split(names, words):
+        """The names of one side. Those of Biped have blanks in them."""
+        return [name.format(**words) for name in re.findall(r"Bip001 \{s\} \S+|\S+", names)]
 
     def test_spine_and_limb_aliases(self):
         mix = rig.autodetect(["mixamorigHips", "mixamorigLeftUpLeg", "mixamorigLeftLeg", "LeftFoot",

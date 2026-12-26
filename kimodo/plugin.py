@@ -32,7 +32,7 @@ MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
 WITHOUT = ("This is the installation without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries work. "
            "For motion from a sentence, its scores and for reading films run Install.cmd of the public package.")
 DEFAULT = "Kimodo-SOMA-RP-v1.2"
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 TOOLS = {}
 
 
@@ -572,7 +572,33 @@ def checked_craft(args):
     return args
 
 
-def call(name, args):
+# What a host sends along in _meta of a submission: {"request": the digest of the request that somebody said yes to}.
+JOB = "ruyi.hyperlink/job"
+
+
+class NotApproved(ValueError):
+    """A refusal that a host can tell from others without reading the sentence."""
+    why = "request_changed"
+
+
+def approved(meta):
+    """The digest of the approved request, or None if the host sent none, as every host before Ruyi 3.4."""
+    said = meta.get(JOB) if isinstance(meta, dict) else meta
+    if said is None:
+        return None
+    digest = said.get("request") if isinstance(said, dict) else None
+    if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+        raise NotApproved(f"The approval in _meta {JOB} cannot be read. It is an object with the field request, 64 lowercase hexadecimal characters. Nothing was submitted.")
+    return digest
+
+
+CHANGED = ("This is not the request that was approved: its arguments are different, or this engine judges by other rules than the one that proposed it. "
+           "Nothing was submitted. Propose the step again.")
+ANOTHER = "A job with this idempotencyKey was made from another request than the approved one. It was left as it is, and nothing was submitted."
+
+
+def call(name, args, meta=None):
+    """meta is what came with the call beside its arguments. Only an approval in it counts, and only for a submission."""
     from jsonschema import ValidationError, validate
     json.dumps(args, allow_nan=False)
     if name not in TOOLS:
@@ -596,17 +622,18 @@ def call(name, args):
         if name not in ("motion_keyframe", "motion_scene", "motion_perform", "motion_listen", "motion_fit", "motion_follow", "motion_plan", "motion_guide"):
             raise
         from motion_keys import explain
-        raise ValueError(explain(exc)) from None
+        raise ValueError(explain(exc)+(motion_cast.longer(exc) if name == "motion_scene" else "")) from None
     if name == "motion_scene":
         # The list of tools shows the poses once, in motion_keyframe. Here they meet their full rules.
         try:
             validate({k: v for k, v in args.items() if k in motion_cast.FULL["properties"]}, motion_cast.FULL)
         except ValidationError as exc:
             from motion_keys import explain
-            raise ValueError(explain(exc)) from None
+            raise ValueError(explain(exc)+motion_cast.longer(exc)) from None
         schema = motion_cast.FULL
     args = typed_arguments(args, schema)
     authored, asked = args, rlink.asked(args)
+    request, given = (rlink.request_digest(name, args), approved(meta)) if name in rlink.SUBMIT else (None, None)
     if name == "motion_keyframe":
         # What a caller wrote with beats, words and names of places, first with its frames and then with all of its numbers.
         authored = motion_keys.timed(motion_continue.expand(args, HOME))
@@ -680,7 +707,9 @@ def call(name, args):
     priority = args.pop("priority", "normal")
     expected = args.pop("expectedSources", {})
     if key is None:
-        return submit(name, args, expected, HOME / "jobs" / uuid.uuid4().hex, priority, authored, asked)
+        if given not in (None, request):
+            raise NotApproved(CHANGED)
+        return submit(name, args, expected, HOME / "jobs" / uuid.uuid4().hex, priority, authored, asked, request)
 
     from filelock import FileLock
     if not re.fullmatch(ID["pattern"], key):
@@ -707,6 +736,10 @@ def call(name, args):
             # A retry can neither reserve new work nor reorder the original.
             original.pop("priority", None)
             original.pop("authored", None)
+            # A yes belongs to the job that was made with it. An update may have changed the rules since, and then the same words have a new digest.
+            made = original.pop("request", None) or request
+            if given not in (None, made):
+                raise NotApproved(ANOTHER)
             # What was written counts. A newer engine may work out the same words differently.
             if (original.get("name"), original.pop("asked", None)) == (name, asked) or original.get("name") == name and rlink.asked(
                     dict(original.get("args", {}), expectedSources=original.get("expectedSources", {}))) == asked:
@@ -716,8 +749,10 @@ def call(name, args):
             if json.dumps(original, sort_keys=True) != json.dumps(requested, sort_keys=True):
                 raise ValueError("idempotencyKey conflicts with an existing request")
             return call("kimodo_status", dict(id=token))
+        if given not in (None, request):
+            raise NotApproved(CHANGED)
         (job / "cancel").unlink(missing_ok=True)  # meant for the attempt that never started
-        return submit(name, args, expected, job, priority, authored, asked)
+        return submit(name, args, expected, job, priority, authored, asked, request)
     finally:
         lock.release()
 
@@ -767,7 +802,7 @@ def stopped(job, ready=()):
     return text + "Nothing was delivered. Send the request again as a new job."
 
 
-def submit(name, args, expected, job, priority="normal", authored=None, asked=None):
+def submit(name, args, expected, job, priority="normal", authored=None, asked=None, digest=None):
     for row in (() if name in rlink.ASSETS else args.get("scene", ())):
         if (row.get("startFrame", 0) >= row.get("endFrame", 9600)
                 or "boxMin" in row and any(a >= b for a, b in zip(row["boxMin"], row["boxMax"]))):
@@ -954,6 +989,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         request["authored"] = {k: v for k, v in authored.items() if k not in ("idempotencyKey", "priority", "expectedSources")}
     if asked:
         request["asked"] = asked
+    if digest:
+        request["request"] = digest
     save(job / "request.json", request)
     initial = dict(id=job.name, state="running", stage="queued")
     save(job / "status.json", initial)
@@ -1047,7 +1084,7 @@ def serve(short=None):
 
     def run(params, structured):
         try:
-            payload = brief.contract(params.get("arguments", {})) if brief and params["name"] == motion_short.ASK else call(params["name"], params.get("arguments", {}))
+            payload = brief.contract(params.get("arguments", {})) if brief and params["name"] == motion_short.ASK else call(params["name"], params.get("arguments", {}), params.get("_meta"))
             result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
             if structured:
                 result["structuredContent"] = payload
@@ -1055,7 +1092,7 @@ def serve(short=None):
             said = brief and isinstance(params, dict) and params.get("name") in TOOLS and brief.refused(params["name"], exc) or reason(exc)
             result = {"isError": True, "content": [{"type": "text", "text": said}]}
             if structured and turned_down(params):
-                result["structuredContent"] = dict(code="motion.refused", executed=False, error=said)
+                result["structuredContent"] = dict(code="motion.refused", executed=False, error=said, **({"why": exc.why} if isinstance(exc, NotApproved) else {}))
         return result
 
     def wait(ident, params, structured):

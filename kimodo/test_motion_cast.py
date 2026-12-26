@@ -107,6 +107,24 @@ class RequestTests(unittest.TestCase):
         both = pair(touches=[touch("a.right-hand", "b.right-forearm", 20, 40), touch("b.right-hand", "a.right-forearm", 22, 40)])
         self.refuse("Write one touch instead: \\{who: a.right-hand, on: b.right-hand, as: clasp\\}", both)
 
+    def test_a_scene_that_is_too_long_is_told_how_to_make_it_in_parts(self):
+        recipe = ("0 to 1500, 1488 to 2988 and 2976 to the end.*names its frames.*same names, places and objects.*12 frames.*everybody stands calm, no touch begins or ends.*"
+                  "motion_compose, blendFrames 12 and expectedFrames, the length you planned, at most 3600.")
+        # A caller meets the contract first, which only knows that a number is too large.
+        for more in (dict(frames=2000), dict(performers=pair([pose(0), pose(1600)])["performers"]), dict(touches=[touch("a.right-hand", "b.right-hand", 1490, 1510)])):
+            with self.subTest(list(more)), self.assertRaisesRegex(ValueError, "greater than the maximum of 1(499|500)\\. .*"+recipe):
+                plugin.call("motion_scene", dict(pair(), **more))
+        # Frames that are not written as numbers get past it, to the check of the scene itself.
+        args = pair()
+        del args["frames"]
+        for spec in args["performers"].values():
+            spec["poses"][-1]["frame"] = 1600
+        with self.assertRaisesRegex(ValueError, "at most 1500 frames, the last pose is at 1600\\. .*"+recipe):
+            cast.validate(args)
+        with self.assertRaises(ValueError) as caught:
+            plugin.call("motion_scene", dict(pair(), characterScale=9000))
+        self.assertNotIn("motion_compose", str(caught.exception))
+
     def test_two_performers_cannot_begin_in_one_place(self):
         alone = dict(poses=[pose(0), pose(29)])
         self.refuse("b begins in the same place as a. Give one of them a place, for example performers.b.place \\{position: \\[0, 0, 0.9\\], yawDegrees: 180\\}", dict(performers=dict(a=alone, b=alone)))
@@ -778,6 +796,35 @@ class JobTests(unittest.TestCase):
         self.assertGreater(float((held(hanging, hanging)[0] @ -up).min()), .95)
         self.assertGreater(float((held(forward, forward)[0]*forward).sum(1).min()), .99)
         self.assertGreater(float((held(forward, forward)[2] @ up).min()), .95)
+
+    def test_finished_takes_that_are_longer_than_a_scene_are_not_cut_in_silence(self):
+        r, p = np.tile(solver.preset("stand")["joints"], (1520, 1, 1, 1)), np.tile([0., 1., 0.], (1520, 1))
+        np.savez(self.home/"inbox/long.npz", local_rot_mats=r.astype(np.float32), root_positions=p.astype(np.float32))
+        args = dict(performers=dict(a=dict(source="inbox/long.npz"), b=dict(source="inbox/long.npz", place=dict(position=[1, 0, 0]))))
+        stage = cast_solve.Stage(args)
+        self.assertEqual(stage.n, 1500)
+        self.assertRegex(stage.notes[0], "go on to frame 1520.*The rest was left out.*blendFrames 12")
+        self.assertEqual([cast_solve.Stage(dict(args, frames=frames)).notes for frames in (900, 1500)], [[], []])
+
+    def test_a_long_scene_is_whole_again_only_with_frames_in_common(self):
+        """The recipe for a scene longer than one may be, in small: three parts of one take in which both walk on, cut as the parts of a long scene are."""
+        r = np.tile(solver.preset("stand")["joints"], (100, 1, 1, 1))
+        p = np.tile([0., 1., 0.], (100, 1))+np.arange(100)[:, None]*[0, 0, .012]
+        np.savez(self.home/"inbox/walk.npz", local_rot_mats=r.astype(np.float32), root_positions=p.astype(np.float32))
+        whole = self.job("motion_scene", dict(performers=dict(a=dict(source="inbox/walk.npz"), b=dict(source="inbox/walk.npz", place=dict(position=[1, 0, 0])))))
+        path = whole["result"]["scene"]
+
+        def joined(edges, **more):
+            status = self.job("motion_compose", dict(clips=[dict(source=path, startFrame=a, endFrame=b) for a, b in edges], **more))
+            ends = [np.linalg.norm(self.motion(status, k)["root_positions"][-1]-self.motion(whole, k)["root_positions"][-1]) for k in (0, 1)]
+            return status["result"]["frames"], max(ends)
+        frames, off = joined(((0, 44), (32, 76), (64, 100)), blendFrames=12)
+        self.assertEqual(frames, 100)
+        self.assertLess(off, 1e-5)
+        # One frame in common and the usual blend: every join loses eleven frames, and the parts are moved to meet at the wrong moments.
+        frames, off = joined(((0, 33), (32, 65), (64, 100)))
+        self.assertEqual(frames, 78)
+        self.assertGreater(off, .2)
 
     def test_whole_scenes_are_cut_and_looped_in_step(self):
         lean = dict(pelvis=dict(position=[0, .99, .03]), spine=dict(leanDegrees=7, twistDegrees=12))

@@ -13,6 +13,7 @@ import traceback
 import zipfile
 
 import motion_hyperlink as rlink
+import motion_rules
 import ruyi_compute as compute
 from plugin import DEFAULT, HOME, LOCK, TYPES, VERSION, check_sheet_frames, film_fps, read, save, source
 
@@ -883,6 +884,13 @@ def work(job):
             progress("finalizing")
             with timed(progress, "validationMs"):
                 manifest = rlink.describe(job, req["name"], args, result, hashes)
+                # Fields of their own: by which rules this was judged, and which request it was. The old fields stay as they were.
+                manifest["rules"] = motion_rules.NOW
+                if "request" in req:
+                    manifest["request"] = req["request"]
+            if req["name"] == "motion_follow":
+                # Numbers for programs. In the result every model would have to read them.
+                manifest["film"] = json.loads((job/"follow.json").read_text("utf8"))["film"]
             files = [item["path"] for item in manifest["artifacts"]]
             progress("publishing")
             preview = any(item["role"] == "preview" for item in manifest["artifacts"])

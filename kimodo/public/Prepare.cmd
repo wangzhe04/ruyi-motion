@@ -13,7 +13,7 @@ for %%A in (%*) do (
 cd /d "%~dp0" 2>nul || goto network
 chcp 65001 >nul
 if not exist "tools\uv.exe" goto unpack
-echo Ruyi Motion Engine 2.2 - online preparation for Windows x64
+echo Ruyi Motion Engine 2.3 - online preparation for Windows x64
 echo Read README.md and RuyiMotion\NOTICE.md before use.
 if defined LIGHT echo Keep this window open. Without models, the first download needs about 1 GB.
 if not defined LIGHT echo Keep this window open. The first download needs about 32 GB.

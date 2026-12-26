@@ -182,6 +182,11 @@ def inspect_rig(data, args):
         if any(role not in mapped and ("thumb" in role or not role.endswith("metacarpal")) for role in fingers.ROLES):
             report["warnings"].append("Unmapped finger joints use SOMA's relaxed hand pose.")
         for side in rig.SIDES:
+            # A bone below a foot is most likely its toes under a name that nobody knows. Toes that the caller left out stay out without a word.
+            below = [] if side+"toes" in mapped or side+"toes" in overrides else [n for i, n in enumerate(names) if parents[i] == idx[side+"foot"]]
+            if below:
+                report["warnings"].append(f"No toes were recognised for the {side} foot, though it has a bone below it: {', '.join(below[:4])}. If that is the toes, name it "
+                                          f"as {side}toes in mapping.")
             for a, b in SEGMENTS:
                 if np.linalg.norm(rest[idx[side+a]]-rest[idx[side+b]]) < 1e-6:
                     raise ValueError(f"Coincident {side+a} and {side+b} in the rest pose")

@@ -1,5 +1,6 @@
 """Synthetic motion transfers. Set RUYI_TEST_BLENDER=1 to include a real bpy round trip."""
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -193,6 +194,17 @@ class AssetRigTests(unittest.TestCase):
         self.assertEqual(report["mapping"]["leftupperleg"], "joint9")
         self.assertEqual(report["mapping"]["righthand"], "joint16")
 
+    def test_a_foot_with_a_bone_below_it_and_no_toes_is_told(self):
+        data = clip(digits=())
+        told = lambda **args: [w for w in asset.inspect_rig(data, args)["warnings"] if w.startswith("No toes")]  # noqa: E731
+        self.assertEqual(told(), [])
+        toes = asset.inspect_rig(data, {})["mapping"]["lefttoes"]
+        data["names"][data["names"].index(toes)] = "forepaw"
+        self.assertEqual(told(), ["No toes were recognised for the left foot, though it has a bone below it: forepaw. If that is the toes, name it as lefttoes in mapping."])
+        self.assertEqual(told(mapping=dict(lefttoes="forepaw")), [])
+        # Who leaves the toes out on purpose is not asked about them.
+        self.assertEqual(told(mapping=dict(lefttoes=None)), [])
+
     def test_a_bvh_on_its_side_names_the_axes_that_fit(self):
         data = clip()
         upright = asset.inspect_rig(data, dict(source="inbox/a.bvh"))
@@ -268,6 +280,7 @@ class AssetRigTests(unittest.TestCase):
             self.assertEqual((proof["joints"], proof["framesChecked"], proof["fps"]), (77, len(root), 30))
             import hashlib
             self.assertEqual(proof["masterSha256"], hashlib.sha256((folder/"motion.npz").read_bytes()).hexdigest())
+            rests = {}
             for file in ("source.fbx", "full.blend"):
                 with self.subTest(file=file):
                     self.assertEqual(proof["files"][file]["sha256"], hashlib.sha256((folder/file).read_bytes()).hexdigest())
@@ -276,6 +289,7 @@ class AssetRigTests(unittest.TestCase):
                     subprocess.run(cmd+[scripts/"motion_asset_blender.py", "request.json"], cwd=tmp, timeout=180, check=True)
                     data = json.loads((folder/"result.json").read_text("utf8"))
                     self.assertNotIn("error", data)
+                    rests[file] = {name: np.asarray(place[:3], float) for name, place in zip(data["names"], data["rest"])}
                     actual, p, report = asset.retarget(data, {})
                     self.assertEqual(report["fingerJoints"], 38)
                     after, _ = posed(sk, actual, p)
@@ -283,6 +297,18 @@ class AssetRigTests(unittest.TestCase):
                     # even when its exact axial twist can't. Compare all positions including the tips.
                     np.testing.assert_allclose(p-p[0], root-root[0], atol=2e-5)
                     np.testing.assert_allclose(after-after[:, :1], xyz-xyz[:, :1], atol=2e-5)
+            # The bones of the FBX rest in the T-pose of the skeleton, not in the first frame of the clip. The other programs measure from there.
+            rest = {name: place for name, place in zip(spec["names"], np.asarray(spec["rest"], float) @ [[1, 0, 0], [0, 0, 1], [0, -1, 0]])}      # Z is up in both files.
+            for name, parent in ((sk.bone_order_names[j], sk.bone_order_names[p]) for j, p in enumerate(spec["parents"]) if p > 0):
+                wanted = rest[name]-rest[parent]
+                if np.linalg.norm(wanted) > .02:
+                    for file, places in rests.items():
+                        way = places[name]-places[parent]
+                        self.assertGreater(way@wanted/np.linalg.norm(way)/np.linalg.norm(wanted), math.cos(math.radians(1.)), (file, name))
+            # And it stands: Unity and Godot take the size of a body from the height of its hips at rest.
+            places = np.array(list(rests["source.fbx"].values()))
+            self.assertAlmostEqual(places[:, 2].min(), 0., places=3)
+            self.assertAlmostEqual(rests["source.fbx"][sk.bone_order_names[0]][2], rest[sk.bone_order_names[0]][2]-min(place[2] for place in rest.values()), places=3)
 
 
     @unittest.skipUnless(os.getenv("RUYI_TEST_BLENDER") == "1", "Set RUYI_TEST_BLENDER=1 for real export and import")

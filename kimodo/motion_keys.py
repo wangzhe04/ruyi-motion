@@ -1,4 +1,5 @@
 """Author a motion from key poses. Admission uses only the standard library, workers load the solver."""
+from contextlib import suppress
 import inspect
 import json
 import math
@@ -1184,7 +1185,16 @@ def verify(data, args, result, *, new=False):
     if new and rules != motion_rules.NOW:
         raise ValueError("Interaction does not match the delivered motion: the report goes by the rules of an older engine")
     with motion_rules.by(rules):
-        return _verified(data, args, result)
+        try:
+            return _verified(data, args, result)
+        except ValueError:
+            if new or "base" not in args:
+                raise
+            # Engines up to 2.2 read some fast clips one frame shorter, and their report counts the frames of the clip.
+            from compose import short_ends
+            with short_ends(), suppress(ValueError):
+                return _verified(data, args, result)
+            raise
 
 
 def _verified(data, args, result):
