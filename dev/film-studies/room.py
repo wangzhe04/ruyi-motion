@@ -1,11 +1,11 @@
 """Two people of one film, 1.89 m apart, copied one after the other through the real worker: the first from the whole picture, the second from a part of it and with the camera of the first.
-Two shots with a camera each. Prints how far apart they stand in every shot. Call in kimodo/: python -B -X utf8 ../dev/film-studies/room.py <empty folder> [draft|final] [tall]
-tall: the second person is a tenth larger than the body of the engine. Needs: a Python with the libraries of the engine. About ten minutes on one core (draft)."""
+Two shots with a camera each. Prints how far apart they stand in every shot. Call in kimodo/: python -B -X utf8 ../dev/film-studies/room.py <empty folder> [draft|final] [tall] [whole]
+tall: the second person is a tenth larger than the body of the engine, which the reader does not know. whole: the second one is read from the whole picture too, for comparison. Needs: a Python with the libraries of the engine. About ten minutes on one core (draft)."""
 import sys, os, json, time
 from pathlib import Path
 if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
     raise SystemExit(__doc__)
-home, effort, tall = Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv) > 2 else "draft", 1.1 if "tall" in sys.argv else 1.
+home, effort, tall = Path(sys.argv[1]).resolve(), "final" if "final" in sys.argv[2:] else "draft", 1.1 if "tall" in sys.argv else 1.
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.getcwd())
 import numpy as np, torch
@@ -26,13 +26,12 @@ def film(at, seed, size=1.):
         foot = np.array([at, 0, 0])
         big = foot+(base-foot)*size
         made.points[..., :2] += (T.seen_by(big, path)[0]-T.seen_by(base, path)[0])[None]
-        made.points[..., 4:7] *= size
     made.points[..., 0] += (WHOLE[0]-T.SIZE[0])/2
     return made
 a, b = film(0., 3), film(APART, 5, tall)
 a.save(home/"inbox/a.npz", cuts=np.array([CUT]), size=np.array(WHOLE), picture=np.array(WHOLE), crop=np.array([0, 0, *WHOLE]))
 x = np.nanmin(b.points[..., 0]), np.nanmax(b.points[..., 0])
-left, right = max(0, int(x[0])-40), min(WHOLE[0], int(x[1])+40)
+left, right = (0, WHOLE[0]) if "whole" in sys.argv else (max(0, int(x[0])-40), min(WHOLE[0], int(x[1])+40))
 b.points[..., 0] -= left
 b.save(home/"inbox/b.npz", cuts=np.array([CUT]), size=np.array([right-left, WHOLE[1]]), picture=np.array(WHOLE), crop=np.array([left, 0, right-left, WHOLE[1]]))
 print("the second person was read from x", left, "to", right, flush=True)

@@ -1419,6 +1419,31 @@ class GivenPathTests(unittest.TestCase):
         np.testing.assert_allclose(self.shots[0].path[0, 8:], [160+160-100, 427, 854])
         with np.load(moved.job/"drawn.npz") as drawn:
             np.testing.assert_allclose(drawn["views"], [[320, 427, 854]]*3)
+        # Whoever cannot read views goes by size: it is that of the part only where the cameras mean the part.
+        sized = lambda done: np.load(done.job/"drawn.npz")["size"].tolist()  # noqa: E731
+        self.assertEqual((sized(part), sized(moved)), ([320, 854], [0, 0]))
+        np.savez(self.home/"inbox/unknown.npz", **{**whole, "points": points, "size": np.array([320, 854])})
+        with self.assertRaisesRegex(ValueError, "do not say which part of the film they are"):
+            self.run_it(source="inbox/unknown.npz", cameraPath=f"jobs/{moved.id}/lens.json", effort="draft")
+        # A job of an engine that did not write views is told how to get them.
+        with np.load(part.job/"drawn.npz") as drawn:
+            older = {key: drawn[key] for key in drawn.files if key not in ("picture", "views")}
+        name = "c"*32
+        self.write(f"jobs/{name}/lens.json", part.lens)
+        self.write(f"jobs/{name}/follow.json", (part.job/"follow.json").read_text("utf8"))
+        np.savez(self.home/"jobs"/name/"drawn.npz", **dict(older, size=np.array([200, 854])))
+        with self.assertRaisesRegex(ValueError, "Send that motion_follow again as it was, with previous=jobs/<its id>/solution.npz: nothing is fitted again"):
+            self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{name}/lens.json", effort="draft")
+        # The first person was read from a part beside the middle of the picture, and so was the second: the same camera, and still not a true distance.
+        self.assertIn("80 pixels beside that of the whole picture", own.result["note"])
+        self.assertIn("80 pixels beside that of the whole picture", moved.result["note"])
+        # Only what is fitted now is told.
+        plain = self.run_it(source="inbox/beside.npz", effort="draft")
+        self.assertNotIn("beside that of the whole picture", plain.result["note"])
+        for rows in (np.zeros((0, 3)), np.zeros((1, 3))+100):
+            np.savez(self.home/"jobs"/name/"drawn.npz", **older, picture=np.array(SIZE), views=rows)
+            with self.assertRaisesRegex(ValueError, f"drawn.npz beside it tells of {len(rows)} shots"):
+                self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{name}/lens.json", effort="draft")
         # A next round finds the same camera in its answer, and a third person can come in through the second one.
         again = self.run_it(source="inbox/beside.npz", previous=f"jobs/{moved.id}/solution.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
         self.assertEqual((again.asked, again.lens), ([], part.lens))
