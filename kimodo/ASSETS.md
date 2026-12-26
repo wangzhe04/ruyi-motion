@@ -23,7 +23,7 @@
 | 已采样的 `*.ruyi.json` | `motion_asset_inspect` | 自带骨架、帧率和单个动作，导入时无需重复选 Action |
 | 原生 SOMA BVH、SMPL-X AMASS、G1 MuJoCo CSV | `kimodo_convert` | 优先保持原生骨架。G1 与人体分开处理 |
 | Kimodo NPZ 主动作 | `motion_analyze` 或 `motion_audition` | 直接选片、编辑和导出 |
-| 单人视频或 15 点 `motion.json` | `kimodo_review` 做预览，或按 `video` 主题用 `motion_follow` 从视频读数复刻 | 估计动作需要人工复核 |
+| 单人视频或 15 点 `motion.json` | `kimodo_review` 做预览，或按 `video` 主题用 `motion_follow` 照视频复刻 | 估计动作需要人工复核 |
 
 ## 从检查结果发起导入
 

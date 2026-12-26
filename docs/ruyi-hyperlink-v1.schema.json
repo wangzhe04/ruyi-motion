@@ -71,10 +71,14 @@
                 "required": ["shot", "cameraDegrees", "legsOutsideSeconds", "otherPersonFrames"],
                 "properties": {
                   "shot": { "type": "integer", "minimum": 0 },
-                  "cameraDegrees": { "type": "number", "minimum": 0 },
+                  "cameraDegrees": { "type": ["number", "null"], "minimum": 0 },
+                  "backgroundLost": { "const": true },
                   "legsOutsideSeconds": { "type": "object", "properties": { "left": { "type": "number" }, "right": { "type": "number" } } },
                   "otherPersonFrames": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
-                }
+                },
+                "if": { "required": ["backgroundLost"] },
+                "then": { "properties": { "cameraDegrees": { "type": "null" } } },
+                "else": { "properties": { "cameraDegrees": { "type": "number" } } }
               }
             }
           }
@@ -82,6 +86,18 @@
         "originDigest": { "$ref": "#/$defs/digest" },
         "request": { "$ref": "#/$defs/digest" },
         "rules": { "type": "integer", "minimum": 1 },
+        "findings": { "$ref": "#/$defs/findings" },
+        "findingsInfo": {
+          "type": "object",
+          "properties": {
+            "schema": { "const": "ruyi.motion.findings.v1" },
+            "rules": { "type": ["integer", "null"], "minimum": 1 },
+            "more": { "type": "integer", "minimum": 0 },
+            "missing": { "type": "array", "items": { "type": "string", "maxLength": 60 }, "maxItems": 12 },
+            "complete": { "type": "boolean" }
+          },
+          "required": ["schema", "rules", "more", "missing", "complete"]
+        },
         "sources": {
           "type": "array",
           "items": {
@@ -418,6 +434,42 @@
         "sha256",
         "path"
       ]
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,47}$" },
+          "group": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,47}$" },
+          "status": { "enum": ["passed", "failed", "inconclusive", "measured"] },
+          "level": { "enum": ["warning", "note"] },
+          "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "fix": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "of": { "type": "integer", "minimum": 0 },
+          "source": { "type": "integer", "minimum": 0 },
+          "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 },
+          "at": { "type": "integer", "minimum": 0 },
+          "value": { "type": "number" },
+          "limit": { "type": "number" },
+          "before": { "type": "number" },
+          "unit": { "type": "string", "maxLength": 12 },
+          "args": {
+            "type": "object",
+            "maxProperties": 6,
+            "propertyNames": { "pattern": "^[a-z][a-z0-9_.-]{0,47}$" },
+            "additionalProperties": { "anyOf": [{ "type": "number" }, { "type": "string", "maxLength": 80 }] }
+          }
+        },
+        "required": ["code", "status", "text"],
+        "dependentRequired": { "at": ["frames"] },
+        "dependentSchemas": {
+          "frames": { "anyOf": [{ "required": ["of"] }, { "required": ["source"] }] },
+          "level": { "properties": { "status": { "const": "measured" } } }
+        },
+        "not": { "required": ["of", "source"] }
+      }
     },
     "interval": {
       "type": "object",

@@ -33,14 +33,16 @@ def video(path):
     # Local files only. Forbid nested protocols and external references, as the worker does.
     os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "protocol_whitelist;file,crypto,data|format_whitelist;mov,matroska,webm|max_pixels;8294400"
     reader = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
+    # A phone writes the picture as its sensor lies and notes how it was held. Without this everybody in a film that was taken upright lies on the side.
+    reader.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
     rate = reader.get(cv2.CAP_PROP_FPS)
     require(reader.isOpened() and 1 <= rate <= 240, "The video cannot be read. Use a local MP4, MOV, MKV or WebM with 1 to 240 pictures per second")
     return reader, rate
 
 
-def pictures(path, start, seconds, crop):
+def pictures(path, start, seconds, crop, whole=None):
     """Time in frames of the take and the picture, one after the other. The file says when each picture is shown: a phone or a
-    screen recording does not keep one rate."""
+    screen recording does not keep one rate. whole: gets the width and height of the picture before the crop."""
     reader, _ = video(path)
     before, last, read, lost = -1., None if seconds is None else start+seconds, 0, 0
     try:
@@ -58,6 +60,8 @@ def pictures(path, start, seconds, crop):
             before, read = now, read+1
             done, image = reader.retrieve()
             if done:
+                if whole is not None and not whole:
+                    whole.extend(image.shape[1::-1])
                 if crop:
                     x, y, w, h = crop
                     image = image[y:y+h, x:x+w]
@@ -98,15 +102,19 @@ class Changes:
 
 
 class Shake:
-    """Where the background of a picture lies in the first picture of its shot: shift, turn and size."""
+    """Where the background of a picture lies in the first picture of its shot: shift, turn and size. followed says of the last
+    picture whether that was seen, because a camera that stood still and a background that was lost give the same answer."""
 
     def __init__(self):
         self.gray = self.points = None
         self.base = self.way = np.eye(3)
+        self.followed = True
 
     def look(self, image, body):
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         free = (cv2.dilate(body, np.ones((25, 25), np.uint8)) == 0).astype(np.uint8)*255
+        # The first picture has nothing to follow.
+        self.followed = self.gray is None
         if self.gray is not None and self.points is not None:
             guess = cv2.perspectiveTransform(self.points, np.linalg.inv(self.way)).astype(np.float32)
             found, good, _ = cv2.calcOpticalFlowPyrLK(self.gray, gray, self.points, guess.copy(), winSize=(25, 25), maxLevel=3,
@@ -116,7 +124,7 @@ class Shake:
             if good.sum() >= 15:
                 turn, inner = cv2.estimateAffinePartial2D(found[good], self.points[good], ransacReprojThreshold=1.)
                 if turn is not None and inner.mean() > .4:
-                    self.way = np.vstack([turn, [0, 0, 1.]])
+                    self.way, self.followed = np.vstack([turn, [0, 0, 1.]]), True
                     if good.mean() > .5:
                         return self.base@self.way
         # Start again from here: the first picture, or too little of the old one is left.
@@ -125,16 +133,24 @@ class Shake:
         return self.base
 
 
-def steadied(ways, size):
-    """From each picture to the middle one of its shot. A camera on a stand stays exactly still."""
+def steadied(ways, size, followed=None):
+    """(from each picture to the middle one of its shot, how many pixels the middle of each picture went). A camera on a stand stays exactly still.
+    A shot whose way leads far off is given up and taken as it is. If its background was lost, all of it is marked so in followed, one truth value per
+    picture. If it was seen all along, the camera really went that far, and the second part says how far. It is empty (NaN) for every other shot."""
     middle = np.linalg.inv(ways[len(ways)//2])
     ways = np.stack([middle@way for way in ways])
     corners = np.array([[0, 0, 1.], [size[0], 0, 1], [0, size[1], 1], [size[0], size[1], 1]])
     moved = np.linalg.norm((np.einsum("kij,cj->kci", ways, corners)-corners)[..., :2], axis=-1)
     turned = np.linalg.det(ways[:, :2, :2])
     # Where the background was lost, the way leads far off. Such a shot is taken as it is.
-    lost = moved.max() > max(size) or turned.min() < .25 or turned.max() > 4
-    return np.tile(np.eye(3), (len(ways), 1, 1)) if lost or np.percentile(moved, 90) < .0012*max(size) else ways
+    lost, went = moved.max() > max(size) or turned.min() < .25 or turned.max() > 4, np.full((len(ways), 2), np.nan)
+    if lost and followed is not None:
+        if np.mean(followed) >= 2/3:
+            middle = np.array([size[0]/2, size[1]/2, 1.])
+            went = (ways@middle)[:, :2]-middle[:2]
+        else:
+            followed[:] = [False]*len(followed)
+    return np.tile(np.eye(3), (len(ways), 1, 1)) if lost or np.percentile(moved, 90) < .0012*max(size) else ways, went
 
 
 class Reader:
@@ -249,10 +265,11 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
     video(path)[0].release()
     changes, shake, reader = Changes(), None, Reader(passes, hands)
     frames, edges, points, outlines, fingers, steady, ways, count, size = [], [], [], [], [], [], [], 0, None
+    whole, followed, seen, went = [], [], [], []        # seen: followed, of the shot that is being read
     # A cut at the start or before it is not in this part.
     asked = None if cuts is None else sorted((t-start)*FPS for t in cuts if (t-start)*FPS > .5)
     try:
-        for at, image in pictures(path, start, seconds, crop):
+        for at, image in pictures(path, start, seconds, crop, whole):
             new = changes.look(at, image)
             if asked is not None:
                 # People and files write thousandths of a second.
@@ -271,15 +288,18 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
                 # A shot begins with a frame. If the one before has none of its own left, this one takes its place.
                 edge = int(np.ceil(at-1e-6))
                 while frames and frames[-1] >= edge:
-                    for kept in (frames, points, outlines, fingers, ways):
+                    for kept in (frames, points, outlines, fingers, ways, seen):
                         kept.pop()
                 if ways:
-                    steady.append(steadied(ways, size))
+                    still, far = steadied(ways, size, seen)
+                    steady.append(still)
+                    went.append(far)
+                    followed += seen
                     edges.append(edge)
                     require(len(edges) < MAX_SHOTS, f"More than {MAX_SHOTS} shots. Read a part with --start and --seconds, or name the cuts with --cuts")
                 at = max(at, edges[-1]) if edges else at
                 reader.begin()
-                shake, ways = Shake(), []
+                shake, ways, seen = Shake(), [], []
             count = max(count, int(np.floor(at+1e-6))+1)
             require(count <= MAX_FRAMES, f"More than {MAX_FRAMES/FPS:.0f} seconds. Read a part with --start and --seconds")
             if frames and at <= frames[-1]:
@@ -290,6 +310,7 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
             outlines.append(np.packbits(cv2.resize(body*255, cells, interpolation=cv2.INTER_AREA) > 127, axis=-1))
             fingers.append(hand)
             ways.append(shake.look(image, body))
+            seen.append(shake.followed)
             if len(frames) % 50 == 0:
                 say(f"{len(frames)} pictures, {at/FPS:.1f} s", flush=True)
     finally:
@@ -298,12 +319,15 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
     require(count >= MIN_FRAMES, f"This part of the video has {count} frames at {FPS:.0f} per second, at least {MIN_FRAMES} are needed")
     require(not all(np.isnan(row[:, 0, 0]).all() for row in points), "Nobody was found in any picture of this part of the video. The whole person "
             "has to be visible; read another part with --start and --seconds, or cut out the film with --crop")
-    steady.append(steadied(ways, size))
+    still, far = steadied(ways, size, seen)
+    steady.append(still)
+    went.append(far)
+    followed += seen
     points = np.stack(points, 1).astype(np.float32)
     missing = [int(f) for f, lost in zip(frames, np.isnan(points[:, :, 0, 0]).all(0)) if lost]
     data = dict(schema=SCHEMA, fps=FPS, count=count, size=np.array(size), frames=np.array(frames), cuts=np.array(edges, int), points=points,
                 steady=np.concatenate(steady), outline=np.stack(outlines), outline_width=cells[0], passes=np.array([name for name in PASSES if name in passes]), start=start,
-                crop=np.array(crop or (0, 0, *size)))
+                crop=np.array(crop or (0, 0, *size)), picture=np.array(whole), followed=np.array(followed), went=np.concatenate(went))
     if hands:
         data["hands"] = np.stack(fingers).astype(np.float32)
     temp = target.with_suffix(".part.npz")

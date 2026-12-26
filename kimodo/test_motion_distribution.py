@@ -73,7 +73,7 @@ class Distribution(unittest.TestCase):
             build.verify_reference(build_wheel())
 
     def test_runtime_is_complete_and_source_only(self):
-        self.assertEqual(version(), "2.3.0")
+        self.assertEqual(version(), "2.3.1")
         for name in ("MOTION_2.md", "MOTION_2_EN.md", "public/Prepare.cmd"):
             self.assertIn("Motion Engine "+version().rsplit(".", 1)[0], (HERE/name).read_text("utf8")[:900], name)
         self.assertEqual(len(RUNTIME), len(set(s.lower() for s in RUNTIME)))

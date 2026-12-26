@@ -1,4 +1,4 @@
-# 如意动作引擎 · Ruyi Motion Engine 2.3.0
+# 如意动作引擎 · Ruyi Motion Engine 2.3.1
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/public/README_EN.md)
 
@@ -20,7 +20,7 @@
 
 ## 升级与使用
 
-升级 1.x、2.0、2.1 或 2.2 时请先保留旧目录和素材，在新目录准备 2.3.0。关闭在用工具，将所需的 studio/jobs、studio/motions 和 studio/inbox 复制到新版空目录。不要复制本地工程授权。执行旧版 Unregister.cmd，再执行新版 Register.cmd。如意里仍使用 toolbox-kimodo，原 kimodo_* 和 motion_compose 调用继续可用。更换安装路径后需要按 ID 重新查询旧作业。1.2 已封存的文件会按原凭证核验，更早版本缺少的校验值会保留为未知。
+升级 1.x、2.0、2.1、2.2 或 2.3.0 时请先保留旧目录和素材，在新目录准备 2.3.1。关闭在用工具，将所需的 studio/jobs、studio/motions 和 studio/inbox 复制到新版空目录。不要复制本地工程授权。执行旧版 Unregister.cmd，再执行新版 Register.cmd。如意里仍使用 toolbox-kimodo，原 kimodo_* 和 motion_compose 调用继续可用。更换安装路径后需要按 ID 重新查询旧作业。1.2 已封存的文件会按原凭证核验，更早版本缺少的校验值会保留为未知。
 
 如果丢失审片文件，先查 kimodo_status 的完整作业状态。需要找回主动作时可加 `"scope":"masters"` 单独检查所有主文件，再用 kimodo_review 对指定候选补片。原任务的完整交付状态保持不变。用法和约束见 RuyiMotion/MOTION_2.md。
 

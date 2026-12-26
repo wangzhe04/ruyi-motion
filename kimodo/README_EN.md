@@ -1,4 +1,4 @@
-# Ruyi Motion Engine 2.3.0
+# Ruyi Motion Engine 2.3.1
 
 [中文](README.md) · **English**
 
@@ -97,7 +97,7 @@ First call `kimodo_info` to get the working directory, available models, job his
 | motion_perform | Give a finished motion a style (tired, heavy, proud, nervous, exaggerated), breath and weight shifts, hits on the beat of the music, and loose parts such as hair, a cape, or a tail. Feet, seats, and hand contacts keep their places. CPU only. For examples, see "Performance: beats, speech, style, and loose parts" in MOTION_2_EN.md. |
 | motion_listen | Read the tempo, every beat, accents, and pauses of a WAV, and with a word list how strongly each word is stressed. CPU only. |
 | motion_fit | Take a finished key-pose performance to other cars, doors or chairs, up to 12 at once. Contacts land on the new places, doors and timing follow, what touches or is out of reach is repaired, and every take says what was changed or why it cannot work. CPU only. |
-| motion_follow | Recreate motion from single-person video readings, support cut points, and use CPU only. Output a full-skeleton master, per-frame camera shots, and a named report; for an example, see "Recreate motion from video" in MOTION_2.md. |
+| motion_follow | Recreate the motion of a single-person video: name the video in `inbox` as `source`. Supports cut points, CPU only. Output a full-skeleton master, per-frame camera shots, and a named report; for an example, see "Recreate motion from video" in MOTION_2.md. |
 | kimodo_generate | Generate one or more segments. Supports multiple candidates, seeds, denoising steps, blend frames, starting orientation, independent text and constraint guidance, foot-sliding correction, and standard T-pose BVH. G1 follows the official default of disabling post-processing. |
 | kimodo_status | Pass id and optional wait (0–15 seconds) until done, failed, or cancelled. Result files are relative to the working directory; for failure details, see log.txt in the job. |
 | kimodo_cancel | Request cancellation and wait for the current loading, inference step, or rendering subprocess to finish. Files already written are kept. |

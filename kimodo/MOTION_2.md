@@ -1143,23 +1143,31 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 ## 照着视频复刻动作
 
-确认 `kimodo_info.rlink.capabilities.follow` 为 true 后，可用 `motion_follow` 把单人视频里的动作搬到引擎骨架上。它不看视频本身，只读一份读数文件。读数由 [motion-reference](https://github.com/wangzhe04/ruyi-motion/blob/main/motion-reference/README.md) 组件写出，引擎运行环境不新增依赖。写备注前先读 `motion_guide` 的 `video` 主题。
+确认 `kimodo_info.rlink.capabilities.follow` 为 true 后，可用 `motion_follow` 把单人视频里的动作搬到引擎骨架上。把视频放进 `inbox`，`source` 直接写它，先出草稿，不用命令行。写备注前先读 `motion_guide` 的 `video` 主题。
+
+```json
+{"source":"inbox/clip.mp4", "read":{"start":3, "seconds":20}, "effort":"draft", "cameras":[{"focalPixels":1200, "pitch":5}]}
+```
+
+- 作业先读视频，再拟合。读视频也要几分钟，进度会写读到第几秒，这时也可以取消。支持 MP4、MOV、MKV 和 WebM，最大 128 MiB，一次最多读 120 秒。
+- 预计拟合会超过 60 分钟时，读之前就会拒绝，并写明可行的做法：`effort` 用 `draft`，读短一点的一段，或用 `shots` 一个镜头一个镜头地做。默认设置下，一个镜头大约到 76 秒为止。
+- 文件没拷完或中间损坏时，动作只到能读出的那一秒，结果的 `note` 和 `look` 会写明读到了几秒。文件没写明长度时只读前 120 秒，也会写明。
+- `read` 可以不写，那就读整段。`start` 和 `seconds` 是从哪一秒读起、读多长；`cuts` 是新镜头开始的秒数，从片头算起，不是从 `start` 算起，不写就自动找，`[]` 表示没有剪辑；`crop` 是 `[x, y, 宽, 高]`，只读画面的这一块。
+- 读数存成 `jobs/<作业ID>/readings.npz`，之后每一轮的 `source` 都写它，不写 `read`。拟合失败或被取消时，它也还在，回答里会写出路径，不用重读。
+- `note` 附有一条现成的 `kimodo_review` 请求，用来看点名的那一帧，也不用命令行。
+- 不带模型的安装没有读视频的组件，会在排队之前说明。竖着拍的手机视频会自动转正，0.3.6 以前的读取器把里面的人读成躺着的，那样的读数要重读。
+
+也可以照旧用命令行读，更大的视频只能这样。读数由 [motion-reference](https://github.com/wangzhe04/ruyi-motion/blob/main/motion-reference/README.md) 组件写出，把 `readings.npz` 放进 `inbox`，`source` 写 `inbox/readings.npz`：
 
 ```powershell
 python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 20
-```
-
-把 `readings.npz` 放进 `inbox`，先出草稿：
-
-```json
-{"source":"inbox/readings.npz", "effort":"draft", "cameras":[{"focalPixels":1200, "pitch":5}]}
 ```
 
 看过 `result.look` 点名的画面后写备注，在上一轮的基础上重新拟合：
 
 ```json
 {
-  "source":"inbox/readings.npz",
+  "source":"jobs/<第一轮作业ID>/readings.npz",
   "previous":"jobs/<上一轮作业ID>/solution.npz",
   "cameras":[{"focalPixels":1200, "pitch":5}],
   "notes":[
@@ -1172,8 +1180,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 
 - 帧号按读数计，每秒 30 帧，从 0 起，`endFrame` 不含在内。`shots` 只拟合列出的镜头。
 - `notes` 每次都是完整清单。带 `previous` 时也一样，漏掉的旧备注不再算数，结果的 `notesNoLongerGiven` 会列出它们。备注、镜头参数和体型都没变的镜头沿用上一轮的姿势；上一轮是草稿而这次是 `final` 时重算。新的 `facing` 与上一轮的朝向差 60° 以上时，那几帧会重新站起来再拟合，其余沿用上一轮的姿势。沿用的镜头在 `motion.npz` 里的位置和朝向接着前一个镜头：前一个重算后停在别处或转了身，它也整体跟着移动、转向，姿势不变。给了 `shots` 就只拟合列出的镜头，其他的原样沿用（草稿仍是草稿）；其中备注、镜头参数或体型已经改过的列在 `notFitted`，这次没用上的备注列在 `notesNotUsed`。
-- 备注写的帧若落在两张画面之间，就用镜头里最近的一张。`points` 的像素以读视频时的画面为准，用过 `--crop` 就是裁下来那一块的像素，`pictures` 命令画出的刻度也是它。同一只脚在同一帧不能既 `stand` 又 `air`。
-- 进度的开头和结果的 `minutesEstimated` 给出预计分钟数，按一个空闲的核心估计。拟合占着 CPU 通道，其他 CPU 作业要等它。预计超过 60 分钟的请求会被拒绝，并列出每一批的 `shots`，照着提交即可，后一批用前一批的 `previous`。
+- 备注写的帧若落在两张画面之间，就用镜头里最近的一张。`points` 的像素以读视频时的画面为准，写过 `read.crop` 或用过 `--crop` 就是裁下来那一块的像素，`pictures` 命令画出的刻度也是它。同一只脚在同一帧不能既 `stand` 又 `air`。
+- 拟合开始时的进度和结果的 `minutesEstimated` 给出预计分钟数，按一个空闲的核心估计。拟合占着 CPU 通道，其他 CPU 作业要等它。预计超过 60 分钟的请求会被拒绝，并列出每一批的 `shots`，照着提交即可，后一批用前一批的 `previous`。
 - 一个镜头至少要有三分之一的画面能看到肩和髋，并且不少于三张（画面总共不到三张时要全部看得到），否则拒绝。
 - `cameras` 的一行不写 `shot` 时用于所有没有单独一行的镜头。给出的值不动，没给的由引擎求。`pitch` 大于 0 是镜头朝上看，`height` 和 `distance` 的单位是米。
 - 备注有九种。`facing` 某一帧骨盆和胸口的朝向，`points` 关节在画面里的真实位置，`sides` 左右读数是否对调，`hand` 手在背后、腰带、身上或身前，`depth` 肘膝和腕踝比肩髋离镜头近多少米，`air` 脚离地至少多高，`stand` 脚站住不动（默认整只脚，`on` 写 `toes` 或 `heel` 就只钉住脚尖或脚跟；脚贴着地转的那几帧不写，转完另写一条），`sure` 读数是对的、必须跟上，`ignore` 这段不看这条手脚。

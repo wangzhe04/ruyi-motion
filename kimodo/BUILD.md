@@ -17,7 +17,7 @@ foreach ($dir in "upstream","viser","soma","$src/../motion-reference") {
 python "$src/public/build.py" $out
 ```
 
-也可从已校验的公开 1.2.0 包提取 uv、三个第三方 wheel、许可和上游文档。构建器固定了输入文件的 SHA-256，并从 kimodo wheel 里去掉 `beta.npy` 和 `mean_hands.npy`（疑似 SMPL-X 人体数据，不能转发）。成品里再出现这两个文件名，构建会停下。两种构建方式都要从本次源码构建 Motion Reference 0.3.5，逐文件比对模块、依赖与 wheel 的 RECORD，然后按 runtime_payload.py 的清单打包。复用旧安装目录时，先在新目录完成准备，勿混用旧版视频追踪模块。
+也可从已校验的公开 1.2.0 包提取 uv、三个第三方 wheel、许可和上游文档。构建器固定了输入文件的 SHA-256，并从 kimodo wheel 里去掉 `beta.npy` 和 `mean_hands.npy`（疑似 SMPL-X 人体数据，不能转发）。成品里再出现这两个文件名，构建会停下。两种构建方式都要从本次源码构建 Motion Reference 0.3.6，逐文件比对模块、依赖与 wheel 的 RECORD，然后按 runtime_payload.py 的清单打包。复用旧安装目录时，先在新目录完成准备，勿混用旧版视频追踪模块。
 
 ```powershell
 uv build "$src/../motion-reference" --wheel -p 3.11 -o "$out/wheels"
@@ -25,7 +25,7 @@ if ($LASTEXITCODE) { throw "Reference wheel build failed" }
 python "$src/public/build.py" $out --verified-seed "D:\input\RuyiMotionEngine-1.2.0-Windows-x64.zip"
 ```
 
-仅发布输出目录顶层的 RuyiMotionEngine-2.3.0-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无登录、无授权快照时应列出 8 个动作模型。用已获授权的账号运行 Login-HuggingFace.cmd 后再运行 Prepare.cmd，或导入正确的 gated 快照，应列出 9 个。公开版的在线准备和授权测试使用 huggingface-hub 1.26.1，离线运行时保留 Kimodo 依赖的版本。
+仅发布输出目录顶层的 RuyiMotionEngine-2.3.1-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无登录、无授权快照时应列出 8 个动作模型。用已获授权的账号运行 Login-HuggingFace.cmd 后再运行 Prepare.cmd，或导入正确的 gated 快照，应列出 9 个。公开版的在线准备和授权测试使用 huggingface-hub 1.26.1，离线运行时保留 Kimodo 依赖的版本。
 
 ## 内部个人副本
 

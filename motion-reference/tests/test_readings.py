@@ -315,6 +315,70 @@ class ReadingsTest(unittest.TestCase):
         still = spots[:, :2]/spots[:, 2:]-moves
         self.assertLess(np.abs(still-np.median(still, 0)).max(), 1.5)
 
+    def test_the_size_of_the_whole_picture_is_kept_beside_the_cut_out_part(self):
+        pictures = [walker(room(1), 20+8*k) for k in range(8)]
+        for crop, part in ((None, (0, 0, W, H)), ((10, 100, 300, 320), (10, 100, 300, 320))):
+            _, data = self.read(pictures, crop=crop)
+            self.assertEqual((data["picture"].tolist(), data["crop"].tolist(), data["size"].tolist()), ([W, H], list(part), list(part[2:])))
+            if hasattr(self, "loaded"):
+                self.assertEqual((self.loaded["picture"], self.loaded["corner"]), ((W, H), part[:2]))
+
+    def test_a_lost_background_is_not_taken_for_a_camera_that_stood_still(self):
+        _, data = self.read([walker(room(1), 20+8*k) for k in range(12)], cuts=[])
+        self.assertEqual((data["followed"].dtype, data["followed"].tolist()), (bool, [True]*12))
+        # A bare wall: nothing to follow from the second picture on.
+        wall = np.full((H, W, 3), 140, np.uint8)
+        _, data = self.read([walker(wall, 20+8*k) for k in range(12)], cuts=[])
+        self.assertEqual(data["followed"].tolist(), [True]+[False]*11)
+        np.testing.assert_array_equal(data["steady"], np.tile(np.eye(3), (12, 1, 1)))
+        # A background that is another one in every picture, in the middle of a shot. The next shot starts afresh.
+        noise = np.random.default_rng(7).integers(0, 255, (6, H, W, 3), np.uint8)
+        _, data = self.read([walker(room(1), 20+8*k) for k in range(6)]+[walker(noise[k], 20+8*(k+6)) for k in range(6)]+[walker(room(2), 20+8*k) for k in range(6)], cuts=[12/30])
+        self.assertEqual(data["followed"].tolist(), [True]*6+[False]*6+[True]*6)
+
+    def test_a_shot_that_is_given_up_says_whether_the_camera_went_that_far(self):
+        far, rest = np.array([[[1., 0, x], [0, 1, 0], [0, 0, 1]] for x in (0, 1.5*H, 3*H)]), np.tile(np.eye(3), (3, 1, 1))
+        for ways, before, after, way in ((far, [True]*3, [True]*3, [[-1.5*H, 0], [0, 0], [1.5*H, 0]]), (far, [True, False, False], [False]*3, None), (rest, [True]*3, [True]*3, None)):
+            followed = list(before)
+            still, went = readings.steadied(ways, (W, H), followed)
+            np.testing.assert_array_equal(still, rest)
+            self.assertEqual(followed, after)
+            np.testing.assert_allclose(went, np.full((3, 2), np.nan) if way is None else way)
+
+    def test_a_film_that_was_taken_upright_is_upright_in_both_ways_to_read_it(self):
+        try:
+            import imageio_ffmpeg
+        except ImportError:
+            self.skipTest("ffmpeg is not installed here")
+        import subprocess
+        from types import SimpleNamespace
+        from ruyi_motion_reference import reference
+        seen = []
+
+        class Pose:
+            def __init__(self, **options):
+                pass
+
+            __enter__ = lambda self: self  # noqa: E731
+            __exit__ = lambda self, *error: None  # noqa: E731
+
+            def process(self, image):
+                seen.append(image.shape[:2])
+                return SimpleNamespace(pose_landmarks=None)
+        stub = SimpleNamespace(solutions=SimpleNamespace(pose=SimpleNamespace(Pose=Pose)))
+        with tempfile.TemporaryDirectory() as tmp:
+            lying, phone = Path(tmp)/"lying.mp4", Path(tmp)/"phone.mp4"
+            film(lying, [room(1)]*6)
+            subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-display_rotation", "90", "-i", str(lying), "-c", "copy", str(phone)], check=True)
+            for path, size in ((lying, (H, W)), (phone, (W, H))):
+                seen.clear()
+                with patch.dict(sys.modules, mediapipe=stub), self.assertRaisesRegex(Exception, "person_not_tracked"):
+                    reference.track_video(path, [0., .1])
+                self.assertEqual(set(seen), {size}, path.name)
+                reader, _ = readings.video(path)
+                self.assertEqual(reader.read()[1].shape[:2], size)
+                reader.release()
+
     def test_bad_input_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             for arguments, text in ((["read", tmp+"/no.mp4", "a.npz"], "No such video"), (["read", "a.mp4", "a.npz", "--passes", "best"], "passes are some of"),

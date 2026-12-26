@@ -15,8 +15,8 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "kimodo")]
 from runtime_payload import RUNTIME
 import workbench_motion
 
-VERSION = "2.3.0"
-REFERENCE_WHEEL = "ruyi_motion_reference-0.3.5-py3-none-any.whl"
+VERSION = "2.3.1"
+REFERENCE_WHEEL = "ruyi_motion_reference-0.3.6-py3-none-any.whl"
 
 
 def copy_zip(out, source, prefix, required, names):

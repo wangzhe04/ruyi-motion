@@ -15,6 +15,8 @@ import uuid
 BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
+import motion_film
+import motion_findings
 import motion_hyperlink as rlink
 import motion_listing
 from motion_quality import LIMITS, quality_policy, requirements
@@ -32,7 +34,7 @@ MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
 WITHOUT = ("This is the installation without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries work. "
            "For motion from a sentence, its scores and for reading films run Install.cmd of the public package.")
 DEFAULT = "Kimodo-SOMA-RP-v1.2"
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 TOOLS = {}
 
 
@@ -84,7 +86,7 @@ READERS = {
     ".wav": "motion_listen reads the beat and the stressed words of a .wav.",
     ".npz": "It is a motion already: use motion_analyze, motion_compose, motion_loop or kimodo_review.",
     ".json": "motion_asset_import reads a sampled UE clip (.ruyi.json).",
-    **dict.fromkeys((".mp4", ".webm"), "kimodo_review reads a video, motion_follow the readings of one."),
+    **dict.fromkeys((".mkv", ".mov", ".mp4", ".webm"), "kimodo_review shows the movement of a film, motion_follow copies the person in it."),
     ".bin": "It belongs to a .gltf: name it in buffers of motion_asset_inspect and motion_asset_import.",
     ".vrm": "A .vrm holds a character. Take its clip as .fbx, .glb or .bvh.",
 }
@@ -238,7 +240,7 @@ tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SM
 tool("kimodo_review", "Look at a take. TO JUDGE A MOTION WITH THINGS IN IT write views (or problems): within seconds one sheet of still pictures shows the real skin "
      "and every solid with its shape, see-through where it hides the body, red where the body is too deep in it, purple where it is in it and let pass, green only where it touches. "
      "Without them it makes a film, which takes minutes: "
-     "retarget video, motion.json or Kimodo NPZ with Blender. Produces .blend, review.mp4, "
+     "retarget video (mp4, mov, mkv, webm), motion.json or Kimodo NPZ with Blender. Produces .blend, review.mp4, "
      "motion.json and report.json. At most 240 output frames, so 10 seconds need fps 24, which is taken if you leave fps out. NPZ sources can be up to 9600 frames. "
      "start and seconds select a time window (frame / 30), a longer clip is cut off there. The film of an NPZ shows the same frame from two sides, the side on the left "
      "and three quarters from the front on the right, with the real skin (left limbs blue, right orange) and, for a motion_keyframe job or what was joined from one, its obstacles and objects. "
@@ -495,7 +497,7 @@ def info():
     if rlink.ASSETS:
         from motion_asset_access import registered
         sequences = registered()
-    return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), **({} if MODELS else {"default": None, "installation": "without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries. No kimodo_generate, no kimodo_score, no film as source of kimodo_review"}), **({"default": DEFAULT} if MODELS else {}),
+    return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), **({} if MODELS else {"default": None, "installation": "without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries. No kimodo_generate, no kimodo_score, no film as source of kimodo_review or motion_follow"}), **({"default": DEFAULT} if MODELS else {}),
                 rlink=offered(), rules=motion_rules.told(), compute=compute.snapshot(), assetSequences=sequences,
                 editor=str(BASE / "Editor.cmd") if MODELS else None, smplxUse="Internal non-commercial research only",
                 ruyiLibrary=str(HOME / "motions"),
@@ -507,7 +509,7 @@ def info():
                     "constraints": [{"type": "root2d", "frame_indices": [0, 89],
                                      "smooth_root_2d": [[0, 0], [0, 3]]}], "review": True},
                 workflow="Start with rlink.agent.routes and the tools exposed by your host. For a source file "
-                         "inspect it before generating. For video motion_follow needs readings.npz. "
+                         "inspect it before generating. To copy a person in a film name the film as source of motion_follow. "
                          "Use relative paths under this root. For editing use pins or demo constraints. "
                          "Default exports SOMA BVH, G1 CSV or SMPL-X AMASS. Review covers first 8 s of reviewCandidate (default 1). "
                          "For other samples/intervals use kimodo_review. Keep NPZ for reuse. "
@@ -783,12 +785,19 @@ def never_started(job):
     return not any((job / name).exists() for name in ("log.txt", "status.json", "process.json"))
 
 
+def no_room(certain=False):
+    """What to say if the drive of the studio is full, else nothing. certain: something could not be written there already."""
+    free = shutil.disk_usage(HOME).free
+    if certain or free < 50*1024**2:
+        return f"The drive of the studio has {free/1024**2:.0f} MB left, so it could write nothing more. Free some space before sending anything again. "
+    return ""
+
+
 def stopped(job, ready=()):
     """Tell the caller what is left of a job whose worker vanished, and what to do next. ready are the results that were finished before."""
     text = "Worker stopped before it finished, for example because the workbench or the computer was restarted. "
-    free = shutil.disk_usage(HOME).free
-    if free < 50*1024**2:
-        text = f"Worker stopped before it finished. The drive of the studio has {free/1024**2:.0f} MB left, so it could write nothing more. Free some space before sending anything again. "
+    if full := no_room():
+        text = "Worker stopped before it finished. "+full
     try:
         name = read(job / "request.json")["name"]
     except (OSError, KeyError, TypeError, ValueError):
@@ -797,6 +806,8 @@ def stopped(job, ready=()):
         return text + ("The project may already hold its asset. Call motion_editor_inspect" +
                        (f" with asset Ruyi_{job.name}" if name == "motion_editor_import" else "") +
                        " before importing again.")
+    if ready and name == "motion_follow":
+        return text + motion_film.again(ready[0]["path"])
     if ready:
         return text + "These results were finished before that and can be used: " + ", ".join(f"{row['path']} ({row['kit']})" if "kit" in row else row["path"] for row in ready) + ". Send a new job for what is missing only."
     return text + "Nothing was delivered. Send the request again as a new job."
@@ -939,8 +950,12 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
             source(args["source"], {".npz"})
     elif name == "motion_follow":
         motion_follow.validate(args)
-        for path in motion_follow.sources(args):
-            source(path, {".npz"})
+        if motion_film.is_film(args["source"]):
+            motion_film.admit(args, source, HOME, "" if MODELS else WITHOUT)
+        else:
+            source(args["source"], {".npz", *motion_film.FILMS})
+            if "previous" in args:
+                source(args["previous"], {".npz"})
     elif rlink.light(name, args):
         if name == "kimodo_review":
             motion_views.validate(args, ".npz")
@@ -955,8 +970,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
     elif name in ("kimodo_review", "kimodo_convert") and any(key in args for key in ("others", "clips", "clipName")):
         raise ValueError("others belongs to viewOnly=true of kimodo_review and to glb of kimodo_convert, clips and clipName to glb alone. A film shows one person.")
     elif name == "kimodo_review":
-        path = source(args["source"], {".json", ".npz", ".mp4", ".webm"}, 128)
-        if path.suffix.lower() in (".mp4", ".webm") and not MODELS:
+        path = source(args["source"], {".json", ".npz", *motion_film.FILMS}, 128)
+        if motion_film.is_film(path.name) and not MODELS:
             raise ValueError("The component that reads a film is not installed. "+WITHOUT)
         motion_views.validate(args, path.suffix.lower())
         report = path.parent / "report.json"
@@ -1085,6 +1100,8 @@ def serve(short=None):
     def run(params, structured):
         try:
             payload = brief.contract(params.get("arguments", {})) if brief and params["name"] == motion_short.ASK else call(params["name"], params.get("arguments", {}), params.get("_meta"))
+            if motion_findings.asked(params.get("_meta")):
+                payload = motion_findings.beside(payload)
             result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
             if structured:
                 result["structuredContent"] = payload

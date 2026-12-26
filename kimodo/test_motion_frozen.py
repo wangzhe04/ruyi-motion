@@ -53,9 +53,13 @@ TOOLS = "install.py", "preflight.py", "prepare_runtime.py", "test_offline.py", "
 
 # The words of the source ---------------------------------------------------------------------------------------------------------------------
 
+# It writes rlink.findings and nothing else: a field that only hosts get that ask for it, with words of its own. test_motion_findings holds them against its form.
+APART = "motion_findings.py",
+
+
 def shipped(folder=HERE):
     from runtime_payload import RUNTIME
-    return {name: (folder/name).read_text("utf8") for name in RUNTIME if name.endswith(".py") and "/" not in name and name not in TOOLS}
+    return {name: (folder/name).read_text("utf8") for name in RUNTIME if name.endswith(".py") and "/" not in name and name not in (*TOOLS, *APART)}
 
 
 class Text(str):

@@ -1,4 +1,4 @@
-# 如意动作引擎 · Ruyi Motion Engine 2.3.0
+# 如意动作引擎 · Ruyi Motion Engine 2.3.1
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-motion/blob/main/kimodo/README_EN.md)
 
@@ -96,7 +96,7 @@
 | motion_perform | 给做好的动作换风格（累、重、骄傲、紧张、夸张）、加呼吸和重心、把定点对到音乐的拍上，并加上头发、披风、尾巴等会晃的部分。脚、座位和手的接触保持原位，仅用 CPU。示例见 MOTION_2.md 的「表演：踩拍、说话、风格和会晃的部分」。 |
 | motion_listen | 读 WAV 的速度、每一拍、重音和停顿，带词表时给出每个词的重读程度，仅用 CPU。 |
 | motion_fit | 把一次做好的关键姿态表演改到别的车、门、椅子上，一次最多 12 款。接触准确落在新位置，门和时间跟着算，碰到或够不到时自动修，逐款说明改了什么或为什么做不到，仅用 CPU。 |
-| motion_follow | 照着单人视频的读数复刻动作，支持剪辑点，仅用 CPU。输出完整骨架主件、逐帧拍摄镜头和点名报告，示例见 MOTION_2.md 的「照着视频复刻动作」。 |
+| motion_follow | 照着单人视频复刻动作，`source` 直接写 `inbox` 里的视频，支持剪辑点，仅用 CPU。输出完整骨架主件、逐帧拍摄镜头和点名报告，示例见 MOTION_2.md 的「照着视频复刻动作」。 |
 | kimodo_generate | 生成一段或多段，支持多候选、种子、去噪步数、过渡帧、起始朝向、独立文字与约束引导、足滑校正和标准 T 姿态 BVH。G1 遵循官方默认关闭后处理。 |
 | kimodo_status | 传 id 和可选 wait（0–15 秒），直到 done、failed 或 cancelled。结果 files 相对工作目录，失败详情见任务内 log.txt。 |
 | kimodo_cancel | 请求取消，等待当前加载、推理步或渲染子进程完成。保留已写出的文件。 |

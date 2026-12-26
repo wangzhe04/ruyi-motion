@@ -146,7 +146,7 @@
  "looks_late": {"category": "eyes", "unit": "s", "expected": [0.33, 0.67], "note": 4, "means": "The eyes reach it fewer than so many frames before the hand does."}
 },
 "film": {
- "version": 1,
+ "version": 2,
  "about": "The limits of a report on a film that was copied (motion_follow). They have a number of their own, because no take is passed or failed by them: they only decide which places a person is asked to look at. `trunk` is the length of the trunk in the picture. The number is in rlink.film and in follow.json; a report without it is older.",
  "values": {
   "picture.off": {"value": 0.22, "unit": "trunk", "means": "A joint may be so far from where the passes agree to see it (`picture`)."},
@@ -170,7 +170,8 @@
   "camera.movesInShort": {"value": 5.0, "unit": "degrees", "means": "The same as camera.moves for a short shot. Two degrees to each side give 4 at most."},
   "legs.unsure": {"value": 0.3, "unit": "share", "means": "An ankle, heel and toe outside the picture were not seen if the reader is less sure than this (`unseen`)."},
   "other.jump": {"value": 0.5, "unit": "trunk per frame squared", "means": "The trunk of one person does not change its speed by more in a frame (`unseen`). With 15 pictures per second and fewer, somebody 0.4 m beside is not found by it, 0.8 m is."},
-  "other.apart": {"value": 0.6, "unit": "trunk", "means": "And the passes do not lie farther apart on one person."}
+  "other.apart": {"value": 0.6, "unit": "trunk", "means": "And the passes do not lie farther apart on one person."},
+  "background.lost": {"value": 0.3333333333333333, "unit": "share", "means": "A shot with more of its pictures in which the background was not followed says nothing about its camera (`camera`)."}
  }
 },
 "audition": {
