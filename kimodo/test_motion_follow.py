@@ -959,6 +959,7 @@ class PathTests(unittest.TestCase):
         return shot if path is None else solver.Shot(0, 0, shot.count, shot.at, readings["points"], shot.size, readings["steady"], readings["outline"], readings["hands"], notes, path)
 
     def fit(self, shot, camera=CAMERA):
+        shot.roll = camera["roll"] if shot.path is None else None
         return solver.Fit(shot, tuple(camera.values()), (0.,)*5)
 
     def test_every_moment_has_a_room_of_its_own(self):
@@ -1073,10 +1074,18 @@ class PathTests(unittest.TestCase):
                 camera = dict(CAMERA, pitch=-20., roll=roll, height=2.3)
                 fits.append(self.fit(self.shot(Film(*self.motion, camera, tilted=True)), camera))
                 shot = self.shot(Film(*self.motion, camera, tilted=True))
+                shot.roll = roll
                 start, spread = solver.camera_start(shot, dict(roll=roll))
                 self.assertEqual((start[2], spread[2]), (roll, 0.))
                 self.assertLess(abs(start[1]+20), 8, roll)
                 self.assertLess(max(abs(start[3]-2.3), abs(start[4]-CAMERA["distance"])), .55, (roll, start))
+                # The report looks at the answer with all of the camera loose, and has to read the pictures as the fit did. So does a later round that no longer names the roll.
+                given = fits[-1]
+                report, later = solver.Fit(given.shot, tuple(camera.values()), (1e6,)*5), copy.copy(given.shot)
+                later.roll = None
+                for fit in (report, *([solver.Fit(later, tuple(camera.values()), (1.5,)*5)] if roll else [])):
+                    np.testing.assert_array_equal(fit.reads, given.reads)
+                    np.testing.assert_array_equal(fit.way, given.way)
             for fit in fits:
                 with self.subTest(roll=roll, path=fit.rooms is not None):
                     self.assertLess(float((fit.p-solver.tensor(self.motion[1])).abs().max()), .2)
@@ -1337,11 +1346,15 @@ class GivenPathTests(unittest.TestCase):
         self.write(old+"/follow.json", report)
         self.write(old.replace("e", "f")+"/lens.json", good[:9])
         self.write(old.replace("e", "f")+"/follow.json", dict(report, film={}))
+        for name, end in (("d", 10**12), ("c", "1e999")):
+            self.write(old.replace("e", name)+"/lens.json", good)
+            self.write(old.replace("e", name)+"/follow.json", json.dumps(dict(report, film={})).replace("15", str(end)))
         (self.home/"inbox/film.mp4").write_bytes(b"no film")
         before = sorted((self.home/"jobs").iterdir())
         for name, words in (("inbox/nothing.json", "does not exist"), ("inbox/readings.npz", "takes .json"), (self.write("inbox/text.json", "no json"), "cannot be read as JSON"),
                             (self.write("inbox/short.json", [dict(good[0], fov=1.)]), "row 0 is not right at fov"), (old+"/lens.json", "written by an engine before 2.3"),
-                            (self.write("inbox/falls.json", good[::-1]), "its frames have to rise"), (old.replace("e", "f")+"/lens.json", "it has 9 rows and the follow.json beside it tells of 15")):
+                            (self.write("inbox/falls.json", good[::-1]), "its frames have to rise"), (old.replace("e", "f")+"/lens.json", "it has 9 rows and the follow.json beside it tells of 15"),
+                            (old.replace("e", "d")+"/lens.json", "the follow.json beside it is damaged"), (old.replace("e", "c")+"/lens.json", "the follow.json beside it is damaged")):
             for film in ("inbox/readings.npz", "inbox/film.mp4"):
                 with self.subTest(name, source=film), patch("motion_film.installed", lambda: True), patch.object(plugin, "MODELS", True), \
                         self.assertRaisesRegex((ValueError, FileNotFoundError), words):
@@ -1814,8 +1827,17 @@ class ContractTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0, [dict(note, limbs=[limb])])
             row, = follow.legs_rows(shot)[0]
-            self.assertIn(f"Your notes let the {limb.replace('-', ' ')} stand there. The {other.replace('-', ' ')} is outside too and has no such note, so its reading still counts", row["text"])
+            self.assertIn(f"Your notes let the {limb.replace('-', ' ')} stand, but not the {other.replace('-', ' ')}, which is outside too from 0.0 to 2.0 s. Its reading still counts there", row["text"])
             self.assertEqual(row["notes"], [dict(note, limbs=[other])])
+        # Each leg noted for a half of the time: both are told, with their seconds. A single frame more or less is no matter.
+        for (a, b), (c, d), words in (((0, 30), (30, 60), ("let the left leg stand, but not the right leg, which is outside too from 0.0 to 1.0 s", "let the right leg stand, but not the left leg, which is outside too from 1.0 to 2.0 s")),
+                                      ((0, 60), (0, 30), ("let the left leg stand, but not the right leg, which is outside too from 1.0 to 2.0 s",)), ((0, 60), (0, 59), ())):
+            with tempfile.TemporaryDirectory() as tmp:
+                shot = follow.cut_out(follow.load(film.save(Path(tmp)/"a.npz")), 0, [dict(note, startFrame=a, endFrame=b), dict(note, startFrame=c, endFrame=d, limbs=["right-leg"])])
+            row, = follow.legs_rows(shot)[0]
+            self.assertEqual(row["text"].count("still counts"), len(words), row["text"])
+            for text in words:
+                self.assertIn(text, row["text"])
         # A foot that the picture shows needs none.
         seen = copy.deepcopy(film)
         seen.points[..., [28, 30, 32], 1], seen.points[..., [28, 30, 32], 3] = SIZE[1]-40., .9
@@ -1823,6 +1845,10 @@ class ContractTests(unittest.TestCase):
             shot = follow.cut_out(follow.load(seen.save(Path(tmp)/"a.npz")), 0, [note])
         row, = follow.legs_rows(shot)[0]
         self.assertNotIn("still counts", row["text"])
+        # A note for a leg that the picture shows says nothing about the other one.
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = follow.cut_out(follow.load(seen.save(Path(tmp)/"a.npz")), 0, [dict(note, limbs=["right-leg"])])
+        self.assertNotIn("still counts", follow.legs_rows(shot)[0][0]["text"])
 
     def test_a_reading_that_jumps_to_somebody_else_is_told_and_a_fast_body_is_not(self):
         kick = authored(40, [dict(frame=0, rightFoot=dict(position=[-.1, 0, 0]), leftFoot=dict(position=[.1, 0, 0])), dict(frame=16, rightFoot=dict(position=[-.1, 0, 0])),

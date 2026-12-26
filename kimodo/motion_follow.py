@@ -328,8 +328,8 @@ def path_file(name):
                 old = "film" not in report
                 parts = [(int(row["startFrame"]), int(row["endFrame"]), int(row["takeStart"])) for row in report["shots"]]
                 ends = [first+end-start for start, end, first in parts]
-                _require([first for *_, first in parts] == [0, *ends[:-1]] and all(0 <= start < end for start, end, _ in parts), "shots")
-            except (ValueError, LookupError, TypeError):
+                _require([first for *_, first in parts] == [0, *ends[:-1]] and all(0 <= start < end <= MAX_FRAMES for start, end, _ in parts), "shots")
+            except (ValueError, LookupError, TypeError, OverflowError):
                 raise ValueError(say("the follow.json beside it is damaged")) from None
             # Nothing in the file itself says which engine wrote it. The report has this part since 2.3.
             _require(not old, "cameraPath cannot be used: this lens.json was written by an engine before 2.3, and in it the camera turns only half as far as in the film. Send that "
@@ -402,8 +402,8 @@ def plain(note):
     return {key: value for key, value in note.items() if key != "why"}
 
 
-def cut_out(readings, number, notes=(), path=None):
-    """The readings and the notes of one shot. path: its camera in every frame, if somebody gave it."""
+def cut_out(readings, number, notes=(), path=None, roll=None):
+    """The readings and the notes of one shot. path: its camera in every frame, if somebody gave it. roll: that of its one camera, if somebody gave that."""
     import math
     import numpy as np
     from motion_follow_solve import Shot
@@ -417,7 +417,7 @@ def cut_out(readings, number, notes=(), path=None):
     _require(len(mine), f"{name} has no picture in the readings. Leave it out with shots")
     # A path has the shake in it. Taking it out of the pictures as well would count it twice.
     shot = Shot(number, start, end, readings["frames"][mine]-start, points, readings["size"], part("steady") if path is None else np.tile(np.eye(3), (len(mine), 1, 1)),
-                part("outline"), part("hands"), about(notes, start, end), path, followed=part("followed"), went=part("went"), picture=readings["picture"], corner=readings["corner"])
+                part("outline"), part("hands"), about(notes, start, end), path, followed=part("followed"), went=part("went"), picture=readings["picture"], corner=readings["corner"], roll=roll)
     seen, least = int(shot.there.sum()), min(len(mine), max(3, math.ceil(len(mine)/3)))
     _require(seen >= least, f"{name} shows a person with shoulders and hips in {seen} of its {len(mine)} pictures, at least {least} are needed "
              "(a third of the shot, and three if it has that many). Leave the shot out with shots, or read the video again with --cuts around the part with the person")
@@ -1056,14 +1056,18 @@ def legs_rows(shot):
                      notes=[])], long
     # The same frames of both legs make one note.
     windows, half = {}, ""
+    beside = {side: np.isin(np.arange(len(out)), [k for _, pictures in parts for k in pictures]) for side, parts in missing.items()}
     for side, parts in missing.items():
-        other = "left" if side == "right" else "right"
         for _, pictures in parts:
             if not known[pictures, ankle[side]].all():
                 windows.setdefault(span(pictures), []).append(side+"-leg")
-                if (known[pictures, ankle[other]] & ~known[pictures, ankle[side]]).any():
-                    half = (f" Your notes let the {other} leg stand there. The {side} leg is outside too and has no such note, so its reading still counts. It is too short, and with it "
-                            "the person comes out too near to the camera.")
+    if len(beside) > 1:
+        for side, other in (("right", "left"), ("left", "right")):
+            # A few pictures more in one note than in the other do no harm.
+            for found in _stretches(beside[side] & beside[other] & known[:, ankle[other]] & ~known[:, ankle[side]], shot.at):
+                if len(found) > 2:
+                    half += (f" Your notes let the {other} leg stand, but not the {side} leg, which is outside too from {seconds(shot, found[0], found[-1])[0]}. Its reading still counts there. It is "
+                             "too short, and with it the person comes out too near to the camera.")
     notes = [{"kind": "ignore", "startFrame": a, "endFrame": b, "limbs": limbs, "as": "standing"} for (a, b), limbs in windows.items()]
     return [dict(row, text=f"The feet are outside the picture: {' and '.join(words)}. What the legs do there is made up, and the height of the hips with them. Does the person sit or stand? "
                            "Look at the picture. Only for somebody who stands take these notes, all of them together, and give the feet stand notes."+half, notes=notes[:12])], long
@@ -1275,7 +1279,7 @@ def follow(job, args, progress):
     forgotten = [k for k in todo if "cameraPath" in before.get(k, {}) and "cameraPath" not in asked[k]]
     # An answer that stands in the world of another camera is no start for this one.
     goes_on = {k for k in answers if asked[k].get("cameraPath") == before[k].get("cameraPath")}
-    shots = {k: cut_out(readings, k, row["notes"], paths.get(k) if k in todo else answers[k].path) for k, row in asked.items()}
+    shots = {k: cut_out(readings, k, row["notes"], paths.get(k) if k in todo else answers[k].path, row["camera"].get("roll")) for k, row in asked.items()}
     used = [note for row in asked.values() for note in row["notes"]]
     unused = [note for note in map(plain, args.get("notes", ())) if note not in used]
     effort = DRAFT if draft else 1.

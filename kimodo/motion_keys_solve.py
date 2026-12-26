@@ -3687,7 +3687,8 @@ def report(args, values, sk, trace):
         warnings.append((-.01, f"The pelvis was lowered {lowered[peak]:.2f} m at frame {peak}, because the body moves on "
                          f"while the {joint.replace('-', ' ')} still stands at frame {frame}. " + (
                              stands+", or lower the pelvis key." if stands else
-                             "Let it step earlier, shorten the step or lower the pelvis key.")))
+                             "Let it step earlier, shorten the step or lower the pelvis key.")
+                         + (" It leaves the ground as low as that, so hands reach less high in the flight." if any(lowered[row["startFrame"]] > .01 for row in args.get("ballistic", ())) else "")))
     stepped = trace["stepped"]*size
     if stepped.max(initial=0.) > EASY*size:
         peak = int(stepped.argmax())

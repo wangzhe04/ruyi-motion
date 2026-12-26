@@ -875,9 +875,10 @@ class GeometryTests(KeyTests):
         """A standing foot that is too far away lowers the body. At the take-off it sprang back up within one frame, by 10 cm, and took both feet along."""
         there, ahead = dict(position=[.1, 0, .4]), dict(position=[0, .95, .5])
         for right in (dict(space="pelvis", position=[-.12, -.75, .05]), dict(position=[-.1, 0, 0])):
-            _, _, tracks = self.author(frames=60, contacts=[dict(joint="left-foot", startFrame=0, endFrame=21)], ballistic=[dict(startFrame=22, endFrame=34)], poses=[
+            result, _, tracks = self.author(frames=60, contacts=[dict(joint="left-foot", startFrame=0, endFrame=21)], ballistic=[dict(startFrame=22, endFrame=34)], poses=[
                 dict(frame=0, leftFoot=there, rightFoot=right), dict(frame=20, leftFoot=there, rightFoot=right), dict(frame=28, pelvis=dict(position=[0, 1.2, .3])),
                 dict(frame=40, pelvis=ahead, leftFoot=dict(position=[.1, 0, .5]), rightFoot=dict(position=[-.1, 0, .5]))])
+            self.assertTrue(any("It leaves the ground as low as that, so hands reach less high in the flight" in text for text in result["keys"]["warnings"]), result["keys"]["warnings"])
             high = tracks["posed_joints"][:, 0, 1]
             step = np.diff(high)
             self.assertLess(high[21], 1.09)                                      # It is lowered, or this measures nothing.
