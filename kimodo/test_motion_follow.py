@@ -1350,6 +1350,9 @@ class GivenPathTests(unittest.TestCase):
         # Another part of the same size cannot be told from this one.
         np.savez(self.home/"inbox/beside.npz", **{**whole, "points": points, "size": np.array([320, 854]), "picture": np.array(SIZE), "crop": np.array([100, 0, 320, 854])})
         self.assertIn("from x 100, y 0 on", self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft").result["note"])
+        # Readers before 0.3.6 say where their part begins, and not how large the whole picture is.
+        np.savez(self.home/"inbox/older.npz", **{**whole, "points": points, "size": np.array([320, 854]), "crop": np.array([160, 0, 320, 854])})
+        self.assertIn(words, self.run_it(source="inbox/older.npz", cameraPath="inbox/path.json", effort="draft").result["note"])
         self.assertIn("the middle of the part that was read", follow.PROPERTIES["cameraPath"]["description"])
 
     def test_an_angle_of_view_in_radians_is_refused(self):
@@ -1470,30 +1473,22 @@ class GivenPathTests(unittest.TestCase):
 
 
 class PathFitTests(unittest.TestCase):
-    """Real fits with a path, about a minute each."""
+    """Real fits with a path, one to three minutes each."""
 
     def shot(self, film, path=None):
         with tempfile.TemporaryDirectory() as tmp:
             return follow.cut_out(follow.load(film.save(Path(tmp)/"readings.npz")), 0, (), path)
 
-    def solved(self, shot, known=None):
-        return pose_tracks(*follow.joint_turns(solver.solve(shot, known or {}, starts=1, effort=follow.DRAFT)[1]), SK, 30)["posed_joints"]
+    def solved(self, shot, known=None, effort=follow.DRAFT):
+        return pose_tracks(*follow.joint_turns(solver.solve(shot, known or {}, starts=1, effort=effort)[1]), SK, 30)["posed_joints"]
 
     def test_a_camera_that_stands_gives_the_same_as_a_path(self):
-        """From one start. A fit is not repeatable to the millimetre: a start that was moved by a hundredth of one gave 2.6 mm in the mean of all joints and 35 at
-        the worst place. With a path they were 1.5 and 8. That both count the same in one pose is in PathTests."""
-        film, real = Film(*step(27), outline=False, tilted=True), solver.Fit._start
-        one, other = self.shot(film), self.shot(film, standing(27))
-        begun = solver.Fit(one, *solver.camera_start(one, CAMERA))
-
-        def start(fit, camera):
-            real(fit, camera)
-            for key in ("p", "root", "q"):
-                setattr(fit, key, getattr(begun, key).clone())
-        there = self.solved(one, CAMERA)
-        with patch.object(solver.Fit, "_start", start):
-            here = self.solved(other)
-        self.assertLess(np.linalg.norm(here-there, axis=-1).mean(), .005)
+        """Each from a start of its own, to the end: 1.5 mm in the mean of all joints, 8 at the worst place. No fit is repeatable to the millimetre there: one whose
+        start is moved by a hundredth of a millimetre is 3 off. A draft stops earlier, and there the two were 23 mm apart in the mean."""
+        film = Film(*step(27), outline=False, tilted=True)
+        off = np.linalg.norm(self.solved(self.shot(film), CAMERA, 1.)-self.solved(self.shot(film, standing(27)), None, 1.), axis=-1)
+        self.assertLess(off.mean(), .003, off.max())
+        self.assertLess(off.max(), .02)
 
     def test_a_path_is_hardly_worse_than_a_camera_that_stands(self):
         """Each from a start of its own: with a path the distance has to be found from the size in the picture. One film alone says little: over six kinds of noise
@@ -1502,7 +1497,7 @@ class PathFitTests(unittest.TestCase):
         for name, path, known in (("one camera", None, CAMERA), ("stands", standing(27), None), ("goes", going(27), None)):
             films = [Film(*motion, CAMERA if path is None else path, outline=False, tilted=True, seed=seed) for seed in (3, 4, 5)]
             off[name] = np.mean([np.linalg.norm(self.solved(self.shot(film, path), known)-film.tracks["posed_joints"], axis=-1)[:, [NAMES.index(name) for name in JOINTS]].mean() for film in films])
-        self.assertLess(off["stands"], 1.2*off["one camera"], off)
+        self.assertLess(off["stands"], min(.02, 1.2*off["one camera"]), off)
         self.assertLess(off["goes"], 1.2*off["stands"], off)
 
 
