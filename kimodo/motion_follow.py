@@ -394,7 +394,7 @@ def views_of(readings, answers):
 def seen_from(name, readings, digest):
     """Which part of the picture a camera path was made for: the middle of the picture and the angle of view are those of that part. With the path of another
     one the person would stand aside, and every row of the report would be content. Gives a sentence for people where nobody can tell, and for each shot of the
-    file the middle of its part in pixels of these readings and its height, NaN where it is the part that was read, or None if nothing is known of it.
+    file the middle of its part in pixels of these readings and its height, NaN where it is the part that was read, or None if all are that one or nothing is known.
     digest: of the readings."""
     import numpy as np
     from plugin import source
@@ -417,13 +417,15 @@ def seen_from(name, readings, digest):
                 _require(tuple(whole.tolist()) == tuple(readings["picture"]), "cameraPath belongs to a film of {:.0f} x {:.0f} pixels, and these readings to one of {:.0f} x {:.0f}. A camera path "
                          "holds for the film that it was made with: read that one".format(*whole, *readings["picture"]))
                 other = (np.abs(views-view_of(readings)) > .01).any(1)
-                return "", np.where(other[:, None], views-[*readings["corner"], 0.], np.nan)
-            _require(wide, "cameraPath belongs to another part of the picture than its own job read, and these readings do not say which part of the film they are. Read the film again: since "
-                     "reader 0.3.6 readings hold that")
+                return "", None if len(views) and not other.any() else np.where(other[:, None], views-[*readings["corner"], 0.], np.nan)
+            unsaid = "These readings do not say which part of the film they show, and cameraPath is for "
+            _require(wide, unsaid+"another part than its own job read. Read the film again, with reader 0.3.6 or later")
             _require((wide, high) == tuple(size), f"cameraPath belongs to a picture of {wide:.0f} x {high:.0f} pixels, and these readings to one of {size[0]:.0f} x {size[1]:.0f}. "
-                     + ("Nothing says where that part lies, because an older engine wrote it. Send that motion_follow again as it was, with previous=jobs/<its id>/solution.npz: nothing is fitted "
-                        "again, the files are only written anew. Then give the lens.json of the new job" if readings["picture"] and not told else
+                     + ("Nothing says where that part lies. If its film was read by reader 0.3.6 or later, send that motion_follow again with previous=jobs/<its id>/solution.npz and without "
+                        "shots: nothing is fitted again, the files are only written anew. Then give the lens.json of the new job. If not, read that film again first" if readings["picture"] and not told else
                         "A camera path holds for the part of the picture that was read. Read the film with the same --crop as there, or give a path for this part"))
+            if told and (wide, high) != tuple(drawn["picture"].tolist()) and str(drawn["readings"]) != digest:
+                return unsaid+"a part of it. If that is not the same part, the person stands in a wrong place. Reader 0.3.6 or later says which part it read. ", None
     if not readings["picture"] or tuple(readings["picture"]) == tuple(size) or drawn is not None and str(drawn["readings"]) == digest:
         return "", None
     return ("These readings are only a part of the picture, {:.0f} x {:.0f} pixels from x {:.0f}, y {:.0f} on, and nothing tells whether cameraPath means the same part. It has to: look goes through the "
@@ -431,15 +433,16 @@ def seen_from(name, readings, digest):
 
 
 def shared_room(readings, paths):
-    """What a person has to know about shots whose camera came from the copy of somebody else. paths: of the shots that are fitted now."""
+    """What a person has to know about shots whose camera came from the copy of somebody else. paths: of the shots that are fitted now, if it is known which part of the
+    picture they mean."""
     import numpy as np
     if not paths or not readings["picture"]:
         return ""
     aside = max(np.abs(view_of(readings, path)[:2]-np.array(readings["picture"])/2).max() for path in paths)
     return ("The camera of cameraPath was made for another part of the picture than the one that was read here. That is taken into account: the person stands in the room of that camera. lens.json is "
             "that camera too, so it shows the part of the picture that it was made for, and not the one that was read here. " if any(path.shape[1] > 8 for path in paths) else "") + (
-            f"The middle of the picture that cameraPath was made for lies {aside:.0f} pixels beside that of the whole picture, so the distance between two people comes out somewhat wrong. For a right "
-            "one read and fit the first person without crop. " if aside > .05*max(readings["picture"]) else "")
+            f"The middle of the picture that cameraPath was made for lies {aside:.0f} pixels beside that of the whole picture, so the distance between two people comes out somewhat wrong. For the right "
+            "distance, copy the first person without crop. " if aside > .05*max(readings["picture"]) else "")
 
 
 def about(notes, start, end):
@@ -1404,7 +1407,7 @@ def follow(job, args, progress):
                 metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=shown, lookCount=len(look)+len(newer), **extra,
                 note=(short+" " if short else "")+(f"The shots {forgotten} had a camera path in previous, and this request has no cameraPath: they were fitted anew with one camera that stands. If "
                       "that was not meant, send the request again with previous as it was and with cameraPath. " if forgotten else "")
-                + part+shared_room(readings, [paths[k] for k in todo if k in paths])+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
+                + part+shared_room(readings, [] if part else [paths[k] for k in todo if k in paths])+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
                       "drafts. Name them in shots, or leave shots out. " if left_over else "")
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "

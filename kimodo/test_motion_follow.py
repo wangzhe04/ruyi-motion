@@ -1421,11 +1421,13 @@ class GivenPathTests(unittest.TestCase):
         np.savez(self.home/"inbox/part.npz", **{**whole, "points": points, "size": np.array([320, 854]), "picture": np.array(SIZE), "crop": np.array([160, 0, 320, 854])})
         of_whole = self.run_it(cameraPath="inbox/path.json", effort="draft")
         # These readings do not say what they are a part of.
-        with self.assertRaisesRegex(ValueError, "belongs to a picture of 480 x 854 pixels, and these readings to one of 320 x 854"):
+        with self.assertRaisesRegex(ValueError, "belongs to a picture of 480 x 854 pixels, and these readings to one of 320 x 854. Nothing says where that part lies. If its film was read by reader "
+                                    "0.3.6 or later, send .* If not, read that film again first"):
             self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{of_whole.id}/lens.json", effort="draft")
         # Nobody can tell which part a file of somebody else means.
         part, words = self.run_it(source="inbox/part.npz", cameraPath="inbox/path.json", effort="draft"), "These readings are only a part of the picture, 320 x 854 pixels from x 160, y 0 on"
         self.assertIn(words, part.result["note"])
+        self.assertNotIn("beside that of the whole picture", part.result["note"])                                    # That would be a guess.
         # A job of the same readings meant the same part, and the whole picture is no part.
         own = self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
         self.assertNotIn(words, own.result["note"]+of_whole.result["note"])
@@ -1443,8 +1445,11 @@ class GivenPathTests(unittest.TestCase):
         sized = lambda done: np.load(done.job/"drawn.npz")["size"].tolist()  # noqa: E731
         self.assertEqual((sized(part), sized(moved)), ([320, 854], [0, 0]))
         np.savez(self.home/"inbox/unknown.npz", **{**whole, "points": points, "size": np.array([320, 854])})
-        with self.assertRaisesRegex(ValueError, "do not say which part of the film they are"):
+        with self.assertRaisesRegex(ValueError, "do not say which part of the film they show, and cameraPath is for another part than its own job read"):
             self.run_it(source="inbox/unknown.npz", cameraPath=f"jobs/{moved.id}/lens.json", effort="draft")
+        # As large as the part of the other job, and nobody knows whether it is that one.
+        same = self.run_it(source="inbox/unknown.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
+        self.assertIn("do not say which part of the film they show, and cameraPath is for a part of it. If that is not the same part", same.result["note"])
         # A job of an engine that did not write views is told how to get them.
         with np.load(part.job/"drawn.npz") as drawn:
             older = {key: drawn[key] for key in drawn.files if key not in ("picture", "views")}
@@ -1452,12 +1457,11 @@ class GivenPathTests(unittest.TestCase):
         self.write(f"jobs/{name}/lens.json", part.lens)
         self.write(f"jobs/{name}/follow.json", (part.job/"follow.json").read_text("utf8"))
         np.savez(self.home/"jobs"/name/"drawn.npz", **dict(older, size=np.array([200, 854])))
-        with self.assertRaisesRegex(ValueError, "Send that motion_follow again as it was, with previous=jobs/<its id>/solution.npz: nothing is fitted again"):
+        with self.assertRaisesRegex(ValueError, "send that motion_follow again with previous=jobs/<its id>/solution.npz and without shots: nothing is fitted again"):
             self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{name}/lens.json", effort="draft")
         # The first person was read from a part beside the middle of the picture, and so was the second: the same camera, and still not a true distance.
         self.assertIn("80 pixels beside that of the whole picture", own.result["note"])
         self.assertIn("80 pixels beside that of the whole picture", moved.result["note"])
-        # Only what is fitted now is told.
         plain = self.run_it(source="inbox/beside.npz", effort="draft")
         self.assertNotIn("beside that of the whole picture", plain.result["note"])
         for rows in (np.zeros((0, 3)), np.zeros((1, 3))+100):
@@ -1467,8 +1471,16 @@ class GivenPathTests(unittest.TestCase):
         # A next round finds the same camera in its answer, and a third person can come in through the second one.
         again = self.run_it(source="inbox/beside.npz", previous=f"jobs/{moved.id}/solution.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
         self.assertEqual((again.asked, again.lens), ([], part.lens))
+        self.assertNotIn("beside that of the whole picture", again.result["note"])                                   # Only what is fitted now is told.
         third = self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{moved.id}/lens.json", effort="draft")
         self.assertEqual((self.shots[0].path.shape[1], third.lens), (8, part.lens))
+        # Two files of a job that read the same picture, without the third one: nothing is another part, so it is as if there were no views.
+        np.savez(self.home/"inbox/entire.npz", **{**whole, "picture": np.array(SIZE)})
+        entire = self.run_it(source="inbox/entire.npz", cameraPath="inbox/path.json", effort="draft")
+        self.write("jobs/"+"e"*32+"/lens.json", entire.lens)
+        (self.home/"jobs"/("e"*32)/"drawn.npz").write_bytes((entire.job/"drawn.npz").read_bytes())
+        two = self.run_it(source="inbox/entire.npz", cameraPath="jobs/"+"e"*32+"/lens.json", effort="draft")
+        self.assertEqual((self.shots[0].path.shape[1], two.lens), (8, entire.lens))
         # Without the path one shot is fitted anew, with a camera of its own: each shot says what its camera means.
         mixed = self.run_it(source="inbox/beside.npz", previous=f"jobs/{moved.id}/solution.npz", shots=[1], effort="draft")
         with np.load(mixed.job/"drawn.npz") as drawn:
