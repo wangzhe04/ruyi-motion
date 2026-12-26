@@ -185,7 +185,7 @@ def build(out, seed=None):
     temp.replace(package)
     with package.open("rb") as f:
         digest = file_digest(f, "sha256").hexdigest()
-    (out / "SHA256SUMS.txt").write_text(f"{digest}  {package.name}\n", "ascii")
+    (out / "SHA256SUMS.txt").write_text(f"{digest}  {package.name}\n", "ascii", newline="\n")     # sha256sum -c takes a carriage return for a part of the name.
     print(package, digest)
 
 
