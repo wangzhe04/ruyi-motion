@@ -97,7 +97,7 @@ PROPERTIES = dict(
                       "second copy of a person is refused, because a reader easily takes the wrong one of two people"),
     proportions=dict(type="object", additionalProperties=False, properties={
         **{k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},
-        "whole": _number(.4, 1.5, "Only with cameraPath: how many times as large as the first person of the room this one is. Left out, it is found where the feet stand on the floor")},
+        "whole": _number(.4, 1.5, "With cameraPath, height relative to the first person. For the first with an external path, relative to the engine's body.")},
         description="The person's size against the engine's body, 1 is the same. Left out, every shot finds its own. The take always has "
                     "the engine's body."),
     notes=dict(type="array", maxItems=400, items=NOTE, description="What you saw in the pictures where the reading is "
@@ -317,6 +317,15 @@ def path_file(name):
             return _json(file.read_text("utf8"))
         except (OSError, ValueError, RecursionError) as error:
             raise ValueError(say(f"{what} cannot be read as JSON ({type(error).__name__})")) from None
+    # The lens is written before the shot map. A cancelled job can leave just the lens.
+    if name.startswith("jobs/") and name.endswith("/lens.json"):
+        try:
+            status = source(name[:-len("lens.json")]+"status.json", {".json"})
+        except FileNotFoundError:
+            pass
+        else:
+            from plugin import read as job_status
+            _require(job_status(status).get("state") == "done", "Use a finished job's lens.json. Check kimodo_status first.")
     rows = read(source(name, {".json"}), "it")
     for error in Draft202012Validator(_LENS).iter_errors(rows):                  # The first one, by the order of the rows.
         where = list(error.absolute_path)
@@ -453,17 +462,22 @@ def seen_from(name, readings, digest):
             "middle of that part, and fov from its top to its bottom. With the path of the whole picture the person stands in a wrong place. ".format(*size, *readings["corner"]), None)
 
 
-def shared_room(readings, paths, people):
-    """What a person has to know about shots whose camera came from another copy. paths: of the shots that are fitted now, if it is known which part of the
-    picture they mean. people: whether somebody else is in the room."""
+def camera_offset(readings, path):
+    """How far the camera centre is from the centre of the film, ignoring small offsets."""
     import numpy as np
+    if not readings.get("picture"):
+        return 0.
+    aside = np.abs(view_of(readings, path)[:2]-np.array(readings["picture"])/2).max()
+    return aside if aside > .05*max(readings["picture"]) else 0.
+
+
+def shared_room(readings, paths, people):
+    """Which part of the picture the delivered paths show, including retained shots."""
     if not paths or not readings["picture"]:
         return ""
-    aside = max(np.abs(view_of(readings, path)[:2]-np.array(readings["picture"])/2).max() for path in paths)
-    return ("The camera of cameraPath was made for another part of the picture than the one that was read here. That is taken into account: the person stands in the room of that camera. lens.json is "
-            "that camera too, so it shows the part of the picture that it was made for, and not the one that was read here. " if any(path.shape[1] > 8 for path in paths) else "") + (
-            f"The middle of the picture that cameraPath was made for lies {aside:.0f} pixels beside that of the whole picture, so the distance between two people comes out somewhat wrong. For the right "
-            "distance, copy the first person without crop. " if people and aside > .05*max(readings["picture"]) else "")
+    aside = max(camera_offset(readings, path) for path in paths)
+    return ("The fit accounts for the crop. Render lens.json with the first camera's framing. " if any(path.shape[1] > 8 for path in paths) else "") + (
+            f"The camera is {aside:.0f} pixels off centre. Distances may be wrong. Read the first person without crop. " if people and aside else "")
 
 
 def about(notes, start, end):
@@ -501,7 +515,7 @@ def cut_out(readings, number, notes=(), path=None, roll=None):
 
 # ---- an answer to go on from ------------------------------------------------------------------------------------------
 
-def save_answers(path, digest, answers, asked):
+def save_answers(path, digest, answers, asked, discarded=None):
     """Every fitted shot in one file, with what was asked for it."""
     import numpy as np
     rows = sorted(answers)
@@ -511,6 +525,12 @@ def save_answers(path, digest, answers, asked):
     wide = max((path.shape[1] for path in given.values()), default=0)
     filled = lambda k: np.pad(given[k], ((0, 0), (0, wide-given[k].shape[1])), constant_values=np.nan) if k in given else np.full((answers[k].end-answers[k].start, wide), np.nan)  # noqa: E731
     paths = dict(path=np.concatenate([filled(k) for k in rows])) if given else {}
+    if discarded is not None and discarded.any():
+        paths["discarded"] = discarded
+    # Keep the original asked rows readable when rewriting a fit that used just the camera.
+    if given:
+        paths["people"] = [asked[k].get("people", "") for k in rows]
+        asked = {k: {name: value for name, value in row.items() if name != "people"} for k, row in asked.items()}
     np.savez(path, **paths, schema=SCHEMA_ID, readings=digest, shots=np.array([[k, answers[k].start, answers[k].end] for k in rows]),
              asked=np.array([json.dumps(asked[k], sort_keys=True) for k in rows]), facts=np.array([json.dumps(answers[k].facts) for k in rows]),
              grip=np.concatenate([hold(answers[k]) for k in rows]),
@@ -552,7 +572,7 @@ def _json(text):
     return json.loads(text, parse_float=whole, parse_constant=no)
 
 
-def load_answers(path, digest, shots):
+def load_answers(path, digest, shots, discarded=None):
     from jsonschema import ValidationError, validate as check
     import numpy as np
     from motion_follow_solve import ANGLES, HIGH, LOW, PROPORTIONS, Answer
@@ -566,6 +586,10 @@ def load_answers(path, digest, shots):
     _require(table and len({k for k, *_ in table}) == len(table), say("it has no shots or one of them twice"))
     _require(all(0 <= k < len(shots) and tuple(shots[k]) == (start, end) for k, start, end in table), say("it has other shots than these readings"))
     total, m = sum(b-a for _, a, b in table), len(table)
+    if discarded is not None and "discarded" in data:
+        mask = data["discarded"]
+        _require(mask.shape == discarded.shape and mask.dtype == bool, say("discarded readings are damaged"))
+        discarded[:] = mask
     values = {key: _numbers(data, key, shape, say, key == "grip") for key, shape in dict(
         p=(total, 3), root=(total, 3), q=(total, len(ANGLES)), contact=(total, 2, 3), grip=(total, 2, 16), camera=(m, 5),
         proportions=(m, len(PROPORTIONS))).items()}
@@ -583,6 +607,8 @@ def load_answers(path, digest, shots):
     for i, (k, start, end) in enumerate(table):
         try:
             facts, before = (_json(str(data[key][i])) for key in ("facts", "asked"))
+            if "people" in data and str(data["people"][i]):
+                before["people"] = str(data["people"][i])
             for value, schema in zip((facts, before), _facts(end-start)):
                 check(value, schema)
             validate(before, shots[-1][1])
@@ -1202,7 +1228,7 @@ def film_rows(shot, camera):
 def end_rows(edges, short):
     """A film that ends before its time, as motion_film.shortness tells it. It stands where the take ends, before the other rows about the film."""
     end = edges[-1][1]
-    return [dict(kind="unseen", shot=len(edges)-1, frame=end-1, startFrame=end-1, endFrame=end, weight=99., text=short, notes=[])] if short else []
+    return [dict(kind="unseen", shot=len(edges)-1, frame=end-1, startFrame=end-1, endFrame=end, weight=99., priority=True, text=short, notes=[])] if short else []
 
 
 def listed(look, newer):
@@ -1321,7 +1347,7 @@ def asked_for(args, number, shot, path=None, room=None):
     return dict(camera=cameras.get(number, cameras.get(None, {})) if path is None else {}, proportions={k: v for k, v in args.get("proportions", {}).items() if k != "whole" or path is not None},
                 notes=[plain(note) for note in about(args.get("notes", ()), *shot)], **({} if path is None else {"cameraPath": path_digest(path)}),
                 **({"samePersonAs": args["samePersonAs"]} if path is not None and "samePersonAs" in args else {}),
-                **({"people": room.signature(number)} if room and number in room.seen else {}))
+                **({"people": room.signature(number)} if room and path is not None else {}))
 
 
 def remember(answer, roll):
@@ -1357,7 +1383,8 @@ def follow(job, args, progress):
     readings, digest = load(path), sha256(path)
     validate(args, readings["count"])
     edges = readings["shots"]
-    answers, before = load_answers(source(args["previous"], {".npz"}), digest, edges) if "previous" in args else ({}, {})
+    discarded = np.zeros(readings["points"].shape[:2], bool)
+    answers, before = load_answers(source(args["previous"], {".npz"}), digest, edges, discarded) if "previous" in args else ({}, {})
     for name, numbers in (("shots", args.get("shots", ())), ("cameras", [row["shot"] for row in args.get("cameras", ()) if "shot" in row])):
         _require(all(k < len(edges) for k in numbers), f"{name}: the readings have the shots 0 to {len(edges)-1}")
     draft = args.get("effort", "final") == "draft"
@@ -1368,10 +1395,8 @@ def follow(job, args, progress):
                  "cameras gives values for it too. Leave one of them out")
     # Somebody else of the film may be in this room already. With a sentence in part nobody knows which part of the picture the path means.
     room = near.Room(args["cameraPath"] if not part else "", readings, digest, paths, args.get("proportions", {}).get("whole"), args.get("samePersonAs")) if paths else None
-    readings = room.readings if room else readings
     asked = {k: asked_for(args, k, shot, paths.get(k), room) for k, shot in enumerate(edges)}
-    # A 2.3.2 fit knew only the camera. Rewriting it with previous must still cost no fit.
-    # Record the room on this first rewrite so subsequent changes can be detected.
+    # A fit that knew only the camera can be rewritten without fitting it again.
     for k, answer in answers.items():
         if "placedBy" not in answer.facts and "cameraPath" in before[k] and "people" in asked[k] and "people" not in before[k]:
             before[k]["people"] = asked[k]["people"]
@@ -1384,6 +1409,7 @@ def follow(job, args, progress):
     _require(not missing, f"{without[missing[0]]}. A shot that is fitted needs its whole camera there. Leave the shot out with shots, or give its camera too" if missing else "")
     # What is taken over stays what it was asked for, and is told apart from what is asked now.
     left_over = [k for k in new if k not in todo]
+    changed_room = {k for k in left_over if any(asked[k].get(key) != before[k].get(key) for key in ("people", "samePersonAs", "cameraPath", "proportions"))}
     asked = {k: asked[k] if k in todo else before[k] for k in sorted({*todo, *answers})}
     # Nothing else would tell: these shots are fitted with one still camera, minutes long, and look like an answer to the same question.
     forgotten = [k for k in todo if "cameraPath" in before.get(k, {}) and "cameraPath" not in asked[k]]
@@ -1392,9 +1418,24 @@ def follow(job, args, progress):
     rolls = {k: row["camera"].get("roll", given_before(answers[k], before[k]) if k in goes_on else None) for k, row in asked.items()}
     for k in todo if room else ():
         room.refuse(k)
-    shots = {k: cut_out(readings, k, row["notes"], paths.get(k) if k in todo else answers[k].path, rolls[k]) for k, row in asked.items()}
-    for k, shot in shots.items():
+    # A retained shot was fitted with its own readings, even when the new identity would reject them all.
+    retained = near.without(readings, discarded) if changed_room or not room else readings
+    shots = {}
+    for k, row in asked.items():
+        start, end = edges[k]
+        found = room.seen.get(k) if room else None
+        if k in todo:
+            mine = (readings["frames"] >= start-1e-6) & (readings["frames"] < end-1e-6)
+            discarded[:, mine] = found.taken if found else False
+        elif found and "placedBy" not in answers[k].facts and found.taken.any():
+            changed_room.add(k)
+        use = room.readings if room else readings
+        if k not in todo and (not found or k in changed_room):
+            use = retained
+        shot = shots[k] = cut_out(use, k, row["notes"], paths.get(k) if k in todo else answers[k].path, rolls[k])
         if room:
+            if found:
+                found.changed = k in changed_room
             room.prepare(k, shot, None if k in todo else answers[k])
         elif shot.path is not None:
             shot.path = near.smaller(shot.path, answers[k].facts.get("size", 1.))
@@ -1427,12 +1468,12 @@ def follow(job, args, progress):
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job/"motion.npz"), motion)
         save(job/"lens.json", lens)
-        save_answers(job/"solution.npz", digest, answers, asked)
+        save_answers(job/"solution.npz", digest, answers, asked, discarded)
     values = arrays(job/"motion.npz")
     progress("looking for frames worth a look")
     skin = {key: depth for key, (depth, _) in motion_surface.depths(values["global_rot_mats"], values["posed_joints"]).items()}
     rows, look, places_seen, at, films, newer = [], cameras, [], 0, [], []
-    observed, discarded, warnings = [], [], []
+    observed, warnings = [], []
     for k in sorted(answers):
         count = shots[k].count
         row, found, seen = examine(shots[k], answers[k], {key: depth[at:at+count] for key, depth in skin.items()})
@@ -1440,20 +1481,19 @@ def follow(job, args, progress):
         before, at = places[at-1] if k-1 in answers and answers[k-1].path is not None else None, at+count
         look += found
         places_seen.append(seen)
-        known = shots[k].there
-        known[[shots[k].nearest(note["frame"]) for note in shots[k].noted("points")]] = True
-        observed.append(known)
-        discarded.append(room.seen[k].taken.T if room and k in room.seen else np.zeros(shots[k].points.shape[:2][::-1], bool))
+        observed.append(shots[k].observed)
         more, told = film_rows(shots[k], answers[k].camera)
         warnings.append(any(row["kind"] == "camera" for row in more))
         if room:
             more, told = room.add(k, answers[k], places[at-count:at], before, more, told)
         films.append(told)
         newer += more
+    pictures = near.nearest(readings["frames"], np.concatenate([row["frames"] for row in places_seen]))
     np.savez_compressed(job/"drawn.npz", schema=DRAWN, readings=digest, **views_of(readings, answers),
                         **({} if readings["start"] is None else dict(start=readings["start"])),
                         fixed=[[key in asked[k]["camera"] for key in ("focalPixels", "pitch")] for k in sorted(answers)],
-                        observed=np.concatenate(observed), discarded=np.concatenate(discarded), cameraWarning=warnings,
+                        whole=[asked[k]["proportions"].get("whole", np.nan) for k in sorted(answers)],
+                        observed=np.concatenate(observed), discarded=discarded.T[pictures], cameraWarning=warnings,
                         **{key: np.concatenate([row[key] for row in places_seen]).astype(np.float32) for key in places_seen[0]})
     newer += end_rows(edges, short)
     motion_film.reworded(args["source"], (*look, *newer))
@@ -1470,8 +1510,8 @@ def follow(job, args, progress):
                 metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=shown, lookCount=len(look)+len(newer), **extra,
                 note=(short+" " if short else "")+(f"The shots {forgotten} had a camera path in previous, and this request has no cameraPath: they were fitted anew with one camera that stands. If "
                       "that was not meant, send the request again with previous as it was and with cameraPath. " if forgotten else "")
-                + part+near.sentence(films)+shared+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
-                      "drafts. Name them in shots, or leave shots out. " if left_over else "")
+                + part+near.sentence(films)+shared+(f"Shots {left_over} kept their earlier fits. Omit shots to apply all changes. " if left_over and room and room.people else
+                      f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are drafts. Name them in shots, or leave shots out. " if left_over else "")
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "
                       "notes is always the whole list. " if gone else "")
@@ -1479,6 +1519,7 @@ def follow(job, args, progress):
                 + "The notes of a row are possible answers, take the one that the picture shows; those about legs outside the picture belong together. Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
                      else ", which is not the take's own count because shots were left out. takeStart says where a shot begins in motion.npz.")
                 + " Look at those pictures, add notes and fit again with previous=jobs/<id>/solution.npz"
-                + (f" and {'cameraPath='+args['cameraPath'] if 'cameraPath' in args else 'the cameraPath of the earlier request'}" if placed else "")+". All rows are in follow.json. "
+                + (f" and {'cameraPath='+args['cameraPath'] if 'cameraPath' in args else 'the cameraPath of the earlier request'}" if placed else "")
+                + (". See follow.json for more. " if len(look) > 200 else ". All rows are in follow.json. ")
                 + motion_film.looking(args, job, shown[0]["frame"] if shown else 0)
                 + (f" The film is read already: from now on give source=jobs/{job.name}/{motion_film.NAME} instead of it, without read." if film else ""))

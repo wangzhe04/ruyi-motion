@@ -1463,15 +1463,15 @@ class GivenPathTests(unittest.TestCase):
         # Nobody can tell which part a file of somebody else means.
         part, words = self.run_it(source="inbox/part.npz", cameraPath="inbox/path.json", effort="draft"), "These readings are only a part of the picture, 320 x 854 pixels from x 160, y 0 on"
         self.assertIn(words, part.result["note"])
-        self.assertNotIn("beside that of the whole picture", part.result["note"])                                    # That would be a guess.
+        self.assertNotIn("pixels off centre", part.result["note"])                                    # That would be a guess.
         # A job of the same readings meant the same part, and the whole picture is no part.
         own = self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
         self.assertNotIn(words, own.result["note"]+of_whole.result["note"])
-        self.assertNotIn("another part of the picture", own.result["note"])
+        self.assertNotIn("accounts for the crop", own.result["note"])
         # Another part of the same size: the job of that path says where its own one lies, so this person comes into the same room.
         np.savez(self.home/"inbox/beside.npz", **{**whole, "points": points, "size": np.array([320, 854]), "picture": np.array(SIZE), "crop": np.array([100, 0, 320, 854])})
         moved = self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
-        self.assertIn("made for another part of the picture than the one that was read here. That is taken into account", moved.result["note"])
+        self.assertIn("accounts for the crop", moved.result["note"])
         self.assertNotIn(words[:40], moved.result["note"])
         self.assertEqual(moved.lens, part.lens)                                  # One camera for both.
         np.testing.assert_allclose(self.shots[0].path[0, 8:], [160+160-100, 427, 854])
@@ -1496,10 +1496,10 @@ class GivenPathTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "send that motion_follow again with previous=jobs/<its id>/solution.npz and without shots: nothing is fitted again"):
             self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{name}/lens.json", effort="draft")
         # The first person was read from a part beside the middle of the picture, and so was the second: the same camera, and still not a true distance. Who is alone has none.
-        self.assertNotIn("beside that of the whole picture", own.result["note"])
-        self.assertIn("80 pixels beside that of the whole picture", moved.result["note"])
+        self.assertNotIn("pixels off centre", own.result["note"])
+        self.assertIn("80 pixels off centre", moved.result["note"])
         plain = self.run_it(source="inbox/beside.npz", effort="draft")
-        self.assertNotIn("beside that of the whole picture", plain.result["note"])
+        self.assertNotIn("pixels off centre", plain.result["note"])
         for rows in (np.zeros((0, 3)), np.zeros((1, 3))+100):
             np.savez(self.home/"jobs"/name/"drawn.npz", **older, picture=np.array(SIZE), views=rows)
             with self.assertRaisesRegex(ValueError, f"drawn.npz beside it tells of {len(rows)} shots"):
@@ -1507,7 +1507,7 @@ class GivenPathTests(unittest.TestCase):
         # A next round finds the same camera in its answer, and a third person can come in through the second one.
         again = self.run_it(source="inbox/beside.npz", previous=f"jobs/{moved.id}/solution.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
         self.assertEqual((again.asked, again.lens), ([], part.lens))
-        self.assertIn("80 pixels beside that of the whole picture", again.result["note"])                       # The inherited camera still has that offset.
+        self.assertIn("80 pixels off centre", again.result["note"])                       # The inherited camera still has that offset.
         third = self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{moved.id}/lens.json", effort="draft")
         self.assertEqual((self.shots[0].path.shape[1], third.lens), (8, part.lens))
         # Two files of a job without the third one: it had three shots, and nothing says which frames they are. A path that fits by chance would be worse than none.

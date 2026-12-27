@@ -194,7 +194,7 @@ class SizeTests(RoomCase):
             job = self.studio.known(first, path, readings, a[1], camera=camera)
             for size in (.9, 1.1):
                 room = self.studio.room(self.studio.read(filmed(turned(step(n), 0, (1.4, 0, -.8)), path, size)), job)
-                self.assertEqual((room.by[0], room.seen[0].off, room.solved), ("floor", [], camera is None))
+                self.assertEqual((room.by[0], room.seen[0].off, room.solved[0]), ("floor", [], camera is None))
                 self.assertAlmostEqual(room.size[0]/size, 1, delta=.04)
 
     def test_a_first_person_whose_job_is_gone_leaves_no_floor(self):
@@ -478,6 +478,9 @@ class ReportTests(unittest.TestCase):
         shown, written = follow.listed([], [dict(kind="unseen", weight=12., text="legs")]*210+rows)
         self.assertEqual((len(shown), len(written)), (6, 211))
         self.assertIn("two bodies", shown[0]["text"])
+        cut = follow.end_rows([(0, 6)], "cut short")
+        shown, _ = follow.listed([], rows*8+cut)
+        self.assertEqual(shown[0]["text"], "cut short")
 
     def test_explicit_correction(self):
         room, other, answer, places = self.pair(6)
@@ -490,7 +493,7 @@ class ReportTests(unittest.TestCase):
         room, other, answer, places = self.pair(6)
         places[:, 0], places[:, 2] = 2.7, -1.
         args = dict(cameras=[dict(focalPixels=500, pitch=0), dict(shot=0, roll=0)])
-        room.first = room.people[0] = near.Other("first", args, other.place, other.path, None, "first")
+        room.first = near.Other("first", args, other.place, other.path, other.drawn, "first")
         self.assertEqual(follow.asked_for(args, 0, (0, 6))["camera"], dict(roll=0))
         rows, report = room.told(0, answer, places)
         self.assertFalse(report["trusted"], report)
@@ -516,6 +519,23 @@ class ReportTests(unittest.TestCase):
             rows, report = room.told(0, answer, places)
             self.assertEqual([(n["startFrame"], n["endFrame"]) for row in rows for n in row["notes"]], expected)
 
+    @patch.object(near, "leaning", return_value=0.)
+    def test_missing_positions_do_not_count_as_observations(self, _):
+        room, other, answer, places = self.pair(12)
+        places[:, 0] = 1.
+        other.place[:4] = np.nan
+        _, report = room.told(0, answer, places)
+        self.assertEqual(report["people"][0]["madeUpFrames"], [[0, 4]])
+
+    @patch.object(near, "leaning", return_value=0.)
+    def test_camera_offset_and_trust_agree(self, _):
+        room, _, answer, places = self.pair(6)
+        places[:, 0] = 1.
+        room.readings.update(size=(640, 720), corner=(120, 0), picture=(1280, 720))
+        rows, report = room.told(0, answer, places)
+        self.assertFalse(report["trusted"])
+        self.assertIn("crop", rows[0]["text"])
+
     def test_short_answer(self):
         people = [dict(job=f"{k:032x}", apartMetres=[.6, 1.22, 2.09], unsureMetres=.24) for k in range(16)]
         films = [dict(shot=k, room=dict(people=people, trusted=False)) for k in range(64)]
@@ -523,6 +543,10 @@ class ReportTests(unittest.TestCase):
         self.assertLess(len(note), 650)
         self.assertIn("follow.json", note)
         self.assertIn("not to be trusted", note)
+        films[0]["room"] = dict(people=[dict(people[0], unsureMetres=.03)], trusted=True, firstPersonMetres=near.TALL)
+        note = near.sentence(films)
+        self.assertIn("0.03 m", note)
+        self.assertIn("1.76 m", note)
 
     @patch.object(near, "leaning", return_value=0.)
     def test_partial_camera(self, _):
@@ -559,11 +583,12 @@ class ReportTests(unittest.TestCase):
 
     def pair(self, n):
         path = stands(n, (0., 1.2, 5.), (0., 1., 0.))
-        other = near.Other("first", {}, np.zeros((n, 3)), path.copy(), None, "first")
+        other = near.Other("first", {}, np.zeros((n, 3)), path.copy(), (np.arange(n), None), "first")
+        other.observed = np.ones(n, bool)
         room = near.Room("", dict(count=n), "second", {0: path}, whole=1.)
-        room.first, room.people, room.solved = other, [other], True
+        room.first, room.people, room.solved[0] = other, [other], True
         empty = np.zeros(n, bool)
-        room.seen[0] = SimpleNamespace(start=0, end=n, at=np.arange(n), known=~empty, read={}, astray={}, same={}, passes={}, half=empty,
+        room.seen[0] = SimpleNamespace(start=0, end=n, at=np.arange(n), changed=False, known=~empty, read={}, astray={}, same={}, passes={}, half=empty,
                                        blind=empty, covers={}, off=[], first=1.)
         return room, other, SimpleNamespace(path=path, facts=dict(size=1., placedBy="given")), np.zeros((n, 3))
 
@@ -591,6 +616,14 @@ class WorkerTests(RoomCase):
                           shots=[1], previous=f"jobs/{one.id}/solution.npz")
         other = near._other(f"jobs/{two.id}/lens.json", self.n)
         self.assertEqual(other.fixed, [(0, 8, set()), (8, 16, {"focalPixels", "pitch"})])
+
+    def test_first_camera_can_be_estimated_in_only_one_shot(self):
+        self.studio.write("inbox/known.json", rows_of(self.path))
+        one = self.run_it(self.readings, cameraPath=None)
+        two = self.run_it(self.readings, cameraPath="inbox/known.json", previous=f"jobs/{one.id}/solution.npz", shots=[1])
+        later = self.run_it(self.second(), two.id)
+        self.assertEqual([row.get("firstPersonMetres") for row in later.rooms], [1.76, None])
+        self.assertIn("1.76 m", later.note)
 
     def test_confirmed_picture_survives_a_third_copy(self):
         source = self.second(part=None, change=lambda points: points.__setitem__((slice(None), slice(3, 6)), np.nan))
@@ -638,6 +671,7 @@ class WorkerTests(RoomCase):
         again = self.run_it(done.source, job, previous=f"jobs/{done.id}/solution.npz")
         self.assertFalse(again.asked)
         self.assertIn("200 pixels", again.note)
+        self.assertFalse(any(room["trusted"] for room in again.rooms))
 
     def test_equal_crops_after_rewrite(self):
         crop = (120, 0, 640, 720)
@@ -668,6 +702,27 @@ class WorkerTests(RoomCase):
         found = three.seen[0]
         self.assertEqual(found.read[two.id].tolist(), [True]*3+[False]*3+[True]*2)
         self.assertFalse(found.theirs[two.id][0][3:6].any())
+
+    def test_each_observation_mask_uses_its_own_picture_times(self):
+        first = filmed(self.still, self.path, noise=.5)
+        first.points[:, 3] = np.nan
+        self.studio.write("inbox/path.json", rows_of(self.path))
+        one = self.run_it(self.studio.read(first, cuts=[self.cut]), cameraPath="inbox/path.json")
+        second = filmed(turned(self.still, 0, (1.89, 0, 0)), self.path, noise=.5)
+        second.frames, second.points = second.frames[::2], second.points[:, ::2]
+        two = self.run_it(self.studio.read(second, cuts=[self.cut]), one.id)
+        self.assertEqual(two.rooms[0]["people"][0].get("madeUpFrames"), [[3, 4]])
+        self.assertNotIn("madeUpFrames", two.rooms[1]["people"][0])
+
+    def test_missing_source_does_not_confirm_every_frame_of_an_old_job(self):
+        film = filmed(self.still, self.path, noise=.5)
+        source = self.studio.read(film, cuts=[self.cut])
+        one = self.studio.known(film, self.path, source, self.still[1], [self.cut])
+        (self.studio.home/source).write_bytes(b"replaced in another window")
+        two = self.run_it(self.second(), one, proportions=dict(whole=1.))
+        self.assertFalse(any(row["trusted"] for row in two.rooms))
+        self.assertNotIn("apartMetres", two.rooms[0]["people"][0])
+        self.assertTrue(any(one in row["text"] and "readings" in row["text"] for row in two.look))
 
     def test_split_doubts(self):
         film = filmed(self.still, self.path)
@@ -701,7 +756,79 @@ class WorkerTests(RoomCase):
             with self.subTest(args):
                 again = self.run_it(source, previous=f"jobs/{two.id}/solution.npz", **args)
                 self.assertEqual([one.shot.number for one in again.asked], [0, 1])
+        # The same camera numbers, but now there is a first person to measure against.
+        self.studio.write("inbox/path.json", rows_of(self.path))
+        source = self.second(part=None, size=.9)
+        plain = self.run_it(source, cameraPath="inbox/path.json")
+        shared = self.run_it(source, previous=f"jobs/{plain.id}/solution.npz")
+        self.assertEqual([one.shot.number for one in shared.asked], [0, 1])
+        self.assertEqual([room["placedBy"] for room in shared.rooms], ["floor", "floor"])
 
+    def test_kept_shot_is_not_filtered_by_a_new_identity(self):
+        film = filmed(turned(self.still, 0, (1.89, 0, 0)), self.path, noise=.5)
+        film.points[:, self.cut:] = filmed(self.still, self.path, seed=6, noise=.5).points[:, self.cut:]
+        source = self.studio.read(film, cuts=[self.cut])
+        one = self.run_it(source, samePersonAs=self.first)
+        two = self.run_it(source, previous=f"jobs/{one.id}/solution.npz", shots=[0])
+        self.assertEqual(two.result["notFitted"], [1])
+        np.testing.assert_array_equal(two.places[self.cut:], one.places[self.cut:])
+        self.assertFalse(two.rooms[1]["trusted"])
+        self.assertNotIn("apartMetres", two.rooms[1]["people"][0])
+        self.assertTrue(engine.arrays(two.job/"drawn.npz")["observed"].all())
+
+    def test_kept_shot_keeps_discarded_passes_without_camera_path(self):
+        film = filmed(turned(self.still, 0, (1.89, 0, 0)), self.path, noise=.5)
+        first = filmed(self.still, self.path, seed=3, noise=.5)
+        film.points[:, 3:6] = first.points[:, 3:6]
+        film.points[0, 2] = first.points[0, 2]
+        source = self.studio.read(film, cuts=[self.cut])
+        one = self.run_it(source)
+        two = self.run_it(source, previous=f"jobs/{one.id}/solution.npz", cameraPath=None, shots=[1])
+        self.assertEqual(two.result["shots"][0]["picturesWithPerson"], 5)
+        for key in ("observed", "discarded"):
+            np.testing.assert_array_equal(engine.arrays(two.job/"drawn.npz")[key], engine.arrays(one.job/"drawn.npz")[key])
+
+    def plain_solution(self, source):
+        """A plain eight-column camera with no room metadata."""
+        self.studio.write("inbox/plain.json", rows_of(self.path))
+        one = self.run_it(source, cameraPath="inbox/plain.json")
+        file = one.job/"solution.npz"
+        saved = engine.arrays(file)
+        saved.pop("people", None)
+        np.savez(file, **saved)
+        return one
+
+    def test_old_full_frame_solution_can_be_rewritten_and_read_back(self):
+        source = self.studio.read(filmed(self.still, self.path, seed=6, noise=.5), cuts=[self.cut])
+        one = self.plain_solution(source)
+        two = self.run_it(source, previous=f"jobs/{one.id}/solution.npz")
+        self.assertFalse(two.asked)
+        np.testing.assert_array_equal(two.places, one.places)
+        self.assertFalse(any(row["trusted"] for row in two.rooms))
+        old, new = (engine.arrays(done.job/"solution.npz") for done in (one, two))
+        self.assertEqual(old["path"].shape[1], 8)
+        np.testing.assert_array_equal(old["path"], new["path"])
+        for key in ("asked", "facts"):
+            self.assertEqual(list(map(json.loads, old[key])), list(map(json.loads, new[key])))
+        repeat = self.run_it(source, previous=f"jobs/{two.id}/solution.npz")
+        self.assertEqual((repeat.asked, repeat.rooms), ([], two.rooms))
+
+    def test_external_scale_survives_a_partial_edit(self):
+        self.studio.write("inbox/external.json", rows_of(self.path))
+        one = self.run_it(self.readings, cameraPath="inbox/external.json", proportions=dict(whole=1.2))
+        two = self.run_it(self.readings, cameraPath="inbox/external.json", proportions=dict(whole=1.1),
+                          previous=f"jobs/{one.id}/solution.npz", shots=[1])
+        other = self.run_it(self.second(), two.id, proportions=dict(whole=1.))
+        self.assertEqual([row["size"] for row in other.rooms], [1., 1.])
+        for row, scale in zip(other.asked, (1.2, 1.1)):
+            np.testing.assert_allclose(row.shot.path[:, :6], self.path[row.shot.start:row.shot.end, :6]/scale, atol=1e-6)
+
+    def test_unfinished_camera_is_not_a_complete_take(self):
+        one = self.run_it(self.readings, cameraPath=None, shots=[1])
+        for state in ("running", "cancelled", "failed"):
+            plugin.save(one.job/"status.json", dict(id=one.id, state=state))
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "kimodo_status"):
+                follow.path_file(f"jobs/{one.id}/lens.json")
 
     @classmethod
     def setUpClass(cls):
@@ -793,6 +920,7 @@ class WorkerTests(RoomCase):
         self.assertEqual(again.asked, [])
         np.testing.assert_array_equal(again.places, one.places)
         self.assertEqual(again.rooms, one.rooms)
+        np.testing.assert_array_equal(engine.arrays(again.job/"drawn.npz")["marks"], engine.arrays(one.job/"drawn.npz")["marks"])
         # Also without the room: the answer remembers its own place.
         other = self.run_it(source, previous=f"jobs/{one.id}/solution.npz", shots=[0], cameraPath=f"jobs/{one.id}/lens.json", notes=[dict(kind="hand", side="left", place="belt", startFrame=1, endFrame=5)])
         self.assertEqual([(row.shot.number, row.before is not None) for row in other.asked], [(0, True)])
@@ -803,21 +931,18 @@ class WorkerTests(RoomCase):
         self.assertEqual([(row.before, row.proportions) for row in larger.asked], [(None, {})]*2)
 
     def test_an_answer_that_never_asked_for_the_size_is_told(self):
-        """As the engine 2.3.2 left them: the same request, and no word about the size."""
+        """An eight-column path and a fit that used only the camera."""
         for size, trusted in ((1., True), (.9, False)):
-            source = self.second(size=size)
-            one = self.run_it(source)
-            with np.load(one.job/"solution.npz") as data:
-                kept = {key: data[key] for key in data.files}
-            facts = [{key: value for key, value in json.loads(str(row)).items() if key not in ("size", "placedBy", "moved")} for row in kept["facts"]]
-            asked = [{key: value for key, value in json.loads(str(row)).items() if key != "people"} for row in kept["asked"]]
-            np.savez(self.studio.home/"inbox/old.npz", **dict(kept, facts=np.array(list(map(json.dumps, facts))), asked=np.array(list(map(json.dumps, asked)))))
-            again = self.run_it(source, previous="inbox/old.npz")
+            source = self.second(size=size, part=None)
+            one = self.plain_solution(source)
+            previous = f"jobs/{one.id}/solution.npz"
+            again = self.run_it(source, previous=previous)
+            np.testing.assert_array_equal(one.places, again.places)
             texts = [row["text"] for row in again.look if "did not ask" in row["text"]]
             with self.subTest(size):
                 self.assertEqual((again.asked, [row["trusted"] for row in again.rooms], len(texts)), ([], [trusted]*2, 0 if trusted else 2))
                 self.assertTrue(trusted or re.search(r"did not ask how large the person is, and the feet say (9|10|11) % smaller than the first person\. .* shots=\[0\]", texts[0]), texts)
-            self.assertEqual([row.before is None for row in self.run_it(source, previous="inbox/old.npz", shots=[0]).asked], [not trusted])
+            self.assertEqual([row.before is None for row in self.run_it(source, previous=previous, shots=[0]).asked], [not trusted])
 
     def test_whose_own_place_is_doubtful_is_at_no_sure_distance_from_a_third_one(self):
         def cut_off(points):
@@ -1140,8 +1265,8 @@ class WorkerTests(RoomCase):
         self.studio.write("inbox/path.json", rows_of(self.path))
         film = filmed(turned(self.still, 0, (.945, 0, 0)), self.path, noise=.5)
         alone = self.studio.known(film, self.path, source, self.still[1], [self.cut])
-        self.assertNotIn("the distance between two people", self.run_it(source, alone).note)
-        self.assertIn("the distance between two people comes out somewhat wrong", self.run_it(self.second((-.4, 0, 0), part=None), alone).note)
+        self.assertNotIn("pixels off centre", self.run_it(source, alone).note)
+        self.assertIn("pixels off centre. Distances may be wrong", self.run_it(self.second((-.4, 0, 0), part=None), alone).note)
 
 
 if __name__ == "__main__":

@@ -556,6 +556,13 @@ class Shot:
         """Pictures in which some pass saw shoulders and hips."""
         return np.isfinite(self.points[:, :, [11, 12, 23, 24]][..., [0, 1, 4, 5, 6]]).all((2, 3)).any(0)
 
+    @property
+    def observed(self):
+        """Pictures supported by a reading or a points note."""
+        known = self.there
+        known[[self.nearest(note["frame"]) for note in self.noted("points")]] = True
+        return known
+
 
 def sides(note):
     return [k for k, side in enumerate(("left", "right")) if note.get("side") in (side, "both")]
