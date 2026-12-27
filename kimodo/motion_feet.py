@@ -101,6 +101,11 @@ def high(legs):
     return rows
 
 
+def way_above(legs):
+    """Metres that toes go while they rest above the floor, both feet added up."""
+    return float(sum(_step(legs.toe(side)[a:b]).sum() for side, a, b in high(legs)))
+
+
 def _off_floor(legs):
     """What a report says of them, nothing if there are only a few frames."""
     rows, some = high(legs), np.zeros(len(legs.root), bool)
@@ -109,7 +114,7 @@ def _off_floor(legs):
     if some.sum() < HIGH["told"]:
         return {}
     at = [float(np.median(legs.toe(side)[a:b, 1])) for side, a, b in rows]
-    return dict(offFloorFrames=int(some.sum()), offFloorMetres=float(sum(_step(legs.toe(side)[a:b]).sum() for side, a, b in rows)), offFloorHeights=[round(min(at), 2), round(max(at), 2)])
+    return dict(offFloorFrames=int(some.sum()), offFloorMetres=way_above(legs), offFloorHeights=[round(min(at), 2), round(max(at), 2)])
 
 
 def _past(values, name):
@@ -176,7 +181,7 @@ def pick(rows, free):
     """The number of the result to take, from 0. rows: what is known of each, with slideMetres, beyondDegrees and legsMetres. free: metres of sliding that
     count nothing, because the clip before the edit slid as far.
 
-    fit False puts one behind all others, and missesMetres is how much too far a joint is from the place that somebody gave it.
+    fit False puts one behind all others, for the reason that stands in flaw, and missesMetres is how much too far a joint is from the place that somebody gave it.
     """
     fit = [k for k, row in enumerate(rows) if row["legsMetres"] >= APART and row.get("fit", True)] or range(len(rows))
     return min(fit, key=lambda k: ((max(0., rows[k]["slideMetres"]-free)+rows[k].get("missesMetres", 0.))*100+rows[k]["beyondDegrees"], k))
@@ -189,8 +194,10 @@ def chosen(rows, used):
         if row["beyondDegrees"] >= 1:
             text += f", the {row.get('beyondJoint', 'worst joint')} {row['beyondDegrees']:.0f} degrees past its limit"
         text += ", one leg goes through the other" if row["legsMetres"] < APART else ""
-        text += ", the body leans back" if not row.get("fit", True) else ""
-        return text+(f", {row['offMetres']*100:.0f} cm from its place" if row.get("missesMetres") else "")
+        text += f", {row['flaw']}" if not row.get("fit", True) else ""
+        return text+(f", {row['missesMetres']*100:.0f} cm too far from the places that were asked for" if row.get("missesMetres") else "")
+    if len(rows) == 1:
+        return f"This is the first result: its feet slide {told(rows[0])}."
     return f"Made {len(rows)} and used number {used+1}: its feet slide {told(rows[used])}."+"".join(f" Number {k+1}: {told(row)}." for k, row in enumerate(rows) if k != used)
 
 

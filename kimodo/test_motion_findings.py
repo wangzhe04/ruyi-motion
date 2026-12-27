@@ -29,7 +29,7 @@ CLIP = dict(path="jobs/a/motion.npz", type="motion.clip", role="master", frames=
 LISTS = {"join": (3, 0, []), "join and repair": (1, 0, []), "judge an edit": (17, 0, []), "for unreal": (1, 0, []), "measure everything": (22, 0, []), "judge what stands around": (4, 0, []),
          "choose": (16, 7, ["candidates.biomechanics"]), "choose beside a reference": (1, 0, []), "choose by phases": (4, 0, []), "advice on a stop": (3, 0, []), "a style": (1, 0, [])}
 # Fields inside of what the readers take, in functions that also make results. A new name belongs into READ or PLAIN of motion_findings, or here if no list would miss it.
-INNER = set("""actions args authored candidate clearance contacts expectedSources failedContacts failedTargets feet findings foot foot_contacts generatedFrames generationConfig generationFingerprint
+INNER = set("""actions args authored candidate clearance contacts edits expectedSources failedContacts failedTargets feet findings foot foot_contacts generatedFrames generationConfig generationFingerprint
     instead kind local_rot_mats marker maxContactDriftMetres maxTargetErrorMetres missedTargets more moreWarnings num_samples origin outOfReach outputSha256 overlaps partners performer positions
     preservedFrames quaternionOrder quaternions reach reason root_positions sample severity share sourceJob standardTPose text to unit up verificationJobs withPartners worst""".split())
 

@@ -335,7 +335,7 @@ def slide(number, one):
 
 def missed(one, who):
     return [row("target_missed", "reach", "failed", f"{big(words(one['joint']))} misses its place by {one['errorMetres']:.3f} m at frame {one['frame']}.", frames=[one["frame"], one["frame"]+1],
-                frame=one["frame"], value=one["errorMetres"], limit=one.get("toleranceMetres"), before=one.get("beforeMetres"), unit="m", part=one["joint"], **who)]
+                frame=one["frame"], value=one["errorMetres"], limit=one.get("toleranceMetres"), before=one.get("beforeMetres"), unit="m", part=one["joint"], fix=one.get("fix"), **who)]
 
 
 def reach_of(keys):
@@ -598,8 +598,10 @@ def feet(one, who):
     if said and said["beyondDegrees"] > limit["joint"]:
         found.append(row("joint_past_limit", "joints", "warning", f"The {said['beyondJoint']} goes {said['beyondDegrees']:.0f} degrees past its limit at frame {said['beyondFrame']}.",
                          frame=said["beyondFrame"], value=said["beyondDegrees"], limit=limit["joint"], unit="degrees", part=said["beyondJoint"], fix="Take another seed.", **who))
-    if edit and not edit["arrived"]:
-        found += missed(dict(joint=edit["joint"], frame=edit["frame"], errorMetres=edit["offMetres"], toleranceMetres=motion_rules.generated("edit.off")), who)
+    if edit and "flaw" in edit:
+        found.append(row("edit_flaw", "flow", "warning", f"{big(edit['flaw'])}.", fix="Take another seed.", **who))
+    for one in [edit]*(edit is not None and not edit["arrived"])+[old for old in (edit or {}).get("earlier", ()) if not old["stayed"]]:
+        found += missed(dict(joint=one["joint"], frame=one["frame"], errorMetres=one["offMetres"], toleranceMetres=motion_rules.generated("edit.off"), fix=edit.get("fix")), who)
     return found
 
 

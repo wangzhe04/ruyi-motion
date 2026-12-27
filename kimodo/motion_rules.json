@@ -200,10 +200,11 @@
   "edit.window": {"value": {"frames": 24, "pins": 5, "more": 2}, "unit": "frames, frames, results", "means": "An edit of one pose makes so many frames before and after it again. As many as pins beyond that are pinned to the clip, and the new part fades in over them. If its first result is not good it makes so many more, and takes the one whose centimetres of sliding beyond those of the clip and degrees past a limit add up to the least."},
   "edit.edge": {"value": 15, "unit": "frames", "means": "So far from both ends of the clip a pose has to be, or the body has no time to get there and back."},
   "edit.off": {"value": 0.02, "unit": "m", "means": "Nearer than this the edited joint has arrived. A result that misses by more is not good, and every centimetre more counts like one of sliding."},
+  "edit.same": {"value": 5, "unit": "frames", "means": "An edit of the same joint so near in time replaces the one before. What other edits put somewhere stays there."},
   "edit.heel": {"value": 25, "unit": "degrees", "means": "In the edited pose an ankle over a standing foot bends up as far as this. Then the heel rises."},
   "edit.weight": {"value": 0.12, "unit": "m", "means": "The weight of the edited pose may be so much farther beside the feet than in the clip. Beyond it the model is not told where the feet stand, so that the body can take a step."},
   "edit.lean": {"value": 8, "unit": "degrees", "means": "A trunk that leans back by more than this, upright and the clip taken off, is not good."},
-  "edit.again": {"value": {"slide": 0.1, "joint": 5}, "unit": "m, degrees", "means": "A result is not good either if its feet slide by so much more than in the clip, or a joint goes so much further past its limit."}
+  "edit.again": {"value": {"slide": 0.1, "joint": 5, "jump": 1.5}, "unit": "m, degrees, m/s", "means": "A result is not good either if its feet slide by so much more than in the clip, a joint goes so much further past its limit, or a knee or a foot changes its speed within one frame by so much more than the quickest change of the clip there."}
  }
 },
 "audition": {

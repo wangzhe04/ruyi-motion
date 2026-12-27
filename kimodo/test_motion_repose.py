@@ -12,7 +12,7 @@ import motion_feet as feet
 import motion_hyperlink as link
 import motion_repose as repose
 import plugin
-from test_motion_feet import person, ramp, turned
+from test_motion_feet import on_steps, person, ramp, turned
 from test_motion_feet_jobs import Studio
 
 
@@ -27,9 +27,9 @@ class Bend(unittest.TestCase):
         self.names = self.sk.bone_order_names
         self.here = dict(zip(self.names, at(self.r, self.p, self.sk)[0]))
 
-    def bent(self, joint, way, standing=(True, True)):
+    def bent(self, joint, way, standing=(True, True), also=None):
         name = dict(pelvis="Hips").get(joint, joint.title().replace("-", ""))
-        r, p, off, lift = repose.bend(self.r[0], self.p[0], self.sk, joint, self.here[name]+way, standing)
+        r, p, off, lift = repose.bend(self.r[0], self.p[0], self.sk, joint, self.here[name]+way, standing, also)
         return dict(zip(self.names, at(r[None], p[None], self.sk)[0])), off, lift, r
 
     def test_every_joint_gets_to_its_place_and_the_feet_stay(self):
@@ -60,6 +60,21 @@ class Bend(unittest.TestCase):
             bent = -np.degrees(Rotation.from_matrix(r[self.names.index(name)]).as_rotvec()[0])
             self.assertLess(bent, repose.BEND+.1)
 
+    def test_what_was_moved_before_stays_while_something_else_goes(self):
+        first, second = self.here["RightHand"]+[-.1, .35, .4], self.here["LeftHand"]+[.05, .3, .35]
+        hips = self.here["Hips"]+[.05, -.15, .05]
+        foot = self.here["RightFoot"]+[-.05, .12, .2]
+        for joint, goal, also, stands in (("left-hand", second, {"right-hand": first}, (True, True)), ("pelvis", hips, {"right-hand": first}, (True, True)),
+                                          ("right-hand", first, {"pelvis": hips}, (True, True)), ("right-hand", first, {"left-hand": second, "pelvis": hips}, (True, True)),
+                                          ("left-hand", second, {"right-foot": foot}, (True, False))):
+            with self.subTest(joint, also=list(also)):
+                name = repose.bone(joint)
+                there, off, _, _ = self.bent(joint, goal-self.here[name], stands, also)
+                self.assertLess(off, .001)
+                for other, place in also.items():
+                    np.testing.assert_allclose(there[repose.bone(other)], place, atol=.001)
+                np.testing.assert_allclose(there["LeftToeBase"], self.here["LeftToeBase"], atol=1e-3)
+
     def test_what_no_arm_reaches_is_told_as_a_distance(self):
         there, off, _, _ = self.bent("left-hand", [0., 1.6, 1.5])
         self.assertGreater(off, .2)
@@ -83,6 +98,18 @@ class Questions(unittest.TestCase):
                           (self.edit(way=(.45, -.12, 0.)), "weight")):
             self.assertFalse(edit.told)
             self.assertIn(why, edit.why)
+
+    def test_on_steps_it_says_that_standing_is_known_only_on_the_floor(self):
+        r, p, sk = on_steps(135, slip=.10)
+        place = at(r, p, sk)[70, sk.bone_order_names.index("Hips")]
+        edit = repose.Edit(dict(local_rot_mats=r, root_positions=p), dict(frame=70, joint="pelvis", position=(place+[0., -.05, 0.]).tolist()))
+        self.assertIn("above the floor", edit.why)
+        row = edit.judge(dict(local_rot_mats=r, root_positions=p))
+        # What the toes go on the steps is no 0, neither in the clip nor in the result.
+        self.assertGreater(edit.own[0], .08)
+        self.assertAlmostEqual(row["slideMetres"], edit.own[0], 3)
+        told = dict(joint="pelvis", frame=70, offMetres=0., arrived=True, feetTold=False, feetFree=edit.why, slideOfTheClipMetres=edit.own[0])
+        self.assertRegex(repose._say(told, row, dict(offFloorFrames=50)), r"slide \d+ cm, in the clip \d+ cm, also counted where they rest above the floor")
 
     def test_the_weight_of_a_body_is_above_its_feet_or_beside_them(self):
         r, p, sk = person(1)
@@ -127,7 +154,7 @@ STANDS = dict(text="A person stands.", seconds=4.5)
 
 class Jobs(Studio):
     """The network draws the source clip with the pose of the edit in it. slip: how far the left foot slides meanwhile, for each result in turn."""
-    slip, lean, fingers = (0.,), (0.,), 25.
+    slip, lean, jump, fingers, share, late = (0.,), (0.,), (0.,), 25., 1., None
 
     def setUp(self):
         super().setUp()
@@ -139,7 +166,7 @@ class Jobs(Studio):
         r[:, sk.bone_order_names.index("LeftHandIndex2")] = turned(self.fingers, "z")
         if self.edit is not None:
             r[:, sk.bone_order_names.index("LeftHandIndex2")] = np.eye(3)      # The model knows no fingers.
-            index, share = self.made, np.interp(np.arange(n), [40, 60, 80], [0., 1., 0.])
+            index, share = self.made, np.interp(np.arange(n), [40, 60, 80], [0., self.share, 0.])
             self.made += 1
             key, hips, _, _ = self.edit.key
             r[:, self.edit.mine] = mix(r[:, self.edit.mine], np.broadcast_to(key, (n, 30, 3, 3)), share[:, None, None])
@@ -148,6 +175,7 @@ class Jobs(Studio):
             foot = sk.bone_order_names.index("LeftLeg")
             r[:, foot] = r[:, foot] @ Rotation.from_euler("z", slip*np.sin(np.linspace(0., 3*np.pi, n))[:, None]**2, degrees=True).as_matrix()
             lean = self.lean[min(index, len(self.lean)-1)]
+            r[65:67, foot] = r[65:67, foot] @ turned(self.jump[min(index, len(self.jump)-1)], "x")
             r[:, sk.bone_order_names.index("Spine1")] = turned(-lean, "x") @ r[:, sk.bone_order_names.index("Spine1")]
         return r, p, sk
 
@@ -157,13 +185,13 @@ class Jobs(Studio):
         return done, item["path"], item["sha256"]
 
     def ask(self, joint="pelvis", way=(0., -.12, 0.), frame=60, **more):
-        self.edit = None
+        self.edit = self.broken = None
         source, path, digest = self.clip()
         data = self.motion(source)
         sk = skeleton(77)
         name = dict(pelvis="Hips").get(joint, joint.title().replace("-", ""))
         request = dict(source=path, frame=frame, joint=joint, position=(data["posed_joints"][frame, sk.bone_order_names.index(name)]+way).tolist())
-        self.edit, self.made, self.asked = repose.Edit(data, request), 0, []
+        self.edit, self.made, self.asked, self.broken = repose.Edit(data, request), 0, [], self.late
         done = self.run_job(segments=[STANDS], edit=request, expectedSources={path: digest}, seed=7, **more)
         return data, done
 
@@ -216,11 +244,29 @@ class Jobs(Studio):
         self.assertIn("leans back", row["edit"]["feetFree"])
         self.assertEqual((row["choice"]["made"], row["choice"]["used"]), (6, 4))
 
+    def test_a_leg_that_jumps_is_not_good(self):
+        self.jump = (30., 0., 30.)
+        old, done = self.ask()
+        row = done["result"]["candidates"][0]
+        self.assertEqual((row["choice"]["made"], row["choice"]["used"]), (3, 2))
+        self.assertIn("a leg jumps at frame 6", row["choice"]["note"])
+        self.assertNotIn("flaw", row["edit"])
+        # If all do, it is said, and the feet are not let go for it.
+        self.jump = (30.,)
+        old, done = self.ask()
+        row = done["result"]["candidates"][0]
+        self.assertEqual(row["choice"]["made"], 3)
+        self.assertRegex(row["edit"]["flaw"], r"^a leg jumps at frame 6\d$")
+        import motion_findings
+        listed = motion_findings.beside(done)["rlink"]
+        self.assertTrue(listed["findingsInfo"]["complete"], listed["findingsInfo"])
+        self.assertIn("edit_flaw", [item["code"] for item in listed["findings"]])
+
     def test_a_place_that_nobody_reaches_is_said_and_not_tried_again_and_again(self):
         old, done = self.ask("right-hand", (0., 1.2, 1.))
         row = done["result"]["candidates"][0]["edit"]
         self.assertFalse(row["arrived"])
-        self.assertIn("does not get there", row["note"])
+        self.assertIn("does not get there", row["fix"])
         self.assertLessEqual(sum(call["samples"] for call in self.asked), 3)
         self.assertIn(("effector_targets", "failed"), [(check["name"], check["status"]) for check in done["rlink"]["checks"]])
         import motion_findings
@@ -234,6 +280,54 @@ class Jobs(Studio):
         row = done["result"]["candidates"][0]
         self.assertEqual([(call["samples"], len(call["constraints"])) for call in self.asked], [(1, 4)])
         self.assertEqual((row["feet"]["way"], row["edit"]["feetTold"]), ("model", False))
+
+    def test_a_body_that_could_get_there_is_not_told_that_it_does_not(self):
+        """The bent pose is at its place, and the network goes only half of the way in every result."""
+        self.share = .5
+        old, done = self.ask("pelvis", (0., -.16, 0.))
+        row = done["result"]["candidates"][0]["edit"]
+        self.assertFalse(row["arrived"])
+        self.assertAlmostEqual(row["offMetres"], .08, 2)
+        self.assertEqual(row["fix"], "The body can reach it, but the model did not follow in 3 results: take another seed, set the pose with motion_keyframe on this clip (base), or accept 8 cm.")
+        import motion_findings
+        self.assertEqual([item["fix"] for item in motion_findings.beside(done)["rlink"]["findings"] if item["code"] == "target_missed"], [row["fix"]])
+        self.share = 1.
+        old, done = self.ask("right-hand", (0., 1.2, 1.))
+        self.assertEqual(done["result"]["candidates"][0]["edit"]["fix"], "The body does not get there: ask for a nearer place, or move the pelvis first.")
+
+    def test_the_length_that_a_refusal_names_is_taken(self):
+        import re
+        for count in range(31, 340):
+            args = dict(edit=dict(frame=count//2), segments=[dict(text="A person stands.", seconds=.5)])
+            with self.assertRaises(ValueError) as told:
+                repose.validate(args, count)
+            args["segments"][0]["seconds"] = float(re.search(r"seconds ([\d.]+), ", str(told.exception))[1])
+            repose.validate(args, count)
+            if count < 300:
+                for other in (-1, 1):
+                    args["segments"][0]["seconds"] = (count+other)/30
+                    with self.subTest(count, other=other), self.assertRaises(ValueError):
+                        repose.validate(args, count)
+
+    def test_what_is_there_already_is_delivered_when_the_next_ones_fail(self):
+        self.slip = (18.,)
+        for call, error, reason in ((2, RuntimeError("CUDA out of memory. Tried to allocate 1.2 GiB"), "the card had no memory"), (2, ValueError("Invalid generated motion"), r"they failed \(Invalid generated motion\)\.")):
+            with self.subTest(reason):
+                self.broken = None
+                self.late = call, error
+                old, done = self.ask()
+                self.assertEqual(done["state"], "done", done)
+                row = done["result"]["candidates"][0]
+                self.assertEqual((row["choice"]["made"], row["choice"]["used"], row["seed"]), (1, 1, 7))
+                self.assertRegex(row["choice"]["note"], r"^The first result was not good\. 2 more were to be made, but "+reason+r".* This is the first result: its feet slide \d+ cm\.$")
+        # Who cancels gets nothing.
+        self.late = 2, InterruptedError()
+        old, done = self.ask()
+        self.assertEqual(done["state"], "cancelled")
+        # And without any result there is nothing to deliver.
+        self.late = 1, RuntimeError("CUDA out of memory")
+        old, done = self.ask()
+        self.assertEqual(done["state"], "failed")
 
     def test_requests_that_cannot_work_are_refused_before_there_is_a_job(self):
         source, path, digest = self.clip()
@@ -252,6 +346,104 @@ class Jobs(Studio):
             plugin.call("kimodo_generate", dict(base, segments=[dict(STANDS, seconds=2)]))
         self.assertEqual(len(list((self.home/"jobs").iterdir())), before)
         self.assertTrue(link.capabilities()["capabilities"]["poseEdit"])
+
+
+class Again(Studio):
+    """Edits of a clip that was edited before. This network stands with hanging arms and does nothing but what it is told: a hand goes where a constraint wants
+    it. deaf: a hand that it does not hear of."""
+    deaf, clip = (), Jobs.clip
+
+    def drawn(self, n, k, samples):
+        from kimodo.constraints import EndEffectorConstraintSet
+        from motion_edit import solve_limb
+        from motion_quality import pose_tracks
+        r, p, sk = person(n, 77)
+        frames = np.arange(n)
+        for one in self.asked[-1]["constraints"]:
+            for joint in ("left-hand", "right-hand") if isinstance(one, EndEffectorConstraintSet) and self.edit is not None else ():
+                name = repose.bone(joint)
+                if name not in one.joint_names or joint in self.deaf or len(one.frame_indices) > 1:
+                    continue
+                frame, data = int(one.frame_indices[0]), pose_tracks(r, p, sk, 30)
+                place = one.global_joints_positions[0, one.skeleton.bone_order_names.index(name)].numpy()
+                near = np.interp(frames, [frame-14, frame, frame+14], [0., 1., 0.])[:, None]
+                solve_limb(r, data, sk, joint, near*(place-data["posed_joints"][frame, sk.bone_order_names.index(name)]))
+        return r, p, sk
+
+    def change(self, done, joint, way, frame=60):
+        """One more edit of the motion of a finished job. Where the joint has to go counts from where it is."""
+        item = next(row for row in done["rlink"]["artifacts"] if row["role"] == "master")
+        data = self.motion(done)
+        place = (data["posed_joints"][frame, skeleton(77).bone_order_names.index(repose.bone(joint))]+way).tolist()
+        self.edit = True
+        new = self.run_job(segments=[STANDS], edit=dict(source=item["path"], frame=frame, joint=joint, position=place), expectedSources={item["path"]: item["sha256"]}, seed=7)
+        self.assertEqual(new["state"], "done", new)
+        return new, np.array(place)
+
+    def off(self, done, joint, frame, place):
+        return float(np.linalg.norm(self.motion(done)["posed_joints"][frame, skeleton(77).bone_order_names.index(repose.bone(joint))]-place))
+
+    def test_a_second_edit_keeps_the_first(self):
+        for frame in (60, 75):
+            with self.subTest(frame=frame):
+                self.edit = None
+                clip, _, _ = self.clip()
+                one, right = self.change(clip, "right-hand", (-.05, .35, .35))
+                self.assertNotIn("earlier", one["result"]["candidates"][0]["edit"])
+                two, left = self.change(one, "left-hand", (.05, .3, .3), frame)
+                self.assertLess(self.off(two, "right-hand", 60, right), .02)
+                self.assertLess(self.off(two, "left-hand", frame, left), .02)
+                row = two["result"]["candidates"][0]["edit"]
+                self.assertEqual([(old["joint"], old["frame"], old["stayed"]) for old in row["earlier"]], [("right-hand", 60, True)])
+                self.assertIn("The right hand of frame 60, moved before, stayed.", row["note"])
+                self.assertEqual({check["name"]: check["status"] for check in two["rlink"]["checks"]}["effector_targets"], "passed")
+                # And the third one knows of both.
+                three, _ = self.change(two, "pelvis", (0., 0., 0.), 66)
+                self.assertEqual({(old["joint"], old["frame"]) for old in three["result"]["candidates"][0]["edit"]["earlier"]}, {("right-hand", 60), ("left-hand", frame)})
+                self.assertLess(max(self.off(three, "right-hand", 60, right), self.off(three, "left-hand", frame, left)), .02)
+
+    def test_an_edit_that_loses_an_earlier_one_says_so_and_does_not_pass(self):
+        import motion_findings
+        clip, _, _ = self.clip()
+        one, right = self.change(clip, "right-hand", (-.05, .35, .35))
+        self.deaf, self.asked = ("right-hand",), []
+        two, left = self.change(one, "left-hand", (.05, .3, .3))
+        self.assertEqual(sum(call["samples"] for call in self.asked), 3)
+        row = two["result"]["candidates"][0]["edit"]
+        self.assertTrue(row["arrived"])
+        self.assertFalse(row["earlier"][0]["stayed"])
+        self.assertGreater(row["earlier"][0]["offMetres"], .3)
+        self.assertRegex(row["note"], r"The right hand of frame 60, moved before, is now \d\d cm from its place\.")
+        self.assertEqual({check["name"]: check["status"] for check in two["rlink"]["checks"]}["effector_targets"], "failed")
+        listed = motion_findings.beside(two)["rlink"]
+        self.assertTrue(listed["findingsInfo"]["complete"], listed["findingsInfo"])
+        found = [item for item in listed["findings"] if item["code"] == "target_missed"]
+        self.assertEqual([(item["status"], item["at"], item["args"]["part"]) for item in found], [("failed", 60, "right-hand")])
+        self.assertTrue(found[0]["fix"])
+
+    def test_the_same_joint_once_more_replaces_what_was_there(self):
+        clip, _, _ = self.clip()
+        one, _ = self.change(clip, "right-hand", (-.05, .35, .35))
+        for frame in (60, 63):
+            two, place = self.change(one, "right-hand", (0., -.1, 0.), frame)
+            self.assertNotIn("earlier", two["result"]["candidates"][0]["edit"])
+            self.assertLess(self.off(two, "right-hand", frame, place), .02)
+
+    def test_edits_far_away_keep_their_bytes_and_are_not_forgotten(self):
+        clip, _, _ = self.clip()
+        one, right = self.change(clip, "right-hand", (-.05, .35, .35), 30)
+        two, _ = self.change(one, "left-hand", (.05, .3, .3), 90)
+        self.assertNotIn("earlier", two["result"]["candidates"][0]["edit"])
+        meta = plugin.read(self.home/f"jobs/{two['id']}/01/meta.json")
+        self.assertEqual([(row["joint"], row["frame"]) for row in meta["edits"]], [("right-hand", 30), ("left-hand", 90)])
+        three, _ = self.change(two, "pelvis", (0., 0., 0.), 45)
+        self.assertEqual([(row["joint"], row["stayed"]) for row in three["result"]["candidates"][0]["edit"]["earlier"]], [("right-hand", True)])
+        self.assertLess(self.off(three, "right-hand", 30, right), .02)
+        # A replaced range takes with it what was in it, and nothing else.
+        item = next(row for row in two["rlink"]["artifacts"] if row["role"] == "master")
+        self.edit = None
+        new = self.run_job(segments=[dict(STANDS, seconds=2)], replaceRange=dict(source=item["path"], startFrame=70, endFrame=130), expectedSources={item["path"]: item["sha256"]})
+        self.assertEqual([(row["joint"], row["frame"]) for row in plugin.read(self.home/f"jobs/{new['id']}/01/meta.json")["edits"]], [("right-hand", 30)])
 
 
 if __name__ == "__main__":

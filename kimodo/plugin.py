@@ -231,8 +231,9 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
              required=["source", "startFrame", "endFrame"]),
          "edit": dict(type="object", additionalProperties=False, required=["source", "frame", "joint", "position"],
              description="Put one joint of one frame of a clip somewhere else and make the second around it again. The engine pins the clip on both sides, tells the model where the feet stand, holds them, "
-                         "and makes two more if the first result is not good. candidates[0].edit says whether it arrived. bind expectedSources. segments: one, with the sentence of the clip and its length "
-                         "in seconds, at most 10. SOMA models only.",
+                         "and makes two more if the first result is not good. What an edit placed before stays there, so two hands are two edits, the second one of the result of the first. "
+                         "candidates[0].edit says whether it arrived, and in fix what to do if not. bind expectedSources. segments: one, with the sentence of the clip and its length in seconds, at most 10. "
+                         "SOMA models only.",
              properties=dict(source=FILE, frame=number(0, 9599), joint=enum("pelvis", "left-hand", "right-hand", "left-foot", "right-foot"),
                              position=dict(type="array", minItems=3, maxItems=3, items=number(-10000, 10000, "number"), description="World metres, Y up, of the pelvis joint, the wrist or the ankle."))),
          "review": BOOL,

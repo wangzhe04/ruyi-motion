@@ -507,8 +507,14 @@ def _publish_generated(job, draft, args, *, progress=None):
         if feet := current.get("feet", {}).get((provenance["seed"], 1 if prompts else provenance["sample"])):
             candidate["feet"] = feet
         candidate.update({key: draft[key] for key in ("choice", "edit") if key in draft})
+        kept = {}
+        if span and "edit" not in args:
+            # An edit of the source that is still in this motion. The next edit near it has to know of it.
+            from motion_repose import edits_of, still_there
+            if edits := still_there(edits_of(span["source"]), single):
+                kept["edits"] = edits
         candidates.append(candidate)
-        save(folder / "meta.json", {**current["meta"], **candidate, "generationConfig": config,
+        save(folder / "meta.json", {**current["meta"], **candidate, **kept, "generationConfig": config,
                                     "num_samples": 1 if prompts else provenance["batchSize"]})
         save(folder / "constraints.json", current["tracks"])
         convert(folder / "motion.npz", folder / ("motion_" + fmt + EXT[fmt]),

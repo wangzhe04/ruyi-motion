@@ -732,7 +732,8 @@ def describe(job, operation, args, result, hashes):
                     item.update({k: candidate[k] for k in ("profile", "generationFingerprint", "biomechanics",
                                                           "sceneSummary", "spaceSummary", "feet", "choice", "edit") if k in candidate})
                     if "edit" in args:
-                        checks.append(dict(name="effector_targets", status="passed" if candidate["edit"]["arrived"] else "failed"))
+                        edit = candidate["edit"]
+                        checks.append(dict(name="effector_targets", status="passed" if edit["arrived"] and all(old["stayed"] for old in edit.get("earlier", ())) else "failed"))
             if operation in ("motion_compose", "motion_loop"):
                 from compose import skeleton
                 item.update(metrics=result["metrics"], profile=result["profile"])
