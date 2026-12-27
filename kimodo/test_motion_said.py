@@ -13,7 +13,7 @@ from runtime_payload import RUNTIME
 
 HERE = Path(__file__).resolve().parent
 # Modules that write sentences for the warnings of a result.
-SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_asset_rig motion_asset_unreal motion_carry motion_cast_check motion_cast_files motion_cast_join motion_cast_solve
+SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_asset_mend motion_asset_rig motion_asset_unreal motion_carry motion_cast_check motion_cast_files motion_cast_join motion_cast_solve
     motion_child motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_perform motion_picture motion_quality motion_readback motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
@@ -27,6 +27,7 @@ PIECES = """Life added to what the take|Words that this take is speaking|the bod
     Move \0 at least \0 m towards|Move the \0Hand of|Set the feet of|Give them more room:|Look at it: kimodo_review| jobs/\0/view.json is there|\0 is missing. Write the key poses|Unknown field \0. Contacts|to carry on the same way round
     Its contact window \0 to|The poses \0 to \0 list|the \0 foot slides|pelvis \0 high at|Turn the knee the same way|Let the forearm turn, up|Turn the palm less far, or|Place the feet farther apart, let|Start the next weight shift|Raise the hand, or bend
     Raise the pelvis, or bend|the weight is \0|the torso stays upright|a crouch at frame|in the crouch pelvis|the hands behind the hips|the knees are still bent|frame \0 with the pelvis|the body does not sink|The checks found nothing|blue: left limbs|NOT CHECKED for clipping
+    its trunk leans|a bone of its spine|a leg is {|its hips face|The rest pose of this file is no standing body: \0. The whole clip|No foot stands long enough|The feet were left as they are
     \0 more notes about things|\0 more warnings are left out|\0 (\0: \0). The motions are delivered""".replace("\n    ", "|").split("|")
 QUIET = "_require", "progress", "ValueError", "RuntimeError", "compile", "match", "search", "sub", "fullmatch", "ask", "tool", "register"
 
@@ -354,6 +355,14 @@ SAMPLES = [
     S("Unmapped finger joints use SOMA's relaxed hand pose.", "fingers_unmapped"),
     S("No toes were recognised for the left foot, though it has a bone below it: ball_l. If that is the toes, name it as lefttoes in mapping.", "toes_unknown", part="left-foot"),
     S("The rest pose does not stand: its head is not above its hips or its feet are not below. Check the up axis of the file.", "rest_pose_lies"),
+    S("The rest pose of this file is no standing body: its trunk leans 54 degrees. The clip was measured from frame 142 instead, in which the person stands. Look at trunk and feet once.", "rest_pose_replaced", 142),
+    S("The feet of the rest pose were tilted by up to 20 degrees. The soles were made level, as they are where the person stands.", "soles_levelled", 20, "degrees"),
+    S("The legs of the rest pose are 20 degrees from upright, and no frame shows whether its feet are tilted with them. Look at the soles.", "soles_unsure", 20, "degrees"),
+    S("The spine bone Spine2 is turned 180 degrees against its neighbours in 100% of the clip. No person can do that, so the bones beside it carry its part.", "spine_bone_turned", 180, "degrees", object="Spine2"),
+    S("The bones Hips and Spine are turned 178 degrees against each other in most of the clip. Look at the trunk.", "trunk_bones_apart", 178, "degrees", object="Hips"),
+    S("The file turns the left hand 60 degrees farther about its forearm than a person can. It was turned back by that much. Look at the palm.", "hand_turned_back", 60, "degrees", part="left-hand"),
+    S("A standing foot drifts 0.08 m in this clip and could not be held: that would have made something else worse. Look at the feet, or import a shorter part.", "foot_not_held", .08, "m"),
+    S("A foot is 0.05 m below the floor at frame 12. The floor is where this person stands. groundOffsetMetres raises the whole clip.", "foot_below_floor", .05, "m"),
     S("Unusual leg length. Check units and travel scale.", "leg_length_unusual"),
     S("Virtual bones outside the raw skeleton omitted.", "virtual_bones_left_out"),
     S("Source key timing preserved. UE playback Rate Scale was not applied.", "rate_scale_left_out"),

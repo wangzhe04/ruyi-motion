@@ -319,6 +319,33 @@ def apply_action(rig, choice, identities, ext, warnings):
         parent = parent.parent
 
 
+def poses(request, rigs, actions, identities, details, unit, warnings, most=600):
+    """Poses from all over the file, the chosen action first, for a rest pose that is no standing body. (rows, where each one is)"""
+    import bpy
+    scene = bpy.context.scene
+    rig = next((r for r in rigs if r.name == request.get("armature", r.name)), rigs[0])
+    if request.get("scene"):
+        spans = [(None, scene.frame_start, scene.frame_end+1-scene.frame_start)]
+    else:
+        spans = [(a, a["startFrame"], a["frames"]) for a in sorted((a for a in actions if rig.name in a["armatures"]), key=lambda a: a["name"] != request.get("action"))][:60]
+    rig.data.pose_position = "POSE"
+    found, at = [], []
+    for action, first, count in spans:
+        if action:
+            apply_action(rig, action, identities, details["format"], warnings)
+        share = max(12, most//len(spans))
+        # People who record begin or end with a pose to measure from, so both ends are looked at frame by frame.
+        ends = min(count, 6)
+        chosen = sorted({*range(ends), *range(count-ends, count), *(round(k*(count-1)/max(1, share-1)) for k in range(share))})
+        for i in chosen:
+            time = min(first+(count-1)*details.get("step", 1.), first+i*details.get("step", 1.))
+            scene.frame_set(math.floor(time), subframe=time-math.floor(time))
+            obj = rig.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            found.append([transform(obj.matrix_world @ obj.pose.bones[bone.name].matrix, unit) for bone in rig.data.bones])
+            at.append(dict(frame=i, **({"clip": action["name"]} if len(spans) > 1 else {})))
+    return found, at
+
+
 def extract(request):
     import bpy
     warnings = []
@@ -339,6 +366,9 @@ def extract(request):
     scene.frame_set(reference)
     details["referenceFrame"] = reference
     actions = list(action_slots(rigs, ids, step))
+    if request.get("poses"):
+        rows, at = poses(request, rigs, actions, ids, details, unit, [])
+        return dict(names=[b.name for b in next((r for r in rigs if r.name == request.get("armature", r.name)), rigs[0]).data.bones], poses=rows, posesAt=at)
     if request.get("inspect"):
         info = []
         for rig in rigs:
@@ -375,7 +405,7 @@ def extract(request):
         m = obj.matrix_world
         frames.append([transform(m @ obj.pose.bones[name].matrix, unit) for name in data["names"]])
     meta = dict(armature=rig.name, action=choice.get("name"), slot=choice.get("slot"), scene=bool(request.get("scene")),
-                startFrame=start, endFrame=end, firstKey=choice["startFrame"], sourceFrames=total, unitScale=unit,
+                startFrame=start, endFrame=end, firstKey=choice["startFrame"], sourceFrames=total, unitScale=unit, **({"armatures": [r.name for r in rigs][:16]} if len(rigs) > 1 else {}),
                 **{k: choice[k] for k in ("take", "layer") if k in choice}, **details)
     return dict(schema="ruyi.asset.v1", fps=fps, frames=frames, meta=meta, warnings=warnings, **data)
 

@@ -1534,6 +1534,13 @@ Codes that are put together by a rule:
 | `fingers_unmapped` | finger joints without a match have a relaxed pose | – |
 | `toes_unknown` | no toes recognised (`part`: the foot) | `part` |
 | `rest_pose_lies` | the rest pose does not stand: probably another up axis | – |
+| `rest_pose_replaced` | the rest pose is no standing body, so the clip was measured from another frame (`value`) | `value` |
+| `soles_levelled` | the feet of the rest pose were tilted, and the soles were made level (`value`: degrees) | `value` (degrees) |
+| `soles_unsure` | the legs of the rest pose stand apart and nothing shows whether its feet are tilted | `value` (degrees) |
+| `spine_bone_turned` | a spine bone is turned round against its neighbours; they carry its part | `value` (degrees), `object` |
+| `trunk_bones_apart` | two bones of the trunk are turned round against each other, and nobody knows which one is wrong | `value` (degrees), `object` |
+| `hand_turned_back` | the file turns a hand farther about its forearm than a person can; it was turned back | `value` (degrees), `part` |
+| `foot_not_held` | a standing foot drifts and could not be held | `value` (m) |
 | `leg_length_unusual` | unusual leg length: check the unit | – |
 | `virtual_bones_left_out` | virtual bones left out | – |
 | `rate_scale_left_out` | the Rate Scale of UE was not applied | – |

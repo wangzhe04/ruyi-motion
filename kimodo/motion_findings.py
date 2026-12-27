@@ -47,7 +47,7 @@ CHECKS = dict(
 UNITS = dict(Metres="m", Degrees="degrees", Fraction="fraction", PerSecond="1/s")
 BOUNDS = dict(minDegrees="degrees", maxDegrees="degrees", maxSpeedDegreesPerSecond="degrees/s", maxChangeDegreesPerFrame="deg/frame")
 # Fields that only describe: names, numbers without a limit, places of files. The usual words of a fault are looked for in them all the same (sweep).
-PLAIN = frozenset("""accents activity angles artifacts asset assetSha256 alias ballistic base batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
+PLAIN = frozenset("""cameIn accents activity angles artifacts asset assetSha256 alias ballistic base batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
     category chains changes characterScale characters clips confidence contactSource cosine count counts created cycleClosure description detours device directory downbeats draft eased edited
     eligible eligibleCount engine even eyeContact face facing fewerPins fidelity file files film flights footLock footSlide format fps frame frameAligned frames glb groundMetres hands handsKnown
     held hits id index inputs issueCount joint joints kept kit leans limits lookCount looks loop manifest margins mesh meta metrics minFootHeightMetres minutesEstimated model name nativeFeet next
