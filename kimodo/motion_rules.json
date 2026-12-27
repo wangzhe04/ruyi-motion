@@ -1,11 +1,12 @@
 {
 "schema": "ruyi.motion.rules.v1",
-"version": 3,
+"version": 4,
 "about": "Every number by which this engine judges a motion. The solver aims by it, `passed` goes by it, the repair works until it holds, and the scores count by it. Other programs may read this file instead of copying numbers. The findings that say so here have their limits in motion_craft.py. Lengths are metres of a body of the reference size (characterScale 1) unless a row says otherwise. `version` goes up whenever a take could be judged differently; a report names the version it was written by in keys.rules, and reports without that are version 2 if they have scoreV2 and 1 if not.",
 "versions": {
  "1": "Engines up to 2.1.0. A hand has 5 cm of room in everything. The field `score` of every engine still goes by this version, so that old and new takes compare.",
  "2": "Since 2.1.1. A hand on a surface has 2.2 cm, the whole wrist has a limit, and feet that slide count. `passed` and the field `scoreV2` go by the version of the report, `score` never does.",
- "3": "Since 2.2.0. A foot that slides on a platform, a step or the floor of a car is told after it stood on the ground before, too, and a foot of somebody who sits counts less. Bones that spin about themselves and knees that are turned about the shin are told."
+ "3": "Since 2.2.0. A foot that slides on a platform, a step or the floor of a car is told after it stood on the ground before, too, and a foot of somebody who sits counts less. Bones that spin about themselves and knees that are turned about the shin are told.",
+ "4": "Since 2.4.0. An ankle is read the right way round: before that, toes that point down were told as bent up and the other way round, each with the limit of the other."
 },
 "score": {
  "formula": "A category begins at 1 and is multiplied by 1-lost[severity] for every finding in it, times 100, rounded. The score is mean*(mean of the categories that the take has)+least*(the lowest of them), rounded.",

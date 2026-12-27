@@ -892,6 +892,13 @@ def heel_up(rotations):
     return np.clip(np.degrees(np.arcsin(np.clip(-rotations[:, 1, 2], -1., 1.))), 0., TOES)
 
 
+def bent_up(shin):
+    """Degrees by which an ankle bends the toes up towards the shin, below 0 where it points them. shin is the way from the knee to the ankle as the foot sees
+    it: straight down over a flat foot is 0. What the foot tips to its side is no part of it."""
+    far = np.degrees(np.arccos(np.clip(-shin[..., 1]/np.maximum(np.linalg.norm(shin, axis=-1), 1e-9), -1., 1.)))
+    return -far*shin[..., 2]/np.maximum(np.hypot(shin[..., 0], shin[..., 2]), 1e-9)
+
+
 def foot_height(rotation, pitch):
     """Ankle height above the lowest sole point. A raised heel pivots on the ball and leaves the toes flat."""
     return -apply(rotation[:, None], SOLE)[..., 1].min(axis=1)

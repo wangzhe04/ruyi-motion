@@ -338,6 +338,58 @@ class Interaction(unittest.TestCase):
                 self.assertTrue(20 <= row["frame"] < 32)
                 self.assertEqual(kinds(found(self.bent(joint, axis, degrees*.12)), "joints"), set())
 
+    def test_an_ankle_is_told_the_way_that_the_toes_point(self):
+        """Toes 40 degrees down and 40 degrees up. Up to 2.3 the two were told the wrong way round, with the limits of the other one."""
+        at = {part: NAMES.index("Left"+part) for part in ("Shin", "Foot", "ToeBase")}
+        down, up = self.bent("LeftFoot", "x", 40), self.bent("LeftFoot", "x", -40)
+        self.assertLess(down.xyz[25, at["ToeBase"], 1], down.xyz[0, at["ToeBase"], 1]-.05)
+        self.assertGreater(up.xyz[25, at["ToeBase"], 1], up.xyz[0, at["ToeBase"], 1]+.05)
+        for what, degrees in ((down, -40.), (up, 40.)):
+            track = judge.angles(what)["ankle", "left"]
+            self.assertAlmostEqual(float(track[25]-track[0]), degrees, delta=.01)
+        # The words of the table belong to these signs: people bend up by 45 and stretch by 70.
+        self.assertEqual((motion_rules.JOINTS["ankle"]["low"], motion_rules.JOINTS["ankle"]["high"], motion_rules.JOINTS["ankle"]["limit"]), ("stretched", "bent up", [-70, 45]))
+        self.assertNotIn("joint_ankle", kinds(found(self.bent("LeftFoot", "x", 62))))
+        for degrees, words, fix in ((-62, r"^The left ankle is bent up by \d+ degrees .*people reach about 45", r"^Raise the left heel \(pitchDegrees \+\)"),
+                                    (95, r"^The left ankle is stretched by \d+ degrees .*people reach about 70", r"^Lower the left heel \(less pitchDegrees\)")):
+            self.assertRegex(self.told(self.bent("LeftFoot", "x", degrees), "joint_ankle", words)["fix"], fix)
+
+    def test_a_foot_flat_under_a_knee_that_goes_far_ahead_is_bent_up(self):
+        """The squat of somebody who keeps the heels down: the shins lean over the feet."""
+        r, p = standing()
+        lean = lambda degrees: Rotation.from_euler("x", degrees, degrees=True).as_matrix()  # noqa: E731
+        for part, degrees in (("Leg", -75), ("Shin", 130), ("Foot", -55)):
+            r[20:40, NAMES.index("Left"+part)] = lean(degrees)
+        track = judge.angles(stage(r, p))["ankle", "left"]
+        self.assertGreater(float(track[30]), 50.)
+        self.assertIn("bent up", self.told(stage(r, p), "joint_ankle", "left ankle")["text"])
+
+    def test_an_older_report_keeps_what_it_said_about_ankles(self):
+        what = self.bent("LeftFoot", "x", -62)
+        with motion_rules.by(3):
+            track = judge.angles(what)["ankle", "left"]
+            self.assertAlmostEqual(float(track[25]-track[0]), -62., delta=1.)
+            self.assertNotIn("joint_ankle", kinds(found(what)))
+            self.assertRegex(self.told(self.bent("LeftFoot", "x", 62), "joint_ankle", "is bent up by")["fix"], "^Raise the left heel")
+        # `score` says the same of every take, whoever made it: it goes by the rules of 2.1.0.
+        reports = [judge.report(what)]
+        with motion_rules.by(3):
+            judge.KNOWN.clear()
+            reports.append(judge.report(what))
+        self.assertEqual(reports[0]["score"], reports[1]["score"])
+        self.assertLess(reports[0]["scoreV2"], reports[1]["scoreV2"])
+
+    def test_the_solver_of_films_bends_ankles_the_same_way(self):
+        """Its least and its greatest ankle: people pull the toes up by less than they point them."""
+        import motion_follow_solve as film
+        import torch
+        (_, least, most, *_), = [row for row in film.LEG if row[0] == "ankle"]
+        self.assertLess(-least, most)
+        turned = np.zeros((1, 1, len(film.LEG)))
+        turned[..., [row[0] for row in film.LEG].index("ankle")] = np.radians(most)
+        foot = film.leg_turns(torch.tensor(turned), torch.tensor([1.], dtype=torch.float64))[0, 0, 2].numpy()
+        self.assertLess(foot[1, 2], -.8)                          # What points ahead on the foot points down.
+
     def test_a_bent_wrist_is_read_as_the_request_writes_it(self):
         args = dict(frames=30, poses=[pose(0, [0, .995, 0], leftHand=dict(position=[.35, 1.15, .35], palm="down", wristDegrees=50, wristSideDegrees=-20),
                                            rightHand=dict(position=[-.35, 1.15, .35], palm="down", wristDegrees=-40, wristSideDegrees=15))])

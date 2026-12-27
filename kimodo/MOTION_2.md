@@ -795,7 +795,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 `result.keys.interaction` 像动画师那样看整段动作，从落盘的文件重新测量，不影响 `passed`。带物件的动作按它循环修改：
 
-- `score` 是 0 到 100 的总分，算法与 2.1.0 相同，新旧动作可以直接比。`scoreV2` 从 2.1.1 起有，另外计入后来新加的检查：手陷进表面，脚滑（`foot_slide`、`foot_skate`），从 2.2.0 起还有骨头绕自身乱转（`bone_spins`）和膝盖拧过头（`joint_kneeTurn`）。`worst`、`counts` 也按它的规则。比较时写明用的是哪一个。`scores` 和 `scoresV2` 按类给分，没有这类内容时为 null：`clearance` 身体与物件，`selfClipping` 身体各部位互相穿过，`grip` 手怎样握，`parts` 门、抽屉等会动的部件，`effort` 发力与起坐，`support` 靠什么支撑，`joints` 关节范围，`flow` 节奏与平滑，`eyes` 视线。
+- `score` 是 0 到 100 的总分，算法与 2.1.0 相同，新旧动作可以直接比。`scoreV2` 从 2.1.1 起有，另外计入后来新加的检查：手陷进表面，脚滑（`foot_slide`、`foot_skate`），从 2.2.0 起还有骨头绕自身乱转（`bone_spins`）和膝盖拧过头（`joint_kneeTurn`），从 2.4.0 起脚踝的方向也读对了：以前脚尖朝下说成 `bent up`、朝上说成 `stretched`，上限也跟着反了，所以往上弯过 45 度时，要到 70 度才说。`score` 仍按旧读法。`worst`、`counts` 也按它的规则。比较时写明用的是哪一个。`scores` 和 `scoresV2` 按类给分，没有这类内容时为 null：`clearance` 身体与物件，`selfClipping` 身体各部位互相穿过，`grip` 手怎样握，`parts` 门、抽屉等会动的部件，`effort` 发力与起坐，`support` 靠什么支撑，`joints` 关节范围，`flow` 节奏与平滑，`eyes` 视线。
 - 所有判据的数字都在引擎目录的 `motion_rules.json` 里：手能陷多深、关节能弯多少、每种问题从多少算提醒或错误、分数怎么算。求解、`passed`、自动修复和评分都读这一份；只有由 `motion_analyze` 的 `craft` 测量的几种问题（表里有注明）界线在代码里。`kimodo_info` 的 `rules` 给出它的位置、版本和校验值。别的程序请直接读这个文件，不要照抄数字。报告里的 `result.keys.rules` 是它所依据的版本，版本变了，同一个动作的结论就可能不同。
 - `worst` 是接下来最该改的三条，每条有 `severity`（error、warning、note）、帧段、最严重的一帧、`value` 对 `expected`，以及 `fix`：改哪个姿态的哪个字段、改成多少。`next` 再给最多六条，每条一句。其余用 `motion_analyze` 取。
 - `margins` 是头、腿、躯干离最近物件的空隙，为 0 表示碰到。人过车门上沿时头顶通常留 14 厘米左右。
