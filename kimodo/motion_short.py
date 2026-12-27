@@ -2,12 +2,12 @@
 
 plugin.py lists every field with its contract. This shows names, types and one line for each field, and one more tool returns the whole contract
 of a tool or of single fields when it is needed. Requests are the same and are held to the full contracts. It is an option: `plugin.py serve --short`.
-The Ruyi workbench loads contracts on demand by itself and always gets the full list. Standard library only."""
+The Ruyi workbench loads contracts on demand by itself and gets a list of its own, see motion_contracts. Standard library only."""
 import json
 import re
 
 ASK = "motion_contract"
-# Hosts that know the engine by themselves. They show a model one tool at a time and read the full contracts for that. The second name is that of the 3.0 previews.
+# Hosts that know the engine by themselves. They show a model one tool at a time, and none of what is longer than 6,000 characters. The second name is that of the 3.0 previews.
 KNOWS = "ruyi", "win-claude-workbench"
 # Hosts write these into a submission, and tell by them that this is a Motion 2 engine. A model rarely needs them, so they are listed without a word.
 BY_HOSTS = "priority", "idempotencyKey", "expectedSources"
@@ -201,6 +201,8 @@ class Short:
     """The short list of these tools, and what stands behind it. tools are the full contracts, listed is what plugin.py shows of them, whole are
     contracts that a tool is held to although the list shows less, by its name."""
 
+    asked = ASK                                # where the whole contract is
+
     def __init__(self, tools, listed, whole=()):
         self.tools, self.listed, self.whole = tools, listed, dict(whole)
         self.shown = {ASK: CONTRACT, **{name: self.tool(name, row) for name, row in listed.items()}}
@@ -216,10 +218,16 @@ class Short:
                 if not {"type", "enum", "anyOf"} & props[key].keys():
                     # motion_plan takes the fields of motion_keyframe and says so. Their types save a request that cannot work.
                     props[key] = {**loose(keys.get(key, {})), **props[key]}
-        more = [f"Fields in full: {ASK}."] if any(map(nested, schema["properties"].values())) else []
+        return dict(row, inputSchema=dict(type="object", properties=props, required=list(schema.get("required", ()))), description=" ".join([row["description"].rstrip(), *self.more(name)]))
+
+    def more(self, name):
         if between(self.tools[name]["inputSchema"]):
-            more = [f"Some fields go only with others: {ASK} has the rules and all fields in full."]
-        return dict(row, inputSchema=dict(type="object", properties=props, required=list(schema.get("required", ()))), description=" ".join([row["description"].rstrip(), *more]))
+            return [f"Some fields go only with others: {self.asked} has the rules and all fields in full."]
+        return [f"Fields in full: {self.asked}."] if any(map(nested, self.listed[name]["inputSchema"]["properties"].values())) else []
+
+    def see(self, name, *fields):
+        """Where to read on, for the end of a refusal."""
+        return f"See {ASK} {json.dumps(dict(tool=name, **(dict(fields=list(fields)) if fields else {})))}."
 
     def rules(self, name):
         schema = self.tools[name]["inputSchema"]
@@ -279,7 +287,7 @@ class Short:
             word = re.match(r"[A-Za-z]\w*", text)
             if type(exc) is not ValueError or name not in self.tools or not word or word[0] not in self.rules(name).get("properties", {}):
                 return None
-            return text[:700].rstrip(". ")+f". See {ASK} {json.dumps(dict(tool=name, fields=[word[0]]))}."
+            return text[:700].rstrip(". ")+". "+self.see(name, word[0])
         if exc is broken:
             where = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in exc.absolute_path).lstrip(".") or "request"
             text = f"{where}: {exc.message[:300]}"
@@ -290,7 +298,7 @@ class Short:
                 text += f". The rule: {rule if len(rule) <= 500 else rule[:500]+' (cut)'}"
         if name == "motion_fit" and text.startswith("request."):
             name = "motion_keyframe"                   # motion_fit only says that it is a whole request of that tool.
-        return text[:700].rstrip(". ")+f". See {ASK} {json.dumps(dict(tool=name, **self.path(name, broken)))}."
+        return text[:700].rstrip(". ")+". "+self.see(name, *self.path(name, broken))
 
     def path(self, name, error):
         """The field that a refusal is about, as motion_contract takes it."""
@@ -305,4 +313,4 @@ class Short:
                 continue
             schema = got
             known.append(part)
-        return dict(fields=[".".join(known)]) if known else {}
+        return [".".join(known)] if known else []

@@ -124,6 +124,7 @@ Thresholds are starting values for an adult and are only used to flag missing po
 
 - `{"actions":["put the box on the shelf"]}` returns the closest action recipes, for the first two action sentences of a call, up to two recipes each. A recipe is a directly editable key-pose checklist with total duration, preconditions, object dimensions, common mistakes, and end state. If there is no match, it lists all recipe names.
 - `{"topics":["contact","durations"]}` returns knowledge topics, at most three per call. With no parameters, it lists all topics. `common-sense` is what people do without thinking; `objects`, `body-facts`, and `durations` are common dimensions, reachable ranges, and motion durations.
+- `{"contract":"motion_keyframe","fields":["poses.leftHand"]}` returns the whole contract of a tool: ranges, defaults, rules and what each field does. What the list of tools has no room for is here. `fields` names what is inside with dots. Without it you get the whole tool, a large one as an overview first.
 
 Get the recipe first, then adapt position, left/right, duration, and poses to the scene, and then check with `motion_plan`. When you pass `action` (the original wording) to `motion_plan`, it compares the total duration against the closest recipe and warns if it is clearly too short. Recipes and numbers are starting values for an adult; anything marked "own judgment" has no source found.
 

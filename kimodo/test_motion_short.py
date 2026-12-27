@@ -207,7 +207,7 @@ class Server(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr[-800:])
         return [json.loads(line)["result"] for line in done.stdout.decode("utf8").splitlines()]
 
-    def test_it_is_an_option_and_the_workbench_keeps_the_full_list(self):
+    def test_it_is_an_option_and_the_workbench_gets_its_own_list(self):
         _, listed, contract, refused = self.talk()
         self.assertEqual([tool["name"] for tool in listed["tools"]], list(FULL))
         self.assertIn("There is no tool 'motion_contract'", contract["content"][0]["text"])
@@ -219,11 +219,17 @@ class Server(unittest.TestCase):
                 self.assertLessEqual(short.size(listed["tools"]), 80000)
                 self.assertEqual(contract["structuredContent"]["tool"], "kimodo_status")
                 self.assertIn("See motion_contract", refused["content"][0]["text"])
-        for client in ("ruyi", "win-claude-workbench"):
+        for client, flags in (("ruyi", ()), ("win-claude-workbench", ("--short",))):
             with self.subTest(client=client):
-                _, listed, contract, _ = self.talk("--short", client=client)
+                _, listed, contract, refused = self.talk(*flags, client=client)
+                self.assertEqual(listed["tools"], json.loads(json.dumps(list(plugin.hosted().shown.values()))))
+                self.assertTrue(contract["isError"])           # There motion_guide has the contracts.
+                self.assertIn('See motion_guide {"contract": "motion_analyze"}.', refused["content"][0]["text"])
+        for client, flags, environment in (("ruyi", ("--full",), {}), ("other", ("--short",), dict(RUYI_MOTION_TOOLS="full"))):
+            with self.subTest(client=client, full=True):
+                _, listed, _, refused = self.talk(*flags, client=client, **environment)
                 self.assertEqual(listed["tools"], json.loads(json.dumps(list(FULL.values()))))
-                self.assertTrue(contract["isError"])
+                self.assertNotIn("See motion_", refused["content"][0]["text"])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 """Ruyi Motion Engine. stdio stays light. Each heavy operation runs in a private directory."""
+import functools
 import hashlib
 import json
 import math
@@ -15,6 +16,7 @@ import uuid
 BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
+import motion_contracts
 import motion_film
 import motion_findings
 import motion_hyperlink as rlink
@@ -184,9 +186,10 @@ TARGETS = array(dict(type="object", required=["joint", "frame", "position"], add
                                      toleranceMetres=number(0, 10, "number"), falloffFrames=number(1, 120))), 32)
 GROUND = number(-10000, 10000, "number")
 LOOP_MODE = enum("travel", "inPlace")
-tool("kimodo_info", "Start here. Find live tools by task in rlink.agent.routes, available models, studio, "
-     "inbox, UE sequence aliases and recent jobs. Read motion_guide topics engine, assets or delivery for examples.", {})
-tool("kimodo_generate", "Create local 3D motion. One English prompt per segment. "
+tool("kimodo_info", "What is installed here: models, the studio folder, its inbox and recent jobs, UE sequence aliases, and the tools by task in rlink.agent.routes. "
+     "Not needed before a motion. motion_guide topics engine, assets and delivery have examples.", {})
+tool("kimodo_generate", "Make one person move from an English sentence, one for each segment. A sentence cannot make the person hold or touch a thing, meet a place, take a number of steps "
+     "or repair a finished clip: use motion_keyframe for the first three, motion_compose for a clip. "
      "Returns a job id. Poll kimodo_status. NPZ + demo examples + skeleton-specific export. "
      "Use pins to preserve key poses or hands/feet from previous NPZ. 30 fps, metres, Y up.", {
          "model": enum(*MODELS) if MODELS else dict(type="string", description="None is installed here."),
@@ -447,14 +450,14 @@ tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["
 PROJECT = {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}
 if rlink.planner():
     import motion_plan
-    tool("motion_plan", "Read-only, immediate. Call FIRST, with your own draft of the key poses, for any action with objects, furniture, "
-         "vehicles, partners, changing supports or a strong accent. A draft is frame, name, support and pelvis of each pose, also of those in "
+    tool("motion_plan", "Look over a draft of key poses before motion_keyframe, if you are not sure of it. Read-only, immediate, not needed for a short action. For long ones with objects, "
+         "furniture, vehicles, partners, changing supports or a strong accent. A draft is frame, name, support and pelvis of each pose, also of those in "
          "between, and motion_guide has ready ones. Returns the missing "
-         "poses, the recommended method and what to accept.",
+         "poses, the recommended method and what to accept. motion_keyframe checks the request itself.",
          motion_plan.SCHEMA, ["poses"])
-    tool("motion_guide", "Read-only. For tool selection and examples ask topics=['engine']; for FBX, Blender, "
+    tool("motion_guide", "Ready key poses for an action (actions), whole requests to adapt (example), and the full contract of a tool (contract). Read-only. "
+         "For tool selection and examples ask topics=['engine']; for FBX, Blender, "
          "BVH, glTF or UE inputs ['assets']; for review, HyperLink and project handoff ['delivery']. "
-         "Use actions for editable key-pose recipes. "
          "topics: short craft knowledge, what to key, starting values, how to check, what to "
          "accept. motion_plan names the topics worth reading.", motion_plan.GUIDE_SCHEMA)
 tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "
@@ -653,6 +656,11 @@ def call(name, args, meta=None):
     if name == "motion_plan":
         return motion_plan.plan(args, bool(ready_models()))
     if name == "motion_guide":
+        if "fields" in args and "contract" not in args:
+            raise ValueError("fields belongs to contract, the name of a tool: {\"contract\": \"motion_keyframe\", \"fields\": [\"poses.leftHand\"]}.")
+        if "contract" in args:
+            found, more = hosted().contract(dict(tool=args["contract"], fields=args.get("fields", []))), {k: v for k, v in args.items() if k not in ("contract", "fields")}
+            return dict(motion_plan.guide(more) if more else dict(schema="ruyi.motion.guide.v1", readOnly=True), **found)
         return motion_plan.guide(args)
     if name == "motion_editor_inspect":
         from motion_editor import inspect_project
@@ -1054,6 +1062,11 @@ def cpu_environment():
     return environment
 
 
+# What most conversations need stands first in every list.
+FIRST = "motion_keyframe", "motion_compose", "kimodo_generate", "motion_guide"
+_tools = dict(TOOLS)
+TOOLS.clear()
+TOOLS.update({_name: _tools[_name] for _name in (*FIRST, *_tools) if _name in _tools})
 # How a workbench treats each tool: wait for a job of it, ask it, or just read its answer. Only tools that load a model need the card.
 ROLES = dict(kimodo_status=dict(role="status", id="id", wait="wait"), kimodo_cancel=dict(role="cancel", id="id"))
 for _name, _tool in TOOLS.items():
@@ -1081,16 +1094,21 @@ def local_cli(command, options):
 MAX_WAITS = 32
 
 
-def shorter():
+def shorter(form=motion_short.Short):
     """The short list of the tools, see motion_short."""
-    from motion_short import Short
     # The people of a scene have the poses of motion_keyframe, which the list shows only there.
-    return Short(TOOLS, LISTED, {"motion_scene": motion_cast.FULL["properties"]} if "motion_scene" in TOOLS else {})
+    return form(TOOLS, LISTED, {"motion_scene": motion_cast.FULL["properties"]} if "motion_scene" in TOOLS else {})
 
 
-def serve(short=None):
+@functools.lru_cache(1)
+def hosted():
+    """The list for the workbench, which opens one tool at a time, see motion_contracts."""
+    return shorter(motion_contracts.Shown)
+
+
+def serve(short=None, full=False):
     """One connection carries every session of a host. A call that only waits must not hold up the others. short is the list for programs that
-    keep every contract in the conversation."""
+    keep every contract in the conversation, full gives everybody the whole one."""
     structured, brief = False, None
     output = threading.Lock()
     waits = threading.BoundedSemaphore(MAX_WAITS)
@@ -1101,7 +1119,7 @@ def serve(short=None):
 
     def run(params, structured):
         try:
-            payload = brief.contract(params.get("arguments", {})) if brief and params["name"] == motion_short.ASK else call(params["name"], params.get("arguments", {}), params.get("_meta"))
+            payload = brief.contract(params.get("arguments", {})) if brief and params["name"] == motion_short.ASK in brief.shown else call(params["name"], params.get("arguments", {}), params.get("_meta"))
             if motion_findings.asked(params.get("_meta")):
                 payload = motion_findings.beside(payload)
             result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
@@ -1141,13 +1159,14 @@ def serve(short=None):
                 result = dict(protocolVersion=version if version in (
                     "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25") else "2025-06-18",
                     capabilities={"tools": {}}, serverInfo={"name": "ruyi-kimodo", "version": VERSION},
-                    instructions="Start with kimodo_info for live capabilities, studio and rlink.agent.routes. "
-                    "Use motion_guide if listed. Request topics engine for tool selection, assets for animation inputs, "
-                    "delivery for review, HyperLink and editor handoff. Prefer existing masters to video proxies. "
+                    instructions="motion_keyframe makes or changes a motion with things, places and steps. motion_compose joins, cuts and slows down finished clips. "
+                    "kimodo_generate makes one person move from an English sentence. motion_guide has recipes, whole examples and the full contract of every tool, "
+                    "topics engine for tool selection, assets for animation inputs, "
+                    "delivery for review, HyperLink and editor handoff. kimodo_info says what is installed. Prefer existing masters to video proxies. "
                     "Poll queued work with kimodo_status. A done job can still require review.")
                 structured = result["protocolVersion"] in ("2025-06-18", "2025-11-25")
-                # A host that knows this engine opens contracts on demand itself, and needs them whole for that.
-                brief = short if short and (params.get("clientInfo") or {}).get("name") not in motion_short.KNOWS else None
+                # A host that knows this engine opens contracts one by one and cuts the long ones. It gets those that it shows whole.
+                brief = None if full else hosted() if (params.get("clientInfo") or {}).get("name") in motion_short.KNOWS else short
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
@@ -1178,7 +1197,8 @@ if __name__ == "__main__":
     if sys.argv[1] == "serve":
         from motion_warm import Ready
         READY = Ready(Path(__file__).resolve(), cpu_environment)
-        serve(shorter() if "--short" in sys.argv[2:] or os.getenv("RUYI_MOTION_TOOLS") == "short" else None)
+        serve(shorter() if "--short" in sys.argv[2:] or os.getenv("RUYI_MOTION_TOOLS") == "short" else None,
+              full="--full" in sys.argv[2:] or os.getenv("RUYI_MOTION_TOOLS") == "full")
         READY.close()
     elif sys.argv[1] == "worker":
         if not re.fullmatch(ID["pattern"], sys.argv[2]):

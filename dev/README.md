@@ -8,7 +8,8 @@ Run scripts with `-B` so that no `__pycache__` appears beside an engine.
 
 | File | Purpose | Command | Needs |
 |---|---|---|---|
-| `words.js` | workbench trigger words against `kimodo/registration.json` | `node dev/words.js <workbench checkout>` | Node, checkout of ruyi-workbench-oss |
+| `words.js` | which sentences bring the tools of the engine, with the workbench's own matching of `kimodo/registration.json` | `node dev/words.js <workbench checkout> [sentences.json] [--all]` | Node, checkout of ruyi-workbench-oss |
+| `open.js` | what a model sees when it opens each tool in the workbench, and whether anything is cut | `node dev/open.js <workbench checkout> [--json] [--list FILE]` | the same, and a Python (`PYTHON`) that can import `plugin.py` |
 | `old-workbenches/run.sh` | recorded answers of two engines read by older workbenches | `bash run.sh <engine>/kimodo <2.2.0>/kimodo <out> <exports...>` | Git Bash, Node, engine Python (`PYTHON`); see its README |
 | `old-workbenches/all.py` | the Python part of `run.sh` | `python all.py ENGINE ENGINE22 OUT` | engine Python |
 | `old-workbenches/record.py` | records an engine's answers | `python record.py ENGINE OUT.json FILMS\|- [ENGINE23]` | engine Python |
@@ -35,6 +36,7 @@ Run scripts with `-B` so that no `__pycache__` appears beside an engine.
 | `film-studies/pictures.py` | draws films of a room and runs steadying on them | `python -I -B pictures.py <engine>` | engine Python |
 | `film-studies/seam.py` | joining the parts of one long take | `python -I -B seam.py <engine>` | engine Python |
 | `film-studies/whose.py` | does a reading jump onto somebody else | `python -I -B whose.py <engine> [motion.npz...]` | engine Python |
+| `fixtures/sentences.json` | what people type, for `words.js` and `test_registration.py` | | |
 | `fixtures/findings-rows.json` | real lists of findings (see its `note`); kept byte for byte | | |
 | `fixtures/check_findings.py` | holds every row against the protocol limits | `python check_findings.py [FILE]` | Python |
 | `tables/*.json` | kept results of films and examples | see `tables/README.md` | |
