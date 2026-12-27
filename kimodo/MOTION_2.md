@@ -1291,6 +1291,225 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - `before`、`after` 分别为修复前后数据，`delivered` 包含最终量化和用户显式手脚目标覆盖后的实测结果。闭环时先满足闭环，再判断修正是否仍有效。`inPlace` 在还原 `removedTravelMetres` 的移动坐标下评估着地效果。主件 `metrics` 和另行执行的 `motion_analyze` 始终检查实际保存轨迹，按最终姿势和速度重新估计接触区间。两种接触统计不能直接相减。
 - 修复只会写入新作业。保留原动作及原始摘要，比较输出片段和实际目标角色后再采纳。
 
+## 结论代号
+
+向回执要结论清单（`_meta["ruyi.hyperlink/host"] = {"findings": [1]}`，见 `docs/10-ruyi-hyperlink.md`）时，每条结论除了原来的句子，还带不变的 `code`，并在说得出时带数据：部位 `args.part`、物件 `args.object`、从第几秒到第几秒 `seconds`（按 30 帧每秒，对应 `frames`）、多少 `value`、上限 `limit` 和单位 `unit`。句子一字不改。另一个程序按代号用使用者的语言说出来。数据是从句子里读出来的，所以旧作业也有；句子里没写的量就不给。表里没有的句子仍是 `code=warning`（问题图是 `problem`）。
+
+除下面各表，代号还来自检查名（`effector_targets`、`limb_reach` 等）、交互与表演报告的种类名、测量名（超限的量）、`joint_…` 关节界限、`scene_…`／`space_…` 规则、`look_…`（照影片复刻要对照的地方），以及报告里未逐一处理的部分按 `名称_状态` 拼出的代号。
+
+失败的作业另带 `cause`：`{"code": …}`，显存不够时还有 `value`、`limit`、`unit`。原来的 `error` 句子和 `code` 字段不变。
+
+**手脚够不够得着**
+
+| 代号 | 意思 |
+|---|---|
+| `out_of_reach_note` | 够不着位置 |
+| `position_missed` | 关节没到位置 |
+| `wrist_off` | 手腕角度和要求的不同 |
+| `palm_off` | 掌心朝向不对 |
+| `held_tip_off` | 手里东西的指向不对 |
+| `direction_missed` | 拇指方向没到 |
+| `contact_drift` | 应贴住物件的部位漂了 |
+| `foot_slips` | 支撑脚滑动或跳动 |
+| `foot_pivot_off` | 转动的脚离开写的位置 |
+| `long_step` | 一步走得过远 |
+| `knee_turns_back` | 膝盖转回去了 |
+| `head_short_of_look` | 头转不到要看的点 |
+| `long_way_round` | 长物件绕了远路 |
+
+**骨盆和地面**
+
+| 代号 | 意思 |
+|---|---|
+| `pelvis_off_in_flight` | 腾空时骨盆位置不符 |
+| `pelvis_slides` | 支撑时骨盆滑动 |
+| `pelvis_lowered` | 骨盆被放低 |
+| `pelvis_sinks` | 步子太大使骨盆下沉 |
+| `toes_below_floor` | 脚趾穿过地面 |
+| `foot_below_floor` | 脚穿过地面 |
+| `below_floor` | 身体部位在地面以下 |
+| `slides_on_floor` | 身体在地上滑 |
+
+**身体、肢体和物件**
+
+| 代号 | 意思 |
+|---|---|
+| `thing_through` | 部位整个穿过物件 |
+| `thing_inside` | 部位陷进物件 |
+| `legs_through` | 两腿互穿（按皮肤量） |
+| `hand_in_torso` | 手或前臂陷进躯干 |
+| `limbs_through` | 肢体互穿 |
+| `held_through_body` | 手里的东西穿过身体 |
+| `people_move_apart` | 两人需要拉开 |
+| `people_in_each_other` | 两人身体重叠 |
+| `people_pass_through` | 帧间一人的肢体穿过另一人 |
+| `people_overlap` | 一人的部位陷进另一人 |
+
+**拿起和放开**
+
+| 代号 | 意思 |
+|---|---|
+| `snap_pulls` | snap 把物件拉过去很远 |
+| `taken_from_afar` | 隔空拿物件，之后浮在手旁 |
+| `askew_in_hand` | 物件在手里歪了 |
+| `other_way_round` | 物件在手里掉了头 |
+| `jumps_when_let_go` | 放手时物件跳动 |
+| `let_go_moving` | 手还在动时放开 |
+| `put_down_beside` | 放回的位置和拿起处不同 |
+| `thing_ends_below_floor` | 抛出的物件落到地面以下 |
+| `thing_flies_off` | 物件出手方向和手不一致 |
+
+**打击、重音和节奏**
+
+| 代号 | 意思 |
+|---|---|
+| `blow_spent` | 到目标前力已用尽 |
+| `blow_stops_short` | 应打穿的一击没打穿 |
+| `blow_is_a_touch` | 太慢，只是碰一下 |
+| `swing_loses_speed` | 挥动中途失速 |
+| `accents_run_on` | 重音没有停在帧上 |
+| `accent_weak` | 重音太弱看不出 |
+| `accent_off_beat` | 重音差了几帧 |
+| `rhythm_even` | 节奏太均匀 |
+
+**动得怎么样**
+
+| 代号 | 意思 |
+|---|---|
+| `foot_shoots` | 脚猛地甩出 |
+| `walks_sideways` | 横着走 |
+| `arms_hang_still` | 走路时手臂不摆 |
+| `never_stands_up` | 一直屈膝 |
+| `walk_crouched` | 屈膝走路 |
+| `steps_by_hand` | 脚步是手摆的 |
+| `jump_stiff` | 跳跃僵硬 |
+| `flight_high` | 腾空过高 |
+| `flight_turn_uneven` | 腾空中转动力不一致 |
+| `flight_turn_short_way` | 空中转身按短路读 |
+| `teleport` | 根节点一帧瞬移 |
+
+**接缝、循环和片段**
+
+| 代号 | 意思 |
+|---|---|
+| `join_turn` | 接缝处关节转得太快 |
+| `joins_rough` | 接缝生硬 |
+| `time_map_reverted` | 新节奏被撤销 |
+| `expected_frames_old` | expectedFrames 用的是旧长度 |
+| `walk_and_spot_joined` | 原地与行进片段相接 |
+| `clip_short` | 片段只取了很少帧 |
+| `loop_played_again` | 闭合循环又淡入播一遍 |
+| `clip_turned` | 片段为接方向被转动 |
+| `root_dropped` | UE 单独的 root 被去掉 |
+| `loop_sways` | 循环中途来回摆 |
+| `frames_left_out` | 丢掉了 base 末尾的帧 |
+| `loop_end_apart` | 物件首尾位置不同 |
+| `draft` | 草稿，未量 |
+| `warnings_left_out` | 还有提醒没列出 |
+
+**多人场景**
+
+| 代号 | 意思 |
+|---|---|
+| `touch_off` | 手离约定位置 |
+| `touch_short` | 差一点没碰到对方 |
+| `touch_weak` | 落得太轻 |
+| `touch_hand_off` | 某人的手没到位 |
+| `thing_handover_jerks` | 交接时物件突变 |
+| `scene_moved` | 场景为接续被移动 |
+| `performer_glides` | 演员滑到下一场位置 |
+| `foot_slides_at_join` | 接缝处脚滑 |
+| `travel_uneven` | 一人走得和别人不一样远 |
+| `scene_things_lost` | 场景物件被丢掉 |
+| `scene_too_long` | 超过场景最长帧数 |
+| `no_room_for_life` | 生动小动作没有空间 |
+
+**表演、物件和附带文件**
+
+| 代号 | 意思 |
+|---|---|
+| `frames_of_take_left_out` | 范围外的内容被丢掉 |
+| `no_hit_found` | 没找到可踩拍的打击点 |
+| `feet_off_floor` | 整段都离地 |
+| `limb_out_of_reach_styled` | 风格化后肢体够不到 |
+| `hits_without_beat` | 部分打击点没有自己的拍 |
+| `held_left_out` | 手中物件被去掉 |
+| `held_things_left_out` | 该骨架下手持物件被去掉 |
+| `things_rest_outside` | 物件在所属段外保持原位 |
+| `thing_turns_at_join` | 手里物件转动 |
+| `thing_shifts_at_join` | 接缝处物件在手里移位 |
+| `thing_jumps_at_join` | 接缝处物件跳动 |
+| `things_in_world` | 物件按世界放置而非在手里 |
+| `performer_things_stay` | 别人手里的物件没带上 |
+| `things_scale_differs` | characterScale 不同，物件被丢掉 |
+| `things_apart` | 另一段里物件位置不同 |
+| `things_world_lost` | 片段移动后世界物件被丢掉 |
+| `things_damaged` | objects.json 损坏 |
+| `thing_in_world` | 物件留在世界里 |
+| `loose_parts_kept_first` | 只保留了前面的软部件 |
+| `face_and_loose_left_out` | 表情和软部件被丢掉 |
+| `loose_scale_differs` | characterScale 不同，软部件被丢掉 |
+| `face_damaged` | face.json 损坏 |
+| `loose_origin_unknown` | 软部件来历不明被丢掉 |
+| `loose_made_differently` | 另一段里软部件做法不同 |
+| `hair_cloth_left_out` | GLB 不含头发和布料 |
+| `set_has_character_only` | 合集只含角色 |
+| `file_not_made` | 某个附带文件没做出来 |
+| `notes_left_out` | 还有物件备注没列出 |
+
+**清单自己给的代号**
+
+| 代号 | 意思 |
+|---|---|
+| `score` | 整段分数 |
+| `clipping` | 部位陷进物件 |
+| `out_of_reach` | 够不到 |
+| `target_missed` | 关节没到位置 |
+| `contact_drifts` | 从所握处漂开 |
+| `bodies_overlap` | 两人互穿 |
+| `touch_missed` | 该碰没碰到 |
+| `touch_note` | 接触备注 |
+| `performer_failed` | 某人动作未通过 |
+| `take_failed` | 某个版本未通过 |
+| `other_way` | 建议的别的办法 |
+| `kit_not_made` | 某套配置没做出 |
+| `nothing_recommended` | 没有推荐版本 |
+| `no_time_map` | 没提出节奏 |
+| `reference_not_compared` | 没能和参考比较 |
+| `craft_unavailable` | 表演无法测量 |
+| `craft_not_covered` | 这一类没有测量 |
+| `intent_conflict` | 不像要求的动作 |
+| `intent_weak` | 不太像 |
+| `intent_inconclusive` | 看不出 |
+| `gesture_conflict` | 手势不像 |
+| `gesture_weak` | 手势不太像 |
+| `gesture_inconclusive` | 手势看不出 |
+| `biomechanics_unmeasured` | 关节没能判定 |
+| `shots_not_fitted` | 镜头原样沿用 |
+| `notes_not_used` | 备注这次未用 |
+| `notes_no_longer_given` | 之前的备注未再给出 |
+| `problem` | 问题图（句子未识别） |
+| `warning` | 表里没有的句子 |
+| `not_everything` | 清单不全 |
+
+**失败原因 `cause.code`**
+
+| 代号 | 意思 |
+|---|---|
+| `gpu_memory` | 显存不够（value 空闲，limit 需要，MiB） |
+| `gpu_busy` | 显卡一直忙 |
+| `gpu_queue_full` | 显卡队列已满 |
+| `cuda_unavailable` | 要求 CUDA 但没有 |
+| `gpu_out_of_memory` | 计算中显存耗尽 |
+| `disk_full` | 磁盘已满 |
+| `quality_rejected` | 没达到数值门槛 |
+| `worker_not_started` | 工作进程起不来 |
+| `worker_never_started` | 作业从未开始 |
+| `worker_stopped` | 工作进程中途停了 |
+| `prompt_batch_failed` | 批量提示失败 |
+| `prompt_batch_timeout` | 批量提示超时 |
+| `job_failed` | 其他原因，见句子 |
+
 ## CPU 队列、GPU 租约与计时
 
 对支持 `idempotencyKey` 的提交可以指定 `priority`。默认 `normal`，现场调试可选 `interactive`，离线批处理可选 `background`。同一工作室同一队列最多 64 个等待者。进程按加入队列的单调时钟分别加 0、15、30 秒排序（交互、普通、后台），相等时优先较早加入者。即使空闲也可直接执行，权重不会增加固定等待。相邻级间只允许跨越 15 秒内的等待者。CPU 低内存回退进入主队列后重新计时。

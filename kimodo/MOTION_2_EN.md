@@ -1291,6 +1291,225 @@ Use `"lockFeet":true` or `"repair":true` in `motion_compose` and `motion_loop`. 
 - `before` and `after` are the data before and after repair respectively; `delivered` contains the measured results after final quantization and explicit user hand and foot target overrides. For closed-loop processing, satisfy the closed loop first, then determine whether the correction is still valid. `inPlace` evaluates foot contact in the motion coordinates with `removedTravelMetres` restored. The master `metrics` and a separately run `motion_analyze` always check the actually saved trajectory and re-estimate contact intervals from the final pose and speed. The two contact statistics cannot be subtracted directly.
 - Repair writes only to a new job. Keep the original motion and original digest, and compare the output clip with the actual target character before adopting it.
 
+## Codes of the conclusions
+
+When a host asks for the list of conclusions (`_meta["ruyi.hyperlink/host"] = {"findings": [1]}`, see `docs/10-ruyi-hyperlink_EN.md`), every row has, beside its sentence of today, a `code` that does not change, and, where it can be said, data: the part `args.part`, the thing `args.object`, from which second to which `seconds` (30 frames a second, the same as `frames`), how much `value`, the limit `limit` and the `unit`. No sentence is changed. Another program says it in the person's language from the code. The data are read from the sentence, so old jobs have them too; what a sentence does not say is not given. A sentence that is not in the tables keeps `code=warning` (`problem` for a problem sheet).
+
+Besides the tables below, codes come from the names of checks (`effector_targets`, `limb_reach`, …), the kinds of the interaction and acting reports, the names of measurements beyond a limit, joint limits, `scene_…` / `space_…` rules, `look_…` (places of a copied film to compare), and `name_status` for parts of a report that are not read one by one.
+
+A failed job also has `cause`: `{"code": …}`, with `value`, `limit` and `unit` when the memory of the card was too small. The sentence `error` and the field `code` stay as they were.
+
+**Reach, hands and feet**
+
+| Code | Meaning |
+|---|---|
+| `out_of_reach_note` | a place is out of a limb's reach |
+| `position_missed` | a joint misses its position |
+| `wrist_off` | a wrist angle is not the asked one |
+| `palm_off` | a palm faces another way |
+| `held_tip_off` | what a hand holds points elsewhere |
+| `direction_missed` | a thumb direction is missed |
+| `contact_drift` | a part drifts while it should stay on a thing |
+| `foot_slips` | a supporting foot slides or hops |
+| `foot_pivot_off` | a pivoting foot stands off its place |
+| `long_step` | a foot travels far in one step |
+| `knee_turns_back` | a knee turns back |
+| `head_short_of_look` | the head does not reach the point to look at |
+| `long_way_round` | a long thing swings the long way |
+
+**Pelvis and floor**
+
+| Code | Meaning |
+|---|---|
+| `pelvis_off_in_flight` | the pelvis is off inside a flight |
+| `pelvis_slides` | the pelvis slides on its support |
+| `pelvis_lowered` | the pelvis was lowered |
+| `pelvis_sinks` | the pelvis sinks for long steps |
+| `toes_below_floor` | toes below the floor |
+| `foot_below_floor` | a foot below the floor |
+| `below_floor` | a part below the floor |
+| `slides_on_floor` | the body slides over the floor |
+
+**Bodies, limbs and things**
+
+| Code | Meaning |
+|---|---|
+| `thing_through` | a part goes right through a thing |
+| `thing_inside` | a part is inside a thing |
+| `legs_through` | one leg inside the other (measured on the skin) |
+| `hand_in_torso` | hand or forearm inside the trunk (on the skin) |
+| `limbs_through` | a limb inside a limb or the body |
+| `held_through_body` | what a hand holds goes through the body |
+| `people_move_apart` | two people need to move apart |
+| `people_in_each_other` | two people stand in each other |
+| `people_pass_through` | a limb passes through another person between frames |
+| `people_overlap` | one person's part inside another |
+
+**Holding and letting go**
+
+| Code | Meaning |
+|---|---|
+| `snap_pulls` | snap pulls a thing far |
+| `taken_from_afar` | a thing is taken from a distance and floats |
+| `askew_in_hand` | a thing lies askew in the hand |
+| `other_way_round` | a thing lies the other way round in the hand |
+| `jumps_when_let_go` | a thing jumps when let go |
+| `let_go_moving` | let go while the hand still moves |
+| `put_down_beside` | put down beside where it was taken |
+| `thing_ends_below_floor` | a thrown thing ends below the floor |
+| `thing_flies_off` | a thing leaves the hand unlike the hand moves |
+
+**Blows, accents and rhythm**
+
+| Code | Meaning |
+|---|---|
+| `blow_spent` | the blow has spent itself before the target |
+| `blow_stops_short` | a blow that should go through does not |
+| `blow_is_a_touch` | too slow to be a blow |
+| `swing_loses_speed` | a swing loses its speed midway |
+| `accents_run_on` | accents do not stop on their frame |
+| `accent_weak` | an accent moves too little to be seen |
+| `accent_off_beat` | an accent is frames off |
+| `rhythm_even` | the rhythm is too even |
+
+**How it moves**
+
+| Code | Meaning |
+|---|---|
+| `foot_shoots` | a foot shoots forward |
+| `walks_sideways` | the body walks sideways |
+| `arms_hang_still` | arms hang still while walking |
+| `never_stands_up` | never stands up straight |
+| `walk_crouched` | a walk on bent knees |
+| `steps_by_hand` | footsteps placed by hand |
+| `jump_stiff` | a jump looks stiff |
+| `flight_high` | a flight rises too high |
+| `flight_turn_uneven` | turning force differs within a flight |
+| `flight_turn_short_way` | a turn in the air is read the short way |
+| `teleport` | the root jumps in one frame |
+
+**Joins, loops and clips**
+
+| Code | Meaning |
+|---|---|
+| `join_turn` | a joint turns too fast at a join |
+| `joins_rough` | rough joins |
+| `time_map_reverted` | the new timing was taken back |
+| `expected_frames_old` | expectedFrames has the length of older engines |
+| `walk_and_spot_joined` | clips on the spot joined with travelling ones |
+| `clip_short` | a clip takes very few frames |
+| `loop_played_again` | a closed loop played again through a fade |
+| `clip_turned` | a clip was turned to go on in the same direction |
+| `root_dropped` | the separate UE root is dropped |
+| `loop_sways` | the loop sways in between |
+| `frames_left_out` | frames of the base are left out |
+| `loop_end_apart` | a thing ends away from where it begins |
+| `draft` | a draft, not measured |
+| `warnings_left_out` | more warnings were left out |
+
+**Scenes of several people**
+
+| Code | Meaning |
+|---|---|
+| `touch_off` | a hand is away from its place on somebody |
+| `touch_short` | stops short of the other |
+| `touch_weak` | lands too slowly |
+| `touch_hand_off` | a person's hand is off its place |
+| `thing_handover_jerks` | a thing jerks when it changes hands |
+| `scene_moved` | a scene was moved to go on |
+| `performer_glides` | a performer glides to the next scene |
+| `foot_slides_at_join` | a foot slides at a join |
+| `travel_uneven` | one travels more than the others |
+| `scene_things_lost` | things of a scene were left out |
+| `scene_too_long` | takes go past the longest scene |
+| `no_room_for_life` | small movements have no room |
+
+**Performances, things and files beside them**
+
+| Code | Meaning |
+|---|---|
+| `frames_of_take_left_out` | things outside the take were left out |
+| `no_hit_found` | no hit found for tempo |
+| `feet_off_floor` | the whole take is above the floor |
+| `limb_out_of_reach_styled` | a styled limb no longer reaches |
+| `hits_without_beat` | hits without a beat of their own |
+| `held_left_out` | what the hands hold was left out |
+| `held_things_left_out` | held things left out for this body |
+| `things_rest_outside` | things rest outside their part |
+| `thing_turns_at_join` | a held thing turns |
+| `thing_shifts_at_join` | a thing changes place in the hand at a join |
+| `thing_jumps_at_join` | a thing jumps at a join |
+| `things_in_world` | things are placed in the world, not in a hand |
+| `performer_things_stay` | things held by others stayed behind |
+| `things_scale_differs` | things left out, other characterScale |
+| `things_apart` | a thing stands elsewhere in another clip |
+| `things_world_lost` | world things left out after a clip moved |
+| `things_damaged` | objects.json is damaged |
+| `thing_in_world` | a thing stands in the world for another body |
+| `loose_parts_kept_first` | only the first loose parts were kept |
+| `face_and_loose_left_out` | face and loose parts left out |
+| `loose_scale_differs` | loose parts left out, other characterScale |
+| `face_damaged` | face.json damaged |
+| `loose_origin_unknown` | loose parts of unknown making left out |
+| `loose_made_differently` | a loose part is made differently in another clip |
+| `hair_cloth_left_out` | hair and cloth left out of the GLB |
+| `set_has_character_only` | a set has the character alone |
+| `file_not_made` | a file beside the motions could not be made |
+| `notes_left_out` | more notes about things were left out |
+
+**Codes that the list gives itself**
+
+| Code | Meaning |
+|---|---|
+| `score` | score of the take |
+| `clipping` | a part inside a thing |
+| `out_of_reach` | short of its place |
+| `target_missed` | a joint misses its place |
+| `contact_drifts` | drifts from what it holds |
+| `bodies_overlap` | bodies inside each other |
+| `touch_missed` | a touch was missed |
+| `touch_note` | a note on a touch |
+| `performer_failed` | a person's motion did not pass |
+| `take_failed` | a take did not pass |
+| `other_way` | another way was suggested |
+| `kit_not_made` | no take for a kit |
+| `nothing_recommended` | no take is recommended |
+| `no_time_map` | no timing proposed |
+| `reference_not_compared` | not compared with the reference |
+| `craft_unavailable` | the acting could not be measured |
+| `craft_not_covered` | nothing measured for this kind |
+| `intent_conflict` | looks unlike the asked movement |
+| `intent_weak` | looks little like it |
+| `intent_inconclusive` | cannot be told |
+| `gesture_conflict` | gesture unlike asked |
+| `gesture_weak` | gesture little like it |
+| `gesture_inconclusive` | gesture cannot be told |
+| `biomechanics_unmeasured` | joints could not be judged |
+| `shots_not_fitted` | shots taken over unfitted |
+| `notes_not_used` | notes not used now |
+| `notes_no_longer_given` | notes given before, not again |
+| `problem` | a picture of a problem (sentence unknown) |
+| `warning` | a sentence that the table does not know |
+| `not_everything` | the list is not everything |
+
+**Causes of a failed job, `cause.code`**
+
+| Code | Meaning |
+|---|---|
+| `gpu_memory` | not enough free memory on the card (value free, limit needed, MiB) |
+| `gpu_busy` | the card was busy too long |
+| `gpu_queue_full` | the queue of the card is full |
+| `cuda_unavailable` | CUDA asked for but not there |
+| `gpu_out_of_memory` | ran out of memory while computing |
+| `disk_full` | the drive is full |
+| `quality_rejected` | numerical thresholds not met |
+| `worker_not_started` | the worker could not start |
+| `worker_never_started` | the job never started |
+| `worker_stopped` | the worker stopped midway |
+| `prompt_batch_failed` | the prompt batch failed |
+| `prompt_batch_timeout` | the prompt batch took too long |
+| `job_failed` | another reason, the sentence says it |
+
 ## CPU queue, GPU lease, and timing
 
 For submissions that support `idempotencyKey`, you can specify `priority`. The default is `normal`; use `interactive` for on-site debugging and `background` for offline batch processing. The same studio and the same queue allow at most 64 waiters. Processes are ordered by the monotonic clock at queue entry plus 0, 15, or 30 seconds (interactive, normal, background); ties favor the earlier entrant. Even when idle, execution can occur directly; the weight does not add a fixed wait. Between adjacent levels, only waiters within 15 seconds may be overtaken. After a CPU low-memory fallback enters the main queue, the clock restarts.

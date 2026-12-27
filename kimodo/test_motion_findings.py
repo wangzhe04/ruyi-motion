@@ -17,6 +17,7 @@ from unittest.mock import patch
 import engine
 import motion_findings as findings
 import motion_rules
+import motion_said
 import plugin
 import test_hyperlink
 
@@ -59,7 +60,7 @@ class Rows(unittest.TestCase):
         for row in rows:
             with self.subTest(row):
                 self.assertLessEqual({"code", "status", "text"}, set(row))
-                self.assertLessEqual(set(row), {"code", "group", "status", "level", "text", "of", "source", "frames", "at", "value", "limit", "before", "unit", "args", "fix"})
+                self.assertLessEqual(set(row), {"code", "group", "status", "level", "text", "of", "source", "frames", "seconds", "at", "value", "limit", "before", "unit", "args", "fix"})
                 self.assertRegex(row["code"], NAME)
                 self.assertRegex(row["group"], NAME)
                 self.assertTrue(NAME.fullmatch(row["code"]) and NAME.fullmatch(row["group"]))
@@ -193,7 +194,7 @@ class ReportTests(Rows):
         self.assertEqual(sorted(by), ["clipping", "contact_drifts", "flow_more", "limb_reach", "out_of_reach", "score", "target_missed", "ue_asset_reload", "warning"])
         # 7 findings, 2 of them told, and 4 warnings.
         self.assertEqual((info["more"], info["missing"], info["complete"], info["rules"]), (9, [], False, 3))
-        self.assertEqual(by["clipping"], dict(code="clipping", group="clearance", status="failed", text="Finding 7", of=0, frames=[7, 8], at=7, value=.1, limit=.02, unit="m", fix="Move it.", args=dict(part="left-hand")))
+        self.assertEqual(by["clipping"], dict(code="clipping", group="clearance", status="failed", text="Finding 7", of=0, frames=[7, 8], at=7, seconds=[.233, .3], value=.1, limit=.02, unit="m", fix="Move it.", args=dict(part="left-hand")))
         self.assertEqual((by["target_missed"]["frames"], by["target_missed"]["limit"], by["ue_asset_reload"]["status"]), ([4, 4], .02, "inconclusive"))
         self.assertEqual((by["score"]["value"], by["score"]["args"]["rules"]), (40, 3))
         rows, _ = self.rows(status(keys=keys))
@@ -239,7 +240,7 @@ class ReportTests(Rows):
                     warnings=["left-leg is 0.10 m inside 'sill' at frame 40 (frames 35 to 45). The shortest way out is 0.10 m up.", "left-leg is 0.10 m inside 'roof' at frame 40 (frames 35 to 45). Another thing."])
         long = [dict(CLIP, frames=200)]
         rows, info = self.rows(status(checks=[dict(name="body_clearance", status="failed")], artifacts=long, keys=keys))
-        self.assertEqual([(row["code"], row.get("at")) for row in rows], [("body_clearance", None), ("clipping", 40), ("clipping", 70), ("clipping", 120), ("warning", 40)])
+        self.assertEqual([(row["code"], row.get("at")) for row in rows], [("body_clearance", None), ("clipping", 40), ("clipping", 70), ("clipping", 120), ("thing_inside", 40)])
         self.assertEqual((rows[1]["text"], rows[1]["fix"], rows[1]["limit"], rows[1]["status"]), (text, "The shortest way out is 0.10 m up.", .02, "failed"))
         self.assertEqual(rows[3]["text"], "The left thigh is 10 cm inside sill at frame 120 (frames 115 to 125).")
         # Three findings of four are told, and the fourth is the overlap at frame 120.
@@ -325,13 +326,13 @@ class ReportTests(Rows):
         missed = [dict(name="effector_targets", status="failed")]
         rows, info = self.rows(status("motion_scene", checks=missed, artifacts=clips, **json.loads(json.dumps(summary(saved, {})))))
         codes = [row["code"] for row in rows]
-        self.assertEqual({code: codes.count(code) for code in codes}, dict(effector_targets=1, target_missed=8, clipping=7, touch_missed=1, bodies_overlap=1, score=1, warning=7))
+        self.assertEqual({code: codes.count(code) for code in codes}, dict(effector_targets=1, target_missed=8, clipping=7, touch_missed=1, bodies_overlap=1, score=1, warning=6, file_not_made=1))
         # The frames of a row belong to the motion of that person. A row about two of them goes to the first.
         # A touch was missed too, so nobody can say whose fault the check is, and the file of the scene is nobody's.
         owner = lambda row: (row.get("of"), row.get("args", {}).get("performer"))  # noqa: E731
-        self.assertEqual({row["code"]: owner(row) for row in rows if row["code"] != "warning"},
+        self.assertEqual({row["code"]: owner(row) for row in rows if row["code"] not in ("warning", "file_not_made")},
                          dict(effector_targets=(None, None), target_missed=(0, "b"), clipping=(0, "b"), touch_missed=(1, "a"), bodies_overlap=(0, "b"), score=(0, "b")))
-        self.assertEqual({owner(row) for row in rows if row["code"] == "warning"}, {(0, "b"), (None, None)})
+        self.assertEqual({owner(row) for row in rows if row["code"] in ("warning", "file_not_made")}, {(0, "b"), (None, None)})
         self.assertEqual([owner(row) for row in rows if "scene.glb" in row["text"]], [(None, None)])
         self.assertEqual(next(row for row in rows if row["code"] == "bodies_overlap")["fix"], "Move it.")
         self.assertEqual((info["more"], info["missing"]), (5, ["performers.missedTargets", "performers.clearance", "performers.warnings", "performers.contacts"]))
@@ -348,7 +349,7 @@ class ReportTests(Rows):
         whose = lambda *people, **more: {row["code"]: (row.get("of"), row.get("args", {}).get("performer")) for row in self.rows(  # noqa: E731
             status("motion_scene", checks=checks, artifacts=clips, performers=list(people), warnings=["scene.glb could not be made"], **more))[0]}
         nobody, bens = (None, None), (1, "ben")
-        self.assertEqual(whose(anna, ben), dict(effector_targets=bens, limb_reach=bens, body_clearance=nobody, ue_asset_reload=nobody, target_missed=bens, warning=nobody))
+        self.assertEqual(whose(anna, ben), dict(effector_targets=bens, limb_reach=bens, body_clearance=nobody, ue_asset_reload=nobody, target_missed=bens, file_not_made=nobody))
         self.assertEqual(whose(anna, dict(ben, clearance=[hole]))["body_clearance"], bens)
         # Two who did not pass, a touch that was missed, and one body in the other are the fault of nobody alone.
         both = whose(dict(anna, passed=False), dict(ben, clearance=[hole]))
@@ -436,7 +437,7 @@ class ReportTests(Rows):
         self.assertEqual(self.rows(dict(status(), rlink={}))[1]["missing"], ["checks"])
         for broken in (dict(status(), rlink=dict(checks=3, artifacts=4, seams=5)), status(performers=3, candidates="x", takes=[None], look=[1])):
             self.assertFalse(self.rows(broken)[1]["complete"])
-        for other in (None, [], dict(state="running"), dict(id="a", state="failed", error="no"), dict(status(), result=None), {k: v for k, v in status().items() if k != "result"}):
+        for other in (None, [], dict(state="running"), dict(id="a", state="cancelled", error="no"), dict(status(), result=None), {k: v for k, v in status().items() if k != "result"}):
             self.assertIs(findings.beside(other), other)
 
     def test_a_damaged_answer_costs_at_most_the_list(self):
@@ -536,6 +537,121 @@ class ConnectionTests(unittest.TestCase):
         for name, arguments in (("kimodo_info", {}), ("kimodo_status", dict(id="0"*32))):
             clean = lambda text: re.sub(r'\\?"(freeVramGiB|updated|free|at)\\?": [^,}]+', "", text)  # noqa: E731
             self.assertEqual(clean(self.ask(name, arguments, ASKS)), clean(self.ask(name, arguments)))
+
+
+# Sentences that are appended to a list of warnings or notes, as the source writes them, with 7 for everything that is filled in.
+SAID_IN = "compose.py compose_objects.py motion_keys.py motion_keys_solve.py motion_carry.py motion_cast_join.py motion_cast_solve.py motion_flight.py motion_hits.py motion_perform.py motion_glb.py".split()
+
+
+def rendered(node):
+    """The strings that this expression can be, or [] if it is no string that is written out here."""
+    if isinstance(node, ast.Constant):
+        return [node.value] if isinstance(node.value, str) else []
+    if isinstance(node, ast.JoinedStr):
+        return ["".join(part.value if isinstance(part, ast.Constant) else "7" for part in node.values)]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = rendered(node.left), rendered(node.right)
+        return [a+b for a in left or ["7"] for b in right or ["7"]] if left or right else []
+    if isinstance(node, ast.IfExp):
+        return rendered(node.body)+rendered(node.orelse)
+    return []
+
+
+def appended():
+    """(file:line, sentence) of every such append in the source."""
+    for name in SAID_IN:
+        for node in ast.walk(ast.parse((HERE/name).read_text("utf8"))):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("append", "extend") and re.search("warn|notes", ast.unparse(node.func.value)):
+                for given in node.args:
+                    given = given.elts[1] if isinstance(given, ast.Tuple) and len(given.elts) == 2 else given
+                    yield from ((f"{name}:{node.lineno}", text) for text in rendered(given) if len(text) > 30)
+
+
+# Sentences that are returned, not appended: written here as the source fills them.
+SAMPLES = [
+    ("compose.py", "At the join at frame 55 LeftForeArm turns 61 degrees in one frame, at frame 57. That shows as a jump. Use a longer blendFrames, or join where the two clips have a similar pose.",
+     dict(code="join_turn", value=61.)),
+    ("compose.py", "Rough joins: at frame 60 the body is pushed with 14 m/s2 (its clips have 3). Try a longer blendFrames, or cut the clips where the same foot stands.", dict(code="joins_rough")),
+    ("compose.py", "Nothing was retimed: the timeMap was reverted because the guards could not measure the result, and this motion is the unchanged clip (see result.timeMap).", dict(code="time_map_reverted")),
+    ("motion_quality.py", "The character teleports: its root moves 1.20 m in one frame, in frames 3 to 4. No person moves like that, so do not use this clip as it is.", dict(code="teleport", value=1.2, unit="m")),
+    ("motion_readback.py", "left-hand is 0.050 m inside 'table' (frames 3 to 9), and no pose says that it carries the body.", dict(code="thing_inside", value=.05, part="left-hand", object="table")),
+    ("motion_readback.py", "right-foot goes right through 'door' at frame 4 (frames 3 to 9): it is 0.200 m past the side where it went in.", dict(code="thing_through", value=.2, part="right-foot", object="door")),
+    ("motion_readback.py", "The left forearm is 0.04 m inside the torso at frame 12 (frames 10 to 14). Move one of them, turn its elbow or knee with swivelDegrees.", dict(code="limbs_through", value=.04, part="left-forearm", object="torso")),
+    ("motion_readback.py", "The left thigh is 0.04 m inside the right shin at frame 12 (frames 10 to 14), measured on the skin. Place the feet apart.", dict(code="legs_through", part="left-thigh")),
+    ("motion_readback.py", "The right hand is 0.03 m inside the torso at frame 12 (frames 10 to 14). Place the hand further out.", dict(code="hand_in_torso", part="right-hand")),
+    ("motion_readback.py", "'stick' in the right hand goes 0.10 m deep through the head at frame 5 (frames 4 to 8). Point it past the body with thumb.", dict(code="held_through_body", value=.1, object="stick", part="right")),
+    ("motion_readback.py", "The left hand is 0.02 m below the floor at frame 5 (frames 4 to 8). Raise the hand.", dict(code="below_floor", part="left-hand", value=.02)),
+    ("motion_readback.py", "The body slides 0.30 m over the floor between frames 1 and 9, fastest at frame 4.", dict(code="slides_on_floor", value=.3)),
+    ("motion_readback.py", "4 footsteps in frames 3 to 90 were placed by hand over 2.0 m. move=walk on the pose at the start of the walk places them.", dict(code="steps_by_hand", value=4.)),
+    ("motion_readback.py", "The walk in frames 3 to 90 is done on bent knees (41 degrees in the straighter one, people have 5 to 20), because the pelvis is low.", dict(code="walk_crouched", value=41.)),
+    ("motion_readback.py", "The body walks sideways for 1.5 m between frames 3 and 90: it faces left but goes towards front.", dict(code="walks_sideways", value=1.5)),
+    ("motion_readback.py", "The person never stands up: while on their feet even the straighter knee is bent by 44 degrees most of the time, people have 5 to 20.", dict(code="never_stands_up", value=44.)),
+    ("motion_readback.py", "The rhythm may be too even: 8 beats, one every 15 frames, spread .10. The body is slowest at frames 3, 18.", dict(code="rhythm_even")),
+    ("motion_readback.py", "The jump from frame 3 to 30 looks stiff: the body does not sink after the landing. Write: a crouch.", dict(code="jump_stiff")),
+    ("motion_readback.py", "Both arms hang still while the person takes 6 steps between frames 3 and 90. Let each arm swing.", dict(code="arms_hang_still", value=6.)),
+    ("motion_readback.py", "The left foot shoots 0.90 m between frames 3 and 9: 6.0 m/s at its fastest while the hips move at 1.0.", dict(code="foot_shoots", value=.9)),
+    ("motion_timeline.py", "2 of 5 accents do not stop on their frame. At frame 30 the hand goes on for 9 frames.", dict(code="accents_run_on", value=2., limit=5.)),
+    ("motion_timeline.py", "The accent at frame 30 moves nothing faster than 0.4 m/s, so nobody sees a hit.", dict(code="accent_weak", value=.4)),
+    ("motion_timeline.py", "The accent at frame 30 is 4 frames after the word now. Write word instead of frame in that pose.", dict(code="accent_off_beat", value=4.)),
+    ("motion_cast_join.py", "'ball' ends 1.20 m away from where it begins, so it jumps when the loop starts again.", dict(code="loop_end_apart", object="ball", value=1.2)),
+    ("motion_cast_check.py", "Move a at least 0.20 m towards front, or b the other way, with place or the pelvis keys, or write a touch if they should meet there.", dict(code="people_move_apart", value=.2)),
+    ("motion_cast_check.py", "a and b stand in each other from frame 3 to 9: a's hand is in b's head at frame 5. Move a.", dict(code="people_in_each_other")),
+    ("motion_cast_check.py", "a's left hand goes through b's head between the frames 3 and 9, too fast to be seen in either of them.", dict(code="people_pass_through", part="left-hand")),
+    ("motion_cast_check.py", "a's left hand is 0.05 m inside b's head at frame 5 (frames 3 to 9). Move a, bend that limb around the other body, or write a touch if they should meet there.",
+     dict(code="people_overlap", value=.05, part="left-hand")),
+    ("motion_cast_check.py", "touches[0]: a.rightHand is 0.30 m away from its place on b.head at frame 9. Let a hold it out farther.", dict(code="touch_off", value=.3, object="b.head")),
+    ("motion_cast_check.py", "touches[0]: a.rightHand stops 0.30 m away from b.head at frame 9. Bring a nearer by that much.", dict(code="touch_short", value=.3)),
+    ("motion_cast_check.py", "touches[0]: It lands with only 3.0 m/s, a punch has 5 to 9.", dict(code="touch_weak", value=3.)),
+    ("motion_cast_check.py", "touches[0]: a's hand is 0.300 m away from its place at frame 9.", dict(code="touch_hand_off", value=.3)),
+    ("motion_cast_check.py", "touches[0]: 'ball' changes its speed by 4.0 m/s in one frame when it changes hands at frame 9.", dict(code="thing_handover_jerks", value=4.)),
+    ("motion_flight.py", "'ball' leaves the leftHand at frame 30 with 3.1 m/s, but that hand has 0.2 m/s there.", dict(code="thing_flies_off", value=3.1, object="ball", part="left")),
+]
+
+
+class Sentences(unittest.TestCase):
+    def test_every_appended_sentence_has_a_code(self):
+        found = list(appended())
+        self.assertGreater(len(found), 80)
+        self.assertEqual([(where, text) for where, text in found if not motion_said.said(text)], [])
+
+    def test_returned_sentences_and_their_data(self):
+        for where, text, wanted in SAMPLES:
+            with self.subTest(text):
+                got = motion_said.said(text)
+                self.assertEqual({key: got.get(key) for key in wanted}, wanted, got)
+
+    def test_the_codes_are_listed_in_both_languages(self):
+        for name in ("MOTION_2.md", "MOTION_2_EN.md"):
+            text = (HERE/name).read_text("utf8")
+            self.assertEqual([code for code in motion_said.CODES if f"`{code}`" not in text], [], name)
+
+    def test_the_list_carries_code_and_data_beside_the_sentence(self):
+        sentence = "The pelvis was lowered 0.12 m at frame 30, because the body moves on while the left foot still stands at frame 20."
+        unknown = "Something that no table knows."
+        rows = findings.build(status(warnings=[sentence, unknown]))["findings"]
+        self.assertEqual([(row["code"], row["text"]) for row in rows], [("pelvis_lowered", sentence), ("warning", unknown)])
+        self.assertEqual((rows[0]["value"], rows[0]["unit"], rows[0]["seconds"], rows[0]["frames"]), (.12, "m", [1., 1.033], [30, 30]))
+        self.assertNotIn("seconds", rows[1])
+        thing = findings.build(status(warnings=["left-hand is 0.050 m inside 'table' (frames 30 to 59), and no pose says that it carries the body."]))["findings"][0]
+        self.assertEqual((thing["code"], thing["args"]["part"], thing["args"]["object"], thing["seconds"]), ("thing_inside", "left-hand", "table", [1., 2.]))
+
+    def test_the_reason_of_a_failed_job(self):
+        def cause(error, **more):
+            answer = dict(dict(id="a"*32, state="failed", error=error), **more)
+            made = findings.beside(dict(answer))
+            self.assertEqual({key: value for key, value in made.items() if key != "cause"}, answer)
+            return made["cause"]
+        self.assertEqual(cause("GPU preflight: 1800 MiB free, 2048 + 512 MiB required. Close other GPU apps or request device=cpu."),
+                         dict(code="gpu_memory", value=1800, limit=2560, unit="MiB"))
+        for error, code in (("GPU busy. Retry later or request CPU.", "gpu_busy"), ("GPU queue full", "gpu_queue_full"), ("CUDA requested but unavailable", "cuda_unavailable"),
+                            ("CUDA out of memory. Tried to allocate 20.00 MiB", "gpu_out_of_memory"), ("[Errno 28] No space left on device: motion.npz", "disk_full"),
+                            ("Motion did not meet the numerical thresholds within the requested budget.", "quality_rejected"), ("Worker startup failed", "worker_not_started"),
+                            ("Prompt batch failed. Inspect the local job log.", "prompt_batch_failed"), ("anything else", "job_failed")):
+            self.assertEqual(cause(error)["code"], code, error)
+        self.assertEqual(cause(plugin.NOT_STARTED, code="motion.worker_stopped")["code"], "worker_never_started")
+        self.assertEqual(cause("Worker stopped before it finished, for example because the computer was restarted.", code="motion.worker_stopped")["code"], "worker_stopped")
+        self.assertEqual(cause("Prompt batch exceeded its time budget.", code="motion.prompt_batch_timeout")["code"], "prompt_batch_timeout")
+        self.assertEqual(set(findings.CAUSES) - set(re.findall(r"`([a-z_]+)`", (HERE/"MOTION_2.md").read_text("utf8"))), set())
 
 
 if __name__ == "__main__":
