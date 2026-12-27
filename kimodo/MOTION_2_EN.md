@@ -91,7 +91,7 @@ The first round generates according to `samples`, and all accepted samples from 
 
 The feet that the model draws slide: in 20 newly generated clips of 4.5 seconds the toes of both feet together slide 22 cm on average. Recordings of real people are not at 0 by the same measure either: about 11 cm walking and 7.5 cm standing. Two fields are about this. They work with the SOMA models only.
 
-**Feet that stand (`feet`, default `held`).** Every result goes through a pass before it is written. It takes about 0.02 seconds and no model:
+**Feet that stand (`feet`, default `held`).** Every result goes through a pass before it is written. It takes about 0.1 seconds and no model:
 
 - A foot whose toe is low and slow stands. The toe goes towards the place where it rests longest, by 3 cm at most, and what is more still slides. A flat foot keeps its heading, and knee and hip follow. The way of the pelvis over the ground stays the same. Where a leg is too short the pelvis comes down, by 4 cm at most, and if that is not enough the foot is moved less: no knee goes straight that was bent.
 - Where an ankle over a foot on the ground would bend more than 28 degrees, the heel comes up and the toe stays.
