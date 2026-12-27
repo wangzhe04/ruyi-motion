@@ -183,6 +183,16 @@ class FeetInJobs(Studio):
         tracks = [dict(type="fullbody", frame_indices=[0, 59]), dict(type="end-effector", frame_indices=[7], joint_names=["LeftFoot", "Hips"]), dict(type="root2d", frame_indices=[20])]
         self.assertEqual(engine.kept_still(tracks, {}, 60), ([0, 7, 59], ([0, 7, 59], [0, 59])))
 
+    def test_a_prompt_batch_keeps_contacts_in_every_clip(self):
+        r, p, sk = self.drawn(60, 0, 1)
+        ankle = feet.Legs(r, p, sk).ankle(0)[10]
+        scene = [dict(joint="left-foot", mode="contact", startFrame=10, endFrame=11, position=ankle.tolist(), toleranceMetres=.01)]
+        done = self.run_job(segments=WALK*2, promptBatch={}, scene=scene)
+        self.assertEqual(done["state"], "done", done.get("error"))
+        for k in (1, 2):
+            actual = self.motion(done, k)["posed_joints"][10, sk.bone_order_names.index("LeftFoot")]
+            np.testing.assert_allclose(actual, ankle, atol=1e-6)
+
     def test_only_two_ways_and_only_where_feet_can_be_held(self):
         for wrong in (dict(feet="glued"), dict(feet="held", model="Kimodo-G1-RP-v1"), dict(feet="held", model="Kimodo-SMPLX-RP-v1")):
             with self.subTest(wrong), self.assertRaises((ValueError, ValidationError)):

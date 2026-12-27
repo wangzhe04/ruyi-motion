@@ -22,6 +22,13 @@ def at(r, p, sk):
 
 
 class Bend(unittest.TestCase):
+    def test_a_target_at_the_base_of_a_limb_stays_finite(self):
+        pose = repose.Pose(self.r[0], self.p[0], self.sk)
+        for joint, start in (("left-hand", "LeftArm"), ("right-foot", "RightLeg")):
+            with self.subTest(joint=joint), np.errstate(invalid="raise", divide="raise"):
+                r, p, off, _ = repose.bend(self.r[0], self.p[0], self.sk, joint, pose.of(start), [False, False])
+                self.assertTrue(np.isfinite(r).all() and np.isfinite(p).all() and np.isfinite(off))
+
     def setUp(self):
         self.r, self.p, self.sk = person(1)
         self.names = self.sk.bone_order_names
@@ -83,6 +90,31 @@ class Bend(unittest.TestCase):
 
 
 class Questions(unittest.TestCase):
+    def test_free_feet_do_not_pull_a_pelvis_target_down(self):
+        r, p, sk = person(90, 77, hips=75.)
+        p += [3., 0., -2.]
+        request = dict(joint="pelvis", frame=45, position=[3., 1.10, -2.])
+        for held in (False, True):
+            edit = repose.Edit(dict(local_rot_mats=r, root_positions=p), request, held)
+            tracks, origin, _ = edit.tracks(False)
+            np.testing.assert_allclose(tracks[-1]["root_positions"][0]+origin, request["position"], atol=1e-6)
+
+    def test_the_two_samples_at_each_loop_end_stay_intact(self):
+        from motion_quality import cycle_evidence, pose_tracks
+        r, p, sk = person(90)
+        data = pose_tracks(r, p, sk, 30)
+        data["foot_contacts"][:] = 0
+        for frame, neighbour in ((15, 1), (74, -2)):
+            edit = repose.Edit(data, dict(joint="pelvis", frame=frame, position=[0., .9, 0.]))
+            q, root = r.copy(), p.copy()
+            root[neighbour, 0] += .01
+            q[neighbour, sk.bone_order_names.index("LeftArm")] = turned(4.) @ q[neighbour, sk.bone_order_names.index("LeftArm")]
+            result = edit.joined(data, dict(local_rot_mats=q, root_positions=root), np.zeros(3))
+            self.assertEqual(cycle_evidence(result, sk, 30, "inPlace"), cycle_evidence(data, sk, 30, "inPlace"))
+            for key in data:
+                edge = [0, 1, -2, -1]
+                self.assertEqual(data[key][edge].tobytes(), result[key][edge].tobytes(), key)
+
     def test_an_edit_cannot_report_zero_for_an_uncertain_foot(self):
         edit = self.edit(way=(0., 0., 0.), left=[0., .25, 0.])
         r, p, _ = person(135, 77, left=[0., .25, 0.])
@@ -242,6 +274,11 @@ class Jobs(Studio):
                 self.assertIn(done["rlink"]["sources"][0], done["rlink"]["sourceHashes"])
                 meta = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")
                 self.assertEqual(meta["generationConfig"]["edit"]["frame"], 60)
+                config = meta["generationConfig"]
+                self.assertEqual(config["rootMargin"], self.asked[0]["root_margin"])
+                self.assertEqual(config["heading"], self.asked[0]["first_heading_angle"])
+                self.assertEqual(config["edit"]["contextStartFrame"], 0)
+                np.testing.assert_allclose(config["edit"]["origin"], self.edit.tracks(False)[1])
                 self.assertNotIn("jobs/", str(meta["generationConfig"]))
 
     def test_two_more_are_made_only_if_the_first_is_not_good(self):
@@ -316,6 +353,15 @@ class Jobs(Studio):
         self.share = 1.
         old, done = self.ask("right-hand", (0., 1.2, 1.))
         self.assertEqual(done["result"]["candidates"][0]["edit"]["fix"], "The body does not get there: ask for a nearer place, or move the pelvis first.")
+
+    def test_a_miss_just_over_two_centimetres_is_retried_and_saved(self):
+        self.share = 0.
+        _, done = self.ask(way=(0., -.02004, 0.))
+        row = done["result"]["candidates"][0]
+        self.assertFalse(row["edit"]["arrived"])
+        self.assertEqual(row["choice"]["made"], 3)
+        kept, = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")["edits"]
+        np.testing.assert_allclose(kept["position"], [0., 1., 0.])
 
     def test_the_length_that_a_refusal_names_is_taken(self):
         import re
@@ -442,6 +488,10 @@ class Again(Studio):
         found = [item for item in listed["findings"] if item["code"] == "target_missed"]
         self.assertEqual([(item["status"], item["at"], item["args"]["part"]) for item in found], [("failed", 60, "right-hand")])
         self.assertTrue(found[0]["fix"])
+        self.deaf = ()
+        three, _ = self.change(two, "pelvis", (0., 0., 0.), 66)
+        earlier = three["result"]["candidates"][0]["edit"]["earlier"]
+        self.assertEqual([(old["joint"], old["stayed"]) for old in earlier], [("right-hand", True), ("left-hand", True)])
 
     def test_the_same_joint_once_more_replaces_what_was_there(self):
         clip, _, _ = self.clip()

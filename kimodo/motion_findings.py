@@ -617,7 +617,7 @@ def feet(one, who):
     if said and said["way"] != "model":                          # Whoever asks for the feet of the model wants them to slide, on skates for example.
         most = round(limit["slide"]*max(1., said["seconds"]/limit["seconds"]), 3)
         if (way := said["slideMetres"]) is None:
-            found.append(row("feet_uncertain", "feet", "unknown", said["note"], **who))
+            found.append(row("feet_uncertain", "feet", "unknown", said["note"], fix="Check the motion before comparing slide distances.", **who))
         elif way > most:
             found.append(row("feet_slide", "feet", "warning", f"The feet slide {way*100:.0f} cm over the ground in {said['seconds']:g} s. The limit is {limit['slide']*100:g} cm in {limit['seconds']:g} s.",
                              value=way, limit=most, unit="m", fix="Take another seed.", **who))

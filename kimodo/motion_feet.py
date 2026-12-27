@@ -30,7 +30,7 @@ def fits(sk):
 class Legs:
     """Both legs of a motion with their world rotations and places. r: frames x joints x 3 x 3, p: frames x 3.
 
-    turns, places and bones have a row for each side, and in it the thigh, the shin, the foot and the toes. A place is where that part begins.
+    Each side has a thigh, shin, foot and toe base. On SOMA77 the last place is the toe tip.
     """
 
     def __init__(self, r, p, sk):
@@ -38,7 +38,7 @@ class Legs:
         self.ids = [[names.index(side+part) for part in ("Leg", "Shin", "Foot", "ToeBase")] for side in SIDES]
         self.hips, self.root = np.asarray(r[:, 0], float), np.asarray(p, float)
         self.turns, self.places, self.bones = [], [], []
-        for chain in self.ids:
+        for side, chain in zip(SIDES, self.ids):
             world, at, parent = self.hips, self.root, 0
             turns, places, bones = [], [], []
             for joint in chain:
@@ -50,6 +50,9 @@ class Legs:
                 bones.append(bone)
                 parent = joint
             self.turns.append(turns)
+            if sk.name == "somaskel77":
+                tip = names.index(side+"ToeEnd")
+                places.append(at+world @ (rest[tip]-rest[parent]))
             self.places.append(places)
             self.bones.append(bones)
 
@@ -73,32 +76,35 @@ def _pace(toe):
     return np.minimum(np.r_[step[:1], step], np.r_[step, step[-1:]])
 
 
+def _level(height):
+    """Frames in a sustained height plateau. Crossing a height band slowly is not a landing."""
+    n = HIGH["frames"]
+    if len(height) < n:
+        return np.zeros(len(height), bool)
+    spans = np.lib.stride_tricks.sliding_window_view(height, n)
+    return np.convolve(np.ptp(spans, axis=1) < HIGH["level"], np.ones(n)) > 0
+
+
 def _support(legs, side):
     """Raised surfaces and frames where the pose alone is ambiguous. A single lifted leg can be held still in midair."""
-    toe, rows, a = legs.toe(side), [], 0
+    toe, rows = legs.toe(side), []
     height = toe[:, 1]
     upright = legs.root[:, 1]-height > HIGH["hips"]
     doubt = ~upright | (len(toe) < STAND["frames"])
-    pace = _pace(toe)
-    fits = (height >= STAND["toe"]) & (pace < STAND["pace"]) & upright
+    fits = (height >= STAND["toe"]) & (_pace(toe) < STAND["pace"]) & upright & _level(height)
     other = legs.toe(1-side)
     paired = (other[:, 1] >= STAND["toe"]) & (_pace(other) < STAND["pace"])
     paired &= legs.root[:, 1]-np.minimum(height, other[:, 1]) > HIGH["support"]
-    while a < len(toe):
-        b = a
-        while b < len(toe) and fits[b] and np.ptp(height[a:b+1]) < HIGH["near"]:
-            b += 1
+    for a, b in _runs(fits):
         if b-a >= HIGH["frames"]:
             # On stairs the other foot follows up or comes down from above. A lone raised foot gives no such evidence.
             level = float(np.median(height[a:b]))-HIGH["toe"]
-            landed = level < HIGH["step"] and a and height[max(0, a-HIGH["frames"]):a].max() > height[a]+HIGH["near"]
-            # Around the apex of a jump both feet can look stationary. They rise and fall with the hips.
-            follows = np.ptp(height[a:b]) > HIGH["level"] and np.ptp(legs.root[a:b, 1]-height[a:b]) < HIGH["level"]
-            if not follows and (landed or np.count_nonzero(paired[a:b]) >= HIGH["frames"]):
+            start = max(0, a-HIGH["frames"]-STAND["gap"])
+            landed = level < HIGH["step"] and a and height[start:a].max() > height[a]+HIGH["near"]
+            if np.ptp(height[a:b]) < HIGH["near"] and (landed or np.count_nonzero(paired[a:b]) >= HIGH["frames"]):
                 rows.append((a, b, level))
             else:
                 doubt[a:b] = True
-        a = max(b, a+1)
     return rows, doubt
 
 
@@ -115,26 +121,29 @@ def _ruler(legs, window=None):
         raised, doubt = _support(legs, side)
         for a, b, level in raised:
             ground[a:b] = level
-        # A shallow ledge can lie between the floor and step thresholds. A sustained, level glide
-        # can also be quicker than a stand. Neither changes the speed cutoff used below.
+        steps = ground.copy()
+        # Count the band between the floor and step thresholds even if the height wavers.
         height = toe[:, 1]
-        for a, b in _runs((height >= LOW["toe"]) & ~doubt):
+        shallow = (height >= LOW["toe"]) & (height < STAND["toe"]) & _level(height)
+        ground[shallow] = height[shallow]-HIGH["toe"]
+        # A steady glide may be faster than a stand, also on a raised surface.
+        for a, b in _runs((height >= STAND["toe"]) & ~doubt):
             if b-a >= HIGH["frames"] and np.ptp(height[a:b]) < HIGH["level"]:
                 ground[a:b] = np.median(height[a:b])-HIGH["toe"]
         low = (toe[:, 1]-ground < LOW["toe"]) & (ankle[:, 1]-ground < LOW["ankle"]) & ~doubt
-        down = low[1:] & low[:-1] & (ground[1:] == ground[:-1])
+        down = low[1:] & low[:-1] & (np.abs(np.diff(ground)) < HIGH["near"])
         flat = ankle[:, 1]-ground < FLAT
-        masks.append((down & (_step(toe)*FPS < PACE), down & flat[1:] & flat[:-1] & (_step(ankle)*FPS < PACE), doubt))
-    if window:
-        a, b = window
-        return [(low[a:b-1], flat[a:b-1], doubt[a:b]) for low, flat, doubt in masks]
+        a, b = window or (0, len(toe))
+        toes = down & (_step(toe)*FPS < PACE)
+        whole = down & flat[1:] & flat[:-1] & (_step(ankle)*FPS < PACE)
+        masks.append((toes[a:b-1], whole[a:b-1], doubt[a:b], steps[a:b]))
     return masks
 
 
 def sliding(legs, ruler=None):
     """Total toe and whole-foot travel on the selected intervals, in metres."""
     toes = whole = 0.
-    for side, (low, flat, doubt) in enumerate(ruler or _ruler(legs)):
+    for side, (low, flat, doubt, _) in enumerate(ruler or _ruler(legs)):
         if doubt.any():
             return None, None
         toe, ankle = legs.toe(side), legs.ankle(side)
@@ -144,15 +153,14 @@ def sliding(legs, ruler=None):
     return float(toes), float(whole)
 
 
-def _on_steps(legs):
+def _on_steps(ruler):
     """What a report says of them, nothing if there are only a few frames."""
-    rows, some = [row for side in (0, 1) for row in steps(legs, side) if row[2] >= HIGH["step"]], np.zeros(len(legs.root), bool)
-    for a, b, _ in rows:
-        some[a:b] = True
-    if some.sum() < HIGH["told"]:
+    levels = np.stack([row[3] for row in ruler])
+    high = levels >= HIGH["step"]
+    count = int(high.any(axis=0).sum())
+    if count < HIGH["told"]:
         return {}
-    at = [ground for _, _, ground in rows]
-    return dict(stepFrames=int(some.sum()), stepHeights=[round(min(at), 2), round(max(at), 2)])
+    return dict(stepFrames=count, stepHeights=[round(float(x), 2) for x in (levels[high].min(), levels[high].max())])
 
 
 def _past(values, name):
@@ -200,11 +208,12 @@ def measure(r, p, sk, *, legs=None, ruler=None):
     if not fits(sk):
         return None
     legs = legs or Legs(r, p, sk)
+    ruler = ruler or _ruler(legs)
     toes, whole = sliding(legs, ruler)
     past, names = beyond(r, sk)
     frame, joint = np.unravel_index(past.argmax(), past.shape)
     worst = float(past[frame, joint])
-    return dict(seconds=round(len(p)/FPS, 2), slideMetres=toes, wholeFootMetres=whole, **_on_steps(legs), beyondDegrees=worst,
+    return dict(seconds=round(len(p)/FPS, 2), slideMetres=toes, wholeFootMetres=whole, **_on_steps(ruler), beyondDegrees=worst,
                 **(dict(beyondJoint=names[joint], beyondFrame=int(frame)) if worst > 0 else {}))
 
 
@@ -223,10 +232,12 @@ def pick(rows, free):
     """
     fit = [k for k, row in enumerate(rows) if row["legsMetres"] >= APART and row.get("fit", True)] or range(len(rows))
 
+    compare = free is not None and all(rows[k]["slideMetres"] is not None for k in fit)
+
     def cost(k):
         slide = rows[k]["slideMetres"]
-        extra = 0. if slide is None else max(0., slide-(free or 0.))
-        return slide is None, (extra+rows[k].get("missesMetres", 0.))*100+rows[k]["beyondDegrees"], k
+        extra = max(0., slide-free) if compare else 0.
+        return (extra+rows[k].get("missesMetres", 0.))*100+rows[k]["beyondDegrees"], slide is None, k
     return min(fit, key=cost)
 
 
@@ -319,7 +330,8 @@ def _between(moved, known):
         if a == 0 and b == n:
             return np.zeros_like(moved)
         if a == 0 or b == n:
-            moved[a:b] = moved[b if a == 0 else a-1]
+            distance = np.arange(b-a, 0, -1) if a == 0 else np.arange(1, b-a+1)
+            moved[a:b] = moved[b if a == 0 else a-1]*_smooth(1-distance[:, None]/RISE)
             continue
         length = b-a+1
         t = ((np.arange(a, b)-a+1)/length)[:, None]
@@ -376,7 +388,7 @@ def _reach(legs, side, ankle, foot, lift, at):
 
     foot is how it is turned in the world, and lift the degrees that its heel is up. Then the ball of the foot stays and the ankle comes higher.
     """
-    from motion_edit import _swing
+    from motion_edit import _orthogonal, _swing, _unit
     thigh, shin = legs.turns[side][0][at], legs.turns[side][1][at]
     hip, knee, was = (legs.places[side][k][at] for k in range(3))
     long, low = (float(np.linalg.norm(legs.bones[side][k])) for k in (1, 2))
@@ -386,8 +398,9 @@ def _reach(legs, side, ankle, foot, lift, at):
         foot = _about(foot[..., 0], np.radians(lift)) @ foot
         ankle = ball-foot @ sole
     way = ankle-hip
-    far = np.minimum(_length(way), (long+low)*.9999)
-    axis, old = way/_length(way), (was-hip)/_length(was-hip)
+    far = np.clip(_length(way), abs(long-low)+1e-8, (long+low)*.9999)
+    old = _unit(was-hip, -thigh[..., 1])
+    axis = _unit(way, old)
     upper = knee-hip
     plane = upper-old*np.sum(upper*old, axis=1, keepdims=True)
     # A nearly straight knee has no plane of its own: it bends the way a knee bends.
@@ -397,7 +410,7 @@ def _reach(legs, side, ankle, foot, lift, at):
     plane = (_swing(old, axis) @ plane[..., None])[..., 0]
     plane = plane-axis*np.sum(plane*axis, axis=1, keepdims=True)
     along = (long**2-low**2+far**2)/(2*far)
-    bent = axis*along+plane/_length(plane)*np.sqrt(np.maximum(long**2-along**2, 0.))
+    bent = axis*along+_unit(plane, _orthogonal(axis))*np.sqrt(np.maximum(long**2-along**2, 0.))
     return _swing(upper, bent) @ thigh, _swing(was-knee, axis*far-bent) @ shin, foot
 
 
@@ -418,13 +431,14 @@ def _held(r, p, sk, out=(), still=(), still_feet=((), ()), loose=(), scale=None)
     stays = np.zeros((2, n), bool)
     for side in (0, 1):
         stays[side, list(still_feet[side])] = True
+        fixed |= stays[side]
     for side, a, b in out:
         stays[side, a:b] = True
         fixed[a:b] = True
     rows, ground = [], np.zeros((2, n))
     for side in (0, 1):
         support = _support(legs, side)
-        rows.extend((side, a, b) for a, b in footing(legs, side, support) if (side, a, b) not in out)
+        rows.extend((side, a, b) for a, b in footing(legs, side, support) if not stays[side, a:b].all())
         stays[side] |= support[1]
         fixed |= support[1]
         for a, b, high in support[0]:
@@ -467,7 +481,7 @@ def _held(r, p, sk, out=(), still=(), still_feet=((), ()), loose=(), scale=None)
                 continue
             known[a:b] = True
             keys = np.flatnonzero(stays[side, a:b])+a
-            if (side, a, b) not in loose and np.degrees(np.ptp(np.percentile(yaw[on], [5, 95]))) <= WOBBLE:
+            if (side, a, b) not in loose and np.degrees(np.ptp(yaw[on])) <= WOBBLE:
                 heading[side, a:b] = ((yaw[keys].mean() if len(keys) else np.median(yaw[on]))-yaw[a:b])*flat[a:b]
                 # In its first and last frames it may turn with the body already. Held there, it would be twisted in the shin.
                 near = np.flatnonzero(np.degrees(np.abs(yaw[a:b]-np.median(yaw[on]))) <= WOBBLE/2)
@@ -547,9 +561,8 @@ def _held(r, p, sk, out=(), still=(), still_feet=((), ()), loose=(), scale=None)
     return turned, root, told
 
 
-def _excess(was, now):
+def _excess(old, new):
     """Per frame, largest ratio to a limit on either displacement or added motion. Check each joint against itself."""
-    old, new = np.stack(was, axis=1), np.stack(now, axis=1)
     ratio = np.linalg.norm(new-old, axis=-1).max(axis=1)/MOST
     for order in (1, 2):
         a, b = (np.linalg.norm(np.diff(track, order, axis=0), axis=-1) for track in (old, new))
@@ -587,7 +600,7 @@ def hold(r, p, sk, *, still=(), still_feet=((), ())):
                 return min(mine, key=lambda row: max(row[1]-t, t-row[2]+1, 0)) if mine else None
 
             blamed.update(nearest(t) for t in bad)
-            ratio = _excess(legs.places[side], result.places[side])
+            ratio = _excess(np.stack(legs.places[side], axis=1), np.stack(result.places[side], axis=1))
             peaks = {}
             for t in np.flatnonzero(ratio > 1.):
                 row = nearest(t)
@@ -602,6 +615,7 @@ def hold(r, p, sk, *, still=(), still_feet=((), ())):
             break
         if None in blamed or len(out) > 200:
             # No stand is to blame, or none is left. The motion was better as it came.
+            out.update(told["rows"])
             turned, root, told = np.array(r, dtype=float), np.array(p, dtype=float), dict(rows=[], movedMetres=0., loweredMetres=0., heelDegrees=0.)
             break
         out |= blamed & loose
@@ -642,7 +656,15 @@ def finish(data, sk, way="held", *, still=(), still_feet=((), ()), window=None):
         return data, report
     turned, root, told = hold(r, p, sk, still=still, still_feet=still_feet)
     changed = _changed(data, turned.astype(r.dtype), root.astype(p.dtype), sk)
-    after = told_of(changed["local_rot_mats"], changed["root_positions"])
+    after = before
+    if changed is not data:
+        after = told_of(changed["local_rot_mats"], changed["root_positions"])
+        # Check the delivered coordinates too. Rounding at large world offsets can change a difference.
+        ids = _legs_of(sk)
+        excess = _excess(*(item["posed_joints"][:, ids].astype(float) for item in (data, changed)))
+        if not np.all(excess <= 1.) or (before["slideMetres"] is not None and round(after["slideMetres"], 4) > round(before["slideMetres"], 4)):
+            changed, after = data, before
+            told = dict(stands=0, givenBack=told["stands"]+told["givenBack"], loweredMetres=0., heelDegrees=0.)
     report = dict(report, **part, **_round(after), slideBeforeMetres=_round(before)["slideMetres"], beyondBeforeDegrees=round(before["beyondDegrees"], 2),
                   stands=told["stands"], givenBack=told["givenBack"], loweredMetres=round(told["loweredMetres"], 4), heelDegrees=round(told["heelDegrees"], 1))
     return changed, dict(report, note=_say(report))
@@ -656,7 +678,7 @@ def _say(report):
     where = " in the new part" if "frames" in report else ""
     if report["slideMetres"] is None or report.get("slideBeforeMetres") is None:
         return f"Foot sliding{where} is unknown. We are not sure where the feet stand."
-    text = f"Feet that stand are held: they slide {report['slideMetres']*100:.0f} cm in all{where}, and {report['slideBeforeMetres']*100:.0f} cm as the model made them."
+    text = f"The feet slide {report['slideMetres']*100:.0f} cm{where}, compared with {report['slideBeforeMetres']*100:.0f} cm before correction."
     if "stepFrames" in report:
         low, top = (round(height*100) for height in report["stepHeights"])
         text += f" In {report['stepFrames']} frames a foot stands higher than the floor, {low if low == top else f'{low} to {top}'} cm, as on steps."
@@ -674,19 +696,28 @@ def _changed(data, r, p, sk):
     frames = np.flatnonzero((r != old).any(axis=(1, 2, 3)) | (p != base).any(axis=1))
     if not len(frames):
         return data
-    out, legs, lower = {key: value.copy() for key, value in data.items()}, _legs_of(sk), p-base
+    out, lower = {key: value.copy() for key, value in data.items()}, p[:, 1]-base[:, 1]
     out["local_rot_mats"][frames], out["root_positions"][frames] = r[frames], p[frames]
     world, places, _ = sk.fk(torch.as_tensor(r[frames]), torch.as_tensor(p[frames]))
-    where = np.ix_(frames, legs)
-    out["global_rot_mats"][where] = world.numpy()[:, legs]
-    out["posed_joints"][frames] += lower[frames, None]
-    out["posed_joints"][where] = places.numpy()[:, legs]
+    lowered = np.flatnonzero(lower)
+    out["posed_joints"][lowered, :, 1] += lower[lowered, None]
     if "smooth_root_pos" in out:                          # Smooth over the ground, and as high as the hips.
-        out["smooth_root_pos"][frames] += lower[frames]
+        out["smooth_root_pos"][lowered, 1] += lower[lowered]
     if "posed_joints_norootpos" in out:
         from compose import skeleton
         names, inner = sk.bone_order_names, skeleton(out["posed_joints_norootpos"].shape[1])
         rows = r[frames][:, [names.index(name) for name in inner.bone_order_names]]
-        some = _legs_of(inner)
-        out["posed_joints_norootpos"][np.ix_(frames, some)] = inner.fk(torch.as_tensor(rows), torch.as_tensor(p[frames]))[2].numpy()[:, some]
+        local = inner.fk(torch.as_tensor(rows), torch.as_tensor(p[frames]))[2].numpy()
+    # Recomputing both sides can change the last bits of a pinned foot.
+    from motion_edit import edited_indices
+    for part in ("left-leg", "right-leg"):
+        leg = edited_indices(sk, part)
+        selected = np.ix_(frames, leg)
+        rotated = (r[selected] != old[selected]).any(axis=(1, 2, 3))
+        where = np.ix_(frames[rotated], leg)
+        out["global_rot_mats"][where] = world.numpy()[rotated][:, leg]
+        out["posed_joints"][where] = places.numpy()[rotated][:, leg]
+        if "posed_joints_norootpos" in out:
+            some = edited_indices(inner, part)
+            out["posed_joints_norootpos"][np.ix_(frames[rotated], some)] = local[rotated][:, some]
     return out
