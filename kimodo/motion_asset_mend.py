@@ -282,7 +282,7 @@ def stands(low, feet):
     """(side, first, end, height of its sole) of every stretch in which a foot hardly moves. A foot that is held still in the air is one, too: its height tells."""
     rows = []
     for side in (0, 1):
-        step = _norm(np.diff(feet[:, side][..., [0, 2]], axis=0)).min(axis=1)*FPS
+        step = _norm(np.diff(feet[:, side], axis=0)).min(axis=1)*FPS          # In the room: a foot that goes straight up does not stand.
         pace = np.minimum(np.r_[step[:1], step], np.r_[step, step[-1:]])
         rows += [(side, a, b, float(np.median(low[a:b, side]))) for a, b in _runs(pace < STILL) if b-a >= min(LEAST, len(low))]
     return rows
@@ -295,18 +295,19 @@ def _weighted(rows):
 
 
 def floor(low, feet):
-    """Height of the lowest floor that somebody stands on. One toe that trembles does not count, but a lower step does. Without any stand the height below which a sole is in
-    a tenth of the frames."""
+    """Height of the lowest floor that somebody stands on. One toe that trembles does not count, but a lower step does. Without any stand it is the lowest point, or up to 3 cm
+    more if a tenth of the frames is not as low."""
     found = stands(low, feet)
     if not found:
-        return float(np.percentile(low.min(axis=1), 10))
+        worst = low.min(axis=1)
+        return float(min(np.percentile(worst, 10), worst.min()+SAME))
     least = min(height for *_, height in found)
     return _weighted([row for row in found if row[3] <= least+SAME])
 
 
 def footing(low, feet):
     """Where the soles are, for the answer. The floor is at 0."""
-    found = [row for row in stands(low, feet)]
+    found = stands(low, feet)
     worst = low.min(axis=1)
     down = np.zeros(len(low), bool)
     for _, a, b, height in found:

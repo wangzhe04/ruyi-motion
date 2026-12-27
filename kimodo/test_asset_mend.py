@@ -187,8 +187,19 @@ class Floor(unittest.TestCase):
         """The lowest place where somebody stands is the floor, also if the rest of the clip is higher."""
         data = acted([({}, (0., 0., .3))]*30+[({}, (0., 0., .3-.03*k)) for k in range(1, 10)]+[({}, (0., 0., 0.))]*8)
         _, xyz, _, report = master(data)
-        self.assertLess(abs(report["soles"]["standMetres"]), .01)
+        self.assertLess(abs(report["soles"]["lowestMetres"]), .01)
+        self.assertGreater(report["soles"]["standMetres"], .2)                    # Most of the time the person stands on the upper step, and the answer says so.
         self.assertGreater(at(xyz, "LeftFoot")[0, 1]-at(xyz, "LeftFoot")[-1, 1], .2)
+
+    def test_who_goes_straight_up_and_down_stands_only_before_and_after(self):
+        up = [({}, (0., 0., max(0., 3.*k/30-.5*9.8*(k/30)**2))) for k in range(19)]
+        _, _, _, report = master(acted([({}, (0., 0., 0.))]*8+up+[({}, (0., 0., 0.))]*8))
+        self.assertGreater(report["soles"]["lowestMetres"], -.005)
+        self.assertLess(report["soles"]["standingShare"], .55)
+        # Cut out of the air nobody stands, and the lowest point is all that is known.
+        _, _, _, report = master(acted(up[2:17]))
+        self.assertIsNone(report["soles"]["standMetres"])
+        self.assertGreater(report["soles"]["lowestMetres"], -.031)
 
     def test_the_offset_of_the_caller_counts_from_there(self):
         data = acted([{"Spine": turn("x", k)} for k in range(12)])
