@@ -82,7 +82,9 @@
 {"mcpServers": {"ruyi-motion": {"command": "D:\\RM\\RuyiMotion\\runtime\\python.exe", "args": ["-I", "-X", "utf8", "D:\\RM\\RuyiMotion\\plugin.py", "serve", "--short"]}}}
 ```
 
-路径换成自己的安装位置。`--short` 是可选的：默认清单把每个字段的完整约定都写出来，约 16 万字符，不会按需加载工具的程序会在整段对话里一直带着它。精简清单约 7.6 万字符，每个字段只留名字、类型和一行说明（通用的 `priority`、`idempotencyKey` 和 `expectedSources` 在不必填时只留类型），另有一个工具 `motion_contract` 按需返回完整约定，字段写错被拒绝时，也会指出该读哪一部分。工具、字段、请求和结果都不变。还没有用多次对比证明模型用精简清单同样可靠，所以它不是默认。也可以设环境变量 `RUYI_MOTION_TOOLS=short`。如意工作台会按需加载，始终拿到完整清单。
+把路径换成自己的安装位置。如意工作台默认收到精简清单，每个工具的说明和参数合计不超过 6,000 字符。用 `motion_guide` 的 `contract` 查完整约定，例如 `{"contract":"motion_keyframe","fields":["poses.leftHand"]}`。
+
+其他客户端默认收到详细清单。需要随对话保留整个清单时，可加 `--short` 或设 `RUYI_MOTION_TOOLS=short`。此时用 `motion_contract` 查完整约定。加 `--full` 或设 `RUYI_MOTION_TOOLS=full` 可让所有客户端都收到详细清单。各清单的请求都按完整约定检查。
 
 ### 基础调用
 
@@ -96,7 +98,7 @@
 | motion_perform | 给做好的动作换风格（累、重、骄傲、紧张、夸张）、加呼吸和重心、把定点对到音乐的拍上，并加上头发、披风、尾巴等会晃的部分。脚、座位和手的接触保持原位，仅用 CPU。示例见 MOTION_2.md 的「表演：踩拍、说话、风格和会晃的部分」。 |
 | motion_listen | 读 WAV 的速度、每一拍、重音和停顿，带词表时给出每个词的重读程度，仅用 CPU。 |
 | motion_fit | 把一次做好的关键姿态表演改到别的车、门、椅子上，一次最多 12 款。接触准确落在新位置，门和时间跟着算，碰到或够不到时自动修，逐款说明改了什么或为什么做不到，仅用 CPU。 |
-| motion_follow | 照着单人视频复刻动作，`source` 直接写 `inbox` 里的视频，支持剪辑点，仅用 CPU。输出完整骨架主件、逐帧拍摄镜头和点名报告，示例见 MOTION_2.md 的「照着视频复刻动作」。 |
+| motion_follow | 照着单人视频复刻动作，`source` 直接写 `inbox` 里的视频，支持剪辑点，仅用 CPU。画面里有几个人时一次复刻一个，后面的人可以站进第一个人的房间，并报告两人隔多远。输出完整骨架主件、逐帧拍摄镜头和点名报告，示例见 MOTION_2.md 的「照着视频复刻动作」。 |
 | kimodo_generate | 生成一段或多段，支持多候选、种子、去噪步数、过渡帧、起始朝向、独立文字与约束引导、足滑校正和标准 T 姿态 BVH。G1 遵循官方默认关闭后处理。SOMA 模型默认让站着的脚少滑（`feet`），也可以只改一帧里的手、脚或骨盆再把前后重做（`edit`），见 MOTION_2.md 的「生成的动作」。 |
 | kimodo_status | 传 id 和可选 wait（0–15 秒），直到 done、failed 或 cancelled。结果 files 相对工作目录，失败详情见任务内 log.txt。 |
 | kimodo_cancel | 请求取消，等待当前加载、推理步或渲染子进程完成。保留已写出的文件。 |

@@ -4,6 +4,8 @@ import re
 
 import numpy as np
 
+import motion_credits
+
 KINDS = {"scene.json": ("motion.scene", "metadata"), "view.json": ("motion.view", "view"), "scene.glb": ("glb", "export"), "scene.blend": ("blender", "export"), "scene.fbx": ("motion.export", "export")}
 MASTER = re.compile(r"jobs/([^/]+)/([0-9]{2})/motion\.npz")
 SCENE = re.compile(r"jobs/([^/]+)/scene\.json")
@@ -302,6 +304,8 @@ def deliver(job, args, stage, progress, notes=(), more=None):
     warnings = [*notes, *problems, *found["warnings"]]
     scene["warnings"], scene["reviewFrames"] = warnings, sorted({*found["reviewFrames"], *(blow["frame"]+7 for blow in stage.blows if blow["frame"]+7 < stage.n)})
     scene["passed"] = bool(found["passed"] and all(row["keys"]["passed"] for row in performers))
+    if owed := motion_credits.now():
+        scene["credits"] = owed
     save(job/"scene.json", scene)
     result = summary(scene, args)
     before = len(warnings)

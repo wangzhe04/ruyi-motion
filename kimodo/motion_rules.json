@@ -1,11 +1,12 @@
 {
 "schema": "ruyi.motion.rules.v1",
-"version": 3,
+"version": 4,
 "about": "Every number by which this engine judges a motion. The solver aims by it, `passed` goes by it, the repair works until it holds, and the scores count by it. Other programs may read this file instead of copying numbers. The findings that say so here have their limits in motion_craft.py. Lengths are metres of a body of the reference size (characterScale 1) unless a row says otherwise. `version` goes up whenever a take could be judged differently; a report names the version it was written by in keys.rules, and reports without that are version 2 if they have scoreV2 and 1 if not.",
 "versions": {
  "1": "Engines up to 2.1.0. A hand has 5 cm of room in everything. The field `score` of every engine still goes by this version, so that old and new takes compare.",
  "2": "Since 2.1.1. A hand on a surface has 2.2 cm, the whole wrist has a limit, and feet that slide count. `passed` and the field `scoreV2` go by the version of the report, `score` never does.",
- "3": "Since 2.2.0. A foot that slides on a platform, a step or the floor of a car is told after it stood on the ground before, too, and a foot of somebody who sits counts less. Bones that spin about themselves and knees that are turned about the shin are told."
+ "3": "Since 2.2.0. A foot that slides on a platform, a step or the floor of a car is told after it stood on the ground before, too, and a foot of somebody who sits counts less. Bones that spin about themselves and knees that are turned about the shin are told.",
+ "4": "Toes up is positive and toes down is negative relative to the shin. If pitchDegrees is omitted, the solver can raise the heel to limit upward bend. The original score keeps its ankle calculation."
 },
 "score": {
  "formula": "A category begins at 1 and is multiplied by 1-lost[severity] for every finding in it, times 100, rounded. The score is mean*(mean of the categories that the take has)+least*(the lowest of them), rounded.",
@@ -146,8 +147,8 @@
  "looks_late": {"category": "eyes", "unit": "s", "expected": [0.33, 0.67], "note": 4, "means": "The eyes reach it fewer than so many frames before the hand does."}
 },
 "film": {
- "version": 2,
- "about": "The limits of a report on a film that was copied (motion_follow). They have a number of their own, because no take is passed or failed by them: they only decide which places a person is asked to look at. `trunk` is the length of the trunk in the picture. The number is in rlink.film and in follow.json; a report without it is older.",
+ "version": 3,
+ "about": "The limits of a report on a film that was copied (motion_follow). They have a number of their own, because no take is passed or failed by them: they decide which places a person is asked to look at and, since version 3, how somebody is placed who was copied with the camera of another person of the film (`room`). `trunk` is the length of the trunk in the picture. The number is in rlink.film and in follow.json; a report without it is older.",
  "values": {
   "picture.off": {"value": 0.22, "unit": "trunk", "means": "A joint may be so far from where the passes agree to see it (`picture`)."},
   "picture.agree": {"value": 0.15, "unit": "trunk", "means": "The passes agree on a place in the picture if they are not farther apart."},
@@ -171,7 +172,22 @@
   "legs.unsure": {"value": 0.3, "unit": "share", "means": "An ankle, heel and toe outside the picture were not seen if the reader is less sure than this (`unseen`)."},
   "other.jump": {"value": 0.5, "unit": "trunk per frame squared", "means": "The trunk of one person does not change its speed by more in a frame (`unseen`). With 15 pictures per second and fewer, somebody 0.4 m beside is not found by it, 0.8 m is."},
   "other.apart": {"value": 0.6, "unit": "trunk", "means": "And the passes do not lie farther apart on one person."},
-  "background.lost": {"value": 0.3333333333333333, "unit": "share", "means": "A shot with more of its pictures in which the background was not followed says nothing about its camera (`camera`)."}
+  "background.lost": {"value": 0.3333333333333333, "unit": "share", "means": "A shot with more of its pictures in which the background was not followed says nothing about its camera (`camera`)."},
+  "room.same": {"value": 0.15, "unit": "trunk", "means": "A reading that is not farther from that of another person of the film, in the median of shoulders, elbows, wrists, hips, knees and ankles, lies on that person and is left out (`unseen`)."},
+  "room.passes": {"value": 0.6, "unit": "trunk", "means": "Two people lie over each other in the picture if the middles of their trunks are nearer (`unseen`)."},
+  "room.across": {"value": 0.85, "unit": "share", "means": "How large a person is comes from pictures in which so much of the body lies across the view, as long as there are enough of them. One who bends towards the camera looks small."},
+  "room.larger": {"value": 1.2, "unit": "share", "means": "Nobody is taken for larger than this against the first person. Whoever would have to be is above the floor."},
+  "room.sure": {"value": 1.15, "unit": "share", "means": "Beyond this a distance that the feet tell is not trusted: the person may stand higher and not be larger (`camera`)."},
+  "room.first": {"value": 0.05, "unit": "share", "means": "If the camera of the first person came from somewhere else, that person may be so much larger or smaller than the engine's body before it is told (`camera`)."},
+  "room.unsure": {"value": 0.1, "unit": "m", "means": "If the way between two people towards the camera may be farther off, their distance is not trusted and it is told (`camera`)."},
+  "room.marks": {"value": 0.04, "unit": "share", "means": "The marks of a reader lie beside the joints. So far off, against the distance from the camera, may the place on the floor be where feet are seen, and so far off, against its length, every distance between two people (`unsureMetres`)."},
+  "room.lean": {"value": 0.2, "unit": "m", "means": "Hips that are farther from where the reader has them against the ankles, along the view, say that the copy leans to reach its place (`camera`)."},
+  "room.focal": {"value": 0.15, "unit": "share", "means": "How far a focal length may be off that nobody gave (`room.unsure`)."},
+  "room.pitch": {"value": 1.5, "unit": "degrees", "means": "The same for how far the camera looks up or down."},
+  "room.off": {"value": 0.12, "unit": "m", "means": "Feet higher than this are above the floor."},
+  "room.jump": {"value": 0.8, "unit": "s", "means": "No jump lasts longer. Feet that stay above the floor beyond it are told (`camera`)."},
+  "room.inside": {"value": 0.2, "unit": "m", "means": "Two pelvises that are nearer to each other along the floor are told (`camera`)."},
+  "room.cut": {"value": 0.4, "unit": "m", "means": "A person whose place jumps farther at a cut is told (`camera`)."}
  }
 },
 "generated": {

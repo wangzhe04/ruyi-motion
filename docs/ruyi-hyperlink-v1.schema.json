@@ -75,7 +75,37 @@
                   "backgroundLost": { "const": true },
                   "legsOutsideSeconds": { "type": "object", "properties": { "left": { "type": "number" }, "right": { "type": "number" } } },
                   "otherPersonFrames": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
-                  "cameraPath": { "const": true }
+                  "cameraPath": { "const": true },
+                  "room": {
+                    "type": "object",
+                    "required": ["size", "placedBy", "awayMetres", "offFloorFrames", "trusted", "people"],
+                    "properties": {
+                      "size": { "type": "number", "exclusiveMinimum": 0 },
+                      "placedBy": { "enum": ["floor", "size", "given"] },
+                      "awayMetres": { "type": "number", "minimum": 0 },
+                      "offFloorFrames": { "type": "array", "items": { "$ref": "#/$defs/span" } },
+                      "trusted": { "type": "boolean" },
+                      "firstPersonMetres": { "type": "number", "exclusiveMinimum": 0 },
+                      "people": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "object",
+                          "required": ["job"],
+                          "properties": {
+                            "job": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
+                            "apartMetres": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number", "minimum": 0 } },
+                            "fartherMetres": { "type": "number" },
+                            "unsureMetres": { "type": "number", "minimum": 0 },
+                            "madeUpFrames": { "type": "array", "items": { "$ref": "#/$defs/span" } },
+                            "passFrames": { "type": "array", "items": { "$ref": "#/$defs/span" } },
+                            "sameReadingFrames": { "type": "array", "maxItems": 20, "items": { "type": "integer", "minimum": 0 } },
+                            "otherAstrayFrames": { "type": "array", "maxItems": 20, "items": { "type": "integer", "minimum": 0 } }
+                          }
+                        }
+                      }
+                    }
+                  }
                 },
                 "if": { "required": ["backgroundLost"] },
                 "then": { "properties": { "cameraDegrees": { "type": "null" } } },
@@ -87,6 +117,23 @@
         "originDigest": { "$ref": "#/$defs/digest" },
         "request": { "$ref": "#/$defs/digest" },
         "rules": { "type": "integer", "minimum": 1 },
+        "credits": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "properties": {
+              "author": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "copyright": { "type": "string", "minLength": 1, "maxLength": 262144 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "license": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "url": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "changes": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 512 } }
+            },
+            "anyOf": [{ "required": ["author"] }, { "required": ["title"] }, { "required": ["copyright"] }]
+          }
+        },
         "findings": { "$ref": "#/$defs/findings" },
         "findingsInfo": {
           "type": "object",
@@ -343,6 +390,12 @@
     }
   ],
   "$defs": {
+    "span": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "integer", "minimum": 0 }
+    },
     "digest": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"

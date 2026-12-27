@@ -91,13 +91,14 @@ def told(args, read, home):
             rows += [example(name) for name in rows[0].get("variants", ())]
         return [(row["id"], copy.deepcopy(row["request"]), row.get("suits", {})) for row in rows]
     if "request" in args:
-        from motion_keys import timed
-        return [(None, _whole(timed(copy.deepcopy(args["request"]))), {})]
+        from motion_keys import meant, timed
+        return [(None, _whole(meant(timed(copy.deepcopy(args["request"])))), {})]
     file = (home/args["source"]).parent/"request.json"
     _require(file.is_file(), f"{args['source']} does not come from motion_keyframe: there is no request beside it. Give request, or fit the job that it was composed from.")
     saved = read(file)
     _require(saved.get("name") == "motion_keyframe", f"{args['source']} comes from {saved.get('name')}. motion_fit reads the poses of a motion_keyframe job.")
-    return [(None, _whole(copy.deepcopy(saved.get("authored") or saved["args"])), {})]
+    from motion_keys import meant
+    return [(None, _whole(meant(copy.deepcopy(saved.get("authored") or saved["args"]), saved["args"])), {})]
 
 
 def _whole(request):

@@ -1205,6 +1205,7 @@ _FIXES = {
     "hipBend": "Lean the trunk less or set the {side} foot lower or farther away {where}.",
     "hipSide": "Bring the feet nearer together or turn the pelvis to the {side} foot {where}.",
     "ankle": "Raise the {side} heel (pitchDegrees +) or set the foot farther forward {where}.",
+    "anklePointed": "Lower the {side} heel (less pitchDegrees) or set the foot farther back {where}.",
     "foot": "Turn the {side} knee the way the toes point ({side}Foot.swivelDegrees), or turn the pelvis {where}.",
     "neckTurn": "Turn the trunk first {where}: spine.twistDegrees or pelvis.yawDegrees 20 towards what it looks at.",
     "neckNod": "Bend the back instead of the neck {where}, or look with less pitch.",
@@ -1221,6 +1222,14 @@ _AT = dict(wrist="Hand", wristSide="Hand", forearm="ForeArm", elbow="ForeArm", s
            hipSide="Leg", ankle="Foot", foot="Foot")
 
 
+def _old_ankle(stage, cap):
+    """Reproduce the ankle measurement used by the original score."""
+    rest = stage.sk.neutral_joints.numpy().astype(float)
+    flat = between(rest[stage.names.index(cap+"ToeBase")]-rest[stage.names.index(cap+"Foot")], np.array([0., -1., 0.]))
+    foot = stage.joint(cap+"Foot")
+    return float(flat)-between(stage.joint(cap+"ToeBase")-foot, foot-stage.joint(cap+"Shin"))
+
+
 def angles(stage):
     """Degrees of every region in every frame, as people call them. (region, side) to track."""
     import motion_keys_solve as solver
@@ -1232,7 +1241,7 @@ def angles(stage):
     hips, chest = stage.turn("Hips"), stage.turn("Chest")
     for side in ("left", "right"):
         cap, sign = side.capitalize(), 1. if side == "left" else -1.
-        at = {part: xyz[:, names.index(cap+part)] for part in ("Arm", "ForeArm", "Hand", "Leg", "Shin", "Foot", "ToeBase")}
+        at = {part: xyz[:, names.index(cap+part)] for part in ("Arm", "ForeArm", "Hand", "Leg", "Shin", "Foot")}
         _, _, lower, hand = solver.SIDES[side]["arm"]
         arm = at["Hand"]-at["ForeArm"]
         now = np.einsum("nji,nj->ni", turned[:, hand], arm)
@@ -1261,9 +1270,10 @@ def angles(stage):
         result["hipBend", side] = np.degrees(np.arctan2(thigh[:, 2], -thigh[:, 1]))
         result["hipBend", side] = np.where(result["hipBend", side] < -100, result["hipBend", side]+360, result["hipBend", side])
         result["hipSide", side] = np.degrees(np.arcsin(np.clip(sign*thigh[:, 0], -1, 1)))
-        shin, foot = at["Foot"]-at["Shin"], at["ToeBase"]-at["Foot"]
-        flat = between(rest[names.index(cap+"ToeBase")]-rest[names.index(cap+"Foot")], np.array([0., -1., 0.]))
-        result["ankle", side] = float(flat)-between(foot, shin)
+        if motion_rules.rule() >= 4:
+            result["ankle", side] = solver.bent_up(np.einsum("nji,nj->ni", stage.turn(cap+"Foot"), at["Foot"]-at["Shin"]))
+        else:
+            result["ankle", side] = _old_ankle(stage, cap)
     neck = _tilt(np.einsum("nji,njk->nik", chest, stage.turn("Head")) @ (relaxed[4] @ relaxed[5] @ relaxed[6]).T)
     back = _tilt(np.einsum("nji,njk->nik", hips, chest))
     result.update({(name, ""): track for name, track in zip(("neckTurn", "neckNod", "neckTilt", "spineTurn", "spineBend", "spineSide"), (*neck, *back))})
@@ -1296,10 +1306,10 @@ def _plane(stage, key, side, f):
     return way if np.linalg.norm(way) > 1e-3 else None
 
 
-def joints(scene, request):
+def joints(scene, request, tracks=None):
     """Where a joint goes farther than people can, or stays where nobody keeps it."""
     stage, found = scene.stage, []
-    for (key, side), track in angles(stage).items():
+    for (key, side), track in (angles(stage) if tracks is None else tracks).items():
         if JOINTS[key].get("since", 1) > motion_rules.rule():
             continue
         easy, limit = JOINTS[key]["easy"], JOINTS[key]["limit"]
@@ -1315,7 +1325,8 @@ def joints(scene, request):
                 text = (f"The {name} is {JOINTS[key]['low' if track[f] < 0 else 'high']} by {abs(track[f]):.0f} degrees at frame {f} "+
                         (f"(frames {a} to {b-1}), people reach about {abs(limit[1] if track[f] > limit[1] else limit[0])}." if severity == "warning" else
                          f"and stays beyond {abs(easy[1] if track[f] > easy[1] else easy[0])} for {(b-a)/FPS:.1f} s. That is a strain."))
-                fix = _FIXES[key].format(side=side, where=request.where(f), closer="farther from" if track[f] > 90 else "nearer to")
+                pointed = key == "ankle" and track[f] < 0 and motion_rules.rule() >= 4
+                fix = _FIXES["anklePointed" if pointed else key].format(side=side, where=request.where(f), closer="farther from" if track[f] > 90 else "nearer to")
                 spot = stage.joint(side.capitalize()+_AT[key] if key in _AT else "Head" if key.startswith("neck") else "Spine2")[f]
                 found.append(find("joint_"+key, "error" if hard else severity, (a, b), f, text, fix, value=track[f], expected=list(limit if severity == "warning" else easy),
                                   part=f"{side}-{_NAMES[key]}" if side else _NAMES[key], at=spot, weight=1+over[f]/25+(b-a)/120, wide=.9,
@@ -1651,11 +1662,12 @@ def judge(stage, *, overlaps=None, before=None):
                                     sort_keys=True, default=str).encode())
     for track in (stage.turned, stage.xyz, *(part for pair in stage.moving.values() for part in pair), *((before.turned, before.xyz) if before else ())):
         key.update(np.ascontiguousarray(track).tobytes())
-    if key.digest() not in KNOWN:
+    found = KNOWN.get(key.digest())
+    if found is None:
         found = _judge(stage, overlaps, before)
         KNOWN.clear()
         KNOWN[key.digest()] = found
-    return KNOWN[key.digest()]
+    return found
 
 
 def _judge(stage, overlaps, before):
@@ -1671,7 +1683,14 @@ def _judge(stage, overlaps, before):
         now = then = settled(now, old[1])
     else:
         first = [row for row in beside if since(row["kind"]) <= motion_rules.OLD]
-        now, then = settled(now+feet(scene, request), old[0]), settled([*clearance(scene, request, lenient(stage, overlaps)), *first], old[1])
+        now = settled(now+feet(scene, request), old[0])
+        original = clearance(scene, request, lenient(stage, overlaps))
+        replace_ankles = motion_rules.rule() >= 4
+        with motion_rules.by(motion_rules.OLD):
+            if replace_ankles:
+                first = [row for row in first if row["kind"] != "joint_ankle"]
+                first += joints(scene, request, {("ankle", side): _old_ankle(stage, side.capitalize()) for side in ("left", "right")})
+            then = settled([*original, *first], old[1])
     return scene, now, then
 
 
@@ -1700,6 +1719,8 @@ def settled(found, old):
 def _same(row, old):
     """Was this finding there before the edit, about as bad and at the same time?"""
     if row["kind"] != old["kind"] or row.get("part") != old.get("part") or row["frames"][0] >= old["frames"][1]+4 or old["frames"][0] >= row["frames"][1]+4:
+        return False
+    if row["kind"] == "joint_ankle" and motion_rules.rule() >= 4 and row["value"]*old["value"] < 0:
         return False
     return "value" not in row or "value" not in old or abs(row["value"]) <= 1.15*abs(old["value"])+1e-6
 

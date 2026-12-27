@@ -18,7 +18,7 @@ GUIDE = Path(__file__).with_name("guide")
 TOPICS = ("common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",
           "impact-sense", "social-sense", "terrain-sense", "method", "performance", "pose-design", "keyframing",
           "timing", "music", "speech", "contact", "joints", "natural", "style", "character", "everyday", "props", "burst", "vehicle", "kits", "multi", "together",
-          "acceptance", "review", "video", "engine", "assets", "delivery")
+          "acceptance", "review", "video", "video-people", "engine", "assets", "delivery")
 _SIDE_STEP = re.compile(r"侧步|横移|横步|侧移|侧身|strafe|side[- ]?step|shuffle", re.I)
 _STRADDLE = re.compile(r"horse|saddle|stirrup|bike|bicycle|motor|scooter|pony|donkey|camel")
 _VEHICLE = {"car", "car-door", "car-floor", "car-seat", "driver-seat", "sill", "steering-wheel", "vehicle", "pedal"}
@@ -73,7 +73,10 @@ SCHEMA = dict(
                                          "or carried by something (ride)."),
                    steps=dict(type="integer", minimum=1, maximum=24, description="As in motion_keyframe: exactly this many footfalls. Returned unchanged."),
                    role=dict(type="string", enum=list(ROLES)), purpose=dict(_TEXT, maxLength=400)))))
-GUIDE_SCHEMA = dict(example=dict(type="string", minLength=1, maxLength=80, description="Name in a recipe's `example`: a "
+GUIDE_SCHEMA = dict(contract=dict(type="string", minLength=1, maxLength=64, description="Name of a tool of this engine: every field with its range, default and rules. Large ones answer with an overview."),
+                    fields=dict(type="array", minItems=1, maxItems=24, items=dict(type="string", minLength=1, maxLength=200),
+                                description="With contract: only these, with dots for what is inside, e.g. [\"poses.leftHand\", \"objects.drive\"]."),
+                    example=dict(type="string", minLength=1, maxLength=80, description="Name in a recipe's `example`: a "
                                  "complete motion_keyframe request to adapt, or one of motion_scene where its `tool` says so. \"list\" names them all."),
                     actions=dict(type="array", minItems=1, maxItems=12, uniqueItems=True,
                                  items=dict(type="string", minLength=1, maxLength=600),

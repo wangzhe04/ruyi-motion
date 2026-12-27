@@ -159,7 +159,7 @@ class ShortList(unittest.TestCase):
         self.assertIn("position", ask(dict(tool="motion_scene", fields=["performers.poses.leftHand"]))["fields"]["performers.poses.leftHand"]["properties"])
         # One question for the three large fields of key poses is answered whole.
         three = ask(dict(tool="motion_keyframe", fields=["poses", "objects", "kits"]))
-        self.assertNotIn("next", three)
+        self.assertEqual(set(three), {"tool", "fields", "note"})
         self.assertEqual(three["note"], short.SHORTENED)
         fields = plugin.TOOLS["motion_keyframe"]["inputSchema"]["properties"]
         for key in ("poses", "objects", "kits"):
@@ -201,13 +201,18 @@ class Server(unittest.TestCase):
             code = f"import sys,runpy; sys.argv=['plugin.py','serve',*{list(flags)!r}]; sys.path.insert(0,{str(HERE)!r}); import motion_warm; motion_warm.Ready=lambda *a: type('R',(),dict(close=lambda s:None,prepare=lambda s:None))(); runpy.run_path({str(HERE/'plugin.py')!r}, run_name='__main__')"
             lines = [dict(id=1, method="initialize", params=dict(protocolVersion="2025-06-18", clientInfo=dict(name=client, version="1"))), dict(id=2, method="tools/list"),
                      dict(id=3, method="tools/call", params=dict(name="motion_contract", arguments=dict(tool="kimodo_status"))),
-                     dict(id=4, method="tools/call", params=dict(name="motion_analyze", arguments=dict(sourc="x")))]
+                     dict(id=4, method="tools/call", params=dict(name="motion_analyze", arguments=dict(sourc="x"))),
+                     dict(id=5, method="tools/call", params=dict(name="motion_guide", arguments=dict(contract="motion_keyframe", fields=["poses.leftHand"])))]
             done = subprocess.run([sys.executable, "-B", "-X", "utf8", "-c", code], input="".join(json.dumps(dict(jsonrpc="2.0", **row))+"\n" for row in lines).encode(), capture_output=True, cwd=home,
                                   env={**{k: v for k, v in os.environ.items() if k != "RUYI_MOTION_TOOLS"}, **environment}, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr[-800:])
-        return [json.loads(line)["result"] for line in done.stdout.decode("utf8").splitlines()]
+        replies = [json.loads(line)["result"] for line in done.stdout.decode("utf8").splitlines()]
+        guide = replies.pop()
+        self.assertEqual(guide["structuredContent"], json.loads(guide["content"][0]["text"]))
+        self.assertEqual(guide["structuredContent"]["fields"]["poses.leftHand"], short.at(plugin.TOOLS["motion_keyframe"]["inputSchema"], "poses.leftHand"))
+        return replies
 
-    def test_it_is_an_option_and_the_workbench_keeps_the_full_list(self):
+    def test_it_is_an_option_and_the_workbench_gets_its_own_list(self):
         _, listed, contract, refused = self.talk()
         self.assertEqual([tool["name"] for tool in listed["tools"]], list(FULL))
         self.assertIn("There is no tool 'motion_contract'", contract["content"][0]["text"])
@@ -219,11 +224,18 @@ class Server(unittest.TestCase):
                 self.assertLessEqual(short.size(listed["tools"]), 80000)
                 self.assertEqual(contract["structuredContent"]["tool"], "kimodo_status")
                 self.assertIn("See motion_contract", refused["content"][0]["text"])
-        for client in ("ruyi", "win-claude-workbench"):
+        for client, flags in (("ruyi", ()), ("win-claude-workbench", ("--short",))):
             with self.subTest(client=client):
-                _, listed, contract, _ = self.talk("--short", client=client)
+                _, listed, contract, refused = self.talk(*flags, client=client)
+                self.assertEqual(listed["tools"], json.loads(json.dumps(list(plugin.hosted().shown.values()))))
+                self.assertTrue(contract["isError"])           # There motion_guide has the contracts.
+                self.assertIn('See motion_guide {"contract": "motion_analyze"}.', refused["content"][0]["text"])
+        for client, flags, environment in (("ruyi", ("--full",), {}), ("ruyi", (), dict(RUYI_MOTION_TOOLS="full")),
+                                           ("other", ("--short",), dict(RUYI_MOTION_TOOLS="full"))):
+            with self.subTest(client=client, full=True):
+                _, listed, _, refused = self.talk(*flags, client=client, **environment)
                 self.assertEqual(listed["tools"], json.loads(json.dumps(list(FULL.values()))))
-                self.assertTrue(contract["isError"])
+                self.assertNotIn("See motion_", refused["content"][0]["text"])
 
 
 if __name__ == "__main__":
