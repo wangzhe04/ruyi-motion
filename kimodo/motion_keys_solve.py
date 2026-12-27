@@ -857,6 +857,17 @@ def unhurried(values, most):
     return held
 
 
+def held_down(track, frames, most):
+    """This track with no more than `most` in these frames, and only slowly more around them, so that it does not go up, down and up again."""
+    return np.minimum(track, -unhurried(np.where(frames, -most, -180.), .5))
+
+
+def calmly(room, t, near):
+    """Tracks between 0 and 1 that are no higher than these and change over so many frames, so that nothing jumps where a choice begins or ends."""
+    room = np.minimum.accumulate(room-t/near)+t/near
+    return ease(np.minimum.accumulate((room+t/near)[::-1])[::-1]-t/near)
+
+
 def yielding(size, limit):
     """Share of a correction that stays within limit, and lets go where its direction becomes ambiguous."""
     return np.minimum(1., limit/np.maximum(size, 1e-9))*ease((np.pi-size)/(np.pi/3))
@@ -1698,10 +1709,17 @@ class Solver:
         if "feet" in self.impulse:
             self.catch(plans)
         self.drop(plans)
-        if not self.based:
-            self.wished = dict(plans)                 # Every change of these legs is held against what the request alone gives.
-            self.follow_feet(plans)
-            self.part_legs(plans)
+        self.flat, self.heels, self.before = dict(plans), {}, None    # The feet before any heel comes up by itself, how far each one does, and the legs without it.
+        for left in range(8, -1, -1):
+            if not self.based:
+                self.wished = dict(plans)                 # Every change of these legs is held against what the request alone gives.
+                self.follow_feet(plans)
+                self.part_legs(plans)
+            self.before = self.before or dict(plans)
+            # The knees are where they stay, so it shows how far the ankles bend. A heel that comes up moves the knees once more.
+            if not left or not self.spare_ankles(plans, left == 1):
+                break
+        self.heels_told()
         for side, (point, turned, swivel, grip, pitch) in plans.items():
             hip, knee, ankle = SIDES[side]["leg"]
             active = (grip > 1e-9) | self.moved if self.based else np.ones(self.n, bool)
@@ -1733,6 +1751,156 @@ class Solver:
                 continue
             bent = active & (pitch > .5)
             self.r[bent, toe] = self.flat_toes(side, pitch)[bent] @ self.r[bent, toe]
+
+    def spare_ankles(self, plans, last):
+        """Lift the heels of feet whose ankles would bend up farther than people can. The joint of the toes stays where it is and the toes stay flat, on the
+        floor as on the way from one place to another. No more than it takes, up and down over some frames, and not where a pose says how far the heel is up.
+
+        A heel takes the knee along. Where that brings the leg into the other one or into a thing, it comes up less, or not at all if less than half would be left.
+        plans are the legs as they are now. Says whether a heel moved, so that they have to be looked at again."""
+        if motion_rules.rule() < 4:
+            return False                                  # Engines up to 2.3 left the heels down, and their takes are checked like that.
+        flat, moved = self.flat, False
+        crowded = self.crowded(plans) if self.heels else {}
+        for side, plan in plans.items():
+            joint, room = side+"-foot", self.free_heel(side, flat[side][3])
+            least, lift, most = self.heels.get(joint, (np.zeros(self.n), np.zeros(self.n), np.full(self.n, 180.)))
+            close = crowded.get(side, room < 0.) & (lift > 0.)
+            for a, b, _ in ranges(lift, 0.):
+                if close[a:b].any():
+                    most = held_down(most, close, .75*lift)
+                    # A little of it leaves the ankle twisted and changes the legs for nothing.
+                    if last or np.minimum(lift, most)[a:b].max() < .5*least[a:b].max():
+                        most[a:b] = 0.
+            more = self.bent_too_far(side, plan, np.flatnonzero(self.can_tip(joint, flat[side]) & (room > 0.)))
+            if not more.any() and not close.any():
+                continue
+            # Never less than it takes in any frame: the most within five frames of it, evened out over as many.
+            least = np.where(more > 0., np.maximum(least, lift+more), least)
+            higher = smooth(np.lib.stride_tricks.sliding_window_view(np.pad(least, 5, mode="edge"), 11).max(axis=1))
+            for end in (0, -1):
+                # The first and the last frame have what they need themselves. So ends that are alike stay alike, and a loop has no seam.
+                higher = least[end]+(higher-least[end])*ease(np.abs(self.t-self.t[end])/LINGER)
+            higher = np.minimum(np.minimum(higher*room, most), np.maximum(0., self.give(side)-flat[side][4]))
+            higher = self.within_reach(side, flat[side], higher)
+            if np.abs(higher-lift).max() > .1:
+                moved, self.heels[joint] = True, (least, higher, most)
+        if moved:
+            plans.update({side: self.on_the_ball(side, plan, self.heels[side+"-foot"][1]) if side+"-foot" in self.heels else plan for side, plan in flat.items()})
+        return moved
+
+    def crowded(self, plans):
+        """Frames in which a leg is in the other one or in a thing, and more so than before a heel came up by what somebody can see."""
+        span, limbs = np.arange(self.n), {side: self.limb_leg(side, self.base_r, self.r[:, 0], self.p) for side in plans}
+        was, now = ({side: self.leg_pieces(side, limbs[side], plan, span) for side, plan in legs.items()} for legs in (self.before, plans))
+        crossed = legs_deep(now["left"][0], now["right"][0]) > legs_deep(was["left"][0], was["right"][0])+SEEN
+        result = {}
+        for side, limb in limbs.items():
+            boxes = self.near_boxes(limb, span)
+            before, after = (self.in_boxes(legs[side][4], boxes).max(axis=2) for legs in (was, now))
+            result[side] = crossed | (after > np.maximum(before+SEEN, motion_readback._TOUCH/self.size)).any(axis=0)
+        return result
+
+    def on_the_ball(self, side, plan, lift):
+        """This foot with its heel so many degrees higher, over the joint of the toes."""
+        point, turned, swivel, grip, pitch = plan
+        toe, raised = self.rest[SIDES[side]["toe"]], turned @ body(0., lift)
+        way = apply(turned, toe)-apply(raised, toe)
+        way[:, 1] += foot_height(turned, pitch)-foot_height(raised, pitch)
+        return point+way, raised, swivel, grip, pitch+lift
+
+    def bent_too_far(self, side, plan, frames):
+        """Degrees by which the heel has to come up farther, 0 in all but these frames. Where a clip bends the ankle as far already it is not the edit that does it."""
+        ankle = SIDES[side]["leg"][2]
+        limb, most = self.limb_leg(side, self.base_r, self.r[:, 0], self.p), np.full(self.n, float(motion_rules.JOINTS["ankle"]["limit"][1]))
+        if self.based:
+            shin, foot = (chain(self.base_r[:, 0], self.base_p, self.base_r, SIDES[side]["leg"][:k], self.rest)[0] for k in (2, 3))
+            most = np.maximum(most, bent_up(apply(inv(foot), apply(shin, self.rest[ankle])))+.5)
+
+        def over(lift, span):
+            mid, short, turned = self.leg_on_the_ball(side, limb, plan, lift, span)
+            return (bent_up(apply(inv(turned), apply(mid, self.rest[ankle]))) > most[span]) & (short <= allowed[span])
+        allowed = np.full(self.n, np.inf)
+        frames = frames[over(np.zeros(len(frames)), frames)]
+        allowed[frames] = np.maximum(self.leg_on_the_ball(side, limb, plan, np.zeros(len(frames)), frames)[1], GIVE)
+        low, high, needed = np.zeros(len(frames)), np.full(len(frames), TOES), np.zeros(self.n)
+        for _ in range(11):
+            half = (low+high)/2
+            much = over(half, frames)
+            low, high = np.where(much, half, low), np.where(much, high, half)
+        needed[frames] = high
+        return needed
+
+    def leg_on_the_ball(self, side, limb, plan, lift, span):
+        """Shin, what the leg lacks to its place, and foot in these frames, with the heel so much higher."""
+        point, turned, swivel, grip, pitch = self.on_the_ball(side, [track[span] for track in plan], lift)
+        _, mid, _, short = limb.at(span).solve(point+foot_height(turned, pitch)[:, None]*[0., 1., 0.], swivel, grip if self.based else 1.)
+        return mid, short, turned
+
+    def within_reach(self, side, plan, lift):
+        """As much of this as a knee that is folded already leaves room for. The heel does not push the hips up."""
+        limb, span = self.limb_leg(side, self.base_r, self.r[:, 0], self.p), np.arange(self.n)
+        lacks = lambda lift: self.leg_on_the_ball(side, limb, plan, lift, span)[1]  # noqa: E731
+        allowed = np.maximum(lacks(np.zeros(self.n)), GIVE)
+        fits, high = lacks(lift) <= allowed, lift
+        low = np.where(fits, lift, 0.)
+        for _ in range(0 if fits.all() else 9):
+            half = (low+high)/2
+            fits = lacks(half) <= allowed
+            low, high = np.where(fits, half, low), np.where(fits, high, half)
+        return held_down(low, low < lift-.05, low)
+
+    def can_tip(self, joint, plan):
+        """Frames in which this foot can go over its ball: not while it stands on the heel with its toes up, not in a flight, and not where it hangs on the
+        body. It stands where a contact or a support holds it, or where it is still on the ground or on what a pose names."""
+        point, _, _, _, pitch = plan
+        low, rows = np.abs(point[:, 1]-self.ground) < FLOOR, [(row["frame"], joint in supports(row)) for row in self.args["poses"]]
+        for (a, one), (b, other) in zip(rows, [*rows[1:], (self.n-1, False)]):
+            low[a:b+1] |= one or other
+        stands = low & (np.linalg.norm(np.gradient(point, axis=0), axis=1)*FPS < .1)
+        for row in self.windows(joint):
+            stands[row["startFrame"]:row["endFrame"]] = True
+        tips = (~stands | (pitch > -.5)) & (self.owned[joint.split("-")[0]] < .5)
+        for a, b in self.flights:
+            tips[a+1:b] = False
+        return tips
+
+    def free_heel(self, side, grip):
+        """1 where this heel may come up by itself, 0 where a pose says how far it is up: there, and on to the next pose of this foot if that one says it
+        too or there is none. As with a knee."""
+        room, rows = np.ones(self.n), []
+        for i, row in enumerate(self.args["poses"]):
+            if side+"Foot" in row:
+                rows.append((row["frame"], "pitchDegrees" in row[side+"Foot"]))
+            elif i in self.sourced and self.covers(i, SIDES[side]["leg"][0]):
+                rows.append((row["frame"], True))             # An approved frame brings its ankles along.
+            elif i in self.presets:
+                rows.append((row["frame"], False))
+        for (a, one), (b, other) in zip(rows, [*rows[1:], (self.n-1, True)]):
+            if one:
+                room[a:b+1 if other else a+1] = 0.
+        for journey in self.gaits:
+            room[journey["startFrame"]:journey["endFrame"]+1] = 0.       # Planned steps roll their feet themselves.
+        if self.based:
+            room[~((grip > 1e-9) | self.moved)] = 0.                     # What the edit does not touch stays as it is.
+        return calmly(room, self.t, LINGER)
+
+    def heels_told(self):
+        """What the report has to know: how far each heel came up, and how that moved the place under its ankle. What stands is the ball then."""
+        for joint, (_, lift, _) in self.heels.items():
+            side = joint.split("-")[0]
+            point, turned, _, _, pitch = self.flat[side]
+            ball = point+foot_height(turned, pitch)[:, None]*[0., 1., 0.]+apply(turned, self.rest[SIDES[side]["toe"]])
+            for row in self.windows(joint):
+                span = np.zeros(self.n, bool)
+                span[row["startFrame"]:row["endFrame"]] = True
+                if not (up := span & (lift > .05)).any():
+                    continue
+                if "stands" not in row:
+                    row["pivot"], row["stands"], row["heel"] = "ball", ball, np.zeros(self.n, bool)
+                else:
+                    row["stands"], row["heel"] = np.where(up[:, None], ball, row["stands"]), row["heel"] & ~up
+            self.heels[joint] = lift, self.on_the_ball(side, self.flat[side], lift)[0]-point
 
     def hanging(self, side, ankle, turned, grip):
         """How much too far the toes point down on a clip, in radians. Their tip may be as low as in the clip or as low as flat toes at the ball of this foot,
@@ -1825,8 +1993,7 @@ class Solver:
                   *(f for flight in self.flights for f in flight), *np.flatnonzero(slow)]] = 0.
             for row in (*self.windows(side+"-foot"), *self.gaits):
                 room[row["startFrame"]:row["endFrame"]+1] = 0.
-        room = np.minimum.accumulate(room-self.t/near)+self.t/near
-        return ease(np.minimum.accumulate((room+self.t/near)[::-1])[::-1]-self.t/near)
+        return calmly(room, self.t, near)
 
     def follow_feet(self, plans):
         """A foot cannot turn far about its shin. Where a key turns it out and says nothing about the knee, the knee goes along."""
@@ -1987,7 +2154,8 @@ class Solver:
 
         What a key or a contact names stays. Legs that cross there are left to the report.
         """
-        room = {side: (self.own_choice(side), self.own_choice(side, plans[side][0])) for side in plans}
+        # Whether a foot stands is seen before its heel comes up, for that moves the place under the ankle.
+        room = {side: (self.own_choice(side), self.own_choice(side, self.flat[side][0])) for side in plans}
         # The report asks for the same legs again. The answer depends on nothing but this, so it is looked up.
         known = hashlib.sha256(json.dumps([self.args.get("obstacles"), list(self.objects), self.size, self.ground,
                                            [(g["startFrame"], g["endFrame"]) for g in self.gaits],
@@ -1998,7 +2166,7 @@ class Solver:
         found = PARTED.get(known.digest())
         if found is None:
             found = self.parted(dict(plans), room)
-            while len(PARTED) > 8:                   # Partners are solved in turns.
+            while len(PARTED) > 24:                  # Partners are solved in turns, and legs again when a heel comes up.
                 del PARTED[next(iter(PARTED))]
             PARTED[known.digest()] = found
         plans.update(found)
@@ -3232,7 +3400,7 @@ def trace(args, base, n, sourced, tracks, detours=()):
     unless the report claims that an arm took a detour."""
     solver = Solver(args, base, n, sourced, tracks, detours)
     _, p = solver.run()
-    return dict(contacts=solver.contacts(), clamps=solver.clamps, surfaced=solver.surfaced, lowered=solver.lowered, stepped=solver.stepped, gaze=solver.gaze, path=p, late=solver.arrival, life=solver.life.moved,
+    return dict(contacts=solver.contacts(), clamps=solver.clamps, heels=solver.heels, surfaced=solver.surfaced, lowered=solver.lowered, stepped=solver.stepped, gaze=solver.gaze, path=p, late=solver.arrival, life=solver.life.moved,
                 yaw=solver.yaw, lean=solver.lean, share=solver.share, rolls=solver.rolls, shuffles=solver.shuffles, pushed=solver.pushed,
                 pulled=solver.pulled, moved=solver.moved if solver.based else np.ones(n, bool), detours=solver.confirmed,
                 base=(solver.base_r, solver.base_p) if solver.based else None)
@@ -3296,6 +3464,9 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
             goal = world(row[key].get("space", "world"), row[key]["position"], [frame])[0]
             # A held foot with a raised heel is asked for by the place where it stands.
             goal = next((at[frame] for a, b, at in (trace["rolls"].get(joint, ()) if trace else ()) if a <= frame < b and frame in at), goal)
+            # And one whose heel the engine lifted by where its toes stand.
+            heel, way = (track[frame] for track in (trace["heels"].get(joint, ()) if trace else ()) or ([0.]*n, np.zeros((n, 3))))
+            goal = goal+way
             # A body that tips over takes the feet and palms of its own space along.
             leans = trace is not None and row[key].get("space") in ("pelvis", "chest") and trace["share"][frame] > 0
             if leans and key.endswith("Foot"):
@@ -3309,6 +3480,8 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
                              passed=error <= TARGET))
             if (moved := round(float(np.linalg.norm(out))*size, 3)) > 0:
                 rows[-1]["movedToSkinMetres"] = moved
+            if heel > .5:
+                rows[-1]["heelRaisedDegrees"] = round(float(heel), 1)
             if (moved := round(float(np.linalg.norm(push))*size, 3)) > 0:
                 rows[-1]["pushedMetres"] = moved
             if (moved := round(float(np.linalg.norm(swung))*size, 3)) > .004:
@@ -3709,6 +3882,13 @@ def report(args, values, sk, trace):
                              "Let it step earlier, shorten the step or lower the pelvis key.")
                          + "".join(f" At the take-off at frame {row['startFrame']} it is still {lowered[row['startFrame']]:.2f} m lower, so hands reach less high in that flight."
                                    for row in [row for row in args.get("ballistic", ()) if lowered[row["startFrame"]] > .01][:2])))
+    heels = [(joint.split("-")[0], up[peak], peak, a, b) for joint, (up, _) in trace["heels"].items() for a, b, peak in sorted(ranges(up, 1.), key=lambda row: -up[row[2]])[:1] if up[peak] > 5.]
+    if heels:
+        # At a frame where the leg is folded there is no room for more, and then the report on the joints names the ankle.
+        side, most, peak, a, b = heels[0]
+        other = "".join(f", the {row[0]} one by {row[1]:.0f} at frame {row[2]}" for row in heels[1:])
+        warnings.append((-.01, f"The {side} heel comes up by {most:.0f} degrees at frame {peak} (frames {a} to {b-1}){other}, and the toes keep their place. Without that the ankle would bend up "
+                         f"farther than the {motion_rules.JOINTS['ankle']['limit'][1]} degrees that people reach. Write pitchDegrees in the poses of a foot to decide it yourself (0 is flat), or raise the pelvis."))
     stepped = trace["stepped"]*size
     if stepped.max(initial=0.) > EASY*size:
         peak = int(stepped.argmax())

@@ -147,7 +147,7 @@ class GeometryTests(KeyTests):
         result, _, tracks = self.author(
             frames=50,
             poses=[{"frame": 0, "leftHand": {"position": [.35, 1.15, .4]}},
-                   {"frame": 45, "pelvis": {"position": [.12, .78, .08], "yawDegrees": 25},
+                   {"frame": 45, "pelvis": {"position": [.12, .86, .08], "yawDegrees": 25},             # Low, but the ankles can do it with the heels down.
                     "spine": {"leanDegrees": 15}}],
             contacts=[dict(joint=j, startFrame=0, endFrame=50) for j in ("left-hand", "left-foot", "right-foot")],
             layers=dict(breath={}, settle=True))
@@ -1212,6 +1212,156 @@ class GeometryTests(KeyTests):
         self.assertAlmostEqual(heel(tracks)[-1, 1], 0., delta=.002)
         stepped = self.heels(0, 50, swap=lambda v: (-.1, 0, .004*v))[2]
         self.assertGreater(np.ptp(stepped["posed_joints"][:, toe], axis=0).max(), .05)
+
+    def crouched(self, down, ahead=0., *, foot=None, low=None, **more):
+        """Up, down and up again on two feet that stay. foot is what every pose writes of them besides their place, low what the low one adds."""
+        feet = lambda extra: {side+"Foot": dict(position=[x, 0, 0], **extra) for side, x in (("left", .1), ("right", -.1))}  # noqa: E731
+        poses = [dict(frame=f, support=["left-foot", "right-foot"], pelvis=dict(position=[0, .93-d, a]), **feet(dict(foot or {}, **extra)))
+                 for f, d, a, extra in ((0, 0., 0., {}), (25, down, ahead, low or {}), (49, 0., 0., {}))]
+        return {**dict(frames=50, layers=dict(alive=0), poses=poses), **more}
+
+    def crouch(self, *how, **more):
+        return self.author(**self.crouched(*how, **more))
+
+    def ankles(self, tracks, side="left"):
+        _, knee, ankle = LEG[side]
+        shin = tracks["posed_joints"][:, ankle]-tracks["posed_joints"][:, knee]
+        return solver.bent_up(solver.apply(solver.inv(tracks["global_rot_mats"][:, ankle].astype(float)), shin))
+
+    def soles(self, tracks, side="left"):
+        """Degrees that the sole is tipped (+ has the heel up), the joint of the toes, their tip, and degrees that the toes are tipped."""
+        ankle, toe = LEG[side][2], solver.SIDES[side]["toe"]
+        tipped = lambda joint: np.degrees(np.arcsin(np.clip(-tracks["global_rot_mats"][:, joint, 1, 2], -1., 1.)))  # noqa: E731
+        ball = tracks["posed_joints"][:, toe]
+        return tipped(ankle), ball, ball+solver.apply(tracks["global_rot_mats"][:, toe], solver.TOE), tipped(toe)
+
+    def test_a_heel_comes_up_before_the_ankle_bends_too_far(self):
+        """Hips 30 cm lower bent the ankles by 60 degrees, 45 lower and 10 ahead by 88, and both takes passed."""
+        for down, ahead in ((.30, 0.), (.45, .10)):
+            with self.subTest(down=down, ahead=ahead):
+                result, _, tracks = self.crouch(down, ahead)
+                keys = result["keys"]
+                self.assertTrue(keys["passed"], keys)
+                for side in ("left", "right"):
+                    bend, (heel, ball, tip, toes) = self.ankles(tracks, side), self.soles(tracks, side)
+                    self.assertLess(bend.max(), 45.6)
+                    self.assertGreater(bend.max(), 40.)                                        # Only as much as it takes.
+                    self.assertGreater(heel[25], 15.)
+                    np.testing.assert_allclose(ball, np.tile(ball[0], (50, 1)), atol=.0015)    # What stands is the ball, and the toes lie flat.
+                    np.testing.assert_allclose(tip, np.tile(tip[0], (50, 1)), atol=.0015)
+                    np.testing.assert_allclose(toes, 0., atol=.5)
+                    # Up and down without a jerk, and the foot lies flat before and after.
+                    self.assertLess(np.abs(np.diff(heel, n=2)).max(), 3.)
+                    self.assertGreater(heel.min(), -.1)
+                    np.testing.assert_allclose(heel[[0, 49]], 0., atol=.01)
+                # At its limit for a second it is a strain, but nobody has to repair it.
+                self.assertEqual([row["severity"] for row in keys["interaction"]["worst"] if row["kind"] == "joint_ankle" and row["severity"] != "note"], [])
+                self.assertTrue([text for text in keys["warnings"] if "heel comes up" in text], keys["warnings"])
+                self.assertEqual({row.get("pivot") for row in keys["contacts"]}, {"ball"})
+                for row in keys["targets"]:
+                    self.assertEqual("heelRaisedDegrees" in row, row["frame"] == 25)
+
+    def test_a_heel_leaves_a_folded_leg_its_place(self):
+        """Hips so low that the knees are folded: a heel that comes up all the way would push the hips up. It comes up as far as there is room, and does not
+        go up and down on the way."""
+        result, _, tracks = self.crouch(.55, .05)
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+        heel, ball, _, _ = self.soles(tracks)
+        self.assertGreater(heel[25], 8.)
+        self.assertLess(heel.max()-heel[25], 8.)
+        np.testing.assert_allclose(ball, np.tile(ball[0], (50, 1)), atol=.006)
+        self.assertEqual(result["keys"]["interaction"]["worst"][0]["kind"], "joint_ankle")        # And the ankle is told.
+
+    def test_a_foot_that_a_contact_holds_stands_on_its_ball_then(self):
+        held = [dict(joint=side+"-foot", startFrame=0, endFrame=50) for side in ("left", "right")]
+        result, _, tracks = self.crouch(.40, contacts=held)
+        self.assertTrue(result["keys"]["passed"], result["keys"])
+        self.assertLess(self.ankles(tracks).max(), 45.6)
+        for row in result["keys"]["contacts"]:
+            self.assertEqual((row["pivot"], row["declared"]), ("ball", "contact"))
+            self.assertLess(row["maxDriftMetres"], .002)
+        # On a board that goes up and ahead with the feet on it.
+        board = dict(name="board", keys=[dict(frame=0, position=[0, 0, 0]), dict(frame=49, position=[0, .1, .3])])
+        poses = [dict(frame=f, support=["left-foot@board", "right-foot@board"], pelvis=dict(position=[0, h, z]),
+                      **{side+"Foot": dict(space="board", position=[x, 0, 0]) for side, x in (("left", .1), ("right", -.1))}) for f, h, z in ((0, .93, 0), (25, .60, .15), (49, 1.03, .3))]
+        result, _, tracks = self.author(frames=50, layers=dict(alive=0), objects=[board], poses=poses)
+        self.assertTrue(result["keys"]["passed"], result["keys"])
+        self.assertLess(self.ankles(tracks).max(), 45.6)
+        self.assertGreater(self.soles(tracks)[0][25], 10.)
+
+    def test_a_heel_does_not_push_the_knee_into_a_thing(self):
+        """A bar just over the shins. The heel that comes up all the way took the knees 3 cm into it, and the take failed for that."""
+        for low, near, least in ((.16, .53, 20.), (.19, .44, 0.)):
+            bar = dict(name="bar", boxMin=[-.6, low, near], boxMax=[.6, low+.06, near+.2])
+            result, _, tracks = self.crouch(.45, .10, obstacles=[bar])
+            self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+            self.assertEqual(result["keys"]["clearance"], [])
+            self.assertGreaterEqual(self.soles(tracks)[0].max(), least-.1)
+            self.assertIn("joint_ankle", [row["kind"] for row in result["keys"]["interaction"]["worst"]])
+
+    def test_a_foot_on_its_way_points_its_toes_as_well(self):
+        """Lifted behind the body flat as it stood, the foot bent its ankle by 86 degrees. The toes keep the way that they had."""
+        way = lambda **extra: dict(frames=46, layers=dict(alive=0), poses=[  # noqa: E731
+            dict(frame=0, support=["left-foot", "right-foot"], pelvis=dict(position=[0, .97, 0]), leftFoot=dict(position=[.1, 0, 0]), rightFoot=dict(position=[-.1, 0, 0])),
+            dict(frame=22, support=["left-foot"], pelvis=dict(position=[0, .97, 0]), rightFoot=dict(position=[-.1, .45, -.30], **extra)),
+            dict(frame=45, support=["left-foot", "right-foot"], pelvis=dict(position=[0, .97, 0]), rightFoot=dict(position=[-.1, 0, 0]))])
+        flat = self.author(**way(pitchDegrees=0))
+        self.assertGreater(self.ankles(flat[2], "right").max(), 70.)
+        result, _, tracks = self.author(**way())
+        self.assertTrue(result["keys"]["passed"], result["keys"])
+        self.assertLess(self.ankles(tracks, "right").max(), 45.6)
+        np.testing.assert_allclose(self.soles(tracks, "right")[1], self.soles(flat[2], "right")[1], atol=.004)
+        np.testing.assert_allclose(self.soles(tracks)[0], 0., atol=.01)                         # The other foot stands.
+        self.assertLess(np.abs(np.diff(self.soles(tracks, "right")[0], n=2)).max(), 6.5)
+
+    def test_an_ankle_within_its_limit_lets_the_heel_down(self):
+        result, _, tracks = self.crouch(.12)
+        self.assertGreater(self.ankles(tracks).max(), 25.)
+        np.testing.assert_allclose(self.soles(tracks)[0], 0., atol=.01)
+        self.assertFalse([text for text in result["keys"]["warnings"] if "heel comes up" in text])
+        self.assertNotIn("heelRaisedDegrees", str(result["keys"]["targets"]))
+
+    def test_a_heel_that_a_pose_writes_down_stays_down_and_the_ankle_is_told(self):
+        for foot in (dict(pitchDegrees=0), dict(pitchDegrees=0., yawDegrees=4)):
+            result, _, tracks = self.crouch(.45, .10, foot=foot)
+            np.testing.assert_allclose(self.soles(tracks)[0], 0., atol=.01)
+            self.assertGreater(self.ankles(tracks).max(), 80.)
+            told = result["keys"]["interaction"]["worst"][0]
+            self.assertEqual((told["kind"], told["severity"]), ("joint_ankle", "error"))
+            self.assertIn("bent up", told["text"])
+            self.assertIn("Raise the", told["fix"])
+        # Written in the low pose alone: flat there, and free to give way towards the others.
+        _, _, tracks = self.crouch(.45, .10, low=dict(pitchDegrees=0))
+        heel = self.soles(tracks)[0]
+        self.assertLess(abs(heel[25]), .1)
+        self.assertLess(np.abs(np.diff(heel, n=2)).max(), 6.)
+        # A written height of the heel is kept as well.
+        _, _, tracks = self.crouch(.45, .10, foot=dict(pitchDegrees=20))
+        np.testing.assert_allclose(self.soles(tracks)[0], 20., atol=.2)
+
+    def test_a_heel_comes_up_on_a_clip_only_where_the_edit_bends_the_ankle(self):
+        _, clip, _ = self.author(frames=90, layers=dict(alive=0), poses=[dict(frame=0), dict(frame=89)])
+        np.savez(self.home/"inbox/stands.npz", local_rot_mats=clip["local_rot_mats"], root_positions=clip["root_positions"])
+        x, y, z = clip["root_positions"][45].tolist()
+        result, data, tracks = self.author(base=dict(source="inbox/stands.npz"), layers=dict(alive=0), poses=[dict(frame=45, pelvis=dict(position=[x, y-.42, z]))])
+        for side in ("left", "right"):
+            self.assertLess(self.ankles(tracks, side).max(), 46.)
+            heel, ball, tip, _ = self.soles(tracks, side)
+            self.assertGreater(heel[45], 10.)
+            np.testing.assert_allclose(ball, np.tile(ball[0], (90, 1)), atol=.003)
+            self.assertLess(np.abs(np.diff(heel, n=2)).max(), 4.)
+        changed = np.flatnonzero(np.abs(data["local_rot_mats"]-clip["local_rot_mats"]).max(axis=(1, 2, 3)) > 0)
+        self.assertGreater(changed.min(), 20)
+        self.assertLess(changed.max(), 70)
+
+    def test_a_take_of_2_3_with_a_twisted_ankle_is_still_right(self):
+        """It is built again by the rules of its time, and those left the heel down."""
+        args = self.crouched(.45, .10)
+        with motion_rules.by(3):
+            old, data, tracks = self.author(**args)
+        self.assertGreater(self.ankles(tracks).max(), 80.)
+        self.assertEqual(old["keys"]["rules"], 3)
+        self.assertEqual(motion_keys.verify(data, args, old)["passed"], old["keys"]["passed"])
 
     def test_a_heel_rises_before_and_after_planned_steps(self):
         toe, flat = solver.SIDES["right"]["toe"], lambda z, v=0: {"position": [-.1, 0, z], "yawDegrees": 0, "pitchDegrees": v}  # noqa: E731
