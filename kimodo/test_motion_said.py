@@ -130,6 +130,7 @@ SAMPLES = [
     S("right-foot goes right through 'door' at frame 4 (frames 3 to 9): it is 0.20 m past the side where it went in. The way back is 0.20 left. Move its target to this side, or add a pose that goes around.", "thing_through", .2, "m",
       part="right-foot", object="door"),
     S("left-hand is 0.05 m inside 'table' at frame 4 (frames 3 to 9). The shortest way out is 0.05 up. Raise or move its target, or add a pose that goes around.", "thing_inside", .05, "m", part="left-hand", object="table"),
+    S("left-hand is 0.05 m inside 'driver's seat' at frame 4 (frames 3 to 9). The shortest way out is 0.05 up. Raise or move its target, or add a pose that goes around.", "thing_inside", .05, "m", part="left-hand", object="driver's seat"),
     S("torso is 0.05 m inside 'seat' (frames 3 to 9), and no pose says that it carries the body. If the person sits or lies on it, write \"support\": [\"pelvis@seat\"] in those poses and keep the height: a seat may give way. Do not "
       "raise the body or bend the back for it.", "thing_inside", .05, "m", part="torso", object="seat"),
     S("The left thigh is 0.04 m inside the right shin at frame 12 (frames 10 to 14), measured on the skin. Place the feet farther apart, let the moving foot go around the other leg with one more pose, or turn a knee out with "
@@ -171,6 +172,8 @@ SAMPLES = [
       "thing that is held at its side is fine: give it a box in obstacles.", "taken_from_afar", .12, "m", part="left-hand", object="cup"),
     S("'sword' lies 40 degrees askew in the rightHand from frame 30 on. In the pose that takes it give the hand space 'sword' and thumb = its points, or the opposite for a reversed grip.", "askew_in_hand", 40, "degrees",
       part="right-hand", object="sword"),
+    S("\"driver's cup\" lies 40 degrees askew in the rightHand from frame 30 on. In the pose that takes it give the hand space \"driver's cup\" and thumb = its points, or the opposite for a reversed grip.", "askew_in_hand", 40, "degrees",
+      part="right-hand", object="driver's cup"),
     S("'sword' lies the other way round in the rightHand from frame 30 on: its tip leaves the fist at the little finger, so thumb points its other end. That is right for a reversed grip. If it is not meant, turn 'sword' around where it "
       "is taken, or take it with space 'sword' and thumb = its points.", "other_way_round", part="right-hand", object="sword"),
     S("'ball' jumps when it is let go: its hold ends at frame 30 and its next key is at frame 31, 0.40 m away. Give that key a later frame, or a position nearer to where the leftHand lets it go, [0.0, 1.0, 0.0].", "jumps_when_let_go", .4,

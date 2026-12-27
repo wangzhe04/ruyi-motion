@@ -36,9 +36,9 @@ def part(name):
 
 def _rule(code, pattern, unit=None):
     """The beginning of a sentence. In a pattern: # is a number, %v how much, %l the limit, %n(name) a number with that name, %p the part of the body, %q the
-    other part, %h the hand that holds, %t a part or a thing, %o a thing as repr writes it, %u a thing without quotes, %w the person, %x the other person."""
+    other part, %h the hand that holds, %t a part or a thing, %o a thing in quotes, which may have one in its name, %u a thing without quotes, %w the person, %x the other person."""
     name = r"[a-z][a-z0-9_]*"
-    for short, long in (("%o", "(?:'(?P<o>[^']+)'|\"(?P<O>[^\"]+)\")"), ("%u", "(?P<o>.+?)"), ("%t", r"(?P<t>[\w.-]+(?: \w+)*?)"), ("%w", f"(?P<w>{name})"), ("%x", f"(?P<x>{name})"), ("%p", f"(?P<p>{_PART})"),
+    for short, long in (("%o", "(?:'(?P<o>.+?)'|\"(?P<O>.+?)\")"), ("%u", "(?P<o>.+?)"), ("%t", r"(?P<t>[\w.-]+(?: \w+)*?)"), ("%w", f"(?P<w>{name})"), ("%x", f"(?P<x>{name})"), ("%p", f"(?P<p>{_PART})"),
                         ("%q", f"(?P<q>{_PART})"), ("%h", f"(?P<h>{_PART})"), ("%v", "(?P<v>#)"), ("%l", "(?P<l>#)")):
         pattern = pattern.replace(short, long)
     return code, re.compile(re.sub(r"%n\((\w+)\)", r"(?P<n_\1>#)", pattern).replace("#", _N)), unit
