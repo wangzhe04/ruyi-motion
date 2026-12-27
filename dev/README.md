@@ -28,6 +28,7 @@ Run scripts with `-B` so that no `__pycache__` appears beside an engine.
 | `checks/film-bitwise/same.py` | compares two such files | `python same.py a.pt b.pt` | numpy, torch |
 | `film-studies/given.py` | a camera given for every frame in the solver's five numbers | `python -I -B given.py <engine>` | engine Python |
 | `film-studies/habits.py` | how well the size of a second person is found if the reader has habits of its own | `python ../dev/film-studies/habits.py [seed]` in `kimodo` | engine Python; a minute, no fit |
+| `film-studies/habits_fit.py` | the same with real fits of both people: how far the distance is off, and what the report says about it | `python ../dev/film-studies/habits_fit.py <empty folder> [first pair] [one after the last]` in `kimodo` | engine Python; two to six minutes a pair |
 | `film-studies/handles.py` | small facts about the code | `python -I -B handles.py <engine>` | engine Python |
 | `film-studies/legs.py` | what the pose reader says about legs outside the picture | `python -I -B legs.py <engine> <picture folder>` | engine Python, its pose models |
 | `film-studies/lens_fix.py` | the half turn of `lens.json` and two ways out | `python -I -B lens_fix.py <engine>` | engine Python |
