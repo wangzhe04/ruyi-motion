@@ -31,7 +31,7 @@ if "motion_keyframe" in SUBMIT and all(Path(__file__).with_name(name).is_file() 
     SUBMIT += ("motion_fit",)
 ASSETS = ()
 if all(Path(__file__).with_name("motion_asset" + suffix + ".py").is_file()
-       for suffix in ("", "_blender", "_rig", "_access", "_gltf", "_ue", "_unreal")):
+       for suffix in ("", "_blender", "_rig", "_mend", "_told", "_access", "_gltf", "_ue", "_unreal")):
     from motion_asset import OPERATIONS as ASSETS
     SUBMIT += ASSETS
 INPUTS = {".wav", ".json", ".npz", ".bvh", ".csv", ".webm", ".mp4", ".mov", ".mkv", ".fbx", ".gltf", ".glb", ".blend", ".bin"}
@@ -211,7 +211,7 @@ def capabilities():
                                   kits=kits(), drivenParts="motion_fit" in SUBMIT, fit="motion_fit" in SUBMIT, continues="motion_keyframe" in SUBMIT,
                                   follow="motion_follow" in SUBMIT, assetImport=bool(ASSETS),
                                   assetFormats=["fbx-binary", "blend", "glb", "gltf", "bvh", "ruyi.asset.v1"] if ASSETS else [],
-                                  ueSequenceRead="local-grant" if ASSETS else False,
+                                  ueSequenceRead="local-grant" if ASSETS else False, cameIn=bool(ASSETS), credits=True,
                                   viewFile="ruyi.motion.view.v1" if view else False, viewOnly=view, glb=view, glbClips=view, takesTogether=view,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
@@ -230,7 +230,7 @@ def sha256(path):
 
 
 def sources(args):
-    names = [args[key] for key in ("source", "previous", "cameraPath", "constraintFile") if key in args]
+    names = [args[key] for key in ("source", "previous", "cameraPath", "constraintFile", "restSource") if key in args]
     names.extend(args.get("buffers", []))
     names.extend(args.get("others", []))
     names.extend(args.get("motions", []))
@@ -447,6 +447,20 @@ def checked_status(job, status, *, masters=False):
             failure.update(scope="masters", error="No complete set of verified motion masters for this job.")
         return failure
     return status
+
+
+def credited(job, manifest, rows):
+    """Write down whose work this is, once: in the receipt, and as a file beside what was made, in the folder of the job and in the one of its film. The word metadata is
+    one that every host knows."""
+    import motion_credits
+    home = job.parent.parent
+    folders = [folder for folder in (job, home/"motions"/job.name) if any(item["path"].startswith(folder.relative_to(home).as_posix()+"/") for item in manifest["artifacts"])]
+    motion_credits.write(folders, rows)
+    for folder in folders:
+        relative = (folder/motion_credits.FILE).relative_to(home).as_posix()
+        manifest["artifacts"].append(dict(path=relative, type="metadata", role="metadata", **fingerprint(job, relative)))
+    manifest["credits"] = rows
+    return manifest
 
 
 def seam_evidence(data, sk, seams, *, ground=None):

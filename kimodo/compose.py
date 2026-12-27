@@ -17,6 +17,7 @@ from kimodo.skeleton.registry import build_skeleton
 
 from engine import arrays, timed
 import motion_child
+import motion_credits
 import motion_origin
 from plugin import read, save, source
 
@@ -424,6 +425,8 @@ def export(job, motion, sk, report, progress, *, unreal, blender):
         if "ue_root_xy_yaw" in motion and report["rootMotion"] == "travel":
             x, y, turn = motion["ue_root_xy_yaw"][-1].tolist()
             report["ueRoot"] = dict(deltaXYMetres=[x, y], yawRadians=turn, frames=report["frames"])
+        if owed := motion_credits.now():
+            report["credits"] = owed
         save(job / "edit.json", report)
         if unreal:
             progress("preparing UE animation")

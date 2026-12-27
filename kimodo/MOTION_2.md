@@ -1576,6 +1576,16 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `fingers_unmapped` | 没对上的手指用放松的姿势 | – |
 | `toes_unknown` | 没认出脚趾（`part` 是哪只脚） | `part` |
 | `rest_pose_lies` | 静止姿势不是站着的，多半是朝上的轴不对 | – |
+| `rest_pose_replaced` | 静止姿势站不起来，改从另一帧量起（`value` 是第几帧） | `value` |
+| `soles_levelled` | 已调整脚底倾角（`value` 是度数） | `value` (degrees) |
+| `soles_unsure` | 静止姿势两腿岔开，看不出脚是不是跟着斜 | `value` (degrees) |
+| `spine_bone_turned` | 脊柱有一节和上下两节拧反了，已由上下两节分担 | `value` (degrees), `object` |
+| `trunk_bones_apart` | 躯干有两节互相拧反，不知道错的是哪一节 | `value` (degrees), `object` |
+| `hand_turned_back` | 文件里手绕前臂转得比人能转的还多，已转回来 | `value` (degrees), `part` |
+| `foot_not_held` | 锁脚后仍有漂移 | `value` (m) |
+| `foot_hold_limited` | 为避免腿部跳动，已减弱锁脚 | – |
+| `floor_height_unsure` | 站姿高于估计地面，请核对高度 | `value` (m) |
+| `floor_contact_adjusted` | 已调整身体或手的触地姿势 | – |
 | `leg_length_unusual` | 腿长不寻常，检查单位 | – |
 | `virtual_bones_left_out` | 虚拟骨骼没有带上 | – |
 | `rate_scale_left_out` | 没有应用 UE 的 Rate Scale | – |

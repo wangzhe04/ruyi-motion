@@ -144,9 +144,13 @@ class EditorTests(unittest.TestCase):
             (self.root / "Content/RuyiMotion" / ("Ruyi_" + self.job.name + ".uasset")).unlink(missing_ok=True)
             editor.journal_file(self.job.name).unlink(missing_ok=True)
             args = dict(project="game", source=self.source, expectedRevision=editor.inspect_project("game")["revision"])
-            with patch.object(editor, "invoke", side_effect=invoke), \
+            # Whose work it is stands beside the asset in the project, if somebody has to be named.
+            with patch.object(editor, "invoke", side_effect=invoke), patch("motion_credits._now", [dict(author="A")] if measured else []), \
                     patch.object(editor, "prepare", side_effect=lambda tmp, request, *_: request.update(frames=4, samples=[0, 3])):
                 report = editor.deliver(self.job, args, lambda _: None)
+            beside = self.root / "Content/RuyiMotion" / ("Ruyi_" + self.job.name + ".CREDITS.txt")
+            self.assertEqual(beside.is_file(), bool(measured))
+            beside.unlink(missing_ok=True)
             if measured:
                 self.assertEqual([(r["joint"], r.get("passed"), r["maxErrorMetres"]) for r in report["hands"]],
                                  [("left-hand", True, .0004), ("right-hand", False, .036), ("right-hand", None, .05)])
@@ -262,6 +266,17 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(recovery["verifyOnlyId"], self.job.name)
         self.assertEqual(recovery["expectedRevision"], state["revision"])
         return recovery
+
+    def test_an_interrupted_delivery_keeps_the_credit_and_a_retry_does_not_replace_it(self):
+        path = self.asset.with_suffix(".CREDITS.txt")
+        with patch("motion_credits._now", [dict(author="A")]):
+            self.interrupted()
+            self.assertTrue(path.is_file())
+            before = path.read_bytes()
+            editor._publish_credits(self.asset.parent, self.asset.stem)
+        with patch("motion_credits._now", [dict(author="B")]), self.assertRaisesRegex(ValueError, "already exists"):
+            editor._publish_credits(self.asset.parent, self.asset.stem)
+        self.assertEqual(before, path.read_bytes())
 
     def test_persistent_verify_only_after_interruption(self):
         args = self.interrupted()
