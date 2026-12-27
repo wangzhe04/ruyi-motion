@@ -5,6 +5,7 @@ import re
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+import motion_asset_mend as mend
 import motion_editor_fingers as fingers
 import motion_editor_rig as rig
 
@@ -51,6 +52,12 @@ def _named(names):
 def _mannequin(names):
     """Bones of Manny, Quinn and MetaHuman, the skeletons that unreal_import.py writes. What it corrects is undone here."""
     return {"spine_05", "neck_02", "clavicle_l", "clavicle_r", "ball_l", "ball_r"} <= {re.split(r"[:|]", n)[-1].lower() for n in names}
+
+
+def _own(names):
+    """Bones of the engine's own skeleton, as its FBX, GLB and Blender files have them."""
+    from compose import skeleton
+    return set(skeleton(77).bone_order_names) <= {re.split(r"[:|]", n)[-1] for n in names}
 
 
 def _trunk(names, parents, mapped):
@@ -110,38 +117,27 @@ def _basis(xyz, idx, facing):
     return np.column_stack((np.cross(UP, z), UP, z)), float(leg)
 
 
-def _standing(names, rest, idx, args):
-    """A rest pose has its head above the hips and its feet below. If not, a BVH was most likely read with another axis up.
-
-    Raises for a BVH and says which axes fit. Returns a warning for other files."""
-    hips, head = rest[idx["hips"]], rest[idx["head"]]
-    feet = np.mean([rest[idx[side+"foot"]] for side in rig.SIDES], axis=0)
-    leg = np.mean([sum(np.linalg.norm(rest[idx[side+a]]-rest[idx[side+b]]) for a, b in SEGMENTS[2:]) for side in rig.SIDES])
-
-    def stands(up):
-        return (head-hips) @ up > .5*np.linalg.norm(head-hips) and (hips-feet) @ up > .5*leg
-    if leg < 1e-6 or stands(UP):
-        return
+def _check_bvh(data, idx, args):
+    """Only suggest another up axis if the sampled motion stands that way."""
     if not str(args.get("source", "")).lower().endswith(".bvh"):
-        return "The rest pose does not stand: its head is not above its hips or its feet are not below. Check the up axis of the file."
-    from compose import skeleton
-    if set(skeleton(77).bone_order_names) <= {re.split(r"[:|]", n)[-1] for n in names}:
+        return
+    if _own(data["names"]):
         raise ValueError("This is a BVH of the engine's own SOMA skeleton. Give it to kimodo_convert, which keeps every joint as it is.")
-    # Rows are the axes of the file in the scene, as Blender turns them.
+    poses = np.asarray(data.get("poses", data.get("frames", [])), float)
+    if not len(poses) or args.get("restSource"):
+        return
     up = args.get("bvhUp", "Y")
     axes = {"X": np.eye(3)[0], "Y": np.eye(3)[1], "Z": np.eye(3)[2]}
     axes.update({"-"+k: -v for k, v in tuple(axes.items())})
     y, z = axes[args.get("bvhForward", "-Z" if up == "Y" else "Y")], axes[up]
     file = np.stack((np.cross(y, z), y, z))
     other = "Z" if up == "Y" else "Y"
-    if stands(file @ axes[other]):
-        across = rest[idx["leftupperarm"]]-rest[idx["rightupperarm"]]
-        front = max((k for k in axes if k[-1] != other), key=lambda k: np.cross(across, file @ axes[other]) @ (file @ axes[k]))
-        back = front[1:] if front[0] == "-" else "-"+front
-        raise ValueError(f"With {up} up this body lies on the ground: its head is not above its hips or its feet are not below. "
-                         f"With bvhUp={other} and bvhForward={back} it stands. Give both to motion_asset_inspect and motion_asset_import.")
-    raise ValueError(f"With {up} up this body does not stand at rest: its head is not above its hips or its feet are not below, and "
-                     f"bvhUp={other} does not help. Export the clip with a standing T or A pose at rest.")
+    vertical = file @ axes[other]
+    frame = mend.standing(poses[..., :3] @ rig.align(vertical, UP).T, idx)
+    if frame is not None:
+        across = poses[frame, idx["leftupperarm"], :3]-poses[frame, idx["rightupperarm"], :3]
+        back = max((k for k in axes if k[-1] != other), key=lambda k: np.cross(vertical, across) @ (file @ axes[k]))
+        raise ValueError(f"No sampled frame stands with {up} up. Try bvhUp={other} and bvhForward={back} for inspection and import. 请用这两个轴重新检查和导入。")
 
 
 def inspect_rig(data, args):
@@ -158,6 +154,7 @@ def inspect_rig(data, args):
         if not rig.REQUIRED.issubset(mapped):
             suggested = rig.by_shape(names, parents, rest, UP)
             if suggested and all(mapped.get(k, v) == v for k, v in suggested.items() if k in rig.REQUIRED):
+                report["guessed"] = sorted(role for role in suggested if role not in mapped)
                 mapped.update(suggested)
                 report["matched"] = "shape"
                 report["warnings"].append("Anatomy inferred from rest positions. Check left/right and limb mapping.")
@@ -171,7 +168,10 @@ def inspect_rig(data, args):
         if overrides:
             report["matched"] += "+manual"
         if not overrides.keys() & {"spine", "spine2", "chest"}:
+            known = dict(mapped)
             report["warnings"].extend(_trunk(names, parents, mapped))
+            if moved := [role for role in ("spine", "spine2", "chest") if mapped.get(role) != known.get(role)]:
+                report["guessed"] = sorted({*report.get("guessed", ()), *moved})
         rig.indices(names, parents, mapped)
         for role, name in fingers.detect(names, parents, rest, mapped).items():
             if role not in overrides and name not in mapped.values():
@@ -190,13 +190,18 @@ def inspect_rig(data, args):
             for a, b in SEGMENTS:
                 if np.linalg.norm(rest[idx[side+a]]-rest[idx[side+b]]) < 1e-6:
                     raise ValueError(f"Coincident {side+a} and {side+b} in the rest pose")
-        if lying := _standing(names, rest, idx, args):
-            report["warnings"].append(lying)
+        rows, resting = mend.resting(data, idx, None if report["facing"] == "auto" else FRONTS.get(report["facing"]), trust=args.get("restPose") == "file")
+        report["restPose"], rest = resting, rows[:, :3]
+        if resting["from"] == "frame":
+            report["warnings"].append(mend.substituted(resting))
+        elif "crooked" in resting:
+            _check_bvh(data, idx, args)
+            raise ValueError(mend.refused(resting))
         axes, leg = _basis(rest, idx, report["facing"])
         scale = args.get("scale", 1. if data.get("meta", {}).get("format") == "ue" else rig.REFERENCE_LEG/leg)
         if not np.isfinite(scale) or scale <= 0 or report["rootMotion"] not in ("travel", "inPlace"):
             raise ValueError("Use a positive scale and travel or inPlace rootMotion")
-        if leg < .3 or leg > 2.:
+        if not .3 <= leg*scale <= 2.:                      # A file in centimetres is fitted by its legs, and nothing is wrong with it.
             report["warnings"].append("Unusual leg length. Check units and travel scale.")
         report.update(ready=True, sourceLegMetres=leg, sourceForward=axes[:, 2].tolist(), scale=float(scale))
     except ValueError as exc:
@@ -262,8 +267,8 @@ def _spine(data, change, joints):
     return dict(zip(joints, result))
 
 
-def _solve(data, report, sk):
-    """D = animated_world @ inverse(bind_world). Bone rolls cancel before changing coordinates."""
+def _solve(data, report, sk, tilts=None):
+    """D = animated_world @ inverse(bind_world). Bone rolls cancel before changing coordinates. tilts: what makes the sole of a side level, for feet that were tilted at rest."""
     names, parents = data["names"], data["parents"]
     src = rig.indices(names, parents, report["mapping"])
     rest = np.asarray(data["rest"], dtype=float)
@@ -295,7 +300,18 @@ def _solve(data, report, sk):
                 level = np.array([1., 0., 1.])
                 fix[foot] = fix[toes] = rig.align((target[dst[toes]]-target[dst[foot]])*level,
                                                   change @ (xyz[src[toes]]-xyz[src[foot]])*level)
+        elif side+"toes" in src and report["restPose"]["from"] == "frame":
+            foot, toes = side+"foot", side+"toes"
+            # Restore the heading that would otherwise become zero in every substituted pose.
+            way = change @ (xyz[src[toes]]-xyz[src[foot]])
+            straight = target[dst[toes]]-target[dst[foot]]
+            if np.hypot(way[0], way[2]) > 1e-6:
+                yaw = np.arctan2(way[0], way[2])-np.arctan2(straight[0], straight[2])
+                fix[foot] = fix[toes] = Rotation.from_euler("y", yaw).as_matrix()
 
+    for side, tilt in (tilts or {}).items():
+        for part in ("foot", "toes"):
+            fix[side+part] = fix.get(side+part, np.eye(3)) @ tilt
     # Copy only mapped tracks. Extra twist, helper and object transforms are already in the sampled world pose.
     frames = data["frames"]
     tracks = {role: np.asarray([frame[j] for frame in frames], dtype=float) for role, j in src.items()}
@@ -311,6 +327,12 @@ def _solve(data, report, sk):
                 raise ValueError(f"Collapsed animated segment: {role} to {after}")
             turn = fingers._swing(turn @ vector, way) @ turn
         world[dst[role]] = turn
+    chain = [role for role in rig.TRUNK if role in src]
+    turned = {role: world[dst[role]] for role in chain}
+    report["turnedBones"], apart = mend.spine(turned, chain)
+    for row in report["turnedBones"]:
+        world[dst[row["role"]]], row["bone"] = turned[row["role"]], report["mapping"][row["role"]]
+    report["bonesApart"] = [dict(bones=[report["mapping"][a], report["mapping"][b]], degrees=angle) for a, b, angle in apart]
     if _mannequin(names) and all(role in src for role in ("spine", "spine2", "chest")):
         world.update(_spine(data, change, [dst[role] for role in ("spine", "spine2", "chest")]))
     # All unobserved joints inherit their animated parent at the standard local rest.
@@ -329,8 +351,6 @@ def _solve(data, report, sk):
     root = (movement-movement[0]) @ change.T * report["scale"]
     apart = (change @ offset(xyz, src))*report["scale"]-offset(target, dst)
     root += (world[0]-world[0][0]) @ apart
-    if report["rootMotion"] == "inPlace":
-        root[:, [0, 2]] = 0.
     return local, root
 
 
@@ -452,20 +472,50 @@ def ue_difference(data, packet):
                                              for kind, row in worst.items()})
 
 
-def _height(local, root, sk):
-    """Lowest sole point after resampling. One constant offset preserves vertical motion and air time."""
-    from motion_keys_solve import SIDES, SOLE, TOE
-    target = sk.neutral_joints.numpy().astype(float)
-    low = np.inf
-    for spec in SIDES.values():
-        p, r, prev = root, local[:, 0], 0
-        for j in (*spec["leg"], spec["toe"]):
-            p = p+r @ (target[j]-target[prev])
-            r, prev = r @ local[:, j], j
-            if j == spec["leg"][-1]:
-                low = min(low, float((p[:, 1:2]+r[:, 1] @ SOLE.T).min()))
-        low = min(low, float((p[:, 1]+r[:, 1] @ TOE).min()))
-    return -low
+def _level_soles(data, report):
+    """Only estimate tilt when the original bind pose gives reason to doubt the soles."""
+    soles = report["restPose"].get("soles")
+    if not soles:
+        return {}
+    poses = np.asarray(data.get("poses", data["frames"]), dtype=float)
+    if not len(poses):
+        return {}
+    index = {role: data["names"].index(name) for role, name in report["mapping"].items()}
+    stand = mend.standing(poses, index)
+    rest, leg = np.asarray(data["rest"]), report["sourceLegMetres"]
+    change = _basis(rest[:, :3], index, report["facing"])[0].T
+    found, told = {}, {}
+    for side in rig.SIDES:
+        foot, toes = index[side+"foot"], index.get(side+"toes")
+        bind = Rotation.from_quat(rest[foot, 3:]).as_matrix()
+        turned = change @ (Rotation.from_quat(poses[:, foot, 3:]).as_matrix() @ bind.T) @ change.T
+        joints = [foot] if toes is None else [foot, toes]
+        toe = None if toes is None else change @ (rest[toes, :3]-rest[foot, :3])/leg
+        shin = change @ (rest[foot, :3]-rest[index[side+"lowerleg"], :3])
+        tilt = mend.level(turned, poses[:, joints, 2]/leg, shin, toe, stand)
+        if tilt is not None:
+            off = np.degrees(tilt.magnitude())
+            told[side+"Degrees"] = round(float(off), 1)
+            if off > mend.LEVEL:
+                found[side] = tilt.as_matrix()
+    soles.update(told, **({"levelled": True} if found else {}))
+    if found:
+        report["warnings"].append(f"Sole tilt was adjusted by up to {max(told.values()):.0f} degrees. Check the feet or use soles=source. 请检查脚底，或用 soles=source 保留原倾角。")
+    elif not told:
+        report["warnings"].append(f"The legs of the rest pose are {soles['legsDegrees']:.0f} degrees from upright, and no frame shows whether its feet are tilted with them. Look at the soles.")
+    return found
+
+
+def _turned_bones(report):
+    """What the spine showed, in words."""
+    rows = report.pop("bonesApart")
+    for row in report["turnedBones"]:
+        report["warnings"].append(f"The spine bone {row['bone']} is turned {row['degrees']:.0f} degrees against its neighbours in {row['share']:.0%} of the clip. No person can do that, so the "
+                                  "bones beside it carry its part.")
+    for row in rows:
+        report["warnings"].append(f"The bones {row['bones'][0]} and {row['bones'][1]} are turned {row['degrees']} degrees against each other in most of the clip. Look at the trunk.")
+    if not report["turnedBones"]:
+        del report["turnedBones"]
 
 
 def retarget(data, args):
@@ -480,7 +530,10 @@ def retarget(data, args):
     if not 3 <= count <= 3600:
         raise ValueError("Choose a range producing 3..3600 frames at 30 fps")
     sk = skeleton(77)
-    local, root = _solve(data, report, sk)
+    front = None if report["facing"] == "auto" else FRONTS[report["facing"]]
+    data = dict(data, rest=mend.resting(data, rig.indices(data["names"], data["parents"], report["mapping"]), front, trust=args.get("restPose") == "file")[0])
+    local, root = _solve(data, report, sk, {} if args.get("soles") == "source" else _level_soles(data, report))
+    _turned_bones(report)
     if data["fps"] != 30:
         t = np.minimum(np.arange(count)*data["fps"]/30, len(root)-1)
         i = t.astype(int)
@@ -488,9 +541,52 @@ def retarget(data, args):
         w = (t-i)[:, None]
         local = mix(local[i], local[j], w[:, None])
         root = root[i] + (root[j]-root[i])*w
-    height = _height(local, root, sk)
-    root[:, 1] += height+report["groundOffsetMetres"]
+    # The engine's own skeleton and the mannequins of Unreal say themselves how each bone is turned.
+    known = _own(data["names"]) or _mannequin(data["names"])
+    if not known:
+        local, turned = mend.hinges(local, sk)
+        if turned:
+            report["hinges"] = turned
+        for joint, row in turned.items():
+            if row.get("handTurnedBackDegrees", 0.) > 20.:
+                report["warnings"].append(f"The file turns the {joint.split('-')[0]} hand {row['handTurnedBackDegrees']:.0f} degrees farther about its forearm than a person can. It was turned back by "
+                                          "that much. Look at the palm.")
+    low, feet = mend.soles(local, root, sk)
+    height = -float(low.min())
+    if not known:
+        estimate = -mend.floor(low, feet, root[:, 1])
+        if abs(estimate-height) > 1e-10:
+            height = estimate
+    original_y = root[:, 1].copy()
+    root[:, 1] += height
+    if args.get("feet", "source" if known else "held") == "held":
+        local, root, report["feet"] = mend.hold(local, root, sk)
+    else:
+        report["feet"] = dict(way="source", changed=False)
+        if "feet" not in args:
+            report["feet"]["note"] = ("This is the skeleton of the engine, so nothing made the feet slide." if _own(data["names"]) else
+                                      "This clip goes back to its own Unreal skeleton as it was. Import it with feet: held if it stays on another one.")
+    if not known and (contact := mend.contact(local, root, sk)):
+        report["floorContact"] = contact
+        report["warnings"].append("Floor contact was adjusted. Check rig.floorContact. 已调整触地姿势，请核对。")
+    report["soles"] = mend.footing(*mend.soles(local, root, sk), root[:, 1])
+    if gap := report["soles"].get("checkHeightMetres"):
+        report["warnings"].append(f"The upright stance is {gap:.2f} m above the estimated floor. Check the ground height. 站姿高于估计地面，请核对高度。")
+    if report["feet"].get("limited"):
+        report["warnings"].append("The foot hold was reduced to avoid a leg jump. Check rig.feet. 为避免腿部跳动，已减弱锁脚。")
+    if report["feet"].get("driftMetres", 0.) > .03:
+        report["warnings"].append(f"A standing foot drifts {report['feet']['driftMetres']:.2f} m after the hold attempt. It drifted {report['feet']['driftBeforeMetres']:.2f} m before. Check the feet. 脚仍在滑动，请检查。")
+    if report["soles"]["lowestMetres"] < -.05:
+        report["warnings"].append(f"A foot is {-report['soles']['lowestMetres']:.2f} m below the floor at frame {report['soles']['lowestFrame']}. The floor is where this person stands. "
+                                  "groundOffsetMetres raises the whole clip.")
+    if report["rootMotion"] == "inPlace":
+        root[:, [0, 2]] = 0.
+    if "liftMetres" in report.get("floorContact", {}):
+        root[:, 1] += report["groundOffsetMetres"]
+    else:
+        # Preserve the order of operations, including a caller's ground offset.
+        root[:, 1] = original_y+(height+report["groundOffsetMetres"])
     if not np.isfinite(root).all() or np.max(np.abs(root)) > 1e4:
         raise ValueError("Scaled root outside the Kimodo motion range. Check scale and units.")
-    report.update(estimatedHipHeightMetres=height, lowestSoleMetres=report["groundOffsetMetres"])
+    report.update(estimatedHipHeightMetres=height, lowestSoleMetres=report["soles"]["lowestMetres"]+report["groundOffsetMetres"])
     return local, root, report

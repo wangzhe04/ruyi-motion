@@ -13,8 +13,8 @@ from runtime_payload import RUNTIME
 
 HERE = Path(__file__).resolve().parent
 # Modules that write sentences for the warnings of a result.
-SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_asset_rig motion_asset_unreal motion_carry motion_cast_check motion_cast_files motion_cast_join motion_cast_solve
-    motion_child motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_perform motion_picture motion_quality motion_readback motion_steps motion_timeline""".split()
+SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_asset_mend motion_asset_rig motion_asset_unreal motion_carry motion_cast_check motion_cast_files motion_cast_join motion_cast_solve
+    motion_child motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
     engine="hands on what motion_quality says", motion_asset_ue="hands on what motion_child says", motion_editor="hands on what motion_child says", motion_phases="hands on what motion_craft says",
@@ -27,6 +27,7 @@ PIECES = """Life added to what the take|Words that this take is speaking|the bod
     Move \0 at least \0 m towards|Move the \0Hand of|Set the feet of|Give them more room:|Look at it: kimodo_review| jobs/\0/view.json is there|\0 is missing. Write the key poses|Unknown field \0. Contacts|to carry on the same way round
     Its contact window \0 to|The poses \0 to \0 list|the \0 foot slides|pelvis \0 high at|Turn the knee the same way|Let the forearm turn, up|Turn the palm less far, or|Place the feet farther apart, let|Start the next weight shift|Raise the hand, or bend
     Raise the pelvis, or bend|the weight is \0|the torso stays upright|a crouch at frame|in the crouch pelvis|the hands behind the hips|the knees are still bent|frame \0 with the pelvis|the body does not sink|The checks found nothing|blue: left limbs|NOT CHECKED for clipping
+    its trunk leans|a bone of its spine|its hips face|The rest pose of this file is no standing body: \0. Set restSource|No foot stands long enough|The feet were left as they are|This is the skeleton of the engine|This clip goes back to its own
     \0 more notes about things|\0 more warnings are left out|\0 (\0: \0). The motions are delivered""".replace("\n    ", "|").split("|")
 QUIET = "_require", "progress", "ValueError", "RuntimeError", "compile", "match", "search", "sub", "fullmatch", "ask", "tool", "register"
 
@@ -151,6 +152,18 @@ SAMPLES = [
     S("Hips turns 95 degrees from frame 12 to 13. Look at it. Give the move more frames or a pose between.", "joint_snaps", 95, "degrees", part="pelvis"),
     S("The left foot is turned 50 degrees about its shin, an ankle has about 30 (frames 3 to 9, most at 5). Turn the knee the same way with leftFoot.swivelDegrees, turn the pelvis, or bring yawDegrees of the foot closer to where the "
       "knee points.", "ankle_wrung", 50, "degrees", part="left-foot"),
+    S("The left foot is turned 74 degrees about its shin (frames 111 to 116, 3.70 to 3.87 s, most at 113). Try leftFoot.yawDegrees 130 at frame 113 with position [0.1, 0.0, 2.45].", "ankle_wrung", 74, "degrees", part="left-foot"),
+    S("The left foot is turned 74 degrees about its shin in the clip already (frames 111 to 116, 3.70 to 3.87 s, most at 113). Try leftFoot.yawDegrees 130 at frame 113.", "ankle_wrung_in_clip", 74, "degrees", part="left-foot"),
+    S("leftFoot is 0.03 m out of reach at frame 30 (frames 28 to 36, 0.93 to 1.20 s). On a clip the pelvis follows its track. At frame 30 try leftFoot.pitchDegrees 10 with position [0.1, 0.0, 0.5], or "
+      "pelvis.position [0.0, 0.91, 0.58], or endFrame 28 for its contact 10 to 37. See write for all frames.", "out_of_reach_note", .03, "m", part="left-foot"),
+    S("rightHand is 0.12 m out of reach at frame 45 (frames 45 to 45, 1.50 s). On a clip the pelvis follows its track. At frame 45 try rightHand.position [-0.2, 0.1, 0.55] in space chest.",
+      "out_of_reach_note", .12, "m", part="right-hand"),
+    S("leftHand is too close to the shoulder by 0.13 m: the elbow cannot fold further, at frame 45 (frames 45 to 45, 1.50 s). On a clip the pelvis follows its track. At frame 45 try leftHand.position [0.37, 1.13, 0.27], or "
+      "pelvis.position [-0.14, 0.84, -0.05].", "too_close_to_fold", .13, "m", part="left-hand"),
+    S("left-foot drifts 0.011 m at frame 100 while it should stay on world. On a clip the pelvis follows its track. At frame 100 try pelvis.position [0.0, 1.0, 2.27].", "contact_drift", .011, "m",
+      part="left-foot"),
+    S("left-foot drifts 0.011 m at frame 100 while it should stay on table. On a clip the pelvis follows its track. At frame 100 try pelvis.position [0.0, 1.0, 2.27].", "contact_drift", .011, "m",
+      part="left-foot", object="table"),
     S("The left hand is turned 50 degrees about its forearm in the wrist, which has almost no such turn (frames 3 to 9, most at 5). Let the forearm turn, up to 85 degrees, and the upper arm for the rest. Bones that a tool solves do so "
       "by themselves.", "wrist_wrung", 50, "degrees", part="left-hand"),
     S("The right hand is turned 110 degrees about its forearm, a forearm reaches about 85 (frames 3 to 9, most at 5). Turn the palm less far, or move the right elbow with swivelDegrees so that the whole arm helps.", "wrist_wrung", 110,
@@ -354,6 +367,17 @@ SAMPLES = [
     S("Unmapped finger joints use SOMA's relaxed hand pose.", "fingers_unmapped"),
     S("No toes were recognised for the left foot, though it has a bone below it: ball_l. If that is the toes, name it as lefttoes in mapping.", "toes_unknown", part="left-foot"),
     S("The rest pose does not stand: its head is not above its hips or its feet are not below. Check the up axis of the file.", "rest_pose_lies"),
+    S("The rest pose of this file is no standing body: its trunk leans 54 degrees. The clip was measured from frame 142. Check the head and hands for rotation or set restSource to a plain stand. 请检查头和手的转向，或用 restSource 指定自然站姿。", "rest_pose_replaced", 142),
+    S("Sole tilt was adjusted by up to 20 degrees. Check the feet or use soles=source. 请检查脚底，或用 soles=source 保留原倾角。", "soles_levelled", 20, "degrees"),
+    S("The legs of the rest pose are 20 degrees from upright, and no frame shows whether its feet are tilted with them. Look at the soles.", "soles_unsure", 20, "degrees"),
+    S("The spine bone Spine2 is turned 180 degrees against its neighbours in 100% of the clip. No person can do that, so the bones beside it carry its part.", "spine_bone_turned", 180, "degrees", object="Spine2"),
+    S("The bones Hips and Spine are turned 178 degrees against each other in most of the clip. Look at the trunk.", "trunk_bones_apart", 178, "degrees", object="Hips"),
+    S("The file turns the left hand 60 degrees farther about its forearm than a person can. It was turned back by that much. Look at the palm.", "hand_turned_back", 60, "degrees", part="left-hand"),
+    S("A standing foot drifts 0.08 m after the hold attempt. It drifted 0.10 m before. Check the feet. 脚仍在滑动，请检查。", "foot_not_held", .08, "m"),
+    S("The foot hold was reduced to avoid a leg jump. Check rig.feet. 为避免腿部跳动，已减弱锁脚。", "foot_hold_limited"),
+    S("The upright stance is 0.08 m above the estimated floor. Check the ground height. 站姿高于估计地面，请核对高度。", "floor_height_unsure", .08, "m"),
+    S("Floor contact was adjusted. Check rig.floorContact. 已调整触地姿势，请核对。", "floor_contact_adjusted"),
+    S("A foot is 0.05 m below the floor at frame 12. The floor is where this person stands. groundOffsetMetres raises the whole clip.", "foot_below_floor", .05, "m"),
     S("Unusual leg length. Check units and travel scale.", "leg_length_unusual"),
     S("Virtual bones outside the raw skeleton omitted.", "virtual_bones_left_out"),
     S("Source key timing preserved. UE playback Rate Scale was not applied.", "rate_scale_left_out"),

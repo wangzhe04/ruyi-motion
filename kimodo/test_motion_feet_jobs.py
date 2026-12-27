@@ -183,6 +183,16 @@ class FeetInJobs(Studio):
         tracks = [dict(type="fullbody", frame_indices=[0, 59]), dict(type="end-effector", frame_indices=[7], joint_names=["LeftFoot", "Hips"]), dict(type="root2d", frame_indices=[20])]
         self.assertEqual(engine.kept_still(tracks, {}, 60), ([0, 7, 59], ([0, 7, 59], [0, 59])))
 
+    def test_a_prompt_batch_keeps_contacts_in_every_clip(self):
+        r, p, sk = self.drawn(60, 0, 1)
+        ankle = feet.Legs(r, p, sk).ankle(0)[10]
+        scene = [dict(joint="left-foot", mode="contact", startFrame=10, endFrame=11, position=ankle.tolist(), toleranceMetres=.01)]
+        done = self.run_job(segments=WALK*2, promptBatch={}, scene=scene)
+        self.assertEqual(done["state"], "done", done.get("error"))
+        for k in (1, 2):
+            actual = self.motion(done, k)["posed_joints"][10, sk.bone_order_names.index("LeftFoot")]
+            np.testing.assert_allclose(actual, ankle, atol=1e-6)
+
     def test_only_two_ways_and_only_where_feet_can_be_held(self):
         for wrong in (dict(feet="glued"), dict(feet="held", model="Kimodo-G1-RP-v1"), dict(feet="held", model="Kimodo-SMPLX-RP-v1")):
             with self.subTest(wrong), self.assertRaises((ValueError, ValidationError)):
@@ -199,6 +209,12 @@ class Listed(Studio):
         self.assertTrue(link["findingsInfo"]["complete"], link["findingsInfo"])
         return [row for row in link["findings"] if row["code"] != "not_verified"]
 
+    def test_uncertain_support_is_visible_in_the_receipt(self):
+        self.drawn = lambda n, k, samples: person(n, 77, left=[0., .25, 0.])
+        status = self.run_job(segments=WALK)
+        row, = [row for row in self.rows(status) if row["code"] == "feet_uncertain"]
+        self.assertIn("not sure", row["text"])
+
     def test_a_good_motion_has_nothing_in_the_list_and_a_bad_one_has_its_feet(self):
         self.assertEqual(self.rows(self.run_job(segments=WALK)), [])
         self.creep = (.29,)                                                # Too far to be a stand, so nothing holds it.
@@ -212,7 +228,8 @@ class Listed(Studio):
     def test_a_long_clip_may_slide_as_much_for_its_length(self):
         self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .29]))
         self.assertEqual(self.rows(self.run_job(segments=[dict(WALK[0], seconds=10)])), [])
-        self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .5]), right=ramp(n, 5, n-5, [0., 0., .5]))
+        # Keep both feet within reach of the floor while their combined slide exceeds the limit.
+        self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .25]), right=ramp(n, 5, n-5, [0., 0., .25]))
         row, = self.rows(self.run_job(segments=[dict(WALK[0], seconds=10)]))
         self.assertAlmostEqual(row["limit"], .2*10/4.5, 3)
         self.assertRegex(row["text"], r"^The feet slide \d\d cm over the ground in 10 s. The limit is 20 cm in 4.5 s.$")

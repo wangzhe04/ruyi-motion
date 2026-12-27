@@ -15,6 +15,7 @@ import uuid
 BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
+import motion_credits
 import motion_film
 import motion_findings
 import motion_hyperlink as rlink
@@ -202,8 +203,8 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
                          "maxSeconds is a cooperative budget including queue time.",
              properties=dict(maxSeconds=dict(number(1, 3600), default=900))),
          "transition": number(1, 29), "postprocess": BOOL, "standardTPose": BOOL,
-         "feet": dict(enum("held", "model"), description="held (default): feet that stand, on the floor or on steps, slide less, and a heel rises before its ankle bends too far. candidates[].feet has the numbers. "
-                                                       "model leaves them as the model makes them: write it for skating, a moonwalk or sliding steps, and for the results of engines up to 2.3.2. SOMA models only."),
+         "feet": dict(enum("held", "model"), description="SOMA only. held reduces sliding where feet are planted. Uncertain slide distances are null in candidates[].feet. "
+                                                       "Use model for skating or to keep the original model output. The default is held with postprocessing and model without it."),
          "heading": number(-6.284, 6.284, "number"), "rootMargin": number(0, 1, "number"),
          "guidance": enum("nocfg", "regular", "separated"),
          "weights": array(number(0, 30, "number"), 2),
@@ -230,8 +231,8 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
                              strength=number(.01, 1, "number")),
              required=["source", "startFrame", "endFrame"]),
          "edit": dict(type="object", additionalProperties=False, required=["source", "frame", "joint", "position"],
-             description="Put one joint of one frame of a clip somewhere else and make the second around it again. The engine pins the clip on both sides, tells the model where the feet stand, holds them, "
-                         "and makes two more if the first result is not good. What an edit placed before stays there, so two hands are two edits, the second one of the result of the first. "
+             description="Move one joint at least 15 frames from both ends of the clip. The engine pins the surrounding motion and can retry a poor result. "
+                         "For a second edit, use the first result as the source. Check edit.earlier for missed targets. "
                          "candidates[0].edit says whether it arrived, and in fix what to do if not. bind expectedSources. segments: one, with the sentence of the clip and its length in seconds, at most 10. "
                          "SOMA models only.",
              properties=dict(source=FILE, frame=number(0, 9599), joint=enum("pelvis", "left-hand", "right-hand", "left-foot", "right-foot"),
@@ -241,7 +242,7 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
 tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. "
      "to glb makes motion.glb of any motion.npz as it is, with the things of its job, for Godot, Unity, three.js and Blender. Poll status.", {
          "source": FILE, "from": enum(*FORMATS), "to": enum(*FORMATS, "glb"), "sourceFps": number(1, 240, "number"),
-         "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL, "others": dict(OTHERS, description=OTHERS["description"]+" Only with to glb."),
+         "credits": motion_credits.SCHEMA, "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL, "others": dict(OTHERS, description=OTHERS["description"]+" Only with to glb."),
          "clipName": dict(CLIP_NAME, description="Only with to glb: what editors call the animation, e.g. walk. A loop gets -loop at its end, which Godot understands."),
          "clips": dict(array(dict(type="object", properties=dict(source=FILE, name=CLIP_NAME), required=["source", "name"], additionalProperties=False), 23),
                        description="Only with to glb: more motions of the same character in the same file, each an animation with its name. A set of moves for a game: idle, walk, run, jump.")},
@@ -1019,10 +1020,13 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         raise ValueError("Invalid job directory")
     rlink.refuse_drafts(name, args, HOME)
     rlink.verify_inputs(args, expected, source)
+    owed = motion_credits.gather(HOME, name, args)
     job.mkdir(exist_ok=never_started(job))
     if job.resolve() != HOME.resolve() / "jobs" / job.name:
         raise ValueError("Invalid job directory")
     request = dict(name=name, args=args, expectedSources=expected)
+    if owed:
+        request["creditDigest"] = rlink.delivery_digest(owed)
     if priority != "normal":
         request["priority"] = priority
     if authored and "kits" in authored:
