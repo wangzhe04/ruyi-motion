@@ -1,4 +1,5 @@
 """Motion worker resource ownership and preflight, without torch or CUDA."""
+import ctypes
 import os
 import sys
 import tempfile
@@ -36,6 +37,33 @@ class MotionGPU(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "GPU preflight"):
             engine.run_model({}, print, lambda device: self.fail())
         self.assertEqual(compute.snapshot()["state"], "idle")
+
+    def test_what_another_program_holds_counts(self):
+        """On Windows torch does not see it (measured: 15019 MiB by torch, 10969 by the driver). Invented readings."""
+        class Library:
+            def __getattr__(self, name):
+                def call(*args):
+                    if name == "nvmlDeviceGetCount_v2":
+                        args[0]._obj.value = 1
+                    if name == "nvmlDeviceGetMemoryInfo":
+                        args[1]._obj.free, args[1]._obj.total = 1800 << 20, 16303 << 20
+                    return 0
+                return call
+        self.cuda.mem_get_info.return_value = 12000 << 20, 16303 << 20
+        sys.modules["torch"].version.cuda, sys.modules["torch"].version.hip = "12.8", None
+        loader = "WinDLL" if os.name == "nt" else "CDLL"
+        with patch.object(compute, "_card", None, create=True), patch.object(ctypes, loader, lambda path: Library()), \
+                self.assertRaisesRegex(RuntimeError, "1800 MiB free"):
+            engine.run_model({}, print, lambda device: self.fail())
+        self.assertEqual(compute.snapshot()["state"], "idle")
+
+    def test_a_driver_that_fails_does_not_cost_the_reading_of_torch(self):
+        """It raises instead of returning an error number. Then the job was refused with "None MiB free"."""
+        self.cuda.mem_get_info.return_value = 12000 << 20, 16303 << 20
+        sys.modules["torch"].version.cuda, sys.modules["torch"].version.hip = "12.8", None
+        for where in ("_whole_card", "card_free_mib"):
+            with self.subTest(where), patch.object(compute, where, side_effect=OSError("access violation")):
+                self.assertEqual((compute.preflight(sys.modules["torch"], 2048)["freeMiB"], compute.preflight(sys.modules["torch"], 2048)["fits"]), (12000, True))
 
     def test_cpu_bypasses_queue_even_when_gpu_busy(self):
         ticket = compute.Lease("asr").acquire(1)

@@ -327,14 +327,15 @@ def read(path, target, *, start=0., seconds=None, crop=None, cuts=None, passes=P
     missing = [int(f) for f, lost in zip(frames, np.isnan(points[:, :, 0, 0]).all(0)) if lost]
     data = dict(schema=SCHEMA, fps=FPS, count=count, size=np.array(size), frames=np.array(frames), cuts=np.array(edges, int), points=points,
                 steady=np.concatenate(steady), outline=np.stack(outlines), outline_width=cells[0], passes=np.array([name for name in PASSES if name in passes]), start=start,
-                crop=np.array(crop or (0, 0, *size)), picture=np.array(whole), followed=np.array(followed), went=np.concatenate(went))
+                crop=np.array(crop or (0, 0, *size)), picture=np.array(whole), followed=np.array(followed), went=np.concatenate(went),
+                model="heavy" if reader.model == 2 else "full")
     if hands:
         data["hands"] = np.stack(fingers).astype(np.float32)
     temp = target.with_suffix(".part.npz")
     np.savez_compressed(temp, **data)
     os.replace(temp, target)
     return dict(frames=count, pictures=len(frames), size=list(size), cuts=edges, withoutPerson=missing[:40],
-                shakingShots=[k for k, way in enumerate(steady) if not np.allclose(way, np.eye(3))], model="heavy" if reader.model == 2 else "full",
+                shakingShots=[k for k, way in enumerate(steady) if not np.allclose(way, np.eye(3))], model=data["model"],
                 **({"hands": np.round(1-np.isnan(data["hands"][:, :, 0, 0]).mean(0), 2).tolist()} if hands else {}))
 
 

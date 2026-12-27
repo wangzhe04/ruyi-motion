@@ -128,6 +128,12 @@ class ReadingsTest(unittest.TestCase):
                     sys.path.remove(str(ENGINE))
         return said, values
 
+    def test_the_file_says_which_model_read_it(self):
+        said, values = self.read([walker(room(1), 20+20*k) for k in range(8)])
+        self.assertEqual((said["model"], str(values["model"])), ("full", "full"))
+        if (ENGINE/"motion_follow.py").is_file():
+            self.assertEqual(self.loaded["model"], "full")
+
     def test_repeated_pictures_have_no_reading_and_a_cut_begins_a_shot(self):
         a, b = room(1), room(2)
         pictures = [walker(a, 20+8*(k-k//4)) for k in range(20)]+[walker(b, 200-8*(k-k//4)) for k in range(16)]
