@@ -8,6 +8,8 @@ import math
 import os
 import struct
 
+import motion_credits
+
 SCHEMA = "ruyi.motion.glb.v1"
 FLOAT, USHORT, UINT, UBYTE = 5126, 5123, 5125, 5121
 WIDTH = {"SCALAR": 1, "VEC3": 3, "VEC4": 4, "MAT4": 16}
@@ -419,6 +421,9 @@ def build(take, name="Motion", more=()):
         movie.done()
     glb.doc["extras"] = dict(schema=SCHEMA, fps=take["fps"], frames=take["frames"], unit="m", up="Y", forward="Z", **({"sourceSha256": take["sha256"]} if take["sha256"] else {}),
                              characters=[row for _, row in people], clips=[told(*row) for row in clips], **({"notes": take["notes"][:8]} if take["notes"] else {}))
+    if owed := motion_credits.now():
+        glb.doc["asset"]["copyright"] = ". ".join(map(motion_credits.line, owed))
+        glb.doc["extras"]["credits"] = owed
     return glb.bytes()
 
 
