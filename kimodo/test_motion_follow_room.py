@@ -15,7 +15,6 @@ from unittest.mock import patch
 from jsonschema import Draft202012Validator
 import numpy as np
 
-import compose
 import engine
 import motion_follow as follow
 import motion_follow_room as near
@@ -26,7 +25,6 @@ from test_motion_follow import SIZE, Film, authored, going, hop, lens, rows_of, 
 
 WHOLE = 1280, 854                             # the picture of the film. The made-up films are 480 wide and stand in its middle
 FOCAL = 900.
-SK = compose.skeleton(77)
 
 
 def stands(frames, eye=(.945, 1.1, 4.4), look=(.945, .95, 0.)):
