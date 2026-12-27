@@ -267,6 +267,7 @@ class Short:
                 continue
             if less != got[path]:
                 got[path], out["note"] = less, SHORTENED
+                out.setdefault("shorter", []).append(path)
         for path, schema in got.items():
             if size(schema) > left:
                 schema = dict(overview=overview(schema))

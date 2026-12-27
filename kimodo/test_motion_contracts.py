@@ -39,15 +39,22 @@ poses.rightHand.fingers.thumb poses.rightHand.hover poses.rightHand.palm poses.r
 poses.spine poses.spine.leanDegrees poses.spine.sideDegrees poses.spine.twistDegrees poses.steps poses.support""".split()
 # What the engine takes without a word although it is wrong: signs, units, what a number counts from. Tool, field, and how it is said there.
 SAID = (
-    ("motion_keyframe", None, r"Metres, degrees, 30 fps, Y up"), ("motion_keyframe", None, r"facing \+Z, \+X is their left, so their right is negative x"),
+    ("motion_keyframe", None, r"Metres, degrees, 30 fps, Y up"), ("motion_keyframe", None, r"facing \+Z without base, \+X is their left, their right is negative x"),
     ("motion_keyframe", "poses.pelvis", r"y 1\.0 standing, 0\.55 seated"), ("motion_keyframe", "poses.pelvis", r"yawDegrees 0 faces \+Z, 90 \+X"),
     ("motion_keyframe", "poses.pelvis", r"pitchDegrees \+ tips forward; rollDegrees \+ leans left"), ("motion_keyframe", "poses.spine", r"leanDegrees \+ forward, sideDegrees \+ left, twistDegrees \+ left"),
     ("motion_keyframe", "poses.head", r"yawDegrees \+ left, pitchDegrees \+ down, rollDegrees \+ left"), ("motion_keyframe", "poses.leftHand", r"position: centre of the palm"),
     ("motion_keyframe", "poses.leftHand", r"swivelDegrees \+ elbow out, wristDegrees \+ to the palm"), ("motion_keyframe", "poses.leftHand.space", r"world if left out; pelvis, chest: \[left, up, forward\]"),
     ("motion_keyframe", "poses.leftHand.fingers", r"0 straight, 1 closed"), ("motion_keyframe", "poses.leftHand.relax", r"Idle"),
-    ("motion_keyframe", "poses.leftFoot", r"sole under the ankle, y 0 on the floor; yawDegrees 0 is \+Z; pitchDegrees \+ heel up"),
+    ("motion_keyframe", "poses.leftFoot", r"sole under the ankle \(floor y is groundMetres\); yawDegrees 0 is \+Z; pitchDegrees \+ heel up"),
     ("motion_keyframe", "poses.move", r"The way starts here.*pelvis at both ends and no feet, the engine places the steps"), ("motion_keyframe", "objects.held", r"endFrame\*: first frame without"),
-    ("motion_keyframe", "objects.drive", r"from shut"), ("motion_keyframe", "poses", r"written again in the next pose"),
+    ("motion_keyframe", "objects.drive", r"from shut"), ("motion_keyframe", "obstacles", r"World metres.*object: moves with it, given as at 0 degrees"),
+    ("motion_keyframe", "poses.leftHand.palm", r"\[x,y,z\]: in space"), ("motion_keyframe", "ballistic", r"startFrame\*: last on the ground, endFrame\*: landing"),
+    ("motion_scene", "performers", r"alone at the origin facing \+Z, \+X to their left"), ("motion_scene", "performers.place", r"yawDegrees: 0 faces \+Z, 90 \+X"),
+    ("motion_scene", "touches", r"Left and right are each person's own"), ("motion_scene", "touches.offset", r"partner's \[left, up, forward\]"),
+    ("motion_scene", "touches.as", r"shake \(same hand of both\)"), ("motion_scene", "reactions", r"one of \{direction: .*\} or \{by: "),
+    ("motion_follow", "notes", r"Left and right are the person's own"), ("motion_follow", "notes.pelvis", r"0 faces the camera, 90 the right edge of the picture, 180 away, -90 the left edge"),
+    ("motion_follow", "notes.limb", r"nearer to the camera \(\+\) or farther \(-\) than the shoulder or hip"), ("motion_follow", "notes.points", r"y down"),
+    ("motion_follow", "read.cuts", r"from the beginning of the film even with start"), ("motion_follow", "read.crop", r"count from its corner"), ("motion_keyframe", "poses", r"written again in the next pose"),
 )
 
 
@@ -86,6 +93,78 @@ def descriptions(value, path="", schema=None):
     elif isinstance(value, list):
         for i, row in enumerate(value):
             yield from descriptions(row, f"{path}[{i}]")
+
+
+def groups(text):
+    """What stands in the {…} of a text, one inside of another left in its place."""
+    depth = 0
+    for i, sign in enumerate(text):
+        if sign == "{":
+            if not depth:
+                begun = i+1
+            depth += 1
+        elif sign == "}":
+            depth -= 1
+            if not depth:
+                yield text[begun:i]
+
+
+def noted(group):
+    """(name, what stands inside of it) for {a*: what, b, c: [{d, e}]}, as the words of a contract write it."""
+    depth, piece, pieces = 0, "", []
+    for sign in group+",":
+        depth += (sign in "[{(")-(sign in "]})")
+        if sign in ",;" and not depth:
+            pieces.append(piece.strip())
+            piece = ""
+        else:
+            piece += sign
+    for piece in pieces:
+        found = re.match(r"(?!e\.g\.)([A-Za-z]\w*)", piece)
+        if found:
+            yield found[1], list(groups(piece))
+
+
+def level(schema):
+    """The parts one step inside, through lists, maps and forms."""
+    out = dict(schema.get("properties", {}))
+    for row in (*schema.get("anyOf", ()), *(schema[key] for key in ("items", "additionalProperties") if isinstance(schema.get(key), dict))):
+        out = {**level(row), **out}
+    return out
+
+
+def unknown(schema, text, path):
+    """Names in the {…} of a text that this part of the contract does not have."""
+    for group in groups(text):
+        for name, deeper in noted(group):
+            if name not in level(schema):
+                yield f"{path}: {name} in {{{group}}}"
+            else:
+                for inner in deeper:
+                    yield from unknown(level(schema)[name], "{"+inner+"}", f"{path}.{name}")
+
+
+def stricter(shown, full, path=""):
+    """Where the shown contract would refuse a value that the full one takes."""
+    for key, low in (("minimum", True), ("maximum", False)):
+        if key in shown and (key not in full or (shown[key] > full[key] if low else shown[key] < full[key])):
+            yield f"{path}: {key}"
+    if "enum" in shown and not ("enum" in full and set(full["enum"]) <= set(shown["enum"])):
+        yield f"{path}: enum"
+    if "type" in shown and "type" in full and shown["type"] != full["type"] or "type" in shown and "anyOf" in full and "type" not in full:
+        yield f"{path}: type"
+    if set(shown.get("required", ()))-set(full.get("required", ())):
+        yield f"{path}: required"
+    if shown.get("additionalProperties") is False or {"minItems", "maxItems", "pattern", "minLength", "maxLength", "const", "not", "if"} & shown.keys():
+        yield f"{path}: a rule of its own"
+    for name, row in shown.get("properties", {}).items():
+        yield from stricter(row, full["properties"][name], f"{path}.{name}")
+    for key in ("items", "additionalProperties"):
+        if isinstance(shown.get(key), dict) and isinstance(full.get(key), dict):
+            yield from stricter(shown[key], full[key], f"{path}.{key}")
+    if "anyOf" in shown:
+        forms = full.get("anyOf") or [full]
+        yield from (f"{path}: no form for {short.size(form)} characters" for form in forms if all(list(stricter(row, form)) for row in shown["anyOf"]))
 
 
 def examples(tool):
@@ -137,19 +216,38 @@ class Contracts(unittest.TestCase):
                     elif isinstance(row, list):
                         stack += row
 
+    def whole(self, name):
+        """The contract that requests of this tool are held to."""
+        schema = FULL[name]["inputSchema"]
+        return dict(schema, properties={**schema["properties"], **plugin.motion_cast.FULL["properties"]}) if name == "motion_scene" else schema
+
+    def test_it_never_says_no_where_the_full_contract_says_yes(self):
+        for name, tool in SHOWN.items():
+            with self.subTest(tool=name):
+                self.assertEqual(list(stricter(tool["inputSchema"], self.whole(name))), [])
+        # The check itself sees a choice, a range and a type that are too narrow.
+        full = dict(type="object", properties=dict(a=dict(type="string", enum=["x", "y"]), b=dict(type="number"), c=dict(anyOf=[dict(type="string"), dict(type="number")])))
+        for row in (dict(a=dict(type="string", enum=["x"])), dict(b=dict(type="number", minimum=0)), dict(b=dict(type="integer")), dict(c=dict(type="string")), dict(c=dict(anyOf=[dict(type="string")]))):
+            self.assertTrue(list(stricter(dict(type="object", properties=row), full)), row)
+
     def test_no_words_for_a_field_that_does_not_exist(self):
-        whole = {"motion_scene": plugin.motion_cast.FULL}
         for name, rows in contracts.WORDS.items():
-            schema = dict(FULL[name]["inputSchema"], properties={**FULL[name]["inputSchema"]["properties"], **whole.get(name, {}).get("properties", {})})
+            schema = self.whole(name)
             for path, text in rows.items():
                 with self.subTest(tool=name, field=path):
                     field = path.removesuffix("[]").removesuffix(".*")
-                    # Names in {…} are those of the part itself, or of the row that a plain value belongs to. The form of a file is no part of the contract.
-                    inside = named(short.at(schema, field)) | (named(short.at(schema, field.rpartition(".")[0])) if "." in field else set())
-                    if name in contracts.SMALL and inside:
-                        for group in re.findall(r"^[^{]*\{(.*)\}[^}]*$", text):
-                            for word in re.findall(r"(?:^|[,;{] ?)([a-z][A-Za-z]+)\*?(?=[:,;*}]|$)", re.sub(r"\([^)]*\)", "", group)):
-                                self.assertIn(word, inside | {"or"}, f"{name} {path}: {text}")
+                    part = short.at(schema, field)
+                    if not text or "e.g. {" in text:
+                        continue
+                    if not level(part) and "." in field:       # A plain value of a row: the text names what goes with it in the same row.
+                        part = short.at(schema, field.rpartition(".")[0])
+                    if name == "motion_follow" and field in ("notes.points", "notes.pelvis"):
+                        part = short.at(schema, "notes")
+                    if level(part):                            # The form of a file is no part of the contract.
+                        self.assertEqual(list(unknown(part, text, path)), [])
+        part = short.at(FULL["motion_keyframe"]["inputSchema"], "poses.leftHand")
+        for text in ("{yawDegrees: 100}", "{position: centre of the palm, wristBogus + right}", "{fingers: {thumb, sixth}}"):
+            self.assertTrue(list(unknown(part, text, "")), text)
 
     def test_what_is_left_out_is_left_out_on_purpose(self):
         full, shown = FULL["motion_keyframe"]["inputSchema"]["properties"], words(SHOWN["motion_keyframe"])
@@ -234,8 +332,10 @@ class Examples(unittest.TestCase):
         self.addCleanup(patched.stop)
 
     def test_every_example_is_accepted(self):
+        """Up to the point where a worker would start: every check of an admission is behind it then."""
         seen = []
-        with mock.patch.object(plugin, "submit", side_effect=lambda name, args, *more: dict(taken=name)):
+        (self.home/"inbox/walk.npz").write_bytes(b"clip")
+        with mock.patch.object(plugin.subprocess, "Popen", side_effect=OSError("held back")), mock.patch.object(plugin, "ready_models", return_value=[plugin.DEFAULT]):
             for tools in (SHOWN, LISTED):
                 for tool in tools.values():
                     for name, args, part in examples(tool):
@@ -243,6 +343,9 @@ class Examples(unittest.TestCase):
                             if name is None:
                                 forms = [part, *(part[key] for key in ("items", "additionalProperties") if isinstance(part.get(key), dict))]
                                 self.assertTrue(any(Draft202012Validator(form).is_valid(args) for form in forms))
+                            elif name in plugin.rlink.SUBMIT:
+                                with self.assertRaisesRegex(OSError, "held back"):
+                                    plugin.call(name, args)
                             else:
                                 self.assertTrue(plugin.call(name, args))
                             seen.append((tool["name"], name))
@@ -299,6 +402,11 @@ class Asked(unittest.TestCase):
         self.assertIn("positon", said[:at])
         answer = plugin.call("motion_guide", json.loads(said[at+len("See motion_guide "):-1]))
         self.assertIn("position", answer["fields"]["poses.leftHand"]["properties"])
+
+    def test_a_shortened_answer_says_which_part_is_short(self):
+        answer = plugin.call("motion_guide", dict(contract="motion_scene", fields=["performers"]))
+        self.assertEqual((answer["shorter"], answer["note"]), (["performers"], short.SHORTENED))
+        self.assertNotIn("shorter", plugin.call("motion_guide", dict(contract="motion_scene", fields=["performers.poses"])))
 
 
 if __name__ == "__main__":

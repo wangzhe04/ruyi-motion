@@ -58,7 +58,7 @@ class Words(unittest.TestCase):
 
 class Rules(unittest.TestCase):
     def test_they_are_short_and_name_tools_that_exist(self):
-        self.assertLessEqual(len(SAID["rules"]), 2)
+        self.assertEqual([rule.get("when") for rule in SAID["rules"]], [None, "motion_asset_inspect"])
         for tongue, most in (("zh", 400), ("en", 950)):
             self.assertLessEqual(sum(len(rule[tongue]) for rule in SAID["rules"]), most)
         for rule in SAID["rules"]:
@@ -66,10 +66,12 @@ class Rules(unittest.TestCase):
                 self.assertEqual(set(re.findall(r"\b(?:motion|kimodo)_\w+", rule[tongue]))-set(plugin.TOOLS), set())
                 for args in re.findall(r"motion_guide (\{.*?\})", rule[tongue]):
                     self.assertTrue(plugin.call("motion_guide", json.loads(args)))
-        # The first one goes along with every conversation that has a tool of the engine. It says which tool does what.
-        self.assertNotIn("when", SAID["rules"][0])
-        for name in list(plugin.TOOLS)[:4]:
-            self.assertIn(name, SAID["rules"][0]["en"])
+        # The first one goes along with every conversation that has a tool of the engine. It says which tool does what. The second one is about files.
+        for tongue in ("zh", "en"):
+            for name in list(plugin.TOOLS)[:4]:
+                self.assertIn(name, SAID["rules"][0][tongue])
+            for name in ("motion_asset_inspect", "motion_asset_import", "motion_asset_ue"):
+                self.assertIn(name, SAID["rules"][1][tongue])
 
 
 if __name__ == "__main__":

@@ -82,7 +82,7 @@
 {"mcpServers": {"ruyi-motion": {"command": "D:\\RM\\RuyiMotion\\runtime\\python.exe", "args": ["-I", "-X", "utf8", "D:\\RM\\RuyiMotion\\plugin.py", "serve", "--short"]}}}
 ```
 
-路径换成自己的安装位置。`--short` 是可选的：默认清单把每个字段的完整约定都写出来，约 16 万字符，不会按需加载工具的程序会在整段对话里一直带着它。精简清单约 7.6 万字符，每个字段只留名字、类型和一行说明（通用的 `priority`、`idempotencyKey` 和 `expectedSources` 在不必填时只留类型），另有一个工具 `motion_contract` 按需返回完整约定，字段写错被拒绝时，也会指出该读哪一部分。工具、字段、请求和结果都不变。还没有用多次对比证明模型用精简清单同样可靠，所以它不是默认。也可以设环境变量 `RUYI_MOTION_TOOLS=short`。如意工作台不用设置：它一次打开一个工具，超过 6,000 字符的约定会被它剪掉，所以它总是拿到专为它写的清单，25 个工具每个都不超过这个长度，约 6.8 万字符，完整约定用 `motion_guide` 的 `contract` 查。想让任何程序都拿到完整清单，加 `--full`，或设 `RUYI_MOTION_TOOLS=full`。
+路径换成自己的安装位置。`--short` 是可选的：默认清单把每个字段的完整约定都写出来，约 16 万字符，不会按需加载工具的程序会在整段对话里一直带着它。精简清单约 7.6 万字符，每个字段只留名字、类型和一行说明（通用的 `priority`、`idempotencyKey` 和 `expectedSources` 在不必填时只留类型），另有一个工具 `motion_contract` 按需返回完整约定，字段写错被拒绝时，也会指出该读哪一部分。工具、字段、请求和结果都不变。还没有用多次对比证明模型用精简清单同样可靠，所以它不是默认。也可以设环境变量 `RUYI_MOTION_TOOLS=short`。如意工作台不用设置：它一次打开一个工具，超过 6,000 字符的约定会被它剪掉，所以它总是拿到专为它写的清单，25 个工具每个都不超过这个长度，约 6.8 万字符，完整约定用 `motion_guide` 的 `contract` 查。想让任何程序都拿到那份详细的默认清单，加 `--full`，或设 `RUYI_MOTION_TOOLS=full`。
 
 ### 基础调用
 
