@@ -65,11 +65,176 @@ def ramp(n, a, b, way):
     return np.interp(np.arange(n), [a, b], [0., 1.])[:, None]*np.asarray(way, float)
 
 
+def stair_edit(jitter, travel=.12, drop=.03, frames=23, *, right_until=32):
+    left = ramp(90, 10, 20, [0., .18, .3])
+    right = ramp(90, 22, 32, [0., .36, .3])
+    root = ramp(90, 10, 34, [0., .16, .15])
+    left[20:, 1] += jitter*np.sin(np.arange(70)*np.pi/5)
+    right[32:right_until, 1] += .003*np.sin(np.arange(right_until-32)*np.pi/5)
+    amount = np.interp(np.arange(90), [55-frames, 55, 55+frames], [0., 1., 0.])
+    left[:, 0] += travel*amount
+    root[:, 1] -= drop*amount
+    return person(90, 77, root=root, left=left, right=right)
+
+
+def walking(n=161, stride=.32, slip=.02, joints=30):
+    t = np.arange(n)
+    root = np.stack([t*0., t*0.-.02, t*stride/32], axis=1)
+
+    def foot(phase):
+        cycle, at = np.divmod(t+phase, 32)
+        step = np.clip((at-20)/12, 0., 1.)
+        z = (cycle+(10-phase)/32)*stride + slip*(np.minimum(at, 20)/20-.5) + (stride-slip)*step
+        return np.stack([t*0., .09*np.sin(np.pi*step), z], axis=1)
+
+    return person(n, joints, root=root, left=foot(0), right=foot(16))
+
+
 def places(r, p, sk, name):
     return pose_tracks(r, p, sk, 30)["posed_joints"][:, sk.bone_order_names.index(name)]
 
 
 class Measures(unittest.TestCase):
+    def test_a_slow_rise_is_not_a_staircase_even_with_the_other_foot_up(self):
+        left = ramp(60, 0, 59, [0., .12, .30])+[0., .12, 0.]
+        for h in (0., .12):
+            r, p, sk = person(left=left, right=[0., h, 0.])
+            self.assertFalse(feet.footing(feet.Legs(r, p, sk), 0))
+
+    def test_a_glide_near_the_floor_threshold_is_counted_once(self):
+        way = ramp(135, 0, 134, [0., 0., .40])
+        for frequency in (.1, .65):
+            with self.subTest(frequency=frequency):
+                way[:, 1] = .017+.002*np.sin(np.arange(135)*frequency)
+                r, p, sk = person(135, root=way, left=way, right=way)
+                self.assertAlmostEqual(feet.measure(r, p, sk)["slideMetres"], .80, 4)
+
+    def test_the_top_of_a_jump_is_not_a_step_even_when_it_is_slow(self):
+        up = np.zeros((60, 3))
+        up[:, 1] = np.maximum(0., .25-.0018*(np.arange(60)-30)**2)
+        r, p, sk = person(left=up, right=up, root=up)
+        self.assertFalse(any(a <= 30 < b for a, b in feet.footing(feet.Legs(r, p, sk), 0)))
+
+    def test_two_raised_feet_without_a_rise_of_the_body_are_uncertain(self):
+        way = ramp(60, 5, 55, [.03, 0., 0.])+[0., .25, 0.]
+        r, p, sk = person(left=way, right=way)
+        self.assertIsNone(feet.measure(r, p, sk)["slideMetres"])
+        q, root, told = feet.hold(r, p, sk)
+        self.assertEqual(told["stands"], 0)
+        self.assertEqual(q.tobytes(), r.tobytes())
+
+    def test_one_ruler_including_between_floor_and_step(self):
+        for height in (0., .016, .018, .02, .18):
+            for distance, frames, expected in ((.03, 50, .03), (.04, 1, 0.), (.025, 1, .025), (.12, 5, .12)):
+                with self.subTest(height=height, distance=distance):
+                    up = np.array([0., height, 0.])
+                    r, p, sk = person(root=up, right=up, left=up+ramp(60, 5, 5+frames, [distance, 0., 0.]))
+                    told = feet.measure(r, p, sk)
+                    for name in ("slideMetres", "wholeFootMetres"):
+                        self.assertAlmostEqual(told[name], expected, 5)
+
+    def test_finish_keeps_the_original_intervals_across_a_speed_threshold(self):
+        r, p, sk = person(left=ramp(60, 25, 26, [.033, 0., 0.]), right=ramp(60, 20, 30, [.002, 0., 0.]))
+        q, root, _ = person(left=ramp(60, 25, 26, [.034, 0., 0.]))
+        data = pose_tracks(r, p, sk, 30)
+        data.update(local_rot_mats=r, root_positions=p)
+        told = dict(stands=2, givenBack=0, loweredMetres=0., heelDegrees=0.)
+        with unittest.mock.patch.object(feet, "hold", return_value=(q, root, told)):
+            _, report = feet.finish(data, sk, window=(15, 40))
+        self.assertAlmostEqual(report["slideBeforeMetres"], .035, 4)
+        self.assertAlmostEqual(report["slideMetres"], .034, 4)
+        self.assertAlmostEqual(report["wholeFootMetres"], .034, 4)
+
+    def test_finish_returns_the_original_if_the_correction_adds_slide_or_a_toe_tip_jump(self):
+        r, p, sk = person(joints=77)
+        data = pose_tracks(r, p, sk, 30)
+        for name in ("slide", "tip"):
+            q = r.copy()
+            if name == "tip":
+                q[25, sk.bone_order_names.index("RightToeBase")] = turned(20.)
+            else:
+                q, _, _ = person(joints=77, left=ramp(60, 20, 40, [.002, 0., 0.]))
+            told = dict(stands=2, givenBack=0, loweredMetres=0., heelDegrees=0.)
+            with self.subTest(name), unittest.mock.patch.object(feet, "hold", return_value=(q, p, told)):
+                result, report = feet.finish(data, sk)
+                self.assertIs(result, data)
+                self.assertEqual((report["stands"], report["givenBack"]), (0, 2))
+
+    def test_no_stand_can_be_inferred_from_a_single_frame(self):
+        r, p, sk = person(1)
+        data, report = feet.finish(dict(local_rot_mats=r, root_positions=p), sk)
+        self.assertEqual(report["stands"], 0)
+        self.assertIsNone(report["slideMetres"])
+        self.assertIn("not sure", report["note"])
+
+    def test_an_unsupported_raised_foot_is_left_alone_and_not_reported_as_zero(self):
+        for h in (.12, .35):
+            with self.subTest(h=h):
+                r, p, sk = person(left=ramp(60, 5, 55, [.03, 0., 0.])+[0., h, 0.])
+                q, root, told = feet.hold(r, p, sk)
+                self.assertEqual(told["stands"], 1)
+                self.assertEqual(q.tobytes(), r.tobytes())
+                data = dict(local_rot_mats=r, root_positions=p)
+                for way in ("model", "held"):
+                    result, report = feet.finish(data, sk, way)
+                    self.assertIs(result, data)
+                    self.assertNotIn("stepFrames", report)
+                    self.assertIsNone(report["slideMetres"])
+                    self.assertIn("not sure", report["note"])
+                    self.assertNotIn("0 cm", report["note"])
+
+    def test_a_faster_circle_in_the_air_does_not_establish_support(self):
+        import motion_findings
+        angle = np.linspace(0., 2*np.pi, 31)
+        for speed in (.54, .56):
+            with self.subTest(speed=speed):
+                radius = speed/(2*feet.FPS*np.sin(np.pi/30))
+                left = np.stack([radius*np.cos(angle), np.full(31, .12), .15+radius*np.sin(angle)], axis=1)
+                r, p, sk = person(31, 77, left=left)
+                self.assertFalse(feet.steps(feet.Legs(r, p, sk), 0))
+                _, report = feet.finish(pose_tracks(r, p, sk, 30), sk)
+                self.assertEqual(report["beyondDegrees"], 0.)
+                self.assertIsNone(report["slideMetres"])
+                self.assertEqual([row["code"] for row in motion_findings.feet(dict(feet=report), {})], ["feet_uncertain"])
+
+    def test_height_jitter_on_a_step_does_not_hide_drift_as_zero(self):
+        up = np.array([0., .18, 0.])
+        for pad in (0, 15):
+            with self.subTest(pad=pad):
+                n = 60+2*pad
+                left = up+ramp(n, pad+5, pad+55, [.03, 0., 0.])
+                left[pad:pad+60, 1] += .003*np.sin(np.arange(60)*np.pi/5)
+                r, p, sk = person(n, 77, root=up, left=left, right=up)
+                _, report = feet.finish(pose_tracks(r, p, sk, 30), sk)
+                for field in ("slideBeforeMetres", "slideMetres", "wholeFootMetres"):
+                    self.assertIsNone(report[field])
+
+    def test_ascent_does_not_hide_a_wavering_foot_on_a_step(self):
+        import motion_findings
+        for jitter, distance, code in ((.003, None, "feet_uncertain"), (0., .24, "feet_slide")):
+            with self.subTest(jitter=jitter):
+                r, p, sk = stair_edit(jitter)
+                data, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(25, 86))
+                toe = data["posed_joints"][25:86, sk.bone_order_names.index("LeftToeBase")]
+                self.assertAlmostEqual(np.linalg.norm(np.diff(toe[:, [0, 2]], axis=0), axis=1).sum(), .24, 4)
+                for field in ("slideBeforeMetres", "slideMetres", "wholeFootMetres"):
+                    self.assertEqual(report[field], distance)
+                self.assertEqual([row["code"] for row in motion_findings.feet(dict(feet=report), {})], [code])
+
+    def test_a_fast_glide_after_an_ascent_stays_on_the_confirmed_step(self):
+        r, p, sk = stair_edit(0., frames=5)
+        _, report = feet.finish(pose_tracks(r, p, sk, 30), sk, "model", window=(25, 86))
+        self.assertEqual(report["slideMetres"], .24)
+
+    def test_only_the_wavering_end_of_an_ascent_is_uncertain(self):
+        r, p, sk = stair_edit(.003)
+        end = 20+feet.HIGH["frames"]
+        data = pose_tracks(r[:end], p[:end], sk, 30)
+        _, early = feet.finish(data, sk, "model", window=(0, 19))
+        _, late = feet.finish(data, sk, "model", window=(20, end))
+        self.assertIsNotNone(early["slideMetres"])
+        self.assertIsNone(late["slideMetres"])
+
     def test_a_foot_that_stands_does_not_slide(self):
         for joints in (30, 77):
             told = feet.measure(*person(joints=joints))
@@ -154,6 +319,95 @@ def drift(n, a, b, way):
 
 
 class Hold(unittest.TestCase):
+    def test_a_brief_pivot_in_a_long_stand_keeps_its_heading(self):
+        yaw = np.interp(np.arange(300), [130, 136, 142], [0., 24., 0.])
+        r, p, sk = person(300, 77, yaw=yaw)
+        toe = places(r, p, sk, "LeftToeBase")
+        r, p, sk = person(300, 77, yaw=yaw, left=toe[0]-toe)
+        q, root, _ = feet.hold(r, p, sk)
+        self.assertLess(np.abs(places(q, root, sk, "LeftFoot")-places(r, p, sk, "LeftFoot")).max(), .001)
+
+    def test_a_kick_ends_where_the_model_put_it_in_either_direction(self):
+        way = ramp(90, 0, 35, [.06, 0., 0.])+ramp(90, 35, 89, [0., .4, .45])
+        for path, endpoint in ((way, -1), (way[::-1], 0)):
+            r, p, sk = person(90, left=path)
+            q, root, _ = feet.hold(r, p, sk)
+            self.same(r, q, endpoint)
+            self.same(p, root, endpoint)
+
+    def test_protected_stands_outside_the_edit_do_not_count(self):
+        way = ramp(90, 10, 18, [0., .25, .10])+ramp(90, 18, 89, [0., .1, .35])
+        r, p, sk = person(90, root=way, left=way, right=way)
+        pins = [*range(20), *range(51, 90)]
+        _, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(19, 52), still=pins, still_feet=(pins, pins))
+        self.assertEqual((report["stands"], report["givenBack"]), (0, 0))
+        # Both feet are up and no step is confirmed there, so the new part has no sliding to report rather than none at all.
+        self.assertIsNone(report["slideMetres"])
+        self.assertEqual(report["note"], "Foot sliding in the new part is unknown. We are not sure where the feet stand.")
+
+    def test_a_slow_rise_across_floor_height_keeps_its_speed(self):
+        way = ramp(90, 0, 89, [0., .04, .145])
+        r, p, sk = person(90, 77, root=way, left=way, right=way)
+        held, _ = feet.finish(pose_tracks(r, p, sk, 30), sk)
+        before = pose_tracks(r, p, sk, 30)["posed_joints"]
+        indices = [k for k, name in enumerate(sk.bone_order_names) if name.endswith(("Leg", "Shin", "Foot", "ToeBase", "ToeEnd"))]
+        for order in (1, 2):
+            a, b = (np.linalg.norm(np.diff(v[:, indices], order, axis=0), axis=-1) for v in (before, held["posed_joints"]))
+            self.assertLessEqual((b-a).max(), .005)
+
+    def test_a_pinned_leg_keeps_its_stored_channels_when_the_other_leg_changes(self):
+        r, p, sk = person(60, 77, right=ramp(60, 5, 55, [.03, 0., 0.]))
+        data = pose_tracks(r, p, sk, 30)
+        ankle = sk.bone_order_names.index("LeftFoot")
+        keys = ("posed_joints", "global_rot_mats", "posed_joints_norootpos")
+        data["posed_joints_norootpos"] = data["posed_joints"]-p[:, None]
+        for key in keys:
+            data[key][15, ankle] = np.nextafter(data[key][15, ankle], 1.)
+        held, report = feet.finish(data, sk, still_feet=([15], ()))
+        self.assertLess(report["slideMetres"], .001)
+        for key in keys:
+            self.same(data[key], held[key], (15, ankle))
+
+    def test_walk_keeps_its_gain_and_model_keeps_every_byte(self):
+        for joints in (30, 77):
+            for stride, slip in ((.32, .02), (.48, .03)):
+                with self.subTest(joints=joints, stride=stride):
+                    r, p, sk = walking(stride=stride, slip=slip, joints=joints)
+                    data = {k: v.astype("f4") for k, v in pose_tracks(r, p, sk, 30).items()}
+                    original = {k: v.tobytes() for k, v in data.items()}
+                    model, before = feet.finish(data, sk, "model")
+                    held, after = feet.finish(data, sk)
+                    self.assertAlmostEqual(before["slideMetres"], 10*slip, 3)
+                    self.assertLess(after["slideMetres"], .10)
+                    self.assertEqual({k: v.tobytes() for k, v in model.items()}, original)
+                    was, now = (np.array(feet.Legs(row["local_rot_mats"], row["root_positions"], sk).places) for row in (model, held))
+                    self.assertLessEqual(np.linalg.norm(now-was, axis=-1).max(), .03)
+                    for order in (1, 2):
+                        a, b = (np.linalg.norm(np.diff(track, order, axis=2), axis=-1) for track in (was, now))
+                        self.assertLessEqual((b-a).max(), .005)
+
+    def test_no_joint_speeds_up_or_snaps_at_a_pin(self):
+        for joints in (30, 77):
+            r, p, sk = person(joints=joints, yaw=np.interp(np.arange(60), [54, 58], [0., 24.]),
+                              right=drift(60, 5, 55, [0., 0., .03]))
+            q, root, _ = feet.hold(r, p, sk, still_feet=([58, 59], ()))
+            was, now = (np.array(feet.Legs(m, x, sk).places) for m, x in ((r, p), (q, root)))
+            for order in (1, 2):
+                with self.subTest(joints=joints, order=order):
+                    a, b = (np.linalg.norm(np.diff(track, order, axis=2), axis=-1) for track in (was, now))
+                    self.assertLessEqual((b-a).max(), .005)
+            self.assertLess(np.ptp(now[1, 3, :, 2]), .001)
+
+    def test_real_correction_including_a_heel_lift_is_bounded(self):
+        low = np.interp(np.arange(60), [10, 25, 35, 50], [0., 1., 1., 0.])[:, None]*[0., -.33, .1155]
+        r, p, sk = person(root=low)
+        q, root, told = feet.hold(r, p, sk)
+        was, now = (np.array(feet.Legs(m, x, sk).places) for m, x in ((r, p), (q, root)))
+        self.assertLessEqual(np.linalg.norm(now-was, axis=-1).max(), .03)
+        self.assertGreater(told["heelDegrees"], 0.)
+        self.assertLess(feet.measure(q, root, sk)["beyondDegrees"], feet.measure(r, p, sk)["beyondDegrees"])
+        self.assertLess(np.abs(now[:, 3]-was[:, 3]).max(), .001)
+
     def same(self, one, other, where=slice(None)):
         self.assertEqual(one[where].tobytes(), other[where].tobytes())
 
@@ -343,7 +597,7 @@ class Hold(unittest.TestCase):
 
     def test_the_heel_comes_up_before_the_ankle_goes_too_far(self):
         low = np.zeros((60, 3))
-        low[:, 1] = -.33*np.interp(np.arange(60), [10, 25, 35, 50], [0., 1., 1., 0.])       # Down on flat feet with the knees far in front.
+        low[:, 1] = -.14*np.interp(np.arange(60), [10, 25, 35, 50], [0., 1., 1., 0.])       # A squat whose full heel lift fits within 3 cm.
         low[:, 2] = -.35*low[:, 1]
         r, p, sk = person(root=low)
         before = feet.measure(r, p, sk)
@@ -404,6 +658,16 @@ class Hold(unittest.TestCase):
 class Pick(unittest.TestCase):
     def row(self, slide=.05, beyond=0., legs=.2, **more):
         return dict(slideMetres=slide, beyondDegrees=beyond, legsMetres=legs, **more)
+
+    def test_an_uncertain_take_keeps_the_better_measured_take_in_contention(self):
+        rows = [self.row(.2402), self.row(0.), self.row(None, 1.01)]
+        self.assertEqual(feet.pick(rows, 0.), 1)
+        self.assertEqual(feet.pick([self.row(.24), self.row(.12), self.row(None, 1.)], 0.), 1)
+
+    def test_missing_slide_does_not_outweigh_a_missed_target(self):
+        self.assertEqual(feet.pick([self.row(None), self.row(.01, missesMetres=.3)], .08), 0)
+        self.assertEqual(feet.pick([self.row(None), self.row(.01)], .08), 1)
+        self.assertEqual(feet.pick([self.row(.20), self.row(.01, missesMetres=.05)], None), 0)
 
     def test_the_least_of_centimetres_and_degrees_is_taken(self):
         self.assertEqual(feet.pick([self.row(.30), self.row(.12), self.row(.20)], .08), 1)

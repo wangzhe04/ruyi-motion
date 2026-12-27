@@ -12,7 +12,7 @@ import motion_feet as feet
 import motion_hyperlink as link
 import motion_repose as repose
 import plugin
-from test_motion_feet import on_steps, person, ramp, turned
+from test_motion_feet import on_steps, person, ramp, stair_edit, turned
 from test_motion_feet_jobs import Studio
 
 
@@ -22,6 +22,13 @@ def at(r, p, sk):
 
 
 class Bend(unittest.TestCase):
+    def test_a_target_at_the_base_of_a_limb_stays_finite(self):
+        pose = repose.Pose(self.r[0], self.p[0], self.sk)
+        for joint, start in (("left-hand", "LeftArm"), ("right-foot", "RightLeg")):
+            with self.subTest(joint=joint), np.errstate(invalid="raise", divide="raise"):
+                r, p, off, _ = repose.bend(self.r[0], self.p[0], self.sk, joint, pose.of(start), [False, False])
+                self.assertTrue(np.isfinite(r).all() and np.isfinite(p).all() and np.isfinite(off))
+
     def setUp(self):
         self.r, self.p, self.sk = person(1)
         self.names = self.sk.bone_order_names
@@ -83,6 +90,181 @@ class Bend(unittest.TestCase):
 
 
 class Questions(unittest.TestCase):
+    def test_a_step_for_balance_releases_the_pelvis_target_immediately(self):
+        edit = self.edit(way=(.4, 0., 0.))
+        self.assertFalse(edit.told)
+        self.assertIn("weight", edit.why)
+        tracks, origin, _ = edit.tracks(edit.told)
+        np.testing.assert_allclose(tracks[-1]["root_positions"][0]+origin, edit.request["position"], atol=1e-6)
+        self.assertAlmostEqual(edit.pose(edit.told)[0][2], 0.)
+
+    def test_free_feet_do_not_pull_a_pelvis_target_down(self):
+        r, p, sk = person(90, 77, hips=75.)
+        p += [3., 0., -2.]
+        request = dict(joint="pelvis", frame=45, position=[3., 1.10, -2.])
+        for held in (False, True):
+            edit = repose.Edit(dict(local_rot_mats=r, root_positions=p), request, held)
+            tracks, origin, _ = edit.tracks(False)
+            np.testing.assert_allclose(tracks[-1]["root_positions"][0]+origin, request["position"], atol=1e-6)
+
+    def test_the_two_samples_at_each_loop_end_stay_intact(self):
+        from motion_quality import cycle_evidence, pose_tracks
+        r, p, sk = person(90)
+        data = pose_tracks(r, p, sk, 30)
+        data["foot_contacts"][:] = 0
+        for frame, neighbour in ((15, 1), (74, -2)):
+            edit = repose.Edit(data, dict(joint="pelvis", frame=frame, position=[0., .9, 0.]))
+            q, root = r.copy(), p.copy()
+            root[neighbour, 0] += .01
+            q[neighbour, sk.bone_order_names.index("LeftArm")] = turned(4.) @ q[neighbour, sk.bone_order_names.index("LeftArm")]
+            result = edit.joined(data, dict(local_rot_mats=q, root_positions=root), np.zeros(3))
+            self.assertEqual(cycle_evidence(result, sk, 30, "inPlace"), cycle_evidence(data, sk, 30, "inPlace"))
+            for key in data:
+                edge = [0, 1, -2, -1]
+                self.assertEqual(data[key][edge].tobytes(), result[key][edge].tobytes(), key)
+
+    def test_an_edit_cannot_report_zero_for_an_uncertain_foot(self):
+        edit = self.edit(way=(0., 0., 0.), left=[0., .25, 0.])
+        r, p, _ = person(135, 77, left=[0., .25, 0.])
+        row = edit.judge(dict(local_rot_mats=r, root_positions=p))
+        self.assertIsNone(row["slideMetres"])
+        self.assertIn("not sure", feet.chosen([row], 0))
+        self.assertFalse(edit.bad(row))
+        self.assertEqual(feet.pick([row], edit.own[0]), 0)
+        note = repose._say(dict(frame=60, joint="pelvis", offMetres=0., feetTold=False, feetFree=edit.why, slideOfTheClipMetres=edit.own[0]), row)
+        self.assertIn("not sure", note)
+
+    def after_landing(self, distances, *, both=False, pinned=False):
+        """Support is uncertain before the landing. All added travel is on the floor."""
+        from motion_quality import pose_tracks
+        frames = np.arange(90)
+        left = ramp(90, 27, 39, [0., -.12, 0.])+[0., .12, 0.]
+        r, p, sk = person(90, 77, left=left)
+        original = pose_tracks(r, p, sk, 30)
+        request = dict(source="clip.npz", frame=55, joint="pelvis", position=[0., .97, 0.])
+        ankle = original["posed_joints"][55, sk.bone_order_names.index("LeftFoot")]
+        earlier = [dict(frame=55, joint="left-foot", position=ankle.tolist())] if pinned else []
+        root = np.interp(frames, [35, 55, 75], [0., -.03, 0.])[:, None]*[0., 1., 0.]
+        path = np.interp(frames, [55, 66, 77] if pinned else [42, 55, 68], [0., 1., 0.])[:, None]*[1., 0., 0.]
+        draws = iter(distances)
+
+        def model(texts, lengths, *, num_samples, **kwargs):
+            samples = []
+            for _ in range(num_samples):
+                way = path*next(draws)
+                samples.append(person(90, 77, root=root, left=left+way, right=-way if both else 0.))
+            return dict(local_rot_mats=np.stack([r for r, _, _ in samples]), root_positions=np.stack([p for _, p, _ in samples]))
+        model.skeleton = skeleton(30)
+        with patch.object(plugin, "source"), patch("engine.arrays", return_value=original), patch.object(repose, "edits_of", return_value=earlier):
+            result = repose.generate(dict(edit=request, segments=[dict(text="Stand still.", seconds=3)]), lambda _: None, "cpu", model)
+        self.assertIsNone(result["edit"]["slideOfTheClipMetres"])
+        self.assertTrue(result["edit"]["arrived"])
+        toes = result["batch"][0]["posed_joints"][40:, [sk.bone_order_names.index(side+"ToeBase") for side in feet.SIDES]]
+        return result, np.linalg.norm(np.diff(toes[:, :, [0, 2]], axis=0), axis=2).sum()
+
+    def test_both_feet_count_toward_the_retry_after_landing(self):
+        result, travel = self.after_landing([.07, 0., 0.], both=True)
+        self.assertAlmostEqual(travel, 0., 4)
+        self.assertEqual(result["choice"]["used"], 2)
+        self.assertIn("16 cm", result["choice"]["rows"][0]["flaw"])
+
+    def test_a_foot_pinned_by_an_earlier_edit_can_still_drag_afterwards(self):
+        result, travel = self.after_landing([.12, 0., 0.], pinned=True)
+        self.assertLess(result["edit"]["earlier"][0]["offMetres"], 1e-6)
+        self.assertAlmostEqual(travel, 0., 4)
+        self.assertEqual(result["choice"]["used"], 2)
+        self.assertIn("24 cm", result["choice"]["rows"][0]["flaw"])
+
+    def test_least_added_planted_travel_wins_when_all_retries_fail(self):
+        result, travel = self.after_landing([.18, .12, .09])
+        self.assertAlmostEqual(travel, .18, 4)
+        self.assertEqual(result["choice"]["used"], 3)
+        rows = result["choice"]["rows"]
+        self.assertTrue(all(row["slideMetres"] is None and not row["fit"] for row in rows))
+        self.assertEqual([row["addedPlantedMetres"] for row in rows], [.36, .24, .18])
+
+    def test_an_edit_that_drags_a_foot_after_an_ascent_is_retried(self):
+        from motion_quality import pose_tracks
+        for source, jitter, distance in ((.003, .003, None), (.003, 0., .24), (0., 0., .24)):
+            with self.subTest(source=source, jitter=jitter):
+                r, p, sk = stair_edit(source, travel=0., drop=0.)
+                original = pose_tracks(r, p, sk, 30)
+                edit = repose.Edit(original, dict(frame=55, joint="pelvis", position=(p[55]-[0., .03, 0.]).tolist()))
+                r, p, sk = stair_edit(jitter, travel=.05)
+                self.assertFalse(edit.bad(edit.judge(pose_tracks(r, p, sk, 30))))
+                r, p, sk = stair_edit(jitter)
+                still, pins = edit.still()
+                data, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(25, 86), still=still, still_feet=pins)
+                for receipt in (report, None):
+                    row = edit.judge(data, receipt, edit.told)
+                    self.assertTrue(edit.bad(row))
+                    self.assertEqual(row["slideMetres"], distance)
+                    if source:
+                        self.assertIn("24 cm", row["flaw"])
+
+    def test_a_retry_that_drags_a_foot_on_a_wavering_step_is_ranked_by_that_drag(self):
+        from motion_quality import pose_tracks
+        r, p, sk = stair_edit(.003, travel=0., drop=0.)
+        edit = repose.Edit(pose_tracks(r, p, sk, 30), dict(frame=55, joint="pelvis", position=(p[55]-[0., .03, 0.]).tolist()))
+        still, pins = edit.still()
+        rows = []
+        for travel in (.18, .12, .09):
+            r, p, sk = stair_edit(.003, travel=travel, drop=0.)
+            data, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(25, 86), still=still, still_feet=pins)
+            row = edit.judge(data, report, edit.told)
+            self.assertIsNone(row["slideMetres"])
+            self.assertIn("at the same height", row.get("flaw", ""))
+            rows.append(row)
+        self.assertEqual([round(row["addedPlantedMetres"], 2) for row in rows], [.36, .24, .18])
+        self.assertEqual(feet.pick(rows, edit.own[0]), 2)
+
+    def test_a_wavering_right_foot_cannot_hide_added_drag_on_the_left(self):
+        from motion_quality import pose_tracks
+        for source, candidate in ((90, 90), (32, 90), (77, 32)):
+            with self.subTest(source=source, candidate=candidate):
+                r, p, sk = stair_edit(0., travel=0., drop=0., right_until=source)
+                original = pose_tracks(r, p, sk, 30)
+                edit = repose.Edit(original, dict(frame=55, joint="pelvis", position=(p[55]-[0., .03, 0.]).tolist()))
+                r, p, sk = stair_edit(0., right_until=candidate)
+                joined = edit.joined(original, dict(local_rot_mats=r, root_positions=p), np.zeros(3))
+                still, pins = edit.still()
+                data, report = feet.finish(joined, sk, window=(edit.first-1, edit.end+1), still=still, still_feet=pins)
+                row = edit.judge(data, report, edit.told)
+                self.assertEqual(edit.own[0] is None, source > 32)
+                self.assertEqual(row["slideMetres"], None if candidate > 32 else .24)
+                self.assertLess(row["offMetres"], .001)
+                self.assertTrue(edit.bad(row))
+                self.assertIn("left foot", row["flaw"])
+                self.assertIn("24 cm", row["flaw"])
+
+    def test_a_wavering_right_foot_does_not_make_existing_or_requested_travel_a_flaw(self):
+        from motion_quality import pose_tracks
+        r, p, sk = stair_edit(0., right_until=90)
+        data = pose_tracks(r, p, sk, 30)
+        for joint, travel in (("pelvis", .12), ("left-foot", 0.)):
+            with self.subTest(joint=joint):
+                goal = data["posed_joints"][55, sk.bone_order_names.index(repose.bone(joint))]
+                r, p, sk = stair_edit(0., travel=travel, drop=0., right_until=90)
+                edit = repose.Edit(pose_tracks(r, p, sk, 30), dict(frame=55, joint=joint, position=goal.tolist()))
+                self.assertFalse(edit.bad(edit.judge(data)))
+
+    def test_a_requested_foot_move_on_a_wavering_step_does_not_trigger_a_retry(self):
+        from motion_quality import pose_tracks
+        r, p, sk = stair_edit(.003, travel=0., drop=0.)
+        original = pose_tracks(r, p, sk, 30)
+        r, p, sk = stair_edit(.003, drop=0.)
+        data = pose_tracks(r, p, sk, 30)
+        goal = data["posed_joints"][55, sk.bone_order_names.index("LeftFoot")]
+        edit = repose.Edit(original, dict(frame=55, joint="left-foot", position=goal.tolist()))
+        self.assertFalse(edit.bad(edit.judge(data)))
+
+    def test_a_glide_is_not_pinned_in_an_edit(self):
+        way = ramp(135, 0, 134, [0., 0., .6])
+        edit = self.edit(left=way, right=way, root=way)
+        self.assertEqual(feet.hold(edit.r, edit.p, edit.sk)[2]["stands"], 0)
+        self.assertEqual(edit.stand, [False, False])
+        self.assertFalse(edit.told)
+
     def edit(self, joint="pelvis", way=(0., -.1, 0.), n=135, frame=60, **body):
         r, p, sk = person(n, 77, **body)
         name = dict(pelvis="Hips").get(joint, joint.title().replace("-", ""))
@@ -224,7 +406,19 @@ class Jobs(Studio):
                 self.assertIn(done["rlink"]["sources"][0], done["rlink"]["sourceHashes"])
                 meta = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")
                 self.assertEqual(meta["generationConfig"]["edit"]["frame"], 60)
+                config = meta["generationConfig"]
+                self.assertEqual(config["rootMargin"], self.asked[0]["root_margin"])
+                self.assertEqual(config["heading"], self.asked[0]["first_heading_angle"])
+                self.assertEqual(config["edit"]["contextStartFrame"], 0)
+                np.testing.assert_allclose(config["edit"]["origin"], self.edit.tracks(False)[1])
                 self.assertNotIn("jobs/", str(meta["generationConfig"]))
+
+    def test_the_heel_degrees_of_an_edit_is_that_of_the_motion_it_delivers(self):
+        old, done = self.ask("pelvis", (0., -.4, 0.))
+        row = done["result"]["candidates"][0]
+        self.assertTrue(row["edit"]["feetTold"])
+        self.assertGreater(max(self.edit.key[3]), 5.)               # The bent pose of the edit goes up on the balls of the feet.
+        self.assertEqual(row["edit"].get("heelDegrees", 0.), row["feet"]["heelDegrees"])
 
     def test_two_more_are_made_only_if_the_first_is_not_good(self):
         self.slip = (18., 12., 0.)
@@ -298,6 +492,24 @@ class Jobs(Studio):
         self.share = 1.
         old, done = self.ask("right-hand", (0., 1.2, 1.))
         self.assertEqual(done["result"]["candidates"][0]["edit"]["fix"], "The body does not get there: ask for a nearer place, or move the pelvis first.")
+
+    def test_exactly_two_centimetres_keeps_the_target_without_a_retry(self):
+        self.share = 0.
+        _, done = self.ask(way=(0., -.02, 0.))
+        row = done["result"]["candidates"][0]
+        self.assertEqual([call["samples"] for call in self.asked], [1])
+        self.assertTrue(row["edit"]["arrived"])
+        kept, = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")["edits"]
+        self.assertEqual(kept["position"], [0., .98, 0.])
+
+    def test_a_miss_just_over_two_centimetres_is_retried_and_saved(self):
+        self.share = 0.
+        _, done = self.ask(way=(0., -.02004, 0.))
+        row = done["result"]["candidates"][0]
+        self.assertFalse(row["edit"]["arrived"])
+        self.assertEqual(row["choice"]["made"], 3)
+        kept, = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")["edits"]
+        np.testing.assert_allclose(kept["position"], [0., 1., 0.])
 
     def test_the_length_that_a_refusal_names_is_taken(self):
         import re
@@ -424,6 +636,10 @@ class Again(Studio):
         found = [item for item in listed["findings"] if item["code"] == "target_missed"]
         self.assertEqual([(item["status"], item["at"], item["args"]["part"]) for item in found], [("failed", 60, "right-hand")])
         self.assertTrue(found[0]["fix"])
+        self.deaf = ()
+        three, _ = self.change(two, "pelvis", (0., 0., 0.), 66)
+        earlier = three["result"]["candidates"][0]["edit"]["earlier"]
+        self.assertEqual([(old["joint"], old["stayed"]) for old in earlier], [("right-hand", True), ("left-hand", True)])
 
     def test_the_same_joint_once_more_replaces_what_was_there(self):
         clip, _, _ = self.clip()
