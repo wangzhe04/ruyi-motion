@@ -189,6 +189,39 @@
   "room.cut": {"value": 0.4, "unit": "m", "means": "A person whose place jumps farther at a cut is told (`camera`)."}
  }
 },
+"generated": {
+ "version": 1,
+ "about": "How the feet and joints of a motion out of the model are measured, and what the engine does about them before it delivers it (motion_feet.py). They have a number of their own, because no take is passed or failed by them. The number is in the field `feet` of every candidate. Lengths are metres and frames are those of 30 per second.",
+ "values": {
+  "slide.low": {"value": {"toe": 0.045, "ankle": 0.14}, "unit": "m", "means": "A foot is on the ground while its toe and its ankle are lower than this. The way that the toe goes meanwhile, both feet added up, is slideMetres."},
+  "slide.pace": {"value": 1.0, "unit": "m/s", "means": "A foot that goes faster than this swings and does not slide."},
+  "slide.flat": {"value": 0.095, "unit": "m", "means": "A foot with its ankle lower than this is flat. What toe and ankle both go then is wholeFootMetres: a foot that rolls or turns about one of them does not count."},
+  "limits": {"value": {"elbow": [-8, 155], "elbow sideways": [-15, 15], "knee": [-8, 155], "knee sideways": [-15, 15], "hip": [-35, 130], "hip sideways": [-35, 55], "ankle": [-60, 30], "ankle sideways": [-35, 35], "spine": [-35, 85], "spine turned": [-50, 50], "spine sideways": [-40, 40], "neck": [-70, 60], "neck turned": [-85, 85], "neck sideways": [-50, 50]}, "unit": "degrees", "means": "The range of an adult with some room, each from the turn of the bone itself. beyondDegrees is the most that any joint goes past it. An ankle counts up from the flat foot, bent up is positive, and sideways is what the foot is turned in the shin."},
+  "told": {"value": {"slide": 0.2, "seconds": 4.5, "joint": 2}, "unit": "m, s, degrees", "means": "Feet that slide more than this in so many seconds, and a joint that goes further past its limit, stand in the list of what did not pass (rlink.findings) as something that can be seen. A shorter motion has the same limit, a longer one as much more as it is longer. A real person who walks forward slides about 11 cm in 4.5 s by this measure, and backwards 27."},
+  "stand": {"value": {"toe": 0.05, "pace": 0.55, "rest": 0.25, "frames": 4, "gap": 2}, "unit": "m, m/s, frames", "means": "A foot stands while its toe is lower than toe and slower than pace, for so many frames, if it is once slower than rest. Up to gap frames that miss this do not end it."},
+  "stand.high": {"value": {"near": 0.02, "frames": 6, "hips": 0.3, "toe": 0.03, "told": 10, "step": 0.1}, "unit": "m, frames, m, m, frames, m", "means": "A foot stands on a step, a rung or a stool while its toe, higher than stand.toe and slower than stand.pace, keeps its height within near for so many frames, with the hips at least hips above it. The step is toe lower than the toe. From told frames on a report says how many there are on steps that are at least step high (stepFrames), and how high these are (stepHeights)."},
+  "hold.glide": {"value": 0.08, "unit": "m", "means": "A foot that goes farther than this from the middle of its stand glides, as on ice, and is left alone. If it rests at several places on the way, each of them is a stand."},
+  "hold.most": {"value": 0.03, "unit": "m", "means": "The farthest that a foot is moved over the ground from where the model put it. The limit is soft: from six tenths of it on less and less is taken off, and what is more still slides."},
+  "hold.ease": {"value": 1, "unit": "frames", "means": "So long a foot has at both ends of a stand to come to its place and to leave it."},
+  "hold.flat": {"value": [0.09, 0.105], "unit": "m", "means": "Below the first height of the ankle a foot is flat, above the second its heel is up."},
+  "hold.turn": {"value": 10, "unit": "degrees", "means": "A flat foot that turns by less than this wobbles, and keeps its heading. More is a turn on the ball of the foot, and stays. At both ends of a stand a foot is let go where it is turned by more than half of this from its middle: it comes or leaves with the body."},
+  "hold.reach": {"value": 0.992, "unit": "share", "means": "How far a leg is stretched to hold its foot, or as far as it was. Where the hips cannot come down enough for that the foot is moved less, so that no knee goes straight that was bent."},
+  "hold.lower": {"value": 0.04, "unit": "m", "means": "The most that the hips come down for a leg that is too short for its place."},
+  "heel.ankle": {"value": 28, "unit": "degrees", "means": "An ankle over a foot on the ground bends up as far as this. Then the heel rises about the ball of the foot."},
+  "heel.frames": {"value": 6, "unit": "frames", "means": "So long before and after the heel begins to rise and is down again, and the hips likewise."},
+  "undo.joint": {"value": 1, "unit": "degrees", "means": "A stand is given back if holding it takes a joint of its leg so much further past its limit."},
+  "undo.knee": {"value": 15, "unit": "degrees", "means": "The same if a knee changes its speed in one frame by so much more than before."},
+  "choice.legs": {"value": 0.06, "unit": "m", "means": "Nearer than this the bones of the two legs are inside each other. Such a result of an edit is taken only if all are like that."},
+  "edit.window": {"value": {"frames": 24, "pins": 5, "more": 2}, "unit": "frames, frames, results", "means": "An edit of one pose makes so many frames before and after it again. As many as pins beyond that are pinned to the clip, and the new part fades in over them. If its first result is not good it makes so many more, and takes the one whose centimetres of sliding beyond those of the clip and degrees past a limit add up to the least."},
+  "edit.edge": {"value": 15, "unit": "frames", "means": "So far from both ends of the clip a pose has to be, or the body has no time to get there and back."},
+  "edit.off": {"value": 0.02, "unit": "m", "means": "Nearer than this the edited joint has arrived. A result that misses by more is not good, and every centimetre more counts like one of sliding."},
+  "edit.same": {"value": 5, "unit": "frames", "means": "An edit of the same joint so near in time replaces the one before. What other edits put somewhere stays there."},
+  "edit.heel": {"value": 25, "unit": "degrees", "means": "In the edited pose an ankle over a standing foot bends up as far as this. Then the heel rises."},
+  "edit.weight": {"value": 0.12, "unit": "m", "means": "The weight of the edited pose may be so much farther beside the feet than in the clip. Beyond it the model is not told where the feet stand, so that the body can take a step."},
+  "edit.lean": {"value": 8, "unit": "degrees", "means": "A trunk that leans back by more than this, upright and the clip taken off, is not good."},
+  "edit.again": {"value": {"slide": 0.1, "joint": 5, "jump": 1.5}, "unit": "m, degrees, m/s", "means": "A result is not good either if its feet slide by so much more than in the clip, a joint goes so much further past its limit, or a knee or a foot changes its speed within one frame by so much more than the quickest change of the clip there."}
+ }
+},
 "audition": {
  "about": "How motion_audition orders candidates and scores them against a reference clip. The scores of an audition have nothing to do with `score` above.",
  "order": ["status", "cue", "reference that could not be compared last", "score, less the cost of sliding feet", "strength of the cue", "index"],
