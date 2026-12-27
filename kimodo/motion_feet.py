@@ -565,8 +565,8 @@ def _say(report):
 
 def _above(report):
     low, top = (round(height*100) for height in report["offFloorHeights"])
-    return (f"In {report['offFloorFrames']} frames a foot rests with its toe {low} to {top} cm above the floor, on a step or a stool or in the air. The engine does not hold it there, "
-            f"and the {report['offFloorMetres']*100:.0f} cm that it moves are not in slideMetres.")
+    return (f"In {report['offFloorFrames']} frames a foot rests with its toe {low if low == top else f'{low} to {top}'} cm above the floor: on a step, on its side or in the air. The engine does not hold it "
+            f"there, and the {report['offFloorMetres']*100:.0f} cm that it moves are not in slideMetres.")
 
 
 def _changed(data, r, p, sk):

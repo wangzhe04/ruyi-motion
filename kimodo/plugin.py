@@ -894,10 +894,10 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
                 raise ValueError("G1 has no independent head joints")
             from motion_quality import generation_window
             generation_window(args, master["frames"])
-            from motion_revise import window, frame_count
+            from motion_revise import frames_of, window
             if span["endFrame"] > master["frames"]:
                 raise ValueError("Patch interval exceeds the recorded master duration")
-            window(span, master["frames"], sum(frame_count(s["seconds"], 30) for s in args["segments"]))
+            window(span, master["frames"], sum(frames_of(args["segments"], 30, max(30, span["endFrame"]-span["startFrame"]))))
         if args.get("constraintFile"):
             source(args["constraintFile"], {".json"}, 32)
         for pin in args.get("pins", []):

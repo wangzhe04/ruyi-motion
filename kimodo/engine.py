@@ -342,12 +342,13 @@ def _generate_clip(args, progress, device, model):
     from kimodo.constraints import load_constraints_lst
     model_name = args.get("model", DEFAULT)
     texts = [s["text"] for s in args["segments"]]
-    from motion_revise import frame_count, validate
+    from motion_revise import frames_of, validate
     from motion_quality import selection_gates
     fps = model.fps
-    frames = [frame_count(s["seconds"], fps) for s in args["segments"]]
     span = args.get("replaceRange")
-    length = span["endFrame"]-span["startFrame"] if span else sum(frames)
+    length = span["endFrame"]-span["startFrame"] if span else None
+    frames = frames_of(args["segments"], fps, span and max(30, length))
+    length = length or sum(frames)
     tracks = constraints(args, length)
     added = boundary_keys(tracks, frames) if len(frames) > 1 and tracks else []
     tracks += added

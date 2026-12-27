@@ -63,10 +63,8 @@ def validate(args, count):
         raise ValueError(f"edit.frame has to be at least {EDGE} frames from both ends of the clip, so that the body can get there and back. This clip has {count} frames"+(
             f": {EDGE} to {count-EDGE-1}." if count > 2*EDGE else ", which is too short."))
     first, end = context(count, edit["frame"])
-    from motion_revise import frame_count
-    seconds = args["segments"][0]["seconds"]
-    # Four digits of a second name a frame only when they are rounded to it: 136 frames are 4.5333 s.
-    if len(args["segments"]) != 1 or not args["segments"][0]["text"].strip() or end-first not in (round(seconds*FPS), frame_count(seconds, FPS)):
+    from motion_revise import frames_of
+    if len(args["segments"]) != 1 or not args["segments"][0]["text"].strip() or frames_of(args["segments"], FPS, end-first) != [end-first]:
         raise ValueError(f"With edit write one segment: the sentence of the clip, and seconds {round((end-first)/FPS, 4):g}, "+(
             "which is its length." if count <= LONGEST else "the part of it that the model sees."))
 
