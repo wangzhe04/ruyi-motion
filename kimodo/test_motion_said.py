@@ -286,6 +286,7 @@ SAMPLES = [
       "on the clip instead, for example 1.2 for 20 % faster.", "time_map_reverted"),
     S("expectedFrames names the length that engines up to 2.2 gave, so the last frame of a clip of more than 30 frames per second is left out as they did. Without expectedFrames, or with the new length, the clip keeps its end.",
       "expected_frames_old"),
+    S("Kept the saved frame count to fit this edit. 变速后沿用原帧数，以保留剪辑。", "saved_frame_count"),
     S("Clips that walk on the spot (1) are joined with clips that travel (2), counted from 1. The body stops or starts dead where they meet. Take versions that all travel, or make the others stay in place too with motion_loop and "
       "loopMode inPlace.", "walk_and_spot_joined"),
     S("Clip 2 takes only 4 frames of its source. startFrame and endFrame are frames, not seconds: one second is 30.", "clip_short", 4, "frames"),
@@ -296,6 +297,7 @@ SAMPLES = [
     S("The loop ends where it starts, but the body moves up to 0.30 m to and fro in between, because the source does not travel at an even pace. Choose a steadier window.", "loop_sways", .3, "m"),
     S("frames 60 leaves out the last 30 frames of base. Leave frames out to keep the whole clip.", "frames_left_out", 30, "frames"),
     S("'ball' ends 1.20 m away from where it begins, so it jumps when the loop starts again. Cut the loop where it is in the same place, or bring it back.", "loop_end_apart", 1.2, "m", object="ball"),
+    S("'ball' ends 20.0° from its starting angle. Repeat eases it back. 'ball' 首尾朝向相差 20.0°，重复时会逐渐转回。", "loop_end_turned", 20, "degrees", object="ball"),
     S("This is a draft: solved once, not given room and not measured. Hands, feet and body may be beside their places or inside things. Send the same request without draft for the take.", "draft"),
     # Scenes of several people
     S("touches[0]: anna.right-hand is 0.30 m away from its place on cup at frame 9. Let ben hold it out farther, bring anna nearer, or lean and turn the spine.", "touch_off", .3, "m", part="right-hand", person="anna", object="cup"),
@@ -338,6 +340,9 @@ SAMPLES = [
     S("The request of clip 2 is not beside it, so its things are placed in the world, not in a hand.", "things_in_world"),
     S("Clip 2 is one performer of a scene. cup stayed behind, because others have it in their hands.", "performer_things_stay"),
     S("The things of clip 2 were left out: characterScale 1.1 differs from 1 of the first clip with things. Give the clips one characterScale.", "things_scale_differs"),
+    S("The things of clip 2 were left out. Match characterScale to 1. 第 2 段的物体未合入。请将角色比例统一为 1。", "things_scale_differs"),
+    S("The clips have different sizes. Using characterScale 1 from clip 1. 角色大小不同，沿用第一段的比例 1。", "clips_scale_differs"),
+    S("Cannot read characterScale for clip 2. Using 1. 第 2 段的角色比例无法读取，按 1 处理。", "character_scale_unread"),
     S("table of clip 2 stands 0.50 m from where an earlier clip has it, so the clips do not meet in one scene. It stays where it was first. Let clip 2 begin where the one before it ends: the same pelvis and feet in the same scene, and "
       "alignHeading=false.", "things_apart", .5, "m", object="table"),
     S("What stands in the world of clip 2 was left out because the body does not walk through the scene as in the source or the clip was moved: table, door and more. Place it again with scene.", "things_world_lost"),
@@ -346,6 +351,7 @@ SAMPLES = [
     S("Only the first 8 of 11 loose parts were kept.", "loose_parts_kept_first", 8, total=11.),
     S("The face and the loose parts were left out, because the output is not the 77 joint body.", "face_and_loose_left_out"),
     S("The loose parts of clip 2 were left out: characterScale 1.1 differs from 1 of the first clip that has some.", "loose_scale_differs"),
+    S("Skipped loose parts from clip 2. Match characterScale to 1. 第 2 段的附属物未合入。请将角色比例统一为 1。", "loose_scale_differs"),
     S("The face of clip 2 was left out, because face.json beside it is damaged or belongs to another motion.", "face_damaged"),
     S("The loose parts of clip 2 were left out, because chains.json beside it does not say how they were made. Give them again to motion_perform.", "loose_origin_unknown"),
     S("ponytail is made differently in clip 2. It stays as it was in the first clip that has it.", "loose_made_differently", object="ponytail"),

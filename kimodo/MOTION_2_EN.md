@@ -1528,6 +1528,7 @@ Codes that are put together by a rule:
 | `joins_rough` | rough joins | – |
 | `time_map_reverted` | the new timing was taken back | – |
 | `expected_frames_old` | expectedFrames has the length of older engines | – |
+| `saved_frame_count` | the saved frame count is kept to fit the edit | – |
 | `walk_and_spot_joined` | clips on the spot joined with travelling ones | – |
 | `clip_short` | a clip takes very few frames (`value`: how many) | `value` (frames) |
 | `loop_played_again` | a closed loop played again through a fade | – |
@@ -1536,6 +1537,7 @@ Codes that are put together by a rule:
 | `loop_sways` | the loop sways in between | `value` (m) |
 | `frames_left_out` | frames of the base are left out (`value`: how many) | `value` (frames) |
 | `loop_end_apart` | a thing ends away from where it begins | `value` (m), `object` |
+| `loop_end_turned` | a thing ends at another angle than it starts | `value` (degrees), `object` |
 | `draft` | a draft, not measured | – |
 
 **Read from sentences: scenes of several people**
@@ -1578,6 +1580,8 @@ Codes that are put together by a rule:
 | `thing_jumps_at_join` | a thing that nobody holds turns at a join | `value` (degrees), `object` |
 | `things_in_world` | things are placed in the world, not in a hand | – |
 | `performer_things_stay` | things held by others stayed behind | – |
+| `character_scale_unread` | characterScale of a clip could not be read; 1 is used | – |
+| `clips_scale_differs` | clips have different characterScale; that of clip 1 is used | – |
 | `things_scale_differs` | things left out, other characterScale | – |
 | `things_apart` | a thing stands elsewhere in another clip | `value` (m), `object` |
 | `things_world_lost` | world things left out after a clip moved | – |

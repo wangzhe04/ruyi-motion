@@ -1528,6 +1528,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `joins_rough` | 接缝生硬 | – |
 | `time_map_reverted` | 新节奏被撤销 | – |
 | `expected_frames_old` | expectedFrames 用的是旧长度 | – |
+| `saved_frame_count` | 变速后沿用原帧数 | – |
 | `walk_and_spot_joined` | 原地与行进片段相接 | – |
 | `clip_short` | 片段只取了很少帧（`value` 是几帧） | `value` (frames) |
 | `loop_played_again` | 闭合循环又淡入播一遍 | – |
@@ -1536,6 +1537,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `loop_sways` | 循环中途来回摆 | `value` (m) |
 | `frames_left_out` | 丢掉了 base 末尾的帧（`value` 是几帧） | `value` (frames) |
 | `loop_end_apart` | 物件首尾位置不同 | `value` (m), `object` |
+| `loop_end_turned` | 物件首尾朝向不同 | `value` (degrees), `object` |
 | `draft` | 草稿，未量 | – |
 
 **从句子读出：多人场景**
@@ -1578,6 +1580,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `thing_jumps_at_join` | 接缝处没人拿的物件跳动 | `value` (degrees), `object` |
 | `things_in_world` | 物件按世界放置而非在手里 | – |
 | `performer_things_stay` | 别人手里的物件没带上 | – |
+| `character_scale_unread` | 某段的 characterScale 读不出来，按 1 处理 | – |
+| `clips_scale_differs` | 各段角色比例不同，沿用第一段的比例 | – |
 | `things_scale_differs` | characterScale 不同，物件被丢掉 | – |
 | `things_apart` | 另一段里物件位置不同 | `value` (m), `object` |
 | `things_world_lost` | 片段移动后世界物件被丢掉 | – |
