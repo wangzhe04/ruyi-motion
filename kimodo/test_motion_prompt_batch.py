@@ -290,7 +290,7 @@ class PromptBatchTests(unittest.TestCase):
             refs.append(weakref.ref(instance))
             return instance
 
-        def render(args, progress, device, model):
+        def render(args, progress, device, model, *, contact_args=None):
             self.assertEqual(device, "cuda")
             self.assertIs(model, refs[-1]())
             self.assertEqual(compute.snapshot()["owner"], "motion")

@@ -147,8 +147,8 @@
  "looks_late": {"category": "eyes", "unit": "s", "expected": [0.33, 0.67], "note": 4, "means": "The eyes reach it fewer than so many frames before the hand does."}
 },
 "film": {
- "version": 2,
- "about": "The limits of a report on a film that was copied (motion_follow). They have a number of their own, because no take is passed or failed by them: they only decide which places a person is asked to look at. `trunk` is the length of the trunk in the picture. The number is in rlink.film and in follow.json; a report without it is older.",
+ "version": 3,
+ "about": "The limits of a report on a film that was copied (motion_follow). They have a number of their own, because no take is passed or failed by them: they decide which places a person is asked to look at and, since version 3, how somebody is placed who was copied with the camera of another person of the film (`room`). `trunk` is the length of the trunk in the picture. The number is in rlink.film and in follow.json; a report without it is older.",
  "values": {
   "picture.off": {"value": 0.22, "unit": "trunk", "means": "A joint may be so far from where the passes agree to see it (`picture`)."},
   "picture.agree": {"value": 0.15, "unit": "trunk", "means": "The passes agree on a place in the picture if they are not farther apart."},
@@ -172,11 +172,26 @@
   "legs.unsure": {"value": 0.3, "unit": "share", "means": "An ankle, heel and toe outside the picture were not seen if the reader is less sure than this (`unseen`)."},
   "other.jump": {"value": 0.5, "unit": "trunk per frame squared", "means": "The trunk of one person does not change its speed by more in a frame (`unseen`). With 15 pictures per second and fewer, somebody 0.4 m beside is not found by it, 0.8 m is."},
   "other.apart": {"value": 0.6, "unit": "trunk", "means": "And the passes do not lie farther apart on one person."},
-  "background.lost": {"value": 0.3333333333333333, "unit": "share", "means": "A shot with more of its pictures in which the background was not followed says nothing about its camera (`camera`)."}
+  "background.lost": {"value": 0.3333333333333333, "unit": "share", "means": "A shot with more of its pictures in which the background was not followed says nothing about its camera (`camera`)."},
+  "room.same": {"value": 0.15, "unit": "trunk", "means": "A reading that is not farther from that of another person of the film, in the median of shoulders, elbows, wrists, hips, knees and ankles, lies on that person and is left out (`unseen`)."},
+  "room.passes": {"value": 0.6, "unit": "trunk", "means": "Two people lie over each other in the picture if the middles of their trunks are nearer (`unseen`)."},
+  "room.across": {"value": 0.85, "unit": "share", "means": "How large a person is comes from pictures in which so much of the body lies across the view, as long as there are enough of them. One who bends towards the camera looks small."},
+  "room.larger": {"value": 1.2, "unit": "share", "means": "Nobody is taken for larger than this against the first person. Whoever would have to be is above the floor."},
+  "room.sure": {"value": 1.15, "unit": "share", "means": "Beyond this a distance that the feet tell is not trusted: the person may stand higher and not be larger (`camera`)."},
+  "room.first": {"value": 0.05, "unit": "share", "means": "If the camera of the first person came from somewhere else, that person may be so much larger or smaller than the engine's body before it is told (`camera`)."},
+  "room.unsure": {"value": 0.1, "unit": "m", "means": "If the way between two people towards the camera may be farther off, their distance is not trusted and it is told (`camera`)."},
+  "room.marks": {"value": 0.04, "unit": "share", "means": "The marks of a reader lie beside the joints. So far off, against the distance from the camera, may the place on the floor be where feet are seen, and so far off, against its length, every distance between two people (`unsureMetres`)."},
+  "room.lean": {"value": 0.2, "unit": "m", "means": "Hips that are farther from where the reader has them against the ankles, along the view, say that the copy leans to reach its place (`camera`)."},
+  "room.focal": {"value": 0.15, "unit": "share", "means": "How far a focal length may be off that nobody gave (`room.unsure`)."},
+  "room.pitch": {"value": 1.5, "unit": "degrees", "means": "The same for how far the camera looks up or down."},
+  "room.off": {"value": 0.12, "unit": "m", "means": "Feet higher than this are above the floor."},
+  "room.jump": {"value": 0.8, "unit": "s", "means": "No jump lasts longer. Feet that stay above the floor beyond it are told (`camera`)."},
+  "room.inside": {"value": 0.2, "unit": "m", "means": "Two pelvises that are nearer to each other along the floor are told (`camera`)."},
+  "room.cut": {"value": 0.4, "unit": "m", "means": "A person whose place jumps farther at a cut is told (`camera`)."}
  }
 },
 "generated": {
- "version": 1,
+ "version": 2,
  "about": "How the feet and joints of a motion out of the model are measured, and what the engine does about them before it delivers it (motion_feet.py). They have a number of their own, because no take is passed or failed by them. The number is in the field `feet` of every candidate. Lengths are metres and frames are those of 30 per second.",
  "values": {
   "slide.low": {"value": {"toe": 0.045, "ankle": 0.14}, "unit": "m", "means": "A foot is on the ground while its toe and its ankle are lower than this. The way that the toe goes meanwhile, both feet added up, is slideMetres."},
@@ -185,9 +200,10 @@
   "limits": {"value": {"elbow": [-8, 155], "elbow sideways": [-15, 15], "knee": [-8, 155], "knee sideways": [-15, 15], "hip": [-35, 130], "hip sideways": [-35, 55], "ankle": [-60, 30], "ankle sideways": [-35, 35], "spine": [-35, 85], "spine turned": [-50, 50], "spine sideways": [-40, 40], "neck": [-70, 60], "neck turned": [-85, 85], "neck sideways": [-50, 50]}, "unit": "degrees", "means": "The range of an adult with some room, each from the turn of the bone itself. beyondDegrees is the most that any joint goes past it. An ankle counts up from the flat foot, bent up is positive, and sideways is what the foot is turned in the shin."},
   "told": {"value": {"slide": 0.2, "seconds": 4.5, "joint": 2}, "unit": "m, s, degrees", "means": "Feet that slide more than this in so many seconds, and a joint that goes further past its limit, stand in the list of what did not pass (rlink.findings) as something that can be seen. A shorter motion has the same limit, a longer one as much more as it is longer. A real person who walks forward slides about 11 cm in 4.5 s by this measure, and backwards 27."},
   "stand": {"value": {"toe": 0.05, "pace": 0.55, "rest": 0.25, "frames": 4, "gap": 2}, "unit": "m, m/s, frames", "means": "A foot stands while its toe is lower than toe and slower than pace, for so many frames, if it is once slower than rest. Up to gap frames that miss this do not end it."},
-  "stand.high": {"value": {"near": 0.02, "frames": 6, "hips": 0.3, "toe": 0.03, "told": 10, "step": 0.1}, "unit": "m, frames, m, m, frames, m", "means": "A foot stands on a step, a rung or a stool while its toe, higher than stand.toe and slower than stand.pace, keeps its height within near for so many frames, with the hips at least hips above it. The step is toe lower than the toe. From told frames on a report says how many there are on steps that are at least step high (stepFrames), and how high these are (stepHeights)."},
+  "stand.high": {"value": {"near": 0.02, "level": 0.002, "frames": 6, "hips": 0.3, "support": 0.8, "toe": 0.03, "told": 10, "step": 0.1}, "unit": "m, m, frames, m, m, m, frames, m", "means": "Height must vary by less than level over frames and by less than near over the stand. A step needs clearance of hips and evidence from the other foot or a low landing. With both feet raised the hips must be at least support above the lower toe. Estimate the surface by subtracting toe from the median toe height. Count steps at least step high from told frames on."},
   "hold.glide": {"value": 0.08, "unit": "m", "means": "A foot that goes farther than this from the middle of its stand glides, as on ice, and is left alone. If it rests at several places on the way, each of them is a stand."},
-  "hold.most": {"value": 0.03, "unit": "m", "means": "The farthest that a foot is moved over the ground from where the model put it. The limit is soft: from six tenths of it on less and less is taken off, and what is more still slides."},
+  "hold.most": {"value": 0.03, "unit": "m", "means": "No hip, knee, ankle or toe may move farther than this from the model, including heel lift. Horizontal toe correction tapers from six tenths of the limit."},
+  "undo.motion": {"value": 0.005, "unit": "m", "means": "Allowed increase in the length of each first and second difference of a hip, knee, ankle or toe in space at 30 fps. Both correspond to 0.15 m/s in speed or change of velocity over one frame."},
   "hold.ease": {"value": 1, "unit": "frames", "means": "So long a foot has at both ends of a stand to come to its place and to leave it."},
   "hold.flat": {"value": [0.09, 0.105], "unit": "m", "means": "Below the first height of the ankle a foot is flat, above the second its heel is up."},
   "hold.turn": {"value": 10, "unit": "degrees", "means": "A flat foot that turns by less than this wobbles, and keeps its heading. More is a turn on the ball of the foot, and stays. At both ends of a stand a foot is let go where it is turned by more than half of this from its middle: it comes or leaves with the body."},

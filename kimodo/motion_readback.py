@@ -264,7 +264,7 @@ def _rolled(tracks, sk, bone, end):
     return np.degrees(wound(tracks["local_rot_mats"][:, names.index(bone)].astype(float), along/np.linalg.norm(along)))
 
 
-def wrung(tracks, sk, before=None):
+def wrung(tracks, sk, before=None, *, clip_feet=None):
     """Where a wrist, a forearm or an ankle turns about its bone farther than people do. Rows with the frames and the degrees."""
     import numpy as np
     rows = []
@@ -277,14 +277,25 @@ def wrung(tracks, sk, before=None):
             turned = sum(_rolled(tracks, sk, *joint) for joint in joints)
             turned = turned-360*np.round(np.median(turned)/360)
             much = np.abs(turned)
+            groups = [(rows, much)]
             if before is not None:
                 # What the base clip does already is not the edit's fault.
-                old = np.abs(sum(_rolled(before, sk, *joint) for joint in joints))[:len(much)]
-                much[:len(old)] = np.where(much[:len(old)] > old+10., much[:len(old)], 0.)
-            for first, last in _runs(much > _WRUNG[part]):
-                if last-first >= 3:
-                    peak = first+int(much[first:last].argmax())
-                    rows.append(dict(kind=kind, side=side, part=part, startFrame=first, endFrame=last, peakFrame=peak, degrees=round(float(turned[peak]))))
+                previous = sum(_rolled(before, sk, *joint) for joint in joints)[:len(much)]
+                if part == "foot" and clip_feet is not None:
+                    # Compare the same frames and turns. A small change can cross either limit.
+                    old = previous-360*np.round(np.median(previous)/360)
+                    turn, amount = turned[:len(old)], much[:len(old)]
+                    crossed = (np.rint(np.abs(old)) <= _GRAVE["ankle"]) & (np.rint(amount) > _GRAVE["ankle"])
+                    same = np.zeros(len(much), bool)
+                    same[:len(old)] = (np.abs(old) > _WRUNG[part]) & (old*turn > 0.) & (amount <= np.abs(old)+10.) & ~crossed
+                    groups = [(clip_feet["changed"], np.where(same, 0., much)), (clip_feet["inherited"], np.where(same, much, 0.))]
+                else:
+                    much[:len(previous)] = np.where(much[:len(previous)] > np.abs(previous)+10., much[:len(previous)], 0.)
+            for group, magnitude in groups:
+                for first, last in _runs(magnitude > _WRUNG[part]):
+                    if last-first >= 3:
+                        peak = first+int(magnitude[first:last].argmax())
+                        group.append(dict(kind=kind, side=side, part=part, startFrame=first, endFrame=last, peakFrame=peak, degrees=round(float(turned[peak]))))
     return rows
 
 
@@ -399,10 +410,9 @@ def resting(spans):
                "Move the pelvis and head keys of the next move 4 to 10 frames earlier. Keep a stop that is meant.")
 
 
-def bodily(tracks, sk, *, scale=1., planned=(), before=None, limit=4):
-    """Notes on joints and legs that no person has, and on a body that keeps stopping. They never fail a take.
-    planned are the frames of steps that the engine placed, before are the tracks of a base clip."""
-    found = [*wringing(wrung(tracks, sk, before)), *crossing(crossed(tracks, sk, planned=planned, before=before), scale),
+def bodily(tracks, sk, *, scale=1., planned=(), before=None, limit=4, clip_feet=None):
+    """Notes on joints, legs and stops. A clip edit can collect changed and inherited ankle turns separately."""
+    found = [*wringing(wrung(tracks, sk, before, clip_feet=clip_feet)), *crossing(crossed(tracks, sk, planned=planned, before=before), scale),
              *(resting(stops(tracks, sk)) if before is None else ())]
     notes = []
     for kind, row, why, fix in found[:limit]:
