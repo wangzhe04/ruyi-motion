@@ -57,6 +57,7 @@ RULES = [_rule(*row) for row in (
     ("contact_drift", r"%p drifts %v m at frame # while it should stay on (?:(?:world|touches\[\d+\])\.|%u\.$)", "m"),
     ("contact_cannot_stay", r"The %p steps between frames # and #, so it cannot stay in its contact # to #"),
     ("foot_slips", r"The %p is in support up to frame #, but its place there is %v m away", "m"),
+    ("heel_raised", r"On the %p, the heel comes up by %v degrees at frame #", "degrees"),
     ("foot_pivot_off", r"The %p turns on its \w+, so at frame # it stands %v m from the place", "m"),
     ("long_step", r"The %p travels %v m in one step between", "m"),
     ("knee_turns_back", r"The %p turns back by %v degrees between", "degrees"),
