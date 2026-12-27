@@ -748,6 +748,10 @@ def deliver(job, args, progress):
             # A hand that nobody asked for, only found on the body, is told and not judged.
             editor["hands"] = [dict(row, **({} if row.get("found") else {"passed": row["missedFrames"] == 0})) for row in hands]
         check_asset(editor, job.name)
+        import motion_credits
+        if owed := motion_credits.now():
+            # Beside the asset, under its name: whoever opens the project sees whose work it is.
+            direct(folder / f"{asset}.{motion_credits.FILE}").write_text(motion_credits.text(owed), "utf8")
         write(job / "editor.json", editor)
         if verify_only:
             # Preserve a previous verified result if this job stops before publishing status.json.

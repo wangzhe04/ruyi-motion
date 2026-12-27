@@ -14,9 +14,10 @@ READER = ("sourceFps", "bvhUp", "bvhForward")
 
 def register(tool, file, number, string, enum, boolean):
     axes = dict(bvhUp=enum("Y", "Z"), bvhForward=enum("X", "-X", "Y", "-Y", "Z", "-Z"))
+    from motion_credits import SCHEMA as CREDITS
     common = dict(source=file, **axes,
                   restSource=dict(file, description="Another clip of the same skeleton in which the person stands upright, e.g. inbox/stand.bvh. Only for a file whose rest pose is no standing body: "
-                                  "the error or the warning asks for it."),
+                                  "the error or the warning asks for it."), credits=CREDITS,
                   buffers=dict(type="array", minItems=1, maxItems=16, uniqueItems=True, items=file,
                                description="External glTF .bin inputs, e.g. inbox/hero.bin."),
                   sourceFps=dict(number(1, 240, "number"), description="glTF sampling fps (default 30) or override source cadence. Omit for UE JSON."),

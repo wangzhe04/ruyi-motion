@@ -72,8 +72,8 @@
     },
     {
       "id": "rig",
-      "do": "Mixamo、Manny 和 Quinn 先看自动结果。mapping 按角色到原骨名覆盖，角色名小写，可把不需要的可选映射置为 null。",
-      "check": "缺必需骨或链条矛盾先修映射。自动估计原骨架正前方出错时，用 facing 指定采样坐标中的水平轴。",
+      "do": "Mixamo、Manny 和 Quinn 先看自动结果。mapping 按角色到原骨名覆盖，角色名小写，可把不需要的可选映射置为 null。error 或 warnings 说 no standing body 时，在 restSource 写同一角色站着的另一个片段。",
+      "check": "缺必需骨或链条矛盾先修映射。自动估计原骨架正前方出错时，用 facing 指定采样坐标中的水平轴。静止姿势、脊柱拧反、肘膝方向、地面和脚滑默认已修，做了什么看 asset.rig。",
       "example": {
         "tool": "motion_asset_inspect",
         "arguments": {
@@ -87,12 +87,12 @@
     {
       "id": "travel",
       "do": "保留原距离用 scale=1 和 travel，inPlace 去掉主动作水平位移。默认 UE 用 1，其余按腿长比。UE 自动朝向且有独立根轨时，单段裁剪、匀速变速会保留平面根运动。写回 UE 必须在最终主件上设 unreal=true。",
-      "check": "保留根位移时检查起终点差。腾空片段和台阶需要单独确认地面。未映射手指沿用默认手型。"
+      "check": "保留根位移时检查起终点差。站着的脚默认锁住，滑冰、太空步传 feet=source。腾空片段和台阶需要单独确认地面。未映射手指沿用默认手型。"
     },
     {
       "id": "result",
       "do": "按检查回执的 sourceHashes 填 expectedSources。选定片段后 motion_asset_import 输出 30 fps 的 SOMA 77，编辑用 motion.npz。blender 和 unreal 可独立开启。",
-      "check": "检查 edit.json 中 asset.rig、异常提示和关节方向。对比关键帧与脚底，必要时在另一个作业修订。",
+      "check": "先读 result.cameIn.text：多长、从哪到哪做了什么、脚站在哪、缺什么，和要的动作对一对。再看 warnings 和关键帧画面，必要时在另一个作业修订。",
       "example": {
         "tool": "motion_asset_import",
         "arguments": {
@@ -101,6 +101,24 @@
           "endFrame": 60,
           "blender": true,
           "unreal": true
+        }
+      }
+    },
+    {
+      "id": "credits",
+      "do": "素材要署名，或你知道作者时，导入就传 credits（author、title、license、url）。也可以在文件旁边放 <文件名>.credits.json。之后每次编辑、循环、混合、多人和导出都会自动带上。",
+      "check": "回执的 credits 里每件作品一行。交付时把 CREDITS.txt 一起交出。引擎不核对许可。",
+      "example": {
+        "tool": "motion_asset_import",
+        "arguments": {
+          "source": "inbox/walk.bvh",
+          "credits": [
+            {
+              "author": "A. Walker",
+              "title": "Walk 7",
+              "license": "CC BY 4.0"
+            }
+          ]
         }
       }
     }

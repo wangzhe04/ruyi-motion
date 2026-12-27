@@ -28,10 +28,42 @@ For example, you can say directly: "Inspect the knight FBX in inbox, list each T
 ## Starting an import from inspection results
 
 1. Place it in `inbox` under `kimodo_info.root`. Use relative paths for tool parameters, such as `{"source":"inbox/actor.fbx"}`. Submit with `motion_asset_inspect`. Each asynchronous tool returns an id. Use `kimodo_status` with that id and `wait:15` to wait. The workbench can use `rlinkWait` according to its actual declaration.
-2. Inspect `result.armatures[].rig`, `result.actions`, and `warnings`. Check action names, frame counts, skeleton mapping, and scale. The full list is in `asset.json`. A successful inspection only means the asset was read; `ready` only reflects whether the rest skeleton can be mapped.
+2. Inspect `result.armatures[].rig`, `result.actions`, and `warnings`. Check action names, frame counts, skeleton mapping, and scale. The full list is in `asset.json`. A successful inspection only means the asset was read. `ready` says that the skeleton can be mapped and that there is a standing pose to measure from; if not, `error` says what to do.
 3. For a single usable action, reuse `result.next.arguments` and add the required export parameters. When there are multiple actions, multiple skeletons, or a mapping to correct, use `next.common`; make the selection and corrections explicit before importing. For scene evaluation, pass only `scene=true` and the required `armature`, and remove the action and slots. The inspection for UE sampling is already complete; use its `next` directly. The `expectedSources` included in the inspection result prevents files from being replaced while queued.
-4. Read the artifact in the import receipt with `type=motion.clip`, `role=master`, and `fidelity=retargeted`. Inspect `asset.meta` and `asset.rig` in `edit.json`. Use `kimodo_review` for review, `motion_analyze` for diagnostics, and `motion_keyframe.base` or `motion_compose` for editing. Use `kimodo_generate.pins` when model in-betweening is needed.
+4. Read the artifact in the import receipt with `type=motion.clip`, `role=master`, and `fidelity=retargeted`. Read `result.cameIn.text` and `warnings` first. Details are in `asset.meta` and `asset.rig` of `edit.json`. Use `kimodo_review` for review, `motion_analyze` for diagnostics, and `motion_keyframe.base` or `motion_compose` for editing. Use `kimodo_generate.pins` when model in-betweening is needed.
 5. `blender=true` adds a complete skeleton project, FBX, and skeleton notes. `unreal=true` adds UE import files. `glb=true` adds `motion.glb`, see below. All three are off by default. When writing back to the project, also check access, project version, and master digest according to the [editor guide](EDITORS_EN.md). Call `motion_editor_import` only when access is explicitly granted.
+
+## What an import puts right, and what it tells
+
+A file of another program is seldom a body as it is. These things are measured in the file and put right by default. `result.asset.rig` says what was done, and doubts are in `warnings`.
+
+| In the file | What the engine does | Where it is said |
+|---|---|---|
+| The rest pose is no standing body: trunk bent, legs folded, hips turned against the shoulders | The clip is measured from a frame in which the person stands. The whole file is searched, not only the frames you import. Without such a frame `rig.ready` is false and the import is refused: name another clip of the same skeleton in `restSource`, or export with a T-pose or A-pose at rest | `restPose` |
+| The legs of the rest pose stand apart and its feet are tilted with them | The soles are made level, as they are where the person stands | `restPose.soles` |
+| A bone of the spine or neck is turned round against both neighbours | The neighbours carry its part | `turnedBones` |
+| Elbows or knees bend sideways, because the file turns the upper bone about itself as it likes | The upper bone is turned until the joint bends about its hinge. No joint changes its place. A hand that is turned farther than a forearm can go is turned back | `hinges` |
+| One toe trembles below the floor | The floor is where the person stands. `soles` says how high the soles stand, how low a foot goes and at which frame | `soles` |
+| Feet that stand in the file slide on the other skeleton | They are held. `"feet":"source"` leaves them as they come: for skating, for a moonwalk, or if a hold looks wrong | `feet` |
+
+A clip of the engine's own skeleton is not touched, and neither are the feet of an Unreal mannequin that goes back to Unreal (`unreal=true`), where they stand as they were.
+
+`result.cameIn` says in facts what came in, so that you can judge it without a picture: `seconds`, `people`, `does` (stands, walks, runs, sits or squats, kneels, bends over, lies or crawls, is in the air, each with its seconds), `moves` (metres ahead and to the left as the body sees it at the start, how far it turned, the height of the hips), `hands` (how high each goes and when), `feetStand` (which foot stands where and from when to when), `guessedBones` and `missing` (fingers, toes). `cameIn.text` has the same in a few sentences. Compare it with what you wanted before you go on.
+
+## Whose work it is
+
+Many recordings may be used only with a credit. Write it once, and the engine carries it along:
+
+```json
+{
+  "source": "inbox/walk.bvh",
+  "credits": [{"author": "A. Walker", "title": "Walk 7", "license": "CC BY 4.0", "url": "https://example.org/walks"}]
+}
+```
+
+Or put it beside the file as `inbox/walk.bvh.credits.json`: one such object, or a list of them. That works for every file in `inbox` and every tool, a film too. A glTF file that has a copyright line brings it along by itself.
+
+From there on every edit, loop, blend, scene and export has it: in `result.credits` and `rlink.credits`, each work once and with what was changed, in a `CREDITS.txt` beside the results, beside a film and beside an asset that was written into a project, and in `asset.copyright` of a GLB. Pass that file on with the motion. The engine writes down what it is told and does not check a licence. Without credits nothing is added.
 
 ## Export and acceptance
 
@@ -97,7 +129,7 @@ For older jobs and motions in `inbox`, pass `"viewOnly": true` to `kimodo_review
 - Required roles are `hips`, `head`, and the `left` / `right` forms of `upperarm`, `lowerarm`, `hand`, `upperleg`, `lowerleg`, `foot`. You can add `spine`, `spine2`, `chest`, `neck`, `neck2` for the torso, and `shoulder`, `toes` for the limbs. Finger roles include `leftindexproximal`; see `mapping` and `unmapped` for the full list.
 - `facing` is inferred by default from the left or right hip or shoulder in the rest pose. Use X, -X, Y, -Y to specify forward in the right-handed Z-up coordinate system after reading. On import, use the rest pose to eliminate local bone-axis differences, align limb directions, and rebuild from target bone lengths. Unknown fingers use a relaxed hand shape. Twist helper bones and controllers are not preserved individually.
 - `scale` defaults to 1 for UE sampling and to the ratio of target to source leg length for other formats. Set it to 1 to preserve original distances in meters. Horizontal position is zeroed on the first frame; `travel` keeps later translation, and `inPlace` removes all horizontal displacement of the main motion while keeping turns and vertical movement. If you only want UE export to play in place, keep travel on import and set UE export separately with `motion_compose.rootMotion`. For the final master, enable `blender=true` when writing back to Blender, and `unreal=true` when writing back to UE. Enable both when both targets are needed. `travel` in the result says how far apart the first and the last place are. A clip that walks on the spot gets a warning with the speed at which the floor runs back under the feet: the game or the scene has to move the character that fast. Do not join it with a clip that travels.
-- Estimate the ground from the lowest foot sole in the selected clip. For a fully airborne clip or one with height differences, use `groundOffsetMetres` to raise or lower the whole clip in target space. Contacts are estimated from motion; original project events are not transferred. When foot locking is needed, diagnose first and then repair separately.
+- The floor is the lowest place where a foot stands in the selected clip. For a fully airborne clip or one with height differences, use `groundOffsetMetres` to raise or lower the whole clip in target space. Contacts are estimated from motion; original project events are not transferred.
 
 ## File and timing conventions
 

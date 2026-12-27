@@ -28,10 +28,42 @@
 ## 从检查结果发起导入
 
 1. 放入 `kimodo_info.root` 下的 `inbox`。工具参数使用相对路径，如 `{"source":"inbox/actor.fbx"}`。用 `motion_asset_inspect` 提交。每个异步工具返回 id，用 `kimodo_status` 携带该 id 和 `wait:15` 等待。工作台可按实际声明使用 `rlinkWait`。
-2. 查看 `result.armatures[].rig`、`result.actions` 和 `warnings`。检查动作名、帧数、骨骼映射和比例。完整清单在 `asset.json`。检查成功只代表读出了资产，`ready` 只反映静止骨架可映射。
+2. 查看 `result.armatures[].rig`、`result.actions` 和 `warnings`。检查动作名、帧数、骨骼映射和比例。完整清单在 `asset.json`。检查成功只代表读出了资产。`ready` 表示骨架可映射，并且有一个站着的姿势可以量；不是时 `error` 写明怎么办。
 3. 对单一可用动作，可复用 `result.next.arguments` 并添加所需导出参数。有多个动作、多个骨架或映射待修正时，使用 `next.common`，明确选择和修正后再导入。场景求值只带 `scene=true` 与必要的 `armature`，删去动作与槽位。UE 采样的检查已经完成，直接使用其 `next`。检查结果带入的 `expectedSources` 可防止排队时文件被替换。
-4. 读取导入回执中 `type=motion.clip`、`role=master`、`fidelity=retargeted` 的产物。查看 `edit.json` 的 `asset.meta` 与 `asset.rig`。审片用 `kimodo_review`，诊断用 `motion_analyze`，编辑用 `motion_keyframe.base` 或 `motion_compose`。需要模型补间可用 `kimodo_generate.pins`。
+4. 读取导入回执中 `type=motion.clip`、`role=master`、`fidelity=retargeted` 的产物。先看 `result.cameIn.text` 和 `warnings`，细节在 `edit.json` 的 `asset.meta` 与 `asset.rig`。审片用 `kimodo_review`，诊断用 `motion_analyze`，编辑用 `motion_keyframe.base` 或 `motion_compose`。需要模型补间可用 `kimodo_generate.pins`。
 5. `blender=true` 增加完整骨架工程、FBX 和骨架说明。`unreal=true` 增加 UE 导入文件。`glb=true` 增加 `motion.glb`，见下文。三项默认关闭。写回项目时另按 [编辑器指南](EDITORS.md) 核对授权、工程版本和主件摘要。只有明确授权时才调用 `motion_editor_import`。
+
+## 导入会修什么，会告诉你什么
+
+别的程序的文件很少直接就是一个站得住的人。下面这些在文件里量出来，默认修好。做了什么写在 `result.asset.rig`，拿不准的写在 `warnings`。
+
+| 文件里 | 引擎怎么做 | 写在哪 |
+|---|---|---|
+| 静止姿势不是站着的人：躯干弯着、腿折着、胯和肩拧开 | 改从人站着的一帧量起。会找整个文件，不只找你要导入的那几帧。一帧也没有时 `rig.ready` 为 false，拒绝导入：在 `restSource` 写同一副骨架的另一个片段，里面有人站着，或者用 T 形、A 形的静止姿势重新导出 | `restPose` |
+| 静止姿势两腿岔开，脚跟着斜 | 按人站着时的样子把脚底放平 | `restPose.soles` |
+| 脊柱或脖子有一节和上下两节都拧反 | 由上下两节分担 | `turnedBones` |
+| 肘或膝往侧面弯，因为文件里上面那根骨头绕自己随便转 | 把上面那根转到关节按铰链弯。关节的位置都不动。手转得超过前臂能转的，就转回来 | `hinges` |
+| 有一个脚趾抖到地面以下 | 地面取人站着的高度。`soles` 写脚底站多高、脚最低到哪里、在第几帧 | `soles` |
+| 文件里站着的脚，换了骨架会滑 | 锁住。`"feet":"source"` 照原样留着：滑冰、太空步，或锁了反而不对时用 | `feet` |
+
+引擎自己骨架的片段不动。UE 人台的动作要写回 UE（`unreal=true`）时脚也不动，回到原骨架上它们本来就站得住。
+
+`result.cameIn` 用事实说明进来的是什么，不看图也能判断：`seconds`、`people`、`does`（站、走、跑、坐或蹲、跪、弯腰、躺或爬、腾空，各在几秒）、`moves`（以开始时的身体为准，往前往左各几米，转了多少度，胯的高度）、`hands`（两只手最高到哪、在几秒）、`feetStand`（哪只脚从几秒到几秒站在哪）、`guessedBones` 和 `missing`（手指、脚趾）。`cameIn.text` 用几句话说同样的内容。先和你想要的对一对，再往下做。
+
+## 这是谁的作品
+
+很多动捕要署名才能用。写一次，之后引擎一直带着：
+
+```json
+{
+  "source": "inbox/walk.bvh",
+  "credits": [{"author": "A. Walker", "title": "Walk 7", "license": "CC BY 4.0", "url": "https://example.org/walks"}]
+}
+```
+
+也可以放在文件旁边，叫 `inbox/walk.bvh.credits.json`，内容是一个这样的对象，或一个列表。`inbox` 里任何文件、任何工具都认，影片也行。glTF 文件自己写了版权行的，会自动带上。
+
+从这里起，每次剪辑、循环、混合、多人场景和导出都有它：`result.credits` 和 `rlink.credits` 每件作品写一次，并写明改过什么；结果旁边、影片旁边、写进工程的资产旁边各有一份 `CREDITS.txt`；GLB 写在 `asset.copyright`。交出动作时请把这个文件一起交出。引擎只记下你告诉它的，不核对许可。没有署名时什么也不会多出来。
 
 ## 导出与验收
 
@@ -97,7 +129,7 @@
 - 必需角色为 `hips`、`head`，以及 `left` / `right` 分别加上 `upperarm`、`lowerarm`、`hand`、`upperleg`、`lowerleg`、`foot`。躯干可补 `spine`、`spine2`、`chest`、`neck`、`neck2`，四肢可补 `shoulder`、`toes`。手指角色如 `leftindexproximal`，完整名单见 `mapping` 和 `unmapped`。
 - `facing` 默认从静止姿态的左右髋或肩推断。可用 X、-X、Y、-Y 指定读取后右手系 Z 向上的正前方。导入时用静止姿态消除骨骼局部轴差异，对齐四肢方向，依据目标骨长重建。未知手指用放松手型。扭转辅助骨和控制器不会逐个保留。
 - `scale` 对 UE 采样默认取 1，其他格式默认取目标与源腿长之比。要保留原始米制距离时填 1。首帧水平位置归零，`travel` 保留之后的平移，`inPlace` 去掉主动作全部水平位移，保留转向和起伏。若只想让 UE 导出原地播放，导入保留 travel，另用 `motion_compose.rootMotion` 设置 UE 导出。写回 Blender 的最终主件须启用 `blender=true`，写回 UE 须启用 `unreal=true`。两个目标都需要时可同时开启。结果的 `travel` 写明首尾相距多少米。原地走的素材会得到警告和脚下地面后退的速度，角色须由游戏或场景按这个速度移动；不要把它和会前进的片段拼接。
-- 以所选片段最低脚底估算地面。纯腾空或有高差时用 `groundOffsetMetres` 在目标空间整体抬高或降低。接触由运动估计，不传递原工程事件。需要足锁时先诊断再单独修复。
+- 地面取所选片段里脚站着的最低处。纯腾空或有高差时用 `groundOffsetMetres` 在目标空间整体抬高或降低。接触由运动估计，不传递原工程事件。
 
 ## 文件和时间约定
 

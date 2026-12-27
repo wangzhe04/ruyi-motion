@@ -144,9 +144,13 @@ class EditorTests(unittest.TestCase):
             (self.root / "Content/RuyiMotion" / ("Ruyi_" + self.job.name + ".uasset")).unlink(missing_ok=True)
             editor.journal_file(self.job.name).unlink(missing_ok=True)
             args = dict(project="game", source=self.source, expectedRevision=editor.inspect_project("game")["revision"])
-            with patch.object(editor, "invoke", side_effect=invoke), \
+            # Whose work it is stands beside the asset in the project, if somebody has to be named.
+            with patch.object(editor, "invoke", side_effect=invoke), patch("motion_credits._now", [dict(author="A")] if measured else []), \
                     patch.object(editor, "prepare", side_effect=lambda tmp, request, *_: request.update(frames=4, samples=[0, 3])):
                 report = editor.deliver(self.job, args, lambda _: None)
+            beside = self.root / "Content/RuyiMotion" / ("Ruyi_" + self.job.name + ".CREDITS.txt")
+            self.assertEqual(beside.is_file(), bool(measured))
+            beside.unlink(missing_ok=True)
             if measured:
                 self.assertEqual([(r["joint"], r.get("passed"), r["maxErrorMetres"]) for r in report["hands"]],
                                  [("left-hand", True, .0004), ("right-hand", False, .036), ("right-hand", None, .05)])

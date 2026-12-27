@@ -15,6 +15,7 @@ import uuid
 BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
+import motion_credits
 import motion_film
 import motion_findings
 import motion_hyperlink as rlink
@@ -232,7 +233,7 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
 tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. "
      "to glb makes motion.glb of any motion.npz as it is, with the things of its job, for Godot, Unity, three.js and Blender. Poll status.", {
          "source": FILE, "from": enum(*FORMATS), "to": enum(*FORMATS, "glb"), "sourceFps": number(1, 240, "number"),
-         "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL, "others": dict(OTHERS, description=OTHERS["description"]+" Only with to glb."),
+         "credits": motion_credits.SCHEMA, "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL, "others": dict(OTHERS, description=OTHERS["description"]+" Only with to glb."),
          "clipName": dict(CLIP_NAME, description="Only with to glb: what editors call the animation, e.g. walk. A loop gets -loop at its end, which Godot understands."),
          "clips": dict(array(dict(type="object", properties=dict(source=FILE, name=CLIP_NAME), required=["source", "name"], additionalProperties=False), 23),
                        description="Only with to glb: more motions of the same character in the same file, each an animation with its name. A set of moves for a game: idle, walk, run, jump.")},
@@ -995,6 +996,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         raise ValueError("Invalid job directory")
     rlink.refuse_drafts(name, args, HOME)
     rlink.verify_inputs(args, expected, source)
+    motion_credits.gather(HOME, name, args)                    # A list of credits that cannot be read is told now and not after the work.
     job.mkdir(exist_ok=never_started(job))
     if job.resolve() != HOME.resolve() / "jobs" / job.name:
         raise ValueError("Invalid job directory")
