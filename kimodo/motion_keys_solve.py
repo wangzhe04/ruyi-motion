@@ -20,7 +20,7 @@ import motion_on_clip
 import motion_readback
 import motion_rules
 import motion_surface
-from motion_keys import DIGITS, LIMBS, PIN, SCHEMA_ID, TARGET, implied, shared, sound, supports
+from motion_keys import DIGITS, LIMBS, PIN, SCHEMA_ID, SPACES, TARGET, implied, shared, sound, supports
 from motion_quality import contact_mask, pose_tracks
 from motion_solids import Solid, known
 from motion_steps import EASY, HEEL, STRIDE, TOE_AHEAD, TOE_UP, leaps, rolled
@@ -942,6 +942,7 @@ class Solver:
                       for c in args.get("contacts", ())]
         self.held = {row["name"] for row in args.get("objects", ()) if "held" in row}
         self.clamps, self.presets, self.gaits, self.rolls, self.surfaced, self.ways = {}, {}, args.get("gait", ()), {}, {}, {}
+        self.astray = {}                          # From where each limb of a delivered file ends to the place that is asked of it.
         self.lead = {}                            # Frames in which hips and chest go ahead of a blow.
         self.wound = slice(None)                  # The frame that tells how far a forearm is turned, for frames in which nobody asks.
         self.asks = ()                            # Frames in which a key says where a palm faces.
@@ -1766,6 +1767,7 @@ class Solver:
             target = point.copy()
             target[:, 1] += foot_height(turned, pitch)
             if self.seen:
+                self.astray[side+"-foot"] = target-self.seen["posed_joints"][:, ankle]
                 short = np.linalg.norm(self.seen["posed_joints"][:, ankle]-target, axis=1)
                 self.clamps[side+"-foot"] = np.where(active, short, 0.)
                 continue
@@ -2827,6 +2829,7 @@ class Solver:
             asked = self.asked(side, active, keys)
             if self.seen:
                 there = points(self.seen, self.sk, side+"-hand")
+                self.astray[side+"-hand"] = track[0]-there
                 miss = np.linalg.norm(there-track[0], axis=1)
                 if (self.on_body(keys, free, side) > 0).any() and miss[active].max() > 1e-4:
                     # Solving the request again tells where the skin kept the hand out.
@@ -3355,7 +3358,7 @@ def trace(args, base, n, sourced, tracks, detours=()):
     _, p = solver.run()
     return dict(contacts=solver.contacts(), clamps=solver.clamps, surfaced=solver.surfaced, lowered=solver.lowered, stepped=solver.stepped, gaze=solver.gaze, path=p, late=solver.arrival, life=solver.life.moved,
                 yaw=solver.yaw, lean=solver.lean, share=solver.share, rolls=solver.rolls, shuffles=solver.shuffles, pushed=solver.pushed,
-                pulled=solver.pulled, moved=solver.moved if solver.based else np.ones(n, bool), detours=solver.confirmed,
+                pulled=solver.pulled, astray=solver.astray, moved=solver.moved if solver.based else np.ones(n, bool), detours=solver.confirmed,
                 base=(solver.base_r, solver.base_p) if solver.based else None)
 
 
@@ -3688,6 +3691,45 @@ def swung(args, tracks, sk):
     return sorted(rows)[:2]
 
 
+def instead(args, trace, tracks, sk, contacts, joint, first, end, peak, folded=False):
+    """What motion_on_clip.beyond() says of a hand or foot of an edited clip that stays short of its place in the frames [first, end), most at `peak`."""
+    side, limb = joint.split("-")
+    size, off = args.get("characterScale", 1.), trace["astray"][joint]
+    held = next(((row["startFrame"], row["endFrame"]) for row in contacts if row["joint"] == joint and row["startFrame"] <= peak < row["endFrame"] and row["declared"] == "contact"), None)
+    key, feet, place, space = next(name for name, part in LIMBS.items() if part == joint), None, points(tracks, sk, joint)[peak], "world"
+    if limb == "foot":
+        hip, knee, ankle = SIDES[side]["leg"]
+        rest, joints = offsets_of(sk), tracks["posed_joints"]
+        full = .985*(np.linalg.norm(rest[knee])+np.linalg.norm(rest[ankle]))
+        stands = lambda x, high, z, yaw, pitch: np.array(rolled(x, high, z, yaw, pitch))+[0., foot_height(body(yaw, pitch)[None], pitch)[0], 0.]  # noqa: E731
+
+        def flat(f):
+            """The place and the heading of this foot if it stood flat there, and how far its heel is up."""
+            ahead = tracks["global_rot_mats"][f, ankle][:, 2]
+            yaw, pitch = math.degrees(math.atan2(ahead[0], ahead[2])), math.degrees(math.asin(max(-1., min(1., -ahead[1]))))
+            return joints[f, ankle]+off[f]-stands(0., 0., 0., yaw, pitch), yaw, pitch
+
+        def on_its_ball(f):
+            sole, yaw, now = flat(f)
+            pitch = motion_on_clip.heel(joints[f, hip], sole, yaw, full, stands) or 5
+            return dict(position=motion_on_clip.rounded(sole*size), yawDegrees=round(yaw), pitchDegrees=max(pitch, round(now)))
+        sole, yaw, now = flat(peak)
+        if not folded and (abs(sole[1]-args.get("groundMetres", 0.)) < .05 or any(row["joint"] == joint and row["startFrame"] <= peak < row["endFrame"] for row in contacts)):
+            place = None                          # It stands. Where the leg gets to it would hang over the floor.
+            pitch = motion_on_clip.heel(joints[peak, hip], sole, yaw, full, stands)
+            feet = on_its_ball if pitch and pitch > now+2 and not next((row.get("object") != "world" for row in contacts if row["joint"] == joint and row["startFrame"] <= peak < row["endFrame"]), False) else None
+    if place is not None:
+        asked = next((row[key].get("space", "world") for row in reversed(args["poses"]) if row["frame"] <= peak and "position" in row.get(key, {})), "world")
+        spaces = {**tracks_of(args, len(tracks["root_positions"]), carried_by(tracks, sk)), "pelvis": (tracks["global_rot_mats"][:, 0], tracks["root_positions"]),
+                  "chest": (tracks["global_rot_mats"][:, 3], tracks["posed_joints"][:, 3])}
+        if asked in spaces:
+            space, place = asked, spaces[asked][0][peak].T @ (place-spaces[asked][1][peak])
+    along = space in SPACES[1:] or any(row["name"] == space and "held" in row for row in args.get("objects", ()))      # Hips that move take such a place along.
+    return motion_on_clip.beyond(joint, peak, first, end-1, far=float(np.linalg.norm(off[peak]))*size, folded=folded, pelvis=lambda f: tracks["root_positions"][f]*size,
+                                 shift=None if along else motion_on_clip.hips_for(joint, off[peak])*size, feet=feet, place=None if place is None else place*size, space=space, held=held,
+                                 written=[(part, row["frame"]) for row in args["poses"] for part in (key, "pelvis") if "position" in row.get(part, {})])
+
+
 def report(args, values, sk, trace):
     """Compact numbers, one-line warnings and the frames worth looking at."""
     tracks, size = replay(values, sk), args.get("characterScale", 1.)
@@ -3718,6 +3760,11 @@ def report(args, values, sk, trace):
                     # Only a hand that the body leaves behind. One that was sent too far is told so.
                     last = max((row["frame"] for row in args["poses"] if row["frame"] <= peak and "position" in row.get(names[joint], {})), default=peak)
                     thing = float(np.linalg.norm(tracks["root_positions"][peak]-tracks["root_positions"][last]))*size > .15 and thing
+                if args.get("base", {}).get("degrees") and not thing:
+                    wrong, better, write = instead(args, trace, tracks, sk, contacts, joint, a, b, peak, folded)
+                    clamped[-1].update(atSeconds=round(peak/FPS, 2), write=write)
+                    warnings.append((-1.-short[peak], f"{wrong} {better}"))
+                    continue
                 # This alone fails the take, so no note on a wrist comes before it, or it is cut off and nobody knows why.
                 warnings.append((-1.-short[peak], f"{names[joint]} is {where} at frame {peak} "
                                  f"(frames {a} to {b-1}). "+(held+", or move the pelvis." if held else f"It holds {thing!r} and stays at its last place "
@@ -3789,8 +3836,14 @@ def report(args, values, sk, trace):
     for row in contacts:
         look.extend((row["startFrame"], row["endFrame"]-1))
         if not row["passed"] and not stretched(row["joint"], row["driftFrame"]):
+            why, off = "", trace["astray"].get(row["joint"]) if args.get("base", {}).get("degrees") else None
+            if off is not None and np.linalg.norm(off[row["driftFrame"]])*size > .005:
+                # The limb is pulled nearly straight there, not enough to be called out of reach.
+                first, end = next(((a, b) for a, b, _ in ranges(np.linalg.norm(off, axis=1)*size, .005) if a <= row["driftFrame"] < b), (row["driftFrame"], row["driftFrame"]+1))
+                _, better, row["write"] = instead(args, trace, tracks, sk, contacts, row["joint"], max(first, row["startFrame"]), min(end, row["endFrame"]), row["driftFrame"])
+                why = " "+better
             warnings.append((-1., f"{row['joint']} drifts {row['maxDriftMetres']:.3f} m at frame {row['driftFrame']} "
-                             f"while it should stay on {row['object']}."))
+                             f"while it should stay on {row['object']}.{why}"))
     for row in args["poses"]:
         goal = row.get("pelvis", {}).get("position")
         if goal and any(f["startFrame"] < row["frame"] < f["endFrame"] for f in args.get("ballistic", ())):

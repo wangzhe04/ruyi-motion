@@ -14,7 +14,7 @@ from runtime_payload import RUNTIME
 HERE = Path(__file__).resolve().parent
 # Modules that write sentences for the warnings of a result.
 SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_asset_rig motion_asset_unreal motion_carry motion_cast_check motion_cast_files motion_cast_join motion_cast_solve
-    motion_child motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_perform motion_picture motion_quality motion_readback motion_steps motion_timeline""".split()
+    motion_child motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
     engine="hands on what motion_quality says", motion_asset_ue="hands on what motion_child says", motion_editor="hands on what motion_child says", motion_phases="hands on what motion_craft says",
@@ -151,6 +151,20 @@ SAMPLES = [
     S("Hips turns 95 degrees from frame 12 to 13. Look at it. Give the move more frames or a pose between.", "joint_snaps", 95, "degrees", part="pelvis"),
     S("The left foot is turned 50 degrees about its shin, an ankle has about 30 (frames 3 to 9, most at 5). Turn the knee the same way with leftFoot.swivelDegrees, turn the pelvis, or bring yawDegrees of the foot closer to where the "
       "knee points.", "ankle_wrung", 50, "degrees", part="left-foot"),
+    S("The left foot is turned 74 degrees about its shin, an ankle has about 30 (frames 111 to 116, 3.70 to 3.87 s, most at 113). On a clip the knee does not go along by itself. Write leftFoot.yawDegrees 130 at frame 113 with position "
+      "[0.1, 0.0, 2.45], it points to 86 there, let the foot step, or turn the pelvis 44 degrees less.", "ankle_wrung", 74, "degrees", part="left-foot"),
+    S("The left foot is turned 74 degrees about its shin in the clip already, an ankle has about 30 (frames 111 to 116, 3.70 to 3.87 s, most at 113). This edit leaves it like that. Write leftFoot.yawDegrees 130 at frame 113, it points "
+      "to 86 there, let the foot step, or turn the pelvis 44 degrees less.", "ankle_wrung_in_clip", 74, "degrees", part="left-foot"),
+    S("leftFoot is 0.03 m out of reach at frame 30 (frames 28 to 36, 0.93 to 1.20 s). On a clip nothing else gives way by itself. Write at frame 30 leftFoot.pitchDegrees 10 with position [0.1, 0.0, 0.5], so that it stands on its ball, or "
+      "pelvis.position [0.0, 0.91, 0.58] instead of [0.0, 0.94, 0.58], or endFrame 28 for its contact 10 to 37. Its row in result.keys has the other frames under write.", "out_of_reach_note", .03, "m", part="left-foot"),
+    S("rightHand is 0.12 m out of reach at frame 45 (frames 45 to 45, 1.50 s). On a clip nothing else gives way by itself. Write at frame 45 rightHand.position [-0.2, 0.1, 0.55] in space chest, which is as far as it gets.",
+      "out_of_reach_note", .12, "m", part="right-hand"),
+    S("leftHand is too close to the shoulder by 0.13 m: the elbow cannot fold further, at frame 45 (frames 45 to 45, 1.50 s). On a clip nothing else gives way by itself. Write at frame 45 leftHand.position [0.37, 1.13, 0.27], which is as "
+      "near as it gets, or pelvis.position [-0.14, 0.84, -0.05] instead of [0.0, 0.85, -0.05].", "too_close_to_fold", .13, "m", part="left-hand"),
+    S("left-foot drifts 0.011 m at frame 100 while it should stay on world. On a clip nothing else gives way by itself. Write at frame 100 pelvis.position [0.0, 1.0, 2.27] instead of [0.0, 1.03, 2.27].", "contact_drift", .011, "m",
+      part="left-foot"),
+    S("left-foot drifts 0.011 m at frame 100 while it should stay on table. On a clip nothing else gives way by itself. Write at frame 100 pelvis.position [0.0, 1.0, 2.27] instead of [0.0, 1.03, 2.27].", "contact_drift", .011, "m",
+      part="left-foot", object="table"),
     S("The left hand is turned 50 degrees about its forearm in the wrist, which has almost no such turn (frames 3 to 9, most at 5). Let the forearm turn, up to 85 degrees, and the upper arm for the rest. Bones that a tool solves do so "
       "by themselves.", "wrist_wrung", 50, "degrees", part="left-hand"),
     S("The right hand is turned 110 degrees about its forearm, a forearm reaches about 85 (frames 3 to 9, most at 5). Turn the palm less far, or move the right elbow with swivelDegrees so that the whole arm helps.", "wrist_wrung", 110,

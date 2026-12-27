@@ -1,6 +1,8 @@
-"""Key poses on a finished clip: what is written comes out, what is left out stays, and a foot goes by the steps of the clip."""
+"""Key poses on a finished clip: what is written comes out, what is left out stays, a foot goes by the steps of the clip, and what does not fit is told with what to write instead."""
+import copy
 import json
 import math
+import re
 import unittest
 
 import numpy as np
@@ -12,6 +14,8 @@ import motion_fit
 import motion_keys
 import motion_keys_solve as solver
 import motion_on_clip as clip
+import motion_readback
+import motion_said
 import plugin
 from motion_quality import pose_tracks
 from test_motion_keys import KeyTests, SK, rotation_steps
@@ -62,6 +66,10 @@ def head(tracks):
 def heading(tracks, side):
     ahead = tracks["global_rot_mats"][:, FEET[side], :, 2]
     return np.degrees(np.arctan2(ahead[:, 0], ahead[:, 2]))
+
+
+def shins(tracks, side):
+    return np.abs(motion_readback._rolled(tracks, SK, side.capitalize()+"Foot", side.capitalize()+"Foot"))
 
 
 class ClipTests(KeyTests):
@@ -323,6 +331,91 @@ class FootTests(ClipTests):
         np.testing.assert_allclose(solver.points(after, SK, "left-foot")[k], way[k]+off, atol=.01)
         self.assertTrue(clip.elsewhere(off, np.eye(3)))
         self.assertLess(rotation_steps(after["global_rot_mats"][:, [FEET["left"]]]).max(), 45.)
+
+
+class TellTests(ClipTests):
+    def with_offer(self, request, offer):
+        """The request with one of the ways that the report gives, merged in as it is."""
+        poses = {row["frame"]: copy.deepcopy(row) for row in request["poses"]}
+        for row in offer.get("poses", ()):
+            mine = poses.setdefault(row["frame"], dict(frame=row["frame"]))
+            for name, spec in row.items():
+                mine[name] = dict(mine.get(name, {}), **spec) if isinstance(spec, dict) else spec
+        contacts = [dict(row, **next((new for new in offer.get("contacts", ()) if (new["joint"], new["startFrame"]) == (row["joint"], row["startFrame"])), {})) for row in request.get("contacts", ())]
+        return dict(request, poses=[poses[f] for f in sorted(poses)], **({"contacts": contacts} if contacts else {}))
+
+    def told(self, request, source, joint, code):
+        keys, _, _ = self.run_job(source, **request)
+        text = next(text for text in keys["warnings"] if motion_said.said(text).get("code") == code)
+        found, row = motion_said.said(text), next(row for row in keys["reach"] if row["joint"] == joint and row["maxShortfallMetres"] > .02)
+        self.assertFalse(keys["passed"])
+        self.assertEqual(found["part"], joint)
+        self.assertAlmostEqual(found["value"], row["maxShortfallMetres"], delta=.0051)
+        self.assertEqual(row["atSeconds"], round(row["peakFrame"]/30, 2))
+        self.assertIn(f"(frames {row['startFrame']} to {row['endFrame']-1}, {clip.seconds(row['startFrame'], row['endFrame']-1)})", text)
+        self.assertIn("On a clip nothing else gives way by itself", text)
+        for offer in row["write"]:
+            with self.subTest(offer=offer):
+                args = self.asked(source, **self.with_offer(request, offer))
+                base, _ = solver.read_base(args)
+                again = solver.Solver(args, base, len(base[1]), {})
+                again.run()
+                self.assertLess(again.clamps[joint].max(), .02)
+        return text, row
+
+    def test_a_foot_out_of_reach_is_told_with_what_helps(self):
+        """Nothing sinks and nothing goes along on a clip. "Move the pelvis or the target" said neither where to nor when."""
+        source, before = self.put("walk", walk())
+        a, b, place, _ = FootTests.stands(self, before, "left")[0]
+        # The foot stays down longer than the leg can bear.
+        request = dict(poses=[dict(frame=a, leftFoot=dict(position=(place*[1, 0, 1]).round(4).tolist()))], contacts=[dict(joint="left-foot", startFrame=a, endFrame=b+11)])
+        text, row = self.told(request, source, "left-foot", "out_of_reach_note")
+        self.assertRegex(text, r"^leftFoot is 0\.\d\d m out of reach at frame \d+ ")
+        self.assertRegex(text, r"pelvis\.position \[[^]]+\] instead of|pitchDegrees \d+")
+        self.assertTrue([offer for offer in row["write"] if "contacts" in offer])
+
+    def test_a_hand_out_of_reach_or_too_close_is_told_with_what_helps(self):
+        source, before = self.put("bent", bent())
+        text, row = self.told(dict(poses=[dict(frame=45, rightHand=dict(position=[-.3, .7, .95]))]), source, "right-hand", "out_of_reach_note")
+        self.assertIn("as far as it gets", text)
+        # The place in the space in which it was written.
+        text, row = self.told(dict(poses=[dict(frame=45, rightHand=dict(position=[-.2, .1, .9], space="chest"))]), source, "right-hand", "out_of_reach_note")
+        self.assertIn("in space chest", text)
+        self.assertEqual(row["write"][0]["poses"][0]["rightHand"]["space"], "chest")
+        self.assertEqual(len(row["write"]), 1)                                  # Hips that move take that place along.
+        shoulder = before["posed_joints"][45, solver.SIDES["left"]["arm"][1]]
+        text, _ = self.told(dict(poses=[dict(frame=45, leftHand=dict(position=(shoulder+[.03, -.02, .06]).round(3).tolist()))], surface=False), source, "left-hand", "too_close_to_fold")
+        self.assertIn("as near as it gets", text)
+
+    def test_a_foot_turned_too_far_is_told_with_the_direction_that_is_not(self):
+        """In the trial feet were turned by 74 to 178 degrees. The first request said so, the next one on its result did not: then the clip had it already."""
+        source, before = self.put("walk", walk())
+        a, b, place, yaw = FootTests.stands(self, before, "left")[1]
+        poses = lambda turn: [dict(frame=f, leftFoot=dict(position=(place*[1, 0, 1]).round(4).tolist(), yawDegrees=round(float(yaw)+turn, 1))) for f in (a, b-1)]  # noqa: E731
+        for turn in (-80, 140):
+            with self.subTest(turn=turn):
+                keys, data, after = self.run_job(source, poses(turn))
+                text = next(text for text in keys["warnings"] if "about its shin" in text)
+                self.assertEqual(motion_said.said(text)["code"], "ankle_wrung")
+                self.assertRegex(text, r"frames \d+ to \d+, \d\.\d\d to \d\.\d\d s, most at \d+")
+                self.assertEqual(text.endswith(motion_readback.FAILS), shins(after, "left").max() > 120)
+                self.assertEqual(shins(after, "left").max() > 120, turn == 140)
+                better, peak = map(int, re.search(r"yawDegrees (-?\d+) at frame (\d+)", text).groups())
+                _, mended = self.edit(source, [dict(pose, leftFoot=dict(pose["leftFoot"], yawDegrees=better)) for pose in poses(turn)])
+                self.assertLess(shins(mended, "left")[peak], 40.)
+        # Another edit of the result, which has nothing to do with that foot.
+        twisted, _ = self.put("twisted", (data["local_rot_mats"], data["root_positions"]))
+        keys, _, _ = self.run_job(twisted, [dict(frame=20, head=dict(yawDegrees=10))])
+        text = next(text for text in keys["warnings"] if "about its shin" in text)
+        self.assertEqual((motion_said.said(text)["code"], motion_said.said(text)["part"]), ("ankle_wrung_in_clip", "left-foot"))
+        self.assertFalse(text.endswith(motion_readback.FAILS))
+        self.assertTrue(keys["passed"], keys["warnings"])
+
+    def test_an_older_report_is_told_in_its_own_words(self):
+        source, _ = self.put("bent", bent())
+        keys, _, _ = self.run_job(source, [dict(frame=45, rightHand=dict(position=[-.3, .7, .95]))], old=True)
+        self.assertTrue([text for text in keys["warnings"] if text.endswith("Move the pelvis or the target.")])
+        self.assertFalse([row for row in keys["reach"] if "write" in row or "atSeconds" in row])
 
 
 class GeometryOfClips(unittest.TestCase):

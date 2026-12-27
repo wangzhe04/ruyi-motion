@@ -1093,6 +1093,26 @@ def moving_parts(args, tracks, sk, contacts):
     return motion_drive.report(args["objects"], moving, limbs, [row for row in contacts if row.get("object") in moving], seated)
 
 
+def twisted_feet(args, told, looked, tracks, sk, old):
+    """The notes on the body, with a foot that is turned too far about its shin told as one of an edited clip: the direction to write instead, and what the clip has like that
+    itself. That is nobody's fault in this edit, but whoever delivers the take has to know it."""
+    import motion_keys_solve as solver
+    import motion_on_clip
+    made, all_ = ([row for row in motion_readback.wrung(tracks, sk, before) if row["part"] == "foot"] for before in (old, None))
+    had = [row for row in all_ if not any(row["side"] == one["side"] and row["startFrame"] < one["endFrame"] and one["startFrame"] < row["endFrame"] for one in made)]
+    rows, size = [], args.get("characterScale", 1.)
+    for group, own in ((made, False), (had, True)):
+        for side in ("left", "right"):
+            if worst := max((row for row in group if row["side"] == side), key=lambda row: abs(row["degrees"]), default=None):
+                peak, ahead = worst["peakFrame"], tracks["global_rot_mats"][worst["peakFrame"], solver.SIDES[side]["leg"][2]][:, 2]
+                written = any(pose["frame"] == peak and "position" in pose.get(side+"Foot", {}) for pose in args["poses"])
+                text = motion_on_clip.twisted(side, worst["degrees"], worst["startFrame"], worst["endFrame"]-1, peak, math.degrees(math.atan2(ahead[0], ahead[2])),
+                                              None if written else solver.points(tracks, sk, side+"-foot")[peak]*size, own)
+                rows.append((text+motion_readback.FAILS*(not own and abs(worst["degrees"]) > motion_rules.at("self.ankleTurn")), peak))
+    kept = [(text, peak) for text, peak in zip(told, looked) if not re.match(r"The (left|right) foot is turned \d+ degrees about its shin", text)]
+    return [text for text, _ in (*rows, *kept)], [peak for _, peak in (*rows, *kept)]
+
+
 def read_back(keys, asked, args, notes, tracks, sk, base=None):
     """Say where the body is, where it runs into things and which steps it takes."""
     import motion_keys_solve as solver
@@ -1117,6 +1137,8 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None):
         before=None if old is None else old["posed_joints"], **sized(motion_readback.tangled, args))
     planned = [(g["startFrame"], g["endFrame"]) for g in args.get("gait", ())]
     bodily, odd = motion_readback.bodily(tracks, sk, planned=planned, before=old, **sized(motion_readback.bodily, args))
+    if args.get("base", {}).get("degrees"):
+        bodily, odd = twisted_feet(asked, bodily, odd, tracks, sk, old)
     crossed = motion_readback.crossed(tracks, sk, planned=planned, before=old)
     legs, knots = motion_readback.legged(motion_readback.legs_through(tracks, sk, before=old, **sized(motion_readback.legs_through, args)))
     if legs:

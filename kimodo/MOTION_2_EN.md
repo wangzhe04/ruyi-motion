@@ -776,6 +776,8 @@ Coordinates are in meters, Y is up, the character faces +Z, and +X is the charac
   - A hand or foot with a place alone keeps the elbow, the knee and the direction of the toes of the clip. Write `"swivelDegrees":0` for the natural one.
   - **All the places of a foot can stand in one request.** Between two of them the foot takes the step of the clip, and what the two ends are off changes over while it is in the air; a step that scrapes along the floor is lifted to 2 to 5 cm. Only where the clip takes no step there, or a place is more than 10 cm higher or lower than the clip or turned by more than 60 degrees, the engine draws a step of its own. Two poses with the same place keep the foot there.
   - Between two places of a hand the engine still finds the way. For a return to the clip in between, write a pose with `"leftHand":{"relax":true}`.
+  - **Nothing else gives way by itself on a clip**: no pelvis that sinks, no knee that goes along with the toes. Where a place is out of reach, `warnings` name the hand or foot, the frames and seconds, how far it is off, and the numbers to write instead. `reach[].atSeconds` is the worst moment, and `reach[].write` has a few ways as parts of a request that can be merged as they are; one of them will do. A held hand or foot that drifts has them in `contacts[].write`.
+  - For a foot that is turned more than 50 degrees about its shin, `warnings` give the `yawDegrees` with which it is not. What the clip has like that itself and this edit leaves is told too (`in the clip already`). It does not change `passed`.
   - Finished jobs stay as they are: a request without `degrees` is read as it was meant then. The same request sent again goes by the new meaning. A performer of `motion_scene` with `source` and `poses` works in the same way, with `performers.<name>.degrees`.
 
 ### How to read the results
@@ -814,7 +816,7 @@ Coordinates are in meters, Y is up, the character faces +Z, and +X is the charac
 - An upper arm, a forearm, a thigh or a shin that spins about itself and back while the next bone does not come along is told as `bone_spins`, a knee that is turned about the shin as `joint_kneeTurn`. Every joint is in its place then, so a stick figure and joint errors show nothing, while the skin of a character flickers or is wrung.
 - A free arm that stays bent behind the trunk is told as `arm_behind`, one that does not move at all as `frozen_part`. Let it hang with `"rightHand":{"relax":true}` and `layers.alive` before you give it a target. The palm of a hanging arm is at `[0.22, -0.2, 0.1]` in space `pelvis` (right `-0.22`), and a target higher or farther back bends the arm behind the back.
 - Rising, the weight is over the feet when the hips leave the seat; sitting down, the hips meet the cushion at 0.3 to 0.7 m/s. Support, joints, robot stops, a stiff arm or trunk and jumps within one frame are covered too.
-- When a `base` is edited, what the clip did before does not count.
+- When a `base` is edited, what the clip did before does not count. Only a foot that is turned too far is told separately.
 
 Any human NPZ can be judged this way: pass `"interaction":{}` to `motion_analyze`. Key-pose jobs and what was joined or looped from them bring their scene along; for others give `obstacles`, `objects`, `contacts` and `supports` in `interaction.scene`. `"interaction":{"all":true,"category":"parts"}` lists everything of one category. It needs 30 frames per second.
 
@@ -1370,6 +1372,7 @@ Codes that are put together by a rule:
 | `held_through_body` | what a hand holds goes through the body (`part`: through what) | `value` (m), `part`, `hand`, `object` |
 | `joint_snaps` | a joint turns far within one frame: it snaps | `value` (degrees), `part` |
 | `ankle_wrung` | a foot is turned about its shin farther than an ankle goes | `value` (degrees), `part` |
+| `ankle_wrung_in_clip` | the clip has it turned like that itself, and this edit leaves it | `value` (degrees), `part` |
 | `wrist_wrung` | a hand is turned about its forearm farther than a wrist or forearm goes | `value` (degrees), `part` |
 | `people_in_each_other` | two people stand in each other | `performer`, `partner` |
 | `people_pass_through` | a limb passes through another person between frames | `part`, `other`, `performer`, `partner` |

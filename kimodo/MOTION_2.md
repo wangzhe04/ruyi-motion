@@ -776,6 +776,8 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
   - 手脚只写位置时，手肘、膝盖和脚尖的方向留着底片的。想回到自然位置，写 `"swivelDegrees":0`。
   - **一只脚写几处落脚，可以放在一次请求里。** 两处之间，脚按底片自己的那一步走，两头差多少，在脚离地的时候慢慢换过去；贴着地蹭过去的一步会抬到 2 到 5 厘米。底片在那段时间没有迈步，或落脚处比底片高低差 10 厘米以上、转开 60 度以上时，才由引擎另画一步。两个姿态写同一个位置，脚就留在那里。
   - 手的两个位置之间仍由引擎走。中间要回到底片，写一个 `"leftHand":{"relax":true}`。
+  - **底片上没有别的部位会自己让位**：骨盆不会放低，膝盖不会跟着脚尖转。够不着时，`warnings` 写明哪只手脚、第几帧到第几帧、第几秒、差多少，和可以改写的数字；`reach[].atSeconds` 是最差的那一刻，`reach[].write` 里是能直接并进请求的几种写法，任选一种；贴住的手脚漂开时，`contacts[].write` 也有。
+  - 脚绕小腿转过 50 度，`warnings` 写出改成多少 `yawDegrees` 就不拧。底片自己就拧着、这次没有改到的，也会说（`in the clip already`），它不影响 `passed`。
   - 以前做好的作业不变：请求里没有 `degrees` 的，按当时的意思读。把旧请求重新发一遍，按现在的意思做。`motion_scene` 里带 `source` 又写 `poses` 的人也一样，那里写 `performers.<名字>.degrees`。
 
 ### 怎样读结果
@@ -814,7 +816,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 上臂、前臂、大腿或小腿绕自身来回乱转，下一节骨头却没有跟着转，写作 `bone_spins`；膝盖绕小腿拧过头，写作 `joint_kneeTurn`。这时每个关节的位置都对，火柴人和关节误差都看不出来，带皮肤的角色会闪或拧成麻花。
 - 闲着的手臂一直弯在身体后面，写作 `arm_behind`；完全不动的写作 `frozen_part`。先用 `"rightHand":{"relax":true}` 加 `layers.alive` 让它垂下来，再考虑给位置。垂着的手掌心在 `pelvis` 空间的 `[0.22, -0.2, 0.1]`（右手 `-0.22`），写得更高或更靠后，手臂就会弯到背后去。
 - 起身时骨盆离座那一刻重心要在脚上方，坐下时骨盆碰到坐垫的速度 0.3 到 0.7 米每秒。支撑、关节、停顿、僵住的手臂和躯干、一帧内的跳动也在其中。
-- 编辑 `base` 时，原片本来就有的问题不算。
+- 编辑 `base` 时，原片本来就有的问题不算。只有拧过头的脚会另外说一句。
 
 任何人体 NPZ 都能这样查：`motion_analyze` 传 `"interaction":{}`。关键姿态作业和由它拼接、循环的结果自带场景；别的片子用 `interaction.scene` 给出 `obstacles`、`objects`、`contacts`、`supports`。`"interaction":{"all":true,"category":"parts"}` 列出这一类全部条目。需要 30 帧每秒。
 
@@ -1370,6 +1372,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `held_through_body` | 手里的东西穿过身体（`part` 是被穿过的部位） | `value` (m), `part`, `hand`, `object` |
 | `joint_snaps` | 关节一帧里转得太多，像断了一下 | `value` (degrees), `part` |
 | `ankle_wrung` | 脚绕小腿拧过了踝关节的极限 | `value` (degrees), `part` |
+| `ankle_wrung_in_clip` | 底片自己就这样拧着，这次编辑没有改到 | `value` (degrees), `part` |
 | `wrist_wrung` | 手绕前臂拧过了手腕或前臂的极限 | `value` (degrees), `part` |
 | `people_in_each_other` | 两人身体重叠 | `performer`, `partner` |
 | `people_pass_through` | 帧间一人的肢体穿过另一人 | `part`, `other`, `performer`, `partner` |

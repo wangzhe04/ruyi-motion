@@ -2,6 +2,8 @@
 out stays as in the clip, and between two places a foot goes the way of the clip. Engines before put the degrees on top and drew the way anew.
 
 Geometry for motion_keys_solve, on plain arrays: rotations (n, 3, 3), places (n, 3), Y up, 30 frames a second."""
+import math
+
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -160,3 +162,65 @@ def led(clip, ends, parts, first, last, rests=(True, True), ground=0.):
             point[way, 1] = np.maximum(point[way, 1], np.linspace(point[a-first, 1], point[b-first, 1], b-a+1)+arch*np.sin(np.linspace(0., np.pi, b-a+1)))
     point[:, 1] = np.maximum(point[:, 1], min(ground, point[0, 1], point[-1, 1]))
     return point, turn @ turned, knee+bend
+
+
+# ---------------------------------------------------------------- what to write instead
+
+def seconds(first, last=None):
+    """Frames as a sentence has them: the time of the clip, too."""
+    return f"{first/30.:.2f} s" if last is None or last <= first else f"{first/30.:.2f} to {last/30.:.2f} s"
+
+
+def heel(hip, sole, yaw, full, stands, most=40):
+    """Degrees of pitchDegrees with which a foot at this place lets the leg get there without being pulled straight, None if that takes more than `most`.
+    stands(x, height, z, yaw, pitch) is where the ankle of such a foot is."""
+    return next((pitch for pitch in range(5, most+1, 5) if np.linalg.norm(stands(*sole, yaw, float(pitch))-hip) <= full), None)
+
+
+def hips_for(joint, off):
+    """How the hips have to move for a limb to get there that ends `off` its place: under a standing body down, else straight towards the place. A centimetre more than that."""
+    far = np.linalg.norm(off)
+    down = joint.endswith("foot") and -off[1] > .8*far
+    return np.array([0., -far*far/-off[1]-.01, 0.]) if down else off*(1.+.01/far)
+
+
+def beyond(joint, frame, first, last, *, far, folded, pelvis, shift, feet=None, place=None, space="world", held=None, written=()):
+    """How to tell of a hand or foot of an edited clip that does not get to its place: (what is wrong, what to write instead, the same as parts of a request, one of them will do).
+    Metres of the scene. Nothing gives way by itself on a clip: no hips that sink, no knee that goes along.
+
+    pelvis(f) is where the hips are and shift how they would have to move, None where the place moves along with them, feet(f) the foot with its heel up that would do, place where
+    the limb gets to at most, held the (first, end) of the contact that keeps it there, written the (part, frame) that poses in these frames have already: they have to change, too."""
+    key, hand = joint.replace("-hand", "Hand").replace("-foot", "Foot"), joint.endswith("hand")
+    # One pose holds for a few frames around it.
+    frames = lambda part: sorted({*((first, frame, last) if last-first > 6 else (frame,)), *(f for name, f in written if name == part and first <= f <= last)})  # noqa: E731
+    write, said = [], []
+    if feet:
+        write.append(dict(poses=[{"frame": f, key: feet(f)} for f in frames(key)]))
+        said.append(f"{key}.pitchDegrees {feet(frame)['pitchDegrees']} with position {feet(frame)['position']}, so that it stands on its ball")
+    elif place is not None:
+        write.append(dict(poses=[{"frame": frame, key: dict(position=rounded(place), **({} if space == "world" else {"space": space}))}]))
+        said.append(f"{key}.position {rounded(place)}{'' if space == 'world' else f' in space {space}'}, which is as {'near' if folded else 'far'} as it gets")
+    if shift is not None:
+        write.append(dict(poses=[dict(frame=f, pelvis=dict(position=rounded(pelvis(f)+shift))) for f in frames("pelvis")]))
+        said.append(f"pelvis.position {rounded(pelvis(frame)+shift)} instead of {rounded(pelvis(frame))}")
+    if held and last >= held[1]-2 and first-held[0] >= 2 and not any(part == key and first <= f < held[1] for part, f in written):
+        write.append(dict(contacts=[dict(joint=joint, startFrame=held[0], endFrame=first)]))
+        said.append(f"endFrame {first} for its contact {held[0]} to {held[1]}")
+    joints = ("shoulder", "elbow") if hand else ("hip", "knee")
+    how = f"too close to the {joints[0]} by {far:.2f} m: the {joints[1]} cannot fold further," if folded else f"{far:.2f} m out of reach"
+    return (f"{key} is {how} at frame {frame} (frames {first} to {last}, {seconds(first, last)}).",
+            f"On a clip nothing else gives way by itself. Write at frame {frame} {', or '.join(said)}.{' Its row in result.keys has the other frames under write.' if max(len(row.get('poses', ())) for row in write) > 1 else ''}", write)
+
+
+def rounded(place):
+    return [round(float(v), 2)+0. for v in place]
+
+
+def twisted(side, degrees, first, last, peak, yaw, place, own):
+    """The sentence about a foot of an edited clip that is turned too far about its shin, with the yawDegrees with which it is not. place: where it is, if no pose writes it there.
+    own: the clip has it turned like that already."""
+    better = round(yaw+degrees-math.copysign(30., degrees))
+    better -= 360*round(better/360)
+    return (f"The {side} foot is turned {abs(degrees):.0f} degrees about its shin{' in the clip already' if own else ''}, an ankle has about 30 (frames {first} to {last}, {seconds(first, last)}, most at {peak}). "
+            f"{'This edit leaves it like that.' if own else 'On a clip the knee does not go along by itself.'} Write {side}Foot.yawDegrees {better} at frame {peak}{'' if place is None else f' with position {rounded(place)}'}, "
+            f"it points to {round(yaw)} there, let the foot step, or turn the pelvis {abs(degrees)-30:.0f} degrees less.")
