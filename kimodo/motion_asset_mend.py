@@ -198,7 +198,7 @@ def _smooth(track):
 
 
 def _beside(way, along, ahead):
-    """(radians that the upper bone has to turn about itself, whether anything is to do). way: the lower bone as the upper one sees it, bent towards `ahead` in a body."""
+    """Radians that the upper bone has to turn about itself in every frame, or None if there is nothing to do. way: the lower bone as the upper one sees it, bent towards `ahead` in a body."""
     bend = _between(way, along)
     off = np.arctan2(way @ np.cross(along, ahead), way @ ahead)
     shows = bend > BENT
