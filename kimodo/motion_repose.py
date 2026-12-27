@@ -486,7 +486,10 @@ def generate(args, progress, device, model):
                                   note="The first result was not good. "+(stopped or "")+chosen(rows, used)))
     where = dict(source=request["source"], startFrame=edit.first, endFrame=edit.end, blendFrames=PINS+1)
     meta = dict(texts=[text], durations=[(edit.seen[1]-edit.seen[0])/FPS], diffusion_steps=steps, num_samples=1, seed=best["provenance"]["seed"], model=args.get("model", DEFAULT), replaceRange=where)
-    meta["edits"] = still_there([*edit.edits, {key: request[key] for key in ("joint", "frame", "position")}], best["data"])
+    # A place that was missed is accepted by whoever goes on from this motion: the next edit keeps the joint where it came to.
+    there = edit.places(best["data"]["local_rot_mats"][:, edit.mine], best["data"]["root_positions"])[edit.frame, edit.names.index(bone(edit.joint))]
+    place = request["position"] if told["arrived"] else there.round(4).tolist()
+    meta["edits"] = still_there([*edit.edits, dict(joint=request["joint"], frame=request["frame"], position=place)], best["data"])
     provenance = best["provenance"]
     return dict(batch=[best["data"]], quality=None, original=original, meta=meta, tracks=best["tracks"], segmentFrames=[edit.seen[1]-edit.seen[0]], fps=FPS, device=device,
                 feet={(provenance["seed"], provenance["sample"]): best["feet"]}, provenance=provenance, edit=told, **choice)

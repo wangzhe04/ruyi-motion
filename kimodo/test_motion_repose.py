@@ -290,6 +290,9 @@ class Jobs(Studio):
         self.assertFalse(row["arrived"])
         self.assertAlmostEqual(row["offMetres"], .08, 2)
         self.assertEqual(row["fix"], "The body can reach it, but the model did not follow in 3 results: take another seed, set the pose with motion_keyframe on this clip (base), or accept 8 cm.")
+        # Whoever goes on from it has accepted this place, so the next edit keeps the pelvis there.
+        kept, = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")["edits"]
+        np.testing.assert_allclose(kept["position"], self.motion(done)["posed_joints"][60, skeleton(77).bone_order_names.index("Hips")], atol=1e-3)
         import motion_findings
         self.assertEqual([item["fix"] for item in motion_findings.beside(done)["rlink"]["findings"] if item["code"] == "target_missed"], [row["fix"]])
         self.share = 1.
