@@ -55,6 +55,16 @@ def stacked(weights, turn, local):
     return result
 
 
+def layered(turn, extra):
+    """Compose extra rotations with spine corrections, keeping the equivalent vector nearest each correction.
+    A full turn lost before the joints take their shares would change every joint."""
+    combined = vector(extra @ matrix(turn))
+    axis = np.where(np.linalg.norm(combined, axis=1, keepdims=True) > 1e-12, combined, turn)
+    axis = axis/np.maximum(np.linalg.norm(axis, axis=1, keepdims=True), 1e-12)
+    turns = np.rint(np.sum((turn-combined)*axis, axis=1, keepdims=True)/(2*np.pi))
+    return combined+axis*(2*np.pi*turns)
+
+
 def on_top(weights, local, goal):
     """The turn, as a rotation vector, that brings the last of these joints to this attitude if every joint gets its share."""
     left, turn = lambda turn: vector(goal @ stacked(weights, turn, local).T), np.zeros(3)  # noqa: E731
@@ -187,6 +197,8 @@ def hips_for(joint, off):
 def beyond(joint, frame, first, last, *, far, folded, pelvis, shift, ground, feet=None, place=None, space="world", held=None, written=()):
     """Describe the miss and suggest edits in scene metres. Each suggestion still needs a solve."""
     key, hand = joint.replace("-hand", "Hand").replace("-foot", "Foot"), joint.endswith("hand")
+    # The first placement in a hand contact fixes its position for the whole hold.
+    anchored = hand and held and any(name == key and held[0] <= f < frame for name, f in written)
     # One pose holds for a few frames around it.
     frames = lambda part: sorted({*((first, frame, last) if last-first > 6 else (frame,)), *(f for name, f in written if name == part and first <= f <= last)})  # noqa: E731
     write, said = [], []
@@ -195,7 +207,7 @@ def beyond(joint, frame, first, last, *, far, folded, pelvis, shift, ground, fee
         if all(steps.values()):
             write.append(dict(poses=[{"frame": f, key: step} for f, step in steps.items()]))
             said.append(f"{key}.pitchDegrees {steps[frame]['pitchDegrees']} with position {steps[frame]['position']}")
-    elif place is not None:
+    elif place is not None and not anchored:
         write.append(dict(poses=[{"frame": frame, key: dict(position=rounded(place), **({} if space == "world" else {"space": space}))}]))
         said.append(f"{key}.position {rounded(place)}{'' if space == 'world' else f' in space {space}'}")
     if shift is not None:

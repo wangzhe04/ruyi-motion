@@ -1308,9 +1308,8 @@ class Solver:
         up = min(np.radians(up-self.raised(side)[frame]), max(0., -float(roll(toes[None], across)[0])))
         return matrix(up*across)
 
-    def spread(self, weights, rotation, active):
-        """Share one rotation over consecutive joints, about the same axis."""
-        turn_vector = vector(rotation[active])
+    def spread(self, weights, turn_vector, active):
+        """Share the rotation vectors of the active frames over consecutive joints."""
         for j, weight in weights.items():
             self.r[active, j] = matrix(turn_vector*weight) @ self.r[active, j]
 
@@ -1338,8 +1337,15 @@ class Solver:
         self.bent = np.stack((lean, side, twist), axis=1)
         active = np.abs(np.stack((lean, side, twist, breath))).max(axis=0) > 1e-9
         if active.any():
-            self.spread(SPINE, body(twist, lean-breath, side) if turned is None else
-                        body(twist-asked[2], lean-asked[0]-breath, side-asked[1]) @ matrix(turned), active)
+            if turned is None:
+                turn = vector(body(twist, lean-breath, side)[active])
+            else:
+                turn = turned[active]
+                extra = np.stack((twist-asked[2], lean-asked[0]-breath, side-asked[1]), axis=1)[active]
+                changed = extra.any(axis=1)
+                if changed.any():
+                    turn[changed] = motion_on_clip.layered(turn[changed], body(*extra[changed].T))
+            self.spread(SPINE, turn, active)
         self.chest = chain(self.r[:, 0], self.p, self.r, (1, 2, 3), self.rest)
         self.heading = body(self.yaw)
         self.unmoved = self.r[:, 4:11].copy(), (lean, side, breath)
@@ -1475,7 +1481,7 @@ class Solver:
             angles = angles+self.impulse["head"]
         self.nodded = angles
         active = np.abs(angles).max(axis=1) > 1e-9
-        self.spread(NECK, body(*angles.T), active)
+        self.spread(NECK, vector(body(*angles.T)[active]), active)
 
     def watched(self, name):
         """Where something is that the eyes follow. What the own hand holds is known from the round before."""

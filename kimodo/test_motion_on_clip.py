@@ -550,6 +550,31 @@ class TellTests(ClipTests):
 
 
 class GeometryOfClips(unittest.TestCase):
+    def test_a_spine_correction_can_cross_half_a_turn(self):
+        base = solved("deep", frames=61, poses=[dict(frame=0, spine=dict(twistDegrees=60, leanDegrees=80, sideDegrees=45))])
+        poses = [dict(frame=30, spine=dict(twistDegrees=-60, leanDegrees=-40, sideDegrees=-45))]
+        for layers in (dict(alive=0), dict(alive=0, breath={})):
+            with self.subTest(layers=layers):
+                args = dict(base=dict(degrees="written"), poses=poses, layers=layers)
+                r, p = solver.Solver(args, base, 61, {}).run()
+                self.assertLess(rotation_steps(r[:, 1:4]).max(), 11.)
+                if "breath" not in layers:
+                    np.testing.assert_allclose(trunk(pose_tracks(r, p, SK, 30))[30], [-60, -40, -45], atol=.01)
+
+    def test_a_held_hand_cannot_be_placed_again_after_its_anchor(self):
+        base = np.tile(STAND, (31, 1, 1, 1)), np.tile([0., 1., 0.], (31, 1))
+        base[1][10:, 2] = np.linspace(0., -.5, 21)
+        args = dict(base=dict(degrees="written"), layers=dict(alive=0), poses=[dict(frame=10, leftHand=dict(position=[.3, 1.3, .4]))],
+                    contacts=[dict(joint="left-hand", startFrame=10, endFrame=31)])
+        r, p = solver.Solver(args, base, 31, {}).run()
+        trace = solver.trace(args, base, 31, {}, pose_tracks(r, p, SK, 30))
+        report = solver.report(args, dict(local_rot_mats=r, root_positions=p), SK, trace)
+        row = next(row for row in report["reach"] if row["joint"] == "left-hand")
+        self.assertEqual(row["peakFrame"], 30)
+        self.assertNotIn("leftHand.position", " ".join(report["warnings"]))
+        self.assertEqual({key for offer in row["write"] for pose in offer.get("poses", ()) for key in pose}, {"frame", "pelvis"})
+        self.assertTrue(any("contacts" in offer for offer in row["write"]))
+
     def test_a_reading_gives_the_turn_back(self):
         rng = np.random.default_rng(3)
         angles = rng.uniform([-60, -40, -45], [60, 60, 45], (200, 3))
