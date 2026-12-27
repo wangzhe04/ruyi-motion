@@ -79,7 +79,7 @@ class ClipTests(KeyTests):
         return f"inbox/{name}.npz", pose_tracks(np.asarray(r, float), np.asarray(p, float), SK, 30)
 
     def asked(self, source, poses, *, base=None, old=False, **more):
-        """The request as the tool stores it. old: as an engine before 2.4 did."""
+        """The stored request. An unmarked request uses additive angles."""
         schema = plugin.TOOLS["motion_keyframe"]["inputSchema"]
         args = plugin.typed_arguments(dict(dict(layers=dict(alive=0)), **({"base": dict(source=source, **(base or {}))} if source else {}), poses=poses, **more), schema)
         motion_keys.validate(args)
@@ -110,6 +110,36 @@ class ClipTests(KeyTests):
 
 
 class DegreeTests(ClipTests):
+    def test_a_straight_spine_keeps_its_exact_curves(self):
+        source, _ = self.put("still", solved("still", frames=52, poses=[dict(frame=0)]))
+        poses = [dict(frame=f, spine=dict(leanDegrees=lean, twistDegrees=twist), head=dict(yawDegrees=0))
+                 for f, lean, twist in ((12, 30, -20), (25, 0, 15), (40, -10, 0))]
+        r, _ = self.edit(source, poses)
+        np.testing.assert_array_equal(r, self.edit(source, poses, old=True)[0])
+
+    def test_editing_the_spine_leaves_the_neck_and_the_rest_of_the_clip_alone(self):
+        source, _ = self.put("bent", bent())
+        r, _ = self.edit(source, [dict(frame=45, spine=dict(leanDegrees=10))], layers=dict(alive=0, settle=True))
+        np.testing.assert_array_equal(r[:, 4:7], bent()[0][:, 4:7])
+        np.testing.assert_array_equal(r[55:], bent()[0][55:])
+
+    def test_the_pose_can_override_the_base_and_a_preset_still_adds_its_bend(self):
+        source, _ = self.put("bent", bent())
+        poses = [dict(frame=30, pose=dict(source=source, frame=45, degrees="added"), spine=dict(leanDegrees=10)),
+                 dict(frame=45, spine=dict(leanDegrees=15)),
+                 dict(frame=60, pose=dict(preset="crouch"), spine=dict(leanDegrees=10))]
+        _, after = self.edit(source, poses)
+        _, added = self.edit(source, poses, base=dict(degrees="added"))
+        np.testing.assert_allclose(trunk(after)[30], trunk(added)[30], atol=.01)
+        np.testing.assert_allclose(trunk(after)[[45, 60], 1], [15., 24.], atol=.01)
+
+    def test_editing_a_deep_lean_preserves_the_other_angles(self):
+        source, _ = self.put("bent", bent())
+        r, before = self.edit(source, [dict(frame=45, spine=dict(leanDegrees=78, twistDegrees=40, sideDegrees=-20))])
+        source, _ = self.put("low", (r, before["root_positions"]))
+        _, after = self.edit(source, [dict(frame=45, spine=dict(leanDegrees=50))])
+        np.testing.assert_allclose(trunk(after)[45], [40., 50., -20.], atol=.05)
+
     def test_what_is_written_of_the_trunk_comes_out(self):
         """It was added to the bend of the clip: 50 on 40 gave 90 degrees, and a trunk that was written again bent twice."""
         source, before = self.put("bent", bent())
@@ -150,13 +180,14 @@ class DegreeTests(ClipTests):
         source, before = self.put("bent", bent())
         place = solver.points(before, SK, "left-hand")[45].round(4).tolist()
         self.assertAlmostEqual(solver.wrist_angles(before, SK, "left", 45)[0], 30., delta=.1)
-        for spec, wanted in ((dict(wristDegrees=30), (30, 0)), (dict(wristDegrees=0), (0, 0)), (dict(wristDegrees=-20, wristSideDegrees=10), (-20, 10)), (dict(wristSideDegrees=-15), (30, -15))):
+        for spec, wanted in ((dict(wristDegrees=30), (30, 0)), (dict(wristDegrees=0), (0, 0)), (dict(wristDegrees=-20, wristSideDegrees=10), (-20, 10)),
+                             (dict(wristSideDegrees=-15), (30, -15)), (dict(wristDegrees=80, wristSideDegrees=25), (80, 25))):
             with self.subTest(hand=spec):
                 _, after = self.edit(source, [dict(frame=45, leftHand=dict(position=place, **spec))])
                 np.testing.assert_allclose(solver.wrist_angles(after, SK, "left", 45), wanted, atol=.3)
 
     def test_degrees_can_still_be_added(self):
-        """leanDegrees 10 on a clip that leans by 40: 50 if the request says so, and that is also how requests of older engines go on being read."""
+        """An unmarked stored request adds 10 degrees to a 40 degree lean."""
         source, _ = self.put("bent", bent())
         poses = [dict(frame=45, spine=dict(leanDegrees=10), head=dict(yawDegrees=20), leftHand=dict(position=[.3, .8, .4], wristDegrees=10, swivelDegrees=35))]
         keys, data, after = self.run_job(source, poses, base=dict(degrees="added"))
@@ -189,7 +220,7 @@ class DegreeTests(ClipTests):
         _, after = self.edit(None, poses)
         np.testing.assert_allclose(trunk(after)[30], [10, 50, 5], atol=.05)
         np.testing.assert_allclose(head(after)[30], [10, 0, 0], atol=.05)
-        self.assertGreater(np.abs(trunk(self.edit(None, poses, old=True)[1])[30, 1]), 80.)          # As an older engine has stored it.
+        self.assertGreater(np.abs(trunk(self.edit(None, poses, old=True)[1])[30, 1]), 80.)
 
     def test_a_request_says_what_its_degrees_mean(self):
         new = motion_keys.prepared(dict(base=dict(source="inbox/a.npz"), poses=[dict(frame=3, spine=dict(leanDegrees=5))]))
@@ -210,17 +241,21 @@ class DegreeTests(ClipTests):
         (self.home/"jobs/a").mkdir()
         (self.home/"jobs/a/request.json").write_text("{}", "utf8")
         told = lambda **args: motion_fit.told(args, lambda file: saved, self.home)[0][1]["poses"][1]["pose"].get("degrees")  # noqa: E731
-        self.assertEqual(told(source="jobs/a/motion.npz"), "added")             # An engine before 2.4 made it.
+        self.assertEqual(told(source="jobs/a/motion.npz"), "added")
         saved["args"] = motion_keys.prepared(dict(poses=poses))
         self.assertEqual(told(source="jobs/a/motion.npz"), "written")
         saved["authored"] = dict(poses=poses)                                   # The request before its places became numbers.
         self.assertEqual(told(source="jobs/a/motion.npz"), "written")
         self.assertEqual(told(request=dict(poses=poses)), "written")
+        saved["args"]["poses"][1]["pose"]["degrees"] = "added"
+        saved["args"]["poses"].append(dict(frame=20, pose=dict(source="inbox/c.npz", degrees="written")))
+        self.assertEqual(told(source="jobs/a/motion.npz"), "added")
 
     def test_a_performer_on_a_finished_take_is_written_in_the_same_way(self):
         a = dict(source="inbox/a.npz", poses=[dict(frame=3, spine=dict(leanDegrees=5))])
-        people = motion_cast.prepared(dict(performers=dict(a=a, b=dict(source="inbox/a.npz"), c=dict(poses=[dict(frame=0)]), d=dict(a, degrees="added"))))["performers"]
-        self.assertEqual([people[name].get("degrees") for name in "abcd"], ["written", None, None, "added"])
+        contact = dict(source="inbox/a.npz", contacts=[dict(joint="left-foot", startFrame=2, endFrame=10)])
+        people = motion_cast.prepared(dict(performers=dict(a=a, b=dict(source="inbox/a.npz"), c=dict(poses=[dict(frame=0)]), d=dict(a, degrees="added"), e=contact)))["performers"]
+        self.assertEqual([people[name].get("degrees") for name in "abcde"], ["written", None, None, "added", "written"])
         with self.assertRaisesRegex(ValueError, "degrees belong to source"):
             motion_cast.validate(dict(performers=dict(a=dict(poses=[dict(frame=0)], degrees="added"), b=dict(place=dict(position=[0, 0, 1]), poses=[dict(frame=0)]))))
         # In the scene itself.
@@ -235,6 +270,25 @@ class DegreeTests(ClipTests):
 
 
 class FootTests(ClipTests):
+    def test_two_holds_keep_the_moving_knee_even_after_an_explicit_turn(self):
+        source, before = self.put("bent", bent())
+        place = [.12, 0., .05]
+        poses = [dict(frame=10, leftFoot=dict(position=place, swivelDegrees=0)),
+                 dict(frame=15, leftFoot=dict(position=place)), dict(frame=45, leftFoot=dict(position=place))]
+        holds = [dict(joint="left-foot", startFrame=f, endFrame=f+16) for f in (10, 45)]
+        _, after = self.edit(source, poses, contacts=holds)
+        knee = solver.SIDES["left"]["leg"][1]
+        change = np.linalg.norm(after["posed_joints"][:, knee]-before["posed_joints"][:, knee], axis=1)
+        self.assertGreater(change[10], .02)
+        self.assertLess(change[np.r_[15:26, 45:61]].max(), .004)
+
+    def test_a_walk_can_start_with_a_placed_foot_on_a_clip(self):
+        source, _ = self.put("bent", bent())
+        poses = [dict(frame=0, move="walk", pelvis=dict(position=[0, 1, 0]), leftFoot=dict(position=[.12, 0, .05])),
+                 dict(frame=60, pelvis=dict(position=[0, 1, 1.5]))]
+        _, after = self.edit(source, poses)
+        np.testing.assert_allclose(solver.points(after, SK, "left-foot")[0], [.12, 0, .05], atol=.01)
+
     def stands(self, tracks, side):
         """[(first, end, place, yaw)] of a foot that stands flat in the clip."""
         point = solver.points(tracks, SK, side+"-foot")
@@ -297,7 +351,8 @@ class FootTests(ClipTests):
         self.assertGreater(len(stands), 3)
         (_, a, first, _), (b, _, last, _) = stands[0], stands[-1]
         put = lambda f, place, x: dict(frame=f, leftFoot=dict(position=(place*[1, 0, 1]+[x, 0, 0]).round(4).tolist()))  # noqa: E731
-        _, after = self.edit(source, [put(a-1, first, .06), put(b, last, -.06)])
+        r, after = self.edit(source, [put(a-1, first, .06), put(b, last, -.06)])
+        np.testing.assert_array_equal(r[45:100], walk()[0][45:100])
         way = solver.points(after, SK, "left-foot")-solver.points(before, SK, "left-foot")
         for f, end, *_ in stands[1:-1]:
             np.testing.assert_allclose(way[f:end], 0., atol=.002)
@@ -334,6 +389,22 @@ class FootTests(ClipTests):
 
 
 class TellTests(ClipTests):
+    def test_a_small_change_can_cross_an_ankle_limit(self):
+        source, _ = self.put("still", solved("stand", frames=22, poses=[dict(frame=0)]))
+        pose = lambda yaw: [dict(frame=10, leftFoot=dict(position=[.1, 0., 0.], yawDegrees=yaw))]  # noqa: E731
+        for initial, final, fails in ((49, 55, False), (119, 125, True), (145, 125, False)):
+            with self.subTest(initial=initial):
+                r, before = self.edit(source, pose(initial))
+                base, _ = self.put("turn", (np.repeat(r[10:11], len(r), axis=0), before["root_positions"]))
+                keys, _, after = self.run_job(base, pose(final))
+                limit = 120 if final > 120 else 50
+                self.assertEqual(shins(before, "left").max() > limit, initial > limit)
+                self.assertGreater(shins(after, "left").max(), limit)
+                note = next(text for text in keys["warnings"] if "about its shin" in text)
+                self.assertEqual(motion_said.said(note)["code"], "ankle_wrung_in_clip" if initial > limit else "ankle_wrung")
+                self.assertEqual(note.endswith(motion_readback.FAILS), fails)
+                self.assertEqual(keys["passed"], not fails)
+
     def with_offer(self, request, offer):
         """The request with one of the ways that the report gives, merged in as it is."""
         poses = {row["frame"]: copy.deepcopy(row) for row in request["poses"]}
@@ -353,7 +424,8 @@ class TellTests(ClipTests):
         self.assertAlmostEqual(found["value"], row["maxShortfallMetres"], delta=.0051)
         self.assertEqual(row["atSeconds"], round(row["peakFrame"]/30, 2))
         self.assertIn(f"(frames {row['startFrame']} to {row['endFrame']-1}, {clip.seconds(row['startFrame'], row['endFrame']-1)})", text)
-        self.assertIn("On a clip nothing else gives way by itself", text)
+        self.assertIn(f"At frame {row['peakFrame']} try ", text)
+        self.assertTrue(row["write"])
         for offer in row["write"]:
             with self.subTest(offer=offer):
                 args = self.asked(source, **self.with_offer(request, offer))
@@ -371,13 +443,13 @@ class TellTests(ClipTests):
         request = dict(poses=[dict(frame=a, leftFoot=dict(position=(place*[1, 0, 1]).round(4).tolist()))], contacts=[dict(joint="left-foot", startFrame=a, endFrame=b+11)])
         text, row = self.told(request, source, "left-foot", "out_of_reach_note")
         self.assertRegex(text, r"^leftFoot is 0\.\d\d m out of reach at frame \d+ ")
-        self.assertRegex(text, r"pelvis\.position \[[^]]+\] instead of|pitchDegrees \d+")
+        self.assertRegex(text, r"pelvis\.position \[[^]]+\]|pitchDegrees \d+")
         self.assertTrue([offer for offer in row["write"] if "contacts" in offer])
 
     def test_a_hand_out_of_reach_or_too_close_is_told_with_what_helps(self):
         source, before = self.put("bent", bent())
         text, row = self.told(dict(poses=[dict(frame=45, rightHand=dict(position=[-.3, .7, .95]))]), source, "right-hand", "out_of_reach_note")
-        self.assertIn("as far as it gets", text)
+        self.assertIn("rightHand.position", text)
         # The place in the space in which it was written.
         text, row = self.told(dict(poses=[dict(frame=45, rightHand=dict(position=[-.2, .1, .9], space="chest"))]), source, "right-hand", "out_of_reach_note")
         self.assertIn("in space chest", text)
@@ -385,7 +457,7 @@ class TellTests(ClipTests):
         self.assertEqual(len(row["write"]), 1)                                  # Hips that move take that place along.
         shoulder = before["posed_joints"][45, solver.SIDES["left"]["arm"][1]]
         text, _ = self.told(dict(poses=[dict(frame=45, leftHand=dict(position=(shoulder+[.03, -.02, .06]).round(3).tolist()))], surface=False), source, "left-hand", "too_close_to_fold")
-        self.assertIn("as near as it gets", text)
+        self.assertIn("leftHand.position", text)
 
     def test_a_foot_turned_too_far_is_told_with_the_direction_that_is_not(self):
         """In the trial feet were turned by 74 to 178 degrees. The first request said so, the next one on its result did not: then the clip had it already."""

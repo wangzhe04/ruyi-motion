@@ -605,6 +605,12 @@ class Stage:
         r, p = work.run()
         actor.pose(r, p)
         actor.detours, actor.sourced, actor.bent, actor.nodded = work.detours, sourced, work.bent, work.nodded
+        if work.degrees == "written" and any(blow["performer"] == actor.name for blow in self.blows):
+            # The poses returned for a reaction need the final angles of the performer.
+            from motion_on_clip import reading
+            still = solver.preset("stand")["joints"][4:7]
+            actor.bent = reading(r[:, 1] @ r[:, 2] @ r[:, 3])[:, [1, 2, 0]]
+            actor.nodded = reading(r[:, 4] @ r[:, 5] @ r[:, 6] @ (still[0] @ still[1] @ still[2]).T)
         actor.stepped, actor.notes, actor.holds, actor.angles = stepped, notes, work.contacts(), work.goal
         for row in work.args.get("objects", ()):
             for hold in row.get("held", ()):

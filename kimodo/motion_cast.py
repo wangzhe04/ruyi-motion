@@ -62,7 +62,7 @@ _PERFORMER = dict(
     mirror=dict(type="boolean", description="With a kit on its right side: the poses are written for the left side, like those of the shipped car examples. Left and right change places."),
     source=dict(keys.SOURCE, description="A finished motion.npz instead of poses. It plays as it is, at `place`. With poses beside it these edit it, and touches bend only the arm that they name."),
     startFrame=dict(_FRAME, description="With source: the scene frame in which its first frame plays. Before it the first pose waits, after its end the last one stays."),
-    degrees=dict(type="string", enum=list(keys.DEGREES), description="With source and poses: as degrees of base in motion_keyframe."),
+    degrees=dict(type="string", enum=list(keys.DEGREES), description="With source, angles work as in motion_keyframe base.degrees."),
     sourceStart=_number(0, 9599, "integer"), sourceEnd=_number(3, 9600, "integer"),
     contacts=dict(type="array", items=dict(type="object"), maxItems=24, description="As in motion_keyframe. object may be a place on a partner."),
     **{name: dict({} if name == "face" else dict(type="boolean" if name == "surface" else "number" if name == "characterScale" else "array" if name in ("ballistic", "offsets", "chains") else "object"),
@@ -152,16 +152,26 @@ def prepared(args):
     def written(work, name, spec):
         nonlocal pinned
         if "poses" not in spec:
+            if "source" in spec and spec.get("contacts") and "degrees" not in spec:
+                return dict(spec, degrees="written")
             return spec
         # A finished take keeps the life that it has.
-        asked = dict({k: args[k] for k in ("frames", "tempo") if k in args}, **({"expectedSources": pinned} if pinned is not None else {}), **{k: spec[k] for k in ("poses", *_OWN) if k in spec}, **({"base": dict({"degrees": spec["degrees"]} if "degrees" in spec else {}, source=spec["source"])} if "source" in spec else {}))
+        asked = {k: args[k] for k in ("frames", "tempo") if k in args}
+        if pinned is not None:
+            asked["expectedSources"] = pinned
+        asked.update({k: spec[k] for k in ("poses", *_OWN) if k in spec})
+        if "source" in spec:
+            asked["base"] = {k: spec[k] for k in ("source", "degrees") if k in spec}
         asked["busy"] = busy(args, name)
         try:
             asked = work(asked)
         except ValueError as exc:
             raise ValueError(_own_path(str(exc), name)) from None
         pinned = asked.get("expectedSources", pinned)
-        return dict(spec, **{k: asked[k] for k in ("poses", *_OWN) if k in asked}, **({"degrees": asked["base"]["degrees"]} if "degrees" in asked.get("base", {}) else {}))
+        result = dict(spec, **{k: asked[k] for k in ("poses", *_OWN) if k in asked})
+        if "degrees" in asked.get("base", {}):
+            result["degrees"] = asked["base"]["degrees"]
+        return result
     people = {name: written(keys.timed, name, spec) for name, spec in args["performers"].items()}
     args = motion_cast_kit.expand(dict(args, performers=people))
     people = {name: written(keys.acted, name, spec) for name, spec in args["performers"].items()}

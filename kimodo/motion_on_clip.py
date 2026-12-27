@@ -1,5 +1,4 @@
-"""What a key pose means on a finished clip. Since 2.4 the degrees that it writes are those of the body afterwards, whatever the clip has there, what it leaves
-out stays as in the clip, and between two places a foot goes the way of the clip. Engines before put the degrees on top and drew the way anew.
+"""Angles and foot paths for edits on a finished clip.
 
 Geometry for motion_keys_solve, on plain arrays: rotations (n, 3, 3), places (n, 3), Y up, 30 frames a second."""
 import math
@@ -11,7 +10,7 @@ GOES, RISES, AIR = .25, .02, .05               # metres a second at which a foot
 CLEAR = .05                                    # metres that a long step at least lifts the foot
 SETTLES = 6                                    # frames in which a foot that stands at one end takes up the pace of the clip, or loses it
 HIGHER, TURNED = .1, 60.                       # metres and degrees that a foot may be off the clip for the step of the clip still to lead there
-BENT = .42                                     # cosine of 65 degrees: from there on forward or back twist and side become one
+BENT = math.cos(math.radians(65.))              # Near a right angle twist and side almost coincide.
 
 
 def matrix(vectors):
@@ -41,7 +40,10 @@ def reading(turned):
     hair of difference would read as a body that is wound up by 90 degrees and back. There each gets half of it."""
     twist, lean, side = least_twist(turned).T
     way = np.where(lean < 0, -1., 1.)
-    both, rest = twist+way*side, (twist-way*side)*ease(np.abs(np.cos(np.radians(lean)))/BENT)
+    # Keep every angle a pose can write. Only blend ambiguous readings outside that range.
+    excess = np.maximum.reduce((np.abs(lean)-80., np.abs(twist)-60., np.abs(side)-45.))
+    split = ease(excess/10.)*(1.-ease(np.abs(np.cos(np.radians(lean)))/BENT))
+    both, rest = twist+way*side, (twist-way*side)*(1.-split)
     return np.stack(((both+rest)/2., lean, way*(both-rest)/2.), axis=1)
 
 
@@ -69,13 +71,11 @@ def on_top(weights, local, goal):
 
 def bent_on_top(bend, measured, own, goal):
     """Degrees (to the palm, to the thumb) to bend this wrist by, so that it is bent like that in the end."""
-    more = np.zeros(2)
-    for _ in range(30):
-        left = np.subtract(goal, measured(bend(*more) @ own))
-        more = np.clip(more+left, -170., 170.)
-        if np.abs(left).max() < 1e-6:
-            break
-    return tuple(more.tolist())
+    from scipy.optimize import least_squares
+    # A large bend towards the palm also changes the measured angle towards the thumb.
+    def error(more):
+        return np.subtract(measured(bend(*more) @ own), goal)
+    return tuple(least_squares(error, [0., 0.], bounds=(-170., 170.), max_nfev=30).x)
 
 
 # ---------------------------------------------------------------- the way of a foot
@@ -184,32 +184,33 @@ def hips_for(joint, off):
     return np.array([0., -far*far/-off[1]-.01, 0.]) if down else off*(1.+.01/far)
 
 
-def beyond(joint, frame, first, last, *, far, folded, pelvis, shift, feet=None, place=None, space="world", held=None, written=()):
-    """How to tell of a hand or foot of an edited clip that does not get to its place: (what is wrong, what to write instead, the same as parts of a request, one of them will do).
-    Metres of the scene. Nothing gives way by itself on a clip: no hips that sink, no knee that goes along.
-
-    pelvis(f) is where the hips are and shift how they would have to move, None where the place moves along with them, feet(f) the foot with its heel up that would do, place where
-    the limb gets to at most, held the (first, end) of the contact that keeps it there, written the (part, frame) that poses in these frames have already: they have to change, too."""
+def beyond(joint, frame, first, last, *, far, folded, pelvis, shift, ground, feet=None, place=None, space="world", held=None, written=()):
+    """Describe the miss and suggest edits in scene metres. Each suggestion still needs a solve."""
     key, hand = joint.replace("-hand", "Hand").replace("-foot", "Foot"), joint.endswith("hand")
     # One pose holds for a few frames around it.
     frames = lambda part: sorted({*((first, frame, last) if last-first > 6 else (frame,)), *(f for name, f in written if name == part and first <= f <= last)})  # noqa: E731
     write, said = [], []
     if feet:
-        write.append(dict(poses=[{"frame": f, key: feet(f)} for f in frames(key)]))
-        said.append(f"{key}.pitchDegrees {feet(frame)['pitchDegrees']} with position {feet(frame)['position']}, so that it stands on its ball")
+        steps = {f: feet(f) for f in frames(key)}
+        if all(steps.values()):
+            write.append(dict(poses=[{"frame": f, key: step} for f, step in steps.items()]))
+            said.append(f"{key}.pitchDegrees {steps[frame]['pitchDegrees']} with position {steps[frame]['position']}")
     elif place is not None:
         write.append(dict(poses=[{"frame": frame, key: dict(position=rounded(place), **({} if space == "world" else {"space": space}))}]))
-        said.append(f"{key}.position {rounded(place)}{'' if space == 'world' else f' in space {space}'}, which is as {'near' if folded else 'far'} as it gets")
+        said.append(f"{key}.position {rounded(place)}{'' if space == 'world' else f' in space {space}'}")
     if shift is not None:
-        write.append(dict(poses=[dict(frame=f, pelvis=dict(position=rounded(pelvis(f)+shift))) for f in frames("pelvis")]))
-        said.append(f"pelvis.position {rounded(pelvis(frame)+shift)} instead of {rounded(pelvis(frame))}")
+        positions = {f: rounded(pelvis(f)+shift) for f in frames("pelvis")}
+        if all(p[1] > ground and max(map(abs, p)) <= 1000 for p in positions.values()):
+            write.append(dict(poses=[dict(frame=f, pelvis=dict(position=p)) for f, p in positions.items()]))
+            said.append(f"pelvis.position {positions[frame]}")
     if held and last >= held[1]-2 and first-held[0] >= 2 and not any(part == key and first <= f < held[1] for part, f in written):
         write.append(dict(contacts=[dict(joint=joint, startFrame=held[0], endFrame=first)]))
         said.append(f"endFrame {first} for its contact {held[0]} to {held[1]}")
     joints = ("shoulder", "elbow") if hand else ("hip", "knee")
     how = f"too close to the {joints[0]} by {far:.2f} m: the {joints[1]} cannot fold further," if folded else f"{far:.2f} m out of reach"
+    suggestion = ', or '.join(said) if said else "moving the target"
     return (f"{key} is {how} at frame {frame} (frames {first} to {last}, {seconds(first, last)}).",
-            f"On a clip nothing else gives way by itself. Write at frame {frame} {', or '.join(said)}.{' Its row in result.keys has the other frames under write.' if max(len(row.get('poses', ())) for row in write) > 1 else ''}", write)
+            f"On a clip the pelvis follows its track. At frame {frame} try {suggestion}.{' See write for all frames.' if any(len(row.get('poses', ())) > 1 for row in write) else ''}", write)
 
 
 def rounded(place):
@@ -217,10 +218,11 @@ def rounded(place):
 
 
 def twisted(side, degrees, first, last, peak, yaw, place, own):
-    """The sentence about a foot of an edited clip that is turned too far about its shin, with the yawDegrees with which it is not. place: where it is, if no pose writes it there.
-    own: the clip has it turned like that already."""
+    """Suggest a toe direction closer to the shin."""
+    message = (f"The {side} foot is turned {abs(degrees):.0f} degrees about its shin{' in the clip already' if own else ''} "
+               f"(frames {first} to {last}, {seconds(first, last)}, most at {peak}).")
+    if yaw is None:
+        return message+" Turn towards the knee."
     better = round(yaw+degrees-math.copysign(30., degrees))
     better -= 360*round(better/360)
-    return (f"The {side} foot is turned {abs(degrees):.0f} degrees about its shin{' in the clip already' if own else ''}, an ankle has about 30 (frames {first} to {last}, {seconds(first, last)}, most at {peak}). "
-            f"{'This edit leaves it like that.' if own else 'On a clip the knee does not go along by itself.'} Write {side}Foot.yawDegrees {better} at frame {peak}{'' if place is None else f' with position {rounded(place)}'}, "
-            f"it points to {round(yaw)} there, let the foot step, or turn the pelvis {abs(degrees)-30:.0f} degrees less.")
+    return message+f" Try {side}Foot.yawDegrees {better} at frame {peak}{'' if place is None else f' with position {rounded(place)}'}."
