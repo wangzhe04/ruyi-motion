@@ -1091,6 +1091,11 @@ def moving_parts(args, tracks, sk, contacts):
     return motion_drive.report(args["objects"], moving, limbs, [row for row in contacts if row.get("object") in moving], seated)
 
 
+def clip_feet(args):
+    """Keep new and inherited ankle turns separate for clip edits with an explicit angle mode."""
+    return dict(changed=[], inherited=[]) if args.get("base", {}).get("degrees") else None
+
+
 def twisted_feet(args, tracks, sk, feet):
     """Report the worst new and inherited ankle turn on each side."""
     import motion_keys_solve as solver
@@ -1132,7 +1137,7 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None):
         tracks, sk, planned=[(g["startFrame"], g["endFrame"]) for g in args.get("gait", ())],
         before=None if old is None else old["posed_joints"], **sized(motion_readback.tangled, args))
     planned = [(g["startFrame"], g["endFrame"]) for g in args.get("gait", ())]
-    feet = dict(changed=[], inherited=[]) if args.get("base", {}).get("degrees") else None
+    feet = clip_feet(args)
     bodily, odd = motion_readback.bodily(tracks, sk, planned=planned, before=old, clip_feet=feet, **sized(motion_readback.bodily, args))
     if feet is not None:
         turns, peaks_at = twisted_feet(asked, tracks, sk, feet)
