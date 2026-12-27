@@ -507,6 +507,7 @@ class Shot:
 
     def __init__(self, number, start, end, at, points, size, steady, outline=None, hands=None, notes=(), path=None, *, followed=None, went=None, picture=None, corner=None, roll=None):
         self.followed, self.went, self.picture, self.corner, self.roll = followed, went, picture, corner, roll
+        self.lifted = self.others = None                     # see motion_follow_room: how high the pelvis of somebody is who is off the floor, NaN where not, and pictures that show somebody else
         self.number, self.start, self.end, self.count = number, start, end, end-start
         self.at, self.size, self.steady, self.notes, self.path = np.asarray(at, float), size, steady, list(notes), path
         self.points, self.hands = points.copy(), None if hands is None else hands.copy()
@@ -772,7 +773,7 @@ class Fit:
             p[:, 1], p[:, 2] = frames(high), frames(near)
             p[:, 0] = frames((hips[:, 0]-self.middle[0])/f*((distance-near)*np.cos(a)+(high-height)*np.sin(a)))
         else:
-            for k, places in enumerate(self._places(depth, high).T):
+            for k, places in enumerate(self._places(depth, high if shot.lifted is None else np.where(np.isnan(shot.lifted), high, shot.lifted)).T):
                 p[:, k] = frames(places)
         q[:, column("twist")] = np.clip((self.way[:, 1]-self.way[:, 0]).numpy(), -45, 45)
         lean = body[:, [11, 12]].mean(1)-body[:, [23, 24]].mean(1)

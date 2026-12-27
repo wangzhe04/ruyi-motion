@@ -17,7 +17,7 @@ if all(Path(__file__).with_name(name).is_file() for name in ("motion_keys.py", "
                                                               "motion_clearance.py", "motion_skin.py", "motion_hits.py", "motion_throw.py", "motion_flight.py",
                                                               "motion_run.py")):
     SUBMIT += ("motion_keyframe",)
-if all(Path(__file__).with_name(name).is_file() for name in ("motion_follow.py", "motion_follow_solve.py", "motion_film.py", "motion_keys.py", "motion_keys_solve.py",
+if all(Path(__file__).with_name(name).is_file() for name in ("motion_follow.py", "motion_follow_solve.py", "motion_follow_room.py", "motion_film.py", "motion_keys.py", "motion_keys_solve.py",
                                                               "motion_surface.py")):
     SUBMIT += ("motion_follow",)
 # Several performers in one scene.

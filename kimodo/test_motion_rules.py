@@ -31,14 +31,14 @@ class Table(unittest.TestCase):
         self.assertEqual(set(rules.TABLE["versions"]), {str(k) for k in range(1, rules.NOW+1)})
 
     def test_the_limits_of_a_copied_film_stand_in_the_table_too(self):
-        film, text = rules.TABLE["film"], SOURCES["motion_follow.py"]
+        film, text = rules.TABLE["film"], SOURCES["motion_follow.py"]+SOURCES["motion_follow_room.py"]
         self.assertEqual(set(re.findall(r'"([a-zA-Z]+(?:\.[a-zA-Z]+)?)"', "".join(re.findall(r'limit\(([^()]*(?:\([^()]*\))?[^()]*)\)', text)))), set(film["values"]))
         for name, row in film["values"].items():
             with self.subTest(name=name):
                 self.assertTrue(row["means"].endswith(".") and row["unit"])
                 self.assertEqual(rules.film(name), row["value"])
         # Whoever changes one of them changes the number of the version as well, and this line.
-        self.assertEqual((film["version"], rules.told()["version"], hashlib.sha256(json.dumps({name: row["value"] for name, row in sorted(film["values"].items())}).encode()).hexdigest()[:12]), (2, 3, "d4ec901fbd71"))
+        self.assertEqual((film["version"], rules.told()["version"], hashlib.sha256(json.dumps({name: row["value"] for name, row in sorted(film["values"].items())}).encode()).hexdigest()[:12]), (3, 3, "3db45d04ad14"))
 
     def test_every_finding_has_its_row_and_no_limit_stands_in_the_code(self):
         text = SOURCES["motion_interaction.py"]

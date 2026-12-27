@@ -94,7 +94,8 @@ PROPERTIES = dict(
                                       "floor at 0, fov in degrees from the top to the bottom of the picture that was read, roll as in cameras. After a crop look goes through the middle of the part that was read, "
                                       "and fov is that of the part. A shot with a path keeps its place in that world, so a second person of the film with the lens.json of the first one stands in the same room."),
     proportions=dict(type="object", additionalProperties=False, properties={
-        k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},
+        **{k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},
+        "whole": _number(.4, 1.5, "Only with cameraPath: how many times as large as the first person of the room this one is. Left out, it is found where the feet stand on the floor")},
         description="The person's size against the engine's body, 1 is the same. Left out, every shot finds its own. The take always has "
                     "the engine's body."),
     notes=dict(type="array", maxItems=400, items=NOTE, description="What you saw in the pictures where the reading is "
@@ -106,7 +107,7 @@ DESCRIPTION = ("Copy a filmed person onto the full 77-joint skeleton. source: th
                "A film is read first and stays as jobs/<id>/readings.npz, the source of every later round. "
                "Work in rounds: fit, read result.look, look at those pictures, add to the notes, fit again with previous and the whole list of "
                "notes. The progress says how long it takes; other CPU jobs wait meanwhile. Read motion_guide "
-               "topic video first. One visible person per shot. Poll kimodo_status.")
+               "topic video first. One person at a time: for several people of one film in one room read topic video-people. Poll kimodo_status.")
 
 
 def _require(condition, message):
@@ -147,6 +148,8 @@ def validate(args, frames=None):
                          f"{last-1}. Take these frames out of one of them")
     rows = [row.get("shot") for row in args.get("cameras", ())]
     _require(len(rows) == len(set(rows)), "cameras: two rows for the same shot")
+    _require("whole" not in args.get("proportions", ()) or "cameraPath" in args, "proportions.whole says how many times as large as the first person of a room this one is, and there is no room without cameraPath. "
+             "Leave it out, or give cameraPath, the lens.json of the motion_follow of the first person")
 
 
 # ---- the readings file ------------------------------------------------------------------------------------------------
@@ -510,7 +513,8 @@ def _facts(count):
     facts = row(effort=_enum("draft", "final"), seconds=_number(0, 1e7), roll=PROPERTIES["cameras"]["items"]["properties"]["roll"],
                 starts=rows(4, start=_enum(*STARTS), cost=cost, slidesCm=cost, deepestCrossingCm=cost, chosen=yes),
                 doubts=rows(most, limb=limb, startFrame=frame, endFrame=frame, here=deep, there=deep),
-                moves=rows(most, limb=limb, startFrame=frame, endFrame=frame, frame=frame, kept=yes, part=_number(0, 1, kind="integer"), peak=deep, between=deep))
+                moves=rows(most, limb=limb, startFrame=frame, endFrame=frame, frame=frame, kept=yes, part=_number(0, 1, kind="integer"), peak=deep, between=deep),
+                size=PROPERTIES["proportions"]["properties"]["whole"], placedBy=_enum("floor", "size", "given"), moved=dict(deep, items=_number(-500, 500)))
     facts["required"] = ["effort"]
     camera = PROPERTIES["cameras"]["items"]
     camera = dict(camera, properties={key: value for key, value in camera["properties"].items() if key != "shot"})
@@ -712,9 +716,10 @@ def joined(answers, shots):
         answer = answers[number]
         r, p = joint_turns(answer)
         if answer.path is not None:
+            aside = answer.facts.get("moved", (0., 0.))          # Whoever is larger or smaller than the engine's body, see motion_follow_room.
             lens += [dict(frame=len(lens)+k, eye=row[:3].tolist(), look=row[3:6].tolist(), roll=float(row[6]), fov=float(row[7])) for k, row in enumerate(answer.path)]
             turned.append(r)
-            places.append(p)
+            places.append(p+[aside[0], 0., aside[1]] if any(aside) else p)
             continue
         spin, shift = np.eye(3), np.zeros(3)
         if turned:
@@ -1029,6 +1034,8 @@ def unseen_rows(shot):
     import numpy as np
     import motion_follow_solve as solver
     rows, empty = [], ~shot.there
+    if shot.others is not None:
+        empty[shot.others] = False                               # A reading that lies on somebody else has a row of its own.
     # Places that somebody gave settle a picture.
     empty[[shot.nearest(note["frame"]) for note in shot.noted("points")]] = False
     for a, b in solver.runs(empty):
@@ -1266,7 +1273,7 @@ def examine(shot, answer, skin):
         parts = {k: round(float(v), 1) for k, v in fit.terms(fit.p, fit.root, fit.q, fit.camera, fit.size)[0].items()}
     slid, deep = solver.faults(fit)
     off = fit.miss()[shot.there, 11:33]
-    facts = {key: value for key, value in answer.facts.items() if key != "roll"}
+    facts = {key: value for key, value in answer.facts.items() if key not in ("roll", "size", "placedBy", "moved")}
     moves = move_rows(shot, facts.pop("moves", ()))
     flips = [row for row in flip_rows(fit) if not any(
         move["limb"] == row["limb"] and move["startFrame"] <= row["frame"] <= move["endFrame"] for move in moves)]
@@ -1292,7 +1299,7 @@ def asked_for(args, number, shot, path=None):
     """What the answer of a shot depends on, besides the readings. shot: its first frame and the one after its last. path: its camera, if it was given.
     A path is named only where there is one: this is compared with what an earlier answer was asked for, and with one more name every old answer would be fitted again."""
     cameras = {row.get("shot"): {k: v for k, v in row.items() if k != "shot"} for row in args.get("cameras", ())}
-    return dict(camera=cameras.get(number, cameras.get(None, {})) if path is None else {}, proportions=args.get("proportions", {}),
+    return dict(camera=cameras.get(number, cameras.get(None, {})) if path is None else {}, proportions={k: v for k, v in args.get("proportions", {}).items() if k != "whole" or path is not None},
                 notes=[plain(note) for note in about(args.get("notes", ()), *shot)], **({} if path is None else {"cameraPath": path_digest(path)}))
 
 
@@ -1317,6 +1324,7 @@ def follow(job, args, progress):
     from engine import arrays, timed
     from kimodo.exports.motion_io import save_kimodo_npz
     import motion_follow_solve as solver
+    import motion_follow_room as near
     from motion_hyperlink import sha256
     from motion_quality import evidence, motion_profile
     import motion_surface
@@ -1337,6 +1345,9 @@ def follow(job, args, progress):
     for row in args.get("cameras", ()) if paths else ():
         _require(row["shot"] not in paths if "shot" in row else without, f"cameraPath gives the whole camera of {'shot '+str(row['shot']) if 'shot' in row else 'every shot'}, and "
                  "cameras gives values for it too. Leave one of them out")
+    # Somebody else of the film may be in this room already. With a sentence in part nobody knows which part of the picture the path means.
+    room = near.Room(args["cameraPath"] if not part else "", readings, digest, paths, args.get("proportions", {}).get("whole")) if paths else None
+    readings = room.readings if room else readings
     asked = {k: asked_for(args, k, shot, paths.get(k)) for k, shot in enumerate(edges)}
     # A draft does not stand for the final answer that is asked for now.
     new = [k for k in sorted(answers) if asked[k] != before[k] or not draft and answers[k].facts["effort"] == "draft"]
@@ -1351,9 +1362,16 @@ def follow(job, args, progress):
     # Nothing else would tell: these shots are fitted with one still camera, minutes long, and look like an answer to the same question.
     forgotten = [k for k in todo if "cameraPath" in before.get(k, {}) and "cameraPath" not in asked[k]]
     # An answer that stands in the world of another camera is no start for this one.
-    goes_on = {k for k in answers if asked[k].get("cameraPath") == before[k].get("cameraPath")}
+    goes_on = {k for k in answers if asked[k].get("cameraPath") == before[k].get("cameraPath") and (not room or room.goes_on(k, answers[k]))}
     rolls = {k: row["camera"].get("roll", given_before(answers[k], before[k]) if k in goes_on else None) for k, row in asked.items()}
+    for k in todo if room else ():
+        room.refuse(k)
     shots = {k: cut_out(readings, k, row["notes"], paths.get(k) if k in todo else answers[k].path, rolls[k]) for k, row in asked.items()}
+    for k, shot in shots.items():
+        if room:
+            room.prepare(k, shot, None if k in todo else answers[k])
+        elif shot.path is not None:
+            shot.path = near.smaller(shot.path, answers[k].facts.get("size", 1.))
     used = [note for row in asked.values() for note in row["notes"]]
     unused = [note for note in map(plain, args.get("notes", ())) if note not in used]
     effort = DRAFT if draft else 1.
@@ -1368,9 +1386,12 @@ def follow(job, args, progress):
         say = lambda text: progress(f"shot {k} ({turn} of {len(todo)}, {left(turn)}): {text}")  # noqa: B023, E731
         began, earlier = time.monotonic(), answers[k] if k in goes_on else None
         _, answers[k] = solver.solve(shots[k], asked[k]["camera"], starts=starts[k], effort=effort, before=earlier,
-                                     proportions=asked[k]["proportions"], say=say, tick=getattr(progress, "check_cancel", lambda: None))
+                                     proportions={name: v for name, v in asked[k]["proportions"].items() if name != "whole"}, say=say, tick=getattr(progress, "check_cancel", lambda: None))
         answers[k].facts.update(effort="draft" if draft else "final", seconds=round(time.monotonic()-began, 1))
         remember(answers[k], rolls[k])
+        if room and k in paths:
+            answers[k].path = paths[k]
+            room.settle(k, shots[k], answers[k])
         if earlier and earlier.path is None:
             cameras += camera_rows(shots[k], earlier.camera, answers[k].camera, asked[k]["camera"])
     progress("joining the shots")
@@ -1389,10 +1410,12 @@ def follow(job, args, progress):
         count = shots[k].count
         row, found, seen = examine(shots[k], answers[k], {key: depth[at:at+count] for key, depth in skin.items()})
         rows.append(dict(row, takeStart=at, fitted=k in todo))
-        at += count
+        before, at = places[at-1] if k-1 in answers and answers[k-1].path is not None else None, at+count
         look += found
         places_seen.append(seen)
         more, told = film_rows(shots[k], answers[k].camera)
+        if room:
+            more, told = room.add(k, answers[k], places[at-count:at], before, more, told)
         films.append(told)
         newer += more
     np.savez_compressed(job/"drawn.npz", schema=DRAWN, readings=digest, **views_of(readings, answers),
@@ -1410,7 +1433,7 @@ def follow(job, args, progress):
                 metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=shown, lookCount=len(look)+len(newer), **extra,
                 note=(short+" " if short else "")+(f"The shots {forgotten} had a camera path in previous, and this request has no cameraPath: they were fitted anew with one camera that stands. If "
                       "that was not meant, send the request again with previous as it was and with cameraPath. " if forgotten else "")
-                + part+shared_room(readings, [] if part else [paths[k] for k in todo if k in paths])+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
+                + part+near.sentence(films)+shared_room(readings, [] if part else [paths[k] for k in todo if k in paths])+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
                       "drafts. Name them in shots, or leave shots out. " if left_over else "")
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "
