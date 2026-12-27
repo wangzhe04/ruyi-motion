@@ -477,6 +477,15 @@ def stretched(flex, aside, ranges, power):
     return (parts[0]**power+parts[1]**power)**(1./power)
 
 
+def initial_height(spec, ground=0.):
+    """World height of an implicit first pelvis. A whole borrowed pose carries its own height."""
+    pose = spec["poses"][0].get("pose", {})
+    size = spec.get("characterScale", 1.)
+    if "source" in pose and pose.get("bodyPart", "fullbody") == "fullbody":
+        return float(read_poses(dict(poses=[spec["poses"][0]]))[0][1][1])*size
+    return preset(pose.get("preset", "stand"))["height"]*size+ground
+
+
 def preset(name):
     """Joint angles, pelvis height and tilt, and each sole as left, forward, toe-out."""
     rest = skeleton(77).relaxed_hands_rest_pose.numpy().astype(float)
@@ -630,20 +639,23 @@ def object_tracks(objects, n, carrier=None, world=None):
             turned[b:], at[b:] = (part[b:] for part in known) if known else (turned[b-1], at[b-1])
         if held and carrier:
             thrown(held[-1]["endFrame"], 10**9)
-        late = [k["frame"] for k in row.get("keys", ()) if held and k["frame"] >= held[-1]["endFrame"] and "flights" not in row]
-        if late and late[0] < n and (carrier or not held):
+        if held and carrier and "flights" not in row:
             # Keys after the last hold lead it on from where it was let go, with the speed that the hand gave it.
-            b, c = held[-1]["endFrame"]-1, late[0]
-            t = np.arange(1, c-b+1)/(c-b)
-            w = t*t*(3.-2.*t)
-            gone, comes = at[b]-at[max(0, b-1)], tracks[0][min(n-1, c+1)]-tracks[0][c]
-            bend = (c-b)*((t*(1.-t)**2)[:, None]*gone-(t*t*(1.-t))[:, None]*comes)
+            b = held[-1]["endFrame"]-1
             for k, (key, track) in enumerate((("position", at), ("degrees", turned))):
-                if not any(key in row_key for row_key in row["keys"] if row_key["frame"] >= c):
+                c = next((item["frame"] for item in row.get("keys", ()) if key in item and item["frame"] > b), n)
+                if c >= n:
                     continue
-                goal = tracks[0] if k == 0 else matrix(np.radians(tracks[1])*axis/np.linalg.norm(axis))
-                track[b+1:c+1] = (track[b]+(goal[c]-track[b])*w[:, None]+bend if k == 0 else
-                                  track[b] @ matrix(Rotation.from_matrix(track[b].T @ goal[c]).as_rotvec()*w[:, None]))
+                t = np.arange(1, c-b+1)/(c-b)
+                w = t*t*(3.-2.*t)
+                if k == 0:
+                    gone, comes = at[b]-at[max(0, b-1)], tracks[0][min(n-1, c+1)]-tracks[0][c]
+                    bend = (c-b)*((t*(1.-t)**2)[:, None]*gone-(t*t*(1.-t))[:, None]*comes)
+                    goal = tracks[0]
+                    track[b+1:c+1] = track[b]+(goal[c]-track[b])*w[:, None]+bend
+                else:
+                    goal = matrix(np.radians(tracks[1])*axis/np.linalg.norm(axis))
+                    track[b+1:c+1] = track[b] @ matrix(Rotation.from_matrix(track[b].T @ goal[c]).as_rotvec()*w[:, None])
                 track[c:] = goal[c:]
         result[row["name"]] = turned, at
     return result

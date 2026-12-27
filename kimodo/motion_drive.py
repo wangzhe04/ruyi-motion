@@ -405,6 +405,22 @@ def _rail(row, s):
         s -= size
 
 
+def rail_distance(row, moved):
+    """Project a displacement onto the rail. Like _rail, extend the final segment."""
+    path = row["mechanism"].get("path") or [(0., 0., 0.), _rail(row, 1.)]
+    best, length = (math.inf, 0.), 0.
+    for a, b in zip(path, path[1:]):
+        span = math.dist(a, b)
+        axis = [(y-x)/span for x, y in zip(a, b)]
+        along = max(0., sum((v-x)*u for v, x, u in zip(moved, a, axis)))
+        if b is not path[-1]:
+            along = min(along, span)
+        distance = math.dist(moved, [x+along*u for x, u in zip(a, axis)])
+        best = min(best, (distance, length+along))
+        length += span
+    return best[1]
+
+
 def _thinned(keys):
     """Where it stands still two keys are enough."""
     value = lambda key: key.get("degrees", key.get("position"))  # noqa: E731
@@ -485,12 +501,15 @@ def opening(row, positions, turned):
         if not part.path:
             axis = np.array(part.axis, float)
             return away @ (axis/np.linalg.norm(axis))
-        dense = np.linspace(0., part.limit or 1., 400)
-        rail = np.array([_rail(row, s) for s in dense])
-        return dense[np.linalg.norm(away[:, None]-rail, axis=2).argmin(axis=1)]
+        return np.array([rail_distance(row, place) for place in away])
     axis = np.array(part.axis, float)/np.linalg.norm(part.axis)
     sine = np.stack((turned[:, 2, 1]-turned[:, 1, 2], turned[:, 0, 2]-turned[:, 2, 0], turned[:, 1, 0]-turned[:, 0, 1]), 1) @ axis/2
     angle = np.degrees(np.unwrap(np.arctan2(sine, (np.trace(turned, axis1=1, axis2=2)-1)/2)))
+    # Unwrapping tracks changes, but the first frame can already be several turns from shut.
+    first = next((k["degrees"] for k in row.get("keys", ()) if "degrees" in k), angle[0])
+    turns = round((first-angle[0])/360.)
+    if turns and abs(first-angle[0]-360.*turns) < 1e-5:
+        angle += 360.*turns
     return angle*(m.get("opens") or (1. if abs(angle.max()) >= abs(angle.min()) else -1.))
 
 

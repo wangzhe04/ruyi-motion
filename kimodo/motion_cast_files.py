@@ -42,6 +42,8 @@ def context(name):
         if (folder/"objects.json").is_file() and "characterScale" in (saved := _read(folder/"objects.json")):
             return dict(characterScale=saved["characterScale"])
         args = _read(folder/"request.json")["args"]
+        if "characterScale" not in args and (folder/"edit.json").is_file():
+            args = _read(folder/"edit.json")
         return dict(characterScale=args["characterScale"]) if "characterScale" in args else {}
     except (OSError, ValueError, LookupError, TypeError):
         return {}

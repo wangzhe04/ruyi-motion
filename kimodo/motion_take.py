@@ -4,7 +4,6 @@ numpy only. A viewer file or a GLB of an existing take needs a moment, not the s
 Everything is in metres of the scene: a take that was solved for a character of another size gets that size here.
 """
 from functools import lru_cache
-import json
 import re
 
 import numpy as np
@@ -208,8 +207,10 @@ def ground_of(args):
     return float(ground) if type(ground) in (int, float) and abs(ground) <= 1e4 else 0.
 
 
-def scale_of(args, file):
+def scale_of(args, file, result=None):
     """How large the character of a job is against the reference body."""
+    if "characterScale" not in args and result and "characterScale" in result:
+        args = result
     if "characterScale" not in args:
         from plugin import read
         report = file.with_name("edit.json")
@@ -411,7 +412,7 @@ def load(path, *, name=None, sha256=None, folder=None, args=None, result=None, c
         raise ValueError(f"This take has {frames} frames. A viewer file and a GLB hold up to {LONGEST}. Cut it with motion_compose first.")
     if folder is not None:
         try:
-            size = scale_of(result if "characterScale" in result and "characterScale" not in args else args, folder/"objects.json")
+            size = scale_of(args, folder/"objects.json", result)
             around = things(args, folder/"objects.json", frames)
         except (OSError, ValueError, LookupError, TypeError, AttributeError) as exc:
             notes.append(f"The things of this take were left out: {exc}")

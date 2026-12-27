@@ -122,7 +122,7 @@ def _things(args, named, plain, folder, frame):
             continue
         part = name in parts
         mine = next((r for r in rows if r["name"] == name), None)
-        if part or (known.get(name) or {}).get("drive"):
+        if part or "drive" in known.get(name, {}):
             if mine is None:
                 rows.append({**({} if part else {k: copy.deepcopy(v) for k, v in row.items() if k not in ("keys", "held")}), "name": name,
                              "drive": dict(at=_opening(row, state, frame))})
@@ -140,20 +140,9 @@ def _opening(row, state, frame):
     m, turned, place = row.get("mechanism") or {}, state["quaternions"][frame], state["positions"][frame]
     home = row.get("origin", (0., 0., 0.))
     if m.get("kind") == "slider":
-        from motion_drive import _rail
+        from motion_drive import rail_distance
         moved = [a-b for a, b in zip(place, home)]
-        path = m.get("path") or [(0., 0., 0.), _rail(row, 1.)]
-        best, length = (math.inf, 0.), 0.
-        for a, b in zip(path, path[1:]):
-            span = math.dist(a, b)
-            axis = [(y-x)/span for x, y in zip(a, b)]
-            along = max(0., sum((v-x)*u for v, x, u in zip(moved, a, axis)))
-            if b is not path[-1]:
-                along = min(along, span)
-            distance = math.dist(moved, [x+along*u for x, u in zip(a, axis)])
-            best = min(best, (distance, length+along))
-            length += span
-        return min(round(best[1], 5), m.get("limit", math.inf))
+        return min(round(rail_distance(row, moved), 5), m.get("limit", math.inf))
     axis = row.get("axis", (0., 1., 0.))
     size = math.hypot(*axis)
     angle = math.degrees(2*math.atan2(sum(a*b for a, b in zip(turned, axis))/size, turned[3]))

@@ -90,6 +90,19 @@ class Part:
                 found.append((low, high+1))
         return found
 
+    def holds(self, rows):
+        """A handoff owns every sample up to the next hand. Each lap starts with the first pose again."""
+        times = np.round(np.arange(self.n)*self.step, 9)
+        times = self.first+(times % self.lap if self.repeat > 1 else times)
+        starts = {h["startFrame"] for h in rows}
+        spans = []
+        for hold in rows:
+            a, b = hold["startFrame"], hold["endFrame"]
+            mask = (times >= a) & ((times < b) if b in starts else (times <= b-1))
+            edges = np.flatnonzero(np.diff(np.r_[False, mask, False]))
+            spans.extend((int(x), int(y), hold) for x, y in edges.reshape(-1, 2))
+        return sorted(spans, key=lambda span: span[0])
+
 
 def fit(before, part, overlap, turn_too):
     """The one move that puts everybody of the next scene closest to where the last one left them, and what remains for each."""
@@ -177,7 +190,8 @@ def run(job, operation, args, progress):
         raise ValueError(f"Expected {args['expectedFrames']} frames, got {n}")
     stage = Joined(args, parts, starts, clips, sizes, edges, loop, progress)
     # The face and the loose parts of everybody go through the same cuts.
-    stage.beside = {name: dict(edits=[dict(source=part.people[name]["path"], sourceFps=FPS, startFrame=part.first, endFrame=part.last, frames=part.n, speed=part.speed, **(
+    stage.beside = {name: dict(edits=[dict(source=part.people[name]["path"], sourceFps=FPS, startFrame=part.first, endFrame=part.last,
+                                         frames=part.n, speed=part.speed, **({"sourceStep": part.step} if part.step != part.speed else {}), **(
         {"repeat": part.repeat} if part.repeat != 1 else {})) for part in parts], seams=seams, blend=loop["blendFrames"] if loop else None,
         away=ways[name] if loop and args["loopMode"] == "inPlace" else None) for name in clips}
     stage.play()
@@ -320,15 +334,14 @@ class Joined(solve.Stage):
                     turned[a+o:a+part.n], at[a+o:a+part.n] = r[o:], p[o:]
                 turned[a+part.n:], at[a+part.n:] = r[-1], p[-1]
                 low, high = self.windows[k]
-                for hold in part.rows[name].get("held", ()):
-                    for x, y in part.frames(hold["startFrame"], min(hold["endFrame"], part.scene["frames"])):
-                        x, y = max(low, x+a), min(high, y+a)
-                        if y <= x:
-                            continue
-                        if held and held[-1]["joint"] == hold["joint"] and held[-1]["endFrame"] >= x-1:
-                            held[-1]["endFrame"] = y
-                        else:
-                            held.append(dict(hold, startFrame=x, endFrame=y))
+                for x, y, hold in part.holds(part.rows[name].get("held", ())):
+                    x, y = max(low, x+a), min(high, y+a)
+                    if y <= x:
+                        continue
+                    if held and held[-1]["joint"] == hold["joint"] and held[-1]["endFrame"] >= x-1:
+                        held[-1]["endFrame"] = y
+                    else:
+                        held.append(dict(hold, startFrame=x, endFrame=y))
             row = rows[0][1].rows[name]
             self.props.append(dict({key: row[key] for key in ("points",) if key in row}, name=name, origin=row["origin"], track=(turned, at), held=held))
             self.locals[name] = {}
@@ -377,7 +390,7 @@ class Joined(solve.Stage):
             if far > .03:
                 warnings.append(f"{name!r} ends {far:.2f} m away from where it begins, so it jumps when the loop starts again. Cut the loop where it is in the same place, or bring it back.")
             if gap > SAME[1]:
-                warnings.append(f"{name!r} ends {gap:.1f} degrees from its starting orientation. Repeating this scene will ease it back into place.")
+                warnings.append(f"{name!r} ends {gap:.1f}° from its starting angle. Repeat eases it back. {name!r} 首尾朝向相差 {gap:.1f}°，重复时会逐渐转回。")
         return warnings
 
 

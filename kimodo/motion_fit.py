@@ -257,12 +257,8 @@ def moved(args, position, yaw):
             body = row.setdefault("pelvis", {})
             if "anchor" not in body:
                 if "position" not in body:
-                    from motion_cast_solve import stood
-                    pose = row.get("pose", {})
-                    sourced = "source" in pose and pose.get("bodyPart", "fullbody") == "fullbody"
-                    height = stood(args) if sourced or "preset" in pose else args.get("characterScale", 1.)
-                    # A whole borrowed pose already has its world height.
-                    body["position"] = [0., height if sourced else height+args.get("groundMetres", 0.), 0.]
+                    from motion_keys_solve import initial_height
+                    body["position"] = [0., initial_height(args, args.get("groundMetres", 0.)), 0.]
                 body.setdefault("yawDegrees", 0.)
         for key in (*LIMBS, "pelvis"):
             part = row.get(key)
@@ -298,7 +294,8 @@ def _moved_thing(row, place, way):
     if (row.get("mechanism") or {}).get("kind") == "slider" and "path" not in row["mechanism"] and "axis" not in row:
         from motion_drive import axis_of
         row["axis"] = axis_of(row)
-    if "origin" in row or "keys" not in row and "held" not in row:
+    first = min((h["startFrame"] for h in row.get("held", ())), default=math.inf)
+    if "origin" in row or not any("position" in k and k["frame"] <= first for k in row.get("keys", ())):
         row["origin"] = place(row.get("origin", [0., 0., 0.]))
     for key in ("axis", "points"):
         if key in row:

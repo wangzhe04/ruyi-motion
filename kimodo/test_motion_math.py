@@ -12,7 +12,7 @@ class MotionMath(unittest.TestCase):
     def test_prop_fade(self):
         def part(degrees):
             track = Rotation.from_euler("y", degrees[:, None], degrees=True).as_matrix(), np.zeros((33, 3))
-            return SimpleNamespace(n=33, things=dict(bar=track), rows=dict(bar=dict(origin=[0, 0, 0])), scene=dict(obstacles=[]))
+            return SimpleNamespace(n=33, things=dict(bar=track), rows=dict(bar=dict(origin=[0, 0, 0])), scene=dict(obstacles=[]), holds=lambda _: ())
 
         stage = SimpleNamespace(parts=[part(np.zeros(33)), part(np.arange(33)+165.5)], starts=[0, 2],
                                 n=35, windows=[(0, 17), (17, 35)], props=[], boxes=[], actors={})
@@ -37,6 +37,21 @@ class MotionMath(unittest.TestCase):
                     self.assertLess(np.degrees(steps.max()), 11.)
                 else:
                     np.testing.assert_array_equal(repeated[:12], r[:12])
+
+    def test_repeated_scene_handoffs(self):
+        part = Part.__new__(Part)
+        part.first, part.last, part.lap, part.repeat, part.speed, part.n = 0, 11, 10, 2, .5, 41
+        part.step = part.speed
+        hands = [dict(joint=hand, startFrame=a, endFrame=b) for hand, a, b in
+                 (("a.left-hand", 0, 5), ("b.right-hand", 5, 11))]
+        track = np.tile(np.eye(3), (41, 1, 1)), np.zeros((41, 3))
+        part.things, part.rows = dict(cup=track), dict(cup=dict(origin=[0, 0, 0], held=hands))
+        part.scene = dict(obstacles=[], frames=11)
+        stage = SimpleNamespace(parts=[part], starts=[0], n=41, windows=[(0, 41)], props=[], boxes=[], actors={}, frame=lambda _: track)
+        Joined.carry_things(stage, None)
+        self.assertEqual([(h["joint"], h["startFrame"], h["endFrame"]) for h in stage.props[0]["held"]],
+                         [("a.left-hand", 0, 10), ("b.right-hand", 10, 20), ("a.left-hand", 20, 30),
+                          ("b.right-hand", 30, 40), ("a.left-hand", 40, 41)])
 
     def test_fit_height(self):
         import motion_fit
@@ -71,9 +86,14 @@ class MotionMath(unittest.TestCase):
                     self.assertEqual([(r["startFrame"], r["endFrame"]) for r in rows], [(0, boundary), (boundary, end)])
             with self.subTest(validate=length):
                 validate(out)
-        holds[0]["startFrame"] = 8
-        out, _ = retimed(args, path(1), path(.5))
-        validate(out)
+        # A two-frame throw or a hold cannot be squeezed into one frame.
+        for thing in (dict(held=[dict(holds[0], startFrame=8), holds[1]]),
+                      dict(held=[dict(holds[0], endFrame=3), dict(holds[1], startFrame=5)],
+                           flights=[dict(startFrame=3, endFrame=5)])):
+            request = dict(args, objects=[dict(name="cup", origin=[0., 1., 0.], **thing)])
+            validate(request)
+            with self.subTest(thing=thing):
+                self.assertEqual(retimed(request, path(1), path(.5)), (request, {}))
 
     def test_late_keys(self):
         from motion_keys_solve import object_tracks
@@ -91,6 +111,21 @@ class MotionMath(unittest.TestCase):
         explicit = dict(cup, keys=[dict(frame=0, position=cup["origin"], degrees=0), *cup["keys"]])
         for a, b in zip((r, p), object_tracks([explicit], 21, lambda _: hand)["cup"]):
             self.assertEqual(a.tobytes(), b.tobytes())
+        split = dict(cup, keys=[dict(frame=12, degrees=90), dict(frame=20, position=[1, 1, 0])])
+        turned, moved = object_tracks([split], 21, lambda _: hand)["cup"]
+        np.testing.assert_array_equal(moved, p)
+        np.testing.assert_allclose(turned[12], r[20], atol=1e-12)
+
+    def test_bent_rail_and_turns_in_report(self):
+        from motion_drive import expand, opening
+        from motion_keys_solve import object_tracks
+
+        path = [[0, 0, 0], [1, 0, 0], [1, 0, 2]]
+        for at, mechanism in ((3.125, dict(kind="slider", path=path)), (-270, {}), (720, {})):
+            row, = expand([dict(name="part", mechanism=mechanism, drive=dict(at=at))], [], [], 5)["objects"]
+            r, p = object_tracks([row], 5)["part"]
+            with self.subTest(at=at):
+                np.testing.assert_allclose(opening(row, p, r), abs(at))
 
     def test_continue_drive(self):
         import motion_drive
@@ -141,6 +176,8 @@ class MotionMath(unittest.TestCase):
         import tempfile
         from unittest.mock import patch
         import compose
+        import motion_cast_files
+        import motion_perform
         import motion_glb
         import motion_take
 
@@ -165,11 +202,44 @@ class MotionMath(unittest.TestCase):
                     np.testing.assert_allclose(xyz[:, 0], [[2.5, 1., 0.], [2.5, 1., 4.5]], atol=1e-6)
                     self.assertEqual(take["bodies"][0]["size"], 1.25)
                     self.assertFalse((job/"objects.json").exists())
+                    self.assertEqual(motion_cast_files.context(f"jobs/{name}/motion.npz"), dict(characterScale=1.25))
+            play = jobs/"play"
+            play.mkdir()
+            played = motion_perform.perform(play, dict(source="jobs/third/motion.npz", style=dict(proud=.2)), lambda _: None)
+            self.assertEqual(played.get("characterScale", 1.), 1.25)
             (first/"request.json").write_text(json.dumps(dict(name="motion_keyframe", args={})), "utf8")
             args["clips"].append(dict(source="jobs/first/motion.npz"))
-            mixed = compose.compose(job, args, lambda _: None)
+            mixed_job = jobs/"mixed"
+            mixed_job.mkdir()
+            chains = dict(chains=[dict(name="braid", kind="hair")], characterScale=1., groundMetres=0.)
+            (first/"chains.json").write_text(json.dumps(dict(made=chains)), "utf8")
+            mixed = compose.compose(mixed_job, args, lambda _: None)
             self.assertEqual(mixed["characterScale"], 1.25)
             self.assertTrue(any("different sizes" in item for item in mixed["warnings"]))
+            self.assertTrue(any("loose parts" in item for item in mixed["warnings"]))
+            self.assertFalse((mixed_job/"chains.json").exists())
+
+    def test_off_grid_pose_and_hand(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import compose
+        import motion_around
+
+        with tempfile.TemporaryDirectory() as folder, patch("plugin.HOME", Path(folder)):
+            job = Path(folder)
+            source = job/"jobs"/"turn"
+            source.mkdir(parents=True)
+            args = dict(poses=[dict(frame=0), dict(frame=3, name="reach")])
+            (source/"request.json").write_text(json.dumps(dict(name="motion_keyframe", args=args)), "utf8")
+            hands = [dict(joint="left-hand", startFrame=29, endFrame=30)]
+            (source/"edit.json").write_text(json.dumps(dict(hands=hands)), "utf8")
+            np.savez(source/"motion.npz", local_rot_mats=np.tile(np.eye(3), (30, 22, 1, 1)), root_positions=np.zeros((30, 3)))
+            clip = dict(source="jobs/turn/motion.npz", speed=2)
+            result = compose.compose(job, dict(clips=[clip], unreal=False, blender=False), lambda _: None)
+            self.assertEqual(result.get("hands", []), [dict(joint="left-hand", startFrame=14, endFrame=15)])
+            self.assertEqual(motion_around.joined(job/"edit.json", 15)[0][-1], dict(frame=1, name="reach"))
 
     def test_saved_speed_length(self):
         from pathlib import Path
@@ -188,6 +258,25 @@ class MotionMath(unittest.TestCase):
                 self.assertEqual(report["frames"], count)
                 with np.load(job/"motion.npz") as data:
                     np.testing.assert_allclose(data["root_positions"][:, 2], np.linspace(0, 1.2, count), atol=1e-7)
+            # A saved blend can be longer than the new first clip.
+            clips = [dict(clip, endFrame=5, speed=1.5), dict(source=clip["source"], blendFrames=6)]
+            report = compose.compose(job, dict(clips=clips, expectedFrames=32, unreal=False, blender=False), lambda _: None)
+            self.assertEqual(report["frames"], 32)
+            # Stop a retry before export. The next edit still gets the normal count.
+            stopped = job/"stopped"
+            stopped.mkdir()
+            steps = []
+
+            def stop(step):
+                if step == "reading clip 1":
+                    steps.append(step)
+                    if len(steps) == 2:
+                        raise InterruptedError
+
+            with self.assertRaises(InterruptedError):
+                compose.compose(stopped, dict(clips=[clip], expectedFrames=245, unreal=False), stop)
+            self.assertFalse((stopped/"motion.npz").exists())
+            self.assertEqual(compose.compose(stopped, dict(clips=[clip], unreal=False, blender=False), lambda _: None)["frames"], 241)
 
     def test_speed(self):
         import compose
@@ -219,6 +308,8 @@ class MotionMath(unittest.TestCase):
 
     def test_exact_speed_bytes(self):
         import compose
+        from compose_objects import window
+        from motion_carry import shown
         p = np.arange(183, dtype=float).reshape(61, 3)*.017
         r = Rotation.from_rotvec(p).as_matrix()[:, None]
         t = np.arange(51)*(30*1.2)/30
@@ -228,6 +319,9 @@ class MotionMath(unittest.TestCase):
         before = compose.mix(r[i], r[j], w[:, None]), p[i]+(p[j]-p[i])*w
         for a, b in zip(before, compose.resample(r, p, 30, 1.2)):
             self.assertEqual(a.tobytes(), b.tobytes())
+        clip = dict(sourceFps=30, speed=1.2, startFrame=0, endFrame=61, frames=51)
+        np.testing.assert_array_equal(window(0, [clip], [], 51, None)[1], np.arange(51)*1.2)
+        np.testing.assert_array_equal(shown(0, [clip], [], 51)[1], np.arange(51)*30*1.2/30)
 
     def test_hinge_side(self):
         import motion_fit
@@ -240,6 +334,9 @@ class MotionMath(unittest.TestCase):
             rows = motion_drive.expand(mirrored["objects"], [], [], 5)["objects"]
             r, _ = object_tracks(rows, 5)["door"]
             np.testing.assert_allclose(r[0, :, 2], [-1, 0, 0], atol=1e-12)
+        keyed = dict(name="door", keys=[dict(frame=0, degrees=90)])
+        moved = motion_fit.moved(dict(poses=[dict(frame=0)], objects=[keyed]), [2, 0, 1], 0)
+        np.testing.assert_array_equal(object_tracks(moved["objects"], 5)["door"][1][0], [2, 0, 1])
 
     def test_slider_axis(self):
         import motion_fit

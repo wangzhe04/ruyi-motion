@@ -236,7 +236,7 @@ def joined(file, n):
         if not origin or "repeat" in clip or not (origin.performer or origin.operation == "motion_keyframe"):
             continue
         ground = origin.performer.get("groundMetres", ground) if origin.performer else origin.args.get("groundMetres", ground)
-        pace = clip.get("sourceFps", FPS)*clip.get("speed", 1)/FPS
+        pace = clip.get("sourceStep", clip.get("sourceFps", FPS)*clip.get("speed", 1)/FPS)
         there = lambda frame: first+round((frame-clip.get("startFrame", 0))/pace)  # noqa: B023,E731
         poses += [dict({k: row[k] for k in ("name", "support", "move") if k in row}, frame=there(row["frame"])) for row in origin.args.get("poses", ())
                   if start <= there(row["frame"]) < end]
