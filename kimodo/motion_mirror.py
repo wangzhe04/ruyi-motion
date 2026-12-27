@@ -88,7 +88,8 @@ def thing(row):
         if key in row:
             row[key] = flip(row[key])
     if "axis" in row or any("degrees" in key for key in row.get("keys", ())) or "drive" in row:
-        x, y, z = row.get("axis", (0., 1., 0.))
+        from motion_drive import axis_of
+        x, y, z = axis_of(row)
         # A turn the same number of degrees about this axis is the turn seen in the mirror.
         row["axis"] = [-x+0., y, z] if slides else [x, -y+0., -z+0.]
     for key in row.get("keys", ()):

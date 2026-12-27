@@ -48,7 +48,10 @@ def shown(i, edits, seams, total, when=None):
     stop = seams[i]["startFrame"]+seams[i]["frames"] if i < len(seams) else total
     t, clip = np.arange(start, stop), edits[i]
     length = clip["endFrame"]-clip["startFrame"]-1
-    s = np.minimum((t-start)*clip["sourceFps"]*clip.get("speed", 1)/FPS, length*clip.get("repeat", 1))
+    if "sourceStep" in clip:
+        s = np.linspace(0., length*clip.get("repeat", 1), clip["frames"])[t-start]
+    else:
+        s = np.minimum((t-start)*clip["sourceFps"]*clip.get("speed", 1)/FPS, length*clip.get("repeat", 1))
     s = clip["startFrame"]+(s % length if "repeat" in clip else s)
     if when is not None and i == 0:
         s = np.asarray(when, float)[t]
@@ -90,9 +93,9 @@ def faces(edits, seams, total, notes, when=None, blend=None):
     return {name: np.clip(track, 0., 1.) for name, track in sorted(out.items())} or None
 
 
-def parts(edits, notes):
+def parts(edits, notes, size=None):
     """The loose parts of all clips together, each name once: (rows, characterScale, groundMetres) or None."""
-    rows, size, ground = [], None, 0.
+    rows, ground = [], 0.
     for i, clip in enumerate(edits):
         try:
             found = parts_of(clip["source"])
@@ -102,7 +105,7 @@ def parts(edits, notes):
         if not found:
             continue
         if size is not None and found[1] != size:
-            notes.append(f"The loose parts of clip {i+1} were left out: characterScale {found[1]:g} differs from {size:g} of the first clip that has some.")
+            notes.append(f"Skipped loose parts from clip {i+1}. Match characterScale to {size:g}. 第 {i+1} 段的附属物未合入。请将角色比例统一为 {size:g}。")
             continue
         _, size, ground = found
         for row in found[0]:
@@ -117,7 +120,7 @@ def parts(edits, notes):
     return (rows, size, ground) if rows else None
 
 
-def along(job, edits, seams, values, sk, notes, *, when=None, blend=None, away=None, face=True, chains=True):
+def along(job, edits, seams, values, sk, notes, *, when=None, blend=None, away=None, face=True, chains=True, size=None):
     """Write face.json and chains.json beside the new take. Returns what belongs into its report.
 
     away is the way in metres that a loop on the spot leaves out, first frame to last: hair and capes hang in the wind of the walk all the same.
@@ -135,7 +138,7 @@ def along(job, edits, seams, values, sk, notes, *, when=None, blend=None, away=N
     if channels:
         document, found["face"] = motion_face.document(channels, total)
         save(job / "face.json", document)
-    made = parts(edits, notes) if chains else None
+    made = parts(edits, notes, size) if chains else None
     if made:
         rows, size, ground = made
         tracks = replay(values, sk)

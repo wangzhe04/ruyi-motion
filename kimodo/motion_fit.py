@@ -212,31 +212,8 @@ def _mirrored_kit(spec):
 
 
 def _mirrored_thing(row, own):
-    row = copy.deepcopy(row)
-    if own:
-        return row                                 # its kit is mirrored, and with it the way that it opens
-    for key in ("origin", "points"):
-        if key in row:
-            row[key] = _flip(row[key])
-    if "axis" in row or any("degrees" in key for key in row.get("keys", ())):
-        x, y, z = row.get("axis", (0., 1., 0.))
-        slides = (row.get("mechanism") or {}).get("kind") == "slider"
-        row["axis"] = [-x+0., y, z] if slides else [x, -y+0., -z+0.]
-    for key in row.get("keys", ()):
-        if "position" in key:
-            key["position"] = _flip(key["position"])
-    for hold in row.get("held", ()):
-        hold["joint"] = _other(hold["joint"])
-    for flight in row.get("flights", ()):
-        for key in ("to", "velocity"):
-            if key in flight:
-                flight[key] = _flip(flight[key])
-        if "spinDegreesPerSecond" in flight:
-            x, y, z = flight.get("spinAxis", (1., 0., 0.))
-            flight["spinAxis"] = [x, -y+0., -z+0.]
-    if "path" in (row.get("mechanism") or {}):
-        row["mechanism"]["path"] = [_flip(p) for p in row["mechanism"]["path"]]
-    return row
+    from motion_mirror import thing
+    return copy.deepcopy(row) if own else thing(row)
 
 
 def _mirrored_solid(row):
@@ -280,7 +257,9 @@ def moved(args, position, yaw):
             # Who stands at the origin and looks ahead without a word has to be told now.
             body = row.setdefault("pelvis", {})
             if "anchor" not in body:
-                body.setdefault("position", [0., 1., 0.])
+                if "position" not in body:
+                    from motion_keys_solve import initial_height
+                    body["position"] = [0., initial_height(args, args.get("groundMetres", 0.)), 0.]
                 body.setdefault("yawDegrees", 0.)
         for key in (*LIMBS, "pelvis"):
             part = row.get(key)
@@ -313,7 +292,11 @@ def moved(args, position, yaw):
 
 def _moved_thing(row, place, way):
     row = copy.deepcopy(row)
-    if "origin" in row or "keys" not in row and "held" not in row:
+    if (row.get("mechanism") or {}).get("kind") == "slider" and "path" not in row["mechanism"] and "axis" not in row:
+        from motion_drive import axis_of
+        row["axis"] = axis_of(row)
+    first = min((h["startFrame"] for h in row.get("held", ())), default=math.inf)
+    if "origin" in row or not any("position" in k and k["frame"] <= first for k in row.get("keys", ())):
         row["origin"] = place(row.get("origin", [0., 0., 0.]))
     for key in ("axis", "points"):
         if key in row:

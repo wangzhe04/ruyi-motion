@@ -71,4 +71,6 @@ def waits(args, side, other):
 def home_of(row):
     """Where an object stands at 0 degrees in its first place, the frame in which its boxes are written."""
     import numpy as np
-    return np.array(next((key["position"] for key in row.get("keys", ()) if "position" in key), row.get("origin", (0., 0., 0.))), float)
+    first = min((e["startFrame"] for e in (*row.get("held", ()), *row.get("flights", ()))), default=float("inf"))
+    return np.array(next((key["position"] for key in row.get("keys", ()) if "position" in key and key["frame"] <= first),
+                         row.get("origin", (0., 0., 0.))), float)

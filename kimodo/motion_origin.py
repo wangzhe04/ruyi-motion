@@ -53,12 +53,18 @@ class Origin:
             objects = self.args.get("objects", objects)
             known = {(box["name"], box.get("object")) for box in self.args.get("obstacles", ())}
             obstacles = [*self.args.get("obstacles", ()), *(box for box in obstacles if (box["name"], box.get("object")) not in known)]
-        return objects, obstacles, self.args.get("characterScale", saved.get("characterScale", 1.))
+        size = self.scale() if not saved and self.operation in OWN else self.args.get("characterScale", saved.get("characterScale", 1.))
+        return objects, obstacles, size
 
     def left_behind(self):
         """Things of a scene that only its other performers have in their hands."""
         mine = {row["name"] for row in self.things()[0]}
         return [row["name"] for row in self.performer["objects"] if row["name"] not in mine] if self.performer else []
+
+    def scale(self):
+        """Size of this body even when no objects travelled with it."""
+        from motion_take import scale_of
+        return scale_of(self.me if self.performer else self.args, self.folder/"objects.json")
 
     def surrounded(self):
         """Is there anything around this motion that goes along with it?"""
