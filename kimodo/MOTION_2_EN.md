@@ -1191,6 +1191,8 @@ After viewing the pictures named by `result.look`, write notes and refit on top 
 - The report does not judge whether it looks alike. `follow_review` in the receipt is always `not_verified`; a person or an Agent must view the finished result and the original video side by side.
 - Depth for a single shot can only be estimated. The focal length and elevation angle can be solved even when not given, but the front-to-back error for hands and feet will be several times larger. `motion_follow` is not suited to shots in which the camera tracks, dollies or zooms, unless `cameraPath` gives its way, or to pictures with several people.
 
+The reader has two pose models: `full` of the package, and `heavy`, a larger file beside it that is used without a word when it is there. The readings file records which one read the film (`model`); `film` in `follow.json` and `rlink.film` in the receipt say it as `readerModel`. Readings made before do not say, and then the field is absent rather than guessed.
+
 ## Control hands and feet with world-space targets
 
 Adding `targets` to `motion_compose` adjusts the left and right wrists and ankles on one output motion at the same time. The example uses Y-up world coordinates in meters, and frame numbers are the 30 fps main-motion frame numbers after trimming, resampling and joining.

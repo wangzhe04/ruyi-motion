@@ -1191,6 +1191,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - 报告不评判像不像。回执里的 `follow_review` 一直是 `not_verified`，要由人或 Agent 把成片与原视频并排看过。
 - 单个镜头的深度只能估计。焦距和仰角不给也能求，手脚的前后误差会大几倍。镜头跟拍、推拉的画面不适用，除非用 `cameraPath` 给出镜头的路线；多人画面不适用。
 
+读取器有两个姿态模型：安装包里的 `full`，和旁边放了更大的文件时悄悄改用的 `heavy`。读数文件记下用的是哪一个（`model`），`follow.json` 的 `film` 和回执的 `rlink.film` 里是 `readerModel`。以前读的读数没有记，就不写这个字段，不猜。
+
 ## 用世界空间目标控制手脚
 
 给 `motion_compose` 添加 `targets` 可在一个输出动作上同时调整左右手腕和脚踝。例子使用 Y 向上的世界坐标，单位米，帧号是剪辑、重采样和拼接之后的 30 fps 主动作帧号。

@@ -57,7 +57,7 @@ PLAIN = frozenset("""accents activity angles artifacts asset assetSha256 alias b
     start startFrame endFrame step steps strength support surface take target targetRevision targetRig tracks travel unreal variant verdict verifyOnlyId view viewOnly weight words
     ueRoot exportReadback sourceAssets resource passes rig sourceFps frameCount options comparison fitted effort takeStart notes meets number sceneSummary spaceSummary promptIndex
     sheets sheetFrames closeups tags sideCorrections facingEvidence framing pathInset silhouetteTarget silhouetteIoU lowConfidenceFraction worstFrames
-    silhouetteTrials focusFrame initialKeys finalKeys beforePx afterPx width height""".split())
+    silhouetteTrials focusFrame initialKeys finalKeys beforePx afterPx width height readerModel""".split())
 # They hold the usual words and mean no fault of this job: tries that were thrown away, numbers that nobody gave a limit.
 QUIET = frozenset(("metrics", "profile", "ranking", "promptBatch", "compute", "timing", "counts", "scores", "scoresV2", "rules", "before", "after", "trial", "proposed", "delivered"))
 # The same words in a sentence.
