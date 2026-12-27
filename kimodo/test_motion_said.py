@@ -19,7 +19,7 @@ SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_as
 NOT_SAID = dict(
     engine="hands on what motion_quality says", motion_asset_ue="hands on what motion_child says", motion_editor="hands on what motion_child says", motion_phases="hands on what motion_craft says",
     motion_glb="writes the notes of the file, which are no warnings", motion_take="writes the notes of view.json", motion_view="writes the notes of view.json", motion_craft="its notes have a kind",
-    motion_interaction="its findings have a kind", motion_follow="its places have a kind",
+    motion_interaction="its findings have a kind", motion_follow="its places have a kind", motion_follow_room="its camera warnings become look rows with a kind",
     motion_biomechanics="its rows have a metric", motion_fit="says what a kit does instead, a row of its own", motion_fit_solve="hands on the warnings of its takes", motion_hyperlink="hands on what motion_keys says",
     motion_follow_solve="reads the notes of the request")
 # Texts in functions of SAID_IN that are no warning: pieces of a sentence, and what a tool or a picture says. Beginnings, and each has to be needed.
