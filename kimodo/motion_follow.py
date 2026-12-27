@@ -93,6 +93,8 @@ PROPERTIES = dict(
                                       "form, a list with one row per frame: {frame, eye [x, y, z], look [x, y, z], roll, fov}. 30 rows per second counted like the readings, metres, Y up, "
                                       "floor at 0, fov in degrees from the top to the bottom of the picture that was read, roll as in cameras. After a crop look goes through the middle of the part that was read, "
                                       "and fov is that of the part. A shot with a path keeps its place in that world, so a second person of the film with the lens.json of the first one stands in the same room."),
+    samePersonAs=dict(type="string", pattern="^[a-f0-9]{32}$", description="Only with cameraPath: the id of a job in that room that copied this same person from other readings. Without it a "
+                      "second copy of a person is refused, because a reader easily takes the wrong one of two people"),
     proportions=dict(type="object", additionalProperties=False, properties={
         **{k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},
         "whole": _number(.4, 1.5, "Only with cameraPath: how many times as large as the first person of the room this one is. Left out, it is found where the feet stand on the floor")},
@@ -150,6 +152,7 @@ def validate(args, frames=None):
     _require(len(rows) == len(set(rows)), "cameras: two rows for the same shot")
     _require("whole" not in args.get("proportions", ()) or "cameraPath" in args, "proportions.whole says how many times as large as the first person of a room this one is, and there is no room without cameraPath. "
              "Leave it out, or give cameraPath, the lens.json of the motion_follow of the first person")
+    _require("samePersonAs" not in args or "cameraPath" in args, "samePersonAs names an earlier copy of this person in a room, and there is no room without cameraPath. Leave it out, or give cameraPath")
 
 
 # ---- the readings file ------------------------------------------------------------------------------------------------
@@ -438,9 +441,9 @@ def seen_from(name, readings, digest):
             "middle of that part, and fov from its top to its bottom. With the path of the whole picture the person stands in a wrong place. ".format(*size, *readings["corner"]), None)
 
 
-def shared_room(readings, paths):
-    """What a person has to know about shots whose camera came from the copy of somebody else. paths: of the shots that are fitted now, if it is known which part of the
-    picture they mean."""
+def shared_room(readings, paths, people):
+    """What a person has to know about shots whose camera came from another copy. paths: of the shots that are fitted now, if it is known which part of the
+    picture they mean. people: whether somebody else is in the room."""
     import numpy as np
     if not paths or not readings["picture"]:
         return ""
@@ -448,7 +451,7 @@ def shared_room(readings, paths):
     return ("The camera of cameraPath was made for another part of the picture than the one that was read here. That is taken into account: the person stands in the room of that camera. lens.json is "
             "that camera too, so it shows the part of the picture that it was made for, and not the one that was read here. " if any(path.shape[1] > 8 for path in paths) else "") + (
             f"The middle of the picture that cameraPath was made for lies {aside:.0f} pixels beside that of the whole picture, so the distance between two people comes out somewhat wrong. For the right "
-            "distance, copy the first person without crop. " if aside > .05*max(readings["picture"]) else "")
+            "distance, copy the first person without crop. " if people and aside > .05*max(readings["picture"]) else "")
 
 
 def about(notes, start, end):
@@ -514,7 +517,7 @@ def _facts(count):
                 starts=rows(4, start=_enum(*STARTS), cost=cost, slidesCm=cost, deepestCrossingCm=cost, chosen=yes),
                 doubts=rows(most, limb=limb, startFrame=frame, endFrame=frame, here=deep, there=deep),
                 moves=rows(most, limb=limb, startFrame=frame, endFrame=frame, frame=frame, kept=yes, part=_number(0, 1, kind="integer"), peak=deep, between=deep),
-                size=PROPERTIES["proportions"]["properties"]["whole"], placedBy=_enum("floor", "size", "given"), moved=dict(deep, items=_number(-500, 500)))
+                size=PROPERTIES["proportions"]["properties"]["whole"], placedBy=_enum("floor", "size", "given"), moved=dict(deep, items=_number(-500, 500)), beside=_number(0, 500))
     facts["required"] = ["effort"]
     camera = PROPERTIES["cameras"]["items"]
     camera = dict(camera, properties={key: value for key, value in camera["properties"].items() if key != "shot"})
@@ -711,15 +714,17 @@ def joined(answers, shots):
     was given stays where it is: its path says where in the world that is."""
     import math
     import numpy as np
+    import motion_follow_room as near
     turned, places, lens = [], [], []
     for number in sorted(answers):
         answer = answers[number]
         r, p = joint_turns(answer)
         if answer.path is not None:
-            aside = answer.facts.get("moved", (0., 0.))          # Whoever is larger or smaller than the engine's body, see motion_follow_room.
+            aside, high = answer.facts.get("moved", (0., 0.)), near.hanging(answer)      # Whoever is larger or smaller than the engine's body.
             lens += [dict(frame=len(lens)+k, eye=row[:3].tolist(), look=row[3:6].tolist(), roll=float(row[6]), fov=float(row[7])) for k, row in enumerate(answer.path)]
             turned.append(r)
-            places.append(p+[aside[0], 0., aside[1]] if any(aside) else p)
+            p = p+[aside[0], 0., aside[1]] if any(aside) else p
+            places.append(p if high is None else p+high[:, None]*[0., 1., 0.])
             continue
         spin, shift = np.eye(3), np.zeros(3)
         if turned:
@@ -1273,7 +1278,7 @@ def examine(shot, answer, skin):
         parts = {k: round(float(v), 1) for k, v in fit.terms(fit.p, fit.root, fit.q, fit.camera, fit.size)[0].items()}
     slid, deep = solver.faults(fit)
     off = fit.miss()[shot.there, 11:33]
-    facts = {key: value for key, value in answer.facts.items() if key not in ("roll", "size", "placedBy", "moved")}
+    facts = {key: value for key, value in answer.facts.items() if key not in ("roll", "size", "placedBy", "moved", "beside")}
     moves = move_rows(shot, facts.pop("moves", ()))
     flips = [row for row in flip_rows(fit) if not any(
         move["limb"] == row["limb"] and move["startFrame"] <= row["frame"] <= move["endFrame"] for move in moves)]
@@ -1346,7 +1351,7 @@ def follow(job, args, progress):
         _require(row["shot"] not in paths if "shot" in row else without, f"cameraPath gives the whole camera of {'shot '+str(row['shot']) if 'shot' in row else 'every shot'}, and "
                  "cameras gives values for it too. Leave one of them out")
     # Somebody else of the film may be in this room already. With a sentence in part nobody knows which part of the picture the path means.
-    room = near.Room(args["cameraPath"] if not part else "", readings, digest, paths, args.get("proportions", {}).get("whole")) if paths else None
+    room = near.Room(args["cameraPath"] if not part else "", readings, digest, paths, args.get("proportions", {}).get("whole"), args.get("samePersonAs")) if paths else None
     readings = room.readings if room else readings
     asked = {k: asked_for(args, k, shot, paths.get(k)) for k, shot in enumerate(edges)}
     # A draft does not stand for the final answer that is asked for now.
@@ -1433,7 +1438,7 @@ def follow(job, args, progress):
                 metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=shown, lookCount=len(look)+len(newer), **extra,
                 note=(short+" " if short else "")+(f"The shots {forgotten} had a camera path in previous, and this request has no cameraPath: they were fitted anew with one camera that stands. If "
                       "that was not meant, send the request again with previous as it was and with cameraPath. " if forgotten else "")
-                + part+near.sentence(films)+shared_room(readings, [] if part else [paths[k] for k in todo if k in paths])+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
+                + part+near.sentence(films)+shared_room(readings, [] if part else [paths[k] for k in todo if k in paths], bool(room and room.people))+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
                       "drafts. Name them in shots, or leave shots out. " if left_over else "")
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "

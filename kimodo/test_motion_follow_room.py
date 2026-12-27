@@ -21,7 +21,7 @@ import motion_follow_room as near
 import motion_follow_solve as solver
 import motion_hyperlink as link
 import plugin
-from test_motion_follow import SIZE, Film, authored, going, hop, lens, rows_of, seen_by, step
+from test_motion_follow import NAMES, SIZE, Film, authored, going, hop, lens, rows_of, seen_by, step
 
 WHOLE = 1280, 854                             # the picture of the film. The made-up films are 480 wide and stand in its middle
 FOCAL = 900.
@@ -52,6 +52,20 @@ def walk(frames=40, stride=.35):
             contacts.append(dict(joint=("right", "left")[i % 2]+"-foot", startFrame=8*(i-1), endFrame=8*i+1))
         poses.append(dict(frame=8*i, pelvis=dict(position=[0, .92, at(i)]), leftFoot=dict(position=[.1, 0, feet["left"]]), rightFoot=dict(position=[-.1, 0, feet["right"]])))
     return authored(frames, poses, contacts=contacts)
+
+
+def leap(rises, tuck=0.):
+    """Stands, and is off the floor by so many metres in some frames, with the feet drawn up by tuck metres in the middle of it."""
+    r, p = authored(len(rises), [dict(frame=k, pelvis=dict(position=[0, .92+up, 0]), **{side+"Foot": dict(position=[x, up+tuck*(up > .05), 0]) for side, x in (("left", .1), ("right", -.1))}) for k, up in enumerate(rises)])
+    return r, p
+
+
+def flight(frames, t, height=None):
+    """A jump that lasts so many frames in the middle of a shot, as high as it has to be. With height somebody lifts the person to that and holds it there."""
+    rises, first = np.zeros(frames), (frames-t)//2
+    x = np.arange(1, t)/t
+    rises[first+1:first+t] = 9.81*(t/30)**2/2*x*(1-x) if height is None else height*np.clip(np.minimum(x, 1-x)*t/4, 0, 1)
+    return rises
 
 
 def filmed(motion, path, size=1., seed=5, noise=1.5, outline=False):
@@ -92,14 +106,14 @@ class Studio:
         film.save(self.home/name, points=points.astype(np.float32), cuts=np.array(cuts, int), size=np.array([w, h]), picture=np.array(WHOLE), crop=np.array([x, y, w, h]), **more)
         return name
 
-    def known(self, film, path, readings, places, cuts=(), camera=None):
+    def known(self, film, path, readings, places, cuts=(), camera=None, **more):
         """The job of somebody who was copied before. camera: the cameraPath of that job, if it had one."""
         self.number += 1
         name = f"{self.number:032x}"
         folder, edges = f"jobs/{name}", [0, *cuts, len(path)]
         with np.load(self.home/readings) as data:
             x, y, w, h = data["crop"]
-        self.write(f"{folder}/request.json", dict(name="motion_follow", args=dict(source=readings, **({} if camera is None else dict(cameraPath=camera)))))
+        self.write(f"{folder}/request.json", dict(name="motion_follow", args=dict(source=readings, **more, **({} if camera is None else dict(cameraPath=camera)))))
         self.write(f"{folder}/lens.json", rows_of(path))
         self.write(f"{folder}/follow.json", dict(schema=follow.SCHEMA_ID, film={}, shots=[dict(startFrame=a, endFrame=b, takeStart=a) for a, b in zip(edges, edges[1:])]))
         np.savez(self.home/folder/"motion.npz", root_positions=places)
@@ -108,13 +122,13 @@ class Studio:
                  views=np.tile([x+w/2, y+h/2, h], (len(edges)-1, 1)), frames=film.frames, marks=marks)
         return name
 
-    def room(self, readings, job, whole=None):
+    def room(self, readings, job, whole=None, same=None):
         """What the worker finds out about these readings before it fits anything."""
         path = self.home/readings
         data, digest, name = follow.load(path), link.sha256(path), f"jobs/{job}/lens.json"
         part, views = follow.seen_from(name, data, digest)
         assert not part
-        return near.Room(name, data, digest, follow.given_path(name, data["shots"], views)[0], whole)
+        return near.Room(name, data, digest, follow.given_path(name, data["shots"], views)[0], whole, same)
 
 
 class RoomCase(unittest.TestCase):
@@ -195,6 +209,32 @@ class SizeTests(RoomCase):
         room = self.room(turned(hop(), 0, (1.89, 0, 0)))
         self.assertGreater(float(np.nanmax(room.seen[0].high)), .12)
         self.assertEqual(room.seen[0].off, [])
+
+    def test_a_lift_is_none_the_less_one_if_it_is_short(self):
+        """Nobody jumps 0.8 m high in two thirds of a second. Before, everything shorter than 0.8 s was a jump."""
+        for t, height, size in ((20, .8, 1.), (14, .6, 1.), (20, .8, .8)):
+            room = self.room(turned(leap(flight(44, t, height)), 0, (1.89, 0, 0)), size)
+            with self.subTest(t, height=height, size=size):
+                (a, b), = room.seen[0].off
+                self.assertTrue(abs(a-(44-t)//2) <= 3 and abs(b-(44+t)//2) <= 3, (a, b))
+                self.assertEqual(room.by[0], "floor")
+                np.testing.assert_allclose(room.seen[0].lifted[a+4:b-3], (.92-.08)*size+height*size, atol=.1)
+
+    def test_a_jump_is_none_even_if_it_is_a_good_one(self):
+        """As high as the time in the air says, with straight legs or with the knees drawn up."""
+        for t in (14, 18, 22):
+            for tuck in (0., .3):
+                for size in (1., .8):
+                    r, p = leap(flight(44, t), tuck)
+                    room = self.room(turned((r, p), 0, (1.89, 0, 0)), size)
+                    with self.subTest(t, tuck=tuck, size=size):
+                        self.assertGreater(float(np.nanmax(room.seen[0].high)), .12)
+                        self.assertEqual(room.seen[0].off, [])
+
+    def test_a_small_child_is_named_and_not_called_somebody_without_feet(self):
+        room = self.room(turned(step(self.n), 0, (1.4, 0, 0)), .45)
+        self.assertEqual((room.size[0], room.by[0]), (1., "size"))               # Nobody is made that small without a word.
+        self.assertAlmostEqual(room.feet[0], .45, delta=.02)
 
     def test_without_feet_the_size_of_the_first_person_is_taken(self):
         def cut_off(points):
@@ -359,6 +399,76 @@ class PassingTests(RoomCase):
         self.assertEqual((list(room.seen[0].same), np.flatnonzero(room.seen[0].gone).tolist()), ([one], list(range(30, 40))))
         self.assertEqual([other.job for other in self.studio.room(second, once_more).people], [one])
 
+    def test_a_person_read_anew_is_one_person_if_somebody_says_so(self):
+        """The refusal says how. Whoever comes later finds that person once, and the last copy counts."""
+        path, readings = self.path, self.studio.read(self.first)
+        one = self.studio.known(self.first, path, readings, self.a[1])
+        again = self.studio.read(filmed(self.a, path, seed=8, noise=3.))
+        room = self.studio.room(again, one)
+        with self.assertRaisesRegex(ValueError, rf'If this is meant to be the same person, read anew, say so with samePersonAs="{one}"\.'):
+            room.refuse(0)
+        room = self.studio.room(again, one, same=one)
+        room.refuse(0)
+        self.assertEqual((room.people, room.seen), ([], {}))
+        anew = self.studio.known(filmed(self.a, path, seed=8, noise=3.), path, again, self.a[1], camera=f"jobs/{one}/lens.json", samePersonAs=one)
+        room = self.studio.room(self.studio.read(self.second), anew)
+        self.assertEqual(([other.job for other in room.people], room.first.job), ([anew], one))
+        self.assertEqual(self.studio.room(again, anew).people, [])               # The next round of the new readings.
+        # A job that is no part of the room, and a camera that belongs to nobody.
+        with self.assertRaisesRegex(ValueError, f"samePersonAs names the job {'e'*32}, and cameraPath did not go through it. Copied in this room are {one}. Name the one of them"):
+            self.studio.room(again, one, same="e"*32)
+
+    def test_hips_and_legs_behind_a_desk_are_no_reason_to_refuse(self):
+        """Shoulders and arms are free. The person is placed by the size in the picture, and that is told."""
+        film = filmed(turned(step(self.n), 0, (2.4, 0, 0)), self.path)
+        film.points[..., 23:, 3] = .1
+        film.points[:, ::3, 15, 3] = .1                                          # Now and then a hand is behind it too.
+        room, found, _ = self.look(film)
+        room.refuse(0)
+        self.assertEqual((int(found.half.sum()), int(found.blind.sum()), room.by[0]), (self.n, 0, "size"))
+        film.points[..., 11:15, 3] = .1
+        with self.assertRaisesRegex(ValueError, "half of this person or more is covered in 40 of the 40 pictures"):
+            self.look(film)[0].refuse(0)
+
+
+class HangingTests(unittest.TestCase):
+    """The fit of a person of another size sees a room of another size, and what hangs in the air there has to come down to where it was."""
+
+    def answer(self, p, size, **q):
+        n = len(p)
+        pose = solver.USUAL.repeat(n, 1)
+        for name, value in q.items():
+            pose[:, solver.column(name)] = value
+        return solver.Answer(0, n, dict(size=size), np.zeros((n, 8)), p=np.float32(p), root=np.zeros((n, 3), np.float32), q=pose.numpy(), camera=np.zeros(5), proportions=np.ones(5), contact=np.ones((n, 2, 3)), grip=np.zeros((0, 2, 16)))
+
+    def feet(self, answer):
+        import torch
+        return solver.sole(*solver.pose(*(torch.tensor(getattr(answer, key)) for key in ("p", "root", "q"))))[..., 1].amin((1, 2)).numpy()
+
+    def test_it_hangs_as_high_as_it_was_and_whoever_stands_stays_put(self):
+        ground = -self.feet(self.answer(np.zeros((1, 3)), 1.))[0]
+        up = np.clip((np.arange(60)-20)/12, 0, 1)*1.5
+        for size in (.6, .9, 1.1):
+            answer = self.answer(np.stack([0*up, up+ground, 0*up], 1), size)
+            more = near.hanging(answer)
+            with self.subTest(size):
+                np.testing.assert_array_equal(more[:20], 0)                      # On the floor.
+                np.testing.assert_allclose((up+more)[48:], size*1.5, atol=.012)
+                self.assertGreaterEqual(float((up+more).min()), -1e-6)
+                self.assertLess(float(abs(np.diff(more, 2)).max()), .012)        # No jerk where it is lifted: less than a third of what the weight of a body does in a frame.
+        self.assertIsNone(near.hanging(self.answer(np.stack([0*up, up+ground, 0*up], 1), 1.)))
+        self.assertIsNone(near.hanging(self.answer(np.tile([0, ground, 0], (60, 1)), .7)))
+
+    def test_whose_hands_carry_the_body_does_not_sink(self):
+        """Upside down on the hands: the feet are high up, and nothing hangs."""
+        answer = self.answer(np.tile([0, 1.35, 0], (30, 1)), .8)
+        answer.root[:, 1] = 180.
+        import torch
+        _, xyz = solver.pose(*(torch.tensor(getattr(answer, key)) for key in ("p", "root", "q")))
+        answer.p[:, 1] += .08-float(xyz[..., 1].min())
+        self.assertGreater(float(self.feet(answer).min()), 1.)
+        self.assertIsNone(near.hanging(answer))
+
 
 class WorkerTests(RoomCase):
     """From the request to the files. The solver hands back the start of the fit: the standing body where the picture shows it, with both feet on the floor."""
@@ -397,7 +507,8 @@ class WorkerTests(RoomCase):
                 contact += 1
             return fit, solver.Answer(shot.start, shot.end, {}, shot.path, p=fit.p, root=fit.root, q=fit.q, camera=fit.five(), proportions=np.ones(5), contact=contact, grip=np.zeros((0, 2, 16)))
         job.mkdir()
-        plugin.save(job/"request.json", dict(name="motion_follow", args=dict(dict(source=source, cameraPath=f"jobs/{first or self.first}/lens.json", effort="draft"), **args), expectedSources={}))
+        args = {key: value for key, value in dict(dict(source=source, cameraPath=f"jobs/{first or self.first}/lens.json", effort="draft"), **args).items() if value is not None}
+        plugin.save(job/"request.json", dict(name="motion_follow", args=args, expectedSources={}))
         plugin.save(job/"status.json", dict(id=name, state="running", stage="queued"))
         with patch.object(solver, "solve", solve), redirect_stderr(io.StringIO()):
             engine.work(job)
@@ -405,7 +516,8 @@ class WorkerTests(RoomCase):
         if status["state"] != "done":
             raise ValueError(status.get("error"))
         report = plugin.read(job/"follow.json")
-        return SimpleNamespace(id=name, job=job, asked=asked, note=status["result"]["note"], look=report["look"], result=status["result"], link=status["rlink"], film=status["rlink"]["film"], places=engine.arrays(job/"motion.npz")["root_positions"],
+        Draft202012Validator(json.loads((Path(__file__).parents[1]/"docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))).validate(status["rlink"])
+        return SimpleNamespace(id=name, source=source, job=job, asked=asked, note=status["result"]["note"], look=report["look"], result=status["result"], link=status["rlink"], film=status["rlink"]["film"], places=engine.arrays(job/"motion.npz")["root_positions"],
                                rooms=[row.get("room") for row in report["film"]["shots"]])
 
     def apart(self, done):
@@ -421,7 +533,8 @@ class WorkerTests(RoomCase):
                 np.testing.assert_allclose([row["size"] for row in done.rooms], size, atol=.03*size)
                 self.assertEqual([row["people"][0]["job"] for row in done.rooms], [self.first]*2)
                 np.testing.assert_allclose([row["people"][0]["apartMetres"] for row in done.rooms], 1.89, atol=.05)
-                self.assertRegex(done.note, rf"From pelvis to pelvis along the floor it is 1\.\d\d m in shot 0, 1\.\d\d m in shot 1 to the person of jobs/{self.first}\. ")
+                self.assertRegex(done.note, rf"From pelvis to pelvis along the floor it is 1\.\d\d m in shot 0, 1\.\d\d m in shot 1 to the person of jobs/{self.first}, give or take 0\.0\d m\. ")
+                self.assertTrue(all(.05 < row["people"][0]["unsureMetres"] <= .1 for row in done.rooms))
                 self.assertNotIn("not to be trusted", done.note)
                 self.assertEqual([row for row in done.look if row["kind"] in ("camera", "unseen")], [])
                 # The camera is that of the first person, and the report says how far this one is from it.
@@ -429,7 +542,6 @@ class WorkerTests(RoomCase):
                 self.assertAlmostEqual(done.rooms[0]["awayMetres"], np.hypot(1.89-.945, 4.4), delta=.1)
                 self.assertEqual(done.film["shots"][0]["room"], done.rooms[0])
         self.assertFalse({"size", "placedBy", "moved"} & done.result["shots"][0].keys())
-        Draft202012Validator(json.loads((Path(__file__).parents[1]/"docs/ruyi-hyperlink-v1.schema.json").read_text("utf8"))).validate(done.link)
 
     def test_a_scene_keeps_the_distance(self):
         """What the guide says: both takes as source, and no place."""
@@ -478,6 +590,16 @@ class WorkerTests(RoomCase):
                 self.assertTrue(trusted or re.search(r"did not ask how large the person is, and the feet say (9|10|11) % smaller than the first person\. .* shots=\[0\]", texts[0]), texts)
             self.assertEqual([row.before is None for row in self.run_it(source, previous="inbox/old.npz", shots=[0]).asked], [not trusted])
 
+    def test_whose_own_place_is_doubtful_is_at_no_sure_distance_from_a_third_one(self):
+        def cut_off(points):
+            points[:, :self.cut, 25:, 3] = .05
+        two = self.run_it(self.second((-.9, 0, 0), part=None, change=cut_off))
+        self.assertEqual([row["trusted"] for row in two.rooms], [False, True])
+        three = self.run_it(self.second((.95, 0, 0), part=None), two.id)
+        self.assertEqual([row["trusted"] for row in three.rooms], [False, True])
+        row, = (row for row in three.look if row["kind"] == "camera")
+        self.assertTrue(row["shot"] == 0 and row["text"].startswith(f"The report on the person of jobs/{two.id} does not trust the place"), row["text"])
+
     def test_a_distance_that_only_the_size_tells_is_not_trusted(self):
         def cut_off(points):
             points[:, :, 25:, 3] = .05
@@ -495,6 +617,95 @@ class WorkerTests(RoomCase):
         np.testing.assert_allclose(self.apart(told), 1.89, atol=.07)
         self.assertEqual(told.asked[0].proportions, {})
 
+    def test_the_metres_go_by_the_first_person_and_that_is_said(self):
+        """Both are a tenth smaller than the engine's body. The camera is found around a body of its size, so this room is larger than the real one, and nothing in the film tells."""
+        from motion_skin import body
+        self.assertAlmostEqual(near.TALL, float(np.ptp(body()["points"][:, 1])), delta=.005)
+        path = near.smaller(self.path, .9)                                       # As it is found.
+        film = filmed(self.still, path, seed=3, noise=.5)
+        first = self.studio.known(film, path, self.studio.read(film, cuts=[self.cut]), self.still[1], [self.cut])
+        done = self.run_it(self.studio.read(filmed(turned(self.still, 0, (1.89/.9, 0, 0)), path, noise=.5), cuts=[self.cut]), first)
+        np.testing.assert_allclose(self.apart(done)*.9, 1.89, atol=.05)
+        self.assertRegex(done.note, r"From pelvis to pelvis .* These metres count as if the first person were 1\.76 m tall, like the engine's body: for somebody of 1\.60 m take 0\.91 of them\. ")
+        self.assertEqual([row["firstPersonMetres"] for row in done.rooms], [1.76]*2)
+        # A camera that somebody measured has metres of its own.
+        film = filmed(self.still, self.path, seed=3, noise=.5)
+        first = self.studio.known(film, self.path, self.studio.read(film, cuts=[self.cut]), self.still[1], [self.cut], camera="inbox/path.json")
+        done = self.run_it(self.second(), first)
+        self.assertNotIn("These metres count", done.note)
+        self.assertNotIn("firstPersonMetres", done.rooms[0])
+
+    def test_frames_without_one_of_the_two_are_not_counted(self):
+        """The first person walks out of the picture, then the second one. Where nobody was read the place is made up."""
+        for gone, told in ((3, 5), (2, 6)):
+            film, places = filmed(self.still, self.path, seed=3, noise=.5), self.still[1].copy()
+            film.points[:, gone:self.cut] = np.nan
+            places[gone:self.cut, 0] -= np.arange(1, self.cut-gone+1)*.2         # The copy went on somewhere.
+            first = self.studio.known(film, self.path, self.studio.read(film, cuts=[self.cut]), places, [self.cut])
+            done = self.run_it(self.second(), first)
+            room, one = done.rooms[0], done.rooms[0]["people"][0]
+            row, = (row for row in done.look if row["kind"] == "unseen")
+            with self.subTest(gone):
+                self.assertEqual(one["madeUpFrames"], [[gone, self.cut]])
+                self.assertRegex(row["text"], rf"^The person of jobs/{first} was not read at the frames {gone} to 7, so the place there is made up\. ")
+                self.assertEqual((room["trusted"], "apartMetres" in one, "fartherMetres" in one), ((True,)*3, (False,)*3)[gone == 2])
+                if gone == 3:
+                    np.testing.assert_allclose(one["apartMetres"], 1.89, atol=.05)
+                    self.assertNotIn("not to be trusted", done.note)
+                else:                                                            # Two frames of eight.
+                    self.assertIn("Only at 2 of the 8 frames of this shot it is known where both people are, so no distance between the two is told.", row["text"])
+                    self.assertNotIn("m in shot 0", done.note)
+                    self.assertIn("The distances in the shots [0] are not to be trusted", done.note)
+                self.assertNotIn("madeUpFrames", done.rooms[1]["people"][0])
+        # And this one: it moves on, and what the copy does without readings is no distance.
+        r, p = turned(self.still, 0, (1.89, 0, 0))
+        p[:self.cut, 0] += np.arange(self.cut)*.1
+        film = filmed((r, p), self.path, noise=.5)
+        film.points[:, 4:self.cut] = np.nan
+        done = self.run_it(self.studio.read(film, cuts=[self.cut]))
+        one = done.rooms[0]["people"][0]
+        self.assertEqual(one["madeUpFrames"], [[4, 8]])
+        np.testing.assert_allclose(one["apartMetres"], [1.89, 2.04, 2.19], atol=.06)
+        # Somebody looked and says where the joints are: then these frames count.
+        marks = film.marks[5]
+        spot = {name: (seen_by(marks[None], self.path[5:6])[0][0, j]+[400, 0]).round(1).tolist() for name, j in (("leftShoulder", 11), ("rightShoulder", 12), ("leftHip", 23), ("rightHip", 24))}
+        told = self.run_it(self.studio.read(film, cuts=[self.cut]), notes=[dict(kind="points", frame=5, points=spot)])
+        self.assertEqual(told.rooms[0]["people"][0]["madeUpFrames"], [[4, 5], [6, 8]])
+
+    def other_room(self, degrees=40.):
+        """The first person copied anew: the same film, but in the second shot the camera came out turned round that person."""
+        spin = lambda p: turned((self.still[0][:1], p), degrees)[1]  # noqa: E731
+        path, places = self.path.copy(), self.still[1].copy()
+        path[self.cut:, :3], path[self.cut:, 3:6], places[self.cut:] = map(spin, (path[self.cut:, :3], path[self.cut:, 3:6], places[self.cut:]))
+        return self.studio.known(filmed(self.still, self.path, seed=3, noise=.5, outline=True), path, self.readings, places, [self.cut])
+
+    def test_a_shot_of_an_earlier_camera_stands_in_another_room(self):
+        """The first person was copied again, and only one shot of the second one is fitted anew. The other stood 0.7 m aside in the new room, and was trusted."""
+        source, again = self.second(), self.other_room()
+        one = self.run_it(source)
+        two = self.run_it(source, again, previous=f"jobs/{one.id}/solution.npz", shots=[0])
+        self.assertEqual([row.shot.number for row in two.asked], [0])
+        self.assertEqual([(row["trusted"], "apartMetres" in row["people"][0], "fartherMetres" in row["people"][0]) for row in two.rooms], [(True,)*3, (False,)*3])
+        self.assertAlmostEqual(two.rooms[1]["awayMetres"], one.rooms[1]["awayMetres"], delta=.02)          # From the camera of its own room.
+        row, = (row for row in two.look if row["kind"] == "camera")
+        self.assertRegex(row["text"], r"does not stand in the room of this cameraPath, but in that of an earlier one\. .* no distance is told\. Fit it again: name it in shots, shots=\[1\]")
+        self.assertNotIn("in shot 1 ", two.note)
+        # A third person who comes in through that job stands in the old room of the second shot, and so does the second person, but not the first.
+        three = self.run_it(self.second((-.9, 0, 0), part=None), two.id)
+        self.assertEqual([[("apartMetres" in one) for one in row["people"]] for row in three.rooms], [[True, True], [True, False]])
+        for row, off in zip(three.rooms, (.06, .15)):                            # In the old room nobody knows how large the first person comes out, so only the size in the picture is left.
+            self.assertAlmostEqual(row["people"][0]["apartMetres"][1], 1.89+.9, delta=off)
+        self.assertTrue(any(re.search(rf"The person of jobs/{again} does not stand in the room of this cameraPath in this shot", row["text"]) for row in three.look))
+        self.assertEqual([row["trusted"] for row in three.rooms], [True, False])
+        # All of it anew is right.
+        all_of_it = self.run_it(source, again, previous=f"jobs/{one.id}/solution.npz")
+        np.testing.assert_allclose([row["people"][0]["apartMetres"] for row in all_of_it.rooms], 1.89, atol=.05)
+        # The same if the earlier answer had a camera of its own and no path at all.
+        alone = self.run_it(source, cameraPath=None)
+        mixed = self.run_it(source, previous=f"jobs/{alone.id}/solution.npz", shots=[0])
+        self.assertEqual([row["trusted"] for row in mixed.rooms], [True, False])
+        self.assertTrue(any("but where its own camera saw it" in row["text"] for row in mixed.look))
+
     def test_somebody_on_a_step_is_asked_about(self):
         done = self.run_it(self.second((1.89, .16, 0)))
         row = next(row for row in done.look if row["kind"] == "camera")
@@ -502,7 +713,53 @@ class WorkerTests(RoomCase):
         self.assertFalse(done.rooms[0]["trusted"])
         higher = self.run_it(self.second((1.89, .16, 0)), proportions=dict(whole=1))
         np.testing.assert_allclose(self.apart(higher), 1.89, atol=.07)
-        self.assertEqual(([row for row in higher.look if row["kind"] == "camera"], higher.rooms[0]["trusted"]), ([], True))      # Somebody has looked.
+        # Somebody has looked, so the distance counts. That the feet are in the air is told all the same.
+        self.assertEqual([row["trusted"] for row in higher.rooms], [True, True])
+        self.assertTrue(all(re.search(r"about 0\.[12] m above the floor of this room at the frames \d+ to \d+, and no jump explains that\. .* The place comes from the size that was given", row["text"])
+                            for row in higher.look if row["kind"] == "camera"))
+        self.assertEqual([row["offFloorFrames"] for row in higher.rooms], [[[0, 8]], [[8, 16]]])
+
+    def test_a_child_on_the_arms_hangs_where_it_was(self):
+        """0.6 times as large, the feet 0.9 m above the floor. The size is needed for the place, and with it the feet hung at 1.5 m and nothing was told."""
+        r, p = turned(self.still, 0, (.35, 0, 0))
+        film = filmed((r, p), self.path, .6, noise=.5)
+        film.points[..., :2] += seen_by(film.marks+[0, .9, 0], self.path)[0]-seen_by(film.marks, self.path)[0]
+        done = self.run_it(self.studio.read(film, cuts=[self.cut]), proportions=dict(whole=.6))
+        feet = engine.arrays(done.job/"motion.npz")["posed_joints"][:, [NAMES.index(name) for name in ("LeftToeBase", "RightToeBase")], 1]
+        np.testing.assert_allclose(feet, .92, atol=.05)
+        np.testing.assert_allclose(self.apart(done), .35, atol=.06)
+        self.assertEqual([(row["trusted"], row["offFloorFrames"]) for row in done.rooms], [(True, [[0, 8]]), (True, [[8, 16]])])
+        texts = [row["text"] for row in done.look if row["kind"] == "camera"]
+        self.assertEqual(len(texts), 2)
+        self.assertRegex(texts[0], rf"about 0\.9 m above the floor .*somebody carries this person.* The one of jobs/{self.first} is 0\.[34] m beside\. The feet of the take are as high as in the film, and its hips 0\.4 m higher")
+        # The next round and a scene get the same place.
+        again = self.run_it(done.source, previous=f"jobs/{done.id}/solution.npz", proportions=dict(whole=.6))
+        self.assertEqual(again.asked, [])
+        np.testing.assert_array_equal(again.places, done.places)
+
+    def test_a_size_that_is_not_believed_is_named(self):
+        done = self.run_it(self.second((1.4, 0, 0), .45, part=None))
+        text = next(row["text"] for row in done.look if row["kind"] == "camera")
+        self.assertRegex(text, r"not sure in this shot: by the feet this person would be 0\.4\d times as large as the first person, and nobody is taken for smaller than half without a word\. .* "
+                         r"If that is right, send the request again with proportions=\{\"whole\":0\.4\d\}\.$")
+        self.assertFalse(done.rooms[0]["trusted"])
+        told = self.run_it(done.source, proportions=dict(whole=.45))
+        np.testing.assert_allclose(self.apart(told), 1.4, atol=.05)
+        self.assertEqual(([row for row in told.look if row["kind"] == "camera"], told.rooms[0]["trusted"]), ([], True))
+
+    def test_feet_that_do_not_reach_their_place_are_told(self):
+        """The fit went wrong there, and the feet are given up. That is another reason than none being seen."""
+        real = near.seen_beside
+        with patch.object(near, "seen_beside", lambda *args: (real(*args)[0], np.array([.3, .4]))):
+            done = self.run_it(self.second())
+            given = self.run_it(done.source, proportions=dict(whole=1.))
+        for one, by in ((done, "size"), (given, "given")):
+            texts = [row["text"] for row in one.look if row["kind"] == "camera"]
+            self.assertEqual(([(row["placedBy"], row["trusted"]) for row in one.rooms], len(texts)), ([(by, False)]*2, 2))
+            self.assertRegex(texts[0], "in the copy the feet that stand came to 0.5 m beside the place where they are seen on the floor")
+        # The answer remembers it.
+        again = self.run_it(done.source, previous=f"jobs/{done.id}/solution.npz")
+        self.assertEqual((again.asked, again.rooms), ([], done.rooms))
 
     def test_somebody_who_is_carried_is_placed_by_size_and_told(self):
         done = self.run_it(self.second((.35, .8, 0), part=None))
@@ -551,9 +808,32 @@ class WorkerTests(RoomCase):
         request = self.studio.home/"jobs"/self.first/"request.json"
         kept = request.read_text("utf8")
         self.addCleanup(request.write_text, kept, "utf8")
-        for rows, trusted in (([dict(focalPixels=900, pitch=-2)], [True, True]), ([dict(shot=1, focalPixels=900, pitch=-8)], [False, True]), ([dict(pitch=-2)], [False, False]), ([dict(focalPixels=900)], [False, False])):
+        lens = "copy the first person again with"
+        for rows, asked in (([dict(focalPixels=900, pitch=-2)], [0, 0]), ([dict(shot=1, focalPixels=900, pitch=-8)], [1, 0]), ([dict(pitch=-2)], [1, 1]), ([dict(focalPixels=900)], [1, 1])):
             request.write_text(json.dumps(dict(name="motion_follow", args=dict(source=self.readings, cameras=rows))), "utf8")
-            self.assertEqual([row["trusted"] for row in self.run_it(self.second((.6, 0, -1.6))).rooms], trusted, rows)
+            done = self.run_it(self.second((.6, 0, -1.6)))
+            texts = [[row["text"] for row in done.look if row["kind"] == "camera" and row["shot"] == k] for k in (0, 1)]
+            self.assertEqual([len(row) for row in texts], [1, 1], rows)
+            self.assertEqual([lens in row[0] for row in texts], [bool(v) for v in asked], rows)
+        # With the camera known the marks of the reader are left, and a number instead of a promise.
+        request.write_text(json.dumps(dict(name="motion_follow", args=dict(source=self.readings, cameras=[dict(focalPixels=900, pitch=-2)]))), "utf8")
+        done = self.run_it(self.second((.6, 0, -1.6)))
+        text = next(row["text"] for row in done.look if row["kind"] == "camera")
+        self.assertRegex(text, r"stands 1\.\d m farther from the camera than .*, and 6\.\d m from the camera\. .* about 0\.2 m beside it on the floor, .* about 1\.7 m, give or take 0\.2 m\. Nothing in the request makes that better")
+        self.assertEqual((done.rooms[0]["trusted"], round(done.rooms[0]["people"][0]["unsureMetres"], 1)), (False, .2))
+        self.assertRegex(done.note, r"give or take 0\.2\d m\. ")
+
+    def test_a_body_that_leans_to_reach_its_place_is_told(self):
+        """The feet are where they are seen and the size in the picture asks for another place: then the hips are off by what the readings tell. The solver of these tests always stands upright."""
+        for ahead, words in ((.35, "farther from"), (-.35, "nearer to")):
+            done = self.run_it(self.second(change=lambda points: points.__setitem__((..., [27, 28], 6), points[..., [27, 28], 6]+ahead)))
+            text = next((row["text"] for row in done.look if "against its feet" in row["text"]), "")
+            with self.subTest(ahead):
+                self.assertRegex(text, rf"^The hips of the copy are 0\.[34] m {words} the camera, against its feet, than the reader has them")
+                whole = float(re.search(r'proportions=\{"whole":(\d\.\d\d)\}', text)[1])
+                self.assertAlmostEqual(whole/done.rooms[0]["size"]-1, -.066*np.sign(ahead), delta=.02)             # 0.3 m of 4.6.
+                self.assertEqual([row["trusted"] for row in done.rooms], [False, False])
+        self.assertGreater(done.rooms[1]["people"][0]["unsureMetres"], .12)       # The second camera looks along the way between the two by a third.
 
     def test_a_first_person_with_a_camera_from_elsewhere_is_measured_too(self):
         """There the floor is given, and the first person may be of any size: placed by size, the two would not fit together."""
@@ -569,6 +849,12 @@ class WorkerTests(RoomCase):
         again = self.studio.read(filmed(self.still, self.path, seed=9, noise=.5), (380, 0, 500, 854), cuts=[self.cut])
         with self.assertRaisesRegex(ValueError, rf"Shot 0 .* lie on the person of jobs/{self.first} in 8 of the 8 pictures"):
             self.run_it(again)
+        # The same person, read anew, if somebody says so: everything as with a camera that belongs to nobody, and as the engine 2.3.2 did it.
+        self.studio.write("inbox/path.json", rows_of(self.path))
+        source = self.studio.read(filmed(self.still, self.path, seed=9, noise=.5), cuts=[self.cut])
+        same, plain = self.run_it(source, samePersonAs=self.first), self.run_it(source, cameraPath="inbox/path.json")
+        np.testing.assert_array_equal(same.places, plain.places)
+        self.assertEqual((same.rooms, [row["text"] for row in same.look]), ([None, None], [row["text"] for row in plain.look]))
         # A shot that is left out is nobody's business.
         half = self.second(change=lambda points: points.__setitem__((slice(None), slice(0, self.cut), slice(11, 29), 3), .1))
         with self.assertRaisesRegex(ValueError, "half of this person or more is covered in 8 of the 8 pictures"):
@@ -602,6 +888,19 @@ class WorkerTests(RoomCase):
         self.assertGreater(float(abs(self.run_it(source, cameraPath="inbox/path.json", proportions=dict(whole=1.1)).places-done.places).max()), .2)
         with self.assertRaisesRegex(ValueError, "proportions.whole says how many times as large .* no room without cameraPath"):
             follow.validate(dict(source=source, proportions=dict(whole=1.1)))
+        with self.assertRaisesRegex(ValueError, "samePersonAs names an earlier copy of this person in a room, and there is no room without cameraPath"):
+            follow.validate(dict(source=source, samePersonAs="e"*32))
+        with self.assertRaisesRegex(ValueError, "samePersonAs names the job e+, and cameraPath did not go through it. Leave it out: nobody else is known in this room"):
+            self.run_it(source, cameraPath="inbox/path.json", samePersonAs="e"*32)
+
+    def test_only_who_is_not_alone_hears_about_the_distance_of_two(self):
+        """The camera of an own earlier round, made from a part beside the middle of the picture."""
+        source = self.second((.945, 0, 0), part=(560, 0, 480, 854))
+        self.studio.write("inbox/path.json", rows_of(self.path))
+        film = filmed(turned(self.still, 0, (.945, 0, 0)), self.path, noise=.5)
+        alone = self.studio.known(film, self.path, source, self.still[1], [self.cut])
+        self.assertNotIn("the distance between two people", self.run_it(source, alone).note)
+        self.assertIn("the distance between two people comes out somewhat wrong", self.run_it(self.second((-.4, 0, 0), part=None), alone).note)
 
 
 if __name__ == "__main__":

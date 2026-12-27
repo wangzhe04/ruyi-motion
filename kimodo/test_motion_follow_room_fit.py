@@ -6,8 +6,8 @@ import numpy as np
 import engine
 from motion_quality import pose_tracks
 import plugin
-from test_motion_follow import JOINTS, NAMES, SK, step
-from test_motion_follow_room import RoomCase, filmed, stands, turned, walk
+from test_motion_follow import JOINTS, NAMES, SK, seen_by, step
+from test_motion_follow_room import RoomCase, filmed, flight, leap, stands, turned, walk
 
 
 class FitCase(RoomCase):
@@ -81,6 +81,37 @@ class KnownFirstFitTests(FitCase):
         self.assertLess(float(abs(take["root_positions"]-up[1]).mean(0).max()), .05)
         self.assertLess(self.bent(take, up), 4.)
         self.assertEqual((report["film"]["shots"][0]["room"]["offFloorFrames"], report["film"]["shots"][0]["room"]["trusted"]), ([[0, 14]], False))
+
+    def test_a_child_on_the_arms_of_another_hangs_where_it_was(self):
+        """0.6 times as large, the feet 0.9 m above the floor, and somebody gave the size. The feet hung at 1.51 m, and nothing was told."""
+        path, motion = stands(14), tuple(v[8:22] for v in step(30))
+        _, job = self.known(motion, path)
+        child = turned(motion, 0, (.3, 0, .25))
+        film = filmed(child, path, .6)
+        film.points[..., :2] += seen_by(film.marks+[0, .9, 0], path)[0]-seen_by(film.marks, path)[0]
+        _, take, report = self.fitted(self.studio.read(film), cameraPath=f"jobs/{job}/lens.json", proportions=dict(whole=.6))
+        ids = [NAMES.index(name) for name in ("LeftToeBase", "RightToeBase")]
+        np.testing.assert_allclose(take["posed_joints"][:, ids, 1].min(1), .93, atol=.05)
+        feet = child[1].mean(0)*[1, 0, 1]
+        off = (take["root_positions"]-(feet+(child[1]-feet)*.6))[:, [0, 2]].mean(0)                              # In the mean: the steps of the take are as long as those of the engine's body.
+        self.assertLess(float(np.linalg.norm(off)), .04, off)
+        self.assertLess(self.bent(take, child), 4.)
+        room = report["film"]["shots"][0]["room"]
+        self.assertEqual((room["offFloorFrames"], room["placedBy"]), ([[0, 14]], "given"))
+        self.assertTrue(any("0.9 m above the floor of this room at the frames 0 to 13" in row["text"] for row in report["look"]))
+
+    def test_somebody_who_is_lifted_for_a_moment_is_no_jumper(self):
+        """0.8 m up and held there, two thirds of a second in all. Taken for a jump the copy stood up to 0.35 m aside meanwhile."""
+        path, up = stands(34), leap(flight(34, 20, .8))
+        _, job = self.known(tuple(v[:34] for v in walk(41, 0.)), path)
+        lifted = turned(up, 0, (1.4, 0, 0))
+        _, take, report = self.fitted(self.studio.read(filmed(lifted, path)), cameraPath=f"jobs/{job}/lens.json")
+        room = report["film"]["shots"][0]["room"]
+        (first, last), = room["offFloorFrames"]
+        self.assertTrue(abs(first-7) <= 3 and abs(last-27) <= 3 and not room["trusted"], room)
+        off = np.linalg.norm(take["root_positions"]-lifted[1], axis=1)
+        self.assertLess(float(off.max()), .2, off.round(2))
+        self.assertLess(self.bent(take, lifted), 5.)
 
     def test_a_reading_that_jumps_onto_the_other_one_pulls_nobody_along(self):
         """Two people pass each other, and for ten pictures afterwards the reading is on the wrong one. Before, the copy went 1.8 m aside with it and slid 6 cm."""
