@@ -87,6 +87,38 @@
 
 `supportedFrames` 是至少一个通道接触的帧数，`coverage` 为该帧数除以评估长度。`sustainedFrames` 是至少三帧的连续窗口的帧并集，`longestRunFrames` 为最长单通道支撑长度。10% 是本工具的覆盖筛选值，不代表模型置信度。缺失、无支撑或稀疏的证据均不计作通过接触类门槛。分析会保留已测量值，无法可靠判定达标时返回 `inconclusive`，明确超限仍报 `failed`。修复会跳过证据不足的足锁。腾空、舞蹈滑步和角色在移动平台上的表现需要结合画面及场景参考系人工复核。
 
+## 生成的动作：脚站住、改一帧
+
+模型画的脚会滑：在 20 条新生成的 4.5 秒片段上，两只脚的脚尖加起来平均滑 22 厘米。真人录像用同一把尺量也不是 0，走路约 11 厘米，站着约 7.5 厘米。下面两项针对这件事，只用于 SOMA 模型。
+
+**脚站住（`feet`，默认 `held`）。** 每个结果写出以前过一遍，约 0.1 秒，不用模型：
+
+- 脚踩实时，脚尖往停留点靠，骨盆可以降低。脚踝弯过 28 度时，脚跟可以抬起。短暂的转脚动作会保留。
+- 脚趾、脚踝、膝和髋最多修正 3 厘米。每秒 30 帧时，逐帧检查每个关节。单帧位移的长度和相邻两次位移之差的长度各最多增加 5 毫米。超过限度就减小或放弃修正。
+- 修正前后用同一组帧段量滑动。`stepFrames` 是站在高处的帧数，`stepHeights` 是估算的支撑面高度范围，单位米。落脚不确定时，滑动距离写为 `null`。请先看动作再比较。
+- 每段稳脚时都保护钉住的部位和指定接触。`replaceRange` 窗口两端和窗口外的帧不做稳脚修正。替换动作本身可能重算两端的接触标记。局部身体替换、G1 和 SMPL-X 不做稳脚修正。
+- **滑步或需要逐字节保留模型输出时，写 `"feet":"model"`。** `"postprocess":false` 时默认用它。短滑步可能被当作踩实。
+
+`candidates[].feet` 写明做了什么：`slideMetres`、`slideBeforeMetres`、`seconds`（量了多长）、`beyondDegrees`（最拧的关节超出限度多少，脚踝也看左右拧）、`stands`、`givenBack`、`loweredMetres`、`heelDegrees` 和一句话 `note`。
+
+**改一帧（`edit`）。** 把某一帧里的手腕、脚踝或骨盆放到新位置，前后各 24 帧重做：
+
+```json
+{
+  "segments":[{"text":"A person stands and stirs a pot with the right hand.","seconds":4.5}],
+  "edit":{"source":"jobs/0123456789abcdef0123456789abcdef/01/motion.npz", "frame":60, "joint":"right-hand", "position":[-0.25,1.35,0.45]},
+  "expectedSources":{"jobs/0123456789abcdef0123456789abcdef/01/motion.npz":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+}
+```
+
+- `joint` 是 `pelvis`、`left-hand`、`right-hand`、`left-foot` 或 `right-foot`，`position` 是世界坐标，单位米。`segments` 写一段：原片段的那句话和它的长度，超过 10 秒写 10。帧要离两头至少 15 帧。
+- 引擎自己钉住两头，两只脚都站着时告诉模型脚在哪，做完再把脚站住。第一个结果不好（多滑 10 厘米、关节多超 5 度、往后仰、腿突然跳一下、没到位）时再做两个，取其中毛病最少的，每一个的数字在 `candidates[0].choice`。显存不够、后两个做不出来时，照样交付第一个，并写明。
+- **以前的编辑。** `edit.earlier` 写明窗口内各个已有目标的偏差。偏差超过 2 厘米时，后续编辑保留实际位置。5 帧以内再改同一部位，以新目标为准。只有 `edit` 记录这些目标。片段开头和结尾各两帧保持原样，保留循环接缝处的速度。
+- 窗口以外逐字节不变，手指保持原样。`candidates[0].edit` 写明离要求的位置多远、有没有告诉模型脚在哪以及原因。没到 2 厘米以内，或把以前放好的挪开了，检查 `effector_targets` 为 `failed`，作业仍会完成，`edit.fix` 写下一步：身体够不到，就换近一点的位置；身体够得到而模型没跟上，就换种子，或用 `motion_keyframe` 以这个片段为 `base` 直接摆好。
+- 骨盆往旁边或往前移得很远时，身体可能短时间斜在脚外，数字查不出来，请看片。
+
+4.5 秒里滑动超过 20 厘米（更长的按比例放宽）、关节超限 2 度以上、没到位的修改，会列在 `rlink.findings`。写了 `"feet":"model"` 时不列滑动。数字都在 `motion_rules.json` 的 `generated` 里。
+
 ## 先把关键姿态规划好，再动手
 
 带道具、家具、车辆、对手，要换支撑，或者有强重音的动作，先列关键姿态，再生成或手 K。只给首尾两个姿态不够：同一段“上车”，只固定站姿和坐姿时，模型让小腿在车底板里平移了 97 到 114 帧；再固定“右脚先进、低头”和“臀部落座、左脚还在外面”两个姿态后，降到 5 到 14 帧。
@@ -1752,6 +1784,10 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `seam_slide` | 接缝处另有脚滑 |
 | `out_of_reach` | 手脚够不到位置 |
 | `target_missed` | 关节没到位置 |
+| `feet_slide` | 脚滑得多 |
+| `feet_uncertain` | 落脚不确定。请先看动作再比较滑动距离。 |
+| `joint_past_limit` | 关节超出限度 |
+| `edit_flaw` | 改一帧的结果有明显毛病：腿跳一下或身体后仰 |
 | `contact_drifts` | 部位从贴住的地方漂开 |
 | `touch_missed` | 该碰没碰到 |
 | `touch_note` | 接触备注（句子未识别） |

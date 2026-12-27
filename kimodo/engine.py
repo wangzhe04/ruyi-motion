@@ -168,6 +168,37 @@ def boundary_keys(tracks, frames):
     return [dict(type="root2d", frame_indices=[end for end, _ in found], smooth_root_2d=[at for _, at in found])] if found else []
 
 
+def kept_still(tracks, args, frames, first=0):
+    """Frames of the finished motion that holding the feet must not touch: (hips, (left foot, right foot)).
+
+    The hips stay where a pose, a hand or a foot is pinned or a contact was asked for, and a foot where it is itself pinned or in contact. A path
+    over the ground asks for no height. first is the frame of the motion where the tracks begin.
+    """
+    hips, feet = set(), (set(), set())
+
+    def keep(rows, *sides):
+        rows = [row for row in rows if 0 <= row < frames]
+        hips.update(rows)
+        for side in sides:
+            feet[side].update(rows)
+    for track in tracks:
+        names = track.get("joint_names", ()) if track["type"] == "end-effector" else ()
+        if track["type"] != "root2d":
+            keep([first+i for i in track["frame_indices"]], *(side for side, name in enumerate(("left", "right")) if track["type"] in ("fullbody", name+"-foot")
+                                                              or name.title()+"Foot" in names))
+    for row in args.get("scene", ()):
+        if row["mode"] == "contact":
+            keep(range(row.get("startFrame", 0), min(frames, row.get("endFrame", frames))), *(side for side, name in enumerate(("left-foot", "right-foot")) if name == row["joint"]))
+    return sorted(hips), tuple(sorted(rows) for rows in feet)
+
+
+def feet_way(args):
+    """held or model. Without a word: held, but for a motion that was asked for as the model makes it, and for an edit that leaves the legs alone."""
+    if args.get("replaceRange", {}).get("bodyPart", "fullbody") != "fullbody":
+        return "model"
+    return args.get("feet", "held" if args.get("postprocess", True) else "model")
+
+
 def convert(path, target, args):
     from kimodo.exports.motion_convert_lib import convert_motion_files
     convert_motion_files(str(path), str(target), from_fmt=args.get("from"), to_fmt=args["to"],
@@ -297,23 +328,29 @@ def _generate(args, progress, device):
     with timed(progress, "modelLoadMs"):
         model = load_model(model_name, device=device)
     if "promptBatch" in args:
+        from functools import partial
         from motion_prompt_batch import generate as generate_prompts
-        return generate_prompts(args, progress, device, model, _generate_clip)
+        # Scene checks run once on the group. Each foot pass still needs the requested contacts.
+        return generate_prompts(args, progress, device, model, partial(_generate_clip, contact_args=args))
+    if "edit" in args:
+        from motion_repose import generate as generate_edit
+        return generate_edit(args, progress, device, model)
     return _generate_clip(args, progress, device, model)
 
 
-def _generate_clip(args, progress, device, model):
+def _generate_clip(args, progress, device, model, *, contact_args=None):
     import numpy as np
     from kimodo.tools import seed_everything
     from kimodo.constraints import load_constraints_lst
     model_name = args.get("model", DEFAULT)
     texts = [s["text"] for s in args["segments"]]
-    from motion_revise import frame_count, validate
+    from motion_revise import frames_of, validate
     from motion_quality import selection_gates
     fps = model.fps
-    frames = [frame_count(s["seconds"], fps) for s in args["segments"]]
     span = args.get("replaceRange")
-    length = span["endFrame"]-span["startFrame"] if span else sum(frames)
+    length = span["endFrame"]-span["startFrame"] if span else None
+    frames = frames_of(args["segments"], fps, span and max(30, length))
+    length = length or sum(frames)
     tracks = constraints(args, length)
     added = boundary_keys(tracks, frames) if len(frames) > 1 and tracks else []
     tracks += added
@@ -338,6 +375,18 @@ def _generate_clip(args, progress, device, model):
         original = arrays(source(span["source"], {".npz"}))
         window(span, len(original["root_positions"]), sum(frames))
 
+    # Frames that others count on stay as they are: pins, contacts, and in an edit the clip around it with the first and last frame of the new part.
+    from compose import skeleton
+    from motion_feet import finish
+    offset = span["startFrame"]-max(0, 30-length)//2 if span else 0
+    whole = len(original["root_positions"]) if span else sum(frames)
+    still, still_feet = kept_still(tracks, contact_args or args, whole, offset)
+    if span:
+        around = {*range(span["startFrame"]+1), *range(span["endFrame"]-1, whole)}
+        still, still_feet = sorted(around.union(still)), tuple(sorted(around.union(rows)) for rows in still_feet)
+    window_of = (max(0, span["startFrame"]-1), min(whole, span["endFrame"]+1)) if span else None
+    way, told = feet_way(args), {}
+
     def render(current, size=samples):
         progress("text encoding and diffusion")
         seed_everything(current)
@@ -354,7 +403,10 @@ def _generate_clip(args, progress, device, model):
             if len(single["posed_joints"]) != sum(frames) or not np.isfinite(single["posed_joints"]).all():
                 raise ValueError("Invalid generated motion")
             candidate = patch(original, single, span) if span else single
+            candidate, said = finish(candidate, skeleton(candidate["local_rot_mats"].shape[1]), way, still=still, still_feet=still_feet, window=window_of)
             validate(candidate)
+            if said:
+                told[current, i+1] = said
             batch.append(candidate)
         return batch
 
@@ -374,7 +426,7 @@ def _generate_clip(args, progress, device, model):
     if span:
         meta["replaceRange"] = span
     # This boundary must not retain the model, a tensor, or a callback referencing either.
-    return dict(batch=batch, quality=quality, original=original, meta=meta, tracks=tracks, segmentFrames=frames,
+    return dict(batch=batch, quality=quality, original=original, meta=meta, tracks=tracks, segmentFrames=frames, feet=told,
                 fps=fps, device=device, **({"boundaryKeys": added[0]} if added else {}))
 
 
@@ -383,6 +435,8 @@ def generation_config(draft, args):
     from motion_quality import requirements
     model = draft["meta"]["model"]
     keys = ("type", "frame_indices", "local_joints_rot", "root_positions", "smooth_root_2d", "global_root_heading")
+    if "edit" in args:
+        keys += ("joint_names",)
     constraints = [{key: row[key] for key in keys if key in row} for row in draft["tracks"]]
     encoder = draft.get("compute", {}).get("encoder", "cpu" if draft["device"] == "cpu" else "unknown")
     config = dict(schema="ruyi.motion.generation.v1", engineVersion=VERSION, model=model,
@@ -393,9 +447,14 @@ def generation_config(draft, args):
                   rootMargin=float(args.get("rootMargin", .04)), guidance=args.get("guidance", "model_default"),
                   weights=[float(w) for w in args.get("weights", [])], standardTPose=args.get("standardTPose", False),
                   postprocess=args.get("postprocess", True) and "-G1-" not in model,
-                  constraintsSha256=rlink.delivery_digest(constraints))
+                  constraintsSha256=rlink.delivery_digest(constraints),
+                  **(dict(feet=feet_way(args)) if draft.get("feet") else {}))
     if requirements(args):
         config["evaluationSha256"] = rlink.delivery_digest(dict(requirements(args), quality=args.get("quality")))
+    if "edit" in args:
+        config.update(heading=draft["heading"], rootMargin=draft["rootMargin"])
+        config["edit"] = dict({key: value for key, value in args["edit"].items() if key != "source"}, sourceSha256=rlink.sha256(source(args["edit"]["source"], {".npz"})),
+                              contextStartFrame=draft["contextStartFrame"], origin=draft["origin"])
     if "replaceRange" in args:
         span = args["replaceRange"]
         config["replaceRange"] = dict(sourceSha256=rlink.sha256(source(span["source"], {".npz"})),
@@ -434,7 +493,7 @@ def _publish_generated(job, draft, args, *, progress=None):
             provenance = quality["accepted"][i]
             metrics = quality["attempts"][provenance["batch"]-1]["metrics"][provenance["sample"]-1]
         else:
-            provenance = dict(seed=seed, batch=1, sample=i+1, batchSize=samples)
+            provenance = draft.get("provenance") or dict(seed=seed, batch=1, sample=i+1, batchSize=samples)
             metrics = measure(single, span)
         digest = rlink.sha256(folder / "motion.npz")
         config = dict(base_config, **provenance)
@@ -451,8 +510,18 @@ def _publish_generated(job, draft, args, *, progress=None):
                 candidate.update(decisions[provenance["sample"]-1])
         elif "scores" in draft:
             candidate.update(draft["scores"][i])
+        # Every prompt of a batch was the only sample of its own draft.
+        if feet := current.get("feet", {}).get((provenance["seed"], 1 if prompts else provenance["sample"])):
+            candidate["feet"] = feet
+        candidate.update({key: draft[key] for key in ("choice", "edit") if key in draft})
+        kept = {}
+        if span and "edit" not in args:
+            # An edit of the source that is still in this motion. The next edit near it has to know of it.
+            from motion_repose import edits_of, still_there
+            if edits := still_there(edits_of(span["source"]), single):
+                kept["edits"] = edits
         candidates.append(candidate)
-        save(folder / "meta.json", {**current["meta"], **candidate, "generationConfig": config,
+        save(folder / "meta.json", {**current["meta"], **candidate, **kept, "generationConfig": config,
                                     "num_samples": 1 if prompts else provenance["batchSize"]})
         save(folder / "constraints.json", current["tracks"])
         convert(folder / "motion.npz", folder / ("motion_" + fmt + EXT[fmt]),

@@ -202,6 +202,8 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
                          "maxSeconds is a cooperative budget including queue time.",
              properties=dict(maxSeconds=dict(number(1, 3600), default=900))),
          "transition": number(1, 29), "postprocess": BOOL, "standardTPose": BOOL,
+         "feet": dict(enum("held", "model"), description="SOMA only. held reduces sliding where feet are planted. Uncertain slide distances are null in candidates[].feet. "
+                                                       "Use model for skating or to keep the original model output. The default is held with postprocessing and model without it."),
          "heading": number(-6.284, 6.284, "number"), "rootMargin": number(0, 1, "number"),
          "guidance": enum("nocfg", "regular", "separated"),
          "weights": array(number(0, 30, "number"), 2),
@@ -227,6 +229,13 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
                                            "left-arm", "right-arm", "left-leg", "right-leg", "left-hand", "right-hand"),
                              strength=number(.01, 1, "number")),
              required=["source", "startFrame", "endFrame"]),
+         "edit": dict(type="object", additionalProperties=False, required=["source", "frame", "joint", "position"],
+             description="Move one joint at least 15 frames from both ends of the clip. The engine pins the surrounding motion and can retry a poor result. "
+                         "For a second edit, use the first result as the source. Check edit.earlier for missed targets. "
+                         "candidates[0].edit says whether it arrived, and in fix what to do if not. bind expectedSources. segments: one, with the sentence of the clip and its length in seconds, at most 10. "
+                         "SOMA models only.",
+             properties=dict(source=FILE, frame=number(0, 9599), joint=enum("pelvis", "left-hand", "right-hand", "left-foot", "right-foot"),
+                             position=dict(type="array", minItems=3, maxItems=3, items=number(-10000, 10000, "number"), description="World metres, Y up, of the pelvis joint, the wrist or the ankle."))),
          "review": BOOL,
          "reviewCandidate": dict(number(1, 8), description="With review=true, preview this published 1-based candidate. Default 1.")}, ["segments"])
 tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. "
@@ -787,7 +796,7 @@ def never_started(job):
 
 def no_room(certain=False):
     """What to say if the drive of the studio is full, else nothing. certain: something could not be written there already."""
-    free = shutil.disk_usage(HOME).free
+    free = shutil.disk_usage(next(place for place in (HOME, *HOME.parents) if place.exists())).free   # the folder may not be there yet
     if certain or free < 50*1024**2:
         return f"The drive of the studio has {free/1024**2:.0f} MB left, so it could write nothing more. Free some space before sending anything again. "
     return ""
@@ -811,6 +820,18 @@ def stopped(job, ready=()):
     if ready:
         return text + "These results were finished before that and can be used: " + ", ".join(f"{row['path']} ({row['kit']})" if "kit" in row else row["path"] for row in ready) + ". Send a new job for what is missing only."
     return text + "Nothing was delivered. Send the request again as a new job."
+
+
+def patched_master(origin, expected):
+    """The recorded clip of this studio that a part is made again of, checked against its digest."""
+    if origin not in expected or not re.fullmatch(r"jobs/[a-f0-9]{32}/(?:[0-9]{2}/)?motion\.npz", origin):
+        raise ValueError("A hash-bound Motion Engine master is required")
+    source(origin, {".npz"})
+    master = rlink.source_artifact(HOME, origin, expected[origin]) or {}
+    if (master.get("role") != "master" or master.get("type") != "motion.clip"
+            or master.get("fidelity") not in ("generated", "native_skeleton", "retargeted")):
+        raise ValueError("Patch requires a recorded full skeleton")
+    return master
 
 
 def submit(name, args, expected, job, priority="normal", authored=None, asked=None, digest=None):
@@ -849,19 +870,22 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         if args.get("model", DEFAULT) not in ready_models():
             raise ValueError(f"The model {args.get('model', DEFAULT)} is not installed. "+(
                 WITHOUT if not MODELS else f"Installed are {', '.join(ready_models()) or 'none'}. Run Prepare.cmd of the public package again."))
+        if args.get("feet") == "held" and "-SOMA-" not in args.get("model", DEFAULT):
+            raise ValueError("Only feet of the SOMA models can be held. Leave feet out for this model.")
         mode = args.get("guidance")
         if len(args.get("weights", [])) != {"regular": 1, "separated": 2}.get(mode, 0):
             raise ValueError("regular needs one weight, separated needs two, otherwise omit weights")
+        if "edit" in args:
+            if "-SOMA-" not in args.get("model", DEFAULT):
+                raise ValueError("edit works with the SOMA models")
+            master = patched_master(args["edit"]["source"], expected)
+            if master.get("joints") not in (30, 77) or master.get("fps") != 30:
+                raise ValueError("edit needs a 30 fps clip with a SOMA skeleton")
+            from motion_repose import validate as validate_edit
+            validate_edit(args, master["frames"])
         if "replaceRange" in args:
             span = args["replaceRange"]
-            origin = span["source"]
-            if origin not in expected or not re.fullmatch(r"jobs/[a-f0-9]{32}/(?:[0-9]{2}/)?motion\.npz", origin):
-                raise ValueError("A hash-bound Motion Engine master is required")
-            source(origin, {".npz"})
-            master = rlink.source_artifact(HOME, origin, expected[origin]) or {}
-            if (master.get("role") != "master" or master.get("type") != "motion.clip"
-                    or master.get("fidelity") not in ("generated", "native_skeleton", "retargeted")):
-                raise ValueError("Patch requires a recorded full skeleton")
+            master = patched_master(span["source"], expected)
             model = args.get("model", DEFAULT)
             family = (34,) if "-G1-" in model else (22,) if "-SMPLX-" in model else (30, 77)
             if master.get("joints") not in family or master.get("fps") != 30:
@@ -870,10 +894,10 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
                 raise ValueError("G1 has no independent head joints")
             from motion_quality import generation_window
             generation_window(args, master["frames"])
-            from motion_revise import window, frame_count
+            from motion_revise import frames_of, window
             if span["endFrame"] > master["frames"]:
                 raise ValueError("Patch interval exceeds the recorded master duration")
-            window(span, master["frames"], sum(frame_count(s["seconds"], 30) for s in args["segments"]))
+            window(span, master["frames"], sum(frames_of(args["segments"], 30, max(30, span["endFrame"]-span["startFrame"]))))
         if args.get("constraintFile"):
             source(args["constraintFile"], {".json"}, 32)
         for pin in args.get("pins", []):
