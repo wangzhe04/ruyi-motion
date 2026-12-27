@@ -83,6 +83,24 @@ class Bend(unittest.TestCase):
 
 
 class Questions(unittest.TestCase):
+    def test_an_edit_cannot_report_zero_for_an_uncertain_foot(self):
+        edit = self.edit(way=(0., 0., 0.), left=[0., .25, 0.])
+        r, p, _ = person(135, 77, left=[0., .25, 0.])
+        row = edit.judge(dict(local_rot_mats=r, root_positions=p))
+        self.assertIsNone(row["slideMetres"])
+        self.assertIn("not sure", feet.chosen([row], 0))
+        self.assertFalse(edit.bad(row))
+        self.assertEqual(feet.pick([row], edit.own[0]), 0)
+        note = repose._say(dict(frame=60, joint="pelvis", offMetres=0., feetTold=False, feetFree=edit.why, slideOfTheClipMetres=edit.own[0]), row)
+        self.assertIn("not sure", note)
+
+    def test_a_glide_is_not_pinned_in_an_edit(self):
+        way = ramp(135, 0, 134, [0., 0., .6])
+        edit = self.edit(left=way, right=way, root=way)
+        self.assertEqual(feet.hold(edit.r, edit.p, edit.sk)[2]["stands"], 0)
+        self.assertEqual(edit.stand, [False, False])
+        self.assertFalse(edit.told)
+
     def edit(self, joint="pelvis", way=(0., -.1, 0.), n=135, frame=60, **body):
         r, p, sk = person(n, 77, **body)
         name = dict(pelvis="Hips").get(joint, joint.title().replace("-", ""))

@@ -199,6 +199,12 @@ class Listed(Studio):
         self.assertTrue(link["findingsInfo"]["complete"], link["findingsInfo"])
         return [row for row in link["findings"] if row["code"] != "not_verified"]
 
+    def test_uncertain_support_is_visible_in_the_receipt(self):
+        self.drawn = lambda n, k, samples: person(n, 77, left=[0., .25, 0.])
+        status = self.run_job(segments=WALK)
+        row, = [row for row in self.rows(status) if row["code"] == "feet_uncertain"]
+        self.assertIn("not sure", row["text"])
+
     def test_a_good_motion_has_nothing_in_the_list_and_a_bad_one_has_its_feet(self):
         self.assertEqual(self.rows(self.run_job(segments=WALK)), [])
         self.creep = (.29,)                                                # Too far to be a stand, so nothing holds it.

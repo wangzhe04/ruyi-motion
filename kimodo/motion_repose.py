@@ -368,10 +368,10 @@ class Edit:
         around, put = [*range(self.first+PINS), *range(self.end-PINS, self.count)], [(self.joint, self.frame), *((row["joint"], row["frame"]) for row in self.earlier)]
         return sorted({*around, *(frame for _, frame in put)}), tuple(sorted({*around, *(frame for joint, frame in put if joint == name)}) for name in ("left-foot", "right-foot"))
 
-    def judge(self, data):
+    def judge(self, data, receipt=None):
         """How good a result is, against the clip that it came from: a row for pick()."""
         import numpy as np
-        from motion_feet import Legs, beyond, gap, sliding
+        from motion_feet import Legs, _ruler, beyond, gap, sliding
         r, p = data["local_rot_mats"][:, self.mine], data["root_positions"]
         near = slice(max(0, self.frame-AROUND-PINS-1), min(self.count, self.frame+AROUND+PINS+2))
         close = slice(max(0, self.frame-AROUND), self.frame+AROUND+1)
@@ -381,15 +381,19 @@ class Edit:
             """Metres a second by which a knee, an ankle or a toe changes its speed from one frame to the next, the most of all of them."""
             legs = Legs(r[near], p[near], self.sk)
             return np.max([np.linalg.norm(np.diff(legs.places[side][k], 2, axis=0), axis=1) for side in (0, 1) for k in (1, 2, 3)], axis=0)*FPS
+        def distance(r, p):
+            ruler = _ruler(Legs(r, p, self.sk), (near.start, near.stop))
+            return sliding(Legs(r[near], p[near], self.sk), ruler)[0]
         if not hasattr(self, "own"):
-            self.own = sliding(Legs(self.r[near], self.p[near], self.sk))[0], np.maximum(beyond(self.r[near], self.sk)[0], 0.), turns(self.r, self.p).max()
+            self.own = distance(self.r, self.p), np.maximum(beyond(self.r[near], self.sk)[0], 0.), turns(self.r, self.p).max()
         past, names = beyond(r[near], self.sk)
         worse = np.maximum(past-self.own[1], 0.)
         joint = int(worse.max(axis=0).argmax())
         at = self.places(r, p)
         back = np.maximum(np.minimum(leaning(self.at[middle], self.names), 0.)-leaning(at[middle], self.names), 0.).max()
         off = lambda row: round(float(np.linalg.norm(at[row["frame"], self.names.index(bone(row["joint"]))]-row["position"])), 4)  # noqa: E731
-        row = dict(slideMetres=round(sliding(Legs(r[near], p[near], self.sk))[0], 4), beyondDegrees=round(float(worse.max()), 2), legsMetres=round(gap(Legs(r[close], p[close], self.sk)), 3),
+        slide = receipt["slideMetres"] if receipt is not None else distance(r, p)
+        row = dict(slideMetres=None if slide is None else round(slide, 4), beyondDegrees=round(float(worse.max()), 2), legsMetres=round(gap(Legs(r[close], p[close], self.sk)), 3),
                    leansBackDegrees=round(float(back), 1), offMetres=off(self.request), **({"earlierOffMetres": [off(old) for old in self.earlier]} if self.earlier else {}))
         if worse.max() >= 1:
             row["beyondJoint"] = names[joint]
@@ -401,7 +405,8 @@ class Edit:
 
     def bad(self, row):
         from motion_feet import APART
-        return bool(row["slideMetres"]-self.own[0] > BAD["slide"] or row["beyondDegrees"] > BAD["joint"] or row["legsMetres"] < APART or not row["fit"] or "missesMetres" in row)
+        slid = row["slideMetres"] is not None and row["slideMetres"]-(self.own[0] or 0.) > BAD["slide"]
+        return bool(slid or row["beyondDegrees"] > BAD["joint"] or row["legsMetres"] < APART or not row["fit"] or "missesMetres" in row)
 
 
 def generate(args, progress, device, model):
@@ -443,7 +448,7 @@ def generate(args, progress, device, model):
                 raise ValueError("Invalid generated motion")
             data, feet = finish(edit.joined(original, drawn, origin), edit.full, "held" if held else "model", still=still, still_feet=still_feet, window=(max(0, edit.first-1), min(edit.count, edit.end+1)))
             check(data)
-            made.append(dict(data=data, feet=feet, told=told, tracks=tracks, provenance=dict(seed=current, batch=batch, sample=k+1, batchSize=size), row=edit.judge(data)))
+            made.append(dict(data=data, feet=feet, told=told, tracks=tracks, provenance=dict(seed=current, batch=batch, sample=k+1, batchSize=size), row=edit.judge(data, feet)))
     def more(told, current, size, batch):
         """Whatever becomes of these, there is a result already. Only who cancels gets nothing. False if they failed."""
         nonlocal stopped
@@ -472,7 +477,7 @@ def generate(args, progress, device, model):
     best = made[used]
     told = dict(joint=request["joint"], frame=request["frame"], position=request["position"], offMetres=rows[used]["offMetres"], arrived=rows[used]["offMetres"] <= OFF,
                 feetTold=best["told"], **({} if best["told"] else {"feetFree": edit.why or "told where they stand, the body leans back"}),
-                **({"heelDegrees": round(max(edit.key[3]), 1)} if best["told"] and max(edit.key[3]) else {}), slideOfTheClipMetres=round(edit.own[0], 4))
+                **({"heelDegrees": round(max(edit.key[3]), 1)} if best["told"] and max(edit.key[3]) else {}), slideOfTheClipMetres=None if edit.own[0] is None else round(edit.own[0], 4))
     if edit.earlier:
         told["earlier"] = [dict(joint=old["joint"], frame=old["frame"], offMetres=far, stayed=far <= OFF) for old, far in zip(edit.earlier, rows[used]["earlierOffMetres"])]
     if not rows[used]["fit"]:
@@ -502,6 +507,8 @@ def _say(told, row):
     text += " Both feet stand, and the model was told where." if told["feetTold"] else f" The model was not told where the feet stand: {told['feetFree']}."
     if "flaw" in told:
         text += f" Look at it: {told['flaw']}."
+    if row["slideMetres"] is None or told["slideOfTheClipMetres"] is None:
+        return text+" We are not sure where the feet stand, so the sliding cannot be compared."
     return text+f" In the new part the feet slide {row['slideMetres']*100:.0f} cm, in the clip {told['slideOfTheClipMetres']*100:.0f} cm."
 
 
