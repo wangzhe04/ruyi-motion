@@ -49,6 +49,21 @@ def walk():
     return solved("walk", poses=[at(0, 0, 0, 0, move="walk"), at(80, 0, 2.5, 0, move="turn"), at(115, 0, 2.5, 90, move="walk"), at(150, 1.1, 2.5, 90)])
 
 
+def step():
+    poses = [dict(frame=f, pelvis=dict(position=[0, .92, 0]), leftFoot=dict(position=[.12, y, z], swivelDegrees=turn))
+             for f, y, z, turn in ((0, 0, -.12, 0), (20, 0, -.12, 0), (30, .1, 0, 40), (40, 0, .12, 0), (60, 0, .12, 0))]
+    return solved("step", frames=61, poses=poses)
+
+
+def left_knee(tracks):
+    """Outward turn about the hip-to-ankle axis, measured from the solved joints."""
+    hip, knee, ankle = (tracks["posed_joints"][:, j] for j in solver.SIDES["left"]["leg"])
+    axis = solver._unit(ankle-hip, [0., -1., 0.])
+    field, lead = (solver.apply(tracks["global_rot_mats"][:, 0], v) for v in solver.LEG_BEND)
+    forward = solver.apply(solver._swing(field, axis), lead)
+    return -np.degrees(solver.signed(axis, forward, knee-hip))
+
+
 def between(tracks, upper, lower, still):
     """Yaw, pitch and roll of a part against the one below it, 0 as somebody stands."""
     turned = solver.inv(tracks["global_rot_mats"][:, lower]) @ tracks["global_rot_mats"][:, upper]
@@ -270,6 +285,37 @@ class DegreeTests(ClipTests):
 
 
 class FootTests(ClipTests):
+    def test_explicit_knee_turns_control_the_step_of_the_clip(self):
+        source, _ = self.put("step", step())
+        for turns in ((0, 0), (15, 15), (0, 30), None):
+            with self.subTest(turns=turns):
+                poses = [dict(frame=f, leftFoot=dict(position=[.12, 0, z])) for f, z in ((20, -.12), (40, .12))]
+                if turns:
+                    for pose, turn in zip(poses, turns):
+                        pose["leftFoot"]["swivelDegrees"] = turn
+                    if turns[0] != turns[1]:
+                        poses[0]["ease"] = "linear"
+                _, after = self.edit(source, poses)
+                self.assertAlmostEqual(solver.points(after, SK, "left-foot")[30, 1], .1, delta=.001)
+                if turns:
+                    np.testing.assert_allclose(left_knee(after)[20:41], np.linspace(*turns, 21), atol=.1)
+                else:
+                    self.assertAlmostEqual(left_knee(after)[30], 40, delta=.1)
+
+    def test_repeated_placement_follows_the_board_unless_contacts_are_separate(self):
+        source, _ = self.put("step", step())
+        board = dict(name="board", keys=[dict(frame=f, position=[0, 0, z]) for f, z in ((0, -.12), (20, -.12), (40, .12), (60, .12))])
+        poses = [dict(frame=f, leftFoot=dict(space="board", position=[.12, 0, 0], yawDegrees=5)) for f in (20, 40)]
+        expected = solver.object_tracks([board], 61)["board"][1]+[.12, 0, 0]
+        for degrees in ("written", "added"):
+            with self.subTest(degrees=degrees):
+                _, after = self.edit(source, poses, objects=[board], base=dict(degrees=degrees))
+                way = solver.points(after, SK, "left-foot")
+                np.testing.assert_allclose(way[20:41], expected[20:41], atol=.001)
+        holds = [dict(joint="left-foot", object="board", startFrame=a, endFrame=b) for a, b in ((10, 21), (40, 51))]
+        _, after = self.edit(source, poses, objects=[board], contacts=holds)
+        self.assertAlmostEqual(solver.points(after, SK, "left-foot")[30, 1], .1, delta=.001)
+
     def test_two_holds_keep_the_moving_knee_even_after_an_explicit_turn(self):
         source, before = self.put("bent", bent())
         place = [.12, 0., .05]
@@ -351,13 +397,18 @@ class FootTests(ClipTests):
         self.assertGreater(len(stands), 3)
         (_, a, first, _), (b, _, last, _) = stands[0], stands[-1]
         put = lambda f, place, x: dict(frame=f, leftFoot=dict(position=(place*[1, 0, 1]+[x, 0, 0]).round(4).tolist()))  # noqa: E731
-        r, after = self.edit(source, [put(a-1, first, .06), put(b, last, -.06)])
+        poses = [put(a-1, first, .06), put(b, last, -.06)]
+        r, after = self.edit(source, poses)
         np.testing.assert_array_equal(r[45:100], walk()[0][45:100])
         way = solver.points(after, SK, "left-foot")-solver.points(before, SK, "left-foot")
         for f, end, *_ in stands[1:-1]:
             np.testing.assert_allclose(way[f:end], 0., atol=.002)
         np.testing.assert_allclose(way[a-1], [.06, 0, 0], atol=.004)
         np.testing.assert_allclose(way[b], [-.06, 0, 0], atol=.004)
+        for pose in poses:
+            pose["leftFoot"]["swivelDegrees"] = 15
+        _, turned = self.edit(source, poses)
+        np.testing.assert_allclose(left_knee(turned)[a-1:b+1], 15, atol=.1)
 
     def test_a_foot_that_only_stands_in_the_clip_takes_a_step_of_the_engine(self):
         """There is no step to take over, and a foot that slides back to the clip and out again would be worse."""
@@ -445,6 +496,14 @@ class TellTests(ClipTests):
         self.assertRegex(text, r"^leftFoot is 0\.\d\d m out of reach at frame \d+ ")
         self.assertRegex(text, r"pelvis\.position \[[^]]+\]|pitchDegrees \d+")
         self.assertTrue([offer for offer in row["write"] if "contacts" in offer])
+
+    def test_a_low_foot_in_pelvis_space_is_offered_a_reachable_place(self):
+        source, _ = self.put("stand", solved("standing", frames=41, poses=[dict(frame=0)]))
+        request = dict(poses=[dict(frame=20, leftFoot=dict(space="pelvis", position=[.12, -1, .5]))])
+        text, row = self.told(request, source, "left-foot", "out_of_reach_note")
+        self.assertIn("in space pelvis", text)
+        self.assertEqual(len(row["write"]), 1)
+        self.assertEqual(row["write"][0]["poses"][0]["leftFoot"]["space"], "pelvis")
 
     def test_a_hand_out_of_reach_or_too_close_is_told_with_what_helps(self):
         source, before = self.put("bent", bent())

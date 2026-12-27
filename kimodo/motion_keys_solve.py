@@ -906,6 +906,7 @@ class State:
     def __init__(self, point=None, rotation=None, swivel=None, palm=None, fixed="", free=False, body=False, swings=False, wrist=(0., 0.)):
         self.point, self.rotation, self.swivel, self.wrist = point, rotation, swivel, wrist
         self.palm, self.fixed, self.free, self.body, self.swings, self.tips = palm, fixed, free, body, swings, False
+        self.space = fixed                        # A placed foot can follow an object even outside a contact.
         self.placed = False                       # Whether a pose or a contact names the place of this foot itself, not a borrowed pose of the whole leg.
         self.loose = 1.                           # 0 where the request says how the knee turns, 1 where it leaves that open.
 
@@ -2241,6 +2242,7 @@ class Solver:
             turned = np.tile(turned, (self.n, 1, 1)) if space is None else space[0] @ (space[0][frame].T @ turned)
             state = State(point, turned, np.full(self.n, -s*np.radians(spec.get("swivelDegrees", 0.))),
                           body=name in ("pelvis", "chest"))
+            state.space = name
             state.loose, state.placed = 0. if "swivelDegrees" in spec else 1., not self.covers(i, SIDES[side]["leg"][0])
             # Step planning needs only the sole. The full solve also supplies the knee track.
             if self.degrees and free is not None and "swivelDegrees" not in spec and state.placed:
@@ -2471,9 +2473,20 @@ class Solver:
                 for share, key in ((1.-w[span], k), (w[span], k+1)):
                     if not states[key].body:
                         point[span, 1] += share*(self.arc[span]-self.arc[frames[key]])
-        turned, led = turned @ body(0., pitch), self.led(side, frames, states, air, struck) if self.degrees else []
-        for span, way, _, _ in led:
-            point[span], turned[span], swivel[span] = way
+        turned = turned @ body(0., pitch)
+        grip = np.array([0. if s.free else 1. for s in states])
+        grip = grip[i]+(grip[after]-grip[i])*w
+        for k, span, way, middle in self.led(side, frames, states, air, struck) if self.degrees else ():
+            point[span], turned[span] = way[:2]
+            if not (states[k].free or states[k+1].free):
+                # On its way the leg is stretched as far as in the clip.
+                near = np.minimum(at[span]-span.start, span.stop-1-at[span])
+                grip[span] = np.maximum(.02, 1.-ease(near/6.))
+            if loose[k, frames[k]] == loose[k+1, frames[k+1]] == 0.:
+                continue                          # Two written turns keep their interpolation, even between steps.
+            swivel[span] = way[2]
+            if middle is not None:
+                grip[middle] = 0.
         tilt = np.degrees(np.arcsin(np.clip(-turned[:, 1, 2], -1., 1.)))
         mine = np.array([1. if s.body else 0. for s in states])
         mine = mine[i]+(mine[after]-mine[i])*w
@@ -2490,16 +2503,6 @@ class Solver:
             span = slice(journey["startFrame"], journey["endFrame"]+1)
             point[span], turned[span], tilt[span] = np.stack((x, low, z), axis=1), body(yaw, roll), roll
             self.owned[side][span] = 0.
-        grip = np.array([0. if s.free else 1. for s in states])
-        grip = grip[i]+(grip[after]-grip[i])*w
-        for span, _, both, middle in led:
-            if both:
-                # On its way the leg is stretched as far as in the clip.
-                near = np.minimum(at[span]-span.start, span.stop-1-at[span])
-                grip[span] = np.maximum(.02, 1.-ease(near/6.))
-            if middle is not None:
-                # No correction between the first landing and the last lift. Keep the original joints.
-                grip[middle] = 0.
         return point, turned, swivel, grip, tilt
 
     def strides(self, side, a, f, b, g):
@@ -2509,15 +2512,17 @@ class Solver:
         if a.body or b.body or any(f < row["endFrame"] and row["startFrame"] < g for row in self.gaits):
             return []
         clip, steps, tips = self.stepped_in_clip[side]
-        if not (a.free or b.free) and not (hasattr(a, "at") and hasattr(b, "at")) and np.linalg.norm(b.point[g]-a.point[f]) < 3*PIN:
-            return []                             # The same place written again keeps the foot there. Two contacts with room between them do not.
+        if not (a.free or b.free) and not (hasattr(a, "at") and hasattr(b, "at")):
+            # Compare places on the same object at the same time. Separate contacts still allow a step.
+            if np.linalg.norm(b.point[g]-a.point[g if a.space == b.space else f]) < 3*PIN:
+                return []
         if any(not state.free and motion_on_clip.elsewhere(state.point[t]-clip.point[t], state.rotation[t] @ clip.rotation[t].T) for state, t in ((a, f), (b, g))):
             return []
         return motion_on_clip.within(steps, tips, f, g)
 
     def led(self, side, frames, states, air, struck):
         """The ways of this foot from one key to the next on which the clip takes a step: it takes that step, and what the keys are off the clip changes over on the way.
-        Each row gives the frames, path, whether both ends are placed, and the untouched interval in between."""
+        Each row gives the starting key index, frames, path and interval between the first and last steps."""
         rows, stands = [], lambda state, f: not state.free and not state.body and (abs(state.point[f, 1]-self.ground) < .05 or bool(state.fixed))  # noqa: E731
         for k, (f, g) in enumerate(zip(frames[:-1].tolist(), frames[1:].tolist())):
             a, b = states[k], states[k+1]
@@ -2527,7 +2532,7 @@ class Solver:
             ends = [(state.point[t], state.rotation[t], state.swivel[t]) for state, t in ((a, f), (b, g))]
             middle = slice(parts[0][1], parts[-1][0]+1) if len(parts) > 1 else None
             path = motion_on_clip.led((clip.point, clip.rotation, clip.swivel), ends, parts, f, g, (stands(a, f), stands(b, g)), self.ground)
-            rows.append((slice(f, g+1), path, not (a.free or b.free), middle))
+            rows.append((k, slice(f, g+1), path, middle))
         return rows
 
     def drop(self, plans):
@@ -3725,7 +3730,14 @@ def instead(args, trace, tracks, sk, contacts, joint, first, end, peak, folded=F
     size, off = args.get("characterScale", 1.), trace["astray"][joint]
     held = next(((row["startFrame"], row["endFrame"]) for row in contacts if row["joint"] == joint and row["startFrame"] <= peak < row["endFrame"] and row["declared"] == "contact"), None)
     key, feet, place, space = next(name for name, part in LIMBS.items() if part == joint), None, points(tracks, sk, joint)[peak], "world"
-    if limb == "foot":
+    asked = next((row[key].get("space", "world") for row in reversed(args["poses"]) if row["frame"] <= peak and "position" in row.get(key, {})), "world")
+    if asked != "world":
+        spaces = {**tracks_of(args, len(tracks["root_positions"]), carried_by(tracks, sk)), "pelvis": (tracks["global_rot_mats"][:, 0], tracks["root_positions"]),
+                  "chest": (tracks["global_rot_mats"][:, 3], tracks["posed_joints"][:, 3])}
+        if asked in spaces:
+            space, place = asked, spaces[asked][0][peak].T @ (place-spaces[asked][1][peak])
+    along = space in SPACES[1:] or any(row["name"] == space and "held" in row for row in args.get("objects", ()))      # Hips that move take such a place along.
+    if limb == "foot" and not along:
         hip, knee, ankle = SIDES[side]["leg"]
         rest, joints = offsets_of(sk), tracks["posed_joints"]
         full = .985*(np.linalg.norm(rest[knee])+np.linalg.norm(rest[ankle]))
@@ -3748,13 +3760,6 @@ def instead(args, trace, tracks, sk, contacts, joint, first, end, peak, folded=F
             place = None                          # It stands. Where the leg gets to it would hang over the floor.
             pitch = motion_on_clip.heel(joints[peak, hip], sole, yaw, full, stands)
             feet = on_its_ball if pitch and pitch > now+2 and not next((row.get("object") != "world" for row in contacts if row["joint"] == joint and row["startFrame"] <= peak < row["endFrame"]), False) else None
-    if place is not None:
-        asked = next((row[key].get("space", "world") for row in reversed(args["poses"]) if row["frame"] <= peak and "position" in row.get(key, {})), "world")
-        spaces = {**tracks_of(args, len(tracks["root_positions"]), carried_by(tracks, sk)), "pelvis": (tracks["global_rot_mats"][:, 0], tracks["root_positions"]),
-                  "chest": (tracks["global_rot_mats"][:, 3], tracks["posed_joints"][:, 3])}
-        if asked in spaces:
-            space, place = asked, spaces[asked][0][peak].T @ (place-spaces[asked][1][peak])
-    along = space in SPACES[1:] or any(row["name"] == space and "held" in row for row in args.get("objects", ()))      # Hips that move take such a place along.
     return motion_on_clip.beyond(joint, peak, first, end-1, far=float(np.linalg.norm(off[peak]))*size, folded=folded, pelvis=lambda f: tracks["root_positions"][f]*size, ground=args.get("groundMetres", 0.)*size,
                                  shift=None if along else motion_on_clip.hips_for(joint, off[peak])*size, feet=feet, place=None if place is None else place*size, space=space, held=held,
                                  written=[(part, row["frame"]) for row in args["poses"] for part in (key, "pelvis") if "position" in row.get(part, {})])
