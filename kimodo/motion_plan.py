@@ -18,7 +18,7 @@ GUIDE = Path(__file__).with_name("guide")
 TOPICS = ("common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",
           "impact-sense", "social-sense", "terrain-sense", "method", "performance", "pose-design", "keyframing",
           "timing", "music", "speech", "contact", "joints", "natural", "style", "character", "everyday", "props", "burst", "vehicle", "kits", "multi", "together",
-          "acceptance", "review", "video", "engine", "assets", "delivery")
+          "acceptance", "review", "video", "video-people", "engine", "assets", "delivery")
 _SIDE_STEP = re.compile(r"侧步|横移|横步|侧移|侧身|strafe|side[- ]?step|shuffle", re.I)
 _STRADDLE = re.compile(r"horse|saddle|stirrup|bike|bicycle|motor|scooter|pony|donkey|camel")
 _VEHICLE = {"car", "car-door", "car-floor", "car-seat", "driver-seat", "sill", "steering-wheel", "vehicle", "pedal"}
