@@ -126,10 +126,15 @@ def _ruler(legs, window=None):
         height = toe[:, 1]
         shallow = (height >= LOW["toe"]) & (height < STAND["toe"]) & _level(height)
         ground[shallow] = height[shallow]-HIGH["toe"]
-        # A steady glide may be faster than a stand, also on a raised surface.
-        for a, b in _runs((height >= STAND["toe"]) & ~doubt):
-            if b-a >= HIGH["frames"] and np.ptp(height[a:b]) < HIGH["level"]:
+        # Extend a confirmed surface across a fast glide.
+        high = (height >= STAND["toe"]) & ~doubt
+        for a, b in _runs(high):
+            if steps[a:b].any() and np.ptp(height[a:b]) < HIGH["level"]:
                 ground[a:b] = np.median(height[a:b])-HIGH["toe"]
+        # A sustained raised path can still be a contact when height jitter breaks the plateau.
+        for a, b in _runs(high & (ground == 0)):
+            if b-a >= HIGH["frames"] and np.ptp(height[a:b]) < HIGH["near"]:
+                doubt[a:b] = True
         low = (toe[:, 1]-ground < LOW["toe"]) & (ankle[:, 1]-ground < LOW["ankle"]) & ~doubt
         down = low[1:] & low[:-1] & (np.abs(np.diff(ground)) < HIGH["near"])
         flat = ankle[:, 1]-ground < FLAT
@@ -232,12 +237,16 @@ def pick(rows, free):
     """
     fit = [k for k, row in enumerate(rows) if row["legsMetres"] >= APART and row.get("fit", True)] or range(len(rows))
 
-    compare = free is not None and all(rows[k]["slideMetres"] is not None for k in fit)
-
-    def cost(k):
+    def cost(k, compare=False):
         slide = rows[k]["slideMetres"]
         extra = max(0., slide-free) if compare else 0.
         return (extra+rows[k].get("missesMetres", 0.))*100+rows[k]["beyondDegrees"], slide is None, k
+
+    # Compare sliding among measured takes first. Only the other costs are shared with uncertain takes.
+    measured = [k for k in fit if rows[k]["slideMetres"] is not None]
+    if measured and free is not None:
+        best = min(measured, key=lambda k: cost(k, True))
+        fit = [best, *(k for k in fit if rows[k]["slideMetres"] is None)]
     return min(fit, key=cost)
 
 

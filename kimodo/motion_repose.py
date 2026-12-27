@@ -34,6 +34,12 @@ def edits_of(clip):
     return meta.get("edits", []) if meta.get("sha256") == plugin.rlink.sha256(plugin.source(clip, {".npz"})) else []
 
 
+def _miss(distance, short=0.):
+    """Metres outside the reachable tolerance, ignoring subtraction noise at the boundary."""
+    excess = distance-OFF-short
+    return 0. if excess <= 1e-12 else excess
+
+
 def still_there(edits, data, *, keep_misses=False):
     """A range replacement drops displaced targets. A pose edit keeps the delivered positions."""
     import numpy as np
@@ -45,7 +51,7 @@ def still_there(edits, data, *, keep_misses=False):
         if not 0 <= row["frame"] < len(places):
             continue
         there = places[row["frame"], names.index(bone(row["joint"]))]
-        if np.linalg.norm(there-row["position"]) <= OFF:
+        if _miss(np.linalg.norm(there-row["position"])) == 0:
             kept.append(row)
         elif keep_misses:
             kept.append(dict(row, position=there.tolist()))
@@ -316,8 +322,10 @@ class Edit:
         speed = (weight(self.at[self.frame+4], self.names)-weight(self.at[self.frame-4], self.names))/8*FPS
         # The weight of a walker is beside his feet in many frames. What counts is how much farther the edit takes it.
         self.farther = beside(after, self.names, speed)-beside(self.at[self.frame], self.names, speed)
-        self.why = ("feet: model" if not held else "a foot is what moves" if self.joint in feet else "not both feet stand" if not all(self.stand) else
-                    "the weight would be too far beside them, so it may take a step" if self.farther > BEYOND else None)
+        self.why = "feet: model" if not held else "a foot is what moves" if self.joint in feet else "not both feet stand" if not all(self.stand) else None
+        if self.why is None and self.farther > BEYOND:
+            self.why = "the weight would be too far beside them, so it may take a step"
+            self.key, self.short, _ = self._bend([False, False])
         self.told = self.why is None
 
     def _bend(self, keep):
@@ -433,7 +441,7 @@ class Edit:
             row["beyondJoint"] = names[joint]
         # Nobody gets where the arm does not reach.
         key, earlier = self.pose(told)
-        misses = sum(max(0., far-OFF-short) for far, short in zip([row["offMetres"], *row.get("earlierOffMetres", ())], [key[2], *earlier]))
+        misses = sum(_miss(far, short) for far, short in zip([row["offMetres"], *row.get("earlierOffMetres", ())], [key[2], *earlier]))
         jump = turns(r, p)-self.own[2]
         flaw = "the body leans back" if back > LEAN else f"a leg jumps at frame {near.start+1+int(jump.argmax())}" if jump.max() > BAD["jump"] else None
         return dict(row, fit=flaw is None, **({"flaw": flaw} if flaw else {}), **({"missesMetres": misses} if misses > 0 else {}))
@@ -511,11 +519,11 @@ def generate(args, progress, device, model):
     pool = [k for k, one in enumerate(made) if one["told"] == made[-1]["told"]]                # What was asked for last, if the feet were let go.
     used = pool[pick([rows[k] for k in pool], edit.own[0])]
     best = made[used]
-    told = dict(joint=request["joint"], frame=request["frame"], position=request["position"], offMetres=rows[used]["offMetres"], arrived=rows[used]["offMetres"] <= OFF,
+    told = dict(joint=request["joint"], frame=request["frame"], position=request["position"], offMetres=rows[used]["offMetres"], arrived=_miss(rows[used]["offMetres"]) == 0,
                 feetTold=best["told"], **({} if best["told"] else {"feetFree": edit.why or "told where they stand, the body leans back"}),
                 **({"heelDegrees": round(max(edit.key[3]), 1)} if best["told"] and max(edit.key[3]) else {}), slideOfTheClipMetres=None if edit.own[0] is None else round(edit.own[0], 4))
     if edit.earlier:
-        told["earlier"] = [dict(joint=old["joint"], frame=old["frame"], offMetres=far, stayed=far <= OFF) for old, far in zip(edit.earlier, rows[used]["earlierOffMetres"])]
+        told["earlier"] = [dict(joint=old["joint"], frame=old["frame"], offMetres=far, stayed=_miss(far) == 0) for old, far in zip(edit.earlier, rows[used]["earlierOffMetres"])]
     if not rows[used]["fit"]:
         told["flaw"] = rows[used]["flaw"]
     told["note"] = _say(told, rows[used])
@@ -551,9 +559,9 @@ def _fix(edit, told, made):
     """The next step if something is not at its place. Whether the body or the model is to blame makes all the difference for it."""
     key, earlier = edit.pose(told["feetTold"])
     missed, moved = not told["arrived"], [(old, short) for old, short in zip(told.get("earlier", ()), earlier) if not old["stayed"]]
-    if missed and key[2] > OFF:
+    if missed and _miss(key[2]) > 0:
         return "The body does not get there: ask for a nearer place"+("." if told["joint"] == "pelvis" else ", or move the pelvis first.")
-    if any(short > OFF for _, short in moved):
+    if any(_miss(short) > 0 for _, short in moved):
         return "The body does not reach both places in one frame: ask for one that is nearer to the other, or move the pelvis first."
     if missed or moved:
         far = max(told["offMetres"] if missed else 0., *(old["offMetres"] for old, _ in moved), 0.)

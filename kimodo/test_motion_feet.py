@@ -169,6 +169,32 @@ class Measures(unittest.TestCase):
                     self.assertIn("not sure", report["note"])
                     self.assertNotIn("0 cm", report["note"])
 
+    def test_a_faster_circle_in_the_air_does_not_establish_support(self):
+        import motion_findings
+        angle = np.linspace(0., 2*np.pi, 31)
+        for speed in (.54, .56):
+            with self.subTest(speed=speed):
+                radius = speed/(2*feet.FPS*np.sin(np.pi/30))
+                left = np.stack([radius*np.cos(angle), np.full(31, .12), .15+radius*np.sin(angle)], axis=1)
+                r, p, sk = person(31, 77, left=left)
+                self.assertFalse(feet.steps(feet.Legs(r, p, sk), 0))
+                _, report = feet.finish(pose_tracks(r, p, sk, 30), sk)
+                self.assertEqual(report["beyondDegrees"], 0.)
+                self.assertIsNone(report["slideMetres"])
+                self.assertEqual([row["code"] for row in motion_findings.feet(dict(feet=report), {})], ["feet_uncertain"])
+
+    def test_height_jitter_on_a_step_does_not_hide_drift_as_zero(self):
+        up = np.array([0., .18, 0.])
+        for pad in (0, 15):
+            with self.subTest(pad=pad):
+                n = 60+2*pad
+                left = up+ramp(n, pad+5, pad+55, [.03, 0., 0.])
+                left[pad:pad+60, 1] += .003*np.sin(np.arange(60)*np.pi/5)
+                r, p, sk = person(n, 77, root=up, left=left, right=up)
+                _, report = feet.finish(pose_tracks(r, p, sk, 30), sk)
+                for field in ("slideBeforeMetres", "slideMetres", "wholeFootMetres"):
+                    self.assertIsNone(report[field])
+
     def test_a_foot_that_stands_does_not_slide(self):
         for joints in (30, 77):
             told = feet.measure(*person(joints=joints))
@@ -590,6 +616,11 @@ class Hold(unittest.TestCase):
 class Pick(unittest.TestCase):
     def row(self, slide=.05, beyond=0., legs=.2, **more):
         return dict(slideMetres=slide, beyondDegrees=beyond, legsMetres=legs, **more)
+
+    def test_an_uncertain_take_keeps_the_better_measured_take_in_contention(self):
+        rows = [self.row(.2402), self.row(0.), self.row(None, 1.01)]
+        self.assertEqual(feet.pick(rows, 0.), 1)
+        self.assertEqual(feet.pick([self.row(.24), self.row(.12), self.row(None, 1.)], 0.), 1)
 
     def test_missing_slide_does_not_outweigh_a_missed_target(self):
         self.assertEqual(feet.pick([self.row(None), self.row(.01, missesMetres=.3)], .08), 0)

@@ -90,6 +90,14 @@ class Bend(unittest.TestCase):
 
 
 class Questions(unittest.TestCase):
+    def test_a_step_for_balance_releases_the_pelvis_target_immediately(self):
+        edit = self.edit(way=(.4, 0., 0.))
+        self.assertFalse(edit.told)
+        self.assertIn("weight", edit.why)
+        tracks, origin, _ = edit.tracks(edit.told)
+        np.testing.assert_allclose(tracks[-1]["root_positions"][0]+origin, edit.request["position"], atol=1e-6)
+        self.assertAlmostEqual(edit.pose(edit.told)[0][2], 0.)
+
     def test_free_feet_do_not_pull_a_pelvis_target_down(self):
         r, p, sk = person(90, 77, hips=75.)
         p += [3., 0., -2.]
@@ -353,6 +361,15 @@ class Jobs(Studio):
         self.share = 1.
         old, done = self.ask("right-hand", (0., 1.2, 1.))
         self.assertEqual(done["result"]["candidates"][0]["edit"]["fix"], "The body does not get there: ask for a nearer place, or move the pelvis first.")
+
+    def test_exactly_two_centimetres_keeps_the_target_without_a_retry(self):
+        self.share = 0.
+        _, done = self.ask(way=(0., -.02, 0.))
+        row = done["result"]["candidates"][0]
+        self.assertEqual([call["samples"] for call in self.asked], [1])
+        self.assertTrue(row["edit"]["arrived"])
+        kept, = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")["edits"]
+        self.assertEqual(kept["position"], [0., .98, 0.])
 
     def test_a_miss_just_over_two_centimetres_is_retried_and_saved(self):
         self.share = 0.
