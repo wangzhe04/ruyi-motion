@@ -329,15 +329,17 @@ def _generate(args, progress, device):
     with timed(progress, "modelLoadMs"):
         model = load_model(model_name, device=device)
     if "promptBatch" in args:
+        from functools import partial
         from motion_prompt_batch import generate as generate_prompts
-        return generate_prompts(args, progress, device, model, _generate_clip)
+        # Scene checks run once on the group. Each foot pass still needs the requested contacts.
+        return generate_prompts(args, progress, device, model, partial(_generate_clip, contact_args=args))
     if "edit" in args:
         from motion_repose import generate as generate_edit
         return generate_edit(args, progress, device, model)
     return _generate_clip(args, progress, device, model)
 
 
-def _generate_clip(args, progress, device, model):
+def _generate_clip(args, progress, device, model, *, contact_args=None):
     import numpy as np
     from kimodo.tools import seed_everything
     from kimodo.constraints import load_constraints_lst
@@ -379,7 +381,7 @@ def _generate_clip(args, progress, device, model):
     from motion_feet import finish
     offset = span["startFrame"]-max(0, 30-length)//2 if span else 0
     whole = len(original["root_positions"]) if span else sum(frames)
-    still, still_feet = kept_still(tracks, args, whole, offset)
+    still, still_feet = kept_still(tracks, contact_args or args, whole, offset)
     if span:
         around = {*range(span["startFrame"]+1), *range(span["endFrame"]-1, whole)}
         still, still_feet = sorted(around.union(still)), tuple(sorted(around.union(rows)) for rows in still_feet)
@@ -434,6 +436,8 @@ def generation_config(draft, args):
     from motion_quality import requirements
     model = draft["meta"]["model"]
     keys = ("type", "frame_indices", "local_joints_rot", "root_positions", "smooth_root_2d", "global_root_heading")
+    if "edit" in args:
+        keys += ("joint_names",)
     constraints = [{key: row[key] for key in keys if key in row} for row in draft["tracks"]]
     encoder = draft.get("compute", {}).get("encoder", "cpu" if draft["device"] == "cpu" else "unknown")
     config = dict(schema="ruyi.motion.generation.v1", engineVersion=VERSION, model=model,
@@ -449,7 +453,9 @@ def generation_config(draft, args):
     if requirements(args):
         config["evaluationSha256"] = rlink.delivery_digest(dict(requirements(args), quality=args.get("quality")))
     if "edit" in args:
-        config["edit"] = dict({key: value for key, value in args["edit"].items() if key != "source"}, sourceSha256=rlink.sha256(source(args["edit"]["source"], {".npz"})))
+        config.update(heading=draft["heading"], rootMargin=draft["rootMargin"])
+        config["edit"] = dict({key: value for key, value in args["edit"].items() if key != "source"}, sourceSha256=rlink.sha256(source(args["edit"]["source"], {".npz"})),
+                              contextStartFrame=draft["contextStartFrame"], origin=draft["origin"])
     if "replaceRange" in args:
         span = args["replaceRange"]
         config["replaceRange"] = dict(sourceSha256=rlink.sha256(source(span["source"], {".npz"})),
