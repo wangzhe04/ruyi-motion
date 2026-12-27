@@ -93,14 +93,16 @@ The feet that the model draws slide: in 20 newly generated clips of 4.5 seconds 
 
 **Feet that stand (`feet`, default `held`).** Every result goes through a pass before it is written. It takes about 0.02 seconds and no model:
 
-- A foot whose toe is low and slow stands. The toe stays where it rests longest, a flat foot keeps its heading, and knee and hip follow. The way of the pelvis over the ground stays the same. Where a leg is too short the pelvis comes down, by 4 cm at most.
+- A foot whose toe is low and slow stands. The toe goes towards the place where it rests longest, by 3 cm at most, and what is more still slides. A flat foot keeps its heading, and knee and hip follow. The way of the pelvis over the ground stays the same. Where a leg is too short the pelvis comes down, by 4 cm at most, and if that is not enough the foot is moved less: no knee goes straight that was bent.
 - Where an ankle over a foot on the ground would bend more than 28 degrees, the heel comes up and the toe stays.
-- A foot that slides all the time, as on skates or in a moonwalk, is left alone. A stand that would twist a joint further or let the knee jump is given up.
+- If a stand would twist a joint further or let the knee jump, its heading is let go first, and if that does not help it is given up.
+- **For sliding steps write `"feet":"model"`.** Only a foot that glides far, more than 8 cm from the middle of its rest, is left alone by itself. Shorter glides are held: a moonwalk slides 16 cm instead of 42, a skater 16 instead of 44.
+- **Only the floor at height 0 is known.** Feet on stairs, a ladder or a stool are not held and not in `slideMetres`. Then `offFloorFrames` says in how many frames, `offFloorHeights` how high the toes are, and `offFloorMetres` how far they move meanwhile.
 - `pins`, contacts that you asked for, everything outside a `replaceRange` and its first and last frame keep their bytes. A `replaceRange` of a part of the body, `"postprocess":false`, G1 and SMPL-X are not touched.
 
-The same 20 clips slide 4.6 cm on average. Of 60 results 6 had a joint more than 2 degrees past its limit before, and 1 has now. `"feet":"model"` keeps what the model made, bit for bit as 2.3.2 did. Use it for sliding steps, or to get an old result again.
+The same 20 clips slide 5.9 cm on average. Of 60 results 6 had a joint more than 2 degrees past its limit before, and 1 has now. `"feet":"model"` keeps what the model made, bit for bit as 2.3.2 did, so it also gets an old result again.
 
-`candidates[].feet` says what was done: `slideMetres`, `slideBeforeMetres`, `beyondDegrees` (how far the worst joint goes past its limit), `stands`, `givenBack`, `loweredMetres`, `heelDegrees` and one sentence in `note`.
+`candidates[].feet` says what was done: `slideMetres`, `slideBeforeMetres`, `seconds` (how long that is), `beyondDegrees` (how far the worst joint goes past its limit, an ankle also sideways), `stands`, `givenBack`, `loweredMetres`, `heelDegrees` and one sentence in `note`.
 
 **One frame changed (`edit`).** Put a wrist, an ankle or the pelvis of one frame somewhere else, and 24 frames before and after are made again:
 
@@ -117,7 +119,7 @@ The same 20 clips slide 4.6 cm on average. Of 60 results 6 had a joint more than
 - Everything outside the window keeps its bytes, and the fingers stay as they were. `candidates[0].edit` says how far the joint is from its place, and whether the model was told where the feet stand, or why not. If it is not within 2 cm the check `effector_targets` is `failed`, and the job is still done.
 - If the pelvis goes far to the side or ahead, the body can lean beyond its feet for a moment. No number finds that, so watch it.
 
-Feet that slide more than 20 cm, a joint more than 2 degrees past its limit and an edit that missed its place are listed in `rlink.findings`. The numbers are in `motion_rules.json` under `generated`.
+Feet that slide more than 20 cm in 4.5 seconds (a longer motion has as much more), feet on stairs that move as far, a joint more than 2 degrees past its limit and an edit that missed its place are listed in `rlink.findings`, but no sliding with `"feet":"model"`. The numbers are in `motion_rules.json` under `generated`.
 
 ## Plan the key poses first, then start
 

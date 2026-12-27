@@ -13,13 +13,15 @@ import numpy as np
 import engine
 import motion_feet as feet
 import motion_hyperlink as link
+import motion_rules as rules
 import plugin
-from test_motion_feet import drift, person
+from test_motion_feet import drift, on_steps, person, ramp, turned
 
 
 class Studio(unittest.TestCase):
-    """Real jobs in a studio of their own. creep: how far the left foot of every sample slides, in metres."""
-    creep = (.06,)
+    """Real jobs in a studio of their own. creep: how far the left foot of every sample slides, in metres. broken: from which call of the model on it
+    fails, and how."""
+    creep, broken = (.06,), None
     joints = 77
 
     def setUp(self):
@@ -48,6 +50,8 @@ class Studio(unittest.TestCase):
 
             def __call__(self, texts, lengths, *, num_samples, constraint_lst, **options):
                 case.asked.append(dict(texts=texts, frames=list(lengths), samples=num_samples, constraints=constraint_lst, **options))
+                if case.broken and len(case.asked) >= case.broken[0]:
+                    raise case.broken[1]
                 rows = []
                 for k in range(num_samples):
                     r, p, sk = case.drawn(sum(lengths), k, num_samples)
@@ -86,7 +90,7 @@ class FeetInJobs(Studio):
         one, other = self.motion(held), self.motion(model)
         sk = person(5, 77)[2]
         a, b = (feet.measure(data["local_rot_mats"], data["root_positions"], sk)["slideMetres"] for data in (one, other))
-        self.assertLess(a, .002)
+        self.assertLess(a, .01)                                            # No foot is moved farther than 3 cm for it.
         self.assertGreater(b, .05)
         # What the model made is delivered to the last bit.
         r, p, _ = self.drawn(60, 0, 1)
@@ -94,10 +98,12 @@ class FeetInJobs(Studio):
         self.assertEqual(other["root_positions"].tobytes(), p.astype("f4").tobytes())
         told, plain = (status["result"]["candidates"][0]["feet"] for status in (held, model))
         self.assertEqual((told["way"], plain["way"]), ("held", "model"))
+        # By which numbers, and over how long.
+        self.assertEqual([(row["rules"], row["seconds"]) for row in (told, plain)], [(rules.TABLE["generated"]["version"], 2.)]*2)
         self.assertAlmostEqual(told["slideMetres"], a, 3)
         self.assertAlmostEqual(told["slideBeforeMetres"], b, 3)
         self.assertAlmostEqual(plain["slideMetres"], b, 3)
-        self.assertRegex(told["note"], r"slide 0 cm.* 6 cm")
+        self.assertRegex(told["note"], r"slide 1 cm.* 6 cm")
         self.assertNotIn("stands", plain)
         # The receipt and the file beside the motion say the same.
         for status, row in ((held, told), (model, plain)):
@@ -195,22 +201,46 @@ class Listed(Studio):
 
     def test_a_good_motion_has_nothing_in_the_list_and_a_bad_one_has_its_feet(self):
         self.assertEqual(self.rows(self.run_job(segments=WALK)), [])
-        self.creep = (.22,)
-        row, = self.rows(self.run_job(segments=WALK, feet="model"))
-        self.assertEqual((row["code"], row["value"], row["unit"]), ("feet_slide", .2196, "m"))
-        self.assertIn("22 cm", row["text"])
+        self.creep = (.29,)                                                # Too far to be a stand, so nothing holds it.
+        row, = self.rows(self.run_job(segments=WALK))
+        self.assertEqual((row["code"], row["limit"], row["unit"], row["fix"]), ("feet_slide", .2, "m", "Take another seed."))
+        self.assertAlmostEqual(row["value"], .27, delta=.02)
+        self.assertEqual(row["text"], "The feet slide 27 cm over the ground in 2 s. The limit is 20 cm in 4.5 s.")
+        # Whoever writes model wants the feet as they are, for skates or a moonwalk.
+        self.assertEqual(self.rows(self.run_job(segments=WALK, feet="model")), [])
+
+    def test_a_long_clip_may_slide_as_much_for_its_length(self):
+        self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .29]))
+        self.assertEqual(self.rows(self.run_job(segments=[dict(WALK[0], seconds=10)])), [])
+        self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .5]), right=ramp(n, 5, n-5, [0., 0., .5]))
+        row, = self.rows(self.run_job(segments=[dict(WALK[0], seconds=10)]))
+        self.assertAlmostEqual(row["limit"], .2*10/4.5, 3)
+        self.assertRegex(row["text"], r"^The feet slide \d\d cm over the ground in 10 s. The limit is 20 cm in 4.5 s.$")
+
+    def test_feet_on_steps_are_no_feet_that_do_not_slide(self):
+        self.drawn = lambda n, k, samples: on_steps(n, slip=.14)
+        done = self.run_job(segments=[dict(WALK[0], seconds=3)])
+        told = done["result"]["candidates"][0]["feet"]
+        self.assertGreater(told["offFloorFrames"], 55)
+        self.assertRegex(told["note"], r"In \d+ frames a foot rests with its toe \d+ to \d+ cm above the floor.* 2\d cm")
+        row, = self.rows(done)
+        self.assertEqual((row["code"], row["unit"]), ("feet_off_floor", "m"))
+        self.assertAlmostEqual(row["value"], told["offFloorMetres"], 4)
+        # The numbers of the model say so, too, and there is no sentence about 0 cm.
+        plain = self.run_job(segments=[dict(WALK[0], seconds=3)], feet="model")["result"]["candidates"][0]["feet"]
+        self.assertEqual(plain["offFloorFrames"], told["offFloorFrames"])
+        self.assertTrue(plain["note"].startswith("In "), plain["note"])
 
     def test_a_joint_past_its_limit_is_named_with_its_frame(self):
         drawn = self.drawn
 
         def twisted(n, k, samples):
             r, p, sk = drawn(n, k, samples)
-            from test_motion_feet import turned
             r[40, sk.bone_order_names.index("RightForeArm")] = turned(-20., "y")
             return r, p, sk
         self.drawn = twisted
         rows = self.rows(self.run_job(segments=WALK))
-        self.assertEqual([(row["code"], row["at"], row["args"]["part"]) for row in rows], [("joint_past_limit", 40, "right elbow")])
+        self.assertEqual([(row["code"], row["at"], row["args"]["part"], row["fix"]) for row in rows], [("joint_past_limit", 40, "right elbow", "Take another seed.")])
 
 
 class NoChoice(Studio):

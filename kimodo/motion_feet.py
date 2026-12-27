@@ -12,8 +12,8 @@ SIDES = ("Left", "Right")
 LOW, FLAT = rules.generated("slide.low"), rules.generated("slide.flat")
 PACE = rules.generated("slide.pace")
 LIMITS = rules.generated("limits")
-STAND = rules.generated("stand")
-GLIDE, EASE = rules.generated("hold.glide"), rules.generated("hold.ease")
+STAND, HIGH = rules.generated("stand"), rules.generated("stand.high")
+GLIDE, MOST, EASE = rules.generated("hold.glide"), rules.generated("hold.most"), rules.generated("hold.ease")
 SOLE, WOBBLE = rules.generated("hold.flat"), rules.generated("hold.turn")
 REACH, LOWER = rules.generated("hold.reach"), rules.generated("hold.lower")
 BEND, RISE = rules.generated("heel.ankle"), rules.generated("heel.frames")
@@ -64,6 +64,12 @@ def _step(track):
     return np.linalg.norm(np.diff(track[:, [0, 2]], axis=0), axis=1)
 
 
+def _pace(toe):
+    """Metres a second over the ground in every frame, the slower of the way there and the way on."""
+    step = _step(toe)*FPS
+    return np.minimum(np.r_[step[:1], step], np.r_[step, step[-1:]])
+
+
 def sliding(legs):
     """(toe, whole foot): metres that both feet go over the ground while they are on it, added up."""
     toes = whole = 0.
@@ -75,6 +81,35 @@ def sliding(legs):
         flat = (ankle[1:, 1] < FLAT) & (toe[1:, 1] < LOW["toe"]) & (back*FPS < PACE)
         whole += np.minimum(way, back)[flat].sum()
     return float(toes), float(whole)
+
+
+def high(legs):
+    """(side, first, end) of every stretch in which a foot rests higher than on the floor: on a step, a rung or a stool, or held up in the air. Which
+    of them it is nobody knows here, so such a foot is not held, and what it slides is told apart."""
+    rows = []
+    for side in (0, 1):
+        toe, a = legs.toe(side), 0
+        pace, height = _pace(toe), toe[:, 1]
+        fits = (height >= STAND["toe"]) & (pace < STAND["pace"])
+        while a < len(toe):
+            b = a
+            while b < len(toe) and fits[b] and np.ptp(height[a:b+1]) < HIGH["near"]:
+                b += 1
+            if b-a >= HIGH["frames"]:
+                rows.append((side, a, b))
+            a = max(b, a+1)
+    return rows
+
+
+def _off_floor(legs):
+    """What a report says of them, nothing if there are only a few frames."""
+    rows, some = high(legs), np.zeros(len(legs.root), bool)
+    for _, a, b in rows:
+        some[a:b] = True
+    if some.sum() < HIGH["told"]:
+        return {}
+    at = [float(np.median(legs.toe(side)[a:b, 1])) for side, a, b in rows]
+    return dict(offFloorFrames=int(some.sum()), offFloorMetres=float(sum(_step(legs.toe(side)[a:b]).sum() for side, a, b in rows)), offFloorHeights=[round(min(at), 2), round(max(at), 2)])
 
 
 def _past(values, name):
@@ -108,7 +143,7 @@ def beyond(r, sk):
                  _past(angle(-shin[:, 2], -shin[:, 1]), "knee")+_past(side_of(shin[:, 0]), "knee sideways"),
                  # Which way is forward says nothing about a leg that points to the side.
                  _past(angle(thigh[:, 2], -thigh[:, 1]), "hip")*(np.abs(thigh[:, 0]) < .8)+_past(side_of(out*thigh[:, 0]), "hip sideways"),
-                 _past(-vector(side+"Foot")[:, 0], "ankle")]
+                 _past(-(foot := vector(side+"Foot"))[:, 0], "ankle")+_past(foot[:, 1], "ankle sideways")]
         told += [f"{side.lower()} {name}" for name in ("elbow", "knee", "hip", "ankle")]
     for name, chain in (("spine", ("Spine1", "Spine2", "Chest")), ("neck", ("Neck1", "Neck2", "Head"))):
         turn = vector(*chain)
@@ -121,11 +156,12 @@ def measure(r, p, sk, *, legs=None):
     """What a receipt says about the feet and the joints of a motion. None for a skeleton without these numbers."""
     if not fits(sk):
         return None
-    toes, whole = sliding(legs or Legs(r, p, sk))
+    legs = legs or Legs(r, p, sk)
+    toes, whole = sliding(legs)
     past, names = beyond(r, sk)
     frame, joint = np.unravel_index(past.argmax(), past.shape)
     worst = float(past[frame, joint])
-    return dict(slideMetres=toes, wholeFootMetres=whole, beyondDegrees=worst,
+    return dict(seconds=round(len(p)/FPS, 2), slideMetres=toes, wholeFootMetres=whole, **_off_floor(legs), beyondDegrees=worst,
                 **(dict(beyondJoint=names[joint], beyondFrame=int(frame)) if worst > 0 else {}))
 
 
@@ -177,8 +213,7 @@ def stands(toe):
 
     The heel does not count. A foot that rolls over its toe stands on it until the toe leaves.
     """
-    step = _step(toe)*FPS
-    pace = np.minimum(np.r_[step[:1], step], np.r_[step, step[-1:]])
+    pace = _pace(toe)
     down = (toe[:, 1] < STAND["toe"]) & (pace < STAND["pace"])
     for a, b in _runs(~down):
         if a > 0 and b < len(down) and b-a <= STAND["gap"] and (toe[a:b, 1] < STAND["toe"]+.01).all():
@@ -243,6 +278,12 @@ def _between(moved, known):
         come, go = (m*min(1., .06/max(np.linalg.norm(m), 1e-11)) for m in (come, go))
         moved[a:b] = (2*t**3-3*t**2+1)*moved[a-1]+(t**3-2*t**2+t)*come+(3*t**2-2*t**3)*moved[b]+(t**3-t**2)*go
     return moved
+
+
+def _soft(moved):
+    """No foot goes farther than MOST from where the model put it. From six tenths of that on it follows less and less."""
+    far, easy = _length(moved), .6*MOST
+    return moved*np.where(far <= easy, 1., (easy+(MOST-easy)*np.tanh((far-easy)/(MOST-easy)))/np.maximum(far, 1e-9))
 
 
 def _wide(need):
@@ -310,8 +351,8 @@ def _reach(legs, side, ankle, foot, lift, at):
     return _swing(upper, bent) @ thigh, _swing(was-knee, axis*far-bent) @ shin, foot
 
 
-def _held(r, p, sk, out=(), still=(), still_feet=((), ())):
-    """One attempt of hold(). out: the stands that are not held, as (side, first, end)."""
+def _held(r, p, sk, out=(), still=(), still_feet=((), ()), loose=()):
+    """One attempt of hold(). out: the stands that are not held, as (side, first, end). loose: those that keep their place and not their heading."""
     n, legs = len(p), Legs(r, p, sk)
     fixed = np.zeros(n, bool)
     fixed[list(still)] = True
@@ -338,7 +379,7 @@ def _held(r, p, sk, out=(), still=(), still_feet=((), ())):
             inner = slice(a+(EASE if a > 0 else 0), b-(EASE if b < n else 0))
             known[inner] = held[side, inner] = True
         moved[side, stays[side]] = 0.
-        moved[side] = _between(moved[side], known)
+        moved[side] = _soft(_between(moved[side], known))
         moved[side, stays[side]] = 0.
         # A flat foot that wobbles about its toe would slide with its heel instead.
         ahead = toe-ankle
@@ -351,22 +392,25 @@ def _held(r, p, sk, out=(), still=(), still_feet=((), ())):
                 continue
             known[a:b] = True
             keys = np.flatnonzero(stays[side, a:b])+a
-            if np.degrees(np.ptp(np.percentile(yaw[on], [5, 95]))) <= WOBBLE:
+            if (side, a, b) not in loose and np.degrees(np.ptp(np.percentile(yaw[on], [5, 95]))) <= WOBBLE:
                 heading[side, a:b] = ((yaw[keys].mean() if len(keys) else np.median(yaw[on]))-yaw[a:b])*flat[a:b]
+                # In its first and last frames it may turn with the body already. Held there, it would be twisted in the shin.
+                near = np.flatnonzero(np.degrees(np.abs(yaw[a:b]-np.median(yaw[on]))) <= WOBBLE/2)
+                heading[side, a:a+near[0]] = heading[side, a+near[-1]+1:b] = 0.
+                known[a:a+near[0]] = known[a+near[-1]+1:b] = False
+        known |= stays[side]
         heading[side, stays[side]] = 0.
         heading[side] = _between(heading[side][:, None]*.2, known)[:, 0]/.2 if known.any() else 0.
-    told["movedMetres"] = float(np.linalg.norm(moved, axis=-1).max())
-    # First the hips: how much too short is a leg for its place?
-    need, soles, ankles = np.zeros(n), [], []
+    # First the hips: how much too short is a leg for its place, also on the way there and from there?
+    need, soles, ankles, most = np.zeros(n), [], [], []
     for side in (0, 1):
         sole = _about(np.array([0., 1., 0.]), heading[side]) @ legs.turns[side][2]
         ankle = legs.toe(side)-sole @ legs.bones[side][3]
-        ankle[:, [0, 2]] += moved[side]
         hip = legs.places[side][0]
         length = sum(np.linalg.norm(legs.bones[side][k]) for k in (1, 2))
-        most = np.maximum(REACH*length, _length(hip-legs.ankle(side))[:, 0])
-        high = np.sqrt(np.maximum(most**2-np.sum((ankle-hip)[:, [0, 2]]**2, axis=1), 0.))
-        need = np.maximum(need, np.where(held[side], hip[:, 1]-ankle[:, 1]-high, 0.))
+        most.append(np.maximum(REACH*length, _length(hip-legs.ankle(side))[:, 0]))
+        high = np.sqrt(np.maximum(most[side]**2-np.sum((ankle[:, [0, 2]]+moved[side]-hip[:, [0, 2]])**2, axis=1), 0.))
+        need = np.maximum(need, np.where(held[side] | (_length(moved[side])[:, 0] > 1e-6) | (np.abs(heading[side]) > 1e-6), hip[:, 1]-ankle[:, 1]-high, 0.))
         soles.append(sole)
         ankles.append(ankle)
     need = np.clip(need, 0., LOWER)
@@ -377,6 +421,18 @@ def _held(r, p, sk, out=(), still=(), still_feet=((), ())):
         root[:, 1] -= need
         told["loweredMetres"] = float(need.max())
         legs = Legs(r, root, sk)
+    # Then the feet: one that is still too far away for its leg is moved less.
+    for side in (0, 1):
+        way = np.zeros((n, 3))
+        way[:, [0, 2]] = moved[side]
+        from_hip = ankles[side]-legs.places[side][0]
+        a, b, c = np.sum(way*way, axis=1), np.sum(from_hip*way, axis=1), np.sum(from_hip*from_hip, axis=1)-most[side]**2
+        share = np.clip((np.sqrt(np.maximum(b*b-a*c, 0.))-b)/np.maximum(a, 1e-12), 0., 1.)
+        short = np.where((a > 1e-12) & (a+2*b+c > 0), 1-share, 0.)
+        if short.max() > 1e-6:
+            moved[side] *= (1-np.minimum(_wide(short), 1.))[:, None]
+        ankles[side][:, [0, 2]] += moved[side]
+    told["movedMetres"] = float(np.linalg.norm(moved, axis=-1).max())
     turned = np.array(r, dtype=float)
     for side in (0, 1):
         free, chain = ~stays[side], legs.ids[side]
@@ -419,16 +475,16 @@ def hold(r, p, sk, *, still=(), still_feet=((), ())):
 
     A toe is held where it rests longest. A flat foot keeps its heading, too. Where a leg is too short for that the hips come down a little, and where
     an ankle on the ground would bend too far the heel rises. still are frames in which the hips stay as they are, and still_feet the same for the
-    left and for the right foot, which then name the place of a stand. A stand is given back if it would take a joint of its leg further past its limit
-    or let its knee jump. Rotations and root come back as float64, or as they were with no report for a skeleton without these feet.
+    left and for the right foot, which then name the place of a stand. If a stand would take a joint of its leg further past its limit or let its knee
+    jump, its heading is let go first, and if that does not help it is given back. Rotations and root come back as float64, or as they were with no report for a skeleton without these feet.
     """
     if not fits(sk):
         return r, p, None
     before, legs = beyond(r, sk)[0], Legs(r, p, sk)
     snap = np.abs(np.diff(_knee(r, legs), 2, axis=0))
-    out = set()
+    out, loose = set(), set()
     while True:
-        turned, root, told = _held(r, p, sk, out, still, still_feet)
+        turned, root, told = _held(r, p, sk, out, still, still_feet, loose)
         worse = beyond(turned, sk)[0]-before > WORSE
         jumps = np.abs(np.diff(_knee(turned, legs), 2, axis=0))-snap > SNAP
         blamed = set()
@@ -443,7 +499,8 @@ def hold(r, p, sk, *, still=(), still_feet=((), ())):
             # No stand is to blame, or none is left. The motion was better as it came.
             turned, root, told = np.array(r, dtype=float), np.array(p, dtype=float), dict(rows=[], movedMetres=0., loweredMetres=0., heelDegrees=0.)
             break
-        out |= blamed
+        out |= blamed & loose
+        loose |= blamed
     return turned, root, dict(stands=len(told.pop("rows")), **told, givenBack=len(out))
 
 
@@ -471,12 +528,14 @@ def finish(data, sk, way="held", *, still=(), still_feet=((), ()), window=None):
             said["beyondFrame"] += a
         return said
     before, part = told_of(r, p), dict(frames=[a, b]) if window else {}
+    report = dict(way=way, rules=rules.TABLE["generated"]["version"])
     if way == "model":
-        return data, dict(way=way, **part, **_round(before))
+        report.update(**part, **_round(before))
+        return data, dict(report, **(dict(note=_above(report)) if "offFloorFrames" in report else {}))
     turned, root, told = hold(r, p, sk, still=still, still_feet=still_feet)
     changed = _changed(data, turned.astype(r.dtype), root.astype(p.dtype), sk)
     after = told_of(changed["local_rot_mats"], changed["root_positions"])
-    report = dict(way=way, **part, **_round(after), slideBeforeMetres=round(before["slideMetres"], 4), beyondBeforeDegrees=round(before["beyondDegrees"], 2),
+    report = dict(report, **part, **_round(after), slideBeforeMetres=round(before["slideMetres"], 4), beyondBeforeDegrees=round(before["beyondDegrees"], 2),
                   stands=told["stands"], givenBack=told["givenBack"], loweredMetres=round(told["loweredMetres"], 4), heelDegrees=round(told["heelDegrees"], 1))
     return changed, dict(report, note=_say(report))
 
@@ -488,11 +547,19 @@ def _round(told):
 def _say(report):
     where = " in the new part" if "frames" in report else ""
     text = f"Feet that stand are held: they slide {report['slideMetres']*100:.0f} cm in all{where}, and {report['slideBeforeMetres']*100:.0f} cm as the model made them."
+    if "offFloorFrames" in report:
+        text = f"{text if report['stands'] else 'No foot stands on the floor'+where+'.'} {_above(report)}"
     if report["beyondBeforeDegrees"] > max(1., report["beyondDegrees"]):
         text += f" The joint that goes farthest past its limit does so by {report['beyondDegrees']:.0f} degrees, and by {report['beyondBeforeDegrees']:.0f} before."
     if report["loweredMetres"] >= .005:
         text += f" The hips are up to {report['loweredMetres']*100:.1f} cm lower."
     return text
+
+
+def _above(report):
+    low, top = (round(height*100) for height in report["offFloorHeights"])
+    return (f"In {report['offFloorFrames']} frames a foot rests with its toe {low} to {top} cm above the floor, on a step or a stool or in the air. The engine does not hold it there, "
+            f"and the {report['offFloorMetres']*100:.0f} cm that it moves are not in slideMetres.")
 
 
 def _changed(data, r, p, sk):

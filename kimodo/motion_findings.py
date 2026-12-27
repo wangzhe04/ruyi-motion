@@ -588,12 +588,16 @@ def audition(result, left):
 def feet(one, who):
     """What will be seen of the feet and joints of a take of a model, and whether an edited joint got to its place."""
     said, edit, found, limit = one.get("feet"), one.get("edit"), [], motion_rules.generated("told")
-    if said and said["slideMetres"] > limit["slide"]:
-        found.append(row("feet_slide", "feet", "warning", f"The feet slide {said['slideMetres']*100:.0f} cm over the ground in all.", value=said["slideMetres"], limit=limit["slide"], unit="m",
-                         fix="Take another seed.", **who))
+    if said and said["way"] != "model":                          # Whoever asks for the feet of the model wants them to slide, on skates for example.
+        most, time = round(limit["slide"]*max(1., said["seconds"]/limit["seconds"]), 3), f"in {said['seconds']:g} s"
+        for name, value, text in (("feet_slide", said["slideMetres"], "The feet slide {} cm over the ground "+time+"."),
+                                  ("feet_off_floor", said.get("offFloorMetres", 0.), "Feet that rest above the floor, as on steps, move {} cm there "+time+", and nothing holds them.")):
+            if value > most:
+                found.append(row(name, "feet", "warning", f"{text.format(round(value*100))} The limit is {limit['slide']*100:g} cm in {limit['seconds']:g} s.", value=value, limit=most, unit="m",
+                                 fix="Take another seed.", **who))
     if said and said["beyondDegrees"] > limit["joint"]:
         found.append(row("joint_past_limit", "joints", "warning", f"The {said['beyondJoint']} goes {said['beyondDegrees']:.0f} degrees past its limit at frame {said['beyondFrame']}.",
-                         frame=said["beyondFrame"], value=said["beyondDegrees"], limit=limit["joint"], unit="degrees", part=said["beyondJoint"], **who))
+                         frame=said["beyondFrame"], value=said["beyondDegrees"], limit=limit["joint"], unit="degrees", part=said["beyondJoint"], fix="Take another seed.", **who))
     if edit and not edit["arrived"]:
         found += missed(dict(joint=edit["joint"], frame=edit["frame"], errorMetres=edit["offMetres"], toleranceMetres=motion_rules.generated("edit.off")), who)
     return found

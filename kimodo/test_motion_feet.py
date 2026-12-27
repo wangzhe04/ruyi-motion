@@ -23,13 +23,16 @@ def turned(degrees, axis="y"):
     return Rotation.from_euler(axis, degrees, degrees=True).as_matrix()
 
 
-def person(n=60, joints=30, *, root=None, left=(0., 0., 0.), right=(0., 0., 0.), yaw=None, pitch=None):
+def person(n=60, joints=30, *, root=None, left=(0., 0., 0.), right=(0., 0., 0.), yaw=None, pitch=None, hips=None):
     """Somebody who stands with straight arms at his sides. root: his way in metres. left, right: how far each ankle is from its place under a
-    body that never moved, one row or one for each frame. yaw, pitch: turns of the left foot in the world about its ankle, in degrees."""
+    body that never moved, one row or one for each frame. yaw, pitch: turns of the left foot in the world about its ankle, in degrees.
+    hips: degrees that he turns over his feet. His left foot turns along unless yaw takes that off."""
     sk = skeleton(joints)
     names = sk.bone_order_names
     r = np.tile(np.eye(3), (n, joints, 1, 1))
     p = np.tile([0., HIGH, 0.], (n, 1))+(0. if root is None else np.asarray(root, float))
+    if hips is not None:
+        r[:, 0] = Rotation.from_euler("y", (np.zeros(n)+hips)[:, None], degrees=True).as_matrix()
     for name, bend in (("Leg", -12.), ("Shin", 24.), ("Foot", -12.)):      # Knees are never quite straight.
         for side in ("Left", "Right"):
             r[:, names.index(side+name)] = turned(bend, "x")
@@ -46,6 +49,15 @@ def person(n=60, joints=30, *, root=None, left=(0., 0., 0.), right=(0., 0., 0.),
         extra = Rotation.from_euler("yx", np.stack([np.zeros(n)+(0. if yaw is None else yaw), np.zeros(n)+(0. if pitch is None else pitch)], 1), degrees=True).as_matrix()
         r[:, foot] = world[:, shin].swapaxes(-1, -2) @ extra @ world[:, foot]
     return r, p, sk
+
+
+def on_steps(n=90, slip=.05, high=(.18, .36)):
+    """Somebody goes up two steps and stands there, the left foot on the first and the right one on the second. Both creep."""
+    left = ramp(n, 10, 20, [0., high[0], .3])+ramp(n, 30, 80, [0., 0., slip])
+    right = ramp(n, 22, 32, [0., high[1], .3])+ramp(n, 40, 80, [slip, 0., 0.])
+    for way, a, b in ((left, 10, 20), (right, 22, 32)):
+        way[:, 1] += .06*np.sin(np.pi*np.interp(np.arange(n), [a, b], [0., 1.]))
+    return person(n, left=left, right=right, root=ramp(n, 10, 34, [0., high[0]-.02, .15]))
 
 
 def ramp(n, a, b, way):
@@ -97,6 +109,28 @@ class Measures(unittest.TestCase):
         self.assertAlmostEqual(told["beyondDegrees"], 22., 4)
         self.assertEqual((told["beyondJoint"], told["beyondFrame"]), ("left knee", 20))
 
+    def test_a_foot_that_is_turned_sideways_in_its_shin_is_past_its_limit(self):
+        r, p, sk = person(hips=np.full(60, 50.), yaw=np.full(60, -50.))
+        told = feet.measure(r, p, sk)
+        self.assertEqual(told["beyondJoint"], "left ankle")
+        self.assertAlmostEqual(told["beyondDegrees"], 50.-rules.generated("limits")["ankle sideways"][1], 0)
+        self.assertEqual(feet.measure(*person(hips=np.full(60, 25.), yaw=np.full(60, -25.)))["beyondDegrees"], 0.)
+
+    def test_feet_that_rest_above_the_floor_are_told_and_not_counted_as_0(self):
+        r, p, sk = on_steps()
+        told = feet.measure(r, p, sk)
+        self.assertLess(told["slideMetres"], .02)
+        self.assertAlmostEqual(told["offFloorMetres"], .10, 2)
+        self.assertGreater(told["offFloorFrames"], 55)
+        np.testing.assert_allclose(told["offFloorHeights"], [.18+.03, .36+.03], atol=.012)
+        for still in (person(), person(root=[0., 0., 0.], left=drift(60, 5, 55, [0., 0., .06]))):
+            self.assertNotIn("offFloorFrames", feet.measure(*still))
+        # Neither a step nor the top of a jump is a rest.
+        t = (np.arange(60)-30)/30
+        up = np.zeros((60, 3))
+        up[:, 1] = np.maximum(0., .3-4.9*t*t)
+        self.assertNotIn("offFloorFrames", feet.measure(*person(left=up, right=up, root=up)))
+
     def test_robots_and_other_bodies_are_not_measured(self):
         for joints in (22, 34):
             self.assertIsNone(feet.measure(np.tile(np.eye(3), (40, joints, 1, 1)), np.zeros((40, 3)), skeleton(joints)))
@@ -124,10 +158,10 @@ class Hold(unittest.TestCase):
 
     def test_a_foot_that_creeps_stays_where_it_stands(self):
         for joints in (30, 77):
-            r, p, sk = person(joints=joints, left=drift(60, 5, 55, [.02, 0., .06]))
+            r, p, sk = person(joints=joints, left=drift(60, 5, 55, [.01, 0., .03]))
             q, root, told = feet.hold(r, p, sk)
             before, after = feet.measure(r, p, sk), feet.measure(q, root, sk)
-            self.assertGreater(before["slideMetres"], .06)
+            self.assertGreater(before["slideMetres"], .03)
             self.assertLess(after["slideMetres"], .001)
             self.assertEqual((told["stands"], told["givenBack"]), (2, 0))
             # The hips stay over the same place of the ground, and nothing but the legs changes.
@@ -135,6 +169,19 @@ class Hold(unittest.TestCase):
             legs = [sk.bone_order_names.index(side+part) for side in ("Left", "Right") for part in ("Leg", "Shin", "Foot", "ToeBase")]
             self.same(np.delete(r, legs, 1), np.delete(q, legs, 1))
             self.assertLess(np.abs(places(r, p, sk, "LeftToeBase")[:, 1]-places(q, root, sk, "LeftToeBase")[:, 1]).max(), .002)
+
+    def test_no_foot_is_moved_more_than_a_little_from_where_the_model_put_it(self):
+        most = rules.generated("hold.most")
+        for way in (.06, .10, .14):
+            with self.subTest(way=way):
+                r, p, sk = person(90, left=drift(90, 5, 85, [0., 0., way]))
+                q, root, told = feet.hold(r, p, sk)
+                toe, was = places(q, root, sk, "LeftToeBase"), places(r, p, sk, "LeftToeBase")
+                self.assertLess(np.linalg.norm(toe-was, axis=1).max(), most+1e-4)
+                self.assertLessEqual(told["movedMetres"], most)
+                self.assertLess(feet.measure(q, root, sk)["slideMetres"], way-1.5*most)
+                # What is more than that still slides, and begins and ends softly.
+                self.assertLess(np.abs(np.diff(toe[:, 2], 2)).max(), .002)
 
     def test_somebody_who_stands_still_is_left_alone(self):
         r, p, sk = person()
@@ -171,6 +218,44 @@ class Hold(unittest.TestCase):
         a, b = (pose_tracks(m, w, sk, 30)["global_rot_mats"][:, foot] for m, w in ((r, p), (q, root)))
         self.assertLess(np.degrees(Rotation.from_matrix(a.swapaxes(-1, -2) @ b).magnitude()).max(), .5)
 
+    def test_a_foot_that_turns_away_with_the_hips_at_the_end_of_its_stand_is_let_go(self):
+        """Somebody turns on the spot. His foot stands, turns along in its last frames and leaves."""
+        n, frames = 110, np.arange(110)
+        hips = np.interp(frames, [60, 84], [0., 48.])
+        heading = np.interp(frames, [76, 80, 86], [0., 24., 48.])                         # Of the foot in the world.
+        way = np.zeros((n, 3))
+        way[:, 1] = .12*np.sin(np.pi*np.interp(frames, [80, 92], [0., 1.]))
+        r, p, sk = person(n, left=way, hips=hips, yaw=heading-hips)
+        q, root, told = feet.hold(r, p, sk)
+        self.assertGreaterEqual(told["stands"], 2)
+        foot = sk.bone_order_names.index("LeftFoot")
+        before, after = (np.abs(np.degrees(Rotation.from_matrix(m[:, foot]).as_rotvec()[:, 1])) for m in (r, q))
+        self.assertGreater(before.max(), 25.)
+        self.assertLess((after-before).max(), 6.)
+        self.assertLess(after.max(), before.max()+3.)
+        # Before that it keeps its heading as ever.
+        toe, ankle = (places(q, root, sk, name)[5:70] for name in ("LeftToeBase", "LeftFoot"))
+        self.assertLess(np.ptp((toe-ankle)[:, 0]), .001)
+
+    def test_a_pinned_foot_keeps_its_turn_at_the_end_of_a_stand(self):
+        heading = np.interp(np.arange(60), [54, 58], [0., 24.])
+        r, p, sk = person(yaw=heading)
+        still = [58, 59]
+        q, root, told = feet.hold(r, p, sk, still=still, still_feet=(still, still))
+        self.same(q, r, still)
+        self.same(root, p, still)
+
+    def test_a_heading_that_would_twist_the_ankle_further_is_let_go_and_the_toe_is_held(self):
+        """The ankle is near its limit all the time and the foot turns slowly with the hips. Held to one heading it would go past it."""
+        drifts = np.interp(np.arange(60), [5, 55], [0., 9.])
+        r, p, sk = person(hips=34.+drifts, yaw=np.full(60, -34.))
+        self.assertLess(feet.measure(r, p, sk)["beyondDegrees"], 1.)
+        q, root, told = feet.hold(r, p, sk)
+        self.assertLess(feet.measure(q, root, sk)["beyondDegrees"], 1.)
+        self.assertEqual((told["stands"], told["givenBack"]), (2, 0))
+        self.assertGreater(feet.measure(r, p, sk)["slideMetres"], .04)
+        self.assertLess(feet.measure(q, root, sk)["slideMetres"], .01)
+
     def test_a_flat_foot_that_wobbles_a_little_keeps_its_heel_too(self):
         r, p, sk = person(yaw=4.*np.sin(np.arange(60)/4.))
         q, root, told = feet.hold(r, p, sk)
@@ -206,6 +291,8 @@ class Hold(unittest.TestCase):
         toe, was = places(q, root, sk, "LeftToeBase"), places(r, p, sk, "LeftToeBase")
         self.assertLess(np.abs(np.diff(toe[:, 2])).max(), np.abs(np.diff(was[:, 2])).max()+.0005)
         one = [30]
+        r, p, sk = person(left=drift(60, 5, 55, [0., 0., .03]))
+        was = places(r, p, sk, "LeftToeBase")
         q, root, told = feet.hold(r, p, sk, still=one, still_feet=(one, ()))
         self.same(q, r, one)
         np.testing.assert_allclose(places(q, root, sk, "LeftToeBase")[5:55], np.tile(was[30], (50, 1)), atol=.001)
@@ -218,6 +305,26 @@ class Hold(unittest.TestCase):
         self.assertLess(told["loweredMetres"], rules.generated("hold.lower")+1e-9)
         self.assertTrue((root[:, 1] <= p[:, 1]+1e-12).all())
         self.assertLess(feet.measure(q, root, sk)["slideMetres"], .6*feet.measure(r, p, sk)["slideMetres"])
+
+    def test_no_knee_goes_straight_that_was_bent(self):
+        """The body leaves over a foot that creeps after it. Held back, its leg is short, also in the frames in which it has left already."""
+        n, frames = 70, np.arange(70)
+        for high in (0., -.012):
+            with self.subTest(high=high):
+                ahead = ramp(n, 10, 60, [0., 0., .42])
+                way = ramp(n, 10, 40, [0., 0., .045])+ramp(n, 41, 58, [0., 0., .4])
+                way[:, 1] = .05*np.sin(np.pi*np.interp(frames, [40, 58], [0., 1.]))
+                r, p, sk = person(n, left=way, right=ahead, root=ahead+[0., high, 0.])
+                q, root, told = feet.hold(r, p, sk)
+                self.assertEqual(told["givenBack"], 0)
+                self.assertGreater(told["movedMetres"], .02)
+
+                def reach(r, p):
+                    legs = feet.Legs(r, p, sk)
+                    return np.linalg.norm(legs.ankle(0)-legs.places[0][0], axis=1)/sum(np.linalg.norm(legs.bones[0][k]) for k in (1, 2))
+                before, after = reach(r, p), reach(q, root)
+                self.assertGreater(before.max(), .97)
+                self.assertLess((after-np.maximum(before, rules.generated("hold.reach"))).max(), 5e-5)
 
     def test_the_heel_comes_up_before_the_ankle_goes_too_far(self):
         low = np.zeros((60, 3))
