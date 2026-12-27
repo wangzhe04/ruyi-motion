@@ -41,6 +41,11 @@ def film(name):
     return TABLE["film"]["values"][name]["value"]
 
 
+def generated(name):
+    """A number by which a motion out of the model is measured and put right. They have a version of their own, `generated.version` in the table."""
+    return TABLE["generated"]["values"][name]["value"]
+
+
 def versions(operation):
     """The numbers of the rules that a new answer of this operation goes by. Limits for what is said about a film have a number of their own in the
     table."""
