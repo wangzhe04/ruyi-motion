@@ -1459,8 +1459,8 @@ class GivenPathTests(unittest.TestCase):
         np.savez(self.home/"jobs"/name/"drawn.npz", **dict(older, size=np.array([200, 854])))
         with self.assertRaisesRegex(ValueError, "send that motion_follow again with previous=jobs/<its id>/solution.npz and without shots: nothing is fitted again"):
             self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{name}/lens.json", effort="draft")
-        # The first person was read from a part beside the middle of the picture, and so was the second: the same camera, and still not a true distance.
-        self.assertIn("80 pixels beside that of the whole picture", own.result["note"])
+        # The first person was read from a part beside the middle of the picture, and so was the second: the same camera, and still not a true distance. Who is alone has none.
+        self.assertNotIn("beside that of the whole picture", own.result["note"])
         self.assertIn("80 pixels beside that of the whole picture", moved.result["note"])
         plain = self.run_it(source="inbox/beside.npz", effort="draft")
         self.assertNotIn("beside that of the whole picture", plain.result["note"])

@@ -747,6 +747,15 @@ class WorkerTests(RoomCase):
         np.testing.assert_allclose(self.apart(told), 1.4, atol=.05)
         self.assertEqual(([row for row in told.look if row["kind"] == "camera"], told.rooms[0]["trusted"]), ([], True))
 
+    def test_who_stands_behind_a_desk_gets_a_note_for_the_legs(self):
+        """In a real fit the made up feet slid 18 cm, and 0 with this note."""
+        done = self.run_it(self.second(change=lambda points: points.__setitem__((..., slice(23, None), 3), .1)))
+        row = next(row for row in done.look if "Half of this person" in row["text"])
+        self.assertIn("if this person stands behind something, the note of this row keeps the legs still and upright", row["text"])
+        self.assertEqual(row["notes"], [{"kind": "ignore", "startFrame": 0, "endFrame": 8, "limbs": ["left-leg", "right-leg"], "as": "standing"}])
+        again = self.run_it(done.source, notes=row["notes"])
+        self.assertTrue(again.asked[0].shot.noted("ignore"))
+
     def test_feet_that_do_not_reach_their_place_are_told(self):
         """The fit went wrong there, and the feet are given up. That is another reason than none being seen."""
         real = near.seen_beside
@@ -822,6 +831,9 @@ class WorkerTests(RoomCase):
         self.assertRegex(text, r"stands 1\.\d m farther from the camera than .*, and 6\.\d m from the camera\. .* about 0\.2 m beside it on the floor, .* about 1\.7 m, give or take 0\.2 m\. Nothing in the request makes that better")
         self.assertEqual((done.rooms[0]["trusted"], round(done.rooms[0]["people"][0]["unsureMetres"], 1)), (False, .2))
         self.assertRegex(done.note, r"give or take 0\.2\d m\. ")
+        # Without the feet it is the size that may be read wrong.
+        done = self.run_it(self.second((.6, 0, -1.6)), proportions=dict(whole=1.))
+        self.assertTrue(any("A body that is read 4 % too large or too small stands about 0.2 m beside its place, towards the camera" in row["text"] for row in done.look), done.look)
 
     def test_a_body_that_leans_to_reach_its_place_is_told(self):
         """The feet are where they are seen and the size in the picture asks for another place: then the hips are off by what the readings tell. The solver of these tests always stands upright."""

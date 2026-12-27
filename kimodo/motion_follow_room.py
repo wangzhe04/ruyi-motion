@@ -529,8 +529,11 @@ class Room:
             people.append(one)
         if found.half.any():
             half = np.flatnonzero(found.half)
-            said.add(dict(kind="unseen", pictures=len(half)), said.frame(half[0]), said.frame(half[-1])+1, 3.5+.05*len(half), f"Half of this person or more is covered{self._by(found)} at the frames {said.listed(found.half)}. "
-                     "What is covered the reader only guesses, so it counts little and the movement there is made up from the pictures around. Give places that you see with points notes.")
+            one, last, legs = said.frame(half[0]), said.frame(half[-1])+1, found.blind[half].mean() < .5
+            said.add(dict(kind="unseen", pictures=len(half)), one, last, 3.5+.05*len(half), f"Half of this person or more is covered{self._by(found)} at the frames {said.listed(found.half)}. "
+                     "What is covered the reader only guesses, so it counts little and the movement there is made up from the pictures around. Give places that you see with points notes."
+                     + (" Shoulders and arms are free: if this person stands behind something, the note of this row keeps the legs still and upright. Not for somebody who sits." if legs else ""),
+                     [dict(kind="ignore", startFrame=one, endFrame=last, limbs=["left-leg", "right-leg"], **{"as": "standing"})] if legs else ())
         larger, first = round(100*(size-1)), self.first
         whom = "the first person" if self.solved or self.lost else "the body of the engine"
         # Whoever says how large the person is has looked, and then the size in the picture tells the place.
@@ -687,8 +690,10 @@ class Room:
                         f"which was found with the first person and not given, and may be {lens*deep:.1f} m off. How far the two are apart across the picture hardly depends on it. If you know the camera, copy the first person "
                         f"again with {' and '.join(guessed)} in cameras, and then this one with the lens.json of that job.")
         elif min(1., deep/max(one["apartMetres"][1], .01))*limit("room.marks")*away > limit("room.unsure"):
-            said.camera(2.4, f"This person stands {where}, and {away:.1f} m from the camera. From there a mark of the reader that lies a few pixels beside a foot is about {limit('room.marks')*away:.1f} m beside it on the floor, towards the "
-                        f"camera and not across the picture. So the distance between the two is about {one['apartMetres'][1]:.1f} m, give or take {one['unsureMetres']:.1f} m. Nothing in the request makes that better.")
+            off = f"{limit('room.marks')*away:.1f} m"
+            said.camera(2.4, f"This person stands {where}, and {away:.1f} m from the camera. "+(f"From there a mark of the reader that lies a few pixels beside a foot is about {off} beside it on the floor, "
+                        if answer.facts.get("placedBy") == "floor" else f"A body that is read {100*limit('room.marks'):.0f} % too large or too small stands about {off} beside its place, ")
+                        + f"towards the camera and not across the picture. So the distance between the two is about {one['apartMetres'][1]:.1f} m, give or take {one['unsureMetres']:.1f} m. Nothing in the request makes that better.")
         else:
             return sure
         return False
@@ -702,8 +707,8 @@ class Said:
         self.k, self.found, self.rows = k, found, []
         self.near = nearest(found.at, np.arange(found.end-found.start))      # The picture that shows each frame.
 
-    def add(self, row, first, last, weight, text):
-        self.rows.append(dict(row, shot=self.k, frame=(first+last-1)//2, startFrame=first, endFrame=last, weight=weight, text=text, notes=[]))
+    def add(self, row, first, last, weight, text, notes=()):
+        self.rows.append(dict(row, shot=self.k, frame=(first+last-1)//2, startFrame=first, endFrame=last, weight=weight, text=text, notes=list(notes)))
 
     def camera(self, weight, text):
         self.add(dict(kind="camera"), self.found.start, self.found.end, weight, text)
