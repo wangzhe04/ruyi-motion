@@ -47,6 +47,9 @@ def window(i, edits, seams, total, when):
     step = clip["sourceFps"]*clip.get("speed", 1)/FPS
     length = clip["endFrame"]-clip["startFrame"]-1
     s = np.minimum((t-start)*step, length*clip.get("repeat", 1))
+    if clip.get("speed", 1) != 1:
+        from compose import source_times
+        s = source_times(length*clip.get("repeat", 1), clip["frames"], clip["sourceFps"], clip["speed"])[t-start]
     s = clip["startFrame"]+(s % length if "repeat" in clip else s)
     return t, (when[t] if when is not None and i == 0 else s)
 
@@ -74,7 +77,7 @@ def tracks(file, count):
     return saved, found
 
 
-def carry(edits, seams, values, sk, warnings, job, when=None):
+def carry(edits, seams, values, sk, warnings, job, when=None, *, size=None):
     """Write job/objects.json with the things of every clip that comes from a job with things. Returns what was carried."""
     from engine import arrays
     from compose import skeleton
@@ -90,7 +93,7 @@ def carry(edits, seams, values, sk, warnings, job, when=None):
                         "Compose that job alone, or with other 77 joint clips.")
         return None
     total, out = len(values["root_positions"]), replay(values, sk)
-    rows, boxes, notes, size = {}, [], [], None
+    rows, boxes, notes = {}, [], []
     for i, clip, origin in found:
         body = replay(arrays(HOME / clip["source"]), skeleton(77))
         try:
@@ -105,7 +108,7 @@ def carry(edits, seams, values, sk, warnings, job, when=None):
             notes.append(f"Clip {i+1} is one performer of a scene. {', '.join(behind[:6])} stayed behind, because others have it in their hands.")
         if size is not None and scale != size:
             notes.append(f"The things of clip {i+1} were left out: characterScale {scale:g} differs from {size:g} of the first "
-                         "clip with things. Give the clips one characterScale.")
+                         "clip. Give the clips one characterScale.")
             continue
         size = scale
         t, s = window(i, edits, seams, total, when)

@@ -557,7 +557,9 @@ def object_tracks(objects, n, carrier=None, world=None):
             rows = [k for k in row.get("keys", ()) if key in k]
             # A thing stays where it is until somebody takes it. Keys for later say nothing about the time before.
             before = [k for k in rows if ends and k["frame"] <= min(ends)]
-            if before and len(before) < len(rows):
+            if rows and ends and not before:
+                rows = [{"frame": min(ends), key: default}, *rows]
+            elif before and len(before) < len(rows):
                 rows = [*before, *([dict(before[-1], frame=min(ends))] if before[-1]["frame"] < min(ends) else []), *rows[len(before):]]
             if not rows:
                 tracks.append(np.tile(np.atleast_1d(default), (n, 1)))

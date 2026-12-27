@@ -114,11 +114,13 @@ def _things(args, named, plain, folder, frame):
     if (folder/"objects.json").is_file():
         where = {row["name"]: row for row in json.loads((folder/"objects.json").read_text("utf8"))["objects"]}
     rows, known = args.setdefault("objects", []), {row["name"]: row for row in named.get("objects", ())}
+    from motion_kit import Scene
+    parts = {kit.called(name) for kit in Scene(named).kits for name in kit.parts}
     for row in plain.get("objects", ()):
         name, state = row["name"], where.get(row["name"])
         if state is None:
             continue
-        part = "mechanism" in row and name not in {r["name"] for r in named.get("objects", ()) if "origin" in r}
+        part = name in parts
         mine = next((r for r in rows if r["name"] == name), None)
         if part or (known.get(name) or {}).get("drive"):
             if mine is None:
@@ -139,11 +141,27 @@ def _opening(row, state, frame):
     home = row.get("origin", (0., 0., 0.))
     if m.get("kind") == "slider":
         from motion_drive import _rail
-        moved, limit = [a-b for a, b in zip(place, home)], m.get("limit", 2.)
-        return round(min((limit*k/400 for k in range(401)), key=lambda s: math.dist(_rail(row, s), moved)), 4)
+        moved = [a-b for a, b in zip(place, home)]
+        path = m.get("path") or [(0., 0., 0.), _rail(row, 1.)]
+        best, length = (math.inf, 0.), 0.
+        for a, b in zip(path, path[1:]):
+            span = math.dist(a, b)
+            axis = [(y-x)/span for x, y in zip(a, b)]
+            along = max(0., sum((v-x)*u for v, x, u in zip(moved, a, axis)))
+            if b is not path[-1]:
+                along = min(along, span)
+            distance = math.dist(moved, [x+along*u for x, u in zip(a, axis)])
+            best = min(best, (distance, length+along))
+            length += span
+        return min(round(best[1], 5), m.get("limit", math.inf))
     axis = row.get("axis", (0., 1., 0.))
     size = math.hypot(*axis)
     angle = math.degrees(2*math.atan2(sum(a*b for a, b in zip(turned, axis))/size, turned[3]))
+    # Expanded drives keep every change and omit identical intermediate keys. A sparse authored
+    # hinge can be between keys, so only trust a turn count that matches the saved orientation.
+    key = next((k for k in reversed(row.get("keys", ())) if k["frame"] <= frame and "degrees" in k), None)
+    if key is not None and "opens" in m and abs((key["degrees"]-angle+180.) % 360.-180.) < 1e-5:
+        return min(abs(key["degrees"]), m.get("limit", math.inf))
     return round(abs((angle+180.) % 360.-180.), 3)
 
 

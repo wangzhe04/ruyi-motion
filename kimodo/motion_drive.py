@@ -50,6 +50,11 @@ def _require(condition, message):
         raise ValueError(message)
 
 
+def axis_of(row):
+    """A slider travels forward by default. A hinge turns about the vertical."""
+    return row.get("axis", (0., 0., 1.) if (row.get("mechanism") or {}).get("kind") == "slider" else (0., 1., 0.))
+
+
 def check(row, where):
     """Refuse a part that has no way to go, or whose weight and sizes nobody could work with."""
     mechanism = row.get("mechanism") or {}
@@ -57,7 +62,7 @@ def check(row, where):
         rule = MECHANISM["properties"][key]
         if "minimum" in rule:
             _require(rule["minimum"] <= value <= rule["maximum"], f"{where}.mechanism.{key} is {value:g}, allowed are {rule['minimum']:g} to {rule['maximum']:g}.")
-    _require(math.hypot(*row.get("axis", (0., 1., 0.))) > 1e-6, f"{where}.axis must not be zero.")
+    _require(math.hypot(*axis_of(row)) > 1e-6, f"{where}.axis must not be zero.")
     path = mechanism.get("path")
     if path:
         _require(mechanism.get("kind") == "slider", f"{where}.mechanism.path is the rail of a slider. Write kind slider, or leave it out.")
@@ -93,7 +98,7 @@ class Part:
         self.latch, self.opens = bool(m.get("latch")), m.get("opens")
         self.known = bool(m.get("kilograms"))
         self.path = m.get("path")
-        self.axis, self.origin = row.get("axis", (0., 1., 0.)), row.get("origin", (0., 0., 0.))
+        self.axis, self.origin = axis_of(row), row.get("origin", (0., 0., 0.))
 
     def near(self, q):
         """How far it is from the middle of the stop that has hold of it, in shares of its width, or None."""
@@ -390,8 +395,9 @@ def _rail(row, s):
     """Metres beside the origin after s metres along the rail."""
     path = (row.get("mechanism") or {}).get("path")
     if not path:
-        size = math.hypot(*row.get("axis", (0., 0., 1.)))
-        return [s*v/size for v in row.get("axis", (0., 0., 1.))]
+        axis = axis_of(row)
+        size = math.hypot(*axis)
+        return [s*v/size for v in axis]
     for a, b in zip(path, path[1:]):
         size = math.dist(a, b)
         if s <= size or b is path[-1]:
@@ -463,7 +469,7 @@ def pull(part, row, local, load, opening):
         size = math.dist(a, b)
         return [(y-x)/size for x, y in zip(a, b)], load
     sign = (row.get("mechanism") or {}).get("opens", 1)
-    a, b = (turn(row.get("axis", (0., 1., 0.)), sign*(opening+d), local) for d in (-.5, .5))
+    a, b = (turn(part.axis, sign*(opening+d), local) for d in (-.5, .5))
     size = max(1e-9, math.dist(a, b))
     return [(y-x)/size for x, y in zip(a, b)], load/max(.05, math.degrees(size))
 

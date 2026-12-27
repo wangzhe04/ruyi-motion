@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 
-from compose import FPS, MAX_FRAMES, cycles, mix, resample, skeleton
+from compose import FPS, MAX_FRAMES, closure, cycles, mix, resample, rotation_delta, skeleton
 from motion_edit import close_cycle as close
 import motion_cast as cast
 import motion_cast_solve as solve
@@ -47,6 +47,7 @@ class Part:
             things = {name: (lambda r, p: (r[:, 0], p))(*resample(r[:, None], p, FPS, self.speed)) for name, (r, p) in things.items()}
         self.clips, self.things = clips, things
         self.n, self.lap = len(next(iter(clips.values()))[1]), last-self.first-1
+        self.step = self.lap*self.repeat/(self.n-1)
 
     def lapped(self, clip, travel, thing=None):
         """A closed scene again and again. All performers travel the same way, or they would drift apart."""
@@ -56,6 +57,11 @@ class Part:
             gone = p[-1]-p[0]
             if np.linalg.norm(gone-travel*[1., 0., 1.]) > .03:
                 raise ValueError(f"{thing!r} does not end where it began in {self.name}, so this scene cannot be repeated.")
+            if closure(r, p)[0] > SAME[1]:
+                # Keep saved repeats playable. Fade only the residual turn over at most twelve intervals.
+                t = np.linspace(0., 1., min(len(r), 13))[:, None, None]
+                r = r.copy()
+                r[-len(t):] = r[-len(t):] @ matrix(t*t*(3.-2.*t)*rotation_delta(r[-1:], r[:1]))
         ramp = np.linspace(0., 1., len(p))[:, None]*((travel-(p[-1]-p[0]))*[1., 0., 1.])
         if np.linalg.norm(ramp[-1]) > .1:
             raise ValueError(f"The performers of {self.name} do not travel together, so it cannot be repeated. Make a loop of it with motion_loop first.")
@@ -72,13 +78,13 @@ class Part:
 
     def now(self, frame, near):
         """The frame of this clip that shows a source frame, in the round closest to a frame of this clip."""
-        return min((round((frame-self.first+lap*self.lap)/self.speed) for lap in range(self.repeat)), key=lambda x: abs(x-near))
+        return min((round((frame-self.first+lap*self.lap)/self.step) for lap in range(self.repeat)), key=lambda x: abs(x-near))
 
     def frames(self, a, b):
         """Where the source frames [a, b) are in this clip, once for every round."""
         found = []
         for lap in range(self.repeat):
-            low, high = ((x-self.first+lap*self.lap)/self.speed for x in (a, b-1))
+            low, high = ((x-self.first+lap*self.lap)/self.step for x in (a, b-1))
             low, high = max(0, math.ceil(low-1e-6)), min(self.n-1, math.floor(high+1e-6))
             if a < self.last and b > self.first and high >= low:
                 found.append((low, high+1))
@@ -171,7 +177,7 @@ def run(job, operation, args, progress):
         raise ValueError(f"Expected {args['expectedFrames']} frames, got {n}")
     stage = Joined(args, parts, starts, clips, sizes, edges, loop, progress)
     # The face and the loose parts of everybody go through the same cuts.
-    stage.beside = {name: dict(edits=[dict(source=part.people[name]["path"], sourceFps=FPS, startFrame=part.first, endFrame=part.last, speed=part.speed, **(
+    stage.beside = {name: dict(edits=[dict(source=part.people[name]["path"], sourceFps=FPS, startFrame=part.first, endFrame=part.last, frames=part.n, speed=part.speed, **(
         {"repeat": part.repeat} if part.repeat != 1 else {})) for part in parts], seams=seams, blend=loop["blendFrames"] if loop else None,
         away=ways[name] if loop and args["loopMode"] == "inPlace" else None) for name in clips}
     stage.play()
@@ -309,7 +315,8 @@ class Joined(solve.Stage):
                     o = min(fade_of(self.parts, self.starts, k), part.n)
                     t = np.linspace(0., 1., o)
                     w = (t*t*(3.-2.*t))[:, None]
-                    turned[a:a+o], at[a:a+o] = mix(turned[a:a+o], r[:o], w), at[a:a+o]*(1.-w)+p[:o]*w
+                    turned[a:a+o] = mix(turned[a:a+o, None], r[:o, None], w[:, None], continuous=True)[:, 0]
+                    at[a:a+o] = at[a:a+o]*(1.-w)+p[:o]*w
                     turned[a+o:a+part.n], at[a+o:a+part.n] = r[o:], p[o:]
                 turned[a+part.n:], at[a+part.n:] = r[-1], p[-1]
                 low, high = self.windows[k]
@@ -363,8 +370,15 @@ class Joined(solve.Stage):
         self.now = self.tracks_of_things()
 
     def open_things(self, travel):
-        return [f"{name!r} ends {far:.2f} m away from where it begins, so it jumps when the loop starts again. Cut the loop where it is in the same place, or bring it back." for name, far in (
-            (row["name"], float(np.linalg.norm(row["track"][1][-1]-row["track"][1][0]-np.array(travel)))) for row in self.props) if far > .03]
+        warnings = []
+        for row in self.props:
+            name, (r, p) = row["name"], row["track"]
+            far, gap = float(np.linalg.norm(p[-1]-p[0]-np.array(travel))), closure(r, p)[0]
+            if far > .03:
+                warnings.append(f"{name!r} ends {far:.2f} m away from where it begins, so it jumps when the loop starts again. Cut the loop where it is in the same place, or bring it back.")
+            if gap > SAME[1]:
+                warnings.append(f"{name!r} ends {gap:.1f} degrees from its starting orientation. Repeating this scene will ease it back into place.")
+        return warnings
 
 
 def fade_of(parts, starts, k):

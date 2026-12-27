@@ -59,6 +59,7 @@ def mix(a, b, weight, *, continuous=False):
 
 # Engines up to 2.2 dropped the end of many clips of more than 60 frames per second. What they made on such a clip is one frame shorter, and still right.
 _SHORT_ENDS = ContextVar("short_ends", default=False)
+_OLD_SPEED = ContextVar("old_speed", default=False)
 
 
 @contextmanager
@@ -71,6 +72,13 @@ def short_ends():
         _SHORT_ENDS.reset(token)
 
 
+def source_times(intervals, count, rate, speed):
+    """One clock for the body and its companions. Keep the old arithmetic on an exact grid."""
+    if speed != 1 and (count-1)*(rate*speed)/FPS != intervals:
+        return np.linspace(0., intervals, count)
+    return np.minimum(np.arange(count)*(rate*speed)/FPS, intervals)
+
+
 def resample(r, p, rate, speed=1):
     """Samples at 30 fps. speed above 1 makes the clip shorter: its last frame is still its last frame."""
     if rate == FPS and speed == 1:
@@ -81,9 +89,14 @@ def resample(r, p, rate, speed=1):
     if not _SHORT_ENDS.get():
         # Every moment of the result that the clip still has. Rounding alone left the last one out of 61 frames at 60.
         count = max(count, math.floor((len(p)-1) * FPS / (rate*speed) + 1e-6) + 1)
+        if speed != 1 and not _OLD_SPEED.get():
+            # There are N-1 intervals. Some short clips only fit the old frame limits.
+            wanted = round((len(p)-1)*FPS/(rate*speed))+1
+            if 3 <= wanted <= MAX_FRAMES or not 3 <= count <= MAX_FRAMES:
+                count = wanted
     if not 3 <= count <= MAX_FRAMES:
         raise ValueError("Clip outside 3..3600 frames after resampling and speed. Change speed or select other frames.")
-    t = np.minimum(np.arange(count) * (rate * speed) / FPS, len(p) - 1)
+    t = source_times(len(p)-1, count, rate, speed)
     i = t.astype(int)
     j = np.minimum(i + 1, len(p) - 1)
     w = (t - i)[:, None]
@@ -185,7 +198,7 @@ def load_clip(spec, *, retain_rate=False, native=None):
     if not retain_rate:
         r, p = resample(r, p, rate, speed)
         if native is not None and path.suffix.lower() == ".npz" and "ue_root_xy_yaw" in data:
-            t = np.arange(len(p)) * (rate * speed) / FPS
+            t = source_times((end-start-1)*repeat, len(p), rate, speed)
             for key, columns in (("ue_root_xy_yaw", 3), ("ue_pelvis_xyz", 3), ("ue_elbow_roll", 2)):
                 if key not in data:
                     continue
@@ -448,6 +461,13 @@ def compose(job, args, progress):
     try:
         return _compose(job, args, progress)
     except OtherLength:
+        if any(clip.get("speed", 1) != 1 for clip in args["clips"]):
+            token = _OLD_SPEED.set(True)
+            try:
+                with suppress(OtherLength):
+                    return _compose(job, args, progress)
+            finally:
+                _OLD_SPEED.reset(token)
         # Somebody may have written down the length that an engine up to 2.2 gave.
         with short_ends(), suppress(OtherLength):
             return _compose(job, args, progress)
@@ -459,6 +479,8 @@ def _compose(job, args, progress):
     from motion_join import remeasure
     from motion_quality import cycle_evidence, evidence, leap_warning, motion_profile, pose_tracks, target_evidence
     edits, seams, warnings, gaits = [], [], [], []
+    if _OLD_SPEED.get():
+        warnings.append("expectedFrames selects the older frame count for speed changes. The first and last poses still match the source.")
     if _SHORT_ENDS.get():
         warnings.append("expectedFrames names the length that engines up to 2.2 gave, so the last frame of a clip of more than 30 frames per second is left out as they did. "
                         "Without expectedFrames, or with the new length, the clip keeps its end.")
@@ -588,10 +610,21 @@ def _compose(job, args, progress):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {key: value.numpy() for key, value in motion.items()}
     things = None
-    if any((origin := motion_origin.of(clip["source"])) and origin.surrounded() for clip in edits):
+    origins = [motion_origin.of(clip["source"]) for clip in edits]
+    scales = []
+    for i, origin in enumerate(origins):
+        try:
+            scales.append(origin.scale() if origin else 1.)
+        except (OSError, ValueError, LookupError, TypeError, AttributeError):
+            scales.append(1.)
+            if not origin.file:  # carry reports damaged object files.
+                warnings.append(f"Could not read the characterScale of clip {i+1}. Assuming 1.")
+    if any(size != scales[0] for size in scales):
+        warnings.append(f"The clips have different sizes. The whole body uses characterScale {scales[0]:g} of the first clip.")
+    if any(origin and origin.surrounded() for origin in origins):
         from compose_objects import carry
         when = curve(args["timeMap"], frames)[0] if time_map and time_map["status"] == "applied" else None
-        things = carry(edits, seams, values, sk, warnings, job, when)
+        things = carry(edits, seams, values, sk, warnings, job, when, size=scales[0])
     import motion_carry
     beside = motion_carry.along(job, edits, seams, values, sk, warnings, blend=blend if mode else None, away=away if mode else None,
                                 when=curve(args["timeMap"], frames)[0] if time_map and time_map["status"] == "applied" else None)
@@ -612,7 +645,17 @@ def _compose(job, args, progress):
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "pelvis" if mode == "inPlace" else "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))
-    hands = carried_hands(args, edits, seams, frames, time_map)
+    if scales[0] != 1.:
+        report["characterScale"] = scales[0]
+    # A hand window is in source frames. Give it the rate actually sampled after rounding the duration.
+    hand_clips = []
+    for clip in edits:
+        if "speed" in clip:
+            intervals = (clip["endFrame"]-clip["startFrame"]-1)*clip.get("repeat", 1)
+            if (clip["frames"]-1)*(clip["sourceFps"]*clip["speed"])/FPS != intervals:
+                clip = dict(clip, speed=intervals*FPS/((clip["frames"]-1)*clip["sourceFps"]))
+        hand_clips.append(clip)
+    hands = carried_hands(args, hand_clips, seams, frames, time_map)
     if r.shape[1] == 77:
         # A hand on the own body belongs there on a character with other proportions too, though nobody asked for it.
         import motion_surface

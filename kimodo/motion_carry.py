@@ -49,6 +49,9 @@ def shown(i, edits, seams, total, when=None):
     t, clip = np.arange(start, stop), edits[i]
     length = clip["endFrame"]-clip["startFrame"]-1
     s = np.minimum((t-start)*clip["sourceFps"]*clip.get("speed", 1)/FPS, length*clip.get("repeat", 1))
+    if clip.get("speed", 1) != 1:
+        from compose import source_times
+        s = source_times(length*clip.get("repeat", 1), clip["frames"], clip["sourceFps"], clip["speed"])[t-start]
     s = clip["startFrame"]+(s % length if "repeat" in clip else s)
     if when is not None and i == 0:
         s = np.asarray(when, float)[t]

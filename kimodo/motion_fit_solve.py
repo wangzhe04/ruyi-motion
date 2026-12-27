@@ -35,14 +35,28 @@ def retimed(request, old, new):
 
     def new_frame(f):
         return int(round(float(np.interp(f, *order)))) if f <= order[0][-1] else int(f+order[1][-1]-order[0][-1])
+
+    def windows(rows, contacts=False):
+        # A handoff is one boundary. An isolated release still includes its last held sample.
+        starts = {(row["joint"] if contacts else None, row["startFrame"]): new_frame(row["startFrame"]) for row in rows}
+        ends = {}
+        for row in rows:
+            joint, end = row["joint"] if contacts else None, row["endFrame"]
+            row["startFrame"] = starts[joint, row["startFrame"]]
+            row["endFrame"] = ends[end] = starts.get((joint, end), new_frame(end-1)+1)
+            if row["endFrame"] < row["startFrame"]+2:
+                return None
+        return ends
+
     result = copy.deepcopy(request)
     for pose in result["poses"]:
         pose["frame"] = places[pose["frame"]]
     if "frames" in result:
         result["frames"] = min(motion_keys.MAX_FRAMES, new_frame(result["frames"]-1)+1)
-    for group in ("contacts", "ballistic"):
-        for row in result.get(group, ()):
-            row["startFrame"], row["endFrame"] = new_frame(row["startFrame"]), new_frame(row["endFrame"]-(group == "contacts"))+(group == "contacts")
+    if windows(result.get("contacts", ()), contacts=True) is None:
+        return request, {}
+    for row in result.get("ballistic", ()):
+        row["startFrame"], row["endFrame"] = new_frame(row["startFrame"]), new_frame(row["endFrame"])
     for thing in result.get("objects", ()):
         for row in thing.get("keys", ()):
             row["frame"] = new_frame(row["frame"])
@@ -50,9 +64,9 @@ def retimed(request, old, new):
             row["startFrame"] = new_frame(row["startFrame"])
             if "endFrame" in row:
                 row["endFrame"] = new_frame(row["endFrame"])
-        ends = {row["endFrame"]: new_frame(row["endFrame"]-1)+1 for row in thing.get("held", ())}
-        for row in thing.get("held", ()):
-            row["startFrame"], row["endFrame"] = new_frame(row["startFrame"]), ends[row["endFrame"]]
+        ends = windows(thing.get("held", ()))
+        if ends is None:
+            return request, {}
         for row in thing.get("flights", ()):
             # It flies from the frame on in which the hand lets go, up to the one in which it is caught or lands.
             row["startFrame"] = ends.get(row["startFrame"], new_frame(row["startFrame"]))

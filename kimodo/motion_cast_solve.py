@@ -482,7 +482,16 @@ class Stage:
             elif self.round <= FREEZE or k not in self.ways:
                 way, speed = motion_react.way_of(self.frame(blow["by"])[1], f)
                 if way is None:
-                    way = body.skin(actor.tracks, blow["part"], actor.size)[0][f]-body.shoulder(self.actors[blow["by"].split(".")[0]].tracks, "right")[f]
+                    name, part = blow["by"].split(".")
+                    attacker = self.actors[name]
+                    side, _, limb = part.partition("-")
+                    if side in SIDES and limb in ("foot", "shin", "knee", "thigh"):
+                        start = attacker.tracks["posed_joints"][f, SIDES[side]["leg"][0]]*attacker.size
+                    elif side in SIDES:
+                        start = body.shoulder(attacker.tracks, side, attacker.size)[f]
+                    else:
+                        start = attacker.tracks["posed_joints"][f, body.names().index("Chest")]*attacker.size
+                    way = body.skin(actor.tracks, blow["part"], actor.size)[0][f]-start
                     way /= max(np.linalg.norm(way), 1e-9)
                 if blow.get("kind") == "pull":
                     way = self.fronts(blow["by"].split(".")[0])[f]*-1. if speed < .3 else way
