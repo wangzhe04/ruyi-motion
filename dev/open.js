@@ -25,6 +25,7 @@ if(json)console.log(JSON.stringify(shown));
 else console.log('tool'.padEnd(24),'description','parameters',' both','| as the workbench opens it');
 let cut=0;
 for(const tool of list){const now=shown[tool.name],full=tools.find(row=>route[row.function.name].toolName===tool.name).function,own=new Set(texts(tool.inputSchema)),faults=[];
+  if(tool.description.length+size(tool.inputSchema)>6000)faults.push('description and parameters exceed 6000 characters');
   if(!now.parameters)faults.push(`only ${now.args.split('; ').length} names, ${size(full.parameters)} characters of ${app.TOOL_OPEN_SCHEMA_CHARS}`);
   if(full.description.replace(/\s+/g,' ').trim().length>now.description.length)faults.push(`description cut at ${now.description.length} of ${full.description.length}`);
   const short=texts(full.parameters).filter(text=>text.endsWith('…')&&!own.has(text)).length; if(short)faults.push(`${short} fields cut`);

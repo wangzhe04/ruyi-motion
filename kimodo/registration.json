@@ -7,6 +7,7 @@
    "ruyi_motion",
    "ruyimotion",
    "motion_",
+   "motion.npz",
    "动作",
    "动画",
    "姿态",
@@ -15,10 +16,12 @@
    "关键帧",
    "动捕",
    "滑脚",
+   "脚滑",
    "滑步",
    "足部锁定",
    "穿模",
    "挥手",
+   "抱起",
    "招手",
    "走路循环",
    "跑步循环",
@@ -43,16 +46,16 @@
    "animations",
    "keyframe",
    "keyframes",
+   "keyframed",
    "keyframing",
    "retarget",
+   "retargets",
    "retargeted",
    "retargeting",
    "motion capture",
    "motion-capture",
    "motioncapture",
    "animationsequence",
-   "foot sliding",
-   "foot-sliding",
    "footsliding",
    "foot skating",
    "walk cycle",
@@ -120,9 +123,9 @@
      "捡起",
      "搬箱",
      "持物",
-     "抱",
+     "抱着",
      "扶着",
-     "抬高"
+     "握手"
     ],
     "within": 20
    },
@@ -148,7 +151,7 @@
      "飘",
      "悬空",
      "穿过",
-     "抓空",
+     "抬高",
      "弯反",
      "slide",
      "slides",
@@ -159,14 +162,14 @@
    },
    {
     "first": [
-     "make a",
-     "make the",
-     "make my",
+     "actor",
+     "character",
+     "man",
+     "woman",
+     "kid",
+     "dancer",
      "make her",
      "make him",
-     "have a",
-     "have the",
-     "have my",
      "have her",
      "have him",
      "person",
@@ -227,7 +230,9 @@
       "animation_sequence",
       "animation-sequence",
       "animationsequence",
-      "blender action"
+      "blender action",
+      "motion_asset_import",
+      "motion_asset_inspect"
      ],
      "tools": [
       "motion_asset_inspect",
@@ -257,9 +262,9 @@
       "修一下",
       "不要变",
       "别的不变",
-      "抬高一点",
+      "脚滑",
       "join",
-      "joined",
+      "motion_compose",
       "stitch",
       "splice",
       "trim",
@@ -267,7 +272,7 @@
       "slow down",
       "speed up",
       "too fast",
-      "too slow",
+      "slides",
       "slide",
       "sliding"
      ],
@@ -301,13 +306,13 @@
  },
  "rules": [
   {
-   "zh": "做动作时，要拿东西、碰东西、对准位置或数步子，用 motion_keyframe 写关键姿态；改现成的一段（接上、剪短、放慢、脚别滑）用 motion_compose，只改几个姿态用带 base 的 motion_keyframe；只有一个人、一句话说得清的才用 kimodo_generate。没把握的动作先用 motion_guide {\"actions\":[\"动作简述\"]} 拿一份配方来改。做完看回答里没通过的和警告，有毛病就只改那一处再交一次，还剩的和没做到的照实告诉用户，由用户决定要不要重做。",
-   "en": "To make a motion with a thing in the hand, something to touch, a place to meet or steps to count, write key poses with motion_keyframe. To change a finished clip use motion_compose (join, cut, slow down, keep the feet from sliding), or motion_keyframe with base for a few poses. Only what one person does in one plain sentence goes to kimodo_generate. For an action you are not sure of, motion_guide {\"actions\":[\"the action in a few words\"]} has a recipe to adapt. Afterwards read what failed and the warnings, change only that and send it once more, tell the user plainly what is left, and let them decide about another try."
+   "zh": "拿东西、碰东西、对准位置或指定步数，用 motion_keyframe。改已有姿态时加 base。多人互动用 motion_scene。拼接、裁剪或变速用 motion_compose。脚滑可试 lockFeet，做完再检查。用一句英文生成单人动作用 kimodo_generate。要配方就问 motion_guide {\"actions\":[\"动作简述\"]}。遵守授权和预算。任务还在跑时用原 ID 查进度，不要重交。检查警告和未通过的项目，说明没做到的地方，让用户决定是否重做。",
+   "en": "Use motion_keyframe for props, contact, exact positions or step counts. Add base to edit poses. Use motion_scene for interactions between people. Join, trim or retime clips with motion_compose. For sliding feet try lockFeet and check the result. Use kimodo_generate for one person moving from a simple English prompt. Ask motion_guide {\"actions\":[\"pick up a cup\"]} for a recipe. Stay within approval and budget. Check pending jobs by ID without resubmitting. Report warnings, failed checks and unmet goals. Let the user decide whether to retry."
   },
   {
    "when": "motion_asset_inspect",
-   "zh": "现成的动画文件或 UE 动画序列先用 motion_asset_inspect 看，不要重新生成。里面有几个动作就让用户选，再用 motion_asset_import 导入；已授权的 UE 序列先用 motion_asset_ue 采样。写回工程要用户另外同意。",
-   "en": "Look at an animation file or a UE sequence with motion_asset_inspect instead of generating it again. If it holds several actions let the user choose, then use motion_asset_import. Sample a granted UE sequence with motion_asset_ue first. Writing into a project needs the user's own yes."
+   "zh": "已授权的 UE 序列先用 motion_asset_ue 采样。用 motion_asset_inspect 查看采样文件或现成动画文件。有多个动作时让用户选，再用 motion_asset_import 导入。写回工程需另行授权。",
+   "en": "Sample an authorized UE sequence with motion_asset_ue first. Use motion_asset_inspect on the sampled file or an existing animation file. If it contains several actions, let the user choose. Import with motion_asset_import. Writing to a project requires separate approval."
   }
  ],
  "readOnly": [

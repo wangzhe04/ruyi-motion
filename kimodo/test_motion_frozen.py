@@ -54,7 +54,7 @@ TOOLS = "install.py", "preflight.py", "prepare_runtime.py", "test_offline.py", "
 # The words of the source ---------------------------------------------------------------------------------------------------------------------
 
 # It writes rlink.findings and nothing else: a field that only hosts get that ask for it, with words of its own. test_motion_findings holds them against its form.
-APART = "motion_findings.py", "motion_said.py", "motion_contracts.py"      # motion_said names the sentences for that list only. motion_contracts has words about requests.
+APART = "motion_findings.py", "motion_said.py"                  # motion_said names the sentences for that list only.
 
 
 def shipped(folder=HERE):

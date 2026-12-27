@@ -33,6 +33,15 @@ def first(text):
 
 
 class Words(unittest.TestCase):
+    def test_words_in_context(self):
+        for text in ("make the tests run faster", "have a dry run of the deployment", "别让客户抱怨交期", "a keyframedata file"):
+            self.assertEqual(first(text), [], text)
+        for text in ("keyframed", "retargets", "一个人抱着箱子", "Make the kid wave", "let the character sit", "jobs/abc/motion.npz"):
+            self.assertIn("motion_keyframe", first(text), text)
+        for text in ("脚滑怎么修", "the foot slides", "motion_compose"):
+            self.assertEqual(first(text)[:1], ["motion_compose"], text)
+        self.assertIn("motion_asset_import", first("motion_asset_import"))
+
     def test_people_do_not_have_to_say_motion(self):
         said = json.loads((HERE.parent/"dev/fixtures/sentences.json").read_text("utf8"))
         self.assertEqual([text for text in said["bench"] if not first(text)], [])

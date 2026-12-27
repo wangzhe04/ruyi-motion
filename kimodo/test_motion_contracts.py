@@ -17,7 +17,7 @@ from test_motion_short import named, requests, words
 
 HERE = Path(__file__).resolve().parent
 FULL, LISTED, SHOWN = plugin.TOOLS, plugin.LISTED, plugin.hosted().shown
-# The words and the fields that Ruyi 3.4 and 3.5 add to a tool of the engine (offer in 04k-hyperlink.js and 04kb-motion-module.js). dev/open.js asks the real one.
+# Host additions from offer in 04k-hyperlink.js and 04kb-motion-module.js. dev/open.js checks the workbench itself.
 WAITS = " HyperLink waits on submit. Resume pending IDs via kimodo_status with rlinkWait. Never resubmit."
 WAIT = dict(rlinkWait=dict(type="integer", minimum=0, maximum=300, description="Host wait seconds, 0 returns immediately. Defaults to 120 for submit, 0 for status."))
 BRIEF = dict(rlinkBrief=dict(type="object", description="Exact ticket from hyperlink brief. Keep its arguments unchanged."))
@@ -60,9 +60,11 @@ SAID = (
 
 # Inside the six fields that most requests need: what only the full contract tells. A new field belongs into the words of motion_contracts, or here.
 LEFT_OUT = dict(
-    poses="accent bodyPart count forwardDegrees joltDegrees leadFrames mirrorX nth part pauseFrames purpose raiseDegrees recoilMetres text word", base="sourceFps",
-    objects="axis brace friction gravity kilograms latch lengthMetres limit mechanism path powered radiusMetres spinAxis spinDegreesPerSecond stick stops velocity",
-    kits="anchors axis mechanism part parts sockets solids steering thick", obstacles="axis center ghost thickness", contacts="toleranceMetres")
+    poses="accent bodyPart count degrees forwardDegrees frames joltDegrees kind leadFrames mirrorX nth part pauseFrames purpose raiseDegrees recoilMetres right role text word",
+    base="sourceFps",
+    objects="axis bounce brace ease friction gravity kilograms kind latch leanDegrees lengthMetres limit mechanism path powered radiusMetres spinAxis spinDegreesPerSecond stick stops turning velocity",
+    kits="anchors axis engine grip mechanism origin out palm part parts pitchDegrees points row sockets solids steering thick thumb without",
+    obstacles="axis center ghost points thickness turn", contacts="toleranceMetres")
 
 
 def counted(tool):
@@ -151,7 +153,7 @@ def stricter(shown, full, path=""):
             yield f"{path}: {key}"
     if "enum" in shown and not ("enum" in full and set(full["enum"]) <= set(shown["enum"])):
         yield f"{path}: enum"
-    if "type" in shown and "type" in full and shown["type"] != full["type"] or "type" in shown and "anyOf" in full and "type" not in full:
+    if "type" in shown and shown["type"] != full.get("type"):
         yield f"{path}: type"
     if set(shown.get("required", ()))-set(full.get("required", ())):
         yield f"{path}: required"
@@ -206,7 +208,9 @@ class Contracts(unittest.TestCase):
                 self.assertEqual(mine["properties"].keys(), full["properties"].keys())
                 self.assertEqual(mine["required"], list(full.get("required", ())))
                 self.assertEqual(tool["_meta"], FULL[name]["_meta"])
-                self.assertEqual([key for key, row in mine["properties"].items() if not {"type", "enum", "anyOf"} & row.keys()], [])
+                for key, row in mine["properties"].items():
+                    if {"type", "enum", "anyOf"} & full["properties"][key].keys():
+                        self.assertTrue({"type", "enum", "anyOf"} & row.keys(), key)
                 stack = [mine]
                 while stack:                                   # Some hosts refuse an array that does not say of what.
                     row = stack.pop()
@@ -230,6 +234,33 @@ class Contracts(unittest.TestCase):
         for row in (dict(a=dict(type="string", enum=["x"])), dict(b=dict(type="number", minimum=0)), dict(b=dict(type="integer")), dict(c=dict(type="string")), dict(c=dict(anyOf=[dict(type="string")]))):
             self.assertTrue(list(stricter(dict(type="object", properties=row), full)), row)
 
+    def test_planning_can_leave_export_undecided(self):
+        draft = dict(poses=[dict(frame=i, name=str(i), support=["left-foot@ground", "right-foot@ground"],
+                                 pelvis=[0, 1, 0]) for i in (0, 60)], blender=None)
+        self.assertTrue(plugin.call("motion_plan", draft)["ready"])
+        Draft202012Validator(SHOWN["motion_plan"]["inputSchema"]).validate(draft)
+
+    def test_base_edit_names_the_angle_mode(self):
+        base = short.at(SHOWN["motion_keyframe"]["inputSchema"], "base")
+        self.assertIn("degrees", base["description"])
+        self.assertIn("added", base["description"])
+
+    def test_video_guidance_follows_the_installed_reader(self):
+        shown, full = SHOWN["motion_follow"], FULL["motion_follow"]
+        self.assertIn(full["description"], shown["description"])
+        sizes = short.at(shown["inputSchema"], "proportions")["properties"]
+        for key, value in short.at(full["inputSchema"], "proportions")["properties"].items():
+            self.assertEqual(sizes[key]["type"], value["type"])
+            if "description" in value:
+                self.assertEqual(sizes[key]["description"], short.first(value["description"], contracts.CUT))
+
+    def test_contract_hints_are_calls(self):
+        for name, row in SHOWN.items():
+            with self.subTest(tool=name):
+                self.assertNotIn("motion_guide {contract}", row["description"])
+                if name in contracts.SMALL:
+                    self.assertIn('motion_guide {"contract"', row["description"])
+
     def test_no_words_for_a_field_that_does_not_exist(self):
         for name, rows in contracts.WORDS.items():
             schema = self.whole(name)
@@ -250,9 +281,10 @@ class Contracts(unittest.TestCase):
             self.assertTrue(list(unknown(part, text, "")), text)
 
     def test_what_is_left_out_is_left_out_on_purpose(self):
-        full, shown = FULL["motion_keyframe"]["inputSchema"]["properties"], words(SHOWN["motion_keyframe"])
+        full = FULL["motion_keyframe"]["inputSchema"]["properties"]
         for key, names in LEFT_OUT.items():
             with self.subTest(field=key):
+                shown = words(SHOWN["motion_keyframe"]["inputSchema"]["properties"][key])
                 self.assertEqual([name for name in sorted(named(full[key])) if not re.search(rf"\b{name}\b", shown) and name not in names.split()], [],
                                  "Nobody who opens motion_keyframe can know this field.")
 
@@ -298,7 +330,10 @@ class Contracts(unittest.TestCase):
             self.assertEqual(list(tools)[:4], first)
         for name in ("kimodo_info", "motion_plan"):
             self.assertNotRegex(FULL[name]["description"], r"(?i)start here|call first|\bfirst\b")
-        self.assertRegex(FULL["kimodo_generate"]["description"], r"cannot make the person hold or touch a thing, meet a place, take a number of steps or repair a finished clip")
+        for tools in (FULL, SHOWN):
+            text = tools["kimodo_generate"]["description"]
+            self.assertRegex(text, r"props.*contact.*positions.*step counts.*motion_keyframe")
+            self.assertIn("motion_compose", text)
         for name in first:
             self.assertLessEqual(len(re.split(r"(?<=[.:]) ", SHOWN[name]["description"])[0]), 130, name)
 
@@ -375,6 +410,8 @@ class Examples(unittest.TestCase):
         end = args["poses"][-1]["rightHand"]["position"]
         self.assertLess(np.linalg.norm(np.array(cup["positions"][-1])-end), .03, cup["name"])
         shutil.copyfile(job/"motion.npz", self.home/"inbox/walk.npz")
+        clip = next(args for tool, args, _ in examples(SHOWN["motion_compose"]) if tool == "motion_compose")
+        self.assertFalse(plugin.rlink.bakes("motion_compose", clip))
         _, job, result = self.made("motion_compose")
         self.assertEqual(len(np.load(job/"motion.npz")["posed_joints"]), 76)
 
@@ -391,7 +428,7 @@ class Asked(unittest.TestCase):
         self.assertEqual((both["contract"], both["topics"][0]["topic"]), (FULL["kimodo_status"]["inputSchema"], "engine"))
         with self.assertRaisesRegex(ValueError, "There is no tool 'motion_key'"):
             plugin.call("motion_guide", dict(contract="motion_key"))
-        with self.assertRaisesRegex(ValueError, "fields belongs to contract"):
+        with self.assertRaisesRegex(ValueError, 'tool name.*"contract"'):
             plugin.call("motion_guide", dict(fields=["poses"]))
 
     def test_a_refusal_says_where_to_read_on(self):

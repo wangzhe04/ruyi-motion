@@ -12,4 +12,5 @@ const lists=JSON.parse(fs.readFileSync(args[1]?path.resolve(args[1]):path.join(_
 for(const [name,rows] of Object.entries(lists).filter(([,rows])=>Array.isArray(rows))){
   const found=rows.map(text=>[text,Words.first(mine.triggers,text)]),hits=found.filter(([,tools])=>tools.length).length;
   console.log(`${name}: ${hits} of ${rows.length}`);
+  if(!args[1]&&((name==='bench'&&hits!==rows.length)||(name==='asked'&&hits<50)||(name==='talk'&&hits>4)))process.exitCode=1;
   for(const [text,tools] of found)if(all||(tools.length>0)===/talk|other/.test(name))console.log('  ',tools.length?'+':'-',text.replace(/\n/g,' ').slice(0,90),tools.length?'| '+tools.join(' '):'')}

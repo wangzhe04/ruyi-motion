@@ -5,7 +5,7 @@
   "entries": [
     {
       "id": "discover",
-      "do": "先查 kimodo_info 的 root、models、inbox、assetSequences 和 rlink.agent.routes，并核对当前客户端实际暴露的工具。",
+      "do": "要查安装情况、素材或最近的作业，用 kimodo_info。要查工具参数，用 motion_guide 的 contract，查单个字段时加 fields。",
       "check": "工作台可能给工具名加前缀。原始 MCP 参数以 tools/list 为准，模型为空也能导入、摆姿势和剪辑。",
       "example": {
         "tool": "kimodo_info",
@@ -41,7 +41,7 @@
     },
     {
       "id": "plan",
-      "do": "需要明确接触、道具、脚步或多阶段动作时，先找配方，给 motion_plan 一份草稿，补齐提示的关键姿势，再用 motion_keyframe。",
+      "do": "要拿东西、接触、对准位置或指定步数，用 motion_keyframe。需要配方时问 motion_guide。拿不准时可用 motion_plan 检查草稿。",
       "check": "按角色比例调整支点、路径和时长。世界坐标单位米，Y 向上，默认朝 +Z，角色左为 +X。",
       "example": {
         "tool": "motion_guide",
@@ -126,7 +126,7 @@
         "arguments": {
           "segments": [
             {
-              "text": "A person takes two steps forward and stops.",
+              "text": "A person walks forward and stops.",
               "seconds": 2
             }
           ],

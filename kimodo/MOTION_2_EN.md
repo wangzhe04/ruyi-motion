@@ -156,7 +156,7 @@ Thresholds are starting values for an adult and are only used to flag missing po
 
 - `{"actions":["put the box on the shelf"]}` returns the closest action recipes, for the first two action sentences of a call, up to two recipes each. A recipe is a directly editable key-pose checklist with total duration, preconditions, object dimensions, common mistakes, and end state. If there is no match, it lists all recipe names.
 - `{"topics":["contact","durations"]}` returns knowledge topics, at most three per call. With no parameters, it lists all topics. `common-sense` is what people do without thinking; `objects`, `body-facts`, and `durations` are common dimensions, reachable ranges, and motion durations.
-- `{"contract":"motion_keyframe","fields":["poses.leftHand"]}` returns the whole contract of a hand: ranges, defaults, rules and what it does. What the list of tools has no room for is here. `fields` names what is inside with dots. Without `fields` you get the whole tool, a large one as an overview first. If the answer has `shorter`, the fields named there were too long and are written shorter: ask for one part of them.
+- `{"contract":"motion_keyframe","fields":["poses.leftHand"]}` returns the full left hand schema. Use dots for nested fields. Omit array indices and names you chose. Leave out `fields` for the whole tool. Large replies start with an overview or a compact schema. For fields listed in `shorter`, ask for a subfield.
 
 Get the recipe first, then adapt position, left/right, duration, and poses to the scene, and then check with `motion_plan`. When you pass `action` (the original wording) to `motion_plan`, it compares the total duration against the closest recipe and warns if it is clearly too short. Recipes and numbers are starting values for an adult; anything marked "own judgment" has no source found.
 
@@ -722,7 +722,7 @@ For "20% faster, everything else unchanged", use `speed` in `motion_compose`. It
 {"clips":[{"source":"inbox/walk.npz","startFrame":10,"endFrame":91,"speed":1.25}],"blender":false}
 ```
 
-- First select the segment by `startFrame` and `endFrame`, then change the speed. The output frame count is `round((frame count-1)/speed)+1`; the first and last frames remain the original first and last frames. Rotation uses spherical interpolation, position uses linear interpolation, and fingers are resampled as well. `speed` of 1 is exactly the same as omitting it.
+- Select the segment with `startFrame` and `endFrame`, then change its speed. For a 30 fps source without `repeat`, the frame count before blending is `round((frame count-1)/speed)+1`. Rounding can leave the last source frame unsampled. Rotation uses spherical interpolation, position uses linear interpolation, and fingers are resampled too. Setting `speed` to 1 is the same as omitting it.
 - It can be used with multi-segment joins, blends, and loops. Each segment has its own `speed`. Frame numbers in `targets`, `scene`, and `craft` are output frame numbers.
 - Contact and footfall are recalculated from the output motion. A planted foot remains planted after linear resampling, with a deviation of less than 1 mm.
 - Hand position windows left by the previous job are converted to output frames according to `speed`.

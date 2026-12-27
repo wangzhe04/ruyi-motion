@@ -189,8 +189,8 @@ GROUND = number(-10000, 10000, "number")
 LOOP_MODE = enum("travel", "inPlace")
 tool("kimodo_info", "What is installed here: models, the studio folder, its inbox and recent jobs, UE sequence aliases, and the tools by task in rlink.agent.routes. "
      "Not needed before a motion. motion_guide topics engine, assets and delivery have examples.", {})
-tool("kimodo_generate", "Make one person move from an English sentence, one for each segment. A sentence cannot make the person hold or touch a thing, meet a place, take a number of steps "
-     "or repair a finished clip: use motion_keyframe for the first three, motion_compose for a clip. "
+tool("kimodo_generate", "Describe one person's motion in English, one sentence per segment. For props, precise contact, positions or step counts use motion_keyframe. "
+     "Edit clips with motion_compose or motion_keyframe with base. "
      "Returns a job id. Poll kimodo_status. NPZ + demo examples + skeleton-specific export. "
      "Use pins to preserve key poses or hands/feet from previous NPZ. 30 fps, metres, Y up.", {
          "model": enum(*MODELS) if MODELS else dict(type="string", description="None is installed here."),
@@ -321,7 +321,7 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
      "UE project writeback REQUIRES unreal=true even when no separate UE file was requested. "
      "Set blender=true for Blender project writeback. For native assets use motion_editor_import after local authorization. "
      "G1 only combines with G1, without UE. A clip's speed (0.25 to 4, 1.2 is 20 % faster) retimes the whole selected "
-     "clip and the output has round((frames-1)/speed)+1 frames. A timeMap cannot shorten a clip. Things held in a hand "
+     "clip. At 30 fps without repeat it has round((frames-1)/speed)+1 frames before blending. A timeMap cannot shorten a clip. Things held in a hand "
      "by a motion_keyframe job go on into objects.json. Clips whose source is jobs/<id>/scene.json join whole motion_scene results: everybody is cut, faded "
      "and moved alike and stays in touch. Check result.warnings. Poll kimodo_status.", {
          "clips": array(dict(type="object", properties={
@@ -460,10 +460,8 @@ tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["
 PROJECT = {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}
 if rlink.planner():
     import motion_plan
-    tool("motion_plan", "Look over a draft of key poses before motion_keyframe, if you are not sure of it. Read-only, immediate, not needed for a short action. For long ones with objects, "
-         "furniture, vehicles, partners, changing supports or a strong accent. A draft is frame, name, support and pelvis of each pose, also of those in "
-         "between, and motion_guide has ready ones. Returns the missing "
-         "poses, the recommended method and what to accept. motion_keyframe checks the request itself.",
+    tool("motion_plan", "Check a draft for missing poses and timing issues. Give frame, name, support and pelvis for each pose, including intermediate poses. "
+         "Get examples from motion_guide. Only motion_keyframe checks the full request. Read-only.",
          motion_plan.SCHEMA, ["poses"])
     tool("motion_guide", "Ready key poses for an action (actions), whole requests to adapt (example), and the full contract of a tool (contract). Read-only. "
          "For tool selection and examples ask topics=['engine']; for FBX, Blender, "
@@ -621,7 +619,7 @@ def call(name, args, meta=None):
     schema = TOOLS[name]["inputSchema"]
     if "craft" in schema["properties"]:
         args = checked_craft(args)
-    if name == "motion_keyframe" and isinstance(args, dict):
+    if name == "motion_keyframe" and "motion_plan" in TOOLS and isinstance(args, dict):
         # motion_plan takes the same request. What only it reads is no mistake here.
         args = {k: v for k, v in args.items() if k in schema["properties"] or k not in motion_plan.SCHEMA}
     if name == "motion_guide" and isinstance(args, dict):
@@ -667,10 +665,13 @@ def call(name, args, meta=None):
         return motion_plan.plan(args, bool(ready_models()))
     if name == "motion_guide":
         if "fields" in args and "contract" not in args:
-            raise ValueError("fields belongs to contract, the name of a tool: {\"contract\": \"motion_keyframe\", \"fields\": [\"poses.leftHand\"]}.")
+            raise ValueError('Give the tool name with fields. 请同时写出工具名。'
+                             '{"contract":"motion_keyframe","fields":["poses.leftHand"]}')
         if "contract" in args:
-            found, more = hosted().contract(dict(tool=args["contract"], fields=args.get("fields", []))), {k: v for k, v in args.items() if k not in ("contract", "fields")}
-            return dict(motion_plan.guide(more) if more else dict(schema="ruyi.motion.guide.v1", readOnly=True), **found)
+            found = hosted().contract(dict(tool=args["contract"], fields=args.get("fields", [])))
+            more = {k: v for k, v in args.items() if k not in ("contract", "fields")}
+            reply = motion_plan.guide(more) if more else dict(schema="ruyi.motion.guide.v1", readOnly=True)
+            return reply | found
         return motion_plan.guide(args)
     if name == "motion_editor_inspect":
         from motion_editor import inspect_project
@@ -1092,9 +1093,7 @@ def cpu_environment():
 
 # What most conversations need stands first in every list.
 FIRST = "motion_keyframe", "motion_compose", "kimodo_generate", "motion_guide"
-_tools = dict(TOOLS)
-TOOLS.clear()
-TOOLS.update({_name: _tools[_name] for _name in (*FIRST, *_tools) if _name in _tools})
+TOOLS = {name: TOOLS[name] for name in FIRST if name in TOOLS} | TOOLS
 # How a workbench treats each tool: wait for a job of it, ask it, or just read its answer. Only tools that load a model need the card.
 ROLES = dict(kimodo_status=dict(role="status", id="id", wait="wait"), kimodo_cancel=dict(role="cancel", id="id"))
 for _name, _tool in TOOLS.items():
@@ -1147,7 +1146,11 @@ def serve(short=None, full=False):
 
     def run(params, structured):
         try:
-            payload = brief.contract(params.get("arguments", {})) if brief and params["name"] == motion_short.ASK in brief.shown else call(params["name"], params.get("arguments", {}), params.get("_meta"))
+            name, args = params["name"], params.get("arguments", {})
+            if name == motion_short.ASK and brief and name in brief.shown:
+                payload = brief.contract(args)
+            else:
+                payload = call(name, args, params.get("_meta"))
             if motion_findings.asked(params.get("_meta")):
                 payload = motion_findings.beside(payload)
             result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
@@ -1194,7 +1197,10 @@ def serve(short=None, full=False):
                     "Poll queued work with kimodo_status. A done job can still require review.")
                 structured = result["protocolVersion"] in ("2025-06-18", "2025-11-25")
                 # A host that knows this engine opens contracts one by one and cuts the long ones. It gets those that it shows whole.
-                brief = None if full else hosted() if (params.get("clientInfo") or {}).get("name") in motion_short.KNOWS else short
+                client = (params.get("clientInfo") or {}).get("name")
+                brief = None if full else short
+                if not full and client in motion_short.KNOWS:
+                    brief = hosted() if "motion_guide" in LISTED else None
             elif method == "ping":
                 result = {}
             elif method == "tools/list":

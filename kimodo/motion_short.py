@@ -7,7 +7,7 @@ import json
 import re
 
 ASK = "motion_contract"
-# Hosts that know the engine by themselves. They show a model one tool at a time, and none of what is longer than 6,000 characters. The second name is that of the 3.0 previews.
+# These hosts open one tool at a time and truncate long schemas.
 KNOWS = "ruyi", "win-claude-workbench"
 # Hosts write these into a submission, and tell by them that this is a Motion 2 engine. A model rarely needs them, so they are listed without a word.
 BY_HOSTS = "priority", "idempotencyKey", "expectedSources"
@@ -201,8 +201,6 @@ class Short:
     """The short list of these tools, and what stands behind it. tools are the full contracts, listed is what plugin.py shows of them, whole are
     contracts that a tool is held to although the list shows less, by its name."""
 
-    asked = ASK                                # where the whole contract is
-
     def __init__(self, tools, listed, whole=()):
         self.tools, self.listed, self.whole = tools, listed, dict(whole)
         self.shown = {ASK: CONTRACT, **{name: self.tool(name, row) for name, row in listed.items()}}
@@ -215,15 +213,15 @@ class Short:
                 props[key] = skeleton(value, 0)
             else:
                 props[key] = field(value, 10**6 if key in ENTIRE else limit, FACTS.get(name, {}).get(key, ""))
-                if not {"type", "enum", "anyOf"} & props[key].keys():
-                    # motion_plan takes the fields of motion_keyframe and says so. Their types save a request that cannot work.
-                    props[key] = {**loose(keys.get(key, {})), **props[key]}
+                if key in keys and not {"type", "enum", "anyOf"} & props[key].keys():
+                    # Show the borrowed type once instead of repeating the same note on every planner field.
+                    props[key] = loose(keys[key])
         return dict(row, inputSchema=dict(type="object", properties=props, required=list(schema.get("required", ()))), description=" ".join([row["description"].rstrip(), *self.more(name)]))
 
     def more(self, name):
         if between(self.tools[name]["inputSchema"]):
-            return [f"Some fields go only with others: {self.asked} has the rules and all fields in full."]
-        return [f"Fields in full: {self.asked}."] if any(map(nested, self.listed[name]["inputSchema"]["properties"].values())) else []
+            return [f"Some fields go only with others: {ASK} has the rules and all fields in full."]
+        return [f"Fields in full: {ASK}."] if any(map(nested, self.listed[name]["inputSchema"]["properties"].values())) else []
 
     def see(self, name, *fields):
         """Where to read on, for the end of a refusal."""
@@ -233,7 +231,7 @@ class Short:
         schema = self.tools[name]["inputSchema"]
         return dict(schema, properties={**schema["properties"], **self.whole[name]}) if name in self.whole else schema
 
-    def contract(self, args):
+    def contract(self, args, *, mark_shorter=False):
         """motion_contract: a tool, or parts of it."""
         if isinstance(args, dict) and isinstance(args.get("fields"), str):
             args = dict(args, fields=[args["fields"]])
@@ -267,7 +265,8 @@ class Short:
                 continue
             if less != got[path]:
                 got[path], out["note"] = less, SHORTENED
-                out.setdefault("shorter", []).append(path)
+                if mark_shorter:
+                    out.setdefault("shorter", []).append(path)
         for path, schema in got.items():
             if size(schema) > left:
                 schema = dict(overview=overview(schema))
