@@ -202,6 +202,8 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
                          "maxSeconds is a cooperative budget including queue time.",
              properties=dict(maxSeconds=dict(number(1, 3600), default=900))),
          "transition": number(1, 29), "postprocess": BOOL, "standardTPose": BOOL,
+         "feet": dict(enum("held", "model"), description="held (default): feet that stand stay where they are, and a heel rises before its ankle bends too far. See candidates[].feet. "
+                                                       "model leaves them as the model makes them: for skating, moonwalks and the results of engines up to 2.3.2. SOMA models only."),
          "heading": number(-6.284, 6.284, "number"), "rootMargin": number(0, 1, "number"),
          "guidance": enum("nocfg", "regular", "separated"),
          "weights": array(number(0, 30, "number"), 2),
@@ -849,6 +851,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         if args.get("model", DEFAULT) not in ready_models():
             raise ValueError(f"The model {args.get('model', DEFAULT)} is not installed. "+(
                 WITHOUT if not MODELS else f"Installed are {', '.join(ready_models()) or 'none'}. Run Prepare.cmd of the public package again."))
+        if args.get("feet") == "held" and "-SOMA-" not in args.get("model", DEFAULT):
+            raise ValueError("Only feet of the SOMA models can be held. Leave feet out for this model.")
         mode = args.get("guidance")
         if len(args.get("weights", [])) != {"regular": 1, "separated": 2}.get(mode, 0):
             raise ValueError("regular needs one weight, separated needs two, otherwise omit weights")

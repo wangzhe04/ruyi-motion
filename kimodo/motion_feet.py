@@ -415,3 +415,76 @@ def hold(r, p, sk, *, still=(), still_feet=((), ())):
             break
         out |= blamed
     return turned, root, dict(stands=len(told.pop("rows")), **told, givenBack=len(out))
+
+
+def _legs_of(sk):
+    """The joints of both legs with their toes."""
+    from motion_edit import edited_indices
+    return edited_indices(sk, "lower-body")
+
+
+def finish(data, sk, way="held", *, still=(), still_feet=((), ()), window=None):
+    """(channels, report) of a motion out of the model, before it is measured and written.
+
+    held keeps the feet that stand in their places, model leaves everything to the last bit. What does not change is not touched: other joints and
+    other frames keep their bytes, and so do the contacts, which are what the model says. window are the [first, end) frames that the report is about,
+    if a part of the motion is not new. No report for a skeleton without these feet.
+    """
+    if not fits(sk):
+        return data, None
+    r, p = data["local_rot_mats"], data["root_positions"]
+    a, b = window or (0, len(p))
+
+    def told_of(r, p):
+        said = measure(r[a:b], p[a:b], sk)
+        if "beyondFrame" in said:
+            said["beyondFrame"] += a
+        return said
+    before, part = told_of(r, p), dict(frames=[a, b]) if window else {}
+    if way == "model":
+        return data, dict(way=way, **part, **_round(before))
+    turned, root, told = hold(r, p, sk, still=still, still_feet=still_feet)
+    changed = _changed(data, turned.astype(r.dtype), root.astype(p.dtype), sk)
+    after = told_of(changed["local_rot_mats"], changed["root_positions"])
+    report = dict(way=way, **part, **_round(after), slideBeforeMetres=round(before["slideMetres"], 4), beyondBeforeDegrees=round(before["beyondDegrees"], 2),
+                  stands=told["stands"], givenBack=told["givenBack"], loweredMetres=round(told["loweredMetres"], 4), heelDegrees=round(told["heelDegrees"], 1))
+    return changed, dict(report, note=_say(report))
+
+
+def _round(told):
+    return {key: round(value, 4 if key.endswith("Metres") else 2) if isinstance(value, float) else value for key, value in told.items()}
+
+
+def _say(report):
+    where = " in the new part" if "frames" in report else ""
+    text = f"Feet that stand are held: they slide {report['slideMetres']*100:.0f} cm in all{where}, and {report['slideBeforeMetres']*100:.0f} cm as the model made them."
+    if report["beyondBeforeDegrees"] > max(1., report["beyondDegrees"]):
+        text += f" The joint that goes farthest past its limit does so by {report['beyondDegrees']:.0f} degrees, and by {report['beyondBeforeDegrees']:.0f} before."
+    if report["loweredMetres"] >= .005:
+        text += f" The hips are up to {report['loweredMetres']*100:.1f} cm lower."
+    return text
+
+
+def _changed(data, r, p, sk):
+    """All channels with these rotations and this root, where they differ."""
+    import torch
+    old, base = data["local_rot_mats"], data["root_positions"]
+    frames = np.flatnonzero((r != old).any(axis=(1, 2, 3)) | (p != base).any(axis=1))
+    if not len(frames):
+        return data
+    out, legs, lower = {key: value.copy() for key, value in data.items()}, _legs_of(sk), p-base
+    out["local_rot_mats"][frames], out["root_positions"][frames] = r[frames], p[frames]
+    world, places, _ = sk.fk(torch.as_tensor(r[frames]), torch.as_tensor(p[frames]))
+    where = np.ix_(frames, legs)
+    out["global_rot_mats"][where] = world.numpy()[:, legs]
+    out["posed_joints"][frames] += lower[frames, None]
+    out["posed_joints"][where] = places.numpy()[:, legs]
+    if "smooth_root_pos" in out:                          # Smooth over the ground, and as high as the hips.
+        out["smooth_root_pos"][frames] += lower[frames]
+    if "posed_joints_norootpos" in out:
+        from compose import skeleton
+        names, inner = sk.bone_order_names, skeleton(out["posed_joints_norootpos"].shape[1])
+        rows = r[frames][:, [names.index(name) for name in inner.bone_order_names]]
+        some = _legs_of(inner)
+        out["posed_joints_norootpos"][np.ix_(frames, some)] = inner.fk(torch.as_tensor(rows), torch.as_tensor(p[frames]))[2].numpy()[:, some]
+    return out
