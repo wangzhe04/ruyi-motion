@@ -58,7 +58,7 @@ PLAIN = frozenset("""accents activity angles artifacts asset assetSha256 alias b
     sheets sheetFrames closeups tags sideCorrections facingEvidence framing pathInset silhouetteTarget silhouetteIoU lowConfidenceFraction worstFrames
     silhouetteTrials focusFrame initialKeys finalKeys beforePx afterPx width height""".split())
 # They hold the usual words and mean no fault of this job: tries that were thrown away, numbers that nobody gave a limit.
-QUIET = frozenset(("metrics", "profile", "ranking", "promptBatch", "compute", "timing", "counts", "scores", "scoresV2", "rules", "before", "after", "trial", "proposed", "delivered"))
+QUIET = frozenset(("metrics", "profile", "ranking", "promptBatch", "compute", "timing", "counts", "scores", "scoresV2", "rules", "before", "after", "trial", "proposed", "delivered", "choice"))
 # The same words in a sentence.
 SAYS = dict(failed="did not pass", partial="was reached only in part", reverted="was taken back", rejected="was given up", conflict="does not fit what was asked", inconclusive="could not be decided",
             unavailable="could not be measured", not_verified="was not checked")
@@ -585,10 +585,24 @@ def audition(result, left):
     return found
 
 
+def feet(one, who):
+    """What will be seen of the feet and joints of a take of a model, and whether an edited joint got to its place."""
+    said, edit, found, limit = one.get("feet"), one.get("edit"), [], motion_rules.generated("told")
+    if said and said["slideMetres"] > limit["slide"]:
+        found.append(row("feet_slide", "feet", "warning", f"The feet slide {said['slideMetres']*100:.0f} cm over the ground in all.", value=said["slideMetres"], limit=limit["slide"], unit="m",
+                         fix="Take another seed, or let choose make several and take the best one.", **who))
+    if said and said["beyondDegrees"] > limit["joint"]:
+        found.append(row("joint_past_limit", "joints", "warning", f"The {said['beyondJoint']} goes {said['beyondDegrees']:.0f} degrees past its limit at frame {said['beyondFrame']}.",
+                         frame=said["beyondFrame"], value=said["beyondDegrees"], limit=limit["joint"], unit="degrees", part=said["beyondJoint"], **who))
+    if edit and not edit["arrived"]:
+        found += missed(dict(joint=edit["joint"], frame=edit["frame"], errorMetres=edit["offMetres"], toleranceMetres=motion_rules.generated("edit.off")), who)
+    return found
+
+
 def generated(result, left):
     """Takes of a model. What was thrown away on the way is no fault of those that are here."""
-    return each(result["candidates"], "candidates", left, lambda one: joints(one.get("biomechanics"), left, dict(take=one["candidate"]), "candidates.biomechanics")+rest(
-        "candidates", one, ("biomechanics", "candidate", "sample", "generationFingerprint"), left, dict(take=one["candidate"])))
+    return each(result["candidates"], "candidates", left, lambda one: joints(one.get("biomechanics"), left, dict(take=one["candidate"]), "candidates.biomechanics")+feet(
+        one, dict(take=one["candidate"]))+rest("candidates", one, ("biomechanics", "candidate", "sample", "generationFingerprint", "feet", "edit"), left, dict(take=one["candidate"])))
 
 
 def fits(result, link, left):

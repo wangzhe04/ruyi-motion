@@ -182,6 +182,7 @@
   "slide.pace": {"value": 1.0, "unit": "m/s", "means": "A foot that goes faster than this swings and does not slide."},
   "slide.flat": {"value": 0.095, "unit": "m", "means": "A foot with its ankle lower than this is flat. What toe and ankle both go then is wholeFootMetres: a foot that rolls or turns about one of them does not count."},
   "limits": {"value": {"elbow": [-8, 155], "elbow sideways": [-15, 15], "knee": [-8, 155], "knee sideways": [-15, 15], "hip": [-35, 130], "hip sideways": [-35, 55], "ankle": [-60, 30], "spine": [-35, 85], "spine turned": [-50, 50], "spine sideways": [-40, 40], "neck": [-70, 60], "neck turned": [-85, 85], "neck sideways": [-50, 50]}, "unit": "degrees", "means": "The range of an adult with some room, each from the turn of the bone itself. beyondDegrees is the most that any joint goes past it. An ankle counts up from the flat foot, bent up is positive."},
+  "told": {"value": {"slide": 0.2, "joint": 2}, "unit": "m, degrees", "means": "Feet that slide more than this in all, and a joint that goes further past its limit, stand in the list of what did not pass (rlink.findings) as something that will be seen."},
   "stand": {"value": {"toe": 0.05, "pace": 0.55, "rest": 0.25, "frames": 4, "gap": 2}, "unit": "m, m/s, frames", "means": "A foot stands while its toe is lower than toe and slower than pace, for so many frames, if it is once slower than rest. Up to gap frames that miss this do not end it."},
   "hold.glide": {"value": 0.08, "unit": "m", "means": "A foot that goes farther than this from the middle of its stand glides, as on ice, and is left alone. If it rests at several places on the way, each of them is a stand."},
   "hold.ease": {"value": 1, "unit": "frames", "means": "So long a foot has at both ends of a stand to come to its place and to leave it."},
@@ -194,7 +195,14 @@
   "undo.joint": {"value": 1, "unit": "degrees", "means": "A stand is given back if holding it takes a joint of its leg so much further past its limit."},
   "undo.knee": {"value": 15, "unit": "degrees", "means": "The same if a knee changes its speed in one frame by so much more than before."},
   "choice.free": {"value": 0.08, "unit": "m", "means": "Both feet of a person who really walks or stands go about so far over the ground in 4.5 seconds. Among several results less than this earns nothing: the one is taken whose centimetres beyond it and degrees past a limit add up to the least."},
-  "choice.legs": {"value": 0.06, "unit": "m", "means": "Nearer than this the bones of the two legs are inside each other. Such a result is taken only if all are like that."}
+  "choice.legs": {"value": 0.06, "unit": "m", "means": "Nearer than this the bones of the two legs are inside each other. Such a result is taken only if all are like that."},
+  "edit.window": {"value": {"frames": 24, "pins": 5, "more": 2}, "unit": "frames, frames, results", "means": "An edit of one pose makes so many frames before and after it again. As many as pins beyond that are pinned to the clip, and the new part fades in over them. If its first result is not good it makes so many more."},
+  "edit.edge": {"value": 15, "unit": "frames", "means": "So far from both ends of the clip a pose has to be, or the body has no time to get there and back."},
+  "edit.off": {"value": 0.02, "unit": "m", "means": "Nearer than this the edited joint has arrived. A result that misses by more is not good, and every centimetre more counts like one of sliding."},
+  "edit.heel": {"value": 25, "unit": "degrees", "means": "In the edited pose an ankle over a standing foot bends up as far as this. Then the heel rises."},
+  "edit.weight": {"value": 0.12, "unit": "m", "means": "The weight of the edited pose may be so much farther beside the feet than in the clip. Beyond it the model is not told where the feet stand, so that the body can take a step."},
+  "edit.lean": {"value": 8, "unit": "degrees", "means": "A trunk that leans back by more than this, upright and the clip taken off, is not good."},
+  "edit.again": {"value": {"slide": 0.1, "joint": 5}, "unit": "m, degrees", "means": "A result is not good either if its feet slide by so much more than in the clip, or a joint goes so much further past its limit."}
  }
 },
 "audition": {

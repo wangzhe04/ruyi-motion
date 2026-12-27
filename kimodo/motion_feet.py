@@ -137,9 +137,12 @@ def gap(legs):
 
 
 def pick(rows, free=FREE):
-    """The number of the result to take, from 0. rows: what is known of each, with slideMetres, beyondDegrees and legsMetres."""
+    """The number of the result to take, from 0. rows: what is known of each, with slideMetres, beyondDegrees and legsMetres.
+
+    fit False puts one behind all others, and missesMetres is how much too far a joint is from the place that somebody gave it.
+    """
     fit = [k for k, row in enumerate(rows) if row["legsMetres"] >= APART and row.get("fit", True)] or range(len(rows))
-    return min(fit, key=lambda k: (max(0., rows[k]["slideMetres"]-free)*100+rows[k]["beyondDegrees"], k))
+    return min(fit, key=lambda k: ((max(0., rows[k]["slideMetres"]-free)+rows[k].get("missesMetres", 0.))*100+rows[k]["beyondDegrees"], k))
 
 
 def chosen(rows, used):
@@ -148,7 +151,9 @@ def chosen(rows, used):
         text = f"{row['slideMetres']*100:.0f} cm"
         if row["beyondDegrees"] >= 1:
             text += f", the {row.get('beyondJoint', 'worst joint')} {row['beyondDegrees']:.0f} degrees past its limit"
-        return text+(", one leg goes through the other" if row["legsMetres"] < APART else "")
+        text += ", one leg goes through the other" if row["legsMetres"] < APART else ""
+        text += ", the body leans back" if not row.get("fit", True) else ""
+        return text+(f", {row['offMetres']*100:.0f} cm from its place" if row.get("missesMetres") else "")
     return f"Made {len(rows)} and used number {used+1}: its feet slide {told(rows[used])}."+"".join(f" Number {k+1}: {told(row)}." for k, row in enumerate(rows) if k != used)
 
 

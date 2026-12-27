@@ -14,7 +14,7 @@ import engine
 import motion_feet as feet
 import motion_hyperlink as link
 import plugin
-from test_motion_feet import drift, person, places
+from test_motion_feet import drift, person
 
 
 class Studio(unittest.TestCase):
@@ -182,6 +182,36 @@ class FeetInJobs(Studio):
             with self.subTest(wrong), self.assertRaises((ValueError, ValidationError)):
                 plugin.call("kimodo_generate", dict(segments=WALK, **wrong))
         self.assertTrue(link.capabilities()["capabilities"]["heldFeet"])
+
+
+class Listed(Studio):
+    """The list of what did not pass, which a page shows. It has to know every field of a report, or it says that it is not everything."""
+
+    def rows(self, status):
+        import motion_findings
+        link = motion_findings.beside(status)["rlink"]
+        self.assertTrue(link["findingsInfo"]["complete"], link["findingsInfo"])
+        return [row for row in link["findings"] if row["code"] != "not_verified"]
+
+    def test_a_good_motion_has_nothing_in_the_list_and_a_bad_one_has_its_feet(self):
+        self.assertEqual(self.rows(self.run_job(segments=WALK)), [])
+        self.assertEqual(self.rows(self.run_job(segments=WALK, choose=2)), [])
+        self.creep = (.22,)
+        row, = self.rows(self.run_job(segments=WALK, feet="model"))
+        self.assertEqual((row["code"], row["value"], row["unit"]), ("feet_slide", .2196, "m"))
+        self.assertIn("22 cm", row["text"])
+
+    def test_a_joint_past_its_limit_is_named_with_its_frame(self):
+        drawn = self.drawn
+
+        def twisted(n, k, samples):
+            r, p, sk = drawn(n, k, samples)
+            from test_motion_feet import turned
+            r[40, sk.bone_order_names.index("RightForeArm")] = turned(-20., "y")
+            return r, p, sk
+        self.drawn = twisted
+        rows = self.rows(self.run_job(segments=WALK))
+        self.assertEqual([(row["code"], row["at"], row["args"]["part"]) for row in rows], [("joint_past_limit", 40, "right elbow")])
 
 
 class Choice(Studio):

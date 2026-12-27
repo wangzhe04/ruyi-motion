@@ -330,6 +330,9 @@ def _generate(args, progress, device):
     if "promptBatch" in args:
         from motion_prompt_batch import generate as generate_prompts
         return generate_prompts(args, progress, device, model, _generate_clip)
+    if "edit" in args:
+        from motion_repose import generate as generate_edit
+        return generate_edit(args, progress, device, model)
     return _generate_clip(args, progress, device, model)
 
 
@@ -416,6 +419,7 @@ def _generate_clip(args, progress, device, model):
         from motion_feet import choose
         used, choice = choose(batch, [told[seed, i+1] for i in range(samples)], skeleton(batch[0]["local_rot_mats"].shape[1]))
         batch = [{key: value.copy() for key, value in batch[used].items()}]       # A view would keep all of them alive.
+        provenance = dict(seed=seed, batch=1, sample=used+1, batchSize=samples)
     samples = len(batch)
     meta = dict(texts=texts, durations=[f / fps for f in frames], diffusion_steps=steps,
                 num_samples=samples, seed=seed, model=model_name)
@@ -426,7 +430,7 @@ def _generate_clip(args, progress, device, model):
         meta["replaceRange"] = span
     # This boundary must not retain the model, a tensor, or a callback referencing either.
     return dict(batch=batch, quality=quality, original=original, meta=meta, tracks=tracks, segmentFrames=frames, feet=told,
-                fps=fps, device=device, **({"boundaryKeys": added[0]} if added else {}), **({"choice": choice} if choice else {}))
+                fps=fps, device=device, **({"boundaryKeys": added[0]} if added else {}), **({"choice": choice, "provenance": provenance} if choice else {}))
 
 
 def generation_config(draft, args):
@@ -448,6 +452,8 @@ def generation_config(draft, args):
                   **(dict(feet=feet_way(args)) if draft.get("feet") else {}), **{key: args[key] for key in ("choose",) if key in args})
     if requirements(args):
         config["evaluationSha256"] = rlink.delivery_digest(dict(requirements(args), quality=args.get("quality")))
+    if "edit" in args:
+        config["edit"] = dict(args["edit"], source=rlink.sha256(source(args["edit"]["source"], {".npz"})))
     if "replaceRange" in args:
         span = args["replaceRange"]
         config["replaceRange"] = dict(sourceSha256=rlink.sha256(source(span["source"], {".npz"})),
@@ -486,8 +492,7 @@ def _publish_generated(job, draft, args, *, progress=None):
             provenance = quality["accepted"][i]
             metrics = quality["attempts"][provenance["batch"]-1]["metrics"][provenance["sample"]-1]
         else:
-            choice = draft.get("choice")
-            provenance = dict(seed=seed, batch=1, sample=choice["used"] if choice else i+1, batchSize=choice["made"] if choice else samples)
+            provenance = draft.get("provenance") or dict(seed=seed, batch=1, sample=i+1, batchSize=samples)
             metrics = measure(single, span)
         digest = rlink.sha256(folder / "motion.npz")
         config = dict(base_config, **provenance)
@@ -507,8 +512,7 @@ def _publish_generated(job, draft, args, *, progress=None):
         # Every prompt of a batch was the only sample of its own draft.
         if feet := current.get("feet", {}).get((provenance["seed"], 1 if prompts else provenance["sample"])):
             candidate["feet"] = feet
-        if "choice" in draft:
-            candidate["choice"] = draft["choice"]
+        candidate.update({key: draft[key] for key in ("choice", "edit") if key in draft})
         candidates.append(candidate)
         save(folder / "meta.json", {**current["meta"], **candidate, "generationConfig": config,
                                     "num_samples": 1 if prompts else provenance["batchSize"]})

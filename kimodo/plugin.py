@@ -231,6 +231,12 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
                                            "left-arm", "right-arm", "left-leg", "right-leg", "left-hand", "right-hand"),
                              strength=number(.01, 1, "number")),
              required=["source", "startFrame", "endFrame"]),
+         "edit": dict(type="object", additionalProperties=False, required=["source", "frame", "joint", "position"],
+             description="Put one joint of one frame of a clip somewhere else and make the second around it again. The engine pins the clip on both sides, tells the model where the feet stand, holds them, "
+                         "and makes two more if the first result is not good. candidates[0].edit says whether it arrived. bind expectedSources. segments: one, with the sentence of the clip and its length "
+                         "in seconds, at most 10. SOMA models only.",
+             properties=dict(source=FILE, frame=number(0, 9599), joint=enum("pelvis", "left-hand", "right-hand", "left-foot", "right-foot"),
+                             position=dict(type="array", minItems=3, maxItems=3, items=number(-10000, 10000, "number"), description="World metres, Y up, of the pelvis joint, the wrist or the ankle."))),
          "review": BOOL,
          "reviewCandidate": dict(number(1, 8), description="With review=true, preview this published 1-based candidate. Default 1.")}, ["segments"])
 tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. "
@@ -817,6 +823,18 @@ def stopped(job, ready=()):
     return text + "Nothing was delivered. Send the request again as a new job."
 
 
+def patched_master(origin, expected):
+    """The recorded clip of this studio that a part is made again of, checked against its digest."""
+    if origin not in expected or not re.fullmatch(r"jobs/[a-f0-9]{32}/(?:[0-9]{2}/)?motion\.npz", origin):
+        raise ValueError("A hash-bound Motion Engine master is required")
+    source(origin, {".npz"})
+    master = rlink.source_artifact(HOME, origin, expected[origin]) or {}
+    if (master.get("role") != "master" or master.get("type") != "motion.clip"
+            or master.get("fidelity") not in ("generated", "native_skeleton", "retargeted")):
+        raise ValueError("Patch requires a recorded full skeleton")
+    return master
+
+
 def submit(name, args, expected, job, priority="normal", authored=None, asked=None, digest=None):
     for row in (() if name in rlink.ASSETS else args.get("scene", ())):
         if (row.get("startFrame", 0) >= row.get("endFrame", 9600)
@@ -854,7 +872,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
             raise ValueError(f"The model {args.get('model', DEFAULT)} is not installed. "+(
                 WITHOUT if not MODELS else f"Installed are {', '.join(ready_models()) or 'none'}. Run Prepare.cmd of the public package again."))
         if "choose" in args:
-            if others := sorted({"samples", "promptBatch", "quality", "replaceRange", "scene", "space", "biomechanics"} & args.keys()):
+            if others := sorted({"samples", "promptBatch", "quality", "replaceRange", "edit", "scene", "space", "biomechanics"} & args.keys()):
                 raise ValueError(f"choose delivers one result by itself. Leave out {', '.join(others)}, or ask for samples and compare them.")
             if "-SOMA-" not in args.get("model", DEFAULT):
                 raise ValueError("choose goes by the feet of the SOMA models. Ask for samples of this model and compare them.")
@@ -863,16 +881,17 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         mode = args.get("guidance")
         if len(args.get("weights", [])) != {"regular": 1, "separated": 2}.get(mode, 0):
             raise ValueError("regular needs one weight, separated needs two, otherwise omit weights")
+        if "edit" in args:
+            if "-SOMA-" not in args.get("model", DEFAULT):
+                raise ValueError("edit works with the SOMA models")
+            master = patched_master(args["edit"]["source"], expected)
+            if master.get("joints") not in (30, 77) or master.get("fps") != 30:
+                raise ValueError("edit needs a 30 fps clip with a SOMA skeleton")
+            from motion_repose import validate as validate_edit
+            validate_edit(args, master["frames"])
         if "replaceRange" in args:
             span = args["replaceRange"]
-            origin = span["source"]
-            if origin not in expected or not re.fullmatch(r"jobs/[a-f0-9]{32}/(?:[0-9]{2}/)?motion\.npz", origin):
-                raise ValueError("A hash-bound Motion Engine master is required")
-            source(origin, {".npz"})
-            master = rlink.source_artifact(HOME, origin, expected[origin]) or {}
-            if (master.get("role") != "master" or master.get("type") != "motion.clip"
-                    or master.get("fidelity") not in ("generated", "native_skeleton", "retargeted")):
-                raise ValueError("Patch requires a recorded full skeleton")
+            master = patched_master(span["source"], expected)
             model = args.get("model", DEFAULT)
             family = (34,) if "-G1-" in model else (22,) if "-SMPLX-" in model else (30, 77)
             if master.get("joints") not in family or master.get("fps") != 30:
