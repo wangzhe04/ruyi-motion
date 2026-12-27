@@ -14,7 +14,7 @@ AROUND, PINS, MORE = (rules.generated("edit.window")[key] for key in ("frames", 
 EDGE, LONGEST = rules.generated("edit.edge"), 300                     # The model draws at most 10 seconds at once.
 BEND, BEYOND, LEAN = rules.generated("edit.heel"), rules.generated("edit.weight"), rules.generated("edit.lean")
 BAD, OFF = rules.generated("edit.again"), rules.generated("edit.off")
-ALONE = ("samples", "choose", "promptBatch", "quality", "replaceRange", "scene", "space", "biomechanics", "pins", "constraints", "constraintFile", "transition", "heading",
+ALONE = ("samples", "promptBatch", "quality", "replaceRange", "scene", "space", "biomechanics", "pins", "constraints", "constraintFile", "transition", "heading",
          "rootMargin", "postprocess", "guidance", "weights")
 
 

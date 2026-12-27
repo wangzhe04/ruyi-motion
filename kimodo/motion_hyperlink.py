@@ -183,7 +183,7 @@ def capabilities():
                                   motionPlan=planner(),
                                   promptBatch=Path(__file__).with_name("motion_prompt_batch.py").is_file(),
                                   generationFingerprint=True, contactEvidence=True, heldFeet=Path(__file__).with_name("motion_feet.py").is_file(),
-                                  chooseAmong=Path(__file__).with_name("motion_feet.py").is_file(), poseEdit=Path(__file__).with_name("motion_repose.py").is_file(),
+                                  poseEdit=Path(__file__).with_name("motion_repose.py").is_file(),
                                   sceneConstraints=scene, sceneRepair=scene,
                                   sceneSweep=scene and Path(__file__).with_name("motion_space.py").is_file(),
                                   reachSweep=Path(__file__).with_name("motion_space.py").is_file(),

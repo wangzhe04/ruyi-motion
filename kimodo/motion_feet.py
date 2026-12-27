@@ -17,7 +17,7 @@ GLIDE, EASE = rules.generated("hold.glide"), rules.generated("hold.ease")
 SOLE, WOBBLE = rules.generated("hold.flat"), rules.generated("hold.turn")
 REACH, LOWER = rules.generated("hold.reach"), rules.generated("hold.lower")
 BEND, RISE = rules.generated("heel.ankle"), rules.generated("heel.frames")
-FREE, APART = rules.generated("choice.free"), rules.generated("choice.legs")
+APART = rules.generated("choice.legs")
 WORSE, SNAP = rules.generated("undo.joint"), rules.generated("undo.knee")
 
 
@@ -136,8 +136,9 @@ def gap(legs):
     return float(min(_gap(parts[0][a][:, None], parts[1][b][:, None]).min() for a, b in ((0, 0), (0, 1), (1, 0))))
 
 
-def pick(rows, free=FREE):
-    """The number of the result to take, from 0. rows: what is known of each, with slideMetres, beyondDegrees and legsMetres.
+def pick(rows, free):
+    """The number of the result to take, from 0. rows: what is known of each, with slideMetres, beyondDegrees and legsMetres. free: metres of sliding that
+    count nothing, because the clip before the edit slid as far.
 
     fit False puts one behind all others, and missesMetres is how much too far a joint is from the place that somebody gave it.
     """
@@ -155,14 +156,6 @@ def chosen(rows, used):
         text += ", the body leans back" if not row.get("fit", True) else ""
         return text+(f", {row['offMetres']*100:.0f} cm from its place" if row.get("missesMetres") else "")
     return f"Made {len(rows)} and used number {used+1}: its feet slide {told(rows[used])}."+"".join(f" Number {k+1}: {told(row)}." for k, row in enumerate(rows) if k != used)
-
-
-def choose(batch, reports, sk):
-    """(number from 0, what the receipt says) of the best among several results of one request. reports: the report of finish() for each."""
-    rows = [dict({key: said[key] for key in ("slideMetres", "beyondDegrees", "beyondJoint") if key in said},
-                 legsMetres=round(gap(Legs(data["local_rot_mats"], data["root_positions"], sk)), 3)) for data, said in zip(batch, reports)]
-    used = pick(rows)
-    return used, dict(made=len(rows), used=used+1, rows=[dict(sample=k+1, **row) for k, row in enumerate(rows)], note=chosen(rows, used))
 
 
 def _runs(mask):

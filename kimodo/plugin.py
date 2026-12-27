@@ -204,8 +204,6 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
          "transition": number(1, 29), "postprocess": BOOL, "standardTPose": BOOL,
          "feet": dict(enum("held", "model"), description="held (default): feet that stand stay where they are, and a heel rises before its ankle bends too far. See candidates[].feet. "
                                                        "model leaves them as the model makes them: for skating, moonwalks and the results of engines up to 2.3.2. SOMA models only."),
-         "choose": dict(number(2, 4), description="Make so many and deliver only the best one: its feet slide least and no joint goes past its limit. candidates[0].choice says what the others were "
-                                                  "like. 3 take about 7 s more than one. For whole clips, without samples and without checks of your own. The words of the prompt are not compared: look at it."),
          "heading": number(-6.284, 6.284, "number"), "rootMargin": number(0, 1, "number"),
          "guidance": enum("nocfg", "regular", "separated"),
          "weights": array(number(0, 30, "number"), 2),
@@ -871,11 +869,6 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         if args.get("model", DEFAULT) not in ready_models():
             raise ValueError(f"The model {args.get('model', DEFAULT)} is not installed. "+(
                 WITHOUT if not MODELS else f"Installed are {', '.join(ready_models()) or 'none'}. Run Prepare.cmd of the public package again."))
-        if "choose" in args:
-            if others := sorted({"samples", "promptBatch", "quality", "replaceRange", "edit", "scene", "space", "biomechanics"} & args.keys()):
-                raise ValueError(f"choose delivers one result by itself. Leave out {', '.join(others)}, or ask for samples and compare them.")
-            if "-SOMA-" not in args.get("model", DEFAULT):
-                raise ValueError("choose goes by the feet of the SOMA models. Ask for samples of this model and compare them.")
         if args.get("feet") == "held" and "-SOMA-" not in args.get("model", DEFAULT):
             raise ValueError("Only feet of the SOMA models can be held. Leave feet out for this model.")
         mode = args.get("guidance")

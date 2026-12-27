@@ -195,7 +195,6 @@ class Listed(Studio):
 
     def test_a_good_motion_has_nothing_in_the_list_and_a_bad_one_has_its_feet(self):
         self.assertEqual(self.rows(self.run_job(segments=WALK)), [])
-        self.assertEqual(self.rows(self.run_job(segments=WALK, choose=2)), [])
         self.creep = (.22,)
         row, = self.rows(self.run_job(segments=WALK, feet="model"))
         self.assertEqual((row["code"], row["value"], row["unit"]), ("feet_slide", .2196, "m"))
@@ -214,40 +213,21 @@ class Listed(Studio):
         self.assertEqual([(row["code"], row["at"], row["args"]["part"]) for row in rows], [("joint_past_limit", 40, "right elbow")])
 
 
-class Choice(Studio):
-    creep = (.22, .15, .03, .04)
+class NoChoice(Studio):
+    creep = (.22, .03)
 
-    def test_so_many_are_made_and_the_best_one_is_delivered(self):
-        done, three = self.run_job(segments=WALK, choose=3, feet="model"), self.run_job(segments=WALK, samples=3, feet="model")
-        self.assertEqual(done["state"], "done", done)
-        self.assertEqual([call["samples"] for call in self.asked], [3, 3])
-        self.assertEqual((done["result"]["samples"], len(done["result"]["candidates"])), (1, 1))
-        self.assertEqual(self.motion(done)["local_rot_mats"].tobytes(), self.motion(three, 3)["local_rot_mats"].tobytes())
-        row = done["result"]["candidates"][0]
-        self.assertEqual((row["sample"], row["batchSize"], row["seed"]), (3, 3, 42))
-        choice = row["choice"]
-        self.assertEqual((choice["made"], choice["used"]), (3, 3))
-        np.testing.assert_allclose([one["slideMetres"] for one in choice["rows"]], [.22, .15, .03], atol=.005)
-        self.assertTrue(choice["note"].startswith("Made 3 and used number 3: its feet slide 3 cm. Number 1: 22 cm."), choice["note"])
-        master = next(item for item in done["rlink"]["artifacts"] if item["role"] == "master")
-        self.assertEqual(master["choice"], choice)
-        meta = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")
-        self.assertEqual((meta["generationConfig"]["choose"], meta["choice"]), (3, choice))
-        # Held, the first two are no worse than the third.
-        self.assertEqual(self.run_job(segments=WALK, choose=2)["result"]["candidates"][0]["feet"]["way"], "held")
-
-    def test_without_it_nothing_is_chosen(self):
-        self.assertNotIn("choice", self.run_job(segments=WALK)["result"]["candidates"][0])
-        self.assertEqual(self.asked[-1]["samples"], 1)
-
-    def test_it_goes_with_nothing_that_counts_or_judges_results_itself(self):
-        for other in (dict(samples=2), dict(promptBatch={}), dict(quality=dict(maxRootStepMetres=.5)), dict(biomechanics={}), dict(model="Kimodo-G1-RP-v1"),
-                      dict(scene=[dict(joint="left-hand", mode="contact", position=[0, 1, 0])]), dict(review=True, reviewCandidate=2)):
-            with self.subTest(other), self.assertRaises((ValueError, ValidationError)):
-                plugin.call("kimodo_generate", dict(dict(segments=WALK, choose=3), **other))
-        for wrong in (1, 5, "3"):
-            with self.subTest(wrong), self.assertRaises((ValueError, ValidationError)):
-                plugin.call("kimodo_generate", dict(segments=WALK, choose=wrong))
+    def test_nobody_picks_a_whole_clip_by_its_feet(self):
+        """An agent that wants to choose asks for samples and looks at them: how far feet slide says nothing of a head that hangs or an arm that is stiff."""
+        with self.assertRaises((ValueError, ValidationError)):
+            plugin.call("kimodo_generate", dict(segments=WALK, choose=3))
+        self.assertNotIn("chooseAmong", link.capabilities()["capabilities"])
+        done = self.run_job(segments=WALK)
+        self.assertEqual([call["samples"] for call in self.asked], [1])
+        self.assertNotIn("choice", done["result"]["candidates"][0])
+        # The advice of the list does not name what is no longer there.
+        import motion_findings
+        listed = motion_findings.beside(self.run_job(segments=WALK, samples=2, feet="model"))["rlink"]["findings"]
+        self.assertNotIn("choose", json.dumps(listed))
 
 
 class OtherBodies(Studio):

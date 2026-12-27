@@ -590,7 +590,7 @@ def feet(one, who):
     said, edit, found, limit = one.get("feet"), one.get("edit"), [], motion_rules.generated("told")
     if said and said["slideMetres"] > limit["slide"]:
         found.append(row("feet_slide", "feet", "warning", f"The feet slide {said['slideMetres']*100:.0f} cm over the ground in all.", value=said["slideMetres"], limit=limit["slide"], unit="m",
-                         fix="Take another seed, or let choose make several and take the best one.", **who))
+                         fix="Take another seed.", **who))
     if said and said["beyondDegrees"] > limit["joint"]:
         found.append(row("joint_past_limit", "joints", "warning", f"The {said['beyondJoint']} goes {said['beyondDegrees']:.0f} degrees past its limit at frame {said['beyondFrame']}.",
                          frame=said["beyondFrame"], value=said["beyondDegrees"], limit=limit["joint"], unit="degrees", part=said["beyondJoint"], **who))

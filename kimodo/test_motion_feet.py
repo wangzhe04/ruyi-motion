@@ -284,14 +284,14 @@ class Pick(unittest.TestCase):
         return dict(slideMetres=slide, beyondDegrees=beyond, legsMetres=legs, **more)
 
     def test_the_least_of_centimetres_and_degrees_is_taken(self):
-        self.assertEqual(feet.pick([self.row(.30), self.row(.12), self.row(.20)]), 1)
-        self.assertEqual(feet.pick([self.row(.12, 9.), self.row(.18)]), 1)                 # 4 cm and 9 degrees against 10 cm.
-        # What a person slides as well earns nothing, and what is equal stays the first.
-        self.assertEqual(feet.pick([self.row(.07), self.row(.01), self.row(.03)]), 0)
+        self.assertEqual(feet.pick([self.row(.30), self.row(.12), self.row(.20)], .08), 1)
+        self.assertEqual(feet.pick([self.row(.12, 9.), self.row(.18)], .08), 1)            # 4 cm and 9 degrees against 10 cm.
+        # What the clip slid as well earns nothing, and what is equal stays the first.
+        self.assertEqual(feet.pick([self.row(.07), self.row(.01), self.row(.03)], .08), 0)
 
     def test_legs_that_go_through_each_other_are_taken_only_if_all_do(self):
-        self.assertEqual(feet.pick([self.row(.01, legs=.03), self.row(.40)]), 1)
-        self.assertEqual(feet.pick([self.row(.30, legs=.03), self.row(.10, legs=.01)]), 1)
+        self.assertEqual(feet.pick([self.row(.01, legs=.03), self.row(.40)], .08), 1)
+        self.assertEqual(feet.pick([self.row(.30, legs=.03), self.row(.10, legs=.01)], .08), 1)
 
     def test_the_gap_of_the_legs_is_measured_between_their_bones(self):
         r, p, sk = person()
