@@ -275,7 +275,9 @@ def load(path):
                 steady=steady, hands=hands, picture=picture, corner=corner, followed=followed, went=went)
 
 
-_PLACE = dict(type="array", minItems=3, maxItems=3, items=_number(-500, 500))
+_CAMERA_LIMIT = 500
+_WORLD_LIMIT = 2*_CAMERA_LIMIT
+_PLACE = dict(type="array", minItems=3, maxItems=3, items=_number(-_CAMERA_LIMIT, _CAMERA_LIMIT))
 _LENS = dict(type="array", minItems=1, maxItems=MAX_FRAMES, items=dict(
     type="object", additionalProperties=False, required=["frame", "eye", "look", "roll", "fov"], properties=dict(
         frame=_number(0, MAX_FRAMES-1, kind="integer"), eye=_PLACE, look=_PLACE, roll=_number(-360, 360), fov=_number(*WIDEST))))
@@ -530,6 +532,7 @@ def save_answers(path, digest, answers, asked, discarded=None):
     # Keep the original asked rows readable when rewriting a fit that used just the camera.
     if given:
         paths["people"] = [asked[k].get("people", "") for k in rows]
+        paths["cameraJob"] = [answers[k].camera_job or "" for k in rows]
         asked = {k: {name: value for name, value in row.items() if name != "people"} for k, row in asked.items()}
     np.savez(path, **paths, schema=SCHEMA_ID, readings=digest, shots=np.array([[k, answers[k].start, answers[k].end] for k in rows]),
              asked=np.array([json.dumps(asked[k], sort_keys=True) for k in rows]), facts=np.array([json.dumps(answers[k].facts) for k in rows]),
@@ -545,11 +548,12 @@ def _facts(count):
     cost, frame, limb = _number(-1e12, 1e12), _number(0, count, kind="integer"), _number(0, 3, kind="integer")
     deep, yes = dict(type="array", minItems=2, maxItems=2, items=_number(-100, 100)), dict(type="boolean")
     most = 4*count
+    shift = _WORLD_LIMIT/.16
     facts = row(effort=_enum("draft", "final"), seconds=_number(0, 1e7), roll=PROPERTIES["cameras"]["items"]["properties"]["roll"],
                 starts=rows(4, start=_enum(*STARTS), cost=cost, slidesCm=cost, deepestCrossingCm=cost, chosen=yes),
                 doubts=rows(most, limb=limb, startFrame=frame, endFrame=frame, here=deep, there=deep),
                 moves=rows(most, limb=limb, startFrame=frame, endFrame=frame, frame=frame, kept=yes, part=_number(0, 1, kind="integer"), peak=deep, between=deep),
-                size=_number(.16, 2.25), placedBy=_enum("floor", "size", "given"), moved=dict(deep, items=_number(-500, 500)), beside=_number(0, 500))
+                size=_number(.16, 2.25), placedBy=_enum("floor", "size", "given"), moved=dict(deep, items=_number(-shift, shift)), beside=_number(0, 500))
     facts["required"] = ["effort"]
     camera = PROPERTIES["cameras"]["items"]
     camera = dict(camera, properties={key: value for key, value in camera["properties"].items() if key != "shot"})
@@ -573,6 +577,7 @@ def _json(text):
 
 
 def load_answers(path, digest, shots, discarded=None):
+    import re
     from jsonschema import ValidationError, validate as check
     import numpy as np
     from motion_follow_solve import ANGLES, HIGH, LOW, PROPORTIONS, Answer
@@ -597,7 +602,7 @@ def load_answers(path, digest, shots, discarded=None):
     low, high = LOW.numpy()-90, HIGH.numpy()+90
     camera = values["camera"]
     sound = dict(
-        p=np.abs(values["p"]).max() < 1000, root=np.abs(values["root"]).max() < 1e5, q=((values["q"] > low) & (values["q"] < high)).all(),
+        root=np.abs(values["root"]).max() < 1e5, q=((values["q"] > low) & (values["q"] < high)).all(),
         contact=((values["contact"] >= 0) & (values["contact"] <= 1)).all(), grip=not (np.abs(np.nan_to_num(values["grip"])) > 10).any(),
         camera=(camera[:, 0] > 1).all() and (np.abs(camera[:, 1:3]) < 90).all() and (np.abs(camera[:, 3:]) < 1000).all(),
         proportions=((values["proportions"] > .3) & (values["proportions"] < 3)).all())
@@ -620,15 +625,27 @@ def load_answers(path, digest, shots, discarded=None):
         path = None if np.isnan(paths[at:at+end-start]).all() else paths[at:at+end-start]
         if path is not None and np.isnan(path[:, 8:]).all():
             path = path[:, :8]
-        _require(("cameraPath" in before) == (path is not None) and (path is None or not np.isnan(path).any() and np.abs(path[:, :8]).max() <= 500 and not _seen_through(path)
+        _require(("cameraPath" in before) == (path is not None) and (path is None or not np.isnan(path).any() and np.abs(path[:, :8]).max() <= _CAMERA_LIMIT and not _seen_through(path)
                                                                     and (path[:, 8:] == path[:1, 8:]).all() and (np.abs(path[:, 8:]) <= 20*16384).all() and (path[:, 10:] >= 16).all()
                                                                     and (path[:, 7] >= WIDEST[0]).all() and (path[:, 7] <= WIDEST[1]).all() and path_digest(path) == before["cameraPath"]),
                  say(f"path of shot {k} is damaged"))
         row = {key: values[key][at:at+end-start] for key in ("p", "root", "q", "contact", "grip")}
+        # The fit used eye/size. Moving back to the world can exceed the camera range.
+        p, size, moved = row["p"], facts.get("size", 1.), facts.get("moved", [0., 0.])
+        shift = _CAMERA_LIMIT + _WORLD_LIMIT*abs(1/size-1)
+        _require((path is not None or size == 1 and not any(moved)) and np.abs(moved).max() <= shift
+                 and np.abs(p).max() < _WORLD_LIMIT/min(size, 1.) and np.abs(p[:, 1]).max() < _WORLD_LIMIT
+                 and np.abs(p[:, [0, 2]]+moved).max() < _WORLD_LIMIT,
+                 say(f"p out of range in shot {k}"))
         at += end-start
         if np.isnan(row["grip"]).any():
             row["grip"] = row["grip"][:0]
         answers[k] = Answer(start, end, facts, path, camera=camera[i], proportions=values["proportions"][i], **row)
+        if "cameraJob" in data:
+            jobs = data["cameraJob"]
+            _require(jobs.shape == (m,) and (not str(jobs[i]) or path is not None and re.fullmatch("[a-f0-9]{32}", str(jobs[i]))),
+                     say(f"camera job of shot {k} is damaged"))
+            answers[k].camera_job = str(jobs[i])
         asked[k] = before
     return answers, asked
 
@@ -1385,6 +1402,10 @@ def follow(job, args, progress):
     edges = readings["shots"]
     discarded = np.zeros(readings["points"].shape[:2], bool)
     answers, before = load_answers(source(args["previous"], {".npz"}), digest, edges, discarded) if "previous" in args else ({}, {})
+    if "previous" in args:
+        missing_source = [k for k, answer in answers.items() if answer.path is not None and answer.camera_job is None]
+        for k, original in near.previous_requests(args["previous"], missing_source).items():
+            answers[k].camera_job = near.camera_job(original.get("cameraPath", ""))
     for name, numbers in (("shots", args.get("shots", ())), ("cameras", [row["shot"] for row in args.get("cameras", ()) if "shot" in row])):
         _require(all(k < len(edges) for k in numbers), f"{name}: the readings have the shots 0 to {len(edges)-1}")
     draft = args.get("effort", "final") == "draft"
@@ -1394,7 +1415,8 @@ def follow(job, args, progress):
         _require(row["shot"] not in paths if "shot" in row else without, f"cameraPath gives the whole camera of {'shot '+str(row['shot']) if 'shot' in row else 'every shot'}, and "
                  "cameras gives values for it too. Leave one of them out")
     # Somebody else of the film may be in this room already. With a sentence in part nobody knows which part of the picture the path means.
-    room = near.Room(args["cameraPath"] if not part else "", readings, digest, paths, args.get("proportions", {}).get("whole"), args.get("samePersonAs")) if paths else None
+    room = near.Room(args["cameraPath"] if not part else "", readings, digest, paths, args.get("proportions", {}).get("whole"),
+                     args.get("samePersonAs"), args.get("notes", ())) if paths else None
     asked = {k: asked_for(args, k, shot, paths.get(k), room) for k, shot in enumerate(edges)}
     # A fit that knew only the camera can be rewritten without fitting it again.
     for k, answer in answers.items():
@@ -1458,6 +1480,7 @@ def follow(job, args, progress):
         remember(answers[k], rolls[k])
         if room and k in paths:
             answers[k].path = paths[k]
+            answers[k].camera_job = near.camera_job(args["cameraPath"])
             room.settle(k, shots[k], answers[k])
         if earlier and earlier.path is None:
             cameras += camera_rows(shots[k], earlier.camera, answers[k].camera, asked[k]["camera"])
@@ -1493,6 +1516,9 @@ def follow(job, args, progress):
                         **({} if readings["start"] is None else dict(start=readings["start"])),
                         fixed=[[key in asked[k]["camera"] for key in ("focalPixels", "pitch")] for k in sorted(answers)],
                         whole=[asked[k]["proportions"].get("whole", np.nan) for k in sorted(answers)],
+                        cameraJob=[answers[k].camera_job or "" for k in sorted(answers)],
+                        samePersonAs=[asked[k].get("samePersonAs", "") for k in sorted(answers)],
+                        floorNotes=json.dumps([[note for note in asked[k]["notes"] if note["kind"] in ("points", "ignore")] for k in sorted(answers)]),
                         observed=np.concatenate(observed), discarded=discarded.T[pictures], cameraWarning=warnings,
                         **{key: np.concatenate([row[key] for row in places_seen]).astype(np.float32) for key in places_seen[0]})
     newer += end_rows(edges, short)

@@ -412,7 +412,7 @@ class PassingTests(RoomCase):
         self.assertEqual((room.people, room.seen), ([], {}))
         anew = self.studio.known(filmed(self.a, path, seed=8, noise=3.), path, again, self.a[1], camera=f"jobs/{one}/lens.json", samePersonAs=one)
         room = self.studio.room(self.studio.read(self.second), anew)
-        self.assertEqual(([other.job for other in room.people], room.first.job), ([anew], one))
+        self.assertEqual(([other.job for other in room.people], room.first[0].job), ([anew], one))
         self.assertEqual(self.studio.room(again, anew).people, [])               # The next round of the new readings.
         # A job that is no part of the room, and a camera that belongs to nobody.
         with self.assertRaisesRegex(ValueError, f"samePersonAs names the job {'e'*32}, and cameraPath did not go through it. Copied in this room are {one}. Name the one of them"):
@@ -493,7 +493,7 @@ class ReportTests(unittest.TestCase):
         room, other, answer, places = self.pair(6)
         places[:, 0], places[:, 2] = 2.7, -1.
         args = dict(cameras=[dict(focalPixels=500, pitch=0), dict(shot=0, roll=0)])
-        room.first = near.Other("first", args, other.place, other.path, other.drawn, "first")
+        room.first[0] = near.Other("first", args, other.place, other.path, other.drawn, "first")
         self.assertEqual(follow.asked_for(args, 0, (0, 6))["camera"], dict(roll=0))
         rows, report = room.told(0, answer, places)
         self.assertFalse(report["trusted"], report)
@@ -548,6 +548,14 @@ class ReportTests(unittest.TestCase):
         self.assertIn("0.03 m", note)
         self.assertIn("1.76 m", note)
 
+    def test_long_summary_keeps_the_scale_and_the_next_step(self):
+        person = dict(job="a"*32, apartMetres=[1., 1., 1.], unsureMetres=.12)
+        films = [dict(shot=k, room=dict(people=[person], trusted=True, firstPersonMetres=near.TALL)) for k in range(40)]
+        note = near.sentence(films)
+        self.assertLessEqual(len(note), 176)
+        for word in ("1.76 m", "0.12 m", "follow.json"):
+            self.assertIn(word, note)
+
     @patch.object(near, "leaning", return_value=0.)
     def test_partial_camera(self, _):
         room, other, answer, places = self.pair(12)
@@ -585,10 +593,10 @@ class ReportTests(unittest.TestCase):
         path = stands(n, (0., 1.2, 5.), (0., 1., 0.))
         other = near.Other("first", {}, np.zeros((n, 3)), path.copy(), (np.arange(n), None), "first")
         other.observed = np.ones(n, bool)
-        room = near.Room("", dict(count=n), "second", {0: path}, whole=1.)
-        room.first, room.people, room.solved[0] = other, [other], True
+        room = near.Room("", dict(count=n, shots=[(0, n)]), "second", {0: path}, whole=1.)
+        room.first[0], room.nearby[0], room.solved[0] = other, [other], True
         empty = np.zeros(n, bool)
-        room.seen[0] = SimpleNamespace(start=0, end=n, at=np.arange(n), changed=False, known=~empty, read={}, astray={}, same={}, passes={}, half=empty,
+        room.seen[0] = SimpleNamespace(start=0, end=n, at=np.arange(n), changed=False, known=~empty, read={}, astray={}, same={}, passes={}, half=empty, notes=None,
                                        blind=empty, covers={}, off=[], first=1.)
         return room, other, SimpleNamespace(path=path, facts=dict(size=1., placedBy="given")), np.zeros((n, 3))
 
@@ -608,6 +616,107 @@ class WorkerTests(RoomCase):
     """From the request to the files. The solver hands back the start of the fit: the standing body where the picture shows it, with both feet on the floor."""
 
     n, cut = 16, 8
+
+    def test_foot_notes_control_the_floor_and_final_position(self):
+        film = filmed(turned(self.still, at=(1.89, 0, 0)), self.path, noise=.5)
+        clean = self.run_it(self.studio.read(film, cuts=[self.cut]))
+        notes = [dict(kind="points", frame=i, points={name: film.points[0, i, j, :2].tolist()
+                      for name, j in solver.POINTS.items() if j in near.FEET}) for i in range(self.n)]
+        for error in ((20, 0), (0, 25)):
+            with self.subTest(error):
+                wrong = copy.deepcopy(film)
+                wrong.points[:, :, near.FEET, :2] += error
+                fixed = self.run_it(self.studio.read(wrong, cuts=[self.cut]), notes=notes)
+                np.testing.assert_allclose(fixed.places, clean.places, atol=.03)
+                self.assertEqual([row["placedBy"] for row in fixed.rooms], ["floor"]*2)
+        ignored = self.run_it(clean.source, notes=[dict(kind="ignore", startFrame=0, endFrame=self.cut, limbs=["left-leg", "right-leg"])])
+        self.assertEqual([row["placedBy"] for row in ignored.rooms], ["size", "floor"])
+
+    def test_retained_shot_keeps_its_camera_chain(self):
+        first = filmed(self.still, self.path, noise=.5)
+        source = self.studio.read(first, cuts=[self.cut])
+        a = self.studio.known(first, self.path, source, self.still[1], [self.cut])
+        report = self.studio.home/"jobs"/a/"follow.json"
+        data = plugin.read(report)
+        data["film"]["shots"] = [dict(shot=0, cameraDegrees=17.)]
+        plugin.save(report, data)
+        b = self.run_it(self.second(size=.8, part=None), a, proportions=dict(whole=.8))
+        edit = self.run_it(b.source, cameraPath=None, previous=f"jobs/{b.id}/solution.npz", shots=[1])
+        c = self.run_it(self.second((.95, 0, 0), part=None), edit.id, proportions=dict(whole=1.))
+        np.testing.assert_allclose(c.asked[0].shot.path[:, :6], self.path[:self.cut, :6], atol=1e-6)
+        self.assertEqual([[one["job"] for one in row["people"]] for row in c.rooms], [[edit.id, a], [edit.id]])
+        self.assertEqual(c.rooms[0]["firstPersonMetres"], 1.76)
+        self.assertFalse(c.rooms[0]["trusted"])
+        self.assertTrue(any(a in row["text"] and "moving camera" in row["text"] for row in c.look))
+
+    def test_first_fit_ignored_legs_do_not_set_the_floor(self):
+        ignore = dict(kind="ignore", startFrame=0, endFrame=self.cut, limbs=["left-leg", "right-leg"])
+        one = self.run_it(self.readings, cameraPath=None, notes=[ignore])
+        edit = self.run_it(self.readings, cameraPath=None, previous=f"jobs/{one.id}/solution.npz", shots=[1])
+        room = self.studio.room(self.second(), edit.id)
+        self.assertIsNone(room.seen[0].first)
+        self.assertFalse(room.seen[0].floor)
+
+    def test_retained_shot_keeps_its_identity(self):
+        b = self.run_it(self.second(part=None), samePersonAs=self.first)
+        edit = self.run_it(b.source, previous=f"jobs/{b.id}/solution.npz", shots=[1])
+        c = self.run_it(self.second((.95, 0, 0), part=None), edit.id)
+        self.assertEqual([[one["job"] for one in row["people"]] for row in c.rooms], [[edit.id], [edit.id, self.first]])
+
+    def test_a_solution_without_camera_job_uses_the_original_request(self):
+        first = self.run_it(self.second(part=None))
+        path = first.job/"solution.npz"
+        saved = engine.arrays(path)
+        saved.pop("cameraJob", None)
+        np.savez(path, **saved)
+        edit = self.run_it(first.source, cameraPath=None, previous=f"jobs/{first.id}/solution.npz", shots=[1])
+        later = self.studio.room(self.second((.95, 0, 0), part=None), edit.id)
+        self.assertEqual(later.first[0].job, self.first)
+        self.assertEqual(later.first[1].job, edit.id)
+
+    def test_a_retained_shot_without_saved_sources_uses_the_request_that_fitted_it(self):
+        first = self.run_it(self.second(part=None), samePersonAs=self.first)
+        edit = self.run_it(first.source, previous=f"jobs/{first.id}/solution.npz", cameraPath=None, shots=[1])
+        for file in ("solution.npz", "drawn.npz"):
+            saved = engine.arrays(edit.job/file)
+            np.savez(edit.job/file, **{key: value for key, value in saved.items() if key not in ("cameraJob", "samePersonAs")})
+        rewrite = self.run_it(first.source, previous=f"jobs/{edit.id}/solution.npz", cameraPath=None, shots=[1])
+        for job in (edit.id, rewrite.id):
+            with self.subTest(job):
+                later = self.studio.room(self.second((.95, 0, 0), part=None), job)
+                self.assertEqual(later.first[0].job, self.first)
+                self.assertEqual([one.job for one in later.nearby[0]], [job])
+
+    def test_scaled_shot_reopens_far_from_the_origin(self):
+        for x in (380., 450.):
+            with self.subTest(x):
+                path = self.path.copy()
+                path[:, [0, 3]] += x
+                camera = self.studio.write("inbox/far.json", rows_of(path))
+                args = dict(cameraPath=camera, proportions=dict(whole=.4))
+                one = self.run_it(self.readings, **args)
+                again = self.run_it(self.readings, previous=f"jobs/{one.id}/solution.npz", **args)
+                self.assertFalse(again.asked)
+                np.testing.assert_array_equal(again.places, one.places)
+
+    def test_scaled_shot_rejects_a_position_outside_the_room(self):
+        camera = self.studio.write("inbox/near.json", rows_of(self.path))
+        one = self.run_it(self.readings, cameraPath=camera, proportions=dict(whole=.4))
+        path = one.job/"solution.npz"
+        saved = engine.arrays(path)
+        saved["p"][:, 0] = 999
+        saved["facts"] = [json.dumps(dict(json.loads(row), moved=[10., 0.])) for row in saved["facts"]]
+        np.savez(path, **saved)
+        with self.assertRaisesRegex(ValueError, "previous cannot be used"):
+            follow.load_answers(path, str(saved["readings"]), [(0, self.cut), (self.cut, self.n)])
+
+    def test_a_slower_reading_still_identifies_the_same_person(self):
+        first = filmed(self.still, self.path, noise=.5)
+        first.frames, first.points = first.frames[::2], first.points[:, ::2]
+        camera = self.studio.write("inbox/sparse.json", rows_of(self.path))
+        one = self.run_it(self.studio.read(first, cuts=[self.cut]), cameraPath=camera)
+        with self.assertRaisesRegex(ValueError, "samePersonAs"):
+            self.run_it(self.readings, one.id)
 
     def test_previous_keeps_original_camera_settings(self):
         # Change the default but refit only the second shot.
@@ -1044,12 +1153,12 @@ class WorkerTests(RoomCase):
         row, = (row for row in two.look if row["kind"] == "camera")
         self.assertRegex(row["text"], r"does not stand in the room of this cameraPath, but in that of an earlier one\. .* no distance is told\. Fit it again: name it in shots, shots=\[1\]")
         self.assertNotIn("in shot 1 ", two.note)
-        # A third person who comes in through that job stands in the old room of the second shot, and so does the second person, but not the first.
+        # A third copy follows the new camera for shot 0 and the original camera for shot 1.
         three = self.run_it(self.second((-.9, 0, 0), part=None), two.id)
-        self.assertEqual([[("apartMetres" in one) for one in row["people"]] for row in three.rooms], [[True, True], [True, False]])
-        for row, off in zip(three.rooms, (.06, .15)):                            # In the old room nobody knows how large the first person comes out, so only the size in the picture is left.
-            self.assertAlmostEqual(row["people"][0]["apartMetres"][1], 1.89+.9, delta=off)
-        self.assertTrue(any(re.search(rf"The person of jobs/{again} does not stand in the room of this cameraPath in this shot", row["text"]) for row in three.look))
+        for row, first in zip(three.rooms, (again, self.first)):
+            self.assertEqual([one["job"] for one in row["people"]], [two.id, first])
+            self.assertAlmostEqual(row["people"][0]["apartMetres"][1], 1.89+.9, delta=.06)
+            self.assertAlmostEqual(row["people"][1]["apartMetres"][1], .9, delta=.06)
         self.assertEqual([row["trusted"] for row in three.rooms], [True, False])
         # All of it anew is right.
         all_of_it = self.run_it(source, again, previous=f"jobs/{one.id}/solution.npz")

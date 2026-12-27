@@ -494,7 +494,51 @@ class Rooms:
         return np.stack([np.arctan2(u, ahead)-self.yaw[:, None]*RAD, -np.arctan2(up, np.hypot(u, ahead))], -1)*np.median(f)
 
 
-class Shot:
+class PictureNotes:
+    """Match notes to pictures before and during a fit."""
+
+    def __init__(self, start, end, at, notes):
+        self.start, self.end, self.at, self.notes = start, end, np.asarray(at, float), list(notes)
+
+    def noted(self, kind):
+        return [note for note in self.notes if note["kind"] == kind]
+
+    def nearest(self, frame):
+        """The picture that shows a frame best."""
+        return int(np.abs(self.at+self.start-frame).argmin())
+
+    def shown(self, note):
+        """Pictures that a note is about. A window between two pictures means the nearest one: a recording repeats pictures,
+        and nobody who looks at a frame sees which of them has the reading."""
+        at = self.at+self.start
+        inside = (at >= note["startFrame"]) & (at < note["endFrame"])
+        if not inside.any():
+            first, last = max(note["startFrame"], self.start), min(note["endFrame"], self.end)-1
+            inside[self.nearest((first+last)/2)] = True
+        return inside
+
+    def correct(self, points, steady=None):
+        """Apply points in picture coordinates, or in the still view when steady is given."""
+        placed = np.zeros(points.shape[1:3], bool)
+        for note in self.noted("points"):
+            k = self.nearest(note["frame"])
+            for name, xy in note["points"].items():
+                j = POINTS[name]
+                if steady is not None:
+                    h = steady[k]@np.array([*xy, 1.])
+                    xy = h[:2]/h[2]
+                points[:, k, j, :2], placed[k, j] = xy, True
+                points[:, k, j, 3] = np.maximum(np.nan_to_num(points[:, k, j, 3]), .6)
+                if j in (15, 16):
+                    points[:, k, [j+2, j+4, j+6], 3] = .02
+        ignored = np.zeros(placed.shape, bool)
+        for note in self.noted("ignore"):
+            for limb in note["limbs"]:
+                ignored[np.ix_(self.shown(note), LIMBS[limb])] = True
+        return placed, ignored
+
+
+class Shot(PictureNotes):
     """The readings of one shot, with the camera's shake taken out, and what somebody noted about it.
 
     start, end: frames of the take. at: the pictures, in frames from the start, may lie between two frames.
@@ -508,8 +552,9 @@ class Shot:
     def __init__(self, number, start, end, at, points, size, steady, outline=None, hands=None, notes=(), path=None, *, followed=None, went=None, picture=None, corner=None, roll=None):
         self.followed, self.went, self.picture, self.corner, self.roll = followed, went, picture, corner, roll
         self.lifted = self.others = None                     # see motion_follow_room: how high the pelvis of somebody is who is off the floor, NaN where not, and pictures that show somebody else
-        self.number, self.start, self.end, self.count = number, start, end, end-start
-        self.at, self.size, self.steady, self.notes, self.path = np.asarray(at, float), size, steady, list(notes), path
+        super().__init__(start, end, at, notes)
+        self.number, self.count = number, end-start
+        self.size, self.steady, self.path = size, steady, path
         self.points, self.hands = points.copy(), None if hands is None else hands.copy()
         self.points[..., :2] = self._still(self.points[..., :2])
         if hands is not None:
@@ -529,27 +574,10 @@ class Shot:
         u = np.einsum("kij,akpj->akpi", self.steady, np.concatenate([xy, np.ones((*xy.shape[:-1], 1))], -1))
         return u[..., :2]/u[..., 2:]
 
-    def noted(self, kind):
-        return [note for note in self.notes if note["kind"] == kind]
-
     def window(self, note):
         """Frames of the shot that a note is about."""
         t = np.arange(self.count)+self.start
         return (t >= note["startFrame"]) & (t < note["endFrame"])
-
-    def nearest(self, frame):
-        """The picture that shows a frame best."""
-        return int(np.abs(self.at+self.start-frame).argmin())
-
-    def shown(self, note):
-        """Pictures that a note is about. A window between two pictures means the nearest one: a recording repeats pictures,
-        and nobody who looks at a frame sees which of them has the reading."""
-        at = self.at+self.start
-        inside = (at >= note["startFrame"]) & (at < note["endFrame"])
-        if not inside.any():
-            first, last = max(note["startFrame"], self.start), min(note["endFrame"], self.end)-1
-            inside[self.nearest((first+last)/2)] = True
-        return inside
 
     @property
     def there(self):
@@ -636,20 +664,8 @@ class Fit:
             if legs[m, i]:
                 points[m, i, 23:] = old[MIRROR[23:]]
         wrong = arms | legs | hips_bad | chest_bad
-        placed = np.zeros(points.shape[1:3], bool)
-        for note in shot.noted("points"):
-            k = shot.nearest(note["frame"])
-            for name, xy in note["points"].items():
-                j, h = POINTS[name], shot.steady[k]@np.array([*xy, 1.])
-                points[:, k, j, :2], placed[k, j] = h[:2]/h[2], True
-                points[:, k, j, 3] = np.maximum(np.nan_to_num(points[:, k, j, 3]), .6)
-                if j in (15, 16):
-                    points[:, k, [j+2, j+4, j+6], 3] = .02
+        placed, ignored = shot.correct(points, shot.steady)
         # The picture term lets go of a reading that is far off. One that somebody confirmed keeps pulling.
-        ignored = np.zeros(placed.shape, bool)
-        for note in shot.noted("ignore"):
-            for limb in note["limbs"]:
-                ignored[np.ix_(shot.shown(note), LIMBS[limb])] = True
         for note in shot.noted("sure"):
             for j in (POINTS[name] for name in note["joints"]):
                 inside = np.flatnonzero(shot.shown(note) & ~ignored[:, j] & ~np.isnan(points[..., j, 0]).all(0))
@@ -1545,6 +1561,7 @@ class Answer:
 
     def __init__(self, start, end, facts=None, path=None, **values):
         self.start, self.end, self.facts, self.path = start, end, facts or {}, path
+        self.camera_job = None
         for key in self.KEYS:
             setattr(self, key, np.asarray(values[key], np.float32))
 

@@ -4,6 +4,7 @@ What the others left behind is looked at here: whose body a reading lies on, who
 one where the feet are seen. The size in the picture alone does not tell somebody small from somebody far away. The feet do, as long as they are on that floor."""
 import json
 import math
+import re
 import warnings
 
 import motion_rules
@@ -14,6 +15,30 @@ FEET = (29, 30, 31, 32)                       # heels and toes, left and right i
 BONES = ((11, 12), (23, 24), (11, 13), (13, 15), (12, 14), (14, 16), (23, 25), (25, 27), (24, 26), (26, 28))
 MOST = 16                                     # people in one room
 TALL = 1.76                                   # metres from the sole to the top of the head of the engine's body
+
+
+def camera_job(name):
+    """Only lenses in a job can lead to earlier fits."""
+    match = re.fullmatch(r"jobs/([a-f0-9]{32})/lens\.json", name) if isinstance(name, str) else None
+    return match[1] if match else ""
+
+
+def previous_requests(name, shots):
+    """Recover the requests for shots saved without a lens source. Follow only explicitly retained shots."""
+    from plugin import source
+    found, missing, seen = {}, set(shots), set()
+    while missing and isinstance(name, str) and re.fullmatch(r"jobs/[a-f0-9]{32}/solution\.npz", name) and name not in seen and len(seen) < MOST:
+        seen.add(name)
+        try:
+            request = source(name[:-len("solution.npz")]+"request.json", {".json"})
+            args = json.loads(request.read_text("utf8"))["args"]
+            fitted = missing.intersection(args.get("shots", missing))
+            found.update(dict.fromkeys(fitted, args))
+            missing -= fitted
+            name = args.get("previous")
+        except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError):
+            break
+    return found
 
 
 class Other:
@@ -35,8 +60,17 @@ class Other:
         self.warnings = []
 
     def settings_at(self, frame):
-        """Whether the camera was estimated and which scale was given in this shot."""
-        return next(((solved, whole) for a, b, solved, whole in self.settings if a <= frame < b), (self.camera is None, self.whole))
+        """Camera source, scale and earlier identity of the shot that contains this frame."""
+        return next((settings for a, b, settings in self.settings if a <= frame < b), (self.camera, self.whole, self.same))
+
+    def pictures(self, start, end, at):
+        """Nearest picture within the shot, for both identity and distance."""
+        import numpy as np
+        frames = self.drawn[0]
+        mine = np.flatnonzero((frames >= start-1e-6) & (frames < end-1e-6))
+        if not len(mine):
+            return None
+        return mine[nearest(frames[mine]-start, at)]
 
 
 def without(readings, taken):
@@ -59,7 +93,8 @@ def _other(name, count):
     """The person of jobs/<id>/lens.json, or None if too little of the job is left."""
     import numpy as np
     import motion_film
-    from motion_follow import _opened, load, path_file
+    from motion_follow import _opened, about, load, path_file
+    from motion_follow_solve import PictureNotes
     from motion_hyperlink import sha256
     from plugin import source
     folder, job = name[:-len("lens.json")], name.split("/")[-2]
@@ -76,6 +111,9 @@ def _other(name, count):
         report = json.loads(source(folder+"follow.json", {".json"}).read_text("utf8")) if parts else dict(shots=[])
         found = Other(job, asked, place, path, (np.asarray(drawn["frames"], float), np.asarray(drawn["marks"], float)), str(drawn["readings"]), [])
         films = report.get("film", {}).get("shots", ())
+        earlier = {}
+        if "cameraJob" not in drawn and "shots" in asked and "previous" in asked:
+            earlier = previous_requests(asked["previous"], [row["shot"] for row in films if row["shot"] not in asked["shots"]])
         for i, row in enumerate(report["shots"]):
             film = films[i] if i < len(films) else {}
             a, b = row["startFrame"], row["endFrame"]
@@ -84,16 +122,24 @@ def _other(name, count):
             if "fixed" in drawn:
                 fixed = {key for key, given in zip(("focalPixels", "pitch"), drawn["fixed"][i]) if given}
             found.fixed.append((a, b, fixed))
-            solved, whole = found.camera is None, found.whole
-            if "cameraDegrees" in film:
-                solved = not film.get("cameraPath")
+            original = earlier.get(number, asked)
+            camera, whole, same = original.get("cameraPath"), original.get("proportions", {}).get("whole"), original.get("samePersonAs")
+            if "cameraDegrees" in film and not film.get("cameraPath"):
+                camera = None
+            elif "cameraJob" in drawn:
+                parent = str(drawn["cameraJob"][i])
+                camera = f"jobs/{parent}/lens.json" if parent else ""
+            elif film.get("cameraPath") and camera is None:
+                camera = ""
+            if "samePersonAs" in drawn:
+                same = str(drawn["samePersonAs"][i]) or None
             if "whole" in drawn:
                 scale = float(drawn["whole"][i])
                 whole = scale if .4 <= scale <= 1.5 else None
-            found.settings.append((a, b, solved, whole))
+            found.settings.append((a, b, (camera, whole, same)))
             if not film.get("room", {}).get("trusted", True):
                 found.doubtful.append((a, b))
-            if solved:
+            if camera is None:
                 degrees = film.get("cameraDegrees")
                 threshold = limit("camera.moves" if b-a >= 30*limit("camera.short") else "camera.movesInShort")
                 moved = drawn["cameraWarning"][i] if "cameraWarning" in drawn else (degrees or 0.) > threshold
@@ -123,32 +169,46 @@ def _other(name, count):
                     if len(mine):
                         noted = [frame for frame in found.given if a <= frame < b]
                         found.observed[mine[nearest(frames[mine], np.asarray(noted))]] = True
+            # Apply the original notes before a later reading can split this shot at another cut.
+            saved = json.loads(str(drawn["floorNotes"])) if "floorNotes" in drawn else None
+            for i, (a, b, _) in enumerate(found.fixed):
+                original = earlier.get(films[i]["shot"], asked) if earlier else asked
+                notes = saved[i] if saved is not None else about(original.get("notes", ()), a, b)
+                if notes:
+                    mine = pick[(frames >= a-1e-6) & (frames < b-1e-6)]
+                    if len(mine):
+                        corrections = PictureNotes(a, b, read["frames"][mine]-a, notes)
+                        read["points"][:, mine], _ = floor_points(read["points"][:, mine], corrections)
             found.readings = read
             if found.start is None:
                 found.start = read.get("start")
-    except (OSError, ValueError, LookupError, TypeError):
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError):
         pass                                                 # Then nobody can say whose body it is and how large it is against this one. Where it stands is known all the same.
     return found
 
 
-def everybody(name, count):
+def everybody(name, count, frame=0, cache=None):
     """The people of the jobs that this camera path went through, whoever came last first: the one of the job that it belongs to, the one that this one had it from, and so on."""
     found, seen = [], set()
+    if cache is None:
+        cache = {}
     while isinstance(name, str) and name.startswith("jobs/") and name.endswith("/lens.json") and name not in seen and len(seen) < MOST:
         seen.add(name)
-        one = _other(name, count)
+        if name not in cache:
+            cache[name] = _other(name, count)
+        one = cache[name]
         if one is None:
             break
         found.append(one)
-        name = one.camera
+        name = one.settings_at(frame)[0]
     return found
 
 
-def others(chain, digest, same):
+def others(chain, digest, same, frame=0):
     """Those of the chain who are somebody else. An earlier round of a person is not, whether it was made from the same readings or a request says so, and the last one of each counts."""
     groups = {}
     for one in chain:
-        names = {one.digest, one.job, one.same} - {None}
+        names = {one.digest, one.job, one.settings_at(frame)[2]} - {None}
         group = names.union(*(groups.get(name, ()) for name in names))
         for name in group:
             groups[name] = group
@@ -199,16 +259,29 @@ def _long(points):
     return np.linalg.norm(_lines(points), axis=-1)
 
 
+def floor_points(points, notes, hidden=None):
+    """Use the same picture corrections as the fit, leaving the reader's passes intact."""
+    import numpy as np
+    if notes and (notes.noted("points") or notes.noted("ignore")):
+        points = points.copy()
+        placed, ignored = notes.correct(points)
+        points[:, ignored] = np.nan
+        if hidden is not None:
+            hidden = hidden & ~placed
+    return points, hidden
+
+
 class Measured:
     """What the pictures of one shot say about distance and size. near: metres along the axis of the camera at which a body of the engine's size would look as large as
     the person. foot: the same for heels and toes, rising: how far a metre along the axis goes up there. larger: how many times as large the person has to be to
     stand on the floor with the feet where they are seen, NaN in a picture without a foot that rests. ankles: metres along the axis from the hips to them, by the reader's own metres. All of it per
     picture."""
 
-    def __init__(self, points, at, size, path, hidden=None):
+    def __init__(self, points, at, size, path, hidden=None, notes=None):
         """points: passes x pictures x 33 x 7, in the pixels of size. path: the camera of every frame, as Rooms takes it. hidden: pictures x 33, or None."""
         import numpy as np
         from motion_follow_solve import RAD, Rooms, untilted
+        points, hidden = floor_points(points, notes, hidden)
         rooms, feet = Rooms(path, at, size), list(FEET)
         (long, self.leg, stands), (f, a, b, self.high, _) = _body(), rooms.values.T
         with warnings.catch_warnings(), np.errstate(all="ignore"):
@@ -285,28 +358,36 @@ class Room:
     """This person among the others. paths: the camera of every shot that has one. whole: how large this person is against the first one, if somebody said it. same: the job
     of an earlier copy of this person from other readings. readings are those of the person without the pictures that lie on somebody else, and less sure of what somebody covers."""
 
-    def __init__(self, name, readings, digest, paths, whole=None, same=None):
+    def __init__(self, name, readings, digest, paths, whole=None, same=None, notes=()):
         import numpy as np
         from motion_follow import same_start
-        chain = everybody(name, readings["count"])
-        for one in chain:
-            same_start(readings, one.start)
-        if same and same not in [one.job for one in chain]:
-            raise ValueError(f"samePersonAs names the job {same}, and cameraPath did not go through it. "+(f"Copied in this room are {', '.join(one.job for one in chain)}. Name the one of them that "
-                             "shows the same person as these readings, or leave it out" if chain else "Leave it out: nobody else is known in this room"))
-        self.people = others(chain, digest, same)
-        self.paths, self.whole, self.first = paths, whole, chain[-1] if chain else None
-        # The camera was found with the first person, or somebody knew it from elsewhere, or that job is gone.
-        self.lost = bool(chain) and str(chain[-1].camera).startswith("jobs/")
-        # The first job with an external path names a scale against the engine. Later jobs name a ratio to that person.
+        self.notes, self.paths, self.whole = notes, paths, whole
         self.readings, self.seen, self.size, self.by, self.ends = dict(readings), {}, {}, {}, {}
         self.solved, self.reference = {}, {}
+        self.first, self.nearby, self.lost = {}, {}, {}
+        cache = {}
         for k in paths:
-            self.solved[k], scale = self.first.settings_at(readings["shots"][k][0]) if self.first else (False, None)
-            self.reference[k] = 1. if self.solved[k] or self.lost else scale or 1.
+            start = readings["shots"][k][0]
+            chain = everybody(name, readings["count"], start, cache)
+            self.nearby[k] = others(chain, digest, same, start)
+            self.first[k] = chain[-1] if chain else None
+            # Only the first job with an external path gives a scale against the engine.
+            camera, scale, _ = chain[-1].settings_at(start) if chain else ("", None, None)
+            self.solved[k], self.lost[k] = camera is None, str(camera).startswith("jobs/")
+            self.reference[k] = 1. if self.solved[k] or self.lost[k] else scale or 1.
+        jobs = [one.job for one in cache.values() if one]
+        for one in cache.values():
+            if one:
+                same_start(readings, one.start)
+        if same and same not in jobs:
+            raise ValueError(f"samePersonAs names the job {same}, and cameraPath did not go through it. "+(f"Copied in this room are {', '.join(jobs)}. Name the one of them that "
+                             "shows the same person as these readings, or leave it out" if jobs else "Leave it out: nobody else is known in this room"))
+        self.people = list(dict.fromkeys(one for group in self.nearby.values() for one in group))
         if self.people:
             taken = np.zeros(readings["points"].shape[:2], bool)
-            for k in paths:
+            for k, group in self.nearby.items():
+                if not group:
+                    continue
                 self.seen[k] = self._look(k)
                 taken[:, self.seen[k].mine] = self.seen[k].taken
             self.readings = without(self.readings, taken)
@@ -327,32 +408,32 @@ class Room:
             return None
         shift = np.zeros(2) if whole else np.subtract(theirs["corner"], mine["corner"])
         start, end = mine["shots"][k]
-        there = np.flatnonzero((theirs["frames"] >= start-1e-6) & (theirs["frames"] < end-1e-6))
-        if not len(there):
+        drawn = other.pictures(start, end, at)
+        if drawn is None:
             return None
-        pick = there[nearest(theirs["frames"][there]-start, at)]
+        frames, marks = other.drawn
+        pick = nearest(theirs["frames"], frames[drawn])
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             seen = np.nanmedian(theirs["points"][:, pick, :, :2], 0)+shift
-        seen[abs(theirs["frames"][pick]-start-at) > .75] = np.nan
-        frames, marks = other.drawn
-        drawn = nearest(frames, theirs["frames"][pick])
         there = other.observed[drawn] & (abs(frames[drawn]-theirs["frames"][pick]) < .001)
         seen[~there] = np.nan
-        copied = marks[nearest(frames, at+start)]+shift
+        copied = marks[drawn]+shift
         outline = None if theirs["outline"] is None else theirs["outline"][pick] & there[:, None, None]
         return there, seen, copied, outline, shift, theirs["size"]
 
     def _look(self, k):
         """One shot: whose body every picture shows, and where two people pass each other."""
         from types import SimpleNamespace
+        from motion_follow import about
+        from motion_follow_solve import PictureNotes
         import numpy as np
         read, (start, end) = self.readings, self.readings["shots"][k]
         mine = np.flatnonzero((read["frames"] >= start-1e-6) & (read["frames"] < end-1e-6))
         at, points = read["frames"][mine]-start, read["points"][:, mine].copy()
         found = SimpleNamespace(mine=mine, at=at, start=start, end=end, changed=False, there=np.isfinite(_middle(points)).all(-1).any(0), half=np.zeros(len(mine), bool), blind=np.zeros(len(mine), bool), same={}, astray={}, passes={}, covers={}, theirs={}, read={})
         taken = np.zeros(points.shape[:2], bool)
-        for other in self.people:
+        for other in self.nearby[k]:
             their = self._their(other, k, at)
             if their is None:
                 continue
@@ -372,7 +453,8 @@ class Room:
         found.taken = taken
         found.gone = taken.any(0) & (taken | ~np.isfinite(_middle(points)).all(-1)).all(0)
         points[taken] = np.nan
-        found.sizes = Measured(points, at, read["size"], self.paths[k])
+        found.notes = PictureNotes(start, end, at, about(self.notes, start, end))
+        found.sizes = Measured(points, at, read["size"], self.paths[k], notes=found.notes)
         return found
 
     def _cover(self, k, found):
@@ -383,7 +465,7 @@ class Room:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             seen = np.nanmedian(points[..., :2], 0)
-        for other in self.people:
+        for other in self.nearby[k]:
             outline, shift, size = found.theirs.get(other.job, (None, None, None))
             if outline is None:
                 continue
@@ -400,7 +482,7 @@ class Room:
             points[..., 3] = np.where(hidden, np.minimum(points[..., 3], .1), points[..., 3])
             read["points"] = read["points"].copy()
             read["points"][:, found.mine] = points
-            found.sizes = Measured(points, found.at, read["size"], path, hidden)
+            found.sizes = Measured(points, found.at, read["size"], path, hidden, found.notes)
         with np.errstate(invalid="ignore"):
             within = ((seen >= 0) & (seen <= np.asarray(read["size"], float))).all(-1)
         hidden_there = found.sizes.unseen & within
@@ -479,8 +561,8 @@ class Room:
     def _first(self, k):
         """How large the person whose camera it is comes out against the floor, by the readings. None: those feet do not say where the floor is."""
         import numpy as np
-        first, read, (start, end) = self.first, self.first.readings, self.readings["shots"][k]
-        if read is None or self.lost or not alike(first.path[start:end], self.paths[k][:, :8]):
+        first, read, (start, end) = self.first[k], self.first[k].readings, self.readings["shots"][k]
+        if read is None or self.lost[k] or not alike(first.path[start:end], self.paths[k][:, :8]):
             return None
         mine = np.flatnonzero((read["frames"] >= start-1e-6) & (read["frames"] < end-1e-6))
         if len(mine) < 3:
@@ -496,7 +578,7 @@ class Room:
             # that somebody gave has a floor of its own.
             # feet: what they say, whether it is believed or not.
             found.first, size = self._first(k), usual(found.sizes)
-            found.floor = found.first is not None if self.solved[k] else not self.lost
+            found.floor = found.first is not None if self.solved[k] else not self.lost[k]
             if size and found.floor:
                 self.feet[k] = size = size/(found.first if self.solved[k] else 1.)
                 if .5 <= size/self.reference[k] <= limit("room.larger"):
@@ -539,10 +621,10 @@ class Room:
         import hashlib
         import numpy as np
         key = hashlib.sha256(np.asarray([self.size[k]], "<f8").tobytes())
-        if not self.people:
+        if not self.nearby[k]:
             return key.hexdigest()
         found = self.seen[k]
-        for other in self.people:
+        for other in self.nearby[k]:
             key.update(other.digest.encode())
             key.update(other.place[found.start:found.end].tobytes())
             frames, marks = other.drawn
@@ -616,7 +698,8 @@ class Room:
             return [], None
         said, size, by, path, start = Said(k, found), answer.facts.get("size", 1.), answer.facts.get("placedBy", "size"), self.paths[k], found.start
         # The camera was found around a body of the engine's size, so every metre of this room goes by that.
-        tall = {"firstPersonMetres": TALL} if self.solved[k] or self.lost else {}
+        first = self.first[k]
+        tall = {"firstPersonMetres": TALL} if self.solved[k] or self.lost[k] else {}
         reference = self.reference[k]
         same_path = alike(answer.path, path)
         if not same_path or found.changed:
@@ -627,7 +710,7 @@ class Room:
                             "where its own camera saw it")+f". So its place among the others says nothing, and no distance is told. Fit it again: name it in shots, shots=[{k}].")
             where, eye = (places, answer.path[:, :3]) if answer.path is not None else (answer.p, np.array([0., 0., float(answer.camera[4])]))
             return said.rows, dict(size=round(size/reference, 3), placedBy=by, awayMetres=round(float(np.linalg.norm((where-eye)[:, [0, 2]], axis=1).mean()), 2), offFloorFrames=[], trusted=False, **tall,
-                                   people=[dict(job=other.job) for other in self.people])
+                                   people=[dict(job=other.job) for other in self.nearby[k]])
         # An answer of an engine that did not ask how large the person is.
         old = "placedBy" not in answer.facts
         sure = by != "size" and "beside" not in answer.facts if not old else self.by[k] == "floor" and abs(self.size[k]-1) < .03
@@ -636,12 +719,12 @@ class Room:
         far, people = {}, []
         if camera_offset(self.readings, path):
             sure = False
-            said.camera(5.1, f"The camera is off centre. Refit jobs/{self.first.job} without crop and use its new lens.json.")
-        for a, b, number, why in self.first.warnings:
+            said.camera(5.1, f"The camera is off centre. Refit jobs/{first.job} without crop and use its new lens.json.")
+        for a, b, number, why in first.warnings:
             if a < found.end and start < b:
                 sure = False
-                said.camera(7.5, f"jobs/{self.first.job} {why} in shot {number}. Distances may be wrong. Check that shot. If the camera moved, redo it with a measured cameraPath, then use its new lens.json.")
-        for other in self.people:
+                said.camera(7.5, f"jobs/{first.job} {why} in shot {number}. Distances may be wrong. Check that shot. If the camera moved, redo it with a measured cameraPath, then use its new lens.json.")
+        for other in self.nearby[k]:
             one = dict(job=other.job)
             sure &= self._apart(k, other, places, known, one, far, said)
             self._mixed(found, other.job, one, said)
@@ -653,8 +736,8 @@ class Room:
                      "What is covered the reader only guesses, so it counts little and the movement there is made up from the pictures around. Give places that you see with points notes."
                      + (" Shoulders and arms are free: if this person stands behind something, the note of this row keeps the legs still and upright. Not for somebody who sits." if legs else ""),
                      [dict(kind="ignore", startFrame=one, endFrame=last, limbs=["left-leg", "right-leg"], **{"as": "standing"})] if legs else ())
-        larger, first = round(100*(size/reference-1)), self.first
-        whom = "the first person" if self.solved[k] or self.lost or reference != 1 else "the body of the engine"
+        larger = round(100*(size/reference-1))
+        whom = "the first person" if self.solved[k] or self.lost[k] or reference != 1 else "the body of the engine"
         # Whoever says how large the person is has looked, and then the size in the picture tells the place.
         sure &= not found.off or by == "given"
         for (a, b), (one, last) in zip(found.off, said.spans(found.off)):
@@ -705,9 +788,8 @@ class Room:
         if other.observed is None:
             said.camera(4.7, f"Missing readings for jobs/{job}. Restore them or refit that job before measuring distances.")
             return False
-        frames = other.drawn[0]
-        mine = np.flatnonzero((frames >= start-1e-6) & (frames < end-1e-6))
-        read = other.observed[mine[nearest(frames[mine], np.arange(start, end))]] & there if len(mine) else np.zeros_like(there)
+        pick = other.pictures(start, end, np.arange(end-start))
+        read = other.observed[pick] & there if pick is not None else np.zeros_like(there)
         both = known & read
         if job in found.astray:                              # Then that copy says nothing about where its person was.
             both &= ~found.astray[job][said.near]
@@ -796,9 +878,9 @@ class Room:
         """How far off the distances may be, into the rows of people, and whether that is little. The metres towards the camera are the bad ones: a wrong focal length makes the room deeper
         or flatter as a whole, a wrong pitch tilts the floor about the place of the first person, and the marks of a reader lie beside the joints. Measured with invented readers of bad
         habits, see dev/film-studies/habits_fit.py: two of three distances are nearer to the truth than unsureMetres."""
-        first, high, path = self.first, max(.3, float(self.paths[k][:, 1].mean())), self.paths[k]
+        first, high, path = self.first[k], max(.3, float(self.paths[k][:, 1].mean())), self.paths[k]
         fixed = next((row for a, b, row in first.fixed if a <= self.seen[k].start < b), first.said.get(k, first.said.get(None, {})))
-        guessed = [key for key in ("focalPixels", "pitch") if key not in fixed] if self.solved[k] or self.lost else []
+        guessed = [key for key in ("focalPixels", "pitch") if key not in fixed] if self.solved[k] or self.lost[k] else []
         lens = math.hypot(*(limit("room.focal") if key == "focalPixels" else math.radians(limit("room.pitch"))*away/high for key in guessed))
         # Feet that hang in the air ask for no place on the floor.
         lean, size, sure = 0. if self.seen[k].off else leaning(answer, self.seen[k], path), answer.facts.get("size", 1.), True
@@ -885,7 +967,9 @@ def sentence(films):
         return summary
     warning = f"Distances in {len(doubtful)} shots are not to be trusted. Check shot {doubtful[0]} first. " if doubtful else ""
     example = next((f"{told[0]} to jobs/{job}, give or take {unsure[0]:.2f} m. " for job, (told, unsure) in apart.items()), "")
-    return warning+example+scale+"See follow.json for distances in film.shots[].room and next steps in look. "
+    if scale:
+        scale = f"{'All' if len(scaled) == len(rooms) else 'Some'} shots assume the first is {TALL:.2f} m tall. "
+    return warning+example+scale+"See follow.json for distances and next steps. "
 
 
 def _listed(frames):
@@ -953,7 +1037,8 @@ def seen_beside(shot, answer, unseen=None):
     a, b = a*solver.RAD, b*solver.RAD
     with warnings.catch_warnings(), np.errstate(all="ignore"):
         warnings.simplefilter("ignore", RuntimeWarning)
-        seen = np.nanmedian(shot.points[:, :, feet, :2], 0)
+        points, _ = floor_points(shot.points, shot)
+        seen = np.nanmedian(points[:, :, feet, :2], 0)
         u, v = ((seen[..., k]-rooms.middle[k])/f for k in (0, 1))
         u, v = u*np.cos(b)+v*np.sin(b), v*np.cos(b)-u*np.sin(b)
         rising = np.sin(a)-v*np.cos(a)
