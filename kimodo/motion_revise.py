@@ -19,6 +19,13 @@ def frame_count(seconds, fps):
     return int(seconds * fps + 1e-8)
 
 
+def frames_of(segments, fps, wanted=None):
+    """Frames of each segment. wanted: how many they have to be together. 40 frames are 1.3333 s, which is a hair less, so seconds that do not fit cut off are
+    taken rounded if they fit like that."""
+    cut, near = [frame_count(row["seconds"], fps) for row in segments], [round(row["seconds"]*fps) for row in segments]
+    return near if wanted is not None and sum(cut) != wanted == sum(near) else cut
+
+
 def validate(data):
     r, p = data["local_rot_mats"], data["root_positions"]
     if (r.ndim != 4 or len(r) < 2 or r.shape[1] not in (22, 30, 34, 77)
@@ -33,7 +40,9 @@ def window(spec, count, frames):
     start, end = spec["startFrame"], spec["endFrame"]
     blend = spec.get("blendFrames", 6)
     if not (0 <= start < end <= count and 2 <= blend <= (end-start)//2 and max(30,end-start) == frames):
-        raise ValueError("Patch duration must match the generated frames with room for both fades")
+        long = max(30, end-start)
+        raise ValueError("Patch duration must match the generated frames with room for both fades"+(
+            f": {long} frames are {round(long/30, 4):g} seconds, and the segments have {frames} frames." if long != frames else ""))
     return start, end, blend
 
 

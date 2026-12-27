@@ -48,7 +48,7 @@
     },
     {
       "id": "local-edit-not-regenerate",
-      "do": "只有部分帧或一个部位不对（手滑、头早转、脚穿地、接触晚到）时，复制当前版本，用 kimodo_generate 的 replaceRange（可指定 bodyPart）或 pins，或 motion_keyframe 的 base 局部改那几帧，不整段重新生成。",
+      "do": "只有部分帧或一个部位不对（手滑、头早转、脚穿地、接触晚到）时，复制当前版本，用 kimodo_generate 的 replaceRange（可指定 bodyPart）或 pins，或 motion_keyframe 的 base 局部改那几帧，不整段重新生成。只要一帧里的一只手、一只脚或骨盆换个位置，用 kimodo_generate 的 edit。",
       "why": "重新生成会把已经做好的部分一起改掉。",
       "check": "同机位同帧对比修改前后，确认别处没有变差；退化就回到上一版。"
     },

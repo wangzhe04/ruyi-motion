@@ -2,7 +2,7 @@
 import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
-from motion_revise import QualityRejected, frame_count, measure, patch, search, window
+from motion_revise import QualityRejected, frame_count, frames_of, measure, patch, search, window
 
 
 def clip(n=60, joints=77):
@@ -40,6 +40,18 @@ class TestRevision(unittest.TestCase):
     def test_rounding_and_short_window(self):
         self.assertEqual(frame_count(4.1, 30), 123)
         self.assertEqual(frame_count(8.2, 30), 246)
+
+    def test_seconds_that_are_rounded_to_four_digits_still_fit_a_span(self):
+        for count in range(30, 301):
+            told = round(count/30, 4)
+            self.assertEqual(frames_of([dict(seconds=told)], 30, count), [count])
+        self.assertEqual(frames_of([dict(seconds=1.3333), dict(seconds=1.3333)], 30, 80), [40, 40])
+        # What fitted before fits as before, and without a span nothing is rounded.
+        self.assertEqual(frames_of([dict(seconds=1.55), dict(seconds=1.3333)], 30, 46+39), [46, 39])
+        self.assertEqual(frames_of([dict(seconds=1.3333)], 30), [39])
+        self.assertEqual(frames_of([dict(seconds=2)], 30, 75), [60])
+        with self.assertRaisesRegex(ValueError, r"40 frames are 1\.3333 seconds, and the segments have 60 frames"):
+            window(dict(startFrame=10, endFrame=50), 100, 60)
         for start, end in ((0, 4), (7, 26), (23, 60), (30, 60)):
             old = clip()
             spec = dict(startFrame=start, endFrame=end, blendFrames=2)

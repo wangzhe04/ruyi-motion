@@ -59,7 +59,7 @@ PLAIN = frozenset("""accents activity angles artifacts asset assetSha256 alias b
     sheets sheetFrames closeups tags sideCorrections facingEvidence framing pathInset silhouetteTarget silhouetteIoU lowConfidenceFraction worstFrames
     silhouetteTrials focusFrame initialKeys finalKeys beforePx afterPx width height readerModel""".split())
 # They hold the usual words and mean no fault of this job: tries that were thrown away, numbers that nobody gave a limit.
-QUIET = frozenset(("metrics", "profile", "ranking", "promptBatch", "compute", "timing", "counts", "scores", "scoresV2", "rules", "before", "after", "trial", "proposed", "delivered"))
+QUIET = frozenset(("metrics", "profile", "ranking", "promptBatch", "compute", "timing", "counts", "scores", "scoresV2", "rules", "before", "after", "trial", "proposed", "delivered", "choice"))
 # The same words in a sentence.
 SAYS = dict(failed="did not pass", partial="was reached only in part", reverted="was taken back", rejected="was given up", conflict="does not fit what was asked", inconclusive="could not be decided",
             unavailable="could not be measured", not_verified="was not checked")
@@ -361,7 +361,7 @@ def slide(number, one):
 
 def missed(one, who):
     return [row("target_missed", "reach", "failed", f"{big(words(one['joint']))} misses its place by {one['errorMetres']:.3f} m at frame {one['frame']}.", frames=[one["frame"], one["frame"]+1],
-                frame=one["frame"], value=one["errorMetres"], limit=one.get("toleranceMetres"), before=one.get("beforeMetres"), unit="m", part=one["joint"], **who)]
+                frame=one["frame"], value=one["errorMetres"], limit=one.get("toleranceMetres"), before=one.get("beforeMetres"), unit="m", part=one["joint"], fix=one.get("fix"), **who)]
 
 
 def reach_of(keys):
@@ -611,10 +611,28 @@ def audition(result, left):
     return found
 
 
+def feet(one, who):
+    """What will be seen of the feet and joints of a take of a model, and whether an edited joint got to its place."""
+    said, edit, found, limit = one.get("feet"), one.get("edit"), [], motion_rules.generated("told")
+    if said and said["way"] != "model":                          # Whoever asks for the feet of the model wants them to slide, on skates for example.
+        most = round(limit["slide"]*max(1., said["seconds"]/limit["seconds"]), 3)
+        if (way := said["slideMetres"]) > most:
+            found.append(row("feet_slide", "feet", "warning", f"The feet slide {way*100:.0f} cm over the ground in {said['seconds']:g} s. The limit is {limit['slide']*100:g} cm in {limit['seconds']:g} s.",
+                             value=way, limit=most, unit="m", fix="Take another seed.", **who))
+    if said and said["beyondDegrees"] > limit["joint"]:
+        found.append(row("joint_past_limit", "joints", "warning", f"The {said['beyondJoint']} goes {said['beyondDegrees']:.0f} degrees past its limit at frame {said['beyondFrame']}.",
+                         frame=said["beyondFrame"], value=said["beyondDegrees"], limit=limit["joint"], unit="degrees", part=said["beyondJoint"], fix="Take another seed.", **who))
+    if edit and "flaw" in edit:
+        found.append(row("edit_flaw", "flow", "warning", f"{big(edit['flaw'])}.", fix="Take another seed.", **who))
+    for one in [edit]*(edit is not None and not edit["arrived"])+[old for old in (edit or {}).get("earlier", ()) if not old["stayed"]]:
+        found += missed(dict(joint=one["joint"], frame=one["frame"], errorMetres=one["offMetres"], toleranceMetres=motion_rules.generated("edit.off"), fix=edit.get("fix")), who)
+    return found
+
+
 def generated(result, left):
     """Takes of a model. What was thrown away on the way is no fault of those that are here."""
-    return each(result["candidates"], "candidates", left, lambda one: joints(one.get("biomechanics"), left, dict(take=one["candidate"]), "candidates.biomechanics")+rest(
-        "candidates", one, ("biomechanics", "candidate", "sample", "generationFingerprint"), left, dict(take=one["candidate"])))
+    return each(result["candidates"], "candidates", left, lambda one: joints(one.get("biomechanics"), left, dict(take=one["candidate"]), "candidates.biomechanics")+feet(
+        one, dict(take=one["candidate"]))+rest("candidates", one, ("biomechanics", "candidate", "sample", "generationFingerprint", "feet", "edit"), left, dict(take=one["candidate"])))
 
 
 def fits(result, link, left):

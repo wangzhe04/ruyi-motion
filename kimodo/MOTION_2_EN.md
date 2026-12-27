@@ -87,6 +87,41 @@ The first round generates according to `samples`, and all accepted samples from 
 
 `supportedFrames` is the number of frames with contact on at least one channel, and `coverage` is that number divided by the evaluation length. `sustainedFrames` is the frame union of continuous windows lasting at least three frames, and `longestRunFrames` is the longest single-channel support run. 10% is this tool's coverage screening value and does not represent model confidence. Missing, no-support, or sparse evidence does not count as passing a contact-type gate. Analysis retains measured values and returns `inconclusive` when compliance cannot be reliably determined; it still reports `failed` when a limit is clearly exceeded. Repair skips foot locks with insufficient evidence. Airborne motion, dance slides, and character behavior on a moving platform require manual review against the footage and scene reference frame.
 
+## Generated motions: feet that stand, one frame changed
+
+The feet that the model draws slide: in 20 newly generated clips of 4.5 seconds the toes of both feet together slide 22 cm on average. Recordings of real people are not at 0 by the same measure either: about 11 cm walking and 7.5 cm standing. Two fields are about this. They work with the SOMA models only.
+
+**Feet that stand (`feet`, default `held`).** Every result goes through a pass before it is written. It takes about 0.1 seconds and no model:
+
+- A foot whose toe is low and slow stands. The toe goes towards the place where it rests longest, by 3 cm at most, and what is more still slides. A flat foot keeps its heading, and knee and hip follow. The way of the pelvis over the ground stays the same. Where a leg is too short the pelvis comes down, by 4 cm at most, and if that is not enough the foot is moved less: no knee goes straight that was bent.
+- Where an ankle over a foot on the ground would bend more than 28 degrees, the heel comes up and the toe stays.
+- If a stand would twist a joint further or let the knee jump, its heading is let go first, and if that does not help it is given up.
+- **For sliding steps write `"feet":"model"`.** Only a foot that glides far, more than 8 cm from the middle of its rest, is left alone by itself. Shorter glides are held: a moonwalk slides 16 cm instead of 42, a skater 16 instead of 44.
+- **Feet on stairs, a ladder or a stool stand, too:** the toe keeps its height, is slow, and the hips are well above it. In 9 clips of stairs and ladders the feet slide 10 cm instead of 35. `stepFrames` says in how many frames a foot stands higher than the floor, and `stepHeights` how high the lowest and the highest step is, in metres. The engine does not know where your steps are: these heights are where the model put the feet. A foot that is held still in the air counts as one that stands.
+- `pins`, contacts that you asked for, everything outside a `replaceRange` and its first and last frame keep their bytes. A `replaceRange` of a part of the body, `"postprocess":false`, G1 and SMPL-X are not touched.
+
+The same 20 clips slide 5.9 cm on average. Of 60 results 6 had a joint more than 2 degrees past its limit before, and 1 has now. `"feet":"model"` keeps what the model made, bit for bit as 2.3.2 did, so it also gets an old result again.
+
+`candidates[].feet` says what was done: `slideMetres`, `slideBeforeMetres`, `seconds` (how long that is), `beyondDegrees` (how far the worst joint goes past its limit, an ankle also sideways), `stands`, `givenBack`, `loweredMetres`, `heelDegrees` and one sentence in `note`.
+
+**One frame changed (`edit`).** Put a wrist, an ankle or the pelvis of one frame somewhere else, and 24 frames before and after are made again:
+
+```json
+{
+  "segments":[{"text":"A person stands and stirs a pot with the right hand.","seconds":4.5}],
+  "edit":{"source":"jobs/0123456789abcdef0123456789abcdef/01/motion.npz", "frame":60, "joint":"right-hand", "position":[-0.25,1.35,0.45]},
+  "expectedSources":{"jobs/0123456789abcdef0123456789abcdef/01/motion.npz":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+}
+```
+
+- `joint` is `pelvis`, `left-hand`, `right-hand`, `left-foot` or `right-foot`, and `position` is in metres of the world. `segments` has one entry: the sentence of the clip and its length, or 10 if it is longer than 10 seconds. The frame has to be at least 15 frames from both ends.
+- The engine pins both sides by itself, tells the model where the feet are if both stand, and holds them afterwards. If the first result is not good (10 cm more sliding, a joint 5 degrees further past its limit, leaning back, a leg that jumps, not at its place) it makes two more and takes the one with the fewest faults. `candidates[0].choice` has the numbers of each. If the card has no memory for the other two, the first one is delivered all the same, and that is said.
+- **What was edited before stays.** Edit the other hand of the same frame, or something else within 29 frames, and the joint that was placed before is pinned where it is. `edit.earlier` says how far each of them is from its place. The same joint again within 5 frames is a change of mind, and the new place counts. It knows only of what `edit` changed, not of changes by `motion_keyframe` or other tools.
+- Everything outside the window keeps its bytes, and the fingers stay as they were. `candidates[0].edit` says how far the joint is from its place, and whether the model was told where the feet stand, or why not. If it is not within 2 cm, or something that was placed before has moved, the check `effector_targets` is `failed`, the job is still done, and `edit.fix` has the next step: a nearer place if the body does not get there; another seed if the body could and the model did not follow, or `motion_keyframe` with this clip as `base`, which puts it there exactly.
+- If the pelvis goes far to the side or ahead, the body can lean beyond its feet for a moment. No number finds that, so watch it.
+
+Feet that slide more than 20 cm in 4.5 seconds (a longer motion has as much more), a joint more than 2 degrees past its limit and an edit that missed its place are listed in `rlink.findings`, but no sliding with `"feet":"model"`. The numbers are in `motion_rules.json` under `generated`.
+
 ## Plan the key poses first, then start
 
 For motions involving props, furniture, vehicles, or an opponent, a change of support, or strong accents, list key poses first, then generate or hand-key. Giving only the first and last pose is not enough: in the same "getting into a car" segment, when only the standing and sitting poses were fixed, the model translated the lower leg inside the car floor for 97 to 114 frames; after additionally fixing the two poses "right foot enters first, head lowered" and "pelvis seated, left foot still outside", it dropped to 5 to 14 frames.
@@ -1762,6 +1797,9 @@ Codes that are put together by a rule:
 | `seam_slide` | another foot slides at a join |
 | `out_of_reach` | a hand or foot is short of its place |
 | `target_missed` | a joint misses its place |
+| `feet_slide` | the feet slide far |
+| `joint_past_limit` | a joint goes past its limit |
+| `edit_flaw` | an edit of one frame has a fault that is seen: a leg jumps or the body leans back |
 | `contact_drifts` | a part drifts from what it holds on to |
 | `touch_missed` | a touch was missed |
 | `touch_note` | a note on a touch (sentence unknown) |
