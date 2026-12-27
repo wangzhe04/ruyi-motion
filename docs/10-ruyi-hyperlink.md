@@ -30,7 +30,7 @@ Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.
 | Motion Engine | `kimodo_info.rlink` 声明能力，提交参数以实际 `tools/list` 为准。MCP 2025-06-18 和 2025-11-25 额外给 `structuredContent` | 四种已支持的 MCP 版本均保留 JSON 文本和原来的八个工具。1.1.0 可按 ID 等待与查询，旧产物标为未核验 |
 | ASR shim | 工作台向已启用并正在运行、回环地址与端口匹配的 `toolbox-asr-shim` 发出 `X-Ruyi-HyperLink: 1`，使用已有转写接口 | 没有请求头时保持既有响应。旧服务的返回文本可继续使用，没有依据时不生成时间戳。流式麦克风不变 |
 | 播放文件 | `capabilities.viewFile` 写明格式。有它时，每个新主件旁有一项 `type=motion.view`、`role=view` 的产物，`sourceSha256` 是主件摘要。旧主件用 `kimodo_review` 的 `viewOnly=true` 补做 | 旧工作台原样保留不认识的角色，照常看影片。旧引擎没有这一项，不能把它当成必需 |
-| 工具清单 | `tools/list` 的每一项带 `_meta["ruyi.hyperlink/tool"]`：`role` 为 `submit`、`status`、`cancel` 或 `info`，需要显卡的写 `gpu`，并写明怎样改用处理器。列出的参数是精简版，提交时按完整约定检查，填错时说明怎样改 | 旧工作台不读这个字段，仍按已知工具名处理 |
+| 工具清单 | `tools/list` 的每一项带 `_meta["ruyi.hyperlink/tool"]`：`role` 为 `submit`、`status`、`cancel` 或 `info`，需要显卡的写 `gpu`，并写明怎样改用处理器。列出的参数是精简版：默认给如意工作台的每个工具连说明不超过 6,000 字符，完整约定用 `motion_guide` 的 `contract` 查。提交时按完整约定检查，填错时说明怎样改 | 旧工作台不读这个字段，仍按已知工具名处理 |
 | motion-reference | 原生 `motion_build` 返回值上附加四个产物摘要 | 不改 worker 的请求或文件。代理保留 15 点精度标记 |
 | 本地视频 | 显式请求 `file_read` 的 `as=image, videoMode=frames` | 原有整段输入、概览、时间窗和字幕路径不变 |
 

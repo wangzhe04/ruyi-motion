@@ -83,7 +83,9 @@ The Ruyi workbench registers and starts the engine by itself. In any other progr
 {"mcpServers": {"ruyi-motion": {"command": "D:\\RM\\RuyiMotion\\runtime\\python.exe", "args": ["-I", "-X", "utf8", "D:\\RM\\RuyiMotion\\plugin.py", "serve", "--short"]}}}
 ```
 
-Use the paths of your own installation. `--short` is an option: the usual list holds the whole contract of every field, about 162,000 characters, and a program that does not load tools on demand carries it through the entire conversation. The short list has about 76,000: names, types and one line for each field (the common `priority`, `idempotencyKey` and `expectedSources` only have their type where they are optional), and one more tool, `motion_contract`, that returns the whole contract when it is needed. If a field is refused, the answer says which part to read. Tools, fields, requests and results are the same. Repeated trials that show a model to be as reliable with it are still missing, so it is not the default. The environment variable `RUYI_MOTION_TOOLS=short` does the same. The Ruyi workbench loads on demand and always gets the full list.
+Use your installation paths. Ruyi gets a compact list by default. Each tool’s description and parameters total at most 6,000 characters. Ask `motion_guide` for details with `contract`, for example `{"contract":"motion_keyframe","fields":["poses.leftHand"]}`.
+
+Other clients get the detailed list by default. If a client keeps the entire list in each conversation, use `--short` or `RUYI_MOTION_TOOLS=short`. This adds `motion_contract` for detailed queries. To give every client the detailed list, use `--full` or `RUYI_MOTION_TOOLS=full`. The engine validates requests against the same full contracts in all modes.
 
 ### Basic invocation
 

@@ -128,7 +128,7 @@ class RegistrationTests(unittest.TestCase):
         item = self.said("Kimodo-SOMA-RP-v1.2")["kimodo"]
         calls, first = item["triggers"], item["triggers"]["first"]
         # One letter is enough in pairs only, where another word has to follow.
-        lists = [(calls["words"], 64, 2), (first["words"], 64, 2), *((case["words"], 32, 2) for case in first["cases"]), *((pair[side], 12, 1) for pair in calls["pairs"] for side in ("first", "then"))]
+        lists = [(calls["words"], 64, 2), *([(first["words"], 64, 2)] if "words" in first else []), *((case["words"], 32, 2) for case in first["cases"]), *((pair[side], 12, 1) for pair in calls["pairs"] for side in ("first", "then"))]
         for words, most, least in lists:
             self.assertTrue(0 < len(words) <= most, words)
             self.assertEqual(len({word.lower() for word in words}), len(words), words)

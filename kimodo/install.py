@@ -135,7 +135,7 @@ def statement(mcp):
 def calling():
     """Which words call this engine, the short rules that a model gets with it, and the tools that only read. The format is registration-v2 of the workbench.
 
-    They say the same as what Ruyi 3.1 to 3.3 have built in, word for word. A workbench that reads them uses them instead of its own, older ones skip them."""
+    dev/words.js checks the example sentences against the workbench matcher."""
     return json.loads((BASE/"registration.json").read_text(encoding="utf-8"))
 
 
