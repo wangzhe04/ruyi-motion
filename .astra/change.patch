@@ -80,10 +80,2684 @@ index 0000000..7e84eb2
 +文件：`MEASURES.md`（事先写下的规则和改动）、`hold.py`、`measure_new.py`、`results-final.json`、`logs/measure-*.log`、`origin1.py` 到 `origin3.py`、`card.py`。
 diff --git a/.astra/change.patch b/.astra/change.patch
 new file mode 100644
-index 0000000..0f3c1e1
+index 0000000..e79882d
 --- /dev/null
 +++ b/.astra/change.patch
-@@ -0,0 +1,2115 @@
+@@ -0,0 +1,4789 @@
++diff --git a/.astra/DESIGN.md b/.astra/DESIGN.md
++new file mode 100644
++index 0000000..7e84eb2
++--- /dev/null
+++++ b/.astra/DESIGN.md
++@@ -0,0 +1,74 @@
+++# 生成的动作少滑、关节不过限：设计（2026-12-27）
+++
+++**结论：三件都做，主要靠第三件。**
+++- **按脚**（新）：生成以后过一遍，把站着的脚按住；脚踝弯过头就抬脚跟。不用模型，每段约 0.35 秒。
+++- **告诉模型脚在哪**：改一帧时，两只脚都站着才说。
+++- **三选一**：整段生成时当默认；改一帧时，第一个不好才再要两个。
+++
+++在 44 条新片段、44 处新修改上量的（滑动是两只脚的脚尖相加）：
+++
+++| | 现在 | 只按脚 | 全部用上 |
+++|---|---|---|---|
+++| 整段 4.5 秒，滑动 | 21.5 厘米 | 6.2 | **3.7** |
+++| 整段，132 个结果里关节超限 2 度以上的 | 12 个，最坏 11.5 度 | **0 个** | 0 个 |
+++| 改一帧，前后 2 秒，滑动（原片段 11.3） | 27.9 厘米 | 17.1 | **9.2** |
+++| 改一帧，关节多超的度数，平均 | 2.1 | 0.6 | **0.6** |
+++| 抖动 m/s³（整段 / 改一帧） | 52.8 / 92.5 | 52.4 / 92.4 | 52.5 / 92.2 |
+++
+++目标不是 0：真人录像用同一把尺量，4.5 秒里向前走 11 厘米，站着 7.5，倒走 27。
+++
+++## 滑从哪里来
+++- **模型自己就滑。** Kimodo 收尾之前 21.1 厘米，收尾之后 21.5：减掉 6.1，又加上 6.5。它按的是脚踝，不管脚尖。
+++- 收尾后剩下的：**44% 是模型没认出脚站着；29% 认出来了，但腿已经伸直，脚被胯拖走；24% 是脚踝按住了，脚尖绕着它转。**
+++- 横走 53 厘米，倒走 48，转身 34，走 28，跑 23，站 13，坐蹲 6。
+++- **引擎自己也会加。** `replaceRange` 两头没钉住时，`patch` 会拉着整段去对齐：用另一个结果顶替着试，2.7 变 18.9 厘米。两头钉住时不加。
+++- 关节超限几乎都是踩着地的脚踝（整段 14/15，修改 50/54）。
+++- 已有的 `lockFeet` 只认慢于 15 厘米每秒的脚：旧修改上只从 21.2 减到 17.5。
+++
+++## 三个决定
+++**1. 按脚，默认开。** 整段 -15.3 厘米（95% 区间 -18.1 到 -12.5），修改 -9.5（-11.5 到 -7.8）。
+++- 脚尖低于 5 厘米、慢于 55 厘米每秒、至少 4 帧，算站着。脚尖和放平时的朝向定住，膝和髋跟着解；落地、离地各让 1 帧。腿不够长就放低胯（最多用到 1.6 厘米）。
+++- 踩着地的脚踝弯过 28 度，脚跟绕脚尖抬起来，前后 6 帧里过渡。
+++- 这些时候让开，保持原样：脚离自己的中点超过 8 厘米（是滑行，不是站着）；会让关节多超 1 度；会让膝盖一帧里跳 15 度。
+++- 副作用：脚尖高度最多变 1.2 厘米，最快那 1% 的抖动多 3%。321 次里有 1 次膝盖仍然跳了；成品要再查一次，不过就用原来的。
+++
+++**2. 两脚都站着就告诉模型。** 用上的 19 处，第一个结果 18.9 变 2.9 厘米；都三选一以后再比，仍少 12.4（-24.7 到 -2.3）。
+++- 脚跟：关键姿态的脚踝弯过 25 度，先抬脚跟。
+++- 重心：比原片段多出脚外 12 厘米以上就不说，让它迈步（2 处，图上迈得自然）。
+++- 后仰：比竖直、也比原片段多仰 8 度以上的结果不要。三个都不好，就改用不说脚的（1 处）。
+++- 认脚要用按脚的找法，不能只看一帧：q35 两脚都站着只认出一只，改后 43 变 3 厘米。
+++
+++**3. 三选一。** 取（多出的滑动厘米 + 关节超限度数）最小的；整段的滑动从 8 厘米起算；两腿近于 6 厘米的不要。
+++- 整段再少 2.5 厘米（-4.6 到 -0.9），够事先定的线。一个 5.3 秒，三个 12 到 14 秒；以前真实的一次请求共 28 到 47 秒。
+++- 改一帧：照事先定的数少 2.1 厘米，刚好过线（-4.3 到 -0.3），但它奖励「比原片段还不滑」，选中的常常更不像原片段。不奖励以后只少 1.3，不确定（-3.5 到 +0.5），没动过的关节还多离开 0.5 厘米。**所以我没有照那条线当默认**，只在不好时再要（44 处里 7 处）：多滑 10 厘米、关节超 5 度、后仰或两腿相碰。
+++- 回执写 `choice`，加一句话，例如「做了三个，用了第 2 个：脚滑 3 厘米；第 1 个滑 30 厘米」。
+++
+++## 放进引擎
+++- 新文件 `motion_feet.py`，由草稿 `hold.py` 改写，数字进 `motion_rules.json`。接在 `engine._generate_clip` 的每个结果之后；有 `patch` 时接在它后面，窗口外和钉住的帧不动。先只做 SOMA，G1 和 SMPL-X 照旧。
+++- `kimodo_generate` 加 `feet`：`held`（默认）或 `model`（和 2.3.2 逐位相同；滑冰、太空步也用它）。`generationConfig` 记下。
+++- 没写 `samples` 才三选一，仍只发布一个。写了 `samples`、`quality`、`promptBatch` 的，个数和顺序不变。单独要一个和三个里的第一个差到 0.12 厘米，不是逐位相同。
+++- 加 `edit`（原片段、帧、部位、位置）：引擎自己钉好两头，前后各重做 24 帧，决定说不说脚，做完按脚，不好再要两个。
+++
+++## 图（`pics/`：整段 12 张，修改 20 张；我看了 20 多张）
+++- 按脚本身没看出毛病。整个身体在地上平移的（q28、q36、q38）站住了，深蹲（q23、q24）脚跟抬起来，像人。
+++- **q43（起身时胯往旁边 41 厘米）身体斜在脚外约 0.4 秒，像要倒。** 现在的做法也斜，还滑 78 厘米。它只多出 5 厘米，12 厘米那条线拦不住；q36、q44 也是 5 厘米上下，看着还行，所以没有改线。
+++- **选中的不一定更像那句话。** q34「推重箱子」选了只弯腰、不迈步的。按引擎自己的文字评分，平均没有变差。
+++- 还滑的是横走、转身时低低拖过去的脚（q15、q39，约 20 厘米）。
+++
+++## 试过，不做
+++带着胯一起挪（滑动不变）；把拖着走的脚抬高（只对两三条有用）；进出让 2 帧（滑得更多）或不让（最快的抖动多 15%）。只站一只脚时说脚在哪：第一次试验里就没有用，没有再试。
+++
+++## 要知道的
+++- 事先定死的那版，三件都过了规则。**抬脚跟、三选一从 8 厘米起算、用按脚的找法认脚，是看过新片段以后加的**：参数在旧片段上定，在新片段上是第二次使用；最后一条只试了两处，q39 改善不大。
+++- 都是 Kimodo 自己生成的片段，一个模型，没有人比过。选和量用的是同一把尺。
+++- 还没在手部接触、多段文字、循环上试过。显卡共用 28.7 分钟。
+++
+++## 切片
+++1. **尺子**：脚尖滑动、整只脚的滑动、关节超限进 `motion_quality`，用答案已知的编造动作测。
+++2. **`motion_feet.py`**：只有函数和测试。漂移要去掉；走、转身、跳、滑行、钉住的帧不能坏。
+++3. **接进生成，加 `feet`**。门：`model` 和 2.3.2 逐位相同；这 44 条滑动不超过 7 厘米，没有关节超 2 度。
+++4. **整段三选一和 `choice`**。
+++5. **`edit`**。门：这 44 处滑动不超过 10 厘米，九成到位，窗口外逐位不变；另加 20 处新的，先看图。
+++6. **以后先单独试**：先留文字评分接近最好的，再比滑动。事后算，文字 0.61 变 0.70，滑动 4.9 厘米。
+++
+++文件：`MEASURES.md`（事先写下的规则和改动）、`hold.py`、`measure_new.py`、`results-final.json`、`logs/measure-*.log`、`origin1.py` 到 `origin3.py`、`card.py`。
++diff --git a/.astra/change.patch b/.astra/change.patch
++new file mode 100644
++index 0000000..0f3c1e1
++--- /dev/null
+++++ b/.astra/change.patch
++@@ -0,0 +1,2115 @@
+++diff --git a/CHANGELOG.md b/CHANGELOG.md
+++new file mode 100644
+++index 0000000..a5c2459
+++--- /dev/null
++++++ b/CHANGELOG.md
+++@@ -0,0 +1,11 @@
++++# 如意动作引擎 2.4
++++
++++- 稳脚和单帧编辑共用落脚判断。落脚不确定时，滑动距离写为 `null`。批量生成时，每段都保护指定接触。
++++- 脚趾、脚踝、膝和髋最多修正 3 厘米。每秒 30 帧时，逐帧位移的长度和相邻两次位移之差的长度各最多增加 5 毫米。深蹲时脚跟可能抬得少些。
++++- 单帧编辑保留循环接缝。目标偏差超过 2 厘米时，回执注明未到位，后续编辑保留实际位置。
++++
++++# Ruyi Motion Engine 2.4
++++
++++- Foot holding and single-frame edits share the same support check. Uncertain support gives `null` slide distances. Every clip in a prompt batch protects requested contacts.
++++- Each toe, ankle, knee and hip stays within 3 cm of the model. At 30 fps, frame travel and the length of the difference between successive displacement vectors can each grow by up to 5 mm. Heels may rise less in deep squats.
++++- Single-frame edits preserve loop seams. A miss of more than 2 cm is reported. Later edits keep the delivered position.
+++diff --git a/kimodo/MOTION_2.md b/kimodo/MOTION_2.md
+++index 2a21f21..00183c9 100644
+++--- a/kimodo/MOTION_2.md
++++++ b/kimodo/MOTION_2.md
+++@@ -88,40 +88,37 @@
+++ `supportedFrames` 是至少一个通道接触的帧数，`coverage` 为该帧数除以评估长度。`sustainedFrames` 是至少三帧的连续窗口的帧并集，`longestRunFrames` 为最长单通道支撑长度。10% 是本工具的覆盖筛选值，不代表模型置信度。缺失、无支撑或稀疏的证据均不计作通过接触类门槛。分析会保留已测量值，无法可靠判定达标时返回 `inconclusive`，明确超限仍报 `failed`。修复会跳过证据不足的足锁。腾空、舞蹈滑步和角色在移动平台上的表现需要结合画面及场景参考系人工复核。
+++ 
+++ ## 生成的动作：脚站住、改一帧
+++ 
+++ 模型画的脚会滑：在 20 条新生成的 4.5 秒片段上，两只脚的脚尖加起来平均滑 22 厘米。真人录像用同一把尺量也不是 0，走路约 11 厘米，站着约 7.5 厘米。下面两项针对这件事，只用于 SOMA 模型。
+++ 
+++ **脚站住（`feet`，默认 `held`）。** 每个结果写出以前过一遍，约 0.1 秒，不用模型：
+++ 
+++-- 脚尖低而且慢，就算站着。站着的脚尖往它停得最久的地方靠，最多挪 3 厘米，再多的照旧滑。放平的脚保持朝向，膝和髋跟着走。骨盆在地面上的路线不变，腿不够长时最多低 4 厘米，还不够就少挪一点，原来弯着的膝盖不会被拉直。
+++-- 踩着地的脚踝要弯过 28 度时，抬起脚跟，脚尖不动。
+++-- 哪一次站住会让关节更拧或膝盖跳一下，先放开朝向，还不行就放弃那一次。
+++-- **滑步请写 `"feet":"model"`。** 只有离停留点 8 厘米以上的长滑步会自动放过，短的会被按住：太空步的滑动从 42 厘米减到 16，滑冰从 44 减到 16。
+++-- **楼梯、梯子、凳子上的脚也算站着：** 脚尖停在同一高度、慢，胯又明显高过它。9 段上下楼梯和爬梯子的片段，滑动从 35 厘米减到 10。`stepFrames` 写有多少帧脚站在高处，`stepHeights` 写最低和最高多少米。引擎不知道台阶本来在哪里，高度是模型自己踩出来的；抬在半空不动的脚也会被当成站着。
+++-- `pins`、要求过的接触、`replaceRange` 窗口外和首尾两帧逐字节不变。只改一部分身体的 `replaceRange`、`"postprocess":false`、G1 和 SMPL-X 不处理。
+++-
+++-同样 20 条平均滑 5.9 厘米。60 个结果里，关节超限 2 度以上的从 6 个变成 1 个。`"feet":"model"` 原样留下模型的结果，与 2.3.2 逐位相同，要复现旧结果时也用它。
++++- 脚踩实时，脚尖往停留点靠，骨盆可以降低。脚踝弯过 28 度时，脚跟可以抬起。短暂的转脚动作会保留。
++++- 脚趾、脚踝、膝和髋最多修正 3 厘米。每秒 30 帧时，逐帧检查每个关节。单帧位移的长度和相邻两次位移之差的长度各最多增加 5 毫米。超过限度就减小或放弃修正。
++++- 修正前后用同一组帧段量滑动。`stepFrames` 是站在高处的帧数，`stepHeights` 是估算的支撑面高度范围，单位米。落脚不确定时，滑动距离写为 `null`。请先看动作再比较。
++++- 每段稳脚时都保护钉住的部位和指定接触。`replaceRange` 窗口两端和窗口外的帧不做稳脚修正。替换动作本身可能重算两端的接触标记。局部身体替换、G1 和 SMPL-X 不做稳脚修正。
++++- **滑步或需要逐字节保留模型输出时，写 `"feet":"model"`。** `"postprocess":false` 时默认用它。短滑步可能被当作踩实。
+++ 
+++ `candidates[].feet` 写明做了什么：`slideMetres`、`slideBeforeMetres`、`seconds`（量了多长）、`beyondDegrees`（最拧的关节超出限度多少，脚踝也看左右拧）、`stands`、`givenBack`、`loweredMetres`、`heelDegrees` 和一句话 `note`。
+++ 
+++ **改一帧（`edit`）。** 把某一帧里的手腕、脚踝或骨盆放到新位置，前后各 24 帧重做：
+++ 
+++ ```json
+++ {
+++   "segments":[{"text":"A person stands and stirs a pot with the right hand.","seconds":4.5}],
+++   "edit":{"source":"jobs/0123456789abcdef0123456789abcdef/01/motion.npz", "frame":60, "joint":"right-hand", "position":[-0.25,1.35,0.45]},
+++   "expectedSources":{"jobs/0123456789abcdef0123456789abcdef/01/motion.npz":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+++ }
+++ ```
+++ 
+++ - `joint` 是 `pelvis`、`left-hand`、`right-hand`、`left-foot` 或 `right-foot`，`position` 是世界坐标，单位米。`segments` 写一段：原片段的那句话和它的长度，超过 10 秒写 10。帧要离两头至少 15 帧。
+++ - 引擎自己钉住两头，两只脚都站着时告诉模型脚在哪，做完再把脚站住。第一个结果不好（多滑 10 厘米、关节多超 5 度、往后仰、腿突然跳一下、没到位）时再做两个，取其中毛病最少的，每一个的数字在 `candidates[0].choice`。显存不够、后两个做不出来时，照样交付第一个，并写明。
+++-- **以前改过的会留住。** 再改同一帧的另一只手，或前后 29 帧里的别处，上一次放好的部位也会钉在原位，`edit.earlier` 写明每一处还差多远。同一部位在 5 帧以内再改，算改主意，以新的为准。它只认得 `edit` 改过的地方，不认得 `motion_keyframe` 等工具改过的。
++++- **以前的编辑。** `edit.earlier` 写明窗口内各个已有目标的偏差。偏差超过 2 厘米时，后续编辑保留实际位置。5 帧以内再改同一部位，以新目标为准。只有 `edit` 记录这些目标。片段开头和结尾各两帧保持原样，保留循环接缝处的速度。
+++ - 窗口以外逐字节不变，手指保持原样。`candidates[0].edit` 写明离要求的位置多远、有没有告诉模型脚在哪以及原因。没到 2 厘米以内，或把以前放好的挪开了，检查 `effector_targets` 为 `failed`，作业仍会完成，`edit.fix` 写下一步：身体够不到，就换近一点的位置；身体够得到而模型没跟上，就换种子，或用 `motion_keyframe` 以这个片段为 `base` 直接摆好。
+++ - 骨盆往旁边或往前移得很远时，身体可能短时间斜在脚外，数字查不出来，请看片。
+++ 
+++ 4.5 秒里滑动超过 20 厘米（更长的按比例放宽）、关节超限 2 度以上、没到位的修改，会列在 `rlink.findings`。写了 `"feet":"model"` 时不列滑动。数字都在 `motion_rules.json` 的 `generated` 里。
+++ 
+++ ## 先把关键姿态规划好，再动手
+++ 
+++ 带道具、家具、车辆、对手，要换支撑，或者有强重音的动作，先列关键姿态，再生成或手 K。只给首尾两个姿态不够：同一段“上车”，只固定站姿和坐姿时，模型让小腿在车底板里平移了 97 到 114 帧；再固定“右脚先进、低头”和“臀部落座、左脚还在外面”两个姿态后，降到 5 到 14 帧。
+++@@ -1783,16 +1780,17 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
+++ 
+++ | 代号 | 意思 |
+++ |---|---|
+++ | `score` | 整段分数 |
+++ | `seam_slide` | 接缝处另有脚滑 |
+++ | `out_of_reach` | 手脚够不到位置 |
+++ | `target_missed` | 关节没到位置 |
+++ | `feet_slide` | 脚滑得多 |
++++| `feet_uncertain` | 落脚不确定。请先看动作再比较滑动距离。 |
+++ | `joint_past_limit` | 关节超出限度 |
+++ | `edit_flaw` | 改一帧的结果有明显毛病：腿跳一下或身体后仰 |
+++ | `contact_drifts` | 部位从贴住的地方漂开 |
+++ | `touch_missed` | 该碰没碰到 |
+++ | `touch_note` | 接触备注（句子未识别） |
+++ | `performer_failed` | 某人动作未通过 |
+++ | `take_failed` | 某个版本未通过 |
+++ | `other_way` | 在这套配置上换了别的做法 |
+++diff --git a/kimodo/MOTION_2_EN.md b/kimodo/MOTION_2_EN.md
+++index fdea537..340837e 100644
+++--- a/kimodo/MOTION_2_EN.md
++++++ b/kimodo/MOTION_2_EN.md
+++@@ -88,40 +88,37 @@ The first round generates according to `samples`, and all accepted samples from
+++ `supportedFrames` is the number of frames with contact on at least one channel, and `coverage` is that number divided by the evaluation length. `sustainedFrames` is the frame union of continuous windows lasting at least three frames, and `longestRunFrames` is the longest single-channel support run. 10% is this tool's coverage screening value and does not represent model confidence. Missing, no-support, or sparse evidence does not count as passing a contact-type gate. Analysis retains measured values and returns `inconclusive` when compliance cannot be reliably determined; it still reports `failed` when a limit is clearly exceeded. Repair skips foot locks with insufficient evidence. Airborne motion, dance slides, and character behavior on a moving platform require manual review against the footage and scene reference frame.
+++ 
+++ ## Generated motions: feet that stand, one frame changed
+++ 
+++ The feet that the model draws slide: in 20 newly generated clips of 4.5 seconds the toes of both feet together slide 22 cm on average. Recordings of real people are not at 0 by the same measure either: about 11 cm walking and 7.5 cm standing. Two fields are about this. They work with the SOMA models only.
+++ 
+++ **Feet that stand (`feet`, default `held`).** Every result goes through a pass before it is written. It takes about 0.1 seconds and no model:
+++ 
+++-- A foot whose toe is low and slow stands. The toe goes towards the place where it rests longest, by 3 cm at most, and what is more still slides. A flat foot keeps its heading, and knee and hip follow. The way of the pelvis over the ground stays the same. Where a leg is too short the pelvis comes down, by 4 cm at most, and if that is not enough the foot is moved less: no knee goes straight that was bent.
+++-- Where an ankle over a foot on the ground would bend more than 28 degrees, the heel comes up and the toe stays.
+++-- If a stand would twist a joint further or let the knee jump, its heading is let go first, and if that does not help it is given up.
+++-- **For sliding steps write `"feet":"model"`.** Only a foot that glides far, more than 8 cm from the middle of its rest, is left alone by itself. Shorter glides are held: a moonwalk slides 16 cm instead of 42, a skater 16 instead of 44.
+++-- **Feet on stairs, a ladder or a stool stand, too:** the toe keeps its height, is slow, and the hips are well above it. In 9 clips of stairs and ladders the feet slide 10 cm instead of 35. `stepFrames` says in how many frames a foot stands higher than the floor, and `stepHeights` how high the lowest and the highest step is, in metres. The engine does not know where your steps are: these heights are where the model put the feet. A foot that is held still in the air counts as one that stands.
+++-- `pins`, contacts that you asked for, everything outside a `replaceRange` and its first and last frame keep their bytes. A `replaceRange` of a part of the body, `"postprocess":false`, G1 and SMPL-X are not touched.
+++-
+++-The same 20 clips slide 5.9 cm on average. Of 60 results 6 had a joint more than 2 degrees past its limit before, and 1 has now. `"feet":"model"` keeps what the model made, bit for bit as 2.3.2 did, so it also gets an old result again.
++++- A planted toe moves toward its resting point. The pelvis can lower. A heel can rise to relieve an ankle bent past 28 degrees. Short pivots keep their turn.
++++- Each toe, ankle, knee and hip stays within 3 cm of the model. At 30 fps the pass checks each joint on every frame. Frame travel and the length of the difference between successive displacement vectors may each increase by up to 5 mm. The pass reduces or drops corrections that exceed these limits.
++++- Slide distances use the same intervals before and after correction. `stepFrames` counts frames on raised supports and `stepHeights` gives their estimated height range in metres. If support is uncertain, the distances are `null`. Check the motion before comparing takes.
++++- The pass respects pins and requested contacts in every clip. It leaves the ends of a `replaceRange` and all frames outside it alone. Range replacement itself can recompute contact labels at the ends. Partial-body replacements, G1 and SMPL-X skip the pass.
++++- **Use `"feet":"model"` for skating or to keep the model channels byte for byte.** This is also the default with `"postprocess":false`. Short glides can look like planted feet.
+++ 
+++ `candidates[].feet` says what was done: `slideMetres`, `slideBeforeMetres`, `seconds` (how long that is), `beyondDegrees` (how far the worst joint goes past its limit, an ankle also sideways), `stands`, `givenBack`, `loweredMetres`, `heelDegrees` and one sentence in `note`.
+++ 
+++ **One frame changed (`edit`).** Put a wrist, an ankle or the pelvis of one frame somewhere else, and 24 frames before and after are made again:
+++ 
+++ ```json
+++ {
+++   "segments":[{"text":"A person stands and stirs a pot with the right hand.","seconds":4.5}],
+++   "edit":{"source":"jobs/0123456789abcdef0123456789abcdef/01/motion.npz", "frame":60, "joint":"right-hand", "position":[-0.25,1.35,0.45]},
+++   "expectedSources":{"jobs/0123456789abcdef0123456789abcdef/01/motion.npz":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+++ }
+++ ```
+++ 
+++ - `joint` is `pelvis`, `left-hand`, `right-hand`, `left-foot` or `right-foot`, and `position` is in metres of the world. `segments` has one entry: the sentence of the clip and its length, or 10 if it is longer than 10 seconds. The frame has to be at least 15 frames from both ends.
+++ - The engine pins both sides by itself, tells the model where the feet are if both stand, and holds them afterwards. If the first result is not good (10 cm more sliding, a joint 5 degrees further past its limit, leaning back, a leg that jumps, not at its place) it makes two more and takes the one with the fewest faults. `candidates[0].choice` has the numbers of each. If the card has no memory for the other two, the first one is delivered all the same, and that is said.
+++-- **What was edited before stays.** Edit the other hand of the same frame, or something else within 29 frames, and the joint that was placed before is pinned where it is. `edit.earlier` says how far each of them is from its place. The same joint again within 5 frames is a change of mind, and the new place counts. It knows only of what `edit` changed, not of changes by `motion_keyframe` or other tools.
++++- **Earlier edits.** `edit.earlier` reports errors for earlier targets in the window. If a target misses by more than 2 cm, later edits keep the delivered position. Editing the same joint within 5 frames replaces its target. Only `edit` records these targets. The first two and last two frames stay unchanged to preserve loop velocities.
+++ - Everything outside the window keeps its bytes, and the fingers stay as they were. `candidates[0].edit` says how far the joint is from its place, and whether the model was told where the feet stand, or why not. If it is not within 2 cm, or something that was placed before has moved, the check `effector_targets` is `failed`, the job is still done, and `edit.fix` has the next step: a nearer place if the body does not get there; another seed if the body could and the model did not follow, or `motion_keyframe` with this clip as `base`, which puts it there exactly.
+++ - If the pelvis goes far to the side or ahead, the body can lean beyond its feet for a moment. No number finds that, so watch it.
+++ 
+++ Feet that slide more than 20 cm in 4.5 seconds (a longer motion has as much more), a joint more than 2 degrees past its limit and an edit that missed its place are listed in `rlink.findings`, but no sliding with `"feet":"model"`. The numbers are in `motion_rules.json` under `generated`.
+++ 
+++ ## Plan the key poses first, then start
+++ 
+++ For motions involving props, furniture, vehicles, or an opponent, a change of support, or strong accents, list key poses first, then generate or hand-key. Giving only the first and last pose is not enough: in the same "getting into a car" segment, when only the standing and sitting poses were fixed, the model translated the lower leg inside the car floor for 97 to 114 frames; after additionally fixing the two poses "right foot enters first, head lowered" and "pelvis seated, left foot still outside", it dropped to 5 to 14 frames.
+++@@ -1783,16 +1780,17 @@ Codes that are put together by a rule:
+++ 
+++ | Code | Meaning |
+++ |---|---|
+++ | `score` | score of the take |
+++ | `seam_slide` | another foot slides at a join |
+++ | `out_of_reach` | a hand or foot is short of its place |
+++ | `target_missed` | a joint misses its place |
+++ | `feet_slide` | the feet slide far |
++++| `feet_uncertain` | foot support is unclear. Check the motion before comparing slide distances. |
+++ | `joint_past_limit` | a joint goes past its limit |
+++ | `edit_flaw` | an edit of one frame has a fault that is seen: a leg jumps or the body leans back |
+++ | `contact_drifts` | a part drifts from what it holds on to |
+++ | `touch_missed` | a touch was missed |
+++ | `touch_note` | a note on a touch (sentence unknown) |
+++ | `performer_failed` | a person's motion did not pass |
+++ | `take_failed` | a take did not pass |
+++ | `other_way` | another way was taken on this kit |
+++diff --git a/kimodo/engine.py b/kimodo/engine.py
+++index f95a32f..7e079f1 100644
+++--- a/kimodo/engine.py
++++++ b/kimodo/engine.py
+++@@ -323,25 +323,27 @@ def generate(job, args, progress):
+++ 
+++ def _generate(args, progress, device):
+++     from kimodo import load_model
+++     model_name = args.get("model", DEFAULT)
+++     progress("loading " + model_name + " / " + device)
+++     with timed(progress, "modelLoadMs"):
+++         model = load_model(model_name, device=device)
+++     if "promptBatch" in args:
++++        from functools import partial
+++         from motion_prompt_batch import generate as generate_prompts
+++-        return generate_prompts(args, progress, device, model, _generate_clip)
++++        # Scene checks run once on the group. Each foot pass still needs the requested contacts.
++++        return generate_prompts(args, progress, device, model, partial(_generate_clip, contact_args=args))
+++     if "edit" in args:
+++         from motion_repose import generate as generate_edit
+++         return generate_edit(args, progress, device, model)
+++     return _generate_clip(args, progress, device, model)
+++ 
+++ 
+++-def _generate_clip(args, progress, device, model):
++++def _generate_clip(args, progress, device, model, *, contact_args=None):
+++     import numpy as np
+++     from kimodo.tools import seed_everything
+++     from kimodo.constraints import load_constraints_lst
+++     model_name = args.get("model", DEFAULT)
+++     texts = [s["text"] for s in args["segments"]]
+++     from motion_revise import frames_of, validate
+++     from motion_quality import selection_gates
+++     fps = model.fps
+++@@ -373,17 +375,17 @@ def _generate_clip(args, progress, device, model):
+++         original = arrays(source(span["source"], {".npz"}))
+++         window(span, len(original["root_positions"]), sum(frames))
+++ 
+++     # Frames that others count on stay as they are: pins, contacts, and in an edit the clip around it with the first and last frame of the new part.
+++     from compose import skeleton
+++     from motion_feet import finish
+++     offset = span["startFrame"]-max(0, 30-length)//2 if span else 0
+++     whole = len(original["root_positions"]) if span else sum(frames)
+++-    still, still_feet = kept_still(tracks, args, whole, offset)
++++    still, still_feet = kept_still(tracks, contact_args or args, whole, offset)
+++     if span:
+++         around = {*range(span["startFrame"]+1), *range(span["endFrame"]-1, whole)}
+++         still, still_feet = sorted(around.union(still)), tuple(sorted(around.union(rows)) for rows in still_feet)
+++     window_of = (max(0, span["startFrame"]-1), min(whole, span["endFrame"]+1)) if span else None
+++     way, told = feet_way(args), {}
+++ 
+++     def render(current, size=samples):
+++         progress("text encoding and diffusion")
+++@@ -428,32 +430,36 @@ def _generate_clip(args, progress, device, model):
+++                 fps=fps, device=device, **({"boundaryKeys": added[0]} if added else {}))
+++ 
+++ 
+++ def generation_config(draft, args):
+++     """Technical inputs only. Prompts and filenames are deliberately outside this digest."""
+++     from motion_quality import requirements
+++     model = draft["meta"]["model"]
+++     keys = ("type", "frame_indices", "local_joints_rot", "root_positions", "smooth_root_2d", "global_root_heading")
++++    if "edit" in args:
++++        keys += ("joint_names",)
+++     constraints = [{key: row[key] for key in keys if key in row} for row in draft["tracks"]]
+++     encoder = draft.get("compute", {}).get("encoder", "cpu" if draft["device"] == "cpu" else "unknown")
+++     config = dict(schema="ruyi.motion.generation.v1", engineVersion=VERSION, model=model,
+++                   modelRevision=LOCK.get("nvidia/"+model, {}).get("rev"), fps=draft["fps"],
+++                   device=draft["device"], requestedDevice=args.get("device", "auto"), encoder=encoder,
+++                   segmentFrames=draft["segmentFrames"], steps=draft["meta"]["diffusion_steps"],
+++                   transition=args.get("transition", 5), heading=float(args.get("heading", 0)),
+++                   rootMargin=float(args.get("rootMargin", .04)), guidance=args.get("guidance", "model_default"),
+++                   weights=[float(w) for w in args.get("weights", [])], standardTPose=args.get("standardTPose", False),
+++                   postprocess=args.get("postprocess", True) and "-G1-" not in model,
+++                   constraintsSha256=rlink.delivery_digest(constraints),
+++                   **(dict(feet=feet_way(args)) if draft.get("feet") else {}))
+++     if requirements(args):
+++         config["evaluationSha256"] = rlink.delivery_digest(dict(requirements(args), quality=args.get("quality")))
+++     if "edit" in args:
+++-        config["edit"] = dict({key: value for key, value in args["edit"].items() if key != "source"}, sourceSha256=rlink.sha256(source(args["edit"]["source"], {".npz"})))
++++        config.update(heading=draft["heading"], rootMargin=draft["rootMargin"])
++++        config["edit"] = dict({key: value for key, value in args["edit"].items() if key != "source"}, sourceSha256=rlink.sha256(source(args["edit"]["source"], {".npz"})),
++++                              contextStartFrame=draft["contextStartFrame"], origin=draft["origin"])
+++     if "replaceRange" in args:
+++         span = args["replaceRange"]
+++         config["replaceRange"] = dict(sourceSha256=rlink.sha256(source(span["source"], {".npz"})),
+++                                       startFrame=span["startFrame"], endFrame=span["endFrame"],
+++                                       bodyPart=span.get("bodyPart", "fullbody"), blendFrames=span.get("blendFrames", 6),
+++                                       strength=float(span.get("strength", 1.)))
+++         from motion_revise import ARM_BLEND_PROFILE, arm_blend
+++         if arm_blend(span, "-G1-" in model):
+++diff --git a/kimodo/motion_feet.py b/kimodo/motion_feet.py
+++index 844e2b8..dc54c69 100644
+++--- a/kimodo/motion_feet.py
++++++ b/kimodo/motion_feet.py
+++@@ -14,46 +14,50 @@ PACE = rules.generated("slide.pace")
+++ LIMITS = rules.generated("limits")
+++ STAND, HIGH = rules.generated("stand"), rules.generated("stand.high")
+++ GLIDE, MOST, EASE = rules.generated("hold.glide"), rules.generated("hold.most"), rules.generated("hold.ease")
+++ SOLE, WOBBLE = rules.generated("hold.flat"), rules.generated("hold.turn")
+++ REACH, LOWER = rules.generated("hold.reach"), rules.generated("hold.lower")
+++ BEND, RISE = rules.generated("heel.ankle"), rules.generated("heel.frames")
+++ APART = rules.generated("choice.legs")
+++ WORSE, SNAP = rules.generated("undo.joint"), rules.generated("undo.knee")
++++MARGIN = rules.generated("undo.motion")
+++ 
+++ 
+++ def fits(sk):
+++     """Whether this skeleton has the feet that these numbers are for."""
+++     return sk.name in ("somaskel30", "somaskel77")
+++ 
+++ 
+++ class Legs:
+++     """Both legs of a motion with their world rotations and places. r: frames x joints x 3 x 3, p: frames x 3.
+++ 
+++-    turns, places and bones have a row for each side, and in it the thigh, the shin, the foot and the toes. A place is where that part begins.
++++    Each side has a thigh, shin, foot and toe base. On SOMA77 the last place is the toe tip.
+++     """
+++ 
+++     def __init__(self, r, p, sk):
+++         names, rest = sk.bone_order_names, sk.neutral_joints.numpy().astype(float)
+++         self.ids = [[names.index(side+part) for part in ("Leg", "Shin", "Foot", "ToeBase")] for side in SIDES]
+++         self.hips, self.root = np.asarray(r[:, 0], float), np.asarray(p, float)
+++         self.turns, self.places, self.bones = [], [], []
+++-        for chain in self.ids:
++++        for side, chain in zip(SIDES, self.ids):
+++             world, at, parent = self.hips, self.root, 0
+++             turns, places, bones = [], [], []
+++             for joint in chain:
+++                 bone = rest[joint]-rest[parent]
+++                 at = at+world @ bone
+++                 world = world @ np.asarray(r[:, joint], float)
+++                 turns.append(world)
+++                 places.append(at)
+++                 bones.append(bone)
+++                 parent = joint
+++             self.turns.append(turns)
++++            if sk.name == "somaskel77":
++++                tip = names.index(side+"ToeEnd")
++++                places.append(at+world @ (rest[tip]-rest[parent]))
+++             self.places.append(places)
+++             self.bones.append(bones)
+++ 
+++     def ankle(self, side):
+++         return self.places[side][2]
+++ 
+++     def toe(self, side):
+++         return self.places[side][3]
+++@@ -62,60 +66,120 @@ class Legs:
+++ def _step(track):
+++     """Metres over the ground from every frame to the next."""
+++     return np.linalg.norm(np.diff(track[:, [0, 2]], axis=0), axis=1)
+++ 
+++ 
+++ def _pace(toe):
+++     """Metres a second over the ground in every frame, the slower of the way there and the way on."""
+++     step = _step(toe)*FPS
++++    if not len(step):
++++        return np.full(len(toe), np.inf)
+++     return np.minimum(np.r_[step[:1], step], np.r_[step, step[-1:]])
+++ 
+++ 
+++-def steps(legs, side):
+++-    """[(first, end, metres that the ground is higher there)] of every stretch in which a foot rests higher than on the floor, with the hips well above it:
+++-    on a step, a rung or a stool. A foot that is held up in the air as still as that counts, too."""
+++-    toe, rows, a = legs.toe(side), [], 0
++++def _level(height, tolerance=HIGH["level"]):
++++    """Frames in a sustained height plateau. Crossing a height band slowly is not a landing."""
++++    n = HIGH["frames"]
++++    if len(height) < n:
++++        return np.zeros(len(height), bool)
++++    spans = np.lib.stride_tricks.sliding_window_view(height, n)
++++    return np.convolve(np.ptp(spans, axis=1) < tolerance, np.ones(n)) > 0
++++
++++
++++def _support(legs, side):
++++    """Raised surfaces and frames where the pose alone is ambiguous. A single lifted leg can be held still in midair."""
++++    toe, rows = legs.toe(side), []
+++     height = toe[:, 1]
+++-    fits = (height >= STAND["toe"]) & (_pace(toe) < STAND["pace"]) & (legs.root[:, 1]-height > HIGH["hips"])
+++-    while a < len(toe):
+++-        b = a
+++-        while b < len(toe) and fits[b] and np.ptp(height[a:b+1]) < HIGH["near"]:
+++-            b += 1
++++    upright = legs.root[:, 1]-height > HIGH["hips"]
++++    doubt = ~upright | (len(toe) < STAND["frames"])
++++    fits = (height >= STAND["toe"]) & (_pace(toe) < STAND["pace"]) & upright & _level(height)
++++    other = legs.toe(1-side)
++++    paired = (other[:, 1] >= STAND["toe"]) & (_pace(other) < STAND["pace"])
++++    paired &= legs.root[:, 1]-np.minimum(height, other[:, 1]) > HIGH["support"]
++++    for a, b in _runs(fits):
+++         if b-a >= HIGH["frames"]:
+++-            rows.append((a, b, float(np.median(height[a:b]))-HIGH["toe"]))
+++-        a = max(b, a+1)
+++-    return rows
++++            # On stairs the other foot follows up or comes down from above. A lone raised foot gives no such evidence.
++++            level = float(np.median(height[a:b]))-HIGH["toe"]
++++            start = max(0, a-HIGH["frames"]-STAND["gap"])
++++            landed = level < HIGH["step"] and a and height[start:a].max() > height[a]+HIGH["near"]
++++            if np.ptp(height[a:b]) < HIGH["near"] and (landed or np.count_nonzero(paired[a:b]) >= HIGH["frames"]):
++++                rows.append((a, b, level))
++++            else:
++++                doubt[a:b] = True
++++    return rows, doubt
+++ 
+++ 
+++-def sliding(legs):
+++-    """(toe, whole foot): metres that both feet go over the ground while they are on it, added up. The ground is the floor, or the step under a foot."""
+++-    toes = whole = 0.
++++def steps(legs, side):
++++    return _support(legs, side)[0]
++++
++++
++++def _ruler(legs, window=None):
++++    """Intervals to count, selected once on the uncorrected motion. Both ends must be down on the same surface."""
++++    masks = []
+++     for side in (0, 1):
+++         toe, ankle = legs.toe(side), legs.ankle(side)
++++        ground = np.zeros(len(toe))
++++        raised, doubt = _support(legs, side)
++++        for a, b, level in raised:
++++            ground[a:b] = level
++++        steps = ground.copy()
++++        # A sustained glide can waver across the narrow band. Keep the plateau test for brief crossings.
++++        height = toe[:, 1]
++++        band = (height >= LOW["toe"]) & (height < STAND["toe"])
++++        shallow = band & _level(height)
++++        for a, b in _runs(band):
++++            if b-a >= 2*HIGH["frames"]:
++++                shallow[a:b] = True
++++        ground[shallow] = height[shallow]-HIGH["toe"]
++++        # Extend a confirmed surface across a fast glide.
++++        high = (height >= STAND["toe"]) & ~doubt
++++        for a, b in _runs(high):
++++            if steps[a:b].any() and np.ptp(height[a:b]) < HIGH["level"]:
++++                ground[a:b] = np.median(height[a:b])-HIGH["toe"]
++++        # After an ascent, bridge only the glide between contacts, leaving the approach in the air.
++++        for (_, a, level), (b, _, _) in zip(raised, raised[1:]):
++++            if high[a:b].all() and np.ptp(height[a-1:b+1]) < HIGH["level"]:
++++                ground[a:b] = level
++++        # Look past the ascent for a wavering contact. A brief crest between a rise and fall is a swing.
++++        for a, b in _runs(high & (ground == 0)):
++++            for start, end in _runs(_level(height[a:b], HIGH["near"])):
++++                if start == 0 or end == b-a or end-start >= 2*HIGH["frames"]:
++++                    doubt[a+start:a+end] = True
++++        low = (toe[:, 1]-ground < LOW["toe"]) & (ankle[:, 1]-ground < LOW["ankle"]) & ~doubt
++++        down = low[1:] & low[:-1] & (np.abs(np.diff(ground)) < HIGH["near"])
++++        flat = ankle[:, 1]-ground < FLAT
++++        a, b = window or (0, len(toe))
++++        toes = down & (_step(toe)*FPS < PACE)
++++        whole = down & flat[1:] & flat[:-1] & (_step(ankle)*FPS < PACE)
++++        masks.append((toes[a:b-1], whole[a:b-1], doubt[a:b], steps[a:b]))
++++    return masks
++++
++++
++++def sliding(legs, ruler=None):
++++    """Total toe and whole-foot travel on the selected intervals, in metres."""
++++    toes = whole = 0.
++++    for side, (low, flat, doubt, _) in enumerate(ruler or _ruler(legs)):
++++        if doubt.any():
++++            return None, None
++++        toe, ankle = legs.toe(side), legs.ankle(side)
+++         way, back = _step(toe), _step(ankle)
+++-        low = (toe[1:, 1] < LOW["toe"]) & (toe[:-1, 1] < LOW["toe"])
+++-        toes += way[low & (ankle[1:, 1] < LOW["ankle"]) & (way*FPS < PACE)].sum()
+++-        flat = (ankle[1:, 1] < FLAT) & (toe[1:, 1] < LOW["toe"]) & (back*FPS < PACE)
++++        toes += way[low].sum()
+++         whole += np.minimum(way, back)[flat].sum()
+++-        for a, b, ground in steps(legs, side):
+++-            toes += way[a:b-1].sum()
+++-            whole += np.minimum(way, back)[a:b-1][ankle[a+1:b, 1]-ground < FLAT].sum()
+++     return float(toes), float(whole)
+++ 
+++ 
+++-def _on_steps(legs):
++++def _on_steps(ruler):
+++     """What a report says of them, nothing if there are only a few frames."""
+++-    rows, some = [row for side in (0, 1) for row in steps(legs, side) if row[2] >= HIGH["step"]], np.zeros(len(legs.root), bool)
+++-    for a, b, _ in rows:
+++-        some[a:b] = True
+++-    if some.sum() < HIGH["told"]:
++++    levels = np.stack([row[3] for row in ruler])
++++    high = levels >= HIGH["step"]
++++    count = int(high.any(axis=0).sum())
++++    if count < HIGH["told"]:
+++         return {}
+++-    at = [ground for _, _, ground in rows]
+++-    return dict(stepFrames=int(some.sum()), stepHeights=[round(min(at), 2), round(max(at), 2)])
++++    return dict(stepFrames=count, stepHeights=[round(float(x), 2) for x in (levels[high].min(), levels[high].max())])
+++ 
+++ 
+++ def _past(values, name):
+++     low, high = LIMITS[name]
+++     return np.maximum(np.maximum(low-values, values-high), 0.)
+++ 
+++ 
+++ def beyond(r, sk):
+++@@ -148,26 +212,27 @@ def beyond(r, sk):
+++         told += [f"{side.lower()} {name}" for name in ("elbow", "knee", "hip", "ankle")]
+++     for name, chain in (("spine", ("Spine1", "Spine2", "Chest")), ("neck", ("Neck1", "Neck2", "Head"))):
+++         turn = vector(*chain)
+++         rows.append(_past(turn[:, 0], name)+_past(turn[:, 1], name+" turned")+_past(turn[:, 2], name+" sideways"))
+++         told.append(name)
+++     return np.stack(rows, axis=1), told
+++ 
+++ 
+++-def measure(r, p, sk, *, legs=None):
++++def measure(r, p, sk, *, legs=None, ruler=None):
+++     """What a receipt says about the feet and the joints of a motion. None for a skeleton without these numbers."""
+++     if not fits(sk):
+++         return None
+++     legs = legs or Legs(r, p, sk)
+++-    toes, whole = sliding(legs)
++++    ruler = ruler or _ruler(legs)
++++    toes, whole = sliding(legs, ruler)
+++     past, names = beyond(r, sk)
+++     frame, joint = np.unravel_index(past.argmax(), past.shape)
+++     worst = float(past[frame, joint])
+++-    return dict(seconds=round(len(p)/FPS, 2), slideMetres=toes, wholeFootMetres=whole, **_on_steps(legs), beyondDegrees=worst,
++++    return dict(seconds=round(len(p)/FPS, 2), slideMetres=toes, wholeFootMetres=whole, **_on_steps(ruler), beyondDegrees=worst,
+++                 **(dict(beyondJoint=names[joint], beyondFrame=int(frame)) if worst > 0 else {}))
+++ 
+++ 
+++ def gap(legs):
+++     """Least distance between the bones of the two legs, in metres. Two feet side by side do not count."""
+++     from motion_selfclip import _gap
+++     parts = [[np.stack([places[k], places[k+1]], axis=1) for k in (1, 2)] for places in legs.places]
+++     return float(min(_gap(parts[0][a][:, None], parts[1][b][:, None]).min() for a, b in ((0, 0), (0, 1), (1, 0))))
+++@@ -175,23 +240,37 @@ def gap(legs):
+++ 
+++ def pick(rows, free):
+++     """The number of the result to take, from 0. rows: what is known of each, with slideMetres, beyondDegrees and legsMetres. free: metres of sliding that
+++     count nothing, because the clip before the edit slid as far.
+++ 
+++     fit False puts one behind all others, for the reason that stands in flaw, and missesMetres is how much too far a joint is from the place that somebody gave it.
+++     """
+++     fit = [k for k, row in enumerate(rows) if row["legsMetres"] >= APART and row.get("fit", True)] or range(len(rows))
+++-    return min(fit, key=lambda k: ((max(0., rows[k]["slideMetres"]-free)+rows[k].get("missesMetres", 0.))*100+rows[k]["beyondDegrees"], k))
++++
++++    def cost(k, compare=False):
++++        row = rows[k]
++++        slide = row["slideMetres"]
++++        extra = max(0., slide-free) if compare else 0.
++++        score = (extra+row.get("missesMetres", 0.))*100+row["beyondDegrees"]
++++        # Confirmed added travel breaks ties between failed edits with uncertain totals.
++++        return score, slide is None, row.get("addedPlantedMetres", 0.), k
++++
++++    # Compare sliding among measured takes first. Only the other costs are shared with uncertain takes.
++++    measured = [k for k in fit if rows[k]["slideMetres"] is not None]
++++    if measured and free is not None:
++++        best = min(measured, key=lambda k: cost(k, True))
++++        fit = [best, *(k for k in fit if rows[k]["slideMetres"] is None)]
++++    return min(fit, key=cost)
+++ 
+++ 
+++ def chosen(rows, used):
+++     """One sentence for whoever asks why it is this one. used counts from 0."""
+++     def told(row):
+++-        text = f"{row['slideMetres']*100:.0f} cm"
++++        text = f"{row['slideMetres']*100:.0f} cm" if row["slideMetres"] is not None else "an unknown distance (not sure where they stand)"
+++         if row["beyondDegrees"] >= 1:
+++             text += f", the {row.get('beyondJoint', 'worst joint')} {row['beyondDegrees']:.0f} degrees past its limit"
+++         text += ", one leg goes through the other" if row["legsMetres"] < APART else ""
+++         text += f", {row['flaw']}" if not row.get("fit", True) else ""
+++         return text+(f", {row['missesMetres']*100:.0f} cm too far from the places that were asked for" if row.get("missesMetres") else "")
+++     if len(rows) == 1:
+++         return f"This is the first result: its feet slide {told(rows[0])}."
+++     return f"Made {len(rows)} and used number {used+1}: its feet slide {told(rows[used])}."+"".join(f" Number {k+1}: {told(row)}." for k, row in enumerate(rows) if k != used)
+++@@ -267,17 +346,18 @@ def _between(moved, known):
+++     def speed(a, b):
+++         v = moved[b]-moved[a]
+++         length = np.linalg.norm(v)
+++         return v*min(1., .015/length) if length > 1e-11 else v
+++     for a, b in _runs(~known):
+++         if a == 0 and b == n:
+++             return np.zeros_like(moved)
+++         if a == 0 or b == n:
+++-            moved[a:b] = moved[b if a == 0 else a-1]
++++            distance = np.arange(b-a, 0, -1) if a == 0 else np.arange(1, b-a+1)
++++            moved[a:b] = moved[b if a == 0 else a-1]*_smooth(1-distance[:, None]/RISE)
+++             continue
+++         length = b-a+1
+++         t = ((np.arange(a, b)-a+1)/length)[:, None]
+++         come = speed(a-2, a-1)*length if a > 1 and known[a-2] else np.zeros(moved.shape[1])
+++         go = speed(b, b+1)*length if b+1 < n and known[b+1] else np.zeros(moved.shape[1])
+++         come, go = (m*min(1., .06/max(np.linalg.norm(m), 1e-11)) for m in (come, go))
+++         moved[a:b] = (2*t**3-3*t**2+1)*moved[a-1]+(t**3-2*t**2+t)*come+(3*t**2-2*t**3)*moved[b]+(t**3-t**2)*go
+++     return moved
+++@@ -324,99 +404,119 @@ def _knee(r, legs):
+++     return np.stack([np.degrees(Rotation.from_matrix(np.asarray(r[:, chain[1]], float)).as_rotvec()[:, 0]) for chain in legs.ids], axis=1)
+++ 
+++ 
+++ def _reach(legs, side, ankle, foot, lift, at):
+++     """World rotations of thigh, shin and foot that put the ankle of a foot at its place, in the frames `at`.
+++ 
+++     foot is how it is turned in the world, and lift the degrees that its heel is up. Then the ball of the foot stays and the ankle comes higher.
+++     """
+++-    from motion_edit import _swing
++++    from motion_edit import _orthogonal, _swing, _unit
+++     thigh, shin = legs.turns[side][0][at], legs.turns[side][1][at]
+++     hip, knee, was = (legs.places[side][k][at] for k in range(3))
+++     long, low = (float(np.linalg.norm(legs.bones[side][k])) for k in (1, 2))
+++     sole = legs.bones[side][3]
+++     if np.any(lift):
+++         ball = ankle+foot @ sole
+++         foot = _about(foot[..., 0], np.radians(lift)) @ foot
+++         ankle = ball-foot @ sole
+++     way = ankle-hip
+++-    far = np.minimum(_length(way), (long+low)*.9999)
+++-    axis, old = way/_length(way), (was-hip)/_length(was-hip)
++++    far = np.clip(_length(way), abs(long-low)+1e-8, (long+low)*.9999)
++++    old = _unit(was-hip, -thigh[..., 1])
++++    axis = _unit(way, old)
+++     upper = knee-hip
+++     plane = upper-old*np.sum(upper*old, axis=1, keepdims=True)
+++     # A nearly straight knee has no plane of its own: it bends the way a knee bends.
+++     ahead = thigh[..., 2]-old*np.sum(thigh[..., 2]*old, axis=1, keepdims=True)
+++     ahead = ahead/np.maximum(_length(ahead), 1e-8)
+++     plane = plane+ahead*.05*_smooth(1-np.sum(plane*ahead, axis=1, keepdims=True)/.08)
+++     plane = (_swing(old, axis) @ plane[..., None])[..., 0]
+++     plane = plane-axis*np.sum(plane*axis, axis=1, keepdims=True)
+++     along = (long**2-low**2+far**2)/(2*far)
+++-    bent = axis*along+plane/_length(plane)*np.sqrt(np.maximum(long**2-along**2, 0.))
++++    bent = axis*along+_unit(plane, _orthogonal(axis))*np.sqrt(np.maximum(long**2-along**2, 0.))
+++     return _swing(upper, bent) @ thigh, _swing(was-knee, axis*far-bent) @ shin, foot
+++ 
+++ 
+++-def footing(legs, side):
++++def footing(legs, side, support=None):
+++     """[(first, end)] of every stretch in which a foot stands, on the floor or on a step."""
+++-    return sorted([*stands(legs.toe(side)), *((a, b) for a, b, _ in steps(legs, side))])
++++    toe = legs.toe(side)
++++    raised, doubt = support or _support(legs, side)
++++    found = [(a, b) for a, b in stands(toe) if not doubt[a:b].any()]
++++    found.extend((a, b) for a, b, _ in raised if _pace(toe[a:b]).min() < STAND["rest"])
++++    return _rests(toe[:, [0, 2]], found)
+++ 
+++ 
+++-def _held(r, p, sk, out=(), still=(), still_feet=((), ()), loose=()):
++++def _held(r, p, sk, out=(), still=(), still_feet=((), ()), loose=(), scale=None):
+++     """One attempt of hold(). out: the stands that are not held, as (side, first, end). loose: those that keep their place and not their heading."""
+++     n, legs = len(p), Legs(r, p, sk)
+++     fixed = np.zeros(n, bool)
+++     fixed[list(still)] = True
+++     stays = np.zeros((2, n), bool)
+++     for side in (0, 1):
+++         stays[side, list(still_feet[side])] = True
+++-    rows, ground = [(side, a, b) for side in (0, 1) for a, b in _rests(legs.toe(side)[:, [0, 2]], footing(legs, side)) if (side, a, b) not in out], np.zeros((2, n))
++++        fixed |= stays[side]
++++    for side, a, b in out:
++++        stays[side, a:b] = True
++++        fixed[a:b] = True
++++    rows, ground = [], np.zeros((2, n))
+++     for side in (0, 1):
+++-        for a, b, high in steps(legs, side):
++++        support = _support(legs, side)
++++        rows.extend((side, a, b) for a, b in footing(legs, side, support) if not stays[side, a:b].all())
++++        stays[side] |= support[1]
++++        fixed |= support[1]
++++        for a, b, high in support[0]:
+++             ground[side, a:b] = high
+++     told = dict(rows=rows, movedMetres=0., loweredMetres=0., heelDegrees=0.)
+++     moved, held = np.zeros((2, n, 2)), np.zeros((2, n), bool)
+++     heading = np.zeros((2, n))
++++    strength = np.zeros((2, n))
+++     for side in (0, 1):
+++         toe, ankle, mine = legs.toe(side), legs.ankle(side), [(a, b) for one, a, b in rows if one == side]
+++         path, known = toe[:, [0, 2]], stays[side].copy()
+++         pace = np.r_[0., _step(toe)]
+++         for a, b in mine:
++++            strength[side, a:b] = (scale or {}).get((side, a, b), 1.)
+++             k = np.arange(b-a)
+++             # Where it rests longest. What comes and goes counts less, and so does a frame in which it moves.
+++             weight = np.minimum(1., (np.minimum(k, k[::-1])+1)/3)/(.05+np.r_[0., pace[a+1:b]]*FPS)
+++             place = np.broadcast_to((path[a:b]*weight[:, None]).sum(axis=0)/weight.sum(), (b-a, 2))
+++             keys = np.flatnonzero(stays[side, a:b])+a
+++             if len(keys):
+++                 place = np.stack([np.interp(np.arange(a, b), keys, path[keys, axis]) for axis in (0, 1)], axis=1)
+++             moved[side, a:b] = place-path[a:b]
+++             inner = slice(a+(EASE if a > 0 else 0), b-(EASE if b < n else 0))
+++             known[inner] = held[side, inner] = True
+++         moved[side, stays[side]] = 0.
+++         moved[side] = _soft(_between(moved[side], known))
++++        if mine:
++++            at = np.flatnonzero(strength[side])
++++            strength[side] = np.interp(np.arange(n), at, strength[side, at])
++++        moved[side] *= strength[side, :, None]
+++         moved[side, stays[side]] = 0.
+++         # A flat foot that wobbles about its toe would slide with its heel instead.
+++         ahead = toe-ankle
+++         yaw = np.unwrap(np.arctan2(ahead[:, 0], ahead[:, 2]))
+++         flat = _smooth((SOLE[1]+ground[side]-ankle[:, 1])/(SOLE[1]-SOLE[0]))
+++         known = stays[side].copy()
+++         for a, b in mine:
+++             on = np.flatnonzero(flat[a:b] > .5)+a
+++             if len(on) < 4:
+++                 continue
+++             known[a:b] = True
+++             keys = np.flatnonzero(stays[side, a:b])+a
+++-            if (side, a, b) not in loose and np.degrees(np.ptp(np.percentile(yaw[on], [5, 95]))) <= WOBBLE:
++++            if (side, a, b) not in loose and np.degrees(np.ptp(yaw[on])) <= WOBBLE:
+++                 heading[side, a:b] = ((yaw[keys].mean() if len(keys) else np.median(yaw[on]))-yaw[a:b])*flat[a:b]
+++                 # In its first and last frames it may turn with the body already. Held there, it would be twisted in the shin.
+++                 near = np.flatnonzero(np.degrees(np.abs(yaw[a:b]-np.median(yaw[on]))) <= WOBBLE/2)
+++                 heading[side, a:a+near[0]] = heading[side, a+near[-1]+1:b] = 0.
+++                 known[a:a+near[0]] = known[a+near[-1]+1:b] = False
+++         known |= stays[side]
+++         heading[side, stays[side]] = 0.
+++         heading[side] = _between(heading[side][:, None]*.2, known)[:, 0]/.2 if known.any() else 0.
++++        heading[side] *= strength[side]
+++     # First the hips: how much too short is a leg for its place, also on the way there and from there?
+++     need, soles, ankles, most = np.zeros(n), [], [], []
+++     for side in (0, 1):
+++         sole = _about(np.array([0., 1., 0.]), heading[side]) @ legs.turns[side][2]
+++         ankle = legs.toe(side)-sole @ legs.bones[side][3]
+++         hip = legs.places[side][0]
+++         length = sum(np.linalg.norm(legs.bones[side][k]) for k in (1, 2))
+++         most.append(np.maximum(REACH*length, _length(hip-legs.ankle(side))[:, 0]))
+++@@ -461,58 +561,87 @@ def _held(r, p, sk, out=(), still=(), still_feet=((), ()), loose=()):
+++         if len(some):
+++             low, high = np.zeros(len(some)), np.full(len(some), 60.)
+++             for _ in range(13):
+++                 half = (low+high)/2
+++                 far = ankle(some, half) > BEND
+++                 low, high = np.where(far, half, low), np.where(far, high, half)
+++             lift[some] = high
+++             lift = np.maximum(_wide(lift), 0.)*_smooth(_away(stays[side])/(RISE-1))
++++            lift *= strength[side]
+++             told["heelDegrees"] = max(told["heelDegrees"], float(lift.max()))
+++         lift[lift <= 1e-3] = 0.
+++         at = np.flatnonzero(free & (touched | (lift > 0)))
+++         if not len(at):
+++             continue
+++         thigh, shin, foot = solve(at, lift[at])
+++         up = lift[at] > 0
+++         turned[at, chain[0]] = legs.hips[at].swapaxes(-1, -2) @ thigh
+++         turned[at, chain[1]] = thigh.swapaxes(-1, -2) @ shin
+++         turned[at, chain[2]] = shin.swapaxes(-1, -2) @ foot
+++         # The toes stay on the ground under a heel that rises.
+++         turned[at[up], chain[3]] = (foot.swapaxes(-1, -2) @ soles[side][at])[up] @ turned[at[up], chain[3]]
+++     return turned, root, told
+++ 
+++ 
++++def _excess(old, new):
++++    """Per frame, largest ratio to a limit on either displacement or added motion. Check each joint against itself."""
++++    ratio = np.linalg.norm(new-old, axis=-1).max(axis=1)/MOST
++++    for order in (1, 2):
++++        a, b = (np.linalg.norm(np.diff(track, order, axis=0), axis=-1) for track in (old, new))
++++        at = slice(1, None if order == 1 else -1)
++++        ratio[at] = np.maximum(ratio[at], (b-a).max(axis=1)/MARGIN)
++++    return ratio
++++
++++
+++ def hold(r, p, sk, *, still=(), still_feet=((), ())):
+++     """(rotations, root, report) with every foot that stands kept in its place. Knee and hip carry it, over the same way of the hips.
+++ 
+++     A toe is held where it rests longest. A flat foot keeps its heading, too. Where a leg is too short for that the hips come down a little, and where
+++     an ankle on the ground would bend too far the heel rises. still are frames in which the hips stay as they are, and still_feet the same for the
+++     left and for the right foot, which then name the place of a stand. If a stand would take a joint of its leg further past its limit or let its knee
+++-    jump, its heading is let go first, and if that does not help it is given back. Rotations and root come back as float64, or as they were with no report for a skeleton without these feet.
++++    jump, its heading is let go first, and if that does not help it is given back. Excess travel or sudden motion reduces the correction of the nearest
++++    stand and the legs are solved and checked again. Rotations and root come back as float64, or as they were with no report for a skeleton without these feet.
+++     """
+++     if not fits(sk):
+++         return r, p, None
+++     before, legs = beyond(r, sk)[0], Legs(r, p, sk)
+++     snap = np.abs(np.diff(_knee(r, legs), 2, axis=0))
+++-    out, loose = set(), set()
++++    out, loose, scale = set(), set(), {}
+++     while True:
+++-        turned, root, told = _held(r, p, sk, out, still, still_feet, loose)
++++        turned, root, told = _held(r, p, sk, out, still, still_feet, loose, scale)
++++        result = Legs(turned.astype(r.dtype, copy=False), root.astype(p.dtype, copy=False), sk)
+++         worse = beyond(turned, sk)[0]-before > WORSE
+++         jumps = np.abs(np.diff(_knee(turned, legs), 2, axis=0))-snap > SNAP
+++-        blamed = set()
++++        blamed, reduced = set(), False
+++         for side in (0, 1):
+++             # Elbow, knee, hip and ankle of the left side, then of the right.
+++             bad = np.r_[np.flatnonzero(worse[:, side*4+1:side*4+4].any(axis=1)), np.flatnonzero(jumps[:, side])+1]
+++             mine = [row for row in told["rows"] if row[0] == side]
+++-            blamed |= {min(mine, key=lambda row: max(row[1]-t, t-row[2]+1, 0)) if mine else None for t in bad}
+++-        if not blamed:
++++
++++            def nearest(t):
++++                return min(mine, key=lambda row: max(row[1]-t, t-row[2]+1, 0)) if mine else None
++++
++++            blamed.update(nearest(t) for t in bad)
++++            ratio = _excess(np.stack(legs.places[side], axis=1), np.stack(result.places[side], axis=1))
++++            peaks = {}
++++            for t in np.flatnonzero(ratio > 1.):
++++                row = nearest(t)
++++                peaks[row] = max(peaks.get(row, 0.), ratio[t])
++++            for row, peak in peaks.items():
++++                if row is None or scale.get(row, 1.) < .05:
++++                    blamed.add(row)
++++                else:
++++                    scale[row] = scale.get(row, 1.)*.9/peak
++++                    reduced = True
++++        if not blamed and not reduced:
+++             break
+++         if None in blamed or len(out) > 200:
+++             # No stand is to blame, or none is left. The motion was better as it came.
++++            out.update(told["rows"])
+++             turned, root, told = np.array(r, dtype=float), np.array(p, dtype=float), dict(rows=[], movedMetres=0., loweredMetres=0., heelDegrees=0.)
+++             break
+++         out |= blamed & loose
+++         loose |= blamed
+++     return turned, root, dict(stands=len(told.pop("rows")), **told, givenBack=len(out))
+++ 
+++ 
+++ def _legs_of(sk):
+++@@ -527,42 +656,55 @@ def finish(data, sk, way="held", *, still=(), still_feet=((), ()), window=None):
+++     held keeps the feet that stand in their places, model leaves everything to the last bit. What does not change is not touched: other joints and
+++     other frames keep their bytes, and so do the contacts, which are what the model says. window are the [first, end) frames that the report is about,
+++     if a part of the motion is not new. No report for a skeleton without these feet.
+++     """
+++     if not fits(sk):
+++         return data, None
+++     r, p = data["local_rot_mats"], data["root_positions"]
+++     a, b = window or (0, len(p))
++++    ruler = _ruler(Legs(r, p, sk), (a, b))
+++ 
+++     def told_of(r, p):
+++-        said = measure(r[a:b], p[a:b], sk)
++++        said = measure(r[a:b], p[a:b], sk, ruler=ruler)
+++         if "beyondFrame" in said:
+++             said["beyondFrame"] += a
+++         return said
+++     before, part = told_of(r, p), dict(frames=[a, b]) if window else {}
+++     report = dict(way=way, rules=rules.TABLE["generated"]["version"])
+++     if way == "model":
+++         report.update(**part, **_round(before))
++++        if report["slideMetres"] is None:
++++            report["note"] = _say(report)
+++         return data, report
+++     turned, root, told = hold(r, p, sk, still=still, still_feet=still_feet)
+++     changed = _changed(data, turned.astype(r.dtype), root.astype(p.dtype), sk)
+++-    after = told_of(changed["local_rot_mats"], changed["root_positions"])
+++-    report = dict(report, **part, **_round(after), slideBeforeMetres=round(before["slideMetres"], 4), beyondBeforeDegrees=round(before["beyondDegrees"], 2),
++++    after = before
++++    if changed is not data:
++++        after = told_of(changed["local_rot_mats"], changed["root_positions"])
++++        # Check the delivered coordinates too. Rounding at large world offsets can change a difference.
++++        ids = _legs_of(sk)
++++        excess = _excess(*(item["posed_joints"][:, ids].astype(float) for item in (data, changed)))
++++        if not np.all(excess <= 1.) or (before["slideMetres"] is not None and round(after["slideMetres"], 4) > round(before["slideMetres"], 4)):
++++            changed, after = data, before
++++            told = dict(stands=0, givenBack=told["stands"]+told["givenBack"], loweredMetres=0., heelDegrees=0.)
++++    report = dict(report, **part, **_round(after), slideBeforeMetres=_round(before)["slideMetres"], beyondBeforeDegrees=round(before["beyondDegrees"], 2),
+++                   stands=told["stands"], givenBack=told["givenBack"], loweredMetres=round(told["loweredMetres"], 4), heelDegrees=round(told["heelDegrees"], 1))
+++     return changed, dict(report, note=_say(report))
+++ 
+++ 
+++ def _round(told):
+++     return {key: round(value, 4 if key.endswith("Metres") else 2) if isinstance(value, float) else value for key, value in told.items()}
+++ 
+++ 
+++ def _say(report):
+++     where = " in the new part" if "frames" in report else ""
+++-    text = f"Feet that stand are held: they slide {report['slideMetres']*100:.0f} cm in all{where}, and {report['slideBeforeMetres']*100:.0f} cm as the model made them."
++++    if report["slideMetres"] is None or report.get("slideBeforeMetres") is None:
++++        return f"Foot sliding{where} is unknown. We are not sure where the feet stand."
++++    text = f"The feet slide {report['slideMetres']*100:.0f} cm{where}, compared with {report['slideBeforeMetres']*100:.0f} cm before correction."
+++     if "stepFrames" in report:
+++         low, top = (round(height*100) for height in report["stepHeights"])
+++         text += f" In {report['stepFrames']} frames a foot stands higher than the floor, {low if low == top else f'{low} to {top}'} cm, as on steps."
+++     if report["beyondBeforeDegrees"] > max(1., report["beyondDegrees"]):
+++         text += f" The joint that goes farthest past its limit does so by {report['beyondDegrees']:.0f} degrees, and by {report['beyondBeforeDegrees']:.0f} before."
+++     if report["loweredMetres"] >= .005:
+++         text += f" The hips are up to {report['loweredMetres']*100:.1f} cm lower."
+++     return text
+++@@ -570,24 +712,33 @@ def _say(report):
+++ 
+++ def _changed(data, r, p, sk):
+++     """All channels with these rotations and this root, where they differ."""
+++     import torch
+++     old, base = data["local_rot_mats"], data["root_positions"]
+++     frames = np.flatnonzero((r != old).any(axis=(1, 2, 3)) | (p != base).any(axis=1))
+++     if not len(frames):
+++         return data
+++-    out, legs, lower = {key: value.copy() for key, value in data.items()}, _legs_of(sk), p-base
++++    out, lower = {key: value.copy() for key, value in data.items()}, p[:, 1]-base[:, 1]
+++     out["local_rot_mats"][frames], out["root_positions"][frames] = r[frames], p[frames]
+++     world, places, _ = sk.fk(torch.as_tensor(r[frames]), torch.as_tensor(p[frames]))
+++-    where = np.ix_(frames, legs)
+++-    out["global_rot_mats"][where] = world.numpy()[:, legs]
+++-    out["posed_joints"][frames] += lower[frames, None]
+++-    out["posed_joints"][where] = places.numpy()[:, legs]
++++    lowered = np.flatnonzero(lower)
++++    out["posed_joints"][lowered, :, 1] += lower[lowered, None]
+++     if "smooth_root_pos" in out:                          # Smooth over the ground, and as high as the hips.
+++-        out["smooth_root_pos"][frames] += lower[frames]
++++        out["smooth_root_pos"][lowered, 1] += lower[lowered]
+++     if "posed_joints_norootpos" in out:
+++         from compose import skeleton
+++         names, inner = sk.bone_order_names, skeleton(out["posed_joints_norootpos"].shape[1])
+++         rows = r[frames][:, [names.index(name) for name in inner.bone_order_names]]
+++-        some = _legs_of(inner)
+++-        out["posed_joints_norootpos"][np.ix_(frames, some)] = inner.fk(torch.as_tensor(rows), torch.as_tensor(p[frames]))[2].numpy()[:, some]
++++        local = inner.fk(torch.as_tensor(rows), torch.as_tensor(p[frames]))[2].numpy()
++++    # Recomputing both sides can change the last bits of a pinned foot.
++++    from motion_edit import edited_indices
++++    for part in ("left-leg", "right-leg"):
++++        leg = edited_indices(sk, part)
++++        selected = np.ix_(frames, leg)
++++        rotated = (r[selected] != old[selected]).any(axis=(1, 2, 3))
++++        where = np.ix_(frames[rotated], leg)
++++        out["global_rot_mats"][where] = world.numpy()[rotated][:, leg]
++++        out["posed_joints"][where] = places.numpy()[rotated][:, leg]
++++        if "posed_joints_norootpos" in out:
++++            some = edited_indices(inner, part)
++++            out["posed_joints_norootpos"][np.ix_(frames[rotated], some)] = local[rotated][:, some]
+++     return out
+++diff --git a/kimodo/motion_findings.py b/kimodo/motion_findings.py
+++index e98cf19..23e3165 100644
+++--- a/kimodo/motion_findings.py
++++++ b/kimodo/motion_findings.py
+++@@ -611,17 +611,19 @@ def audition(result, left):
+++     return found
+++ 
+++ 
+++ def feet(one, who):
+++     """What will be seen of the feet and joints of a take of a model, and whether an edited joint got to its place."""
+++     said, edit, found, limit = one.get("feet"), one.get("edit"), [], motion_rules.generated("told")
+++     if said and said["way"] != "model":                          # Whoever asks for the feet of the model wants them to slide, on skates for example.
+++         most = round(limit["slide"]*max(1., said["seconds"]/limit["seconds"]), 3)
+++-        if (way := said["slideMetres"]) > most:
++++        if (way := said["slideMetres"]) is None:
++++            found.append(row("feet_uncertain", "feet", "unknown", said["note"], fix="Check the motion before comparing slide distances.", **who))
++++        elif way > most:
+++             found.append(row("feet_slide", "feet", "warning", f"The feet slide {way*100:.0f} cm over the ground in {said['seconds']:g} s. The limit is {limit['slide']*100:g} cm in {limit['seconds']:g} s.",
+++                              value=way, limit=most, unit="m", fix="Take another seed.", **who))
+++     if said and said["beyondDegrees"] > limit["joint"]:
+++         found.append(row("joint_past_limit", "joints", "warning", f"The {said['beyondJoint']} goes {said['beyondDegrees']:.0f} degrees past its limit at frame {said['beyondFrame']}.",
+++                          frame=said["beyondFrame"], value=said["beyondDegrees"], limit=limit["joint"], unit="degrees", part=said["beyondJoint"], fix="Take another seed.", **who))
+++     if edit and "flaw" in edit:
+++         found.append(row("edit_flaw", "flow", "warning", f"{big(edit['flaw'])}.", fix="Take another seed.", **who))
+++     for one in [edit]*(edit is not None and not edit["arrived"])+[old for old in (edit or {}).get("earlier", ()) if not old["stayed"]]:
+++diff --git a/kimodo/motion_repose.py b/kimodo/motion_repose.py
+++index 63b45fb..1b6e0d3 100644
+++--- a/kimodo/motion_repose.py
++++++ b/kimodo/motion_repose.py
+++@@ -29,23 +29,38 @@ def edits_of(clip):
+++     import plugin
+++     try:
+++         meta = plugin.read((plugin.HOME/clip).with_name("meta.json"))        # Beside the clip itself. A job reads a copy of it that has no neighbours.
+++     except (OSError, ValueError):
+++         return []
+++     return meta.get("edits", []) if meta.get("sha256") == plugin.rlink.sha256(plugin.source(clip, {".npz"})) else []
+++ 
+++ 
+++-def still_there(edits, data):
+++-    """Those edits whose joint is at its place in this motion."""
++++def _miss(distance, short=0.):
++++    """Metres outside the reachable tolerance, ignoring subtraction noise at the boundary."""
++++    excess = distance-OFF-short
++++    return 0. if excess <= 1e-12 else excess
++++
++++
++++def still_there(edits, data, *, keep_misses=False):
++++    """A range replacement drops displaced targets. A pose edit keeps the delivered positions."""
+++     import numpy as np
+++     from compose import skeleton
+++     places = data["posed_joints"]
+++     names = skeleton(places.shape[1]).bone_order_names
+++-    return [row for row in edits if row["frame"] < len(places) and np.linalg.norm(places[row["frame"], names.index(bone(row["joint"]))]-row["position"]) <= OFF]
++++    kept = []
++++    for row in edits:
++++        if not 0 <= row["frame"] < len(places):
++++            continue
++++        there = places[row["frame"], names.index(bone(row["joint"]))]
++++        if _miss(np.linalg.norm(there-row["position"])) == 0:
++++            kept.append(row)
++++        elif keep_misses:
++++            kept.append(dict(row, position=there.tolist()))
++++    return kept
+++ 
+++ 
+++ def context(count, frame):
+++     """[first, end) of the frames of the clip that the model sees: the whole clip, or the ten seconds around the frame."""
+++     first = max(0, min(frame-LONGEST//2, count-LONGEST))
+++     return first, min(count, first+LONGEST)
+++ 
+++ 
+++@@ -160,17 +175,18 @@ def bend(r, p, sk, joint, target, standing, also=None):
+++     for side, name in enumerate(("left-foot", "right-foot")):
+++         if name in wanted:
+++             places[side] = wanted[name], ankles[side][1]
+++     if "pelvis" in wanted:
+++         pose.shift(wanted["pelvis"]-pose.p)
+++     else:
+++         for name in hands:
+++             far, near = reach(name)
+++-            pose.shift((hands[name]-pose.of(name+"Arm"))*.5*(far-near)/far)     # Half of what is missing comes from the hips, the rest from the trunk.
++++            if far > near:
++++                pose.shift((hands[name]-pose.of(name+"Arm"))*.5*(far-near)/far)
+++     for _ in range(30):
+++         for side in places:
+++             come(side, max(.985*long, was[side] if standing[side] else 0.))
+++     for _ in range(12 if len(hands) > 1 else 1):                        # The trunk has to find a middle between two hands.
+++         for name in hands:
+++             _, near = reach(name)
+++             for _ in range(8):
+++                 way = hands[name]-pose.of(name+"Arm")
+++@@ -200,30 +216,32 @@ def bend(r, p, sk, joint, target, standing, also=None):
+++         lift[side] = high
+++         _legs(pose, {side: places[side]}, [high if k == side else 0. for k in (0, 1)])
+++     return pose.r, pose.p, float(np.linalg.norm(pose.of(bone(joint))-target)), lift
+++ 
+++ 
+++ def _arm(pose, name, target):
+++     """The two bones of an arm. The elbow keeps its side, and the hand stays as it is in the forearm."""
+++     import numpy as np
++++    from motion_edit import _orthogonal, _unit
+++     shoulder, elbow, hand = (pose.of(name+part) for part in ("Arm", "ForeArm", "Hand"))
+++     upper, lower = pose.length(name+"ForeArm"), pose.length(name+"Hand")
+++     way, old = target-shoulder, hand-shoulder
+++-    axis, before = way/np.linalg.norm(way), old/np.linalg.norm(old)
+++-    far = min(np.linalg.norm(way), (upper+lower)*.99999)
++++    before = _unit(old, pose.world[pose.names.index(name+"Arm")][:, 0])
++++    axis = _unit(way, before)
++++    far = np.clip(np.linalg.norm(way), abs(upper-lower)+1e-8, (upper+lower)*.99999)
+++     plane = elbow-shoulder-before*((elbow-shoulder) @ before)
+++     # A straight arm has no plane of its own: its elbow goes back.
+++     behind = -pose.world[pose.names.index("Chest")][:, 2]
+++     behind = behind-before*(behind @ before)
+++     plane = plane+behind/max(np.linalg.norm(behind), 1e-8)*max(0., .02-np.linalg.norm(plane))
+++     plane = _between(before, axis) @ plane
+++     plane = plane-axis*(plane @ axis)
+++     along = (upper**2-lower**2+far**2)/(2*far)
+++-    bent = axis*along+plane/np.linalg.norm(plane)*np.sqrt(max(0., upper**2-along**2))
++++    bent = axis*along+_unit(plane, _orthogonal(axis))*np.sqrt(max(0., upper**2-along**2))
+++     pose.turn(name+"Arm", _between(elbow-shoulder, bent))
+++     pose.turn(name+"ForeArm", _between(pose.of(name+"Hand")-pose.of(name+"ForeArm"), shoulder+axis*far-pose.of(name+"ForeArm")))
+++ 
+++ 
+++ # Shares and middles of the parts of an adult body, after de Leva 1996.
+++ _PARTS = [("Hips", "Chest", .5, .275), ("Chest", "Neck1", .5, .16), ("Neck2", "Head", 1., .07)]+[(side+a, side+b, k, m) for side in ("Left", "Right") for a, b, k, m in (
+++     ("Arm", "ForeArm", .58, .027), ("ForeArm", "Hand", .6, .0225), ("Leg", "Shin", .41, .1415), ("Shin", "Foot", .45, .0435), ("Foot", "ToeBase", .5, .0135))]
+++ 
+++@@ -289,33 +307,47 @@ class Edit:
+++         self.names, self.mine = self.sk.bone_order_names, [names.index(name) for name in self.sk.bone_order_names]
+++         self.r, self.p = original["local_rot_mats"][:, self.mine].astype(float), original["root_positions"].astype(float)
+++         self.count = len(self.p)
+++         self.first, self.end = span(self.count, self.frame)
+++         self.seen = context(self.count, self.frame)
+++         self.at = self.places(self.r, self.p)
+++         legs = Legs(self.r, self.p, self.sk)
+++         self.stand = [any(a <= self.frame-2 and self.frame+2 < b for a, b in footing(legs, side)) for side in (0, 1)]
+++-        moved = {"left-foot": 0, "right-foot": 1}.get(self.joint)
+++-        keep = [stood and side != moved for side, stood in enumerate(self.stand)]
++++        feet = ("left-foot", "right-foot")
+++         # What was edited before stays where it is, unless this is the same joint again.
+++         self.edits = [row for row in edits if row["joint"] != self.joint or abs(row["frame"]-self.frame) > SAME]
+++         self.earlier = [row for row in self.edits if self.first <= row["frame"] < self.end]
+++-        self.key = bend(self.r[self.frame], self.p[self.frame], self.sk, self.joint, request["position"], keep,
+++-                        {row["joint"]: row["position"] for row in self.earlier if row["frame"] == self.frame})
++++        self.also = {row["joint"]: row["position"] for row in self.earlier if row["frame"] == self.frame}
++++        keep = [held and stood and name != self.joint and name not in self.also for stood, name in zip(self.stand, feet)]
++++        self.key, self.short, after = self._bend(keep)
+++         speed = (weight(self.at[self.frame+4], self.names)-weight(self.at[self.frame-4], self.names))/8*FPS
+++-        after = self.places(self.key[0][None], self.key[1][None])[0]
+++-        # How far a joint of this frame is off already in the bent pose, because the body does not reach both places.
+++-        self.short = [float(np.linalg.norm(after[self.names.index(bone(row["joint"]))]-row["position"])) if row["frame"] == self.frame else 0. for row in self.earlier]
+++         # The weight of a walker is beside his feet in many frames. What counts is how much farther the edit takes it.
+++         self.farther = beside(after, self.names, speed)-beside(self.at[self.frame], self.names, speed)
+++-        self.why = ("feet: model" if not held else "a foot is what moves" if moved is not None else "not both feet stand" if not all(self.stand) else
+++-                    "the weight would be too far beside them, so it may take a step" if self.farther > BEYOND else None)
++++        self.why = "feet: model" if not held else "a foot is what moves" if self.joint in feet else "not both feet stand" if not all(self.stand) else None
++++        if self.why is None and self.farther > BEYOND:
++++            self.why = "the weight would be too far beside them, so it may take a step"
++++            self.key, self.short, _ = self._bend([False, False])
+++         self.told = self.why is None
+++ 
++++    def _bend(self, keep):
++++        import numpy as np
++++        key = bend(self.r[self.frame], self.p[self.frame], self.sk, self.joint, self.request["position"], keep, self.also)
++++        after = self.places(key[0][None], key[1][None])[0]
++++        short = [float(np.linalg.norm(after[self.names.index(bone(row["joint"]))]-row["position"])) if row["frame"] == self.frame else 0. for row in self.earlier]
++++        return key, short, after
++++
++++    def pose(self, told):
++++        """The retry with free feet needs its own target and reach estimates."""
++++        if told or not self.told:
++++            return self.key, self.short
++++        if not hasattr(self, "free"):
++++            self.free = self._bend([False, False])[:2]
++++        return self.free
++++
+++     def places(self, r, p):
+++         import numpy as np
+++         import torch
+++         return self.sk.fk(torch.as_tensor(np.asarray(r, float)), torch.as_tensor(np.asarray(p, float)))[1].numpy()
+++ 
+++     def tracks(self, told):
+++         """(constraints for the model, where its origin is, which way it begins)."""
+++         import numpy as np
+++@@ -336,77 +368,127 @@ class Edit:
+++         far = [rest[int(k)] for k in np.linspace(0, len(rest)-1, 8)] if len(rest) >= 8 else rest
+++         frames = sorted({*near, *far})
+++         rows = [track("fullbody", frames, self.r[frames], self.p[frames], smooth[frames]),
+++                 track("end-effector", frames, self.r[frames], self.p[frames], smooth[frames], joint_names=["LeftHand", "RightHand", "LeftFoot", "RightFoot"])]
+++         def put(joint, frame, r, p):
+++             here = [frame], r[None], p[None]
+++             return [track(joint, *here)] if joint != "pelvis" else [
+++                 dict(type="root2d", frame_indices=[frame-a], smooth_root_2d=(p-origin)[None, [0, 2]].tolist()), track("end-effector", *here, joint_names=["Hips"])]
+++-        r, p, _, _ = self.key
++++        r, p, _, _ = self.pose(told)[0]
+++         if told:
+++-            rows += [*put("right-foot", self.frame, r, p), *put("left-foot", self.frame, r, p)]
++++            for foot in ("right-foot", "left-foot"):
++++                if foot not in self.also:
++++                    rows += put(foot, self.frame, r, p)
+++         rows += put(self.joint, self.frame, r, p)
+++         for row in self.earlier:
+++             if row["frame"] not in near:
+++                 rows += put(row["joint"], row["frame"], *((r, p) if row["frame"] == self.frame else (self.r[row["frame"]], self.p[row["frame"]])))
+++         across = self.at[a, self.names.index("RightLeg")]-self.at[a, self.names.index("LeftLeg")]
+++         return rows, origin, float(np.arctan2(across[2], -across[0]))
+++ 
+++     def joined(self, original, drawn, origin):
+++         """The clip with the new part in it. drawn: one result of the model for the frames that it saw."""
+++         from motion_revise import patch
+++         a, inner = self.seen[0], slice(self.first-self.seen[0], self.end-self.seen[0])
+++         from compose import skeleton
+++         r = drawn["local_rot_mats"]
+++         made = skeleton(r.shape[1]).bone_order_names
+++         fresh = original["local_rot_mats"][a+inner.start:a+inner.stop].copy()
+++         fresh[:, self.mine] = r[inner][:, [made.index(name) for name in self.names]]
+++-        return patch(original, dict(local_rot_mats=fresh, root_positions=(drawn["root_positions"][inner]+origin).astype("float32")),
++++        data = patch(original, dict(local_rot_mats=fresh, root_positions=(drawn["root_positions"][inner]+origin).astype("float32")),
+++                      dict(startFrame=self.first, endFrame=self.end, blendFrames=PINS+1))
++++        # Keep boundary contacts and both samples that define each loop velocity.
++++        edge = [self.first, self.end-1, 0, 1, -2, -1]
++++        for name, channel in data.items():
++++            channel[edge] = original[name][edge]
++++        return data
+++ 
+++     def still(self):
+++         """Frames that holding the feet must not touch, for the hips and for the two feet."""
+++         around, put = [*range(self.first+PINS), *range(self.end-PINS, self.count)], [(self.joint, self.frame), *((row["joint"], row["frame"]) for row in self.earlier)]
+++         return sorted({*around, *(frame for _, frame in put)}), tuple(sorted({*around, *(frame for joint, frame in put if joint == name)}) for name in ("left-foot", "right-foot"))
+++ 
+++-    def judge(self, data):
++++    def judge(self, data, receipt=None, told=True):
+++         """How good a result is, against the clip that it came from: a row for pick()."""
+++         import numpy as np
+++-        from motion_feet import Legs, beyond, gap, sliding
++++        from motion_feet import HIGH, SIDES, Legs, _ruler, _step, beyond, gap, sliding
+++         r, p = data["local_rot_mats"][:, self.mine], data["root_positions"]
+++         near = slice(max(0, self.frame-AROUND-PINS-1), min(self.count, self.frame+AROUND+PINS+2))
+++         close = slice(max(0, self.frame-AROUND), self.frame+AROUND+1)
+++         middle = slice(max(0, self.frame-AROUND//2), self.frame+AROUND//2+1)
+++ 
+++         def turns(r, p):
+++             """Metres a second by which a knee, an ankle or a toe changes its speed from one frame to the next, the most of all of them."""
+++             legs = Legs(r[near], p[near], self.sk)
+++             return np.max([np.linalg.norm(np.diff(legs.places[side][k], 2, axis=0), axis=1) for side in (0, 1) for k in (1, 2, 3)], axis=0)*FPS
++++        def contacts(r, p):
++++            return _ruler(Legs(r, p, self.sk), (near.start, near.stop))
++++        def distance(r, p, ruler):
++++            return sliding(Legs(r[near], p[near], self.sk), ruler)[0]
+++         if not hasattr(self, "own"):
+++-            self.own = sliding(Legs(self.r[near], self.p[near], self.sk))[0], np.maximum(beyond(self.r[near], self.sk)[0], 0.), turns(self.r, self.p).max()
++++            self.ruler = contacts(self.r, self.p)
++++            self.own = distance(self.r, self.p, self.ruler), np.maximum(beyond(self.r[near], self.sk)[0], 0.), turns(self.r, self.p).max()
+++         past, names = beyond(r[near], self.sk)
+++         worse = np.maximum(past-self.own[1], 0.)
+++         joint = int(worse.max(axis=0).argmax())
+++         at = self.places(r, p)
+++         back = np.maximum(np.minimum(leaning(self.at[middle], self.names), 0.)-leaning(at[middle], self.names), 0.).max()
+++-        off = lambda row: round(float(np.linalg.norm(at[row["frame"], self.names.index(bone(row["joint"]))]-row["position"])), 4)  # noqa: E731
+++-        row = dict(slideMetres=round(sliding(Legs(r[near], p[near], self.sk))[0], 4), beyondDegrees=round(float(worse.max()), 2), legsMetres=round(gap(Legs(r[close], p[close], self.sk)), 3),
++++        def off(row):
++++            name = bone(row["joint"])
++++            place = data["posed_joints"][row["frame"], self.full.bone_order_names.index(name)] if "posed_joints" in data else at[row["frame"], self.names.index(name)]
++++            return float(np.linalg.norm(place-row["position"]))
++++        ruler = contacts(r, p) if receipt is None else None
++++        slide = receipt["slideMetres"] if receipt is not None else distance(r, p, ruler)
++++        row = dict(slideMetres=None if slide is None else round(slide, 4), beyondDegrees=round(float(worse.max()), 2), legsMetres=round(gap(Legs(r[close], p[close], self.sk)), 3),
+++                    leansBackDegrees=round(float(back), 1), offMetres=off(self.request), **({"earlierOffMetres": [off(old) for old in self.earlier]} if self.earlier else {}))
+++         if worse.max() >= 1:
+++             row["beyondJoint"] = names[joint]
+++         # Nobody gets where the arm does not reach.
+++-        misses = sum(max(0., far-OFF-short) for far, short in zip([row["offMetres"], *row.get("earlierOffMetres", ())], [self.key[2], *self.short]))
++++        key, earlier = self.pose(told)
++++        misses = sum(_miss(far, short) for far, short in zip([row["offMetres"], *row.get("earlierOffMetres", ())], [key[2], *earlier]))
+++         jump = turns(r, p)-self.own[2]
+++         flaw = "the body leans back" if back > LEAN else f"a leg jumps at frame {near.start+1+int(jump.argmax())}" if jump.max() > BAD["jump"] else None
+++-        return dict(row, fit=flaw is None, **({"flaw": flaw} if flaw else {}), **({"missesMetres": round(misses, 4)} if misses > 0 else {}))
++++        if flaw is None and (slide is None or self.own[0] is None):
++++            # An unknown total still leaves intervals where the same foot is down in both clips.
++++            ruler = ruler or contacts(r, p)
++++
++++            def wavering(masks, side):
++++                doubt, other_steps = masks[side][2], masks[1-side][3]
++++                frames = doubt & (other_steps >= HIGH["step"])
++++                return frames[1:] & frames[:-1]
++++
++++            planted = np.zeros(len(SIDES))
++++            for side, name in enumerate(SIDES):
++++                # Earlier pins are already in the source. Only the current request asks a foot to move.
++++                if name.lower()+"-foot" == self.joint:
++++                    continue
++++                toe = self.names.index(name+"ToeBase")
++++                old, new = self.at[near, toe], at[near, toe]
++++                added = _step(new)-_step(old)
++++                shared = self.ruler[side][0] & ruler[side][0]
++++                planted[side] = max(0., added[shared].sum())
++++                # A toe wavering on stairs in either clip can travel farther without proven contact.
++++                same = np.abs(new[:, 1]-old[:, 1]) < HIGH["near"]
++++                uncertain = wavering(self.ruler, side) | wavering(ruler, side)
++++                extra = added[uncertain & same[1:] & same[:-1]].sum()
++++                if flaw is None and round(float(extra), 4) > BAD["slide"]:
++++                    flaw = f"the {name.lower()} foot travels {extra*100:.0f} cm farther at the same height"
++++            extra = round(float(planted.sum()), 4)
++++            if extra > BAD["slide"]:
++++                row["addedPlantedMetres"] = extra
++++                side = SIDES[planted.argmax()].lower()
++++                subject = "the feet together slide" if planted.round(4).all() else f"the {side} foot slides"
++++                flaw = f"{subject} {extra*100:.0f} cm farther while planted"
++++        return dict(row, fit=flaw is None, **({"flaw": flaw} if flaw else {}), **({"missesMetres": misses} if misses > 0 else {}))
+++ 
+++     def bad(self, row):
+++         from motion_feet import APART
+++-        return bool(row["slideMetres"]-self.own[0] > BAD["slide"] or row["beyondDegrees"] > BAD["joint"] or row["legsMetres"] < APART or not row["fit"] or "missesMetres" in row)
++++        slid = row["slideMetres"] is not None and self.own[0] is not None and row["slideMetres"]-self.own[0] > BAD["slide"]
++++        return bool(slid or row["beyondDegrees"] > BAD["joint"] or row["legsMetres"] < APART or not row["fit"] or "missesMetres" in row)
+++ 
+++ 
+++ def generate(args, progress, device, model):
+++     """The draft of one edit, in the form of engine._generate_clip."""
+++     import gc
+++     import numpy as np
+++     import torch
+++     from engine import arrays, clear_model_frames, feet_way, timed
+++@@ -414,41 +496,42 @@ def generate(args, progress, device, model):
+++     from kimodo.tools import seed_everything
+++     from motion_feet import chosen, finish, pick
+++     from motion_revise import validate as check
+++     from plugin import DEFAULT, source
+++     request, text = args["edit"], args["segments"][0]["text"]
+++     original = arrays(source(request["source"], {".npz"}))
+++     held = feet_way(args) == "held"
+++     edit = Edit(original, request, held, edits_of(request["source"]))
+++-    seed, steps = args.get("seed", 42), args.get("steps", 100)
++++    seed, steps, margin = args.get("seed", 42), args.get("steps", 100), 0.
+++     still, still_feet = edit.still()
+++     made, stopped = [], None
+++ 
+++     def report(sequence, **_):
+++         for index, item in enumerate(sequence):
+++             if index % 5 == 0:
+++                 progress(f"diffusion {index+1}/{steps}")
+++             yield item
+++ 
+++     def ask(told, current, size, batch):
+++         progress("text encoding and diffusion")
+++         tracks, origin, heading = edit.tracks(told)
+++         conditions = load_constraints_lst(tracks, model.skeleton)
+++         seed_everything(current)
+++         with timed(progress, "inferenceMs", seed=current, samples=size):
+++             output = model([text], [edit.seen[1]-edit.seen[0]], num_denoising_steps=steps, constraint_lst=conditions, num_samples=size, multi_prompt=True, post_processing=True,
+++-                           root_margin=0., first_heading_angle=heading, progress_bar=report, return_numpy=True)
++++                           root_margin=margin, first_heading_angle=heading, progress_bar=report, return_numpy=True)
+++         for k in range(size):
+++             drawn = {key: output[key][k] for key in ("local_rot_mats", "root_positions")}
+++             if len(drawn["root_positions"]) != edit.seen[1]-edit.seen[0] or not all(np.isfinite(value).all() for value in drawn.values()):
+++                 raise ValueError("Invalid generated motion")
+++             data, feet = finish(edit.joined(original, drawn, origin), edit.full, "held" if held else "model", still=still, still_feet=still_feet, window=(max(0, edit.first-1), min(edit.count, edit.end+1)))
+++             check(data)
+++-            made.append(dict(data=data, feet=feet, told=told, tracks=tracks, provenance=dict(seed=current, batch=batch, sample=k+1, batchSize=size), row=edit.judge(data)))
++++            made.append(dict(data=data, feet=feet, told=told, tracks=tracks, heading=heading, origin=origin.tolist(),
++++                             provenance=dict(seed=current, batch=batch, sample=k+1, batchSize=size), row=edit.judge(data, feet, told)))
+++     def more(told, current, size, batch):
+++         """Whatever becomes of these, there is a result already. Only who cancels gets nothing. False if they failed."""
+++         nonlocal stopped
+++         before = len(made)
+++         try:
+++             ask(told, current, size, batch)
+++         except InterruptedError:
+++             raise
+++@@ -465,55 +548,57 @@ def generate(args, progress, device, model):
+++             # Held to their places the feet make this body lean back. It may step instead.
+++             more(False, seed, 1+MORE, 3)
+++     finally:
+++         del model
+++     rows = [one["row"] for one in made]
+++     pool = [k for k, one in enumerate(made) if one["told"] == made[-1]["told"]]                # What was asked for last, if the feet were let go.
+++     used = pool[pick([rows[k] for k in pool], edit.own[0])]
+++     best = made[used]
+++-    told = dict(joint=request["joint"], frame=request["frame"], position=request["position"], offMetres=rows[used]["offMetres"], arrived=rows[used]["offMetres"] <= OFF,
++++    told = dict(joint=request["joint"], frame=request["frame"], position=request["position"], offMetres=rows[used]["offMetres"], arrived=_miss(rows[used]["offMetres"]) == 0,
+++                 feetTold=best["told"], **({} if best["told"] else {"feetFree": edit.why or "told where they stand, the body leans back"}),
+++-                **({"heelDegrees": round(max(edit.key[3]), 1)} if best["told"] and max(edit.key[3]) else {}), slideOfTheClipMetres=round(edit.own[0], 4))
++++                **({"heelDegrees": round(max(edit.key[3]), 1)} if best["told"] and max(edit.key[3]) else {}), slideOfTheClipMetres=None if edit.own[0] is None else round(edit.own[0], 4))
+++     if edit.earlier:
+++-        told["earlier"] = [dict(joint=old["joint"], frame=old["frame"], offMetres=far, stayed=far <= OFF) for old, far in zip(edit.earlier, rows[used]["earlierOffMetres"])]
++++        told["earlier"] = [dict(joint=old["joint"], frame=old["frame"], offMetres=far, stayed=_miss(far) == 0) for old, far in zip(edit.earlier, rows[used]["earlierOffMetres"])]
+++     if not rows[used]["fit"]:
+++         told["flaw"] = rows[used]["flaw"]
+++     told["note"] = _say(told, rows[used])
+++     if fix := _fix(edit, told, len(made)):
+++         told["fix"] = fix
+++     choice = {}
+++     if len(made) > 1 or stopped:
+++         choice = dict(choice=dict(made=len(rows), used=used+1, rows=[dict(sample=k+1, **row) for k, row in enumerate(rows)],
+++                                   note="The first result was not good. "+(stopped or "")+chosen(rows, used)))
+++     where = dict(source=request["source"], startFrame=edit.first, endFrame=edit.end, blendFrames=PINS+1)
+++     meta = dict(texts=[text], durations=[(edit.seen[1]-edit.seen[0])/FPS], diffusion_steps=steps, num_samples=1, seed=best["provenance"]["seed"], model=args.get("model", DEFAULT), replaceRange=where)
+++-    # A place that was missed is accepted by whoever goes on from this motion: the next edit keeps the joint where it came to.
+++-    there = edit.places(best["data"]["local_rot_mats"][:, edit.mine], best["data"]["root_positions"])[edit.frame, edit.names.index(bone(edit.joint))]
+++-    place = request["position"] if told["arrived"] else there.round(4).tolist()
+++-    meta["edits"] = still_there([*edit.edits, dict(joint=request["joint"], frame=request["frame"], position=place)], best["data"])
++++    current = dict(joint=edit.joint, frame=edit.frame, position=request["position"])
++++    meta["edits"] = still_there([*edit.edits, current], best["data"], keep_misses=True)
+++     provenance = best["provenance"]
+++     return dict(batch=[best["data"]], quality=None, original=original, meta=meta, tracks=best["tracks"], segmentFrames=[edit.seen[1]-edit.seen[0]], fps=FPS, device=device,
++++                heading=best["heading"], origin=best["origin"], contextStartFrame=edit.seen[0], rootMargin=margin,
+++                 feet={(provenance["seed"], provenance["sample"]): best["feet"]}, provenance=provenance, edit=told, **choice)
+++ 
+++ 
+++ def _say(told, row):
+++     text = f"In frame {told['frame']} the {told['joint'].replace('-', ' ')} is {told['offMetres']*100:.1f} cm from where it was asked for."
+++     for old in told.get("earlier", ()):
+++         text += f" The {old['joint'].replace('-', ' ')} of frame {old['frame']}, moved before, "+("stayed." if old["stayed"] else f"is now {old['offMetres']*100:.0f} cm from its place.")
+++     text += " Both feet stand, and the model was told where." if told["feetTold"] else f" The model was not told where the feet stand: {told['feetFree']}."
+++     if "flaw" in told:
+++         text += f" Look at it: {told['flaw']}."
++++    if row["slideMetres"] is None or told["slideOfTheClipMetres"] is None:
++++        return text+" We are not sure where the feet stand in every frame, so total sliding cannot be compared."
+++     return text+f" In the new part the feet slide {row['slideMetres']*100:.0f} cm, in the clip {told['slideOfTheClipMetres']*100:.0f} cm."
+++ 
+++ 
+++ def _fix(edit, told, made):
+++     """The next step if something is not at its place. Whether the body or the model is to blame makes all the difference for it."""
+++-    missed, moved = not told["arrived"], [(old, short) for old, short in zip(told.get("earlier", ()), edit.short) if not old["stayed"]]
+++-    if missed and edit.key[2] > OFF:
++++    key, earlier = edit.pose(told["feetTold"])
++++    missed, moved = not told["arrived"], [(old, short) for old, short in zip(told.get("earlier", ()), earlier) if not old["stayed"]]
++++    if missed and _miss(key[2]) > 0:
+++         return "The body does not get there: ask for a nearer place"+("." if told["joint"] == "pelvis" else ", or move the pelvis first.")
+++-    if any(short > OFF for _, short in moved):
++++    if any(_miss(short) > 0 for _, short in moved):
+++         return "The body does not reach both places in one frame: ask for one that is nearer to the other, or move the pelvis first."
+++     if missed or moved:
+++         far = max(told["offMetres"] if missed else 0., *(old["offMetres"] for old, _ in moved), 0.)
+++         return (f"The body can reach it, but the model did not follow in {made} result{'s' if made > 1 else ''}: take another seed, set the pose with motion_keyframe on this clip (base), "
+++                 f"or accept {far*100:.0f} cm.")
+++     return None
+++diff --git a/kimodo/motion_rules.json b/kimodo/motion_rules.json
+++index 1d802cb..e4c13af 100644
+++--- a/kimodo/motion_rules.json
++++++ b/kimodo/motion_rules.json
+++@@ -170,28 +170,29 @@
+++   "camera.movesInShort": {"value": 5.0, "unit": "degrees", "means": "The same as camera.moves for a short shot. Two degrees to each side give 4 at most."},
+++   "legs.unsure": {"value": 0.3, "unit": "share", "means": "An ankle, heel and toe outside the picture were not seen if the reader is less sure than this (`unseen`)."},
+++   "other.jump": {"value": 0.5, "unit": "trunk per frame squared", "means": "The trunk of one person does not change its speed by more in a frame (`unseen`). With 15 pictures per second and fewer, somebody 0.4 m beside is not found by it, 0.8 m is."},
+++   "other.apart": {"value": 0.6, "unit": "trunk", "means": "And the passes do not lie farther apart on one person."},
+++   "background.lost": {"value": 0.3333333333333333, "unit": "share", "means": "A shot with more of its pictures in which the background was not followed says nothing about its camera (`camera`)."}
+++  }
+++ },
+++ "generated": {
+++- "version": 1,
++++ "version": 2,
+++  "about": "How the feet and joints of a motion out of the model are measured, and what the engine does about them before it delivers it (motion_feet.py). They have a number of their own, because no take is passed or failed by them. The number is in the field `feet` of every candidate. Lengths are metres and frames are those of 30 per second.",
+++  "values": {
+++   "slide.low": {"value": {"toe": 0.045, "ankle": 0.14}, "unit": "m", "means": "A foot is on the ground while its toe and its ankle are lower than this. The way that the toe goes meanwhile, both feet added up, is slideMetres."},
+++   "slide.pace": {"value": 1.0, "unit": "m/s", "means": "A foot that goes faster than this swings and does not slide."},
+++   "slide.flat": {"value": 0.095, "unit": "m", "means": "A foot with its ankle lower than this is flat. What toe and ankle both go then is wholeFootMetres: a foot that rolls or turns about one of them does not count."},
+++   "limits": {"value": {"elbow": [-8, 155], "elbow sideways": [-15, 15], "knee": [-8, 155], "knee sideways": [-15, 15], "hip": [-35, 130], "hip sideways": [-35, 55], "ankle": [-60, 30], "ankle sideways": [-35, 35], "spine": [-35, 85], "spine turned": [-50, 50], "spine sideways": [-40, 40], "neck": [-70, 60], "neck turned": [-85, 85], "neck sideways": [-50, 50]}, "unit": "degrees", "means": "The range of an adult with some room, each from the turn of the bone itself. beyondDegrees is the most that any joint goes past it. An ankle counts up from the flat foot, bent up is positive, and sideways is what the foot is turned in the shin."},
+++   "told": {"value": {"slide": 0.2, "seconds": 4.5, "joint": 2}, "unit": "m, s, degrees", "means": "Feet that slide more than this in so many seconds, and a joint that goes further past its limit, stand in the list of what did not pass (rlink.findings) as something that can be seen. A shorter motion has the same limit, a longer one as much more as it is longer. A real person who walks forward slides about 11 cm in 4.5 s by this measure, and backwards 27."},
+++   "stand": {"value": {"toe": 0.05, "pace": 0.55, "rest": 0.25, "frames": 4, "gap": 2}, "unit": "m, m/s, frames", "means": "A foot stands while its toe is lower than toe and slower than pace, for so many frames, if it is once slower than rest. Up to gap frames that miss this do not end it."},
+++-  "stand.high": {"value": {"near": 0.02, "frames": 6, "hips": 0.3, "toe": 0.03, "told": 10, "step": 0.1}, "unit": "m, frames, m, m, frames, m", "means": "A foot stands on a step, a rung or a stool while its toe, higher than stand.toe and slower than stand.pace, keeps its height within near for so many frames, with the hips at least hips above it. The step is toe lower than the toe. From told frames on a report says how many there are on steps that are at least step high (stepFrames), and how high these are (stepHeights)."},
++++  "stand.high": {"value": {"near": 0.02, "level": 0.002, "frames": 6, "hips": 0.3, "support": 0.8, "toe": 0.03, "told": 10, "step": 0.1}, "unit": "m, m, frames, m, m, m, frames, m", "means": "Height must vary by less than level over frames and by less than near over the stand. A step needs clearance of hips and evidence from the other foot or a low landing. With both feet raised the hips must be at least support above the lower toe. Estimate the surface by subtracting toe from the median toe height. Count steps at least step high from told frames on."},
+++   "hold.glide": {"value": 0.08, "unit": "m", "means": "A foot that goes farther than this from the middle of its stand glides, as on ice, and is left alone. If it rests at several places on the way, each of them is a stand."},
+++-  "hold.most": {"value": 0.03, "unit": "m", "means": "The farthest that a foot is moved over the ground from where the model put it. The limit is soft: from six tenths of it on less and less is taken off, and what is more still slides."},
++++  "hold.most": {"value": 0.03, "unit": "m", "means": "No hip, knee, ankle or toe may move farther than this from the model, including heel lift. Horizontal toe correction tapers from six tenths of the limit."},
++++  "undo.motion": {"value": 0.005, "unit": "m", "means": "Allowed increase in the length of each first and second difference of a hip, knee, ankle or toe in space at 30 fps. Both correspond to 0.15 m/s in speed or change of velocity over one frame."},
+++   "hold.ease": {"value": 1, "unit": "frames", "means": "So long a foot has at both ends of a stand to come to its place and to leave it."},
+++   "hold.flat": {"value": [0.09, 0.105], "unit": "m", "means": "Below the first height of the ankle a foot is flat, above the second its heel is up."},
+++   "hold.turn": {"value": 10, "unit": "degrees", "means": "A flat foot that turns by less than this wobbles, and keeps its heading. More is a turn on the ball of the foot, and stays. At both ends of a stand a foot is let go where it is turned by more than half of this from its middle: it comes or leaves with the body."},
+++   "hold.reach": {"value": 0.992, "unit": "share", "means": "How far a leg is stretched to hold its foot, or as far as it was. Where the hips cannot come down enough for that the foot is moved less, so that no knee goes straight that was bent."},
+++   "hold.lower": {"value": 0.04, "unit": "m", "means": "The most that the hips come down for a leg that is too short for its place."},
+++   "heel.ankle": {"value": 28, "unit": "degrees", "means": "An ankle over a foot on the ground bends up as far as this. Then the heel rises about the ball of the foot."},
+++   "heel.frames": {"value": 6, "unit": "frames", "means": "So long before and after the heel begins to rise and is down again, and the hips likewise."},
+++   "undo.joint": {"value": 1, "unit": "degrees", "means": "A stand is given back if holding it takes a joint of its leg so much further past its limit."},
+++diff --git a/kimodo/plugin.py b/kimodo/plugin.py
+++index 583003d..c66cdc4 100644
+++--- a/kimodo/plugin.py
++++++ b/kimodo/plugin.py
+++@@ -197,18 +197,18 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
+++              required=["text", "seconds"], additionalProperties=False), 32),
+++          "samples": number(1, 8), "seed": number(0, 4294967295), "steps": number(1, 1000),
+++          "promptBatch": dict(type="object", additionalProperties=False,
+++              description="Opt in with {} for 2–8 independent segments in one model load. One clip per prompt, "
+++                          "same seed, no constraints or transitions. Optional single strict quality pass. "
+++                          "maxSeconds is a cooperative budget including queue time.",
+++              properties=dict(maxSeconds=dict(number(1, 3600), default=900))),
+++          "transition": number(1, 29), "postprocess": BOOL, "standardTPose": BOOL,
+++-         "feet": dict(enum("held", "model"), description="held (default): feet that stand, on the floor or on steps, slide less, and a heel rises before its ankle bends too far. candidates[].feet has the numbers. "
+++-                                                       "model leaves them as the model makes them: write it for skating, a moonwalk or sliding steps, and for the results of engines up to 2.3.2. SOMA models only."),
++++         "feet": dict(enum("held", "model"), description="SOMA only. held reduces sliding where feet are planted. Uncertain slide distances are null in candidates[].feet. "
++++                                                       "Use model for skating or to keep the original model output. The default is held with postprocessing and model without it."),
+++          "heading": number(-6.284, 6.284, "number"), "rootMargin": number(0, 1, "number"),
+++          "guidance": enum("nocfg", "regular", "separated"),
+++          "weights": array(number(0, 30, "number"), 2),
+++          "constraints": array(dict(type="object", description="Kimodo constraints.json item. "
+++                                    "root2d uses frame_indices and smooth_root_2d [[x,z],...]."), 128),
+++          "constraintFile": FILE,
+++          "pins": array(dict(type="object", properties={
+++              "source": FILE, "type": enum(*TYPES[1:-1]), "frames": array(number(0, 9599), 9600),
+++@@ -225,18 +225,18 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
+++          "replaceRange": dict(type="object", additionalProperties=False,
+++              description="Regenerate just this span of a matched master, bind expectedSources. Prompt duration must equal the interval at 30 fps, minimum 1s (center trimmed for shorter edits). Pins are relative to the span.",
+++              properties=dict(source=FILE, startFrame=number(0, 9599), endFrame=number(1, 9600), blendFrames=number(2, 120),
+++                              bodyPart=enum("fullbody", "upper-body", "lower-body", "head",
+++                                            "left-arm", "right-arm", "left-leg", "right-leg", "left-hand", "right-hand"),
+++                              strength=number(.01, 1, "number")),
+++              required=["source", "startFrame", "endFrame"]),
+++          "edit": dict(type="object", additionalProperties=False, required=["source", "frame", "joint", "position"],
+++-             description="Put one joint of one frame of a clip somewhere else and make the second around it again. The engine pins the clip on both sides, tells the model where the feet stand, holds them, "
+++-                         "and makes two more if the first result is not good. What an edit placed before stays there, so two hands are two edits, the second one of the result of the first. "
++++             description="Move one joint at least 15 frames from both ends of the clip. The engine pins the surrounding motion and can retry a poor result. "
++++                         "For a second edit, use the first result as the source. Check edit.earlier for missed targets. "
+++                          "candidates[0].edit says whether it arrived, and in fix what to do if not. bind expectedSources. segments: one, with the sentence of the clip and its length in seconds, at most 10. "
+++                          "SOMA models only.",
+++              properties=dict(source=FILE, frame=number(0, 9599), joint=enum("pelvis", "left-hand", "right-hand", "left-foot", "right-foot"),
+++                              position=dict(type="array", minItems=3, maxItems=3, items=number(-10000, 10000, "number"), description="World metres, Y up, of the pelvis joint, the wrist or the ankle."))),
+++          "review": BOOL,
+++          "reviewCandidate": dict(number(1, 8), description="With review=true, preview this published 1-based candidate. Default 1.")}, ["segments"])
+++ tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. "
+++      "to glb makes motion.glb of any motion.npz as it is, with the things of its job, for Godot, Unity, three.js and Blender. Poll status.", {
+++diff --git a/kimodo/test_motion_feet.py b/kimodo/test_motion_feet.py
+++index 0df7c17..a623e57 100644
+++--- a/kimodo/test_motion_feet.py
++++++ b/kimodo/test_motion_feet.py
+++@@ -60,21 +60,186 @@ def on_steps(n=90, slip=.05, high=(.18, .36)):
+++     return person(n, left=left, right=right, root=ramp(n, 10, 34, [0., high[0]-.02, .15]))
+++ 
+++ 
+++ def ramp(n, a, b, way):
+++     """0 up to frame a, way from frame b on, even in between."""
+++     return np.interp(np.arange(n), [a, b], [0., 1.])[:, None]*np.asarray(way, float)
+++ 
+++ 
++++def stair_edit(jitter, travel=.12, drop=.03, frames=23, *, right_until=32):
++++    left = ramp(90, 10, 20, [0., .18, .3])
++++    right = ramp(90, 22, 32, [0., .36, .3])
++++    root = ramp(90, 10, 34, [0., .16, .15])
++++    left[20:, 1] += jitter*np.sin(np.arange(70)*np.pi/5)
++++    right[32:right_until, 1] += .003*np.sin(np.arange(right_until-32)*np.pi/5)
++++    amount = np.interp(np.arange(90), [55-frames, 55, 55+frames], [0., 1., 0.])
++++    left[:, 0] += travel*amount
++++    root[:, 1] -= drop*amount
++++    return person(90, 77, root=root, left=left, right=right)
++++
++++
++++def walking(n=161, stride=.32, slip=.02, joints=30):
++++    t = np.arange(n)
++++    root = np.stack([t*0., t*0.-.02, t*stride/32], axis=1)
++++
++++    def foot(phase):
++++        cycle, at = np.divmod(t+phase, 32)
++++        step = np.clip((at-20)/12, 0., 1.)
++++        z = (cycle+(10-phase)/32)*stride + slip*(np.minimum(at, 20)/20-.5) + (stride-slip)*step
++++        return np.stack([t*0., .09*np.sin(np.pi*step), z], axis=1)
++++
++++    return person(n, joints, root=root, left=foot(0), right=foot(16))
++++
++++
+++ def places(r, p, sk, name):
+++     return pose_tracks(r, p, sk, 30)["posed_joints"][:, sk.bone_order_names.index(name)]
+++ 
+++ 
+++ class Measures(unittest.TestCase):
++++    def test_a_slow_rise_is_not_a_staircase_even_with_the_other_foot_up(self):
++++        left = ramp(60, 0, 59, [0., .12, .30])+[0., .12, 0.]
++++        for h in (0., .12):
++++            r, p, sk = person(left=left, right=[0., h, 0.])
++++            self.assertFalse(feet.footing(feet.Legs(r, p, sk), 0))
++++
++++    def test_a_glide_near_the_floor_threshold_is_counted_once(self):
++++        way = ramp(135, 0, 134, [0., 0., .40])
++++        for frequency in (.1, .65):
++++            with self.subTest(frequency=frequency):
++++                way[:, 1] = .017+.002*np.sin(np.arange(135)*frequency)
++++                r, p, sk = person(135, root=way, left=way, right=way)
++++                self.assertAlmostEqual(feet.measure(r, p, sk)["slideMetres"], .80, 4)
++++
++++    def test_the_top_of_a_jump_is_not_a_step_even_when_it_is_slow(self):
++++        up = np.zeros((60, 3))
++++        up[:, 1] = np.maximum(0., .25-.0018*(np.arange(60)-30)**2)
++++        r, p, sk = person(left=up, right=up, root=up)
++++        self.assertFalse(any(a <= 30 < b for a, b in feet.footing(feet.Legs(r, p, sk), 0)))
++++
++++    def test_two_raised_feet_without_a_rise_of_the_body_are_uncertain(self):
++++        way = ramp(60, 5, 55, [.03, 0., 0.])+[0., .25, 0.]
++++        r, p, sk = person(left=way, right=way)
++++        self.assertIsNone(feet.measure(r, p, sk)["slideMetres"])
++++        q, root, told = feet.hold(r, p, sk)
++++        self.assertEqual(told["stands"], 0)
++++        self.assertEqual(q.tobytes(), r.tobytes())
++++
++++    def test_one_ruler_including_between_floor_and_step(self):
++++        for height in (0., .016, .018, .02, .18):
++++            for distance, frames, expected in ((.03, 50, .03), (.04, 1, 0.), (.025, 1, .025), (.12, 5, .12)):
++++                with self.subTest(height=height, distance=distance):
++++                    up = np.array([0., height, 0.])
++++                    r, p, sk = person(root=up, right=up, left=up+ramp(60, 5, 5+frames, [distance, 0., 0.]))
++++                    told = feet.measure(r, p, sk)
++++                    for name in ("slideMetres", "wholeFootMetres"):
++++                        self.assertAlmostEqual(told[name], expected, 5)
++++
++++    def test_finish_keeps_the_original_intervals_across_a_speed_threshold(self):
++++        r, p, sk = person(left=ramp(60, 25, 26, [.033, 0., 0.]), right=ramp(60, 20, 30, [.002, 0., 0.]))
++++        q, root, _ = person(left=ramp(60, 25, 26, [.034, 0., 0.]))
++++        data = pose_tracks(r, p, sk, 30)
++++        data.update(local_rot_mats=r, root_positions=p)
++++        told = dict(stands=2, givenBack=0, loweredMetres=0., heelDegrees=0.)
++++        with unittest.mock.patch.object(feet, "hold", return_value=(q, root, told)):
++++            _, report = feet.finish(data, sk, window=(15, 40))
++++        self.assertAlmostEqual(report["slideBeforeMetres"], .035, 4)
++++        self.assertAlmostEqual(report["slideMetres"], .034, 4)
++++        self.assertAlmostEqual(report["wholeFootMetres"], .034, 4)
++++
++++    def test_finish_returns_the_original_if_the_correction_adds_slide_or_a_toe_tip_jump(self):
++++        r, p, sk = person(joints=77)
++++        data = pose_tracks(r, p, sk, 30)
++++        for name in ("slide", "tip"):
++++            q = r.copy()
++++            if name == "tip":
++++                q[25, sk.bone_order_names.index("RightToeBase")] = turned(20.)
++++            else:
++++                q, _, _ = person(joints=77, left=ramp(60, 20, 40, [.002, 0., 0.]))
++++            told = dict(stands=2, givenBack=0, loweredMetres=0., heelDegrees=0.)
++++            with self.subTest(name), unittest.mock.patch.object(feet, "hold", return_value=(q, p, told)):
++++                result, report = feet.finish(data, sk)
++++                self.assertIs(result, data)
++++                self.assertEqual((report["stands"], report["givenBack"]), (0, 2))
++++
++++    def test_no_stand_can_be_inferred_from_a_single_frame(self):
++++        r, p, sk = person(1)
++++        data, report = feet.finish(dict(local_rot_mats=r, root_positions=p), sk)
++++        self.assertEqual(report["stands"], 0)
++++        self.assertIsNone(report["slideMetres"])
++++        self.assertIn("not sure", report["note"])
++++
++++    def test_an_unsupported_raised_foot_is_left_alone_and_not_reported_as_zero(self):
++++        for h in (.12, .35):
++++            with self.subTest(h=h):
++++                r, p, sk = person(left=ramp(60, 5, 55, [.03, 0., 0.])+[0., h, 0.])
++++                q, root, told = feet.hold(r, p, sk)
++++                self.assertEqual(told["stands"], 1)
++++                self.assertEqual(q.tobytes(), r.tobytes())
++++                data = dict(local_rot_mats=r, root_positions=p)
++++                for way in ("model", "held"):
++++                    result, report = feet.finish(data, sk, way)
++++                    self.assertIs(result, data)
++++                    self.assertNotIn("stepFrames", report)
++++                    self.assertIsNone(report["slideMetres"])
++++                    self.assertIn("not sure", report["note"])
++++                    self.assertNotIn("0 cm", report["note"])
++++
++++    def test_a_faster_circle_in_the_air_does_not_establish_support(self):
++++        import motion_findings
++++        angle = np.linspace(0., 2*np.pi, 31)
++++        for speed in (.54, .56):
++++            with self.subTest(speed=speed):
++++                radius = speed/(2*feet.FPS*np.sin(np.pi/30))
++++                left = np.stack([radius*np.cos(angle), np.full(31, .12), .15+radius*np.sin(angle)], axis=1)
++++                r, p, sk = person(31, 77, left=left)
++++                self.assertFalse(feet.steps(feet.Legs(r, p, sk), 0))
++++                _, report = feet.finish(pose_tracks(r, p, sk, 30), sk)
++++                self.assertEqual(report["beyondDegrees"], 0.)
++++                self.assertIsNone(report["slideMetres"])
++++                self.assertEqual([row["code"] for row in motion_findings.feet(dict(feet=report), {})], ["feet_uncertain"])
++++
++++    def test_height_jitter_on_a_step_does_not_hide_drift_as_zero(self):
++++        up = np.array([0., .18, 0.])
++++        for pad in (0, 15):
++++            with self.subTest(pad=pad):
++++                n = 60+2*pad
++++                left = up+ramp(n, pad+5, pad+55, [.03, 0., 0.])
++++                left[pad:pad+60, 1] += .003*np.sin(np.arange(60)*np.pi/5)
++++                r, p, sk = person(n, 77, root=up, left=left, right=up)
++++                _, report = feet.finish(pose_tracks(r, p, sk, 30), sk)
++++                for field in ("slideBeforeMetres", "slideMetres", "wholeFootMetres"):
++++                    self.assertIsNone(report[field])
++++
++++    def test_ascent_does_not_hide_a_wavering_foot_on_a_step(self):
++++        import motion_findings
++++        for jitter, distance, code in ((.003, None, "feet_uncertain"), (0., .24, "feet_slide")):
++++            with self.subTest(jitter=jitter):
++++                r, p, sk = stair_edit(jitter)
++++                data, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(25, 86))
++++                toe = data["posed_joints"][25:86, sk.bone_order_names.index("LeftToeBase")]
++++                self.assertAlmostEqual(np.linalg.norm(np.diff(toe[:, [0, 2]], axis=0), axis=1).sum(), .24, 4)
++++                for field in ("slideBeforeMetres", "slideMetres", "wholeFootMetres"):
++++                    self.assertEqual(report[field], distance)
++++                self.assertEqual([row["code"] for row in motion_findings.feet(dict(feet=report), {})], [code])
++++
++++    def test_a_fast_glide_after_an_ascent_stays_on_the_confirmed_step(self):
++++        r, p, sk = stair_edit(0., frames=5)
++++        _, report = feet.finish(pose_tracks(r, p, sk, 30), sk, "model", window=(25, 86))
++++        self.assertEqual(report["slideMetres"], .24)
++++
++++    def test_only_the_wavering_end_of_an_ascent_is_uncertain(self):
++++        r, p, sk = stair_edit(.003)
++++        end = 20+feet.HIGH["frames"]
++++        data = pose_tracks(r[:end], p[:end], sk, 30)
++++        _, early = feet.finish(data, sk, "model", window=(0, 19))
++++        _, late = feet.finish(data, sk, "model", window=(20, end))
++++        self.assertIsNotNone(early["slideMetres"])
++++        self.assertIsNone(late["slideMetres"])
++++
+++     def test_a_foot_that_stands_does_not_slide(self):
+++         for joints in (30, 77):
+++             told = feet.measure(*person(joints=joints))
+++             self.assertAlmostEqual(told["slideMetres"], 0., 6)
+++             self.assertAlmostEqual(told["wholeFootMetres"], 0., 6)
+++             self.assertEqual(told["beyondDegrees"], 0.)
+++ 
+++     def test_the_way_of_a_dragged_foot_is_told_in_metres(self):
+++@@ -149,16 +314,103 @@ class Measures(unittest.TestCase):
+++ 
+++ 
+++ def drift(n, a, b, way):
+++     """A foot that ought to stand and creeps from frame a to frame b."""
+++     return ramp(n, a, b, way)
+++ 
+++ 
+++ class Hold(unittest.TestCase):
++++    def test_a_brief_pivot_in_a_long_stand_keeps_its_heading(self):
++++        yaw = np.interp(np.arange(300), [130, 136, 142], [0., 24., 0.])
++++        r, p, sk = person(300, 77, yaw=yaw)
++++        toe = places(r, p, sk, "LeftToeBase")
++++        r, p, sk = person(300, 77, yaw=yaw, left=toe[0]-toe)
++++        q, root, _ = feet.hold(r, p, sk)
++++        self.assertLess(np.abs(places(q, root, sk, "LeftFoot")-places(r, p, sk, "LeftFoot")).max(), .001)
++++
++++    def test_a_kick_ends_where_the_model_put_it_in_either_direction(self):
++++        way = ramp(90, 0, 35, [.06, 0., 0.])+ramp(90, 35, 89, [0., .4, .45])
++++        for path, endpoint in ((way, -1), (way[::-1], 0)):
++++            r, p, sk = person(90, left=path)
++++            q, root, _ = feet.hold(r, p, sk)
++++            self.same(r, q, endpoint)
++++            self.same(p, root, endpoint)
++++
++++    def test_protected_stands_outside_the_edit_do_not_count(self):
++++        way = ramp(90, 10, 18, [0., .25, .10])+ramp(90, 18, 89, [0., .1, .35])
++++        r, p, sk = person(90, root=way, left=way, right=way)
++++        pins = [*range(20), *range(51, 90)]
++++        _, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(19, 52), still=pins, still_feet=(pins, pins))
++++        self.assertEqual((report["stands"], report["givenBack"]), (0, 0))
++++        self.assertNotIn("are held", report["note"])
++++
++++    def test_a_slow_rise_across_floor_height_keeps_its_speed(self):
++++        way = ramp(90, 0, 89, [0., .04, .145])
++++        r, p, sk = person(90, 77, root=way, left=way, right=way)
++++        held, _ = feet.finish(pose_tracks(r, p, sk, 30), sk)
++++        before = pose_tracks(r, p, sk, 30)["posed_joints"]
++++        indices = [k for k, name in enumerate(sk.bone_order_names) if name.endswith(("Leg", "Shin", "Foot", "ToeBase", "ToeEnd"))]
++++        for order in (1, 2):
++++            a, b = (np.linalg.norm(np.diff(v[:, indices], order, axis=0), axis=-1) for v in (before, held["posed_joints"]))
++++            self.assertLessEqual((b-a).max(), .005)
++++
++++    def test_a_pinned_leg_keeps_its_stored_channels_when_the_other_leg_changes(self):
++++        r, p, sk = person(60, 77, right=ramp(60, 5, 55, [.03, 0., 0.]))
++++        data = pose_tracks(r, p, sk, 30)
++++        ankle = sk.bone_order_names.index("LeftFoot")
++++        keys = ("posed_joints", "global_rot_mats", "posed_joints_norootpos")
++++        data["posed_joints_norootpos"] = data["posed_joints"]-p[:, None]
++++        for key in keys:
++++            data[key][15, ankle] = np.nextafter(data[key][15, ankle], 1.)
++++        held, report = feet.finish(data, sk, still_feet=([15], ()))
++++        self.assertLess(report["slideMetres"], .001)
++++        for key in keys:
++++            self.same(data[key], held[key], (15, ankle))
++++
++++    def test_walk_keeps_its_gain_and_model_keeps_every_byte(self):
++++        for joints in (30, 77):
++++            for stride, slip in ((.32, .02), (.48, .03)):
++++                with self.subTest(joints=joints, stride=stride):
++++                    r, p, sk = walking(stride=stride, slip=slip, joints=joints)
++++                    data = {k: v.astype("f4") for k, v in pose_tracks(r, p, sk, 30).items()}
++++                    original = {k: v.tobytes() for k, v in data.items()}
++++                    model, before = feet.finish(data, sk, "model")
++++                    held, after = feet.finish(data, sk)
++++                    self.assertAlmostEqual(before["slideMetres"], 10*slip, 3)
++++                    self.assertLess(after["slideMetres"], .10)
++++                    self.assertEqual({k: v.tobytes() for k, v in model.items()}, original)
++++                    was, now = (np.array(feet.Legs(row["local_rot_mats"], row["root_positions"], sk).places) for row in (model, held))
++++                    self.assertLessEqual(np.linalg.norm(now-was, axis=-1).max(), .03)
++++                    for order in (1, 2):
++++                        a, b = (np.linalg.norm(np.diff(track, order, axis=2), axis=-1) for track in (was, now))
++++                        self.assertLessEqual((b-a).max(), .005)
++++
++++    def test_no_joint_speeds_up_or_snaps_at_a_pin(self):
++++        for joints in (30, 77):
++++            r, p, sk = person(joints=joints, yaw=np.interp(np.arange(60), [54, 58], [0., 24.]),
++++                              right=drift(60, 5, 55, [0., 0., .03]))
++++            q, root, _ = feet.hold(r, p, sk, still_feet=([58, 59], ()))
++++            was, now = (np.array(feet.Legs(m, x, sk).places) for m, x in ((r, p), (q, root)))
++++            for order in (1, 2):
++++                with self.subTest(joints=joints, order=order):
++++                    a, b = (np.linalg.norm(np.diff(track, order, axis=2), axis=-1) for track in (was, now))
++++                    self.assertLessEqual((b-a).max(), .005)
++++            self.assertLess(np.ptp(now[1, 3, :, 2]), .001)
++++
++++    def test_real_correction_including_a_heel_lift_is_bounded(self):
++++        low = np.interp(np.arange(60), [10, 25, 35, 50], [0., 1., 1., 0.])[:, None]*[0., -.33, .1155]
++++        r, p, sk = person(root=low)
++++        q, root, told = feet.hold(r, p, sk)
++++        was, now = (np.array(feet.Legs(m, x, sk).places) for m, x in ((r, p), (q, root)))
++++        self.assertLessEqual(np.linalg.norm(now-was, axis=-1).max(), .03)
++++        self.assertGreater(told["heelDegrees"], 0.)
++++        self.assertLess(feet.measure(q, root, sk)["beyondDegrees"], feet.measure(r, p, sk)["beyondDegrees"])
++++        self.assertLess(np.abs(now[:, 3]-was[:, 3]).max(), .001)
++++
+++     def same(self, one, other, where=slice(None)):
+++         self.assertEqual(one[where].tobytes(), other[where].tobytes())
+++ 
+++     def test_a_foot_that_creeps_stays_where_it_stands(self):
+++         for joints in (30, 77):
+++             r, p, sk = person(joints=joints, left=drift(60, 5, 55, [.01, 0., .03]))
+++             q, root, told = feet.hold(r, p, sk)
+++             before, after = feet.measure(r, p, sk), feet.measure(q, root, sk)
+++@@ -338,17 +590,17 @@ class Hold(unittest.TestCase):
+++                     legs = feet.Legs(r, p, sk)
+++                     return np.linalg.norm(legs.ankle(0)-legs.places[0][0], axis=1)/sum(np.linalg.norm(legs.bones[0][k]) for k in (1, 2))
+++                 before, after = reach(r, p), reach(q, root)
+++                 self.assertGreater(before.max(), .97)
+++                 self.assertLess((after-np.maximum(before, rules.generated("hold.reach"))).max(), 5e-5)
+++ 
+++     def test_the_heel_comes_up_before_the_ankle_goes_too_far(self):
+++         low = np.zeros((60, 3))
+++-        low[:, 1] = -.33*np.interp(np.arange(60), [10, 25, 35, 50], [0., 1., 1., 0.])       # Down on flat feet with the knees far in front.
++++        low[:, 1] = -.14*np.interp(np.arange(60), [10, 25, 35, 50], [0., 1., 1., 0.])       # A squat whose full heel lift fits within 3 cm.
+++         low[:, 2] = -.35*low[:, 1]
+++         r, p, sk = person(root=low)
+++         before = feet.measure(r, p, sk)
+++         self.assertGreater(before["beyondDegrees"], 4.)
+++         q, root, told = feet.hold(r, p, sk)
+++         self.assertEqual(feet.measure(q, root, sk)["beyondDegrees"], 0.)
+++         self.assertGreater(told["heelDegrees"], 3.)
+++         for name in ("LeftToeBase", "RightToeBase"):
+++@@ -400,16 +652,26 @@ class Hold(unittest.TestCase):
+++             self.assertEqual((q.shape, root.shape), (r.shape, p.shape))
+++             self.assertTrue(np.isfinite(q).all() and np.isfinite(root).all())
+++ 
+++ 
+++ class Pick(unittest.TestCase):
+++     def row(self, slide=.05, beyond=0., legs=.2, **more):
+++         return dict(slideMetres=slide, beyondDegrees=beyond, legsMetres=legs, **more)
+++ 
++++    def test_an_uncertain_take_keeps_the_better_measured_take_in_contention(self):
++++        rows = [self.row(.2402), self.row(0.), self.row(None, 1.01)]
++++        self.assertEqual(feet.pick(rows, 0.), 1)
++++        self.assertEqual(feet.pick([self.row(.24), self.row(.12), self.row(None, 1.)], 0.), 1)
++++
++++    def test_missing_slide_does_not_outweigh_a_missed_target(self):
++++        self.assertEqual(feet.pick([self.row(None), self.row(.01, missesMetres=.3)], .08), 0)
++++        self.assertEqual(feet.pick([self.row(None), self.row(.01)], .08), 1)
++++        self.assertEqual(feet.pick([self.row(.20), self.row(.01, missesMetres=.05)], None), 0)
++++
+++     def test_the_least_of_centimetres_and_degrees_is_taken(self):
+++         self.assertEqual(feet.pick([self.row(.30), self.row(.12), self.row(.20)], .08), 1)
+++         self.assertEqual(feet.pick([self.row(.12, 9.), self.row(.18)], .08), 1)            # 4 cm and 9 degrees against 10 cm.
+++         # What the clip slid as well earns nothing, and what is equal stays the first.
+++         self.assertEqual(feet.pick([self.row(.07), self.row(.01), self.row(.03)], .08), 0)
+++ 
+++     def test_legs_that_go_through_each_other_are_taken_only_if_all_do(self):
+++         self.assertEqual(feet.pick([self.row(.01, legs=.03), self.row(.40)], .08), 1)
+++diff --git a/kimodo/test_motion_feet_jobs.py b/kimodo/test_motion_feet_jobs.py
+++index defd7e8..7948b8b 100644
+++--- a/kimodo/test_motion_feet_jobs.py
++++++ b/kimodo/test_motion_feet_jobs.py
+++@@ -178,46 +178,63 @@ class FeetInJobs(Studio):
+++         r, p, sk = self.drawn(60, 0, 1)
+++         self.assertEqual(engine.kept_still([], dict(scene=[dict(joint="left-hand", mode="contact", startFrame=10, endFrame=12, position=[0, 1, 0]),
+++                                                            dict(joint="right-foot", mode="contact", startFrame=30, endFrame=31, position=[0, 0, 0]),
+++                                                            dict(joint="left-foot", mode="avoid", boxMin=[0, 0, 0], boxMax=[1, 1, 1])]), 60),
+++                          ([10, 11, 30], ([], [30])))
+++         tracks = [dict(type="fullbody", frame_indices=[0, 59]), dict(type="end-effector", frame_indices=[7], joint_names=["LeftFoot", "Hips"]), dict(type="root2d", frame_indices=[20])]
+++         self.assertEqual(engine.kept_still(tracks, {}, 60), ([0, 7, 59], ([0, 7, 59], [0, 59])))
+++ 
++++    def test_a_prompt_batch_keeps_contacts_in_every_clip(self):
++++        r, p, sk = self.drawn(60, 0, 1)
++++        ankle = feet.Legs(r, p, sk).ankle(0)[10]
++++        scene = [dict(joint="left-foot", mode="contact", startFrame=10, endFrame=11, position=ankle.tolist(), toleranceMetres=.01)]
++++        done = self.run_job(segments=WALK*2, promptBatch={}, scene=scene)
++++        self.assertEqual(done["state"], "done", done.get("error"))
++++        for k in (1, 2):
++++            actual = self.motion(done, k)["posed_joints"][10, sk.bone_order_names.index("LeftFoot")]
++++            np.testing.assert_allclose(actual, ankle, atol=1e-6)
++++
+++     def test_only_two_ways_and_only_where_feet_can_be_held(self):
+++         for wrong in (dict(feet="glued"), dict(feet="held", model="Kimodo-G1-RP-v1"), dict(feet="held", model="Kimodo-SMPLX-RP-v1")):
+++             with self.subTest(wrong), self.assertRaises((ValueError, ValidationError)):
+++                 plugin.call("kimodo_generate", dict(segments=WALK, **wrong))
+++         self.assertTrue(link.capabilities()["capabilities"]["heldFeet"])
+++ 
+++ 
+++ class Listed(Studio):
+++     """The list of what did not pass, which a page shows. It has to know every field of a report, or it says that it is not everything."""
+++ 
+++     def rows(self, status):
+++         import motion_findings
+++         link = motion_findings.beside(status)["rlink"]
+++         self.assertTrue(link["findingsInfo"]["complete"], link["findingsInfo"])
+++         return [row for row in link["findings"] if row["code"] != "not_verified"]
+++ 
++++    def test_uncertain_support_is_visible_in_the_receipt(self):
++++        self.drawn = lambda n, k, samples: person(n, 77, left=[0., .25, 0.])
++++        status = self.run_job(segments=WALK)
++++        row, = [row for row in self.rows(status) if row["code"] == "feet_uncertain"]
++++        self.assertIn("not sure", row["text"])
++++
+++     def test_a_good_motion_has_nothing_in_the_list_and_a_bad_one_has_its_feet(self):
+++         self.assertEqual(self.rows(self.run_job(segments=WALK)), [])
+++         self.creep = (.29,)                                                # Too far to be a stand, so nothing holds it.
+++         row, = self.rows(self.run_job(segments=WALK))
+++         self.assertEqual((row["code"], row["limit"], row["unit"], row["fix"]), ("feet_slide", .2, "m", "Take another seed."))
+++         self.assertAlmostEqual(row["value"], .27, delta=.02)
+++         self.assertEqual(row["text"], "The feet slide 27 cm over the ground in 2 s. The limit is 20 cm in 4.5 s.")
+++         # Whoever writes model wants the feet as they are, for skates or a moonwalk.
+++         self.assertEqual(self.rows(self.run_job(segments=WALK, feet="model")), [])
+++ 
+++     def test_a_long_clip_may_slide_as_much_for_its_length(self):
+++         self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .29]))
+++         self.assertEqual(self.rows(self.run_job(segments=[dict(WALK[0], seconds=10)])), [])
+++-        self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .5]), right=ramp(n, 5, n-5, [0., 0., .5]))
++++        # Keep both feet within reach of the floor while their combined slide exceeds the limit.
++++        self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .25]), right=ramp(n, 5, n-5, [0., 0., .25]))
+++         row, = self.rows(self.run_job(segments=[dict(WALK[0], seconds=10)]))
+++         self.assertAlmostEqual(row["limit"], .2*10/4.5, 3)
+++         self.assertRegex(row["text"], r"^The feet slide \d\d cm over the ground in 10 s. The limit is 20 cm in 4.5 s.$")
+++ 
+++     def test_feet_on_steps_are_held_and_told(self):
+++         self.drawn = lambda n, k, samples: on_steps(n)
+++         stairs = [dict(WALK[0], seconds=3)]
+++         done, plain = self.run_job(segments=stairs), self.run_job(segments=stairs, feet="model")
+++diff --git a/kimodo/test_motion_prompt_batch.py b/kimodo/test_motion_prompt_batch.py
+++index f21fc24..4b31484 100644
+++--- a/kimodo/test_motion_prompt_batch.py
++++++ b/kimodo/test_motion_prompt_batch.py
+++@@ -285,17 +285,17 @@ class PromptBatchTests(unittest.TestCase):
+++                 held_at_release.append(refs[-1]() is not None)
+++             return original_release(ticket)
+++ 
+++         def load_model(*args, **kwargs):
+++             instance = Model()
+++             refs.append(weakref.ref(instance))
+++             return instance
+++ 
+++-        def render(args, progress, device, model):
++++        def render(args, progress, device, model, *, contact_args=None):
+++             self.assertEqual(device, "cuda")
+++             self.assertIs(model, refs[-1]())
+++             self.assertEqual(compute.snapshot()["owner"], "motion")
+++             with self.assertRaises(TimeoutError):
+++                 compute.Lease("asr").acquire(0)
+++             files = list((self.home / "queue").glob("*.gpu"))
+++             self.assertEqual(len(files), 1)
+++             self.assertNotIn("private", files[0].name)
+++diff --git a/kimodo/test_motion_repose.py b/kimodo/test_motion_repose.py
+++index d0012d5..bbc4966 100644
+++--- a/kimodo/test_motion_repose.py
++++++ b/kimodo/test_motion_repose.py
+++@@ -7,26 +7,33 @@ from jsonschema import ValidationError
+++ import numpy as np
+++ from scipy.spatial.transform import Rotation
+++ 
+++ from compose import mix, skeleton
+++ import motion_feet as feet
+++ import motion_hyperlink as link
+++ import motion_repose as repose
+++ import plugin
+++-from test_motion_feet import on_steps, person, ramp, turned
++++from test_motion_feet import on_steps, person, ramp, stair_edit, turned
+++ from test_motion_feet_jobs import Studio
+++ 
+++ 
+++ def at(r, p, sk):
+++     import torch
+++     return sk.fk(torch.as_tensor(np.asarray(r, float)), torch.as_tensor(np.asarray(p, float)))[1].numpy()
+++ 
+++ 
+++ class Bend(unittest.TestCase):
++++    def test_a_target_at_the_base_of_a_limb_stays_finite(self):
++++        pose = repose.Pose(self.r[0], self.p[0], self.sk)
++++        for joint, start in (("left-hand", "LeftArm"), ("right-foot", "RightLeg")):
++++            with self.subTest(joint=joint), np.errstate(invalid="raise", divide="raise"):
++++                r, p, off, _ = repose.bend(self.r[0], self.p[0], self.sk, joint, pose.of(start), [False, False])
++++                self.assertTrue(np.isfinite(r).all() and np.isfinite(p).all() and np.isfinite(off))
++++
+++     def setUp(self):
+++         self.r, self.p, self.sk = person(1)
+++         self.names = self.sk.bone_order_names
+++         self.here = dict(zip(self.names, at(self.r, self.p, self.sk)[0]))
+++ 
+++     def bent(self, joint, way, standing=(True, True), also=None):
+++         name = dict(pelvis="Hips").get(joint, joint.title().replace("-", ""))
+++         r, p, off, lift = repose.bend(self.r[0], self.p[0], self.sk, joint, self.here[name]+way, standing, also)
+++@@ -78,16 +85,175 @@ class Bend(unittest.TestCase):
+++     def test_what_no_arm_reaches_is_told_as_a_distance(self):
+++         there, off, _, _ = self.bent("left-hand", [0., 1.6, 1.5])
+++         self.assertGreater(off, .2)
+++         self.assertTrue(all(np.isfinite(value).all() for value in there.values()))
+++         np.testing.assert_allclose(there["LeftToeBase"], self.here["LeftToeBase"], atol=1e-3)
+++ 
+++ 
+++ class Questions(unittest.TestCase):
++++    def test_a_step_for_balance_releases_the_pelvis_target_immediately(self):
++++        edit = self.edit(way=(.4, 0., 0.))
++++        self.assertFalse(edit.told)
++++        self.assertIn("weight", edit.why)
++++        tracks, origin, _ = edit.tracks(edit.told)
++++        np.testing.assert_allclose(tracks[-1]["root_positions"][0]+origin, edit.request["position"], atol=1e-6)
++++        self.assertAlmostEqual(edit.pose(edit.told)[0][2], 0.)
++++
++++    def test_free_feet_do_not_pull_a_pelvis_target_down(self):
++++        r, p, sk = person(90, 77, hips=75.)
++++        p += [3., 0., -2.]
++++        request = dict(joint="pelvis", frame=45, position=[3., 1.10, -2.])
++++        for held in (False, True):
++++            edit = repose.Edit(dict(local_rot_mats=r, root_positions=p), request, held)
++++            tracks, origin, _ = edit.tracks(False)
++++            np.testing.assert_allclose(tracks[-1]["root_positions"][0]+origin, request["position"], atol=1e-6)
++++
++++    def test_the_two_samples_at_each_loop_end_stay_intact(self):
++++        from motion_quality import cycle_evidence, pose_tracks
++++        r, p, sk = person(90)
++++        data = pose_tracks(r, p, sk, 30)
++++        data["foot_contacts"][:] = 0
++++        for frame, neighbour in ((15, 1), (74, -2)):
++++            edit = repose.Edit(data, dict(joint="pelvis", frame=frame, position=[0., .9, 0.]))
++++            q, root = r.copy(), p.copy()
++++            root[neighbour, 0] += .01
++++            q[neighbour, sk.bone_order_names.index("LeftArm")] = turned(4.) @ q[neighbour, sk.bone_order_names.index("LeftArm")]
++++            result = edit.joined(data, dict(local_rot_mats=q, root_positions=root), np.zeros(3))
++++            self.assertEqual(cycle_evidence(result, sk, 30, "inPlace"), cycle_evidence(data, sk, 30, "inPlace"))
++++            for key in data:
++++                edge = [0, 1, -2, -1]
++++                self.assertEqual(data[key][edge].tobytes(), result[key][edge].tobytes(), key)
++++
++++    def test_an_edit_cannot_report_zero_for_an_uncertain_foot(self):
++++        edit = self.edit(way=(0., 0., 0.), left=[0., .25, 0.])
++++        r, p, _ = person(135, 77, left=[0., .25, 0.])
++++        row = edit.judge(dict(local_rot_mats=r, root_positions=p))
++++        self.assertIsNone(row["slideMetres"])
++++        self.assertIn("not sure", feet.chosen([row], 0))
++++        self.assertFalse(edit.bad(row))
++++        self.assertEqual(feet.pick([row], edit.own[0]), 0)
++++        note = repose._say(dict(frame=60, joint="pelvis", offMetres=0., feetTold=False, feetFree=edit.why, slideOfTheClipMetres=edit.own[0]), row)
++++        self.assertIn("not sure", note)
++++
++++    def after_landing(self, distances, *, both=False, pinned=False):
++++        """Support is uncertain before the landing. All added travel is on the floor."""
++++        from motion_quality import pose_tracks
++++        frames = np.arange(90)
++++        left = ramp(90, 27, 39, [0., -.12, 0.])+[0., .12, 0.]
++++        r, p, sk = person(90, 77, left=left)
++++        original = pose_tracks(r, p, sk, 30)
++++        request = dict(source="clip.npz", frame=55, joint="pelvis", position=[0., .97, 0.])
++++        ankle = original["posed_joints"][55, sk.bone_order_names.index("LeftFoot")]
++++        earlier = [dict(frame=55, joint="left-foot", position=ankle.tolist())] if pinned else []
++++        root = np.interp(frames, [35, 55, 75], [0., -.03, 0.])[:, None]*[0., 1., 0.]
++++        path = np.interp(frames, [55, 66, 77] if pinned else [42, 55, 68], [0., 1., 0.])[:, None]*[1., 0., 0.]
++++        draws = iter(distances)
++++
++++        def model(texts, lengths, *, num_samples, **kwargs):
++++            samples = []
++++            for _ in range(num_samples):
++++                way = path*next(draws)
++++                samples.append(person(90, 77, root=root, left=left+way, right=-way if both else 0.))
++++            return dict(local_rot_mats=np.stack([r for r, _, _ in samples]), root_positions=np.stack([p for _, p, _ in samples]))
++++        model.skeleton = skeleton(30)
++++        with patch.object(plugin, "source"), patch("engine.arrays", return_value=original), patch.object(repose, "edits_of", return_value=earlier):
++++            result = repose.generate(dict(edit=request, segments=[dict(text="Stand still.", seconds=3)]), lambda _: None, "cpu", model)
++++        self.assertIsNone(result["edit"]["slideOfTheClipMetres"])
++++        self.assertTrue(result["edit"]["arrived"])
++++        toes = result["batch"][0]["posed_joints"][40:, [sk.bone_order_names.index(side+"ToeBase") for side in feet.SIDES]]
++++        return result, np.linalg.norm(np.diff(toes[:, :, [0, 2]], axis=0), axis=2).sum()
++++
++++    def test_both_feet_count_toward_the_retry_after_landing(self):
++++        result, travel = self.after_landing([.07, 0., 0.], both=True)
++++        self.assertAlmostEqual(travel, 0., 4)
++++        self.assertEqual(result["choice"]["used"], 2)
++++        self.assertIn("16 cm", result["choice"]["rows"][0]["flaw"])
++++
++++    def test_a_foot_pinned_by_an_earlier_edit_can_still_drag_afterwards(self):
++++        result, travel = self.after_landing([.12, 0., 0.], pinned=True)
++++        self.assertLess(result["edit"]["earlier"][0]["offMetres"], 1e-6)
++++        self.assertAlmostEqual(travel, 0., 4)
++++        self.assertEqual(result["choice"]["used"], 2)
++++        self.assertIn("24 cm", result["choice"]["rows"][0]["flaw"])
++++
++++    def test_least_added_planted_travel_wins_when_all_retries_fail(self):
++++        result, travel = self.after_landing([.18, .12, .09])
++++        self.assertAlmostEqual(travel, .18, 4)
++++        self.assertEqual(result["choice"]["used"], 3)
++++        rows = result["choice"]["rows"]
++++        self.assertTrue(all(row["slideMetres"] is None and not row["fit"] for row in rows))
++++        self.assertEqual([row["addedPlantedMetres"] for row in rows], [.36, .24, .18])
++++
++++    def test_an_edit_that_drags_a_foot_after_an_ascent_is_retried(self):
++++        from motion_quality import pose_tracks
++++        for source, jitter, distance in ((.003, .003, None), (.003, 0., .24), (0., 0., .24)):
++++            with self.subTest(source=source, jitter=jitter):
++++                r, p, sk = stair_edit(source, travel=0., drop=0.)
++++                original = pose_tracks(r, p, sk, 30)
++++                edit = repose.Edit(original, dict(frame=55, joint="pelvis", position=(p[55]-[0., .03, 0.]).tolist()))
++++                r, p, sk = stair_edit(jitter, travel=.05)
++++                self.assertFalse(edit.bad(edit.judge(pose_tracks(r, p, sk, 30))))
++++                r, p, sk = stair_edit(jitter)
++++                still, pins = edit.still()
++++                data, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(25, 86), still=still, still_feet=pins)
++++                for receipt in (report, None):
++++                    row = edit.judge(data, receipt, edit.told)
++++                    self.assertTrue(edit.bad(row))
++++                    self.assertEqual(row["slideMetres"], distance)
++++                    if source:
++++                        self.assertIn("24 cm", row["flaw"])
++++
++++    def test_a_wavering_right_foot_cannot_hide_added_drag_on_the_left(self):
++++        from motion_quality import pose_tracks
++++        for source, candidate in ((90, 90), (32, 90), (77, 32)):
++++            with self.subTest(source=source, candidate=candidate):
++++                r, p, sk = stair_edit(0., travel=0., drop=0., right_until=source)
++++                original = pose_tracks(r, p, sk, 30)
++++                edit = repose.Edit(original, dict(frame=55, joint="pelvis", position=(p[55]-[0., .03, 0.]).tolist()))
++++                r, p, sk = stair_edit(0., right_until=candidate)
++++                joined = edit.joined(original, dict(local_rot_mats=r, root_positions=p), np.zeros(3))
++++                still, pins = edit.still()
++++                data, report = feet.finish(joined, sk, window=(edit.first-1, edit.end+1), still=still, still_feet=pins)
++++                row = edit.judge(data, report, edit.told)
++++                self.assertEqual(edit.own[0] is None, source > 32)
++++                self.assertEqual(row["slideMetres"], None if candidate > 32 else .24)
++++                self.assertLess(row["offMetres"], .001)
++++                self.assertTrue(edit.bad(row))
++++                self.assertIn("left foot", row["flaw"])
++++                self.assertIn("24 cm", row["flaw"])
++++
++++    def test_a_wavering_right_foot_does_not_make_existing_or_requested_travel_a_flaw(self):
++++        from motion_quality import pose_tracks
++++        r, p, sk = stair_edit(0., right_until=90)
++++        data = pose_tracks(r, p, sk, 30)
++++        for joint, travel in (("pelvis", .12), ("left-foot", 0.)):
++++            with self.subTest(joint=joint):
++++                goal = data["posed_joints"][55, sk.bone_order_names.index(repose.bone(joint))]
++++                r, p, sk = stair_edit(0., travel=travel, drop=0., right_until=90)
++++                edit = repose.Edit(pose_tracks(r, p, sk, 30), dict(frame=55, joint=joint, position=goal.tolist()))
++++                self.assertFalse(edit.bad(edit.judge(data)))
++++
++++    def test_a_requested_foot_move_on_a_wavering_step_does_not_trigger_a_retry(self):
++++        from motion_quality import pose_tracks
++++        r, p, sk = stair_edit(.003, travel=0., drop=0.)
++++        original = pose_tracks(r, p, sk, 30)
++++        r, p, sk = stair_edit(.003, drop=0.)
++++        data = pose_tracks(r, p, sk, 30)
++++        goal = data["posed_joints"][55, sk.bone_order_names.index("LeftFoot")]
++++        edit = repose.Edit(original, dict(frame=55, joint="left-foot", position=goal.tolist()))
++++        self.assertFalse(edit.bad(edit.judge(data)))
++++
++++    def test_a_glide_is_not_pinned_in_an_edit(self):
++++        way = ramp(135, 0, 134, [0., 0., .6])
++++        edit = self.edit(left=way, right=way, root=way)
++++        self.assertEqual(feet.hold(edit.r, edit.p, edit.sk)[2]["stands"], 0)
++++        self.assertEqual(edit.stand, [False, False])
++++        self.assertFalse(edit.told)
++++
+++     def edit(self, joint="pelvis", way=(0., -.1, 0.), n=135, frame=60, **body):
+++         r, p, sk = person(n, 77, **body)
+++         name = dict(pelvis="Hips").get(joint, joint.title().replace("-", ""))
+++         place = at(r, p, sk)[frame, sk.bone_order_names.index(name)]
+++         return repose.Edit(dict(local_rot_mats=r, root_positions=p), dict(frame=frame, joint=joint, position=(place+way).tolist()))
+++ 
+++     def test_the_model_is_told_the_feet_only_where_both_stand(self):
+++         self.assertTrue(self.edit().told)
+++@@ -219,16 +385,21 @@ class Jobs(Studio):
+++                 self.assertEqual(done["result"]["replaceRange"]["preservedFrames"], 135-59)
+++                 checks = {check["name"]: check["status"] for check in done["rlink"]["checks"]}
+++                 self.assertEqual((checks["outside_unchanged"], checks["effector_targets"]), ("passed", "passed"))
+++                 master = next(item for item in done["rlink"]["artifacts"] if item["role"] == "master")
+++                 self.assertEqual((master["edit"], master["fidelity"]), (row["edit"], "generated"))
+++                 self.assertIn(done["rlink"]["sources"][0], done["rlink"]["sourceHashes"])
+++                 meta = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")
+++                 self.assertEqual(meta["generationConfig"]["edit"]["frame"], 60)
++++                config = meta["generationConfig"]
++++                self.assertEqual(config["rootMargin"], self.asked[0]["root_margin"])
++++                self.assertEqual(config["heading"], self.asked[0]["first_heading_angle"])
++++                self.assertEqual(config["edit"]["contextStartFrame"], 0)
++++                np.testing.assert_allclose(config["edit"]["origin"], self.edit.tracks(False)[1])
+++                 self.assertNotIn("jobs/", str(meta["generationConfig"]))
+++ 
+++     def test_two_more_are_made_only_if_the_first_is_not_good(self):
+++         self.slip = (18., 12., 0.)
+++         with patch.object(feet, "hold", side_effect=lambda r, p, sk, **more: (np.array(r, float), np.array(p, float), dict(stands=0, movedMetres=0., loweredMetres=0., heelDegrees=0., givenBack=0))):
+++             old, done = self.ask()
+++         self.assertEqual([(call["samples"], len(call["constraints"])) for call in self.asked], [(1, 6), (2, 6)])
+++         row = done["result"]["candidates"][0]
+++@@ -294,16 +465,34 @@ class Jobs(Studio):
+++         kept, = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")["edits"]
+++         np.testing.assert_allclose(kept["position"], self.motion(done)["posed_joints"][60, skeleton(77).bone_order_names.index("Hips")], atol=1e-3)
+++         import motion_findings
+++         self.assertEqual([item["fix"] for item in motion_findings.beside(done)["rlink"]["findings"] if item["code"] == "target_missed"], [row["fix"]])
+++         self.share = 1.
+++         old, done = self.ask("right-hand", (0., 1.2, 1.))
+++         self.assertEqual(done["result"]["candidates"][0]["edit"]["fix"], "The body does not get there: ask for a nearer place, or move the pelvis first.")
+++ 
++++    def test_exactly_two_centimetres_keeps_the_target_without_a_retry(self):
++++        self.share = 0.
++++        _, done = self.ask(way=(0., -.02, 0.))
++++        row = done["result"]["candidates"][0]
++++        self.assertEqual([call["samples"] for call in self.asked], [1])
++++        self.assertTrue(row["edit"]["arrived"])
++++        kept, = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")["edits"]
++++        self.assertEqual(kept["position"], [0., .98, 0.])
++++
++++    def test_a_miss_just_over_two_centimetres_is_retried_and_saved(self):
++++        self.share = 0.
++++        _, done = self.ask(way=(0., -.02004, 0.))
++++        row = done["result"]["candidates"][0]
++++        self.assertFalse(row["edit"]["arrived"])
++++        self.assertEqual(row["choice"]["made"], 3)
++++        kept, = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")["edits"]
++++        np.testing.assert_allclose(kept["position"], [0., 1., 0.])
++++
+++     def test_the_length_that_a_refusal_names_is_taken(self):
+++         import re
+++         for count in range(31, 340):
+++             args = dict(edit=dict(frame=count//2), segments=[dict(text="A person stands.", seconds=.5)])
+++             with self.assertRaises(ValueError) as told:
+++                 repose.validate(args, count)
+++             args["segments"][0]["seconds"] = float(re.search(r"seconds ([\d.]+), ", str(told.exception))[1])
+++             repose.validate(args, count)
+++@@ -419,16 +608,20 @@ class Again(Studio):
+++         self.assertGreater(row["earlier"][0]["offMetres"], .3)
+++         self.assertRegex(row["note"], r"The right hand of frame 60, moved before, is now \d\d cm from its place\.")
+++         self.assertEqual({check["name"]: check["status"] for check in two["rlink"]["checks"]}["effector_targets"], "failed")
+++         listed = motion_findings.beside(two)["rlink"]
+++         self.assertTrue(listed["findingsInfo"]["complete"], listed["findingsInfo"])
+++         found = [item for item in listed["findings"] if item["code"] == "target_missed"]
+++         self.assertEqual([(item["status"], item["at"], item["args"]["part"]) for item in found], [("failed", 60, "right-hand")])
+++         self.assertTrue(found[0]["fix"])
++++        self.deaf = ()
++++        three, _ = self.change(two, "pelvis", (0., 0., 0.), 66)
++++        earlier = three["result"]["candidates"][0]["edit"]["earlier"]
++++        self.assertEqual([(old["joint"], old["stayed"]) for old in earlier], [("right-hand", True), ("left-hand", True)])
+++ 
+++     def test_the_same_joint_once_more_replaces_what_was_there(self):
+++         clip, _, _ = self.clip()
+++         one, _ = self.change(clip, "right-hand", (-.05, .35, .35))
+++         for frame in (60, 63):
+++             two, place = self.change(one, "right-hand", (0., -.1, 0.), frame)
+++             self.assertNotIn("earlier", two["result"]["candidates"][0]["edit"])
+++             self.assertLess(self.off(two, "right-hand", frame, place), .02)
++diff --git a/.astra/commits.txt b/.astra/commits.txt
++new file mode 100644
++index 0000000..c52b8b1
++--- /dev/null
+++++ b/.astra/commits.txt
++@@ -0,0 +1,81 @@
+++9876ddd fix(feet): retry combined planted drag and rank uncertain edits by confirmed travel
+++- Count added planted travel across both feet before retrying an edit.
+++- Check earlier pinned feet for unrequested travel elsewhere.
+++- Prefer less confirmed drag when failed edits otherwise tie.
+++- Measure sustained shallow glides despite small height oscillations.
+++- Keep uncertain slide totals null.
+++
+++Written by GPT-6.3 Astra; tests run outside of its sandbox.
+++
+++Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+++
+++872bca5 fix(feet): retry planted-foot drag when either slide measurement is unknown
+++- Detect added drag on each foot where both clips confirm contact.
+++- Check wavering stair contacts in either clip.
+++- Keep uncertain slide totals unknown.
+++- Preserve requested foot moves and existing travel.
+++- Cover all three reported regressions and source-only wavering.
+++
+++Written by GPT-6.3 Astra; tests run outside of its sandbox.
+++
+++Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+++
+++6cb33fd fix(feet): keep the long-clip slide test grounded
+++- Reduce the synthetic slide to 25 cm per foot so support stays measurable.
+++- Preserve the existing duration-scaled limit and warning assertions.
+++
+++Written by GPT-6.3 Astra; tests run outside of its sandbox.
+++
+++Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+++
+++174b7c6 fix(feet): detect raised-foot drift after ascent and retry affected edits
+++- Report uncertain support when height jitter follows an ascent.
+++- Keep measured sliding across glides between confirmed contacts.
+++- Retry edits that add excessive travel at the same raised height.
+++- Respect requested foot movements.
+++- Cover noisy landings, fast glides and edit retries with regression tests.
+++
+++Written by GPT-6.3 Astra; tests run outside of its sandbox.
+++
+++Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+++
+++2bdbf76 fix(feet): preserve measured take rankings and reliable pose targets
+++- Rank measured takes before comparing uncertain results.
+++- Accept the exact two-centimetre edit boundary consistently.
+++- Keep accepted targets without unnecessary retries.
+++- Require raised support before counting a fast glide.
+++- Report uncertain sliding when height jitter obscures contact.
+++- Recompute the target when balance releases both feet.
+++- Cover all five findings with regression tests.
+++
+++Written by GPT-6.3 Astra; tests run outside of its sandbox.
+++
+++Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+++
+++b7e67fd test(motion): match prompt batch renderer to contact arguments
+++- Accept the contact_args keyword in the GPU lease test renderer.
+++- Keep all lease, timeout and model release assertions unchanged.
+++
+++Written by GPT-6.3 Astra; tests run outside of its sandbox.
+++
+++Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+++
+++1d18134 fix(feet): bound joint motion and preserve contacts and earlier edits
+++- Check every leg joint against the original motion.
+++- Preserve short pivots and release airborne feet.
+++- Reject corrections that increase measured sliding.
+++- Protect requested contacts in every prompt batch.
+++- Keep missed edit targets at their delivered positions.
+++- Preserve loop velocities and pinned channel bytes.
+++- Record actual edit settings and uncertain support.
+++- Explain the correction limits in both languages.
+++
+++Written by GPT-6.3 Astra; tests run outside of its sandbox.
+++
+++Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+++
+++7e3f835 wip: fixfeet
+++Written by GPT-6.3 Astra; tests run outside of its sandbox.
+++
+++Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+++
++diff --git a/.astra/fix-quality.md b/.astra/fix-quality.md
++new file mode 100644
++index 0000000..12952e4
++--- /dev/null
+++++ b/.astra/fix-quality.md
++@@ -0,0 +1,67 @@
+++## Repair report
+++
+++**119 tests passed.** Changes are uncommitted in `E:\Claude\worktrees\m24\fixfeet`.
+++
+++**Review coverage is incomplete.** The named `quality.md` is outside the permitted worktree. I found no local copy and did not open the external file. I repaired the findings reproducible from your instructions and the source. I cannot certify coverage of additional findings in that report.
+++
+++### Findings
+++
+++All paths below are relative to `kimodo/`.
+++
+++| Finding | Status | Red before → green after | Implementation and regression test |
+++|---|---|---|---|
+++| Added speed and suddenness near pinned frames | Repaired | 13.85 mm added travel and second difference → 4.50 mm each | `motion_feet.py:413,550–609`, `_held`, `_excess`, `hold`. `test_motion_feet.py:247` |
+++| Actual correction exceeds 3 cm | Repaired | Deep squat moved ankle 92.76 mm → 27.46 mm | Same functions. `test_motion_feet.py:259,456` |
+++| Raised feet mistaken for planted feet | Repaired | A single raised foot counted as a second stand → one stand, unchanged raised foot. Two unsupported raised feet reported 6 cm → unknown | `motion_feet.py:76–104,404–435`. `test_motion_feet.py:92,129` |
+++| Slow jump apex mistaken for a step | Repaired | Frame 30 classified as standing → excluded | `motion_feet.py:76–104`, `_support`. `test_motion_feet.py:86` |
+++| Sliding measured differently by surface | Repaired | 3 cm missed on 16–18 mm ledges, 4 cm fast jump incorrectly counted on stairs, 12 cm glide missed → consistent results at all five tested heights | `motion_feet.py:109–145`, `_ruler`, `sliding`. `test_motion_feet.py:100` |
+++| Correction changes its own measurement intervals | Repaired | 33 mm becoming 34 mm reported as zero → 34 mm reported | `motion_feet.py:618–650`, `finish`. `test_motion_feet.py:110` |
+++| Holding and editing disagree about gliding | Repaired | Holding found zero stands while editing pinned both feet → neither pins them | `motion_feet.py:404–435`, `footing`, `_held`. `test_motion_repose.py:97` |
+++| Uncertain support reported as zero | Repaired | Edit reported 0 cm → `null` and “not sure”. Job receipt includes `feet_uncertain` | `motion_feet.py:134,198,218–244,655`, `motion_repose.py:371–409,448–510`, `motion_findings.py:619–622`. `test_motion_repose.py:86`, `test_motion_feet_jobs.py:202` |
+++| Single-frame measurement crashes | Repaired | `IndexError` → zero stands and unknown slide | `motion_feet.py:68–74`. `test_motion_feet.py:122` |
+++| Additional findings in external review | Left unverified | Report unavailable within permitted scope | No claim of repair or refutation |
+++
+++### Limits and compatibility
+++
+++The new generated rules are version 2 in `motion_rules.json:177–190`.
+++
+++- Each hip, knee, ankle and toe is checked against its own original world position at every frame.
+++- The correction is capped at **30 mm**.
+++- The permitted increase in first and second displacement differences is **5 mm**, equivalent to 0.15 m/s of speed or change in velocity at 30 fps.
+++- A failed check reduces the local correction and solves again, with rollback when necessary.
+++
+++The deep-squat test previously required full ankle relief despite a 92.76 mm correction. I retained that deep squat as a bounded-correction regression and used a shallower squat for the existing full-relief assertion. The deep squat now retains approximately 24.92° of excess bend.
+++
+++Request parsing and stored request formats are unchanged. `feet:"model"` retains the original motion channels byte-for-byte, covered by the additional walking regression at `test_motion_feet.py:229`. Held results and slide receipts can change where the previous behavior was incorrect.
+++
+++### Walking results
+++
+++| Synthetic motion | Before | After |
+++|---|---:|---:|
+++| 32 cm stride | 20.00 cm | 0.91 cm |
+++| 48 cm stride | 30.00 cm | 1.37 cm |
+++| Two steps | 10.05 cm | 0.38 cm |
+++
+++Both walking cases passed on SOMA30 and SOMA77. The measurements are synthetic. I did not run actual model inference.
+++
+++### Verification
+++
+++Ran the following files with `D:/RuyiLab/rm21/RuyiMotion/runtime/python.exe -B -X utf8`, CPU-only and offline.
+++
+++- `test_motion_feet.py`
+++- `test_motion_feet_jobs.py`
+++- `test_motion_repose.py`
+++- `test_motion_findings.py`
+++- `test_motion_rules.py`
+++
+++**Final combined run passed 119 tests in 28.202 seconds, exit code 0.** The suite intentionally simulates model failures, including CUDA out-of-memory exceptions. `git diff --check` passed.
+++
+++Windows denied access to a temporary directory created by Python. I used a process-only directory-permission workaround for the job tests. The initial directory `.feet-tmp/tmpawxtf8p_` remains inaccessible. Automatic review blocked the final cleanup command.
+++
+++### Changelog and remaining uncertainty
+++
+++Created bilingual `CHANGELOG.md:1–7` because no existing changelog was present in the worktree. It describes the movement limits, uncertain receipts, consistent measurement, deep-squat tradeoff and compatibility.
+++
+++Raised-support recognition remains heuristic. The new tests cover unsupported raised feet, jumps, glides, ordinary walks and stairs. Real motion coverage and any additional findings from `quality.md` remain unverified.
+++
+++No network, downloads, GPU inference, commits or pushes. I did not change the cast, base-clip joint or import implementations.
++\ No newline at end of file
++diff --git a/.astra/quality.md b/.astra/quality.md
++new file mode 100644
++index 0000000..d872fa2
++--- /dev/null
+++++ b/.astra/quality.md
++@@ -0,0 +1,305 @@
+++# Ruyi Motion 2.4 — independent review
+++
+++**I found six issues I would fix before publishing and seven additional issues worth fixing.** The most consequential are the foot pass introducing new jerks, a false zero-slide receipt, and earlier edits disappearing from subsequent requests.
+++
+++I changed no files. All measurements below use synthetic motions with the actual SOMA skeleton and the branch's own functions. No generator model was loaded.
+++
+++Reviewed `claude/m24-quality`, from merge base `6abc383` through `a39d39c`, covering 14 commits and 21 changed files.
+++
+++## Must fix
+++
+++### 1. A smoothly moving foot can acquire a 3.53 cm jump in one frame
+++
+++**Location** — `kimodo/motion_feet.py`, `steps()` lines 73–86, `footing()` lines 357–359, `_held()` lines 370–394.
+++
+++**Reproduce.** Start with a standing 77-joint character. Over 90 frames, translate the body smoothly forward by 14.5 cm and upward by 4 cm. Apply the default foot pass.
+++
+++| Measurement | Before | After |
+++|---|---:|---:|
+++| Largest forward toe movement in one frame | 1.63 mm | 35.30 mm |
+++| Largest forward toe speed | 0.049 m/s | 1.059 m/s |
+++
+++The code divides the movement into stands `[0,45)` and `[45,90)` when the toe crosses the floor-height threshold. Each stand gets a different anchor. The correction travels between those anchors in three frames.
+++
+++The original movement has constant velocity. The result has a visible hitch approximately 22 times faster.
+++
+++**Repair.** Merge adjacent low and elevated stands when there is no actual departure or landing between them. Check the resulting toe and ankle acceleration across each boundary and reduce or abandon the correction if it introduces a new peak.
+++
+++Introduced by `bb3e0bd`, which added elevated stands.
+++
+++### 2. A continuously rising foot is mistaken for six successive stairs
+++
+++**Location** — `kimodo/motion_feet.py`, `steps()` lines 73–86, `_held()` lines 370–394 and 459–469.
+++
+++**Reproduce.** Begin with the left foot 12 cm off the floor. Move it continuously forward by 30 cm and upward another 12 cm over 60 frames. Leave the right foot standing.
+++
+++The left foot never stops rising. The detector nevertheless produces six elevated stands of ten frames each.
+++
+++| Measurement | Result |
+++|---|---:|
+++| Total stands reported, including the right foot | 7 |
+++| Largest correction | 2.46 cm |
+++| Forward movement per frame before | 5.08 mm |
+++| Largest forward movement per frame after | 24.48 mm |
+++| Heel lift introduced | 3.95° |
+++
+++The cause is the expanding height-range test. Every time the rise reaches 2 cm, the detector starts another window and accepts the preceding part as a rest. A continuous movement becomes a succession of artificial landings.
+++
+++This affects slow kicks, climbing, deliberately lifted legs and similar movements. It is separate from the documented limitation that a genuinely motionless raised foot may look like a step.
+++
+++**Repair.** Require evidence of a height plateau within each elevated stand. Reject consecutive candidate stands whose median heights keep changing in the same direction without a pause. Include vertical velocity in the rest test.
+++
+++Introduced by `bb3e0bd`.
+++
+++### 3. A sliding clip reports 0 cm instead of 80 cm
+++
+++**Location** — `kimodo/motion_feet.py`, `steps()` lines 76–84, `sliding()` lines 89–102, `stands()` lines 214–224, `_say()` lines 558–568. Thresholds in `kimodo/motion_rules.json` lines 181 and 186–187.
+++
+++**Reproduce.** Take a standing character and translate it forward by 40 cm over 135 frames, keeping both feet fixed relative to the body. Repeat with slightly different vertical offsets.
+++
+++| Toe height | Combined actual horizontal travel | `slideMetres` | `feet_slide` finding |
+++|---|---:|---:|---|
+++| 3.02 cm | 80 cm | 0.8 | Yes |
+++| 4.72 cm | 80 cm | 0 | No |
+++| 5.22 cm | 80 cm | 0.8 | Yes |
+++
+++I reproduced this through `finish()` and `motion_findings.feet()`. The middle result explicitly says the feet slide **0 cm**.
+++
+++The floor measurement stops at 4.5 cm. Elevated measurement begins at 5 cm. The intervening half-centimetre is invisible to both measurements, even though `stands()` classifies the foot as standing.
+++
+++This also affects edit scoring and candidate selection because `Edit.judge()` uses the same measurement.
+++
+++**Repair.** Use a shared, continuous classification for floor and elevated support. If the intermediate height genuinely cannot be classified, report insufficient evidence instead of zero travel.
+++
+++The mismatch exists in the combined floor and stair implementation since `bb3e0bd`.
+++
+++### 4. Independent prompt batches lose requested contact protection
+++
+++**Location** — `kimodo/motion_prompt_batch.py`, `generate()` lines 37–47 and 54–56. `kimodo/engine.py`, `kept_still()` lines 171–192 and `_generate_clip()` lines 376–406.
+++
+++**Reproduce.** Request two independent two-second prompts using `promptBatch`, with a left-foot point contact at frame 10 and a tolerance of 1 cm. Use a candidate whose foot drifts by 6 cm over the clip but occupies the requested point at frame 10.
+++
+++I exercised the batch orchestration with an in-memory render callback using the real protection and foot functions.
+++
+++| Request | Protected left-foot frames | Movement of the requested ankle |
+++|---|---|---:|
+++| Single prompt | `[10]` | 0 cm |
+++| First batched prompt | `[]` | 2.26 cm |
+++| Second batched prompt | `[]` | 2.26 cm |
+++
+++The batch subsequently raised `QualityRejected`.
+++
+++`motion_prompt_batch.generate()` removes `scene` from each individual render request because scene evaluation happens later at group level. The new foot pass also needs that information before evaluation.
+++
+++Consequently, an existing request can fail because the new default correction moved an already satisfactory contact.
+++
+++**Repair.** Pass the original scene contacts separately into `kept_still()` for every independent render. Keep the existing single group evaluation.
+++
+++This interaction was introduced by `80036f9`, when foot holding became the default. The batch filtering existed earlier.
+++
+++### 5. An earlier edit that misses once is forgotten permanently
+++
+++**Location** — `kimodo/motion_repose.py`, `still_there()` lines 37–43, `Edit.__init__()` lines 299–307 and `generate()` lines 476–492.
+++
+++**Reproduce.**
+++
+++1. Put the right hand somewhere at frame 60.
+++2. Edit the left hand at frame 60. Suppose the generator displaces the earlier right hand by 3 cm.
+++3. Continue from that result and edit the pelvis at frame 66.
+++
+++The second request correctly reports the displaced right hand. However, `still_there()` removes it from the saved edit list. On the third request, the right hand receives no protection and disappears from `edit.earlier`.
+++
+++I reproduced the history transition with the actual functions. After the second request only the left hand remained. The third `Edit` knew nothing about the right hand.
+++
+++There is a particularly important inconsistency here. Lines 489–492 retain a newly missed target at the position actually delivered, but earlier missed targets do not receive the same treatment.
+++
+++The existing test `test_motion_repose.py:409–426` ends after the second request, just before this failure becomes visible.
+++
+++**Repair.** For every earlier edit that missed, record its actual delivered position for subsequent requests, following the existing policy for the most recent edit. Preserve the separate failure report for the current request. Add a third-edit regression test after a failed preservation.
+++
+++Earlier edit tracking arrived in `a2d1a8f`. The incomplete handling of missed positions remains after `08de295`.
+++
+++### 6. A short, deliberate turn on the ball of the foot is erased
+++
+++**Location** — `kimodo/motion_feet.py`, `_held()` lines 395–414.
+++
+++**Reproduce.** Use a 300-frame standing clip. Keep the left toe stationary and turn the foot from 0° to 24° between frames 130 and 136, then return to 0° by frame 142.
+++
+++| Measurement | Before | After |
+++|---|---:|---:|
+++| Foot heading excursion | 24° | Approximately 0° |
+++| Toe travel | Approximately 0 | Approximately 0 |
+++
+++The turn disappears completely. The ankle at the peak of the turn moves approximately 5.5 cm relative to its intended position, from the geometry of the 13.23 cm toe-to-ankle distance.
+++
+++The code decides whether a turn is deliberate using the 5th and 95th percentiles of heading across the entire stand. A sufficiently short turn occupies less than 5% of a long stand and disappears from that decision.
+++
+++The existing pivot test at `test_motion_feet.py:227–234` examines a much longer turn proportional to its clip.
+++
+++**Repair.** Detect local excursions before applying the long-window heading stabilization. Preserve a sustained excursion above the turn threshold even when its duration is a small fraction of the stand.
+++
+++Introduced by `c095fb5`.
+++
+++## Should fix
+++
+++### 7. A correction follows a foot into the air until the clip ends
+++
+++**Location** — `kimodo/motion_feet.py`, `_between()` lines 263–283 and `_held()` lines 392–414.
+++
+++**Reproduce.** Let the left foot creep sideways by 6 cm through frame 35. From frame 36 to 89, raise it 40 cm and move it forward 45 cm, without landing again.
+++
+++The last detected left-foot stand ends at frame 39. At frame 89 the toe still carries a correction of approximately **2.66 cm**, including 2.55 cm sideways.
+++
+++`_between()` extends the final known correction unchanged through every remaining unknown frame. The same behaviour applies backwards before the first stand.
+++
+++This changes the endpoint of a kick or an airborne pose long after contact ended.
+++
+++**Repair.** Fade the correction back to zero over a bounded number of frames when there is no following or preceding stand. Retain interpolation between two nearby real contacts.
+++
+++Since `c095fb5`.
+++
+++### 8. Editing can pin both feet during a glide that the holding pass explicitly rejects
+++
+++**Location** — `kimodo/motion_repose.py`, `Edit.__init__()` lines 295–312 and `tracks()` lines 344–350. Compare `kimodo/motion_feet.py:227–260` and `370`.
+++
+++**Reproduce.** Use the 135-frame, 40 cm continuous glide from finding 3, with the feet at normal floor height. Edit the right hand at frame 60.
+++
+++The ordinary holding pass identifies zero eligible stands because the glide exceeds its 8 cm allowance. The edit path reports `stand=[True, True]` and `told=True`, and sends two foot constraints to the generator.
+++
+++The edit path uses `footing()` directly, skipping `_rests()`, which performs the glide rejection.
+++
+++I also tested a character rotated into a horizontal pose with the hips 17.2 cm high and the toes 4 cm high. Both feet were treated as standing, and the pass introduced a 2.81 cm correction. The hip-height precaution applies only to elevated stands.
+++
+++**Repair.** Give editing and holding the same accepted-stand calculation. Include a posture or weight-support check for low feet when the body is nearly horizontal. Keep the explicit `feet:"model"` escape available.
+++
+++The edit inconsistency dates to `2750050`.
+++
+++### 9. `feet:"model"` still constrains the pelvis through the standing legs
+++
+++**Location** — `kimodo/motion_repose.py`, `Edit.__init__()` lines 295–312, `bend()` lines 146–171 and `tracks()` lines 340–347.
+++
+++**Reproduce.** Start with a standing character whose pelvis is at 1.0 m. Request a pelvis height of 1.10 m at frame 60 with `feet:"model"`.
+++
+++The edit says the feet are free. Nevertheless, the bent pose supplied to the model has a pelvis height of **1.00587 m**, missing the requested height by 9.42 cm before inference starts.
+++
+++I reproduced the same result after translating the character to `(3, 0, -2)` and turning it 75°.
+++
+++`keep` is computed from detected standing feet regardless of the `held` setting. The setting suppresses the later foot constraints, but the initial pose has already been pulled back toward the feet.
+++
+++For an intended jump or rising movement, the generator should receive the requested pelvis position when feet are explicitly free.
+++
+++**Repair.** Make the standing-foot preservation passed to `bend()` depend on `held`. Retain explicit earlier foot edits independently. Recompute the free-foot pose if a retry releases the standing feet.
+++
+++Since `2750050`.
+++
+++### 10. Editing near a loop boundary can break the velocity match
+++
+++**Location** — `kimodo/motion_repose.py`, `span()` lines 52–54 and `Edit.joined()` lines 354–364. `kimodo/motion_revise.py`, `patch()` lines 162–191. Compare `kimodo/motion_edit.py`, `close_cycle()` lines 161–196.
+++
+++**Reproduce.** Use a perfectly closed 90-frame stationary loop. Edit the hand at frame 15, the earliest permitted frame, or frame 74, the latest. Supply a regenerated section with a small deviation at the neighbouring boundary frame.
+++
+++I joined a synthetic donor with 1 cm of root displacement and 4° of arm rotation at that neighbour and measured the result with the engine's own `cycle_evidence()`.
+++
+++| Loop measurement | Original | After either edit |
+++|---|---:|---:|
+++| Root position gap | 0 | 0 |
+++| Root velocity gap | 0 | 0.0312 m/s |
+++| Angular velocity gap | 0 | 12.48°/s |
+++
+++The endpoint itself survives, but its neighbour changes. The original loop closer deliberately matches both.
+++
+++This is a demonstrated possibility with an imperfect generated boundary. Its frequency with the real generator is unknown.
+++
+++**Repair.** For a source recorded as a loop, preserve the first two and last two samples when the edit window reaches an endpoint. Measure the seam again and disclose any deterioration.
+++
+++Exposed by `2750050`.
+++
+++### 11. Saved generation settings disagree with the actual edit request
+++
+++**Location** — `kimodo/motion_repose.py`, `Edit.tracks()` lines 325–352 and `generate.ask()` lines 432–439. `kimodo/engine.py`, `generation_config()` lines 431–451.
+++
+++**Reproduce.** Edit a 75°-turned clip located at `(3, 0, -2)`.
+++
+++| Setting | Used for inference | Recorded in `generationConfig` |
+++|---|---:|---:|
+++| Heading | 1.31022 radians | 0 |
+++| Root margin | 0 | 0.04 m |
+++
+++The metadata writer takes defaults from the external request. The edit implementation calculates its own heading and explicitly supplies zero margin.
+++
+++I reproduced the mismatch with the actual configuration function and a mocked source digest. The source origin was also removed from the constraint coordinates without being explicitly recorded as the coordinate transformation.
+++
+++An agent using `meta.json` to reproduce or explain an edit receives incorrect technical settings.
+++
+++**Repair.** Carry the effective heading, root margin, context start and origin in the edit draft. Use these values in the saved configuration and generation fingerprint.
+++
+++Since `2750050`.
+++
+++### 12. The arrival decision and saved edit history disagree at the 2 cm boundary
+++
+++**Location** — `kimodo/motion_repose.py`, `Edit.judge()` lines 391–397, `generate()` lines 473–477 and 489–492, `still_there()` lines 37–43.
+++
+++**Reproduce.** Supply a delivered pose whose target error is 0.02004 m.
+++
+++`judge()` rounds it to `0.0200` before deciding whether the joint arrived. The receipt therefore treats it as arrived. `still_there()` compares the unrounded value and immediately removes the target from the history.
+++
+++I reproduced `offMetres=0.02` and an empty saved edit list for the same pose.
+++
+++The numerical difference is small. The loss of the joint on the next edit is appreciable.
+++
+++**Repair.** Make arrival, preservation, retry and history decisions using the same unrounded distance. Round only the displayed value.
+++
+++The interaction appeared with earlier-edit tracking in `a2d1a8f`.
+++
+++### 13. A receipt for an edited section counts stands elsewhere in the clip
+++
+++**Location** — `kimodo/motion_feet.py`, `hold()` lines 484–515 and `finish()` lines 524–551.
+++
+++**Reproduce.** Use a 90-frame clip whose feet stand at the beginning and then leave the ground. Evaluate an edited interval `[19,52)` where neither foot has a stand. Protect all frames outside the edit.
+++
+++The receipt gives the correct interval and duration, but reports `stands=2`. Directly calling `footing()` on that same interval returns no stands.
+++
+++The sliding and joint measurements are cropped to the supplied window. The stand and abandonment counts come from solving the entire clip, including fully protected sections.
+++
+++**Repair.** Count only stands overlapping the editable interval with at least one eligible frame. Keep whole-clip totals separately if useful. Avoid saying that standing feet were held when no eligible stand existed.
+++
+++The reporting behaviour dates to `80036f9`.
+++
+++## Additional compatibility and file observations
+++
+++- **The ordinary SOMA default changes existing requests.** `engine.py:195–199,403–405` enables holding when `feet` is absent and postprocessing is enabled. This is documented in `plugin.py:205–206` and `MOTION_2_EN.md:94–103`. I consider the prompt-batch contact regression in finding 4 the unexpected consequence requiring attention.
+++- **The master’s boundary contact labels can change.** `motion_revise.py:196–221` recomputes the entire full-body patch, including its endpoints. With deliberately different source contact predictions and identical replacement poses, the four zero contact labels at frames 15 and 74 became four ones. All six other tested channels stayed identical at those boundaries. This behaviour predates this branch, but the new byte-preservation wording in `MOTION_2_EN.md:101` needs qualification or an explicit restoration of the original endpoint channels.
+++- **The 3 cm limit controls the horizontal toe correction.** It does not independently bound all ankle movement caused by heading adjustment or heel lift. The pivot in finding 6 demonstrates why that distinction matters.
+++- **First and last frame edits are deliberately unsupported.** `motion_repose.py:57–69` rejects them with useful valid-frame ranges. The full MCP field description at `plugin.py:232–238` omits the 15-frame restriction. Adding it would save agents an unsuccessful request.
+++
+++## What appears solid
+++
+++The following checks produced satisfactory results.
+++
+++- **Left and right protection.** A left-foot pin protected only the left foot, and the equivalent right-foot pin protected only the right. Measured displacement at the protected frame was zero.
+++- **Ordinary foot correction.** Independent 2.83 cm left and right drifts were removed. The opposite ankle rotation remained unchanged.
+++- **Skeleton channel consistency.** For those corrected 77-joint samples, independently recomputed world rotations and joint positions matched the returned channels exactly.
+++- **Long clips and translated coordinates.** A 900-frame clip translated to `(40, 0, -22)` and turned 75° showed no cumulative hip lowering. Its 5 cm drift was reduced without changing the root's horizontal path.
+++- **Short clips.** The two-frame holding pass completed with finite results. Edit admission correctly rejected two-frame clips, accepted frame 15 of a 31-frame clip and chose context `[300,600)` for frame 450 of a 900-frame clip.
+++- **Repeated edits when all targets remain satisfied.** Ten successive synthetic edit-history updates retained all ten targets. The tenth edit recognized the four earlier targets within its local window.
+++- **Explicit model mode.** In the ordinary `finish()` path, `feet:"model"` returned the original data object unchanged.
+++- **Duration compatibility.** The revised frame-count tests passed, including the four-decimal duration cases.
+++
+++## Work performed and limits
+++
+++I read `README.md`, `kimodo/README.md` and `kimodo/run_tests.py` first. I then examined the branch history and diff, the new holding and edit modules, their numerical rules, generation and publication paths, prompt batching, quality evaluation, loop closure, receipt generation and the relevant tests.
+++
+++| Command or activity | Outcome |
+++|---|---|
+++| `git merge-base origin/main HEAD` | `6abc383c88619b9b4bc1267406e7116e9333c3ff` |
+++| `git log --oneline` over the requested range | 14 commits, ending at `a39d39c` |
+++| `git diff --stat` and targeted diffs | 21 changed files, 2,551 insertions and 34 deletions |
+++| `D:/RuyiLab/rm21/RuyiMotion/runtime/python.exe -B kimodo/test_revise.py` | All 6 tests passed in 23.894 seconds |
+++| Small in-memory numerical scripts using the specified Python runtime | Completed the measurements above |
+++| Initial pivot probe | Failed on a SciPy input-shape requirement. Corrected the in-memory input and reran successfully |
+++
+++Some initial PowerShell output-formatting commands encountered restricted-language or encoding errors. I recovered using direct read-only searches. The numerical probes also exposed division-by-zero warnings for a wrist target exactly at its shoulder and an ankle target exactly at its hip, at `motion_repose.py:168` and `motion_feet.py:343,352`. I did not establish their final job-level outcome, so I have not ranked them as confirmed delivery failures.
+++
+++I did not run the complete suite, tests that create temporary studios, real generation, GPU inference, rendering, external editors or physical NPZ/BVH export and readback. Consequently, I cannot establish the frequency of these failures in real generated motion or certify format equivalence beyond the in-memory channels and inspected publication code.
+++
+++**No files were created, edited or deleted.** I used no network, opened no credential or private-data files, and left no test process running.
++\ No newline at end of file
 +diff --git a/CHANGELOG.md b/CHANGELOG.md
 +new file mode 100644
 +index 0000000..a5c2459
@@ -2201,10 +4875,15 @@ index 0000000..0f3c1e1
 +             self.assertLess(self.off(two, "right-hand", frame, place), .02)
 diff --git a/.astra/commits.txt b/.astra/commits.txt
 new file mode 100644
-index 0000000..c52b8b1
+index 0000000..8424c2a
 --- /dev/null
 +++ b/.astra/commits.txt
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,86 @@
++69015b0 wip: fixfeet
++Written by DeepSeek flash; tests run by a script.
++
++Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
++
 +9876ddd fix(feet): retry combined planted drag and rank uncertain edits by confirmed travel
 +- Count added planted travel across both feet before retrying an edit.
 +- Check earlier pinned feet for unrequested travel elsewhere.
@@ -2919,7 +5598,7 @@ index f95a32f..7e079f1 100644
          from motion_revise import ARM_BLEND_PROFILE, arm_blend
          if arm_blend(span, "-G1-" in model):
 diff --git a/kimodo/motion_feet.py b/kimodo/motion_feet.py
-index 844e2b8..dc54c69 100644
+index 844e2b8..cb4dd90 100644
 --- a/kimodo/motion_feet.py
 +++ b/kimodo/motion_feet.py
 @@ -14,46 +14,50 @@ PACE = rules.generated("slide.pace")
@@ -3171,7 +5850,7 @@ index 844e2b8..dc54c69 100644
 +        slide = row["slideMetres"]
 +        extra = max(0., slide-free) if compare else 0.
 +        score = (extra+row.get("missesMetres", 0.))*100+row["beyondDegrees"]
-+        # Confirmed added travel breaks ties between failed edits with uncertain totals.
++        # Added travel that was flagged breaks ties between failed edits with uncertain totals.
 +        return score, slide is None, row.get("addedPlantedMetres", 0.), k
 +
 +    # Compare sliding among measured takes first. Only the other costs are shared with uncertain takes.
@@ -3567,7 +6246,7 @@ index e98cf19..23e3165 100644
          found.append(row("edit_flaw", "flow", "warning", f"{big(edit['flaw'])}.", fix="Take another seed.", **who))
      for one in [edit]*(edit is not None and not edit["arrived"])+[old for old in (edit or {}).get("earlier", ()) if not old["stayed"]]:
 diff --git a/kimodo/motion_repose.py b/kimodo/motion_repose.py
-index 63b45fb..1b6e0d3 100644
+index 63b45fb..e331023 100644
 --- a/kimodo/motion_repose.py
 +++ b/kimodo/motion_repose.py
 @@ -29,23 +29,38 @@ def edits_of(clip):
@@ -3725,7 +6404,7 @@ index 63b45fb..1b6e0d3 100644
      def tracks(self, told):
          """(constraints for the model, where its origin is, which way it begins)."""
          import numpy as np
-@@ -336,77 +368,127 @@ class Edit:
+@@ -336,77 +368,132 @@ class Edit:
          far = [rest[int(k)] for k in np.linspace(0, len(rest)-1, 8)] if len(rest) >= 8 else rest
          frames = sorted({*near, *far})
          rows = [track("fullbody", frames, self.r[frames], self.p[frames], smooth[frames]),
@@ -3828,6 +6507,7 @@ index 63b45fb..1b6e0d3 100644
 +                return frames[1:] & frames[:-1]
 +
 +            planted = np.zeros(len(SIDES))
++            wavered, dragged = 0., False
 +            for side, name in enumerate(SIDES):
 +                # Earlier pins are already in the source. Only the current request asks a foot to move.
 +                if name.lower()+"-foot" == self.joint:
@@ -3840,15 +6520,19 @@ index 63b45fb..1b6e0d3 100644
 +                # A toe wavering on stairs in either clip can travel farther without proven contact.
 +                same = np.abs(new[:, 1]-old[:, 1]) < HIGH["near"]
 +                uncertain = wavering(self.ruler, side) | wavering(ruler, side)
-+                extra = added[uncertain & same[1:] & same[:-1]].sum()
-+                if flaw is None and round(float(extra), 4) > BAD["slide"]:
++                extra = max(0., float(added[uncertain & same[1:] & same[:-1]].sum()))
++                wavered += extra
++                if flaw is None and round(extra, 4) > BAD["slide"]:
++                    dragged = True
 +                    flaw = f"the {name.lower()} foot travels {extra*100:.0f} cm farther at the same height"
 +            extra = round(float(planted.sum()), 4)
 +            if extra > BAD["slide"]:
-+                row["addedPlantedMetres"] = extra
++                row["addedPlantedMetres"] = round(float(planted.sum())+wavered, 4)
 +                side = SIDES[planted.argmax()].lower()
 +                subject = "the feet together slide" if planted.round(4).all() else f"the {side} foot slides"
 +                flaw = f"{subject} {extra*100:.0f} cm farther while planted"
++            elif dragged:
++                row["addedPlantedMetres"] = round(wavered, 4)
 +        return dict(row, fit=flaw is None, **({"flaw": flaw} if flaw else {}), **({"missesMetres": misses} if misses > 0 else {}))
  
      def bad(self, row):
@@ -3864,7 +6548,7 @@ index 63b45fb..1b6e0d3 100644
      import numpy as np
      import torch
      from engine import arrays, clear_model_frames, feet_way, timed
-@@ -414,41 +496,42 @@ def generate(args, progress, device, model):
+@@ -414,41 +501,42 @@ def generate(args, progress, device, model):
      from kimodo.tools import seed_everything
      from motion_feet import chosen, finish, pick
      from motion_revise import validate as check
@@ -3910,7 +6594,7 @@ index 63b45fb..1b6e0d3 100644
              ask(told, current, size, batch)
          except InterruptedError:
              raise
-@@ -465,55 +548,57 @@ def generate(args, progress, device, model):
+@@ -465,55 +553,58 @@ def generate(args, progress, device, model):
              # Held to their places the feet make this body lean back. It may step instead.
              more(False, seed, 1+MORE, 3)
      finally:
@@ -3920,10 +6604,11 @@ index 63b45fb..1b6e0d3 100644
      used = pool[pick([rows[k] for k in pool], edit.own[0])]
      best = made[used]
 -    told = dict(joint=request["joint"], frame=request["frame"], position=request["position"], offMetres=rows[used]["offMetres"], arrived=rows[used]["offMetres"] <= OFF,
++    heel = (best["feet"] or {}).get("heelDegrees")
 +    told = dict(joint=request["joint"], frame=request["frame"], position=request["position"], offMetres=rows[used]["offMetres"], arrived=_miss(rows[used]["offMetres"]) == 0,
                  feetTold=best["told"], **({} if best["told"] else {"feetFree": edit.why or "told where they stand, the body leans back"}),
 -                **({"heelDegrees": round(max(edit.key[3]), 1)} if best["told"] and max(edit.key[3]) else {}), slideOfTheClipMetres=round(edit.own[0], 4))
-+                **({"heelDegrees": round(max(edit.key[3]), 1)} if best["told"] and max(edit.key[3]) else {}), slideOfTheClipMetres=None if edit.own[0] is None else round(edit.own[0], 4))
++                **({"heelDegrees": heel} if best["told"] and heel else {}), slideOfTheClipMetres=None if edit.own[0] is None else round(edit.own[0], 4))
      if edit.earlier:
 -        told["earlier"] = [dict(joint=old["joint"], frame=old["frame"], offMetres=far, stayed=far <= OFF) for old, far in zip(edit.earlier, rows[used]["earlierOffMetres"])]
 +        told["earlier"] = [dict(joint=old["joint"], frame=old["frame"], offMetres=far, stayed=_miss(far) == 0) for old, far in zip(edit.earlier, rows[used]["earlierOffMetres"])]
@@ -4062,7 +6747,7 @@ index 583003d..c66cdc4 100644
  tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. "
       "to glb makes motion.glb of any motion.npz as it is, with the things of its job, for Godot, Unity, three.js and Blender. Poll status.", {
 diff --git a/kimodo/test_motion_feet.py b/kimodo/test_motion_feet.py
-index 0df7c17..a623e57 100644
+index 0df7c17..7c4c48a 100644
 --- a/kimodo/test_motion_feet.py
 +++ b/kimodo/test_motion_feet.py
 @@ -60,21 +60,186 @@ def on_steps(n=90, slip=.05, high=(.18, .36)):
@@ -4283,7 +6968,7 @@ index 0df7c17..a623e57 100644
 +        pins = [*range(20), *range(51, 90)]
 +        _, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(19, 52), still=pins, still_feet=(pins, pins))
 +        self.assertEqual((report["stands"], report["givenBack"]), (0, 0))
-+        self.assertNotIn("are held", report["note"])
++        self.assertEqual(report["note"], "The feet slide 0 cm in the new part, compared with 0 cm before correction.")
 +
 +    def test_a_slow_rise_across_floor_height_keeps_its_speed(self):
 +        way = ramp(90, 0, 89, [0., .04, .145])
@@ -4495,7 +7180,7 @@ index f21fc24..4b31484 100644
              self.assertEqual(len(files), 1)
              self.assertNotIn("private", files[0].name)
 diff --git a/kimodo/test_motion_repose.py b/kimodo/test_motion_repose.py
-index d0012d5..bbc4966 100644
+index d0012d5..cfec43b 100644
 --- a/kimodo/test_motion_repose.py
 +++ b/kimodo/test_motion_repose.py
 @@ -7,26 +7,33 @@ from jsonschema import ValidationError
@@ -4533,7 +7218,7 @@ index d0012d5..bbc4966 100644
      def bent(self, joint, way, standing=(True, True), also=None):
          name = dict(pelvis="Hips").get(joint, joint.title().replace("-", ""))
          r, p, off, lift = repose.bend(self.r[0], self.p[0], self.sk, joint, self.here[name]+way, standing, also)
-@@ -78,16 +85,175 @@ class Bend(unittest.TestCase):
+@@ -78,16 +85,191 @@ class Bend(unittest.TestCase):
      def test_what_no_arm_reaches_is_told_as_a_distance(self):
          there, off, _, _ = self.bent("left-hand", [0., 1.6, 1.5])
          self.assertGreater(off, .2)
@@ -4654,6 +7339,22 @@ index d0012d5..bbc4966 100644
 +                    if source:
 +                        self.assertIn("24 cm", row["flaw"])
 +
++    def test_a_retry_that_drags_a_foot_on_a_wavering_step_is_ranked_by_that_drag(self):
++        from motion_quality import pose_tracks
++        r, p, sk = stair_edit(.003, travel=0., drop=0.)
++        edit = repose.Edit(pose_tracks(r, p, sk, 30), dict(frame=55, joint="pelvis", position=(p[55]-[0., .03, 0.]).tolist()))
++        still, pins = edit.still()
++        rows = []
++        for travel in (.18, .12, .09):
++            r, p, sk = stair_edit(.003, travel=travel, drop=0.)
++            data, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(25, 86), still=still, still_feet=pins)
++            row = edit.judge(data, report, edit.told)
++            self.assertIsNone(row["slideMetres"])
++            self.assertIn("at the same height", row.get("flaw", ""))
++            rows.append(row)
++        self.assertEqual([round(row["addedPlantedMetres"], 2) for row in rows], [.36, .24, .18])
++        self.assertEqual(feet.pick(rows, edit.own[0]), 2)
++
 +    def test_a_wavering_right_foot_cannot_hide_added_drag_on_the_left(self):
 +        from motion_quality import pose_tracks
 +        for source, candidate in ((90, 90), (32, 90), (77, 32)):
@@ -4709,7 +7410,7 @@ index d0012d5..bbc4966 100644
  
      def test_the_model_is_told_the_feet_only_where_both_stand(self):
          self.assertTrue(self.edit().told)
-@@ -219,16 +385,21 @@ class Jobs(Studio):
+@@ -219,18 +401,30 @@ class Jobs(Studio):
                  self.assertEqual(done["result"]["replaceRange"]["preservedFrames"], 135-59)
                  checks = {check["name"]: check["status"] for check in done["rlink"]["checks"]}
                  self.assertEqual((checks["outside_unchanged"], checks["effector_targets"]), ("passed", "passed"))
@@ -4725,13 +7426,22 @@ index d0012d5..bbc4966 100644
 +                np.testing.assert_allclose(config["edit"]["origin"], self.edit.tracks(False)[1])
                  self.assertNotIn("jobs/", str(meta["generationConfig"]))
  
++    def test_the_heel_degrees_of_an_edit_is_that_of_the_motion_it_delivers(self):
++        old, done = self.ask("pelvis", (0., -.4, 0.))
++        row = done["result"]["candidates"][0]
++        self.assertTrue(row["edit"]["feetTold"])
++        self.assertGreater(max(self.edit.key[3]), 5.)               # The bent pose of the edit goes up on the balls of the feet.
++        self.assertEqual(row["edit"].get("heelDegrees", 0.), row["feet"]["heelDegrees"])
++
      def test_two_more_are_made_only_if_the_first_is_not_good(self):
          self.slip = (18., 12., 0.)
          with patch.object(feet, "hold", side_effect=lambda r, p, sk, **more: (np.array(r, float), np.array(p, float), dict(stands=0, movedMetres=0., loweredMetres=0., heelDegrees=0., givenBack=0))):
              old, done = self.ask()
          self.assertEqual([(call["samples"], len(call["constraints"])) for call in self.asked], [(1, 6), (2, 6)])
          row = done["result"]["candidates"][0]
-@@ -294,16 +465,34 @@ class Jobs(Studio):
+         self.assertEqual((row["choice"]["made"], row["choice"]["used"]), (3, 3))
+         self.assertEqual((row["seed"], row["batch"], row["sample"], row["batchSize"]), (8, 2, 2, 2))
+@@ -294,16 +488,34 @@ class Jobs(Studio):
          kept, = plugin.read(self.home/f"jobs/{done['id']}/01/meta.json")["edits"]
          np.testing.assert_allclose(kept["position"], self.motion(done)["posed_joints"][60, skeleton(77).bone_order_names.index("Hips")], atol=1e-3)
          import motion_findings
@@ -4766,7 +7476,7 @@ index d0012d5..bbc4966 100644
                  repose.validate(args, count)
              args["segments"][0]["seconds"] = float(re.search(r"seconds ([\d.]+), ", str(told.exception))[1])
              repose.validate(args, count)
-@@ -419,16 +608,20 @@ class Again(Studio):
+@@ -419,16 +631,20 @@ class Again(Studio):
          self.assertGreater(row["earlier"][0]["offMetres"], .3)
          self.assertRegex(row["note"], r"The right hand of frame 60, moved before, is now \d\d cm from its place\.")
          self.assertEqual({check["name"]: check["status"] for check in two["rlink"]["checks"]}["effector_targets"], "failed")

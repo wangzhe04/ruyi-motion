@@ -1,3 +1,13 @@
+6e8e78d fix(feet): rank wavering drags and report the delivered heel lift
+- A retry that drags a foot over a wavering step now records that drag, so pick takes the retry with the least added travel.
+- candidates[0].edit.heelDegrees is now candidates[0].feet.heelDegrees (the lift the feet pass applied), not the bent pose's lift.
+- The test guard on a report with no stands now checks the real window note instead of a phrase that never appears.
+- Confirmed planted drag keeps its numbers; a mixed planted and wavering drag reports both.
+
+Written by DeepSeek flash; tests run by a script.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
 69015b0 wip: fixfeet
 Written by DeepSeek flash; tests run by a script.
 
