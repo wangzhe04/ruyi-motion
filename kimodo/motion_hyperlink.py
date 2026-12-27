@@ -183,6 +183,7 @@ def capabilities():
                                   motionPlan=planner(),
                                   promptBatch=Path(__file__).with_name("motion_prompt_batch.py").is_file(),
                                   generationFingerprint=True, contactEvidence=True, heldFeet=Path(__file__).with_name("motion_feet.py").is_file(),
+                                  chooseAmong=Path(__file__).with_name("motion_feet.py").is_file(),
                                   sceneConstraints=scene, sceneRepair=scene,
                                   sceneSweep=scene and Path(__file__).with_name("motion_space.py").is_file(),
                                   reachSweep=Path(__file__).with_name("motion_space.py").is_file(),
@@ -730,7 +731,7 @@ def describe(job, operation, args, result, hashes):
                         check_candidate(path.parent, item, candidate)
                     item.update({k: candidate[k] for k in ("seed", "batch", "sample", "batchSize", "metrics")})
                     item.update({k: candidate[k] for k in ("profile", "generationFingerprint", "biomechanics",
-                                                          "sceneSummary", "spaceSummary", "feet") if k in candidate})
+                                                          "sceneSummary", "spaceSummary", "feet", "choice") if k in candidate})
             if operation in ("motion_compose", "motion_loop"):
                 from compose import skeleton
                 item.update(metrics=result["metrics"], profile=result["profile"])

@@ -279,5 +279,32 @@ class Hold(unittest.TestCase):
             self.assertTrue(np.isfinite(q).all() and np.isfinite(root).all())
 
 
+class Pick(unittest.TestCase):
+    def row(self, slide=.05, beyond=0., legs=.2, **more):
+        return dict(slideMetres=slide, beyondDegrees=beyond, legsMetres=legs, **more)
+
+    def test_the_least_of_centimetres_and_degrees_is_taken(self):
+        self.assertEqual(feet.pick([self.row(.30), self.row(.12), self.row(.20)]), 1)
+        self.assertEqual(feet.pick([self.row(.12, 9.), self.row(.18)]), 1)                 # 4 cm and 9 degrees against 10 cm.
+        # What a person slides as well earns nothing, and what is equal stays the first.
+        self.assertEqual(feet.pick([self.row(.07), self.row(.01), self.row(.03)]), 0)
+
+    def test_legs_that_go_through_each_other_are_taken_only_if_all_do(self):
+        self.assertEqual(feet.pick([self.row(.01, legs=.03), self.row(.40)]), 1)
+        self.assertEqual(feet.pick([self.row(.30, legs=.03), self.row(.10, legs=.01)]), 1)
+
+    def test_the_gap_of_the_legs_is_measured_between_their_bones(self):
+        r, p, sk = person()
+        legs = feet.Legs(r, p, sk)
+        self.assertAlmostEqual(feet.gap(legs), .20, 2)
+        r, p, sk = person(left=ramp(60, 20, 30, [-.20, 0., 0.])*np.array([1., 0., 0.]))
+        self.assertLess(feet.gap(feet.Legs(r, p, sk)), .02)
+
+    def test_it_is_said_in_one_sentence_which_and_why(self):
+        rows = [self.row(.304), self.row(.031), self.row(.12, 9.2, beyondJoint="left ankle")]
+        self.assertEqual(feet.chosen(rows, 1), "Made 3 and used number 2: its feet slide 3 cm. Number 1: 30 cm. Number 3: 12 cm, the left ankle 9 degrees past its limit.")
+        self.assertEqual(feet.chosen([self.row(.02, legs=.01), self.row(.05)], 1), "Made 2 and used number 2: its feet slide 5 cm. Number 1: 2 cm, one leg goes through the other.")
+
+
 if __name__ == "__main__":
     unittest.main()

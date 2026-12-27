@@ -192,7 +192,9 @@
   "heel.ankle": {"value": 28, "unit": "degrees", "means": "An ankle over a foot on the ground bends up as far as this. Then the heel rises about the ball of the foot."},
   "heel.frames": {"value": 6, "unit": "frames", "means": "So long before and after the heel begins to rise and is down again, and the hips likewise."},
   "undo.joint": {"value": 1, "unit": "degrees", "means": "A stand is given back if holding it takes a joint of its leg so much further past its limit."},
-  "undo.knee": {"value": 15, "unit": "degrees", "means": "The same if a knee changes its speed in one frame by so much more than before."}
+  "undo.knee": {"value": 15, "unit": "degrees", "means": "The same if a knee changes its speed in one frame by so much more than before."},
+  "choice.free": {"value": 0.08, "unit": "m", "means": "Both feet of a person who really walks or stands go about so far over the ground in 4.5 seconds. Among several results less than this earns nothing: the one is taken whose centimetres beyond it and degrees past a limit add up to the least."},
+  "choice.legs": {"value": 0.06, "unit": "m", "means": "Nearer than this the bones of the two legs are inside each other. Such a result is taken only if all are like that."}
  }
 },
 "audition": {

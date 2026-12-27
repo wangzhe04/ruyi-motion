@@ -352,7 +352,7 @@ def _generate_clip(args, progress, device, model):
         for track in tracks:
             track["frame_indices"] = [i+(30-length)//2 for i in track["frame_indices"]]
     conditions = load_constraints_lst(tracks, model.skeleton)
-    samples, steps = args.get("samples", 1), args.get("steps", 100)
+    samples, steps = args.get("choose") or args.get("samples", 1), args.get("steps", 100)
     seed = args.get("seed", 42)
     mode = args.get("guidance")
     cfg = {"cfg_type": mode} if mode else {}
@@ -411,6 +411,11 @@ def _generate_clip(args, progress, device, model):
         # An interrupted nested callback retains closure cells even after its
         # ordinary frame locals have been cleared.
         del model, conditions
+    choice = None
+    if "choose" in args:
+        from motion_feet import choose
+        used, choice = choose(batch, [told[seed, i+1] for i in range(samples)], skeleton(batch[0]["local_rot_mats"].shape[1]))
+        batch = [{key: value.copy() for key, value in batch[used].items()}]       # A view would keep all of them alive.
     samples = len(batch)
     meta = dict(texts=texts, durations=[f / fps for f in frames], diffusion_steps=steps,
                 num_samples=samples, seed=seed, model=model_name)
@@ -421,7 +426,7 @@ def _generate_clip(args, progress, device, model):
         meta["replaceRange"] = span
     # This boundary must not retain the model, a tensor, or a callback referencing either.
     return dict(batch=batch, quality=quality, original=original, meta=meta, tracks=tracks, segmentFrames=frames, feet=told,
-                fps=fps, device=device, **({"boundaryKeys": added[0]} if added else {}))
+                fps=fps, device=device, **({"boundaryKeys": added[0]} if added else {}), **({"choice": choice} if choice else {}))
 
 
 def generation_config(draft, args):
@@ -440,7 +445,7 @@ def generation_config(draft, args):
                   weights=[float(w) for w in args.get("weights", [])], standardTPose=args.get("standardTPose", False),
                   postprocess=args.get("postprocess", True) and "-G1-" not in model,
                   constraintsSha256=rlink.delivery_digest(constraints),
-                  **(dict(feet=feet_way(args)) if draft.get("feet") else {}))
+                  **(dict(feet=feet_way(args)) if draft.get("feet") else {}), **{key: args[key] for key in ("choose",) if key in args})
     if requirements(args):
         config["evaluationSha256"] = rlink.delivery_digest(dict(requirements(args), quality=args.get("quality")))
     if "replaceRange" in args:
@@ -481,7 +486,8 @@ def _publish_generated(job, draft, args, *, progress=None):
             provenance = quality["accepted"][i]
             metrics = quality["attempts"][provenance["batch"]-1]["metrics"][provenance["sample"]-1]
         else:
-            provenance = dict(seed=seed, batch=1, sample=i+1, batchSize=samples)
+            choice = draft.get("choice")
+            provenance = dict(seed=seed, batch=1, sample=choice["used"] if choice else i+1, batchSize=choice["made"] if choice else samples)
             metrics = measure(single, span)
         digest = rlink.sha256(folder / "motion.npz")
         config = dict(base_config, **provenance)
@@ -501,6 +507,8 @@ def _publish_generated(job, draft, args, *, progress=None):
         # Every prompt of a batch was the only sample of its own draft.
         if feet := current.get("feet", {}).get((provenance["seed"], 1 if prompts else provenance["sample"])):
             candidate["feet"] = feet
+        if "choice" in draft:
+            candidate["choice"] = draft["choice"]
         candidates.append(candidate)
         save(folder / "meta.json", {**current["meta"], **candidate, "generationConfig": config,
                                     "num_samples": 1 if prompts else provenance["batchSize"]})
