@@ -12,7 +12,7 @@ import motion_feet as feet
 import motion_hyperlink as link
 import motion_repose as repose
 import plugin
-from test_motion_feet import on_steps, person, ramp, turned
+from test_motion_feet import on_steps, person, ramp, stair_edit, turned
 from test_motion_feet_jobs import Studio
 
 
@@ -133,6 +133,35 @@ class Questions(unittest.TestCase):
         self.assertEqual(feet.pick([row], edit.own[0]), 0)
         note = repose._say(dict(frame=60, joint="pelvis", offMetres=0., feetTold=False, feetFree=edit.why, slideOfTheClipMetres=edit.own[0]), row)
         self.assertIn("not sure", note)
+
+    def test_an_edit_that_drags_a_foot_after_an_ascent_is_retried(self):
+        from motion_quality import pose_tracks
+        for jitter, distance in ((.003, None), (0., .24)):
+            with self.subTest(jitter=jitter):
+                r, p, sk = stair_edit(jitter, travel=0., drop=0.)
+                original = pose_tracks(r, p, sk, 30)
+                edit = repose.Edit(original, dict(frame=55, joint="pelvis", position=(p[55]-[0., .03, 0.]).tolist()))
+                r, p, sk = stair_edit(jitter, travel=.05)
+                self.assertFalse(edit.bad(edit.judge(pose_tracks(r, p, sk, 30))))
+                r, p, sk = stair_edit(jitter)
+                still, pins = edit.still()
+                data, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(25, 86), still=still, still_feet=pins)
+                for receipt in (report, None):
+                    row = edit.judge(data, receipt, edit.told)
+                    self.assertTrue(edit.bad(row))
+                    self.assertEqual(row["slideMetres"], distance)
+                    if distance is None:
+                        self.assertIn("24 cm", row["flaw"])
+
+    def test_a_requested_foot_move_on_a_wavering_step_does_not_trigger_a_retry(self):
+        from motion_quality import pose_tracks
+        r, p, sk = stair_edit(.003, travel=0., drop=0.)
+        original = pose_tracks(r, p, sk, 30)
+        r, p, sk = stair_edit(.003, drop=0.)
+        data = pose_tracks(r, p, sk, 30)
+        goal = data["posed_joints"][55, sk.bone_order_names.index("LeftFoot")]
+        edit = repose.Edit(original, dict(frame=55, joint="left-foot", position=goal.tolist()))
+        self.assertFalse(edit.bad(edit.judge(data)))
 
     def test_a_glide_is_not_pinned_in_an_edit(self):
         way = ramp(135, 0, 134, [0., 0., .6])

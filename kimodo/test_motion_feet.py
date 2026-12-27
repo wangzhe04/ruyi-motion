@@ -65,6 +65,17 @@ def ramp(n, a, b, way):
     return np.interp(np.arange(n), [a, b], [0., 1.])[:, None]*np.asarray(way, float)
 
 
+def stair_edit(jitter, travel=.12, drop=.03, frames=23):
+    left = ramp(90, 10, 20, [0., .18, .3])
+    right = ramp(90, 22, 32, [0., .36, .3])
+    root = ramp(90, 10, 34, [0., .16, .15])
+    left[20:, 1] += jitter*np.sin(np.arange(70)*np.pi/5)
+    amount = np.interp(np.arange(90), [55-frames, 55, 55+frames], [0., 1., 0.])
+    left[:, 0] += travel*amount
+    root[:, 1] -= drop*amount
+    return person(90, 77, root=root, left=left, right=right)
+
+
 def walking(n=161, stride=.32, slip=.02, joints=30):
     t = np.arange(n)
     root = np.stack([t*0., t*0.-.02, t*stride/32], axis=1)
@@ -194,6 +205,32 @@ class Measures(unittest.TestCase):
                 _, report = feet.finish(pose_tracks(r, p, sk, 30), sk)
                 for field in ("slideBeforeMetres", "slideMetres", "wholeFootMetres"):
                     self.assertIsNone(report[field])
+
+    def test_ascent_does_not_hide_a_wavering_foot_on_a_step(self):
+        import motion_findings
+        for jitter, distance, code in ((.003, None, "feet_uncertain"), (0., .24, "feet_slide")):
+            with self.subTest(jitter=jitter):
+                r, p, sk = stair_edit(jitter)
+                data, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(25, 86))
+                toe = data["posed_joints"][25:86, sk.bone_order_names.index("LeftToeBase")]
+                self.assertAlmostEqual(np.linalg.norm(np.diff(toe[:, [0, 2]], axis=0), axis=1).sum(), .24, 4)
+                for field in ("slideBeforeMetres", "slideMetres", "wholeFootMetres"):
+                    self.assertEqual(report[field], distance)
+                self.assertEqual([row["code"] for row in motion_findings.feet(dict(feet=report), {})], [code])
+
+    def test_a_fast_glide_after_an_ascent_stays_on_the_confirmed_step(self):
+        r, p, sk = stair_edit(0., frames=5)
+        _, report = feet.finish(pose_tracks(r, p, sk, 30), sk, "model", window=(25, 86))
+        self.assertEqual(report["slideMetres"], .24)
+
+    def test_only_the_wavering_end_of_an_ascent_is_uncertain(self):
+        r, p, sk = stair_edit(.003)
+        end = 20+feet.HIGH["frames"]
+        data = pose_tracks(r[:end], p[:end], sk, 30)
+        _, early = feet.finish(data, sk, "model", window=(0, 19))
+        _, late = feet.finish(data, sk, "model", window=(20, end))
+        self.assertIsNotNone(early["slideMetres"])
+        self.assertIsNone(late["slideMetres"])
 
     def test_a_foot_that_stands_does_not_slide(self):
         for joints in (30, 77):

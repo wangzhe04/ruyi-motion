@@ -76,13 +76,13 @@ def _pace(toe):
     return np.minimum(np.r_[step[:1], step], np.r_[step, step[-1:]])
 
 
-def _level(height):
+def _level(height, tolerance=HIGH["level"]):
     """Frames in a sustained height plateau. Crossing a height band slowly is not a landing."""
     n = HIGH["frames"]
     if len(height) < n:
         return np.zeros(len(height), bool)
     spans = np.lib.stride_tricks.sliding_window_view(height, n)
-    return np.convolve(np.ptp(spans, axis=1) < HIGH["level"], np.ones(n)) > 0
+    return np.convolve(np.ptp(spans, axis=1) < tolerance, np.ones(n)) > 0
 
 
 def _support(legs, side):
@@ -131,10 +131,15 @@ def _ruler(legs, window=None):
         for a, b in _runs(high):
             if steps[a:b].any() and np.ptp(height[a:b]) < HIGH["level"]:
                 ground[a:b] = np.median(height[a:b])-HIGH["toe"]
-        # A sustained raised path can still be a contact when height jitter breaks the plateau.
+        # After an ascent, bridge only the glide between contacts, leaving the approach in the air.
+        for (_, a, level), (b, _, _) in zip(raised, raised[1:]):
+            if high[a:b].all() and np.ptp(height[a-1:b+1]) < HIGH["level"]:
+                ground[a:b] = level
+        # Look past the ascent for a wavering contact. A brief crest between a rise and fall is a swing.
         for a, b in _runs(high & (ground == 0)):
-            if b-a >= HIGH["frames"] and np.ptp(height[a:b]) < HIGH["near"]:
-                doubt[a:b] = True
+            for start, end in _runs(_level(height[a:b], HIGH["near"])):
+                if start == 0 or end == b-a or end-start >= 2*HIGH["frames"]:
+                    doubt[a+start:a+end] = True
         low = (toe[:, 1]-ground < LOW["toe"]) & (ankle[:, 1]-ground < LOW["ankle"]) & ~doubt
         down = low[1:] & low[:-1] & (np.abs(np.diff(ground)) < HIGH["near"])
         flat = ankle[:, 1]-ground < FLAT

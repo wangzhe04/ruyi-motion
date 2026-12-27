@@ -410,7 +410,7 @@ class Edit:
     def judge(self, data, receipt=None, told=True):
         """How good a result is, against the clip that it came from: a row for pick()."""
         import numpy as np
-        from motion_feet import Legs, _ruler, beyond, gap, sliding
+        from motion_feet import HIGH, SIDES, Legs, _ruler, _step, beyond, gap, sliding
         r, p = data["local_rot_mats"][:, self.mine], data["root_positions"]
         near = slice(max(0, self.frame-AROUND-PINS-1), min(self.count, self.frame+AROUND+PINS+2))
         close = slice(max(0, self.frame-AROUND), self.frame+AROUND+1)
@@ -444,6 +444,21 @@ class Edit:
         misses = sum(_miss(far, short) for far, short in zip([row["offMetres"], *row.get("earlierOffMetres", ())], [key[2], *earlier]))
         jump = turns(r, p)-self.own[2]
         flaw = "the body leans back" if back > LEAN else f"a leg jumps at frame {near.start+1+int(jump.argmax())}" if jump.max() > BAD["jump"] else None
+        if flaw is None and slide is None:
+            # On stairs a wavering toe can still travel much farther at the same height. Retry without claiming contact.
+            ruler = _ruler(Legs(r, p, self.sk), (near.start, near.stop))
+            for side, name in enumerate(SIDES):
+                joint = name.lower()+"-foot"
+                if joint == self.joint or joint in self.also:
+                    continue
+                toe = self.names.index(name+"ToeBase")
+                old, new = self.at[near, toe], at[near, toe]
+                doubt, other_steps = ruler[side][2], ruler[1-side][3]
+                same = doubt & (other_steps >= HIGH["step"]) & (np.abs(new[:, 1]-old[:, 1]) < HIGH["near"])
+                extra = (_step(new)-_step(old))[same[1:] & same[:-1]].sum()
+                if round(float(extra), 4) > BAD["slide"]:
+                    flaw = f"the {name.lower()} foot travels {extra*100:.0f} cm farther at the same height"
+                    break
         return dict(row, fit=flaw is None, **({"flaw": flaw} if flaw else {}), **({"missesMetres": misses} if misses > 0 else {}))
 
     def bad(self, row):
