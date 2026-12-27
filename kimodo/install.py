@@ -135,7 +135,9 @@ def statement(mcp):
 def calling():
     """Which words call this engine, the short rules that a model gets with it, and the tools that only read. The format is registration-v2 of the workbench.
 
-    They say the same as what Ruyi 3.1 to 3.3 have built in, word for word. A workbench that reads them uses them instead of its own, older ones skip them."""
+    Ruyi 3.4 and later use them instead of what they have built in, older ones skip them. The words are ordinary ones: somebody walks, sits, picks something up,
+    a foot slides. The first tools go by what is asked for: a file, an export, a change of a clip, a loop, or else a new motion. test_registration has the
+    sentences that they were chosen for, `node dev/words.js` tries them with a workbench of your own."""
     return json.loads((BASE/"registration.json").read_text(encoding="utf-8"))
 
 
