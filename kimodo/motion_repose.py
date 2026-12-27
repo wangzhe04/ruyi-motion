@@ -456,24 +456,28 @@ class Edit:
                 frames = doubt & (other_steps >= HIGH["step"])
                 return frames[1:] & frames[:-1]
 
+            planted = np.zeros(len(SIDES))
             for side, name in enumerate(SIDES):
-                joint = name.lower()+"-foot"
-                if joint == self.joint or joint in self.also:
+                # Earlier pins are already in the source. Only the current request asks a foot to move.
+                if name.lower()+"-foot" == self.joint:
                     continue
                 toe = self.names.index(name+"ToeBase")
                 old, new = self.at[near, toe], at[near, toe]
                 added = _step(new)-_step(old)
-                extra = added[self.ruler[side][0] & ruler[side][0]].sum()
-                if round(float(extra), 4) > BAD["slide"]:
-                    flaw = f"the {name.lower()} foot slides {extra*100:.0f} cm farther while planted"
-                    break
+                shared = self.ruler[side][0] & ruler[side][0]
+                planted[side] = max(0., added[shared].sum())
                 # A toe wavering on stairs in either clip can travel farther without proven contact.
                 same = np.abs(new[:, 1]-old[:, 1]) < HIGH["near"]
                 uncertain = wavering(self.ruler, side) | wavering(ruler, side)
                 extra = added[uncertain & same[1:] & same[:-1]].sum()
-                if round(float(extra), 4) > BAD["slide"]:
+                if flaw is None and round(float(extra), 4) > BAD["slide"]:
                     flaw = f"the {name.lower()} foot travels {extra*100:.0f} cm farther at the same height"
-                    break
+            extra = round(float(planted.sum()), 4)
+            if extra > BAD["slide"]:
+                row["addedPlantedMetres"] = extra
+                side = SIDES[planted.argmax()].lower()
+                subject = "the feet together slide" if planted.round(4).all() else f"the {side} foot slides"
+                flaw = f"{subject} {extra*100:.0f} cm farther while planted"
         return dict(row, fit=flaw is None, **({"flaw": flaw} if flaw else {}), **({"missesMetres": misses} if misses > 0 else {}))
 
     def bad(self, row):
@@ -581,7 +585,7 @@ def _say(told, row):
     if "flaw" in told:
         text += f" Look at it: {told['flaw']}."
     if row["slideMetres"] is None or told["slideOfTheClipMetres"] is None:
-        return text+" We are not sure where the feet stand, so the sliding cannot be compared."
+        return text+" We are not sure where the feet stand in every frame, so total sliding cannot be compared."
     return text+f" In the new part the feet slide {row['slideMetres']*100:.0f} cm, in the clip {told['slideOfTheClipMetres']*100:.0f} cm."
 
 

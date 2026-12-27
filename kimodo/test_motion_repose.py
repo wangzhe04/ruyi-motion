@@ -134,6 +134,55 @@ class Questions(unittest.TestCase):
         note = repose._say(dict(frame=60, joint="pelvis", offMetres=0., feetTold=False, feetFree=edit.why, slideOfTheClipMetres=edit.own[0]), row)
         self.assertIn("not sure", note)
 
+    def after_landing(self, distances, *, both=False, pinned=False):
+        """Support is uncertain before the landing. All added travel is on the floor."""
+        from motion_quality import pose_tracks
+        frames = np.arange(90)
+        left = ramp(90, 27, 39, [0., -.12, 0.])+[0., .12, 0.]
+        r, p, sk = person(90, 77, left=left)
+        original = pose_tracks(r, p, sk, 30)
+        request = dict(source="clip.npz", frame=55, joint="pelvis", position=[0., .97, 0.])
+        ankle = original["posed_joints"][55, sk.bone_order_names.index("LeftFoot")]
+        earlier = [dict(frame=55, joint="left-foot", position=ankle.tolist())] if pinned else []
+        root = np.interp(frames, [35, 55, 75], [0., -.03, 0.])[:, None]*[0., 1., 0.]
+        path = np.interp(frames, [55, 66, 77] if pinned else [42, 55, 68], [0., 1., 0.])[:, None]*[1., 0., 0.]
+        draws = iter(distances)
+
+        def model(texts, lengths, *, num_samples, **kwargs):
+            samples = []
+            for _ in range(num_samples):
+                way = path*next(draws)
+                samples.append(person(90, 77, root=root, left=left+way, right=-way if both else 0.))
+            return dict(local_rot_mats=np.stack([r for r, _, _ in samples]), root_positions=np.stack([p for _, p, _ in samples]))
+        model.skeleton = skeleton(30)
+        with patch.object(plugin, "source"), patch("engine.arrays", return_value=original), patch.object(repose, "edits_of", return_value=earlier):
+            result = repose.generate(dict(edit=request, segments=[dict(text="Stand still.", seconds=3)]), lambda _: None, "cpu", model)
+        self.assertIsNone(result["edit"]["slideOfTheClipMetres"])
+        self.assertTrue(result["edit"]["arrived"])
+        toes = result["batch"][0]["posed_joints"][40:, [sk.bone_order_names.index(side+"ToeBase") for side in feet.SIDES]]
+        return result, np.linalg.norm(np.diff(toes[:, :, [0, 2]], axis=0), axis=2).sum()
+
+    def test_both_feet_count_toward_the_retry_after_landing(self):
+        result, travel = self.after_landing([.07, 0., 0.], both=True)
+        self.assertAlmostEqual(travel, 0., 4)
+        self.assertEqual(result["choice"]["used"], 2)
+        self.assertIn("16 cm", result["choice"]["rows"][0]["flaw"])
+
+    def test_a_foot_pinned_by_an_earlier_edit_can_still_drag_afterwards(self):
+        result, travel = self.after_landing([.12, 0., 0.], pinned=True)
+        self.assertLess(result["edit"]["earlier"][0]["offMetres"], 1e-6)
+        self.assertAlmostEqual(travel, 0., 4)
+        self.assertEqual(result["choice"]["used"], 2)
+        self.assertIn("24 cm", result["choice"]["rows"][0]["flaw"])
+
+    def test_least_added_planted_travel_wins_when_all_retries_fail(self):
+        result, travel = self.after_landing([.18, .12, .09])
+        self.assertAlmostEqual(travel, .18, 4)
+        self.assertEqual(result["choice"]["used"], 3)
+        rows = result["choice"]["rows"]
+        self.assertTrue(all(row["slideMetres"] is None and not row["fit"] for row in rows))
+        self.assertEqual([row["addedPlantedMetres"] for row in rows], [.36, .24, .18])
+
     def test_an_edit_that_drags_a_foot_after_an_ascent_is_retried(self):
         from motion_quality import pose_tracks
         for source, jitter, distance in ((.003, .003, None), (.003, 0., .24), (0., 0., .24)):

@@ -103,9 +103,11 @@ class Measures(unittest.TestCase):
 
     def test_a_glide_near_the_floor_threshold_is_counted_once(self):
         way = ramp(135, 0, 134, [0., 0., .40])
-        way[:, 1] = .017+.002*np.sin(np.arange(135)*.1)
-        r, p, sk = person(135, root=way, left=way, right=way)
-        self.assertAlmostEqual(feet.measure(r, p, sk)["slideMetres"], .80, 4)
+        for frequency in (.1, .65):
+            with self.subTest(frequency=frequency):
+                way[:, 1] = .017+.002*np.sin(np.arange(135)*frequency)
+                r, p, sk = person(135, root=way, left=way, right=way)
+                self.assertAlmostEqual(feet.measure(r, p, sk)["slideMetres"], .80, 4)
 
     def test_the_top_of_a_jump_is_not_a_step_even_when_it_is_slow(self):
         up = np.zeros((60, 3))

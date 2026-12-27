@@ -122,9 +122,13 @@ def _ruler(legs, window=None):
         for a, b, level in raised:
             ground[a:b] = level
         steps = ground.copy()
-        # Count the band between the floor and step thresholds even if the height wavers.
+        # A sustained glide can waver across the narrow band. Keep the plateau test for brief crossings.
         height = toe[:, 1]
-        shallow = (height >= LOW["toe"]) & (height < STAND["toe"]) & _level(height)
+        band = (height >= LOW["toe"]) & (height < STAND["toe"])
+        shallow = band & _level(height)
+        for a, b in _runs(band):
+            if b-a >= 2*HIGH["frames"]:
+                shallow[a:b] = True
         ground[shallow] = height[shallow]-HIGH["toe"]
         # Extend a confirmed surface across a fast glide.
         high = (height >= STAND["toe"]) & ~doubt
@@ -243,9 +247,12 @@ def pick(rows, free):
     fit = [k for k, row in enumerate(rows) if row["legsMetres"] >= APART and row.get("fit", True)] or range(len(rows))
 
     def cost(k, compare=False):
-        slide = rows[k]["slideMetres"]
+        row = rows[k]
+        slide = row["slideMetres"]
         extra = max(0., slide-free) if compare else 0.
-        return (extra+rows[k].get("missesMetres", 0.))*100+rows[k]["beyondDegrees"], slide is None, k
+        score = (extra+row.get("missesMetres", 0.))*100+row["beyondDegrees"]
+        # Confirmed added travel breaks ties between failed edits with uncertain totals.
+        return score, slide is None, row.get("addedPlantedMetres", 0.), k
 
     # Compare sliding among measured takes first. Only the other costs are shared with uncertain takes.
     measured = [k for k in fit if rows[k]["slideMetres"] is not None]
