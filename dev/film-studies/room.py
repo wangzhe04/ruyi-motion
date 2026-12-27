@@ -1,8 +1,7 @@
 """Two people of one film, 1.89 m apart, copied one after the other through the real worker: the first from the whole picture, the second from a part of it and with the camera of the first.
 Two shots with a camera each. Prints how far apart they stand in every shot. Call in kimodo/: python -B -X utf8 ../dev/film-studies/room.py <empty folder> [draft|final] [tall|small] [behind] [lens] [whole]
 tall, small: the second person is a tenth larger or smaller than the first, which the reader does not know. behind: that person stands 1.5 m farther back and 1.89 m from the first one all the same. lens: the focal length is
-given for the first one. whole: the second one is read
-from the whole picture too, for comparison. Needs: a Python with the libraries of the engine. About five minutes on one core (draft), twenty (final)."""
+given for the first one. whole: the second one is read from the whole picture too, for comparison. Needs: a Python with the libraries of the engine. About five minutes on one core (draft), twenty (final)."""
 import sys, os, json, time
 from pathlib import Path
 if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):

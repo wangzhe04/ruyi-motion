@@ -96,7 +96,8 @@
                             "apartMetres": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number", "minimum": 0 } },
                             "fartherMetres": { "type": "number" },
                             "passFrames": { "type": "array", "items": { "$ref": "#/$defs/span" } },
-                            "sameReadingFrames": { "type": "array", "maxItems": 20, "items": { "type": "integer", "minimum": 0 } }
+                            "sameReadingFrames": { "type": "array", "maxItems": 20, "items": { "type": "integer", "minimum": 0 } },
+                            "otherAstrayFrames": { "type": "array", "maxItems": 20, "items": { "type": "integer", "minimum": 0 } }
                           }
                         }
                       }

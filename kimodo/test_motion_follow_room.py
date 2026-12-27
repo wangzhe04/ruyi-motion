@@ -6,6 +6,7 @@ import io
 import json
 import math
 from pathlib import Path
+import re
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -21,7 +22,7 @@ import motion_follow_room as near
 import motion_follow_solve as solver
 import motion_hyperlink as link
 import plugin
-from test_motion_follow import SIZE, Film, authored, hop, lens, rows_of, seen_by, step
+from test_motion_follow import SIZE, Film, authored, going, hop, lens, rows_of, seen_by, step
 
 WHOLE = 1280, 854                             # the picture of the film. The made-up films are 480 wide and stand in its middle
 FOCAL = 900.
@@ -169,6 +170,29 @@ class SizeTests(RoomCase):
         self.assertEqual(room.seen[0].off, [(10, 39)])
         self.assertTrue(np.isnan(room.seen[0].lifted[:10]).all())
 
+    def test_a_camera_that_moves(self):
+        """It goes to the right and turns meanwhile, as a path that somebody knows. The size and the height are the same as with one that stands."""
+        n = 30
+        path = going(n)
+        path[:, [0, 3]] += .9
+        a = turned(step(n), 0, (.4, 0, 0))
+        first = filmed(a, path, seed=3)
+        readings = self.studio.read(first)
+        for camera in (None, "inbox/path.json"):
+            job = self.studio.known(first, path, readings, a[1], camera=camera)
+            for size in (.9, 1.1):
+                room = self.studio.room(self.studio.read(filmed(turned(step(n), 0, (1.4, 0, -.8)), path, size)), job)
+                self.assertEqual((room.by[0], room.seen[0].off, room.solved), ("floor", [], camera is None))
+                self.assertAlmostEqual(room.size[0]/size, 1, delta=.04)
+
+    def test_a_first_person_whose_job_is_gone_leaves_no_floor(self):
+        """The second one is there, and the camera came from a job that somebody has cleared away."""
+        path, a = stands(self.n), step(self.n)
+        film = filmed(a, path, seed=3)
+        job = self.studio.known(film, path, self.studio.read(film), a[1], camera=f"jobs/{'e'*32}/lens.json")
+        room = self.studio.room(self.studio.read(filmed(turned(a, 0, (1.89, 0, 0)), path, 1.1)), job)
+        self.assertEqual((room.by[0], room.seen[0].floor, len(room.people)), ("size", False, 1))
+
     def test_a_hop_is_not_lifted(self):
         room = self.room(turned(hop(), 0, (1.89, 0, 0)))
         self.assertGreater(float(np.nanmax(room.seen[0].high)), .12)
@@ -282,11 +306,16 @@ class PassingTests(RoomCase):
         astray = self.mixed(self.first, self.second, slice(24, 32))
         _, found, _ = self.look(self.second, astray, copied=self.first)
         self.assertEqual((found.same, int(found.gone.sum())), ({}, 0))
-        # A copy that went along cannot be told from the right one. Then these pictures are left out, and somebody has to look.
-        went = copy.deepcopy(astray)
-        went.marks[24:32] = self.second.marks[24:32]
-        _, found, _ = self.look(self.second, astray, copied=went)
-        np.testing.assert_array_equal(np.flatnonzero(found.gone), np.arange(24, 32))
+        # A copy that went along leaves its own way, and this one goes on. So nothing is left out here, and the other copy is told.
+        for name, pictures in (("for a while", slice(24, 32)), ("for good", slice(20, None)), ("from the start", slice(0, 12))):
+            astray = self.mixed(self.first, self.second, pictures)
+            astray.marks[pictures] = self.second.marks[pictures]
+            _, found, job = self.look(self.second, astray)
+            with self.subTest(name):
+                self.assertEqual((found.same, int(found.gone.sum())), ({}, 0))
+                np.testing.assert_array_equal(np.flatnonzero(found.astray[job]), np.arange(self.n)[pictures])
+        # With all of the shot on one body nobody can tell, and the copy that is there already counts.
+        self.assertTrue(self.look(self.second, filmed(self.b, self.path, seed=9))[1].gone.all())
 
     def test_two_readings_that_change_over_are_asked_about(self):
         """Nobody is where the other one is, and all the same both are wrong from there on."""
@@ -435,6 +464,22 @@ class WorkerTests(RoomCase):
         larger = self.run_it(source, previous=f"jobs/{one.id}/solution.npz", proportions=dict(whole=1.))
         self.assertEqual([(row.before, row.proportions) for row in larger.asked], [(None, {})]*2)
 
+    def test_an_answer_that_never_asked_for_the_size_is_told(self):
+        """As the engine 2.3.2 left them: the same request, and no word about the size."""
+        for size, trusted in ((1., True), (.9, False)):
+            source = self.second(size=size)
+            one = self.run_it(source)
+            with np.load(one.job/"solution.npz") as data:
+                kept = {key: data[key] for key in data.files}
+            facts = [{key: value for key, value in json.loads(str(row)).items() if key not in ("size", "placedBy", "moved")} for row in kept["facts"]]
+            np.savez(self.studio.home/"inbox/old.npz", **dict(kept, facts=np.array(list(map(json.dumps, facts)))))
+            again = self.run_it(source, previous="inbox/old.npz")
+            texts = [row["text"] for row in again.look if "did not ask" in row["text"]]
+            with self.subTest(size):
+                self.assertEqual((again.asked, [row["trusted"] for row in again.rooms], len(texts)), ([], [trusted]*2, 0 if trusted else 2))
+                self.assertTrue(trusted or re.search(r"did not ask how large the person is, and the feet say (9|10|11) % smaller than the first person\. .* shots=\[0\]", texts[0]), texts)
+            self.assertEqual([row.before is None for row in self.run_it(source, previous="inbox/old.npz", shots=[0]).asked], [not trusted])
+
     def test_a_distance_that_only_the_size_tells_is_not_trusted(self):
         def cut_off(points):
             points[:, :, 25:, 3] = .05
@@ -443,7 +488,7 @@ class WorkerTests(RoomCase):
         rows = [row for row in done.look if row["kind"] == "camera"]
         self.assertEqual([row["shot"] for row in rows], [0, 1])
         self.assertRegex(rows[0]["text"], r"not sure in this shot: the feet are outside the picture or covered\. Only the size in the picture tells it, \d\.\d m from the camera for somebody who is as large as the first person\. "
-                         r"One camera cannot tell somebody small from somebody far away: a person 10 % smaller than that is 0\.\d\d m nearer\. .* proportions whole")
+                         r"One camera cannot tell somebody small from somebody far away: a person 10 % smaller than that is 0\.\d\d m nearer\. .* proportions=\{\"whole\":x\}: x times as large as the first person\.")
         self.assertIn("The distances in the shots [0, 1] are not to be trusted, the rows of look say why.", done.note)
         self.assertGreater(abs(self.apart(done)-1.89).max(), .05)                # It is wrong, and that is why.
         # Somebody who knows the size says it.
@@ -455,10 +500,11 @@ class WorkerTests(RoomCase):
     def test_somebody_on_a_step_is_asked_about(self):
         done = self.run_it(self.second((1.89, .16, 0)))
         row = next(row for row in done.look if row["kind"] == "camera")
-        self.assertRegex(row["text"], r"stands where the feet are seen on the floor, 5\.\d m from the camera, and has to be 1\d % larger than the first person for that\. .*with the feet 1\d cm above the floor.*proportions whole 1")
+        self.assertRegex(row["text"], r"stands where the feet are seen on the floor, 5\.\d m from the camera, and has to be 1\d % larger than the first person for that\. .*with the feet 1\d cm above the floor.*proportions=\{\"whole\":1\}\.")
         self.assertFalse(done.rooms[0]["trusted"])
         higher = self.run_it(self.second((1.89, .16, 0)), proportions=dict(whole=1))
         np.testing.assert_allclose(self.apart(higher), 1.89, atol=.07)
+        self.assertEqual(([row for row in higher.look if row["kind"] == "camera"], higher.rooms[0]["trusted"]), ([], True))      # Somebody has looked.
 
     def test_somebody_who_is_carried_is_placed_by_size_and_told(self):
         done = self.run_it(self.second((.35, .8, 0), part=None))
@@ -467,6 +513,30 @@ class WorkerTests(RoomCase):
         self.assertEqual([(row["offFloorFrames"], row["trusted"]) for row in done.rooms], [([[0, 8]], False), ([[8, 16]], False)])
         row = next(row for row in done.look if row["kind"] == "camera")
         self.assertRegex(row["text"], rf"about 0\.8 m above the floor of this room at the frames 0 to 7, .*somebody carries this person.* The one of jobs/{self.first} is 0\.\d m beside\. ")
+
+    def test_readings_that_go_astray_are_told_on_the_right_side(self):
+        """In the first shot the reading of one of the two is on the other one, for three pictures."""
+        a, b = filmed(self.still, self.path, seed=3, noise=.5), filmed(turned(self.still, 0, (1.89, 0, 0)), self.path, noise=.5)
+        wrong = copy.deepcopy(b)
+        wrong.points[:, 4:7] = a.points[:, 4:7]+.3
+        done = self.run_it(self.studio.read(wrong, cuts=[self.cut]))
+        self.assertEqual(done.rooms[0]["people"][0]["sameReadingFrames"], [4, 5, 6])
+        row = next(row for row in done.look if row["kind"] == "unseen")
+        self.assertRegex(row["text"], rf"^The reading lies on the person of jobs/{self.first} at the frames 4 to 6: .*so the movement there is made up from the pictures around\. ")
+        self.assertFalse(any("Nobody was read" in row["text"] for row in done.look))
+        self.assertIn(f"In the shots [0] some of the readings lie on the person of jobs/{self.first} and were left out, see look.", done.note)
+        np.testing.assert_allclose(self.apart(done), 1.89, atol=.05)
+        # And the other way round: the copy that is there already was on this person.
+        astray, places = copy.deepcopy(a), self.still[1].copy()
+        astray.points[:, 4:7], astray.marks[4:7], places[4:7, 0] = b.points[:, 4:7]+.3, b.marks[4:7], 1.89
+        readings = self.studio.read(astray, cuts=[self.cut])
+        first = self.studio.known(astray, self.path, readings, places, [self.cut])
+        done = self.run_it(self.studio.read(b, cuts=[self.cut]), first)
+        one = done.rooms[0]["people"][0]
+        self.assertEqual((one["otherAstrayFrames"], "sameReadingFrames" in one), ([4, 5, 6], False))
+        np.testing.assert_allclose(one["apartMetres"], 1.89, atol=.05)           # Without those frames.
+        self.assertTrue(any(re.search(rf"At the frames 4 to 6 the reading of the person of jobs/{first} lies on this one: that copy went over", row["text"]) for row in done.look))
+        np.testing.assert_allclose(self.apart(done), 1.89, atol=.05)
 
     def test_two_bodies_in_one_place_are_told(self):
         done = self.run_it(self.studio.read(filmed(turned(self.still, 180, (.08, 0, 0)), self.path, noise=.5), cuts=[self.cut]))
@@ -477,12 +547,13 @@ class WorkerTests(RoomCase):
         """Nobody gave the focal length of the first person. The camera of this film is the true one, but nothing says that."""
         done = self.run_it(self.second((.6, 0, -1.6)))
         text = next(row["text"] for row in done.look if row["kind"] == "camera")
-        self.assertRegex(text, rf"stands 1\.\d m farther from the camera than the one of jobs/{self.first}\. These metres depend on the focal length.*copy the first person again with focalPixels in cameras")
+        self.assertRegex(text, rf"stands 1\.\d m farther from the camera than the one of jobs/{self.first}\. These metres depend on the focal length and how far the camera looks up or down, .* may be 0\.[23] m off\..*copy the first person again with "
+                         "focalPixels and pitch in cameras")
         self.assertFalse(done.rooms[0]["trusted"])
         request = self.studio.home/"jobs"/self.first/"request.json"
         kept = request.read_text("utf8")
         self.addCleanup(request.write_text, kept, "utf8")
-        for rows, trusted in (([dict(focalPixels=900)], [True, True]), ([dict(shot=1, focalPixels=900)], [False, True]), ([dict(pitch=2)], [False, False])):
+        for rows, trusted in (([dict(focalPixels=900, pitch=-2)], [True, True]), ([dict(shot=1, focalPixels=900, pitch=-8)], [False, True]), ([dict(pitch=-2)], [False, False]), ([dict(focalPixels=900)], [False, False])):
             request.write_text(json.dumps(dict(name="motion_follow", args=dict(source=self.readings, cameras=rows))), "utf8")
             self.assertEqual([row["trusted"] for row in self.run_it(self.second((.6, 0, -1.6))).rooms], trusted, rows)
 
@@ -493,7 +564,7 @@ class WorkerTests(RoomCase):
         first = self.studio.known(film, self.path, readings, self.still[1], [self.cut], camera="inbox/path.json")
         done = self.run_it(self.second(), first)
         text = next(row["text"] for row in done.look if row["kind"] == "camera")
-        self.assertRegex(text, rf"The feet of the first person, jobs/{first}, say (9|10|11) % larger than the body of the engine .*Copy the first person again with the same cameraPath and proportions whole 1\.(09|1\d)")
+        self.assertRegex(text, rf"The feet of the first person, jobs/{first}, say (9|10|11) % larger than the body of the engine .*Copy the first person again with the same cameraPath and proportions=\{{\"whole\":1\.(09|1\d)\}}")
         self.assertFalse(done.rooms[0]["trusted"])
 
     def test_the_same_person_and_a_covered_one_are_refused_before_anything_is_fitted(self):
