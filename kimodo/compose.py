@@ -78,6 +78,16 @@ def source_times(intervals, count, rate, speed):
     return np.minimum(np.arange(count)*(rate*speed)/FPS, intervals)
 
 
+def adjusted_step(clip):
+    """Source frames per output interval when the requested speed misses the endpoint."""
+    speed = clip.get("speed", 1)
+    if speed != 1:
+        intervals = (clip["endFrame"]-clip["startFrame"]-1)*clip.get("repeat", 1)
+        steps = clip["frames"]-1
+        if steps*(clip["sourceFps"]*speed)/FPS != intervals:
+            return intervals/steps
+
+
 def resample(r, p, rate, speed=1, *, saved_length=False):
     """Samples at 30 fps. speed above 1 makes the clip shorter: its last frame is still its last frame."""
     if rate == FPS and speed == 1:
@@ -211,9 +221,8 @@ def load_clip(spec, *, retain_rate=False, native=None, saved_length=False):
                 native[key] = np.column_stack([np.interp(t, np.arange(len(col)), col) for col in selected.T])
     clip = dict(source=spec["source"], input=kind, sourceFps=rate, startFrame=start,
                 endFrame=end, frames=len(p), **({"speed": speed} if speed != 1 else {}), **({"repeat": repeat} if repeat != 1 else {}))
-    intervals = (end-start-1)*repeat
-    if not retain_rate and speed != 1 and (len(p)-1)*(rate*speed)/FPS != intervals:
-        clip["sourceStep"] = intervals/(len(p)-1)
+    if not retain_rate and (step := adjusted_step(clip)) is not None:
+        clip["sourceStep"] = step
     return r, p, clip
 
 
@@ -653,6 +662,8 @@ def _compose(job, args, progress, *, saved_length=False):
     if scales[0] != 1.:
         report["characterScale"] = scales[0]
     hands = carried_hands(args, edits, seams, frames, time_map)
+    for clip in edits:
+        clip.pop("sourceStep", None)  # Internal timing, recoverable from the reported frame ranges.
     if r.shape[1] == 77:
         # A hand on the own body belongs there on a character with other proportions too, though nobody asked for it.
         import motion_surface
