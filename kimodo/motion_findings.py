@@ -590,11 +590,9 @@ def feet(one, who):
     said, edit, found, limit = one.get("feet"), one.get("edit"), [], motion_rules.generated("told")
     if said and said["way"] != "model":                          # Whoever asks for the feet of the model wants them to slide, on skates for example.
         most = round(limit["slide"]*max(1., said["seconds"]/limit["seconds"]), 3)
-        time, but, more = f"in {said['seconds']:g} s", f"The limit is {limit['slide']*100:g} cm in {limit['seconds']:g} s.", dict(limit=most, unit="m", fix="Take another seed.", **who)
         if (way := said["slideMetres"]) > most:
-            found.append(row("feet_slide", "feet", "warning", f"The feet slide {way*100:.0f} cm over the ground {time}. {but}", value=way, **more))
-        if (way := said.get("offFloorMetres", 0.)) > most:
-            found.append(row("feet_off_floor", "feet", "warning", f"Feet that rest above the floor, as on steps, move {way*100:.0f} cm there {time}, and nothing holds them. {but}", value=way, **more))
+            found.append(row("feet_slide", "feet", "warning", f"The feet slide {way*100:.0f} cm over the ground in {said['seconds']:g} s. The limit is {limit['slide']*100:g} cm in {limit['seconds']:g} s.",
+                             value=way, limit=most, unit="m", fix="Take another seed.", **who))
     if said and said["beyondDegrees"] > limit["joint"]:
         found.append(row("joint_past_limit", "joints", "warning", f"The {said['beyondJoint']} goes {said['beyondDegrees']:.0f} degrees past its limit at frame {said['beyondFrame']}.",
                          frame=said["beyondFrame"], value=said["beyondDegrees"], limit=limit["joint"], unit="degrees", part=said["beyondJoint"], fix="Take another seed.", **who))

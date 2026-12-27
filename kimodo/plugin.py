@@ -202,7 +202,7 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
                          "maxSeconds is a cooperative budget including queue time.",
              properties=dict(maxSeconds=dict(number(1, 3600), default=900))),
          "transition": number(1, 29), "postprocess": BOOL, "standardTPose": BOOL,
-         "feet": dict(enum("held", "model"), description="held (default): feet that stand on the floor slide less, and a heel rises before its ankle bends too far. candidates[].feet has the numbers. "
+         "feet": dict(enum("held", "model"), description="held (default): feet that stand, on the floor or on steps, slide less, and a heel rises before its ankle bends too far. candidates[].feet has the numbers. "
                                                        "model leaves them as the model makes them: write it for skating, a moonwalk or sliding steps, and for the results of engines up to 2.3.2. SOMA models only."),
          "heading": number(-6.284, 6.284, "number"), "rootMargin": number(0, 1, "number"),
          "guidance": enum("nocfg", "regular", "separated"),

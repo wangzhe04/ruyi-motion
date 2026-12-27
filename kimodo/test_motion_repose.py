@@ -99,17 +99,18 @@ class Questions(unittest.TestCase):
             self.assertFalse(edit.told)
             self.assertIn(why, edit.why)
 
-    def test_on_steps_it_says_that_standing_is_known_only_on_the_floor(self):
-        r, p, sk = on_steps(135, slip=.10)
+    def test_feet_on_steps_stand_there(self):
+        r, p, sk = on_steps(135, slip=.02)
         place = at(r, p, sk)[70, sk.bone_order_names.index("Hips")]
         edit = repose.Edit(dict(local_rot_mats=r, root_positions=p), dict(frame=70, joint="pelvis", position=(place+[0., -.05, 0.]).tolist()))
-        self.assertIn("above the floor", edit.why)
+        self.assertEqual((edit.stand, edit.told), ([True, True], True), edit.why)
+        # The bent pose keeps both on their steps, and what they slide there counts.
+        there = at(edit.key[0][None], edit.key[1][None], edit.sk)[0]
+        for name in ("LeftToeBase", "RightToeBase"):
+            np.testing.assert_allclose(there[edit.names.index(name)], at(r, p, sk)[70, sk.bone_order_names.index(name)], atol=.002)
         row = edit.judge(dict(local_rot_mats=r, root_positions=p))
-        # What the toes go on the steps is no 0, neither in the clip nor in the result.
-        self.assertGreater(edit.own[0], .08)
+        self.assertGreater(edit.own[0], .02)
         self.assertAlmostEqual(row["slideMetres"], edit.own[0], 3)
-        told = dict(joint="pelvis", frame=70, offMetres=0., arrived=True, feetTold=False, feetFree=edit.why, slideOfTheClipMetres=edit.own[0])
-        self.assertRegex(repose._say(told, row, dict(offFloorFrames=50)), r"slide \d+ cm, in the clip \d+ cm, also counted where they rest above the floor")
 
     def test_the_weight_of_a_body_is_above_its_feet_or_beside_them(self):
         r, p, sk = person(1)

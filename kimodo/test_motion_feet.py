@@ -116,20 +116,21 @@ class Measures(unittest.TestCase):
         self.assertAlmostEqual(told["beyondDegrees"], 50.-rules.generated("limits")["ankle sideways"][1], 0)
         self.assertEqual(feet.measure(*person(hips=np.full(60, 25.), yaw=np.full(60, -25.)))["beyondDegrees"], 0.)
 
-    def test_feet_that_rest_above_the_floor_are_told_and_not_counted_as_0(self):
+    def test_feet_that_stand_on_steps_slide_as_those_on_the_floor(self):
         r, p, sk = on_steps()
         told = feet.measure(r, p, sk)
-        self.assertLess(told["slideMetres"], .02)
-        self.assertAlmostEqual(told["offFloorMetres"], .10, 2)
-        self.assertGreater(told["offFloorFrames"], 55)
-        np.testing.assert_allclose(told["offFloorHeights"], [.18+.03, .36+.03], atol=.012)
+        self.assertAlmostEqual(told["slideMetres"], .10, 2)
+        self.assertGreater(told["stepFrames"], 55)
+        np.testing.assert_allclose(told["stepHeights"], [.18, .36], atol=.012)
         for still in (person(), person(root=[0., 0., 0.], left=drift(60, 5, 55, [0., 0., .06]))):
-            self.assertNotIn("offFloorFrames", feet.measure(*still))
+            self.assertNotIn("stepFrames", feet.measure(*still))
+        # Somebody who lies there with his feet a little up does not stand on them.
+        self.assertNotIn("stepFrames", feet.measure(*person(root=[0., -.85, 0.], left=[0., .15, .75], right=[0., .15, .75])))
         # Neither a step nor the top of a jump is a rest.
         t = (np.arange(60)-30)/30
         up = np.zeros((60, 3))
         up[:, 1] = np.maximum(0., .3-4.9*t*t)
-        self.assertNotIn("offFloorFrames", feet.measure(*person(left=up, right=up, root=up)))
+        self.assertNotIn("stepFrames", feet.measure(*person(left=up, right=up, root=up)))
 
     def test_robots_and_other_bodies_are_not_measured(self):
         for joints in (22, 34):
@@ -169,6 +170,20 @@ class Hold(unittest.TestCase):
             legs = [sk.bone_order_names.index(side+part) for side in ("Left", "Right") for part in ("Leg", "Shin", "Foot", "ToeBase")]
             self.same(np.delete(r, legs, 1), np.delete(q, legs, 1))
             self.assertLess(np.abs(places(r, p, sk, "LeftToeBase")[:, 1]-places(q, root, sk, "LeftToeBase")[:, 1]).max(), .002)
+
+    def test_feet_on_steps_are_held_there(self):
+        for slip in (.03, .05):
+            with self.subTest(slip=slip):
+                r, p, sk = on_steps(slip=slip)
+                q, root, told = feet.hold(r, p, sk)
+                before, after = feet.measure(r, p, sk), feet.measure(q, root, sk)
+                self.assertGreater(before["slideMetres"], 1.8*slip)
+                self.assertLess(after["slideMetres"], .25*before["slideMetres"])
+                self.assertGreaterEqual(told["stands"], 4)                          # Two on the floor, two on the steps.
+                for name in ("LeftToeBase", "RightToeBase"):
+                    was, now = places(r, p, sk, name), places(q, root, sk, name)
+                    self.assertLess(np.abs(now-was)[:, 1].max(), .004)
+                    self.assertLess(np.linalg.norm(now-was, axis=1).max(), rules.generated("hold.most")+1e-4)
 
     def test_no_foot_is_moved_more_than_a_little_from_where_the_model_put_it(self):
         most = rules.generated("hold.most")

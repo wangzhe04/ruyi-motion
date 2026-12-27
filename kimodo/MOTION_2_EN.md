@@ -97,7 +97,7 @@ The feet that the model draws slide: in 20 newly generated clips of 4.5 seconds 
 - Where an ankle over a foot on the ground would bend more than 28 degrees, the heel comes up and the toe stays.
 - If a stand would twist a joint further or let the knee jump, its heading is let go first, and if that does not help it is given up.
 - **For sliding steps write `"feet":"model"`.** Only a foot that glides far, more than 8 cm from the middle of its rest, is left alone by itself. Shorter glides are held: a moonwalk slides 16 cm instead of 42, a skater 16 instead of 44.
-- **Only the floor at height 0 is known.** Feet on stairs, a ladder or a stool are not held and not in `slideMetres`. Then `offFloorFrames` says in how many frames, `offFloorHeights` how high the toes are, and `offFloorMetres` how far they move meanwhile.
+- **Feet on stairs, a ladder or a stool stand, too:** the toe keeps its height, is slow, and the hips are well above it. In 9 clips of stairs and ladders the feet slide 10 cm instead of 35. `stepFrames` says in how many frames a foot stands higher than the floor, and `stepHeights` how high the lowest and the highest step is, in metres. The engine does not know where your steps are: these heights are where the model put the feet. A foot that is held still in the air counts as one that stands.
 - `pins`, contacts that you asked for, everything outside a `replaceRange` and its first and last frame keep their bytes. A `replaceRange` of a part of the body, `"postprocess":false`, G1 and SMPL-X are not touched.
 
 The same 20 clips slide 5.9 cm on average. Of 60 results 6 had a joint more than 2 degrees past its limit before, and 1 has now. `"feet":"model"` keeps what the model made, bit for bit as 2.3.2 did, so it also gets an old result again.
@@ -120,7 +120,7 @@ The same 20 clips slide 5.9 cm on average. Of 60 results 6 had a joint more than
 - Everything outside the window keeps its bytes, and the fingers stay as they were. `candidates[0].edit` says how far the joint is from its place, and whether the model was told where the feet stand, or why not. If it is not within 2 cm, or something that was placed before has moved, the check `effector_targets` is `failed`, the job is still done, and `edit.fix` has the next step: a nearer place if the body does not get there; another seed if the body could and the model did not follow, or `motion_keyframe` with this clip as `base`, which puts it there exactly.
 - If the pelvis goes far to the side or ahead, the body can lean beyond its feet for a moment. No number finds that, so watch it.
 
-Feet that slide more than 20 cm in 4.5 seconds (a longer motion has as much more), feet on stairs that move as far, a joint more than 2 degrees past its limit and an edit that missed its place are listed in `rlink.findings`, but no sliding with `"feet":"model"`. The numbers are in `motion_rules.json` under `generated`.
+Feet that slide more than 20 cm in 4.5 seconds (a longer motion has as much more), a joint more than 2 degrees past its limit and an edit that missed its place are listed in `rlink.findings`, but no sliding with `"feet":"model"`. The numbers are in `motion_rules.json` under `generated`.
 
 ## Plan the key poses first, then start
 

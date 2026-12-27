@@ -217,19 +217,21 @@ class Listed(Studio):
         self.assertAlmostEqual(row["limit"], .2*10/4.5, 3)
         self.assertRegex(row["text"], r"^The feet slide \d\d cm over the ground in 10 s. The limit is 20 cm in 4.5 s.$")
 
-    def test_feet_on_steps_are_no_feet_that_do_not_slide(self):
-        self.drawn = lambda n, k, samples: on_steps(n, slip=.14)
-        done = self.run_job(segments=[dict(WALK[0], seconds=3)])
-        told = done["result"]["candidates"][0]["feet"]
-        self.assertGreater(told["offFloorFrames"], 55)
-        self.assertRegex(told["note"], r"In \d+ frames a foot rests with its toe \d+ to \d+ cm above the floor.* 2\d cm")
-        row, = self.rows(done)
-        self.assertEqual((row["code"], row["unit"]), ("feet_off_floor", "m"))
-        self.assertAlmostEqual(row["value"], told["offFloorMetres"], 4)
-        # The numbers of the model say so, too, and there is no sentence about 0 cm.
-        plain = self.run_job(segments=[dict(WALK[0], seconds=3)], feet="model")["result"]["candidates"][0]["feet"]
-        self.assertEqual(plain["offFloorFrames"], told["offFloorFrames"])
-        self.assertTrue(plain["note"].startswith("In "), plain["note"])
+    def test_feet_on_steps_are_held_and_told(self):
+        self.drawn = lambda n, k, samples: on_steps(n)
+        stairs = [dict(WALK[0], seconds=3)]
+        done, plain = self.run_job(segments=stairs), self.run_job(segments=stairs, feet="model")
+        told, raw = (status["result"]["candidates"][0]["feet"] for status in (done, plain))
+        self.assertGreater(told["stepFrames"], 55)
+        self.assertAlmostEqual(raw["slideMetres"], .10, 2)
+        self.assertAlmostEqual(told["slideBeforeMetres"], .10, 2)
+        self.assertLess(told["slideMetres"], .03)
+        self.assertRegex(told["note"], r"In \d+ frames a foot stands higher than the floor, 1\d to 3\d cm, as on steps\.")
+        self.assertEqual(self.rows(done), [])
+        # What cannot be held there is in the list like a slide on the floor.
+        self.drawn = lambda n, k, samples: on_steps(n, slip=.16)
+        row, = self.rows(self.run_job(segments=stairs))
+        self.assertEqual(row["code"], "feet_slide")
 
     def test_a_joint_past_its_limit_is_named_with_its_frame(self):
         drawn = self.drawn

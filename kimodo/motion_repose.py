@@ -242,7 +242,7 @@ def beside(at, names, moving=None):
         ahead = (toe-ankle)[[0, 2]]
         ahead = ahead/max(np.linalg.norm(ahead), 1e-8)
         corners += [toe[[0, 2]], toe[[0, 2]]+ahead*.07]
-        if ankle[1] < .105:                                            # The heel is down as well.
+        if ankle[1]-max(0., toe[1]-.05) < .105:                        # The heel is down as well, on the floor or on a step.
             corners.append(ankle[[0, 2]]-ahead*.03)
     here = weight(at, names)[[0, 2]]
     ways = [here] if moving is None else [here+moving[[0, 2]]*.3*k for k in np.linspace(-1, 1, 21)]
@@ -282,7 +282,7 @@ class Edit:
     def __init__(self, original, request, held=True, edits=()):
         import numpy as np
         from compose import skeleton
-        from motion_feet import Legs, high, stands
+        from motion_feet import Legs, footing
         self.request, self.frame, self.joint = request, request["frame"], request["joint"]
         self.sk, self.full = skeleton(30), skeleton(original["local_rot_mats"].shape[1])
         names = self.full.bone_order_names
@@ -293,7 +293,7 @@ class Edit:
         self.seen = context(self.count, self.frame)
         self.at = self.places(self.r, self.p)
         legs = Legs(self.r, self.p, self.sk)
-        self.stand = [any(a <= self.frame-2 and self.frame+2 < b for a, b in stands(legs.toe(side))) for side in (0, 1)]
+        self.stand = [any(a <= self.frame-2 and self.frame+2 < b for a, b in footing(legs, side)) for side in (0, 1)]
         moved = {"left-foot": 0, "right-foot": 1}.get(self.joint)
         keep = [stood and side != moved for side, stood in enumerate(self.stand)]
         # What was edited before stays where it is, unless this is the same joint again.
@@ -307,9 +307,7 @@ class Edit:
         self.short = [float(np.linalg.norm(after[self.names.index(bone(row["joint"]))]-row["position"])) if row["frame"] == self.frame else 0. for row in self.earlier]
         # The weight of a walker is beside his feet in many frames. What counts is how much farther the edit takes it.
         self.farther = beside(after, self.names, speed)-beside(self.at[self.frame], self.names, speed)
-        above = any(a <= self.frame < b for _, a, b in high(legs))
-        self.why = ("feet: model" if not held else "a foot is what moves" if moved is not None else
-                    "a foot is above the floor, as on steps, and standing is known only on the floor" if above else "not both feet stand" if not all(self.stand) else
+        self.why = ("feet: model" if not held else "a foot is what moves" if moved is not None else "not both feet stand" if not all(self.stand) else
                     "the weight would be too far beside them, so it may take a step" if self.farther > BEYOND else None)
         self.told = self.why is None
 
@@ -373,30 +371,25 @@ class Edit:
     def judge(self, data):
         """How good a result is, against the clip that it came from: a row for pick()."""
         import numpy as np
-        from motion_feet import Legs, beyond, gap, sliding, way_above
+        from motion_feet import Legs, beyond, gap, sliding
         r, p = data["local_rot_mats"][:, self.mine], data["root_positions"]
         near = slice(max(0, self.frame-AROUND-PINS-1), min(self.count, self.frame+AROUND+PINS+2))
         close = slice(max(0, self.frame-AROUND), self.frame+AROUND+1)
         middle = slice(max(0, self.frame-AROUND//2), self.frame+AROUND//2+1)
-
-        def slid(r, p):
-            """On the floor and on steps. Whether a foot that rests higher than the floor stands there or hangs, the clip is measured the same way."""
-            legs = Legs(r[near], p[near], self.sk)
-            return sliding(legs)[0]+way_above(legs)
 
         def turns(r, p):
             """Metres a second by which a knee, an ankle or a toe changes its speed from one frame to the next, the most of all of them."""
             legs = Legs(r[near], p[near], self.sk)
             return np.max([np.linalg.norm(np.diff(legs.places[side][k], 2, axis=0), axis=1) for side in (0, 1) for k in (1, 2, 3)], axis=0)*FPS
         if not hasattr(self, "own"):
-            self.own = slid(self.r, self.p), np.maximum(beyond(self.r[near], self.sk)[0], 0.), turns(self.r, self.p).max()
+            self.own = sliding(Legs(self.r[near], self.p[near], self.sk))[0], np.maximum(beyond(self.r[near], self.sk)[0], 0.), turns(self.r, self.p).max()
         past, names = beyond(r[near], self.sk)
         worse = np.maximum(past-self.own[1], 0.)
         joint = int(worse.max(axis=0).argmax())
         at = self.places(r, p)
         back = np.maximum(np.minimum(leaning(self.at[middle], self.names), 0.)-leaning(at[middle], self.names), 0.).max()
         off = lambda row: round(float(np.linalg.norm(at[row["frame"], self.names.index(bone(row["joint"]))]-row["position"])), 4)  # noqa: E731
-        row = dict(slideMetres=round(slid(r, p), 4), beyondDegrees=round(float(worse.max()), 2), legsMetres=round(gap(Legs(r[close], p[close], self.sk)), 3),
+        row = dict(slideMetres=round(sliding(Legs(r[near], p[near], self.sk))[0], 4), beyondDegrees=round(float(worse.max()), 2), legsMetres=round(gap(Legs(r[close], p[close], self.sk)), 3),
                    leansBackDegrees=round(float(back), 1), offMetres=off(self.request), **({"earlierOffMetres": [off(old) for old in self.earlier]} if self.earlier else {}))
         if worse.max() >= 1:
             row["beyondJoint"] = names[joint]
@@ -484,7 +477,7 @@ def generate(args, progress, device, model):
         told["earlier"] = [dict(joint=old["joint"], frame=old["frame"], offMetres=far, stayed=far <= OFF) for old, far in zip(edit.earlier, rows[used]["earlierOffMetres"])]
     if not rows[used]["fit"]:
         told["flaw"] = rows[used]["flaw"]
-    told["note"] = _say(told, rows[used], best["feet"])
+    told["note"] = _say(told, rows[used])
     if fix := _fix(edit, told, len(made)):
         told["fix"] = fix
     choice = {}
@@ -499,15 +492,14 @@ def generate(args, progress, device, model):
                 feet={(provenance["seed"], provenance["sample"]): best["feet"]}, provenance=provenance, edit=told, **choice)
 
 
-def _say(told, row, feet):
+def _say(told, row):
     text = f"In frame {told['frame']} the {told['joint'].replace('-', ' ')} is {told['offMetres']*100:.1f} cm from where it was asked for."
     for old in told.get("earlier", ()):
         text += f" The {old['joint'].replace('-', ' ')} of frame {old['frame']}, moved before, "+("stayed." if old["stayed"] else f"is now {old['offMetres']*100:.0f} cm from its place.")
     text += " Both feet stand, and the model was told where." if told["feetTold"] else f" The model was not told where the feet stand: {told['feetFree']}."
     if "flaw" in told:
         text += f" Look at it: {told['flaw']}."
-    return text+(f" In the new part the feet slide {row['slideMetres']*100:.0f} cm, in the clip {told['slideOfTheClipMetres']*100:.0f} cm"+(
-        ", also counted where they rest above the floor and nothing holds them." if feet.get("offFloorFrames") else "."))
+    return text+f" In the new part the feet slide {row['slideMetres']*100:.0f} cm, in the clip {told['slideOfTheClipMetres']*100:.0f} cm."
 
 
 def _fix(edit, told, made):
