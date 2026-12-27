@@ -182,7 +182,8 @@ def capabilities():
                                   workerPriority=True,
                                   motionPlan=planner(),
                                   promptBatch=Path(__file__).with_name("motion_prompt_batch.py").is_file(),
-                                  generationFingerprint=True, contactEvidence=True,
+                                  generationFingerprint=True, contactEvidence=True, heldFeet=Path(__file__).with_name("motion_feet.py").is_file(),
+                                  poseEdit=Path(__file__).with_name("motion_repose.py").is_file(),
                                   sceneConstraints=scene, sceneRepair=scene,
                                   sceneSweep=scene and Path(__file__).with_name("motion_space.py").is_file(),
                                   reachSweep=Path(__file__).with_name("motion_space.py").is_file(),
@@ -242,8 +243,7 @@ def sources(args):
         names.extend(name for name in craft_sources(args["craft"]) if name != args.get("reference"))
     if "reference" in args:
         names.append(args["reference"])
-    if "replaceRange" in args:
-        names.append(args["replaceRange"]["source"])
+    names.extend(args[key]["source"] for key in ("replaceRange", "edit") if key in args)
     for group in ("clips", "pins", "actions"):
         names.extend(item["source"] for item in args.get(group, []))
     if "poses" in args:
@@ -667,7 +667,7 @@ def describe(job, operation, args, result, hashes):
     # Clips that craft only looks at add no data to the output, so they cannot change its fidelity.
     edited = sources({k: v for k, v in args.items() if k != "craft"})
     inherited = {source_fidelity(home, path, digest) for path, digest in hashes.items() if path in edited}
-    patched = args.get("replaceRange", {}).get("source")
+    patched = args.get("replaceRange", args.get("edit", {})).get("source")
     has_estimated_patch = patched in hashes and source_fidelity(home, patched, hashes[patched]) == "contains_estimated_pose"
     for path in sorted(paths, key=lambda p: p.as_posix()):
         relative = path.relative_to(home).as_posix()
@@ -730,7 +730,10 @@ def describe(job, operation, args, result, hashes):
                         check_candidate(path.parent, item, candidate)
                     item.update({k: candidate[k] for k in ("seed", "batch", "sample", "batchSize", "metrics")})
                     item.update({k: candidate[k] for k in ("profile", "generationFingerprint", "biomechanics",
-                                                          "sceneSummary", "spaceSummary") if k in candidate})
+                                                          "sceneSummary", "spaceSummary", "feet", "choice", "edit") if k in candidate})
+                    if "edit" in args:
+                        edit = candidate["edit"]
+                        checks.append(dict(name="effector_targets", status="passed" if edit["arrived"] and all(old["stayed"] for old in edit.get("earlier", ())) else "failed"))
             if operation in ("motion_compose", "motion_loop"):
                 from compose import skeleton
                 item.update(metrics=result["metrics"], profile=result["profile"])

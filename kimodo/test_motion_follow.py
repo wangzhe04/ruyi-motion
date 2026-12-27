@@ -477,6 +477,38 @@ class CopyTests(unittest.TestCase):
                 load(**change)
 
 
+class ReaderModelTests(unittest.TestCase):
+    """Which of the two pose models read the film stands in the report."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        for sub in ("jobs", "inbox", "motions"):
+            (self.home/sub).mkdir()
+        for module in (plugin, engine):
+            item = patch.object(module, "HOME", self.home)
+            item.start()
+            self.addCleanup(item.stop)
+
+    def test_the_report_says_which_pose_model_read_the_film(self):
+        film = Film(*authored(4, [dict(frame=0)]), outline=False)
+
+        def solve(shot, known, **kw):
+            return None, solver.Answer(shot.start, shot.end, {}, p=np.tile([0, .93, 0], (4, 1)), root=np.zeros((4, 3)), q=solver.USUAL.repeat(4, 1),
+                                       camera=list(CAMERA.values()), proportions=np.ones(5), contact=np.zeros((4, 2, 3)), grip=np.zeros((0, 2, 16)))
+        for name, more in (("c1", dict(model="heavy")), ("c2", dict(model="full")), ("c3", {}), ("c4", dict(model="other"))):
+            job = self.home/"jobs"/(name*16)
+            job.mkdir()
+            film.save(self.home/f"inbox/{name}.npz", **more)
+            with patch.object(solver, "solve", solve):
+                result = follow.follow(job, dict(source=f"inbox/{name}.npz", effort="draft"), lambda stage: None)
+            report = json.loads((job/"follow.json").read_text("utf8"))
+            said = more.get("model") if more.get("model") != "other" else None
+            # In follow.json and, as film, in the receipt. The result of the job gets no new field.
+            self.assertEqual((report["film"].get("readerModel"), "readerModel" in result), (said, False), name)
+
+
 class NoteTests(unittest.TestCase):
     """What a person or an agent saw decides, each kind of note in its own way."""
 

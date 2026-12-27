@@ -192,6 +192,7 @@ def load(path):
       steady      K x 3 x 3       optional: homography from each picture to the still picture of its shot (camera shake)
       outline     K x h x w/8     optional: the body in the picture, one bit per cell (numpy.packbits), up to 320 cells along a side
       outline_width               width in cells, with outline
+      model       text            optional: which pose model read the film, "full" (the one of the package) or "heavy" (a larger file beside it)
       hands       K x 2 x 21 x 4  optional: left and right hand, x, y, z in pixels and how sure, below zero if the reader took
                                   it for the other hand. NaN: not seen
     """
@@ -261,7 +262,8 @@ def load(path):
         _require(np.isin(followed, (0, 1)).all(), say("followed has to say true or false"))
         followed = followed > .5
     went = _numbers(data, "went", (k, 2), say, True) if "went" in data else None
-    return dict(size=tuple(size.tolist()), count=count, frames=frames*rate, shots=list(zip(edges, edges[1:])), points=points, outline=outline,
+    model = str(data["model"]) if "model" in data else None
+    return dict(model=model if model in ("full", "heavy") else None, size=tuple(size.tolist()), count=count, frames=frames*rate, shots=list(zip(edges, edges[1:])), points=points, outline=outline,
                 steady=steady, hands=hands, picture=picture, corner=corner, followed=followed, went=went)
 
 
@@ -1345,7 +1347,8 @@ def follow(job, args, progress):
     placed = [k for k in sorted(answers) if answers[k].path is not None]
     extra = dict(minutesEstimated=round(sum(plan.values()), 1), **{key: value for key, value in dict(
         notesNoLongerGiven=gone, notFitted=left_over, notesNotUsed=unused).items() if value})
-    report = dict(schema=SCHEMA_ID, fps=FPS, frames=len(places), shots=rows, look=written, lookCount=len(look)+len(newer), **extra, film=dict(rules=motion_rules.TABLE["film"]["version"], shots=films))
+    report = dict(schema=SCHEMA_ID, fps=FPS, frames=len(places), shots=rows, look=written, lookCount=len(look)+len(newer), **extra, film=dict(rules=motion_rules.TABLE["film"]["version"], shots=films,
+                                                                                                                    **({"readerModel": readings["model"]} if readings["model"] else {})))
     save(job/"follow.json", report)
     evidence_row = evidence(values, sk, ground=0., contact_source="fitted_to_video")
     return dict(skeleton=sk.name, joints=77, fps=FPS, frames=len(places), clips=[], seams=[], inputs=["video"], unreal=False,

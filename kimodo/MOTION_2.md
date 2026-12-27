@@ -87,6 +87,41 @@
 
 `supportedFrames` 是至少一个通道接触的帧数，`coverage` 为该帧数除以评估长度。`sustainedFrames` 是至少三帧的连续窗口的帧并集，`longestRunFrames` 为最长单通道支撑长度。10% 是本工具的覆盖筛选值，不代表模型置信度。缺失、无支撑或稀疏的证据均不计作通过接触类门槛。分析会保留已测量值，无法可靠判定达标时返回 `inconclusive`，明确超限仍报 `failed`。修复会跳过证据不足的足锁。腾空、舞蹈滑步和角色在移动平台上的表现需要结合画面及场景参考系人工复核。
 
+## 生成的动作：脚站住、改一帧
+
+模型画的脚会滑：在 20 条新生成的 4.5 秒片段上，两只脚的脚尖加起来平均滑 22 厘米。真人录像用同一把尺量也不是 0，走路约 11 厘米，站着约 7.5 厘米。下面两项针对这件事，只用于 SOMA 模型。
+
+**脚站住（`feet`，默认 `held`）。** 每个结果写出以前过一遍，约 0.1 秒，不用模型：
+
+- 脚尖低而且慢，就算站着。站着的脚尖往它停得最久的地方靠，最多挪 3 厘米，再多的照旧滑。放平的脚保持朝向，膝和髋跟着走。骨盆在地面上的路线不变，腿不够长时最多低 4 厘米，还不够就少挪一点，原来弯着的膝盖不会被拉直。
+- 踩着地的脚踝要弯过 28 度时，抬起脚跟，脚尖不动。
+- 哪一次站住会让关节更拧或膝盖跳一下，先放开朝向，还不行就放弃那一次。
+- **滑步请写 `"feet":"model"`。** 只有离停留点 8 厘米以上的长滑步会自动放过，短的会被按住：太空步的滑动从 42 厘米减到 16，滑冰从 44 减到 16。
+- **楼梯、梯子、凳子上的脚也算站着：** 脚尖停在同一高度、慢，胯又明显高过它。9 段上下楼梯和爬梯子的片段，滑动从 35 厘米减到 10。`stepFrames` 写有多少帧脚站在高处，`stepHeights` 写最低和最高多少米。引擎不知道台阶本来在哪里，高度是模型自己踩出来的；抬在半空不动的脚也会被当成站着。
+- `pins`、要求过的接触、`replaceRange` 窗口外和首尾两帧逐字节不变。只改一部分身体的 `replaceRange`、`"postprocess":false`、G1 和 SMPL-X 不处理。
+
+同样 20 条平均滑 5.9 厘米。60 个结果里，关节超限 2 度以上的从 6 个变成 1 个。`"feet":"model"` 原样留下模型的结果，与 2.3.2 逐位相同，要复现旧结果时也用它。
+
+`candidates[].feet` 写明做了什么：`slideMetres`、`slideBeforeMetres`、`seconds`（量了多长）、`beyondDegrees`（最拧的关节超出限度多少，脚踝也看左右拧）、`stands`、`givenBack`、`loweredMetres`、`heelDegrees` 和一句话 `note`。
+
+**改一帧（`edit`）。** 把某一帧里的手腕、脚踝或骨盆放到新位置，前后各 24 帧重做：
+
+```json
+{
+  "segments":[{"text":"A person stands and stirs a pot with the right hand.","seconds":4.5}],
+  "edit":{"source":"jobs/0123456789abcdef0123456789abcdef/01/motion.npz", "frame":60, "joint":"right-hand", "position":[-0.25,1.35,0.45]},
+  "expectedSources":{"jobs/0123456789abcdef0123456789abcdef/01/motion.npz":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+}
+```
+
+- `joint` 是 `pelvis`、`left-hand`、`right-hand`、`left-foot` 或 `right-foot`，`position` 是世界坐标，单位米。`segments` 写一段：原片段的那句话和它的长度，超过 10 秒写 10。帧要离两头至少 15 帧。
+- 引擎自己钉住两头，两只脚都站着时告诉模型脚在哪，做完再把脚站住。第一个结果不好（多滑 10 厘米、关节多超 5 度、往后仰、腿突然跳一下、没到位）时再做两个，取其中毛病最少的，每一个的数字在 `candidates[0].choice`。显存不够、后两个做不出来时，照样交付第一个，并写明。
+- **以前改过的会留住。** 再改同一帧的另一只手，或前后 29 帧里的别处，上一次放好的部位也会钉在原位，`edit.earlier` 写明每一处还差多远。同一部位在 5 帧以内再改，算改主意，以新的为准。它只认得 `edit` 改过的地方，不认得 `motion_keyframe` 等工具改过的。
+- 窗口以外逐字节不变，手指保持原样。`candidates[0].edit` 写明离要求的位置多远、有没有告诉模型脚在哪以及原因。没到 2 厘米以内，或把以前放好的挪开了，检查 `effector_targets` 为 `failed`，作业仍会完成，`edit.fix` 写下一步：身体够不到，就换近一点的位置；身体够得到而模型没跟上，就换种子，或用 `motion_keyframe` 以这个片段为 `base` 直接摆好。
+- 骨盆往旁边或往前移得很远时，身体可能短时间斜在脚外，数字查不出来，请看片。
+
+4.5 秒里滑动超过 20 厘米（更长的按比例放宽）、关节超限 2 度以上、没到位的修改，会列在 `rlink.findings`。写了 `"feet":"model"` 时不列滑动。数字都在 `motion_rules.json` 的 `generated` 里。
+
 ## 先把关键姿态规划好，再动手
 
 带道具、家具、车辆、对手，要换支撑，或者有强重音的动作，先列关键姿态，再生成或手 K。只给首尾两个姿态不够：同一段“上车”，只固定站姿和坐姿时，模型让小腿在车底板里平移了 97 到 114 帧；再固定“右脚先进、低头”和“臀部落座、左脚还在外面”两个姿态后，降到 5 到 14 帧。
@@ -1192,6 +1227,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - 报告不评判像不像。回执里的 `follow_review` 一直是 `not_verified`，要由人或 Agent 把成片与原视频并排看过。
 - 单个镜头的深度只能估计。焦距和仰角不给也能求，手脚的前后误差会大几倍。镜头跟拍、推拉的画面不适用，除非用 `cameraPath` 给出镜头的路线；多人画面不适用。
 
+读取器有两个姿态模型：安装包里的 `full`，和旁边放了更大的文件时悄悄改用的 `heavy`。读数文件记下用的是哪一个（`model`），`follow.json` 的 `film` 和回执的 `rlink.film` 里是 `readerModel`。以前读的读数没有记，就不写这个字段，不猜。
+
 ## 用世界空间目标控制手脚
 
 给 `motion_compose` 添加 `targets` 可在一个输出动作上同时调整左右手腕和脚踝。例子使用 Y 向上的世界坐标，单位米，帧号是剪辑、重采样和拼接之后的 30 fps 主动作帧号。
@@ -1291,6 +1328,520 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - `motion_audition` 和 `motion_analyze` 给出 `footSlideMetres`、`footSlideFrames`：脚踝和脚尖都低到站立高度却仍在移动的最长一段。它按高度判断，能看到按速度识别支撑时漏掉的快速拖脚。`null` 表示没有可参照的站立帧。试听排序时，每滑 1 厘米相当于扣 1 分，全片或任一阶段的 `intent` 写 `slide` 时不扣，只写 `biomechanics.activity` 不算。`motion_analyze` 不用设任何限值也会查瞬移：根骨快于每秒 9 米（30 fps 下一帧 0.3 米）时 `status` 为 `failed`，`issues` 里有 `rootLeapMetres` 和帧区间。`motion_compose`、`motion_loop`、`kimodo_generate` 和素材导入在 `warnings` 里提示同一问题。
 - `before`、`after` 分别为修复前后数据，`delivered` 包含最终量化和用户显式手脚目标覆盖后的实测结果。闭环时先满足闭环，再判断修正是否仍有效。`inPlace` 在还原 `removedTravelMetres` 的移动坐标下评估着地效果。主件 `metrics` 和另行执行的 `motion_analyze` 始终检查实际保存轨迹，按最终姿势和速度重新估计接触区间。两种接触统计不能直接相减。
 - 修复只会写入新作业。保留原动作及原始摘要，比较输出片段和实际目标角色后再采纳。
+
+## 结论代号
+
+主机向回执要结论清单（`_meta["ruyi.hyperlink/host"] = {"findings": [1]}`，见 `docs/10-ruyi-hyperlink.md`）时，每条结论除了句子还带一个不变的 `code`，另一个程序可以按它用使用者的语言说出来。句子一字不改。说得出的另作数据给出：
+
+- `seconds`：从第几秒到第几秒，按 `frames` 所数的那个文件算。本引擎做的动作是每秒 30 帧。交进来的文件（`motion_analyze`、`motion_audition`、`kimodo_review`）按请求里的 `sourceFps` 算，以作业报告写的为准。报告没写就不给 `seconds`。
+- `value` 和单位 `unit`：多少。不是「超出多少」的，表里写明是什么。
+- `limit`：`value` 超过的真正的上限。从句子读出的代号里，这一版只有 `flight_high` 有；来自报告的条目带报告里的上限。
+- `args.part`：身体部位；`args.other`：它碰到的另一个部位；`args.hand`：拿着物件的手。从句子读出的代号里，它们只用这些名字：`head`、`forehead`、`chin`、`back-of-head`、`neck`、`chest`、`breastbone`、`belly`、`back`、`upper-back`、`lower-back`、`spine`、`torso`、`pelvis`，以及前面加 `left-` 或 `right-` 的 `hand`、`fingers`、`wrist`、`forearm`、`elbow`、`upper-arm`、`arm`、`shoulder`、`chest`、`ribs`、`waist`、`hip`、`thigh`、`knee`、`shin`、`leg`、`ankle`、`foot`、`toes`、`cheek`、`jaw`。来自报告的条目用报告里的名字；`touch_missed`、`touch_note`、`bodies_overlap` 和以前一样前面带人名：`anna.left-hand`。
+- `args.object`：物件。`args.performer`：人；`args.partner`：另一个人。`args.take`：第几个版本。
+- `args.asked`、`needed`、`total`、`turned`、`tilted`、`steps`、`cm`、`way`：见各表。一条最多六个 `args`，其余的在句子里。
+
+多数数据是从句子里读出来的，所以旧作业也有；句子里没写的就不给。哪张表都没有的句子是 `code=warning`（问题图是 `problem`，接触备注是 `touch_note`）。GLB 和 3D 播放文件里省掉了什么，写在那个文件的 `notes` 里，不进这份清单。问题图的文字来自交互报告，但不带种类，所以多数是 `problem`；要种类请看 `motion_analyze`。
+
+失败的作业另带 `cause`：`{"code": …}`，显存不够时还有 `value`、`limit`、`unit`。原来的 `error` 句子和 `code` 字段不变。
+
+按规则拼出的代号：
+
+- `<名称>_<状态>`：报告里没有逐条处理的部分，例如 `scene_repair_rejected`。状态是 `failed`、`partial`、`reverted`、`rejected`、`conflict`、`inconclusive`、`unavailable`、`not_verified` 之一。
+- 超过请求上限的测量名：请求里的字段改成小写加下划线：`max_root_step_metres`、`peak_rotation_degrees`、`max_contact_step_metres`、`max_contact_drift_metres`、`max_contact_path_metres`、`max_penetration_metres`、`max_root_acceleration`、`peak_angular_speed_degrees`、`frames_min`、`frames_max`、`speed_min`、`speed_max`、`turn_min_degrees`、`turn_max_degrees`、`path_min_metres`、`path_max_metres`、`displacement_min_metres`、`displacement_max_metres`、`rise_min_metres`、`rise_max_metres`、`max_loop_root_gap_metres`、`max_loop_foot_gap_metres`、`max_loop_velocity_gap`、`max_loop_rotation_degrees`、`max_loop_contact_mismatch`、`max_six_point_penetration_metres`、`start_speed_min`、`end_speed_max`、`braking_min_fraction`、`sideways_min_fraction`、`forward_min_fraction`、`forward_max_fraction`、`apex_min_metres`、`abs_turn_min_degrees`、`steps_min`、`steps_max`。
+- `biomechanics` 里的界限同样：`left_elbow_flexion`、`left_knee_flexion`、`right_elbow_flexion`、`right_knee_flexion`、`trunk_lean`、`pelvis_tilt`、`shoulder_tilt`、`shoulder_pelvis_yaw`、`lower_spine_swing`、`lower_spine_twist`、`middle_spine_swing`、`middle_spine_twist`、`upper_spine_swing`、`upper_spine_twist`、`neck_swing`、`neck_twist`、`left_upper_arm_swing`、`left_upper_arm_twist`、`left_forearm_swing`、`left_forearm_twist`、`left_wrist_swing`、`left_wrist_twist`、`left_thigh_swing`、`left_thigh_twist`、`left_shin_swing`、`left_shin_twist`、`left_ankle_swing`、`left_ankle_twist`、`right_upper_arm_swing`、`right_upper_arm_twist`、`right_forearm_swing`、`right_forearm_twist`、`right_wrist_swing`、`right_wrist_twist`、`right_thigh_swing`、`right_thigh_twist`、`right_shin_swing`、`right_shin_twist`、`right_ankle_swing`、`right_ankle_twist`。
+- `clearance_more`、`self_clipping_more`、`grip_more`、`parts_more`、`effort_more`、`support_more`、`joints_more`、`flow_more`、`eyes_more`：某一类的下一条，交互报告的简短形式里只有句子。
+
+**从句子读出：手脚够不够得着**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `out_of_reach_note` | 够不着位置 | `value` (m), `part` |
+| `too_close_to_fold` | 位置太近，肘或膝弯不过去 | `value` (m), `part` |
+| `position_missed` | 手脚没到位置 | `value` (m), `part` |
+| `wrist_off` | 手腕角度和要求的不同（`value` 是实际角度，`asked` 是要求的角度） | `value` (degrees), `part`, `asked` |
+| `palm_off` | 掌心朝向不对 | `value` (degrees), `part` |
+| `held_tip_off` | 手里东西的指向不对 | `value` (degrees), `part` |
+| `direction_missed` | 拇指一侧或手里的东西没指到要求的方向 | `value` (degrees), `part` |
+| `contact_drift` | 应贴住不动的部位漂了（贴在物件上时有 `object`） | `value` (m), `part`, `object` |
+| `contact_cannot_stay` | 要求站住的脚，这段时间里正在迈步 | `part` |
+| `foot_slips` | 支撑脚滑动或跳动 | `value` (m), `part` |
+| `foot_pivot_off` | 转动的脚离开写的位置 | `value` (m), `part` |
+| `long_step` | 一步走得过远 | `value` (m), `part` |
+| `knee_turns_back` | 膝盖转回去了 | `value` (degrees), `part` |
+| `leg_twisted` | 脚不动而骨盆转开，腿被拧住 | `value` (degrees), `part` |
+| `head_short_of_look` | 头转不到要看的点 | `value` (degrees), `part` |
+| `long_way_round` | 长物件绕了远路（`needed` 是走近路要转的度数） | `value` (degrees), `object`, `needed` |
+
+**从句子读出：骨盆和地面**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `pelvis_off_in_flight` | 腾空时骨盆位置不符 | `value` (m) |
+| `pelvis_slides` | 支撑时骨盆滑动 | `value` (m) |
+| `pelvis_lowered` | 骨盆被放低 | `value` (m) |
+| `pelvis_sinks` | 步子太大使骨盆下沉 | `value` (m) |
+| `pelvis_too_fast` | 骨盆移动得比人快（`value` 是速度） | `value` (m/s) |
+| `turn_goes_back` | 翻转没有继续，而是经直立转了回去 | – |
+| `toes_below_floor` | 脚趾穿过地面 | `value` (m) |
+| `foot_below_floor` | 脚穿过地面 | `value` (m) |
+| `below_floor` | 身体部位在地面以下 | `value` (m), `part` |
+| `slides_on_floor` | 身体在地上滑 | `value` (m) |
+
+**从句子读出：身体、肢体和物件**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `thing_through` | 部位整个穿过物件 | `value` (m), `part`, `object` |
+| `thing_inside` | 部位陷进物件 | `value` (m), `part`, `object` |
+| `legs_through` | 两腿互穿 | `value` (m), `part`, `other` |
+| `hand_in_torso` | 手或前臂陷进躯干（按皮肤量） | `value` (m), `part`, `other` |
+| `limbs_through` | 肢体互穿或陷进身体 | `value` (m), `part`, `other` |
+| `held_through_body` | 手里的东西穿过身体（`part` 是被穿过的部位） | `value` (m), `part`, `hand`, `object` |
+| `joint_snaps` | 关节一帧里转得太多，像断了一下 | `value` (degrees), `part` |
+| `ankle_wrung` | 脚绕小腿拧过了踝关节的极限 | `value` (degrees), `part` |
+| `wrist_wrung` | 手绕前臂拧过了手腕或前臂的极限 | `value` (degrees), `part` |
+| `people_in_each_other` | 两人身体重叠 | `performer`, `partner` |
+| `people_pass_through` | 帧间一人的肢体穿过另一人 | `part`, `other`, `performer`, `partner` |
+| `people_overlap` | 一人的部位陷进另一人 | `value` (m), `part`, `other`, `performer`, `partner` |
+| `held_through_partner` | 一人手里的东西穿过另一人 | `value` (m), `part`, `object`, `performer`, `partner` |
+
+**从句子读出：拿起和放开**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `snap_pulls` | snap 把物件拉过去很远 | `value` (m), `part`, `object` |
+| `taken_from_afar` | 隔空拿物件，之后浮在手旁 | `value` (m), `part`, `object` |
+| `askew_in_hand` | 物件在手里歪了 | `value` (degrees), `part`, `object` |
+| `other_way_round` | 物件在手里掉了头 | `part`, `object` |
+| `jumps_when_let_go` | 放手时物件跳动 | `value` (m), `object` |
+| `let_go_moving` | 手还在动时放开（`value` 是手的速度） | `value` (m/s), `part`, `object` |
+| `put_down_beside` | 放回时离拿起处有偏差，或歪了（`tilted` 是歪的度数） | `value` (m), `object`, `tilted` |
+| `thing_ends_below_floor` | 抛出的物件落到地面以下 | `value` (m), `object` |
+| `thing_flies_off` | 物件出手和手的动作不一致（`value` 是物件的速度） | `value` (m/s), `part`, `object` |
+| `thing_floats` | 物件浮在拿它的手旁边 | `value` (m), `part`, `object`, `performer` |
+| `base_things_again` | base 里已经拿着的物件又写了一遍 | – |
+| `base_things_left_out` | base 里的物件被丢掉 | – |
+
+**从句子读出：门、抽屉等会动的部件**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `moves_alone` | 没人碰，部件自己动或加速 | `object` |
+| `stops_dead` | 部件突然停死 | `object` |
+| `hand_flies` | 部件带着手飞（`value` 是手的速度） | `value` (m/s), `part`, `object` |
+| `too_heavy` | 推动部件要的力超过人的力气（`value` 是力） | `value` (N), `part`, `object` |
+| `part_not_shut` | 部件最后没关严（`value` 是还开着多少） | `value` (degrees), `object`, `value` (m) |
+| `part_does_not_latch` | 部件关得太慢，扣不上（`value` 是速度） | `value` (m/s), `object` |
+
+**从句子读出：打击、重音和节奏**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `blow_spent` | 到目标前力已用尽（`value` 是打到时的速度） | `value` (m/s), `part`, `object` |
+| `blow_stops_short` | 应打穿的一击没打穿（`value` 是打过之后的速度） | `value` (m/s), `part`, `object` |
+| `blow_is_a_touch` | 太慢，只是碰一下（`value` 是打到时的速度） | `value` (m/s) |
+| `swing_loses_speed` | 挥动中途失速 | `object` |
+| `accents_run_on` | 重音没有停在帧上（`total` 个里有 `value` 个） | `value`, `total` |
+| `accent_weak` | 重音太弱看不出（`value` 是最快的速度） | `value` (m/s) |
+| `accent_off_beat` | 重音没踩在拍子或字上（`way` 是 `after` 晚了或 `before` 早了） | `value` (frames), `way` |
+| `rhythm_even` | 节奏太均匀 | – |
+
+**从句子读出：步子**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `steps_missing` | 身体移动了却没有要步子（`value` 是移动的距离） | `value` (m) |
+| `steps_need_pelvis` | 没放步子：走路的姿势里缺骨盆位置 | – |
+| `steps_flight_inside` | 没放步子：走路中间有腾空 | – |
+| `steps_no_way` | 没放步子：骨盆既不移动也不转 | – |
+| `steps_do_not_fit` | 帧数里放不下这些步（`value` 是步数，`needed` 是要的帧数） | `value` (steps), `needed` |
+| `step_count_differs` | 步数和要求的不同（`value` 步，要求 `asked` 步） | `value` (steps), `asked` |
+| `steps_count_misplaced` | steps 写错了姿势 | – |
+| `step_on_other_foot` | 落地的是另一只脚（`part` 是要求的那只） | `part` |
+| `legs_cross_in_steps` | 边走边转时两腿或两膝互穿 | – |
+| `run_too_short` | 跑的时间不够迈一步（`value` 是帧数） | `value` (frames) |
+| `run_too_fast` | 跑得比人快（`value` 是速度） | `value` (m/s) |
+| `run_too_slow` | 跑得像走一样慢（`value` 是速度） | `value` (m/s) |
+| `run_push_hard` | 跑步加速或刹车超过腿的力量（`value` 是加速度） | `value` (m/s2) |
+
+**从句子读出：动得怎么样**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `foot_shoots` | 脚猛地甩出（`value` 是距离） | `value` (m), `part` |
+| `walks_sideways` | 横着走（`value` 是距离） | `value` (m) |
+| `arms_hang_still` | 走路时手臂不摆（`steps` 是走了几步） | `steps` |
+| `never_stands_up` | 一直屈膝（`value` 是较直那条腿的膝盖角度） | `value` (degrees) |
+| `walk_crouched` | 屈膝走路（`value` 是较直那条腿的膝盖角度） | `value` (degrees) |
+| `steps_by_hand` | 脚步是手摆的（`value` 是几步） | `value` (steps) |
+| `stop_and_go` | 动作之间全身几次停住（`value` 是几次） | `value` (times) |
+| `jump_stiff` | 跳跃僵硬 | – |
+| `flight_high` | 腾空过高（`limit` 是人能到的高度） | `value` (m), `limit` |
+| `flight_turn_uneven` | 腾空中转动的力前后不一（`value` 是最强与最弱差几倍，`turned` 是总共转的度数） | `value` (times), `turned` |
+| `flight_turn_short_way` | 空中转身按短路读 | – |
+| `teleport` | 根节点一帧瞬移 | `value` (m) |
+
+**从句子读出：接缝、循环和片段**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `join_turn` | 接缝处关节转得太快 | `value` (degrees), `part` |
+| `joins_rough` | 接缝生硬 | – |
+| `time_map_reverted` | 新节奏被撤销 | – |
+| `expected_frames_old` | expectedFrames 用的是旧长度 | – |
+| `walk_and_spot_joined` | 原地与行进片段相接 | – |
+| `clip_short` | 片段只取了很少帧（`value` 是几帧） | `value` (frames) |
+| `loop_played_again` | 闭合循环又淡入播一遍 | – |
+| `clip_turned` | 片段为接方向被转动 | `value` (degrees) |
+| `root_dropped` | UE 单独的 root 被去掉 | – |
+| `loop_sways` | 循环中途来回摆 | `value` (m) |
+| `frames_left_out` | 丢掉了 base 末尾的帧（`value` 是几帧） | `value` (frames) |
+| `loop_end_apart` | 物件首尾位置不同 | `value` (m), `object` |
+| `draft` | 草稿，未量 | – |
+
+**从句子读出：多人场景**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `touch_off` | 交接物件时手没到位 | `value` (m), `part`, `object`, `performer` |
+| `touch_short` | 差一点没碰到对方 | `value` (m), `part`, `other`, `performer`, `partner` |
+| `strike_too_early` | 打击提前到了（`value` 是早了几帧） | `value` (frames), `part`, `performer` |
+| `touch_weak` | 落得太轻（`value` 是速度） | `value` (m/s) |
+| `touch_hand_off` | 某人的手没到位 | `value` (m), `performer` |
+| `thing_handover_jerks` | 交接时物件突变（`value` 是一帧里速度的变化） | `value` (m/s), `object` |
+| `scene_moved` | 场景为接续被移动（`turned` 是转的度数） | `value` (m), `turned` |
+| `performer_glides` | 演员滑到下一场位置 | `value` (m), `performer` |
+| `foot_slides_at_join` | 接缝处脚滑 | `value` (m), `part`, `performer` |
+| `travel_uneven` | 一人走得和别人不一样远 | `value` (m), `performer` |
+| `scene_things_lost` | 场景物件被丢掉 | – |
+| `scene_too_long` | 超过场景最长帧数 | – |
+| `no_room_for_life` | 生动小动作没有空间 | – |
+| `performers_unsettled` | 两人互相等对方，解还没稳定 | `value` (mm) |
+| `scene_not_measured` | 接触和重叠没能量 | – |
+| `performer_not_judged` | 某人的动作没能判定 | `performer` |
+| `face_not_made` | 某人的眼睛和嘴没做出来 | `performer` |
+| `extras_not_saved` | 某人的表情和软部件没存下来 | `performer` |
+
+**从句子读出：表演、物件和附带文件**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `frames_of_take_left_out` | 范围外的内容被丢掉 | – |
+| `no_hit_found` | 没找到可踩拍的打击点 | – |
+| `feet_off_floor` | 整段都离地 | – |
+| `limb_out_of_reach_styled` | 风格化后肢体够不到 | `value` (m), `part` |
+| `hits_without_beat` | 部分打击点没有自己的拍（`total` 个里有 `value` 个） | `value`, `total` |
+| `held_left_out` | 手中物件被去掉 | – |
+| `held_things_left_out` | 该骨架下手持物件被去掉 | – |
+| `things_rest_outside` | 物件在所属段外保持原位 | – |
+| `thing_turns_at_join` | 接缝处手里的物件转动 | `value` (degrees), `part`, `object` |
+| `thing_shifts_at_join` | 接缝处物件在手里移位 | `value` (m), `part`, `object` |
+| `thing_jumps_at_join` | 接缝处没人拿的物件跳动 | `value` (degrees), `object` |
+| `things_in_world` | 物件按世界放置而非在手里 | – |
+| `performer_things_stay` | 别人手里的物件没带上 | – |
+| `things_scale_differs` | characterScale 不同，物件被丢掉 | – |
+| `things_apart` | 另一段里物件位置不同 | `value` (m), `object` |
+| `things_world_lost` | 片段移动后世界物件被丢掉 | – |
+| `things_damaged` | objects.json 损坏 | – |
+| `thing_in_world` | 物件留在世界里 | `object` |
+| `loose_parts_kept_first` | 只保留了前面的软部件（`total` 个里的 `value` 个） | `value`, `total` |
+| `face_and_loose_left_out` | 表情和软部件被丢掉 | – |
+| `loose_scale_differs` | characterScale 不同，软部件被丢掉 | – |
+| `face_damaged` | face.json 损坏 | – |
+| `loose_origin_unknown` | 软部件来历不明被丢掉 | – |
+| `loose_made_differently` | 另一段里软部件做法不同 | `object` |
+| `file_not_made` | 某个附带文件没做出来 | `object`, `performer` |
+
+**从句子读出：导入**
+
+| 代号 | 意思 | 数据 |
+|---|---|---|
+| `project_errors` | UE 项目自己记了错误 | – |
+| `scripts_disabled` | 文件里的脚本没有运行 | – |
+| `layers_not_combined` | FBX 动画层没有合并 | – |
+| `scale_guessed` | BVH 没写单位 | – |
+| `bones_without_bind` | FBX 骨骼没有绑定矩阵（`value` 是几根） | `value` |
+| `action_before_shows` | 之前的 Action 留下的姿势还在 | – |
+| `rest_display` | 骨架原本显示在静止姿势 | – |
+| `scale_not_uniform` | 物体三轴缩放不一，旋转只是近似 | – |
+| `spine_guessed` | 脊柱骨骼的角色是猜的 | – |
+| `spine_unmapped` | 有脊柱骨骼没对上角色 | – |
+| `bones_guessed` | 骨骼按位置认的 | – |
+| `fingers_unmapped` | 没对上的手指用放松的姿势 | – |
+| `toes_unknown` | 没认出脚趾（`part` 是哪只脚） | `part` |
+| `rest_pose_lies` | 静止姿势不是站着的，多半是朝上的轴不对 | – |
+| `leg_length_unusual` | 腿长不寻常，检查单位 | – |
+| `virtual_bones_left_out` | 虚拟骨骼没有带上 | – |
+| `rate_scale_left_out` | 没有应用 UE 的 Rate Scale | – |
+| `bone_scale_left_out` | 骨骼缩放没有保留 | – |
+| `clip_on_the_spot` | 片段在原地走（`value` 是脚下地面后退的速度） | `value` (m/s) |
+| `import_differs` | 放回原骨架后和源动作有差别（`value` 是度数，`cm` 是厘米） | `value` (degrees), `cm` |
+
+**没通过的检查**
+
+| 代号 | 意思 |
+|---|---|
+| `effector_targets` | 手脚没到位置，或没贴住该贴的东西 |
+| `limb_reach` | 手臂或腿够不到位置 |
+| `contacts_kept` | 原动作里站住的部位现在动了 |
+| `body_clearance` | 身体陷进了东西里 |
+| `biomechanics_limits` | 关节超过请求里的界限 |
+| `scene_constraints` | 动作违反了请求里 `scene` 的规则 |
+| `space_constraints` | 动作违反了请求里 `space` 的规则 |
+| `numerical_quality` | 达标的版本不够要求的数目 |
+| `analysis_limits` | 有测量值超过请求里的上限 |
+| `seam_sliding` | 接缝处脚滑 |
+| `time_map_guard` | 新节奏没有采用 |
+| `audition_constraints` | 没有一个版本全部达标 |
+| `fit_takes` | 不是每个版本都通过 |
+| `follow_review` | 还没有人拿成片和影片比过 |
+| `craft_review` | 还没有人看过这段动作 |
+| `retarget_review` | 还没有人拿它和源动作比过 |
+| `ue_asset_reload` | 还没有人在 Unreal 里打开核对 |
+| `preview_unavailable` | 预览没做出来 |
+| `auxiliary_integrity` | 动作旁边的文件没有核对 |
+
+**交互报告**
+
+| 代号 | 意思 |
+|---|---|
+| `clipping` | 身体部位陷进物件 |
+| `close_shave` | 头几乎擦着边缘过去 |
+| `self_clipping` | 身体部位互相陷入 |
+| `hand_through` | 手从物件另一面穿出来 |
+| `grip_beside` | 掌心在把手旁边 |
+| `grip_faces_away` | 掌心没对着把手 |
+| `grip_along` | 把手顺着手指，而不是横在手里 |
+| `grip_open` | 手指张着搭在把手上 |
+| `unknown_handle` | 手拿着没有描述过的东西 |
+| `open_hand_pulls` | 张开的手带动部件，掌心却没对着受力方向 |
+| `palm_off_surface` | 手按在面上，掌心却没对着它 |
+| `palm_beside_surface` | 手按在面上，掌心却离着一段 |
+| `arrives_closed` | 手握着拳去抓把手 |
+| `leaves_closed` | 手握着拳离开把手 |
+| `grip_slides` | 手沿着握的东西滑 |
+| `no_grip_first` | 手还没握稳，部件就动了 |
+| `hand_left_behind` | 部件从拿它的手里跑掉 |
+| `part_jumps` | 部件一帧里换了位置 |
+| `moves_alone` | 没人碰，部件自己动或加速 |
+| `brakes_alone` | 没人碰，部件一帧里减速 |
+| `stops_dead` | 部件突然停死 |
+| `part_too_fast` | 部件动得比人推得快 |
+| `hand_flies` | 带动部件的手快过人能做到的 |
+| `mechanism` | 门、抽屉等部件的报告说的 |
+| `too_heavy` | 推动部件要的力超过人的力气 |
+| `arm_alone` | 只用手臂推动很重的部件 |
+| `no_brace` | 推重物时没有脚撑住 |
+| `rises_without_feet` | 起身时没有脚着地 |
+| `rises_behind_feet` | 起身时重心在脚后面 |
+| `drops_on_seat` | 一屁股坐下去 |
+| `unknown_support` | 身体靠着没有描述过的东西 |
+| `floats` | 没有东西托着身体，也没往下落 |
+| `off_balance` | 重心在支撑范围外 |
+| `foot_slide` | 着地的脚在滑 |
+| `foot_skate` | 脚没抬起就换了地方 |
+| `pose_jump` | 手、脚或头一帧里跳了位置，或关节突然转得很快 |
+| `single_frame_pop` | 关节一帧里弹出又弹回 |
+| `bone_spins` | 手臂或腿的骨头瞬间绕自己打转 |
+| `frozen_part` | 别处在动，有个部位僵着 |
+| `arm_behind` | 闲着的手臂一直弯在身后 |
+| `all_at_once` | 很多部位同一帧开始或停下 |
+| `limb_snap` | 肢体猛地打直 |
+| `moves_in_lockstep` | 很多关节同时起、同时停 |
+| `mirrored_arms` | 两臂同时做一样的动作 |
+| `dead_hold` | 停住时完全不动，像暂停 |
+| `stop_and_go` | 动作之间全身几次停住 |
+| `constant_speed_move` | 动作没有加速和减速 |
+| `ruler_straight_path` | 手走得像尺子画的直线 |
+| `never_looks` | 手去拿东西前眼睛从没看过它 |
+| `looks_late` | 眼睛看到东西时手几乎已经到了 |
+
+**超出舒适范围的关节，交互报告**
+
+| 代号 | 意思 |
+|---|---|
+| `joint_wrist` | 手腕向后或向掌心弯 |
+| `joint_wrist_side` | 手腕侧弯 |
+| `joint_forearm` | 前臂自转 |
+| `joint_elbow` | 肘弯曲或反折 |
+| `joint_shoulder_up` | 手臂抬高 |
+| `joint_shoulder_back` | 手臂在身后 |
+| `joint_shoulder_across` | 手臂横过胸前 |
+| `joint_knee` | 膝弯曲或反折 |
+| `joint_knee_turn` | 膝盖自转 |
+| `joint_hip_bend` | 髋前屈或后伸 |
+| `joint_hip_side` | 两腿交叉或分开 |
+| `joint_ankle` | 踝绷直或勾起 |
+| `joint_foot` | 脚绕小腿转 |
+| `joint_neck_turn` | 头相对胸转动 |
+| `joint_neck_nod` | 头后仰或前低 |
+| `joint_neck_tilt` | 头侧倾 |
+| `joint_spine_bend` | 背前弯或后仰 |
+| `joint_spine_side` | 背侧弯 |
+| `joint_spine_turn` | 胸相对骨盆转动 |
+
+**表演，`craft`**
+
+| 代号 | 意思 |
+|---|---|
+| `ankle_wrung` | 见上 |
+| `wrist_wrung` | 见上 |
+| `legs_through` | 见上 |
+| `no_motion` | 这一段里什么都没动 |
+| `flat_hands` | 手指像木板一样直 |
+| `static_imbalance` | 几乎不动，重心却在脚外 |
+| `hovers` | 两脚离地，身体却不往下落 |
+| `no_catch_step` | 身体冲出脚的范围，没迈步没扶就回来了 |
+| `floaty_flight` | 落得比重力慢 |
+| `snapped_flight` | 落得比重力快 |
+| `stiff_landing` | 落地后几乎不下沉 |
+| `jump_without_push` | 起跳前没有蓄力 |
+| `no_accent` | 说是打击，却看不出哪一下 |
+| `no_wind_up` | 出手前没有蓄力 |
+| `force_all_at_once` | 胯、胸、手臂同一帧到顶 |
+| `force_out_of_order` | 被带动的部位先到了顶 |
+| `peak_misses_impact` | 最快的一帧不在打到那一帧 |
+| `no_snap` | 出手和平常伸手一样慢 |
+| `force_bleeds_off` | 这一下慢慢散掉，没有打实 |
+| `freezes_on_the_hit` | 全身和手一起停死 |
+| `no_release` | 力还没卸完片段就结束了 |
+| `nothing_reads` | 提示之后没有哪个部位动得看得见 |
+| `slow_response` | 提示之后太久没反应 |
+| `weak_key_pose` | 关键姿势和起始姿势差不多 |
+| `key_pose_not_held` | 关键姿势一闪而过 |
+| `too_still` | 头、胸、手几乎停了一秒以上 |
+| `tremor` | 部位逐帧抖动 |
+| `weight_never_shifts` | 两脚站着，重心从不移动 |
+| `symmetrical_pose` | 两臂姿势左右对称 |
+| `uneven_steps` | 一只脚的步子明显更久 |
+| `gliding_body` | 身体平移，像在轨道上 |
+| `no_planted_foot` | 身体在走，却没有一只脚站住 |
+| `arm_swings_with_same_leg` | 同手同脚 |
+| `repeats_itself` | 同一个动作几乎原样重复 |
+| `open_loop` | 末尾和开头的姿势接不上 |
+| `seam_kick` | 接缝处部位突然变速 |
+| `accent_repeats` | 每一圈都有同一下特别显眼 |
+| `entry_mid_swing` | 第一帧肢体还在快速运动 |
+| `exit_mid_swing` | 最后一帧肢体还在快速运动 |
+| `entry_pose_gap` | 开头姿势和前一段差得远 |
+| `exit_pose_gap` | 结尾姿势和后一段差得远 |
+| `entry_speed_gap` | 开头部位突然变速 |
+| `exit_speed_gap` | 结尾部位突然变速 |
+| `seam_jolt` | 接缝处关节猛地一顿 |
+| `seam_stall` | 过渡里部位几乎停住 |
+| `never_touches` | 部位在窗口内没碰到目标 |
+| `slams_into_target` | 全速撞上目标 |
+| `contact_not_held` | 刚碰到又松开 |
+| `slides_on_target` | 贴着目标时滑动 |
+| `snaps_off_target` | 一帧里全速离开 |
+| `empty_delta` | 和参考姿势几乎没有差别 |
+| `additive_moves_feet` | 叠加层把站住的脚推开 |
+| `additive_over_range` | 叠加层把关节弯过了两边的姿势 |
+| `never_together` | 两段在时间上不重叠 |
+| `bodies_overlap` | 两人身体互相陷入 |
+| `never_meet` | 两人始终没碰到 |
+| `no_reaction` | 对方对接触没有反应 |
+| `reacts_before_the_cause` | 还没碰到对方就动了 |
+| `late_reaction` | 接触之后很久才有反应 |
+
+**照影片复刻时要对照的地方**
+
+| 代号 | 意思 |
+|---|---|
+| `look_depth` | 手臂或腿的前后和读取器说的不同 |
+| `look_picture` | 关节离开了画面里读到的位置 |
+| `look_slide` | 站住的脚在滑 |
+| `look_hand-in-head` | 手陷进或穿过了头 |
+| `look_hand-in-body` | 手或前臂陷进了身体 |
+| `look_hidden-hand` | 手被挡住，位置是补的 |
+| `look_leg-in-leg` | 两腿互穿 |
+| `look_sides` | 左右读反了，已经换回来 |
+| `look_turn` | 读数里身体朝两个方向都说得通 |
+| `look_unmet-note` | 有一条说明没能满足 |
+| `look_note-without-effect` | 有一条说明没起作用 |
+| `look_camera` | 镜头在动、解出的镜头和上次不同，或看不出动没动 |
+| `look_flip` | 手臂或腿的前后突然翻转 |
+| `look_spin` | 上臂一帧里绕自己打转 |
+| `look_unseen` | 这里没读到，或在画面外 |
+| `look_fast-depth` | 手臂或腿朝镜头来回得太快 |
+| `look_either-way` | 手臂或腿在前在后都说得通 |
+
+**引擎自己量的，以及目标、`scene`、`space` 的测量**
+
+| 代号 | 意思 |
+|---|---|
+| `root_leap_metres` | 身体一帧里瞬移 |
+| `target_error_metres` | 手脚没到目标 |
+| `scene_penetration_metres` | 关节陷进 `scene` 的盒子 |
+| `scene_contact_error_metres` | 手脚离开 `scene` 的位置 |
+| `space_penetration_metres` | 部位陷进 `space` 的盒子，或出了该待的盒子 |
+| `space_reach_error_metres` | 部位没到 `space` 的位置 |
+| `pin_targets` | 钉住的姿势没到 |
+| `phase_window` | 有一个阶段没能测量 |
+| `air_fraction` | 双脚离地的时间太长 |
+
+**清单自己给的代号**
+
+| 代号 | 意思 |
+|---|---|
+| `score` | 整段分数 |
+| `seam_slide` | 接缝处另有脚滑 |
+| `out_of_reach` | 手脚够不到位置 |
+| `target_missed` | 关节没到位置 |
+| `feet_slide` | 脚滑得多 |
+| `joint_past_limit` | 关节超出限度 |
+| `edit_flaw` | 改一帧的结果有明显毛病：腿跳一下或身体后仰 |
+| `contact_drifts` | 部位从贴住的地方漂开 |
+| `touch_missed` | 该碰没碰到 |
+| `touch_note` | 接触备注（句子未识别） |
+| `performer_failed` | 某人动作未通过 |
+| `take_failed` | 某个版本未通过 |
+| `other_way` | 在这套配置上换了别的做法 |
+| `kit_not_made` | 某套配置没做出 |
+| `nothing_recommended` | 没有推荐版本 |
+| `no_time_map` | 没提出节奏 |
+| `reference_not_compared` | 没能和参考比较 |
+| `craft_unavailable` | 表演无法测量 |
+| `craft_not_covered` | 这一类动作没有测量 |
+| `intent_conflict` | 不像要求的动作 |
+| `intent_weak` | 不太像 |
+| `intent_inconclusive` | 看不出 |
+| `gesture_conflict` | 手势不像 |
+| `gesture_weak` | 手势不太像 |
+| `gesture_inconclusive` | 手势看不出 |
+| `biomechanics_unmeasured` | 关节没能判定 |
+| `scene_avoid` | 关节进了 `scene` 里该避开的盒子 |
+| `scene_contact` | 手脚没贴住 `scene` 里的位置 |
+| `space_avoid` | 部位进了 `space` 里该避开的盒子 |
+| `space_inside` | 部位出了该待在里面的盒子 |
+| `space_reach` | 部位没到位置 |
+| `shots_not_fitted` | 镜头原样沿用 |
+| `notes_not_used` | 说明这次未用 |
+| `notes_no_longer_given` | 之前的说明未再给出 |
+| `problem` | 问题图（句子未识别） |
+| `warning` | 表里没有的句子 |
+| `not_everything` | 清单不全（`value` 是已知还有几条） |
+
+**失败原因 `cause.code`**
+
+| 代号 | 意思 |
+|---|---|
+| `gpu_memory` | 显存不够（`value` 空闲，`limit` 需要，MiB） |
+| `gpu_memory_unknown` | 读不到显卡空着多少显存 |
+| `gpu_busy` | 显卡一直忙 |
+| `gpu_queue_full` | 显卡队列已满 |
+| `gpu_queue_busy` | 显卡队列的登记处一时忙不过来 |
+| `cuda_unavailable` | 要求 CUDA 但没有 |
+| `gpu_out_of_memory` | 计算中显存耗尽 |
+| `disk_full` | 磁盘已满 |
+| `quality_rejected` | 没达到数值门槛 |
+| `worker_not_started` | 工作进程起不来 |
+| `worker_never_started` | 作业从未开始 |
+| `worker_stopped` | 工作进程中途停了 |
+| `prompt_batch_failed` | 批量提示失败 |
+| `prompt_batch_timeout` | 批量提示超时 |
+| `artifact_changed` | 已完成作业的文件丢了或被改过 |
+| `job_failed` | 其他原因，见句子 |
 
 ## CPU 队列、GPU 租约与计时
 
