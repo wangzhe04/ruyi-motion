@@ -95,12 +95,13 @@
             "type": "object",
             "properties": {
               "author": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "copyright": { "type": "string", "minLength": 1, "maxLength": 262144 },
               "title": { "type": "string", "minLength": 1, "maxLength": 512 },
               "license": { "type": "string", "minLength": 1, "maxLength": 512 },
               "url": { "type": "string", "minLength": 1, "maxLength": 512 },
               "changes": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 512 } }
             },
-            "anyOf": [{ "required": ["author"] }, { "required": ["title"] }]
+            "anyOf": [{ "required": ["author"] }, { "required": ["title"] }, { "required": ["copyright"] }]
           }
         },
         "findings": { "$ref": "#/$defs/findings" },

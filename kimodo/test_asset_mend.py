@@ -138,6 +138,15 @@ class RestPose(unittest.TestCase):
 
 
 class Spine(unittest.TestCase):
+    def test_only_the_overturned_head_samples_are_replaced(self):
+        poses = [{"Head": turn("z", k)} for k in range(27)]
+        good = master(acted(poses))[0]
+        local, _, _, report = master(acted(poses+[{"Head": turn("z", 140)}]*3))
+        head = NAMES.index("Head")
+        np.testing.assert_array_equal(local[:27, head], good[:, head])
+        np.testing.assert_allclose(local[27:, head], np.tile(np.eye(3), (3, 1, 1)), atol=1e-12)
+        self.assertEqual(report["turnedBones"][0]["share"], .1)
+
     def test_a_spine_bone_that_is_turned_half_round_is_told_and_left_out(self):
         poses = [{"Spine": turn("x", 3*k)} for k in range(6)]
         for bone, role in (("Spine", "spine"), ("Neck", "neck")):
@@ -208,6 +217,15 @@ class Hinges(unittest.TestCase):
 
 
 class Floor(unittest.TestCase):
+    def test_flat_crouch_below_a_step_sets_the_floor(self):
+        pose = {side+part: turn("x", angle) for side in ("Left", "Right")
+                for part, angle in (("UpLeg", -55), ("Leg", 110), ("Foot", -55))}
+        data = acted([(pose, (0., 0., -.36))]*15+[({}, (0., 0., .3))]*30)
+        local, root, report = asset.retarget(data, {})
+        low = asset.mend.soles(local, root, SK)[0]
+        np.testing.assert_allclose(low[:15], 0., atol=.005)
+        self.assertGreater(report["soles"]["levels"][0], .25)
+
     def test_low_tipped_foot_during_a_crouch_does_not_raise_the_stand(self):
         def crouch(k):
             pose = {side+part: turn("x", angle*k/6) for side in ("Left", "Right")
@@ -253,6 +271,15 @@ class Floor(unittest.TestCase):
         low = asset.mend.soles(local, root, SK)[0]
         self.assertLess(abs(np.median(low.min(axis=1))), .003)
         self.assertLess(low.min(), -.1)
+
+    def test_an_isolated_dip_does_not_lift_an_uneven_glide(self):
+        poses = [({}, (0., -.03*k, .02*np.sin(2*np.pi*k/30))) for k in range(30)]
+        def height():
+            local, root, _ = asset.retarget(acted(poses), dict(feet="source"))
+            return np.median(asset.mend.soles(local, root, SK)[0])
+        before = height()
+        poses[22] = ({}, (0., -.66, poses[22][1][2]-.12))
+        self.assertAlmostEqual(height(), before, delta=.005)
 
     def test_one_trembling_toe_does_not_lift_the_body(self):
         still = [{"Spine": turn("x", k % 4)} for k in range(30)]

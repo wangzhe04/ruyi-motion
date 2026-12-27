@@ -12,7 +12,7 @@ from pathlib import Path
 
 FILE = "CREDITS.txt"
 FIELDS = ("title", "author", "license", "url")
-MOST, LONG = 128, 512
+MOST, LONG, BUDGET = 128, 512, 256*1024
 # What was done to the work of others, for whoever reads the list. A step that changes nothing adds nothing.
 DONE = dict(motion_asset_import="moved to another skeleton at 30 frames per second", motion_compose="cut, joined or edited", motion_loop="made into a loop", motion_keyframe="poses changed by hand",
             motion_perform="style and small movements changed", motion_fit="fitted to other things", motion_scene="played together with others", kimodo_generate="a part made again by a model",
@@ -36,14 +36,19 @@ def _plain(value, where):
 
 
 def clean(rows, where="credits"):
-    """Rows as they stand in a receipt: known fields, one line each, and changes as a list."""
+    """Rows in a receipt, with a verbatim glTF notice when it cannot fit on one line."""
     rows = rows.get("credits", [rows]) if isinstance(rows, dict) else rows
     if not isinstance(rows, list) or not 1 <= len(rows) <= MOST or not all(isinstance(row, dict) for row in rows):
         raise ValueError(f"{where} is a list of 1 to {MOST} objects with author, title, license, url and changes.")
     result = []
     for row in rows:
         made = {key: _plain(row[key], f"{where}: {key}") for key in FIELDS if row.get(key) is not None}
-        if not made.keys() & {"author", "title"}:
+        if "copyright" in row:
+            notice = row["copyright"]
+            if made or not isinstance(notice, str) or len(notice) > BUDGET or not notice.strip():
+                raise ValueError(f"{where}: supply a separate copyright notice within 256 KiB.")
+            made["copyright"] = notice
+        elif not made.keys() & {"author", "title"}:
             raise ValueError(f"{where}: each entry names an author or a title.")
         changes = row.get("changes", [])
         if not isinstance(changes, (str, list)):
@@ -53,19 +58,46 @@ def clean(rows, where="credits"):
     return result
 
 
+def _identity(row):
+    return {key: row[key] if key in ("url", "copyright") else row[key].casefold() for key in (*FIELDS, "copyright") if key in row}
+
+
+def _matches(a, b):
+    common = a.keys() & b.keys()
+    return bool(common & {"author", "title"}) and all(a[key] == b[key] for key in common)
+
+
+def _ambiguous(identity, identities):
+    """Look ahead too. A licence may arrive before either of two works with the same title."""
+    known = {}
+    for other in identities:
+        if _matches(identity, other):
+            if any(known[key] != other[key] for key in known.keys() & other.keys()):
+                return True
+            known.update(other)
+    return False
+
+
 def merged(*lists):
-    """Every work once. What was changed in different places is put together."""
-    result = []
-    for row in (row for rows in lists for row in rows):
-        old = next((item for item in result
-                    if any(key in item and key in row for key in ("author", "title"))
-                    and all(item[key] == row[key] or key != "url" and item[key].casefold() == row[key].casefold()
-                            for key in FIELDS if key in item and key in row)), None)
+    """Every work once. Combine incomplete records only when their matches agree."""
+    rows = [row for group in lists for row in group]
+    identities = list(map(_identity, rows))
+    result, works, exact = [], [], {}
+    for row, identity in zip(rows, identities):
+        key = tuple(identity.items())
+        old = exact.get(key)
+        combine = old is None and "copyright" not in identity and not _ambiguous(identity, identities)
+        if combine:
+            old = next((item for item in works if _matches(_identity(item), identity)), None)
         if old is None:
-            result.append(dict(row))
+            exact[key] = old = dict(row)
+            if combine:
+                works.append(old)
+            result.append(old)
             if len(result) > MOST:
                 raise ValueError(f"Keep at most {MOST} credits per job. 每个任务最多保留 {MOST} 条署名。")
             continue
+        exact[key] = old
         old.update({key: row[key] for key in FIELDS if key in row and key not in old})
         changes = list(dict.fromkeys([*old.get("changes", ()), *row.get("changes", ())]))
         if changes:
@@ -93,32 +125,64 @@ def _glb(path):
     else:
         found = []
     if isinstance(line, str) and line.strip():
-        found += clean([dict(author=line)], path.name)
+        plain = len(line) <= LONG and line.isprintable() and " ".join(line.split()) == line
+        found += clean([dict(author=line) if plain else dict(copyright=line)], path.name)
     return found
+
+
+def _readings_digest(name, path, rows):
+    from motion_hyperlink import delivery_digest, sha256
+    return delivery_digest(dict(path=name, sha256=sha256(path), credits=rows))
+
+
+def keep_readings(job, target):
+    """Publish the credit record before the readings become available, even if the fit stops."""
+    from plugin import save
+    if rows := now():
+        name = f"jobs/{job.name}/{target.name}"
+        save(job/(target.name+".credits.json"), dict(credits=rows, sha256=_readings_digest(name, target, rows)))
+
+
+def _job(job, name, path):
+    from motion_film import NAME
+    from motion_hyperlink import delivery_digest, sha256
+    receipt, stamp = job/"status.json", job/"delivery.json"
+    changed = f"Credits no longer match {name}. Check the source. 署名与文件不符，请核对来源。"
+    if receipt.resolve() != receipt or stamp.resolve() != stamp:
+        raise ValueError(changed)
+    status = json.loads(receipt.read_text("utf8")) if receipt.is_file() else {}
+    manifest = status.get("rlink") or {}
+    if stamp.exists() or "credits" in manifest:
+        if not stamp.is_file() or json.loads(stamp.read_text("utf8")) != dict(sha256=delivery_digest(status)):
+            raise ValueError(changed)
+    if "credits" in manifest:
+        if not any(Path(item["path"]) == Path(name) and item["sha256"] == sha256(path) for item in manifest["artifacts"]):
+            raise ValueError(changed)
+        return clean(manifest["credits"], name)
+    if Path(name) == Path("jobs")/job.name/NAME:
+        record = job/(NAME+".credits.json")
+        if record.resolve() != record:
+            raise ValueError(changed)
+        if record.is_file():
+            saved = json.loads(record.read_text("utf8"))
+            rows = saved.get("credits")
+            if saved.get("sha256") != _readings_digest(f"jobs/{job.name}/{NAME}", path, rows):
+                raise ValueError(changed)
+            return clean(rows, name)
+    return _glb(path) if name.lower().endswith((".glb", ".gltf")) else []
 
 
 def of(home, name, path=None):
     """The credits of one source of the studio. path is the copy that a worker reads, if there is one."""
-    from motion_hyperlink import delivery_digest, sha256
+    name = Path(name).as_posix()
     parts = name.split("/")
     if parts[0] in ("jobs", "motions") and len(parts) > 2:
-        job = home/"jobs"/parts[1]
-        receipt = job/"status.json"
-        if receipt.is_file() and receipt.resolve() == receipt:
-            status = json.loads(receipt.read_text("utf8"))
-            manifest = status.get("rlink") or {}
-            if rows := manifest.get("credits"):
-                stamp = job/"delivery.json"
-                if (stamp.resolve() != stamp or not stamp.is_file() or json.loads(stamp.read_text("utf8")) != dict(sha256=delivery_digest(status))
-                        or not any(item["path"] == name and item["sha256"] == sha256(path or home/name) for item in manifest["artifacts"])):
-                    raise ValueError(f"Credits no longer match {name}. Check the source. 署名与文件不符，请核对来源。")
-                return clean(rows, name)
-        return _glb(path or home/name) if name.lower().endswith((".glb", ".gltf")) else []
+        return _job(home/"jobs"/parts[1], name, path or home/name)
     found, beside = [], home/(name+".credits.json")
     if beside.resolve() != beside:
         raise ValueError(f"Use a local file for {name}.credits.json. 请使用本地署名文件。")
     if beside.is_file():
-        if beside.stat().st_size > 256*1024:
+        if beside.stat().st_size > BUDGET:
             raise ValueError(f"{name}.credits.json is too large for a list of credits.")
         try:
             found = clean(json.loads(beside.read_text("utf-8-sig")), f"{name}.credits.json")
@@ -144,7 +208,7 @@ def gather(home, operation, args, snapshots=None):
     if done:
         for row in rows:
             row["changes"] = list(dict.fromkeys([*row.get("changes", ()), done]))
-    if len(json.dumps(rows, ensure_ascii=False).encode("utf8")) > 256*1024:
+    if len(json.dumps(rows, ensure_ascii=False).encode("utf8")) > BUDGET:
         raise ValueError("Keep the credit list under 256 KiB. 署名列表请控制在 256 KiB 以内。")
     return rows
 
@@ -159,9 +223,9 @@ def now():
 
 
 def line(row):
-    """One entry in one line, as a copyright field has room for."""
+    """One entry for the copyright field."""
     title, author = row.get("title"), row.get("author")
-    text = f"\"{title}\" by {author}" if title and author else title and f"\"{title}\"" or author
+    text = f"\"{title}\" by {author}" if title and author else title and f"\"{title}\"" or author or row["copyright"]
     text += f", {row['license']}" if "license" in row else ""
     text += f", {row['url']}" if "url" in row else ""
     return text+(f" (changed: {'; '.join(row['changes'])})" if row.get("changes") else "")

@@ -41,15 +41,17 @@ A file of another program is seldom a body as it is. These things are measured i
 |---|---|---|
 | The trunk bends or the hips turn away from the shoulders at rest | The engine samples the file for a standing frame. Check the head and hands in it. `feetDegrees` gives foot headings relative to the hips. If no frame fits, use a standing clip of this skeleton as `restSource`. Use `restPose=file` if the original pose is correct | `restPose` |
 | The shins lean or the toes point up at rest | A standing frame is preferred to estimate sole tilt. Use `soles=source` to skip this adjustment | `restPose.soles` |
-| A bone of the spine or neck is turned round against both neighbours | The neighbours carry its part | `turnedBones` |
+| A spine or neck bone turns against both neighbours, or the head turns too far | Neighbouring bones supply the rotation only in the affected frames | `turnedBones` |
 | Elbows or knees bend sideways, because the file turns the upper bone about itself as it likes | The upper bone is turned until the joint bends about its hinge. No joint changes its place. A hand that is turned farther than a forearm can go is turned back | `hinges` |
-| A toe briefly dips below the floor | Flat feet under high hips give the best estimate. `standMetres` covers ground contacts. `levels` lists higher contacts separately | `soles` |
+| A toe briefly dips below the floor | Steady flat contacts count even in a crouch. The estimate ignores isolated dips during a glide. `standMetres` covers ground contacts. `levels` lists higher contacts separately | `soles` |
 | Hands or trunk cross the floor | Wrists and arms adjust first for hand contact. The body can rise locally. Check the contact frames | `floorContact` |
 | A planted foot slides on the new skeleton | The hold moves a foot up to 3 cm. It skips drift under 1 cm and eases off for sudden leg movements. Compare `driftBeforeMetres` and `driftMetres`. Use `feet=source` to disable the hold for skating or a moonwalk | `feet` |
 
 In a clip of the engine's own skeleton and of an Unreal mannequin elbows, knees and feet are left as they are: nothing made the first ones slide, and the others go back to their own skeleton as they were. If a mannequin's clip stays on another character, pass `"feet":"held"`.
 
 `result.cameIn` says in facts what came in, so that you can judge it without a picture: `seconds`, `people`, `does` (stands, walks, runs, sits or squats, kneels, bends over, lies or crawls, is in the air, each with its seconds), `moves` (metres ahead and to the left as the body sees it at the start, how far it turned, the height of the hips), `hands` (how high each goes and when), `feetStand` (which foot stands where and from when to when), `guessedBones` and `missing` (fingers, toes). `cameIn.text` has the same in a few sentences. Compare it with what you wanted before you go on.
+
+With a nonzero `groundOffsetMetres`, `cameIn` reports the offset and the delivered `lowestSoleMetres`. Hip, hand and foot heights include the offset. Contact and movement labels use the estimated floor.
 
 ## Whose work it is
 
@@ -62,7 +64,7 @@ Many recordings may be used only with a credit. Write it once, and the engine ca
 }
 ```
 
-Or put it beside the file as `inbox/walk.bvh.credits.json`: one such object, or a list of them. That works for every file in `inbox` and every tool, a film too. A glTF copyright line carries over without a title inferred from the filename. Jobs reject combined lists over 128 entries or 256 KiB.
+Or put one such object or a list beside the file as `inbox/walk.bvh.credits.json`. This works for every file in `inbox`, including films. Reuse `readings.npz` after a cancelled or failed fit to keep the film credits. A long or multiline glTF notice travels verbatim in `copyright`. The filename supplies no title. Ambiguous credits stay separate. Jobs reject combined lists over 128 entries or 256 KiB.
 
 From there on every edit, loop, blend, scene and export has it: in `result.credits` and `rlink.credits`, each work once and with what was changed, in a `CREDITS.txt` beside the results, beside a film and beside an asset that was written into a project, and in `asset.copyright` of a GLB. Pass that file on with the motion. An FBX, a BVH or a Blender file has no place for it, so keep `CREDITS.txt` with those, and name the credits again when such a file comes back. The engine writes down what it is told and does not check a licence. Without credits nothing is added.
 

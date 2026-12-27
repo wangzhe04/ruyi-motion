@@ -72,9 +72,9 @@ def facts(data, report, values, sk):
     names, xyz, meta = list(sk.bone_order_names), np.asarray(values["posed_joints"], float), data.get("meta", {})
     low, feet = mend.soles(np.asarray(values["local_rot_mats"], float), np.asarray(values["root_positions"], float), sk)
     ground = report["groundOffsetMetres"]
-    low, n = low-ground, len(xyz)
-    contacts = mend.stands(low, feet, xyz[:, 0, 1]-ground)
-    phases = _phases(xyz-[0., ground, 0.], low, names, contacts)
+    n = len(xyz)
+    contacts = mend.stands(low, feet, xyz[:, 0, 1])
+    phases = _phases(xyz-[0., ground, 0.], low-ground, names, contacts)
     hips, turned = xyz[:, 0], np.asarray(values["global_rot_mats"][:, 0], float)
     # Over the shoulder line and not over the front, which points at the floor when somebody bends over.
     left = turned[:, :, 0]
@@ -83,7 +83,7 @@ def facts(data, report, values, sk):
     ahead, aside, turn = gone[0]*s+gone[1]*c, gone[0]*c-gone[1]*s, float(np.degrees(heading[-1]-heading[0]))
     hands = {}
     for side in ("left", "right"):
-        track = xyz[:, names.index(side.capitalize()+"Hand"), 1]-ground
+        track = xyz[:, names.index(side.capitalize()+"Hand"), 1]
         hands[side] = dict(highestMetres=round(float(track.max()), 2), atSecond=_seconds(int(track.argmax())), lowestMetres=round(float(track.min()), 2))
     stood = sorted((a, side, b, height) for side, a, b, height in contacts if b-a >= SHORT)
     places = [dict(foot=("left", "right")[side], seconds=[_seconds(a), _seconds(b)], atMetres=[round(float(v), 2) for v in np.median(feet[a:b, side, :, :][..., [0, 2]].mean(axis=1), axis=0)],
@@ -95,9 +95,11 @@ def facts(data, report, values, sk):
     guessed = sorted(set(report.get("guessed", ())))
     told = dict(seconds=_seconds(n-1), frames=n, sourceFrames=len(data["frames"]), sourceFps=data["fps"], people=1, **({"otherSkeletons": [name for name in armatures if name != meta.get("armature")]} if armatures else {}),
                 moves=dict(aheadMetres=round(float(ahead), 2), leftMetres=round(float(aside), 2), pathMetres=round(float(np.linalg.norm(np.diff(hips[:, [0, 2]], axis=0), axis=1).sum()), 2),
-                           turnDegrees=round(turn), hipsMetres=[round(float(v-ground), 2) for v in (hips[0, 1], hips[:, 1].min(), hips[-1, 1])]),
+                           turnDegrees=round(turn), hipsMetres=[round(float(v), 2) for v in (hips[0, 1], hips[:, 1].min(), hips[-1, 1])]),
                 does=[dict(what=what, seconds=[_seconds(a), _seconds(b-1)]) for a, b, what in phases[:MOST]], **({"moreDoes": len(phases)-MOST} if len(phases) > MOST else {}),
                 hands=hands, feetStand=places[:12], **({"moreStands": len(places)-12} if len(places) > 12 else {}), guessedBones=guessed, missing=missing)
+    if ground:
+        told.update(groundOffsetMetres=ground, lowestSoleMetres=round(float(low.min()), 4))
     return dict(told, text=_say(told, report))
 
 
@@ -115,7 +117,11 @@ def _say(told, report):
     side = max(told["hands"], key=lambda key: told["hands"][key]["highestMetres"])
     text += f" The {side} hand is highest, {told['hands'][side]['highestMetres']:.2f} m at {told['hands'][side]['atSecond']:g} s."
     soles = report["soles"]
-    if soles["standMetres"] is None:
+    if "groundOffsetMetres" in told:
+        contact = "No steady contact" if soles["standMetres"] is None else "Steady contact"
+        text += (f" {contact} was found at the estimated floor. With the {told['groundOffsetMetres']:+g} m offset,"
+                 f" the lowest sole is {told['lowestSoleMetres']*100:.1f} cm relative to the floor.")
+    elif soles["standMetres"] is None:
         text += " No steady foot contact on the floor was found."
     else:
         text += f" The soles stand {abs(soles['standMetres']*100):.1f} cm {'over' if soles['standMetres'] >= 0 else 'under'} the floor."

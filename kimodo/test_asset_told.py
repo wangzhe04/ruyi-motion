@@ -55,6 +55,16 @@ class Studio(unittest.TestCase):
 
 
 class CameIn(Studio):
+    def test_offset_separates_estimated_contact_from_delivered_height(self):
+        _, status = self.run_job("motion_asset_import", dict(source=self.file("stand.ruyi.json", acted([{}]*30)), groundOffsetMetres=.5))
+        came = status["result"]["cameIn"]
+        self.assertIn("50.0 cm", came["text"])
+        self.assertIn("offset", came["text"])
+        self.assertEqual(came["groundOffsetMetres"], .5)
+        self.assertAlmostEqual(came["lowestSoleMetres"], .5, places=3)
+        self.assertAlmostEqual(came["feetStand"][0]["soleMetres"], .5, places=3)
+        self.assertEqual(came["does"][0]["what"], "stands")
+
     def test_a_short_jump_still_has_a_flight(self):
         jump = [({}, (0., 0., max(0., 3.*k/30-.5*9.8*(k/30)**2))) for k in range(19)]
         _, status = self.run_job("motion_asset_import", dict(source=self.file("jump.ruyi.json", acted([{}]*12+jump+[{}]*12))))

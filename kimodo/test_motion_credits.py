@@ -3,13 +3,17 @@ import json
 import os
 import struct
 import unittest
+from itertools import permutations
 from unittest.mock import patch
 
+import numpy as np
 from jsonschema import validate, ValidationError
 
 import engine
+import motion_asset
 import motion_credits as credits
 import motion_editor
+import motion_film
 import motion_findings
 import motion_glb
 import motion_hyperlink as link
@@ -27,6 +31,77 @@ class Credits(Studio):
         swap = patch.object(credits, "_now", [])
         swap.start()
         self.addCleanup(swap.stop)
+
+    def test_a_shared_title_does_not_assign_a_licence(self):
+        rows = [dict(title="Jump", author="X"), dict(title="Jump", author="Y"), dict(title="Jump", license="CC0", url="https://example.org/jump")]
+        for order in permutations(rows):
+            with self.subTest(order=order):
+                self.assertEqual(credits.merged(*([row] for row in order)), list(order))
+
+    def test_a_long_copyright_survives_inspection_import_and_reuse(self):
+        name = "inbox/long.gltf"
+        notice = "x"*513+"\nAll  rights reserved."
+        plugin.save(self.home/name, dict(asset=dict(version="2.0", copyright=notice)))
+        data = plugin.read(self.home/self.file("sample.ruyi.json", acted(STEPS)))
+        data["meta"] = {}
+        inventory = motion_asset._inventory(data)
+        inventory["actions"][0]["slot"] = 0
+        for operation, sample in (("motion_asset_inspect", inventory), ("motion_asset_import", data)):
+            with self.subTest(operation=operation), patch.object(motion_asset, "_blender", return_value=sample):
+                job, status = self.run_job(operation, dict(source=name, **({"glb": True} if operation == "motion_asset_import" else {})))
+                rows = status["rlink"]["credits"]
+                self.assertIn(notice, credits.line(rows[0]))
+                if operation == "motion_asset_import":
+                    self.assertEqual(credits.of(self.home, self.source(job)), rows)
+                    self.assertIn(notice, (job/"CREDITS.txt").read_text("utf8"))
+                    (self.home/"inbox/back.glb").write_bytes((job/"motion.glb").read_bytes())
+                    self.assertEqual(credits.of(self.home, "inbox/back.glb"), rows)
+        plugin.save(self.home/name, dict(asset=dict(version="2.0", copyright="x"*credits.BUDGET)))
+        with self.assertRaisesRegex(ValueError, "256 KiB"):
+            credits.gather(self.home, "motion_asset_import", dict(source=name))
+
+    def test_unfinished_fit_keeps_verified_credits_with_the_readings(self):
+        name = "inbox/film.mp4"
+        (self.home/name).write_bytes(b"film")
+        plugin.save(self.home/(name+".credits.json"), WALK)
+
+        def read(command, **kwargs):
+            np.savez(command[command.index("read")+2], count=30, fps=30)
+
+        for state, error in (("cancelled", InterruptedError), ("failed", ValueError)):
+            with self.subTest(state=state), patch.object(motion_film, "facts", return_value=(1., 30., (640, 480))), \
+                    patch("motion_child.run", read), patch("motion_follow.load", side_effect=error):
+                job, status = self.run_job("motion_follow", dict(source=name), state=state)
+                path = status["ready"][0]["path"]
+                rows = credits.gather(self.home, "motion_follow", dict(source=path))
+                self.assertEqual(rows, [dict(WALK, changes=[WALK["changes"], credits.DONE["motion_follow"]])])
+                record = job/(motion_film.NAME+".credits.json")
+                saved = plugin.read(record)
+                plugin.save(record, dict(saved, credits=[dict(author="changed")]))
+                with self.assertRaisesRegex(ValueError, "no longer match"):
+                    credits.of(self.home, path)
+                plugin.save(record, saved)
+                (job/motion_film.NAME).write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "no longer match"):
+                    credits.of(self.home, path)
+
+    def test_equivalent_paths_and_a_removed_credit_in_a_stamped_receipt(self):
+        job = self.home/"jobs"/("c"*32)
+        job.mkdir()
+        (job/"motion.npz").write_bytes(b"motion")
+        path = self.source(job)
+        item = dict(path=path, **link.fingerprint(job, path))
+        rows = [dict(author="A")]
+        status = dict(id=job.name, state="done", rlink=dict(credits=rows, artifacts=[item]))
+        plugin.save(job/"status.json", status)
+        plugin.save(job/"delivery.json", dict(sha256=link.delivery_digest(status)))
+        for name in (path, path.replace("/", "//"), path.replace("/", "/./")):
+            with self.subTest(name=name):
+                self.assertEqual(credits.of(self.home, name, plugin.source(name, {".npz"})), rows)
+        del status["rlink"]["credits"]
+        plugin.save(job/"status.json", status)
+        with self.assertRaisesRegex(ValueError, "no longer match"):
+            credits.of(self.home, path)
 
     def test_they_go_through_every_step_and_stand_once_in_each_place(self):
         name = self.file("walk.ruyi.json", acted(STEPS))

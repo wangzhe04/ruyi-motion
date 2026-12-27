@@ -216,10 +216,11 @@ def spine(world, chain):
         else:
             instead, most = world[before], END
         off = _apart(instead, world[role])
-        if (off > most).mean() < .1:
+        bad = off > most
+        if bad.mean() < .1:
             continue
-        found.append(dict(role=role, degrees=round(float(np.median(off[off > most])), 1), share=round(float((off > most).mean()), 2)))
-        world[role] = instead.copy()
+        found.append(dict(role=role, degrees=round(float(np.median(off[bad])), 1), share=round(float(bad.mean()), 2)))
+        world[role] = np.where(bad[:, None, None], instead, world[role])
     left = [(a, b, float(np.median(_apart(world[a], world[b])))) for a, b in zip(chain, chain[1:])]
     return sorted(found, key=lambda row: -row["degrees"]), [(a, b, round(angle)) for a, b, angle in left if angle > PAIR]
 
@@ -344,14 +345,14 @@ def _weighted(rows):
     return rows[int(np.searchsorted(count, count[-1]/2))][0]
 
 
-def _flat(low, feet, hips):
-    return (hips[:, None]-low > .78) & (np.abs(feet[:, :, 0, 1]-feet[:, :, 1, 1]-.05) < .035)
+def _flat(feet):
+    return np.abs(feet[:, :, 0, 1]-feet[:, :, 1, 1]-.05) < .035
 
 
 def floor(low, feet, hips):
-    """Prefer a flat foot under high hips. Estimate each stand separately so a lower step still counts."""
+    """A stationary flat foot sets the floor even in a crouch. Estimate each stand separately."""
     found = stands(low, feet, hips)
-    flat = _flat(low, feet, hips)
+    flat = _flat(feet)
     level = []
     for side, a, b, _ in found:
         heights = low[a:b, side][flat[a:b, side]]
@@ -362,9 +363,12 @@ def floor(low, feet, hips):
     if not found:
         worst = low.min(axis=1)
         # A sliding stand can lack any stationary foot. Ignore isolated dips there too.
-        flat_low = np.any(flat & (low <= worst[:, None]+SAME), axis=1)
+        flat_low = np.any(flat & (hips[:, None]-low > .78) & (low <= worst[:, None]+SAME), axis=1)
         if flat_low.sum() >= LEAST and np.ptp(np.percentile(worst[flat_low], [10, 90])) < SAME:
             return float(np.median(worst[flat_low]))
+        dips = np.flatnonzero(worst[1:-1]+SAME < np.minimum(worst[:-2], worst[2:]))+1
+        if len(dips):
+            worst = np.delete(worst, dips)
         return float(min(np.percentile(worst, 10), worst.min()+SAME))
     least = min(height for *_, height in found)
     return _weighted([row for row in found if row[3] <= least+SAME])
@@ -379,7 +383,7 @@ def footing(low, feet, hips):
     for _, a, b, _ in ground:
         down[a:b] = True
     levels = []
-    flat = _flat(low, feet, hips)
+    flat = _flat(feet) & (hips[:, None]-low > .78)
     upright = [(b-a, h) for s, a, b, h in found if b-a >= 6 and flat[a:b, s].mean() >= .5 and np.median(worst[a:b]) >= h-SAME]
     for height in sorted(h for _, h in upright if h > SAME):
         if not levels or height > levels[-1]+SAME:
