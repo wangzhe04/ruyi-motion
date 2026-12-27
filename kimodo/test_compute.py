@@ -57,6 +57,14 @@ class MotionGPU(unittest.TestCase):
             engine.run_model({}, print, lambda device: self.fail())
         self.assertEqual(compute.snapshot()["state"], "idle")
 
+    def test_a_driver_that_fails_does_not_cost_the_reading_of_torch(self):
+        """It raises instead of returning an error number. Then the job was refused with "None MiB free"."""
+        self.cuda.mem_get_info.return_value = 12000 << 20, 16303 << 20
+        sys.modules["torch"].version.cuda, sys.modules["torch"].version.hip = "12.8", None
+        for where in ("_whole_card", "card_free_mib"):
+            with self.subTest(where), patch.object(compute, where, side_effect=OSError("access violation")):
+                self.assertEqual((compute.preflight(sys.modules["torch"], 2048)["freeMiB"], compute.preflight(sys.modules["torch"], 2048)["fits"]), (12000, True))
+
     def test_cpu_bypasses_queue_even_when_gpu_busy(self):
         ticket = compute.Lease("asr").acquire(1)
         self.addCleanup(ticket.release)
