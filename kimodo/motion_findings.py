@@ -64,13 +64,16 @@ QUIET = frozenset(("metrics", "profile", "ranking", "promptBatch", "compute", "t
 SAYS = dict(failed="did not pass", partial="was reached only in part", reverted="was taken back", rejected="was given up", conflict="does not fit what was asked", inconclusive="could not be decided",
             unavailable="could not be measured", not_verified="was not checked")
 ODD = KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError
-FPS = 30                                       # Every take of this engine; the frames of a row become seconds with it.
+FPS = 30                                       # Frames a second of every take that this engine makes.
+# Files that are judged as they were handed in, at the rate that the request names.
+AS_GIVEN = "motion_analyze", "motion_audition", "kimodo_review"
 # Why a job failed, from the sentence that says it. job_failed is every sentence that is not told apart here.
-CAUSED = (("gpu_memory", r"GPU preflight: (\d+) MiB free, (\d+) \+ (\d+) MiB"), ("gpu_busy", r"^GPU busy"), ("gpu_queue_full", r"^GPU queue full"),
-          ("cuda_unavailable", r"^CUDA requested but unavailable"), ("gpu_out_of_memory", r"(?i)out of memory"), ("disk_full", r"No space left|could write nothing more"),
-          ("quality_rejected", r"^Motion did not meet the numerical thresholds"), ("worker_not_started", r"^Worker startup failed"), ("worker_never_started", r"^This job never started"),
-          ("prompt_batch_failed", r"^Prompt batch failed"))
-BY_CODE = {"motion.worker_stopped": "worker_stopped", "motion.prompt_batch_timeout": "prompt_batch_timeout"}
+CAUSED = (("gpu_memory", r"GPU preflight: (\d+) MiB free, (\d+) \+ (\d+) MiB"), ("gpu_memory_unknown", r"GPU preflight: None MiB free"), ("gpu_busy", r"^GPU busy"), ("gpu_queue_full", r"^GPU queue full"),
+          ("gpu_queue_busy", r"^GPU queue registry busy"), ("cuda_unavailable", r"^CUDA requested but unavailable"), ("gpu_out_of_memory", r"(?i)out of memory"),
+          ("disk_full", r"No space left|could write nothing more"), ("quality_rejected", r"^Motion did not meet the numerical thresholds"), ("worker_not_started", r"^Worker startup failed"),
+          ("worker_never_started", r"^This job never started"), ("prompt_batch_failed", r"^Prompt batch failed"))
+# What only the field code of the answer tells. A sentence that says why comes first: a worker stops because the drive is full.
+BY_CODE = {"motion.worker_stopped": "worker_stopped", "motion.prompt_batch_timeout": "prompt_batch_timeout", "motion.artifact_changed": "artifact_changed"}
 CAUSES = sorted({name for name, _ in CAUSED} | set(BY_CODE.values()) | {"job_failed"})
 MOST = 2**53                                   # From here on a whole number is not exact in every program, and nothing in a report counts as far as that.
 
@@ -124,7 +127,7 @@ def number(value):
     return value if type(value) is float and math.isfinite(value) or type(value) is int and abs(value) < MOST else None
 
 
-def row(name, group, status, text, *, fix=None, frames=None, frame=None, value=None, limit=None, before=None, unit=None, part=None, take=None, rules=None, object=None):
+def row(name, group, status, text, *, fix=None, frames=None, frame=None, value=None, limit=None, before=None, unit=None, part=None, take=None, rules=None, object=None, person=None, args=None):
     """What does not fit into one sentence goes on in `fix`, if the report has none."""
     text, rest = cut(" ".join(str(text).split()))
     fix = cut(" ".join(str(fix or rest).split()))[0]
@@ -132,8 +135,13 @@ def row(name, group, status, text, *, fix=None, frames=None, frame=None, value=N
         frames = None
     value, frame = number(value), frame if type(frame) is int and 0 <= frame < MOST-1 else None
     more = dict(frames=frames and list(frames), frame=frame, value=value, limit=None if value is None else number(limit), before=None if value is None else number(before),
-                unit=unit if value is not None and isinstance(unit, str) and 0 < len(unit) <= 12 else None, part=part and str(part), take=take, rules=rules, fix=fix or None, object=object and str(object))
+                unit=unit if value is not None and isinstance(unit, str) and 0 < len(unit) <= 12 else None, part=part and str(part), take=take, rules=rules, fix=fix or None, object=object and str(object), person=person, args=args)
     return dict(code=code(name), group=code(group), status=status, text=text, **{key: value for key, value in more.items() if value is not None})
+
+
+def rate(value):
+    """Frames a second as a report has them, or None."""
+    return value if number(value) is not None and 1 <= value <= 1000 else None
 
 
 def span(first, end):
@@ -142,7 +150,7 @@ def span(first, end):
 
 
 def known(text, other):
-    """(code, what the sentence says about itself) by the table of motion_said; `other` is the code of a sentence that is not in it."""
+    """(code, what the sentence says about itself as row takes it) by the table of motion_said; `other` is the code of a sentence that is not in it."""
     said = motion_said.said(text)
     return said.pop("code", other), said
 
@@ -689,6 +697,9 @@ def meetings(node, left, part):
         if not one.get("note"):
             return missing
         code_, said = known(one["note"], "touch_note")
+        if code_ != "touch_note":                                # The sentence does not say who, and this row does.
+            person, _, limb = one["who"].partition(".")
+            more.update(part=motion_said.part(limb), person=person)
         return missing+[row(code_, "grip", "warning", one["note"], **{**said, **more})]
 
     def overlap(one):
@@ -793,8 +804,9 @@ class Clock:
         people = result.get("performers") if rows(result.get("performers")) else []
         self.names = [one["name"] if isinstance(one, dict) and isinstance(one.get("name"), str) else None for one in people]
         # An analysis, an audition and a review judge files that were handed in, and so does an import into an editor. These are no artifacts of the answer
-        # but stand in its sources: take -> (number there, how many frames, name).
+        # but stand in its sources: take -> (number there, how many frames, name). rates: take -> frames a second of that file, if the answer says it.
         self.given, operation = {}, link.get("operation")
+        self.rates, self.usual = {}, None if operation in AS_GIVEN else rate(result.get("fps")) or FPS
         names, hashes = link.get("sources") if isinstance(link.get("sources"), list) else [], link.get("sourceHashes") if isinstance(link.get("sourceHashes"), dict) else {}
 
         def place(digest, count=None):
@@ -802,9 +814,11 @@ class Clock:
             return names.index(name) if name in names else None, count, name
         if operation == "motion_audition":
             self.given = {one["index"]: place(one.get("sha256"), one.get("frames")) for _, one in rows(result.get("candidates")) if type(one.get("index")) is int}
+            self.rates = {one["index"]: rate(one.get("fps")) for _, one in rows(result.get("candidates")) if type(one.get("index")) is int}
         elif operation in ("motion_analyze", "kimodo_review"):
             digest = next((one["sourceSha256"] for _, one in files if "sourceSha256" in one), None)
             self.given = {None: place(digest, result.get("sourceEnd") if operation == "motion_analyze" else None)}
+            self.rates = {None: rate(result.get("fps" if operation == "motion_analyze" else "sourceFps"))}
         elif operation == "motion_editor_import" and len(names) == 1:
             self.given = {None: (0, result.get("frames"), names[0])}
 
@@ -813,6 +827,8 @@ class Clock:
         be a word like a, so it only counts where the engine writes one."""
         if one.get("take"):
             return self.names[one["take"]-1]
+        if one.get("person") and one["person"] in self.names:
+            return one["person"]
         owner, dot, _ = str(one.get("part", "")).partition(".")
         if dot and owner in self.names:
             return owner
@@ -821,24 +837,24 @@ class Clock:
         return min(found)[1] if found else None
 
     def file(self, one):
-        """({"of": number in artifacts} or {"source": number in sources} or nothing, how many frames that file has)"""
+        """({"of": number in artifacts} or {"source": number in sources} or nothing, how many frames that file has, frames a second)"""
         if self.names:
             who = self.person(one)
             mine = [(k, item) for k, item in self.files if who and item.get("performer") == who][:1]
         else:
             mine = [(k, item) for k, item in self.files if item.get("candidate") == one.get("take")]
         if len(mine) == 1:
-            return dict(of=mine[0][0]), mine[0][1].get("frames")
+            return dict(of=mine[0][0]), mine[0][1].get("frames"), rate(mine[0][1].get("fps")) or self.usual
         number, count, _ = self.given.get(one.get("take"), (None, None, None))
-        return ({}, None) if number is None else (dict(source=number), count)
+        return *(({}, None) if number is None else (dict(source=number), count)), self.rates.get(one.get("take"), self.usual)
 
     def told(self, one):
         """A row in the form of the workbench: frames as [first, last], and only with the file that they count in. If the answer does not name that file, the
         sentence and args name the frames."""
-        (shown, count), frames, at = self.file(one), one.get("frames"), one.get("frame")
+        (shown, count, fps), frames, at = self.file(one), one.get("frames"), one.get("frame")
         frames = frames or (None if at is None else [at, at+1])
         args = {key: value[:80] if isinstance(value, str) else number(value) for key, value in dict(
-            part=one.get("part"), object=one.get("object"), rules=one.get("rules"), **(dict(performer=self.person(one)) if self.names else dict(take=one.get("take")))).items()}
+            part=one.get("part"), object=one.get("object"), rules=one.get("rules"), **(dict(performer=self.person(one)) if self.names else dict(take=one.get("take"))), **one.get("args", {})).items()}
         args = {key: value for key, value in args.items() if value is not None}
         text = one["text"]
         if frames and shown:
@@ -850,9 +866,11 @@ class Clock:
             args.update(dict(source=name) if name and len(name) <= 80 else {}, first=frames[0], last=frames[1]-1)
             if not re.search(r"\b[Ff]rames? \d", text):
                 text = cut(text.rstrip(".")+(f" (frame {frames[0]})." if frames[1]-frames[0] == 1 else f" (frames {frames[0]} to {frames[1]-1})."))[0]
-        if len(args) > 6:                               # The workbench takes six. The thing is in the sentence.
-            args.pop("object", None)
-        seconds = dict(seconds=[round(frames[0]/FPS, 3), round((frames[1] if type(count) is not int else max(frames[0]+1, min(frames[1], count)))/FPS, 3)]) if frames else {}
+        for key in ("object", *one.get("args", {})):    # The workbench takes six. What else there was is in the sentence.
+            if len(args) > 6:
+                args.pop(key, None)
+        # The time in the file that the frames count in. Nobody can know it where the answer does not say how fast that file runs.
+        seconds = dict(seconds=[round(frames[0]/fps, 3), round((frames[1] if type(count) is not int else max(frames[0]+1, min(frames[1], count)))/fps, 3)]) if frames and fps else {}
         return dict(code=one["code"], group=one["group"], status=STATUS[one["status"]], **(dict(level=one["status"]) if one["status"] in LEVELS else {}), text=text, **shown, **seconds,
                     **{key: one[key] for key in ("value", "limit", "before", "unit", "fix") if key in one}, **({"args": args} if args else {}))
 
@@ -902,14 +920,12 @@ def asked(meta):
 def cause(answer):
     """Why this job failed, as data beside its sentence: a code, and for the memory of the card how much was free and how much was needed."""
     error = answer["error"]
-    if answer.get("code") in BY_CODE:
-        return dict(code="worker_never_started" if error.startswith("This job never started") else BY_CODE[answer["code"]])
     for name, pattern in CAUSED:
         if found := re.search(pattern, error):
             if name == "gpu_memory":
                 return dict(code=name, value=int(found[1]), limit=int(found[2])+int(found[3]), unit="MiB")
             return dict(code=name)
-    return dict(code="job_failed")
+    return dict(code=BY_CODE.get(answer.get("code"), "job_failed"))
 
 
 def beside(answer):
