@@ -118,6 +118,15 @@ class Spine(unittest.TestCase):
                 self.assertEqual([row["role"] for row in report["turnedBones"]], [role])
         self.assertNotIn("turnedBones", master(acted(poses))[3])
 
+    def test_where_nobody_knows_which_bone_is_wrong_it_is_only_told(self):
+        data = acted([{"Spine": turn("x", 3*k)} for k in range(6)])
+        for name in ("Neck", "Head"):
+            i = data["names"].index(name)
+            data["frames"][:, i, 3:] = (turn("z", 140)*Rotation.from_quat(data["frames"][:, i, 3:])).as_quat()
+        report = master(data)[3]
+        self.assertNotIn("turnedBones", report)
+        self.assertTrue(any("Spine2 and Neck are turned 140 degrees against each other" in text for text in report["warnings"]), report["warnings"])
+
 
 class Hinges(unittest.TestCase):
     def arms(self, wrong):
@@ -245,6 +254,7 @@ class Feet(unittest.TestCase):
         found, _, report = asset.retarget(data, dict(scale=1.))
         np.testing.assert_allclose(found, local, atol=5e-6)
         self.assertEqual(report["feet"]["way"], "source")
+        self.assertIn("skeleton of the engine", report["feet"]["note"])
         self.assertNotIn("hinges", report)
 
     def test_in_place_holds_the_feet_first_and_takes_the_way_out_then(self):

@@ -44,9 +44,9 @@ A file of another program is seldom a body as it is. These things are measured i
 | A bone of the spine or neck is turned round against both neighbours | The neighbours carry its part | `turnedBones` |
 | Elbows or knees bend sideways, because the file turns the upper bone about itself as it likes | The upper bone is turned until the joint bends about its hinge. No joint changes its place. A hand that is turned farther than a forearm can go is turned back | `hinges` |
 | One toe trembles below the floor | The floor is where the person stands. `soles` says how high the soles stand, how low a foot goes and at which frame | `soles` |
-| Feet that stand in the file slide on the other skeleton | They are held. `"feet":"source"` leaves them as they come: for skating, for a moonwalk, or if a hold looks wrong | `feet` |
+| Feet that stand in the file slide on the other skeleton | They are held, and moved by at most 3 cm for it. `driftBeforeMetres` and `driftMetres` say what that gained. `"feet":"source"` leaves them as they come: for skating, for a moonwalk, or if a hold looks wrong | `feet` |
 
-A clip of the engine's own skeleton is not touched, and neither are the feet of an Unreal mannequin that goes back to Unreal (`unreal=true`), where they stand as they were.
+In a clip of the engine's own skeleton and of an Unreal mannequin elbows, knees and feet are left as they are: nothing made the first ones slide, and the others go back to their own skeleton as they were. If a mannequin's clip stays on another character, pass `"feet":"held"`.
 
 `result.cameIn` says in facts what came in, so that you can judge it without a picture: `seconds`, `people`, `does` (stands, walks, runs, sits or squats, kneels, bends over, lies or crawls, is in the air, each with its seconds), `moves` (metres ahead and to the left as the body sees it at the start, how far it turned, the height of the hips), `hands` (how high each goes and when), `feetStand` (which foot stands where and from when to when), `guessedBones` and `missing` (fingers, toes). `cameIn.text` has the same in a few sentences. Compare it with what you wanted before you go on.
 
@@ -63,7 +63,7 @@ Many recordings may be used only with a credit. Write it once, and the engine ca
 
 Or put it beside the file as `inbox/walk.bvh.credits.json`: one such object, or a list of them. That works for every file in `inbox` and every tool, a film too. A glTF file that has a copyright line brings it along by itself.
 
-From there on every edit, loop, blend, scene and export has it: in `result.credits` and `rlink.credits`, each work once and with what was changed, in a `CREDITS.txt` beside the results, beside a film and beside an asset that was written into a project, and in `asset.copyright` of a GLB. Pass that file on with the motion. The engine writes down what it is told and does not check a licence. Without credits nothing is added.
+From there on every edit, loop, blend, scene and export has it: in `result.credits` and `rlink.credits`, each work once and with what was changed, in a `CREDITS.txt` beside the results, beside a film and beside an asset that was written into a project, and in `asset.copyright` of a GLB. Pass that file on with the motion. An FBX, a BVH or a Blender file has no place for it, so keep `CREDITS.txt` with those, and name the credits again when such a file comes back. The engine writes down what it is told and does not check a licence. Without credits nothing is added.
 
 ## Export and acceptance
 

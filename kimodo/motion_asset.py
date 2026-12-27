@@ -277,12 +277,9 @@ def _master(job, data, args, progress):
     from motion_asset_told import facts
     from kimodo.exports.motion_io import save_kimodo_npz
     from plugin import read, save
-    from motion_asset_rig import _mannequin as mannequin, retarget, ue_difference, ue_tracks
+    from motion_asset_rig import retarget, ue_difference, ue_tracks
     from motion_join import on_the_spot
     from motion_quality import evidence, foot_indices, leap_warning, motion_profile
-    if "feet" not in args and args.get("unreal") and mannequin(data["names"]):
-        # It goes back to the skeleton that it came from, and there its feet stand as they were.
-        args = dict(args, feet="source")
     local, root, rig = retarget(data, args)
     sk = skeleton(77)
     progress("rebuilding joint and contact tracks")

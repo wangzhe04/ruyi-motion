@@ -342,8 +342,8 @@ def fit_targets(data, sk, targets):
     return output, before
 
 
-def _lock_feet(data, sk):
-    """Anchor ankles and toe-only stances without changing ankle world rotation."""
+def _lock_feet(data, sk, gently=None):
+    """Anchor ankles and toe-only stances without changing ankle world rotation. gently: metres that a foot is moved at most, with a soft limit, instead of up to 8 cm."""
     from motion_quality import contact_tracks, support_runs
     feet, labels = contact_tracks(data, sk)
     result = data["local_rot_mats"].copy()
@@ -377,7 +377,7 @@ def _lock_feet(data, sk):
             peak[lo:hi] = np.maximum(peak[lo:hi], w)
         delta = changes * peak / np.maximum(weights, 1e-9)
         distance = _norm(delta)
-        delta *= np.minimum(1., .08 / np.maximum(distance, 1e-9))
+        delta *= np.minimum(1., .08 / np.maximum(distance, 1e-9)) if gently is None else gently*np.tanh(distance/gently)/np.maximum(distance, 1e-9)
         limited = solve_limb(result, data, sk, side, delta)
         clamped += int((limited | (distance[:, 0] > .08)).sum())
         adjusted += int((distance[:, 0] > 1e-6).sum())
@@ -454,7 +454,7 @@ def _reject_change(stage, before, proposed):
     return None
 
 
-def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(), targets=(), scene=()):
+def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(), targets=(), scene=(), gently=None):
     """Try bounded changes one at a time and discard any that fail the guard.
 
     For a loop, the input is already closed in the travel frame. Match the
@@ -492,7 +492,7 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
                 row["reason"] = ("sparse_evidence" if report["contactEvidence"]["status"] == "sparse"
                                  else "missing_evidence")
                 continue
-            v, details = _lock_feet(dict(data, foot_contacts=fixed), sk)
+            v, details = _lock_feet(dict(data, foot_contacts=fixed), sk, gently)
         row.update(details)
         if details["maxCorrectionMetres"] < 1e-5:
             row["reason"] = "no_correction"

@@ -27,7 +27,7 @@ PIECES = """Life added to what the take|Words that this take is speaking|the bod
     Move \0 at least \0 m towards|Move the \0Hand of|Set the feet of|Give them more room:|Look at it: kimodo_review| jobs/\0/view.json is there|\0 is missing. Write the key poses|Unknown field \0. Contacts|to carry on the same way round
     Its contact window \0 to|The poses \0 to \0 list|the \0 foot slides|pelvis \0 high at|Turn the knee the same way|Let the forearm turn, up|Turn the palm less far, or|Place the feet farther apart, let|Start the next weight shift|Raise the hand, or bend
     Raise the pelvis, or bend|the weight is \0|the torso stays upright|a crouch at frame|in the crouch pelvis|the hands behind the hips|the knees are still bent|frame \0 with the pelvis|the body does not sink|The checks found nothing|blue: left limbs|NOT CHECKED for clipping
-    its trunk leans|a bone of its spine|a leg is {|its hips face|The rest pose of this file is no standing body: \0. The whole clip|No foot stands long enough|The feet were left as they are
+    its trunk leans|a bone of its spine|a leg is {|its hips face|The rest pose of this file is no standing body: \0. The whole clip|No foot stands long enough|The feet were left as they are|This is the skeleton of the engine|This clip goes back to its own
     \0 more notes about things|\0 more warnings are left out|\0 (\0: \0). The motions are delivered""".replace("\n    ", "|").split("|")
 QUIET = "_require", "progress", "ValueError", "RuntimeError", "compile", "match", "search", "sub", "fullmatch", "ask", "tool", "register"
 

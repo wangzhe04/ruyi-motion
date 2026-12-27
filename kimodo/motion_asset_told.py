@@ -110,4 +110,4 @@ def _say(told, report):
         text += f" The soles stand {abs(soles['standMetres']*100):.1f} cm {'over' if soles['standMetres'] >= 0 else 'under'} the floor."
     if told["guessedBones"]:
         text += f" Guessed by shape: {', '.join(told['guessedBones'][:12])}{' and more' if len(told['guessedBones']) > 12 else ''}."
-    return text+(f" The file has no {', '.join(told['missing'])}." if told["missing"] else "")
+    return text+(f" Missing in the file: {', '.join(told['missing'])}." if told["missing"] else "")

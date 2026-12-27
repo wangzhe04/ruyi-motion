@@ -18,10 +18,11 @@ APART, TOES_UP = 15., 10.
 # A frame in which somebody stands well enough to be measured from.
 STANDS = dict(trunk=12., bone=40., legs=16., twist=25.)
 LEVEL, SURE = 8., 10.                          # A sole that is tilted by less is left alone, and the frames have to agree this well about it.
-ROUND, END = 75., 110.                         # A spine bone so far from the middle of its neighbours, and one at the end of the spine so far from its only one.
+ROUND, END, PAIR = 75., 130., 100.             # A spine bone so far from the middle of its neighbours, one at the end so far from its only one, and any two next to each other.
 BENT, BEHIND = 25., 120.                       # Only a bent joint shows about which axis it bends, and one that is bent backwards does not.
 EASY, FREE = 8., 12.                           # So much beside the hinge belongs to people: over the whole clip, and in single frames.
 PRONE, SCREW = 95., 20.                        # What a forearm turns about itself at most, and a shin.
+GENTLY = .03                                   # Metres that a foot is moved at most to stay where it stands. More shows, and is the fault of the file.
 STILL, LEAST, SAME = .2, 4, .03                # A foot stands if it is slower than this for so many frames. Stands so near in height are on one floor.
 
 
@@ -163,8 +164,10 @@ def spine(world, chain):
         before, role = chain[k-1], chain[k]
         if k+1 < len(chain):
             after = chain[k+1]
-            if np.median(_apart(world[before], world[after])) > ROUND:
-                continue                                        # Its neighbours do not agree, so nobody knows which one is wrong.
+            if np.median(_apart(world[before], world[after])) > 2*ROUND:
+                continue                                        # One of its neighbours is turned round, and its own turn comes.
+            if np.median(np.minimum(_apart(world[before], world[role]), _apart(world[role], world[after]))) < ROUND/2:
+                continue                                        # It goes along with one of them, so it is not the one that is wrong.
             instead, most = _middle(world[before], world[after]), ROUND
         else:
             instead, most = world[before], END
@@ -174,7 +177,7 @@ def spine(world, chain):
         found.append(dict(role=role, degrees=round(float(np.median(off[off > most])), 1), share=round(float((off > most).mean()), 2)))
         world[role] = instead.copy()
     left = [(a, b, float(np.median(_apart(world[a], world[b])))) for a, b in zip(chain, chain[1:])]
-    return sorted(found, key=lambda row: -row["degrees"]), [(a, b, round(angle)) for a, b, angle in left if angle > END]
+    return sorted(found, key=lambda row: -row["degrees"]), [(a, b, round(angle)) for a, b, angle in left if angle > PAIR]
 
 
 # ---- hinges -----------------------------------------------------------------------------------------------------------
@@ -316,7 +319,7 @@ def hold(local, root, sk):
     """(rotations, root, what the answer says) with standing feet kept where they stand. This is the foot lock of motion_compose, called once: whatever pass holds feet
     elsewhere can take its place here."""
     from motion_edit import repair_motion
-    turned, moved, report, _ = repair_motion(local, root, sk, ground=0., automatic=False, lock_feet=True)
+    turned, moved, report, _ = repair_motion(local, root, sk, ground=0., automatic=False, lock_feet=True, gently=GENTLY)
     before, after = (report[key]["maxContactDriftMetres"] for key in ("before", "after"))
     stage = report["stages"][0]
     if before is None:

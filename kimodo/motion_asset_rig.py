@@ -213,7 +213,7 @@ def inspect_rig(data, args):
         scale = args.get("scale", 1. if data.get("meta", {}).get("format") == "ue" else rig.REFERENCE_LEG/leg)
         if not np.isfinite(scale) or scale <= 0 or report["rootMotion"] not in ("travel", "inPlace"):
             raise ValueError("Use a positive scale and travel or inPlace rootMotion")
-        if leg < .3 or leg > 2.:
+        if not .3 <= leg*scale <= 2.:                      # A file in centimetres is fitted by its legs, and nothing is wrong with it.
             report["warnings"].append("Unusual leg length. Check units and travel scale.")
         report.update(ready=True, sourceLegMetres=leg, sourceForward=axes[:, 2].tolist(), scale=float(scale))
     except ValueError as exc:
@@ -556,11 +556,14 @@ def retarget(data, args):
         local, root, report["feet"] = mend.hold(local, root, sk)
     else:
         report["feet"] = dict(way="source", changed=False)
+        if "feet" not in args:
+            report["feet"]["note"] = ("This is the skeleton of the engine, so nothing made the feet slide." if _own(data["names"]) else
+                                      "This clip goes back to its own Unreal skeleton as it was. Import it with feet: held if it stays on another one.")
     report["soles"] = mend.footing(*mend.soles(local, root, sk))
     if report["feet"].get("driftMetres", 0.) > .03 and not report["feet"]["changed"]:
         report["warnings"].append(f"A standing foot drifts {report['feet']['driftMetres']:.2f} m in this clip and could not be held: that would have made something else worse. Look at the feet, or "
                                   "import a shorter part.")
-    if report["soles"]["lowestMetres"] < -.03:
+    if report["soles"]["lowestMetres"] < -.05:
         report["warnings"].append(f"A foot is {-report['soles']['lowestMetres']:.2f} m below the floor at frame {report['soles']['lowestFrame']}. The floor is where this person stands. "
                                   "groundOffsetMetres raises the whole clip.")
     if report["rootMotion"] == "inPlace":

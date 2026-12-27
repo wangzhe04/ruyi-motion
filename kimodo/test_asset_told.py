@@ -70,7 +70,7 @@ class CameIn(Studio):
         self.assertTrue(1.6 <= came["hands"]["left"]["atSecond"] <= 2.)
         self.assertEqual(came["missing"], ["fingers"])
         self.assertTrue(any(row["foot"] == "left" and row["seconds"][0] <= 1.5 for row in came["feetStand"]))
-        for words in ("4.3 s, one person", "walks", "then sits or squats", "m ahead", "left hand is highest", "no fingers"):
+        for words in ("4.3 s, one person", "walks", "then sits or squats", "m ahead", "left hand is highest", "Missing in the file: fingers"):
             self.assertIn(words, came["text"])
         listed = motion_findings.beside(status)["rlink"]["findingsInfo"]
         self.assertFalse({"result.cameIn"} & set(listed["missing"]))
