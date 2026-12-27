@@ -65,11 +65,12 @@ def ramp(n, a, b, way):
     return np.interp(np.arange(n), [a, b], [0., 1.])[:, None]*np.asarray(way, float)
 
 
-def stair_edit(jitter, travel=.12, drop=.03, frames=23):
+def stair_edit(jitter, travel=.12, drop=.03, frames=23, *, right_until=32):
     left = ramp(90, 10, 20, [0., .18, .3])
     right = ramp(90, 22, 32, [0., .36, .3])
     root = ramp(90, 10, 34, [0., .16, .15])
     left[20:, 1] += jitter*np.sin(np.arange(70)*np.pi/5)
+    right[32:right_until, 1] += .003*np.sin(np.arange(right_until-32)*np.pi/5)
     amount = np.interp(np.arange(90), [55-frames, 55, 55+frames], [0., 1., 0.])
     left[:, 0] += travel*amount
     root[:, 1] -= drop*amount

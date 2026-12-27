@@ -136,9 +136,9 @@ class Questions(unittest.TestCase):
 
     def test_an_edit_that_drags_a_foot_after_an_ascent_is_retried(self):
         from motion_quality import pose_tracks
-        for jitter, distance in ((.003, None), (0., .24)):
-            with self.subTest(jitter=jitter):
-                r, p, sk = stair_edit(jitter, travel=0., drop=0.)
+        for source, jitter, distance in ((.003, .003, None), (.003, 0., .24), (0., 0., .24)):
+            with self.subTest(source=source, jitter=jitter):
+                r, p, sk = stair_edit(source, travel=0., drop=0.)
                 original = pose_tracks(r, p, sk, 30)
                 edit = repose.Edit(original, dict(frame=55, joint="pelvis", position=(p[55]-[0., .03, 0.]).tolist()))
                 r, p, sk = stair_edit(jitter, travel=.05)
@@ -150,8 +150,38 @@ class Questions(unittest.TestCase):
                     row = edit.judge(data, receipt, edit.told)
                     self.assertTrue(edit.bad(row))
                     self.assertEqual(row["slideMetres"], distance)
-                    if distance is None:
+                    if source:
                         self.assertIn("24 cm", row["flaw"])
+
+    def test_a_wavering_right_foot_cannot_hide_added_drag_on_the_left(self):
+        from motion_quality import pose_tracks
+        for source, candidate in ((90, 90), (32, 90), (77, 32)):
+            with self.subTest(source=source, candidate=candidate):
+                r, p, sk = stair_edit(0., travel=0., drop=0., right_until=source)
+                original = pose_tracks(r, p, sk, 30)
+                edit = repose.Edit(original, dict(frame=55, joint="pelvis", position=(p[55]-[0., .03, 0.]).tolist()))
+                r, p, sk = stair_edit(0., right_until=candidate)
+                joined = edit.joined(original, dict(local_rot_mats=r, root_positions=p), np.zeros(3))
+                still, pins = edit.still()
+                data, report = feet.finish(joined, sk, window=(edit.first-1, edit.end+1), still=still, still_feet=pins)
+                row = edit.judge(data, report, edit.told)
+                self.assertEqual(edit.own[0] is None, source > 32)
+                self.assertEqual(row["slideMetres"], None if candidate > 32 else .24)
+                self.assertLess(row["offMetres"], .001)
+                self.assertTrue(edit.bad(row))
+                self.assertIn("left foot", row["flaw"])
+                self.assertIn("24 cm", row["flaw"])
+
+    def test_a_wavering_right_foot_does_not_make_existing_or_requested_travel_a_flaw(self):
+        from motion_quality import pose_tracks
+        r, p, sk = stair_edit(0., right_until=90)
+        data = pose_tracks(r, p, sk, 30)
+        for joint, travel in (("pelvis", .12), ("left-foot", 0.)):
+            with self.subTest(joint=joint):
+                goal = data["posed_joints"][55, sk.bone_order_names.index(repose.bone(joint))]
+                r, p, sk = stair_edit(0., travel=travel, drop=0., right_until=90)
+                edit = repose.Edit(pose_tracks(r, p, sk, 30), dict(frame=55, joint=joint, position=goal.tolist()))
+                self.assertFalse(edit.bad(edit.judge(data)))
 
     def test_a_requested_foot_move_on_a_wavering_step_does_not_trigger_a_retry(self):
         from motion_quality import pose_tracks

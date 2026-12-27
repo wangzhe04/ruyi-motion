@@ -420,11 +420,13 @@ class Edit:
             """Metres a second by which a knee, an ankle or a toe changes its speed from one frame to the next, the most of all of them."""
             legs = Legs(r[near], p[near], self.sk)
             return np.max([np.linalg.norm(np.diff(legs.places[side][k], 2, axis=0), axis=1) for side in (0, 1) for k in (1, 2, 3)], axis=0)*FPS
-        def distance(r, p):
-            ruler = _ruler(Legs(r, p, self.sk), (near.start, near.stop))
+        def contacts(r, p):
+            return _ruler(Legs(r, p, self.sk), (near.start, near.stop))
+        def distance(r, p, ruler):
             return sliding(Legs(r[near], p[near], self.sk), ruler)[0]
         if not hasattr(self, "own"):
-            self.own = distance(self.r, self.p), np.maximum(beyond(self.r[near], self.sk)[0], 0.), turns(self.r, self.p).max()
+            self.ruler = contacts(self.r, self.p)
+            self.own = distance(self.r, self.p, self.ruler), np.maximum(beyond(self.r[near], self.sk)[0], 0.), turns(self.r, self.p).max()
         past, names = beyond(r[near], self.sk)
         worse = np.maximum(past-self.own[1], 0.)
         joint = int(worse.max(axis=0).argmax())
@@ -434,7 +436,8 @@ class Edit:
             name = bone(row["joint"])
             place = data["posed_joints"][row["frame"], self.full.bone_order_names.index(name)] if "posed_joints" in data else at[row["frame"], self.names.index(name)]
             return float(np.linalg.norm(place-row["position"]))
-        slide = receipt["slideMetres"] if receipt is not None else distance(r, p)
+        ruler = contacts(r, p) if receipt is None else None
+        slide = receipt["slideMetres"] if receipt is not None else distance(r, p, ruler)
         row = dict(slideMetres=None if slide is None else round(slide, 4), beyondDegrees=round(float(worse.max()), 2), legsMetres=round(gap(Legs(r[close], p[close], self.sk)), 3),
                    leansBackDegrees=round(float(back), 1), offMetres=off(self.request), **({"earlierOffMetres": [off(old) for old in self.earlier]} if self.earlier else {}))
         if worse.max() >= 1:
@@ -444,18 +447,30 @@ class Edit:
         misses = sum(_miss(far, short) for far, short in zip([row["offMetres"], *row.get("earlierOffMetres", ())], [key[2], *earlier]))
         jump = turns(r, p)-self.own[2]
         flaw = "the body leans back" if back > LEAN else f"a leg jumps at frame {near.start+1+int(jump.argmax())}" if jump.max() > BAD["jump"] else None
-        if flaw is None and slide is None:
-            # On stairs a wavering toe can still travel much farther at the same height. Retry without claiming contact.
-            ruler = _ruler(Legs(r, p, self.sk), (near.start, near.stop))
+        if flaw is None and (slide is None or self.own[0] is None):
+            # An unknown total still leaves intervals where the same foot is down in both clips.
+            ruler = ruler or contacts(r, p)
+
+            def wavering(masks, side):
+                doubt, other_steps = masks[side][2], masks[1-side][3]
+                frames = doubt & (other_steps >= HIGH["step"])
+                return frames[1:] & frames[:-1]
+
             for side, name in enumerate(SIDES):
                 joint = name.lower()+"-foot"
                 if joint == self.joint or joint in self.also:
                     continue
                 toe = self.names.index(name+"ToeBase")
                 old, new = self.at[near, toe], at[near, toe]
-                doubt, other_steps = ruler[side][2], ruler[1-side][3]
-                same = doubt & (other_steps >= HIGH["step"]) & (np.abs(new[:, 1]-old[:, 1]) < HIGH["near"])
-                extra = (_step(new)-_step(old))[same[1:] & same[:-1]].sum()
+                added = _step(new)-_step(old)
+                extra = added[self.ruler[side][0] & ruler[side][0]].sum()
+                if round(float(extra), 4) > BAD["slide"]:
+                    flaw = f"the {name.lower()} foot slides {extra*100:.0f} cm farther while planted"
+                    break
+                # A toe wavering on stairs in either clip can travel farther without proven contact.
+                same = np.abs(new[:, 1]-old[:, 1]) < HIGH["near"]
+                uncertain = wavering(self.ruler, side) | wavering(ruler, side)
+                extra = added[uncertain & same[1:] & same[:-1]].sum()
                 if round(float(extra), 4) > BAD["slide"]:
                     flaw = f"the {name.lower()} foot travels {extra*100:.0f} cm farther at the same height"
                     break
