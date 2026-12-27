@@ -228,7 +228,8 @@ class Listed(Studio):
     def test_a_long_clip_may_slide_as_much_for_its_length(self):
         self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .29]))
         self.assertEqual(self.rows(self.run_job(segments=[dict(WALK[0], seconds=10)])), [])
-        self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .5]), right=ramp(n, 5, n-5, [0., 0., .5]))
+        # Keep both feet within reach of the floor while their combined slide exceeds the limit.
+        self.drawn = lambda n, k, samples: person(n, 77, left=ramp(n, 5, n-5, [0., 0., .25]), right=ramp(n, 5, n-5, [0., 0., .25]))
         row, = self.rows(self.run_job(segments=[dict(WALK[0], seconds=10)]))
         self.assertAlmostEqual(row["limit"], .2*10/4.5, 3)
         self.assertRegex(row["text"], r"^The feet slide \d\d cm over the ground in 10 s. The limit is 20 cm in 4.5 s.$")
