@@ -92,7 +92,7 @@
     },
     {
       "id": "edit",
-      "do": "已有主动作只改一段时，motion_keyframe 用 base 保留其他部位。用 poses 中的 pose.source 和 frame 可借用已有单帧。",
+      "do": "已有主动作只改一段时，motion_keyframe 用 base 保留其他部位。写多少就是多少：spine、head、wristDegrees 是改完以后的角度，不是加在底片上；要在底片上再加几度，写 base.degrees 为 added。没写的留着底片的样子，肘、膝和两次落脚之间的迈步也是。一次请求写完全部落脚和手的位置。用 poses 中的 pose.source 和 frame 可借用已有单帧。",
       "check": "若需模型局部重生成，kimodo_generate 的 replaceRange 要求有回执且同骨架族的 30 fps 主动作、帧区间和 expectedSources。",
       "example": {
         "tool": "motion_keyframe",

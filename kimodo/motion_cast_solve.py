@@ -561,7 +561,7 @@ class Stage:
         if "groundMetres" in self.args:
             found["groundMetres"] = self.ground
         if actor.base is not None:
-            found["base"] = {k: v for k, v in dict(source=asked["source"]).items()}
+            found["base"] = {k: asked[k] for k in ("source", "degrees") if k in asked}
         return found
 
     def landing(self, actor, poses):

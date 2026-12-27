@@ -34,6 +34,7 @@ OFFSETS = ("spine", "head", "left-arm", "right-arm")
 HOLDERS = "left-hand", "right-hand", "chest", "pelvis"
 LIMBS = {"leftHand": "left-hand", "rightHand": "right-hand", "leftFoot": "left-foot", "rightFoot": "right-foot"}
 SPACES = ("world", "pelvis", "chest")
+DEGREES = "written", "added"
 # Measured tolerances of the delivered file. A target is the palm centre or the sole under the ankle.
 TARGET, PIN = motion_rules.at("reach.target"), motion_rules.at("reach.contact")
 FACE = .3                                     # metres. A wrist this close to the head belongs to it, as in a salute.
@@ -67,9 +68,9 @@ SPACE = dict(type="string", maxLength=32, description="world (default), pelvis, 
 # How far a foot on the ground or on a thing tips. In the space of the body it may go any way round.
 TIPS = -60, 75
 SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). Default 0 is natural, "
-                 "also after a key with another value: repeat it to keep the turn.")
+                 "also after a key with another value: repeat it to keep the turn. On a base the default is that of the clip.")
 KNEE = dict(SWIVEL, description="Turn the knee outwards (+) or inwards (-). A written number, 0 too, is kept, also on the way to a next "
-                                "key that has one. Left out, the knee points as with 0 and goes along by up to 40 degrees with a foot turned far out.")
+                                "key that has one. Left out, the knee points as with 0 and goes along by up to 40 degrees with a foot turned far out, on a base it is that of the clip.")
 # One number bends a whole finger. Three are its knuckle, middle and end joint, for the thumb its base, middle and end.
 CURL = dict(anyOf=[_number(-.3, 1), dict(type="array", minItems=3, maxItems=3, items=_number(-.3, 1))])
 HAND = _object(
@@ -91,13 +92,13 @@ HAND = _object(
     wristDegrees=_number(-70, 80, description="+ bends the hand towards its palm, so it droops when the palm faces down. "
                                               "- bends it back, as in a stop sign. Default 0 is straight."),
     wristSideDegrees=_number(-35, 25, description="+ towards the thumb, - towards the little finger."),
-    relax=dict(type="boolean", const=True, description="Let go. The arm returns to the body, hangs and lives with layers.alive. For a hand that has nothing to do this is better than a target: its palm "
+    relax=dict(type="boolean", const=True, description="Let go. The arm returns to the body, hangs and lives with layers.alive, on a base it goes back to the clip. For a hand that has nothing to do this is better than a target: its palm "
                "hangs at [0.22, -0.2, 0.1] in space pelvis (right -0.22), and a target higher or farther back folds the arm behind the trunk."))
 FOOT = _object(
     description="position is the sole under the ankle. On the ground its y equals groundMetres.",
     position=motion_kit.PLACE, anchor=dict(motion_kit.ANCHOR, description="A named place of a kit instead of position: floor, foot-rest, pedal-gas, step, tread3."),
     offset=motion_kit.OFFSET, space=SPACE, swivelDegrees=KNEE,
-    yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Default follows the pelvis."),
+    yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Default follows the pelvis, on a base as in the clip."),
     pitchDegrees=_number(-180, 180, description="+ raises the heel, - raises the toes, -60 to 75. A held "
                          "foot turns over its ball or heel, which stays in place. In pelvis or chest space any angle: 0 is the foot of a standing body, -90 the toes up along straight legs held "
                          "forward. Such a foot turns with a pelvis that tips over, but yawDegrees stays a direction in the world there."),
@@ -123,7 +124,8 @@ POSE = _object(
                  preset=dict(type="string", enum=list(PRESETS)), source=SOURCE, frame=_number(0, 9599, "integer"),
                  place=dict(type="boolean", description="With source: the body also stands where it stood in that frame. For a take that goes on where another one ends: give its last frame and place true on frame 0. Default false: only "
                             "its attitude, at the place of this pose."),
-                 bodyPart=dict(type="string", enum=list(PARTS))),
+                 bodyPart=dict(type="string", enum=list(PARTS)),
+                 degrees=dict(type="string", enum=list(DEGREES), description="With source: as in base.")),
     pelvis=_object(description="People stand at 1.0 with the knees bent 18 degrees. 0.99 bends them 25, 0.975 33, 0.96 40, which looks like a crouch. "
                                "Seated is about 0.55. Yaw 0 faces +Z, 90 faces +X. 0 to 360 is a full turn, 350 to 10 "
                                "is 20 degrees. pitch + tips forward, roll + to the left, both count on like yaw: a forward "
@@ -136,7 +138,7 @@ POSE = _object(
     head=_object(description="Either lookAt a point, the name of an object, which the eyes then follow, or a place of a kit, or angles relative to the chest. + is left, down, left.",
                  lookAt=dict(anyOf=[motion_kit.PLACE, NAME]), yawDegrees=_number(-80, 80), pitchDegrees=_number(-60, 60),
                  rollDegrees=_number(-45, 45)),
-    shoulders=_object(description="Beyond what they do by themselves: up as in a shrug, in cold or fear, ahead in a slump. For a dance one after the other.",
+    shoulders=_object(description="Beyond what they do by themselves or in a base: up as in a shrug, in cold or fear, ahead in a slump. For a dance one after the other.",
                       left=SHOULDER, right=SHOULDER),
     leftHand=HAND, rightHand=HAND, leftFoot=FOOT, rightFoot=FOOT, hit=motion_hits.SCHEMA,
     ease=dict(type="string", enum=list(EASES), description="Way from this pose to the next. smooth passes through "
@@ -144,10 +146,11 @@ POSE = _object(
               "decelerate ends at rest. In the middle of one swing both stall it."))
 PROPERTIES = dict(
     frames=_number(2, MAX_FRAMES, "integer", description="Length at 30 fps. Default ends at the last pose or base."),
-    base=_object(["source"], description="Existing clip to edit. Frames and body parts without keys stay unchanged. Leave startFrame and endFrame out "
-                 "to keep the whole clip. With them only that part is delivered, and frame 0 is its first.",
+    base=_object(["source"], description="Clip to edit. A pose says how the body is then, the rest stays: other frames and parts, elbows, knees, steps between two "
+                 "places of a foot. startFrame and endFrame cut it, frame 0 is then the first: leave them out to keep the whole clip.",
                  source=SOURCE, startFrame=_number(0, 9599, "integer"), endFrame=_number(3, 9600, "integer"),
-                 sourceFps=_number(1, 240),
+                 sourceFps=_number(1, 240), degrees=dict(type="string", enum=list(DEGREES), description="Of spine, head and wrists. written (default): as the body is then. added: on top of the clip, so "
+                                                         "leanDegrees 10 bends it 10 farther."),
                  blendFrames=_number(1, 60, "integer", description="Ease in and out of the edit. Default 10.")),
     continues=motion_continue.SCHEMA,
     kits=motion_kit.KITS,
@@ -214,14 +217,14 @@ PROPERTIES = dict(
                                              "and Godot imports need."),
     unreal=dict(type="boolean", description="Default false. true adds the UE bundle."),
     glb=dict(type="boolean", description="Default false. true adds motion.glb with a skinned figure and the objects, for Godot, Unity, three.js and Blender."),
-    draft=dict(type="boolean", description="Default false. true solves the request once and stops: a first look at poses and timing within seconds. Nothing is given room and nothing is "
+    draft=dict(type="boolean", description="Default false. true solves the request once and stops: a first look at poses and timing within seconds. Nothing is given room or "
                "measured against things, so a draft is never passed and has no score. Send the same request without draft for the take."),
     rootMotion=dict(type="string", enum=["travel", "inPlace", "pelvis"], description="UE only."))
-DESCRIPTION = ("Author motion from key poses on CPU: key poses, contacts and moving objects become a full skeleton "
+DESCRIPTION = ("Author motion on CPU: key poses, contacts and moving objects become a full skeleton "
                "master at 30 fps. Use it when text generation misses an action, e.g. getting into a car. For cars, doors, chairs and ladders give kits, "
-               "name their places instead of coordinates, and let a hand drive the door (objects[].drive). Unnamed "
-               "parts interpolate. Poll kimodo_status, read result.keys.warnings and effector_targets, then result.keys.interaction: a score and "
-               "the worst three things with what to write. Then look: kimodo_review with views or problems shows the skin and every solid within seconds. result.keys.body says in words where the body is at each pose. For natural in-betweens pass result.keys.fewerPins to kimodo_generate, then key hands, feet and trunk again with the generated clip as base.")
+               "name their places instead of coordinates, and let a hand drive the door (objects[].drive). "
+               "Poll kimodo_status, read result.keys.warnings and effector_targets, then result.keys.interaction: a score and "
+               "the worst three with what to write. Then look: kimodo_review with views or problems shows skin and solids within seconds. result.keys.body says where the body is at each pose. For natural in-betweens pass result.keys.fewerPins to kimodo_generate, then key hands and feet on the generated clip as base, in one request.")
 
 
 def explain(error):
@@ -271,11 +274,28 @@ def prepared(args):
 
 def acted(args):
     """The gestures of a speech among the poses, and the life and the face of a clip that says nothing about them."""
-    args = motion_speech.perform(args)
+    args = motion_speech.perform(meant(args))
     if "base" not in args:
         args = dict(dict(layers=dict(alive=.6)), **args)
         if args["layers"].get("alive"):
             args.setdefault("face", True)
+    return args
+
+
+def meant(args, stored=None):
+    """The request with what its degrees mean on top of a clip or of a borrowed pose. stored are the arguments of the finished job that it comes from: those of an engine before
+    2.4 do not say it, and then degrees were added to what the clip had."""
+    usual = "written" if stored is None or "degrees" in stored.get("base", {}) or any("degrees" in row.get("pose", {}) for row in stored["poses"]) else "added"
+    if "base" in args:
+        args = dict(args, base=dict(dict(degrees=usual), **args["base"]))
+    said = args.get("base", {}).get("degrees", usual)
+
+    def silent(row):
+        """A borrowed pose with degrees of its own beside it that do not say what they mean."""
+        return "source" in row.get("pose", {}) and "degrees" not in row["pose"] and (row.get("spine") or row.get("head", {}).keys()-{"lookAt"} or any(
+            name.startswith("wrist") for hand in ("leftHand", "rightHand") for name in row.get(hand, ())))
+    if any(map(silent, args["poses"])):
+        args = dict(args, poses=[dict(row, pose=dict(row["pose"], degrees=said)) if silent(row) else row for row in args["poses"]])
     return args
 
 
@@ -497,6 +517,7 @@ def validate(args, frames=None):
             _require(("preset" in pose) != ("source" in pose), f"{where}.pose needs either preset or source.")
             _require("source" in pose or not {"frame", "bodyPart", "place"} & pose.keys(),
                      f"{where}.pose.frame, bodyPart and place belong to source, not to a preset.")
+            _require("source" in pose or "degrees" not in pose, f"{where}.pose.degrees belongs to source. Degrees beside a preset are added to it.")
             _require(not pose.get("place") or pose.get("bodyPart", "fullbody") == "fullbody", f"{where}.pose.place needs the whole body. Leave bodyPart out.")
             _require("source" not in pose or pose["source"].lower().endswith(".npz"),
                      f"{where}.pose.source must be a Kimodo NPZ.")
