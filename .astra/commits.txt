@@ -1,3 +1,8 @@
+69015b0 wip: fixfeet
+Written by DeepSeek flash; tests run by a script.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
 9876ddd fix(feet): retry combined planted drag and rank uncertain edits by confirmed travel
 - Count added planted travel across both feet before retrying an edit.
 - Check earlier pinned feet for unrequested travel elsewhere.

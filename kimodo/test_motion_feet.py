@@ -341,7 +341,7 @@ class Hold(unittest.TestCase):
         pins = [*range(20), *range(51, 90)]
         _, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(19, 52), still=pins, still_feet=(pins, pins))
         self.assertEqual((report["stands"], report["givenBack"]), (0, 0))
-        self.assertNotIn("are held", report["note"])
+        self.assertEqual(report["note"], "The feet slide 0 cm in the new part, compared with 0 cm before correction.")
 
     def test_a_slow_rise_across_floor_height_keeps_its_speed(self):
         way = ramp(90, 0, 89, [0., .04, .145])

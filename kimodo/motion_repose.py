@@ -457,6 +457,7 @@ class Edit:
                 return frames[1:] & frames[:-1]
 
             planted = np.zeros(len(SIDES))
+            wavered, dragged = 0., False
             for side, name in enumerate(SIDES):
                 # Earlier pins are already in the source. Only the current request asks a foot to move.
                 if name.lower()+"-foot" == self.joint:
@@ -469,15 +470,19 @@ class Edit:
                 # A toe wavering on stairs in either clip can travel farther without proven contact.
                 same = np.abs(new[:, 1]-old[:, 1]) < HIGH["near"]
                 uncertain = wavering(self.ruler, side) | wavering(ruler, side)
-                extra = added[uncertain & same[1:] & same[:-1]].sum()
-                if flaw is None and round(float(extra), 4) > BAD["slide"]:
+                extra = max(0., float(added[uncertain & same[1:] & same[:-1]].sum()))
+                wavered += extra
+                if flaw is None and round(extra, 4) > BAD["slide"]:
+                    dragged = True
                     flaw = f"the {name.lower()} foot travels {extra*100:.0f} cm farther at the same height"
             extra = round(float(planted.sum()), 4)
             if extra > BAD["slide"]:
-                row["addedPlantedMetres"] = extra
+                row["addedPlantedMetres"] = round(float(planted.sum())+wavered, 4)
                 side = SIDES[planted.argmax()].lower()
                 subject = "the feet together slide" if planted.round(4).all() else f"the {side} foot slides"
                 flaw = f"{subject} {extra*100:.0f} cm farther while planted"
+            elif dragged:
+                row["addedPlantedMetres"] = round(wavered, 4)
         return dict(row, fit=flaw is None, **({"flaw": flaw} if flaw else {}), **({"missesMetres": misses} if misses > 0 else {}))
 
     def bad(self, row):
@@ -553,9 +558,10 @@ def generate(args, progress, device, model):
     pool = [k for k, one in enumerate(made) if one["told"] == made[-1]["told"]]                # What was asked for last, if the feet were let go.
     used = pool[pick([rows[k] for k in pool], edit.own[0])]
     best = made[used]
+    heel = (best["feet"] or {}).get("heelDegrees")
     told = dict(joint=request["joint"], frame=request["frame"], position=request["position"], offMetres=rows[used]["offMetres"], arrived=_miss(rows[used]["offMetres"]) == 0,
                 feetTold=best["told"], **({} if best["told"] else {"feetFree": edit.why or "told where they stand, the body leans back"}),
-                **({"heelDegrees": round(max(edit.key[3]), 1)} if best["told"] and max(edit.key[3]) else {}), slideOfTheClipMetres=None if edit.own[0] is None else round(edit.own[0], 4))
+                **({"heelDegrees": heel} if best["told"] and heel else {}), slideOfTheClipMetres=None if edit.own[0] is None else round(edit.own[0], 4))
     if edit.earlier:
         told["earlier"] = [dict(joint=old["joint"], frame=old["frame"], offMetres=far, stayed=_miss(far) == 0) for old, far in zip(edit.earlier, rows[used]["earlierOffMetres"])]
     if not rows[used]["fit"]:

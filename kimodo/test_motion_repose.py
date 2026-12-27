@@ -202,6 +202,22 @@ class Questions(unittest.TestCase):
                     if source:
                         self.assertIn("24 cm", row["flaw"])
 
+    def test_a_retry_that_drags_a_foot_on_a_wavering_step_is_ranked_by_that_drag(self):
+        from motion_quality import pose_tracks
+        r, p, sk = stair_edit(.003, travel=0., drop=0.)
+        edit = repose.Edit(pose_tracks(r, p, sk, 30), dict(frame=55, joint="pelvis", position=(p[55]-[0., .03, 0.]).tolist()))
+        still, pins = edit.still()
+        rows = []
+        for travel in (.18, .12, .09):
+            r, p, sk = stair_edit(.003, travel=travel, drop=0.)
+            data, report = feet.finish(pose_tracks(r, p, sk, 30), sk, window=(25, 86), still=still, still_feet=pins)
+            row = edit.judge(data, report, edit.told)
+            self.assertIsNone(row["slideMetres"])
+            self.assertIn("at the same height", row.get("flaw", ""))
+            rows.append(row)
+        self.assertEqual([round(row["addedPlantedMetres"], 2) for row in rows], [.36, .24, .18])
+        self.assertEqual(feet.pick(rows, edit.own[0]), 2)
+
     def test_a_wavering_right_foot_cannot_hide_added_drag_on_the_left(self):
         from motion_quality import pose_tracks
         for source, candidate in ((90, 90), (32, 90), (77, 32)):
@@ -396,6 +412,13 @@ class Jobs(Studio):
                 self.assertEqual(config["edit"]["contextStartFrame"], 0)
                 np.testing.assert_allclose(config["edit"]["origin"], self.edit.tracks(False)[1])
                 self.assertNotIn("jobs/", str(meta["generationConfig"]))
+
+    def test_the_heel_degrees_of_an_edit_is_that_of_the_motion_it_delivers(self):
+        old, done = self.ask("pelvis", (0., -.4, 0.))
+        row = done["result"]["candidates"][0]
+        self.assertTrue(row["edit"]["feetTold"])
+        self.assertGreater(max(self.edit.key[3]), 5.)               # The bent pose of the edit goes up on the balls of the feet.
+        self.assertEqual(row["edit"].get("heelDegrees", 0.), row["feet"]["heelDegrees"])
 
     def test_two_more_are_made_only_if_the_first_is_not_good(self):
         self.slip = (18., 12., 0.)

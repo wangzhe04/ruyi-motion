@@ -251,7 +251,7 @@ def pick(rows, free):
         slide = row["slideMetres"]
         extra = max(0., slide-free) if compare else 0.
         score = (extra+row.get("missesMetres", 0.))*100+row["beyondDegrees"]
-        # Confirmed added travel breaks ties between failed edits with uncertain totals.
+        # Added travel that was flagged breaks ties between failed edits with uncertain totals.
         return score, slide is None, row.get("addedPlantedMetres", 0.), k
 
     # Compare sliding among measured takes first. Only the other costs are shared with uncertain takes.
