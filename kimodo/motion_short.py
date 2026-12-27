@@ -24,7 +24,7 @@ FACTS = {
               "turns left, pitchDegrees + looks down, rollDegrees + tilts left. A hand position is the centre of the palm, a foot position the sole under the ankle: on the floor its "
               "y is groundMetres. space is world unless given; pelvis and chest measure [left, up, forward] from that joint, an object name from its origin, turning with it. "
               "swivelDegrees + turns an elbow or knee outwards, wristDegrees + bends the hand towards its palm, wristSideDegrees + towards the thumb, foot pitchDegrees + raises "
-              "the heel, foot yawDegrees is a direction of the world, 0 is +Z. fingers: 0 straight, 1 closed. A hand with nothing to do gets relax: true, not a target. support names what carries weight, e.g. left-foot@ground, [] in "
+              "the heel, 0 flat, omit for auto lift. Foot yawDegrees is world yaw, 0 is +Z. fingers: 0 straight, 1 closed. A hand with nothing to do gets relax: true, not a target. support names what carries weight, e.g. left-foot@ground, [] in "
               "the air. move stands on the pose where the way starts; with walk, turn or run the engine places the steps, so write the pelvis at both ends and no feet. With kits a "
               "position may be a sum of places, [\"sill+0.3\", \"ground\", \"seat-0.1\"]: then all three numbers are in the axes of the kit, x away from the used side, y up, z to "
               "its front, as for offset. anchor names one place instead of position; a hand gets palm and fingers with it. hit marks the pose in which a blow lands.",

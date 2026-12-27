@@ -100,6 +100,7 @@ SAMPLES = [
     S("The right foot steps between frames 10 and 60, so it cannot stay in its contact 30 to 50. Leave the contact out, or let the steps end before it.", "contact_cannot_stay", part="right-foot"),
     S("The left foot is in support up to frame 30, but its place there is 0.12 m away from where it stands, so it slides or hops. To keep it, write position [0.100, 0.080, 0.200] there: a foot turns over its ball, so a raised "
       "heel or a new yawDegrees moves the place under the ankle. If it should step, leave it out of support while it moves.", "foot_slips", .12, "m", part="left-foot"),
+    S("On the left foot, the heel comes up by 29 degrees at frame 25 (frames 5 to 45) to ease the ankle. Set pitchDegrees to 0 to keep the foot flat.", "heel_raised", 29., "degrees", part="left-foot"),
     S("The left foot turns on its ball, so at frame 30 it stands 0.09 m from the place that the pose writes, at [0.1, 0.08, 0.2]. Write that place in the poses from there on, give pivot heel, or let the foot step.",
       "foot_pivot_off", .09, "m", part="left-foot"),
     S("The left foot travels 1.40 m in one step between frames 30 and 40. Add poses with shorter steps.", "long_step", 1.4, "m", part="left-foot"),

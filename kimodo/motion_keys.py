@@ -99,7 +99,8 @@ FOOT = _object(
     offset=motion_kit.OFFSET, space=SPACE, swivelDegrees=KNEE,
     yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Defaults to the base heading relative to the pelvis, or slightly outwards."),
     pitchDegrees=_number(-180, 180, description="+ raises the heel, - raises the toes, -60 to 75. A held "
-                         "foot turns over its ball or heel, which stays in place. In pelvis or chest space any angle: 0 is the foot of a standing body, -90 the toes up along straight legs held "
+                         "foot turns over its ball or heel, which stays in place. Omit to allow automatic heel lift past 45 degrees of upward ankle bend. Set 0 for a flat foot. "
+                         "In pelvis or chest space any angle: 0 is the foot of a standing body, -90 the toes up along straight legs held "
                          "forward. Such a foot turns with a pelvis that tips over, but yawDegrees stays a direction in the world there."),
     pivot=dict(type="string", enum=["ball", "heel"], description="For a standing foot that turns: what stays in place. Default ball, so the ankle swings round it. heel keeps the place under the ankle nearly."))
 SHOULDER = _object(raiseDegrees=_number(-15, 35), forwardDegrees=_number(-25, 30))

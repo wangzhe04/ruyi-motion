@@ -790,6 +790,8 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 手的姿势里 `thumb` 写拇指一侧朝哪，也就是剑尖、枪管、火把头的方向：`[0,1,0]` 竖直向上，`[0,0,1]` 指向正前。引擎自己配肘、前臂和手腕。手里是带 `points` 的长物时，手柄还会在拳头里斜过去 0 到 50 度（真人握剑也这样），所以剑尖能和伸直的手臂接近一条线；每段 held 斜了多少写在报告的 `leans` 里。握把角度固定的东西自己写 `leanDegrees`，手枪是 90。`targets[].thumbDegrees` 是差多少度，`thumbPoints` 是实际朝向，差 45 度以上这一姿不算通过。它和 `wristDegrees` 不能同时写。另一只手写 `"space":"sword"` 就一直跟着剑。报告的 `held` 写明握柄离掌心多远、歪了多少度。
 - 手平放在东西上时，`palm` 写手掌朝哪的方向 `[x,y,z]`，按 `space` 的方向算：推前方的门是 `[0,0,1]`，按桌面是 `[0,-1,0]`。引擎配好手肘、前臂和手腕，不能再写 `wristDegrees`。和 `thumb` 一起写时先保证拇指一侧，手掌尽量靠近。握圆杆时手掌中心离杆心是杆的半径加 0.6 厘米，手指按杆的粗细弯，才不会嵌进去。
 - 踩住的脚可以踮脚或抬脚尖。相邻姿势在同一部位同一位置的 `support` 里，或在同一个 `contacts` 窗口里，只改 `pitchDegrees`：正值绕前脚掌抬脚跟，负值绕脚跟抬脚尖，着地点不动。`position` 写放平时的位置，也可以写脚跟抬起后脚踝正下方的位置，两种都认。同时改 `yawDegrees` 时，脚绕着地的那一点转。`support` 的地点名要一致，`ground` 换成别的名字就算迈步。这样的 `contacts` 带 `pivot`，漂移在真正着地的前脚掌或脚跟上量。
+- 省略 `pitchDegrees` 时，脚踝上弯超过 45°，脚跟会绕前脚掌自动抬起。要让脚放平，写 `pitchDegrees: 0`。要控制整段，两端都写。最后一个脚部姿态写了角度，就保持到片段结束。
+- 以脚跟为支点、自动迈步、腾空、相对骨盆或胸部定位的脚、从片段取来的腿，都不会自动踮脚。编辑片段时，只补偿编辑增加的弯曲。膝盖折到底或遇到障碍时，脚跟可能抬不够。`targets[].heelRaisedDegrees` 是该姿态自动增加的角度。超过 5° 时可在结论里查 `heel_raised`。
 - 有 `base` 时，省略 `swivelDegrees` 会保留底片的膝盖转角。以下默认规则适用于没有 `base` 的请求。后一个脚的姿势没写就是 0，膝盖会转回去，转得快时 `warnings` 会提示。脚没写和写 0 不同：没写时，脚相对小腿转过 35 度以上的部分由膝跟着转，膝最多转 40 度，为避开另一条腿而让开的也算在内；大腿绕自身不因此超过 55 度（本来就超过时不再增加），腿也不因此碰到座椅和门、低于地面或进到另一条腿里。写了就按写的做，0 也算：相邻两个都写了的姿势之间，以及写了之后脚再没有新姿势的时间，膝都不会自己转；与没写的姿势之间逐渐过渡。腾空中写的值，落地时连同脚一起回到起跳时的样子，除非落地的姿势另写。
 - 手掌的翻转由前臂承担，手腕不拧。两腿在摆动中相碰时，求解器让膝让开、让空中的脚绕行，写明的姿态、接触和站住的脚不动。
 - `warnings` 还会指出：手或脚绕骨头转得超过人能做到的角度（`about its forearm`、`about its shin`）、一条腿进到另一条腿里（`inside the`）、全身在动作之间一再停下（`comes to rest`）。`craft` 里对应 `wrist_wrung`、`ankle_wrung`、`legs_through`、`stop_and_go`。有两种会让 `passed` 为 false：脚踝拧过 120 度，或一条腿的皮肤陷进另一条腿 0.02 米以上。其余都是提示。这四项按每秒 30 帧的帧数判断，所以 `craft` 只在 30 fps 及其整数倍（如 60）的片段上查，24 和 25 fps 的片段跳过，没有提示不代表没有问题。
@@ -837,7 +839,8 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 `result.keys.interaction` 像动画师那样看整段动作，从落盘的文件重新测量，不影响 `passed`。带物件的动作按它循环修改：
 
-- `score` 是 0 到 100 的总分，算法与 2.1.0 相同，新旧动作可以直接比。`scoreV2` 从 2.1.1 起有，另外计入后来新加的检查：手陷进表面，脚滑（`foot_slide`、`foot_skate`），从 2.2.0 起还有骨头绕自身乱转（`bone_spins`）和膝盖拧过头（`joint_kneeTurn`）。`worst`、`counts` 也按它的规则。比较时写明用的是哪一个。`scores` 和 `scoresV2` 按类给分，没有这类内容时为 null：`clearance` 身体与物件，`selfClipping` 身体各部位互相穿过，`grip` 手怎样握，`parts` 门、抽屉等会动的部件，`effort` 发力与起坐，`support` 靠什么支撑，`joints` 关节范围，`flow` 节奏与平滑，`eyes` 视线。
+- `score` 是 0 到 100 的总分，算法与 2.1.0 相同，新旧动作可以直接比。`scoreV2` 从 2.1.1 起有，另外计入后来新加的检查：手陷进表面，脚滑（`foot_slide`、`foot_skate`），从 2.2.0 起还有骨头绕自身乱转（`bone_spins`）和膝盖拧过头（`joint_kneeTurn`）。`worst`、`counts` 也按 `scoreV2` 的规则。比较时写明用的是哪一个。`scores` 和 `scoresV2` 按类给分，没有这类内容时为 null：`clearance` 身体与物件，`selfClipping` 身体各部位互相穿过，`grip` 手怎样握，`parts` 门、抽屉等会动的部件，`effort` 发力与起坐，`support` 靠什么支撑，`joints` 关节范围，`flow` 节奏与平滑，`eyes` 视线。
+- `joint_ankle` 量的是脚相对小腿的角度。勾脚尖为正（`bent up`，上限 45°），绷脚尖为负（`stretched`，下限 −70°）。`scoreV2` 按这个方向计分。`score` 保留原算法。已保存的报告按各自记录的规则核对。
 - 所有判据的数字都在引擎目录的 `motion_rules.json` 里：手能陷多深、关节能弯多少、每种问题从多少算提醒或错误、分数怎么算。求解、`passed`、自动修复和评分都读这一份；只有由 `motion_analyze` 的 `craft` 测量的几种问题（表里有注明）界线在代码里。`kimodo_info` 的 `rules` 给出它的位置、版本和校验值。别的程序请直接读这个文件，不要照抄数字。报告里的 `result.keys.rules` 是它所依据的版本，版本变了，同一个动作的结论就可能不同。
 - `worst` 是接下来最该改的三条，每条有 `severity`（error、warning、note）、帧段、最严重的一帧、`value` 对 `expected`，以及 `fix`：改哪个姿态的哪个字段、改成多少。`next` 再给最多六条，每条一句。其余用 `motion_analyze` 取。
 - `margins` 是头、腿、躯干离最近物件的空隙，为 0 表示碰到。人过车门上沿时头顶通常留 14 厘米左右。
@@ -1399,6 +1402,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `contact_drift` | 应贴住不动的部位漂了（贴在物件上时有 `object`） | `value` (m), `part`, `object` |
 | `contact_cannot_stay` | 要求站住的脚，这段时间里正在迈步 | `part` |
 | `foot_slips` | 支撑脚滑动或跳动 | `value` (m), `part` |
+| `heel_raised` | 为减小脚踝弯曲角度，自动抬起脚跟 | `value` (degrees), `part` |
 | `foot_pivot_off` | 转动的脚离开写的位置 | `value` (m), `part` |
 | `long_step` | 一步走得过远 | `value` (m), `part` |
 | `knee_turns_back` | 膝盖转回去了 | `value` (degrees), `part` |
