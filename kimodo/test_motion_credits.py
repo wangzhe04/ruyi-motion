@@ -1,12 +1,15 @@
 """Whose work a motion is goes along with everything that is made of it, through the whole way of a job. Invented characters, no model, no Blender."""
 import json
+import os
 import struct
 import unittest
 from unittest.mock import patch
 
 from jsonschema import validate, ValidationError
 
+import engine
 import motion_credits as credits
+import motion_editor
 import motion_findings
 import motion_glb
 import motion_hyperlink as link
@@ -79,6 +82,45 @@ class Credits(Studio):
         self.assertIn("A", (film/"CREDITS.txt").read_text("utf8"))
         self.assertFalse((job/"CREDITS.txt").exists())
 
+    def test_a_changed_sidecar_stops_a_queued_import(self):
+        name = self.file("walk.ruyi.json", acted(STEPS))
+        sidecar = self.home/(name+".credits.json")
+        plugin.save(sidecar, WALK)
+        job = self.home/"jobs"/("f"*32)
+        with patch.object(plugin.subprocess, "Popen") as start:
+            start.return_value.pid = os.getpid()
+            plugin.submit("motion_asset_import", dict(source=name), {}, job)
+        plugin.save(sidecar, dict(author="B"))
+        with patch.object(engine, "acquire_worker"), patch.object(engine, "execute") as execute:
+            engine.work(job)
+        execute.assert_not_called()
+        self.assertIn("Credits changed", plugin.read(job/"status.json")["error"])
+
+    def test_a_cancelled_job_does_not_leave_credits_for_the_next_one(self):
+        name = self.file("walk.ruyi.json", acted(STEPS))
+        with patch.object(engine, "execute", side_effect=InterruptedError):
+            self.run_job("motion_asset_import", dict(source=name, credits=[WALK]), state="cancelled")
+        self.assertEqual(credits.now(), [])
+
+    def test_verified_editor_reports_can_be_used_with_their_credits(self):
+        job = self.home/"jobs"/("d"*32)
+        job.mkdir()
+        report = dict(project="test", asset="Ruyi_"+job.name, tracks=22, frames=30, targetRig=dict(profile="body"), bytes=100, sha256="a"*64)
+        plugin.save(job/"editor.json", report)
+        source = "jobs/"+job.name+"/editor.json"
+        item = dict(path=source, type="editor.report", **link.fingerprint(job, source))
+        manifest = link.credited(job, dict(operation="motion_editor_import", schema=link.SCHEMA, profile="motion", editor=report, artifacts=[item]), [dict(author="A")])
+        status = dict(id=job.name, state="done", rlink=manifest, files=[row["path"] for row in manifest["artifacts"]])
+        plugin.save(job/"status.json", status)
+        plugin.save(job/"delivery.json", dict(sha256=link.delivery_digest(status)))
+        args = dict(project="test", actions=[dict(name=n, asset=report["asset"], source=source) for n in ("one", "two")])
+        with patch.object(motion_editor, "check_asset"):
+            bound = motion_editor.bound_actions(args, {source: item["sha256"]}, self.home, dict(engine="godot", write=True, rig=dict(profile="body")))
+        self.assertEqual(len(bound), 2)
+        (job/"editor.json").write_text("{}", "utf8")
+        with self.assertRaisesRegex(ValueError, "no longer match"):
+            credits.of(self.home, source)
+
     def test_a_scene_has_those_of_all_its_people(self):
         jobs = [self.run_job("motion_asset_import", dict(source=self.file(f"{who}.ruyi.json", acted(STEPS)), credits=[dict(author=who)]))[0] for who in ("Ann", "Ben")]
         job, status = self.run_job("motion_scene", dict(performers={who: dict(source=self.source(one), place=dict(position=[k, 0., 0.])) for k, (who, one) in enumerate(zip("ab", jobs))}))
@@ -97,7 +139,23 @@ class Credits(Studio):
         doc = json.dumps(dict(asset=dict(version="2.0", copyright="2021 Some Studio"))).encode()
         doc += b" "*(-len(doc) % 4)
         (self.home/"inbox/hero.glb").write_bytes(struct.pack("<4sIII4s", b"glTF", 2, 20+len(doc), len(doc), b"JSON")+doc)
-        self.assertEqual(credits.of(self.home, "inbox/hero.glb"), [dict(title="hero", author="2021 Some Studio")])
+        data = plugin.read(self.home/self.file("sample.ruyi.json", acted(STEPS)))
+        data["meta"] = {}
+        with patch("motion_asset._blender", return_value=data):
+            job, status = self.run_job("motion_asset_import", dict(source="inbox/hero.glb"))
+        self.assertEqual(status["rlink"]["credits"], [dict(author="2021 Some Studio", changes=[credits.DONE["motion_asset_import"]])])
+        self.assertNotIn('"0"', (job/"CREDITS.txt").read_text("utf8"))
+
+    def test_more_than_24_credits_survive_another_job(self):
+        names = []
+        for k in range(4):
+            name = self.file(f"{k}.ruyi.json", acted(STEPS))
+            plugin.save(self.home/(name+".credits.json"), [dict(title=f"Take {k}.{i}") for i in range(8)])
+            names.append(self.source(self.run_job("motion_asset_import", dict(source=name))[0]))
+        job, status = self.run_job("motion_compose", dict(clips=[dict(source=s) for s in names], blendFrames=5, blender=False))
+        self.assertEqual(len(status["rlink"]["credits"]), 32)
+        self.assertEqual((job/"CREDITS.txt").read_text("utf8").count("Take "), 32)
+        self.assertEqual(credits.of(self.home, self.source(job)), status["rlink"]["credits"])
 
     def test_a_list_that_cannot_be_read_stops_the_job_before_it_begins(self):
         name = self.file("walk.ruyi.json", acted(STEPS))
@@ -111,7 +169,9 @@ class Credits(Studio):
 
     def test_two_of_one_work_are_one(self):
         rows = credits.merged([dict(author="A", changes=["x"])], [dict(author="a", changes=["y", "x"])], [dict(author="A", title="T")])
-        self.assertEqual(rows, [dict(author="A", changes=["x", "y"]), dict(author="A", title="T")])
+        self.assertEqual(rows, [dict(author="A", title="T", changes=["x", "y"])])
+        self.assertEqual(credits.merged([dict(author=WALK["author"], title=WALK["title"])], credits.clean([WALK])), credits.clean([WALK]))
+        self.assertEqual(len(credits.merged([dict(author="A", title="X"), dict(author="A", title="Y")])), 2)
         self.assertEqual(credits.clean([dict(author="A\nB\u0000 C")]), [dict(author="A B C")])
 
 

@@ -55,6 +55,27 @@ class Studio(unittest.TestCase):
 
 
 class CameIn(Studio):
+    def test_a_short_jump_still_has_a_flight(self):
+        jump = [({}, (0., 0., max(0., 3.*k/30-.5*9.8*(k/30)**2))) for k in range(19)]
+        _, status = self.run_job("motion_asset_import", dict(source=self.file("jump.ruyi.json", acted([{}]*12+jump+[{}]*12))))
+        self.assertIn("is in the air", status["result"]["cameIn"]["text"])
+
+    def test_steps_and_a_handstand_are_not_flights(self):
+        poses = [({}, (0., 0., 0.))]*12+[({}, (0., 0., .2))]*36+[({}, (0., 0., .4))]*36
+        _, status = self.run_job("motion_asset_import", dict(source=self.file("steps.ruyi.json", acted(poses))))
+        came = status["result"]["cameIn"]
+        self.assertNotIn("in the air", came["text"])
+        self.assertIn("higher", came["text"])
+        self.assertGreater(came["feetStand"][-1]["soleMetres"], .35)
+        pose = {"Hips": turn("x", 180), "LeftArm": turn("y", -90), "RightArm": turn("y", 90)}
+        _, status = self.run_job("motion_asset_import", dict(source=self.file("up.ruyi.json", acted([pose]*42))))
+        result = status["result"]
+        self.assertGreater(result["cameIn"]["moves"]["hipsMetres"][0], 1.)
+        self.assertNotIn("in the air", result["cameIn"]["text"])
+        self.assertIn("feet off", result["cameIn"]["text"])
+        self.assertEqual(result["cameIn"]["feetStand"], [])
+        self.assertIsNone(result["asset"]["rig"]["soles"]["standMetres"])
+
     def test_it_says_what_the_body_does_from_where_to_where(self):
         sit = {"LeftUpLeg": turn("x", -85), "LeftLeg": turn("x", 85), "RightUpLeg": turn("x", -85), "RightLeg": turn("x", 85)}
         poses = [({}, (0., -.03*k, 0.)) for k in range(40)]+[({}, (0., -1.17, 0.))]*30+[
@@ -97,6 +118,8 @@ class CameIn(Studio):
         self.assertTrue(status["result"]["next"]["needsSelection"])
         _, status = self.run_job("motion_asset_import", dict(source=name), state="failed")
         self.assertIn("no standing body", status["error"])
+        _, status = self.run_job("motion_asset_import", dict(source=name, restPose="file"))
+        self.assertEqual(status["result"]["asset"]["rig"]["restPose"], {"from": "file"})
         stand = self.file("stand.ruyi.json", acted([{}]*4))
         job, status = self.run_job("motion_asset_import", dict(source=name, restSource=stand))
         self.assertEqual(status["result"]["asset"]["rig"]["restPose"]["source"], stand)

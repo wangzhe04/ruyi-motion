@@ -350,6 +350,7 @@ def _lock_feet(data, sk, gently=None):
     n = len(result)
     runs = adjusted = clamped = 0
     largest = 0.
+    limited_holds = []
     for side, start in (("left-foot", 0), ("right-foot", 2)):
         # A plantar roll may transfer support from heel to toe. Combine the two
         # independent anchors smoothly and never join across an airborne interval.
@@ -361,6 +362,13 @@ def _lock_feet(data, sk, gently=None):
                 continue
             runs += 1
             track = feet[a:b, start+channel]
+            if gently is not None:
+                from motion_feet import WOBBLE
+                # A pivot can keep one landmark still while the other turns around it.
+                ahead = feet[a:b, start+1]-feet[a:b, start]
+                yaw = np.unwrap(np.arctan2(ahead[:, 0], ahead[:, 2]))
+                if np.degrees(np.ptp(yaw)) > WOBBLE or np.linalg.norm((track-track[0])[:, [0, 2]], axis=1).max() < .01:
+                    continue
             anchor = np.median(track[:, [0, 2]], axis=0)
             landing = np.zeros_like(track)
             landing[:, [0, 2]] = anchor - track[:, [0, 2]]
@@ -379,11 +387,17 @@ def _lock_feet(data, sk, gently=None):
         distance = _norm(delta)
         delta *= np.minimum(1., .08 / np.maximum(distance, 1e-9)) if gently is None else gently*np.tanh(distance/gently)/np.maximum(distance, 1e-9)
         limited = solve_limb(result, data, sk, side, delta)
+        if gently is not None and np.any(distance > 1e-9):
+            from motion_asset_mend import safe_hold
+            fraction = safe_hold(result, data, sk, side, delta)
+            if fraction < 1.:
+                limited_holds.append(side)
+                delta *= fraction
         clamped += int((limited | (distance[:, 0] > .08)).sum())
         adjusted += int((distance[:, 0] > 1e-6).sum())
         largest = max(largest, float(_norm(delta).max()))
     return result, dict(supportRuns=runs, affectedFootFrames=adjusted, clampedFootFrames=clamped,
-                        maxCorrectionMetres=largest)
+                        maxCorrectionMetres=largest, **(dict(limited=limited_holds) if limited_holds else {}))
 
 
 def _root_spikes(p):
@@ -492,7 +506,8 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
                 row["reason"] = ("sparse_evidence" if report["contactEvidence"]["status"] == "sparse"
                                  else "missing_evidence")
                 continue
-            v, details = _lock_feet(dict(data, foot_contacts=fixed), sk, gently)
+            support = dict(data, foot_contacts=fixed)
+            v, details = _lock_feet(support, sk) if gently is None else _lock_feet(support, sk, gently)
         row.update(details)
         if details["maxCorrectionMetres"] < 1e-5:
             row["reason"] = "no_correction"

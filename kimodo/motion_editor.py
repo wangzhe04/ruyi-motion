@@ -632,6 +632,12 @@ def start_placement(master, size=1., facing=0.):
         return None
 
 
+def _publish_credits(folder, asset):
+    import motion_credits
+    if owed := motion_credits.now():
+        motion_credits.publish(direct(folder / f"{asset}.{motion_credits.FILE}"), owed)
+
+
 def deliver(job, args, progress):
     from plugin import source
 
@@ -684,6 +690,7 @@ def deliver(job, args, progress):
             # Record the actual bytes before any interruptible progress update or second launch.
             claim.update(created=created, file=fingerprint_asset(output))
             journal(ident, claim)
+        _publish_credits(folder, asset)
         progress("reloading editor asset")
         unchanged()
         if fingerprint_asset(output) != claim["file"]:
@@ -748,10 +755,6 @@ def deliver(job, args, progress):
             # A hand that nobody asked for, only found on the body, is told and not judged.
             editor["hands"] = [dict(row, **({} if row.get("found") else {"passed": row["missedFrames"] == 0})) for row in hands]
         check_asset(editor, job.name)
-        import motion_credits
-        if owed := motion_credits.now():
-            # Beside the asset, under its name: whoever opens the project sees whose work it is.
-            direct(folder / f"{asset}.{motion_credits.FILE}").write_text(motion_credits.text(owed), "utf8")
         write(job / "editor.json", editor)
         if verify_only:
             # Preserve a previous verified result if this job stops before publishing status.json.
@@ -774,11 +777,11 @@ def bound_actions(args, expected, home, grant):
         job = direct(home / "jobs" / match[1])
         status = rlink.checked_status(job, read(direct(job / "status.json")))
         manifest = status.get("rlink", {})
-        files = manifest.get("artifacts", [])
+        files = [item for item in manifest.get("artifacts", []) if item["type"] == "editor.report"]
         editor = manifest.get("editor", {})
         if (status.get("state") != "done" or status["id"] != job.name
                 or manifest.get("operation") != "motion_editor_import" or len(files) != 1
-                or files[0]["type"] != "editor.report" or files[0]["path"] != source
+                or files[0]["path"] != source
                 or files[0]["sha256"] != expected.get(source)
                 or editor.get("project") != args["project"] or editor.get("asset") != asset
                 or editor.get("targetRig", {}).get("profile") != grant["rig"]["profile"]
@@ -956,6 +959,7 @@ def playback(alias, labels, blend_frames, *, expected_revision=None, bound=None,
             unchanged()
             claim.update(file=fingerprint_asset(output))
             journal(ident, claim, collection=True)
+        _publish_credits(folder, asset)
         progress("reloading animation library " + asset)
         unchanged()
         if fingerprint_asset(output) != claim["file"]:

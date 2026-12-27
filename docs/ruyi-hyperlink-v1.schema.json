@@ -90,7 +90,7 @@
         "credits": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 24,
+          "maxItems": 128,
           "items": {
             "type": "object",
             "properties": {

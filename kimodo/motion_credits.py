@@ -6,12 +6,13 @@ field, no file.
 
 Standard library only."""
 import json
+import os
+import tempfile
 from pathlib import Path
-import struct
 
 FILE = "CREDITS.txt"
 FIELDS = ("title", "author", "license", "url")
-MOST, LONG = 24, 512
+MOST, LONG = 128, 512
 # What was done to the work of others, for whoever reads the list. A step that changes nothing adds nothing.
 DONE = dict(motion_asset_import="moved to another skeleton at 30 frames per second", motion_compose="cut, joined or edited", motion_loop="made into a loop", motion_keyframe="poses changed by hand",
             motion_perform="style and small movements changed", motion_fit="fitted to other things", motion_scene="played together with others", kimodo_generate="a part made again by a model",
@@ -27,9 +28,11 @@ _now = []
 
 
 def _plain(value, where):
-    if not isinstance(value, str) or not value.strip() or len(value) > LONG:
+    if isinstance(value, str):
+        value = " ".join("".join(c if c.isprintable() else " " for c in value).split())
+    if not isinstance(value, str) or not value or len(value) > LONG:
         raise ValueError(f"{where} is a text of 1 to {LONG} characters.")
-    return " ".join("".join(c if c.isprintable() else " " for c in value).split())
+    return value
 
 
 def clean(rows, where="credits"):
@@ -42,55 +45,78 @@ def clean(rows, where="credits"):
         made = {key: _plain(row[key], f"{where}: {key}") for key in FIELDS if row.get(key) is not None}
         if not made.keys() & {"author", "title"}:
             raise ValueError(f"{where}: each entry names an author or a title.")
-        changes = row.get("changes") or []
-        changes = [_plain(text, f"{where}: changes") for text in ([changes] if isinstance(changes, str) else changes)][:MOST]
+        changes = row.get("changes", [])
+        if not isinstance(changes, (str, list)):
+            raise ValueError(f"{where}: changes must be text or a list of changes. 改动请写成文字或列表。")
+        changes = [_plain(text, f"{where}: changes") for text in ([changes] if isinstance(changes, str) else changes)]
         result.append(dict(made, **({"changes": changes} if changes else {})))
     return result
 
 
 def merged(*lists):
     """Every work once. What was changed in different places is put together."""
-    result = {}
+    result = []
     for row in (row for rows in lists for row in rows):
-        key = tuple(row.get(name, "").casefold() for name in FIELDS)
-        old = result.setdefault(key, dict(row))
+        old = next((item for item in result
+                    if any(key in item and key in row for key in ("author", "title"))
+                    and all(item[key] == row[key] or key != "url" and item[key].casefold() == row[key].casefold()
+                            for key in FIELDS if key in item and key in row)), None)
+        if old is None:
+            result.append(dict(row))
+            if len(result) > MOST:
+                raise ValueError(f"Keep at most {MOST} credits per job. 每个任务最多保留 {MOST} 条署名。")
+            continue
+        old.update({key: row[key] for key in FIELDS if key in row and key not in old})
         changes = list(dict.fromkeys([*old.get("changes", ()), *row.get("changes", ())]))
         if changes:
             old["changes"] = changes
-    return list(result.values())
+    return result
 
 
 def _glb(path):
     """What a glTF file says about itself. One of this engine has the whole list, any other a line of text."""
-    with path.open("rb") as stream:
-        if path.suffix.lower() == ".glb":
-            head = stream.read(20)
-            size = struct.unpack_from("<I", head, 12)[0] if len(head) == 20 and head[:4] == b"glTF" else 0
-            raw = stream.read(size) if size <= 64*1024**2 else b""
-        else:
-            raw = stream.read()
+    from motion_asset_gltf import unpack
     try:
-        doc = json.loads(raw.decode("utf-8-sig"))
+        doc, _ = unpack(path)
         extras = doc.get("extras")
-        if isinstance(extras, dict) and extras.get("credits"):
-            return clean(extras["credits"], path.name)
         line = doc["asset"].get("copyright")
-        return clean([dict(author=line[:LONG], title=path.stem[:LONG])], path.name) if isinstance(line, str) and line.strip() else []
     except (ValueError, KeyError, AttributeError, TypeError, RecursionError):
-        return []                                              # The reader says what is wrong with a damaged file.
+        return []                                              # The reader checks the file format.
+    if isinstance(extras, dict) and extras.get("credits"):
+        if extras.get("schema") == "ruyi.motion.glb.v1":
+            return clean(extras["credits"], path.name)
+        # Foreign extras need not use our format. Keep the copyright line as well.
+        try:
+            found = clean(extras["credits"], path.name)
+        except ValueError:
+            found = []
+    else:
+        found = []
+    if isinstance(line, str) and line.strip():
+        found += clean([dict(author=line)], path.name)
+    return found
 
 
 def of(home, name, path=None):
     """The credits of one source of the studio. path is the copy that a worker reads, if there is one."""
+    from motion_hyperlink import delivery_digest, sha256
     parts = name.split("/")
     if parts[0] in ("jobs", "motions") and len(parts) > 2:
-        try:
-            status = json.loads((home/"jobs"/parts[1]/"status.json").read_text("utf8"))
-            rows = status["rlink"].get("credits", [])
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return []                                          # Made before there were credits, or by nobody who keeps receipts.
-        return clean(rows, name) if rows else []
+        job = home/"jobs"/parts[1]
+        receipt = job/"status.json"
+        if receipt.is_file() and receipt.resolve() == receipt:
+            status = json.loads(receipt.read_text("utf8"))
+            manifest = status.get("rlink") or {}
+            if rows := manifest.get("credits"):
+                stamp = job/"delivery.json"
+                if (stamp.resolve() != stamp or not stamp.is_file() or json.loads(stamp.read_text("utf8")) != dict(sha256=delivery_digest(status))
+                        or not any(item["path"] == name and item["sha256"] == sha256(path or home/name) for item in manifest["artifacts"])):
+                    raise ValueError(f"Credits no longer match {name}. Check the source. 署名与文件不符，请核对来源。")
+                return clean(rows, name)
+        return _glb(path or home/name) if name.lower().endswith((".glb", ".gltf")) else []
     found, beside = [], home/(name+".credits.json")
+    if beside.resolve() != beside:
+        raise ValueError(f"Use a local file for {name}.credits.json. 请使用本地署名文件。")
     if beside.is_file():
         if beside.stat().st_size > 256*1024:
             raise ValueError(f"{name}.credits.json is too large for a list of credits.")
@@ -115,7 +141,12 @@ def gather(home, operation, args, snapshots=None):
         return []
     rows = merged(clean(args["credits"]) if "credits" in args else [], *(of(home, name, (snapshots or {}).get(name)) for name in used(args)))
     done = DONE.get(operation)
-    return merged([dict(row, changes=list(dict.fromkeys([*row.get("changes", ()), done]))) if done else row for row in rows])[:MOST]
+    if done:
+        for row in rows:
+            row["changes"] = list(dict.fromkeys([*row.get("changes", ()), done]))
+    if len(json.dumps(rows, ensure_ascii=False).encode("utf8")) > 256*1024:
+        raise ValueError("Keep the credit list under 256 KiB. 署名列表请控制在 256 KiB 以内。")
+    return rows
 
 
 def begin(rows):
@@ -142,6 +173,22 @@ def text(rows):
             + "".join(f"{k}. {line(row)}\n" for k, row in enumerate(rows, 1)))
 
 
+def publish(path, rows):
+    """Install a complete file once. A retry can reuse it, but cannot overwrite a different credit."""
+    data = text(rows).encode("utf8")
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+        os.link(tmp, path)
+    except FileExistsError:
+        if path.resolve() != path or path.read_bytes() != data:
+            raise ValueError("Credit file already exists. Check it before retrying. 署名文件已存在，请核对后重试。") from None
+    finally:
+        tmp.unlink()
+
+
 def write(folders, rows):
     for folder in folders if rows else ():
-        (Path(folder)/FILE).write_text(text(rows), "utf8")
+        publish(Path(folder)/FILE, rows)

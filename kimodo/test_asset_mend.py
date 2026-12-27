@@ -61,6 +61,42 @@ BENT = {"Spine": turn("x", 75), "Neck": turn("x", 20)}
 
 
 class RestPose(unittest.TestCase):
+    def test_sitting_bind_and_forward_head_keep_the_original_motion(self):
+        data = acted([{"Spine": turn("x", 40+k), "LeftFoot": turn("z", 25)} for k in range(6)])
+        expected = master(data)
+        sit = {side+part: turn("x", angle) for side in ("Left", "Right") for part, angle in (("UpLeg", -90), ("Leg", 90))}
+        neck = data["rest"].copy()
+        neck[data["names"].index("Head"), :3] = neck[data["names"].index("Neck"), :3]+[0., -.09, .03]
+        for shape, rest in (("neck", neck), ("sitting", body(data["rest"], data["parents"], data["names"], sit))):
+            with self.subTest(shape=shape):
+                actual = master(dict(data, rest=rest))
+                self.assertEqual(actual[3]["restPose"]["from"], "file")
+                # Off-axis thigh offsets allow a different twist around the same bone.
+                for name in ("Head", "LeftFoot", "RightFoot", "LeftHand", "RightHand"):
+                    np.testing.assert_allclose(at(actual[2], name), at(expected[2], name), atol=1e-8)
+                np.testing.assert_allclose(actual[1], expected[1], atol=1e-8)
+
+    def test_a_substitute_keeps_foot_heading_and_prefers_a_quiet_pose(self):
+        away = dict(Head=turn("z", 45), LeftFoot=turn("z", 52), LeftArm=turn("z", 50))
+        data = acted([away]*4)
+        crooked = body(data["rest"], data["parents"], data["names"], BENT)
+        _, _, world, report = master(dict(data, rest=crooked))
+        np.testing.assert_allclose(at(world, "LeftFoot"), at(master(data)[2], "LeftFoot"), atol=.001)
+        self.assertAlmostEqual(report["restPose"]["feetDegrees"]["left"], 52, delta=1)
+        self.assertTrue(any("head" in w and "hands" in w and "restSource" in w for w in report["warnings"]))
+        choice = acted([away]*4+[({}, (0., -.1*k, 0.)) for k in range(4)]+[({}, (0., -.4, 0.))]*4)
+        self.assertGreaterEqual(master(dict(choice, rest=crooked))[3]["restPose"]["frame"], 8)
+
+    def test_spread_legs_do_not_flatten_a_tiptoe_walk(self):
+        toes = dict(LeftFoot=turn("x", 25), RightFoot=turn("x", 25))
+        apart = {"LeftUpLeg": turn("y", -20), "RightUpLeg": turn("y", 20)}
+        for poses in ([{}]+[toes]*20, [toes]*20):
+            data = acted(poses)
+            spread = dict(data, rest=body(data["rest"], data["parents"], data["names"], apart))
+            expected = at(master(data)[2], "LeftFoot")
+            np.testing.assert_allclose(at(master(spread)[2], "LeftFoot"), expected, atol=.03)
+            self.assertNotIn("levelled", master(spread, soles="source")[3]["restPose"]["soles"])
+
     def test_a_bent_rest_pose_is_replaced_by_a_frame_in_which_the_person_stands(self):
         crouch = {"Spine": turn("x", 40), "LeftUpLeg": turn("x", -50), "LeftLeg": turn("x", 70), "RightUpLeg": turn("x", -50), "RightLeg": turn("x", 70)}
         data = acted([crouch]*5+[{}]+[crouch]*4)
@@ -172,6 +208,52 @@ class Hinges(unittest.TestCase):
 
 
 class Floor(unittest.TestCase):
+    def test_low_tipped_foot_during_a_crouch_does_not_raise_the_stand(self):
+        def crouch(k):
+            pose = {side+part: turn("x", angle*k/6) for side in ("Left", "Right")
+                    for part, angle in (("UpLeg", -50), ("Leg", 100), ("Foot", -20))}
+            return pose, (0., 0., -.06*k)
+        data = acted([crouch(0)]*25+[crouch(k) for k in range(1, 6)]+[crouch(6)]*10)
+        local, root, report = asset.retarget(data, {})
+        low = asset.mend.soles(local, root, SK)[0]
+        self.assertLess(abs(low[0].min()), .005)
+        self.assertLess(report["soles"]["lowestMetres"], -.05)
+
+    def test_ground_contact_lifts_the_hand_without_lifting_the_standing_body(self):
+        pose = {side+part: turn("x", angle) for side in ("Left", "Right")
+                for part, angle in (("UpLeg", -55), ("Leg", 110), ("Foot", -55))}
+        pose.update(Spine=turn("x", 100), LeftArm=turn("z", -90))
+        data = acted([({}, (0., 0., 0.))]*12+[(pose, (0., 0., -.36))]*12)
+        _, xyz, _, report = master(data)
+        fingers = [j for j, name in enumerate(NAMES) if name.startswith("LeftHand")]
+        self.assertGreaterEqual(xyz[:, fingers, 1].min(), -.001)
+        self.assertLess(xyz[-1, fingers, 1].min(), .05)
+        self.assertLess(abs(at(xyz, "Hips")[0, 1]-at(xyz, "Hips")[-1, 1]-.36*report["scale"]), .005)
+        self.assertIn("left", report["floorContact"]["hands"])
+
+    def test_a_fall_keeps_the_chest_above_ground_and_the_stand_down(self):
+        data = acted([({}, (0., 0., 0.))]*20+[({"Hips": turn("x", 90)}, (0., 0., -1.12))]*15)
+        _, xyz, _, report = master(data)
+        self.assertGreaterEqual(at(xyz, "Chest")[-1, 1], .09)
+        self.assertLess(at(xyz, "Hips")[0, 1], 1.03)
+        self.assertGreater(report["floorContact"]["liftMetres"], .08)
+
+    def test_a_sideways_fall_clears_the_skin_at_the_shoulder(self):
+        from motion_surface import skin
+        data = acted([({}, (0., 0., 0.))]*10+[({"Hips": turn("y", 90)}, (0., 0., -1.12))]*10)
+        _, xyz, world, _ = master(data)
+        body = skin()
+        self.assertGreaterEqual(body["body"].points_at(world, xyz)[:, body["trunk"], 1].min(), 0.)
+        self.assertGreaterEqual(body["left"][0].points_at(world, xyz)[:, :, 1].min(), 0.)
+
+    def test_a_short_dip_does_not_lift_a_glide_without_stationary_feet(self):
+        data = acted([({}, (0., -.03*k, -.12 if k == 10 else 0.)) for k in range(30)])
+        local, root, report = asset.retarget(data, dict(feet="source"))
+        self.assertIsNone(report["soles"]["standMetres"])
+        low = asset.mend.soles(local, root, SK)[0]
+        self.assertLess(abs(np.median(low.min(axis=1))), .003)
+        self.assertLess(low.min(), -.1)
+
     def test_one_trembling_toe_does_not_lift_the_body(self):
         still = [{"Spine": turn("x", k % 4)} for k in range(30)]
         good = master(acted(still))
@@ -188,7 +270,8 @@ class Floor(unittest.TestCase):
         data = acted([({}, (0., 0., .3))]*30+[({}, (0., 0., .3-.03*k)) for k in range(1, 10)]+[({}, (0., 0., 0.))]*8)
         _, xyz, _, report = master(data)
         self.assertLess(abs(report["soles"]["lowestMetres"]), .01)
-        self.assertGreater(report["soles"]["standMetres"], .2)                    # Most of the time the person stands on the upper step, and the answer says so.
+        self.assertAlmostEqual(report["soles"]["standMetres"], 0., places=3)
+        self.assertGreater(report["soles"]["levels"][0], .2)
         self.assertGreater(at(xyz, "LeftFoot")[0, 1]-at(xyz, "LeftFoot")[-1, 1], .2)
 
     def test_who_goes_straight_up_and_down_stands_only_before_and_after(self):
@@ -216,7 +299,7 @@ def swaying(n=40):
         rest[index[side+"Leg"], 2] -= .12
     poses = []
     for k in range(n):
-        away = np.array([0., .10*np.sin(k*.25), -.03])
+        away = np.array([0., .14*np.sin(k*.25), -.03])
         turns = {}
         for side in ("Left", "Right"):
             hip, knee, foot = (rest[index[side+part], :3] for part in ("UpLeg", "Leg", "Foot"))
@@ -236,6 +319,42 @@ def swaying(n=40):
 
 
 class Feet(unittest.TestCase):
+    def test_a_pivot_keeps_the_rotation_and_original_floor(self):
+        data = acted([{"Hips": turn("z", k)} for k in range(35)])
+        local, root, report = asset.retarget(data, {})
+        plain, _, _ = asset.retarget(data, dict(feet="source"))
+        self.assertFalse(report["feet"]["changed"])
+        np.testing.assert_array_equal(local, plain)
+        self.assertLess(abs(asset.mend.soles(local, root, SK)[0].min()), 1e-15)
+
+    def test_no_hold_for_millimetres(self):
+        local = np.tile(np.eye(3), (40, 77, 1, 1))
+        root = np.zeros((40, 3))
+        root[:, 1] = -asset.mend.soles(local, root, SK)[0].min()
+        root[:, 2] = np.linspace(0., .008, 40)
+        np.testing.assert_array_equal(asset.mend.hold(local, root, SK)[0], local)
+
+    def test_no_new_knee_snap_at_toe_off(self):
+        local = np.tile(np.eye(3), (40, 77, 1, 1))
+        root = np.zeros((40, 3))
+        # Fast motion elsewhere masks the shin jump in the whole clip's peak speed.
+        local[:, NAMES.index("LeftLeg")] = turn("x", -23).as_matrix()
+        local[:, NAMES.index("LeftFoot")] = turn("x", 23).as_matrix()
+        local[:, NAMES.index("LeftArm")] = turn("x", np.arange(40)[:, None]*35.).as_matrix()
+        root[:, 1] -= asset.mend.soles(local, root, SK)[0][:, 0]
+        root[:, 2] = np.interp(np.arange(40), [0, 22, 39], [0., .088, .513])
+        held, _, told = asset.mend.hold(local, root, SK)
+        shin = at(held, "LeftShin")
+        self.assertLessEqual(asset.mend._apart(shin[1:], shin[:-1]).max(), 5.)
+        self.assertIn("limited", told)
+
+    def test_remaining_drift_is_told_even_if_the_hold_helped(self):
+        data = acted([({}, (.004*k, 0., 0.)) for k in range(30)])
+        report = master(data)[3]
+        self.assertTrue(report["feet"]["changed"])
+        self.assertGreater(report["feet"]["driftMetres"], .03)
+        self.assertTrue(any("standing foot drifts" in w for w in report["warnings"]))
+
     def path(self, xyz):
         """Metres that both ankles go over the ground."""
         return sum(np.linalg.norm(np.diff(at(xyz, side+"Foot")[:, [0, 2]], axis=0), axis=1).sum() for side in ("Left", "Right"))

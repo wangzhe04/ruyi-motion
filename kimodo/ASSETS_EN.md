@@ -39,12 +39,13 @@ A file of another program is seldom a body as it is. These things are measured i
 
 | In the file | What the engine does | Where it is said |
 |---|---|---|
-| The rest pose is no standing body: trunk bent, legs folded, hips turned against the shoulders | The clip is measured from a frame in which the person stands. The whole file is searched, not only the frames you import. Without such a frame `rig.ready` is false and the import is refused: name another clip of the same skeleton in `restSource`, or export with a T-pose or A-pose at rest | `restPose` |
-| The legs of the rest pose stand apart and its feet are tilted with them | The soles are made level, as they are where the person stands | `restPose.soles` |
+| The trunk bends or the hips turn away from the shoulders at rest | The engine samples the file for a standing frame. Check the head and hands in it. `feetDegrees` gives foot headings relative to the hips. If no frame fits, use a standing clip of this skeleton as `restSource`. Use `restPose=file` if the original pose is correct | `restPose` |
+| The shins lean or the toes point up at rest | A standing frame is preferred to estimate sole tilt. Use `soles=source` to skip this adjustment | `restPose.soles` |
 | A bone of the spine or neck is turned round against both neighbours | The neighbours carry its part | `turnedBones` |
 | Elbows or knees bend sideways, because the file turns the upper bone about itself as it likes | The upper bone is turned until the joint bends about its hinge. No joint changes its place. A hand that is turned farther than a forearm can go is turned back | `hinges` |
-| One toe trembles below the floor | The floor is where the person stands. `soles` says how high the soles stand, how low a foot goes and at which frame | `soles` |
-| Feet that stand in the file slide on the other skeleton | They are held, and moved by at most 3 cm for it. `driftBeforeMetres` and `driftMetres` say what that gained. `"feet":"source"` leaves them as they come: for skating, for a moonwalk, or if a hold looks wrong | `feet` |
+| A toe briefly dips below the floor | Flat feet under high hips give the best estimate. `standMetres` covers ground contacts. `levels` lists higher contacts separately | `soles` |
+| Hands or trunk cross the floor | Wrists and arms adjust first for hand contact. The body can rise locally. Check the contact frames | `floorContact` |
+| A planted foot slides on the new skeleton | The hold moves a foot up to 3 cm. It skips drift under 1 cm and eases off for sudden leg movements. Compare `driftBeforeMetres` and `driftMetres`. Use `feet=source` to disable the hold for skating or a moonwalk | `feet` |
 
 In a clip of the engine's own skeleton and of an Unreal mannequin elbows, knees and feet are left as they are: nothing made the first ones slide, and the others go back to their own skeleton as they were. If a mannequin's clip stays on another character, pass `"feet":"held"`.
 
@@ -61,7 +62,7 @@ Many recordings may be used only with a credit. Write it once, and the engine ca
 }
 ```
 
-Or put it beside the file as `inbox/walk.bvh.credits.json`: one such object, or a list of them. That works for every file in `inbox` and every tool, a film too. A glTF file that has a copyright line brings it along by itself.
+Or put it beside the file as `inbox/walk.bvh.credits.json`: one such object, or a list of them. That works for every file in `inbox` and every tool, a film too. A glTF copyright line carries over without a title inferred from the filename. Jobs reject combined lists over 128 entries or 256 KiB.
 
 From there on every edit, loop, blend, scene and export has it: in `result.credits` and `rlink.credits`, each work once and with what was changed, in a `CREDITS.txt` beside the results, beside a film and beside an asset that was written into a project, and in `asset.copyright` of a GLB. Pass that file on with the motion. An FBX, a BVH or a Blender file has no place for it, so keep `CREDITS.txt` with those, and name the credits again when such a file comes back. The engine writes down what it is told and does not check a licence. Without credits nothing is added.
 

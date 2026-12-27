@@ -72,7 +72,7 @@
     },
     {
       "id": "rig",
-      "do": "Mixamo、Manny 和 Quinn 先看自动结果。mapping 按角色到原骨名覆盖，角色名小写，可把不需要的可选映射置为 null。error 或 warnings 说 no standing body 时，在 restSource 写同一角色站着的另一个片段。",
+      "do": "Mixamo、Manny 和 Quinn 先看自动结果。mapping 按角色到原骨名覆盖，角色名小写，可把不需要的可选映射置为 null。error 或 warnings 说 no standing body 时，用 restSource 指定同一骨架的站姿片段。检查头和手的转向。确认静止姿势正确时用 restPose=file。",
       "check": "缺必需骨或链条矛盾先修映射。自动估计原骨架正前方出错时，用 facing 指定采样坐标中的水平轴。静止姿势、脊柱拧反、肘膝方向、地面和脚滑默认已修，做了什么看 asset.rig。",
       "example": {
         "tool": "motion_asset_inspect",
@@ -87,7 +87,7 @@
     {
       "id": "travel",
       "do": "保留原距离用 scale=1 和 travel，inPlace 去掉主动作水平位移。默认 UE 用 1，其余按腿长比。UE 自动朝向且有独立根轨时，单段裁剪、匀速变速会保留平面根运动。写回 UE 必须在最终主件上设 unreal=true。",
-      "check": "保留根位移时检查起终点差。站着的脚默认锁住，滑冰、太空步传 feet=source。腾空片段和台阶需要单独确认地面。未映射手指沿用默认手型。"
+      "check": "保留根位移时检查起终点差。站着的脚默认锁住，滑冰、太空步传 feet=source。用 soles=source 保留脚底倾角。用 rig.soles.levels 核对台阶高度。查看 rig.floorContact 的触地调整。未映射手指沿用默认手型。"
     },
     {
       "id": "result",

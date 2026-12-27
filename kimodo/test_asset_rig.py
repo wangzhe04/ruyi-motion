@@ -215,7 +215,14 @@ class AssetRigTests(unittest.TestCase):
             turn = Rotation.from_euler("x", degrees, degrees=True)
             lying = np.column_stack((turn.apply(data["rest"][:, :3]), (turn*Rotation.from_quat(data["rest"][:, 3:])).as_quat()))
             with self.subTest(read=read):
-                report = asset.inspect_rig(dict(data, rest=lying), dict(source="inbox/a.bvh", **read))
+                args = dict(source="inbox/a.bvh", **read)
+                report = asset.inspect_rig(dict(data, rest=lying), args)
+                self.assertTrue(report["ready"], report.get("error"))
+                self.assertEqual(report["restPose"]["from"], "frame")
+                # No axis makes this bind pose stand. The sampled frames decide.
+                flat = lying.copy()
+                flat[:, :3] = np.arange(len(flat))[:, None]*[.1, 0., 0.]
+                report = asset.inspect_rig(dict(data, rest=flat, frames=[lying]*4), args)
                 self.assertFalse(report["ready"])
                 self.assertIn(fits, report["error"])
         report = asset.inspect_rig(dict(data, rest=lying), dict(source="inbox/a.fbx"))

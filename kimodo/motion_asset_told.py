@@ -18,7 +18,7 @@ def _smooth(track, wide=11):
     return np.convolve(np.pad(track, wide//2, mode="edge"), np.ones(wide)/wide, "valid")
 
 
-def _phases(xyz, low, names):
+def _phases(xyz, low, names, contacts):
     """[first, end), word: what the body does, one after the other."""
     at = lambda name: xyz[:, names.index(name)]  # noqa: E731
     hips, neck = at("Hips"), at("Neck1")
@@ -28,12 +28,22 @@ def _phases(xyz, low, names):
     step = np.gradient(hips[:, [0, 2]], axis=0)*FPS if len(xyz) > 1 else np.zeros((1, 2))
     pace = np.hypot(_smooth(step[:, 0], 21), _smooth(step[:, 1], 21))
     knees = np.minimum(at("LeftShin")[:, 1], at("RightShin")[:, 1])
-    word = np.select([(low.min(axis=1) > UP) & (high > LOW), (high < FLAT) & (lean > 55), (high < LOW) & (knees < KNEE), high < LOW, pace > RUN, pace > WALK, lean > BOWED],
-                     ["is in the air", "lies or crawls", "kneels", "sits or squats", "runs", "walks", "bends over"], "stands")
+    supported = np.zeros(len(low), bool)
+    for _, a, b, _ in contacts:
+        supported[a:b] = True
+    raised = low.min(axis=1) > UP
+    flight = np.zeros(len(low), bool)
+    for a, b in mend._runs(raised & ~supported):
+        if b-a <= FPS and a and b < len(low) and high[a:b].min() > LOW and hips[a:b, 1].max() > max(hips[a-1, 1], hips[b, 1])+.03:
+            flight[a:b] = True
+    word = np.select([flight, raised & supported, raised, (high < FLAT) & (lean > 55), (high < LOW) & (knees < KNEE), high < LOW, pace > RUN, pace > WALK, lean > BOWED],
+                     ["is in the air", "stands or moves higher", "has both feet off the floor", "lies or crawls", "kneels", "sits or squats", "runs", "walks", "bends over"], "stands")
     rows = [[a, b, str(word[a])] for a, b in zip(*(lambda e: (np.r_[0, e], np.r_[e, len(word)]))(np.flatnonzero(word[1:] != word[:-1])+1))]
     # What is over in a moment belongs to what is around it, but for a jump.
     while len(rows) > 1:
-        lengths = [b-a if name != "is in the air" else 3*(b-a) for a, b, name in rows]
+        # Never extend a flight into planted frames or merge two jumps.
+        lengths = [SHORT if name == "is in the air" or any(row[2] == "is in the air" for row in rows[max(0, i-1):i+2]) else b-a
+                   for i, (a, b, name) in enumerate(rows)]
         k = int(np.argmin(lengths))
         if lengths[k] >= SHORT:
             break
@@ -63,7 +73,8 @@ def facts(data, report, values, sk):
     low, feet = mend.soles(np.asarray(values["local_rot_mats"], float), np.asarray(values["root_positions"], float), sk)
     ground = report["groundOffsetMetres"]
     low, n = low-ground, len(xyz)
-    phases = _phases(xyz-[0., ground, 0.], low, names)
+    contacts = mend.stands(low, feet, xyz[:, 0, 1]-ground)
+    phases = _phases(xyz-[0., ground, 0.], low, names, contacts)
     hips, turned = xyz[:, 0], np.asarray(values["global_rot_mats"][:, 0], float)
     # Over the shoulder line and not over the front, which points at the floor when somebody bends over.
     left = turned[:, :, 0]
@@ -74,7 +85,7 @@ def facts(data, report, values, sk):
     for side in ("left", "right"):
         track = xyz[:, names.index(side.capitalize()+"Hand"), 1]-ground
         hands[side] = dict(highestMetres=round(float(track.max()), 2), atSecond=_seconds(int(track.argmax())), lowestMetres=round(float(track.min()), 2))
-    stood = sorted((a, side, b, height) for side, a, b, height in mend.stands(low, feet) if height < .25 and b-a >= SHORT)
+    stood = sorted((a, side, b, height) for side, a, b, height in contacts if b-a >= SHORT)
     places = [dict(foot=("left", "right")[side], seconds=[_seconds(a), _seconds(b)], atMetres=[round(float(v), 2) for v in np.median(feet[a:b, side, :, :][..., [0, 2]].mean(axis=1), axis=0)],
                    soleMetres=round(height, 3)) for a, side, b, height in stood]
     mapping = report["mapping"]
@@ -105,9 +116,12 @@ def _say(told, report):
     text += f" The {side} hand is highest, {told['hands'][side]['highestMetres']:.2f} m at {told['hands'][side]['atSecond']:g} s."
     soles = report["soles"]
     if soles["standMetres"] is None:
-        text += " No foot ever stands still."
+        text += " No steady foot contact on the floor was found."
     else:
         text += f" The soles stand {abs(soles['standMetres']*100):.1f} cm {'over' if soles['standMetres'] >= 0 else 'under'} the floor."
+    if levels := soles.get("levels"):
+        span = f"{levels[0]:.2f}" if len(levels) == 1 else f"{levels[0]:.2f} to {levels[-1]:.2f}"
+        text += f" Feet rest {span} m higher."
     if told["guessedBones"]:
         text += f" Guessed by shape: {', '.join(told['guessedBones'][:12])}{' and more' if len(told['guessedBones']) > 12 else ''}."
     return text+(f" Missing in the file: {', '.join(told['missing'])}." if told["missing"] else "")

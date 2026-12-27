@@ -267,6 +267,17 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(recovery["expectedRevision"], state["revision"])
         return recovery
 
+    def test_an_interrupted_delivery_keeps_the_credit_and_a_retry_does_not_replace_it(self):
+        path = self.asset.with_suffix(".CREDITS.txt")
+        with patch("motion_credits._now", [dict(author="A")]):
+            self.interrupted()
+            self.assertTrue(path.is_file())
+            before = path.read_bytes()
+            editor._publish_credits(self.asset.parent, self.asset.stem)
+        with patch("motion_credits._now", [dict(author="B")]), self.assertRaisesRegex(ValueError, "already exists"):
+            editor._publish_credits(self.asset.parent, self.asset.stem)
+        self.assertEqual(before, path.read_bytes())
+
     def test_persistent_verify_only_after_interruption(self):
         args = self.interrupted()
         # A broken original status can neither verify an orphan nor mask a sound

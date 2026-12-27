@@ -16,6 +16,8 @@ def register(tool, file, number, string, enum, boolean):
     axes = dict(bvhUp=enum("Y", "Z"), bvhForward=enum("X", "-X", "Y", "-Y", "Z", "-Z"))
     from motion_credits import SCHEMA as CREDITS
     common = dict(source=file, **axes,
+                  restPose=dict(enum("auto", "file"), description="Use file to trust a bent bind pose. 自动判断，或用 file 保留弯曲的静止姿势。"),
+                  soles=dict(enum("auto", "source"), description="Use source to skip sole tilt correction. 用 source 保留脚底倾角。"),
                   restSource=dict(file, description="Another clip of the same skeleton in which the person stands upright, e.g. inbox/stand.bvh. Only for a file whose rest pose is no standing body: "
                                   "the error or the warning asks for it."), credits=CREDITS,
                   buffers=dict(type="array", minItems=1, maxItems=16, uniqueItems=True, items=file,
@@ -71,6 +73,8 @@ def validate(operation, args):
     if ext != ".bvh" and any(k in args for k in ("bvhUp", "bvhForward")):
         raise ValueError("Axis overrides apply to BVH only")
     if "restSource" in args:
+        if args.get("restPose") == "file":
+            raise ValueError("Choose restPose=file or restSource. 两者只能选一个。")
         other = source(args["restSource"], EXTENSIONS, 128)
         if other.suffix.lower() == ".blend":
             check_blend(other)
@@ -195,7 +199,7 @@ def looked_up(job, path, rig, args, chosen, progress=None):
     from motion_asset_rig import inspect_rig
     from plugin import source
     state = inspect_rig({k: v for k, v in rig.items() if k != "frames"}, args).get("restPose", {})
-    if "crooked" not in state and "soles" not in state:
+    if "crooked" not in state and ("soles" not in state or args.get("soles") == "source"):
         return rig
     if progress:
         progress("looking for a frame in which the person stands")

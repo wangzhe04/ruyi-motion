@@ -1020,11 +1020,13 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         raise ValueError("Invalid job directory")
     rlink.refuse_drafts(name, args, HOME)
     rlink.verify_inputs(args, expected, source)
-    motion_credits.gather(HOME, name, args)                    # A list of credits that cannot be read is told now and not after the work.
+    owed = motion_credits.gather(HOME, name, args)
     job.mkdir(exist_ok=never_started(job))
     if job.resolve() != HOME.resolve() / "jobs" / job.name:
         raise ValueError("Invalid job directory")
     request = dict(name=name, args=args, expectedSources=expected)
+    if owed:
+        request["creditDigest"] = rlink.delivery_digest(owed)
     if priority != "normal":
         request["priority"] = priority
     if authored and "kits" in authored:

@@ -947,16 +947,24 @@ def work(job):
             if req["name"] not in ("kimodo_generate", "kimodo_score"):
                 light_package()
             with rlink.capture_inputs(job, args, req.get("expectedSources", {}), source) as hashes:
-                motion_credits.begin(motion_credits.gather(HOME, req["name"], args, rlink.snapshots))
-                result = execute(job, req["name"], args, progress)
-            owed = motion_credits.now()
+                owed = motion_credits.gather(HOME, req["name"], args, rlink.snapshots)
+                if "creditDigest" in req and req["creditDigest"] != rlink.delivery_digest(owed):
+                    raise ValueError("Credits changed while waiting. Check the source and submit again. 署名已变，请核对后重新提交。")
+                motion_credits.begin(owed)
+                try:
+                    result = execute(job, req["name"], args, progress)
+                finally:
+                    motion_credits.begin([])
             if owed:
                 result["credits"] = owed
             progress("finalizing")
             with timed(progress, "validationMs"):
                 manifest = rlink.describe(job, req["name"], args, result, hashes)
-                if owed and req["name"] != "motion_asset_inspect":
-                    rlink.credited(job, manifest, owed)
+                if owed:
+                    if req["name"] == "motion_asset_inspect":
+                        manifest["credits"] = owed
+                    else:
+                        rlink.credited(job, manifest, owed)
                 # Fields of their own: by which rules this was judged, and which request it was. The old fields stay as they were.
                 manifest["rules"] = motion_rules.NOW
                 if "request" in req:

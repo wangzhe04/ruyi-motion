@@ -12,7 +12,7 @@ FPS = 30
 UP = np.array([0., 0., 1.])
 LEGS = tuple((side+a, side+b) for side in rig.SIDES for a, b in (("upperleg", "lowerleg"), ("lowerleg", "foot")))
 # Degrees. Beyond these a rest pose is no standing body, and a clip that is measured from it comes in folded.
-FOLDED = dict(trunk=35., bone=60., legs=45., twist=45.)
+FOLDED = dict(trunk=35., bone=60., twist=45.)
 # From here on the legs of a rest pose stand so far apart, or its toes point so far up, that its feet may be tilted with them.
 APART, TOES_UP = 15., 10.
 # A frame in which somebody stands well enough to be measured from.
@@ -51,7 +51,8 @@ def shape(xyz, idx):
     the toes point up. poses x joints x 3, Z up."""
     xyz = np.asarray(xyz, dtype=float)
     at = lambda role: xyz[:, idx[role]]  # noqa: E731
-    chain = [role for role in rig.TRUNK if role in idx]
+    # The offset to the skull varies by build. Only the trunk has to be upright.
+    chain = [role for role in rig.TRUNK if role in idx and role != "head"]
     bones = [at(b)-at(a) for a, b in zip(chain, chain[1:])]
     long = _norm(at("head")-at("hips"))
     # Some files put several joints on one spot. Such a bone points nowhere.
@@ -59,15 +60,28 @@ def shape(xyz, idx):
     across = [(at("left"+part)-at("right"+part))*[1., 1., 0.] for part in ("upperleg", "upperarm")]
     known = np.minimum(_norm(across[0]), _norm(across[1])) > .02*long
     toes = [np.degrees(np.arcsin(np.clip(_unit(at(side+"toes")-at(side+"foot"))[:, 2], -1., 1.))) for side in rig.SIDES if side+"toes" in idx]
-    return dict(trunk=_between(at("neck" if "neck" in idx else "head")-at("hips"), UP), bone=np.max(bent, axis=0), legs=np.max([_between(at(b)-at(a), -UP) for a, b in LEGS], axis=0),
+    return dict(trunk=_between(at("neck" if "neck" in idx else "head")-at("hips"), UP), bone=np.max(bent, axis=0) if bent else np.zeros(len(xyz)), legs=np.max([_between(at(b)-at(a), -UP) for a, b in LEGS], axis=0),
                 twist=np.where(known, _between(*across), 0.), toes=np.max(toes, axis=0) if toes else np.full(len(xyz), -90.))
 
 
 def folded(found):
     """What makes a rest pose no standing body, in words. found: shape() of one pose."""
-    texts = dict(trunk="its trunk leans {:.0f} degrees", bone="a bone of its spine or neck leans {:.0f} degrees", legs="a leg is {:.0f} degrees from upright",
+    texts = dict(trunk="its trunk leans {:.0f} degrees", bone="a bone of its spine leans {:.0f} degrees",
                  twist="its hips face {:.0f} degrees away from its shoulders")
     return [text.format(found[key][0]) for key, text in texts.items() if found[key][0] > FOLDED[key] and not (key == "bone" and found["trunk"][0] > FOLDED["trunk"])]
+
+
+def _across(xyz, idx):
+    hips, arms = [(xyz[..., idx["left"+part], :3]-xyz[..., idx["right"+part], :3])*[1., 1., 0.] for part in ("upperleg", "upperarm")]
+    return _unit(np.where((_norm(hips) < 1e-6)[..., None], arms, hips))
+
+
+def _headings(xyz, idx):
+    left = _across(xyz, idx)
+    for side in rig.SIDES:
+        if side+"toes" in idx:
+            way = xyz[..., idx[side+"toes"], :3]-xyz[..., idx[side+"foot"], :3]
+            yield side, np.degrees(np.arctan2((way*left).sum(axis=-1), (way*np.cross(left, UP)).sum(axis=-1)))
 
 
 def standing(poses, idx):
@@ -79,10 +93,23 @@ def standing(poses, idx):
     if not good.any():
         return None
     cost = sum((found[key]/most)**2 for key, most in STANDS.items())
+    for _, heading in _headings(poses, idx):
+        cost += (heading/35.)**2
+    left = _across(poses, idx)
+    for side in rig.SIDES:
+        upper, elbow, hand = (poses[:, idx[side+part], :3] for part in ("upperarm", "lowerarm", "hand"))
+        arm = elbow-upper
+        cost += (_between(arm, hand-elbow)/45.)**2
+        cost += (np.minimum(_between(arm, -UP), _between(arm, left if side == "left" else -left))/45.)**2
+    if len(poses) > 1:
+        # Stillness is a preference. Samples need not be adjacent frames.
+        joints = [idx[role] for role in ("hips", "leftfoot", "rightfoot", "lefthand", "righthand")]
+        step = _norm(np.diff(poses[:, joints, :3], axis=0)).mean(axis=1)
+        cost += np.minimum(1., np.maximum(np.r_[step[0], step], np.r_[step, step[-1]])/(.04*leg))
     return int(np.where(good, cost, np.inf).argmin())
 
 
-def resting(data, idx, front=None):
+def resting(data, idx, front=None, *, trust=False):
     """(rest rows, what the answer says about them). A rest pose that is no standing body is replaced by a frame in which the person stands: poses of the whole clip if the
     caller has them, else the frames themselves. front: the direction in which the rest pose has to look, if somebody named one.
 
@@ -90,10 +117,14 @@ def resting(data, idx, front=None):
     """
     rest = np.asarray(data["rest"], dtype=float)
     found = shape(rest[None, :, :3], idx)
+    if trust:
+        return rest, {"from": "file"}
     why = folded(found)
     if not why:
         told = {"from": "file"}
-        if found["legs"][0] > APART or found["toes"][0] > TOES_UP:
+        # Thigh and shin directions are measured afresh. Only a sloping shin can carry the foot with it.
+        shins = [_between(rest[idx[s+"foot"], :3]-rest[idx[s+"lowerleg"], :3], -UP) for s in rig.SIDES]
+        if max(shins) > APART or found["toes"][0] > TOES_UP:
             told["soles"] = dict(legsDegrees=round(float(found["legs"][0]), 1), **(dict(toesUpDegrees=round(float(found["toes"][0]), 1)) if found["toes"][0] > TOES_UP else {}))
         return rest, told
     told = {"from": "file", "crooked": " and ".join(why)}
@@ -107,42 +138,55 @@ def resting(data, idx, front=None):
     rows = poses[k].copy()
     if front is not None:
         # The caller said where the rest pose looks. The person of that frame may look elsewhere.
-        side = (rows[idx["leftupperleg"], :3]-rows[idx["rightupperleg"], :3])*[1., 1., 0.]
-        if _norm(side) < 1e-6:
-            side = (rows[idx["leftupperarm"], :3]-rows[idx["rightupperarm"], :3])*[1., 1., 0.]
-        now = np.cross(side, UP)
+        now = np.cross(_across(rows, idx), UP)
         turn = Rotation.from_rotvec(UP*(np.arctan2(front[1], front[0])-np.arctan2(now[1], now[0])))
         rows = np.column_stack((turn.apply(rows[:, :3]), (turn*Rotation.from_quat(rows[:, 3:])).as_quat()))
     where = data["posesAt"][k] if "posesAt" in data else dict(frame=k)
-    return rows, {**told, "from": "frame", **where}
+    headings = {side: round(float(angle), 1) for side, angle in _headings(rows, idx)}
+    return rows, {**told, "from": "frame", "feetDegrees": headings, **where}
 
 
 def refused(told):
     """Why a crooked rest pose cannot be used, and what to do."""
-    return (f"The rest pose of this file is no standing body: {told['crooked']}. The whole clip is measured from it and would come in folded. "
-            + ("No frame of the clip shows the person standing upright either. " if told.get("looked") else "")
-            + "Name another clip of the same skeleton in which the person stands as restSource, or export the file again with a T-pose or A-pose at rest.")
+    return (f"The rest pose of this file is no standing body: {told['crooked']}. "
+            "Set restSource to a standing clip of this skeleton. If the bind pose is correct, use restPose=file. "
+            "请用 restSource 指定同一骨架的站姿片段。确认静止姿势正确时可用 restPose=file。")
 
 
 def substituted(told):
     """The same for one that was replaced, as a warning."""
     whose = f" of {told['source']}" if "source" in told else f" of {told['clip']!r}" if "clip" in told else ""
-    return (f"The rest pose of this file is no standing body: {told['crooked']}. The clip was measured from frame {told['frame']}{whose} instead, in which the person stands. "
-            "Look at trunk and feet once.")
+    return (f"The rest pose of this file is no standing body: {told['crooked']}. The clip was measured from frame {told['frame']}{whose}. "
+            "Check the head and hands for rotation or set restSource to a plain stand. 请检查头和手的转向，或用 restSource 指定自然站姿。")
 
 
-def level(turned, height):
-    """The turn that makes a sole level which is tilted while it stands, or None if nothing shows that it is. turned: the foot of the master in the room in poses all over
-    the clip. height: of the ankle and the toes of the source there, in legs. A foot that is as low as it ever gets stands flat."""
-    low = (height < np.percentile(height, 5, axis=0)+.03).all(axis=1)
-    if low.sum() < 3:
-        return None, None
-    ways = turned[low].swapaxes(-1, -2)[..., 1]                 # Where up is, seen from the foot.
+def level(turned, height, shin, toe, stand):
+    """Estimate a bind tilt in foot coordinates. A sideways shin alone never explains a change of pitch."""
+    if stand is not None:
+        ways = turned[stand:stand+1, 1]
+    else:
+        low = (height < np.percentile(height, 5, axis=0)+.03).all(axis=1)
+        if low.sum() < 3:
+            return None
+        ways = turned[low, 1]
     middle = _unit(np.median(ways, axis=0))
-    off = float(_between(middle, np.array([0., 1., 0.])))
-    if np.median(_between(ways, middle)) > SURE or off > 60.:
-        return None, None
-    return (rig.align(np.array([0., 1., 0.]), middle) if off > LEVEL else np.eye(3)), off
+    up = np.array([0., 1., 0.])
+    if np.median(_between(ways, middle)) > SURE or _between(middle, up) > 60.:
+        return None
+    # Decompose roll first. Lifting the heel while walking on toes must not redefine flat.
+    roll = -np.arctan2(middle[0], middle[1])
+    pitch = np.arcsin(np.clip(middle[2], -1., 1.))
+    if stand is None:
+        across, along = np.abs(np.arctan2(shin[[0, 2]], -shin[1]))+np.radians(3.)
+        roll = np.clip(roll, -across, across)
+        if toe is not None:
+            along = max(along, np.arctan2(toe[1], np.hypot(toe[0], toe[2]))+np.radians(3.))
+        pitch = np.clip(pitch, -along, along)
+    if toe is not None and toe[1] <= 0:
+        gap = height[:, 0]-height[:, 1]
+        if (gap[stand] if stand is not None else np.median(gap[low])) > -toe[1]+.01:
+            pitch = 0.
+    return Rotation.from_euler("ZX", [roll, pitch])
 
 
 # ---- the spine --------------------------------------------------------------------------------------------------------
@@ -278,13 +322,19 @@ def soles(local, root, sk):
     return np.stack(low, axis=1), np.stack(feet, axis=1)
 
 
-def stands(low, feet):
-    """(side, first, end, height of its sole) of every stretch in which a foot hardly moves. A foot that is held still in the air is one, too: its height tells."""
+def stands(low, feet, hips=None):
+    """(side, first, end, height) of stable contacts. Split at a sudden step, even between two still poses."""
     rows = []
     for side in (0, 1):
-        step = _norm(np.diff(feet[:, side], axis=0)).min(axis=1)*FPS          # In the room: a foot that goes straight up does not stand.
-        pace = np.minimum(np.r_[step[:1], step], np.r_[step, step[-1:]])
-        rows += [(side, a, b, float(np.median(low[a:b, side]))) for a, b in _runs(pace < STILL) if b-a >= min(LEAST, len(low))]
+        step = _norm(np.diff(feet[:, side], axis=0)).min(axis=1)*FPS
+        still = step < STILL
+        if hips is not None:
+            below = hips-low[:, side] > .3
+            still &= below[1:] & below[:-1]
+        for a, end in _runs(still):
+            b = end+1
+            if b-a >= min(LEAST, len(low)):
+                rows.append((side, a, b, float(np.median(low[a:b, side]))))
     return rows
 
 
@@ -294,31 +344,162 @@ def _weighted(rows):
     return rows[int(np.searchsorted(count, count[-1]/2))][0]
 
 
-def floor(low, feet):
-    """Height of the lowest floor that somebody stands on. One toe that trembles does not count, but a lower step does. Without any stand it is the lowest point, or up to 3 cm
-    more if a tenth of the frames is not as low."""
-    found = stands(low, feet)
+def _flat(low, feet, hips):
+    return (hips[:, None]-low > .78) & (np.abs(feet[:, :, 0, 1]-feet[:, :, 1, 1]-.05) < .035)
+
+
+def floor(low, feet, hips):
+    """Prefer a flat foot under high hips. Estimate each stand separately so a lower step still counts."""
+    found = stands(low, feet, hips)
+    flat = _flat(low, feet, hips)
+    level = []
+    for side, a, b, _ in found:
+        heights = low[a:b, side][flat[a:b, side]]
+        if len(heights) >= min(LEAST, b-a):
+            level.append((side, a, b, float(np.median(heights))))
+    if level:
+        found = level
     if not found:
         worst = low.min(axis=1)
+        # A sliding stand can lack any stationary foot. Ignore isolated dips there too.
+        flat_low = np.any(flat & (low <= worst[:, None]+SAME), axis=1)
+        if flat_low.sum() >= LEAST and np.ptp(np.percentile(worst[flat_low], [10, 90])) < SAME:
+            return float(np.median(worst[flat_low]))
         return float(min(np.percentile(worst, 10), worst.min()+SAME))
     least = min(height for *_, height in found)
     return _weighted([row for row in found if row[3] <= least+SAME])
 
 
-def footing(low, feet):
-    """Where the soles are, for the answer. The floor is at 0."""
-    found = stands(low, feet)
+def footing(low, feet, hips):
+    """Report the ground separately from higher contacts and from feet held above the hips."""
+    found = stands(low, feet, hips)
+    ground = [row for row in found if abs(row[3]) <= SAME]
     worst = low.min(axis=1)
     down = np.zeros(len(low), bool)
-    for _, a, b, height in found:
-        down[a:b] |= height < 2*SAME
-    return dict(standMetres=round(_weighted(found), 4) if found else None, lowestMetres=round(float(worst.min()), 4), lowestFrame=int(worst.argmin()),
-                standingShare=round(float(down.mean()), 2))
+    for _, a, b, _ in ground:
+        down[a:b] = True
+    levels = []
+    flat = _flat(low, feet, hips)
+    upright = [(b-a, h) for s, a, b, h in found if b-a >= 6 and flat[a:b, s].mean() >= .5 and np.median(worst[a:b]) >= h-SAME]
+    for height in sorted(h for _, h in upright if h > SAME):
+        if not levels or height > levels[-1]+SAME:
+            levels.append(round(height, 3))
+    told = dict(standMetres=round(_weighted(ground), 4) if ground else None, lowestMetres=round(float(worst.min()), 4), lowestFrame=int(worst.argmin()),
+                standingShare=round(float(down.mean()), 2), levels=levels)
+    if len(levels) == 1 and not any(abs(h) <= SAME for _, h in upright):
+        told["checkHeightMetres"] = levels[0]
+    return told
+
+
+def _lift(need):
+    """Ease into contact over a few frames without smoothing a required lift away."""
+    need = np.maximum(need, 0.)
+    wide = need.copy()
+    for k, weight in enumerate((.9, .65, .35, .1), 1):
+        wide[k:] = np.maximum(wide[k:], weight*need[:-k])
+        wide[:-k] = np.maximum(wide[:-k], weight*need[k:])
+    return wide
+
+
+def contact(local, root, sk):
+    """Clear the trunk first. Fold a pointing hand at the wrist, then take up any remaining gap with the arm."""
+    from motion_edit import solve_limb
+    from motion_keys_solve import SIDES, forward, offsets_of
+    from motion_surface import skin
+    offsets = offsets_of(sk)
+    world, xyz = forward(local, root, sk, offsets)
+
+    def surface(low, near, part):
+        # Measure only near contact, in batches so a long floor exercise fits in memory.
+        frames = np.flatnonzero(near)
+        if len(frames):
+            body = skin()
+            patch = body["body"] if part == "trunk" else body[part][0]
+            for start in range(0, len(frames), 64):
+                at = frames[start:start+64]
+                y = patch.points_at(world[at], xyz[at])[:, :, 1]
+                if part == "trunk":
+                    y = y[:, body["trunk"]]
+                low[at] = np.minimum(low[at], y.min(axis=1)-.003)
+        return low
+
+    low = (xyz[:, 4:8, 1]-[.075, .055, .09, .02]).min(axis=1)
+    low = surface(low, xyz[:, :5, 1].min(axis=1) < .3, "trunk")
+    # In a handstand the wrists support the body. Using the feet would fold both arms against the head.
+    inverted = xyz[:, 7, 1] < root[:, 1]-.35
+    wrists = np.minimum.reduce([xyz[:, spec["arm"][-1], 1] for spec in SIDES.values()])
+    low = np.where(inverted, np.minimum(low, wrists-.08), low)
+    lift = _lift(-low)
+    told = {}
+    if lift.max() > .001:
+        root[:, 1] += lift
+        xyz[:, :, 1] += lift[:, None]
+        told["liftMetres"] = round(float(lift.max()), 4)
+    for side, spec in SIDES.items():
+        wrist = spec["arm"][-1]
+        fingers = spec["fingers"]
+
+        def clearance():
+            low = np.minimum(xyz[:, wrist, 1]-.027, xyz[:, fingers, 1].min(axis=1)-.01)
+            return surface(low, low < .04, side)
+
+        depth = -clearance()
+        if depth.max() <= .001:
+            continue
+        # Extend the wrist towards the back of the hand, only where that lifts the fingers.
+        was = local[:, wrist].copy()
+        extension = np.arctan2(was[:, 1, 0]*spec["sign"], was[:, 0, 0])
+        room = np.clip(np.radians(65.)-extension, 0., np.radians(65.))
+        bend = room*_lift(np.clip(depth/.12, 0., 1.))
+        local[:, wrist] = was @ _about(np.array([0., 0., spec["sign"]]), bend)
+        forward(local, root, sk, offsets, range(wrist, fingers.stop), (world, xyz))
+        worse = clearance() < -depth
+        if worse.any():
+            local[worse, wrist] = was[worse]
+            forward(local, root, sk, offsets, range(wrist, fingers.stop), (world, xyz))
+        delta = np.zeros_like(root)
+        delta[:, 1] = _lift(-clearance())
+        solve_limb(local, dict(posed_joints=xyz, global_rot_mats=world), sk, side+"-hand", delta)
+        forward(local, root, sk, offsets, range(spec["arm"][1], fingers.stop), (world, xyz))
+        told.setdefault("hands", {})[side] = round(float(depth.max()), 4)
+        # A shoulder too low for the arm to reach can still put the hand through the floor.
+        extra = _lift(-clearance())
+        if extra.max() > .001:
+            root[:, 1] += extra
+            xyz[:, :, 1] += extra[:, None]
+            lift += extra
+            told["liftMetres"] = round(float(lift.max()), 4)
+    return told
+
+
+def safe_hold(result, data, sk, side, delta):
+    """Back off just this leg if a near-straight knee magnifies a small shift at toe-off."""
+    from motion_edit import solve_limb
+    from motion_keys_solve import SIDES
+    chain = SIDES[side.split("-")[0]]["leg"]
+
+    def speed(track):
+        local = track[:, chain]
+        world = local.copy()
+        world[:, 0] = track[:, 0] @ local[:, 0]
+        for j in (1, 2):
+            world[:, j] = world[:, j-1] @ local[:, j]
+        both = np.concatenate((local, world), axis=1)
+        return _apart(both[1:].reshape(-1, 3, 3), both[:-1].reshape(-1, 3, 3))
+
+    original = data["local_rot_mats"]
+    bound = speed(original)+5.
+    for fraction in (1., .5, .25):
+        if fraction < 1.:
+            solve_limb(result, data, sk, side, delta*fraction)
+        if np.all(speed(result) <= bound):
+            return fraction
+    result[:, chain] = original[:, chain]
+    return 0.
 
 
 def hold(local, root, sk):
-    """(rotations, root, what the answer says) with standing feet kept where they stand. This is the foot lock of motion_compose, called once: whatever pass holds feet
-    elsewhere can take its place here."""
+    """Keep standing feet in place. Compare drift over the original contacts."""
     from motion_edit import repair_motion
     turned, moved, report, _ = repair_motion(local, root, sk, ground=0., automatic=False, lock_feet=True, gently=GENTLY)
     before, after = (report[key]["maxContactDriftMetres"] for key in ("before", "after"))
@@ -327,7 +508,8 @@ def hold(local, root, sk):
         return local, root, dict(way="held", changed=False, note="No foot stands long enough to be held.")
     changed = stage["status"] == "accepted"
     told = dict(way="held", changed=changed, driftMetres=round(after, 4), driftBeforeMetres=round(before, 4), **(dict(movedMetres=round(stage["maxCorrectionMetres"], 4)) if changed else {}))
+    if "limited" in stage:
+        told["limited"] = stage["limited"]
     if not changed:
-        told["note"] = "The feet were left as they are: " + ("they stand still already." if stage.get("reason") in ("no_correction", "no_measured_improvement") else
-                                                             "holding them would have made something else worse.")
+        told["note"] = "The feet were left as they are. Check driftMetres. 脚未锁定，请看漂移量。"
     return (turned, moved, told) if changed else (local, root, told)
