@@ -1351,6 +1351,10 @@ class GivenPathTests(unittest.TestCase):
         np.testing.assert_allclose(done.data["root_positions"][5, [0, 2]], [.45, -.2], atol=1e-4)                   # It goes on at the cut.
         again = self.run_it(effort="draft", previous=f"jobs/{done.id}/solution.npz")
         self.assertEqual(again.asked, [])
+        self.assertEqual(again.lens, done.lens)
+        for key in ("root_positions", "local_rot_mats", "posed_joints"):
+            np.testing.assert_array_equal(again.data[key], done.data[key])
+        self.assertEqual(again.result["look"], done.result["look"])
 
     def test_a_second_round_fits_only_the_shots_whose_camera_is_new(self):
         first = self.run_it(cameraPath="inbox/path.json", effort="draft")
@@ -1471,7 +1475,7 @@ class GivenPathTests(unittest.TestCase):
         # A next round finds the same camera in its answer, and a third person can come in through the second one.
         again = self.run_it(source="inbox/beside.npz", previous=f"jobs/{moved.id}/solution.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
         self.assertEqual((again.asked, again.lens), ([], part.lens))
-        self.assertNotIn("beside that of the whole picture", again.result["note"])                                   # Only what is fitted now is told.
+        self.assertIn("80 pixels beside that of the whole picture", again.result["note"])                       # The inherited camera still has that offset.
         third = self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{moved.id}/lens.json", effort="draft")
         self.assertEqual((self.shots[0].path.shape[1], third.lens), (8, part.lens))
         # Two files of a job without the third one: it had three shots, and nothing says which frames they are. A path that fits by chance would be worse than none.

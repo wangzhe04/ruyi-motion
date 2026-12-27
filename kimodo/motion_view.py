@@ -101,7 +101,23 @@ def _film(films, step):
     import numpy as np
     # The first frame of the file that shows a shot, and the last one.
     edges = [k for film in films for k in (-(-film["start"]//step)*step, (film["start"]+len(film["eye"])-1)//step*step)]
-    wanted = {*edges, *(k//step*step for k in np.linspace(edges[0], edges[-1], max(2, KEYS-len(edges)), dtype=int).tolist())}
+    # Uniform sampling can miss an entire shake. Keep sharp bends and their neighbours, within the same budget.
+    wanted = set(edges)
+    if (edges[-1]-edges[0])//step >= KEYS:
+        bends = []
+        for film in films:
+            start = film["start"]
+            at = np.arange(-start % step, len(film["eye"]), step)
+            values = np.column_stack([film["eye"], film["look"], film["roll"], film["fov"]])[at]
+            change = np.abs(np.diff(values, n=2, axis=0))*.5
+            score = np.maximum(change[:, :6].max(1)/.01, change[:, 6:].max(1)/.1)
+            bends.extend((score[i], start+at[i+1]) for i in np.flatnonzero(score > 1))
+        for _, k in sorted(bends, reverse=True):
+            if len(wanted) >= KEYS:
+                break
+            wanted.add(k)
+    budget = KEYS-len(edges)-len(wanted.difference(edges))
+    wanted.update(k//step*step for k in np.linspace(edges[0], edges[-1], max(2, budget), dtype=int).tolist())
     keys = []
     for film in films:
         for k in range(len(film["eye"])):

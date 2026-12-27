@@ -126,6 +126,16 @@ class Studio(unittest.TestCase):
 
 
 class Skeletons(unittest.TestCase):
+    def test_brief_camera_move(self):
+        n = 1200
+        film = dict(start=0, eye=np.zeros((n, 3)), look=np.ones((n, 3)), roll=np.zeros(n), fov=np.full(n, 60.))
+        film["eye"][1, 0] = .35
+        keys = motion_view._film([film], 1)["keys"]
+        self.assertLessEqual(len(keys), motion_view.KEYS)
+        self.assertEqual([row["frame"] for row in keys[:3]], [0, 1, 2])
+        self.assertEqual(keys[1]["position"][0], .35)
+        self.assertEqual(keys[-1]["frame"], n-1)
+
     def test_written_down_rigs_are_those_of_kimodo(self):
         import torch
         from compose import SMPL_NAMES, skeleton

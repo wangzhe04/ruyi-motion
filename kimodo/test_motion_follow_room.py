@@ -470,10 +470,238 @@ class HangingTests(unittest.TestCase):
         self.assertIsNone(near.hanging(answer))
 
 
+class ReportTests(unittest.TestCase):
+    @patch.object(near, "leaning", return_value=0.)
+    def test_collision_warning_is_shown(self, _):
+        room, other, answer, places = self.pair(6)
+        rows, report = room.told(0, answer, places)
+        shown, written = follow.listed([], [dict(kind="unseen", weight=12., text="legs")]*210+rows)
+        self.assertEqual((len(shown), len(written)), (6, 211))
+        self.assertIn("two bodies", shown[0]["text"])
+
+    def test_explicit_correction(self):
+        room, other, answer, places = self.pair(6)
+        room.size[0], answer.facts["size"] = .61, .60
+        continued = room.goes_on(0, answer)
+        self.assertEqual((continued, room.size[0]), (False, .61))
+
+    @patch.object(near, "leaning", return_value=0.)
+    def test_shot_overrides_default(self, _):
+        room, other, answer, places = self.pair(6)
+        places[:, 0], places[:, 2] = 2.7, -1.
+        args = dict(cameras=[dict(focalPixels=500, pitch=0), dict(shot=0, roll=0)])
+        room.first = room.people[0] = near.Other("first", args, other.place, other.path, None, "first")
+        self.assertEqual(follow.asked_for(args, 0, (0, 6))["camera"], dict(roll=0))
+        rows, report = room.told(0, answer, places)
+        self.assertFalse(report["trusted"], report)
+
+    @patch.object(near, "leaning", return_value=0.)
+    def test_collision_below_closest(self, _):
+        room, other, answer, places = self.pair(6)
+        places[:, 0] = 1.
+        places[:2, :2] = [[.05, .60], [.11, .40]]
+        rows, report = room.told(0, answer, places)
+        self.assertFalse(report["trusted"], report)
+        self.assertEqual(rows[0]["frame"], 1)
+
+    @patch.object(near, "leaning", return_value=0.)
+    def test_desks(self, _):
+        room, other, answer, places = self.pair(30)
+        places[:, 0] = 1.
+        found = room.seen[0]
+        found.half[[0, 1, 28, 29]] = True
+        found.blind = np.zeros(30, bool)
+        for hidden, expected in ((False, [(0, 2), (28, 30)]), (True, [(0, 2)])):
+            found.blind[28:] = hidden
+            rows, report = room.told(0, answer, places)
+            self.assertEqual([(n["startFrame"], n["endFrame"]) for row in rows for n in row["notes"]], expected)
+
+    def test_short_answer(self):
+        people = [dict(job=f"{k:032x}", apartMetres=[.6, 1.22, 2.09], unsureMetres=.24) for k in range(16)]
+        films = [dict(shot=k, room=dict(people=people, trusted=False)) for k in range(64)]
+        note = near.sentence(films)
+        self.assertLess(len(note), 650)
+        self.assertIn("follow.json", note)
+        self.assertIn("not to be trusted", note)
+
+    @patch.object(near, "leaning", return_value=0.)
+    def test_partial_camera(self, _):
+        room, other, answer, places = self.pair(12)
+        places[:, 0] = 1.
+        other.place[0] = np.nan
+        other.path[1:, 0] += 1
+        rows, report = room.told(0, answer, places)
+        self.assertFalse(report["trusted"], report)
+        self.assertNotIn("apartMetres", report["people"][0])
+
+    def test_earlier_name_of_same_person(self):
+        a = near.Other("A", {}, None, None, None, "one")
+        b = near.Other("B", dict(samePersonAs="A"), None, None, None, "two")
+        self.assertEqual([p.job for p in near.others([b, a], "three", "A")], [])
+        self.assertEqual(near.others([b, a], "one", None), [])
+        self.assertEqual(near.others([b, a], "three", None), [b])
+
+    def test_only_heels_and_toes_covered(self):
+        room, other, answer, places = self.pair(8)
+        found = room.seen[0]
+        points = np.ones((1, 8, 33, 7))
+        points[:, :, near.FEET, :2] = 75
+        room.readings.update(points=points, size=(100, 100))
+        mask = np.zeros((8, 2, 2), bool)
+        mask[:, 1, 1] = True
+        found.mine, found.there, found.gone = found.at, found.known, ~found.known
+        found.theirs = {other.job: (mask, np.zeros(2), (100, 100))}
+        found.sizes = SimpleNamespace(near=np.full(8, 7.), unseen=np.zeros((8, 33), bool))
+        covered = room._cover(0, found)
+        self.assertEqual(room.readings["points"][0, 0, near.FEET, 3].tolist(), [.1]*4)
+        self.assertTrue(covered)
+        self.assertFalse(np.isfinite(found.sizes.larger).any())
+
+    def pair(self, n):
+        path = stands(n, (0., 1.2, 5.), (0., 1., 0.))
+        other = near.Other("first", {}, np.zeros((n, 3)), path.copy(), None, "first")
+        room = near.Room("", dict(count=n), "second", {0: path}, whole=1.)
+        room.first, room.people, room.solved = other, [other], True
+        empty = np.zeros(n, bool)
+        room.seen[0] = SimpleNamespace(start=0, end=n, at=np.arange(n), known=~empty, read={}, astray={}, same={}, passes={}, half=empty,
+                                       blind=empty, covers={}, off=[], first=1.)
+        return room, other, SimpleNamespace(path=path, facts=dict(size=1., placedBy="given")), np.zeros((n, 3))
+
+    @patch.object(near, "leaning", return_value=0.)
+    def test_walk_past(self, _):
+        room, other, answer, places = self.pair(121)
+        places[:, 0], places[:, 2] = .6, np.linspace(-2, 2, len(places))
+        rows, report = room.told(0, answer, places)
+        one = report["people"][0]
+        self.assertEqual(one["fartherMetres"], 0.)
+        self.assertGreater(one["unsureMetres"], .2, report)
+        self.assertFalse(report["trusted"])
+        self.assertTrue(rows)
+
+
 class WorkerTests(RoomCase):
     """From the request to the files. The solver hands back the start of the fit: the standing body where the picture shows it, with both feet on the floor."""
 
     n, cut = 16, 8
+
+    def test_previous_keeps_original_camera_settings(self):
+        # Change the default but refit only the second shot.
+        one = self.run_it(self.readings, cameraPath=None, cameras=[dict(focalPixels=900, pitch=0), dict(shot=0, roll=0)])
+        two = self.run_it(self.readings, cameraPath=None, cameras=[dict(focalPixels=900, pitch=0)],
+                          shots=[1], previous=f"jobs/{one.id}/solution.npz")
+        other = near._other(f"jobs/{two.id}/lens.json", self.n)
+        self.assertEqual(other.fixed, [(0, 8, set()), (8, 16, {"focalPixels", "pitch"})])
+
+    def test_confirmed_picture_survives_a_third_copy(self):
+        source = self.second(part=None, change=lambda points: points.__setitem__((slice(None), slice(3, 6)), np.nan))
+        two = self.run_it(source, notes=[dict(kind="points", frame=4, points=dict(leftHip=[800, 400]))])
+        three = self.studio.room(self.second((.95, 0, 0), part=None), two.id)
+        self.assertEqual(three.seen[0].read[two.id][3:6].tolist(), [False, True, False])
+
+    def test_camera_movement_only_matters_when_assumed_still(self):
+        film = filmed(self.still, self.path)
+        moved = np.column_stack([np.linspace(0, 1000, self.n), np.zeros(self.n)])
+        source = self.studio.read(film, cuts=[self.cut], went=moved)
+        one = self.run_it(source, cameraPath=None)
+        self.assertGreater(one.film["shots"][0]["cameraDegrees"], 10)
+        self.assertTrue(near._other(f"jobs/{one.id}/lens.json", self.n).warnings)
+        self.studio.write("inbox/moving.json", rows_of(self.path))
+        external = self.run_it(source, cameraPath="inbox/moving.json")
+        self.assertFalse(near._other(f"jobs/{external.id}/lens.json", self.n).warnings)
+
+    def test_external_scale(self):
+        film = filmed(self.still, self.path, size=1.2)
+        first = self.studio.known(film, self.path, self.studio.read(film), self.still[1], [self.cut],
+                                  camera="inbox/path.json", proportions=dict(whole=1.2))
+        room = self.studio.room(self.second(size=1.2), first, whole=1.)
+        self.assertEqual(room.size[0], 1.2)
+        done = self.run_it(self.second(size=1.2), first, proportions=dict(whole=1.))
+        self.assertEqual(done.rooms[0]["size"], 1.)
+        np.testing.assert_allclose(done.asked[0].shot.path[:, :6], self.path[:self.cut, :6]/1.2, atol=1e-6)
+
+    def test_read_start(self):
+        film = filmed(self.still, self.path)
+        first = self.studio.known(film, self.path, self.studio.read(film, start=0.), self.still[1], [self.cut])
+        second = filmed(turned(self.still, 0, (1.89, 0, 0)), self.path)
+        later = self.studio.read(second, cuts=[self.cut], start=5.)
+        self.assertTrue(self.studio.room(later, self.first).people)
+        self.assertTrue(self.studio.room(self.second(), first).people)
+        with self.assertRaisesRegex(ValueError, "5.*read.start.*0"):
+            self.studio.room(later, first)
+
+    def test_keep_crop_warning(self):
+        first = filmed(self.still, self.path)
+        read = self.studio.read(first, (120, 0, 640, 720), cuts=[self.cut])
+        job = self.studio.known(first, self.path, read, self.still[1], [self.cut])
+        done = self.run_it(self.second(), job)
+        self.assertIn("200 pixels", done.note)
+        again = self.run_it(done.source, job, previous=f"jobs/{done.id}/solution.npz")
+        self.assertFalse(again.asked)
+        self.assertIn("200 pixels", again.note)
+
+    def test_equal_crops_after_rewrite(self):
+        crop = (120, 0, 640, 720)
+        film = filmed(self.still, self.path, noise=.5)
+        read = self.studio.read(film, crop, cuts=[self.cut])
+        one = self.run_it(read, cameraPath=None)
+        file = one.job/"drawn.npz"
+        with np.load(file) as data:
+            old = {k: data[k] for k in ("schema", "readings", "frames", "marks", "size")}
+        np.savez(file, **old)
+        film.points[..., 0] += 1
+        again = self.studio.read(film, crop, cuts=[self.cut])
+        self.assertIn("only a part", self.run_it(again, one.id).note)
+        rewrite = self.run_it(read, cameraPath=None, previous=f"jobs/{one.id}/solution.npz")
+        self.assertFalse(rewrite.asked)
+        np.testing.assert_array_equal(rewrite.places, one.places)
+        with self.assertRaisesRegex(ValueError, "samePersonAs"):
+            self.run_it(again, rewrite.id)
+        self.assertEqual(self.run_it(again, rewrite.id, samePersonAs=rewrite.id).rooms, [None, None])
+
+    def test_third_sees_only_kept_pictures(self):
+        a = filmed(self.still, self.path, seed=3, noise=.5)
+        b = filmed(turned(self.still, 0, (1.89, 0, 0)), self.path, noise=.5, outline=True)
+        b.points[:, 3:6] = a.points[:, 3:6]
+        two = self.run_it(self.studio.read(b, cuts=[self.cut]))
+        self.assertEqual(two.rooms[0]["people"][0]["sameReadingFrames"], [3, 4, 5])
+        three = self.studio.room(self.second((.95, 0, 0), part=None), two.id)
+        found = three.seen[0]
+        self.assertEqual(found.read[two.id].tolist(), [True]*3+[False]*3+[True]*2)
+        self.assertFalse(found.theirs[two.id][0][3:6].any())
+
+    def test_split_doubts(self):
+        film = filmed(self.still, self.path)
+        first = self.studio.known(film, self.path, self.studio.read(film), self.still[1])
+        file = self.studio.home/"jobs"/first/"follow.json"
+        data = plugin.read(file)
+        data["film"]["shots"] = [dict(shot=0, room=dict(trusted=False))]
+        plugin.save(file, data)
+        done = self.run_it(self.second(), first)
+        self.assertEqual([row["trusted"] for row in done.rooms], [False, False])
+
+    def test_inherited_camera(self):
+        for warning in (dict(cameraDegrees=16.6), dict(cameraDegrees=None, backgroundLost=True)):
+            film = filmed(self.still, self.path)
+            first = self.studio.known(film, self.path, self.studio.read(film), self.still[1])
+            file = self.studio.home/"jobs"/first/"follow.json"
+            data = plugin.read(file)
+            data["film"]["shots"] = [dict(shot=0, **warning)]
+            plugin.save(file, data)
+            with self.subTest(warning):
+                done = self.run_it(self.second(), first)
+                self.assertEqual([row["trusted"] for row in done.rooms], [False, False])
+                self.assertTrue(any(first in row["text"] and "shot 0" in row["text"] for row in done.look))
+
+    def test_previous_knows_the_people(self):
+        source = self.second()
+        two = self.run_it(source)
+        film = filmed(self.still, self.path, seed=7)
+        other = self.studio.known(film, self.path, self.studio.read(film), self.still[1], [self.cut])
+        for args in (dict(samePersonAs=self.first), dict(first=other)):
+            with self.subTest(args):
+                again = self.run_it(source, previous=f"jobs/{two.id}/solution.npz", **args)
+                self.assertEqual([one.shot.number for one in again.asked], [0, 1])
+
 
     @classmethod
     def setUpClass(cls):
@@ -582,7 +810,8 @@ class WorkerTests(RoomCase):
             with np.load(one.job/"solution.npz") as data:
                 kept = {key: data[key] for key in data.files}
             facts = [{key: value for key, value in json.loads(str(row)).items() if key not in ("size", "placedBy", "moved")} for row in kept["facts"]]
-            np.savez(self.studio.home/"inbox/old.npz", **dict(kept, facts=np.array(list(map(json.dumps, facts)))))
+            asked = [{key: value for key, value in json.loads(str(row)).items() if key != "people"} for row in kept["asked"]]
+            np.savez(self.studio.home/"inbox/old.npz", **dict(kept, facts=np.array(list(map(json.dumps, facts))), asked=np.array(list(map(json.dumps, asked)))))
             again = self.run_it(source, previous="inbox/old.npz")
             texts = [row["text"] for row in again.look if "did not ask" in row["text"]]
             with self.subTest(size):
