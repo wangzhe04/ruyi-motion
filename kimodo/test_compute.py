@@ -1,4 +1,5 @@
 """Motion worker resource ownership and preflight, without torch or CUDA."""
+import ctypes
 import os
 import sys
 import tempfile
@@ -34,6 +35,25 @@ class MotionGPU(unittest.TestCase):
     def test_vram_limit_fails_before_load(self):
         self.cuda.mem_get_info.return_value = 1600 << 20, 16000 << 20
         with self.assertRaisesRegex(RuntimeError, "GPU preflight"):
+            engine.run_model({}, print, lambda device: self.fail())
+        self.assertEqual(compute.snapshot()["state"], "idle")
+
+    def test_what_another_program_holds_counts(self):
+        """On Windows torch does not see it (measured: 15019 MiB by torch, 10969 by the driver). Invented readings."""
+        class Library:
+            def __getattr__(self, name):
+                def call(*args):
+                    if name == "nvmlDeviceGetCount_v2":
+                        args[0]._obj.value = 1
+                    if name == "nvmlDeviceGetMemoryInfo":
+                        args[1]._obj.free, args[1]._obj.total = 1800 << 20, 16303 << 20
+                    return 0
+                return call
+        self.cuda.mem_get_info.return_value = 12000 << 20, 16303 << 20
+        sys.modules["torch"].version.cuda, sys.modules["torch"].version.hip = "12.8", None
+        loader = "WinDLL" if os.name == "nt" else "CDLL"
+        with patch.object(compute, "_card", None, create=True), patch.object(ctypes, loader, lambda path: Library()), \
+                self.assertRaisesRegex(RuntimeError, "1800 MiB free"):
             engine.run_model({}, print, lambda device: self.fail())
         self.assertEqual(compute.snapshot()["state"], "idle")
 
