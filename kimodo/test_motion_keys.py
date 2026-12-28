@@ -1865,7 +1865,8 @@ class GeometryTests(KeyTests):
     def test_the_report_does_not_look_for_a_way_around_again(self):
         poses = [{"frame": 0, "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [-.3, .12, -.31]}},
                  {"frame": 30, "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [.3, .12, .3]}}]
-        with patch.object(solver.Solver, "parted", autospec=True, side_effect=solver.Solver.parted) as looked:
+        # The changes that are tried for a finding solve requests of their own: they are left out here.
+        with patch("motion_fixes.check"), patch.object(solver.Solver, "parted", autospec=True, side_effect=solver.Solver.parted) as looked:
             self.author(poses=poses)
             self.assertEqual(looked.call_count, 1)
             self.author(poses=[poses[0], dict(poses[1], rightFoot={"position": [.3, .12, .29]})])

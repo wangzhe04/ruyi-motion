@@ -15,6 +15,10 @@ FAILED = "The tested changes did not reduce this finding by a third."
 WORSE = "A change that reduced this finding introduced or worsened another problem."
 
 
+class _TrialExpired(BaseException):
+    """Let the deadline escape ordinary solver exception handlers."""
+
+
 def changes(args, row):
     """The exact numbers to paste, including their rounding. Each trial starts from the original."""
     edit = row["_"].get("edit")
@@ -95,15 +99,42 @@ def measure(args, base, frames, sk, loaded, calm):
     return result, found
 
 
-def same(a, b, *, timing=False):
-    return (a["kind"] == b["kind"] and a.get("part") == b.get("part") and a["_"].get("into") == b["_"].get("into")
-            and (timing or a["frames"][0] < b["frames"][1] and b["frames"][0] < a["frames"][1]))
+def _deviation(row):
+    """Signed distance outside the expected range, negative below the lower limit."""
+    value, expected = row.get("value", 0), row.get("expected")
+    if not expected:
+        return value
+    low, high = expected
+    return round(value-min(high, max(low, value)), 6)
 
 
 def amount(row):
-    """For lower bounds it is the shortfall that should shrink."""
-    value, expected = row.get("value", 0), row.get("expected")
-    return round(expected[0]-value, 6) if expected and value < expected[0] else abs(value)
+    return abs(_deviation(row))
+
+
+def _same_subject(a, b):
+    return a["kind"] == b["kind"] and a.get("part") == b.get("part") and a["_"].get("into") == b["_"].get("into")
+
+
+def same(a, b):
+    return (_same_subject(a, b) and a["frames"][0] < b["frames"][1] and b["frames"][0] < a["frames"][1]
+            and _deviation(a)*_deviation(b) >= 0)
+
+
+def _no_worse(row, prior):
+    return judge.ORDER[row["severity"]] >= judge.ORDER[prior["severity"]] and amount(row) <= amount(prior)
+
+
+def remaining(row, old, new):
+    """Count the target even if it moved. Ignore separate, pre-existing occurrences that did not grow."""
+    worst = 0.
+    for current in new:
+        if not _same_subject(row, current):
+            continue
+        if not same(row, current) and any(same(current, prior) and _no_worse(current, prior) for prior in old):
+            continue
+        worst = max(worst, amount(current))
+    return worst
 
 
 def safer(before, old, after, new):
@@ -113,7 +144,7 @@ def safer(before, old, after, new):
         matches = [prior for prior in old if same(row, prior)]
         if not matches and row["severity"] == "error":
             return False
-        if matches and not any(judge.ORDER[row["severity"]] >= judge.ORDER[prior["severity"]] and amount(row) <= amount(prior) for prior in matches):
+        if matches and not any(_no_worse(row, prior) for prior in matches):
             return False
     if any(text.endswith(keys.motion_readback.FAILS) and text not in before.get("warnings", ()) for text in after.get("warnings", ())):
         return False
@@ -141,33 +172,35 @@ def check(args, report, found, base, frames, sk, seconds, *, loaded=None, calm=F
 
     def expired(frame, event, arg):
         if monotonic() >= stop:
-            raise TimeoutError
+            raise _TrialExpired
 
     saved, known = solver.SOLVED.copy(), judge.KNOWN.copy()
     trace = sys.gettrace()
     try:
         for row, shown in zip(judge.worst(found), report["interaction"]["worst"][:3]):
+            initial = amount(row)
+            if not initial:
+                continue
             for trial, words in changes(args, row):
                 if monotonic() >= deadline:
                     return
                 try:
-                    if trace is None:
-                        sys.settrace(expired)
+                    sys.settrace(expired)
                     result, new = copy_context().run(measure, trial, base, frames, sk, loaded or {}, calm)
+                except _TrialExpired:
+                    return
                 except ValueError:
                     continue
                 finally:
-                    if trace is None:
-                        sys.settrace(None)
+                    sys.settrace(trace)
                 if monotonic() >= stop:
                     return
-                timing = row["_"]["edit"][2] == "frame"
-                remaining = max((amount(other) for other in new if same(row, other, timing=timing)), default=0.)
-                if remaining*3 > amount(row)*2:
+                left = remaining(row, found, new)
+                if left*3 > initial*2:
                     if shown["fix"] != WORSE:
                         shown["fix"] = FAILED
                 elif safer(report, found, result, new):
-                    shown.update(fix=words, tried={"from": amount(row), "to": remaining, "unit": row["unit"]})
+                    shown.update(fix=words, tried={"from": initial, "to": left, "unit": row["unit"]})
                     break
                 else:
                     shown["fix"] = WORSE
@@ -181,12 +214,19 @@ def check(args, report, found, base, frames, sk, seconds, *, loaded=None, calm=F
 
 
 def verify(args, stated, found):
-    """The NPZ cannot reproduce a timed search. Check the proposal and bounds, then compare every original measurement."""
-    for shown, row in zip(stated.get("worst", ()), judge.worst(found)):
+    """Check the proposed edit, original measurement and bounds on tried.to.
+
+    The trial was measured while making the take. Checking the file does not solve the
+    edited request again, so it cannot establish the actual value of tried.to.
+    """
+    worst = stated.get("worst") if isinstance(stated, dict) else None
+    if not isinstance(worst, list) or not all(isinstance(row, dict) for row in worst):
+        raise ValueError("Interaction does not match the delivered motion")
+    for shown, row in zip(worst, judge.worst(found)):
         tried = shown.get("tried")
         if tried is False and shown.get("fix") in (FAILED, WORSE) and row["_"].get("edit"):
             shown["fix"] = row["fix"]
-        elif (isinstance(tried, dict) and set(tried) == {"from", "to", "unit"} and tried["from"] == amount(row) and tried["unit"] == row.get("unit")
+        elif (isinstance(tried, dict) and set(tried) == {"from", "to", "unit"} and tried["from"] == amount(row) > 0 and tried["unit"] == row.get("unit")
               and type(tried.get("to")) in (int, float) and 0 <= 3*tried["to"] <= 2*amount(row)
               and any(shown.get("fix") == words for _, words in changes(args, row))):
             shown.update(fix=row["fix"], tried=False)
