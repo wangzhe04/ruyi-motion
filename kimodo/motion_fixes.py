@@ -9,6 +9,7 @@ import numpy as np
 import motion_interaction as judge
 import motion_keys as keys
 import motion_keys_solve as solver
+import motion_rules
 
 
 FAILED = "The tested changes did not reduce this finding by a third."
@@ -102,10 +103,31 @@ def measure(args, base, frames, sk, loaded, calm):
 def _deviation(row):
     """Signed distance outside the expected range, negative below the lower limit."""
     value, expected = row.get("value", 0), row.get("expected")
-    if not expected:
-        return value
-    low, high = expected
-    return round(value-min(high, max(low, value)), 6)
+    if motion_rules.rule() < 6:
+        if not expected:
+            return value
+        low, high = expected
+        return round(value-min(high, max(low, value)), 6)
+    if "value" not in row:
+        # A qualitative problem can still last longer after an edit.
+        return row["frames"][1]-row["frames"][0]
+    measured = row.get("_", {}).get("measured", value)
+    if round(measured, 3) != value:
+        measured = value  # A caller supplied a different measurement.
+    # Clearance already selects the overlaps to report. Count their full depth.
+    if row["kind"] in ("clipping", "hand_through"):
+        return measured or 1e-6
+    low, high = expected or (0, 0)
+    delta = measured-min(high, max(low, measured))
+    if delta:
+        return round(delta, 6) or delta
+    if low < measured < high and row["kind"].startswith("joint_"):
+        return 0.  # An angle strictly within the limits is not a joint finding.
+    # A scaled warning can fall inside the reference range. Order these below
+    # one unit of trial precision so crossing the limit never looks better.
+    if low == 0 and high > 0 and measured > 0:
+        return 1e-6*measured/high
+    return -1e-6 if measured == low < high else 1e-6
 
 
 def amount(row):
@@ -131,7 +153,11 @@ def remaining(row, old, new):
     for current in new:
         if not _same_subject(row, current):
             continue
-        if not same(row, current) and any(same(current, prior) and _no_worse(current, prior) for prior in old):
+        # An overlap alone can hide a target that has moved into its neighbour.
+        a, b = current["frames"]
+        if not same(row, current) and any(same(current, prior) and _no_worse(current, prior)
+                                         and (motion_rules.rule() < 6 or prior["frames"][0] <= a and b <= prior["frames"][1])
+                                         for prior in old):
             continue
         worst = max(worst, amount(current))
     return worst
@@ -179,7 +205,7 @@ def check(args, report, found, base, frames, sk, seconds, *, loaded=None, calm=F
     try:
         for row, shown in zip(judge.worst(found), report["interaction"]["worst"][:3]):
             initial = amount(row)
-            if not initial:
+            if not initial or motion_rules.rule() >= 6 and "unit" not in row:
                 continue
             for trial, words in changes(args, row):
                 if monotonic() >= deadline:

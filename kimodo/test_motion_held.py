@@ -118,6 +118,45 @@ class Held(unittest.TestCase):
         stage.objects[0]["held"].append(dict(joint="left-hand", startFrame=20, endFrame=30))
         self.assertFalse(self.rows(stage, "released_in_air"))
 
+    def test_release_tracks_the_shelf(self):
+        stage = self.take(20)
+        stage.moving["thing"][1][20:, 1] = 1.
+        shift = np.zeros((30, 3))
+        stage.moving["drawer"] = (np.tile(np.eye(3), (30, 1, 1)), shift)
+        stage.homes["drawer"] = np.zeros(3)
+        stage.obstacles[1]["object"] = "drawer"
+        stage.placed = type(stage.placed)(stage.obstacles, stage.moving, stage.homes)
+        shift[:19, 0] = 1.
+        judge.KNOWN.clear()
+        with patch.object(judge, "_surface_gap", wraps=judge._surface_gap) as gap:
+            self.assertFalse(self.rows(stage, "released_in_air"))
+            self.assertEqual(gap.call_count, 1)
+        for away, expected in (([(24, 30)], [[24, 30]]), ([(20, 24)], [[20, 24]]),
+                               ([(20, 23), (25, 30)], [[20, 23], [25, 30]]), ([(20, 22), (29, 30)], [])):
+            with self.subTest(away=away):
+                shift[20:] = 0.
+                for a, b in away:
+                    shift[a:b, 0] = 1.
+                rows = self.rows(stage, "released_in_air")
+                self.assertEqual(sorted(row["frames"] for row in rows), expected)
+                for row in rows:
+                    self.assertEqual((row["frame"], row["value"]), (row["frames"][0], .9))
+        self.assertFalse(self.rows(self.take(28), "released_in_air"))
+
+    def test_release_still_before_a_drop(self):
+        stage = self.take(20)
+        stage.moving["thing"][1][24:, 1] = np.linspace(1.1, 1., 6)
+        row, = self.rows(stage, "released_in_air")
+        self.assertEqual(row["frames"], [20, 24])
+
+    def test_release_hook_support_after_release(self):
+        stage = self.take(20)
+        stage.objects[0]["held"][0]["hangs"] = True
+        stage.obstacles[0].update(boxMax=[.1, -.05, .1])
+        stage.obstacles.append(dict(name="hook", boxMin=[-.02, 1.2, .48], boxMax=[.02, 1.25, .52]))
+        stage.placed = type(stage.placed)(stage.obstacles, stage.moving, stage.homes)
+        self.assertEqual(judge._surface_gap(stage, stage.objects[0], [stage.placed.solids[0]], 24, .01), (0., "hook"))
+
     def test_another_performer_takes_the_object(self):
         stage = self.take(20)
         first = dict(stage.objects[0]["held"][0], joint="a.right-hand")
