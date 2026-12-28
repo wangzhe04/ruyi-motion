@@ -687,6 +687,17 @@ def _swung(swings, side, rows, count):
     return track
 
 
+def _next_hand_target(poses, after, key):
+    """The next placement this hand can prepare for without a release or a stop in between."""
+    for row in poses[after+1:]:
+        hand = row.get(key, {})
+        if "position" in hand:
+            return row
+        if hand.get("relax") or "pose" in row or row.get("ease") == "hold":
+            break
+    return None
+
+
 def _hangs(poses, start, end, side):
     """A hand swings along unless it has something to do."""
     key, hangs = side+"Hand", True
@@ -695,28 +706,37 @@ def _hangs(poses, start, end, side):
             hangs = "position" not in row[key]
         elif "pose" in row:
             hangs = True
-    # A hand that is at rest where the walk ends swings until then.
-    last = {"relax": True} if set(poses[end].get(key, {})) <= {"relax", "fingers"} and poses[end].get(key, {}).get("relax") else poses[end].get(key)
-    return hangs and not any(key in row for row in poses[start+1:end]) and last in (None, {"relax": True})
+    last = poses[end].get(key, {})
+    if rules.rule() < 6:
+        rest = key not in poses[end] or (last.get("relax", False) and set(last) <= {"relax", "fingers"})
+        return hangs and rest and not any(key in row for row in poses[start+1:end])
+    if not hangs or "position" in last:
+        return False
+
+    # motion_speech.among replaces just the swings near an isolated gesture.
+    # Keep a placement on a waypoint or one that leads to another target.
+    for i in range(start+1, end):
+        row = poses[i]
+        hand = row.get(key, {})
+        if hand.get("relax"):
+            return False
+        if "position" in hand and ("pelvis" in row or _next_hand_target(poses, i, key)):
+            return False
+    return True
 
 
 def _swing_until(scene, poses, end, side, swings, lean):
     """Keep the last swing that leaves time to reach the next hand target."""
     from motion_keys_solve import FPS, REACH_FRAMES, SIDES as limbs, reach_frames
     finish, key = poses[end]["frame"], side+"Hand"
-    if rules.rule() < 6 or key in poses[end] or "pose" in poses[end] or poses[end].get("ease") == "hold":
+    if rules.rule() < 6 or poses[end].get(key, {}).get("relax") or "pose" in poses[end] or poses[end].get("ease") == "hold":
         return finish
-    for row in poses[end+1:]:
-        hand = row.get(key, {})
-        if "position" in hand:
-            break
-        if hand.get("relax") or "pose" in row or row.get("ease") == "hold":
-            return finish
-    else:
+    row = _next_hand_target(poses, end, key)
+    if row is None:
         return finish
 
     # A contact starts at its first frame even if the pose that places the hand comes later.
-    frame = row["frame"]
+    frame, hand = row["frame"], row[key]
     contact = next((c for c in scene.windows(side+"-hand") if c["startFrame"] <= frame < c["endFrame"]), None)
     at = contact["startFrame"] if contact else frame
     if at-finish >= REACH_FRAMES[1]:
@@ -1103,7 +1123,12 @@ def expand(args, scene=None, gestures=()):
                 if frame <= until:
                     put(frame, **{hand+"Hand": dict(space="pelvis", position=point, swings=True)})
             if until == final_frame:
-                put(final_frame, **{hand+"Hand": dict(poses[end].get(hand+"Hand", {}), relax=True)})
+                key = hand+"Hand"
+                if rules.rule() >= 6:
+                    # Keep any written fingers and let the next walk see this release.
+                    poses[end][key] = dict(poses[end].get(key, {}), relax=True)
+                else:
+                    put(final_frame, **{key: dict(poses[end].get(key, {}), relax=True)})
             else:
                 reaching.append(hand)
         if twists and path.along > .5:

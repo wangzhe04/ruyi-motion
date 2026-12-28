@@ -83,6 +83,37 @@ class PreparationTests(unittest.TestCase):
         self.assertLess(np.linalg.norm(hand[63]-goal), .001)
         self.assertLess(np.linalg.norm(np.diff(hand, axis=0), axis=1).max()*solver.FPS, rules.FINDINGS["hand_flies"].warning)
 
+    def test_the_arm_swings_again_after_one_hand_target_on_the_way(self):
+        goal = [-.25, 1.3, 1.1]
+        # Halfway between landings, near a landing and on the landing itself.
+        for at, extra in ((27, dict(layers=dict(alive=.6))), (30, {}), (36, {})):
+            with self.subTest(at=at):
+                poses = [pose(0, move="walk"), dict(frame=at, rightHand=dict(position=goal)), pose(90, z=2.6)]
+                with rules.by(5):
+                    old = solve(poses, **extra)[0]
+                tracks, report, step, _ = solve(poses, **extra)
+                hand = solver.points(tracks, solver.skeleton(77), "right-hand")
+                np.testing.assert_allclose(hand[at], goal, atol=.0001)
+                self.assertTrue(report["passed"], report["reach"])
+                self.assertFalse(report["reach"])
+                self.assertTrue(step["poses"][-1]["rightHand"]["relax"])
+                np.testing.assert_array_equal(hand, solver.points(old, solver.skeleton(77), "right-hand"))
+
+    def test_fingers_alone_leave_the_walking_arm_free(self):
+        poses = [pose(0, move="walk"), dict(frame=30, rightHand=dict(fingers="grip")), pose(60, z=1.6)]
+        with rules.by(5):
+            old = solve(poses)[0]
+        tracks, report, step, _ = solve(poses)
+        self.assertEqual([p["frame"] for p in step["poses"] if "rightHand" in p], [16, 30, 45, 60])
+        self.assertTrue(report["passed"], report["warnings"])
+        np.testing.assert_array_equal(tracks["local_rot_mats"], old["local_rot_mats"])
+
+    def test_fingers_at_the_stop_allow_the_arm_to_come_down(self):
+        poses = [pose(0, move="walk"), pose(60, z=1.6, rightHand=dict(fingers="open"))]
+        stepped, _, _ = keys.walked(dict(poses=poses), None, 61)
+        self.assertTrue(any(p.get("rightHand", {}).get("swings") for p in stepped["poses"]))
+        self.assertEqual(stepped["poses"][-1]["rightHand"], dict(fingers="open", relax=True))
+
     def test_a_hand_prepared_on_a_footfall_stays_placed_at_the_stop(self):
         ready = dict(space="pelvis", position=[-.22, .19, .28])
         poses = [pose(0, move="walk"), dict(frame=45, name="ready", rightHand=ready), pose(60, z=1.6),
