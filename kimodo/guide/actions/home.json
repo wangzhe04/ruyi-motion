@@ -3847,7 +3847,7 @@
     },
     {
      "frame": 36,
-     "name": "走到椅子前约 30 厘米停下，左脚在前",
+     "name": "走到椅子前约 30 厘米停下，左脚在前，脚尖先向左打开",
      "support": [
       "left-foot@ground",
       "right-foot@ground"
