@@ -473,101 +473,129 @@ class PlanTest(unittest.TestCase):
         hit = plan([pose(0, "guard", GROUND), pose(20, "punch", GROUND, role="peak")], types=["burst"])
         self.assertEqual(hit["read"][0], "burst")
 
-    def test_read_uses_the_action_and_the_actual_scene(self):
+    def test_read_uses_the_scene_before_action_words(self):
         still = [pose(0, "a", GROUND), pose(30, "b", GROUND)]
         for topic, request in (
-                ("terrain-sense", dict(action="下楼")), ("terrain-sense", dict(action="step off a ledge")),
                 ("terrain-sense", dict(poses=[still[0], pose(30, "b", ["right-foot@step2"])])),
                 ("terrain-sense", dict(poses=[dict(still[0], pelvis=[0, 1, 0]), dict(still[1], pelvis=[0, 1.7, 0])])),
-                ("load-sense", dict(action="端着托盘穿过窄厨房")), ("load-sense", dict(action="carry a heavy crate")),
                 ("load-sense", dict(objects=[dict(name="prop", held=[dict(joint="left-hand")])])),
-                ("social-sense", dict(types=["multi"])), ("social-sense", dict(action="和对方握手")),
-                ("impact-sense", dict(poses=[still[0], dict(still[1], hit={})])),
-                ("impact-sense", dict(action="take a blow")), ("impact-sense", dict(action="挥拳")),
-                ("home-sense", dict(action="坐上吧台高脚凳")), ("home-sense", dict(objects=[dict(name="chair")])),
-                ("vehicle", dict(action="get off a bus"))):
+                ("social-sense", dict(types=["multi"])), ("impact-sense", dict(poses=[still[0], dict(still[1], hit={})])),
+                ("home-sense", dict(objects=[dict(name="chair")])), ("props", dict(contacts=[dict(object="drawer")])),
+                ("vehicle", dict(kits=[dict(preset="pickup")]))):
             with self.subTest(request):
-                read = motion_plan.plan(dict(poses=still) | request)["read"]
+                read = motion_plan.plan(dict(poses=still, action="dance and talk") | request)["read"]
                 self.assertEqual(len(set(read)), 3)
                 self.assertIn(topic, read)
 
-    def test_opposite_actions_in_both_languages(self):
-        for enter, leave, first, second in (
-                (("get in the car", "进车"), ("get out of the car", "从车里出来"), "enter-driver-seat-car", "exit-driver-seat-car"),
-                (("climb up the ladder", "爬上梯子"), ("climb down the ladder", "从梯子上下来"), "ladder-climb-up", "ladder-climb-down"),
-                (("get on the bike", "跨上自行车"), ("get off the bike", "从自行车上下来"), "get-on-bicycle", None),
-                (("push the door open", "推开门"), ("close the door", "关上门"), "push-door-enter-light", None),
-                (("open a low drawer", "开矮抽屉"), ("close the drawer", "关上抽屉"), "open-low-drawer", None),
-                (("pick up the box", "拿起箱子"), ("put the box down", "把箱子放下"), "lift-light-box", "put-box-down-floor"),
-                (("get into bed", "上床"), ("get out of bed", "下床"), "lie-down-on-bed", "get-up-from-bed")):
-            for questions, want, opposite in ((enter, first, second), (leave, second, first)):
-                for action in questions:
-                    with self.subTest(action):
-                        rows = motion_plan.guide(dict(actions=[action]))["recipes"]
-                        ids = [row["id"] for row in rows]
-                        self.assertEqual(ids[:1], [want] if want else [])
-                        self.assertNotIn(opposite, ids)
-        for action in ("下楼", "walk downstairs", "上楼", "walk upstairs"):
-            answer = motion_plan.guide(dict(actions=[action]))
-            self.assertEqual(answer["recipes"][0]["id"], "stairs-up-and-down")
-            self.assertEqual(answer["advice"][0]["id"], "look-before-drop" if action in ("下楼", "walk downstairs") else "pelvis-from-standing-foot")
-        self.assertEqual(motion_recipes.find("open the door", 1)[0]["id"], "pull-door-through-and-close")
-
-    def test_vehicle_examples_from_actions(self):
-        for entering in (False, True):
-            questions = [("get on the " if entering else "get off the ")+word
-                         for word in ("truck", "lorry", "van", "pickup", "bus")]
-            questions += [("上" if entering else "下")+word for word in ("卡车", "货车", "皮卡", "面包车", "工程车")]
-            if not entering:
-                questions += ["从卡车上下来，关上车门", "从卡车驾驶室下来", "He gets out of the truck and closes the door",
-                              "从货车上下来关上车门", "get off the bus in the rain"]
-            for action in questions:
-                with self.subTest(action):
-                    answer = motion_plan.guide(dict(actions=[action]))
-                    self.assertEqual([r["id"] for r in answer["recipes"]], ["enter-driver-seat-car" if entering else "exit-driver-seat-car"])
-                    example = answer["recipes"][0]["example"]
-                    self.assertEqual(example, "enter-high-car-climb-in" if entering else "exit-high-car-climb-down")
-                    self.assertIn("request", motion_plan.guide(dict(example=example))["example"])
-                    self.assertLessEqual(len(answer["advice"]), 2)
-                    self.assertEqual(answer["advice"][0]["id"], "high-cab-like-a-ladder")
-        for action, example in (("get into a sports car", "enter-low-car-sit-first"), ("从跑车出来", "exit-low-car-both-feet"),
-                                ("enter a car in a tight gap", "enter-tight-gap"), ("上下卡车", "car-full-cycle-high"),
-                                ("get in and out of the car", "car-full-cycle"), ("上下跑车", "car-full-cycle-low")):
-            self.assertEqual(motion_recipes.find(action)[0]["example"], example)
-        for row in motion_recipes.recipes():
-            self.assertEqual(motion_plan.guide(dict(actions=[row["id"]]))["recipes"], [row])
-
-    def test_examples_can_be_found_by_action_even_without_a_recipe(self):
-        for name in motion_recipes.examples():
-            for action in (name.replace("-", " "), motion_recipes.example(name)["title"]):
+    def test_sentences_leave_every_choice_to_the_caller(self):
+        actions = """从卡车上下来，然后关上车门
+端着一托盘咖啡从厨房走到客厅放下
+从浴缸里站起来跨出去
+坐到高脚凳上
+下班回家，在门口脱鞋
+抱着熟睡的孩子，用钥匙开门
+在公交车上站着抓扶手，车突然刹车
+走下人行道过马路，先左右看看
+踢足球射门
+投篮以后落地
+从马背上下来
+蹲下摸一只狗
+两个人一起抬沙发上楼梯
+老人拄拐杖从椅子上慢慢站起来
+小孩开心得蹦蹦跳跳
+看到蜘蛛吓得往后退
+放下手机，回到刚才瘦腿交叉靠墙的姿势
+坐在长椅上无聊地等车
+雨中撑伞，跳过一个水坑
+在冰面上小心地走
+get out of the back seat of a taxi with a suitcase
+climb down from a tall tractor cab
+mop the floor
+take a heavy bag of groceries out of the car trunk
+step onto a moving escalator
+walk a dog that suddenly pulls on the leash
+serve in tennis
+get into a kayak from a dock
+a mother lifts a baby out of a crib
+an old man slowly picks up a fallen newspaper
+a child reaches for a jar on a high shelf
+two friends high five
+cheer and jump when the team scores
+freeze in fear hearing footsteps behind
+after shooting return to the guard stance
+sit still and wait in a hospital corridor
+carry a tray down narrow stairs
+climb out of a swimming pool
+put a sleeping child into a car seat
+open an umbrella while walking out of a door""".splitlines()
+        self.assertEqual(len(actions), 40)
+        actions += ["下车后走进大楼", "climb down the ladder on the wall", "sit down on a chair beside the bed",
+                    "pick up a coin from a box", "pull the door open, step out and close it", "推开玻璃门", "爬下卡车的梯子",
+                    "close a drawer", "get into a supercar", "get in and out of the car", "一个人走到餐椅前坐下", "把箱子搬到齐胸高的架子上"]
+        examples = motion_recipes.examples()
+        self.assertEqual((len(motion_recipes.recipes()), len(examples)), (94, 26))
+        rows = motion_recipes.recipes() + [motion_recipes.example(n) for n in examples]
+        poses = [pose(i, str(i), GROUND) for i in (0, 42, 90, 119)]
+        for action in actions:
+            with self.subTest(action):
                 answer = motion_plan.guide(dict(actions=[action]))
-                self.assertIn(name, [*answer.get("examples", ()), *(r.get("example") for r in answer["recipes"])], action)
-        answer = motion_plan.guide(dict(actions=["turn with a cape", "跨进浴缸"]))
-        self.assertIn("turn-with-cape", answer["examples"])
-        self.assertIn("stairs-and-obstacles", [row["id"] for row in answer["advice"]])
+                self.assertEqual(answer["recipes"], [])
+                self.assertNotIn("examples", answer)
+                self.assertEqual([e["id"] for e in answer["advice"]], ["end-first"])
+                self.assertLess(len(json.dumps(answer, ensure_ascii=False)), 4900)
+                self.assertLess(list(answer).index("available"), list(answer).index("recipes"))
+                items = [i.split(" ", 1) for line in answer["available"] for i in line.split("：", 1)[1].split(" · ")]
+                self.assertCountEqual([name for name, title in items], {r["id"] for r in rows})
+                self.assertCountEqual([name for name, title in items if title.endswith("*")], examples)
+                titles = dict(items)
+                for row in rows:
+                    self.assertIn(row["title"], titles[row["id"]])
+                report = motion_plan.plan(dict(poses=poses, frames=120, action=action))
+                self.assertEqual(report["recipes"], [])
+                self.assertIn("no recipe chosen", report["recipeHint"])
+                self.assertIn("motion_guide", report["recipeHint"])
+                self.assertNotIn("short_time", kinds(report))
 
-    def test_missing_actions_have_short_relevant_guide_entries(self):
-        for questions, entry in ((("step into a bathtub", "跨进浴缸"), "last-part-clears"),
-                                 (("sit on a bar stool", "坐上吧台高脚凳"), "back-to-seat"),
-                                 (("carry a tray through a narrow kitchen", "端着托盘穿过窄厨房"), "held-follows-hand"),
-                                 (("get on the horse", "跨上马背"), "near-leg-first"),
-                                 (("get off the horse", "下马"), "hands-leave-last")):
-            for action in questions:
-                with self.subTest(action):
-                    answer = plugin.call("motion_guide", dict(actions=[action]))
-                    self.assertEqual(answer["recipes"], [])
-                    rows = answer["advice"]
-                    self.assertEqual(len({(r["topic"], r["id"]) for r in rows}), 4)
-                    self.assertIn(entry, [r["id"] for r in rows])
-                    self.assertEqual((rows[-1]["topic"], rows[-1]["id"]), ("common-sense", "end-first"))
-                    for row in rows:
-                        self.assertEqual(set(row), {"topic", "id", "do"})
-                        page = motion_plan.guide(dict(topics=[row["topic"]]))["topics"][0]
-                        self.assertIn((row["id"], row["do"]), [(e["id"], e["do"]) for e in page["entries"]])
-        empty_answer_chars = 3411  # Recipe index and instructions with no matches.
-        for action in ("跨进浴缸", "step into a bathtub", "坐上吧台高脚凳", "端着托盘穿过窄厨房", "上楼", "下楼", "下卡车"):
-            answer = motion_plan.guide(dict(actions=[action]))
-            self.assertLessEqual(len(json.dumps(answer, ensure_ascii=False)), empty_answer_chars+1500, action)
+    def test_explicit_choices_and_cycle_duration(self):
+        for row in motion_recipes.recipes():
+            for label in (row["id"], row["title"], *row["aliases"]):
+                self.assertEqual(motion_plan.guide(dict(actions=[label]))["recipes"], [row], label)
+        for name in motion_recipes.examples():
+            whole = motion_recipes.example(name)
+            self.assertEqual(motion_plan.guide(dict(example=name))["example"], whole)
+            for label in (name, whole["title"]):
+                answer = motion_plan.guide(dict(actions=[label]))
+                self.assertNotIn("available", answer)
+                if answer["recipes"]:
+                    self.assertEqual(answer["recipes"][0]["example"], name)
+                else:
+                    self.assertEqual(answer["examples"], {name: whole})
+        mixed = motion_plan.guide(dict(actions=["get in and out of the car", "enter-driver-seat-car"]))
+        self.assertIn("car-full-cycle ", " ".join(mixed["available"]))
+        self.assertEqual([r["id"] for r in mixed["recipes"]], ["enter-driver-seat-car"])
+        self.assertLess(len(json.dumps(mixed, ensure_ascii=False)), 9205)
+        entry = motion_recipes.example("enter-driver-seat-car")
+        both = motion_plan.guide(dict(actions=[entry["title"], entry["id"]]))
+        self.assertEqual(both["examples"][entry["id"]], entry)
+        self.assertEqual(both["recipes"], mixed["recipes"])
+        exits = ["exit-high-car-climb-down", "exit-low-car-both-feet"]
+        self.assertEqual(list(motion_plan.guide(dict(actions=exits))["examples"]), exits)
+        poses = [pose(i, str(i), GROUND) for i in (0, 42, 90, 119)]
+        for action in ("car-full-cycle", motion_recipes.example("car-full-cycle")["title"]):
+            report = plan(poses, frames=120, action=action)
+            self.assertEqual(report["recipes"][0]["frames"], 462)
+            self.assertEqual(kinds(report), ["short_time"])
+            self.assertIn(report["recipes"][0]["title"], report["gaps"][0]["why"])
+            self.assertNotIn("short_time", kinds(plan(poses, frames=278, action=action)))
+
+    def test_short_advice_uses_facts_only(self):
+        facts = dict(kits=[dict(preset="drawer")], contacts=[dict(object="drawer")], frames=90, support=GROUND)
+        for action in ("close a drawer", "push the door open"):
+            answer = plugin.call("motion_guide", dict(actions=[action], **facts))
+            self.assertLess(len(json.dumps(answer, ensure_ascii=False)), 4900)
+            self.assertEqual([e["id"] for e in answer["advice"]], ["end-first", "material-feedback", "pin-then-move-body"])
+            self.assertIn("抽屉沿轨道", answer["advice"][1]["do"])
+            self.assertIn("0.30", " ".join(answer["available"]))
 
     def test_hands_and_feet_cannot_stay_behind(self):
         def rung(i, hand):
@@ -582,23 +610,14 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(kinds(walk), [])
 
     def test_recipe_gives_time_and_poses(self):
-        for text, want in (("一个人走到餐椅前坐下", "sit-down-on-chair"), ("把箱子搬到齐胸高的架子上", "lift-heavy-box-to-shelf"),
-                           ("sit down on a chair", "sit-down-on-chair"), ("handshake", "handshake")):
-            self.assertEqual(motion_recipes.find(text)[0]["id"], want)
-        self.assertEqual(motion_recipes.find("完全无关的内容"), [])
         row = plugin.call("motion_guide", dict(actions=["坐到椅子上"]))
         self.assertEqual(row["recipes"][0]["id"], "sit-down-on-chair")
-        # The caller is a language model: it can choose better from the whole index than a word match can.
-        self.assertEqual(len(row["available"]), len(motion_recipes.recipes()))
-        self.assertLess(len(str(row).encode()), 20000)
-        self.assertNotIn("available", plugin.call("motion_guide", dict(actions=["handshake"])))
-        missing = plugin.call("motion_guide", dict(actions=["量子纠缠"]))
-        self.assertEqual(missing["recipes"], [])
-        self.assertTrue(missing["available"])
+        self.assertNotIn("available", row)
         quick = [dict(p, frame=round(p["frame"]*.4)) for p in row["recipes"][0]["poses"]]
-        report = plan(quick, frames=quick[-1]["frame"]+1, action="坐到椅子上")
-        self.assertIn("short_time", kinds(report))
-        self.assertEqual(report["recipes"][0]["id"], "sit-down-on-chair")
+        for action in ("坐到椅子上", "sit-down-on-chair", row["recipes"][0]["title"]):
+            report = plan(quick, frames=quick[-1]["frame"]+1, action=action)
+            self.assertIn("short_time", kinds(report))
+            self.assertEqual(report["recipes"][0]["id"], "sit-down-on-chair")
 
     def test_checked_plan_goes_straight_into_key_pose_authoring(self):
         import motion_keys

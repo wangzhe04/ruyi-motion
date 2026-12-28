@@ -466,7 +466,7 @@ if rlink.planner():
     tool("motion_plan", "Check a draft for missing poses and timing issues. Give frame, name, support and pelvis for each pose, including intermediate poses. "
          "Get examples from motion_guide. Only motion_keyframe checks the full request. Read-only.",
          motion_plan.SCHEMA, ["poses"])
-    tool("motion_guide", "Ready key poses for an action (actions), whole requests to adapt (example), and the full contract of a tool (contract). Read-only. "
+    tool("motion_guide", "Use actions for the index or named poses, example for a whole request, contract for the full tool schema. Read-only. "
          "For tool selection and examples ask topics=['engine']; for FBX, Blender, "
          "BVH, glTF or UE inputs ['assets']; for review, HyperLink and project handoff ['delivery']. "
          "topics: short craft knowledge, what to key, starting values, how to check, what to "
