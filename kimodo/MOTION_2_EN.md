@@ -805,13 +805,15 @@ Coordinates are in meters, Y is up, the character faces +Z, and +X is the charac
 - `offsets` makes the torso, head, or arms arrive 1 to 4 frames late. `layers.breath` adds breathing, and `layers.settle` adds a small amount of residual momentum where motion stops. Neither moves hands or feet that are already fixed.
 - Wrist: in `leftHand` and `rightHand`, write `wristDegrees`; positive bends the hand toward the palm (when the palm faces down, the hand hangs down), negative bends it toward the back of the hand (like a "stop" gesture); positive `wristSideDegrees` bends toward the thumb, negative toward the pinky. The palm still lands at `position`; the forearm makes room. An omitted angle keeps the clip’s bend. A new pose starts with a straight wrist.
 - Fingers: `fingers` writes one name (`relaxed`, `open`, `grip`, `point`) or writes bends per finger, such as `{"thumb":0.3,"index":0,"middle":1,"ring":1,"pinky":0.8,"spread":0.5}`. 0 is straight, 1 is a tight fist (80 degrees at the base, 100 at the middle joint, 50 at the tip), and the minimum -0.3 bends toward the back of the hand. One finger can also be written as three numbers, in order base, middle joint, tip, such as a hooked hand `[0,1,1]`. Fingers not written take the `shape` pose, default `relaxed`. `spread` opens the fingers from 0 to 1; bent fingers spread less. Thumb 0 points outward, negative farther outward, and 1 lies across the outside of the fist. For a fist, write 1 for all five fingers; for pinching, write 0.6 for both `thumb` and `index`, and the two fingertips meet. The four names give bit-for-bit the same results as before, and the thumb still stays relaxed; to wrap the thumb around a handle, write `{"shape":"grip","thumb":0.8}`.
-- `base` modifies an existing motion. Frames and body parts not written remain bit-for-bit unchanged; `blendFrames` controls the transition on both sides. When fewer than `blendFrames` frames remain to the start or end of the clip, the modification holds all the way to that end and does not snap back in the last few frames. When the original motion follows the clip, leave enough frames for the transition.
+- `base` edits a clip. `blendFrames` sets the transition length on each side. If there is too little room for a transition, the edit holds to that end. Frames outside the edit and its transitions stay unchanged.
 - **Editing a clip with `base`**
   - `spine`, `head`, `wristDegrees` and `wristSideDegrees` set the final angles by default (`base.degrees` is `written`). If the clip leans 40°, writing `"spine":{"leanDegrees":50}` gives 50°. The side bend and twist stay as recorded.
   - Set `"degrees":"added"` in `base` to bend farther. Pelvis angles always set the final orientation. Shoulder angles add to the motion.
   - With just a position, a hand or foot uses the clip’s elbow or knee turn. Write `"swivelDegrees":0` for a neutral turn. A foot keeps its heading relative to the pelvis and defaults to flat.
   - Put all foot placements in one request. Between different placements the foot follows the clip’s step when possible. The engine draws a step if it finds none or the pose differs by more than 10 cm in height or 60° in rotation. Repeat a position to keep the foot there. Use separate `contacts` windows to let it move between holds.
   - To return a hand to the clip between two targets, add a pose with `"leftHand":{"relax":true}` or the equivalent for the right hand.
+  - If a hand or foot misses by more than 2 cm, the engine can try moving the pelvis and bending the legs. Set the pelvis or spine in that pose to keep control of the trunk. A target in chest or pelvis space moves with the body.
+  - `result.keys.along` shows the largest reach tried. `others` lists separate attempts in the same solve. Check `kept`, `beforeMetres` and `afterMetres`. If the trial fails, the first solve stands and `blockedBy` says why.
   - If a target is out of reach, check `result.keys.warnings` and `reach[].atSeconds`. Where available, `reach[].write` and `contacts[].write` suggest changes. Try one, solve again and check the result.
   - A sustained ankle twist over 50° can trigger a `yawDegrees` suggestion. `ankle_wrung_in_clip` flags an existing twist and does not fail the edit.
   - Saved jobs keep their angle settings. A fresh request uses the defaults above. In `motion_scene` set `performers.<name>.degrees` for a performer with `source` and `poses`.
@@ -1394,6 +1396,8 @@ Codes that are put together by a rule:
 | Code | Meaning | Data |
 |---|---|---|
 | `out_of_reach_note` | a place is out of a limb's reach | `value` (m), `part` |
+| `pelvis_followed` | the pelvis moved to reduce a miss | `value` (m), `part`, `after`, `before` |
+| `pelvis_held` | the pelvis kept its path after a trial | – |
 | `too_close_to_fold` | a place is too close: elbow or knee cannot fold further | `value` (m), `part` |
 | `position_missed` | a hand or foot misses its position | `value` (m), `part` |
 | `wrist_off` | a wrist is not at the asked angle (`value`: where it is, `asked`: what was asked for) | `value` (degrees), `part`, `asked` |

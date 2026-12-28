@@ -79,6 +79,9 @@ def S(text, code, value=None, unit=None, **more):
 SAMPLES = [
     # Reach, hands and feet
     S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis or the target.", "out_of_reach_note", .2, "m", part="left-hand"),
+    S("The pelvis moved 0.062 m in frames 13 to 47. The left hand miss fell from 0.052 to 0.002 m.",
+      "pelvis_followed", .062, "m", part="left-hand", before=.052, after=.002),
+    S("The pelvis stayed on its track because the feet could slide. Try a step or another clip.", "pelvis_held"),
     S("rightFoot is 0.20 m out of reach at frame 5 (frames 2 to 8). The poses 2 to 8 list right-foot in support at the same place, which holds it there. Leave it out of the pose where it lifts, or move the pelvis.",
       "out_of_reach_note", .2, "m", part="right-foot"),
     S("leftHand is too close to the shoulder by 0.06 m: the elbow cannot fold further, so it stops 0.21 m from it at frame 5 (frames 2 to 8). It holds 'cup' and stays at its last place while the body goes on. "
