@@ -21,7 +21,7 @@ NOT_SAID = dict(
     motion_glb="writes the notes of the file, which are no warnings", motion_take="writes the notes of view.json", motion_view="writes the notes of view.json", motion_craft="its notes have a kind",
     motion_interaction="its findings have a kind", motion_follow="its places have a kind", motion_follow_room="its camera warnings become look rows with a kind",
     motion_biomechanics="its rows have a metric", motion_fit="says what a kit does instead, a row of its own", motion_fit_solve="hands on the warnings of its takes", motion_hyperlink="hands on what motion_keys says",
-    motion_follow_solve="reads the notes of the request")
+    motion_audition="prefixes warnings from compose and motion_quality with the candidate number", motion_follow_solve="reads the notes of the request")
 # Texts in functions of SAID_IN that are no warning: pieces of a sentence, and what a tool or a picture says. Beginnings, and each has to be needed.
 PIECES = """Life added to what the take|Words that this take is speaking|the body does not walk through|the body is pushed with|the guards could not measure|Look at the source clips and at the joins|This clip does not travel. Its root stays|Read asset.json for|Check rig.ready and|Check the range of the source
     Move \0 at least \0 m towards|Move the \0Hand of|Set the feet of|Give them more room:|Look at it: kimodo_review| jobs/\0/view.json is there|\0 is missing. Write the key poses|Unknown field \0. Contacts|to carry on the same way round
@@ -276,7 +276,9 @@ SAMPLES = [
       "window. Then only the attitude at the take-off and at the landing count, and the poses between say how the body folds.", "flight_turn_uneven", 4, "times", turned=360.),
     S("pelvis.pitchDegrees goes from 350 to 10 in the flight 30 to 60. That is read as 20 degrees the short way, like 350 to 10. For a flip write \"turn\": \"free\" in this ballistic window, or a pose half way with pitchDegrees 180.",
       "flight_turn_short_way"),
-    S("The character teleports: its root moves 1.20 m in one frame, in frames 3 to 4. No person moves like that, so do not use this clip as it is. Look at the source clips and at the joins there.", "teleport", 1.2, "m"),
+    S("The character teleports: its root moves 1.20 m in one frame, in frames 3 to 4. Review this jump before using the clip. Look at the source clips and at the joins there.", "teleport", 1.2, "m"),
+    S("Root speed reaches 13.50 m/s in frames 3 to 4. Check travel and sourceFps.", "root_speed_high", 13.5, "m/s"),
+    S("9601 frames exceed the analysis limit of 9600. Supply a shorter motion.", "analysis_frame_limit", 9601, "frames", limit=9600),
     # Joins, loops and clips
     S("At the join at frame 55 LeftForeArm turns 61 degrees in one frame, at frame 57. That shows as a jump. Use a longer blendFrames, or join where the two clips have a similar pose.", "join_turn", 61, "degrees", part="left-forearm"),
     S("At the join at frame 55 left_hip_yaw_skel turns 61 degrees in one frame, at frame 57. That shows as a jump. Use a longer blendFrames, or join where the two clips have a similar pose.", "join_turn", 61, "degrees", part="left-hip"),
@@ -440,7 +442,7 @@ class Sentences(unittest.TestCase):
         parts = {value for _, wanted in SAMPLES for value in (wanted.get("part"), *(wanted.get("args", {}).get(key) for key in ("other", "hand"))) if value}
         self.assertGreater(len(parts), 15)
         self.assertEqual(parts-motion_said.PARTS, set())
-        self.assertEqual({code for code, pattern, _ in motion_said.RULES if "l" in pattern.groupindex}, {"flight_high"})
+        self.assertEqual({code for code, pattern, _ in motion_said.RULES if "l" in pattern.groupindex}, {"flight_high", "analysis_frame_limit"})
         for text, wanted in SAMPLES:
             if "limit" in wanted:
                 self.assertGreater(wanted["value"], wanted["limit"], text)

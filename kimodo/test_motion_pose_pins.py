@@ -277,7 +277,7 @@ class PinAudition(unittest.TestCase):
         self.master = self.publish("master", r, p)
         self.same = self.publish("same", r, p)
         shifted = p.copy()
-        shifted[8] += [.5, 0., 0.]
+        shifted[:, 0] += .5  # Miss the pin without introducing a root jump.
         self.bad = self.publish("offset", r, shifted)
         self.four = self.publish("four", *clip(joints=30)[1:])
         self.reference = self.publish("reference", *clip(speed=1., cycles=2.)[1:])
