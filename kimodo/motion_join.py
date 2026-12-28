@@ -160,11 +160,11 @@ def supported_drags(ground, rest, floor, things, fps=FPS, *, evidence=False):
         if not own or min(own) > SLIDE and not any(c <= b and a <= d for c, d in told):
             rows.append((a, b, min([way, *own]), ground, rest))
             continue
-        # The support carried the foot. What it slides on for after that is its own.
-        carried = np.any([on[a:b+1] for on, _ in things if on[a:b+1].mean() > .8], axis=0)
-        for lo, hi in _runs(~carried):
+        # The support carried the foot. What it slides on for after that is its own, unless it still goes along with the support.
+        carriers = [(on, track) for on, track in things if on[a:b+1].mean() > .8]
+        for lo, hi in _runs(~np.any([on[a:b+1] for on, _ in carriers], axis=0)):
             c, d = max(a, a+lo-1), a+hi-1
-            if hi-lo >= .1*fps and (left := excursion(ground[c:d+1])) > SLIDE:
+            if hi-lo >= .1*fps and (left := min(excursion(way[c:d+1]) for way in (ground, *(track for _, track in carriers)))) > SLIDE:
                 rows.append((c, d, left, ground, rest))
     return rows, stood
 
