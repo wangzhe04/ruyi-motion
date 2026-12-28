@@ -1729,6 +1729,7 @@ Codes that are put together by a rule:
 | `joint_neck_turn` | head turned from the chest |
 | `joint_neck_nod` | head bent back or nodded |
 | `joint_neck_tilt` | head tilted |
+| `joint_neck_bend` | excessive local bend at `Neck1`, `Neck2` or `Head` |
 | `joint_spine_bend` | back bent forward or back |
 | `joint_spine_side` | back bent to the side |
 | `joint_spine_turn` | chest turned from the pelvis |
