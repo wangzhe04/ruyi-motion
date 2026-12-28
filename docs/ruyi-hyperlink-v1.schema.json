@@ -501,6 +501,21 @@
           "level": { "enum": ["warning", "note"] },
           "text": { "type": "string", "minLength": 1, "maxLength": 300 },
           "fix": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "tried": {
+            "oneOf": [
+              { "const": false },
+              {
+                "type": "object",
+                "properties": {
+                  "from": { "type": "number", "minimum": 0 },
+                  "to": { "type": "number", "minimum": 0 },
+                  "unit": { "type": "string", "minLength": 1, "maxLength": 12 }
+                },
+                "required": ["from", "to", "unit"],
+                "additionalProperties": false
+              }
+            ]
+          },
           "of": { "type": "integer", "minimum": 0 },
           "source": { "type": "integer", "minimum": 0 },
           "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 },
@@ -517,7 +532,7 @@
           }
         },
         "required": ["code", "status", "text"],
-        "dependentRequired": { "at": ["frames"] },
+        "dependentRequired": { "at": ["frames"], "tried": ["fix"] },
         "dependentSchemas": {
           "frames": { "anyOf": [{ "required": ["of"] }, { "required": ["source"] }] },
           "level": { "properties": { "status": { "const": "measured" } } }
