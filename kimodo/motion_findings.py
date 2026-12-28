@@ -483,8 +483,8 @@ def issues(rows, left, who=None, count=None, part="issues"):
     def issue(one):
         name, value, limit, bound = one["metric"], number(one.get("value")), number(one.get("limit")), one.get("bound")
         unit, seen = unit_of(name, bound), number(one.get("observedValue"))
-        if name == "framesMax" and one.get("action") == "missing_evidence" and one.get("reason"):
-            return [row("analysis_frame_limit", "numbers", "unknown", one["reason"], value=seen, limit=limit,
+        if name == "framesMax" and one.get("action") == "missing_evidence" and one.get("message"):
+            return [row("analysis_frame_limit", "numbers", "unknown", one["message"], value=seen, limit=limit,
                         unit="frames", **who or {})]
         ends = re.fullmatch(r"(.+)(Min|Max)(Metres|Degrees)?", name)
         what = big(words(ends[1] if ends else name))
