@@ -60,6 +60,11 @@ class TrackTests(unittest.TestCase):
         self.assertTrue(alive.closed([start, bend, up, end]))
         self.assertFalse(alive.closed([start, bend, up, dict(frame=30, spine=dict(leanDegrees=5)), end]))
         self.assertFalse(alive.closed([start, dict(frame=10, rightHand=dict(relax=True)), end]))
+        # The place of the pelvis stays like an angle until it is written again, and need not be written again when nothing moved it.
+        self.assertTrue(alive.closed([start, bend, up, dict(frame=40, pelvis=dict(pitchDegrees=0))]))
+        still = dict(frame=0, pelvis=dict(pitchDegrees=0))
+        self.assertTrue(alive.closed([still, dict(frame=10, pelvis=dict(pitchDegrees=9)), dict(still, frame=20)]))
+        self.assertFalse(alive.closed([still, dict(frame=10, pelvis=dict(position=[0, 1.4, 0])), dict(still, frame=20)]))
 
 
 class LifeTests(test_motion_keys.KeyTests):

@@ -140,6 +140,23 @@ class Trials(unittest.TestCase):
             self.assertGreater(fixes.amount(small), 0)
             self.assertFalse(fixes._no_worse(large, small))
 
+    def test_frames_are_not_compared_with_metres(self):
+        off, loose = (judge.find("held_hand_off", "warning", frames, 2, "Fault.", "Fix.", part="bag", **more)
+                      for frames, more in (((0, 10), dict(value=2., expected=[0, .05])), ((2, 3), {})))
+        self.assertFalse(fixes._no_worse(loose, off))
+        self.assertFalse(fixes._no_worse(off, loose))
+        self.assertEqual(fixes.remaining(off, [off], [loose]), fixes.amount(off))
+        with motion_rules.by(5):
+            self.assertTrue(fixes._no_worse(loose, off))
+
+    def test_a_warning_that_moves_and_grows_is_worse(self):
+        self.scenario()
+        old, moved, less = (judge.find("held_tilt", "warning", frames, frames[0], "Fault.", "Fix.", part="bag", value=v)
+                            for frames, v in (((0, 10), 20.), ((30, 40), 40.), ((30, 40), 12.)))
+        good = dict(self.report, interaction=dict(self.report["interaction"], counts=dict(error=0)))
+        self.assertFalse(fixes.safer(self.report, [self.fault, old], good, [moved]))
+        self.assertTrue(fixes.safer(self.report, [self.fault, old], good, [less]))
+
     def test_emitted_findings_keep_their_size(self):
         for kind, values in (("clipping", (0., .0002, .0004, .001, .0101, .0104)), ("held_tilt", (5., 5.0001, 5.0004, 5.0011, 5.0014)),
                              ("grip_beside", (.02, .025, .031)), ("held_no_shape", (None, None, None))):

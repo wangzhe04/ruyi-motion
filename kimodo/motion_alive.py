@@ -110,25 +110,25 @@ def closed(poses):
     first, last = plain(poses[0]), plain(poses[-1])
     # What a pose in between turns stays like that until it is written again: a trunk that nobody straightens ends bent.
     if motion_rules.rule() >= 6:
-        def angles(row):
+        def lasting(row):
             written = {}
             for key in ("pelvis", "spine", "head"):
                 part = row.get(key)
                 if isinstance(part, dict):
                     for field in list(part):
-                        if field.endswith("Degrees"):
+                        if field.endswith("Degrees") or key == "pelvis" and field == "position":
                             written[key, field] = part.pop(field)
                     if not part and key != "pelvis":
                         del row[key]
             return written
 
-        initial = angles(first)
+        initial = lasting(first)
         state = initial.copy()
         for row in map(plain, poses[1:-1]):
-            state.update(angles(row))
+            state.update(lasting(row))
             if not row.keys() <= last.keys() | {"support"}:
                 return False
-        state.update(angles(last))
+        state.update(lasting(last))
         if any(value != initial.get(field, 0) for field, value in state.items()):
             return False
     return "pelvis" in first and all(first.get(key) == value for key, value in last.items() if key != "support") and first.keys() <= last.keys() | {"support"}
