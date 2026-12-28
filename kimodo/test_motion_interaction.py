@@ -592,6 +592,17 @@ class Interaction(unittest.TestCase):
                                     (95, r"^The left ankle is stretched by \d+ degrees .*people reach about 70", r"^Lower the left heel \(less pitchDegrees\)")):
             self.assertRegex(self.told(self.bent("LeftFoot", "x", degrees), "joint_ankle", words)["fix"], fix)
 
+    def test_advice_for_an_added_part_goes_by_the_angle_there(self):
+        r, p = standing()
+        k, turn = NAMES.index("LeftFoot"), lambda degrees: Rotation.from_euler("x", degrees, degrees=True).as_matrix()
+        own = r[32:44, k].copy()
+        r[20:32, k] = r[20:32, k] @ turn(110)
+        before = stage(r.copy(), p)
+        r[32:44, k] = own @ turn(-58)
+        ankle, = [row for row in judge.report(stage(r, p), before=before, every=True)["findings"] if row["kind"] == "joint_ankle"]
+        self.assertEqual((ankle["value"] < 0, ankle["newFrames"]), (True, [[32, 44]]))
+        self.assertRegex(ankle["fix"], r"^Raise the left heel .*frame 32")
+
     def test_a_foot_flat_under_a_knee_that_goes_far_ahead_is_bent_up(self):
         """The squat of somebody who keeps the heels down: the shins lean over the feet."""
         r, p = standing()

@@ -1345,11 +1345,13 @@ def joints(scene, request, tracks=None, *, window=None):
                          f"and stays beyond {abs(easy[1] if track[f] > easy[1] else easy[0])} for {duration/FPS:.1f} s. That is a strain."))
                 if local:
                     text = f"{name} bends {track[f]:.0f} degrees relative to its parent at frame {f} (frames {a} to {b-1}). The reference limit is {limit[1]} degrees."
-                pointed = key == "ankle" and track[f] < 0 and motion_rules.rule() >= 4
-                advice = _FIXES["anklePointed" if pointed else key].format(side=side, where="{where}", closer="farther from" if track[f] > 90 else "nearer to")
+
+                def advice(at, where, track=track, key=key, side=side):   # an edit can add frames where the joint goes the other way
+                    pointed = key == "ankle" and track[at] < 0 and motion_rules.rule() >= 4
+                    return _FIXES["anklePointed" if pointed else key].format(side=side, where=where, closer="farther from" if track[at] > 90 else "nearer to")
                 joint = side.capitalize()+_AT[key] if key in _AT else "Head" if key.startswith("neck") else "Spine2"
                 spot = stage.joint(side if local else joint)[f]
-                found.append(find("joint_"+key, grade, (a, b), f, text, advice.format(where=request.where(f)), value=track[f], expected=list(limit if severity == "warning" else easy),
+                found.append(find("joint_"+key, grade, (a, b), f, text, advice(f, request.where(f)), value=track[f], expected=list(limit if severity == "warning" else easy),
                                   part=f"{side}-{_NAMES[key]}" if side and not local else name, at=spot, weight=1+over[f]/25+(b-a)/120, wide=.9,
                                   across=_plane(stage, key, side, f), mask=mask))
                 found[-1]["_"]["advice"] = advice
@@ -1797,7 +1799,7 @@ def _changed(row, old):
         fresh = [[a+lo, a+hi] for lo, hi in runs(added)]
         extra = ", ".join(f"{lo} to {hi-1}" for lo, hi in fresh[:3])
         if "advice" in row["_"] and not added[row["frame"]-a]:
-            row = dict(row, fix=row["_"]["advice"].format(where=f"at frame {fresh[0][0]}"))
+            row = dict(row, fix=row["_"]["advice"](fresh[0][0], f"at frame {fresh[0][0]}"))
         return dict(row, newFrames=fresh, text=row["text"]+f" The edit also affects frames {extra}.")
     return row
 
