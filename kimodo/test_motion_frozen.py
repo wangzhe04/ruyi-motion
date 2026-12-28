@@ -41,7 +41,7 @@ ONLY = dict.fromkeys(("role", "type", "source"), ("engine.py", "motion_hyperlink
 # What the editor bridge grants is narrower than what motion_compose takes: a host knows only travel and inPlace for a character.
 SCOPES = ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda
 # Where the tools that cannot be asked here put their results together. The names that are written down in these functions are the fields.
-RESULTS = {"motion_follow.py": ("follow",), "motion_keys.py": ("keyframe", "extras", "drafted", "assess", "read_back", "_verified"), "motion_fit_solve.py": ("fit", "take", "judged"),
+RESULTS = {"motion_follow.py": ("follow",), "motion_keys.py": ("keyframe", "extras", "drafted", "assess", "describe", "read_back", "_verified"), "motion_fit_solve.py": ("fit", "take", "judged"),
            "motion_cast_files.py": ("deliver", "summary"), "motion_interaction.py": ("report", "of_file", "public", "worst"), "motion_asset.py": ("execute",),
            "motion_editor.py": ("deliver", "deliver_playback"), "engine.py": ("generate", "_publish_generated", "film", "_score")}
 # Whatever is measured of a motion gets its name in these files. The names stand in tables and tuples there, not only beside the word metric.
@@ -372,11 +372,11 @@ def shape(node, at=""):
 # Advisory floor observations and coverage of the craft checks. Only these exact subtrees may be added.
 REVIEW_FIELDS = (".result.bodyFloor", ".rlink.analysis.bodyFloor", *(
     f"{root}.craft.general.facts.{field}" for root in (".result", ".rlink.analysis")
-    for field in ("groundInferred", "groundMetres", "unavailableChecks")), *(
+    for field in ("groundInferred", "groundMetres")), *(
     # Whether a fix was tried. A released Ruyi hands these rows on as they are and decides nothing by them.
-    f"{root}.interaction.{rows}[].tried" for root in (".result", ".rlink.analysis") for rows in ("findings", "worst")), *(
-    # Where the palm is, and the same for the wrist. A released Ruyi copies joint, frame, error, tolerance and passed of a target one by one.
-    f"{root}.targets[].{field}" for root in (".result", ".result.analysis", ".rlink.analysis") for field in ("position", "wrist")))
+    f"{root}.interaction.findings[].tried" for root in (".result", ".rlink.analysis")), *(
+    # Hand coordinates and wrist error are measurements. Only the palm has a verdict. Artifact targets retain the old fields.
+    f"{root}.targets[].{field}" for root in (".result", ".rlink.analysis") for field in ("position", "wrist")))
 
 
 def differences(old, new, added=()):
@@ -664,12 +664,15 @@ class Answers(unittest.TestCase):
         self.assertEqual({name: tool for name, (tool, _) in asked.items()}, {name: row["tool"] for name, row in recorded["answers"].items()})
         # Every tool has an answer to compare with, or a reason why not.
         self.assertEqual({row["tool"] for row in recorded["answers"].values()} | set(frozen["notRecorded"]), set(frozen["words"]["operation"]))
+        unseen = set(REVIEW_FIELDS)
         with Studio() as studio:
             for name, (tool, args) in asked.items():
                 with self.subTest(name):
                     was, now = recorded["answers"][name]["answer"], still(studio.ask(name, tool, args))
+                    unseen.difference_update(shape(now).keys() - shape(was).keys())
                     self.assertEqual(differences(was, now, frozen["added"].get("rlink", ())), [])
                     self.assertEqual(turned(was, now), [])
+        self.assertEqual(unseen, set(), "Only register new fields that occur in these jobs.")
 
 
 if __name__ == "__main__":

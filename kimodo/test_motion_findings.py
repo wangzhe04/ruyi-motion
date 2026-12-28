@@ -32,7 +32,7 @@ LISTS = {"join": (3, 0, []), "join and repair": (1, 0, []), "judge an edit": (17
 # Fields inside of what the readers take, in functions that also make results. A new name belongs into READ or PLAIN of motion_findings, or here if no list would miss it.
 INNER = set("""actions args authored candidate clearance contacts edits eventFrames expectedSources failedContacts failedTargets feet findings foot foot_contacts generatedFrames generationConfig generationFingerprint heldTilt
     instead kind local_rot_mats localPeaks marker maxContactDriftMetres maxTargetErrorMetres missedTargets more moreWarnings newFrames num_samples origin outOfReach outputSha256 overlaps part partners people performer positions
-    preservedFrames quaternionOrder quaternions reach reason root_positions sample severity share sourceJob standardTPose text to unit up verificationJobs withPartners worst""".split())
+    pelvis preservedFrames quaternionOrder quaternions reach reason root_positions sample severity share sourceJob standardTPose text to tried unit up verificationJobs withPartners worst""".split())
 
 
 def status(operation="motion_keyframe", *, checks=(), artifacts=(CLIP,), seams=(), link=None, **result):

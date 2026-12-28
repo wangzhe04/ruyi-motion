@@ -601,6 +601,22 @@ class Again(Studio):
     def off(self, done, joint, frame, place):
         return float(np.linalg.norm(target_points(self.motion(done), skeleton(77), joint)[frame]-place))
 
+    def test_a_palm_edit_keeps_a_saved_wrist(self):
+        for frame in (60, 75):
+            with self.subTest(frame=frame):
+                self.edit = None
+                clip, _, _ = self.clip()
+                with repose.rules.by(3):
+                    one, wrist = self.change(clip, "right-hand", (-.05, .35, .35))
+                two, palm = self.change(one, "left-hand", (.05, .3, .3), frame)
+                old, new = plugin.read(self.home/f"jobs/{two['id']}/01/meta.json")["edits"]
+                self.assertNotIn("point", old)
+                self.assertEqual(new["point"], "palm")
+                with repose.rules.by(3):
+                    self.assertLess(self.off(two, "right-hand", 60, wrist), .02)
+                self.assertLess(self.off(two, "left-hand", frame, palm), .02)
+                self.assertTrue(two["result"]["candidates"][0]["edit"]["earlier"][0]["stayed"])
+
     def test_a_second_edit_keeps_the_first(self):
         for frame in (60, 75):
             with self.subTest(frame=frame):

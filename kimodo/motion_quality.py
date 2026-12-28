@@ -400,8 +400,7 @@ def target_evidence(data, sk, targets, *, offset=0):
         if uses_palm(sk, joint):
             wrist = xyz[frame-offset, effector_index(sk, joint)]
             distance = float(np.linalg.norm(wrist - np.asarray(target["position"])))
-            rows[-1].update(position=point.tolist(), wrist=dict(position=wrist.tolist(), errorMetres=distance,
-                                                                 passed=distance <= tolerance))
+            rows[-1].update(position=point.tolist(), wrist=dict(position=wrist.tolist(), errorMetres=distance))
     return rows
 
 

@@ -39,7 +39,7 @@ def validate(space):
             raise ValueError("Invalid space window or tolerance")
         if row["mode"] == "reach":
             if row["joint"] not in EFFECTORS or "radiusMetres" in row:
-                raise ValueError("Reach needs a wrist or ankle without a capsule radius")
+                raise ValueError("Reach needs a hand or ankle without a capsule radius")
         else:
             radius = row.get("radiusMetres")
             if "position" in row or type(radius) not in (float, int) or not 0 < radius <= .5:

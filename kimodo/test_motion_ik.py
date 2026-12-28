@@ -10,6 +10,7 @@ from scipy.spatial.transform import Rotation
 import compose
 import engine
 import motion_hyperlink as link
+import motion_rules
 import plugin
 from motion_edit import fit_targets, roll
 from motion_quality import effector_index, pose_tracks, target_evidence, target_points
@@ -33,6 +34,39 @@ def goal(data, sk, joint, frame=15, dz=.06):
 
 
 class TargetTests(unittest.TestCase):
+    def test_reopen_wrist_jobs_and_edit_their_masters(self):
+        from test_motion_frozen import Studio
+        with Studio() as studio:
+            sk, r, p = pose(77)
+            np.savez(studio.home/"inbox/pose.npz", local_rot_mats=r, root_positions=p)
+            options = dict(blender=False, unreal=False)
+            for number in (1, 2, 3):
+                with self.subTest(rules=number):
+                    with motion_rules.by(number), patch.object(motion_rules, "NOW", number):
+                        target = goal(pose_tracks(r, p, sk, 30), sk, "right-hand")
+                        point = np.array(target["position"])
+                        window = dict(joint="right-hand", startFrame=15, endFrame=16)
+                        checks = dict(targets=[target], scene=[dict(window, mode="contact", position=point.tolist(), toleranceMetres=.001)],
+                                      space=[dict(window, mode="inside", boxMin=(point-.01).tolist(), boxMax=(point+.01).tolist(), radiusMetres=.001)])
+                        old = studio.ask(f"wrist{number}", "motion_compose", dict(options, clips=[dict(source="inbox/pose.npz")], **checks))
+                    self.assertEqual(old["state"], "done", old)
+                    reopened = plugin.call("kimodo_status", dict(id=old["id"]))
+                    self.assertEqual(reopened["result"], old["result"])
+                    view = plugin.call("kimodo_status", dict(id=old["id"], scope="masters"))
+                    self.assertEqual(view["rlink"]["rules"], number)
+                    master, = view["rlink"]["artifacts"]
+                    self.assertTrue(master["targets"][0]["passed"])
+                    self.assertEqual([master[key]["status"] for key in ("scene", "space")], ["passed", "passed"])
+                    # Reusing the file does not reinterpret its saved evidence. A fresh request uses the palm.
+                    new = studio.ask(f"palm{number}", "motion_analyze", dict(source=master["path"], **checks))
+                    result = new["result"]
+                    self.assertLess(result["targets"][0]["wrist"]["errorMetres"], .00001)
+                    self.assertAlmostEqual(result["targets"][0]["errorMetres"], np.hypot(.085, .02), places=5)
+                    self.assertEqual([result[key]["status"] for key in ("scene", "space")], ["failed", "failed"])
+                    moved = studio.ask(f"edit{number}", "motion_compose", dict(options, clips=[dict(source=master["path"])], **checks))
+                    self.assertTrue(moved["result"]["targets"][0]["passed"])
+                    self.assertEqual([moved["result"][key]["status"] for key in ("scene", "space")], ["passed", "passed"])
+
     def test_four_simultaneous_targets_and_preserved_effector_orientation(self):
         for n in (22, 30, 77):
             with self.subTest(joints=n):
@@ -137,7 +171,10 @@ class TargetTests(unittest.TestCase):
             self.assertEqual(link.sha256(source), digest)
             manifest = status["rlink"]
             master = next(a for a in manifest["artifacts"] if a["role"] == "master")
-            self.assertEqual(master["targets"], status["result"]["targets"])
+            fields = {"joint", "frame", "errorMetres", "toleranceMetres", "passed", "beforeMetres", "reachClamped"}
+            for saved, reported in zip(master["targets"], status["result"]["targets"], strict=True):
+                self.assertEqual(set(reported), fields | {"position", "wrist"})
+                self.assertEqual(saved, {k: reported[k] for k in fields})
             self.assertEqual(manifest["settings"]["targets"], [target, bad])
             self.assertTrue(master["targets"][0]["passed"])
             self.assertFalse(master["targets"][1]["passed"])

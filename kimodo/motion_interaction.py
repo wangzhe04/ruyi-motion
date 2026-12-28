@@ -618,27 +618,42 @@ def grips(scene, request):
 
 
 def _surface_gap(stage, thing, solids, frame, tolerance):
-    """Vertical distances from the released shape to the ground and upward faces below it, in scene metres."""
+    """Accept contact on any side. For an unsupported release, report the vertical gap below it."""
     def world(solid, points):
         way = stage.placed.way(solid, frame+1)
         return points if way is None else points @ way[0][frame].T+way[1][frame]
 
+    def local(solid, points):
+        way = stage.placed.way(solid, frame+1)
+        return points if way is None else (points-way[1][frame]) @ way[0][frame]
+
     name = thing["name"]
     spin, at = stage.moving[name]
-    if solids:
-        samples = []
-        for solid in solids:
-            vertices = world(solid, solid.mesh()[0])
-            bottom = vertices[vertices[:, 1] <= vertices[:, 1].min()+1e-6]
-            samples.extend((vertices, bottom.mean(axis=0, keepdims=True)))
-        points = np.concatenate(samples)
-    else:
-        points = np.array([at[frame], at[frame]+spin[frame] @ thing.get("points", [0, 0, 0])])
+    samples = []
+    for solid in solids:
+        vertices = world(solid, solid.mesh()[0])
+        bottom = vertices[vertices[:, 1] <= vertices[:, 1].min()+1e-6]
+        samples.extend((vertices, bottom.mean(axis=0, keepdims=True)))
+    if "points" in thing:
+        tip = at[frame]+spin[frame] @ thing["points"]
+        samples.append(np.linspace(at[frame], tip, 1+int(np.ceil(norm(tip-at[frame])/tolerance))))
+    elif not solids or any(h.get("hangs") and h["endFrame"] == frame for h in thing.get("held", ())):
+        samples.append(at[frame:frame+1])  # A hook can carry a hanging bag by the handle alone.
+    points = np.concatenate(samples)
     low, high = points.min(axis=0), points.max(axis=0)
     gap, surface = low[1]-stage.ground, "ground"
     for other in stage.placed:
         if other.ghost or other.carrier == name:
             continue
+        # A small peg can meet the middle of a face. Include projections for crossing edges,
+        # where neither solid has a vertex next to the other one.
+        here = local(other, points)
+        if other.distance(here).min() <= tolerance:
+            return 0., other.name
+        if solids:
+            nearby = world(other, np.concatenate((other.mesh()[0], other.surface(here))))
+            if any(s.distance(local(s, nearby)).min() <= tolerance for s in solids):
+                return 0., other.name
         corners = world(other, other.corners)
         if np.any(corners.max(axis=0)[[0, 2]] < low[[0, 2]]) or np.any(corners.min(axis=0)[[0, 2]] > high[[0, 2]]):
             continue
@@ -664,7 +679,8 @@ def _hand_off(scene, thing, solids, joint, a, b, start, end):
     palm = scene.hands[side]["palm"]
     spin, at = stage.moving[name]
     offset = np.einsum("nji,nj->ni", spin[a:b], palm[a:b]-at[a:b])
-    gaps = []
+    # A hanging object's origin is the grip even if the strap has no collision geometry.
+    gaps = [norm(offset)]
     if "points" in thing:
         line = np.asarray(thing["points"], float)
         along = np.clip(offset @ line/max(line @ line, 1e-12), 0., 1.)
@@ -672,7 +688,7 @@ def _hand_off(scene, thing, solids, joint, a, b, start, end):
     if solids:
         local = offset+stage.homes.get(name, at[0])
         gaps.extend(s.distance(local) for s in solids)
-    gap = np.minimum.reduce(gaps) if gaps else norm(offset)
+    gap = np.minimum.reduce(gaps)
     limit = FINDINGS["held_hand_off"].warning*stage.size
     away = gap > limit
     for p in stage.poses:
@@ -693,7 +709,7 @@ def _hand_off(scene, thing, solids, joint, a, b, start, end):
 
 
 def carried(scene, window):
-    """Only an explicit level request makes tilt a fault. Always give the largest tilt for each hand hold."""
+    """Only an explicit level request makes tilt a fault. Give the largest tilt for each hold."""
     stage, found, seen = scene.stage, [], set()
     lo, hi = window or (0, stage.n)
     scene.held_tilt = []
@@ -706,8 +722,9 @@ def carried(scene, window):
         holds = thing.get("held", ())
         for k, hold in enumerate(holds):
             joint, a, b = hold["joint"], hold["startFrame"], min(hold["endFrame"], stage.n)
-            if not joint.endswith("-hand") or a >= b:
+            if a >= b:
                 continue
+            hand = joint.endswith("-hand")
             start, end = max(lo, a), min(hi, b)
             if start < end:
                 tilt = between(spin[start:end, :, 1], np.array([0., 1., 0.]))
@@ -715,17 +732,24 @@ def carried(scene, window):
                 degrees = float(tilt.max())
                 scene.held_tilt.append(dict(object=name, joint=joint, frames=[start, end], degrees=round(degrees, 3), frame=f))
                 if hold.get("level") and degrees > FINDINGS["held_tilt"].warning:
+                    fix = ("Keep the wrist steady or use hangs:true if the object starts upright." if hand else
+                           f"Keep the {joint} upright or attach {name} to a hand with hangs:true.")
                     found.append(find("held_tilt", "warning", (start, end), f, f"{name} should stay level but tilts {degrees:.1f} degrees at frame {f}.",
-                                      "Keep the wrist steady or use hangs:true if the object starts upright.", value=degrees, part=name, at=at[f], weight=1+degrees/90))
+                                      fix, value=degrees, part=name, at=at[f], weight=1+degrees/90))
                 if name not in seen and "points" not in thing and not any(s.get("object") == name for s in stage.obstacles):
                     found.append(find("held_no_shape", "warning", (start, end), start, f"{name} has no shape. Only its position is shown and its body cannot be checked for collisions.",
                                       f"Give it a shape in obstacles with object set to {name}. For a rod, points draws the line from grip to tip.", part=name, at=at[start]))
                     seen.add(name)
-                found += _hand_off(scene, thing, solids, joint, a, b, start, end)
+                if hand:
+                    found += _hand_off(scene, thing, solids, joint, a, b, start, end)
+            if not hand:
+                continue
             until = min([stage.n, *(h["startFrame"] for h in holds[k+1:]), *(t["startFrame"] for t in thing.get("flights", ()) if t["startFrame"] >= b)])
             if b >= until or hold.get("passed") or b >= hi or until <= lo:
                 continue
             limit = FINDINGS["released_in_air"].warning*stage.size
+            if np.any(norm(at[b:until]-at[b]) > limit):
+                continue
             gap, surface = _surface_gap(stage, thing, solids, b, limit)
             if gap > limit:
                 found.append(find("released_in_air", "warning", (b, until), b,
@@ -2074,6 +2098,8 @@ def report(stage, *, overlaps=None, before=None, every=False, category=None, win
 
     score keeps the meaning that it had up to 2.1.0, so that old and new takes compare. scoreV2 also counts what the rules in force added since then:
     a hand that sinks into a surface, feet that slide, bones that spin. Everything else in the report goes by the same rules as scoreV2."""
+    if window is not None and not 0 <= window[0] < window[1] <= stage.n:
+        raise ValueError(f"This clip has {stage.n} frames. Choose 0 <= startFrame < endFrame <= {stage.n}.")
     scene, found, then = judge(stage, overlaps=overlaps, before=before, window=window)
     if details is not None:
         details.extend(found)
@@ -2107,7 +2133,7 @@ def of_file(name, data, args, *, supports=None):
         raise ValueError("interaction reads takes with 30 frames per second. Resample this one with motion_compose first")
     stage = of_source(name, data, wish.get("scene"), ground=args.get("groundMetres"))
     a, b = args.get("startFrame", 0), args.get("endFrame", stage.n)
-    result = report(stage, every=wish.get("all", False), category=wish.get("category"), window=(a, b) if a or b < stage.n else None, supports=supports)
+    result = report(stage, every=wish.get("all", False), category=wish.get("category"), window=(a, b) if a or b != stage.n else None, supports=supports)
     result["scene"] = dict(solids=len([row for row in stage.obstacles if not row.get("ghost")]), objects=[row["name"] for row in stage.objects], poses=len(stage.poses),
                            contacts=len(stage.contacts))
     if stage.partners:
