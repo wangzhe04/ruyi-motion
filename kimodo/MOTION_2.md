@@ -785,6 +785,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `name` 写明这个姿势表达什么，会原样出现在报告里。`support` 写承重部位和位置，如 `left-foot@ground`、`pelvis@seat`。相邻两个姿势写了同一部位和同一位置时，该部位在两者之间不滑动。后一个姿势给出新位置时按迈步处理。明确写出的 `contacts` 始终优先。
 - `contacts` 把手或脚固定在地面、世界或移动物体上，窗口为 `[startFrame,endFrame)`。固定点取窗口内第一个给了位置的姿势，没有时取起始帧的实际位置。`objects` 是门、箱子、剑等刚体的轨迹，预览里画出它的形状，没写形状时画成细杆或小球，同时写入 `objects.json`，引擎可以用它驱动同一扇门。
 - 拿在手里、背在背上、挂在腰间的东西写 `objects[].held`：`[{"joint":"chest","startFrame":0,"endFrame":27},{"joint":"right-hand","startFrame":27,"endFrame":158}]`。物体从接过的那一刻起跟着该部位移动和转动，两段之间换手不跳，放开后留在原处。`endFrame` 是不再拿着的第一帧。`keys` 写在第一段开始之前，或最后一段结束之后：放下后再滚走、再被推开就写在后面，物体从松手处接着走。`points` 写物体的长边在 0 度时朝哪（从握柄指向尖端）；片段开头就拿在手里的加 `"snap":true`，握柄自动落进掌心。没有 `keys`、`origin` 或 `snap` 就不知道它原来在哪，会被拒绝。
+- 规则 6 在 `interaction.heldTilt` 里给出每段手持物偏离竖直方向的最大角度和帧号。需要端平时在这段 `held` 里写 `"level":true`，超过 5° 就会警告。写 `"hangs":true` 可让原本竖直的物体保持竖直。缺形状、手提前离开或放下后悬空也有提示。完整范例见 `motion_guide {"example":"pick-up-cup"}` 和 `motion_guide {"example":"pot-to-stove"}`。
 - 换手：新的一段从旧的一段结束的那一帧开始，接的那只手在这一帧写 `"position":[0,0,0],"space":"该物体"`。放下再拿、递过去再递回来都可以这样写。同一时刻左手按在右手拿的东西上、右手又按在左手拿的东西上会被拒绝。脚不能以拿着的东西为 `space`，写世界坐标。拿着东西走开时，手的后续姿势写 `"space":"chest"`，否则手停在原地够不着。
 - 用 `kits` 时不用管把手离面板多远，预设的把手离面板 3 到 6 厘米，手形已经按它配好。自己填坐标又只写 `"fingers":"grip"` 时，给把手留约 0.12 m，免得手指埋进板里。`contacts` 窗口里手一直跟着物体，窗口中间再写这只手的别的位置不起作用。
 - `motion_analyze` 报告的手是手腕的位置，离掌心约 0.1 m。掌心的误差看 `motion_keyframe` 的 `targets`。
@@ -1678,6 +1679,10 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `grip_along` | 把手顺着手指，而不是横在手里 |
 | `grip_open` | 手指张着搭在把手上 |
 | `unknown_handle` | 手拿着没有描述过的东西 |
+| `held_no_shape` | 手持物只有位置，缺少形状 |
+| `held_hand_off` | 持握期间手掌离开物体或手已被要求放松 |
+| `held_tilt` | 持握期间最大倾角和帧号，要求端平时才警告 |
+| `released_in_air` | 松手后物体悬空，给出位置和离下方表面的高度 |
 | `open_hand_pulls` | 张开的手带动部件，掌心却没对着受力方向 |
 | `palm_off_surface` | 手按在面上，掌心却没对着它 |
 | `palm_beside_surface` | 手按在面上，掌心却离着一段 |

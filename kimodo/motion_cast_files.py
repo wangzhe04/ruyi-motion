@@ -345,7 +345,7 @@ def summary(scene, args):
         people.append(dict({k: row[k] for k in ("name", "path", "characterScale", "start", "source", "edited", "face", "chains") if k in row}, passed=keys["passed"], warnings=keys["warnings"][:6],
                            **({"moreWarnings": len(keys["warnings"])-6} if len(keys["warnings"]) > 6 else {}), targets=len(keys["targets"]), **({"missedTargets": missed[:8]} if missed else {}),
                            **({"clearance": keys["clearance"][:6]} if keys.get("clearance") else {}), **({"held": keys["held"]} if keys.get("held") else {}), **{k: keys[k] for k in ("parts", "accents", "hits", "flights", "eased") if keys.get(k)},
-                           **({"interaction": {k: keys["interaction"][k] for k in ("score", "scores", "worst") if k in keys["interaction"]}} if keys.get("interaction") else {}), body=keys.get("body", [])[:20]))
+                           **({"interaction": {k: keys["interaction"][k] for k in ("score", "scores", "worst", "heldTilt") if k in keys["interaction"]}} if keys.get("interaction") else {}), body=keys.get("body", [])[:20]))
     return dict(schema=scene["schema"], passed=scene["passed"], fps=scene["fps"], frames=scene["frames"], joints=77, skeleton="somaskel77", scene=whole, performers=people, touches=[{k: v for k, v in row.items() if k != "asked"} for row in scene["touches"]],
                 between=scene["between"], looks=scene["looks"], **({"reactions": scene["reactions"]} if scene["reactions"] else {}), warnings=scene["warnings"], reviewFrames=scene["reviewFrames"],
                 rounds=scene["rounds"], rootMotion=args.get("rootMotion", "travel"), unreal=args.get("unreal", False), **{k: scene[k] for k in ("clips", "seams", "loop") if k in scene},

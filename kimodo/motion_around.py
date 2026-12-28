@@ -183,6 +183,7 @@ def of_scene(origin, tracks, sk):
     """What is around one performer of a scene: its things and solids, what this person holds, and the others."""
     from compose_objects import tracks as places
     from engine import arrays
+    import motion_rules
     from motion_keys_solve import home_of
     scene, count, job = origin.performer, len(tracks["posed_joints"]), origin.job
     if scene["frames"] != count or not origin.file:
@@ -191,7 +192,14 @@ def of_scene(origin, tracks, sk):
     me, mine = origin.me, origin.me["name"]+"."
     objects = [dict(row) for row in saved["objects"]]
     for row in objects:
-        held = [dict(hold, joint=hold["joint"][len(mine):]) for hold in row.pop("held", ()) if hold["joint"].startswith(mine) and "+" not in hold["joint"]]
+        holds = row.pop("held", ())
+        held = [dict(hold, joint=hold["joint"][len(mine):]) for hold in holds if hold["joint"].startswith(mine) and "+" not in hold["joint"]]
+        if motion_rules.rule() >= 6:
+            # Keep the handoff when the receiving performer is filtered out of this view.
+            starts = {hold["startFrame"] for hold in holds}
+            for hold in held:
+                if hold["endFrame"] in starts:
+                    hold["passed"] = True
         if held:
             row["held"] = held
     found = dict(size=me["characterScale"], ground=scene["groundMetres"], partners={}, objects=objects, obstacles=saved.get("obstacles", []), moving=moving,
