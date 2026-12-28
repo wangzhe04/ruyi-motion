@@ -799,10 +799,120 @@ def plainly(stepped, frames, sourced, sk):
     return bodies(plain, solver.solve(plain, None, frames, sourced), None, frames, sourced, sk)
 
 
+def joint_excess(tracks, sk):
+    """Degrees over each limit, for both the clip edit and the key pose measurements."""
+    import numpy as np
+    import motion_feet
+    import motion_interaction
+    from motion_around import Stage
+    past, _ = motion_feet.beyond(tracks["local_rot_mats"], sk)
+    for (name, _), angles in motion_interaction.angles(Stage(tracks, sk)).items():
+        low, high = motion_rules.JOINTS[name]["limit"]
+        yield np.maximum(0., np.maximum(low-angles, angles-high))
+    yield from past.T
+
+
+def worse(args, sk, base, old, new, joint, window):
+    """A reason to leave the pelvis alone. Compare each frame with the same frame before the edit."""
+    import numpy as np
+    import motion_feet as feet
+    import motion_repose as edit
+    import motion_keys_solve as solver
+    size = args.get("characterScale", 1.)
+    (before, first, one), (after, second, two) = old, new
+    for name in ("local_rot_mats", "root_positions"):
+        for outside in (slice(None, window.start), slice(window.stop, None)):
+            if not np.array_equal(before[name][outside], after[name][outside]):
+                return "it would change the clip outside the reach"
+    for name, short in second["clamps"].items():
+        if name != joint and np.any(short*size > np.maximum(TARGET, first["clamps"].get(name, 0.)*size)):
+            return "another limb would miss its place"
+    for part, field in (("targets", "errorMetres"), ("contacts", "maxDriftMetres")):
+        for a, b in zip(one[part], two[part]):
+            if (a["passed"] and not b["passed"]) or b[field] > max(b["toleranceMetres"], a[field]+.0001):
+                return "another target or contact would be lost"
+    legs = [feet.Legs(t["local_rot_mats"], t["root_positions"]-[0., args.get("groundMetres", 0.)/size, 0.], sk) for t in (before, after)]
+    for i, side in enumerate(("left", "right")):
+        stands = feet.footing(legs[0], i)
+        for a, b in zip(legs[0].places[i][2:], legs[1].places[i][2:]):
+            if side+"-foot" != joint and np.linalg.norm(b-a, axis=1).max()*size > .001:
+                return f"the {side} foot would move off its track"
+            if any((b[start:end, 1]-a[start:end, 1]).max()*size > .001 for start, end in stands):
+                return f"the {side} foot would lift while standing"
+    ruler = feet._ruler(legs[0])
+    for a, b, c in zip(feet.sliding(legs[0], ruler), feet.sliding(legs[1], ruler), feet.sliding(legs[1])):
+        if b is None or c is None or (max(b, c)-a)*size > .001:
+            return "the feet could slide"
+    if any((b-a)[window].max() > edit.BAD["joint"] for a, b in zip(joint_excess(before, sk), joint_excess(after, sk))):
+        return "a joint would go too far past its limit"
+    clip = solver.replay(dict(local_rot_mats=base[0][window], root_positions=base[1][window]), sk)
+    if any((edit.beside(b, sk.bone_order_names)-edit.beside(a, sk.bone_order_names))*size > edit.BEYOND
+           for a, b in zip(clip["posed_joints"], after["posed_joints"][window])):
+        return "the weight would go too far outside the feet"
+    known = overlaps(leaning(args, one["leans"]), before, sk)
+    if any(not any(a["part"] == b["part"] and a["obstacle"] == b["obstacle"] and a["startFrame"] <= b["startFrame"] and b["endFrame"] <= a["endFrame"]
+                   and a["depthMetres"] >= b["depthMetres"] for a in known) for b in overlaps(leaning(args, two["leans"]), after, sk)):
+        return "the body would go farther into an obstacle"
+    if (motion_readback.legs_through(after, sk, before=before, scale=size)
+            or motion_readback.pressed(after, sk, before=before, scale=size)[0]
+            or motion_readback.grounded(after, sk, before=before, scale=size, ground=args.get("groundMetres", 0.))[0]
+            or any(t.endswith(motion_readback.FAILS) for t in motion_readback.tangled(after, sk, before=before["posed_joints"], scale=size)[0])):
+        return "the body would lose clearance"
+
+
+def along(args, stepped, base, frames, sourced, sk, progress, found):
+    """Try the largest eligible pelvis suggestion once, measuring both solves as saved."""
+    import numpy as np
+    import motion_keys_solve as solver
+    size, fade = args.get("characterScale", 1.), args["base"].get("blendFrames", 10)
+
+    def measured(request, result):
+        data = dict(local_rot_mats=result[0].astype(np.float32), root_positions=result[1].astype(np.float32))
+        tracks, request = solver.replay(data, sk), leaning(request, result[4])
+        trace = solver.trace(request, base, frames, sourced, tracks, result[3])
+        if "pelvisPins" in request:
+            targets, contacts = solver.measure(request, data, sk, trace["contacts"], tracks, trace)
+            return tracks, trace, dict(targets=targets, contacts=contacts, leans=result[4])
+        if not any(round(float(v.max())*size, 4) > TARGET for v in trace["clamps"].values()):
+            return tracks, trace, dict(reach=[])
+        return tracks, trace, dict(solver.report(request, data, sk, trace), leans=result[4])
+
+    old = measured(stepped, found)
+    for row in sorted(old[2]["reach"], key=lambda r: -r["maxShortfallMetres"]):
+        poses = next((p["poses"] for p in row.get("write", ()) if "pelvis" in p.get("poses", [{}])[0]), None)
+        if not poses:
+            continue
+        pins = [(p["frame"], p["pelvis"]["position"]) for p in poses]
+        lo, hi = max(0, pins[0][0]-fade), min(frames, pins[-1][0]+fade+1)
+        start, end = min(lo, row["startFrame"]), max(hi, row["endFrame"])
+        if any(start <= p["frame"] < end and ("pelvis" in p or "spine" in p) for p in args["poses"]):
+            continue
+        progress("trying the reach with the pelvis")
+        trial = dict(stepped, pelvisPins=pins)
+        again = solver.solve(trial, base, frames, sourced)
+        new = measured(trial, again)
+        joint = row["joint"]
+        before = float(old[1]["clamps"][joint][row["peakFrame"]])*size
+        after = float(new[1]["clamps"][joint][start:end].max())*size
+        reason = ("it would still fall short" if after > TARGET and after >= before/2 else
+                  worse(args, sk, base, old, new, joint, slice(lo, hi)))
+        distance = np.linalg.norm(new[0]["root_positions"]-old[0]["root_positions"], axis=1).max()*size
+        note = dict(joint=joint, startFrame=lo, endFrame=hi, pelvisMetres=round(float(distance), 4),
+                    beforeMetres=round(before, 4), afterMetres=round(after, 4), kept=not reason)
+        if reason:
+            note.update(reason=reason, triedPelvisMetres=note["pelvisMetres"], triedShortfallMetres=note["afterMetres"],
+                        pelvisMetres=0., afterMetres=note["beforeMetres"])
+            return args, dict(stepped, along=note), found
+        return args, dict(trial, along=note), again
+    return args, stepped, found
+
+
 def solved(args, stepped, base, frames, sourced, sk, progress):
     """The solved motion. Where life or style has no room, they hold back around it and it is solved again."""
     import motion_keys_solve as solver
     found, written, plain = solver.solve(stepped, base, frames, sourced), None, None
+    if base is not None and args.get("base", {}).get("degrees") and not args.get("partners") and not args.get("draft"):
+        return along(args, stepped, base, frames, sourced, sk, progress, found)
     if not motion_alive.wanted(args) or base is not None or args.get("draft"):
         return args, stepped, found
     for share, room in YIELDS:
@@ -898,6 +1008,12 @@ def assess(asked, args, notes, data, sk, base, sourced, detours):
     trace = solver.trace(args, base, len(data["root_positions"]), sourced, tracks, detours)
     keys = solver.report(args, data, sk, trace)
     read_back(keys, asked, args, notes, tracks, sk, base)
+    if note := args.get("along"):
+        keys["along"] = note
+        limb = note["joint"].replace("-", " ")
+        keys["warnings"].insert(0, (f"The pelvis moved {note['pelvisMetres']:.3f} m in frames {note['startFrame']} to {note['endFrame']-1}, "
+                                    f"reducing the {limb} miss from {note['beforeMetres']:.3f} to {note['afterMetres']:.3f} m."
+                                    if note["kept"] else f"The pelvis stayed on its track because {note['reason']}, so try a step or another clip."))
     if spot := placement(data["root_positions"], args.get("characterScale", 1.)):
         keys["placement"] = spot
     keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys), motion_rules.rule()
@@ -1262,6 +1378,11 @@ def _verified(data, args, result):
         eased = [dict(startFrame=int(row["startFrame"]), endFrame=int(row["endFrame"]), share=float(row["share"])) for row in stated["eased"]]
         _require(motion_alive.wanted(args) and all(0 <= row["startFrame"] < row["endFrame"] <= frames and 0 <= row["share"] < 1 for row in eased), "Eased does not match the delivered motion")
         args, stepped = dict(args, eased=eased), dict(stepped, eased=eased)
+    if "along" in stated:
+        import numpy as np
+        _, stepped, found = solved(args, stepped, base, frames, sourced, sk, lambda stage: None)
+        _require("along" in stepped and np.allclose(found[1].astype(np.float32), data["root_positions"], atol=1e-6, rtol=0),
+                 "Pelvis movement does not match the delivered motion")
     leans = known_leans(args, stated, solver.replay(data, sk), sk)
     args, stepped = leaning(args, leans), leaning(stepped, leans)
     keys = assess(args, stepped, notes, data, sk, base, sourced, stated.get("detours", []))

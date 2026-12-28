@@ -440,6 +440,87 @@ class FootTests(ClipTests):
         self.assertLess(rotation_steps(after["global_rot_mats"][:, [FEET["left"]]]).max(), 45.)
 
 
+class AlongTests(ClipTests):
+    def test_the_body_comes_down_for_a_hand_and_returns_to_the_clip(self):
+        source, before = self.put("stand", solved("stand61", frames=61, poses=[dict(frame=0)]))
+        goal = solver.points(before, SK, "left-hand")[30]-[0, .10, 0]
+        cup = dict(name="cup", origin=solver.points(before, SK, "left-hand")[0].tolist(), held=[dict(joint="left-hand", startFrame=0, endFrame=61)])
+        keys, data, after = self.run_job(source, [dict(frame=30, leftHand=dict(position=goal.tolist()))], objects=[cup])
+        carried = json.loads(next((self.home/"jobs").glob("*/objects.json")).read_text("utf8"))
+        np.testing.assert_allclose(carried["objects"][0]["positions"], solver.points(after, SK, "left-hand"), atol=1e-6)
+        self.assertLess(np.linalg.norm(solver.points(after, SK, "left-hand")[30]-goal), .02)
+        self.assertGreater(keys["along"]["beforeMetres"], .02)
+        self.assertLess(keys["along"]["afterMetres"], .02)
+        self.assertLess(data["root_positions"][30, 1], .98)
+        lo, hi = keys["along"]["startFrame"], keys["along"]["endFrame"]
+        self.assertTrue(0 < lo < 30 < hi < 61)
+        self.assertLess(np.abs(np.diff(data["root_positions"][:, 1])).max(), .015)
+        outside = (np.arange(61) <= lo) | (np.arange(61) >= hi-1)
+        for name in ("root_positions", "local_rot_mats"):
+            np.testing.assert_array_equal(data[name][outside], before[name][outside])
+        keys["along"]["beforeMetres"] += .1
+        with self.assertRaisesRegex(ValueError, "Along"):
+            motion_keys.verify(data, self.args, dict(keys=keys), new=True)
+
+    def test_authored_trunk_drafts_and_partners_keep_the_first_solve(self):
+        base = solved("stand61", frames=61, poses=[dict(frame=0)])
+        for part, option in ((dict(pelvis=dict(yawDegrees=0)), {}), (dict(spine=dict(leanDegrees=0)), {}), ({}, dict(draft=True)), ({}, dict(partners=True))):
+            pose = dict(frame=30, leftHand=dict(position=[.22, .70, .10]), **part)
+            args = dict(self.asked("inbox/stand.npz", [pose]), **option)
+            stepped, _, sourced = motion_keys.walked(args, base, 61)
+            _, result, found = motion_keys.solved(args, stepped, base, 61, sourced, SK, self.fail)
+            self.assertNotIn("along", result)
+            np.testing.assert_array_equal(found[1], base[1])
+
+    def test_a_foot_can_reach_in_a_step_but_must_not_slide(self):
+        for name, base, offset, keep in (("step", step(), .60, True), ("stand", solved("stand61", frames=61, poses=[dict(frame=0)]), .30, False)):
+            source, before = self.put(name, base)
+            place = solver.points(before, SK, "left-foot")[30]+[0., 0., offset]
+            keys, _, _ = self.run_job(source, [dict(frame=30, leftFoot=dict(position=place.tolist()))])
+            self.assertEqual(keys["along"]["kept"], keep)
+            if not keep:
+                self.assertIn("step or another clip", keys["warnings"][0])
+
+    def test_a_block_in_front_of_the_knees_and_weight_beyond_the_feet_stop_the_edit(self):
+        base = solved("stand61", frames=61, poses=[dict(frame=0)])
+        source, clip = self.put("stand", base)
+        block = dict(name="block", boxMin=[-.4, .35, .15], boxMax=[.4, .6, .25])
+        for why, shift, size, extra in (("obstacle", [0, -.1, 0], 1., dict(obstacles=[block])), ("weight", [.67, 0, 0], 2.5, {})):
+            goal = (solver.points(clip, SK, "left-hand")[30]+shift)*size
+            args = self.asked(source, [dict(frame=30, leftHand=dict(position=goal.tolist()))], characterScale=size, **extra)
+            stepped, _, sourced = motion_keys.walked(args, base, 61)
+            _, result, found = motion_keys.solved(args, stepped, base, 61, sourced, SK, lambda stage: None)
+            self.assertIn(why, result["along"]["reason"])
+            np.testing.assert_array_equal(found[1], base[1])
+
+    def test_hand_reaches(self):
+        import motion_feet
+        import motion_repose
+        for name, base in (("standing", solved("stand61", frames=61, poses=[dict(frame=0)])), ("stooping", bent())):
+            source, clip = self.put(name, base)
+            n = len(base[1])
+            hand = solver.points(clip, SK, "left-hand")[n//2]
+            for direction in np.diag([1., -1., 1.]):
+                for cm in (5, 10, 20, 30, 60):
+                    goal = hand+direction*cm/100
+                    args = self.asked(source, [dict(frame=n//2, leftHand=dict(position=goal.tolist()))])
+                    stepped, _, sourced = motion_keys.walked(args, base, n)
+                    first = solver.solve(stepped, base, n, sourced)
+                    _, result, final = motion_keys.along(args, stepped, base, n, sourced, SK, lambda stage: None, first)
+                    if not result.get("along", {}).get("kept"):
+                        self.assertIs(final, first)
+                        continue
+                    a, b = (pose_tracks(*x[:2], SK, 30) for x in (first, final))
+                    misses = [np.linalg.norm(solver.points(t, SK, "left-hand")[n//2]-goal) for t in (a, b)]
+                    self.assertGreater(misses[0], .02)
+                    self.assertLessEqual(misses[1], max(.02, misses[0]/2))
+                    old, new = (motion_feet.measure(*x[:2], SK) for x in (first, final))
+                    self.assertLessEqual(new["slideMetres"], old["slideMetres"]+.001)
+                    self.assertLessEqual(new["beyondDegrees"], old["beyondDegrees"]+5)
+                    balance = [np.array([motion_repose.beside(p, SK.bone_order_names) for p in t["posed_joints"]]) for t in (clip, b)]
+                    self.assertLessEqual((balance[1]-balance[0]).max(), .12)
+
+
 class TellTests(ClipTests):
     def test_a_small_change_can_cross_an_ankle_limit(self):
         source, _ = self.put("still", solved("stand", frames=22, poses=[dict(frame=0)]))
@@ -516,7 +597,7 @@ class TellTests(ClipTests):
         self.assertEqual(row["write"][0]["poses"][0]["rightHand"]["space"], "chest")
         self.assertEqual(len(row["write"]), 1)                                  # Hips that move take that place along.
         shoulder = before["posed_joints"][45, solver.SIDES["left"]["arm"][1]]
-        text, _ = self.told(dict(poses=[dict(frame=45, leftHand=dict(position=(shoulder+[.03, -.02, .06]).round(3).tolist()))], surface=False), source, "left-hand", "too_close_to_fold")
+        text, _ = self.told(dict(poses=[dict(frame=45, spine=dict(leanDegrees=40), leftHand=dict(position=(shoulder+[.03, -.02, .06]).round(3).tolist()))], surface=False), source, "left-hand", "too_close_to_fold")
         self.assertIn("leftHand.position", text)
 
     def test_a_foot_turned_too_far_is_told_with_the_direction_that_is_not(self):

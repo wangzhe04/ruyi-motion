@@ -1242,6 +1242,12 @@ class Solver:
         if self.life.on:
             goal, self.p = self.life.pelvis(goal, self.p)
             edited[:] = True
+        if pins := self.args.get("pelvisPins"):
+            # Fade this correction independently, so it cannot interpolate to a distant authored pose.
+            keys = Keys({f: (np.asarray(place)/self.size-self.p[f], "smooth") for f, place in pins})
+            frames, values, modes = keys.rows(self.args, self.n, np.zeros(3))
+            i, moved = follow(frames, np.diff(values, axis=0), modes, self.t)
+            self.p += np.asarray(values)[i]+moved
         self.r[edited, 0] = body(*goal[edited].T)
         self.goal, self.yaw = goal, goal[:, 0]
         self.moved = edited | (np.abs(self.p-self.base_p).max(axis=1) > 1e-9)
