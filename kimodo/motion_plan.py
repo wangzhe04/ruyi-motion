@@ -390,18 +390,22 @@ def _wrong_side(poses):
     return found
 
 
+_OUTSIDE = "ground", "step"             # the running board of a car is not in it yet
+
+
 def _seat_legs(poses):
     """In or out of a seat sideways, the leg on the side the body goes to moves first. The other would have to cross."""
     found, rows = [], []
     for pose in poses:
         where = _sets(pose)
-        inside = {f: where.get(f+"-foot") not in (None, "ground") for f in ("left", "right")}
-        outside = {f: where.get(f+"-foot") == "ground" for f in ("left", "right")}
+        inside = {f: where.get(f+"-foot") not in (None, *_OUTSIDE) for f in ("left", "right")}
+        outside = {f: where.get(f+"-foot") in _OUTSIDE for f in ("left", "right")}
         rows.append((pose, "pelvis" in where and where["pelvis"] != "ground", inside, outside))
     for i, (pose, seated, inside, _) in enumerate(rows):
         if not (seated and all(inside.values()) and "pelvis" in pose):
             continue
-        if pose["pelvis"][1] > .8 or _STRADDLE.search(" ".join(str(v) for v in _sets(pose).values())):
+        high = pose["pelvis"][1] > .8 and not all("floor" in str(_sets(pose).get(f+"-foot")) for f in ("left", "right"))
+        if high or _STRADDLE.search(" ".join(str(v) for v in _sets(pose).values())):
             continue  # A leg swings over a saddle, so the far one is free first.
         for way in (-1, 1):
             # Walk away from the fully seated pose, back in time for getting in and forward for getting out.

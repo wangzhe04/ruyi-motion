@@ -285,6 +285,14 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual([gap for gap in answer["gaps"] if gap["must"]], [])
                 self.assertEqual(answer["read"][:2], ["vehicle", "kits"])
 
+    def test_whole_examples_of_cars_of_every_height_start_with_the_right_leg(self):
+        for name in ("enter-low-car-sit-first", "exit-low-car-both-feet", "enter-driver-seat-car", "exit-driver-seat-car", "enter-high-car-climb-in", "exit-high-car-climb-down"):
+            request = json.loads((motion_plan.GUIDE / "examples" / (name+".json")).read_text("utf8"))["request"]
+            swapped = json.dumps(request["poses"]).replace("left-foot", "@@").replace("right-foot", "left-foot").replace("@@", "right-foot")
+            for poses, wrong in ((request["poses"], False), (json.loads(swapped), True)):
+                with self.subTest(name, swapped=wrong):
+                    self.assertEqual("wrong_leg_first" in kinds(motion_plan.plan(dict(request, poses=poses))), wrong)
+
     def test_a_leg_may_swing_over_a_saddle(self):
         on = dict(pelvis=[0, 1.45, 0], yawDegrees=0)
         for seat in ("horse", "saddle"):
