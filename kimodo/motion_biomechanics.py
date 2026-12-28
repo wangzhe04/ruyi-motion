@@ -228,6 +228,19 @@ def _support(data, sk, offset):
     return info
 
 
+def _neck_tracks(data, sk, rules):
+    if sk.name in ("somaskel30", "somaskel77") and any(
+            one["metric"] == "neckSwing" and one["kind"] == "hard" and "maxDegrees" in one for one in rules):
+        names = sk.bone_order_names
+        return dict(neck_bends(lambda joint: data["local_rot_mats"][:, names.index(joint)], names, sk.neutral_joints.numpy().astype(float)))
+
+
+def _neck_peak(neck, rule, bound):
+    import numpy as np
+    if neck and (rule["metric"], rule["kind"], bound) == ("neckSwing", "hard", "maxDegrees"):
+        return np.fmax.reduce(list(neck.values()))
+
+
 def _checks(policy, angles, steps, fps, offset, neck=None):
     import numpy as np
     rows = []
@@ -240,16 +253,15 @@ def _checks(policy, angles, steps, fps, offset, neck=None):
             speed = bound == "maxSpeedDegreesPerSecond"
             pair = speed or bound == "maxChangeDegreesPerFrame"
             values = abs(steps[name])*(fps if speed else 1.) if pair else angles[name]
-            local = neck if (name, rule["kind"], bound) == ("neckSwing", "hard", "maxDegrees") else None
-            if local:
+            peak = _neck_peak(neck, rule, bound)
+            if peak is not None:
                 # Preserve the Neck1 reading on a pass. On a breach cite the worst offending segment.
-                peak = np.fmax.reduce(list(local.values()))
                 values = np.where(peak > limit, peak, values)
             finite = np.isfinite(values)
             low = bound == "minDegrees"
             violated = (values < limit if low else values > limit) & finite
-            if local:
-                finite = np.isfinite(list(local.values())).all(axis=0)
+            if peak is not None:
+                finite = np.isfinite(list(neck.values())).all(axis=0)
             value, frame = _extreme(values, offset+int(pair), low=low)
             status = "failed" if violated.any() else "inconclusive" if not finite.all() else "passed"
             if status == "inconclusive":
@@ -259,10 +271,10 @@ def _checks(policy, angles, steps, fps, offset, neck=None):
             rows.append(dict(metric=name, kind=rule["kind"], bound=bound, limit=limit, value=value,
                              peakFrame=frame, status=status, action=action, weight=rule.get("weight", 1.),
                              measuredFrames=int(finite.sum()), violatedFrames=int(violated.sum())))
-            if local:
-                rows[-1]["localPeaks"] = {part: _extreme(track, offset)[0] for part, track in local.items()}
+            if peak is not None:
+                rows[-1]["localPeaks"] = {part: _extreme(track, offset)[0] for part, track in neck.items()}
                 if frame is not None:
-                    rows[-1]["part"] = next(part for part, track in local.items() if track[frame-offset] == value)
+                    rows[-1]["part"] = next(part for part, track in neck.items() if track[frame-offset] == value)
     return rows
 
 
@@ -408,11 +420,7 @@ def evaluate(data, sk, fps, policy, *, offset=0, detail=False, ground=None, fk=F
                              else "missing_or_singular_reference")
         rows.append(row)
     support = _support(data, sk, offset)
-    neck = None
-    if (not estimated and sk.name in ("somaskel30", "somaskel77") and any(
-            one["metric"] == "neckSwing" and one["kind"] == "hard" and "maxDegrees" in one for one in policy.get("limits", ()))):
-        names = sk.bone_order_names
-        neck = dict(neck_bends(lambda joint: data["local_rot_mats"][:, names.index(joint)], names, sk.neutral_joints.numpy().astype(float)))
+    neck = None if estimated else _neck_tracks(data, sk, policy.get("limits", ()))
     checks = _checks(policy, angles, steps, fps, offset, neck)
     hard = [row for row in checks if row["kind"] == "hard"]
     failed = [row for row in hard if row["status"] == "failed"]
@@ -529,7 +537,7 @@ def _propose(data, sk, args, rules, angles, support):
     return {j: delta for j, delta in edits.items() if np.any(delta)}
 
 
-def _errors(rules, angles):
+def _errors(rules, angles, neck=None):
     """Preserve each frame and each hard bound separately. Never trade between limits."""
     import numpy as np
     errors = []
@@ -538,7 +546,8 @@ def _errors(rules, angles):
         for key in BOUNDS:
             if key not in rule:
                 continue
-            values = angles[name]
+            peak = _neck_peak(neck, rule, key)
+            values = angles[name] if peak is None else peak
             if key in ("maxChangeDegreesPerFrame", "maxSpeedDegreesPerSecond"):
                 values = abs(_steps(name, values))*(30. if key == "maxSpeedDegreesPerSecond" else 1.)
             errors.append(np.maximum(0., rule[key]-values if key == "minDegrees" else values-rule[key]))
@@ -563,7 +572,7 @@ def repair_angles(r, p, sk, args, *, support=None, estimated=False):
         return pose_tracks(value.astype(np.float32).astype(float), root, sk, 30, ground)
     base = tracks(r)
     angles = _angles(base, sk)
-    before = _errors(rules, angles)
+    before = _errors(rules, angles, _neck_tracks(base, sk, rules))
     count = int((before > 0.).sum())
     report.update(violationsBefore=count, violationsAfter=count)
     if not np.isfinite(before).all():
@@ -593,7 +602,7 @@ def repair_angles(r, p, sk, args, *, support=None, estimated=False):
         if ground is not None and (positions[:, feet, 1] < np.minimum(ground, original[:, feet, 1])-1e-5).any():
             reason = "ground_penetration"
             continue
-        after = _errors(rules, _angles(candidate, sk))
+        after = _errors(rules, _angles(candidate, sk), _neck_tracks(candidate, sk, rules))
         if not np.isfinite(after).all() or ((after > 0.) & ((before == 0.) | (after > before+1e-4))).any():
             reason = "regressed_constraint"
             continue

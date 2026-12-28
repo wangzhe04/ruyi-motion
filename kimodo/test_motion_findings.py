@@ -184,6 +184,47 @@ class RecordedTests(Rows):
 
 
 class ReportTests(Rows):
+    def test_slide_summary_defers_to_the_matching_foot(self):
+        import numpy as np
+        from scipy.spatial.transform import Rotation
+        import motion_interaction as judge
+        from motion_quality import analyze_tracks, pose_tracks
+        from test_motion_interaction import NAMES, SK, Stage, standing
+        r, p = standing(30, "stand")
+        r[:, NAMES.index("RightLeg")] = Rotation.from_euler("x", -60., degrees=True).as_matrix()
+        p[:, 0] = np.interp(np.arange(30), [5, 24], [0., .55])
+        data = pose_tracks(r, p, SK, 30)
+        report = analyze_tracks(data, SK, 30, dict(source="inbox/a.npz"), 0)
+        report["interaction"] = judge.report(Stage(data, SK), every=True)
+
+        def slides():
+            rows, _ = self.rows(status("motion_analyze", **report))
+            return [one for one in rows if one["code"] == "foot_slide"]
+        self.assertEqual(report["footSlide"]["metres"], .55)
+        found = slides()
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0]["status"], found[0]["args"]["part"]), ("failed", "left-foot"))
+        report["footSlide"]["metres"] = .56
+        self.assertEqual(len(slides()), 2)
+        report["footSlide"]["metres"] = .55
+        report["footSlide"]["framesExclusive"] = [6, 25]
+        self.assertEqual(len(slides()), 2)
+
+    def test_audition_keeps_the_neck_segment_and_bound(self):
+        from motion_audition import _compact
+        from motion_quality import analyze_tracks, pose_tracks
+        from scipy.spatial.transform import Rotation
+        from test_motion_ik import pose
+        sk, r, p = pose(77)
+        r[4:9, 5] = Rotation.from_euler("x", 120., degrees=True).as_matrix()
+        args = dict(source="inbox/a.npz", biomechanics=dict(limits=[dict(metric="neckSwing", kind="hard", maxDegrees=65.)]))
+        report = analyze_tracks(pose_tracks(r, p, sk, 30), sk, 30, args, 0, probe=lambda *_: {})
+        take = _compact(report, {}, 0, "b"*64)
+        rows, _ = self.rows(status("motion_audition", candidates=[take]))
+        neck, = [one for one in rows if one["code"] == "neck_swing"]
+        self.assertIn("Neck2", neck["text"])
+        self.assertEqual((neck["args"]["part"], neck["unit"]), ("Neck2", "degrees"))
+
     def test_low_foot_motion_is_separate_from_planted_drift(self):
         import numpy as np
         from compose import skeleton

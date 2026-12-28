@@ -30,7 +30,7 @@ def grade(value, limits, mild="warning"):
     return "error" if value > limits.error else mild
 
 
-def find(kind, severity, frames, peak, text, fix, *, value=None, expected=None, unit=None, part=None, at=None, move=None, weight=1., wide=None, across=None):
+def find(kind, severity, frames, peak, text, fix, *, value=None, expected=None, unit=None, part=None, at=None, move=None, weight=1., wide=None, across=None, mask=None):
     """One finding. Its category and, if they are not given, its unit and what is expected stand in motion_rules.json. weight orders findings of the same severity. For a picture: at is the place, move the way out, across the way to look along, wide the metres shown."""
     rule = FINDINGS["joint_*" if kind.startswith("joint_") else kind]
     row = dict(kind=kind, category=rule.category, severity=severity, frames=[int(frames[0]), int(frames[1])], frame=int(peak), text=text, fix=fix)
@@ -41,6 +41,8 @@ def find(kind, severity, frames, peak, text, fix, *, value=None, expected=None, 
         row["part"] = part
     row["_"] = dict(weight=float(weight), at=None if at is None else [float(v) for v in at], move=None if move is None else [float(v) for v in move], wide=wide,
                     across=None if across is None else [float(v) for v in across])
+    if mask is not None and not mask[slice(*frames)].all():
+        row["_"]["mask"] = mask[slice(*frames)].tolist()
     return row
 
 
@@ -371,7 +373,7 @@ def clearance(scene, request, rows):
     stage, found, limits = scene.stage, [], FINDINGS["clipping"]
     for row in rows:
         deep, f, part = row["depthMetres"], row["peakFrame"], row["part"]
-        long = row["endFrame"]-row["startFrame"]
+        long = row.get("_duration", row["endFrame"]-row["startFrame"])
         severity = "error" if deep >= limits.error or long >= limits.lasting["frames"] and deep >= limits.lasting["error"] or row.get("through") else "warning"
         move = np.array(row["moveMetres"], float)
         text = f"The {row['where']} {'are' if row['where'].endswith(('fingers', 'toes')) else 'is'} {deep*100:.0f} cm inside {row['obstacle']} at frame {f}"+(
@@ -436,11 +438,7 @@ def self_clipping(scene, request, before=None, window=None):
     """The skin of one part in another: legs, arms and hands in the trunk, hands in the thighs, also between two frames."""
     import motion_selfclip
     stage, found = scene.stage, []
-    start, end = window or (0, stage.n)
-    prior = None if before is None else tuple(track[start:end] for track in before)
-    for row in motion_selfclip.measure(stage.turned[start:end], stage.xyz[start:end], stage.size, before=prior):
-        for key in ("startFrame", "endFrame", "peakFrame"):
-            row[key] += start
+    for row in motion_selfclip.measure(stage.turned, stage.xyz, stage.size, before=before, window=window):
         f, a, b = row["peakFrame"], row["part"], row["other"]
         limits = FINDINGS["self_clipping"]["legs" if a.endswith(("leg", "foot")) and b.endswith(("leg", "foot")) else "hand" if a.endswith("hand") else "trunk"]
         if row["depthMetres"] < limits.warning*stage.size:
@@ -1101,10 +1099,11 @@ def support(scene, request, window=None):
     lead = ground+smooth*np.sqrt(np.maximum(scene.com[:, 1]-stage.ground, .3)/9.81)[:, None]
     away = np.array([_outside(lead[f], spots[f]) if spots[f] else 0. for f in range(stage.n)])/stage.size
     slow, limits = norm(smooth)/stage.size < .35, FINDINGS["off_balance"]
-    for a, b in runs((away > limits.warning) & slow, limits.frames, 2):
+    mask = (away > limits.warning) & slow
+    for a, b in runs(mask, limits.frames, 2):
         if window:
             a, b = max(a, window[0]), min(b, window[1])
-            if a >= b or not ((away[a:b] > limits.warning) & slow[a:b]).any():
+            if a >= b or not mask[a:b].any():
                 continue
         f = a+int(away[a:b].argmax())
         nearest = np.mean(spots[f], axis=0)-ground[f]
@@ -1113,7 +1112,7 @@ def support(scene, request, window=None):
         found.append(find("off_balance", "note" if not known else "error" if away[f] > limits.error and b-a > limits.errorFrames else "warning", (a, b), f,
                           f"The weight hangs {away[f]*100:.0f} cm outside everything that carries the body in frames {a} to {b-1}, and it neither falls nor steps.",
                           f"Shift the pelvis {step_in_words([move[0], 0., move[1]])} {request.where(f)}, set a foot under it, or let a hand hold on.", value=away[f],
-                          part="torso", at=stage.joint("Hips")[f], weight=1+4*away[f], wide=2.))
+                          part="torso", at=stage.joint("Hips")[f], weight=1+4*away[f], wide=2., mask=mask))
     return found
 
 
@@ -1347,9 +1346,6 @@ def joints(scene, request, tracks=None, *, window=None):
                 name = side if local else f"{side} {_NAMES[key]}".strip()
                 hard = severity == "warning" and over[f] > BEYOND.error.beyond and duration >= BEYOND.error.frames
                 grade = "error" if hard else severity
-                if local and any(row["kind"] in ("joint_neckNod", "joint_neckTilt") and ORDER[row["severity"]] <= ORDER[grade]
-                                 and row["frames"][0] <= a and b <= row["frames"][1] for row in found):
-                    continue  # The combined head movement already accounts for this bend.
                 text = (f"The {name} is {JOINTS[key]['low' if track[f] < 0 else 'high']} by {abs(track[f]):.0f} degrees at frame {f} "+
                         (f"(frames {a} to {b-1}), people reach about {abs(limit[1] if track[f] > limit[1] else limit[0])}." if severity == "warning" else
                          f"and stays beyond {abs(easy[1] if track[f] > easy[1] else easy[0])} for {duration/FPS:.1f} s. That is a strain."))
@@ -1361,7 +1357,7 @@ def joints(scene, request, tracks=None, *, window=None):
                 spot = stage.joint(side if local else joint)[f]
                 found.append(find("joint_"+key, grade, (a, b), f, text, fix, value=track[f], expected=list(limit if severity == "warning" else easy),
                                   part=f"{side}-{_NAMES[key]}" if side and not local else name, at=spot, weight=1+over[f]/25+(b-a)/120, wide=.9,
-                                  across=_plane(stage, key, side, f)))
+                                  across=_plane(stage, key, side, f), mask=mask))
     return found
 
 
@@ -1623,7 +1619,7 @@ def _folded(scene, request):
             f = a+int(np.argmin(np.einsum("nji,nj->ni", chest[a:b], stage.joint(side.capitalize()+"ForeArm")[a:b]-stage.joint("Chest")[a:b])[:, 2]))
             found.append(find("arm_behind", "warning", (a, b), f, f"The {side} arm has nothing to do and stays bent behind the trunk for {(b-a)/FPS:.1f} s (frames {a} to {b-1}), like a hand on the hip.",
                               f"Let it hang: {_hangs(side+'-arm', stage)}", value=(b-a)/FPS, part=side+"-arm",
-                              at=stage.joint(side.capitalize()+"ForeArm")[f], weight=.9+(b-a)/90, wide=1.6))
+                              at=stage.joint(side.capitalize()+"ForeArm")[f], weight=.9+(b-a)/90, wide=1.6, mask=masks[side]))
     return found
 
 
@@ -1748,6 +1744,11 @@ def settled(found, old, window=None):
         found = [row for row in found if row["frames"][0] < window[1] and window[0] < row["frames"][1]]
     if old:
         found = [changed for row in found if (changed := _changed(row, old)) is not None]
+    # Only a combined movement that survives the edit comparison can account for a local bend.
+    head = [row for row in found if row["kind"] in ("joint_neckNod", "joint_neckTilt")]
+    if head:
+        found = [row for row in found if row["kind"] != "joint_neckBend" or not any(
+            ORDER[one["severity"]] <= ORDER[row["severity"]] and one["frames"][0] <= row["frames"][0] and row["frames"][1] <= one["frames"][1] for one in head)]
     found.sort(key=lambda row: (ORDER[row["severity"]], -row["_"]["weight"], row["frame"], row["kind"]))
     return merged(found)
 
@@ -1760,14 +1761,19 @@ def _changed(row, old):
     overlaps = [was for was in old if row["kind"] == was["kind"] and row.get("part") == was.get("part") and a < was["frames"][1] and was["frames"][0] < b]
     if not overlaps:
         return row
+    # A run can bridge short gaps. Compare only frames that crossed the threshold in each clip.
     added = np.ones(b-a, dtype=bool)
-    inherited = np.zeros(b-a, dtype=bool)
+    added &= row["_"].get("mask", True)
+    inherited = ~added
     for was in overlaps:
         start, end = was["frames"]
-        span = slice(max(start-a, 0), end-a)
-        added[span] = False
+        lo, hi = max(a, start), min(b, end)
+        span = slice(lo-a, hi-a)
+        active = was["_"].get("mask")
+        covered = True if active is None else active[lo-start:hi-start]
+        added[span] &= np.logical_not(covered)
         if _same(row, was):
-            inherited[span] = True
+            inherited[span] |= covered
     if inherited.all():
         return None
     if added.any():
@@ -1811,14 +1817,9 @@ def measure(stage, window=None):
     args = dict(obstacles=stage.obstacles, poses=stage.poses, contacts=stage.contacts, characterScale=stage.size)
     small = dict(stage.tracks, posed_joints=stage.xyz/stage.size)
 
-    def intervals(mask):
-        if window:
-            mask[:window[0]] = mask[window[1]:] = False
-        return motion_readback._runs(mask)
-
-    return motion_clearance.measure(stage.tracks, stage.sk, stage.obstacles, motion_readback._BODY, intervals, stage.poses or None, stage.moving,
+    return motion_clearance.measure(stage.tracks, stage.sk, stage.obstacles, motion_readback._BODY, motion_readback._runs, stage.poses or None, stage.moving,
                                     homes=stage.homes, fists=fists, touches=motion_keys.handled(args, small, stage.sk, stage.moving, stage.homes) if stage.poses else None,
-                                    scale=stage.size, ground=stage.ground)[:24]
+                                    scale=stage.size, ground=stage.ground, window=window)[:24]
 
 
 def scores(scene, found):

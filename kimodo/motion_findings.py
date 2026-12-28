@@ -481,10 +481,13 @@ def issues(rows, left, who=None, count=None, part="issues"):
         unit, seen = unit_of(name, bound), number(one.get("observedValue"))
         ends = re.fullmatch(r"(.+)(Min|Max)(Metres|Degrees)?", name)
         what = big(words(ends[1] if ends else name))
+        if one.get("part"):
+            what += f" at {one['part']}"
         edge = "" if limit is None else f", and at {dict(Min='least', Max='most')[ends[2]]} {short(limit)} was asked for" if ends else f", and the limit is {short(limit)}"
         text = (f"{what} is {short(value)}{' '+unit if unit else ''}{edge}." if value is not None else
                 f"{what} is {short(seen)}{' '+unit if unit else ''} where it could be measured, but that is too little to decide{edge}." if seen is not None else f"{what} could not be measured{edge}.")
-        return [row(name, "numbers", "unknown" if value is None else "failed", text, frames=one.get("frames"), value=value if seen is None else seen, limit=limit, unit=unit, part=one.get("joint"), **who or {})]
+        return [row(name, "numbers", "unknown" if value is None else "failed", text, frames=one.get("frames"), value=value if seen is None else seen,
+                    limit=limit, unit=unit, part=one.get("part") or one.get("joint"), **who or {})]
     left.out(part, (count or 0)-len(rows or ()))
     # An analysis has the first six jumps of the root.
     full([one for one in rows or () if isinstance(one, dict) and one.get("metric") == "rootLeapMetres"], 6, part, left)
@@ -767,7 +770,7 @@ READ = frozenset(("keys", "interaction", "issues", "candidates", "takes", "notMa
                   "timeMapSuggestion", "footSlide"))
 
 
-def foot_slide(one, left):
+def foot_slide(one, left, found):
     """Low moving feet have their own evidence even when planted drift is zero."""
     if one["status"] == "not_detected":
         return []
@@ -775,6 +778,10 @@ def foot_slide(one, left):
         return [row("foot_slide", "feet", "unknown", one["note"], fix="Include a standing interval to establish foot height.")]
     if one["status"] != "suspected" or number(one.get("metres")) is None:
         left.out("footSlide")
+        return []
+    # Interaction rounds metres to three places, the summary to four.
+    if any(item["code"] == "foot_slide" and item.get("part") and item.get("frames") == one["framesExclusive"]
+           and item.get("unit") == "m" and item.get("value") == round(one["metres"], 3) for item in found):
         return []
     return [row("foot_slide", "feet", "warning", f"A low foot moved {short(one['metres'])} m. Sliding is suspected.",
                 value=one["metres"], unit="m", frames=one["framesExclusive"], fix=one["note"])]
@@ -791,12 +798,12 @@ def everything(status, left):
         except ODD:
             left.out(name)
     section("checks", lambda: checks(link, result, left))
-    if "footSlide" in result:
-        section("footSlide", lambda: foot_slide(result["footSlide"], left))
     if "keys" in result:
         section("keys", lambda: poses(result["keys"], left, edited=bool(result.get("clips")), number=rules(status)))
     if "interaction" in result:
         section("interaction", lambda: interaction(result["interaction"], left, number=rules(status)))
+    if "footSlide" in result:
+        section("footSlide", lambda: foot_slide(result["footSlide"], left, found))
     if operation == "motion_audition":
         section("candidates", lambda: audition(result, left))
     elif "candidates" in result:

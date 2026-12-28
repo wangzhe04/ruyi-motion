@@ -334,6 +334,43 @@ class Interaction(unittest.TestCase):
         self.assertLess(report["scoreV2"], previous["scoreV2"])
         self.assertEqual({one["part"] for one in report["findings"] if one["category"] == "joints" and one["severity"] == "error"}, {"Neck2", "Head"})
 
+    def test_reducing_a_nod_does_not_create_a_local_bend(self):
+        r, p = standing(30, "stand")
+        r[:, 5] = Rotation.from_euler("x", 100., degrees=True).as_matrix()
+        before = stage(r, p)
+        args = dict(base=dict(degrees="added"), layers=dict(alive=0),
+                    poses=[dict(frame=f, head=dict(pitchDegrees=-50)) for f in (0, 29)])
+        stepped, _, sourced = motion_keys.walked(args, (r, p), 30)
+        after = stage(*solver.solve(stepped, (r, p), 30, sourced)[:2])
+        np.testing.assert_allclose(judge.angles(after)["neckBend", "Neck2"], 87.5, atol=.01)
+        report = judge.report(after, before=before, every=True)
+        self.assertEqual(report["findings"], [])
+        self.assertEqual((report["score"], report["scoreV2"]), (100, 100))
+
+    def test_an_unchanged_nod_can_hide_a_worse_local_bend(self):
+        r, p = standing(30, "stand")
+        r[:, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        before = stage(r.copy(), p)
+        r[:, 5:7] = Rotation.from_euler("x", [[150], [-60]], degrees=True).as_matrix()
+        report = judge.report(stage(r, p), before=before, every=True)
+        self.assertEqual([(row["kind"], row["part"]) for row in report["findings"]], [("joint_neckBend", "Neck2")])
+        self.assertEqual(report["score"], 100)
+        self.assertLess(report["scoreV2"], 100)
+
+    def test_new_frames_exclude_the_gap_between_bends(self):
+        r, p = standing(30, "stand")
+        r[10:13, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        before = stage(r.copy(), p)
+        r[15:18, 5] = r[10, 5]
+        report = judge.report(stage(r, p), before=before, every=True)
+        nod, = [row for row in report["findings"] if row["kind"] == "joint_neckNod"]
+        self.assertEqual(nod["newFrames"], [[15, 18]])
+        before = stage(r.copy(), p)
+        r[13:15, 5] = r[10, 5]
+        report = judge.report(stage(r, p), before=before, every=True)
+        nod, = [row for row in report["findings"] if row["kind"] == "joint_neckNod"]
+        self.assertEqual(nod["newFrames"], [[13, 15]])
+
     def test_an_edit_cannot_inherit_a_worse_or_longer_bend(self):
         def bent(a, b):
             r, p = standing()
@@ -382,6 +419,38 @@ class Interaction(unittest.TestCase):
         clean = read(40, 60)
         self.assertEqual((clean["score"], clean["scoreV2"], sum(clean["counts"].values()), clean["findings"]), (100, 100, 0, []))
         self.assertEqual(read(0, 60), whole)
+
+    def test_window_keeps_one_frame_of_sustained_self_clipping(self):
+        r, p = standing(30, "stand")
+        r[10:20, NAMES.index("LeftLeg")] = Rotation.from_euler("z", -15., degrees=True).as_matrix()
+        what = stage(r, p)
+        whole = judge.report(what, every=True)
+        hit, = [row for row in whole["findings"] if row["kind"] == "self_clipping"]
+        self.assertEqual((hit["frame"], hit["value"]), (10, .034))
+        report = judge.report(what, window=(0, 11), every=True)
+        self.assertEqual(report["scores"]["selfClipping"], 85)
+        self.assertEqual(report["score"], whole["score"])
+        local, = [row for row in report["findings"] if row["kind"] == "self_clipping"]
+        self.assertEqual((local["frames"], local["frame"], local["value"]), ([10, 11], 10, hit["value"]))
+
+    def test_window_keeps_one_frame_of_sustained_contact_with_a_beam(self):
+        r, p = standing(30, "stand")
+        what = stage(r, p)
+        crown = float(motion_skin.vertices(what.turned[:1], what.xyz[:1])[0, :, 1].max())
+        beam = dict(name="beam", boxMin=[-1, crown-.031, -1], boxMax=[1, crown+.3, 1])
+        p[15:, 1] += .03
+        what = stage(r, p, obstacles=[beam])
+        whole, = judge.measure(what)
+        self.assertGreater(whole["depthMetres"], .05)
+        report = judge.report(what, window=(10, 11), every=True)
+        local, = [row for row in report["findings"] if row["kind"] == "clipping"]
+        self.assertEqual((local["part"], local["frames"], local["frame"]), ("head", [10, 11], 10))
+        self.assertAlmostEqual(local["value"], .031, delta=.005)
+        self.assertEqual(local["severity"], "warning")
+        self.assertLess(report["score"], 100)
+        p[:, 1] = .95
+        p[10, 1] = 1.
+        self.assertFalse(judge.measure(stage(r, p, obstacles=[beam]), window=(10, 11)))
 
     def test_window_measures_clearance_inside_the_selected_frames(self):
         r, p = standing()
