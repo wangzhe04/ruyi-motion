@@ -71,6 +71,7 @@ SPLAY, SCREW, OUT = 35., 15., 40.
 TURNED, SHUFFLE = 3., .12
 WEAPON = .2                                   # metres from the handle to the tip of what strikes instead of the hand that holds it
 GIRDLE = 3.                                   # degrees per frame that a collarbone moves to help a reach
+REACH_FRAMES = 14, 32                         # time for a hanging hand to reach, up to a metre
 THUMB = np.array([0., 0., 1.])                 # the thumb side of either hand: where a blade leaves the fist
 FACE = np.array([0., -1., 0.])                 # where the palm of either hand looks
 # Degrees that a handle lies diagonally in the fist, its tip towards the fingers. A sword that points on along the arm does so.
@@ -437,7 +438,8 @@ def finger_joints(side, spec):
 
 def reach_frames(here, there):
     """Frames a hanging hand needs to reach a target, both points in reference metres."""
-    return int(14+18*min(1., float(np.linalg.norm(here-there))))
+    least, most = REACH_FRAMES
+    return int(least+(most-least)*min(1., float(np.linalg.norm(here-there))))
 
 
 def named(way):
@@ -1506,18 +1508,23 @@ class Solver:
                 answer[:] = self.nodding(i, spec) if self.exact(i) else [spec.get(k+"Degrees", 0.) for k in ("yaw", "pitch", "roll")]
             keys[frame] = answer, row.get("ease", "smooth")
         keyed = any("head" in row for row in self.args["poses"])
-        natural = np.zeros((self.n, 3))
-        if self.degrees != "written":
+        angles = np.zeros((self.n, 3))
+        if keyed:
+            angles = self.blend(keys, part="head")
+        elif self.degrees != "written":
             # An unkeyed neck on a written base keeps its own local rotation.
-            natural[:, 1] = -.5*(lean+self.tilted[0])
-            natural[:, 2] = -.5*(side+self.tilted[1])
-        angles = self.blend(keys, part="head") if keyed else natural
+            angles[:, 1] = -.5*(lean+self.tilted[0])
+            angles[:, 2] = -.5*(side+self.tilted[1])
         if self.life.on:
-            angles = self.life.head(angles, keyed, bool(self.gaze), self.chest)
-            if keyed and motion_rules.rule() >= 6 and self.life.spec["head"] and self.life.free_look.any():
-                # Blend the two finished tracks so the automatic look cannot affect a keyed tangent or accent.
-                free = self.life.head(natural, False, False, self.chest)
-                angles += (free-angles)*(self.life.free_look*self.life.gain)[:, None]
+            free = None
+            if keyed and motion_rules.rule() >= 6 and self.life.spec["head"] and not self.based:
+                # Keep the entire interpolation, including delayed keys. A final lookAt keeps tracking its target.
+                poses = self.args["poses"]
+                last = max(i for i, row in enumerate(poses) if row["frame"] in keys)
+                if "head" in poses[last] and last not in self.gaze:
+                    after = next((p["frame"] for p in poses[last+1:] if "auto" not in p or "gesture" in p), self.n-1)
+                    free = self.delay.get("head", self.clock)-after
+            angles = self.life.head(angles, keyed, bool(self.gaze), self.chest, free)
         angles[:, 1] += .6*breath
         if "head" in self.impulse:
             angles = angles+self.impulse["head"]
@@ -3206,11 +3213,11 @@ class Solver:
     def solved_again(self):
         if self.again is None:
             which = request_of(self.args, self.given, self.n, self.sourced, self.flown)
-            if which not in SOLVED:
-                self.again = Solver(self.args, self.given, self.n, self.sourced, flown=self.flown)
-                self.again.run()
-                remember(which, self.again)
-            self.again = SOLVED[which]
+            self.again = SOLVED.get(which)
+            if self.again is None:
+                work = Solver(self.args, self.given, self.n, self.sourced, flown=self.flown)
+                work.run()
+                self.again = remember(which, work)
         return self.again
 
     def arm(self, side):
@@ -3569,8 +3576,10 @@ def request_of(args, base, n, sourced, flown):
 
 def remember(which, solver):
     # What the skin did to its hands, the arms that swing over directly, and the rotations. A copy: the caller goes on with the arrays of the solver.
+    answer = SimpleNamespace(surfaced={joint: track.copy() for joint, track in solver.surfaced.items()}, detours=[dict(row) for row in solver.detours], r=solver.r.copy())
     SOLVED.clear()
-    SOLVED[which] = SimpleNamespace(surfaced={joint: track.copy() for joint, track in solver.surfaced.items()}, detours=[dict(row) for row in solver.detours], r=solver.r.copy())
+    SOLVED[which] = answer
+    return answer
 
 
 def solve(args, base, n, sourced):
@@ -3655,8 +3664,8 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
         r, p = objects[name]
         return apply(r[span], point)+p[span]
 
-    def palm_wish(side, spec, frame):
-        """Original direction in world axes, before aiming the wrist or yielding to reach the place."""
+    def palm_error(side, spec, frame):
+        """Compare with the written direction in its own space, before any wrist or reach correction."""
         yaw = Rotation.from_matrix(tracks["global_rot_mats"][frame, 0]).as_euler("YXZ", degrees=True)[0]
         if trace is not None and abs((yaw-trace["yaw"][frame]+180.) % 360.-180.) > 1.:
             yaw = trace["yaw"][frame]             # Upside down or lying, the angles alone do not tell the heading.
@@ -3667,39 +3676,30 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
             way = body(yaw) @ palm_way(side, palm)
             if trace is not None and name in ("pelvis", "chest") and trace["share"][frame] > 0:
                 way = trace["lean"][frame] @ way
-        return way, yaw
+        turned = tracks["global_rot_mats"][frame, SIDES[side]["arm"][3]]
+        facing = -turned[:, 1] @ way
+        return round(float(np.degrees(np.arccos(np.clip(facing, -1., 1.)))), 1), named(-(body(yaw).T @ turned)[:, 1])
 
-    def held_palm(row, middle):
-        """A contact keeps its first wish in the object's axes. Between keys it inherits a held hand."""
-        side, start = row["joint"].split("-")[0], row["startFrame"]
-        space, at = objects.get(row["object"]), start
-        if "palm" in row:
-            wish = row["palm"]
-        elif "turned" in row:
-            wish = -(space[0][at] @ row["turned"])[:, 1]
-        else:
-            hand = {}
-            for pose in args["poses"]:
-                if pose["frame"] >= row["endFrame"]:
+    def held_hand(row, side):
+        """The first placed hand anchors a contact. Between keys the last placement lasts until release."""
+        hand = {}
+        for pose in args["poses"]:
+            if pose["frame"] >= row["endFrame"]:
+                break
+            spec = pose.get(side+"Hand", {})
+            if "position" in spec:
+                hand = spec
+                if pose["frame"] >= row["startFrame"]:
                     break
-                spec = pose.get(side+"Hand", {})
-                if "position" in spec or spec.get("relax") or "pose" in pose:
-                    hand = spec
-                    if pose["frame"] >= start and "palm" in hand:
-                        at = pose["frame"]
-                        break
-            if "palm" not in hand:
-                return
-            wish, _ = palm_wish(side, hand, at)
-        if space is not None:
-            wish = space[0][middle] @ (space[0][at].T @ wish)
-        facing = -tracks["global_rot_mats"][middle, SIDES[side]["arm"][3], :, 1] @ wish
-        return round(float(np.degrees(np.arccos(np.clip(facing, -1., 1.)))), 1)
+            elif spec.get("relax") or "pose" in pose:
+                hand = {}
+        return hand
 
     track = {joint: points(tracks, sk, joint) for joint in LIMBS.values()}
     rows = []
     for row in args["poses"]:
         # Footsteps the engine placed itself are its own means, not something the caller asked for.
+        row = row.get("gesture", row)
         for key, joint in LIMBS.items() if "auto" not in row else ():
             if "position" not in row.get(key, {}):
                 continue
@@ -3733,11 +3733,7 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
             if (moved := round(float(np.linalg.norm(swung))*size, 3)) > .004:
                 rows[-1]["movedByStyleMetres"] = moved
             if "palm" in row[key]:
-                turned, side = tracks["global_rot_mats"][frame], joint.split("-")[0]
-                way, yaw = palm_wish(side, row[key], frame)
-                facing = -turned[SIDES[side]["arm"][3]][:, 1] @ way
-                rows[-1]["palmDegrees"] = round(float(np.degrees(np.arccos(np.clip(facing, -1., 1.)))), 1)
-                rows[-1]["palmFaces"] = named(-(body(yaw).T @ turned[SIDES[side]["arm"][3]])[:, 1])
+                rows[-1]["palmDegrees"], rows[-1]["palmFaces"] = palm_error(joint.split("-")[0], row[key], frame)
             if "thumb" in row[key]:
                 side, name = joint.split("-")[0], row[key].get("space", "world")
                 turned, wish = tracks["global_rot_mats"][frame, SIDES[side]["arm"][3]], np.array(row[key]["thumb"], float)
@@ -3784,9 +3780,11 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
                            maxDriftMetres=round(float(drift.max()), 6), driftFrame=int(span[drift.argmax()]),
                            passed=bool(drift.max() <= row["toleranceMetres"])))
         if motion_rules.rule() >= 6 and row["joint"].endswith("-hand"):
-            middle = int(span[len(span)//2])
-            if (angle := held_palm(row, middle)) is not None:
-                pinned[-1].update(palmFrame=middle, palmDegrees=angle)
+            side = row["joint"].split("-")[0]
+            hand = held_hand(row, side)
+            if "palm" in hand:
+                middle = int(span[len(span)//2])
+                pinned[-1].update(palmFrame=middle, palmDegrees=palm_error(side, hand, middle)[0])
     return rows, pinned
 
 
@@ -4028,7 +4026,8 @@ def report(args, values, sk, trace):
     ground, names = args.get("groundMetres", 0.), {v: k for k, v in LIMBS.items()}
     n = len(tracks["root_positions"])
     placed = {row["frame"] for row in args["poses"] if "auto" in row}
-    warnings, look, clamped, vital = [], [row["frame"] for row in args["poses"] if "auto" not in row], [], []
+    written = [row.get("gesture", row) for row in args["poses"] if "auto" not in row or "gesture" in row]
+    warnings, look, clamped, vital = [], [row["frame"] for row in written], [], []
     for joint, short in trace["clamps"].items():
         short = short*size
         for a, b, peak in ranges(short, .005):
@@ -4092,7 +4091,8 @@ def report(args, values, sk, trace):
             if name in row and degrees != "added" and abs(row[name]-spec[name]) > WRIST:
                 warnings.append((-.05, f"The {names[row['joint']]} wrist is at {name} {row[name]:.0f} at frame {row['frame']}, not at "
                                  f"{spec[name]:.0f}. What the hand holds or a fast move keeps it. Ask for less, or let go first."))
-        if turned_off(row, "palmDegrees", PALM):
+        if turned_off(row, "palmDegrees", PALM) and not any(c["joint"] == row["joint"] and c["startFrame"] <= row["frame"] < c["endFrame"]
+                                                            and c.get("palmDegrees", 0.) >= row["palmDegrees"] for c in contacts):
             warnings.append((-.05, f"The {names[row['joint']]} palm faces {row['palmDegrees']:.0f} degrees away from the "
                              f"asked direction at frame {row['frame']}{others(row, 'palmDegrees', PALM)}, it faces {row['palmFaces']}. Its place comes first, and a forearm "
                              "turns about 85 degrees. Take what it faces, another swivelDegrees, or turn the body."))
@@ -4128,10 +4128,10 @@ def report(args, values, sk, trace):
                              f"or take it with space {thing!r} and thumb = its points."))
     for row in contacts:
         look.extend((row["startFrame"], row["endFrame"]-1))
-        if "palmDegrees" in row and row["palmDegrees"] >= motion_rules.at("hand.contactPalm"):
+        if row.get("palmDegrees", 0.) > PALM:
             look.append(row["palmFrame"])
-            warnings.append((-.06, f"The {names[row['joint']]} palm is {row['palmDegrees']:.1f} degrees off at frame {row['palmFrame']} "
-                             f"during contact with {row['object']}. Position takes priority. Adjust swivelDegrees or turn the body."))
+            warnings.append((-.06, f"The {names[row['joint']]} palm faces {row['palmDegrees']:.1f} degrees away from the asked direction "
+                             f"at frame {row['palmFrame']} during contact. Adjust swivelDegrees or turn the body."))
         if not row["passed"] and not stretched(row["joint"], row["driftFrame"]):
             why, off = "", trace["astray"].get(row["joint"]) if args.get("base", {}).get("degrees") and not args.get("partners") else None
             if off is not None and np.linalg.norm(off[row["driftFrame"]])*size > .005:
@@ -4259,7 +4259,7 @@ def report(args, values, sk, trace):
         moved = np.linalg.norm(out, axis=1)*size
         surfaced.extend(dict(joint=joint, startFrame=a, endFrame=b, maxMovedMetres=round(float(moved[peak]), 3), peakFrame=peak)
                         for a, b, peak in ranges(moved, .005))
-    named = [{k: row[k] for k in ("frame", "name", "support") if k in row} for row in args["poses"] if "auto" not in row]
+    named = [{k: row[k] for k in ("frame", "name", "support") if k in row} for row in written]
     return dict(schema=SCHEMA_ID, poses=named, passed=sound(targets, contacts, clamped), **(dict(held=held) if held else {}),
                 warnings=[text for _, text in warnings[:10]], targets=targets, contacts=contacts, reach=clamped,
                 **(dict(surface=surfaced) if surfaced else {}), ballistic=flights, pelvisLoweredMetres=round(float((lowered+stepped).max(initial=0.)), 4),

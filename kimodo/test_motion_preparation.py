@@ -1,5 +1,6 @@
 """Check the delivered hands and head on a flat floor."""
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -13,10 +14,8 @@ def solve(poses, **more):
     args = dict(poses=poses, **more)
     n, sk = keys.length(args), solver.skeleton(77)
     stepped, notes, sourced = keys.walked(args, None, n)
-    solver.SOLVED.clear()
     r, p, _, detours, _ = solver.solve(stepped, None, n, sourced)
     data = dict(local_rot_mats=r.astype(np.float32), root_positions=p.astype(np.float32))
-    solver.SOLVED.clear()
     tracks = solver.replay(data, sk)
     trace = solver.trace(stepped, None, n, sourced, tracks, detours)
     return tracks, solver.report(stepped, data, sk, trace), stepped, notes
@@ -24,13 +23,32 @@ def solve(poses, **more):
 
 class PreparationTests(unittest.TestCase):
     def test_two_steps_fit_if_the_right_foot_opens_the_turn(self):
-        poses = [pose(0, move="walk"), pose(28, z=.57, yaw=60)]
-        tracks, report, stepped, notes = solve(poses)
-        self.assertEqual(notes, [])
-        self.assertEqual(stepped["gait"][0]["falls"], [["right", 14], ["left", 26]])
-        self.assertTrue(report["passed"], report["warnings"])
-        self.assertFalse(report["reach"])
-        np.testing.assert_allclose(tracks["root_positions"][-1], [0., 1., .57], atol=.001)
+        for count in ({}, dict(steps=2)):
+            with self.subTest(count=count):
+                poses = [pose(0, move="walk", **count), pose(28, z=.57, yaw=60)]
+                tracks, report, stepped, notes = solve(poses)
+                self.assertEqual(notes, [])
+                self.assertEqual(stepped["gait"][0]["falls"], [["right", 14], ["left", 26]])
+                self.assertTrue(report["passed"], report["warnings"])
+                self.assertFalse(report["reach"])
+                np.testing.assert_allclose(tracks["root_positions"][-1], [0., 1., .57], atol=.001)
+
+    def test_either_foot_can_be_planted_before_the_walk_ends(self):
+        poses = [pose(0, move="walk", steps=4), pose(60, z=1.6), pose(90, z=1.6)]
+        for side in ("left", "right"):
+            with self.subTest(side=side):
+                contacts = [dict(joint=side+"-foot", startFrame=55, endFrame=91)]
+                with rules.by(5):
+                    old, before, _, _ = solve(poses, contacts=contacts)
+                tracks, report, stepped, notes = solve(poses, contacts=contacts)
+                self.assertEqual(notes, [])
+                self.assertTrue(report["passed"], report["warnings"])
+                falls = stepped["gait"][0]["falls"]
+                self.assertEqual([s for s, f in falls][::2], [side, side])
+                self.assertEqual(len(falls), 4)
+                self.assertEqual(before["passed"], side == "right")
+                if before["passed"]:
+                    np.testing.assert_array_equal(tracks["local_rot_mats"], old["local_rot_mats"])
 
     def test_the_walk_leaves_time_for_the_button(self):
         goal = [-.24, 1.36, 2.05]
@@ -47,7 +65,7 @@ class PreparationTests(unittest.TestCase):
                 self.assertEqual(np.flatnonzero(np.linalg.norm(hand-goal, axis=1) < .0001)[0], at)
                 self.assertLess(speed.max(), rules.FINDINGS["hand_flies"].warning)
                 np.testing.assert_array_equal(tracks["global_rot_mats"][:, 10:15], old["global_rot_mats"][:, 10:15])
-                if at == 120:
+                if at >= 80:
                     np.testing.assert_array_equal(tracks["local_rot_mats"], old["local_rot_mats"])
                 else:
                     self.assertNotIn("rightHand", next(p for p in step["poses"] if p["frame"] == 60))
@@ -55,6 +73,44 @@ class PreparationTests(unittest.TestCase):
                     self.assertEqual(list(swings), [16, 30] if at == 63 else [16, 30, 45])
                     if at == 70:
                         self.assertGreater(swings[45][2], 0.)   # No time to swing back behind the hips.
+
+    def test_contact_start_is_the_deadline_even_if_the_key_is_later(self):
+        goal = [-.24, 1.36, 2.05]
+        poses = [pose(0, move="walk"), pose(60, z=1.6), pose(90, z=1.6, rightHand=dict(position=goal))]
+        tracks, report, _, _ = solve(poses, contacts=[dict(joint="right-hand", startFrame=63, endFrame=91)])
+        hand = solver.points(tracks, solver.skeleton(77), "right-hand")
+        self.assertTrue(report["passed"], report["warnings"])
+        self.assertLess(np.linalg.norm(hand[63]-goal), .001)
+        self.assertLess(np.linalg.norm(np.diff(hand, axis=0), axis=1).max()*solver.FPS, rules.FINDINGS["hand_flies"].warning)
+
+    def test_a_hand_prepared_on_a_footfall_stays_placed_at_the_stop(self):
+        ready = dict(space="pelvis", position=[-.22, .19, .28])
+        poses = [pose(0, move="walk"), dict(frame=45, name="ready", rightHand=ready), pose(60, z=1.6),
+                 pose(90, z=1.6, rightHand=dict(position=[-.24, 1.36, 2.05]))]
+        _, report, step, _ = solve(poses)
+        self.assertEqual([p["frame"] for p in step["poses"] if "rightHand" in p], [45, 90])
+        self.assertEqual([t["frame"] for t in report["targets"] if t["joint"] == "right-hand"], [45, 90])
+        self.assertIn(dict(frame=45, name="ready"), report["poses"])
+        self.assertFalse(any(t["frame"] == 45 and t["joint"] != "right-hand" for t in report["targets"]))
+        self.assertTrue(report["passed"], report["warnings"])
+
+    def test_a_finger_change_and_a_grip_do_not_free_the_arm(self):
+        hand = dict(position=[-.26, .2, .3], space="pelvis")
+        for start, objects in (([pose(0, rightHand=hand)], []),
+                               ([], [dict(name="bag", held=[dict(joint="right-hand", startFrame=0, endFrame=81, snap=True)])])):
+            with self.subTest(objects=objects):
+                poses = [*start, pose(20, move="walk", rightHand=dict(fingers="grip")), pose(80, z=1.6)]
+                stepped, _, _ = keys.walked(dict(poses=poses, objects=objects), None, 81)
+                self.assertFalse(any("rightHand" in p for p in stepped["poses"] if p["frame"] > 20))
+                self.assertTrue(any(p.get("leftHand", {}).get("swings") for p in stepped["poses"]))
+
+    def test_a_hold_at_the_stop_keeps_the_arm_down(self):
+        poses = [pose(0, move="walk"), pose(60, z=1.6, ease="hold"),
+                 pose(65, z=1.6, rightHand=dict(position=[-.24, 1.36, 2.05]))]
+        with rules.by(5):
+            old = solve(poses)[0]
+        tracks = solve(poses)[0]
+        np.testing.assert_array_equal(tracks["local_rot_mats"], old["local_rot_mats"])
 
     def test_written_release_ends_the_swing_even_before_a_reach(self):
         poses = [pose(0, move="walk"), pose(60, z=1.6, rightHand=dict(relax=True, fingers="open")),
@@ -101,29 +157,37 @@ class PreparationTests(unittest.TestCase):
                 yaw = np.degrees(np.arctan2(head[:, 0, 2], head[:, 2, 2]))
                 self.assertGreater(yaw[85] if turn else -yaw[100], 15.)
 
-    def test_a_written_look_keeps_both_neighbouring_poses(self):
-        poses = [pose(0), pose(55), pose(70, head=dict(yawDegrees=24)), pose(85), pose(150)]
-        layers = dict(alive=dict(head=1))
-        with rules.by(5):
-            old = solve(poses, layers=layers)[0]
-        tracks = solve(poses, layers=layers)[0]
-        neck = tracks["local_rot_mats"][:, 4:7]
-        before = old["local_rot_mats"][:, 4:7]
-        np.testing.assert_array_equal(neck[55:86], before[55:86])
-        for at in (40, 110):
-            self.assertGreater(np.max(abs(neck[at]-before[at])), .01)
-        for at in (54, 86):
-            self.assertLess(np.max(abs(neck[at]-before[at])), .02)
+    def test_a_long_look_and_the_path_between_head_keys_stay_written(self):
+        for poses in ([pose(0, head=dict(lookAt=[1, 1.6, 1])), pose(150)],
+                      [pose(0, head=dict(yawDegrees=45)), pose(150, head=dict(yawDegrees=45))],
+                      [pose(0, head=dict(yawDegrees=76)), pose(15), pose(70, move="turn"), pose(110, yaw=90)],
+                      [pose(0, head=dict(yawDegrees=45)), pose(20), pose(80, rightHand=dict(position=[-.35, 1.3, .4])),
+                       pose(120), pose(150, head=dict(yawDegrees=-20))]):
+            with self.subTest(poses=poses):
+                layers = dict(alive=dict(head=.6))
+                with rules.by(5):
+                    old = solve(poses, layers=layers)[0]
+                tracks = solve(poses, layers=layers)[0]
+                np.testing.assert_array_equal(tracks["local_rot_mats"], old["local_rot_mats"])
 
     def test_a_palm_can_miss_while_its_contact_passes(self):
-        poses = [pose(0, rightHand=dict(position=[-.23, 1.2, .45], palm="outward")), pose(20)]
+        poses = [pose(0, rightHand=dict(position=[-.23, 1.2, .45], palm="backward")), pose(20)]
         tracks, report, _, _ = solve(poses, contacts=[dict(joint="right-hand", startFrame=0, endFrame=21)])
         held = next(row for row in report["contacts"] if row["joint"] == "right-hand")
         normal = -tracks["global_rot_mats"][10, solver.SIDES["right"]["arm"][3], :, 1]
         self.assertTrue(held["passed"] and report["passed"])
-        self.assertAlmostEqual(held["palmDegrees"], np.degrees(np.arccos(-normal[0])), delta=.051)
-        self.assertTrue(any("palm" in text and "frame 10" in text for text in report["warnings"]))
+        self.assertAlmostEqual(held["palmDegrees"], np.degrees(np.arccos(-normal[2])), delta=.051)
+        messages = [text for text in report["warnings"] if "palm" in text]
+        self.assertEqual(len(messages), 1)
+        self.assertIn("frame 10", messages[0])
         self.assertTrue(all("palmDegrees" not in c for c in report["contacts"] if c["joint"].endswith("foot")))
+
+    def test_a_contact_and_a_target_have_the_same_warning_limit(self):
+        poses = [pose(0, rightHand=dict(position=[-.23, 1.2, .45], palm="outward")), pose(20)]
+        _, report, _, _ = solve(poses, contacts=[dict(joint="right-hand", startFrame=0, endFrame=21)])
+        held = next(row for row in report["contacts"] if row["joint"] == "right-hand")
+        self.assertTrue(55 < held["palmDegrees"] < solver.PALM)
+        self.assertFalse(any("palm" in text for text in report["warnings"]))
 
     def test_position_takes_priority_but_the_original_direction_is_measured(self):
         hand = dict(position=[-.23, 1.56, .64], palm=[0, 0, 1])
@@ -156,12 +220,40 @@ class PreparationTests(unittest.TestCase):
         wish = solver.tracks_of(dict(objects=[door]), 21)["door"][0][10, :, 2]
         self.assertAlmostEqual(held["palmDegrees"], np.degrees(np.arccos(np.clip(normal @ wish, -1., 1.))), delta=.051)
 
+    def test_the_door_does_not_turn_a_world_direction(self):
+        door = dict(name="door", origin=[-.23, 1.2, .45], keys=[dict(frame=0, degrees=0), dict(frame=20, degrees=60)])
+        hand = dict(position=door["origin"], palm=[0, 0, 1])
+        tracks, report, _, _ = solve([pose(0, rightHand=hand), pose(20)], objects=[door],
+                                     contacts=[dict(joint="right-hand", object="door", startFrame=0, endFrame=21)])
+        held = next(row for row in report["contacts"] if row["joint"] == "right-hand")
+        normal = -tracks["global_rot_mats"][10, solver.SIDES["right"]["arm"][3], :, 1]
+        self.assertAlmostEqual(held["palmDegrees"], np.degrees(np.arccos(normal[2])), delta=.051)
+
+    def test_an_interrupted_replay_can_retry_even_if_another_request_replaces_the_cache(self):
+        args = dict(poses=[pose(0), pose(20)])
+        check = solver.Solver(args, None, 21, {})
+        remember = solver.remember
+
+        def replace(which, work):
+            answer = remember(which, work)
+            solver.SOLVED.clear()
+            return answer
+
+        with patch.object(solver, "SOLVED", {}):
+            with patch.object(solver.Solver, "run", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+                check.solved_again()
+            with patch.object(solver, "remember", side_effect=replace) as saved:
+                result = check.solved_again()
+            saved.assert_called_once()
+            self.assertEqual(result.detours, [])
+            self.assertIs(check.solved_again(), result)
+
     def test_replay_uses_the_receipt_rule_and_checks_the_measured_palm(self):
         args = dict(poses=[pose(0, move="walk", head=dict(yawDegrees=0)), pose(60, z=1.6),
                            pose(63, z=1.6, rightHand=dict(position=[-.24, 1.36, 2.05], palm="down")), pose(79, z=1.6)],
                     layers=dict(alive=dict(head=1)), contacts=[dict(joint="right-hand", startFrame=63, endFrame=80)])
         sk = solver.skeleton(77)
-        for rule in (5, rules.NOW):
+        for rule in (3, 5, rules.NOW):
             with rules.by(rule):
                 stepped, notes, src = keys.walked(args, None, 80)
                 r, p, _, detours, _ = solver.solve(stepped, None, 80, src)
@@ -169,7 +261,6 @@ class PreparationTests(unittest.TestCase):
                 report = keys.assess(args, stepped, notes, data, sk, None, src, detours)
                 report["pins"], report["segments"] = keys.pins("take", args, 80)
                 report["fewerPins"] = keys.fewer(report["pins"], args, solver.replay(data, sk), sk)
-            solver.SOLVED.clear()
             held = next(row for row in report["contacts"] if row["joint"] == "right-hand")
             self.assertEqual("palmDegrees" in held, rule == rules.NOW)
             self.assertEqual(keys.verify(data, args, dict(keys=report))["passed"], report["passed"])
@@ -177,3 +268,4 @@ class PreparationTests(unittest.TestCase):
                 held["palmDegrees"] += 10
                 with self.assertRaisesRegex(ValueError, "Contacts"):
                     keys.verify(data, args, dict(keys=report), new=True)
+            self.assertEqual(rules.rule(), rules.NOW)

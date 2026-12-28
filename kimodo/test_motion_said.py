@@ -88,6 +88,8 @@ SAMPLES = [
     S("The leftHand wrist is at wristDegrees 40 at frame 12, not at -10. What the hand holds or a fast move keeps it. Ask for less, or let go first.", "wrist_off", 40, "degrees", part="left-wrist", asked=-10.),
     S("The leftHand palm faces 50 degrees away from the asked direction at frame 12 (and at 20 (44)), it faces [0.0, 1.0, 0.0]. Its place comes first, and a forearm turns about 85 degrees. Take what it faces, another "
       "swivelDegrees, or turn the body.", "palm_off", 50, "degrees", part="left-hand"),
+    S("The rightHand palm faces 75.2 degrees away from the asked direction at frame 10 during contact. Adjust swivelDegrees or turn the body.",
+      "palm_off", 75.2, "degrees", part="right-hand"),
     S("What the rightHand holds points 30 degrees off at frame 12, and its tip is 0.31 m from where that direction puts it. If the tip has to hit something there, move or turn the hand until tipMissMetres is small.",
       "held_tip_off", 30, "degrees", part="right-hand"),
     S("What the rightHand holds misses the asked direction by 30 degrees at frame 12, it points to [0.0, 1.0, 0.0]. It lies as it stood when the hand took it at frame 12. Turn it there with its keys, let the hold snap, or "
