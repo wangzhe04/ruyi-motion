@@ -967,7 +967,7 @@ def along(args, stepped, base, frames, sourced, sk, progress, found):
     notes, blocked = [], None
     for joint, lo, hi in windows:
         before, after = (float(v[1]["clamps"][joint][lo:hi].max())*size for v in (old, new))
-        if after > TARGET and after >= before/2:
+        if after > TARGET:
             blocked = "the gain is too small"
         notes.append(dict(joint=joint, startFrame=lo, endFrame=hi, pelvisMetres=round(float(distance[lo:hi].max()), 4),
                           beforeMetres=round(before, 4), afterMetres=round(after, 4)))

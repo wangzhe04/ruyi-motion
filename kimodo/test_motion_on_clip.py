@@ -512,6 +512,15 @@ class AlongTests(ClipTests):
                 if "ballistic" not in option:
                     np.testing.assert_array_equal(found[1], base[1])
 
+    def test_the_body_stays_when_the_hand_would_still_not_get_there(self):
+        source, clip = self.put("stand", solved("stand61", frames=61, poses=[dict(frame=0)]))
+        far = [dict(frame=24, leftHand=dict(position=[.219194, .761890, .445808])), dict(frame=30, leftHand=dict(position=[.219194, .761890, -.434192]))]
+        keys, data, _ = self.run_job(source, far)
+        self.assertFalse(keys["passed"])
+        self.assertFalse(keys["along"]["kept"])
+        self.assertGreater(keys["along"]["triedShortfallMetres"], .02)
+        np.testing.assert_array_equal(data["root_positions"], clip["root_positions"])
+
     def test_a_correction_that_snaps_the_knees_is_rejected(self):
         source, clip = self.put("stand", solved("stand61", frames=61, poses=[dict(frame=0)]))
         goal = solver.points(clip, SK, "left-hand")[30]-[0, .10, 0]
