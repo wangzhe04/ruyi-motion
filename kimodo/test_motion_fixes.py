@@ -1,5 +1,7 @@
 """A fix is a trial on a copy. The take and the request still belong to the caller."""
 import copy
+import json
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -39,7 +41,8 @@ class Trials(unittest.TestCase):
             np.testing.assert_array_equal(before[name], after[name])
         row, = report["keys"]["interaction"]["worst"]
         self.assertNotIn("tried", old["keys"]["interaction"]["worst"][0])
-        self.assertEqual(row["tried"], {"from": .044, "to": 0, "unit": "m"})
+        self.assertEqual(row["value"], .044)
+        self.assertEqual(row["tried"], {"from": .024, "to": 0, "unit": "m"})
         self.assertIn("rightHand.position [-0.35, 1.20, 0.38]", row["fix"])
         motion_keys.verify(after, args, report, new=True)
         forged = copy.deepcopy(report)
@@ -59,7 +62,8 @@ class Trials(unittest.TestCase):
         with patch.object(judge, "clearance", backwards), patch.object(fixes, "monotonic", lambda: 0):
             report, _ = self.take(box(.49))
         row, = report["keys"]["interaction"]["worst"]
-        self.assertEqual(row["tried"], {"from": .034, "to": 0, "unit": "m"})
+        self.assertEqual(row["value"], .034)
+        self.assertEqual(row["tried"], {"from": .014, "to": 0, "unit": "m"})
         self.assertIn("0.39]", row["fix"])
 
     def test_analysis_without_request_makes_no_claim(self):
@@ -70,10 +74,49 @@ class Trials(unittest.TestCase):
         self.assertIn("Move the right hand", row["fix"])
         self.assertIs(row["tried"], False)
 
+    def test_bad_interaction_is_a_verification_error(self):
+        args = box(.494)
+        report, data = self.take(args)
+        for bad in (None, {"worst": [None]}, {"worst": 1}):
+            with self.subTest(interaction=bad), self.assertRaisesRegex(ValueError, "Interaction"):
+                motion_keys.verify(data, args, dict(report, keys=dict(report["keys"], interaction=bad)))
+
+    def test_paste_the_published_fix_and_solve_again(self):
+        reach = dict(frames=12, poses=[examples.pose(0, [0, 1, 0], rightHand=dict(position=[-.35, 1.2, .96], space="door", thumb=[0, 1, 0], fingers="grip"))],
+                     objects=[dict(name="door", origin=[0, 0, 0], keys=[dict(frame=0, degrees=0), dict(frame=11, degrees=0)])],
+                     contacts=[dict(joint="right-hand", object="door", startFrame=0, endFrame=12)],
+                     obstacles=[dict(name="handle", shape="capsule", radius=.012, object="door", kind="handle", **{"from": [-.35, 1., .45], "to": [-.35, 1.4, .45]})])
+        heel = dict(frames=12, poses=[examples.pose(0, [0, .95, 0], leftFoot=dict(position=[.12, -.04, 0], pitchDegrees=0), support=["right-foot@ground"])],
+                    obstacles=[dict(name="floor", kind="floor", boxMin=[0, -.4, -.4], boxMax=[.4, 0, 0])])
+        for args, kind, part in ((box(.494), "clipping", "right-hand"), (reach, "grip_beside", "right-hand"), (heel, "clipping", "left-foot")):
+            with self.subTest(part=part, kind=kind), patch.object(fixes, "monotonic", lambda: 0):
+                before = self.take(args)[0]["keys"]
+                row, = [r for r in before["interaction"]["worst"] if r["kind"] == kind and r["part"] == part]
+                if args is reach:
+                    self.assertGreater(before["reach"][0]["maxShortfallMetres"], motion_keys.TARGET)
+                elif args is heel:
+                    self.assertLess(before["clearance"][0]["at"][2], 0)  # Behind the ankle.
+                else:
+                    self.assertEqual(row["value"], .03)
+                edit = re.fullmatch(r"Write (\w+)\.position (\[.*\])(?: in space (\w+))? at frame (\d+)\.", row["fix"])
+                self.assertIsNotNone(edit, row)
+                pose = next(p for p in args["poses"] if p["frame"] == int(edit[4]))
+                self.assertEqual(pose[edit[1]].get("space"), edit[3])
+                pose[edit[1]]["position"] = json.loads(edit[2])
+                after, data = self.take(args)
+                if args is reach:
+                    self.assertFalse(any(r["maxShortfallMetres"] > motion_keys.TARGET for r in after["keys"]["reach"]))
+                stage = examples.of_request(args, data, examples.SK)
+                rows = judge.report(stage, every=True)["findings"]
+                measured = max((max(0, r["value"]-r["expected"][1]) for r in rows if r["kind"] == kind and r["part"] == part), default=0.)
+                self.assertEqual(row["tried"]["unit"], "m")
+                self.assertAlmostEqual(row["tried"]["from"], row["value"]-row["expected"][1])
+                self.assertLess(abs(measured-row["tried"]["to"]), .002)
+
     def scenario(self):
         self.args = box(.48)
         self.fault = judge.find("clipping", "error", (0, 12), 0, "Hand in box.", "Write rightHand.position.", value=.06, part="right-hand",
-                                edit=(0, "rightHand", "position", np.array([-.35, 1.2, .37])))
+                                expected=[0, 0], edit=(0, "rightHand", "position", np.array([-.35, 1.2, .37])))
         self.row = judge.public(self.fault)
         self.report = dict(passed=False, interaction=dict(counts=dict(error=1), worst=[self.row]))
 
@@ -104,6 +147,67 @@ class Trials(unittest.TestCase):
             run.assert_not_called()
             self.assertIs(self.row["tried"], False)
             self.assertEqual(self.row["fix"], self.fault["fix"])
+
+    def test_moved_warning_counts_but_an_old_one_elsewhere_does_not(self):
+        for moved, expected in ((.07, False), (.03, .03), (.01, .02)):
+            with self.subTest(moved=moved):
+                self.scenario()
+                self.fault.update(frames=[0, 3], severity="warning")
+                self.row.update(judge.public(self.fault))
+                self.report["interaction"]["counts"]["error"] = 0
+                other = dict(self.fault, frames=[8, 12], frame=8, value=.08)
+                new = [dict(self.fault, value=.02), dict(self.fault, frames=[4, 6], frame=4, value=moved), other.copy()]
+                with patch.object(fixes, "measure", return_value=(self.report, new)):
+                    fixes.check(self.args, self.report, [self.fault, other], None, 12, None, 2.)
+                if expected is False:
+                    self.assertIs(self.row["tried"], False)
+                else:
+                    self.assertEqual(self.row["tried"]["to"], expected)
+
+    def test_growth_elsewhere_counts_for_the_same_obstacle(self):
+        self.scenario()
+        self.fault["_"]["into"] = "box"
+        other = dict(self.fault, frames=[12, 16], frame=12, value=.03)
+        wall = dict(other, _=dict(other["_"], into="wall"), value=.1)
+        for depth, expected in ((.02, 0), (.03, 0), (.04, .04)):
+            new = [dict(other, value=depth), wall]
+            self.assertEqual(fixes.remaining(self.fault, [self.fault, other], new), expected)
+
+    def test_opposite_wrist_limit_is_a_new_error(self):
+        self.scenario()
+        high = judge.find("joint_wrist", "error", (0, 12), 0, "Bent.", "Ease.", value=120, expected=[-72, 85], part="right-wrist")
+        low = dict(high, value=-120)
+        self.assertFalse(fixes.safer(self.report, [high], self.report, [low]))
+        self.assertFalse(fixes.same(high, dict(low, value=-73)))
+        self.assertEqual(fixes.remaining(high, [high], [low]), 48)
+        self.assertEqual([fixes.amount(r) for r in (high, low, dict(high, value=80))], [35, 48, 0])
+
+    def test_timeout_interrupts_even_under_a_debugger_and_inside_except_exception(self):
+        self.scenario()
+        clock, completed = [0.], []
+
+        def slow(*args):
+            clock[0] = 11.
+            try:
+                fixes.amount(self.fault)
+            except Exception:
+                pass
+            completed.append(True)
+            return self.report, []
+
+        saved = sys.gettrace()
+        for debugger in (None, lambda *args: None):
+            with self.subTest(debugger=debugger), patch.object(fixes, "measure", slow), patch.object(fixes, "monotonic", lambda: clock[0]):
+                clock[0] = 0.
+                completed.clear()
+                try:
+                    sys.settrace(debugger)
+                    fixes.check(self.args, self.report, [self.fault], None, 12, None, 2.)
+                    self.assertIs(sys.gettrace(), debugger)
+                finally:
+                    sys.settrace(saved)
+                self.assertFalse(completed)
+                self.assertIs(self.row["tried"], False)
 
     def test_timeout_inside_a_solve_does_not_publish_or_leak_state(self):
         self.scenario()
