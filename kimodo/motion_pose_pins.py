@@ -147,7 +147,7 @@ def prepare(spec):
     if estimated_source(path):
         raise ValueError("Pin source must have observed SOMA 77 rotations")
     digest = sha256(source(path, {".npz"}))
-    r, p, meta = load_clip(dict(source=path, sourceFps=FPS), retain_rate=True)
+    r, p, meta = load_clip(dict(source=path, sourceFps=FPS), analysis=True)
     sk = skeleton(r.shape[1])
     rig = _signature(sk)
     if rig is None or meta["sourceFps"] != FPS:

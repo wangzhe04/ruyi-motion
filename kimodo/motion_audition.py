@@ -433,7 +433,7 @@ def audition(job, args, progress):
             if isinstance(exc, AnalysisLengthError):
                 warnings.append(f"Candidate {index}: {exc}")
                 row.update(frames=exc.frames, fps=exc.rate, joints=exc.joints)
-                row["issues"][0].update(limit=ANALYSIS_MAX_FRAMES, observedValue=exc.frames)
+                row["issues"][0].update(limit=ANALYSIS_MAX_FRAMES, observedValue=exc.frames, reason=str(exc))
                 if phases:
                     data = sk = None
                     row.update(phases=[], checks={"phases": "inconclusive"})

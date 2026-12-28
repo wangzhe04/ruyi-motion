@@ -275,6 +275,8 @@ def advice(texts, rows, left, who=None, part="warnings"):
             frames, of_take = moment(text), re.match(r"Candidate (\d+): (.)", text)
             if of_take:
                 told_text = of_take[2]+text[of_take.end():]
+                if any(one.get("take") == int(of_take[1]) and one["text"] == told_text for one in rows):
+                    return []
                 code_, more_ = known(told_text, "warning")
                 found.append(row(code_, "advice", "warning", told_text, frames=frames, frame=frames and frames[0], take=int(of_take[1]), **more_))
                 return []
@@ -481,6 +483,9 @@ def issues(rows, left, who=None, count=None, part="issues"):
     def issue(one):
         name, value, limit, bound = one["metric"], number(one.get("value")), number(one.get("limit")), one.get("bound")
         unit, seen = unit_of(name, bound), number(one.get("observedValue"))
+        if name == "framesMax" and one.get("action") == "missing_evidence" and one.get("reason"):
+            return [row("analysis_frame_limit", "numbers", "unknown", one["reason"], value=seen, limit=limit,
+                        unit="frames", **who or {})]
         ends = re.fullmatch(r"(.+)(Min|Max)(Metres|Degrees)?", name)
         what = big(words(ends[1] if ends else name))
         edge = "" if limit is None else f", and at {dict(Min='least', Max='most')[ends[2]]} {short(limit)} was asked for" if ends else f", and the limit is {short(limit)}"

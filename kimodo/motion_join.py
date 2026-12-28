@@ -72,7 +72,7 @@ def excursion(foot):
     return float(np.linalg.norm((span-foot[0])[..., [0, 2]], axis=-1).min(axis=1).max())
 
 
-def slides(foot, rest=None, fps=FPS):
+def slides(foot, rest=None, fps=FPS, *, evidence=False):
     """Runs (first, last, metres) where a foot is down and travels, last frame included."""
     rest = standing(foot, fps) if rest is None else rest
     if rest is None or len(foot) < 4:
@@ -82,26 +82,32 @@ def slides(foot, rest=None, fps=FPS):
     found = []
     for a, b in _runs(down & moving):
         a, b = max(0, a-1), min(len(foot)-1, b)
+        # Joins need the surrounding steps. Drift evidence ends at the last low sample.
+        if evidence:
+            if not down[a]:
+                a += 1
+            if not down[b]:
+                b -= 1
         way = excursion(foot[a:b+1])
-        if b-a >= .1*fps and way > SLIDE:
+        if b-a >= .1*fps and (evidence or way > SLIDE):
             found.append((int(a), int(b), way))
     return found
 
 
-def drags(foot, rest, floor, fps=FPS):
+def drags(foot, rest, floor, fps=FPS, *, evidence=False):
     """slides() and the quicker fault beside it: a foot that stands, skates to another place and stands again.
 
     Two clips stand at slightly different heights, so such a foot can float a centimetre over its rest and still
     never be lifted. floor is the lowest place any toe reaches nearby.
     """
-    found = slides(foot, rest, fps)
+    found = slides(foot, rest, fps, evidence=evidence)
     still = (foot[:, 1, 1] < floor+.04) & (_speed(foot, fps).min(axis=1) < .25)
     stands = [run for run in _runs(still) if run[1]-run[0] > 1]
     for (_, a), (b, _) in zip(stands, stands[1:]):
         a, height = a-1, foot[..., 1]
         way = excursion(foot[a:b+1])
         lifted = height[a:b+1].max(axis=0) > np.maximum(height[a], height[b])+[.02, .015]
-        if way > SKATE and not lifted.any() and not any(c < b and d > a for c, d, _ in found):
+        if way > SKATE and not lifted.any() and not any(c < b and d > a and dist > SLIDE for c, d, dist in found):
             found.append((int(a), int(b), way))
     return sorted(found)
 
@@ -156,17 +162,15 @@ def slide_evidence(feet, fps, offset, ground, contact=None, limit=None):
             coverage.append(f"{('left', 'right')[side]} {labels.mean():.0%} ({baseline})")
         if rest is None:
             continue
-        rows = drags(foot, rest, floor, fps)
-        if own[side] is None and not rows:
-            low = (foot[..., 1] < rest+[.02, .015]).all(axis=1)
-            for a, b in _runs(low & (_speed(foot, fps).min(axis=1) > PACE)):
-                if b-a >= .1*fps:
-                    unknown = True
-                    if limit is not None and excursion(foot[a:b]) > limit:
-                        gap = [int(a)+offset, int(b)+offset]
-        for a, b, way in rows:
+        # A requested drift limit can be tighter than the slide reporting threshold.
+        for a, b, way in drags(foot, rest, floor, fps, evidence=True):
             span = [a+offset, b+offset+1]
-            if way > peak:
+            if own[side] is None and way <= SLIDE:
+                unknown = True
+                if limit is not None and way > limit:
+                    gap = span
+                continue
+            if way > SLIDE and way > peak:
                 peak, interval = way, span
             # Brief adjustments with some lift need only the usual slide note.
             # A low run outside this foot's labels cannot clear a tighter drift limit.

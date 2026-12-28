@@ -1457,7 +1457,7 @@ def _reaction(b, other, shift, hit, end, facts, notes, look):
 def _load(name, fps, ground=None, *, frame=None):
     from compose import load_clip, skeleton
     from motion_quality import pose_tracks
-    r, p, _ = load_clip(dict(source=name, sourceFps=fps), retain_rate=True)
+    r, p, _ = load_clip(dict(source=name, sourceFps=fps), analysis=True)
     sk = skeleton(r.shape[1])
     if frame is not None:
         if frame >= len(p):

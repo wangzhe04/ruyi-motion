@@ -60,6 +60,18 @@ class QualityChecks(unittest.TestCase):
         self.assertEqual(bad["issues"], analyze(r, p)["issues"])
         self.assertEqual(bad["issues"][0]["frames"], [14, 16])
 
+    def test_abrupt_root_travel_at_source_rate(self):
+        for fps in (30, 60, 120):
+            r, p = clip(fps+1)
+            start, steps = fps//3, fps//15
+            p[:, 2] = 6*np.clip((np.arange(len(p))-start)/steps, 0, 1)
+            report = analyze(r, p, fps, limits=dict(peakRotationDegrees=15))
+            result = audition((r, p), sourceFps=fps, criteria=dict(framesMin=20))
+            with self.subTest(fps=fps):
+                self.assertEqual((report["status"], result["recommendedIndex"]), ("failed", None))
+                self.assertEqual(report["issues"][0]["frames"], [start, start+steps+1])
+                self.assertEqual(result["candidates"][0]["issues"], report["issues"])
+
     def test_sprint_and_fast_travel(self):
         for fps in (30, 60):
             r, p = clip(fps+1)
@@ -102,6 +114,35 @@ class QualityChecks(unittest.TestCase):
                 rows = motion_interaction.feet(motion_interaction.Scene(what), motion_interaction.Request(what))
                 self.assertEqual([(row["kind"], row["part"]) for row in rows], [("foot_slide", "left-foot")])
 
+    def test_lift_off_does_not_extend_ground_travel(self):
+        places = still(30, (.1, 0), (-.1, 0))
+        places[11:, 0, 1] = .004
+        places[12:, 0, 1] = .008
+        places[13:, 0, 1] = .108
+        lifts = np.zeros((30, 2))
+        lifts[13:, 0] = .05
+        take = stand(places, lifts, root=[0, 0])
+        limits = dict(maxContactDriftMetres=.05)
+        report = analyze(*take, limits=limits)
+        result = audition(take, limits=limits)
+        self.assertAlmostEqual(report["metrics"]["maxContactDriftMetres"], .004)
+        self.assertEqual(report["footSlide"]["metres"], 0.)
+        self.assertEqual((report["status"], result["recommendedIndex"]), ("passed", 1))
+
+    def test_short_slide_with_and_without_holds(self):
+        for before, after in ((0, 0), (10, 14)):
+            places = still(before+6+after, (.1, 0), (-.1, 0))
+            places[:, 0, 1] = np.pad(np.linspace(0, .035, 6), (before, after), mode="edge")
+            take = stand(places, root=[0, 0])
+            limits = dict(maxContactDriftMetres=.01)
+            with self.subTest(before=before):
+                report = analyze(*take, limits=limits)
+                self.assertEqual(report["status"], "inconclusive")
+                self.assertEqual(report["issues"][0]["frames"], [before, before+6])
+                self.assertNotEqual(report["footSlide"]["status"], "suspected")
+                self.assertIsNone(audition(take, limits=limits)["recommendedIndex"])
+                self.assertEqual(analyze(*take, limits=dict(maxContactDriftMetres=.04))["status"], "passed")
+
     def test_ground_requires_a_flat_track_and_a_lifted_foot_stays_clear(self):
         feet = np.zeros((30, 2, 2, 3))
         feet[..., 1] = [.07, .02]
@@ -143,6 +184,16 @@ class QualityChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "3600"):
                 compose.load_clip(dict(source="clip.npz"))
 
+    def test_long_pose_pin_source(self):
+        key = dict(type="fullbody", sourceFrame=8, targetFrame=8, maxDistanceMetres=0, maxRotationDegrees=0)
+        result = audition(clip(3601), criteria=dict(pinTargets=dict(source="0.npz", keys=[key])))
+        self.assertEqual(result["recommendedIndex"], 1)
+        self.assertEqual(result["pinTargets"]["frames"], 3601)
+
+    def test_long_approved_clip(self):
+        result = audition(clip(3601), criteria=dict(framesMin=20), craft=dict(types=["everyday"], approved="0.npz"))
+        self.assertIn("versusApproved", result["candidates"][0]["craft"])
+
     def test_over_budget_candidate_is_local(self):
         phases = [dict(startFrame=i, endFrame=i+15, criteria=dict(framesMin=10)) for i in (0, 15)]
         for checks in (dict(criteria=dict(framesMin=20)), dict(phases=phases)):
@@ -152,6 +203,18 @@ class QualityChecks(unittest.TestCase):
                 bad = result["candidates"][1]
                 self.assertEqual((bad["status"], bad["eligible"]), ("inconclusive", False))
                 self.assertEqual(bad["issues"][0]["limit"], 9600)
+                status = dict(rlink=dict(operation="motion_audition", checks=[]), result=result)
+                row, = motion_findings.build(status)["findings"]
+                self.assertEqual((row["code"], row["args"]["take"]), ("analysis_frame_limit", 1))
+                self.assertEqual((row["value"], row["limit"], row["unit"]), (9601, 9600, "frames"))
+                self.assertIn("analysis limit of 9600", row["text"])
+
+    def test_requested_frame_limit_is_a_criterion(self):
+        result = audition(clip(), criteria=dict(framesMax=20))
+        status = dict(rlink=dict(operation="motion_audition", checks=[]), result=result)
+        row, = motion_findings.build(status)["findings"]
+        self.assertEqual(row["code"], "frames_max")
+        self.assertIn("at most 20 was asked for", row["text"])
 
     def test_angular_speed_is_a_rate(self):
         r, p = clip()
