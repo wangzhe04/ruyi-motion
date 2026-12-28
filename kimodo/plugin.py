@@ -653,12 +653,16 @@ CHANGED = ("This is not the request that was approved: its arguments are differe
 ANOTHER = "A job with this idempotencyKey was made from another request than the approved one. It was left as it is, and nothing was submitted."
 
 
-def call(name, args, meta=None, *, workbench=False):
+def require_tool(name):
+    if name not in TOOLS:
+        raise ValueError(f"There is no tool {name!r}. The tools are {', '.join(TOOLS)}. Start with kimodo_info or motion_guide.")
+
+
+def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     """meta is what came with the call beside its arguments. Only an approval in it counts, and only for a submission."""
     from jsonschema import ValidationError, validate
     json.dumps(args, allow_nan=False)
-    if name not in TOOLS:
-        raise ValueError(f"There is no tool {name!r}. The tools are {', '.join(TOOLS)}. Start with kimodo_info or motion_guide.")
+    require_tool(name)
     schema = TOOLS[name]["inputSchema"]
     if "craft" in schema["properties"]:
         args = checked_craft(args)
@@ -697,18 +701,29 @@ def call(name, args, meta=None, *, workbench=False):
         if "contract" not in args:
             return motion_plan.guide(args)
         query = dict(tool=args.pop("contract"), fields=args.pop("fields", []))
+        if full:
+            require_tool(query["tool"])
         found = (hosted() if workbench else shorter()).guide(query)
         reply = motion_plan.guide(args) if args else dict(schema="ruyi.motion.guide.v1", readOnly=True)
         return reply | found
     # Waiting belongs to this call alone. Keep it out of the request, approval and admission lock.
     seconds = args.pop("wait", 0) if name in rlink.SUBMIT else 0
-    result = dispatch(name, args, schema, meta)
+    result = dispatch(name, args, schema, meta, closed)
     if seconds and result["state"] == "running":
-        return call("kimodo_status", dict(id=result["id"], wait=seconds))
+        return poll(result, seconds, meta, closed)
     return result
 
 
-def dispatch(name, args, schema, meta):
+def poll(receipt, seconds, meta, closed):
+    """A failed status check leaves the submission in effect."""
+    ident = receipt["id"]
+    try:
+        return call("kimodo_status", dict(id=ident, wait=seconds), meta, closed=closed)
+    except Exception as exc:
+        return dict(receipt, pollError=reason(exc), next=f'Check kimodo_status {{"id": "{ident}"}}. Do not resubmit.')
+
+
+def dispatch(name, args, schema, meta, closed=None):
     authored, asked = args, rlink.asked(args)
     request, given = (rlink.request_digest(name, args), approved(meta)) if name in rlink.SUBMIT else (None, None)
     if name == "motion_keyframe":
@@ -779,7 +794,11 @@ def dispatch(name, args, schema, meta):
             remaining = end - time.monotonic()
             if remaining <= 0:
                 return status
-            time.sleep(min(.25, remaining))
+            delay = min(.25, remaining)
+            if closed is None:
+                time.sleep(delay)
+            elif closed.wait(delay):
+                return status
     args = dict(args)
     key = args.pop("idempotencyKey", None)
     priority = args.pop("priority", "normal")
@@ -1239,6 +1258,14 @@ def client_tools(client, full=False):
 
 def serve(full=False):
     """One connection carries every session of a host. A waiting call must not hold up the others."""
+    closed = threading.Event()
+    try:
+        _serve(full, closed)
+    finally:
+        closed.set()
+
+
+def _serve(full, closed):
     structured, brief = False, client_tools(None, full)
     output = threading.Lock()
     waits = threading.BoundedSemaphore(MAX_WAITS)
@@ -1247,31 +1274,30 @@ def serve(full=False):
         with output:
             print(json.dumps({"jsonrpc": "2.0", **reply}), flush=True)
 
-    def run(params, structured, request=None):
+    def run(params, structured, request=None, receipt=None):
         try:
             name, args = params["name"], params.get("arguments", {})
-            if name == motion_short.ASK and brief and name in brief.shown:
+            if receipt is not None:
+                payload = poll(receipt, args["wait"], params.get("_meta"), closed)
+            elif name == motion_short.ASK and brief and name in brief.shown:
                 payload = brief.contract(args)
-            elif name == "motion_guide" and isinstance(brief, motion_contracts.Shown):
-                payload = call(name, args, params.get("_meta"), workbench=True)
+            elif name == "motion_guide":
+                payload = call(name, args, params.get("_meta"), workbench=isinstance(brief, motion_contracts.Shown), full=full)
             elif request is not None and waiting(params):
                 # Admit in stream order so the next cancel or retry sees this job. Only polling can run ahead.
-                poll = params
                 if name != "kimodo_status":
-                    payload = call(name, dict(args, wait=0), params.get("_meta"))
-                    poll = (dict(params, name="kimodo_status", arguments=dict(id=payload["id"], wait=args["wait"]))
-                            if payload["state"] == "running" else None)
-                if poll and waits.acquire(blocking=False):
+                    receipt = call(name, dict(args, wait=0), params.get("_meta"))
+                    params = dict(params, arguments=dict(wait=args["wait"]))
+                if (receipt is None or receipt["state"] == "running") and waits.acquire(blocking=False):
                     try:
-                        threading.Thread(target=wait, args=(request["id"], poll, structured)).start()
+                        threading.Thread(target=wait, args=(request["id"], params, structured, receipt)).start()
                         return None
                     except RuntimeError:
                         waits.release()
                 # No wait available. A submission already has its answer.
-                if name == "kimodo_status":
-                    payload = call(name, dict(args, wait=0), params.get("_meta"))
+                payload = receipt if receipt is not None else call(name, dict(args, wait=0), params.get("_meta"))
             else:
-                payload = call(name, args, params.get("_meta"))
+                payload = call(name, args, params.get("_meta"), closed=closed)
             if motion_findings.asked(params.get("_meta")):
                 payload = motion_findings.beside(payload)
             result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
@@ -1284,9 +1310,9 @@ def serve(full=False):
                 result["structuredContent"] = dict(code="motion.refused", executed=False, error=said, **({"why": exc.why} if isinstance(exc, NotApproved) else {}))
         return result
 
-    def wait(ident, params, structured):
+    def wait(ident, params, structured, receipt):
         try:
-            send({"id": ident, "result": run(params, structured)})
+            send({"id": ident, "result": run(params, structured, receipt=receipt)})
         except OSError:
             pass  # the host is gone
         finally:

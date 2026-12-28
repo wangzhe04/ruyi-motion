@@ -224,15 +224,16 @@ class Contracts(unittest.TestCase):
                     elif isinstance(row, list):
                         stack += row
 
-    def whole(self, name):
+    def whole(self, name, tools=FULL):
         """The contract that requests of this tool are held to."""
-        schema = FULL[name]["inputSchema"]
+        schema = tools[name]["inputSchema"]
         return dict(schema, properties={**schema["properties"], **plugin.motion_cast.FULL["properties"]}) if name == "motion_scene" else schema
 
     def test_it_never_says_no_where_the_full_contract_says_yes(self):
-        for name, tool in SHOWN.items():
-            with self.subTest(tool=name):
-                self.assertEqual(list(stricter(tool["inputSchema"], self.whole(name))), [])
+        for shown, tools in ((SHOWN, FULL), (plugin.client_tools(None).shown, plugin.TOOLS)):
+            for name in tools:
+                with self.subTest(tool=name, workbench=shown is SHOWN):
+                    self.assertEqual(list(stricter(shown[name]["inputSchema"], self.whole(name, tools))), [])
         # The check itself sees a choice, a range and a type that are too narrow.
         full = dict(type="object", properties=dict(a=dict(type="string", enum=["x", "y"]), b=dict(type="number"), c=dict(anyOf=[dict(type="string"), dict(type="number")])))
         for row in (dict(a=dict(type="string", enum=["x"])), dict(b=dict(type="number", minimum=0)), dict(b=dict(type="integer")), dict(c=dict(type="string")), dict(c=dict(anyOf=[dict(type="string")]))):
@@ -242,7 +243,8 @@ class Contracts(unittest.TestCase):
         draft = dict(poses=[dict(frame=i, name=str(i), support=["left-foot@ground", "right-foot@ground"],
                                  pelvis=[0, 1, 0]) for i in (0, 60)], blender=None)
         self.assertTrue(plugin.call("motion_plan", draft)["ready"])
-        Draft202012Validator(SHOWN["motion_plan"]["inputSchema"]).validate(draft)
+        for listing in (SHOWN, plugin.client_tools(None).shown):
+            Draft202012Validator(listing["motion_plan"]["inputSchema"]).validate(draft)
 
     def test_base_edit_names_the_angle_mode(self):
         base = short.at(SHOWN["motion_keyframe"]["inputSchema"], "base")

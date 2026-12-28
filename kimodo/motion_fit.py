@@ -33,7 +33,7 @@ def properties(file):
         source=dict(file, description="jobs/<id>/motion.npz of a motion_keyframe job. Its request is read, not only its pictures."),
         example=dict(type="string", minLength=1, maxLength=80, description="Instead of source: a shipped performance, for example enter-driver-seat-car, "
                      "exit-driver-seat-car or car-full-cycle. motion_guide {\"example\":\"list\"} names them."),
-        request=dict(type="object", description="Instead of source: a whole motion_keyframe request."),
+        request=dict(type="object", description="A motion_keyframe request without wait. If available, set wait on the outer motion_fit call."),
         **{"from": dict(one, description="The kit that the source was made on. Only needed when its request has raw numbers and no kits.")},
         kits=kits,
         rounds=dict(type="integer", minimum=0, maximum=16, description=f"Most rounds of repair per take. Default {ROUNDS}. 0 only fits and measures."),
@@ -56,6 +56,7 @@ def validate(args, schema, check):
     if "request" in args:
         from jsonschema import ValidationError, validate as valid
         from motion_keys import explain
+        _require("wait" not in args["request"], "request.wait is invalid. Move wait to the outer motion_fit call.")
         try:
             valid(args["request"], schema)
         except ValidationError as error:

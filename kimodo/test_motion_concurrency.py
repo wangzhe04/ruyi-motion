@@ -28,10 +28,77 @@ from test_motion_editor import EditorTests
 
 
 class ConnectionTests(unittest.TestCase):
+    def rpc(self, name, args, *, eof=None, full=False):
+        lines = [dict(id=0, method="initialize", params=dict(protocolVersion="2025-11-25")),
+                 dict(id=1, method="tools/call", params=dict(name=name, arguments=args))]
+        data = io.BytesIO(b"".join(json.dumps(x).encode()+b"\n" for x in lines))
+        before = set(threading.enumerate())
+        with patch.object(plugin.sys, "stdin", SimpleNamespace(buffer=data)), redirect_stdout(io.StringIO()) as out:
+            plugin.serve(full=full)
+            if eof is not None:
+                eof.set()
+            for thread in set(threading.enumerate()) - before:
+                thread.join(5)
+        return json.loads(out.getvalue().splitlines()[1])["result"]
+
+    def test_failed_poll_keeps_the_unkeyed_submission(self):
+        args = dict(clips=[dict(source="inbox/a.npz")], wait=50)
+        receipt = dict(id="a"*32, state="running", stage="queued")
+        denied = PermissionError(13, "Access denied", "private/status.json")
+        for mcp in (False, True):
+            with self.subTest(mcp=mcp), patch.object(plugin, "submit", return_value=receipt) as submit, \
+                    patch.object(Path, "exists", return_value=True), patch.object(Path, "read_text", side_effect=denied) as reads, \
+                    patch.object(plugin, "time", wraps=time) as clock:
+                clock.sleep.return_value = None
+                if mcp:
+                    result = self.rpc("motion_compose", args)
+                    self.assertFalse(result.get("isError"), result)
+                    answer = result["structuredContent"]
+                    self.assertEqual(json.loads(result["content"][0]["text"]), answer)
+                else:
+                    answer = plugin.call("motion_compose", args)
+                submit.assert_called_once()
+                self.assertEqual(reads.call_count, 10)
+                self.assertEqual({key: answer[key] for key in receipt}, receipt)
+                self.assertEqual(answer["pollError"], "Access denied: status.json")
+                self.assertIn("kimodo_status", answer["next"])
+                self.assertIn(receipt["id"], answer["next"])
+
+    def test_status_failure_without_a_submission_is_still_an_error(self):
+        with patch.object(plugin, "read", side_effect=PermissionError(13, "Access denied", "private/status.json")), \
+                patch.object(Path, "exists", return_value=True):
+            result = self.rpc("kimodo_status", dict(id="a"*32, wait=50))
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["content"][0]["text"], "Access denied: status.json")
+
+    def test_only_the_default_list_offers_its_contract_tool(self):
+        for name, args in (("motion_contract", dict(tool="motion_contract")), ("motion_guide", dict(contract="motion_contract"))):
+            with self.subTest(name=name):
+                self.assertEqual(self.rpc(name, args)["structuredContent"]["contract"], plugin.motion_short.CONTRACT["inputSchema"])
+                self.assertTrue(self.rpc(name, args, full=True)["isError"])
+
+    def test_eof_ends_a_wait_without_cancelling_the_job(self):
+        running = dict(id="a"*32, state="running")
+
+        def read(path):
+            self.assertTrue(eof.wait(5))
+            return running
+
+        for name, args in (("kimodo_status", dict(id=running["id"])), ("motion_compose", dict(clips=[dict(source="inbox/a.npz")]))):
+            eof = threading.Event()
+            with self.subTest(name=name), patch.object(plugin, "submit", return_value=running), \
+                    patch.object(Path, "stat", return_value=SimpleNamespace(st_mode=0, st_mtime=time.time())), \
+                    patch.object(plugin, "read", side_effect=read) as reads, patch.object(plugin, "time", wraps=time) as clock:
+                clock.monotonic.side_effect = [0, 0, 50]
+                clock.sleep.return_value = None
+                result = self.rpc(name, dict(args, wait=50), eof=eof)
+                self.assertEqual(result["structuredContent"], running)
+                self.assertEqual(reads.call_count, 1)
+
     def test_waiting_calls_do_not_hold_up_the_connection(self):
         release, admitted = threading.Event(), []
 
-        def call(name, args, meta):
+        def call(name, args, meta, *, closed=None):
             if name in link.SUBMIT:
                 self.assertEqual(args["wait"], 0)
                 admitted.append(args["id"])
@@ -62,7 +129,7 @@ class ConnectionTests(unittest.TestCase):
     def test_one_wait_too_many_is_answered_at_once(self):
         release, over, submitted = threading.Event(), [], []
 
-        def call(name, args, meta):
+        def call(name, args, meta, *, closed=None):
             if name == "kimodo_status" and args["wait"]:
                 self.assertTrue(release.wait(20))
             elif name == "kimodo_status":

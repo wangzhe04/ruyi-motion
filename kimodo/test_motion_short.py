@@ -122,7 +122,11 @@ class ShortList(unittest.TestCase):
                 self.assertEqual(props.keys(), tool["inputSchema"]["properties"].keys())
                 self.assertEqual(mine["inputSchema"]["required"], list(tool["inputSchema"].get("required", ())))
                 self.assertEqual(mine.get("_meta"), tool.get("_meta"))
-                self.assertEqual([key for key, row in props.items() if not {"type", "enum", "anyOf"} & row.keys()], [])
+                for key, row in props.items():
+                    if not {"type", "enum", "anyOf"} & row.keys():
+                        self.assertEqual(name, "motion_plan")
+                        self.assertEqual(set(tool["inputSchema"]["properties"][key]), {"description"})
+                        self.assertIn("motion_keyframe", row["description"])
                 stack = [mine["inputSchema"]]
                 while stack:                                   # Some hosts refuse an array that does not say of what.
                     row = stack.pop()
@@ -181,6 +185,23 @@ class ShortList(unittest.TestCase):
             Draft202012Validator(SHORT.shown[tool]["inputSchema"]).validate(shipped["request"])
             seen += 1
         self.assertGreater(seen, 25)
+
+    def test_contract_can_describe_itself(self):
+        schema = SHORT.shown[short.ASK]["inputSchema"]
+        self.assertEqual(SHORT.contract(dict(tool=short.ASK))["contract"], schema)
+        self.assertEqual(plugin.call("motion_guide", dict(contract=short.ASK))["contract"], schema)
+        self.assertEqual(SHORT.contract(dict(tool=short.ASK, fields=["tool"]))["fields"]["tool"], schema["properties"]["tool"])
+        with self.assertRaisesRegex(ValueError, "There is no tool"):
+            plugin.call("motion_guide", dict(contract=short.ASK), workbench=True)
+
+    def test_fit_wait_belongs_on_the_outer_call(self):
+        for tools in (FULL, SHORT.shown):
+            with self.subTest(short=tools is SHORT.shown):
+                self.assertIn("wait", tools["motion_fit"]["inputSchema"]["properties"]["request"]["description"])
+        with self.assertRaises(ValueError) as caught:
+            plugin.call("motion_fit", dict(request=dict(poses=[dict(frame=0), dict(frame=60)], wait=5), kits=[dict(preset="chair")]))
+        self.assertRegex(str(caught.exception), r"request\.wait.*outer motion_fit")
+        self.assertIn('See motion_contract {"tool": "motion_fit", "fields": ["request"]}.', SHORT.refused("motion_fit", caught.exception))
 
     def test_the_whole_contract_is_one_question_away(self):
         ask = SHORT.contract

@@ -203,20 +203,18 @@ class Short:
     contracts that a tool is held to although the list shows less, by its name."""
 
     def __init__(self, tools, listed, whole=()):
-        self.tools, self.listed, self.whole = tools, listed, dict(whole)
+        self.tools, self.listed, self.whole = {ASK: CONTRACT, **tools}, {ASK: CONTRACT, **listed}, dict(whole)
         self.shown = {ASK: CONTRACT, **{name: self.tool(name, row) for name, row in listed.items()}}
 
     def tool(self, name, row, limit=200):
         schema, props = row["inputSchema"], {}
-        keys = self.listed.get("motion_keyframe", {}).get("inputSchema", {}).get("properties", {})
         for key, value in schema["properties"].items():
             if key in BY_HOSTS and key not in schema.get("required", ()):
                 props[key] = skeleton(value, 0)
+            elif name == "motion_plan" and value.keys() == {"description"}:
+                props[key] = dict(description="As in motion_keyframe.")
             else:
                 props[key] = field(value, 10**6 if key in ENTIRE else limit, FACTS.get(name, {}).get(key, ""))
-                if key in keys and not {"type", "enum", "anyOf"} & props[key].keys():
-                    # Show the borrowed type once instead of repeating the same note on every planner field.
-                    props[key] = loose(keys[key])
         return dict(row, inputSchema=dict(type="object", properties=props, required=list(schema.get("required", ()))), description=" ".join([row["description"].rstrip(), *self.more(name)]))
 
     def more(self, name):

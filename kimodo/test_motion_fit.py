@@ -410,7 +410,7 @@ class JobTests(unittest.TestCase):
                            (dict(example="enter-car", kits=[dict(preset="suv")]), "No example called 'enter-car'"),
                            (dict(example="enter-driver-seat-car", kits=[dict(preset="suv", measures=dict(roof=1))]), r"kits\[0\]: kits.measures: unknown roof"),
                            (dict(request=dict(poses=[dict(frame=0, feet=1)]), kits=[dict(preset="suv")]), r"request.poses\[0\]: Unknown field feet"),
-                           (dict(request=dict(sitting(), wait=1), kits=[dict(preset="chair")]), "request.*Unknown field wait"),
+                           (dict(request=dict(sitting(), wait=1), kits=[dict(preset="chair")]), r"request\.wait.*outer motion_fit"),
                            (dict(example="enter-driver-seat-car", kits=[dict(preset="lorry")]), "'lorry' is not one of")):
             with self.subTest(text), self.assertRaisesRegex(ValueError, text):
                 plugin.call("motion_fit", args)
