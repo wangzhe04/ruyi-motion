@@ -160,18 +160,34 @@ def validate(args):
             validate_box(bound)
             continue
         if key == "grip":
-            properties = CRITERIA["properties"]["grip"]["properties"]
-            if (not isinstance(bound, dict) or not {"distanceMetres", "toleranceMetres"} <= bound.keys()
-                    or any(k not in properties or not _number(v, properties[k]) for k, v in bound.items())
-                    or bound.get("startFrame", 0) >= bound.get("endFrame", 9600)):
-                raise ValueError("Invalid grip distance or source interval")
+            grip = CRITERIA["properties"]["grip"]
+            if not isinstance(bound, dict):
+                raise ValueError(f"criteria.grip is {bound!r}. Supply an object with distanceMetres and toleranceMetres.")
+            for field in grip["required"]:
+                if field not in bound:
+                    raise ValueError(f"criteria.grip.{field} is missing. Supply a distance in metres.")
+            for field, value in bound.items():
+                rule = grip["properties"].get(field)
+                if rule is None:
+                    raise ValueError(f"criteria.grip.{field} is unknown. Remove this field.")
+                if not _number(value, rule):
+                    raise ValueError(f"criteria.grip.{field} is {value!r}. Use {rule['type']} values "
+                                     f"from {rule['minimum']} to {rule['maximum']}.")
+            start, end = bound.get("startFrame", 0), bound.get("endFrame", 9600)
+            if start >= end:
+                raise ValueError(f"criteria.grip.startFrame is {start} and endFrame is {end}. "
+                                 "Set endFrame above startFrame. The end is exclusive.")
             continue
-        if key not in _RULES or not _number(bound, CRITERIA["properties"][key]):
-            raise ValueError("Invalid audition criterion")
+        if key not in _RULES:
+            raise ValueError(f"criteria.{key} is unknown. Remove this field.")
+        rule = CRITERIA["properties"][key]
+        if not _number(bound, rule):
+            raise ValueError(f"criteria.{key} is {bound!r}. Use {rule['type']} values from {rule['minimum']} to {rule['maximum']}.")
         if key.startswith("maxLoop") and args.get("loopMode") not in ("inPlace", "travel"):
             raise ValueError("Use loopMode for loop closure criteria")
-        if "Min" in key and bound > criteria.get(key.replace("Min", "Max"), bound):
-            raise ValueError("Reversed audition range")
+        high = key.replace("Min", "Max")
+        if "Min" in key and type(criteria.get(high)) in (int, float) and bound > criteria[high]:
+            raise ValueError(f"criteria.{key} is {bound} and {high} is {criteria[high]}. Set {key} no higher than {high}.")
 
 
 def _measure(data, sk, grip, carried_box=None, trajectory=None):

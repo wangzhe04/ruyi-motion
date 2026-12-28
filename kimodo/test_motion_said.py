@@ -28,6 +28,7 @@ PIECES = """Life added to what the take|Words that this take is speaking|the bod
     Its contact window \0 to|The poses \0 to \0 list|the \0 foot slides|pelvis \0 high at|Turn the knee the same way|Let the forearm turn, up|Turn the palm less far, or|Place the feet farther apart, let|Start the next weight shift|Raise the hand, or bend
     Raise the pelvis, or bend|the weight is \0|the torso stays upright|a crouch at frame|in the crouch pelvis|the hands behind the hips|the knees are still bent|frame \0 with the pelvis|the body does not sink|The checks found nothing|blue: left limbs|NOT CHECKED for clipping
     its trunk leans|a bone of its spine|its hips face|The rest pose of this file is no standing body: \0. Set restSource|No foot stands long enough|The feet were left as they are|This is the skeleton of the engine|This clip goes back to its own
+    Estimated pose. Check a native motion instead.|No finger joints. Hand depth uses the wrist only.
     \0 more notes about things|\0 more warnings are left out|\0 (\0: \0). The motions are delivered""".replace("\n    ", "|").split("|")
 QUIET = "_require", "progress", "ValueError", "RuntimeError", "compile", "match", "search", "sub", "fullmatch", "ask", "tool", "register"
 

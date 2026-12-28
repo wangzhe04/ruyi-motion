@@ -102,9 +102,10 @@ DEFAULT = 6                                    # frames of a sheet of views when
 
 
 def check_frames(args, count):
-    """Frames of still pictures count in the whole clip. The one after the last is a slip, not a mistake."""
+    """Frames of still pictures count in the whole clip."""
     if count is None or "frames" not in args:
         return
-    args["frames"] = sorted({count-1 if count <= n <= count+5 else n for n in args["frames"]})
-    if args["frames"][-1] >= count:
-        raise ValueError(f"Frame {args['frames'][-1]} is not in the clip, which has frames 0 to {count-1}.")
+    for frame in args["frames"]:
+        if not 0 <= frame < count:
+            raise ValueError(f"Frame {frame} is not in the clip. Choose frames 0 to {count-1}.")
+    args["frames"] = sorted(set(args["frames"]))
