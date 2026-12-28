@@ -23,14 +23,25 @@ class SheetFrameTests(unittest.TestCase):
 
     def test_a_frame_outside_is_refused_with_the_valid_range(self):
         plugin.check_sheet_frames(dict(frames=[0, 30, 69]), 70)
-        near = dict(frames=[0, 69, 70, 72])
-        plugin.check_sheet_frames(near, 70)
-        self.assertEqual(near["frames"], [0, 69])                # One too many is the last frame.
-        for frames in ([90], [3, 500]):
+        near = dict(seconds=2, frames=[60, 62, 65])
+        with self.assertRaisesRegex(ValueError, "Frame 60 .*frames 0 to 59"):
+            plugin.check_sheet_frames(near, 300)
+        self.assertEqual(near["frames"], [60, 62, 65])
+        for frames in ([0, 69, 70, 72], [90], [3, 500]):
             with self.assertRaisesRegex(ValueError, r"not in the film\. It shows frames 0 to 69\. Ask for frames in that range"):
                 plugin.check_sheet_frames(dict(frames=frames), 70)
         with self.assertRaisesRegex(ValueError, "Frame 29 is not in the film. It shows frames 30 to 44"):
             plugin.check_sheet_frames(dict(frames=[29], start=1, seconds=.5), 300)
+        with self.assertRaisesRegex(ValueError, "Frame 60 .*frames 0 to 59"):
+            plugin.check_sheet_frames(dict(frames=[60], start=2), 60)
+
+    def test_start_advice_uses_the_source_rate(self):
+        args = dict(source="inbox/motion.npz", start=48, sourceFps=24)
+        with (patch.object(plugin, "source", return_value=Path(args["source"])),
+              patch.object(Path, "is_file", return_value=True),
+              patch.object(plugin, "read", return_value=dict(frames=120)),
+              self.assertRaisesRegex(ValueError, "Frame 48 is start 2.00")):
+            plugin.submit("kimodo_review", args, {}, None)
 
     def test_the_tool_takes_view_and_up_to_sixteen_frames(self):
         from jsonschema import ValidationError, validate

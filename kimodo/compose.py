@@ -195,10 +195,19 @@ def load_clip(spec, *, retain_rate=False, native=None, saved_length=False):
         raise ValueError(f"{spec['source']} has {len(p)} frames. startFrame {start} and endFrame {end} do not choose 3 to {MAX_FRAMES} of them. "
                          f"Frames count from 0 and endFrame is not included, so the whole clip is 0 to {len(p)}.")
     r, p = r[start:end].astype(float), p[start:end].astype(float)
-    if not np.isfinite(r).all() or not np.isfinite(p).all() or np.max(abs(p)) > 1e4 or np.max(abs(r)) > 1.01:
-        raise ValueError("Invalid motion values")
-    if np.max(abs(r.swapaxes(-1, -2) @ r - np.eye(3))) > .002 or np.min(np.linalg.det(r)) < .998:
-        raise ValueError("Expected proper joint rotations")
+    bad_root = ~np.isfinite(p) | (abs(p) > 1e4)
+    if bad_root.any():
+        frame, axis = np.unravel_index(bad_root.argmax(), bad_root.shape)
+        raise ValueError(f"root_positions[{start+frame}][{axis}] is {p[frame, axis]}. Use finite metres from -10000 to 10000.")
+    with np.errstate(invalid="ignore", over="ignore"):
+        error = np.max(abs(r.swapaxes(-1, -2) @ r - np.eye(3)), axis=(-2, -1))
+        det = np.linalg.det(r)
+    bad = ~np.isfinite(error) | (error > .002) | (det < .998)
+    if bad.any():
+        frame, joint = np.unravel_index(bad.argmax(), bad.shape)
+        raise ValueError(f"local_rot_mats at source frame {start+frame}, joint {joint} has orthogonality error "
+                         f"{error[frame, joint]:.6g} and determinant {det[frame, joint]:.6g}. "
+                         "Supply a proper 3x3 rotation matrix with R^T R = I and determinant +1.")
     repeat = spec.get("repeat", 1)
     if repeat != 1:
         r, p = cycles(r, p, repeat, spec["source"])

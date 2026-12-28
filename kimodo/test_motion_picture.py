@@ -121,11 +121,11 @@ class PictureTest(unittest.TestCase):
             views.validate(dict(views=["front", "top", "side"], frames=list(range(16))), ".npz")
         with self.assertRaisesRegex(ValueError, "needs a target"):
             views.validate(dict(views=[dict(position=[1, 1, 1])]), ".npz")
-        args = dict(views=["front"], frames=[3, 41])
-        views.check_frames(args, 40)
-        self.assertEqual(args["frames"], [3, 39])
-        with self.assertRaisesRegex(ValueError, "frames 0 to 39"):
-            views.check_frames(dict(views=["front"], frames=[80]), 40)
+        for frame in (40, 41, 80, -1):
+            args = dict(views=["front"], frames=[3, frame])
+            with self.assertRaisesRegex(ValueError, "frames 0 to 39"):
+                views.check_frames(args, 40)
+            self.assertEqual(args["frames"], [3, frame])
         from jsonschema import ValidationError, validate
         schema = plugin.TOOLS["kimodo_review"]["inputSchema"]
         validate(dict(source="jobs/a/motion.npz", views=["front", dict(target="left-hand", yawDegrees=20, widthMetres=.6)], problems=True, film=True), schema)

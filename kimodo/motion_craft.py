@@ -453,7 +453,12 @@ def _general(b, lo, hi, types, strike, scene=()):
                            rank=dict(stop_and_go=5, legs_through=8).get(kind, 7)))
         if kind != "stop_and_go":
             look.append(_mark(b, lo+row["peakFrame"], why))
-    facts = dict(seconds=round((hi-lo-1)/b.fps, 3), timingSpreadMilliseconds=None if spread is None else round(spread, 1))
+    facts = dict(seconds=round((hi-lo-1)/b.fps, 3), timingSpreadMilliseconds=None if spread is None else round(spread, 1),
+                 groundInferred=b.ground is None, groundMetres=b.floor)
+    if b.sk.name == "smplx22":
+        facts["unavailableChecks"] = "Wrist and ankle twist, leg crossing and stops need a SOMA rig."
+    elif (hi-lo-1)*30/b.fps < 59-1e-6:
+        facts["unavailableChecks"] = "Stop-and-go needs about two seconds of motion."
     facts.update(_fingers(b, lo, hi, notes))
     _balance(b, lo, hi, types, scene, facts, notes, look)
     return facts, notes, look
@@ -462,15 +467,12 @@ def _general(b, lo, hi, types, strike, scene=()):
 def _bodily(b, lo, hi):
     """Joints turned farther than people can, legs in each other and a body that keeps stopping. Same numbers as the key pose report."""
     import motion_readback as read
-    step = _beat(b)                                    # The numbers count frames at 30 per second.
-    if b.sk.name == "smplx22" or abs(b.fps/step-30) > 1 or hi-lo < 3*step:
+    if b.sk.name == "smplx22":
         return []
-    part = {key: b.data[key][lo:hi:step] for key in ("local_rot_mats", "global_rot_mats", "posed_joints")}
-    spans = [(a*step, min(c*step, hi-lo)) for a, c in read.stops(part, b.sk)]
-    rows = [dict(row, startFrame=row["startFrame"]*step, peakFrame=row["peakFrame"]*step, endFrame=min(row["endFrame"]*step, hi-lo))
-            for row in (*read.wrung(part, b.sk), *read.crossed(part, b.sk))]
-    return [*read.wringing([row for row in rows if "side" in row]), *read.crossing([row for row in rows if "left" in row]),
-            *read.resting([(a+lo+b.offset, c+lo+b.offset) for a, c in spans])]
+    part = {key: b.data[key][lo:hi] for key in ("local_rot_mats", "global_rot_mats", "posed_joints")}
+    spans = read.stops(part, b.sk, fps=b.fps)
+    return [*read.wringing(read.wrung(part, b.sk, fps=b.fps)), *read.crossing(read.crossed(part, b.sk, fps=b.fps)),
+            *read.resting([(a+lo+b.offset, c+lo+b.offset) for a, c in spans], fps=b.fps)]
 
 
 def _fingers(b, lo, hi, notes):
@@ -527,13 +529,21 @@ def _carried(b, scene):
     low = np.stack([b.x[s+p][:, 1] for s in ("left", "right") for p in ("Knee", "Elbow", "Wrist")]+[b.x["head"][:, 1]])
     down = (low.min(axis=0) < b.floor+.12) | (b.x["pelvis"][:, 1] < b.floor+.25)
     lean, hold = down.copy(), down.copy()
-    for row in scene:
+    from motion_scene import _constraint, _signals
+    for index, row in enumerate(scene):
         if row.get("mode") == "contact":
             span = slice(max(0, row.get("startFrame", 0)-b.offset), max(0, row.get("endFrame", 9600)-b.offset))
-            lean[span] = True
+            if span.start >= min(span.stop, b.n):
+                continue
+            rule = _constraint(row, index, b.offset, b.offset+b.n)
+            track = b.data["posed_joints"][:, 0] if row["joint"] == "pelvis" else b.x[_END[row["joint"]]]
+            touch = _signals(track[span], rule)[0] <= rule["toleranceMetres"]
+            lean[span] |= touch
             # A hand on a door handle steadies a body. Only a seat, a foothold or an overhead grip carries it.
             side, part = row["joint"].split("-") if "-" in row["joint"] else ("", "")
-            hold[span] |= part != "hand" or b.x[side+"Wrist"][span, 1] > b.x[side+"Shoulder"][span, 1]
+            if part == "hand":
+                touch &= b.x[side+"Wrist"][span, 1] > b.x[side+"Shoulder"][span, 1]
+            hold[span] |= touch
     return lean, hold
 
 

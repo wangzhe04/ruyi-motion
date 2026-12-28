@@ -255,10 +255,10 @@ tool("kimodo_review", "Look at a take. TO JUDGE A MOTION WITH THINGS IN IT write
      "Without them it makes a film, which takes minutes: "
      "retarget video (mp4, mov, mkv, webm), motion.json or Kimodo NPZ with Blender. Produces .blend, review.mp4, "
      "motion.json and report.json. At most 240 output frames, so 10 seconds need fps 24, which is taken if you leave fps out. NPZ sources can be up to 9600 frames. "
-     "start and seconds select a time window (frame / 30), a longer clip is cut off there. The film of an NPZ shows the same frame from two sides, the side on the left "
+     "start and seconds select a time window (frame / sourceFps), a longer clip is cut off there. The film of an NPZ shows the same frame from two sides, the side on the left "
      "and three quarters from the front on the right, with the real skin (left limbs blue, right orange) and, for a motion_keyframe job or what was joined from one, its obstacles and objects. "
      "A robot or a request with rig gets a 15 point figure. The film is motions/<id>/review.mp4. "
-     "Next to it is sheet.png, named as an artifact of the job: 12 frames spread over the film in a grid, each with its source frame number (frame 0 first, at 30 fps), "
+     "Next to it is sheet.png, named as an artifact of the job: 12 frames spread over the film in a grid, each with its source frame number (frame 0 first, sourceFps defaults to 30), "
      "from both sides. It is for agents that cannot open a video. frames: up to 16 source frames to show instead, as the solver's report names them. A frame outside the film is refused with the valid range. "
      "view picks the right side of the film: front (default, three quarters), side, back, top, or follow, which goes round with the body's heading, smoothed, so a turn does not hide the hands. "
      "view does not apply to video sources and is not needed with views. "
@@ -297,11 +297,14 @@ REPAIR_SCENE = dict(BOOL, default=False, description="Try bounded human wrist/an
 tool("motion_analyze", "Measure a Kimodo NPZ without changing it. CPU only. Optional limits, loop closure and "
      "wrist/ankle target checks (metres, Y up, absolute source frames). Poll kimodo_status. "
      "For foot sliding report result.footSlide (low moving feet, end exclusive) separately from planted drift. "
+     "With groundMetres, check bodyFloor advice on human clips even when limits pass. interaction.scene.groundMetres overrides groundMetres for interaction. "
      "interaction: {} judges grips, doors, effort, support, joints, flow and eyes of any human take with a score and the worst three things to fix. "
      "A done report may contain failed or inconclusive checks.", {
          **SOURCE_CLIP, "loopMode": LOOP_MODE, "groundMetres": GROUND, "targets": TARGETS, "scene": SCENE,
          "limits": dict(type="object", minProperties=1, additionalProperties=False,
                         properties={k: number(0, upper, "number") for k, upper in LIMITS.items()})}, ["source"])
+TOOLS["motion_analyze"]["inputSchema"]["properties"]["limits"]["properties"]["maxPenetrationMetres"]["description"] = (
+    "Maximum foot joint (ankle or toe) depth below groundMetres. Other body parts are advisory in motion_analyze.")
 tool("motion_loop", "Create a 30 fps loop from one Kimodo NPZ. Matches endpoint poses and velocities. "
      "Includes one terminal closure key. inPlace removes horizontal drift. travel keeps it. "
      "Optional source window search at 30 fps only. The last frame of the source window becomes the first pose of the "
@@ -542,18 +545,20 @@ def review_window(args, count):
     fps, rate, start = film_fps(args), args.get("sourceFps", 30), args.get("start", 0)
     seconds = args.get("seconds", min(8, 240 / fps))
     shown = sum(1 for k in range(round(fps * seconds)) if (start + k / fps) * rate < count)
-    return math.ceil(start * rate - 1e-6), math.floor((start + max(0, shown - 1) / fps) * rate + 1e-6)
+    first = math.ceil(start * rate - 1e-6)
+    return first, math.floor((start + (shown-1) / fps) * rate + 1e-6) if shown else first-1
 
 
 def check_sheet_frames(args, count):
     first, last = review_window(args, count)
-    # The last frame of a clip often falls between two frames of the film.
-    if "frames" in args:
-        args["frames"] = sorted({last if last < n <= last+6 else n for n in args["frames"]})
     for n in args.get("frames", ()):
+        if first > last:
+            raise ValueError(f"Frame {n} is not in the film. Change start and seconds to include source frames 0 to {count-1}.")
         if not first <= n <= last:
             raise ValueError(f"Frame {n} is not in the film. It shows frames {first} to {last}. "
                              "Ask for frames in that range, or change start and seconds.")
+    if "frames" in args:
+        args["frames"] = sorted(set(args["frames"]))
 
 
 def typed_arguments(value, schema):
@@ -845,10 +850,16 @@ def patched_master(origin, expected):
 
 
 def submit(name, args, expected, job, priority="normal", authored=None, asked=None, digest=None):
-    for row in (() if name in rlink.ASSETS else args.get("scene", ())):
-        if (row.get("startFrame", 0) >= row.get("endFrame", 9600)
-                or "boxMin" in row and any(a >= b for a, b in zip(row["boxMin"], row["boxMax"]))):
-            raise ValueError("Invalid scene frame window or box bounds")
+    for i, row in enumerate(() if name in rlink.ASSETS else args.get("scene", ())):
+        start, end = row.get("startFrame", 0), row.get("endFrame", 9600)
+        if start >= end:
+            raise ValueError(f"scene[{i}].startFrame is {start} and endFrame is {end}. "
+                             "Set endFrame above startFrame. The end is exclusive.")
+        if "boxMin" in row:
+            for axis, (low, high) in enumerate(zip(row["boxMin"], row["boxMax"])):
+                if low >= high:
+                    raise ValueError(f"scene[{i}].boxMin[{axis}] is {low} and boxMax[{axis}] is {high}. "
+                                     f"Set the lower {'XYZ'[axis]} bound below the upper bound.")
     if "space" in args:
         from motion_space import validate as validate_space
         validate_space(args["space"])
@@ -1012,10 +1023,10 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         motion_views.validate(args, path.suffix.lower())
         report = path.parent / "report.json"
         if path.name == "motion.npz" and args.get("start") and report.is_file():
-            long = read(report).get("frames")
-            if type(long) is int and args["start"]*args.get("sourceFps", 30) >= long:
-                raise ValueError(f"start is in seconds and the clip has {long/args.get('sourceFps', 30):.1f} of them. "
-                                 f"Frame {args['start']:g} is start {args['start']/30:.2f}.")
+            long, rate = read(report).get("frames"), args.get("sourceFps", 30)
+            if type(long) is int and args["start"]*rate >= long:
+                raise ValueError(f"start is in seconds and the clip has {long/rate:.1f} of them. "
+                                 f"Frame {args['start']:g} is start {args['start']/rate:.2f}.")
         if motion_views.stills(args):
             motion_views.check_frames(args, read(report).get("frames") if path.name == "motion.npz" and report.is_file() else None)
         elif args.get("frames") and path.name == "motion.npz" and report.is_file() and type(read(report).get("frames")) is int:
