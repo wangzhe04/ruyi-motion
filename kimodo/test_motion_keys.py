@@ -189,6 +189,9 @@ class PositionTests(KeyTests):
             motion_keys.validate(dict(frames=20, poses=args["poses"]))
         with self.assertRaisesRegex(ValueError, "by"):
             motion_keys.validate(dict(base=base, poses=[dict(frame=14, leftHand=dict(position=[0, 1, 0], by=step))]))
+        for more in (dict(tempo=dict(bpm=120)), dict(flow=dict(ease="linear"))):
+            with self.subTest(more=more), self.assertRaisesRegex(ValueError, "by edits only the base"):
+                motion_keys.validate(dict(args, **more))
 
     def test_analyze_hand_and_keep_wrist(self):
         import motion_quality

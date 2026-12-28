@@ -363,6 +363,8 @@ def target_points(data, sk, joint, frames=slice(None)):
     idx = 0 if joint == "pelvis" else effector_index(sk, joint)
     points = data["posed_joints"][frames, idx]
     if uses_palm(sk, joint):
+        if data.get("global_rot_mats") is None:
+            raise TargetWindowError(f"{joint} is measured at the palm, and this clip has no rotations to say where the palm is. Give the clip with its rotations.")
         points = points + data["global_rot_mats"][frames, idx] @ PALM[joint.split("-")[0]]
     return points
 

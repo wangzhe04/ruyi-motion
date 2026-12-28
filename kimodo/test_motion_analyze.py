@@ -101,6 +101,9 @@ class AnalysisChecks(unittest.TestCase):
         data = dict(posed_joints=np.zeros((10, 22, 3)))
         with self.assertRaisesRegex(quality.TargetWindowError, r"targets\[0\].*left-hand.*51.*outside.*10.*19"):
             quality.target_evidence(data, None, [dict(joint="left-hand", frame=51)], offset=10)
+        with self.assertRaisesRegex(quality.TargetWindowError, "left-hand.*palm.*rotations"):
+            quality.target_evidence(dict(posed_joints=np.zeros((10, 77, 3))), compose.skeleton(77),
+                                    [dict(joint="left-hand", frame=5, position=[0, 1, 0])])
         r = np.tile(np.eye(3), (10, 22, 1, 1))
         r[7, 9, 0, 0], r[8, 1] = -1., 0.
         with patch.object(compose, "source", return_value=Path("clip.npz")), patch.object(

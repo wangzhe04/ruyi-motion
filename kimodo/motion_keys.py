@@ -518,7 +518,7 @@ def validate(args, frames=None):
     poses = args["poses"]
     _ordered(poses, "poses", frames)
     if relative(args):
-        _require(not any(args.get(k) for k in ("contacts", "objects", "ballistic", "offsets", "layers", "style", "chains", "face", "speech")),
+        _require(not any(args.get(k) for k in ("contacts", "objects", "ballistic", "offsets", "flow", "layers", "style", "tempo", "chains", "face", "speech")),
                  "by edits only the base. Leave other changes for a separate edit.")
         for i, pose in enumerate(poses):
             for key in pose.keys()-{"frame", "name", "ease", "role", "purpose", "support"}:
