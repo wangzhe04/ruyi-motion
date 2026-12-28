@@ -1,7 +1,7 @@
 """The same tools as a short list, for programs that carry the whole list through a conversation.
 
 plugin.py lists every field with its contract. This shows names, types and one line for each field, and one more tool returns the whole contract
-of a tool or of single fields when it is needed. Requests are the same and are held to the full contracts. It is an option: `plugin.py serve --short`.
+of a tool or of single fields when needed. Requests are held to the full contracts. Use `plugin.py serve --full` for the detailed list.
 The Ruyi workbench loads contracts on demand by itself and gets a list of its own, see motion_contracts. Standard library only."""
 import json
 import re
@@ -205,7 +205,7 @@ class Short:
         self.tools, self.listed, self.whole = tools, listed, dict(whole)
         self.shown = {ASK: CONTRACT, **{name: self.tool(name, row) for name, row in listed.items()}}
 
-    def tool(self, name, row, limit=LINE):
+    def tool(self, name, row, limit=200):
         schema, props = row["inputSchema"], {}
         keys = self.listed.get("motion_keyframe", {}).get("inputSchema", {}).get("properties", {})
         for key, value in schema["properties"].items():

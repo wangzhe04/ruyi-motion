@@ -1,5 +1,9 @@
 # 如意动作引擎 2.4 · 未发布
 
+- 提交任务可用 `wait` 等待最多 50 秒，完成即返回结果，超时返回进度和任务 ID。
+- 用 `motion_guide` 的 `kit` 查询预设或类别的点位、用途、坐标方向和默认尺寸。
+- 如意工作台以外的客户端默认收到精简工具清单，用 `--full` 或 `RUYI_MOTION_TOOLS=full` 切换到详细清单。
+- `kimodo_status` 和 `kimodo_cancel` 也接受 `job` 作为 `id` 的别名。
 - 结构化清单列出疑似滑脚或证据不足。颈部弯曲硬上限逐节检查。编辑后保留加重和延长的问题，选段按重叠区间评分，穿地帧号按源文件计算。关键帧摘要同时给出 `scoreV2`。
 - 分析和试选可读到 9,600 帧，合成仍限 3,600 帧。试选排除根节点瞬移，匀速快跑不再误报。有脚贴地滑动或滑回原位且接触证据不足时，漂移检查不判通过。角速度标为度/秒。
 - 指定地面时，分析单独提示身体穿地，数值限制仍只看脚部关节。动作检查按源帧率读数，只有实际接触才算支撑。看片拒绝越界帧，输入错误注明位置和改法。
@@ -13,6 +17,10 @@
 
 # Ruyi Motion Engine 2.4 · Unreleased
 
+- Set `wait` on submission to wait up to 50 seconds for the result. If the job is still running, the reply includes progress and its ID.
+- Ask `motion_guide` with `kit` for a preset or kind's named places, uses, axes and default measurements.
+- Clients outside the Ruyi workbench get the short tool list by default. Use `--full` or `RUYI_MOTION_TOOLS=full` for details.
+- `kimodo_status` and `kimodo_cancel` accept `job` as an alias for `id`.
 - Findings flag suspected foot slides and missing evidence. Hard neck swing maxima cover each segment. Edits report worsening or extended faults. Window scores count overlapping events, floor runs use source frames, and keyframe summaries include `scoreV2`.
 - Analysis and audition read up to 9,600 frames. Composition stays capped at 3,600. Audition excludes root jumps and accepts steady sprints. Drift checks flag missing support evidence during slides, including returns. Angular speed uses degrees/s.
 - With a supplied floor, analysis flags body penetration separately from foot limits. Craft checks use the source rate and measured contacts. Review rejects out-of-range frames. Input errors identify the field and how to fix it.

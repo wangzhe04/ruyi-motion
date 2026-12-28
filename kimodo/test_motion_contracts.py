@@ -16,7 +16,7 @@ import plugin
 from test_motion_short import named, requests, words
 
 HERE = Path(__file__).resolve().parent
-FULL, LISTED, SHOWN = plugin.TOOLS, plugin.LISTED, plugin.hosted().shown
+FULL, LISTED, SHOWN = plugin.BASE_TOOLS, plugin.LISTED, plugin.hosted().shown
 # Host additions from offer in 04k-hyperlink.js and 04kb-motion-module.js. dev/open.js checks the workbench itself.
 WAITS = " HyperLink waits on submit. Resume pending IDs via kimodo_status with rlinkWait. Never resubmit."
 WAIT = dict(rlinkWait=dict(type="integer", minimum=0, maximum=300, description="Host wait seconds, 0 returns immediately. Defaults to 120 for submit, 0 for status."))
@@ -206,6 +206,10 @@ class Contracts(unittest.TestCase):
             with self.subTest(tool=name):
                 Draft202012Validator.check_schema(mine)
                 self.assertEqual(mine["properties"].keys(), full["properties"].keys())
+                extra = {"kimodo_status": {"job"}, "kimodo_cancel": {"job"}, "motion_guide": {"kit"}}.get(name, set())
+                if name in plugin.rlink.SUBMIT:
+                    extra.add("wait")
+                self.assertEqual(mine["properties"].keys() | extra, LISTED[name]["inputSchema"]["properties"].keys())
                 self.assertEqual(mine["required"], list(full.get("required", ())))
                 self.assertEqual(tool["_meta"], FULL[name]["_meta"])
                 for key, row in mine["properties"].items():
@@ -421,11 +425,14 @@ class Asked(unittest.TestCase):
         hand = plugin.call("motion_guide", dict(contract="motion_keyframe", fields=["poses.leftHand"]))
         self.assertEqual(hand["fields"]["poses.leftHand"], FULL["motion_keyframe"]["inputSchema"]["properties"]["poses"]["items"]["properties"]["leftHand"])
         self.assertTrue(hand["readOnly"])
-        whole = plugin.call("motion_guide", dict(contract="motion_loop"))
+        whole = plugin.call("motion_guide", dict(contract="motion_loop"), workbench=True)
         self.assertEqual((whole["contract"], whole["tool"]), (FULL["motion_loop"]["inputSchema"], "motion_loop"))
         self.assertEqual(plugin.call("motion_guide", dict(contract="kimodo_review"))["description"], FULL["kimodo_review"]["description"])
-        both = plugin.call("motion_guide", dict(contract="kimodo_status", topics=["engine"]))
+        both = plugin.call("motion_guide", dict(contract="kimodo_status", topics=["engine"]), workbench=True)
         self.assertEqual((both["contract"], both["topics"][0]["topic"]), (FULL["kimodo_status"]["inputSchema"], "engine"))
+        for name in ("motion_loop", "kimodo_status", "kimodo_cancel", "motion_guide"):
+            public = plugin.call("motion_guide", dict(contract=name))
+            self.assertEqual(public["contract"], plugin.TOOLS[name]["inputSchema"])
         with self.assertRaisesRegex(ValueError, "There is no tool 'motion_key'"):
             plugin.call("motion_guide", dict(contract="motion_key"))
         with self.assertRaisesRegex(ValueError, 'tool name.*"contract"'):

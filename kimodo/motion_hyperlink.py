@@ -257,7 +257,7 @@ def sources(args):
 
 def asked(args):
     """The digest of a request as its caller wrote it, before the engine worked anything out."""
-    plain = {k: v for k, v in args.items() if k not in ("idempotencyKey", "priority")}
+    plain = {k: v for k, v in args.items() if k not in ("idempotencyKey", "priority", "wait")}
     return hashlib.sha256(json.dumps(dict(plain, expectedSources=plain.get("expectedSources") or {}), sort_keys=True).encode()).hexdigest()
 
 
@@ -285,7 +285,7 @@ def request_digest(name, args):
         if isinstance(value, dict):
             return {key: plain(item) for key, item in value.items()}
         return [plain(item) for item in value] if isinstance(value, list) else value
-    words = {k: v for k, v in args.items() if k not in ("idempotencyKey", "priority")}
+    words = {k: v for k, v in args.items() if k not in ("idempotencyKey", "priority", "wait")}
     body = [REQUEST, name, motion_rules.versions(name), dict(words, expectedSources=words.get("expectedSources") or {})]
     # Escaped, not UTF-8: a sentence that was cut in the middle of an emoji has a digest too.
     return hashlib.sha256(json.dumps(plain(body), sort_keys=True, separators=(",", ":")).encode()).hexdigest()

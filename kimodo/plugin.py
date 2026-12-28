@@ -171,6 +171,7 @@ FOOT_LOCK = dict(BOOL, default=False, description="Explicit human ankle and toe 
                  "intentional sliding, skating or uncertain contacts.")
 FILE = string("Relative path from kimodo_info, e.g. inbox/a.npz or jobs/<id>/01/motion.npz")
 ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
+WAIT = number(0, 50)
 TYPES = ("root2d", "fullbody", "left-hand", "right-hand", "left-foot", "right-foot", "end-effector")
 FORMATS = ("kimodo", "soma-bvh", "g1-csv", "amass")
 SOURCE_CLIP = dict(source=FILE, startFrame=number(0, 9599), endFrame=number(3, 9600),
@@ -455,9 +456,10 @@ if "motion_fit" in rlink.SUBMIT:
 if "motion_follow" in rlink.SUBMIT:
     import motion_follow
     tool("motion_follow", motion_follow.DESCRIPTION, dict(motion_follow.PROPERTIES), ["source"])
-tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns relative artifact names. "
-     "Only for recovery, scope=masters derives a separate receipt for all motion NPZ masters. Other outputs "
-     "remain unverified. Rebuild previews using kimodo_review with expectedSources.",
+STATUS = ("Poll a job. Optionally wait up to {seconds} seconds. Returns relative artifact names. "
+          "Only for recovery, scope=masters derives a separate receipt for all motion NPZ masters. Other outputs "
+          "remain unverified. Rebuild previews using kimodo_review with expectedSources.")
+tool("kimodo_status", STATUS.format(seconds=15),
      {"id": ID, "wait": number(0, 15), "scope": enum("masters")}, ["id"])
 tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["id"])
 PROJECT = {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}
@@ -651,7 +653,7 @@ CHANGED = ("This is not the request that was approved: its arguments are differe
 ANOTHER = "A job with this idempotencyKey was made from another request than the approved one. It was left as it is, and nothing was submitted."
 
 
-def call(name, args, meta=None):
+def call(name, args, meta=None, *, workbench=False):
     """meta is what came with the call beside its arguments. Only an approval in it counts, and only for a submission."""
     from jsonschema import ValidationError, validate
     json.dumps(args, allow_nan=False)
@@ -686,6 +688,30 @@ def call(name, args, meta=None):
             raise ValueError(explain(exc)+motion_cast.longer(exc)) from None
         schema = motion_cast.FULL
     args = typed_arguments(args, schema)
+    if name == "motion_guide":
+        if "fields" in args and "contract" not in args:
+            raise ValueError('Give the tool name with fields. 请同时写出工具名。'
+                             '{"contract":"motion_keyframe","fields":["poses.leftHand"]}')
+        if "contract" not in args:
+            return motion_plan.guide(args)
+        query = dict(tool=args.pop("contract"), fields=args.pop("fields", []))
+        if workbench:
+            found = hosted().contract(query)
+        else:
+            found = shorter().contract(query, mark_shorter=True)
+            if not query["fields"] and hosted().shown[query["tool"]]["description"] != TOOLS[query["tool"]]["description"]:
+                found["description"] = TOOLS[query["tool"]]["description"]
+        reply = motion_plan.guide(args) if args else dict(schema="ruyi.motion.guide.v1", readOnly=True)
+        return reply | found
+    # Waiting belongs to this call alone. Keep it out of the request, approval and admission lock.
+    seconds = args.pop("wait", None) if name in rlink.SUBMIT else None
+    result = dispatch(name, args, schema, meta)
+    if seconds is not None and result["state"] == "running":
+        return call("kimodo_status", dict(id=result["id"], wait=seconds))
+    return result
+
+
+def dispatch(name, args, schema, meta):
     authored, asked = args, rlink.asked(args)
     request, given = (rlink.request_digest(name, args), approved(meta)) if name in rlink.SUBMIT else (None, None)
     if name == "motion_keyframe":
@@ -704,22 +730,14 @@ def call(name, args, meta=None):
         return info()
     if name == "motion_plan":
         return motion_plan.plan(args, bool(ready_models()))
-    if name == "motion_guide":
-        if "fields" in args and "contract" not in args:
-            raise ValueError('Give the tool name with fields. 请同时写出工具名。'
-                             '{"contract":"motion_keyframe","fields":["poses.leftHand"]}')
-        if "contract" in args:
-            found = hosted().contract(dict(tool=args["contract"], fields=args.get("fields", [])))
-            more = {k: v for k, v in args.items() if k not in ("contract", "fields")}
-            reply = motion_plan.guide(more) if more else dict(schema="ruyi.motion.guide.v1", readOnly=True)
-            return reply | found
-        return motion_plan.guide(args)
     if name == "motion_editor_inspect":
         from motion_editor import inspect_project
         return inspect_project(args.get("project"), args.get("asset"))
     if name in ("kimodo_status", "kimodo_cancel"):
+        if "job" in args and "id" in args and args["job"] != args["id"]:
+            raise ValueError("job and id disagree. Give one job ID using either name.")
         masters = name == "kimodo_status" and args.get("scope") == "masters"
-        job = HOME / "jobs" / args["id"]
+        job = HOME / "jobs" / (args.get("id") or args["job"])
         if not re.fullmatch(ID["pattern"], job.name) or job.resolve() != HOME.resolve() / "jobs" / job.name:
             raise ValueError("invalid job")
         end = time.monotonic() + args.get("wait", 0)
@@ -1026,7 +1044,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         motion_listen.validate(args)
         source(args["source"], {".wav"}, 256)
     elif name == "motion_fit":
-        motion_fit.validate(args, TOOLS["motion_keyframe"]["inputSchema"], motion_keys.validate)
+        motion_fit.validate(args, BASE_TOOLS["motion_keyframe"]["inputSchema"], motion_keys.validate)
         if "source" in args:
             source(args["source"], {".npz"})
     elif name == "motion_follow":
@@ -1150,6 +1168,37 @@ for _name, _tool in TOOLS.items():
     if _name in ("kimodo_generate", "kimodo_score"):
         _role = dict(_role, gpu=True, cpu=dict(argument="device", value="cpu"))
     _tool["_meta"] = {"ruyi.hyperlink/tool": _role}
+
+
+def public_tools(tools):
+    """Add call options after building the workbench contracts and the schemas embedded in other requests."""
+    out = dict(tools)
+    for name in rlink.SUBMIT:
+        schema = tools[name]["inputSchema"]
+        props = dict(schema["properties"], wait=dict(WAIT, description="Seconds to wait for a result or running id."))
+        out[name] = dict(tools[name], inputSchema=dict(schema, properties=props))
+    schema = out["motion_compose"]["inputSchema"]
+    if "timeMap" in schema.get("dependentSchemas", {}):
+        timing = schema["dependentSchemas"]["timeMap"]
+        allowed = timing["propertyNames"]["enum"]
+        schema["dependentSchemas"] = dict(schema["dependentSchemas"], timeMap=dict(timing, propertyNames=dict(enum=[*allowed, "wait"])))
+    for name in ("kimodo_status", "kimodo_cancel"):
+        schema = tools[name]["inputSchema"]
+        props = dict(schema["properties"], job=dict(ID, description="Alias for id. Give either one."))
+        if name == "kimodo_status":
+            props["wait"] = WAIT
+        out[name] = dict(tools[name], inputSchema=dict(schema, properties=props, required=[],
+                                                       anyOf=[dict(required=["id"]), dict(required=["job"])]))
+    out["kimodo_status"]["description"] = STATUS.format(seconds=WAIT["maximum"])
+    if "motion_guide" in tools:
+        schema = tools["motion_guide"]["inputSchema"]
+        kit = dict(type="string", minLength=1, maxLength=64, description="Preset or kind, e.g. suv or door. Lists places, uses, axes and default measures.")
+        out["motion_guide"] = dict(tools["motion_guide"], inputSchema=dict(schema, properties=dict(schema["properties"], kit=kit)))
+    return out
+
+
+BASE_TOOLS = TOOLS
+TOOLS = public_tools(BASE_TOOLS)
 LISTED = motion_listing.shown(TOOLS)
 
 
@@ -1170,22 +1219,34 @@ def local_cli(command, options):
 MAX_WAITS = 32
 
 
-def shorter(form=motion_short.Short):
+# The poses of a scene appear in the list only under motion_keyframe.
+WHOLE = {"motion_scene": motion_cast.FULL["properties"]} if "motion_scene" in TOOLS else {}
+
+
+@functools.lru_cache(1)
+def shorter():
     """The short list of the tools, see motion_short."""
-    # The people of a scene have the poses of motion_keyframe, which the list shows only there.
-    return form(TOOLS, LISTED, {"motion_scene": motion_cast.FULL["properties"]} if "motion_scene" in TOOLS else {})
+    return motion_short.Short(TOOLS, LISTED, WHOLE)
 
 
 @functools.lru_cache(1)
 def hosted():
     """The list for the workbench, which opens one tool at a time, see motion_contracts."""
-    return shorter(motion_contracts.Shown)
+    return motion_contracts.Shown(BASE_TOOLS, motion_listing.shown(BASE_TOOLS), WHOLE)
 
 
-def serve(short=None, full=False):
-    """One connection carries every session of a host. A call that only waits must not hold up the others. short is the list for programs that
-    keep every contract in the conversation, full gives everybody the whole one."""
-    structured, brief = False, None
+def client_tools(client, full=False):
+    """The workbench opens one tool at a time. Other clients get motion_contract with a short list."""
+    if full:
+        return None
+    if client in motion_short.KNOWS:
+        return hosted() if "motion_guide" in LISTED else None
+    return shorter()
+
+
+def serve(full=False):
+    """One connection carries every session of a host. A waiting call must not hold up the others."""
+    structured, brief = False, client_tools(None, full)
     output = threading.Lock()
     waits = threading.BoundedSemaphore(MAX_WAITS)
 
@@ -1198,6 +1259,8 @@ def serve(short=None, full=False):
             name, args = params["name"], params.get("arguments", {})
             if name == motion_short.ASK and brief and name in brief.shown:
                 payload = brief.contract(args)
+            elif name == "motion_guide" and isinstance(brief, motion_contracts.Shown):
+                payload = call(name, args, params.get("_meta"), workbench=True)
             else:
                 payload = call(name, args, params.get("_meta"))
             if motion_findings.asked(params.get("_meta")):
@@ -1221,8 +1284,11 @@ def serve(short=None, full=False):
             waits.release()
 
     def waiting(params):
-        args = params.get("arguments") if isinstance(params, dict) and params.get("name") == "kimodo_status" else None
-        return isinstance(args, dict) and args.get("wait") not in (None, 0)
+        if not isinstance(params, dict) or params.get("name") not in ("kimodo_status", *rlink.SUBMIT):
+            return False
+        args = params.get("arguments")
+        seconds = args.get("wait") if isinstance(args, dict) else None
+        return type(seconds) in (int, float) and 0 < seconds <= WAIT["maximum"] and int(seconds) == seconds
 
     for line in sys.stdin.buffer:
         request = {}
@@ -1246,11 +1312,8 @@ def serve(short=None, full=False):
                     "delivery for review, HyperLink and editor handoff. kimodo_info says what is installed. Prefer existing masters to video proxies. "
                     "Poll queued work with kimodo_status. A done job can still require review.")
                 structured = result["protocolVersion"] in ("2025-06-18", "2025-11-25")
-                # A host that knows this engine opens contracts one by one and cuts the long ones. It gets those that it shows whole.
                 client = (params.get("clientInfo") or {}).get("name")
-                brief = None if full else short
-                if not full and client in motion_short.KNOWS:
-                    brief = hosted() if "motion_guide" in LISTED else None
+                brief = client_tools(client, full)
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
@@ -1281,8 +1344,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "serve":
         from motion_warm import Ready
         READY = Ready(Path(__file__).resolve(), cpu_environment)
-        serve(shorter() if "--short" in sys.argv[2:] or os.getenv("RUYI_MOTION_TOOLS") == "short" else None,
-              full="--full" in sys.argv[2:] or os.getenv("RUYI_MOTION_TOOLS") == "full")
+        serve(full="--full" in sys.argv[2:] or os.getenv("RUYI_MOTION_TOOLS") == "full")
         READY.close()
     elif sys.argv[1] == "worker":
         if not re.fullmatch(ID["pattern"], sys.argv[2]):

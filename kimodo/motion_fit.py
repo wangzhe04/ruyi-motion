@@ -355,7 +355,7 @@ def without_missing(request, scene, notes):
             if name is None or name in scene.anchors:
                 continue
             other = STAND_INS.get(name.split("-", 1)[1] if name not in STAND_INS and "-" in name else name)
-            _require(other is not None, f"This kit has no place {name!r}, which the {LIMBS[key].replace('-', ' ')} needs in the pose at frame {pose['frame']}.")
+            _require(other is not None, f"This kit has no place {name!r}, which the {LIMBS[key].replace('-', ' ')} needs in the pose at frame {pose['frame']}. {scene.hint(name)}")
             settled = any(text.startswith("pelvis@") for text in pose.get("support", ())) and pose.get("spine", {}).get("leanDegrees", 0.) < 28.
             # A hand lies on the lap once the legs are in. Until then the thighs still come up, and it holds on to what is ahead.
             settled = settled and sum("-foot@" in text for text in pose.get("support", ())) > 0 or pose is request["poses"][-1]

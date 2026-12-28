@@ -32,14 +32,14 @@ class ConnectionTests(unittest.TestCase):
         release, answered = threading.Event(), threading.Event()
 
         def call(name, args, meta):
-            if name == "kimodo_status":
+            if name == "kimodo_status" or name in link.SUBMIT:
                 self.assertTrue(release.wait(20))
                 return dict(id=args["id"])
             release.set()  # Only an answer ahead of the earlier waits can end them.
             return dict(free=True)
-        lines = [dict(id=i, method="tools/call", params=dict(name="kimodo_status", arguments=dict(id=str(i), wait=15)))
+        lines = [dict(id=i, method="tools/call", params=dict(name="motion_compose" if i % 2 else "kimodo_status", arguments=dict(id=str(i), wait=15)))
                  for i in range(plugin.MAX_WAITS)]
-        lines.append(dict(id="quick", method="tools/call", params=dict(name="kimodo_info")))
+        lines.append(dict(id="quick", method="tools/call", params=dict(name="kimodo_cancel")))
         data = io.BytesIO(b"".join(json.dumps(x).encode()+b"\n" for x in lines))
         before = set(threading.enumerate())
         with patch.object(plugin, "call", side_effect=call), redirect_stdout(io.StringIO()) as out, \
@@ -148,6 +148,64 @@ class EditorProcessTests(unittest.TestCase):
 
 
 class AdmissionTests(HyperLinkTests):
+    def test_job_alias_for_status_and_cancel(self):
+        from jsonschema import ValidationError
+        initial = self.submit()
+        for name in ("kimodo_status", "kimodo_cancel"):
+            for args in ({}, dict(job="invalid"), dict(job=None)):
+                with self.subTest(name=name, args=args), self.assertRaises(ValidationError):
+                    plugin.call(name, args)
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                plugin.call(name, dict(id=self.key, job="f"*32))
+        self.assertFalse((self.job / "cancel").exists())
+        self.assertEqual(plugin.call("kimodo_status", dict(job=self.key, wait=0)), initial)
+        self.assertEqual(plugin.call("kimodo_cancel", dict(job=self.key)), dict(id=self.key, state="cancelling"))
+        self.assertTrue((self.job / "cancel").is_file())
+        engine.work(self.job)
+        self.assertEqual(plugin.call("kimodo_status", dict(job=self.key, id=self.key))["state"], "cancelled")
+
+    def test_submit_waits_outside_the_lock_and_checks_delivery_on_retry(self):
+        def finish(_):
+            with FileLock(str(self.root / "submission.lock"), timeout=0):
+                engine.work(self.job)
+
+        waited = dict(self.options, wait=50)
+        self.assertEqual(link.asked(waited), link.asked(self.options))
+        self.assertEqual(link.request_digest("motion_compose", waited), link.request_digest("motion_compose", self.options))
+        meta = {plugin.JOB: dict(request=link.request_digest("motion_compose", waited))}
+        with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())) as spawn, \
+                patch.object(plugin, "time", wraps=time) as clock:
+            clock.sleep.side_effect = finish
+            result = plugin.call("motion_compose", waited, meta)
+            self.assertEqual(result["state"], "done", result.get("error"))
+            self.assertEqual(result, plugin.call("kimodo_status", dict(id=self.key)))
+            self.assertEqual(result, plugin.call("kimodo_status", dict(job=self.key, wait=50)))
+            self.assertEqual(plugin.call("kimodo_status", dict(job=self.key, scope="masters")),
+                             plugin.call("kimodo_status", dict(id=self.key, scope="masters")))
+            self.assertNotIn("wait", plugin.read(self.job / "request.json")["args"])
+            self.assertEqual(plugin.call("motion_compose", self.options), result)
+            (self.job / "motion.npz").write_bytes(b"changed")
+            self.assertEqual(plugin.call("motion_compose", dict(self.options, wait=2))["code"], "motion.artifact_changed")
+            self.assertEqual(spawn.call_count, 1)
+
+    def test_submit_timeout_cancel_and_invalid_wait(self):
+        from jsonschema import ValidationError
+        with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())) as spawn:
+            for wait in (True, -1, 1.25, 51, "2", None):
+                with self.subTest(wait=wait), self.assertRaises(ValidationError):
+                    plugin.call("motion_compose", dict(self.options, wait=wait))
+            spawn.assert_not_called()
+            initial = plugin.call("motion_compose", dict(self.options, wait=0))
+            self.assertEqual(initial, dict(id=self.key, state="running", stage="queued"))
+            self.assertEqual(plugin.call("motion_compose", dict(self.options, wait=1)), initial)
+            def cancel(_):
+                self.assertEqual(plugin.call("kimodo_cancel", dict(id=self.key))["state"], "cancelling")
+                engine.work(self.job)
+            with patch.object(plugin, "time", wraps=time) as clock:
+                clock.sleep.side_effect = cancel
+                self.assertEqual(plugin.call("motion_compose", dict(self.options, wait=5))["state"], "cancelled")
+            self.assertEqual(spawn.call_count, 1)
+
     def test_request_cut_off_before_its_worker_is_accepted_again(self):
         self.job.mkdir()
         plugin.save(self.job / "request.json", dict(name="motion_compose", args={}, expectedSources={}))

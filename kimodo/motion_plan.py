@@ -714,6 +714,9 @@ def _fit_actions(result):
 
 def guide(args):
     """Short craft knowledge shipped with the engine. Starting points, not rules that override the request."""
+    if "kit" in args:
+        import motion_kit
+        return dict(schema="ruyi.motion.guide.v1", readOnly=True, **motion_kit.guide(args["kit"]))
     if "example" in args:
         from motion_recipes import example, examples
         if args["example"] == "list":
