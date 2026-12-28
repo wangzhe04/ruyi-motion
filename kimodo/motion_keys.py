@@ -219,11 +219,12 @@ PROPERTIES = dict(
     draft=dict(type="boolean", description="Default false. true solves the request once and stops: a first look at poses and timing within seconds. Nothing is given room or "
                "measured against things, so a draft is never passed and has no score. Send the same request without draft for the take."),
     rootMotion=dict(type="string", enum=["travel", "inPlace", "pelvis"], description="UE only."))
-DESCRIPTION = ("Author motion on CPU: key poses, contacts and moving objects become a full skeleton "
-               "master at 30 fps. Use it when text generation misses an action, e.g. getting into a car. For cars, doors, chairs and ladders give kits, "
-               "name their places instead of coordinates, and let a hand drive the door (objects[].drive). "
-               "Poll kimodo_status, read result.keys.warnings and effector_targets, then result.keys.interaction: a score and "
-               "the worst three with what to write. Then look: kimodo_review with views or problems shows skin and solids within seconds. result.keys.body says where the body is at each pose. For natural in-betweens pass result.keys.fewerPins to kimodo_generate, then key hands and feet on the generated clip as base, in one request.")
+DESCRIPTION = ("Author full skeleton motion on CPU at 30 fps with key poses, contacts and moving objects. "
+               "Use it when text generation misses an action. "
+               "Use named places in kits for cars, doors, chairs and ladders. A hand can drive a door with objects[].drive. "
+               "Poll kimodo_status. Check result.keys.warnings and effector_targets, then result.keys.interaction for the score and three worst issues. "
+               "See each pose in result.keys.body and inspect skin and solids with kimodo_review views or problems. "
+               "For natural in-betweens pass result.keys.fewerPins to kimodo_generate, then key hands and feet on the generated clip as base.")
 
 
 def explain(error):

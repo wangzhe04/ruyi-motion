@@ -6,6 +6,9 @@
 - 稳脚和单帧编辑共用落脚判断。落脚不确定时，滑动距离写为 `null`。批量生成时，每段都保护指定接触。
 - 脚趾、脚踝、膝和髋最多修正 3 厘米。每秒 30 帧时，逐帧位移的长度和相邻两次位移之差的长度各最多增加 5 毫米。深蹲时脚跟可能抬得少些。
 - 单帧编辑保留循环接缝。目标偏差超过 2 厘米时，回执注明未到位，后续编辑保留实际位置。
+- `motion_guide` 对不上名字时给出全部动作的分组清单，由调用方按意思挑，不再猜。时长提醒只跟点名的动作比。居家、地形、负重、社交、受击五页会按场景推荐。
+- 指南更正了互相矛盾的说法：转身先开哪只脚、开门用哪只手、上下高车。连着做时，一只脚空着也算收好。
+- 椅面高于 0.8 米的车也查先迈哪条腿。身材缩放后，人看的是自己的手，不再看高。脚跟着车走不算滑脚。
 - 复用同一段影片的镜头时，两份读数记录的 `read.start` 要一致。重读同一个人可写 `samePersonAs`。后续的 `whole` 按第一个人的身高算。距离只统计两人都有读数或标注的帧。距离不可信时，查看 `follow.json` 的 `look`。
 
 # Ruyi Motion Engine 2.4 · Unreleased
@@ -16,4 +19,7 @@
 - Foot holding and single-frame edits share the same support check. Uncertain support gives `null` slide distances. Every clip in a prompt batch protects requested contacts.
 - Each toe, ankle, knee and hip stays within 3 cm of the model. At 30 fps, frame travel and the length of the difference between successive displacement vectors can each grow by up to 5 mm. Heels may rise less in deep squats.
 - Single-frame edits preserve loop seams. A miss of more than 2 cm is reported. Later edits keep the delivered position.
+- Without a matching name, `motion_guide` returns the grouped index of all actions instead of a guess. Timing advice compares only with an action chosen by name. Five more guide pages are recommended by scene.
+- The guide no longer contradicts itself on the first foot of a turn, the hand for a door and high vehicles. One foot may stay free when the next action follows at once.
+- Vehicles with a seat above 0.8 m are checked for the leading leg. A scaled body looks at its hand and not above it. A foot riding along with a thing does not count as sliding.
 - When sharing a film camera, match `read.start` if both readings record it. Use `samePersonAs` for a new reading of the same person. Later `whole` values refer to the first person's height. Distances use frames with readings or marked points for both. Check `look` in `follow.json` for unreliable distances.

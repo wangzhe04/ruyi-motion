@@ -134,8 +134,9 @@ def _pinned(args):
 
 
 def reaches(args):
-    """Hands that go to a place in the scene: (side, leaves, arrives, stays until, place in metres of the body). A person looks there first and goes along."""
-    size, found = args.get("characterScale", 1.), []
+    """Hands that go to a place in the scene: (side, leaves, arrives, stays until, place). A person looks there first and goes along.
+    The solver works in metres of the body already, see motion_keys.fit."""
+    found = []
     for side in ("left", "right"):
         keys = [(p["frame"], p.get(side+"Hand")) for p in args.get("poses", ())]
         rows = [(f, row["position"] if row.get("space", "world") == "world" and "position" in row else None) for f, row in keys if row is not None]
@@ -151,7 +152,7 @@ def reaches(args):
                 if after is None or math.dist(after, place) > .12:
                     break
                 stays = f
-            found.append((side, leaves, frame, stays, [v/size for v in place]))
+            found.append((side, leaves, frame, stays, list(place)))
     return found
 
 

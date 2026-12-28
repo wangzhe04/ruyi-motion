@@ -80,6 +80,8 @@ class MaskTests(test_motion_keys.KeyTests):
         poses = [stand(0), stand(30), stand(52, rightHand=at), stand(70, rightHand=at), stand(100, rightHand=dict(relax=True)), stand(140)]
         rows = alive.reaches(dict(poses=poses))
         self.assertEqual([(row[0], row[2], row[3]) for row in rows], [("right", 52, 70)])
+        small = alive.reaches(motion_keys.fit(dict(poses=poses, characterScale=.75)))
+        np.testing.assert_allclose(small[0][4], np.array(at["position"])/.75)      # once: a child looks at its hand, not above it
         _, _, plain = self.author(poses=poses, layers={})
         _, _, lively = self.author(poses=poses, layers=dict(alive=.6))
         ahead = lambda tracks: np.degrees(np.arctan2(tracks["global_rot_mats"][:, 6, 0, 2], tracks["global_rot_mats"][:, 6, 2, 2]))  # noqa: E731

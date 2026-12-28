@@ -43,8 +43,7 @@ _VOICE = re.compile(r"speech|speak|\btalk|present(s|er|ing)?\b|lecture|narrat|sa
 _AUTHORED = ("pose", "spine", "head", "shoulders", "leftHand", "rightHand", "leftFoot", "rightFoot")
 _PASSED = ("hit",)                            # Of any shape: motion_keyframe checks them.
 SCHEMA = dict(
-    action=dict(type="string", minLength=1, maxLength=600, description="The action in one sentence, or the id of the "
-                "recipe you used. Compares the timing."),
+    action=dict(type="string", minLength=1, maxLength=600, description="The action in one sentence. For timing, give an exact recipe or example id, title or alias. See motion_guide for the index."),
     frames=dict(type="integer", minimum=2, maximum=motion_timeline.MAX_FRAMES, description="Total length at 30 fps."),
     **{k: dict(description="Belongs to motion_keyframe and is not checked here, so one request serves both.") for k in _REQUEST},
     types=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
@@ -80,7 +79,11 @@ GUIDE_SCHEMA = dict(contract=dict(type="string", minLength=1, maxLength=64, desc
                                  "complete motion_keyframe request to adapt, or one of motion_scene where its `tool` says so. \"list\" names them all."),
                     actions=dict(type="array", minItems=1, maxItems=12, uniqueItems=True,
                                  items=dict(type="string", minLength=1, maxLength=600),
-                                 description="Action sentences or recipe ids. Returns editable key-pose recipes for the first 2, the most important first."),
+                                 description="First two actions. Exact ids, titles and aliases select poses. Other text gives the index. Use a recipe's example field or an id in exampleRefs for a whole request."),
+                    kits=dict(type="array", items=dict(type="object"), description="Optional scene presets for tips."),
+                    objects=dict(type="array", items=dict(type="object"), description="Optional named things with held or kind for tips."),
+                    contacts=dict(type="array", items=dict(type="object"), description="Optional contacts with object names for tips."),
+                    support=SCHEMA["poses"]["items"]["properties"]["support"], frames=SCHEMA["frames"],
                     topics=dict(type="array", minItems=1, maxItems=len(TOPICS), uniqueItems=True,
                                 items=dict(type="string", enum=list(TOPICS)), description="Returns the first 3, the most important first. Omit to list all topics."))
 ACCEPT = dict(
@@ -387,18 +390,22 @@ def _wrong_side(poses):
     return found
 
 
+_OUTSIDE = "ground", "step"             # the running board of a car is not in it yet
+
+
 def _seat_legs(poses):
     """In or out of a seat sideways, the leg on the side the body goes to moves first. The other would have to cross."""
     found, rows = [], []
     for pose in poses:
         where = _sets(pose)
-        inside = {f: where.get(f+"-foot") not in (None, "ground") for f in ("left", "right")}
-        outside = {f: where.get(f+"-foot") == "ground" for f in ("left", "right")}
+        inside = {f: where.get(f+"-foot") not in (None, *_OUTSIDE) for f in ("left", "right")}
+        outside = {f: where.get(f+"-foot") in _OUTSIDE for f in ("left", "right")}
         rows.append((pose, "pelvis" in where and where["pelvis"] != "ground", inside, outside))
     for i, (pose, seated, inside, _) in enumerate(rows):
         if not (seated and all(inside.values()) and "pelvis" in pose):
             continue
-        if pose["pelvis"][1] > .8 or _STRADDLE.search(" ".join(str(v) for v in _sets(pose).values())):
+        high = pose["pelvis"][1] > .8 and not all("floor" in str(_sets(pose).get(f+"-foot")) for f in ("left", "right"))
+        if high or _STRADDLE.search(" ".join(str(v) for v in _sets(pose).values())):
             continue  # A leg swings over a saddle, so the far one is free first.
         for way in (-1, 1):
             # Walk away from the fully seated pose, back in time for getting in and forward for getting out.
@@ -619,24 +626,90 @@ def _pinned(args, poses):
                           note="An estimate from this plan. result.keys.fewerPins of the solved take is measured."))
 
 
-def _read(args, poses, method, gaps=()):
-    """At most three guide topics, most specific first."""
-    types, objects = args.get("types", ()), set(method["objects"])
-    wanted = ["vehicle"] if objects & _VEHICLE else []
-    if "kits" in args:
+def _scene(args):
+    """Physical facts shared by short tips and the planner's reading list."""
+    def rows(key):
+        return [row for row in args[key] if isinstance(row, dict)] if isinstance(args.get(key), list) else []
+
+    props = rows("objects")
+    places = {str(o.get("name", "")) for o in props} | {str(c.get("object", "")) for c in rows("contacts")}
+    places.update(t.partition("@")[2] for t in args.get("support", ()))
+    if args.get("kits"):
         import motion_kits
-        kinds = {motion_kits.PRESETS[row["preset"]]["kind"] for row in args["kits"] if isinstance(row, dict) and row.get("preset") in motion_kits.PRESETS}
-        wanted = ["vehicle"]*("vehicle" in kinds)+["kits"]
-    wanted += ["music"] if "tempo" in args or _MUSIC.search(args.get("action", "")) else []
-    wanted += ["speech"] if "speech" in args or _VOICE.search(args.get("action", "")) else []
+        places.update(motion_kits.PRESETS.get(str(k.get("preset")), {}).get("kind") for k in rows("kits"))
+    if any(o.get("kind") == "slider" for o in props):
+        places.add("slider")
+    return places - {"", None, "ground"}, any(o.get("held") for o in props)
+
+
+def _read(args, poses, method, gaps=()):
+    """At most three guide topics. Scene facts take priority over words in the action."""
+    types = args.get("types", ())
+    places, held = _scene(args)
+    places.update(method["objects"])
+    wanted = ["vehicle"] if places & _VEHICLE else []
+    wanted += [t for k, t in (("tempo", "music"), ("speech", "speech")) if k in args]
+    if "kits" in args:
+        wanted.append("kits")
+    if places & {"drawer", "slider"}:
+        wanted.append("props")
+    if places & {"chair", "bed", "cabinet", "stool", "sofa"} or ("door" in places and not places & _VEHICLE):
+        wanted.append("home-sense")
+    if (places & {"ladder", "stairs", "motorbike"} or any(re.fullmatch(r"(?:rung|step|tread)-?\d*", name) for name in places)
+            or any(g["kind"] == "height_jump" for g in gaps)):
+        wanted.append("terrain-sense")
+    if held or places & {"tray", "box", "crate"}:
+        wanted.append("load-sense")
     wanted += [t for t in ("burst", "multi") if t in types or t == "burst" and any(g["kind"] == "stiff_jump" for g in gaps)]
+    if any("hit" in p for p in poses):
+        wanted.append("impact-sense")
+    if "multi" in types:
+        wanted.append("social-sense")
     if method["use"] != "text":
         wanted.append("keyframing")
-    if objects:
+    if method["objects"] or args.get("contacts"):
         wanted.append("contact")
+    wanted += [t for pattern, t in ((_MUSIC, "music"), (_VOICE, "speech")) if pattern.search(args.get("action", ""))]
     wanted += ["everyday"] if "everyday" in types or method["use"] == "text" else []
-    wanted += ["common-sense", "natural", "timing"]
-    return list(dict.fromkeys(wanted))[:3]
+    return list(dict.fromkeys(wanted + ["common-sense", "natural", "timing"]))[:3]
+
+
+def _advice(args):
+    places, held = _scene(args)
+    tips = [("common-sense", "end-first")]
+    if places & {"drawer", "slider"}:
+        tips.append(("props", "material-feedback"))
+    if "ladder" in places:
+        tips.append(("terrain-sense", "number-the-places"))
+    if places & _VEHICLE:
+        tips.append(("vehicle", "plan-car-and-side"))
+    if held:
+        tips.append(("common-sense", "held-follows-hand"))
+    if args.get("contacts") or args.get("support"):
+        tips.append(("contact", "pin-then-move-body"))
+    if "frames" in args:
+        tips.append(("keyframing", "keys-on-events"))
+    result = []
+    for topic, name in tips[:3]:
+        entries = guide(dict(topics=[topic]))["topics"][0]["entries"]
+        result.append(dict(topic=topic, id=name, do=next(e["do"] for e in entries if e["id"] == name)))
+    return result
+
+
+def _fit_actions(result):
+    """Keep action replies within the 24,000 characters shown to the caller."""
+    def too_long():
+        return len(json.dumps(result, ensure_ascii=False)) > 24000
+
+    if "examples" in result and too_long():
+        result["exampleRefs"] = list(result.pop("examples"))
+        result["use"] += " Pass each ID in exampleRefs separately as motion_guide's `example`."
+    while result.get("topics") and too_long():
+        result.setdefault("notAnsweredTopics", []).insert(0, result["topics"].pop()["topic"])
+    if "notAnswered" in result and too_long():
+        result["notAnsweredCount"] = len(result.pop("notAnswered"))
+        result["use"] += " Ask again for actions after the first two."
+    return result
 
 
 def guide(args):
@@ -648,19 +721,32 @@ def guide(args):
         return dict(schema="ruyi.motion.guide.v1", readOnly=True, example=example(args["example"]))
     if "actions" in args:
         from motion_recipes import find, index
-        found = {text: find(text, 2, near=True) for text in args["actions"][:2]}
-        result = dict(schema="ruyi.motion.guide.v1", readOnly=True, recipes=list(
-            {r["id"]: r for rows in found.values() for r in rows}.values()),
-            use="Starting points for one adult. If another line in `available` fits better, ask again with its id. "
-                "Change places, sides, timing and poses to fit this scene and character, then call motion_plan.")
-        if any(rows != [r for r in rows if r["id"] == text] or not rows for text, rows in found.items()):
+        found = [find(text) for text in args["actions"][:2]]
+        rows = [row for matches in found for row in matches]
+        result = dict(schema="ruyi.motion.guide.v1", readOnly=True)
+        tips = []
+        if not all(found):
             result["available"] = index()
+            tips.append("Choose by meaning and direction (in/out, up/down, push/pull). Use actions=[id] for poses. "
+                        "For titles marked *, pass the ID as `example`. If none fits, use the tips below and motion_plan.read.")
+        result["recipes"] = list({r["id"]: r for r in rows if "poses" in r}.values())
+        if result["recipes"]:
+            tips.append("For a whole request, pass the recipe's `example` field to motion_guide when present. "
+                        "Otherwise adapt the poses directly.")
+        if rows:
+            tips.append("Check the poses and timing with motion_plan.")
+        result["use"] = " ".join(tips)
+        if whole := {r["id"]: r for r in rows if "request" in r}:
+            result["examples"] = whole
+        result["advice"] = _advice(args)
         if args["actions"][2:]:
             result["notAnswered"] = args["actions"][2:]
-        if "topics" not in args:
-            return result
-        more = guide(dict(topics=args["topics"]))
-        return result | dict(topics=more["topics"], **({"notAnsweredTopics": more["notAnswered"]} if "notAnswered" in more else {}))
+        if "topics" in args:
+            more = guide(dict(topics=args["topics"]))
+            result["topics"] = more["topics"]
+            if "notAnswered" in more:
+                result["notAnsweredTopics"] = more["notAnswered"]
+        return _fit_actions(result)
     try:
         rows = {t: json.loads((GUIDE / (t+".json")).read_text("utf8")) for t in args.get("topics", TOPICS)[:3 if "topics" in args else None]}
     except OSError:
@@ -700,7 +786,11 @@ def plan(args, models=True):
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))
     from motion_recipes import find
-    known = find(args["action"], 2) if "action" in args else []
+    known = []
+    for row in find(args.get("action", "")):
+        request = row.get("request", row)
+        frames = request.get("frames") or motion_timeline.expand(request)["poses"][-1]["frame"]+1
+        known.append(dict(id=row["id"], title=row["title"], frames=frames))
     span = args.get("frames", poses[-1]["frame"]+1)
     if known and span < known[0]["frames"]*SHORT_SHARE:
         gaps.append(dict(kind="short_time", between=None, frames=None, must=False, suggestedFrame=None,
@@ -710,7 +800,7 @@ def plan(args, models=True):
     method, holds = _method(args, poses, gaps, models), _windows(poses)
     walks = any(p.get("move") in ("walk", "turn") for p in poses)
     return dict(schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
-                recipes=[dict(id=r["id"], title=r["title"], frames=r["frames"]) for r in known],
+                recipes=known, **({} if known else dict(recipeHint='no recipe chosen. See the index with motion_guide {"actions":["index"]}.')),
                 method=method, read=_read(args, poses, method, gaps), accept={t: ACCEPT[t] for t in args.get("types", ())},
                 poses=[_authored(p) for p in given], **({"contacts": holds} if holds else {}),
                 next=("Add the missing poses and call motion_plan again before making anything." if must else

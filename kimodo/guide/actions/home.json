@@ -3808,6 +3808,7 @@
     "坐到椅子上",
     "在椅子上坐下",
     "坐到餐椅上",
+    "一个人走到餐椅前坐下",
     "sit down",
     "sit down on a chair",
     "take a seat"
@@ -3847,7 +3848,7 @@
     },
     {
      "frame": 36,
-     "name": "走到椅子前约 30 厘米停下，左脚在前",
+     "name": "走到椅子前约 30 厘米停下，左脚在前，脚尖先向左打开",
      "support": [
       "left-foot@ground",
       "right-foot@ground"

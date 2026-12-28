@@ -141,7 +141,7 @@
 | `ready` | `false` 时先补 `gaps` 中 `must` 为真的姿态，再规划一次。`true` 只表示可以开始摆姿态，不表示好看 |
 | `gaps` | 缺什么、在哪两个姿态之间、建议放在哪一帧。例如两个以上支撑同时改变、骨盆一次升高或下降超过 0.45 米、没有计划步子却移动超过 0.6 米、手从一个把手直接跳到另一个把手 |
 | `method` | `text` 直接用短句生成；`keys` 手 K；`hybrid` 先手 K 关键姿态，再让模型补中间。没装模型或写了 `kits` 时总是 `keys` |
-| `recipes` | 传了 `action` 时最接近的动作配方 |
+| `recipes` | 与 `action` 精确匹配的配方或示例的 ID、标题和参考帧数。未匹配时为空，按 `recipeHint` 查索引 |
 | `poses`、`contacts` | 可以原样交给 `motion_keyframe`。姿态里可以直接写 `leftHand`、`spine` 等手 K 字段，规划时不检查，原样带回。`contacts` 是手停在同一物体上的时段，只传 `objects` 里有的物体 |
 | `read` | 这次值得读的知识主题，最多三个，用 `motion_guide` 的 `topics` 取 |
 | `accept` | 按动作类型合并后的验收要点 |
@@ -154,11 +154,12 @@
 
 `motion_guide` 也是只读，立即返回：
 
-- `{"actions":["把箱子搬到架子上"]}` 返回最接近的动作配方，一次只回答前两句动作，每句最多两份。配方是一份可直接改的关键姿态清单，带总时长、前提条件、物体尺寸、常见错误和结束状态。没有匹配时列出全部配方名。
+- `{"actions":["index"]}` 返回分组索引 `available`。按动作和方向选 ID，例如 `{"actions":["lift-heavy-box-to-shelf"]}` 返回可修改的关键姿态、时长、前提、物体尺寸、常见错误和结束状态。每次只查前两项，任一项未匹配就附上索引。
+- 索引里标题末尾的 `*` 表示可用该 ID 取完整示例，如 `{"example":"handshake-pass-cup"}`。配方和示例共用 ID 时，`actions` 优先返回配方。配方有 `example` 字段时用它的值取示例，否则直接改姿态。回复过长时按 `exampleRefs` 中的 ID 逐个取示例，按 `notAnsweredTopics` 补查主题。
 - `{"topics":["contact","durations"]}` 返回知识主题，每次最多三个。不带参数时列出全部主题。`common-sense` 是人不用想就会做的事，`objects`、`body-facts`、`durations` 是常见尺寸、够得到的范围和动作时长。
 - `{"contract":"motion_keyframe","fields":["poses.leftHand"]}` 查询左手的完整约定。`fields` 用点号指定子字段，省略列表下标和自取的名字。不写 `fields` 时查询整个工具。内容太长时先给概览或简表。`shorter` 列出的字段已精简，可再查子字段。
 
-先取配方，再按场景改位置、左右、时长和姿态，然后用 `motion_plan` 检查。给 `motion_plan` 传 `action`（原话）时，它会拿最接近的配方比对总时长，明显太短会提醒。配方和数字都是一个成年人的起步值，标着“自己的判断”的没有查到来源。
+按场景改好位置、左右、时长和姿态，再用 `motion_plan` 检查。`action` 和 `motion_guide` 的 `actions` 都按配方或示例的 ID、完整标题或别名精确匹配，忽略首尾空白和大小写。只有匹配后才比对总时长，少于参考帧数的 60% 时提醒 `short_time`。配方和数字都是一个成年人的起步值，标着“自己的判断”的没有查到来源。
 
 ## 局部修改时锁定身体区域
 

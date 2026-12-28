@@ -86,36 +86,36 @@ def forms(schema):
     return "anyOf" in schema and "type" not in schema and "properties" not in schema
 
 
-def written(schema, depth=9):
+def written(schema, depth=9, separator=", "):
     """A contract the way one would jot it down: {position:[x,y,z], space:scene|pelvis, hover:num}. A star marks what must be there."""
     if "const" in schema:
         return json.dumps(schema["const"], ensure_ascii=False)
     if "enum" in schema:
         return "|".join(map(str, schema["enum"]))
     if forms(schema):
-        return " or ".join(dict.fromkeys(written(row, depth) for row in schema["anyOf"]))
+        return " or ".join(dict.fromkeys(written(row, depth, separator) for row in schema["anyOf"]))
     kind = schema.get("type")
     if kind == "object" or "properties" in schema:
         props = schema.get("properties")
         if not props:
             same = re.match(r"Fields as in ([\w.]+?)\.?(?: |$)", schema.get("description", ""))
             each = schema.get("additionalProperties")
-            return "as "+same[1] if same else "{any name:"+written(each, depth-1)+"}" if depth and isinstance(each, dict) else "{}"
+            return "as "+same[1] if same else "{any name:"+written(each, depth-1, separator)+"}" if depth and isinstance(each, dict) else "{}"
         if not depth:
             return "{...}"
         need = schema.get("required", ())
-        return "{"+", ".join(k+("*" if k in need else "")+":"+written(v, depth-1) for k, v in props.items())+"}"
+        return "{"+separator.join(k+("*" if k in need else "")+":"+written(v, depth-1, separator) for k, v in props.items())+"}"
     if kind == "array":
         item = schema.get("items")
         if isinstance(item, dict) and schema.get("minItems") == schema.get("maxItems") == 3 and "properties" not in item:
             return "[x,y,z]"
-        return "["+(written(item, depth) if isinstance(item, dict) else "")+"]"
+        return "["+(written(item, depth, separator) if isinstance(item, dict) else "")+"]"
     return {"string": "text", "number": "num", "integer": "int", "boolean": "bool"}.get(kind, "any")
 
 
 def noted(schema):
     """As much of the names inside as fits, the outer levels first."""
-    return next((text for text in (written(schema, depth) for depth in range(9, 0, -1)) if len(text) <= INSIDE), "")
+    return next((text for text in (written(schema, depth, separator=",") for depth in range(9, 0, -1)) if len(text) <= INSIDE), "")
 
 
 def loose(schema):
