@@ -361,11 +361,12 @@ def target_evidence(data, sk, targets, *, offset=0):
     import numpy as np
     xyz = data["posed_joints"]
     rows, seen = [], set()
-    for target in targets:
+    for index, target in enumerate(targets):
         frame, joint = target["frame"], target["joint"]
         key = (frame, joint)
         if not 0 <= frame - offset < len(xyz):
-            raise TargetWindowError("Target frame outside selected clip")
+            raise TargetWindowError(f"targets[{index}] ({joint}) frame {frame} is outside the selected clip. "
+                                    f"Choose a source frame from {offset} to {offset+len(xyz)-1} or change the clip window.")
         if key in seen:
             raise ValueError("Target has duplicate effector at the same frame")
         seen.add(key)
@@ -521,6 +522,9 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
             metrics[key] = [i+offset for i in value]
         elif value is not None and key.endswith("Frame"):
             metrics[key] += offset
+    for run in metrics.get("penetrationRuns", ()):
+        run["firstFrame"] += offset
+        run["lastFrame"] += offset
     targets = target_evidence(data, sk, args.get("targets", []), offset=offset)
     limits = args.get("limits", {})
     report = dict(schema="ruyi.motion.analysis.v1", skeleton=sk.name, frames=len(p), fps=rate,
@@ -528,6 +532,15 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
                   contactSource="fk_velocity_height", **(dict(footSlide=slide_summary(metrics)) if standalone else {}),
                   metrics=metrics, targets=targets, limits=limits,
                   profile=motion_profile(data, sk, rate), **assess(metrics, limits, targets))
+    if standalone and ground is not None and sk.name in ("somaskel77", "somaskel30", "smplx22"):
+        from motion_readback import grounded
+        if estimated:
+            report["bodyFloor"] = dict(advisoryOnly=True, unavailable="Estimated pose. Check a native motion instead.")
+        else:
+            notes, frames = grounded(data, sk, ground=ground, offset=offset, fixed=True)
+            report["bodyFloor"] = dict(advisoryOnly=True, notes=notes, frames=frames)
+            if sk.name == "smplx22":
+                report["bodyFloor"]["unavailable"] = "No finger joints. Hand depth uses the wrist only."
     if standalone and (found := leaps(p, rate, offset)):
         # Nobody has to ask for this check.
         report["issues"], report["status"] = found[:6]+report["issues"], "failed"

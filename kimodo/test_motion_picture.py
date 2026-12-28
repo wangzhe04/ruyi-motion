@@ -121,11 +121,11 @@ class PictureTest(unittest.TestCase):
             views.validate(dict(views=["front", "top", "side"], frames=list(range(16))), ".npz")
         with self.assertRaisesRegex(ValueError, "needs a target"):
             views.validate(dict(views=[dict(position=[1, 1, 1])]), ".npz")
-        args = dict(views=["front"], frames=[3, 41])
-        views.check_frames(args, 40)
-        self.assertEqual(args["frames"], [3, 39])
-        with self.assertRaisesRegex(ValueError, "frames 0 to 39"):
-            views.check_frames(dict(views=["front"], frames=[80]), 40)
+        for frame in (40, 41, 80, -1):
+            args = dict(views=["front"], frames=[3, frame])
+            with self.assertRaisesRegex(ValueError, "frames 0 to 39"):
+                views.check_frames(args, 40)
+            self.assertEqual(args["frames"], [3, frame])
         from jsonschema import ValidationError, validate
         schema = plugin.TOOLS["kimodo_review"]["inputSchema"]
         validate(dict(source="jobs/a/motion.npz", views=["front", dict(target="left-hand", yawDegrees=20, widthMetres=.6)], problems=True, film=True), schema)
@@ -176,6 +176,16 @@ class PictureTest(unittest.TestCase):
         height = thin.skin(5)[red, 1]
         self.assertGreater(len(red), 30)
         self.assertTrue(height.min() < hand[1]-.075 and height.max() > hand[1]-.05)
+
+    def test_film_samples_only_available_source_frames(self):
+        options = dict(fps=30, sourceFps=30, start=0, seconds=8)
+        with patch.object(picture, "resampled", side_effect=RuntimeError("sampled")) as sample:
+            with self.assertRaisesRegex(RuntimeError, "sampled"):
+                picture.film(".", None, options, 123)
+            np.testing.assert_allclose(sample.call_args.args[1], np.arange(123))
+            # Eight seconds at 60 fps would exceed the film limit. Exact stills still fit.
+            with self.assertRaisesRegex(ValueError, "Frame 1 .*views="):
+                picture.film(".", None, dict(options, sourceFps=60, frames=[0, 1, 2]), 60)
 
     def test_the_film_shows_what_the_checks_say(self):
         block = dict(name="block", boxMin=[-.4, .8, -.4], boxMax=[.4, 1.2, .4])

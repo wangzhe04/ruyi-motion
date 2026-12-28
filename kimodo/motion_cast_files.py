@@ -500,7 +500,7 @@ def admit(name, args):
         if not SCENE.fullmatch(path):
             raise ValueError(f"{path!r} is a single motion among whole scenes. Take only scene.json files, or only motion.npz files.")
         source(path, {".json"})
-        opened(path)
+        _, scene = opened(path)
     if name == "kimodo_review":
         used = ("source", "seconds", "start", "fps", "view", "frames", "film", "description")
         if extra := sorted(args.keys()-set(used)):
@@ -509,6 +509,9 @@ def admit(name, args):
                              f"in a film as long as `seconds`. For stills from any side take one performer: source jobs/{Path(names[0]).parts[1]}/01/motion.npz with views or problems.{more}")
         if round(args.get("seconds", 2)*film_fps(args)) > 240:
             raise ValueError("At most 240 frames: leave fps out, or film the rest with start.")
+        if "frames" in args:
+            from motion_cast_picture import wanted
+            wanted(args, scene)
         return
     allowed = {"motion_compose": ("clips", "blendFrames", "alignHeading", "blender", "unreal", "glb", "rootMotion", "loopMode", "loopBlendFrames", "expectedFrames", "groundMetres"),
                "motion_loop": ("source", "startFrame", "endFrame", "loopMode", "blendFrames", "expectedFrames", "blender", "unreal", "glb", "rootMotion", "groundMetres")}[name]
