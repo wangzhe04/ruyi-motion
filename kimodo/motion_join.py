@@ -127,7 +127,11 @@ def drags(foot, rest, floor, fps=FPS, *, evidence=False, editing=False):
     for (_, a), (b, _) in zip(stands, stands[1:]):
         a -= 1
         if grounded:
-            a, b = _grounded_span(down, a, b)
+            # A foot on its way up or down is no stand: it is held to the lower toe limit.
+            if not down[a]:
+                a, _ = _grounded_span(_down(foot, rest), a, b)
+            if not down[b]:
+                _, b = _grounded_span(_down(foot, rest), a, b)
             if a == b or not down[a:b+1].all():
                 continue
         lifted = height[a:b+1].max(axis=0) > np.maximum(height[a], height[b])+[.02, .015]

@@ -449,10 +449,11 @@ def leaps(p, fps, offset=0, *, warnings=None):
         if b-a == len(step) or not fast[a:b].all():
             continue
         peak = speed[a:b].max()
-        # A longer burst needs both an abrupt start and an abrupt stop.
+        # A longer burst needs both an abrupt start and an abrupt stop, and lasts half a second at most:
+        # what goes on for longer is travel, and only the speed is worth a word.
         if b-a <= short:
             jumps[a:b] = (not a or peak >= speed[a-1]) and (b == len(step) or peak >= speed[b])
-        elif a and b < len(step) and peak > 2*LEAP:
+        elif b-a <= .5*fps and a and b < len(step) and peak > 2*LEAP:
             jumps[a:b] = speed[a]-speed[a-1] > LEAP and speed[b-1]-speed[b] > LEAP
     if warnings is not None and (fast & ~jumps).any():
         i = int(np.where(fast & ~jumps, speed, 0.).argmax())

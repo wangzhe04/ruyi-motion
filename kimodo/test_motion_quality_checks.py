@@ -120,6 +120,16 @@ class QualityChecks(unittest.TestCase):
                 self.assertEqual(sprint["recommendedIndex"], 1)
                 self.assertIn("10.00 m/s", sprint["warnings"][0])
 
+    def test_long_fast_travel_between_two_stands_is_no_teleport(self):
+        for fps in (24, 30, 60):
+            with self.subTest(fps=fps):
+                n = round(10*fps)
+                r, p = clip(n+3)
+                p[:, 2] = np.clip(np.arange(n+3)-1, 0, n)*20/fps
+                report = analyze(r, p, fps, limits=dict(peakRotationDegrees=15))
+                self.assertEqual((report["status"], report["issues"]), ("passed", []))
+                self.assertIn("20.00 m/s", report["warnings"][0])
+
     def test_planted_right_foot_cannot_clear_left_slide(self):
         for z, metres in ((np.linspace(-.275, .275, 30), .55),
                           (np.clip(np.linspace(-.42, .42, 30), -.275, .275), .55),
@@ -228,6 +238,16 @@ class QualityChecks(unittest.TestCase):
         self.assertEqual(motion_join.drags(foot, None, 0., 60, evidence=True), [(10, 12, .12)])
         foot[11, :, 1] = .02
         self.assertEqual(motion_join.drags(foot, None, 0., 60, evidence=True), [])
+
+    def test_a_foot_on_its_way_up_is_no_stand(self):
+        foot = np.zeros((30, 2, 3))
+        foot[16:, :, 2] = .24
+        foot[17:, :, 2] = .26
+        foot[16:20, :, 1] = np.array([.018, .030, .035, .060])[:, None]
+        foot[20:, :, 1] = .060
+        for fps in (30, 60):
+            with self.subTest(fps=fps):
+                self.assertEqual(motion_join.drags(foot, np.zeros(2), 0., fps, evidence=True), [])
 
     def test_short_slide_with_and_without_holds(self):
         for before, after in ((0, 0), (10, 14)):
