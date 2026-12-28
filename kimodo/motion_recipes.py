@@ -57,54 +57,6 @@ def recipes():
     return rows
 
 
-_SMALL = {"left", "right", "the", "and", "with", "from", "into", "onto", "then", "his", "her", "its", "their", "for", "person", "someone", "while", "several", "few"}
-
-
-def _stem(word):
-    """walks, walked and walking are one word, and so are carries and carrying."""
-    for end in ("ing", "ied", "ies", "ed", "es", "s"):
-        if word.endswith(end) and len(word)-len(end) >= 3 and not word.endswith("ss"):
-            word = word[:-len(end)]+("y" if end in ("ied", "ies") else "")
-            if len(word) > 3 and word[-1] == word[-2] not in "ls":
-                word = word[:-1]
-            break
-    return word[:-1] if word.endswith("e") and len(word) > 3 else word
-
-
-def _words(text):
-    text = text.lower()
-    chinese = "".join(re.findall(r"[\u4e00-\u9fff]+", text))
-    return {_stem(w) for w in re.findall(r"[a-z]{3,}", text) if w not in _SMALL} | {chinese[i:i+2] for i in range(len(chinese)-1)}
-
-
-@lru_cache(maxsize=1)
-def _named():
-    return [(row, [_words(n) for n in (row["title"], *row["aliases"], row["id"].replace("-", " "))]) for row in recipes()]
-
-
-def find(text, count=3, near=False):
-    """First sieve only: a recipe id, or word overlap with titles and aliases. The caller picks from the index.
-
-    near asks for the recipes that share the rarest words if none is really about this action. One shared word in a long name says nothing:
-    a dance step is no way to step into trousers.
-    """
-    known = {row["id"]: row for row in recipes()}
-    if text in known:
-        return [known[text]]
-    asked, rows = _words(text), []
-    for row, names in _named():
-        # The added one keeps a short alias with a single hit below a longer name with several.
-        best = max(len(asked & n)/(len(n)+1) for n in names)
-        if best >= .36:
-            rows.append((-best, -len(asked & set().union(*names)), row["id"], row))
-    if not rows and near:
-        every = [(row, set().union(*names)) for row, names in _named()]
-        rare = {w: 1/hits for w in asked if (hits := sum(w in words for _, words in every))}
-        close = {row["id"] for row, names in _named() if any(len(asked & n) >= 2 or n and n <= asked for n in names)}
-        rows = [(-sum(rare[w] for w in asked & words), len(words), row["id"], row) for row, words in every if asked & words and row["id"] in close]
-    return [r[3] for r in sorted(rows, key=lambda r: r[:3])[:count]]
-
-
 def examples():
     return sorted(p.stem for p in (FOLDER.parent / "examples").glob("*.json"))
 
@@ -114,11 +66,73 @@ def example(name):
     path = FOLDER.parent / "examples" / (name+".json")
     if not _ID.fullmatch(name) or not path.is_file():
         known = ", ".join(examples())
-        recipe = "" if not any(row["id"] == name for row in recipes()) else (
-            f" {name} is a recipe without a whole request: read it with motion_guide {{\"actions\": [\"{name}\"]}} and write the poses from it.")
-        raise ValueError(f"No example called {name!r}.{recipe} Known: {known}")
+        hint = ""
+        if recipe := next((row for row in recipes() if row["id"] == name), None):
+            if "example" in recipe:
+                hint = f' For {name}, call motion_guide {{"example":"{recipe["example"]}"}}.'
+            else:
+                hint = f' Adapt the poses from motion_guide {{"actions":["{name}"]}}.'
+        raise ValueError(f"No example called {name!r}.{hint} Known: {known}")
     return json.loads(path.read_text("utf8"))
 
 
+@lru_cache(maxsize=1)
+def _whole():
+    return [example(name) for name in examples()]
+
+
+@lru_cache(maxsize=1)
+def _names():
+    # A shared id selects the editable recipe. example=id always selects the whole request.
+    rows = _whole() + recipes()
+    return {label.casefold(): row for row in rows for label in (row["id"], row["title"], *row.get("aliases", ()))}
+
+
+def find(text, count=3):
+    """Only a complete name can select poses or supply a duration."""
+    if text and count and (row := _names().get(text.strip().casefold())):
+        return [row]
+    return []
+
+
+# Group by the action to perform. The same object can occur in several groups.
+_SECTIONS = {
+    "上车、坐下（座高低于 0.30 m 无现成进法，supercar 为 0.28 m）":
+        "enter-driver-seat-car enter-low-car-sit-first enter-high-car-climb-in enter-tight-gap "
+        "get-on-bicycle get-on-motorbike sit-down-on-chair low-sofa-sit-and-rise",
+    "下车、起身（皮卡踏板示例不适用于需三点支撑的驾驶室爬梯）":
+        "exit-driver-seat-car exit-low-car-both-feet exit-high-car-climb-down stand-up-from-chair",
+    "上下车全程": "car-full-cycle car-full-cycle-low car-full-cycle-high ride-together",
+    "上下、翻越": "ladder-climb-up ladder-climb-down stairs-up-and-down wall-vault-one-hand "
+                  "mantle-chest-high-ledge climb-through-window gap-jump-running drop-from-2m jump-vertical-land backflip-off-box",
+    "门与抽屉（铰链门绕轴，抽屉沿轨道）": "pull-door-through-and-close push-door-enter-light kick-door-open "
+                                     "fridge-take-bottle open-low-drawer open-chest-and-loot",
+    "拿、搬、放": "pick-up-small-item-floor lift-light-box lift-heavy-box-to-shelf carry-bucket-one-hand "
+                  "carry-plank-on-shoulder carry-crate-together put-box-down-floor",
+    "推拉、工具": "push-heavy-crate pull-heavy-object-backward push-cart-and-stop dig-with-shovel "
+                  "chop-wood-axe hammer-nail turn-valve-wheel pull-lever",
+    "吃喝、穿戴": "cup-pick-drink-return pour-from-kettle eat-with-spoon wash-hands put-on-trousers-standing "
+                  "put-on-backpack put-on-jacket tie-shoelaces",
+    "起居、等候": "lie-down-on-bed get-up-from-bed lean-on-wall-and-leave standing-idle-natural wait-impatiently "
+                  "type-then-answer-phone read-bad-news-at-desk read-bad-news",
+    "走跑、转身": "walk-loop run-loop sneak-loop sprint-start-and-stop turn-around-while-walking turn-with-cape balance-beam-walk",
+    "地面、跌倒": "crawl-under-low-bar trip-fall-forward-and-get-up slip-backwards get-up-from-floor combat-roll-forward",
+    "双人、交接": "handshake hand-item-to-someone receive-item-from-someone handshake-pass-cup hug-person "
+                  "comfort-hand-on-shoulder help-someone-up-from-ground pull-up-from-bench drag-unconscious-person",
+    "交流、表演": "call-wave-point-far listen-react-talk bow-greeting-east-asian present-and-count present-three-things "
+                  "look-over-shoulder-sound startled-by-noise sadness-sink-down-to-sit victory-celebration-jump dance-two-eights",
+    "格斗、受击": "punch-straight punch-hook-uppercut kick-front-standing-target shield-block-recoil dodge-sidestep-left "
+                  "hit-reaction-light-front knockback-fall-heavy slip-hook-stagger",
+    "武器、投掷": "draw-sword draw-sword-from-back sword-slash-two-hand-diagonal sword-thrust-one-hand sword-combo-three-hits "
+                  "bow-draw-release rifle-shoulder-aim-recoil spell-cast-two-hand throw-ball-overhand ball-behind-back-spear-throw",
+}
+
+
 def index():
-    return [f"{row['id']}: {row['title']}" for row in recipes()]
+    titles = {r["id"]: r["title"] for r in recipes()}
+    for row in _whole():
+        name, title = row["id"], row["title"]
+        if name in titles and titles[name] != title:
+            title = titles[name] + "/" + title
+        titles[name] = title + "*"
+    return [group + "：" + " · ".join(name + " " + titles[name] for name in ids.split()) for group, ids in _SECTIONS.items()]

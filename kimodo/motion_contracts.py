@@ -17,9 +17,12 @@ CUT = 150                                      # Ruyi cuts longer descriptions o
 SMALL = "motion_keyframe", "motion_scene", "motion_follow", "motion_asset_import"
 OPENED = dict(description=1200, parameters=6000)    # characters that tool_open shows, with what Ruyi adds: some words for every tool that starts a job
 
+PLAN_FIRST = "Plan the last useful stance first, leave the working hand free, and check poses with motion_plan before solving."
+
 DESCRIPTIONS = {
     "motion_keyframe":
-        "Use key poses for props, places and steps. Edit a clip with base. Metres, degrees, 30 fps, Y up. Start at the origin "
+        "Key poses for props, places and steps. Edit with base. "
+        f"{PLAN_FIRST} Metres, degrees, 30 fps, Y up. Start at the origin "
         "facing +Z without base, +X is their left, their right is negative x. * is required. Lift a cup "
         "{\"objects\":[{\"name\":\"cup\",\"origin\":[-0.2,1,0.45],\"held\":[{\"joint\":\"right-hand\",\"startFrame\":30,\"endFrame\":61}]}],\"poses\":[{\"frame\":0},"
         "{\"frame\":30,\"rightHand\":{\"position\":[-0.2,1,0.45],\"thumb\":[0,1,0]}},{\"frame\":60,\"rightHand\":{\"position\":[-0.2,1.3,0.35]}}]}. "

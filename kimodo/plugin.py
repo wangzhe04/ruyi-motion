@@ -440,7 +440,7 @@ if rlink.ASSETS:
 if "motion_keyframe" in rlink.SUBMIT:
     import motion_continue
     import motion_keys
-    tool("motion_keyframe", motion_keys.DESCRIPTION, dict(motion_keys.PROPERTIES), ["poses"])
+    tool("motion_keyframe", motion_keys.DESCRIPTION+" "+motion_contracts.PLAN_FIRST, dict(motion_keys.PROPERTIES), ["poses"])
 if "motion_scene" in rlink.SUBMIT:
     import motion_cast
     tool("motion_scene", motion_cast.DESCRIPTION, dict(motion_cast.PROPERTIES), ["performers"])
@@ -466,7 +466,7 @@ if rlink.planner():
     tool("motion_plan", "Check a draft for missing poses and timing issues. Give frame, name, support and pelvis for each pose, including intermediate poses. "
          "Get examples from motion_guide. Only motion_keyframe checks the full request. Read-only.",
          motion_plan.SCHEMA, ["poses"])
-    tool("motion_guide", "Ready key poses for an action (actions), whole requests to adapt (example), and the full contract of a tool (contract). Read-only. "
+    tool("motion_guide", "Use actions for the index or named poses, example for a whole request, contract for the full tool schema. Read-only. "
          "For tool selection and examples ask topics=['engine']; for FBX, Blender, "
          "BVH, glTF or UE inputs ['assets']; for review, HyperLink and project handoff ['delivery']. "
          "topics: short craft knowledge, what to key, starting values, how to check, what to "
@@ -1239,7 +1239,8 @@ def serve(short=None, full=False):
                 result = dict(protocolVersion=version if version in (
                     "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25") else "2025-06-18",
                     capabilities={"tools": {}}, serverInfo={"name": "ruyi-kimodo", "version": VERSION},
-                    instructions="motion_keyframe makes or changes a motion with things, places and steps. motion_compose joins, cuts and slows down finished clips. "
+                    instructions="motion_keyframe makes or changes a motion with things, places and steps. "
+                    f"{motion_contracts.PLAN_FIRST} motion_compose joins, cuts and slows down finished clips. "
                     "kimodo_generate makes one person move from an English sentence. motion_guide has recipes, whole examples and the full contract of every tool, "
                     "topics engine for tool selection, assets for animation inputs, "
                     "delivery for review, HyperLink and editor handoff. kimodo_info says what is installed. Prefer existing masters to video proxies. "

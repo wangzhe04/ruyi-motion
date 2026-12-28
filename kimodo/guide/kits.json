@@ -37,7 +37,7 @@
     },
     {
       "id": "which-way-in",
-      "do": "按车选进法：轿车、SUV、后排用 enter-driver-seat-car；很低的车用 enter-low-car-sit-first；座椅 0.3 米以下的超跑还没有现成的走法；门只能开三十度用 enter-tight-gap；有踏板的皮卡用 enter-high-car-climb-in。motion_fit 按车的尺寸自己挑，放不进去再试别的。",
+      "do": "按车选进法：轿车、SUV、后排用 enter-driver-seat-car；很低的车用 enter-low-car-sit-first，座高至少 0.30 米；supercar 预设座高 0.28 米，没有现成进法；门只能开三十度用 enter-tight-gap；有踏板的皮卡用 enter-high-car-climb-in。motion_fit 按车的尺寸自己挑，放不进去再试别的。",
       "check": "头从车顶边下面过时至少留 5 厘米；屋顶低很多要换进法，不是多弯一点腰。"
     },
     {
