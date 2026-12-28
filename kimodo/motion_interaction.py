@@ -43,6 +43,8 @@ def find(kind, severity, frames, peak, text, fix, *, value=None, expected=None, 
         row["part"] = part
     row["_"] = dict(weight=float(weight), at=None if at is None else [float(v) for v in at], move=None if move is None else [float(v) for v in move], wide=wide,
                     across=None if across is None else [float(v) for v in across])
+    if value is not None and motion_rules.rule() >= 6:
+        row["_"]["measured"] = float(value)  # Rounding for display can hide a crossed limit.
     if mask is not None and not mask[slice(*frames)].all():
         row["_"]["mask"] = mask[slice(*frames)].tolist()
     if edit is not None:
@@ -617,14 +619,17 @@ def grips(scene, request):
     return found
 
 
-def _surface_gap(stage, thing, solids, frame, tolerance):
+def _surface_gap(stage, thing, solids, frame, tolerance, ways=None):
     """Accept contact on any side. For an unsupported release, report the vertical gap below it."""
+    if ways is None:
+        ways = {s.carrier: stage.placed.way(s, frame+1) for s in stage.placed if not s.ghost}
+
     def world(solid, points):
-        way = stage.placed.way(solid, frame+1)
+        way = ways[solid.carrier]
         return points if way is None else points @ way[0][frame].T+way[1][frame]
 
     def local(solid, points):
-        way = stage.placed.way(solid, frame+1)
+        way = ways[solid.carrier]
         return points if way is None else (points-way[1][frame]) @ way[0][frame]
 
     name = thing["name"]
@@ -637,7 +642,7 @@ def _surface_gap(stage, thing, solids, frame, tolerance):
     if "points" in thing:
         tip = at[frame]+spin[frame] @ thing["points"]
         samples.append(np.linspace(at[frame], tip, 1+int(np.ceil(norm(tip-at[frame])/tolerance))))
-    elif not solids or any(h.get("hangs") and h["endFrame"] == frame for h in thing.get("held", ())):
+    elif not solids or next((h.get("hangs") for h in reversed(thing.get("held", ())) if h["endFrame"] <= frame), False):
         samples.append(at[frame:frame+1])  # A hook can carry a hanging bag by the handle alone.
     points = np.concatenate(samples)
     low, high = points.min(axis=0), points.max(axis=0)
@@ -671,6 +676,37 @@ def _surface_gap(stage, thing, solids, frame, tolerance):
             if nearest < gap:
                 gap, surface = nearest, other.name
     return gap, surface
+
+
+def _unsupported(stage, thing, solids, start, end, limit):
+    """Check a stationary object again only when a possible support changes pose."""
+    name = thing["name"]
+    spin, at = stage.moving[name]
+    still = norm(np.diff(at[start:end], axis=0)) <= 1e-6*stage.size
+    still &= (np.abs(np.diff(spin[start:end], axis=0)) <= 1e-6).all(axis=(1, 2))
+    # Two stationary steps cover three frames.
+    spans = runs(still, least=2)
+    if not spans:
+        return
+    changed = np.zeros(end-start, bool)
+    ways = {}
+    for solid in stage.placed:
+        if solid.ghost or solid.carrier in ways:
+            continue
+        way = ways[solid.carrier] = stage.placed.way(solid, end)
+        if way is not None and solid.carrier != name:
+            for track in way:
+                changed[1:] |= (track[start+1:end] != track[start:end-1]).reshape(end-start-1, -1).any(axis=1)
+    for a, b in spans:
+        gaps = np.empty(b+1-a)
+        surfaces = {}
+        changed[a] = True
+        samples = np.flatnonzero(changed[a:b+1])
+        for left, right in zip(samples, [*samples[1:], len(gaps)]):
+            gaps[left:right], surfaces[left] = _surface_gap(stage, thing, solids, start+a+left, limit, ways)
+        for left, right in runs(gaps > limit, least=3):
+            peak = left+int(gaps[left:right].argmax())
+            yield start+a+left, start+a+right, start+a+peak, gaps[peak], surfaces[peak]
 
 
 def _hand_off(scene, thing, solids, joint, a, b, start, end):
@@ -748,14 +784,11 @@ def carried(scene, window):
             if b >= until or hold.get("passed") or b >= hi or until <= lo:
                 continue
             limit = FINDINGS["released_in_air"].warning*stage.size
-            if np.any(norm(at[b:until]-at[b]) > limit):
-                continue
-            gap, surface = _surface_gap(stage, thing, solids, b, limit)
-            if gap > limit:
-                found.append(find("released_in_air", "warning", (b, until), b,
-                                  f"At frame {b} the {joint.replace('-', ' ')} lets go of {name} at {say(at[b])}. It hangs {gap*100:.1f} cm above {surface}.",
-                                  f"Lower it {gap*100:.1f} cm before release, continue the hold or start a flight at frame {b}.",
-                                  value=gap, expected=[0, limit], part=name, at=at[b]))
+            for first, last, f, gap, surface in _unsupported(stage, thing, solids, b, until, limit):
+                found.append(find("released_in_air", "warning", (first, last), f,
+                                  f"The {joint.replace('-', ' ')} lets go of {name} at frame {b}. At frame {f} it hangs {gap*100:.1f} cm above {surface} at {say(at[f])}.",
+                                  f"Lower it {gap*100:.1f} cm, continue the hold or start a flight at frame {first}.",
+                                  value=gap, expected=[0, limit], part=name, at=at[f]))
     return found
 
 
@@ -2018,7 +2051,8 @@ def merged(found):
     """The same mistake told once: of several findings of one kind on one part within a second the worst stays."""
     rows = []
     for row in found:
-        if row["kind"] != "mechanism" and any(row["kind"] == old["kind"] and row.get("part") == old.get("part") and row["frames"][0] < old["frames"][1]+15 and old["frames"][0] < row["frames"][1]+15 for old in rows):
+        separate = row["kind"] == "mechanism" or row["kind"] == "released_in_air" and motion_rules.rule() >= 6
+        if not separate and any(row["kind"] == old["kind"] and row.get("part") == old.get("part") and row["frames"][0] < old["frames"][1]+15 and old["frames"][0] < row["frames"][1]+15 for old in rows):
             continue
         rows.append(row)
     return rows

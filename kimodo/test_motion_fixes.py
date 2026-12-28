@@ -42,7 +42,7 @@ class Trials(unittest.TestCase):
         row, = report["keys"]["interaction"]["worst"]
         self.assertNotIn("tried", old["keys"]["interaction"]["worst"][0])
         self.assertEqual(row["value"], .044)
-        self.assertEqual(row["tried"], {"from": .024, "to": 0, "unit": "m"})
+        self.assertEqual(row["tried"], {"from": .044, "to": 0, "unit": "m"})
         self.assertIn("rightHand.position [-0.35, 1.20, 0.38]", row["fix"])
         motion_keys.verify(after, args, report, new=True)
         forged = copy.deepcopy(report)
@@ -63,7 +63,7 @@ class Trials(unittest.TestCase):
             report, _ = self.take(box(.49))
         row, = report["keys"]["interaction"]["worst"]
         self.assertEqual(row["value"], .034)
-        self.assertEqual(row["tried"], {"from": .014, "to": 0, "unit": "m"})
+        self.assertEqual(row["tried"], {"from": .034, "to": 0, "unit": "m"})
         self.assertIn("0.39]", row["fix"])
 
     def test_analysis_without_request_makes_no_claim(self):
@@ -108,9 +108,11 @@ class Trials(unittest.TestCase):
                     self.assertFalse(any(r["maxShortfallMetres"] > motion_keys.TARGET for r in after["keys"]["reach"]))
                 stage = examples.of_request(args, data, examples.SK)
                 rows = judge.report(stage, every=True)["findings"]
-                measured = max((max(0, r["value"]-r["expected"][1]) for r in rows if r["kind"] == kind and r["part"] == part), default=0.)
+                limit = 0 if kind == "clipping" else row["expected"][1]
+                measured = max((max(0, r["value"]-limit) for r in rows if r["kind"] == kind and r["part"] == part), default=0.)
                 self.assertEqual(row["tried"]["unit"], "m")
-                self.assertAlmostEqual(row["tried"]["from"], row["value"]-row["expected"][1])
+                # The displayed measurement rounds to three places, the trial keeps six.
+                self.assertEqual(round(row["tried"]["from"]+limit, 3), row["value"])
                 self.assertLess(abs(measured-row["tried"]["to"]), .002)
 
     def scenario(self):
@@ -119,6 +121,32 @@ class Trials(unittest.TestCase):
                                 expected=[0, 0], edit=(0, "rightHand", "position", np.array([-.35, 1.2, .37])))
         self.row = judge.public(self.fault)
         self.report = dict(passed=False, interaction=dict(counts=dict(error=1), worst=[self.row]))
+
+    def test_shallow_clipping_and_rounded_limits(self):
+        self.scenario()
+        self.fault.update(value=.01, expected=[0, .02], severity="warning")
+        self.row.update(judge.public(self.fault))
+        with motion_rules.by(5):
+            self.assertEqual(fixes.amount(self.fault), 0)
+        with patch.object(fixes, "measure", return_value=(self.report, [])) as run:
+            fixes.check(self.args, self.report, [self.fault], None, 12, None, 2.)
+        run.assert_called_once()
+        self.assertEqual(self.row["tried"], {"from": .01, "to": 0., "unit": "m"})
+        for depth in (.015, .021):
+            self.assertFalse(fixes.safer(self.report, [self.fault], self.report, [dict(self.fault, value=depth)]))
+        for kind, values in (("held_tilt", (5.0002, 5.0004)), ("grip_along", (49.9998, 49.9996))):
+            small, large = [judge.find(kind, "warning", (0, 3), 1, "Fault.", "Fix.", value=v) for v in values]
+            self.assertEqual(small["value"], large["value"])
+            self.assertGreater(fixes.amount(small), 0)
+            self.assertFalse(fixes._no_worse(large, small))
+
+    def test_emitted_findings_keep_their_size(self):
+        for kind, values in (("clipping", (0., .0002, .0004, .001, .0101, .0104)), ("held_tilt", (5., 5.0001, 5.0004, 5.0011, 5.0014)),
+                             ("grip_beside", (.02, .025, .031)), ("held_no_shape", (None, None, None))):
+            with self.subTest(kind=kind):
+                rows = [judge.find(kind, "warning", (0, i+1), 0, "Fault.", "Fix.", value=v) for i, v in enumerate(values)]
+                amounts = [fixes.amount(row) for row in rows]
+                self.assertTrue(all(a < b for a, b in zip([0, *amounts], amounts)), amounts)
 
     def test_new_or_worse_error_even_when_count_stays_the_same(self):
         self.scenario()
@@ -163,6 +191,22 @@ class Trials(unittest.TestCase):
                     self.assertIs(self.row["tried"], False)
                 else:
                     self.assertEqual(self.row["tried"]["to"], expected)
+
+    def test_shift_into_neighbour_counts(self):
+        self.scenario()
+        self.fault.update(frames=[0, 3], severity="warning")
+        self.row.update(judge.public(self.fault))
+        other = dict(self.fault, frames=[4, 12], frame=4, value=.08)
+        old = [self.fault, other]
+        new = [dict(other, frames=[3, 10], value=.05)]
+        with motion_rules.by(5):
+            self.assertEqual(fixes.remaining(self.fault, old, new), 0)
+        self.assertEqual(fixes.remaining(self.fault, old, [dict(other, frames=[5, 10], frame=5)]), 0)
+        self.assertEqual(fixes.remaining(self.fault, old, new), .05)
+        with patch.object(fixes, "measure", return_value=(self.report, new)):
+            fixes.check(self.args, self.report, old, None, 12, None, 2.)
+        self.assertIs(self.row["tried"], False)
+        self.assertEqual(self.row["fix"], fixes.FAILED)
 
     def test_growth_elsewhere_counts_for_the_same_obstacle(self):
         self.scenario()

@@ -521,6 +521,29 @@ class ReviewedDefects(unittest.TestCase):
         self.assertTrue(a.review("everyday")["general"]["facts"]["groundInferred"])
         self.assertFalse(a.review("everyday", ground=0.)["general"]["facts"]["groundInferred"])
 
+    def test_unmeasured_palm_without_rotations(self):
+        actor = Actor(30)
+        data = actor.tracks()
+        data.pop("global_rot_mats")
+        hand = dict(joint="right-hand", mode="contact", position=[1., 2., 3.])
+        foot = dict(hand, joint="left-foot")
+        body = craft.prepare(data, actor.sk, FPS)
+        spec = dict(types=["interaction"])
+        with self.subTest(check="balance"):
+            np.testing.assert_array_equal(craft._carried(body, [hand]), craft._carried(body, []))
+        with self.subTest(check="touch"):
+            result = craft._interaction(body, 0, 30, spec, dict(scene=[hand, foot]))
+            self.assertEqual([row["index"] for row in result["facts"]["contacts"]], [2])
+        with self.subTest(check="combined"):
+            report = craft.review(data, actor.sk, FPS, dict(types=["functional", "interaction"]), scene=[hand, foot])
+            self.assertEqual(check(report, "functional")["coverage"], "not_covered")
+            self.assertEqual(check(report, "interaction")["facts"]["contacts"][0]["joint"], "left-foot")
+        report = craft.review(data, actor.sk, FPS, spec, scene=[hand])
+        interaction = check(report, "interaction")
+        self.assertEqual(interaction["coverage"], "not_covered")
+        self.assertIn("rotations", interaction["facts"]["unavailableChecks"])
+        self.assertNotIn("never_touches", kinds(report))
+
     def test_foot_support_only_while_on_the_box(self):
         a = Actor(40)
         a.p[:, 1] += .35
