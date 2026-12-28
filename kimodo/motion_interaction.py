@@ -1514,6 +1514,8 @@ def flow(scene, request):
     """Pops, frozen parts, moves in lockstep, twins and robot stops, from the checks for body mechanics and two for key poses."""
     import motion_craft
     b, stage, found = scene.craft, scene.stage, []
+    if motion_rules.rule() >= FINDINGS["idle_arm"].since and request.known and "base" not in stage.args:
+        found += _idle_arms(scene, request)
     if b is None or b.n < 12:
         return found
     _, notes, _ = motion_craft._general(b, 0, b.n, (), None)
@@ -1551,6 +1553,37 @@ def flow(scene, request):
     found = [row for row in found if row["kind"] != "pose_jump" or not any(
         leap["part"] in (row.get("part"), str(row.get("part")).replace("arm", "hand").replace("leg", "foot")) and row["frames"][0] < leap["frames"][1]+2 and leap["frames"][0] < row["frames"][1]+2 for leap in leaps)]
     return leaps+found+_spinning(stage, blows, found)+_frozen(scene, request)+_folded(scene, request)+_one_frame(scene, request)
+
+
+def _idle_arms(scene, request):
+    """Measure a free wrist against gravity, outside steps, seats, flights and hand supports."""
+    import motion_alive
+    stage, found = scene.stage, []
+    standing = ~scene.carried()[1] & (np.minimum.reduce([foot["gap"].min(axis=1) for foot in scene.feet().values()]) < .04*stage.size)
+    standing &= stage.root[:, 1]-stage.ground > .25*stage.size
+    for a, b, support in _between(request.poses, stage.n):
+        if any("-hand@" in part for part in support):
+            standing[a:b] = False
+    for a, b in zip(request.poses, request.poses[1:]):
+        if a.get("move") in ("walk", "run"):
+            standing[a["frame"]:b["frame"]] = False
+    for row in stage.args.get("ballistic", ()):
+        standing[row["startFrame"]:row["endFrame"]+1] = False
+    for side in ("left", "right"):
+        cap = side.capitalize()
+        wrist = stage.joint(cap+"Hand")
+        angle = between(wrist-stage.joint(cap+"Arm"), np.array([0., -1., 0.]))
+        idle = motion_alive.idle_arm(stage.args, side, stage.n) == 1.
+        for touch in scene.touches:
+            if touch["side"] == side:
+                idle[touch["start"]:touch["end"]] = False
+        for a, b in runs(idle & standing & (angle > FINDINGS["idle_arm"].warning)):
+            f = a+int(angle[a:b].argmax())
+            found.append(find("idle_arm", "warning", (a, b), f,
+                              f"The idle {side} arm points {angle[f]:.0f} degrees away from straight down at frame {f}, so try resting the palm on the thigh.",
+                              f"Set {side}Hand.position below the shoulder or on the thigh {request.where(f)}.",
+                              value=angle[f], part=side+"-arm", at=wrist[f], wide=1.5))
+    return found
 
 
 def _alone(stage, bone, end, trunk):
@@ -1821,7 +1854,8 @@ KNOWN = {}                                     # the last answer: a receipt asks
 def judge(stage, *, overlaps=None, before=None, window=None):
     """The scene, every finding, worst first, and the findings by the rules of engines up to 2.1.0, which `score` goes by. overlaps are the rows of
     motion_readback.clearance if the caller has them, before is the stage of a clip that was edited."""
-    key = hashlib.sha256(json.dumps([stage.obstacles, stage.objects, stage.poses, stage.contacts, stage.size, stage.ground, stage.measured, overlaps is None, motion_rules.rule(), window],
+    key = hashlib.sha256(json.dumps([stage.obstacles, stage.objects, stage.poses, stage.contacts, stage.size, stage.ground, stage.measured, overlaps is None, motion_rules.rule(), window,
+                                    bool(stage.args and stage.args.get("poses")), "base" in (stage.args or {}), (stage.args or {}).get("ballistic")],
                                     sort_keys=True, default=str).encode())
     for track in (stage.turned, stage.xyz, *(part for pair in stage.moving.values() for part in pair), *((before.turned, before.xyz) if before else ())):
         key.update(np.ascontiguousarray(track).tobytes())

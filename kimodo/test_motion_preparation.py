@@ -169,7 +169,16 @@ class PreparationTests(unittest.TestCase):
         with rules.by(5):
             old = solve(poses)[0]
         tracks, report, _, _ = solve(poses)
-        np.testing.assert_array_equal(tracks["local_rot_mats"], old["local_rot_mats"])
+        # Both arms return from the last swing to a release at 60. The free wrist
+        # now stays in front during the lean. The reaching hand still arrives at 70.
+        local, before = tracks["local_rot_mats"], old["local_rot_mats"]
+        np.testing.assert_array_equal(local[:46], before[:46])
+        np.testing.assert_array_equal(local[:, np.r_[:12, 15:39, 43:77]], before[:, np.r_[:12, 15:39, 43:77]])
+        np.testing.assert_array_equal(local[70, 39:43], before[70, 39:43])
+        for data, ahead in ((old, False), (tracks, True)):
+            wrist = data["posed_joints"][70, 14]-data["posed_joints"][70, 12]
+            self.assertEqual(wrist[2] > 0., ahead)
+        np.testing.assert_allclose(solver.points(tracks, solver.skeleton(77), "right-hand")[70], goal, atol=.02)
         self.assertTrue(report["passed"], report["warnings"])
 
     def test_one_head_key_leaves_a_later_turn_and_reach_free(self):

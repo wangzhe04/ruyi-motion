@@ -92,8 +92,7 @@ HAND = _object(
     wristDegrees=_number(-70, 80, description="+ bends the hand towards its palm, so it droops when the palm faces down. "
                                               "- bends it back, as in a stop sign. 0 is straight. Omit to keep the base angle."),
     wristSideDegrees=_number(-35, 25, description="+ towards the thumb, - towards the little finger."),
-    relax=dict(type="boolean", const=True, description="Let go. The arm returns to the base motion or hangs with layers.alive. For a hand that has nothing to do this is better than a target: its palm "
-               "hangs at [0.22, -0.2, 0.1] in space pelvis (right -0.22), and a target higher or farther back folds the arm behind the trunk."))
+    relax=dict(type="boolean", const=True, description="Let go. The arm returns to the base motion or hangs down even when the body bends. Use this for an idle hand."))
 FOOT = _object(
     description="position is the sole under the ankle. On the ground its y equals groundMetres.",
     position=motion_kit.PLACE, anchor=dict(motion_kit.ANCHOR, description="A named place of a kit instead of position: floor, foot-rest, pedal-gas, step, tread3."),

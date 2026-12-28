@@ -858,7 +858,8 @@ Coordinates are in meters, Y is up, the character faces +Z, and +X is the charac
 - While a hand holds something, the whole wrist stays within what people can do, also where the request bends it with `wristDegrees` or `wristSideDegrees`. Only a wrist that is bent farther in the motion you edit stays as it is. When a door turns farther than that, the hand turns on the handle, and the palm stays in its place.
 - A hand, foot or head that is somewhere else after a frame or two, or dashes from rest to rest in a few frames, is `pose_jump`. It looks like a cut: put more frames between the two poses, or leave one out. A blow written with `hit` and a throw do not count. It is an error, but `passed` does not depend on it.
 - An upper arm, a forearm, a thigh or a shin that spins about itself and back while the next bone does not come along is told as `bone_spins`, a knee that is turned about the shin as `joint_kneeTurn`. Every joint is in its place then, so a stick figure and joint errors show nothing, while the skin of a character flickers or is wrung.
-- A free arm that stays bent behind the trunk is told as `arm_behind`, one that does not move at all as `frozen_part`. Let it hang with `"rightHand":{"relax":true}` and `layers.alive` before you give it a target. The palm of a hanging arm is at `[0.22, -0.2, 0.1]` in space `pelvis` (right `-0.22`), and a target higher or farther back bends the arm behind the back.
+- Under rule 6, `"rightHand":{"relax":true}` lets the arm hang down even during a deep bend. An unwritten arm with `layers.alive` does the same. The elbow bends to clear the knee, floor or seat. On a base clip, `relax` still returns to the clip.
+- If an idle arm points more than 60 degrees away from straight down while standing, bending or squatting, the report flags `idle_arm`. Use `position` to place the palm below the shoulder or on the thigh. An arm bent behind the trunk is flagged as `arm_behind`, a motionless one as `frozen_part`.
 - Rising, the weight is over the feet when the hips leave the seat; sitting down, the hips meet the cushion at 0.3 to 0.7 m/s. Support, joints, robot stops, a stiff arm or trunk and jumps within one frame are covered too.
 - Problems already present in `base` do not count against the edit.
 
@@ -1717,6 +1718,7 @@ Codes that are put together by a rule:
 | `bone_spins` | an arm or leg bone spins about itself for a moment |
 | `frozen_part` | a part stays stiff while the rest moves |
 | `arm_behind` | an idle arm stays bent behind the trunk |
+| `idle_arm` | an idle arm points more than 60 degrees away from straight down |
 | `all_at_once` | many parts start or stop in the same frame |
 | `limb_snap` | a limb snaps straight |
 | `moves_in_lockstep` | many joints start, peak and arrive together |

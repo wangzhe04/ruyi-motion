@@ -66,6 +66,27 @@ def wanted(args):
     return any(spec_of(args).values()) or bool(args.get("style")) or any("shoulders" in p or p.get("accent") for p in args.get("poses", ()))
 
 
+def idle_arm(args, side, n):
+    """How much of the arm is free to hang, between released and occupied poses and outside holds."""
+    import numpy as np
+    from motion_readback import _closed
+    key, joint, t = side+"Hand", side+"-hand", np.arange(n)
+    keys = {}
+    for row in args["poses"]:
+        hand, pose = row.get(key, {}), row.get("pose", {})
+        grip = _closed(hand.get("fingers", "relaxed"))
+        borrowed = "source" in pose and pose.get("bodyPart", "fullbody") in ("fullbody", "upper-body", side+"-arm")
+        if "position" in hand or "anchor" in hand or grip or borrowed or any(s.partition("@")[0] == joint for s in row.get("support", ())):
+            keys[row["frame"]] = 0.
+        elif hand.get("relax") or "preset" in pose:
+            keys[row["frame"]] = 1.
+    free = ease(np.interp(t, list(keys), list(keys.values()))) if keys else np.ones(n)
+    for hold in [*args.get("contacts", ()), *(h for obj in args.get("objects", ()) for h in obj.get("held", ()))]:
+        if hold["joint"] == joint:
+            free *= ease(np.maximum(hold["startFrame"]-t, t-hold["endFrame"])/10.)
+    return free
+
+
 def closed(poses):
     """Does the clip end in the pose in which it starts?"""
     if len(poses) < 3:
@@ -474,18 +495,19 @@ class Life:
             out += more*self.gain[:, None]
         return out
 
-    def hang(self, side, top, chest):
+    def hang(self, side, top, chest=None):
         """Degrees that a hanging arm swings forward and out: it hangs down whatever the chest does, and trails when the shoulder (n, 3) above it moves."""
         import numpy as np
         if not self.on or self.n < 3:
             return np.zeros((self.n, 2))
         sign, size = (1. if side == "left" else -1.), self.spec["drag"]*(1.+self.look["drag"])
-        up = chest[:, :, 1]
-        tilt = np.degrees(np.arctan2(np.stack((np.sum(up*self.front, axis=1), np.sum(up*self.left, axis=1)*sign), axis=1), np.maximum(up[:, 1:2], .3)))
-        # Only as far as gravity has a hold: not in a roll, and an arm does not hang through the hip.
-        out = np.clip(tilt, [-15., -4.], [70., 40.])*[.85, .7]*ease((up[:, 1:2]-.2)/.3)*min(1., 2.*max(self.spec["drag"], self.look["lean"]/20.))
-        # Who sits down keeps the arms with the back, where the seat is, and does not let them dangle.
-        out[:, 0] *= 1.-.85*self.lowers
+        # The old reference hangs from the chest. A level reference needs only the swing and style.
+        out = np.zeros((self.n, 2))
+        if chest is not None:
+            up = chest[:, :, 1]
+            tilt = np.degrees(np.arctan2(np.stack((np.sum(up*self.front, axis=1), np.sum(up*self.left, axis=1)*sign), axis=1), np.maximum(up[:, 1:2], .3)))
+            out = np.clip(tilt, [-15., -4.], [70., 40.])*[.85, .7]*ease((up[:, 1:2]-.2)/.3)*min(1., 2.*max(self.spec["drag"], self.look["lean"]/20.))
+            out[:, 0] *= 1.-.85*self.lowers
         out[:, 1] += self.look["out"]
         if size > 0:
             # Two arms at rest never hang alike: one is a little farther ahead, and both wander on their own.
