@@ -84,6 +84,16 @@ class HangingTests(unittest.TestCase):
             self.assertLess(tip[:, 1].min(), .12)
         self.assertLess(solver.angles(stage.local[:, [12, 13, 40, 41]]).max(), 14.)
 
+    def test_equal_first_and_last_poses_are_no_loop_while_the_trunk_stays_bent(self):
+        stand = dict(pelvis=dict(position=[0, .98, 0]), support=BOTH, **FREE)
+        down = dict(frame=30, pelvis=dict(position=[0, .86, -.18], pitchDegrees=45), spine=dict(leanDegrees=50), support=BOTH, **FREE)
+        for live in (0, .6):
+            stage = take([dict(stand, frame=0), down, dict(stand, frame=59)], n=60, layers=dict(alive=live))
+            for side in ("Left", "Right"):
+                with self.subTest(alive=live, side=side):
+                    angle = motion_interaction.between(arm(stage, side)[:8], np.array([0., -1., 0.]))
+                    self.assertLess(angle.max(), 25)
+
     def test_shoulder_limits_lying_on_all_fours_and_inverted(self):
         for tilt, height in ((-90, .22), (90, .56), (175, 1.6), (-125, 1.6)):
             with self.subTest(pitch=tilt):

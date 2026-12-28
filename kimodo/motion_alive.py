@@ -6,6 +6,7 @@ legs and the hands on things after that, so whatever stands or holds stays where
 from functools import cached_property
 import math
 
+import motion_rules
 import motion_timeline
 
 FPS = 30
@@ -100,6 +101,13 @@ def closed(poses):
             rows[key] = {k: v % 360 if k == "yawDegrees" else v for k, v in value.items()} if isinstance(value, dict) else value
         return rows
     first, last = plain(poses[0]), plain(poses[-1])
+    # What a pose in between turns stays like that until it is written again: a trunk that nobody straightens ends bent.
+    if motion_rules.rule() >= 6:
+        for row in map(plain, poses[1:-1]):
+            for key, value in row.items():
+                if key != "support" and (key not in last or key in ("pelvis", "spine", "head") and isinstance(value, dict)
+                                         and any(k.endswith("Degrees") and v and k not in last[key] for k, v in value.items())):
+                    return False
     return "pelvis" in first and all(first.get(key) == value for key, value in last.items() if key != "support") and first.keys() <= last.keys() | {"support"}
 
 
