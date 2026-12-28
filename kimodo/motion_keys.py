@@ -723,6 +723,8 @@ def keyframe(job, args, progress):
     if beside and "chains" not in args:
         report.update(motion_carry.along(job, [clip], [], values, sk, told, face=False))
     keys["warnings"] += told
+    if heard := [*inherited, *([ROOT_DROPPED] if native and not kept else []), *told]:
+        keys["notes"] = heard                                  # What only this job can know: it is no measurement, so the check sets it aside.
     if "objects" in args:
         save(job / "objects.json", solver.object_report(args["objects"], frames, solver.carried_by(solver.replay(values, sk), sk, args.get("characterScale", 1.)), solver.motion_flight.floors(args)))
     export(job, motion, sk, report, progress, unreal=unreal, blender=args.get("blender", False))
@@ -1250,6 +1252,9 @@ def _verified(data, args, result):
     from compose import skeleton
     args = motion_kit.expand(args)
     stated, frames, sk = json.loads(json.dumps(result["keys"])), len(data["root_positions"]), skeleton(77)
+    for note in stated.pop("notes", ()):
+        _require(note in stated["warnings"], "notes are not among the warnings")
+        stated["warnings"].remove(note)
     if args.get("draft") or stated.get("draft"):
         keys = json.loads(json.dumps(drafted(args, solver.replay(data, sk), sk)))
         # It may have more to say than this, about loose parts for example, but nothing else about the motion.
