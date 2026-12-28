@@ -197,6 +197,11 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(second["rightHand"]["position"], [0, 0, 0])
         self.assertEqual(spec["poses"][1]["pelvis"]["yawDegrees"], 10)
 
+    def test_repeated_stance_is_placed_once_per_pose(self):
+        stance = dict(pelvis=dict(position=[0, 1, 0]), leftFoot=dict(position=[.1, 0, .2], yawDegrees=5))
+        spec = dict(place=dict(position=[1, 0, 2], yawDegrees=90), poses=[pose(f, **stance) for f in (0, 10, 20)])
+        self.assertEqual(cast.placed(spec), cast.placed(json.loads(json.dumps(spec))))
+
 
 class SolveTests(unittest.TestCase):
     def test_without_a_partner_the_motion_is_that_of_motion_keyframe(self):

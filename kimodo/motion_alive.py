@@ -67,14 +67,21 @@ def wanted(args):
     return any(spec_of(args).values()) or bool(args.get("style")) or any("shoulders" in p or p.get("accent") for p in args.get("poses", ()))
 
 
-def idle_arm(args, side, n):
-    """How much of the arm is free to hang, between released and occupied poses and outside holds."""
+def idle_arm(args, side, n, *, reference=False):
+    """How much of the arm is free to hang, between released and occupied poses and outside holds.
+
+    For the reference arm, leave the blend with a written position to the hand track.
+    Its timing can differ from the spacing of the poses.
+    """
     import numpy as np
     from motion_readback import _closed
     key, joint, t = side+"Hand", side+"-hand", np.arange(n)
     keys = {}
     for row in args["poses"]:
         hand, pose = row.get(key, {}), row.get("pose", {})
+        if reference and "position" in hand and not hand.get("swings"):
+            keys[row["frame"]] = 1.
+            continue
         grip = _closed(hand.get("fingers", "relaxed"))
         borrowed = "source" in pose and pose.get("bodyPart", "fullbody") in ("fullbody", "upper-body", side+"-arm")
         if "position" in hand or "anchor" in hand or grip or borrowed or any(s.partition("@")[0] == joint for s in row.get("support", ())):

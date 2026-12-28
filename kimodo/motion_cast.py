@@ -10,6 +10,7 @@ import re
 import motion_cast_kit
 import motion_keys as keys
 import motion_kit
+import motion_rules
 
 SCHEMA_ID = "ruyi.motion.scene.v1"
 MOST = 6                                       # performers
@@ -474,7 +475,14 @@ def turned(point, yaw):
 
 def placed(spec, stand=1., ground=0.):
     """The poses of one performer in the metres and headings of the scene. stand is the height of the pelvis above the ground that a first pose without one has."""
-    spec = deepcopy(spec)
+    # A Python caller may reuse the same stance in several poses. Copy each pose
+    # separately so placing one cannot translate or turn the next one as well.
+    if motion_rules.rule() >= 6 and "poses" in spec:
+        poses = spec["poses"]
+        spec = deepcopy({k: v for k, v in spec.items() if k != "poses"})
+        spec["poses"] = [deepcopy(pose) for pose in poses]
+    else:
+        spec = deepcopy(spec)
     place = spec.pop("place", {})
     at, yaw = place.get("position", [0., 0., 0.]), place.get("yawDegrees", 0.)
     there = lambda point: [round(a+b, 9) for a, b in zip(turned(point, yaw), at)]  # noqa: E731

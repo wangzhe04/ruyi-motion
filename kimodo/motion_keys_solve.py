@@ -2985,6 +2985,7 @@ class Solver:
 
     def loose_arms(self):
         """Shoulders that rise and round, and arms that hang and swing. A hand with a place is put there afterwards."""
+        self.arm_drops = {}
         gravity = motion_rules.rule() >= 6 and not self.based
         if not self.life.on and not gravity:
             return
@@ -3015,6 +3016,9 @@ class Solver:
         low = limb.origin[:, 1] < self.ground+.90
         if not ((free == 1.) & ((tilt > 10.) | low | (self.life.seat > 0.))).any():
             return
+        # reach_out samples this arm even at the placed end of a reach, to
+        # decide how long it takes. Give it the hanging palm throughout.
+        hanging = motion_alive.idle_arm(self.args, side, self.n, reference=True)
         boxes = self.near_boxes(limb, slice(None))
         swing, out = self.life.hang(side, limb.origin).T
         elbow = 14.+self.life.bend(side)+.5*np.maximum(0., swing)
@@ -3042,7 +3046,13 @@ class Solver:
                 tips.append(chain(self.r[:, hand], self.rest[hand], self.r, range(first, j+1), self.rest)[1])
                 first = j+1
         tips = np.stack(tips, axis=1)
-        leg = self.limb_leg(side, self.r, self.r[:, 0], self.p)
+        if self.seen:
+            # Verification skips leg IK. The leg in self.r is still in its
+            # starting pose, so take the knee and ankle from the delivered motion.
+            hip, knee, ankle = (self.seen["posed_joints"][:, j] for j in spec["leg"])
+        else:
+            leg = self.limb_leg(side, self.r, self.r[:, 0], self.p)
+            hip, knee, ankle = leg.origin, leg.origin+leg.a, leg.end
 
         def pose(give):
             top, mid = arm_pose(side, (9.+out+.32*give)[:, None], (3.+swing+.25*give)[:, None], (elbow+.8*give)[:, None], 18.)
@@ -3067,11 +3077,10 @@ class Solver:
             wrist = joint+apply(top @ mid, self.rest[hand])
             ends = joint[:, None]+apply((top @ mid)[:, None], tips)
             tip = ends[:, 2]
-            knee = leg.origin+leg.a
             inside = (np.minimum(joint[:, 1], wrist[:, 1]) < self.ground+.045) | (ends[:, :, 1].min(axis=1) < self.ground+.018)
             for a, b in ((limb.origin, joint), (joint, wrist), (wrist, tip)):
-                inside |= motion_readback._apart(a, b, leg.origin, knee) < .119
-                inside |= motion_readback._apart(a, b, knee, leg.end) < .10
+                inside |= motion_readback._apart(a, b, hip, knee) < .119
+                inside |= motion_readback._apart(a, b, knee, ankle) < .10
             if boxes:
                 x = np.linspace(0., 1., 9)[:, None]
                 places = np.concatenate([ends, *(a[:, None]+(b-a)[:, None]*x for a, b in ((limb.origin, joint), (joint, wrist), (wrist, tip)))], axis=1)
@@ -3081,18 +3090,22 @@ class Solver:
         # The elbow gives first. Bring it out and forward a little, starting before the wrist would hit.
         give = np.zeros(self.n)
         for _ in range(20):
-            low = blocked(*pose(give)) & (free > 0.)
+            low = blocked(*pose(give)) & (hanging > 0.)
             if not low.any():
                 break
             give[low] += 5.
         if give.any():
-            spread = unhurried(give, 5.)
-            give = np.maximum(spread, motion_alive.soft(spread, 5, self.life.loop))
+            smooth = motion_alive.soft(unhurried(give, 5.), 6, self.life.loop)
+            # Restore the clearance lost to smoothing gradually, so the hand
+            # does not jerk on the first or last frame beside the knee.
+            give = smooth+unhurried(np.maximum(0., give-smooth), .5)
         top, mid = pose(give)
-        for j, target in ((upper, inv(limb.parent) @ top), (lower, mid)):
-            active = free > 0.
-            start = self.r[active, j]
-            self.r[active, j] = start @ matrix(vector(inv(start) @ target[active])*free[active, None])
+        start = self.r[:, [upper, lower]]
+        target = np.stack((inv(limb.parent) @ top, mid), axis=1)
+        change = vector(inv(start) @ target)*hanging[:, None, None]
+        self.r[:, [upper, lower]] = start @ matrix(change)
+        if not np.array_equal(free, hanging):
+            self.arm_drops[side] = start, change
 
     def wrist_of(self, i, side, spec):
         """Degrees that this pose bends a wrist to the palm and to the thumb, on top of what the clip or a borrowed pose has there."""
@@ -3120,8 +3133,13 @@ class Solver:
     def reach_out(self, side, spec):
         s = spec["sign"]
         clavicle, upper, lower, hand = spec["arm"]
-        reference = self.arm(side)
-        held = self.hand_point(side, reference)
+        hanging = self.arm(side)
+        held = self.hand_point(side, hanging)
+        # Choose elbows and palm directions for occupied keys from their own pose.
+        reference = hanging
+        if side in self.arm_drops:
+            self.r[:, [upper, lower]] = self.arm_drops[side][0]
+            reference = self.arm(side)
         keys, aimed, loose = Keys(), self.aim(side), {}
         for i, row in enumerate(self.args["poses"]):
             hand_spec, frame = row.get(side+"Hand", {}), row["frame"]
@@ -3146,7 +3164,7 @@ class Solver:
                 elif "swivelDegrees" not in hand_spec:
                     loose[frame] = state
             elif hand_spec.get("relax") or self.covers(i, upper):
-                state = State(held, None, reference.swivel, np.zeros((self.n, 3)), free=True)
+                state = State(held, None, hanging.swivel, np.zeros((self.n, 3)), free=True)
             else:
                 continue
             keys[frame] = state, row.get("ease", "smooth")
@@ -3154,7 +3172,7 @@ class Solver:
             others = {f: float(state.swivel[f]) for f, (state, _) in keys.items() if f not in loose and not state.free}
             for frame, elbow in self.free_elbows(side, reference, loose, others).items():
                 loose[frame].swivel = np.full(self.n, elbow)
-        free = State(held, None, reference.swivel, np.zeros((self.n, 3)), free=True)
+        free = State(held, None, hanging.swivel, np.zeros((self.n, 3)), free=True)
         if not keys:
             keys[0] = free, "smooth"
 
@@ -3164,12 +3182,19 @@ class Solver:
             return point, None, swivel, palm, wrist
         keys = self.states(keys, side+"-hand", evaluate, free)
         self.pass_by(side, keys, free)
+        track = None
+        if side in self.arm_drops and not self.seen:
+            # The key track (including patient waits) now knows when the arm
+            # is occupied. Keep its original IK reference at a written place.
+            track = self.hand_track(side, keys, free)
+            start, change = self.arm_drops[side]
+            self.r[:, [upper, lower]] = start @ matrix(change*(1.-track[3])[:, None, None])
         if "hands" in self.impulse and not self.seen:
-            grip = self.hand_track(side, keys, free)[3]
+            grip = (track or self.hand_track(side, keys, free))[3]
             if grip.min() < 1.:
                 self.fling_free(side, 1.-grip)
         if not all(state.free for state, _ in keys.values()):
-            track = self.hand_track(side, keys, free)
+            track = track or self.hand_track(side, keys, free)
             if "hands" in self.impulse:
                 track = (self.fling(side, keys, free, track[0]), *track[1:])
             active = track[3] > 1e-6
