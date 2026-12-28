@@ -558,7 +558,7 @@ open an umbrella while walking out of a door""".splitlines()
                     "pick up a coin from a box", "pull the door open, step out and close it", "推开玻璃门", "爬下卡车的梯子",
                     "close a drawer", "get into a supercar", "get in and out of the car"]
         examples = motion_recipes.examples()
-        self.assertEqual((len(motion_recipes.recipes()), len(examples)), (94, 26))
+        self.assertEqual((len(motion_recipes.recipes()), len(examples)), (94, 28))
         rows = motion_recipes.recipes() + [motion_recipes.example(n) for n in examples]
         poses = [pose(i, str(i), GROUND) for i in (0, 42, 90, 119)]
         for action in actions:

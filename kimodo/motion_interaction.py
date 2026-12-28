@@ -600,6 +600,124 @@ def grips(scene, request):
     return found
 
 
+def _surface_gap(stage, thing, solids, frame, tolerance):
+    """Vertical distances from the released shape to the ground and upward faces below it, in scene metres."""
+    def world(solid, points):
+        way = stage.placed.way(solid, frame+1)
+        return points if way is None else points @ way[0][frame].T+way[1][frame]
+
+    name = thing["name"]
+    spin, at = stage.moving[name]
+    if solids:
+        samples = []
+        for solid in solids:
+            vertices = world(solid, solid.mesh()[0])
+            bottom = vertices[vertices[:, 1] <= vertices[:, 1].min()+1e-6]
+            samples.extend((vertices, bottom.mean(axis=0, keepdims=True)))
+        points = np.concatenate(samples)
+    else:
+        points = np.array([at[frame], at[frame]+spin[frame] @ thing.get("points", [0, 0, 0])])
+    low, high = points.min(axis=0), points.max(axis=0)
+    gap, surface = low[1]-stage.ground, "ground"
+    for other in stage.placed:
+        if other.ghost or other.carrier == name:
+            continue
+        corners = world(other, other.corners)
+        if np.any(corners.max(axis=0)[[0, 2]] < low[[0, 2]]) or np.any(corners.min(axis=0)[[0, 2]] > high[[0, 2]]):
+            continue
+        # Project onto each triangle in XZ. An edge of the stove beside the pot cannot support it.
+        for a, b, c in world(other, np.asarray(other.triangles)):
+            u, v = b-a, c-a
+            area = u[2]*v[0]-u[0]*v[2]
+            if area <= 1e-12:
+                continue
+            x, y, z = (points-a).T
+            s, t = (z*v[0]-x*v[2])/area, (x*u[2]-z*u[0])/area
+            distances = y-s*u[1]-t*v[1]
+            inside = (s >= -1e-8) & (t >= -1e-8) & (s+t <= 1+1e-8) & (distances >= -tolerance)
+            nearest = distances[inside].min(initial=np.inf)
+            if nearest < gap:
+                gap, surface = nearest, other.name
+    return gap, surface
+
+
+def _hand_off(scene, thing, solids, joint, a, b, start, end):
+    """The carrying hand is excluded from inferred touches. Check its whole declared interval directly."""
+    stage, name, side = scene.stage, thing["name"], joint[:-5]
+    palm = scene.hands[side]["palm"]
+    spin, at = stage.moving[name]
+    offset = np.einsum("nji,nj->ni", spin[a:b], palm[a:b]-at[a:b])
+    gaps = []
+    if "points" in thing:
+        line = np.asarray(thing["points"], float)
+        along = np.clip(offset @ line/max(line @ line, 1e-12), 0., 1.)
+        gaps.append(norm(offset-along[:, None]*line))
+    if solids:
+        local = offset+stage.homes.get(name, at[0])
+        gaps.extend(s.distance(local) for s in solids)
+    gap = np.minimum.reduce(gaps) if gaps else norm(offset)
+    limit = FINDINGS["held_hand_off"].warning*stage.size
+    away = gap > limit
+    for p in stage.poses:
+        if a <= p["frame"] < b and p.get(side+"Hand", {}).get("relax"):
+            away[p["frame"]-a] = True
+    found = []
+    for left, right in runs(away[start-a:end-a]):
+        first, last = start+left, start+right
+        f = first+int(gap[first-a:last-a].argmax())
+        distance = gap[f-a]
+        text = (f"The {side} palm is {distance*100:.1f} cm from {name} at frame {f} during its hold." if distance > limit else
+                f"The {side} hand is told to relax at frame {f} but still carries {name} through frame {b-1}.")
+        fix = (f"Keep {side}Hand on {name} through frame {b-1}, move relax after the hold or set endFrame to {first}." if first > a else
+               f"Place {side}Hand on {name} at frame {a} or delay startFrame until the hand grips it.")
+        found.append(find("held_hand_off", "warning", (first, last), f, text, fix, part=name, at=palm[f],
+                          value=distance if distance > limit else None, expected=[0, limit], weight=1+max(0., distance)))
+    return found
+
+
+def carried(scene, window):
+    """Only an explicit level request makes tilt a fault. Always give the largest tilt for each hand hold."""
+    stage, found, seen = scene.stage, [], set()
+    lo, hi = window or (0, stage.n)
+    scene.held_tilt = []
+    for thing in stage.objects:
+        name = thing["name"]
+        if name not in stage.moving:
+            continue
+        spin, at = stage.moving[name]
+        solids = [s for s in stage.placed if s.carrier == name and not s.ghost]
+        holds = thing.get("held", ())
+        for k, hold in enumerate(holds):
+            joint, a, b = hold["joint"], hold["startFrame"], min(hold["endFrame"], stage.n)
+            if not joint.endswith("-hand") or a >= b:
+                continue
+            start, end = max(lo, a), min(hi, b)
+            if start < end:
+                tilt = between(spin[start:end, :, 1], np.array([0., 1., 0.]))
+                f = start+int(tilt.argmax())
+                degrees = float(tilt.max())
+                scene.held_tilt.append(dict(object=name, joint=joint, frames=[start, end], degrees=round(degrees, 3), frame=f))
+                if hold.get("level") and degrees > FINDINGS["held_tilt"].warning:
+                    found.append(find("held_tilt", "warning", (start, end), f, f"{name} should stay level but tilts {degrees:.1f} degrees at frame {f}.",
+                                      "Keep the wrist steady or use hangs:true if the object starts upright.", value=degrees, part=name, at=at[f], weight=1+degrees/90))
+                if name not in seen and "points" not in thing and not any(s.get("object") == name for s in stage.obstacles):
+                    found.append(find("held_no_shape", "warning", (start, end), start, f"{name} has no shape. Only its position is shown and its body cannot be checked for collisions.",
+                                      f"Give it a shape in obstacles with object set to {name}. For a rod, points draws the line from grip to tip.", part=name, at=at[start]))
+                    seen.add(name)
+                found += _hand_off(scene, thing, solids, joint, a, b, start, end)
+            until = min([stage.n, *(h["startFrame"] for h in holds[k+1:]), *(t["startFrame"] for t in thing.get("flights", ()) if t["startFrame"] >= b)])
+            if b >= until or hold.get("passed") or b >= hi or until <= lo:
+                continue
+            limit = FINDINGS["released_in_air"].warning*stage.size
+            gap, surface = _surface_gap(stage, thing, solids, b, limit)
+            if gap > limit:
+                found.append(find("released_in_air", "warning", (b, until), b,
+                                  f"At frame {b} the {joint.replace('-', ' ')} lets go of {name} at {say(at[b])}. It hangs {gap*100:.1f} cm above {surface}.",
+                                  f"Lower it {gap*100:.1f} cm before release, continue the hold or start a flight at frame {b}.",
+                                  value=gap, expected=[0, limit], part=name, at=at[b]))
+    return found
+
+
 def nameless(scene, request):
     """Holds of something that nobody described: then neither palm nor fingers can be judged."""
     rows = []
@@ -1710,6 +1828,8 @@ def _judge(stage, overlaps, before, window=None, *, baseline=False):
         first = [row for row in beside if since(row["kind"]) <= motion_rules.OLD]
         # Match every interval of the base, including repeats omitted from its short report.
         now += feet(scene, request)
+        if motion_rules.rule() >= 6:
+            now += carried(scene, window)
         if not baseline or motion_rules.rule() < 5:
             now = settled(now, old[0], window)
         original = clearance(scene, request, lenient(stage, overlaps, window))
@@ -1847,7 +1967,8 @@ def scores(scene, found):
     """0 to 100 per category, None where the take has nothing of the kind, and one number over all."""
     stage = scene.stage
     moving = any(row["name"] in stage.moving and not row.get("held") and np.ptp(stage.moving[row["name"]][0], axis=0).max()+np.ptp(stage.moving[row["name"]][1], axis=0).max() > .02 for row in stage.objects)
-    has = dict(clearance=bool(stage.obstacles), grip=bool(scene.touches or scene.declared), parts=moving, eyes=any(t["start"] >= 12 for t in scene.touches))
+    grip = bool(scene.touches or scene.declared or any(r["category"] == "grip" and since(r.get("kind", "")) >= 6 for r in found))
+    has = dict(clearance=bool(stage.obstacles), grip=grip, parts=moving, eyes=any(t["start"] >= 12 for t in scene.touches))
     result = {}
     for name in CATEGORIES:
         if not has.get(name, True):
@@ -1874,7 +1995,7 @@ def public(row, short=False, window=None):
             row = dict(row, frames=[lo, hi], frame=_window_frame(row, window), text=text)
             if row["kind"] in ("foot_slide", "foot_skate"):
                 row["eventFrames"] = [a, b]
-    if short:
+    if short and since(row["kind"]) < 6:
         return dict(category=row["category"], severity=row["severity"], frame=row["frame"], text=row["text"])
     return {k: v for k, v in row.items() if k != "_"}
 
@@ -1906,6 +2027,8 @@ def report(stage, *, overlaps=None, before=None, every=False, category=None, win
     if motion_rules.rule() > motion_rules.OLD:
         later["scoresV2"], later["scoreV2"] = scores(scene, found)
     result = dict(schema=SCHEMA, score=total, scores=points, **later, **({"margins": scene.air} if scene.air else {}), counts={kind: sum(row["severity"] == kind for row in found) for kind in WEIGHT})
+    if getattr(scene, "held_tilt", None) and category in (None, "grip"):
+        result["heldTilt"] = scene.held_tilt
     if every:
         result["findings"] = [public(row, window=window) for row in found if category is None or row["category"] == category]
         return result

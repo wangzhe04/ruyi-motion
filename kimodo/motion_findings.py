@@ -24,9 +24,9 @@ SCHEMA = "ruyi.motion.findings.v1"
 VERSIONS = 1,                                  # what a host may ask for: _meta["ruyi.hyperlink/host"] = {"findings": [1]}
 ROWS, BYTES, TEXT, NAMES = 64, 24*1024, 300, 12
 # failed: a limit is broken. unknown: nobody could measure or check it. score: a number for the whole take. warning: it will be seen. note: worth a look.
-ORDER = "failed", "unknown", "score", "warning", "note"
+ORDER = "failed", "unknown", "score", "warning", "note", "fact"
 # The words of the workbench. What shows and breaks no limit is a measurement there, and the field level tells how much it matters.
-STATUS = dict(failed="failed", unknown="inconclusive", score="measured", warning="measured", note="measured")
+STATUS = dict(failed="failed", unknown="inconclusive", score="measured", warning="measured", note="measured", fact="measured")
 LEVELS = "warning", "note"
 GRADE = dict(error="failed", warning="warning", note="note")
 # The words by which any part of a report says that something is wrong.
@@ -463,9 +463,17 @@ def interaction(report, left, who=None, part="interaction", overlaps=None, edite
         if "eventFrames" in one:
             item["eventFrames"] = one["eventFrames"]
         return [item]
+    def tilt(one):
+        name, degrees, frame = one["object"], one["degrees"], one["frame"]
+        if any(r.get("kind") == "held_tilt" and r.get("part") == name and r.get("frame") == frame for r in listed):
+            return []
+        return [row("held_tilt", "grip", "fact", f"{name} tilts most at frame {frame} ({degrees:g} degrees).",
+                    frames=one["frames"], frame=frame, value=degrees, unit="degrees", object=name, part=one["joint"], **who)]
+
     found = each(overlaps, part.rsplit(".", 1)[0]+".clearance", left, overlap)
     found += each([one for k, one in enumerate(listed) if k not in used], part, left, finding)
     found += score(report, number, who)
+    found += each(report.get("heldTilt"), part+".heldTilt", left, tilt)
     counts = report.get("counts")
     if isinstance(counts, dict) and all(type(value) is int for value in counts.values()):
         # The report counts one overlap of a part within half a second, and in an edit none that the clip had before.
@@ -478,7 +486,7 @@ def interaction(report, left, who=None, part="interaction", overlaps=None, edite
     partners = report.get("withPartners")
     if isinstance(partners, dict):
         found += meetings(partners, left, part+".withPartners")
-    return found+rest(part, report, ("findings", "worst", "next", "counts", "more", "scene", "withPartners"), left, who)
+    return found+rest(part, report, ("findings", "worst", "next", "heldTilt", "counts", "more", "scene", "withPartners"), left, who)
 
 
 def issues(rows, left, who=None, count=None, part="issues"):

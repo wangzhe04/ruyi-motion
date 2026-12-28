@@ -1,0 +1,128 @@
+{
+  "id": "pick-up-cup",
+  "title": "弯腰捡起地上的杯子",
+  "aliases": ["pick up a cup from the floor", "pick up a cup", "从地上捡起杯子", "捡杯子"],
+  "note": "右手握住杯把，左手移到膝旁。提起后保持杯口朝上。Move the cup and its handle together with the pickup poses. hangs keeps it upright and level checks the result.",
+  "request": {
+    "frames": 114,
+    "objects": [
+      {
+        "name": "cup",
+        "origin": [-0.31, 0.105, 0.35],
+        "held": [{"joint": "right-hand", "startFrame": 43, "endFrame": 114, "hangs": true, "level": true}]
+      }
+    ],
+    "obstacles": [
+      {"name": "body", "object": "cup", "shape": "cylinder", "radius": 0.045, "to": [-0.235, 0.15, 0.35], "from": [-0.235, 0, 0.35]},
+      {
+        "name": "grip",
+        "object": "cup",
+        "shape": "capsule",
+        "radius": 0.011,
+        "to": [-0.31, 0.14, 0.35],
+        "from": [-0.31, 0.066, 0.35],
+        "kind": "handle"
+      },
+      {"name": "lower", "object": "cup", "shape": "capsule", "radius": 0.008, "to": [-0.27, 0.066, 0.35], "from": [-0.31, 0.066, 0.35]},
+      {"name": "upper", "object": "cup", "shape": "capsule", "radius": 0.008, "to": [-0.27, 0.14, 0.35], "from": [-0.31, 0.14, 0.35]}
+    ],
+    "poses": [
+      {
+        "frame": 0,
+        "name": "Notice the cup",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.998, 0], "yawDegrees": 0, "pitchDegrees": 0},
+        "spine": {"leanDegrees": 2},
+        "head": {"lookAt": [0, 1.25, 2]},
+        "leftFoot": {"position": [0.14, 0, 0.015], "yawDegrees": 12},
+        "rightFoot": {"position": [-0.14, 0, 0.04], "yawDegrees": -8},
+        "leftHand": {"position": [0.245, -0.18, 0.105], "fingers": "relaxed", "space": "pelvis"},
+        "rightHand": {"position": [-0.245, -0.18, 0.105], "fingers": "relaxed", "space": "pelvis"}
+      },
+      {
+        "frame": 13,
+        "name": "Look down",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.98, -0.02], "yawDegrees": 0, "pitchDegrees": 7},
+        "spine": {"leanDegrees": 6},
+        "head": {"lookAt": [-0.25, 0.45, 0.86]},
+        "leftFoot": {"position": [0.14, 0, 0.015], "yawDegrees": 12},
+        "rightFoot": {"position": [-0.14, 0, 0.04], "yawDegrees": -8},
+        "leftHand": {"position": [0.245, -0.18, 0.105], "fingers": "relaxed", "space": "pelvis"},
+        "rightHand": {"position": [-0.27, 0.78, 0.17], "fingers": "relaxed"}
+      },
+      {
+        "frame": 29,
+        "name": "Bend the knees",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.77, -0.11], "yawDegrees": 0, "pitchDegrees": 32},
+        "spine": {"leanDegrees": 23},
+        "head": {"lookAt": [-0.31, 0.105, 0.35]},
+        "leftFoot": {"position": [0.14, 0, 0.015], "yawDegrees": 12},
+        "rightFoot": {"position": [-0.14, 0, 0.04], "yawDegrees": -8},
+        "leftHand": {"position": [0.26, 0.59, 0.23], "fingers": "relaxed"},
+        "rightHand": {"position": [-0.34, 0.41, 0.31], "fingers": "open"}
+      },
+      {
+        "frame": 43,
+        "name": "Close on the handle",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.605, -0.16], "yawDegrees": 0, "pitchDegrees": 46},
+        "spine": {"leanDegrees": 32},
+        "head": {"lookAt": [-0.31, 0.105, 0.35]},
+        "leftFoot": {"position": [0.14, 0, 0.015], "yawDegrees": 12},
+        "rightFoot": {"position": [-0.14, 0, 0.04], "yawDegrees": -8},
+        "leftHand": {"position": [0.25, 0.5, 0.3], "fingers": "relaxed"},
+        "rightHand": {"position": [-0.31, 0.105, 0.35], "fingers": "grip"}
+      },
+      {
+        "frame": 50,
+        "name": "Take the weight",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.61, -0.16], "yawDegrees": 0, "pitchDegrees": 46},
+        "spine": {"leanDegrees": 32},
+        "head": {"lookAt": [-0.31, 0.105, 0.35]},
+        "leftFoot": {"position": [0.14, 0, 0.015], "yawDegrees": 12},
+        "rightFoot": {"position": [-0.14, 0, 0.04], "yawDegrees": -8},
+        "leftHand": {"position": [0.25, 0.5, 0.3], "fingers": "relaxed"},
+        "rightHand": {"position": [-0.31, 0.105, 0.35], "fingers": "grip"}
+      },
+      {
+        "frame": 66,
+        "name": "Lift clear",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.79, -0.1], "yawDegrees": 0, "pitchDegrees": 28},
+        "spine": {"leanDegrees": 22},
+        "head": {"lookAt": [0, 0.5, 1]},
+        "leftFoot": {"position": [0.14, 0, 0.015], "yawDegrees": 12},
+        "rightFoot": {"position": [-0.14, 0, 0.04], "yawDegrees": -8},
+        "leftHand": {"position": [0.26, 0.6, 0.22], "fingers": "relaxed"},
+        "rightHand": {"position": [-0.31, 0.48, 0.4], "fingers": "grip"}
+      },
+      {
+        "frame": 87,
+        "name": "Stand up",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.997, 0], "yawDegrees": 0, "pitchDegrees": 3},
+        "spine": {"leanDegrees": 3},
+        "head": {"lookAt": [0, 1.2, 1.5]},
+        "leftFoot": {"position": [0.14, 0, 0.015], "yawDegrees": 12},
+        "rightFoot": {"position": [-0.14, 0, 0.04], "yawDegrees": -8},
+        "leftHand": {"position": [0.245, -0.18, 0.105], "fingers": "relaxed", "space": "pelvis"},
+        "rightHand": {"position": [-0.24, 1.08, 0.39], "fingers": "grip"}
+      },
+      {
+        "frame": 113,
+        "name": "Settle",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.992, 0.01], "yawDegrees": 0, "pitchDegrees": 0},
+        "spine": {"leanDegrees": 2},
+        "head": {"lookAt": [0, 1.4, 2]},
+        "leftFoot": {"position": [0.14, 0, 0.015], "yawDegrees": 12},
+        "rightFoot": {"position": [-0.14, 0, 0.04], "yawDegrees": -8},
+        "leftHand": {"position": [0.245, -0.18, 0.105], "fingers": "relaxed", "space": "pelvis"},
+        "rightHand": {"position": [-0.225, 1.06, 0.36], "fingers": "grip"}
+      }
+    ]
+  }
+}
