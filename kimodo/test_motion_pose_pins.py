@@ -51,8 +51,8 @@ class Contract(unittest.TestCase):
                    "assert not {'numpy','scipy','torch','engine','plugin'} & set(sys.modules)")
         subprocess.run([sys.executable, "-I", "-B", "-S", "-c", command, directory], check=True, timeout=20)
         requests = [
-            plan(key("fullbody", 3599, 0, "source_then_target", 10., 180., 1000., 21600.)),
-            plan(key("fullbody", 0, 3599, "target_then_source")),
+            plan(key("fullbody", 9599, 0, "source_then_target", 10., 180., 1000., 21600.)),
+            plan(key("fullbody", 0, 9599, "target_then_source")),
             plan(*(key(group, 1, 4, "target_then_source") for group in pins.TYPES[1:])),
             plan(*(key("left-foot", source=0, target=i) for i in reversed(range(16))))]
         for request in requests:
@@ -64,7 +64,8 @@ class Contract(unittest.TestCase):
         foot = key("right-foot", join="target_then_source")
         invalid = [None, {}, plan(), dict(plan(full), other=True), dict(plan(full), source=""),
                    plan(*[key(target=i) for i in range(17)]), plan(None),
-                   plan(dict(full, type="root2d")), plan(dict(full, targetFrame=3600)),
+                   plan(dict(full, type="root2d")), plan(dict(full, targetFrame=9600)),
+                   plan(dict(full, sourceFrame=9600)),
                    plan(dict(full, sourceFrame=-1)), plan(dict(full, sourceFrame=True)),
                    plan(dict(full, targetFrame=1.5)), plan(dict(full, maxDistanceMetres=10.01)),
                    plan(dict(full, maxRotationDegrees=-1.)), plan(dict(full, maxRotationDegrees=180.01)),

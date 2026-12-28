@@ -10,6 +10,7 @@ from scipy.spatial.transform import Rotation
 import compose
 import motion_audition
 import motion_findings
+import motion_hyperlink
 import motion_interaction
 import motion_join
 import motion_phases
@@ -102,6 +103,23 @@ class QualityChecks(unittest.TestCase):
                 p[15:, 2] += 3
                 self.assertEqual(analyze(r, p, fps)["issues"][0]["frames"], [14, 16])
 
+    def test_bounded_burst_and_steady_sprint(self):
+        limits = dict(peakRotationDegrees=15)
+        for fps, steps in ((29.97, 4), (30, 4), (59.94, 6), (60, 6), (120, 18)):
+            with self.subTest(fps=fps):
+                r, p = clip(40)
+                p[:, 2] = 6*np.clip((np.arange(40)-10)/steps, 0, 1)
+                report = analyze(r, p, fps, limits=limits)
+                result = audition((r, p), sourceFps=fps, limits=limits)
+                self.assertEqual((report["status"], result["recommendedIndex"]), ("failed", None))
+                jump, = report["issues"]
+                self.assertEqual((jump["metric"], jump["frames"]), ("rootLeapMetres", [10, 11+steps]))
+                self.assertAlmostEqual(jump["value"], 6/steps)
+                p[:, 2] = np.arange(40)*10/fps
+                sprint = audition((r, p), sourceFps=fps, limits=limits)
+                self.assertEqual(sprint["recommendedIndex"], 1)
+                self.assertIn("10.00 m/s", sprint["warnings"][0])
+
     def test_planted_right_foot_cannot_clear_left_slide(self):
         for z, metres in ((np.linspace(-.275, .275, 30), .55),
                           (np.clip(np.linspace(-.42, .42, 30), -.275, .275), .55),
@@ -124,6 +142,47 @@ class QualityChecks(unittest.TestCase):
                 what = stage(r, p)
                 rows = motion_interaction.feet(motion_interaction.Scene(what), motion_interaction.Request(what))
                 self.assertEqual([(row["kind"], row["part"]) for row in rows], [("foot_slide", "left-foot")])
+
+    def test_skate_between_stands_at_different_heights(self):
+        places = still(40, (.1, 0), (-.1, 0))
+        stationary = stand(places, root=[0, 0])
+        t = np.clip((np.arange(40)-15)/4, 0, 1)
+        places[:, 0, 1] = t*.24
+        lifts = np.zeros((40, 2))
+        lifts[:, 0] = .018*(t < 1)
+        skate = stand(places, lifts, root=[0, 0])
+        limits = dict(maxContactDriftMetres=.05)
+        report = analyze(*skate, limits=limits)
+        result = audition(skate, stationary, limits=limits)
+        self.assertEqual((report["footSlide"]["metres"], result["recommendedIndex"]), (.24, 2))
+        self.assertEqual(report["footSlide"]["framesExclusive"], [15, 20])
+        self.assertEqual(result["candidates"][1]["status"], "inconclusive")
+        for height in (.03, .10):
+            lifts[17, 0] = height
+            with self.subTest(height=height):
+                self.assertEqual(analyze(*stand(places, lifts, root=[0, 0]))["footSlide"]["metres"], 0.)
+
+    def test_airborne_edges_do_not_count_at_a_seam_or_in_interaction(self):
+        places = still(30, (.1, 0), (-.1, 0))
+        places[10:14, 0, 1] = [0, .160, .167, 0]
+        lifts = np.zeros((30, 2))
+        lifts[[10, 13], 0] = .06
+        r, p = stand(places, lifts, root=[0, 0])
+        (joined, root), seam = compose.stitch((r[:19], p[:19]), (r[7:], p[7:]), 12)
+        np.testing.assert_array_equal(joined, r)
+        with self.subTest(check="join"):
+            self.assertEqual(motion_hyperlink.sliding([seam])["status"], "passed", seam["feet"])
+        with self.subTest(check="remeasure"):
+            tracks = quality.pose_tracks(joined, root, SK, 30)
+            self.assertEqual(motion_join.remeasure(seam["feet"], tracks, SK, 7, 19)["slides"], [])
+        with self.subTest(check="interaction"):
+            what = stage(r, p)
+            self.assertEqual(motion_interaction.feet(motion_interaction.Scene(what), motion_interaction.Request(what)), [])
+        places[12, 0, 1] = .220
+        what = stage(*stand(places, lifts, root=[0, 0]))
+        row, = motion_interaction.feet(motion_interaction.Scene(what), motion_interaction.Request(what))
+        self.assertEqual(row["frames"], [11, 13])
+        self.assertAlmostEqual(row["value"], .06)
 
     def test_lift_off_does_not_extend_ground_travel(self):
         places = still(30, (.1, 0), (-.1, 0))
@@ -226,7 +285,7 @@ class QualityChecks(unittest.TestCase):
                 compose.load_clip(dict(source="clip.npz"))
 
     def test_long_pose_pin_source(self):
-        key = dict(type="fullbody", sourceFrame=8, targetFrame=8, maxDistanceMetres=0, maxRotationDegrees=0)
+        key = dict(type="fullbody", sourceFrame=3600, targetFrame=3600, maxDistanceMetres=0, maxRotationDegrees=0)
         result = audition(clip(3601), criteria=dict(pinTargets=dict(source="0.npz", keys=[key])))
         self.assertEqual(result["recommendedIndex"], 1)
         self.assertEqual(result["pinTargets"]["frames"], 3601)
@@ -256,6 +315,26 @@ class QualityChecks(unittest.TestCase):
         row, = motion_findings.build(status)["findings"]
         self.assertEqual(row["code"], "frames_max")
         self.assertIn("at most 20 was asked for", row["text"])
+
+    def test_audition_rate_units(self):
+        from test_motion_biomechanics import twist
+        r, p = clip()
+        twist(SK, r[10:], "rightUpperArm", 12.)
+        rule = dict(metric="rightUpperArmTwist", kind="hard", maxSpeedDegreesPerSecond=300)
+        key = dict(type="fullbody", sourceFrame=9, targetFrame=9, maxDistanceMetres=0, maxRotationDegrees=0,
+                   join=dict(order="source_then_target", maxVelocityGapMetresPerSecond=1000,
+                             maxAngularGapDegreesPerSecond=300))
+        result = audition((r, p), biomechanics=dict(limits=[rule]),
+                          criteria=dict(pinTargets=dict(source="0.npz", keys=[key])))
+        issues = result["candidates"][0]["issues"]
+        self.assertEqual([issue["metric"] for issue in issues], ["rightUpperArmTwist", "pinTargets"])
+        status = dict(rlink=dict(operation="motion_audition", checks=[]), result=result)
+        findings = motion_findings.build(status)["findings"]
+        for code in ("right_upper_arm_twist", "pin_targets"):
+            with self.subTest(code=code):
+                row, = [finding for finding in findings if finding["code"] == code]
+                self.assertEqual(row.get("unit"), "degrees/s")
+                self.assertIn("360 degrees/s", row["text"])
 
     def test_angular_speed_is_a_rate(self):
         r, p = clip()

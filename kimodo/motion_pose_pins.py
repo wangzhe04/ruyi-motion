@@ -2,11 +2,13 @@
 from copy import deepcopy
 from pathlib import PurePosixPath
 
+from motion_quality import ANALYSIS_MAX_FRAMES
+
 FPS = 30
 RIG = "somaskel77"
 TYPES = ("fullbody", "left-hand", "right-hand", "left-foot", "right-foot")
 ORDERS = ("source_then_target", "target_then_source")
-FRAME = {"type": "integer", "minimum": 0, "maximum": 3599}
+FRAME = {"type": "integer", "minimum": 0, "maximum": ANALYSIS_MAX_FRAMES-1}
 VELOCITY = "maxVelocityGapMetresPerSecond"
 ANGULAR = "maxAngularGapDegreesPerSecond"
 ROTATION = "maxRotationDegrees"

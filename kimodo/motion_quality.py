@@ -431,7 +431,7 @@ LEAP = 9.       # m/s. Faster travel warrants review even if it is smooth.
 
 
 def leaps(p, fps, offset=0, *, warnings=None):
-    """Short velocity spikes. A fast run can also contain a jump."""
+    """Short velocity spikes and extreme bursts with abrupt starts and stops."""
     import numpy as np
     delta = np.diff(np.asarray(p, float), axis=0)
     step = np.linalg.norm(delta, axis=1)
@@ -444,11 +444,16 @@ def leaps(p, fps, offset=0, *, warnings=None):
     change = np.linalg.norm(np.diff(delta, axis=0), axis=1)*fps
     edges = np.r_[0, np.flatnonzero(change > LEAP/2)+1, len(step)]
     jumps = np.zeros(len(step), dtype=bool)
+    short = max(3, round(.1*fps))
     for a, b in zip(edges, edges[1:]):
-        if b-a <= max(3, .1*fps) and b-a < len(step) and fast[a:b].all():
-            peak = speed[a:b].max()
-            if (not a or peak >= speed[a-1]) and (b == len(step) or peak >= speed[b]):
-                jumps[a:b] = True
+        if b-a == len(step) or not fast[a:b].all():
+            continue
+        peak = speed[a:b].max()
+        # A longer burst needs both an abrupt start and an abrupt stop.
+        if b-a <= short:
+            jumps[a:b] = (not a or peak >= speed[a-1]) and (b == len(step) or peak >= speed[b])
+        elif a and b < len(step) and peak > 2*LEAP:
+            jumps[a:b] = speed[a]-speed[a-1] > LEAP and speed[b-1]-speed[b] > LEAP
     if warnings is not None and (fast & ~jumps).any():
         i = int(np.where(fast & ~jumps, speed, 0.).argmax())
         warnings.append(f"Root speed reaches {speed[i]:.2f} m/s in frames {i+offset} to {i+offset+1}. Check travel and sourceFps.")

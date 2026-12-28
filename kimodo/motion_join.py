@@ -66,9 +66,9 @@ def slide_rests(feet, fps=FPS, ground=None):
     return own, rests
 
 
-def excursion(foot):
-    """Furthest simultaneous displacement of ankle and toe from the start, including the last key."""
-    span = foot if rules.rule() >= 4 else foot[-1:]
+def excursion(foot, *, editing=False):
+    """Furthest simultaneous displacement of ankle and toe. Edits use net travel between keys."""
+    span = foot if rules.rule() >= 4 and not editing else foot[-1:]
     return float(np.linalg.norm((span-foot[0])[..., [0, 2]], axis=-1).min(axis=1).max())
 
 
@@ -85,7 +85,7 @@ def _grounded_span(down, a, b):
     return a, b
 
 
-def slides(foot, rest=None, fps=FPS, *, evidence=False):
+def slides(foot, rest=None, fps=FPS, *, evidence=False, editing=False):
     """Runs (first, last, metres) where a foot is down and travels, last frame included."""
     rest = standing(foot, fps) if rest is None else rest
     if rest is None or len(foot) < 4:
@@ -97,38 +97,44 @@ def slides(foot, rest=None, fps=FPS, *, evidence=False):
         a, b = max(0, a-1), min(len(foot)-1, b)
         if b-a < .1*fps:
             continue
-        # Joins need the surrounding steps.
-        if evidence:
+        # The edit needs the steps into and out of the run. Reports measure only the low frames.
+        if evidence or rules.rule() >= 4 and not editing:
             a, b = _grounded_span(down, a, b)
-        way = excursion(foot[a:b+1])
+        way = excursion(foot[a:b+1], editing=editing)
         if evidence or way > SLIDE:
             found.append((int(a), int(b), way))
     return found
 
 
-def drags(foot, rest, floor, fps=FPS, *, evidence=False):
+def drags(foot, rest, floor, fps=FPS, *, evidence=False, editing=False):
     """slides() and the quicker fault beside it: a foot that stands, skates to another place and stands again.
 
     Two clips stand at slightly different heights, so such a foot can float a centimetre over its rest and still
     never be lifted. floor is the lowest place any toe reaches nearby.
     """
-    if evidence and rest is None:
+    grounded = evidence or rules.rule() >= 4 and not editing
+    if grounded and rest is None:
         rest = standing(foot, fps)
         if rest is None:
             return []
-    found = slides(foot, rest, fps, evidence=evidence)
-    down = _down(foot, rest) if evidence else None
+    found = slides(foot, rest, fps, evidence=evidence, editing=editing)
+    height = foot[..., 1]
+    # Allow both standing endpoints the same 2 cm height difference. Check
+    # lift in between against the higher stand, including the stricter toe limit.
+    down = (height < rest+.02).all(axis=1) if grounded else None
     still = (foot[:, 1, 1] < floor+.04) & (_speed(foot, fps).min(axis=1) < .25)
     stands = [run for run in _runs(still) if run[1]-run[0] > 1]
     for (_, a), (b, _) in zip(stands, stands[1:]):
-        a, height = a-1, foot[..., 1]
-        if evidence:
+        a -= 1
+        if grounded:
             a, b = _grounded_span(down, a, b)
             if a == b or not down[a:b+1].all():
                 continue
-        way = excursion(foot[a:b+1])
         lifted = height[a:b+1].max(axis=0) > np.maximum(height[a], height[b])+[.02, .015]
-        if way > SKATE and not lifted.any() and not any(c < b and d > a and dist > SLIDE for c, d, dist in found):
+        if lifted.any():
+            continue
+        way = excursion(foot[a:b+1], editing=editing)
+        if way > SKATE and not any(c < b and d > a and dist > SLIDE for c, d, dist in found):
             found.append((int(a), int(b), way))
     return sorted(found)
 

@@ -482,7 +482,7 @@ def issues(rows, left, who=None, count=None, part="issues"):
     """What an analysis or an audition measured against a limit."""
     def issue(one):
         name, value, limit, bound = one["metric"], number(one.get("value")), number(one.get("limit")), one.get("bound")
-        unit, seen = unit_of(name, bound), number(one.get("observedValue"))
+        unit, seen = unit_of(one.get("quantity", name), bound), number(one.get("observedValue"))
         if name == "framesMax" and one.get("action") == "missing_evidence" and one.get("message"):
             return [row("analysis_frame_limit", "numbers", "unknown", one["message"], value=seen, limit=limit,
                         unit="frames", **who or {})]
