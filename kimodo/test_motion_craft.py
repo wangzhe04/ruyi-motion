@@ -484,6 +484,62 @@ class TypeChecks(unittest.TestCase):
 class ReviewedDefects(unittest.TestCase):
     """One test for each defect that an independent review reproduced."""
 
+    def test_bodily_checks_at_source_rate(self):
+        for fps in (24, 25, 30, 48, 50, 60):
+            with self.subTest(fps=fps):
+                a = Actor(3*fps)
+                a.fps = fps
+                t = a.t/fps
+                beats = np.floor(t/.75)+ease(t % .75, 0., .5)
+                a.turn("LeftFoot", y=120.).turn("RightArm", y=60.*beats).turn("LeftLeg", z=-13.)
+                report = a.review("everyday", offset=10)
+                self.assertTrue({"ankle_wrung", "legs_through", "stop_and_go"} <= kinds(report), kinds(report))
+                note = next(n for n in report["general"]["findings"] if n["kind"] == "ankle_wrung")
+                self.assertEqual(note["frames"], [10, 10+a.n])
+                stops = next(n for n in report["general"]["findings"] if n["kind"] == "stop_and_go")
+                # At 30 fps the slowing arm falls below the rest threshold at frame 13.
+                self.assertEqual(stops["frames"][0], 10+round(13*fps/30))
+                clean = Actor(3*fps)
+                clean.fps = fps
+                clean.t *= FPS/fps
+                self.assertFalse(kinds(clean.alive().review("everyday")))
+
+    def test_twist_duration_and_first_frame_use_source_samples(self):
+        for length in (5, 6):
+            a = Actor(60)
+            a.fps = 60
+            a.turn("LeftFoot", y=np.where((a.t >= 11) & (a.t < 11+length), 120., 0.))
+            report = a.review("everyday", offset=10)
+            self.assertEqual([n["frames"] for n in report["general"]["findings"] if n["kind"] == "ankle_wrung"],
+                             [[21, 27]] if length == 6 else [])
+
+    def test_missed_contact_and_inferred_floor(self):
+        a = Actor(30)
+        a.p[:, 1] += .35
+        row = dict(joint="left-foot", mode="contact", position=[0., 0., 0.])
+        self.assertIn("hovers", kinds(a.review("everyday", ground=0., scene=[row])))
+        self.assertTrue(a.review("everyday")["general"]["facts"]["groundInferred"])
+        self.assertFalse(a.review("everyday", ground=0.)["general"]["facts"]["groundInferred"])
+
+    def test_foot_support_only_while_on_the_box(self):
+        a = Actor(40)
+        a.p[:, 1] += .35
+        a.p[20:, 1] += .08
+        h = a.tracks()["posed_joints"][0, a.names.index("LeftFoot"), 1]-.03
+        box = dict(joint="left-foot", mode="contact", boxMin=[-1., 0., -1.], boxMax=[1., h, 1.],
+                   startFrame=10, endFrame=50, radiusMetres=.03)
+        report = a.review("everyday", ground=0., offset=10, scene=[box])
+        self.assertEqual([n["frames"] for n in report["general"]["findings"] if n["kind"] == "hovers"], [[30, 50]])
+
+    def test_interaction_ground_override(self):
+        import motion_interaction as interaction
+        data = Actor(30).tracks()
+        for scene, expected in (({}, .35), (dict(groundMetres=.2), .2)):
+            args = dict(groundMetres=.35, interaction=dict(scene=scene))
+            with patch.object(interaction, "report", return_value={}) as report:
+                interaction.of_file("inbox/test.npz", data, args)
+            self.assertEqual(report.call_args.args[0].ground, expected)
+
     def test_invalid_numbers_end_as_an_unread_clip(self):
         a = Actor(60).alive(.2)
         head = a.names.index("Head")
@@ -511,11 +567,17 @@ class ReviewedDefects(unittest.TestCase):
             self.assertIn("hovers", found)
             # Nothing is planted up there, so nothing may be judged as a planted foot.
             self.assertFalse(found & {"weight_never_shifts", "no_planted_foot"}, found)
-        for joint, excused in (("pelvis", True), ("left-foot", True), ("right-hand", False)):
-            rule = dict(joint=joint, mode="contact", position=[0., 1.5, 0.], startFrame=0, endFrame=120)
-            self.assertEqual("hovers" not in kinds(actor(.5).review("everyday", ground=0., scene=[rule])), excused, joint)
-        hanging = actor(.5).turn("RightArm", z=-150.)
-        self.assertNotIn("hovers", kinds(hanging.review("everyday", ground=0., scene=[rule])))
+        for joint, bone, excused in (("pelvis", "Hips", True), ("left-foot", "LeftFoot", True),
+                                     ("right-hand", "RightHand", False), ("right-hand", "RightHand", True)):
+            a = actor(.5)
+            if joint == "right-hand" and excused:
+                a.turn("RightArm", z=-150.)
+            spot = a.tracks()["posed_joints"][0, a.names.index(bone)]
+            rule = dict(joint=joint, mode="contact", position=spot.tolist(), toleranceMetres=.02, startFrame=0, endFrame=120)
+            self.assertEqual("hovers" not in kinds(a.review("everyday", ground=0., scene=[rule])), excused, joint)
+            rule["position"] = [0., 1.5, 0.]
+            if joint != "pelvis":
+                self.assertIn("hovers", kinds(a.review("everyday", ground=0., scene=[rule])))
 
     def test_a_raised_foot_is_not_a_support(self):
         a = Actor(90).alive(.2).turn("RightLeg", x=-50.).turn("RightShin", x=80.)

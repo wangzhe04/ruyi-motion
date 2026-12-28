@@ -11,6 +11,104 @@ import motion_hyperlink as link
 import plugin
 
 
+class AnalysisChecks(unittest.TestCase):
+    def test_ankle_advice_does_not_fail_a_passing_take(self):
+        from test_motion_craft import Actor
+        import motion_quality as quality
+        import motion_readback as read
+        args = dict(source="inbox/example.npz", limits=dict(maxRootStepMetres=.1), craft=dict(types=["everyday"]))
+        for joints in (30, 77):
+            with self.subTest(joints=joints):
+                a = Actor(48, joints=joints).turn("LeftFoot", y=150.)
+                a.fps = 24
+                data = a.tracks()
+                report = quality.analyze_tracks(data, a.sk, a.fps, args, 0)
+                self.assertEqual((report["status"], report["craft"]["hardStatus"], report["issues"]), ("passed", "passed", []))
+                advice = next(row["try"] for row in report["craft"]["general"]["findings"] if row["kind"] == "ankle_wrung")
+                self.assertIn("swivelDegrees", advice)
+                self.assertNotIn("The take fails", advice)
+                self.assertIn(advice+read.FAILS, next(read.wringing(read.wrung(data, a.sk)))[3])
+
+    def test_penetration_runs_use_source_frames(self):
+        from test_motion_craft import Actor
+        import motion_quality as quality
+        a = Actor(30)
+        a.p[:, 1] += .1
+        a.p[5:10, 1] -= .8
+        args = dict(source="inbox/example.npz", groundMetres=0.)
+        report = quality.analyze_tracks(a.tracks(0.), a.sk, a.fps, args, 100)
+        metrics = report["metrics"]
+        self.assertEqual(metrics["penetrationFrame"], 105)
+        self.assertIn(105, report["bodyFloor"]["frames"])
+        self.assertEqual([(r["firstFrame"], r["lastFrame"]) for r in metrics["penetrationRuns"]], [(105, 109)])
+
+    def test_body_floor_advice_keeps_foot_measurement(self):
+        from test_motion_craft import Actor
+        import motion_quality as quality
+        import motion_readback as read
+        args = dict(source="inbox/example.npz", groundMetres=0., limits=dict(maxPenetrationMetres=.01),
+                    craft=dict(types=["everyday"]))
+        for end in (6, 20):
+            with self.subTest(end=end):
+                a = Actor(30).squat(.46)
+                a.p[:, 1] += .045
+                bend = np.where((a.t >= 5) & (a.t < end), 91.5, 73.)
+                a.turn("Spine1", x=bend).turn("LeftArm", x=-bend)
+                data = a.tracks(0.)
+                report = quality.analyze_tracks(data, a.sk, 30, args, 10)
+                self.assertEqual(report["metrics"]["maxPenetrationMetres"], 0.)
+                self.assertEqual(report["status"], "passed")
+                self.assertEqual(read.grounded(data, a.sk)[1], [5])
+                self.assertIn("bodyFloor", report)
+                advice = report["bodyFloor"]
+                self.assertTrue(advice["advisoryOnly"])
+                self.assertEqual(advice["frames"], [15])
+                self.assertIn("left hand is 0.08 m below the floor at frame 15", advice["notes"][0])
+        limits = plugin.TOOLS["motion_analyze"]["inputSchema"]["properties"]["limits"]["properties"]
+        self.assertIn("foot", limits["maxPenetrationMetres"]["description"])
+
+    def test_body_floor_uses_available_joints_only(self):
+        import compose
+        import motion_quality as quality
+        for n in (22, 30, 77):
+            sk = compose.skeleton(n)
+            data = quality.pose_tracks(np.tile(np.eye(3), (30, n, 1, 1)), np.tile([0., 1.1, 0.], (30, 1)), sk, 24, 0.)
+            args = dict(source="inbox/example.npz", groundMetres=0., craft=dict(types=["everyday"]))
+            report = quality.analyze_tracks(data, sk, 24, args, 0)
+            self.assertEqual(report["bodyFloor"]["notes"], [])
+            self.assertEqual("unavailable" in report["bodyFloor"], n == 22)
+            self.assertIn("unavailableChecks", report["craft"]["general"]["facts"])
+            data["posed_joints"][4, quality.effector_index(sk, "left-hand"), 1] = -.08
+            report = quality.analyze_tracks(data, sk, 24, args, 0)
+            self.assertTrue(any("left hand" in s for s in report["bodyFloor"]["notes"]))
+
+    def test_validation_names_fields_and_corrections(self):
+        import compose
+        import motion_audition as audition
+        import motion_quality as quality
+        for criteria, message in (
+                (dict(speedMin=3, speedMax=1), r"criteria.speedMin.*3.*speedMax.*1.*no higher"),
+                (dict(grip=dict(distanceMetres=.1, toleranceMetres=.02, startFrame=5, endFrame=5)),
+                 r"criteria.grip.*startFrame.*5.*endFrame.*5.*exclusive"),
+                (dict(grip=dict(distanceMetres=.1, toleranceMetres=-1)), r"criteria.grip.toleranceMetres.*-1.*0.*1"),
+                (dict(grip=dict(distanceMetres=.1)), r"criteria.grip.toleranceMetres")):
+            with self.subTest(criteria=criteria), self.assertRaisesRegex(ValueError, message):
+                audition.validate(dict(motions=["clip.npz"], criteria=criteria))
+        for row, message in ((dict(startFrame=5, endFrame=4), r"scene\[1\].*startFrame.*5.*endFrame.*4.*exclusive"),
+                             (dict(boxMin=[0, 2, 0], boxMax=[1, 1, 1]), r"scene\[1\].*boxMin\[1\].*2.*boxMax\[1\].*1")):
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, message):
+                plugin.submit("motion_analyze", dict(scene=[{}, row]), {}, None)
+        data = dict(posed_joints=np.zeros((10, 22, 3)))
+        with self.assertRaisesRegex(quality.TargetWindowError, r"targets\[0\].*left-hand.*51.*outside.*10.*19"):
+            quality.target_evidence(data, None, [dict(joint="left-hand", frame=51)], offset=10)
+        r = np.tile(np.eye(3), (10, 22, 1, 1))
+        r[7, 9, 0, 0], r[8, 1] = -1., 0.
+        with patch.object(compose, "source", return_value=Path("clip.npz")), patch.object(
+                compose, "arrays", return_value=dict(local_rot_mats=r, root_positions=np.zeros((10, 3)))):
+            with self.assertRaisesRegex(ValueError, r"local_rot_mats.*frame 7.*joint 9.*3.*3.*rotation"):
+                compose.load_clip(dict(source="clip.npz", startFrame=3))
+
+
 class AnalyzeTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

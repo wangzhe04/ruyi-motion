@@ -1898,7 +1898,7 @@ def of_file(name, data, args):
     wish = args["interaction"]
     if args.get("sourceFps", FPS) != FPS:
         raise ValueError("interaction reads takes with 30 frames per second. Resample this one with motion_compose first")
-    stage = of_source(name, data, wish.get("scene"))
+    stage = of_source(name, data, wish.get("scene"), ground=args.get("groundMetres"))
     a, b = args.get("startFrame", 0), args.get("endFrame", stage.n)
     result = report(stage, every=wish.get("all", False), category=wish.get("category"), window=(a, b) if a or b < stage.n else None)
     result["scene"] = dict(solids=len([row for row in stage.obstacles if not row.get("ghost")]), objects=[row["name"] for row in stage.objects], poses=len(stage.poses),

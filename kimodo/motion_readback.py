@@ -264,7 +264,7 @@ def _rolled(tracks, sk, bone, end):
     return np.degrees(wound(tracks["local_rot_mats"][:, names.index(bone)].astype(float), along/np.linalg.norm(along)))
 
 
-def wrung(tracks, sk, before=None, *, clip_feet=None):
+def wrung(tracks, sk, before=None, *, clip_feet=None, fps=30):
     """Where a wrist, a forearm or an ankle turns about its bone farther than people do. Rows with the frames and the degrees."""
     import numpy as np
     rows = []
@@ -292,14 +292,14 @@ def wrung(tracks, sk, before=None, *, clip_feet=None):
                 else:
                     much[:len(previous)] = np.where(much[:len(previous)] > np.abs(previous)+10., much[:len(previous)], 0.)
             for group, magnitude in groups:
-                for first, last in _runs(magnitude > _WRUNG[part]):
-                    if last-first >= 3:
+                for first, last in _runs(magnitude > _WRUNG[part], round(4*fps/30)):
+                    if (last-first)/fps >= .1:
                         peak = first+int(magnitude[first:last].argmax())
                         group.append(dict(kind=kind, side=side, part=part, startFrame=first, endFrame=last, peakFrame=peak, degrees=round(float(turned[peak]))))
     return rows
 
 
-def crossed(tracks, sk, *, planned=(), before=None):
+def crossed(tracks, sk, *, planned=(), before=None, fps=30):
     """Where one leg goes into the other, and which parts. Two thighs and clothes give way first."""
     import numpy as np
     names = list(sk.bone_order_names)
@@ -319,10 +319,10 @@ def crossed(tracks, sk, *, planned=(), before=None):
     for a, b in planned:
         most[a:b+1] = 0.
     rows = []
-    for first, last in _runs(most > _THROUGH/2, 3):
+    for first, last in _runs(most > _THROUGH/2, round(.1*fps)):
         peak = first+int(most[first:last].argmax())
         one, other = np.unravel_index(deep[peak].argmax(), deep[peak].shape)
-        if most[peak] > (_THROUGH if last-first >= 3 else _DASH[not _LEG[one][0] == _LEG[other][0] == "thigh"]):
+        if most[peak] > (_THROUGH if (last-first)/fps >= .1 else _DASH[not _LEG[one][0] == _LEG[other][0] == "thigh"]):
             rows.append(dict(left=_LEG[one][0], right=_LEG[other][0], startFrame=first, endFrame=last, peakFrame=peak, metres=round(float(most[peak]), 3)))
     return rows
 
@@ -331,25 +331,33 @@ _PARTS = dict(arms=("LeftArm", "LeftForeArm", "LeftHand"), others=("RightArm", "
               step=("RightLeg", "RightShin", "RightFoot"), torso=("Hips", "Spine1", "Spine2", "Chest"), head=("Neck1", "Head"))
 
 
-def stops(tracks, sk):
+def stops(tracks, sk, *, fps=30):
     """Moments between two moves in which no part of the body turns, as (first, last) frames. A longer hold is a pose."""
     import numpy as np
     from scipy.spatial.transform import Rotation
     names, r = list(sk.bone_order_names), tracks["local_rot_mats"].astype(float)
-    if "LeftForeArm" not in names or len(r) < 60:
+    # Only the rhythm filter needs a 30 Hz grid.
+    count = math.floor((len(r)-1)*30/fps+1e-6)+1
+    if "LeftForeArm" not in names or count < 60:
         return []
+    times = np.minimum(np.arange(count)*fps/30, len(r)-1)
     rows = []
     for part in _PARTS.values():
         ids = [names.index(name) for name in part]
-        step = Rotation.from_matrix((r[:-1, ids].swapaxes(-1, -2) @ r[1:, ids]).reshape(-1, 3, 3)).magnitude().reshape(-1, len(ids))
-        pace = np.degrees(np.sqrt((step**2).mean(axis=1)))*30
+        turns = r[:, ids]
+        step = Rotation.from_matrix((turns[:-1].swapaxes(-1, -2) @ turns[1:]).reshape(-1, 3, 3)).magnitude().reshape(-1, len(ids))
+        travel = np.degrees(np.sqrt((step**2).mean(axis=1)))
+        if fps != 30:
+            # Count turns in both directions even when they cancel between filter samples.
+            travel = np.diff(np.interp(times, np.arange(len(r)), np.r_[0., travel.cumsum()]))
+        pace = travel*30
         rows.append(np.convolve(np.pad(pace, 1, mode="edge"), (.25, .5, .25), "valid"))
     fastest = np.max(rows, axis=0)
-    return [(a, b) for a, b in _runs(fastest < _QUIET, 1) if 3 <= b-a < 18 and a and b < len(fastest)
+    return [(round(a*fps/30), round(b*fps/30)) for a, b in _runs(fastest < _QUIET, 1) if 3 <= b-a < 18 and a and b < len(fastest)
             and fastest[max(0, a-20):a].max() > 2*_QUIET and fastest[b:b+20].max() > 2*_QUIET]
 
 
-def wringing(rows):
+def wringing(rows, *, advisory=False):
     """What wrung() found as (kind, row, why, fix), the worst of every joint."""
     worst = {}
     for row in rows:
@@ -361,7 +369,7 @@ def wringing(rows):
         if row["part"] == "foot":
             yield ("ankle_wrung", row, f"The {side} foot is turned {abs(row['degrees'])} degrees about its shin, an ankle has about 30.",
                    f"Turn the knee the same way with {side}Foot.swivelDegrees, turn the pelvis, or bring yawDegrees of the foot closer to where the knee points."
-                   +FAILS*(abs(row["degrees"]) > _GRAVE["ankle"]))
+                   +FAILS*(not advisory and abs(row["degrees"]) > _GRAVE["ankle"]))
         elif row["part"] == "wrist":
             yield ("wrist_wrung", row, f"The {side} hand is turned {abs(row['degrees'])} degrees about its forearm in the wrist, which has almost no such turn.",
                    "Let the forearm turn, up to 85 degrees, and the upper arm for the rest. Bones that a tool solves do so by themselves.")
@@ -400,14 +408,15 @@ def crossing(rows, scale=1.):
                "In a turn the foot on that side opens first and the other goes around its toes. move=turn places both.")
 
 
-def resting(spans):
+def resting(spans, *, fps=30):
     """What stops() found as (kind, row, why, fix). One stop can be meant, several make a list of separate moves."""
     if len(spans) >= 2:
         where = ", ".join(f"{a} to {b}" for a, b in spans[:4])
         yield ("stop_and_go", dict(startFrame=spans[0][0], endFrame=spans[-1][1], peakFrame=spans[0][0], spans=spans),
                f"The whole body comes to rest {len(spans)} times between moves, at frames {where}. It reads as one command after the other.",
                "Start the next weight shift or look before the hand is done, and let torso and head never stop completely. "
-               "Move the pelvis and head keys of the next move 4 to 10 frames earlier. Keep a stop that is meant.")
+               f"Move the pelvis and head keys of the next move {max(1, round(4*fps/30))} to {max(1, round(10*fps/30))} frames earlier. "
+               "Keep a stop that is meant.")
 
 
 def bodily(tracks, sk, *, scale=1., planned=(), before=None, limit=4, clip_feet=None):
@@ -557,31 +566,43 @@ def pressed(tracks, sk, *, scale=1., before=None, limit=3):
 _UNDER = dict(torso=.05, head=.04, arm=.03, hand=.03, knee=.03)
 
 
-def _floor(tracks, sk, ground):
+def _floor(tracks, sk, ground, *, fixed=False):
     """Depth of every part below the floor, and how far the trunk slides on it until the next frame."""
     import numpy as np
     names, xyz, turned = list(sk.bone_order_names), tracks["posed_joints"], tracks["global_rot_mats"]
-    soles = xyz[:, [names.index("LeftFoot"), names.index("RightFoot")], 1].min(axis=1)-.08
-    # Who climbs down has a lower floor than the one that was named, half a second before and after too.
-    soles = np.array([soles[max(0, f-15):f+16].min() for f in range(len(soles))])
-    floor = np.where(soles < ground-.1, soles, ground)
+    index = {name: i for i, name in enumerate(names)}
+    if sk.name == "smplx22":
+        index.update(Hips=index["pelvis"], Chest=index["spine3"], Neck2=index["neck"], HeadEnd=index["head"])
+        for side in ("left", "right"):
+            for part, bone in (("Arm", "shoulder"), ("ForeArm", "elbow"), ("Hand", "wrist"),
+                               ("HandMiddle2", "wrist"), ("Shin", "knee"), ("Foot", "ankle")):
+                index[side.capitalize()+part] = index[side+"_"+bone]
+    elif sk.name == "somaskel30":
+        index.update(HeadEnd=index["Head"], LeftHandMiddle2=index["LeftHand"], RightHandMiddle2=index["RightHand"])
+    floor = ground
+    if not fixed:
+        soles = xyz[:, [index["LeftFoot"], index["RightFoot"]], 1].min(axis=1)-.08
+        # A climb down can have a lower floor. Standalone analysis measures the specified plane throughout.
+        soles = np.array([soles[max(0, f-15):f+16].min() for f in range(len(soles))])
+        floor = np.where(soles < ground-.1, soles, ground)
     under, slid = {}, np.zeros(len(xyz)-1)
     for start, end, _, radius, part in _BODY:
         side, _, kind = part.partition("-")
         # Feet have checks of their own, and the thigh ends in the same knee as the shin.
         if kind == "foot" or start.endswith("Leg"):
             continue
-        i, j = names.index(start), names.index(end)
+        i, j = index[start], index[end]
         a, b = xyz[:, i], xyz[:, j]
         first = np.full(len(a), kind == "leg") | (a[:, 1] < b[:, 1])
         low = np.where(first[:, None], a, b)
         depth = floor+radius-low[:, 1]
         if kind == "hand":
             tips = [k for k, name in enumerate(names) if name.startswith(start) and name.endswith("End")]
-            depth = np.maximum(depth, floor-xyz[:, tips, 1].min(axis=1))
+            if tips:
+                depth = np.maximum(depth, floor-xyz[:, tips, 1].min(axis=1))
         key = (f"{side} " if kind else "", {"leg": "knee"}.get(kind, kind or part))
         under[key] = np.maximum(under.get(key, -1.), depth)
-        if not kind:
+        if not kind and not fixed:
             # The skin below the lower joint turns with its bone. This is how far it gets until the next frame.
             rows, bone = np.arange(len(a)-1), np.where(first, i, j)[:-1]
             under_joint = np.array([0., -radius, 0.])
@@ -591,16 +612,17 @@ def _floor(tracks, sk, ground):
     return under, slid
 
 
-def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3):
+def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3, offset=0, fixed=False):
     """Parts below the floor and a trunk that slides over it instead of rolling, worst first, and the frames to look at.
 
     It never fails a take. before are the tracks of a base clip, which answers for what it does itself.
+    With fixed=True measure only penetration of the supplied plane, without the 30 fps climb and slide checks.
     """
     import numpy as np
     ground, found = ground/scale, []
-    under, slid = _floor(tracks, sk, ground)
+    under, slid = _floor(tracks, sk, ground, fixed=fixed)
     if before is not None:
-        old, way = _floor(before, sk, ground)
+        old, way = _floor(before, sk, ground, fixed=fixed)
         for key, depth in under.items():
             n = min(len(depth), len(old[key]))
             depth[:n] = np.where(depth[:n] > old[key][:n]+.01, depth[:n], -1.)
@@ -611,14 +633,14 @@ def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3):
             peak = first+int(depth[first:last].argmax())
             advice = ("Raise the hand, or bend it back with negative wristDegrees so that the palm lies flat." if part == "hand" else
                       "Raise the pelvis, or bend the body so that this part lies on the floor.")
-            if last-first > 1:
-                found.append((-float(depth[peak]), peak, f"The {side}{part} is {depth[peak]*scale:.2f} m below the floor at frame {peak} "
-                              f"(frames {first} to {last-1}). {advice}"))
+            if last-first > 1 or depth[peak]*scale > .05:
+                found.append((-float(depth[peak]), peak+offset, f"The {side}{part} is {depth[peak]*scale:.2f} m below the floor at frame {peak+offset} "
+                              f"(frames {first+offset} to {last-1+offset}). {advice}"))
     for first, last in _runs(slid > .012):
         peak, way = first+int(slid[first:last].argmax()), float(slid[first:last].sum())
         if last-first > 2 and way > .08:
-            found.append((-way/2, peak, f"The body slides {way*scale:.2f} m over the floor between frames {first} and {last}, fastest at frame "
-                          f"{peak}. A body that rolls turns over the spot that touches. Let the pelvis travel as far as the turn carries it, "
+            found.append((-way/2, peak+offset, f"The body slides {way*scale:.2f} m over the floor between frames {first+offset} and {last+offset}, fastest at frame "
+                          f"{peak+offset}. A body that rolls turns over the spot that touches. Let the pelvis travel as far as the turn carries it, "
                           "unless it is meant to slide."))
     found = sorted(found)[:limit]
     return [text for *_, text in found], [peak for _, peak, _ in found]

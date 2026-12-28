@@ -369,10 +369,16 @@ def shape(node, at=""):
     return found
 
 
+# Advisory floor observations and coverage of the craft checks. Only these exact subtrees may be added.
+REVIEW_FIELDS = (".result.bodyFloor", ".rlink.analysis.bodyFloor", *(
+    f"{root}.craft.general.facts.{field}" for root in (".result", ".rlink.analysis")
+    for field in ("groundInferred", "groundMetres", "unavailableChecks")))
+
+
 def differences(old, new, added=()):
     """What an old field says in another way than before. Whole new fields of the receipt are fine if somebody wrote down why they are there."""
     was, now = shape(old), shape(new)
-    fine = tuple(f".rlink.{name}" for name in added)
+    fine = tuple(f".rlink.{name}" for name in added)+REVIEW_FIELDS
     is_new = lambda at: at.startswith(fine) and re.match(r"[.\[]|$", at[max(len(row) for row in fine if at.startswith(row)):])  # noqa: E731
     rows = [f"{at} is gone" for at in was if at not in now]
     rows += [f"{at} is new" for at in now if at not in was and not (fine and is_new(at))]

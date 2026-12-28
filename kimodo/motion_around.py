@@ -111,7 +111,7 @@ def things_around(origin, count):
                 moving={row["name"]: moving[row["name"]] for row in objects}, homes={row["name"]: np.asarray(row.get("origin", home_of(row)), float) for row in objects})
 
 
-def of_source(name, data, scene=None):
+def of_source(name, data, scene=None, *, ground=None):
     """The stage of any NPZ of the studio. A key-pose job and what was joined from some bring their scene, `scene` adds or replaces it."""
     from plugin import read
     tracks, sk = body_of(data)
@@ -131,10 +131,12 @@ def of_source(name, data, scene=None):
                 found = things_around(origin, n)
                 found.update(poses=args.get("poses", []), contacts=args.get("contacts", []), ground=args.get("groundMetres", 0.))
                 if origin.operation in motion_origin.OWN:
-                    poses, contacts, ground = joined(report, n)
-                    found.update(poses=poses, contacts=contacts, ground=args.get("groundMetres", ground))
+                    poses, contacts, joined_ground = joined(report, n)
+                    found.update(poses=poses, contacts=contacts, ground=args.get("groundMetres", joined_ground))
         except (OSError, ValueError, LookupError, TypeError, AttributeError):
             found = found if "moving" in found else {}              # The body is shown and judged without its scene too.
+    if ground is not None:
+        found["ground"] = ground
     if scene:
         import motion_keys_solve as solver
         size = scene.get("characterScale", found.get("size", 1.))
