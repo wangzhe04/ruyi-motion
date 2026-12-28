@@ -190,7 +190,7 @@
 
 ## 从主骨架读取诊断报告
 
-`motion_analyze` 是 CPU 工具，不加载生成模型，不修改输入文件。支持 Kimodo NPZ 中 3 到 3600 帧的源区间，默认 30 fps。给出实际 `sourceFps` 后按源速率计算。关节位置由根轨迹和局部旋转重新计算。脚部接触采用速度和高度估计，标签缺失与脚掌打滑需要结合画面确认。可选的 `loopMode` 检查首尾旋转、位移、接触和速度差。`travel` 允许水平位移，`inPlace` 将首尾水平位置偏差计入结果。可通过 `targets` 按源帧检查双腕和脚踝的世界位置，Y 向上，单位米。区间起点不影响报告里的绝对源帧号。
+`motion_analyze` 是 CPU 工具，不加载生成模型，不修改输入文件。支持 Kimodo NPZ 中 3 到 9600 帧的源区间，默认 30 fps。给出实际 `sourceFps` 后按源速率计算。关节位置由根轨迹和局部旋转重新计算。脚部接触采用速度和高度估计，标签缺失与脚掌打滑需要结合画面确认。可选的 `loopMode` 检查首尾旋转、位移、接触和速度差。`travel` 允许水平位移，`inPlace` 将首尾水平位置偏差计入结果。可通过 `targets` 按源帧检查双腕和脚踝的世界位置，Y 向上，单位米。区间起点不影响报告里的绝对源帧号。
 
 ```json
 {
@@ -1362,7 +1362,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - 多段拼接需单独设置 `"repairSeams":true` 才会尝试 `seam_root`。当水平加速度峰值高于 20 m/s² 且比两侧原片峰值高出 10% 以上时，在合成重叠段中平滑水平轨迹。边界、支撑帧、支撑速度、手脚目标及其衰减区间和所有垂直坐标保持不变。修正位移最多 20 厘米，且不超过接缝原本的最大单步位移。只保留能让局部加速度峰值降低超过 10% 且不增加最大单步位移的方案。场景锚点或道具位置敏感时请保留默认关闭。通过 `maxCorrectionMetres`、`peakFrame`、`changedRanges` 和 `seams` 检查实际变化。
 - 主件与 `edit.json` 的 `repair.stages` 记录每项 `accepted`、`skipped` 或 `rejected`，包括拒绝原因和候选测量值。原接触区间固定，逐步检查目标改善情况，并限制新出现的旋转、加速度、滑移和穿地峰值。改善不足或超过护栏时回退该步。`status=unchanged` 表示所有修正均未采用。
 - 每个接缝的 `feet` 说明脚怎样过渡。`method` 为 `fade` 时是普通过渡，与不做处理时逐位相同；为 `stepped` 时 `slidesBefore` 是普通过渡会出现的滑步，`alignedOn` 是以哪只脚或身体对齐，`shiftXZMetres` 是后一段沿 X、Z 的平移量，`left`、`right` 为 `stays`、`outgoing step`、`incoming step` 或 `added step`。`slides` 是成片里仍有的滑步，在所有后续修正之后重新测量，`inSource` 为 true 表示素材本身就有。检查项 `seam_sliding` 在没有滑步时为 `passed`，否则为 `inconclusive`，并在 `reason` 里写出哪只脚、哪几帧、多远和怎么改。有场景锚点时核对平移后的落点。脚站着没有抬起、却在几帧内滑到另一处站住，也算滑步。接缝处水平加速度高（超过 20 m/s² 且超过两侧原片的两倍）或有这样的滑步时，`warnings` 会写明位置并建议 `repairSeams`、`phaseSearchFrames` 或更长的 `blendFrames`。原地走的片段和会前进的片段拼在一起时也会警告。
-- `motion_audition` 和 `motion_analyze` 给出 `footSlideMetres`、`footSlideFrames`：脚踝和脚尖都低到站立高度却仍在移动的最长一段。它按高度判断，能看到按速度识别支撑时漏掉的快速拖脚。`null` 表示没有可参照的站立帧。试听排序时，每滑 1 厘米相当于扣 1 分，全片或任一阶段的 `intent` 写 `slide` 时不扣，只写 `biomechanics.activity` 不算。`motion_analyze` 不用设任何限值也会查瞬移：根骨快于每秒 9 米（30 fps 下一帧 0.3 米）时 `status` 为 `failed`，`issues` 里有 `rootLeapMetres` 和帧区间。`motion_compose`、`motion_loop`、`kimodo_generate` 和素材导入在 `warnings` 里提示同一问题。
+- `motion_audition` 和 `motion_analyze` 给出 `footSlideMetres`、`footSlideFrames`：脚踝和脚尖都低到站立高度却仍在移动的最长一段。它按高度判断，能看到按速度识别支撑时漏掉的快速拖脚。`null` 表示没有可参照的站立帧。试听排序时，每滑 1 厘米相当于扣 1 分，全片或任一阶段的 `intent` 写 `slide` 时不扣，只写 `biomechanics.activity` 不算。两者都自动检查根节点瞬移。根节点速度短时突增到每秒 9 米以上时，可能判为 `failed`，`issues` 里给出 `rootLeapMetres` 和帧区间。匀速超过每秒 9 米时会提示核对 `sourceFps`。`motion_compose`、`motion_loop`、`kimodo_generate` 和素材导入在 `warnings` 里提示这些问题。
 - `before`、`after` 分别为修复前后数据，`delivered` 包含最终量化和用户显式手脚目标覆盖后的实测结果。闭环时先满足闭环，再判断修正是否仍有效。`inPlace` 在还原 `removedTravelMetres` 的移动坐标下评估着地效果。主件 `metrics` 和另行执行的 `motion_analyze` 始终检查实际保存轨迹，按最终姿势和速度重新估计接触区间。两种接触统计不能直接相减。
 - 修复只会写入新作业。保留原动作及原始摘要，比较输出片段和实际目标角色后再采纳。
 
@@ -1372,7 +1372,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 
 - `seconds`：从第几秒到第几秒，按 `frames` 所数的那个文件算。本引擎做的动作是每秒 30 帧。交进来的文件（`motion_analyze`、`motion_audition`、`kimodo_review`）按请求里的 `sourceFps` 算，以作业报告写的为准。报告没写就不给 `seconds`。
 - `value` 和单位 `unit`：多少。不是「超出多少」的，表里写明是什么。
-- `limit`：`value` 超过的真正的上限。从句子读出的代号里，这一版只有 `flight_high` 有；来自报告的条目带报告里的上限。
+- `limit` 是 `value` 超过的上限。`flight_high` 和 `analysis_frame_limit` 的上限从句子里读出，来自报告的条目带报告里的上限。
 - `args.part`：身体部位；`args.other`：它碰到的另一个部位；`args.hand`：拿着物件的手。从句子读出的代号里，它们只用这些名字：`head`、`forehead`、`chin`、`back-of-head`、`neck`、`chest`、`breastbone`、`belly`、`back`、`upper-back`、`lower-back`、`spine`、`torso`、`pelvis`，以及前面加 `left-` 或 `right-` 的 `hand`、`fingers`、`wrist`、`forearm`、`elbow`、`upper-arm`、`arm`、`shoulder`、`chest`、`ribs`、`waist`、`hip`、`thigh`、`knee`、`shin`、`leg`、`ankle`、`foot`、`toes`、`cheek`、`jaw`。来自报告的条目用报告里的名字；`touch_missed`、`touch_note`、`bodies_overlap` 和以前一样前面带人名：`anna.left-hand`。
 - `args.object`：物件。`args.performer`：人；`args.partner`：另一个人。`args.take`：第几个版本。
 - `args.asked`、`needed`、`total`、`turned`、`tilted`、`steps`、`cm`、`way`：见各表。一条最多六个 `args`，其余的在句子里。
@@ -1519,6 +1519,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `flight_turn_uneven` | 腾空中转动的力前后不一（`value` 是最强与最弱差几倍，`turned` 是总共转的度数） | `value` (times), `turned` |
 | `flight_turn_short_way` | 空中转身按短路读 | – |
 | `teleport` | 根节点一帧瞬移 | `value` (m) |
+| `root_speed_high` | 根节点速度高，请核对位移和 `sourceFps` | `value` (m/s) |
+| `analysis_frame_limit` | 动作帧数超过分析上限 | `value` (frames), `limit` |
 
 **从句子读出：接缝、循环和片段**
 

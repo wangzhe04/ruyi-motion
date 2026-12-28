@@ -96,8 +96,9 @@ class MotionQuality(unittest.TestCase):
         self.assertEqual((row["metric"], row["frames"], row["action"]), ("rootLeapMetres", [119, 121], "review_root"))
         self.assertAlmostEqual(row["value"], 4.08)
         self.assertIn("4.08 m in one frame, in frames 19 to 20", leap_warning(p, 30, "")[0])
-        # The same speed at another frame rate is the same.
-        self.assertEqual(leaps(p[:20], 60)[0]["frames"], [0, 20])
+        # Twice the speed, still steady. Review the rate without failing the clip.
+        self.assertEqual(leaps(p[:20], 60), [])
+        self.assertIn("16.80 m/s", leap_warning(p[:20], 60, "")[0])
 
     def test_a_generated_teleport_is_in_the_result(self):
         r = np.tile(np.eye(3), (40, 77, 1, 1))

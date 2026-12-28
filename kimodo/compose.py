@@ -19,6 +19,7 @@ from engine import arrays, timed
 import motion_child
 import motion_credits
 import motion_origin
+from motion_quality import ANALYSIS_MAX_FRAMES
 from plugin import read, save, source
 
 FPS = 30
@@ -171,7 +172,17 @@ def fit_reference(clip):
 ROOT_DROPPED = "Multi-clip, loop, time map or root edit. UE travel will be derived from the edited pelvis."
 
 
-def load_clip(spec, *, retain_rate=False, native=None, saved_length=False):
+class AnalysisLengthError(ValueError):
+    """A full candidate exceeds the read-only frame budget."""
+
+    def __init__(self, frames, joints, rate):
+        self.frames, self.joints, self.rate = frames, joints, rate
+        self.metric = "framesMax"
+        super().__init__(f"{frames} frames exceed the analysis limit of {ANALYSIS_MAX_FRAMES}. Supply a shorter motion.")
+
+
+def load_clip(spec, *, retain_rate=False, native=None, saved_length=False, analysis=False):
+    retain_rate = retain_rate or analysis
     path = source(spec["source"], {".npz", ".json"})
     if path.suffix.lower() == ".json":
         clip = read(path)
@@ -191,8 +202,11 @@ def load_clip(spec, *, retain_rate=False, native=None, saved_length=False):
     start, end = spec.get("startFrame", 0), spec.get("endFrame", len(p))
     if not 1 <= rate <= 240:
         raise ValueError(f"{spec['source']}: sourceFps is a number from 1 to 240.")
-    if not 0 <= start < end <= len(p) or not 3 <= end-start <= MAX_FRAMES:
-        raise ValueError(f"{spec['source']} has {len(p)} frames. startFrame {start} and endFrame {end} do not choose 3 to {MAX_FRAMES} of them. "
+    maximum = ANALYSIS_MAX_FRAMES if analysis else MAX_FRAMES
+    if analysis and start == 0 and end == len(p) and end > maximum:
+        raise AnalysisLengthError(end, r.shape[1], rate)
+    if not 0 <= start < end <= len(p) or not 3 <= end-start <= maximum:
+        raise ValueError(f"{spec['source']} has {len(p)} frames. startFrame {start} and endFrame {end} do not choose 3 to {maximum} of them. "
                          f"Frames count from 0 and endFrame is not included, so the whole clip is 0 to {len(p)}.")
     r, p = r[start:end].astype(float), p[start:end].astype(float)
     bad_root = ~np.isfinite(p) | (abs(p) > 1e4)
@@ -393,44 +407,45 @@ def _keep_feet(outgoing, incoming, plain, w, s):
     def feet(a, b):
         return fk(a, b)[:, ids]
     x, y = feet(r[-n-edge:], p[-n-edge:]), feet(v[:n+edge], q[:n+edge])
-    def dragged(middle, after):
+    rests, low = stances(np.concatenate((x, y))), lowest(np.concatenate((x, y)))
+    if any(rest is None for rest in rests):
+        return plain, q, None
+
+    def dragged(middle, after, *, editing=False):
         path = np.concatenate((x[:edge], middle, after))
         found = []
         for side, name in enumerate(("left", "right")):
             rest = rests[side]
-            if rest is None:
+            rows = drags(path[:, side], rest, low, editing=editing)
+            if not rows:
                 continue
-            for a, b, way in drags(path[:, side], rest, low):
+            # Compare the join and both sources with the same measurement.
+            own = [(a-edge, b-edge) for a, b, _ in drags(x[:, side], rest, low, editing=editing)]
+            own += [(a, b) for a, b, _ in drags(y[:, side], rest, low, editing=editing)]
+            for a, b, way in rows:
                 a, b = a-edge, b-edge
                 if b > 0 and a < n-1:
-                    found.append(dict(foot=name, startFrame=a, endFrame=b, metres=round(way, 4)))
+                    source = any(c <= a+1 and d >= b-1 for c, d in own)
+                    found.append(dict(foot=name, startFrame=a, endFrame=b, metres=round(way, 4), inSource=source))
         return found
-    rests, low = stances(np.concatenate((x, y))), lowest(np.concatenate((x, y)))
-    before = dragged(feet(blended, root), y[n:])
-    # What a source clip does by itself is not a fault of the join.
-    own = [(name, a-edge, b-edge) for side, name in enumerate(("left", "right")) if rests[side] is not None
-           for a, b, _ in drags(x[:, side], rests[side], low)]
-    own += [(name, a, b) for side, name in enumerate(("left", "right")) if rests[side] is not None
-            for a, b, _ in drags(y[:, side], rests[side], low)]
-    def new(rows):
-        return [row for row in rows if not any(name == row["foot"] and a <= row["startFrame"]+1 and b >= row["endFrame"]-1
-                                               for name, a, b in own)]
-    def marked(rows):
-        fresh = new(rows)
-        return [dict(row, inSource=row not in fresh) for row in rows]
-    if any(rest is None for rest in rests):
-        return plain, q, None
-    if not new(before):
-        return plain, q, dict(method="fade", slides=marked(before))
+
+    def cost(middle, after):
+        return sum(row["metres"] for row in dragged(middle, after, editing=True) if not row["inSource"])
+
+    fade = feet(blended, root)
+    before = dragged(fade, y[n:])
+    initial = cost(fade, y[n:])
+    if not initial:
+        return plain, q, dict(method="fade", slides=before)
     found = feet_first(r[-n:], p[-n:], v[:n], q[:n], w, x[-n:], y[:n], s, rests, blended)
     if found:
         out, place, shift, details = found
-        after = dragged(feet(out, place), y[n:]+shift)
-        total = [sum(row["metres"] for row in new(rows)) for rows in (before, after)]
-        if total[1] < .5*total[0] and details["maxMissMetres"] < .03:
-            return (out, place), q+shift, dict(method="stepped", slides=marked(after),
-                                               slidesBefore=[dict(row) for row in new(before)], **details)
-    return plain, q, dict(method="fade", slides=marked(before))
+        step = feet(out, place)
+        if cost(step, y[n:]+shift) < .5*initial and details["maxMissMetres"] < .03:
+            prior = [{k: v for k, v in row.items() if k != "inSource"} for row in before if not row["inSource"]]
+            return (out, place), q+shift, dict(method="stepped", slides=dragged(step, y[n:]+shift),
+                                               slidesBefore=prior, **details)
+    return plain, q, dict(method="fade", slides=before)
 
 
 def derive(r, p, sk, ground, dtype):
