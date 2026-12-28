@@ -76,6 +76,16 @@ class RequestTests(unittest.TestCase):
             picture.wanted(dict(start=.5, seconds=.5, frames=[0]), scene)
         self.assertEqual(picture.wanted(dict(fps=60, frames=[39]), scene)[1][-1], 39)
 
+    def test_stills_alone_may_show_any_frame_of_the_scene(self):
+        """Nothing is filmed, so no film decides which frames there are."""
+        for count, frame in ((63, 62), (603, 592)):
+            scene = dict(frames=count, touches=[])
+            self.assertEqual(picture.wanted(dict(film=False, fps=24, frames=[frame]), scene)[2], [frame])
+            with self.assertRaisesRegex(ValueError, "Frame %d" % count):
+                picture.wanted(dict(film=False, frames=[count]), scene)
+        with self.assertRaises(ValueError):
+            picture.wanted(dict(film=False, start=0, seconds=1, frames=[62]), dict(frames=63, touches=[]))
+
     def refuse(self, text, args):
         with self.assertRaisesRegex(ValueError, text):
             checked(args)

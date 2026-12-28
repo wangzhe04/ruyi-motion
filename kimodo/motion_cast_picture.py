@@ -32,7 +32,9 @@ def wanted(args, scene):
     if not film:
         raise ValueError(f"start is in seconds and the scene has {count/30:.1f} of them.")
     if "frames" in args:
-        sheet = sheet_frames(args["frames"], film[0], film[-1], count)
+        # Stills alone, with no time asked for, come from the whole scene.
+        whole = args.get("film") is False and not {"start", "seconds"} & set(args)
+        sheet = sheet_frames(args["frames"], 0 if whole else film[0], count-1 if whole else film[-1], count)
     else:
         even = np.linspace(film[0], film[-1], min(12, len(film))).round().astype(int).tolist()
         # Moments that matter move the nearest of the even ones.
