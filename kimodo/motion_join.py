@@ -45,6 +45,33 @@ def stances(feet, fps=FPS):
     return [standing(feet[:, side], fps, floor) for side in (0, 1)]
 
 
+def slide_rests(feet, fps=FPS, ground=None):
+    """Use a standing opposite foot only for observation, never to plant a foot in an edit."""
+    own = stances(feet, fps)
+    rests = own.copy()
+    if rules.rule() >= 4:
+        for side in (0, 1):
+            if own[side] is not None:
+                continue
+            rest = own[1-side]
+            if rest is None and ground is not None:
+                # With neither foot standing, only a flat track close to the
+                # given floor distinguishes a glide from the low part of a stride.
+                height = feet[:, side, :, 1]
+                if (np.abs(height[:, 1]-ground).max() < .04 and height[:, 0].max() < ground+.10
+                        and (np.ptp(height, axis=0) < [.02, .015]).all()):
+                    rest = height.min(axis=0)
+            if rest is not None and (feet[:, side, :, 1] < rest+[.02, .015]).all(axis=1).any():
+                rests[side] = rest
+    return own, rests
+
+
+def excursion(foot):
+    """Furthest simultaneous displacement of ankle and toe from the start, including the last key."""
+    span = foot if rules.rule() >= 4 else foot[-1:]
+    return float(np.linalg.norm((span-foot[0])[..., [0, 2]], axis=-1).min(axis=1).max())
+
+
 def slides(foot, rest=None, fps=FPS):
     """Runs (first, last, metres) where a foot is down and travels, last frame included."""
     rest = standing(foot, fps) if rest is None else rest
@@ -55,7 +82,7 @@ def slides(foot, rest=None, fps=FPS):
     found = []
     for a, b in _runs(down & moving):
         a, b = max(0, a-1), min(len(foot)-1, b)
-        way = float(np.linalg.norm(foot[b, :, [0, 2]]-foot[a, :, [0, 2]], axis=0).min())
+        way = excursion(foot[a:b+1])
         if b-a >= .1*fps and way > SLIDE:
             found.append((int(a), int(b), way))
     return found
@@ -72,7 +99,7 @@ def drags(foot, rest, floor, fps=FPS):
     stands = [run for run in _runs(still) if run[1]-run[0] > 1]
     for (_, a), (b, _) in zip(stands, stands[1:]):
         a, height = a-1, foot[..., 1]
-        way = float(np.linalg.norm((foot[b]-foot[a])[:, [0, 2]], axis=1).min())
+        way = excursion(foot[a:b+1])
         lifted = height[a:b+1].max(axis=0) > np.maximum(height[a], height[b])+[.02, .015]
         if way > SKATE and not lifted.any() and not any(c < b and d > a for c, d, _ in found):
             found.append((int(a), int(b), way))
@@ -92,6 +119,8 @@ def on_the_spot(feet, root, fps=FPS):
     toes = feet[:, :, 1]
     side = toes[..., 1].argmin(axis=1)
     step = np.diff(toes[..., [0, 2]], axis=0)*fps
+    if rules.rule() >= 4 and (np.linalg.norm(step, axis=2).max(axis=0) < PACE).any():
+        return None  # A planted foot rules out a moving floor.
     same = side[1:] == side[:-1]
     if same.sum() < 3:
         return None
@@ -101,32 +130,60 @@ def on_the_spot(feet, root, fps=FPS):
     return pace if pace > .4 else None
 
 
-def worst(data, sk, fps, offset=0):
-    """footSlideMetres and its frames for a whole clip. None when no foot ever stands still."""
+def worst(data, sk, fps, offset=0, *, ground=None):
+    """The largest low-foot excursion, or None without a height reference."""
     from motion_quality import foot_indices
     feet = data["posed_joints"][:, foot_indices(sk)].reshape(-1, 2, 2, 3)
-    return worst_feet(feet, fps, offset)
+    return worst_feet(feet, fps, offset, ground=ground)
 
 
-def worst_feet(feet, fps, offset=0):
+def worst_feet(feet, fps, offset=0, *, ground=None):
     """Measure on the actual reloaded feet or on the master, in Y-up metres."""
-    rests = stances(feet, fps)
-    if all(rest is None for rest in rests):
-        return dict(footSlideMetres=None, footSlideFrames=None)
-    rows = [row for side in (0, 1) if rests[side] is not None for row in drags(feet[:, side], rests[side], lowest(feet), fps)]
-    if not rows:
-        return dict(footSlideMetres=0., footSlideFrames=None)
-    a, b, way = max(rows, key=lambda row: row[2])
-    return dict(footSlideMetres=round(way, 4), footSlideFrames=[a+offset, b+offset+1])
+    return slide_evidence(feet, fps, offset, ground)[0]
 
 
-def slide_summary(metrics):
+def slide_evidence(feet, fps, offset, ground, contact=None, limit=None):
+    """Keep low-foot travel separate from drift measured during classified support."""
+    own, rests = slide_rests(feet, fps, ground)
+    floor = lowest(feet)
+    unknown = all(rest is None for rest in rests)
+    peak, interval, gap, coverage = 0., None, None, []
+    for side, rest in enumerate(rests):
+        foot = feet[:, side]
+        labels = None if contact is None else contact[:, 2*side:2*side+2].any(axis=1)
+        if labels is not None:
+            baseline = "standing" if own[side] is not None else "no standing baseline"
+            coverage.append(f"{('left', 'right')[side]} {labels.mean():.0%} ({baseline})")
+        if rest is None:
+            continue
+        rows = drags(foot, rest, floor, fps)
+        if own[side] is None and not rows:
+            low = (foot[..., 1] < rest+[.02, .015]).all(axis=1)
+            for a, b in _runs(low & (_speed(foot, fps).min(axis=1) > PACE)):
+                if b-a >= .1*fps:
+                    unknown = True
+                    if limit is not None and excursion(foot[a:b]) > limit:
+                        gap = [int(a)+offset, int(b)+offset]
+        for a, b, way in rows:
+            span = [a+offset, b+offset+1]
+            if way > peak:
+                peak, interval = way, span
+            # Brief adjustments with some lift need only the usual slide note.
+            # A low run outside this foot's labels cannot clear a tighter drift limit.
+            if (limit is not None and way > limit and labels is not None and not labels[a:b+1].all()
+                    and (way > SKATE or np.ptp(foot[a:b+1, :, 1], axis=0).max() < .01)):
+                gap = span
+    distance = None if unknown and not peak else round(peak, 4)
+    return dict(footSlideMetres=distance, footSlideFrames=interval), gap, ", ".join(coverage)
+
+
+def slide_summary(metrics, coverage=""):
     """Separate low moving feet from drift during slow, classified contact."""
     distance = metrics["footSlideMetres"]
     interval = metrics["footSlideFrames"]
     support = metrics.get("contactEvidence", {})
     if distance is None:
-        status, note = "unknown", "No standing baseline. Cannot rule out sliding."
+        status, note = "unknown", "A standing baseline is missing. Cannot rule out sliding."
     elif distance > 0:
         status = "suspected"
         note = ("Report this low-foot movement even when contact drift is small. "
@@ -134,6 +191,8 @@ def slide_summary(metrics):
     else:
         status = "not_detected"
         note = "No qualifying low-foot slide detected. Check contact coverage before judging the whole clip."
+    if coverage and distance != 0:
+        note += f" Contact coverage by foot is {coverage}."
     return dict(status=status, metres=distance, framesExclusive=interval,
                 supportCoverage=support.get("coverage"), plantedDriftMetres=metrics.get("maxContactDriftMetres"),
                 note=note)

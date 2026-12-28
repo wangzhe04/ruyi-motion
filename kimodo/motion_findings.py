@@ -44,7 +44,9 @@ CHECKS = dict(
     craft_review=("review", "Nobody has watched the clip."), retarget_review=("review", "Nobody has compared the take with its source."),
     ue_asset_reload=("files", "Nobody has opened the asset in Unreal to check it."), preview_unavailable=("files", "The preview could not be made."),
     auxiliary_integrity=("files", "The files beside the motion were not checked."))
-UNITS = dict(Metres="m", Degrees="degrees", Fraction="fraction", PerSecond="1/s")
+METRIC_UNITS = dict(peakAngularSpeedDegrees="degrees/s", maxRootAcceleration="m/s²",
+                    speedMin="m/s", speedMax="m/s", startSpeedMin="m/s", endSpeedMax="m/s", maxLoopVelocityGap="m/s")
+UNITS = dict(Metres="m", Degrees="degrees", Fraction="fraction", MetresPerSecond="m/s", DegreesPerSecond="degrees/s", PerSecond="1/s")
 BOUNDS = dict(minDegrees="degrees", maxDegrees="degrees", maxSpeedDegreesPerSecond="degrees/s", maxChangeDegreesPerFrame="deg/frame")
 # Fields that only describe: names, numbers without a limit, places of files. The usual words of a fault are looked for in them all the same (sweep).
 PLAIN = frozenset("""cameIn credits accents activity angles artifacts asset assetSha256 alias ballistic base batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
@@ -172,7 +174,7 @@ def broken(value, expected):
 
 
 def unit_of(name, bound=None):
-    return BOUNDS.get(bound) or next((word for end, word in UNITS.items() if str(name).endswith(end)), None)
+    return BOUNDS.get(bound) or METRIC_UNITS.get(name) or next((word for end, word in UNITS.items() if str(name).endswith(end)), None)
 
 
 # Reading a report ---------------------------------------------------------------------------------------------------------------------------

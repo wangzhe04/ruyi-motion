@@ -19,6 +19,7 @@ from engine import arrays, timed
 import motion_child
 import motion_credits
 import motion_origin
+from motion_quality import ANALYSIS_MAX_FRAMES
 from plugin import read, save, source
 
 FPS = 30
@@ -171,7 +172,17 @@ def fit_reference(clip):
 ROOT_DROPPED = "Multi-clip, loop, time map or root edit. UE travel will be derived from the edited pelvis."
 
 
-def load_clip(spec, *, retain_rate=False, native=None, saved_length=False):
+class AnalysisLengthError(ValueError):
+    """A full candidate exceeds the read-only frame budget."""
+
+    def __init__(self, frames, joints, rate):
+        self.frames, self.joints, self.rate = frames, joints, rate
+        self.metric = "framesMax"
+        super().__init__(f"{frames} frames exceed the analysis limit of {ANALYSIS_MAX_FRAMES}. Supply a shorter motion.")
+
+
+def load_clip(spec, *, retain_rate=False, native=None, saved_length=False, analysis=False):
+    retain_rate = retain_rate or analysis
     path = source(spec["source"], {".npz", ".json"})
     if path.suffix.lower() == ".json":
         clip = read(path)
@@ -191,8 +202,11 @@ def load_clip(spec, *, retain_rate=False, native=None, saved_length=False):
     start, end = spec.get("startFrame", 0), spec.get("endFrame", len(p))
     if not 1 <= rate <= 240:
         raise ValueError(f"{spec['source']}: sourceFps is a number from 1 to 240.")
-    if not 0 <= start < end <= len(p) or not 3 <= end-start <= MAX_FRAMES:
-        raise ValueError(f"{spec['source']} has {len(p)} frames. startFrame {start} and endFrame {end} do not choose 3 to {MAX_FRAMES} of them. "
+    maximum = ANALYSIS_MAX_FRAMES if analysis else MAX_FRAMES
+    if analysis and start == 0 and end == len(p) and end > maximum:
+        raise AnalysisLengthError(end, r.shape[1], rate)
+    if not 0 <= start < end <= len(p) or not 3 <= end-start <= maximum:
+        raise ValueError(f"{spec['source']} has {len(p)} frames. startFrame {start} and endFrame {end} do not choose 3 to {maximum} of them. "
                          f"Frames count from 0 and endFrame is not included, so the whole clip is 0 to {len(p)}.")
     r, p = r[start:end].astype(float), p[start:end].astype(float)
     if not np.isfinite(r).all() or not np.isfinite(p).all() or np.max(abs(p)) > 1e4 or np.max(abs(r)) > 1.01:

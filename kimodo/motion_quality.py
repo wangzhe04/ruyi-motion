@@ -6,6 +6,7 @@ import motion_rules as rules
 
 
 # Kept import-light for JSON schema discovery and preflight in the stdio process.
+ANALYSIS_MAX_FRAMES = 9600
 LIMITS = dict(maxRootStepMetres=10, peakRotationDegrees=180, maxContactStepMetres=5,
               maxContactDriftMetres=20, maxContactPathMetres=1000, maxPenetrationMetres=10,
               maxRootAcceleration=10000, peakAngularSpeedDegrees=5400)
@@ -425,31 +426,50 @@ def motion_profile(data, sk, fps):
                 turnDegrees=turn)
 
 
-LEAP = 9.       # metres per second, .3 m in a frame at 30 fps. Hardly anybody runs as fast.
+LEAP = 9.       # m/s. Faster travel warrants review even if it is smooth.
 
 
-def leaps(p, fps, offset=0):
-    """Runs of frames in which the root moves faster than any person: a teleport, not a movement."""
+def leaps(p, fps, offset=0, *, warnings=None):
+    """Short velocity spikes. A fast run can also contain a jump."""
     import numpy as np
-    step = np.linalg.norm(np.diff(np.asarray(p, float), axis=0), axis=1)
-    edge = np.flatnonzero(np.diff(np.r_[False, step*fps > LEAP, False].astype(int)))
+    delta = np.diff(np.asarray(p, float), axis=0)
+    step = np.linalg.norm(delta, axis=1)
+    speed = step*fps
+    fast = speed > LEAP + 1e-4  # allow roundoff in float32 source positions
+    if not fast.any():
+        return []
+    # Split at abrupt changes in velocity, including reversals. A short interval
+    # must stand out from the velocities on both sides (one at a clip edge).
+    change = np.linalg.norm(np.diff(delta, axis=0), axis=1)*fps
+    edges = np.r_[0, np.flatnonzero(change > LEAP/2)+1, len(step)]
+    jumps = np.zeros(len(step), dtype=bool)
+    for a, b in zip(edges, edges[1:]):
+        if b-a <= 3 and b-a < len(step) and fast[a:b].all():
+            peak = speed[a:b].max()
+            if (not a or peak >= speed[a-1]) and (b == len(step) or peak >= speed[b]):
+                jumps[a:b] = True
+    if warnings is not None and (fast & ~jumps).any():
+        i = int(np.where(fast & ~jumps, speed, 0.).argmax())
+        warnings.append(f"Root speed reaches {speed[i]:.2f} m/s in frames {i+offset} to {i+offset+1}. Check travel and sourceFps.")
+    edge = np.flatnonzero(np.diff(np.r_[False, jumps, False]))
     return [dict(metric="rootLeapMetres", value=float(step[a:b].max()), limit=LEAP/fps, frames=[int(a)+offset, int(b)+1+offset],
                  action="review_root") for a, b in zip(edge[::2], edge[1::2])]
 
 
 def leap_warning(p, fps, cure):
     """What a job says about them: a list with one sentence, or an empty one."""
-    found = leaps(p, fps)
+    warnings = []
+    found = leaps(p, fps, warnings=warnings)
     if not found:
-        return []
+        return warnings
     worst = max(found, key=lambda row: row["value"])
     a, b = worst["frames"]
     more = f" There are {len(found)} such places." if len(found) > 1 else ""
     return [f"The character teleports: its root moves {worst['value']:.2f} m in one frame, in frames {a} to {b-1}. "
-            f"No person moves like that, so do not use this clip as it is.{more} {cure}"]
+            f"Review this jump before using the clip.{more} {cure}"]
 
 
-def assess(metrics, limits, targets):
+def assess(metrics, limits, targets, *, drift_gap=None):
     """Separate measurements from checks. A missing signal cannot count as a pass."""
     markers = {
         "maxRootStepMetres": ("peakPair", "review_root"),
@@ -464,8 +484,9 @@ def assess(metrics, limits, targets):
     issues = []
     for name, limit in limits.items():
         value = metrics.get(name)
-        if insufficient_contact(metrics, name) and (value is None or value <= limit):
-            issues.append(dict(metric=name, value=None, observedValue=value, limit=limit, frames=None,
+        gap = drift_gap if name == "maxContactDriftMetres" else None
+        if (gap or insufficient_contact(metrics, name)) and (value is None or value <= limit):
+            issues.append(dict(metric=name, value=None, observedValue=value, limit=limit, frames=gap,
                                action="missing_evidence" if value is None else "sparse_evidence"))
             continue
         if value is not None and value <= limit:
@@ -494,7 +515,7 @@ def analysis_input(args, progress):
     """Read one master and evaluate its source-rate FK exactly once."""
     from compose import load_clip, skeleton
     progress("reading original skeleton")
-    r, p, spec = load_clip(args, retain_rate=True)
+    r, p, spec = load_clip(args, analysis=True)
     sk = skeleton(r.shape[1])
     rate, ground = spec["sourceFps"], args.get("groundMetres")
     progress("evaluating contacts and constraints")
@@ -514,23 +535,33 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
     if standalone:
         from motion_footprint import measure
         metrics["footClearance"] = measure(data, sk, ground=ground, offset=offset, estimated=estimated)
-        from motion_join import slide_summary, worst
-        metrics.update(worst(data, sk, rate, offset))
+    limits = args.get("limits", {})
+    drift = limits.get("maxContactDriftMetres")
+    if args.get("intent") == "slide" or args.get("biomechanics", {}).get("activity") == "slide":
+        drift = None
+    gap = None
+    if standalone or drift is not None:
+        from motion_join import slide_summary, slide_evidence
+        feet, labels = contact_tracks(data, sk)
+        slides, gap, coverage = slide_evidence(feet.reshape(-1, 2, 2, 3), rate, offset, ground, labels, drift)
+        metrics.update(slides)
     for key, value in tuple(metrics.items()):
         if value is not None and key.endswith(("Pair", "Window")):
             metrics[key] = [i+offset for i in value]
         elif value is not None and key.endswith("Frame"):
             metrics[key] += offset
     targets = target_evidence(data, sk, args.get("targets", []), offset=offset)
-    limits = args.get("limits", {})
     report = dict(schema="ruyi.motion.analysis.v1", skeleton=sk.name, frames=len(p), fps=rate,
                   joints=len(sk.bone_order_names), sourceStart=offset, sourceEnd=offset+len(p),
-                  contactSource="fk_velocity_height", **(dict(footSlide=slide_summary(metrics)) if standalone else {}),
+                  contactSource="fk_velocity_height", **(dict(footSlide=slide_summary(metrics, coverage)) if standalone else {}),
                   metrics=metrics, targets=targets, limits=limits,
-                  profile=motion_profile(data, sk, rate), **assess(metrics, limits, targets))
-    if standalone and (found := leaps(p, rate, offset)):
-        # Nobody has to ask for this check.
-        report["issues"], report["status"] = found[:6]+report["issues"], "failed"
+                  profile=motion_profile(data, sk, rate), **assess(metrics, limits, targets, drift_gap=gap))
+    if "source" in args:
+        warnings = []
+        if found := leaps(p, rate, offset, warnings=warnings):
+            report["issues"], report["status"] = found[:6]+report["issues"], "failed"
+        if warnings:
+            report["warnings"] = warnings
     if "loopMode" in args:
         report["loop"] = cycle_evidence(data, sk, rate, args["loopMode"])
     craft = None

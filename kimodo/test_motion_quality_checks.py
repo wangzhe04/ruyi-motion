@@ -1,0 +1,171 @@
+"""Source-rate analysis and audition of synthetic, in-memory masters."""
+import io
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+import compose
+import motion_audition
+import motion_findings
+import motion_interaction
+import motion_join
+import motion_phases
+import motion_quality as quality
+from test_motion_join import SK, stand, still
+from test_motion_interaction import stage
+
+
+def clip(n=30, joints=77):
+    return np.tile(np.eye(3), (n, joints, 1, 1)), np.tile([0., .85, 0.], (n, 1))
+
+
+def analyze(r, p, fps=30, **args):
+    data = quality.pose_tracks(r, p, SK, fps)
+    return quality.analyze_tracks(data, SK, fps, dict(source="inbox/clip.npz", **args), 0)
+
+
+def audition(*clips, **args):
+    files = {}
+    for i, (r, p) in enumerate(clips):
+        data = io.BytesIO()
+        np.savez(data, local_rot_mats=r, root_positions=p)
+        files[f"{i}.npz"] = data.getvalue()
+    request = dict(motions=list(files), **args)
+
+    def read(path):
+        with np.load(io.BytesIO(files[path.name]), allow_pickle=False) as data:
+            return dict(data)
+
+    with patch("plugin.source", side_effect=lambda name, ext: Path(name)), \
+            patch("compose.source", side_effect=lambda name, ext: Path(name)), \
+            patch("compose.arrays", side_effect=read), \
+            patch("motion_hyperlink.sha256", return_value="0"*64), patch("plugin.save"):
+        report = motion_audition.audition(Path("."), request, lambda _: None)
+        if "phases" in args:
+            motion_phases.verify(request, report)
+        return report
+
+
+class QualityChecks(unittest.TestCase):
+    def test_jump_cannot_win_on_input_order(self):
+        r, p = clip()
+        p[15:, 2] += 3
+        result = audition((r, p), clip(), criteria=dict(framesMin=20))
+        self.assertEqual((result["recommendedIndex"], result["eligibleCount"]), (2, 1))
+        bad = result["candidates"][1]
+        self.assertEqual((bad["status"], bad["eligible"], bad["issueCount"]), ("failed", False, 1))
+        self.assertEqual(bad["issues"], analyze(r, p)["issues"])
+        self.assertEqual(bad["issues"][0]["frames"], [14, 16])
+
+    def test_sprint_and_fast_travel(self):
+        for fps in (30, 60):
+            r, p = clip(fps+1)
+            p[:, 2] = np.arange(fps+1)*9/fps
+            with self.subTest(fps=fps):
+                self.assertEqual(analyze(r, p, fps)["status"], "measured")
+                self.assertEqual(quality.leap_warning(p, fps, ""), [])
+                p[:, 2] *= 1.5
+                fast = analyze(r, p, fps)
+                self.assertEqual(fast["status"], "measured")
+                self.assertIn("m/s", fast["warnings"][0])
+                self.assertNotIn("teleport", quality.leap_warning(p, fps, "")[0])
+                result = audition((r, p), sourceFps=fps, criteria=dict(speedMax=12))
+                self.assertEqual(result["candidates"][0]["issues"][0]["metric"], "speedMax")
+                self.assertIsNone(result["recommendedIndex"])
+                self.assertEqual(analyze(r, p, fps, limits=dict(maxRootStepMetres=.1))["status"], "failed")
+                p[15:, 2] += 3
+                self.assertEqual(analyze(r, p, fps)["issues"][0]["frames"], [14, 16])
+
+    def test_planted_right_foot_cannot_clear_left_slide(self):
+        for z, metres in ((np.linspace(-.275, .275, 30), .55),
+                          (np.clip(np.linspace(-.42, .42, 30), -.275, .275), .55),
+                          (np.r_[np.linspace(-.15, .15, 16), np.linspace(.13, -.15, 15)], .30)):
+            places = still(len(z), (.1, 0), (-.1, 0))
+            places[:, 0, 1] = z
+            r, p = stand(places, root=[0, 0])
+            limits = dict(maxContactDriftMetres=.01)
+            with self.subTest(frames=len(z), start=z[0], next=z[1]):
+                result = analyze(r, p, limits=limits)
+                self.assertEqual(result["status"], "inconclusive")
+                self.assertEqual(result["footSlide"]["status"], "suspected")
+                self.assertAlmostEqual(result["footSlide"]["metres"], metres, places=3)
+                self.assertEqual(result["issues"][0]["frames"], result["footSlide"]["framesExclusive"])
+                self.assertEqual(result["metrics"]["maxContactDriftMetres"], 0.)
+                if z[0] != z[1]:
+                    self.assertIn("left 0% (no standing baseline)", result["footSlide"]["note"])
+                self.assertIsNone(audition((r, p), limits=limits)["recommendedIndex"])
+                self.assertEqual(audition((r, p), intent="slide", limits=limits)["eligibleCount"], 1)
+                what = stage(r, p)
+                rows = motion_interaction.feet(motion_interaction.Scene(what), motion_interaction.Request(what))
+                self.assertEqual([(row["kind"], row["part"]) for row in rows], [("foot_slide", "left-foot")])
+
+    def test_ground_requires_a_flat_track_and_a_lifted_foot_stays_clear(self):
+        feet = np.zeros((30, 2, 2, 3))
+        feet[..., 1] = [.07, .02]
+        feet[..., 2] = np.linspace(0., .55, 30)[:, None, None]
+        self.assertIsNone(motion_join.worst_feet(feet, 30)["footSlideMetres"])
+        self.assertEqual(motion_join.worst_feet(feet, 30, ground=0.)["footSlideMetres"], .55)
+        feet[..., 1] += .08*np.sin(np.linspace(0., np.pi, 30))[:, None, None]
+        self.assertIsNone(motion_join.worst_feet(feet, 30, ground=0.)["footSlideMetres"])
+        feet[:, 1] = feet[0, 1]
+        feet[:, 0, :, 1] += .1
+        self.assertEqual(motion_join.worst_feet(feet, 30, ground=0.)["footSlideMetres"], 0.)
+
+    def test_phase_drift_uses_the_moving_foot_and_absolute_frames(self):
+        places = still(30, (.1, 0), (-.1, 0))
+        places[:, 0, 1] = np.linspace(-.275, .275, 30)
+        take = stand(places, root=[0, 0])
+        phases = [dict(startFrame=i, endFrame=i+15, limits=dict(maxContactDriftMetres=.01)) for i in (0, 15)]
+        phases[0]["intent"] = "slide"
+        first, second = audition(take, phases=phases)["candidates"][0]["phases"]
+        self.assertEqual((first["status"], second["status"]), ("passed", "inconclusive"))
+        self.assertEqual(second["issues"][0]["frames"], [15, 30])
+
+    def test_excursion_between_stands_with_coincident_endpoints(self):
+        foot = np.zeros((15, 2, 3))
+        foot[4:11, :, 2] = np.array([.05, .1, .15, .2, .15, .1, .05])[:, None]
+        self.assertAlmostEqual(motion_join.slides(foot)[0][2], .2)
+        foot[:11, :, 1] = .018
+        self.assertAlmostEqual(motion_join.drags(foot, np.zeros(2), 0.)[0][2], .2)
+
+    def test_full_source_analysis_budget(self):
+        for n in (3601, 9600):
+            with self.subTest(n=n):
+                result = audition(clip(n, 22), criteria=dict(framesMin=n))
+                self.assertEqual(result["recommendedIndex"], 1)
+                self.assertEqual(result["candidates"][0]["frames"], n)
+        r, p = clip(3601, 22)
+        with patch("compose.source", return_value=Path("clip.npz")), \
+                patch("compose.arrays", return_value=dict(local_rot_mats=r, root_positions=p)):
+            with self.assertRaisesRegex(ValueError, "3600"):
+                compose.load_clip(dict(source="clip.npz"))
+
+    def test_over_budget_candidate_is_local(self):
+        phases = [dict(startFrame=i, endFrame=i+15, criteria=dict(framesMin=10)) for i in (0, 15)]
+        for checks in (dict(criteria=dict(framesMin=20)), dict(phases=phases)):
+            with self.subTest(checks=checks):
+                result = audition(clip(9601, 22), clip(), **checks)
+                self.assertEqual(result["recommendedIndex"], 2)
+                bad = result["candidates"][1]
+                self.assertEqual((bad["status"], bad["eligible"]), ("inconclusive", False))
+                self.assertEqual(bad["issues"][0]["limit"], 9600)
+
+    def test_angular_speed_is_a_rate(self):
+        r, p = clip()
+        r[10:, 5] = Rotation.from_euler("x", 12, degrees=True).as_matrix()
+        report = analyze(r, p, limits=dict(peakAngularSpeedDegrees=300))
+        row, = motion_findings.issues(report["issues"], motion_findings.Left())
+        self.assertEqual(row["unit"], "degrees/s")
+        self.assertIn("360 degrees/s", row["text"])
+        self.assertEqual(motion_findings.unit_of("peakRotationDegrees"), "degrees")
+        self.assertEqual(motion_findings.unit_of("maxRootAcceleration"), "m/s²")
+        for key in ("speedMin", "speedMax", "startSpeedMin", "endSpeedMax", "maxLoopVelocityGap",
+                    "averageSpeedMetresPerSecond", "rootVelocityGapMetresPerSecond"):
+            self.assertEqual(motion_findings.unit_of(key), "m/s")
+
+
+if __name__ == "__main__":
+    unittest.main()
