@@ -13,6 +13,7 @@
 - `motion_guide` 对不上名字时给出全部动作的分组清单，由调用方按意思挑，不再猜。时长提醒只跟点名的动作比。居家、地形、负重、社交、受击五页会按场景推荐。
 - 指南更正了互相矛盾的说法：转身先开哪只脚、开门用哪只手、上下高车。连着做时，一只脚空着也算收好。
 - 椅面高于 0.8 米的车也查先迈哪条腿。身材缩放后，人看的是自己的手，不再看高。脚跟着车走不算滑脚。
+- 在成片上改手的位置，够不到时骨盆会跟着去，再解一次。只有手到了位、别处没变差才留下，回答里会写明。自己写了骨盆或躯干的不动。
 - 复用同一段影片的镜头时，两份读数记录的 `read.start` 要一致。重读同一个人可写 `samePersonAs`。后续的 `whole` 按第一个人的身高算。距离只统计两人都有读数或标注的帧。距离不可信时，查看 `follow.json` 的 `look`。
 
 # Ruyi Motion Engine 2.4 · Unreleased
@@ -30,4 +31,5 @@
 - Without a matching name, `motion_guide` returns the grouped index of all actions instead of a guess. Timing advice compares only with an action chosen by name. Five more guide pages are recommended by scene.
 - The guide no longer contradicts itself on the first foot of a turn, the hand for a door and high vehicles. One foot may stay free when the next action follows at once.
 - Vehicles with a seat above 0.8 m are checked for the leading leg. A scaled body looks at its hand and not above it. A foot riding along with a thing does not count as sliding.
+- On an existing clip the pelvis comes along when a hand misses its place, and the take is solved once more. It is kept only if the hand gets there and nothing else gets worse, and the answer says so. A written pelvis or trunk stays.
 - When sharing a film camera, match `read.start` if both readings record it. Use `samePersonAs` for a new reading of the same person. Later `whole` values refer to the first person's height. Distances use frames with readings or marked points for both. Check `look` in `follow.json` for unreliable distances.
