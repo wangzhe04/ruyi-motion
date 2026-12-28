@@ -2983,20 +2983,114 @@ class Solver:
 
     def loose_arms(self):
         """Shoulders that rise and round, and arms that hang and swing. A hand with a place is put there afterwards."""
-        if not self.life.on:
+        gravity = motion_rules.rule() >= 6 and not self.based
+        if not self.life.on and not gravity:
             return
         rotation, origin = self.chest
         for side, spec in SIDES.items():
             clavicle, upper, lower, _ = spec["arm"]
-            up, ahead = np.radians(self.life.shoulders(side)).T*spec["sign"]
-            self.r[:, clavicle] = matrix(np.stack((0.*up, -ahead, up), axis=1)) @ self.r[:, clavicle]
-            turned, top = chain(rotation, origin, self.r, (clavicle, upper), self.rest)
-            swing, out = np.radians(self.life.hang(side, top, rotation)).T
-            # Forward about the axis to the left, outwards about the one ahead, both as the body stands.
-            turning = matrix(-swing[:, None]*self.life.left+(spec["sign"]*out)[:, None]*self.life.front)
-            self.r[:, upper] = inv(turned @ inv(self.r[:, upper])) @ turning @ turned
-            # The elbow gives a little when the arm swings forward.
-            self.r[:, lower] = self.r[:, lower] @ matrix((np.maximum(0., swing)*.5+np.radians(self.life.bend(side)))[:, None]*[0., -spec["sign"], 0.])
+            if self.life.on:
+                up, ahead = np.radians(self.life.shoulders(side)).T*spec["sign"]
+                self.r[:, clavicle] = matrix(np.stack((0.*up, -ahead, up), axis=1)) @ self.r[:, clavicle]
+                turned, top = chain(rotation, origin, self.r, (clavicle, upper), self.rest)
+                swing, out = np.radians(self.life.hang(side, top, rotation)).T
+                turning = matrix(-swing[:, None]*self.life.left+(spec["sign"]*out)[:, None]*self.life.front)
+                self.r[:, upper] = inv(turned @ inv(self.r[:, upper])) @ turning @ turned
+                self.r[:, lower] = self.r[:, lower] @ matrix((np.maximum(0., swing)*.5+np.radians(self.life.bend(side)))[:, None]*[0., -spec["sign"], 0.])
+            if gravity and (self.life.on or any(row.get(side+"Hand", {}).get("relax") for row in self.args["poses"])):
+                free = motion_alive.idle_arm(self.args, side, self.n)
+                if free.any():
+                    self.drop_arm(side, free)
+
+    def drop_arm(self, side, free):
+        """Hang from the moving shoulder in a level frame. Keep the old pose through an inversion or a written reach."""
+        spec, chest = SIDES[side], self.chest[0]
+        s, (_, upper, lower, hand) = spec["sign"], spec["arm"]
+        limb = self.arm(side)
+        # Judge the released poses alone. A roll with both hands placed must not
+        # change the arm swing of the upright walk before or after it.
+        tilt = np.degrees(np.arccos(np.clip(chest[:, 1, 1], -1., 1.)))
+        low = limb.origin[:, 1] < self.ground+.90
+        if not ((free == 1.) & ((tilt > 10.) | low | (self.life.seat > 0.))).any():
+            return
+        boxes = self.near_boxes(limb, slice(None))
+        swing, out = self.life.hang(side, limb.origin).T
+        elbow = 14.+self.life.bend(side)+.5*np.maximum(0., swing)
+        # Undo the turn of the chest relative to the heading, with a little delay. As the chest
+        # turns upside down the short way round changes sides, so let go before then.
+        level = vector(inv(chest) @ self.heading)
+        limits = motion_rules.JOINTS
+        angle = np.degrees(np.linalg.norm(level, axis=1))
+        level *= ease((limits["shoulderUp"]["limit"][1]-angle)/36.)[:, None]
+        level[:, 0] = np.minimum(level[:, 0], np.radians(limits["shoulderBack"]["easy"][1]))
+        level[:, 2] = s*np.maximum(s*level[:, 2], -np.radians(18.))
+        # In a fast flip start releasing the shoulder before reaching the inverted frames.
+        size = np.linalg.norm(level, axis=1)
+        level *= (-unhurried(-size, np.radians(10.))/np.maximum(size, 1e-9))[:, None]
+        level = motion_alive.soft(level, 4, self.life.loop)
+        if self.life.loop:
+            level[0] = .65*level[0]+.35*level[-2]
+        level[1:] = .65*level[1:]+.35*level[:-1]
+        upright = chest @ matrix(level)
+        # A relaxed hand curls in towards the knee. Measure its tips in the forearm frame once.
+        tips = []
+        first = hand+1
+        for j in spec["fingers"]:
+            if self.sk.bone_order_names[j].endswith("End"):
+                tips.append(chain(self.r[:, hand], self.rest[hand], self.r, range(first, j+1), self.rest)[1])
+                first = j+1
+        tips = np.stack(tips, axis=1)
+        leg = self.limb_leg(side, self.r, self.r[:, 0], self.p)
+
+        def pose(give):
+            top, mid = arm_pose(side, (9.+out+.32*give)[:, None], (3.+swing+.25*give)[:, None], (elbow+.8*give)[:, None], 18.)
+            top = upright @ top
+            # A combined tilt and twist can still take the upper arm behind or across
+            # the chest. Limit the actual direction in the same axes as the report.
+            way = apply(inv(chest) @ top, self.rest[lower])/limb.l1
+            for region, axis in (("shoulderBack", [0., 0., -1.]), ("shoulderAcross", [-s, 0., 0.]), ("shoulderUp", [0., 1., 0.])):
+                limit = np.radians(limits[region]["limit"][1])
+                cap = -np.cos(limit) if region == "shoulderUp" else np.sin(limit)
+                dot = way @ axis
+                over = dot > cap
+                if over.any():
+                    along = _unit(way[over]-dot[over, None]*axis, np.array([s, 0., 1.])/np.sqrt(2.) if region == "shoulderUp" else [0., -1., 0.])
+                    goal = np.array(axis)*cap+np.sqrt(1.-cap**2)*along
+                    top[over] = chest[over] @ _swing(way[over], goal) @ inv(chest[over]) @ top[over]
+                    way[over] = goal
+            return top, mid
+
+        def blocked(top, mid):
+            joint = limb.origin+apply(top, self.rest[lower])
+            wrist = joint+apply(top @ mid, self.rest[hand])
+            ends = joint[:, None]+apply((top @ mid)[:, None], tips)
+            tip = ends[:, 2]
+            knee = leg.origin+leg.a
+            inside = (np.minimum(joint[:, 1], wrist[:, 1]) < self.ground+.045) | (ends[:, :, 1].min(axis=1) < self.ground+.018)
+            for a, b in ((limb.origin, joint), (joint, wrist), (wrist, tip)):
+                inside |= motion_readback._apart(a, b, leg.origin, knee) < .119
+                inside |= motion_readback._apart(a, b, knee, leg.end) < .10
+            if boxes:
+                x = np.linspace(0., 1., 9)[:, None]
+                places = np.concatenate([ends, *(a[:, None]+(b-a)[:, None]*x for a, b in ((limb.origin, joint), (joint, wrist), (wrist, tip)))], axis=1)
+                inside |= self.room_beside(places, boxes, .05).min(axis=(0, 2)) < .05
+            return inside
+
+        # The elbow gives first. Bring it out and forward a little, starting before the wrist would hit.
+        give = np.zeros(self.n)
+        for _ in range(20):
+            low = blocked(*pose(give)) & (free > 0.)
+            if not low.any():
+                break
+            give[low] += 5.
+        if give.any():
+            spread = unhurried(give, 5.)
+            give = np.maximum(spread, motion_alive.soft(spread, 5, self.life.loop))
+        top, mid = pose(give)
+        for j, target in ((upper, inv(limb.parent) @ top), (lower, mid)):
+            active = free > 0.
+            start = self.r[active, j]
+            self.r[active, j] = start @ matrix(vector(inv(start) @ target[active])*free[active, None])
 
     def wrist_of(self, i, side, spec):
         """Degrees that this pose bends a wrist to the palm and to the thumb, on top of what the clip or a borrowed pose has there."""
