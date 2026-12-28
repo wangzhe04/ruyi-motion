@@ -805,13 +805,15 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `offsets` 让躯干、头或手臂晚到 1 至 4 帧。`layers.breath` 加呼吸，`layers.settle` 在动作停下处加少量余势。两者都不移动已经固定的手脚。
 - 手腕：`leftHand` 和 `rightHand` 里写 `wristDegrees`，正数把手往掌心弯（掌心朝下时手就垂下来），负数往手背翘（像“停”的手势）；`wristSideDegrees` 正数偏向拇指，负数偏向小指。手掌仍落在 `position`，由前臂让出位置。省略的角度沿用底片。新姿势默认伸直手腕。
 - 手指：`fingers` 写一个名字（`relaxed`、`open`、`grip`、`point`），或逐指写弯曲，如 `{"thumb":0.3,"index":0,"middle":1,"ring":1,"pinky":0.8,"spread":0.5}`。0 伸直，1 握紧（指根 80 度、中节 100 度、末节 50 度），最低 -0.3 向手背翘。一根手指也可写三个数，依次是指根、中节、末节，如勾手 `[0,1,1]`。没写的手指取 `shape` 的姿势，默认 `relaxed`。`spread` 从 0 到 1 张开手指，弯着的手指张得少。拇指 0 向外伸开，负数再往外，1 横压在拳头外面。握拳五指都写 1，捏东西 `thumb` 和 `index` 都写 0.6，两个指尖碰上。四个名字的结果与以前逐位相同，拇指仍保持放松，要拇指包住把手就写 `{"shape":"grip","thumb":0.8}`。
-- `base` 在已有动作上改。没有写到的帧和身体部位逐位保持原样，`blendFrames` 控制两侧过渡。离片段开头或结尾不足 `blendFrames` 帧时，修改会一直保持到那一端，不会在最后几帧弹回。片段后面还要接原动作时，给过渡留够帧数。
+- `base` 在已有动作上改。`blendFrames` 控制两侧的过渡帧数。哪一端不够过渡，修改就保持到那一端。修改和过渡范围以外的帧逐位保持原样。
 - **用 `base` 编辑底片**
   - `spine`、`head`、`wristDegrees` 和 `wristSideDegrees` 默认写最终角度（`base.degrees` 为 `written`）。底片已弯腰 40 度，写 `"spine":{"leanDegrees":50}` 就得到 50 度。侧弯和扭转沿用底片。
   - 要再弯几度，在 `base` 里写 `"degrees":"added"`。骨盆始终写最终角度，肩膀写增加的角度。
   - 手脚只写位置时，肘和膝沿用底片的转角。写 `"swivelDegrees":0` 可回到自然方向。脚尖保留相对骨盆的朝向，脚底默认放平。
   - 一次请求可以写完所有落脚。不同落脚点之间尽量沿用底片的迈步。找不到迈步，或姿势与底片相差超过 10 厘米高度或 60 度转角时，引擎会另画一步。重复写同一位置可以定住脚。两次站定之间要迈步，分两段写 `contacts`。
   - 手在两个目标之间要回到底片，可在中间加一帧 `"leftHand":{"relax":true}`。右手同理。
+  - 手或脚离目标超过 2 厘米时，引擎可以试着移动骨盆、弯曲双腿。要自己控制躯干，在该姿态写明骨盆或脊柱。用胸部或骨盆作坐标系的目标会跟着身体移动。
+  - `result.keys.along` 记录尝试调整的动作中偏差最大的一处，`others` 列出同一次求解中的其他时段。看 `kept`、`beforeMetres` 和 `afterMetres`。尝试失败就保留第一次求解的动作，原因见 `blockedBy`。
   - 够不着时看 `result.keys.warnings` 和 `reach[].atSeconds`。若有 `reach[].write` 或 `contacts[].write`，选一条建议修改，再求解并核对结果。
   - 脚绕小腿持续扭转超过 50 度时，提示会建议一个 `yawDegrees`。`ankle_wrung_in_clip` 表示底片已有的扭转，不会让这次编辑失败。
   - 已保存的作业沿用原来的角度设置。重新提交请求时按上述默认值处理。`motion_scene` 中同时写了 `source` 和 `poses` 时，用 `performers.<名字>.degrees` 设置角度含义。
@@ -1394,6 +1396,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | 代号 | 意思 | 数据 |
 |---|---|---|
 | `out_of_reach_note` | 够不着位置 | `value` (m), `part` |
+| `pelvis_followed` | 移动骨盆后偏差变小 | `value` (m), `part`, `after`, `before` |
+| `pelvis_held` | 尝试调整后保留骨盆原轨迹 | – |
 | `too_close_to_fold` | 位置太近，肘或膝弯不过去 | `value` (m), `part` |
 | `position_missed` | 手脚没到位置 | `value` (m), `part` |
 | `wrist_off` | 手腕角度和要求的不同（`value` 是实际角度，`asked` 是要求的角度） | `value` (degrees), `part`, `asked` |

@@ -48,6 +48,8 @@ def _rule(code, pattern, unit=None):
 RULES = [_rule(*row) for row in (
     # Reach, hands and feet
     ("out_of_reach_note", r"%p is %v m out of reach at frame #", "m"),
+    ("pelvis_followed", r"The pelvis moved %v m in frames # to #\. The %p miss fell from %n(before) to %n(after) m", "m"),
+    ("pelvis_held", r"The pelvis stayed on its track because "),
     ("too_close_to_fold", r"%p is too close to the \w+ by %v m: the \w+ cannot fold further", "m"),
     ("position_missed", r"%p at frame # misses its position by %v m", "m"),
     ("wrist_off", r"The %p is at \w+ %v at frame #, not at %n(asked)\.", "degrees"),

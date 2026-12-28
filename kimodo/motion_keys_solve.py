@@ -1242,6 +1242,8 @@ class Solver:
         if self.life.on:
             goal, self.p = self.life.pelvis(goal, self.p)
             edited[:] = True
+        if "pelvisShift" in self.args:
+            self.p += self.args["pelvisShift"]
         self.r[edited, 0] = body(*goal[edited].T)
         self.goal, self.yaw = goal, goal[:, 0]
         self.moved = edited | (np.abs(self.p-self.base_p).max(axis=1) > 1e-9)
