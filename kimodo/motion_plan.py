@@ -80,7 +80,7 @@ GUIDE_SCHEMA = dict(contract=dict(type="string", minLength=1, maxLength=64, desc
                                  "complete motion_keyframe request to adapt, or one of motion_scene where its `tool` says so. \"list\" names them all."),
                     actions=dict(type="array", minItems=1, maxItems=12, uniqueItems=True,
                                  items=dict(type="string", minLength=1, maxLength=600),
-                                 description="Action sentences or recipe ids. Returns editable key-pose recipes for the first 2, the most important first."),
+                                 description="Action sentences or recipe ids. Recipes and guide tips for the first 2. Ask by id for all poses."),
                     topics=dict(type="array", minItems=1, maxItems=len(TOPICS), uniqueItems=True,
                                 items=dict(type="string", enum=list(TOPICS)), description="Returns the first 3, the most important first. Omit to list all topics."))
 ACCEPT = dict(
@@ -621,15 +621,33 @@ def _pinned(args, poses):
 
 def _read(args, poses, method, gaps=()):
     """At most three guide topics, most specific first."""
+    from motion_recipes import kinds, sense_topics
     types, objects = args.get("types", ()), set(method["objects"])
-    wanted = ["vehicle"] if objects & _VEHICLE else []
+    props = [o for o in args["objects"] if isinstance(o, dict)] if isinstance(args.get("objects"), list) else []
+    names = [args.get("action", ""), *objects, *(p["name"] for p in poses), *(str(o.get("name", "")) for o in props)]
+    vehicle = bool(objects & _VEHICLE)
     if "kits" in args:
         import motion_kits
-        kinds = {motion_kits.PRESETS[row["preset"]]["kind"] for row in args["kits"] if isinstance(row, dict) and row.get("preset") in motion_kits.PRESETS}
-        wanted = ["vehicle"]*("vehicle" in kinds)+["kits"]
+        presets = {row["preset"] for row in args["kits"] if isinstance(row, dict) and row.get("preset") in motion_kits.PRESETS}
+        names.extend(presets)
+        vehicle |= any(motion_kits.PRESETS[key]["kind"] == "vehicle" for key in presets)
+    text = " ".join(names).replace("_", " ")
+    things = kinds(text)
+    wanted = ["vehicle"] if vehicle or "vehicle" in things else []
+    if "kits" in args:
+        wanted.append("kits")
     wanted += ["music"] if "tempo" in args or _MUSIC.search(args.get("action", "")) else []
     wanted += ["speech"] if "speech" in args or _VOICE.search(args.get("action", "")) else []
     wanted += [t for t in ("burst", "multi") if t in types or t == "burst" and any(g["kind"] == "stiff_jump" for g in gaps)]
+    if any("hit" in p for p in poses):
+        wanted.append("impact-sense")
+    if any(o.get("held") for o in props):
+        wanted.append("load-sense")
+    if any(g["kind"] == "height_jump" for g in gaps):
+        wanted.append("terrain-sense")
+    if "multi" in types:
+        wanted.append("social-sense")
+    wanted += sense_topics(text, things)
     if method["use"] != "text":
         wanted.append("keyframing")
     if objects:
@@ -647,12 +665,19 @@ def guide(args):
             return dict(schema="ruyi.motion.guide.v1", readOnly=True, examples=examples())
         return dict(schema="ruyi.motion.guide.v1", readOnly=True, example=example(args["example"]))
     if "actions" in args:
-        from motion_recipes import find, index
-        found = {text: find(text, 2, near=True) for text in args["actions"][:2]}
-        result = dict(schema="ruyi.motion.guide.v1", readOnly=True, recipes=list(
-            {r["id"]: r for rows in found.values() for r in rows}.values()),
-            use="Starting points for one adult. If another line in `available` fits better, ask again with its id. "
-                "Change places, sides, timing and poses to fit this scene and character, then call motion_plan.")
+        from motion_recipes import advice, find, index, named_examples
+        found = {text: find(text, 2, near=True, brief=True) for text in args["actions"][:2]}
+        rows = [r for matches in found.values() for r in matches]
+        # An explicit id still gets its poses when another action points to it.
+        selected = {row["id"]: row for row in rows}
+        selected.update((row["id"], row) for row in rows if "poses" in row)
+        result = dict(schema="ruyi.motion.guide.v1", readOnly=True, recipes=list(selected.values()),
+            use="Ask motion_guide with actions=[id] for all poses or example=name for a complete request. "
+                "Adapt places, sides, timing and poses, then call motion_plan.")
+        missing = [text for text, rows in found.items() if not rows]
+        result["advice"] = advice(missing or [args["actions"][0]], 2 if selected else 4)
+        if names := named_examples(found, result["recipes"]):
+            result["examples"] = names
         if any(rows != [r for r in rows if r["id"] == text] or not rows for text, rows in found.items()):
             result["available"] = index()
         if args["actions"][2:]:
