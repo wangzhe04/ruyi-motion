@@ -33,7 +33,7 @@
     },
     {
       "id": "loop-on-score",
-      "do": "查看 result.keys.interaction.worst，按 fix 调整姿态。重解后核对同一部位和帧段的 value 与 expected，再看 counts.error、scoreV2 和 scoresV2 对应分类。score 和 scores 只用于对照旧评分。另查 passed。其他 NPZ 用 motion_analyze 加 interaction: {}，要全部条目写 {\"all\": true}。",
+      "do": "查看 result.keys.interaction.worst。tried 有 from、to、unit 时可按 fix 改，tried 为 false 时没有验证通过的改法。重解后核对同一部位和帧段的 value 与 expected，再看 counts.error、scoreV2 和 scoresV2 对应分类。score 和 scores 只用于对照旧评分。另查 passed。其他 NPZ 用 motion_analyze 加 interaction: {}，要全部条目写 {\"all\": true}。",
       "avoid": "不要只凭总分判断修改是否有效，也不要为了分数改掉有意的停顿或对称。",
       "check": "没有 error，worst 里只剩解释得清的提示，再用 views 看一遍才算完。"
     },

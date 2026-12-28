@@ -60,7 +60,12 @@ class Rows(unittest.TestCase):
         for row in rows:
             with self.subTest(row):
                 self.assertLessEqual({"code", "status", "text"}, set(row))
-                self.assertLessEqual(set(row), {"code", "group", "status", "level", "text", "of", "source", "frames", "seconds", "at", "value", "limit", "before", "unit", "args", "fix"})
+                self.assertLessEqual(set(row), {"code", "group", "status", "level", "text", "of", "source", "frames", "seconds", "at", "value", "limit", "before", "unit", "args", "fix", "tried"})
+                if "tried" in row:
+                    self.assertIn("fix", row)
+                    if row["tried"] is not False:
+                        self.assertEqual(set(row["tried"]), {"from", "to", "unit"})
+                        self.assertLessEqual(3*row["tried"]["to"], 2*row["tried"]["from"])
                 self.assertRegex(row["code"], NAME)
                 self.assertRegex(row["group"], NAME)
                 self.assertTrue(NAME.fullmatch(row["code"]) and NAME.fullmatch(row["group"]))

@@ -129,7 +129,7 @@ def number(value):
     return value if type(value) is float and math.isfinite(value) or type(value) is int and abs(value) < MOST else None
 
 
-def row(name, group, status, text, *, fix=None, frames=None, frame=None, value=None, limit=None, before=None, unit=None, part=None, take=None, rules=None, object=None, person=None, args=None):
+def row(name, group, status, text, *, fix=None, tried=None, frames=None, frame=None, value=None, limit=None, before=None, unit=None, part=None, take=None, rules=None, object=None, person=None, args=None):
     """What does not fit into one sentence goes on in `fix`, if the report has none."""
     text, rest = cut(" ".join(str(text).split()))
     fix = cut(" ".join(str(fix or rest).split()))[0]
@@ -137,7 +137,7 @@ def row(name, group, status, text, *, fix=None, frames=None, frame=None, value=N
         frames = None
     value, frame = number(value), frame if type(frame) is int and 0 <= frame < MOST-1 else None
     more = dict(frames=frames and list(frames), frame=frame, value=value, limit=None if value is None else number(limit), before=None if value is None else number(before),
-                unit=unit if value is not None and isinstance(unit, str) and 0 < len(unit) <= 12 else None, part=part and str(part), take=take, rules=rules, fix=fix or None, object=object and str(object), person=person, args=args)
+                unit=unit if value is not None and isinstance(unit, str) and 0 < len(unit) <= 12 else None, part=part and str(part), take=take, rules=rules, fix=fix or None, tried=tried, object=object and str(object), person=person, args=args)
     return dict(code=code(name), group=code(group), status=status, text=text, **{key: value for key, value in more.items() if value is not None})
 
 
@@ -454,12 +454,12 @@ def interaction(report, left, who=None, part="interaction", overlaps=None, edite
         text = best.get("text") or (f"The {where} {'are' if where.endswith(('fingers', 'toes')) else 'is'} {hole['depthMetres']*100:.0f} cm inside {hole['obstacle']} at frame "
                                     f"{hole['peakFrame']} (frames {hole['startFrame']} to {hole['endFrame']-1}).")
         return [row("clipping", "clearance", "failed", text, frames=span(hole["startFrame"], hole["endFrame"]), frame=hole["peakFrame"], value=hole["depthMetres"],
-                    limit=broken(best.get("value"), best.get("expected")), unit="m", part=hole["part"], fix=best.get("fix"), object=hole.get("obstacle"), **who)]
+                    limit=broken(best.get("value"), best.get("expected")), unit="m", part=hole["part"], fix=best.get("fix"), tried=best.get("tried"), object=hole.get("obstacle"), **who)]
 
     def finding(one):
         group = one.get("category", "clearance" if one.get("kind") == "clipping" else "flow")
         item = row(one.get("kind") or group+"_more", group, GRADE[one["severity"]], one["text"], frames=one.get("frames"), frame=one.get("frame"), value=one.get("value"),
-                   limit=broken(one.get("value"), one.get("expected")), unit=one.get("unit"), part=one.get("part"), fix=one.get("fix"), **who)
+                   limit=broken(one.get("value"), one.get("expected")), unit=one.get("unit"), part=one.get("part"), fix=one.get("fix"), tried=one.get("tried"), **who)
         if "eventFrames" in one:
             item["eventFrames"] = one["eventFrames"]
         return [item]
@@ -932,6 +932,11 @@ class Clock:
                 args.pop(key, None)
         # The time in the file that the frames count in. Nobody can know it where the answer does not say how fast that file runs.
         seconds = dict(seconds=[round(frames[0]/fps, 3), round((frames[1] if type(count) is not int else max(frames[0]+1, min(frames[1], count)))/fps, 3)]) if frames and fps else {}
+        if "fix" in one and ("tried" in one or re.search(r"\d", one["fix"])):
+            tried = one.get("tried")
+            shown["tried"] = tried if (isinstance(tried, dict) and set(tried) == {"from", "to", "unit"} and number(tried["from"]) is not None
+                                       and number(tried["to"]) is not None and 0 <= 3*tried["to"] <= 2*tried["from"]
+                                       and isinstance(tried["unit"], str) and 0 < len(tried["unit"]) <= 12) else False
         return dict(code=one["code"], group=one["group"], status=STATUS[one["status"]], **(dict(level=one["status"]) if one["status"] in LEVELS else {}), text=text, **shown, **seconds,
                     **{key: one[key] for key in ("value", "limit", "before", "unit", "fix") if key in one}, **({"args": args} if args else {}))
 

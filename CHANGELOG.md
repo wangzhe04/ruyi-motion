@@ -1,5 +1,6 @@
 # 如意动作引擎 2.4 · 未发布
 
+- 关键姿态会在副本上试解可直接填写的修改。`tried` 给出改善前后的读数，`false` 表示没有验证通过的改法。
 - 直接调用 MCP 或命令行时，提交和查询任务可用 `wait` 等待最多 50 秒。收到 `running` 后用原 ID 查询。
 - 用 `motion_guide` 的 `kit` 查询预设或类别的点位、用途、坐标方向和默认尺寸。
 - 如意工作台以外的客户端默认收到精简工具清单，用 `--full` 或 `RUYI_MOTION_TOOLS=full` 切换到详细清单。
@@ -18,6 +19,7 @@
 
 # Ruyi Motion Engine 2.4 · Unreleased
 
+- Key poses can be solved again on a copy to test suggested changes. `tried` shows the improvement or `false` when no change was verified.
 - Direct MCP and CLI calls can wait up to 50 seconds on submission or status checks. If the job is still running, poll with the same ID.
 - Ask `motion_guide` with `kit` for a preset or kind's named places, uses, axes and default measurements.
 - Clients outside the Ruyi workbench get the short tool list by default. Use `--full` or `RUYI_MOTION_TOOLS=full` for details.

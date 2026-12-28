@@ -4,6 +4,7 @@ import inspect
 import json
 import math
 import re
+from time import monotonic
 
 import motion_alive
 import motion_carry
@@ -597,18 +598,24 @@ def fewer(rows, args, tracks, sk):
     return [dict(row, frames=motion_pins.spread(row["frames"], fast, touched)) for row in rows]
 
 
-def walked(args, base, frames):
+def walked(args, base, frames, *, loaded=None):
     """The request in reference size with its footsteps, the notes on them, and the poses it takes from clips."""
     import motion_keys_solve as solver
     args = fit(args)
     own, gestures = motion_speech.aside(args["poses"])
     args = dict(args, poses=own) if gestures else args
-    sourced = solver.read_poses(args)
+
+    def sources(request):
+        if loaded is None:
+            return solver.read_poses(request)
+        return {i: loaded[row["frame"]] for i, row in enumerate(request["poses"]) if "source" in row.get("pose", {})}
+
+    sourced = sources(args)
     stepped, notes = motion_steps.expand(args, lambda: solver.scene(args, base, frames, sourced))
     while "pivot" in stepped:
         # Walking and turning apart from each other. Every turn is only split once, so this comes to an end.
         args = motion_steps.pivoted(args, stepped["pivot"])
-        sourced = solver.read_poses(args)
+        sourced = sources(args)
         stepped, notes = motion_steps.expand(args, lambda: solver.scene(args, base, frames, sourced))
     stepped = motion_speech.among(stepped, gestures)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
@@ -670,6 +677,7 @@ def keyframe(job, args, progress):
         raise ValueError(f"poses frame {args['poses'][-1]['frame']} lies outside the {frames} frames that base.startFrame and base.endFrame cut out. "
                          f"Frame 0 is frame {cut} of the source. To edit a detail and keep the whole clip, leave startFrame and endFrame out of base.")
     validate(args, frames)
+    original, started = args, monotonic()
     stepped, notes, sourced = walked(args, base, frames)
     sk, ground = skeleton(77), stepped.get("groundMetres", 0.)
     progress("solving bodies, hands and contacts")
@@ -696,7 +704,12 @@ def keyframe(job, args, progress):
     if args.get("draft"):
         keys = drafted(args, solver.replay(values, sk), sk)
     else:
-        keys = assess(args, stepped, notes, values, sk, base, sourced, detours)
+        details = []
+        keys = assess(args, stepped, notes, values, sk, base, sourced, detours, details)
+        if motion_rules.rule() >= 6 and details:
+            import motion_fixes
+            loaded = {stepped["poses"][i]["frame"]: pose for i, pose in sourced.items()}
+            motion_fixes.check(original, keys, details, base, frames, sk, monotonic()-started, loaded=loaded, calm=beside)
         keys["pins"], keys["segments"] = pins(job.name, args, frames)
         keys["fewerPins"] = fewer(keys["pins"], args, solver.replay(values, sk), sk)
         if leans:
@@ -1078,7 +1091,7 @@ def drafted(args, tracks, sk):
                 body=motion_readback.describe(real(args, tracks), sk, [row["frame"] for row in rows], ground=args.get("groundMetres", 0.), supports=[row.get("support") for row in rows]))
 
 
-def assess(asked, args, notes, data, sk, base, sourced, detours):
+def assess(asked, args, notes, data, sk, base, sourced, detours, details=None):
     """The whole report, from the request and the delivered file alone. verify builds it again and compares."""
     import motion_keys_solve as solver
     from motion_edit import placement
@@ -1096,14 +1109,14 @@ def assess(asked, args, notes, data, sk, base, sourced, detours):
     read_back(keys, asked, args, notes, tracks, sk, base)
     if spot := placement(data["root_positions"], args.get("characterScale", 1.)):
         keys["placement"] = spot
-    keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys), motion_rules.rule()
+    keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys, details), motion_rules.rule()
     if trace["detours"]:
         # Here an arm swings over directly, because the straight way of its hand would whirl it around.
         keys["detours"] = trace["detours"]
     return keys
 
 
-def interaction(args, tracks, sk, base, keys):
+def interaction(args, tracks, sk, base, keys, details=None):
     """How the take reads to an animator: scores, and the worst three things with what to write. It never fails a take."""
     import motion_interaction
     from motion_around import Stage, foreign, of_request
@@ -1114,7 +1127,7 @@ def interaction(args, tracks, sk, base, keys):
     if base is not None:
         old = solver.replay(dict(local_rot_mats=base[0], root_positions=base[1]), sk)
         before = Stage(old, sk, size=args.get("characterScale", 1.), ground=args.get("groundMetres", 0.))
-    return motion_interaction.report(of_request(args, tracks, sk, keys.get("parts")), overlaps=keys.get("clearance"), before=before)
+    return motion_interaction.report(of_request(args, tracks, sk, keys.get("parts")), overlaps=keys.get("clearance"), before=before, details=details)
 
 
 def sized(function, args):
@@ -1471,7 +1484,11 @@ def _verified(data, args, result):
                  "Pelvis movement does not match the delivered motion")
     leans = known_leans(args, stated, solver.replay(data, sk), sk)
     args, stepped = leaning(args, leans), leaning(stepped, leans)
-    keys = assess(args, stepped, notes, data, sk, base, sourced, stated.get("detours", []))
+    details = []
+    keys = assess(args, stepped, notes, data, sk, base, sourced, stated.get("detours", []), details)
+    if motion_rules.rule() >= 6 and "interaction" in stated:
+        import motion_fixes
+        motion_fixes.verify(args, stated["interaction"], details)
     if leans:
         keys["leans"] = leans
     if "eased" in stated:
