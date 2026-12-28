@@ -321,6 +321,17 @@ class Interaction(unittest.TestCase):
         p = (p-hips) @ tip.T+hips
         self.told(stage(r, p, obstacles=box), "off_balance", "weight hangs")
 
+    def test_balance_severity_uses_the_full_run(self):
+        r, p = standing()
+        tip = Rotation.from_euler("x", 32, degrees=True).as_matrix()
+        hips = pose_tracks(r, p, SK, 30)["posed_joints"][:, NAMES.index("LeftFoot")].mean(axis=0)*[0, 1, 1]
+        r[:, 0] = tip @ r[:, 0]
+        what = stage(r, (p-hips) @ tip.T+hips+[0., .105, 0.], obstacles=[dict(name="far", boxMin=[3, 0, 3], boxMax=[4, 1, 4])])
+        for end in (60, 13, 12):
+            report = judge.report(what, every=True, window=(0, end))
+            balance, = [row for row in report["findings"] if row["kind"] == "off_balance"]
+            self.assertEqual((balance["frames"], balance["severity"], report["scoresV2"]["support"]), ([0, end], "error", 65))
+
     # ------------------------------------------------ joints and flow
 
     def test_opposing_bends_do_not_hide_a_folded_neck(self):
@@ -371,6 +382,16 @@ class Interaction(unittest.TestCase):
         report = judge.report(stage(r, p), before=before, every=True)
         nod, = [row for row in report["findings"] if row["kind"] == "joint_neckNod"]
         self.assertEqual(nod["newFrames"], [[13, 15]])
+
+    def test_extended_bend_keeps_the_peak_but_targets_the_added_frames(self):
+        r, p = standing(30, "stand")
+        r[10:15, 5] = Rotation.from_euler("x", 120., degrees=True).as_matrix()
+        before = stage(r.copy(), p)
+        r[15:28, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        report = judge.report(stage(r, p), before=before, every=True)
+        nod, = [row for row in report["findings"] if row["kind"] == "joint_neckNod"]
+        self.assertEqual((nod["frame"], nod["value"], nod["newFrames"]), (10, 120., [[15, 28]]))
+        self.assertIn("frame 15", nod["fix"])
 
     def test_a_local_bend_inside_a_gap_in_a_nod_is_reported(self):
         r, p = standing(30, "stand")
@@ -431,6 +452,30 @@ class Interaction(unittest.TestCase):
         self.assertEqual((clean["score"], clean["scoreV2"], sum(clean["counts"].values()), clean["findings"]), (100, 100, 0, []))
         self.assertEqual(read(0, 60), whole)
 
+    def test_a_later_warning_does_not_hide_a_selected_strain(self):
+        r, p = standing(75, "stand")
+        r[:, 5] = Rotation.from_euler("x", 55., degrees=True).as_matrix()
+        r[70:, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        what = stage(r, p)
+        for end, severity, score in ((75, "error", 65), (71, "error", 65), (60, "note", 95)):
+            report = judge.report(what, every=True, window=(10, end))
+            rows = [row["severity"] for row in report["findings"] if row["kind"] == "joint_neckNod"]
+            self.assertEqual((rows, report["scoresV2"]["joints"]), ([severity], score))
+
+    def test_a_window_in_the_gap_between_folded_arm_poses(self):
+        r, p = standing(60, "stand")
+        arm, elbow = NAMES.index("LeftArm"), NAMES.index("LeftForeArm")
+        r[:, arm] = Rotation.from_euler("x", 40., degrees=True).as_matrix() @ r[:, arm]
+        r[:, elbow] = Rotation.from_euler("y", -60., degrees=True).as_matrix()
+        r[25:31, elbow] = np.eye(3)
+        what = stage(r, p)
+        for end, frames in ((34, [31]), (30, [])):
+            with self.subTest(end=end):
+                report = judge.report(what, every=True, window=(26, end))
+                self.assertEqual([row["frame"] for row in report["findings"] if row["kind"] == "arm_behind"], frames)
+                if not frames:
+                    self.assertEqual(report["scoresV2"]["flow"], 100)
+
     def test_window_keeps_one_frame_of_sustained_self_clipping(self):
         r, p = standing(30, "stand")
         r[10:20, NAMES.index("LeftLeg")] = Rotation.from_euler("z", -15., degrees=True).as_matrix()
@@ -485,6 +530,7 @@ class Interaction(unittest.TestCase):
         self.assertEqual(len(slides), 2)
         for row in slides:
             self.assertEqual(row["frames"], [6, 10])
+            self.assertEqual(row["eventFrames"], [5, 25])
             self.assertIn(row["frame"], range(6, 10))
             self.assertIn("full event", row["text"])
 

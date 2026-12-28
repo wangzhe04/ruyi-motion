@@ -90,6 +90,28 @@ def drags(foot, rest, floor, fps=FPS, *, for_join=False):
     return sorted(found)
 
 
+def supported_drags(ground, rest, floor, things, fps=FPS):
+    """Return support-relative drags and whether the foot ever stood on a support or the ground."""
+    rows, stood = [], rest is not None
+    for on, track in things:
+        if (base := standing(track[on], fps)) is not None:
+            stood = True
+            rows += [(a, b, way, track, base) for a, b, way in drags(track, base, np.percentile(track[on][:, 1, 1], 2), fps) if on[a:b+1].all()]
+    told = [row[:2] for row in rows]
+    for a, b, way in drags(ground, rest, floor, fps) if rest is not None else ():
+        own = [_own_way(on, track, a, b) for on, track in things if on[a:b+1].mean() > .8]
+        if not own or min(own) > SLIDE and not any(c <= b and a <= d for c, d in told):
+            rows.append((a, b, min([way, *own]), ground, rest))
+    return rows, stood
+
+
+def _own_way(on, track, a, b):
+    """Extrapolate relative travel over the short gap at either end of a contact."""
+    there = a+np.flatnonzero(on[a:b+1])
+    way = np.linalg.norm((track[there[-1]]-track[there[0]])[:, [0, 2]], axis=1).min()
+    return float(way*(b-a)/max(1, there[-1]-there[0]))
+
+
 def lowest(feet):
     """floor for drags(). feet: frames x (left, right) x (ankle, toe) x 3."""
     return np.percentile(feet[:, :, 1, 1].min(axis=1), 2)
@@ -112,23 +134,27 @@ def on_the_spot(feet, root, fps=FPS):
     return pace if pace > .4 else None
 
 
-def worst(data, sk, fps, offset=0):
+def worst(data, sk, fps, offset=0, *, supports=None, with_part=False):
     """footSlideMetres and its frames for a whole clip. None when no foot ever stands still."""
     from motion_quality import foot_indices
     feet = data["posed_joints"][:, foot_indices(sk)].reshape(-1, 2, 2, 3)
-    return worst_feet(feet, fps, offset)
+    return worst_feet(feet, fps, offset, supports=supports, with_part=with_part)
 
 
-def worst_feet(feet, fps, offset=0):
+def worst_feet(feet, fps, offset=0, *, supports=None, with_part=False):
     """Measure on the actual reloaded feet or on the master, in Y-up metres."""
-    rests = stances(feet, fps)
-    if all(rest is None for rest in rests):
-        return dict(footSlideMetres=None, footSlideFrames=None)
-    rows = [row for side in (0, 1) if rests[side] is not None for row in drags(feet[:, side], rests[side], lowest(feet), fps)]
+    rests, floor = stances(feet, fps), lowest(feet)
+    rows, known = [], False
+    selection = slice(offset, offset+len(feet))
+    for k, side in enumerate(("left", "right")):
+        things = [(on[selection], track[selection]) for on, track in (supports or {}).get(side, ())]
+        events, stood = supported_drags(feet[:, k], rests[k], floor, things, fps)
+        known |= stood
+        rows.extend((a, b, way, side) for a, b, way, _, _ in events)
     if not rows:
-        return dict(footSlideMetres=0., footSlideFrames=None)
-    a, b, way = max(rows, key=lambda row: row[2])
-    return dict(footSlideMetres=round(way, 4), footSlideFrames=[a+offset, b+offset+1])
+        return dict(footSlideMetres=0. if known else None, footSlideFrames=None)
+    a, b, way, side = max(rows, key=lambda row: row[2])
+    return dict(footSlideMetres=round(way, 4), footSlideFrames=[a+offset, b+offset+1], **(dict(footSlidePart=side+"-foot") if with_part else {}))
 
 
 def slide_summary(metrics):
@@ -145,7 +171,7 @@ def slide_summary(metrics):
     else:
         status = "not_detected"
         note = "No qualifying low-foot slide detected. Check contact coverage before judging the whole clip."
-    return dict(status=status, metres=distance, framesExclusive=interval,
+    return dict(status=status, metres=distance, framesExclusive=interval, **(dict(part=metrics["footSlidePart"]) if "footSlidePart" in metrics else {}),
                 supportCoverage=support.get("coverage"), plantedDriftMetres=metrics.get("maxContactDriftMetres"),
                 note=note)
 

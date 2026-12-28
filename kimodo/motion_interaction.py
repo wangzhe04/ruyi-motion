@@ -85,6 +85,7 @@ class Scene:
         import motion_readback
         from motion_clearance import Limbs
         self.stage, self.n = stage, stage.n
+        self.foot_supports = {}
         small = dict(stage.tracks, posed_joints=stage.xyz/stage.size, root_positions=stage.root/stage.size)
         self.craft = motion_craft.prepare(small, stage.sk, FPS, ground=stage.ground/stage.size) if stage.local is not None else None
         self.small = small
@@ -1101,15 +1102,16 @@ def support(scene, request, window=None):
     slow, limits = norm(smooth)/stage.size < .35, FINDINGS["off_balance"]
     mask = (away > limits.warning) & slow
     for a, b in runs(mask, limits.frames, 2):
+        duration = b-a
         if window:
             a, b = max(a, window[0]), min(b, window[1])
             if a >= b or not mask[a:b].any():
                 continue
-        f = a+int(away[a:b].argmax())
+        f = a+int(np.where(mask[a:b], away[a:b], -1.).argmax())
         nearest = np.mean(spots[f], axis=0)-ground[f]
         move = nearest/max(np.linalg.norm(nearest), 1e-9)*(away[f]-.02)*stage.size
         known = stage.obstacles or stage.args
-        found.append(find("off_balance", "note" if not known else "error" if away[f] > limits.error and b-a > limits.errorFrames else "warning", (a, b), f,
+        found.append(find("off_balance", "note" if not known else "error" if away[f] > limits.error and duration > limits.errorFrames else "warning", (a, b), f,
                           f"The weight hangs {away[f]*100:.0f} cm outside everything that carries the body in frames {a} to {b-1}, and it neither falls nor steps.",
                           f"Shift the pelvis {step_in_words([move[0], 0., move[1]])} {request.where(f)}, set a foot under it, or let a hand hold on.", value=away[f],
                           part="torso", at=stage.joint("Hips")[f], weight=1+4*away[f], wide=2., mask=mask))
@@ -1128,16 +1130,8 @@ def feet(scene, request):
     rests, floor = join.stances(small), join.lowest(small)
     for k, side in enumerate(("left", "right")):
         # On everything that moves as that thing sees it, on every platform, and on the ground: on a cart or a lift a foot goes along, and only its own way counts.
-        things, rows = _under(scene, side), []
-        for on, track in things:
-            if (rest := join.standing(track[on])) is not None:
-                rows += [(a, b, way, track, rest) for a, b, way in join.drags(track, rest, np.percentile(track[on][:, 1, 1], 2)) if on[a:b+1].all()]
-        told = [row[:2] for row in rows]
-        ground = small[:, k]
-        for a, b, way in join.drags(ground, rests[k], floor) if rests[k] is not None else ():
-            own = [_own_way(on, track, a, b) for on, track in things if on[a:b+1].mean() > .8]
-            if not own or min(own) > join.SLIDE and not any(c <= b and a <= d for c, d in told):
-                rows.append((a, b, min([way, *own]), ground, rests[k]))
+        scene.foot_supports[side] = _under(scene, side)
+        rows, _ = join.supported_drags(small[:, k], rests[k], floor, scene.foot_supports[side])
         for a, b, way, track, rest in rows:
             slid, way, f, key = (a, b) in [row[:2] for row in join.slides(track, rest)], way*stage.size, (a+b)//2, side+"Foot"
             # The foot of somebody who sits carries nothing. People shift it a centimetre or two over the floor, and drag it for a short way.
@@ -1162,13 +1156,6 @@ def feet(scene, request):
             found.append(find(kind, severity, (a, b+1), f, text, fix, value=way,
                               part=side+"-foot", at=stage.joint(side.capitalize()+"ToeBase")[f], weight=1+6*way, wide=1.4))
     return found
-
-
-def _own_way(on, track, a, b):
-    """Metres that a foot travels from frame a to b on a thing it is on most of that time, as the thing sees it. Nearly nothing when it goes along."""
-    there = a+np.flatnonzero(on[a:b+1])
-    way = np.linalg.norm((track[there[-1]]-track[there[0]])[:, [0, 2]], axis=1).min()
-    return float(way*(b-a)/max(1, there[-1]-there[0]))
 
 
 def _under(scene, side):
@@ -1339,15 +1326,18 @@ def joints(scene, request, tracks=None, *, window=None):
         easy, limit = JOINTS[key]["easy"], JOINTS[key]["limit"]
         beyond = np.maximum(limit[0]-track, track-limit[1])
         strained = np.maximum(easy[0]-track, track-easy[1])
+        warnings = []
         for mask, over, severity, least in ((beyond > BEYOND.warning.beyond, beyond, "warning", BEYOND.warning.frames), (strained > 0, strained, "note", BEYOND.note.frames)):
             for a, b in runs(mask, least, 2):
-                if severity == "note" and (beyond[a:b] > BEYOND.warning.beyond).sum() >= BEYOND.warning.frames:
-                    continue
                 duration = b-a
                 if window:
                     a, b = max(a, window[0]), min(b, window[1])
                     if a >= b or not mask[a:b].any():
                         continue
+                if severity == "warning":
+                    warnings.append((a, b))
+                elif any(lo < b and a < hi for lo, hi in warnings):
+                    continue
                 f = a+int(over[a:b].argmax())
                 local = key == "neckBend"
                 name = side if local else f"{side} {_NAMES[key]}".strip()
@@ -1359,12 +1349,13 @@ def joints(scene, request, tracks=None, *, window=None):
                 if local:
                     text = f"{name} bends {track[f]:.0f} degrees relative to its parent at frame {f} (frames {a} to {b-1}). The reference limit is {limit[1]} degrees."
                 pointed = key == "ankle" and track[f] < 0 and motion_rules.rule() >= 4
-                fix = _FIXES["anklePointed" if pointed else key].format(side=side, where=request.where(f), closer="farther from" if track[f] > 90 else "nearer to")
+                advice = _FIXES["anklePointed" if pointed else key].format(side=side, where="{where}", closer="farther from" if track[f] > 90 else "nearer to")
                 joint = side.capitalize()+_AT[key] if key in _AT else "Head" if key.startswith("neck") else "Spine2"
                 spot = stage.joint(side if local else joint)[f]
-                found.append(find("joint_"+key, grade, (a, b), f, text, fix, value=track[f], expected=list(limit if severity == "warning" else easy),
+                found.append(find("joint_"+key, grade, (a, b), f, text, advice.format(where=request.where(f)), value=track[f], expected=list(limit if severity == "warning" else easy),
                                   part=f"{side}-{_NAMES[key]}" if side and not local else name, at=spot, weight=1+over[f]/25+(b-a)/120, wide=.9,
                                   across=_plane(stage, key, side, f), mask=mask))
+                found[-1]["_"]["advice"] = advice
     return found
 
 
@@ -1623,7 +1614,8 @@ def _folded(scene, request):
                 continue                                       # It balances a throw or a blow, or it is on its way to something behind the body.
             if masks[other][a:b].mean() > .5 or np.median(ahead[side][a:b]) > .04:
                 continue                                       # Both hands behind the back are meant, and a hand kept ready in front of the hip looks like it.
-            f = a+int(np.argmin(np.einsum("nji,nj->ni", chest[a:b], stage.joint(side.capitalize()+"ForeArm")[a:b]-stage.joint("Chest")[a:b])[:, 2]))
+            back = np.einsum("nji,nj->ni", chest[a:b], stage.joint(side.capitalize()+"ForeArm")[a:b]-stage.joint("Chest")[a:b])[:, 2]
+            f = a+int(np.where(masks[side][a:b], back, np.inf).argmin())
             found.append(find("arm_behind", "warning", (a, b), f, f"The {side} arm has nothing to do and stays bent behind the trunk for {(b-a)/FPS:.1f} s (frames {a} to {b-1}), like a hand on the hip.",
                               f"Let it hang: {_hangs(side+'-arm', stage)}", value=(b-a)/FPS, part=side+"-arm",
                               at=stage.joint(side.capitalize()+"ForeArm")[f], weight=.9+(b-a)/90, wide=1.6, mask=masks[side]))
@@ -1745,10 +1737,23 @@ def lenient(stage, rows, window=None):
     return sorted([row for row in rows if not row["part"].endswith("hand")]+hands, key=lambda row: -row["depthMetres"])
 
 
+def _window_frame(row, window):
+    """Keep the peak if visible, otherwise use the first active frame in the selection."""
+    a, b = row["frames"]
+    lo, hi = max(a, window[0]), min(b, window[1])
+    if lo >= hi:
+        return None
+    mask = row["_"].get("mask")
+    f = row["frame"]
+    if lo <= f < hi and (mask is None or mask[f-a]):
+        return f
+    return lo if mask is None else next((i for i in range(lo, hi) if mask[i-a]), None)
+
+
 def settled(found, old, window=None):
     """Worst first and told once, without what the clip did before it was edited: that is not the fault of the edit."""
     if window:
-        found = [row for row in found if row["frames"][0] < window[1] and window[0] < row["frames"][1]]
+        found = [row for row in found if _window_frame(row, window) is not None]
     if old:
         found = [changed for row in found if (changed := _changed(row, old)) is not None]
     # Only a combined movement that survives the edit comparison can account for a local bend.
@@ -1794,6 +1799,8 @@ def _changed(row, old):
     if added.any():
         fresh = [[a+lo, a+hi] for lo, hi in runs(added)]
         extra = ", ".join(f"{lo} to {hi-1}" for lo, hi in fresh[:3])
+        if "advice" in row["_"] and not added[row["frame"]-a]:
+            row = dict(row, fix=row["_"]["advice"].format(where=f"at frame {fresh[0][0]}"))
         return dict(row, newFrames=fresh, text=row["text"]+f" The edit also affects frames {extra}.")
     return row
 
@@ -1865,7 +1872,9 @@ def public(row, short=False, window=None):
         if (a, b) != (lo, hi):
             at = row["frame"]
             text = f"Frames {lo} to {hi-1} overlap the full event (frames {a} to {b-1}, reference frame {at}). " + row["text"]
-            row = dict(row, frames=[lo, hi], frame=at if lo <= at < hi else lo, text=text)
+            row = dict(row, frames=[lo, hi], frame=_window_frame(row, window), text=text)
+            if row["kind"] in ("foot_slide", "foot_skate"):
+                row["eventFrames"] = [a, b]
     if short:
         return dict(category=row["category"], severity=row["severity"], frame=row["frame"], text=row["text"])
     return {k: v for k, v in row.items() if k != "_"}
@@ -1883,12 +1892,14 @@ def worst(found, count=TOP):
     return rows
 
 
-def report(stage, *, overlaps=None, before=None, every=False, category=None, window=None):
+def report(stage, *, overlaps=None, before=None, every=False, category=None, window=None, supports=None):
     """The short answer: scores, the three worst with what to write, the next few in one line each.
 
     score keeps the meaning that it had up to 2.1.0, so that old and new takes compare. scoreV2 also counts what the rules in force added since then:
     a hand that sinks into a surface, feet that slide, bones that spin. Everything else in the report goes by the same rules as scoreV2."""
     scene, found, then = judge(stage, overlaps=overlaps, before=before, window=window)
+    if supports is not None and stage.moving:
+        supports.update(scene.foot_supports)
     points, total = scores(scene, then)
     top = worst(found)
     rest = [row for row in found if row not in top]
@@ -1907,7 +1918,7 @@ def report(stage, *, overlaps=None, before=None, every=False, category=None, win
     return result
 
 
-def of_file(name, data, args):
+def of_file(name, data, args, *, supports=None):
     """The report for motion_analyze: any take of the studio with the scene it brings along, or with the one of the request."""
     from motion_around import of_source
     wish = args["interaction"]
@@ -1915,7 +1926,7 @@ def of_file(name, data, args):
         raise ValueError("interaction reads takes with 30 frames per second. Resample this one with motion_compose first")
     stage = of_source(name, data, wish.get("scene"), ground=args.get("groundMetres"))
     a, b = args.get("startFrame", 0), args.get("endFrame", stage.n)
-    result = report(stage, every=wish.get("all", False), category=wish.get("category"), window=(a, b) if a or b < stage.n else None)
+    result = report(stage, every=wish.get("all", False), category=wish.get("category"), window=(a, b) if a or b < stage.n else None, supports=supports)
     result["scene"] = dict(solids=len([row for row in stage.obstacles if not row.get("ghost")]), objects=[row["name"] for row in stage.objects], poses=len(stage.poses),
                            contacts=len(stage.contacts))
     if stage.partners:

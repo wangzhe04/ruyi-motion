@@ -516,7 +516,13 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
         from motion_footprint import measure
         metrics["footClearance"] = measure(data, sk, ground=ground, offset=offset, estimated=estimated)
         from motion_join import slide_summary, worst
-        metrics.update(worst(data, sk, rate, offset))
+        supports = {}
+        if "interaction" in args:
+            from engine import arrays
+            from motion_interaction import of_file
+            from plugin import source
+            interaction = of_file(args["source"], arrays(source(args["source"], {".npz"})), args, supports=supports)
+        metrics.update(worst(data, sk, rate, offset, supports=supports, with_part=True))
     for key, value in tuple(metrics.items()):
         if value is not None and key.endswith(("Pair", "Window")):
             metrics[key] = [i+offset for i in value]
@@ -577,10 +583,7 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
         # Written after every hard status is known, and read by none of them.
         report["craft"] = motion_craft.finish(craft, report["status"])
     if "interaction" in args and standalone:
-        from engine import arrays
-        from motion_interaction import of_file
-        from plugin import source
-        report["interaction"] = of_file(args["source"], arrays(source(args["source"], {".npz"})), args)
+        report["interaction"] = interaction
     if probe is not None:
         report["measurements"] = probe(data, sk, rate)
     return report

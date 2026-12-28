@@ -454,8 +454,11 @@ def interaction(report, left, who=None, part="interaction", overlaps=None, edite
 
     def finding(one):
         group = one.get("category", "clearance" if one.get("kind") == "clipping" else "flow")
-        return [row(one.get("kind") or group+"_more", group, GRADE[one["severity"]], one["text"], frames=one.get("frames"), frame=one.get("frame"), value=one.get("value"),
-                    limit=broken(one.get("value"), one.get("expected")), unit=one.get("unit"), part=one.get("part"), fix=one.get("fix"), **who)]
+        item = row(one.get("kind") or group+"_more", group, GRADE[one["severity"]], one["text"], frames=one.get("frames"), frame=one.get("frame"), value=one.get("value"),
+                   limit=broken(one.get("value"), one.get("expected")), unit=one.get("unit"), part=one.get("part"), fix=one.get("fix"), **who)
+        if "eventFrames" in one:
+            item["eventFrames"] = one["eventFrames"]
+        return [item]
     found = each(overlaps, part.rsplit(".", 1)[0]+".clearance", left, overlap)
     found += each([one for k, one in enumerate(listed) if k not in used], part, left, finding)
     found += score(report, number, who)
@@ -779,12 +782,20 @@ def foot_slide(one, left, found):
     if one["status"] != "suspected" or number(one.get("metres")) is None:
         left.out("footSlide")
         return []
-    # Interaction and the summary round independently to three and four places.
-    if any(item["code"] == "foot_slide" and item.get("part") and item.get("frames") == one["framesExclusive"]
-           and item.get("unit") == "m" and abs(item["value"]-one["metres"]) <= .00055 for item in found):
-        return []
+    # A clipped interaction keeps the full travel. Otherwise only the rounding differs.
+    for item in found:
+        if item["code"] not in ("foot_slide", "foot_skate") or not item.get("part") or item.get("unit") != "m":
+            continue
+        if item["part"] != one.get("part", item["part"]) or item.get("frames") != one["framesExclusive"]:
+            continue
+        if abs(item["value"]-one["metres"]) <= .00055:
+            return []
+        if one.get("part") and (event := item.get("eventFrames")):
+            a, b = item["frames"]
+            if event[0] <= a < b <= event[1] and event != [a, b]:
+                return []
     return [row("foot_slide", "feet", "warning", f"A low foot moved {short(one['metres'])} m. Sliding is suspected.",
-                value=one["metres"], unit="m", frames=one["framesExclusive"], fix=one["note"])]
+                value=one["metres"], unit="m", frames=one["framesExclusive"], part=one.get("part"), fix=one["note"])]
 
 
 def everything(status, left):
