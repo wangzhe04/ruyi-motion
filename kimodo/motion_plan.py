@@ -43,7 +43,7 @@ _VOICE = re.compile(r"speech|speak|\btalk|present(s|er|ing)?\b|lecture|narrat|sa
 _AUTHORED = ("pose", "spine", "head", "shoulders", "leftHand", "rightHand", "leftFoot", "rightFoot")
 _PASSED = ("hit",)                            # Of any shape: motion_keyframe checks them.
 SCHEMA = dict(
-    action=dict(type="string", minLength=1, maxLength=600, description="Timing compares only an exact recipe or example id, title or alias. For the index give motion_guide an action sentence."),
+    action=dict(type="string", minLength=1, maxLength=600, description="The action in one sentence. For timing, give an exact recipe or example id, title or alias. See motion_guide for the index."),
     frames=dict(type="integer", minimum=2, maximum=motion_timeline.MAX_FRAMES, description="Total length at 30 fps."),
     **{k: dict(description="Belongs to motion_keyframe and is not checked here, so one request serves both.") for k in _REQUEST},
     types=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
