@@ -24,7 +24,7 @@ DESCRIPTIONS = {
         "Key poses for props, places and steps. Edit with base. "
         f"{PLAN_FIRST} Metres, degrees, 30 fps, Y up. Start at the origin "
         "facing +Z without base, +X is their left, their right is negative x. * is required. Lift a cup "
-        "{\"objects\":[{\"name\":\"cup\",\"origin\":[-0.2,1,0.45],\"held\":[{\"joint\":\"right-hand\",\"startFrame\":30,\"endFrame\":61}]}],\"poses\":[{\"frame\":0},"
+        "{\"objects\":[{\"name\":\"cup\",\"origin\":[-0.2,1,0.45],\"points\":[0,0.08,0],\"held\":[{\"joint\":\"right-hand\",\"startFrame\":30,\"endFrame\":61}]}],\"poses\":[{\"frame\":0},"
         "{\"frame\":30,\"rightHand\":{\"position\":[-0.2,1,0.45],\"thumb\":[0,1,0]}},{\"frame\":60,\"rightHand\":{\"position\":[-0.2,1.3,0.35]}}]}. "
         "More: motion_guide {\"contract\":\"motion_keyframe\",\"fields\":[\"poses.leftHand\"]}.",
     "kimodo_generate":

@@ -21,7 +21,7 @@ NOT_SAID = dict(
     motion_glb="writes the notes of the file, which are no warnings", motion_take="writes the notes of view.json", motion_view="writes the notes of view.json", motion_craft="its notes have a kind",
     motion_interaction="its findings have a kind", motion_follow="its places have a kind", motion_follow_room="its camera warnings become look rows with a kind",
     motion_biomechanics="its rows have a metric", motion_fit="says what a kit does instead, a row of its own", motion_fit_solve="hands on the warnings of its takes", motion_hyperlink="hands on what motion_keys says",
-    motion_audition="prefixes warnings from compose and motion_quality with the candidate number", motion_follow_solve="reads the notes of the request")
+    motion_audition="prefixes warnings from compose and motion_quality with the candidate number", motion_follow_solve="reads the notes of the request", motion_fixes="compares the warnings of a trial with those of the take")
 # Texts in functions of SAID_IN that are no warning: pieces of a sentence, and what a tool or a picture says. Beginnings, and each has to be needed.
 PIECES = """Life added to what the take|Words that this take is speaking|the body does not walk through|the body is pushed with|the guards could not measure|Look at the source clips and at the joins|This clip does not travel. Its root stays|Read asset.json for|Check rig.ready and|Check the range of the source
     Move \0 at least \0 m towards|Move the \0Hand of|Set the feet of|Give them more room:|Look at it: kimodo_review| jobs/\0/view.json is there|\0 is missing. Write the key poses|Unknown field \0. Contacts|to carry on the same way round
