@@ -24,17 +24,15 @@ LONGEST = 600                                  # frames of a scene that is filme
 
 def wanted(args, scene):
     """The frames of the film and of the sheet, in frames of the scene."""
-    from plugin import film_fps
-    fps, start, count = film_fps(args), args.get("start", 0), scene["frames"]
+    from plugin import film_fps, review_times, sheet_frames
+    fps, count = film_fps(args), scene["frames"]
     # Left alone, all of the scene is shown. A film of one clip stops earlier.
     seconds = args.get("seconds", min(8, 240/fps) if "start" in args or count > LONGEST else count/30)
-    film = [round((start+k/fps)*30) for k in range(max(1, round(seconds*fps))) if (start+k/fps)*30 < count]
+    film = [round(t) for t in review_times(dict(args, fps=fps, seconds=seconds), count)]
     if not film:
         raise ValueError(f"start is in seconds and the scene has {count/30:.1f} of them.")
     if "frames" in args:
-        sheet = sorted({min(count-1, frame) if frame <= count+5 else frame for frame in args["frames"]})
-        if sheet[-1] >= count:
-            raise ValueError(f"Frame {sheet[-1]} is not in the scene, which has frames 0 to {count-1}.")
+        sheet = sheet_frames(args["frames"], film[0], film[-1], count)
     else:
         even = np.linspace(film[0], film[-1], min(12, len(film))).round().astype(int).tolist()
         # Moments that matter move the nearest of the even ones.

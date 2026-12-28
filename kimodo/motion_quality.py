@@ -522,6 +522,9 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
             metrics[key] = [i+offset for i in value]
         elif value is not None and key.endswith("Frame"):
             metrics[key] += offset
+    for run in metrics.get("penetrationRuns", ()):
+        run["firstFrame"] += offset
+        run["lastFrame"] += offset
     targets = target_evidence(data, sk, args.get("targets", []), offset=offset)
     limits = args.get("limits", {})
     report = dict(schema="ruyi.motion.analysis.v1", skeleton=sk.name, frames=len(p), fps=rate,

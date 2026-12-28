@@ -177,6 +177,16 @@ class PictureTest(unittest.TestCase):
         self.assertGreater(len(red), 30)
         self.assertTrue(height.min() < hand[1]-.075 and height.max() > hand[1]-.05)
 
+    def test_film_samples_only_available_source_frames(self):
+        options = dict(fps=30, sourceFps=30, start=0, seconds=8)
+        with patch.object(picture, "resampled", side_effect=RuntimeError("sampled")) as sample:
+            with self.assertRaisesRegex(RuntimeError, "sampled"):
+                picture.film(".", None, options, 123)
+            np.testing.assert_allclose(sample.call_args.args[1], np.arange(123))
+            # Eight seconds at 60 fps would exceed the film limit. Exact stills still fit.
+            with self.assertRaisesRegex(ValueError, "Frame 1 .*views="):
+                picture.film(".", None, dict(options, sourceFps=60, frames=[0, 1, 2]), 60)
+
     def test_the_film_shows_what_the_checks_say(self):
         block = dict(name="block", boxMin=[-.4, .8, -.4], boxMax=[.4, 1.2, .4])
         scene, given = stage([block]), {}

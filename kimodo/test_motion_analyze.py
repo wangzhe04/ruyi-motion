@@ -12,6 +12,36 @@ import plugin
 
 
 class AnalysisChecks(unittest.TestCase):
+    def test_ankle_advice_does_not_fail_a_passing_take(self):
+        from test_motion_craft import Actor
+        import motion_quality as quality
+        import motion_readback as read
+        args = dict(source="inbox/example.npz", limits=dict(maxRootStepMetres=.1), craft=dict(types=["everyday"]))
+        for joints in (30, 77):
+            with self.subTest(joints=joints):
+                a = Actor(48, joints=joints).turn("LeftFoot", y=150.)
+                a.fps = 24
+                data = a.tracks()
+                report = quality.analyze_tracks(data, a.sk, a.fps, args, 0)
+                self.assertEqual((report["status"], report["craft"]["hardStatus"], report["issues"]), ("passed", "passed", []))
+                advice = next(row["try"] for row in report["craft"]["general"]["findings"] if row["kind"] == "ankle_wrung")
+                self.assertIn("swivelDegrees", advice)
+                self.assertNotIn("The take fails", advice)
+                self.assertIn(advice+read.FAILS, next(read.wringing(read.wrung(data, a.sk)))[3])
+
+    def test_penetration_runs_use_source_frames(self):
+        from test_motion_craft import Actor
+        import motion_quality as quality
+        a = Actor(30)
+        a.p[:, 1] += .1
+        a.p[5:10, 1] -= .8
+        args = dict(source="inbox/example.npz", groundMetres=0.)
+        report = quality.analyze_tracks(a.tracks(0.), a.sk, a.fps, args, 100)
+        metrics = report["metrics"]
+        self.assertEqual(metrics["penetrationFrame"], 105)
+        self.assertIn(105, report["bodyFloor"]["frames"])
+        self.assertEqual([(r["firstFrame"], r["lastFrame"]) for r in metrics["penetrationRuns"]], [(105, 109)])
+
     def test_body_floor_advice_keeps_foot_measurement(self):
         from test_motion_craft import Actor
         import motion_quality as quality

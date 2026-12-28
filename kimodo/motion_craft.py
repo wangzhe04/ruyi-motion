@@ -471,7 +471,7 @@ def _bodily(b, lo, hi):
         return []
     part = {key: b.data[key][lo:hi] for key in ("local_rot_mats", "global_rot_mats", "posed_joints")}
     spans = read.stops(part, b.sk, fps=b.fps)
-    return [*read.wringing(read.wrung(part, b.sk, fps=b.fps)), *read.crossing(read.crossed(part, b.sk, fps=b.fps)),
+    return [*read.wringing(read.wrung(part, b.sk, fps=b.fps), advisory=True), *read.crossing(read.crossed(part, b.sk, fps=b.fps)),
             *read.resting([(a+lo+b.offset, c+lo+b.offset) for a, c in spans], fps=b.fps)]
 
 

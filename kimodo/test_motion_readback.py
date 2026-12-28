@@ -147,6 +147,16 @@ class ReadbackTest(unittest.TestCase):
         self.assertEqual(back.crossed(leaning(12), SK, planned=[(5, 25)]), [])
         self.assertEqual(back.crossed(leaning(12), SK, before=leaning(12)), [])
 
+    def test_arm_oscillation_keeps_moving_between_turns(self):
+        for fps in (50, 100):
+            with self.subTest(fps=fps):
+                t = np.arange(3*fps)/fps
+                turn = sum(np.clip(t-start, 0., .5) for start in (0., .8, 1.6, 2.4))*120
+                angle = turn+2*np.sin(2*np.pi*20*t)
+                r = np.tile(np.eye(3), (len(t), len(SK.bone_order_names), 1, 1))
+                r[:, list(SK.bone_order_names).index("RightArm")] = Rotation.from_euler("y", angle[:, None], degrees=True).as_matrix()
+                self.assertEqual(back.stops(dict(local_rot_mats=r), SK, fps=fps), [])
+
     def test_a_body_that_stops_between_its_moves_is_told(self):
         names = list(SK.bone_order_names)
 

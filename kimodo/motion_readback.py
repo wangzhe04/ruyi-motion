@@ -336,30 +336,28 @@ def stops(tracks, sk, *, fps=30):
     import numpy as np
     from scipy.spatial.transform import Rotation
     names, r = list(sk.bone_order_names), tracks["local_rot_mats"].astype(float)
-    # Only the rhythm filter needs a 30 Hz grid. Interpolate rotations between source samples.
+    # Only the rhythm filter needs a 30 Hz grid.
     count = math.floor((len(r)-1)*30/fps+1e-6)+1
     if "LeftForeArm" not in names or count < 60:
         return []
     times = np.minimum(np.arange(count)*fps/30, len(r)-1)
-    left = times.astype(int)
     rows = []
     for part in _PARTS.values():
         ids = [names.index(name) for name in part]
         turns = r[:, ids]
-        if fps % 30 == 0:
-            turns = turns[::int(fps/30)]
-        else:
-            from compose import mix
-            turns = mix(turns[left], turns[np.minimum(left+1, len(r)-1)], (times-left)[:, None, None])
         step = Rotation.from_matrix((turns[:-1].swapaxes(-1, -2) @ turns[1:]).reshape(-1, 3, 3)).magnitude().reshape(-1, len(ids))
-        pace = np.degrees(np.sqrt((step**2).mean(axis=1)))*30
+        travel = np.degrees(np.sqrt((step**2).mean(axis=1)))
+        if fps != 30:
+            # Count turns in both directions even when they cancel between filter samples.
+            travel = np.diff(np.interp(times, np.arange(len(r)), np.r_[0., travel.cumsum()]))
+        pace = travel*30
         rows.append(np.convolve(np.pad(pace, 1, mode="edge"), (.25, .5, .25), "valid"))
     fastest = np.max(rows, axis=0)
     return [(round(a*fps/30), round(b*fps/30)) for a, b in _runs(fastest < _QUIET, 1) if 3 <= b-a < 18 and a and b < len(fastest)
             and fastest[max(0, a-20):a].max() > 2*_QUIET and fastest[b:b+20].max() > 2*_QUIET]
 
 
-def wringing(rows):
+def wringing(rows, *, advisory=False):
     """What wrung() found as (kind, row, why, fix), the worst of every joint."""
     worst = {}
     for row in rows:
@@ -371,7 +369,7 @@ def wringing(rows):
         if row["part"] == "foot":
             yield ("ankle_wrung", row, f"The {side} foot is turned {abs(row['degrees'])} degrees about its shin, an ankle has about 30.",
                    f"Turn the knee the same way with {side}Foot.swivelDegrees, turn the pelvis, or bring yawDegrees of the foot closer to where the knee points."
-                   +FAILS*(abs(row["degrees"]) > _GRAVE["ankle"]))
+                   +FAILS*(not advisory and abs(row["degrees"]) > _GRAVE["ankle"]))
         elif row["part"] == "wrist":
             yield ("wrist_wrung", row, f"The {side} hand is turned {abs(row['degrees'])} degrees about its forearm in the wrist, which has almost no such turn.",
                    "Let the forearm turn, up to 85 degrees, and the upper arm for the rest. Bones that a tool solves do so by themselves.")

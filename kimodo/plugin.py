@@ -540,25 +540,61 @@ def film_fps(args):
     return args.get("fps") or (24 if args.get("seconds", 0) > 8 else 30)
 
 
-def review_window(args, count):
-    """First and last source frame a review of a clip of `count` frames shows."""
+def review_times(args, count):
+    """Film samples in source frames. Round off arithmetic noise at frame boundaries."""
     fps, rate, start = film_fps(args), args.get("sourceFps", 30), args.get("start", 0)
     seconds = args.get("seconds", min(8, 240 / fps))
-    shown = sum(1 for k in range(round(fps * seconds)) if (start + k / fps) * rate < count)
-    first = math.ceil(start * rate - 1e-6)
-    return first, math.floor((start + (shown-1) / fps) * rate + 1e-6) if shown else first-1
+    times = []
+    for k in range(round(fps * seconds)):
+        t = (start + k / fps) * rate
+        if abs(t-round(t)) < 1e-9:
+            t = round(t)
+        if t >= count:
+            break
+        times.append(min(t, count-1))
+    return times
 
 
-def check_sheet_frames(args, count):
-    first, last = review_window(args, count)
-    for n in args.get("frames", ()):
+def review_window(args, count, *, times=None):
+    """First and last source frame a review of a clip of `count` frames shows."""
+    if times is None:
+        times = review_times(args, count)
+    first = math.ceil(args.get("start", 0) * args.get("sourceFps", 30) - 1e-6)
+    return first, math.floor(times[-1]) if times else first-1
+
+
+def sheet_frames(frames, first, last, count):
+    """Keep every requested source frame inside the film window."""
+    for n in frames:
         if first > last:
             raise ValueError(f"Frame {n} is not in the film. Change start and seconds to include source frames 0 to {count-1}.")
         if not first <= n <= last:
             raise ValueError(f"Frame {n} is not in the film. It shows frames {first} to {last}. "
                              "Ask for frames in that range, or change start and seconds.")
-    if "frames" in args:
-        args["frames"] = sorted(set(args["frames"]))
+    return sorted(set(frames))
+
+
+def check_sheet_frames(args, count, *, times=None):
+    """Clip sheets reuse film images. Return the film index of each requested pose."""
+    if "frames" not in args:
+        return
+    if times is None:
+        times = review_times(args, count)
+    first, last = review_window(args, count, times=times)
+    frames = sheet_frames(args["frames"], first, last, count)
+    indices = []
+    for n in frames:
+        if n not in times:
+            rate = args.get("sourceFps", 30)
+            retry = dict(args, fps=rate)
+            if rate in (24, 25, 30, 60) and round(args.get("seconds", 0)*rate) <= 240 and set(frames) <= set(review_times(retry, count)):
+                hint = f"Use fps={rate:g}."
+            else:
+                hint = 'For exact stills of a human NPZ, use views=["front","side"] without film. For an even spread, omit frames.'
+            raise ValueError(f"Frame {n} falls between film samples at {film_fps(args)} fps. {hint}")
+        indices.append(times.index(n))
+    args["frames"] = frames
+    return indices
 
 
 def typed_arguments(value, schema):
@@ -1025,8 +1061,10 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         if path.name == "motion.npz" and args.get("start") and report.is_file():
             long, rate = read(report).get("frames"), args.get("sourceFps", 30)
             if type(long) is int and args["start"]*rate >= long:
+                seconds = args["start"]/rate
+                retry = f"{seconds:.2f}" if round(seconds, 2) == seconds else str(seconds)
                 raise ValueError(f"start is in seconds and the clip has {long/rate:.1f} of them. "
-                                 f"Frame {args['start']:g} is start {args['start']/rate:.2f}.")
+                                 f"Frame {args['start']:g} is start {retry}.")
         if motion_views.stills(args):
             motion_views.check_frames(args, read(report).get("frames") if path.name == "motion.npz" and report.is_file() else None)
         elif args.get("frames") and path.name == "motion.npz" and report.is_file() and type(read(report).get("frames")) is int:

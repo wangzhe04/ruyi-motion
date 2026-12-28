@@ -1,5 +1,6 @@
 """The contact sheet of a review: which frames are allowed, what is refused, what reaches the renderer."""
 import json
+import re
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,6 +35,31 @@ class SheetFrameTests(unittest.TestCase):
             plugin.check_sheet_frames(dict(frames=[29], start=1, seconds=.5), 300)
         with self.assertRaisesRegex(ValueError, "Frame 60 .*frames 0 to 59"):
             plugin.check_sheet_frames(dict(frames=[60], start=2), 60)
+
+    def test_film_ends_before_the_frame_count(self):
+        with self.assertRaisesRegex(ValueError, "Frame 123 .*frames 0 to 122"):
+            plugin.check_sheet_frames(dict(frames=[123]), 123)
+        self.assertEqual(plugin.review_window(dict(fps=60), 70), (0, 69))
+
+    def test_sheet_refuses_frames_between_film_samples(self):
+        for frames in ([1], [0, 1, 2]):
+            with self.subTest(frames=frames):
+                args = dict(sourceFps=60, fps=30, frames=frames)
+                with self.assertRaisesRegex(ValueError, "Frame 1 .*fps=60"):
+                    plugin.check_sheet_frames(args, 60)
+                self.assertEqual(plugin.check_sheet_frames(dict(args, fps=60), 60), frames)
+        self.assertEqual(plugin.check_sheet_frames(dict(sourceFps=60, fps=30, frames=[4, 0, 2]), 60), [0, 1, 2])
+
+    def test_start_retry_includes_the_requested_frame(self):
+        args = dict(source="inbox/motion.npz", start=45, sourceFps=24, fps=24, frames=[45])
+        with (patch.object(plugin, "source", return_value=Path(args["source"])),
+              patch.object(Path, "is_file", return_value=True),
+              patch.object(plugin, "read", return_value=dict(frames=60)),
+              self.assertRaisesRegex(ValueError, "Frame 45 is start") as error):
+            plugin.submit("kimodo_review", args, {}, None)
+        args["start"] = float(re.search(r"is start ([0-9]+\.[0-9]+)", str(error.exception))[1])
+        self.assertEqual(plugin.check_sheet_frames(args, 60), [0])
+        self.assertEqual(args["start"], 1.875)
 
     def test_start_advice_uses_the_source_rate(self):
         args = dict(source="inbox/motion.npz", start=48, sourceFps=24)
