@@ -675,6 +675,8 @@ def call(name, args, meta=None, *, workbench=False):
     try:
         validate(args, schema)
     except ValidationError as exc:
+        if name in ("kimodo_status", "kimodo_cancel") and exc.validator == "anyOf":
+            raise ValidationError("请填写任务 ID。Give the job ID as id or job.") from None
         if name not in ("motion_keyframe", "motion_scene", "motion_perform", "motion_listen", "motion_fit", "motion_follow", "motion_plan", "motion_guide"):
             raise
         from motion_keys import explain
@@ -695,18 +697,13 @@ def call(name, args, meta=None, *, workbench=False):
         if "contract" not in args:
             return motion_plan.guide(args)
         query = dict(tool=args.pop("contract"), fields=args.pop("fields", []))
-        if workbench:
-            found = hosted().contract(query)
-        else:
-            found = shorter().contract(query, mark_shorter=True)
-            if not query["fields"] and hosted().shown[query["tool"]]["description"] != TOOLS[query["tool"]]["description"]:
-                found["description"] = TOOLS[query["tool"]]["description"]
+        found = (hosted() if workbench else shorter()).guide(query)
         reply = motion_plan.guide(args) if args else dict(schema="ruyi.motion.guide.v1", readOnly=True)
         return reply | found
     # Waiting belongs to this call alone. Keep it out of the request, approval and admission lock.
-    seconds = args.pop("wait", None) if name in rlink.SUBMIT else None
+    seconds = args.pop("wait", 0) if name in rlink.SUBMIT else 0
     result = dispatch(name, args, schema, meta)
-    if seconds is not None and result["state"] == "running":
+    if seconds and result["state"] == "running":
         return call("kimodo_status", dict(id=result["id"], wait=seconds))
     return result
 
@@ -735,7 +732,7 @@ def dispatch(name, args, schema, meta):
         return inspect_project(args.get("project"), args.get("asset"))
     if name in ("kimodo_status", "kimodo_cancel"):
         if "job" in args and "id" in args and args["job"] != args["id"]:
-            raise ValueError("job and id disagree. Give one job ID using either name.")
+            raise ValueError("The values of job and id disagree. Give one job ID. 两个任务 ID 不同，请只填一个。")
         masters = name == "kimodo_status" and args.get("scope") == "masters"
         job = HOME / "jobs" / (args.get("id") or args["job"])
         if not re.fullmatch(ID["pattern"], job.name) or job.resolve() != HOME.resolve() / "jobs" / job.name:
@@ -779,9 +776,10 @@ def dispatch(name, args, schema, meta):
             if name == "kimodo_cancel":
                 (job / "cancel").touch()
                 return {"id": job.name, "state": "cancelling"}
-            if time.monotonic() >= end:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
                 return status
-            time.sleep(.25)
+            time.sleep(min(.25, remaining))
     args = dict(args)
     key = args.pop("idempotencyKey", None)
     priority = args.pop("priority", "normal")
@@ -806,35 +804,34 @@ def dispatch(name, args, schema, meta):
         raise ValueError("Other requests are being accepted. Nothing was submitted. "
                          "Repeat this call with the same idempotencyKey in a few seconds.") from None
     try:
-        if not never_started(job):
-            if job.resolve() != HOME.resolve() / "jobs" / token:
-                raise ValueError("Invalid job")
-            if not (job / "request.json").exists() or not (job / "status.json").exists():
-                raise ValueError("Submission outcome unknown. Inspect the existing job before retrying.")
+        if never_started(job):
+            if given not in (None, request):
+                raise NotApproved(CHANGED)
+            (job / "cancel").unlink(missing_ok=True)  # meant for the attempt that never started
+            return submit(name, args, expected, job, priority, authored, asked, request)
+        if job.resolve() != HOME.resolve() / "jobs" / token:
+            raise ValueError("Invalid job")
+        if not (job / "request.json").exists() or not (job / "status.json").exists():
+            raise ValueError("Submission outcome unknown. Inspect the existing job before retrying.")
+        original = read(job / "request.json")
+        original.pop("priority", None)
+        original.pop("authored", None)
+        # An approval belongs to the job as admitted, even if the rules have changed.
+        if given not in (None, original.pop("request", None) or request):
+            raise NotApproved(ANOTHER)
+        if original.get("name") != name:
+            raise ValueError("idempotencyKey conflicts with an existing request")
+        # Match the caller's words first, then saved jobs without a digest or with untyped numbers.
+        if original.pop("asked", None) != asked and rlink.asked(
+                dict(original.get("args", {}), expectedSources=original.get("expectedSources", {}))) != asked:
+            original["args"] = typed_arguments(original["args"], schema)
             requested = dict(name=name, args=args, expectedSources=expected)
-            original = read(job / "request.json")
-            # A retry can neither reserve new work nor reorder the original.
-            original.pop("priority", None)
-            original.pop("authored", None)
-            # A yes belongs to the job that was made with it. An update may have changed the rules since, and then the same words have a new digest.
-            made = original.pop("request", None) or request
-            if given not in (None, made):
-                raise NotApproved(ANOTHER)
-            # What was written counts. A newer engine may work out the same words differently.
-            if (original.get("name"), original.pop("asked", None)) == (name, asked) or original.get("name") == name and rlink.asked(
-                    dict(original.get("args", {}), expectedSources=original.get("expectedSources", {}))) == asked:
-                return call("kimodo_status", dict(id=token))
-            if original.get("name") == name:
-                original["args"] = typed_arguments(original["args"], schema)
             if json.dumps(original, sort_keys=True) != json.dumps(requested, sort_keys=True):
                 raise ValueError("idempotencyKey conflicts with an existing request")
-            return call("kimodo_status", dict(id=token))
-        if given not in (None, request):
-            raise NotApproved(CHANGED)
-        (job / "cancel").unlink(missing_ok=True)  # meant for the attempt that never started
-        return submit(name, args, expected, job, priority, authored, asked, request)
     finally:
         lock.release()
+    # Checking a completed delivery may read every output file.
+    return call("kimodo_status", dict(id=token))
 
 
 NOT_STARTED = "This job never started. Nothing was computed or written. Send the request again as a new job."
@@ -1175,7 +1172,7 @@ def public_tools(tools):
     out = dict(tools)
     for name in rlink.SUBMIT:
         schema = tools[name]["inputSchema"]
-        props = dict(schema["properties"], wait=dict(WAIT, description="Seconds to wait for a result or running id."))
+        props = dict(schema["properties"], wait=dict(WAIT, description="Seconds to wait. 等待秒数。"))
         out[name] = dict(tools[name], inputSchema=dict(schema, properties=props))
     schema = out["motion_compose"]["inputSchema"]
     if "timeMap" in schema.get("dependentSchemas", {}):
@@ -1184,16 +1181,12 @@ def public_tools(tools):
         schema["dependentSchemas"] = dict(schema["dependentSchemas"], timeMap=dict(timing, propertyNames=dict(enum=[*allowed, "wait"])))
     for name in ("kimodo_status", "kimodo_cancel"):
         schema = tools[name]["inputSchema"]
-        props = dict(schema["properties"], job=dict(ID, description="Alias for id. Give either one."))
+        props = dict(schema["properties"], job=dict(ID, description="Alias for id. Give either one. 与 id 二选一。"))
         if name == "kimodo_status":
             props["wait"] = WAIT
         out[name] = dict(tools[name], inputSchema=dict(schema, properties=props, required=[],
                                                        anyOf=[dict(required=["id"]), dict(required=["job"])]))
     out["kimodo_status"]["description"] = STATUS.format(seconds=WAIT["maximum"])
-    if "motion_guide" in tools:
-        schema = tools["motion_guide"]["inputSchema"]
-        kit = dict(type="string", minLength=1, maxLength=64, description="Preset or kind, e.g. suv or door. Lists places, uses, axes and default measures.")
-        out["motion_guide"] = dict(tools["motion_guide"], inputSchema=dict(schema, properties=dict(schema["properties"], kit=kit)))
     return out
 
 
@@ -1254,13 +1247,29 @@ def serve(full=False):
         with output:
             print(json.dumps({"jsonrpc": "2.0", **reply}), flush=True)
 
-    def run(params, structured):
+    def run(params, structured, request=None):
         try:
             name, args = params["name"], params.get("arguments", {})
             if name == motion_short.ASK and brief and name in brief.shown:
                 payload = brief.contract(args)
             elif name == "motion_guide" and isinstance(brief, motion_contracts.Shown):
                 payload = call(name, args, params.get("_meta"), workbench=True)
+            elif request is not None and waiting(params):
+                # Admit in stream order so the next cancel or retry sees this job. Only polling can run ahead.
+                poll = params
+                if name != "kimodo_status":
+                    payload = call(name, dict(args, wait=0), params.get("_meta"))
+                    poll = (dict(params, name="kimodo_status", arguments=dict(id=payload["id"], wait=args["wait"]))
+                            if payload["state"] == "running" else None)
+                if poll and waits.acquire(blocking=False):
+                    try:
+                        threading.Thread(target=wait, args=(request["id"], poll, structured)).start()
+                        return None
+                    except RuntimeError:
+                        waits.release()
+                # No wait available. A submission already has its answer.
+                if name == "kimodo_status":
+                    payload = call(name, dict(args, wait=0), params.get("_meta"))
             else:
                 payload = call(name, args, params.get("_meta"))
             if motion_findings.asked(params.get("_meta")):
@@ -1310,7 +1319,7 @@ def serve(full=False):
                     "kimodo_generate makes one person move from an English sentence. motion_guide has recipes, whole examples and the full contract of every tool, "
                     "topics engine for tool selection, assets for animation inputs, "
                     "delivery for review, HyperLink and editor handoff. kimodo_info says what is installed. Prefer existing masters to video proxies. "
-                    "Poll queued work with kimodo_status. A done job can still require review.")
+                    "If running, poll kimodo_status with the same id. 收到 running 后用原 id 查进度。 A done job can still require review.")
                 structured = result["protocolVersion"] in ("2025-06-18", "2025-11-25")
                 client = (params.get("clientInfo") or {}).get("name")
                 brief = client_tools(client, full)
@@ -1319,13 +1328,9 @@ def serve(full=False):
             elif method == "tools/list":
                 result = {"tools": list((brief.shown if brief else LISTED).values())}
             elif method == "tools/call":
-                if waiting(params):
-                    if waits.acquire(blocking=False):
-                        threading.Thread(target=wait, args=(request["id"], params, structured)).start()
-                        continue
-                    # Too many wait already. Answer at once: a wait in this loop would stop every session.
-                    params = dict(params, arguments=dict(params["arguments"], wait=0))
-                result = run(params, structured)
+                result = run(params, structured, request)
+                if result is None:
+                    continue
             else:
                 raise KeyError(method)
             reply = {"id": request["id"], "result": result}

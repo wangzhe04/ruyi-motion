@@ -29,10 +29,15 @@ from test_motion_editor import EditorTests
 
 class ConnectionTests(unittest.TestCase):
     def test_waiting_calls_do_not_hold_up_the_connection(self):
-        release, answered = threading.Event(), threading.Event()
+        release, admitted = threading.Event(), []
 
         def call(name, args, meta):
-            if name == "kimodo_status" or name in link.SUBMIT:
+            if name in link.SUBMIT:
+                self.assertEqual(args["wait"], 0)
+                admitted.append(args["id"])
+                return dict(id=args["id"], state="running")
+            if name == "kimodo_status":
+                self.assertEqual(args["wait"], 15)
                 self.assertTrue(release.wait(20))
                 return dict(id=args["id"])
             release.set()  # Only an answer ahead of the earlier waits can end them.
@@ -48,24 +53,29 @@ class ConnectionTests(unittest.TestCase):
             for thread in set(threading.enumerate()) - before:
                 thread.join(20)
         replies = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(admitted, [str(i) for i in range(1, plugin.MAX_WAITS, 2)])
         self.assertEqual(len(replies), len(lines))
         for reply in replies:
             result = json.loads(reply["result"]["content"][0]["text"])
             self.assertEqual(result, dict(free=True) if reply["id"] == "quick" else dict(id=str(reply["id"])))
 
     def test_one_wait_too_many_is_answered_at_once(self):
-        release, over = threading.Event(), []
+        release, over, submitted = threading.Event(), [], []
 
         def call(name, args, meta):
             if name == "kimodo_status" and args["wait"]:
                 self.assertTrue(release.wait(20))
             elif name == "kimodo_status":
                 over.append(args["id"])
+            elif name == "motion_compose":
+                submitted.append(args["wait"])
+                return dict(state="running", id="one")
             else:
                 release.set()  # The waits end only after this call got through.
             return dict(ok=True)
         lines = [dict(id=i, method="tools/call", params=dict(name="kimodo_status", arguments=dict(id=str(i), wait=15)))
                  for i in range(plugin.MAX_WAITS+3)]
+        lines.append(dict(id="submit", method="tools/call", params=dict(name="motion_compose", arguments=dict(wait=50))))
         lines.append(dict(id="quick", method="tools/call", params=dict(name="kimodo_info")))
         data = io.BytesIO(b"".join(json.dumps(x).encode()+b"\n" for x in lines))
         before = set(threading.enumerate())
@@ -76,6 +86,9 @@ class ConnectionTests(unittest.TestCase):
                 thread.join(20)
         self.assertEqual(len(out.getvalue().splitlines()), len(lines))
         self.assertEqual(over, [str(plugin.MAX_WAITS+i) for i in range(3)])
+        self.assertEqual(submitted, [0])
+        sent = next(row["result"] for row in map(json.loads, out.getvalue().splitlines()) if row["id"] == "submit")
+        self.assertEqual(json.loads(sent["content"][0]["text"]), dict(state="running", id="one"))
 
     def test_a_busy_gpu_registry_delays_a_ticket_but_never_fails_it(self):
         with tempfile.TemporaryDirectory() as area, patch.dict(os.environ, RUYI_COMPUTE_HOME=area):
@@ -148,11 +161,47 @@ class EditorProcessTests(unittest.TestCase):
 
 
 class AdmissionTests(HyperLinkTests):
+    def test_wait_stays_out_of_both_forms_of_a_keyframe_job(self):
+        from test_motion_kit import request
+        plain = request(idempotencyKey=self.options["idempotencyKey"])
+        with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())) as spawn:
+            initial = plugin.call("motion_keyframe", dict(plain, wait=0))
+            stored = plugin.read(self.job / "request.json")
+            self.assertNotIn("wait", stored["args"])
+            self.assertNotIn("wait", stored["authored"])
+            self.assertEqual(stored["asked"], link.asked(plain))
+            self.assertEqual(stored["request"], link.request_digest("motion_keyframe", plain))
+            self.assertEqual(plugin.call("motion_keyframe", plain), initial)
+            self.assertEqual(spawn.call_count, 1)
+
+    def test_zero_wait_returns_the_submission_without_polling(self):
+        with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())), \
+                patch.object(plugin, "read", wraps=plugin.read) as read:
+            result = plugin.call("motion_compose", dict(self.options, wait=0))
+        self.assertEqual(result, dict(id=self.key, state="running", stage="queued"))
+        self.assertNotIn(self.job / "status.json", [args[0] for args, _ in read.call_args_list])
+
+    def test_wait_on_a_retry_checks_the_receipt_outside_admission(self):
+        self.submit()
+        plugin.save(self.job / "status.json", dict(id=self.key, state="done", files=[]))
+        checked = link.checked_status
+
+        def check(*args, **kwargs):
+            with FileLock(str(self.root / "submission.lock"), timeout=0):
+                return checked(*args, **kwargs)
+
+        with patch.object(link, "checked_status", side_effect=check), patch.object(plugin.subprocess, "Popen") as spawn:
+            result = plugin.call("motion_compose", dict(self.options, wait=1))
+        self.assertEqual(result["code"], "motion.artifact_changed")
+        spawn.assert_not_called()
+
     def test_job_alias_for_status_and_cancel(self):
         from jsonschema import ValidationError
         initial = self.submit()
         for name in ("kimodo_status", "kimodo_cancel"):
-            for args in ({}, dict(job="invalid"), dict(job=None)):
+            with self.assertRaisesRegex(ValidationError, "id or job"):
+                plugin.call(name, {})
+            for args in (dict(job="invalid"), dict(job=None)):
                 with self.subTest(name=name, args=args), self.assertRaises(ValidationError):
                     plugin.call(name, args)
             with self.assertRaisesRegex(ValueError, "disagree"):

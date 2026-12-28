@@ -90,7 +90,7 @@ WORDS = {
         "objects[]": "{name*, origin: where it lies and a hand closes, points: from there to the tip of a blade, keys: [{frame*, position, degrees}], flights}",
         "objects.held": "{joint*: left-hand|right-hand|chest|pelvis, startFrame*: the hand is at it, endFrame*: first frame without, snap: true with points or hangs, hangs}",
         "objects.drive": "A hand on it opens it: {strokes: [{to*: degrees or metres from shut, startFrame*, endFrame, style: gentle|normal|brisk|slam}]}",
-        "kits": "Use seat or pull as anchor. yawDegrees sets the front. side is the kit's own (door hinge).",
+        "kits": "Anchors via motion_guide kit=suv. yawDegrees sets front. side picks door hinge.",
         "kits[]": "{preset*: chair|stool|house-door|cupboard|drawer|ladder|motorbike|sedan|compact|sports|suv|pickup|van|supercar|custom, name, position, side, measures}",
         "obstacles": "World metres: {name*, boxMin, boxMax, kind, soft} or {name*, shape: capsule|cylinder, from, to, radius}; object: moves with it, given as at 0 degrees",
         "contacts": "Fix {joint*, startFrame*, endFrame*: first frame free, object}. Omit for a holding hand.",
@@ -264,10 +264,3 @@ class Shown(Short):
 
     def see(self, name, *fields):
         return f"See motion_guide {json.dumps(dict(contract=name, **(dict(fields=list(fields)) if fields else {})))}."
-
-    def contract(self, args):
-        out = super().contract(args, mark_shorter=True)
-        name = out["tool"]
-        if not args.get("fields") and self.shown[name]["description"] != self.tools[name]["description"]:
-            out = dict(dict(tool=name, description=self.tools[name]["description"]), **out)
-        return out

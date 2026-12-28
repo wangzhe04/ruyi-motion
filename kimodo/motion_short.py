@@ -12,7 +12,8 @@ KNOWS = "ruyi", "win-claude-workbench"
 # Hosts write these into a submission, and tell by them that this is a Motion 2 engine. A model rarely needs them, so they are listed without a word.
 BY_HOSTS = "priority", "idempotencyKey", "expectedSources"
 LINE = 320                                     # characters of prose for one field
-ENTIRE = "poses",                              # says which way the character faces: without it left and right change places unnoticed
+# Keep directions, frame conventions and defaults that can change a valid request.
+ENTIRE = "poses", "draft", "characterScale", "craft", "space", "alignHeading", "feet", "promptBatch"
 INSIDE = 1500                                  # characters for the names inside one field
 WHOLE = 36000                                  # a longer answer of motion_contract is an overview first. poses, objects and kits of motion_keyframe fit into one.
 EACH = "items", "additionalProperties"         # the contract of every row of a list, or of every name of a map
@@ -220,7 +221,7 @@ class Short:
 
     def more(self, name):
         if between(self.tools[name]["inputSchema"]):
-            return [f"Some fields go only with others: {ASK} has the rules and all fields in full."]
+            return [f"Field rules in {ASK}. 参数搭配见 {ASK}。"]
         return [f"Fields in full: {ASK}."] if any(map(nested, self.listed[name]["inputSchema"]["properties"].values())) else []
 
     def see(self, name, *fields):
@@ -230,6 +231,14 @@ class Short:
     def rules(self, name):
         schema = self.tools[name]["inputSchema"]
         return dict(schema, properties={**schema["properties"], **self.whole[name]}) if name in self.whole else schema
+
+    def guide(self, args):
+        """Include any tool description omitted from the list in motion_guide."""
+        out = self.contract(args, mark_shorter=True)
+        name = out["tool"]
+        if not args.get("fields") and self.shown[name]["description"] != self.tools[name]["description"]:
+            out = dict(dict(tool=name, description=self.tools[name]["description"]), **out)
+        return out
 
     def contract(self, args, *, mark_shorter=False):
         """motion_contract: a tool, or parts of it."""

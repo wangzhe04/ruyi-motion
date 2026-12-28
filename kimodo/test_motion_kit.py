@@ -32,7 +32,7 @@ class KitTests(unittest.TestCase):
             with self.subTest(kit=name):
                 reply = plugin.call("motion_guide", dict(kit=name))
                 self.assertTrue(reply["readOnly"])
-                self.assertLess(len(json.dumps(reply)), 3000)
+                self.assertLess(len(json.dumps(reply, ensure_ascii=False)), 3000)
                 kit = motion_kit.Kit(dict(preset=reply["preset"]))
                 self.assertEqual(reply["kind"], kit.kind)
                 if name in motion_kits.PRESETS:
@@ -55,8 +55,9 @@ class KitTests(unittest.TestCase):
             plugin.call("motion_guide", dict(kit="zzz"))
 
     def test_unknown_names_point_to_the_kit_guide(self):
-        for tools in (plugin.LISTED, plugin.shorter().shown):
+        for tools in (plugin.LISTED, plugin.shorter().shown, plugin.hosted().shown):
             self.assertIn("kit", tools["motion_guide"]["inputSchema"]["properties"])
+            self.assertIn("motion_guide", tools["motion_keyframe"]["inputSchema"]["properties"]["kits"]["description"])
         scene = motion_kit.Scene(dict(kits=[dict(preset="chair"), dict(name="car", preset="suv")]))
         with self.assertRaisesRegex(ValueError, 'motion_guide {"kit":"suv"}'):
             scene.find("car-zzz", "leftHand")
@@ -66,6 +67,23 @@ class KitTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 plugin.call("motion_keyframe", args)
             self.assertIn('motion_guide {"kit":"suv"}', plugin.shorter().refused("motion_keyframe", caught.exception))
+
+    def test_guide_answers_the_kit_and_the_other_questions(self):
+        for workbench in (True, False):
+            with self.subTest(workbench=workbench):
+                query = dict(kit="door", topics=["kits"], contract="motion_guide", fields=["kit"])
+                reply = plugin.call("motion_guide", query, workbench=workbench)
+                self.assertEqual(reply["preset"], "house-door")
+                self.assertEqual(reply["topics"][0]["topic"], "kits")
+                Draft202012Validator(reply["fields"]["kit"]).validate("door")
+                self.assertEqual(reply["places"]["handle"][2], "door")
+                self.assertIn("contract", query)
+
+    def test_missing_place_in_fit_points_to_the_named_kit(self):
+        scene = motion_kit.Scene(dict(kits=[dict(name="a", preset="suv"), dict(name="a-b", preset="chair")]))
+        poses = [dict(frame=4, leftHand=dict(anchor="a-b-handle"))]
+        with self.assertRaisesRegex(ValueError, 'motion_guide {"kit":"chair"}'):
+            motion_fit.without_missing(dict(poses=poses), scene, [])
 
     def test_a_request_without_names_is_not_touched(self):
         plain = dict(poses=[dict(frame=0, pelvis=dict(position=[0, 1, 0])), dict(frame=9, leftHand=dict(position=[.3, 1, .3]))])

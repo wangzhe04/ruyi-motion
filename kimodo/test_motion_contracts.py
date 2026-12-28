@@ -206,7 +206,7 @@ class Contracts(unittest.TestCase):
             with self.subTest(tool=name):
                 Draft202012Validator.check_schema(mine)
                 self.assertEqual(mine["properties"].keys(), full["properties"].keys())
-                extra = {"kimodo_status": {"job"}, "kimodo_cancel": {"job"}, "motion_guide": {"kit"}}.get(name, set())
+                extra = {"job"} if name in ("kimodo_status", "kimodo_cancel") else set()
                 if name in plugin.rlink.SUBMIT:
                     extra.add("wait")
                 self.assertEqual(mine["properties"].keys() | extra, LISTED[name]["inputSchema"]["properties"].keys())

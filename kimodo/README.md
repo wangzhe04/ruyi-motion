@@ -79,12 +79,14 @@
 如意工作台自己会登记并启动引擎。其他支持 MCP 的程序在它的设置里加上：
 
 ```json
-{"mcpServers": {"ruyi-motion": {"command": "D:\\RM\\RuyiMotion\\runtime\\python.exe", "args": ["-I", "-X", "utf8", "D:\\RM\\RuyiMotion\\plugin.py", "serve", "--short"]}}}
+{"mcpServers": {"ruyi-motion": {"command": "D:\\RM\\RuyiMotion\\runtime\\python.exe", "args": ["-I", "-X", "utf8", "D:\\RM\\RuyiMotion\\plugin.py", "serve"]}}}
 ```
 
 把路径换成自己的安装位置。如意工作台默认收到精简清单，每个工具的说明和参数合计不超过 6,000 字符。用 `motion_guide` 的 `contract` 查完整约定，例如 `{"contract":"motion_keyframe","fields":["poses.leftHand"]}`。
 
 其他客户端默认收到精简清单，可用 `motion_contract` 查完整约定。加 `--full` 或设 `RUYI_MOTION_TOOLS=full` 可让所有客户端收到详细清单，所有请求都按完整约定检查。
+
+直接调用 MCP 或命令行时，提交和查询都可传 `wait`（0–50 整秒，默认 0）。收到 `running` 就用原 `id` 调 `kimodo_status`，无需重提。查询和取消也可用 `job` 代替 `id`。如意工作台会自动等待，续查按工具清单使用 `rlinkWait`。
 
 ### 基础调用
 
@@ -92,6 +94,7 @@
 
 | 工具 | 用法 |
 |---|---|
+| motion_guide | 传 `{"kit":"suv"}` 查预设的点位、用途、坐标轴和默认尺寸。也可按类别查，例如 `{"kit":"door"}`。 |
 | motion_compose | 拼接或导出全骨骼动作。传 clips 数组，使用 kimodo_status 等待任务完成。 |
 | motion_keyframe | 从关键姿态、接触和移动物体制作完整骨架动作，仅用 CPU。适合文字生成做不对的动作，示例见 MOTION_2.md 的「从关键姿态制作动作」。 |
 | motion_scene | 把 2 到 6 个角色放进同一场：握手、递东西、打斗、搀扶、合抬。接触写一行即可，每人输出一个主动作，仅用 CPU。示例见 MOTION_2.md 的「两个以上角色同台」。 |
@@ -100,8 +103,8 @@
 | motion_fit | 把一次做好的关键姿态表演改到别的车、门、椅子上，一次最多 12 款。接触准确落在新位置，门和时间跟着算，碰到或够不到时自动修，逐款说明改了什么或为什么做不到，仅用 CPU。 |
 | motion_follow | 照着单人视频复刻动作，`source` 直接写 `inbox` 里的视频，支持剪辑点，仅用 CPU。画面里有几个人时一次复刻一个，后面的人可以站进第一个人的房间，并报告两人隔多远。输出完整骨架主件、逐帧拍摄镜头和点名报告，示例见 MOTION_2.md 的「照着视频复刻动作」。 |
 | kimodo_generate | 生成一段或多段，支持多候选、种子、去噪步数、过渡帧、起始朝向、独立文字与约束引导、足滑校正和标准 T 姿态 BVH。G1 遵循官方默认关闭后处理。SOMA 模型默认让站着的脚少滑（`feet`），也可以只改一帧里的手、脚或骨盆再把前后重做（`edit`），见 MOTION_2.md 的「生成的动作」。 |
-| kimodo_status | 传 `id` 或 `job` 查询进度。查询和提交任务时都可传 `wait`（0–50 整秒）。结果 files 相对工作目录，失败详情见任务内 log.txt。 |
-| kimodo_cancel | 传 `id` 或 `job` 请求取消，等待当前加载、推理步或渲染子进程完成。保留已写出的文件。 |
+| kimodo_status | 传 `id` 查询进度。结果 files 相对工作目录，失败详情见任务内 log.txt。 |
+| kimodo_cancel | 传 `id` 请求取消。已写出的文件保留。再用 `kimodo_status` 确认结果。 |
 | kimodo_score | 传 text 和 motions（SOMA NPZ 路径数组），用 TMR 返回余弦相似度降序，辅助筛选，不代表动作质量。 |
 | kimodo_convert | 传 source 和 to，在 kimodo NPZ 与 soma-bvh、g1-csv、amass 之间按同一骨架双向转换。支持帧率、上下轴、MuJoCo 零位、标准 T 姿态。`to=glb` 把任何主动作原样导出成 `motion.glb`，给 Godot 和 three.js 用（Unity 没有实测过），见 [ASSETS.md](ASSETS.md)。 |
 | kimodo_review | 带物件的动作传 views 或 problems，几十秒得到静帧图 views.png、problems.png：真实皮肤、物件实体、穿模标红。不传时出整片：传 source，可用视频、NPZ 或 motion.json。可指定开始秒、时长、帧率、骨架比例和拟合轮次。最多 240 帧；视频和 JSON 沿用 motion-reference 的单人姿态限制（JSON 输入最多 3600 帧），Kimodo NPZ 源最多 9600 帧。`viewOnly=true` 不渲染影片，只写工作台播放器用的 `view.json`。 |

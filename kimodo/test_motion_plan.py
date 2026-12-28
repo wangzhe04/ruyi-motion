@@ -444,9 +444,9 @@ class PlanTest(unittest.TestCase):
         self.assertNotIn("single_pose", kinds(plan([CAR[0]], types=["additive"])))
 
     def test_one_request_serves_the_plan_and_the_take(self):
-        jobs = {"idempotencyKey", "priority", "expectedSources"}
+        jobs = {"idempotencyKey", "priority", "expectedSources", "wait"}
         mine, take = (plugin.TOOLS[name]["inputSchema"]["properties"].keys() for name in ("motion_plan", "motion_keyframe"))
-        self.assertEqual(take-jobs-mine, set())
+        self.assertEqual(take-mine, jobs)
         for draft in (True, False):
             self.assertTrue(plan([CAR[0]], draft=draft, surface=False)["gaps"])
 

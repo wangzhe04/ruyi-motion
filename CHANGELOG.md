@@ -1,6 +1,6 @@
 # 如意动作引擎 2.4 · 未发布
 
-- 提交任务可用 `wait` 等待最多 50 秒，完成即返回结果，超时返回进度和任务 ID。
+- 直接调用 MCP 或命令行时，提交和查询任务可用 `wait` 等待最多 50 秒。收到 `running` 后用原 ID 查询。
 - 用 `motion_guide` 的 `kit` 查询预设或类别的点位、用途、坐标方向和默认尺寸。
 - 如意工作台以外的客户端默认收到精简工具清单，用 `--full` 或 `RUYI_MOTION_TOOLS=full` 切换到详细清单。
 - `kimodo_status` 和 `kimodo_cancel` 也接受 `job` 作为 `id` 的别名。
@@ -17,7 +17,7 @@
 
 # Ruyi Motion Engine 2.4 · Unreleased
 
-- Set `wait` on submission to wait up to 50 seconds for the result. If the job is still running, the reply includes progress and its ID.
+- Direct MCP and CLI calls can wait up to 50 seconds on submission or status checks. If the job is still running, poll with the same ID.
 - Ask `motion_guide` with `kit` for a preset or kind's named places, uses, axes and default measurements.
 - Clients outside the Ruyi workbench get the short tool list by default. Use `--full` or `RUYI_MOTION_TOOLS=full` for details.
 - `kimodo_status` and `kimodo_cancel` accept `job` as an alias for `id`.

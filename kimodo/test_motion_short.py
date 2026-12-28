@@ -133,6 +133,11 @@ class ShortList(unittest.TestCase):
                         stack += row
 
     def test_what_no_refusal_would_tell_is_in_both_lists(self):
+        for name, key in (("motion_analyze", "craft"), ("motion_analyze", "space"), ("motion_keyframe", "draft"),
+                          ("motion_keyframe", "characterScale"), ("motion_compose", "alignHeading"), ("kimodo_generate", "promptBatch")):
+            with self.subTest(tool=name, field=key):
+                self.assertIn(FULL[name]["inputSchema"]["properties"][key]["description"],
+                              SHORT.shown[name]["inputSchema"]["properties"][key]["description"])
         full, mine = words(plugin.TOOLS["motion_keyframe"]["inputSchema"]), words(SHORT.shown["motion_keyframe"])
         self.assertEqual(len(FACTS), 22)
         for name, there, here in FACTS:
@@ -232,7 +237,8 @@ class Server(unittest.TestCase):
             lines = [dict(id=1, method="initialize", params=dict(protocolVersion="2025-06-18", clientInfo=dict(name=client, version="1"))), dict(id=2, method="tools/list"),
                      dict(id=3, method="tools/call", params=dict(name="motion_contract", arguments=dict(tool="kimodo_status"))),
                      dict(id=4, method="tools/call", params=dict(name="motion_analyze", arguments=dict(sourc="x"))),
-                     dict(id=5, method="tools/call", params=dict(name="motion_guide", arguments=dict(contract="motion_keyframe", fields=["poses.leftHand"])))]
+                     dict(id=5, method="tools/call", params=dict(name="motion_guide", arguments=dict(contract="kimodo_status"))),
+                     dict(id=6, method="tools/call", params=dict(name="motion_guide", arguments=dict(contract="motion_keyframe", fields=["poses.leftHand"])))]
             done = subprocess.run([sys.executable, "-B", "-X", "utf8", "-c", code], input="".join(json.dumps(dict(jsonrpc="2.0", **row))+"\n" for row in lines).encode(), capture_output=True, cwd=home,
                                   env={**{k: v for k, v in os.environ.items() if k != "RUYI_MOTION_TOOLS"}, **environment}, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr[-800:])
@@ -240,6 +246,10 @@ class Server(unittest.TestCase):
         guide = replies.pop()
         self.assertEqual(guide["structuredContent"], json.loads(guide["content"][0]["text"]))
         self.assertEqual(guide["structuredContent"]["fields"]["poses.leftHand"], short.at(plugin.TOOLS["motion_keyframe"]["inputSchema"], "poses.leftHand"))
+        status = replies.pop()["structuredContent"]["contract"]["properties"]
+        listed = next(t for t in replies[1]["tools"] if t["name"] == "kimodo_status")["inputSchema"]["properties"]
+        self.assertEqual(status.keys(), listed.keys())
+        self.assertEqual(status["wait"]["maximum"], listed["wait"]["maximum"])
         return replies
 
     def test_short_by_default_and_the_workbench_gets_its_own_list(self):

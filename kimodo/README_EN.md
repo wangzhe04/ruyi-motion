@@ -80,12 +80,14 @@ Each new job writes the checksums of the results and manifest to a separate `del
 The Ruyi workbench registers and starts the engine by itself. In any other program that speaks MCP, add this to its settings:
 
 ```json
-{"mcpServers": {"ruyi-motion": {"command": "D:\\RM\\RuyiMotion\\runtime\\python.exe", "args": ["-I", "-X", "utf8", "D:\\RM\\RuyiMotion\\plugin.py", "serve", "--short"]}}}
+{"mcpServers": {"ruyi-motion": {"command": "D:\\RM\\RuyiMotion\\runtime\\python.exe", "args": ["-I", "-X", "utf8", "D:\\RM\\RuyiMotion\\plugin.py", "serve"]}}}
 ```
 
 Use your installation paths. Ruyi gets a compact list by default. Each tool’s description and parameters total at most 6,000 characters. Ask `motion_guide` for details with `contract`, for example `{"contract":"motion_keyframe","fields":["poses.leftHand"]}`.
 
 Other clients get the short list by default and can use `motion_contract` for details. Use `--full` or `RUYI_MOTION_TOOLS=full` to give every client the detailed list. All modes validate requests against the full contracts.
+
+Direct MCP and CLI calls accept `wait` on submission and status checks (0–50 whole seconds, default 0). If the reply says `running`, call `kimodo_status` with the same `id`. You can also use `job` for `id` on status and cancellation calls. Ruyi waits automatically. Use `rlinkWait` for further checks when the workbench lists it.
 
 ### Basic invocation
 
@@ -93,6 +95,7 @@ First call `kimodo_info` to get the working directory, available models, job his
 
 | Tool | Usage |
 |---|---|
+| motion_guide | Pass `{"kit":"suv"}` for named places, uses, axes and default measurements. You can also ask by kind, such as `{"kit":"door"}`. |
 | motion_compose | Join or export full-skeleton motion. Pass a clips array and use kimodo_status to wait for the job to complete. |
 | motion_keyframe | Create full-skeleton motion from key poses, contacts, and moving objects, using CPU only. Suitable for motions that text generation gets wrong; for an example, see "Create motion from key poses" in MOTION_2.md. |
 | motion_scene | Put 2 to 6 performers into one scene: handshakes, passing things, fights, helping, carrying together. A contact takes one line, everybody gets an own master, CPU only. For examples, see "Several performers in one scene" in MOTION_2.md. |
@@ -101,8 +104,8 @@ First call `kimodo_info` to get the working directory, available models, job his
 | motion_fit | Take a finished key-pose performance to other cars, doors or chairs, up to 12 at once. Contacts land on the new places, doors and timing follow, what touches or is out of reach is repaired, and every take says what was changed or why it cannot work. CPU only. |
 | motion_follow | Recreate the motion of a single-person video: name the video in `inbox` as `source`. Supports cut points, CPU only. Of several people in the picture one is copied at a time, and the later ones can stand in the room of the first, with a report of how far apart they are. Output a full-skeleton master, per-frame camera shots, and a named report; for an example, see "Recreate motion from video" in MOTION_2.md. |
 | kimodo_generate | Generate one or more segments. Supports multiple candidates, seeds, denoising steps, blend frames, starting orientation, independent text and constraint guidance, foot-sliding correction, and standard T-pose BVH. G1 follows the official default of disabling post-processing. With the SOMA models feet that stand slide less (`feet`, on by default), and a hand, a foot or the pelvis of one frame can be moved and the motion around it made again (`edit`): see "Generated motions" in MOTION_2_EN.md. |
-| kimodo_status | Pass `id` or `job` to check progress. Both status and submission accept `wait` (0–50 whole seconds). Result files are relative to the working directory. For failure details, see log.txt in the job. |
-| kimodo_cancel | Pass `id` or `job` to request cancellation. The current loading, inference step, or rendering subprocess finishes first. Files already written are kept. |
+| kimodo_status | Pass `id` to check progress. Result files are relative to the working directory. For failure details, see log.txt in the job. |
+| kimodo_cancel | Pass `id` to request cancellation. Files already written are kept. Check the outcome with `kimodo_status`. |
 | kimodo_score | Pass text and motions (array of SOMA NPZ paths). Returns cosine similarity in descending order using TMR to assist filtering; does not represent motion quality. |
 | kimodo_convert | Pass source and to to convert bidirectionally between kimodo NPZ and soma-bvh, g1-csv, and amass on the same skeleton. Supports frame rate, up/down axis, MuJoCo zero pose, and standard T pose. `to=glb` exports any master as it is to `motion.glb` for Godot and three.js (never tested in Unity), see [ASSETS_EN.md](ASSETS_EN.md). |
 | kimodo_review | For a motion with things in it pass views or problems and get still pictures views.png and problems.png within some tens of seconds: real skin, solid things, clipping in red. Without them it makes a film: pass source, which can be video, NPZ, or motion.json. You can specify start seconds, duration, frame rate, skeleton scale, and fitting iterations. Maximum 240 frames; video and JSON follow the single-person pose limits of motion-reference (JSON input maximum 3600 frames), and Kimodo NPZ source maximum 9600 frames. `viewOnly=true` renders no film and only writes `view.json` for the player of the workbench. |

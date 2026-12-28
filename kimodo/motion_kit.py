@@ -42,9 +42,9 @@ def _row(required=(), description=None, **properties):
                 **(dict(description=description) if description else {}))
 
 
-KITS = dict(type="array", minItems=1, maxItems=4, description="Things that the performer uses, by kind instead of by boxes: a car with its door, handles, seat, "
-            "sill, roof edge and steering wheel. The engine adds their solids to obstacles and their moving parts to objects, and poses name their places "
-            "(anchor, or words in position). motion_guide {\"topics\":[\"kits\"]} lists every place and measure. The same poses then run on another car: motion_fit.",
+KITS = dict(type="array", minItems=1, maxItems=4, description='Use motion_guide {"kit":"suv"} for places and measures. 用 kit 查点位和尺寸。 '
+            "Use a place as an anchor or in position. The engine adds solids to obstacles and moving parts to objects. "
+            "Use motion_fit to adapt the poses to another kit.",
             items=_row(
                 ["preset"], preset=dict(type="string", enum=sorted(motion_kits.PRESETS), description="The nearest kind. Everything can be changed with measures. "
                                         "custom is empty: give anchors, parts and solids."),
@@ -213,7 +213,7 @@ def _turned(v, yaw):
 
 
 def guide_hint(preset):
-    return f'See motion_guide {{"kit":"{preset}"}}.'
+    return f'查点位和尺寸。See motion_guide {{"kit":"{preset}"}}.'
 
 
 def guide(name):
@@ -222,7 +222,7 @@ def guide(name):
     preset = name if name in presets else next((p for p, row in presets.items() if row["kind"] == name and not row["measures"]), None)
     if preset is None:
         choices = sorted(set(presets) | set(motion_kits.DEFAULTS))
-        raise ValueError(f"kit {name!r} is unknown. Choose a preset or kind from {', '.join(choices)}.")
+        raise ValueError(f"kit {name!r} is unknown. Choose a preset or kind. 请选择预设或类别。 {', '.join(choices)}.")
     kit = Kit(dict(preset=preset))
     places = {}
     for key, row in kit.anchors.items():
@@ -245,17 +245,17 @@ def guide(name):
     for key in ("frame", "flap", "grab", "slides", "tail", "toward", "armrests"):
         if key in kit.measures:
             units[key] = "0/1"
-    side = "Facing +z, +x points left for side=left (default), right for side=right."
-    axes = "Kit metres [x outward on the chosen side, y up, z forward]."
+    side = "Facing +z, +x points left for side=left (default), right for side=right. +x 朝所选侧，默认左侧。"
+    axes = "Kit metres [x out, y up, z forward]. 局部坐标，米，向外、向上、向前。"
     if kit.kind == "vehicle":
-        side += " Front row, steering=left. Wheel and pedals only on driver side."
-        axes += " Origin on the ground at the outer skin beside the seat."
+        side += " Front row, steering=left. Wheel and pedals at driver seat only. 前排左舵，仅驾驶位有方向盘和踏板。"
+        axes += " Origin at ground level by seat, on outer skin. 原点在座位旁车身外沿的地面上。"
     elif kit.kind in ("door", "cabinet"):
-        side += " The hinge is on the chosen side."
+        side += " Hinge on this side. 铰链在所选侧。"
     if kit.kind in ("cabinet", "drawer"):
-        axes += " The front faces -z and +z goes inside."
+        axes += " Front faces -z, +z goes in. 正面朝 -z，+z 向里。"
     return dict(preset=preset, kind=kit.kind, side=side, axes=axes,
-                placesFormat="[position, use, moving part if any] at rest",
+                placesFormat="[position, use, moving part if any] at rest. 静止时的位置、用途、活动部件（如有）。",
                 places=places, measures=kit.measures, units=units)
 
 
@@ -272,7 +272,7 @@ def _measured(spec):
     wrong = sorted(set(given)-set(known))
     if wrong:
         fields = ", ".join(sorted(known)) or "no measures"
-        raise ValueError(f"kits.measures: unknown {', '.join(wrong)[:60]}. A {preset['kind']} has {fields}. {guide_hint(spec['preset'])}")
+        raise ValueError(f"kits.measures: unknown {', '.join(wrong)[:48]}. A {preset['kind']} has {fields}. {guide_hint(spec['preset'])}")
     result = {**known, **given}
     if hasattr(motion_kits, "check_"+preset["kind"]):
         problem = getattr(motion_kits, "check_"+preset["kind"])(result)

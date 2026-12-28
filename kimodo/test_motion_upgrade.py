@@ -69,6 +69,7 @@ class UpgradeTests(unittest.TestCase):
         with patch.object(self.engine.subprocess, "Popen", side_effect=AssertionError("unexpected rerun")):
             replay = call("kimodo_generate", dict(self.args, idempotencyKey=self.key))
             self.assertEqual(replay, self.original)
+            self.assertEqual(call("kimodo_generate", dict(self.args, idempotencyKey=self.key, wait=1)), self.original)
             self.assertNotIn("metrics", replay["rlink"]["artifacts"][0])
             self.assertNotIn("sourceSha256", replay["rlink"]["artifacts"][1])
             self.assertEqual(link.source_fidelity(self.engine.HOME, self.name, self.digest), "generated")

@@ -80,6 +80,8 @@ GUIDE_SCHEMA = dict(contract=dict(type="string", minLength=1, maxLength=64, desc
                     actions=dict(type="array", minItems=1, maxItems=12, uniqueItems=True,
                                  items=dict(type="string", minLength=1, maxLength=600),
                                  description="First two actions. Exact ids, titles and aliases select poses. Other text gives the index. Use a recipe's example field or an id in exampleRefs for a whole request."),
+                    kit=dict(type="string", minLength=1, maxLength=64,
+                             description="Preset or kind, e.g. suv or door. Lists places, uses, axes and defaults. 按预设或类别查点位、用途、坐标轴和默认尺寸。"),
                     kits=dict(type="array", items=dict(type="object"), description="Optional scene presets for tips."),
                     objects=dict(type="array", items=dict(type="object"), description="Optional named things with held or kind for tips."),
                     contacts=dict(type="array", items=dict(type="object"), description="Optional contacts with object names for tips."),
@@ -714,19 +716,21 @@ def _fit_actions(result):
 
 def guide(args):
     """Short craft knowledge shipped with the engine. Starting points, not rules that override the request."""
+    result = dict(schema="ruyi.motion.guide.v1", readOnly=True)
     if "kit" in args:
         import motion_kit
-        return dict(schema="ruyi.motion.guide.v1", readOnly=True, **motion_kit.guide(args["kit"]))
+        result.update(motion_kit.guide(args["kit"]))
+        if not args.keys() & {"topics", "actions", "example"}:
+            return result
     if "example" in args:
         from motion_recipes import example, examples
         if args["example"] == "list":
-            return dict(schema="ruyi.motion.guide.v1", readOnly=True, examples=examples())
-        return dict(schema="ruyi.motion.guide.v1", readOnly=True, example=example(args["example"]))
+            return dict(result, examples=examples())
+        return dict(result, example=example(args["example"]))
     if "actions" in args:
         from motion_recipes import find, index
         found = [find(text) for text in args["actions"][:2]]
         rows = [row for matches in found for row in matches]
-        result = dict(schema="ruyi.motion.guide.v1", readOnly=True)
         tips = []
         if not all(found):
             result["available"] = index()
@@ -756,10 +760,9 @@ def guide(args):
         raise ValueError("A guide file is missing from this installation. Reinstall the engine.") from None
     if "topics" in args:
         rest = args["topics"][3:]
-        return dict(schema="ruyi.motion.guide.v1", readOnly=True, topics=list(rows.values()),
+        return dict(result, topics=list(rows.values()),
                     **(dict(notAnswered=rest, use="Read these first. Ask again for the rest if you still need them.") if rest else {}))
-    return dict(schema="ruyi.motion.guide.v1", readOnly=True,
-                topics=[dict(topic=t, title=d["title"], when=d["when"]) for t, d in rows.items()])
+    return dict(result, topics=[dict(topic=t, title=d["title"], when=d["when"]) for t, d in rows.items()])
 
 
 def _placed(args):
