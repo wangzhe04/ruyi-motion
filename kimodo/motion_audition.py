@@ -49,7 +49,7 @@ CRITERIA = dict(
     type="object", additionalProperties=False, minProperties=1,
     description="Optional hard bounds over full source clips. Speed and velocity in m/s. Path and displacement "
                 "are horizontal. Rise is signed end minus start Y. Loop gates require loopMode. "
-                "grip checks wrist separation over [startFrame,endFrame) in metres, including linear "
+                "grip checks palm separation over [startFrame,endFrame) in metres, including linear "
                 "motion between adjacent samples. It cannot verify hand orientation or grasp.",
     properties={key: dict(type="integer" if key.startswith("frames") or key in _STEP_RULES or key == "maxLoopContactMismatch"
                          else "number", minimum=lo, maximum=hi) for key, (lo, hi, *_) in _RULES.items()})
@@ -191,7 +191,7 @@ def validate(args):
 
 
 def _measure(data, sk, grip, carried_box=None, trajectory=None):
-    from motion_quality import closest_approach, effector_index
+    from motion_quality import closest_approach, effector_index, target_points
     import numpy as np
     roots = data["root_positions"]
     delta = roots[-1] - roots[0]
@@ -213,7 +213,11 @@ def _measure(data, sk, grip, carried_box=None, trajectory=None):
                 return values
             if left == right or not (0 <= left < xyz.shape[1] and 0 <= right < xyz.shape[1]):
                 return values
-            separation = xyz[start:end, left].astype(float) - xyz[start:end, right].astype(float)
+            try:
+                a, b = (target_points(data, sk, hand, slice(start, end)) for hand in ("left-hand", "right-hand"))
+            except (KeyError, IndexError, TypeError, ValueError):
+                return values
+            separation = a.astype(float) - b.astype(float)
             distance = np.linalg.norm(separation, axis=-1)
             errors = np.abs(distance - grip["distanceMetres"])
             if np.isfinite(errors).all():

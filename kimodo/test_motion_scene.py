@@ -11,7 +11,7 @@ import numpy as np
 import engine
 import motion_hyperlink as link
 import plugin
-from motion_quality import effector_index, pose_tracks
+from motion_quality import effector_index, pose_tracks, target_points
 from motion_scene import _guard, issues, measure, repair_scene
 from test_motion_ik import pose
 
@@ -22,7 +22,7 @@ def contact(data, sk, joint="right-hand", frame=15, distance=.035):
     shoulder = data["posed_joints"][frame, sk.joint_parents[sk.joint_parents[idx]]]
     axis = (shoulder-wrist)/np.linalg.norm(shoulder-wrist)
     return dict(joint=joint, mode="contact", startFrame=frame-2, endFrame=frame+3,
-                position=(wrist+distance*axis).tolist(), toleranceMetres=.0001)
+                position=(target_points(data, sk, joint)[frame]+distance*axis).tolist(), toleranceMetres=.0001)
 
 
 def box(**extra):
@@ -118,8 +118,7 @@ class SceneTests(unittest.TestCase):
 
     def test_interframe_only_ik_is_diagnostic_and_new_crossings_are_refused(self):
         sk, r, p = pose(77, frames=3)
-        idx = effector_index(sk, "left-hand")
-        center = pose_tracks(r, p, sk, 30.)["posed_joints"][0, idx]
+        center = target_points(pose_tracks(r, p, sk, 30.), sk, "left-hand")[0]
         p[0, 0] -= .03
         p[1:, 0] += .03
         wall = box(joint="left-hand", boxMin=(center-.005).tolist(), boxMax=(center+.005).tolist(),
@@ -278,7 +277,7 @@ class SceneTests(unittest.TestCase):
         sk, r, p = pose(77)
         data = pose_tracks(r, p, sk, 30)
         idx = effector_index(sk, "right-hand")
-        hand = data["posed_joints"][15, idx]
+        hand = target_points(data, sk, "right-hand")[15]
         surface = box(joint="right-hand", mode="contact",
                       boxMin=(hand-[.2, .2, .2]).tolist(), boxMax=(hand+[.2, -.04, .2]).tolist())
         old = measure(data, sk, [surface])

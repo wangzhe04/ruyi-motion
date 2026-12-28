@@ -240,7 +240,7 @@ tool("kimodo_generate", "Describe one person's motion in English, one sentence p
                          "candidates[0].edit says whether it arrived, and in fix what to do if not. bind expectedSources. segments: one, with the sentence of the clip and its length in seconds, at most 10. "
                          "SOMA models only.",
              properties=dict(source=FILE, frame=number(0, 9599), joint=enum("pelvis", "left-hand", "right-hand", "left-foot", "right-foot"),
-                             position=dict(type="array", minItems=3, maxItems=3, items=number(-10000, 10000, "number"), description="World metres, Y up, of the pelvis joint, the wrist or the ankle."))),
+                             position=dict(type="array", minItems=3, maxItems=3, items=number(-10000, 10000, "number"), description="World metres, Y up, of the pelvis joint, palm centre or ankle."))),
          "review": BOOL,
          "reviewCandidate": dict(number(1, 8), description="With review=true, preview this published 1-based candidate. Default 1.")}, ["segments"])
 tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. "
@@ -293,10 +293,10 @@ SCENE = dict(array(dict(
                 "radius. Zero-based [startFrame,endFrame) on the source for analysis or output for editing. "
                 "Tests named joint points or spheres including linear motion between adjacent source samples. "
                 "Inspect scene_constraints even for a completed job.")
-REPAIR_SCENE = dict(BOOL, default=False, description="Try bounded human wrist/ankle IK for scene constraints. "
+REPAIR_SCENE = dict(BOOL, default=False, description="Try bounded human palm/ankle IK for scene constraints. "
                     "Corrections up to 8 cm. Pelvis and G1 are diagnostic only. Existing target keys take priority.")
 tool("motion_analyze", "Measure a Kimodo NPZ without changing it. CPU only. Optional limits, loop closure and "
-     "wrist/ankle target checks (metres, Y up, absolute source frames). Poll kimodo_status. "
+     "palm/ankle target checks (metres, Y up, absolute source frames). Wrist errors in targets[].wrist. Poll kimodo_status. "
      "For foot sliding report result.footSlide (low moving feet, end exclusive) separately from planted drift. "
      "With groundMetres, check bodyFloor advice on human clips even when limits pass. interaction.scene.groundMetres overrides groundMetres for interaction. "
      "interaction: {} judges grips, doors, effort, support, joints, flow and eyes of any human take with a score and the worst three things to fix. "
@@ -346,7 +346,7 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
          "repair": REPAIR, "lockFeet": FOOT_LOCK,
          "repairSeams": dict(BOOL, default=False, description="Explicitly reduce excess horizontal acceleration "
                              "inside overlaps. May change root position up to 0.20 m. Protects target windows and support."),
-         "targets": dict(TARGETS, description="Human wrist and ankle IK targets. Output frames at 30 fps. "
+         "targets": dict(TARGETS, description="Human palm and ankle IK targets. Output frames at 30 fps. "
                          "World coordinates in metres, Y up. Inspect final errors and effector_targets."),
          "groundMetres": GROUND,
          "loopMode": LOOP_MODE, "loopBlendFrames": number(3, 120),
@@ -530,7 +530,7 @@ def info():
                          "Default exports SOMA BVH, G1 CSV or SMPL-X AMASS. Review covers first 8 s of reviewCandidate (default 1). "
                          "For other samples/intervals use kimodo_review. Keep NPZ for reuse. "
                          "Use motion_analyze for diagnosis and motion_loop to close one original NPZ. "
-                         "For stitching, wrist/ankle targets, Blender or UE5 call motion_compose on original NPZ files. "
+                         "For stitching, palm/ankle targets, Blender or UE5 call motion_compose on original NPZ files. "
                          "For Godot, Unity or three.js files call kimodo_convert with to=glb. "
                          "Foot locks and enhanced seam repair are separate opt-ins. "
                          "Poll kimodo_status with the existing id. Inspect checks and fidelity before reusing the master. "
@@ -735,9 +735,10 @@ def dispatch(name, args, schema, meta, closed=None):
     if name == "motion_perform":
         args = motion_perform.prepared(args)
     if name == "motion_plan":
+        from motion_kit import positions
         import motion_speech
         import motion_timeline
-        args = motion_timeline.expand(motion_speech.read(args))
+        args = motion_timeline.expand(motion_speech.read(positions(args)))
     if name == "kimodo_info":
         return info()
     if name == "motion_plan":

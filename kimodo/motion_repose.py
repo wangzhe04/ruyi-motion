@@ -8,6 +8,7 @@ What earlier edits put somewhere in that part is pinned as well: meta.json besid
 Works on the 30 joints of SOMA that the model knows. Other joints of the clip, such as fingers, stay as they are. Metres, Y up, 30 frames a second.
 """
 import motion_rules as rules
+from motion_quality import PALM, uses_palm
 
 FPS = 30
 JOINTS = ("pelvis", "left-hand", "right-hand", "left-foot", "right-foot")
@@ -40,17 +41,31 @@ def _miss(distance, short=0.):
     return 0. if excess <= 1e-12 else excess
 
 
+def _place(data, sk, row):
+    """Saved edits without a point label targeted the wrist, even when replayed on a newer engine."""
+    joint, frame = row["joint"], row["frame"]
+    index = sk.bone_order_names.index(bone(joint))
+    palm = row.get("point") == "palm"
+    if "posed_joints" in data and (not palm or "global_rot_mats" in data):
+        point = data["posed_joints"][frame, index]
+        world = data["global_rot_mats"][frame, index] if palm else None
+    else:
+        pose = Pose(data["local_rot_mats"][frame], data["root_positions"][frame], sk)
+        point, world = pose.at[index], pose.world[index]
+    return point+world @ PALM[joint.split("-")[0]] if palm else point
+
+
 def still_there(edits, data, *, keep_misses=False):
     """A range replacement drops displaced targets. A pose edit keeps the delivered positions."""
     import numpy as np
     from compose import skeleton
     places = data["posed_joints"]
-    names = skeleton(places.shape[1]).bone_order_names
+    sk = skeleton(places.shape[1])
     kept = []
     for row in edits:
         if not 0 <= row["frame"] < len(places):
             continue
-        there = places[row["frame"], names.index(bone(row["joint"]))]
+        there = _place(data, sk, row)
         if _miss(np.linalg.norm(there-row["position"])) == 0:
             kept.append(row)
         elif keep_misses:
@@ -303,6 +318,8 @@ class Edit:
         from motion_feet import Legs, footing
         self.request, self.frame, self.joint = request, request["frame"], request["joint"]
         self.sk, self.full = skeleton(30), skeleton(original["local_rot_mats"].shape[1])
+        if uses_palm(self.sk, self.joint):
+            self.request = dict(request, point="palm")
         names = self.full.bone_order_names
         self.names, self.mine = self.sk.bone_order_names, [names.index(name) for name in self.sk.bone_order_names]
         self.r, self.p = original["local_rot_mats"][:, self.mine].astype(float), original["root_positions"].astype(float)
@@ -330,9 +347,22 @@ class Edit:
 
     def _bend(self, keep):
         import numpy as np
-        key = bend(self.r[self.frame], self.p[self.frame], self.sk, self.joint, self.request["position"], keep, self.also)
+        r, p = self.r[self.frame], self.p[self.frame]
+        # The model pins the wrist. Keep the hand's world orientation and subtract its rotated offset.
+        goals = {self.joint: self.request["position"], **self.also}
+        hands = [row["joint"] for row in (self.request, *self.earlier) if row["frame"] == self.frame and row.get("point") == "palm"]
+        if hands:
+            before = Pose(r, p, self.sk)
+            for joint in hands:
+                goals[joint] = goals[joint]-before.world[self.names.index(bone(joint))] @ PALM[joint.split("-")[0]]
+        key = bend(r, p, self.sk, self.joint, goals.pop(self.joint), keep, goals)
+        if hands:
+            bent = Pose(key[0], key[1], self.sk)
+            for joint in hands:
+                index = self.names.index(bone(joint))
+                key[0][index] = bent.world[bent.parents[index]].T @ before.world[index]
         after = self.places(key[0][None], key[1][None])[0]
-        short = [float(np.linalg.norm(after[self.names.index(bone(row["joint"]))]-row["position"])) if row["frame"] == self.frame else 0. for row in self.earlier]
+        short = [float(np.linalg.norm(after[self.names.index(bone(row["joint"]))]-goals[row["joint"]])) if row["frame"] == self.frame else 0. for row in self.earlier]
         return key, short, after
 
     def pose(self, told):
@@ -433,8 +463,7 @@ class Edit:
         at = self.places(r, p)
         back = np.maximum(np.minimum(leaning(self.at[middle], self.names), 0.)-leaning(at[middle], self.names), 0.).max()
         def off(row):
-            name = bone(row["joint"])
-            place = data["posed_joints"][row["frame"], self.full.bone_order_names.index(name)] if "posed_joints" in data else at[row["frame"], self.names.index(name)]
+            place = _place(data, self.full, row) if "posed_joints" in data or row.get("point") else at[row["frame"], self.names.index(bone(row["joint"]))]
             return float(np.linalg.norm(place-row["position"]))
         ruler = contacts(r, p) if receipt is None else None
         slide = receipt["slideMetres"] if receipt is not None else distance(r, p, ruler)
@@ -576,6 +605,8 @@ def generate(args, progress, device, model):
     where = dict(source=request["source"], startFrame=edit.first, endFrame=edit.end, blendFrames=PINS+1)
     meta = dict(texts=[text], durations=[(edit.seen[1]-edit.seen[0])/FPS], diffusion_steps=steps, num_samples=1, seed=best["provenance"]["seed"], model=args.get("model", DEFAULT), replaceRange=where)
     current = dict(joint=edit.joint, frame=edit.frame, position=request["position"])
+    if "point" in edit.request:
+        current["point"] = edit.request["point"]
     meta["edits"] = still_there([*edit.edits, current], best["data"], keep_misses=True)
     provenance = best["provenance"]
     return dict(batch=[best["data"]], quality=None, original=original, meta=meta, tracks=best["tracks"], segmentFrames=[edit.seen[1]-edit.seen[0]], fps=FPS, device=device,

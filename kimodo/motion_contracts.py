@@ -21,12 +21,12 @@ PLAN_FIRST = "Plan the last useful stance first, leave the working hand free, an
 
 DESCRIPTIONS = {
     "motion_keyframe":
-        "Key poses for props, places and steps. Edit with base. "
+        "Key poses for props and steps. "
         f"{PLAN_FIRST} Metres, degrees, 30 fps, Y up. Start at the origin "
         "facing +Z without base, +X is their left, their right is negative x. * is required. Lift a cup "
         "{\"objects\":[{\"name\":\"cup\",\"origin\":[-0.2,1,0.45],\"held\":[{\"joint\":\"right-hand\",\"startFrame\":30,\"endFrame\":61}]}],\"poses\":[{\"frame\":0},"
         "{\"frame\":30,\"rightHand\":{\"position\":[-0.2,1,0.45],\"thumb\":[0,1,0]}},{\"frame\":60,\"rightHand\":{\"position\":[-0.2,1.3,0.35]}}]}. "
-        "More: motion_guide {\"contract\":\"motion_keyframe\",\"fields\":[\"poses.leftHand\"]}.",
+        "motion_guide {\"contract\":\"motion_keyframe\",\"fields\":[\"poses.leftHand\"]}.",
     "kimodo_generate":
         "Describe one person's motion in English, one sentence per segment. For props, precise contact, positions or step counts use motion_keyframe. "
         'Edit clips with motion_compose or motion_keyframe with base. Try {"segments":[{"text":"A person waves with the '
@@ -67,29 +67,29 @@ DESCRIPTIONS = {
 # "" shows type and choices without a word, None only the type.
 WORDS = {
     "motion_keyframe": {
-        "poses": "In frame order. A hand that stays is written again in the next pose.",
-        "poses[]": "{frame or beat, name, holdFrames, like: repeats that pose, mirror: true, hit: through|stop|bounce, ease, shoulders}",
-        "poses.support": "Carries weight: left-foot@ground, pelvis@seat; [] in the air. The same place and position twice in a row: it stays.",
+        "poses": "Fixed hand written again in the next pose. Hands, feet, pelvis take keys.where xyz or by offsets with base.",
+        "poses[]": "{frame or beat, name, holdFrames, like, mirror, hit: through|stop|bounce, ease, shoulders}",
+        "poses.support": "Weight on left-foot@ground, pelvis@seat. [] airborne. Repeat place and position to hold.",
         "poses.move": "The way starts here. walk, turn, run: the pelvis at both ends and no feet, the engine places the steps.",
         "poses.steps": "Footfalls including the closing step.",
         "poses.pelvis": "{position: y 1.0 standing, 0.55 seated; yawDegrees 0 faces +Z, 90 +X; pitchDegrees + tips forward; rollDegrees + leans left; anchor, offset}",
         "poses.spine": "{leanDegrees + forward, sideDegrees + left, twistDegrees + left}",
         "poses.head": "{lookAt: [x,y,z] or a name} or {yawDegrees + left, pitchDegrees + down, rollDegrees + left}",
         "poses.leftHand": "{position: centre of the palm, anchor: kit place, offset, hover, swivelDegrees + elbow out, wristDegrees + to the palm, wristSideDegrees + to thumb}",
-        "poses.leftHand.space": "world if left out; pelvis, chest: [left, up, forward] from it; or an object, turning with it.",
+        "poses.leftHand.space": "world if left out; pelvis, chest: [left, up, forward] or object name.",
         "poses.leftHand.palm": "Words: from the pelvis. [x,y,z]: in space.",
-        "poses.leftHand.thumb": "Or where the thumb side points, in space: [0,1,0] for a cup, a sword.",
+        "poses.leftHand.thumb": "Thumb axis in space. Cup [0,1,0].",
         "poses.leftHand.fingers": "Or {thumb, index, middle, ring, pinky: 0 straight, 1 closed; spread, shape}",
-        "poses.leftHand.relax": "Idle: the arm hangs.",
+        "poses.leftHand.relax": "Idle arm.",
         "poses.rightHand": "As leftHand.",
         "poses.leftFoot": "{position: sole under the ankle (floor y is groundMetres); yawDegrees 0 is +Z; pitchDegrees + heel up; swivelDegrees + knee out; space, anchor, pivot}",
         "poses.rightFoot": "As leftFoot.",
-        "poses.pose": "Whole body: {preset: stand|relaxed|seated|crouch} or {source, frame}",
-        "base": "Edit {source*, blendFrames, startFrame, endFrame, degrees: written|added}. Spine, head and wrist angles are final by default. Use added for offsets.",
-        "objects": "Things in a hand or that move. In both hands: held by chest, both hands with space = its name.",
-        "objects[]": "{name*, origin: where it lies and a hand closes, points: from there to the tip of a blade, keys: [{frame*, position, degrees}], flights}",
+        "poses.pose": "{preset: stand|relaxed|seated|crouch} or {source, frame}",
+        "base": "Edit {source*, blendFrames, startFrame, endFrame, degrees: written (final) or added (offsets)}",
+        "objects": "Two hands: held by chest, both hands in its space.",
+        "objects[]": "{name*, origin: grip, points: grip to tip, keys: [{frame*, position, degrees}], flights}",
         "objects.held": "{joint*: left-hand|right-hand|chest|pelvis, startFrame*: the hand is at it, endFrame*: first frame without, snap: true with points or hangs, hangs}",
-        "objects.drive": "A hand on it opens it: {strokes: [{to*: degrees or metres from shut, startFrame*, endFrame, style: gentle|normal|brisk|slam}]}",
+        "objects.drive": "Hand opens {strokes: [{to*: degrees or metres from shut, startFrame*, endFrame, style: gentle|normal|brisk|slam}]}",
         "kits": "Anchors via motion_guide kit=suv. yawDegrees sets front. side picks door hinge.",
         "kits[]": "{preset*: chair|stool|house-door|cupboard|drawer|ladder|motorbike|sedan|compact|sports|suv|pickup|van|supercar|custom, name, position, side, measures}",
         "obstacles": "World metres: {name*, boxMin, boxMax, kind, soft} or {name*, shape: capsule|cylinder, from, to, radius}; object: moves with it, given as at 0 degrees",
@@ -219,7 +219,7 @@ def told(schema, words, path):
     if not names and not words.get(path+"[]"):
         text = words[path] if path in words else first(schema.get("description"), CUT)
         return dict(type=schema["type"]) if text is None else said(plain(schema), text)
-    out = row = dict(type=schema.get("type", "object"))
+    out = row = plain(schema) if isinstance(schema.get("type"), list) else dict(type=schema.get("type", "object"))
     if each := next((key for key in EACH if isinstance(schema.get(key), dict) and "properties" in schema[key]), None):
         out[each] = row = said(dict(type="object"), words.get(path+"[]"))
     if names:

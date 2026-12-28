@@ -56,7 +56,7 @@ PLAIN = frozenset("""cameIn credits accents activity along angles artifacts asse
     note numericStatus objects obstacles otherPace output package parts path pauses pelvisLoweredMetres phaseCount phasesSha256 pinTargets pins placement points poseDifference poses profile
     project projectRelativePath promptBatch ranking read reactions reference reloaded repair replaceRange retimed review reviewFrames reviewRequired revision rhythm rootMotion rootReadback
     rounds rules sampledFrames samples schema score scores scoresV2 scoreV2 seams seconds seed segments sha256 shots size skeleton sheet solids source sourceEnd sourceSha256 sourceStart
-    start startFrame endFrame step steps strength support surface take target targetRevision targetRig tracks travel unreal variant verdict verifyOnlyId view viewOnly weight words
+    start startFrame endFrame step steps strength support surface take target targetRevision targetRig tracks travel unreal variant verdict verifyOnlyId view viewOnly weight where words
     ueRoot exportReadback sourceAssets resource passes rig sourceFps frameCount options comparison fitted effort takeStart notes meets number sceneSummary spaceSummary promptIndex
     sheets sheetFrames closeups tags sideCorrections facingEvidence framing pathInset silhouetteTarget silhouetteIoU lowConfidenceFraction worstFrames
     silhouetteTrials focusFrame initialKeys finalKeys beforePx afterPx width height readerModel""".split())

@@ -37,7 +37,7 @@ SPACES = ("world", "pelvis", "chest")
 DEGREES = "written", "added"
 # Measured tolerances of the delivered file. A target is the palm centre or the sole under the ankle.
 TARGET, PIN = motion_rules.at("reach.target"), motion_rules.at("reach.contact")
-FACE = .3                                     # metres. A wrist this close to the head belongs to it, as in a salute.
+FACE = .3                                     # metres. A hand this close to the head belongs to it, as in a salute.
 
 
 def _number(low, high, kind="number", **more):
@@ -144,6 +144,10 @@ POSE = _object(
     ease=dict(type="string", enum=list(EASES), description="Way from this pose to the next. smooth passes through "
               "keys without stopping. hold waits here for 60 percent of the interval. accelerate starts from rest, so it belongs after a stop, "
               "decelerate ends at rest. In the middle of one swing both stall it."))
+for _part in (*LIMBS, "pelvis"):
+    POSE["properties"][_part] = dict(POSE["properties"][_part], type=["object", "array"],
+                                     items=XYZ["items"], minItems=3, maxItems=3)
+    POSE["properties"][_part]["properties"]["by"] = XYZ
 PROPERTIES = dict(
     frames=_number(2, MAX_FRAMES, "integer", description="Length at 30 fps. Default ends at the last pose or base."),
     base=_object(["source"], description="Edit a clip. Spine, head and wrist angles set the final pose by default. Use added for offsets. Omit swivelDegrees to keep elbow and knee turns. "
@@ -178,11 +182,9 @@ PROPERTIES = dict(
                    "runs to the left with +."),
         flights=_list(motion_throw.SCHEMA, 8, motion_throw.DESCRIPTION)),
         8, "Rigid things: a door or a box that moves by its keys, a sword or a cup that a hand holds. Needs keys, drive or held. A part of a kit is listed only to give it drive or keys. The preview marks their origin."),
-    poses=_list(POSE, MAX_POSES, "Sorted key poses. Give only what this pose decides. Everything else moves on between "
-                          "its neighbouring keys: a pelvis angle that is left out keeps going between the keys around it and is not 0. Without a base, what the first pose leaves out is a stand at the "
-                          "origin. World is Y up, metres, character faces +Z, +X is its left, so things at its right have a negative x. After a turn to "
-                          "180 degrees that is the other way round: its left is -X. To keep a "
-                          "hand at rest, write it again in the next pose, or it already sets out for its next place."),
+    poses=_list(POSE, MAX_POSES, "Sorted key poses. Hands, feet and pelvis take [x,y,z] for position or, with base, {by:[x,y,z]} alone for world offsets. "
+                          "An omitted angle interpolates and is not 0. Without base start standing at the origin. World is Y up, metres, character faces +Z, +X is its left. "
+                          "Repeat a hand in the next pose to keep it still."),
     obstacles=motion_readback.OBSTACLES,
     contacts=_list(_object(
         ["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(LIMBS.values())),
@@ -224,7 +226,7 @@ DESCRIPTION = ("Author full skeleton motion on CPU at 30 fps with key poses, con
                "Use it when text generation misses an action. "
                "Use named places in kits for cars, doors, chairs and ladders. A hand can drive a door with objects[].drive. "
                "Poll kimodo_status. Check result.keys.warnings and effector_targets, then result.keys.interaction for the score and three worst issues. "
-               "See each pose in result.keys.body and inspect skin and solids with kimodo_review views or problems. "
+               "See result.keys.body and keys.where (world xyz by frame). Inspect skin and solids with kimodo_review views or problems. "
                "For natural in-betweens pass result.keys.fewerPins to kimodo_generate, then key hands and feet on the generated clip as base.")
 
 
@@ -262,7 +264,7 @@ def explain(error):
 
 def timed(args):
     """Every pose with its frame: beats, counts and words worked out, repeated poses written out."""
-    return motion_timeline.expand(motion_speech.read(args)) if isinstance(args.get("poses"), list) else args
+    return motion_timeline.expand(motion_speech.read(motion_kit.positions(args))) if isinstance(args.get("poses"), list) else args
 
 
 def prepared(args):
@@ -489,6 +491,10 @@ def _crossed_hands(args):
              "The left hand is placed on what the right one holds and the right hand on what the left one holds. Give one of them its place in world or chest.")
 
 
+def relative(args):
+    return any("by" in pose.get(key, {}) for pose in args["poses"] for key in (*LIMBS, "pelvis"))
+
+
 def validate(args, frames=None):
     """Refuse contradictions before a job exists. Reach problems are measured and reported later."""
     args = motion_kit.expand(args)
@@ -510,6 +516,13 @@ def validate(args, frames=None):
     known = ", ".join(names) or "none"
     poses = args["poses"]
     _ordered(poses, "poses", frames)
+    if relative(args):
+        _require(not any(args.get(k) for k in ("contacts", "objects", "ballistic", "offsets", "layers", "style", "chains", "face", "speech")),
+                 "by edits only the base. Leave other changes for a separate edit.")
+        for i, pose in enumerate(poses):
+            for key in pose.keys()-{"frame", "name", "ease", "role", "purpose", "support"}:
+                _require((key in LIMBS or key == "pelvis") and set(pose[key]) == {"by"},
+                         f"poses[{i}].{key}: use by alone for hands, feet and pelvis. Make other changes in a separate edit.")
     for i, row in enumerate(poses):
         where = f"poses[{i}]"
         _require("steps" not in row or row.get("move") in ("walk", "turn", "run"), f"{where}.steps counts footfalls and needs move walk, turn or run on the same pose.")
@@ -685,7 +698,7 @@ def keyframe(job, args, progress):
     motion = derive(r, p, sk, ground, torch.float32)
     labels = solver.contact_labels(stepped, {k: v.numpy() for k, v in motion.items()}, sk, contacts)
     if clip:
-        labels = solver.kept_labels(labels, motion["posed_joints"].numpy(), clip)
+        labels = solver.kept_labels(labels, motion["posed_joints"].numpy(), clip, feet=sk if relative(args) else None)
     motion["foot_contacts"] = torch.as_tensor(labels, dtype=motion["foot_contacts"].dtype)
     kept = native and frames == len(base[1]) and np.allclose(p, base[1], rtol=0., atol=1e-6)
     if kept:
@@ -1039,6 +1052,7 @@ def hand_windows(args, contacts, data, sk):
 
     An arm that the engine swings along by itself has none."""
     import numpy as np
+    from motion_quality import target_points
     rows = [{k: row[k] for k in ("joint", "startFrame", "endFrame")} for row in contacts if row["joint"].endswith("hand")]
     xyz, names = data["posed_joints"], sk.bone_order_names
     for key, joint in LIMBS.items():
@@ -1050,9 +1064,9 @@ def hand_windows(args, contacts, data, sk):
             if not spec and "pose" not in row:
                 continue
             kind = None
-            if "position" in spec and not spec.get("swings"):
+            if ("position" in spec or "by" in spec) and not spec.get("swings"):
                 space = spec.get("space", "world")
-                head, hand = (xyz[frame, names.index(name)] for name in ("Head", key[:-4].capitalize()+"Hand"))
+                head, hand = xyz[frame, names.index("Head")], target_points(data, sk, joint, frame)
                 kind = "body" if space in ("pelvis", "chest") or space == "world" and np.linalg.norm(head-hand) < FACE else "scene"
             if last and last["kind"] == kind and "base" not in args:
                 last["endFrame"] = frame+1                              # The hand travels from one place to the next.
@@ -1074,8 +1088,9 @@ DRAFT = ("This is a draft: solved once, not given room and not measured. Hands, 
 def drafted(args, tracks, sk):
     """All that is said about a draft: where the body is at its poses, and that nobody has checked anything. The same form as a report, and never passed."""
     rows = [row for row in args["poses"] if "auto" not in row]
-    return dict(schema=SCHEMA_ID, draft=True, passed=False, rules=motion_rules.rule(), targets=[], contacts=[], reach=[], reviewFrames=sorted({row["frame"] for row in rows})[:24], warnings=[DRAFT],
-                body=motion_readback.describe(real(args, tracks), sk, [row["frame"] for row in rows], ground=args.get("groundMetres", 0.), supports=[row.get("support") for row in rows]))
+    keys = dict(schema=SCHEMA_ID, draft=True, passed=False, rules=motion_rules.rule(), targets=[], contacts=[], reach=[], reviewFrames=sorted({row["frame"] for row in rows})[:24], warnings=[DRAFT])
+    describe(keys, args, tracks, sk)
+    return keys
 
 
 def assess(asked, args, notes, data, sk, base, sourced, detours):
@@ -1311,14 +1326,37 @@ def twisted_feet(args, tracks, sk, feet):
     return [text for text, _ in rows], [peak for _, peak in rows]
 
 
+def describe(keys, asked, tracks, sk):
+    """Use the same saved palm and sole positions for the words and the copyable world coordinates."""
+    import motion_keys_solve as solver
+    rows, size = [row for row in asked["poses"] if "auto" not in row], asked.get("characterScale", 1.)     # Gestures that the engine added need no words.
+    frames = [row["frame"] for row in rows]
+    points = {}
+    if not keys.get("draft") or motion_rules.rule() >= 6:
+        points = {key: solver.points(tracks, sk, joint)*size for key, joint in LIMBS.items()}
+    keys["body"] = motion_readback.describe(real(asked, tracks), sk, frames, ground=asked.get("groundMetres", 0.),
+        soles={s: points[s+"Foot"] for s in ("left", "right")} if points else None,
+        palms={s: points[s+"Hand"] for s in ("left", "right")} if points else None, supports=[row.get("support") for row in rows])
+    if motion_rules.rule() >= 6:
+        points["pelvis"] = tracks["root_positions"]*size
+        last = len(points["pelvis"])-1
+        count = min(12, len(frames))
+        while True:
+            at = [frames[round(i*(len(frames)-1)/max(1, count-1))] for i in range(count)]
+            if not at or at[-1] != last:
+                at.append(last)
+            where = dict(frame=at, **{key: (xyz[at].round(3)+0.).tolist() for key, xyz in points.items()})
+            if count <= 2 or len(json.dumps(where, separators=(",", ":"))) <= 1500:
+                keys["where"] = where
+                break
+            count -= 1
+
+
 def read_back(keys, asked, args, notes, tracks, sk, base=None):
     """Say where the body is, where it runs into things and which steps it takes."""
     import motion_keys_solve as solver
-    rows, size = [row for row in asked["poses"] if "auto" not in row], asked.get("characterScale", 1.)     # Gestures that the engine added need no words.
-    both = lambda limb: {s: solver.points(tracks, sk, f"{s}-{limb}")*size for s in ("left", "right")}  # noqa: E731
-    keys["body"] = motion_readback.describe(
-        real(asked, tracks), sk, [row["frame"] for row in rows], ground=asked.get("groundMetres", 0.), soles=both("foot"),
-        palms=both("hand"), supports=[row.get("support") for row in rows])
+    size = asked.get("characterScale", 1.)
+    describe(keys, asked, tracks, sk)
     keys["steps"] = [dict(foot=side, frame=frame) for side, frame in motion_steps.landings(args)]
     parts, moved = moving_parts(asked, tracks, sk, keys["contacts"])
     if parts:

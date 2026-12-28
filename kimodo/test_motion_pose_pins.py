@@ -146,7 +146,7 @@ class PoseChecks(unittest.TestCase):
         self.assertEqual(rows[3]["velocityGapMetresPerSecond"], 0.)
         self.assertTrue(all(r["rotationDegrees"] is None for r in rows[1:]))
 
-    def test_world_space_positions_full_body_and_only_the_requested_wrist_or_ankle(self):
+    def test_world_space_positions_full_body_and_only_the_requested_palm_or_ankle(self):
         unchanged, = self.compare(self.data(), key())
         self.assertEqual(unchanged, dict(status="passed", distanceMetres=0., rotationDegrees=0.,
                                         velocityGapMetresPerSecond=None, angularGapDegreesPerSecond=None, reason=None))
@@ -163,14 +163,15 @@ class PoseChecks(unittest.TestCase):
         self.assertEqual([row["status"] for row in rows], ["failed", "passed", "passed", "failed"])
         self.assertTrue(all(r["rotationDegrees"] is None and r["reason"] is None for r in rows))
         for n, name in enumerate(pins.TYPES[1:]):
-            j = quality.effector_index(self.sk, name)
             self.assertAlmostEqual(rows[n]["distanceMetres"],
-                                   np.linalg.norm(data["posed_joints"][3, j]-self.data()["posed_joints"][3, j]))
+                                   np.linalg.norm(quality.target_points(data, self.sk, name)[3]-quality.target_points(self.data(), self.sk, name)[3]))
         pose = self.r.copy()
         for name in pins.TYPES[1:]:
             pose[3, quality.effector_index(self.sk, name)] = rotate("y", 90.)
         rows = self.compare(self.data(r=pose), *(key(name) for name in pins.TYPES[1:]))
-        self.assertTrue(all(x["status"] == "passed" and x["distanceMetres"] == 0. for x in rows))
+        for name, row in zip(pins.TYPES[1:], rows):
+            self.assertEqual(row["status"], "failed" if name.endswith("hand") else "passed")
+            self.assertAlmostEqual(row["distanceMetres"], np.sqrt(2)*.085 if name.endswith("hand") else 0.)
 
     def test_reversed_velocity_is_not_matched_by_equal_speeds_at_both_splice_orders(self):
         for order, src, dst in (("source_then_target", 8, 0), ("target_then_source", 0, 8)):

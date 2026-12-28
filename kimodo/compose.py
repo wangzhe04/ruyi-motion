@@ -615,7 +615,7 @@ def _compose(job, args, progress, *, saved_length=False):
             p = p-ramp
             p[-1] = p[0]
     if targets:
-        progress("solving wrist and ankle targets")
+        progress("solving hand and ankle targets")
         r, original = fit_targets(pose_tracks(r, p, sk, FPS, ground), sk, targets)
         if mode:
             # Endpoint constraints can compete with closure. Keep closure, check actual errors below.

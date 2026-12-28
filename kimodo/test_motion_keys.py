@@ -89,6 +89,141 @@ class KeyTests(unittest.TestCase):
         return "inbox/" + path.name, r.astype(np.float32), p.astype(np.float32)
 
 
+class PositionTests(KeyTests):
+    def test_salute_uses_the_palm_for_distance_to_the_head(self):
+        xyz = np.zeros((2, 77, 3))
+        xyz[:, 42, 0] = .34
+        data = dict(posed_joints=xyz, global_rot_mats=np.tile(np.eye(3), (2, 77, 1, 1)))
+        args = dict(poses=[dict(frame=0, rightHand=dict(position=[.255, -.02, 0]))])
+        with motion_rules.by(5):
+            self.assertNotIn("body", motion_keys.hand_windows(args, [], data, SK)[0])
+        self.assertTrue(motion_keys.hand_windows(args, [], data, SK)[0].get("body"))
+
+    def test_read_paste_and_measure_the_saved_palm(self):
+        hand = dict(position=[-.2804, 1.2003, .4204], wristDegrees=15)
+        args = dict(frames=12, poses=[dict(frame=0, rightHand=hand), dict(frame=7, rightHand=hand)])
+        result, data, tracks = self.author(**args)
+        where = result["keys"]["where"]
+        self.assertEqual(where["frame"], [0, 7, 11])
+        for key, joint in motion_keys.LIMBS.items():
+            np.testing.assert_allclose(where[key], solver.points(tracks, SK, joint)[where["frame"]], atol=.000501)
+        np.testing.assert_allclose(where["pelvis"], tracks["root_positions"][where["frame"]], atol=.000501)
+        point = where["rightHand"][1]
+        pasted = self.author(poses=[dict(frame=7, rightHand=point)])[2]
+        here = solver.points(tracks, SK, "right-hand")[7]
+        self.assertLess(np.linalg.norm(solver.points(pasted, SK, "right-hand")[7]-here), .002)
+        motion_keys.verify(data, args, result)
+        point[0] += .1
+        with self.assertRaisesRegex(ValueError, "Where"):
+            motion_keys.verify(data, args, result)
+
+    def test_draft_scale_sampling_and_old_rules(self):
+        poses = [dict(frame=i*2, pelvis=dict(position=[.123, 1.2, .456])) for i in range(23)]
+        args = dict(poses=poses, frames=48, draft=True, characterScale=1.2)
+        result, data, tracks = self.author(**args)
+        where = result["keys"]["where"]
+        self.assertEqual(where["frame"], [*range(0, 45, 4), 47])
+        self.assertLessEqual(len(json.dumps(where, separators=(",", ":"))), 1500)
+        for key, joint in motion_keys.LIMBS.items():
+            np.testing.assert_allclose(where[key], 1.2*solver.points(tracks, SK, joint)[where["frame"]], atol=.000501)
+        np.testing.assert_allclose(where["pelvis"][0], [.123, 1.2, .456], atol=.000501)
+        motion_keys.verify(data, args, result)
+        with motion_rules.by(5):
+            old, before, _ = self.author(**args)
+        self.assertNotIn("where", old["keys"])
+        np.testing.assert_array_equal(data["local_rot_mats"], before["local_rot_mats"])
+        motion_keys.verify(before, args, old)
+
+    def test_array_and_object_are_the_same_request(self):
+        places = dict(leftFoot=[.1, 0, 0], rightFoot=[-.1, 0, 0], pelvis=[0, 1, 0],
+                      leftHand=[.27, 1.3, .42], rightHand=[-.27, 1.3, .42])
+        row = dict(frame=0, name="stand", support=["left-foot", "right-foot"])
+        short = dict(frames=6, poses=[dict(row, **places)])
+        long = dict(frames=6, poses=[dict(row, **{k: dict(position=v) for k, v in places.items()})])
+        self.assertEqual(plugin.call("motion_plan", short)["poses"], long["poses"])
+        self.assertEqual(motion_keys.prepared(short), motion_keys.prepared(long))
+        a, b = self.author(**short)[1], self.author(**long)[1]
+        for field in ("root_positions", "local_rot_mats"):
+            np.testing.assert_array_equal(a[field], b[field])
+
+    def test_by_moves_only_the_chosen_chain_and_keeps_a_cup_level(self):
+        grip = dict(position=[-.29, 1.07, .38], fingers="grip", thumb=[0, 1, 0])
+        cup = dict(name="cup", origin=grip["position"], points=[0, .2, 0],
+                   held=[dict(joint="right-hand", startFrame=0, endFrame=31)])
+        args = dict(frames=31, poses=[dict(frame=0, rightHand=grip)], objects=[cup])
+        _, data, old = self.author(**args)
+        folder = self.home/"jobs"/f"{self.count:032x}"
+        plugin.save(folder/"request.json", dict(name="motion_keyframe", args=args))
+        before = engine.read(folder/"objects.json")["objects"][0]
+        edit = motion_keys.prepared(dict(base=dict(source=f"jobs/{folder.name}/motion.npz"), poses=[dict(frame=15, rightHand=dict(by=[0, .15, 0]))]))
+        result, changed, tracks = self.author(**edit)
+        motion_keys.verify(changed, edit, result)
+        after = engine.read(self.home/"jobs"/f"{self.count:032x}"/"objects.json")["objects"][0]
+        self.assertTrue(result["keys"]["targets"][0]["passed"])
+        np.testing.assert_allclose(np.array(after["positions"])[15]-before["positions"][15], [0, .15, 0], atol=.00001)
+        np.testing.assert_allclose(Rotation.from_quat(after["quaternions"]).as_matrix(),
+                                   Rotation.from_quat(before["quaternions"]).as_matrix(), atol=.00001)
+        untouched = sorted(set(range(77))-set(ARM["right"]))
+        self.assertEqual(data["local_rot_mats"][:, untouched].tobytes(), changed["local_rot_mats"][:, untouched].tobytes())
+        for field in ("root_positions", "foot_contacts"):
+            self.assertEqual(data[field].tobytes(), changed[field].tobytes())
+        np.testing.assert_array_equal(data["local_rot_mats"][:6], changed["local_rot_mats"][:6])
+        np.testing.assert_allclose(tracks["global_rot_mats"][:, 42], old["global_rot_mats"][:, 42], atol=1e-6)
+
+    def test_by_on_moving_trimmed_base(self):
+        source, rotations, root = self.walk()
+        base = dict(source=source, startFrame=8, endFrame=48)
+        for key, joint in (("leftFoot", "left-foot"), ("pelvis", "pelvis")):
+            step = [0, .05, 0]
+            args = dict(base=base, characterScale=1.25, poses=[dict(frame=14, **{key: dict(by=step)})])
+            result, data, tracks = self.author(**args)
+            motion_keys.verify(data, args, result)
+            if key == "pelvis":
+                np.testing.assert_array_equal(rotations[8:48], data["local_rot_mats"])
+                np.testing.assert_allclose(1.25*(tracks["root_positions"][14]-root[22]), step, atol=1e-6)
+            else:
+                old = pose_tracks(rotations.astype(float), root.astype(float), SK, 30)
+                np.testing.assert_allclose(1.25*(solver.points(tracks, SK, joint)[14]-solver.points(old, SK, joint)[22]), step, atol=1e-6)
+                np.testing.assert_array_equal(root[8:48], data["root_positions"])
+        with self.assertRaisesRegex(ValueError, "base"):
+            motion_keys.validate(dict(frames=20, poses=args["poses"]))
+        with self.assertRaisesRegex(ValueError, "by"):
+            motion_keys.validate(dict(base=base, poses=[dict(frame=14, leftHand=dict(position=[0, 1, 0], by=step))]))
+
+    def test_analyze_hand_and_keep_wrist(self):
+        import motion_quality
+        _, _, tracks = self.author(poses=[dict(frame=6, leftHand=dict(position=[.29, 1.18, .38], wristDegrees=32))])
+        hand = solver.points(tracks, SK, "left-hand")[5]
+        target = dict(frame=35, joint="left-hand", position=hand.tolist(), toleranceMetres=.002)
+        args = dict(targets=[target], scene=[dict(joint="left-hand", mode="contact", position=hand.tolist(),
+                                                  startFrame=35, endFrame=36, toleranceMetres=.002)])
+        with motion_rules.by(5):
+            old = motion_quality.analyze_tracks(tracks, SK, 30, args, 30)["targets"][0]
+        self.assertAlmostEqual(old["errorMetres"], np.hypot(.085, .02))
+        report = motion_quality.analyze_tracks(tracks, SK, 30, args, 30)
+        row = report["targets"][0]
+        self.assertLess(row["errorMetres"], 1e-7)
+        self.assertEqual(row["wrist"]["errorMetres"], old["errorMetres"])
+        self.assertEqual(row["wrist"]["passed"], old["passed"])
+        np.testing.assert_allclose(row["position"], hand)
+        self.assertEqual(report["status"], "passed")
+
+    def test_by_needs_a_base_in_planning_too(self):
+        row = dict(frame=4, name="lift", support=[], rightHand=dict(by=[0, .15, 0]))
+        with self.assertRaisesRegex(ValueError, "base"):
+            plugin.call("motion_plan", dict(poses=[row]))
+        self.assertEqual(plugin.call("motion_plan", dict(base=dict(source="inbox/base.npz"), poses=[row]))["poses"], [row])
+
+    def test_relative_hand_edit_preserves_authored_contact_labels(self):
+        labels, xyz = np.zeros((6, 4)), np.zeros((6, 77, 3))
+        old = dict(foot_contacts=np.ones_like(labels), posed_joints=xyz.copy())
+        xyz[3, 42] = .1
+        clip = dict(source="jobs/a/motion.npz", sourceFps=30, startFrame=0)
+        with patch("motion_keys_solve.source"), patch("motion_keys_solve.arrays", return_value=old):
+            actual = solver.kept_labels(labels, xyz, clip, feet=SK)
+        np.testing.assert_array_equal(actual, old["foot_contacts"])
+
+
 class GeometryTests(KeyTests):
     def test_the_ue_root_of_a_base_stays_with_an_unchanged_pelvis(self):
         _, r, p = self.walk()

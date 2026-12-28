@@ -4,7 +4,7 @@ import math
 import re
 from pathlib import Path
 
-from motion_kit import PLACE
+from motion_kit import PLACE, positions
 import motion_pins
 import motion_timeline
 
@@ -31,7 +31,7 @@ LIMB_METRES, SHORT_SHARE, REGRIP_FRAMES = .9, .6, 10
 ROLL_METRES = .08                              # height of a foot that is still landing or already leaving
 CHANGE_MIN_FRAMES, CONTACT_LEAD_FRAMES, GAP_FRAMES = 6, 4, 60
 REACH_SPEED = 5.                               # metres per second of a hand that reaches fast
-_NUMBER = dict(type="number", minimum=-10000, maximum=10000)
+_NUMBER = dict(type="number", minimum=-1000, maximum=1000)
 _POINT = dict(type="array", minItems=3, maxItems=3, items=_NUMBER)
 _TEXT = dict(type="string", minLength=1, maxLength=160)
 _YAW = dict(type="number", minimum=-720, maximum=720)
@@ -63,7 +63,9 @@ SCHEMA = dict(
                                              "left-hand@door, right-foot@door for a kick."),
                    pelvis=dict(anyOf=[_POINT, dict(type="object", properties=dict(position=PLACE, yawDegrees=_YAW))],
                                description="World metres, Y up: [x,y,z], or the pelvis object of motion_keyframe."),
-                   **{k: dict(type="object", description="As in motion_keyframe. Returned unchanged.") for k in _AUTHORED},
+                   **{k: dict(type="object", description="As in motion_keyframe.") for k in _AUTHORED if not k.endswith(("Hand", "Foot"))},
+                   **{k: dict(anyOf=[_POINT, dict(type="object")], description="World xyz or object as in motion_keyframe.")
+                      for k in _AUTHORED if k.endswith(("Hand", "Foot"))},
                    **{k: dict(description="As in motion_keyframe. Returned unchanged.") for k in _PASSED},
                    ease=dict(type="string", maxLength=20),
                    yawDegrees=_YAW,
@@ -770,14 +772,14 @@ def _placed(args):
     if "kits" not in args:
         return args["poses"]
     import motion_kit
-    rows = [dict(row, **({"pelvis": dict(position=row["pelvis"])} if isinstance(row.get("pelvis"), list) else {})) for row in args["poses"]]
-    plain = {row["frame"]: row for row in motion_kit.poses(dict(args, poses=rows), motion_kit.Scene(args))[0]}
+    plain = {row["frame"]: row for row in motion_kit.poses(args, motion_kit.Scene(args))[0]}
     return [dict(row, **{key: plain[row["frame"]][key] for key in ("pelvis", "leftFoot", "rightFoot") if key in row and key in plain[row["frame"]]})
             for row in args["poses"]]
 
 
 def plan(args, models=True):
     """Deterministic advice. An empty list means complete enough to block out, never that it will look good. models: is a text model installed?"""
+    args = positions(args)
     given = args["poses"]
     for i, pose in enumerate(given):
         if gone := [key for key in ("frame", "name", "support") if key not in pose]:

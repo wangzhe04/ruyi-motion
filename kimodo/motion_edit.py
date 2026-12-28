@@ -316,12 +316,12 @@ def solve_limb(output, data, sk, joint, delta):
 
 def fit_targets(data, sk, targets):
     """Blend overlapping corrections smoothly and honor each exact requested key."""
-    from motion_quality import effector_index, target_evidence
+    from motion_quality import target_points, target_evidence
     before = target_evidence(data, sk, targets)
     output = data["local_rot_mats"].copy()
     frames = np.arange(len(output))
     for joint in dict.fromkeys(t["joint"] for t in targets):
-        points = data["posed_joints"][:, effector_index(sk, joint)]
+        points = target_points(data, sk, joint)
         ids = [i for i, t in enumerate(targets) if t["joint"] == joint]
         weights, offsets = [], []
         for i in ids:

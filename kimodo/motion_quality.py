@@ -62,7 +62,7 @@ def generation_preflight(args, model):
     for row in args.get("scene", ()):
         if row.get("mode") != "contact" or "position" not in row:
             continue
-        # A single wrist cannot occupy two disjoint tolerance balls at
+        # A single point cannot occupy two disjoint tolerance balls at
         # once. Do not guess a project-specific IK or anatomical limit.
         for other in points:
             if (row["joint"] == other["joint"]
@@ -350,6 +350,23 @@ def effector_index(sk, joint):
     return sk.bone_order_names.index(names[0])
 
 
+# SOMA palm centres in each wrist's local frame. SMPL-X 22 has no fingers, so this is an estimate there.
+PALM = {"left": (.085, -.02, 0.), "right": (-.085, -.02, 0.)}
+
+
+def uses_palm(sk, joint):
+    return rules.rule() >= 6 and joint.endswith("-hand") and getattr(sk, "name", None) in ("somaskel77", "somaskel30", "smplx22")
+
+
+def target_points(data, sk, joint, frames=slice(None)):
+    """World targets of analysis and IK. Bone indices themselves always refer to the wrist or ankle."""
+    idx = 0 if joint == "pelvis" else effector_index(sk, joint)
+    points = data["posed_joints"][frames, idx]
+    if uses_palm(sk, joint):
+        points = points + data["global_rot_mats"][frames, idx] @ PALM[joint.split("-")[0]]
+    return points
+
+
 class TargetWindowError(ValueError):
     """A valid key cannot be measured on this particular source interval."""
 
@@ -361,7 +378,7 @@ class TargetWindowError(ValueError):
 def target_evidence(data, sk, targets, *, offset=0):
     import numpy as np
     xyz = data["posed_joints"]
-    rows, seen = [], set()
+    rows, seen, paths = [], set(), {}
     for index, target in enumerate(targets):
         frame, joint = target["frame"], target["joint"]
         key = (frame, joint)
@@ -371,11 +388,18 @@ def target_evidence(data, sk, targets, *, offset=0):
         if key in seen:
             raise ValueError("Target has duplicate effector at the same frame")
         seen.add(key)
-        point = xyz[frame-offset, effector_index(sk, joint)]
+        if joint not in paths:
+            paths[joint] = target_points(data, sk, joint)
+        point = paths[joint][frame-offset]
         error = float(np.linalg.norm(point - np.asarray(target["position"])))
         tolerance = target.get("toleranceMetres", rules.at("reach.target"))
         rows.append(dict(frame=frame, joint=joint, errorMetres=error, toleranceMetres=tolerance,
                          passed=error <= tolerance))
+        if uses_palm(sk, joint):
+            wrist = xyz[frame-offset, effector_index(sk, joint)]
+            distance = float(np.linalg.norm(wrist - np.asarray(target["position"])))
+            rows[-1].update(position=point.tolist(), wrist=dict(position=wrist.tolist(), errorMetres=distance,
+                                                                 passed=distance <= tolerance))
     return rows
 
 
