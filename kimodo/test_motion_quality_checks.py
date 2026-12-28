@@ -260,6 +260,15 @@ class QualityChecks(unittest.TestCase):
                 self.assertEqual((a, b), span)
                 self.assertAlmostEqual(way, .14)
 
+    def test_a_foot_that_slides_on_after_its_support_ended(self):
+        ground = np.zeros((90, 2, 3))
+        ground[:, :, 2] = (np.clip(np.arange(90)-10, 0, 50)*.032)[:, None]
+        for last, expected in ((52, [(52, 60, .256)]), (58, []), (89, [])):   # the rest of a step at the end of a contact is no slide
+            on = np.arange(90) <= last
+            rows, _ = motion_join.supported_drags(ground, np.zeros(2), 0., [(on, np.zeros_like(ground))], evidence=True)
+            with self.subTest(last=last):
+                self.assertEqual([(a, b, round(way, 3)) for a, b, way, *_ in rows if way > motion_join.SLIDE], expected)
+
     def test_short_slide_with_and_without_holds(self):
         for before, after in ((0, 0), (10, 14)):
             places = still(before+6+after, (.1, 0), (-.1, 0))

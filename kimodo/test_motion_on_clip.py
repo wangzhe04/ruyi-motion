@@ -433,7 +433,8 @@ class FootTests(ClipTests):
         (_, a, *_), (b, *_) = self.stands(before, "left")[1:3]
         k = (a+b)//2
         off = np.array([0., .3, 0.])
-        _, after = self.edit(source, [dict(frame=k, leftFoot=dict(position=(way[k]+off).round(4).tolist()))])
+        # Keep the foot flat so automatic heel lift cannot move the point under the ankle.
+        _, after = self.edit(source, [dict(frame=k, leftFoot=dict(position=(way[k]+off).round(4).tolist(), pitchDegrees=0))])
         np.testing.assert_allclose(solver.points(after, SK, "left-foot")[k], way[k]+off, atol=.01)
         self.assertTrue(clip.elsewhere(off, np.eye(3)))
         self.assertLess(rotation_steps(after["global_rot_mats"][:, [FEET["left"]]]).max(), 45.)

@@ -322,7 +322,7 @@ def _compact(report, criteria, index, digest):
     issues = list(report["issues"]) + gates
     decisive = []
     for issue in issues:
-        decisive.append({k: issue[k] for k in ("metric", "action", "value", "limit", "bound", "joint", "pin", "quantity",
+        decisive.append({k: issue[k] for k in ("metric", "action", "value", "limit", "bound", "part", "joint", "pin", "quantity",
                                                "frames") if k in issue})
     if status in ("passed", "measured") and (bio.get("eligible") is False or decisive):
         raise ValueError("Inconsistent audition evidence")

@@ -1731,6 +1731,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `joint_neck_turn` | 头相对胸转动 |
 | `joint_neck_nod` | 头后仰或前低 |
 | `joint_neck_tilt` | 头侧倾 |
+| `joint_neck_bend` | `Neck1`、`Neck2` 或 `Head` 局部弯曲过大 |
 | `joint_spine_bend` | 背前弯或后仰 |
 | `joint_spine_side` | 背侧弯 |
 | `joint_spine_turn` | 胸相对骨盆转动 |

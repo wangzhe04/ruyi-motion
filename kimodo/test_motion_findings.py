@@ -27,11 +27,11 @@ NAME = re.compile(r"[a-z][a-z0-9_.-]{0,47}")
 RECORDED = {name: row["answer"] for name, row in json.loads((HERE/"frozen_2_2_answers.json").read_text("utf8"))["answers"].items() if "rlink" in row["answer"]}
 CLIP = dict(path="jobs/a/motion.npz", type="motion.clip", role="master", frames=100)
 # What the recorded answers have: rows, what is known to be left out, the parts that nobody can count.
-LISTS = {"join": (3, 0, []), "join and repair": (1, 0, []), "judge an edit": (17, 0, []), "for unreal": (1, 0, []), "measure everything": (22, 0, []), "judge what stands around": (4, 0, []),
+LISTS = {"join": (3, 0, []), "join and repair": (1, 0, []), "judge an edit": (17, 0, []), "for unreal": (1, 0, []), "measure": (1, 0, []), "measure everything": (23, 0, []), "judge what stands around": (4, 0, []),
          "choose": (16, 7, ["candidates.biomechanics"]), "choose beside a reference": (1, 0, []), "choose by phases": (4, 0, []), "advice on a stop": (3, 0, []), "a style": (1, 0, [])}
 # Fields inside of what the readers take, in functions that also make results. A new name belongs into READ or PLAIN of motion_findings, or here if no list would miss it.
-INNER = set("""actions args authored candidate clearance contacts edits expectedSources failedContacts failedTargets feet findings foot foot_contacts generatedFrames generationConfig generationFingerprint
-    instead kind local_rot_mats marker maxContactDriftMetres maxTargetErrorMetres missedTargets more moreWarnings num_samples origin outOfReach outputSha256 overlaps partners people performer positions
+INNER = set("""actions args authored candidate clearance contacts edits eventFrames expectedSources failedContacts failedTargets feet findings foot foot_contacts generatedFrames generationConfig generationFingerprint
+    instead kind local_rot_mats localPeaks marker maxContactDriftMetres maxTargetErrorMetres missedTargets more moreWarnings newFrames num_samples origin outOfReach outputSha256 overlaps part partners people performer positions
     preservedFrames quaternionOrder quaternions reach reason root_positions sample severity share sourceJob standardTPose text to unit up verificationJobs withPartners worst""".split())
 
 
@@ -184,6 +184,126 @@ class RecordedTests(Rows):
 
 
 class ReportTests(Rows):
+    def slide_report(self, metres, interval=(5, 24), window=(0, 30)):
+        import numpy as np
+        from scipy.spatial.transform import Rotation
+        import motion_interaction as judge
+        from motion_quality import analyze_tracks, pose_tracks
+        from test_motion_interaction import NAMES, SK, Stage, standing
+        r, p = standing(30, "stand", (0., 1.044, 0.))
+        r[:, NAMES.index("RightLeg")] = Rotation.from_euler("x", -60., degrees=True).as_matrix()
+        p[:, 0] = np.interp(np.arange(30), interval, [0., metres])
+        data = pose_tracks(r, p, SK, 30)
+        report = analyze_tracks({key: track[slice(*window)] for key, track in data.items()}, SK, 30, dict(source="inbox/a.npz"), window[0])
+        report["interaction"] = judge.report(Stage(data, SK), every=True, window=window)
+        return report
+
+    def test_skate_and_clipped_slide_each_have_one_finding(self):
+        for metres, interval, window, kind, distance in ((.2, (10, 12), (0, 30), "foot_skate", .2), (.55, (5, 24), (8, 29), "foot_slide", .4632)):
+            with self.subTest(kind=kind):
+                report = self.slide_report(metres, interval, window)
+                self.assertEqual(report["footSlide"]["metres"], distance)
+                rows, info = self.rows(status("motion_analyze", **report))
+                self.assertTrue(info["complete"])
+                slides = [row for row in rows if row["code"] in ("foot_skate", "foot_slide")]
+                self.assertEqual([(row["code"], row["value"], row.get("args", {}).get("part")) for row in slides], [(kind, metres, "left-foot")])
+                self.assertEqual(slides[0]["frames"], [max(interval[0], window[0]), interval[1]])
+
+    def test_matching_distance_on_the_other_foot_is_separate(self):
+        report = self.slide_report(.55)
+        slide, = [one for one in report["interaction"]["findings"] if one["kind"] == "foot_slide"]
+        slide["part"] = "right-foot"
+        rows, _ = self.rows(status("motion_analyze", **report))
+        self.assertEqual(sorted(row["args"]["part"] for row in rows if row["code"] == "foot_slide"), ["left-foot", "right-foot"])
+
+    def test_only_travel_relative_to_a_moving_board_counts(self):
+        import numpy as np
+        from motion_quality import analyze_tracks, pose_tracks
+        from test_motion_interaction import SK, standing
+        r, p = standing(90, "stand", (0., 1.044, 0.))
+        way = np.zeros_like(p)
+        way[:, 2] = 1.6*np.clip((np.arange(90)-10)/50., 0., 1.)
+        board = dict(name="board", origin=[0, 0, 0], keys=[dict(frame=10, position=[0, 0, 0], ease="linear"), dict(frame=60, position=[0, 0, 1.6])])
+        contacts = [dict(joint=s+"-foot", startFrame=0, endFrame=90, object="board") for s in ("left", "right")]
+        for slip, start, end in ((0., 0, 90), (.12, 0, 90), (0., 20, 56), (.12, 20, 56)):
+            with self.subTest(slip=slip, start=start):
+                own = slip*np.clip((np.arange(90)-40)/12., 0., 1.)
+                data = pose_tracks(r, p+way+own[:, None]*[1., 0., 0.], SK, 30)
+                args = dict(source="inbox/a.npz", startFrame=start, endFrame=end, interaction=dict(all=True, scene=dict(objects=[board], contacts=contacts)))
+                with patch.object(plugin, "source"), patch.object(engine, "arrays", return_value=data):
+                    report = analyze_tracks({key: track[start:end] for key, track in data.items()}, SK, 30, args, start)
+                rows, _ = self.rows(status("motion_analyze", **report))
+                self.assertEqual([row.get("value") for row in rows if row["code"] == "foot_slide"], [slip, slip] if slip else [])
+                self.assertEqual(report["footSlide"]["metres"], slip)
+                self.assertEqual(report["metrics"]["footSlideMetres"], slip)
+                self.assertEqual(report["metrics"]["footSlideFrames"], [40, 53] if slip else None)
+
+    def test_slide_rounding_keeps_only_the_matching_foot(self):
+        report = self.slide_report(.55051)
+        self.assertEqual(report["footSlide"]["metres"], .5505)
+        rows, _ = self.rows(status("motion_analyze", **report))
+        self.assertEqual([(one["status"], one["value"], one.get("args", {}).get("part")) for one in rows if one["code"] == "foot_slide"],
+                         [("failed", .551, "left-foot")])
+
+    def test_slide_summary_defers_to_the_matching_foot(self):
+        report = self.slide_report(.55)
+
+        def slides():
+            rows, _ = self.rows(status("motion_analyze", **report))
+            return [one for one in rows if one["code"] == "foot_slide"]
+        self.assertEqual(report["footSlide"]["metres"], .55)
+        found = slides()
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0]["status"], found[0]["args"]["part"]), ("failed", "left-foot"))
+        report["footSlide"]["metres"] = .56
+        self.assertEqual(len(slides()), 2)
+        report["footSlide"]["metres"] = .55
+        report["footSlide"]["framesExclusive"] = [6, 25]
+        self.assertEqual(len(slides()), 2)
+
+    def test_audition_keeps_the_neck_segment_and_bound(self):
+        from motion_audition import _compact
+        from motion_quality import analyze_tracks, pose_tracks
+        from scipy.spatial.transform import Rotation
+        from test_motion_ik import pose
+        sk, r, p = pose(77)
+        r[4:9, 5] = Rotation.from_euler("x", 120., degrees=True).as_matrix()
+        args = dict(source="inbox/a.npz", biomechanics=dict(limits=[dict(metric="neckSwing", kind="hard", maxDegrees=65.)]))
+        report = analyze_tracks(pose_tracks(r, p, sk, 30), sk, 30, args, 0, probe=lambda *_: {})
+        take = _compact(report, {}, 0, "b"*64)
+        rows, _ = self.rows(status("motion_audition", candidates=[take]))
+        neck, = [one for one in rows if one["code"] == "neck_swing"]
+        self.assertIn("Neck2", neck["text"])
+        self.assertEqual((neck["args"]["part"], neck["unit"]), ("Neck2", "degrees"))
+
+    def test_low_foot_motion_is_separate_from_planted_drift(self):
+        import numpy as np
+        from compose import skeleton
+        import motion_quality
+        sk, name = skeleton(77), "inbox/a.npz"
+        turns = np.tile(np.eye(3), (30, 77, 1, 1))
+        way = np.tile([0., 1., 0.], (30, 1))
+
+        def read(x):
+            way[:, 0] = x
+            data = motion_quality.pose_tracks(turns, way, sk, 30)
+            report = motion_quality.analyze_tracks(data, sk, 30, dict(source=name), 100)
+            rows, info = self.rows(status("motion_analyze", artifacts=[dict(type="motion.report", sourceSha256="a"*64)],
+                                          link=dict(sources=[name], sourceHashes={name: "a"*64}), **report))
+            self.assertTrue(info["complete"])
+            return report["footSlide"], rows
+
+        t = np.arange(30)
+        slide, rows = read(np.interp(t, [5, 24], [0., .55]))
+        self.assertEqual((slide["metres"], slide["framesExclusive"]), (.55, [105, 125]))
+        self.assertEqual(len(rows), 1)
+        one = rows[0]
+        self.assertEqual((one["code"], one["status"], one["level"], one["source"], one["frames"]), ("foot_slide", "measured", "warning", 0, [105, 124]))
+        self.assertEqual((one["value"], one["unit"], one["fix"]), (.55, "m", slide["note"]))
+        unknown, rows = read(.03*t)
+        self.assertEqual((rows[0]["status"], rows[0]["text"]), ("inconclusive", unknown["note"]))
+        self.assertEqual(read(0.)[1], [])
+
     def test_a_key_pose_report(self):
         keys = dict(rules=3, targets=[dict(frame=4, joint="left-hand", errorMetres=.05, toleranceMetres=.02, passed=False), dict(frame=5, joint="left-hand", errorMetres=.001, passed=True)],
                     contacts=[dict(joint="left-hand", startFrame=2, endFrame=9, toleranceMetres=.02, maxDriftMetres=.03, driftFrame=6, passed=False)],

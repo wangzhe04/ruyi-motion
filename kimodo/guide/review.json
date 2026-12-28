@@ -33,8 +33,8 @@
     },
     {
       "id": "loop-on-score",
-      "do": "按 result.keys.interaction 循环：先改 worst 三条，fix 里写着改哪个姿态的哪个字段、改成多少；重解后看 score 和对应分类是否升高。passed 只管够不够得到和有没有穿模，两个都要看。别的 NPZ 用 motion_analyze 加 interaction: {}，要全部条目写 {\"all\": true}。",
-      "avoid": "为了分数改掉有意的停顿或对称；分数不升还继续改同一处。",
+      "do": "查看 result.keys.interaction.worst，按 fix 调整姿态。重解后核对同一部位和帧段的 value 与 expected，再看 counts.error、scoreV2 和 scoresV2 对应分类。score 和 scores 只用于对照旧评分。另查 passed。其他 NPZ 用 motion_analyze 加 interaction: {}，要全部条目写 {\"all\": true}。",
+      "avoid": "不要只凭总分判断修改是否有效，也不要为了分数改掉有意的停顿或对称。",
       "check": "没有 error，worst 里只剩解释得清的提示，再用 views 看一遍才算完。"
     },
     {

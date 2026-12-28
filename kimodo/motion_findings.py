@@ -51,7 +51,7 @@ BOUNDS = dict(minDegrees="degrees", maxDegrees="degrees", maxSpeedDegreesPerSeco
 # Fields that only describe: names, numbers without a limit, places of files. The usual words of a fault are looked for in them all the same (sweep).
 PLAIN = frozenset("""cameIn credits accents activity angles artifacts asset assetSha256 alias ballistic base batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
     category chains changes characterScale characters clips confidence contactSource cosine count counts created cycleClosure description detours device directory downbeats draft eased edited
-    eligible eligibleCount engine even eyeContact face facing fewerPins fidelity file files film flights footLock footSlide format fps frame frameAligned frames glb groundMetres hands handsKnown
+    eligible eligibleCount engine even eyeContact face facing fewerPins fidelity file files film flights footLock format fps frame frameAligned frames glb groundMetres hands handsKnown
     held hits id index inputs issueCount joint joints kept kit leans limits lookCount looks loop manifest margins mesh meta metrics minFootHeightMetres minutesEstimated model name nativeFeet next
     note numericStatus objects obstacles otherPace output package parts path pauses pelvisLoweredMetres phaseCount phasesSha256 pinTargets pins placement points poseDifference poses profile
     project projectRelativePath promptBatch ranking read reactions reference reloaded repair replaceRange retimed review reviewFrames reviewRequired revision rhythm rootMotion rootReadback
@@ -458,8 +458,11 @@ def interaction(report, left, who=None, part="interaction", overlaps=None, edite
 
     def finding(one):
         group = one.get("category", "clearance" if one.get("kind") == "clipping" else "flow")
-        return [row(one.get("kind") or group+"_more", group, GRADE[one["severity"]], one["text"], frames=one.get("frames"), frame=one.get("frame"), value=one.get("value"),
-                    limit=broken(one.get("value"), one.get("expected")), unit=one.get("unit"), part=one.get("part"), fix=one.get("fix"), **who)]
+        item = row(one.get("kind") or group+"_more", group, GRADE[one["severity"]], one["text"], frames=one.get("frames"), frame=one.get("frame"), value=one.get("value"),
+                   limit=broken(one.get("value"), one.get("expected")), unit=one.get("unit"), part=one.get("part"), fix=one.get("fix"), **who)
+        if "eventFrames" in one:
+            item["eventFrames"] = one["eventFrames"]
+        return [item]
     found = each(overlaps, part.rsplit(".", 1)[0]+".clearance", left, overlap)
     found += each([one for k, one in enumerate(listed) if k not in used], part, left, finding)
     found += score(report, number, who)
@@ -488,10 +491,13 @@ def issues(rows, left, who=None, count=None, part="issues"):
                         unit="frames", **who or {})]
         ends = re.fullmatch(r"(.+)(Min|Max)(Metres|Degrees)?", name)
         what = big(words(ends[1] if ends else name))
+        if one.get("part"):
+            what += f" at {one['part']}"
         edge = "" if limit is None else f", and at {dict(Min='least', Max='most')[ends[2]]} {short(limit)} was asked for" if ends else f", and the limit is {short(limit)}"
         text = (f"{what} is {short(value)}{' '+unit if unit else ''}{edge}." if value is not None else
                 f"{what} is {short(seen)}{' '+unit if unit else ''} where it could be measured, but that is too little to decide{edge}." if seen is not None else f"{what} could not be measured{edge}.")
-        return [row(name, "numbers", "unknown" if value is None else "failed", text, frames=one.get("frames"), value=value if seen is None else seen, limit=limit, unit=unit, part=one.get("joint"), **who or {})]
+        return [row(name, "numbers", "unknown" if value is None else "failed", text, frames=one.get("frames"), value=value if seen is None else seen,
+                    limit=limit, unit=unit, part=one.get("part") or one.get("joint"), **who or {})]
     left.out(part, (count or 0)-len(rows or ()))
     # An analysis has the first six jumps of the root.
     full([one for one in rows or () if isinstance(one, dict) and one.get("metric") == "rootLeapMetres"], 6, part, left)
@@ -523,11 +529,12 @@ def joints(report, left, who=None, part="biomechanics"):
             return []
         status = WORDS.get(one["status"], "unknown")
         value, limit, unit, at, hard = number(one.get("value")), one["limit"], BOUNDS.get(one.get("bound")), one.get("peakFrame"), one["kind"] == "hard"
-        what = big(words(one["metric"]))
+        what = big(words(one["metric"])) + (f" at {one['part']}" if one.get("part") else "")
         text = f"{what} could not be measured in all frames." if status == "unknown" or value is None else (
             f"{what} is {short(value)} {unit or ''}{'' if at is None else f' at frame {at}'}. "
             f"The request {'allows' if hard else 'prefers'} at {'least' if one.get('bound') == 'minDegrees' else 'most'} {short(limit)}.")
-        return [row(one["metric"], "joints", status if hard or status == "unknown" else "warning", text, frames=None if at is None else [at, at+1], frame=at, value=value, limit=limit, unit=unit, **who)]
+        return [row(one["metric"], "joints", status if hard or status == "unknown" else "warning", text, frames=None if at is None else [at, at+1],
+                    frame=at, value=value, limit=limit, unit=unit, part=one.get("part"), **who)]
 
     def expected(one):
         name, value, limit, at = one["metric"], number(one.get("value")), one["limit"], one.get("peakFrame")
@@ -770,7 +777,32 @@ def scene(result, link, left):
 # Fields of a result that the readers above take.
 READ = frozenset(("keys", "interaction", "issues", "candidates", "takes", "notMade", "look", "notFitted", "notesNotUsed", "notesNoLongerGiven", "performers", "touches", "between", "warnings",
                   "problems", "scene", "space", "biomechanics", "craft", "timeMap", "intent", "targets", "status", "passed", "quality", "reviewUnavailable", "recommendedIndex",
-                  "timeMapSuggestion"))
+                  "timeMapSuggestion", "footSlide"))
+
+
+def foot_slide(one, left, found):
+    """Low moving feet have their own evidence even when planted drift is zero."""
+    if one["status"] == "not_detected":
+        return []
+    if one["status"] == "unknown":
+        return [row("foot_slide", "feet", "unknown", one["note"], fix="Include a standing interval to establish foot height.")]
+    if one["status"] != "suspected" or number(one.get("metres")) is None:
+        left.out("footSlide")
+        return []
+    # A clipped interaction keeps the full travel. Otherwise only the rounding differs.
+    for item in found:
+        if item["code"] not in ("foot_slide", "foot_skate") or not item.get("part") or item.get("unit") != "m":
+            continue
+        if item["part"] != one.get("part", item["part"]) or item.get("frames") != one["framesExclusive"]:
+            continue
+        if abs(item["value"]-one["metres"]) <= .00055:
+            return []
+        if one.get("part") and (event := item.get("eventFrames")):
+            a, b = item["frames"]
+            if event[0] <= a < b <= event[1] and event != [a, b]:
+                return []
+    return [row("foot_slide", "feet", "warning", f"A low foot moved {short(one['metres'])} m. Sliding is suspected.",
+                value=one["metres"], unit="m", frames=one["framesExclusive"], part=one.get("part"), fix=one["note"])]
 
 
 def everything(status, left):
@@ -788,6 +820,8 @@ def everything(status, left):
         section("keys", lambda: poses(result["keys"], left, edited=bool(result.get("clips")), number=rules(status)))
     if "interaction" in result:
         section("interaction", lambda: interaction(result["interaction"], left, number=rules(status)))
+    if "footSlide" in result:
+        section("footSlide", lambda: foot_slide(result["footSlide"], left, found))
     if operation == "motion_audition":
         section("candidates", lambda: audition(result, left))
     elif "candidates" in result:

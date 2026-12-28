@@ -539,9 +539,15 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
     standalone = probe is None and "source" in args and Path(__file__).with_name("motion_footprint.py").is_file()
     needs_fidelity = standalone and sk.name == "somaskel77" or "biomechanics" in args or "craft" in args
     estimated = estimated_source(args["source"]) if needs_fidelity else False
+    supports = {}
     if standalone:
         from motion_footprint import measure
         metrics["footClearance"] = measure(data, sk, ground=ground, offset=offset, estimated=estimated)
+        if "interaction" in args:
+            from engine import arrays
+            from motion_interaction import of_file
+            from plugin import source
+            interaction = of_file(args["source"], arrays(source(args["source"], {".npz"})), args, supports=supports)
     limits = args.get("limits", {})
     drift = limits.get("maxContactDriftMetres")
     if args.get("intent") == "slide" or args.get("biomechanics", {}).get("activity") == "slide":
@@ -550,7 +556,8 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
     if standalone or drift is not None:
         from motion_join import slide_summary, slide_evidence
         feet, labels = contact_tracks(data, sk)
-        slides, gap, coverage = slide_evidence(feet.reshape(-1, 2, 2, 3), rate, offset, ground, labels, drift)
+        slides, gap, coverage = slide_evidence(feet.reshape(-1, 2, 2, 3), rate, offset, ground, labels, drift,
+                                               supports=supports, with_part=standalone)
         metrics.update(slides)
     for key, value in tuple(metrics.items()):
         if value is not None and key.endswith(("Pair", "Window")):
@@ -614,10 +621,7 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
         # Written after every hard status is known, and read by none of them.
         report["craft"] = motion_craft.finish(craft, report["status"])
     if "interaction" in args and standalone:
-        from engine import arrays
-        from motion_interaction import of_file
-        from plugin import source
-        report["interaction"] = of_file(args["source"], arrays(source(args["source"], {".npz"})), args)
+        report["interaction"] = interaction
     if probe is not None:
         report["measurements"] = probe(data, sk, rate)
     return report
