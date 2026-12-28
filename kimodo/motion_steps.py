@@ -9,6 +9,7 @@ import motion_rules as rules
 
 # Longest step, degrees per step, half the distance between the feet when standing and when walking.
 STRIDE, SWIVEL, WIDTH, TRACK = .78, 65., .095, .07
+SINGLE = .6                                    # A single step starts and ends at rest.
 # Frames: speeding up or slowing down, longest swing, shortest time between two landings, from heel strike to flat.
 RAMP, SWING, QUICKEST, FLATTEN = 18, 16, 8, 3
 # Degrees: toes up at the heel strike, heel up when the toes leave, and the same two for a step backwards.
@@ -286,7 +287,7 @@ def _order(path, feet, free, last, more=0, flip=False, pivot=PIVOT):
         return n, [(s, path.mark((k//2+1)/n), path.mark((k+1)/(2*n))) for k, s in enumerate(order)]
     n = max(1, math.ceil(float(path.effort.sum() if path.distance >= .1 else path.turned.sum()/pivot)-.3))
     path.steps(n)
-    while path.longest > (.6 if n == 1 else STRIDE):             # A single step starts and ends at rest.
+    while path.longest > (SINGLE if n == 1 else STRIDE):
         n += 1
         path.steps(n)
     n = max(1, n+more)
@@ -330,15 +331,21 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
     count is how many footfalls it has to have."""
     from motion_keys_solve import MAX_DROP
     best = None
+    check_holds = rules.rule() >= 6 and any(c["joint"].endswith("-foot") for c in scene.args.get("contacts", ()))
     tries = [(PIVOT, more, flip) for more in (range(3) if count is None else sorted(range(-4, 13), key=abs)) for flip in (False, True)]
     if path.distance < .1:
         tries += [(pivot, 0, flip) for pivot in QUICK_PIVOTS for flip in (False, True)]
+    elif rules.rule() >= 6 and count is None and abs(path.along) >= .5:
+        tries += [(PIVOT, -1, flip) for flip in (False, True)]
     for pivot, more, flip in tries:
-        if best and best[0][1] != (pivot > PIVOT):
-            # A turn that has no time for its steps takes bigger ones. One that has enough does not.
+        hurried = best is not None and best[0][1]
+        shorter = more < 0 and (count is None or hurried and rules.rule() >= 6)
+        if best and hurried != (pivot > PIVOT or shorter):
             continue
         order = _order(path, feet, free, last, more, flip, pivot)
         if order is None or count is not None and best and abs(len(order[1])-count) > best[1][5]:
+            continue
+        if shorter and (path.longest > (SINGLE if order[0] == 1 else STRIDE) or path.turned.sum() > order[0]*SWIVEL):
             continue
         tracks, swings, hurry = _plan(scene, path, feet, final, free, last, ground, *order)
         steps = [row for row in swings if "rest" not in row]
@@ -349,16 +356,22 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
                 unmet.append(frame)
         whip, room, tracks["skin"] = _legs(scene, path, tracks)
         deep, whip, tight = max(0., tracks["deepest"]-EASY), max(0., whip-WHIP), max(0., APART-room)
+        if shorter and (hurry or deep or whip or tight or unmet or tracks["skin"] < PASSED):
+            continue
         if pivot > PIVOT and (hurry or len(steps) < 3 and abs(path.yaw[-1]-path.yaw[0]) > 100):
             # Bigger steps have to help. Two of them turn a quarter, beyond that the legs cross.
             continue
         # A little deeper looks better than a leg that whips around or a foot inside the other.
         off = 0 if count is None else abs(len(steps)-count)
+        # Try the other foot first if it keeps all the contacts on an equally good set of steps.
+        clash = check_holds and any(_held(scene.args, tracks, s, path.frames[0], path.frames[-1]) for s in SIDES)
+        if shorter and clash:
+            continue
         cost = (off, bool(hurry), round(max(0., tracks["deepest"]-MAX_DROP), 2), math.ceil(whip/5)+math.ceil(tight/.015), round(deep, 2),
-                len(unmet), more, flip)
+                len(unmet), more, clash, flip)
         if best is None or cost < best[0]:
             best = cost, (tracks, swings, hurry, unmet, room, off)
-        if not (off or hurry or deep or whip or tight or unmet):
+        if not (off or hurry or deep or whip or tight or unmet or clash):
             break
     return best[1][:5]
 
@@ -674,17 +687,90 @@ def _swung(swings, side, rows, count):
     return track
 
 
+def _next_hand_target(poses, after, key):
+    """The next placement this hand can prepare for without a release or a stop in between."""
+    for row in poses[after+1:]:
+        hand = row.get(key, {})
+        if "position" in hand:
+            return row
+        if hand.get("relax") or "pose" in row or row.get("ease") == "hold":
+            break
+    return None
+
+
 def _hangs(poses, start, end, side):
     """A hand swings along unless it has something to do."""
     key, hangs = side+"Hand", True
     for row in poses[:start+1]:
-        if key in row:
+        if key in row and (rules.rule() < 6 or "position" in row[key] or row[key].get("relax")):
             hangs = "position" not in row[key]
         elif "pose" in row:
             hangs = True
-    # A hand that is at rest where the walk ends swings until then.
-    last = {"relax": True} if set(poses[end].get(key, {})) <= {"relax", "fingers"} and poses[end].get(key, {}).get("relax") else poses[end].get(key)
-    return hangs and not any(key in row for row in poses[start+1:end]) and last in (None, {"relax": True})
+    last = poses[end].get(key, {})
+    if rules.rule() < 6:
+        rest = key not in poses[end] or (last.get("relax", False) and set(last) <= {"relax", "fingers"})
+        return hangs and rest and not any(key in row for row in poses[start+1:end])
+    if not hangs or "position" in last:
+        return False
+
+    # motion_speech.among replaces just the swings near an isolated gesture.
+    # Keep a placement on a waypoint or one that leads to another target.
+    for i in range(start+1, end):
+        row = poses[i]
+        hand = row.get(key, {})
+        if hand.get("relax"):
+            return False
+        if "position" in hand and ("pelvis" in row or _next_hand_target(poses, i, key)):
+            return False
+    return True
+
+
+def _swing_until(scene, poses, end, side, swings, lean):
+    """Keep the last swing that leaves time to reach the next hand target."""
+    from motion_keys_solve import FPS, REACH_FRAMES, SIDES as limbs, reach_frames
+    finish, key = poses[end]["frame"], side+"Hand"
+    if rules.rule() < 6 or poses[end].get(key, {}).get("relax") or "pose" in poses[end] or poses[end].get("ease") == "hold":
+        return finish
+    row = _next_hand_target(poses, end, key)
+    if row is None:
+        return finish
+
+    # A contact starts at its first frame even if the pose that places the hand comes later.
+    frame, hand = row["frame"], row[key]
+    contact = next((c for c in scene.windows(side+"-hand") if c["startFrame"] <= frame < c["endFrame"]), None)
+    at = contact["startFrame"] if contact else frame
+    if at-finish >= REACH_FRAMES[1]:
+        return finish
+    arm = scene.arm(side)
+    goal = scene.place(hand.get("space", "world"), hand["position"])[frame]
+    if contact and at != frame:
+        name = contact["object"]
+        goal = scene.place(name, scene.local(name, goal, frame))[at]
+    # A straight arm may still need the body to come closer after planting.
+    if math.dist(arm.origin[finish], goal) > math.dist(arm.origin[at], goal) > arm.full+math.hypot(*limbs[side]["palm"]):
+        return finish
+    hanging = scene.hand_point(side, arm)[at]
+    # Estimate peak speed with a smooth step. Leave an unhurried reach alone.
+    if 1.5*math.dist(hanging, goal)*FPS <= (at-finish)*rules.FINDINGS["hand_flies"].warning:
+        return finish
+    leave = at-reach_frames(hanging, goal)
+    if leave >= finish:
+        return finish
+
+    def fits(frame, point):
+        return frame+reach_frames(scene.p[at]+scene.r[at, 0] @ point, goal) <= at
+
+    for i in reversed(range(len(swings))):
+        frame, point = swings[i]
+        if frame <= leave:
+            if fits(frame, point):
+                break
+            neutral = _swing(side, 0., lean)
+            if fits(frame, neutral):
+                swings[i] = frame, neutral
+                break
+            leave = frame-1
+    return leave
 
 
 def _swing(side, size, lean):
@@ -897,7 +983,7 @@ def _running(args, scene, poses, start, end, stand, seen, standing, put, gaits):
     return notes
 
 
-def expand(args, scene=None):
+def expand(args, scene=None, gestures=()):
     """Return the request with its footsteps written out, and notes on what could not be stepped.
 
     scene() gives the solver after it placed the pelvis of the request as written. It knows every heading, also those that
@@ -910,6 +996,11 @@ def expand(args, scene=None):
     poses, ground, notes = [dict(p) for p in args["poses"]], args.get("groundMetres", 0.), []
     scene, extra, gaits, stand, done = scene() if scene else solver.scene(args), {}, [], {}, 0
     frames, held = [p["frame"] for p in poses], args.get("contacts", ())
+    # A gesture does not place the feet, but its hand still belongs to the walk.
+    arms = sorted([*poses, *gestures], key=lambda p: p["frame"]) if gestures else poses
+    arm_at = {p["frame"]: i for i, p in enumerate(arms)}
+    if rules.rule() >= 6:
+        held = [*held, *(h for obj in args.get("objects", ()) for h in obj.get("held", ()))]
     at = [p.get("pelvis", {}).get("position") for p in poses]
 
     def put(frame, **fields):
@@ -1020,22 +1111,32 @@ def expand(args, scene=None):
                     support=[side+"-foot@ground", other+"-foot@ground"])
         size = min(1., path.distance/max(1, len(steps)-(not last))/.62)*(
             1. if path.along > .5 else -.45 if path.along < -.5 else 0.)
-        hands = [s for s in SIDES if path.distance > .3 and size and _hangs(poses, start, end, s) and not any(
+        hands = [s for s in SIDES if path.distance > .3 and size and _hangs(arms, arm_at[first], arm_at[final_frame], s) and not any(
             c["joint"] == s+"-hand" and c["startFrame"] <= final_frame and first < c["endFrame"] for c in held)]
         lean = sum(row.get("spine", {}).get("leanDegrees", 0.) for row in (rows[0], rows[-1]))/2
-        for row in steps if last else steps[:-1]:
+        beats, reaching = steps if last else steps[:-1], []
+        for hand in hands:
             # The arms go against the legs.
-            land = row["land"]["land"]
-            for hand in hands:
-                put(first+land, **{hand+"Hand": dict(
-                    space="pelvis", position=_swing(hand, size if hand != row["side"] else -size, lean), swings=True)})
-            if twists and path.along > .5:
-                put(first+land, spine=dict(twistDegrees=round(float(gait["twist"][land]), 2)))
+            arc = [(first+row["land"]["land"], _swing(hand, size if hand != row["side"] else -size, lean)) for row in beats]
+            until = _swing_until(scene, arms, arm_at[final_frame], hand, arc, lean)
+            for frame, point in arc:
+                if frame <= until:
+                    put(frame, **{hand+"Hand": dict(space="pelvis", position=point, swings=True)})
+            if until == final_frame:
+                key = hand+"Hand"
+                if rules.rule() >= 6:
+                    # Keep any written fingers and let the next walk see this release.
+                    poses[end][key] = dict(poses[end].get(key, {}), relax=True)
+                else:
+                    put(final_frame, **{key: dict(poses[end].get(key, {}), relax=True)})
+            else:
+                reaching.append(hand)
         if twists and path.along > .5:
+            for row in beats:
+                land = row["land"]["land"]
+                put(first+land, spine=dict(twistDegrees=round(float(gait["twist"][land]), 2)))
             for row in (rows[0], rows[-1]):
                 row["spine"] = dict(row.get("spine", {}), twistDegrees=0.)
-        for hand in hands:
-            put(final_frame, **{hand+"Hand": dict(poses[end].get(hand+"Hand", {}), relax=True)})
         for side in SIDES:
             row = gait["feet"][side][-1]
             # The free foot of a body that stands on the other one has its own place.
@@ -1047,6 +1148,8 @@ def expand(args, scene=None):
                           lowered=gait["lowered"].tolist(),
                           falls=[[row["side"], first+row["land"]["land"]] for row in steps],
                           holds=_holds(first, gait["feet"], ground)))
+        if reaching:
+            gaits[-1]["reaching"] = reaching
     merged = dict(zip(frames, poses))
     for frame, fields in extra.items():
         if frame in merged:

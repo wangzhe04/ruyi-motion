@@ -603,15 +603,21 @@ def walked(args, base, frames):
     args = fit(args)
     own, gestures = motion_speech.aside(args["poses"])
     args = dict(args, poses=own) if gestures else args
-    sourced = solver.read_poses(args)
-    stepped, notes = motion_steps.expand(args, lambda: solver.scene(args, base, frames, sourced))
-    while "pivot" in stepped:
+    written = [p for p in gestures if "auto" not in p] if motion_rules.rule() >= 6 else []
+    while True:
+        sourced = solver.read_poses(args)
+        stepped, notes = motion_steps.expand(args, lambda: solver.scene(args, base, frames, sourced), written)
+        if "pivot" not in stepped:
+            break
         # Walking and turning apart from each other. Every turn is only split once, so this comes to an end.
         args = motion_steps.pivoted(args, stepped["pivot"])
-        sourced = solver.read_poses(args)
-        stepped, notes = motion_steps.expand(args, lambda: solver.scene(args, base, frames, sourced))
     stepped = motion_speech.among(stepped, gestures)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
+    for gesture in written:
+        # A landing and a hand key can share one frame. Measure only the part that was written.
+        row = stepped["poses"][at[gesture["frame"]]]
+        if "auto" in row:
+            row["gesture"] = gesture
     return stepped, notes, {at[args["poses"][i]["frame"]]: pose for i, pose in sourced.items()}
 
 

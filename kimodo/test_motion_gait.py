@@ -433,7 +433,9 @@ class ReviewTests(KeyTests):
         walk = [pose(0, move="walk"), pose(60, z=2.), pose(90, z=2.1)]
         for joint, start, end in (("left", 50, 91), ("left", 55, 91), ("left", 40, 91), ("right", 20, 40), ("right", 0, 30), ("left", 0, 91)):
             with self.subTest(joint=joint, start=start, end=end):
-                args = dict(poses=walk, contacts=[dict(joint=joint+"-foot", startFrame=start, endFrame=end)])
+                # Fix the first support so the two late contacts cannot be met by starting on the other foot.
+                poses = [pose(0, move="walk", end="left"), *walk[1:]] if start in (50, 55) else walk
+                args = dict(poses=poses, contacts=[dict(joint=joint+"-foot", startFrame=start, endFrame=end)])
                 result, data, tracks = self.author(**copy.deepcopy(args))
                 look = seen(tracks, args)
                 self.assertLess(look["foot"], .25)

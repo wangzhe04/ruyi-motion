@@ -10,6 +10,7 @@ import motion_timeline
 
 FPS = 30
 PARTS = ("sway", "breath", "drag", "head", "shoulders")
+SHIFT = 8                                     # frames to turn to a new look
 STYLES = ("tired", "heavy", "proud", "nervous", "exaggerated")
 
 
@@ -19,7 +20,7 @@ def _share(text):
 
 ALIVE = dict(anyOf=[dict(type="number", minimum=0, maximum=1), dict(type="object", additionalProperties=False, minProperties=1, properties=dict(
     sway=_share("Weight that wanders between the feet, goes onto a leg before the first step and away from an arm that reaches out."), breath=_share("Chest and shoulders. Faster and deeper after effort."),
-    drag=_share("Torso, hanging arms, hands and wrists that trail behind the body and swing on after a stop."), head=_share("Without head keys: it leads a turn, looks where a hand is about to go, and looks around when nothing happens."),
+    drag=_share("Torso, hanging arms, hands and wrists that trail behind the body and swing on after a stop."), head=_share("Leads turns and reaches outside a written look. Without head keys it also looks around at rest."),
     shoulders=_share("They rise with the breath and with arms that go up.")))],
     description="What a living body does by itself: 0 is a statue, 1 is plain to see. Standing feet, seats, contacts, flights and planned steps keep their places. "
                 "A new clip without layers gets .6, write 0 for a dummy. With base it is off. An object switches the parts one by one, those left out are off.")
@@ -206,8 +207,8 @@ def glances(n, loop, seed=3):
     while at < n-24:
         goal = np.array([rng.uniform(.45, 1.)*(-1. if last[0] > 0 or not last.any() and seed % 2 else 1.), rng.uniform(-.5, .8)]) if rng.random() < .75 else np.zeros(2)
         out[at:] = goal
-        step = min(9, n-at)
-        out[at:at+step] = last+(goal-last)*ease(np.arange(step)/8.)[:, None]
+        step = min(SHIFT+1, n-at)
+        out[at:at+step] = last+(goal-last)*ease(np.arange(step)/SHIFT)[:, None]
         last, at = goal, at+int(rng.integers(38, 96))
     return out*ease((n-1-np.arange(n))/16.)[:, None]
 
@@ -257,6 +258,11 @@ class Life:
             go, back = max(6., min(14., arrives-leaves)), 16.
             # The eyes are the first, then the head, then the hand.
             look = ease((self.t-leaves+7.)/min(go, 10.))*(1.-ease((self.t-min(stays, arrives+18)-3.)/back))
+            # A reach can start on the last steps. The weight and torso still follow after the walk,
+            # so the opposite arm keeps the same swing.
+            for gait in self.args.get("gait", ()):
+                if side in gait.get("reaching", ()) and leaves < gait["endFrame"] < arrives:
+                    leaves = gait["endFrame"]
             work = ease((self.t-leaves)/max(6., arrives-leaves))*(1.-ease((self.t-stays)/back))
             rows.append((side, look, work, np.array(at, float)))
         return rows
@@ -402,7 +408,7 @@ class Life:
         out = asked+(out-asked)*self.gain[:, None]
         return out[:, 0], out[:, 1], out[:, 2]
 
-    def head(self, angles, keyed, gazing, chest=None):
+    def head(self, angles, keyed, gazing, chest=None, free=None):
         """Degrees of the neck against the chest: left, down, tilted left. chest is its (rotation, origin)."""
         import numpy as np
         if not self.on:
@@ -421,9 +427,15 @@ class Life:
             out[:, 1] += np.clip(spring(np.clip(self.a[:, 1], -20., 20.)*.05, 2.4, .5, self.loop), -4., 4.)*size
             if not keyed:
                 out[:, :2] += glances(self.n, self.loop)*[27., 10.]*size*(self.calm*(1.-self.lowers))[:, None]*(1.-np.minimum(1., sum((row[1] for row in self.attention()), np.zeros(self.n))))[:, None]
+            if not keyed or free is not None:
                 # Eyes and head go where the body will be.
+                follow = 1. if free is None else ease(free/SHIFT)
                 ahead = np.r_[self.turning[4:], np.repeat(self.turning[-1:], min(4, self.n))][:self.n]
-                out[:, 0] += np.clip(6.5*soft(ahead, 7, False), -38., 38.)*size
+                lead = np.clip(6.5*soft(ahead, 7, False), -38., 38.)*size
+                if keyed:
+                    # A head already turned that way needs only the rest of the lead.
+                    lead -= np.clip(angles[:, 0], np.minimum(0., lead), np.maximum(0., lead))
+                out[:, 0] += lead*follow
                 rows = self.attention() if chest is not None else ()
                 total = np.maximum(1., sum((look_ for _, look_, _, _ in rows), np.zeros(self.n)))
                 for _, share, _, at in rows:
@@ -432,7 +444,7 @@ class Life:
                     left, down = np.degrees(np.arctan2(way[:, 0], way[:, 2])), -np.degrees(np.arctan2(way[:, 1], np.hypot(way[:, 0], way[:, 2])))
                     if np.abs(left[share > .5]).max(initial=0.) < 80.:
                         goal = np.stack((np.clip(.7*left, -40., 40.), np.clip(.45*down, -22., 24.)), axis=1)
-                        out[:, :2] += (goal-angles[:, :2])*(share/total*min(1., 1.6*size))[:, None]
+                        out[:, :2] += (goal-angles[:, :2])*(share/total*min(1., 1.6*size)*follow)[:, None]
         if look["dart"]:
             out[:, :2] += darts(self.n, self.loop)*[13., 7.]*look["dart"]*(.6 if gazing else 1.)
         return angles+(out-angles)*self.gain[:, None]
