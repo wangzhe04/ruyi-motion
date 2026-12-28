@@ -66,9 +66,13 @@ def example(name):
     path = FOLDER.parent / "examples" / (name+".json")
     if not _ID.fullmatch(name) or not path.is_file():
         known = ", ".join(examples())
-        recipe = "" if not any(row["id"] == name for row in recipes()) else (
-            f" {name} is a recipe without a whole request: read it with motion_guide {{\"actions\": [\"{name}\"]}} and write the poses from it.")
-        raise ValueError(f"No example called {name!r}.{recipe} Known: {known}")
+        hint = ""
+        if recipe := next((row for row in recipes() if row["id"] == name), None):
+            if "example" in recipe:
+                hint = f' For {name}, call motion_guide {{"example":"{recipe["example"]}"}}.'
+            else:
+                hint = f' Adapt the poses from motion_guide {{"actions":["{name}"]}}.'
+        raise ValueError(f"No example called {name!r}.{hint} Known: {known}")
     return json.loads(path.read_text("utf8"))
 
 

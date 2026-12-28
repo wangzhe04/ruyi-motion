@@ -141,7 +141,7 @@ In the return value:
 | `ready` | When `false`, first add the poses in `gaps` whose `must` is true, then plan again. `true` only means you can start posing; it does not mean it looks good |
 | `gaps` | What is missing, between which two poses, and which frame is suggested. For example, two or more supports change at once, the pelvis rises or drops more than 0.45 m at once, it moves more than 0.6 m despite no planned step, or a hand jumps directly from one handle to another |
 | `method` | `text` generates directly with short sentences; `keys` hand-keys; `hybrid` hand-keys key poses first, then lets the model fill in the middle. Always `keys` when no model is installed or the request has `kits` |
-| `recipes` | The closest action recipes when `action` is passed |
+| `recipes` | ID, title and reference frame count of the recipe or example that matches `action` exactly. If empty, follow `recipeHint` to the index |
 | `poses`, `contacts` | Can be passed as-is to `motion_keyframe`. Poses can directly include hand-key fields such as `leftHand` and `spine`; planning does not check them and returns them unchanged. `contacts` are periods when a hand stays on the same object; pass only objects that are in `objects` |
 | `read` | Knowledge topics worth reading this time, at most three; fetch them with `topics` in `motion_guide` |
 | `accept` | Acceptance points merged by action type |
@@ -154,11 +154,12 @@ Thresholds are starting values for an adult and are only used to flag missing po
 
 `motion_guide` is also read-only and returns immediately:
 
-- `{"actions":["put the box on the shelf"]}` returns the closest action recipes, for the first two action sentences of a call, up to two recipes each. A recipe is a directly editable key-pose checklist with total duration, preconditions, object dimensions, common mistakes, and end state. If there is no match, it lists all recipe names.
+- `{"actions":["index"]}` returns the grouped index in `available`. Choose an ID by action and direction. For example, `{"actions":["lift-heavy-box-to-shelf"]}` returns editable key poses, duration, preconditions, object dimensions, common mistakes and end state. The guide checks the first two actions and includes the index if either has no match.
+- A `*` after a title marks an ID you can use for a complete example, as in `{"example":"handshake-pass-cup"}`. For a shared ID, `actions` selects the recipe first. Use the recipe's `example` field when present. Otherwise adapt its poses directly. For large replies, fetch each ID in `exampleRefs` separately with `example` and request any remaining topics in `notAnsweredTopics`.
 - `{"topics":["contact","durations"]}` returns knowledge topics, at most three per call. With no parameters, it lists all topics. `common-sense` is what people do without thinking; `objects`, `body-facts`, and `durations` are common dimensions, reachable ranges, and motion durations.
 - `{"contract":"motion_keyframe","fields":["poses.leftHand"]}` returns the full left hand schema. Use dots for nested fields. Omit array indices and names you chose. Leave out `fields` for the whole tool. Large replies start with an overview or a compact schema. For fields listed in `shorter`, ask for a subfield.
 
-Get the recipe first, then adapt position, left/right, duration, and poses to the scene, and then check with `motion_plan`. When you pass `action` (the original wording) to `motion_plan`, it compares the total duration against the closest recipe and warns if it is clearly too short. Recipes and numbers are starting values for an adult; anything marked "own judgment" has no source found.
+Adapt positions, sides, timing and poses to the scene, then check with `motion_plan`. Both `action` and the guide's `actions` match an exact recipe or example ID, full title or alias, ignoring case and surrounding whitespace. Only a match enables the duration check. A plan shorter than 60% of the reference triggers `short_time`. Recipes and numbers are starting values for an adult. Values marked "own judgment" have no source listed.
 
 ## Lock the body region during local edits
 

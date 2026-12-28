@@ -585,13 +585,9 @@
    "id": "stairs-up-and-down",
    "title": "上楼梯再转身下楼梯",
    "aliases": [
-    "上楼梯",
-    "下楼梯",
     "走楼梯",
     "上下楼",
-    "walk up stairs",
-    "walk down stairs",
-    "climb stairs"
+    "walk up and down stairs"
    ],
    "types": [
     "everyday",

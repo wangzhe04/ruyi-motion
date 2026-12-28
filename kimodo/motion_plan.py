@@ -79,7 +79,7 @@ GUIDE_SCHEMA = dict(contract=dict(type="string", minLength=1, maxLength=64, desc
                                  "complete motion_keyframe request to adapt, or one of motion_scene where its `tool` says so. \"list\" names them all."),
                     actions=dict(type="array", minItems=1, maxItems=12, uniqueItems=True,
                                  items=dict(type="string", minLength=1, maxLength=600),
-                                 description="First two actions. Sentences give the index. Exact ids, titles and aliases give poses. Use example for a shared id's whole request."),
+                                 description="First two actions. Exact ids, titles and aliases select poses. Other text gives the index. Use a recipe's example field or an id in exampleRefs for a whole request."),
                     kits=dict(type="array", items=dict(type="object"), description="Optional scene presets for tips."),
                     objects=dict(type="array", items=dict(type="object"), description="Optional named things with held or kind for tips."),
                     contacts=dict(type="array", items=dict(type="object"), description="Optional contacts with object names for tips."),
@@ -644,18 +644,18 @@ def _read(args, poses, method, gaps=()):
     places, held = _scene(args)
     places.update(method["objects"])
     wanted = ["vehicle"] if places & _VEHICLE else []
+    wanted += [t for k, t in (("tempo", "music"), ("speech", "speech")) if k in args]
     if "kits" in args:
         wanted.append("kits")
     if places & {"drawer", "slider"}:
         wanted.append("props")
-    if places & {"chair", "bed", "door", "cabinet", "stool", "sofa"}:
+    if places & {"chair", "bed", "cabinet", "stool", "sofa"} or ("door" in places and not places & _VEHICLE):
         wanted.append("home-sense")
     if (places & {"ladder", "stairs", "motorbike"} or any(re.fullmatch(r"(?:rung|step|tread)-?\d*", name) for name in places)
             or any(g["kind"] == "height_jump" for g in gaps)):
         wanted.append("terrain-sense")
     if held or places & {"tray", "box", "crate"}:
         wanted.append("load-sense")
-    wanted += [t for k, t in (("tempo", "music"), ("speech", "speech")) if k in args]
     wanted += [t for t in ("burst", "multi") if t in types or t == "burst" and any(g["kind"] == "stiff_jump" for g in gaps)]
     if any("hit" in p for p in poses):
         wanted.append("impact-sense")
@@ -692,6 +692,22 @@ def _advice(args):
     return result
 
 
+def _fit_actions(result):
+    """Keep action replies within the 24,000 characters shown to the caller."""
+    def too_long():
+        return len(json.dumps(result, ensure_ascii=False)) > 24000
+
+    if "examples" in result and too_long():
+        result["exampleRefs"] = list(result.pop("examples"))
+        result["use"] += " Pass each ID in exampleRefs separately as motion_guide's `example`."
+    while result.get("topics") and too_long():
+        result.setdefault("notAnsweredTopics", []).insert(0, result["topics"].pop()["topic"])
+    if "notAnswered" in result and too_long():
+        result["notAnsweredCount"] = len(result.pop("notAnswered"))
+        result["use"] += " Ask again for actions after the first two."
+    return result
+
+
 def guide(args):
     """Short craft knowledge shipped with the engine. Starting points, not rules that override the request."""
     if "example" in args:
@@ -704,22 +720,29 @@ def guide(args):
         found = [find(text) for text in args["actions"][:2]]
         rows = [row for matches in found for row in matches]
         result = dict(schema="ruyi.motion.guide.v1", readOnly=True)
+        tips = []
         if not all(found):
-            result.update(available=index(), use="Choose by meaning and direction (in/out, up/down, push/pull), "
-                          "ask motion_guide again with actions=[id] or example=id for a whole request (*), "
-                          "and if none fits, note that and plan with the tips below and the pages in motion_plan.read.")
-        else:
-            result["use"] = "Adapt the poses and timing, then call motion_plan. Use example=id for a whole request."
+            result["available"] = index()
+            tips.append("Choose by meaning and direction (in/out, up/down, push/pull). Use actions=[id] for poses. "
+                        "For titles marked *, pass the ID as `example`. If none fits, use the tips below and motion_plan.read.")
         result["recipes"] = list({r["id"]: r for r in rows if "poses" in r}.values())
+        if result["recipes"]:
+            tips.append("For a whole request, pass the recipe's `example` field to motion_guide when present. "
+                        "Otherwise adapt the poses directly.")
+        if rows:
+            tips.append("Check the poses and timing with motion_plan.")
+        result["use"] = " ".join(tips)
         if whole := {r["id"]: r for r in rows if "request" in r}:
             result["examples"] = whole
         result["advice"] = _advice(args)
         if args["actions"][2:]:
             result["notAnswered"] = args["actions"][2:]
-        if "topics" not in args:
-            return result
-        more = guide(dict(topics=args["topics"]))
-        return result | dict(topics=more["topics"], **({"notAnsweredTopics": more["notAnswered"]} if "notAnswered" in more else {}))
+        if "topics" in args:
+            more = guide(dict(topics=args["topics"]))
+            result["topics"] = more["topics"]
+            if "notAnswered" in more:
+                result["notAnsweredTopics"] = more["notAnswered"]
+        return _fit_actions(result)
     try:
         rows = {t: json.loads((GUIDE / (t+".json")).read_text("utf8")) for t in args.get("topics", TOPICS)[:3 if "topics" in args else None]}
     except OSError:

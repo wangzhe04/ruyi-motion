@@ -487,7 +487,24 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(len(set(read)), 3)
                 self.assertIn(topic, read)
 
-    def test_sentences_leave_every_choice_to_the_caller(self):
+    def test_vehicle_door_and_explicit_timing_topics(self):
+        pickup = motion_recipes.example("exit-high-car-climb-down")["request"]
+        for extra, topic in (({}, "terrain-sense"), (dict(tempo=dict(bpm=120)), "music"),
+                             (dict(speech=dict(words=[dict(text="go", startMs=0, endMs=200)])), "speech")):
+            with self.subTest(topic):
+                read = motion_plan.plan(pickup | extra)["read"]
+                self.assertIn(topic, read)
+                self.assertIn("vehicle", read)
+                self.assertNotIn("home-sense", read)
+        self.assertIn("home-sense", plan([pose(0, "a", GROUND), pose(30, "b", GROUND)],
+                                         objects=[dict(name="door")])["read"])
+
+    def test_high_cab_leads_with_the_foot_by_the_door(self):
+        entries = motion_plan.guide(dict(topics=["vehicle"]))["topics"][0]["entries"]
+        cab = next(e for e in entries if e["id"] == "high-cab-like-a-ladder")
+        self.assertIn("从左门下先左脚，从右门下先右脚", cab["do"])
+
+    def test_unmatched_actions_leave_the_choice_to_the_caller(self):
         actions = """从卡车上下来，然后关上车门
 端着一托盘咖啡从厨房走到客厅放下
 从浴缸里站起来跨出去
@@ -531,7 +548,7 @@ open an umbrella while walking out of a door""".splitlines()
         self.assertEqual(len(actions), 40)
         actions += ["下车后走进大楼", "climb down the ladder on the wall", "sit down on a chair beside the bed",
                     "pick up a coin from a box", "pull the door open, step out and close it", "推开玻璃门", "爬下卡车的梯子",
-                    "close a drawer", "get into a supercar", "get in and out of the car", "一个人走到餐椅前坐下", "把箱子搬到齐胸高的架子上"]
+                    "close a drawer", "get into a supercar", "get in and out of the car"]
         examples = motion_recipes.examples()
         self.assertEqual((len(motion_recipes.recipes()), len(examples)), (94, 26))
         rows = motion_recipes.recipes() + [motion_recipes.example(n) for n in examples]
@@ -556,6 +573,59 @@ open an umbrella while walking out of a door""".splitlines()
                 self.assertIn("motion_guide", report["recipeHint"])
                 self.assertNotIn("short_time", kinds(report))
 
+    def test_sentence_aliases_keep_their_timing_warnings(self):
+        for action, name, frames in (("一个人走到餐椅前坐下", "sit-down-on-chair", 165),
+                                     ("把箱子搬到齐胸高的架子上", "lift-heavy-box-to-shelf", 258),
+                                     ("把箱子搬上架子", "lift-heavy-box-to-shelf", 258)):
+            with self.subTest(action):
+                row = motion_recipes.find(name)[0]
+                quick = [dict(p, frame=round(p["frame"]*.4)) for p in row["poses"]]
+                report = plan(quick, frames=quick[-1]["frame"]+1, action=action)
+                self.assertIn("short_time", kinds(report))
+                self.assertEqual(report["recipes"], [dict(id=name, title=row["title"], frames=frames)])
+                self.assertEqual(motion_plan.guide(dict(actions=[action]))["recipes"], [row])
+
+    def test_stairs_timing_needs_the_round_trip(self):
+        row = motion_recipes.find("stairs-up-and-down")[0]
+        down = [dict(p, frame=p["frame"]-132) for p in row["poses"] if p["frame"] >= 132]
+        for action in ("walk down stairs", "下楼梯", "walk up stairs", "上楼梯", "climb stairs"):
+            with self.subTest(action):
+                report = plan(down, frames=80, action=action)
+                self.assertNotIn("short_time", kinds(report))
+                self.assertEqual(report["recipes"], [])
+        self.assertIn("short_time", kinds(plan(down, frames=80, action="上下楼")))
+
+    def test_recipe_follow_up_uses_the_optional_example_field(self):
+        answer = motion_plan.guide(dict(actions=["handshake", "sit-down-on-chair"]))
+        linked, standalone = answer["recipes"]
+        self.assertIn("`example` field", answer["use"])
+        self.assertIn("adapt the poses", answer["use"])
+        self.assertNotIn("example=id", answer["use"])
+        self.assertNotIn("example", standalone)
+        self.assertEqual(motion_plan.guide(dict(example=linked["example"]))["example"]["id"], "handshake-pass-cup")
+        with self.assertRaisesRegex(ValueError, '"example":"handshake-pass-cup"'):
+            motion_plan.guide(dict(example="handshake"))
+
+    def test_large_action_answers_keep_follow_up_names(self):
+        for names in (["ride-together"], ["ride-together", "car-full-cycle-low"], ["car-full-cycle", "read-bad-news"]):
+            with self.subTest(names):
+                answer = motion_plan.guide(dict(actions=names))
+                self.assertLessEqual(len(json.dumps(answer, ensure_ascii=False)), 24000)
+                self.assertEqual(answer["exampleRefs"], names)
+                for name in answer["exampleRefs"]:
+                    self.assertIn("request", motion_plan.guide(dict(example=name))["example"])
+        topics = ["timing", "video", "vehicle", "contact"]
+        answer = motion_plan.guide(dict(actions=["exit-driver-seat-car", "climb-through-window", "x"*600], topics=topics))
+        self.assertLessEqual(len(json.dumps(answer, ensure_ascii=False)), 24000)
+        self.assertEqual([t["topic"] for t in answer["topics"]] + answer["notAnsweredTopics"], topics)
+        self.assertEqual(answer["notAnswered"], ["x"*600])
+        escaped = [str(i) + "\x01"*599 for i in range(10)]
+        answer = motion_plan.guide(dict(actions=["handshake", "ride-together", *escaped]))
+        self.assertLessEqual(len(json.dumps(answer, ensure_ascii=False)), 24000)
+        self.assertEqual(answer["notAnsweredCount"], len(escaped))
+        self.assertEqual(answer["recipes"][0]["id"], "handshake")
+        self.assertEqual(answer["exampleRefs"], ["ride-together"])
+
     def test_explicit_choices_and_cycle_duration(self):
         for row in motion_recipes.recipes():
             for label in (row["id"], row["title"], *row["aliases"]):
@@ -568,6 +638,9 @@ open an umbrella while walking out of a door""".splitlines()
                 self.assertNotIn("available", answer)
                 if answer["recipes"]:
                     self.assertEqual(answer["recipes"][0]["example"], name)
+                elif "exampleRefs" in answer:
+                    self.assertEqual(answer["exampleRefs"], [name])
+                    self.assertGreater(len(json.dumps(whole, ensure_ascii=False)), 24000)
                 else:
                     self.assertEqual(answer["examples"], {name: whole})
         mixed = motion_plan.guide(dict(actions=["get in and out of the car", "enter-driver-seat-car"]))
