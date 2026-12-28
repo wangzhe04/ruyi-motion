@@ -529,6 +529,7 @@ def _carried(b, scene):
     low = np.stack([b.x[s+p][:, 1] for s in ("left", "right") for p in ("Knee", "Elbow", "Wrist")]+[b.x["head"][:, 1]])
     down = (low.min(axis=0) < b.floor+.12) | (b.x["pelvis"][:, 1] < b.floor+.25)
     lean, hold = down.copy(), down.copy()
+    from motion_quality import target_points
     from motion_scene import _constraint, _signals
     for index, row in enumerate(scene):
         if row.get("mode") == "contact":
@@ -536,7 +537,7 @@ def _carried(b, scene):
             if span.start >= min(span.stop, b.n):
                 continue
             rule = _constraint(row, index, b.offset, b.offset+b.n)
-            track = b.data["posed_joints"][:, 0] if row["joint"] == "pelvis" else b.x[_END[row["joint"]]]
+            track = target_points(b.data, b.sk, row["joint"])
             touch = _signals(track[span], rule)[0] <= rule["toleranceMetres"]
             lean[span] |= touch
             # A hand on a door handle steadies a body. Only a seat, a foothold or an overhead grip carries it.
@@ -1228,6 +1229,7 @@ def _seams(b, lo, hi, seams, facts, notes, look):
 
 def _interaction(b, lo, hi, spec, context):
     import numpy as np
+    from motion_quality import target_points
     from motion_scene import _constraint, _signals
     rules = [(i, row) for i, row in enumerate(context.get("scene", ()), 1) if row.get("mode") == "contact"]
     notes, look, rows, h = [], [], [], _beat(b)
@@ -1237,9 +1239,7 @@ def _interaction(b, lo, hi, spec, context):
         if c-a < 1:
             continue
         name = rule["joint"]
-        track = b.x["pelvis"] if name == "pelvis" else b.x[_END[name]]
-        if name == "pelvis":
-            track = b.data["posed_joints"][:, 0].astype(float)
+        track = target_points(b.data, b.sk, name).astype(float)          # the same point as in scene: the palm of a hand
         part = name.replace("hand", "arm").replace("foot", "leg")
         error = _signals(track[lo:hi], rule)[0]
         touch = error <= rule["toleranceMetres"]

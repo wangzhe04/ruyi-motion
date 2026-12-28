@@ -16,7 +16,7 @@ import motion_audition as audition
 import motion_biomechanics as bio
 import motion_craft as craft
 import motion_hyperlink as link
-from motion_quality import pose_tracks
+from motion_quality import pose_tracks, target_points
 import plugin
 
 FPS = 30
@@ -321,7 +321,7 @@ class TypeChecks(unittest.TestCase):
     def test_interaction_reads_scene_contacts(self):
         a = Actor(70).alive(.2)
         a.turn("RightArm", z=-60.*ease(a.t, 5, 20)*(1.-ease(a.t, 50, 15)))
-        spot = a.tracks()["posed_joints"][35, a.names.index("RightHand")]
+        spot = target_points(a.tracks(), a.sk, "right-hand")[35]
         rule = dict(joint="right-hand", mode="contact", position=spot.tolist(), startFrame=26, endFrame=48,
                     toleranceMetres=.03)
         report = a.review("interaction", scene=[rule])
@@ -567,12 +567,11 @@ class ReviewedDefects(unittest.TestCase):
             self.assertIn("hovers", found)
             # Nothing is planted up there, so nothing may be judged as a planted foot.
             self.assertFalse(found & {"weight_never_shifts", "no_planted_foot"}, found)
-        for joint, bone, excused in (("pelvis", "Hips", True), ("left-foot", "LeftFoot", True),
-                                     ("right-hand", "RightHand", False), ("right-hand", "RightHand", True)):
+        for joint, excused in (("pelvis", True), ("left-foot", True), ("right-hand", False), ("right-hand", True)):
             a = actor(.5)
             if joint == "right-hand" and excused:
                 a.turn("RightArm", z=-150.)
-            spot = a.tracks()["posed_joints"][0, a.names.index(bone)]
+            spot = target_points(a.tracks(), a.sk, joint)[0]
             rule = dict(joint=joint, mode="contact", position=spot.tolist(), toleranceMetres=.02, startFrame=0, endFrame=120)
             self.assertEqual("hovers" not in kinds(a.review("everyday", ground=0., scene=[rule])), excused, joint)
             rule["position"] = [0., 1.5, 0.]
@@ -591,7 +590,7 @@ class ReviewedDefects(unittest.TestCase):
         import motion_scene
         a = Actor(70).alive(.2)
         data = a.tracks()
-        hand = data["posed_joints"][35, a.names.index("RightHand")]
+        hand = target_points(data, a.sk, "right-hand")[35]
         for tolerance in (.005, .02):
             rule = dict(joint="right-hand", mode="contact", position=(hand+[.008, 0., 0.]).tolist(), startFrame=26,
                         endFrame=48, toleranceMetres=tolerance)
@@ -667,7 +666,7 @@ class ReviewedDefects(unittest.TestCase):
             a = Actor(60, rate=rate).alive(.2)
             a.turn("RightForeArm", y=70.*np.interp(a.t, [0, 20, 40, 46], [1., 0., 0., 1.]))
             data = a.tracks()
-            hand = data["posed_joints"][30*rate, a.names.index("RightHand")].tolist()
+            hand = target_points(data, a.sk, "right-hand")[30*rate].tolist()
             return a.review("interaction", scene=[dict(joint="right-hand", mode="contact", position=hand, toleranceMetres=.03,
                                                        startFrame=20*rate, endFrame=41*rate)])
         slow, fast = release(1), release(2)
