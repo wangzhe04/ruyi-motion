@@ -602,6 +602,8 @@ def check_sheet_frames(args, count, *, times=None):
 def typed_arguments(value, schema):
     """JSON Schema accepts 3.0 as an integer. Normalize validated frame and count fields."""
     kind = schema.get("type")
+    if isinstance(kind, list):                      # A place is an object or [x, y, z].
+        kind = "array" if isinstance(value, list) else "object" if isinstance(value, dict) else None
     if kind == "integer" and isinstance(value, float) and value.is_integer():
         return int(value)
     if kind == "array" and "items" in schema and isinstance(value, list):

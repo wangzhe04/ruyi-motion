@@ -178,6 +178,12 @@ class RequestTests(unittest.TestCase):
                 plugin.call("motion_scene", args)
         whole = plugin.typed_arguments(pair(frames=61.), cast.FULL)
         self.assertIs(type(whole["frames"]), int)
+        # Reading a request leaves it alone: a body that is placed in the scene twice must not move twice.
+        given = pair()
+        given["performers"]["a"]["poses"][0].update(pelvis=dict(position=[0, 1, 0]), leftHand=dict(position=[.3, 1, .2]), rightFoot=dict(position=[-.1, 0, 0]))
+        read = plugin.typed_arguments(given, cast.FULL)["performers"]["a"]["poses"][0]
+        for part in ("pelvis", "leftHand", "rightFoot"):
+            self.assertIsNot(read[part], given["performers"]["a"]["poses"][0][part], part)
         self.assertIn("motion_scene", link.capabilities()["agent"]["routes"]["severalCharacters"])
         self.assertTrue(link.capabilities()["capabilities"]["motionScene"])
         self.assertTrue(link.cpu_task("motion_scene", {}) and link.host_task("motion_scene", dict(blender=True)))
