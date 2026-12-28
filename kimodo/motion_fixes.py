@@ -143,8 +143,13 @@ def same(a, b):
             and _deviation(a)*_deviation(b) >= 0)
 
 
+def _alike(a, b):
+    """A finding without a value is measured in frames. That cannot be compared with metres or degrees."""
+    return motion_rules.rule() < 6 or ("value" in a) == ("value" in b)
+
+
 def _no_worse(row, prior):
-    return judge.ORDER[row["severity"]] >= judge.ORDER[prior["severity"]] and amount(row) <= amount(prior)
+    return _alike(row, prior) and judge.ORDER[row["severity"]] >= judge.ORDER[prior["severity"]] and amount(row) <= amount(prior)
 
 
 def remaining(row, old, new):
@@ -159,7 +164,7 @@ def remaining(row, old, new):
                                          and (motion_rules.rule() < 6 or prior["frames"][0] <= a and b <= prior["frames"][1])
                                          for prior in old):
             continue
-        worst = max(worst, amount(current))
+        worst = max(worst, amount(current if _alike(row, current) else row))
     return worst
 
 
@@ -170,6 +175,8 @@ def safer(before, old, after, new):
         matches = [prior for prior in old if same(row, prior)]
         if not matches and row["severity"] == "error":
             return False
+        if not matches and motion_rules.rule() >= 6:
+            matches = [prior for prior in old if _same_subject(row, prior)]     # the same fault at another time
         if matches and not any(_no_worse(row, prior) for prior in matches):
             return False
     if any(text.endswith(keys.motion_readback.FAILS) and text not in before.get("warnings", ()) for text in after.get("warnings", ())):
