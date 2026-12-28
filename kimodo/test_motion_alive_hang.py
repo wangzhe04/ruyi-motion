@@ -152,6 +152,23 @@ class HangingTests(unittest.TestCase):
         np.testing.assert_allclose(stage.palms["left"][0][20], place["position"], atol=.01)
         self.assertGreater(arm(stage, "Left")[-1, 2], 0.)
 
+    def test_reach_release_and_reach_again_while_bending(self):
+        place = dict(space="pelvis", position=[-.28, .1, .28])
+        for start, lean, pitch in ((0, 25, 0), (15, 45, 40)):
+            with self.subTest(lean=lean, pitch=pitch):
+                rows = [dict(bend(start, 0, .95, rightHand=place), frame=0),
+                        dict(bend(lean, pitch, .95, rightHand=dict(relax=True)), frame=42),
+                        dict(bend(start, 0, .95, rightHand=place), frame=84)]
+                stage = take(rows, 85, layers=dict(alive=.6))
+                stepped, _, sourced = motion_keys.walked(stage.args, None, stage.n)
+                trace = solver.trace(stepped, None, stage.n, sourced, stage.tracks)
+                self.assertLess(trace["clamps"]["right-hand"].max(), .001)
+                hand = stage.palms["right"][0]
+                self.assertLess(np.linalg.norm(np.diff(hand, 2, axis=0), axis=1).max(), .012)
+                # There is time to hang freely before and after the middle key.
+                free = take([dict(row, rightHand=dict(relax=True)) for row in rows], 85, layers=dict(alive=.6))
+                np.testing.assert_allclose(hand[32:53], free.palms["right"][0][32:53], atol=.001)
+
     def test_old_bow_rejudged_only_under_six(self):
         with motion_rules.by(5):
             stage = take(bend(**FREE))
