@@ -1127,7 +1127,8 @@ def feet(scene, request):
     small = np.stack([np.stack([stage.joint(cap+"Foot"), stage.joint(cap+"ToeBase")], axis=1) for cap in ("Left", "Right")], axis=1)/stage.size
     if join.on_the_spot(small, stage.root/stage.size) is not None:
         return found                                           # The floor would run under a walk on the spot.
-    rests, floor = join.stances(small), join.lowest(small)
+    _, rests = join.slide_rests(small, ground=stage.ground/stage.size)
+    floor = join.lowest(small)
     for k, side in enumerate(("left", "right")):
         # On everything that moves as that thing sees it, on every platform, and on the ground: on a cart or a lift a foot goes along, and only its own way counts.
         scene.foot_supports[side] = _under(scene, side)
@@ -1137,13 +1138,7 @@ def feet(scene, request):
             # The foot of somebody who sits carries nothing. People shift it a centimetre or two over the floor, and drag it for a short way.
             sits = motion_rules.rule() >= 3 and scene.carried()[1][a:b+1].mean() > .8
             if sits and way < motion_rules.at("feet.seated")*stage.size:
-                # A toe can rise during one seated shift. Count only the grounded stretches.
-                if not slid or motion_rules.rule() < 5 or len(rows) == 1:
-                    continue
-                moving = (join._speed(track).min(axis=1) > join.PACE) & (track[:, 0, 1] < rest[0]+.02)
-                travel = sum(distance for c, d, distance, other, _ in rows if other is track and moving[min(a,c)+1:max(b,d)].all())
-                if travel < motion_rules.at("feet.seated"):
-                    continue
+                continue
             if slid:
                 kind, text = "foot_slide", f"The {side} foot slides {way*100:.0f} cm while it is down (frames {a} to {b})."
                 one, other = request.where(a, key), request.where(b, key)
@@ -1151,6 +1146,8 @@ def feet(scene, request):
                        f"Keep {key}.position the same {one} and {other}, or lift it on the way: one more pose half way with the foot 5 cm up.")
             else:
                 kind, text = "foot_skate", f"The {side} foot stands, and stands {way*100:.0f} cm farther on {(b-a)/FPS:.1f} s later {'and was hardly' if sits else 'without being'} lifted (frames {a} to {b})."
+                if way > np.linalg.norm((track[b]-track[a])[:, [0, 2]], axis=1).min()*stage.size+.005:
+                    text = f"The {side} foot moves up to {way*100:.0f} cm between stands with little lift (frames {a} to {b})."
                 fix = f"Make it a step: one more pose near frame {f} with {key} 6 to 10 cm up, or leave the foot where it stood."
             severity = ("warning" if slid and way > FINDINGS[kind].error*stage.size else "note") if sits else grade(way/stage.size, FINDINGS[kind])
             found.append(find(kind, severity, (a, b+1), f, text, fix, value=way,

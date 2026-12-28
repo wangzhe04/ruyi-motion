@@ -209,7 +209,7 @@ def evaluate(data, sk, rate, phases, *, estimated, ground, progress):
         if criteria:
             checks["criteria"] = _failure(["passed"], gates)
         if "limits" in phase:
-            checks["limits"] = assess(report["metrics"], phase["limits"], [])["status"]
+            checks["limits"] = _failure(["passed"], [i for i in report["issues"] if i["metric"] in phase["limits"]])
         if "targets" in phase:
             checks["targets"] = assess(report["metrics"], {}, report["targets"])["status"]
         for key in ("scene", "space"):
@@ -305,6 +305,7 @@ def _verify_measurements(row, phase, incomplete, frames, *, ground=None, joints=
 
 def verify(args, result):
     """Validate phase identity and selection before publishing an immutable receipt."""
+    from motion_quality import ANALYSIS_MAX_FRAMES
     from motion_audition import _rank, _cue_status
     phases = args["phases"]
     candidates = result["candidates"]
@@ -312,6 +313,14 @@ def verify(args, result):
         raise ValueError("Wrong audition phase plan")
     for item in candidates:
         rows = item.get("phases", [])
+        if item.get("frames", 0) > ANALYSIS_MAX_FRAMES:
+            # No phase was read. Its requested keys may be inside the source.
+            if (item.get("phases") != [] or item["checks"] != {"phases": "inconclusive"} or item["eligible"]
+                    or item["status"] != "inconclusive" or item["metrics"] or item["issueCount"] != 1
+                    or len(item["issues"]) != 1 or item["issues"][0].get("metric") != "framesMax"
+                    or item["issues"][0].get("limit") != ANALYSIS_MAX_FRAMES):
+                raise ValueError("Inconsistent overlength candidate")
+            continue
         if len(rows) != len(phases) or "intent" in item:
             raise ValueError("Missing audition phase evidence")
         for i, (row, phase) in enumerate(zip(rows, phases), 1):

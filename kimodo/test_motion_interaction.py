@@ -817,12 +817,14 @@ class Interaction(unittest.TestCase):
                             self.assertAlmostEqual(row["value"], own, delta=.01)
 
     def test_somebody_who_sits_may_shift_a_foot_over_the_floor(self):
-        """Dragged with the sole down over a long way it is told, lifted a centimetre or two it is a note, and a step is nothing."""
+        """Only continuous travel with the foot down counts toward the seated threshold."""
         still = pose(0, [0, .55, 0], support=["pelvis@chair", *FLOOR], pose=dict(preset="seated"), leftFoot=dict(position=[.12, 0, .30]), rightFoot=dict(position=[-.12, 0, .16]))
         seated, _ = self.take(dict(frames=60, obstacles=[CHAIR], layers=dict(alive=0), poses=[still, dict(still, frame=59)]))
         moved, high = np.clip((np.arange(60)-20)/12., 0., 1.), np.sin(np.pi*np.clip((np.arange(60)-20)/12., 0., 1.))
         foot = [k for k, name in enumerate(NAMES) if name.startswith(("RightFoot", "RightToe"))]
-        for way, lift, wanted in ((.25, 0., ["warning"]), (.13, 0., ["note"]), (.07, 0., []), (.25, .016, ["note"]), (.25, .06, [])):
+        # A 16 mm lift leaves four of twelve intervals down on each side, giving 8.3 or 12 cm per slide.
+        for way, lift, wanted in ((.25, 0., ["warning"]), (.13, 0., ["note"]), (.07, 0., []),
+                                  (.25, .016, []), (.36, .016, ["note"]), (.25, .06, [])):
             what = copy.copy(seated)
             what.__dict__.pop("tracks", None)
             what.xyz = seated.xyz.copy()

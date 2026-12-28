@@ -270,8 +270,8 @@ class PhaseWorker(unittest.TestCase):
 
     def test_global_constraints_cover_transitions_and_per_phase_limits_are_local(self):
         p = self.p.copy()
-        p[:30, 2] = -1.
-        p[30:, 2] = 1.
+        p[:30, 2] = -.1
+        p[30:, 2] = .1
         snap = self.publish("snap", self.r, p)
         wall = dict(joint="pelvis", mode="avoid", boxMin=[-10., -10., -.01], boxMax=[10., 10., .01])
         stage = dict(limits=dict(maxRootStepMetres=.1), scene=[wall])
@@ -282,6 +282,13 @@ class PhaseWorker(unittest.TestCase):
         self.assertEqual(whole["status"], "failed")
         self.assertEqual(whole["candidates"][0]["issues"][0]["frames"], [29, 31])
         self.assertEqual(whole["candidates"][0]["checks"]["phases"], "passed")
+        # A two-metre jump between otherwise clean phases fails the whole source.
+        p[:, 2] *= 10
+        jump = self.work([self.publish("jump", self.r, p)], plan)
+        self.assertEqual((jump["status"], jump["recommendedIndex"]), ("failed", None))
+        row, = jump["candidates"]
+        self.assertEqual(row["checks"]["phases"], "passed")
+        self.assertEqual((row["issues"][0]["metric"], row["issues"][0]["frames"]), ("rootLeapMetres", [29, 31]))
 
     def test_recommendation_id_and_phase_identity_are_checked_before_publishing(self):
         plan = [window(0, 29, intent="idle"), window(29, 61, criteria=dict(stepsMin=0))]

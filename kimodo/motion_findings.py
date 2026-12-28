@@ -44,7 +44,9 @@ CHECKS = dict(
     craft_review=("review", "Nobody has watched the clip."), retarget_review=("review", "Nobody has compared the take with its source."),
     ue_asset_reload=("files", "Nobody has opened the asset in Unreal to check it."), preview_unavailable=("files", "The preview could not be made."),
     auxiliary_integrity=("files", "The files beside the motion were not checked."))
-UNITS = dict(Metres="m", Degrees="degrees", Fraction="fraction", PerSecond="1/s")
+METRIC_UNITS = dict(peakAngularSpeedDegrees="degrees/s", maxRootAcceleration="m/s²",
+                    speedMin="m/s", speedMax="m/s", startSpeedMin="m/s", endSpeedMax="m/s", maxLoopVelocityGap="m/s")
+UNITS = dict(Metres="m", Degrees="degrees", Fraction="fraction", MetresPerSecond="m/s", DegreesPerSecond="degrees/s", PerSecond="1/s")
 BOUNDS = dict(minDegrees="degrees", maxDegrees="degrees", maxSpeedDegreesPerSecond="degrees/s", maxChangeDegreesPerFrame="deg/frame")
 # Fields that only describe: names, numbers without a limit, places of files. The usual words of a fault are looked for in them all the same (sweep).
 PLAIN = frozenset("""cameIn credits accents activity angles artifacts asset assetSha256 alias ballistic base batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
@@ -172,7 +174,7 @@ def broken(value, expected):
 
 
 def unit_of(name, bound=None):
-    return BOUNDS.get(bound) or next((word for end, word in UNITS.items() if str(name).endswith(end)), None)
+    return BOUNDS.get(bound) or METRIC_UNITS.get(name) or next((word for end, word in UNITS.items() if str(name).endswith(end)), None)
 
 
 # Reading a report ---------------------------------------------------------------------------------------------------------------------------
@@ -273,6 +275,8 @@ def advice(texts, rows, left, who=None, part="warnings"):
             frames, of_take = moment(text), re.match(r"Candidate (\d+): (.)", text)
             if of_take:
                 told_text = of_take[2]+text[of_take.end():]
+                if any(one.get("take") == int(of_take[1]) and one["text"] == told_text for one in rows):
+                    return []
                 code_, more_ = known(told_text, "warning")
                 found.append(row(code_, "advice", "warning", told_text, frames=frames, frame=frames and frames[0], take=int(of_take[1]), **more_))
                 return []
@@ -481,7 +485,10 @@ def issues(rows, left, who=None, count=None, part="issues"):
     """What an analysis or an audition measured against a limit."""
     def issue(one):
         name, value, limit, bound = one["metric"], number(one.get("value")), number(one.get("limit")), one.get("bound")
-        unit, seen = unit_of(name, bound), number(one.get("observedValue"))
+        unit, seen = unit_of(one.get("quantity", name), bound), number(one.get("observedValue"))
+        if name == "framesMax" and one.get("action") == "missing_evidence" and one.get("message"):
+            return [row("analysis_frame_limit", "numbers", "unknown", one["message"], value=seen, limit=limit,
+                        unit="frames", **who or {})]
         ends = re.fullmatch(r"(.+)(Min|Max)(Metres|Degrees)?", name)
         what = big(words(ends[1] if ends else name))
         if one.get("part"):

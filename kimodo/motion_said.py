@@ -149,6 +149,8 @@ RULES = [_rule(*row) for row in (
     ("flight_turn_uneven", r"The body turns %n(turned) degrees in the flight # to # by its keys, and its turning force is %v times as strong", "times"),
     ("flight_turn_short_way", r"pelvis\.\w+ goes from # to # in the flight"),
     ("teleport", r"The character teleports: its root moves %v m", "m"),
+    ("root_speed_high", r"Root speed reaches %v m/s", "m/s"),
+    ("analysis_frame_limit", r"%v frames exceed the analysis limit of %l", "frames"),
     # Joins, loops and clips
     ("join_turn", r"At the join at frame # %p turns %v degrees in one frame", "degrees"),
     ("joins_rough", r"Rough joins: "),
