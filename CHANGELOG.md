@@ -23,6 +23,10 @@
 
 # Ruyi Motion Engine 2.4 · Unreleased
 
+- Under rules 6 the position of a human hand in `motion_compose`, `motion_analyze`, `scene` and `space` is its palm centre, about 8.7 cm from the wrist. Before reusing old wrist coordinates, read `targets[].position` of the same frame with `motion_analyze`.
+- Rules 6 report held things without a shape, hands that let go too early and things left in the air, with the largest tilt and its frame. Write `level: true` for something that must stay level. New complete examples: a cup picked up from the floor, a pot carried to the stove with both hands.
+- `result.keys.where` gives palms, soles and pelvis at key frames. Plans and key frames accept `[x, y, z]`. `by` moves hands, feet or pelvis of an existing motion and keeps grip and orientation.
+- Under rules 6 a relaxed arm hangs down when the body bends, and gives way at the elbow near knee, floor or seat. The report shows `idle_arm` above 60 degrees. `relax` on an existing motion is unchanged.
 - Key poses can be solved again on a copy to test suggested changes. `tried` shows the improvement or `false` when no change was verified.
 - Direct MCP and CLI calls can wait up to 50 seconds on submission or status checks. If the job is still running, poll with the same ID.
 - Ask `motion_guide` with `kit` for a preset or kind's named places, uses, axes and default measurements.
