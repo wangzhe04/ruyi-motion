@@ -1,13 +1,14 @@
 {
 "schema": "ruyi.motion.rules.v1",
-"version": 5,
+"version": 6,
 "about": "Every number by which this engine judges a motion. The solver aims by it, `passed` goes by it, the repair works until it holds, and the scores count by it. Other programs may read this file instead of copying numbers. The findings that say so here have their limits in motion_craft.py. Lengths are metres of a body of the reference size (characterScale 1) unless a row says otherwise. `version` goes up whenever a take could be judged differently; a report names the version it was written by in keys.rules, and reports without that are version 2 if they have scoreV2 and 1 if not.",
 "versions": {
  "1": "Engines up to 2.1.0. A hand has 5 cm of room in everything. The field `score` of every engine still goes by this version, so that old and new takes compare.",
  "2": "Since 2.1.1. A hand on a surface has 2.2 cm, the whole wrist has a limit, and feet that slide count. `passed` and the field `scoreV2` go by the version of the report, `score` never does.",
  "3": "Since 2.2.0. A foot that slides on a platform, a step or the floor of a car is told after it stood on the ground before, too, and a foot of somebody who sits counts less. Bones that spin about themselves and knees that are turned about the shin are told.",
  "4": "Toes up is positive and toes down is negative relative to the shin. If pitchDegrees is omitted, the solver can raise the heel to limit upward bend. The original score keeps its ankle calculation. Slides count the furthest excursion and can use the opposite stance or a known floor.",
- "5": "Check local neck bends even when the head stays upright. An edit reports increased severity and newly affected frames."
+ "5": "Check local neck bends even when the head stays upright. An edit reports increased severity and newly affected frames.",
+ "6": "Allow a reach to begin during the last steps, resume automatic looks away from head keys and measure palm direction during contact."
 },
 "score": {
  "formula": "A category begins at 1 and is multiplied by 1-lost[severity] for every finding in it, times 100, rounded. The score is mean*(mean of the categories that the take has)+least*(the lowest of them), rounded.",
@@ -37,6 +38,7 @@
  "hand.through": {"value": 0.005, "unit": "m", "for": ["passed", "scores"], "means": "How far the bones of a hand have to come out on the other side of a thin solid. Then the take fails, whatever its depth."},
  "hand.closed": {"value": 60, "unit": "degrees", "for": ["passed", "scores"], "means": "How far the middle finger is bent when a fist is around a bar and not through it."},
  "hand.nearThing": {"value": 0.08, "unit": "m", "for": ["passed", "scores"], "means": "A palm that a pose puts this near to a thing is on it, and has the room of a hand that touches."},
+ "hand.contactPalm": {"value": 55, "unit": "degrees", "for": ["solver"], "means": "Warn at this angle from the requested palm direction halfway through a contact. Position and drift still decide whether the contact passes."},
 
  "self.gives": {"value": {"legs": 0.015, "leg-torso": 0.03, "arm-torso": 0.015, "arm-head": 0.01, "hand-torso": 0.005, "hand-head": 0.005, "other": 0.01}, "unit": "m", "for": ["passed", "repair", "scores"], "means": "Skin of one part of the body in another that gives way before anything shows. It is taken off every depth of the body in itself."},
  "self.legs": {"value": 0.02, "unit": "m", "for": ["passed", "repair"], "means": "One leg this deep in the other, beyond what gives way, fails the take."},

@@ -10,6 +10,7 @@ import motion_timeline
 
 FPS = 30
 PARTS = ("sway", "breath", "drag", "head", "shoulders")
+GLANCE, SHIFT = 38, 8                          # shortest look and the frames it takes to turn to it
 STYLES = ("tired", "heavy", "proud", "nervous", "exaggerated")
 
 
@@ -19,7 +20,7 @@ def _share(text):
 
 ALIVE = dict(anyOf=[dict(type="number", minimum=0, maximum=1), dict(type="object", additionalProperties=False, minProperties=1, properties=dict(
     sway=_share("Weight that wanders between the feet, goes onto a leg before the first step and away from an arm that reaches out."), breath=_share("Chest and shoulders. Faster and deeper after effort."),
-    drag=_share("Torso, hanging arms, hands and wrists that trail behind the body and swing on after a stop."), head=_share("Without head keys: it leads a turn, looks where a hand is about to go, and looks around when nothing happens."),
+    drag=_share("Torso, hanging arms, hands and wrists that trail behind the body and swing on after a stop."), head=_share("Away from head keys it leads a turn, looks where a hand is about to go, and looks around when nothing happens."),
     shoulders=_share("They rise with the breath and with arms that go up.")))],
     description="What a living body does by itself: 0 is a statue, 1 is plain to see. Standing feet, seats, contacts, flights and planned steps keep their places. "
                 "A new clip without layers gets .6, write 0 for a dummy. With base it is off. An object switches the parts one by one, those left out are off.")
@@ -205,9 +206,9 @@ def glances(n, loop, seed=3):
     while at < n-24:
         goal = np.array([rng.uniform(.45, 1.)*(-1. if last[0] > 0 or not last.any() and seed % 2 else 1.), rng.uniform(-.5, .8)]) if rng.random() < .75 else np.zeros(2)
         out[at:] = goal
-        step = min(9, n-at)
-        out[at:at+step] = last+(goal-last)*ease(np.arange(step)/8.)[:, None]
-        last, at = goal, at+int(rng.integers(38, 96))
+        step = min(SHIFT+1, n-at)
+        out[at:at+step] = last+(goal-last)*ease(np.arange(step)/SHIFT)[:, None]
+        last, at = goal, at+int(rng.integers(GLANCE, 96))
     return out*ease((n-1-np.arange(n))/16.)[:, None]
 
 
@@ -256,6 +257,11 @@ class Life:
             go, back = max(6., min(14., arrives-leaves)), 16.
             # The eyes are the first, then the head, then the hand.
             look = ease((self.t-leaves+7.)/min(go, 10.))*(1.-ease((self.t-min(stays, arrives+18)-3.)/back))
+            # A reach can start on the last steps. The weight and torso still follow after the walk,
+            # so the opposite arm keeps the same swing.
+            for gait in self.args.get("gait", ()):
+                if side in gait.get("reaching", ()) and leaves < gait["endFrame"] < arrives:
+                    leaves = gait["endFrame"]
             work = ease((self.t-leaves)/max(6., arrives-leaves))*(1.-ease((self.t-stays)/back))
             rows.append((side, look, work, np.array(at, float)))
         return rows
@@ -400,6 +406,27 @@ class Life:
                     out[:, 2] += (-1. if who == "left" else 1.)*far*work*min(1., 1.5*size)
         out = asked+(out-asked)*self.gain[:, None]
         return out[:, 0], out[:, 1], out[:, 2]
+
+    @cached_property
+    def free_look(self):
+        """Protect the poses on either side of each head key. A long silence leaves room for another look."""
+        import numpy as np
+        poses = [p for p in self.poses if not p.get("auto") or "head" in p]
+        free, previous = np.ones(self.n), 0
+        for i, row in enumerate(poses):
+            if "head" not in row:
+                continue
+            frame = row["frame"]
+            # A few closely spaced poses without a head are still part of the same look.
+            if frame-previous <= GLANCE:
+                free[previous:frame] = 0.
+            previous = frame
+            first = max(frame-GLANCE, poses[i-1]["frame"] if i else 0)
+            last = min(frame+GLANCE, poses[i+1]["frame"] if i+1 < len(poses) else self.n-1)
+            free = np.minimum(free, ease(np.maximum(first-self.t, self.t-last)/SHIFT))
+        if self.n-1-previous <= GLANCE:
+            free[previous:] = 0.
+        return free
 
     def head(self, angles, keyed, gazing, chest=None):
         """Degrees of the neck against the chest: left, down, tilted left. chest is its (rotation, origin)."""
