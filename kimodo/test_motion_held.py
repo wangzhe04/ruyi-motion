@@ -35,6 +35,68 @@ class Held(unittest.TestCase):
     def rows(self, stage, kind):
         return [one for one in judge.report(stage, every=True)["findings"] if one["kind"] == kind]
 
+    def release(self, *, joint="right-hand", keys=None, boxes=(), shaped=True, top=.05):
+        spot = [-.24, 1., .34]
+        hold = dict(joint=joint, startFrame=0, endFrame=20, level=True)
+        if joint.endswith("-hand"):
+            hold["hangs"] = True
+        thing = dict(name="bag", origin=spot, held=[hold])
+        if keys:
+            thing["keys"] = keys
+        obstacles = list(boxes)
+        if shaped:
+            obstacles.append(dict(name="body", object="bag", boxMin=[-.34, .87+top, .24], boxMax=[-.14, 1.+top, .44]))
+        poses = [fixtures.pose(f, [0, 1., 0], rightHand=dict(position=spot, fingers="grip")) for f in (0, 19, 39)]
+        if joint == "pelvis":
+            poses[1]["pelvis"]["pitchDegrees"] = 15
+        else:
+            poses[1]["spine"] = dict(leanDegrees=25)
+        request = dict(frames=40, poses=poses, objects=[thing], obstacles=obstacles)
+        return fixtures.Interaction().take(request)[0]
+
+    def test_hanging_bag_gripped_at_origin(self):
+        stage = self.release(top=-.08)
+        np.testing.assert_allclose(stage.palms["right"][0][:20], stage.moving["bag"][1][:20], atol=.001)
+        self.assertFalse(self.rows(stage, "held_hand_off"))
+        hook = dict(name="hook", boxMin=[-.27, .99, .33], boxMax=[-.21, 1., .35])
+        self.assertFalse(self.rows(self.release(top=-.08, boxes=[hook]), "released_in_air"))
+
+    def test_keyed_drop_and_stationary_release(self):
+        drop = self.release(keys=[dict(frame=20, position=[-.24, 1., .34]), dict(frame=34, position=[-.24, .08, .34])])
+        self.assertAlmostEqual(drop.moving["bag"][1][34, 1], .08)
+        self.assertFalse(self.rows(drop, "released_in_air"))
+        self.assertTrue(self.rows(self.release(keys=[dict(frame=34, position=[-.24, 1., .34])]), "released_in_air"))
+
+    def test_slightly_sunk_or_supported_from_the_side(self):
+        stove = dict(name="stove", boxMin=[-.5, .6, .1], boxMax=[0., .934, .6])
+        peg = dict(name="peg", boxMin=[-.42, .975, .31], boxMax=[-.345, .99, .32])
+        rail = dict(name="rail", boxMin=[-.42, .975, .1], boxMax=[-.345, .99, .6])
+        for box in (stove, peg, rail):
+            with self.subTest(box=box["name"]):
+                self.assertFalse(self.rows(self.release(boxes=[box]), "released_in_air"))
+        self.assertTrue(self.rows(self.release(boxes=[dict(peg, ghost=True)]), "released_in_air"))
+
+    def test_worn_objects_have_tilt_and_need_a_shape(self):
+        for joint, degrees in (("chest", 25), ("pelvis", 15)):
+            with self.subTest(joint=joint):
+                stage = self.release(joint=joint, shaped=False)
+                report = judge.report(stage, every=True)
+                self.assertIn("held_no_shape", fixtures.kinds(report["findings"]))
+                fact, = report["heldTilt"]
+                self.assertEqual((fact["joint"], fact["degrees"], fact["frame"]), (joint, degrees, 19))
+                self.assertIn("held_tilt", fixtures.kinds(report["findings"]))
+                self.assertNotIn("held_hand_off", fixtures.kinds(report["findings"]))
+
+    def test_analysis_window_must_cover_real_frames(self):
+        stage = self.release()
+        wish = dict(all=True, scene=dict(objects=stage.objects, obstacles=stage.obstacles))
+        data = dict(local_rot_mats=stage.local, root_positions=stage.root)
+        for a, b in ((40, 46), (12, 12), (35, 45), (0, 41)):
+            with self.subTest(window=(a, b)), self.assertRaisesRegex(ValueError, "40 frames"):
+                judge.of_file("bag.npz", data, dict(interaction=wish, startFrame=a, endFrame=b))
+        report = judge.of_file("bag.npz", data, dict(interaction=wish, startFrame=5, endFrame=40))
+        self.assertEqual(report["heldTilt"][0]["frames"], [5, 20])
+
     def test_shape_once_per_object(self):
         stage = self.take(15, shaped=False)
         stage.objects[0]["held"].append(dict(joint="right-hand", startFrame=15, endFrame=30))

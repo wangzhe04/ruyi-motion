@@ -785,13 +785,13 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `name` 写明这个姿势表达什么，会原样出现在报告里。`support` 写承重部位和位置，如 `left-foot@ground`、`pelvis@seat`。相邻两个姿势写了同一部位和同一位置时，该部位在两者之间不滑动。后一个姿势给出新位置时按迈步处理。明确写出的 `contacts` 始终优先。
 - `contacts` 把手或脚固定在地面、世界或移动物体上，窗口为 `[startFrame,endFrame)`。固定点取窗口内第一个给了位置的姿势，没有时取起始帧的实际位置。`objects` 是门、箱子、剑等刚体的轨迹，预览里画出它的形状，没写形状时画成细杆或小球，同时写入 `objects.json`，引擎可以用它驱动同一扇门。
 - 拿在手里、背在背上、挂在腰间的东西写 `objects[].held`：`[{"joint":"chest","startFrame":0,"endFrame":27},{"joint":"right-hand","startFrame":27,"endFrame":158}]`。物体从接过的那一刻起跟着该部位移动和转动，两段之间换手不跳，放开后留在原处。`endFrame` 是不再拿着的第一帧。`keys` 写在第一段开始之前，或最后一段结束之后：放下后再滚走、再被推开就写在后面，物体从松手处接着走。`points` 写物体的长边在 0 度时朝哪（从握柄指向尖端）；片段开头就拿在手里的加 `"snap":true`，握柄自动落进掌心。没有 `keys`、`origin` 或 `snap` 就不知道它原来在哪，会被拒绝。
-- 规则 6 在 `interaction.heldTilt` 里给出每段手持物偏离竖直方向的最大角度和帧号。需要端平时在这段 `held` 里写 `"level":true`，超过 5° 就会警告。写 `"hangs":true` 可让原本竖直的物体保持竖直。缺形状、手提前离开或放下后悬空也有提示。完整范例见 `motion_guide {"example":"pick-up-cup"}` 和 `motion_guide {"example":"pot-to-stove"}`。
+- 规则 6 在 `interaction.heldTilt` 里给出手、胸或骨盆携带物体时的最大倾角和帧号。写 `"level":true` 时超过 5° 就会警告。三种携带方式都检查是否缺形状。提包可写 `"hangs":true`，原点放在握住提手的位置。松手后只有物体停在空中、四周都没有支撑才会提示悬空。完整范例见 `motion_guide {"example":"pick-up-cup"}` 和 `motion_guide {"example":"pot-to-stove"}`。
 - 换手：新的一段从旧的一段结束的那一帧开始，接的那只手在这一帧写 `"position":[0,0,0],"space":"该物体"`。放下再拿、递过去再递回来都可以这样写。同一时刻左手按在右手拿的东西上、右手又按在左手拿的东西上会被拒绝。脚不能以拿着的东西为 `space`，写世界坐标。拿着东西走开时，手的后续姿势写 `"space":"chest"`，否则手停在原地够不着。
 - 用 `kits` 时不用管把手离面板多远，预设的把手离面板 3 到 6 厘米，手形已经按它配好。自己填坐标又只写 `"fingers":"grip"` 时，给把手留约 0.12 m，免得手指埋进板里。`contacts` 窗口里手一直跟着物体，窗口中间再写这只手的别的位置不起作用。
 - `motion_plan` 和 `motion_keyframe` 的手、脚和骨盆都可以写 `[x,y,z]` 或 `{"position":[x,y,z]}`。计划返回对象，只检查安排和时间，不解算身体。
 - 解算后（包括草稿），`result.keys.where` 按列给出世界坐标，单位米。`frame[i]` 那一帧的 `rightHand[i]` 可以直接抄到下一次请求。最多均匀选取 12 个写下的姿态，另含末帧。沿用同一 `characterScale`。位置本身不指定朝向。
 - 要把杯子抬高 15 厘米，把原片作为 `base`，写 `{"frame":15,"rightHand":{"by":[0,0.15,0]}}`。这次编辑只给手、脚或骨盆写 `by`，按世界坐标在底片当帧的位置上加偏移，单位米，按 `base.blendFrames` 淡入淡出。手脚保持朝向，握法不变。够不到时看 `keys.targets`。骨盆偏移带动全身。
-- 规则 6 用掌心衡量人手目标。`motion_analyze` 的手部目标返回实测的 `position` 和 `errorMetres`，原先的手腕测量保留在 `wrist`。SMPL-X 22 没有手指，用标准偏移估算掌心。G1 仍取关节。
+- 规则 6 下，`motion_compose`、`motion_analyze`、`scene` 和 `space` 的人手坐标都指掌心。复用手腕目标时，用原目标分析原片，改填同帧的 `targets[].position`。掌心距手腕约 8.7 厘米，方向随手转动。只有掌心误差决定 `passed`，`wrist` 单列手腕位置和误差（米）。SMPL-X 22 用标准偏移估算掌心。G1 仍取关节。
 - 手的姿势里 `thumb` 写拇指一侧朝哪，也就是剑尖、枪管、火把头的方向：`[0,1,0]` 竖直向上，`[0,0,1]` 指向正前。引擎自己配肘、前臂和手腕。手里是带 `points` 的长物时，手柄还会在拳头里斜过去 0 到 50 度（真人握剑也这样），所以剑尖能和伸直的手臂接近一条线；每段 held 斜了多少写在报告的 `leans` 里。握把角度固定的东西自己写 `leanDegrees`，手枪是 90。`targets[].thumbDegrees` 是差多少度，`thumbPoints` 是实际朝向，差 45 度以上这一姿不算通过。它和 `wristDegrees` 不能同时写。另一只手写 `"space":"sword"` 就一直跟着剑。报告的 `held` 写明握柄离掌心多远、歪了多少度。
 - 手平放在东西上时，`palm` 写手掌朝哪的方向 `[x,y,z]`，按 `space` 的方向算：推前方的门是 `[0,0,1]`，按桌面是 `[0,-1,0]`。引擎配好手肘、前臂和手腕，不能再写 `wristDegrees`。和 `thumb` 一起写时先保证拇指一侧，手掌尽量靠近。握圆杆时手掌中心离杆心是杆的半径加 0.6 厘米，手指按杆的粗细弯，才不会嵌进去。
 - 踩住的脚可以踮脚或抬脚尖。相邻姿势在同一部位同一位置的 `support` 里，或在同一个 `contacts` 窗口里，只改 `pitchDegrees`：正值绕前脚掌抬脚跟，负值绕脚跟抬脚尖，着地点不动。`position` 写放平时的位置，也可以写脚跟抬起后脚踝正下方的位置，两种都认。同时改 `yawDegrees` 时，脚绕着地的那一点转。`support` 的地点名要一致，`ground` 换成别的名字就算迈步。这样的 `contacts` 带 `pivot`，漂移在真正着地的前脚掌或脚跟上量。
@@ -1683,7 +1683,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `grip_along` | 把手顺着手指，而不是横在手里 |
 | `grip_open` | 手指张着搭在把手上 |
 | `unknown_handle` | 手拿着没有描述过的东西 |
-| `held_no_shape` | 手持物只有位置，缺少形状 |
+| `held_no_shape` | 携带的物体只有位置，缺少形状 |
 | `held_hand_off` | 持握期间手掌离开物体或手已被要求放松 |
 | `held_tilt` | 持握期间最大倾角和帧号，要求端平时才警告 |
 | `released_in_air` | 松手后物体悬空，给出位置和离下方表面的高度 |

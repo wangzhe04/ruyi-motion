@@ -7,7 +7,7 @@
       "id": "pin-then-move-body",
       "do": "先把接触点定住，再调骨盆和躯干让肢体去适应，而不是反过来。承重的脚、撑桌的手、握门把的手，在接触窗口内相对支撑物不动：用 motion_keyframe 的接触保持，或挂在物体上的手/脚目标。",
       "avoid": "先摆好身体再让手去凑。",
-      "check": "在 result.keys.where.frame 中找到帧号，用相同下标读取掌心、脚底和骨盆的世界坐标。手、脚和骨盆可直接填 [x,y,z]。用 motion_analyze 的 targets 查掌心偏差，wrist 单列腕部。脚部目标在分析中取踝关节。"
+      "check": "在 result.keys.where.frame 中找到帧号，用相同下标读取掌心、脚底和骨盆的世界坐标。手、脚和骨盆可直接填 [x,y,z]。复用旧手腕目标时，用原目标和 motion_analyze 分析原片，改填同帧的 targets[].position。掌心误差决定 passed，wrist 单列手腕位置和误差。脚部目标在分析中取踝关节。"
     },
     {
       "id": "pin-the-end-effector",

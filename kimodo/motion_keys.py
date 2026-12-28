@@ -92,7 +92,7 @@ HAND = _object(
     wristDegrees=_number(-70, 80, description="+ bends the hand towards its palm, so it droops when the palm faces down. "
                                               "- bends it back, as in a stop sign. 0 is straight. Omit to keep the base angle."),
     wristSideDegrees=_number(-35, 25, description="+ towards the thumb, - towards the little finger."),
-    relax=dict(type="boolean", const=True, description="Let go. The arm returns to the base motion or hangs down even when the body bends. Use this for an idle hand."))
+    relax=dict(type="boolean", const=True, description="For a hand that has nothing to do. Let go and return to the base motion or hang down even when bending."))
 FOOT = _object(
     description="position is the sole under the ankle. On the ground its y equals groundMetres.",
     position=motion_kit.PLACE, anchor=dict(motion_kit.ANCHOR, description="A named place of a kit instead of position: floor, foot-rest, pedal-gas, step, tread3."),
@@ -164,7 +164,7 @@ PROPERTIES = dict(
                                 "Only for what a fist closes around. Leave it out for a tray, a box or a ball: held then keeps it as it lay when it was taken, at any side of the hand."),
         held=_list(_object(["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(HOLDERS)), startFrame=FRAME,
                            endFrame=_number(1, MAX_FRAMES, "integer"),
-                           level=dict(type="boolean", description="Warn if local +Y tilts over 5 degrees from upright during a hand hold."),
+                           level=dict(type="boolean", description="Warn if local +Y tilts over 5 degrees from upright during a hold."),
                            snap=dict(type="boolean", const=True, description="Put the origin into the palm and `points` along the thumb side. For a "
                                      "thing that is already in the hand when the clip starts. Without it the thing stays as it lies when taken."),
                            leanDegrees=_number(-10, 100, description="How `points` lies in the fist: 0 straight out at the thumb side, 90 on along the "

@@ -780,7 +780,9 @@ def describe(job, operation, args, result, hashes):
                 if "repair" in result:
                     item["repair"] = result["repair"]
                 if "targets" in result:
-                    item["targets"] = result["targets"]
+                    # Released clients expect the original target fields on a master.
+                    fields = ("frame", "joint", "errorMetres", "toleranceMetres", "passed", "beforeMetres", "reachClamped")
+                    item["targets"] = [{k: row[k] for k in fields if k in row} for row in result["targets"]]
                     passed = all(row["passed"] for row in result["targets"])
                     checks.append(dict(name="effector_targets", status="passed" if passed else "failed"))
                 seams = seam_evidence(data, skeleton(joints), result["seams"], ground=args.get("groundMetres"))

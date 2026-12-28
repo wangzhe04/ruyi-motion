@@ -204,7 +204,8 @@ class PositionTests(KeyTests):
         row = report["targets"][0]
         self.assertLess(row["errorMetres"], 1e-7)
         self.assertEqual(row["wrist"]["errorMetres"], old["errorMetres"])
-        self.assertEqual(row["wrist"]["passed"], old["passed"])
+        self.assertEqual(set(row["wrist"]), {"position", "errorMetres"})
+        np.testing.assert_allclose(row["wrist"]["position"], tracks["posed_joints"][5, SK.bone_order_names.index("LeftHand")])
         np.testing.assert_allclose(row["position"], hand)
         self.assertEqual(report["status"], "passed")
 
@@ -1863,10 +1864,13 @@ class GeometryTests(KeyTests):
         poses = [{"frame": 0, "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [-.3, .12, -.31]}},
                  {"frame": 30, "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [.3, .12, .3]}}]
         with patch.object(solver.Solver, "parted", autospec=True, side_effect=solver.Solver.parted) as looked:
-            self.author(poses=poses)
-            self.assertEqual(looked.call_count, 1)
-            self.author(poses=[poses[0], dict(poses[1], rightFoot={"position": [.3, .12, .29]})])
-            self.assertEqual(looked.call_count, 2)
+            # Rule 6 also solves trial fixes with different knee angles. Each distinct pose
+            # list needs its own search, but reading its report must never repeat that search.
+            for request in (poses, [poses[0], dict(poses[1], rightFoot={"position": [.3, .12, .29]})]):
+                self.author(poses=request)
+                searched = [call.args[0].args["poses"] for call in looked.call_args_list]
+                self.assertEqual(searched.count(request), 1)
+                self.assertEqual(len({json.dumps(row, sort_keys=True) for row in searched}), looked.call_count)
         # Far obstacles are not measured.
         far = [dict(name=f"b{k}", boxMin=[3+k, 0, 0], boxMax=[3.5+k, 1, 1]) for k in range(3)]
         with patch.object(solver.Solver, "in_boxes", autospec=True, side_effect=solver.Solver.in_boxes) as measured:
