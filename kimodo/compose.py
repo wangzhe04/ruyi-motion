@@ -400,7 +400,7 @@ def _keep_feet(outgoing, incoming, plain, w, s):
             rest = rests[side]
             if rest is None:
                 continue
-            for a, b, way in drags(path[:, side], rest, low):
+            for a, b, way in drags(path[:, side], rest, low, for_join=True):
                 a, b = a-edge, b-edge
                 if b > 0 and a < n-1:
                     found.append(dict(foot=name, startFrame=a, endFrame=b, metres=round(way, 4)))
@@ -409,9 +409,9 @@ def _keep_feet(outgoing, incoming, plain, w, s):
     before = dragged(feet(blended, root), y[n:])
     # What a source clip does by itself is not a fault of the join.
     own = [(name, a-edge, b-edge) for side, name in enumerate(("left", "right")) if rests[side] is not None
-           for a, b, _ in drags(x[:, side], rests[side], low)]
+           for a, b, _ in drags(x[:, side], rests[side], low, for_join=True)]
     own += [(name, a, b) for side, name in enumerate(("left", "right")) if rests[side] is not None
-            for a, b, _ in drags(y[:, side], rests[side], low)]
+            for a, b, _ in drags(y[:, side], rests[side], low, for_join=True)]
     def new(rows):
         return [row for row in rows if not any(name == row["foot"] and a <= row["startFrame"]+1 and b >= row["endFrame"]-1
                                                for name, a, b in own)]

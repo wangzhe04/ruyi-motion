@@ -184,7 +184,7 @@ class RecordedTests(Rows):
 
 
 class ReportTests(Rows):
-    def test_slide_summary_defers_to_the_matching_foot(self):
+    def slide_report(self, metres):
         import numpy as np
         from scipy.spatial.transform import Rotation
         import motion_interaction as judge
@@ -192,10 +192,21 @@ class ReportTests(Rows):
         from test_motion_interaction import NAMES, SK, Stage, standing
         r, p = standing(30, "stand")
         r[:, NAMES.index("RightLeg")] = Rotation.from_euler("x", -60., degrees=True).as_matrix()
-        p[:, 0] = np.interp(np.arange(30), [5, 24], [0., .55])
+        p[:, 0] = np.interp(np.arange(30), [5, 24], [0., metres])
         data = pose_tracks(r, p, SK, 30)
         report = analyze_tracks(data, SK, 30, dict(source="inbox/a.npz"), 0)
         report["interaction"] = judge.report(Stage(data, SK), every=True)
+        return report
+
+    def test_slide_rounding_keeps_only_the_matching_foot(self):
+        report = self.slide_report(.55051)
+        self.assertEqual(report["footSlide"]["metres"], .5505)
+        rows, _ = self.rows(status("motion_analyze", **report))
+        self.assertEqual([(one["status"], one["value"], one.get("args", {}).get("part")) for one in rows if one["code"] == "foot_slide"],
+                         [("failed", .551, "left-foot")])
+
+    def test_slide_summary_defers_to_the_matching_foot(self):
+        report = self.slide_report(.55)
 
         def slides():
             rows, _ = self.rows(status("motion_analyze", **report))

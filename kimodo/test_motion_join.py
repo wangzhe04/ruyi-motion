@@ -65,6 +65,25 @@ class JoinTests(unittest.TestCase):
         (a, b, way), = join.slides(drag)
         self.assertTrue(10 <= a <= 13 and 19 <= b <= 22 and .15 < way <= .2, (a, b, way))
 
+    def test_liftoff_and_landing_exclude_airborne_travel(self):
+        for metres in (.03, .12):
+            foot = np.zeros((16, 2, 3))
+            foot[:, :, 0] = np.interp(np.arange(16), [5, 9, 10], [0., metres, .30])[:, None]
+            foot[10:, :, 1] = .10
+            for track, start in ((foot, 5), (foot[::-1], 6)):
+                with self.subTest(metres=metres, start=start):
+                    expected = [(start, start+4, metres)] if metres > join.SLIDE else []
+                    self.assertEqual(join.drags(track, np.zeros(2), 0.), expected)
+
+    def test_liftoff_keeps_the_minimum_time_spent_sliding(self):
+        foot = np.zeros((12, 2, 3))
+        foot[5:, :, 0] = np.arange(7)[:, None]*.03
+        foot[8:, :, 1] = .10
+        self.assertEqual(join.slides(foot, np.zeros(2)), [(5, 7, .06)])
+        self.assertEqual(join.slides(foot[::-1], np.zeros(2)), [(4, 6, .06)])
+        foot[7, :, 1] = .10
+        self.assertEqual(join.slides(foot, np.zeros(2)), [])
+
     def test_a_foot_that_skates_between_two_stands_is_a_drag(self):
         base = feet(*stand(still(40, (.1, 0), (-.1, 0))))
         t = np.clip((np.arange(40)-15)/4, 0, 1)[:, None]

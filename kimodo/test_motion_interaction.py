@@ -365,11 +365,22 @@ class Interaction(unittest.TestCase):
         report = judge.report(stage(r, p), before=before, every=True)
         nod, = [row for row in report["findings"] if row["kind"] == "joint_neckNod"]
         self.assertEqual(nod["newFrames"], [[15, 18]])
+        self.assertNotIn("joint_neckBend", kinds(report["findings"]))
         before = stage(r.copy(), p)
         r[13:15, 5] = r[10, 5]
         report = judge.report(stage(r, p), before=before, every=True)
         nod, = [row for row in report["findings"] if row["kind"] == "joint_neckNod"]
         self.assertEqual(nod["newFrames"], [[13, 15]])
+
+    def test_a_local_bend_inside_a_gap_in_a_nod_is_reported(self):
+        r, p = standing(30, "stand")
+        r[10:13, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        before = stage(r.copy(), p)
+        r[13:18, 5] = r[10, 5]
+        r[13:15, 6] = Rotation.from_euler("x", -90., degrees=True).as_matrix()
+        report = judge.report(stage(r, p), before=before, every=True)
+        neck = {row["kind"]: row["newFrames"] for row in report["findings"] if row["kind"] == "joint_neckNod" or row.get("part") == "Neck2"}
+        self.assertEqual(neck, dict(joint_neckNod=[[15, 18]], joint_neckBend=[[13, 18]]))
 
     def test_an_edit_cannot_inherit_a_worse_or_longer_bend(self):
         def bent(a, b):

@@ -779,9 +779,9 @@ def foot_slide(one, left, found):
     if one["status"] != "suspected" or number(one.get("metres")) is None:
         left.out("footSlide")
         return []
-    # Interaction rounds metres to three places, the summary to four.
+    # Interaction and the summary round independently to three and four places.
     if any(item["code"] == "foot_slide" and item.get("part") and item.get("frames") == one["framesExclusive"]
-           and item.get("unit") == "m" and item.get("value") == round(one["metres"], 3) for item in found):
+           and item.get("unit") == "m" and abs(item["value"]-one["metres"]) <= .00055 for item in found):
         return []
     return [row("foot_slide", "feet", "warning", f"A low foot moved {short(one['metres'])} m. Sliding is suspected.",
                 value=one["metres"], unit="m", frames=one["framesExclusive"], fix=one["note"])]

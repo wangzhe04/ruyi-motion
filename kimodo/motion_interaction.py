@@ -1133,16 +1133,23 @@ def feet(scene, request):
             if (rest := join.standing(track[on])) is not None:
                 rows += [(a, b, way, track, rest) for a, b, way in join.drags(track, rest, np.percentile(track[on][:, 1, 1], 2)) if on[a:b+1].all()]
         told = [row[:2] for row in rows]
-        for a, b, way in join.drags(small[:, k], rests[k], floor) if rests[k] is not None else ():
+        ground = small[:, k]
+        for a, b, way in join.drags(ground, rests[k], floor) if rests[k] is not None else ():
             own = [_own_way(on, track, a, b) for on, track in things if on[a:b+1].mean() > .8]
             if not own or min(own) > join.SLIDE and not any(c <= b and a <= d for c, d in told):
-                rows.append((a, b, min([way, *own]), small[:, k], rests[k]))
+                rows.append((a, b, min([way, *own]), ground, rests[k]))
         for a, b, way, track, rest in rows:
             slid, way, f, key = (a, b) in [row[:2] for row in join.slides(track, rest)], way*stage.size, (a+b)//2, side+"Foot"
             # The foot of somebody who sits carries nothing. People shift it a centimetre or two over the floor, and drag it for a short way.
             sits = motion_rules.rule() >= 3 and scene.carried()[1][a:b+1].mean() > .8
             if sits and way < motion_rules.at("feet.seated")*stage.size:
-                continue
+                # A toe can rise during one seated shift. Count only the grounded stretches.
+                if not slid or motion_rules.rule() < 5 or len(rows) == 1:
+                    continue
+                moving = (join._speed(track).min(axis=1) > join.PACE) & (track[:, 0, 1] < rest[0]+.02)
+                travel = sum(distance for c, d, distance, other, _ in rows if other is track and moving[min(a,c)+1:max(b,d)].all())
+                if travel < motion_rules.at("feet.seated"):
+                    continue
             if slid:
                 kind, text = "foot_slide", f"The {side} foot slides {way*100:.0f} cm while it is down (frames {a} to {b})."
                 one, other = request.where(a, key), request.where(b, key)
@@ -1747,10 +1754,18 @@ def settled(found, old, window=None):
     # Only a combined movement that survives the edit comparison can account for a local bend.
     head = [row for row in found if row["kind"] in ("joint_neckNod", "joint_neckTilt")]
     if head:
-        found = [row for row in found if row["kind"] != "joint_neckBend" or not any(
-            ORDER[one["severity"]] <= ORDER[row["severity"]] and one["frames"][0] <= row["frames"][0] and row["frames"][1] <= one["frames"][1] for one in head)]
+        found = [row for row in found if row["kind"] != "joint_neckBend" or not any(_covers_bend(one, row) for one in head)]
     found.sort(key=lambda row: (ORDER[row["severity"]], -row["_"]["weight"], row["frame"], row["kind"]))
     return merged(found)
+
+
+def _covers_bend(head, bend):
+    start, end = head["frames"]
+    a, b = bend["frames"]
+    if ORDER[head["severity"]] > ORDER[bend["severity"]] or start > a or b > end:
+        return False
+    mask = head["_"].get("mask")
+    return mask is None or not (np.logical_not(mask[a-start:b-start]) & bend["_"].get("mask", True)).any()
 
 
 def _changed(row, old):
