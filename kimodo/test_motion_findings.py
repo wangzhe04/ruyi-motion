@@ -27,11 +27,11 @@ NAME = re.compile(r"[a-z][a-z0-9_.-]{0,47}")
 RECORDED = {name: row["answer"] for name, row in json.loads((HERE/"frozen_2_2_answers.json").read_text("utf8"))["answers"].items() if "rlink" in row["answer"]}
 CLIP = dict(path="jobs/a/motion.npz", type="motion.clip", role="master", frames=100)
 # What the recorded answers have: rows, what is known to be left out, the parts that nobody can count.
-LISTS = {"join": (3, 0, []), "join and repair": (1, 0, []), "judge an edit": (17, 0, []), "for unreal": (1, 0, []), "measure everything": (22, 0, []), "judge what stands around": (4, 0, []),
+LISTS = {"join": (3, 0, []), "join and repair": (1, 0, []), "judge an edit": (17, 0, []), "for unreal": (1, 0, []), "measure": (1, 0, []), "measure everything": (23, 0, []), "judge what stands around": (4, 0, []),
          "choose": (16, 7, ["candidates.biomechanics"]), "choose beside a reference": (1, 0, []), "choose by phases": (4, 0, []), "advice on a stop": (3, 0, []), "a style": (1, 0, [])}
 # Fields inside of what the readers take, in functions that also make results. A new name belongs into READ or PLAIN of motion_findings, or here if no list would miss it.
 INNER = set("""actions args authored candidate clearance contacts edits expectedSources failedContacts failedTargets feet findings foot foot_contacts generatedFrames generationConfig generationFingerprint
-    instead kind local_rot_mats marker maxContactDriftMetres maxTargetErrorMetres missedTargets more moreWarnings num_samples origin outOfReach outputSha256 overlaps partners people performer positions
+    instead kind local_rot_mats localPeaks marker maxContactDriftMetres maxTargetErrorMetres missedTargets more moreWarnings newFrames num_samples origin outOfReach outputSha256 overlaps part partners people performer positions
     preservedFrames quaternionOrder quaternions reach reason root_positions sample severity share sourceJob standardTPose text to unit up verificationJobs withPartners worst""".split())
 
 
@@ -184,6 +184,34 @@ class RecordedTests(Rows):
 
 
 class ReportTests(Rows):
+    def test_low_foot_motion_is_separate_from_planted_drift(self):
+        import numpy as np
+        from compose import skeleton
+        import motion_quality
+        sk, name = skeleton(77), "inbox/a.npz"
+        turns = np.tile(np.eye(3), (30, 77, 1, 1))
+        way = np.tile([0., 1., 0.], (30, 1))
+
+        def read(x):
+            way[:, 0] = x
+            data = motion_quality.pose_tracks(turns, way, sk, 30)
+            report = motion_quality.analyze_tracks(data, sk, 30, dict(source=name), 100)
+            rows, info = self.rows(status("motion_analyze", artifacts=[dict(type="motion.report", sourceSha256="a"*64)],
+                                          link=dict(sources=[name], sourceHashes={name: "a"*64}), **report))
+            self.assertTrue(info["complete"])
+            return report["footSlide"], rows
+
+        t = np.arange(30)
+        slide, rows = read(np.interp(t, [5, 24], [0., .55]))
+        self.assertEqual((slide["metres"], slide["framesExclusive"]), (.55, [105, 125]))
+        self.assertEqual(len(rows), 1)
+        one = rows[0]
+        self.assertEqual((one["code"], one["status"], one["level"], one["source"], one["frames"]), ("foot_slide", "measured", "warning", 0, [105, 124]))
+        self.assertEqual((one["value"], one["unit"], one["fix"]), (.55, "m", slide["note"]))
+        unknown, rows = read(.03*t)
+        self.assertEqual((rows[0]["status"], rows[0]["text"]), ("inconclusive", unknown["note"]))
+        self.assertEqual(read(0.)[1], [])
+
     def test_a_key_pose_report(self):
         keys = dict(rules=3, targets=[dict(frame=4, joint="left-hand", errorMetres=.05, toleranceMetres=.02, passed=False), dict(frame=5, joint="left-hand", errorMetres=.001, passed=True)],
                     contacts=[dict(joint="left-hand", startFrame=2, endFrame=9, toleranceMetres=.02, maxDriftMetres=.03, driftFrame=6, passed=False)],

@@ -49,7 +49,7 @@ BOUNDS = dict(minDegrees="degrees", maxDegrees="degrees", maxSpeedDegreesPerSeco
 # Fields that only describe: names, numbers without a limit, places of files. The usual words of a fault are looked for in them all the same (sweep).
 PLAIN = frozenset("""cameIn credits accents activity angles artifacts asset assetSha256 alias ballistic base batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
     category chains changes characterScale characters clips confidence contactSource cosine count counts created cycleClosure description detours device directory downbeats draft eased edited
-    eligible eligibleCount engine even eyeContact face facing fewerPins fidelity file files film flights footLock footSlide format fps frame frameAligned frames glb groundMetres hands handsKnown
+    eligible eligibleCount engine even eyeContact face facing fewerPins fidelity file files film flights footLock format fps frame frameAligned frames glb groundMetres hands handsKnown
     held hits id index inputs issueCount joint joints kept kit leans limits lookCount looks loop manifest margins mesh meta metrics minFootHeightMetres minutesEstimated model name nativeFeet next
     note numericStatus objects obstacles otherPace output package parts path pauses pelvisLoweredMetres phaseCount phasesSha256 pinTargets pins placement points poseDifference poses profile
     project projectRelativePath promptBatch ranking read reactions reference reloaded repair replaceRange retimed review reviewFrames reviewRequired revision rhythm rootMotion rootReadback
@@ -516,11 +516,12 @@ def joints(report, left, who=None, part="biomechanics"):
             return []
         status = WORDS.get(one["status"], "unknown")
         value, limit, unit, at, hard = number(one.get("value")), one["limit"], BOUNDS.get(one.get("bound")), one.get("peakFrame"), one["kind"] == "hard"
-        what = big(words(one["metric"]))
+        what = big(words(one["metric"])) + (f" at {one['part']}" if one.get("part") else "")
         text = f"{what} could not be measured in all frames." if status == "unknown" or value is None else (
             f"{what} is {short(value)} {unit or ''}{'' if at is None else f' at frame {at}'}. "
             f"The request {'allows' if hard else 'prefers'} at {'least' if one.get('bound') == 'minDegrees' else 'most'} {short(limit)}.")
-        return [row(one["metric"], "joints", status if hard or status == "unknown" else "warning", text, frames=None if at is None else [at, at+1], frame=at, value=value, limit=limit, unit=unit, **who)]
+        return [row(one["metric"], "joints", status if hard or status == "unknown" else "warning", text, frames=None if at is None else [at, at+1],
+                    frame=at, value=value, limit=limit, unit=unit, part=one.get("part"), **who)]
 
     def expected(one):
         name, value, limit, at = one["metric"], number(one.get("value")), one["limit"], one.get("peakFrame")
@@ -763,7 +764,20 @@ def scene(result, link, left):
 # Fields of a result that the readers above take.
 READ = frozenset(("keys", "interaction", "issues", "candidates", "takes", "notMade", "look", "notFitted", "notesNotUsed", "notesNoLongerGiven", "performers", "touches", "between", "warnings",
                   "problems", "scene", "space", "biomechanics", "craft", "timeMap", "intent", "targets", "status", "passed", "quality", "reviewUnavailable", "recommendedIndex",
-                  "timeMapSuggestion"))
+                  "timeMapSuggestion", "footSlide"))
+
+
+def foot_slide(one, left):
+    """Low moving feet have their own evidence even when planted drift is zero."""
+    if one["status"] == "not_detected":
+        return []
+    if one["status"] == "unknown":
+        return [row("foot_slide", "feet", "unknown", one["note"], fix="Include a standing interval to establish foot height.")]
+    if one["status"] != "suspected" or number(one.get("metres")) is None:
+        left.out("footSlide")
+        return []
+    return [row("foot_slide", "feet", "warning", f"A low foot moved {short(one['metres'])} m. Sliding is suspected.",
+                value=one["metres"], unit="m", frames=one["framesExclusive"], fix=one["note"])]
 
 
 def everything(status, left):
@@ -777,6 +791,8 @@ def everything(status, left):
         except ODD:
             left.out(name)
     section("checks", lambda: checks(link, result, left))
+    if "footSlide" in result:
+        section("footSlide", lambda: foot_slide(result["footSlide"], left))
     if "keys" in result:
         section("keys", lambda: poses(result["keys"], left, edited=bool(result.get("clips")), number=rules(status)))
     if "interaction" in result:

@@ -1286,7 +1286,11 @@ def _verified(data, args, result):
             raise ValueError("Key pose summary disagrees with its measurements" if name == "passed" else
                              f"{name.capitalize()} does not match the delivered motion")
     targets, contacts = keys["targets"], keys["contacts"]
-    return dict(schema=SCHEMA_ID, passed=keys["passed"], **({"score": keys["interaction"]["score"]} if "interaction" in keys else {}), poses=len(args["poses"]), overlaps=len(keys.get("clearance", ())),
+    scores = {"score": keys["interaction"]["score"]} if "interaction" in keys else {}
+    if "scoreV2" in keys.get("interaction", {}):
+        scores["scoreV2"] = keys["interaction"]["scoreV2"]
+    return dict(schema=SCHEMA_ID, passed=keys["passed"], **scores,
+                poses=len(args["poses"]), overlaps=len(keys.get("clearance", ())),
                 targets=len(targets), failedTargets=sum(not row["passed"] for row in targets), contacts=len(contacts),
                 failedContacts=sum(not row["passed"] for row in contacts),
                 outOfReach=sum(row["maxShortfallMetres"] > TARGET for row in keys["reach"]),

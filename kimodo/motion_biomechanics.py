@@ -22,7 +22,8 @@ LIMIT = dict(type="object", additionalProperties=False, required=["metric", "kin
 SCHEMA = dict(type="object", additionalProperties=False,
               description="Human motion evidence. Degrees relative to the skeleton rest pose. Elbows and knees "
                           "are 0 when straight. Only explicit hard limits gate generation. A soft score is "
-                          "a style heuristic. Use motion_analyze for peaks and evidence.",
+                          "a style heuristic. On SOMA, neckSwing measures Neck1. Its hard maxDegrees also "
+                          "bounds Neck2 and Head separately. Use motion_analyze for peaks and evidence.",
               properties=dict(activity=dict(type="string", enum=list(ACTIVITIES), default="general"),
                               style=dict(type="string", enum=list(STYLES), default="neutral"),
                               limits=dict(type="array", minItems=1, maxItems=24, items=LIMIT)))
@@ -121,6 +122,16 @@ def _swing_twist(matrices, axis):
     return swing, twist
 
 
+def neck_bends(local, names, rest):
+    """SOMA neck segments swing about their neutral bone axes. Head uses neutral up on both skeletons."""
+    import numpy as np
+    for joint, child in (("Neck1", "Neck2"), ("Neck2", "Head"), ("Head", None)):
+        axis = rest[names.index(child)]-rest[names.index(joint)] if child else np.array([0., 1., 0.])
+        length = np.linalg.norm(axis)
+        rotation = local(joint)
+        yield joint, _swing_twist(rotation, axis/length)[0] if length >= 1e-6 else np.full(len(rotation), np.nan)
+
+
 def _angles(data, sk):
     import numpy as np
     points, rotations = data["posed_joints"], data["local_rot_mats"]
@@ -217,7 +228,7 @@ def _support(data, sk, offset):
     return info
 
 
-def _checks(policy, angles, steps, fps, offset):
+def _checks(policy, angles, steps, fps, offset, neck=None):
     import numpy as np
     rows = []
     for rule in policy.get("limits", ()):
@@ -229,9 +240,16 @@ def _checks(policy, angles, steps, fps, offset):
             speed = bound == "maxSpeedDegreesPerSecond"
             pair = speed or bound == "maxChangeDegreesPerFrame"
             values = abs(steps[name])*(fps if speed else 1.) if pair else angles[name]
+            local = neck if (name, rule["kind"], bound) == ("neckSwing", "hard", "maxDegrees") else None
+            if local:
+                # Preserve the Neck1 reading on a pass. On a breach cite the worst offending segment.
+                peak = np.fmax.reduce(list(local.values()))
+                values = np.where(peak > limit, peak, values)
             finite = np.isfinite(values)
             low = bound == "minDegrees"
             violated = (values < limit if low else values > limit) & finite
+            if local:
+                finite = np.isfinite(list(local.values())).all(axis=0)
             value, frame = _extreme(values, offset+int(pair), low=low)
             status = "failed" if violated.any() else "inconclusive" if not finite.all() else "passed"
             if status == "inconclusive":
@@ -241,6 +259,10 @@ def _checks(policy, angles, steps, fps, offset):
             rows.append(dict(metric=name, kind=rule["kind"], bound=bound, limit=limit, value=value,
                              peakFrame=frame, status=status, action=action, weight=rule.get("weight", 1.),
                              measuredFrames=int(finite.sum()), violatedFrames=int(violated.sum())))
+            if local:
+                rows[-1]["localPeaks"] = {part: _extreme(track, offset)[0] for part, track in local.items()}
+                if frame is not None:
+                    rows[-1]["part"] = next(part for part, track in local.items() if track[frame-offset] == value)
     return rows
 
 
@@ -357,7 +379,8 @@ def issues(report):
         frame = row["peakFrame"]
         pair = row["bound"] in ("maxSpeedDegreesPerSecond", "maxChangeDegreesPerFrame")
         yield dict(metric=row["metric"], value=row["value"], limit=row["limit"], bound=row["bound"],
-                   frames=None if frame is None else [frame-int(pair), frame+1], action=row["action"])
+                   frames=None if frame is None else [frame-int(pair), frame+1], action=row["action"],
+                   **({"part": row["part"]} if "part" in row else {}))
 
 
 def evaluate(data, sk, fps, policy, *, offset=0, detail=False, ground=None, fk=False, estimated=False, accents=()):
@@ -385,7 +408,12 @@ def evaluate(data, sk, fps, policy, *, offset=0, detail=False, ground=None, fk=F
                              else "missing_or_singular_reference")
         rows.append(row)
     support = _support(data, sk, offset)
-    checks = _checks(policy, angles, steps, fps, offset)
+    neck = None
+    if (not estimated and sk.name in ("somaskel30", "somaskel77") and any(
+            one["metric"] == "neckSwing" and one["kind"] == "hard" and "maxDegrees" in one for one in policy.get("limits", ()))):
+        names = sk.bone_order_names
+        neck = dict(neck_bends(lambda joint: data["local_rot_mats"][:, names.index(joint)], names, sk.neutral_joints.numpy().astype(float)))
+    checks = _checks(policy, angles, steps, fps, offset, neck)
     hard = [row for row in checks if row["kind"] == "hard"]
     failed = [row for row in hard if row["status"] == "failed"]
     unknown = [row for row in hard if row["status"] == "inconclusive"]
@@ -400,7 +428,7 @@ def evaluate(data, sk, fps, policy, *, offset=0, detail=False, ground=None, fk=F
     else:
         score, hints, deductions = None, [], {}
     warnings = [row for row in checks if row["kind"] == "soft" and row["status"] != "passed"] + hints
-    highlights = [{k: row[k] for k in ("metric", "kind", "status", "peakFrame", "value", "limit", "action", "bound")
+    highlights = [{k: row[k] for k in ("metric", "kind", "status", "peakFrame", "value", "limit", "action", "bound", "part")
                    if k in row} for row in (failed+unknown+warnings)[:4]]
     report = dict(schema=VERSION, activity=activity, style=style, status=status, eligible=not failed and not unknown,
                   score=None if unknown else score, hardFailures=len(failed),
