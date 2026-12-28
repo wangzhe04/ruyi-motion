@@ -72,24 +72,36 @@ def excursion(foot):
     return float(np.linalg.norm((span-foot[0])[..., [0, 2]], axis=-1).min(axis=1).max())
 
 
+def _down(foot, rest):
+    return (foot[..., 1] < rest+[.02, .015]).all(axis=1)
+
+
+def _grounded_span(down, a, b):
+    """Trim airborne edges only after the moving run or the two stands qualify."""
+    while a < b and not down[a]:
+        a += 1
+    while b > a and not down[b]:
+        b -= 1
+    return a, b
+
+
 def slides(foot, rest=None, fps=FPS, *, evidence=False):
     """Runs (first, last, metres) where a foot is down and travels, last frame included."""
     rest = standing(foot, fps) if rest is None else rest
     if rest is None or len(foot) < 4:
         return []
-    down = (foot[..., 1] < rest+[.02, .015]).all(axis=1)
+    down = _down(foot, rest)
     moving = _speed(foot, fps).min(axis=1) > PACE
     found = []
     for a, b in _runs(down & moving):
         a, b = max(0, a-1), min(len(foot)-1, b)
-        # Joins need the surrounding steps. Drift evidence ends at the last low sample.
+        if b-a < .1*fps:
+            continue
+        # Joins need the surrounding steps.
         if evidence:
-            if not down[a]:
-                a += 1
-            if not down[b]:
-                b -= 1
+            a, b = _grounded_span(down, a, b)
         way = excursion(foot[a:b+1])
-        if b-a >= .1*fps and (evidence or way > SLIDE):
+        if evidence or way > SLIDE:
             found.append((int(a), int(b), way))
     return found
 
@@ -100,11 +112,20 @@ def drags(foot, rest, floor, fps=FPS, *, evidence=False):
     Two clips stand at slightly different heights, so such a foot can float a centimetre over its rest and still
     never be lifted. floor is the lowest place any toe reaches nearby.
     """
+    if evidence and rest is None:
+        rest = standing(foot, fps)
+        if rest is None:
+            return []
     found = slides(foot, rest, fps, evidence=evidence)
+    down = _down(foot, rest) if evidence else None
     still = (foot[:, 1, 1] < floor+.04) & (_speed(foot, fps).min(axis=1) < .25)
     stands = [run for run in _runs(still) if run[1]-run[0] > 1]
     for (_, a), (b, _) in zip(stands, stands[1:]):
         a, height = a-1, foot[..., 1]
+        if evidence:
+            a, b = _grounded_span(down, a, b)
+            if a == b or not down[a:b+1].all():
+                continue
         way = excursion(foot[a:b+1])
         lifted = height[a:b+1].max(axis=0) > np.maximum(height[a], height[b])+[.02, .015]
         if way > SKATE and not lifted.any() and not any(c < b and d > a and dist > SLIDE for c, d, dist in found):

@@ -72,6 +72,17 @@ class QualityChecks(unittest.TestCase):
                 self.assertEqual(report["issues"][0]["frames"], [start, start+steps+1])
                 self.assertEqual(result["candidates"][0]["issues"], report["issues"])
 
+    def test_three_step_jump_at_low_source_rates(self):
+        r, p = clip(31)
+        p[:, 2] = 2*np.clip(np.arange(31)-10, 0, 3)
+        for fps in (24, 25, 29.97, 30):
+            with self.subTest(fps=fps):
+                report = analyze(r, p, fps, limits=dict(peakRotationDegrees=15))
+                result = audition((r, p), sourceFps=fps, criteria=dict(framesMin=20))
+                self.assertEqual((report["status"], result["recommendedIndex"]), ("failed", None))
+                self.assertEqual(report["issues"][0]["frames"], [10, 14])
+                self.assertEqual(result["candidates"][0]["issues"], report["issues"])
+
     def test_sprint_and_fast_travel(self):
         for fps in (30, 60):
             r, p = clip(fps+1)
@@ -128,6 +139,36 @@ class QualityChecks(unittest.TestCase):
         self.assertAlmostEqual(report["metrics"]["maxContactDriftMetres"], .004)
         self.assertEqual(report["footSlide"]["metres"], 0.)
         self.assertEqual((report["status"], result["recommendedIndex"]), ("passed", 1))
+
+    def test_slide_at_lift_off_and_landing(self):
+        limits = dict(maxContactDriftMetres=.05)
+        for path, metres, status in (([0, .06, .12, .13], .12, "inconclusive"),
+                                     ([0, .01, .02, .14], 0., "passed")):
+            places = still(30, (.1, 0), (-.1, 0))
+            places[:, 0, 1] = np.pad(path, (10, 16), mode="edge")
+            for height in (.03, .05):
+                lifts = np.zeros((30, 2))
+                lifts[13:, 0] = height
+                r, p = stand(places, lifts, root=[0, 0])
+                backwards = r[::-1].copy(), p[::-1].copy()
+                for take, span in (((r, p), [10, 13]), (backwards, [17, 20])):
+                    with self.subTest(path=path, height=height, span=span):
+                        report = analyze(*take, limits=limits)
+                        result = audition(take, limits=limits)
+                        self.assertEqual(report["footSlide"]["metres"], metres)
+                        self.assertEqual(report["footSlide"]["framesExclusive"], span if metres else None)
+                        self.assertEqual((report["status"], result["candidates"][0]["status"]), (status, status))
+                        if metres:
+                            self.assertEqual(report["issues"][0]["frames"], span)
+
+    def test_skate_at_lift_off_keeps_only_contiguous_ground_travel(self):
+        foot = np.zeros((30, 2, 3))
+        foot[:, :, 2] = np.pad([0, .06, .12, .26], (10, 16), mode="edge")[:, None]
+        foot[13:, :, 1] = .03
+        self.assertEqual(motion_join.slides(foot, fps=60, evidence=True), [])
+        self.assertEqual(motion_join.drags(foot, None, 0., 60, evidence=True), [(10, 12, .12)])
+        foot[11, :, 1] = .02
+        self.assertEqual(motion_join.drags(foot, None, 0., 60, evidence=True), [])
 
     def test_short_slide_with_and_without_holds(self):
         for before, after in ((0, 0), (10, 14)):

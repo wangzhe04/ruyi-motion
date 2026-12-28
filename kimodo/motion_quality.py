@@ -445,7 +445,7 @@ def leaps(p, fps, offset=0, *, warnings=None):
     edges = np.r_[0, np.flatnonzero(change > LEAP/2)+1, len(step)]
     jumps = np.zeros(len(step), dtype=bool)
     for a, b in zip(edges, edges[1:]):
-        if b-a <= max(1, .1*fps) and b-a < len(step) and fast[a:b].all():
+        if b-a <= max(3, .1*fps) and b-a < len(step) and fast[a:b].all():
             peak = speed[a:b].max()
             if (not a or peak >= speed[a-1]) and (b == len(step) or peak >= speed[b]):
                 jumps[a:b] = True
