@@ -509,8 +509,20 @@ def named(args):
     return "kits" in args or any("drive" in row for row in args.get("objects", ()))
 
 
+def positions(args):
+    """Expand world xyz shorthand before repeating, mirroring or placing poses."""
+    keys = ("pelvis", "leftHand", "rightHand", "leftFoot", "rightFoot")
+    poses = args.get("poses", ())
+    if "base" not in args and any(isinstance(p.get(k), dict) and "by" in p[k] for p in poses for k in keys):
+        raise ValueError("by needs a base clip. Otherwise give an absolute position.")
+    if not any(isinstance(p.get(k), list) for p in poses for k in keys):
+        return args
+    return dict(args, poses=[dict(p, **{k: dict(position=p[k]) for k in keys if isinstance(p.get(k), list)}) for p in poses])
+
+
 def expand(args):
     """The plain request: numbers instead of names, solids, moving parts with a key per frame. Others come back as they are."""
+    args = positions(args)
     if not named(args):
         _unnamed(args)
         return args

@@ -5,7 +5,7 @@ from motion_space import XYZ, _EPS, _segment_distance
 ANCHORS = ("both-hands", "left-hand", "right-hand")
 SCHEMA = dict(
     type="object", additionalProperties=False, required=["anchor", "sizeMetres", "obstacles"],
-    description="Y-up box translated by a wrist or the midpoint of both wrists. Full box dimensions and "
+    description="Y-up box translated by a palm or the midpoint of both palms. Full box dimensions and "
                 "world-space offset in metres. Check static AABBs over [startFrame,endFrame), including "
                 "linear motion between keys. Grip distance is a separate test. No rotation or finger model.",
     properties=dict(
@@ -49,7 +49,7 @@ def validate(bound):
 def trajectory(data, sk, bound):
     """Return the requested source-frame centers, or no evidence for an incomplete window."""
     import numpy as np
-    from motion_quality import effector_index
+    from motion_quality import effector_index, target_points
     validate(bound)
     frames = len(data["root_positions"])
     start, end = bound.get("startFrame", 0), bound.get("endFrame", frames)
@@ -61,14 +61,14 @@ def trajectory(data, sk, bound):
     xyz = np.asarray(xyz, dtype=float)
     if xyz.ndim != 3 or xyz.shape[0] != frames or xyz.shape[2] != 3:
         return None
-    wrists = ANCHORS[1:] if bound["anchor"] == "both-hands" else [bound["anchor"]]
+    hands = ANCHORS[1:] if bound["anchor"] == "both-hands" else [bound["anchor"]]
     try:
-        ids = [effector_index(sk, joint) for joint in wrists]
+        ids = [effector_index(sk, joint) for joint in hands]
+        samples = np.stack([target_points(data, sk, joint, slice(start, end)) for joint in hands], axis=1)
     except (KeyError, AttributeError, IndexError, TypeError, ValueError):
         return None
     if len(set(ids)) != len(ids) or any(i < 0 or i >= xyz.shape[1] for i in ids):
         return None
-    samples = xyz[start:end, ids, :]
     if not np.isfinite(samples).all():
         return None
     return samples.mean(axis=1) + bound.get("offsetMetres", (0, 0, 0))

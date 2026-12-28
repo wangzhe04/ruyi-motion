@@ -12,7 +12,7 @@ import engine
 import motion_hyperlink as link
 import plugin
 from motion_edit import fit_targets, roll
-from motion_quality import effector_index, pose_tracks, target_evidence
+from motion_quality import effector_index, pose_tracks, target_evidence, target_points
 
 
 def pose(n, *, drift=0., height=.96, frames=31):
@@ -28,7 +28,7 @@ def goal(data, sk, joint, frame=15, dz=.06):
     idx = effector_index(sk, joint)
     orig = data["posed_joints"][frame, idx]
     center = data["posed_joints"][frame, sk.joint_parents[sk.joint_parents[idx]]]
-    target = .85*orig + .15*center + [0., 0., dz]
+    target = target_points(data, sk, joint)[frame] + .15*(center-orig) + [0., 0., dz]
     return dict(frame=frame, joint=joint, position=target.tolist(), toleranceMetres=.00001)
 
 
@@ -63,7 +63,7 @@ class TargetTests(unittest.TestCase):
         data = pose_tracks(r, p, sk, 30)
         requests = []
         for joint, move in (("left-hand", [-.15, .35, .1]), ("right-hand", [.15, .35, .1])):
-            at = data["posed_joints"][15, effector_index(sk, joint)]
+            at = target_points(data, sk, joint)[15]
             requests.append(dict(frame=15, joint=joint, position=(at+move).tolist(), toleranceMetres=.001))
         out, _ = fit_targets(data, sk, requests)
         solved = pose_tracks(out, p, sk, 30)
@@ -75,7 +75,7 @@ class TargetTests(unittest.TestCase):
             self.assertLess(np.abs(wrist).max(), .01)
             self.assertGreater(np.abs(forearm).max(), 10.)
             np.testing.assert_allclose(solved["global_rot_mats"][:, hand], data["global_rot_mats"][:, hand], atol=1e-8)
-            self.assertLess(np.linalg.norm(solved["posed_joints"][15, hand]-target["position"]), .001)
+            self.assertLess(np.linalg.norm(target_points(solved, sk, target["joint"])[15]-target["position"]), .001)
 
     def test_overlap_is_order_independent_and_exact_at_keys(self):
         sk, r, p = pose(77)
@@ -103,7 +103,8 @@ class TargetTests(unittest.TestCase):
         shoulder = data["posed_joints"][15, sk.joint_parents[sk.joint_parents[idx]]]
         wrist = data["posed_joints"][15, idx]
         for target in (shoulder, 2*shoulder-wrist, wrist+10):
-            req = dict(joint="left-hand", frame=15, position=target.tolist())
+            offset = target_points(data, sk, "left-hand")[15]-wrist
+            req = dict(joint="left-hand", frame=15, position=(target+offset).tolist())
             out, before = fit_targets(data, sk, [req])
             np.testing.assert_allclose(np.linalg.det(out), 1., atol=1e-8)
             result = target_evidence(pose_tracks(out, p, sk, 30), sk, [req])[0]

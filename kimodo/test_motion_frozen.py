@@ -372,7 +372,9 @@ def shape(node, at=""):
 # Advisory floor observations and coverage of the craft checks. Only these exact subtrees may be added.
 REVIEW_FIELDS = (".result.bodyFloor", ".rlink.analysis.bodyFloor", *(
     f"{root}.craft.general.facts.{field}" for root in (".result", ".rlink.analysis")
-    for field in ("groundInferred", "groundMetres", "unavailableChecks")))
+    for field in ("groundInferred", "groundMetres", "unavailableChecks")), *(
+    # Whether a fix was tried. A released Ruyi hands these rows on as they are and decides nothing by them.
+    f"{root}.interaction.{rows}[].tried" for root in (".result", ".rlink.analysis") for rows in ("findings", "worst")))
 
 
 def differences(old, new, added=()):

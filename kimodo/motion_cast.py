@@ -30,10 +30,10 @@ def _pose():
     """A pose of motion_keyframe whose places may belong to a partner."""
     pose = deepcopy(keys.POSE)
     rows = pose["properties"]
-    for limb in keys.LIMBS:
+    for limb in (*keys.LIMBS, "pelvis"):
+        rows[limb]["properties"].pop("by", None)
         rows[limb]["properties"]["space"] = dict(_PART)
     rows["head"]["properties"]["lookAt"] = dict(anyOf=[motion_kit.PLACE, dict(_PART)])
-    rows["pelvis"]["properties"]["space"] = dict(_PART)
     rows["support"]["items"]["pattern"] = "^(left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?$"
     return pose
 
@@ -51,14 +51,13 @@ def _own():
 
 
 # What a tool list shows. The poses are written out once, in motion_keyframe. Requests are checked against FULL.
-_POSES = dict(type="array", minItems=1, maxItems=keys.MAX_POSES, items=dict(type="object"), description="Key poses exactly as in motion_keyframe. In addition: "
-              "space of a hand or foot may be a place on a partner (\"b.left-shoulder\") or \"scene\", lookAt may be a name (\"b.head\" between the eyes, "
-              "\"cup\"), pelvis may have space (\"b.chest\": the partner carries this body, then place its feet in space pelvis).")
+_POSES = dict(type="array", minItems=1, maxItems=keys.MAX_POSES, items=dict(type="object"), description="As in motion_keyframe except by. "
+              "Hand or foot space can be b.left-shoulder or scene. lookAt accepts b.head (between eyes) or cup. "
+              "For a carry use pelvis space b.chest and foot space pelvis.")
 _PERFORMER = dict(
     place=PLACE, poses=_POSES,
-    kit=dict(type="string", pattern=motion_kit.NAME, description="The kit that this person uses, `left` or `right` of a car with sides both. Its poses are then written as in motion_keyframe with that "
-             "kit: the thing stands at the origin, and names of places need no prefix. Instead of place. "
-             "With source: the take was made with that kit at the origin, by motion_keyframe or motion_fit, and its door comes along."),
+    kit=dict(type="string", pattern=motion_kit.NAME, description="Kit name instead of place. For a car with both sides use left or right. "
+             "Write poses with the kit at the origin and unprefixed places. A source made there by motion_keyframe or motion_fit brings its door."),
     mirror=dict(type="boolean", description="With a kit on its right side: the poses are written for the left side, like those of the shipped car examples. Left and right change places."),
     source=dict(keys.SOURCE, description="A finished motion.npz instead of poses. It plays as it is, at `place`. With poses beside it these edit it, and touches bend only the arm that they name."),
     startFrame=dict(_FRAME, description="With source: the scene frame in which its first frame plays. Before it the first pose waits, after its end the last one stays."),

@@ -96,6 +96,8 @@ def written(schema, depth=9, separator=", "):
     if forms(schema):
         return " or ".join(dict.fromkeys(written(row, depth, separator) for row in schema["anyOf"]))
     kind = schema.get("type")
+    if isinstance(kind, list):
+        return " or ".join(written(dict(schema, type=t), depth, separator) if t == "object" else "[x,y,z]" for t in kind)
     if kind == "object" or "properties" in schema:
         props = schema.get("properties")
         if not props:
@@ -130,8 +132,8 @@ def loose(schema):
                 rows.append(row)
         return dict(anyOf=rows) if len(rows) > 1 else rows[0]
     kind = schema.get("type") or ("object" if "properties" in schema else None)
-    if kind == "array":
-        return dict(type="array", items=loose(schema["items"]) if isinstance(schema.get("items"), dict) else dict(type="object"))
+    if kind == "array" or isinstance(kind, list) and "array" in kind:
+        return dict(type=kind, items=loose(schema["items"]) if isinstance(schema.get("items"), dict) else dict(type="object"))
     return {k: v for k, v in dict(type=kind, minimum=schema.get("minimum"), maximum=schema.get("maximum")).items() if v is not None}
 
 

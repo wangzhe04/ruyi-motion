@@ -11,6 +11,7 @@ from compose import mix, skeleton
 import motion_feet as feet
 import motion_hyperlink as link
 import motion_repose as repose
+from motion_quality import target_points
 import plugin
 from test_motion_feet import on_steps, person, ramp, stair_edit, turned
 from test_motion_feet_jobs import Studio
@@ -372,8 +373,7 @@ class Jobs(Studio):
         source, path, digest = self.clip()
         data = self.motion(source)
         sk = skeleton(77)
-        name = dict(pelvis="Hips").get(joint, joint.title().replace("-", ""))
-        request = dict(source=path, frame=frame, joint=joint, position=(data["posed_joints"][frame, sk.bone_order_names.index(name)]+way).tolist())
+        request = dict(source=path, frame=frame, joint=joint, position=(target_points(data, sk, joint)[frame]+way).tolist())
         self.edit, self.made, self.asked, self.broken = repose.Edit(data, request), 0, [], self.late
         done = self.run_job(segments=[STANDS], edit=request, expectedSources={path: digest}, seed=7, **more)
         return data, done
@@ -394,6 +394,8 @@ class Jobs(Studio):
                 row = done["result"]["candidates"][0]
                 self.assertTrue(row["edit"]["arrived"])
                 self.assertLess(row["edit"]["offMetres"], .005)
+                actual = target_points(new, skeleton(77), joint)[60]
+                np.testing.assert_allclose(actual, row["edit"]["position"], atol=.005)
                 self.assertEqual(row["edit"]["feetTold"], joint != "left-foot")
                 self.assertNotIn("choice", row)
                 self.assertEqual([call["samples"] for call in self.asked], [1])
@@ -590,14 +592,14 @@ class Again(Studio):
         """One more edit of the motion of a finished job. Where the joint has to go counts from where it is."""
         item = next(row for row in done["rlink"]["artifacts"] if row["role"] == "master")
         data = self.motion(done)
-        place = (data["posed_joints"][frame, skeleton(77).bone_order_names.index(repose.bone(joint))]+way).tolist()
+        place = (target_points(data, skeleton(77), joint)[frame]+way).tolist()
         self.edit = True
         new = self.run_job(segments=[STANDS], edit=dict(source=item["path"], frame=frame, joint=joint, position=place), expectedSources={item["path"]: item["sha256"]}, seed=7)
         self.assertEqual(new["state"], "done", new)
         return new, np.array(place)
 
     def off(self, done, joint, frame, place):
-        return float(np.linalg.norm(self.motion(done)["posed_joints"][frame, skeleton(77).bone_order_names.index(repose.bone(joint))]-place))
+        return float(np.linalg.norm(target_points(self.motion(done), skeleton(77), joint)[frame]-place))
 
     def test_a_second_edit_keeps_the_first(self):
         for frame in (60, 75):

@@ -24,7 +24,7 @@ def names(schema):
         out["additionalProperties"] = names(out["additionalProperties"])
     if isinstance(out.get("items"), dict):
         out["items"] = names(out["items"])
-        if out["items"] == dict(type="number") and out.get("minItems") == out.get("maxItems") == 3:
+        if out.get("type") == "array" and out["items"] == dict(type="number") and out.get("minItems") == out.get("maxItems") == 3:
             return dict(type="array", items=dict(type="number"), minItems=3, maxItems=3)
     if "anyOf" in out:
         out["anyOf"] = [names(row) for row in out["anyOf"]]
@@ -67,7 +67,8 @@ def shown(tools):
         props = fields["motion_keyframe"]
         pose = dict(props["poses"]["items"]["properties"])
         for limb in ("Hand", "Foot"):
-            pose["right"+limb] = dict(type="object", description=f"Fields as in left{limb}.")
+            left = pose["left"+limb]
+            pose["right"+limb] = dict(type=left["type"], items=left["items"], description=f"Fields as in left{limb}.")
         props["poses"] = dict(props["poses"], items=dict(props["poses"]["items"], properties=pose))
         if "kits" in props:
             kit = dict(props["kits"]["items"]["properties"])

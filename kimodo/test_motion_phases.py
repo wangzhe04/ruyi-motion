@@ -242,9 +242,9 @@ class PhaseWorker(unittest.TestCase):
 
     def test_nested_route_grip_target_box_and_scene_retain_source_frame_coordinates(self):
         body = quality.pose_tracks(self.r, self.p, self.sk, 30.)
-        wrist = body["posed_joints"][33, quality.effector_index(self.sk, "left-hand")].tolist()
-        key = dict(joint="left-hand", frame=33, position=wrist, toleranceMetres=.001)
-        scene = [dict(joint="left-hand", mode="contact", startFrame=33, endFrame=34, position=wrist)]
+        palm = quality.target_points(body, self.sk, "left-hand")[33].tolist()
+        key = dict(joint="left-hand", frame=33, position=palm, toleranceMetres=.001)
+        scene = [dict(joint="left-hand", mode="contact", startFrame=33, endFrame=34, position=palm)]
         point = dict(frame=38, x=.1, z=float(self.p[38, 2]))
         grip = dict(startFrame=35, endFrame=36, distanceMetres=0., toleranceMetres=0.)
         box = dict(anchor="both-hands", sizeMetres=[.1]*3, startFrame=31, endFrame=32,
@@ -252,7 +252,7 @@ class PhaseWorker(unittest.TestCase):
         criteria = dict(grip=grip, trajectoryXZ=dict(points=[point], mode="keys", toleranceMetres=0.), carriedBox=box)
         plan = [window(0, 30, criteria=dict(framesMax=30)),
                 window(30, 61, targets=[key], scene=scene, criteria=criteria,
-                       space=[dict(joint="left-hand", mode="reach", position=wrist, startFrame=33, endFrame=34)])]
+                       space=[dict(joint="left-hand", mode="reach", position=palm, startFrame=33, endFrame=34)])]
         original = deepcopy(plan)
         result = self.work([self.walk], plan)
         self.assertEqual(plan, original)

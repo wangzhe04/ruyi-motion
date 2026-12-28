@@ -101,7 +101,7 @@
 
 `candidates[].feet` 写明做了什么：`slideMetres`、`slideBeforeMetres`、`seconds`（量了多长）、`beyondDegrees`（最拧的关节超出限度多少，脚踝也看左右拧）、`stands`、`givenBack`、`loweredMetres`、`heelDegrees` 和一句话 `note`。
 
-**改一帧（`edit`）。** 把某一帧里的手腕、脚踝或骨盆放到新位置，前后各 24 帧重做：
+**改一帧（`edit`）。** 把某一帧里的掌心、脚踝或骨盆放到新位置，前后各 24 帧重做：
 
 ```json
 {
@@ -191,7 +191,7 @@
 
 ## 从主骨架读取诊断报告
 
-`motion_analyze` 是 CPU 工具，不加载生成模型，不修改输入文件。支持 Kimodo NPZ 中 3 到 9600 帧的源区间，默认 30 fps。给出实际 `sourceFps` 后按源速率计算。关节位置由根轨迹和局部旋转重新计算。脚部接触采用速度和高度估计，标签缺失与脚掌打滑需要结合画面确认。可选的 `loopMode` 检查首尾旋转、位移、接触和速度差。`travel` 允许水平位移，`inPlace` 将首尾水平位置偏差计入结果。可通过 `targets` 按源帧检查双腕和脚踝的世界位置，Y 向上，单位米。区间起点不影响报告里的绝对源帧号。
+`motion_analyze` 是 CPU 工具，不加载生成模型，不修改输入文件。支持 Kimodo NPZ 中 3 到 9600 帧的源区间，默认 30 fps。给出实际 `sourceFps` 后按源速率计算。关节位置由根轨迹和局部旋转重新计算。脚部接触采用速度和高度估计，标签缺失与脚掌打滑需要结合画面确认。可选的 `loopMode` 检查首尾旋转、位移、接触和速度差。`travel` 允许水平位移，`inPlace` 将首尾水平位置偏差计入结果。可通过 `targets` 按源帧检查两掌心和脚踝的世界位置，Y 向上，单位米。区间起点不影响报告里的绝对源帧号。
 
 ```json
 {
@@ -476,9 +476,9 @@
 
 ## 双手握距
 
-`motion_audition` 支持 `"criteria":{"grip":{"distanceMetres":0.42,"toleranceMetres":0.03,"startFrame":12,"endFrame":48}}`，在右端不含的帧窗内检查双腕间距。该例要求间距保持在 0.39 至 0.45 米。缺少任一腕的可靠坐标或帧窗未完整覆盖时，握距结果为未知。
+`motion_audition` 支持 `"criteria":{"grip":{"distanceMetres":0.42,"toleranceMetres":0.03,"startFrame":12,"endFrame":48}}`，在右端不含的帧窗内检查两掌心间距。该例要求间距保持在 0.39 至 0.45 米。缺少任一掌心的可靠坐标或帧窗未完整覆盖时，握距结果为未知。
 
-当 `kimodo_info.rlink.capabilities.gripSweep` 为 true 时，除采样帧外还会计算两腕沿各自直线轨迹运动时的最近距离。这样可以检出前后两帧腕间距合格、中间却相交的片段。`metrics.gripErrorMetres` 是最大绝对误差，`gripPeakFrame + gripPeakFraction` 给出峰值时刻，非零小数部分代表帧间峰值。腕间距不代表手掌朝向、手指握持或物体实际受力。
+当 `kimodo_info.rlink.capabilities.gripSweep` 为 true 时，除采样帧外还会计算两掌心沿各自直线轨迹运动时的最近距离。这样可以检出前后两帧掌心间距合格、中间却相交的片段。`metrics.gripErrorMetres` 是最大绝对误差，`gripPeakFrame + gripPeakFraction` 给出峰值时刻，非零小数部分代表帧间峰值。掌心间距不代表手掌朝向、手指握持或物体实际受力。
 
 ## 实测角色是否沿路径到达指定位置
 
@@ -509,7 +509,7 @@
 
 ## 带道具通过狭窄空间
 
-确认 `kimodo_info.rlink.capabilities.carriedBox` 为 true 后，`motion_audition` 的 `criteria.carriedBox` 可测量搬运道具经过障碍的情况。下例检查双腕中点前方沿世界 +Z 偏移 0.3 米的箱子通过两侧门柱。角色本身的碰撞需另设 `space`。
+确认 `kimodo_info.rlink.capabilities.carriedBox` 为 true 后，`motion_audition` 的 `criteria.carriedBox` 可测量搬运道具经过障碍的情况。下例检查两掌心中点前方沿世界 +Z 偏移 0.3 米的箱子通过两侧门柱。角色本身的碰撞需另设 `space`。
 
 ```json
 {
@@ -528,8 +528,8 @@
 }
 ```
 
-- `anchor` 可用 `left-hand`、`right-hand` 或 `both-hands`。道具中心为所选腕部或双腕中点加世界坐标偏移。`sizeMetres` 为轴对齐盒的全尺寸，`offsetMetres` 和 `toleranceMetres` 默认为零。`obstacles` 接受 1 至 24 个静态轴对齐盒。时间窗使用源帧 `[startFrame,endFrame)`，省略时检查整片。
-- 固定道具朝向，检查采样帧和相邻帧之间的直线平移轨迹。`metrics.carriedBoxPenetrationMetres` 超过容差会触发 `review_carried_box`，由 `carriedBoxPeakFrame + carriedBoxPeakFraction` 定位碰撞。`carriedBoxObstacle` 对应从 1 开始的障碍编号。手腕位置或时间窗证据不足时保留未知。可另设 `criteria.grip` 核对双腕间距。此检查未模拟手指抓握、旋转道具或网格形状。
+- `anchor` 可用 `left-hand`、`right-hand` 或 `both-hands`。道具中心为所选掌心或两掌心中点加世界坐标偏移。`sizeMetres` 为轴对齐盒的全尺寸，`offsetMetres` 和 `toleranceMetres` 默认为零。`obstacles` 接受 1 至 24 个静态轴对齐盒。时间窗使用源帧 `[startFrame,endFrame)`，省略时检查整片。
+- 固定道具朝向，检查采样帧和相邻帧之间的直线平移轨迹。`metrics.carriedBoxPenetrationMetres` 超过容差会触发 `review_carried_box`，由 `carriedBoxPeakFrame + carriedBoxPeakFraction` 定位碰撞。`carriedBoxObstacle` 对应从 1 开始的障碍编号。掌心位置或时间窗证据不足时保留未知。可另设 `criteria.grip` 核对两掌心间距。此检查未模拟手指抓握、旋转道具或网格形状。
 
 开发侧可用本轮经验证的 60 帧 SOMA 77 走路样本运行 `python verify_carried_box.py --editor <Godot> --source <NPZ> --output <新目录>`。脚本的路径和门柱断言针对该样本，换用其他动作后应按实际场景重设。
 
@@ -573,7 +573,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 ```
 
 - 来源 NPZ 必须在 `expectedSources` 绑定 SHA-256，提交时和排队完成后各核验一次。来源可以同时是候选。不是候选时，它在回执 `sources` 中排在全部候选之后、`reference` 之前。已识别的估计姿态（`jobs/` 下的作业输出和 JSON 估计结果）不能作来源；复制到其他位置的估计结果无法自动识别，请勿用作来源。来源与候选都须为 30 fps，`sourceFps` 不是 30 时拒绝请求。
-- `fullbody` 比较全部 77 个关节的世界坐标（取最大偏差）和局部旋转（取最大夹角），必须给 `maxRotationDegrees`。`left-hand`、`right-hand`、`left-foot`、`right-foot` 只比较对应腕或踝的世界坐标，不能设角度。同一 `targetFrame` 只能有一组全身，或各不相同的手脚组。
+- `fullbody` 比较全部 77 个关节的世界坐标（取最大偏差）和局部旋转（取最大夹角），必须给 `maxRotationDegrees`。`left-hand`、`right-hand`、`left-foot`、`right-foot` 只比较对应掌心或踝的世界坐标，不能设角度。同一 `targetFrame` 只能有一组全身，或各不相同的手脚组。
 - `join` 比较一个相邻帧间隔的线速度（全身另比父坐标系内的角速度）。`source_then_target` 表示主件在前、候选接在后：用主件 `sourceFrame-1 → sourceFrame` 对照候选 `targetFrame → targetFrame+1`。`target_then_source` 方向相反。方向相反但速率相同的接缝不会被判为通过。相邻帧落在片外时，该组为 `inconclusive`。
 - 每组单独判定：`passed`、`failed` 或 `inconclusive`（附 `reason`：`outside_clip`、`missing_neighbour`、`missing_evidence`、`estimated_source`、`unsupported_rig`、`unsupported_rate`）。缺证据时量测全部为 null，不会放行。逐组结果在候选的 `metrics.pinTargets`。未通过的组产生 `metric=pinTargets` 的问题项：`pin` 为组序号（从 0 开始），`quantity` 为首个超限的量，`frames` 为候选上应复查的帧区间。证据不足的组 `frames` 为 null。
 - `rlink.audition.pinTargets` 记录来源摘要、帧数和请求的帧对。回执发布前会按每组的数值和限值重新核对状态与资格。仅在整片使用，分段 `phases[].criteria` 不接受该条件。整体平移、手与道具的接触仍需用 `targets`、`criteria.grip` 或 `carriedBox` 另行约束。
@@ -775,7 +775,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 完整的长动作不用从零写。`motion_guide {"example":"enter-driver-seat-car"}` 和 `exit-driver-seat-car` 返回开门上车、下车关门的整份请求，写在车的地点上，换车只改 `kits`。`car-full-cycle` 从走过来到关门走开连成一条，`enter-low-car-sit-first`、`exit-low-car-both-feet`、`car-full-cycle-low`、`enter-tight-gap`、`enter-high-car-climb-in`、`exit-high-car-climb-down`、`car-full-cycle-high` 是低车、窄车位和高车的走法。`climb-through-window` 是翻过腰高的窗台进屋，`get-on-bicycle` 是从左侧跨上自行车，`combat-roll-forward` 是前滚翻起身，`draw-sword-from-back` 是从背后拔剑、双手劈砍，`sword-combo-three-hits` 是三次命中的连斩，`backflip-off-box` 是后空翻，`ball-behind-back-spear-throw` 是抛球背后接住再投矛。改位置和尺寸即可套用，先后顺序和快慢尽量保留，每个姿态的 `support`、`move` 和收尾的走开也照样带上：漏写 `pelvis@seat`，正常的坐姿会被当成插进座椅。配方里有 `example` 字段的都有这样的范例。
 
-坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高约 1.0，写成 0.96 时膝盖已经弯了将近 40 度，看起来像一直半蹲（`motion_plan` 的 `half_squat` 和 `warnings` 里的 `never stands up` 会提醒），坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。这与 `motion_compose.targets` 使用的腕关节、踝关节不同，数值不能互抄。
+坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高约 1.0，写成 0.96 时膝盖已经弯了将近 40 度，看起来像一直半蹲（`motion_plan` 的 `half_squat` 和 `warnings` 里的 `never stands up` 会提醒），坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。`motion_compose` 和 `motion_analyze` 的脚部目标仍取踝关节。
 
 ### 怎样规划姿势
 
@@ -788,7 +788,10 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 规则 6 在 `interaction.heldTilt` 里给出每段手持物偏离竖直方向的最大角度和帧号。需要端平时在这段 `held` 里写 `"level":true`，超过 5° 就会警告。写 `"hangs":true` 可让原本竖直的物体保持竖直。缺形状、手提前离开或放下后悬空也有提示。完整范例见 `motion_guide {"example":"pick-up-cup"}` 和 `motion_guide {"example":"pot-to-stove"}`。
 - 换手：新的一段从旧的一段结束的那一帧开始，接的那只手在这一帧写 `"position":[0,0,0],"space":"该物体"`。放下再拿、递过去再递回来都可以这样写。同一时刻左手按在右手拿的东西上、右手又按在左手拿的东西上会被拒绝。脚不能以拿着的东西为 `space`，写世界坐标。拿着东西走开时，手的后续姿势写 `"space":"chest"`，否则手停在原地够不着。
 - 用 `kits` 时不用管把手离面板多远，预设的把手离面板 3 到 6 厘米，手形已经按它配好。自己填坐标又只写 `"fingers":"grip"` 时，给把手留约 0.12 m，免得手指埋进板里。`contacts` 窗口里手一直跟着物体，窗口中间再写这只手的别的位置不起作用。
-- `motion_analyze` 报告的手是手腕的位置，离掌心约 0.1 m。掌心的误差看 `motion_keyframe` 的 `targets`。
+- `motion_plan` 和 `motion_keyframe` 的手、脚和骨盆都可以写 `[x,y,z]` 或 `{"position":[x,y,z]}`。计划返回对象，只检查安排和时间，不解算身体。
+- 解算后（包括草稿），`result.keys.where` 按列给出世界坐标，单位米。`frame[i]` 那一帧的 `rightHand[i]` 可以直接抄到下一次请求。最多均匀选取 12 个写下的姿态，另含末帧。沿用同一 `characterScale`。位置本身不指定朝向。
+- 要把杯子抬高 15 厘米，把原片作为 `base`，写 `{"frame":15,"rightHand":{"by":[0,0.15,0]}}`。这次编辑只给手、脚或骨盆写 `by`，按世界坐标在底片当帧的位置上加偏移，单位米，按 `base.blendFrames` 淡入淡出。手脚保持朝向，握法不变。够不到时看 `keys.targets`。骨盆偏移带动全身。
+- 规则 6 用掌心衡量人手目标。`motion_analyze` 的手部目标返回实测的 `position` 和 `errorMetres`，原先的手腕测量保留在 `wrist`。SMPL-X 22 没有手指，用标准偏移估算掌心。G1 仍取关节。
 - 手的姿势里 `thumb` 写拇指一侧朝哪，也就是剑尖、枪管、火把头的方向：`[0,1,0]` 竖直向上，`[0,0,1]` 指向正前。引擎自己配肘、前臂和手腕。手里是带 `points` 的长物时，手柄还会在拳头里斜过去 0 到 50 度（真人握剑也这样），所以剑尖能和伸直的手臂接近一条线；每段 held 斜了多少写在报告的 `leans` 里。握把角度固定的东西自己写 `leanDegrees`，手枪是 90。`targets[].thumbDegrees` 是差多少度，`thumbPoints` 是实际朝向，差 45 度以上这一姿不算通过。它和 `wristDegrees` 不能同时写。另一只手写 `"space":"sword"` 就一直跟着剑。报告的 `held` 写明握柄离掌心多远、歪了多少度。
 - 手平放在东西上时，`palm` 写手掌朝哪的方向 `[x,y,z]`，按 `space` 的方向算：推前方的门是 `[0,0,1]`，按桌面是 `[0,-1,0]`。引擎配好手肘、前臂和手腕，不能再写 `wristDegrees`。和 `thumb` 一起写时先保证拇指一侧，手掌尽量靠近。握圆杆时手掌中心离杆心是杆的半径加 0.6 厘米，手指按杆的粗细弯，才不会嵌进去。
 - 踩住的脚可以踮脚或抬脚尖。相邻姿势在同一部位同一位置的 `support` 里，或在同一个 `contacts` 窗口里，只改 `pitchDegrees`：正值绕前脚掌抬脚跟，负值绕脚跟抬脚尖，着地点不动。`position` 写放平时的位置，也可以写脚跟抬起后脚踝正下方的位置，两种都认。同时改 `yawDegrees` 时，脚绕着地的那一点转。`support` 的地点名要一致，`ground` 换成别的名字就算迈步。这样的 `contacts` 带 `pivot`，漂移在真正着地的前脚掌或脚跟上量。
@@ -1276,7 +1279,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 
 ## 用世界空间目标控制手脚
 
-给 `motion_compose` 添加 `targets` 可在一个输出动作上同时调整左右手腕和脚踝。例子使用 Y 向上的世界坐标，单位米，帧号是剪辑、重采样和拼接之后的 30 fps 主动作帧号。
+给 `motion_compose` 添加 `targets` 可在一个输出动作上同时调整左右掌心和脚踝。例子使用 Y 向上的世界坐标，单位米，帧号是剪辑、重采样和拼接之后的 30 fps 主动作帧号。
 
 ```json
 {
@@ -1294,7 +1297,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 
 ## 场景触点、避障与约束复核
 
-确认 `kimodo_info.rlink.capabilities.sceneConstraints` 为 true 后，`motion_analyze`、`motion_compose` 和 `motion_loop` 共用 `scene`，每次 1 至 24 项。先用 `motion_analyze` 和源动作测量。若要尝试修正，确认 `sceneRepair` 能力可用后向另两个工具显式传入 `"repairScene":true`。下例在一条 SOMA 站立动作上让右腕触及指定点，同时让左腕避开静态盒体。请将坐标替换为实际场景中道具的位置。
+确认 `kimodo_info.rlink.capabilities.sceneConstraints` 为 true 后，`motion_analyze`、`motion_compose` 和 `motion_loop` 共用 `scene`，每次 1 至 24 项。先用 `motion_analyze` 和源动作测量。若要尝试修正，确认 `sceneRepair` 能力可用后向另两个工具显式传入 `"repairScene":true`。下例在一条 SOMA 站立动作上让右掌心触及指定点，同时让左掌心避开静态盒体。请将坐标替换为实际场景中道具的位置。
 
 ```json
 {
@@ -1312,7 +1315,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 
 | 字段 | 含义 |
 | --- | --- |
-| `joint` | `left-hand`、`right-hand` 测腕，`left-foot`、`right-foot` 测踝，`pelvis` 测骨盆 |
+| `joint` | `left-hand`、`right-hand` 测掌心，`left-foot`、`right-foot` 测踝，`pelvis` 测骨盆 |
 | `startFrame`、`endFrame` | 从 0 计，含起点不含终点。默认覆盖所选区间。分析使用源文件的绝对帧，拼接和循环使用最终输出的 30 fps 帧，包含实际接缝与闭合末帧 |
 | `position` | Y 轴向上的世界坐标，单位米。仅用于 `contact` 点目标，误差为关节中心到目标的距离 |
 | `boxMin`、`boxMax` | 同一坐标系下的静态轴对齐盒。各维下界必须小于上界。与 `position` 二选一 |
@@ -1348,9 +1351,9 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 ```
 
 - `inside` 要求体积留在轴对齐盒内，`avoid` 要求避开盒体。每个 `boxMin` 坐标都要小于对应的 `boxMax`。显式指定半径 `radiusMetres`，大于 0 且不超过 0.5。允许误差 `toleranceMetres` 默认为 0，最大 0.25。刚好相切可以通过。
-- `pelvis`、`left-hand`、`right-hand`、`left-foot`、`right-foot` 分别使用骨盆、腕、踝的球形体积。`body` 沿躯干、头、双臂至腕部、双腿至脚趾的主要骨段放置等半径胶囊。可用 `torso`、`head`、`left-arm`、`right-arm`、`left-leg`、`right-leg` 分开指定不同半径。没有指定的衣物、道具和手指外形不在测量范围内。
+- `pelvis`、`left-hand`、`right-hand`、`left-foot`、`right-foot` 分别使用骨盆、掌心、踝的球形体积。`body` 沿躯干、头、双臂至腕部、双腿至脚趾的主要骨段放置等半径胶囊。可用 `torso`、`head`、`left-arm`、`right-arm`、`left-leg`、`right-leg` 分开指定不同半径。没有指定的衣物、道具和手指外形不在测量范围内。
 - 连续避障按相邻两帧的关节世界坐标做线性插值。`violatedFrames` 计入采样帧，`violatedIntervals` 另计两个端点合格但中间穿入的帧间区间。证据中的 `peakFrame + peakFraction` 对应实测峰值时刻，`peakSegment` 给出该骨段两个端点在源骨架中的序号。碰撞深度是已测到的最大值。接近边界且无法确认安全的区间记入 `unresolvedIntervals`。游戏内使用其他插值、重定向或碰撞体时还需在目标角色上验证。
-- `reach` 用当前肩或髋的位置和各段长度，检查腕或踝在几何上能否够到指定点或盒子表面。最大距离为各段长度之和，最小距离为最长段减去其余各段长度之和，结果至少为零。`maxReachErrorMetres` 给出最坏时刻的差距。即使在范围内，关节角度、抓握方向或遮挡仍可能限制动作。验证已发生的接触请另加 `scene` 的 `contact`。
+- `reach` 用当前肩或髋的位置和各段长度，检查掌心或踝在几何上能否够到指定点或盒子表面。最大距离为各段长度之和，最小距离为最长段减去其余各段长度之和，结果至少为零。`maxReachErrorMetres` 给出最坏时刻的差距。即使在范围内，关节角度、抓握方向或遮挡仍可能限制动作。验证已发生的接触请另加 `scene` 的 `contact`。
 - 当 `kimodo_info.rlink.capabilities.reachSweep` 为 true 时，相邻帧间固定各段骨长，肩髋锚点在世界空间做直线移动，复核是否曾经离目标过近，或深入盒内而够不到任一表面。若任意一段相邻帧骨长差超过 0.000001 米，且两端均合格，则该区间记为 `unresolvedIntervals`。不在缺失帧之间补造轨迹。帧间峰值和问题定位方式与连续避障相同。
 - 窗口使用从零起算的 `[startFrame,endFrame)`。只要观察到违反即为 `failed`，缺帧、骨架不支持或路径未能判定时为 `inconclusive`。硬性筛选只接受 `passed`。测量本身不会改写姿势。编辑或修复后可绑定新主件摘要，按相同条件重新检查。
 

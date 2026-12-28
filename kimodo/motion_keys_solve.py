@@ -20,8 +20,8 @@ import motion_on_clip
 import motion_readback
 import motion_rules
 import motion_surface
-from motion_keys import DIGITS, LIMBS, PIN, SCHEMA_ID, SPACES, TARGET, implied, shared, sound, supports
-from motion_quality import contact_mask, pose_tracks
+from motion_keys import DIGITS, LIMBS, PIN, SCHEMA_ID, SPACES, TARGET, implied, relative, shared, sound, supports
+from motion_quality import PALM as PALM_OFFSET, contact_mask, pose_tracks
 from motion_solids import Solid, known
 from motion_steps import EASY, HEEL, STRIDE, TOE_AHEAD, TOE_UP, leaps, rolled
 from motion_throw import home_of, waits
@@ -32,9 +32,9 @@ ANKLE = .071                                  # ankle height of a flat foot on K
 SOLE = np.array([[0., -ANKLE, -.055], [0., -ANKLE, .132]])              # heel and ball below a level ankle
 TOE = np.array([0., -.020, .066])                                       # toe tip from the toe joint
 SIDES = dict(left=dict(sign=1., arm=(11, 12, 13, 14), leg=(67, 68, 69), toe=70, hand=range(11, 39),
-                       fingers=range(15, 39), palm=np.array([.085, -.02, 0.])),
+                       fingers=range(15, 39), palm=np.array(PALM_OFFSET["left"])),
              right=dict(sign=-1., arm=(39, 40, 41, 42), leg=(72, 73, 74), toe=75, hand=range(39, 67),
-                        fingers=range(43, 67), palm=np.array([-.085, -.02, 0.])))
+                        fingers=range(43, 67), palm=np.array(PALM_OFFSET["right"])))
 SPINE, NECK = {1: .3, 2: .35, 3: .35}, {4: .25, 5: .25, 6: .5}
 # Degrees of a closed finger at knuckle, middle and end joint, of one bent all the way back per unit, and to the side.
 CURL, CURL_BACK = np.array([80., 100., 50.]), np.array([80., 15., 30.])
@@ -2448,7 +2448,7 @@ class Solver:
 
     def foot_state(self, i, row, side, free=None):
         spec, frame, s = row.get(side+"Foot"), row["frame"], SIDES[side]["sign"]
-        if spec is not None:
+        if spec is not None and "by" not in spec:
             name = spec.get("space", "world")
             point = self.place(name, spec["position"])
             yaw = spec["yawDegrees"] if "yawDegrees" in spec else self.yaw[frame]+self.toes_out(side, frame)
@@ -3584,8 +3584,33 @@ def remember(which, solver):
     return answer
 
 
+def shifted(args, base, n):
+    """A by-only edit keeps world orientations and all unrelated local channels from the base."""
+    from motion_edit import solve_limb
+    sk, size = skeleton(77), args.get("characterScale", 1.)
+    r, p = (channel[:n].astype(float) for channel in base)
+    tracks = pose_tracks(r, p, sk, FPS)
+    shift = np.zeros_like(p)
+    for key in ("pelvis", *LIMBS):
+        keys = Keys({row["frame"]: (row[key]["by"], row.get("ease", "smooth")) for row in args["poses"] if key in row})
+        if not keys:
+            continue
+        frames, offsets, modes = keys.rows(args, n, rest=[0., 0., 0.])
+        offsets = np.asarray(offsets)/size
+        i, change = follow(frames, np.diff(offsets, axis=0), modes, np.arange(n))
+        delta = offsets[i]+change
+        if key == "pelvis":
+            shift = delta
+        else:
+            solve_limb(r, tracks, sk, LIMBS[key], delta-shift)
+    np.add(p, shift, out=p, where=shift != 0)
+    return r, p, [], [], []
+
+
 def solve(args, base, n, sourced):
     """Rotations and pelvis, the contacts in them, and the frames in which an arm swings over directly."""
+    if relative(args):
+        return shifted(args, base, n)
     which, solver = request_of(args, base, n, sourced, None), Solver(args, base, n, sourced)
     r, p = solver.run()
     if not solver.flights:
@@ -3699,10 +3724,18 @@ def measure(args, data, sk, contacts, tracks=None, trace=None):
 
     track = {joint: points(tracks, sk, joint) for joint in LIMBS.values()}
     rows = []
+    if trace and relative(args):
+        before = pose_tracks(*trace["base"], sk, FPS)
+        changes = {joint: (path-points(before, sk, joint))*size for joint, path in track.items()}
     for row in args["poses"]:
         # Footsteps the engine placed itself are its own means, not something the caller asked for.
         row = row.get("gesture", row)
         for key, joint in LIMBS.items() if "auto" not in row else ():
+            if trace and "by" in row.get(key, {}):
+                error = float(np.linalg.norm(changes[joint][row["frame"]]-row[key]["by"]))
+                rows.append(dict(frame=row["frame"], joint=joint, errorMetres=round(error, 6),
+                                 toleranceMetres=TARGET, passed=error <= TARGET))
+                continue
             if "position" not in row.get(key, {}):
                 continue
             asked = row["frame"]
@@ -3825,8 +3858,8 @@ def contact_labels(args, values, sk, contacts):
     return labels
 
 
-def kept_labels(labels, xyz, clip):
-    """The support that the base clip had, in every frame in which the edit moved nothing."""
+def kept_labels(labels, xyz, clip, *, feet=None):
+    """Keep base support in unchanged frames. For by edits check each foot contact independently."""
     if clip["sourceFps"] != FPS or not clip["source"].endswith(".npz"):
         return labels
     data = arrays(source(clip["source"], {".npz"}))
@@ -3837,6 +3870,11 @@ def kept_labels(labels, xyz, clip):
     old, joints = old[part], joints[part]
     if len(old) != len(labels):
         return labels
+    if feet is not None:
+        half = labels.shape[1]//2
+        ids = list(feet.left_foot_joint_idx)[:half]+list(feet.right_foot_joint_idx)[:half]
+        same = np.abs(joints[:, ids]-xyz[:, ids]).max(axis=2) < 1e-5
+        return np.where(same, old.astype(labels.dtype), labels)
     same = np.abs(joints-xyz).max(axis=(1, 2)) < 1e-5
     return np.where(same[:, None], old.astype(labels.dtype), labels)
 

@@ -9,7 +9,7 @@ import copy
 SWAP = {"left": "right", "right": "left"}
 LIMBS = dict(leftHand="rightHand", rightHand="leftHand", leftFoot="rightFoot", rightFoot="leftFoot")
 TURNS = "yawDegrees", "rollDegrees", "sideDegrees", "twistDegrees"
-VECTORS = "position", "thumb", "palm", "lookAt"
+VECTORS = "position", "by", "thumb", "palm", "lookAt"
 
 
 def _require(condition, message):
