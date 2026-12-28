@@ -454,8 +454,9 @@ class PlanTest(unittest.TestCase):
             with self.subTest(topic):
                 self.assertEqual(set(row), {"topic", "title", "when", "entries"})
                 self.assertEqual(row["topic"], topic)
-                self.assertTrue(8 <= len(row["entries"]) <= 16)
-                self.assertLess((motion_plan.GUIDE/(topic+".json")).stat().st_size, 9300)
+                # Three pages come in one answer. Ruyi shows an agent at least 24,000 characters of it.
+                self.assertTrue(8 <= len(row["entries"]) <= 40)
+                self.assertLess(len(json.dumps(row, ensure_ascii=False)), 7500)
                 self.assertTrue(all({"id", "do", "check"} <= set(e) for e in row["entries"]))
                 self.assertNotRegex(str(row), r"bpy|kit\.|shot_pass|\.blend|https?:")
 
