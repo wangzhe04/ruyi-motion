@@ -127,11 +127,11 @@ def drags(foot, rest, floor, fps=FPS, *, evidence=False, editing=False):
     for (_, a), (b, _) in zip(stands, stands[1:]):
         a -= 1
         if grounded:
-            # A foot on its way up or down is no stand: it is held to the lower toe limit.
-            if not down[a]:
-                a, _ = _grounded_span(_down(foot, rest), a, b)
-            if not down[b]:
-                _, b = _grounded_span(_down(foot, rest), a, b)
+            # An end that floats is no stand. There the foot is on the ground while it keeps the height of the
+            # other stand; on its way up or down it does not.
+            kept = [i for i in (a, b) if down[i]]
+            if len(kept) < 2:
+                a, b = _grounded_span(down & _down(foot, np.maximum(rest, height[kept[0]]) if kept else rest), a, b)
             if a == b or not down[a:b+1].all():
                 continue
         lifted = height[a:b+1].max(axis=0) > np.maximum(height[a], height[b])+[.02, .015]

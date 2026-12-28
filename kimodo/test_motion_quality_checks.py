@@ -249,6 +249,17 @@ class QualityChecks(unittest.TestCase):
             with self.subTest(fps=fps):
                 self.assertEqual(motion_join.drags(foot, np.zeros(2), 0., fps, evidence=True), [])
 
+    def test_skate_out_of_a_stand_on_a_raised_toe(self):
+        # The foot stands with its toe up, comes down and travels at the height of the stand it reaches.
+        foot = np.zeros((30, 2, 3))
+        foot[:, :, 2] = np.r_[np.zeros(10), .04, .08, .12, .16, np.full(16, .18)][:, None]
+        foot[:, 1, 1] = np.r_[np.full(10, .025), np.full(20, .018)]
+        for take, span in ((foot, (10, 14)), (foot[::-1], (15, 19))):
+            with self.subTest(span=span):
+                (a, b, way), = motion_join.drags(take, np.zeros(2), 0., 60, evidence=True)
+                self.assertEqual((a, b), span)
+                self.assertAlmostEqual(way, .14)
+
     def test_short_slide_with_and_without_holds(self):
         for before, after in ((0, 0), (10, 14)):
             places = still(before+6+after, (.1, 0), (-.1, 0))
