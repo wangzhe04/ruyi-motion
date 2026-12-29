@@ -1,4 +1,4 @@
-# 如意动作引擎 2.4 · 未发布
+# 如意动作引擎 2.4.0
 
 - 规则 6 下，`motion_compose`、`motion_analyze`、`scene` 和 `space` 里的人手坐标都指掌心（距手腕约 8.7 厘米），复用旧手腕坐标前请用 `motion_analyze` 读取同帧的 `targets[].position`，改填掌心坐标。
 - 规则 6 提示手持物缺形状、手提前松开和放下后悬空。报告给出最大倾角及帧号，要求端平时用 `level: true`。新增从地上捡杯子和双手取锅放到灶台的完整范例。
@@ -24,7 +24,7 @@
 - 在成片上改手的位置，够不到时骨盆会跟着去，再解一次。只有手到了位、别处没变差才留下，回答里会写明。自己写了骨盆或躯干的不动。
 - 复用同一段影片的镜头时，两份读数记录的 `read.start` 要一致。重读同一个人可写 `samePersonAs`。后续的 `whole` 按第一个人的身高算。距离只统计两人都有读数或标注的帧。距离不可信时，查看 `follow.json` 的 `look`。
 
-# Ruyi Motion Engine 2.4 · Unreleased
+# Ruyi Motion Engine 2.4.0
 
 - Under rules 6 the position of a human hand in `motion_compose`, `motion_analyze`, `scene` and `space` is its palm centre, about 8.7 cm from the wrist. Before reusing old wrist coordinates, read `targets[].position` of the same frame with `motion_analyze`.
 - Rules 6 report held things without a shape, hands that let go too early and things left in the air, with the largest tilt and its frame. Write `level: true` for something that must stay level. New complete examples: a cup picked up from the floor, a pot carried to the stove with both hands.
