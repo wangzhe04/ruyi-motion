@@ -148,7 +148,7 @@ POSE = _object(
 for _part in (*LIMBS, "pelvis"):
     POSE["properties"][_part] = dict(POSE["properties"][_part], type=["object", "array"],
                                      items=XYZ["items"], minItems=3, maxItems=3)
-    POSE["properties"][_part]["properties"]["by"] = XYZ
+    POSE["properties"][_part]["properties"]["by"] = dict(XYZ, description="With base: move this only by [x,y,z] metres. Alone, no other field.")
 PROPERTIES = dict(
     frames=_number(2, MAX_FRAMES, "integer", description="Length at 30 fps. Default ends at the last pose or base."),
     base=_object(["source"], description="Edit a clip. Spine, head and wrist angles set the final pose by default. Use added for offsets. Omit swivelDegrees to keep elbow and knee turns. "
