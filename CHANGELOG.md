@@ -1,5 +1,7 @@
 # 下一版
 
+- `motion_compose` 和 `motion_loop` 的 `lockFeet` 会在另一只脚站稳时尝试把拖步改成抬脚迈步，并报告因承重而保留的滑移。
+
 - `motion_find` 可用中英文查找真人动作和指南示例。安装动作包后，可用 `real/<id>` 引用动作，编辑和导出会保留署名。
 
 # 如意动作引擎 2.4.0
@@ -29,6 +31,8 @@
 - 复用同一段影片的镜头时，两份读数记录的 `read.start` 要一致。重读同一个人可写 `samePersonAs`。后续的 `whole` 按第一个人的身高算。距离只统计两人都有读数或标注的帧。距离不可信时，查看 `follow.json` 的 `look`。
 
 # Next version
+
+- With `lockFeet`, `motion_compose` and `motion_loop` try a step when the other foot stands and report slides left alone because the sliding foot bears weight.
 
 - `motion_find` searches recordings and guide examples in Chinese and English. With the pack installed, use `real/<id>` as a motion source. Edits and exports retain credits.
 

@@ -178,8 +178,7 @@ def string(description):
 BOOL = {"type": "boolean"}
 REPAIR = dict(BOOL, description="Guarded root spike correction and floor lift with groundMetres. Does not "
               "enable foot locking or horizontal seam repair. Inspect accepted, skipped and rejected stages.")
-FOOT_LOCK = dict(BOOL, default=False, description="Explicit human ankle and toe stance IK. Leave off for "
-                 "intentional sliding, skating or uncertain contacts.")
+FOOT_LOCK = dict(BOOL, default=False, description="Hold planted human feet. Step over slides if the other foot stands. Off for skating.")
 FILE = string("Studio path, e.g. inbox/a.npz or jobs/<id>/motion.npz, or real/<id>.")
 STUDIO_FILE = string("Path relative to the studio in kimodo_info.")
 ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
