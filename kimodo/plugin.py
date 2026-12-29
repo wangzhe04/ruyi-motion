@@ -486,7 +486,7 @@ if rlink.planner():
          "topics: short craft knowledge, what to key, starting values, how to check, what to "
          "accept. motion_plan names the topics worth reading.", motion_plan.GUIDE_SCHEMA)
 tool("motion_find", "Find recordings and motion_guide recipes or examples by action. Use real/<id> as an NPZ source. "
-     "≈ marks partial matches. Recorded fingers do not move. Read-only, no job.", {
+     "≈ marks unsure matches. Recorded fingers do not move. Read-only, no job.", {
          "want": dict(array(dict(string("One action."), pattern=r"\S"), 4), description="1–4 Chinese or English sentences, one action each."),
          "count": dict(number(1, 5), default=3, description="Clips per sentence.")}, ["want"])
 tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "

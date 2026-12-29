@@ -221,7 +221,7 @@ _FILLED = re.compile("演一段|做一段|来一段|来个|让|角色|人物|主
 _HAN = re.compile(r"[\u3400-\u9fff]+")
 # Windows leaves these out when it turns traditional characters into simplified ones.
 _SIMPLE = str.maketrans("後製殭屍妳", "后制僵尸你")
-SURE = .3                                      # Share of a request, by weight, that one way of saying an action has to cover. Below it the answer is marked.
+CLEAR = .15                                     # How far the best answer has to be ahead of the second one to stand without a mark.
 NOTHING = .15                                  # Rank below which an action is left out.
 STANDS = .2                                    # What a recording loses that stays where it is when the request goes somewhere.
 ONE_WAY = .3                                   # What that share counts beside the words that all ways of saying an action have together.
@@ -408,7 +408,7 @@ def find(want, count=3):
         text = _plain(sentence)
         english = 2*len(re.findall("[a-z]+", text)) > sum(map(len, _HAN.findall(text)))
         weight, options = search.weigh(_terms(text)) if search else {}, []
-        for order, (rank, covered, key) in enumerate(search(text)[:12] if search else ()):
+        for order, (rank, _, key) in enumerate(search(text)[:12] if search else ()):
             if rank < NOTHING:
                 continue
             own, choice = said.get(key, {}), []
@@ -418,9 +418,14 @@ def find(want, count=3):
                 choice.append((_against(text, clips[ident].get("facts", {})), -said_here, i, ident))
             choice.sort()
             stands = _stands(text, clips[choice[0][-1]].get("facts", {}))
-            options.append((-rank+.6*int(choice[0][0])+STANDS*stands, order, covered < SURE or choice[0][0] >= 1 or stands, [ident for *_, ident in choice], own))
+            options.append((-rank+.6*int(choice[0][0])+STANDS*stands, order, choice[0][0] >= 1 or stands, [ident for *_, ident in choice], own))
+        options.sort(key=lambda row: row[:2])
+        # Many recordings share words with a request that the library has nothing for. One that is far ahead is nearly always right.
+        ahead = [*(row[0] for row in options[:2]), -NOTHING, -NOTHING]
+        unclear = ahead[1]-ahead[0] < CLEAR
         lines, more = [], []
-        for _, _, weak, idents, own in sorted(options, key=lambda row: row[:2])[:count]:
+        for _, _, weak, idents, own in options[:count]:
+            weak = weak or unclear or bool(lines)
             row = clips[idents[0]]
             names = _named(row, own)
             lines.append(_line(row, english and names[1] or names[0], english, weak))
