@@ -174,7 +174,7 @@ class PreparationTests(unittest.TestCase):
         local, before = tracks["local_rot_mats"], old["local_rot_mats"]
         np.testing.assert_array_equal(local[:46], before[:46])
         np.testing.assert_array_equal(local[:, np.r_[:12, 15:39, 43:77]], before[:, np.r_[:12, 15:39, 43:77]])
-        np.testing.assert_array_equal(local[70, 39:43], before[70, 39:43])
+        np.testing.assert_allclose(local[70, 39:43], before[70, 39:43], rtol=0, atol=1e-12)     # The last digit depends on the processor.
         for data, ahead in ((old, False), (tracks, True)):
             wrist = data["posed_joints"][70, 14]-data["posed_joints"][70, 12]
             self.assertEqual(wrist[2] > 0., ahead)
