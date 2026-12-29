@@ -138,6 +138,20 @@ class RestPose(unittest.TestCase):
 
 
 class Spine(unittest.TestCase):
+    def test_the_middle_of_the_neighbours_stays_on_one_arc(self):
+        angle = np.arange(90, 192, 2)[:, None]
+        world = dict(hips=turn("z", angle*0.).as_matrix(), spine=turn("z", angle*.5+170.).as_matrix(), chest=turn("z", angle).as_matrix())
+        asset.mend.spine(world, ["hips", "spine", "chest"])
+        np.testing.assert_allclose(world["spine"], turn("z", angle*.5).as_matrix(), atol=1e-10)
+
+    def test_a_slow_turn_across_the_head_limit_has_no_cut(self):
+        angles = np.r_[np.arange(110, 151), np.arange(149, 109, -1)]
+        _, _, world, report = master(acted([{"Head": turn("z", angle)} for angle in angles]))
+        head = at(world, "Head")
+        self.assertEqual(report["turnedBones"][0]["role"], "head")
+        self.assertLess(asset.mend._apart(head[1:], head[:-1]).max(), 20.)
+        np.testing.assert_allclose(head[40], np.eye(3), atol=1e-10)
+
     def test_only_the_overturned_head_samples_are_replaced(self):
         poses = [{"Head": turn("z", k)} for k in range(27)]
         good = master(acted(poses))[0]
@@ -174,6 +188,16 @@ class Spine(unittest.TestCase):
 
 
 class Hinges(unittest.TestCase):
+    def test_the_forearm_stays_on_one_side_of_the_limit_through_half_a_turn(self):
+        data = acted([{"LeftForeArm": turn("z", -60), "LeftHand": turn("x", angle)} for angle in range(150, 211, 2)])
+        i = data["names"].index("LeftArm")
+        data["frames"][:, i, 3:] = (turn("x", 45)*Rotation.from_quat(data["frames"][:, i, 3:])).as_quat()
+        _, _, world, report = master(data)
+        for name in ("LeftForeArm", "LeftHand"):
+            track = at(world, name)
+            self.assertLess(asset.mend._apart(track[1:], track[:-1]).max(), 3.)
+        self.assertGreater(report["hinges"]["left-elbow"]["handTurnedBackDegrees"], 100.)
+
     def arms(self, wrong):
         """Both elbows bend forward to 90 degrees. The bones of the upper arms are turned about themselves by `wrong` degrees more than the arm is."""
         poses = [{"LeftForeArm": turn("z", -10*k), "RightForeArm": turn("z", 10*k)} for k in range(10)]
@@ -217,6 +241,28 @@ class Hinges(unittest.TestCase):
 
 
 class Floor(unittest.TestCase):
+    def test_a_hand_dips_through_the_floor_and_comes_back(self):
+        t = np.arange(-30, 31)
+        for roll, bend in ((180., 0.), (90., 2.)):
+            with self.subTest(roll=roll):
+                local = np.tile(np.eye(3), (len(t), 77, 1, 1))
+                local[:, NAMES.index("LeftArm")] = turn("z", -85.+t[:, None]).as_matrix() @ turn("x", roll).as_matrix()
+                local[:, NAMES.index("LeftForeArm")] = turn("z", bend*t[:, None]/30).as_matrix()
+                root = np.zeros((len(t), 3))
+                hand = [j for j, name in enumerate(NAMES) if name.startswith("LeftHand")]
+                root[:, 1] = .04-.16*np.cos(np.pi*t/30)-posed(SK, local, root)[0][:, hand, 1].min(axis=1)
+                before, hips = local.copy(), root.copy()
+                report = asset.mend.contact(local, root, SK)
+                xyz, world = posed(SK, local, root)
+                self.assertGreater(report["hands"]["left"], .1)
+                self.assertGreaterEqual(xyz[:, hand, 1].min(), 0.)
+                np.testing.assert_array_equal(root, hips)
+                away = np.abs(t) >= 23
+                np.testing.assert_array_equal(local[away], before[away])
+                for name in ("LeftArm", "LeftForeArm", "LeftHand"):
+                    track = at(world, name)
+                    self.assertLess(asset.mend._apart(track[1:], track[:-1]).max(), 12., name)
+
     def test_flat_crouch_below_a_step_sets_the_floor(self):
         pose = {side+part: turn("x", angle) for side in ("Left", "Right")
                 for part, angle in (("UpLeg", -55), ("Leg", 110), ("Foot", -55))}

@@ -192,11 +192,35 @@ def level(turned, height, shin, toe, stand):
 # ---- the spine --------------------------------------------------------------------------------------------------------
 
 def _middle(a, b):
-    return a @ Rotation.from_rotvec(.5*Rotation.from_matrix(a.swapaxes(-1, -2) @ b).as_rotvec()).as_matrix()
+    relative = Rotation.from_matrix(a.swapaxes(-1, -2) @ b)
+    turn = relative.as_rotvec()
+    # The two possible midpoints exchange places at 180 degrees. Follow the same one through the crossing.
+    q = relative.as_quat(canonical=True)
+    flip = np.r_[False, np.cumsum(np.sum(q[1:]*q[:-1], axis=1) < 0.) % 2 == 1]
+    turn[flip] -= 2*np.pi*_unit(turn[flip])
+    return a @ Rotation.from_rotvec(.5*turn).as_matrix()
 
 
 def _apart(a, b):
     return np.degrees(Rotation.from_matrix(a.swapaxes(-1, -2) @ b).magnitude())
+
+
+def _replace(world, instead, bad, limit):
+    """Ease across the limit on a continuous track. A sudden overturned sample needs replacing right at the cut."""
+    result = np.where(bad[:, None, None], instead, world)
+    if bad.all():
+        return result
+    relative = instead.swapaxes(-1, -2) @ world
+    joined = _apart(relative[1:], relative[:-1]) <= limit/2
+    weight = bad.astype(float)
+    for _ in range(7):
+        near = np.maximum(np.r_[0., weight[:-1]*joined], np.r_[weight[1:]*joined, 0.])
+        weight = np.maximum(weight, near-1./8)
+    blend = (weight > 0.) & ~bad
+    if blend.any():
+        turn = Rotation.from_matrix(relative[blend]).as_rotvec()
+        result[blend] = instead[blend] @ Rotation.from_rotvec(turn*(1.-weight[blend, None])).as_matrix()
+    return result
 
 
 def spine(world, chain):
@@ -220,7 +244,7 @@ def spine(world, chain):
         if bad.mean() < .1:
             continue
         found.append(dict(role=role, degrees=round(float(np.median(off[bad])), 1), share=round(float(bad.mean()), 2)))
-        world[role] = np.where(bad[:, None, None], instead, world[role])
+        world[role] = _replace(world[role], instead, bad, most)
     left = [(a, b, float(np.median(_apart(world[a], world[b])))) for a, b in zip(chain, chain[1:])]
     return sorted(found, key=lambda row: -row["degrees"]), [(a, b, round(angle)) for a, b, angle in left if angle > PAIR]
 
@@ -263,11 +287,34 @@ def _beside(way, along, ahead):
     return whole+(_smooth(turn) if np.abs(rest).max() > 1e-9 else turn)
 
 
+def _unwind(angle):
+    angle = np.unwrap(angle)
+    return angle-2*np.pi*np.round(np.median(angle)/(2*np.pi))
+
+
+def _hand_roll(rolled, below, arm, last):
+    """When the whole track straddles half a turn outside the limits, either stop is possible.
+    Prefer the nearer one unless the other avoids adding a jump to the hand relative to the shoulder."""
+    limit = np.radians(PRONE)
+    if not np.pi < np.abs(rolled).max() < 2*np.pi-limit or np.abs(rolled).min() <= limit:
+        return rolled
+
+    def peak(back):
+        hand = arm @ _about(below, -back) @ last
+        return _apart(hand[1:], hand[:-1]).max()
+
+    other = rolled-2*np.pi*np.sign(np.median(rolled))
+    original = peak(np.zeros_like(rolled))
+    if peak(rolled-np.clip(rolled, -limit, limit)) > original >= peak(other-np.clip(other, -limit, limit)):
+        return other
+    return rolled
+
+
 def hinges(local, sk):
     """(rotations, report) with elbows and knees that bend about their hinge. A file turns the upper bone about its own length as it likes, and then the joint of the master
     bends sideways. The upper bone is turned about itself until it does not. The lower one follows, and carries what the hand or the foot is turned about it as far as a
     person can. No joint changes its place, and hands and feet keep their attitude, but for a hand that no forearm can turn so far."""
-    from motion_edit import wound
+    from motion_edit import roll
     from motion_keys_solve import SIDES
     rest, result, told = sk.neutral_joints.numpy().astype(float), local, {}
     for side in rig.SIDES:
@@ -286,10 +333,11 @@ def hinges(local, sk):
             second = spun.swapaxes(-1, -2) @ local[:, lower]     # The lower bone where it was, seen from the turned one.
             straight = _swings(below, second @ below)
             last = straight.swapaxes(-1, -2) @ second @ local[:, end]
-            rolled = wound(last, below)
-            rolled = rolled-2*np.pi*np.round(np.median(rolled)/(2*np.pi))
+            # Pick one winding for the clip. Resetting at a half turn would swap the two limits.
+            rolled = _unwind(roll(last, below))
             back = np.zeros(len(turn))
             if name == "elbow":
+                rolled = _hand_roll(rolled, below, first @ straight, last)
                 back = rolled-np.clip(rolled, -np.radians(PRONE), np.radians(PRONE))
                 share = rolled-back
             else:
@@ -405,6 +453,19 @@ def _lift(need):
     return wide
 
 
+def _elbow(old_axis, old_bend, height, upper, ids):
+    """Keep the measured bend, but take any extra bend about the hinge. A nearly straight arm gives no reliable pole."""
+    hinge = -upper[ids, :, 2]
+    pole = _unit(hinge-old_axis*np.sum(hinge*old_axis, axis=1, keepdims=True))
+    across = np.cross(old_axis, pole)
+    angle = np.arctan2(np.sum(old_bend*across, axis=1), np.sum(old_bend*pole, axis=1))
+    for run in np.split(angle, np.flatnonzero(np.diff(ids) > 1)+1):
+        run[:] = _unwind(run)
+    share = np.minimum(1., _norm(old_bend)/np.maximum(height[:, 0], 1e-9))
+    turn = (angle*share)[:, None]
+    return pole*np.cos(turn)+across*np.sin(turn)
+
+
 def contact(local, root, sk):
     """Clear the trunk first. Fold a pointing hand at the wrist, then take up any remaining gap with the arm."""
     from motion_edit import solve_limb
@@ -450,24 +511,34 @@ def contact(local, root, sk):
         depth = -clearance()
         if depth.max() <= .001:
             continue
+        # The wrist, arm and any remaining root lift share one margin around the original contact.
+        near = np.zeros(len(depth), bool)
+        margin = FPS//4
+        for a, b in _runs(depth > 0.):
+            near[max(0, a-margin):b+margin] = True
         # Extend the wrist towards the back of the hand, only where that lifts the fingers.
         was = local[:, wrist].copy()
-        extension = np.arctan2(was[:, 1, 0]*spec["sign"], was[:, 0, 0])
+        extension = _unwind(np.arctan2(was[:, 1, 0]*spec["sign"], was[:, 0, 0]))
         room = np.clip(np.radians(65.)-extension, 0., np.radians(65.))
-        bend = room*_lift(np.clip(depth/.12, 0., 1.))
-        local[:, wrist] = was @ _about(np.array([0., 0., spec["sign"]]), bend)
+        bend = room*np.clip(depth/.12, 0., 1.)
+        axis = np.array([0., 0., spec["sign"]])
+        local[:, wrist] = was @ _about(axis, bend)
         forward(local, root, sk, offsets, range(wrist, fingers.stop), (world, xyz))
-        worse = clearance() < -depth
-        if worse.any():
-            local[worse, wrist] = was[worse]
-            forward(local, root, sk, offsets, range(wrist, fingers.stop), (world, xyz))
+        # Ease the useful wrist correction itself, then solve for the actual remaining depth.
+        bend[clearance() < -depth] = 0.
+        bend = np.minimum(room, _smooth(bend))
+        local[:, wrist] = was
+        moving = (bend > 0.) & near
+        if moving.any():
+            local[moving, wrist] = was[moving] @ _about(axis, bend[moving])
+        forward(local, root, sk, offsets, range(wrist, fingers.stop), (world, xyz))
         delta = np.zeros_like(root)
-        delta[:, 1] = _lift(-clearance())
-        solve_limb(local, dict(posed_joints=xyz, global_rot_mats=world), sk, side+"-hand", delta)
+        delta[:, 1] = _lift(-clearance())*near
+        solve_limb(local, dict(posed_joints=xyz, global_rot_mats=world), sk, side+"-hand", delta, bend_plane=_elbow)
         forward(local, root, sk, offsets, range(spec["arm"][1], fingers.stop), (world, xyz))
         told.setdefault("hands", {})[side] = round(float(depth.max()), 4)
         # A shoulder too low for the arm to reach can still put the hand through the floor.
-        extra = _lift(-clearance())
+        extra = _lift(-clearance())*near
         if extra.max() > .001:
             root[:, 1] += extra
             xyz[:, :, 1] += extra[:, None]
