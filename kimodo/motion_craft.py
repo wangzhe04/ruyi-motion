@@ -5,6 +5,8 @@ the canonical human rig. They say where an animator should look, not what a body
 """
 import math
 
+from motion_library import npz
+
 VERSION = "ruyi.motion.craft.v1"
 TYPES = ("functional", "everyday", "burst", "locomotion", "loop", "interaction", "additive", "transition", "multi")
 WHOLE_CLIP = ("loop", "additive", "multi")
@@ -124,7 +126,7 @@ def validate(spec, *, phase=None):
     if not _numbers(weights, 1, 3, 1) or min(weights) <= 0:
         raise ValueError("craft.weights needs 1 to 3 numbers above 0 and at most 1")
     for name in [spec[key] for key in CLIPS if key in spec]+[row["source"] for row in spec.get("bases", ())]:
-        if not isinstance(name, str) or len(name) > 512 or not name.lower().endswith(".npz"):
+        if not npz(name) or len(name) > 512:
             raise ValueError("craft clips must be NPZ masters, named by a relative path")
     if phase and any(not phase[0] <= spec[key] < phase[1] for key in _FRAMES if key in spec):
         raise ValueError("Phase craft frames must lie in the phase in absolute source frames")

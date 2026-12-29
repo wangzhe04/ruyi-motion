@@ -11,10 +11,12 @@ from pathlib import PurePosixPath
 import struct
 import zipfile
 
+import motion_library
+
 SCHEMA = dict(type="object", additionalProperties=False, required=["source"], description="Go on from a frame of another job: frame 0 of this take is that moment. "
               "The body stands there, hands and feet keep what they are on, doors stay as far open, and kits, obstacles and objects are taken over unless this "
               "request names its own. Write poses from frame 1 on. Join both afterwards with motion_compose and a short blend, blendFrames 8.", properties=dict(
-    source=dict(type="string", minLength=1, maxLength=400, description="jobs/<id>/motion.npz of a finished job, or a take jobs/<id>/02/motion.npz of motion_fit."),
+    source=dict(type="string", minLength=1, maxLength=400, description="real/<id>, jobs/<id>/motion.npz or a take jobs/<id>/02/motion.npz of motion_fit."),
     frame=dict(type="integer", minimum=0, maximum=9599, description="Default its last frame.")))
 LIMBS = dict(leftHand="left-hand", rightHand="right-hand", leftFoot="left-foot", rightFoot="right-foot")
 TAKEN = "groundMetres", "characterScale"
@@ -46,14 +48,17 @@ def expand(args, home):
     spec = args.pop("continues")
     _require("base" not in args, "continues starts a new take, base edits an old one. Give one of them.")
     path = PurePosixPath(spec["source"].replace("\\", "/"))
-    _require(path.parts[:1] == ("jobs",) and len(path.parts) in (3, 4) and path.name == "motion.npz" and ".." not in path.parts,
-             "continues.source is jobs/<id>/motion.npz of a finished job, from its status files.")
-    folder = home/path.parent
-    _require((folder/"motion.npz").is_file(), f"continues.source: {path} is not there. Wait until that job is done.")
-    count = frames_of(folder/"motion.npz")
+    if motion_library.real(spec["source"]):
+        folder, count = None, motion_library.lookup(spec["source"][5:])["frames"]
+    else:
+        _require(path.parts[:1] == ("jobs",) and len(path.parts) in (3, 4) and path.name == "motion.npz" and ".." not in path.parts,
+                 "continues.source is jobs/<id>/motion.npz of a finished job, from its status files.")
+        folder = home/path.parent
+        _require((folder/"motion.npz").is_file(), f"continues.source: {path} is not there. Wait until that job is done.")
+        count = frames_of(folder/"motion.npz")
     frame = spec.get("frame", count-1)
     _require(frame < count, f"continues.frame is {frame}, that take has the frames 0 to {count-1}.")
-    saved = json.loads((folder/"request.json").read_text("utf8")) if (folder/"request.json").is_file() else {}
+    saved = json.loads((folder/"request.json").read_text("utf8")) if folder and (folder/"request.json").is_file() else {}
     plain = saved.get("args", {}) if isinstance(saved.get("args", {}).get("poses"), list) else {}
     named = saved.get("authored") or plain
     first = dict(frame=0, name="goes on", pose=dict(source=str(path), frame=frame, place=True))

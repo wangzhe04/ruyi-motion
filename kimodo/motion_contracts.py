@@ -20,6 +20,8 @@ OPENED = dict(description=1200, parameters=6000)    # characters that tool_open 
 PLAN_FIRST = "Plan the last useful stance first, leave the working hand free, and check poses with motion_plan before solving."
 
 DESCRIPTIONS = {
+    "motion_find":
+        "Find recordings and motion_guide examples by action. Use real/<id> as an NPZ source. ≈ marks partial matches. Recorded fingers do not move. Read-only.",
     "motion_keyframe":
         "Key poses for props and steps. "
         f"{PLAN_FIRST} Metres, degrees, 30 fps, Y up. Start at the origin "

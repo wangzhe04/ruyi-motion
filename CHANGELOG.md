@@ -1,3 +1,7 @@
+# 下一版
+
+- `motion_find` 可用中英文查找真人动作和指南示例。安装动作包后，可用 `real/<id>` 引用动作，编辑和导出会保留署名。
+
 # 如意动作引擎 2.4 · 未发布
 
 - 规则 6 下，`motion_compose`、`motion_analyze`、`scene` 和 `space` 里的人手坐标都指掌心（距手腕约 8.7 厘米），复用旧手腕坐标前请用 `motion_analyze` 读取同帧的 `targets[].position`，改填掌心坐标。
@@ -20,6 +24,10 @@
 - 椅面高于 0.8 米的车也查先迈哪条腿。身材缩放后，人看的是自己的手，不再看高。脚跟着车走不算滑脚。
 - 在成片上改手的位置，够不到时骨盆会跟着去，再解一次。只有手到了位、别处没变差才留下，回答里会写明。自己写了骨盆或躯干的不动。
 - 复用同一段影片的镜头时，两份读数记录的 `read.start` 要一致。重读同一个人可写 `samePersonAs`。后续的 `whole` 按第一个人的身高算。距离只统计两人都有读数或标注的帧。距离不可信时，查看 `follow.json` 的 `look`。
+
+# Next version
+
+- `motion_find` searches recordings and guide examples in Chinese and English. With the pack installed, use `real/<id>` as a motion source. Edits and exports retain credits.
 
 # Ruyi Motion Engine 2.4 · Unreleased
 

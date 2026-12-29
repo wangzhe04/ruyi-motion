@@ -16,6 +16,7 @@ from motion_edit import _swing, _unit, edited_indices, pronate, roll, wound
 import motion_alive
 import motion_flight
 import motion_hits
+from motion_library import real
 import motion_on_clip
 import motion_readback
 import motion_rules
@@ -3979,7 +3980,7 @@ def contact_labels(args, values, sk, contacts):
 
 def kept_labels(labels, xyz, clip, *, feet=None):
     """Keep base support in unchanged frames. For by edits check each foot contact independently."""
-    if clip["sourceFps"] != FPS or not clip["source"].endswith(".npz"):
+    if clip["sourceFps"] != FPS or not (clip["source"].endswith(".npz") or real(clip["source"])):
         return labels
     data = arrays(source(clip["source"], {".npz"}))
     old, joints = data.get("foot_contacts"), data.get("posed_joints")

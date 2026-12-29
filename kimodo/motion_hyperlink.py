@@ -246,9 +246,14 @@ def sources(args):
     names.extend(args[key]["source"] for key in ("replaceRange", "edit") if key in args)
     for group in ("clips", "pins", "actions"):
         names.extend(item["source"] for item in args.get(group, []))
-    if "poses" in args:
+    if "poses" in args or "base" in args:
         from motion_keys import sources as pose_sources
         names.extend(pose_sources(args))
+    if isinstance(args.get("request"), dict) and "poses" in args["request"]:
+        # Inline motion_fit requests predate recording credits. Keep the old receipt for studio files.
+        from motion_keys import sources as pose_sources
+        from motion_library import real
+        names.extend(name for name in pose_sources(args["request"]) if real(name))
     if "performers" in args:
         from motion_cast import sources as cast_sources
         names.extend(cast_sources(args))

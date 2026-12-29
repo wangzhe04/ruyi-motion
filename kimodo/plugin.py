@@ -21,6 +21,7 @@ import motion_credits
 import motion_film
 import motion_findings
 import motion_hyperlink as rlink
+import motion_library
 import motion_listing
 from motion_quality import LIMITS, quality_policy, requirements
 import motion_rules
@@ -96,13 +97,20 @@ READERS = {
 
 
 def source(name, extensions, limit=64):
-    if (not isinstance(name, str) or not name.startswith(("inbox/", "jobs/", "motions/"))
+    real = motion_library.real(name)
+    if (not isinstance(name, str) or not (real or name.startswith(("inbox/", "jobs/", "motions/")))
             or "\\" in name or ":" in name or ".." in name.split("/")):
         raise ValueError(f"{name!r} is not a path inside the studio. Copy the file into the folder inbox of the studio (root in kimodo_info) "
                          "and call it inbox/<file>. Results are jobs/<job id>/motion.npz.")
     root = HOME.resolve()
     if name in rlink.snapshots:
         path = rlink.snapshots[name]
+    elif real:
+        if __name__ == "__main__":
+            # Admission needs skeletons only. Workers choose their own package before taking snapshots.
+            from engine import light_package
+            light_package()
+        path = motion_library.path(root, name[5:])
     else:
         path = (root / name).resolve()
         if not path.exists() and path.is_relative_to(root):
@@ -118,7 +126,8 @@ def source(name, extensions, limit=64):
                     "Wait for it with kimodo_status, then ask again." if state.get("state", "queued") in ("queued", "running")
                     else "Its kimodo_status names the files that it left."))
             raise FileNotFoundError(f"{name} does not exist. Results are jobs/<job id>/motion.npz, reviews motions/<review id>/.")
-    if not path.is_relative_to(root) or path.relative_to(root).parts[0] not in ("inbox", "jobs", "motions"):
+    cached = real and path.parent == root/"cache"/"real"
+    if not path.is_relative_to(root) or not cached and path.relative_to(root).parts[0] not in ("inbox", "jobs", "motions"):
         raise ValueError(f"{name} leads out of the studio. Copy the file itself into inbox.")
     kind, takes = path.suffix.lower(), f"This input takes {', '.join(sorted(extensions))}."
     if path.is_dir():
@@ -169,7 +178,8 @@ REPAIR = dict(BOOL, description="Guarded root spike correction and floor lift wi
               "enable foot locking or horizontal seam repair. Inspect accepted, skipped and rejected stages.")
 FOOT_LOCK = dict(BOOL, default=False, description="Explicit human ankle and toe stance IK. Leave off for "
                  "intentional sliding, skating or uncertain contacts.")
-FILE = string("Relative path from kimodo_info, e.g. inbox/a.npz or jobs/<id>/01/motion.npz")
+FILE = string("Studio path, e.g. inbox/a.npz or jobs/<id>/motion.npz, or real/<id>.")
+STUDIO_FILE = string("Path relative to the studio in kimodo_info.")
 ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
 WAIT = number(0, 50)
 TYPES = ("root2d", "fullbody", "left-hand", "right-hand", "left-foot", "right-foot", "end-effector")
@@ -214,7 +224,7 @@ tool("kimodo_generate", "Describe one person's motion in English, one sentence p
          "weights": array(number(0, 30, "number"), 2),
          "constraints": array(dict(type="object", description="Kimodo constraints.json item. "
                                    "root2d uses frame_indices and smooth_root_2d [[x,z],...]."), 128),
-         "constraintFile": FILE,
+         "constraintFile": STUDIO_FILE,
          "pins": array(dict(type="object", properties={
              "source": FILE, "type": enum(*TYPES[1:-1]), "frames": array(number(0, 9599), 9600),
              "targetFrames": array(number(0, 9599), 9600)}, required=["source", "type", "frames"],
@@ -437,7 +447,7 @@ if (BASE / "motion_time_map.py").is_file():
                                                        "properties": {"sourceFps": {"const": 30}}}}}}}
 if rlink.ASSETS:
     import motion_asset
-    motion_asset.register(tool, FILE, number, string, enum, BOOL)
+    motion_asset.register(tool, STUDIO_FILE, number, string, enum, BOOL)
 if "motion_keyframe" in rlink.SUBMIT:
     import motion_continue
     import motion_keys
@@ -473,6 +483,10 @@ if rlink.planner():
          "BVH, glTF or UE inputs ['assets']; for review, HyperLink and project handoff ['delivery']. "
          "topics: short craft knowledge, what to key, starting values, how to check, what to "
          "accept. motion_plan names the topics worth reading.", motion_plan.GUIDE_SCHEMA)
+tool("motion_find", "Find recordings and motion_guide recipes or examples by action. Use real/<id> as an NPZ source. "
+     "≈ marks partial matches. Recorded fingers do not move. Read-only, no job.", {
+         "want": dict(array(dict(string("One action."), pattern=r"\S"), 4), description="1–4 Chinese or English sentences, one action each."),
+         "count": dict(number(1, 5), default=3, description="Clips per sentence.")}, ["want"])
 tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "
      "target and recent imported assets. Optionally supply asset to recheck a delivered asset's current bytes. "
      "No editor launched.", {"project": PROJECT, "asset": {"type": "string", "pattern": "^Ruyi(?:Set)?_[0-9a-f]{32}$"}})
@@ -485,7 +499,7 @@ tool("motion_editor_import", "WRITE to a locally authorized Blender/Godot/UE pro
      "request key to verify an existing import without creating a second asset.", {
          "project": PROJECT, "expectedRevision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
          "verifyOnlyId": dict(ID, description="Original motion_editor_import job id, requires editorVerifyOnly capability."),
-         "source": FILE}, ["source", "expectedSources", "project", "expectedRevision"])
+         "source": STUDIO_FILE}, ["source", "expectedSources", "project", "expectedRevision"])
 tool("motion_editor_playback", "WRITE a new action set into a locally granted Godot project. Supply 2–24 "
      "imported animations in playback order and bind each editor.json to its SHA-256 using expectedSources. "
      "First call motion_editor_inspect for revision. Poll kimodo_status.", {
@@ -696,6 +710,8 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
             raise ValueError(explain(exc)+motion_cast.longer(exc)) from None
         schema = motion_cast.FULL
     args = typed_arguments(args, schema)
+    if name == "motion_find":
+        return motion_library.find(**args)
     if name == "motion_guide":
         if "fields" in args and "contract" not in args:
             raise ValueError('Give the tool name with fields. 请同时写出工具名。'
@@ -912,6 +928,10 @@ def stopped(job, ready=()):
 
 def patched_master(origin, expected):
     """The recorded clip of this studio that a part is made again of, checked against its digest."""
+    if origin in expected and motion_library.real(origin):
+        if rlink.sha256(source(origin, {".npz"})) != expected[origin]:
+            raise ValueError("Source version changed. Refresh the artifact before editing.")
+        return dict(joints=77, fps=30, frames=motion_library.lookup(origin[5:])["frames"])
     if origin not in expected or not re.fullmatch(r"jobs/[a-f0-9]{32}/(?:[0-9]{2}/)?motion\.npz", origin):
         raise ValueError("A hash-bound Motion Engine master is required")
     source(origin, {".npz"})
@@ -1165,7 +1185,7 @@ READY = None                                  # The worker that waits for the ne
 
 def solves_next(params):
     """Who plans or looks at a motion solves one next."""
-    return isinstance(params, dict) and str(params.get("name", "")).startswith(("motion_", "kimodo_review"))
+    return isinstance(params, dict) and params.get("name") != "motion_find" and str(params.get("name", "")).startswith(("motion_", "kimodo_review"))
 
 
 def cpu_environment():

@@ -220,9 +220,9 @@ class Short:
         return dict(row, inputSchema=dict(type="object", properties=props, required=list(schema.get("required", ()))), description=" ".join([row["description"].rstrip(), *self.more(name)]))
 
     def more(self, name):
-        if between(self.tools[name]["inputSchema"]):
-            return [f"Field rules in {ASK}. 参数搭配见 {ASK}。"]
-        return [f"Fields in full: {ASK}."] if any(map(nested, self.listed[name]["inputSchema"]["properties"].values())) else []
+        if between(self.tools[name]["inputSchema"]) or any(map(nested, self.listed[name]["inputSchema"]["properties"].values())):
+            return [f"See {ASK}."]
+        return []
 
     def see(self, name, *fields):
         """Where to read on, for the end of a refusal."""

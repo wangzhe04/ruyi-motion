@@ -14,6 +14,7 @@ import motion_face
 import motion_hits
 import motion_continue
 import motion_kit
+from motion_library import npz
 import motion_pins
 import motion_readback
 import motion_rules
@@ -534,7 +535,7 @@ def validate(args, frames=None):
                      f"{where}.pose.frame, bodyPart and place belong to source, not to a preset.")
             _require("source" in pose or "degrees" not in pose, f"{where}.pose.degrees belongs to source. Degrees beside a preset are added to it.")
             _require(not pose.get("place") or pose.get("bodyPart", "fullbody") == "fullbody", f"{where}.pose.place needs the whole body. Leave bodyPart out.")
-            _require("source" not in pose or pose["source"].lower().endswith(".npz"),
+            _require("source" not in pose or npz(pose["source"]),
                      f"{where}.pose.source must be a Kimodo NPZ.")
         _require("lookAt" not in head or len(head) == 1, f"{where}.head takes lookAt or angles, not both.")
         _require(not isinstance(head.get("lookAt"), str) or head["lookAt"] in names, f"{where}.head.lookAt is {head.get('lookAt')!r}. Write [x,y,z] or an object name ({', '.join(names) or 'none'}).")

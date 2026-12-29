@@ -8,6 +8,10 @@ Keep the existing `ruyi.hyperlink.v1` receipt and request key format. New capabi
 
 Use [the guide to existing animation](ASSETS_EN.md) for the list of takes, the parameters and the delivery steps. A 30 fps master from `motion_asset_import` goes straight into the editing and review steps below.
 
+Use `motion_find {"want":["bend down and pick up a cup from the floor"],"count":3}` to find recordings and guide entries. Give one to four sentences in Chinese or English, one action each. Each sentence returns up to three clips by default (choose one to five) and up to two `motion_guide` calls. ≈ marks a partial match. The search creates no job.
+
+Put the pack at `library/real-motions.zip` in the engine folder. Without it you can still search the guide. Use a returned `real/<id>` wherever you would supply a motion NPZ, such as `base.source` in `motion_keyframe`. Recordings use SOMA 77 at 30 fps. The fingers stay still. Edits and exports retain credits and a list of changes.
+
 ## Candidates, review, and seams
 
 - Passing `"samples":4, "review":true, "reviewCandidate":3` to `kimodo_generate` reviews the 3rd sample after generation. If the index is omitted, the 1st sample is still reviewed. Use `kimodo_review` to read other candidates, time ranges, and frame rates separately. Preferably bind the source file to `expectedSources`.

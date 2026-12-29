@@ -5,6 +5,7 @@ import ast
 # License texts and the map of which file uses which; every engine bundle ships all three.
 LICENSES = ("LICENSE", "LICENSE-APACHE", "LICENSING.md")
 RUNTIME = (
+    "motion_library.py",
     "ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_quality.py", "motion_feet.py", "motion_repose.py",
     "motion_edit.py", "motion_hyperlink.py", "motion_scene.py", "motion_prompt_batch.py",
     "motion_audition.py", "motion_biomechanics.py", "motion_space.py", "motion_carried_box.py",
@@ -48,6 +49,11 @@ RUNTIME = (
         "timing", "music", "speech", "contact", "joints", "natural", "style", "character", "everyday", "props", "burst", "vehicle", "kits", "multi", "together",
         "acceptance", "review", "video", "video-people", "engine", "assets", "delivery")),
 )
+
+
+PACK = "library/real-motions.zip"
+if (Path(__file__).parent/PACK).is_file():
+    RUNTIME += (PACK,)
 
 
 # cmd cannot work in a folder of the kind \\server\share, and the engine cannot run from there.

@@ -77,10 +77,14 @@ class Distribution(unittest.TestCase):
         for name in ("MOTION_2.md", "MOTION_2_EN.md", "public/Prepare.cmd"):
             self.assertIn("Motion Engine "+version().rsplit(".", 1)[0], (HERE/name).read_text("utf8")[:900], name)
         self.assertEqual(len(RUNTIME), len(set(s.lower() for s in RUNTIME)))
+        self.assertIn("motion_library.py", RUNTIME)
+        self.assertEqual("library/real-motions.zip" in RUNTIME, (HERE/"library/real-motions.zip").is_file())
         names = {p.stem: p.name for p in HERE.glob("*.py")}
         for entry in RUNTIME:
             file = HERE / entry
             self.assertTrue(file.is_file() and not file.is_symlink(), entry)
+            if entry == "library/real-motions.zip":
+                continue
             if entry.startswith("guide/"):
                 self.assertRegex(entry, r"^guide/((actions|examples)/)?[a-z0-9-]+\.json$")
                 json.loads(file.read_text("utf8"))

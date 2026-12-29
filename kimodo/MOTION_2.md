@@ -8,6 +8,10 @@
 
 使用 [现成动画导入](ASSETS.md) 获取素材清单、动作参数和交付说明。由 `motion_asset_import` 得到的 30 fps 主件可直接用于下文的剪辑与审片。
 
+用 `motion_find {"want":["弯腰从地上捡起杯子"],"count":3}` 查真人动作片段和指南示例。一次写一到四句中文或英文，每句一个动作。每句默认列出最多三段，可改为一到五段，另列最多两条 `motion_guide` 用法。≈ 表示只部分相符。查询不建任务。
+
+把动作包放在引擎目录下的 `library/real-motions.zip`。没有动作包时仍可查指南。把返回的 `real/<id>` 填在动作 NPZ 的位置，例如 `motion_keyframe` 的 `base.source`。动作使用 SOMA 77 骨架，每秒 30 帧，手指不动。编辑和导出会保留署名和改动说明。
+
 ## 候选、审片与接缝
 
 - `kimodo_generate` 传 `"samples":4, "review":true, "reviewCandidate":3` 可在生成后审第 3 份。省略索引仍审第 1 份。用 `kimodo_review` 单独读取其他候选、时段和帧率，源文件最好绑定 `expectedSources`。

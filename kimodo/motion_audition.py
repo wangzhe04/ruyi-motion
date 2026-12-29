@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from motion_hyperlink import audition_support
+from motion_library import npz
 from motion_quality import ANALYSIS_MAX_FRAMES
 from motion_rules import AUDITION
 
@@ -99,13 +100,11 @@ def _number(value, rule):
 def validate(args):
     """Also validate when called directly in a worker, before evaluating any candidate."""
     motions = args["motions"]
-    if (not isinstance(motions, list) or not 1 <= len(motions) <= 12 or any(
-            not isinstance(p, str) or not p.lower().endswith(".npz") for p in motions)
-            or len(set(motions)) != len(motions)):
+    if not isinstance(motions, list) or not 1 <= len(motions) <= 12 or not all(map(npz, motions)) or len(set(motions)) != len(motions):
         raise ValueError("Audition needs 1–12 distinct NPZ sources")
     if "reference" in args:
         name = args["reference"]
-        if not isinstance(name, str) or not name.lower().endswith(".npz") or name in motions:
+        if not npz(name) or name in motions:
             raise ValueError("Reference must be a separate NPZ outside the candidate list")
     if "intent" in args:
         if (not _INTENT_RULES or args["intent"] not in motion_intent.ACTIVITIES
