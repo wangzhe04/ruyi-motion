@@ -5,6 +5,7 @@ from functools import lru_cache
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -90,7 +91,11 @@ def _file():
         return None
     # The directory at the end holds a checksum of every entry. The date alone misses a pack that was copied over with the old one.
     with PACK.open("rb") as stream:
-        stream.seek(max(0, stat.st_size-2**19))
+        stream.seek(max(0, stat.st_size-2**16-22))
+        end = stream.read()
+        at = end.rfind(b"PK\5\6")
+        start = int.from_bytes(end[at+16:at+20], "little") if 0 <= at <= len(end)-22 else 0
+        stream.seek(start if start < stat.st_size else 0)
         return PACK, stat.st_size, stat.st_mtime_ns, hashlib.sha256(stream.read()).digest()
 
 
@@ -210,20 +215,34 @@ def path(home, clip):
 
 # What a request says about nobody and nothing. Between the characters of a Chinese verb such a word goes without a trace, elsewhere it parts what is around it.
 _STOP = frozenset("a an the this that of on from to and or at it with for his her their your its someone person man woman he she they i you is are then have make let show "
-                  "character animate please one them as be by just him while who hero npc player degree degrees deg".split())
+                  "character animate please one them as be by just him while who hero npc player degree degrees deg home after before when again".split())
 _WITHIN = re.compile("[了着的]")
 _FILLED = re.compile("演一段|做一段|来一段|来个|让|角色|人物|主角|表演|一位|这人|自己|完整|动作|一下|随后|然后|之后|他|她|把|个|替|演|做")
 _HAN = re.compile(r"[\u3400-\u9fff]+")
-# Characters of actions and things that are written in another way in traditional Chinese.
-_SIMPLE = str.maketrans("開關門後轉緊運動進遠從邊幾張躺傷踢拋擲腳頭髮擊鬥槍劍書電話車樓梯繩隻雙過頂體裝東壓撐單帶貓樣輕穩試這個來兩與會說談講點貨櫃蓋掃鐵釘錘螺絲擰鈕畫牆組檢掛鉤蹌馬為無護擋閃彎騰躍滾膝攜箱擺勢醉憤興團靜觀顧",
-                        "开关门后转紧运动进远从边几张躺伤踢抛掷脚头发击斗枪剑书电话车楼梯绳只双过顶体装东压撑单带猫样轻稳试这个来两与会说谈讲点货柜盖扫铁钉锤螺丝拧钮画墙组检挂钩跄马为无护挡闪弯腾跃滚膝携箱摆势醉愤兴团静观顾")
+# Windows leaves these out when it turns traditional characters into simplified ones.
+_SIMPLE = str.maketrans("後製殭屍妳", "后制僵尸你")
 SURE = .3                                      # Share of a request, by weight, that one way of saying an action has to cover. Below it the answer is marked.
 NOTHING = .15                                  # Rank below which an action is left out.
+STANDS = .2                                    # What a recording loses that stays where it is when the request goes somewhere.
 ONE_WAY = .3                                   # What that share counts beside the words that all ways of saying an action have together.
 
 
+def _simplified(text):
+    """Traditional characters as simplified ones. The library is part of the Windows package, other systems leave the text as it is."""
+    if os.name != "nt" or text.isascii():
+        return text
+    import ctypes
+    turn = ctypes.WinDLL("kernel32").LCMapStringEx
+    turn.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_int, ctypes.c_wchar_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ssize_t]
+    # The length counts UTF-16 units. LCMAP_SIMPLIFIED_CHINESE keeps it.
+    size = len(text.encode("utf-16-le", "surrogatepass"))//2
+    room = ctypes.create_unicode_buffer(size+1)
+    return room[:size] if turn("zh-CN", 0x02000000, text, size, room, size, None, None, 0) == size else text
+
+
+@lru_cache(8192)
 def _plain(text):
-    return unicodedata.normalize("NFKC", text).casefold().translate(_SIMPLE)
+    return _simplified(unicodedata.normalize("NFKC", text).casefold()).translate(_SIMPLE)
 
 
 def _stem(word):
@@ -291,21 +310,34 @@ class _Search:
         return sorted(((9., 1., key) if key == exact else (rank, covered, key) for rank, covered, key in rows), key=lambda row: -row[0])
 
 
+_LEFT = re.compile(r"左转|左拐|[向往朝]左[^右，。,]{0,4}转|\bturn\w*\b[^,.;]{0,24}\bleft\b|\bleft\b[^,.;]{0,12}\bturn")
+_RIGHT = re.compile(r"右转|右拐|[向往朝]右[^左，。,]{0,4}转|\bturn\w*\b[^,.;]{0,24}\bright\b|\bright\b[^,.;]{0,12}\bturn")
+_TRAVELS = re.compile(r"走|跑|\b(?:walk|run|jog|sprint|stroll|march|limp|stagger)")
+_LOW = re.compile(r"[坐躺趴跪蹲]着|\b(?:sitting|seated|lying|kneeling|crouching|squatting)\b(?! down)")
+_STAYS = re.compile(r"原地|in place|on the spot|standing still|站着不动")
+
 
 def _against(text, facts):
-    """How many things that a request says about turn, side and way are different in a recording, and a little for a turn that is not quite as asked."""
+    """How many things that a request says about turn, side, way and posture are different in a recording, and a little for a turn that is not quite as asked."""
     turn, ahead, wrong = facts.get("turnDegrees"), facts.get("aheadMetres"), 0.
     if type(turn) in (int, float):
-        asked = re.search(r"(\d{2,3}) ?(?:度|°|deg)", text)
+        asked = re.search(r"(\d{2,3})[ -]?(?:度|°|deg)", text)
         off = abs(abs(turn)-int(asked[1])) if asked else 0
         wrong += (off > 15)+min(off, 360)/1000
-        for side, words in ((1, "左转|向左转|往左转|左拐|turn(?:s|ing)?(?: to the)? left"), (-1, "右转|向右转|往右转|右拐|turn(?:s|ing)?(?: to the)? right")):
-            wrong += bool(re.search(words, text)) and turn*side < 20
+        for side, words in ((1, _LEFT), (-1, _RIGHT)):
+            wrong += bool(words.search(text)) and turn*side < 20
     if "inPlace" in facts:
-        wrong += not facts["inPlace"] and bool(re.search("原地|in place|on the spot", text))
+        wrong += not facts["inPlace"] and bool(_STAYS.search(text))
+    if facts.get("startsStanding") and facts.get("endsStanding"):
+        wrong += bool(_LOW.search(text))
     if type(ahead) in (int, float) and abs(ahead) > .5:
         wrong += bool(re.search("往前|向前|forward", text) if ahead < 0 else re.search("后退|倒退|倒着走|倒着跑|往后走|向后走|backward", text))
     return wrong
+
+
+def _stands(text, facts):
+    """Whether a request says that somebody goes somewhere and the recording stays where it is."""
+    return bool(facts.get("inPlace")) and bool(_TRAVELS.search(text)) and not _STAYS.search(text)
 
 
 @lru_cache(1)
@@ -360,7 +392,8 @@ def _line(row, name, english, weak):
         fact, gap = " ".join(fact.split()), ", " if english else " · "
         while len(fact) > (100 if english else 56) and gap in fact:
             fact = fact.rpartition(gap)[0]
-        parts.append(_short(fact, 100))
+        if len(fact) <= 100:
+            parts.append(fact)
     return " · ".join(parts)+(" · ≈" if weak else "")
 
 
@@ -384,7 +417,8 @@ def find(want, count=3):
                 said_here = sum(value for term, value in weight.items() if term in _terms(" ".join(names)))
                 choice.append((_against(text, clips[ident].get("facts", {})), -said_here, i, ident))
             choice.sort()
-            options.append((-rank+.6*int(choice[0][0]), order, covered < SURE or choice[0][0] >= 1, [ident for *_, ident in choice], own))
+            stands = _stands(text, clips[choice[0][-1]].get("facts", {}))
+            options.append((-rank+.6*int(choice[0][0])+STANDS*stands, order, covered < SURE or choice[0][0] >= 1 or stands, [ident for *_, ident in choice], own))
         lines, more = [], []
         for _, _, weak, idents, own in sorted(options, key=lambda row: row[:2])[:count]:
             row = clips[idents[0]]

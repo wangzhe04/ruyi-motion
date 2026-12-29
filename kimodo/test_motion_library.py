@@ -246,7 +246,7 @@ class Library(unittest.TestCase):
         row, = plugin.call("motion_find", dict(want=["挥动网球拍把球打到对面场地"], count=3))["results"]
         self.assertTrue(all(line.endswith("≈") for line in row["clips"]), row)
         # Full-width letters and traditional characters say the same.
-        for sentence, key in (("ＴＡＫＥ　Ａ　ＳＥＡＴ", "sit"), ("撿起來", "pick"), ("揮手", "wave"), ("请 wave", "wave")):
+        for sentence, key in (("ＴＡＫＥ　Ａ　ＳＥＡＴ", "sit"), ("撿起來", "pick"), ("揮揮手", "wave"), ("请 wave", "wave")):
             row, = plugin.call("motion_find", dict(want=[sentence], count=1))["results"]
             self.assertTrue(row["clips"] and row["clips"][0].startswith("real/"+key), row)
         self.assertIn("pick up from the floor", str(plugin.call("motion_find", dict(want=["请 grab something off the ground"], count=1))))
@@ -259,12 +259,35 @@ class Library(unittest.TestCase):
         rows[1]["facts"]["turnDegrees"] = -182
         rows += [dict(self.row, id=key+"-1", family=key, name=family[key]["name"], words="", facts=dict(aheadMetres=metres, inPlace=False)) for key, metres in (("back", -2.), ("walk", 2.))]
         self.pack(*rows, version=1, families=family)
-        for sentence, first, weak in (("原地转身90度", "turn-90", False), ("向右转180度", "turn-182", False), ("turn left 180 degrees", "turn-left", False), ("原地转身45度", "turn-", True),
+        for sentence, first, weak in (("原地转身90度", "turn-90", False), ("向右转180度", "turn-182", False), ("turn left 180 degrees", "turn-left", False), ("180-degree left turn in place", "turn-left", None), ("turn around on the spot 90-degree", "turn-90", None), ("向左轉180度", "turn-left", None), ("原地转身45度", "turn-", True),
                                       ("walk forward", "walk-1", False), ("往前走", "walk-1", False), ("walk backwards", "back-1", False)):
             with self.subTest(sentence=sentence):
                 line = plugin.call("motion_find", dict(want=[sentence], count=1))["results"][0]["clips"][0]
                 self.assertTrue(line.startswith("real/"+first), line)
-                self.assertEqual(line.endswith("≈"), weak, line)
+                if weak is not None:
+                    self.assertEqual(line.endswith("≈"), weak, line)
+
+    def test_a_request_that_goes_somewhere_or_sits_is_not_sure_of_one_that_stands(self):
+        family = dict(talk=dict(name="站着打电话", nameEn="stand and talk on the phone", say=["打手机", "phone"]), stroll=dict(name="边走边打电话", nameEn="walk and talk on the phone", say=["走着打手机"]),
+                      lean=dict(name="身体前倾", nameEn="lean forward", say=[]))
+        rows = [dict(self.row, id=key+"-1", family=key, name=family[key]["name"], words="", facts=facts) for key, facts in
+                (("talk", dict(inPlace=True)), ("stroll", dict(inPlace=False, aheadMetres=3.)), ("lean", dict(startsStanding=True, endsStanding=True)))]
+        self.pack(*rows, version=1, families=family)
+        for sentence, first, weak in (("路人走着打手机", "stroll", None), ("walk and phone", "stroll", None), ("打手机", "talk", False), ("坐着身体前倾", "lean", True), ("身体前倾", "lean", False)):
+            with self.subTest(sentence=sentence):
+                lines = plugin.call("motion_find", dict(want=[sentence]))["results"][0]["clips"]
+                self.assertTrue(lines[0].startswith("real/"+first), lines)
+                self.assertTrue(first == "talk" or all(line.endswith("≈") for line in lines if "talk-1" in line), lines)
+                if weak is not None:
+                    self.assertEqual(lines[0].endswith("≈"), weak, lines)
+
+    def test_traditional_characters_have_the_words_of_the_simplified_ones(self):
+        for one, two in (("揮手", "挥手"), ("撿起來", "捡起来"), ("讓殭屍朝玩家走來", "让僵尸朝玩家走来"), ("向後轉", "向后转"), ("爬樓梯", "爬楼梯"), ("𠀋開門", "𠀋开门")):
+            self.assertEqual(library._terms(one), library._terms(two))
+
+    def test_a_fact_is_whole_or_left_out(self):
+        line = library._line(dict(self.row, facts=dict(textEn="x"*98+" 123.4 m")), "walk", True, False)
+        self.assertNotIn("1", line.split(" s", 1)[1])
 
     def test_a_recording_with_the_names_of_its_action_competes_with_them(self):
         family = dict(stand=dict(name="叉腰站着", nameEn="stand with hands on hips", say=["hands on hips"]))
@@ -295,6 +318,18 @@ class Library(unittest.TestCase):
         self.assertEqual(library.PACK.stat().st_size, len(raw))
         os.utime(library.PACK, ns=(stat.st_atime_ns, stat.st_mtime_ns))
         self.assertIn("B. Walker", str(motion_credits.of(self.home, NAME)))
+
+    def test_a_change_far_from_the_end_of_the_directory(self):
+        seen = []
+        for name in ("AAA", "BBB"):
+            self.pack(dict(self.row, name=name))
+            with zipfile.ZipFile(library.PACK, "a") as archive:
+                for i in range(3700):
+                    archive.writestr(zipfile.ZipInfo(f"more/{i:05}{'x'*150}"), b"")
+            os.utime(library.PACK, ns=(10**18, 10**18))
+            seen.append((library.PACK.stat().st_size, library.index()[self.row["id"]]["name"]))
+        self.assertEqual(seen[0][0], seen[1][0])
+        self.assertEqual([name for _, name in seen], ["AAA", "BBB"])
 
     def test_the_guide_gives_the_exact_entry_first(self):
         for sentence, key in (("get in the car", "enter-driver-seat-car"), ("get into bed", "lie-down-on-bed"), ("read-bad-news", "read-bad-news")):
