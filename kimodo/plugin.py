@@ -105,6 +105,8 @@ def source(name, extensions, limit=64):
     root = HOME.resolve()
     if name in rlink.snapshots:
         path = rlink.snapshots[name]
+    elif real and ".npz" not in extensions:
+        raise ValueError(f"{name} is a motion NPZ. This input takes {', '.join(sorted(extensions))}.")
     elif real:
         if __name__ == "__main__":
             # Admission needs skeletons only. Workers choose their own package before taking snapshots.

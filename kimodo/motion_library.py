@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import tempfile
 import time
+import unicodedata
 import zipfile
 import zlib
 
@@ -41,20 +42,22 @@ DAMAGED = (OSError, LookupError, TypeError, ValueError, RuntimeError, EOFError, 
 
 
 @lru_cache(1)
-def _index(file, size, modified):
+def _index(file, *_):
     from motion_credits import clean
     try:
-        if size > 64*MIB:
+        if file.stat().st_size > 64*MIB:
             raise ValueError("Pack too large")
         with zipfile.ZipFile(file) as pack:
-            names = pack.namelist()
-            if len(names) > 4096 or len(set(names)) != len(names):
+            names = set(pack.namelist())
+            if len(names) > 4096 or len(names) != len(pack.namelist()):
                 raise ValueError("Invalid directory")
             book = json.loads(_read(pack, "index.json", 2*MIB))
         if (book["schema"] not in ("ruyi.real.v0", "ruyi.real.v1") or book["fps"] != 30 or book["skeleton"] != "somaskel77"
                 or not isinstance(book["clips"], list) or len(book["clips"]) > 4095):
             raise ValueError("Unknown format")
         clips, sources = {}, {}
+        if len(book["sources"]) > 64 or len(json.dumps(book["changes"])) > 4000:
+            raise ValueError("Credits too long")
         for key, row in book["sources"].items():
             credit = dict(title=row["title"], author=row["by"], license=row["licence"], url=row["url"], changes=book["changes"])
             if None in credit.values():
@@ -63,14 +66,17 @@ def _index(file, size, modified):
         for row in book["clips"]:
             key, frames = row["id"], row["frames"]
             if (len(key) > 64 or not ID.fullmatch(key) or key in clips or type(frames) is not int or not 1 <= frames <= 3600
-                    or not isinstance(row["name"], str) or not 1 <= len(row["name"]) <= 256
+                    or "clips/"+key+".rmc" not in names or not isinstance(row.get("family", key), str) or not ID.fullmatch(row.get("family", key))
+                    or not isinstance(row["name"], str) or not row["name"].strip() or len(row["name"]) > 256
                     or any(not isinstance(row.get(name, ""), str) or len(row.get(name, "")) > 512 for name in ("words", "nameEn"))
                     or not isinstance(row.get("group", ""), str) or not isinstance(row.get("facts", {}), dict)):
                 raise ValueError("Invalid clip")
             clips[key] = dict(row, credit=sources[row["source"]])
         said = book.get("families", {})
-        if any(not isinstance(text, str) or not 1 <= len(text) <= 256 for row in said.values() for text in (row["name"], row["nameEn"], *row["say"])):
-            raise ValueError("Invalid family")
+        for key, row in said.items():
+            if not ID.fullmatch(key) or not isinstance(row["say"], list) or len(row["say"]) > 64 or not all(
+                    isinstance(text, str) and text.strip() and len(text) <= 256 for text in (row["name"], row["nameEn"], *row["say"])):
+                raise ValueError("Invalid family")
         return clips, said
     except (AttributeError, *DAMAGED) as exc:
         raise ValueError("The motion library index is damaged or unsupported.") from exc
@@ -82,7 +88,10 @@ def _file():
         stat = PACK.stat()
     except FileNotFoundError:
         return None
-    return PACK, stat.st_size, stat.st_mtime_ns
+    # The directory at the end holds a checksum of every entry. The date alone misses a pack that was copied over with the old one.
+    with PACK.open("rb") as stream:
+        stream.seek(max(0, stat.st_size-2**19))
+        return PACK, stat.st_size, stat.st_mtime_ns, hashlib.sha256(stream.read()).digest()
 
 
 def index():
@@ -199,12 +208,22 @@ def path(home, clip):
     return target
 
 
-# Words of a request that say nothing about the action. In Chinese they are taken out before the characters are paired.
-_STOP = frozenset("a an the this that of in on from to and or at it with into for his her their your its someone person man woman he she they i you is are then have make let show "
-                  "character animate please one them as be by off out just him while who".split())
-_FILLED = re.compile("演一段|做一段|让|角色|人物|表演|一位|这人|自己|完整|动作|一下|随后|然后|之后|他的|他|她|的|了|着|把|个|替|演|做")
+# What a request says about nobody and nothing. Between the characters of a Chinese verb such a word goes without a trace, elsewhere it parts what is around it.
+_STOP = frozenset("a an the this that of on from to and or at it with for his her their your its someone person man woman he she they i you is are then have make let show "
+                  "character animate please one them as be by just him while who hero npc player degree degrees deg".split())
+_WITHIN = re.compile("[了着的]")
+_FILLED = re.compile("演一段|做一段|来一段|来个|让|角色|人物|主角|表演|一位|这人|自己|完整|动作|一下|随后|然后|之后|他|她|把|个|替|演|做")
 _HAN = re.compile(r"[\u3400-\u9fff]+")
-SURE, NOTHING = .3, .15                        # Share of a request, by weight, that a match has to cover: below the first it is marked, below the second it is left out.
+# Characters of actions and things that are written in another way in traditional Chinese.
+_SIMPLE = str.maketrans("開關門後轉緊運動進遠從邊幾張躺傷踢拋擲腳頭髮擊鬥槍劍書電話車樓梯繩隻雙過頂體裝東壓撐單帶貓樣輕穩試這個來兩與會說談講點貨櫃蓋掃鐵釘錘螺絲擰鈕畫牆組檢掛鉤蹌馬為無護擋閃彎騰躍滾膝攜箱擺勢醉憤興團靜觀顧",
+                        "开关门后转紧运动进远从边几张躺伤踢抛掷脚头发击斗枪剑书电话车楼梯绳只双过顶体装东压撑单带猫样轻稳试这个来两与会说谈讲点货柜盖扫铁钉锤螺丝拧钮画墙组检挂钩跄马为无护挡闪弯腾跃滚膝携箱摆势醉愤兴团静观顾")
+SURE = .3                                      # Share of a request, by weight, that one way of saying an action has to cover. Below it the answer is marked.
+NOTHING = .15                                  # Rank below which an action is left out.
+ONE_WAY = .3                                   # What that share counts beside the words that all ways of saying an action have together.
+
+
+def _plain(text):
+    return unicodedata.normalize("NFKC", text).casefold().translate(_SIMPLE)
 
 
 def _stem(word):
@@ -218,42 +237,75 @@ def _stem(word):
 
 
 def _terms(text):
-    """How often each English word and pair of words, Chinese character and pair of characters comes."""
-    text = text.casefold()
+    """English words and pairs of words, Chinese characters and pairs of characters."""
+    text = _plain(text)
     words = [_stem(word) for word in re.findall("[a-z]+", text) if word not in _STOP]
-    found = Counter(words)
-    found.update(map(" ".join, zip(words, words[1:])))
-    for part in _HAN.findall(_FILLED.sub(" ", text)):
+    found = {*words, *map(" ".join, zip(words, words[1:]))}
+    for part in _HAN.findall(_FILLED.sub(" ", _WITHIN.sub("", text))):
         found.update(part)
         found.update(part[i:i+2] for i in range(len(part)-1))
     return found
 
 
 class _Search:
-    """Texts by key, ranked by the words they share with a request. A rare word counts more, a repeated one a little more, a name three times (BM25)."""
+    """Keys by the ways of saying them. Rare words count more. A key is as good as the way that covers most of the request, and a little better for all the others (BM25)."""
 
     def __init__(self, texts):
+        self.ways = {key: [_terms(text) for text in dict.fromkeys(ways)] for key, ways in texts.items()}
         self.counts = {}
-        for key, (name, *others) in texts.items():
-            count = Counter({term: 3*n for term, n in _terms(name).items()})
-            for text in others:
-                count.update(_terms(text))
+        for key, (name, *others) in self.ways.items():
+            count = Counter({term: 3 for term in name})
+            for way in others:
+                count.update(way)
             self.counts[key] = count
         self.holds = Counter(term for count in self.counts.values() for term in count)
         self.sizes = {key: sum(count.values()) for key, count in self.counts.items()}
         self.mean = sum(self.sizes.values())/max(len(self.sizes), 1) or 1.
+        self.exact = {}
+        for key, ways in texts.items():
+            for text in ways:
+                self.exact.setdefault(_plain(text).strip(), key)
+
+    def weigh(self, terms):
+        holds, n = self.holds, len(self.counts)
+        return {term: math.log(1+(n-holds[term]+.5)/(holds[term]+.5))*(.35 if len(term) == 1 else 1.) for term in terms}
 
     def __call__(self, text):
-        """[(share of the request that is covered, key)], the best first."""
-        scores, whole = Counter(), 0.
-        for term in _terms(text):
-            holds = self.holds[term]
-            weight = math.log(1+(len(self.counts)-holds+.5)/(holds+.5))*(.35 if len(term) == 1 else 1.)
-            whole += weight
-            for key, count in self.counts.items() if holds else ():
+        """[(rank, share of the request that one way of saying it covers, key)], the best first."""
+        weight = self.weigh(_terms(text))
+        whole, scores = sum(weight.values()), Counter()
+        for term, value in weight.items():
+            for key, count in self.counts.items() if self.holds[term] else ():
                 if n := count[term]:
-                    scores[key] += weight*n*2.2/(n+1.2*(.7+.3*self.sizes[key]/self.mean))
-        return sorted(((score/whole, key) for key, score in scores.items()), key=lambda row: -row[0])
+                    scores[key] += value*n*2.2/(n+1.2*(.7+.3*self.sizes[key]/self.mean))
+        rows = []
+        # Without the English word that says most, the others are chance.
+        words = [term for term in weight if term.isascii() and " " not in term]
+        main = max(words, key=weight.get, default=None)
+        for key, score in scores.items():
+            covered = max(sum(weight[term] for term in weight.keys() & way) for way in self.ways[key])/whole
+            if main and main not in self.counts[key]:
+                covered /= 2
+            rows.append((score/whole+ONE_WAY*covered, covered, key))
+        exact = self.exact.get(_plain(text).strip())
+        return sorted(((9., 1., key) if key == exact else (rank, covered, key) for rank, covered, key in rows), key=lambda row: -row[0])
+
+
+
+def _against(text, facts):
+    """How many things that a request says about turn, side and way are different in a recording, and a little for a turn that is not quite as asked."""
+    turn, ahead, wrong = facts.get("turnDegrees"), facts.get("aheadMetres"), 0.
+    if type(turn) in (int, float):
+        asked = re.search(r"(\d{2,3}) ?(?:度|°|deg)", text)
+        off = abs(abs(turn)-int(asked[1])) if asked else 0
+        wrong += (off > 15)+min(off, 360)/1000
+        for side, words in ((1, "左转|向左转|往左转|左拐|turn(?:s|ing)?(?: to the)? left"), (-1, "右转|向右转|往右转|右拐|turn(?:s|ing)?(?: to the)? right")):
+            wrong += bool(re.search(words, text)) and turn*side < 20
+    if "inPlace" in facts:
+        wrong += not facts["inPlace"] and bool(re.search("原地|in place|on the spot", text))
+    if type(ahead) in (int, float) and abs(ahead) > .5:
+        wrong += bool(re.search("往前|向前|forward", text) if ahead < 0 else re.search("后退|倒退|倒着走|倒着跑|往后走|向后走|backward", text))
+    return wrong
 
 
 @lru_cache(1)
@@ -270,23 +322,25 @@ def _guide():
     return rows, _Search({key: labels for key, (_, labels) in rows.items()})
 
 
-def _names(row):
-    return " ".join([row["name"], row.get("nameEn", "")]).rstrip()
+def _named(row, own):
+    """(Chinese name, English name) of a recording. One without a name of its own has those of its action."""
+    return row["name"], row.get("nameEn") or (own.get("nameEn", "") if row["name"] == own.get("name") else "")
 
 
 @lru_cache(1)
-def _families(file, size, modified):
-    """The clips of one action, the best first, and the search over all actions."""
-    clips, said = _index(file, size, modified)
+def _families(*file):
+    """The clips, the clips of each action with the best first, what is said about it, and the search over all actions. One reading of the pack for all of it."""
+    clips, said = _index(*file)
     rows, texts = {}, {}
     for ident, row in clips.items():
         rows.setdefault(row.get("family", ident), []).append(ident)
     for key, idents in rows.items():
         own = said.get(key, {})
-        names = dict.fromkeys(_names(clips[ident]) for ident in idents)
-        words = dict.fromkeys(clips[ident].get("words", "") for ident in idents)
-        texts[key] = [own.get("name") or next(iter(names)), *names, *words, *own.get("say", ())]
-    return rows, said, _Search(texts)
+        ways = [own.get("name") or clips[idents[0]]["name"], own.get("nameEn"), *own.get("say", ())]
+        for ident in idents:
+            ways += [*_named(clips[ident], own), clips[ident].get("words")]
+        texts[key] = [text for text in dict.fromkeys(ways) if text]
+    return clips, rows, said, _Search(texts)
 
 
 def _short(text, limit):
@@ -294,18 +348,19 @@ def _short(text, limit):
     return text if len(text) <= limit else text[:limit-1]+"…"
 
 
-def _line(row, name, others, english, weak):
-    facts, source = row.get("facts", {}), row["credit"]
+def _line(row, name, english, weak):
+    facts = row.get("facts", {})
     seconds = facts.get("seconds")
     if type(seconds) not in (float, int) or not 0 < seconds <= 120:
         seconds = row["frames"]/30
-    fact = english and facts.get("textEn") or facts.get("text")
-    parts = [f"real/{row['id']} {_short(name, 40 if english else 24)}", f"{seconds:.1f} "+("s" if english else "秒")]
+    parts = [f"real/{row['id']} {_short(name, 48 if english else 24)}", f"{seconds:.1f} "+("s" if english else "秒")]
+    fact = facts.get("textEn" if english else "text")
     if isinstance(fact, str) and fact.strip():
-        parts.append(_short(fact, 100 if english else 42))
-    parts.append(_short(source["title"], 23)+" "+_short(source["license"], 18))
-    if others:
-        parts.append(("also " if english else "另有 ")+" ".join(others))
+        # Whole statements only. Half a number is a wrong number.
+        fact, gap = " ".join(fact.split()), ", " if english else " · "
+        while len(fact) > (100 if english else 56) and gap in fact:
+            fact = fact.rpartition(gap)[0]
+        parts.append(_short(fact, 100))
     return " · ".join(parts)+(" · ≈" if weak else "")
 
 
@@ -313,33 +368,47 @@ def find(want, count=3):
     """Return the guide selectors and source names in question order, without opening a recording."""
     from motion_hyperlink import planner
     file = _file()
-    rows, said, search = _families(*file) if file else ({}, {}, None)
-    clips = index()
+    clips, rows, said, search = _families(*file) if file else ({}, {}, {}, None)
     guide, ask = _guide() if planner() else ({}, None)
-    result = []
+    result, credits = [], {}
     for sentence in want:
-        text, english = sentence.strip(), not _HAN.search(sentence)
-        asked = _terms(text).keys()
-        lines = []
-        for share, key in (search(text) if search else ())[:count]:
-            if share < NOTHING:
-                break
-            # The clip whose own name says most of the request, or else the best one.
-            idents = sorted(rows[key], key=lambda ident: -len(asked & _terms(_names(clips[ident])).keys()))
-            row, own = clips[idents[0]], said.get(key, {})
-            name = row.get("nameEn") or (own.get("nameEn") if row["name"] == own.get("name") else "") if english else ""
-            lines.append(_line(row, name or row["name"], idents[1:5], english, share < SURE))
+        text = _plain(sentence)
+        english = 2*len(re.findall("[a-z]+", text)) > sum(map(len, _HAN.findall(text)))
+        weight, options = search.weigh(_terms(text)) if search else {}, []
+        for order, (rank, covered, key) in enumerate(search(text)[:12] if search else ()):
+            if rank < NOTHING:
+                continue
+            own, choice = said.get(key, {}), []
+            for i, ident in enumerate(rows[key]):
+                names = _named(clips[ident], own)
+                said_here = sum(value for term, value in weight.items() if term in _terms(" ".join(names)))
+                choice.append((_against(text, clips[ident].get("facts", {})), -said_here, i, ident))
+            choice.sort()
+            options.append((-rank+.6*int(choice[0][0]), order, covered < SURE or choice[0][0] >= 1, [ident for *_, ident in choice], own))
+        lines, more = [], []
+        for _, _, weak, idents, own in sorted(options, key=lambda row: row[:2])[:count]:
+            row = clips[idents[0]]
+            names = _named(row, own)
+            lines.append(_line(row, english and names[1] or names[0], english, weak))
+            more.append((" · also " if english else " · 另有 ")+" ".join(idents[1:5]) if idents[1:] else "")
+            credits[f"{_short(row['credit']['title'], 40)} {_short(row['credit']['license'], 24)}"] = None
         suggestions = []
-        for share, key in (ask(text) if ask else ())[:2]:
-            if share < NOTHING:
+        for rank, covered, key in (ask(text) if ask else ())[:2]:
+            if rank < NOTHING:
                 break
             action, labels = guide[key]
-            prefix = "" if any(text.casefold() == label.casefold() for label in labels) else "≈ "
-            suggestions.append(prefix+"motion_guide "+json.dumps({action: [key] if action == "actions" else key}, separators=(",", ":"))+" "+labels[0])
+            title = next((label for label in labels[1:] if not _HAN.search(label) and label != key), key.replace("-", " ")) if english else labels[0]
+            suggestions.append(("" if covered >= .8 else "≈ ")+"motion_guide "+json.dumps({action: [key] if action == "actions" else key}, separators=(",", ":"))+" "+_short(title, 60))
+        # The other recordings of an action are the first thing to go without when an answer gets long.
+        room = 950-len(json.dumps([sentence[:64], lines, suggestions], ensure_ascii=False))-60
+        for i, text_ in enumerate(more):
+            if len(text_) <= room:
+                lines[i] = lines[i].removesuffix(" · ≈")+text_+(" · ≈" if lines[i].endswith(" · ≈") else "")
+                room -= len(text_)
         item = dict(want=_short(sentence, 64), clips=lines, guide=suggestions)
         while lines and len(json.dumps(item, ensure_ascii=False)) > 950:
             lines.pop()
         if not lines and not suggestions:
             item["message"] = "No match." if english else "没有找到相符的动作。"
         result.append(item)
-    return dict(readOnly=True, results=result)
+    return dict(readOnly=True, results=result, **({"sources": list(credits)} if credits else {}))

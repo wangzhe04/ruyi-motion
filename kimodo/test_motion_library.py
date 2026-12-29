@@ -65,8 +65,6 @@ class Library(unittest.TestCase):
             for row in book["clips"]:
                 archive.writestr("clips/"+row["id"]+".rmc", self.blob if blob is None else blob)
             archive.writestr("clips/unlisted.rmc", self.blob)
-        library._index.cache_clear()
-        library._families.cache_clear()
 
     def test_master_and_cache(self):
         from compose import derive, skeleton
@@ -247,10 +245,67 @@ class Library(unittest.TestCase):
         # Little of the request in common: marked. Nothing worth saying: left out.
         row, = plugin.call("motion_find", dict(want=["挥动网球拍把球打到对面场地"], count=3))["results"]
         self.assertTrue(all(line.endswith("≈") for line in row["clips"]), row)
-        for broken in (dict(pick=dict(name="", nameEn="a", say=[])), dict(pick=dict(name="a", nameEn="a", say=[3])), dict(pick=dict(name="a")), [1]):
-            self.pack(*rows, version=1, families=broken)
-            with self.assertRaisesRegex(ValueError, "damaged or unsupported"):
+        # Full-width letters and traditional characters say the same.
+        for sentence, key in (("ＴＡＫＥ　Ａ　ＳＥＡＴ", "sit"), ("撿起來", "pick"), ("揮手", "wave"), ("请 wave", "wave")):
+            row, = plugin.call("motion_find", dict(want=[sentence], count=1))["results"]
+            self.assertTrue(row["clips"] and row["clips"][0].startswith("real/"+key), row)
+        self.assertIn("pick up from the floor", str(plugin.call("motion_find", dict(want=["请 grab something off the ground"], count=1))))
+
+    def test_what_the_recording_does_decides_between_two_of_an_action(self):
+        family = dict(turn=dict(name="原地转身", nameEn="turn around on the spot", say=["turn left", "turn right", "向左转", "向右转"]),
+                      walk=dict(name="走路", nameEn="walk", say=["walk forward", "往前走"]), back=dict(name="倒退着走", nameEn="walk backwards", say=["walk while facing forward", "面朝前往后走"]))
+        rows = [dict(self.row, id=f"turn-{k}", family="turn", name="原地转身", words="", facts=dict(turnDegrees=k, inPlace=True)) for k in (169, 182, 90)]
+        rows.append(dict(self.row, id="turn-left", family="turn", name="原地转身", words="", facts=dict(turnDegrees=180, inPlace=True)))
+        rows[1]["facts"]["turnDegrees"] = -182
+        rows += [dict(self.row, id=key+"-1", family=key, name=family[key]["name"], words="", facts=dict(aheadMetres=metres, inPlace=False)) for key, metres in (("back", -2.), ("walk", 2.))]
+        self.pack(*rows, version=1, families=family)
+        for sentence, first, weak in (("原地转身90度", "turn-90", False), ("向右转180度", "turn-182", False), ("turn left 180 degrees", "turn-left", False), ("原地转身45度", "turn-", True),
+                                      ("walk forward", "walk-1", False), ("往前走", "walk-1", False), ("walk backwards", "back-1", False)):
+            with self.subTest(sentence=sentence):
+                line = plugin.call("motion_find", dict(want=[sentence], count=1))["results"][0]["clips"][0]
+                self.assertTrue(line.startswith("real/"+first), line)
+                self.assertEqual(line.endswith("≈"), weak, line)
+
+    def test_a_recording_with_the_names_of_its_action_competes_with_them(self):
+        family = dict(stand=dict(name="叉腰站着", nameEn="stand with hands on hips", say=["hands on hips"]))
+        rows = [dict(self.row, id="stand-0", family="stand", name="叉腰站着", words=""), dict(self.row, id="stand-1", family="stand", name="端着手站", nameEn="stand with hands held in front", words="")]
+        self.pack(*rows, version=1, families=family)
+        for sentence, first in (("stand with hands on hips", "stand-0"), ("stand with hands held in front", "stand-1")):
+            line, = plugin.call("motion_find", dict(want=[sentence], count=1))["results"][0]["clips"]
+            self.assertTrue(line.startswith(f"real/{first} {sentence}"), line)
+
+    def test_damaged_words(self):
+        good = dict(pick=dict(name="捡", nameEn="pick", say=["grab"]))
+        for families in (dict(pick=dict(name="", nameEn="a", say=[])), dict(pick=dict(name="a", nameEn="a", say=[3])), dict(pick=dict(name="a")), [1], dict(pick=dict(good["pick"], say="grab")),
+                         dict(pick=dict(good["pick"], say=dict(grab=1))), dict(pick=dict(good["pick"], say=["a"]*65)), {"Bad id": good["pick"]}):
+            self.pack(version=1, families=families)
+            with self.subTest(families=families), self.assertRaisesRegex(ValueError, "damaged or unsupported"):
                 plugin.call("motion_find", dict(want=["坐下"]))
+        for change in (dict(family=[]), dict(family=None), dict(name="  "), dict(nameEn=3)):
+            self.pack(dict(self.row, **change), version=1, families=good)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "damaged or unsupported"):
+                plugin.call("motion_find", dict(want=["坐下"]))
+
+    def test_another_pack_of_the_same_size(self):
+        self.assertIn(CREDIT["by"], str(motion_credits.of(self.home, NAME)))
+        stat = library.PACK.stat()
+        raw = library.PACK.read_bytes()
+        with patch.dict(CREDIT, by="B. Walker"):
+            self.pack()
+        self.assertEqual(library.PACK.stat().st_size, len(raw))
+        os.utime(library.PACK, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        self.assertIn("B. Walker", str(motion_credits.of(self.home, NAME)))
+
+    def test_the_guide_gives_the_exact_entry_first(self):
+        for sentence, key in (("get in the car", "enter-driver-seat-car"), ("get into bed", "lie-down-on-bed"), ("read-bad-news", "read-bad-news")):
+            first = plugin.call("motion_find", dict(want=[sentence]))["results"][0]["guide"][0]
+            self.assertIn(f'"{key}"', first)
+            self.assertFalse(first.startswith("≈"))
+            self.assertTrue(first.isascii(), first)
+
+    def test_a_recording_is_not_decoded_for_an_input_that_takes_none(self):
+        with patch.object(library, "path", side_effect=AssertionError), self.assertRaisesRegex(ValueError, "takes .wav"):
+            plugin.source(NAME, {".wav"})
 
     def test_find(self):
         for tools in (plugin.LISTED, plugin.shorter().shown, plugin.hosted().shown):
