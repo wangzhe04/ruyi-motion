@@ -10,12 +10,99 @@ from scipy.spatial.transform import Rotation
 import compose
 import engine
 import motion_edit
+import motion_join
+import motion_rules
 from motion_quality import evidence, pose_tracks
 import plugin
 from test_motion_ik import pose
 
 
 class RepairTests(unittest.TestCase):
+    def skim(self, *, airborne=False, loop=False, short=False, **options):
+        from test_motion_join import stand, SK
+        places = np.zeros((41, 2, 2))
+        places[:, :, 0] = [.1, -.1]
+        places[:, 0, 1] = .1*np.clip((np.arange(41)-12)/12, 0, 1)
+        lifts = np.zeros((41, 2))
+        if short:
+            places[:, 0, 1] = .045*np.clip(np.arange(41)-16, -3, 4)
+            lifts[13:21, 0] = [.05, .04, .022, 0., 0., .022, .04, .05]
+        if airborne:
+            lifts[:, 1] = .15
+        r, p = stand(places, lifts, root=[0, 0])
+        p[:, 1] += .35
+        if loop:
+            r, p = np.concatenate((r, r[-2::-1])), np.concatenate((p, p[-2::-1]))
+            r, p = motion_edit.close_cycle(r, p, "travel", 7)
+        v, q, report, _ = motion_edit.repair_motion(r, p, SK, ground=.29, automatic=False, lock_feet=True,
+                                                    blend=7 if loop else None, **options)
+        np.testing.assert_array_equal(q, p)
+        return SK, pose_tracks(r, p, SK, 30), pose_tracks(v, q, SK, 30), report["stages"]
+
+    def test_step_keeps_endpoints_and_every_other_joint(self):
+        sk, old, new, stages = self.skim()
+        step = stages[-1]
+        self.assertEqual((step["stage"], step["status"]), ("foot_step", "accepted"), step)
+        self.assertEqual(step["runs"], [["left-foot", 12, 24, .1]])
+        self.assertAlmostEqual(step["maxCorrectionMetres"], .05)
+        self.assertEqual(step["affectedFootFrames"], 11)
+        self.assertAlmostEqual(motion_join.worst(old, sk, 30, ground=.29)["footSlideMetres"], .1)
+        self.assertEqual(motion_join.worst(new, sk, 30, ground=.29)["footSlideMetres"], 0.)
+        others = [i for i, name in enumerate(sk.bone_order_names) if name not in ("LeftLeg", "LeftShin", "LeftFoot")]
+        for key in ("local_rot_mats", "posed_joints"):
+            np.testing.assert_array_equal(old[key][[12, 24]], new[key][[12, 24]])
+        np.testing.assert_array_equal(old["local_rot_mats"][:, others], new["local_rot_mats"][:, others])
+        outside = [i for i in others if not sk.bone_order_names[i].startswith("LeftToe")]
+        np.testing.assert_array_equal(old["posed_joints"][:, outside], new["posed_joints"][:, outside])
+
+    def test_short_step_only_changes_foot_height(self):
+        from motion_quality import foot_indices
+        sk, old, new, stages = self.skim(short=True)
+        self.assertEqual(stages[-1]["runs"], [["left-foot", 16, 17, .045]], stages[-1])
+        delta = (new["posed_joints"]-old["posed_joints"])[:, foot_indices(sk)[:2]]
+        np.testing.assert_allclose(delta[:, :, [0, 2]], 0., atol=1e-8)
+        self.assertGreater(delta[16:18, :, 1].min(), .0299)
+        self.assertGreater(delta[[15, 18], :, 1].min(), 0.)
+        np.testing.assert_array_equal(delta[[13, 20]], 0.)
+
+    def test_rejected_step_does_not_discard_previous_step(self):
+        with patch.object(motion_edit, "_reject_step", side_effect=[None, "knee_pop", "knee_pop"]):
+            _, old, new, stages = self.skim(loop=True)
+        self.assertEqual(stages[-1]["runs"], [["left-foot", 12, 24, .1]])
+        self.assertEqual(stages[-1]["left"], [["left-foot", 56, 68, .1, "knee_pop"]])
+        np.testing.assert_array_equal(old["local_rot_mats"][41:], new["local_rot_mats"][41:])
+        self.assertFalse(np.array_equal(old["local_rot_mats"][18], new["local_rot_mats"][18]))
+
+    def test_step_leaves_weight_bearing_and_targeted_feet_alone(self):
+        for field, args in (("carries", dict(airborne=True)),
+                            ("protected", dict(targets=[dict(joint="left-foot", frame=26, falloffFrames=3)]))):
+            with self.subTest(field=field):
+                _, old, new, stages = self.skim(**args)
+                self.assertEqual(stages[-1][field], [["left-foot", 12, 24, .1]])
+                np.testing.assert_array_equal(old["local_rot_mats"], new["local_rot_mats"])
+
+    def test_step_keeps_loop_closed(self):
+        _, _, new, stages = self.skim(loop=True)
+        self.assertEqual(stages[-1]["status"], "accepted", stages)
+        np.testing.assert_array_equal(new["local_rot_mats"][0], new["local_rot_mats"][-1])
+
+    def test_step_guard_checks_each_foot_and_joint(self):
+        sk, old, new, _ = self.skim()
+        self.assertEqual(motion_edit._reject_step(old, old, sk, .29), "no_measured_improvement")
+        for name, reason in (("RightToeBase", "regressed_minFootHeightMetres"), ("LeftHand", "displacement_limit")):
+            xyz = new["posed_joints"].copy()
+            xyz[18, sk.bone_order_names.index(name), 1] -= .1
+            self.assertEqual(motion_edit._reject_step(old, dict(new, posed_joints=xyz), sk, .29), reason)
+        turns = new["local_rot_mats"].copy()
+        turns[18, sk.bone_order_names.index("LeftShin")] = Rotation.from_euler("y", 90., degrees=True).as_matrix()
+        self.assertEqual(motion_edit._reject_step(old, dict(new, local_rot_mats=turns), sk, .29), "angular_limit")
+
+    def test_rule_six_only_locks_stances(self):
+        with motion_rules.by(6):
+            _, old, new, stages = self.skim()
+        self.assertEqual([row["stage"] for row in stages], ["foot_lock"])
+        np.testing.assert_array_equal(old["local_rot_mats"], new["local_rot_mats"])
+
     def test_seam_smoothing_pins_boundary_support_and_vertical_jump(self):
         p = np.zeros((20, 3))
         p[:, 2] = .05*np.arange(20)
@@ -117,7 +204,8 @@ class RepairTests(unittest.TestCase):
         p[15, 2] = .03
         original = p.copy()
         v, q, report, support = motion_edit.repair_motion(r, p, sk, ground=0., automatic=True, lock_feet=True)
-        self.assertEqual([s["status"] for s in report["stages"]], ["accepted"]*3, report)
+        self.assertEqual([s["status"] for s in report["stages"]], ["accepted"]*3+["skipped"], report)
+        self.assertEqual(len(report["stages"][-1]["carries"]), 2)
         self.assertAlmostEqual(report["before"]["maxRootAcceleration"], 54.)
         self.assertGreater(report["before"]["maxPenetrationMetres"], .02)
         self.assertLess(report["after"]["maxRootAcceleration"], 1e-5)
@@ -137,7 +225,7 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(report["status"], "unchanged")
         self.assertEqual(report["contactEvidence"]["status"], "no_support")
         self.assertEqual([s["reason"] for s in report["stages"]],
-                         ["no_correction", "missing_ground", "missing_evidence"])
+                         ["no_correction", "missing_ground", "missing_evidence", "no_correction"])
         np.testing.assert_array_equal(r, v)
         np.testing.assert_array_equal(p, q)
         sk, r, p = pose(34)

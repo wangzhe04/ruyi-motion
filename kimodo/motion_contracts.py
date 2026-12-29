@@ -36,7 +36,7 @@ DESCRIPTIONS = {
     "motion_compose":
         "Join, cut, retime or export clips. Slow a walk and try to reduce foot sliding with "
         '{"clips":[{"source":"inbox/walk.npz","speed":0.8}],"lockFeet":true,"blender":false,"unreal":false}. Check foot sliding with motion_analyze. '
-        "Leave lockFeet off for skating. Use the original motion.npz when possible. Clips overlap "
+        "lockFeet steps if the other foot stands. Off for skating. Prefer motion.npz. Clips overlap "
         "and fade into each other. Source frames count from 0. endFrame is the first frame left out. Set speed on a clip from 0.25 to 4. At 30 fps and without repeat its new "
         "length is round((frames-1)/speed)+1 frames. Omit speed with timeMap. Output is motion.npz at 30 fps. Use jobs/<id>/scene.json to cut and join everyone together. Before "
         "importing into a project, set unreal=true for Unreal or blender=true for Blender. G1 clips combine only with G1 and cannot export to Unreal. Poll kimodo_status "

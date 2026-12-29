@@ -669,6 +669,22 @@ class Answers(unittest.TestCase):
             for name, (tool, args) in asked.items():
                 with self.subTest(name):
                     was, now = recorded["answers"][name]["answer"], still(studio.ask(name, tool, args))
+                    if args.get("lockFeet"):
+                        import motion_rules
+                        with motion_rules.by(6), patch.object(motion_rules, "NOW", 6):
+                            previous = still(studio.ask(name+" rule 6", tool, args))
+                        self.assertEqual(differences(was, previous, frozen["added"].get("rlink", ())), [])
+                        self.assertEqual(turned(was, previous), [])
+                        # Rule 7 adds one diagnostic row to this clip. Check it separately in both copies,
+                        # then compare every pre-existing field and verdict at its original index.
+                        master, = [item for item in now["rlink"]["artifacts"] if "repair" in item]
+                        for report in (now["result"], master):
+                            stages = report["repair"]["stages"]
+                            index = next(i for i, row in enumerate(stages) if row["stage"] == "foot_lock")
+                            step = stages.pop(index+1)
+                            self.assertEqual((step["stage"], step["status"]), ("foot_step", "skipped"))
+                            self.assertTrue(step["carries"])
+                            self.assertEqual(step["runs"], [])
                     unseen.difference_update(shape(now).keys() - shape(was).keys())
                     self.assertEqual(differences(was, now, frozen["added"].get("rlink", ())), [])
                     self.assertEqual(turned(was, now), [])
