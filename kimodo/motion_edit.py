@@ -257,11 +257,12 @@ def pronate(lower, hand, axis, angle):
     return lower @ turn, turn.swapaxes(-1, -2) @ hand
 
 
-def solve_limb(output, data, sk, joint, delta):
+def solve_limb(output, data, sk, joint, delta, *, bend_plane=None):
     """Analytic human two-bone IK with preserved world effector orientation.
 
     All chains have distinct shoulders or hips. Use the original FK pose for each
     and only write the three local rotations of the affected limb at active frames.
+    A bend_plane callback can guide the pole before transport to the new axis.
     """
     from motion_quality import effector_index
     if sk.name not in ("smplx22", "somaskel30", "somaskel77"):
@@ -291,12 +292,15 @@ def solve_limb(output, data, sk, joint, delta):
     # Transport the bend plane with the limb. Fully extended knees/elbows need
     # a stable preferred direction in their parent's frame.
     old_bend = upper - old_axis*np.sum(upper*old_axis, axis=1, keepdims=True)
-    preferred = world[ids, parent, :, 2] * (1. if joint.endswith("foot") else -1.)
-    pole = preferred - old_axis*np.sum(old_axis*preferred, axis=1, keepdims=True)
-    old_bend = np.where(_norm(old_bend) > 1e-4, old_bend, pole)
-    bend = (_swing(old_axis, axis) @ _unit(old_bend, _orthogonal(old_axis))[..., None])[..., 0]
     x = (l1*l1 - l2*l2 + reach*reach)/(2*reach)
     height = np.sqrt(np.maximum(0., l1*l1-x*x))
+    if bend_plane is None:
+        preferred = world[ids, parent, :, 2] * (1. if joint.endswith("foot") else -1.)
+        pole = preferred - old_axis*np.sum(old_axis*preferred, axis=1, keepdims=True)
+        old_bend = np.where(_norm(old_bend) > 1e-4, old_bend, pole)
+    else:
+        old_bend = bend_plane(old_axis, old_bend, height, world[:, top], ids)
+    bend = (_swing(old_axis, axis) @ _unit(old_bend, _orthogonal(old_axis))[..., None])[..., 0]
     next_upper = axis*x + bend*height
     next_lower = axis*reach - next_upper
     new_a = _swing(upper, next_upper) @ world[ids, top]

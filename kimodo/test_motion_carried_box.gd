@@ -31,6 +31,12 @@ func joint(index: int, at: float) -> Vector3:
 	return vec(proof.points[lo][index]).lerp(vec(proof.points[hi][index]), at - lo)
 
 
+func palm(side: int, at: float) -> Vector3:
+	var lo := floori(at)
+	var hi := mini(lo + 1, int(proof.sourceFrames) - 1)
+	return vec(proof.hands[lo][side]).lerp(vec(proof.hands[hi][side]), at - lo)
+
+
 func shape(parent: Node3D, mesh: Mesh, color: Color, flat := false) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
@@ -109,7 +115,7 @@ func build_lane(index: int) -> Dictionary:
 
 
 func center(spec: Dictionary, at: float) -> Vector3:
-	return (joint(proof.wrists[0], at) + joint(proof.wrists[1], at))*0.5 + vec(spec.offsetMetres)
+	return (palm(0, at) + palm(1, at))*0.5 + vec(spec.offsetMetres)
 
 
 func depth_at(moving: AABB, wall: AABB) -> float:
@@ -132,7 +138,7 @@ func pose(at: float) -> void:
 		lane.prop.position = center(lane.spec, at)
 		for i in 2:
 			lane.guides[i].visible = held
-			between(lane.guides[i], joint(proof.wrists[i], at), lane.prop.position)
+			between(lane.guides[i], palm(i, at), lane.prop.position)
 		var moving := AABB(lane.prop.position-lane.size*.5, lane.size)
 		lane.depth = 0.
 		for i in lane.walls.size():
@@ -224,10 +230,10 @@ func draw_hud() -> void:
 	overlay.draw_circle(Vector2(44. + peak*1192./59., 627), 5, HIT)
 	overlay.draw_circle(Vector2(play, 627), 7, WHITE)
 	label("F %06.3f" % frame, 43, 678, mono, 23, WHITE)
-	var distance := joint(proof.wrists[0], frame).distance_to(joint(proof.wrists[1], frame))
-	var grip := "腕距 %.1f cm   /   53–71 cm" % (distance*100) if lanes[0].held else "腕距检查已通过"
+	var distance := palm(0, frame).distance_to(palm(1, frame))
+	var grip := "掌距 %.1f cm   /   53–71 cm" % (distance*100) if lanes[0].held else "掌距检查已通过"
 	label("身体通过    ·    " + grip, 219, 677, regular, 19, PASS)
-	label("道具随双腕中点平移，沿世界 Z 轴前移 30 cm，不模拟抓握或旋转", 640, 677, regular, 18, LIGHT)
+	label("道具随双掌中点平移，沿世界 Z 轴前移 30 cm，不模拟抓握或旋转", 640, 677, regular, 18, LIGHT)
 
 
 func sample(t: float) -> float:
@@ -262,10 +268,10 @@ func verify() -> void:
 		return
 	var grip := 0.
 	for t in range(2, 58):
-		var distance := joint(proof.wrists[0], t).distance_to(joint(proof.wrists[1], t))
+		var distance := palm(0, t).distance_to(palm(1, t))
 		grip = maxf(grip, absf(distance-proof.grip.distanceMetres))
 	if absf(grip-proof.scenarios[0].metrics.gripErrorMetres) > .00001 or grip > proof.grip.toleranceMetres:
-		push_error("Grip check disagrees with source wrists")
+		push_error("Grip check disagrees with the palms of the source")
 		return
 	for i in TICKS:
 		pose(sample(i))
@@ -278,5 +284,5 @@ func verify() -> void:
 			absf(lanes[1].depth-measured.carriedBoxPenetrationMetres) > .00001:
 		push_error("Recomputed door overlap does not match the CPU witness")
 		return
-	print("Independent check passed at ", frame, ", depth ", lanes[1].depth, " m, wrist error ", grip, " m")
+	print("Independent check passed at ", frame, ", depth ", lanes[1].depth, " m, grip error ", grip, " m")
 	get_tree().quit(0)

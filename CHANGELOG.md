@@ -2,7 +2,7 @@
 
 - `motion_find` 可用中英文查找真人动作和指南示例。安装动作包后，可用 `real/<id>` 引用动作，编辑和导出会保留署名。
 
-# 如意动作引擎 2.4 · 未发布
+# 如意动作引擎 2.4.0
 
 - 规则 6 下，`motion_compose`、`motion_analyze`、`scene` 和 `space` 里的人手坐标都指掌心（距手腕约 8.7 厘米），复用旧手腕坐标前请用 `motion_analyze` 读取同帧的 `targets[].position`，改填掌心坐标。
 - 规则 6 提示手持物缺形状、手提前松开和放下后悬空。报告给出最大倾角及帧号，要求端平时用 `level: true`。新增从地上捡杯子和双手取锅放到灶台的完整范例。
@@ -14,6 +14,9 @@
 - `kimodo_status` 和 `kimodo_cancel` 也接受 `job` 作为 `id` 的别名。
 - 规则 6 下，弯腰时放松的手臂也向下垂，靠近膝盖、地面或座椅时会屈肘。空闲手臂偏离竖直向下超过 60 度时，报告提示 `idle_arm`。底片上的 `relax` 不变。
 - 结构化清单列出疑似滑脚或证据不足。颈部弯曲硬上限逐节检查。编辑后保留加重和延长的问题，选段按重叠区间评分，穿地帧号按源文件计算。关键帧摘要同时给出 `scoreV2`。
+- 导入外来动作时，站不直的静止姿势、拧反的脊柱骨、往侧面弯的肘膝、穿地的脚趾、手和躯干默认修好，换骨架后锁脚最多移 3 厘米。`result.cameIn` 说明进来的是什么。
+- 署名（`credits` 或 `<文件名>.credits.json`）跟着每次剪辑、循环、混合和导出走，写进回执、`CREDITS.txt` 和 GLB 的 `asset.copyright`。
+- 用 `base` 编辑时，`spine`、`head` 和手腕写最终角度，`base.degrees: added` 才是再加几度。
 - 分析和试选可读到 9,600 帧，合成仍限 3,600 帧。试选排除根节点瞬移，匀速快跑不再误报。有脚贴地滑动或滑回原位且接触证据不足时，漂移检查不判通过。角速度标为度/秒。
 - 指定地面时，分析单独提示身体穿地，数值限制仍只看脚部关节。动作检查按源帧率读数，只有实际接触才算支撑。看片拒绝越界帧，输入错误注明位置和改法。
 - 稳脚和单帧编辑共用落脚判断。落脚不确定时，滑动距离写为 `null`。批量生成时，每段都保护指定接触。
@@ -29,7 +32,7 @@
 
 - `motion_find` searches recordings and guide examples in Chinese and English. With the pack installed, use `real/<id>` as a motion source. Edits and exports retain credits.
 
-# Ruyi Motion Engine 2.4 · Unreleased
+# Ruyi Motion Engine 2.4.0
 
 - Under rules 6 the position of a human hand in `motion_compose`, `motion_analyze`, `scene` and `space` is its palm centre, about 8.7 cm from the wrist. Before reusing old wrist coordinates, read `targets[].position` of the same frame with `motion_analyze`.
 - Rules 6 report held things without a shape, hands that let go too early and things left in the air, with the largest tilt and its frame. Write `level: true` for something that must stay level. New complete examples: a cup picked up from the floor, a pot carried to the stove with both hands.
@@ -41,6 +44,9 @@
 - Clients outside the Ruyi workbench get the short tool list by default. Use `--full` or `RUYI_MOTION_TOOLS=full` for details.
 - `kimodo_status` and `kimodo_cancel` accept `job` as an alias for `id`.
 - Findings flag suspected foot slides and missing evidence. Hard neck swing maxima cover each segment. Edits report worsening or extended faults. Window scores count overlapping events, floor runs use source frames, and keyframe summaries include `scoreV2`.
+- Imports correct by default a rest pose that does not stand, a spine bone turned the wrong way, elbows and knees that bend sideways, and toes, hands or a trunk in the floor. Feet are held after the change of skeleton by at most 3 cm. `result.cameIn` says what came in.
+- Credits (`credits` or `<file name>.credits.json`) go along with every edit, loop, blend and export, into the receipt, `CREDITS.txt` and `asset.copyright` of a GLB.
+- Edits with `base` take final angles for `spine`, `head` and the wrists. `base.degrees: added` adds to the angle that is there.
 - Analysis and audition read up to 9,600 frames. Composition stays capped at 3,600. Audition excludes root jumps and accepts steady sprints. Drift checks flag missing support evidence during slides, including returns. Angular speed uses degrees/s.
 - With a supplied floor, analysis flags body penetration separately from foot limits. Craft checks use the source rate and measured contacts. Review rejects out-of-range frames. Input errors identify the field and how to fix it.
 - Foot holding and single-frame edits share the same support check. Uncertain support gives `null` slide distances. Every clip in a prompt batch protects requested contacts.

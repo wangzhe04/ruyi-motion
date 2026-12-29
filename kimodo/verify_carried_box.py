@@ -60,16 +60,19 @@ def measure(root, source):
     # Derive the visual proof from the source rotations. Never trust a supplied joint cache.
     import numpy as np
     from compose import skeleton
-    from motion_quality import effector_index, pose_tracks
+    from motion_quality import pose_tracks, target_points
     from motion_space import _edges
     sk = skeleton(77)
     with np.load(target, allow_pickle=False) as data:
-        fk = pose_tracks(data["local_rot_mats"], data["root_positions"], sk, 30)["posed_joints"]
+        tracks = pose_tracks(data["local_rot_mats"], data["root_positions"], sk, 30)
+    fk = tracks["posed_joints"]
+    # Where the engine measures a hand: the palm. Between two frames the box and the grip follow these points in a straight line.
+    hands = np.stack([target_points(tracks, sk, joint) for joint in ("left-hand", "right-hand")], axis=1)
     edges = _edges(sk, "body")
     nodes = sorted({i for edge in edges for i in edge})
     proof = dict(sha256=fingerprint, fps=30, sourceFrames=len(fk), grip=grip, radiusMetres=space[0]["radiusMetres"],
                  edges=[[nodes.index(a), nodes.index(b)] for a, b in edges],
-                 wrists=[nodes.index(effector_index(sk, joint)) for joint in ("left-hand", "right-hand")],
+                 hands=hands.tolist(),
                  points=fk[:, nodes].tolist(), scenarios=results)
     save(root / "proof.json", proof)
     return proof
@@ -89,9 +92,9 @@ def package(root, editors):
 
 用 Godot 4.5.1 或 4.7.2 导入 project.godot 并运行。空格暂停，左右键逐帧，Home 回到起点。
 
-左右分别是 60 cm 和 118 cm 宽的道具，两者使用同一条真实生成的 30 fps 走路轨迹。门洞净宽 96 cm。源骨架用半径 5 cm 的分段胶囊表示，双腕间距允许 62 ± 9 cm。两种宽度下身体和腕距检查均通过。
+左右分别是 60 cm 和 118 cm 宽的道具，两者使用同一条真实生成的 30 fps 走路轨迹。门洞净宽 96 cm。源骨架用半径 5 cm 的分段胶囊表示，双掌间距允许 62 ± 9 cm。两种宽度下身体和腕距检查均通过。
 
-道具是固定世界朝向的轴对齐盒，中心位于双腕中点沿世界 Z 轴前移 30 cm 处。只检测源帧 [2,58) 及其内部相邻帧之间的平移。红色标记表示道具与门框重叠，深度是将盒子移出该门框所需的最小平移。手腕连线演示定位关系。这里没有模拟手指抓握、自动旋转、布料或网格碰撞。
+道具是固定世界朝向的轴对齐盒，中心位于双掌中点沿世界 Z 轴前移 30 cm 处。只检测源帧 [2,58) 及其内部相邻帧之间的平移。红色标记表示道具与门框重叠，深度是将盒子移出该门框所需的最小平移。手腕连线演示定位关系。这里没有模拟手指抓握、自动旋转、布料或网格碰撞。
 
 proof.json 包含源文件摘要、由局部旋转重新计算的身体路径、检测条件和两次 motion_audition 的测量结果。播放器以四分之一速度播放并短暂停在最大碰撞位置。使用 --headless --path . -- --verify 可独立回读。
 """, "utf8")
