@@ -1546,6 +1546,7 @@ Codes that are put together by a rule:
 |---|---|---|
 | `join_turn` | a joint turns too fast at a join | `value` (degrees), `part` |
 | `joins_rough` | rough joins | – |
+| `foot_slides` | a foot slides over the floor | `value` (cm), `part` |
 | `time_map_reverted` | the new timing was taken back | – |
 | `expected_frames_old` | expectedFrames has the length of older engines | – |
 | `saved_frame_count` | the saved frame count is kept to fit the edit | – |

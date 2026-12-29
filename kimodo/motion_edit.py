@@ -466,13 +466,13 @@ def _step_feet(data, sk, ground, targets, blend):
             if marked[span].any():
                 protected.append(row)
                 continue
-            lo, hi = a-3, b+3
+            lo, hi = max(0, a-3), min(n-1, b+3)     # The first and the last pose of a clip stay as they are.
             for k in range(3):
                 if a >= k and (fixed[a-k] or not stands[a-k]):
                     lo = max(lo, a-k)
                 if b+k < n and (fixed[b+k] or not stands[b+k]):
                     hi = min(hi, b+k)
-            span = slice(max(0, lo), min(n, hi+1))
+            span = slice(lo, hi+1)
             frames = np.arange(span.start, span.stop)
             # Ease more gradually when starting from a planted, almost straight leg.
             edge = 4. if lo == a and hi == b and b-a >= 8 else 3.
@@ -678,7 +678,9 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
                 v, details = _lock_feet(support, sk) if gently is None else _lock_feet(support, sk, gently)
         row.update(details)
         if details["maxCorrectionMetres"] < 1e-5:
-            row["reason"] = "no_correction"
+            if details.get("left"):
+                row["status"] = "rejected"
+            row["reason"] = details["left"][0][-1] if details.get("left") else "no_correction"
             continue
         if blend and stage not in ("seam_root", "foot_step"):
             v, q = close_cycle(v, q, "travel", blend)

@@ -342,6 +342,29 @@ class SpeedTests(unittest.TestCase):
         np.savez(self.root/"inbox/a.npz", local_rot_mats=r, root_positions=p)
         self.assertTrue(any("teleports" in w for w in self.run_job(clips[:1], unreal=False)["warnings"]))
 
+    def test_a_foot_that_slides_is_told_with_the_way_out(self):
+        import motion_rules
+        from test_motion_join import stand
+        places = np.zeros((41, 2, 2))
+        places[:, :, 0] = [.1, -.1]
+        places[:, 0, 1] = .1*np.clip((np.arange(41)-12)/12, 0, 1)
+        r, p = stand(places, np.zeros((41, 2)), root=[0, 0])
+        p[:, 1] += .35
+        np.savez(self.root/"inbox/drag.npz", local_rot_mats=r, root_positions=p)
+        clip = [dict(source="inbox/drag.npz")]
+        note, = self.run_job(clip, unreal=False, groundMetres=.29)["warnings"]
+        self.assertIn("The left foot slides 10 cm over the floor while it is down, frames 12 to 24. lockFeet=true", note)
+        self.assertNotIn("warnings", self.run_job(clip, unreal=False, groundMetres=.29, lockFeet=True))
+        with motion_rules.by(6):
+            self.assertNotIn("warnings", self.run_job(clip, unreal=False, groundMetres=.29))
+        lifts = np.zeros((41, 2))
+        lifts[:, 1] = .15
+        r, p = stand(places, lifts, root=[0, 0])
+        p[:, 1] += .35
+        np.savez(self.root/"inbox/hop.npz", local_rot_mats=r, root_positions=p)
+        note, = self.run_job([dict(source="inbox/hop.npz")], unreal=False, groundMetres=.29, lockFeet=True)["warnings"]
+        self.assertIn("lockFeet left it, because the other foot does not stand there", note)
+
     def test_planted_foot_stays_planted(self):
         r, p, foot = planted_foot()
         np.savez(self.root / "inbox/plant.npz", local_rot_mats=r, root_positions=p)

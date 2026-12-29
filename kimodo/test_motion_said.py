@@ -25,7 +25,7 @@ NOT_SAID = dict(
 # Texts in functions of SAID_IN that are no warning: pieces of a sentence, and what a tool or a picture says. Beginnings, and each has to be needed.
 PIECES = """Life added to what the take|Words that this take is speaking|the body does not walk through|the body is pushed with|the guards could not measure|Look at the source clips and at the joins|This clip does not travel. Its root stays|Read asset.json for|Check rig.ready and|Check the range of the source
     Move \0 at least \0 m towards|Move the \0Hand of|Set the feet of|Give them more room:|Look at it: kimodo_review| jobs/\0/view.json is there|\0 is missing. Write the key poses|Unknown field \0. Contacts|to carry on the same way round
-    Its contact window \0 to|The poses \0 to \0 list|the \0 foot slides|pelvis \0 high at|Turn the knee the same way|Let the forearm turn, up|Turn the palm less far, or|Place the feet farther apart, let|Start the next weight shift|Raise the hand, or bend
+    Its contact window \0 to|The poses \0 to \0 list|the \0 foot slides|lockFeet left it, because|lockFeet could not turn|lockFeet=true turns a slide|pelvis \0 high at|Turn the knee the same way|Let the forearm turn, up|Turn the palm less far, or|Place the feet farther apart, let|Start the next weight shift|Raise the hand, or bend
     Raise the pelvis, or bend|the weight is \0|the torso stays upright|a crouch at frame|in the crouch pelvis|the hands behind the hips|the knees are still bent|frame \0 with the pelvis|the body does not sink|The checks found nothing|blue: left limbs|NOT CHECKED for clipping
     its trunk leans|a bone of its spine|its hips face|The rest pose of this file is no standing body: \0. Set restSource|No foot stands long enough|The feet were left as they are|This is the skeleton of the engine|This clip goes back to its own
     Estimated pose. Check a native motion instead.|No finger joints. Hand depth uses the wrist only.
@@ -290,6 +290,7 @@ SAMPLES = [
     S("At the join at frame 55 left_hip_yaw_skel turns 61 degrees in one frame, at frame 57. That shows as a jump. Use a longer blendFrames, or join where the two clips have a similar pose.", "join_turn", 61, "degrees", part="left-hip"),
     S("Rough joins: at frame 60 the body is pushed with 14 m/s2 (its clips have 3) and the left foot slides 9 cm while it is down, frames 60 to 66. Try repairSeams=true, a longer blendFrames, or cut the clips where the same foot stands.",
       "joins_rough"),
+    S("The left foot slides 10 cm over the floor while it is down, frames 12 to 24. lockFeet=true turns a slide into a step while the other foot stands. Leave it as it is for skating.", "foot_slides", 10, "cm", part="left-foot"),
     S("Nothing was retimed: the timeMap was reverted because the guards could not measure the result, and this motion is the unchanged clip (see result.timeMap). Change the keys and try again. To make a whole clip faster or slower use speed "
       "on the clip instead, for example 1.2 for 20 % faster.", "time_map_reverted"),
     S("expectedFrames names the length that engines up to 2.2 gave, so the last frame of a clip of more than 30 frames per second is left out as they did. Without expectedFrames, or with the new length, the clip keeps its end.",

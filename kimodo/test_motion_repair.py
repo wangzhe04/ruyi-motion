@@ -81,6 +81,26 @@ class RepairTests(unittest.TestCase):
                 self.assertEqual(stages[-1][field], [["left-foot", 12, 24, .1]])
                 np.testing.assert_array_equal(old["local_rot_mats"], new["local_rot_mats"])
 
+    def test_step_keeps_the_first_and_the_last_pose_of_a_clip(self):
+        from test_motion_join import stand, SK
+        for flip in (1, -1):
+            with self.subTest(flip=flip):
+                places = np.zeros((41, 2, 2))
+                places[:, :, 0] = [.1, -.1]
+                places[:, 0, 1] = .1*np.clip(np.arange(41)[::flip]/12, 0, 1)
+                r, p = stand(places, np.zeros((41, 2)), root=[0, 0])
+                p[:, 1] += .35
+                v, _, report, _ = motion_edit.repair_motion(r, p, SK, ground=.29, automatic=False, lock_feet=True)
+                self.assertEqual(report["stages"][-1]["status"], "accepted", report["stages"][-1])
+                np.testing.assert_array_equal(v[[0, -1]], r[[0, -1]])
+
+    def test_a_step_that_cannot_be_done_is_rejected_with_its_reason(self):
+        with patch.object(motion_edit, "_reject_step", return_value="knee_pop"):
+            _, old, new, stages = self.skim()
+        self.assertEqual((stages[-1]["status"], stages[-1]["reason"]), ("rejected", "knee_pop"))
+        self.assertEqual(stages[-1]["left"][0][-1], "knee_pop")
+        np.testing.assert_array_equal(old["local_rot_mats"], new["local_rot_mats"])
+
     def test_step_keeps_loop_closed(self):
         _, _, new, stages = self.skim(loop=True)
         self.assertEqual(stages[-1]["status"], "accepted", stages)

@@ -1546,6 +1546,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 |---|---|---|
 | `join_turn` | 接缝处关节转得太快 | `value` (degrees), `part` |
 | `joins_rough` | 接缝生硬 | – |
+| `foot_slides` | 脚在地上滑动 | `value` (cm), `part` |
 | `time_map_reverted` | 新节奏被撤销 | – |
 | `expected_frames_old` | expectedFrames 用的是旧长度 | – |
 | `saved_frame_count` | 变速后沿用原帧数 | – |

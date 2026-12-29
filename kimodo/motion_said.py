@@ -156,6 +156,7 @@ RULES = [_rule(*row) for row in (
     # Joins, loops and clips
     ("join_turn", r"At the join at frame # %p turns %v degrees in one frame", "degrees"),
     ("joins_rough", r"Rough joins: "),
+    ("foot_slides", r"The %p slides %v cm over the floor while it is down", "cm"),
     ("time_map_reverted", r"Nothing was retimed"),
     ("saved_frame_count", r"Kept the saved frame count to fit this edit\."),
     ("expected_frames_old", r"expectedFrames names the length"),

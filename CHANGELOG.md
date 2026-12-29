@@ -2,6 +2,8 @@
 
 - `motion_compose` 和 `motion_loop` 的 `lockFeet` 会在另一只脚站稳时尝试把拖步改成抬脚迈步，并报告因承重而保留的滑移。
 
+- 导出和拼接的动作里，如果一只脚贴着地滑了 4 厘米以上，结果会直接说是哪只脚、滑多远、第几帧到第几帧，以及用哪个参数改成迈步。
+
 - `motion_find` 可用中英文查找真人动作和指南示例。安装动作包后，可用 `real/<id>` 引用动作，编辑和导出会保留署名。
 
 # 如意动作引擎 2.4.0
@@ -33,6 +35,8 @@
 # Next version
 
 - With `lockFeet`, `motion_compose` and `motion_loop` try a step when the other foot stands and report slides left alone because the sliding foot bears weight.
+
+- When a foot slides more than 4 cm over the floor in an exported or joined motion, the result says which foot, how far, in which frames, and which setting turns it into a step.
 
 - `motion_find` searches recordings and guide examples in Chinese and English. With the pack installed, use `real/<id>` as a motion source. Edits and exports retain credits.
 
