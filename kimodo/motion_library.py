@@ -397,6 +397,19 @@ def _line(row, name, english, weak):
     return " · ".join(parts)+(" · ≈" if weak else "")
 
 
+def everything(language):
+    """The best recording of every action with its name, by kind. For who chooses by meaning and not by words."""
+    if (file := _file()) is None:
+        return dict(readOnly=True, actions={}, message=MISSING)
+    clips, rows, said, _ = _families(*file)
+    kinds = {}
+    for key, idents in rows.items():
+        row = clips[idents[0]]
+        name, other = _named(row, said.get(key, {}))
+        kinds.setdefault(row.get("group") or "other", []).append(f"{row['id']} {_short(other or name if language == 'en' else name, 64)}")
+    return dict(readOnly=True, use="real/<id>", actions={kind: "; ".join(lines) for kind, lines in kinds.items()})
+
+
 def find(want, count=3):
     """Return the guide selectors and source names in question order, without opening a recording."""
     from motion_hyperlink import planner
@@ -448,6 +461,7 @@ def find(want, count=3):
         while lines and len(json.dumps(item, ensure_ascii=False)) > 950:
             lines.pop()
         if not lines and not suggestions:
-            item["message"] = "No match." if english else "没有找到相符的动作。"
+            item["message"] = ("No match."+(' motion_find {"all":"en"} lists every recorded action.' if clips else "") if english
+                               else "没有找到相符的动作。"+('用 motion_find {"all":"zh"} 看全部真人动作。' if clips else ""))
         result.append(item)
     return dict(readOnly=True, results=result, **({"sources": list(credits)} if credits else {}))

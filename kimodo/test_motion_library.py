@@ -285,6 +285,21 @@ class Library(unittest.TestCase):
         for one, two in (("揮手", "挥手"), ("撿起來", "捡起来"), ("讓殭屍朝玩家走來", "让僵尸朝玩家走来"), ("向後轉", "向后转"), ("爬樓梯", "爬楼梯"), ("𠀋開門", "𠀋开门")):
             self.assertEqual(library._terms(one), library._terms(two))
 
+    def test_the_list_of_all_actions(self):
+        family = dict(walk=dict(name="走路", nameEn="walk", say=["go"]), sit=dict(name="坐下", nameEn="sit down", say=[]))
+        rows = [dict(self.row, id=key, family=key[:-2], name=name, words="", group=group) for key, name, group in (("walk-0", "走路", "walk"), ("walk-1", "走路", "walk"), ("sit-0", "坐下", "sit"))]
+        self.pack(*rows, version=1, families=family)
+        for language, walk, sit in (("en", "walk-0 walk", "sit-0 sit down"), ("zh", "walk-0 走路", "sit-0 坐下")):
+            answer = plugin.call("motion_find", dict(all=language))
+            self.assertEqual(answer["actions"], dict(walk=walk, sit=sit))
+            self.assertEqual(answer["use"], "real/<id>")
+        for args in ({}, dict(want=["坐下"], all="zh")):
+            with self.subTest(args=args), self.assertRaisesRegex(ValueError, "want or all"):
+                plugin.call("motion_find", args)
+        self.assertIn('{"all":"zh"}', plugin.call("motion_find", dict(want=["开飞机去火星"]))["results"][0].get("message", '{"all":"zh"}'))
+        library.PACK.unlink()
+        self.assertIn("motion library", plugin.call("motion_find", dict(all="zh"))["message"])
+
     def test_a_fact_is_whole_or_left_out(self):
         line = library._line(dict(self.row, facts=dict(textEn="x"*98+" 123.4 m")), "walk", True, False)
         self.assertNotIn("1", line.split(" s", 1)[1])

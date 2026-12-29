@@ -486,9 +486,10 @@ if rlink.planner():
          "topics: short craft knowledge, what to key, starting values, how to check, what to "
          "accept. motion_plan names the topics worth reading.", motion_plan.GUIDE_SCHEMA)
 tool("motion_find", "Find recordings and motion_guide recipes or examples by action. Use real/<id> as an NPZ source. "
-     "≈ marks unsure matches. Recorded fingers do not move. Read-only, no job.", {
+     "≈ marks unsure matches. With all it lists every recorded action. Recorded fingers do not move. Read-only, no job.", {
          "want": dict(array(dict(string("One action."), pattern=r"\S"), 4), description="1–4 Chinese or English sentences, one action each."),
-         "count": dict(number(1, 5), default=3, description="Clips per sentence.")}, ["want"])
+         "count": dict(number(1, 5), default=3, description="Clips per sentence."),
+         "all": dict(enum("zh", "en"), description="Instead of want: the names of all recorded actions, to choose by meaning.")}, [])
 tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "
      "target and recent imported assets. Optionally supply asset to recheck a delivered asset's current bytes. "
      "No editor launched.", {"project": PROJECT, "asset": {"type": "string", "pattern": "^Ruyi(?:Set)?_[0-9a-f]{32}$"}})
@@ -713,7 +714,9 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
         schema = motion_cast.FULL
     args = typed_arguments(args, schema)
     if name == "motion_find":
-        return motion_library.find(**args)
+        if ("want" in args) == ("all" in args):
+            raise ValueError('Give want or all, for example {"want":["pick up a cup"]} or {"all":"en"}.')
+        return motion_library.everything(args["all"]) if "all" in args else motion_library.find(**args)
     if name == "motion_guide":
         if "fields" in args and "contract" not in args:
             raise ValueError('Give the tool name with fields. 请同时写出工具名。'
