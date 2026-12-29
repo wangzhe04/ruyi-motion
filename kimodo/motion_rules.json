@@ -1,11 +1,14 @@
 {
 "schema": "ruyi.motion.rules.v1",
-"version": 3,
+"version": 6,
 "about": "Every number by which this engine judges a motion. The solver aims by it, `passed` goes by it, the repair works until it holds, and the scores count by it. Other programs may read this file instead of copying numbers. The findings that say so here have their limits in motion_craft.py. Lengths are metres of a body of the reference size (characterScale 1) unless a row says otherwise. `version` goes up whenever a take could be judged differently; a report names the version it was written by in keys.rules, and reports without that are version 2 if they have scoreV2 and 1 if not.",
 "versions": {
  "1": "Engines up to 2.1.0. A hand has 5 cm of room in everything. The field `score` of every engine still goes by this version, so that old and new takes compare.",
  "2": "Since 2.1.1. A hand on a surface has 2.2 cm, the whole wrist has a limit, and feet that slide count. `passed` and the field `scoreV2` go by the version of the report, `score` never does.",
- "3": "Since 2.2.0. A foot that slides on a platform, a step or the floor of a car is told after it stood on the ground before, too, and a foot of somebody who sits counts less. Bones that spin about themselves and knees that are turned about the shin are told."
+ "3": "Since 2.2.0. A foot that slides on a platform, a step or the floor of a car is told after it stood on the ground before, too, and a foot of somebody who sits counts less. Bones that spin about themselves and knees that are turned about the shin are told.",
+ "4": "Toes up is positive and toes down is negative relative to the shin. If pitchDegrees is omitted, the solver can raise the heel to limit upward bend. The original score keeps its ankle calculation. Slides count the furthest excursion and can use the opposite stance or a known floor.",
+ "5": "Check local neck bends even when the head stays upright. An edit reports increased severity and newly affected frames.",
+ "6": "Choose steps that fit foot contacts, start a reach on the last steps, let the head lead after a keyed turn and measure palm direction during contact. Report missing shapes, broken grips and unsupported releases. Measure tilt during all holds and warn when a requested level hold tips. Count the grip origin and support from any side, and flag only releases that stay in place. A proposed pose change reports its measured improvement after a trial solve, or marks untested advice. Read back world positions at key frames. Use the palm centre for human hand targets, edits, contacts, grips, pins and reach. Report wrist target errors separately. Base offsets keep limb orientation and unrelated channels. Let free arms hang under gravity and flag an idle arm far from vertical. Blend hand positions with the hanging palm and check its path against the delivered legs. Place each stance once even when poses reuse it."
 },
 "score": {
  "formula": "A category begins at 1 and is multiplied by 1-lost[severity] for every finding in it, times 100, rounded. The score is mean*(mean of the categories that the take has)+least*(the lowest of them), rounded.",
@@ -80,6 +83,7 @@
   "neckTurn": {"low": "turned from the chest", "high": "turned from the chest", "easy": [-68, 68], "limit": [-88, 88]},
   "neckNod": {"low": "bent back", "high": "nodded forward", "easy": [-48, 48], "limit": [-68, 65]},
   "neckTilt": {"low": "tilted", "high": "tilted", "easy": [-38, 38], "limit": [-52, 52]},
+  "neckBend": {"since": 5, "low": "bent locally", "high": "bent locally", "easy": [0, 68], "limit": [0, 68]},
   "spineBend": {"low": "bent back", "high": "bent forward from the pelvis", "easy": [-22, 62], "limit": [-38, 85]},
   "spineSide": {"low": "bent to the side", "high": "bent to the side", "easy": [-30, 30], "limit": [-45, 45]},
   "spineTurn": {"low": "turned from the pelvis", "high": "turned from the pelvis", "easy": [-42, 42], "limit": [-58, 58]}
@@ -96,6 +100,10 @@
  "grip_along": {"category": "grip", "unit": "degrees", "expected": [50, 90], "warning": 40, "means": "The handle runs along the fingers instead of across them."},
  "grip_open": {"category": "grip", "unit": "degrees", "expected": [105.0, 220], "frames": 6, "means": "Open fingers (grip.curl) on a handle, a warning if the thing moves with the hand, else a note."},
  "unknown_handle": {"category": "grip", "frames": 6, "means": "The hand holds something that nobody described."},
+ "held_no_shape": {"since": 6, "category": "grip", "means": "A joint carries an object without points or an attached shape."},
+ "released_in_air": {"since": 6, "category": "grip", "unit": "m", "expected": [0, 0.01], "warning": 0.01, "means": "Vertical clearance below a stationary release without nearby support, handover or flight."},
+ "held_tilt": {"since": 6, "category": "grip", "unit": "degrees", "expected": [0, 5], "warning": 5, "means": "Largest angle between the object's local up axis and world up during a hold marked level."},
+ "held_hand_off": {"since": 6, "category": "grip", "unit": "m", "expected": [0, 0.05], "warning": 0.05, "means": "The palm is away from both the grip origin and the held shape or the hand is asked to relax during a hold."},
  "open_hand_pulls": {"category": "grip", "unit": "degrees", "expected": [0, 60], "warning": 80, "means": "An open hand moves a part, and the palm looks away from the way it goes."},
  "palm_off_surface": {"category": "grip", "unit": "degrees", "expected": [0, 40], "warning": 55, "error": 115, "means": "An open hand is put on a surface, and its palm looks past it."},
  "palm_beside_surface": {"category": "grip", "unit": "m", "expected": [0, 0.03], "warning": 0.035, "means": "An open hand is put on a surface, and its palm stays in front of it."},
@@ -133,6 +141,7 @@
  "bone_spins": {"since": 3, "category": "flow", "unit": "degrees", "expected": [0, 15], "warning": 20, "error": 45, "frames": 6, "window": 9, "means": "An upper arm, a forearm, a thigh or a shin turns about itself so far in one frame while the bone after it does not come along, and back within `window` frames. Every joint stays in its place, so only a skin shows it. An error from `error` degrees, or when it happens in so many frames."},
  "frozen_part": {"category": "flow", "unit": "s", "expected": [0, 0.7], "note": 24, "warning": 45, "means": "Frames in which a part stays stiff while the rest of the body moves."},
  "arm_behind": {"category": "flow", "unit": "s", "expected": [0, 0.5], "warning": 22, "means": "Frames in which an arm with nothing to do stays bent behind the trunk."},
+ "idle_arm": {"since": 6, "category": "flow", "unit": "degrees", "expected": [0, 60], "warning": 60, "means": "Angle from straight down to the idle wrist seen from its shoulder while standing, bending or squatting."},
  "all_at_once": {"category": "flow", "unit": "parts", "expected": [0, 3], "warning": 5, "means": "Of six parts of the body so many start or stop in the same frame."},
  "limb_snap": {"category": "flow", "severity": "warning", "means": "A limb snaps straight. Measured by motion_analyze craft."},
  "moves_in_lockstep": {"category": "flow", "severity": "warning", "means": "Many joints start, peak and arrive together. Measured by motion_analyze craft."},
@@ -146,8 +155,8 @@
  "looks_late": {"category": "eyes", "unit": "s", "expected": [0.33, 0.67], "note": 4, "means": "The eyes reach it fewer than so many frames before the hand does."}
 },
 "film": {
- "version": 2,
- "about": "The limits of a report on a film that was copied (motion_follow). They have a number of their own, because no take is passed or failed by them: they only decide which places a person is asked to look at. `trunk` is the length of the trunk in the picture. The number is in rlink.film and in follow.json; a report without it is older.",
+ "version": 3,
+ "about": "The limits of a report on a film that was copied (motion_follow). They have a number of their own, because no take is passed or failed by them: they decide which places a person is asked to look at and, since version 3, how somebody is placed who was copied with the camera of another person of the film (`room`). `trunk` is the length of the trunk in the picture. The number is in rlink.film and in follow.json; a report without it is older.",
  "values": {
   "picture.off": {"value": 0.22, "unit": "trunk", "means": "A joint may be so far from where the passes agree to see it (`picture`)."},
   "picture.agree": {"value": 0.15, "unit": "trunk", "means": "The passes agree on a place in the picture if they are not farther apart."},
@@ -171,7 +180,56 @@
   "legs.unsure": {"value": 0.3, "unit": "share", "means": "An ankle, heel and toe outside the picture were not seen if the reader is less sure than this (`unseen`)."},
   "other.jump": {"value": 0.5, "unit": "trunk per frame squared", "means": "The trunk of one person does not change its speed by more in a frame (`unseen`). With 15 pictures per second and fewer, somebody 0.4 m beside is not found by it, 0.8 m is."},
   "other.apart": {"value": 0.6, "unit": "trunk", "means": "And the passes do not lie farther apart on one person."},
-  "background.lost": {"value": 0.3333333333333333, "unit": "share", "means": "A shot with more of its pictures in which the background was not followed says nothing about its camera (`camera`)."}
+  "background.lost": {"value": 0.3333333333333333, "unit": "share", "means": "A shot with more of its pictures in which the background was not followed says nothing about its camera (`camera`)."},
+  "room.same": {"value": 0.15, "unit": "trunk", "means": "A reading that is not farther from that of another person of the film, in the median of shoulders, elbows, wrists, hips, knees and ankles, lies on that person and is left out (`unseen`)."},
+  "room.passes": {"value": 0.6, "unit": "trunk", "means": "Two people lie over each other in the picture if the middles of their trunks are nearer (`unseen`)."},
+  "room.across": {"value": 0.85, "unit": "share", "means": "How large a person is comes from pictures in which so much of the body lies across the view, as long as there are enough of them. One who bends towards the camera looks small."},
+  "room.larger": {"value": 1.2, "unit": "share", "means": "Nobody is taken for larger than this against the first person. Whoever would have to be is above the floor."},
+  "room.sure": {"value": 1.15, "unit": "share", "means": "Beyond this a distance that the feet tell is not trusted: the person may stand higher and not be larger (`camera`)."},
+  "room.first": {"value": 0.05, "unit": "share", "means": "If the camera of the first person came from somewhere else, that person may be so much larger or smaller than the engine's body before it is told (`camera`)."},
+  "room.unsure": {"value": 0.1, "unit": "m", "means": "If the way between two people towards the camera may be farther off, their distance is not trusted and it is told (`camera`)."},
+  "room.marks": {"value": 0.04, "unit": "share", "means": "The marks of a reader lie beside the joints. So far off, against the distance from the camera, may the place on the floor be where feet are seen, and so far off, against its length, every distance between two people (`unsureMetres`)."},
+  "room.lean": {"value": 0.2, "unit": "m", "means": "Hips that are farther from where the reader has them against the ankles, along the view, say that the copy leans to reach its place (`camera`)."},
+  "room.focal": {"value": 0.15, "unit": "share", "means": "How far a focal length may be off that nobody gave (`room.unsure`)."},
+  "room.pitch": {"value": 1.5, "unit": "degrees", "means": "The same for how far the camera looks up or down."},
+  "room.off": {"value": 0.12, "unit": "m", "means": "Feet higher than this are above the floor."},
+  "room.jump": {"value": 0.8, "unit": "s", "means": "No jump lasts longer. Feet that stay above the floor beyond it are told (`camera`)."},
+  "room.inside": {"value": 0.2, "unit": "m", "means": "Two pelvises that are nearer to each other along the floor are told (`camera`)."},
+  "room.cut": {"value": 0.4, "unit": "m", "means": "A person whose place jumps farther at a cut is told (`camera`)."}
+ }
+},
+"generated": {
+ "version": 2,
+ "about": "How the feet and joints of a motion out of the model are measured, and what the engine does about them before it delivers it (motion_feet.py). They have a number of their own, because no take is passed or failed by them. The number is in the field `feet` of every candidate. Lengths are metres and frames are those of 30 per second.",
+ "values": {
+  "slide.low": {"value": {"toe": 0.045, "ankle": 0.14}, "unit": "m", "means": "A foot is on the ground while its toe and its ankle are lower than this. The way that the toe goes meanwhile, both feet added up, is slideMetres."},
+  "slide.pace": {"value": 1.0, "unit": "m/s", "means": "A foot that goes faster than this swings and does not slide."},
+  "slide.flat": {"value": 0.095, "unit": "m", "means": "A foot with its ankle lower than this is flat. What toe and ankle both go then is wholeFootMetres: a foot that rolls or turns about one of them does not count."},
+  "limits": {"value": {"elbow": [-8, 155], "elbow sideways": [-15, 15], "knee": [-8, 155], "knee sideways": [-15, 15], "hip": [-35, 130], "hip sideways": [-35, 55], "ankle": [-60, 30], "ankle sideways": [-35, 35], "spine": [-35, 85], "spine turned": [-50, 50], "spine sideways": [-40, 40], "neck": [-70, 60], "neck turned": [-85, 85], "neck sideways": [-50, 50]}, "unit": "degrees", "means": "The range of an adult with some room, each from the turn of the bone itself. beyondDegrees is the most that any joint goes past it. An ankle counts up from the flat foot, bent up is positive, and sideways is what the foot is turned in the shin."},
+  "told": {"value": {"slide": 0.2, "seconds": 4.5, "joint": 2}, "unit": "m, s, degrees", "means": "Feet that slide more than this in so many seconds, and a joint that goes further past its limit, stand in the list of what did not pass (rlink.findings) as something that can be seen. A shorter motion has the same limit, a longer one as much more as it is longer. A real person who walks forward slides about 11 cm in 4.5 s by this measure, and backwards 27."},
+  "stand": {"value": {"toe": 0.05, "pace": 0.55, "rest": 0.25, "frames": 4, "gap": 2}, "unit": "m, m/s, frames", "means": "A foot stands while its toe is lower than toe and slower than pace, for so many frames, if it is once slower than rest. Up to gap frames that miss this do not end it."},
+  "stand.high": {"value": {"near": 0.02, "level": 0.002, "frames": 6, "hips": 0.3, "support": 0.8, "toe": 0.03, "told": 10, "step": 0.1}, "unit": "m, m, frames, m, m, m, frames, m", "means": "Height must vary by less than level over frames and by less than near over the stand. A step needs clearance of hips and evidence from the other foot or a low landing. With both feet raised the hips must be at least support above the lower toe. Estimate the surface by subtracting toe from the median toe height. Count steps at least step high from told frames on."},
+  "hold.glide": {"value": 0.08, "unit": "m", "means": "A foot that goes farther than this from the middle of its stand glides, as on ice, and is left alone. If it rests at several places on the way, each of them is a stand."},
+  "hold.most": {"value": 0.03, "unit": "m", "means": "No hip, knee, ankle or toe may move farther than this from the model, including heel lift. Horizontal toe correction tapers from six tenths of the limit."},
+  "undo.motion": {"value": 0.005, "unit": "m", "means": "Allowed increase in the length of each first and second difference of a hip, knee, ankle or toe in space at 30 fps. Both correspond to 0.15 m/s in speed or change of velocity over one frame."},
+  "hold.ease": {"value": 1, "unit": "frames", "means": "So long a foot has at both ends of a stand to come to its place and to leave it."},
+  "hold.flat": {"value": [0.09, 0.105], "unit": "m", "means": "Below the first height of the ankle a foot is flat, above the second its heel is up."},
+  "hold.turn": {"value": 10, "unit": "degrees", "means": "A flat foot that turns by less than this wobbles, and keeps its heading. More is a turn on the ball of the foot, and stays. At both ends of a stand a foot is let go where it is turned by more than half of this from its middle: it comes or leaves with the body."},
+  "hold.reach": {"value": 0.992, "unit": "share", "means": "How far a leg is stretched to hold its foot, or as far as it was. Where the hips cannot come down enough for that the foot is moved less, so that no knee goes straight that was bent."},
+  "hold.lower": {"value": 0.04, "unit": "m", "means": "The most that the hips come down for a leg that is too short for its place."},
+  "heel.ankle": {"value": 28, "unit": "degrees", "means": "An ankle over a foot on the ground bends up as far as this. Then the heel rises about the ball of the foot."},
+  "heel.frames": {"value": 6, "unit": "frames", "means": "So long before and after the heel begins to rise and is down again, and the hips likewise."},
+  "undo.joint": {"value": 1, "unit": "degrees", "means": "A stand is given back if holding it takes a joint of its leg so much further past its limit."},
+  "undo.knee": {"value": 15, "unit": "degrees", "means": "The same if a knee changes its speed in one frame by so much more than before."},
+  "choice.legs": {"value": 0.06, "unit": "m", "means": "Nearer than this the bones of the two legs are inside each other. Such a result of an edit is taken only if all are like that."},
+  "edit.window": {"value": {"frames": 24, "pins": 5, "more": 2}, "unit": "frames, frames, results", "means": "An edit of one pose makes so many frames before and after it again. As many as pins beyond that are pinned to the clip, and the new part fades in over them. If its first result is not good it makes so many more, and takes the one whose centimetres of sliding beyond those of the clip and degrees past a limit add up to the least."},
+  "edit.edge": {"value": 15, "unit": "frames", "means": "So far from both ends of the clip a pose has to be, or the body has no time to get there and back."},
+  "edit.off": {"value": 0.02, "unit": "m", "means": "Nearer than this the edited joint has arrived. A result that misses by more is not good, and every centimetre more counts like one of sliding."},
+  "edit.same": {"value": 5, "unit": "frames", "means": "An edit of the same joint so near in time replaces the one before. What other edits put somewhere stays there."},
+  "edit.heel": {"value": 25, "unit": "degrees", "means": "In the edited pose an ankle over a standing foot bends up as far as this. Then the heel rises."},
+  "edit.weight": {"value": 0.12, "unit": "m", "means": "The weight of the edited pose may be so much farther beside the feet than in the clip. Beyond it the model is not told where the feet stand, so that the body can take a step."},
+  "edit.lean": {"value": 8, "unit": "degrees", "means": "A trunk that leans back by more than this, upright and the clip taken off, is not good."},
+  "edit.again": {"value": {"slide": 0.1, "joint": 5, "jump": 1.5}, "unit": "m, degrees, m/s", "means": "A result is not good either if its feet slide by so much more than in the clip, a joint goes so much further past its limit, or a knee or a foot changes its speed within one frame by so much more than the quickest change of the clip there."}
  }
 },
 "audition": {

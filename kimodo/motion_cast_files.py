@@ -4,6 +4,8 @@ import re
 
 import numpy as np
 
+import motion_credits
+
 KINDS = {"scene.json": ("motion.scene", "metadata"), "view.json": ("motion.view", "view"), "scene.glb": ("glb", "export"), "scene.blend": ("blender", "export"), "scene.fbx": ("motion.export", "export")}
 MASTER = re.compile(r"jobs/([^/]+)/([0-9]{2})/motion\.npz")
 SCENE = re.compile(r"jobs/([^/]+)/scene\.json")
@@ -42,6 +44,8 @@ def context(name):
         if (folder/"objects.json").is_file() and "characterScale" in (saved := _read(folder/"objects.json")):
             return dict(characterScale=saved["characterScale"])
         args = _read(folder/"request.json")["args"]
+        if "characterScale" not in args and (folder/"edit.json").is_file():
+            args = _read(folder/"edit.json")
         return dict(characterScale=args["characterScale"]) if "characterScale" in args else {}
     except (OSError, ValueError, LookupError, TypeError):
         return {}
@@ -300,6 +304,8 @@ def deliver(job, args, stage, progress, notes=(), more=None):
     warnings = [*notes, *problems, *found["warnings"]]
     scene["warnings"], scene["reviewFrames"] = warnings, sorted({*found["reviewFrames"], *(blow["frame"]+7 for blow in stage.blows if blow["frame"]+7 < stage.n)})
     scene["passed"] = bool(found["passed"] and all(row["keys"]["passed"] for row in performers))
+    if owed := motion_credits.now():
+        scene["credits"] = owed
     save(job/"scene.json", scene)
     result = summary(scene, args)
     before = len(warnings)
@@ -339,7 +345,7 @@ def summary(scene, args):
         people.append(dict({k: row[k] for k in ("name", "path", "characterScale", "start", "source", "edited", "face", "chains") if k in row}, passed=keys["passed"], warnings=keys["warnings"][:6],
                            **({"moreWarnings": len(keys["warnings"])-6} if len(keys["warnings"]) > 6 else {}), targets=len(keys["targets"]), **({"missedTargets": missed[:8]} if missed else {}),
                            **({"clearance": keys["clearance"][:6]} if keys.get("clearance") else {}), **({"held": keys["held"]} if keys.get("held") else {}), **{k: keys[k] for k in ("parts", "accents", "hits", "flights", "eased") if keys.get(k)},
-                           **({"interaction": {k: keys["interaction"][k] for k in ("score", "scores", "worst") if k in keys["interaction"]}} if keys.get("interaction") else {}), body=keys.get("body", [])[:20]))
+                           **({"interaction": {k: keys["interaction"][k] for k in ("score", "scores", "worst", "heldTilt") if k in keys["interaction"]}} if keys.get("interaction") else {}), body=keys.get("body", [])[:20]))
     return dict(schema=scene["schema"], passed=scene["passed"], fps=scene["fps"], frames=scene["frames"], joints=77, skeleton="somaskel77", scene=whole, performers=people, touches=[{k: v for k, v in row.items() if k != "asked"} for row in scene["touches"]],
                 between=scene["between"], looks=scene["looks"], **({"reactions": scene["reactions"]} if scene["reactions"] else {}), warnings=scene["warnings"], reviewFrames=scene["reviewFrames"],
                 rounds=scene["rounds"], rootMotion=args.get("rootMotion", "travel"), unreal=args.get("unreal", False), **{k: scene[k] for k in ("clips", "seams", "loop") if k in scene},
@@ -494,7 +500,7 @@ def admit(name, args):
         if not SCENE.fullmatch(path):
             raise ValueError(f"{path!r} is a single motion among whole scenes. Take only scene.json files, or only motion.npz files.")
         source(path, {".json"})
-        opened(path)
+        _, scene = opened(path)
     if name == "kimodo_review":
         used = ("source", "seconds", "start", "fps", "view", "frames", "film", "description")
         if extra := sorted(args.keys()-set(used)):
@@ -503,6 +509,9 @@ def admit(name, args):
                              f"in a film as long as `seconds`. For stills from any side take one performer: source jobs/{Path(names[0]).parts[1]}/01/motion.npz with views or problems.{more}")
         if round(args.get("seconds", 2)*film_fps(args)) > 240:
             raise ValueError("At most 240 frames: leave fps out, or film the rest with start.")
+        if "frames" in args:
+            from motion_cast_picture import wanted
+            wanted(args, scene)
         return
     allowed = {"motion_compose": ("clips", "blendFrames", "alignHeading", "blender", "unreal", "glb", "rootMotion", "loopMode", "loopBlendFrames", "expectedFrames", "groundMetres"),
                "motion_loop": ("source", "startFrame", "endFrame", "loopMode", "blendFrames", "expectedFrames", "blender", "unreal", "glb", "rootMotion", "groundMetres")}[name]

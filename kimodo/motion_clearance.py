@@ -347,7 +347,7 @@ def allowance(n, solid, part, rests, fists, touches, scale, told=True):
     return allowed
 
 
-def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None):
+def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None, window=None):
     """Deepest overlap per body part and solid, in the units of the tracks, deepest first. poses None: nobody knows what carries the body."""
     told, poses = poses is not None, poses or ()
     limbs, placed = Limbs(tracks, sk, lines, scale), Placed(obstacles, objects, homes)
@@ -381,17 +381,27 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
             over, worst = (depth > allowed[frame]) | out, np.zeros(n)
             np.maximum.at(worst, frame[over], depth[over])
             for a, b in runs(worst > 0):
-                mine = np.flatnonzero(over & (frame >= a) & (frame < b))
-                if b-a < 2 and worst[a:b].max() < max(rules.at("clearance.brush"), allowed[a]+rules.at("clearance.brushOver")) and not out[mine].any():
+                if window and (b <= window[0] or a >= window[1]):
                     continue
+                mine = np.flatnonzero(over & (frame >= a) & (frame < b))
+                duration = b-a
+                if duration < 2 and worst[a:b].max() < max(rules.at("clearance.brush"), allowed[a]+rules.at("clearance.brushOver")) and not out[mine].any():
+                    continue
+                if window:
+                    mine = mine[(frame[mine] >= window[0]) & (frame[mine] < window[1])]
+                    if not len(mine):
+                        continue  # The window covers only a gap between contacts.
+                    a, b = frame[mine[0]], frame[mine[-1]]+1
                 mine = mine[out[mine]] if out[mine].any() else mine
                 k = mine[depth[mine].argmax()]
                 rows.append(row(limbs, placed, solid, part, moments[k], depth[k], spot[k], owner[k], (a, b), ground, bool(core[k]), back.get(k)))
+                if window:
+                    rows[-1]["_duration"] = duration
                 if out[k]:
                     rows[-1]["through"] = True
                 # Long in the top of a box with the seat or the thighs, and nobody said that it carries the body.
                 peak, move = moments[k][0], np.array(rows[-1]["moveMetres"])
-                if (part in _SEATED and b-a >= 10 and above[peak] and allowed[peak] == TOUCH and depth[k] < REST*max(1., scale)+.04
+                if (part in _SEATED and duration >= 10 and above[peak] and allowed[peak] == TOUCH and depth[k] < REST*max(1., scale)+.04
                         and move[1] > .9*np.linalg.norm(move)):
                     rows[-1]["seat"] = True
     return sorted(rows, key=lambda r: -r["depthMetres"])

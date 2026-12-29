@@ -33,7 +33,7 @@ def properties(file):
         source=dict(file, description="jobs/<id>/motion.npz of a motion_keyframe job. Its request is read, not only its pictures."),
         example=dict(type="string", minLength=1, maxLength=80, description="Instead of source: a shipped performance, for example enter-driver-seat-car, "
                      "exit-driver-seat-car or car-full-cycle. motion_guide {\"example\":\"list\"} names them."),
-        request=dict(type="object", description="Instead of source: a whole motion_keyframe request."),
+        request=dict(type="object", description="A motion_keyframe request without wait. If available, set wait on the outer motion_fit call."),
         **{"from": dict(one, description="The kit that the source was made on. Only needed when its request has raw numbers and no kits.")},
         kits=kits,
         rounds=dict(type="integer", minimum=0, maximum=16, description=f"Most rounds of repair per take. Default {ROUNDS}. 0 only fits and measures."),
@@ -56,6 +56,7 @@ def validate(args, schema, check):
     if "request" in args:
         from jsonschema import ValidationError, validate as valid
         from motion_keys import explain
+        _require("wait" not in args["request"], "request.wait is invalid. Move wait to the outer motion_fit call.")
         try:
             valid(args["request"], schema)
         except ValidationError as error:
@@ -91,13 +92,14 @@ def told(args, read, home):
             rows += [example(name) for name in rows[0].get("variants", ())]
         return [(row["id"], copy.deepcopy(row["request"]), row.get("suits", {})) for row in rows]
     if "request" in args:
-        from motion_keys import timed
-        return [(None, _whole(timed(copy.deepcopy(args["request"]))), {})]
+        from motion_keys import meant, timed
+        return [(None, _whole(meant(timed(copy.deepcopy(args["request"])))), {})]
     file = (home/args["source"]).parent/"request.json"
     _require(file.is_file(), f"{args['source']} does not come from motion_keyframe: there is no request beside it. Give request, or fit the job that it was composed from.")
     saved = read(file)
     _require(saved.get("name") == "motion_keyframe", f"{args['source']} comes from {saved.get('name')}. motion_fit reads the poses of a motion_keyframe job.")
-    return [(None, _whole(copy.deepcopy(saved.get("authored") or saved["args"])), {})]
+    from motion_keys import meant
+    return [(None, _whole(meant(copy.deepcopy(saved.get("authored") or saved["args"]), saved["args"])), {})]
 
 
 def _whole(request):
@@ -211,31 +213,8 @@ def _mirrored_kit(spec):
 
 
 def _mirrored_thing(row, own):
-    row = copy.deepcopy(row)
-    if own:
-        return row                                 # its kit is mirrored, and with it the way that it opens
-    for key in ("origin", "points"):
-        if key in row:
-            row[key] = _flip(row[key])
-    if "axis" in row or any("degrees" in key for key in row.get("keys", ())):
-        x, y, z = row.get("axis", (0., 1., 0.))
-        slides = (row.get("mechanism") or {}).get("kind") == "slider"
-        row["axis"] = [-x+0., y, z] if slides else [x, -y+0., -z+0.]
-    for key in row.get("keys", ()):
-        if "position" in key:
-            key["position"] = _flip(key["position"])
-    for hold in row.get("held", ()):
-        hold["joint"] = _other(hold["joint"])
-    for flight in row.get("flights", ()):
-        for key in ("to", "velocity"):
-            if key in flight:
-                flight[key] = _flip(flight[key])
-        if "spinDegreesPerSecond" in flight:
-            x, y, z = flight.get("spinAxis", (1., 0., 0.))
-            flight["spinAxis"] = [x, -y+0., -z+0.]
-    if "path" in (row.get("mechanism") or {}):
-        row["mechanism"]["path"] = [_flip(p) for p in row["mechanism"]["path"]]
-    return row
+    from motion_mirror import thing
+    return copy.deepcopy(row) if own else thing(row)
 
 
 def _mirrored_solid(row):
@@ -279,7 +258,9 @@ def moved(args, position, yaw):
             # Who stands at the origin and looks ahead without a word has to be told now.
             body = row.setdefault("pelvis", {})
             if "anchor" not in body:
-                body.setdefault("position", [0., 1., 0.])
+                if "position" not in body:
+                    from motion_keys_solve import initial_height
+                    body["position"] = [0., initial_height(args, args.get("groundMetres", 0.)), 0.]
                 body.setdefault("yawDegrees", 0.)
         for key in (*LIMBS, "pelvis"):
             part = row.get(key)
@@ -312,7 +293,11 @@ def moved(args, position, yaw):
 
 def _moved_thing(row, place, way):
     row = copy.deepcopy(row)
-    if "origin" in row or "keys" not in row and "held" not in row:
+    if (row.get("mechanism") or {}).get("kind") == "slider" and "path" not in row["mechanism"] and "axis" not in row:
+        from motion_drive import axis_of
+        row["axis"] = axis_of(row)
+    first = min((h["startFrame"] for h in row.get("held", ())), default=math.inf)
+    if "origin" in row or not any("position" in k and k["frame"] <= first for k in row.get("keys", ())):
         row["origin"] = place(row.get("origin", [0., 0., 0.]))
     for key in ("axis", "points"):
         if key in row:
@@ -371,7 +356,7 @@ def without_missing(request, scene, notes):
             if name is None or name in scene.anchors:
                 continue
             other = STAND_INS.get(name.split("-", 1)[1] if name not in STAND_INS and "-" in name else name)
-            _require(other is not None, f"This kit has no place {name!r}, which the {LIMBS[key].replace('-', ' ')} needs in the pose at frame {pose['frame']}.")
+            _require(other is not None, f"This kit has no place {name!r}, which the {LIMBS[key].replace('-', ' ')} needs in the pose at frame {pose['frame']}. {scene.hint(name)}")
             settled = any(text.startswith("pelvis@") for text in pose.get("support", ())) and pose.get("spine", {}).get("leanDegrees", 0.) < 28.
             # A hand lies on the lap once the legs are in. Until then the thighs still come up, and it holds on to what is ahead.
             settled = settled and sum("-foot@" in text for text in pose.get("support", ())) > 0 or pose is request["poses"][-1]

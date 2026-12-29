@@ -453,24 +453,37 @@ def _general(b, lo, hi, types, strike, scene=()):
                            rank=dict(stop_and_go=5, legs_through=8).get(kind, 7)))
         if kind != "stop_and_go":
             look.append(_mark(b, lo+row["peakFrame"], why))
-    facts = dict(seconds=round((hi-lo-1)/b.fps, 3), timingSpreadMilliseconds=None if spread is None else round(spread, 1))
+    facts = dict(seconds=round((hi-lo-1)/b.fps, 3), timingSpreadMilliseconds=None if spread is None else round(spread, 1),
+                 groundInferred=b.ground is None, groundMetres=b.floor)
+    if b.sk.name == "smplx22":
+        facts["unavailableChecks"] = "Wrist and ankle twist, leg crossing and stops need a SOMA rig."
+    elif _missing_rotations(b):
+        facts["unavailableChecks"] = "Leg crossing needs global rotations."
+    elif (hi-lo-1)*30/b.fps < 59-1e-6:
+        facts["unavailableChecks"] = "Stop-and-go needs about two seconds of motion."
     facts.update(_fingers(b, lo, hi, notes))
     _balance(b, lo, hi, types, scene, facts, notes, look)
     return facts, notes, look
 
 
+def _missing_rotations(b):
+    import motion_rules
+    return motion_rules.rule() >= 6 and b.data.get("global_rot_mats") is None
+
+
 def _bodily(b, lo, hi):
     """Joints turned farther than people can, legs in each other and a body that keeps stopping. Same numbers as the key pose report."""
     import motion_readback as read
-    step = _beat(b)                                    # The numbers count frames at 30 per second.
-    if b.sk.name == "smplx22" or abs(b.fps/step-30) > 1 or hi-lo < 3*step:
+    if b.sk.name == "smplx22":
         return []
-    part = {key: b.data[key][lo:hi:step] for key in ("local_rot_mats", "global_rot_mats", "posed_joints")}
-    spans = [(a*step, min(c*step, hi-lo)) for a, c in read.stops(part, b.sk)]
-    rows = [dict(row, startFrame=row["startFrame"]*step, peakFrame=row["peakFrame"]*step, endFrame=min(row["endFrame"]*step, hi-lo))
-            for row in (*read.wrung(part, b.sk), *read.crossed(part, b.sk))]
-    return [*read.wringing([row for row in rows if "side" in row]), *read.crossing([row for row in rows if "left" in row]),
-            *read.resting([(a+lo+b.offset, c+lo+b.offset) for a, c in spans])]
+    part = {key: b.data[key][lo:hi] for key in ("local_rot_mats", "posed_joints")}
+    crossed = []
+    if not _missing_rotations(b):
+        part["global_rot_mats"] = b.data["global_rot_mats"][lo:hi]
+        crossed = read.crossed(part, b.sk, fps=b.fps)
+    spans = read.stops(part, b.sk, fps=b.fps)
+    return [*read.wringing(read.wrung(part, b.sk, fps=b.fps), advisory=True), *read.crossing(crossed),
+            *read.resting([(a+lo+b.offset, c+lo+b.offset) for a, c in spans], fps=b.fps)]
 
 
 def _fingers(b, lo, hi, notes):
@@ -521,19 +534,36 @@ def _outside(b, points, lo, hi):
     return np.where(np.isfinite(value), value, np.nan)
 
 
+def _contact_track(b, joint):
+    from motion_quality import target_points, uses_palm
+    if uses_palm(b.sk, joint) and b.data.get("global_rot_mats") is None:
+        return None
+    return target_points(b.data, b.sk, joint)
+
+
 def _carried(b, scene):
     """Frames with another support: something to lean on, and something that can hold the whole body up."""
     import numpy as np
     low = np.stack([b.x[s+p][:, 1] for s in ("left", "right") for p in ("Knee", "Elbow", "Wrist")]+[b.x["head"][:, 1]])
     down = (low.min(axis=0) < b.floor+.12) | (b.x["pelvis"][:, 1] < b.floor+.25)
     lean, hold = down.copy(), down.copy()
-    for row in scene:
+    from motion_scene import _constraint, _signals
+    for index, row in enumerate(scene):
         if row.get("mode") == "contact":
             span = slice(max(0, row.get("startFrame", 0)-b.offset), max(0, row.get("endFrame", 9600)-b.offset))
-            lean[span] = True
+            if span.start >= min(span.stop, b.n):
+                continue
+            rule = _constraint(row, index, b.offset, b.offset+b.n)
+            track = _contact_track(b, row["joint"])
+            if track is None:
+                continue
+            touch = _signals(track[span], rule)[0] <= rule["toleranceMetres"]
+            lean[span] |= touch
             # A hand on a door handle steadies a body. Only a seat, a foothold or an overhead grip carries it.
             side, part = row["joint"].split("-") if "-" in row["joint"] else ("", "")
-            hold[span] |= part != "hand" or b.x[side+"Wrist"][span, 1] > b.x[side+"Shoulder"][span, 1]
+            if part == "hand":
+                touch &= b.x[side+"Wrist"][span, 1] > b.x[side+"Shoulder"][span, 1]
+            hold[span] |= touch
     return lean, hold
 
 
@@ -1221,15 +1251,18 @@ def _interaction(b, lo, hi, spec, context):
     from motion_scene import _constraint, _signals
     rules = [(i, row) for i, row in enumerate(context.get("scene", ()), 1) if row.get("mode") == "contact"]
     notes, look, rows, h = [], [], [], _beat(b)
+    missing_palm = False
     for index, raw in rules[:6]:
         rule = _constraint(raw, index, lo+b.offset, hi+b.offset)
         a, c = max(lo, rule["startFrame"]-b.offset), min(hi, rule["endFrame"]-b.offset)
         if c-a < 1:
             continue
         name = rule["joint"]
-        track = b.x["pelvis"] if name == "pelvis" else b.x[_END[name]]
-        if name == "pelvis":
-            track = b.data["posed_joints"][:, 0].astype(float)
+        track = _contact_track(b, name)
+        if track is None:
+            missing_palm = True
+            continue
+        track = track.astype(float)
         part = name.replace("hand", "arm").replace("foot", "leg")
         error = _signals(track[lo:hi], rule)[0]
         touch = error <= rule["toleranceMetres"]
@@ -1284,6 +1317,8 @@ def _interaction(b, lo, hi, spec, context):
     facts = dict(contacts=rows)
     if b.sk.name != "somaskel77" or _fingers(b, lo, hi, [])["fingers"] != "animated":
         facts["grip"] = "fingers_not_animated"
+    if missing_palm:
+        facts["unavailableChecks"] = "Palm contacts need global rotations."
     return dict(facts=facts, notes=notes, look=look)
 
 
@@ -1457,7 +1492,7 @@ def _reaction(b, other, shift, hit, end, facts, notes, look):
 def _load(name, fps, ground=None, *, frame=None):
     from compose import load_clip, skeleton
     from motion_quality import pose_tracks
-    r, p, _ = load_clip(dict(source=name, sourceFps=fps), retain_rate=True)
+    r, p, _ = load_clip(dict(source=name, sourceFps=fps), analysis=True)
     sk = skeleton(r.shape[1])
     if frame is not None:
         if frame >= len(p):
@@ -1542,6 +1577,9 @@ def _measure(b, lo, hi, spec, context, mode):
     for kind in types:
         row = dict(type=kind, coverage="partial", facts={}, findings=[], needsEyes=EYES[kind])
         checks.append(row)
+        if kind in ("functional", "burst") and _missing_rotations(b):
+            row.update(coverage="not_covered", facts=dict(unavailableChecks="This check needs global rotations."))
+            continue
         need = _NEEDS.get(kind)
         if need and not (context.get(need[0]) and (kind != "interaction" or any(
                 s.get("mode") == "contact" for s in context["scene"]))):
@@ -1557,6 +1595,8 @@ def _measure(b, lo, hi, spec, context, mode):
                  _transition(b, lo, hi, spec, context) if kind == "transition" else
                  _partner(b, lo, hi, spec, context))
         row.update(facts=found["facts"], findings=found["notes"])
+        if kind == "interaction" and "unavailableChecks" in row["facts"] and not row["facts"]["contacts"]:
+            row["coverage"] = "not_covered"
         look.extend(found["look"])
         keep.extend(found.get("keep", ()))
     return general, checks, keep, look

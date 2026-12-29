@@ -111,7 +111,7 @@ def things_around(origin, count):
                 moving={row["name"]: moving[row["name"]] for row in objects}, homes={row["name"]: np.asarray(row.get("origin", home_of(row)), float) for row in objects})
 
 
-def of_source(name, data, scene=None):
+def of_source(name, data, scene=None, *, ground=None):
     """The stage of any NPZ of the studio. A key-pose job and what was joined from some bring their scene, `scene` adds or replaces it."""
     from plugin import read
     tracks, sk = body_of(data)
@@ -131,10 +131,12 @@ def of_source(name, data, scene=None):
                 found = things_around(origin, n)
                 found.update(poses=args.get("poses", []), contacts=args.get("contacts", []), ground=args.get("groundMetres", 0.))
                 if origin.operation in motion_origin.OWN:
-                    poses, contacts, ground = joined(report, n)
-                    found.update(poses=poses, contacts=contacts, ground=args.get("groundMetres", ground))
+                    poses, contacts, joined_ground = joined(report, n)
+                    found.update(poses=poses, contacts=contacts, ground=args.get("groundMetres", joined_ground))
         except (OSError, ValueError, LookupError, TypeError, AttributeError):
             found = found if "moving" in found else {}              # The body is shown and judged without its scene too.
+    if ground is not None:
+        found["ground"] = ground
     if scene:
         import motion_keys_solve as solver
         size = scene.get("characterScale", found.get("size", 1.))
@@ -181,6 +183,7 @@ def of_scene(origin, tracks, sk):
     """What is around one performer of a scene: its things and solids, what this person holds, and the others."""
     from compose_objects import tracks as places
     from engine import arrays
+    import motion_rules
     from motion_keys_solve import home_of
     scene, count, job = origin.performer, len(tracks["posed_joints"]), origin.job
     if scene["frames"] != count or not origin.file:
@@ -189,7 +192,14 @@ def of_scene(origin, tracks, sk):
     me, mine = origin.me, origin.me["name"]+"."
     objects = [dict(row) for row in saved["objects"]]
     for row in objects:
-        held = [dict(hold, joint=hold["joint"][len(mine):]) for hold in row.pop("held", ()) if hold["joint"].startswith(mine) and "+" not in hold["joint"]]
+        holds = row.pop("held", ())
+        held = [dict(hold, joint=hold["joint"][len(mine):]) for hold in holds if hold["joint"].startswith(mine) and "+" not in hold["joint"]]
+        if motion_rules.rule() >= 6:
+            # Keep the handoff when the receiving performer is filtered out of this view.
+            starts = {hold["startFrame"] for hold in holds}
+            for hold in held:
+                if hold["endFrame"] in starts:
+                    hold["passed"] = True
         if held:
             row["held"] = held
     found = dict(size=me["characterScale"], ground=scene["groundMetres"], partners={}, objects=objects, obstacles=saved.get("obstacles", []), moving=moving,
@@ -224,6 +234,7 @@ def struck(poses, blows):
 
 def joined(file, n):
     """Key poses and contacts of the clips that a take was joined from, at their frames in the result."""
+    from compose import adjusted_step
     from plugin import read
     poses, contacts, ground = [], [], 0.
     report = read(file) if file.is_file() else {}
@@ -236,7 +247,7 @@ def joined(file, n):
         if not origin or "repeat" in clip or not (origin.performer or origin.operation == "motion_keyframe"):
             continue
         ground = origin.performer.get("groundMetres", ground) if origin.performer else origin.args.get("groundMetres", ground)
-        pace = clip.get("sourceFps", FPS)*clip.get("speed", 1)/FPS
+        pace = adjusted_step(clip) or clip.get("sourceFps", FPS)*clip.get("speed", 1)/FPS
         there = lambda frame: first+round((frame-clip.get("startFrame", 0))/pace)  # noqa: B023,E731
         poses += [dict({k: row[k] for k in ("name", "support", "move") if k in row}, frame=there(row["frame"])) for row in origin.args.get("poses", ())
                   if start <= there(row["frame"]) < end]

@@ -50,6 +50,11 @@ def _require(condition, message):
         raise ValueError(message)
 
 
+def axis_of(row):
+    """A slider travels forward by default. A hinge turns about the vertical."""
+    return row.get("axis", (0., 0., 1.) if (row.get("mechanism") or {}).get("kind") == "slider" else (0., 1., 0.))
+
+
 def check(row, where):
     """Refuse a part that has no way to go, or whose weight and sizes nobody could work with."""
     mechanism = row.get("mechanism") or {}
@@ -57,7 +62,7 @@ def check(row, where):
         rule = MECHANISM["properties"][key]
         if "minimum" in rule:
             _require(rule["minimum"] <= value <= rule["maximum"], f"{where}.mechanism.{key} is {value:g}, allowed are {rule['minimum']:g} to {rule['maximum']:g}.")
-    _require(math.hypot(*row.get("axis", (0., 1., 0.))) > 1e-6, f"{where}.axis must not be zero.")
+    _require(math.hypot(*axis_of(row)) > 1e-6, f"{where}.axis must not be zero.")
     path = mechanism.get("path")
     if path:
         _require(mechanism.get("kind") == "slider", f"{where}.mechanism.path is the rail of a slider. Write kind slider, or leave it out.")
@@ -93,7 +98,7 @@ class Part:
         self.latch, self.opens = bool(m.get("latch")), m.get("opens")
         self.known = bool(m.get("kilograms"))
         self.path = m.get("path")
-        self.axis, self.origin = row.get("axis", (0., 1., 0.)), row.get("origin", (0., 0., 0.))
+        self.axis, self.origin = axis_of(row), row.get("origin", (0., 0., 0.))
 
     def near(self, q):
         """How far it is from the middle of the stop that has hold of it, in shares of its width, or None."""
@@ -390,13 +395,30 @@ def _rail(row, s):
     """Metres beside the origin after s metres along the rail."""
     path = (row.get("mechanism") or {}).get("path")
     if not path:
-        size = math.hypot(*row.get("axis", (0., 0., 1.)))
-        return [s*v/size for v in row.get("axis", (0., 0., 1.))]
+        axis = axis_of(row)
+        size = math.hypot(*axis)
+        return [s*v/size for v in axis]
     for a, b in zip(path, path[1:]):
         size = math.dist(a, b)
         if s <= size or b is path[-1]:
             return [x+(y-x)*s/max(size, 1e-9) for x, y in zip(a, b)]
         s -= size
+
+
+def rail_distance(row, moved):
+    """Project a displacement onto the rail. Like _rail, extend the final segment."""
+    path = row["mechanism"].get("path") or [(0., 0., 0.), _rail(row, 1.)]
+    best, length = (math.inf, 0.), 0.
+    for a, b in zip(path, path[1:]):
+        span = math.dist(a, b)
+        axis = [(y-x)/span for x, y in zip(a, b)]
+        along = max(0., sum((v-x)*u for v, x, u in zip(moved, a, axis)))
+        if b is not path[-1]:
+            along = min(along, span)
+        distance = math.dist(moved, [x+along*u for x, u in zip(a, axis)])
+        best = min(best, (distance, length+along))
+        length += span
+    return best[1]
 
 
 def _thinned(keys):
@@ -463,7 +485,7 @@ def pull(part, row, local, load, opening):
         size = math.dist(a, b)
         return [(y-x)/size for x, y in zip(a, b)], load
     sign = (row.get("mechanism") or {}).get("opens", 1)
-    a, b = (turn(row.get("axis", (0., 1., 0.)), sign*(opening+d), local) for d in (-.5, .5))
+    a, b = (turn(part.axis, sign*(opening+d), local) for d in (-.5, .5))
     size = max(1e-9, math.dist(a, b))
     return [(y-x)/size for x, y in zip(a, b)], load/max(.05, math.degrees(size))
 
@@ -479,12 +501,15 @@ def opening(row, positions, turned):
         if not part.path:
             axis = np.array(part.axis, float)
             return away @ (axis/np.linalg.norm(axis))
-        dense = np.linspace(0., part.limit or 1., 400)
-        rail = np.array([_rail(row, s) for s in dense])
-        return dense[np.linalg.norm(away[:, None]-rail, axis=2).argmin(axis=1)]
+        return np.array([rail_distance(row, place) for place in away])
     axis = np.array(part.axis, float)/np.linalg.norm(part.axis)
     sine = np.stack((turned[:, 2, 1]-turned[:, 1, 2], turned[:, 0, 2]-turned[:, 2, 0], turned[:, 1, 0]-turned[:, 0, 1]), 1) @ axis/2
     angle = np.degrees(np.unwrap(np.arctan2(sine, (np.trace(turned, axis1=1, axis2=2)-1)/2)))
+    # Unwrapping tracks changes, but the first frame can already be several turns from shut.
+    first = next((k["degrees"] for k in row.get("keys", ()) if "degrees" in k), angle[0])
+    turns = round((first-angle[0])/360.)
+    if turns and abs(first-angle[0]-360.*turns) < 1e-5:
+        angle += 360.*turns
     return angle*(m.get("opens") or (1. if abs(angle.max()) >= abs(angle.min()) else -1.))
 
 

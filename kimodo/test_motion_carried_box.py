@@ -9,7 +9,7 @@ from scipy.optimize import minimize_scalar
 
 import motion_audition as audition
 import motion_carried_box as prop
-from motion_quality import effector_index, pose_tracks
+from motion_quality import pose_tracks, target_points
 import motion_scene
 import plugin
 import test_motion_audition
@@ -149,12 +149,12 @@ class Geometry(unittest.TestCase):
         sk, r, p = pose(77)
         before = pose_tracks(r, p, sk, 30)
         goal = contact(before, sk)
-        wrist = before["posed_joints"][15, effector_index(sk, "right-hand")]
+        palm = target_points(before, sk, "right-hand")[15]
         target = np.asarray(goal["position"]) + [0., 0., .25]
         prop_spec = box(anchor="right-hand", sizeMetres=[.01]*3, offsetMetres=[0., 0., .25],
                         obstacles=[obstacle(target-.001, target+.001)])
         guard = dict(mode="inside", joint="right-hand", radiusMetres=.001,
-                     boxMin=(wrist-.002).tolist(), boxMax=(wrist+.002).tolist())
+                     boxMin=(palm-.002).tolist(), boxMax=(palm+.002).tolist())
         blocked, info = motion_scene.repair_scene(r, p, sk, dict(scene=[goal], space=[guard]))
         self.assertEqual(info["reason"], "space_conflict")
         np.testing.assert_array_equal(blocked, r)
@@ -170,14 +170,14 @@ class Worker(unittest.TestCase):
     setUp = test_motion_audition.AuditionTests.setUp
     exercise = test_motion_audition.AuditionTests.exercise
 
-    def test_wrist_distance_and_body_clearance_do_not_admit_a_wide_box(self):
+    def test_palm_distance_and_body_clearance_do_not_admit_a_wide_box(self):
         sk, r, p = pose(77)
         r[:] = np.eye(3)
         p[:, 1] = .85
         fk = pose_tracks(r, p, sk, 30)
         center = prop.trajectory(fk, sk, box())[0]
-        left, right = (effector_index(sk, j) for j in prop.ANCHORS[1:])
-        span = float(np.linalg.norm(fk["posed_joints"][0, left] - fk["posed_joints"][0, right]))
+        left, right = (target_points(fk, sk, j)[0] for j in prop.ANCHORS[1:])
+        span = float(np.linalg.norm(left-right))
         gate = center+[.709, 0., 1.5]
         post = obstacle(gate-.001, gate+.001)
         body = dict(post, mode="avoid", joint="body", radiusMetres=.04)

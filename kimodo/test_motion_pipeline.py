@@ -26,7 +26,7 @@ class PipelineTests(unittest.TestCase):
             (self.base / filename).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / filename, self.base / filename)
         self.cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(self.base / "plugin.py")]
-        self.server = subprocess.Popen([*self.cmd, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.server = subprocess.Popen([*self.cmd, "serve", "--full"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        cwd=self.base, text=True, encoding="utf8")
         self.addCleanup(self.close_server)
         self.rpc("initialize", protocolVersion="2025-11-25")
@@ -146,7 +146,7 @@ class PipelineTests(unittest.TestCase):
                                                        toleranceMetres=.0001, mode="keys")))]
         args = dict(motions=[name], phases=phases, idempotencyKey="a"*32,
                     expectedSources={name: hashlib.sha256(self.clip.read_bytes()).hexdigest()})
-        done = self.terminal(self.call("motion_audition", **args))
+        done = self.terminal(self.call("motion_audition", wait=15, **args))
         self.assertEqual(done, self.call("motion_audition", **args))
         self.assertEqual(done["timing"]["modelLoadMs"], 0)
         self.assertEqual(done["files"], [f"jobs/{done['id']}/audition.json"])

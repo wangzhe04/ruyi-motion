@@ -42,9 +42,9 @@ def _row(required=(), description=None, **properties):
                 **(dict(description=description) if description else {}))
 
 
-KITS = dict(type="array", minItems=1, maxItems=4, description="Things that the performer uses, by kind instead of by boxes: a car with its door, handles, seat, "
-            "sill, roof edge and steering wheel. The engine adds their solids to obstacles and their moving parts to objects, and poses name their places "
-            "(anchor, or words in position). motion_guide {\"topics\":[\"kits\"]} lists every place and measure. The same poses then run on another car: motion_fit.",
+KITS = dict(type="array", minItems=1, maxItems=4, description='Use motion_guide {"kit":"suv"} for places and measures. 用 kit 查点位和尺寸。 '
+            "Use a place as an anchor or in position. The engine adds solids to obstacles and moving parts to objects. "
+            "Use motion_fit to adapt the poses to another kit.",
             items=_row(
                 ["preset"], preset=dict(type="string", enum=sorted(motion_kits.PRESETS), description="The nearest kind. Everything can be changed with measures. "
                                         "custom is empty: give anchors, parts and solids."),
@@ -129,7 +129,7 @@ class Kit:
             if name in self.anchors:
                 self.anchors[name] = dict(self.anchors[name], position=place)
         for name, row in spec.get("anchors", {}).items():
-            _require("position" in row or name in self.anchors, f"kits: the anchor {name!r} is new and needs position.")
+            _require("position" in row or name in self.anchors, f"kits: the anchor {name!r} is new and needs position. {guide_hint(spec['preset'])}")
             self.anchors[name] = {**self.anchors.get(name, dict(grip="flat")), **row}
         for i, row in enumerate(spec.get("parts", ())):
             _held_to(dict(motion_drive.MECHANISM, description=""), row.get("mechanism", {}), f"kits.parts[{i}].mechanism")
@@ -212,6 +212,53 @@ def _turned(v, yaw):
     return [c*v[0]+s*v[2], v[1], c*v[2]-s*v[0]]
 
 
+def guide_hint(preset):
+    return f'查点位和尺寸。See motion_guide {{"kit":"{preset}"}}.'
+
+
+def guide(name):
+    """The same anchors and defaults as a request with just this preset, before moving any parts."""
+    presets = motion_kits.PRESETS
+    preset = name if name in presets else next((p for p, row in presets.items() if row["kind"] == name and not row["measures"]), None)
+    if preset is None:
+        choices = sorted(set(presets) | set(motion_kits.DEFAULTS))
+        raise ValueError(f"kit {name!r} is unknown. Choose a preset or kind. 请选择预设或类别。 {', '.join(choices)}.")
+    kit = Kit(dict(preset=preset))
+    places = {}
+    for key, row in kit.anchors.items():
+        grip = row["grip"]
+        use = {"look": "look", "tread": "step", "pedal": "step pedal", "flat": "palm"}.get(grip, "grip "+grip)
+        if key == "seat":
+            use = "seat pelvis"
+        elif key == "ground":
+            use = "step"
+        places[key] = [row["position"], use]
+        if "part" in row:
+            places[key].append(row["part"])
+    units = dict(default="metres")
+    if any(k.endswith("Degrees") for k in kit.measures):
+        units["*Degrees"] = "degrees"
+    if "doorKilograms" in kit.measures:
+        units["doorKilograms"] = "kg"
+    if "rungs" in kit.measures:
+        units["rungs"] = "count"
+    for key in ("frame", "flap", "grab", "slides", "tail", "toward", "armrests"):
+        if key in kit.measures:
+            units[key] = "0/1"
+    side = "Facing +z, +x points left for side=left (default), right for side=right. +x 朝所选侧，默认左侧。"
+    axes = "Kit metres [x out, y up, z forward]. 局部坐标，米，向外、向上、向前。"
+    if kit.kind == "vehicle":
+        side += " Front row, steering=left. Wheel and pedals at driver seat only. 前排左舵，仅驾驶位有方向盘和踏板。"
+        axes += " Origin at ground level by seat, on outer skin. 原点在座位旁车身外沿的地面上。"
+    elif kit.kind in ("door", "cabinet"):
+        side += " Hinge on this side. 铰链在所选侧。"
+    if kit.kind in ("cabinet", "drawer"):
+        axes += " Front faces -z, +z goes in. 正面朝 -z，+z 向里。"
+    return dict(preset=preset, kind=kit.kind, side=side, axes=axes,
+                placesFormat="[position, use, moving part if any] at rest. 静止时的位置、用途、活动部件（如有）。",
+                places=places, measures=kit.measures, units=units)
+
+
 def _measured(spec):
     """The sizes of the preset with what the caller knows better, and places that were measured exactly."""
     preset = motion_kits.PRESETS[spec["preset"]]
@@ -220,10 +267,12 @@ def _measured(spec):
     given, exact = dict(spec.get("measures", {})), {}
     if "sockets" in spec:
         _require(preset["kind"] == "vehicle", "kits.sockets are read for vehicles. For other things write them as anchors.")
-        read, exact = _sockets(spec["sockets"], known, spec.get("side", "left"))
+        read, exact = _sockets(spec["sockets"], known, spec.get("side", "left"), spec["preset"])
         given = {**read, **given}
     wrong = sorted(set(given)-set(known))
-    _require(not wrong, f"kits.measures: unknown {', '.join(wrong)}. A {preset['kind']} has {', '.join(sorted(known))}.")
+    if wrong:
+        fields = ", ".join(sorted(known)) or "no measures"
+        raise ValueError(f"kits.measures: unknown {', '.join(wrong)[:48]}. A {preset['kind']} has {fields}. {guide_hint(spec['preset'])}")
     result = {**known, **given}
     if hasattr(motion_kits, "check_"+preset["kind"]):
         problem = getattr(motion_kits, "check_"+preset["kind"])(result)
@@ -237,7 +286,7 @@ ALIASES = {"handle": "handle-outside", "outside-handle": "handle-outside", "door
            "pedals": "pedal-gas", "accelerator": "pedal-gas", "brake": "pedal-brake"}
 
 
-def _sockets(row, known, side):
+def _sockets(row, known, side, preset):
     """Sizes and exact places from points that somebody measured on the model."""
     turn, points = ENGINES[row.get("engine", "gltf")], {}
     for point in row["points"]:
@@ -246,7 +295,7 @@ def _sockets(row, known, side):
         points[ALIASES.get(name, name)] = turn(*point["position"])
     allowed = {"ground", *motion_kits.SOCKETS}
     wrong = sorted(set(points)-allowed)
-    _require(not wrong, f"kits.sockets: unknown {', '.join(wrong)}. Use {', '.join(sorted(allowed))}.")
+    _require(not wrong, f"kits.sockets: unknown {', '.join(wrong)[:100]}. Use {', '.join(sorted(allowed))}. {guide_hint(preset)}")
     sign = 1. if side == "left" else -1.
     points = {name: [sign*x, y, z] for name, (x, y, z) in points.items()}
     skin = next((points[name][0]-more for name, more in motion_kits.SKIN.items() if name in points), None)
@@ -275,11 +324,20 @@ class Scene:
         _require(len(set(names)) == len(names), "kits: give every kit but one its own name, its places are then name-place.")
         self.anchors = {kit.called(name): (kit, row) for kit in self.kits for name, row in kit.anchors.items()}
 
+    def hint(self, name):
+        matches = [kit for kit in self.kits if kit.name and name.startswith(kit.name+"-")]
+        kit = max(matches, key=lambda k: len(k.name)) if matches else next((k for k in self.kits if not k.name), None)
+        return guide_hint((kit or self.kits[0]).spec["preset"] if self.kits else "sedan")
+
     def find(self, name, where):
         if name not in self.anchors:
             near = sorted(self.anchors, key=lambda known: -len(set(known.split("-")) & set(name.split("-"))))
-            raise ValueError(f"{where}: no kit has a place {name!r}. " + (f"Known: {', '.join(near[:28])}." if near else
-                             "Add kits, for example [{\"preset\": \"sedan\"}]."))
+            # Keep whole names and leave room for the guide call in a short refusal.
+            near = near[:28]
+            while len(", ".join(near)) > 420:
+                near.pop()
+            known = f"Known: {', '.join(near)}." if near else 'Add kits, for example [{"preset": "sedan"}].'
+            raise ValueError(f"{where}: no kit has a place {name!r}. {known} {self.hint(name)}")
         return self.anchors[name]
 
     def term(self, text, axis, where):
@@ -451,8 +509,20 @@ def named(args):
     return "kits" in args or any("drive" in row for row in args.get("objects", ()))
 
 
+def positions(args):
+    """Expand world xyz shorthand before repeating, mirroring or placing poses."""
+    keys = ("pelvis", "leftHand", "rightHand", "leftFoot", "rightFoot")
+    poses = args.get("poses", ())
+    if "base" not in args and any(isinstance(p.get(k), dict) and "by" in p[k] for p in poses for k in keys):
+        raise ValueError("by needs a base clip. Otherwise give an absolute position.")
+    if not any(isinstance(p.get(k), list) for p in poses for k in keys):
+        return args
+    return dict(args, poses=[dict(p, **{k: dict(position=p[k]) for k in keys if isinstance(p.get(k), list)}) for p in poses])
+
+
 def expand(args):
     """The plain request: numbers instead of names, solids, moving parts with a key per frame. Others come back as they are."""
+    args = positions(args)
     if not named(args):
         _unnamed(args)
         return args

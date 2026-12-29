@@ -14,7 +14,12 @@ READER = ("sourceFps", "bvhUp", "bvhForward")
 
 def register(tool, file, number, string, enum, boolean):
     axes = dict(bvhUp=enum("Y", "Z"), bvhForward=enum("X", "-X", "Y", "-Y", "Z", "-Z"))
+    from motion_credits import SCHEMA as CREDITS
     common = dict(source=file, **axes,
+                  restPose=dict(enum("auto", "file"), description="Use file to trust a bent bind pose. 自动判断，或用 file 保留弯曲的静止姿势。"),
+                  soles=dict(enum("auto", "source"), description="Use source to skip sole tilt correction. 用 source 保留脚底倾角。"),
+                  restSource=dict(file, description="Another clip of the same skeleton in which the person stands upright, e.g. inbox/stand.bvh. Only for a file whose rest pose is no standing body: "
+                                  "the error or the warning asks for it."), credits=CREDITS,
                   buffers=dict(type="array", minItems=1, maxItems=16, uniqueItems=True, items=file,
                                description="External glTF .bin inputs, e.g. inbox/hero.bin."),
                   sourceFps=dict(number(1, 240, "number"), description="glTF sampling fps (default 30) or override source cadence. Omit for UE JSON."),
@@ -30,9 +35,12 @@ def register(tool, file, number, string, enum, boolean):
     tool("motion_asset_import", "Retarget one inspected humanoid clip to editable SOMA 77 motion.npz, 30 fps. "
          "Use exact action, slot and armature from inspection for ambiguous matches. "
          "Source frame range is clip-relative [startFrame,endFrame). Optional blender/unreal exports default off. "
-         "Poll kimodo_status then review the master with kimodo_review.", dict(common, **span,
+         "Poll kimodo_status. result.cameIn says in facts what came in: how long, what the body does from where to where, where feet stand, what is missing. Then review the master with "
+         "kimodo_review.", dict(common, **span,
          action=string("Action name or FBX take"), slot=string("Action slot identifier"), armature=string("Armature object name"),
          scene=dict(boolean, description="Use evaluated Blender scene including NLA instead of selecting an Action."),
+         feet=dict(enum("held", "source"), description="held (default): feet that stand stay where they stand, because another skeleton makes them slide. source leaves them as they come: for skating, "
+                   "for a moonwalk, or if a hold looks wrong. See result.asset.rig.feet."),
          rootMotion=enum("travel", "inPlace"), groundOffsetMetres=number(-100, 100, "number"),
          blender=boolean, unreal=boolean, glb=dict(boolean, description="Adds motion.glb for Godot, Unity and three.js.")), ["source"])
     tool("motion_asset_ue", "Read one locally registered UE Animation Sequence via its trusted project. "
@@ -64,6 +72,12 @@ def validate(operation, args):
         raise ValueError("Use scene=true only for Blender, without action or slot")
     if ext != ".bvh" and any(k in args for k in ("bvhUp", "bvhForward")):
         raise ValueError("Axis overrides apply to BVH only")
+    if "restSource" in args:
+        if args.get("restPose") == "file":
+            raise ValueError("Choose restPose=file or restSource. 两者只能选一个。")
+        other = source(args["restSource"], EXTENSIONS, 128)
+        if other.suffix.lower() == ".blend":
+            check_blend(other)
     if "buffers" in args:
         if ext not in (".gltf", ".glb"):
             raise ValueError("buffers apply to glTF only")
@@ -110,7 +124,7 @@ def samples(data):
     return data
 
 
-def _blender(job, path, args, inspect, progress=None):
+def _blender(job, path, args, inspect, progress=None, poses=False):
     import motion_child
     from plugin import save, source, read
     with tempfile.TemporaryDirectory(dir=job) as tmp:
@@ -125,7 +139,7 @@ def _blender(job, path, args, inspect, progress=None):
                     path = directory / "input.bvh"
                     path.write_bytes(stream.read())
         request = {k: args[k] for k in (*SELECTION, *READER) if k in args}
-        save(directory / "request.json", dict(request, source=str(path), inspect=inspect))
+        save(directory / "request.json", dict(request, source=str(path), inspect=inspect, **({"poses": True} if poses else {})))
         command = [sys.executable, "-I", "-B", "-X", "utf8", Path(__file__).with_name("motion_asset_blender.py"), "request.json"]
         try:
             motion_child.run(command, cwd=directory, stdin=subprocess.DEVNULL, timeout=600, progress=progress)
@@ -157,7 +171,7 @@ def next_import(job, inventory, args):
         name = f"jobs/{job.name}/{sample.name}"
         request = dict(source=name, expectedSources={name: sha256(sample)})
     else:
-        names = [args["source"], *args.get("buffers", [])]
+        names = [args["source"], *args.get("buffers", []), *([args["restSource"]] if "restSource" in args else [])]
         request = dict(args, expectedSources={name:sha256(source(name, EXTENSIONS | {".bin"}, 128)) for name in names})
     rigs = inventory["armatures"]
     actions = inventory["actions"]
@@ -169,13 +183,49 @@ def next_import(job, inventory, args):
     return dict(tool="motion_asset_import", arguments=request)
 
 
-def _inspect(job, inventory, args):
+def _poses(job, path, args, chosen, progress=None):
+    """Poses from all over a file, for a rest pose that is no standing body: names, rows and where each one is."""
+    from plugin import read
+    if path.suffix.lower() == ".json":
+        data = samples(read(path))
+        some = sorted({round(k*(len(data["frames"])-1)/599) for k in range(600)})
+        return data["names"], [data["frames"][i] for i in some], [dict(frame=i) for i in some]
+    data = _blender(job, path, dict({k: v for k, v in args.items() if k not in SELECTION}, **chosen), False, progress, poses=True)
+    return data["names"], data["poses"], data["posesAt"]
+
+
+def looked_up(job, path, rig, args, chosen, progress=None):
+    """This skeleton with poses of the whole file, or of the clip that restSource names, if its rest pose is crooked or may have tilted feet. Else as it is."""
+    from motion_asset_rig import inspect_rig
+    from plugin import source
+    state = inspect_rig({k: v for k, v in rig.items() if k != "frames"}, args).get("restPose", {})
+    if "crooked" not in state and ("soles" not in state or args.get("soles") == "source"):
+        return rig
+    if progress:
+        progress("looking for a frame in which the person stands")
+    other = args.get("restSource")
+    if other:
+        # Its own axes, if it is of another kind than the clip.
+        args = {k: v for k, v in args.items() if k not in ("buffers", *(("bvhUp", "bvhForward") if not other.lower().endswith(".bvh") else ()))}
+        names, rows, at = _poses(job, source(other, EXTENSIONS, 128), dict(args, source=other), {}, progress)
+        at = [dict(row, source=other) for row in at]
+    else:
+        names, rows, at = _poses(job, path, args, chosen, progress)
+    if missing := [name for name in rig["names"] if name not in names]:
+        raise ValueError(f"restSource has another skeleton: it has no bone {', '.join(missing[:4])}. Name a clip of the same character.")
+    order = [names.index(name) for name in rig["names"]]
+    return dict(rig, poses=[[row[k] for k in order] for row in rows], posesAt=at)
+
+
+def _inspect(job, inventory, args, path=None, progress=None):
     from motion_asset_rig import inspect_rig
     from plugin import save
-    for rig in inventory["armatures"]:
+    for number, rig in enumerate(inventory["armatures"]):
         _skeleton(rig)
-        rig["rig"] = inspect_rig(rig, args)
-        del rig["rest"]
+        if path is not None and number < 4:
+            rig = dict(rig, **{k: v for k, v in looked_up(job, path, rig, args, dict(armature=rig["name"]), progress).items() if k in ("poses", "posesAt")})
+        inventory["armatures"][number]["rig"] = inspect_rig(rig, args)
+        del inventory["armatures"][number]["rest"]
     inventory["next"] = next_import(job, inventory, args)
     save(job / "asset.json", inventory)
     # Keep status and MCP replies bounded even for libraries of clips.
@@ -208,7 +258,8 @@ def execute(job, operation, args, progress):
     if source.suffix.lower() == ".json":
         data = samples(read(source))
         if inspect:
-            return _inspect(job, _inventory(data), args)
+            return _inspect(job, _inventory(data), args, source, progress)
+        data = looked_up(job, source, data, args, {}, progress)
         start, end = args.get("startFrame", 0), args.get("endFrame", len(data["frames"]))
         if not 0 <= start < end <= len(data["frames"]):
             raise ValueError("Range outside the sampled clip")
@@ -216,8 +267,9 @@ def execute(job, operation, args, progress):
     else:
         data = _blender(job, source, args, inspect, progress)
         if inspect:
-            return _inspect(job, data, args)
+            return _inspect(job, data, args, source, progress)
         samples(data)
+        data = looked_up(job, source, data, args, {k: data["meta"][k] for k in ("armature", "action", "slot", "scene") if data["meta"].get(k)}, progress)
     progress("retargeting source skeleton to SOMA 77")
     return _master(job, data, args, progress)
 
@@ -226,6 +278,7 @@ def _master(job, data, args, progress):
     import numpy as np
     import torch
     from compose import derive, export, skeleton
+    from motion_asset_told import facts
     from kimodo.exports.motion_io import save_kimodo_npz
     from plugin import read, save
     from motion_asset_rig import retarget, ue_difference, ue_tracks
@@ -257,6 +310,7 @@ def _master(job, data, args, progress):
     elif report["travel"]["reachMetres"] < .1:
         report["travel"]["note"] = "This clip does not travel. Its root stays in place."
     report["warnings"] += leap_warning(values["root_positions"], 30, "Check the range of the source for a cut or a reset.")
+    report["cameIn"] = facts(data, rig, values, sk)
     export(job, motion, sk, report, progress, unreal=report["unreal"], blender=args.get("blender", False))
     if report["unreal"] and (difference := ue_difference(data, read(job / "motion.ue.json"))):
         # Back on the skeleton it came from. Told, because no check of the delivery compares it with the source.

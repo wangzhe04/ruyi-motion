@@ -17,7 +17,7 @@ if all(Path(__file__).with_name(name).is_file() for name in ("motion_keys.py", "
                                                               "motion_clearance.py", "motion_skin.py", "motion_hits.py", "motion_throw.py", "motion_flight.py",
                                                               "motion_run.py")):
     SUBMIT += ("motion_keyframe",)
-if all(Path(__file__).with_name(name).is_file() for name in ("motion_follow.py", "motion_follow_solve.py", "motion_film.py", "motion_keys.py", "motion_keys_solve.py",
+if all(Path(__file__).with_name(name).is_file() for name in ("motion_follow.py", "motion_follow_solve.py", "motion_follow_room.py", "motion_film.py", "motion_keys.py", "motion_keys_solve.py",
                                                               "motion_surface.py")):
     SUBMIT += ("motion_follow",)
 # Several performers in one scene.
@@ -31,7 +31,7 @@ if "motion_keyframe" in SUBMIT and all(Path(__file__).with_name(name).is_file() 
     SUBMIT += ("motion_fit",)
 ASSETS = ()
 if all(Path(__file__).with_name("motion_asset" + suffix + ".py").is_file()
-       for suffix in ("", "_blender", "_rig", "_access", "_gltf", "_ue", "_unreal")):
+       for suffix in ("", "_blender", "_rig", "_mend", "_told", "_access", "_gltf", "_ue", "_unreal")):
     from motion_asset import OPERATIONS as ASSETS
     SUBMIT += ASSETS
 INPUTS = {".wav", ".json", ".npz", ".bvh", ".csv", ".webm", ".mp4", ".mov", ".mkv", ".fbx", ".gltf", ".glb", ".blend", ".bin"}
@@ -182,7 +182,8 @@ def capabilities():
                                   workerPriority=True,
                                   motionPlan=planner(),
                                   promptBatch=Path(__file__).with_name("motion_prompt_batch.py").is_file(),
-                                  generationFingerprint=True, contactEvidence=True,
+                                  generationFingerprint=True, contactEvidence=True, heldFeet=Path(__file__).with_name("motion_feet.py").is_file(),
+                                  poseEdit=Path(__file__).with_name("motion_repose.py").is_file(),
                                   sceneConstraints=scene, sceneRepair=scene,
                                   sceneSweep=scene and Path(__file__).with_name("motion_space.py").is_file(),
                                   reachSweep=Path(__file__).with_name("motion_space.py").is_file(),
@@ -210,7 +211,7 @@ def capabilities():
                                   kits=kits(), drivenParts="motion_fit" in SUBMIT, fit="motion_fit" in SUBMIT, continues="motion_keyframe" in SUBMIT,
                                   follow="motion_follow" in SUBMIT, assetImport=bool(ASSETS),
                                   assetFormats=["fbx-binary", "blend", "glb", "gltf", "bvh", "ruyi.asset.v1"] if ASSETS else [],
-                                  ueSequenceRead="local-grant" if ASSETS else False,
+                                  ueSequenceRead="local-grant" if ASSETS else False, cameIn=bool(ASSETS), credits=True,
                                   viewFile="ruyi.motion.view.v1" if view else False, viewOnly=view, glb=view, glbClips=view, takesTogether=view,
                                   editorVerifyOnly=getattr(motion_editor, "VERIFY_ONLY", False),
                                   editorPlayback=all(hasattr(motion_editor, name) for name in
@@ -229,7 +230,7 @@ def sha256(path):
 
 
 def sources(args):
-    names = [args[key] for key in ("source", "previous", "cameraPath", "constraintFile") if key in args]
+    names = [args[key] for key in ("source", "previous", "cameraPath", "constraintFile", "restSource") if key in args]
     names.extend(args.get("buffers", []))
     names.extend(args.get("others", []))
     names.extend(args.get("motions", []))
@@ -242,8 +243,7 @@ def sources(args):
         names.extend(name for name in craft_sources(args["craft"]) if name != args.get("reference"))
     if "reference" in args:
         names.append(args["reference"])
-    if "replaceRange" in args:
-        names.append(args["replaceRange"]["source"])
+    names.extend(args[key]["source"] for key in ("replaceRange", "edit") if key in args)
     for group in ("clips", "pins", "actions"):
         names.extend(item["source"] for item in args.get(group, []))
     if "poses" in args:
@@ -255,10 +255,15 @@ def sources(args):
     return list(dict.fromkeys(names))
 
 
+def _request_words(args):
+    """Only the top-level call options are outside the request."""
+    plain = {k: v for k, v in args.items() if k not in ("idempotencyKey", "priority", "wait")}
+    return dict(plain, expectedSources=plain.get("expectedSources") or {})
+
+
 def asked(args):
     """The digest of a request as its caller wrote it, before the engine worked anything out."""
-    plain = {k: v for k, v in args.items() if k not in ("idempotencyKey", "priority")}
-    return hashlib.sha256(json.dumps(dict(plain, expectedSources=plain.get("expectedSources") or {}), sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(_request_words(args), sort_keys=True).encode()).hexdigest()
 
 
 REQUEST = "ruyi.motion.request.v1"
@@ -266,8 +271,8 @@ REQUEST = "ruyi.motion.request.v1"
 
 def request_digest(name, args):
     """One number for a complete request: for the card that a person says yes to, for the ledger of a workbench and for the receipt. It covers the words
-    of the caller, as `asked` does, and the rules that the answer will go by, so a yes ends when the rules change. The key and the place in the line
-    are left out. Only the engine works it out: two languages write one number in different ways.
+    of the caller, as `asked` does, and the rules that the answer will go by, so a yes ends when the rules change.
+    Only the engine works it out: two languages write one number in different ways.
 
     It tells one request from another. It is no protection against a program that writes into the studio."""
     import math
@@ -285,8 +290,7 @@ def request_digest(name, args):
         if isinstance(value, dict):
             return {key: plain(item) for key, item in value.items()}
         return [plain(item) for item in value] if isinstance(value, list) else value
-    words = {k: v for k, v in args.items() if k not in ("idempotencyKey", "priority")}
-    body = [REQUEST, name, motion_rules.versions(name), dict(words, expectedSources=words.get("expectedSources") or {})]
+    body = [REQUEST, name, motion_rules.versions(name), _request_words(args)]
     # Escaped, not UTF-8: a sentence that was cut in the middle of an emoji has a digest too.
     return hashlib.sha256(json.dumps(plain(body), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -447,6 +451,20 @@ def checked_status(job, status, *, masters=False):
             failure.update(scope="masters", error="No complete set of verified motion masters for this job.")
         return failure
     return status
+
+
+def credited(job, manifest, rows):
+    """Write down whose work this is, once: in the receipt, and as a file beside what was made, in the folder of the job and in the one of its film. The word metadata is
+    one that every host knows."""
+    import motion_credits
+    home = job.parent.parent
+    folders = [folder for folder in (job, home/"motions"/job.name) if any(item["path"].startswith(folder.relative_to(home).as_posix()+"/") for item in manifest["artifacts"])]
+    motion_credits.write(folders, rows)
+    for folder in folders:
+        relative = (folder/motion_credits.FILE).relative_to(home).as_posix()
+        manifest["artifacts"].append(dict(path=relative, type="metadata", role="metadata", **fingerprint(job, relative)))
+    manifest["credits"] = rows
+    return manifest
 
 
 def seam_evidence(data, sk, seams, *, ground=None):
@@ -667,7 +685,7 @@ def describe(job, operation, args, result, hashes):
     # Clips that craft only looks at add no data to the output, so they cannot change its fidelity.
     edited = sources({k: v for k, v in args.items() if k != "craft"})
     inherited = {source_fidelity(home, path, digest) for path, digest in hashes.items() if path in edited}
-    patched = args.get("replaceRange", {}).get("source")
+    patched = args.get("replaceRange", args.get("edit", {})).get("source")
     has_estimated_patch = patched in hashes and source_fidelity(home, patched, hashes[patched]) == "contains_estimated_pose"
     for path in sorted(paths, key=lambda p: p.as_posix()):
         relative = path.relative_to(home).as_posix()
@@ -730,7 +748,10 @@ def describe(job, operation, args, result, hashes):
                         check_candidate(path.parent, item, candidate)
                     item.update({k: candidate[k] for k in ("seed", "batch", "sample", "batchSize", "metrics")})
                     item.update({k: candidate[k] for k in ("profile", "generationFingerprint", "biomechanics",
-                                                          "sceneSummary", "spaceSummary") if k in candidate})
+                                                          "sceneSummary", "spaceSummary", "feet", "choice", "edit") if k in candidate})
+                    if "edit" in args:
+                        edit = candidate["edit"]
+                        checks.append(dict(name="effector_targets", status="passed" if edit["arrived"] and all(old["stayed"] for old in edit.get("earlier", ())) else "failed"))
             if operation in ("motion_compose", "motion_loop"):
                 from compose import skeleton
                 item.update(metrics=result["metrics"], profile=result["profile"])
@@ -759,7 +780,9 @@ def describe(job, operation, args, result, hashes):
                 if "repair" in result:
                     item["repair"] = result["repair"]
                 if "targets" in result:
-                    item["targets"] = result["targets"]
+                    # Released clients expect the original target fields on a master.
+                    fields = ("frame", "joint", "errorMetres", "toleranceMetres", "passed", "beforeMetres", "reachClamped")
+                    item["targets"] = [{k: row[k] for k in fields if k in row} for row in result["targets"]]
                     passed = all(row["passed"] for row in result["targets"])
                     checks.append(dict(name="effector_targets", status="passed" if passed else "failed"))
                 seams = seam_evidence(data, skeleton(joints), result["seams"], ground=args.get("groundMetres"))

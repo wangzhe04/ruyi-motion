@@ -8,14 +8,15 @@ from pathlib import Path
 import re
 
 from motion_hyperlink import audition_support
+from motion_quality import ANALYSIS_MAX_FRAMES
 from motion_rules import AUDITION
 
 
 # (low, high, measured field, section, direction). Do not infer natural limits
 # from a single clip. An unset condition is deliberately not a hard constraint.
 _RULES = {
-    "framesMin": (3, 9600, "frames", "", "min"),
-    "framesMax": (3, 9600, "frames", "", "max"),
+    "framesMin": (3, ANALYSIS_MAX_FRAMES, "frames", "", "min"),
+    "framesMax": (3, ANALYSIS_MAX_FRAMES, "frames", "", "max"),
     "speedMin": (0, 1000, "averageSpeedMetresPerSecond", "profile", "min"),
     "speedMax": (0, 1000, "averageSpeedMetresPerSecond", "profile", "max"),
     "turnMinDegrees": (-36000, 36000, "turnDegrees", "profile", "min"),
@@ -48,7 +49,7 @@ CRITERIA = dict(
     type="object", additionalProperties=False, minProperties=1,
     description="Optional hard bounds over full source clips. Speed and velocity in m/s. Path and displacement "
                 "are horizontal. Rise is signed end minus start Y. Loop gates require loopMode. "
-                "grip checks wrist separation over [startFrame,endFrame) in metres, including linear "
+                "grip checks palm separation over [startFrame,endFrame) in metres, including linear "
                 "motion between adjacent samples. It cannot verify hand orientation or grasp.",
     properties={key: dict(type="integer" if key.startswith("frames") or key in _STEP_RULES or key == "maxLoopContactMismatch"
                          else "number", minimum=lo, maximum=hi) for key, (lo, hi, *_) in _RULES.items()})
@@ -159,22 +160,38 @@ def validate(args):
             validate_box(bound)
             continue
         if key == "grip":
-            properties = CRITERIA["properties"]["grip"]["properties"]
-            if (not isinstance(bound, dict) or not {"distanceMetres", "toleranceMetres"} <= bound.keys()
-                    or any(k not in properties or not _number(v, properties[k]) for k, v in bound.items())
-                    or bound.get("startFrame", 0) >= bound.get("endFrame", 9600)):
-                raise ValueError("Invalid grip distance or source interval")
+            grip = CRITERIA["properties"]["grip"]
+            if not isinstance(bound, dict):
+                raise ValueError(f"criteria.grip is {bound!r}. Supply an object with distanceMetres and toleranceMetres.")
+            for field in grip["required"]:
+                if field not in bound:
+                    raise ValueError(f"criteria.grip.{field} is missing. Supply a distance in metres.")
+            for field, value in bound.items():
+                rule = grip["properties"].get(field)
+                if rule is None:
+                    raise ValueError(f"criteria.grip.{field} is unknown. Remove this field.")
+                if not _number(value, rule):
+                    raise ValueError(f"criteria.grip.{field} is {value!r}. Use {rule['type']} values "
+                                     f"from {rule['minimum']} to {rule['maximum']}.")
+            start, end = bound.get("startFrame", 0), bound.get("endFrame", 9600)
+            if start >= end:
+                raise ValueError(f"criteria.grip.startFrame is {start} and endFrame is {end}. "
+                                 "Set endFrame above startFrame. The end is exclusive.")
             continue
-        if key not in _RULES or not _number(bound, CRITERIA["properties"][key]):
-            raise ValueError("Invalid audition criterion")
+        if key not in _RULES:
+            raise ValueError(f"criteria.{key} is unknown. Remove this field.")
+        rule = CRITERIA["properties"][key]
+        if not _number(bound, rule):
+            raise ValueError(f"criteria.{key} is {bound!r}. Use {rule['type']} values from {rule['minimum']} to {rule['maximum']}.")
         if key.startswith("maxLoop") and args.get("loopMode") not in ("inPlace", "travel"):
             raise ValueError("Use loopMode for loop closure criteria")
-        if "Min" in key and bound > criteria.get(key.replace("Min", "Max"), bound):
-            raise ValueError("Reversed audition range")
+        high = key.replace("Min", "Max")
+        if "Min" in key and type(criteria.get(high)) in (int, float) and bound > criteria[high]:
+            raise ValueError(f"criteria.{key} is {bound} and {high} is {criteria[high]}. Set {key} no higher than {high}.")
 
 
 def _measure(data, sk, grip, carried_box=None, trajectory=None):
-    from motion_quality import closest_approach, effector_index
+    from motion_quality import closest_approach, effector_index, target_points
     import numpy as np
     roots = data["root_positions"]
     delta = roots[-1] - roots[0]
@@ -196,7 +213,11 @@ def _measure(data, sk, grip, carried_box=None, trajectory=None):
                 return values
             if left == right or not (0 <= left < xyz.shape[1] and 0 <= right < xyz.shape[1]):
                 return values
-            separation = xyz[start:end, left].astype(float) - xyz[start:end, right].astype(float)
+            try:
+                a, b = (target_points(data, sk, hand, slice(start, end)) for hand in ("left-hand", "right-hand"))
+            except (KeyError, IndexError, TypeError, ValueError):
+                return values
+            separation = a.astype(float) - b.astype(float)
             distance = np.linalg.norm(separation, axis=-1)
             errors = np.abs(distance - grip["distanceMetres"])
             if np.isfinite(errors).all():
@@ -222,7 +243,7 @@ def _probe(data, sk, rate, criteria, intent, *, estimated, ground, offset=0, sou
             if key.endswith("PeakFrame") and value is not None:
                 values[key] = value+offset
     import motion_join
-    values.update(motion_join.worst(data, sk, rate, offset))
+    values.update(motion_join.worst(data, sk, rate, offset, ground=ground))
     if criteria.keys() & _STEP_RULES:
         values.update(motion_intent.step_events(data, sk, estimated=estimated, offset=offset, source=source))
     if SIX_POINT in criteria:
@@ -305,7 +326,7 @@ def _compact(report, criteria, index, digest):
     issues = list(report["issues"]) + gates
     decisive = []
     for issue in issues:
-        decisive.append({k: issue[k] for k in ("metric", "action", "value", "limit", "joint", "pin", "quantity",
+        decisive.append({k: issue[k] for k in ("metric", "action", "value", "limit", "bound", "part", "joint", "pin", "quantity",
                                                "frames") if k in issue})
     if status in ("passed", "measured") and (bio.get("eligible") is False or decisive):
         raise ValueError("Inconsistent audition evidence")
@@ -352,7 +373,7 @@ def _reference(args):
     from plugin import source
     name = args["reference"]
     fps = args.get("sourceFps", 30)
-    r, p, _ = load_clip(dict(source=name, sourceFps=fps), retain_rate=True)
+    r, p, _ = load_clip(dict(source=name, sourceFps=fps), analysis=True)
     sk = skeleton(r.shape[1])
     data = pose_tracks(r, p, sk, fps, args.get("groundMetres"))
     features = measure(data, sk, fps, estimated=estimated_source(name))
@@ -360,6 +381,7 @@ def _reference(args):
 
 
 def audition(job, args, progress):
+    from compose import AnalysisLengthError
     from motion_hyperlink import sha256
     from motion_quality import analyze, estimated_source, TargetWindowError
     from plugin import save, source
@@ -402,40 +424,48 @@ def audition(job, args, progress):
             values["comparison"] = comparison
         return values
 
-    candidates = []
+    candidates, warnings = [], []
     for index, path in enumerate(args["motions"], 1):
         progress(f"checking motion {index}/{len(args['motions'])}")
         digest = sha256(source(path, {".npz"}))
         if ref is not None and digest == description["sourceSha256"]:
             raise ValueError("A reference cannot also be a candidate")
         estimated = estimated_source(path) if use_fidelity else False
-        request = dict(params, source=path)
-        if phases:
-            data, sk, rate, offset = analysis_input(request, progress)
-            phase_rows = motion_phases.evaluate(data, sk, rate, phases, estimated=estimated,
-                                                ground=args.get("groundMetres"), progress=progress)
+        request = dict(params, source=path, intent=intent)
         try:
+            if phases:
+                data, sk, rate, offset = analysis_input(request, progress)
+                phase_rows = motion_phases.evaluate(data, sk, rate, phases, estimated=estimated,
+                                                    ground=args.get("groundMetres"), progress=progress)
             report = (analyze_tracks(data, sk, rate, request, offset, probe=probe,
                                      accents=motion_phases.accents(phase_rows)) if phases
                       else analyze(job, request, progress, persist=False, probe=probe))
-        except TargetWindowError as exc:
-            # Out-of-range target keys are candidate-specific. Never drop the
-            # constraint or convert malformed input/rotation errors into a pass.
-            candidates.append(dict(index=index, sha256=digest, status="inconclusive", eligible=False,
-                                   score=None, checks={}, metrics={}, issueCount=1,
-                                   issues=[dict(metric=getattr(exc, "metric", "targetErrorMetres"), action="missing_evidence",
-                                                value=None, frames=None)]))
+        except (TargetWindowError, AnalysisLengthError) as exc:
+            # Only these two missing measurements are local to a candidate.
+            row = dict(index=index, sha256=digest, status="inconclusive", eligible=False,
+                       score=None, checks={}, metrics={}, issueCount=1,
+                       issues=[dict(metric=getattr(exc, "metric", "targetErrorMetres"), action="missing_evidence",
+                                    value=None, frames=None)])
             if ref is not None:
-                style.attach(candidates[-1], style.unavailable("insufficient_evidence"))
+                style.attach(row, style.unavailable("insufficient_evidence"))
             if intent:
-                candidates[-1]["intent"] = motion_intent.missing(intent)
-            if phases:
-                candidates[-1].update(frames=len(data["root_positions"]), fps=rate, joints=len(sk.bone_order_names))
-                motion_phases.attach(candidates[-1], phase_rows)
+                row["intent"] = motion_intent.missing(intent)
+            if isinstance(exc, AnalysisLengthError):
+                warnings.append(f"Candidate {index}: {exc}")
+                row.update(frames=exc.frames, fps=exc.rate, joints=exc.joints)
+                row["issues"][0].update(limit=ANALYSIS_MAX_FRAMES, observedValue=exc.frames, message=str(exc))
+                if phases:
+                    data = sk = None
+                    row.update(phases=[], checks={"phases": "inconclusive"})
+            elif phases:
+                row.update(frames=len(data["root_positions"]), fps=rate, joints=len(sk.bone_order_names))
+                motion_phases.attach(row, phase_rows)
             if "craft" in args:
-                candidates[-1]["craft"] = motion_craft.missing(args["craft"], "targets_outside_motion",
-                                                               candidates[-1]["status"])
+                why = "budget_exceeded" if isinstance(exc, AnalysisLengthError) else "targets_outside_motion"
+                row["craft"] = motion_craft.missing(args["craft"], why, row["status"])
+            candidates.append(row)
             continue
+        warnings.extend(f"Candidate {index}: {note}" for note in report.get("warnings", ()))
         if (any(name in params and name not in report for name in ("biomechanics", "scene", "space", "craft"))
                 or "loopMode" in params and "loop" not in report):
             raise ValueError("Missing audition evidence")
@@ -465,6 +495,8 @@ def audition(job, args, progress):
     report = dict(schema="ruyi.motion.audition.v1", status=status, count=len(candidates),
                   eligibleCount=len(accepted), recommendedIndex=recommended,
                   reviewRequired=True, candidates=candidates)
+    if warnings:
+        report["warnings"] = warnings
     if "briefId" in args:
         report["briefId"] = args["briefId"]
     if ref is not None:

@@ -16,7 +16,7 @@ import motion_audition as audition
 import motion_biomechanics as bio
 import motion_craft as craft
 import motion_hyperlink as link
-from motion_quality import pose_tracks
+from motion_quality import pose_tracks, target_points
 import plugin
 
 FPS = 30
@@ -321,7 +321,7 @@ class TypeChecks(unittest.TestCase):
     def test_interaction_reads_scene_contacts(self):
         a = Actor(70).alive(.2)
         a.turn("RightArm", z=-60.*ease(a.t, 5, 20)*(1.-ease(a.t, 50, 15)))
-        spot = a.tracks()["posed_joints"][35, a.names.index("RightHand")]
+        spot = target_points(a.tracks(), a.sk, "right-hand")[35]
         rule = dict(joint="right-hand", mode="contact", position=spot.tolist(), startFrame=26, endFrame=48,
                     toleranceMetres=.03)
         report = a.review("interaction", scene=[rule])
@@ -484,6 +484,85 @@ class TypeChecks(unittest.TestCase):
 class ReviewedDefects(unittest.TestCase):
     """One test for each defect that an independent review reproduced."""
 
+    def test_bodily_checks_at_source_rate(self):
+        for fps in (24, 25, 30, 48, 50, 60):
+            with self.subTest(fps=fps):
+                a = Actor(3*fps)
+                a.fps = fps
+                t = a.t/fps
+                beats = np.floor(t/.75)+ease(t % .75, 0., .5)
+                a.turn("LeftFoot", y=120.).turn("RightArm", y=60.*beats).turn("LeftLeg", z=-13.)
+                report = a.review("everyday", offset=10)
+                self.assertTrue({"ankle_wrung", "legs_through", "stop_and_go"} <= kinds(report), kinds(report))
+                note = next(n for n in report["general"]["findings"] if n["kind"] == "ankle_wrung")
+                self.assertEqual(note["frames"], [10, 10+a.n])
+                stops = next(n for n in report["general"]["findings"] if n["kind"] == "stop_and_go")
+                # At 30 fps the slowing arm falls below the rest threshold at frame 13.
+                self.assertEqual(stops["frames"][0], 10+round(13*fps/30))
+                clean = Actor(3*fps)
+                clean.fps = fps
+                clean.t *= FPS/fps
+                self.assertFalse(kinds(clean.alive().review("everyday")))
+
+    def test_twist_duration_and_first_frame_use_source_samples(self):
+        for length in (5, 6):
+            a = Actor(60)
+            a.fps = 60
+            a.turn("LeftFoot", y=np.where((a.t >= 11) & (a.t < 11+length), 120., 0.))
+            report = a.review("everyday", offset=10)
+            self.assertEqual([n["frames"] for n in report["general"]["findings"] if n["kind"] == "ankle_wrung"],
+                             [[21, 27]] if length == 6 else [])
+
+    def test_missed_contact_and_inferred_floor(self):
+        a = Actor(30)
+        a.p[:, 1] += .35
+        row = dict(joint="left-foot", mode="contact", position=[0., 0., 0.])
+        self.assertIn("hovers", kinds(a.review("everyday", ground=0., scene=[row])))
+        self.assertTrue(a.review("everyday")["general"]["facts"]["groundInferred"])
+        self.assertFalse(a.review("everyday", ground=0.)["general"]["facts"]["groundInferred"])
+
+    def test_unmeasured_palm_without_rotations(self):
+        actor = Actor(30)
+        data = actor.tracks()
+        data.pop("global_rot_mats")
+        hand = dict(joint="right-hand", mode="contact", position=[1., 2., 3.])
+        foot = dict(hand, joint="left-foot")
+        body = craft.prepare(data, actor.sk, FPS)
+        spec = dict(types=["interaction"])
+        with self.subTest(check="balance"):
+            np.testing.assert_array_equal(craft._carried(body, [hand]), craft._carried(body, []))
+        with self.subTest(check="touch"):
+            result = craft._interaction(body, 0, 30, spec, dict(scene=[hand, foot]))
+            self.assertEqual([row["index"] for row in result["facts"]["contacts"]], [2])
+        with self.subTest(check="combined"):
+            report = craft.review(data, actor.sk, FPS, dict(types=["functional", "interaction"]), scene=[hand, foot])
+            self.assertEqual(check(report, "functional")["coverage"], "not_covered")
+            self.assertEqual(check(report, "interaction")["facts"]["contacts"][0]["joint"], "left-foot")
+        report = craft.review(data, actor.sk, FPS, spec, scene=[hand])
+        interaction = check(report, "interaction")
+        self.assertEqual(interaction["coverage"], "not_covered")
+        self.assertIn("rotations", interaction["facts"]["unavailableChecks"])
+        self.assertNotIn("never_touches", kinds(report))
+
+    def test_foot_support_only_while_on_the_box(self):
+        a = Actor(40)
+        a.p[:, 1] += .35
+        a.p[20:, 1] += .08
+        h = a.tracks()["posed_joints"][0, a.names.index("LeftFoot"), 1]-.03
+        box = dict(joint="left-foot", mode="contact", boxMin=[-1., 0., -1.], boxMax=[1., h, 1.],
+                   startFrame=10, endFrame=50, radiusMetres=.03)
+        report = a.review("everyday", ground=0., offset=10, scene=[box])
+        self.assertEqual([n["frames"] for n in report["general"]["findings"] if n["kind"] == "hovers"], [[30, 50]])
+
+    def test_interaction_ground_override(self):
+        import motion_interaction as interaction
+        data = Actor(30).tracks()
+        for scene, expected in (({}, .35), (dict(groundMetres=.2), .2)):
+            args = dict(groundMetres=.35, interaction=dict(scene=scene))
+            with patch.object(interaction, "report", return_value={}) as report:
+                interaction.of_file("inbox/test.npz", data, args)
+            self.assertEqual(report.call_args.args[0].ground, expected)
+
     def test_invalid_numbers_end_as_an_unread_clip(self):
         a = Actor(60).alive(.2)
         head = a.names.index("Head")
@@ -511,11 +590,16 @@ class ReviewedDefects(unittest.TestCase):
             self.assertIn("hovers", found)
             # Nothing is planted up there, so nothing may be judged as a planted foot.
             self.assertFalse(found & {"weight_never_shifts", "no_planted_foot"}, found)
-        for joint, excused in (("pelvis", True), ("left-foot", True), ("right-hand", False)):
-            rule = dict(joint=joint, mode="contact", position=[0., 1.5, 0.], startFrame=0, endFrame=120)
-            self.assertEqual("hovers" not in kinds(actor(.5).review("everyday", ground=0., scene=[rule])), excused, joint)
-        hanging = actor(.5).turn("RightArm", z=-150.)
-        self.assertNotIn("hovers", kinds(hanging.review("everyday", ground=0., scene=[rule])))
+        for joint, excused in (("pelvis", True), ("left-foot", True), ("right-hand", False), ("right-hand", True)):
+            a = actor(.5)
+            if joint == "right-hand" and excused:
+                a.turn("RightArm", z=-150.)
+            spot = target_points(a.tracks(), a.sk, joint)[0]
+            rule = dict(joint=joint, mode="contact", position=spot.tolist(), toleranceMetres=.02, startFrame=0, endFrame=120)
+            self.assertEqual("hovers" not in kinds(a.review("everyday", ground=0., scene=[rule])), excused, joint)
+            rule["position"] = [0., 1.5, 0.]
+            if joint != "pelvis":
+                self.assertIn("hovers", kinds(a.review("everyday", ground=0., scene=[rule])))
 
     def test_a_raised_foot_is_not_a_support(self):
         a = Actor(90).alive(.2).turn("RightLeg", x=-50.).turn("RightShin", x=80.)
@@ -529,7 +613,7 @@ class ReviewedDefects(unittest.TestCase):
         import motion_scene
         a = Actor(70).alive(.2)
         data = a.tracks()
-        hand = data["posed_joints"][35, a.names.index("RightHand")]
+        hand = target_points(data, a.sk, "right-hand")[35]
         for tolerance in (.005, .02):
             rule = dict(joint="right-hand", mode="contact", position=(hand+[.008, 0., 0.]).tolist(), startFrame=26,
                         endFrame=48, toleranceMetres=tolerance)
@@ -605,7 +689,7 @@ class ReviewedDefects(unittest.TestCase):
             a = Actor(60, rate=rate).alive(.2)
             a.turn("RightForeArm", y=70.*np.interp(a.t, [0, 20, 40, 46], [1., 0., 0., 1.]))
             data = a.tracks()
-            hand = data["posed_joints"][30*rate, a.names.index("RightHand")].tolist()
+            hand = target_points(data, a.sk, "right-hand")[30*rate].tolist()
             return a.review("interaction", scene=[dict(joint="right-hand", mode="contact", position=hand, toleranceMetres=.03,
                                                        startFrame=20*rate, endFrame=41*rate)])
         slow, fast = release(1), release(2)

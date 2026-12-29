@@ -4,6 +4,7 @@ import inspect
 import json
 import math
 import re
+from time import monotonic
 
 import motion_alive
 import motion_carry
@@ -34,9 +35,10 @@ OFFSETS = ("spine", "head", "left-arm", "right-arm")
 HOLDERS = "left-hand", "right-hand", "chest", "pelvis"
 LIMBS = {"leftHand": "left-hand", "rightHand": "right-hand", "leftFoot": "left-foot", "rightFoot": "right-foot"}
 SPACES = ("world", "pelvis", "chest")
+DEGREES = "written", "added"
 # Measured tolerances of the delivered file. A target is the palm centre or the sole under the ankle.
 TARGET, PIN = motion_rules.at("reach.target"), motion_rules.at("reach.contact")
-FACE = .3                                     # metres. A wrist this close to the head belongs to it, as in a salute.
+FACE = .3                                     # metres. A hand this close to the head belongs to it, as in a salute.
 
 
 def _number(low, high, kind="number", **more):
@@ -66,10 +68,9 @@ SPACE = dict(type="string", maxLength=32, description="world (default), pelvis, 
              "An object measures from its origin at 0 degrees.")
 # How far a foot on the ground or on a thing tips. In the space of the body it may go any way round.
 TIPS = -60, 75
-SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). Default 0 is natural, "
-                 "also after a key with another value: repeat it to keep the turn.")
-KNEE = dict(SWIVEL, description="Turn the knee outwards (+) or inwards (-). A written number, 0 too, is kept, also on the way to a next "
-                                "key that has one. Left out, the knee points as with 0 and goes along by up to 40 degrees with a foot turned far out.")
+SWIVEL = _number(-120, 120, description="Turn the elbow or knee outwards (+) or inwards (-). 0 is neutral. Omit to keep the base turn. Without a base, repeat the value to keep it.")
+KNEE = dict(SWIVEL, description="Turn the knee outwards (+) or inwards (-). 0 is neutral. Omit to keep the base turn. Without a base the knee can follow the foot by up to 40 degrees. "
+                                "Write a value at both ends to control the turn between them.")
 # One number bends a whole finger. Three are its knuckle, middle and end joint, for the thumb its base, middle and end.
 CURL = dict(anyOf=[_number(-.3, 1), dict(type="array", minItems=3, maxItems=3, items=_number(-.3, 1))])
 HAND = _object(
@@ -89,17 +90,17 @@ HAND = _object(
                     "middle, end] of such curls. 1 is 80, 100 and 50 degrees. The thumb goes from stretched away (0) to "
                     "across the fist (1). Fist: all five 1. Pinch: thumb and index 0.6, they touch."),
     wristDegrees=_number(-70, 80, description="+ bends the hand towards its palm, so it droops when the palm faces down. "
-                                              "- bends it back, as in a stop sign. Default 0 is straight."),
+                                              "- bends it back, as in a stop sign. 0 is straight. Omit to keep the base angle."),
     wristSideDegrees=_number(-35, 25, description="+ towards the thumb, - towards the little finger."),
-    relax=dict(type="boolean", const=True, description="Let go. The arm returns to the body, hangs and lives with layers.alive. For a hand that has nothing to do this is better than a target: its palm "
-               "hangs at [0.22, -0.2, 0.1] in space pelvis (right -0.22), and a target higher or farther back folds the arm behind the trunk."))
+    relax=dict(type="boolean", const=True, description="For a hand that has nothing to do. Let go and return to the base motion or hang down even when bending."))
 FOOT = _object(
     description="position is the sole under the ankle. On the ground its y equals groundMetres.",
     position=motion_kit.PLACE, anchor=dict(motion_kit.ANCHOR, description="A named place of a kit instead of position: floor, foot-rest, pedal-gas, step, tread3."),
     offset=motion_kit.OFFSET, space=SPACE, swivelDegrees=KNEE,
-    yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Default follows the pelvis."),
+    yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Defaults to the base heading relative to the pelvis, or slightly outwards."),
     pitchDegrees=_number(-180, 180, description="+ raises the heel, - raises the toes, -60 to 75. A held "
-                         "foot turns over its ball or heel, which stays in place. In pelvis or chest space any angle: 0 is the foot of a standing body, -90 the toes up along straight legs held "
+                         "foot turns over its ball or heel, which stays in place. Omit to allow automatic heel lift past 45 degrees of upward ankle bend. Set 0 for a flat foot. "
+                         "In pelvis or chest space any angle: 0 is the foot of a standing body, -90 the toes up along straight legs held "
                          "forward. Such a foot turns with a pelvis that tips over, but yawDegrees stays a direction in the world there."),
     pivot=dict(type="string", enum=["ball", "heel"], description="For a standing foot that turns: what stays in place. Default ball, so the ankle swings round it. heel keeps the place under the ankle nearly."))
 SHOULDER = _object(raiseDegrees=_number(-15, 35), forwardDegrees=_number(-25, 30))
@@ -123,7 +124,8 @@ POSE = _object(
                  preset=dict(type="string", enum=list(PRESETS)), source=SOURCE, frame=_number(0, 9599, "integer"),
                  place=dict(type="boolean", description="With source: the body also stands where it stood in that frame. For a take that goes on where another one ends: give its last frame and place true on frame 0. Default false: only "
                             "its attitude, at the place of this pose."),
-                 bodyPart=dict(type="string", enum=list(PARTS))),
+                 bodyPart=dict(type="string", enum=list(PARTS)),
+                 degrees=dict(type="string", enum=list(DEGREES), description="With source, overrides base.degrees for this pose.")),
     pelvis=_object(description="People stand at 1.0 with the knees bent 18 degrees. 0.99 bends them 25, 0.975 33, 0.96 40, which looks like a crouch. "
                                "Seated is about 0.55. Yaw 0 faces +Z, 90 faces +X. 0 to 360 is a full turn, 350 to 10 "
                                "is 20 degrees. pitch + tips forward, roll + to the left, both count on like yaw: a forward "
@@ -136,18 +138,23 @@ POSE = _object(
     head=_object(description="Either lookAt a point, the name of an object, which the eyes then follow, or a place of a kit, or angles relative to the chest. + is left, down, left.",
                  lookAt=dict(anyOf=[motion_kit.PLACE, NAME]), yawDegrees=_number(-80, 80), pitchDegrees=_number(-60, 60),
                  rollDegrees=_number(-45, 45)),
-    shoulders=_object(description="Beyond what they do by themselves: up as in a shrug, in cold or fear, ahead in a slump. For a dance one after the other.",
+    shoulders=_object(description="Beyond what they do by themselves or in a base: up as in a shrug, in cold or fear, ahead in a slump. For a dance one after the other.",
                       left=SHOULDER, right=SHOULDER),
     leftHand=HAND, rightHand=HAND, leftFoot=FOOT, rightFoot=FOOT, hit=motion_hits.SCHEMA,
     ease=dict(type="string", enum=list(EASES), description="Way from this pose to the next. smooth passes through "
               "keys without stopping. hold waits here for 60 percent of the interval. accelerate starts from rest, so it belongs after a stop, "
               "decelerate ends at rest. In the middle of one swing both stall it."))
+for _part in (*LIMBS, "pelvis"):
+    POSE["properties"][_part] = dict(POSE["properties"][_part], type=["object", "array"],
+                                     items=XYZ["items"], minItems=3, maxItems=3)
+    POSE["properties"][_part]["properties"]["by"] = XYZ
 PROPERTIES = dict(
     frames=_number(2, MAX_FRAMES, "integer", description="Length at 30 fps. Default ends at the last pose or base."),
-    base=_object(["source"], description="Existing clip to edit. Frames and body parts without keys stay unchanged. Leave startFrame and endFrame out "
-                 "to keep the whole clip. With them only that part is delivered, and frame 0 is its first.",
+    base=_object(["source"], description="Edit a clip. Spine, head and wrist angles set the final pose by default. Use added for offsets. Omit swivelDegrees to keep elbow and knee turns. "
+                 "A missed hand or foot target can move the pelvis. Set the pelvis or spine in that pose to prevent this. "
+                 "List all foot placements together. startFrame and endFrame trim the clip.",
                  source=SOURCE, startFrame=_number(0, 9599, "integer"), endFrame=_number(3, 9600, "integer"),
-                 sourceFps=_number(1, 240),
+                 sourceFps=_number(1, 240), degrees=dict(type="string", enum=list(DEGREES), description="written sets final angles. added bends farther by the given degrees."),
                  blendFrames=_number(1, 60, "integer", description="Ease in and out of the edit. Default 10.")),
     continues=motion_continue.SCHEMA,
     kits=motion_kit.KITS,
@@ -157,6 +164,7 @@ PROPERTIES = dict(
                                 "Only for what a fist closes around. Leave it out for a tray, a box or a ball: held then keeps it as it lay when it was taken, at any side of the hand."),
         held=_list(_object(["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(HOLDERS)), startFrame=FRAME,
                            endFrame=_number(1, MAX_FRAMES, "integer"),
+                           level=dict(type="boolean", description="Warn if local +Y tilts over 5 degrees from upright during a hold."),
                            snap=dict(type="boolean", const=True, description="Put the origin into the palm and `points` along the thumb side. For a "
                                      "thing that is already in the hand when the clip starts. Without it the thing stays as it lies when taken."),
                            leanDegrees=_number(-10, 100, description="How `points` lies in the fist: 0 straight out at the thumb side, 90 on along the "
@@ -175,11 +183,9 @@ PROPERTIES = dict(
                    "runs to the left with +."),
         flights=_list(motion_throw.SCHEMA, 8, motion_throw.DESCRIPTION)),
         8, "Rigid things: a door or a box that moves by its keys, a sword or a cup that a hand holds. Needs keys, drive or held. A part of a kit is listed only to give it drive or keys. The preview marks their origin."),
-    poses=_list(POSE, MAX_POSES, "Sorted key poses. Give only what this pose decides. Everything else moves on between "
-                          "its neighbouring keys: a pelvis angle that is left out keeps going between the keys around it and is not 0. Without a base, what the first pose leaves out is a stand at the "
-                          "origin. World is Y up, metres, character faces +Z, +X is its left, so things at its right have a negative x. After a turn to "
-                          "180 degrees that is the other way round: its left is -X. To keep a "
-                          "hand at rest, write it again in the next pose, or it already sets out for its next place."),
+    poses=_list(POSE, MAX_POSES, "Sorted key poses. Hands, feet and pelvis take [x,y,z] for position or, with base, {by:[x,y,z]} alone for world offsets. "
+                          "An omitted angle interpolates and is not 0. Without base start standing at the origin. World is Y up, metres, character faces +Z, +X is its left. "
+                          "Repeat a hand in the next pose to keep it still."),
     obstacles=motion_readback.OBSTACLES,
     contacts=_list(_object(
         ["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(LIMBS.values())),
@@ -214,14 +220,15 @@ PROPERTIES = dict(
                                              "and Godot imports need."),
     unreal=dict(type="boolean", description="Default false. true adds the UE bundle."),
     glb=dict(type="boolean", description="Default false. true adds motion.glb with a skinned figure and the objects, for Godot, Unity, three.js and Blender."),
-    draft=dict(type="boolean", description="Default false. true solves the request once and stops: a first look at poses and timing within seconds. Nothing is given room and nothing is "
+    draft=dict(type="boolean", description="Default false. true solves the request once and stops: a first look at poses and timing within seconds. Nothing is given room or "
                "measured against things, so a draft is never passed and has no score. Send the same request without draft for the take."),
     rootMotion=dict(type="string", enum=["travel", "inPlace", "pelvis"], description="UE only."))
-DESCRIPTION = ("Author motion from key poses on CPU: key poses, contacts and moving objects become a full skeleton "
-               "master at 30 fps. Use it when text generation misses an action, e.g. getting into a car. For cars, doors, chairs and ladders give kits, "
-               "name their places instead of coordinates, and let a hand drive the door (objects[].drive). Unnamed "
-               "parts interpolate. Poll kimodo_status, read result.keys.warnings and effector_targets, then result.keys.interaction: a score and "
-               "the worst three things with what to write. Then look: kimodo_review with views or problems shows the skin and every solid within seconds. result.keys.body says in words where the body is at each pose. For natural in-betweens pass result.keys.fewerPins to kimodo_generate, then key hands, feet and trunk again with the generated clip as base.")
+DESCRIPTION = ("Author full skeleton motion on CPU at 30 fps with key poses, contacts and moving objects. "
+               "Use it when text generation misses an action. "
+               "Use named places in kits for cars, doors, chairs and ladders. A hand can drive a door with objects[].drive. "
+               "Poll kimodo_status. Check result.keys.warnings and effector_targets, then result.keys.interaction for the score and three worst issues. "
+               "See result.keys.body and keys.where (world xyz by frame). Inspect skin and solids with kimodo_review views or problems. "
+               "For natural in-betweens pass result.keys.fewerPins to kimodo_generate, then key hands and feet on the generated clip as base.")
 
 
 def explain(error):
@@ -258,7 +265,7 @@ def explain(error):
 
 def timed(args):
     """Every pose with its frame: beats, counts and words worked out, repeated poses written out."""
-    return motion_timeline.expand(motion_speech.read(args)) if isinstance(args.get("poses"), list) else args
+    return motion_timeline.expand(motion_speech.read(motion_kit.positions(args))) if isinstance(args.get("poses"), list) else args
 
 
 def prepared(args):
@@ -271,12 +278,29 @@ def prepared(args):
 
 def acted(args):
     """The gestures of a speech among the poses, and the life and the face of a clip that says nothing about them."""
-    args = motion_speech.perform(args)
+    args = motion_speech.perform(meant(args))
     if "base" not in args:
         args = dict(dict(layers=dict(alive=.6)), **args)
         if args["layers"].get("alive"):
             args.setdefault("face", True)
     return args
+
+
+def meant(args, stored=None):
+    """Record angle semantics on submission. When fitting a saved job, keep each borrowed pose's stored choice."""
+    saved = {row["frame"]: row["pose"].get("degrees", "added") for row in stored.get("poses", ()) if "source" in row.get("pose", {})} if stored else {}
+    usual = stored.get("base", {}).get("degrees", "added") if stored else "written"
+    if "base" in args:
+        usual = args["base"].get("degrees", usual)
+        args = dict(args, base=dict(args["base"], degrees=usual))
+    poses = []
+    for row in args["poses"]:
+        pose = row.get("pose", {})
+        if "source" in pose and "degrees" not in pose and (row.get("spine") or row.get("head", {}).keys()-{"lookAt"} or any(
+                {"wristDegrees", "wristSideDegrees"} & row.get(hand, {}).keys() for hand in ("leftHand", "rightHand"))):
+            row = dict(row, pose=dict(pose, degrees=saved.get(row["frame"], usual)))
+        poses.append(row)
+    return dict(args, poses=poses)
 
 
 def sources(args):
@@ -468,6 +492,10 @@ def _crossed_hands(args):
              "The left hand is placed on what the right one holds and the right hand on what the left one holds. Give one of them its place in world or chest.")
 
 
+def relative(args):
+    return any("by" in pose.get(key, {}) for pose in args["poses"] for key in (*LIMBS, "pelvis"))
+
+
 def validate(args, frames=None):
     """Refuse contradictions before a job exists. Reach problems are measured and reported later."""
     args = motion_kit.expand(args)
@@ -489,6 +517,13 @@ def validate(args, frames=None):
     known = ", ".join(names) or "none"
     poses = args["poses"]
     _ordered(poses, "poses", frames)
+    if relative(args):
+        _require(not any(args.get(k) for k in ("contacts", "objects", "ballistic", "offsets", "flow", "layers", "style", "tempo", "chains", "face", "speech")),
+                 "by edits only the base. Leave other changes for a separate edit.")
+        for i, pose in enumerate(poses):
+            for key in pose.keys()-{"frame", "name", "ease", "role", "purpose", "support"}:
+                _require((key in LIMBS or key == "pelvis") and set(pose[key]) == {"by"},
+                         f"poses[{i}].{key}: use by alone for hands, feet and pelvis. Make other changes in a separate edit.")
     for i, row in enumerate(poses):
         where = f"poses[{i}]"
         _require("steps" not in row or row.get("move") in ("walk", "turn", "run"), f"{where}.steps counts footfalls and needs move walk, turn or run on the same pose.")
@@ -497,6 +532,7 @@ def validate(args, frames=None):
             _require(("preset" in pose) != ("source" in pose), f"{where}.pose needs either preset or source.")
             _require("source" in pose or not {"frame", "bodyPart", "place"} & pose.keys(),
                      f"{where}.pose.frame, bodyPart and place belong to source, not to a preset.")
+            _require("source" in pose or "degrees" not in pose, f"{where}.pose.degrees belongs to source. Degrees beside a preset are added to it.")
             _require(not pose.get("place") or pose.get("bodyPart", "fullbody") == "fullbody", f"{where}.pose.place needs the whole body. Leave bodyPart out.")
             _require("source" not in pose or pose["source"].lower().endswith(".npz"),
                      f"{where}.pose.source must be a Kimodo NPZ.")
@@ -575,21 +611,33 @@ def fewer(rows, args, tracks, sk):
     return [dict(row, frames=motion_pins.spread(row["frames"], fast, touched)) for row in rows]
 
 
-def walked(args, base, frames):
+def walked(args, base, frames, *, loaded=None):
     """The request in reference size with its footsteps, the notes on them, and the poses it takes from clips."""
     import motion_keys_solve as solver
     args = fit(args)
     own, gestures = motion_speech.aside(args["poses"])
     args = dict(args, poses=own) if gestures else args
-    sourced = solver.read_poses(args)
-    stepped, notes = motion_steps.expand(args, lambda: solver.scene(args, base, frames, sourced))
-    while "pivot" in stepped:
+
+    def sources(request):
+        if loaded is None:
+            return solver.read_poses(request)
+        return {i: loaded[row["frame"]] for i, row in enumerate(request["poses"]) if "source" in row.get("pose", {})}
+
+    written = [p for p in gestures if "auto" not in p] if motion_rules.rule() >= 6 else []
+    while True:
+        sourced = sources(args)
+        stepped, notes = motion_steps.expand(args, lambda: solver.scene(args, base, frames, sourced), written)
+        if "pivot" not in stepped:
+            break
         # Walking and turning apart from each other. Every turn is only split once, so this comes to an end.
         args = motion_steps.pivoted(args, stepped["pivot"])
-        sourced = solver.read_poses(args)
-        stepped, notes = motion_steps.expand(args, lambda: solver.scene(args, base, frames, sourced))
     stepped = motion_speech.among(stepped, gestures)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
+    for gesture in written:
+        # A landing and a hand key can share one frame. Measure only the part that was written.
+        row = stepped["poses"][at[gesture["frame"]]]
+        if "auto" in row:
+            row["gesture"] = gesture
     return stepped, notes, {at[args["poses"][i]["frame"]]: pose for i, pose in sourced.items()}
 
 
@@ -648,6 +696,7 @@ def keyframe(job, args, progress):
         raise ValueError(f"poses frame {args['poses'][-1]['frame']} lies outside the {frames} frames that base.startFrame and base.endFrame cut out. "
                          f"Frame 0 is frame {cut} of the source. To edit a detail and keep the whole clip, leave startFrame and endFrame out of base.")
     validate(args, frames)
+    original, started = args, monotonic()
     stepped, notes, sourced = walked(args, base, frames)
     sk, ground = skeleton(77), stepped.get("groundMetres", 0.)
     progress("solving bodies, hands and contacts")
@@ -663,7 +712,7 @@ def keyframe(job, args, progress):
     motion = derive(r, p, sk, ground, torch.float32)
     labels = solver.contact_labels(stepped, {k: v.numpy() for k, v in motion.items()}, sk, contacts)
     if clip:
-        labels = solver.kept_labels(labels, motion["posed_joints"].numpy(), clip)
+        labels = solver.kept_labels(labels, motion["posed_joints"].numpy(), clip, feet=sk if relative(args) else None)
     motion["foot_contacts"] = torch.as_tensor(labels, dtype=motion["foot_contacts"].dtype)
     kept = native and frames == len(base[1]) and np.allclose(p, base[1], rtol=0., atol=1e-6)
     if kept:
@@ -674,7 +723,12 @@ def keyframe(job, args, progress):
     if args.get("draft"):
         keys = drafted(args, solver.replay(values, sk), sk)
     else:
-        keys = assess(args, stepped, notes, values, sk, base, sourced, detours)
+        details = []
+        keys = assess(args, stepped, notes, values, sk, base, sourced, detours, details)
+        if motion_rules.rule() >= 6 and details:
+            import motion_fixes
+            loaded = {stepped["poses"][i]["frame"]: pose for i, pose in sourced.items()}
+            motion_fixes.check(original, keys, details, base, frames, sk, monotonic()-started, loaded=loaded, calm=beside)
         keys["pins"], keys["segments"] = pins(job.name, args, frames)
         keys["fewerPins"] = fewer(keys["pins"], args, solver.replay(values, sk), sk)
         if leans:
@@ -702,6 +756,8 @@ def keyframe(job, args, progress):
     if beside and "chains" not in args:
         report.update(motion_carry.along(job, [clip], [], values, sk, told, face=False))
     keys["warnings"] += told
+    if heard := [*inherited, *([ROOT_DROPPED] if native and not kept else []), *told]:
+        keys["notes"] = heard                                  # What only this job can know: it is no measurement, so the check sets it aside.
     if "objects" in args:
         save(job / "objects.json", solver.object_report(args["objects"], frames, solver.carried_by(solver.replay(values, sk), sk, args.get("characterScale", 1.)), solver.motion_flight.floors(args)))
     export(job, motion, sk, report, progress, unreal=unreal, blender=args.get("blender", False))
@@ -779,10 +835,194 @@ def plainly(stepped, frames, sourced, sk):
     return bodies(plain, solver.solve(plain, None, frames, sourced), None, frames, sourced, sk)
 
 
+def joint_excess(tracks, sk):
+    """Degrees over each limit, for both the clip edit and the key pose measurements."""
+    import numpy as np
+    import motion_feet
+    import motion_interaction
+    from motion_around import Stage
+    past, _ = motion_feet.beyond(tracks["local_rot_mats"], sk)
+    for (name, _), angles in motion_interaction.angles(Stage(tracks, sk)).items():
+        low, high = motion_rules.JOINTS[name]["limit"]
+        yield np.maximum(0., np.maximum(low-angles, angles-high))
+    yield from past.T
+
+
+def reach_windows(args, trace, frames):
+    """Independent fades for missed placements. A relative shift leaves the clip's own path intact."""
+    import numpy as np
+    import motion_keys_solve as solver
+    import motion_on_clip as clip
+    size, fade = args.get("characterScale", 1.), args["base"].get("blendFrames", 10)
+    busy = np.zeros(frames, bool)
+    for span in (*args.get("ballistic", ()), *args.get("gait", ())):
+        busy[span["startFrame"]:span["endFrame"]+1] = True
+    poses = args["poses"]
+    for i, pose in enumerate(poses):
+        f = pose["frame"]
+        if ("pelvis" in pose or "spine" in pose or "pelvis" in supports(pose)
+                or "pose" in pose and pose["pose"].get("bodyPart", "fullbody") in ("fullbody", "upper-body")):
+            busy[f] = True
+        if i and "pelvis" in shared(poses, i-1):
+            busy[poses[i-1]["frame"]:f+1] = True
+
+    carried = {"pelvis", "chest", *(o["name"] for o in args.get("objects", ()) if "held" in o)}
+    candidates = []
+    for key, joint in LIMBS.items():
+        if joint not in trace["clamps"]:
+            continue
+        short = trace["clamps"][joint]*size
+        if round(float(short.max()), 4) <= TARGET:
+            continue
+        # Fade from authored placements and their holds. The hand's own fade is already part of the measured miss.
+        placed = np.zeros(frames, bool)
+        for p in poses:
+            if "auto" not in p and "position" in p.get(key, {}) and p[key].get("space") not in carried:
+                placed[p["frame"]] = True
+        for hold in trace["contacts"]:
+            span = slice(hold["startFrame"], hold["endFrame"])
+            if hold["joint"] == joint and placed[span].any():
+                placed[span] = True
+        for a, b, peak in solver.ranges(short, .005):
+            at = np.flatnonzero(placed[a:b])+a
+            if len(at) and round(float(short[peak]), 4) > TARGET:
+                candidates.append((short[peak], joint, int(at[0]), int(at[-1]), peak))
+
+    shift, windows = np.zeros((frames, 3)), []
+    for _, joint, first, last, peak in sorted(candidates, key=lambda row: -row[0]):
+        lo, hi = max(0, first-fade), min(frames, last+fade+1)
+        if not lo <= peak < hi or busy[lo:hi].any():
+            continue
+        delta = clip.hips_for(joint, trace["astray"][joint][peak])
+        if np.min(trace["path"][first:last+1, 1])+delta[1] <= args.get("groundMetres", 0.):
+            continue
+        # As for Keys.rows, hold to an edge too near for a full fade.
+        t = np.arange(lo, hi)
+        weight = np.ones(len(t))
+        if first >= fade:
+            weight *= clip.ease((t-lo)/fade)
+        if last+fade < frames:
+            weight *= clip.ease((hi-1-t)/fade)
+        shift[lo:hi] = weight[:, None]*delta
+        busy[lo:hi] = True
+        windows.append((joint, lo, hi))
+    return shift, windows
+
+
+def worse(args, sk, base, old, new, windows):
+    """Compare both solves on the channels that will be saved."""
+    import numpy as np
+    import motion_feet as feet
+    import motion_repose as edit
+    import motion_keys_solve as solver
+    size = args.get("characterScale", 1.)
+    (before, first, one), (after, second, two) = old, new
+    inside = np.zeros(len(before["root_positions"]), bool)
+    for _, lo, hi in windows:
+        inside[lo:hi] = True
+    for name in ("local_rot_mats", "root_positions"):
+        if not np.array_equal(before[name][~inside], after[name][~inside]):
+            return "other frames change"
+    for name, short in second["clamps"].items():
+        if np.any(short*size > np.maximum(TARGET, first["clamps"].get(name, 0.)*size+.0001)):
+            return "a reach gets worse"
+    for part, field in (("targets", "errorMetres"), ("contacts", "maxDriftMetres")):
+        if len(one[part]) != len(two[part]):
+            return "contacts change"
+        for a, b in zip(one[part], two[part]):
+            if (a["passed"] and not b["passed"]) or b[field] > max(b["toleranceMetres"], a[field]+.0001):
+                return "a target or hold is lost"
+            if part == "contacts" and math.dist(a["anchor"], b["anchor"]) > a["toleranceMetres"]:
+                return "a contact point moves"
+    ground = [0., args.get("groundMetres", 0.)/size, 0.]
+    legs = [feet.Legs(t["local_rot_mats"], t["root_positions"]-ground, sk) for t in (before, after)]
+
+    def jump(p):
+        return np.linalg.norm(np.diff(p, n=2, axis=0), axis=1)*solver.FPS
+
+    for i, side in enumerate(("left", "right")):
+        free = np.zeros(len(inside), bool)
+        for joint, lo, hi in windows:
+            if joint == side+"-foot":
+                free[lo:hi] = True
+        for start, end in feet.footing(legs[0], i):
+            free[start:end] = False
+        for a, b in zip(legs[0].places[i][1:], legs[1].places[i][1:]):
+            if np.any(jump(b)-jump(a) > edit.BAD["jump"]):
+                return "a leg would jerk"
+        for a, b in zip(legs[0].places[i][2:], legs[1].places[i][2:]):
+            if np.any(np.linalg.norm((b-a)[~free], axis=1)*size > .001):
+                return "a foot leaves its track"
+    ruler = feet._ruler(legs[0])
+    for a, b, c in zip(feet.sliding(legs[0], ruler), feet.sliding(legs[1], ruler), feet.sliding(legs[1])):
+        if b is None or c is None or (max(b, c)-a)*size > .001:
+            return "the feet could slide"
+    if any((b-a)[inside].max() > edit.BAD["joint"] for a, b in zip(joint_excess(before, sk), joint_excess(after, sk))):
+        return "a joint bends too far"
+    at = np.flatnonzero(inside)
+    clip = solver.replay(dict(local_rot_mats=base[0][at], root_positions=base[1][at]), sk)
+    if any((edit.beside(b-ground, sk.bone_order_names)-edit.beside(a-ground, sk.bone_order_names))*size > edit.BEYOND
+           for a, b in zip(clip["posed_joints"], after["posed_joints"][inside])):
+        return "the weight shifts too far"
+    known = overlaps(leaning(args, one["leans"]), before, sk, limit=None)
+    for hit in overlaps(leaning(args, two["leans"]), after, sk, limit=None):
+        if not any(a["part"] == hit["part"] and a["obstacle"] == hit["obstacle"] and a["startFrame"] <= hit["startFrame"]
+                   and hit["endFrame"] <= a["endFrame"] and a["depthMetres"] >= hit["depthMetres"] for a in known):
+            return "an obstacle is in the way"
+    if (motion_readback.legs_through(after, sk, before=before, scale=size)
+            or motion_readback.pressed(after, sk, before=before, scale=size)[0]
+            or motion_readback.grounded(after, sk, before=before, scale=size, ground=args.get("groundMetres", 0.))[0]
+            or any(t.endswith(motion_readback.FAILS) for t in motion_readback.tangled(after, sk, before=before["posed_joints"], scale=size)[0])):
+        return "the body loses clearance"
+
+
+def along(args, stepped, base, frames, sourced, sk, progress, found):
+    """Try disjoint corrections together, keeping the first solve if any correction fails."""
+    import numpy as np
+    import motion_keys_solve as solver
+    size = args.get("characterScale", 1.)
+
+    def measured(request, result):
+        data = dict(local_rot_mats=result[0].astype(np.float32), root_positions=result[1].astype(np.float32))
+        tracks, request = solver.replay(data, sk), leaning(request, result[4])
+        trace = solver.trace(request, base, frames, sourced, tracks, result[3])
+        targets, contacts = solver.measure(request, data, sk, trace["contacts"], tracks, trace)
+        return tracks, trace, dict(targets=targets, contacts=contacts, leans=result[4])
+
+    old = measured(stepped, found)
+    shift, windows = reach_windows(stepped, old[1], frames)
+    if not windows:
+        return args, stepped, found
+    progress("giving the body room")
+    trial = dict(stepped, pelvisShift=shift)
+    again = solver.solve(trial, base, frames, sourced)
+    new = measured(trial, again)
+    distance = np.linalg.norm(new[0]["root_positions"]-old[0]["root_positions"], axis=1)*size
+    notes, blocked = [], None
+    for joint, lo, hi in windows:
+        before, after = (float(v[1]["clamps"][joint][lo:hi].max())*size for v in (old, new))
+        if after > TARGET:
+            blocked = "the gain is too small"
+        notes.append(dict(joint=joint, startFrame=lo, endFrame=hi, pelvisMetres=round(float(distance[lo:hi].max()), 4),
+                          beforeMetres=round(before, 4), afterMetres=round(after, 4)))
+    blocked = blocked or worse(args, sk, base, old, new, windows)
+    for note in notes:
+        note["kept"] = not blocked
+        if blocked:
+            note.update(blockedBy=blocked, triedPelvisMetres=note["pelvisMetres"], triedShortfallMetres=note["afterMetres"],
+                        pelvisMetres=0., afterMetres=note["beforeMetres"])
+    if len(notes) > 1:
+        notes[0]["others"] = notes[1:]
+    return args, dict(stepped if blocked else trial, along=notes[0]), found if blocked else again
+
+
 def solved(args, stepped, base, frames, sourced, sk, progress):
     """The solved motion. Where life or style has no room, they hold back around it and it is solved again."""
     import motion_keys_solve as solver
     found, written, plain = solver.solve(stepped, base, frames, sourced), None, None
+    if (base is not None and args.get("base", {}).get("degrees") and not args.get("partners") and not args.get("draft")
+            and any("position" in p.get(key, {}) for p in args["poses"] for key in LIMBS)):
+        return along(args, stepped, base, frames, sourced, sk, progress, found)
     if not motion_alive.wanted(args) or base is not None or args.get("draft"):
         return args, stepped, found
     for share, room in YIELDS:
@@ -831,6 +1071,7 @@ def hand_windows(args, contacts, data, sk):
 
     An arm that the engine swings along by itself has none."""
     import numpy as np
+    from motion_quality import target_points
     rows = [{k: row[k] for k in ("joint", "startFrame", "endFrame")} for row in contacts if row["joint"].endswith("hand")]
     xyz, names = data["posed_joints"], sk.bone_order_names
     for key, joint in LIMBS.items():
@@ -842,9 +1083,9 @@ def hand_windows(args, contacts, data, sk):
             if not spec and "pose" not in row:
                 continue
             kind = None
-            if "position" in spec and not spec.get("swings"):
+            if ("position" in spec or "by" in spec) and not spec.get("swings"):
                 space = spec.get("space", "world")
-                head, hand = (xyz[frame, names.index(name)] for name in ("Head", key[:-4].capitalize()+"Hand"))
+                head, hand = xyz[frame, names.index("Head")], target_points(data, sk, joint, frame)
                 kind = "body" if space in ("pelvis", "chest") or space == "world" and np.linalg.norm(head-hand) < FACE else "scene"
             if last and last["kind"] == kind and "base" not in args:
                 last["endFrame"] = frame+1                              # The hand travels from one place to the next.
@@ -866,28 +1107,37 @@ DRAFT = ("This is a draft: solved once, not given room and not measured. Hands, 
 def drafted(args, tracks, sk):
     """All that is said about a draft: where the body is at its poses, and that nobody has checked anything. The same form as a report, and never passed."""
     rows = [row for row in args["poses"] if "auto" not in row]
-    return dict(schema=SCHEMA_ID, draft=True, passed=False, rules=motion_rules.rule(), targets=[], contacts=[], reach=[], reviewFrames=sorted({row["frame"] for row in rows})[:24], warnings=[DRAFT],
-                body=motion_readback.describe(real(args, tracks), sk, [row["frame"] for row in rows], ground=args.get("groundMetres", 0.), supports=[row.get("support") for row in rows]))
+    keys = dict(schema=SCHEMA_ID, draft=True, passed=False, rules=motion_rules.rule(), targets=[], contacts=[], reach=[], reviewFrames=sorted({row["frame"] for row in rows})[:24], warnings=[DRAFT])
+    describe(keys, args, tracks, sk)
+    return keys
 
 
-def assess(asked, args, notes, data, sk, base, sourced, detours):
+def assess(asked, args, notes, data, sk, base, sourced, detours, details=None):
     """The whole report, from the request and the delivered file alone. verify builds it again and compares."""
     import motion_keys_solve as solver
     from motion_edit import placement
     tracks = solver.replay(data, sk)
     trace = solver.trace(args, base, len(data["root_positions"]), sourced, tracks, detours)
     keys = solver.report(args, data, sk, trace)
+    if note := args.get("along"):
+        keys["along"] = note
+        if note["kept"]:
+            notes = notes+[f"The pelvis moved {row['pelvisMetres']:.3f} m in frames {row['startFrame']} to {row['endFrame']-1}. "
+                           f"The {row['joint'].replace('-', ' ')} miss fell from {row['beforeMetres']:.3f} to {row['afterMetres']:.3f} m."
+                           for row in (note, *note.get("others", ()))]
+        else:
+            notes = notes+[f"The pelvis stayed on its track because {note['blockedBy']}. Try a step or another clip."]
     read_back(keys, asked, args, notes, tracks, sk, base)
     if spot := placement(data["root_positions"], args.get("characterScale", 1.)):
         keys["placement"] = spot
-    keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys), motion_rules.rule()
+    keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys, details), motion_rules.rule()
     if trace["detours"]:
         # Here an arm swings over directly, because the straight way of its hand would whirl it around.
         keys["detours"] = trace["detours"]
     return keys
 
 
-def interaction(args, tracks, sk, base, keys):
+def interaction(args, tracks, sk, base, keys, details=None):
     """How the take reads to an animator: scores, and the worst three things with what to write. It never fails a take."""
     import motion_interaction
     from motion_around import Stage, foreign, of_request
@@ -898,7 +1148,7 @@ def interaction(args, tracks, sk, base, keys):
     if base is not None:
         old = solver.replay(dict(local_rot_mats=base[0], root_positions=base[1]), sk)
         before = Stage(old, sk, size=args.get("characterScale", 1.), ground=args.get("groundMetres", 0.))
-    return motion_interaction.report(of_request(args, tracks, sk, keys.get("parts")), overlaps=keys.get("clearance"), before=before)
+    return motion_interaction.report(of_request(args, tracks, sk, keys.get("parts")), overlaps=keys.get("clearance"), before=before, details=details)
 
 
 def sized(function, args):
@@ -906,7 +1156,7 @@ def sized(function, args):
     return dict(scale=args.get("characterScale", 1.)) if "scale" in inspect.signature(function).parameters else {}
 
 
-def overlaps(args, tracks, sk):
+def overlaps(args, tracks, sk, *, limit=24):
     import motion_keys_solve as solver
     if "obstacles" not in args:
         return []
@@ -918,7 +1168,7 @@ def overlaps(args, tracks, sk):
                                             for row in objects for hold in row.get("held", ()) if hold["joint"].endswith("hand")],
                                      touches=handled(args, tracks, sk, moving, homes), ground=args.get("groundMetres", 0.),
                                      **sized(motion_readback.clearance, args))
-    return rows[:24]
+    return rows[:limit]
 
 
 def handled(args, tracks, sk, moving, homes):
@@ -1072,14 +1322,60 @@ def moving_parts(args, tracks, sk, contacts):
     return motion_drive.report(args["objects"], moving, limbs, [row for row in contacts if row.get("object") in moving], seated)
 
 
+def clip_feet(args):
+    """Keep new and inherited ankle turns separate for clip edits with an explicit angle mode."""
+    return dict(changed=[], inherited=[]) if args.get("base", {}).get("degrees") else None
+
+
+def twisted_feet(args, tracks, sk, feet):
+    """Report the worst new and inherited ankle turn on each side."""
+    import motion_keys_solve as solver
+    import motion_on_clip
+    rows, size = [], args.get("characterScale", 1.)
+    for group, own in ((feet["changed"], False), (feet["inherited"], True)):
+        for side in ("left", "right"):
+            if worst := max((row for row in group if row["side"] == side), key=lambda row: abs(row["degrees"]), default=None):
+                peak, ahead = worst["peakFrame"], tracks["global_rot_mats"][worst["peakFrame"], solver.SIDES[side]["leg"][2]][:, 2]
+                written = any(pose["frame"] == peak and "position" in pose.get(side+"Foot", {}) for pose in args["poses"])
+                # A scene has already transformed the performer's local coordinates.
+                yaw = None if args.get("partners") else math.degrees(math.atan2(ahead[0], ahead[2]))
+                text = motion_on_clip.twisted(side, worst["degrees"], worst["startFrame"], worst["endFrame"]-1, peak, yaw,
+                                              None if written or yaw is None else solver.points(tracks, sk, side+"-foot")[peak]*size, own)
+                rows.append((text+motion_readback.FAILS*(not own and abs(worst["degrees"]) > motion_rules.at("self.ankleTurn")), peak))
+    return [text for text, _ in rows], [peak for _, peak in rows]
+
+
+def describe(keys, asked, tracks, sk):
+    """Use the same saved palm and sole positions for the words and the copyable world coordinates."""
+    import motion_keys_solve as solver
+    rows, size = [row for row in asked["poses"] if "auto" not in row], asked.get("characterScale", 1.)     # Gestures that the engine added need no words.
+    frames = [row["frame"] for row in rows]
+    points = {}
+    if not keys.get("draft") or motion_rules.rule() >= 6:
+        points = {key: solver.points(tracks, sk, joint)*size for key, joint in LIMBS.items()}
+    keys["body"] = motion_readback.describe(real(asked, tracks), sk, frames, ground=asked.get("groundMetres", 0.),
+        soles={s: points[s+"Foot"] for s in ("left", "right")} if points else None,
+        palms={s: points[s+"Hand"] for s in ("left", "right")} if points else None, supports=[row.get("support") for row in rows])
+    if motion_rules.rule() >= 6:
+        points["pelvis"] = tracks["root_positions"]*size
+        last = len(points["pelvis"])-1
+        count = min(12, len(frames))
+        while True:
+            at = [frames[round(i*(len(frames)-1)/max(1, count-1))] for i in range(count)]
+            if not at or at[-1] != last:
+                at.append(last)
+            where = dict(frame=at, **{key: (xyz[at].round(3)+0.).tolist() for key, xyz in points.items()})
+            if count <= 2 or len(json.dumps(where, separators=(",", ":"))) <= 1500:
+                keys["where"] = where
+                break
+            count -= 1
+
+
 def read_back(keys, asked, args, notes, tracks, sk, base=None):
     """Say where the body is, where it runs into things and which steps it takes."""
     import motion_keys_solve as solver
-    rows, size = [row for row in asked["poses"] if "auto" not in row], asked.get("characterScale", 1.)     # Gestures that the engine added need no words.
-    both = lambda limb: {s: solver.points(tracks, sk, f"{s}-{limb}")*size for s in ("left", "right")}  # noqa: E731
-    keys["body"] = motion_readback.describe(
-        real(asked, tracks), sk, [row["frame"] for row in rows], ground=asked.get("groundMetres", 0.), soles=both("foot"),
-        palms=both("hand"), supports=[row.get("support") for row in rows])
+    size = asked.get("characterScale", 1.)
+    describe(keys, asked, tracks, sk)
     keys["steps"] = [dict(foot=side, frame=frame) for side, frame in motion_steps.landings(args)]
     parts, moved = moving_parts(asked, tracks, sk, keys["contacts"])
     if parts:
@@ -1095,7 +1391,11 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None):
         tracks, sk, planned=[(g["startFrame"], g["endFrame"]) for g in args.get("gait", ())],
         before=None if old is None else old["posed_joints"], **sized(motion_readback.tangled, args))
     planned = [(g["startFrame"], g["endFrame"]) for g in args.get("gait", ())]
-    bodily, odd = motion_readback.bodily(tracks, sk, planned=planned, before=old, **sized(motion_readback.bodily, args))
+    feet = clip_feet(args)
+    bodily, odd = motion_readback.bodily(tracks, sk, planned=planned, before=old, clip_feet=feet, **sized(motion_readback.bodily, args))
+    if feet is not None:
+        turns, peaks_at = twisted_feet(asked, tracks, sk, feet)
+        bodily, odd = turns+bodily, peaks_at+odd
     crossed = motion_readback.crossed(tracks, sk, planned=planned, before=old)
     legs, knots = motion_readback.legged(motion_readback.legs_through(tracks, sk, before=old, **sized(motion_readback.legs_through, args)))
     if legs:
@@ -1202,6 +1502,9 @@ def _verified(data, args, result):
     from compose import skeleton
     args = motion_kit.expand(args)
     stated, frames, sk = json.loads(json.dumps(result["keys"])), len(data["root_positions"]), skeleton(77)
+    for note in stated.pop("notes", ()):
+        _require(note in stated["warnings"], "notes are not among the warnings")
+        stated["warnings"].remove(note)
     if args.get("draft") or stated.get("draft"):
         keys = json.loads(json.dumps(drafted(args, solver.replay(data, sk), sk)))
         # It may have more to say than this, about loose parts for example, but nothing else about the motion.
@@ -1215,9 +1518,21 @@ def _verified(data, args, result):
         eased = [dict(startFrame=int(row["startFrame"]), endFrame=int(row["endFrame"]), share=float(row["share"])) for row in stated["eased"]]
         _require(motion_alive.wanted(args) and all(0 <= row["startFrame"] < row["endFrame"] <= frames and 0 <= row["share"] < 1 for row in eased), "Eased does not match the delivered motion")
         args, stepped = dict(args, eased=eased), dict(stepped, eased=eased)
+    if "along" in stated:
+        import numpy as np
+        _, stepped, found = solved(args, stepped, base, frames, sourced, sk, lambda stage: None)
+        # Eyes and jaw can be animated after the solve.
+        joints = [j for j in solver.BODY if j not in (*motion_face.EYES, motion_face.JAW)]
+        _require("along" in stepped and np.allclose(found[1].astype(np.float32), data["root_positions"], atol=1e-6, rtol=0)
+                 and np.allclose(found[0][:, joints].astype(np.float32), data["local_rot_mats"][:, joints], atol=1e-6, rtol=0),
+                 "Pelvis movement does not match the delivered motion")
     leans = known_leans(args, stated, solver.replay(data, sk), sk)
     args, stepped = leaning(args, leans), leaning(stepped, leans)
-    keys = assess(args, stepped, notes, data, sk, base, sourced, stated.get("detours", []))
+    details = []
+    keys = assess(args, stepped, notes, data, sk, base, sourced, stated.get("detours", []), details)
+    if motion_rules.rule() >= 6 and "interaction" in stated:
+        import motion_fixes
+        motion_fixes.verify(args, stated["interaction"], details)
     if leans:
         keys["leans"] = leans
     if "eased" in stated:
@@ -1239,7 +1554,11 @@ def _verified(data, args, result):
             raise ValueError("Key pose summary disagrees with its measurements" if name == "passed" else
                              f"{name.capitalize()} does not match the delivered motion")
     targets, contacts = keys["targets"], keys["contacts"]
-    return dict(schema=SCHEMA_ID, passed=keys["passed"], **({"score": keys["interaction"]["score"]} if "interaction" in keys else {}), poses=len(args["poses"]), overlaps=len(keys.get("clearance", ())),
+    scores = {"score": keys["interaction"]["score"]} if "interaction" in keys else {}
+    if "scoreV2" in keys.get("interaction", {}):
+        scores["scoreV2"] = keys["interaction"]["scoreV2"]
+    return dict(schema=SCHEMA_ID, passed=keys["passed"], **scores,
+                poses=len(args["poses"]), overlaps=len(keys.get("clearance", ())),
                 targets=len(targets), failedTargets=sum(not row["passed"] for row in targets), contacts=len(contacts),
                 failedContacts=sum(not row["passed"] for row in contacts),
                 outOfReach=sum(row["maxShortfallMetres"] > TARGET for row in keys["reach"]),

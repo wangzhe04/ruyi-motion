@@ -52,6 +52,7 @@ class TimeCurve(unittest.TestCase):
         args = request()
         timing.validate(args, hashes)
         jsonschema.validate(dict(args, expectedSources=hashes), schema)
+        jsonschema.validate(dict(args, expectedSources=hashes, wait=50), schema)
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate(args, schema)
         for value in ({}, {"inbox/other.npz": "1"*64}):

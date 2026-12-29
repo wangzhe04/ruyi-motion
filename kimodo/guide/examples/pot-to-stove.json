@@ -1,0 +1,261 @@
+{
+  "id": "pot-to-stove",
+  "title": "双手从低柜取锅转身走两步放到灶台",
+  "aliases": ["carry a pot to the stove", "take a pot out of a low cupboard", "put a pot on the stove", "从低柜拿锅放到灶台", "把锅放到灶台上"],
+  "note": "右手带锅，左手跟随另一把手。两步后把锅放在 0.9 米高的灶台上，再松手站好。The origin is between the handles. The left palm follows the opposite handle in pot space. Set both handles 10 cm above the stove before releasing.",
+  "request": {
+    "frames": 211,
+    "objects": [
+      {
+        "name": "pot",
+        "origin": [0, 0.45, 0.56],
+        "held": [{"joint": "right-hand", "startFrame": 42, "endFrame": 166, "hangs": true, "level": true}]
+      }
+    ],
+    "obstacles": [
+      {"name": "shelf", "boxMin": [-0.38, 0.31, 0.39], "boxMax": [0.38, 0.35, 0.96]},
+      {"name": "back", "boxMin": [-0.38, 0, 0.93], "boxMax": [0.38, 0.95, 0.96]},
+      {"name": "top", "boxMin": [-0.38, 0.91, 0.56], "boxMax": [0.38, 0.95, 0.96]},
+      {"name": "side", "boxMin": [-0.38, 0, 0.39], "boxMax": [-0.35, 0.95, 0.96]},
+      {"name": "stove", "boxMin": [0.81, 0, 0.11], "boxMax": [1.24, 0.9, 0.87]},
+      {"name": "pan", "object": "pot", "shape": "cylinder", "radius": 0.14, "to": [0, 0.48, 0.56], "from": [0, 0.35, 0.56]},
+      {"name": "mounts", "boxMin": [-0.2, 0.431, 0.552], "boxMax": [0.2, 0.442, 0.568], "object": "pot"},
+      {
+        "name": "leftGrip",
+        "object": "pot",
+        "shape": "capsule",
+        "radius": 0.013,
+        "to": [0.2, 0.45, 0.61],
+        "from": [0.2, 0.45, 0.51],
+        "kind": "handle"
+      },
+      {
+        "name": "rightGrip",
+        "object": "pot",
+        "shape": "capsule",
+        "radius": 0.013,
+        "to": [-0.2, 0.45, 0.61],
+        "from": [-0.2, 0.45, 0.51],
+        "kind": "handle"
+      }
+    ],
+    "poses": [
+      {
+        "frame": 0,
+        "name": "Face the open cupboard",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 1.005, 0], "yawDegrees": 4, "pitchDegrees": 0},
+        "spine": {"leanDegrees": 2},
+        "head": {"lookAt": [0, 1.2, 1.5]},
+        "leftFoot": {"position": [0.12, 0, 0], "yawDegrees": 22},
+        "rightFoot": {"position": [-0.12, 0, 0], "yawDegrees": 2},
+        "leftHand": {"position": [0.245, -0.18, 0.105], "fingers": "relaxed", "space": "pelvis"},
+        "rightHand": {"position": [-0.245, -0.18, 0.105], "fingers": "relaxed", "space": "pelvis"}
+      },
+      {
+        "frame": 14,
+        "name": "Bend down",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.93, -0.03], "yawDegrees": 2, "pitchDegrees": 12},
+        "spine": {"leanDegrees": 10},
+        "head": {"lookAt": [0, 0.45, 0.58]},
+        "leftFoot": {"position": [0.12, 0, 0], "yawDegrees": 22},
+        "rightFoot": {"position": [-0.12, 0, 0], "yawDegrees": 2},
+        "leftHand": {"position": [0.27, 0.76, 0.22], "fingers": "relaxed"},
+        "rightHand": {"position": [-0.27, 0.76, 0.22], "fingers": "relaxed", "thumb": [0.0, 1.2, 1.0]}
+      },
+      {
+        "frame": 31,
+        "name": "Reach inside",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.755, -0.12], "yawDegrees": 0, "pitchDegrees": 29},
+        "spine": {"leanDegrees": 18},
+        "head": {"lookAt": [0, 0.45, 0.58]},
+        "leftFoot": {"position": [0.12, 0, 0], "yawDegrees": 22},
+        "rightFoot": {"position": [-0.12, 0, 0], "yawDegrees": 2},
+        "leftHand": {"position": [0.235, 0.48, 0.4], "fingers": "open"},
+        "rightHand": {"position": [-0.235, 0.48, 0.4], "fingers": "open", "thumb": [0.0, 1.2, 1.0]}
+      },
+      {
+        "frame": 42,
+        "name": "Grip both handles",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.72, -0.105], "yawDegrees": 0, "pitchDegrees": 32},
+        "spine": {"leanDegrees": 21},
+        "head": {"lookAt": [0, 0.45, 0.58]},
+        "leftFoot": {"position": [0.12, 0, 0], "yawDegrees": 22},
+        "rightFoot": {"position": [-0.12, 0, 0], "yawDegrees": 2},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [-0.2, 0.45, 0.56], "fingers": "grip", "thumb": [0.0, 1.2, 1.0]}
+      },
+      {
+        "frame": 48,
+        "name": "Lift slightly",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.73, -0.115], "yawDegrees": 0, "pitchDegrees": 30},
+        "spine": {"leanDegrees": 20},
+        "head": {"lookAt": [0, 0.45, 0.58]},
+        "leftFoot": {"position": [0.12, 0, 0], "yawDegrees": 22},
+        "rightFoot": {"position": [-0.12, 0, 0], "yawDegrees": 2},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [-0.2, 0.54, 0.55], "fingers": "grip", "thumb": [0.0, 1.2, 1.0]}
+      },
+      {
+        "frame": 62,
+        "name": "Draw the pot out",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 0.78, -0.15], "yawDegrees": 0, "pitchDegrees": 23},
+        "spine": {"leanDegrees": 12},
+        "head": {"lookAt": [0, 0.45, 0.58]},
+        "leftFoot": {"position": [0.12, 0, 0], "yawDegrees": 22},
+        "rightFoot": {"position": [-0.12, 0, 0], "yawDegrees": 2},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [-0.2, 0.68, 0.25], "fingers": "grip", "thumb": [0.0, 1.2, 1.0]}
+      },
+      {
+        "frame": 81,
+        "name": "Stand clear",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0, 1.005, -0.02], "yawDegrees": 6, "pitchDegrees": 1},
+        "spine": {"leanDegrees": 1},
+        "head": {"lookAt": [0.55, 1.25, 0.8]},
+        "leftFoot": {"position": [0.12, 0, 0], "yawDegrees": 22},
+        "rightFoot": {"position": [-0.12, 0, 0], "yawDegrees": 2},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [-0.1689, 1.11, 0.3409], "fingers": "grip", "thumb": [0.1045, 1.2, 0.9945]}
+      },
+      {
+        "frame": 94,
+        "name": "Turn left",
+        "support": ["right-foot@ground"],
+        "pelvis": {"position": [-0.035, 0.993, 0.035], "yawDegrees": 24, "pitchDegrees": 2},
+        "spine": {"leanDegrees": 7},
+        "head": {"lookAt": [1.22, 1, 0.55]},
+        "leftFoot": {"position": [0.12, 0, 0], "yawDegrees": 22},
+        "rightFoot": {"position": [-0.12, 0, 0], "yawDegrees": 2},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [-0.0627, 1.12, 0.4313], "fingers": "grip", "thumb": [0.4067, 1.2, 0.9135]}
+      },
+      {
+        "frame": 103,
+        "name": "Step left",
+        "support": ["right-foot@ground"],
+        "pelvis": {"position": [0.065, 0.983, 0.062], "yawDegrees": 40, "pitchDegrees": 2},
+        "spine": {"leanDegrees": 4},
+        "head": {"lookAt": [1.22, 1, 0.55]},
+        "leftFoot": {"position": [0.31, 0.09, 0.06], "yawDegrees": 52},
+        "rightFoot": {"position": [-0.12, 0, 0], "yawDegrees": 2},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [0.0968, 1.055, 0.4276], "fingers": "grip", "thumb": [0.6428, 1.2, 0.766]}
+      },
+      {
+        "frame": 113,
+        "name": "Plant the left foot",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0.18, 0.942, 0.08], "yawDegrees": 49, "pitchDegrees": 3},
+        "spine": {"leanDegrees": 1},
+        "head": {"lookAt": [1.22, 1, 0.55]},
+        "leftFoot": {"position": [0.49, 0, 0.125], "yawDegrees": 73},
+        "rightFoot": {"position": [-0.12, 0, 0], "yawDegrees": 2},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [0.3168, 1.12, 0.4559], "fingers": "grip", "thumb": [0.7547, 1.2, 0.6561]}
+      },
+      {
+        "frame": 122,
+        "name": "Transfer weight",
+        "support": ["left-foot@ground"],
+        "pelvis": {"position": [0.297, 0.93, 0.135], "yawDegrees": 53, "pitchDegrees": 3},
+        "spine": {"leanDegrees": 8},
+        "head": {"lookAt": [1.22, 1, 0.55]},
+        "leftFoot": {"position": [0.49, 0, 0.125], "yawDegrees": 73},
+        "rightFoot": {"position": [-0.04, 0.055, 0.085], "yawDegrees": 14},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [0.5296, 1.175, 0.5097], "fingers": "grip", "thumb": [0.7986, 1.2, 0.6018]}
+      },
+      {
+        "frame": 131,
+        "name": "Bring the right foot through",
+        "support": ["left-foot@ground"],
+        "pelvis": {"position": [0.43, 0.993, 0.195], "yawDegrees": 61, "pitchDegrees": 2},
+        "spine": {"leanDegrees": 4},
+        "head": {"lookAt": [1.22, 1, 0.55]},
+        "leftFoot": {"position": [0.49, 0, 0.125], "yawDegrees": 73},
+        "rightFoot": {"position": [0.21, 0.09, 0.28], "yawDegrees": 34},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [0.678, 1.18, 0.5799], "fingers": "grip", "thumb": [0.8746, 1.2, 0.4848]}
+      },
+      {
+        "frame": 142,
+        "name": "Plant both feet",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0.49, 1.003, 0.24], "yawDegrees": 65, "pitchDegrees": 1},
+        "spine": {"leanDegrees": 1},
+        "head": {"lookAt": [1.22, 1, 0.55]},
+        "leftFoot": {"position": [0.49, 0, 0.125], "yawDegrees": 73},
+        "rightFoot": {"position": [0.49, 0, 0.36], "yawDegrees": 59},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [0.7405, 1.14, 0.5783], "fingers": "grip", "thumb": [0.9063, 1.2, 0.4226]}
+      },
+      {
+        "frame": 155,
+        "name": "Lower onto the stove",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0.52, 1, 0.25], "yawDegrees": 65, "pitchDegrees": 3},
+        "spine": {"leanDegrees": 10},
+        "head": {"lookAt": [1.22, 1, 0.55]},
+        "leftFoot": {"position": [0.49, 0, 0.125], "yawDegrees": 73},
+        "rightFoot": {"position": [0.49, 0, 0.36], "yawDegrees": 59},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [0.8905, 1, 0.6613], "fingers": "grip", "thumb": [0.9063, 1.2, 0.4226]}
+      },
+      {
+        "frame": 165,
+        "name": "Let the stove take the weight",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0.52, 1, 0.25], "yawDegrees": 65, "pitchDegrees": 3},
+        "spine": {"leanDegrees": 10},
+        "head": {"lookAt": [1.22, 1, 0.55]},
+        "leftFoot": {"position": [0.49, 0, 0.125], "yawDegrees": 73},
+        "rightFoot": {"position": [0.49, 0, 0.36], "yawDegrees": 59},
+        "leftHand": {"position": [0.2, 0, 0], "fingers": "grip", "space": "pot", "thumb": [0, 1.2, 1]},
+        "rightHand": {"position": [0.8905, 1, 0.6613], "fingers": "grip", "thumb": [0.9063, 1.2, 0.4226]}
+      },
+      {
+        "frame": 172,
+        "name": "Open both hands",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0.52, 1, 0.25], "yawDegrees": 65, "pitchDegrees": 3},
+        "spine": {"leanDegrees": 10},
+        "head": {"lookAt": [1.38, 1.15, 0.61]},
+        "leftFoot": {"position": [0.49, 0, 0.125], "yawDegrees": 73},
+        "rightFoot": {"position": [0.49, 0, 0.36], "yawDegrees": 59},
+        "leftHand": {"position": [1.0849, 1.05, 0.2444], "fingers": "open"},
+        "rightHand": {"position": [0.8651, 1.05, 0.7156], "fingers": "open", "thumb": [0.9063, 1.2, 0.4226]}
+      },
+      {
+        "frame": 187,
+        "name": "Withdraw",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0.5, 1.005, 0.245], "yawDegrees": 65, "pitchDegrees": 2},
+        "spine": {"leanDegrees": 2},
+        "head": {"lookAt": [1.6, 1.33, 0.72]},
+        "leftFoot": {"position": [0.49, 0, 0.125], "yawDegrees": 73},
+        "rightFoot": {"position": [0.49, 0, 0.36], "yawDegrees": 59},
+        "leftHand": {"position": [0.8057, 0.965, 0.1134], "fingers": "relaxed"},
+        "rightHand": {"position": [0.5943, 0.965, 0.5666], "fingers": "relaxed", "thumb": [0.9063, 1.2, 0.4226]}
+      },
+      {
+        "frame": 210,
+        "name": "Rest the hands by the thighs",
+        "support": ["left-foot@ground", "right-foot@ground"],
+        "pelvis": {"position": [0.49, 1.005, 0.24], "yawDegrees": 65, "pitchDegrees": 0},
+        "spine": {"leanDegrees": 1},
+        "head": {"lookAt": [2, 1.42, 0.95]},
+        "leftFoot": {"position": [0.49, 0, 0.125], "yawDegrees": 73},
+        "rightFoot": {"position": [0.49, 0, 0.36], "yawDegrees": 59},
+        "leftHand": {"position": [0.245, -0.18, 0.105], "fingers": "relaxed", "space": "pelvis"},
+        "rightHand": {"position": [-0.245, -0.18, 0.105], "fingers": "relaxed", "space": "pelvis"}
+      }
+    ]
+  }
+}

@@ -28,18 +28,90 @@ from test_motion_editor import EditorTests
 
 
 class ConnectionTests(unittest.TestCase):
-    def test_waiting_calls_do_not_hold_up_the_connection(self):
-        release, answered = threading.Event(), threading.Event()
+    def rpc(self, name, args, *, eof=None, full=False):
+        lines = [dict(id=0, method="initialize", params=dict(protocolVersion="2025-11-25")),
+                 dict(id=1, method="tools/call", params=dict(name=name, arguments=args))]
+        data = io.BytesIO(b"".join(json.dumps(x).encode()+b"\n" for x in lines))
+        before = set(threading.enumerate())
+        with patch.object(plugin.sys, "stdin", SimpleNamespace(buffer=data)), redirect_stdout(io.StringIO()) as out:
+            plugin.serve(full=full)
+            if eof is not None:
+                eof.set()
+            for thread in set(threading.enumerate()) - before:
+                thread.join(5)
+        return json.loads(out.getvalue().splitlines()[1])["result"]
 
-        def call(name, args, meta):
+    def test_failed_poll_keeps_the_unkeyed_submission(self):
+        args = dict(clips=[dict(source="inbox/a.npz")], wait=50)
+        receipt = dict(id="a"*32, state="running", stage="queued")
+        denied = PermissionError(13, "Access denied", "private/status.json")
+        for mcp in (False, True):
+            with self.subTest(mcp=mcp), patch.object(plugin, "submit", return_value=receipt) as submit, \
+                    patch.object(Path, "exists", return_value=True), patch.object(Path, "read_text", side_effect=denied) as reads, \
+                    patch.object(plugin, "time", wraps=time) as clock:
+                clock.sleep.return_value = None
+                if mcp:
+                    result = self.rpc("motion_compose", args)
+                    self.assertFalse(result.get("isError"), result)
+                    answer = result["structuredContent"]
+                    self.assertEqual(json.loads(result["content"][0]["text"]), answer)
+                else:
+                    answer = plugin.call("motion_compose", args)
+                submit.assert_called_once()
+                self.assertEqual(reads.call_count, 10)
+                self.assertEqual({key: answer[key] for key in receipt}, receipt)
+                self.assertEqual(answer["pollError"], "Access denied: status.json")
+                self.assertIn("kimodo_status", answer["next"])
+                self.assertIn(receipt["id"], answer["next"])
+
+    def test_status_failure_without_a_submission_is_still_an_error(self):
+        with patch.object(plugin, "read", side_effect=PermissionError(13, "Access denied", "private/status.json")), \
+                patch.object(Path, "exists", return_value=True):
+            result = self.rpc("kimodo_status", dict(id="a"*32, wait=50))
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["content"][0]["text"], "Access denied: status.json")
+
+    def test_only_the_default_list_offers_its_contract_tool(self):
+        for name, args in (("motion_contract", dict(tool="motion_contract")), ("motion_guide", dict(contract="motion_contract"))):
+            with self.subTest(name=name):
+                self.assertEqual(self.rpc(name, args)["structuredContent"]["contract"], plugin.motion_short.CONTRACT["inputSchema"])
+                self.assertTrue(self.rpc(name, args, full=True)["isError"])
+
+    def test_eof_ends_a_wait_without_cancelling_the_job(self):
+        running = dict(id="a"*32, state="running")
+
+        def read(path):
+            self.assertTrue(eof.wait(5))
+            return running
+
+        for name, args in (("kimodo_status", dict(id=running["id"])), ("motion_compose", dict(clips=[dict(source="inbox/a.npz")]))):
+            eof = threading.Event()
+            with self.subTest(name=name), patch.object(plugin, "submit", return_value=running), \
+                    patch.object(Path, "stat", return_value=SimpleNamespace(st_mode=0, st_mtime=time.time())), \
+                    patch.object(plugin, "read", side_effect=read) as reads, patch.object(plugin, "time", wraps=time) as clock:
+                clock.monotonic.side_effect = [0, 0, 50]
+                clock.sleep.return_value = None
+                result = self.rpc(name, dict(args, wait=50), eof=eof)
+                self.assertEqual(result["structuredContent"], running)
+                self.assertEqual(reads.call_count, 1)
+
+    def test_waiting_calls_do_not_hold_up_the_connection(self):
+        release, admitted = threading.Event(), []
+
+        def call(name, args, meta, *, closed=None):
+            if name in link.SUBMIT:
+                self.assertEqual(args["wait"], 0)
+                admitted.append(args["id"])
+                return dict(id=args["id"], state="running")
             if name == "kimodo_status":
+                self.assertEqual(args["wait"], 15)
                 self.assertTrue(release.wait(20))
                 return dict(id=args["id"])
             release.set()  # Only an answer ahead of the earlier waits can end them.
             return dict(free=True)
-        lines = [dict(id=i, method="tools/call", params=dict(name="kimodo_status", arguments=dict(id=str(i), wait=15)))
+        lines = [dict(id=i, method="tools/call", params=dict(name="motion_compose" if i % 2 else "kimodo_status", arguments=dict(id=str(i), wait=15)))
                  for i in range(plugin.MAX_WAITS)]
-        lines.append(dict(id="quick", method="tools/call", params=dict(name="kimodo_info")))
+        lines.append(dict(id="quick", method="tools/call", params=dict(name="kimodo_cancel")))
         data = io.BytesIO(b"".join(json.dumps(x).encode()+b"\n" for x in lines))
         before = set(threading.enumerate())
         with patch.object(plugin, "call", side_effect=call), redirect_stdout(io.StringIO()) as out, \
@@ -48,24 +120,29 @@ class ConnectionTests(unittest.TestCase):
             for thread in set(threading.enumerate()) - before:
                 thread.join(20)
         replies = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(admitted, [str(i) for i in range(1, plugin.MAX_WAITS, 2)])
         self.assertEqual(len(replies), len(lines))
         for reply in replies:
             result = json.loads(reply["result"]["content"][0]["text"])
             self.assertEqual(result, dict(free=True) if reply["id"] == "quick" else dict(id=str(reply["id"])))
 
     def test_one_wait_too_many_is_answered_at_once(self):
-        release, over = threading.Event(), []
+        release, over, submitted = threading.Event(), [], []
 
-        def call(name, args, meta):
+        def call(name, args, meta, *, closed=None):
             if name == "kimodo_status" and args["wait"]:
                 self.assertTrue(release.wait(20))
             elif name == "kimodo_status":
                 over.append(args["id"])
+            elif name == "motion_compose":
+                submitted.append(args["wait"])
+                return dict(state="running", id="one")
             else:
                 release.set()  # The waits end only after this call got through.
             return dict(ok=True)
         lines = [dict(id=i, method="tools/call", params=dict(name="kimodo_status", arguments=dict(id=str(i), wait=15)))
                  for i in range(plugin.MAX_WAITS+3)]
+        lines.append(dict(id="submit", method="tools/call", params=dict(name="motion_compose", arguments=dict(wait=50))))
         lines.append(dict(id="quick", method="tools/call", params=dict(name="kimodo_info")))
         data = io.BytesIO(b"".join(json.dumps(x).encode()+b"\n" for x in lines))
         before = set(threading.enumerate())
@@ -76,6 +153,9 @@ class ConnectionTests(unittest.TestCase):
                 thread.join(20)
         self.assertEqual(len(out.getvalue().splitlines()), len(lines))
         self.assertEqual(over, [str(plugin.MAX_WAITS+i) for i in range(3)])
+        self.assertEqual(submitted, [0])
+        sent = next(row["result"] for row in map(json.loads, out.getvalue().splitlines()) if row["id"] == "submit")
+        self.assertEqual(json.loads(sent["content"][0]["text"]), dict(state="running", id="one"))
 
     def test_a_busy_gpu_registry_delays_a_ticket_but_never_fails_it(self):
         with tempfile.TemporaryDirectory() as area, patch.dict(os.environ, RUYI_COMPUTE_HOME=area):
@@ -148,6 +228,100 @@ class EditorProcessTests(unittest.TestCase):
 
 
 class AdmissionTests(HyperLinkTests):
+    def test_wait_stays_out_of_both_forms_of_a_keyframe_job(self):
+        from test_motion_kit import request
+        plain = request(idempotencyKey=self.options["idempotencyKey"])
+        with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())) as spawn:
+            initial = plugin.call("motion_keyframe", dict(plain, wait=0))
+            stored = plugin.read(self.job / "request.json")
+            self.assertNotIn("wait", stored["args"])
+            self.assertNotIn("wait", stored["authored"])
+            self.assertEqual(stored["asked"], link.asked(plain))
+            self.assertEqual(stored["request"], link.request_digest("motion_keyframe", plain))
+            self.assertEqual(plugin.call("motion_keyframe", plain), initial)
+            self.assertEqual(spawn.call_count, 1)
+
+    def test_zero_wait_returns_the_submission_without_polling(self):
+        with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())), \
+                patch.object(plugin, "read", wraps=plugin.read) as read:
+            result = plugin.call("motion_compose", dict(self.options, wait=0))
+        self.assertEqual(result, dict(id=self.key, state="running", stage="queued"))
+        self.assertNotIn(self.job / "status.json", [args[0] for args, _ in read.call_args_list])
+
+    def test_wait_on_a_retry_checks_the_receipt_outside_admission(self):
+        self.submit()
+        plugin.save(self.job / "status.json", dict(id=self.key, state="done", files=[]))
+        checked = link.checked_status
+
+        def check(*args, **kwargs):
+            with FileLock(str(self.root / "submission.lock"), timeout=0):
+                return checked(*args, **kwargs)
+
+        with patch.object(link, "checked_status", side_effect=check), patch.object(plugin.subprocess, "Popen") as spawn:
+            result = plugin.call("motion_compose", dict(self.options, wait=1))
+        self.assertEqual(result["code"], "motion.artifact_changed")
+        spawn.assert_not_called()
+
+    def test_job_alias_for_status_and_cancel(self):
+        from jsonschema import ValidationError
+        initial = self.submit()
+        for name in ("kimodo_status", "kimodo_cancel"):
+            with self.assertRaisesRegex(ValidationError, "id or job"):
+                plugin.call(name, {})
+            for args in (dict(job="invalid"), dict(job=None)):
+                with self.subTest(name=name, args=args), self.assertRaises(ValidationError):
+                    plugin.call(name, args)
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                plugin.call(name, dict(id=self.key, job="f"*32))
+        self.assertFalse((self.job / "cancel").exists())
+        self.assertEqual(plugin.call("kimodo_status", dict(job=self.key, wait=0)), initial)
+        self.assertEqual(plugin.call("kimodo_cancel", dict(job=self.key)), dict(id=self.key, state="cancelling"))
+        self.assertTrue((self.job / "cancel").is_file())
+        engine.work(self.job)
+        self.assertEqual(plugin.call("kimodo_status", dict(job=self.key, id=self.key))["state"], "cancelled")
+
+    def test_submit_waits_outside_the_lock_and_checks_delivery_on_retry(self):
+        def finish(_):
+            with FileLock(str(self.root / "submission.lock"), timeout=0):
+                engine.work(self.job)
+
+        waited = dict(self.options, wait=50)
+        self.assertEqual(link.asked(waited), link.asked(self.options))
+        self.assertEqual(link.request_digest("motion_compose", waited), link.request_digest("motion_compose", self.options))
+        meta = {plugin.JOB: dict(request=link.request_digest("motion_compose", waited))}
+        with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())) as spawn, \
+                patch.object(plugin, "time", wraps=time) as clock:
+            clock.sleep.side_effect = finish
+            result = plugin.call("motion_compose", waited, meta)
+            self.assertEqual(result["state"], "done", result.get("error"))
+            self.assertEqual(result, plugin.call("kimodo_status", dict(id=self.key)))
+            self.assertEqual(result, plugin.call("kimodo_status", dict(job=self.key, wait=50)))
+            self.assertEqual(plugin.call("kimodo_status", dict(job=self.key, scope="masters")),
+                             plugin.call("kimodo_status", dict(id=self.key, scope="masters")))
+            self.assertNotIn("wait", plugin.read(self.job / "request.json")["args"])
+            self.assertEqual(plugin.call("motion_compose", self.options), result)
+            (self.job / "motion.npz").write_bytes(b"changed")
+            self.assertEqual(plugin.call("motion_compose", dict(self.options, wait=2))["code"], "motion.artifact_changed")
+            self.assertEqual(spawn.call_count, 1)
+
+    def test_submit_timeout_cancel_and_invalid_wait(self):
+        from jsonschema import ValidationError
+        with patch.object(plugin.subprocess, "Popen", return_value=SimpleNamespace(pid=os.getpid())) as spawn:
+            for wait in (True, -1, 1.25, 51, "2", None):
+                with self.subTest(wait=wait), self.assertRaises(ValidationError):
+                    plugin.call("motion_compose", dict(self.options, wait=wait))
+            spawn.assert_not_called()
+            initial = plugin.call("motion_compose", dict(self.options, wait=0))
+            self.assertEqual(initial, dict(id=self.key, state="running", stage="queued"))
+            self.assertEqual(plugin.call("motion_compose", dict(self.options, wait=1)), initial)
+            def cancel(_):
+                self.assertEqual(plugin.call("kimodo_cancel", dict(id=self.key))["state"], "cancelling")
+                engine.work(self.job)
+            with patch.object(plugin, "time", wraps=time) as clock:
+                clock.sleep.side_effect = cancel
+                self.assertEqual(plugin.call("motion_compose", dict(self.options, wait=5))["state"], "cancelled")
+            self.assertEqual(spawn.call_count, 1)
+
     def test_request_cut_off_before_its_worker_is_accepted_again(self):
         self.job.mkdir()
         plugin.save(self.job / "request.json", dict(name="motion_compose", args={}, expectedSources={}))

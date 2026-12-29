@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 
-from motion_quality import effector_index, foot_indices, pose_tracks
+from motion_quality import effector_index, foot_indices, pose_tracks, target_points, uses_palm
 import motion_rules as rules
 
 
@@ -102,7 +102,9 @@ def _row(data, sk, row, offset):
     idx = 0 if joint == "pelvis" else effector_index(sk, joint)
     available = (posed is not None and posed.ndim == 3 and posed.shape[-1] == 3
                  and posed.shape[0] == len(data["root_positions"]) and idx < posed.shape[1])
-    points = posed[low-offset:high-offset, idx] if available and high > low else None
+    if uses_palm(sk, joint) and data.get("global_rot_mats") is None:
+        available = False
+    points = target_points(data, sk, joint)[low-offset:high-offset] if available and high > low else None
     if points is not None and not np.isfinite(points).all():
         points = None
     measured = 0 if points is None else len(points)
@@ -239,7 +241,8 @@ def _guard(before, candidate, sk, rows, ground):
     src, dst = before["posed_joints"], candidate["posed_joints"]
     if not np.isfinite(dst).all():
         return "invalid_pose"
-    moved = np.linalg.norm(src[:, idx]-dst[:, idx], axis=1)
+    old_points, new_points = target_points(before, sk, joint), target_points(candidate, sk, joint)
+    moved = np.linalg.norm(old_points-new_points, axis=1)
     if moved.max() > MAX_STEP:
         return "displacement_limit"
     if ground is not None and joint.endswith("-foot"):
@@ -256,16 +259,16 @@ def _guard(before, candidate, sk, rows, ground):
     improved = False
     for row in rows:
         span = slice(row["startFrame"], row["endFrame"])
-        old, old_depth, _, _ = _signals(src[span, idx], row)
-        new, new_depth, _, _ = _signals(dst[span, idx], row)
+        old, old_depth, _, _ = _signals(old_points[span], row)
+        new, new_depth, _, _ = _signals(new_points[span], row)
         limit = row["toleranceMetres"]
         # A smaller absolute surface error could still mean crossing through
         # the surface into the box. Check signed penetration separately.
         if new_depth is not None and (new_depth > np.maximum(limit, old_depth+1e-6)).any():
             return "regressed_penetration"
         if new_depth is not None and len(new_depth) > 1:
-            old_sweep, _ = _sweep(src[span, idx].astype(float), row)
-            new_sweep, _ = _sweep(dst[span, idx].astype(float), row)
+            old_sweep, _ = _sweep(old_points[span].astype(float), row)
+            new_sweep, _ = _sweep(new_points[span].astype(float), row)
             if ((new_sweep > limit) & ((old_sweep <= limit) | (new_sweep > old_sweep+1e-6))).any():
                 return "regressed_penetration"
         if ((new > limit) & ((old <= limit) | (new > old+1e-6))).any():
@@ -305,8 +308,7 @@ def repair_scene(r, p, sk, args, *, support=None):
             # choosing a route or adding a key. Preserve it as a diagnostic.
             stage.update(reason="diagnostic_only")
             continue
-        idx = effector_index(sk, joint)
-        points = original["posed_joints"][:, idx]
+        points = target_points(original, sk, joint)
         delta, limited = _proposal(points, constraints, args,
                                    original["foot_contacts"] if support is None else support)
         stage.update(displacementLimitedFrames=limited)
@@ -323,7 +325,7 @@ def repair_scene(r, p, sk, args, *, support=None):
                 reason = guard(original, actual, sk, args["space"])
             if reason:
                 continue
-            moved = np.linalg.norm(points-actual["posed_joints"][:, idx], axis=1)
+            moved = np.linalg.norm(points-target_points(actual, sk, joint), axis=1)
             changed = moved > 0.
             affected |= changed
             stage.update(status="applied", scale=scale, reachClampedFrames=int(clamped.sum()),

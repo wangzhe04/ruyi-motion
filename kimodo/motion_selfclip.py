@@ -189,7 +189,7 @@ def _soft(a, b):
     return SOFT.get("legs" if (a, b) == ("left-leg", "right-leg") else f"{_kind(a)}-{_kind(b)}", SOFT["other"])
 
 
-def measure(turned, xyz, size=1., *, before=None, least=.02, pairs=PAIRS):
+def measure(turned, xyz, size=1., *, before=None, least=.02, pairs=PAIRS, window=None):
     """Rows of every part that is in another by more than what gives way, deepest first. xyz is in metres of the scene, size how big the body is.
 
     before are (rotations, positions) of a clip that was edited: what it did already is not the edit's fault."""
@@ -220,6 +220,11 @@ def measure(turned, xyz, size=1., *, before=None, least=.02, pairs=PAIRS):
                 # Nobody sees what brushes by for a frame or two.
                 if deep < least or hi-lo < 3 and deep < 2.2*least:
                     continue
+                if window:
+                    lo, hi = max(lo, window[0]), min(hi, window[1])
+                    if lo >= hi:
+                        continue
+                    deep = float(worst[lo:hi].max())
                 k = max((k for k in np.flatnonzero((frame >= lo) & (frame < hi))), key=lambda k: depth[k])
                 rows.append(dict(part=_part(one, owner[k]), other=other, where=motion_skin.spot_of(owner[k]), **{"in": _name(other, spots[k], small, frame[k])},
                                  depthMetres=round(deep*size, 3), startFrame=int(lo), endFrame=int(hi), peakFrame=int(frame[k]),

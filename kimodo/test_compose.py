@@ -494,6 +494,8 @@ class CarriedThingTests(unittest.TestCase):
             motion_keys.validate(args)
             self.report = motion_keys.keyframe(job, args, lambda stage: None)
             plugin.save(job / "request.json", dict(name="motion_keyframe", args=args))
+            with np.load(job / "motion.npz", allow_pickle=False) as data:      # as the receipt does it: a hint about the source is no fault of the take
+                motion_keys.verify(dict(data), args, self.report, new=True)
             return " ".join(self.report["keys"]["warnings"])
 
         said = edit()

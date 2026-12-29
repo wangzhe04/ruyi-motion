@@ -18,14 +18,15 @@ import math
 import re
 
 import motion_rules
+import motion_said
 
 SCHEMA = "ruyi.motion.findings.v1"
 VERSIONS = 1,                                  # what a host may ask for: _meta["ruyi.hyperlink/host"] = {"findings": [1]}
 ROWS, BYTES, TEXT, NAMES = 64, 24*1024, 300, 12
 # failed: a limit is broken. unknown: nobody could measure or check it. score: a number for the whole take. warning: it will be seen. note: worth a look.
-ORDER = "failed", "unknown", "score", "warning", "note"
+ORDER = "failed", "unknown", "score", "warning", "note", "fact"
 # The words of the workbench. What shows and breaks no limit is a measurement there, and the field level tells how much it matters.
-STATUS = dict(failed="failed", unknown="inconclusive", score="measured", warning="measured", note="measured")
+STATUS = dict(failed="failed", unknown="inconclusive", score="measured", warning="measured", note="measured", fact="measured")
 LEVELS = "warning", "note"
 GRADE = dict(error="failed", warning="warning", note="note")
 # The words by which any part of a report says that something is wrong.
@@ -43,26 +44,39 @@ CHECKS = dict(
     craft_review=("review", "Nobody has watched the clip."), retarget_review=("review", "Nobody has compared the take with its source."),
     ue_asset_reload=("files", "Nobody has opened the asset in Unreal to check it."), preview_unavailable=("files", "The preview could not be made."),
     auxiliary_integrity=("files", "The files beside the motion were not checked."))
-UNITS = dict(Metres="m", Degrees="degrees", Fraction="fraction", PerSecond="1/s")
+METRIC_UNITS = dict(peakAngularSpeedDegrees="degrees/s", maxRootAcceleration="m/s²",
+                    speedMin="m/s", speedMax="m/s", startSpeedMin="m/s", endSpeedMax="m/s", maxLoopVelocityGap="m/s")
+UNITS = dict(Metres="m", Degrees="degrees", Fraction="fraction", MetresPerSecond="m/s", DegreesPerSecond="degrees/s", PerSecond="1/s")
 BOUNDS = dict(minDegrees="degrees", maxDegrees="degrees", maxSpeedDegreesPerSecond="degrees/s", maxChangeDegreesPerFrame="deg/frame")
 # Fields that only describe: names, numbers without a limit, places of files. The usual words of a fault are looked for in them all the same (sweep).
-PLAIN = frozenset("""accents activity angles artifacts asset assetSha256 alias ballistic base batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
+PLAIN = frozenset("""cameIn credits accents activity along angles artifacts asset assetSha256 alias ballistic base batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
     category chains changes characterScale characters clips confidence contactSource cosine count counts created cycleClosure description detours device directory downbeats draft eased edited
-    eligible eligibleCount engine even eyeContact face facing fewerPins fidelity file files film flights footLock footSlide format fps frame frameAligned frames glb groundMetres hands handsKnown
+    eligible eligibleCount engine even eyeContact face facing fewerPins fidelity file files film flights footLock format fps frame frameAligned frames glb groundMetres hands handsKnown
     held hits id index inputs issueCount joint joints kept kit leans limits lookCount looks loop manifest margins mesh meta metrics minFootHeightMetres minutesEstimated model name nativeFeet next
     note numericStatus objects obstacles otherPace output package parts path pauses pelvisLoweredMetres phaseCount phasesSha256 pinTargets pins placement points poseDifference poses profile
     project projectRelativePath promptBatch ranking read reactions reference reloaded repair replaceRange retimed review reviewFrames reviewRequired revision rhythm rootMotion rootReadback
     rounds rules sampledFrames samples schema score scores scoresV2 scoreV2 seams seconds seed segments sha256 shots size skeleton sheet solids source sourceEnd sourceSha256 sourceStart
-    start startFrame endFrame step steps strength support surface take target targetRevision targetRig tracks travel unreal variant verdict verifyOnlyId view viewOnly weight words
+    start startFrame endFrame step steps strength support surface take target targetRevision targetRig tracks travel unreal variant verdict verifyOnlyId view viewOnly weight where words
     ueRoot exportReadback sourceAssets resource passes rig sourceFps frameCount options comparison fitted effort takeStart notes meets number sceneSummary spaceSummary promptIndex
     sheets sheetFrames closeups tags sideCorrections facingEvidence framing pathInset silhouetteTarget silhouetteIoU lowConfidenceFraction worstFrames
-    silhouetteTrials focusFrame initialKeys finalKeys beforePx afterPx width height""".split())
+    silhouetteTrials focusFrame initialKeys finalKeys beforePx afterPx width height readerModel""".split())
 # They hold the usual words and mean no fault of this job: tries that were thrown away, numbers that nobody gave a limit.
-QUIET = frozenset(("metrics", "profile", "ranking", "promptBatch", "compute", "timing", "counts", "scores", "scoresV2", "rules", "before", "after", "trial", "proposed", "delivered"))
+QUIET = frozenset(("metrics", "profile", "ranking", "promptBatch", "compute", "timing", "counts", "scores", "scoresV2", "rules", "before", "after", "trial", "proposed", "delivered", "choice"))
 # The same words in a sentence.
 SAYS = dict(failed="did not pass", partial="was reached only in part", reverted="was taken back", rejected="was given up", conflict="does not fit what was asked", inconclusive="could not be decided",
             unavailable="could not be measured", not_verified="was not checked")
 ODD = KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError
+FPS = 30                                       # Frames a second of every take that this engine makes.
+# Files that are judged as they were handed in, at the rate that the request names.
+AS_GIVEN = "motion_analyze", "motion_audition", "kimodo_review"
+# Why a job failed, from the sentence that says it. job_failed is every sentence that is not told apart here.
+CAUSED = (("gpu_memory", r"GPU preflight: (\d+) MiB free, (\d+) \+ (\d+) MiB"), ("gpu_memory_unknown", r"GPU preflight: None MiB free"), ("gpu_busy", r"^GPU busy"), ("gpu_queue_full", r"^GPU queue full"),
+          ("gpu_queue_busy", r"^GPU queue registry busy"), ("cuda_unavailable", r"^CUDA requested but unavailable"), ("gpu_out_of_memory", r"(?i)out of memory"),
+          ("disk_full", r"No space left|could write nothing more"), ("quality_rejected", r"^Motion did not meet the numerical thresholds"), ("worker_not_started", r"^Worker startup failed"),
+          ("worker_never_started", r"^This job never started"), ("prompt_batch_failed", r"^Prompt batch failed"))
+# What only the field code of the answer tells. A sentence that says why comes first: a worker stops because the drive is full.
+BY_CODE = {"motion.worker_stopped": "worker_stopped", "motion.prompt_batch_timeout": "prompt_batch_timeout", "motion.artifact_changed": "artifact_changed"}
+CAUSES = sorted({name for name, _ in CAUSED} | set(BY_CODE.values()) | {"job_failed"})
 MOST = 2**53                                   # From here on a whole number is not exact in every program, and nothing in a report counts as far as that.
 
 
@@ -115,7 +129,7 @@ def number(value):
     return value if type(value) is float and math.isfinite(value) or type(value) is int and abs(value) < MOST else None
 
 
-def row(name, group, status, text, *, fix=None, frames=None, frame=None, value=None, limit=None, before=None, unit=None, part=None, take=None, rules=None):
+def row(name, group, status, text, *, fix=None, tried=None, frames=None, frame=None, value=None, limit=None, before=None, unit=None, part=None, take=None, rules=None, object=None, person=None, args=None):
     """What does not fit into one sentence goes on in `fix`, if the report has none."""
     text, rest = cut(" ".join(str(text).split()))
     fix = cut(" ".join(str(fix or rest).split()))[0]
@@ -123,13 +137,24 @@ def row(name, group, status, text, *, fix=None, frames=None, frame=None, value=N
         frames = None
     value, frame = number(value), frame if type(frame) is int and 0 <= frame < MOST-1 else None
     more = dict(frames=frames and list(frames), frame=frame, value=value, limit=None if value is None else number(limit), before=None if value is None else number(before),
-                unit=unit if value is not None and isinstance(unit, str) and 0 < len(unit) <= 12 else None, part=part and str(part), take=take, rules=rules, fix=fix or None)
+                unit=unit if value is not None and isinstance(unit, str) and 0 < len(unit) <= 12 else None, part=part and str(part), take=take, rules=rules, fix=fix or None, tried=tried, object=object and str(object), person=person, args=args)
     return dict(code=code(name), group=code(group), status=status, text=text, **{key: value for key, value in more.items() if value is not None})
+
+
+def rate(value):
+    """Frames a second as a report has them, or None."""
+    return value if number(value) is not None and 1 <= value <= 1000 else None
 
 
 def span(first, end):
     """[first, end) as everywhere in a receipt."""
     return None if first is None or end is None else [first, end]
+
+
+def known(text, other):
+    """(code, what the sentence says about itself as row takes it) by the table of motion_said; `other` is the code of a sentence that is not in it."""
+    said = motion_said.said(text)
+    return said.pop("code", other), said
 
 
 def moment(text):
@@ -149,7 +174,7 @@ def broken(value, expected):
 
 
 def unit_of(name, bound=None):
-    return BOUNDS.get(bound) or next((word for end, word in UNITS.items() if str(name).endswith(end)), None)
+    return BOUNDS.get(bound) or METRIC_UNITS.get(name) or next((word for end, word in UNITS.items() if str(name).endswith(end)), None)
 
 
 # Reading a report ---------------------------------------------------------------------------------------------------------------------------
@@ -249,9 +274,14 @@ def advice(texts, rows, left, who=None, part="warnings"):
         if home is None:
             frames, of_take = moment(text), re.match(r"Candidate (\d+): (.)", text)
             if of_take:
-                found.append(row("warning", "advice", "warning", of_take[2]+text[of_take.end():], frames=frames, frame=frames and frames[0], take=int(of_take[1])))
+                told_text = of_take[2]+text[of_take.end():]
+                if any(one.get("take") == int(of_take[1]) and one["text"] == told_text for one in rows):
+                    return []
+                code_, more_ = known(told_text, "warning")
+                found.append(row(code_, "advice", "warning", told_text, frames=frames, frame=frames and frames[0], take=int(of_take[1]), **more_))
                 return []
-            found.append(row("warning", "advice", "failed" if failed else "warning", text, frames=frames, frame=frames and frames[0], **who or {}))
+            code_, more_ = known(text, "warning")
+            found.append(row(code_, "advice", "failed" if failed else "warning", text, frames=frames, frame=frames and frames[0], **{**more_, **(who or {})}))
             return []
         more = re.search(r"[.)] (?=[A-Z'])", text)
         if "fix" not in home and more and (way := text[more.end():].replace(FAILS, "").strip()):
@@ -335,7 +365,7 @@ def slide(number, one):
 
 def missed(one, who):
     return [row("target_missed", "reach", "failed", f"{big(words(one['joint']))} misses its place by {one['errorMetres']:.3f} m at frame {one['frame']}.", frames=[one["frame"], one["frame"]+1],
-                frame=one["frame"], value=one["errorMetres"], limit=one.get("toleranceMetres"), before=one.get("beforeMetres"), unit="m", part=one["joint"], **who)]
+                frame=one["frame"], value=one["errorMetres"], limit=one.get("toleranceMetres"), before=one.get("beforeMetres"), unit="m", part=one["joint"], fix=one.get("fix"), **who)]
 
 
 def reach_of(keys):
@@ -424,15 +454,26 @@ def interaction(report, left, who=None, part="interaction", overlaps=None, edite
         text = best.get("text") or (f"The {where} {'are' if where.endswith(('fingers', 'toes')) else 'is'} {hole['depthMetres']*100:.0f} cm inside {hole['obstacle']} at frame "
                                     f"{hole['peakFrame']} (frames {hole['startFrame']} to {hole['endFrame']-1}).")
         return [row("clipping", "clearance", "failed", text, frames=span(hole["startFrame"], hole["endFrame"]), frame=hole["peakFrame"], value=hole["depthMetres"],
-                    limit=broken(best.get("value"), best.get("expected")), unit="m", part=hole["part"], fix=best.get("fix"), **who)]
+                    limit=broken(best.get("value"), best.get("expected")), unit="m", part=hole["part"], fix=best.get("fix"), tried=best.get("tried"), object=hole.get("obstacle"), **who)]
 
     def finding(one):
         group = one.get("category", "clearance" if one.get("kind") == "clipping" else "flow")
-        return [row(one.get("kind") or group+"_more", group, GRADE[one["severity"]], one["text"], frames=one.get("frames"), frame=one.get("frame"), value=one.get("value"),
-                    limit=broken(one.get("value"), one.get("expected")), unit=one.get("unit"), part=one.get("part"), fix=one.get("fix"), **who)]
+        item = row(one.get("kind") or group+"_more", group, GRADE[one["severity"]], one["text"], frames=one.get("frames"), frame=one.get("frame"), value=one.get("value"),
+                   limit=broken(one.get("value"), one.get("expected")), unit=one.get("unit"), part=one.get("part"), fix=one.get("fix"), tried=one.get("tried"), **who)
+        if "eventFrames" in one:
+            item["eventFrames"] = one["eventFrames"]
+        return [item]
+    def tilt(one):
+        name, degrees, frame = one["object"], one["degrees"], one["frame"]
+        if any(r.get("kind") == "held_tilt" and r.get("part") == name and r.get("frame") == frame for r in listed):
+            return []
+        return [row("held_tilt", "grip", "fact", f"{name} tilts most at frame {frame} ({degrees:g} degrees).",
+                    frames=one["frames"], frame=frame, value=degrees, unit="degrees", object=name, part=one["joint"], **who)]
+
     found = each(overlaps, part.rsplit(".", 1)[0]+".clearance", left, overlap)
     found += each([one for k, one in enumerate(listed) if k not in used], part, left, finding)
     found += score(report, number, who)
+    found += each(report.get("heldTilt"), part+".heldTilt", left, tilt)
     counts = report.get("counts")
     if isinstance(counts, dict) and all(type(value) is int for value in counts.values()):
         # The report counts one overlap of a part within half a second, and in an edit none that the clip had before.
@@ -445,20 +486,26 @@ def interaction(report, left, who=None, part="interaction", overlaps=None, edite
     partners = report.get("withPartners")
     if isinstance(partners, dict):
         found += meetings(partners, left, part+".withPartners")
-    return found+rest(part, report, ("findings", "worst", "next", "counts", "more", "scene", "withPartners"), left, who)
+    return found+rest(part, report, ("findings", "worst", "next", "heldTilt", "counts", "more", "scene", "withPartners"), left, who)
 
 
 def issues(rows, left, who=None, count=None, part="issues"):
     """What an analysis or an audition measured against a limit."""
     def issue(one):
         name, value, limit, bound = one["metric"], number(one.get("value")), number(one.get("limit")), one.get("bound")
-        unit, seen = unit_of(name, bound), number(one.get("observedValue"))
+        unit, seen = unit_of(one.get("quantity", name), bound), number(one.get("observedValue"))
+        if name == "framesMax" and one.get("action") == "missing_evidence" and one.get("message"):
+            return [row("analysis_frame_limit", "numbers", "unknown", one["message"], value=seen, limit=limit,
+                        unit="frames", **who or {})]
         ends = re.fullmatch(r"(.+)(Min|Max)(Metres|Degrees)?", name)
         what = big(words(ends[1] if ends else name))
+        if one.get("part"):
+            what += f" at {one['part']}"
         edge = "" if limit is None else f", and at {dict(Min='least', Max='most')[ends[2]]} {short(limit)} was asked for" if ends else f", and the limit is {short(limit)}"
         text = (f"{what} is {short(value)}{' '+unit if unit else ''}{edge}." if value is not None else
                 f"{what} is {short(seen)}{' '+unit if unit else ''} where it could be measured, but that is too little to decide{edge}." if seen is not None else f"{what} could not be measured{edge}.")
-        return [row(name, "numbers", "unknown" if value is None else "failed", text, frames=one.get("frames"), value=value if seen is None else seen, limit=limit, unit=unit, part=one.get("joint"), **who or {})]
+        return [row(name, "numbers", "unknown" if value is None else "failed", text, frames=one.get("frames"), value=value if seen is None else seen,
+                    limit=limit, unit=unit, part=one.get("part") or one.get("joint"), **who or {})]
     left.out(part, (count or 0)-len(rows or ()))
     # An analysis has the first six jumps of the root.
     full([one for one in rows or () if isinstance(one, dict) and one.get("metric") == "rootLeapMetres"], 6, part, left)
@@ -490,11 +537,12 @@ def joints(report, left, who=None, part="biomechanics"):
             return []
         status = WORDS.get(one["status"], "unknown")
         value, limit, unit, at, hard = number(one.get("value")), one["limit"], BOUNDS.get(one.get("bound")), one.get("peakFrame"), one["kind"] == "hard"
-        what = big(words(one["metric"]))
+        what = big(words(one["metric"])) + (f" at {one['part']}" if one.get("part") else "")
         text = f"{what} could not be measured in all frames." if status == "unknown" or value is None else (
             f"{what} is {short(value)} {unit or ''}{'' if at is None else f' at frame {at}'}. "
             f"The request {'allows' if hard else 'prefers'} at {'least' if one.get('bound') == 'minDegrees' else 'most'} {short(limit)}.")
-        return [row(one["metric"], "joints", status if hard or status == "unknown" else "warning", text, frames=None if at is None else [at, at+1], frame=at, value=value, limit=limit, unit=unit, **who)]
+        return [row(one["metric"], "joints", status if hard or status == "unknown" else "warning", text, frames=None if at is None else [at, at+1],
+                    frame=at, value=value, limit=limit, unit=unit, part=one.get("part"), **who)]
 
     def expected(one):
         name, value, limit, at = one["metric"], number(one.get("value")), one["limit"], one.get("peakFrame")
@@ -585,10 +633,30 @@ def audition(result, left):
     return found
 
 
+def feet(one, who):
+    """What will be seen of the feet and joints of a take of a model, and whether an edited joint got to its place."""
+    said, edit, found, limit = one.get("feet"), one.get("edit"), [], motion_rules.generated("told")
+    if said and said["way"] != "model":                          # Whoever asks for the feet of the model wants them to slide, on skates for example.
+        most = round(limit["slide"]*max(1., said["seconds"]/limit["seconds"]), 3)
+        if (way := said["slideMetres"]) is None:
+            found.append(row("feet_uncertain", "feet", "unknown", said["note"], fix="Check the motion before comparing slide distances.", **who))
+        elif way > most:
+            found.append(row("feet_slide", "feet", "warning", f"The feet slide {way*100:.0f} cm over the ground in {said['seconds']:g} s. The limit is {limit['slide']*100:g} cm in {limit['seconds']:g} s.",
+                             value=way, limit=most, unit="m", fix="Take another seed.", **who))
+    if said and said["beyondDegrees"] > limit["joint"]:
+        found.append(row("joint_past_limit", "joints", "warning", f"The {said['beyondJoint']} goes {said['beyondDegrees']:.0f} degrees past its limit at frame {said['beyondFrame']}.",
+                         frame=said["beyondFrame"], value=said["beyondDegrees"], limit=limit["joint"], unit="degrees", part=said["beyondJoint"], fix="Take another seed.", **who))
+    if edit and "flaw" in edit:
+        found.append(row("edit_flaw", "flow", "warning", f"{big(edit['flaw'])}.", fix="Take another seed.", **who))
+    for one in [edit]*(edit is not None and not edit["arrived"])+[old for old in (edit or {}).get("earlier", ()) if not old["stayed"]]:
+        found += missed(dict(joint=one["joint"], frame=one["frame"], errorMetres=one["offMetres"], toleranceMetres=motion_rules.generated("edit.off"), fix=edit.get("fix")), who)
+    return found
+
+
 def generated(result, left):
     """Takes of a model. What was thrown away on the way is no fault of those that are here."""
-    return each(result["candidates"], "candidates", left, lambda one: joints(one.get("biomechanics"), left, dict(take=one["candidate"]), "candidates.biomechanics")+rest(
-        "candidates", one, ("biomechanics", "candidate", "sample", "generationFingerprint"), left, dict(take=one["candidate"])))
+    return each(result["candidates"], "candidates", left, lambda one: joints(one.get("biomechanics"), left, dict(take=one["candidate"]), "candidates.biomechanics")+feet(
+        one, dict(take=one["candidate"]))+rest("candidates", one, ("biomechanics", "candidate", "sample", "generationFingerprint", "feet", "edit"), left, dict(take=one["candidate"])))
 
 
 def fits(result, link, left):
@@ -656,7 +724,10 @@ def film(result, left):
 def pictured(result, left):
     """What a problem sheet shows: only what can be drawn, and not how bad it is. The report of motion_analyze has the rest."""
     left.out("problems")
-    return each(result["problems"], "problems", left, lambda one: [row("problem", "review", "warning", one["text"], frames=[one["frame"], one["frame"]+1], frame=one["frame"])])
+    def problem(one):
+        code_, more = known(one["text"], "problem")
+        return [row(code_, "review", "warning", one["text"], frames=[one["frame"], one["frame"]+1], frame=one["frame"], **more)]
+    return each(result["problems"], "problems", left, problem)
 
 
 def meetings(node, left, part):
@@ -665,11 +736,17 @@ def meetings(node, left, part):
         more = dict(frames=span(one.get("startFrame"), one.get("endFrame")), part=one["who"])
         missing = [] if one.get("passed") is not False else [row("touch_missed", "grip", "failed", one.get("why") or f"{one['who']} does not reach {one['on']}.", unit="m",
                                                                  value=one.get("maxErrorMetres", one.get("missMetres")), limit=one.get("toleranceMetres"), **more)]
-        return missing+([row("touch_note", "grip", "warning", one["note"], **more)] if one.get("note") else [])
+        if not one.get("note"):
+            return missing
+        code_, said = known(one["note"], "touch_note")
+        if code_ != "touch_note":                                # The sentence does not say who, and this row does.
+            person, _, limb = one["who"].partition(".")
+            more.update(part=motion_said.part(limb), person=person)
+        return missing+[row(code_, "grip", "warning", one["note"], **{**said, **more})]
 
     def overlap(one):
         names = [text.replace(".", "'s ").replace("-", " ") for text in one["parts"]]
-        return [row("bodies_overlap", "clearance", "failed", f"{names[0]} is {one['metres']:.2f} m inside {names[1]} at frame {one['peakFrame']}.", frames=span(one.get("startFrame"), one.get("endFrame")),
+        return [row("bodies_overlap", "clearance", "failed", f"{names[0]} is {one['metres']:.2f} m inside {names[1]} at frame {one['peakFrame']}.", object=one["parts"][1], frames=span(one.get("startFrame"), one.get("endFrame")),
                     frame=one["peakFrame"], value=one["metres"], unit="m", part=one["parts"][0])]
     full(node.get("between"), 24, part+".between", left)
     return each(node.get("touches"), part+".touches", left, touch)+each(node.get("between"), part+".between", left, overlap)
@@ -708,7 +785,32 @@ def scene(result, link, left):
 # Fields of a result that the readers above take.
 READ = frozenset(("keys", "interaction", "issues", "candidates", "takes", "notMade", "look", "notFitted", "notesNotUsed", "notesNoLongerGiven", "performers", "touches", "between", "warnings",
                   "problems", "scene", "space", "biomechanics", "craft", "timeMap", "intent", "targets", "status", "passed", "quality", "reviewUnavailable", "recommendedIndex",
-                  "timeMapSuggestion"))
+                  "timeMapSuggestion", "footSlide"))
+
+
+def foot_slide(one, left, found):
+    """Low moving feet have their own evidence even when planted drift is zero."""
+    if one["status"] == "not_detected":
+        return []
+    if one["status"] == "unknown":
+        return [row("foot_slide", "feet", "unknown", one["note"], fix="Include a standing interval to establish foot height.")]
+    if one["status"] != "suspected" or number(one.get("metres")) is None:
+        left.out("footSlide")
+        return []
+    # A clipped interaction keeps the full travel. Otherwise only the rounding differs.
+    for item in found:
+        if item["code"] not in ("foot_slide", "foot_skate") or not item.get("part") or item.get("unit") != "m":
+            continue
+        if item["part"] != one.get("part", item["part"]) or item.get("frames") != one["framesExclusive"]:
+            continue
+        if abs(item["value"]-one["metres"]) <= .00055:
+            return []
+        if one.get("part") and (event := item.get("eventFrames")):
+            a, b = item["frames"]
+            if event[0] <= a < b <= event[1] and event != [a, b]:
+                return []
+    return [row("foot_slide", "feet", "warning", f"A low foot moved {short(one['metres'])} m. Sliding is suspected.",
+                value=one["metres"], unit="m", frames=one["framesExclusive"], part=one.get("part"), fix=one["note"])]
 
 
 def everything(status, left):
@@ -726,6 +828,8 @@ def everything(status, left):
         section("keys", lambda: poses(result["keys"], left, edited=bool(result.get("clips")), number=rules(status)))
     if "interaction" in result:
         section("interaction", lambda: interaction(result["interaction"], left, number=rules(status)))
+    if "footSlide" in result:
+        section("footSlide", lambda: foot_slide(result["footSlide"], left, found))
     if operation == "motion_audition":
         section("candidates", lambda: audition(result, left))
     elif "candidates" in result:
@@ -769,8 +873,9 @@ class Clock:
         people = result.get("performers") if rows(result.get("performers")) else []
         self.names = [one["name"] if isinstance(one, dict) and isinstance(one.get("name"), str) else None for one in people]
         # An analysis, an audition and a review judge files that were handed in, and so does an import into an editor. These are no artifacts of the answer
-        # but stand in its sources: take -> (number there, how many frames, name).
+        # but stand in its sources: take -> (number there, how many frames, name). rates: take -> frames a second of that file, if the answer says it.
         self.given, operation = {}, link.get("operation")
+        self.rates, self.usual = {}, None if operation in AS_GIVEN else rate(result.get("fps")) or FPS
         names, hashes = link.get("sources") if isinstance(link.get("sources"), list) else [], link.get("sourceHashes") if isinstance(link.get("sourceHashes"), dict) else {}
 
         def place(digest, count=None):
@@ -778,9 +883,11 @@ class Clock:
             return names.index(name) if name in names else None, count, name
         if operation == "motion_audition":
             self.given = {one["index"]: place(one.get("sha256"), one.get("frames")) for _, one in rows(result.get("candidates")) if type(one.get("index")) is int}
+            self.rates = {one["index"]: rate(one.get("fps")) for _, one in rows(result.get("candidates")) if type(one.get("index")) is int}
         elif operation in ("motion_analyze", "kimodo_review"):
             digest = next((one["sourceSha256"] for _, one in files if "sourceSha256" in one), None)
             self.given = {None: place(digest, result.get("sourceEnd") if operation == "motion_analyze" else None)}
+            self.rates = {None: rate(result.get("fps" if operation == "motion_analyze" else "sourceFps"))}
         elif operation == "motion_editor_import" and len(names) == 1:
             self.given = {None: (0, result.get("frames"), names[0])}
 
@@ -789,6 +896,8 @@ class Clock:
         be a word like a, so it only counts where the engine writes one."""
         if one.get("take"):
             return self.names[one["take"]-1]
+        if one.get("person") and one["person"] in self.names:
+            return one["person"]
         owner, dot, _ = str(one.get("part", "")).partition(".")
         if dot and owner in self.names:
             return owner
@@ -797,24 +906,24 @@ class Clock:
         return min(found)[1] if found else None
 
     def file(self, one):
-        """({"of": number in artifacts} or {"source": number in sources} or nothing, how many frames that file has)"""
+        """({"of": number in artifacts} or {"source": number in sources} or nothing, how many frames that file has, frames a second)"""
         if self.names:
             who = self.person(one)
             mine = [(k, item) for k, item in self.files if who and item.get("performer") == who][:1]
         else:
             mine = [(k, item) for k, item in self.files if item.get("candidate") == one.get("take")]
         if len(mine) == 1:
-            return dict(of=mine[0][0]), mine[0][1].get("frames")
+            return dict(of=mine[0][0]), mine[0][1].get("frames"), rate(mine[0][1].get("fps")) or self.usual
         number, count, _ = self.given.get(one.get("take"), (None, None, None))
-        return ({}, None) if number is None else (dict(source=number), count)
+        return *(({}, None) if number is None else (dict(source=number), count)), self.rates.get(one.get("take"), self.usual)
 
     def told(self, one):
         """A row in the form of the workbench: frames as [first, last], and only with the file that they count in. If the answer does not name that file, the
         sentence and args name the frames."""
-        (shown, count), frames, at = self.file(one), one.get("frames"), one.get("frame")
+        (shown, count, fps), frames, at = self.file(one), one.get("frames"), one.get("frame")
         frames = frames or (None if at is None else [at, at+1])
         args = {key: value[:80] if isinstance(value, str) else number(value) for key, value in dict(
-            part=one.get("part"), rules=one.get("rules"), **(dict(performer=self.person(one)) if self.names else dict(take=one.get("take")))).items()}
+            part=one.get("part"), object=one.get("object"), rules=one.get("rules"), **(dict(performer=self.person(one)) if self.names else dict(take=one.get("take"))), **one.get("args", {})).items()}
         args = {key: value for key, value in args.items() if value is not None}
         text = one["text"]
         if frames and shown:
@@ -826,7 +935,17 @@ class Clock:
             args.update(dict(source=name) if name and len(name) <= 80 else {}, first=frames[0], last=frames[1]-1)
             if not re.search(r"\b[Ff]rames? \d", text):
                 text = cut(text.rstrip(".")+(f" (frame {frames[0]})." if frames[1]-frames[0] == 1 else f" (frames {frames[0]} to {frames[1]-1})."))[0]
-        return dict(code=one["code"], group=one["group"], status=STATUS[one["status"]], **(dict(level=one["status"]) if one["status"] in LEVELS else {}), text=text, **shown,
+        for key in ("object", *one.get("args", {})):    # The workbench takes six. What else there was is in the sentence.
+            if len(args) > 6:
+                args.pop(key, None)
+        # The time in the file that the frames count in. Nobody can know it where the answer does not say how fast that file runs.
+        seconds = dict(seconds=[round(frames[0]/fps, 3), round((frames[1] if type(count) is not int else max(frames[0]+1, min(frames[1], count)))/fps, 3)]) if frames and fps else {}
+        if "fix" in one and ("tried" in one or re.search(r"\d", one["fix"])):
+            tried = one.get("tried")
+            shown["tried"] = tried if (isinstance(tried, dict) and set(tried) == {"from", "to", "unit"} and number(tried["from"]) is not None
+                                       and number(tried["to"]) is not None and 0 <= 3*tried["to"] <= 2*tried["from"]
+                                       and isinstance(tried["unit"], str) and 0 < len(tried["unit"]) <= 12) else False
+        return dict(code=one["code"], group=one["group"], status=STATUS[one["status"]], **(dict(level=one["status"]) if one["status"] in LEVELS else {}), text=text, **shown, **seconds,
                     **{key: one[key] for key in ("value", "limit", "before", "unit", "fix") if key in one}, **({"args": args} if args else {}))
 
 
@@ -872,9 +991,22 @@ def asked(meta):
     return isinstance(versions, list) and any(type(number) is int and number in VERSIONS for number in versions)
 
 
+def cause(answer):
+    """Why this job failed, as data beside its sentence: a code, and for the memory of the card how much was free and how much was needed."""
+    error = answer["error"]
+    for name, pattern in CAUSED:
+        if found := re.search(pattern, error):
+            if name == "gpu_memory":
+                return dict(code=name, value=int(found[1]), limit=int(found[2])+int(found[3]), unit="MiB")
+            return dict(code=name)
+    return dict(code=BY_CODE.get(answer.get("code"), "job_failed"))
+
+
 def beside(answer):
-    """The same answer with the list and its info in the receipt. What is no finished job comes back as it is, and so does the short view with scope=masters: it has no
-    result to read."""
+    """The same answer with the list and its info in the receipt, and for a failed job the cause as data. What is no finished job comes back as it is, and so does
+    the short view with scope=masters: it has no result to read."""
+    if isinstance(answer, dict) and answer.get("state") == "failed" and isinstance(answer.get("error"), str):
+        return dict(answer, cause=cause(answer))
     if not isinstance(answer, dict) or answer.get("state") not in ("done", "partial") or not isinstance(answer.get("rlink"), dict) or not isinstance(answer.get("result"), dict):
         return answer
     try:

@@ -4,7 +4,6 @@ numpy only. A viewer file or a GLB of an existing take needs a moment, not the s
 Everything is in metres of the scene: a take that was solved for a character of another size gets that size here.
 """
 from functools import lru_cache
-import json
 import re
 
 import numpy as np
@@ -208,11 +207,17 @@ def ground_of(args):
     return float(ground) if type(ground) in (int, float) and abs(ground) <= 1e4 else 0.
 
 
-def scale_of(args, file):
+def scale_of(args, file, result=None):
     """How large the character of a job is against the reference body."""
-    if "characterScale" not in args and file.is_file():
+    if "characterScale" not in args and result and "characterScale" in result:
+        args = result
+    if "characterScale" not in args:
         from plugin import read
-        args = read(file)
+        report = file.with_name("edit.json")
+        if file.is_file():
+            args = read(file)
+        elif report.is_file():
+            args = read(report)
     size = args.get("characterScale", 1.)
     if type(size) not in (int, float) or not .1 <= size <= 10:
         raise ValueError("Invalid characterScale")
@@ -407,7 +412,7 @@ def load(path, *, name=None, sha256=None, folder=None, args=None, result=None, c
         raise ValueError(f"This take has {frames} frames. A viewer file and a GLB hold up to {LONGEST}. Cut it with motion_compose first.")
     if folder is not None:
         try:
-            size = scale_of(args, folder/"objects.json")
+            size = scale_of(args, folder/"objects.json", result)
             around = things(args, folder/"objects.json", frames)
         except (OSError, ValueError, LookupError, TypeError, AttributeError) as exc:
             notes.append(f"The things of this take were left out: {exc}")
@@ -485,6 +490,13 @@ def together(takes):
 
     def longer(track):
         return np.concatenate((track, np.repeat(track[-1:], frames-len(track), axis=0))) if len(track) < frames else track
+
+    def geometry(part):
+        # The extreme vertices determine a convex solid, independent of their numbering.
+        hull = tuple(sorted(map(tuple, np.round(part["points"], 6)))) if part["type"] == "convex" else ()
+        return (part["name"], part["type"], tuple(part["size"]), tuple(np.round(part["at"], 4)),
+                tuple(np.round(part["turn"], 6).ravel()), hull)
+
     for k, take in enumerate(takes):
         for person in take["bodies"]:
             tracks = {key: longer(person[key]) for key in ("local", "root", "world", "xyz")}
@@ -492,10 +504,12 @@ def together(takes):
             tracks["chains"] = [dict(row, at=longer(row["at"]), turned=longer(row["turned"])) for row in person["chains"]]
             scene["bodies"].append(dict(person, name=f"Character {k+1}", contacts=None if person["contacts"] is None else longer(person["contacts"]), **tracks))
         for row in take["things"]:
-            key = json.dumps([row["name"], [[p["name"], p["type"], p["size"], np.round(p["at"], 4).tolist()] for p in row["parts"]], np.round(row["at"][0], 4).tolist()])
-            if row["fixed"] and key in stand:
-                continue
-            stand.add(key)
+            if row["fixed"]:
+                key = (row["name"], tuple(map(geometry, row["parts"])), tuple(np.round(row["at"][0], 4)),
+                       tuple(np.round(row["turned"][0], 6).ravel()))
+                if key in stand:
+                    continue
+                stand.add(key)
             scene["things"].append(row if row["fixed"] else dict(row, turned=longer(row["turned"]), at=longer(row["at"])))
         for film in take["cameras"]:
             scene["cameras"].append(film if k == 0 else dict(film, name=f"{film['name']} {k+1}"))

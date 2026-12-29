@@ -9,8 +9,8 @@
  },
  "summary": {
   "example@once": {
-   "cases": 26,
-   "passed": 22,
+   "cases": 28,
+   "passed": 24,
    "score": {
     "least": 61,
     "median": 92.0
@@ -23,12 +23,12 @@
    "handInDoorFramesOver": 0,
    "wristFramesBeyond": 3,
    "footSlideCentimetres": 0.0,
-   "stiffTorsoSeconds": 25.6,
-   "cpuSecondsPerSecond": 2.8
+   "stiffTorsoSeconds": 26.5,
+   "cpuSecondsPerSecond": 2.7
   },
   "example@delivered": {
-   "cases": 26,
-   "passed": 26,
+   "cases": 28,
+   "passed": 28,
    "score": {
     "least": 61,
     "median": 92.0
@@ -41,8 +41,8 @@
    "handInDoorFramesOver": 0,
    "wristFramesBeyond": 3,
    "footSlideCentimetres": 0.0,
-   "stiffTorsoSeconds": 25.3,
-   "cpuSecondsPerSecond": 4.8
+   "stiffTorsoSeconds": 26.2,
+   "cpuSecondsPerSecond": 4.7
   },
   "cycle@delivered": {
    "cases": 16,
@@ -6351,6 +6351,318 @@
    "cpuSeconds": 23.7,
    "cpuSecondsPerSecond": 3.24,
    "wallSeconds": 25.5
+  },
+  "example/pick-up-cup@delivered": {
+   "case": "example/pick-up-cup",
+   "way": "delivered",
+   "passed": true,
+   "score": 100,
+   "scoreV2": 100,
+   "frames": 114,
+   "takes": [
+    {
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.0
+     },
+     "soles": {
+      "left": {},
+      "right": {}
+     },
+     "stiffTorso": {
+      "seconds": 0.1,
+      "longest": 0.07
+     },
+     "grip": {
+      "errorMetres": 0.0004,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 0.0
+     }
+    }
+   ],
+   "cpuSeconds": 9.1,
+   "cpuSecondsPerSecond": 2.4,
+   "wallSeconds": 14.1
+  },
+  "example/pick-up-cup@once": {
+   "case": "example/pick-up-cup",
+   "way": "once",
+   "passed": true,
+   "score": 100,
+   "scoreV2": 100,
+   "frames": 114,
+   "takes": [
+    {
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": null,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": null
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 0.0
+     },
+     "soles": {
+      "left": {},
+      "right": {}
+     },
+     "stiffTorso": {
+      "seconds": 0.1,
+      "longest": 0.07
+     },
+     "grip": {
+      "errorMetres": 0.0004,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 0.0
+     }
+    }
+   ],
+   "cpuSeconds": 7.7,
+   "cpuSecondsPerSecond": 2.02,
+   "wallSeconds": 12.8
+  },
+  "example/pot-to-stove@delivered": {
+   "case": "example/pot-to-stove",
+   "way": "delivered",
+   "passed": true,
+   "score": 100,
+   "scoreV2": 100,
+   "frames": 211,
+   "takes": [
+    {
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "handInThings": {
+      "metres": 0.0154,
+      "hand": "left",
+      "thing": "stove",
+      "frame": 189,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 2.0
+     },
+     "soles": {
+      "left": {
+       "ground": 0.9
+      },
+      "right": {
+       "ground": 1.1
+      }
+     },
+     "stiffTorso": {
+      "seconds": 0.8,
+      "longest": 0.37
+     },
+     "grip": {
+      "errorMetres": 0.0061,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 3.1
+     }
+    }
+   ],
+   "cpuSeconds": 13.6,
+   "cpuSecondsPerSecond": 1.93,
+   "wallSeconds": 18.9
+  },
+  "example/pot-to-stove@once": {
+   "case": "example/pot-to-stove",
+   "way": "once",
+   "passed": true,
+   "score": 100,
+   "scoreV2": 100,
+   "frames": 211,
+   "takes": [
+    {
+     "passed": true,
+     "score": 100,
+     "scoreV2": 100,
+     "scores": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "scoresV2": {
+      "clearance": 100,
+      "selfClipping": 100,
+      "grip": 100,
+      "parts": null,
+      "effort": 100,
+      "support": 100,
+      "joints": 100,
+      "flow": 100,
+      "eyes": 100
+     },
+     "counts": {
+      "error": 0,
+      "warning": 0,
+      "note": 0
+     },
+     "clearance": [],
+     "worst": [],
+     "handInThings": {
+      "metres": 0.0154,
+      "hand": "left",
+      "thing": "stove",
+      "frame": 189,
+      "framesOver": 0,
+      "over": []
+     },
+     "wrist": {
+      "framesBeyond": 0,
+      "left": 0,
+      "right": 0,
+      "degreesBeyond": 0.0,
+      "frame": null
+     },
+     "feet": {
+      "slidCentimetres": 0.0,
+      "creptCentimetres": 2.0
+     },
+     "soles": {
+      "left": {
+       "ground": 0.9
+      },
+      "right": {
+       "ground": 1.1
+      }
+     },
+     "stiffTorso": {
+      "seconds": 0.8,
+      "longest": 0.37
+     },
+     "grip": {
+      "errorMetres": 0.0061,
+      "driftMetres": 0.0,
+      "turnsDegrees": 0.0,
+      "wristDegreesPerFrame": 3.1
+     }
+    }
+   ],
+   "cpuSeconds": 11.2,
+   "cpuSecondsPerSecond": 1.6,
+   "wallSeconds": 16.3
   },
   "example/present-three-things@delivered": {
    "case": "example/present-three-things",

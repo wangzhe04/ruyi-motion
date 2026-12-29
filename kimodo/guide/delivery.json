@@ -10,7 +10,7 @@
     },
     {
       "id": "wait",
-      "do": "提交后记录 id。running 用同一 id 调 kimodo_status，wait 最多 15 秒。idempotencyKey 可省略，填写时必须是 32 位小写十六进制。重复提交只在原请求带相同键且参数相同时安全。",
+      "do": "提交后记录 id。收到 running 就用原 id 调 kimodo_status。直接调用 MCP 时，提交和查询都可传 wait（0–50 整秒，默认 0）。工作台按工具清单使用 rlinkWait。idempotencyKey 可省略，填写时必须是 32 位小写十六进制。仅在原请求带相同键且参数相同时重试。",
       "check": "断线先查原任务。partial 逐个明确选择可用结果，失败看 error 和日志，取消用 kimodo_cancel 后再查状态。"
     },
     {

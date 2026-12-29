@@ -306,7 +306,7 @@ class CopyTests(unittest.TestCase):
     def test_the_numbers_about_the_film_are_for_programs(self):
         report = json.loads((self.home/"jobs"/("a"*32)/"follow.json").read_text("utf8"))
         self.assertEqual(self.status["rlink"]["film"], report["film"])
-        self.assertEqual((report["film"]["rules"], [row["shot"] for row in report["film"]["shots"]]), (2, [0, 1]))
+        self.assertEqual((report["film"]["rules"], [row["shot"] for row in report["film"]["shots"]]), (3, [0, 1]))
         self.assertEqual([(row["cameraDegrees"], row["legsOutsideSeconds"], row["otherPersonFrames"]) for row in report["film"]["shots"]], [(0., dict(left=0., right=0.), [])]*2)
         self.assertNotIn("film", self.result)
 
@@ -475,6 +475,38 @@ class CopyTests(unittest.TestCase):
                        dict(asked=dict(asked, notes=[dict(hand, startFrame=40, endFrame=50)])), dict(asked=dict(asked, camera=dict(pitch="up")))):
             with self.subTest(str(change)[:80]), self.assertRaisesRegex(ValueError, "^previous cannot be used: facts or asked of shot 0 are damaged. Give [^']*$"):
                 load(**change)
+
+
+class ReaderModelTests(unittest.TestCase):
+    """Which of the two pose models read the film stands in the report."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        for sub in ("jobs", "inbox", "motions"):
+            (self.home/sub).mkdir()
+        for module in (plugin, engine):
+            item = patch.object(module, "HOME", self.home)
+            item.start()
+            self.addCleanup(item.stop)
+
+    def test_the_report_says_which_pose_model_read_the_film(self):
+        film = Film(*authored(4, [dict(frame=0)]), outline=False)
+
+        def solve(shot, known, **kw):
+            return None, solver.Answer(shot.start, shot.end, {}, p=np.tile([0, .93, 0], (4, 1)), root=np.zeros((4, 3)), q=solver.USUAL.repeat(4, 1),
+                                       camera=list(CAMERA.values()), proportions=np.ones(5), contact=np.zeros((4, 2, 3)), grip=np.zeros((0, 2, 16)))
+        for name, more in (("c1", dict(model="heavy")), ("c2", dict(model="full")), ("c3", {}), ("c4", dict(model="other"))):
+            job = self.home/"jobs"/(name*16)
+            job.mkdir()
+            film.save(self.home/f"inbox/{name}.npz", **more)
+            with patch.object(solver, "solve", solve):
+                result = follow.follow(job, dict(source=f"inbox/{name}.npz", effort="draft"), lambda stage: None)
+            report = json.loads((job/"follow.json").read_text("utf8"))
+            said = more.get("model") if more.get("model") != "other" else None
+            # In follow.json and, as film, in the receipt. The result of the job gets no new field.
+            self.assertEqual((report["film"].get("readerModel"), "readerModel" in result), (said, False), name)
 
 
 class NoteTests(unittest.TestCase):
@@ -1184,6 +1216,87 @@ def rows_of(path, frames=None):
             for k, row in zip(range(len(path)) if frames is None else frames, path)]
 
 
+def beside(film, whole, corner, size):
+    """The same film, read from a part of the picture. The film itself fills the left part of `whole`."""
+    film = copy.deepcopy(film)
+    film.points[..., :2] -= corner
+    return film, dict(size=np.array(size), picture=np.array(whole), crop=np.array([*corner, *size]))
+
+
+class SameRoomTests(unittest.TestCase):
+    """Two people of one film, copied one after the other. The second one takes the camera of the first, and may be read from another part of the picture."""
+
+    n, whole = 12, (1280, 854)
+
+    def row(self, at, part):
+        """The camera of the whole picture stands. at: metres to the side. Gives the film as it was read from this part, or from the whole picture."""
+        r, p = authored(self.n, [dict(frame=0, pelvis=dict(yawDegrees=25), leftFoot=dict(position=[.12, 0, 0]), rightFoot=dict(position=[-.1, 0, .02]))])
+        film = Film(r, p+[at, 0, 0], outline=False)
+        film.points[..., 0] += (self.whole[0]-SIZE[0])/2                         # made for a narrow picture
+        if part is None:
+            return film, dict(size=np.array(self.whole), picture=np.array(self.whole), crop=np.array([0, 0, *self.whole])), p+[at, 0, 0]
+        return *beside(film, self.whole, part[:2], part[2:]), p+[at, 0, 0]
+
+    def fit(self, film, more, path, views=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            readings = follow.load(film.save(Path(tmp)/"a.npz", **more))
+            name = Path(tmp)/"path.json"
+            name.write_text(json.dumps(rows_of(path)), "utf8")
+            drawn = Path(tmp)/"drawn.npz"
+            np.savez(drawn, size=np.array(SIZE), readings="x", **({} if views is None else dict(picture=np.array(self.whole), views=np.array(views, float))))
+            with patch.object(plugin, "source", lambda file, *a: drawn if file.endswith("npz") else name if "lens" in file else self.fail(file)), \
+                    patch.object(follow, "path_file", lambda file, real=follow.path_file: real("inbox/lens.txt")):
+                told, seen = ("", None) if views is None else follow.seen_from("inbox/lens.json", readings, "")
+                paths, _ = follow.given_path("inbox/lens.json", readings["shots"], seen)
+            shot = follow.cut_out(readings, 0, (), paths[0])
+        return solver.Fit(shot, *solver.camera_start(shot, {}))
+
+    def test_a_part_of_the_picture_and_the_whole_one_are_the_same_room(self):
+        path = standing(self.n)                                                  # The height of the picture is the same, so is the angle of view.
+        entire = [640, 427, 854]                                                 # The middle and the height of the whole picture.
+        a, more, true = self.row(-.945, None)
+        here = self.fit(a, more, path, [entire])
+        self.assertLess(float((here.p-solver.tensor(true)).abs().max()), .15)
+        film, more, true = self.row(.945, None)
+        one = self.fit(film, more, path, [entire])
+        self.assertAlmostEqual(float((one.p-here.p)[:, 0].mean()), 1.89, delta=.1)
+        for part in ([500, 0, 620, 854], [560, 60, 500, 760], [560, 300, 400, 500]):
+            film, more, _ = self.row(.945, part)
+            other = self.fit(film, more, path, [entire])
+            with self.subTest(part):
+                # The pixels are the same ones, only counted from another corner.
+                np.testing.assert_allclose(other.p, one.p, atol=1e-4)
+                np.testing.assert_allclose(other.way, one.way, atol=1e-3)
+                (a, *_), (b, *_) = (fit.terms(fit.p, fit.root, fit.q, fit.camera, fit.size) for fit in (one, other))
+                for key in a:
+                    self.assertAlmostEqual(float(a[key])/max(float(a[key]), 1), float(b[key])/max(float(a[key]), 1), 3, key)
+                np.testing.assert_allclose(follow.drawn(other)["marks"]+part[:2], follow.drawn(one)["marks"], atol=.05)
+                np.testing.assert_allclose(other.miss(), one.miss(), atol=1e-4)
+                # Without a word about the part the person stood aside, or was refused.
+                self.assertGreater(float((self.fit(film, more, path).p-one.p).abs().max()), .05)
+
+    def test_the_outline_lies_on_the_part_that_was_read(self):
+        """The mask has the corners of what was read, wherever the middle of the camera is."""
+        r, p = authored(self.n, [dict(frame=0)])
+        film, costs = Film(r, p), []                                             # A mask of 480 x 854 about the person.
+        with tempfile.TemporaryDirectory() as tmp:
+            readings = follow.load(film.save(Path(tmp)/"a.npz", picture=np.array(self.whole), crop=np.array([400, 0, *SIZE])))
+        for more in ([], [240., 427., 854.]):
+            path = np.concatenate([standing(self.n), np.tile(more, (self.n, 1))], 1)
+            shot = follow.cut_out(readings, 0, (), path)
+            fit = solver.Fit(shot, *solver.camera_start(shot, {}))
+            fit.p = solver.tensor(p)
+            costs.append(float(fit.terms(fit.p, fit.root, fit.q, fit.camera, fit.size)[0]["outline"]))
+        self.assertAlmostEqual(*costs, 4)
+        moved = path.copy()
+        moved[:, 8] += 60                                                        # The camera looks past the person, whom the mask shows in the middle.
+        shot = follow.cut_out(readings, 0, (), moved)
+        fit = solver.Fit(shot, *solver.camera_start(shot, {}))
+        start = fit.p.clone()
+        self.assertAlmostEqual(float(start[:, 0].mean()), -60/CAMERA["focalPixels"]*CAMERA["distance"], delta=.08)
+        self.assertLess(float(fit.terms(fit.p, fit.root, fit.q, fit.camera, fit.size)[0]["outline"]), 2*costs[0]+1)
+
+
 class GivenPathTests(unittest.TestCase):
     """cameraPath from the request to the files, with a solver that hands back what it got. No fit."""
 
@@ -1270,6 +1383,10 @@ class GivenPathTests(unittest.TestCase):
         np.testing.assert_allclose(done.data["root_positions"][5, [0, 2]], [.45, -.2], atol=1e-4)                   # It goes on at the cut.
         again = self.run_it(effort="draft", previous=f"jobs/{done.id}/solution.npz")
         self.assertEqual(again.asked, [])
+        self.assertEqual(again.lens, done.lens)
+        for key in ("root_positions", "local_rot_mats", "posed_joints"):
+            np.testing.assert_array_equal(again.data[key], done.data[key])
+        self.assertEqual(again.result["look"], done.result["look"])
 
     def test_a_second_round_fits_only_the_shots_whose_camera_is_new(self):
         first = self.run_it(cameraPath="inbox/path.json", effort="draft")
@@ -1339,17 +1456,74 @@ class GivenPathTests(unittest.TestCase):
         points[..., 0] -= 160
         np.savez(self.home/"inbox/part.npz", **{**whole, "points": points, "size": np.array([320, 854]), "picture": np.array(SIZE), "crop": np.array([160, 0, 320, 854])})
         of_whole = self.run_it(cameraPath="inbox/path.json", effort="draft")
-        with self.assertRaisesRegex(ValueError, "belongs to a picture of 480 x 854 pixels, and these readings to one of 320 x 854"):
+        # These readings do not say what they are a part of.
+        with self.assertRaisesRegex(ValueError, "belongs to a picture of 480 x 854 pixels, and these readings to one of 320 x 854. Nothing says where that part lies. If its film was read by reader "
+                                    "0.3.6 or later, send .* If not, read that film again and fit it anew, without previous"):
             self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{of_whole.id}/lens.json", effort="draft")
         # Nobody can tell which part a file of somebody else means.
         part, words = self.run_it(source="inbox/part.npz", cameraPath="inbox/path.json", effort="draft"), "These readings are only a part of the picture, 320 x 854 pixels from x 160, y 0 on"
         self.assertIn(words, part.result["note"])
+        self.assertNotIn("pixels off centre", part.result["note"])                                    # That would be a guess.
         # A job of the same readings meant the same part, and the whole picture is no part.
         own = self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
         self.assertNotIn(words, own.result["note"]+of_whole.result["note"])
-        # Another part of the same size cannot be told from this one.
+        self.assertNotIn("accounts for the crop", own.result["note"])
+        # Another part of the same size: the job of that path says where its own one lies, so this person comes into the same room.
         np.savez(self.home/"inbox/beside.npz", **{**whole, "points": points, "size": np.array([320, 854]), "picture": np.array(SIZE), "crop": np.array([100, 0, 320, 854])})
-        self.assertIn("from x 100, y 0 on", self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft").result["note"])
+        moved = self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
+        self.assertIn("accounts for the crop", moved.result["note"])
+        self.assertNotIn(words[:40], moved.result["note"])
+        self.assertEqual(moved.lens, part.lens)                                  # One camera for both.
+        np.testing.assert_allclose(self.shots[0].path[0, 8:], [160+160-100, 427, 854])
+        with np.load(moved.job/"drawn.npz") as drawn:
+            np.testing.assert_allclose(drawn["views"], [[320, 427, 854]]*3)
+        # Whoever cannot read views goes by size: it is that of the part only where the cameras mean the part.
+        sized = lambda done: np.load(done.job/"drawn.npz")["size"].tolist()  # noqa: E731
+        self.assertEqual((sized(part), sized(moved)), ([320, 854], [0, 0]))
+        np.savez(self.home/"inbox/unknown.npz", **{**whole, "points": points, "size": np.array([320, 854])})
+        with self.assertRaisesRegex(ValueError, "do not say how large the whole picture of the film is, and cameraPath is for another part than its own job read"):
+            self.run_it(source="inbox/unknown.npz", cameraPath=f"jobs/{moved.id}/lens.json", effort="draft")
+        # As large as the part of the other job, and nobody knows whether it is that one.
+        same = self.run_it(source="inbox/unknown.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
+        self.assertIn("do not say how large the whole picture of the film is, and cameraPath is for a part of it. If that is not the same part", same.result["note"])
+        # A job of an engine that did not write views is told how to get them.
+        with np.load(part.job/"drawn.npz") as drawn:
+            older = {key: drawn[key] for key in drawn.files if key not in ("picture", "views")}
+        name = "c"*32
+        self.write(f"jobs/{name}/lens.json", part.lens)
+        self.write(f"jobs/{name}/follow.json", (part.job/"follow.json").read_text("utf8"))
+        np.savez(self.home/"jobs"/name/"drawn.npz", **dict(older, size=np.array([200, 854])))
+        with self.assertRaisesRegex(ValueError, "send that motion_follow again with previous=jobs/<its id>/solution.npz and without shots: nothing is fitted again"):
+            self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{name}/lens.json", effort="draft")
+        # The first person was read from a part beside the middle of the picture, and so was the second: the same camera, and still not a true distance. Who is alone has none.
+        self.assertNotIn("pixels off centre", own.result["note"])
+        self.assertIn("80 pixels off centre", moved.result["note"])
+        plain = self.run_it(source="inbox/beside.npz", effort="draft")
+        self.assertNotIn("pixels off centre", plain.result["note"])
+        for rows in (np.zeros((0, 3)), np.zeros((1, 3))+100):
+            np.savez(self.home/"jobs"/name/"drawn.npz", **older, picture=np.array(SIZE), views=rows)
+            with self.assertRaisesRegex(ValueError, f"drawn.npz beside it tells of {len(rows)} shots"):
+                self.run_it(source="inbox/beside.npz", cameraPath=f"jobs/{name}/lens.json", effort="draft")
+        # A next round finds the same camera in its answer, and a third person can come in through the second one.
+        again = self.run_it(source="inbox/beside.npz", previous=f"jobs/{moved.id}/solution.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
+        self.assertEqual((again.asked, again.lens), ([], part.lens))
+        self.assertIn("80 pixels off centre", again.result["note"])                       # The inherited camera still has that offset.
+        third = self.run_it(source="inbox/part.npz", cameraPath=f"jobs/{moved.id}/lens.json", effort="draft")
+        self.assertEqual((self.shots[0].path.shape[1], third.lens), (8, part.lens))
+        # Two files of a job without the third one: it had three shots, and nothing says which frames they are. A path that fits by chance would be worse than none.
+        np.savez(self.home/"inbox/entire.npz", **{**whole, "picture": np.array(SIZE)})
+        entire = self.run_it(source="inbox/entire.npz", cameraPath="inbox/path.json", effort="draft")
+        self.write("jobs/"+"e"*32+"/lens.json", entire.lens)
+        (self.home/"jobs"/("e"*32)/"drawn.npz").write_bytes((entire.job/"drawn.npz").read_bytes())
+        with self.assertRaisesRegex(ValueError, "tells of 3 shots and there is no follow.json"):
+            self.run_it(source="inbox/entire.npz", cameraPath="jobs/"+"e"*32+"/lens.json", effort="draft")
+        # Without the path one shot is fitted anew, with a camera of its own: each shot says what its camera means.
+        mixed = self.run_it(source="inbox/beside.npz", previous=f"jobs/{moved.id}/solution.npz", shots=[1], effort="draft")
+        with np.load(mixed.job/"drawn.npz") as drawn:
+            np.testing.assert_allclose(drawn["views"], [[320, 427, 854], [260, 427, 854], [320, 427, 854]])
+        np.savez(self.home/"inbox/larger.npz", **{**whole, "points": points, "size": np.array([320, 854]), "picture": np.array([960, 1708]), "crop": np.array([100, 0, 320, 854])})
+        with self.assertRaisesRegex(ValueError, "belongs to a film of 480 x 854 pixels, and these readings to one of 960 x 1708"):
+            self.run_it(source="inbox/larger.npz", cameraPath=f"jobs/{part.id}/lens.json", effort="draft")
         # Readers before 0.3.6 say where their part begins, and not how large the whole picture is.
         np.savez(self.home/"inbox/older.npz", **{**whole, "points": points, "size": np.array([320, 854]), "crop": np.array([160, 0, 320, 854])})
         self.assertIn(words, self.run_it(source="inbox/older.npz", cameraPath="inbox/path.json", effort="draft").result["note"])

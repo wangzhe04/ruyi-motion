@@ -92,9 +92,12 @@ PROPERTIES = dict(
     cameraPath=dict(FILE, description="The camera of every frame where it moves and you know how: jobs/<id>/lens.json of a motion_follow of the same film, or a file of the same "
                                       "form, a list with one row per frame: {frame, eye [x, y, z], look [x, y, z], roll, fov}. 30 rows per second counted like the readings, metres, Y up, "
                                       "floor at 0, fov in degrees from the top to the bottom of the picture that was read, roll as in cameras. After a crop look goes through the middle of the part that was read, "
-                                      "and fov is that of the part. A shot with a path keeps its place in that world."),
+                                      "and fov is that of the part. A shot with a path keeps its place in that world, so a second person of the film with the lens.json of the first one stands in the same room."),
+    samePersonAs=dict(type="string", pattern="^[a-f0-9]{32}$", description="Only with cameraPath: the id of a job in that room that copied this same person from other readings. Without it a "
+                      "second copy of a person is refused, because a reader easily takes the wrong one of two people"),
     proportions=dict(type="object", additionalProperties=False, properties={
-        k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},
+        **{k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},
+        "whole": _number(.4, 1.5, "With cameraPath, height relative to the first person. For the first with an external path, relative to the engine's body.")},
         description="The person's size against the engine's body, 1 is the same. Left out, every shot finds its own. The take always has "
                     "the engine's body."),
     notes=dict(type="array", maxItems=400, items=NOTE, description="What you saw in the pictures where the reading is "
@@ -106,7 +109,7 @@ DESCRIPTION = ("Copy a filmed person onto the full 77-joint skeleton. source: th
                "A film is read first and stays as jobs/<id>/readings.npz, the source of every later round. "
                "Work in rounds: fit, read result.look, look at those pictures, add to the notes, fit again with previous and the whole list of "
                "notes. The progress says how long it takes; other CPU jobs wait meanwhile. Read motion_guide "
-               "topic video first. One visible person per shot. Poll kimodo_status.")
+               "topic video first. One person at a time: for several people of one film in one room read topic video-people. Poll kimodo_status.")
 
 
 def _require(condition, message):
@@ -147,6 +150,9 @@ def validate(args, frames=None):
                          f"{last-1}. Take these frames out of one of them")
     rows = [row.get("shot") for row in args.get("cameras", ())]
     _require(len(rows) == len(set(rows)), "cameras: two rows for the same shot")
+    _require("whole" not in args.get("proportions", ()) or "cameraPath" in args, "proportions.whole says how many times as large as the first person of a room this one is, and there is no room without cameraPath. "
+             "Leave it out, or give cameraPath, the lens.json of the motion_follow of the first person")
+    _require("samePersonAs" not in args or "cameraPath" in args, "samePersonAs names an earlier copy of this person in a room, and there is no room without cameraPath. Leave it out, or give cameraPath")
 
 
 # ---- the readings file ------------------------------------------------------------------------------------------------
@@ -180,6 +186,7 @@ def load(path):
 
     npz, schema ruyi.motion.readings.v1:
       schema, fps, count          text; frames per second and number of frames that the numbers below count in
+      start                       optional: seconds into the film at frame zero
       size                        width and height of the picture in pixels
       picture                     optional: width and height of the whole picture of the film, of which size may be a part
       crop                        x, y, width, height of that part in the whole picture. Without picture only x and y are looked at
@@ -192,6 +199,7 @@ def load(path):
       steady      K x 3 x 3       optional: homography from each picture to the still picture of its shot (camera shake)
       outline     K x h x w/8     optional: the body in the picture, one bit per cell (numpy.packbits), up to 320 cells along a side
       outline_width               width in cells, with outline
+      model       text            optional: which pose model read the film, "full" (the one of the package) or "heavy" (a larger file beside it)
       hands       K x 2 x 21 x 4  optional: left and right hand, x, y, z in pixels and how sure, below zero if the reader took
                                   it for the other hand. NaN: not seen
     """
@@ -261,11 +269,15 @@ def load(path):
         _require(np.isin(followed, (0, 1)).all(), say("followed has to say true or false"))
         followed = followed > .5
     went = _numbers(data, "went", (k, 2), say, True) if "went" in data else None
-    return dict(size=tuple(size.tolist()), count=count, frames=frames*rate, shots=list(zip(edges, edges[1:])), points=points, outline=outline,
+    origin = float(_numbers(data, "start", (), say)) if "start" in data else None
+    model = str(data["model"]) if "model" in data else None
+    return dict(model=model if model in ("full", "heavy") else None, size=tuple(size.tolist()), count=count, frames=frames*rate, shots=list(zip(edges, edges[1:])), points=points, outline=outline, start=origin,
                 steady=steady, hands=hands, picture=picture, corner=corner, followed=followed, went=went)
 
 
-_PLACE = dict(type="array", minItems=3, maxItems=3, items=_number(-500, 500))
+_CAMERA_LIMIT = 500
+_WORLD_LIMIT = 2*_CAMERA_LIMIT
+_PLACE = dict(type="array", minItems=3, maxItems=3, items=_number(-_CAMERA_LIMIT, _CAMERA_LIMIT))
 _LENS = dict(type="array", minItems=1, maxItems=MAX_FRAMES, items=dict(
     type="object", additionalProperties=False, required=["frame", "eye", "look", "roll", "fov"], properties=dict(
         frame=_number(0, MAX_FRAMES-1, kind="integer"), eye=_PLACE, look=_PLACE, roll=_number(-360, 360), fov=_number(*WIDEST))))
@@ -307,6 +319,15 @@ def path_file(name):
             return _json(file.read_text("utf8"))
         except (OSError, ValueError, RecursionError) as error:
             raise ValueError(say(f"{what} cannot be read as JSON ({type(error).__name__})")) from None
+    # The lens is written before the shot map. A cancelled job can leave just the lens.
+    if name.startswith("jobs/") and name.endswith("/lens.json"):
+        try:
+            status = source(name[:-len("lens.json")]+"status.json", {".json"})
+        except FileNotFoundError:
+            pass
+        else:
+            from plugin import read as job_status
+            _require(job_status(status).get("state") == "done", "Use a finished job's lens.json. Check kimodo_status first.")
     rows = read(source(name, {".json"}), "it")
     for error in Draft202012Validator(_LENS).iter_errors(rows):                  # The first one, by the order of the rows.
         where = list(error.absolute_path)
@@ -340,11 +361,13 @@ def path_file(name):
     return frames, values, parts
 
 
-def given_path(name, shots):
+def given_path(name, shots, views=None):
     """The camera of every frame from such a file: shot -> frames x 8, and for each other shot why it has none. What does not fit is refused: a camera of
-    another moment would only show as a person in the wrong place."""
+    another moment would only show as a person in the wrong place. views: see seen_from. A shot whose part has one gets it as three more columns."""
     import numpy as np
     (frames, values, parts), count = path_file(name), shots[-1][1]
+    _require(views is None or len(views) == max(1, len(parts)), f"cameraPath cannot be used: the drawn.npz beside it tells of {0 if views is None else len(views)} shots and "
+             + (f"the follow.json of {len(parts)}" if parts else "there is no follow.json")+". Give the lens.json where it lies, with the files of its job")
     last = max((end for _, end, _ in parts), default=int(frames[-1])+1)
     _require(last <= count, f"cameraPath goes to frame {last-1}, and these readings have {count} frames. Both have to count from the same moment of the film: read it with the same --start "
              "and --seconds, or number the rows like the readings")
@@ -367,13 +390,42 @@ def given_path(name, shots):
         elif jump.any():
             without[k] = f"cameraPath has a cut before frame {start+int(jump.argmax())+1}, inside of {name_}. Both have to be cut at the same frames"
         else:
-            paths[k] = mine.copy()
+            view = np.full(3, np.nan) if views is None else views[part[start]]
+            paths[k] = mine.copy() if np.isnan(view).all() else np.concatenate([mine, np.tile(view, (end-start, 1))], 1)
     return paths, without
 
 
-def same_part(name, readings, digest):
-    """Whether a camera path belongs to the part of the picture that was read, as a sentence if nobody can tell. The angle of view and the middle of the picture
-    are those of that part: with the path of another one the person stands aside, and every row of the report is content. digest: of the readings."""
+def view_of(readings, path=None):
+    """The part of the picture that the camera of a shot means, as its middle and its height in pixels of the whole picture. path: the camera, if it was given."""
+    import numpy as np
+    size, corner = np.array(readings["size"], float), np.array(readings["corner"], float)
+    x, y, high = (*size/2, size[1]) if path is None or path.shape[1] == 8 else path[0, 8:]
+    return np.array([x+corner[0], y+corner[1], high])
+
+
+def views_of(readings, answers):
+    """What the cameras of lens.json mean, for drawn.npz: somebody else of the same film may be copied into this room. size is that of the readings, by which an engine
+    that knows no views tells whether a path is meant for them. It is nothing where a camera means another part, so that nobody takes that one for this."""
+    import numpy as np
+    size = np.array(readings["size"])
+    if not readings["picture"]:
+        return {"size": size}
+    views = np.stack([view_of(readings, answers[k].path) for k in sorted(answers)])
+    return {"size": size if np.allclose(views, view_of(readings)) else 0*size, "picture": np.array(readings["picture"]), "views": views}
+
+
+def same_start(readings, start):
+    """Old readings give only relative frames."""
+    if start is not None and readings.get("start") is not None and abs(readings["start"]-start) > 1e-6:
+        raise ValueError(f"These readings start at {readings['start']} s, the camera at {start} s. Read this person again with read.start={start}.")
+
+
+def seen_from(name, readings, digest):
+    """Which part of the picture a camera path was made for: the middle of the picture and the angle of view are those of that part. With the path of another
+    one the person would stand aside, and every row of the report would be content. Gives a sentence for people where nobody can tell, and for each shot of the
+    file the middle of its part in pixels of these readings and its height, NaN where it is the part that was read, or None if nothing is known of it.
+    digest: of the readings."""
+    import numpy as np
     from plugin import source
     size, drawn = readings["size"], None
     if name.split("/")[-1] == "lens.json":
@@ -384,15 +436,50 @@ def same_part(name, readings, digest):
         if beside is not None:
             say = lambda text: f"cameraPath cannot be used, the drawn.npz beside it is damaged: {text}"  # noqa: E731
             drawn = _opened(beside, say)
+            if "start" in drawn:
+                same_start(readings, float(_numbers(drawn, "start", (), say)))
             _require({"size", "readings"} <= drawn.keys(), say("size or readings are missing"))
             wide, high = _numbers(drawn, "size", (2,), say).tolist()
-            _require((wide, high) == tuple(size), f"cameraPath belongs to a picture of {wide:.0f} x {high:.0f} pixels, and these readings to one of {size[0]:.0f} x {size[1]:.0f}. A camera path "
-                     "holds for the part of the picture that was read. Read the film with the same --crop as there, or give a path for this part")
-    whole = tuple(readings["picture"]) == tuple(size) if readings["picture"] else readings["corner"] is None
-    if whole or drawn is not None and str(drawn["readings"]) == digest:
-        return ""
+            told = {"picture", "views"} <= drawn.keys()
+            if readings["picture"] and told:
+                # Both know the whole picture. So two people of one film may be read from a part each and still share a room.
+                whole, views = _numbers(drawn, "picture", (2,), say), _numbers(drawn, "views", (None, 3), say)
+                _require((views[:, 2] >= 16).all() and (np.abs(views) <= 10*16384).all(), say("views are out of range"))
+                _require(tuple(whole.tolist()) == tuple(readings["picture"]), "cameraPath belongs to a film of {:.0f} x {:.0f} pixels, and these readings to one of {:.0f} x {:.0f}. A camera path "
+                         "holds for the film that it was made with: read that one".format(*whole, *readings["picture"]))
+                other = (np.abs(views-view_of(readings)) > .01).any(1)
+                return "", np.where(other[:, None], views-[*readings["corner"], 0.], np.nan)
+            unsaid = "These readings do not say how large the whole picture of the film is, and cameraPath is for "
+            _require(wide, unsaid+"another part than its own job read. Read the film again, with reader 0.3.6 or later")
+            _require((wide, high) == tuple(size), f"cameraPath belongs to a picture of {wide:.0f} x {high:.0f} pixels, and these readings to one of {size[0]:.0f} x {size[1]:.0f}. "
+                     + ("Nothing says where that part lies. If its film was read by reader 0.3.6 or later, send that motion_follow again with previous=jobs/<its id>/solution.npz and without "
+                        "shots: nothing is fitted again, the files are only written anew. Then give the lens.json of the new job. If not, read that film again and fit it anew, without previous" if readings["picture"] and not told else
+                        "A camera path holds for the part of the picture that was read. Read the film with the same --crop as there, or give a path for this part"))
+            if told and (wide, high) != tuple(_numbers(drawn, "picture", (2,), say).tolist()) and str(drawn["readings"]) != digest:
+                return unsaid+"a part of it. If that is not the same part, the person stands in a wrong place. Reader 0.3.6 or later says which part it read. ", None
+    entire = tuple(readings["picture"]) == tuple(size) if readings["picture"] else readings["corner"] is None
+    if entire or drawn is not None and str(drawn["readings"]) == digest:
+        return "", None
     return ("These readings are only a part of the picture, {:.0f} x {:.0f} pixels from x {:.0f}, y {:.0f} on, and nothing tells whether cameraPath means the same part. It has to: look goes through the "
-            "middle of that part, and fov from its top to its bottom. With the path of the whole picture the person stands in a wrong place. ".format(*size, *readings["corner"]))
+            "middle of that part, and fov from its top to its bottom. With the path of the whole picture the person stands in a wrong place. ".format(*size, *readings["corner"]), None)
+
+
+def camera_offset(readings, path):
+    """How far the camera centre is from the centre of the film, ignoring small offsets."""
+    import numpy as np
+    if not readings.get("picture"):
+        return 0.
+    aside = np.abs(view_of(readings, path)[:2]-np.array(readings["picture"])/2).max()
+    return aside if aside > .05*max(readings["picture"]) else 0.
+
+
+def shared_room(readings, paths, people):
+    """Which part of the picture the delivered paths show, including retained shots."""
+    if not paths or not readings["picture"]:
+        return ""
+    aside = max(camera_offset(readings, path) for path in paths)
+    return ("The fit accounts for the crop. Render lens.json with the first camera's framing. " if any(path.shape[1] > 8 for path in paths) else "") + (
+            f"The camera is {aside:.0f} pixels off centre. Distances may be wrong. Read the first person without crop. " if people and aside else "")
 
 
 def about(notes, start, end):
@@ -430,14 +517,23 @@ def cut_out(readings, number, notes=(), path=None, roll=None):
 
 # ---- an answer to go on from ------------------------------------------------------------------------------------------
 
-def save_answers(path, digest, answers, asked):
+def save_answers(path, digest, answers, asked, discarded=None):
     """Every fitted shot in one file, with what was asked for it."""
     import numpy as np
     rows = sorted(answers)
     hold = lambda a: a.grip if len(a.grip) else np.full((a.end-a.start, 2, 16), np.nan, np.float32)  # noqa: E731
     # Only if there is one: without a path the file is what it always was, and an older engine can read it.
-    paths = dict(path=np.concatenate([np.full((answers[k].end-answers[k].start, 8), np.nan) if answers[k].path is None else answers[k].path for k in rows])) if any(
-        answers[k].path is not None for k in rows) else {}
+    given = {k: answers[k].path for k in rows if answers[k].path is not None}
+    wide = max((path.shape[1] for path in given.values()), default=0)
+    filled = lambda k: np.pad(given[k], ((0, 0), (0, wide-given[k].shape[1])), constant_values=np.nan) if k in given else np.full((answers[k].end-answers[k].start, wide), np.nan)  # noqa: E731
+    paths = dict(path=np.concatenate([filled(k) for k in rows])) if given else {}
+    if discarded is not None and discarded.any():
+        paths["discarded"] = discarded
+    # Keep the original asked rows readable when rewriting a fit that used just the camera.
+    if given:
+        paths["people"] = [asked[k].get("people", "") for k in rows]
+        paths["cameraJob"] = [answers[k].camera_job or "" for k in rows]
+        asked = {k: {name: value for name, value in row.items() if name != "people"} for k, row in asked.items()}
     np.savez(path, **paths, schema=SCHEMA_ID, readings=digest, shots=np.array([[k, answers[k].start, answers[k].end] for k in rows]),
              asked=np.array([json.dumps(asked[k], sort_keys=True) for k in rows]), facts=np.array([json.dumps(answers[k].facts) for k in rows]),
              grip=np.concatenate([hold(answers[k]) for k in rows]),
@@ -452,16 +548,20 @@ def _facts(count):
     cost, frame, limb = _number(-1e12, 1e12), _number(0, count, kind="integer"), _number(0, 3, kind="integer")
     deep, yes = dict(type="array", minItems=2, maxItems=2, items=_number(-100, 100)), dict(type="boolean")
     most = 4*count
+    shift = _WORLD_LIMIT/.16
     facts = row(effort=_enum("draft", "final"), seconds=_number(0, 1e7), roll=PROPERTIES["cameras"]["items"]["properties"]["roll"],
                 starts=rows(4, start=_enum(*STARTS), cost=cost, slidesCm=cost, deepestCrossingCm=cost, chosen=yes),
                 doubts=rows(most, limb=limb, startFrame=frame, endFrame=frame, here=deep, there=deep),
-                moves=rows(most, limb=limb, startFrame=frame, endFrame=frame, frame=frame, kept=yes, part=_number(0, 1, kind="integer"), peak=deep, between=deep))
+                moves=rows(most, limb=limb, startFrame=frame, endFrame=frame, frame=frame, kept=yes, part=_number(0, 1, kind="integer"), peak=deep, between=deep),
+                size=_number(.16, 2.25), placedBy=_enum("floor", "size", "given"), moved=dict(deep, items=_number(-shift, shift)), beside=_number(0, 500))
     facts["required"] = ["effort"]
     camera = PROPERTIES["cameras"]["items"]
     camera = dict(camera, properties={key: value for key, value in camera["properties"].items() if key != "shot"})
     asked = row(camera=camera, proportions=PROPERTIES["proportions"], notes=dict(
         PROPERTIES["notes"], items=dict(NOTE, properties={key: value for key, value in NOTE["properties"].items() if key != "why"})))
     asked["properties"]["cameraPath"] = dict(type="string", pattern="^[0-9a-f]{64}$")        # Not in every request, see asked_for.
+    asked["properties"]["people"] = asked["properties"]["cameraPath"]
+    asked["properties"]["samePersonAs"] = PROPERTIES["samePersonAs"]
     return facts, asked
 
 
@@ -476,7 +576,8 @@ def _json(text):
     return json.loads(text, parse_float=whole, parse_constant=no)
 
 
-def load_answers(path, digest, shots):
+def load_answers(path, digest, shots, discarded=None):
+    import re
     from jsonschema import ValidationError, validate as check
     import numpy as np
     from motion_follow_solve import ANGLES, HIGH, LOW, PROPORTIONS, Answer
@@ -490,14 +591,18 @@ def load_answers(path, digest, shots):
     _require(table and len({k for k, *_ in table}) == len(table), say("it has no shots or one of them twice"))
     _require(all(0 <= k < len(shots) and tuple(shots[k]) == (start, end) for k, start, end in table), say("it has other shots than these readings"))
     total, m = sum(b-a for _, a, b in table), len(table)
+    if discarded is not None and "discarded" in data:
+        mask = data["discarded"]
+        _require(mask.shape == discarded.shape and mask.dtype == bool, say("discarded readings are damaged"))
+        discarded[:] = mask
     values = {key: _numbers(data, key, shape, say, key == "grip") for key, shape in dict(
         p=(total, 3), root=(total, 3), q=(total, len(ANGLES)), contact=(total, 2, 3), grip=(total, 2, 16), camera=(m, 5),
         proportions=(m, len(PROPORTIONS))).items()}
-    paths = _numbers(data, "path", (total, 8), say, True) if "path" in data else np.full((total, 8), np.nan)
+    paths = _numbers(data, "path", (total, 11 if np.shape(data["path"])[-1:] == (11,) else 8), say, True) if "path" in data else np.full((total, 8), np.nan)
     low, high = LOW.numpy()-90, HIGH.numpy()+90
     camera = values["camera"]
     sound = dict(
-        p=np.abs(values["p"]).max() < 1000, root=np.abs(values["root"]).max() < 1e5, q=((values["q"] > low) & (values["q"] < high)).all(),
+        root=np.abs(values["root"]).max() < 1e5, q=((values["q"] > low) & (values["q"] < high)).all(),
         contact=((values["contact"] >= 0) & (values["contact"] <= 1)).all(), grip=not (np.abs(np.nan_to_num(values["grip"])) > 10).any(),
         camera=(camera[:, 0] > 1).all() and (np.abs(camera[:, 1:3]) < 90).all() and (np.abs(camera[:, 3:]) < 1000).all(),
         proportions=((values["proportions"] > .3) & (values["proportions"] < 3)).all())
@@ -507,6 +612,8 @@ def load_answers(path, digest, shots):
     for i, (k, start, end) in enumerate(table):
         try:
             facts, before = (_json(str(data[key][i])) for key in ("facts", "asked"))
+            if "people" in data and str(data["people"][i]):
+                before["people"] = str(data["people"][i])
             for value, schema in zip((facts, before), _facts(end-start)):
                 check(value, schema)
             validate(before, shots[-1][1])
@@ -516,14 +623,29 @@ def load_answers(path, digest, shots):
             good = False
         _require(good, say(f"facts or asked of shot {k} are damaged"))
         path = None if np.isnan(paths[at:at+end-start]).all() else paths[at:at+end-start]
-        _require(("cameraPath" in before) == (path is not None) and (path is None or not np.isnan(path).any() and np.abs(path).max() <= 500 and not _seen_through(path)
+        if path is not None and np.isnan(path[:, 8:]).all():
+            path = path[:, :8]
+        _require(("cameraPath" in before) == (path is not None) and (path is None or not np.isnan(path).any() and np.abs(path[:, :8]).max() <= _CAMERA_LIMIT and not _seen_through(path)
+                                                                    and (path[:, 8:] == path[:1, 8:]).all() and (np.abs(path[:, 8:]) <= 20*16384).all() and (path[:, 10:] >= 16).all()
                                                                     and (path[:, 7] >= WIDEST[0]).all() and (path[:, 7] <= WIDEST[1]).all() and path_digest(path) == before["cameraPath"]),
                  say(f"path of shot {k} is damaged"))
         row = {key: values[key][at:at+end-start] for key in ("p", "root", "q", "contact", "grip")}
+        # The fit used eye/size. Moving back to the world can exceed the camera range.
+        p, size, moved = row["p"], facts.get("size", 1.), facts.get("moved", [0., 0.])
+        shift = _CAMERA_LIMIT + _WORLD_LIMIT*abs(1/size-1)
+        _require((path is not None or size == 1 and not any(moved)) and np.abs(moved).max() <= shift
+                 and np.abs(p).max() < _WORLD_LIMIT/min(size, 1.) and np.abs(p[:, 1]).max() < _WORLD_LIMIT
+                 and np.abs(p[:, [0, 2]]+moved).max() < _WORLD_LIMIT,
+                 say(f"p out of range in shot {k}"))
         at += end-start
         if np.isnan(row["grip"]).any():
             row["grip"] = row["grip"][:0]
         answers[k] = Answer(start, end, facts, path, camera=camera[i], proportions=values["proportions"][i], **row)
+        if "cameraJob" in data:
+            jobs = data["cameraJob"]
+            _require(jobs.shape == (m,) and (not str(jobs[i]) or path is not None and re.fullmatch("[a-f0-9]{32}", str(jobs[i]))),
+                     say(f"camera job of shot {k} is damaged"))
+            answers[k].camera_job = str(jobs[i])
         asked[k] = before
     return answers, asked
 
@@ -649,14 +771,17 @@ def joined(answers, shots):
     was given stays where it is: its path says where in the world that is."""
     import math
     import numpy as np
+    import motion_follow_room as near
     turned, places, lens = [], [], []
     for number in sorted(answers):
         answer = answers[number]
         r, p = joint_turns(answer)
         if answer.path is not None:
+            aside, high = answer.facts.get("moved", (0., 0.)), near.hanging(answer)      # Whoever is larger or smaller than the engine's body.
             lens += [dict(frame=len(lens)+k, eye=row[:3].tolist(), look=row[3:6].tolist(), roll=float(row[6]), fov=float(row[7])) for k, row in enumerate(answer.path)]
             turned.append(r)
-            places.append(p)
+            p = p+[aside[0], 0., aside[1]] if any(aside) else p
+            places.append(p if high is None else p+high[:, None]*[0., 1., 0.])
             continue
         spin, shift = np.eye(3), np.zeros(3)
         if turned:
@@ -971,6 +1096,8 @@ def unseen_rows(shot):
     import numpy as np
     import motion_follow_solve as solver
     rows, empty = [], ~shot.there
+    if shot.others is not None:
+        empty[shot.others] = False                               # A reading that lies on somebody else has a row of its own.
     # Places that somebody gave settle a picture.
     empty[[shot.nearest(note["frame"]) for note in shot.noted("points")]] = False
     for a, b in solver.runs(empty):
@@ -1118,14 +1245,14 @@ def film_rows(shot, camera):
 def end_rows(edges, short):
     """A film that ends before its time, as motion_film.shortness tells it. It stands where the take ends, before the other rows about the film."""
     end = edges[-1][1]
-    return [dict(kind="unseen", shot=len(edges)-1, frame=end-1, startFrame=end-1, endFrame=end, weight=99., text=short, notes=[])] if short else []
+    return [dict(kind="unseen", shot=len(edges)-1, frame=end-1, startFrame=end-1, endFrame=end, weight=99., priority=True, text=short, notes=[])] if short else []
 
 
 def listed(look, newer):
     """The rows of the answer and those of follow.json, the heaviest first. What is said about the film itself comes after the others and pushes none of
     them out: programs that are older than these rows read some of the 24."""
-    look, newer = (sorted(rows, key=lambda row: -row["weight"]) for rows in (look, newer))
-    look, newer = ([{key: value for key, value in row.items() if key != "weight"} for row in rows] for rows in (look, newer))
+    look, newer = (sorted(rows, key=lambda row: (not row.get("priority"), -row["weight"])) for rows in (look, newer))
+    look, newer = ([{key: value for key, value in row.items() if key not in ("weight", "priority")} for row in rows] for rows in (look, newer))
     return look[:24]+newer[:MORE_ROWS], look[:200]+newer
 
 
@@ -1208,7 +1335,7 @@ def examine(shot, answer, skin):
         parts = {k: round(float(v), 1) for k, v in fit.terms(fit.p, fit.root, fit.q, fit.camera, fit.size)[0].items()}
     slid, deep = solver.faults(fit)
     off = fit.miss()[shot.there, 11:33]
-    facts = {key: value for key, value in answer.facts.items() if key != "roll"}
+    facts = {key: value for key, value in answer.facts.items() if key not in ("roll", "size", "placedBy", "moved", "beside")}
     moves = move_rows(shot, facts.pop("moves", ()))
     flips = [row for row in flip_rows(fit) if not any(
         move["limb"] == row["limb"] and move["startFrame"] <= row["frame"] <= move["endFrame"] for move in moves)]
@@ -1230,12 +1357,14 @@ def examine(shot, answer, skin):
                 proportions=dict(zip(solver.PROPORTIONS, (round(float(v), 3) for v in answer.proportions))), **facts), rows, seen
 
 
-def asked_for(args, number, shot, path=None):
+def asked_for(args, number, shot, path=None, room=None):
     """What the answer of a shot depends on, besides the readings. shot: its first frame and the one after its last. path: its camera, if it was given.
     A path is named only where there is one: this is compared with what an earlier answer was asked for, and with one more name every old answer would be fitted again."""
     cameras = {row.get("shot"): {k: v for k, v in row.items() if k != "shot"} for row in args.get("cameras", ())}
-    return dict(camera=cameras.get(number, cameras.get(None, {})) if path is None else {}, proportions=args.get("proportions", {}),
-                notes=[plain(note) for note in about(args.get("notes", ()), *shot)], **({} if path is None else {"cameraPath": path_digest(path)}))
+    return dict(camera=cameras.get(number, cameras.get(None, {})) if path is None else {}, proportions={k: v for k, v in args.get("proportions", {}).items() if k != "whole" or path is not None},
+                notes=[plain(note) for note in about(args.get("notes", ()), *shot)], **({} if path is None else {"cameraPath": path_digest(path)}),
+                **({"samePersonAs": args["samePersonAs"]} if path is not None and "samePersonAs" in args else {}),
+                **({"people": room.signature(number)} if room and path is not None else {}))
 
 
 def remember(answer, roll):
@@ -1259,6 +1388,7 @@ def follow(job, args, progress):
     from engine import arrays, timed
     from kimodo.exports.motion_io import save_kimodo_npz
     import motion_follow_solve as solver
+    import motion_follow_room as near
     from motion_hyperlink import sha256
     from motion_quality import evidence, motion_profile
     import motion_surface
@@ -1270,16 +1400,28 @@ def follow(job, args, progress):
     readings, digest = load(path), sha256(path)
     validate(args, readings["count"])
     edges = readings["shots"]
-    answers, before = load_answers(source(args["previous"], {".npz"}), digest, edges) if "previous" in args else ({}, {})
+    discarded = np.zeros(readings["points"].shape[:2], bool)
+    answers, before = load_answers(source(args["previous"], {".npz"}), digest, edges, discarded) if "previous" in args else ({}, {})
+    if "previous" in args:
+        missing_source = [k for k, answer in answers.items() if answer.path is not None and answer.camera_job is None]
+        for k, original in near.previous_requests(args["previous"], missing_source).items():
+            answers[k].camera_job = near.camera_job(original.get("cameraPath", ""))
     for name, numbers in (("shots", args.get("shots", ())), ("cameras", [row["shot"] for row in args.get("cameras", ()) if "shot" in row])):
         _require(all(k < len(edges) for k in numbers), f"{name}: the readings have the shots 0 to {len(edges)-1}")
     draft = args.get("effort", "final") == "draft"
-    paths, without = given_path(args["cameraPath"], edges) if "cameraPath" in args else ({}, {})
-    part = same_part(args["cameraPath"], readings, digest) if "cameraPath" in args else ""
+    part, views = seen_from(args["cameraPath"], readings, digest) if "cameraPath" in args else ("", None)
+    paths, without = given_path(args["cameraPath"], edges, views) if "cameraPath" in args else ({}, {})
     for row in args.get("cameras", ()) if paths else ():
         _require(row["shot"] not in paths if "shot" in row else without, f"cameraPath gives the whole camera of {'shot '+str(row['shot']) if 'shot' in row else 'every shot'}, and "
                  "cameras gives values for it too. Leave one of them out")
-    asked = {k: asked_for(args, k, shot, paths.get(k)) for k, shot in enumerate(edges)}
+    # Somebody else of the film may be in this room already. With a sentence in part nobody knows which part of the picture the path means.
+    room = near.Room(args["cameraPath"] if not part else "", readings, digest, paths, args.get("proportions", {}).get("whole"),
+                     args.get("samePersonAs"), args.get("notes", ())) if paths else None
+    asked = {k: asked_for(args, k, shot, paths.get(k), room) for k, shot in enumerate(edges)}
+    # A fit that knew only the camera can be rewritten without fitting it again.
+    for k, answer in answers.items():
+        if "placedBy" not in answer.facts and "cameraPath" in before[k] and "people" in asked[k] and "people" not in before[k]:
+            before[k]["people"] = asked[k]["people"]
     # A draft does not stand for the final answer that is asked for now.
     new = [k for k in sorted(answers) if asked[k] != before[k] or not draft and answers[k].facts["effort"] == "draft"]
     todo = sorted(args.get("shots", new if answers else range(len(edges))))
@@ -1289,13 +1431,36 @@ def follow(job, args, progress):
     _require(not missing, f"{without[missing[0]]}. A shot that is fitted needs its whole camera there. Leave the shot out with shots, or give its camera too" if missing else "")
     # What is taken over stays what it was asked for, and is told apart from what is asked now.
     left_over = [k for k in new if k not in todo]
+    changed_room = {k for k in left_over if any(asked[k].get(key) != before[k].get(key) for key in ("people", "samePersonAs", "cameraPath", "proportions"))}
     asked = {k: asked[k] if k in todo else before[k] for k in sorted({*todo, *answers})}
     # Nothing else would tell: these shots are fitted with one still camera, minutes long, and look like an answer to the same question.
     forgotten = [k for k in todo if "cameraPath" in before.get(k, {}) and "cameraPath" not in asked[k]]
     # An answer that stands in the world of another camera is no start for this one.
-    goes_on = {k for k in answers if asked[k].get("cameraPath") == before[k].get("cameraPath")}
+    goes_on = {k for k in answers if asked[k].get("cameraPath") == before[k].get("cameraPath") and (not room or room.goes_on(k, answers[k]))}
     rolls = {k: row["camera"].get("roll", given_before(answers[k], before[k]) if k in goes_on else None) for k, row in asked.items()}
-    shots = {k: cut_out(readings, k, row["notes"], paths.get(k) if k in todo else answers[k].path, rolls[k]) for k, row in asked.items()}
+    for k in todo if room else ():
+        room.refuse(k)
+    # A retained shot was fitted with its own readings, even when the new identity would reject them all.
+    retained = near.without(readings, discarded) if changed_room or not room else readings
+    shots = {}
+    for k, row in asked.items():
+        start, end = edges[k]
+        found = room.seen.get(k) if room else None
+        if k in todo:
+            mine = (readings["frames"] >= start-1e-6) & (readings["frames"] < end-1e-6)
+            discarded[:, mine] = found.taken if found else False
+        elif found and "placedBy" not in answers[k].facts and found.taken.any():
+            changed_room.add(k)
+        use = room.readings if room else readings
+        if k not in todo and (not found or k in changed_room):
+            use = retained
+        shot = shots[k] = cut_out(use, k, row["notes"], paths.get(k) if k in todo else answers[k].path, rolls[k])
+        if room:
+            if found:
+                found.changed = k in changed_room
+            room.prepare(k, shot, None if k in todo else answers[k])
+        elif shot.path is not None:
+            shot.path = near.smaller(shot.path, answers[k].facts.get("size", 1.))
     used = [note for row in asked.values() for note in row["notes"]]
     unused = [note for note in map(plain, args.get("notes", ())) if note not in used]
     effort = DRAFT if draft else 1.
@@ -1310,9 +1475,13 @@ def follow(job, args, progress):
         say = lambda text: progress(f"shot {k} ({turn} of {len(todo)}, {left(turn)}): {text}")  # noqa: B023, E731
         began, earlier = time.monotonic(), answers[k] if k in goes_on else None
         _, answers[k] = solver.solve(shots[k], asked[k]["camera"], starts=starts[k], effort=effort, before=earlier,
-                                     proportions=asked[k]["proportions"], say=say, tick=getattr(progress, "check_cancel", lambda: None))
+                                     proportions={name: v for name, v in asked[k]["proportions"].items() if name != "whole"}, say=say, tick=getattr(progress, "check_cancel", lambda: None))
         answers[k].facts.update(effort="draft" if draft else "final", seconds=round(time.monotonic()-began, 1))
         remember(answers[k], rolls[k])
+        if room and k in paths:
+            answers[k].path = paths[k]
+            answers[k].camera_job = near.camera_job(args["cameraPath"])
+            room.settle(k, shots[k], answers[k])
         if earlier and earlier.path is None:
             cameras += camera_rows(shots[k], earlier.camera, answers[k].camera, asked[k]["camera"])
     progress("joining the shots")
@@ -1322,38 +1491,53 @@ def follow(job, args, progress):
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job/"motion.npz"), motion)
         save(job/"lens.json", lens)
-        save_answers(job/"solution.npz", digest, answers, asked)
+        save_answers(job/"solution.npz", digest, answers, asked, discarded)
     values = arrays(job/"motion.npz")
     progress("looking for frames worth a look")
     skin = {key: depth for key, (depth, _) in motion_surface.depths(values["global_rot_mats"], values["posed_joints"]).items()}
     rows, look, places_seen, at, films, newer = [], cameras, [], 0, [], []
+    observed, warnings = [], []
     for k in sorted(answers):
         count = shots[k].count
         row, found, seen = examine(shots[k], answers[k], {key: depth[at:at+count] for key, depth in skin.items()})
         rows.append(dict(row, takeStart=at, fitted=k in todo))
-        at += count
+        before, at = places[at-1] if k-1 in answers and answers[k-1].path is not None else None, at+count
         look += found
         places_seen.append(seen)
+        observed.append(shots[k].observed)
         more, told = film_rows(shots[k], answers[k].camera)
+        warnings.append(any(row["kind"] == "camera" for row in more))
+        if room:
+            more, told = room.add(k, answers[k], places[at-count:at], before, more, told)
         films.append(told)
         newer += more
-    np.savez_compressed(job/"drawn.npz", schema=DRAWN, readings=digest, size=np.array(readings["size"]),
+    pictures = near.nearest(readings["frames"], np.concatenate([row["frames"] for row in places_seen]))
+    np.savez_compressed(job/"drawn.npz", schema=DRAWN, readings=digest, **views_of(readings, answers),
+                        **({} if readings["start"] is None else dict(start=readings["start"])),
+                        fixed=[[key in asked[k]["camera"] for key in ("focalPixels", "pitch")] for k in sorted(answers)],
+                        whole=[asked[k]["proportions"].get("whole", np.nan) for k in sorted(answers)],
+                        cameraJob=[answers[k].camera_job or "" for k in sorted(answers)],
+                        samePersonAs=[asked[k].get("samePersonAs", "") for k in sorted(answers)],
+                        floorNotes=json.dumps([[note for note in asked[k]["notes"] if note["kind"] in ("points", "ignore")] for k in sorted(answers)]),
+                        observed=np.concatenate(observed), discarded=discarded.T[pictures], cameraWarning=warnings,
                         **{key: np.concatenate([row[key] for row in places_seen]).astype(np.float32) for key in places_seen[0]})
     newer += end_rows(edges, short)
     motion_film.reworded(args["source"], (*look, *newer))
     shown, written = listed(look, newer)
     placed = [k for k in sorted(answers) if answers[k].path is not None]
+    shared = shared_room(readings, [] if part else [answers[k].path for k in placed], bool(room and room.people))
     extra = dict(minutesEstimated=round(sum(plan.values()), 1), **{key: value for key, value in dict(
         notesNoLongerGiven=gone, notFitted=left_over, notesNotUsed=unused).items() if value})
-    report = dict(schema=SCHEMA_ID, fps=FPS, frames=len(places), shots=rows, look=written, lookCount=len(look)+len(newer), **extra, film=dict(rules=motion_rules.TABLE["film"]["version"], shots=films))
+    report = dict(schema=SCHEMA_ID, fps=FPS, frames=len(places), shots=rows, look=written, lookCount=len(look)+len(newer), **extra, film=dict(rules=motion_rules.TABLE["film"]["version"], shots=films,
+                                                                                                                    **({"readerModel": readings["model"]} if readings["model"] else {})))
     save(job/"follow.json", report)
     evidence_row = evidence(values, sk, ground=0., contact_source="fitted_to_video")
     return dict(skeleton=sk.name, joints=77, fps=FPS, frames=len(places), clips=[], seams=[], inputs=["video"], unreal=False,
                 metrics=evidence_row, profile=motion_profile(values, sk, FPS), shots=rows, look=shown, lookCount=len(look)+len(newer), **extra,
                 note=(short+" " if short else "")+(f"The shots {forgotten} had a camera path in previous, and this request has no cameraPath: they were fitted anew with one camera that stands. If "
                       "that was not meant, send the request again with previous as it was and with cameraPath. " if forgotten else "")
-                + part+(f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are "
-                      "drafts. Name them in shots, or leave shots out. " if left_over else "")
+                + part+near.sentence(films)+shared+(f"Shots {left_over} kept their earlier fits. Omit shots to apply all changes. " if left_over and room and room.people else
+                      f"The shots {left_over} were taken over from previous as they are, though their notes, camera or proportions are new or they are drafts. Name them in shots, or leave shots out. " if left_over else "")
                 + (f"{len(unused)} of the notes belong to shots that were not fitted now: see notesNotUsed. " if unused else "")
                 + (f"{len(gone)} note{'s' if len(gone) > 1 else ''} of previous are not in this list, so they no longer count: see notesNoLongerGiven. "
                       "notes is always the whole list. " if gone else "")
@@ -1361,6 +1545,7 @@ def follow(job, args, progress):
                 + "The notes of a row are possible answers, take the one that the picture shows; those about legs outside the picture belong together. Frames in look are numbered like the readings"+("." if np.all([row["takeStart"] == row["startFrame"] for row in rows])
                      else ", which is not the take's own count because shots were left out. takeStart says where a shot begins in motion.npz.")
                 + " Look at those pictures, add notes and fit again with previous=jobs/<id>/solution.npz"
-                + (f" and {'cameraPath='+args['cameraPath'] if 'cameraPath' in args else 'the cameraPath of the earlier request'}" if placed else "")+". All rows are in follow.json. "
+                + (f" and {'cameraPath='+args['cameraPath'] if 'cameraPath' in args else 'the cameraPath of the earlier request'}" if placed else "")
+                + (". See follow.json for more. " if len(look) > 200 else ". All rows are in follow.json. ")
                 + motion_film.looking(args, job, shown[0]["frame"] if shown else 0)
                 + (f" The film is read already: from now on give source=jobs/{job.name}/{motion_film.NAME} instead of it, without read." if film else ""))

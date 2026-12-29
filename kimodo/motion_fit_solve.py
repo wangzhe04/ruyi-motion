@@ -8,6 +8,7 @@ import numpy as np
 import motion_fit
 import motion_keys
 import motion_kit
+import motion_throw
 from motion_fit import LIMBS
 from motion_fit_repair import TASTES, TRIES, Look, Request, one_per_hand, pain, regrip, repair, scenes
 
@@ -35,30 +36,59 @@ def retimed(request, old, new):
 
     def new_frame(f):
         return int(round(float(np.interp(f, *order)))) if f <= order[0][-1] else int(f+order[1][-1]-order[0][-1])
+
+    def windows(rows, contacts=False):
+        # A handoff is one boundary. An isolated release still includes its last held sample.
+        starts = {(row["joint"] if contacts else None, row["startFrame"]): new_frame(row["startFrame"]) for row in rows}
+        ends = {}
+        for row in rows:
+            joint, end = row["joint"] if contacts else None, row["endFrame"]
+            row["startFrame"] = starts[joint, row["startFrame"]]
+            row["endFrame"] = ends[end] = starts.get((joint, end), new_frame(end-1)+1)
+            if row["endFrame"] < row["startFrame"]+2:
+                return None
+        return ends
+
     result = copy.deepcopy(request)
     for pose in result["poses"]:
         pose["frame"] = places[pose["frame"]]
+    length = new_frame(request.get("frames", frames[-1]+1)-1)+1
+    if length > motion_keys.MAX_FRAMES:
+        return request, {}
     if "frames" in result:
-        result["frames"] = min(motion_keys.MAX_FRAMES, new_frame(result["frames"]-1)+1)
-    for group in ("contacts", "ballistic"):
-        for row in result.get(group, ()):
-            row["startFrame"], row["endFrame"] = new_frame(row["startFrame"]), new_frame(row["endFrame"]-(group == "contacts"))+(group == "contacts")
+        result["frames"] = length
+    if windows(result.get("contacts", ()), contacts=True) is None:
+        return request, {}
+    for row in result.get("ballistic", ()):
+        row["startFrame"], row["endFrame"] = new_frame(row["startFrame"]), new_frame(row["endFrame"])
+        if row["endFrame"] < row["startFrame"]+2:
+            return request, {}
     for thing in result.get("objects", ()):
+        last = -1
         for row in thing.get("keys", ()):
             row["frame"] = new_frame(row["frame"])
+            if row["frame"] <= last:
+                return request, {}
+            last = row["frame"]
         for row in (thing.get("drive") or {}).get("strokes", ()):
             row["startFrame"] = new_frame(row["startFrame"])
             if "endFrame" in row:
                 row["endFrame"] = new_frame(row["endFrame"])
-        ends = {row["endFrame"]: new_frame(row["endFrame"]-1)+1 for row in thing.get("held", ())}
-        for row in thing.get("held", ()):
-            row["startFrame"], row["endFrame"] = new_frame(row["startFrame"]), ends[row["endFrame"]]
+            if row.get("endFrame", length-1) < row["startFrame"]+2:
+                return request, {}
+        ends = windows(thing.get("held", ()))
+        if ends is None:
+            return request, {}
         for row in thing.get("flights", ()):
             # It flies from the frame on in which the hand lets go, up to the one in which it is caught or lands.
             row["startFrame"] = ends.get(row["startFrame"], new_frame(row["startFrame"]))
             if "endFrame" in row:
                 row["endFrame"] = new_frame(row["endFrame"])
-    return result, dict(before=request.get("frames", frames[-1]+1), after=result.get("frames", result["poses"][-1]["frame"]+1))
+    try:
+        motion_throw.validate(result, length)
+    except ValueError:
+        return request, {}
+    return result, dict(before=request.get("frames", frames[-1]+1), after=length)
 
 
 def _way(look, a, b):
@@ -361,7 +391,7 @@ def take(job, k, spec, fitted, used, tried, say, save):
 def judged(keys):
     """How a take reads to an animator, which `passed` does not say: the score, how many findings of each weight, and the worst three with what to write."""
     told = keys.get("interaction") or {}
-    return dict(score=told.get("score"), **({"scoreV2": told["scoreV2"]} if "scoreV2" in told else {}), counts=told.get("counts", {}), worst=[{k: row[k] for k in ("kind", "severity", "frame", "text", "fix") if k in row} for row in told.get("worst", ())[:3]])
+    return dict(score=told.get("score"), **({"scoreV2": told["scoreV2"]} if "scoreV2" in told else {}), counts=told.get("counts", {}), worst=[{k: row[k] for k in ("kind", "severity", "frame", "text", "fix", "tried") if k in row} for row in told.get("worst", ())[:3]])
 
 
 def _called(spec):

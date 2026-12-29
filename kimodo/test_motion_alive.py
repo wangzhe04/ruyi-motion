@@ -49,6 +49,23 @@ class TrackTests(unittest.TestCase):
         # A breath that the caller writes is the only one.
         self.assertEqual(alive.spec_of(dict(layers=dict(alive=1, breath={})))["breath"], 0.)
 
+    def test_loop_after_angles_restored_early(self):
+        start = dict(frame=0, pelvis=dict(position=[0, .98, 0]))
+        bend = dict(frame=10, pelvis=dict(pitchDegrees=30), spine=dict(leanDegrees=50), head=dict(yawDegrees=20))
+        up = dict(frame=20, pelvis=dict(pitchDegrees=0), spine=dict(leanDegrees=0), head=dict(yawDegrees=360))
+        end = dict(start, frame=40)
+        with alive.motion_rules.by(5):
+            self.assertTrue(alive.closed([start, bend, end]))
+        self.assertFalse(alive.closed([start, bend, end]))
+        self.assertTrue(alive.closed([start, bend, up, end]))
+        self.assertFalse(alive.closed([start, bend, up, dict(frame=30, spine=dict(leanDegrees=5)), end]))
+        self.assertFalse(alive.closed([start, dict(frame=10, rightHand=dict(relax=True)), end]))
+        # The place of the pelvis stays like an angle until it is written again, and need not be written again when nothing moved it.
+        self.assertTrue(alive.closed([start, bend, up, dict(frame=40, pelvis=dict(pitchDegrees=0))]))
+        still = dict(frame=0, pelvis=dict(pitchDegrees=0))
+        self.assertTrue(alive.closed([still, dict(frame=10, pelvis=dict(pitchDegrees=9)), dict(still, frame=20)]))
+        self.assertFalse(alive.closed([still, dict(frame=10, pelvis=dict(position=[0, 1.4, 0])), dict(still, frame=20)]))
+
 
 class LifeTests(test_motion_keys.KeyTests):
     def both(self, poses, more, **args):

@@ -6,10 +6,12 @@ legs and the hands on things after that, so whatever stands or holds stays where
 from functools import cached_property
 import math
 
+import motion_rules
 import motion_timeline
 
 FPS = 30
 PARTS = ("sway", "breath", "drag", "head", "shoulders")
+SHIFT = 8                                     # frames to turn to a new look
 STYLES = ("tired", "heavy", "proud", "nervous", "exaggerated")
 
 
@@ -19,7 +21,7 @@ def _share(text):
 
 ALIVE = dict(anyOf=[dict(type="number", minimum=0, maximum=1), dict(type="object", additionalProperties=False, minProperties=1, properties=dict(
     sway=_share("Weight that wanders between the feet, goes onto a leg before the first step and away from an arm that reaches out."), breath=_share("Chest and shoulders. Faster and deeper after effort."),
-    drag=_share("Torso, hanging arms, hands and wrists that trail behind the body and swing on after a stop."), head=_share("Without head keys: it leads a turn, looks where a hand is about to go, and looks around when nothing happens."),
+    drag=_share("Torso, hanging arms, hands and wrists that trail behind the body and swing on after a stop."), head=_share("Leads turns and reaches outside a written look. Without head keys it also looks around at rest."),
     shoulders=_share("They rise with the breath and with arms that go up.")))],
     description="What a living body does by itself: 0 is a statue, 1 is plain to see. Standing feet, seats, contacts, flights and planned steps keep their places. "
                 "A new clip without layers gets .6, write 0 for a dummy. With base it is off. An object switches the parts one by one, those left out are off.")
@@ -65,6 +67,34 @@ def wanted(args):
     return any(spec_of(args).values()) or bool(args.get("style")) or any("shoulders" in p or p.get("accent") for p in args.get("poses", ()))
 
 
+def idle_arm(args, side, n, *, reference=False):
+    """How much of the arm is free to hang, between released and occupied poses and outside holds.
+
+    For the reference arm, leave the blend with a written position to the hand track.
+    Its timing can differ from the spacing of the poses.
+    """
+    import numpy as np
+    from motion_readback import _closed
+    key, joint, t = side+"Hand", side+"-hand", np.arange(n)
+    keys = {}
+    for row in args["poses"]:
+        hand, pose = row.get(key, {}), row.get("pose", {})
+        if reference and "position" in hand and not hand.get("swings"):
+            keys[row["frame"]] = 1.
+            continue
+        grip = _closed(hand.get("fingers", "relaxed"))
+        borrowed = "source" in pose and pose.get("bodyPart", "fullbody") in ("fullbody", "upper-body", side+"-arm")
+        if "position" in hand or "anchor" in hand or grip or borrowed or any(s.partition("@")[0] == joint for s in row.get("support", ())):
+            keys[row["frame"]] = 0.
+        elif hand.get("relax") or "preset" in pose:
+            keys[row["frame"]] = 1.
+    free = ease(np.interp(t, list(keys), list(keys.values()))) if keys else np.ones(n)
+    for hold in [*args.get("contacts", ()), *(h for obj in args.get("objects", ()) for h in obj.get("held", ()))]:
+        if hold["joint"] == joint:
+            free *= ease(np.maximum(hold["startFrame"]-t, t-hold["endFrame"])/10.)
+    return free
+
+
 def closed(poses):
     """Does the clip end in the pose in which it starts?"""
     if len(poses) < 3:
@@ -78,6 +108,29 @@ def closed(poses):
             rows[key] = {k: v % 360 if k == "yawDegrees" else v for k, v in value.items()} if isinstance(value, dict) else value
         return rows
     first, last = plain(poses[0]), plain(poses[-1])
+    # What a pose in between turns stays like that until it is written again: a trunk that nobody straightens ends bent.
+    if motion_rules.rule() >= 6:
+        def lasting(row):
+            written = {}
+            for key in ("pelvis", "spine", "head"):
+                part = row.get(key)
+                if isinstance(part, dict):
+                    for field in list(part):
+                        if field.endswith("Degrees") or key == "pelvis" and field == "position":
+                            written[key, field] = part.pop(field)
+                    if not part and key != "pelvis":
+                        del row[key]
+            return written
+
+        initial = lasting(first)
+        state = initial.copy()
+        for row in map(plain, poses[1:-1]):
+            state.update(lasting(row))
+            if not row.keys() <= last.keys() | {"support"}:
+                return False
+        state.update(lasting(last))
+        if any(value != initial.get(field, 0) for field, value in state.items()):
+            return False
     return "pelvis" in first and all(first.get(key) == value for key, value in last.items() if key != "support") and first.keys() <= last.keys() | {"support"}
 
 
@@ -134,8 +187,9 @@ def _pinned(args):
 
 
 def reaches(args):
-    """Hands that go to a place in the scene: (side, leaves, arrives, stays until, place in metres of the body). A person looks there first and goes along."""
-    size, found = args.get("characterScale", 1.), []
+    """Hands that go to a place in the scene: (side, leaves, arrives, stays until, place). A person looks there first and goes along.
+    The solver works in metres of the body already, see motion_keys.fit."""
+    found = []
     for side in ("left", "right"):
         keys = [(p["frame"], p.get(side+"Hand")) for p in args.get("poses", ())]
         rows = [(f, row["position"] if row.get("space", "world") == "world" and "position" in row else None) for f, row in keys if row is not None]
@@ -151,7 +205,7 @@ def reaches(args):
                 if after is None or math.dist(after, place) > .12:
                     break
                 stays = f
-            found.append((side, leaves, frame, stays, [v/size for v in place]))
+            found.append((side, leaves, frame, stays, list(place)))
     return found
 
 
@@ -205,8 +259,8 @@ def glances(n, loop, seed=3):
     while at < n-24:
         goal = np.array([rng.uniform(.45, 1.)*(-1. if last[0] > 0 or not last.any() and seed % 2 else 1.), rng.uniform(-.5, .8)]) if rng.random() < .75 else np.zeros(2)
         out[at:] = goal
-        step = min(9, n-at)
-        out[at:at+step] = last+(goal-last)*ease(np.arange(step)/8.)[:, None]
+        step = min(SHIFT+1, n-at)
+        out[at:at+step] = last+(goal-last)*ease(np.arange(step)/SHIFT)[:, None]
         last, at = goal, at+int(rng.integers(38, 96))
     return out*ease((n-1-np.arange(n))/16.)[:, None]
 
@@ -256,6 +310,11 @@ class Life:
             go, back = max(6., min(14., arrives-leaves)), 16.
             # The eyes are the first, then the head, then the hand.
             look = ease((self.t-leaves+7.)/min(go, 10.))*(1.-ease((self.t-min(stays, arrives+18)-3.)/back))
+            # A reach can start on the last steps. The weight and torso still follow after the walk,
+            # so the opposite arm keeps the same swing.
+            for gait in self.args.get("gait", ()):
+                if side in gait.get("reaching", ()) and leaves < gait["endFrame"] < arrives:
+                    leaves = gait["endFrame"]
             work = ease((self.t-leaves)/max(6., arrives-leaves))*(1.-ease((self.t-stays)/back))
             rows.append((side, look, work, np.array(at, float)))
         return rows
@@ -401,7 +460,7 @@ class Life:
         out = asked+(out-asked)*self.gain[:, None]
         return out[:, 0], out[:, 1], out[:, 2]
 
-    def head(self, angles, keyed, gazing, chest=None):
+    def head(self, angles, keyed, gazing, chest=None, free=None):
         """Degrees of the neck against the chest: left, down, tilted left. chest is its (rotation, origin)."""
         import numpy as np
         if not self.on:
@@ -420,9 +479,15 @@ class Life:
             out[:, 1] += np.clip(spring(np.clip(self.a[:, 1], -20., 20.)*.05, 2.4, .5, self.loop), -4., 4.)*size
             if not keyed:
                 out[:, :2] += glances(self.n, self.loop)*[27., 10.]*size*(self.calm*(1.-self.lowers))[:, None]*(1.-np.minimum(1., sum((row[1] for row in self.attention()), np.zeros(self.n))))[:, None]
+            if not keyed or free is not None:
                 # Eyes and head go where the body will be.
+                follow = 1. if free is None else ease(free/SHIFT)
                 ahead = np.r_[self.turning[4:], np.repeat(self.turning[-1:], min(4, self.n))][:self.n]
-                out[:, 0] += np.clip(6.5*soft(ahead, 7, False), -38., 38.)*size
+                lead = np.clip(6.5*soft(ahead, 7, False), -38., 38.)*size
+                if keyed:
+                    # A head already turned that way needs only the rest of the lead.
+                    lead -= np.clip(angles[:, 0], np.minimum(0., lead), np.maximum(0., lead))
+                out[:, 0] += lead*follow
                 rows = self.attention() if chest is not None else ()
                 total = np.maximum(1., sum((look_ for _, look_, _, _ in rows), np.zeros(self.n)))
                 for _, share, _, at in rows:
@@ -431,7 +496,7 @@ class Life:
                     left, down = np.degrees(np.arctan2(way[:, 0], way[:, 2])), -np.degrees(np.arctan2(way[:, 1], np.hypot(way[:, 0], way[:, 2])))
                     if np.abs(left[share > .5]).max(initial=0.) < 80.:
                         goal = np.stack((np.clip(.7*left, -40., 40.), np.clip(.45*down, -22., 24.)), axis=1)
-                        out[:, :2] += (goal-angles[:, :2])*(share/total*min(1., 1.6*size))[:, None]
+                        out[:, :2] += (goal-angles[:, :2])*(share/total*min(1., 1.6*size)*follow)[:, None]
         if look["dart"]:
             out[:, :2] += darts(self.n, self.loop)*[13., 7.]*look["dart"]*(.6 if gazing else 1.)
         return angles+(out-angles)*self.gain[:, None]
@@ -461,18 +526,19 @@ class Life:
             out += more*self.gain[:, None]
         return out
 
-    def hang(self, side, top, chest):
+    def hang(self, side, top, chest=None):
         """Degrees that a hanging arm swings forward and out: it hangs down whatever the chest does, and trails when the shoulder (n, 3) above it moves."""
         import numpy as np
         if not self.on or self.n < 3:
             return np.zeros((self.n, 2))
         sign, size = (1. if side == "left" else -1.), self.spec["drag"]*(1.+self.look["drag"])
-        up = chest[:, :, 1]
-        tilt = np.degrees(np.arctan2(np.stack((np.sum(up*self.front, axis=1), np.sum(up*self.left, axis=1)*sign), axis=1), np.maximum(up[:, 1:2], .3)))
-        # Only as far as gravity has a hold: not in a roll, and an arm does not hang through the hip.
-        out = np.clip(tilt, [-15., -4.], [70., 40.])*[.85, .7]*ease((up[:, 1:2]-.2)/.3)*min(1., 2.*max(self.spec["drag"], self.look["lean"]/20.))
-        # Who sits down keeps the arms with the back, where the seat is, and does not let them dangle.
-        out[:, 0] *= 1.-.85*self.lowers
+        # The old reference hangs from the chest. A level reference needs only the swing and style.
+        out = np.zeros((self.n, 2))
+        if chest is not None:
+            up = chest[:, :, 1]
+            tilt = np.degrees(np.arctan2(np.stack((np.sum(up*self.front, axis=1), np.sum(up*self.left, axis=1)*sign), axis=1), np.maximum(up[:, 1:2], .3)))
+            out = np.clip(tilt, [-15., -4.], [70., 40.])*[.85, .7]*ease((up[:, 1:2]-.2)/.3)*min(1., 2.*max(self.spec["drag"], self.look["lean"]/20.))
+            out[:, 0] *= 1.-.85*self.lowers
         out[:, 1] += self.look["out"]
         if size > 0:
             # Two arms at rest never hang alike: one is a little farther ahead, and both wander on their own.

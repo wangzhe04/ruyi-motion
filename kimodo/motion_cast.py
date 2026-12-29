@@ -10,6 +10,7 @@ import re
 import motion_cast_kit
 import motion_keys as keys
 import motion_kit
+import motion_rules
 
 SCHEMA_ID = "ruyi.motion.scene.v1"
 MOST = 6                                       # performers
@@ -30,10 +31,10 @@ def _pose():
     """A pose of motion_keyframe whose places may belong to a partner."""
     pose = deepcopy(keys.POSE)
     rows = pose["properties"]
-    for limb in keys.LIMBS:
+    for limb in (*keys.LIMBS, "pelvis"):
+        rows[limb]["properties"].pop("by", None)
         rows[limb]["properties"]["space"] = dict(_PART)
     rows["head"]["properties"]["lookAt"] = dict(anyOf=[motion_kit.PLACE, dict(_PART)])
-    rows["pelvis"]["properties"]["space"] = dict(_PART)
     rows["support"]["items"]["pattern"] = "^(left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?$"
     return pose
 
@@ -51,17 +52,17 @@ def _own():
 
 
 # What a tool list shows. The poses are written out once, in motion_keyframe. Requests are checked against FULL.
-_POSES = dict(type="array", minItems=1, maxItems=keys.MAX_POSES, items=dict(type="object"), description="Key poses exactly as in motion_keyframe. In addition: "
-              "space of a hand or foot may be a place on a partner (\"b.left-shoulder\") or \"scene\", lookAt may be a name (\"b.head\" between the eyes, "
-              "\"cup\"), pelvis may have space (\"b.chest\": the partner carries this body, then place its feet in space pelvis).")
+_POSES = dict(type="array", minItems=1, maxItems=keys.MAX_POSES, items=dict(type="object"), description="As in motion_keyframe except by. "
+              "Hand or foot space can be b.left-shoulder or scene. lookAt accepts b.head (between eyes) or cup. "
+              "For a carry use pelvis space b.chest and foot space pelvis.")
 _PERFORMER = dict(
     place=PLACE, poses=_POSES,
-    kit=dict(type="string", pattern=motion_kit.NAME, description="The kit that this person uses, `left` or `right` of a car with sides both. Its poses are then written as in motion_keyframe with that "
-             "kit: the thing stands at the origin, and names of places need no prefix. Instead of place. "
-             "With source: the take was made with that kit at the origin, by motion_keyframe or motion_fit, and its door comes along."),
+    kit=dict(type="string", pattern=motion_kit.NAME, description="Kit name instead of place. For a car with both sides use left or right. "
+             "Write poses with the kit at the origin and unprefixed places. A source made there by motion_keyframe or motion_fit brings its door."),
     mirror=dict(type="boolean", description="With a kit on its right side: the poses are written for the left side, like those of the shipped car examples. Left and right change places."),
     source=dict(keys.SOURCE, description="A finished motion.npz instead of poses. It plays as it is, at `place`. With poses beside it these edit it, and touches bend only the arm that they name."),
     startFrame=dict(_FRAME, description="With source: the scene frame in which its first frame plays. Before it the first pose waits, after its end the last one stays."),
+    degrees=dict(type="string", enum=list(keys.DEGREES), description="With source, angles work as in motion_keyframe base.degrees."),
     sourceStart=_number(0, 9599, "integer"), sourceEnd=_number(3, 9600, "integer"),
     contacts=dict(type="array", items=dict(type="object"), maxItems=24, description="As in motion_keyframe. object may be a place on a partner."),
     **{name: dict({} if name == "face" else dict(type="boolean" if name == "surface" else "number" if name == "characterScale" else "array" if name in ("ballistic", "offsets", "chains") else "object"),
@@ -151,16 +152,26 @@ def prepared(args):
     def written(work, name, spec):
         nonlocal pinned
         if "poses" not in spec:
+            if "source" in spec and spec.get("contacts") and "degrees" not in spec:
+                return dict(spec, degrees="written")
             return spec
         # A finished take keeps the life that it has.
-        asked = dict({k: args[k] for k in ("frames", "tempo") if k in args}, **({"expectedSources": pinned} if pinned is not None else {}), **{k: spec[k] for k in ("poses", *_OWN) if k in spec}, **({"base": dict(source=spec["source"])} if "source" in spec else {}))
+        asked = {k: args[k] for k in ("frames", "tempo") if k in args}
+        if pinned is not None:
+            asked["expectedSources"] = pinned
+        asked.update({k: spec[k] for k in ("poses", *_OWN) if k in spec})
+        if "source" in spec:
+            asked["base"] = {k: spec[k] for k in ("source", "degrees") if k in spec}
         asked["busy"] = busy(args, name)
         try:
             asked = work(asked)
         except ValueError as exc:
             raise ValueError(_own_path(str(exc), name)) from None
         pinned = asked.get("expectedSources", pinned)
-        return dict(spec, **{k: asked[k] for k in ("poses", *_OWN) if k in asked})
+        result = dict(spec, **{k: asked[k] for k in ("poses", *_OWN) if k in asked})
+        if "degrees" in asked.get("base", {}):
+            result["degrees"] = asked["base"]["degrees"]
+        return result
     people = {name: written(keys.timed, name, spec) for name, spec in args["performers"].items()}
     args = motion_cast_kit.expand(dict(args, performers=people))
     people = {name: written(keys.acted, name, spec) for name, spec in args["performers"].items()}
@@ -268,7 +279,7 @@ def validate(args):
     for name, spec in people.items():
         where = f"performers.{name}"
         _require("poses" in spec or "source" in spec, f"{where} needs poses, or source with a finished motion.npz.")
-        _require("source" in spec or not {"startFrame", "sourceStart", "sourceEnd"} & spec.keys(), f"{where}.startFrame, sourceStart and sourceEnd belong to source.")
+        _require("source" in spec or not {"startFrame", "sourceStart", "sourceEnd", "degrees"} & spec.keys(), f"{where}.startFrame, sourceStart, sourceEnd and degrees belong to source.")
         _require("source" not in spec or spec["source"].lower().endswith(".npz"), f"{where}.source must be a motion.npz.")
         _require(spec.get("sourceStart", 0) < spec.get("sourceEnd", 9600), f"{where}.sourceEnd must be after sourceStart.")
         _require("source" not in spec or "ballistic" not in spec, f"{where}.ballistic belongs to poses without a source.")
@@ -464,7 +475,14 @@ def turned(point, yaw):
 
 def placed(spec, stand=1., ground=0.):
     """The poses of one performer in the metres and headings of the scene. stand is the height of the pelvis above the ground that a first pose without one has."""
-    spec = deepcopy(spec)
+    # A Python caller may reuse the same stance in several poses. Copy each pose
+    # separately so placing one cannot translate or turn the next one as well.
+    if motion_rules.rule() >= 6 and "poses" in spec:
+        poses = spec["poses"]
+        spec = deepcopy({k: v for k, v in spec.items() if k != "poses"})
+        spec["poses"] = [deepcopy(pose) for pose in poses]
+    else:
+        spec = deepcopy(spec)
     place = spec.pop("place", {})
     at, yaw = place.get("position", [0., 0., 0.]), place.get("yawDegrees", 0.)
     there = lambda point: [round(a+b, 9) for a, b in zip(turned(point, yaw), at)]  # noqa: E731

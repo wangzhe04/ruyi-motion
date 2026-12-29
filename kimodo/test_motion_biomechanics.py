@@ -42,6 +42,45 @@ def evaluate(sk, r, p, limits=None, *, fps=30, offset=0, **options):
 
 
 class Angles(unittest.TestCase):
+    def test_repair_counts_local_neck_violations_without_editing_them(self):
+        policy = dict(limits=[rule("neckSwing", maxDegrees=65.)])
+        for n in (30, 77):
+            sk, r, p = pose(n)
+            r[4:9, 5:7] = Rotation.from_euler("x", [[120], [-120]], degrees=True).as_matrix()
+            result, repair = bio.repair_angles(r, p, sk, dict(biomechanics=policy))
+            self.assertEqual((repair["violationsBefore"], repair["violationsAfter"]), (5, 5))
+            self.assertEqual((repair["status"], repair["reason"]), ("unchanged", "protected_or_diagnostic"))
+            np.testing.assert_array_equal(result, r)
+            twist(sk, r[12:17], "leftUpperArm", 23.)
+            mixed = dict(limits=[*policy["limits"], rule("leftUpperArmTwist", maxDegrees=20.)])
+            result, repair = bio.repair_angles(r, p, sk, dict(biomechanics=mixed))
+            self.assertEqual((repair["status"], repair["violationsBefore"], repair["violationsAfter"]), ("applied", 10, 5))
+            np.testing.assert_array_equal(result[:, 4:7], r[:, 4:7])
+
+    def test_a_hard_neck_maximum_checks_each_local_bend(self):
+        limits = [rule("neckSwing", maxDegrees=65.)]
+        for n in (30, 77):
+            sk, r, p = pose(n)
+            r[:, 6] = Rotation.from_euler("x", 15., degrees=True).as_matrix()
+            clean, _ = evaluate(sk, r, p, limits)
+            self.assertEqual((clean["status"], clean["limits"][0]["value"]), ("passed", 0.))
+            self.assertAlmostEqual(clean["limits"][0]["localPeaks"]["Head"], 15.)
+            r[:, 6] = np.eye(3)
+            for second, head in ((120, 0), (120, -120), (0, 120)):
+                with self.subTest(n=n, second=second, head=head):
+                    r[4:9, 5:7] = Rotation.from_euler("x", [[second], [head]], degrees=True).as_matrix()
+                    report, rows = evaluate(sk, r, p, limits, offset=100)
+                    self.assertEqual(rows["neckSwing"]["maxDegrees"], 0.)
+                    self.assertEqual(report["status"], "failed")
+                    limit, = report["limits"]
+                    self.assertEqual((limit["peakFrame"], limit["violatedFrames"]), (104, 5))
+                    self.assertAlmostEqual(limit["value"], 120., places=4)
+                    self.assertIn(limit["part"], {"Neck2", "Head"} if second and head else {"Neck2" if second else "Head"})
+                    self.assertEqual(set(limit["localPeaks"]), {"Neck1", "Neck2", "Head"})
+                    self.assertEqual(next(bio.issues(report))["part"], limit["part"])
+            estimated = bio.evaluate(motion(r, p), sk, 30, dict(limits=limits), estimated=True)
+            self.assertEqual(estimated["status"], "inconclusive")
+
     def test_elbow_and_knee_are_zero_straight_and_ignore_world_heading(self):
         for n in (22, 30, 77):
             with self.subTest(joints=n):

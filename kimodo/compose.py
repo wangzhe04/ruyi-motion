@@ -17,7 +17,9 @@ from kimodo.skeleton.registry import build_skeleton
 
 from engine import arrays, timed
 import motion_child
+import motion_credits
 import motion_origin
+from motion_quality import ANALYSIS_MAX_FRAMES
 from plugin import read, save, source
 
 FPS = 30
@@ -71,7 +73,24 @@ def short_ends():
         _SHORT_ENDS.reset(token)
 
 
-def resample(r, p, rate, speed=1):
+def source_times(intervals, count, rate, speed):
+    """One clock for the body and its companions. Keep the old arithmetic on an exact grid."""
+    if speed != 1 and (count-1)*(rate*speed)/FPS != intervals:
+        return np.linspace(0., intervals, count)
+    return np.minimum(np.arange(count)*(rate*speed)/FPS, intervals)
+
+
+def adjusted_step(clip):
+    """Source frames per output interval when the requested speed misses the endpoint."""
+    speed = clip.get("speed", 1)
+    if speed != 1:
+        intervals = (clip["endFrame"]-clip["startFrame"]-1)*clip.get("repeat", 1)
+        steps = clip["frames"]-1
+        if steps*(clip["sourceFps"]*speed)/FPS != intervals:
+            return intervals/steps
+
+
+def resample(r, p, rate, speed=1, *, saved_length=False):
     """Samples at 30 fps. speed above 1 makes the clip shorter: its last frame is still its last frame."""
     if rate == FPS and speed == 1:
         return r, p
@@ -81,9 +100,14 @@ def resample(r, p, rate, speed=1):
     if not _SHORT_ENDS.get():
         # Every moment of the result that the clip still has. Rounding alone left the last one out of 61 frames at 60.
         count = max(count, math.floor((len(p)-1) * FPS / (rate*speed) + 1e-6) + 1)
+        if speed != 1 and not saved_length:
+            # There are N-1 intervals. Some short clips only fit the old frame limits.
+            wanted = round((len(p)-1)*FPS/(rate*speed))+1
+            if 3 <= wanted <= MAX_FRAMES or not 3 <= count <= MAX_FRAMES:
+                count = wanted
     if not 3 <= count <= MAX_FRAMES:
         raise ValueError("Clip outside 3..3600 frames after resampling and speed. Change speed or select other frames.")
-    t = np.minimum(np.arange(count) * (rate * speed) / FPS, len(p) - 1)
+    t = source_times(len(p)-1, count, rate, speed)
     i = t.astype(int)
     j = np.minimum(i + 1, len(p) - 1)
     w = (t - i)[:, None]
@@ -148,7 +172,17 @@ def fit_reference(clip):
 ROOT_DROPPED = "Multi-clip, loop, time map or root edit. UE travel will be derived from the edited pelvis."
 
 
-def load_clip(spec, *, retain_rate=False, native=None):
+class AnalysisLengthError(ValueError):
+    """A full candidate exceeds the read-only frame budget."""
+
+    def __init__(self, frames, joints, rate):
+        self.frames, self.joints, self.rate = frames, joints, rate
+        self.metric = "framesMax"
+        super().__init__(f"{frames} frames exceed the analysis limit of {ANALYSIS_MAX_FRAMES}. Supply a shorter motion.")
+
+
+def load_clip(spec, *, retain_rate=False, native=None, saved_length=False, analysis=False):
+    retain_rate = retain_rate or analysis
     path = source(spec["source"], {".npz", ".json"})
     if path.suffix.lower() == ".json":
         clip = read(path)
@@ -168,14 +202,26 @@ def load_clip(spec, *, retain_rate=False, native=None):
     start, end = spec.get("startFrame", 0), spec.get("endFrame", len(p))
     if not 1 <= rate <= 240:
         raise ValueError(f"{spec['source']}: sourceFps is a number from 1 to 240.")
-    if not 0 <= start < end <= len(p) or not 3 <= end-start <= MAX_FRAMES:
-        raise ValueError(f"{spec['source']} has {len(p)} frames. startFrame {start} and endFrame {end} do not choose 3 to {MAX_FRAMES} of them. "
+    maximum = ANALYSIS_MAX_FRAMES if analysis else MAX_FRAMES
+    if analysis and start == 0 and end == len(p) and end > maximum:
+        raise AnalysisLengthError(end, r.shape[1], rate)
+    if not 0 <= start < end <= len(p) or not 3 <= end-start <= maximum:
+        raise ValueError(f"{spec['source']} has {len(p)} frames. startFrame {start} and endFrame {end} do not choose 3 to {maximum} of them. "
                          f"Frames count from 0 and endFrame is not included, so the whole clip is 0 to {len(p)}.")
     r, p = r[start:end].astype(float), p[start:end].astype(float)
-    if not np.isfinite(r).all() or not np.isfinite(p).all() or np.max(abs(p)) > 1e4 or np.max(abs(r)) > 1.01:
-        raise ValueError("Invalid motion values")
-    if np.max(abs(r.swapaxes(-1, -2) @ r - np.eye(3))) > .002 or np.min(np.linalg.det(r)) < .998:
-        raise ValueError("Expected proper joint rotations")
+    bad_root = ~np.isfinite(p) | (abs(p) > 1e4)
+    if bad_root.any():
+        frame, axis = np.unravel_index(bad_root.argmax(), bad_root.shape)
+        raise ValueError(f"root_positions[{start+frame}][{axis}] is {p[frame, axis]}. Use finite metres from -10000 to 10000.")
+    with np.errstate(invalid="ignore", over="ignore"):
+        error = np.max(abs(r.swapaxes(-1, -2) @ r - np.eye(3)), axis=(-2, -1))
+        det = np.linalg.det(r)
+    bad = ~np.isfinite(error) | (error > .002) | (det < .998)
+    if bad.any():
+        frame, joint = np.unravel_index(bad.argmax(), bad.shape)
+        raise ValueError(f"local_rot_mats at source frame {start+frame}, joint {joint} has orthogonality error "
+                         f"{error[frame, joint]:.6g} and determinant {det[frame, joint]:.6g}. "
+                         "Supply a proper 3x3 rotation matrix with R^T R = I and determinant +1.")
     repeat = spec.get("repeat", 1)
     if repeat != 1:
         r, p = cycles(r, p, repeat, spec["source"])
@@ -183,9 +229,9 @@ def load_clip(spec, *, retain_rate=False, native=None):
     if type(speed) not in (int, float) or not .25 <= speed <= 4:
         raise ValueError("speed is a number from 0.25 to 4. 1 is the original speed, 1.2 is 20 % faster.")
     if not retain_rate:
-        r, p = resample(r, p, rate, speed)
+        r, p = resample(r, p, rate, speed, saved_length=saved_length)
         if native is not None and path.suffix.lower() == ".npz" and "ue_root_xy_yaw" in data:
-            t = np.arange(len(p)) * (rate * speed) / FPS
+            t = source_times((end-start-1)*repeat, len(p), rate, speed)
             for key, columns in (("ue_root_xy_yaw", 3), ("ue_pelvis_xyz", 3), ("ue_elbow_roll", 2)):
                 if key not in data:
                     continue
@@ -197,8 +243,11 @@ def load_clip(spec, *, retain_rate=False, native=None):
                 if key == "ue_root_xy_yaw":
                     selected -= selected[0]
                 native[key] = np.column_stack([np.interp(t, np.arange(len(col)), col) for col in selected.T])
-    return r, p, dict(source=spec["source"], input=kind, sourceFps=rate, startFrame=start,
-                      endFrame=end, frames=len(p), **({"speed": speed} if speed != 1 else {}), **({"repeat": repeat} if repeat != 1 else {}))
+    clip = dict(source=spec["source"], input=kind, sourceFps=rate, startFrame=start,
+                endFrame=end, frames=len(p), **({"speed": speed} if speed != 1 else {}), **({"repeat": repeat} if repeat != 1 else {}))
+    if not retain_rate and (step := adjusted_step(clip)) is not None:
+        clip["sourceStep"] = step
+    return r, p, clip
 
 
 def closure(r, p):
@@ -259,7 +308,7 @@ def stitch(a, b, overlap, align=True, stabilize=True, *, phase_search=0, ground=
     r, p = a
     v, q = b
     if not 3 <= overlap < min(len(p), len(q)):
-        raise ValueError("blendFrames must be >=3 and shorter than either clip")
+        raise OtherLength("blendFrames must be >=3 and shorter than either clip")
     s = skeleton(r.shape[1])
     x = fk(r[-overlap:], p[-overlap:])
     y = fk(v[:overlap], q[:overlap])
@@ -358,44 +407,45 @@ def _keep_feet(outgoing, incoming, plain, w, s):
     def feet(a, b):
         return fk(a, b)[:, ids]
     x, y = feet(r[-n-edge:], p[-n-edge:]), feet(v[:n+edge], q[:n+edge])
-    def dragged(middle, after):
+    rests, low = stances(np.concatenate((x, y))), lowest(np.concatenate((x, y)))
+    if any(rest is None for rest in rests):
+        return plain, q, None
+
+    def dragged(middle, after, *, editing=False):
         path = np.concatenate((x[:edge], middle, after))
         found = []
         for side, name in enumerate(("left", "right")):
             rest = rests[side]
-            if rest is None:
+            rows = drags(path[:, side], rest, low, editing=editing)
+            if not rows:
                 continue
-            for a, b, way in drags(path[:, side], rest, low):
+            # Compare the join and both sources with the same measurement.
+            own = [(a-edge, b-edge) for a, b, _ in drags(x[:, side], rest, low, editing=editing)]
+            own += [(a, b) for a, b, _ in drags(y[:, side], rest, low, editing=editing)]
+            for a, b, way in rows:
                 a, b = a-edge, b-edge
                 if b > 0 and a < n-1:
-                    found.append(dict(foot=name, startFrame=a, endFrame=b, metres=round(way, 4)))
+                    source = any(c <= a+1 and d >= b-1 for c, d in own)
+                    found.append(dict(foot=name, startFrame=a, endFrame=b, metres=round(way, 4), inSource=source))
         return found
-    rests, low = stances(np.concatenate((x, y))), lowest(np.concatenate((x, y)))
-    before = dragged(feet(blended, root), y[n:])
-    # What a source clip does by itself is not a fault of the join.
-    own = [(name, a-edge, b-edge) for side, name in enumerate(("left", "right")) if rests[side] is not None
-           for a, b, _ in drags(x[:, side], rests[side], low)]
-    own += [(name, a, b) for side, name in enumerate(("left", "right")) if rests[side] is not None
-            for a, b, _ in drags(y[:, side], rests[side], low)]
-    def new(rows):
-        return [row for row in rows if not any(name == row["foot"] and a <= row["startFrame"]+1 and b >= row["endFrame"]-1
-                                               for name, a, b in own)]
-    def marked(rows):
-        fresh = new(rows)
-        return [dict(row, inSource=row not in fresh) for row in rows]
-    if any(rest is None for rest in rests):
-        return plain, q, None
-    if not new(before):
-        return plain, q, dict(method="fade", slides=marked(before))
+
+    def cost(middle, after):
+        return sum(row["metres"] for row in dragged(middle, after, editing=True) if not row["inSource"])
+
+    fade = feet(blended, root)
+    before = dragged(fade, y[n:])
+    initial = cost(fade, y[n:])
+    if not initial:
+        return plain, q, dict(method="fade", slides=before)
     found = feet_first(r[-n:], p[-n:], v[:n], q[:n], w, x[-n:], y[:n], s, rests, blended)
     if found:
         out, place, shift, details = found
-        after = dragged(feet(out, place), y[n:]+shift)
-        total = [sum(row["metres"] for row in new(rows)) for rows in (before, after)]
-        if total[1] < .5*total[0] and details["maxMissMetres"] < .03:
-            return (out, place), q+shift, dict(method="stepped", slides=marked(after),
-                                               slidesBefore=[dict(row) for row in new(before)], **details)
-    return plain, q, dict(method="fade", slides=marked(before))
+        step = feet(out, place)
+        if cost(step, y[n:]+shift) < .5*initial and details["maxMissMetres"] < .03:
+            prior = [{k: v for k, v in row.items() if k != "inSource"} for row in before if not row["inSource"]]
+            return (out, place), q+shift, dict(method="stepped", slides=dragged(step, y[n:]+shift),
+                                               slidesBefore=prior, **details)
+    return plain, q, dict(method="fade", slides=before)
 
 
 def derive(r, p, sk, ground, dtype):
@@ -424,6 +474,8 @@ def export(job, motion, sk, report, progress, *, unreal, blender):
         if "ue_root_xy_yaw" in motion and report["rootMotion"] == "travel":
             x, y, turn = motion["ue_root_xy_yaw"][-1].tolist()
             report["ueRoot"] = dict(deltaXYMetres=[x, y], yawRadians=turn, frames=report["frames"])
+        if owed := motion_credits.now():
+            report["credits"] = owed
         save(job / "edit.json", report)
         if unreal:
             progress("preparing UE animation")
@@ -441,31 +493,38 @@ def export(job, motion, sk, report, progress, *, unreal, blender):
 
 
 class OtherLength(ValueError):
-    """The result has not as many frames as expectedFrames says."""
+    """The frame count does not fit the requested edit."""
 
 
 def compose(job, args, progress):
     try:
         return _compose(job, args, progress)
     except OtherLength:
+        if any(clip.get("speed", 1) != 1 for clip in args["clips"]):
+            with suppress(OtherLength):
+                return _compose(job, args, progress, saved_length=True)
+        if "expectedFrames" not in args:
+            raise
         # Somebody may have written down the length that an engine up to 2.2 gave.
         with short_ends(), suppress(OtherLength):
             return _compose(job, args, progress)
         raise
 
 
-def _compose(job, args, progress):
+def _compose(job, args, progress, *, saved_length=False):
     from motion_edit import close_cycle, cycle_window, fit_targets, repair_metrics, repair_motion
     from motion_join import remeasure
     from motion_quality import cycle_evidence, evidence, leap_warning, motion_profile, pose_tracks, target_evidence
     edits, seams, warnings, gaits = [], [], [], []
+    if saved_length:
+        warnings.append("Kept the saved frame count to fit this edit. 变速后沿用原帧数，以保留剪辑。")
     if _SHORT_ENDS.get():
         warnings.append("expectedFrames names the length that engines up to 2.2 gave, so the last frame of a clip of more than 30 frames per second is left out as they did. "
                         "Without expectedFrames, or with the new length, the clip keeps its end.")
     native, rounds = {}, False
     for i, spec in enumerate(args["clips"]):
         progress(f"reading clip {i+1}")
-        v, q, meta = load_clip(spec, native=native)
+        v, q, meta = load_clip(spec, native=native, saved_length=saved_length)
         edits.append(meta)
         gaits.append(gait(v, q))
         if "endFrame" in spec and meta["endFrame"]-meta["startFrame"] <= 10 and "repeat" not in spec:
@@ -481,12 +540,12 @@ def _compose(job, args, progress):
         default = max(3, min(12, len(q)//2, edits[-2]["frames"]//2))
         overlap = spec.get("blendFrames", args.get("blendFrames", default))
         if seams and overlap + seams[-1]["frames"] > edits[-2]["frames"]:
-            raise ValueError("Incoming and outgoing blends overlap. Reduce blendFrames.")
+            raise OtherLength("Incoming and outgoing blends overlap. Reduce blendFrames.")
         if all(edits[-2][key] == meta[key] for key in ("source", "startFrame", "endFrame")) and closure(v, q)[0] < 1. and not rounds:
             rounds = True
             warnings.append(f"Clip {i+1} plays the closed loop of clip {i} again through a fade, which costs frames and lets it drift. One clip with repeat plays the rounds exactly.")
         if len(p) + len(q) - overlap > MAX_FRAMES:
-            raise ValueError("Maximum length is 3600 output frames")
+            raise OtherLength("Maximum length is 3600 output frames")
         (r, p), seam = stitch((r, p), (v, q), overlap, args.get("alignHeading", True),
                               args.get("stabilizeFeet", True), phase_search=args.get("phaseSearchFrames", 0),
                               ground=args.get("groundMetres", 0.))
@@ -525,6 +584,8 @@ def _compose(job, args, progress):
         search = args.get("searchFrames", 0)
         if search and (len(edits) != 1 or edits[0]["sourceFps"] != FPS or "speed" in edits[0]):
             raise ValueError("searchFrames needs one native 30 fps clip at speed 1. Search first, then retime the result with speed.")
+        if len(r) < 2 * args.get("loopBlendFrames", 3):
+            raise OtherLength("Loop too short for two disjoint boundary fades")
         begin, stop, selected = cycle_window(r, p, sk, FPS, search, args.get("expectedFrames"), ground,
                                              2 * args.get("loopBlendFrames", 3))
         if selected:
@@ -588,12 +649,25 @@ def _compose(job, args, progress):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = {key: value.numpy() for key, value in motion.items()}
     things = None
-    if any((origin := motion_origin.of(clip["source"])) and origin.surrounded() for clip in edits):
+    origins = [motion_origin.of(clip["source"]) for clip in edits]
+    scales = []
+    for i, origin in enumerate(origins):
+        try:
+            scales.append(origin.scale() if origin else 1.)
+        except InterruptedError:
+            raise
+        except (OSError, ValueError, LookupError, TypeError, AttributeError):
+            scales.append(1.)
+            if not origin.file:  # carry reports damaged object files.
+                warnings.append(f"Cannot read characterScale for clip {i+1}. Using 1. 第 {i+1} 段的角色比例无法读取，按 1 处理。")
+    if any(size != scales[0] for size in scales):
+        warnings.append(f"The clips have different sizes. Using characterScale {scales[0]:g} from clip 1. 角色大小不同，沿用第一段的比例 {scales[0]:g}。")
+    if any(origin and origin.surrounded() for origin in origins):
         from compose_objects import carry
         when = curve(args["timeMap"], frames)[0] if time_map and time_map["status"] == "applied" else None
-        things = carry(edits, seams, values, sk, warnings, job, when)
+        things = carry(edits, seams, values, sk, warnings, job, when, size=scales[0])
     import motion_carry
-    beside = motion_carry.along(job, edits, seams, values, sk, warnings, blend=blend if mode else None, away=away if mode else None,
+    beside = motion_carry.along(job, edits, seams, values, sk, warnings, size=scales[0], blend=blend if mode else None, away=away if mode else None,
                                 when=curve(args["timeMap"], frames)[0] if time_map and time_map["status"] == "applied" else None)
     # Edit operations may change a seam after stitch(). Report the actual saved motion,
     # using the same sample window and precision as the checked HyperLink receipt.
@@ -612,7 +686,11 @@ def _compose(job, args, progress):
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "pelvis" if mode == "inPlace" else "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS))
+    if scales[0] != 1.:
+        report["characterScale"] = scales[0]
     hands = carried_hands(args, edits, seams, frames, time_map)
+    for clip in edits:
+        clip.pop("sourceStep", None)  # Internal timing, recoverable from the reported frame ranges.
     if r.shape[1] == 77:
         # A hand on the own body belongs there on a character with other proportions too, though nobody asked for it.
         import motion_surface
@@ -753,6 +831,8 @@ def carried_hands(args, edits, seams, frames, time_map=None):
             continue
         # Inside a blend the hand already leaves for the next clip.
         start, rate = seams[i-1]["startFrame"] if i else 0, FPS/clip["sourceFps"]/clip.get("speed", 1)
+        if "sourceStep" in clip:
+            rate = 1./clip["sourceStep"]
         first = start+(seams[i-1]["frames"] if i else 0)
         for row in origin.hands():
             if row.get("found"):

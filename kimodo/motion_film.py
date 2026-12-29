@@ -208,6 +208,7 @@ def read(job, args, progress):
     import sys
     import tempfile
     import motion_child
+    import motion_credits
     import numpy as np
     from plugin import source
     film, part = source(args["source"], set(FILMS), LARGEST), args.get("read", {})
@@ -233,6 +234,7 @@ def read(job, args, progress):
                 raise ValueError(refusal(text, whole, start)) from None
         with np.load(target) as data:
             told = shortness(float(data["count"])/float(data["fps"]), left, asked, start)
+        motion_credits.keep_readings(job, target)
         os.replace(target, job/NAME)
     path = f"jobs/{job.name}/{NAME}"
     if hasattr(progress, "ready"):

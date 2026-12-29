@@ -321,7 +321,246 @@ class Interaction(unittest.TestCase):
         p = (p-hips) @ tip.T+hips
         self.told(stage(r, p, obstacles=box), "off_balance", "weight hangs")
 
+    def test_balance_severity_uses_the_full_run(self):
+        r, p = standing()
+        tip = Rotation.from_euler("x", 32, degrees=True).as_matrix()
+        hips = pose_tracks(r, p, SK, 30)["posed_joints"][:, NAMES.index("LeftFoot")].mean(axis=0)*[0, 1, 1]
+        r[:, 0] = tip @ r[:, 0]
+        what = stage(r, (p-hips) @ tip.T+hips+[0., .105, 0.], obstacles=[dict(name="far", boxMin=[3, 0, 3], boxMax=[4, 1, 4])])
+        for end in (60, 13, 12):
+            report = judge.report(what, every=True, window=(0, end))
+            balance, = [row for row in report["findings"] if row["kind"] == "off_balance"]
+            self.assertEqual((balance["frames"], balance["severity"], report["scoresV2"]["support"]), ([0, end], "error", 65))
+
     # ------------------------------------------------ joints and flow
+
+    def test_opposing_bends_do_not_hide_a_folded_neck(self):
+        r, p = standing()
+        r[:, 5:7] = Rotation.from_euler("x", [[120], [-120]], degrees=True).as_matrix()
+        what = stage(r, p)
+        report = judge.report(what, every=True)
+        with motion_rules.by(4):
+            previous = judge.report(what, every=True)
+        self.assertEqual(report["score"], previous["score"])
+        self.assertLess(report["scoreV2"], previous["scoreV2"])
+        self.assertEqual({one["part"] for one in report["findings"] if one["category"] == "joints" and one["severity"] == "error"}, {"Neck2", "Head"})
+
+    def test_reducing_a_nod_does_not_create_a_local_bend(self):
+        r, p = standing(30, "stand")
+        r[:, 5] = Rotation.from_euler("x", 100., degrees=True).as_matrix()
+        before = stage(r, p)
+        args = dict(base=dict(degrees="added"), layers=dict(alive=0),
+                    poses=[dict(frame=f, head=dict(pitchDegrees=-50)) for f in (0, 29)])
+        stepped, _, sourced = motion_keys.walked(args, (r, p), 30)
+        after = stage(*solver.solve(stepped, (r, p), 30, sourced)[:2])
+        np.testing.assert_allclose(judge.angles(after)["neckBend", "Neck2"], 87.5, atol=.01)
+        report = judge.report(after, before=before, every=True)
+        self.assertEqual(report["findings"], [])
+        self.assertEqual((report["score"], report["scoreV2"]), (100, 100))
+
+    def test_an_unchanged_nod_can_hide_a_worse_local_bend(self):
+        r, p = standing(30, "stand")
+        r[:, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        before = stage(r.copy(), p)
+        r[:, 5:7] = Rotation.from_euler("x", [[150], [-60]], degrees=True).as_matrix()
+        report = judge.report(stage(r, p), before=before, every=True)
+        self.assertEqual([(row["kind"], row["part"]) for row in report["findings"]], [("joint_neckBend", "Neck2")])
+        self.assertEqual(report["score"], 100)
+        self.assertLess(report["scoreV2"], 100)
+
+    def test_new_frames_exclude_the_gap_between_bends(self):
+        r, p = standing(30, "stand")
+        r[10:13, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        before = stage(r.copy(), p)
+        r[15:18, 5] = r[10, 5]
+        report = judge.report(stage(r, p), before=before, every=True)
+        nod, = [row for row in report["findings"] if row["kind"] == "joint_neckNod"]
+        self.assertEqual(nod["newFrames"], [[15, 18]])
+        self.assertNotIn("joint_neckBend", kinds(report["findings"]))
+        before = stage(r.copy(), p)
+        r[13:15, 5] = r[10, 5]
+        report = judge.report(stage(r, p), before=before, every=True)
+        nod, = [row for row in report["findings"] if row["kind"] == "joint_neckNod"]
+        self.assertEqual(nod["newFrames"], [[13, 15]])
+
+    def test_extended_bend_keeps_the_peak_but_targets_the_added_frames(self):
+        r, p = standing(30, "stand")
+        r[10:15, 5] = Rotation.from_euler("x", 120., degrees=True).as_matrix()
+        before = stage(r.copy(), p)
+        r[15:28, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        report = judge.report(stage(r, p), before=before, every=True)
+        nod, = [row for row in report["findings"] if row["kind"] == "joint_neckNod"]
+        self.assertEqual((nod["frame"], nod["value"], nod["newFrames"]), (10, 120., [[15, 28]]))
+        self.assertIn("frame 15", nod["fix"])
+
+    def test_a_local_bend_inside_a_gap_in_a_nod_is_reported(self):
+        r, p = standing(30, "stand")
+        r[10:13, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        before = stage(r.copy(), p)
+        r[13:18, 5] = r[10, 5]
+        r[13:15, 6] = Rotation.from_euler("x", -90., degrees=True).as_matrix()
+        report = judge.report(stage(r, p), before=before, every=True)
+        neck = {row["kind"]: row["newFrames"] for row in report["findings"] if row["kind"] == "joint_neckNod" or row.get("part") == "Neck2"}
+        self.assertEqual(neck, dict(joint_neckNod=[[15, 18]], joint_neckBend=[[13, 18]]))
+
+    def test_an_edit_cannot_inherit_a_worse_or_longer_bend(self):
+        def bent(a, b):
+            r, p = standing()
+            r[a:b, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+            what = stage(r, p)
+            return [row for row in judge.joints(judge.Scene(what), judge.Request(what)) if row["kind"] == "joint_neckNod"]
+        old = bent(10, 13)
+        self.assertEqual(old[0]["severity"], "warning")
+        for a in (0, 16):
+            new = bent(a, 60)
+            self.assertEqual(new[0]["severity"], "error")
+            changed, = judge.settled(new, old)
+            self.assertEqual((changed["severity"], changed["frames"]), ("error", [a, 60]))
+            if a == 0:
+                self.assertEqual(changed["newFrames"], [[0, 10], [13, 60]])
+        self.assertTrue(judge.settled(bent(13, 16), old))
+        self.assertTrue(judge.settled([dict(old[0], severity="error")], old))
+        self.assertFalse(judge.settled(old, old))
+        r, p = standing()
+        r[[10, 11, 12, 16, 17, 18], 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        repeat = stage(r, p)
+        self.assertNotIn("joint_neckNod", kinds(judge.report(repeat, before=repeat, every=True)["findings"]))
+        extended, = judge.settled(bent(0, 60), bent(10, 40))
+        self.assertEqual(extended["newFrames"], [[0, 10], [40, 60]])
+
+    def test_analysis_window_keeps_a_bend_and_measures_its_local_peak(self):
+        r, p = standing()
+        p[:, 1] += np.arange(len(p))*.0001  # Keep the end out of the separate dead_hold check.
+        r[5:35, 5] = Rotation.from_euler("x", 120., degrees=True).as_matrix()
+        r[10:25, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        r[19, 5] = Rotation.from_euler("x", 105., degrees=True).as_matrix()
+        what = stage(r, p)
+
+        def read(a, b, every=True):
+            with patch("motion_around.of_source", return_value=what):
+                return judge.of_file("inbox/a.npz", {}, dict(startFrame=a, endFrame=b, interaction=dict(all=every)))
+        whole = read(0, 60)
+        for every in (True, False):
+            report = read(10, 25, every)
+            neck, = [row for row in report["findings" if every else "worst"] if row["kind"] == "joint_neckNod"]
+            self.assertEqual((neck["frames"], neck["frame"], neck["value"]), ([10, 25], 19, 105.))
+            self.assertIn("frame 19", neck["text"])
+            self.assertLess(report["scoreV2"], 100)
+            self.assertEqual(report["scoresV2"]["joints"], report["scores"]["joints"])
+            self.assertEqual(report["counts"]["error"], 1)
+        clean = read(40, 60)
+        self.assertEqual((clean["score"], clean["scoreV2"], sum(clean["counts"].values()), clean["findings"]), (100, 100, 0, []))
+        self.assertEqual(read(0, 60), whole)
+
+    def test_a_later_warning_does_not_hide_a_selected_strain(self):
+        r, p = standing(75, "stand")
+        r[:, 5] = Rotation.from_euler("x", 55., degrees=True).as_matrix()
+        r[70:, 5] = Rotation.from_euler("x", 90., degrees=True).as_matrix()
+        what = stage(r, p)
+        for end, severity, score in ((75, "error", 65), (71, "error", 65), (60, "note", 95)):
+            report = judge.report(what, every=True, window=(10, end))
+            rows = [row["severity"] for row in report["findings"] if row["kind"] == "joint_neckNod"]
+            self.assertEqual((rows, report["scoresV2"]["joints"]), ([severity], score))
+
+    def test_a_window_in_the_gap_between_folded_arm_poses(self):
+        r, p = standing(60, "stand")
+        arm, elbow = NAMES.index("LeftArm"), NAMES.index("LeftForeArm")
+        r[:, arm] = Rotation.from_euler("x", 40., degrees=True).as_matrix() @ r[:, arm]
+        r[:, elbow] = Rotation.from_euler("y", -60., degrees=True).as_matrix()
+        r[25:31, elbow] = np.eye(3)
+        what = stage(r, p)
+        for end, frames in ((34, [31]), (30, [])):
+            with self.subTest(end=end):
+                report = judge.report(what, every=True, window=(26, end))
+                self.assertEqual([row["frame"] for row in report["findings"] if row["kind"] == "arm_behind"], frames)
+                if not frames:
+                    self.assertEqual(report["scoresV2"]["flow"], 100)
+
+    def test_window_keeps_one_frame_of_sustained_self_clipping(self):
+        r, p = standing(30, "stand")
+        r[10:20, NAMES.index("LeftLeg")] = Rotation.from_euler("z", -15., degrees=True).as_matrix()
+        what = stage(r, p)
+        whole = judge.report(what, every=True)
+        hit, = [row for row in whole["findings"] if row["kind"] == "self_clipping"]
+        self.assertEqual((hit["frame"], hit["value"]), (10, .034))
+        report = judge.report(what, window=(0, 11), every=True)
+        self.assertEqual(report["scores"]["selfClipping"], 85)
+        self.assertEqual(report["score"], whole["score"])
+        local, = [row for row in report["findings"] if row["kind"] == "self_clipping"]
+        self.assertEqual((local["frames"], local["frame"], local["value"]), ([10, 11], 10, hit["value"]))
+
+    def test_window_keeps_one_frame_of_sustained_contact_with_a_beam(self):
+        r, p = standing(30, "stand")
+        what = stage(r, p)
+        crown = float(motion_skin.vertices(what.turned[:1], what.xyz[:1])[0, :, 1].max())
+        beam = dict(name="beam", boxMin=[-1, crown-.031, -1], boxMax=[1, crown+.3, 1])
+        p[15:, 1] += .03
+        what = stage(r, p, obstacles=[beam])
+        whole, = judge.measure(what)
+        self.assertGreater(whole["depthMetres"], .05)
+        report = judge.report(what, window=(10, 11), every=True)
+        local, = [row for row in report["findings"] if row["kind"] == "clipping"]
+        self.assertEqual((local["part"], local["frames"], local["frame"]), ("head", [10, 11], 10))
+        self.assertAlmostEqual(local["value"], .031, delta=.005)
+        self.assertEqual(local["severity"], "warning")
+        self.assertLess(report["score"], 100)
+        p[:, 1] = .95
+        p[10, 1] = 1.
+        self.assertFalse(judge.measure(stage(r, p, obstacles=[beam]), window=(10, 11)))
+
+    def test_window_measures_clearance_inside_the_selected_frames(self):
+        r, p = standing()
+        head = stage(r, p).joint("Head")[0]
+        obstacle = dict(name="beam", boxMin=(head-.14).tolist(), boxMax=(head+.14).tolist())
+        what = stage(r, p, obstacles=[obstacle])
+        with patch("motion_around.of_source", return_value=what):
+            report = judge.of_file("inbox/a.npz", {}, dict(startFrame=17, endFrame=28, interaction=dict(all=True)))
+        overlaps = [row for row in report["findings"] if row["kind"] == "clipping"]
+        self.assertTrue(overlaps)
+        for row in overlaps:
+            self.assertEqual(row["frames"], [17, 28])
+            self.assertIn(row["frame"], range(17, 28))
+
+    def test_a_window_inside_a_slide_distinguishes_the_full_distance(self):
+        r, p = standing(30, "stand")
+        p[:, 0] = np.interp(np.arange(30), [5, 24], [0., .55])
+        with patch("motion_around.of_source", return_value=stage(r, p)):
+            report = judge.of_file("inbox/a.npz", {}, dict(startFrame=6, endFrame=10, interaction=dict(all=True)))
+        slides = [row for row in report["findings"] if row["kind"] == "foot_slide"]
+        self.assertEqual(len(slides), 2)
+        for row in slides:
+            self.assertEqual(row["frames"], [6, 10])
+            self.assertEqual(row["eventFrames"], [5, 25])
+            self.assertIn(row["frame"], range(6, 10))
+            self.assertIn("full event", row["text"])
+
+    def test_ground_runs_are_in_source_frames(self):
+        from motion_quality import analyze_tracks
+        r, p = standing()
+        p[4:9, 1] -= .12
+        args = dict(source="inbox/a.npz", groundMetres=0., limits=dict(maxPenetrationMetres=.01))
+        report = analyze_tracks(pose_tracks(r, p, SK, 30, 0.), SK, 30, args, 100)
+        metrics = report["metrics"]
+        run, = metrics["penetrationRuns"]
+        self.assertEqual((metrics["penetrationFrame"], report["issues"][0]["frames"]), (104, [104, 105]))
+        self.assertEqual((run["firstFrame"], run["lastFrame"]), (104, 108))
+
+    def test_verified_summary_and_guide_use_the_current_score(self):
+        import json
+        r, p = standing(30, "stand")
+        p[:, 0] = np.interp(np.arange(30), [5, 24], [0., .55])
+        args = dict(frames=30, poses=[dict(frame=0), dict(frame=29)])
+        data = dict(local_rot_mats=r, root_positions=p)
+        keys = motion_keys.assess(args, *motion_keys.walked(args, None, 30)[:2], data, SK, None, {}, [])
+        keys["pins"], keys["segments"] = motion_keys.pins("a", args, 30)
+        keys["fewerPins"] = motion_keys.fewer(keys["pins"], args, solver.replay(data, SK), SK)
+        summary = motion_keys.verify(data, args, dict(keys=keys))
+        self.assertLess(keys["interaction"]["scoreV2"], summary["score"])
+        self.assertEqual(summary.get("scoreV2"), keys["interaction"]["scoreV2"])
+        guide = json.loads((Path(__file__).parent/"guide/review.json").read_text("utf8"))
+        loop = next(row for row in guide["entries"] if row["id"] == "loop-on-score")
+        for key in ("scoreV2", "scoresV2", "counts.error"):
+            self.assertIn(key, loop["do"])
 
     def bent(self, joint, axis, degrees, frames=slice(20, 32)):
         r, p = standing()
@@ -337,6 +576,65 @@ class Interaction(unittest.TestCase):
                 row = self.told(self.bent(joint, axis, degrees), kind, r"by \d+ degrees at frame")
                 self.assertTrue(20 <= row["frame"] < 32)
                 self.assertEqual(kinds(found(self.bent(joint, axis, degrees*.12)), "joints"), set())
+
+    def test_an_ankle_is_told_the_way_that_the_toes_point(self):
+        """Check the sign against toe height, independently of the solver."""
+        toe = NAMES.index("LeftToeBase")
+        down, up = self.bent("LeftFoot", "x", 40), self.bent("LeftFoot", "x", -40)
+        self.assertLess(down.xyz[25, toe, 1], down.xyz[0, toe, 1]-.05)
+        self.assertGreater(up.xyz[25, toe, 1], up.xyz[0, toe, 1]+.05)
+        for what, degrees in ((down, -40.), (up, 40.)):
+            track = judge.angles(what)["ankle", "left"]
+            self.assertAlmostEqual(float(track[25]-track[0]), degrees, delta=.01)
+        self.assertEqual((motion_rules.JOINTS["ankle"]["low"], motion_rules.JOINTS["ankle"]["high"], motion_rules.JOINTS["ankle"]["limit"]), ("stretched", "bent up", [-70, 45]))
+        self.assertNotIn("joint_ankle", kinds(found(self.bent("LeftFoot", "x", 62))))
+        for degrees, words, fix in ((-62, r"^The left ankle is bent up by \d+ degrees .*people reach about 45", r"^Raise the left heel \(pitchDegrees \+\)"),
+                                    (95, r"^The left ankle is stretched by \d+ degrees .*people reach about 70", r"^Lower the left heel \(less pitchDegrees\)")):
+            self.assertRegex(self.told(self.bent("LeftFoot", "x", degrees), "joint_ankle", words)["fix"], fix)
+
+    def test_advice_for_an_added_part_goes_by_the_angle_there(self):
+        r, p = standing()
+        k, turn = NAMES.index("LeftFoot"), lambda degrees: Rotation.from_euler("x", degrees, degrees=True).as_matrix()
+        own = r[32:44, k].copy()
+        r[20:32, k] = r[20:32, k] @ turn(110)
+        before = stage(r.copy(), p)
+        r[32:44, k] = own @ turn(-58)
+        ankle, = [row for row in judge.report(stage(r, p), before=before, every=True)["findings"] if row["kind"] == "joint_ankle"]
+        self.assertEqual((ankle["value"] < 0, ankle["newFrames"]), (True, [[32, 44]]))
+        self.assertRegex(ankle["fix"], r"^Raise the left heel .*frame 32")
+
+    def test_a_foot_flat_under_a_knee_that_goes_far_ahead_is_bent_up(self):
+        """The squat of somebody who keeps the heels down: the shins lean over the feet."""
+        r, p = standing()
+        lean = lambda degrees: Rotation.from_euler("x", degrees, degrees=True).as_matrix()  # noqa: E731
+        for part, degrees in (("Leg", -75), ("Shin", 130), ("Foot", -55)):
+            r[20:40, NAMES.index("Left"+part)] = lean(degrees)
+        track = judge.angles(stage(r, p))["ankle", "left"]
+        self.assertGreater(float(track[30]), 50.)
+        self.assertIn("bent up", self.told(stage(r, p), "joint_ankle", "left ankle")["text"])
+
+    def test_an_older_report_keeps_what_it_said_about_ankles(self):
+        what = self.bent("LeftFoot", "x", -62)
+        with motion_rules.by(3):
+            track = judge.angles(what)["ankle", "left"]
+            self.assertAlmostEqual(float(track[25]-track[0]), -62., delta=1.)
+            self.assertNotIn("joint_ankle", kinds(found(what)))
+            self.assertRegex(self.told(self.bent("LeftFoot", "x", 62), "joint_ankle", "is bent up by")["fix"], "^Raise the left heel")
+        for take, worse in ((what, True), (self.bent("RightFoot", "x", 62), False)):
+            now = judge.report(take)
+            with motion_rules.by(3):
+                saved = judge.report(take)
+            self.assertEqual((now["score"], now["scores"]), (saved["score"], saved["scores"]))
+            self.assertNotEqual(now["scoreV2"], saved["scoreV2"])
+            self.assertEqual(now["scoreV2"] < saved["scoreV2"], worse)
+            self.assertEqual(judge.report(take), now)
+
+    def test_an_edit_that_reverses_an_ankle_is_a_new_finding(self):
+        before = self.bent("LeftFoot", "x", 95)
+        after = self.bent("LeftFoot", "x", -62)
+        report = judge.report(after, before=before, every=True)
+        self.assertIn("joint_ankle", kinds(report["findings"]))
+        self.assertNotIn("joint_ankle", kinds(judge.report(after, before=after, every=True)["findings"]))
 
     def test_a_bent_wrist_is_read_as_the_request_writes_it(self):
         args = dict(frames=30, poses=[pose(0, [0, .995, 0], leftHand=dict(position=[.35, 1.15, .35], palm="down", wristDegrees=50, wristSideDegrees=-20),
@@ -530,12 +828,14 @@ class Interaction(unittest.TestCase):
                             self.assertAlmostEqual(row["value"], own, delta=.01)
 
     def test_somebody_who_sits_may_shift_a_foot_over_the_floor(self):
-        """Dragged with the sole down over a long way it is told, lifted a centimetre or two it is a note, and a step is nothing."""
+        """Only continuous travel with the foot down counts toward the seated threshold."""
         still = pose(0, [0, .55, 0], support=["pelvis@chair", *FLOOR], pose=dict(preset="seated"), leftFoot=dict(position=[.12, 0, .30]), rightFoot=dict(position=[-.12, 0, .16]))
         seated, _ = self.take(dict(frames=60, obstacles=[CHAIR], layers=dict(alive=0), poses=[still, dict(still, frame=59)]))
         moved, high = np.clip((np.arange(60)-20)/12., 0., 1.), np.sin(np.pi*np.clip((np.arange(60)-20)/12., 0., 1.))
         foot = [k for k, name in enumerate(NAMES) if name.startswith(("RightFoot", "RightToe"))]
-        for way, lift, wanted in ((.25, 0., ["warning"]), (.13, 0., ["note"]), (.07, 0., []), (.25, .016, ["note"]), (.25, .06, [])):
+        # A 16 mm lift leaves four of twelve intervals down on each side, giving 8.3 or 12 cm per slide.
+        for way, lift, wanted in ((.25, 0., ["warning"]), (.13, 0., ["note"]), (.07, 0., []),
+                                  (.25, .016, []), (.36, .016, ["note"]), (.25, .06, [])):
             what = copy.copy(seated)
             what.__dict__.pop("tracks", None)
             what.xyz = seated.xyz.copy()

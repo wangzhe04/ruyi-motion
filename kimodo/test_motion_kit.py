@@ -27,6 +27,64 @@ def request(kit=None, **more):
 
 
 class KitTests(unittest.TestCase):
+    def test_guide_lists_real_places_and_defaults_for_every_preset_and_kind(self):
+        for name in motion_kits.PRESETS.keys() | motion_kits.DEFAULTS.keys():
+            with self.subTest(kit=name):
+                reply = plugin.call("motion_guide", dict(kit=name))
+                self.assertTrue(reply["readOnly"])
+                self.assertLess(len(json.dumps(reply, ensure_ascii=False)), 3000)
+                kit = motion_kit.Kit(dict(preset=reply["preset"]))
+                self.assertEqual(reply["kind"], kit.kind)
+                if name in motion_kits.PRESETS:
+                    self.assertEqual(reply["preset"], name)
+                if name in motion_kits.DEFAULTS:
+                    self.assertEqual(reply["measures"], motion_kits.DEFAULTS[name])
+                self.assertEqual(reply["measures"], kit.measures)
+                self.assertEqual({k: row[0] for k, row in reply["places"].items()}, {k: row["position"] for k, row in kit.anchors.items()})
+                self.assertIn("side=right", reply["side"])
+                self.assertIn("y up", reply["axes"])
+        car = plugin.call("motion_guide", dict(kit="pickup"))
+        self.assertEqual(car["places"]["handle-outside"][1:], ["grip bar", "door"])
+        self.assertIn("seat", car["places"]["seat"][1])
+        self.assertEqual(car["places"]["step"][1], "step")
+        self.assertEqual(car["measures"]["seatHeight"], .88)
+        self.assertEqual(car["units"], {"default": "metres", "*Degrees": "degrees", "doorKilograms": "kg",
+                                        **dict.fromkeys(("frame", "flap", "grab", "slides", "tail"), "0/1")})
+        self.assertEqual(plugin.call("motion_guide", dict(kit="ladder"))["units"]["rungs"], "count")
+        with self.assertRaisesRegex(ValueError, "unknown.*house-door.*suv.*vehicle"):
+            plugin.call("motion_guide", dict(kit="zzz"))
+
+    def test_unknown_names_point_to_the_kit_guide(self):
+        for tools in (plugin.LISTED, plugin.shorter().shown, plugin.hosted().shown):
+            self.assertIn("kit", tools["motion_guide"]["inputSchema"]["properties"])
+            self.assertIn("motion_guide", tools["motion_keyframe"]["inputSchema"]["properties"]["kits"]["description"])
+        scene = motion_kit.Scene(dict(kits=[dict(preset="chair"), dict(name="car", preset="suv")]))
+        with self.assertRaisesRegex(ValueError, 'motion_guide {"kit":"suv"}'):
+            scene.find("car-zzz", "leftHand")
+        for spec in (dict(preset="suv", measures=dict(xx=1)), dict(preset="suv")):
+            args = request(spec)
+            args["poses"][1]["leftHand"] = dict(anchor="zzz")
+            with self.assertRaises(ValueError) as caught:
+                plugin.call("motion_keyframe", args)
+            self.assertIn('motion_guide {"kit":"suv"}', plugin.shorter().refused("motion_keyframe", caught.exception))
+
+    def test_guide_answers_the_kit_and_the_other_questions(self):
+        for workbench in (True, False):
+            with self.subTest(workbench=workbench):
+                query = dict(kit="door", topics=["kits"], contract="motion_guide", fields=["kit"])
+                reply = plugin.call("motion_guide", query, workbench=workbench)
+                self.assertEqual(reply["preset"], "house-door")
+                self.assertEqual(reply["topics"][0]["topic"], "kits")
+                Draft202012Validator(reply["fields"]["kit"]).validate("door")
+                self.assertEqual(reply["places"]["handle"][2], "door")
+                self.assertIn("contract", query)
+
+    def test_missing_place_in_fit_points_to_the_named_kit(self):
+        scene = motion_kit.Scene(dict(kits=[dict(name="a", preset="suv"), dict(name="a-b", preset="chair")]))
+        poses = [dict(frame=4, leftHand=dict(anchor="a-b-handle"))]
+        with self.assertRaisesRegex(ValueError, 'motion_guide {"kit":"chair"}'):
+            motion_fit.without_missing(dict(poses=poses), scene, [])
+
     def test_a_request_without_names_is_not_touched(self):
         plain = dict(poses=[dict(frame=0, pelvis=dict(position=[0, 1, 0])), dict(frame=9, leftHand=dict(position=[.3, 1, .3]))])
         self.assertIs(motion_kit.expand(plain), plain)

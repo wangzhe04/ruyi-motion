@@ -11,7 +11,7 @@ from scipy.optimize import minimize_scalar
 
 import engine
 import motion_hyperlink as link
-from motion_quality import effector_index, pose_tracks
+from motion_quality import pose_tracks, target_points
 import motion_scene
 import motion_space as space
 import plugin
@@ -30,10 +30,19 @@ def translate(z=(-1., 1.)):
     xyz[:, :, 2] = np.asarray(z)[:, None]
     xyz[:, 19, 0] = .5   # right elbow
     xyz[:, 21, 0] = .9   # right wrist
-    return dict(posed_joints=xyz, root_positions=xyz[:, 0]), sk
+    return dict(posed_joints=xyz, root_positions=xyz[:, 0], global_rot_mats=np.tile(np.eye(3), (len(z), 22, 1, 1))), sk
 
 
 class Geometry(unittest.TestCase):
+    def test_hand_guard_needs_the_palm_even_when_the_wrist_stays_put(self):
+        before, sk = translate((0., 0.))
+        after, _ = translate((0., 0.))
+        after["global_rot_mats"][:, 21] = np.diag([-1., -1., 1.])
+        wall = box(joint="right-hand", boxMin=[.97, -.1, -.1], boxMax=[1., .1, .1])
+        self.assertEqual(space.guard(before, after, sk, [wall]), "space_conflict")
+        del after["global_rot_mats"]
+        self.assertEqual(space.guard(before, after, sk, [wall]), "space_inconclusive")
+
     def test_segment_witnesses_against_independent_convex_minimization(self):
         rng = np.random.default_rng(20261217)
         lo, hi = np.array([-.4, -.5, -.6]), np.array([.1, .15, .9])
@@ -169,6 +178,7 @@ class Geometry(unittest.TestCase):
 
     def test_reach_annulus_and_box_surface_are_independent_of_actual_contact(self):
         data, sk = translate((0., 0.))
+        data["posed_joints"][:, 21, 0] -= np.hypot(.085, .02)  # 0.9 m total reach including the palm
         reach = dict(joint="right-hand", mode="reach")
         rows = [dict(reach, position=[x, 0., 0.]) for x in (0., .6, 1.)]
         rows += [dict(reach, boxMin=[-2.]*3, boxMax=[2.]*3),
@@ -184,6 +194,7 @@ class Geometry(unittest.TestCase):
 
     def test_reach_sweeps_inner_radius_and_deep_box_centers(self):
         data, sk = translate((-.25, .5))
+        data["posed_joints"][:, 21, 0] -= np.hypot(.085, .02)
         req = dict(joint="right-hand", mode="reach")
         point = dict(req, position=[0., 0., 0.])
         small = dict(req, boxMin=[-.01]*3, boxMax=[.01]*3)
@@ -262,10 +273,10 @@ class Geometry(unittest.TestCase):
         sk, r, p = pose(77)
         data = pose_tracks(r, p, sk, 30)
         goal = contact(data, sk)
-        wrist = data["posed_joints"][15, effector_index(sk, "right-hand")]
+        palm = target_points(data, sk, "right-hand")[15]
         small = box(joint="right-hand", mode="inside", radiusMetres=.001,
-                    boxMin=(wrist-.002).tolist(), boxMax=(wrist+.002).tolist())
-        large = dict(small, boxMin=(wrist-.1).tolist(), boxMax=(wrist+.1).tolist())
+                    boxMin=(palm-.002).tolist(), boxMax=(palm+.002).tolist())
+        large = dict(small, boxMin=(palm-.1).tolist(), boxMax=(palm+.1).tolist())
         self.assertEqual(space.measure(data, sk, [small])["status"], "passed")
         rejected, report = motion_scene.repair_scene(r, p, sk, dict(scene=[goal], space=[small]))
         self.assertEqual(report["status"], "rejected", report)

@@ -5,7 +5,7 @@ import ast
 # License texts and the map of which file uses which; every engine bundle ships all three.
 LICENSES = ("LICENSE", "LICENSE-APACHE", "LICENSING.md")
 RUNTIME = (
-    "ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_quality.py",
+    "ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_quality.py", "motion_feet.py", "motion_repose.py",
     "motion_edit.py", "motion_hyperlink.py", "motion_scene.py", "motion_prompt_batch.py",
     "motion_audition.py", "motion_biomechanics.py", "motion_space.py", "motion_carried_box.py",
     "motion_reference_profile.py", "motion_intent.py", "motion_trajectory.py", "motion_phases.py", "motion_gestures.py",
@@ -13,14 +13,14 @@ RUNTIME = (
     "motion_queue.py", "motion_pose_pins.py", "motion_plan.py", "motion_pins.py", "motion_recipes.py", "motion_keys.py",
     "motion_keys_solve.py", "motion_kit.py", "motion_kits.py", "motion_drive.py", "motion_continue.py", "motion_fit.py", "motion_fit_repair.py", "motion_fit_solve.py", "motion_craft.py",
     "motion_readback.py", "motion_steps.py", "motion_surface.py", "motion_join.py",
-    "motion_solids.py", "motion_rules.py", "motion_rules.json", "motion_skin.py", "motion_clearance.py", "motion_selfclip.py", "motion_around.py", "motion_interaction.py", "motion_findings.py",
+    "motion_solids.py", "motion_rules.py", "motion_rules.json", "motion_skin.py", "motion_clearance.py", "motion_selfclip.py", "motion_around.py", "motion_interaction.py", "motion_fixes.py", "motion_findings.py", "motion_said.py",
     "motion_views.py", "motion_picture.py", "motion_picture_blender.py",
     "motion_hits.py", "motion_throw.py", "motion_flight.py", "motion_run.py", "motion_warm.py",
-    "motion_listing.py", "motion_short.py", "motion_origin.py", "motion_timeline.py", "motion_alive.py", "motion_chains.py", "motion_carry.py", "motion_face.py", "motion_mask.py", "motion_speech.py", "motion_listen.py", "motion_perform.py",
-    "motion_follow.py", "motion_follow_solve.py", "motion_film.py",
+    "motion_listing.py", "motion_short.py", "motion_contracts.py", "motion_origin.py", "motion_on_clip.py", "motion_timeline.py", "motion_alive.py", "motion_chains.py", "motion_carry.py", "motion_face.py", "motion_mask.py", "motion_speech.py", "motion_listen.py", "motion_perform.py",
+    "motion_follow.py", "motion_follow_solve.py", "motion_follow_room.py", "motion_film.py",
     "motion_cast.py", "motion_cast_solve.py", "motion_cast_body.py", "motion_cast_check.py", "motion_cast_files.py", "motion_cast_join.py",
     "motion_cast_kit.py", "motion_mirror.py", "motion_cast_picture.py", "motion_cast_picture_blender.py", "motion_cast_blend.py", "motion_react.py",
-    "motion_asset.py", "motion_asset_rig.py", "motion_asset_blender.py", "motion_asset_gltf.py",
+    "motion_asset.py", "motion_asset_rig.py", "motion_asset_mend.py", "motion_asset_told.py", "motion_credits.py", "motion_asset_blender.py", "motion_asset_gltf.py",
     "motion_asset_access.py", "motion_asset_ue.py", "motion_asset_unreal.py",
     "ASSET_PLAN.md", "ASSETS.md", "ASSET_UE.md", "ASSET_BLENDER.md",
     "motion_editor_foot_lock.py", "motion_editor_cycle.py", "compose.py", "compose_objects.py", "bake.py", "unreal_import.py",
@@ -40,12 +40,13 @@ RUNTIME = (
     "guide/examples/pull-up-from-bench.json", "guide/examples/ride-together.json",
     "guide/examples/sword-combo-three-hits.json", "guide/examples/backflip-off-box.json",
     "guide/examples/ball-behind-back-spear-throw.json",
+    "guide/examples/pick-up-cup.json", "guide/examples/pot-to-stove.json",
     *("guide/actions/" + group + ".json" for group in ("home", "carry", "terrain", "combat", "social")),
     *("guide/" + topic + ".json" for topic in (
         "common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",
         "impact-sense", "social-sense", "terrain-sense", "method", "performance", "pose-design", "keyframing",
         "timing", "music", "speech", "contact", "joints", "natural", "style", "character", "everyday", "props", "burst", "vehicle", "kits", "multi", "together",
-        "acceptance", "review", "video", "engine", "assets", "delivery")),
+        "acceptance", "review", "video", "video-people", "engine", "assets", "delivery")),
 )
 
 

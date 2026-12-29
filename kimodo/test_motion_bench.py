@@ -120,13 +120,21 @@ class RulerTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as said:
             bench.main(["compare", str(HERE/"benchmark/2.1.1.json"), str(HERE/"benchmark/2.2.0.json")])
         self.assertIn("Not compared, because their soles were not measured: 68 cases", said.getvalue())
+        self.assertIn("No sole slides farther", said.getvalue())            # The two examples of 2.4 were measured later, with soles.
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as said:
+            old = [Path(tmp)/f"{version}.json" for version in ("2.1.1", "2.2.0")]
+            for path in old:
+                stored = json.loads((HERE/"benchmark"/path.name).read_text("utf8"))
+                stored["cases"] = {key: row for key, row in stored["cases"].items() if "pick-up-cup" not in key and "pot-to-stove" not in key}
+                path.write_text(json.dumps(stored), "utf8")
+            bench.main(["compare", *map(str, old)])
         self.assertNotIn("No sole slides farther", said.getvalue())
 
 
 class SnapshotTests(unittest.TestCase):
     def test_every_example_and_every_cycle_is_a_case_and_a_score_says_how_it_was_made(self):
         full, quick = bench.cases(HERE, "full"), bench.cases(HERE, "quick")
-        self.assertEqual((len(full), len(quick)), (47, 26))
+        self.assertEqual((len(full), len(quick)), (49, 28))
         self.assertEqual({way for _, way in quick}, {"once"})
         self.assertEqual(sum(name.startswith("cycle/") for name, _ in full), len(bench.CARS)*len(bench.CYCLES))
         parts = [bench.cases(HERE, "full")[k::3] for k in range(3)]

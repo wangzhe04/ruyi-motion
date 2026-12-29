@@ -8,7 +8,8 @@ Run scripts with `-B` so that no `__pycache__` appears beside an engine.
 
 | File | Purpose | Command | Needs |
 |---|---|---|---|
-| `words.js` | workbench trigger words against `kimodo/registration.json` | `node dev/words.js <workbench checkout>` | Node, checkout of ruyi-workbench-oss |
+| `words.js` | which sentences bring the tools of the engine, with the workbench's own matching of `kimodo/registration.json` | `node dev/words.js <workbench checkout> [sentences.json] [--all]` | Node, checkout of ruyi-workbench-oss |
+| `open.js` | what a model sees when it opens each tool in the workbench, and whether anything is cut | `node dev/open.js <workbench checkout> [--json] [--list FILE]` | the same, and a Python (`PYTHON`) that can import `plugin.py` |
 | `old-workbenches/run.sh` | recorded answers of two engines read by older workbenches | `bash run.sh <engine>/kimodo <2.2.0>/kimodo <out> <exports...>` | Git Bash, Node, engine Python (`PYTHON`); see its README |
 | `old-workbenches/all.py` | the Python part of `run.sh` | `python all.py ENGINE ENGINE22 OUT` | engine Python |
 | `old-workbenches/record.py` | records an engine's answers | `python record.py ENGINE OUT.json FILMS\|- [ENGINE23]` | engine Python |
@@ -27,14 +28,18 @@ Run scripts with `-B` so that no `__pycache__` appears beside an engine.
 | `checks/film-bitwise/jobs.py` | whole film jobs written to the last bit | `python jobs.py <modules first> <kimodo> out.pt` | engine Python |
 | `checks/film-bitwise/same.py` | compares two such files | `python same.py a.pt b.pt` | numpy, torch |
 | `film-studies/given.py` | a camera given for every frame in the solver's five numbers | `python -I -B given.py <engine>` | engine Python |
+| `film-studies/habits.py` | how well the size of a second person is found if the reader has habits of its own | `python ../dev/film-studies/habits.py [seed]` in `kimodo` | engine Python; a minute, no fit |
+| `film-studies/habits_fit.py` | the same with real fits of both people: how far the distance is off, and what the report says about it | `python ../dev/film-studies/habits_fit.py <empty folder> [first pair] [one after the last]` in `kimodo` | engine Python; two to six minutes a pair |
 | `film-studies/handles.py` | small facts about the code | `python -I -B handles.py <engine>` | engine Python |
 | `film-studies/legs.py` | what the pose reader says about legs outside the picture | `python -I -B legs.py <engine> <picture folder>` | engine Python, its pose models |
 | `film-studies/lens_fix.py` | the half turn of `lens.json` and two ways out | `python -I -B lens_fix.py <engine>` | engine Python |
 | `film-studies/lens_turn.py` | how much of a camera's motion reaches `lens.json` | `python -I -B lens_turn.py <engine>` | engine Python |
 | `film-studies/pair.py` | two people of one film with one camera | `python -I -B pair.py <engine>` | engine Python |
 | `film-studies/pictures.py` | draws films of a room and runs steadying on them | `python -I -B pictures.py <engine>` | engine Python |
+| `film-studies/room.py` | two people of one film in one room, through the worker, the first one with a camera of its own | `python ../dev/film-studies/room.py <empty folder> [draft\|final] [tall\|small] [behind] [lens]` in `kimodo` | engine Python; five minutes, `final` twenty |
 | `film-studies/seam.py` | joining the parts of one long take | `python -I -B seam.py <engine>` | engine Python |
 | `film-studies/whose.py` | does a reading jump onto somebody else | `python -I -B whose.py <engine> [motion.npz...]` | engine Python |
+| `fixtures/sentences.json` | what people type, for `words.js` and `test_registration.py` | | |
 | `fixtures/findings-rows.json` | real lists of findings (see its `note`); kept byte for byte | | |
 | `fixtures/check_findings.py` | holds every row against the protocol limits | `python check_findings.py [FILE]` | Python |
 | `tables/*.json` | kept results of films and examples | see `tables/README.md` | |

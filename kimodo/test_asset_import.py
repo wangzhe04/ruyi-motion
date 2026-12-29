@@ -198,6 +198,12 @@ class AssetImport(unittest.TestCase):
         marked = folder/"marked.bvh"
         marked.write_bytes(b"\xef\xbb\xbf"+(folder/"fixture.bvh").read_bytes())
         self.assertEqual(read("marked.bvh", bvhUp="Z")["frames"], read("fixture.bvh", bvhUp="Z")["frames"])
+        # For a crooked rest pose every Action of the file is looked through, each as the clip that it is.
+        found = asset._blender(self.job, folder/"fixture.blend", dict(armature="Actor"), False, poses=True)
+        self.assertEqual({row["clip"] for row in found["posesAt"]}, {"Raise", "Lower"})
+        self.assertEqual({len(row) for row in found["poses"]}, {len(found["names"])})
+        k = found["posesAt"].index(dict(frame=2, clip="Raise"))
+        np.testing.assert_allclose(found["poses"][k], read("fixture.blend", action="Raise")["frames"][2], atol=1e-6)
 
     def test_a_damaged_grant_does_not_hide_the_others(self):
         access.grant("ue", "good", dict(asset="/Game/Walk", files=dict(asset=dict(sha256="a"*64))))

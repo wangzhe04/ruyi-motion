@@ -257,11 +257,12 @@ def pronate(lower, hand, axis, angle):
     return lower @ turn, turn.swapaxes(-1, -2) @ hand
 
 
-def solve_limb(output, data, sk, joint, delta):
+def solve_limb(output, data, sk, joint, delta, *, bend_plane=None):
     """Analytic human two-bone IK with preserved world effector orientation.
 
     All chains have distinct shoulders or hips. Use the original FK pose for each
     and only write the three local rotations of the affected limb at active frames.
+    A bend_plane callback can guide the pole before transport to the new axis.
     """
     from motion_quality import effector_index
     if sk.name not in ("smplx22", "somaskel30", "somaskel77"):
@@ -291,12 +292,15 @@ def solve_limb(output, data, sk, joint, delta):
     # Transport the bend plane with the limb. Fully extended knees/elbows need
     # a stable preferred direction in their parent's frame.
     old_bend = upper - old_axis*np.sum(upper*old_axis, axis=1, keepdims=True)
-    preferred = world[ids, parent, :, 2] * (1. if joint.endswith("foot") else -1.)
-    pole = preferred - old_axis*np.sum(old_axis*preferred, axis=1, keepdims=True)
-    old_bend = np.where(_norm(old_bend) > 1e-4, old_bend, pole)
-    bend = (_swing(old_axis, axis) @ _unit(old_bend, _orthogonal(old_axis))[..., None])[..., 0]
     x = (l1*l1 - l2*l2 + reach*reach)/(2*reach)
     height = np.sqrt(np.maximum(0., l1*l1-x*x))
+    if bend_plane is None:
+        preferred = world[ids, parent, :, 2] * (1. if joint.endswith("foot") else -1.)
+        pole = preferred - old_axis*np.sum(old_axis*preferred, axis=1, keepdims=True)
+        old_bend = np.where(_norm(old_bend) > 1e-4, old_bend, pole)
+    else:
+        old_bend = bend_plane(old_axis, old_bend, height, world[:, top], ids)
+    bend = (_swing(old_axis, axis) @ _unit(old_bend, _orthogonal(old_axis))[..., None])[..., 0]
     next_upper = axis*x + bend*height
     next_lower = axis*reach - next_upper
     new_a = _swing(upper, next_upper) @ world[ids, top]
@@ -316,12 +320,12 @@ def solve_limb(output, data, sk, joint, delta):
 
 def fit_targets(data, sk, targets):
     """Blend overlapping corrections smoothly and honor each exact requested key."""
-    from motion_quality import effector_index, target_evidence
+    from motion_quality import target_points, target_evidence
     before = target_evidence(data, sk, targets)
     output = data["local_rot_mats"].copy()
     frames = np.arange(len(output))
     for joint in dict.fromkeys(t["joint"] for t in targets):
-        points = data["posed_joints"][:, effector_index(sk, joint)]
+        points = target_points(data, sk, joint)
         ids = [i for i, t in enumerate(targets) if t["joint"] == joint]
         weights, offsets = [], []
         for i in ids:
@@ -342,14 +346,15 @@ def fit_targets(data, sk, targets):
     return output, before
 
 
-def _lock_feet(data, sk):
-    """Anchor ankles and toe-only stances without changing ankle world rotation."""
+def _lock_feet(data, sk, gently=None):
+    """Anchor ankles and toe-only stances without changing ankle world rotation. gently: metres that a foot is moved at most, with a soft limit, instead of up to 8 cm."""
     from motion_quality import contact_tracks, support_runs
     feet, labels = contact_tracks(data, sk)
     result = data["local_rot_mats"].copy()
     n = len(result)
     runs = adjusted = clamped = 0
     largest = 0.
+    limited_holds = []
     for side, start in (("left-foot", 0), ("right-foot", 2)):
         # A plantar roll may transfer support from heel to toe. Combine the two
         # independent anchors smoothly and never join across an airborne interval.
@@ -361,6 +366,13 @@ def _lock_feet(data, sk):
                 continue
             runs += 1
             track = feet[a:b, start+channel]
+            if gently is not None:
+                from motion_feet import WOBBLE
+                # A pivot can keep one landmark still while the other turns around it.
+                ahead = feet[a:b, start+1]-feet[a:b, start]
+                yaw = np.unwrap(np.arctan2(ahead[:, 0], ahead[:, 2]))
+                if np.degrees(np.ptp(yaw)) > WOBBLE or np.linalg.norm((track-track[0])[:, [0, 2]], axis=1).max() < .01:
+                    continue
             anchor = np.median(track[:, [0, 2]], axis=0)
             landing = np.zeros_like(track)
             landing[:, [0, 2]] = anchor - track[:, [0, 2]]
@@ -377,13 +389,19 @@ def _lock_feet(data, sk):
             peak[lo:hi] = np.maximum(peak[lo:hi], w)
         delta = changes * peak / np.maximum(weights, 1e-9)
         distance = _norm(delta)
-        delta *= np.minimum(1., .08 / np.maximum(distance, 1e-9))
+        delta *= np.minimum(1., .08 / np.maximum(distance, 1e-9)) if gently is None else gently*np.tanh(distance/gently)/np.maximum(distance, 1e-9)
         limited = solve_limb(result, data, sk, side, delta)
+        if gently is not None and np.any(distance > 1e-9):
+            from motion_asset_mend import safe_hold
+            fraction = safe_hold(result, data, sk, side, delta)
+            if fraction < 1.:
+                limited_holds.append(side)
+                delta *= fraction
         clamped += int((limited | (distance[:, 0] > .08)).sum())
         adjusted += int((distance[:, 0] > 1e-6).sum())
         largest = max(largest, float(_norm(delta).max()))
     return result, dict(supportRuns=runs, affectedFootFrames=adjusted, clampedFootFrames=clamped,
-                        maxCorrectionMetres=largest)
+                        maxCorrectionMetres=largest, **(dict(limited=limited_holds) if limited_holds else {}))
 
 
 def _root_spikes(p):
@@ -454,7 +472,7 @@ def _reject_change(stage, before, proposed):
     return None
 
 
-def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(), targets=(), scene=()):
+def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(), targets=(), scene=(), gently=None):
     """Try bounded changes one at a time and discard any that fail the guard.
 
     For a loop, the input is already closed in the travel frame. Match the
@@ -492,7 +510,8 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
                 row["reason"] = ("sparse_evidence" if report["contactEvidence"]["status"] == "sparse"
                                  else "missing_evidence")
                 continue
-            v, details = _lock_feet(dict(data, foot_contacts=fixed), sk)
+            support = dict(data, foot_contacts=fixed)
+            v, details = _lock_feet(support, sk) if gently is None else _lock_feet(support, sk, gently)
         row.update(details)
         if details["maxCorrectionMetres"] < 1e-5:
             row["reason"] = "no_correction"

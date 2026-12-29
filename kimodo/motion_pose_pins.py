@@ -2,11 +2,13 @@
 from copy import deepcopy
 from pathlib import PurePosixPath
 
+from motion_quality import ANALYSIS_MAX_FRAMES
+
 FPS = 30
 RIG = "somaskel77"
 TYPES = ("fullbody", "left-hand", "right-hand", "left-foot", "right-foot")
 ORDERS = ("source_then_target", "target_then_source")
-FRAME = {"type": "integer", "minimum": 0, "maximum": 3599}
+FRAME = {"type": "integer", "minimum": 0, "maximum": ANALYSIS_MAX_FRAMES-1}
 VELOCITY = "maxVelocityGapMetresPerSecond"
 ANGULAR = "maxAngularGapDegreesPerSecond"
 ROTATION = "maxRotationDegrees"
@@ -33,7 +35,7 @@ PIN_TARGETS = {
     "properties": {"source": {"type": "string", "minLength": 1},
                    "keys": {"type": "array", "minItems": 1, "maxItems": 16, "items": KEY}},
     "description": "Check 1–16 absolute frame pairs on 30 fps SOMA 77 masters. Full body compares all "
-                   "world-space joints and all local rotations. Hand and foot checks use wrist or ankle positions.",
+                   "world-space joints and all local rotations. Hand and foot checks use palm or ankle positions.",
 }
 
 
@@ -112,42 +114,53 @@ def _arrays(data):
     if (p.ndim != 2 or p.shape[1:] != (3,) or not len(p)
             or r.shape != (len(p), 77, 3, 3) or xyz.shape != (len(p), 77, 3)):
         return None
-    return p, r, xyz
+    return p, r, xyz, data.get("global_rot_mats")
 
 
-def _feature(arrays, frame, neighbour, joint):
+def _feature(arrays, frame, neighbour, group, sk):
     """Copy only the requested contact or body and one optional adjacent interval."""
     import numpy as np
+    from motion_quality import effector_index, uses_palm, PALM
     ids = [frame, frame+neighbour] if neighbour else [frame]
-    p, rotations, xyz = (a[ids].astype(float, copy=False) for a in arrays)
+    p, rotations, xyz = (a[ids].astype(float, copy=False) for a in arrays[:3])
     if (not all(np.isfinite(a).all() for a in (p, rotations, xyz))
             or np.abs(p).max() > 1e4 or np.abs(xyz).max() > 1e5 or np.abs(rotations).max() > 1.01
             or np.abs(rotations.swapaxes(-1, -2) @ rotations - np.eye(3)).max() > .002
             or np.linalg.det(rotations).min() < .998):
         return None
-    if joint is not None:
+    offset = None
+    if group != "fullbody":
+        joint = effector_index(sk, group)
         xyz = xyz[:, joint:joint+1]
+    if uses_palm(sk, group):
+        world = arrays[3]
+        if not isinstance(world, np.ndarray) or world.shape != arrays[1].shape or world.dtype.kind != "f":
+            return None
+        offset = world[ids, joint:joint+1] @ PALM[group.split("-")[0]]
+        if not np.isfinite(offset).all():
+            return None
     velocity = angular = None
     if neighbour:
         a, b = (1, 0) if neighbour < 0 else (0, 1)
-        velocity = (xyz[b]-xyz[a])*FPS
-        if joint is None:
+        # Difference rotation offsets separately so a constant hand orientation adds exactly zero speed.
+        velocity = ((xyz[b]-xyz[a])+(offset[b]-offset[a] if offset is not None else 0.))*FPS
+        if group == "fullbody":
             angular = _increments(rotations[a], rotations[b])*FPS
-    return xyz[0], rotations[0] if joint is None else None, velocity, angular
+    return xyz[0] if offset is None else xyz[0]+offset[0], rotations[0] if group == "fullbody" else None, velocity, angular
 
 
 def prepare(spec):
     """Load a verified relative NPZ and compute source FK once for at most 32 samples."""
     from compose import load_clip, skeleton
     from motion_hyperlink import sha256
-    from motion_quality import effector_index, estimated_source, pose_tracks
+    from motion_quality import estimated_source, pose_tracks
     from plugin import source
     validate(spec)
     path = spec["source"]
     if estimated_source(path):
         raise ValueError("Pin source must have observed SOMA 77 rotations")
     digest = sha256(source(path, {".npz"}))
-    r, p, meta = load_clip(dict(source=path, sourceFps=FPS), retain_rate=True)
+    r, p, meta = load_clip(dict(source=path, sourceFps=FPS), analysis=True)
     sk = skeleton(r.shape[1])
     rig = _signature(sk)
     if rig is None or meta["sourceFps"] != FPS:
@@ -167,13 +180,11 @@ def prepare(spec):
         raise ValueError("Invalid source FK for pose pins")
     features = []
     for key in keys:
-        group = key["type"]
-        joint = None if group == "fullbody" else effector_index(sk, group)
         # Neighbours are adjacent in the sorted unique subset as well.
-        feature = _feature(arrays, local[key["sourceFrame"]], _neighbour(key, True), joint)
+        feature = _feature(arrays, local[key["sourceFrame"]], _neighbour(key, True), key["type"], sk)
         if feature is None:
             raise ValueError("Invalid source pose for pin target")
-        features.append((key, joint, feature))
+        features.append((key, feature))
     summary = dict(sourceSha256=digest, frames=len(p), fps=FPS, skeleton=RIG, keys=deepcopy(keys))
     return (rig, tuple(features)), summary
 
@@ -217,7 +228,7 @@ def compare(prepared, data, sk, *, estimated, rate=FPS):
     if arrays is None:
         return [_missing("missing_evidence") for _ in features]
     rows = []
-    for key, joint, feature in features:
+    for key, feature in features:
         frame = key["targetFrame"]
         neighbour = _neighbour(key, False)
         if frame >= len(arrays[0]):
@@ -225,7 +236,7 @@ def compare(prepared, data, sk, *, estimated, rate=FPS):
         elif not 0 <= frame+neighbour < len(arrays[0]):
             rows.append(_missing("missing_neighbour"))
         else:
-            value = _feature(arrays, frame, neighbour, joint)
+            value = _feature(arrays, frame, neighbour, key["type"], sk)
             rows.append(_missing("missing_evidence") if value is None else _difference(key, feature, value))
     return rows
 

@@ -92,14 +92,6 @@ def offsets():
     return np.array([rest[j]-rest[p] if p >= 0 else rest[j] for j, p in enumerate(parents)])
 
 
-def stood(spec):
-    """How high the pelvis of a first pose is that does not say it."""
-    pose = spec.get("poses", [{}])[0].get("pose", {})
-    if "source" in pose:
-        return float(solver.read_poses(dict(poses=[dict(frame=0, pose=pose)]))[0][1][1])*spec.get("characterScale", 1.)
-    return solver.preset(pose.get("preset", "stand"))["height"]*spec.get("characterScale", 1.)
-
-
 def scale_of(spec):
     """A finished take of another size brings that size along."""
     if "characterScale" in spec or "source" not in spec:
@@ -140,7 +132,8 @@ class Stage:
         for name, spec in args["performers"].items():
             size = scale_of(spec)
             spec = dict(spec, characterScale=size) if size != 1. else spec
-            actor = self.actors[name] = Actor(name, cast.placed(spec, stood(spec) if "poses" in spec and "source" not in spec else 1., self.ground), self.ground)
+            height = solver.initial_height(spec) if "poses" in spec and "source" not in spec else 1.
+            actor = self.actors[name] = Actor(name, cast.placed(spec, height, self.ground), self.ground)
             if "source" in spec:
                 takes[name] = read_take(actor, spec)
         ends = [spec["poses"][-1]["frame"]+1 for spec in args["performers"].values() if "poses" in spec]
@@ -482,7 +475,16 @@ class Stage:
             elif self.round <= FREEZE or k not in self.ways:
                 way, speed = motion_react.way_of(self.frame(blow["by"])[1], f)
                 if way is None:
-                    way = body.skin(actor.tracks, blow["part"], actor.size)[0][f]-body.shoulder(self.actors[blow["by"].split(".")[0]].tracks, "right")[f]
+                    name, part = blow["by"].split(".")
+                    attacker = self.actors[name]
+                    side, _, limb = part.partition("-")
+                    if side in SIDES and limb in ("foot", "shin", "knee", "thigh"):
+                        start = attacker.tracks["posed_joints"][f, SIDES[side]["leg"][0]]*attacker.size
+                    elif side in SIDES:
+                        start = body.shoulder(attacker.tracks, side, attacker.size)[f]
+                    else:
+                        start = attacker.tracks["posed_joints"][f, body.names().index("Chest")]*attacker.size
+                    way = body.skin(actor.tracks, blow["part"], actor.size)[0][f]-start
                     way /= max(np.linalg.norm(way), 1e-9)
                 if blow.get("kind") == "pull":
                     way = self.fronts(blow["by"].split(".")[0])[f]*-1. if speed < .3 else way
@@ -561,7 +563,7 @@ class Stage:
         if "groundMetres" in self.args:
             found["groundMetres"] = self.ground
         if actor.base is not None:
-            found["base"] = {k: v for k, v in dict(source=asked["source"]).items()}
+            found["base"] = {k: asked[k] for k in ("source", "degrees") if k in asked}
         return found
 
     def landing(self, actor, poses):
@@ -605,6 +607,12 @@ class Stage:
         r, p = work.run()
         actor.pose(r, p)
         actor.detours, actor.sourced, actor.bent, actor.nodded = work.detours, sourced, work.bent, work.nodded
+        if work.degrees == "written" and any(blow["performer"] == actor.name for blow in self.blows):
+            # The poses returned for a reaction need the final angles of the performer.
+            from motion_on_clip import reading
+            still = solver.preset("stand")["joints"][4:7]
+            actor.bent = reading(r[:, 1] @ r[:, 2] @ r[:, 3])[:, [1, 2, 0]]
+            actor.nodded = reading(r[:, 4] @ r[:, 5] @ r[:, 6] @ (still[0] @ still[1] @ still[2]).T)
         actor.stepped, actor.notes, actor.holds, actor.angles = stepped, notes, work.contacts(), work.goal
         for row in work.args.get("objects", ()):
             for hold in row.get("held", ()):

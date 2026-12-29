@@ -242,9 +242,9 @@ class PhaseWorker(unittest.TestCase):
 
     def test_nested_route_grip_target_box_and_scene_retain_source_frame_coordinates(self):
         body = quality.pose_tracks(self.r, self.p, self.sk, 30.)
-        wrist = body["posed_joints"][33, quality.effector_index(self.sk, "left-hand")].tolist()
-        key = dict(joint="left-hand", frame=33, position=wrist, toleranceMetres=.001)
-        scene = [dict(joint="left-hand", mode="contact", startFrame=33, endFrame=34, position=wrist)]
+        palm = quality.target_points(body, self.sk, "left-hand")[33].tolist()
+        key = dict(joint="left-hand", frame=33, position=palm, toleranceMetres=.001)
+        scene = [dict(joint="left-hand", mode="contact", startFrame=33, endFrame=34, position=palm)]
         point = dict(frame=38, x=.1, z=float(self.p[38, 2]))
         grip = dict(startFrame=35, endFrame=36, distanceMetres=0., toleranceMetres=0.)
         box = dict(anchor="both-hands", sizeMetres=[.1]*3, startFrame=31, endFrame=32,
@@ -252,7 +252,7 @@ class PhaseWorker(unittest.TestCase):
         criteria = dict(grip=grip, trajectoryXZ=dict(points=[point], mode="keys", toleranceMetres=0.), carriedBox=box)
         plan = [window(0, 30, criteria=dict(framesMax=30)),
                 window(30, 61, targets=[key], scene=scene, criteria=criteria,
-                       space=[dict(joint="left-hand", mode="reach", position=wrist, startFrame=33, endFrame=34)])]
+                       space=[dict(joint="left-hand", mode="reach", position=palm, startFrame=33, endFrame=34)])]
         original = deepcopy(plan)
         result = self.work([self.walk], plan)
         self.assertEqual(plan, original)
@@ -270,8 +270,8 @@ class PhaseWorker(unittest.TestCase):
 
     def test_global_constraints_cover_transitions_and_per_phase_limits_are_local(self):
         p = self.p.copy()
-        p[:30, 2] = -1.
-        p[30:, 2] = 1.
+        p[:30, 2] = -.1
+        p[30:, 2] = .1
         snap = self.publish("snap", self.r, p)
         wall = dict(joint="pelvis", mode="avoid", boxMin=[-10., -10., -.01], boxMax=[10., 10., .01])
         stage = dict(limits=dict(maxRootStepMetres=.1), scene=[wall])
@@ -282,6 +282,13 @@ class PhaseWorker(unittest.TestCase):
         self.assertEqual(whole["status"], "failed")
         self.assertEqual(whole["candidates"][0]["issues"][0]["frames"], [29, 31])
         self.assertEqual(whole["candidates"][0]["checks"]["phases"], "passed")
+        # A two-metre jump between otherwise clean phases fails the whole source.
+        p[:, 2] *= 10
+        jump = self.work([self.publish("jump", self.r, p)], plan)
+        self.assertEqual((jump["status"], jump["recommendedIndex"]), ("failed", None))
+        row, = jump["candidates"]
+        self.assertEqual(row["checks"]["phases"], "passed")
+        self.assertEqual((row["issues"][0]["metric"], row["issues"][0]["frames"]), ("rootLeapMetres", [29, 31]))
 
     def test_recommendation_id_and_phase_identity_are_checked_before_publishing(self):
         plan = [window(0, 29, intent="idle"), window(29, 61, criteria=dict(stepsMin=0))]

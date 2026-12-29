@@ -1,18 +1,19 @@
 """The same tools as a short list, for programs that carry the whole list through a conversation.
 
 plugin.py lists every field with its contract. This shows names, types and one line for each field, and one more tool returns the whole contract
-of a tool or of single fields when it is needed. Requests are the same and are held to the full contracts. It is an option: `plugin.py serve --short`.
-The Ruyi workbench loads contracts on demand by itself and always gets the full list. Standard library only."""
+of a tool or of single fields when needed. Requests are held to the full contracts. Use `plugin.py serve --full` for the detailed list.
+The Ruyi workbench loads contracts on demand by itself and gets a list of its own, see motion_contracts. Standard library only."""
 import json
 import re
 
 ASK = "motion_contract"
-# Hosts that know the engine by themselves. They show a model one tool at a time and read the full contracts for that. The second name is that of the 3.0 previews.
+# These hosts open one tool at a time and truncate long schemas.
 KNOWS = "ruyi", "win-claude-workbench"
 # Hosts write these into a submission, and tell by them that this is a Motion 2 engine. A model rarely needs them, so they are listed without a word.
 BY_HOSTS = "priority", "idempotencyKey", "expectedSources"
 LINE = 320                                     # characters of prose for one field
-ENTIRE = "poses",                              # says which way the character faces: without it left and right change places unnoticed
+# Keep directions, frame conventions and defaults that can change a valid request.
+ENTIRE = "poses", "draft", "characterScale", "craft", "space", "alignHeading", "feet", "promptBatch"
 INSIDE = 1500                                  # characters for the names inside one field
 WHOLE = 36000                                  # a longer answer of motion_contract is an overview first. poses, objects and kits of motion_keyframe fit into one.
 EACH = "items", "additionalProperties"         # the contract of every row of a list, or of every name of a map
@@ -24,7 +25,7 @@ FACTS = {
               "turns left, pitchDegrees + looks down, rollDegrees + tilts left. A hand position is the centre of the palm, a foot position the sole under the ankle: on the floor its "
               "y is groundMetres. space is world unless given; pelvis and chest measure [left, up, forward] from that joint, an object name from its origin, turning with it. "
               "swivelDegrees + turns an elbow or knee outwards, wristDegrees + bends the hand towards its palm, wristSideDegrees + towards the thumb, foot pitchDegrees + raises "
-              "the heel, foot yawDegrees is a direction of the world, 0 is +Z. fingers: 0 straight, 1 closed. A hand with nothing to do gets relax: true, not a target. support names what carries weight, e.g. left-foot@ground, [] in "
+              "the heel, 0 flat, omit for auto lift. Foot yawDegrees is world yaw, 0 is +Z. fingers: 0 straight, 1 closed. A hand with nothing to do gets relax: true, not a target. support names what carries weight, e.g. left-foot@ground, [] in "
               "the air. move stands on the pose where the way starts; with walk, turn or run the engine places the steps, so write the pelvis at both ends and no feet. With kits a "
               "position may be a sum of places, [\"sill+0.3\", \"ground\", \"seat-0.1\"]: then all three numbers are in the axes of the kit, x away from the used side, y up, z to "
               "its front, as for offset. anchor names one place instead of position; a hand gets palm and fingers with it. hit marks the pose in which a blow lands.",
@@ -86,36 +87,38 @@ def forms(schema):
     return "anyOf" in schema and "type" not in schema and "properties" not in schema
 
 
-def written(schema, depth=9):
+def written(schema, depth=9, separator=", "):
     """A contract the way one would jot it down: {position:[x,y,z], space:scene|pelvis, hover:num}. A star marks what must be there."""
     if "const" in schema:
         return json.dumps(schema["const"], ensure_ascii=False)
     if "enum" in schema:
         return "|".join(map(str, schema["enum"]))
     if forms(schema):
-        return " or ".join(dict.fromkeys(written(row, depth) for row in schema["anyOf"]))
+        return " or ".join(dict.fromkeys(written(row, depth, separator) for row in schema["anyOf"]))
     kind = schema.get("type")
+    if isinstance(kind, list):
+        return " or ".join(written(dict(schema, type=t), depth, separator) if t == "object" else "[x,y,z]" for t in kind)
     if kind == "object" or "properties" in schema:
         props = schema.get("properties")
         if not props:
             same = re.match(r"Fields as in ([\w.]+?)\.?(?: |$)", schema.get("description", ""))
             each = schema.get("additionalProperties")
-            return "as "+same[1] if same else "{any name:"+written(each, depth-1)+"}" if depth and isinstance(each, dict) else "{}"
+            return "as "+same[1] if same else "{any name:"+written(each, depth-1, separator)+"}" if depth and isinstance(each, dict) else "{}"
         if not depth:
             return "{...}"
         need = schema.get("required", ())
-        return "{"+", ".join(k+("*" if k in need else "")+":"+written(v, depth-1) for k, v in props.items())+"}"
+        return "{"+separator.join(k+("*" if k in need else "")+":"+written(v, depth-1, separator) for k, v in props.items())+"}"
     if kind == "array":
         item = schema.get("items")
         if isinstance(item, dict) and schema.get("minItems") == schema.get("maxItems") == 3 and "properties" not in item:
             return "[x,y,z]"
-        return "["+(written(item, depth) if isinstance(item, dict) else "")+"]"
+        return "["+(written(item, depth, separator) if isinstance(item, dict) else "")+"]"
     return {"string": "text", "number": "num", "integer": "int", "boolean": "bool"}.get(kind, "any")
 
 
 def noted(schema):
     """As much of the names inside as fits, the outer levels first."""
-    return next((text for text in (written(schema, depth) for depth in range(9, 0, -1)) if len(text) <= INSIDE), "")
+    return next((text for text in (written(schema, depth, separator=",") for depth in range(9, 0, -1)) if len(text) <= INSIDE), "")
 
 
 def loose(schema):
@@ -129,8 +132,8 @@ def loose(schema):
                 rows.append(row)
         return dict(anyOf=rows) if len(rows) > 1 else rows[0]
     kind = schema.get("type") or ("object" if "properties" in schema else None)
-    if kind == "array":
-        return dict(type="array", items=loose(schema["items"]) if isinstance(schema.get("items"), dict) else dict(type="object"))
+    if kind == "array" or isinstance(kind, list) and "array" in kind:
+        return dict(type=kind, items=loose(schema["items"]) if isinstance(schema.get("items"), dict) else dict(type="object"))
     return {k: v for k, v in dict(type=kind, minimum=schema.get("minimum"), maximum=schema.get("maximum")).items() if v is not None}
 
 
@@ -202,30 +205,42 @@ class Short:
     contracts that a tool is held to although the list shows less, by its name."""
 
     def __init__(self, tools, listed, whole=()):
-        self.tools, self.listed, self.whole = tools, listed, dict(whole)
+        self.tools, self.listed, self.whole = {ASK: CONTRACT, **tools}, {ASK: CONTRACT, **listed}, dict(whole)
         self.shown = {ASK: CONTRACT, **{name: self.tool(name, row) for name, row in listed.items()}}
 
-    def tool(self, name, row, limit=LINE):
+    def tool(self, name, row, limit=200):
         schema, props = row["inputSchema"], {}
-        keys = self.listed.get("motion_keyframe", {}).get("inputSchema", {}).get("properties", {})
         for key, value in schema["properties"].items():
             if key in BY_HOSTS and key not in schema.get("required", ()):
                 props[key] = skeleton(value, 0)
+            elif name == "motion_plan" and value.keys() == {"description"}:
+                props[key] = dict(description="As in motion_keyframe.")
             else:
                 props[key] = field(value, 10**6 if key in ENTIRE else limit, FACTS.get(name, {}).get(key, ""))
-                if not {"type", "enum", "anyOf"} & props[key].keys():
-                    # motion_plan takes the fields of motion_keyframe and says so. Their types save a request that cannot work.
-                    props[key] = {**loose(keys.get(key, {})), **props[key]}
-        more = [f"Fields in full: {ASK}."] if any(map(nested, schema["properties"].values())) else []
+        return dict(row, inputSchema=dict(type="object", properties=props, required=list(schema.get("required", ()))), description=" ".join([row["description"].rstrip(), *self.more(name)]))
+
+    def more(self, name):
         if between(self.tools[name]["inputSchema"]):
-            more = [f"Some fields go only with others: {ASK} has the rules and all fields in full."]
-        return dict(row, inputSchema=dict(type="object", properties=props, required=list(schema.get("required", ()))), description=" ".join([row["description"].rstrip(), *more]))
+            return [f"Field rules in {ASK}. 参数搭配见 {ASK}。"]
+        return [f"Fields in full: {ASK}."] if any(map(nested, self.listed[name]["inputSchema"]["properties"].values())) else []
+
+    def see(self, name, *fields):
+        """Where to read on, for the end of a refusal."""
+        return f"See {ASK} {json.dumps(dict(tool=name, **(dict(fields=list(fields)) if fields else {})))}."
 
     def rules(self, name):
         schema = self.tools[name]["inputSchema"]
         return dict(schema, properties={**schema["properties"], **self.whole[name]}) if name in self.whole else schema
 
-    def contract(self, args):
+    def guide(self, args):
+        """Include any tool description omitted from the list in motion_guide."""
+        out = self.contract(args, mark_shorter=True)
+        name = out["tool"]
+        if not args.get("fields") and self.shown[name]["description"] != self.tools[name]["description"]:
+            out = dict(dict(tool=name, description=self.tools[name]["description"]), **out)
+        return out
+
+    def contract(self, args, *, mark_shorter=False):
         """motion_contract: a tool, or parts of it."""
         if isinstance(args, dict) and isinstance(args.get("fields"), str):
             args = dict(args, fields=[args["fields"]])
@@ -259,6 +274,8 @@ class Short:
                 continue
             if less != got[path]:
                 got[path], out["note"] = less, SHORTENED
+                if mark_shorter:
+                    out.setdefault("shorter", []).append(path)
         for path, schema in got.items():
             if size(schema) > left:
                 schema = dict(overview=overview(schema))
@@ -279,7 +296,7 @@ class Short:
             word = re.match(r"[A-Za-z]\w*", text)
             if type(exc) is not ValueError or name not in self.tools or not word or word[0] not in self.rules(name).get("properties", {}):
                 return None
-            return text[:700].rstrip(". ")+f". See {ASK} {json.dumps(dict(tool=name, fields=[word[0]]))}."
+            return text[:700].rstrip(". ")+". "+self.see(name, word[0])
         if exc is broken:
             where = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in exc.absolute_path).lstrip(".") or "request"
             text = f"{where}: {exc.message[:300]}"
@@ -290,7 +307,7 @@ class Short:
                 text += f". The rule: {rule if len(rule) <= 500 else rule[:500]+' (cut)'}"
         if name == "motion_fit" and text.startswith("request."):
             name = "motion_keyframe"                   # motion_fit only says that it is a whole request of that tool.
-        return text[:700].rstrip(". ")+f". See {ASK} {json.dumps(dict(tool=name, **self.path(name, broken)))}."
+        return text[:700].rstrip(". ")+". "+self.see(name, *self.path(name, broken))
 
     def path(self, name, error):
         """The field that a refusal is about, as motion_contract takes it."""
@@ -305,4 +322,4 @@ class Short:
                 continue
             schema = got
             known.append(part)
-        return dict(fields=[".".join(known)]) if known else {}
+        return [".".join(known)] if known else []

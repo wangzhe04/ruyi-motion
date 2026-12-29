@@ -955,9 +955,11 @@ def film(folder, stage, options, count):
     """review.mp4 and sheet.png of the skin and everything around it, from two sides. Returns the source frame of every picture."""
     import cv2
     import imageio_ffmpeg
-    fps, rate, start = options["fps"], options["sourceFps"], options["start"]
-    times = (start+np.arange(round(fps*options["seconds"]))/fps)*rate
-    times = times[times < count]
+    from plugin import check_sheet_frames, review_times
+    fps, rate = options["fps"], options["sourceFps"]
+    times = review_times(options, count)
+    picked = check_sheet_frames(options, count, times=times)
+    times = np.asarray(times, float)
     if len(times) < 2:
         raise ValueError("Review starts past the end of the source")
     shown = resampled(stage, times)
@@ -971,9 +973,8 @@ def film(folder, stage, options, count):
     wrong, legend = judged(stage, times)
     drawn = draw(shown, cells, folder, [SIDE]*len(cells), wrong, calm=views)
     left, right = drawn[:len(frames)], drawn[len(frames):]
-    wanted = options.get("frames")
-    picked = (np.unique(np.linspace(0, len(frames)-1, min(SHEET_CELLS, len(frames))).round().astype(int)) if wanted is None else
-              np.unique([int(np.abs(np.array(times)-n).argmin()) for n in wanted]))
+    if picked is None:
+        picked = np.unique(np.linspace(0, len(frames)-1, min(SHEET_CELLS, len(frames))).round().astype(int))
     writer = imageio_ffmpeg.write_frames(str(Path(folder) / "review.mp4"), (SIDE*2, SIDE), fps=fps, codec="libx264", quality=8)
     writer.send(None)
     try:

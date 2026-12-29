@@ -5,7 +5,7 @@ JOINTS = ("body", *PARTS, "pelvis", *EFFECTORS)
 XYZ = dict(type="array", minItems=3, maxItems=3, items=dict(type="number", minimum=-10000, maximum=10000))
 SPACE = dict(type="array", minItems=1, maxItems=24,
              description="Static Y-up world, metres. Avoid AABBs or stay inside them with explicit capsule "
-                         "radii. Reach checks wrist/ankle range with fixed bone lengths and straight shoulder/hip "
+                         "radii. Reach checks palm/ankle range with fixed bone lengths and straight shoulder/hip "
                          "travel between samples. Use scene.contact for actual contact. Windows are [startFrame,endFrame).",
              items=dict(type="object", additionalProperties=False, required=["joint", "mode"],
                         properties=dict(joint=dict(type="string", enum=list(JOINTS)),
@@ -39,7 +39,7 @@ def validate(space):
             raise ValueError("Invalid space window or tolerance")
         if row["mode"] == "reach":
             if row["joint"] not in EFFECTORS or "radiusMetres" in row:
-                raise ValueError("Reach needs a wrist or ankle without a capsule radius")
+                raise ValueError("Reach needs a hand or ankle without a capsule radius")
         else:
             radius = row.get("radiusMetres")
             if "position" in row or type(radius) not in (float, int) or not 0 < radius <= .5:
@@ -367,8 +367,9 @@ def _reach_sweep(row, a, b, minimum, maximum, valid, failed):
     return value, int(i[j]), float(at[j]), float(inner[j]), float(outer[j])
 
 
-def _measure_row(row, sk, xyz, low, high, offset, *, edges=None):
+def _measure_row(row, sk, xyz, low, high, offset, *, edges=None, palms=None):
     import numpy as np
+    from motion_quality import uses_palm, PALM
     start, end = row["startFrame"], row["endFrame"]
     reach, avoid = row["mode"] == "reach", row["mode"] == "avoid"
     row.update(status="inconclusive", measuredFrames=0, missingFrames=end-start, violatedFrames=None,
@@ -389,6 +390,16 @@ def _measure_row(row, sk, xyz, low, high, offset, *, edges=None):
     indices = np.asarray(edges)
     local = xyz[low-offset:high-offset]
     a, b = local[:, indices[:, 0]], local[:, indices[:, 1]]
+    if uses_palm(sk, row["joint"]):
+        if reach:
+            # Reach is geometric. The hand adds one fixed length, whatever its current orientation.
+            a = np.concatenate((a, b[:, -1:]), axis=1)
+            b = np.concatenate((b, b[:, -1:]+PALM[row["joint"].split("-")[0]]), axis=1)
+        elif palms is None:
+            row["reason"] = "missing_evidence"
+            return
+        else:
+            a = b = palms[low-offset:high-offset, None].copy()
     valid = (np.isfinite(a) & np.isfinite(b)).all(axis=(1, 2))
     if reach:
         valid &= (np.linalg.norm(a-b, axis=2) > _EPS).all(axis=1)
@@ -453,6 +464,15 @@ def _measure_row(row, sk, xyz, low, high, offset, *, edges=None):
         row["status"] = "passed"
 
 
+def _palms(data, sk, row):
+    from motion_quality import uses_palm, target_points
+    if row["mode"] != "reach" and uses_palm(sk, row["joint"]):
+        try:
+            return target_points(data, sk, row["joint"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+
+
 def measure(data, sk, space, *, offset=0):
     """Measure FK joint positions in source-frame coordinates without modifying inputs."""
     import numpy as np
@@ -475,7 +495,7 @@ def measure(data, sk, space, *, offset=0):
             metric = "spaceReachErrorMetres" if raw["mode"] == "reach" else "spacePenetrationMetres"
             raise TargetWindowError("Space window outside selected clip", metric=metric)
         row = dict(raw, index=i, startFrame=start, endFrame=end, toleranceMetres=raw.get("toleranceMetres", 0.))
-        _measure_row(row, sk, xyz, max(offset, start), min(offset+count, end), offset)
+        _measure_row(row, sk, xyz, max(offset, start), min(offset+count, end), offset, palms=_palms(data, sk, row))
         rows.append(row)
     failed = sum(row["status"] == "failed" for row in rows)
     unknown = sum(row["status"] == "inconclusive" for row in rows)
@@ -508,6 +528,7 @@ def guard(before, candidate, sk, space):
     report. Never let their peak depth conceal a smaller new violation.
     """
     import numpy as np
+    from motion_quality import uses_palm
     validate(space)
     old, new = before["posed_joints"], candidate["posed_joints"]
     if new.shape != old.shape or not np.isfinite(new).all():
@@ -526,9 +547,17 @@ def guard(before, candidate, sk, space):
         # Reach depends on the complete chain. Each individual capsule must
         # independently clear a room or an obstacle.
         groups = [edges] if reach else [[pair] for pair in edges]
+        palms = _palms(candidate, sk, raw)
+        if not reach and uses_palm(sk, raw["joint"]) and (palms is None or not np.isfinite(palms[start:end]).all()):
+            return "space_inconclusive"
         for group in groups:
             indices = list({i for edge in group for i in edge})
             changed = moved[start:end, indices].any(axis=1)
+            if palms is not None:
+                previous = _palms(before, sk, raw)
+                if previous is None:
+                    return "space_inconclusive"
+                changed |= (np.abs(palms[start:end]-previous[start:end]) > _EPS).any(axis=1)
             if not changed.any():
                 continue
             boundaries = np.flatnonzero(np.diff(np.r_[False, changed, False])) + start
@@ -537,7 +566,7 @@ def guard(before, candidate, sk, space):
                 lo = max(start, int(left)-extra)
                 hi = min(end, int(right)+extra)
                 row = dict(raw, startFrame=lo, endFrame=hi, toleranceMetres=raw.get("toleranceMetres", 0.))
-                _measure_row(row, sk, new, lo, hi, 0, edges=group)
+                _measure_row(row, sk, new, lo, hi, 0, edges=group, palms=palms)
                 if row["status"] != "passed":
                     return "space_conflict" if row["status"] == "failed" else "space_inconclusive"
     return None
