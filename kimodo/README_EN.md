@@ -1,4 +1,4 @@
-# Ruyi Motion Engine 2.3.2
+# Ruyi Motion Engine 2.4.0
 
 [中文](README.md) · **English**
 

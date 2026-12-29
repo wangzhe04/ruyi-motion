@@ -37,7 +37,7 @@ MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
 WITHOUT = ("This is the installation without models: motion_keyframe, motion_fit, motion_scene, reviews and deliveries work. "
            "For motion from a sentence, its scores and for reading films run Install.cmd of the public package.")
 DEFAULT = "Kimodo-SOMA-RP-v1.2"
-VERSION = "2.3.2"
+VERSION = "2.4.0"
 TOOLS = {}
 
 
