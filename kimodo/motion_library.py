@@ -64,7 +64,7 @@ def _index(file, size, modified):
             key, frames = row["id"], row["frames"]
             if (len(key) > 64 or not ID.fullmatch(key) or key in clips or type(frames) is not int or not 1 <= frames <= 3600
                     or not isinstance(row["name"], str) or not 1 <= len(row["name"]) <= 256
-                    or not isinstance(row.get("words", ""), str) or len(row.get("words", "")) > 512
+                    or any(not isinstance(row.get(name, ""), str) or len(row.get(name, "")) > 512 for name in ("words", "nameEn"))
                     or not isinstance(row.get("group", ""), str) or not isinstance(row.get("facts", {}), dict)):
                 raise ValueError("Invalid clip")
             clips[key] = dict(row, credit=sources[row["source"]])
@@ -270,6 +270,10 @@ def _guide():
     return rows, _Search({key: labels for key, (_, labels) in rows.items()})
 
 
+def _names(row):
+    return " ".join([row["name"], row.get("nameEn", "")]).rstrip()
+
+
 @lru_cache(1)
 def _families(file, size, modified):
     """The clips of one action, the best first, and the search over all actions."""
@@ -279,7 +283,7 @@ def _families(file, size, modified):
         rows.setdefault(row.get("family", ident), []).append(ident)
     for key, idents in rows.items():
         own = said.get(key, {})
-        names = dict.fromkeys(clips[ident]["name"] for ident in idents)
+        names = dict.fromkeys(_names(clips[ident]) for ident in idents)
         words = dict.fromkeys(clips[ident].get("words", "") for ident in idents)
         texts[key] = [own.get("name") or next(iter(names)), *names, *words, *own.get("say", ())]
     return rows, said, _Search(texts)
@@ -315,14 +319,16 @@ def find(want, count=3):
     result = []
     for sentence in want:
         text, english = sentence.strip(), not _HAN.search(sentence)
+        asked = _terms(text).keys()
         lines = []
         for share, key in (search(text) if search else ())[:count]:
             if share < NOTHING:
                 break
-            row, own = clips[rows[key][0]], said.get(key, {})
-            # A clip that was named by itself keeps its name.
-            name = own.get("nameEn") if english and row["name"] == own.get("name") else row["name"]
-            lines.append(_line(row, name or row["name"], rows[key][1:5], english, share < SURE))
+            # The clip whose own name says most of the request, or else the best one.
+            idents = sorted(rows[key], key=lambda ident: -len(asked & _terms(_names(clips[ident])).keys()))
+            row, own = clips[idents[0]], said.get(key, {})
+            name = row.get("nameEn") or (own.get("nameEn") if row["name"] == own.get("name") else "") if english else ""
+            lines.append(_line(row, name or row["name"], idents[1:5], english, share < SURE))
         suggestions = []
         for share, key in (ask(text) if ask else ())[:2]:
             if share < NOTHING:
