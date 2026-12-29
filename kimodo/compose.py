@@ -820,10 +820,12 @@ def slid(values, sk, seams, ground, repair):
     if any(foot.startswith(row["foot"]) and row["startFrame"] < b and row["endFrame"] >= a for row in told):
         return []       # The note on the join has it.
     step = next((row for row in (repair or {}).get("stages", ()) if row["stage"] == "foot_step"), None)
+    own = not any(a < seam["startFrame"]+seam["frames"] and b > seam["startFrame"] for seam in seams)
+    cut = "It is in the clip itself, so another blendFrames does not change it: cut these frames or take another clip." if own else "Look at these frames."
     note = f"The {foot.replace('-', ' ')} slides {100*found['footSlideMetres']:.0f} cm over the floor while it is down, frames {a} to {b-1}. "
     way = ("lockFeet=true turns a slide into a step while the other foot stands. Leave it as it is for skating." if step is None else
-           "lockFeet left it, because the other foot does not stand there. Look at these frames." if any(row[0] == foot for row in step.get("carries", ())) else
-           "lockFeet could not turn it into a step. Look at these frames.")
+           f"lockFeet left it, because the other foot does not stand there. {cut}" if any(row[0] == foot for row in step.get("carries", ())) else
+           f"lockFeet could not turn it into a step. {cut}")
     return [note+way]
 
 

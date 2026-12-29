@@ -363,7 +363,7 @@ class SpeedTests(unittest.TestCase):
         p[:, 1] += .35
         np.savez(self.root/"inbox/hop.npz", local_rot_mats=r, root_positions=p)
         note, = self.run_job([dict(source="inbox/hop.npz")], unreal=False, groundMetres=.29, lockFeet=True)["warnings"]
-        self.assertIn("lockFeet left it, because the other foot does not stand there", note)
+        self.assertIn("lockFeet left it, because the other foot does not stand there. It is in the clip itself, so another blendFrames", note)
 
     def test_planted_foot_stays_planted(self):
         r, p, foot = planted_foot()

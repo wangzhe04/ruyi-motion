@@ -460,8 +460,8 @@ def find(want, count=3):
         item = dict(want=_short(sentence, 64), clips=lines, guide=suggestions)
         while lines and len(json.dumps(item, ensure_ascii=False)) > 950:
             lines.pop()
-        if not lines and not suggestions:
-            item["message"] = ("No match."+(' motion_find {"all":"en"} lists every recorded action.' if clips else "") if english
-                               else "没有找到相符的动作。"+('用 motion_find {"all":"zh"} 看全部真人动作。' if clips else ""))
+        if not lines and (clips or not suggestions):
+            item["message"] = (('No recording matches. motion_find {"all":"en"} lists every recorded action.' if clips else "No match.") if english
+                               else ('没有找到相符的真人动作。用 motion_find {"all":"zh"} 看全部。' if clips else "没有找到相符的动作。"))
         result.append(item)
     return dict(readOnly=True, results=result, **({"sources": list(credits)} if credits else {}))

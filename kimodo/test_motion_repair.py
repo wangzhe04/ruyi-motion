@@ -73,6 +73,19 @@ class RepairTests(unittest.TestCase):
         np.testing.assert_array_equal(old["local_rot_mats"][41:], new["local_rot_mats"][41:])
         self.assertFalse(np.array_equal(old["local_rot_mats"][18], new["local_rot_mats"][18]))
 
+    def test_a_still_foot_stands_although_another_clip_has_a_lower_floor(self):
+        from test_motion_join import stand, SK
+        places, lifts = np.zeros((81, 2, 2)), np.zeros((81, 2))
+        places[:, :, 0] = [.1, -.1]
+        places[:, 0, 1] = .1*np.clip((np.arange(81)-12)/12, 0, 1)
+        lifts[:41, 1] = .045        # The right foot of the first clip never came lower.
+        places[41:50, 1, 1] = np.linspace(0, .2, 9)
+        places[50:, 1, 1] = .2
+        r, p = stand(places, lifts, root=[0, 0])
+        p[:, 1] += .35
+        _, _, report, _ = motion_edit.repair_motion(r, p, SK, ground=.29, automatic=False, lock_feet=True)
+        self.assertIn(["left-foot", 12, 24], [row[:3] for row in report["stages"][-1]["runs"]], report["stages"][-1])
+
     def test_step_leaves_weight_bearing_and_targeted_feet_alone(self):
         for field, args in (("carries", dict(airborne=True)),
                             ("protected", dict(targets=[dict(joint="left-foot", frame=26, falloffFrames=3)]))):
@@ -97,7 +110,7 @@ class RepairTests(unittest.TestCase):
     def test_a_step_that_cannot_be_done_is_rejected_with_its_reason(self):
         with patch.object(motion_edit, "_reject_step", return_value="knee_pop"):
             _, old, new, stages = self.skim()
-        self.assertEqual((stages[-1]["status"], stages[-1]["reason"]), ("rejected", "knee_pop"))
+        self.assertEqual((stages[-1]["status"], stages[-1]["reason"]), ("rejected", "no_measured_improvement"))
         self.assertEqual(stages[-1]["left"][0][-1], "knee_pop")
         np.testing.assert_array_equal(old["local_rot_mats"], new["local_rot_mats"])
 

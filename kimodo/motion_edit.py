@@ -444,7 +444,9 @@ def _step_feet(data, sk, ground, targets, blend):
         rest = rests[1-side]
         # Toe offsets differ between feet. Bound an unobserved stance by the clip floor.
         level = rest[1] if rest is not None else min(other[:, 1, 1].min(), join.lowest(feet)+.07)
-        stands = (join._speed(other).min(axis=1) < .35) & (other[:, 1, 1] < level+.03)
+        # Joined clips have floors of their own, so a foot that does not move at all may be a little higher.
+        pace = join._speed(other).min(axis=1)
+        stands = (pace < .35) & (other[:, 1, 1] < level+np.where(pace < .05, .06, .03))
         if ground is not None:
             stands &= other[:, :, 1].min(axis=1) < ground+.10  # Heel support with raised toes.
         # Two slow simultaneous slides can both pass the speed test. Never lift both.
@@ -680,7 +682,7 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
         if details["maxCorrectionMetres"] < 1e-5:
             if details.get("left"):
                 row["status"] = "rejected"
-            row["reason"] = details["left"][0][-1] if details.get("left") else "no_correction"
+            row["reason"] = "no_measured_improvement" if details.get("left") else "no_correction"
             continue
         if blend and stage not in ("seam_root", "foot_step"):
             v, q = close_cycle(v, q, "travel", blend)
