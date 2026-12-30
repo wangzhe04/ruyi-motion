@@ -32,7 +32,8 @@ LISTS = {"join": (3, 0, []), "join and repair": (1, 0, []), "judge an edit": (17
 # Fields inside of what the readers take, in functions that also make results. A new name belongs into READ or PLAIN of motion_findings, or here if no list would miss it.
 INNER = set("""actions args authored candidate clearance contacts edits eventFrames expectedSources failedContacts failedTargets feet findings foot foot_contacts generatedFrames generationConfig generationFingerprint heldTilt
     instead kind local_rot_mats localPeaks marker maxContactDriftMetres maxTargetErrorMetres missedTargets more moreWarnings newFrames num_samples origin outOfReach outputSha256 overlaps part partners people performer positions
-    pelvis preservedFrames quaternionOrder quaternions reach reason root_positions sample severity share sourceJob standardTPose text to tried unit up verificationJobs withPartners worst""".split())
+    pelvis preservedFrames propSupport quaternionOrder quaternions reach reason root_positions sample severity share sourceJob standardTPose surfaceChecks surfaceFit handPath loadClearance task text to tried unit up verificationJobs wayRequests withPartners worst
+    grasp graspFit gripOffsets soleMotion phrasing repairTrials""".split())
 
 
 def status(operation="motion_keyframe", *, checks=(), artifacts=(CLIP,), seams=(), link=None, **result):
@@ -309,6 +310,17 @@ class ReportTests(Rows):
         self.assertEqual((rows[0]["status"], rows[0]["text"]), ("inconclusive", unknown["note"]))
         self.assertEqual(read(0.)[1], [])
 
+    def test_score_scope_for_an_edit_keeps_the_original_measurement(self):
+        for fields in [dict(score=92), dict(scoreV2=100, score=92)]:
+            keys = dict(rules=3, interaction=dict(counts={}, **fields))
+            def read(clips):
+                rows, _ = self.rows(status(keys=keys, clips=clips))
+                return next(r for r in rows if r["code"] == "score")
+            fresh, edited = read([]), read([dict(startFrame=12, endFrame=52)])
+            self.assertIn("inherited", edited["text"])
+            self.assertNotIn("inherited", fresh["text"])
+            self.assertEqual(fresh, dict(edited, text=fresh["text"]))
+
     def test_a_key_pose_report(self):
         keys = dict(rules=3, targets=[dict(frame=4, joint="left-hand", errorMetres=.05, toleranceMetres=.02, passed=False), dict(frame=5, joint="left-hand", errorMetres=.001, passed=True)],
                     contacts=[dict(joint="left-hand", startFrame=2, endFrame=9, toleranceMetres=.02, maxDriftMetres=.03, driftFrame=6, passed=False)],
@@ -354,6 +366,20 @@ class ReportTests(Rows):
         self.assertEqual((missing("motion_analyze", artifacts=[], issues=leaps[:5]), missing("motion_analyze", artifacts=[], issues=leaps)), ([], ["issues"]))
         person, through = dict(name="a", passed=True, warnings=[]), ["'staff' of a goes through b's chest at frame 5.", "'cup' floats 0.10 m from a's left hand.", "'rope' of a goes right through b's head at frame 9."]
         self.assertEqual((missing("motion_scene", performers=[person], warnings=through[:2]), missing("motion_scene", performers=[person], warnings=through)), ([], ["result.warnings"]))
+
+    def test_verified_repair_context_is_read_only_in_keys(self):
+        item = finding(14, fix="Open the hand here.")
+        test = dict(worstIndex=0, trialState="unverified", **{k: item[k] for k in ("frame", "part", "kind", "category")})
+        keys = dict(rules=57, repairTrials=[test],
+                    interaction=dict(worst=[item], counts=dict(error=0, warning=1, note=0)))
+        rows, info = self.rows(status(keys=keys))
+        self.assertEqual(info["missing"], [])
+        self.assertTrue(rows[0]["fix"].startswith("Unverified option."), rows)
+        self.assertEqual(item["fix"], "Open the hand here.")
+        # A stale index must stay visible, as must a field in the wrong report.
+        test["frame"] += 1
+        self.assertIn("keys.repairTrials", self.rows(status(keys=keys))[1]["missing"])
+        self.assertIn("result.repairTrials", self.rows(status(repairTrials=[test]))[1]["missing"])
 
     def test_one_overlap_is_told_once(self):
         """As in the benchmark report of the low supercar, which had it as a measurement, twice as a finding and as a sentence."""

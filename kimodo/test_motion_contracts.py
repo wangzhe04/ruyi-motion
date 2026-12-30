@@ -287,6 +287,9 @@ class Contracts(unittest.TestCase):
             self.assertTrue(list(unknown(part, text, "")), text)
 
     def test_what_is_left_out_is_left_out_on_purpose(self):
+        self.assertIn("palmPose", short.at(SHOWN["motion_keyframe"]["inputSchema"], "objects.held")["description"])
+        self.assertIn("{at,", short.at(SHOWN["motion_keyframe"]["inputSchema"], "objects.drive")["description"])
+        self.assertIn("mechanism:{opens}", SHOWN["motion_keyframe"]["inputSchema"]["properties"]["objects"]["items"]["description"])
         full = FULL["motion_keyframe"]["inputSchema"]["properties"]
         for key, names in LEFT_OUT.items():
             with self.subTest(field=key):

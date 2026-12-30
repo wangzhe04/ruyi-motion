@@ -346,7 +346,16 @@ def fit_targets(data, sk, targets):
     return output, before
 
 
-def _lock_feet(data, sk, gently=None):
+def _foot_targets(n, joint, targets):
+    marked = np.zeros(n, dtype=bool)
+    for target in targets:
+        if target["joint"] == joint:
+            frame, radius = target["frame"], target.get("falloffFrames", 6)
+            marked[max(0, frame-radius):frame+radius+1] = True
+    return marked
+
+
+def _lock_feet(data, sk, gently=None, *, targets=()):
     """Anchor ankles and toe-only stances without changing ankle world rotation. gently: metres that a foot is moved at most, with a soft limit, instead of up to 8 cm."""
     from motion_quality import contact_tracks, support_runs
     feet, labels = contact_tracks(data, sk)
@@ -388,6 +397,8 @@ def _lock_feet(data, sk, gently=None):
             weights[lo:hi] += w
             peak[lo:hi] = np.maximum(peak[lo:hi], w)
         delta = changes * peak / np.maximum(weights, 1e-9)
+        if targets:
+            delta[_foot_targets(n, side, targets)] = 0.
         distance = _norm(delta)
         delta *= np.minimum(1., .08 / np.maximum(distance, 1e-9)) if gently is None else gently*np.tanh(distance/gently)/np.maximum(distance, 1e-9)
         limited = solve_limb(result, data, sk, side, delta)
@@ -402,6 +413,151 @@ def _lock_feet(data, sk, gently=None):
         largest = max(largest, float(_norm(delta).max()))
     return result, dict(supportRuns=runs, affectedFootFrames=adjusted, clampedFootFrames=clamped,
                         maxCorrectionMetres=largest, **(dict(limited=limited_holds) if limited_holds else {}))
+
+
+def _skims(data, sk, ground):
+    """Use the analyzer's unfiltered evidence so repair can catch slides just under 4 cm."""
+    import motion_join as join
+    from motion_quality import foot_indices
+    feet = data["posed_joints"][:, foot_indices(sk)].reshape(-1, 2, 2, 3)
+    _, rests = join.slide_rests(feet, ground=ground)
+    floor = join.lowest(feet)
+    found = []
+    for side, rest in enumerate(rests):
+        if rest is None:
+            continue
+        rows, _ = join.supported_drags(feet[:, side], rest, floor, [], evidence=True)
+        found.extend((side, a, b, way) for a, b, way, *_ in rows if way > .03)
+    return feet, rests, found
+
+
+def _step_feet(data, sk, ground, targets, blend):
+    """Try each slide independently, easing up to the nearest fixed frame."""
+    import motion_join as join
+    from motion_quality import pose_tracks
+    feet, rests, found = _skims(data, sk, ground)
+    n = len(feet)
+    runs, carries, protected, left = [], [], [], []
+    lift = np.zeros((n, 2))
+    for side, joint in enumerate(("left-foot", "right-foot")):
+        other = feet[:, 1-side]
+        rest = rests[1-side]
+        # Toe offsets differ between feet. Bound an unobserved stance by the clip floor.
+        level = rest[1] if rest is not None else min(other[:, 1, 1].min(), join.lowest(feet)+.07)
+        # Joined clips have floors of their own, so a foot that does not move at all may be a little higher.
+        pace = join._speed(other).min(axis=1)
+        stands = (pace < .35) & (other[:, 1, 1] < level+np.where(pace < .05, .06, .03))
+        if ground is not None:
+            stands &= other[:, :, 1].min(axis=1) < ground+.10  # Heel support with raised toes.
+        # Two slow simultaneous slides can both pass the speed test. Never lift both.
+        for s, a, b, _ in found:
+            if s != side:
+                stands[a:b+1] = False
+        marked = _foot_targets(n, joint, targets)
+        if blend:
+            marked[[0, 1, -2, -1]] = True
+        fixed = marked | (join._speed(feet[:, side]).min(axis=1) < 1e-5) | (lift[:, 1-side] > 0)
+        for s, a, b, way in found:
+            if s != side:
+                continue
+            row = [joint, a, b, round(way, 4)]
+            if stands[a:b+1].mean() < .75:
+                carries.append(row)
+                continue
+            span = slice(a, b+1)
+            if marked[span].any():
+                protected.append(row)
+                continue
+            lo, hi = max(0, a-3), min(n-1, b+3)     # The first and the last pose of a clip stay as they are.
+            for k in range(3):
+                if a >= k and (fixed[a-k] or not stands[a-k]):
+                    lo = max(lo, a-k)
+                if b+k < n and (fixed[b+k] or not stands[b+k]):
+                    hi = min(hi, b+k)
+            span = slice(lo, hi+1)
+            frames = np.arange(span.start, span.stop)
+            # Ease more gradually when starting from a planted, almost straight leg.
+            edge = 4. if lo == a and hi == b and b-a >= 8 else 3.
+            t = np.clip(np.minimum(frames-lo, hi-frames)/edge, 0., 1.)
+            shape = t*t*(3.-2.*t)
+            shape[fixed[span]] = 0.
+            need = (rests[side]-feet[span, side, :, 1]).max(axis=1)
+            full = np.clip(.02+.3*way, .03, .065)
+            for height in dict.fromkeys((full, max(.03, .6*full))):
+                delta = np.zeros((n, 3))
+                delta[span, 1] = np.maximum(0., np.clip(need+height, 0., height)*shape-lift[span, side])
+                trial = data["local_rot_mats"].copy()
+                if solve_limb(trial, data, sk, joint, delta).any():
+                    reason = "reach_limit"
+                    continue
+                changed = pose_tracks(trial, data["root_positions"], sk, 30, ground)
+                reason = _reject_step(data, changed, sk, ground)
+                if not reason:
+                    data = changed
+                    lift[:, side] += delta[:, 1]
+                    runs.append(row)
+                    break
+            else:
+                left.append(row+[reason])
+    return data["local_rot_mats"], dict(runs=runs, carries=carries, protected=protected, left=left,
+                        affectedFootFrames=int((lift > 1e-9).sum()), maxCorrectionMetres=float(lift.max()))
+
+
+def _leg_excess(data, sk):
+    """Per-frame excess over the same leg limits as motion_interaction.angles, on all human rigs."""
+    from motion_biomechanics import _direction
+    from motion_keys_solve import bent_up
+    from motion_quality import foot_indices
+    from motion_rules import JOINTS
+    xyz, world, local = (data[k] for k in ("posed_joints", "global_rot_mats", "local_rot_mats"))
+    rest = sk.neutral_joints.numpy().astype(float)
+    parents = sk.joint_parents.tolist()
+    for sign, foot in zip((1., -1.), foot_indices(sk)[::2]):
+        knee = parents[foot]
+        hip = parents[knee]
+        upper, lower = xyz[:, knee]-xyz[:, hip], xyz[:, foot]-xyz[:, knee]
+        thigh = np.einsum("nji,nj->ni", world[:, parents[hip]], upper)/_norm(upper)
+        bend = np.degrees(np.arctan2(thigh[:, 2], -thigh[:, 1]))
+        axis = rest[foot]-rest[knee]
+        angles = dict(knee=_direction(upper, lower), hipBend=np.where(bend < -100, bend+360, bend),
+                      hipSide=np.degrees(np.arcsin(np.clip(sign*thigh[:, 0], -1., 1.))),
+                      ankle=bent_up(np.einsum("nji,nj->ni", world[:, foot], lower)))
+        for key, index, direction in (("foot", foot, 1.), ("kneeTurn", knee, sign)):
+            turn = np.degrees(wound(local[:, index], axis/np.linalg.norm(axis)))
+            angles[key] = direction*(turn-360*np.round(np.median(turn)/360))
+        for key, track in angles.items():
+            yield track-np.clip(track, *JOINTS[key]["limit"])
+
+
+def _reject_step(before, after, sk, ground):
+    from scipy.spatial.transform import Rotation
+    from motion_quality import foot_indices
+    old, new = (data["posed_joints"] for data in (before, after))
+    feet = foot_indices(sk)
+    floor = old[:, feet, 1]
+    if ground is not None:
+        floor = np.minimum(floor, ground)
+    if (new[:, feet, 1] < floor-1e-6).any():
+        return "regressed_minFootHeightMetres"
+    for was, now in zip(_leg_excess(before, sk), _leg_excess(after, sk)):
+        if (np.abs(now) > np.abs(was)+1e-4).any():
+            return "angular_limit"
+    # Allow the knee to follow its ankle, but guard knee rotation independently.
+    jumps = [np.linalg.norm(np.diff(x, axis=0), axis=-1).max(axis=0) for x in (old, new)]
+    for ankle in feet[::2]:
+        knee = int(sk.joint_parents[ankle])
+        jumps[0][knee] = max(jumps[0][knee], jumps[0][ankle])
+        rotations = (data["local_rot_mats"][:, knee] for data in (before, after))
+        peaks = [Rotation.from_matrix(r[:-1].swapaxes(1, 2) @ r[1:]).magnitude().max()
+                 for r in rotations]
+        if np.degrees(peaks[1]-peaks[0]) > 7.:
+            return "knee_pop"
+    if (jumps[1] > jumps[0]+.035).any():
+        return "displacement_limit"
+    ways = [sum(row[3] for row in _skims(data, sk, ground)[2]) for data in (before, after)]
+    if ways[1] >= ways[0]-1e-4:
+        return "no_measured_improvement"
+    return None
 
 
 def _root_spikes(p):
@@ -448,6 +604,8 @@ def repair_metrics(data, sk, support, ground):
 
 
 def _reject_change(stage, before, proposed):
+    if stage == "foot_step":
+        return None  # Each accepted run already passed _reject_step.
     # Permit a small increase in angular velocity when solving a formerly straight
     # leg, but reject a new large knee pop. All units here are at the fixed output rate.
     guard = {"peakRotationDegrees": 7., "maxRootStepMetres": .012,
@@ -490,6 +648,9 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
     stages = ["root_spike", "ground_lift"] if automatic else []
     if lock_feet:
         stages.append("foot_lock")
+        import motion_rules
+        if gently is None and motion_rules.rule() >= 7:
+            stages.append("foot_step")
     if seams:
         stages.append("seam_root")
     for stage in stages:
@@ -505,18 +666,25 @@ def repair_motion(r, p, sk, *, ground, automatic, lock_feet, blend=None, seams=(
             q, details = _ground_lift(p, data, sk, ground)
         elif stage == "seam_root":
             q, details = _seam_acceleration(p, fixed | data["foot_contacts"], seams, targets, scene)
+        elif stage == "foot_step":
+            v, details = _step_feet(data, sk, ground, targets, blend)
         else:
             if report["contactEvidence"]["status"] != "estimated":
                 row["reason"] = ("sparse_evidence" if report["contactEvidence"]["status"] == "sparse"
                                  else "missing_evidence")
                 continue
             support = dict(data, foot_contacts=fixed)
-            v, details = _lock_feet(support, sk) if gently is None else _lock_feet(support, sk, gently)
+            if targets and "foot_step" in stages:
+                v, details = _lock_feet(support, sk, targets=targets)
+            else:
+                v, details = _lock_feet(support, sk) if gently is None else _lock_feet(support, sk, gently)
         row.update(details)
         if details["maxCorrectionMetres"] < 1e-5:
-            row["reason"] = "no_correction"
+            if details.get("left"):
+                row["status"] = "rejected"
+            row["reason"] = "no_measured_improvement" if details.get("left") else "no_correction"
             continue
-        if blend and stage != "seam_root":
+        if blend and stage not in ("seam_root", "foot_step"):
             v, q = close_cycle(v, q, "travel", blend)
         changed = pose_tracks(v, q, sk, 30, ground)
         score = repair_metrics(changed, sk, fixed, ground)

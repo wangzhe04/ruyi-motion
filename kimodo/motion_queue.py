@@ -118,13 +118,17 @@ def _waiting_ticket(root, priority, progress):
             path.unlink()
 
 
-def acquire(home, name, priority, locks, progress):
+def acquire(home, name, priority, locks, progress, *, request=None):
     """Join before trying the legacy lock so a fresh job cannot cut a waiting line."""
     if priority not in LEVELS or name not in ("cpu.lock", "host.lock", "worker.lock"):
         raise ValueError("Unknown Motion lane or priority")
     lane = Path(name).stem
     root = home / (".queue-v1-" + lane)
     lock = FileLock(str(home / name))
+    shared = None
+    if name == "cpu.lock" and request is not None and os.environ.get("RUYI_MOTION_CPU_SLOTS") in ("2", "3", "4"):
+        from motion_cpu_slots import candidate
+        shared = candidate(home, request, progress)
     progress.check_cancel()
     # Rank only waiting jobs. Never release another job's lock or hold our
     # registry while waiting for an engine lock, another queue or the GPU.
@@ -137,14 +141,19 @@ def acquire(home, name, priority, locks, progress):
                 if ticket not in names:
                     raise OSError("Missing Motion queue entry")
                 if next(_live(root, names, ticket)) == ticket:
-                    try:
-                        lock.acquire(timeout=0)
-                    except Timeout:
-                        pass
-                    else:
-                        locks.callback(lock.release)
+                    slot = shared.acquire(locks) if shared else None
+                    if slot:
                         progress.check_cancel()
-                        return
+                        return True
+                    if slot is None:
+                        try:
+                            lock.acquire(timeout=0)
+                        except Timeout:
+                            pass
+                        else:
+                            locks.callback(lock.release)
+                            progress.check_cancel()
+                            return
             if time.monotonic() >= report:
                 # The job that runs counts too.
                 progress(f"queued ({names.index(ticket)+1} ahead)")

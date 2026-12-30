@@ -162,6 +162,15 @@ def relief(rows, n):
     return out
 
 
+def hand_windows(args):
+    """Hand intervals explicitly requested for body, prop or surface contact."""
+    goals = args.get("taskChecks", {})
+    for row in (*goals.get("bodyTouches", ()), *goals.get("touches", ()), *args.get("surfaceChecks", ())):
+        part = row.get("joint", row.get("part"))
+        if part in ("left-hand", "right-hand"):
+            yield part.split("-")[0], row["startFrame"], row["endFrame"]
+
+
 def crowded(windows, before, share, n, room=6):
     """Rows for `eased`: these windows with some room around them, joined with the ones that were known."""
     rows = [dict(startFrame=max(0, a-room), endFrame=min(n, b+room), share=share) for a, b in windows]+[dict(row) for row in before]
@@ -280,6 +289,21 @@ class Life:
         self.clock = motion_timeline.clock(clock, self.poses, self.still) if self.on else clock
         self.hits = bool(motion_timeline.accents(self.poses))
         self.gain = relief([*args.get("eased", ()), *_pinned(args)], n) if self.on else np.ones(n)
+        self.head_gain = self.gain
+        self.arm_gain = dict.fromkeys(("left", "right"), self.gain)
+        if self.on and motion_rules.rule() >= 31 and args.get("layers", {}).get("protectTouches") is True:
+            # A fixed world palm can slide over a knee as the pelvis sways. Ease the whole chain
+            # into the authored motion, preserving the head and the independent arm's own layers.
+            windows = list(hand_windows(args))
+            for side in self.arm_gain:
+                rows = [dict(startFrame=a, endFrame=b, share=0.) for hand, a, b in windows if hand == side]
+                if rows:
+                    self.arm_gain[side] = np.minimum(self.gain, relief(rows, n))
+            self.gain = np.minimum(self.arm_gain["left"], self.arm_gain["right"])
+        self.phrase = None
+        if self.on and motion_rules.rule() >= 18 and args.get("layers", {}).get("phrasing"):
+            import motion_phrasing
+            self.phrase = motion_phrasing.plan(args, self.clock, self.gain, self.still, self.loop)
         self.reaches = reaches(args) if self.on else []
         self.p = np.zeros((n, 3))
         self.moved = {}                       # how far a hand of the body is from its written place, metres of the scene
@@ -499,7 +523,7 @@ class Life:
                         out[:, :2] += (goal-angles[:, :2])*(share/total*min(1., 1.6*size)*follow)[:, None]
         if look["dart"]:
             out[:, :2] += darts(self.n, self.loop)*[13., 7.]*look["dart"]*(.6 if gazing else 1.)
-        return angles+(out-angles)*self.gain[:, None]
+        return angles+(out-angles)*self.head_gain[:, None]
 
     # ---- shoulders and arms
 
@@ -523,7 +547,7 @@ class Life:
             more[:, 0] += self.spec["shoulders"]*(1.5*self.inhale-3.*sum((np.exp(-np.maximum(self.t-f, 0.)/9.)*(self.t >= f)*ease((self.t-f+1.)/4.) for f in self.lands), 0.*self.t))
             if self.look["dart"]:
                 more[:, 0] += 1.5*self.look["dart"]*wander(self.n, (.9, .55), 2. if side == "left" else 3., self.loop)
-            out += more*self.gain[:, None]
+            out += more*self.arm_gain[side][:, None]
         return out
 
     def hang(self, side, top, chest=None):
@@ -550,12 +574,12 @@ class Life:
             swung = spring(push*.1, 1.15 if side == "left" else 1.05, .24, self.loop)*size
             out += np.clip(swung, -20., 20.)*[1., .5]
         out[:, 1] = np.maximum(out[:, 1], -5.)
-        return out*self.gain[:, None]
+        return out*self.arm_gain[side][:, None]
 
     def bend(self, side):
         """Degrees that the elbow of a hanging arm is bent: it is never straight at rest, and the two are not alike."""
         import numpy as np
-        return (6.5 if side == "left" else 4.5)*min(1., self.spec["drag"]*1.5)*self.calm*self.gain if self.on else 0.*self.t
+        return (6.5 if side == "left" else 4.5)*min(1., self.spec["drag"]*1.5)*self.calm*self.arm_gain[side] if self.on else 0.*self.t
 
     def hand(self, side, point, chest, mine, beside, palm=None):
         """Where a hand of the body really is, and how its wrist gives way. chest is (rotation, origin), mine says how much of each frame belongs
@@ -566,7 +590,7 @@ class Life:
         rotation, origin = chest
         local = np.einsum("nji,nj->ni", rotation, point-origin)
         look, sign = self.look, 1. if side == "left" else -1.
-        away = mine*self.clear(local)*self.gain
+        away = mine*self.clear(local)*self.arm_gain[side]
         # Arms that swing along with steps or gestures swing less or more around their own middle.
         extra = self.ring(local, .06)-.022*self.sink[:, None]*rotation[:, 1]+self.push(local, 13)+look["swing"]*(local-soft(local, 27, self.loop))
         extra = extra+np.array(look["hands"])*[sign, 1., 1.]+np.einsum("nji,nj->ni", rotation, self.front)*(self.bow*beside)[:, None]

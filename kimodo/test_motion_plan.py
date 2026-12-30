@@ -33,6 +33,17 @@ CAR = [pose(0, "stand", GROUND, pelvis=[.45, .98, .05]),
 
 
 class PlanTest(unittest.TestCase):
+    def test_manual_pose_names_are_labels_only_and_support_is_not_invented(self):
+        rows = [dict(frame=0, support=GROUND), dict(frame=12, support=GROUND)]
+        before = json.dumps(rows)
+        self.assertEqual(plan(rows)["poses"], rows)
+        self.assertEqual(json.dumps(rows), before)
+        with self.assertRaisesRegex(ValueError, r"poses\[0\].support \(frame 0\).*poses\[2\].support \(frame 42\).*pelvis@seat"):
+            plan([dict(frame=0), rows[1], dict(frame=42)])
+        with self.assertRaisesRegex(ValueError, "and 12 more"):
+            plan([dict(frame=i) for i in range(20)])
+        self.assertEqual(plan([dict(frame=0, way="auto"), dict(frame=17)])["poses"][1], dict(frame=17))
+
     def setUp(self):
         # What the plan says does not hang on what is installed on this machine.
         self.models = self.enterContext(mock.patch.object(plugin, "ready_models", return_value=["Kimodo-SOMA-RP"]))
@@ -434,6 +445,14 @@ class PlanTest(unittest.TestCase):
             plan([dict(pose(0, "a", GROUND), feet=[])])
         self.assertTrue(plan(CAR, characterScale=1.1, objects=[], obstacles=[])["ready"])
 
+    def test_malformed_kits_name_the_field_before_resolving_places(self):
+        for kits, field in (('[{"preset":"chair"}]', "kits"), (["chair"], "kits[0]"),
+                            ([{}], "preset"), ([{"preset": "unknown"}], "preset")):
+            with self.subTest(kits=kits):
+                with self.assertRaises(ValueError) as problem:
+                    plan(CAR, kits=kits)
+                self.assertIn(field, str(problem.exception))
+
     def test_read_only_deterministic_and_never_approval(self):
         self.assertEqual(plan(CAR), plan(CAR))
         self.assertTrue(plan(CAR)["readOnly"])
@@ -558,7 +577,8 @@ open an umbrella while walking out of a door""".splitlines()
                     "pick up a coin from a box", "pull the door open, step out and close it", "推开玻璃门", "爬下卡车的梯子",
                     "close a drawer", "get into a supercar", "get in and out of the car"]
         examples = motion_recipes.examples()
-        self.assertEqual((len(motion_recipes.recipes()), len(examples)), (94, 28))
+        self.assertEqual((len(motion_recipes.recipes()), len(examples)), (94, 34))
+        self.assertIn("ankle-wrap", examples)
         rows = motion_recipes.recipes() + [motion_recipes.example(n) for n in examples]
         poses = [pose(i, str(i), GROUND) for i in (0, 42, 90, 119)]
         for action in actions:

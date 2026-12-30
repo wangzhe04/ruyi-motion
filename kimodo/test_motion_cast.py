@@ -1064,7 +1064,7 @@ class SchemaTests(unittest.TestCase):
 
     def test_places_in_poses_are_those_of_motion_keyframe_and_more(self):
         own, more = motion_keys.POSE["properties"], cast.FULL["properties"]["performers"]["additionalProperties"]["properties"]["poses"]["items"]["properties"]
-        self.assertEqual(own.keys(), more.keys())
+        self.assertEqual(own.keys()-{"way"}, more.keys())           # The engine finds the body for one person, not for a scene.
         with self.assertRaises(ValidationError):
             validate(dict(frame=0, head=dict(lookAt="b.head")), motion_keys.POSE)
         validate(dict(frame=0, head=dict(lookAt="b.head")), cast._pose())

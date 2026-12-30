@@ -17,14 +17,15 @@ CUT = 150                                      # Ruyi cuts longer descriptions o
 SMALL = "motion_keyframe", "motion_scene", "motion_follow", "motion_asset_import"
 OPENED = dict(description=1200, parameters=6000)    # characters that tool_open shows, with what Ruyi adds: some words for every tool that starts a job
 
-PLAN_FIRST = "Plan the last useful stance first, leave the working hand free, and check poses with motion_plan before solving."
+PLAN_FIRST = "Plan final stance first. Free the working hand. Use motion_plan."
 
 DESCRIPTIONS = {
+    "motion_find":
+        "Find recordings and motion_guide examples by action. Use real/<id> as an NPZ source. ≈ marks unsure matches. {\"all\":\"en\"} lists every recorded action. Recorded fingers do not move. Read-only.",
     "motion_keyframe":
-        "Key poses for props and steps. "
-        f"{PLAN_FIRST} Metres, degrees, 30 fps, Y up. Start at the origin "
+        f"{PLAN_FIRST} Metres, degrees, 30 fps, Y up. Start at origin "
         "facing +Z without base, +X is their left, their right is negative x. * is required. Lift a cup "
-        "{\"objects\":[{\"name\":\"cup\",\"origin\":[-0.2,1,0.45],\"points\":[0,0.08,0],\"held\":[{\"joint\":\"right-hand\",\"startFrame\":30,\"endFrame\":61}]}],\"poses\":[{\"frame\":0},"
+        "{\"objects\":[{\"name\":\"cup\",\"origin\":[-0.2,1,0.45],\"points\":[0,0.08,0],\"held\":[{\"joint\":\"right-hand\",\"startFrame\":30,\"endFrame\":61}]}],\"poses\":[{\"frame\":0,\"way\":\"auto\"},"
         "{\"frame\":30,\"rightHand\":{\"position\":[-0.2,1,0.45],\"thumb\":[0,1,0]}},{\"frame\":60,\"rightHand\":{\"position\":[-0.2,1.3,0.35]}}]}. "
         "motion_guide {\"contract\":\"motion_keyframe\",\"fields\":[\"poses.leftHand\"]}.",
     "kimodo_generate":
@@ -34,7 +35,7 @@ DESCRIPTIONS = {
     "motion_compose":
         "Join, cut, retime or export clips. Slow a walk and try to reduce foot sliding with "
         '{"clips":[{"source":"inbox/walk.npz","speed":0.8}],"lockFeet":true,"blender":false,"unreal":false}. Check foot sliding with motion_analyze. '
-        "Leave lockFeet off for skating. Use the original motion.npz when possible. Clips overlap "
+        "lockFeet steps if the other foot stands. Off for skating. Prefer motion.npz. Clips overlap "
         "and fade into each other. Source frames count from 0. endFrame is the first frame left out. Set speed on a clip from 0.25 to 4. At 30 fps and without repeat its new "
         "length is round((frames-1)/speed)+1 frames. Omit speed with timeMap. Output is motion.npz at 30 fps. Use jobs/<id>/scene.json to cut and join everyone together. Before "
         "importing into a project, set unreal=true for Unreal or blender=true for Blender. G1 clips combine only with G1 and cannot export to Unreal. Poll kimodo_status "
@@ -57,7 +58,8 @@ DESCRIPTIONS = {
         "kimodo_review.",
     "kimodo_review":
         "Check a motion in still pictures or watch it as a film. For a motion.npz with things in it, give views or set problems=true. In seconds you see the real skin "
-        "and every solid. Red means too deep, purple means inside but allowed, green means touching. Without either you get a film, which takes minutes. A film of one person "
+        "and every solid. Red means too deep, purple means inside but allowed, green means touching. Use quick=true for images in the reply. Add film=true for MP4 and "
+        "sheet.png without Blender. Use the default for a Blender file. A film of one person "
         "has at most 240 frames, so up to 10 seconds. Use start and seconds to pick a window. If you cannot open review.mp4, read sheet.png. It shows 12 frames with source "
         "numbers from 0 at 30 fps. Give frames to pick up to 16 instead. Set view to front, side, back or top for the right half of the film. Use follow to turn with the "
         "body. jobs/<id>/scene.json from motion_scene shows everybody and their things, as a film without views and problems. Then view sets the angle on the left, and "
@@ -67,42 +69,47 @@ DESCRIPTIONS = {
 # "" shows type and choices without a word, None only the type.
 WORDS = {
     "motion_keyframe": {
-        "poses": "Fixed hand written again in the next pose. Hands, feet, pelvis take keys.where xyz or by offsets with base.",
-        "poses[]": "{frame or beat, name, holdFrames, like, mirror, hit: through|stop|bounce, ease, shoulders}",
-        "poses.support": "Weight on left-foot@ground, pelvis@seat. [] airborne. Repeat place and position to hold.",
-        "poses.move": "The way starts here. walk, turn, run: the pelvis at both ends and no feet, the engine places the steps.",
-        "poses.steps": "Footfalls including the closing step.",
-        "poses.pelvis": "{position: y 1.0 standing, 0.55 seated; yawDegrees 0 faces +Z, 90 +X; pitchDegrees + tips forward; rollDegrees + leans left; anchor, offset}",
+        "poses": "Hand written again in the next pose. xyz or by.",
+        "sequence": "{example*}.",
+        "poses[]": "{frame|beat,name,holdFrames,like,mirror,steps,hit,ease,shoulders}",
+        "poses.way": "auto: omit pelvis/spine/feet. wayRequests.",
+        "poses.support": "left-foot@ground,pelvis@seat. [] airborne. Repeat place.",
+        "poses.move": "The way starts here. walk,turn,run: pelvis at both ends and no feet, the engine places the steps.",
+        "poses.pelvis": "{position: y 1.0 standing, 0.55 seated; yawDegrees 0 faces +Z, 90 +X; pitchDegrees + tips forward; rollDegrees + leans left; anchor,offset}",
         "poses.spine": "{leanDegrees + forward, sideDegrees + left, twistDegrees + left}",
-        "poses.head": "{lookAt: [x,y,z] or a name} or {yawDegrees + left, pitchDegrees + down, rollDegrees + left}",
-        "poses.leftHand": "{position: centre of the palm, anchor: kit place, offset, hover, swivelDegrees + elbow out, wristDegrees + to the palm, wristSideDegrees + to thumb}",
-        "poses.leftHand.space": "world if left out; pelvis, chest: [left, up, forward] or object name.",
-        "poses.leftHand.palm": "Words: from the pelvis. [x,y,z]: in space.",
-        "poses.leftHand.thumb": "Thumb axis in space. Cup [0,1,0].",
-        "poses.leftHand.fingers": "Or {thumb, index, middle, ring, pinky: 0 straight, 1 closed; spread, shape}",
-        "poses.leftHand.relax": "Idle arm.",
+        "poses.head": "{lookAt: xyz/name} or {yawDegrees + left, pitchDegrees + down, rollDegrees + left}",
+        "poses.leftHand": "{position: centre of the palm, anchor, offset, hover, swivelDegrees + elbow out, wristDegrees + to the palm, wristSideDegrees + to thumb}",
+        "poses.leftHand.space": "world if left out; pelvis, chest: [left, up, forward] or object.",
+        "poses.leftHand.palm": "Word from pelvis. [x,y,z]: in space.",
+        "poses.leftHand.thumb": "In space. Cup [0,1,0].",
+        "poses.leftHand.fingers": "{thumb,index,middle,ring,pinky: 0 straight, 1 closed; spread,shape}",
+        "poses.leftHand.relax": "Idle",
         "poses.rightHand": "As leftHand.",
-        "poses.leftFoot": "{position: sole under the ankle (floor y is groundMetres); yawDegrees 0 is +Z; pitchDegrees + heel up; swivelDegrees + knee out; space, anchor, pivot}",
+        "poses.leftFoot": "{position: sole under the ankle (floor y is groundMetres); yawDegrees 0 is +Z; pitchDegrees + heel up; swivelDegrees + knee out; space,anchor,pivot}",
         "poses.rightFoot": "As leftFoot.",
         "poses.pose": "{preset: stand|relaxed|seated|crouch} or {source, frame}",
-        "base": "Edit {source*, blendFrames, startFrame, endFrame, degrees: written (final) or added (offsets)}",
-        "objects": "Two hands: held by chest, both hands in its space.",
-        "objects[]": "{name*, origin: grip, points: grip to tip, keys: [{frame*, position, degrees}], flights}",
-        "objects.held": "{joint*: left-hand|right-hand|chest|pelvis, startFrame*: at grip, endFrame*: first frame without, snap with points or hangs, level: warn on tilt}",
-        "objects.drive": "Hand opens {strokes: [{to*: degrees or metres from shut, startFrame*, endFrame, style: gentle|normal|brisk|slam}]}",
-        "kits": "Anchors via motion_guide kit=suv. yawDegrees sets front. side picks door hinge.",
-        "kits[]": "{preset*: chair|stool|house-door|cupboard|drawer|ladder|motorbike|sedan|compact|sports|suv|pickup|van|supercar|custom, name, position, side, measures}",
-        "obstacles": "World metres: {name*, boxMin, boxMax, kind, soft} or {name*, shape: capsule|cylinder, from, to, radius}; object: moves with it, given as at 0 degrees",
-        "contacts": "Fix {joint*, startFrame*, endFrame*: first frame free, object}. Omit for a holding hand.",
+        "base": "{source*,blendFrames,startFrame,endFrame,degrees: written|added}",
+        "objects": "Two hands: chest.",
+        "objects[]": "{name*,origin: grip,points: grip to tip,keys:[{frame*,position,degrees}],mechanism:{opens},flights}",
+        "objects.held": "joint*,startFrame*,endFrame*: first frame without,snap|hangs,level,gripOffsetMetres,gripApproach,palmPose readyFrame,heading,pitchDegrees,rollDegrees",
+        "objects.drive": "{at,strokes:[{to*: deg or m from shut,startFrame*,endFrame,style: gentle|normal|brisk|slam}]}",
+        "kits": "motion_guide kit=suv.",
+        "kits[]": "{preset*: chair|cupboard|suv|pickup|…,name,position,yawDegrees,side,measures}",
+        "obstacles": "World metres {name*,boxMin,boxMax,kind,soft} or {name*,shape: capsule|cylinder,from,to,radius}. object: moves with it, given as at 0 degrees",
+        "contacts": "Fix {joint*,startFrame*,endFrame*: first free,object}.",
+        "surfaceChecks": "Sliding contact.",
+        "surfaceFit": "Trial.",
+        "graspFit": "Grip, pinch.",
+        "taskChecks": "{solids,holds,touches,bodyTouches,supports,seats,steps,places,facing,passages,relative}",
         "frames": "",
-        "continues": "Go on from {source*, frame}.",
-        "ballistic": "Free flight: {startFrame*: last on the ground, endFrame*: landing}",
-        "layers": "{alive: 0 to 1, settle, breath: {amplitudeDegrees, periodSeconds}}",
-        "style": "{tired, heavy, proud, nervous, exaggerated: 0 to 1}",
-        "draft": "Unmeasured preview.",
+        "continues": "{source*,frame}",
+        "ballistic": "{startFrame*: last on the ground, endFrame*: landing}",
+        "layers": "{alive,protectTouches,phrasing,bracedSteps,panelReach,passageFit,seatFit:true|linkedHands,lapFit:both,settle,breath:{amplitudeDegrees,periodSeconds}}",
+        "style": "{tired,heavy,proud,nervous,exaggerated: 0..1}",
+        "draft": "No checks.",
         "tempo": "Music: {bpm}",
         "speech": "",
-        "chains": "Hair, cape, tail.",
+        "chains": "Hair.",
         "offsets": "",
         "flow": "",
         "surface": "",

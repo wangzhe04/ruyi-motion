@@ -9,6 +9,7 @@ import math
 
 import motion_kit
 import motion_kits
+import motion_rules
 
 LIMBS = {"leftHand": "left-hand", "rightHand": "right-hand", "leftFoot": "left-foot", "rightFoot": "right-foot"}
 ROUNDS, TAKES = 10, 12
@@ -164,6 +165,11 @@ def _parts(args):
 
 def mirror(args):
     """The whole request seen in a mirror: left is right, and what turned to the left turns to the right. The first kit is left to the caller."""
+    if motion_rules.rule() >= 20:
+        import motion_mirror
+        kits = args.get("kits", ())
+        rest = [kits[0], *(_mirrored_kit(row) for row in kits[1:])] if len(kits) > 1 else None
+        return motion_mirror.request(args, _parts(args) if "objects" in args else (), rest)
     result, poses = dict(args), []
     for pose in args["poses"]:
         row = {}
@@ -257,7 +263,7 @@ def moved(args, position, yaw):
         if not i:
             # Who stands at the origin and looks ahead without a word has to be told now.
             body = row.setdefault("pelvis", {})
-            if "anchor" not in body:
+            if "anchor" not in body and not (motion_rules.rule() >= 20 and "by" in body):
                 if "position" not in body:
                     from motion_keys_solve import initial_height
                     body["position"] = [0., initial_height(args, args.get("groundMetres", 0.)), 0.]
@@ -269,6 +275,8 @@ def moved(args, position, yaw):
             space = part.get("space", "world")
             if "position" in part and space not in ("pelvis", "chest"):
                 part["position"] = place(part["position"]) if space == "world" else way(part["position"])
+            if motion_rules.rule() >= 20 and "by" in part:
+                part["by"] = way(part["by"])
             for direction in ("thumb", "palm"):
                 if isinstance(part.get(direction), list) and space not in ("pelvis", "chest"):
                     part[direction] = way(part[direction])
@@ -281,6 +289,26 @@ def moved(args, position, yaw):
     if "objects" in args:
         own = _parts(args)
         result["objects"] = [row if row["name"] in own else _moved_thing(row, place, way) for row in args["objects"]]
+        if motion_rules.rule() >= 20 and yaw:
+            for row in result["objects"]:
+                if row["name"] not in own:
+                    for hold in row.get("held", ()):
+                        if "gripOffsetMetres" in hold:
+                            # Prop turns are relative to the initial coordinates, which rotate with the whole scene.
+                            # Keep the full precision of a displacement right on the 2 cm limit.
+                            x, y, z = hold["gripOffsetMetres"]
+                            hold["gripOffsetMetres"] = [c*x+s*z, y, c*z-s*x]
+    if motion_rules.rule() >= 20:
+        if position[1]:
+            result["groundMetres"] = round(args.get("groundMetres", 0.)+position[1], 6)+0.
+        if "taskChecks" in args:
+            # The task follows a rigid change of scene. Changing the dimensions of a kit alone leaves world goals fixed.
+            checks = result["taskChecks"] = copy.deepcopy(args["taskChecks"])
+            for row in checks.get("places", ()):
+                row["position"] = place(row["position"])
+            for row in checks.get("facing", ()):
+                angle = row["yawDegrees"]+yaw
+                row["yawDegrees"] = angle if abs(angle) <= 3600. else angle % 360.
     if "obstacles" in args:
         import motion_solids
         result["obstacles"] = [motion_solids.moved(row, position, yaw) for row in args["obstacles"]]

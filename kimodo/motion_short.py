@@ -20,6 +20,16 @@ EACH = "items", "additionalProperties"         # the contract of every row of a 
 # What the engine takes without a word although it is wrong: signs, units, what a number counts from, which frame still counts. A refusal tells the rest.
 FACTS = {
     "motion_keyframe": dict(
+        chains="Hair and props follow skin and gravity.",
+        style="Mix 0–1. Preserve timing and contacts. Recheck clearance.",
+        tempo="Use beat or count for frame. See result.keys.accents.",
+        speech="Timed words or file. word for frame.",
+        face="Gaze, blinks, lips and jaw with speech.",
+        surface="Default true. Push pelvis/chest-space hands out to the skin and turn the forearm out.",
+        taskChecks="[startFrame,endFrame). declaredPassed differs from geometry. seats tests skin. relative uses start/current axes.",
+        graspFit="Trials. pinch for opposed fingers. pickup keeps keys. delayLift retimes Y. draw adds keys. restage may move start. view=edits.",
+        surfaceChecks="Ground or obstacle contact. Sliding OK.",
+        surfaceFit="insert adds hand keys, palm tries flatter fingers.",
         poses="Not refused if wrong: metres and degrees, 30 fps. pelvis position y is 1.0 standing and about 0.55 seated, above the floor. pelvis yawDegrees 0 faces +Z, 90 faces +X; "
               "pitchDegrees + tips forward, rollDegrees + leans to the left. spine leanDegrees + is forward, sideDegrees + to the left, twistDegrees + turns left. head yawDegrees + "
               "turns left, pitchDegrees + looks down, rollDegrees + tilts left. A hand position is the centre of the palm, a foot position the sole under the ankle: on the floor its "
@@ -29,13 +39,13 @@ FACTS = {
               "the air. move stands on the pose where the way starts; with walk, turn or run the engine places the steps, so write the pelvis at both ends and no feet. With kits a "
               "position may be a sum of places, [\"sill+0.3\", \"ground\", \"seat-0.1\"]: then all three numbers are in the axes of the kit, x away from the used side, y up, z to "
               "its front, as for offset. anchor names one place instead of position; a hand gets palm and fingers with it. hit marks the pose in which a blow lands.",
-        objects="Not refused if wrong: held.endFrame is the first frame without the hold. For a thing in a hand, origin is where the hand closes and points runs from there to the tip; "
-                "snap: true puts it into the palm, without it it stays as it lay. keys.degrees + turns from +Z to +X about the upright axis. drive.strokes.to is how far it is open, "
-                "counted from shut and not from the stroke before; on a hinge of your own the sign of the first number says which way it opens. A hand has to be on the part at "
-                "startFrame. flights.startFrame is the endFrame of the hold before.",
-        obstacles="Not refused if wrong: a box with object moves with that object but is still written in world metres, where it stands at first, with the object at its origin and "
-                  "0 degrees. turn is [pitch, yaw, roll] with the signs of the pelvis.",
-        kits="side is the thing's own left or right; left, the default, is the driver's side of a left-hand-drive car. yawDegrees says where that front points, 0 is +Z, 90 is +X."),
+        objects="held.endFrame is the first frame without the hold. Start palm at grip origin. points from grip to tip. "
+                "snap to palm. keys.degrees + turns from +Z to +X. strokes.to counted from shut and not from the stroke before. First stroke sets hinge sign. "
+                "flights.startFrame = prior hold endFrame. palmPose for underhand carry. gripApproach pinch needs gripOffsetMetres.",
+        obstacles="Attached solids are still written in world metres at initial origin, zero angle. turn follows pelvis [pitch,yaw,roll].",
+        kits="motion_guide kit=suv. side is object's own (left default). yawDegrees 0 faces +Z, 90 +X."),
+    "motion_analyze": dict(
+        interaction="For the full checks use motion_contract with tool motion_analyze and fields [\"interaction.taskChecks\"]."),
     "motion_scene": dict(
         performers="Not refused if wrong: poses have the units and signs of motion_keyframe. With place, write each person as if alone at the origin facing +Z, +X on their left. "
                    "place.yawDegrees 0 faces +Z, 90 faces +X. Things, obstacles, places on partners and space \"scene\" stay in metres of the scene. Places on a partner, for space "
@@ -57,12 +67,11 @@ FACTS = {
 }
 CONTRACT = dict(
     name=ASK,
-    description="Read-only. The list of tools here is short: names, types and a few words for each field. * marks what is required, ... what was cut. This returns the whole contract "
-                "with ranges, defaults, rules and what each field does. Ask before the first motion_keyframe, motion_scene or motion_audition of a conversation, and when a request is "
-                "refused. Name fields to keep the answer short, e.g. {\"tool\": \"motion_keyframe\", \"fields\": [\"poses.leftHand\", \"objects.drive\"]}.",
-    inputSchema=dict(type="object", required=["tool"], additionalProperties=False, properties=dict(
+    description='Read-only. {} lists tools. {"tool":"motion_keyframe","fields":["poses.leftHand","objects.drive"]} gives full rules. * required, ... shortened. '
+                'Ask before motion_keyframe, motion_scene or motion_audition and after a refusal.',
+    inputSchema=dict(type="object", required=[], dependentRequired={"fields": ["tool"]}, additionalProperties=False, properties=dict(
         tool=dict(type="string", description="Name of a tool in this list."),
-        fields=dict(type="array", items=dict(type="string"), description="Names with dots for what is inside, without indexes and without names that you chose. Left out: the whole tool."))),
+        fields=dict(type="array", items=dict(type="string"), description="With tool, use dotted paths without indexes or custom names. Omit for the whole tool."))),
     _meta={"ruyi.hyperlink/tool": dict(role="info")})
 SHORTENED = "Fields as in ...: the same part of the named field or tool. Ask for it there, or here by its full path."
 
@@ -208,21 +217,29 @@ class Short:
         self.tools, self.listed, self.whole = {ASK: CONTRACT, **tools}, {ASK: CONTRACT, **listed}, dict(whole)
         self.shown = {ASK: CONTRACT, **{name: self.tool(name, row) for name, row in listed.items()}}
 
-    def tool(self, name, row, limit=200):
+    def tool(self, name, row, limit=165):
         schema, props = row["inputSchema"], {}
         for key, value in schema["properties"].items():
             if key in BY_HOSTS and key not in schema.get("required", ()):
                 props[key] = skeleton(value, 0)
             elif name == "motion_plan" and value.keys() == {"description"}:
-                props[key] = dict(description="As in motion_keyframe.")
+                props[key] = dict(description="See motion_keyframe")
             else:
-                props[key] = field(value, 10**6 if key in ENTIRE else limit, FACTS.get(name, {}).get(key, ""))
+                facts = FACTS.get(name, {}).get(key, "")
+                if name == "motion_keyframe" and facts and key != "poses":
+                    value = dict(value, description="")  # FACTS already explains this field. Keep all the inner names.
+                props[key] = field(value, 10**6 if key in ENTIRE else limit, facts)
+        if name == "kimodo_review":
+            from motion_contracts import DESCRIPTIONS
+            row = dict(row, description="Use source=jobs/<id>/motion.npz for a finished job. "+DESCRIPTIONS[name])
         return dict(row, inputSchema=dict(type="object", properties=props, required=list(schema.get("required", ()))), description=" ".join([row["description"].rstrip(), *self.more(name)]))
 
     def more(self, name):
-        if between(self.tools[name]["inputSchema"]):
-            return [f"Field rules in {ASK}. 参数搭配见 {ASK}。"]
-        return [f"Fields in full: {ASK}."] if any(map(nested, self.listed[name]["inputSchema"]["properties"].values())) else []
+        if name == "motion_keyframe":
+            return [f"Optional wait: 0-50 seconds. See {ASK}."]
+        if between(self.tools[name]["inputSchema"]) or any(map(nested, self.listed[name]["inputSchema"]["properties"].values())):
+            return [f"See {ASK}."]
+        return []
 
     def see(self, name, *fields):
         """Where to read on, for the end of a refusal."""
@@ -242,6 +259,14 @@ class Short:
 
     def contract(self, args, *, mark_shorter=False):
         """motion_contract: a tool, or parts of it."""
+        if isinstance(args, dict) and not args and not mark_shorter:
+            # Some clients open an unfamiliar tool with {}. No file access,
+            # generation or fabricated defaults. Only advertise tools present.
+            examples = {"motion_plan": ["poses.support"], "motion_keyframe": ["poses.leftHand", "taskChecks"],
+                        "kimodo_status": ["id"], "kimodo_review": ["source", "views"]}
+            return dict(readOnly=True, tools=list(self.shown),
+                        ask=[dict(tool=k, fields=v) for k, v in examples.items() if k in self.shown],
+                        next="Call motion_contract with one ask entry. Omit fields for the whole tool.")
         if isinstance(args, dict) and isinstance(args.get("fields"), str):
             args = dict(args, fields=[args["fields"]])
         if not isinstance(args, dict) or not isinstance(args.get("tool"), str) or args.keys()-{"tool", "fields"} or not (

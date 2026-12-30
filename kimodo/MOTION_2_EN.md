@@ -8,6 +8,10 @@ Keep the existing `ruyi.hyperlink.v1` receipt and request key format. New capabi
 
 Use [the guide to existing animation](ASSETS_EN.md) for the list of takes, the parameters and the delivery steps. A 30 fps master from `motion_asset_import` goes straight into the editing and review steps below.
 
+Use `motion_find {"want":["bend down and pick up a cup from the floor"],"count":3}` to find recordings and guide entries. Give one to four sentences in Chinese or English, one action each. Each sentence returns up to three actions by default (choose one to five), with other clips of the same action after "also", and up to two `motion_guide` calls. You can say how many degrees to turn, to which side, in place or forward. ≈ marks an unsure match: compare its name and facts with the request. When the words do not meet, `motion_find {"all":"en"}` lists the names of all recorded actions, to choose by meaning. The search creates no job.
+
+Put the pack at `library/real-motions.zip` in the engine folder. Without it you can still search the guide. Use a returned `real/<id>` wherever you would supply a motion NPZ, such as `base.source` in `motion_keyframe`. Recordings use SOMA 77 at 30 fps. The fingers stay still. Edits and exports retain credits and a list of changes.
+
 ## Candidates, review, and seams
 
 - Passing `"samples":4, "review":true, "reviewCandidate":3` to `kimodo_generate` reviews the 3rd sample after generation. If the index is omitted, the 1st sample is still reviewed. Use `kimodo_review` to read other candidates, time ranges, and frame rates separately. Preferably bind the source file to `expectedSources`.
@@ -474,6 +478,47 @@ In the receipt `rlink.audition.timeMapSuggestion`, `sourceSha256`, `phaseIndex`,
 
 If it is `unavailable`, do not automatically increase the count or relax conditions. `other_conflict` means resolve other conflicts first, `constraints_unmet` means the full re-evaluation failed, `guard_rejected` means local metrics degraded or support evidence is insufficient, and `offset_limit` means displacement exceeds the limit. Only after an explicit suggestion is obtained should you consider calling `motion_compose` separately once with the same source digests and ground. Verify `outside_unchanged` and `time_map_guard`, then re-evaluate the new master under the original conditions and review it. Do not treat the trial computation as a completed delivery.
 
+## Resting hands on the thighs after sitting down
+
+Use `layers.seatFit=true` in `motion_keyframe` to try a different seat depth while keeping explicit hand targets. For wrist adjustments alone use `layers.lapFit` with `left`, `right` or `both`. Specify world-space hand positions, palms down and the finger shape. Leave the wrist angle free and allow a quiet final second.
+
+From rules 58, combine the trials with `"layers":{"seatFit":"linkedHands","lapFit":"both"}` to permit small changes to free hand positions. Check `keys.seatFit` first, then `kept`, `seatKept` and the reason in `keys.lapFit`. The trial can retain a verified seat even if the wrist proposal fails. Lost backrest contact may cause both adjustments to be declined. Resubmit the full input to repeat the solve. A few position keys omit the descent and arm transitions.
+
+From rules 60, a standalone seat trial also checks existing backrest proximity at frames and half frames. For a refusal caused by the backrest, `solid` still names the seat. Read `backSolid`, `beforeGapMetres` and `trialGapMetres` to compare the same instant. The optional `backNear` note identifies at least six quiet final frames near a fixed backrest. It uses upper-body skin vertices. A triangle between them can still intersect the top edge. Check a side close-up before leaning back. Shallow sitting and preparation to rise often need space.
+
+## Reading local repair trials
+
+From rules 57, `keys.repairTrials` refers to `keys.interaction.worst` by the zero-based `worstIndex` and identifies the body part, frame and `trialState`. Only `improved` reports a successful whole-take trial. Compare the two values and unit in `tried`, then verify a new submission. With `insufficient` the tested edits fell short of a one-third reduction. With `regression`, a local improvement made another problem worse. An `unverified` trial is inconclusive. The original take never applies these trials.
+
+When a `way` proposal could not be fully checked, inspect `unverifiedWays` in `view="focus"`. Its receipt omits the suggested `write` poses. Check the fields and frames in `wayRequests`, then retry that reach separately.
+
+## Lifting a box off a shelf
+
+Use a full `motion_keyframe` take with a fixed level shelf, a rigid box and a `held.palmPose` through the last frame. Specify the intended underside contact, support and destination with `taskChecks`. From rules 56, four `graspFit` modes can try a new path for the receiving hand, including finger and palm controls and extra hand keys. The original take is always delivered separately.
+
+- With an authored box path, use `pickup` to preserve the object keys. Use `delayLift` only if a later vertical lift is acceptable. It keeps the horizontal path and the pickup position.
+- Without an authored path, `draw` permits adding a pull towards the edge. Use `restage` only if the starting position of the box may also change.
+
+Inspect the trial in `kimodo_status` with `view="focus"`, then read `alternatives.graspFit` with `view="edits"`. Only a recommendation includes a complete `candidate` to submit as a fresh `motion_keyframe` request. Compare the scores, warnings and frames of palm support in `before` and `after`. Check `edits` for changes through pickup. Wrist interpolation can still shift the carried box. Read `carry` for the peak centre displacement, its frame, the final displacement in millimetres and the maximum turn difference in degrees.
+
+`transfer` checks the geometric centre against measured support at quarter-frame intervals. It combines the supporting shelf patch and palm contact points up to pickup, then uses the palm alone. `exportTransfer` rechecks at the precision of the saved object tracks before a recommendation. The test cannot establish stability under gravity and friction. Review the timing, wrist and elbow in side and close hand views.
+
+## A one-handed pinch
+
+From rules 59, use `graspFit="pinch"` on a full take with one rigid hold through the last frame. Leave out hanging, levelling and `palmPose`. Key `fingers` at or just before pickup and keep one closing shape throughout the hold. Use `taskChecks.touches.onSolid` to choose the intended box when a prop has several parts.
+
+The trial first tries finger edits. Without an authored object path or a previous offset, it can also suggest `held.gripOffsetMetres` (up to 20 mm) together with `held.gripApproach="pinch"`. The wrist moves earlier on approach and keeps its orientation. A free elbow can move. The original is preserved. Read the reason and peak shifts in `view="focus"`, then check `candidate` and `edits` in `view="edits"`. Only a recommendation supplies a full request to resubmit.
+
+Each held frame needs facing thumb and finger patches on the same part within 5 mm, with normals at least 150° apart and at most 2 mm of sampled hand penetration into that prop. For each opposing digit, `before.thumbPairs` and `after.thumbPairs` give the frame count, peak distance between rig tips in metres and its frame. Counts may overlap. For a pinky-only opposition, review the hand close-up at the suggested frame to judge the stretch. Geometry cannot establish force or comfort.
+
+## Resubmitting a verified grip suggestion
+
+From rules 61, open `kimodo_status` with `view="edits"` and look for `alternatives.graspFit.shortRequest`. This option is for a fully tested, recommended change with a self-contained candidate in the current studio under the current rules. When space allows, `view="focus"` also lists it under `resubmit`.
+
+Review the edits and the problem frames first. To accept the complete suggestion, pass the `shortRequest` object unchanged to `motion_keyframe`. Leave its single frame-zero placeholder intact. The engine resolves the full candidate, validates and solves it as a new job, and preserves the original. You can supply a wait time, priority and a fresh idempotency key. Edit the full `candidate` to customize the motion. Also use the full candidate in a different studio, with an older receipt or if a file is missing.
+
+Before using `motion_plan`, check `planNeedsSupport`. A manual pose may run without an explicit declaration of weight-bearing parts. The note gives the first missing field, its frame and a count. The edits view lists all affected frames. Set `support` in the full candidate according to the intended action before planning. An empty list means flight.
+
 ## Two-hand grip distance
 
 `motion_audition` supports `"criteria":{"grip":{"distanceMetres":0.42,"toleranceMetres":0.03,"startFrame":12,"endFrame":48}}`, checking the distance between the palms in a frame window that excludes the right endpoint. This example requires the distance to stay between 0.39 and 0.45 meters. The grip distance result is unknown when reliable coordinates for either palm are missing or the frame window is not fully covered.
@@ -821,6 +866,22 @@ Coordinates are in meters, Y is up, the character faces +Z, and +X is the charac
   - If a target is out of reach, check `result.keys.warnings` and `reach[].atSeconds`. Where available, `reach[].write` and `contacts[].write` suggest changes. Try one, solve again and check the result.
   - A sustained ankle twist over 50° can trigger a `yawDegrees` suggestion. `ankle_wrung_in_clip` flags an existing twist and does not fail the edit.
   - Saved jobs keep their angle settings. A fresh request uses the defaults above. In `motion_scene` set `performers.<name>.degrees` for a performer with `source` and `poses`.
+- **Let the engine find the body: `way`**
+  - Write `"way":"auto"` in the first pose. The later ones then only say what matters: where one hand goes, or where the eyes look. The engine fills in the pelvis, the trunk and the feet that are left out, as a person would do it: stand and stretch, go up on the toes, bend, squat, kneel on one knee, with steps or a turn of the feet where they are needed.
+  - `auto` holds from its pose to the end. `stand`, `tiptoe`, `bend`, `squat` and `kneel` name a way, for that one pose only.
+  - **What you write always counts.** Where a pose writes the place or tilt of the pelvis or the lean of the trunk, the body is yours and nothing is filled in.
+  - A hand that shall stay needs the same place in two poses, or a contact. After a place that is written once it sets off to the next one, or to `relax`, at once.
+  - `result.keys.ways` says what was done: `done` `true` means filled in, `wrote` has the poses that were added and `why` the reason. With `done` `false` nothing was filled in and `why` says what is missing: out of reach, no time, or a body that is already written.
+  - Not together with `base`, and not in `motion_scene`. `motion_fit` first fills in the body for the old size and then changes the kit.
+- **What a body would do: `result.keys.ways`**
+  - Where no `way` is written this is advice only.
+  - Where a pose places only one hand, or only says where to look, and leaves the pelvis and the trunk out, the engine says how a person would do it: stand and stretch, go up on the toes, bend, squat, kneel on one knee, with a step or a turn of the feet. **The motion stays as it is.** This is advice only.
+  - `way` is the way, `steps` how many steps, `turnDegrees` how far the feet turn. `why` says where the hand goes, for how long, and what speaks against the next best way, which is `next`. A stay that nothing tells counts as 1 second and a load as 0 kg. Every guess stands in `assumed`.
+  - `write` has rows to paste into `poses`, merged by `frame`. The engine has tried them: `tried` says how many metres the hand was short before and after. If they bring another fault there is no `write`. If there was no time for a trial, `tried` is `false`.
+  - Steps and turns take time. If there is not enough, there is no `write`. `needsSeconds` says how much it takes and `why` the first frame for the hand. The engine never changes a time that you wrote.
+  - `way` `none` means that nothing that was tried gets there, and `shortMetres` how much is missing. The other hand, both hands, leaning on something, sitting and standing on something are not tried yet.
+  - The place and tilt of the pelvis, the lean of the trunk and the two feet count as written, and then there is no advice about them. Nothing is said either for edits with `base`, scenes with several people, drafts, on a walk, in the air or on a seat.
+  - Flat ground only, and obstacles are not seen. The prices are in `motion_prices.json`, and 1 is one step. What is good or bad for a joint is still up to `interaction`.
 
 ### How to read the results
 
@@ -1369,7 +1430,7 @@ Use `"lockFeet":true` or `"repair":true` in `motion_compose` and `motion_loop`. 
 }
 ```
 
-- Do not trigger automatic repair or extra foot locking by default. The existing seam parameter `stabilizeFeet` is on by default and applies small root position corrections to overlap segments. When a plain blend would drag a planted foot along the ground, it instead repositions the foot in the air or adds a short step, and the following segment shifts as a whole (see below). `lockFeet` uses continuous support intervals for the ankle and toe separately on the complete final clip, at least 3 frames, with a maximum horizontal correction of 8 cm per correction, and preserves the ankle's world orientation. Support is inferred from speed and height. If no valid support is found, do not perform foot locking.
+- Do not trigger automatic repair or extra foot locking by default. The existing seam parameter `stabilizeFeet` is on by default and applies small root position corrections to overlap segments. When a plain blend would drag a planted foot along the ground, it instead repositions the foot in the air or adds a short step, and the following segment shifts as a whole (see below). `lockFeet` uses continuous support intervals for the ankle and toe separately on the complete final clip, at least 3 frames, with a maximum horizontal correction of 8 cm per correction, and preserves the ankle's world orientation. Support is inferred from speed and height. If no valid support is found, do not perform foot locking. When the other foot stands, `lockFeet` tries to turn a slide into a step and lists slides left alone because the foot bears weight under `carries`.
 - `repair` checks only isolated root spikes and handles ground penetration when `groundMetres` is provided. Foot locking must be set separately with `"lockFeet":true`. Keep it off for deliberate foot sliding, movement on ice, or insufficient support evidence. To preserve horizontal sliding within a seam in full, you can also set `"stabilizeFeet":false`. G1 supports only root trajectory repair. Root spike handling is limited to large, single-frame reverse deviations of 15 to 80 mm. The maximum vertical lift of the root trajectory is 8 cm. Prolonged ground penetration or excessive deviations may require manual revision.
 - Multi-segment joins attempt `seam_root` only when `"repairSeams":true` is set separately. When the horizontal acceleration peak is above 20 m/s² and more than 10% higher than the original clip peaks on both sides, smooth the horizontal trajectory in the composite overlap segment. Boundaries, support frames, support speeds, hand and foot targets and their falloff intervals, and all vertical coordinates remain unchanged. The correction displacement is at most 20 cm and does not exceed the seam's original maximum single-step displacement. Keep only solutions that reduce the local acceleration peak by more than 10% and do not increase the maximum single-step displacement. Leave it off by default when scene anchors or prop positions are sensitive. Check actual changes with `maxCorrectionMetres`, `peakFrame`, `changedRanges`, and `seams`.
 - The master and `repair.stages` in `edit.json` record each item as `accepted`, `skipped`, or `rejected`, including the rejection reason and candidate measurements. The original contact intervals are fixed. Check target improvement step by step and limit new peaks in rotation, acceleration, sliding, and ground penetration. If improvement is insufficient or a guardrail is exceeded, roll back that step. `status=unchanged` means no corrections were adopted.
@@ -1417,6 +1478,8 @@ Codes that are put together by a rule:
 | `contact_cannot_stay` | a foot should stand still in frames in which it takes steps | `part` |
 | `foot_slips` | a supporting foot slides or hops | `value` (m), `part` |
 | `heel_raised` | the solver raised the heel to ease the ankle | `value` (degrees), `part` |
+| `seat_walk_in` | a walk ends directly in a sitting pose, so the feet may land under the seat | `object` |
+| `seat_facing_back` | the pelvis faces the back of the seat, measured from the seat's forward direction | `value` (degrees), `object` |
 | `foot_pivot_off` | a pivoting foot stands off its place | `value` (m), `part` |
 | `long_step` | a foot travels far in one step | `value` (m), `part` |
 | `knee_turns_back` | a knee turns back | `value` (degrees), `part` |
@@ -1542,6 +1605,7 @@ Codes that are put together by a rule:
 |---|---|---|
 | `join_turn` | a joint turns too fast at a join | `value` (degrees), `part` |
 | `joins_rough` | rough joins | – |
+| `foot_slides` | a foot slides over the floor | `value` (cm), `part` |
 | `time_map_reverted` | the new timing was taken back | – |
 | `expected_frames_old` | expectedFrames has the length of older engines | – |
 | `saved_frame_count` | the saved frame count is kept to fit the edit | – |
@@ -1677,6 +1741,8 @@ Codes that are put together by a rule:
 | `clipping` | a part of the body inside a thing |
 | `close_shave` | the head passes an edge with hardly any air |
 | `self_clipping` | one part of the body inside another |
+| `opposite_limb_cut` | a hand cuts through the opposite arm or hand, with a frame range, deepest sample and an estimate of local depth in metres when available |
+| `hand_sampling` | fast hand travel reached the sampling limit between frames. Inspect in slow motion from the indicated frame. Coverage is uncertain |
 | `hand_through` | a hand comes out on the other side of a thing |
 | `grip_beside` | the palm is beside the handle |
 | `grip_faces_away` | the palm looks past the handle |
@@ -1688,6 +1754,7 @@ Codes that are put together by a rule:
 | `held_tilt` | greatest tilt and frame during a hold, with a warning only if requested level |
 | `released_in_air` | position and height above the nearest surface after an unsupported release |
 | `open_hand_pulls` | an open hand moves a part, and the palm looks away |
+| `slide_friction` | a grounded object slides under an open palm in sustained contact. Check forces and friction separately |
 | `palm_off_surface` | a hand is put on a surface, and its palm looks past it |
 | `palm_beside_surface` | a hand is put on a surface, and its palm stays in front of it |
 | `arrives_closed` | the hand comes to a handle as a fist |
@@ -1863,6 +1930,7 @@ Codes that are put together by a rule:
 | `seam_slide` | another foot slides at a join |
 | `out_of_reach` | a hand or foot is short of its place |
 | `target_missed` | a joint misses its place |
+| `easier_way` | a person would do it another way, which the sentence names |
 | `feet_slide` | the feet slide far |
 | `feet_uncertain` | foot support is unclear. Check the motion before comparing slide distances. |
 | `joint_past_limit` | a joint goes past its limit |
@@ -1880,6 +1948,14 @@ Codes that are put together by a rule:
 | `craft_unavailable` | the acting could not be measured |
 | `craft_not_covered` | nothing measured for this kind of movement |
 | `intent_conflict` | looks unlike the asked movement |
+| `grasp_distance` | the hand is separated from the held object or sinks too far into it |
+| `handoff_gap` | the transfer lacks clear evidence of both hands reaching the object together |
+| `hand_path` | check the hand or forearm near an obstacle at the peak frame and consider the suggested local edit |
+| `load_overlap` | a solid on the carried object overlaps an obstacle, possibly between frames |
+| `sole_motion` | the sole moves relative to its support, which may be an intentional shuffle |
+| `surface_unmeasured` | insufficient evidence to measure surface contact |
+| `way_skipped` | an action was skipped, with the frame and any conflicting fields |
+| `way_blocked` | the requested route could not be completed in the reported interval |
 | `intent_weak` | looks little like it |
 | `intent_inconclusive` | cannot be told |
 | `gesture_conflict` | gesture unlike the asked one |

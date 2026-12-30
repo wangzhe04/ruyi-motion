@@ -203,6 +203,21 @@ class ShortList(unittest.TestCase):
         self.assertRegex(str(caught.exception), r"request\.wait.*outer motion_fit")
         self.assertIn('See motion_contract {"tool": "motion_fit", "fields": ["request"]}.', SHORT.refused("motion_fit", caught.exception))
 
+    def test_discovery_returns_call_ready_queries_without_guessing_a_tool(self):
+        schema = Draft202012Validator(SHORT.shown[short.ASK]["inputSchema"])
+        schema.validate({})
+        self.assertFalse(schema.is_valid({"fields": ["poses"]}))
+        index = SHORT.contract({})
+        self.assertTrue(index["readOnly"])
+        self.assertEqual(index["tools"], list(SHORT.shown))
+        self.assertLess(short.size(index), 1800)
+        self.assertEqual({args["tool"] for args in index["ask"]}, {"motion_plan", "motion_keyframe", "kimodo_status", "kimodo_review"})
+        for args in index["ask"]:
+            schema.validate(args)
+            self.assertEqual(list(SHORT.contract(args)["fields"]), args["fields"])
+        with self.assertRaisesRegex(ValueError, "Write"):
+            SHORT.guide({})
+
     def test_the_whole_contract_is_one_question_away(self):
         ask = SHORT.contract
         hand = ask(dict(tool="motion_keyframe", fields=["poses.leftHand"]))["fields"]["poses.leftHand"]
@@ -226,7 +241,7 @@ class ShortList(unittest.TestCase):
             for args in (dict(tool=name), dict(tool=name, fields=list(plugin.TOOLS[name]["inputSchema"]["properties"]))):
                 self.assertLess(short.size(ask(args)), 60000, name)
         for wrong, text in ((dict(tool="motion_key"), "There is no tool 'motion_key'"), (dict(tool="motion_keyframe", fields=["poses.leftHnd"]), "poses has no field 'leftHnd'. It has: .*leftHand"),
-                            ({}, "Write"), (dict(tool="motion_keyframe", field=["x"]), "Write"), (dict(tool="motion_keyframe", fields=[1]), "Write")):
+                            (dict(fields=["poses"]), "Write"), (dict(tool="motion_keyframe", field=["x"]), "Write"), (dict(tool="motion_keyframe", fields=[1]), "Write")):
             with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, text):
                 ask(wrong)
 

@@ -1,8 +1,12 @@
 """One part of the body in another, measured on the skin and also half way between two frames that are far apart. Metres."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
+import math
 
 import numpy as np
 
+import motion_geometry_cache
 import motion_rules as rules
 import motion_skin
 
@@ -21,6 +25,96 @@ _THICK = dict(arm=.05, hand=.035, leg=.085, foot=.05, torso=.17, head=.12)
 
 def _kind(part):
     return part.split("-")[-1]
+
+
+# A scheduler can supply the complete, standard check for its own request. No device
+# library is loaded by this module, and other threads keep their own choice.
+_BACKEND = ContextVar("motion_selfclip_backend", default=None)
+DIRECTIONS = tuple(direction for a, b in PAIRS for direction in (((a, b), (b, a)) if _kind(a) == _kind(b) else ((a, b),)))
+_FIELDS = {"part", "other", "where", "in", "depthMetres", "startFrame", "endFrame", "peakFrame", "moveMetres", "at"}
+_WORDS = dict(arm=("upper arm", "forearm", "hand"), hand=("hand", "fingers"), leg=("thigh", "shin", "foot", "toes"), foot=("foot", "toes"))
+
+
+@contextmanager
+def backend(dispatch):
+    """dispatch(job) returns JSON rows or None to choose local measurement. Only the current context uses it."""
+    token = _BACKEND.set(dispatch)
+    try:
+        yield
+    finally:
+        _BACKEND.reset(token)
+
+
+def valid_job(job):
+    """The reference skeleton in metres. Service jobs have no options that might silently be ignored."""
+    if type(job) is not dict or job.keys() != {"turned", "xyz"}:
+        return False
+    t, x = job["turned"], job["xyz"]
+    if not all(isinstance(a, np.ndarray) and a.dtype == np.float64 and a.flags.c_contiguous for a in (t, x)):
+        return False
+    return (t.ndim == 4 and 0 < len(t) <= 512 and t.shape[1:] == (77, 3, 3) and x.shape == t.shape[:-1]
+            and np.isfinite(t).all() and np.isfinite(x).all() and np.max(np.abs(t)) <= 1.001 and np.max(np.abs(x)) <= 1000.)
+
+
+def _places(part):
+    if part == "torso":
+        return ("belly", "chest")
+    if part == "head":
+        return ("head",)
+    side, kind = part.split("-")
+    return tuple(f"{side} {word}" for word in _WORDS[kind])
+
+
+def valid_rows(rows, frames):
+    """Check the response shape, body parts and frame bounds. No rows means there was no overlap."""
+    if type(rows) is not list or type(frames) is not int or frames <= 0 or len(rows) > frames*len(DIRECTIONS):
+        return False
+    prev = math.inf
+    for row in rows:
+        if type(row) is not dict or row.keys() != _FIELDS or not all(type(row[k]) is str for k in ("part", "other", "where", "in")):
+            return False
+        a, b = row["part"], row["other"]
+        if a not in motion_skin.PARTS or (a.replace("foot", "leg"), b) not in DIRECTIONS:
+            return False
+        if row["where"] not in _places(a) or row["in"] not in _places(b):
+            return False
+        start, peak, end = row["startFrame"], row["peakFrame"], row["endFrame"]
+        if not all(type(v) is int for v in (start, peak, end)) or not 0 <= start <= peak < end <= frames:
+            return False
+        depth = row["depthMetres"]
+        if type(depth) is not float or not .02 <= depth <= min(prev, 10.):
+            return False
+        prev = depth
+        for k in ("moveMetres", "at"):
+            v = row[k]
+            if type(v) is not list or len(v) != 3 or not all(type(n) is float and math.isfinite(n) for n in v):
+                return False
+    return True
+
+
+def prefetch(tracks, sk, args, *, published=False):
+    """Overlap an optional standard check with the CPU obstacle or trace pass."""
+    sender = _BACKEND.get()
+    if sender is not None and rules.rule() >= 21:
+        from motion_selfclip_prefetch import Prefetch
+        if isinstance(sender, Prefetch):
+            sender.start(tracks, sk, args, published=published)
+
+
+def _remote(dispatch, turned, xyz):
+    job = dict(turned=np.ascontiguousarray(turned), xyz=np.ascontiguousarray(xyz))
+    if not valid_job(job):
+        return None
+    try:
+        with backend(None):
+            rows = dispatch(job)
+        if valid_rows(rows, len(turned)):
+            return rows
+    except InterruptedError:
+        raise
+    except Exception:
+        # A failed worker or an unavailable queue must not suppress a collision.
+        return None
 
 
 @lru_cache(maxsize=None)
@@ -98,10 +192,14 @@ def _gap(one, other):
     return np.linalg.norm(w+u*s[..., None]-v*t[..., None], axis=-1).min(axis=(1, 2))
 
 
-def inside(points, body, ways, own, tree):
-    """How deep each point is below the skin made of these spots, and the way out. Only the skin of the part itself counts."""
+def inside(points, body, ways, own, tree, *, directions=True):
+    """Depth and, if requested, the way out. Only the skin of the part itself counts.
+
+    Thin obstacles only need the depths. In that case the second result is None.
+    """
     first, one = tree.query(points, k=1)
-    depth, out = -np.maximum(first-.012, 1e-6), ways[one]
+    depth = -np.maximum(first-.012, 1e-6)
+    out = ways[one] if directions else None
     # Only what the nearest spot does not see far outside is worth a closer look.
     some = np.flatnonzero((np.einsum("ni,ni->n", points-body[one], ways[one]) < .008) & (first < .2))
     if len(some):
@@ -111,8 +209,11 @@ def inside(points, body, ways, own, tree):
         flat = np.sum(share*np.einsum("nki,nki->nk", points[some][:, None]-body[ids], ways[ids]), axis=1)
         # Far from every spot is not inside, whatever the nearest normal says.
         inside = (flat < 0) & (away[:, 0] < np.maximum(.03, 1.5*-flat)) & (np.sum(share*own[ids], axis=1) > .6)
-        depth[some[inside]], out = -flat[inside], out.copy()
-        out[some] = np.sum(share[..., None]*ways[ids], axis=1)
+        depth[some[inside]] = -flat[inside]
+        if directions:
+            out[some] = np.sum(share[..., None]*ways[ids], axis=1)
+    if not directions:
+        return depth, None
     return depth, out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
 
 
@@ -142,19 +243,39 @@ class Posed:
 COARSE = 3                                     # every third frame first, the others where something can happen between them
 
 
+def _moments(pair, one, other, result):
+    """Both evaluators fill result after each round. A later round may ask about intervening frames."""
+    a, b = pair
+    near = _gap(one, other)-_THICK[_kind(a)]-_THICK[_kind(b)] < NEAR
+    if not near.any():
+        return
+    way = one[:, -1, 1]-other[:, 0, 0]
+    move = np.r_[np.linalg.norm(np.diff(way, axis=0), axis=1), 0.]
+    frames = np.flatnonzero(near)
+    first = [int(f) for f in frames if f % COARSE == 0 or not near[max(0, f-1)] or f+1 == len(near) or not near[f+1]]
+    yield [(f, 0.) for f in first]
+    known = sorted(first)
+    more = []
+    for f, g in zip(known, known[1:]):
+        if g-f < 2 or not near[f:g].all():
+            continue
+        # From one side and from the other: can it be inside on the way?
+        if result[f, 0.][0]+result[g, 0.][0]+float(move[f:g].sum()) > 0:
+            more.extend((k, 0.) for k in range(f+1, g))
+    yield more
+    yield [(int(f), k/count) for f in frames if f+1 < len(near) and near[f+1] and move[f] > FAST and max(result.get((f, 0.), (-1,))[0], result.get((f+1, 0.), (-1,))[0]) > -move[f]
+           for count in (min(5, int(move[f]/FAST)+1),) for k in range(1, count)]
+
+
 def depths(posed, pair):
     """Metres of the first part in the second at every moment that matters: moments, depth, spot, way out, owner."""
     from scipy.spatial import cKDTree
-    xyz, (a, b) = posed.xyz, pair
+    xyz, (a, b), result = posed.xyz, pair, {}
     one, other = _lines(posed.names, xyz, a), _lines(posed.names, xyz, b)
-    near = _gap(one, other)-_THICK[_kind(a)]-_THICK[_kind(b)] < NEAR
-    if not near.any():
-        return None
-    (mine, owner), (theirs, own) = _spots(a, b), shell(b)
-    way = one[:, -1, 1]-other[:, 0, 0]
-    move, result = np.r_[np.linalg.norm(np.diff(way, axis=0), axis=1), 0.], {}
-
-    def ask(moments):
+    for moments in _moments(pair, one, other, result):
+        if not moments:
+            continue
+        (mine, owner), (theirs, own) = _spots(a, b), shell(b)
         used = sorted({f for f, _ in moments} | {min(f+1, len(xyz)-1) for f, s in moments if s})
         points, body = posed.at((a, b), mine, used), posed.at(b, theirs, used, True)
         for f, share in moments:
@@ -167,20 +288,8 @@ def depths(posed, pair):
             deep, out = inside(p, q, n, own, tree)
             m = int(deep.argmax())
             result[f, share] = float(deep[m]), p[m], out[m], owner[m]
-    frames = np.flatnonzero(near)
-    first = [int(f) for f in frames if f % COARSE == 0 or not near[max(0, f-1)] or f+1 == len(near) or not near[f+1]]
-    ask([(f, 0.) for f in first])
-    known = sorted(first)
-    more = []
-    for f, g in zip(known, known[1:]):
-        if g-f < 2 or not near[f:g].all():
-            continue
-        # From one side and from the other: can it be inside on the way?
-        if result[f, 0.][0]+result[g, 0.][0]+float(move[f:g].sum()) > 0:
-            more.extend((k, 0.) for k in range(f+1, g))
-    ask(more)
-    ask([(int(f), k/count) for f in frames if f+1 < len(xyz) and near[f+1] and move[f] > FAST and max(result.get((f, 0.), (-1,))[0], result.get((f+1, 0.), (-1,))[0]) > -move[f]
-         for count in (min(5, int(move[f]/FAST)+1),) for k in range(1, count)])
+    if not result:
+        return None
     moments = sorted(result)
     return moments, np.array([result[m][0] for m in moments]), *([result[m][k] for m in moments] for k in (1, 2, 3))
 
@@ -189,17 +298,47 @@ def _soft(a, b):
     return SOFT.get("legs" if (a, b) == ("left-leg", "right-leg") else f"{_kind(a)}-{_kind(b)}", SOFT["other"])
 
 
+@motion_geometry_cache.remember("legs")
 def measure(turned, xyz, size=1., *, before=None, least=.02, pairs=PAIRS, window=None):
     """Rows of every part that is in another by more than what gives way, deepest first. xyz is in metres of the scene, size how big the body is.
 
     before are (rotations, positions) of a clip that was edited: what it did already is not the edit's fault."""
-    turned, small, rows = np.asarray(turned, float), np.asarray(xyz, float)/size, []
+    dispatch = _BACKEND.get()
+    # The standard leg-only report measures both directions. An empty result
+    # contributes no rows to sorting or deduplication in a full CPU report.
+    if (dispatch is None and pairs is PAIRS and PAIRS[0] == ("left-leg", "right-leg")
+            and size == 1. and least == .02 and before is None and window is None
+            and motion_geometry_cache.legs_clear(measure, turned, xyz, size)):
+        pairs = PAIRS[1:]
+    turned, small = np.asarray(turned, float), np.asarray(xyz, float)/size
+    if (dispatch is not None and rules.rule() >= 21 and size == 1. and before is None and least == .02
+            and pairs == (("left-leg", "right-leg"),) and window is None):
+        from motion_selfclip_prefetch import Prefetch
+        if isinstance(dispatch, Prefetch):
+            try:
+                found = dispatch.legs(turned, small)
+                if found is not None:
+                    return found
+            except InterruptedError:
+                raise
+            except Exception:
+                pass
+    if (dispatch is not None and rules.rule() >= 12 and size == 1. and before is None and least == .02 and pairs is PAIRS and window is None):
+        found = _remote(dispatch, turned, small)
+        if found is not None:
+            return found
     posed, was_posed = Posed(turned, small), None if before is None else Posed(np.asarray(before[0], float), np.asarray(before[1], float))
+    return _summary(small, lambda pair: depths(posed, pair), size=size, pairs=pairs, least=least, window=window, before=was_posed)
+
+
+def _summary(small, read, *, size=1., pairs=PAIRS, least=.02, window=None, before=None):
+    """Turn the deepest points into the same report for both evaluators."""
+    rows = []
     for pair in pairs:
         a, b = pair
-        found = [(pair, depths(posed, pair))]
+        found = [(pair, read(pair))]
         if _kind(a) == _kind(b):
-            found.append(((b, a), depths(posed, (b, a))))
+            found.append(((b, a), read((b, a))))
         for (one, other), row in found:
             if row is None:
                 continue
@@ -209,8 +348,12 @@ def measure(turned, xyz, size=1., *, before=None, least=.02, pairs=PAIRS, window
             worst = np.zeros(len(small))
             np.maximum.at(worst, frame, depth)
             if before is not None:
-                old = depths(was_posed, (one, other))
-                was = np.zeros(max(len(small), len(before[1])))
+                # Comparing to the unedited clip only resets depths to zero. If
+                # no frame reaches the report threshold now, none can after it.
+                if worst.max(initial=0.) < least:
+                    continue
+                old = depths(before, (one, other))
+                was = np.zeros(max(len(small), len(before.xyz)))
                 if old is not None:
                     np.maximum.at(was, np.array([m[0] for m in old[0]]), old[1]-_soft(a, b))
                 worst = np.where(worst > was[:len(worst)]+.01, worst, 0.)
@@ -253,7 +396,7 @@ def _name(part, spot, xyz, frame):
     else:
         side, kind = part.split("-")
         chain = [side.capitalize()+name for name in _CHAINS[kind]]
-        words = [f"{side} {word}" for word in dict(arm=("upper arm", "forearm", "hand"), hand=("hand", "fingers"), leg=("thigh", "shin", "foot", "toes"))[kind]]
+        words = _places(part)
     joints = np.array([xyz[frame, names.index(name)] for name in chain])
     if part == "torso":
         return words[int(np.linalg.norm(joints-spot, axis=1).argmin())]

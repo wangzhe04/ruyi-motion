@@ -18,6 +18,38 @@ def stand(frame, **more):
 
 
 class TrackTests(unittest.TestCase):
+    def test_relaxed_arm_refines_one_step_edges_without_relaxing_clearance(self):
+        give = np.array([5., 0., 5., 0., 5., 5., 5., 0., 10., 5., 0., 5.])
+        near = np.ones(len(give), bool)
+        near[9] = False
+        for limit in (.001, .37, 2.4, 4.999):
+            out = solver._refine_arm_give(give, near, lambda v: v < limit)
+            edges = [2, 4, 6]
+            self.assertTrue((out[edges] >= limit).all())
+            self.assertTrue((out[edges]-limit <= 5./32).all())
+            np.testing.assert_array_equal(np.delete(out, edges), np.delete(give, edges))
+        self.assertEqual(give[2], 5.)
+        np.testing.assert_array_equal(solver._refine_arm_give(give, ~near, lambda x: x < 5.), give)
+        self.assertIs(solver._refine_arm_give(give, near & False, self.fail), give)
+
+    def test_bend_guard_is_relative_to_the_bones_and_compares_solves(self):
+        for side in solver.SIDES.values():
+            for limb in ("arm", "leg"):
+                a, b, c = side[limb][-3:]
+                for scale in (.4, 1., 2.5):
+                    pose = np.zeros((5, 77, 3))
+                    pose[:, [a, b, c]] = scale*np.array([[0., 0., 0.], [.3, .3, 0.], [0., .6, 0.]])
+                    pose[3:] += 3.*scale
+                    other = pose.copy()
+                    self.assertFalse(motion_keys._bend_jump(pose, other))
+                    other[3, b, 0] -= .03*scale
+                    self.assertFalse(motion_keys._bend_jump(pose, other))
+                    other[3, b, 0] -= .57*scale
+                    self.assertTrue(motion_keys._bend_jump(pose, other))
+                    other[3, c, 0] -= .6*scale
+                    self.assertFalse(motion_keys._bend_jump(pose, other))
+                    self.assertFalse(motion_keys._bend_jump(pose, pose+scale))
+
     def test_a_spring_comes_to_rest_and_never_blows_up(self):
         push = np.zeros((600, 1))
         push[10:14] = 1.

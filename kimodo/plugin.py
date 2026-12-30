@@ -21,6 +21,7 @@ import motion_credits
 import motion_film
 import motion_findings
 import motion_hyperlink as rlink
+import motion_library
 import motion_listing
 from motion_quality import LIMITS, quality_policy, requirements
 import motion_rules
@@ -96,13 +97,22 @@ READERS = {
 
 
 def source(name, extensions, limit=64):
-    if (not isinstance(name, str) or not name.startswith(("inbox/", "jobs/", "motions/"))
+    real = motion_library.real(name)
+    if (not isinstance(name, str) or not (real or name.startswith(("inbox/", "jobs/", "motions/")))
             or "\\" in name or ":" in name or ".." in name.split("/")):
         raise ValueError(f"{name!r} is not a path inside the studio. Copy the file into the folder inbox of the studio (root in kimodo_info) "
                          "and call it inbox/<file>. Results are jobs/<job id>/motion.npz.")
     root = HOME.resolve()
     if name in rlink.snapshots:
         path = rlink.snapshots[name]
+    elif real and ".npz" not in extensions:
+        raise ValueError(f"{name} is a motion NPZ. This input takes {', '.join(sorted(extensions))}.")
+    elif real:
+        if __name__ == "__main__":
+            # Admission needs skeletons only. Workers choose their own package before taking snapshots.
+            from engine import light_package
+            light_package()
+        path = motion_library.path(root, name[5:])
     else:
         path = (root / name).resolve()
         if not path.exists() and path.is_relative_to(root):
@@ -118,7 +128,8 @@ def source(name, extensions, limit=64):
                     "Wait for it with kimodo_status, then ask again." if state.get("state", "queued") in ("queued", "running")
                     else "Its kimodo_status names the files that it left."))
             raise FileNotFoundError(f"{name} does not exist. Results are jobs/<job id>/motion.npz, reviews motions/<review id>/.")
-    if not path.is_relative_to(root) or path.relative_to(root).parts[0] not in ("inbox", "jobs", "motions"):
+    cached = real and path.parent == root/"cache"/"real"
+    if not path.is_relative_to(root) or not cached and path.relative_to(root).parts[0] not in ("inbox", "jobs", "motions"):
         raise ValueError(f"{name} leads out of the studio. Copy the file itself into inbox.")
     kind, takes = path.suffix.lower(), f"This input takes {', '.join(sorted(extensions))}."
     if path.is_dir():
@@ -167,9 +178,9 @@ def string(description):
 BOOL = {"type": "boolean"}
 REPAIR = dict(BOOL, description="Guarded root spike correction and floor lift with groundMetres. Does not "
               "enable foot locking or horizontal seam repair. Inspect accepted, skipped and rejected stages.")
-FOOT_LOCK = dict(BOOL, default=False, description="Explicit human ankle and toe stance IK. Leave off for "
-                 "intentional sliding, skating or uncertain contacts.")
-FILE = string("Relative path from kimodo_info, e.g. inbox/a.npz or jobs/<id>/01/motion.npz")
+FOOT_LOCK = dict(BOOL, default=False, description="Hold planted human feet. Step over slides if the other foot stands. Off for skating.")
+FILE = string("Studio path, e.g. inbox/a.npz or jobs/<id>/motion.npz, or real/<id>.")
+STUDIO_FILE = string("Path relative to the studio in kimodo_info.")
 ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
 WAIT = number(0, 50)
 TYPES = ("root2d", "fullbody", "left-hand", "right-hand", "left-foot", "right-foot", "end-effector")
@@ -214,7 +225,7 @@ tool("kimodo_generate", "Describe one person's motion in English, one sentence p
          "weights": array(number(0, 30, "number"), 2),
          "constraints": array(dict(type="object", description="Kimodo constraints.json item. "
                                    "root2d uses frame_indices and smooth_root_2d [[x,z],...]."), 128),
-         "constraintFile": FILE,
+         "constraintFile": STUDIO_FILE,
          "pins": array(dict(type="object", properties={
              "source": FILE, "type": enum(*TYPES[1:-1]), "frames": array(number(0, 9599), 9600),
              "targetFrames": array(number(0, 9599), 9600)}, required=["source", "type", "frames"],
@@ -253,7 +264,8 @@ tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SM
      ["source", "to"])
 tool("kimodo_review", "Look at a take. TO JUDGE A MOTION WITH THINGS IN IT write views (or problems): within seconds one sheet of still pictures shows the real skin "
      "and every solid with its shape, see-through where it hides the body, red where the body is too deep in it, purple where it is in it and let pass, green only where it touches. "
-     "Without them it makes a film, which takes minutes: "
+     "For an MP4 preview of a human NPZ without Blender, set quick=true and film=true. "
+     "The default film uses Blender and takes minutes. "
      "retarget video (mp4, mov, mkv, webm), motion.json or Kimodo NPZ with Blender. Produces .blend, review.mp4, "
      "motion.json and report.json. At most 240 output frames, so 10 seconds need fps 24, which is taken if you leave fps out. NPZ sources can be up to 9600 frames. "
      "start and seconds select a time window (frame / sourceFps), a longer clip is cut off there. The film of an NPZ shows the same frame from two sides, the side on the left "
@@ -275,7 +287,8 @@ tool("kimodo_review", "Look at a take. TO JUDGE A MOTION WITH THINGS IN IT write
          "viewOnly": dict(BOOL, description="Default false. true makes no film: only view.json, the file of the 3D player, for a whole motion.npz within a second or two. "
                                             "New masters bring theirs along, so this is for older ones, for files in inbox and for several motions together."),
          "others": dict(OTHERS, description=OTHERS["description"]+" Only with viewOnly."),
-         "views": motion_views.VIEWS, "problems": motion_views.PROBLEMS, "film": motion_views.FILM}, ["source"])
+         "quick": dict(BOOL, description="Human NPZ only. Return views or problems as MCP images. Add film=true for MP4 + sheet, no .blend. Offscreen GPU or software."),
+         "views": motion_views.VIEWS, "keyMoments": motion_views.MOMENTS, "problems": motion_views.PROBLEMS, "film": motion_views.FILM}, ["source"])
 tool("kimodo_score", "Rank SOMA NPZ samples by cosine similarity to an English prompt using local TMR. Poll status.",
      {"text": string("One motion description"), "motions": array(FILE, 32),
       "device": enum("auto", "cuda", "cpu")}, ["text", "motions"])
@@ -437,7 +450,7 @@ if (BASE / "motion_time_map.py").is_file():
                                                        "properties": {"sourceFps": {"const": 30}}}}}}}
 if rlink.ASSETS:
     import motion_asset
-    motion_asset.register(tool, FILE, number, string, enum, BOOL)
+    motion_asset.register(tool, STUDIO_FILE, number, string, enum, BOOL)
 if "motion_keyframe" in rlink.SUBMIT:
     import motion_continue
     import motion_keys
@@ -457,15 +470,17 @@ if "motion_follow" in rlink.SUBMIT:
     import motion_follow
     tool("motion_follow", motion_follow.DESCRIPTION, dict(motion_follow.PROPERTIES), ["source"])
 STATUS = ("Poll a job. Optionally wait up to {seconds} seconds. Returns relative artifact names. "
+          "Use view=focus to see missed goals, conflicts, frames and next edits first. Use view=edits for complete proposed edit sets. "
+          "Omit view for the full verified receipt. "
           "Only for recovery, scope=masters derives a separate receipt for all motion NPZ masters. Other outputs "
           "remain unverified. Rebuild previews using kimodo_review with expectedSources.")
 tool("kimodo_status", STATUS.format(seconds=15),
-     {"id": ID, "wait": number(0, 15), "scope": enum("masters")}, ["id"])
+     {"id": ID, "wait": number(0, 15), "scope": enum("masters"), "view": enum("focus", "edits")}, ["id"])
 tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["id"])
 PROJECT = {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}
 if rlink.planner():
     import motion_plan
-    tool("motion_plan", "Check a draft for missing poses and timing issues. Give frame, name, support and pelvis for each pose, including intermediate poses. "
+    tool("motion_plan", "Check poses and timing. Give frame, support and pelvis for manual poses. With way auto, leave the body to the solver. "
          "Get examples from motion_guide. Only motion_keyframe checks the full request. Read-only.",
          motion_plan.SCHEMA, ["poses"])
     tool("motion_guide", "Use actions for the index or named poses, example for a whole request, contract for the full tool schema. Read-only. "
@@ -473,6 +488,11 @@ if rlink.planner():
          "BVH, glTF or UE inputs ['assets']; for review, HyperLink and project handoff ['delivery']. "
          "topics: short craft knowledge, what to key, starting values, how to check, what to "
          "accept. motion_plan names the topics worth reading.", motion_plan.GUIDE_SCHEMA)
+tool("motion_find", "Find recordings and motion_guide recipes or examples by action. Use real/<id> as an NPZ source. "
+     "≈ marks unsure matches. With all it lists every recorded action. Recorded fingers do not move. Read-only, no job.", {
+         "want": dict(array(dict(string("One action."), pattern=r"\S"), 4), description="1–4 Chinese or English sentences, one action each."),
+         "count": dict(number(1, 5), default=3, description="Clips per sentence."),
+         "all": dict(enum("zh", "en"), description="Instead of want: the names of all recorded actions, to choose by meaning.")}, [])
 tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "
      "target and recent imported assets. Optionally supply asset to recheck a delivered asset's current bytes. "
      "No editor launched.", {"project": PROJECT, "asset": {"type": "string", "pattern": "^Ruyi(?:Set)?_[0-9a-f]{32}$"}})
@@ -485,7 +505,7 @@ tool("motion_editor_import", "WRITE to a locally authorized Blender/Godot/UE pro
      "request key to verify an existing import without creating a second asset.", {
          "project": PROJECT, "expectedRevision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
          "verifyOnlyId": dict(ID, description="Original motion_editor_import job id, requires editorVerifyOnly capability."),
-         "source": FILE}, ["source", "expectedSources", "project", "expectedRevision"])
+         "source": STUDIO_FILE}, ["source", "expectedSources", "project", "expectedRevision"])
 tool("motion_editor_playback", "WRITE a new action set into a locally granted Godot project. Supply 2–24 "
      "imported animations in playback order and bind each editor.json to its SHA-256 using expectedSources. "
      "First call motion_editor_inspect for revision. Poll kimodo_status.", {
@@ -671,6 +691,20 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     if name == "motion_keyframe" and "motion_plan" in TOOLS and isinstance(args, dict):
         # motion_plan takes the same request. What only it reads is no mistake here.
         args = {k: v for k, v in args.items() if k in schema["properties"] or k not in motion_plan.SCHEMA}
+    if name == "motion_plan" and isinstance(args, dict) and "wait" in args:
+        # A copied keyframe request may include a wait. Validate it, but never advertise waiting on a read-only plan.
+        args = args.copy()
+        try:
+            validate(args.pop("wait"), WAIT)
+        except ValidationError as exc:
+            raise ValueError("wait: "+exc.message) from None
+    if name == "motion_find" and isinstance(args, dict):
+        # A single search has no ordering ambiguity. Keep the normal validation for conflicting fields.
+        terms = args.keys() & {"want", "query", "text", "all"}
+        if len(terms) == 1 and "all" not in terms:
+            field = next(iter(terms))
+            if isinstance(args[field], str):
+                args = {**{k: v for k, v in args.items() if k != field}, "want": [args[field]]}
     if name == "motion_guide" and isinstance(args, dict):
         # One of them is often asked for as a word instead of a list.
         for one, many in (("action", "actions"), ("topic", "topics")):
@@ -696,6 +730,10 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
             raise ValueError(explain(exc)+motion_cast.longer(exc)) from None
         schema = motion_cast.FULL
     args = typed_arguments(args, schema)
+    if name == "motion_find":
+        if ("want" in args) == ("all" in args):
+            raise ValueError('Give want or all, for example {"want":["pick up a cup"]} or {"all":"en"}.')
+        return motion_library.everything(args["all"]) if "all" in args else motion_library.find(**args)
     if name == "motion_guide":
         if "fields" in args and "contract" not in args:
             raise ValueError('Give the tool name with fields. 请同时写出工具名。'
@@ -710,7 +748,13 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
         return reply | found
     # Waiting belongs to this call alone. Keep it out of the request, approval and admission lock.
     seconds = args.pop("wait", 0) if name in rlink.SUBMIT else 0
+    view = args.get("view") if name == "kimodo_status" else None
+    if view and "scope" in args:
+        raise ValueError("scope=masters is a recovery receipt. Omit scope for view=focus or view=edits.")
     result = dispatch(name, args, schema, meta, closed)
+    if view:
+        import motion_focus
+        return motion_focus.show(result, view)
     if seconds and result["state"] == "running":
         return poll(result, seconds, meta, closed)
     return result
@@ -725,11 +769,39 @@ def poll(receipt, seconds, meta, closed):
         return dict(receipt, pollError=reason(exc), next=f'Check kimodo_status {{"id": "{ident}"}}. Do not resubmit.')
 
 
+def _trial_status(ident):
+    """A read-only lookup. Never poll, mark a queued job stopped or request cancellation."""
+    if not re.fullmatch(ID["pattern"], ident):
+        raise ValueError("Invalid trial ID.")
+    job = HOME / "jobs" / ident
+    record = job / "status.json"
+    if record.resolve() != HOME.resolve() / "jobs" / ident / "status.json" or not record.is_file():
+        raise ValueError("No completed trial here. Open the original studio or submit the complete candidate.")
+    status = read(record)
+    if status.get("id") != ident or status.get("state") != "done":
+        raise ValueError("Use the shortRequest of a completed trial in this studio.")
+    return rlink.checked_status(job, status)
+
+
 def dispatch(name, args, schema, meta, closed=None):
     authored, asked = args, rlink.asked(args)
     request, given = (rlink.request_digest(name, args), approved(meta)) if name in rlink.SUBMIT else (None, None)
+    if name in ("motion_keyframe", "motion_plan") and args.get("sequence"):
+        import motion_trial_request
+        expanded = motion_trial_request.expand(args, _trial_status)
+        if expanded is not args:
+            from jsonschema import validate, ValidationError
+            contract = BASE_TOOLS["motion_keyframe"]["inputSchema"]
+            try:
+                validate(expanded, contract)
+            except ValidationError as exc:
+                raise ValueError("The stored trial no longer meets the keyframe contract. "+exc.message[:200]) from None
+            args = typed_arguments(expanded, contract)
+            motion_keys.validate(args)
     if name == "motion_keyframe":
         # What a caller wrote with beats, words and names of places, first with its frames and then with all of its numbers.
+        import motion_sequence
+        args = motion_sequence.expand(args)
         authored = motion_keys.timed(motion_continue.expand(args, HOME))
         args = motion_keys.prepared(authored)
     if name == "motion_scene":
@@ -740,7 +812,8 @@ def dispatch(name, args, schema, meta, closed=None):
         from motion_kit import positions
         import motion_speech
         import motion_timeline
-        args = motion_timeline.expand(motion_speech.read(positions(args)))
+        import motion_sequence
+        args = motion_timeline.expand(motion_speech.read(positions(motion_sequence.expand(args))))
     if name == "kimodo_info":
         return info()
     if name == "motion_plan":
@@ -912,6 +985,10 @@ def stopped(job, ready=()):
 
 def patched_master(origin, expected):
     """The recorded clip of this studio that a part is made again of, checked against its digest."""
+    if origin in expected and motion_library.real(origin):
+        if rlink.sha256(source(origin, {".npz"})) != expected[origin]:
+            raise ValueError("Source version changed. Refresh the artifact before editing.")
+        return dict(joints=77, fps=30, frames=motion_library.lookup(origin[5:])["frames"])
     if origin not in expected or not re.fullmatch(r"jobs/[a-f0-9]{32}/(?:[0-9]{2}/)?motion\.npz", origin):
         raise ValueError("A hash-bound Motion Engine master is required")
     source(origin, {".npz"})
@@ -1138,6 +1215,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
     if rlink.host_task(name, args):
         environment = dict(os.environ, CUDA_VISIBLE_DEVICES="-1")
     elif rlink.cpu_task(name, args):
+        if ACCELERATOR:
+            ACCELERATOR.prepare(name, args)
         environment = cpu_environment()
     try:
         with (job / "log.txt").open("wb") as log:
@@ -1161,17 +1240,20 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
 
 
 READY = None                                  # The worker that waits for the next short job. Only the server program has one.
+ACCELERATOR = None
 
 
 def solves_next(params):
     """Who plans or looks at a motion solves one next."""
-    return isinstance(params, dict) and str(params.get("name", "")).startswith(("motion_", "kimodo_review"))
+    return isinstance(params, dict) and params.get("name") != "motion_find" and str(params.get("name", "")).startswith(("motion_", "kimodo_review"))
 
 
 def cpu_environment():
     """What a worker without a model sees: no GPU, and one thread. Its arrays are small, so a second thread saves nothing, and on a busy
     machine the first one waits seconds for it at every bone. The numbers are the same to the bit."""
     environment = dict(os.environ, CUDA_VISIBLE_DEVICES="-1")
+    if ACCELERATOR:
+        environment.update(ACCELERATOR.worker())
     for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         environment.setdefault(key, "1")
     return environment
@@ -1194,7 +1276,7 @@ def public_tools(tools):
     out = dict(tools)
     for name in rlink.SUBMIT:
         schema = tools[name]["inputSchema"]
-        props = dict(schema["properties"], wait=dict(WAIT, description="Seconds to wait. 等待秒数。"))
+        props = dict(schema["properties"], wait=dict(WAIT, description="Seconds, 0-50. 等待秒数。"))
         out[name] = dict(tools[name], inputSchema=dict(schema, properties=props))
     schema = out["motion_compose"]["inputSchema"]
     if "timeMap" in schema.get("dependentSchemas", {}):
@@ -1259,6 +1341,43 @@ def client_tools(client, full=False):
     return shorter()
 
 
+def image_blocks(payload):
+    """Only completed quick-review sheets, at fixed paths and with matching measured digests."""
+    if not isinstance(payload, dict) or payload.get("state") != "done":
+        return []
+    result, ident = payload.get("result"), payload.get("id")
+    if not isinstance(result, dict) or "quick" not in result or not isinstance(ident, str) or not re.fullmatch("[0-9a-f]{32}", ident):
+        return []
+    import base64
+    blocks, left = [], 4*1024*1024
+    try:
+        root = HOME.resolve()
+        request = root/"jobs"/ident/"request.json"
+        if request.resolve() != request:
+            return []
+        source = read(request)
+        if source.get("name") != "kimodo_review" or source.get("args", {}).get("quick") is not True:
+            return []
+        artifacts = payload.get("rlink", {}).get("artifacts", ())
+        for file in ("views.png", "problems.png", "sheet.png"):
+            rel = f"motions/{ident}/{file}"
+            entry = next((a for a in artifacts if a.get("type") == "image" and a.get("path") == rel), None)
+            if not entry or file not in result["files"]:
+                continue
+            path = root/rel
+            if path.resolve() != path or not path.is_file() or path.stat().st_size > left:
+                continue
+            with path.open("rb") as stream:
+                raw = stream.read(left+1)
+            if len(raw) > left or not raw.startswith(b"\x89PNG\r\n\x1a\n") or hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+                continue
+            left -= len(raw)
+            blocks.append({"type": "image", "mimeType": "image/png", "data": base64.b64encode(raw).decode("ascii")})
+    except (OSError, LookupError, AttributeError, TypeError, ValueError, RuntimeError):
+        pass  # The receipt and the local artifacts are still the answer.
+    return blocks
+
+
 def serve(full=False):
     """One connection carries every session of a host. A waiting call must not hold up the others."""
     closed = threading.Event()
@@ -1304,6 +1423,8 @@ def _serve(full, closed):
             if motion_findings.asked(params.get("_meta")):
                 payload = motion_findings.beside(payload)
             result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
+            if name in ("kimodo_review", "kimodo_status"):
+                result["content"].extend(image_blocks(payload))
             if structured:
                 result["structuredContent"] = payload
         except Exception as exc:
@@ -1376,10 +1497,15 @@ if __name__ == "__main__":
     for sub in ("jobs", "inbox", "motions"):
         (HOME / sub).mkdir(exist_ok=True, parents=True)
     if sys.argv[1] == "serve":
+        from motion_acceleration import Host
         from motion_warm import Ready
+        ACCELERATOR = Host()
         READY = Ready(Path(__file__).resolve(), cpu_environment)
-        serve(full="--full" in sys.argv[2:] or os.getenv("RUYI_MOTION_TOOLS") == "full")
-        READY.close()
+        try:
+            serve(full="--full" in sys.argv[2:] or os.getenv("RUYI_MOTION_TOOLS") == "full")
+        finally:
+            READY.close()
+            ACCELERATOR.close()
     elif sys.argv[1] == "worker":
         if not re.fullmatch(ID["pattern"], sys.argv[2]):
             raise ValueError("job id")

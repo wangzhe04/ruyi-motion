@@ -209,6 +209,10 @@ class Views:
             wide = 2*np.linalg.norm(at-spot)*math.tan(math.radians(spec.get("angleDegrees", 50.))/2)
             return dict(target=spot, at=at, right=right, up=up, back=back, wide=wide, high=wide*.8, flat=False, angle=spec.get("angleDegrees", 50.))
         back = towards(spec.get("yawDegrees", 35.), spec.get("pitchDegrees", 12.))
+        # A direction alone asks for a view of the action. Preserve manual framing
+        # for named joints, fixed points, close-ups and pelvis-relative cuts.
+        if target is None and "widthMetres" not in spec and not spec.get("cut"):
+            return self._whole(frame, back, flat=spec.get("flat", False))
         right, up, back = looking(back, np.zeros(3))
         wide = spec.get("widthMetres", 1.2)
         eye = dict(target=spot, right=right, up=up, back=back, wide=wide, high=wide*.8, flat=spec.get("flat", False))
@@ -403,6 +407,15 @@ def trail(stage, name, frame, reach=12):
 
 # ---------------------------------------------------------------- the colours of the body
 
+def region(name):
+    """Estimated intersections name a segment in words. The mesh uses a side and a skin region."""
+    if name in motion_skin.PARTS:
+        return name
+    side, _, segment = name.partition(" ")
+    limb = {"upper arm": "arm", "forearm": "arm", "hand": "hand", "thigh": "leg", "shin": "leg", "foot": "foot"}.get(segment)
+    return side+"-"+limb if side in ("left", "right") and limb else None
+
+
 def paint(stage, frame, wrong):
     """Colour number of every triangle of the skin: red where it is too deep in something, green where it only touches.
 
@@ -432,7 +445,9 @@ def paint(stage, frame, wrong):
     for row in wrong:
         if "into" in row and row["startFrame"] <= frame < row["endFrame"]:
             import motion_selfclip
-            tone[motion_selfclip.within(row["part"], row["into"], points, row["at"], stage.size)] = DEEP
+            target = region(row["into"])
+            if target:
+                tone[motion_selfclip.within(row["part"], target, points, row["at"], stage.size)] = DEEP
     corners = tone[data["faces"]]
     # A triangle has the colour of a limb unless two of its corners say otherwise.
     limb = np.where(corners[:, 0] < DEEP, corners[:, 0], np.where(corners[:, 1] < DEEP, corners[:, 1], corners[:, 2]))
@@ -459,6 +474,22 @@ def cells_of(stage, views, frames):
         name = spec if isinstance(spec, str) else spec.get("name", "camera")
         eyes = [cameras.eye(spec, frame) for frame in frames]
         aspect = float(np.clip(max(e["high"] for e in eyes)/max(e["wide"] for e in eyes), .72, 1.25))
+        whole = (spec in ("front", "side", "back", "follow", "top") if isinstance(spec, str) else
+                 not ({"widthMetres", "target", "lookAt", "position"} & spec.keys() or spec.get("cut")))
+        if whole:
+            # A projected near hand or head can leave the orthographic bounds at
+            # steep angles. Solve the perspective inequalities at the final cell
+            # aspect and keep one width over the row to avoid camera pumping.
+            margin = .09 * stage.size
+            wide = max(max(e["wide"], e["high"]/aspect) for e in eyes)
+            for f, e in zip(frames, eyes):
+                offset = cameras.points[f]-e["target"]
+                horizontal = np.abs(offset @ e["right"])+margin
+                vertical = (np.abs(offset @ e["up"])+margin)/aspect
+                depth = 0. if e["flat"] else (offset @ e["back"]+margin)*math.tan(math.radians(ANGLE)/2)
+                wide = max(wide, float(2*np.max(np.maximum(horizontal, vertical)+depth)))
+            for eye in eyes:
+                eye["wide"] = wide
         cells.extend(dict(row=i, view=name, frame=frame, eye=eye, aspect=aspect) for frame, eye in zip(frames, eyes))
     return cells
 
@@ -469,7 +500,8 @@ def layout(cells, foot=0, width=WIDTH, high=WIDTH):
     views, best = {}, None
     for cell in cells:
         views.setdefault(cell["row"], []).append(cell["aspect"])
-    for columns in range(1, max(map(len, views.values()))+1):
+    minimum = 2 if any(c.get("paired") for c in cells) and max(map(len, views.values())) >= 2 else 1
+    for columns in range(minimum, max(map(len, views.values()))+1):
         lines = {row: -(-len(rows)//columns) for row, rows in views.items()}
         wide = min(560, (width-GAP*(columns+1))//columns, int((high-30-sum(lines.values())*(foot+GAP))/sum(lines[row]*rows[0] for row, rows in views.items())))
         if best is None or wide > best[1]+8 or wide >= best[1]-8 and sum(lines.values()) < best[2]:
@@ -477,7 +509,7 @@ def layout(cells, foot=0, width=WIDTH, high=WIDTH):
     return best[:2]
 
 
-def draw(stage, cells, folder, widths, wrong=(), engine=None, calm=None):
+def draw(stage, cells, folder, widths, wrong=(), engine=None, calm=None, fast=None):
     """Render the cells, each this wide, into the folder and return their pictures, in order. calm are rows of cells that follow each other in a film."""
     import cv2
     frames = sorted({cell["frame"] for cell in cells})
@@ -515,6 +547,16 @@ def draw(stage, cells, folder, widths, wrong=(), engine=None, calm=None):
         size = [wide, round(wide*cell["aspect"])]
         eye = place(cell["eye"], cell["aspect"])
         alpha, cuts, names = hiding(stage, cell["frame"], eye, size, wrong), [], []
+        if cell.get("reveal"):
+            alpha = [min(value, .17) if solid.carrier == cell["reveal"] else value
+                     for value, solid in zip(alpha, solids)]
+        if "palmHull" in cell or "palmFace" in cell:
+            # An overhead shelf can obscure the entire hand. This is an
+            # isolated measurement view, never a change to the scene views.
+            alpha = [.20 if solid.name == cell["palmSolid"] else 0. for solid in solids]
+        if cell.get("seatSolid"):
+            alpha = [min(value, .30) if solid.name == cell["seatSolid"] else value
+                     for value, solid in zip(alpha, solids)]
         if "cut" in cell["eye"]:
             alpha, cuts = _cut(arrays, stage, cell["frame"], cell["eye"]["cut"], alpha)
         if cell["view"] == "top" and "sweep" not in extras and (mesh := sweep(stage)):
@@ -522,7 +564,7 @@ def draw(stage, cells, folder, widths, wrong=(), engine=None, calm=None):
             extras["sweep"] = dict(color=(.95, .80, .30), alpha=.45)
         if cell["view"] == "top" and "sweep" in extras:
             names.append("sweep")
-        if cell["view"] in CLOSE and (mesh := trail(stage, cell["view"], cell["frame"])):
+        if cell["view"] in CLOSE and "at" not in cell and (mesh := trail(stage, cell["view"], cell["frame"])):
             name = f"{cell['view']}{cell['frame']}"
             _put(arrays, "extra"+name, *mesh)
             extras[name] = dict(color=(.15, .15, .2), alpha=.8)
@@ -536,8 +578,12 @@ def draw(stage, cells, folder, widths, wrong=(), engine=None, calm=None):
             plan[k]["alpha"] = alpha.tolist()
     folder = Path(folder)
     np.savez(folder / "picture.npz", **arrays)
-    (folder / "picture.json").write_text(json.dumps(dict(cells=plan, solids=rows, extras=extras, background=BACKGROUND, floorColor=FLOOR, gridColor=GRID,
-                                                         bodyColors=BODY, mateColor=MATE, looseColors=list(motion_chains.COLORS.values()))), encoding="utf-8")
+    scene = dict(cells=plan, solids=rows, extras=extras, background=BACKGROUND, floorColor=FLOOR, gridColor=GRID,
+                 bodyColors=BODY, mateColor=MATE, looseColors=list(motion_chains.COLORS.values()))
+    (folder / "picture.json").write_text(json.dumps(scene), encoding="utf-8")
+    if fast is not None:
+        import motion_picture_fast
+        return motion_picture_fast.render(folder, arrays, scene, fast, stream=bool(calm))
     if calm:
         return unrolled(folder, plan, engine)
     run(folder, len(cells), engine)
@@ -717,6 +763,8 @@ def sheet(stage, cells, pictures, columns, wide, *, title, wrong=(), captions=No
     head, foot = 30, LINES if captions else 0
     high = head+GAP+sum(line[0][1].shape[0]+foot+GAP for line in lines)
     result = np.full((high, GAP+columns*(wide+GAP), 3), INK, np.uint8)
+    if captions and title == TITLE and result.shape[1] < 900:
+        title = "Blue left   orange right   red ring marks the area to check"
     text(result, title, (GAP+4, 5), 15, PAPER, None)
     y, seen = head, set()
     for line in lines:
@@ -732,7 +780,33 @@ def sheet(stage, cells, pictures, columns, wide, *, title, wrong=(), captions=No
                         ring(image, spot[0], row.get("tag"))
             if captions and "at" in cell:
                 spot, _ = project(np.array(cell["at"], float)[None], cell["shot"], cell["size"])
-                ring(image, spot[0], size=max(18, image.shape[1]//16))
+                if cell.get("floorDetail"):
+                    import cv2
+                    on_floor = np.array(cell["at"], float)
+                    on_floor[1] = stage.ground
+                    floor, _ = project(on_floor[None], cell["shot"], cell["size"])
+                    x0, y0 = np.rint(spot[0]).astype(int).tolist()
+                    level = int(round(floor[0, 1]))
+                    cv2.line(image, (0, level), (image.shape[1]-1, level), (64, 72, 84), 2, cv2.LINE_AA)
+                    cv2.line(image, (x0, y0), (x0, level), RED, 2, cv2.LINE_AA)
+                    long = round(image.shape[1]*.05/cell["shot"]["span"])
+                    rx, ry = image.shape[1]-12, image.shape[0]-28
+                    for a, b in [((rx-long, ry), (rx, ry)), ((rx-long, ry-4), (rx-long, ry+4)), ((rx, ry-4), (rx, ry+4))]:
+                        cv2.line(image, a, b, INK, 2, cv2.LINE_AA)
+                    text(image, "50 mm", (rx-52, ry+6), 12, PAPER)
+                if cell.get("seatTop") is not None or "palmFace" in cell:
+                    import cv2
+                    level = cell["palmFace"] if "palmFace" in cell else cell["seatTop"]
+                    top, _ = project(np.asarray(level)[None], cell["shot"], cell["size"])
+                    a, b = np.rint([spot[0], top[0]]).astype(int).tolist()
+                    cv2.line(image, a, b, (15, 25, 36), 5, cv2.LINE_AA)
+                    cv2.line(image, a, b, (73, 246, 219), 2, cv2.LINE_AA)
+                    cv2.circle(image, b, 5, (15, 25, 36), -1, cv2.LINE_AA)
+                    cv2.circle(image, b, 3, (73, 246, 219), -1, cv2.LINE_AA)
+                if "palmHull" in cell:
+                    draw_palm_patch(image, cell, spot[0])
+                else:
+                    ring(image, spot[0], label=cell.get("label"), size=max(18, image.shape[1]//16))
             label = f"F{cell['frame']}  {cell['frame']/rate:.2f}s"
             text(image, label, (6, 4), 15, bold=True)
             if captions or k == 0 or not names:
@@ -760,7 +834,7 @@ def _wrapped(words, wide):
 
 # ---------------------------------------------------------------- one job
 
-TITLE = "blue: left limbs   orange: right   red: too deep in something   purple: in it, let pass   green: touches   yellow floor: where a door sweeps   F: frame"
+TITLE = "Blue left   orange right   red collision   purple inside shape   green near surface   yellow door sweep   F frame"
 SHOWN = 12                                     # problems on one sheet
 LINES = 66                                     # pixels of three lines below a picture
 
@@ -802,13 +876,56 @@ def from_the_side(stage, spot, frame, along, close, across=None, middle=None):
     return dict(target=np.asarray(spot if middle is None else middle, float), right=right, up=up, back=back, wide=close, high=close*.8, flat=False)
 
 
+def draw_palm_patch(image, cell, centre):
+    """An overhead projection. Keep the reference cross distinct from contact samples."""
+    import cv2
+    points, _ = project(cell["palmHull"], cell["shot"], cell["size"])
+    xy = np.rint(points).astype(np.int32)
+    hull = cv2.convexHull(xy)
+    mint = (104, 238, 135)
+    for color, width in ((INK, 5), (mint, 2)):
+        cv2.polylines(image, [hull], True, color, width, cv2.LINE_AA)
+    for pt in xy:
+        cv2.circle(image, tuple(pt), 2, mint, -1, cv2.LINE_AA)
+    at = tuple(np.rint(centre).astype(int))
+    for color, width in ((PAPER, 5), (RED, 3)):
+        cv2.drawMarker(image, at, color, cv2.MARKER_CROSS, 23, width, cv2.LINE_AA)
+    text(image, " + centre ", (image.shape[1]-93, 6), 13, PAPER, RED)
+    text(image, " palm ", (image.shape[1]-69, image.shape[0]-22), 13, INK, mint)
+
+
 def trouble(stage, found):
     """The cells and the lines of a problem sheet. found are rows with frame, at, text and the way out if there is one."""
     cells = []
     for i, row in enumerate(found[:SHOWN]):
         along = unit(row["move"]) if row.get("move") is not None and np.linalg.norm(row["move"]) > 1e-6 else np.array([0., 1., 0.])
-        eye = from_the_side(stage, np.array(row["at"], float), row["frame"], along, row.get("wide", 1.1)*max(1., stage.size), row.get("across"), row.get("middle"))
-        cells.append(dict(row=0, view=row.get("part", ""), frame=row["frame"], eye=eye, aspect=.8, at=row["at"]))
+        focus = row["middle"] if "cameraFrame" in row else row["at"]
+        eye = from_the_side(stage, np.array(focus, float), row.get("cameraFrame", row["frame"]), along,
+                            row.get("wide", 1.1)*max(1., stage.size), row.get("across"), row.get("middle"))
+        if row.get("seatTop") is not None or "palmFace" in row:
+            tangent = eye["back"]-along*(eye["back"] @ along)
+            if np.linalg.norm(tangent) > 1e-6:
+                right, up, back = looking(unit(tangent), np.zeros(3))
+                eye.update(right=right, up=up, back=back, flat=True)
+        if row.get("floorDetail"):
+            back = eye["back"].copy()
+            back[1] = 0.
+            if np.linalg.norm(back) < 1.e-6:
+                back = towards(35, 0)
+            right, up, back = looking(unit(back), np.zeros(3))
+            eye.update(right=right, up=up, back=back, flat=True)
+        group = (row["part"], row["cameraFrame"]) if "cameraFrame" in row else 0
+        cells.append(dict(row=group, paired=bool(group), view=row.get("part", ""), frame=row["frame"], eye=eye, aspect=.8, at=row["at"],
+                          floorDetail=row.get("floorDetail"), label=row.get("label"), reveal=row.get("reveal")))
+        if row.get("seatTop") is not None:
+            cells[-1].update(seatSolid=row["seatSolid"], seatTop=row["seatTop"])
+        if "palmFace" in row:
+            cells[-1].update(palmSolid=row["palmSolid"], palmFace=row["palmFace"])
+        if "palmHull" in row:
+            right, up, back = looking(np.array([0., 1., 0.]), np.zeros(3))
+            eye.update(right=right, up=up, back=back, flat=True)
+            cells[-1]["palmHull"] = row["palmHull"]
+            cells[-1]["palmSolid"] = row["palmSolid"]
     return cells, [f"{i+1}. {row['text']}" for i, row in enumerate(found[:SHOWN])]
 
 
@@ -818,7 +935,7 @@ def found_in(stage):
     return look(stage)
 
 
-def pictures(job, path, args, film=None):
+def pictures(job, path, args, film=None, *, publish_to=None):
     """views.png and problems.png in motions/<job>, beside the film if there is one."""
     import tempfile
 
@@ -835,8 +952,32 @@ def pictures(job, path, args, film=None):
     check_frames(args, count)
     stage = of_source(args["source"], data)
     frames = args.get("frames") or usual_frames(stage, args, count)
-    wrong, found = found_in(stage)
-    target = HOME / "motions" / job.name
+    moments = None
+    if args.get("quick"):
+        from motion_interaction import look
+        from motion_picture_issues import include_peaks, include_seat
+        import motion_landings
+        # Reuse the same skin measurement for drag markers and swing sampling.
+        auto = args.get("views") and not args.get("frames")
+        landings = motion_landings.measure(stage) if auto else ...
+        wrong, found = look(stage, highlights=True, landings=landings)
+        if auto and "keyMoments" in args:
+            from motion_moments import select
+            frames, moments = select(stage, args, landings)
+        elif auto:
+            swings = landings.swings if landings else ()
+            frames = include_peaks(frames, found, swings)
+            frames = include_seat(stage, args, frames, found, swings)
+        if args.get("problems"):
+            import motion_rules
+            from motion_picture_issues import palm_projections, seats
+            found = seats(stage)+palm_projections(stage)+found
+            if motion_rules.rule() >= 55:
+                from motion_picture_issues import opposite_hands, page
+                found = page(opposite_hands(stage)+found, SHOWN)
+    else:
+        wrong, found = found_in(stage)
+    target = publish_to if publish_to is not None else HOME / "motions" / job.name
     if not target.resolve().is_relative_to(HOME.resolve()):
         raise ValueError("Invalid motion library")
     names, sheets = [], []
@@ -848,7 +989,8 @@ def pictures(job, path, args, film=None):
         spots, lines = trouble(stage, found) if args.get("problems") else ([], [])
         columns, wide = layout(cells) if cells else (0, 0)
         across_, broad = layout(spots, LINES) if spots else (0, 0)
-        drawn = draw(stage, cells+spots, folder, [wide]*len(cells)+[broad]*len(spots), wrong)
+        fast = {"fast": {}} if args.get("quick") else {}
+        drawn = draw(stage, cells+spots, folder, [wide]*len(cells)+[broad]*len(spots), wrong, **fast) if cells or spots else []
         if cells:
             image = sheet(stage, cells, drawn[:len(cells)], columns, wide, title=TITLE, wrong=wrong, rate=args.get("sourceFps", FPS))
             names.append("views.png")
@@ -875,8 +1017,15 @@ def pictures(job, path, args, film=None):
             film = dict(source="kimodo", frameCount=len(frames), fps=FPS, start=first/args.get("sourceFps", FPS), sourceSha256=sha256(path), sourceStart=first, sourceEnd=last+1,
                         sourceFps=args.get("sourceFps", FPS), frameAligned=False, files=[*names, "report.json"])
         else:
-            film["files"] = ["animation.blend", "review.mp4", "sheet.png", "motion.json", *names, "report.json"]
+            if args.get("quick"):
+                film["files"] = ["review.mp4", "sheet.png", *names, "report.json"]
+            else:
+                film["files"] = ["animation.blend", "review.mp4", "sheet.png", "motion.json", *names, "report.json"]
         film["sheets"] = sheets
+        if moments is not None:
+            film["keyMoments"] = moments
+        if fast:
+            film["quick"] = dict(film.get("quick", {}), **fast["fast"])
         if lost:
             film["warnings"] = [*film.get("warnings", ()), lost]
         film["problems"] = [dict(frame=row["frame"], text=row["text"]) for row in found[:SHOWN]]
@@ -951,7 +1100,7 @@ def judged(stage, times):
         return [], f"NOT CHECKED for clipping ({type(error).__name__}): red is only what is deeper than {STUCK*100:.0f} cm   {TITLE}"
 
 
-def film(folder, stage, options, count):
+def film(folder, stage, options, count, *, fast=None, cancelled=None):
     """review.mp4 and sheet.png of the skin and everything around it, from two sides. Returns the source frame of every picture."""
     import cv2
     import imageio_ffmpeg
@@ -971,32 +1120,116 @@ def film(folder, stage, options, count):
         cell["aspect"] = aspect
     views = {row: [c for c in cells if c["row"] == row] for row in (0, 1)}
     wrong, legend = judged(stage, times)
-    drawn = draw(shown, cells, folder, [SIDE]*len(cells), wrong, calm=views)
-    left, right = drawn[:len(frames)], drawn[len(frames):]
+    if fast is not None:
+        # Interleave the two cameras. Stream off disk into the encoder and retain
+        # only the requested sheet cells. Never open Blender for this path.
+        ordered = [cell for pair in zip(views[0], views[1]) for cell in pair]
+        stream = iter(draw(shown, ordered, folder, [SIDE]*len(cells), wrong, calm=views, fast=fast))
+        pairs = zip(stream, stream)
+    else:
+        drawn = draw(shown, cells, folder, [SIDE]*len(cells), wrong, calm=views)
+        pairs = zip(drawn[:len(frames)], drawn[len(frames):])
     if picked is None:
         picked = np.unique(np.linspace(0, len(frames)-1, min(SHEET_CELLS, len(frames))).round().astype(int))
-    writer = imageio_ffmpeg.write_frames(str(Path(folder) / "review.mp4"), (SIDE*2, SIDE), fps=fps, codec="libx264", quality=8)
+    wanted, kept, encoded = set(picked), {}, 0
+    writer = imageio_ffmpeg.write_frames(str(Path(folder) / "review.mp4"), (SIDE*2, SIDE), fps=fps, codec="libx264", quality=8,
+                                         output_params=["-threads", "2", "-movflags", "+faststart"] if fast is not None else [])
     writer.send(None)
     try:
-        for k, pair in enumerate(zip(left, right)):
+        for k, pair in enumerate(pairs):
+            if cancelled is not None and cancelled():
+                raise InterruptedError()
+            if k in wanted:
+                kept[k] = pair
             image = np.hstack(pair)
             for x, name in ((8, views[0][k]["view"]), (SIDE+8, views[1][k]["view"])):
                 text(image, name, (x, SIDE-22), 13, PAPER)
             text(image, f"F{numbers[k]}  {times[k]/rate:.2f}s", (8, 5), 15, bold=True)
             writer.send(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+            encoded += 1
     finally:
         writer.close()
+    if encoded != len(frames):
+        raise RuntimeError("The renderer did not deliver every frame.")
     halves = []
     for k in picked:
         for row in (0, 1):
             cell = dict(views[row][k], row=0, frame=numbers[k])
-            halves.append((cell, drawn[row*len(frames)+k]))
-    columns = 6 if len(picked) > 8 else 4
+            halves.append((cell, kept[k][row]))
+    columns = 2 if len(picked) == 1 else 6 if len(picked) > 8 or len(picked) % 3 == 0 else 4
     wide = min(SIDE, (WIDTH-GAP*(columns+1))//columns)
     small = [cv2.resize(picture, (wide, wide), interpolation=cv2.INTER_AREA) for _, picture in halves]
     for cell, _ in halves:
         cell.update(size=[wide, wide])
     title = f"{legend}   pairs: {OTHER[main]}, {main}"
     image = sheet(shown, [cell for cell, _ in halves], small, columns, wide, title=title, rate=rate, names=False)
-    cv2.imwrite(str(Path(folder) / "sheet.png"), image)
+    if not cv2.imwrite(str(Path(folder) / "sheet.png"), image):
+        raise OSError("Could not write the frame sheet.")
     return dict(frames=[numbers[k] for k in picked], width=image.shape[1], height=image.shape[0])
+
+
+def _check_mp4(path, count, fps):
+    """An encoder can finish without raising after a disk failure. Check the delivered stream."""
+    import cv2
+    clip = cv2.VideoCapture(str(path))
+    try:
+        if not clip.isOpened() or abs(clip.get(cv2.CAP_PROP_FPS)-fps) > .01:
+            raise RuntimeError("No readable film at the requested frame rate.")
+        for _ in range(count):
+            ok, img = clip.read()
+            if not ok or img.shape[:2] != (SIDE, 2*SIDE):
+                raise RuntimeError("The encoded film is incomplete.")
+        if clip.grab():
+            raise RuntimeError("Unexpected extra frames in the encoded film.")
+    finally:
+        clip.release()
+
+
+def quick_film(job, path, args):
+    """Publish a source-aligned film and its checked sheets as one directory. No .blend or 15-point retarget."""
+    import tempfile
+    from engine import arrays
+    from motion_hyperlink import sha256
+    from motion_around import of_source
+    from motion_views import stills
+    from plugin import HOME, save, film_fps, review_times
+    target = HOME / "motions" / job.name
+    if not target.resolve().is_relative_to(HOME.resolve()):
+        raise ValueError("Invalid motion library")
+    digest = sha256(path)
+    data = arrays(path)
+    if data.get("local_rot_mats") is None or data["local_rot_mats"].shape[1] not in (22, 30, 77) or "root_positions" not in data:
+        raise ValueError("quick film needs a human NPZ with joint rotations and root positions.")
+    count = len(data["local_rot_mats"])
+    fps, rate = film_fps(args), args.get("sourceFps", FPS)
+    options = dict(args, fps=fps, sourceFps=rate)
+    times = review_times(options, count)
+    if not 2 <= len(times) <= 240:
+        raise ValueError("Select between 2 and 240 film frames. Check start (seconds), seconds and fps.")
+    first, stop = math.floor(times[0]+1e-8), min(count, math.ceil(times[-1]-1e-8)+1)
+    aligned = rate == fps and abs(times[0]-first) < 1e-8 and stop-first == len(times)
+    info = {}
+    cancel = (job / "cancel").exists
+    with tempfile.TemporaryDirectory(prefix="ruyi-film-", dir=job) as tmp:
+        scratch = Path(tmp)
+        staging = scratch / "publish"
+        staging.mkdir()
+        shown = of_source(args["source"], data)
+        sheet_info = film(scratch, shown, options, count, fast=info, cancelled=cancel)
+        _check_mp4(scratch/"review.mp4", len(times), fps)
+        for name in ("review.mp4", "sheet.png"):
+            (scratch / name).replace(staging / name)
+        report = dict(source="kimodo", frameCount=len(times), fps=fps, start=times[0]/rate,
+                      sourceSha256=digest, sourceStart=first, sourceEnd=stop, sourceFps=rate, frameAligned=aligned,
+                      sheet=dict(file="sheet.png", **sheet_info), files=["review.mp4", "sheet.png", "report.json"],
+                      quick=dict(filmRenderer=info["renderer"], **info))
+        if stills(args):
+            report = pictures(job, path, args, report, publish_to=staging)
+        if sha256(path) != digest:
+            raise ValueError("Preview source changed while rendering")
+        save(staging / "report.json", dict(schema="ruyi.motion.report.v1", summary=report, frames=times))
+        if cancel():
+            raise InterruptedError()
+        target.parent.mkdir(exist_ok=True)
+        staging.rename(target)
+    return report

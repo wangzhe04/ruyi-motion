@@ -39,6 +39,7 @@ class JobProgress:
             startup = 0
         self.lane = "worker"
         self.priority = "normal"
+        self.placement = None
         self.totals = dict(startupMs=startup, workerQueueMs=0, gpuQueueMs=0, modelLoadMs=0,
                            inferenceMs=0, exportMs=0, previewMs=0, analysisMs=0, editorMs=0, validationMs=0)
         self.rounds = []
@@ -62,8 +63,21 @@ class JobProgress:
 
     def __call__(self, stage):
         self.check_cancel()
-        save(self.job / "status.json", dict(id=self.job.name, state="running", stage=stage,
-                                            timing=self.snapshot(), **self.left()))
+        if self.placement is not None:
+            self.placement()
+        status = self.job / "status.json"
+        try:
+            save(status, dict(id=self.job.name, state="running", stage=stage, timing=self.snapshot(), **self.left()))
+        except PermissionError as error:
+            # An external reader can still hold the old status after all replace retries.
+            # Omit only a transient heartbeat. Publication and new deliverables remain strict.
+            if (getattr(error, "winerror", None) not in (5, 32, 33) or self.ready or
+                    not error.filename2 or Path(error.filename2) != status):
+                raise
+            prior = read(status)
+            if not isinstance(prior, dict) or prior.get("id") != self.job.name or prior.get("state") != "running":
+                raise
+            self.check_cancel()
 
     def left(self):
         """The results that can be used already, whatever becomes of the job."""
@@ -655,6 +669,9 @@ def _scene(args, job, count, whole=False):
 def review(job, path, args):
     """A film, still pictures of several views, or both."""
     from motion_views import stills
+    if args.get("quick") and args.get("film"):
+        from motion_picture import quick_film
+        return quick_film(job, path, args)
     summary = film(job, path, {k: v for k, v in args.items() if k not in ("views", "problems", "film")}) if args.get("film") or not stills(args) else None
     if stills(args):
         from motion_picture import pictures
@@ -903,13 +920,14 @@ def acquire_worker(locks, progress, req):
         raise ValueError("Unknown Motion queue priority")
     progress.priority = priority
     def acquire(name):
+        if name == "cpu.lock" and os.environ.get("RUYI_MOTION_CPU_SLOTS") in ("2", "3", "4"):
+            return wait_for_lane(HOME, name, progress.priority, locks, progress, request=req)
         wait_for_lane(HOME, name, progress.priority, locks, progress)
     gate, gib = (("cpu.lock", 4) if rlink.cpu_task(req["name"], req["args"]) else
                  ("host.lock", 12) if rlink.host_task(req["name"], req["args"]) else (None, 0))
     if gate:
         progress.lane = "cpu"  # both gates: receipts know only cpu, worker and serial
-        acquire(gate)
-        if cpu_headroom(gib):
+        if acquire(gate) or cpu_headroom(gib):
             return
         progress.lane = "serial"
     acquire("worker.lock")
@@ -949,9 +967,18 @@ def work(job):
         with ExitStack() as locks:
             with timed(progress, "workerQueueMs"):
                 acquire_worker(locks, progress, req)
+            if os.name == "nt" and os.environ.get("RUYI_MOTION_CPU_PLACEMENT") == "auto":
+                import motion_cpu_placement
+                locks.enter_context(motion_cpu_placement.worker(req, progress))
             progress("loading")
             if req["name"] not in ("kimodo_generate", "kimodo_score"):
                 light_package()
+            if (req["name"] == "motion_keyframe" and not args.get("draft") and "base" not in args
+                    and not req.get("expectedSources") and os.environ.get("RUYI_MOTION_GEOMETRY_CACHE", "1") != "0"):
+                import motion_geometry_cache
+                locks.enter_context(motion_geometry_cache.job())
+            import motion_acceleration
+            stats = locks.enter_context(motion_acceleration.checking(req, progress))
             with rlink.capture_inputs(job, args, req.get("expectedSources", {}), source) as hashes:
                 owed = motion_credits.gather(HOME, req["name"], args, rlink.snapshots)
                 if "creditDigest" in req and req["creditDigest"] != rlink.delivery_digest(owed):
@@ -983,6 +1010,8 @@ def work(job):
             preview = any(item["role"] == "preview" for item in manifest["artifacts"])
             manifest["timing"] = progress.snapshot(preview)
             done = dict(id=job.name, state="done", result=result, files=files, rlink=manifest, timing=manifest["timing"])
+            if stats:
+                done["acceleration"] = stats
             if req["name"] == "kimodo_generate":
                 notices = []
                 if result.get("quality", {}).get("passed") is False:

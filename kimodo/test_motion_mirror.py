@@ -69,7 +69,7 @@ class MirrorTests(unittest.TestCase):
 
     def test_every_field_of_a_pose_has_been_thought_of(self):
         """A new field of a pose either has no side, or motion_mirror knows it."""
-        plain = {"frame", "name", "beat", "count", "word", "like", "mirror", "mirrorX", "holdFrames", "accent", "role", "purpose", "move", "steps", "ease"}
+        plain = {"frame", "name", "beat", "count", "word", "like", "mirror", "mirrorX", "holdFrames", "accent", "role", "purpose", "move", "steps", "ease", "way"}
         known = {"support", "pose", "pelvis", "spine", "head", "shoulders", "hit", *mirror.LIMBS}
         self.assertEqual(set(motion_keys.POSE["properties"])-plain, known)
 

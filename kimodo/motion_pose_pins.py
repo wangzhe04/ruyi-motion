@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import PurePosixPath
 
+from motion_library import npz
 from motion_quality import ANALYSIS_MAX_FRAMES
 
 FPS = 30
@@ -48,7 +49,7 @@ def validate(spec):
     if not isinstance(spec, dict) or set(spec) != {"source", "keys"}:
         raise ValueError("Expected one pin source and its keys")
     source, entries = spec["source"], spec["keys"]
-    if (not isinstance(source, str) or PurePosixPath(source).suffix.lower() != ".npz"
+    if (not npz(source) or PurePosixPath(source).name.lower() == ".npz"
             or any(s in source for s in ("\\", ":", "\x00")) or any(k in ("", ".", "..") for k in source.split("/"))):
         raise ValueError("Pin source must be a relative NPZ path")
     if not isinstance(entries, list) or not 1 <= len(entries) <= 16:

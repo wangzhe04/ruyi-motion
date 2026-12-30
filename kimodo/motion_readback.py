@@ -1,18 +1,20 @@
 """Say in words where the body is at a frame, and where it runs through objects. For callers that cannot see."""
 import math
 
+import motion_geometry_cache
 import motion_rules as rules
 import motion_solids
 
+_KNEE_RADIUS = .05
 # From, to, share of body mass, radius in metres. The body part named in reports.
 _BODY = (("Hips", "Chest", .435, .12, "torso"), ("Chest", "Neck2", .06, .09, "torso"), ("Neck2", "HeadEnd", .081, .09, "head"),
          ("LeftArm", "LeftForeArm", .028, .045, "left-arm"), ("LeftForeArm", "LeftHand", .016, .04, "left-arm"),
          ("LeftHand", "LeftHandMiddle2", .006, .03, "left-hand"),
          ("RightArm", "RightForeArm", .028, .045, "right-arm"), ("RightForeArm", "RightHand", .016, .04, "right-arm"),
          ("RightHand", "RightHandMiddle2", .006, .03, "right-hand"),
-         ("LeftLeg", "LeftShin", .1, .07, "left-leg"), ("LeftShin", "LeftFoot", .0465, .05, "left-leg"),
+         ("LeftLeg", "LeftShin", .1, .07, "left-leg"), ("LeftShin", "LeftFoot", .0465, _KNEE_RADIUS, "left-leg"),
          ("LeftFoot", "LeftToeBase", .0145, .035, "left-foot"),
-         ("RightLeg", "RightShin", .1, .07, "right-leg"), ("RightShin", "RightFoot", .0465, .05, "right-leg"),
+         ("RightLeg", "RightShin", .1, .07, "right-leg"), ("RightShin", "RightFoot", .0465, _KNEE_RADIUS, "right-leg"),
          ("RightFoot", "RightToeBase", .0145, .035, "right-foot"))
 _POINT = dict(type="array", minItems=3, maxItems=3, items=dict(type="number", minimum=-1000, maximum=1000))
 OBSTACLES = dict(type="array", minItems=1, maxItems=64, description="Solid things the body must not pass through: roof, "
@@ -55,6 +57,7 @@ def _runs(mask, gap=4):
     return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
 
 
+@motion_geometry_cache.remember("clearance")
 def clearance(tracks, sk, obstacles, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None):
     """Deepest overlap per body part and solid, in the units of the tracks. `scale` is the size of this body.
 
@@ -389,15 +392,24 @@ def legs_through(tracks, sk, *, scale=1., before=None):
     return [dict(row, obstacle=row["other"]) for row in rows if row["depthMetres"] >= rules.at("self.legs")]
 
 
-def legged(rows):
+def legged(rows, tracks=None, sk=None):
     """One sentence for each time that legs go through each other, the deepest first. They fail a take."""
     told = []
     for row in sorted(rows, key=lambda row: -row["depthMetres"]):
         if not any(row["startFrame"] < other["endFrame"]+6 and other["startFrame"] < row["endFrame"]+6 for other in told):
             told.append(row)
-    return [f"The {row['where']} is {row['depthMetres']:.2f} m inside the {row['in']} at frame {row['peakFrame']} (frames {row['startFrame']} to {row['endFrame']-1}), measured on the skin. Place the feet "
-            "farther apart, let the moving foot go around the other leg with one more pose, or turn a knee out with swivelDegrees. In a turn the foot on that side opens first and the other goes "
-            "around its toes. move=turn places both."+FAILS for row in told], [row["peakFrame"] for row in told]
+    advice = ("Place the feet farther apart, let the moving foot go around the other leg with one more pose, or turn a knee out with swivelDegrees. "
+              "In a turn the foot on that side opens first and the other goes around its toes. move=turn places both.")
+    if told and tracks is not None and rules.rule() >= 9:
+        # Look along the person's own hip line. World X alone is wrong after a turn.
+        names, xyz = list(sk.bone_order_names), tracks["posed_joints"]
+        across = xyz[:, names.index("LeftLeg")]-xyz[:, names.index("RightLeg")]
+        feet = xyz[:, names.index("LeftFoot")]-xyz[:, names.index("RightFoot")]
+        if ((across[:, 0]*feet[:, 0]+across[:, 2]*feet[:, 2]) < 0).all():
+            advice = ("The left ankle stays to the right of the right ankle throughout the take. Check the targets of leftFoot and rightFoot before widening the stance. "
+                      "Facing +Z, the person's left is +X. Facing -Z, it is -X.")
+    return [f"The {row['where']} is {row['depthMetres']:.2f} m inside the {row['in']} at frame {row['peakFrame']} (frames {row['startFrame']} to {row['endFrame']-1}), measured on the skin. "
+            +advice+FAILS for row in told], [row["peakFrame"] for row in told]
 
 
 def crossing(rows, scale=1.):
@@ -612,10 +624,10 @@ def _floor(tracks, sk, ground, *, fixed=False):
     return under, slid
 
 
-def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3, offset=0, fixed=False):
+def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3, offset=0, fixed=False, on_floor=None):
     """Parts below the floor and a trunk that slides over it instead of rolling, worst first, and the frames to look at.
 
-    It never fails a take. before are the tracks of a base clip, which answers for what it does itself.
+    Only a knee persistently under a confirmed floor can fail a take. before are the tracks of a base clip, which answers for what it does itself.
     With fixed=True measure only penetration of the supplied plane, without the 30 fps climb and slide checks.
     """
     import numpy as np
@@ -628,12 +640,21 @@ def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3, offset=0,
             depth[:n] = np.where(depth[:n] > old[key][:n]+.01, depth[:n], -1.)
         n = min(len(slid), len(way))
         slid[:n] = np.where(slid[:n] > way[:n]+.002, slid[:n], 0.)
+    knee = rules.at("floor.knee") if on_floor is not None and not fixed else None
     for (side, part), depth in under.items():
         for first, last in _runs(depth > _UNDER[part]):
             peak = first+int(depth[first:last].argmax())
             advice = ("Raise the hand, or bend it back with negative wristDegrees so that the palm lies flat." if part == "hand" else
                       "Raise the pelvis, or bend the body so that this part lies on the floor.")
             if last-first > 1 or depth[peak]*scale > .05:
+                if part == "knee" and knee:
+                    # Warning intervals bridge short gaps. A failure needs consecutive frames, measured at the joint.
+                    deep = (depth[first:last] > _KNEE_RADIUS+knee["deep"]) & on_floor[first:last]
+                    spans = [(first+a, first+b) for a, b in _runs(deep, gap=0) if b-a >= knee["frames"]]
+                    if spans:
+                        first, last = max(spans, key=lambda span: depth[slice(*span)].max())
+                        peak = first+int(depth[first:last].argmax())
+                        advice += FAILS
                 found.append((-float(depth[peak]), peak+offset, f"The {side}{part} is {depth[peak]*scale:.2f} m below the floor at frame {peak+offset} "
                               f"(frames {first+offset} to {last-1+offset}). {advice}"))
     for first, last in _runs(slid > .012):
@@ -642,7 +663,7 @@ def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3, offset=0,
             found.append((-way/2, peak+offset, f"The body slides {way*scale:.2f} m over the floor between frames {first+offset} and {last+offset}, fastest at frame "
                           f"{peak+offset}. A body that rolls turns over the spot that touches. Let the pelvis travel as far as the turn carries it, "
                           "unless it is meant to slide."))
-    found = sorted(found)[:limit]
+    found = sorted(found, key=lambda row: (not row[2].endswith(FAILS), row))[:limit]
     return [text for *_, text in found], [peak for _, peak, _ in found]
 
 
@@ -813,6 +834,11 @@ def acting(tracks, sk, *, scale=1., runs=()):
     wide = np.linalg.norm((xyz[:, names.index("LeftFoot")]-xyz[:, names.index("RightFoot")])[:, [0, 2]], axis=1) > .45
     for a, b in runs:
         wide[a:b+1] = True
+    if rules.rule() >= 8:
+        # Who bends down to something, or is going down or up, bends the knees with it. That is no way of standing.
+        hips = xyz[:, names.index("Hips")]
+        trunk = xyz[:, names.index("Neck1")]-hips
+        wide |= (trunk[:, 1] < np.cos(np.radians(30))*np.linalg.norm(trunk, axis=1)) | (np.abs(np.gradient(hips[:, 1]))*30 > .1)
     up = np.flatnonzero(_standing(tracks, sk) & ~wide)[::3]
     if len(up) >= 15:
         knee = np.array([min(_bend(*(xyz[f, names.index(side+part)] for part in ("Leg", "Shin", "Foot")))

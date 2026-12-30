@@ -60,6 +60,8 @@ RULES = [_rule(*row) for row in (
     ("contact_cannot_stay", r"The %p steps between frames # and #, so it cannot stay in its contact # to #"),
     ("foot_slips", r"The %p is in support up to frame #, but its place there is %v m away", "m"),
     ("heel_raised", r"On the %p, the heel comes up by %v degrees at frame #", "degrees"),
+    ("seat_walk_in", r"The steps end in a seated pose on %o at frame #\."),
+    ("seat_facing_back", r"At frame # the pelvis faces the back of %o, %v degrees from the seat's forward direction", "degrees"),
     ("foot_pivot_off", r"The %p turns on its \w+, so at frame # it stands %v m from the place", "m"),
     ("long_step", r"The %p travels %v m in one step between", "m"),
     ("knee_turns_back", r"The %p turns back by %v degrees between", "degrees"),
@@ -156,6 +158,7 @@ RULES = [_rule(*row) for row in (
     # Joins, loops and clips
     ("join_turn", r"At the join at frame # %p turns %v degrees in one frame", "degrees"),
     ("joins_rough", r"Rough joins: "),
+    ("foot_slides", r"The %p slides %v cm over the floor while it is down", "cm"),
     ("time_map_reverted", r"Nothing was retimed"),
     ("saved_frame_count", r"Kept the saved frame count to fit this edit\."),
     ("expected_frames_old", r"expectedFrames names the length"),

@@ -101,22 +101,23 @@ _SECTIONS = {
         "enter-driver-seat-car enter-low-car-sit-first enter-high-car-climb-in enter-tight-gap "
         "get-on-bicycle get-on-motorbike sit-down-on-chair low-sofa-sit-and-rise",
     "下车、起身（皮卡踏板示例不适用于需三点支撑的驾驶室爬梯）":
-        "exit-driver-seat-car exit-low-car-both-feet exit-high-car-climb-down stand-up-from-chair",
+        "exit-driver-seat-car exit-low-car-both-feet exit-high-car-climb-down exit-high-car-to-rear stand-up-from-chair",
     "上下车全程": "car-full-cycle car-full-cycle-low car-full-cycle-high ride-together",
     "上下、翻越": "ladder-climb-up ladder-climb-down stairs-up-and-down wall-vault-one-hand "
                   "mantle-chest-high-ledge climb-through-window gap-jump-running drop-from-2m jump-vertical-land backflip-off-box",
     "门与抽屉（铰链门绕轴，抽屉沿轨道）": "pull-door-through-and-close push-door-enter-light kick-door-open "
                                      "fridge-take-bottle open-low-drawer open-chest-and-loot",
     "拿、搬、放": "pick-up-small-item-floor lift-light-box lift-heavy-box-to-shelf carry-bucket-one-hand "
-                  "carry-plank-on-shoulder carry-crate-together put-box-down-floor pick-up-cup pot-to-stove",
+                  "carry-plank-on-shoulder carry-crate-together put-box-down-floor grip-lift pick-up-cup pot-to-stove floor-to-table",
     "推拉、工具": "push-heavy-crate pull-heavy-object-backward push-cart-and-stop dig-with-shovel "
                   "chop-wood-axe hammer-nail turn-valve-wheel pull-lever",
     "吃喝、穿戴": "cup-pick-drink-return pour-from-kettle eat-with-spoon wash-hands put-on-trousers-standing "
                   "put-on-backpack put-on-jacket tie-shoelaces",
     "起居、等候": "lie-down-on-bed get-up-from-bed lean-on-wall-and-leave standing-idle-natural wait-impatiently "
                   "type-then-answer-phone read-bad-news-at-desk read-bad-news",
-    "走跑、转身": "walk-loop run-loop sneak-loop sprint-start-and-stop turn-around-while-walking turn-with-cape balance-beam-walk",
-    "地面、跌倒": "crawl-under-low-bar trip-fall-forward-and-get-up slip-backwards get-up-from-floor combat-roll-forward",
+    "走跑、转身、拉伸": "walk-loop run-loop sneak-loop sprint-start-and-stop turn-around-while-walking turn-with-cape "
+                       "balance-beam-walk ankle-stretch ankle-wrap",
+    "地面、跌倒": "ground-slide crawl-under-low-bar trip-fall-forward-and-get-up slip-backwards get-up-from-floor combat-roll-forward",
     "双人、交接": "handshake hand-item-to-someone receive-item-from-someone handshake-pass-cup hug-person "
                   "comfort-hand-on-shoulder help-someone-up-from-ground pull-up-from-bench drag-unconscious-person",
     "交流、表演": "call-wave-point-far listen-react-talk bow-greeting-east-asian present-and-count present-three-things "

@@ -48,12 +48,16 @@ def light(operation, args):
 
 def cpu_task(operation, args):
     """Only isolated, non-model, non-editor workers qualify for the separate CPU queue."""
+    if operation == "kimodo_review" and args.get("quick"):
+        return True
     return light(operation, args) or operation in ("motion_analyze", "motion_audition", "motion_follow", "motion_listen", "motion_fit") or (
         operation in ("motion_compose", "motion_loop", "motion_keyframe", "motion_scene", "motion_perform") and not bakes(operation, args))
 
 
 def host_task(operation, args):
     """Blender, previews, editors and conversions: no model and no GPU memory, so a generation may run beside one of them."""
+    if operation == "kimodo_review" and args.get("quick"):
+        return False
     return operation in ASSETS or operation in ("kimodo_review", "kimodo_convert", "motion_editor_import", "motion_editor_playback") and not light(operation, args) or (
         operation in ("motion_compose", "motion_loop", "motion_keyframe", "motion_scene", "motion_perform") and bakes(operation, args))
 
@@ -246,9 +250,14 @@ def sources(args):
     names.extend(args[key]["source"] for key in ("replaceRange", "edit") if key in args)
     for group in ("clips", "pins", "actions"):
         names.extend(item["source"] for item in args.get(group, []))
-    if "poses" in args:
+    if "poses" in args or "base" in args:
         from motion_keys import sources as pose_sources
         names.extend(pose_sources(args))
+    if isinstance(args.get("request"), dict) and "poses" in args["request"]:
+        # Inline motion_fit requests predate recording credits. Keep the old receipt for studio files.
+        from motion_keys import sources as pose_sources
+        from motion_library import real
+        names.extend(name for name in pose_sources(args["request"]) if real(name))
     if "performers" in args:
         from motion_cast import sources as cast_sources
         names.extend(cast_sources(args))

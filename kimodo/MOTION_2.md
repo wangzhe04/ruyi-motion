@@ -8,6 +8,10 @@
 
 使用 [现成动画导入](ASSETS.md) 获取素材清单、动作参数和交付说明。由 `motion_asset_import` 得到的 30 fps 主件可直接用于下文的剪辑与审片。
 
+用 `motion_find {"want":["弯腰从地上捡起杯子"],"count":3}` 查真人动作片段和指南示例。一次写一到四句中文或英文，每句一个动作。每句默认列出最多三种动作，可改为一到五种，同一动作的其他片段写在「另有」后面，另列最多两条 `motion_guide` 用法。可以写转多少度、往左还是往右、原地还是往前。≈ 表示不够肯定，请对照名字和说明再选。词对不上时，用 `motion_find {"all":"zh"}` 看全部真人动作的名字，按意思挑。查询不建任务。
+
+把动作包放在引擎目录下的 `library/real-motions.zip`。没有动作包时仍可查指南。把返回的 `real/<id>` 填在动作 NPZ 的位置，例如 `motion_keyframe` 的 `base.source`。动作使用 SOMA 77 骨架，每秒 30 帧，手指不动。编辑和导出会保留署名和改动说明。
+
 ## 候选、审片与接缝
 
 - `kimodo_generate` 传 `"samples":4, "review":true, "reviewCandidate":3` 可在生成后审第 3 份。省略索引仍审第 1 份。用 `kimodo_review` 单独读取其他候选、时段和帧率，源文件最好绑定 `expectedSources`。
@@ -474,6 +478,47 @@
 
 若为 `unavailable`，不要自动增加次数或放宽条件。`other_conflict` 表示先处理其他冲突，`constraints_unmet` 表示完整复评未通过，`guard_rejected` 表示局部指标退化或支撑证据不足，`offset_limit` 表示位移超限。只有得到明确建议后，才考虑在相同来源摘要和地面下单独调用一次 `motion_compose`。核实 `outside_unchanged` 与 `time_map_guard`，再对新主件按原条件复评并审片。不要将试算当作完成交付。
 
+## 落座时把手放在腿上
+
+在 `motion_keyframe` 里用 `layers.seatFit=true` 试算坐深，明确写下的手部目标保持不变。只要手腕调整时，单独用 `layers.lapFit`，可选 `left`、`right` 或 `both`。手部目标用世界坐标，掌心向下，保持指型，留出手腕角度供求解。检查最后一秒安静坐姿。
+
+从规则 58 起，可以用 `"layers":{"seatFit":"linkedHands","lapFit":"both"}` 联动试算。此写法允许跟随坐姿微调自由手的位置。先检查 `keys.seatFit`，再读 `keys.lapFit` 的 `kept`、`seatKept` 和原因。托手不合格时可以只保留已复核的坐姿。若靠背接触受损，两层可能都被拒绝。需要重复这一试算时请重交完整输入。仅复制少数位置键会丢失下降过程和手臂过渡。
+
+从规则 60 起，单独试算坐深也会复查已有靠背接触，检查整帧和半帧。若因靠背被拒绝，`solid` 仍指座板，`backSolid` 标明靠背，`beforeGapMetres`、`trialGapMetres` 对比同一时刻的距离。若坐稳后有至少连续六帧的末段靠近固定靠背，`backNear` 可给出需要查看的帧段。该提示依据上身蒙皮顶点，三角面可能在顶点之间切入靠背上沿。请先看侧面近景，浅坐和预备起身时不必后仰。
+
+## 识别局部修复的试算结果
+
+从规则 57 起，`keys.repairTrials` 按 `worstIndex`（从零开始）对应 `keys.interaction.worst`。它保留具体部位、帧号和 `trialState`。只把 `improved` 对应的改法当成整段试算有改善的建议，核对 `tried` 的起止值和单位，另开一次任务验证。`insufficient` 表示测完的改法未达到三分之一的改善。`regression` 表示有改法改善了局部却引入其他退化。`unverified` 表示还没有完整结论，不能据此判定无解。原任务不应用试算。
+
+当 `way` 的姿势未完整试算时，`view="focus"` 的 `unverifiedWays` 会给出动作和位置。回执不提供该建议的 `write`。先查 `wayRequests` 的冲突字段和提示帧，再单独重试对应的伸手段落。
+
+## 从架子上托起盒子
+
+在完整的 `motion_keyframe` 中给出一个固定水平架面、一个刚性长方体和持续到末帧的 `held.palmPose`。可以给手掌下方接触、盒子支撑和终点分别写 `taskChecks`。从规则 56 起，`graspFit` 有四种托盒试算。原动作始终单独交付。试算可改接盒手的位置、指形和掌向，并补手部关键帧。
+
+- 已写物件轨迹时选 `pickup` 保留物件关键帧。允许延后向上抬起时才选 `delayLift`，其水平轨迹和拿取点保持不变。
+- 未写物件轨迹时，`draw` 允许补一段往外拉的运动。若允许挪动盒子的起始位置，可选 `restage`。不允许改变起点时请保留 `draw`。
+
+用 `kimodo_status` 的 `view="focus"` 看试算原因和变化，再用 `view="edits"` 读 `alternatives.graspFit`。只有 `recommended=true` 才提供完整的 `candidate`，可将它作为新的 `motion_keyframe` 输入。核对 `before` 和 `after` 中的得分、警告和掌心支撑帧数。读 `edits` 看拿取前的改动，再读 `carry` 看拿取后实际盒心的最大偏移、帧号、末帧误差（毫米）和最大转角差（度）。手腕插值会使拿取后的盒心略有移动。
+
+`transfer` 每四分之一帧检查几何中心能否落在实测支撑区内。拿稳前合并架面接触区和手掌接触点，拿稳后只用手掌。推荐前还会在 `exportTransfer` 复查写入文件的物件轨迹精度。检查不证明物体在重力和摩擦力下稳定。查看侧面及近手图确认拿取的节奏、手腕和手肘，再审片。
+
+## 单手捏持
+
+从规则 59 起，用 `graspFit="pinch"` 在完整动作上试调单手捏持。一个刚性物件从拿起持续绑定到末帧，不使用悬挂、调平或 `palmPose`。给出拿起时的 `fingers`，握持期间保持同一种指形。物件有多个盒形部件时，用 `taskChecks.touches.onSolid` 指定接触面所属的部件。
+
+试算优先仅改指形。若没有物件路径和已有偏移，可以同时建议 `held.gripOffsetMetres`（最多 20 毫米）和 `held.gripApproach="pinch"`。接近时提前移腕，保留腕朝向。未指定肘向时可调整肘部。原稿保留，先读 `view="focus"` 的原因和最大位移，再查 `view="edits"` 的 `candidate` 和 `edits`。只有推荐稿才可作为新的完整请求提交。
+
+每一握持帧都须在同一部件上找到相对的拇指和其他手指接触区，法向夹角至少 150°，采样容差 5 毫米，整手对该物件的采样点穿入至多 2 毫米。`before.thumbPairs` 和 `after.thumbPairs` 按与拇指对捏的手指列出帧数、两指末端骨点的最大间距（米）和帧号。不同手指的帧数可能重叠。只有小指对捏时，请查看提示帧的手部近景，确认张开幅度合适。几何接触不能证明受力或舒适程度。
+
+## 复提交已核对的握持建议
+
+从规则 61 起，同一工作区内，`kimodo_status` 的 `view="edits"` 可在 `alternatives.graspFit` 给出 `shortRequest`。它只在完整试算已通过、有修改、候选不依赖外部动作且使用当前规则时提供。精简的 `view="focus"` 有空间时也会在 `resubmit` 列出该请求。
+
+先看改动和问题帧。接受整份建议时，直接将 `shortRequest` 这个对象原样交给 `motion_keyframe`。保留其中唯一的第 0 帧占位，解析时会换成完整的候选输入。新任务会重走校验和求解，原稿保留。可以另设等待时间、优先级和新任务的幂等键。改动作时请直接编辑完整的 `candidate`。换工作区、旧回执或文件缺失时也使用完整候选重测。
+
+要先调用 `motion_plan` 时，留意 `planNeedsSupport`。有些手写姿势可以执行，但尚未声明承重部位。该提示给出首个字段、帧号和总数，`view="edits"` 还会列出全部相关帧。请在完整候选中按动作意图填写 `support`，再预检。不要将未指定承重改为腾空。
+
 ## 双手握距
 
 `motion_audition` 支持 `"criteria":{"grip":{"distanceMetres":0.42,"toleranceMetres":0.03,"startFrame":12,"endFrame":48}}`，在右端不含的帧窗内检查两掌心间距。该例要求间距保持在 0.39 至 0.45 米。缺少任一掌心的可靠坐标或帧窗未完整覆盖时，握距结果为未知。
@@ -659,6 +704,13 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 常用选项：`effector` 指定发力的手或脚，省略时自动判断。`partner` 是另一角色的 NPZ，`partnerAt` 用 `position`、`yawDegrees`、`startFrame` 把它摆进当前动作的世界坐标。`bases` 给 1 至 2 个底层姿势，`weights` 给 1 至 3 个权重。某个选项没有对应类型会读取时，请求直接报错。`motion_audition` 的 `phases[].craft` 可按阶段声明类型，`loop`、`additive`、`multi` 和其他片段只能写在整片上。一次评选里，候选与 `craft` 引用的其他片段合计最多 12 份。
 
+### 几个容易看漏的动作
+
+- **从矮柜取物**。先弯腰，在柜口高度握住把手。接下来保持低姿势把物件水平拉出，等整个物件离开柜顶的投影再起身。回放时留意两个目标之间有没有提前起身。抓住时手掌贴着把手，也要查锅沿、锅底和柜板之间的间隙。
+- **下车走向车尾**。用 `motion_guide({"example":"exit-high-car-to-rear"})` 看完整例子。这个皮卡车尾朝 −Z。先关门，再转脚，最后一个 `walk` 写 `steps: 2`。看 `keys.steps` 时，单独数转身完成后的两次落脚。
+- **伸手到高处**。双脚交叉时先检查左右。人面朝 +Z 时，自己的左侧是 +X。转身面朝 −Z 后，自己的左侧是 −X。整段左右脚写反时，加大脚距会让两条腿交叉得更厉害。
+- **单膝擦地**。按每秒 30 帧，擦地开始与结束要相隔 240 帧。分别量膝盖、后脚和手的表面到地面的距离。规则 9 只在脚底确认地面等条件满足时，才把膝关节中心连续至少 5 帧低于地面超过 2 厘米（标准身高）判为失败。通过检查仍可能悬空或只有指尖接触。旧作业按保存时的规则回读。
+
 ### 怎样读结果
 
 下面节选自一次真实分析。片段是一段局部重做的下蹲，地面穿透硬检查已通过，但 44 至 86 帧双脚离地约 22 厘米：
@@ -821,6 +873,25 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
   - 够不着时看 `result.keys.warnings` 和 `reach[].atSeconds`。若有 `reach[].write` 或 `contacts[].write`，选一条建议修改，再求解并核对结果。
   - 脚绕小腿持续扭转超过 50 度时，提示会建议一个 `yawDegrees`。`ankle_wrung_in_clip` 表示底片已有的扭转，不会让这次编辑失败。
   - 已保存的作业沿用原来的角度设置。重新提交请求时按上述默认值处理。`motion_scene` 中同时写了 `source` 和 `poses` 时，用 `performers.<名字>.degrees` 设置角度含义。
+- **让引擎找身体：`way`**
+  - 在第一个姿势写 `"way":"auto"`，后面的姿势只写要紧的：一只手的位置，或看哪里。没写的骨盆、躯干、脚由引擎照人的做法补上：站着伸手、踮脚、弯腰、蹲、单膝跪，该迈步、该转脚的也会做。
+  - `auto` 从写的那个姿势起一直有效。写 `stand`、`tiptoe`、`bend`、`squat`、`kneel` 就指定做法，只管那一个姿势的事。
+  - 比如跪着擦地，想指定一直跪着，就在每次改变手部目标时都写 `kneel`。也可以从一开始写 `auto`，让引擎自己选。没有 `done` 的行只给建议。动作是否通过检查要看 `result.keys.passed`。
+  - 引擎补了弯腰、蹲下或单膝跪之后，想起身可以只写 `stand`。先前伸到低处的手如果没写新目标，又没有接触、支撑或持握约束，引擎会给它补 `relax`。手仍须留在原处时，`why` 会说明是哪只手。
+  - 只写 `head.lookAt` 时，引擎可以帮身体转向。要指定踮脚、弯腰、蹲下或单膝跪，还要在同一姿势写一只手的目标，否则返回 `done:false`。
+  - **你写了的都算数。** 哪个姿势写了骨盆的位置或倾斜、躯干的前倾或侧弯，那里就照你的，引擎不补。
+  - 手要停在一处，两个姿势都写同一个位置，或用 `contacts`。写过一次、后面又写了 `relax` 或别处，手当时就往那边走。
+  - 做了什么在 `result.keys.ways`：`done` 为 `true` 表示补上了，`wrote` 是补进去的姿势，`why` 是理由。`done` 为 `false` 时什么也没补，`why` 说缺什么：够不到、来不及、姿势里已经写了身体。
+  - 不能和 `base` 一起用，`motion_scene` 里也没有。`motion_fit` 会先按旧尺寸补好再换道具。
+- **身体会怎么做：`result.keys.ways`**
+  - 没写 `way` 的地方只给建议。
+  - 姿势里只写了一只手的位置，或只写了看哪里，没写骨盆和躯干时，引擎会说人会怎么做：站着伸手、踮脚、弯腰、蹲、单膝跪，要不要迈步或转脚。**动作本身不变**，这里只给建议。
+  - `way` 是做法，`steps` 是走几步，`turnDegrees` 是脚转多少度。`why` 写手去哪、停多久、为什么不用次好的办法。`next` 是次好的办法。没写停多久按 1 秒算，没写重量按 0 公斤算，猜的都写在 `assumed` 里。
+  - `write` 是可以直接贴进 `poses` 的几行，按 `frame` 合并。引擎贴上去试过一遍：`tried` 写手原来差多少米、贴了以后差多少米。贴了会带来别的毛病，就不给 `write`。时间不够没试成，`tried` 是 `false`。
+  - 迈步、转身要花时间。来不及时不给 `write`，`needsSeconds` 写要几秒，`why` 写手最早能放在哪一帧。引擎不改你写的时间。
+  - `way` 为 `none` 表示试过的办法都够不到，`shortMetres` 是还差多少。换手、两只手、撑着东西、坐着、垫高都还没有试。
+  - 骨盆的位置和倾斜、躯干的前倾和侧弯、两只脚，写了就按写的来，这里不再出主意。用 `base` 编辑、多人场景、草稿、走路途中、腾空、坐着时也不说。
+  - 只算平地，不看障碍物。价目在 `motion_prices.json`，单位是迈一步。关节好坏仍以 `interaction` 为准。
 
 ### 怎样读结果
 
@@ -1369,7 +1440,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 }
 ```
 
-- 默认不触发自动修复或额外足锁。原接缝参数 `stabilizeFeet` 默认开启，对重叠段做小幅根位置校正；普通过渡会让站着的脚在地上拖动时，改成让脚在空中换位或补一小步，后一段随之整体平移（见下）。`lockFeet` 在完整成片上分别使用脚踝和趾部连续支撑区间，至少 3 帧，单次水平修正最多 8 厘米，保留脚踝的世界朝向。支撑由速度和高度推算，找不到有效支撑时不执行锁足。
+- 默认不触发自动修复或额外足锁。原接缝参数 `stabilizeFeet` 默认开启，对重叠段做小幅根位置校正；普通过渡会让站着的脚在地上拖动时，改成让脚在空中换位或补一小步，后一段随之整体平移（见下）。`lockFeet` 在完整成片上分别使用脚踝和趾部连续支撑区间，至少 3 帧，单次水平修正最多 8 厘米，保留脚踝的世界朝向。支撑由速度和高度推算，找不到有效支撑时不执行锁足。另一只脚站稳时，`lockFeet` 会尝试把拖步改成抬脚迈步，承重的脚则保持原样并记在 `carries` 中。
 - `repair` 只检查孤立根尖峰，并在提供 `groundMetres` 时处理穿地。足锁必须单独设置 `"lockFeet":true`。遇到故意滑步、冰上运动或支撑证据不足时请保持关闭。为完整保留接缝内的水平滑移，还可以设置 `"stabilizeFeet":false`。G1 只支持根轨迹修复。根尖峰处理局限于单帧大幅反向的 15 至 80 毫米偏差。垂直抬升根轨迹的上限为 8 厘米。长时间穿地或过大的偏差可能需要人工修订。
 - 多段拼接需单独设置 `"repairSeams":true` 才会尝试 `seam_root`。当水平加速度峰值高于 20 m/s² 且比两侧原片峰值高出 10% 以上时，在合成重叠段中平滑水平轨迹。边界、支撑帧、支撑速度、手脚目标及其衰减区间和所有垂直坐标保持不变。修正位移最多 20 厘米，且不超过接缝原本的最大单步位移。只保留能让局部加速度峰值降低超过 10% 且不增加最大单步位移的方案。场景锚点或道具位置敏感时请保留默认关闭。通过 `maxCorrectionMetres`、`peakFrame`、`changedRanges` 和 `seams` 检查实际变化。
 - 主件与 `edit.json` 的 `repair.stages` 记录每项 `accepted`、`skipped` 或 `rejected`，包括拒绝原因和候选测量值。原接触区间固定，逐步检查目标改善情况，并限制新出现的旋转、加速度、滑移和穿地峰值。改善不足或超过护栏时回退该步。`status=unchanged` 表示所有修正均未采用。
@@ -1417,6 +1488,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `contact_cannot_stay` | 要求站住的脚，这段时间里正在迈步 | `part` |
 | `foot_slips` | 支撑脚滑动或跳动 | `value` (m), `part` |
 | `heel_raised` | 为减小脚踝弯曲角度，自动抬起脚跟 | `value` (degrees), `part` |
+| `seat_walk_in` | 走路直接以坐姿收尾，脚可能落到座面下方 | `object` |
+| `seat_facing_back` | 落座时骨盆朝向椅背，角度是与座椅朝前方向的夹角 | `value` (degrees), `object` |
 | `foot_pivot_off` | 转动的脚离开写的位置 | `value` (m), `part` |
 | `long_step` | 一步走得过远 | `value` (m), `part` |
 | `knee_turns_back` | 膝盖转回去了 | `value` (degrees), `part` |
@@ -1542,6 +1615,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 |---|---|---|
 | `join_turn` | 接缝处关节转得太快 | `value` (degrees), `part` |
 | `joins_rough` | 接缝生硬 | – |
+| `foot_slides` | 脚在地上滑动 | `value` (cm), `part` |
 | `time_map_reverted` | 新节奏被撤销 | – |
 | `expected_frames_old` | expectedFrames 用的是旧长度 | – |
 | `saved_frame_count` | 变速后沿用原帧数 | – |
@@ -1677,6 +1751,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `clipping` | 身体部位陷进物件 |
 | `close_shave` | 头几乎擦着边缘过去 |
 | `self_clipping` | 身体部位互相陷入 |
+| `opposite_limb_cut` | 一只手与对侧手臂或手发生穿插，附帧区间、最深采样位置和可用的局部深度估计（米） |
+| `hand_sampling` | 两帧之间手部位移过快，采样已达上限。请从提示帧开始慢放复查，结果仍有不确定性 |
 | `hand_through` | 手从物件另一面穿出来 |
 | `grip_beside` | 掌心在把手旁边 |
 | `grip_faces_away` | 掌心没对着把手 |
@@ -1688,6 +1764,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `held_tilt` | 持握期间最大倾角和帧号，要求端平时才警告 |
 | `released_in_air` | 松手后物体悬空，给出位置和离下方表面的高度 |
 | `open_hand_pulls` | 张开的手带动部件，掌心却没对着受力方向 |
+| `slide_friction` | 物体受地面支撑，掌面持续贴着它滑动。仅验证运动关系，压力和摩擦力仍需另查 |
 | `palm_off_surface` | 手按在面上，掌心却没对着它 |
 | `palm_beside_surface` | 手按在面上，掌心却离着一段 |
 | `arrives_closed` | 手握着拳去抓把手 |
@@ -1863,6 +1940,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `seam_slide` | 接缝处另有脚滑 |
 | `out_of_reach` | 手脚够不到位置 |
 | `target_missed` | 关节没到位置 |
+| `easier_way` | 人会换一种做法，句子里写明是哪种 |
 | `feet_slide` | 脚滑得多 |
 | `feet_uncertain` | 落脚不确定。请先看动作再比较滑动距离。 |
 | `joint_past_limit` | 关节超出限度 |
@@ -1880,6 +1958,14 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `craft_unavailable` | 表演无法测量 |
 | `craft_not_covered` | 这一类动作没有测量 |
 | `intent_conflict` | 不像要求的动作 |
+| `grasp_distance` | 握持时手部皮肤离物体太远或陷入太深 |
+| `handoff_gap` | 换手前后未确认双手同时贴近物件 |
+| `hand_path` | 手或前臂经过障碍物附近，检查峰值帧和建议的局部改法 |
+| `load_overlap` | 随身物件的碰撞体和障碍物重叠，可能发生在两帧之间 |
+| `sole_motion` | 脚底相对支撑面移动，请检查是否刻意拖步 |
+| `surface_unmeasured` | 缺少有效证据，无法判定贴面情况 |
+| `way_skipped` | 指定的动作未执行，查看发生冲突的帧和字段 |
+| `way_blocked` | 未能完成指定的路线，检查受阻的时间段 |
 | `intent_weak` | 不太像 |
 | `intent_inconclusive` | 看不出 |
 | `gesture_conflict` | 手势不像 |

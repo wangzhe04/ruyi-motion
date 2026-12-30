@@ -257,9 +257,16 @@ class Scene:
             legs = slice(torso, torso+len(limbs.parts["left-leg"])+len(limbs.parts["right-leg"]))
             thighs = points[:, legs, 1] > hips[:, None, 1]-.35*stage.size
             seat = (low[:, :5]).any(axis=1) | (low[:, legs] & thighs).any(axis=1)
-            for row in stage.poses and _between(stage.poses, self.n):
-                if any(text.startswith("pelvis") for text in row[2]):
-                    seat[row[0]:row[1]] = True
+            self.seat_support = None
+            if motion_rules.rule() >= 17:
+                import motion_seat_support
+                self.seat_support = motion_seat_support.measure(stage)
+            if self.seat_support is not None:
+                seat = self.seat_support.seated
+            else:
+                for row in stage.poses and _between(stage.poses, self.n):
+                    if any(text.startswith("pelvis") for text in row[2]):
+                        seat[row[0]:row[1]] = True
             for touch in self.touches:
                 for f in range(touch["start"], touch["end"]):
                     spots[f].append(self.hands[touch["side"]]["palm"][f, [0, 2]])
@@ -593,6 +600,16 @@ def grips(scene, request):
                               f"The {side} palm is {middle*100:.0f} cm beside {name} while the hand is on it (frames {a} to {b-1}).",
                               f"Put the palm on it: {key}.position {say(goal[0])}{goal[1]}.", value=middle, part=side+"-hand", at=at, weight=1+8*middle, wide=.5,
                               edit=(mid, key, "position", goal[0]) if (request.pose(mid, key) or {}).get(key, {}).get("space", "world") == (solid.carrier or "world") else None))
+            if motion_rules.rule() >= 33:
+                # Both the bar and the displaced palm are in the coordinate frame
+                # of the edit. Try radial offsets here, not along a fixed world axis.
+                radial = np.cross(way[mid-a], axis[mid-a])
+                if np.linalg.norm(radial) > 1.e-8:
+                    radial = radial/np.linalg.norm(radial)
+                    if radial @ normal[mid-a] > 0:
+                        radial = -radial
+                    found[-1]["_"]["gripOffsets"] = [
+                        (radial*sign*(thick+margin*size)).tolist() for margin in (.026, .018) for sign in (1., -1.)]
         facing = float(np.median(between(way, normal))) if np.median(norm(way)) > .015*size else 0.
         lies = float(np.median(np.minimum(between(axis, fingers), 180-between(axis, fingers))))
         direction = np.median(np.einsum("nij,nj->ni", turn[a:b], axis), axis=0)
@@ -842,10 +859,20 @@ def _press(scene, request, touch):
     around = np.median(hand["curl"][fast])
     if push < FINDINGS["open_hand_pulls"].warning or around > OPEN+15:
         return []
-    return [find("open_hand_pulls", "warning", (a, b), f,
-                 f"The {side} hand moves {touch['thing']} with open fingers and the palm {push:.0f} degrees away from the way it goes: nothing holds it.",
-                 f"To pull, hold something: {side}Hand on a handle or around the edge with fingers \"grip\". To push, turn the palm to the way it goes, thumb up.",
-                 value=push, part=side+"-hand", at=hand["palm"][f], weight=1.1, wide=.6)]
+    warning = find("open_hand_pulls", "warning", (a, b), f,
+                   f"The {side} hand moves {touch['thing']} with open fingers and the palm {push:.0f} degrees away from the way it goes: nothing holds it.",
+                   f"To pull, hold something: {side}Hand on a handle or around the edge with fingers \"grip\". To push, turn the palm to the way it goes, thumb up.",
+                   value=push, part=side+"-hand", at=hand["palm"][f], weight=1.1, wide=.6)
+    if motion_rules.rule() >= 21 and (stage.args or {}).get("surfaceChecks"):
+        import motion_slide
+        if span := motion_slide.supported(stage, touch, fast):
+            note = find("slide_friction", "note", span, f,
+                        f"The {side} palm stays on top of {touch['thing']} as it slides on the ground. Pressure and friction are unknown.",
+                        "Review whether the palm can drive the slide. If it needs a grip, curl the fingers around an edge or handle.",
+                        part=side+"-hand", at=hand["palm"][f], wide=.6)
+            note["_"]["originalPress"] = warning
+            return [note]
+    return [warning]
 
 
 def _laid(scene, request, touch):
@@ -1612,6 +1639,17 @@ def flow(scene, request):
     return leaps+found+_spinning(stage, blows, found)+_frozen(scene, request)+_folded(scene, request)+_one_frame(scene, request)
 
 
+def _body_contacts(stage):
+    """A declared reach is purposeful. Task checks separately test whether it reached the body."""
+    if motion_rules.rule() < 26:
+        return ()
+    return (stage.args or {}).get("taskChecks", {}).get("bodyTouches", ())
+
+
+def _body_windows(stage, side):
+    return [(r["startFrame"], r["endFrame"]) for r in _body_contacts(stage) if r["joint"] == side+"-hand"]
+
+
 def _idle_arms(scene, request):
     """Measure a free wrist against gravity, outside steps, seats, flights and hand supports."""
     import motion_alive
@@ -1634,6 +1672,8 @@ def _idle_arms(scene, request):
         for touch in scene.touches:
             if touch["side"] == side:
                 idle[touch["start"]:touch["end"]] = False
+        for start, end in _body_windows(stage, side):
+            idle[start:end] = False
         for a, b in runs(idle & standing & (angle > FINDINGS["idle_arm"].warning)):
             f = a+int(angle[a:b].argmax())
             found.append(find("idle_arm", "warning", (a, b), f,
@@ -1791,6 +1831,8 @@ def _frozen(scene, request):
             side = part.split("-")[0]
             for a, b in [(t["start"], t["end"]) for t in scene.touches if t["side"] == side]+[(a, b) for _, joint, a, b, _ in stage.holds() if joint == side+"-hand"]:
                 busy[a:b] = True
+            for a, b in _body_windows(stage, side):
+                busy[a:b] = True
         for a, b in runs((pace[part] < 2.) & ~busy, FINDINGS["frozen_part"].note, 1):
             if np.median(rest[a:b]) < 25 or (rest[a:b] > 40).mean() < .35:
                 continue
@@ -1812,12 +1854,49 @@ def _hangs(part, stage):
             f"A palm that hangs is at {say(np.array([.22 if side == 'left' else -.22, -.2, .1])*stage.size)} in space pelvis.")
 
 
+_FOLD_GAP = 6
+
+
+def _fold_windows(stage, side):
+    """Keep a brief, verified body contact from being joined across as a gap between idle poses."""
+    if motion_rules.rule() < 34:
+        return _body_windows(stage, side), []
+    sustained, short = [], []
+    for row in _body_contacts(stage):
+        if row["joint"] != side+"-hand":
+            continue
+        a, b = row["startFrame"], row["endFrame"]
+        if b-a > _FOLD_GAP:
+            sustained.append((a, b))
+        elif 0 <= a < b <= stage.n:
+            short.append(row)
+    if not short:
+        return sustained, []
+    from motion_body_touch import checks
+    # The palm and digit goals for one target must both pass if both were requested.
+    verified = {}
+    for row in checks(stage, short):
+        key = row["part"], row["startFrame"], row["endFrame"]
+        verified[key] = verified.get(key, True) and row["passed"] is True
+    return sustained, sorted({(a, b) for (_, a, b), ok in verified.items() if ok})
+
+
+def _fold_runs(mask, breaks):
+    """Judge both sides of every brief contact, with no grace period on either side."""
+    start = 0
+    for a, b in [*breaks, (len(mask), len(mask))]:
+        for x, y in runs(mask[start:a], FINDINGS["arm_behind"].warning, _FOLD_GAP):
+            yield start+x, start+y
+        start = max(start, b)
+
+
 def _folded(scene, request):
     """A free arm that stays bent behind the trunk, the hand at the hip: what a target beside the pelvis makes of an arm that was only meant to hang."""
     stage, found, masks, ahead = scene.stage, [], {}, {}
     if stage.local is None or stage.n < 30 or "tempo" in (stage.args or ()):
         return found                                           # In a dance every arm is placed for its look.
     hips, chest, size = stage.turn("Hips"), stage.turn("Chest"), stage.size
+    sustained, brief = {}, {}
     for side in ("left", "right"):
         cap = side.capitalize()
         top, elbow, wrist = (stage.joint(cap+name) for name in ("Arm", "ForeArm", "Hand"))
@@ -1832,10 +1911,14 @@ def _folded(scene, request):
         for _, joint, a, b, _ in stage.holds():
             if joint == side+"-hand":
                 masks[side][a:b] = False
+        sustained[side], brief[side] = _fold_windows(stage, side)
+        for a, b in sustained[side]+brief[side]:
+            masks[side][a:b] = False
     turn = np.degrees(np.arccos(np.clip((np.einsum("nij,nij->n", chest[:-1], chest[1:])-1)/2, -1., 1.)))*FPS
     for side, other in (("left", "right"), ("right", "left")):
         takes = [t["start"] for t in scene.touches if t["side"] == side]+[a for _, joint, a, _, _ in stage.holds() if joint == side+"-hand"]
-        for a, b in runs(masks[side], FINDINGS["arm_behind"].warning, 6):
+        takes.extend(a for a, _ in sustained[side])
+        for a, b in _fold_runs(masks[side], brief[side]):
             if turn[max(0, a-12):b].max() > 250 or any(b-4 <= f <= b+15 for f in takes):
                 continue                                       # It balances a throw or a blow, or it is on its way to something behind the body.
             if masks[other][a:b].mean() > .5 or np.median(ahead[side][a:b]) > .04:
@@ -1911,10 +1994,18 @@ KNOWN = {}                                     # the last answer: a receipt asks
 def judge(stage, *, overlaps=None, before=None, window=None):
     """The scene, every finding, worst first, and the findings by the rules of engines up to 2.1.0, which `score` goes by. overlaps are the rows of
     motion_readback.clearance if the caller has them, before is the stage of a clip that was edited."""
+    body = _body_contacts(stage)
+    skin = None
+    if motion_rules.rule() >= 34 and any(0 < r["endFrame"]-r["startFrame"] <= _FOLD_GAP for r in body):
+        import motion_skin
+        skin = motion_skin.can(stage.sk, stage.tracks) and stage.names == motion_skin.body()["names"]
     key = hashlib.sha256(json.dumps([stage.obstacles, stage.objects, stage.poses, stage.contacts, stage.size, stage.ground, stage.measured, overlaps is None, motion_rules.rule(), window,
-                                    bool(stage.args and stage.args.get("poses")), "base" in (stage.args or {}), (stage.args or {}).get("ballistic")],
+                                    bool(stage.args and stage.args.get("poses")), "base" in (stage.args or {}), (stage.args or {}).get("ballistic"),
+                                    {name: np.asarray(home).tolist() for name, home in stage.homes.items()},
+                                    sorted(stage.partners), bool((stage.args or {}).get("partners")), body, skin],
                                     sort_keys=True, default=str).encode())
-    for track in (stage.turned, stage.xyz, *(part for pair in stage.moving.values() for part in pair), *((before.turned, before.xyz) if before else ())):
+    for track in (stage.turned, stage.xyz, *(part for pair in stage.moving.values() for part in pair),
+                  *(part for pair in stage.palms.values() for part in pair), *((before.turned, before.xyz) if before else ())):
         key.update(np.ascontiguousarray(track).tobytes())
     found = KNOWN.get(key.digest())
     if found is None:
@@ -1936,16 +2027,26 @@ def _judge(stage, overlaps, before, window=None, *, baseline=False):
     if motion_rules.rule() == motion_rules.OLD:
         now = then = settled(now, old[1], window)
     else:
-        first = [row for row in beside if since(row["kind"]) <= motion_rules.OLD]
+        # The original score predates the separate observation about friction.
+        original_grip = (row["_"]["originalPress"] if row["kind"] == "slide_friction" else row for row in beside)
+        first = [row for row in original_grip if since(row["kind"]) <= motion_rules.OLD]
         # Match every interval of the base, including repeats omitted from its short report.
         now += feet(scene, request)
         if motion_rules.rule() >= 6:
             now += carried(scene, window)
+        if motion_rules.rule() >= 10 and not baseline and stage.objects:
+            import motion_prop_support
+            scene.prop_support = motion_prop_support.report(stage, window=window)
         if not baseline or motion_rules.rule() < 5:
             now = settled(now, old[0], window)
         original = clearance(scene, request, lenient(stage, overlaps, window))
         replace_ankles = motion_rules.rule() >= 4
+        restore_arms = bool(_body_contacts(stage)) and scene.craft is not None and scene.craft.n >= 12
         with motion_rules.by(motion_rules.OLD):
+            if restore_arms:
+                # A contact declaration can change the guidance and scoreV2, never the legacy score.
+                first = [row for row in first if row["kind"] not in ("frozen_part", "arm_behind")]
+                first += _frozen(scene, request)+_folded(scene, request)
             if replace_ankles:
                 first = [row for row in first if row["kind"] != "joint_ankle"]
                 first += joints(scene, request, {("ankle", side): _old_ankle(stage, side.capitalize()) for side in ("left", "right")}, window=window)
@@ -2148,6 +2249,9 @@ def report(stage, *, overlaps=None, before=None, every=False, category=None, win
     result = dict(schema=SCHEMA, score=total, scores=points, **later, **({"margins": scene.air} if scene.air else {}), counts={kind: sum(row["severity"] == kind for row in found) for kind in WEIGHT})
     if getattr(scene, "held_tilt", None) and category in (None, "grip"):
         result["heldTilt"] = scene.held_tilt
+    if getattr(scene, "prop_support", None) and category in (None, "grip"):
+        from copy import deepcopy
+        result["propSupport"] = deepcopy(scene.prop_support)
     if every:
         result["findings"] = [public(row, window=window) for row in found if category is None or row["category"] == category]
         return result
@@ -2159,6 +2263,15 @@ def report(stage, *, overlaps=None, before=None, every=False, category=None, win
     return result
 
 
+def loaded(stage, window=None):
+    """Only solids in the measured take. Its object tracks can come from a join or a later edit."""
+    if motion_rules.rule() < 12 or not (stage.objects and stage.obstacles and stage.moving):
+        return []
+    import motion_load_clearance
+    stated = dict(objects=stage.objects, obstacles=stage.obstacles, characterScale=stage.size)
+    return motion_load_clearance.collisions(stated, stage.moving, stage.n, window=window)
+
+
 def of_file(name, data, args, *, supports=None):
     """The report for motion_analyze: any take of the studio with the scene it brings along, or with the one of the request."""
     from motion_around import of_source
@@ -2168,6 +2281,16 @@ def of_file(name, data, args, *, supports=None):
     stage = of_source(name, data, wish.get("scene"), ground=args.get("groundMetres"))
     a, b = args.get("startFrame", 0), args.get("endFrame", stage.n)
     result = report(stage, every=wish.get("all", False), category=wish.get("category"), window=(a, b) if a or b != stage.n else None, supports=supports)
+    if wish.get("category") in (None, "clearance"):
+        hits = loaded(stage, (a, b))
+        if hits:
+            result["loadClearance"] = hits
+    import motion_task
+    motion_task.validate(wish, stage.n)
+    study = motion_task.physical(stage, result, wish.get("taskChecks", {}), (a, b), wish.get("category"))
+    measured = motion_task.soles(stage, result, (a, b), wish.get("category"))
+    if {"taskChecks", "surfaceChecks"} & wish.keys():
+        motion_task.independently(stage, wish, result, a, b, study, measured)
     result["scene"] = dict(solids=len([row for row in stage.obstacles if not row.get("ghost")]), objects=[row["name"] for row in stage.objects], poses=len(stage.poses),
                            contacts=len(stage.contacts))
     if stage.partners:
@@ -2187,10 +2310,10 @@ def with_partners(name):
                 between=[row for row in scene["between"] if any(part.startswith(me) for part in row["parts"])])
 
 
-def look(stage):
+def look(stage, *, highlights=False, landings=...):
     """For pictures: clipping rows to colour the skin, and what a problem sheet shows, worst first."""
     overlaps = measure(stage)
-    _, found, _ = judge(stage, overlaps=overlaps)
+    scene, found, _ = judge(stage, overlaps=overlaps)
     rows = [dict(row, tag=f"{row['depthMetres']*100:.0f} cm in {row['obstacle']}") for row in overlaps]
     for row in found:
         if row["category"] == "selfClipping":
@@ -2207,4 +2330,11 @@ def look(stage):
             row["_"].update(middle=((hips+spot)/2).tolist(), wide=float(max(2.2, 1.5*np.linalg.norm(hips-spot))))
         shown.append(dict(frame=row["frame"], at=spot, middle=row["_"].get("middle", spot), move=row["_"]["move"], across=row["_"]["across"], wide=row["_"]["wide"] or 1.1,
                           part=row.get("part") or row["category"], text=row["text"]))
+    if highlights:
+        import motion_picture_issues as issues
+        extra = (issues.contacts(stage)+issues.loads(stage, loaded(stage))+issues.grasps(stage)
+                 + issues.soles(stage, measured=landings)+issues.props(stage, getattr(scene, "prop_support", None) or {}))
+        shown = extra[:5]+shown+extra[5:]
+        if len(shown) <= 10:
+            shown += issues.hand_turns(stage)[:2*((12-len(shown))//2)]
     return rows, shown

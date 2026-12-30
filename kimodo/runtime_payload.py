@@ -5,6 +5,26 @@ import ast
 # License texts and the map of which file uses which; every engine bundle ships all three.
 LICENSES = ("LICENSE", "LICENSE-APACHE", "LICENSING.md")
 RUNTIME = (
+    "motion_library.py", "motion_base_edit.py", "motion_grip_layout.py", "motion_scene_layout.py",
+    "motion_acceleration.py", "motion_selfclip_cuda.py", "motion_cpu_slots.py", "motion_landings.py", "motion_relative.py",
+    "motion_surface_check.py", "motion_surface_fit.py", "motion_surface_trace.py", "motion_surface_palm.py", "motion_prop_support.py", "motion_task.py",
+    "motion_way_path.py", "motion_seat_approach.py", "motion_load_clearance.py", "motion_hand_path.py", "motion_grasp.py", "motion_grasp_fit.py",
+    "motion_grasp_pinch.py", "motion_pinch_search.py",
+    "motion_grasp_offset.py", "motion_seat_support.py", "motion_seat_depth.py", "motion_panel_reach.py", "motion_body_touch.py", "motion_passage.py", "motion_passage_fit.py",
+    "motion_lap_fit.py", "motion_lap_path.py", "motion_lap_pose.py", "motion_lap_geometry.py", "motion_hand_cross.py",
+    "motion_lap_link.py", "motion_seat_back.py",
+    "motion_hand_sweep.py", "motion_hand_review.py",
+    "motion_palm_author.py", "motion_palm_plan.py", "motion_palm_draw.py", "motion_palm_plan_surface.py",
+    "motion_palm_transfer.py", "motion_palm_fit.py",
+    "motion_seat_advice.py", "motion_seat_balance.py", "motion_seat_fit.py", "motion_seat_geometry.py", "motion_seat_hands.py",
+    "motion_seat_hang.py", "motion_seat_kinematics.py", "motion_seat_local.py", "motion_seat_rays.py", "motion_seat_repair.py", "motion_seat_review.py", "motion_seat_trajectory.py",
+    "motion_phrasing.py",
+    "motion_grasp_edges.py", "motion_grasp_contact.py", "motion_treads.py", "motion_arm_clearance.py", "motion_palm_pose.py", "motion_underhand.py",
+    "motion_sequence.py", "motion_kneeling.py", "motion_kneel_brace.py", "guide/examples/ground-slide.json", "motion_selfclip_prefetch.py",
+    "motion_braced_steps.py", "motion_slide.py",
+    "guide/examples/grip-lift.json", "guide/examples/ankle-stretch.json", "guide/examples/ankle-wrap.json",
+    "motion_geometry_cache.py", "motion_support_path.py", "motion_support_area.py", "motion_cpu_placement.py",
+    "motion_focus.py", "motion_trial_request.py", "motion_surface_support.py", "motion_pickup.py",
     "ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_quality.py", "motion_feet.py", "motion_repose.py",
     "motion_edit.py", "motion_hyperlink.py", "motion_scene.py", "motion_prompt_batch.py",
     "motion_audition.py", "motion_biomechanics.py", "motion_space.py", "motion_carried_box.py",
@@ -12,9 +32,9 @@ RUNTIME = (
     "motion_step.py", "motion_footprint.py", "motion_time_map.py", "motion_time_suggestion.py",
     "motion_queue.py", "motion_pose_pins.py", "motion_plan.py", "motion_pins.py", "motion_recipes.py", "motion_keys.py",
     "motion_keys_solve.py", "motion_kit.py", "motion_kits.py", "motion_drive.py", "motion_continue.py", "motion_fit.py", "motion_fit_repair.py", "motion_fit_solve.py", "motion_craft.py",
-    "motion_readback.py", "motion_steps.py", "motion_surface.py", "motion_join.py",
-    "motion_solids.py", "motion_rules.py", "motion_rules.json", "motion_skin.py", "motion_clearance.py", "motion_selfclip.py", "motion_around.py", "motion_interaction.py", "motion_fixes.py", "motion_findings.py", "motion_said.py",
-    "motion_views.py", "motion_picture.py", "motion_picture_blender.py",
+    "motion_readback.py", "motion_steps.py", "motion_surface.py", "motion_surface_near.py", "motion_join.py",
+    "motion_solids.py", "motion_rules.py", "motion_rules.json", "motion_prices.json", "motion_ways.py", "motion_skin.py", "motion_clearance.py", "motion_selfclip.py", "motion_around.py", "motion_interaction.py", "motion_fixes.py", "motion_findings.py", "motion_said.py",
+    "motion_views.py", "motion_moments.py", "motion_picture.py", "motion_picture_issues.py", "motion_picture_fast.py", "motion_picture_blender.py",
     "motion_hits.py", "motion_throw.py", "motion_flight.py", "motion_run.py", "motion_warm.py",
     "motion_listing.py", "motion_short.py", "motion_contracts.py", "motion_origin.py", "motion_on_clip.py", "motion_timeline.py", "motion_alive.py", "motion_chains.py", "motion_carry.py", "motion_face.py", "motion_mask.py", "motion_speech.py", "motion_listen.py", "motion_perform.py",
     "motion_follow.py", "motion_follow_solve.py", "motion_follow_room.py", "motion_film.py",
@@ -33,6 +53,7 @@ RUNTIME = (
     "guide/examples/car-full-cycle.json", "guide/examples/car-full-cycle-low.json", "guide/examples/car-full-cycle-high.json", "guide/examples/enter-low-car-sit-first.json",
     "guide/examples/enter-tight-gap.json", "guide/examples/exit-low-car-both-feet.json",
     "guide/examples/enter-high-car-climb-in.json", "guide/examples/exit-high-car-climb-down.json",
+    "guide/examples/exit-high-car-to-rear.json",
     "guide/examples/climb-through-window.json", "guide/examples/get-on-bicycle.json", "guide/examples/combat-roll-forward.json",
     "guide/examples/draw-sword-from-back.json", "guide/examples/dance-two-eights.json", "guide/examples/present-three-things.json",
     "guide/examples/read-bad-news.json", "guide/examples/turn-with-cape.json",
@@ -40,7 +61,7 @@ RUNTIME = (
     "guide/examples/pull-up-from-bench.json", "guide/examples/ride-together.json",
     "guide/examples/sword-combo-three-hits.json", "guide/examples/backflip-off-box.json",
     "guide/examples/ball-behind-back-spear-throw.json",
-    "guide/examples/pick-up-cup.json", "guide/examples/pot-to-stove.json",
+    "guide/examples/pick-up-cup.json", "guide/examples/floor-to-table.json", "guide/examples/pot-to-stove.json",
     *("guide/actions/" + group + ".json" for group in ("home", "carry", "terrain", "combat", "social")),
     *("guide/" + topic + ".json" for topic in (
         "common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",
@@ -48,6 +69,11 @@ RUNTIME = (
         "timing", "music", "speech", "contact", "joints", "natural", "style", "character", "everyday", "props", "burst", "vehicle", "kits", "multi", "together",
         "acceptance", "review", "video", "video-people", "engine", "assets", "delivery")),
 )
+
+
+PACK = "library/real-motions.zip"
+if (Path(__file__).parent/PACK).is_file():
+    RUNTIME += (PACK,)
 
 
 # cmd cannot work in a folder of the kind \\server\share, and the engine cannot run from there.

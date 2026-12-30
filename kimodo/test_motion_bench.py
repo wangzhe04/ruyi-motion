@@ -132,6 +132,15 @@ class RulerTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_current_groups_include_every_published_example(self):
+        examples = {f"example/{path.stem}" for path in (HERE/"guide/examples").glob("*.json")}
+        quick, full = bench.cases(HERE, "current-quick"), bench.cases(HERE, "current")
+        self.assertEqual({(name, "once") for name in examples}, set(quick))
+        self.assertEqual({(name, "delivered") for name in examples} | set(bench.cases(HERE, "cycles")), set(full))
+        self.assertTrue(set(bench.cases(HERE, "full")) <= set(full))
+        self.assertIn(("example/exit-high-car-to-rear", "delivered"), full)
+        self.assertIn(("example/floor-to-table", "once"), quick)
+
     def test_every_example_and_every_cycle_is_a_case_and_a_score_says_how_it_was_made(self):
         full, quick = bench.cases(HERE, "full"), bench.cases(HERE, "quick")
         self.assertEqual((len(full), len(quick)), (49, 28))

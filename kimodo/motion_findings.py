@@ -49,14 +49,14 @@ METRIC_UNITS = dict(peakAngularSpeedDegrees="degrees/s", maxRootAcceleration="m/
 UNITS = dict(Metres="m", Degrees="degrees", Fraction="fraction", MetresPerSecond="m/s", DegreesPerSecond="degrees/s", PerSecond="1/s")
 BOUNDS = dict(minDegrees="degrees", maxDegrees="degrees", maxSpeedDegreesPerSecond="degrees/s", maxChangeDegreesPerFrame="deg/frame")
 # Fields that only describe: names, numbers without a limit, places of files. The usual words of a fault are looked for in them all the same (sweep).
-PLAIN = frozenset("""cameIn credits accents activity along angles artifacts asset assetSha256 alias ballistic base batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
+PLAIN = frozenset("""cameIn credits accents activity along angles artifacts asset assetSha256 alias ballistic base baseEdit bracedSteps panelReach passageFit seatFit lapFit sceneNotes batch batchSize beats beatsPerBar bitrate blendFrames blendReadback body boundaryKeys bpm briefId
     category chains changes characterScale characters clips confidence contactSource cosine count counts created cycleClosure description detours device directory downbeats draft eased edited
     eligible eligibleCount engine even eyeContact face facing fewerPins fidelity file files film flights footLock format fps frame frameAligned frames glb groundMetres hands handsKnown
     held hits id index inputs issueCount joint joints kept kit leans limits lookCount looks loop manifest margins mesh meta metrics minFootHeightMetres minutesEstimated model name nativeFeet next
     note numericStatus objects obstacles otherPace output package parts path pauses pelvisLoweredMetres phaseCount phasesSha256 pinTargets pins placement points poseDifference poses profile
     project projectRelativePath promptBatch ranking read reactions reference reloaded repair replaceRange retimed review reviewFrames reviewRequired revision rhythm rootMotion rootReadback
     rounds rules sampledFrames samples schema score scores scoresV2 scoreV2 seams seconds seed segments sha256 shots size skeleton sheet solids source sourceEnd sourceSha256 sourceStart
-    start startFrame endFrame step steps strength support surface take target targetRevision targetRig tracks travel unreal variant verdict verifyOnlyId view viewOnly weight where words
+    start startFrame endFrame step steps strength support surface take target targetRevision targetRig tracks travel unreal variant verdict verifyOnlyId view viewOnly ways weight where words
     ueRoot exportReadback sourceAssets resource passes rig sourceFps frameCount options comparison fitted effort takeStart notes meets number sceneSummary spaceSummary promptIndex
     sheets sheetFrames closeups tags sideCorrections facingEvidence framing pathInset silhouetteTarget silhouetteIoU lowConfidenceFraction worstFrames
     silhouetteTrials focusFrame initialKeys finalKeys beforePx afterPx width height readerModel""".split())
@@ -368,10 +368,140 @@ def missed(one, who):
                 frame=one["frame"], value=one["errorMetres"], limit=one.get("toleranceMetres"), before=one.get("beforeMetres"), unit="m", part=one["joint"], fix=one.get("fix"), **who)]
 
 
+def moment_in(row, way):
+    """Whether a row of frames and an advice speak of the same time."""
+    first, end = row.get("frames") or (row.get("frame", -1), row.get("frame", -1)+1)
+    return first < way.get("endFrame", way["frame"]+1) and way.get("startFrame", way["frame"]) < end
+
+
 def reach_of(keys):
     """How far a limb may stay from its place, by the rules that this report was made by."""
     with motion_rules.by(motion_rules.of(keys)):
         return motion_rules.at("reach.target")
+
+
+def checked_goals(keys, left, who, part):
+    """Only failures and unknowns of explicitly requested checks. Geometry has its own findings."""
+    def surface(check):
+        focus = check.get("part", check.get("solid"))
+        if check.get("unmeasured"):
+            return [row("surface_unmeasured", "contact", "unknown", check["unmeasured"], part=focus,
+                        frames=span(check["startFrame"], check["endFrame"]), **who)]
+        def peak(problem):
+            depth = problem["valueMetres"]
+            return [row("surface_"+problem["kind"], "contact", "failed",
+                        f"{focus} at {check['surface']}: {problem['kind']} of {depth:.4f} m at frame {problem['frame']}.",
+                        part=problem.get("part", focus), frames=span(problem["startFrame"], problem["endFrame"]), frame=problem["frame"],
+                        value=depth, limit=check["toleranceMetres"], unit="m", fix=problem.get("fix"), **who)]
+        left.out(part+".surfaceChecks", check["intervals"]-len(check["worst"]))
+        return each(check["worst"], part+".surfaceChecks.worst", left, peak)
+
+    def goal(name, check):
+        if check["passed"] is True:
+            return []
+        focus = check.get("name", check.get("object", check.get("joint", "")))
+        why = check.get("why") or (f"expected {check['count']}, observed {check['steps']}." if name == "steps" else "outside the requested condition.")
+        if name == "passages":
+            focus = check.get("obstacle") or " / ".join(check.get("jambs", ()))
+            if check.get("clear") is False and "signedMetres" in check:
+                why = f"{check['bone']} clearance {check['signedMetres']*1000:.1f} mm near frame {check['closestFrame']:.2f}."
+            elif "leastSideDegrees" in check and check["leastSideDegrees"] < check.get("minSideDegrees", 0.):
+                why = f"Shoulder angle fell to {check['leastSideDegrees']:.1f} degrees, requested {check['minSideDegrees']:.1f}."
+        if name == "bodyTouches":
+            focus += " on "+check.get("part", "leg")
+        if name == "seats":
+            focus = check["solid"]
+        if name == "relative" and "signedMetres" in check:
+            why += f" Measured {check['signedMetres']:.3f} m at frame {check['frame']}."
+        return [row("task_"+name, "task", "unknown" if check["passed"] is None else "failed", f"{name} {focus}: {why}",
+                    part=focus, frames=span(check.get("startFrame"), check.get("endFrame")), frame=check.get("frame"), fix=check.get("fix"), **who)]
+
+    def request(item):
+        def action(one):
+            if one["done"] or not one.get("why"):
+                return []
+            return [row("way_skipped", "body", "note", one["why"], frame=one["frame"], part=one.get("part"), fix=one.get("fix"), **who)]
+        rows = each(item["actions"], part+".wayRequests.actions", left, action)
+        path = item.get("path")
+        if path and not path["done"]:
+            rows.append(row("way_blocked", "body", "note", path["why"], frames=span(path["startFrame"], path["endFrame"]), fix=path.get("fix"), **who))
+        return rows
+
+    found = each(keys.get("wayRequests"), part+".wayRequests", left, request)
+    def load(hit):
+        f = hit["peakFrame"]
+        when = f"between frames {f} and {f+1}" if "betweenFrames" in hit else f"at frame {f}"
+        return [row("load_overlap", "clearance", "warning",
+                    f"{hit['solid']} on {hit['object']} overlaps {hit['obstacle']} {when}.",
+                    frame=f, frames=span(hit["startFrame"], hit["endFrame"]), part=hit["solid"],
+                    value=hit["depthMetres"], limit=hit["toleranceMetres"], unit="m", fix=hit["fix"], **who)]
+    found += each(keys.get("loadClearance"), part+".loadClearance", left, load)
+    def sole(item):
+        return [row("sole_motion", "support", "note",
+                    f"Check {item['joint']} moving along {item['surface']} around frame {item['peakFrame']}.",
+                    frame=item["peakFrame"], frames=span(item["startFrame"], item["endFrame"]),
+                    part=item["joint"], value=item["driftMetres"], unit="m", fix=item["fix"], **who)]
+    found += each(keys.get("soleMotion"), part+".soleMotion", left, sole)
+
+    def crossing(item):
+        inside, outer = item.get("insideBone", item["bone"]), item.get("surfaceBone", item["otherBone"])
+        depth = item.get("depthEstimateMetres")
+        detail = "" if depth is None else f" Estimated local depth {depth*1000:.1f} mm."
+        return [row("opposite_limb_cut", "selfClipping", "note",
+                    f"{inside} crosses {outer} at frame {item['sampleFrame']:.3f}.{detail}",
+                    part=item["joint"], frame=item.get("frame"), frames=span(item["startFrame"], item["endFrame"]),
+                    value=depth, unit="m", fix=item["fix"], **who)]
+    if "handCrossings" in keys:
+        label = part+".handCrossings"
+        try:
+            report = keys["handCrossings"]
+            found += each(report["events"], label, left, crossing)
+            left.out(label, report["eventCount"]-len(report["events"]))
+            if "sampling" in report:
+                info = report["sampling"]
+                found.append(row("hand_sampling", "selfClipping", "unknown",
+                                 f"Limited hand sampling from frame {info['firstSample']:.1f}.", fix=info["fix"], **who))
+        except ODD:
+            left.out(label)
+
+    def grip(item):
+        if "fix" not in item:
+            return []
+        focus, hand = item["peak"], item["joint"]
+        gap = focus["signedMetres"]
+        words = "separation from" if gap > 0 else "depth inside"
+        return [row("grasp_distance", "grip", "note",
+                    f"Check {focus['bone']} at frame {focus['frame']}, {abs(gap)*1000:.1f} mm {words} {focus['solid']}.",
+                    frame=focus["frame"], frames=span(item["startFrame"], item["endFrame"]),
+                    part=hand, value=abs(gap), limit=keys["grasp"]["reviewMetres"], unit="m", fix=item["fix"], **who)]
+    if "grasp" in keys:
+        try:
+            found += each(keys["grasp"]["holds"], part+".grasp.holds", left, grip)
+            found += each(keys["grasp"].get("anchors"), part+".grasp.anchors", left, grip)
+            for handoff in keys["grasp"]["transfers"]:
+                if "fix" in handoff:
+                    found.append(row("handoff_gap", "grip", "note", handoff["fix"], frame=handoff["frame"],
+                                     part=handoff["object"], frames=span(handoff["startFrame"], handoff["endFrame"]), **who))
+        except ODD:
+            left.out(part+".grasp")
+    def suggestion(note):
+        return [row("hand_path", "clearance", "note", f"Check {note['part']} near {note['obstacle']} at frame {note['peakFrame']}.",
+                    frame=note["peakFrame"], frames=span(note["startFrame"], note["endFrame"]), part=note["part"],
+                    fix=note["fix"], **who)]
+    found += each(keys.get("handPath"), part+".handPath", left, suggestion)
+    for field in ("surfaceChecks", "task"):
+        if field not in keys:
+            continue
+        try:
+            checks = keys[field]["checks"]
+            if field == "surfaceChecks":
+                found += each(checks, part+"."+field, left, surface)
+            else:
+                for name, rows in checks.items():
+                    found += each(rows, part+".task."+name, left, lambda one: goal(name, one))
+        except ODD:
+            left.out(part+"."+field)
+    return found
 
 
 def poses(keys, left, who=None, part="keys", edited=False, number=None):
@@ -408,13 +538,52 @@ def poses(keys, left, who=None, part="keys", edited=False, number=None):
         return [] if one.get("passed") is not False or within(one["joint"], one["driftFrame"]) else [row(
             "contact_drifts", "reach", "failed", f"{big(words(one['joint']))} drifts {one['maxDriftMetres']:.3f} m from what it holds on to at frame {one['driftFrame']}.",
             frames=span(one["startFrame"], one["endFrame"]), frame=one["driftFrame"], value=one["maxDriftMetres"], limit=one.get("toleranceMetres"), unit="m", part=one["joint"], **who)]
+    def way(one):
+        # Where the hand does not get there, the way to get there is what to do about it. Else it is only the way that a person would take.
+        if "why" not in one:
+            return []
+        home = next((row for row in found if row["code"] == "out_of_reach" and row.get("part") == one["part"] and moment_in(row, one)), None)
+        if home:
+            home.setdefault("fix", cut(one["why"])[0])
+            return []
+        return [row("easier_way", "body", "note", one["why"], frame=one["frame"], frames=span(one["frame"], one["frame"]+1), part=one["part"], **who)]
     found = each(keys.get("reach"), part+".reach", left, reach)+each(targets, part+".targets", left, target)+each(keys.get("contacts"), part+".contacts", left, contact)
-    found += interaction(keys.get("interaction"), left, who, part+".interaction", keys.get("clearance"), edited, number)
+    found += each(keys.get("ways"), part+".ways", left, way)
+    found += checked_goals(keys, left, who, part)
+    found += interaction(_local_trials(keys, left, part), left, who, part+".interaction", keys.get("clearance"), edited, number)
     full(keys.get("reach"), 24, part+".reach", left)
     full(keys.get("clearance"), 24, part+".clearance", left)
     spoken(keys.get("warnings"), 0, part+".warnings", left)
     found += advice(keys.get("warnings"), found, left, who, part+".warnings")
-    return found+rest(part, keys, ("targets", "contacts", "reach", "clearance", "interaction", "warnings", "passed"), left, who)
+    return found+rest(part, keys, ("targets", "contacts", "reach", "clearance", "interaction", "warnings", "ways", "wayRequests", "repairTrials", "handPath", "loadClearance", "grasp", "graspFit", "gripOffsets", "baseEdit", "phrasing", "bracedSteps", "panelReach", "passageFit", "seatFit", "lapFit", "handCrossings", "soleMotion", "task", "surfaceChecks", "surfaceFit", "passed"), left, who)
+
+
+def _local_trials(keys, left, part):
+    """A raw position in the original report is still a hypothesis until the whole edit is verified."""
+    report = keys.get("interaction")
+    if not keys.get("repairTrials"):
+        return report
+    label = part+".repairTrials"
+    try:
+        rows = list(report["worst"])
+        for trial in keys["repairTrials"]:
+            i = trial["worstIndex"]
+            if type(i) is not int or not 0 <= i < len(rows):
+                left.out(label)
+                continue
+            item = rows[i]
+            state = trial["trialState"]
+            if (state not in ("improved", "unverified", "insufficient", "regression")
+                    or any(trial.get(k) != item.get(k) for k in ("kind", "part", "frame", "category", "tried"))
+                    or (state == "improved") != isinstance(item.get("tried"), dict)):
+                left.out(label)
+                continue
+            if state == "unverified" and item.get("fix"):
+                rows[i] = dict(item, fix="Unverified option. Check the full take before using it. "+item["fix"])
+        return dict(report, worst=rows)
+    except ODD:
+        left.out(label)
+        return report
 
 
 def spoken(texts, more, part, left):
@@ -425,11 +594,19 @@ def spoken(texts, more, part, left):
             left.out(part)
 
 
-def score(report, number, who):
+EDIT_SCOPE = "An edit can omit issues inherited from its base. Compare both takes with the same checks and baseline."
+
+
+def score(report, number, who, edited=False):
     """How the take reads as a whole. `score` always goes by rule 1, whoever made the take. scoreV2 goes by the rules of the report, which are not always known."""
     by_now = number is not None and type(report.get("scoreV2")) in (int, float)
     value, version = (report["scoreV2"], number) if by_now else (report.get("score"), motion_rules.OLD)
-    return [] if type(value) not in (int, float) else [row("score", "takes", "score", f"Score {value:g} of 100, rules version {version}.", value=value, rules=version, **who)]
+    if type(value) not in (int, float):
+        return []
+    text = f"Score {value:g} of 100, rules version {version}."
+    if edited:
+        text += " "+EDIT_SCOPE
+    return [row("score", "takes", "score", text, value=value, rules=version, **who)]
 
 
 def interaction(report, left, who=None, part="interaction", overlaps=None, edited=False, number=None):
@@ -472,8 +649,14 @@ def interaction(report, left, who=None, part="interaction", overlaps=None, edite
 
     found = each(overlaps, part.rsplit(".", 1)[0]+".clearance", left, overlap)
     found += each([one for k, one in enumerate(listed) if k not in used], part, left, finding)
-    found += score(report, number, who)
+    found += score(report, number, who, edited=edited)
     found += each(report.get("heldTilt"), part+".heldTilt", left, tilt)
+    if "propSupport" in report:
+        support = report["propSupport"]
+        if isinstance(support, dict) and "findings" in support:
+            found += each(support["findings"], part+".propSupport.findings", left, finding)
+        else:
+            left.out(part+".propSupport")
     counts = report.get("counts")
     if isinstance(counts, dict) and all(type(value) is int for value in counts.values()):
         # The report counts one overlap of a part within half a second, and in an edit none that the clip had before.
@@ -486,7 +669,8 @@ def interaction(report, left, who=None, part="interaction", overlaps=None, edite
     partners = report.get("withPartners")
     if isinstance(partners, dict):
         found += meetings(partners, left, part+".withPartners")
-    return found+rest(part, report, ("findings", "worst", "next", "heldTilt", "counts", "more", "scene", "withPartners"), left, who)
+    found += checked_goals(report, left, who, part)
+    return found+rest(part, report, ("findings", "worst", "next", "heldTilt", "propSupport", "task", "surfaceChecks", "loadClearance", "handCrossings", "counts", "more", "scene", "withPartners"), left, who)
 
 
 def issues(rows, left, who=None, count=None, part="issues"):

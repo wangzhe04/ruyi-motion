@@ -28,6 +28,8 @@ def bone(joint):
 def edits_of(clip):
     """The edits that are still in a generated clip, oldest first: rows of joint, frame and position. clip: its name in the studio."""
     import plugin
+    if plugin.motion_library.real(clip):
+        return []
     try:
         meta = plugin.read((plugin.HOME/clip).with_name("meta.json"))        # Beside the clip itself. A job reads a copy of it that has no neighbours.
     except (OSError, ValueError):

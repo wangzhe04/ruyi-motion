@@ -181,7 +181,7 @@ class AnalysisLengthError(ValueError):
         super().__init__(f"{frames} frames exceed the analysis limit of {ANALYSIS_MAX_FRAMES}. Supply a shorter motion.")
 
 
-def load_clip(spec, *, retain_rate=False, native=None, saved_length=False, analysis=False):
+def load_clip(spec, *, retain_rate=False, native=None, saved_length=False, analysis=False, selection=None):
     retain_rate = retain_rate or analysis
     path = source(spec["source"], {".npz", ".json"})
     if path.suffix.lower() == ".json":
@@ -208,6 +208,8 @@ def load_clip(spec, *, retain_rate=False, native=None, saved_length=False, analy
     if not 0 <= start < end <= len(p) or not 3 <= end-start <= maximum:
         raise ValueError(f"{spec['source']} has {len(p)} frames. startFrame {start} and endFrame {end} do not choose 3 to {maximum} of them. "
                          f"Frames count from 0 and endFrame is not included, so the whole clip is 0 to {len(p)}.")
+    if selection is not None:
+        selection.update(sourceFrames=len(p), sourceFps=rate, startFrame=start, endFrame=end)
     r, p = r[start:end].astype(float), p[start:end].astype(float)
     bad_root = ~np.isfinite(p) | (abs(p) > 1e4)
     if bad_root.any():
@@ -682,6 +684,8 @@ def _compose(job, args, progress, *, saved_length=False):
             seam["feet"] = remeasure(seam["feet"], values, sk, a, a+seam["frames"])
     warnings.extend(jerks(values["local_rot_mats"], seams, sk))
     warnings.extend(rough(values, seams, args))
+    if mode != "inPlace":
+        warnings.extend(slid(values, sk, seams, ground, repair))
     warnings.extend(leap_warning(values["root_positions"], FPS, "Look at the source clips and at the joins there."))
     report = dict(skeleton=sk.name, joints=r.shape[1], fps=FPS, frames=frames, clips=edits, seams=seams,
                   rootMotion=args.get("rootMotion", "pelvis" if mode == "inPlace" else "travel"), unreal=unreal,
@@ -802,6 +806,29 @@ def rough(values, seams, args):
     ways = ([] if args.get("repairSeams") else ["repairSeams=true"])+([] if args.get("phaseSearchFrames") else ["phaseSearchFrames=10"])
     return [f"Rough joins: {'. '.join(told[:4])}{f'. {len(told)-4} more' if len(told) > 4 else ''}. "
             f"Try {', '.join([*ways, 'a longer blendFrames'])}, or cut the clips where the same foot stands."]
+
+
+def slid(values, sk, seams, ground, repair):
+    """The longest way of a foot over the floor while it is down, and what lockFeet does or did about it."""
+    import motion_rules
+    from motion_join import worst
+    if motion_rules.rule() < 7 or len(sk.bone_order_names) == 34:
+        return []
+    found = worst(values, sk, FPS, ground=ground, with_part=True)
+    if not found["footSlideMetres"]:
+        return []
+    foot, (a, b) = found["footSlidePart"], found["footSlideFrames"]
+    told = [row for seam in seams if "feet" in seam for row in seam["feet"]["slides"] if not row["inSource"] and row["metres"] > .08]
+    if any(foot.startswith(row["foot"]) and row["startFrame"] < b and row["endFrame"] >= a for row in told):
+        return []       # The note on the join has it.
+    step = next((row for row in (repair or {}).get("stages", ()) if row["stage"] == "foot_step"), None)
+    own = not any(a < seam["startFrame"]+seam["frames"] and b > seam["startFrame"] for seam in seams)
+    cut = "It is in the clip itself, so another blendFrames does not change it: cut these frames or take another clip." if own else "Look at these frames."
+    note = f"The {foot.replace('-', ' ')} slides {100*found['footSlideMetres']:.0f} cm over the floor while it is down, frames {a} to {b-1}. "
+    way = ("lockFeet=true turns a slide into a step while the other foot stands. Leave it as it is for skating." if step is None else
+           f"lockFeet left it, because the other foot does not stand there. {cut}" if any(row[0] == foot for row in step.get("carries", ())) else
+           f"lockFeet could not turn it into a step. {cut}")
+    return [note+way]
 
 
 def reverted(time_map):

@@ -137,6 +137,27 @@ class ClearanceTest(unittest.TestCase):
         with motion_rules.by(motion_rules.OLD):
             self.assertEqual([row for row in back.clearance(t, SK, [wall]) if row["part"] == "left-hand"], [])
 
+    def test_a_hand_sunk_in_a_firm_leaf_at_the_last_frame(self):
+        t = body(3)
+        skin = motion_skin.all_of("left-hand", t["global_rot_mats"][-1:], t["posed_joints"][-1:])[0]
+        x, y, z = skin.max(axis=0)
+        # Only the last sample goes beyond 22 mm. The preceding swept segment ends
+        # at a shallower sample before that final frame.
+        leaf = dict(name="leaf", object="door", boxMin=[x-.0244, y-.45, z-.45], boxMax=[x+.05, y+.2, z+.2])
+        moving, homes = door([0, 0, 0], [0., 0., 0.])
+        moving["door"][1][:2, 0] += .075
+        def hits(**extra):
+            rows = back.clearance(t, SK, [dict(leaf, **extra)], objects=moving, homes=homes)
+            return [r for r in rows if r["part"] == "left-hand"]
+        with motion_rules.by(27):
+            self.assertFalse(hits(kind="panel"))
+        for kind in ("panel", "glass"):
+            row, = hits(kind=kind)
+            self.assertEqual((row["startFrame"], row["endFrame"]), (2, 3))
+        self.assertFalse(hits(kind="panel", soft=.01))
+        self.assertFalse(hits(kind="handle"))
+        self.assertFalse(hits())
+
     def test_the_room_of_a_hand_goes_by_what_it_is_on(self):
         solid = lambda **row: motion_solids.Solid(dict(name="s", **row))  # noqa: E731
         leaf = solid(boxMin=[0, 0, 0], boxMax=[.06, .7, 1.], kind="panel", object="door")

@@ -1,0 +1,1593 @@
+{
+  "id": "ankle-wrap",
+  "title": "单脚平衡，手指环握脚踝",
+  "aliases": [
+    "四指环握脚踝",
+    "环握脚踝拉伸",
+    "wrap fingers around the ankle",
+    "quad stretch with a wrap grip"
+  ],
+  "note": "用 shortRequest 生成可编辑动作。与 ankle-stretch 共用支撑、时长及动作阶段，调整手腕轨迹和手指弯曲，让拇指与四指从不同方向包住脚踝。side 为握踝侧，另一侧支撑。holdFrames 从第 62 帧开始计数，默认 90 帧。接触距离不代表握力。",
+  "shortRequest": {
+    "sequence": {
+      "example": "ankle-wrap",
+      "side": "left",
+      "holdFrames": 90
+    },
+    "poses": [
+      {
+        "frame": 0
+      }
+    ]
+  },
+  "request": {
+    "poses": [
+      {
+        "frame": 0,
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            0.0,
+            0.998,
+            0.0
+          ],
+          "pitchDegrees": 0.0,
+          "yawDegrees": 0.0
+        },
+        "spine": {
+          "leanDegrees": 1.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 0.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "position": [
+            0.112693,
+            0.00245,
+            -0.022077
+          ],
+          "pitchDegrees": 0.0,
+          "yawDegrees": 5.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "raiseDegrees": 0.0,
+            "forwardDegrees": 0.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 2.0,
+          "yawDegrees": 0.0
+        },
+        "leftHand": {
+          "position": [
+            0.245,
+            0.806,
+            0.085
+          ],
+          "palm": "inward",
+          "swivelDegrees": 10.0,
+          "wristDegrees": 0.0,
+          "wristSideDegrees": 0.0,
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.245,
+            0.803,
+            0.086
+          ],
+          "palm": "inward",
+          "swivelDegrees": 10.0,
+          "fingers": "relaxed"
+        },
+        "name": "Stand 0"
+      },
+      {
+        "frame": 14,
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.040383,
+            0.992,
+            0.002341
+          ],
+          "pitchDegrees": 0.38889
+        },
+        "spine": {
+          "leanDegrees": 4.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 1.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "position": [
+            0.112693,
+            0.00245,
+            -0.022077
+          ],
+          "pitchDegrees": 0.0,
+          "yawDegrees": 3.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "raiseDegrees": 0.0,
+            "forwardDegrees": 0.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 6.0,
+          "yawDegrees": -0.84
+        },
+        "leftHand": {
+          "position": [
+            0.238617,
+            0.805,
+            0.040341
+          ],
+          "palm": "inward",
+          "swivelDegrees": 12.0,
+          "wristDegrees": 0.0,
+          "wristSideDegrees": 0.0,
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.307383,
+            0.837,
+            0.104341
+          ],
+          "palm": "inward",
+          "swivelDegrees": 10.0,
+          "fingers": "relaxed"
+        },
+        "name": "Shift weight 14"
+      },
+      {
+        "frame": 22,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.053005,
+            0.9902,
+            0.010224
+          ],
+          "pitchDegrees": 0.61111
+        },
+        "spine": {
+          "leanDegrees": 6.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 6.05
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "position": [
+            0.103693,
+            0.103,
+            -0.210077
+          ],
+          "pitchDegrees": 34.0,
+          "yawDegrees": 1.85714,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "raiseDegrees": -0.6,
+            "forwardDegrees": -2.61
+          }
+        },
+        "head": {
+          "pitchDegrees": 8.0,
+          "yawDegrees": -4.2
+        },
+        "leftHand": {
+          "position": [
+            0.256861,
+            0.796464,
+            -0.057364
+          ],
+          "palm": "inward",
+          "swivelDegrees": 13.117137,
+          "wristDegrees": -1.116917,
+          "wristSideDegrees": -2.30046,
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.412005,
+            0.875,
+            0.160224
+          ],
+          "palm": [
+            0.91,
+            -0.28,
+            -0.31
+          ],
+          "swivelDegrees": 11.05,
+          "fingers": "relaxed"
+        },
+        "name": "Lift foot 22"
+      },
+      {
+        "frame": 34,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.053519,
+            0.9906,
+            0.03174
+          ],
+          "pitchDegrees": 0.94444
+        },
+        "spine": {
+          "leanDegrees": 7.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 15.7
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "position": [
+            0.13,
+            -0.588,
+            -0.466
+          ],
+          "pitchDegrees": 94.0,
+          "yawDegrees": 0.14286,
+          "swivelDegrees": 0.0,
+          "space": "pelvis"
+        },
+        "shoulders": {
+          "left": {
+            "raiseDegrees": -1.16,
+            "forwardDegrees": -5.85
+          }
+        },
+        "head": {
+          "pitchDegrees": 7.0,
+          "yawDegrees": -10.92
+        },
+        "leftHand": {
+          "position": [
+            0.254782,
+            0.845489,
+            -0.227917
+          ],
+          "palm": "inward",
+          "swivelDegrees": 11.382099,
+          "wristDegrees": -1.62988,
+          "wristSideDegrees": -4.44755,
+          "fingers": "open"
+        },
+        "rightHand": {
+          "position": [
+            -0.525519,
+            1.016,
+            0.23474
+          ],
+          "palm": [
+            0.63,
+            -0.59,
+            -0.51
+          ],
+          "swivelDegrees": 12.03,
+          "fingers": "relaxed"
+        },
+        "name": "Lift foot 34"
+      },
+      {
+        "frame": 44,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.051811,
+            0.9922,
+            0.019126
+          ],
+          "pitchDegrees": 1.0
+        },
+        "spine": {
+          "leanDegrees": 5.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 20.15
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "position": [
+            0.129,
+            -0.25,
+            -0.377
+          ],
+          "pitchDegrees": 124.0,
+          "yawDegrees": 0.0,
+          "swivelDegrees": 0.0,
+          "space": "pelvis"
+        },
+        "shoulders": {
+          "left": {
+            "raiseDegrees": -2.4,
+            "forwardDegrees": -10.38
+          }
+        },
+        "head": {
+          "pitchDegrees": 4.0,
+          "yawDegrees": -13.44
+        },
+        "leftHand": {
+          "position": [
+            0.2245,
+            0.871213,
+            -0.282893
+          ],
+          "palm": "inward",
+          "swivelDegrees": 9.632915,
+          "wristDegrees": -3.182198,
+          "wristSideDegrees": -9.20182,
+          "fingers": "open"
+        },
+        "rightHand": {
+          "position": [
+            -0.592811,
+            1.086,
+            0.267126
+          ],
+          "palm": [
+            0.32,
+            -0.82,
+            -0.47
+          ],
+          "swivelDegrees": 14.2,
+          "fingers": "relaxed"
+        },
+        "name": "Lift foot 44"
+      },
+      {
+        "frame": 51,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.049395,
+            0.9932,
+            0.012049
+          ],
+          "pitchDegrees": 1.0,
+          "rollDegrees": 0.0
+        },
+        "spine": {
+          "leanDegrees": 3.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 22.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "space": "pelvis",
+          "position": [
+            0.128,
+            -0.13,
+            -0.304
+          ],
+          "pitchDegrees": 143.0,
+          "yawDegrees": 0.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "forwardDegrees": -15.0,
+            "raiseDegrees": -5.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 2.6,
+          "yawDegrees": -17.6
+        },
+        "leftHand": {
+          "position": [
+            0.191071,
+            0.89187,
+            -0.268306
+          ],
+          "palm": "inward",
+          "swivelDegrees": 8.718279,
+          "wristDegrees": -4.273248,
+          "wristSideDegrees": -12.88255,
+          "fingers": {
+            "shape": "open",
+            "spread": 0.0,
+            "thumb": [
+              0.094688,
+              -0.000873,
+              -0.000405
+            ],
+            "index": [
+              -0.016025,
+              0.169558,
+              0.184688
+            ],
+            "middle": [
+              0.005665,
+              0.212321,
+              0.150639
+            ],
+            "ring": [
+              0.022202,
+              0.227456,
+              0.179419
+            ],
+            "pinky": [
+              0.017738,
+              0.212285,
+              0.182289
+            ]
+          }
+        },
+        "rightHand": {
+          "position": [
+            -0.600395,
+            1.084,
+            0.301049
+          ],
+          "palm": "down",
+          "swivelDegrees": 17.0,
+          "fingers": "relaxed"
+        },
+        "name": "Reach behind 51"
+      },
+      {
+        "frame": 57,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.049945,
+            0.9934,
+            0.010032
+          ],
+          "pitchDegrees": 1.0,
+          "rollDegrees": 0.0
+        },
+        "spine": {
+          "leanDegrees": 3.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 22.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "space": "pelvis",
+          "position": [
+            0.128,
+            -0.13,
+            -0.304
+          ],
+          "pitchDegrees": 143.0,
+          "yawDegrees": 0.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "forwardDegrees": -15.0,
+            "raiseDegrees": -5.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 2.0,
+          "yawDegrees": -17.6
+        },
+        "leftHand": {
+          "position": [
+            0.15038,
+            0.890424,
+            -0.259809
+          ],
+          "palm": "inward",
+          "swivelDegrees": 9.115576,
+          "wristDegrees": -4.845604,
+          "wristSideDegrees": -14.72291,
+          "fingers": {
+            "shape": "open",
+            "spread": 0.0,
+            "thumb": [
+              0.269641,
+              0.002017,
+              0.00335
+            ],
+            "index": [
+              -0.035949,
+              0.380377,
+              0.414319
+            ],
+            "middle": [
+              0.012709,
+              0.476309,
+              0.337935
+            ],
+            "ring": [
+              0.049808,
+              0.510263,
+              0.402499
+            ],
+            "pinky": [
+              0.039792,
+              0.476228,
+              0.408937
+            ]
+          }
+        },
+        "rightHand": {
+          "position": [
+            -0.600945,
+            1.084,
+            0.299032
+          ],
+          "palm": "down",
+          "swivelDegrees": 17.0,
+          "fingers": "relaxed"
+        },
+        "name": "Reach behind 57"
+      },
+      {
+        "frame": 62,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.051307,
+            0.9936,
+            0.009923
+          ],
+          "pitchDegrees": 1.0,
+          "rollDegrees": 0.0
+        },
+        "spine": {
+          "leanDegrees": 3.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 22.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "space": "pelvis",
+          "position": [
+            0.128,
+            -0.13,
+            -0.304
+          ],
+          "pitchDegrees": 143.0,
+          "yawDegrees": 0.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "forwardDegrees": -15.0,
+            "raiseDegrees": -5.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 0.33799,
+          "yawDegrees": -12.97941
+        },
+        "leftHand": {
+          "position": [
+            0.128109,
+            0.882502,
+            -0.268449
+          ],
+          "palm": "inward",
+          "swivelDegrees": 8.980274,
+          "wristDegrees": -5.303653,
+          "wristSideDegrees": -15.33637,
+          "fingers": {
+            "shape": "open",
+            "thumb": [
+              0.627073,
+              0.041901,
+              0.045
+            ],
+            "spread": 0.0,
+            "index": [
+              -0.060931,
+              0.644706,
+              0.702236
+            ],
+            "middle": [
+              0.021541,
+              0.807304,
+              0.572771
+            ],
+            "ring": [
+              0.08442,
+              0.864853,
+              0.682202
+            ],
+            "pinky": [
+              0.067444,
+              0.807166,
+              0.693113
+            ]
+          }
+        },
+        "rightHand": {
+          "position": [
+            -0.602307,
+            1.084,
+            0.310923
+          ],
+          "palm": "down",
+          "swivelDegrees": 17.0,
+          "fingers": "relaxed"
+        },
+        "name": "Hold ankle 62"
+      },
+      {
+        "frame": 93,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.051307,
+            0.9936,
+            0.009923
+          ],
+          "pitchDegrees": 1.0,
+          "rollDegrees": 0.0
+        },
+        "spine": {
+          "leanDegrees": 3.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 22.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "space": "pelvis",
+          "position": [
+            0.128,
+            -0.13,
+            -0.304
+          ],
+          "pitchDegrees": 143.0,
+          "yawDegrees": 0.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "forwardDegrees": -15.0,
+            "raiseDegrees": -5.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 2.65986,
+          "yawDegrees": -12.32399
+        },
+        "leftHand": {
+          "position": [
+            0.128109,
+            0.882502,
+            -0.268449
+          ],
+          "palm": "inward",
+          "swivelDegrees": 8.980274,
+          "wristDegrees": -5.303653,
+          "wristSideDegrees": -15.33637,
+          "fingers": {
+            "shape": "open",
+            "thumb": [
+              0.627073,
+              0.041901,
+              0.045
+            ],
+            "spread": 0.0,
+            "index": [
+              -0.060931,
+              0.644706,
+              0.702236
+            ],
+            "middle": [
+              0.021541,
+              0.807304,
+              0.572771
+            ],
+            "ring": [
+              0.08442,
+              0.864853,
+              0.682202
+            ],
+            "pinky": [
+              0.067444,
+              0.807166,
+              0.693113
+            ]
+          }
+        },
+        "rightHand": {
+          "position": [
+            -0.594157,
+            1.07076,
+            0.291973
+          ],
+          "palm": "down",
+          "swivelDegrees": 17.0,
+          "fingers": "relaxed"
+        },
+        "name": "Hold ankle 93"
+      },
+      {
+        "frame": 126,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.051307,
+            0.9936,
+            0.009923
+          ],
+          "pitchDegrees": 1.0,
+          "rollDegrees": 0.0
+        },
+        "spine": {
+          "leanDegrees": 3.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 22.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "space": "pelvis",
+          "position": [
+            0.128,
+            -0.13,
+            -0.304
+          ],
+          "pitchDegrees": 143.0,
+          "yawDegrees": 0.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "forwardDegrees": -15.0,
+            "raiseDegrees": -5.0
+          }
+        },
+        "head": {
+          "pitchDegrees": -0.40867,
+          "yawDegrees": -15.68825
+        },
+        "leftHand": {
+          "position": [
+            0.128109,
+            0.882502,
+            -0.268449
+          ],
+          "palm": "inward",
+          "swivelDegrees": 8.980274,
+          "wristDegrees": -5.303653,
+          "wristSideDegrees": -15.33637,
+          "fingers": {
+            "shape": "open",
+            "thumb": [
+              0.627073,
+              0.041901,
+              0.045
+            ],
+            "spread": 0.0,
+            "index": [
+              -0.060931,
+              0.644706,
+              0.702236
+            ],
+            "middle": [
+              0.021541,
+              0.807304,
+              0.572771
+            ],
+            "ring": [
+              0.08442,
+              0.864853,
+              0.682202
+            ],
+            "pinky": [
+              0.067444,
+              0.807166,
+              0.693113
+            ]
+          }
+        },
+        "rightHand": {
+          "position": [
+            -0.612117,
+            1.05667,
+            0.296603
+          ],
+          "palm": "down",
+          "swivelDegrees": 17.0,
+          "fingers": "relaxed"
+        },
+        "name": "Hold ankle 126"
+      },
+      {
+        "frame": 151,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.051307,
+            0.9936,
+            0.009923
+          ],
+          "pitchDegrees": 1.0,
+          "rollDegrees": 0.0
+        },
+        "spine": {
+          "leanDegrees": 3.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 22.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "space": "pelvis",
+          "position": [
+            0.128,
+            -0.13,
+            -0.304
+          ],
+          "pitchDegrees": 143.0,
+          "yawDegrees": 0.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "forwardDegrees": -15.0,
+            "raiseDegrees": -5.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 0.33799,
+          "yawDegrees": -12.97941
+        },
+        "leftHand": {
+          "position": [
+            0.128109,
+            0.882502,
+            -0.268449
+          ],
+          "palm": "inward",
+          "swivelDegrees": 8.980274,
+          "wristDegrees": -5.303653,
+          "wristSideDegrees": -15.33637,
+          "fingers": {
+            "shape": "open",
+            "thumb": [
+              0.627073,
+              0.041901,
+              0.045
+            ],
+            "spread": 0.0,
+            "index": [
+              -0.060931,
+              0.644706,
+              0.702236
+            ],
+            "middle": [
+              0.021541,
+              0.807304,
+              0.572771
+            ],
+            "ring": [
+              0.08442,
+              0.864853,
+              0.682202
+            ],
+            "pinky": [
+              0.067444,
+              0.807166,
+              0.693113
+            ]
+          }
+        },
+        "rightHand": {
+          "position": [
+            -0.602307,
+            1.046,
+            0.310923
+          ],
+          "palm": "down",
+          "swivelDegrees": 17.0,
+          "fingers": "relaxed"
+        },
+        "name": "Hold ankle 151"
+      },
+      {
+        "frame": 156,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.049945,
+            0.9934,
+            0.010032
+          ],
+          "pitchDegrees": 1.0,
+          "rollDegrees": 0.0
+        },
+        "spine": {
+          "leanDegrees": 3.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 22.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "space": "pelvis",
+          "position": [
+            0.128,
+            -0.13,
+            -0.304
+          ],
+          "pitchDegrees": 143.0,
+          "yawDegrees": 0.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "forwardDegrees": -15.0,
+            "raiseDegrees": -5.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 2.0,
+          "yawDegrees": -16.6
+        },
+        "leftHand": {
+          "position": [
+            0.15038,
+            0.890424,
+            -0.259809
+          ],
+          "palm": "inward",
+          "swivelDegrees": 9.115576,
+          "wristDegrees": -4.845604,
+          "wristSideDegrees": -14.72291,
+          "fingers": {
+            "shape": "open",
+            "spread": 0.0,
+            "thumb": [
+              0.269641,
+              0.002017,
+              0.00335
+            ],
+            "index": [
+              -0.035949,
+              0.380377,
+              0.414319
+            ],
+            "middle": [
+              0.012709,
+              0.476309,
+              0.337935
+            ],
+            "ring": [
+              0.049808,
+              0.510263,
+              0.402499
+            ],
+            "pinky": [
+              0.039792,
+              0.476228,
+              0.408937
+            ]
+          }
+        },
+        "rightHand": {
+          "position": [
+            -0.613745,
+            1.0744,
+            0.293032
+          ],
+          "palm": "down",
+          "swivelDegrees": 17.0,
+          "fingers": "relaxed"
+        },
+        "name": "Release 156"
+      },
+      {
+        "frame": 163,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.049395,
+            0.9932,
+            0.012049
+          ],
+          "pitchDegrees": 1.0,
+          "rollDegrees": 0.0
+        },
+        "spine": {
+          "leanDegrees": 3.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 22.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "space": "pelvis",
+          "position": [
+            0.128,
+            -0.13,
+            -0.304
+          ],
+          "pitchDegrees": 143.0,
+          "yawDegrees": 0.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "forwardDegrees": -15.0,
+            "raiseDegrees": -5.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 2.6,
+          "yawDegrees": -15.85
+        },
+        "leftHand": {
+          "position": [
+            0.191071,
+            0.89187,
+            -0.268306
+          ],
+          "palm": "inward",
+          "swivelDegrees": 8.718279,
+          "wristDegrees": -4.273248,
+          "wristSideDegrees": -12.88255,
+          "fingers": {
+            "shape": "open",
+            "spread": 0.0,
+            "thumb": [
+              0.094688,
+              -0.000873,
+              -0.000405
+            ],
+            "index": [
+              -0.016025,
+              0.169558,
+              0.184688
+            ],
+            "middle": [
+              0.005665,
+              0.212321,
+              0.150639
+            ],
+            "ring": [
+              0.022202,
+              0.227456,
+              0.179419
+            ],
+            "pinky": [
+              0.017738,
+              0.212285,
+              0.182289
+            ]
+          }
+        },
+        "rightHand": {
+          "position": [
+            -0.622795,
+            1.0672,
+            0.290549
+          ],
+          "palm": "down",
+          "swivelDegrees": 17.0,
+          "fingers": "relaxed"
+        },
+        "name": "Release 163"
+      },
+      {
+        "frame": 170,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.051811,
+            0.9922,
+            0.019126
+          ],
+          "pitchDegrees": 1.0
+        },
+        "spine": {
+          "leanDegrees": 5.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 20.15
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "position": [
+            0.129,
+            -0.25,
+            -0.377
+          ],
+          "pitchDegrees": 124.0,
+          "yawDegrees": 0.0,
+          "swivelDegrees": 0.0,
+          "space": "pelvis"
+        },
+        "shoulders": {
+          "left": {
+            "raiseDegrees": -2.4,
+            "forwardDegrees": -10.38
+          }
+        },
+        "head": {
+          "pitchDegrees": 4.0,
+          "yawDegrees": -11.140962
+        },
+        "leftHand": {
+          "position": [
+            0.2245,
+            0.871213,
+            -0.282893
+          ],
+          "palm": "inward",
+          "swivelDegrees": 9.632915,
+          "wristDegrees": -3.182198,
+          "wristSideDegrees": -9.20182,
+          "fingers": "open"
+        },
+        "rightHand": {
+          "position": [
+            -0.622239,
+            1.063929,
+            0.253332
+          ],
+          "palm": [
+            0.32,
+            -0.82,
+            -0.47
+          ],
+          "swivelDegrees": 14.2,
+          "fingers": "relaxed"
+        },
+        "name": "Release 170"
+      },
+      {
+        "frame": 181,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.053519,
+            0.9906,
+            0.03174
+          ],
+          "pitchDegrees": 0.94444
+        },
+        "spine": {
+          "leanDegrees": 7.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 15.7
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "position": [
+            0.13,
+            -0.588,
+            -0.466
+          ],
+          "pitchDegrees": 94.0,
+          "yawDegrees": 0.14286,
+          "swivelDegrees": 0.0,
+          "space": "pelvis"
+        },
+        "shoulders": {
+          "left": {
+            "raiseDegrees": -1.16,
+            "forwardDegrees": -5.85
+          }
+        },
+        "head": {
+          "pitchDegrees": 7.0,
+          "yawDegrees": -8.42
+        },
+        "leftHand": {
+          "position": [
+            0.254782,
+            0.845489,
+            -0.227917
+          ],
+          "palm": "inward",
+          "swivelDegrees": 11.382099,
+          "wristDegrees": -1.62988,
+          "wristSideDegrees": -4.44755,
+          "fingers": "open"
+        },
+        "rightHand": {
+          "position": [
+            -0.557519,
+            0.992,
+            0.21974
+          ],
+          "palm": [
+            0.63,
+            -0.59,
+            -0.51
+          ],
+          "swivelDegrees": 12.03,
+          "fingers": "relaxed"
+        },
+        "name": "Return 181"
+      },
+      {
+        "frame": 194,
+        "support": [
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.053005,
+            0.9902,
+            0.010224
+          ],
+          "pitchDegrees": 0.61111
+        },
+        "spine": {
+          "leanDegrees": 6.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 6.05
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "position": [
+            0.103693,
+            0.103,
+            -0.210077
+          ],
+          "pitchDegrees": 34.0,
+          "yawDegrees": 1.85714,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "raiseDegrees": -0.6,
+            "forwardDegrees": -2.61
+          }
+        },
+        "head": {
+          "pitchDegrees": 8.0,
+          "yawDegrees": -1.900962
+        },
+        "leftHand": {
+          "position": [
+            0.256861,
+            0.796464,
+            -0.057364
+          ],
+          "palm": "inward",
+          "swivelDegrees": 13.117137,
+          "wristDegrees": -1.116917,
+          "wristSideDegrees": -2.30046,
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.441433,
+            0.852929,
+            0.14643
+          ],
+          "palm": [
+            0.91,
+            -0.28,
+            -0.31
+          ],
+          "swivelDegrees": 11.05,
+          "fingers": "relaxed"
+        },
+        "name": "Return 194"
+      },
+      {
+        "frame": 203,
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.040383,
+            0.992,
+            0.002341
+          ],
+          "pitchDegrees": 0.38889
+        },
+        "spine": {
+          "leanDegrees": 4.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 1.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "position": [
+            0.112693,
+            0.00245,
+            -0.022077
+          ],
+          "pitchDegrees": 0.0,
+          "yawDegrees": 3.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "raiseDegrees": 0.0,
+            "forwardDegrees": 0.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 6.0,
+          "yawDegrees": 0.91
+        },
+        "leftHand": {
+          "position": [
+            0.238617,
+            0.805,
+            0.040341
+          ],
+          "palm": "inward",
+          "swivelDegrees": 12.0,
+          "wristDegrees": 0.0,
+          "wristSideDegrees": 0.0,
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.329783,
+            0.8202,
+            0.093841
+          ],
+          "palm": "inward",
+          "swivelDegrees": 10.0,
+          "fingers": "relaxed"
+        },
+        "name": "Return 203"
+      },
+      {
+        "frame": 218,
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            0.0,
+            0.998,
+            0.0
+          ],
+          "pitchDegrees": 0.0
+        },
+        "spine": {
+          "leanDegrees": 1.0,
+          "sideDegrees": -1.0,
+          "twistDegrees": 0.0
+        },
+        "rightFoot": {
+          "position": [
+            -0.022307,
+            0.00232,
+            -0.014077
+          ],
+          "yawDegrees": -3.0
+        },
+        "leftFoot": {
+          "position": [
+            0.112693,
+            0.00245,
+            -0.022077
+          ],
+          "pitchDegrees": 0.0,
+          "yawDegrees": 5.0,
+          "swivelDegrees": 0.0
+        },
+        "shoulders": {
+          "left": {
+            "raiseDegrees": 0.0,
+            "forwardDegrees": 0.0
+          }
+        },
+        "head": {
+          "pitchDegrees": 2.0,
+          "yawDegrees": 1.0
+        },
+        "leftHand": {
+          "position": [
+            0.245,
+            0.806,
+            0.085
+          ],
+          "palm": "inward",
+          "swivelDegrees": 10.0,
+          "wristDegrees": 0.0,
+          "wristSideDegrees": 0.0,
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.2578,
+            0.7934,
+            0.08
+          ],
+          "palm": "inward",
+          "swivelDegrees": 10.0,
+          "fingers": "relaxed"
+        },
+        "name": "Return 218"
+      }
+    ],
+    "frames": 219,
+    "layers": {
+      "alive": 0.2,
+      "protectTouches": true
+    },
+    "face": true,
+    "taskChecks": {
+      "bodyTouches": [
+        {
+          "joint": "left-hand",
+          "part": "left-ankle",
+          "startFrame": 62,
+          "endFrame": 152,
+          "evidence": "palm"
+        },
+        {
+          "joint": "left-hand",
+          "part": "left-ankle",
+          "startFrame": 62,
+          "endFrame": 152,
+          "evidence": "thumbAndFinger"
+        }
+      ]
+    },
+    "surfaceChecks": [
+      {
+        "part": "right-foot",
+        "surface": "ground",
+        "support": true,
+        "startFrame": 0,
+        "endFrame": 219
+      }
+    ]
+  }
+}

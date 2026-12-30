@@ -6,6 +6,7 @@ from pathlib import Path
 
 from motion_kit import PLACE, positions
 import motion_pins
+import motion_sequence
 import motion_timeline
 
 VERSION = "ruyi.motion.plan.v1"
@@ -36,20 +37,23 @@ _POINT = dict(type="array", minItems=3, maxItems=3, items=_NUMBER)
 _TEXT = dict(type="string", minLength=1, maxLength=160)
 _YAW = dict(type="number", minimum=-720, maximum=720)
 # One pose list serves both tools. The planner reads the body, the rest passes through.
-_REQUEST = ("base", "kits", "objects", "obstacles", "contacts", "ballistic", "offsets", "layers", "groundMetres", "blender", "unreal", "glb",
-            "rootMotion", "characterScale", "flow", "style", "tempo", "speech", "chains", "face", "draft", "continues", "surface")
+_REQUEST = ("base", "objects", "obstacles", "contacts", "ballistic", "offsets", "layers", "groundMetres", "blender", "unreal", "glb",
+            "rootMotion", "characterScale", "flow", "style", "tempo", "speech", "chains", "face", "draft", "continues", "surface",
+            "surfaceChecks", "surfaceFit", "graspFit", "taskChecks")
 _MUSIC = re.compile(r"danc|music|beat|rhythm|\bbpm\b|choreo|舞|音乐|节拍|踩拍|卡点", re.I)
 _VOICE = re.compile(r"speech|speak|\btalk|present(s|er|ing)?\b|lecture|narrat|says? |演讲|说话|讲解|主持|台词|口播", re.I)
 _AUTHORED = ("pose", "spine", "head", "shoulders", "leftHand", "rightHand", "leftFoot", "rightFoot")
-_PASSED = ("hit",)                            # Of any shape: motion_keyframe checks them.
+_PASSED = "hit", "way"                         # Of any shape: motion_keyframe checks them.
 SCHEMA = dict(
+    sequence=motion_sequence.SCHEMA,
     action=dict(type="string", minLength=1, maxLength=600, description="The action in one sentence. For timing, give an exact recipe or example id, title or alias. See motion_guide for the index."),
     frames=dict(type="integer", minimum=2, maximum=motion_timeline.MAX_FRAMES, description="Total length at 30 fps."),
     **{k: dict(description="Belongs to motion_keyframe and is not checked here, so one request serves both.") for k in _REQUEST},
+    kits=dict(type="array", items=dict(type="object"), description='Presets, e.g. [{"preset":"chair"}].'),
     types=dict(type="array", minItems=1, maxItems=4, uniqueItems=True, items=dict(type="string", enum=list(TYPES)),
                description="Every kind this action has. Their acceptance checks are merged."),
-    poses=dict(type="array", minItems=1, maxItems=160, description="Key poses in time order, at most 160, planned before making "
-               "anything. Include the poses in between, not only first and last.",
+    poses=dict(type="array", minItems=1, maxItems=160, description="Up to 160 poses including intermediate ones. Give frame and support "
+               'on manual poses, e.g. ["left-foot@ground","right-foot@ground"]. Name optional.',
                items=dict(type="object", additionalProperties=False, properties=dict(
                    frame=dict(type="integer", minimum=0, maximum=motion_timeline.MAX_FRAMES-1, description="From 0 to frames-1. Or beat, count or word, as in motion_keyframe."), name=dict(_TEXT),
                    **{key: {k: v for k, v in row.items() if k != "description"} for key, row in motion_timeline.PLACE.items()},
@@ -301,7 +305,7 @@ def _pair(a, b, onward=False, flies=False, based=False, lead=None):
     return found
 
 
-def _stuck(poses):
+def _stuck(poses, scale=1., ground=0.):
     """A part that carries the body at one place while the body has long moved on."""
     found = []
     for part in PARTS[:4]:
@@ -320,8 +324,9 @@ def _stuck(poses):
             first = poses[start[1]]
             x, y, z = (b-a for a, b in zip(first["pelvis"], pose["pelvis"]))
             # Rising from the floor onto a planted foot lifts the pelvis by almost a metre and leaves nothing behind.
-            gone = math.hypot(x, z) if place[:6] == "ground" and part.endswith("foot") and pose["pelvis"][1] < 1.1 else math.hypot(x, y, z)
-            if gone > LIMB_METRES:
+            planted = place[:6] == "ground" and part.endswith("foot") and pose["pelvis"][1]-ground < 1.1*scale
+            gone = math.hypot(x, z) if planted else math.hypot(x, y, z)
+            if gone > LIMB_METRES*scale+1.e-10:
                 found.append(dict(kind="limb_left_behind", between=[first["name"], pose["name"]],
                                   frames=[first["frame"], pose["frame"]], must=True,
                                   suggestedFrame=_between(first, pose),
@@ -443,16 +448,17 @@ def _seat_legs(poses):
 _LOW = re.compile(r"蹲|屈|弯|沉|低|蓄|俯|马步|弓步|刹|缓冲|后坐|潜行|前倾|跨步|crouch|squat|bend|bent|low|lunge|duck|brake|brac|crawl|sneak", re.I)
 
 
-def _half_squat(poses):
+def _half_squat(poses, scale=1., ground=0.):
     """Upright poses a few centimetres low. 0.95 m bends both knees by 43 degrees, a relaxed stand by 5 to 18."""
     feet = {"left-foot@ground", "right-foot@ground", "left-foot", "right-foot"}
     rows = [p for p in poses if p["support"] and set(p["support"]) <= feet and len(p["support"]) == 2 and "pelvis" in p
-            and .9 <= p["pelvis"][1] < .965 and p.get("move") not in ("walk", "run") and not _LOW.search(p["name"])]
+            and .9 <= round((p["pelvis"][1]-ground)/scale, 9) < .965
+            and p.get("move") not in ("walk", "run") and not _LOW.search(p["name"])]
     if len(rows) < 2:
         return []
     return [dict(kind="half_squat", between=None, frames=[p["frame"] for p in rows][:8], must=False, suggestedFrame=None,
-                 why=f"{len(rows)} upright poses have the pelvis at {min(p['pelvis'][1] for p in rows):.2f} to "
-                     f"{max(p['pelvis'][1] for p in rows):.2f} m. At 0.95 the knees bend by 43 degrees, so the person never "
+                 why=f"{len(rows)} upright poses have the pelvis at {min(p['pelvis'][1] for p in rows)-ground:.2f} to "
+                     f"{max(p['pelvis'][1] for p in rows)-ground:.2f} m above ground. At {scale*.95:.2f} m the knees bend by 43 degrees, so the person never "
                      "stands up.",
                  do="Use 0.99 to 1.0 times the body size for a stand, 0.97 at the widest point of a step. Lower only "
                     "where the knees are meant to bend, and say so in the pose name.")]
@@ -706,6 +712,9 @@ def _fit_actions(result):
         return len(json.dumps(result, ensure_ascii=False)) > 24000
 
     if "examples" in result and too_long():
+        shortcuts = {k: v["shortRequest"] for k, v in result["examples"].items() if "shortRequest" in v}
+        if shortcuts:
+            result["shortRequests"] = shortcuts
         result["exampleRefs"] = list(result.pop("examples"))
         result["use"] += " Pass each ID in exampleRefs separately as motion_guide's `example`."
     while result.get("topics") and too_long():
@@ -736,14 +745,12 @@ def guide(args):
         tips = []
         if not all(found):
             result["available"] = index()
-            tips.append("Choose by meaning and direction (in/out, up/down, push/pull). Use actions=[id] for poses. "
-                        "For titles marked *, pass the ID as `example`. If none fits, use the tips below and motion_plan.read.")
+            tips.append("Match in/out, up/down, push/pull. Poses via actions=[id], * via example=id. Else see motion_plan.read.")
         result["recipes"] = list({r["id"]: r for r in rows if "poses" in r}.values())
         if result["recipes"]:
-            tips.append("For a whole request, pass the recipe's `example` field to motion_guide when present. "
-                        "Otherwise adapt the poses directly.")
+            tips.append("Pass the `example` field to motion_guide or adapt the poses.")
         if rows:
-            tips.append("Check the poses and timing with motion_plan.")
+            tips.append("Check poses and timing with motion_plan.")
         result["use"] = " ".join(tips)
         if whole := {r["id"]: r for r in rows if "request" in r}:
             result["examples"] = whole
@@ -772,24 +779,57 @@ def _placed(args):
     if "kits" not in args:
         return args["poses"]
     import motion_kit
+    # The planner resolves kit places too. Check the full contract here without publishing it twice.
+    motion_kit._held_to(motion_kit.KITS, args["kits"], "kits")
     plain = {row["frame"]: row for row in motion_kit.poses(args, motion_kit.Scene(args))[0]}
     return [dict(row, **{key: plain[row["frame"]][key] for key in ("pelvis", "leftFoot", "rightFoot") if key in row and key in plain[row["frame"]]})
             for row in args["poses"]]
 
 
+def needs_support(poses):
+    """Whether the planner requires an explicit support list for each input pose."""
+    automatic = False
+    for pose in poses:
+        automatic = automatic or pose.get("way") == "auto"
+        yield not automatic and "way" not in pose
+
+
 def plan(args, models=True):
     """Deterministic advice. An empty list means complete enough to block out, never that it will look good. models: is a text model installed?"""
     args = positions(args)
-    given = args["poses"]
-    for i, pose in enumerate(given):
-        if gone := [key for key in ("frame", "name", "support") if key not in pose]:
-            raise ValueError(f"poses[{i}]: {', '.join(gone)} is missing.")
+    given, asked = [], args["poses"]
+    automatic = any(pose.get("way") == "auto" for pose in asked)
+    missing = []
+    for i, (pose, manual) in enumerate(zip(asked, needs_support(asked))):
+        defaults = {"name": f"pose {i+1}"}
+        if not manual:
+            # The engine finds the body for it, so the plan asks for no more than what is wanted.
+            defaults["support"] = ["left-foot@ground", "right-foot@ground"]
+        given.append({**defaults, **pose})
+        for key in ("frame", "support"):
+            if key not in given[-1]:
+                at = f" (frame {pose['frame']})" if "frame" in pose else ""
+                missing.append(f"poses[{i}].{key}{at}")
+    if missing:
+        more = f" and {len(missing)-8} more" if len(missing) > 8 else ""
+        raise ValueError(", ".join(missing[:8])+more+" missing. Each manual pose needs frame and support. "
+                         'List only what carries weight, e.g. ["left-foot@ground","right-foot@ground"] standing, '
+                         'include "pelvis@seat" when seated, [] only in flight.')
+    args = dict(args, poses=given)
     poses = [_plain(p) for p in _placed(args)]
     args = dict(args, poses=poses)
     validate(args)
+    scale, ground = args.get("characterScale", 1.), args.get("groundMetres", 0.)
+    if type(scale) not in (int, float) or not .4 <= scale <= 2.5:
+        raise ValueError("Use a characterScale between 0.4 and 2.5.")
+    if type(ground) not in (int, float) or not -1000 <= ground <= 1000:
+        raise ValueError("Use a groundMetres between -1000 and 1000.")
     gaps = [row for i, (a, b) in enumerate(zip(poses, poses[1:])) for row in _pair(
         a, b, i+2 < len(poses) and _onward(b, poses[i+2]), any(
-            f["startFrame"] < b["frame"] and a["frame"] < f["endFrame"] for f in _flights(args)), "base" in args, lambda part, i=i: _lead(poses, i+1, part))]+_stuck(poses)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_footsteps(args, poses)+_types(args, poses)+_jumps(args, poses)+([] if "tempo" in args or "speech" in args else _even(args, poses))+_half_squat([dict(p, pelvis=[v/args.get("characterScale", 1.) for v in p["pelvis"]]) if "pelvis" in p else p for p in poses])
+            f["startFrame"] < b["frame"] and a["frame"] < f["endFrame"] for f in _flights(args)), "base" in args, lambda part, i=i: _lead(poses, i+1, part))]
+    gaps += _stuck(poses, scale, ground)+_said_not_done(poses)+_wrong_side(poses)+_seat_legs(poses)+_footsteps(args, poses)
+    gaps += _types(args, poses)+_jumps(args, poses)+([] if "tempo" in args or "speech" in args else _even(args, poses))
+    gaps += _half_squat(poses, scale, ground)
     if len(poses) == 1 and args.get("types") != ["additive"]:
         gaps.append(dict(kind="single_pose", between=None, frames=None, must=True, suggestedFrame=None,
                          why="One pose is not an action.", do="Plan start, the poses in between, and end."))
@@ -806,13 +846,19 @@ def plan(args, models=True):
                          do="Give the slow parts their time, or say that it is hurried on purpose."))
     must = sum(row["must"] for row in gaps)
     method, holds = _method(args, poses, gaps, models), _windows(poses)
+    from motion_grip_layout import advice
+    from motion_scene_layout import advice as structure
+    seats = structure(dict(args, poses=asked))
     walks = any(p.get("move") in ("walk", "turn") for p in poses)
     return dict(schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
-                recipes=known, **({} if known else dict(recipeHint='no recipe chosen. See the index with motion_guide {"actions":["index"]}.')),
-                method=method, read=_read(args, poses, method, gaps), accept={t: ACCEPT[t] for t in args.get("types", ())},
-                poses=[_authored(p) for p in given], **({"contacts": holds} if holds else {}),
+                recipes=known, **({} if known else dict(recipeHint='Timing: no recipe chosen. Browse motion_guide {"example":"list"} for complete requests or {"actions":["index"]} for recipes.')),
+                method=method, **advice(args, asked), **({"sceneNotes": seats} if seats else {}),
+                read=_read(args, poses, method, gaps), accept={t: ACCEPT[t] for t in args.get("types", ())},
+                poses=[_authored(p) for p in asked], **({"contacts": holds} if holds else {}),
                 next=("Add the missing poses and call motion_plan again before making anything." if must else
-                      "Take `poses`, fill in spine, head, hands and feet where they are missing and call motion_keyframe. "
+                      "Take `poses` and call motion_keyframe. way auto finds pelvis, spine and feet, so leave them out. " if automatic else
+                      ("If one hand reaches, takes or puts down, write way auto in the first pose and leave out pelvis, spine and feet: the engine finds them. Else take "
+                       if "base" not in args and any(key in pose for pose in given for key in ("leftHand", "rightHand")) else "Take ")+"`poses`, fill in spine, head, hands and feet where they are missing and call motion_keyframe. "
                       "`contacts` are the windows in which a hand stays on an object: pass those whose object you give "
                       "in `objects`."+(" Keep `move`: motion_keyframe places the footsteps of walk and turn and swings the free arms, "
                                        "so those poses need no feet." if walks else "")))

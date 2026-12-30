@@ -1,6 +1,8 @@
 """Guarded, source-absolute retiming of one motion. Admission uses only the standard library."""
 import math
 
+from motion_library import npz
+
 SCHEMA_ID = "ruyi.motion.time-map.v1"
 MAX_KEYS = 16
 TOLERANCE = 1.e-8
@@ -72,7 +74,7 @@ def validate(args, hashes=None):
     clips = args.get("clips")
     if (set(args)-set(ALLOWED) or not isinstance(clips, list) or len(clips) != 1
             or not isinstance(clips[0], dict) or set(clips[0])-{"source", "sourceFps"}
-            or clips[0].get("sourceFps", 30) != 30 or not clips[0].get("source", "").lower().endswith(".npz")):
+            or clips[0].get("sourceFps", 30) != 30 or not npz(clips[0].get("source"))):
         raise ValueError("Use timeMap on one complete 30 fps human NPZ, without other edits. "
                          "To change the speed of a clip use speed in a separate motion_compose call.")
     if "craft" in args:

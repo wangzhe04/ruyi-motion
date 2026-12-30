@@ -1255,7 +1255,7 @@ class GeometryTests(KeyTests):
         row, clamp = keys["targets"][0], keys["reach"][0]
         self.assertFalse(keys["passed"] or row["passed"])
         self.assertRegex(keys["warnings"][0], r"^rightHand is 0\.\d\d m out of reach at frame \d+ .*"
-                                              r"Move the pelvis or the target\.$")
+                                              r"Move the pelvis or the target\. Or leave pelvis, spine and feet out and write way auto: then the engine finds the body\.$")
         self.assertTrue(clamp["startFrame"] < 20 < clamp["endFrame"])
         self.assertAlmostEqual(clamp["maxShortfallMetres"], row["errorMetres"], delta=.01)
         self.assertIn(clamp["peakFrame"], keys["reviewFrames"])
@@ -1866,14 +1866,33 @@ class GeometryTests(KeyTests):
     def test_the_report_does_not_look_for_a_way_around_again(self):
         poses = [{"frame": 0, "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [-.3, .12, -.31]}},
                  {"frame": 30, "leftFoot": {"position": [.09, 0, 0]}, "rightFoot": {"position": [.3, .12, .3]}}]
-        with patch.object(solver.Solver, "parted", autospec=True, side_effect=solver.Solver.parted) as looked:
+        raw = solver.Solver.parted
+        states = set()
+
+        def unique(body, plans, room):
+            # Inside one solve spare_ankles can lift a heel, changing the ankle
+            # and the avoidance problem. Snapshot the input before the search.
+            inputs = tuple((x.shape, x.dtype.str, x.tobytes()) for side in solver.SIDES
+                           for x in (*body.wished[side], *plans[side], *room[side]))
+            key = json.dumps(body.args["poses"], sort_keys=True), inputs
+            self.assertFalse(key in states, "Identical leg state searched twice")
+            states.add(key)
+            return raw(body, plans, room)
+
+        # Exercise the last trial even on a busy host. It re-plans after a heel lift.
+        with patch("motion_fixes.monotonic", return_value=0.), patch.object(
+                solver.Solver, "parted", autospec=True, side_effect=unique) as looked:
             # Rule 6 also solves trial fixes with different knee angles. Each distinct pose
             # list needs its own search, but reading its report must never repeat that search.
             for request in (poses, [poses[0], dict(poses[1], rightFoot={"position": [.3, .12, .29]})]):
                 self.author(poses=request)
                 searched = [call.args[0].args["poses"] for call in looked.call_args_list]
                 self.assertEqual(searched.count(request), 1)
-                self.assertEqual(len({json.dumps(row, sort_keys=True) for row in searched}), looked.call_count)
+                self.assertEqual(len(states), looked.call_count)
+                # A report or repeated solve must never start a second solver
+                # for one of those pose lists, even with different heel plans.
+                self.assertEqual(len({json.dumps(row, sort_keys=True) for row in searched}),
+                                 len({id(call.args[0]) for call in looked.call_args_list}))
         # Far obstacles are not measured.
         far = [dict(name=f"b{k}", boxMin=[3+k, 0, 0], boxMax=[3.5+k, 1, 1]) for k in range(3)]
         with patch.object(solver.Solver, "in_boxes", autospec=True, side_effect=solver.Solver.in_boxes) as measured:

@@ -10,7 +10,7 @@ def _number(low, high, **more):
 
 _XYZ = dict(type="array", minItems=3, maxItems=3, items=_number(-1000, 1000))
 VIEWS = dict(type="array", minItems=1, maxItems=MAX_VIEWS, description=(
-    "Still pictures instead of a film: one row per view, one column per frame, all on views.png. For an NPZ of a human skeleton. Asks for up to 36 pictures, "
+    "Human NPZ to views.png, one row per view and column per frame. Use at most 36 pictures, "
     "fewer are larger: 2 views of 6 frames read well. front (three quarters), side, back, top (with the floor that a door sweeps, +Z is up, +X left), "
     "follow (goes round with the body), opening (from outside through the door or window), inside (from the room or car towards the opening), section (from the side, "
     "everything nearer than the middle of the body cut off: head and roof, thigh and wheel, seat and back), left-hand, right-hand, left-foot, right-foot, head "
@@ -22,11 +22,12 @@ VIEWS = dict(type="array", minItems=1, maxItems=MAX_VIEWS, description=(
             position=dict(_XYZ, description="Where the camera stands. Or leave it out and orbit with yawDegrees and pitchDegrees."),
             angleDegrees=_number(5, 120, description="How much a camera with a position sees from side to side. Default 50."),
             yawDegrees=_number(-720, 720, description="0 looks at the front of someone who faces +Z, 90 stands at +X. Default 35."),
-            pitchDegrees=_number(-89, 90, description="How high it stands. Default 12."), widthMetres=_number(.1, 50, description="What it sees from side to side. Default 1.2."),
+            pitchDegrees=_number(-89, 90, description="How high it stands. Default 12."), widthMetres=_number(.1, 50, description="Width in metres. Omit for whole-body framing, or 1.2 with a target or cut."),
             flat=dict(type="boolean", description="No perspective."), cut=dict(type="boolean", description="Cut off everything nearer than the target.")))]))
 PROBLEMS = dict(type="boolean", description="true: problems.png shows the frames that the checks complain about, the worst first, each from the side that shows it best, "
                 "with a ring at the place and one line below. Alone or beside views.")
 FILM = dict(type="boolean", description="With views or problems: true also makes the film. Without them there is always a film.")
+MOMENTS = dict(type="integer", minimum=4, maximum=12, description="With quick and views, choose 4–12 stills from events and pose changes. Omit frames. See result.keyMoments for reasons and level steps.")
 
 
 CATEGORIES = ("clearance", "selfClipping", "grip", "parts", "effort", "support", "joints", "flow", "eyes")
@@ -46,6 +47,7 @@ def _interaction():
         "Judge the take as an animator would: {} is enough for a key-pose job and for what was joined or looped from some, which bring their things along. Gives a score per category (clearance, "
         "selfClipping, grip, parts, effort, support, joints, flow, eyes), the worst three findings with the numbers and what to write, and the next ones. 30 fps, human skeleton. Never fails a take."),
         properties=dict(all=dict(type="boolean", description="Every finding with its fix instead of the worst."), category=dict(type="string", enum=list(CATEGORIES), description="With all: only these."),
+                        taskChecks=PROPERTIES["taskChecks"], surfaceChecks=PROPERTIES["surfaceChecks"],
                         scene=dict(type="object", additionalProperties=False, description="What stands around a take that brings no scene, or replaces things of the same name. Written as in motion_keyframe.",
                                    properties=dict({key: _bare(PROPERTIES[key]) for key in ("objects", "obstacles", "contacts", "groundMetres", "characterScale")}, supports=dict(
                                        type="array", minItems=1, maxItems=64, items=dict(type="object", additionalProperties=False, required=["frame", "support"], properties=dict(
@@ -79,6 +81,16 @@ def stills(args):
 
 
 def validate(args, suffix):
+    if "keyMoments" in args:
+        n = args["keyMoments"]
+        if (not args.get("quick") or not args.get("views") or "frames" in args
+                or type(n) is not int or not MOMENTS["minimum"] <= n <= MOMENTS["maximum"]):
+            raise ValueError("keyMoments needs quick=true, views and 4 to 12 stills. Leave frames out or supply frames instead.")
+    if args.get("quick"):
+        if suffix != ".npz" or args.get("viewOnly") or not (stills(args) or args.get("film")):
+            raise ValueError("quick needs views, problems or film=true on a human motion.npz. Leave viewOnly out.")
+        if args.get("film") and (unused := sorted(args.keys() & {"rig", "facing", "passes", "step", "focusSeconds"})):
+            raise ValueError(f"quick film uses the original skin. Leave out {', '.join(unused)} or omit quick to use Blender.")
     if args.get("viewOnly"):
         if extra := sorted(args.keys()-{"source", "sourceFps", "others", "viewOnly"}):
             raise ValueError(f"viewOnly makes view.json and nothing else, so {', '.join(extra)} would have no effect. Leave viewOnly out for pictures or a film")
@@ -92,9 +104,10 @@ def validate(args, suffix):
     for i, view in enumerate(args.get("views", ())):
         if isinstance(view, dict) and "position" in view and ("target" not in view or {"yawDegrees", "pitchDegrees", "widthMetres"} & view.keys()):
             raise ValueError(f"views[{i}] with a position needs a target, and angleDegrees instead of yawDegrees, pitchDegrees and widthMetres")
-    count = len(args.get("views", ()))*len(args.get("frames", range(DEFAULT)))
+    number = args.get("keyMoments", len(args.get("frames", range(DEFAULT))))
+    count = len(args.get("views", ()))*number
     if count > MAX_CELLS:
-        raise ValueError(f"{len(args['views'])} views of {len(args.get('frames', range(DEFAULT)))} frames are {count} pictures, at most {MAX_CELLS} fit. "
+        raise ValueError(f"{len(args['views'])} views of {number} frames are {count} pictures, at most {MAX_CELLS} fit. "
                          "Take fewer frames, or ask twice.")
 
 

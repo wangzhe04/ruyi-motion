@@ -14,7 +14,7 @@ from runtime_payload import RUNTIME
 HERE = Path(__file__).resolve().parent
 # Modules that write sentences for the warnings of a result.
 SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_asset_mend motion_asset_rig motion_asset_unreal motion_carry motion_cast_check motion_cast_files motion_cast_join motion_cast_solve
-    motion_child motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_steps motion_timeline""".split()
+    motion_child motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_seat_approach motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
     engine="hands on what motion_quality says", motion_asset_ue="hands on what motion_child says", motion_editor="hands on what motion_child says", motion_phases="hands on what motion_craft says",
@@ -25,10 +25,11 @@ NOT_SAID = dict(
 # Texts in functions of SAID_IN that are no warning: pieces of a sentence, and what a tool or a picture says. Beginnings, and each has to be needed.
 PIECES = """Life added to what the take|Words that this take is speaking|the body does not walk through|the body is pushed with|the guards could not measure|Look at the source clips and at the joins|This clip does not travel. Its root stays|Read asset.json for|Check rig.ready and|Check the range of the source
     Move \0 at least \0 m towards|Move the \0Hand of|Set the feet of|Give them more room:|Look at it: kimodo_review| jobs/\0/view.json is there|\0 is missing. Write the key poses|Unknown field \0. Contacts|to carry on the same way round
-    Its contact window \0 to|The poses \0 to \0 list|the \0 foot slides|pelvis \0 high at|Turn the knee the same way|Let the forearm turn, up|Turn the palm less far, or|Place the feet farther apart, let|Start the next weight shift|Raise the hand, or bend
-    Raise the pelvis, or bend|the weight is \0|the torso stays upright|a crouch at frame|in the crouch pelvis|the hands behind the hips|the knees are still bent|frame \0 with the pelvis|the body does not sink|The checks found nothing|blue: left limbs|NOT CHECKED for clipping
+    Its contact window \0 to|The poses \0 to \0 list|the \0 foot slides|lockFeet left it, because|It is in the clip itself, so|lockFeet could not turn|lockFeet=true turns a slide|pelvis \0 high at|Turn the knee the same way|Let the forearm turn, up|Turn the palm less far, or|Place the feet farther apart, let|Start the next weight shift|Raise the hand, or bend
+    Raise the pelvis, or bend|the weight is \0|the torso stays upright|a crouch at frame|in the crouch pelvis|the hands behind the hips|the knees are still bent|frame \0 with the pelvis|the body does not sink|The checks found nothing|NOT CHECKED for clipping
     its trunk leans|a bone of its spine|its hips face|The rest pose of this file is no standing body: \0. Set restSource|No foot stands long enough|The feet were left as they are|This is the skeleton of the engine|This clip goes back to its own
-    Estimated pose. Check a native motion instead.|No finger joints. Hand depth uses the wrist only.
+    Estimated pose. Check a native motion instead.|No finger joints. Hand depth uses the wrist only.|Blue left   orange right
+    The left ankle stays to the right of the right ankle|Walk up facing the seat, turn there|Check the chair's yawDegrees. The approach starts
     \0 more notes about things|\0 more warnings are left out|\0 (\0: \0). The motions are delivered""".replace("\n    ", "|").split("|")
 QUIET = "_require", "progress", "ValueError", "RuntimeError", "compile", "match", "search", "sub", "fullmatch", "ask", "tool", "register"
 
@@ -77,8 +78,20 @@ def S(text, code, value=None, unit=None, **more):
 
 
 SAMPLES = [
+    S("The steps end in a seated pose on 'chair' at frame 49. The feet may land under the seat. "
+      "End the walk standing in front, turn there, then lower the pelvis with both feet planted. See seatApproach in motion_guide with kit 'chair'.",
+      "seat_walk_in", object="chair"),
+    S("At frame 53 the pelvis faces the back of 'seat', 180 degrees from the seat's forward direction. "
+      "For a forward sit, finish the turn facing yawDegrees 90.0 before lowering the hips.", "seat_facing_back", 180, "degrees", object="seat"),
+    S("At frame 78 the pelvis faces the back of 'bench', 172 degrees from the seat's forward direction. "
+      "Check the chair's yawDegrees. The approach starts behind its back.", "seat_facing_back", 172, "degrees", object="bench"),
+    S("The left thigh is 0.04 m inside the right shin at frame 12 (frames 10 to 14), measured on the skin. "
+      "The left ankle stays to the right of the right ankle throughout the take. Check the targets of leftFoot and rightFoot before widening the stance. "
+      "Facing +Z, the person's left is +X. Facing -Z, it is -X. The take fails for it.", "legs_through", .04, "m", part="left-thigh", other="right-shin"),
     # Reach, hands and feet
     S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis or the target.", "out_of_reach_note", .2, "m", part="left-hand"),
+    S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis or the target. Or leave pelvis, spine and feet out and write way auto: then the engine finds the body.",
+      "out_of_reach_note", .2, "m", part="left-hand"),
     S("The pelvis moved 0.062 m in frames 13 to 47. The left hand miss fell from 0.052 to 0.002 m.",
       "pelvis_followed", .062, "m", part="left-hand", before=.052, after=.002),
     S("The pelvis stayed on its track because the feet could slide. Try a step or another clip.", "pelvis_held"),
@@ -290,6 +303,7 @@ SAMPLES = [
     S("At the join at frame 55 left_hip_yaw_skel turns 61 degrees in one frame, at frame 57. That shows as a jump. Use a longer blendFrames, or join where the two clips have a similar pose.", "join_turn", 61, "degrees", part="left-hip"),
     S("Rough joins: at frame 60 the body is pushed with 14 m/s2 (its clips have 3) and the left foot slides 9 cm while it is down, frames 60 to 66. Try repairSeams=true, a longer blendFrames, or cut the clips where the same foot stands.",
       "joins_rough"),
+    S("The left foot slides 10 cm over the floor while it is down, frames 12 to 24. lockFeet=true turns a slide into a step while the other foot stands. Leave it as it is for skating.", "foot_slides", 10, "cm", part="left-foot"),
     S("Nothing was retimed: the timeMap was reverted because the guards could not measure the result, and this motion is the unchanged clip (see result.timeMap). Change the keys and try again. To make a whole clip faster or slower use speed "
       "on the clip instead, for example 1.2 for 20 % faster.", "time_map_reverted"),
     S("expectedFrames names the length that engines up to 2.2 gave, so the last frame of a clip of more than 30 frames per second is left out as they did. Without expectedFrames, or with the new length, the clip keeps its end.",

@@ -1,8 +1,7 @@
 """Who made a motion that somebody uses: author, title, licence, address and what was changed. It goes along with everything that is made of it.
 
-A source brings its credits in one of four ways: `credits` in the request, a file beside it that is called like it with .credits.json at the end, the copyright line of a glTF
-file, or the receipt of the job of this studio that it comes from. One worker makes one job, so what it uses is kept here while it runs. Without credits nothing changes: no
-field, no file.
+Credits come from the request, a .credits.json file beside the source, the copyright line of a glTF file, a studio receipt or the recording index.
+One worker makes one job, so what it uses is kept here while it runs. Without credits nothing changes.
 
 Standard library only."""
 import json
@@ -176,6 +175,9 @@ def of(home, name, path=None):
     """The credits of one source of the studio. path is the copy that a worker reads, if there is one."""
     name = Path(name).as_posix()
     parts = name.split("/")
+    if parts[0] == "real":
+        from motion_library import lookup
+        return clean(lookup(name[5:])["credit"], name)
     if parts[0] in ("jobs", "motions") and len(parts) > 2:
         return _job(home/"jobs"/parts[1], name, path or home/name)
     found, beside = [], home/(name+".credits.json")

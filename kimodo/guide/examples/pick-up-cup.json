@@ -2,7 +2,7 @@
   "id": "pick-up-cup",
   "title": "弯腰捡起地上的杯子",
   "aliases": ["pick up a cup from the floor", "pick up a cup", "从地上捡起杯子", "捡杯子"],
-  "note": "右手握住杯把，左手移到膝旁。提起后保持杯口朝上。Move the cup and its handle together with the pickup poses. hangs keeps it upright and level checks the result.",
+  "note": "需要真实指腹对握请优先用 grip-lift。这里演示把掌心绑定在杯柄轴上的位置跟随，手会穿入把手。Use grip-lift for opposing finger contact. This centreline binding only demonstrates hangs and level.",
   "request": {
     "frames": 114,
     "objects": [

@@ -390,12 +390,41 @@ def drawer(m, spec):
     return dict(parts=parts, anchors=anchors, solids=solids)
 
 
+def _chair_frame(m, half, deep, high, omit):
+    """The seat is the only common load path. All dimensions here are local metres."""
+    bottom = high-m["thick"]
+    w = min(.038, .18*half, .18*deep)
+    if bottom < .001 or w < .001 or "seat" in omit:
+        return
+    for side, sign in (("a", 1), ("b", -1)):
+        x = sign*(half-w)
+        for end, z in (("f", deep-w), ("r", w-deep)):
+            yield _box("leg-"+end+side, (x-w/2, 0., z-w/2), (x+w/2, bottom, z+w/2), kind="frame")
+        if m["backHeight"] and "seat-back" not in omit:
+            yield _box("post-"+side, (x-w/2, bottom, -deep-w), (x+w/2, high+.10, -deep), kind="frame")
+        rest = "armrest" if sign > 0 else "armrest-far"
+        top = m["armrestHeight"]-.04
+        if m["armrests"] and rest not in omit and top > bottom+.001 and deep > .025+2*w:
+            x = sign*(half+w/2)
+            for end, z in (("f", deep-.05-w), ("r", w-deep)):
+                yield _box("arm-"+end+side, (x-w/2, bottom, z-w/2), (x+w/2, top, z+w/2), kind="frame")
+
+
 def chair(m, spec):
     """z 0 is the middle of the seat, its front looks to +z."""
     half, deep, high, size = m["seatWidth"]/2, m["seatDepth"]/2, m["seatHeight"], spec.get("size", 1.)
     anchors = {"ground": _place((0., 0., 0.), "look"), "seat": _place((0., high+.115*size, -.02), "look", yawDegrees=0., pitchDegrees=-6.),
                "seat-edge": _place((half, high, .05), "edge", out=[1., .5, 0.], thumbs=[[0., 0., 1.], [0., 0., 1.]]),
                "seat-edge-far": _place((-half, high, .05), "edge", out=[-1., .5, 0.], thumbs=[[0., 0., 1.], [0., 0., 1.]]), "front": _place((0., high, deep), "look")}
+    import motion_rules
+    if motion_rules.rule() >= 11:
+        import motion_seat_approach
+        own = spec.get("anchors", {})
+        seat = own.get("seat", {}).get("position", anchors["seat"]["position"])
+        for key, place in motion_seat_approach.anchors(seat, m["seatDepth"], high, size).items():
+            if "yawDegrees" in own.get(key, {}):
+                place.pop("nearHeading", None)
+            anchors[key] = _place(grip="look", **place)
     solids = [_box("seat", (-half, high-m["thick"], -deep), (half, high, deep), kind="seat", soft=.02)]
     if m["backHeight"]:
         solids.append(_box("seat-back", (-half, high+.10, -deep-.04), (half, m["backHeight"], -deep), kind="back", soft=.02))
@@ -405,6 +434,9 @@ def chair(m, spec):
             solids.append(_box(name, tuple(min(a, b) for a, b in zip((s*half, 0, 0), (s*(half+.06), 0, 0)))[:1]+(m["armrestHeight"]-.04, -deep),
                                (max(s*half, s*(half+.06)), m["armrestHeight"], deep-.05), kind="panel"))
             anchors[name] = _place((s*(half+.03), m["armrestHeight"], deep-.12), "edge", out=[0., 1., 0.], thumbs=[[0., 0., 1.], [0., 0., 1.]])
+
+    if motion_rules.rule() >= 38 and not spec.get("solids"):
+        solids.extend(_chair_frame(m, half, deep, high, spec.get("without", ())))
     return dict(parts={}, anchors=anchors, solids=solids)
 
 

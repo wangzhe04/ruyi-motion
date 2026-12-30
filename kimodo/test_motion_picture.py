@@ -43,6 +43,29 @@ def stage(obstacles=(), frames=40, **more):
 
 
 class PictureTest(unittest.TestCase):
+    def test_custom_direction_only_fits_the_whole_take_and_keeps_manual_framing(self):
+        frames = [0, 12, 29, 39]
+        for scale in (.4, 1., 2.5):
+            scene = stage(size=scale, to=(.3, 1., 4.))
+            specs = [dict(yawDegrees=y, pitchDegrees=p, flat=flat)
+                     for y, p, flat in ((-34, 12, False), (90, 4, True), (-45, 78, False), (325, -20, False))]
+            for cell in picture.cells_of(scene, specs, frames):
+                eye = picture.place(cell["eye"], cell["aspect"])
+                dims = [400, round(400*cell["aspect"])]
+                xy, front = picture.project(scene.xyz[cell["frame"]], eye, dims)
+                self.assertTrue((front > 0).all())
+                self.assertTrue(((xy >= 0) & (xy < dims)).all(), (scale, cell["row"], cell["frame"]))
+                self.assertEqual(cell["eye"]["flat"], specs[cell["row"]]["flat"])
+            camera = picture.Views(scene, frames)
+            for spec in specs:
+                cells = picture.cells_of(scene, [spec], frames)
+                self.assertEqual(len({c["eye"]["wide"] for c in cells}), 1)
+            for spec, width in ((dict(target="head"), 1.2), (dict(target=[.1, .2, .3]), 1.2),
+                                (dict(widthMetres=.4), .4), (dict(cut=True), 1.2)):
+                self.assertEqual(camera.eye(spec, 12)["wide"], width)
+            fixed = camera.eye(dict(position=[2., 1., 2.], target="pelvis"), 0)
+            np.testing.assert_equal(fixed["at"], [2., 1., 2.])
+
     def test_every_view_has_the_body_in_it(self):
         scene = stage([ROOF, WALL, DOOR], **swinging())
         frames = [0, 13, 39]

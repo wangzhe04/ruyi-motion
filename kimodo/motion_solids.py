@@ -27,6 +27,7 @@ PROPERTIES = dict(
     **{"from": _POINT, "to": _POINT})
 CORNERS = 8
 SPACING = .02
+_XYZ_BATCH = 128*3
 
 
 def shape(row):
@@ -73,6 +74,15 @@ def known(row):
 @lru_cache(maxsize=256)
 def _known(text):
     return Solid(json.loads(text))
+
+
+def _length(points):
+    """Batch of XYZ vectors. Keep the three-term sum in the order used by norm."""
+    import numpy as np
+    if type(points) is np.ndarray and points.dtype == np.float64 and points.size >= _XYZ_BATCH and points.shape[-1] == 3:
+        x, y, z = points[..., 0], points[..., 1], points[..., 2]
+        return np.sqrt(x*x+y*y+z*z)
+    return np.linalg.norm(points, axis=-1)
 
 
 class Solid:
@@ -134,18 +144,29 @@ class Solid:
         import numpy as np
         if self.shape == "box":
             away = np.abs((points-self.middle) @ self.turned)-self.half
+            # Many thousands of skin points, each with just three coordinates.
+            # Keep the same x+y+z reduction order. Only overwrite this temporary.
+            if type(away) is np.ndarray and away.dtype == np.float64 and away.size >= _XYZ_BATCH and away.shape[-1] == 3:
+                x, y, z = away[..., 0], away[..., 1], away[..., 2]
+                inner = np.maximum(np.maximum(x, y), z)
+                np.minimum(inner, 0., out=inner)
+                np.maximum(away, 0., out=away)
+                np.square(away, out=away)
+                return np.sqrt((x+y)+z)+inner
             return np.linalg.norm(np.maximum(away, 0.), axis=-1)+np.minimum(away.max(axis=-1), 0.)
         if self.shape == "capsule":
-            return np.linalg.norm(points-self._on_line(points), axis=-1)-self.radius
+            return _length(points-self._on_line(points))-self.radius
         if self.shape == "cylinder":
             way = self.b-self.a
             size = np.linalg.norm(way)
-            along = (points-self.middle) @ (way/size)
-            wide = np.linalg.norm(points-self.middle-along[..., None]*(way/size), axis=-1)
+            delta = points-self.middle
+            along = delta @ (way/size)
+            wide = _length(delta-along[..., None]*(way/size))
             return _corner(np.abs(along)-size/2, wide-self.radius)
         if self.shape == "ring":
-            along = (points-self.middle) @ self.axis
-            wide = np.linalg.norm(points-self.middle-along[..., None]*self.axis, axis=-1)
+            delta = points-self.middle
+            along = delta @ self.axis
+            wide = _length(delta-along[..., None]*self.axis)
             return np.hypot(wide-self.radius, along)-self.rim
         normals, offsets, _ = self.hull
         flat = (points @ normals.T+offsets).max(axis=-1)
@@ -164,6 +185,18 @@ class Solid:
     def _on_hull(self, points):
         """The nearest place on the surface of a hull, (n, 3), for points outside."""
         import numpy as np
+        from motion_rules import rule
+        # A small query spends most of its time entering the same NumPy operations once per face.
+        # Bound the product as well as the point count. Big arrays stay on the one-face-at-a-time path.
+        if (rule() >= 19 and type(points) is np.ndarray and points.dtype == np.float64
+                and points.ndim == 2 and points.shape[1] == 3 and points.flags.c_contiguous
+                and 0 < len(points) <= 1024 and np.isfinite(points).all()):
+            faces = self.hull[2]
+            if (type(faces) is np.ndarray and faces.dtype == np.float64 and faces.shape[1:] == (3, 3)
+                    and 4 <= len(faces) <= 60 and len(faces)*len(points) <= 16384 and np.isfinite(faces).all()):
+                projected = _project_faces(points, faces)
+                if projected is not None:
+                    return projected
         best, place = np.full(len(points), np.inf), np.zeros_like(points)
         for corners in self.hull[2]:
             at = on_triangle(points, *corners)
@@ -397,6 +430,38 @@ def turned(degrees):
     from scipy.spatial.transform import Rotation
     pitch, yaw, roll = degrees
     return Rotation.from_euler("YXZ", [yaw, pitch, -roll], degrees=True).as_matrix()
+
+
+def _project_faces(points, faces):
+    """Apply on_triangle across a small stack of faces. Preserve the original order for all ties."""
+    import numpy as np
+
+    def columns(vectors):
+        # Give each vector a 32-byte stride. Unaligned 3-vectors can take a different dot-product path.
+        vectors = np.pad(vectors, ((0, 0), (0, 1)))[:, :3]
+        squares = np.array([max(v @ v, 1e-18) for v in vectors])[:, None]
+        return vectors[:, :, None], squares
+
+    n = len(points)
+    # Pad the face stride to an even number of rows and remove the spare row before the dot products.
+    aligned = points if n % 2 == 0 else np.vstack((points, points[:1]))
+    a, b, c = (faces[:, k, None, :] for k in range(3))
+    ab, ac = b-a, c-a
+    normal, size = columns(np.cross(ab, ac)[:, 0])
+    way = aligned-a
+    v = (np.cross(way, ac)[:, :n] @ normal)[..., 0]/size
+    w = (np.cross(ab, way)[:, :n] @ normal)[..., 0]/size
+    best = a+v[..., None]*ab+w[..., None]*ac
+    away = np.where((v >= 0) & (w >= 0) & (v+w <= 1), np.linalg.norm(points-best, axis=-1), np.inf)
+    for p, q in ((a, b), (b, c), (c, a)):
+        direction, length = columns((q-p)[:, 0])
+        t = np.clip(((aligned-p)[:, :n] @ direction)[..., 0]/length, 0., 1.)
+        at = p+t[..., None]*(q-p)
+        far = np.linalg.norm(points-at, axis=-1)
+        best, away = np.where((far < away)[..., None], at, best), np.minimum(away, far)
+    if not np.isfinite(away).all():
+        return None
+    return best[away.argmin(axis=0), np.arange(n)]
 
 
 def on_triangle(points, a, b, c):

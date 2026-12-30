@@ -157,6 +157,15 @@ class _Path:
         way = np.diff(self.at[:, [0, 2]], axis=0)
         self.far, self.turned = np.hypot(*way.T), np.abs(np.diff(self.yaw))
         self.distance = float(self.far.sum())
+        self.axes = None
+        if rules.rule() >= 11 and len(rows) > 2 and self.yaw[0] % 90:
+            # Straight travel and quarter turns of the coordinate system can keep the
+            # original interpolation, including its rounding at the ends.
+            x, z = way[self.far.argmax()]
+            if np.max(np.abs(x*way[:, 1]-z*way[:, 0])) > 1e-10:
+                yaw = math.radians(self.yaw[0])
+                c, s = math.cos(yaw), math.sin(yaw)
+                self.axes = np.array([[c, 0., s], [0., 1., 0.], [-s, 0., c]])
         span, ease = int(self.frames[-1]-self.frames[0]), rows[0].get("ease", "smooth")
         self.wait = int(.6*(self.frames[1]-self.frames[0])) if ease == "hold" else 0
         ramp = min(RAMP, .45*(span-self.wait))
@@ -195,7 +204,17 @@ class _Path:
             self.mark, self.longest = (lambda share: share), self.distance/n
         else:
             # The body rounds its corners, so the feet follow the curve and not the corner points.
-            where, faces = PchipInterpolator(node, self.at), PchipInterpolator(node, self.yaw)
+            # PCHIP limits the slope of each coordinate separately. Interpolate in the
+            # initial facing so rotating a route preserves its clearance at corners.
+            faces = PchipInterpolator(node, self.yaw)
+            if self.axes is not None:
+                origin = self.at[0]*[1., 0., 1.]
+                local = PchipInterpolator(node, (self.at-origin) @ self.axes)
+
+                def where(q):
+                    return local(q) @ self.axes.T+origin
+            else:
+                where = PchipInterpolator(node, self.at)
             self.where, self.faces = (lambda q: where(min(1., q))), (lambda q: float(faces(min(1., q))))
             # Progress does not run evenly along the curve. The steps do, so each takes the same share of the real way.
             q = np.linspace(0., 1., 40*len(node)+1)
@@ -874,13 +893,16 @@ def _held(args, gait, side, first, final):
     return notes
 
 
-def _left(side, stand, done, start, seen, carried):
+def _left(side, stand, done, start, seen, carried, pin):
     """Where the last pose or journey left this foot. It stays there and never jumps under the body."""
-    foot = stand.get(side)
+    foot, source = stand.get(side), None
     for i in range(done, start+1):
         if i and foot:
             foot = carried(foot, i)
-        foot = seen(i, side) or foot
+        if placed := seen(i, side):
+            foot, source = placed, (i, placed)
+    if source and foot is source[1] and start > done:
+        pin(source[0], side, foot, start)
     return foot
 
 
@@ -989,6 +1011,8 @@ def expand(args, scene=None, gestures=()):
     scene() gives the solver after it placed the pelvis of the request as written. It knows every heading, also those that
     a pose leaves out, and where every placed foot stands.
     """
+    if any("presetFeet" in p for p in args["poses"]):
+        raise ValueError("presetFeet belongs to the step planner. Place a foot with leftFoot or rightFoot.")
     if not any(p.get("move") in ("walk", "turn", "run") for p in args["poses"]):
         return args, []
     import motion_keys_solve as solver
@@ -1017,6 +1041,25 @@ def expand(args, scene=None, gestures=()):
         state = scene.foot_state(i, poses[i], side)
         return state and standing(state.point[frames[i]], state.rotation[frames[i]])
 
+    def pin(i, side, foot, start):
+        # Planning a first step adds a weight shift before the takeoff. Keep the
+        # preset footprint the plan inherited while the pelvis moves over it.
+        if rules.rule() < 35 or not scene.life.on or scene.based or i not in scene.presets:
+            return
+        from motion_keys import PIN, shared
+        for j in range(i, done-1, -1):
+            if side+"Foot" in poses[j] or j in scene.sourced:
+                break
+            if j in scene.presets:
+                # A repeated stand on the same support is anchored by its first pose.
+                # A more distant preset starts a new footprint, as in Solver.states.
+                if j < i and math.dist(seen(j, side)["place"], foot["place"])*scene.size > 3*PIN:
+                    break
+                if j < start:
+                    poses[j].setdefault("presetFeet", {})[side] = _key(foot)
+            if j == done or shared(poses, j-1).get(side+"-foot") not in ("", "ground", "world"):
+                break
+
     def carried(foot, i):
         """The same foot at pose i, after the way there from the pose before took it along through the air or otherwise."""
         a, b = frames[i-1], frames[i]
@@ -1031,6 +1074,9 @@ def expand(args, scene=None, gestures=()):
                 float(scene.p[b, 0]+x*math.cos(turn)+z*math.sin(turn)), float(scene.p[b, 2]-x*math.sin(turn)+z*math.cos(turn))))
         return foot
     notes += [note for i, (a, b) in enumerate(zip(poses, poses[1:])) if (note := _missing(args, scene, i, a, b))]
+    if rules.rule() >= 11 and args.get("obstacles"):
+        import motion_seat_approach
+        notes += motion_seat_approach.advice(args, scene)
     still = {i for i in range(len(poses)-1) if at[i] and at[i+1] and math.dist(at[i][::2], at[i+1][::2]) < 1e-3
              and abs(scene.yaw[frames[i+1]]-scene.yaw[frames[i]]) < 1.}
     # The chest may only turn against the hips if the caller leaves its twist alone.
@@ -1054,7 +1100,7 @@ def expand(args, scene=None, gestures=()):
             continue
         if (start, end) in run:
             for side in SIDES:
-                stand[side] = _left(side, stand, done, start, seen, carried) or standing(*scene.own_foot(side, first))
+                stand[side] = _left(side, stand, done, start, seen, carried, pin) or standing(*scene.own_foot(side, first))
             done = start+1
             notes += _running(args, scene, poses, start, end, stand, seen, standing, put, gaits)
             continue
@@ -1064,7 +1110,7 @@ def expand(args, scene=None, gestures=()):
                 notes.append(f"No steps {between}: the pelvis neither travels nor turns there. Give it the place where the steps lead.")
             continue
         for side in SIDES:
-            stand[side] = _left(side, stand, done, start, seen, carried) or standing(*scene.own_foot(side, first))
+            stand[side] = _left(side, stand, done, start, seen, carried, pin) or standing(*scene.own_foot(side, first))
             if seen(start, side) is None:
                 rows[0][side+"Foot"] = _key(stand[side])
         done = start+1

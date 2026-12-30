@@ -1,6 +1,6 @@
 """Measure an engine on the same performances again and again, and write one snapshot. For developers, not part of the package.
 
-  python motion_bench.py run out.json [--group quick|examples|cycles|full] [--engine FOLDER] [--jobs 4] [--only TEXT ...] [--part 1/3]
+  python motion_bench.py run out.json [--group quick|examples|cycles|full|current|current-quick] [--engine FOLDER] [--jobs 4] [--only TEXT ...] [--part 1/3]
   python motion_bench.py film take.npz request.json [--engine FOLDER]
   python motion_bench.py rescore FOLDER out.json [--engine FOLDER]     what a kept run (--keep) is worth to another engine
   python motion_bench.py merge out.json part.json part.json ...
@@ -41,9 +41,17 @@ SLID, MORE = 2., 1.2                           # a sole slides farther than befo
 
 def cases(engine, group):
     """[(name, way)] of a group, what takes longest first."""
+    # Use the published common corpus for cross-version comparisons. Keep all new examples
+    # (including those requiring newer request fields) in their own explicitly named groups.
     examples = [f"example/{path.stem}" for path in sorted((engine/"guide/examples").glob("*.json"))]
     cycles = [f"cycle/{name}/{car}" for car in reversed(CARS) for name in CYCLES]
     examples.sort(key=lambda name: "cycle" not in name and "ride" not in name)
+    if group == "current":
+        return [(name, "delivered") for name in cycles+examples]
+    if group == "current-quick":
+        return [(name, "once") for name in examples]
+    shared = json.loads((HERE/"benchmark/2.4.0.json").read_text("utf8"))["cases"]
+    examples = [name for name in examples if f"{name}@once" in shared and f"{name}@delivered" in shared]
     return {"quick": [(name, "once") for name in examples], "examples": [(name, "delivered") for name in examples], "cycles": [(name, "delivered") for name in cycles],
             "full": [(name, "delivered") for name in cycles+examples]}[group]
 
@@ -492,7 +500,7 @@ def main(argv=None):
     sub = cli.add_subparsers(dest="command", required=True)
     job = sub.add_parser("run")
     job.add_argument("out", type=Path)
-    job.add_argument("--group", choices=("quick", "examples", "cycles", "full"), default="quick")
+    job.add_argument("--group", choices=("quick", "examples", "cycles", "full", "current", "current-quick"), default="quick")
     job.add_argument("--jobs", type=int, default=MOST)
     job.add_argument("--only", nargs="+", help="only cases with one of these texts in their name")
     job.add_argument("--part", help="1/3: the first of three parts, for machines side by side")

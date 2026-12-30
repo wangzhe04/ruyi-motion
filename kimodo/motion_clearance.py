@@ -81,6 +81,12 @@ def closes_around(solid, scale=1.):
     return solid.kind in ("handle", "wheel") or solid.slim < rules.at("hand.barThickness")*scale
 
 
+def _firm_leaf(solid, part, scale):
+    """Even one frame through the face of a door matters when fitting the hand to a handle."""
+    return (rules.rule() >= 28 and part.endswith("-hand") and solid.kind in ("panel", "glass")
+            and not solid.soft and not closes_around(solid, scale))
+
+
 def hand_room(solid, touched=True, scale=1.):
     """Metres that a hand may be in a solid. The solver, `passed`, the repair of motion_fit, the scores and the tests of the examples all ask here.
 
@@ -98,10 +104,12 @@ def looks(gap, points, frames):
     way = np.linalg.norm(np.diff(points, axis=0), axis=-1) if last else np.zeros((0, gap.shape[1]))
     here = (gap < _NEAR).any(axis=1)
     between = (np.minimum(gap[1:], gap[:-1])-way/2 < _NEAR) if last else np.zeros((0, gap.shape[1]), bool)
-    for f in range(last+1):
-        if here[f] or f and between[f-1].any() or f < last and between[f].any():
-            rows.append((f, 0.))
-        if f < last and between[f].any():
+    crossing = between.any(axis=1)
+    here[:-1] |= crossing
+    here[1:] |= crossing
+    for f in np.flatnonzero(here).tolist():
+        rows.append((f, 0.))
+        if f < last and crossing[f]:
             count = min(_LOOKS, int(np.ceil(way[f][between[f]].max()/_STEP)))
             rows.extend((f, k/count) for k in range(1, count))
     return rows
@@ -164,7 +172,7 @@ def pierced(limbs, solid, placed, part, moment, axis, radii, shift=None):
     (one, n1), (two, n2) = (posed[k] if way is None else ((posed[k][0]-way[1][k]) @ way[0][k], posed[k][1] @ way[0][k]) for k in (f, g))
     body, ways = one*(1-share)+two*share+aside, n1*(1-share)+n2*share
     size = limbs.scale
-    deep, _ = inside(places/size, body/size, ways, own, cKDTree(body/size))
+    deep, _ = inside(places/size, body/size, ways, own, cKDTree(body/size), directions=False)
     k = int(deep.argmax())
     if deep[k] <= .004:
         return None
@@ -220,6 +228,9 @@ def _past(line, normals, offsets):
     """How far a line of bones is past the face through which it goes into a convex solid: metres, whether it is out on the other side, the farthest
     place, the way out of that face, and in which piece it went in. None if it stays outside."""
     height, best, face, since = line @ normals.T+offsets, None, None, 0
+    # A whole finger strictly outside a common face cannot cross this solid.
+    if len(line) < 2 or (height.min(axis=0) > 1.e-8).any():
+        return None
     for k in range(len(line)-1):
         speed = height[k+1]-height[k]
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -385,7 +396,8 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
                     continue
                 mine = np.flatnonzero(over & (frame >= a) & (frame < b))
                 duration = b-a
-                if duration < 2 and worst[a:b].max() < max(rules.at("clearance.brush"), allowed[a]+rules.at("clearance.brushOver")) and not out[mine].any():
+                if (duration < 2 and not _firm_leaf(solid, part, scale)
+                        and worst[a:b].max() < max(rules.at("clearance.brush"), allowed[a]+rules.at("clearance.brushOver")) and not out[mine].any()):
                     continue
                 if window:
                     mine = mine[(frame[mine] >= window[0]) & (frame[mine] < window[1])]

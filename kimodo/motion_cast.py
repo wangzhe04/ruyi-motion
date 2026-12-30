@@ -10,6 +10,7 @@ import re
 import motion_cast_kit
 import motion_keys as keys
 import motion_kit
+from motion_library import npz
 import motion_rules
 
 SCHEMA_ID = "ruyi.motion.scene.v1"
@@ -31,6 +32,7 @@ def _pose():
     """A pose of motion_keyframe whose places may belong to a partner."""
     pose = deepcopy(keys.POSE)
     rows = pose["properties"]
+    rows.pop("way")                                            # Who chooses for one body knows nothing of the other.
     for limb in (*keys.LIMBS, "pelvis"):
         rows[limb]["properties"].pop("by", None)
         rows[limb]["properties"]["space"] = dict(_PART)
@@ -280,7 +282,7 @@ def validate(args):
         where = f"performers.{name}"
         _require("poses" in spec or "source" in spec, f"{where} needs poses, or source with a finished motion.npz.")
         _require("source" in spec or not {"startFrame", "sourceStart", "sourceEnd", "degrees"} & spec.keys(), f"{where}.startFrame, sourceStart, sourceEnd and degrees belong to source.")
-        _require("source" not in spec or spec["source"].lower().endswith(".npz"), f"{where}.source must be a motion.npz.")
+        _require("source" not in spec or npz(spec["source"]), f"{where}.source must be a motion.npz.")
         _require(spec.get("sourceStart", 0) < spec.get("sourceEnd", 9600), f"{where}.sourceEnd must be after sourceStart.")
         _require("source" not in spec or "ballistic" not in spec, f"{where}.ballistic belongs to poses without a source.")
         for i, pose in enumerate(spec.get("poses", ())):

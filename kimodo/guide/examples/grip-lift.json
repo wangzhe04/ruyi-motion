@@ -1,0 +1,959 @@
+{
+  "id": "grip-lift",
+  "title": "握把拾杯",
+  "aliases": [
+    "握杯把",
+    "捡起地上的杯子",
+    "弯腰捡杯子",
+    "右手捡起杯子",
+    "握住把手捡杯子",
+    "捡起杯子",
+    "拾起杯子",
+    "捡起一个杯子",
+    "pick up a mug",
+    "pick up a cup by the handle",
+    "grip a vertical handle",
+    "lift by handle"
+  ],
+  "note": "用 shortRequest 调用 motion_keyframe 或 motion_plan。先降低右肩，伸开拇指，再合拢，起身后杯口朝上。杯把直径 22 mm，掌心在握柄轴外约 25 mm。观察第 37–43 帧的指形和第 43–113 帧的对握。side、origin、yawDegrees 可镜像和移位。characterScale 同比例改变人与杯的尺寸。Check touches for the two facing patches on the grip and for hand depth across the entire cup. A geometric check does not measure grip force.",
+  "shortRequest": {
+    "sequence": {
+      "example": "grip-lift",
+      "side": "right"
+    },
+    "poses": [
+      {
+        "frame": 0
+      }
+    ]
+  },
+  "request": {
+    "frames": 114,
+    "objects": [
+      {
+        "name": "cup",
+        "origin": [
+          -0.31,
+          0.105,
+          0.35
+        ],
+        "held": [
+          {
+            "joint": "right-hand",
+            "startFrame": 43,
+            "endFrame": 114,
+            "hangs": true,
+            "level": true
+          }
+        ]
+      }
+    ],
+    "obstacles": [
+      {
+        "name": "body",
+        "object": "cup",
+        "shape": "cylinder",
+        "radius": 0.045,
+        "to": [
+          -0.235,
+          0.15,
+          0.35
+        ],
+        "from": [
+          -0.235,
+          0,
+          0.35
+        ]
+      },
+      {
+        "name": "grip",
+        "object": "cup",
+        "shape": "capsule",
+        "radius": 0.011,
+        "to": [
+          -0.31,
+          0.14,
+          0.35
+        ],
+        "from": [
+          -0.31,
+          0.066,
+          0.35
+        ],
+        "kind": "handle"
+      },
+      {
+        "name": "lower",
+        "object": "cup",
+        "shape": "capsule",
+        "radius": 0.008,
+        "to": [
+          -0.27,
+          0.066,
+          0.35
+        ],
+        "from": [
+          -0.31,
+          0.066,
+          0.35
+        ]
+      },
+      {
+        "name": "upper",
+        "object": "cup",
+        "shape": "capsule",
+        "radius": 0.008,
+        "to": [
+          -0.27,
+          0.14,
+          0.35
+        ],
+        "from": [
+          -0.31,
+          0.14,
+          0.35
+        ]
+      }
+    ],
+    "poses": [
+      {
+        "frame": 0,
+        "name": "Notice the cup",
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            0,
+            0.998,
+            0
+          ],
+          "yawDegrees": 0,
+          "pitchDegrees": 0
+        },
+        "spine": {
+          "leanDegrees": 2
+        },
+        "head": {
+          "lookAt": [
+            0,
+            1.25,
+            2
+          ]
+        },
+        "leftFoot": {
+          "position": [
+            0.14,
+            0,
+            0.015
+          ],
+          "yawDegrees": 12
+        },
+        "rightFoot": {
+          "position": [
+            -0.14,
+            0,
+            0.04
+          ],
+          "yawDegrees": -8
+        },
+        "leftHand": {
+          "position": [
+            0.245,
+            -0.18,
+            0.105
+          ],
+          "fingers": "relaxed",
+          "space": "pelvis"
+        },
+        "rightHand": {
+          "position": [
+            -0.245,
+            -0.18,
+            0.105
+          ],
+          "fingers": "relaxed",
+          "space": "pelvis"
+        }
+      },
+      {
+        "frame": 13,
+        "name": "Look down",
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            0,
+            0.98,
+            -0.02
+          ],
+          "yawDegrees": 0,
+          "pitchDegrees": 7
+        },
+        "spine": {
+          "leanDegrees": 6
+        },
+        "head": {
+          "lookAt": [
+            -0.25,
+            0.45,
+            0.86
+          ]
+        },
+        "leftFoot": {
+          "position": [
+            0.14,
+            0,
+            0.015
+          ],
+          "yawDegrees": 12
+        },
+        "rightFoot": {
+          "position": [
+            -0.14,
+            0,
+            0.04
+          ],
+          "yawDegrees": -8
+        },
+        "leftHand": {
+          "position": [
+            0.245,
+            -0.18,
+            0.105
+          ],
+          "fingers": "relaxed",
+          "space": "pelvis"
+        },
+        "rightHand": {
+          "position": [
+            -0.27,
+            0.78,
+            0.17
+          ],
+          "fingers": "relaxed"
+        }
+      },
+      {
+        "frame": 29,
+        "name": "Bend the knees",
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            0,
+            0.77,
+            -0.11
+          ],
+          "yawDegrees": 0,
+          "pitchDegrees": 32
+        },
+        "spine": {
+          "leanDegrees": 23
+        },
+        "head": {
+          "lookAt": [
+            -0.31,
+            0.105,
+            0.35
+          ]
+        },
+        "leftFoot": {
+          "position": [
+            0.14,
+            0,
+            0.015
+          ],
+          "yawDegrees": 12
+        },
+        "rightFoot": {
+          "position": [
+            -0.14,
+            0,
+            0.04
+          ],
+          "yawDegrees": -8
+        },
+        "leftHand": {
+          "position": [
+            0.26,
+            0.59,
+            0.23
+          ],
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.34,
+            0.41,
+            0.31
+          ],
+          "fingers": "open"
+        }
+      },
+      {
+        "frame": 37,
+        "name": "Reach from the outer side",
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.01856,
+            0.5720200000000001,
+            -0.20135
+          ],
+          "yawDegrees": 0,
+          "pitchDegrees": 44.50572,
+          "rollDegrees": -9.64563
+        },
+        "spine": {
+          "leanDegrees": 36.27343,
+          "twistDegrees": -5.72997,
+          "sideDegrees": -14.0277
+        },
+        "head": {
+          "lookAt": [
+            -0.31,
+            0.105,
+            0.35
+          ]
+        },
+        "leftFoot": {
+          "position": [
+            0.14,
+            0,
+            0.015
+          ],
+          "yawDegrees": 12
+        },
+        "rightFoot": {
+          "position": [
+            -0.14,
+            0,
+            0.04
+          ],
+          "yawDegrees": -8
+        },
+        "leftHand": {
+          "position": [
+            0.274,
+            0.47,
+            0.282
+          ],
+          "palm": "inward",
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.4065,
+            0.159,
+            0.3035
+          ],
+          "fingers": "open",
+          "thumb": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "palm": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        "shoulders": {
+          "right": {
+            "raiseDegrees": -9.29571,
+            "forwardDegrees": 20.12456
+          }
+        }
+      },
+      {
+        "frame": 41,
+        "name": "Prepare the grip",
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "rightHand": {
+          "fingers": {
+            "shape": "grip",
+            "thumb": [
+              0.75,
+              0.23,
+              0.49
+            ],
+            "index": [
+              0.4223,
+              0.0806,
+              0.0681
+            ],
+            "middle": [
+              0.0558,
+              0.58,
+              0.5746
+            ],
+            "ring": [
+              0.029,
+              0.58,
+              0.551
+            ],
+            "pinky": [
+              0.1796,
+              0.0809,
+              0.2281
+            ]
+          }
+        }
+      },
+      {
+        "frame": 43,
+        "name": "Close on the handle",
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.01856,
+            0.53402,
+            -0.20135
+          ],
+          "yawDegrees": 0,
+          "pitchDegrees": 46.50572,
+          "rollDegrees": -9.64563
+        },
+        "spine": {
+          "leanDegrees": 39.27343,
+          "twistDegrees": -5.72997,
+          "sideDegrees": -14.0277
+        },
+        "head": {
+          "lookAt": [
+            -0.31,
+            0.105,
+            0.35
+          ]
+        },
+        "leftFoot": {
+          "position": [
+            0.14,
+            0,
+            0.015
+          ],
+          "yawDegrees": 12
+        },
+        "rightFoot": {
+          "position": [
+            -0.14,
+            0,
+            0.04
+          ],
+          "yawDegrees": -8
+        },
+        "leftHand": {
+          "position": [
+            0.274,
+            0.47,
+            0.282
+          ],
+          "palm": "inward",
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.3345935,
+            0.098337,
+            0.3410819
+          ],
+          "fingers": {
+            "shape": "grip",
+            "thumb": [
+              0.9004,
+              1.0,
+              0.8528
+            ],
+            "index": [
+              0.7281,
+              0.139,
+              0.1175
+            ],
+            "middle": [
+              0.0962,
+              1.0,
+              0.9907
+            ],
+            "ring": [
+              0.05,
+              1.0,
+              0.95
+            ],
+            "pinky": [
+              0.3097,
+              0.1395,
+              0.3932
+            ]
+          },
+          "thumb": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "palm": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        "shoulders": {
+          "right": {
+            "raiseDegrees": -9.29571,
+            "forwardDegrees": 20.12456
+          }
+        }
+      },
+      {
+        "frame": 50,
+        "name": "Close on the handle",
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.01856,
+            0.53602,
+            -0.20135
+          ],
+          "yawDegrees": 0,
+          "pitchDegrees": 46.50572,
+          "rollDegrees": -9.64563
+        },
+        "spine": {
+          "leanDegrees": 39.27343,
+          "twistDegrees": -5.72997,
+          "sideDegrees": -14.0277
+        },
+        "head": {
+          "lookAt": [
+            -0.3,
+            0.2,
+            0.35
+          ]
+        },
+        "leftFoot": {
+          "position": [
+            0.14,
+            0,
+            0.015
+          ],
+          "yawDegrees": 12
+        },
+        "rightFoot": {
+          "position": [
+            -0.14,
+            0,
+            0.04
+          ],
+          "yawDegrees": -8
+        },
+        "leftHand": {
+          "position": [
+            0.274,
+            0.47,
+            0.282
+          ],
+          "palm": "inward",
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.3345935,
+            0.102337,
+            0.3410819
+          ],
+          "fingers": {
+            "shape": "grip",
+            "thumb": [
+              0.9004,
+              1.0,
+              0.8528
+            ],
+            "index": [
+              0.7281,
+              0.139,
+              0.1175
+            ],
+            "middle": [
+              0.0962,
+              1.0,
+              0.9907
+            ],
+            "ring": [
+              0.05,
+              1.0,
+              0.95
+            ],
+            "pinky": [
+              0.3097,
+              0.1395,
+              0.3932
+            ]
+          },
+          "thumb": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "palm": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        "shoulders": {
+          "right": {
+            "raiseDegrees": -9.29571,
+            "forwardDegrees": 20.12456
+          }
+        }
+      },
+      {
+        "frame": 66,
+        "name": "Lift clear",
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            -0.027,
+            0.748,
+            -0.14
+          ],
+          "yawDegrees": 0,
+          "pitchDegrees": 31,
+          "rollDegrees": -5
+        },
+        "spine": {
+          "leanDegrees": 29.0,
+          "sideDegrees": -7,
+          "twistDegrees": -2.291988
+        },
+        "head": {
+          "lookAt": [
+            0,
+            0.5,
+            1
+          ]
+        },
+        "leftFoot": {
+          "position": [
+            0.14,
+            0,
+            0.015
+          ],
+          "yawDegrees": 12
+        },
+        "rightFoot": {
+          "position": [
+            -0.14,
+            0,
+            0.04
+          ],
+          "yawDegrees": -8
+        },
+        "leftHand": {
+          "position": [
+            0.26,
+            0.6,
+            0.22
+          ],
+          "fingers": "relaxed"
+        },
+        "rightHand": {
+          "position": [
+            -0.3345935,
+            0.473337,
+            0.3910819
+          ],
+          "fingers": {
+            "shape": "grip",
+            "thumb": [
+              0.9004,
+              1.0,
+              0.8528
+            ],
+            "index": [
+              0.7281,
+              0.139,
+              0.1175
+            ],
+            "middle": [
+              0.0962,
+              1.0,
+              0.9907
+            ],
+            "ring": [
+              0.05,
+              1.0,
+              0.95
+            ],
+            "pinky": [
+              0.3097,
+              0.1395,
+              0.3932
+            ]
+          },
+          "palm": [
+            1,
+            0,
+            0
+          ],
+          "thumb": [
+            0,
+            1,
+            0
+          ]
+        },
+        "shoulders": {
+          "right": {
+            "raiseDegrees": -5,
+            "forwardDegrees": 12
+          }
+        }
+      },
+      {
+        "frame": 87,
+        "name": "Stand up",
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            0,
+            0.997,
+            0
+          ],
+          "yawDegrees": 0,
+          "pitchDegrees": 3
+        },
+        "spine": {
+          "leanDegrees": 3
+        },
+        "head": {
+          "lookAt": [
+            0,
+            1.2,
+            1.5
+          ]
+        },
+        "leftFoot": {
+          "position": [
+            0.14,
+            0,
+            0.015
+          ],
+          "yawDegrees": 12
+        },
+        "rightFoot": {
+          "position": [
+            -0.14,
+            0,
+            0.04
+          ],
+          "yawDegrees": -8
+        },
+        "leftHand": {
+          "position": [
+            0.245,
+            -0.18,
+            0.105
+          ],
+          "fingers": "relaxed",
+          "space": "pelvis"
+        },
+        "rightHand": {
+          "position": [
+            -0.2645935,
+            1.073337,
+            0.3810819
+          ],
+          "fingers": {
+            "shape": "grip",
+            "thumb": [
+              0.9004,
+              1.0,
+              0.8528
+            ],
+            "index": [
+              0.7281,
+              0.139,
+              0.1175
+            ],
+            "middle": [
+              0.0962,
+              1.0,
+              0.9907
+            ],
+            "ring": [
+              0.05,
+              1.0,
+              0.95
+            ],
+            "pinky": [
+              0.3097,
+              0.1395,
+              0.3932
+            ]
+          },
+          "palm": [
+            1,
+            0,
+            0
+          ],
+          "thumb": [
+            0,
+            1,
+            0
+          ]
+        }
+      },
+      {
+        "frame": 113,
+        "name": "Settle",
+        "support": [
+          "left-foot@ground",
+          "right-foot@ground"
+        ],
+        "pelvis": {
+          "position": [
+            0,
+            0.992,
+            0.01
+          ],
+          "yawDegrees": 0,
+          "pitchDegrees": 0
+        },
+        "spine": {
+          "leanDegrees": 2
+        },
+        "head": {
+          "lookAt": [
+            0,
+            1.4,
+            2
+          ]
+        },
+        "leftFoot": {
+          "position": [
+            0.14,
+            0,
+            0.015
+          ],
+          "yawDegrees": 12
+        },
+        "rightFoot": {
+          "position": [
+            -0.14,
+            0,
+            0.04
+          ],
+          "yawDegrees": -8
+        },
+        "leftHand": {
+          "position": [
+            0.245,
+            -0.18,
+            0.105
+          ],
+          "fingers": "relaxed",
+          "space": "pelvis"
+        },
+        "rightHand": {
+          "position": [
+            -0.2495935,
+            1.053337,
+            0.3510819
+          ],
+          "fingers": {
+            "shape": "grip",
+            "thumb": [
+              0.9004,
+              1.0,
+              0.8528
+            ],
+            "index": [
+              0.7281,
+              0.139,
+              0.1175
+            ],
+            "middle": [
+              0.0962,
+              1.0,
+              0.9907
+            ],
+            "ring": [
+              0.05,
+              1.0,
+              0.95
+            ],
+            "pinky": [
+              0.3097,
+              0.1395,
+              0.3932
+            ]
+          },
+          "palm": [
+            1,
+            0,
+            0
+          ],
+          "thumb": [
+            0,
+            1,
+            0
+          ]
+        }
+      }
+    ],
+    "taskChecks": {
+      "touches": [
+        {
+          "object": "cup",
+          "joint": "right-hand",
+          "startFrame": 43,
+          "endFrame": 114,
+          "onSolid": "grip",
+          "evidence": "opposed120"
+        }
+      ],
+      "solids": [
+        "body",
+        "grip",
+        "lower",
+        "upper"
+      ],
+      "holds": [
+        {
+          "joint": "right-hand",
+          "object": "cup",
+          "startFrame": 43,
+          "endFrame": 114
+        }
+      ]
+    },
+    "layers": {
+      "alive": 0.0
+    },
+    "face": true
+  }
+}

@@ -1,0 +1,46 @@
+{
+ "schema": "ruyi.motion.prices.v1",
+ "version": 1,
+ "about": "What it costs a body to be somewhere, in steps: 1 is the price of one step. Numbers without a source were judged and then set so that the ways change where people change them. `speed` is the everyday pace of a joint in degrees a second. Nothing reads it yet. The size is that of the reference skeleton, 1.75 m and 72 kg.",
+ "joints": {
+  "reach": {"usual": 0.6, "low": -1, "high": 1, "perSecond": 0.8, "unit": "share of the arm", "says": "the arm is nearly straight"},
+  "shoulder": {"usual": 5, "low": -55, "high": 165, "perSecond": 0.6, "carries": 60, "effort": 1.6, "speed": 130, "says": "the arm is raised far", "strains": "the shoulder carries much"},
+  "elbow": {"usual": 20, "low": 0, "high": 145, "perSecond": 0.3, "carries": 50, "effort": 1.0, "speed": 200, "says": "the elbow is folded far", "strains": "the elbow carries much"},
+  "collarAhead": {"usual": 0, "low": -22, "high": 28, "perSecond": 0.3, "speed": 90, "says": "the shoulder is pulled far ahead"},
+  "collarUp": {"usual": 0, "low": -12, "high": 35, "perSecond": 0.3, "speed": 90, "says": "the shoulder is pulled far up"},
+  "back": {"usual": 0, "low": -30, "high": 70, "perSecond": 0.4, "carries": 250, "effort": 0.8, "speed": 80, "says": "the back is bent far", "strains": "the back carries much"},
+  "hip": {"usual": 5, "low": -18, "high": 80, "perSecond": 0.6, "carries": 390, "effort": 0.8, "speed": 120, "says": "the hips are bent far", "strains": "the hips carry much"},
+  "knee": {"usual": 10, "low": 0, "high": 145, "perSecond": 0.4, "carries": 530, "effort": 1.2, "speed": 150, "says": "the knees are bent far", "strains": "the knees carry much"},
+  "ankle": {"usual": 3, "low": -50, "high": 25, "perSecond": 0.4, "carries": 256, "effort": 0.6, "speed": 120, "says": "the ankles are bent far", "strains": "the ankles carry much"},
+  "heel": {"usual": 0, "low": -2, "high": 55, "perSecond": 0.4, "speed": 120, "says": "the heels are high"},
+  "balance": {"usual": 0.045, "low": -0.05, "high": 0.132, "perSecond": 1.2, "unit": "m before the ankles", "says": "the weight is at the edge of the feet"}
+ },
+ "gaze": {
+  "eyes": {"high": 28, "perSecond": 0.1},
+  "neck": {"high": 75, "perSecond": 0.4},
+  "back": {"high": 48, "perSecond": 0.8},
+  "pelvis": {"high": 40, "perSecond": 0.8, "start": 0.1}
+ },
+ "ways": {
+  "stand": {"start": 0, "range": [-8, 48], "knee": 9, "shares": {"pelvis": [3, 0], "back": [0, 1], "collarAhead": [2, 0.36], "collarUp": [6, 0.26]}},
+  "tiptoe": {"start": 0.3, "range": [6, 40], "knee": 10, "shares": {"pelvis": [0, 0.11], "back": [-10, 0], "heel": [0, 1], "collarAhead": [-3, 0.58], "collarUp": [-3, 1.05]}},
+  "bend": {"start": 0.15, "range": [36, 132], "knee": 30, "shares": {"pelvis": [-5, 0.54], "back": [5, 0.46], "collarAhead": [8, 0.05], "collarUp": [-22, 0.32]}},
+  "squat": {"start": 0.6, "range": [30, 100], "knee": 120, "shares": {"pelvis": [-8, 0.5], "back": [8, 0.5], "heel": [12, 0], "collarAhead": [5, 0.11], "collarUp": [-25, 0.41]}},
+  "kneel": {"start": 2.4, "perSecond": 0.04, "seconds": 0.8, "range": [5, 80], "shares": {"thigh": [28, -0.44], "pelvis": [11, 0.73], "back": [-11, 0.27], "collarAhead": [-1, 0.15], "collarUp": [4, -0.11]}}
+ },
+ "values": {
+  "step": {"value": 1, "means": "One step. Everything else is measured by it."},
+  "turn": {"value": 0.65, "means": "Turning the feet by up to 90 degrees, half as much again beyond."},
+  "change": {"value": 0.06, "means": "Any change of the way or the footing. It makes a body keep to its way: with a shelf that goes down and up again the two changes lie 5 cm apart, as measured on people (PMID 11750677)."},
+  "rise": {"value": 1.2, "means": "Every metre that the pelvis has to come up again. A load makes it dearer, on one knee it is double."},
+  "beyond": {"value": 180, "means": "Past the end of a joint, times the square of the share beyond. Time does not matter there."},
+  "moment": {"value": 0.3, "means": "What a posture costs grows with this plus the seconds to the power of `lasting`. That effort goes like this is known, the two numbers are judged."},
+  "lasting": {"value": 0.8, "means": "See moment."},
+  "seconds": {"value": 1, "means": "How long a hand stays where nothing says it."}
+ },
+ "sources": {
+  "carries": "178 people, the men under 30. The back was judged. Hip, knee and ankle are both legs together.",
+  "limits": "Ranges of motion in guide/joints.json, all of them inside the limits of motion_rules.json. The findings go by those, never by this table.",
+  "shares": "Fixed shares inside one way: 10 people, 700 reaches, PMID 11014754. The numbers were fitted to the full sharing in docs/research-2.5."
+ }
+}

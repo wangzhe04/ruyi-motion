@@ -8,6 +8,7 @@ import numpy as np
 import motion_fit
 import motion_keys
 import motion_kit
+import motion_rules
 import motion_throw
 from motion_fit import LIMBS
 from motion_fit_repair import TASTES, TRIES, Look, Request, one_per_hand, pain, regrip, repair, scenes
@@ -79,16 +80,77 @@ def retimed(request, old, new):
         ends = windows(thing.get("held", ()))
         if ends is None:
             return request, {}
+        for hold in thing.get("held", ()):
+            if "palmPose" in hold:
+                pose = hold["palmPose"]
+                pose["readyFrame"] = new_frame(pose["readyFrame"])
+                for key in pose["heading"]:
+                    key["frame"] = new_frame(key["frame"])
         for row in thing.get("flights", ()):
             # It flies from the frame on in which the hand lets go, up to the one in which it is caught or lands.
             row["startFrame"] = ends.get(row["startFrame"], new_frame(row["startFrame"]))
             if "endFrame" in row:
                 row["endFrame"] = new_frame(row["endFrame"])
+    if motion_rules.rule() >= 20 and not _checks(result, request, new_frame, length):
+        return request, {}
     try:
         motion_throw.validate(result, length)
+        if motion_keys._palm_pose(result):
+            import motion_palm_pose
+            # A collapsed heading interval or too little approach time keeps the old timing.
+            motion_palm_pose.validate(motion_kit.expand(result), length)
+        if motion_rules.rule() >= 20 and motion_keys._grip_offsets(result):
+            # The fixed approach and release ramps must still fit between neighbouring locks.
+            import motion_grasp_offset
+            motion_grasp_offset.validate(motion_kit.expand(result))
     except ValueError:
         return request, {}
     return result, dict(before=request.get("frames", frames[-1]+1), after=length)
+
+
+def _checks(result, request, new_frame, length):
+    """Keep isolated last samples and shared handoff boundaries, including checks that last one frame."""
+    samples = {}
+    ends = {}
+    for source, moved in zip(request.get("contacts", ()), result.get("contacts", ())):
+        ends["joint", source["joint"], source["endFrame"]] = moved["endFrame"]
+    for source, moved in zip(request.get("objects", ()), result.get("objects", ())):
+        for first, second in zip(source.get("held", ()), moved.get("held", ())):
+            ends["object", source["name"], first["endFrame"]] = second["endFrame"]
+            ends["joint", first["joint"], first["endFrame"]] = second["endFrame"]
+
+    def sample(f):
+        at = new_frame(f)
+        return 0 <= at < length and samples.setdefault(at, f) == f
+
+    task = result.get("taskChecks", {})
+    for field in ("places", "facing"):
+        for row in task.get(field, ()):
+            if not sample(row["frame"]):
+                return False
+            row["frame"] = new_frame(row["frame"])
+    for field in ("surfaceChecks", "holds", "touches", "supports", "steps", "bodyTouches", "passages", "seats", "relative"):
+        rows = result.get(field, ()) if field == "surfaceChecks" else task.get(field, ())
+        def subject(row):
+            if field == "passages":
+                return tuple(sorted(row["jambs"]))
+            if field == "relative":
+                return row.get("joint"), row.get("object"), row["space"], row["direction"]
+            return (row["joint"], row["part"]) if field == "bodyTouches" else row.get("object", row.get("part", row.get("solid")))
+        starts = {(subject(row), row["startFrame"]) for row in rows}
+        for row in rows:
+            a, b = row["startFrame"], row["endFrame"]
+            if not sample(a) or not sample(b-1):
+                return False
+            stop = new_frame(b) if (subject(row), b) in starts else new_frame(b-1)+1
+            joint = row["joint"] if field == "bodyTouches" else row.get("part", row.get("joint"))
+            stop = ends.get(("object", row.get("object"), b), ends.get(("joint", joint, b), stop))
+            if b == a+1:
+                stop = new_frame(a)+1
+            if not new_frame(b-1) < stop <= length:
+                return False
+            row["startFrame"], row["endFrame"] = new_frame(a), stop
+    return True
 
 
 def _way(look, a, b):
@@ -101,10 +163,21 @@ def _way(look, a, b):
 LIFTS = 4                                      # rounds to lift hands out of what they sink into, after the others
 
 
+def whole(request):
+    """A pose that leaves its body to the engine has it written out for the old kit. The body then goes along with every other place."""
+    if not any("way" in pose for pose in request["poses"]):
+        return request
+    import motion_ways
+    _, rows = motion_keys.chosen(motion_kit.expand(request))
+    request = motion_ways.applied(request, [dict(row, write=row["wrote"]) for row in rows or () if "wrote" in row])
+    return dict(request, poses=[{key: value for key, value in pose.items() if key != "way"} for pose in request["poses"]])
+
+
 class Fitted:
     """The best version of the performance for one kit."""
 
     def __init__(self, request, spec, own, options, progress):
+        request = whole(request)
         source = (request.get("kits") or [own])[0]
         self.spec, self.progress, self.notes = motion_fit.settled(spec, source), progress, {}
         self.rounds, self.scores, self.tries = options.get("rounds", motion_fit.ROUNDS), [], 0

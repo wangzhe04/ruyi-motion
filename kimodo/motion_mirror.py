@@ -6,6 +6,8 @@ own body (swivelDegrees), towards the thumb (wristSideDegrees) or up and down ke
 """
 import copy
 
+import motion_rules
+
 SWAP = {"left": "right", "right": "left"}
 LIMBS = dict(leftHand="rightHand", rightHand="leftHand", leftFoot="rightFoot", rightFoot="leftFoot")
 TURNS = "yawDegrees", "rollDegrees", "sideDegrees", "twistDegrees"
@@ -97,6 +99,8 @@ def thing(row):
             key["position"] = flip(key["position"])
     for hold in row.get("held", ()):
         hold["joint"] = "+".join(".".join([*text.split(".")[:-1], twin(text.split(".")[-1])]) for text in hold["joint"].split("+"))
+        if motion_rules.rule() >= 20 and "gripOffsetMetres" in hold:
+            hold["gripOffsetMetres"] = flip(hold["gripOffsetMetres"])
     for flight in row.get("flights", ()):
         for key in ("to", "velocity"):
             if key in flight:
@@ -155,6 +159,9 @@ def request(args, own=(), kits=None):
     """A whole request of motion_keyframe seen in a mirror. own are the names of things that belong to a kit, which says itself where
     they are and how they open. kits are the ones of the result: the caller knows which of them stays and which one turns round."""
     result = dict(args, poses=[pose(row, kit=True) for row in args["poses"]])
+    if motion_rules.rule() >= 54 and "lapFit" in args.get("layers", {}):
+        side = args["layers"]["lapFit"]
+        result["layers"] = dict(args["layers"], lapFit=SWAP.get(side, side))
     for key, name in (("contacts", "joint"), ("offsets", "part")):
         if key in args:
             result[key] = [dict(row, **{name: twin(row[name])}) for row in args[key]]
@@ -164,6 +171,25 @@ def request(args, own=(), kits=None):
         result["obstacles"] = [solid(row) for row in args["obstacles"]]
     if "chains" in args:
         result["chains"] = [chain(row) for row in args["chains"]]
+    if motion_rules.rule() >= 20:
+        # Names belong to the mirrored solids and props themselves, even if they contain "left" or "right".
+        if "surfaceChecks" in args:
+            result["surfaceChecks"] = [dict(row, part=twin(row["part"])) if "part" in row else dict(row)
+                                       for row in args["surfaceChecks"]]
+        if "taskChecks" in args:
+            checks = result["taskChecks"] = copy.deepcopy(args["taskChecks"])
+            for field in ("holds", "touches", "places", "relative"):
+                for row in checks.get(field, ()):
+                    if "joint" in row:
+                        row["joint"] = twin(row["joint"])
+            for row in checks.get("relative", ()):
+                row["direction"] = twin(row["direction"])
+            for row in checks.get("bodyTouches", ()):
+                row["joint"], row["part"] = twin(row["joint"]), twin(row["part"])
+            for row in checks.get("places", ()):
+                row["position"] = flip(row["position"])
+            for row in checks.get("facing", ()):
+                row["yawDegrees"] = -row["yawDegrees"]+0.
     if kits is not None:
         result["kits"] = kits
     return result

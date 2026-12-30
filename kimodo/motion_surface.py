@@ -1,8 +1,12 @@
 """Where the skin of the reference body is, and how far a hand or a forearm stands off the trunk. Metres, CPU."""
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+
+import motion_cpu_placement
+import motion_rules
 
 TRUNK = ("Hips", "Spine1", "Spine2", "Chest", "LeftShoulder", "RightShoulder")
 BESIDE = ("LeftArm", "RightArm", "LeftLeg", "RightLeg", "Neck1")
@@ -11,6 +15,7 @@ SPREAD, NEAR = .015, 8                        # metres and number of the skin po
 HAND, FOREARM = (.004, .010), (.006, .014)
 TOUCH, RESTS, LIFTED = (.025, .05), 6, 4      # metres; frames that a rest lasts at least; frames between two rests that are one
 REACH, HANGS = .34, .97                       # metres of the wrist from the spine; share of its length from which an arm is straight
+_PRESSURE = ContextVar("motion_surface_pressure", default=None)
 
 
 class Patch:
@@ -25,12 +30,67 @@ class Patch:
         self.points = np.einsum("mkij,mkj->mki", turned, points[ids][:, None]-at)
         self.normals = np.einsum("mkij,mj->mki", turned, normals[ids])
         self.count = len(ids)
+        self._maps = {}
+
+    def _map(self, normal):
+        """Rows map joint transforms to skin points. Bind coordinates already include the inverse bind pose."""
+        try:
+            from scipy.sparse import csr_matrix
+        except ImportError:
+            return None
+        if not np.isfinite(self.share).all():
+            return None
+        row, slot = np.nonzero(self.share)
+        joints, column = np.unique(self.joints[row, slot], return_inverse=True)
+        # A point gets a translation as well as a rotation. A normal gets only the rotation.
+        local = self.normals[row, slot] if normal else np.column_stack((self.points[row, slot], np.ones(len(row))))
+        width = local.shape[1]
+        values = local*self.share[row, slot, None]
+        columns = column[:, None]*width+np.arange(width)
+        matrix = csr_matrix((values.ravel(), (np.repeat(row, width), columns.ravel())), shape=(self.count, len(joints)*width))
+        return joints, matrix
+
+    def _project(self, turned, xyz=None):
+        """One sparse product over all frames. Pack the transforms of just the contributing joints."""
+        normal = xyz is None
+        if self.count*len(turned) < 2048 or motion_rules.rule() < 12:
+            return None
+        if not isinstance(turned, np.ndarray) or turned.ndim != 4 or turned.shape[-2] not in (1, 2, 3) or turned.shape[-1] != 3:
+            return None
+        if not normal and (not isinstance(xyz, np.ndarray) or xyz.shape != turned.shape[:-1]):
+            return None
+        if normal not in self._maps:
+            self._maps[normal] = self._map(normal)
+        if self._maps[normal] is None:
+            return None
+        joints, matrix = self._maps[normal]
+        n, axes = turned.shape[0], turned.shape[2]
+        # Skipping a zero weight should never hide a nonfinite transform.
+        if not np.isfinite(turned).all() or (not normal and not np.isfinite(xyz).all()):
+            return None
+        packed = np.empty((n, axes, len(joints), 3 if normal else 4))
+        packed[..., :3] = turned[:, joints].swapaxes(1, 2)
+        if not normal:
+            packed[..., 3] = xyz[:, joints].swapaxes(1, 2)
+        out = matrix.dot(packed.reshape(n*axes, -1).T).reshape(self.count, n, axes)
+        if normal:
+            length = np.sqrt(np.einsum("mni,mni->mn", out, out))
+            if np.any(length < 1e-12):
+                return None
+            out /= length[..., None]
+        return out.swapaxes(0, 1)
 
     def points_at(self, turned, xyz):
+        posed = self._project(turned, xyz)
+        if posed is not None:
+            return posed
         return sum(self.share[:, k, None]*(np.einsum("nmij,mj->nmi", turned[:, self.joints[:, k]], self.points[:, k])
                                            + xyz[:, self.joints[:, k]]) for k in range(self.share.shape[1]))
 
     def normals_at(self, turned):
+        posed = self._project(turned)
+        if posed is not None:
+            return posed
         way = sum(self.share[:, k, None]*np.einsum("nmij,mj->nmi", turned[:, self.joints[:, k]], self.normals[:, k])
                   for k in range(self.share.shape[1]))
         return way/np.linalg.norm(way, axis=-1, keepdims=True)
@@ -88,27 +148,39 @@ class Trunk:
 
     def gaps(self, points, frames):
         """Distance of every point from the skin, below zero inside, the way out there, and whether this skin is the trunk's."""
+        motion_cpu_placement.recheck()
         self.learn(frames)
         gap, out, owned = np.empty(points.shape[:2]), np.empty(points.shape), np.empty(points.shape[:2])
         for k, t in enumerate(frames):
             body, ways, tree = self.known[int(t)]
             away, ids = tree.query(points[k], k=NEAR)
-            share = np.exp((away[:, :1]**2-away**2)/(2*SPREAD**2))
-            share /= share.sum(axis=1, keepdims=True)
-            way = ways[ids]
-            flat = np.sum(share*np.einsum("mki,mki->mk", points[k][:, None]-body[ids], way), axis=1)
-            # A point in an arm, a thigh or the neck is not in the trunk.
-            mine = np.clip((np.sum(share*self.mine[ids], axis=1)-.3)/.4, 0., 1.)
-            gap[k] = np.where(flat < 0, flat*mine*mine*(3.-2.*mine), np.maximum(flat, away[:, 0]-SPREAD))
+            gap[k], share, way, mine = _signed(points[k], body, ways, self.mine, away, ids)
             out[k], owned[k] = np.sum(share[..., None]*way, axis=1), mine
         return gap, out/np.maximum(np.linalg.norm(out, axis=-1, keepdims=True), 1e-9), owned
 
 
-def closest(gap, out, soft=.003):
-    """The least distance of each frame and the way out of its point. Points about as close share the way."""
+def _signed(points, body, ways, owner, away, ids):
+    """Keep the same CPU arithmetic no matter which device selected the neighbours."""
+    share = np.exp((away[:, :1]**2-away**2)/(2*SPREAD**2))
+    share /= share.sum(axis=1, keepdims=True)
+    way = ways[ids]
+    flat = np.sum(share*np.einsum("mki,mki->mk", points[:, None]-body[ids], way), axis=1)
+    # A point in an arm, a thigh or the neck is not in the trunk.
+    mine = np.clip((np.sum(share*owner[ids], axis=1)-.3)/.4, 0., 1.)
+    gap = np.where(flat < 0, flat*mine*mine*(3.-2.*mine), np.maximum(flat, away[:, 0]-SPREAD))
+    return gap, share, way, mine
+
+
+def _weights(gap, soft=.003):
     least = gap.min(axis=1)
     share = np.exp((least[:, None]-gap)/soft)
     share /= share.sum(axis=1, keepdims=True)
+    return least, share
+
+
+def closest(gap, out, soft=.003):
+    """The least distance of each frame and the way out of its point. Points about as close share the way."""
+    least, share = _weights(gap, soft)
     way = np.sum(share[..., None]*out, axis=1)
     return least, way/np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9), share
 
@@ -205,6 +277,11 @@ def resting(turned, xyz, taken=(), loop=False):
 def depths(turned, xyz):
     """How deep every hand and forearm is inside the trunk in each frame, and where."""
     busy, result = np.flatnonzero(near_trunk(xyz)), {}
+    remote = _PRESSURE.get()
+    if remote is not None:
+        report = remote(turned, xyz, busy)
+        if report is not None:
+            return report
     trunk = Trunk(turned[busy], xyz[busy]) if len(busy) else None
     for side in ("left", "right"):
         rows = arm_gaps(trunk, turned[busy], xyz[busy], side) if trunk else [(np.zeros(0), None, np.zeros((0, 3)))]*2

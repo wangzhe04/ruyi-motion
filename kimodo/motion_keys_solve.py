@@ -14,8 +14,11 @@ from compose import FPS, load_clip, promote, skeleton
 from engine import arrays
 from motion_edit import _swing, _unit, edited_indices, pronate, roll, wound
 import motion_alive
+import motion_cpu_placement
 import motion_flight
+import motion_geometry_cache
 import motion_hits
+from motion_library import real
 import motion_on_clip
 import motion_readback
 import motion_rules
@@ -350,11 +353,11 @@ def settle(frames, steps, n, ratio=.05, cap=1.5, stop=None):
 
 # ---------------------------------------------------------------- inputs
 
-def read_base(args, native=None):
+def read_base(args, native=None, *, selection=None):
     if "base" not in args:
         return None, None
     spec = {k: v for k, v in args["base"].items() if k != "blendFrames"}
-    r, p, meta = load_clip(spec, native=native)
+    r, p, meta = load_clip(spec, native=native, selection=selection)
     if r.shape[1] == 34:
         raise ValueError("base is a G1 robot. Key poses need a human skeleton.")
     return (promote(r), p), meta
@@ -769,6 +772,7 @@ class Limb:
         return apply(_swing(self.field, axis), self.lead)
 
     def solve(self, target, swivel, share):
+        motion_cpu_placement.recheck()
         delta = target-self.origin
         distance = np.linalg.norm(delta, axis=1)
         axis = _unit(delta, self.axis)
@@ -872,6 +876,22 @@ def smooth(values, mode="edge", **ends):
     return np.convolve(np.pad(values, 5, mode=mode, **ends), np.r_[1.:7., 5.:0.:-1.]/36., mode="valid")
 
 
+def _refine_arm_give(give, near, blocked):
+    """Keep a proven clear upper bound. A single obstacle graze can cost a whole 5-degree step."""
+    edge = near & (give == 5.)
+    edge[1:-1] &= (give[:-2] == 0.) | (give[2:] == 0.)
+    edge[0] = edge[-1] = False
+    if not edge.any():
+        return give
+    low, high = np.where(edge, 0., give), give.copy()
+    for _ in range(5):
+        mid = .5*(low+high)
+        hit = blocked(mid)
+        high[edge & ~hit] = mid[edge & ~hit]
+        low[edge & hit] = mid[edge & hit]
+    return high
+
+
 def unhurried(values, most):
     """The least track that is nowhere below values and changes by no more than `most` from one frame to the next. What is slow stays as it is."""
     held = values.copy()
@@ -961,6 +981,7 @@ class Solver:
             # How things lie in the fist is noted in them. The request of the caller stays as it is.
             args = dict(args, objects=[dict(row, held=[dict(hold) for hold in row["held"]]) if "held" in row else row for row in args["objects"]])
         self.args, self.n, self.sourced, self.based = args, n, sourced, base is not None
+        self.soft_arms = None
         # An unmarked saved request uses additive rotations and its original limb paths.
         self.degrees = args.get("base", {}).get("degrees") if self.based else None
         self.stepped_in_clip = {}                 # What each foot does in the clip, its steps there, and how high the higher end of its sole is.
@@ -2468,10 +2489,14 @@ class Solver:
         legs = i in self.sourced and self.covers(i, SIDES[side]["leg"][0])
         if i in self.presets or not (i or self.based or legs):
             # Without a base, a first pose that says nothing about the legs stands.
-            x, z, yaw = self.presets.get(i, preset("stand"))["feet"][0 if side == "left" else 1]
-            point = self.p[frame]+self.heading[frame] @ [x, 0., z]
-            point[1] = self.ground
-            turned = body(self.yaw[frame]+yaw)
+            pin = row.get("presetFeet", {}).get(side) if self.gaits and motion_rules.rule() >= 35 else None
+            if pin:
+                point, turned = np.array(pin["position"]), body(pin["yawDegrees"])
+            else:
+                x, z, yaw = self.presets.get(i, preset("stand"))["feet"][0 if side == "left" else 1]
+                point = self.p[frame]+self.heading[frame] @ [x, 0., z]
+                point[1] = self.ground
+                turned = body(self.yaw[frame]+yaw)
             return State(np.tile(point, (self.n, 1)), np.tile(turned, (self.n, 1, 1)), np.zeros(self.n))
         if legs:
             local, origin, _ = self.sourced[i]
@@ -2613,6 +2638,14 @@ class Solver:
                         put(back, goal)
         return np.array(frames), states, modes
 
+    def raised_path(self, a, b, height):
+        """Pelvis-relative keys can already describe the arc of a raised foot."""
+        if (motion_rules.rule() < 36 or self.based or self.gaits or self.flights or self.args.get("obstacles")
+                or not a.placed or not b.placed or a.fixed or b.fixed):
+            return False
+        return ("pelvis" in (a.space, b.space) and a.space in ("pelvis", "world") and b.space in ("pelvis", "world")
+                and np.min(height) >= self.ground+.05)
+
     def foot_track(self, side, keys, free):
         frames, states, modes = (keys.rows(self.args, self.n, free if self.based else None) if keys else
                                  (np.array([0, self.n-1]), [free, free], ["smooth", "smooth"]))
@@ -2678,9 +2711,15 @@ class Solver:
                 x = w[span] if modes[k] == "smooth" else (span-f)/(g-f)
                 x[-1] = 1. if g == frames[-1] or x[-1] == 0. else x[-1]
                 lift = .3*abs(move[1])+(.02+.12*flat if rests[k] and rests[k+1] else 0.)
-                point[span, 1] += min(.16, lift)*min(1., flat/.12)*np.sin(np.pi*np.clip(x, 0., 1.))**1.5
+                # The clearance hump can reverse a bent knee between two
+                # already elevated keys. Keep heel pitch and key timing.
+                if not self.raised_path(states[k], states[k+1], point[f:g+1, 1]):
+                    point[span, 1] += min(.16, lift)*min(1., flat/.12)*np.sin(np.pi*np.clip(x, 0., 1.))**1.5
                 swing = np.sin(2*np.pi*x)*min(1., flat/.5)
                 pitch[span] += np.where(swing > 0, 24.*rests[k], 10.*rests[k+1])*swing
+                if motion_rules.rule() >= 19 and modes[k] == "smooth" and self.args.get("obstacles"):
+                    import motion_treads
+                    motion_treads.guide(self, side, f, g, point, turned, states[k], states[k+1], swivel, pitch)
         else:
             swivel = swivels[0]
         for k in range(len(frames)-1) if self.flights else ():
@@ -2874,7 +2913,13 @@ class Solver:
             way = faces if flat else turned @ (np.array(row["thumb"], float)/np.linalg.norm(row["thumb"]))
             point = self.place(name, row["position"])[f]
             # A hand frame with its z along the way, then every turn about it and a handle that lies askew in the palm.
-            first = _swing(mine[None], way[None])[0]
+            if motion_rules.rule() >= 23:
+                # Sample the roll grid in the take's initial heading. A world-fixed grid
+                # changes the available grasps after a rigid yaw of the same scene.
+                basis = self.heading[0]
+                first = basis @ _swing(mine[None], (basis.T @ way)[None])[0]
+            else:
+                first = _swing(mine[None], way[None])[0]
             # What lies in this fist may lean towards the fingers. The bare thumb side has to point there itself.
             loose, limits = not flat and self.grasped(side, f, name), lean_of(next((hold for _, hold in gripped(self.args, side, f)), None))
             lean = np.radians(np.linspace(*limits, len(tilts)))[np.searchsorted(tilts, tilt)]*s if loose else tilt
@@ -3072,7 +3117,10 @@ class Solver:
                     way[over] = goal
             return top, mid
 
-        def blocked(top, mid):
+        near = np.zeros(self.n, dtype=bool)
+        obstacle = None
+        def blocked(top, mid, record=False):
+            nonlocal obstacle
             joint = limb.origin+apply(top, self.rest[lower])
             wrist = joint+apply(top @ mid, self.rest[hand])
             ends = joint[:, None]+apply((top @ mid)[:, None], tips)
@@ -3084,17 +3132,25 @@ class Solver:
             if boxes:
                 x = np.linspace(0., 1., 9)[:, None]
                 places = np.concatenate([ends, *(a[:, None]+(b-a)[:, None]*x for a, b in ((limb.origin, joint), (joint, wrist), (wrist, tip)))], axis=1)
-                inside |= self.room_beside(places, boxes, .05).min(axis=(0, 2)) < .05
+                gap = self.room_beside(places, boxes, .05).min(axis=(0, 2))
+                if record:
+                    near[:] = ~inside & (gap >= .045) & (gap < .05)
+                    if self.soft_arms is not None:
+                        obstacle = ~inside & (gap < .05)
+                inside |= gap < .05
             return inside
 
         # The elbow gives first. Bring it out and forward a little, starting before the wrist would hit.
         give = np.zeros(self.n)
-        for _ in range(20):
-            low = blocked(*pose(give)) & (hanging > 0.)
+        refine = bool(boxes) and motion_rules.rule() >= 39
+        for step in range(20):
+            low = blocked(*pose(give), record=refine and step == 0) & (hanging > 0.)
             if not low.any():
                 break
             give[low] += 5.
         if give.any():
+            if refine and near.any():
+                give = _refine_arm_give(give, near, lambda v: blocked(*pose(v)))
             smooth = motion_alive.soft(unhurried(give, 5.), 6, self.life.loop)
             # Restore the clearance lost to smoothing gradually, so the hand
             # does not jerk on the first or last frame beside the knee.
@@ -3104,6 +3160,9 @@ class Solver:
         target = np.stack((inv(limb.parent) @ top, mid), axis=1)
         change = vector(inv(start) @ target)*hanging[:, None, None]
         self.r[:, [upper, lower]] = start @ matrix(change)
+        if obstacle is not None and (obstacle & (hanging == 1.) & (give > 0.) & (give < 60.)).any():
+            import motion_arm_clearance
+            motion_arm_clearance.prepare(self, side, boxes, obstacle, give, hanging, free, top, mid, pose)
         if not np.array_equal(free, hanging):
             self.arm_drops[side] = start, change
 
@@ -3198,6 +3257,8 @@ class Solver:
             if "hands" in self.impulse:
                 track = (self.fling(side, keys, free, track[0]), *track[1:])
             active = track[3] > 1e-6
+            if self.soft_arms and side in self.soft_arms:
+                self.soft_arms[side].active[active] = False
             asked = self.asked(side, active, keys)
             if self.seen:
                 there = points(self.seen, self.sk, side+"-hand")
@@ -3397,6 +3458,8 @@ class Solver:
         if self.life.on and lives:
             point, trail = self.life.hand(side, point, self.chest, *self.body_hand(side, frames, states, i, w), palm)
             wrist = wrist+trail[:, None]*[1., 0.]
+        if side in self.args.get("_panelReach", {}) and motion_rules.rule() >= 24:
+            point = point+self.args["_panelReach"][side]
         return point, swivel, palm, grip[i]+(grip[after]-grip[i])*w, pull[i]+(pull[after]-pull[i])*w, wrist
 
     def lingering(self, palms):
@@ -3726,11 +3789,12 @@ def shifted(args, base, n):
     return r, p, [], [], []
 
 
-def solve(args, base, n, sourced):
+def solve(args, base, n, sourced, *, soft_arms=None):
     """Rotations and pelvis, the contacts in them, and the frames in which an arm swings over directly."""
     if relative(args):
         return shifted(args, base, n)
     which, solver = request_of(args, base, n, sourced, None), Solver(args, base, n, sourced)
+    solver.soft_arms = soft_arms
     r, p = solver.run()
     if not solver.flights:
         remember(which, solver)
@@ -3746,6 +3810,7 @@ def solve(args, base, n, sourced):
     return r, p, solver.contacts(), solver.detours, leans
 
 
+@motion_geometry_cache.remember("trace")
 def trace(args, base, n, sourced, tracks, detours=()):
     """What the request wished for and how far the delivered file stays from it. Quick, because nothing is solved,
     unless the report claims that an arm took a detour."""
@@ -3979,7 +4044,7 @@ def contact_labels(args, values, sk, contacts):
 
 def kept_labels(labels, xyz, clip, *, feet=None):
     """Keep base support in unchanged frames. For by edits check each foot contact independently."""
-    if clip["sourceFps"] != FPS or not clip["source"].endswith(".npz"):
+    if clip["sourceFps"] != FPS or not (clip["source"].endswith(".npz") or real(clip["source"])):
         return labels
     data = arrays(source(clip["source"], {".npz"}))
     old, joints = data.get("foot_contacts"), data.get("posed_joints")
@@ -4011,6 +4076,35 @@ def pace(args, root):
         step = np.minimum(step, np.linalg.norm(root[1:]-carried, axis=1))
     step = np.r_[step, step[-1:]]*FPS
     return np.convolve(np.pad(step, 1, mode="edge"), np.full(3, 1/3), mode="valid")
+
+
+def _foot_support(args, tracks, sk, trace, side):
+    """A held ankle can be still in the air. Check heel, ball and tip, plus deliberate pins on a step or prop."""
+    foot, toe = SIDES[side]["leg"][2], SIDES[side]["toe"]
+    xyz, turns = tracks["posed_joints"], tracks["global_rot_mats"]
+    sole = xyz[:, foot, None]+apply(turns[:, foot, None], SOLE)
+    tip = xyz[:, toe]+apply(turns[:, toe], TOE)
+    samples = np.concatenate((sole, tip[:, None]), axis=1)
+    supported = samples[:, :, 1].min(axis=1) <= args.get("groundMetres", 0.)+FLOOR
+    joint = side+"-foot"
+    for row in trace["contacts"]:
+        if row["joint"] == joint:
+            supported[row["startFrame"]:row["endFrame"]] = True
+    for pose in args["poses"]:
+        if joint in supports(pose):
+            supported[pose["frame"]] = True
+    if args.get("obstacles") and not supported.all():
+        from motion_solids import Placed
+        # Tracks and object keys are in reference metres here. Collision shapes remain in scene metres.
+        size = args.get("characterScale", 1.)
+        moving = tracks_of(args, len(xyz), carried_by(tracks, sk))
+        homes = {obj["name"]: home_of(obj) for obj in args.get("objects", ())}
+        placed = Placed(args["obstacles"], moving, homes)
+        for solid in placed:
+            if not solid.ghost:
+                gap = solid.distance(placed.local(solid, samples)*size)
+                supported |= gap.min(axis=1) <= FLOOR*size
+    return supported
 
 
 def suspicious(args, tracks, sk, trace):
@@ -4059,6 +4153,8 @@ def suspicious(args, tracks, sk, trace):
         apart = np.degrees(np.arctan2(ahead[:, 0]*toes[:, 2]-ahead[:, 2]*toes[:, 0],
                                       ahead[:, 0]*toes[:, 0]+ahead[:, 2]*toes[:, 2]))
         apart = np.where(planted, np.abs(apart), 0.)
+        if motion_rules.rule() >= 26 and apart.max() > TWIST:
+            apart = np.where(_foot_support(args, tracks, sk, trace, side), apart, 0.)
         if apart.max() > TWIST:
             peak = int(apart.argmax())
             yield -.7, peak, (f"The {side} foot stays planted while the pelvis faces {apart[peak]:.0f} degrees away "
@@ -4089,7 +4185,10 @@ def grips(args, tracks, sk):
             r, p = carrier(hold["joint"])
             rows.append(dict(object=row["name"], joint=hold["joint"], startFrame=f, endFrame=min(hold["endFrame"], n),
                              handleToPalmMetres=round(float(np.linalg.norm(p[f]-at[f]))*size, 3)))
-            spot = turned[f].T @ (p[f]-at[f])*size+home_of(row)
+            # fit() scaled the object's origin and keys down to reference metres.
+            # The collision parts still use the scene coordinates of its home.
+            home = home_of(row)*(size if motion_rules.rule() >= 47 else 1.)
+            spot = turned[f].T @ (p[f]-at[f])*size+home
             if "points" in row:
                 # A long handle may be taken anywhere along it.
                 long, gap = np.array(row["points"], float), turned[f].T @ (p[f]-at[f])*size
@@ -4098,7 +4197,8 @@ def grips(args, tracks, sk):
                 if along*np.linalg.norm(long) > .05:
                     rows[-1]["alongHandleMetres"] = round(along*float(np.linalg.norm(long)), 2)
             if any(Solid(box).distance(spot[None])[0] < .06 for box in args.get("obstacles", ()) if box.get("object") == row["name"]):
-                rows[-1]["onItsSide"] = True
+                # Two agents took the old name for a cup that lies on its side.
+                rows[-1]["onItsSide" if motion_rules.rule() < 8 else "palmOnSolid"] = True
             if hold.get("snap") and f:
                 jump = float(np.linalg.norm((at[f]-at[f-1])-(p[f]-p[f-1])))*size
                 if jump > .05:
@@ -4218,7 +4318,9 @@ def report(args, values, sk, trace):
                 warnings.append((-1.-short[peak], f"{names[joint]} is {where} at frame {peak} "
                                  f"(frames {a} to {b-1}). "+(held+", or move the pelvis." if held else f"It holds {thing!r} and stays at its last place "
                                                              "while the body goes on. Give it a position with space chest or pelvis there, so that it comes along."
-                                                             if thing else "Move the pelvis or the target.")))
+                                                             if thing else "Move the pelvis or the target."+(
+                                                                 " Or leave pelvis, spine and feet out and write way auto: then the engine finds the body." if limb == "hand" and motion_rules.rule() >= 8
+                                                                 and not args.get("base") and not args.get("partners") and not any("way" in row for row in args["poses"]) else ""))))
 
     def stretched(joint, frame):
         return any(c["joint"] == joint and c["startFrame"] <= frame < c["endFrame"] and
@@ -4274,7 +4376,7 @@ def report(args, values, sk, trace):
         if "snapMetres" in row:
             warnings.append((-.5, f"snap pulls {thing!r} {row['snapMetres']:.2f} m into the {side} within frame {row['startFrame']}. Start the hold where the "
                              f"clip starts, or leave snap out and put the hand on the thing: {{\"position\": [0,0,0], \"space\": \"{thing}\"}}."))
-        if row["handleToPalmMetres"] > .05 and not row.get("onItsSide"):
+        if row["handleToPalmMetres"] > .05 and not (row.get("onItsSide") or row.get("palmOnSolid")):
             warnings.append((-.5, f"The {side} takes {thing!r} at frame {row['startFrame']} from {row['handleToPalmMetres']:.2f} m away, and it floats "
                              f"beside the palm from then on. Put the hand on it in that pose: {{\"position\": [0,0,0], \"space\": \"{thing}\"}}, or let "
                              "the hold start when the hand is there. A big thing that is held at its side is fine: give it a box in obstacles."))

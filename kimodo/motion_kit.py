@@ -18,6 +18,7 @@ from motion_kits import GRIPS
 
 SIT = .125                                    # metres of the pelvis joint above an unloaded cushion that carries the body
 FLESH, FLAT = .006, .014                      # metres from the centre of the palm to the skin: around a bar, and with the ball of the thumb on a plate
+OPEN_HAND = dict(shape="relaxed", thumb=.1, index=.12, middle=.14, ring=.16, pinky=.18)
 NAME = "^[a-z][a-z0-9-]{0,31}$"
 _WORD = r"[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*(?:\.[xyz])?"
 _TERM = re.compile(rf"\s*([+-]?)\s*(?:(\d+(?:\.\d*)?|\.\d+)(?:\s*\*\s*({_WORD}))?|({_WORD}))\s*")
@@ -218,6 +219,8 @@ def guide_hint(preset):
 
 def guide(name):
     """The same anchors and defaults as a request with just this preset, before moving any parts."""
+    if name == "truck":
+        return dict(guide("pickup"), note='For a light truck use preset "pickup". Measure a larger cab separately.')
     presets = motion_kits.PRESETS
     preset = name if name in presets else next((p for p, row in presets.items() if row["kind"] == name and not row["measures"]), None)
     if preset is None:
@@ -230,6 +233,8 @@ def guide(name):
         use = {"look": "look", "tread": "step", "pedal": "step pedal", "flat": "palm"}.get(grip, "grip "+grip)
         if key == "seat":
             use = "seat pelvis"
+        elif key in ("seat-approach", "seat-stand", "seat-lower"):
+            use = "pelvis"
         elif key == "ground":
             use = "step"
         places[key] = [row["position"], use]
@@ -254,9 +259,23 @@ def guide(name):
         side += " Hinge on this side. 铰链在所选侧。"
     if kit.kind in ("cabinet", "drawer"):
         axes += " Front faces -z, +z goes in. 正面朝 -z，+z 向里。"
-    return dict(preset=preset, kind=kit.kind, side=side, axes=axes,
-                placesFormat="[position, use, moving part if any] at rest. 静止时的位置、用途、活动部件（如有）。",
-                places=places, measures=kit.measures, units=units)
+    answer = dict(preset=preset, kind=kit.kind, side=side, axes=axes,
+                  placesFormat="[position, use, moving part if any] at rest. 静止时的位置、用途、活动部件（如有）。",
+                  places=places, measures=kit.measures, units=units)
+    if kit.kind == "chair" and "seat-approach" in kit.anchors:
+        import motion_rules
+        import motion_seat_approach
+        answer["axes"] += " Front faces +z, back at -z. 椅面朝 +z，椅背在 -z。"
+        answer["seatApproach"] = motion_seat_approach.guide(preset)
+        if motion_rules.rule() >= 40:
+            answer["seatCheck"] = ("Use taskChecks.seats with solid, startFrame and endFrame to check pelvic skin on the seat. "
+                                   "poses[].support declares intent only. Check feet and hands after a height change.")
+        frame = [row["name"] for row in kit.solids if row.get("kind") == "frame"]
+        if frame:
+            answer["frameSolids"] = frame
+            answer["frameNote"] = ("Included by default. Use without for a suspended seat. Custom kit solids or obstacles "
+                                   "under the seat may replace the frame. Use poses[].support for pelvis@seat.")
+    return answer
 
 
 def _measured(spec):
@@ -320,6 +339,13 @@ class Scene:
     def __init__(self, args):
         size = args.get("characterScale", 1.)
         self.kits = [Kit(spec, size) for spec in args.get("kits", ())]
+        if args.get("obstacles"):
+            import motion_scene_layout
+            for kit in self.kits:
+                if (kit.kind == "chair" and not kit.spec.get("solids")
+                        and any(row.get("kind") == "frame" for row in kit.solids)
+                        and motion_scene_layout.furnished(kit, args["obstacles"])):
+                    kit.solids = [row for row in kit.solids if row.get("kind") != "frame"]
         names = [kit.name for kit in self.kits]
         _require(len(set(names)) == len(names), "kits: give every kit but one its own name, its places are then name-place.")
         self.anchors = {kit.called(name): (kit, row) for kit in self.kits for name, row in kit.anchors.items()}
@@ -416,7 +442,7 @@ def _limb(scene, key, spec, where):
     if key.endswith("Hand"):
         result.update(_grip(kit, row, key))
         if hover and "fingers" not in spec:
-            result["fingers"] = dict(shape="relaxed", thumb=.1, index=.12, middle=.14, ring=.16, pinky=.18)
+            result["fingers"] = OPEN_HAND.copy()
         if "palm" in spec or "wristDegrees" in spec or "wristSideDegrees" in spec:
             result.pop("thumb", None)
             result.pop("palm", None)
@@ -438,7 +464,13 @@ def poses(args, scene):
             _require("position" not in body, f"{where}.pelvis takes anchor or position, not both.")
             kit, row = scene.find(body.pop("anchor"), where+".pelvis")
             at = [a+b for a, b in zip(row["position"], body.pop("offset", (0., 0., 0.)))]
-            pose["pelvis"] = {**dict(position=_short(kit.place(at)), yawDegrees=kit.yaw+kit.sign*row.get("yawDegrees", 0.)),
+            yaw = kit.yaw+kit.sign*row.get("yawDegrees", 0.)
+            if row.get("nearHeading") and rows and "yawDegrees" not in body:
+                # Both headings face the seat. Join the preceding walk without a redundant
+                # revolution and keep the turn to the standing anchor at half a turn.
+                last = next((p["pelvis"]["yawDegrees"] for p in reversed(rows) if "yawDegrees" in p.get("pelvis", {})), 0.)
+                yaw = min((yaw, 2*kit.yaw-yaw), key=lambda value: abs(value-last))
+            pose["pelvis"] = {**dict(position=_short(kit.place(at)), yawDegrees=yaw),
                               **({"pitchDegrees": row["pitchDegrees"]} if "pitchDegrees" in row else {}), **body}
         elif body:
             _beside(body, where+".pelvis")
@@ -592,6 +624,14 @@ def _objects(args, scene):
 
 
 REACH, LEAVE = 4, 4                           # frames in which a hand opens before it closes on something, and after it lets go
+
+
+def approach(pose, side, contacts):
+    """Frames from the open hand added by _reaching to the grip the caller actually wrote. The stored request has only the expanded poses."""
+    if pose.get(side+"Hand", {}).get("fingers") == OPEN_HAND and any(
+            row["joint"] == side+"-hand" and row["startFrame"] == pose["frame"]+REACH for row in contacts):
+        return REACH
+    return 0
 
 
 def _reaching(rows, on, contacts, scene):
