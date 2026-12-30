@@ -277,6 +277,9 @@ def _comparison(ctx, first, trial, result):
         return "A whole-take check gets worse. Keep the current hand or review the approach."
     if before["passed"] and not after["passed"] or after["interaction"]["score"] < before["interaction"]["score"]:
         return "The new grip loses a passing check or lowers the interaction score."
+    if motion_rules.rule() >= 62:
+        import motion_grasp_mesh
+        return motion_grasp_mesh.review(result, new, ctx.hand, ctx.obj, pinch=True)
     return None
 
 

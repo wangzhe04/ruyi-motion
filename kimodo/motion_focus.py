@@ -108,7 +108,7 @@ def suggestions(status, keys):
             continue
         fit = keys[field]
         keep = select(fit, "tested recommended why rounds surfacesPassed mode object hand shelf holdFrame frame startMoved "
-                           "liftDelayed beforeTransfer transfer exportTransfer carry")
+                           "liftDelayed beforeTransfer transfer exportTransfer carry handMesh")
         if "mode" in fit:
             keep.update(select(fit, "before after"))
         if fit.get("mode") == "pinch":
@@ -289,6 +289,10 @@ def focus(status, keys):
             for name in ("before", "after"):
                 if name in fit:
                     row[name] = select(fit[name], "startFrame endFrame withinFrames minimumMetres minimumFrame thumbPairs")
+        if mesh := fit.get("handMesh"):
+            row["handMesh"] = select(mesh, "passed samplesPerFrame track solid sampleFrame depthMetres limitMetres")
+            if mesh.get("exported"):
+                row["handMesh"].update(select(mesh["exported"], "samples boxes otherShapes peakHeldMetres peakOtherMetres"))
         return row
     add("trials", (trial(key) for key in FIT if key in keys))
     if "trials" in groups:

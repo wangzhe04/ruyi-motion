@@ -162,6 +162,11 @@ def _propose(request, sk):
         result["exportTransfer"] = transfer.measure(transfer.exported(trial.stage), plan)
         if not result["exportTransfer"]["passed"]:
             return dict(result, why="The saved box track loses support or clearance after rounding. Leave more margin.")
+        if motion_rules.rule() >= 62:
+            import motion_grasp_mesh
+            hand = "left-hand" if plan["hand"] == "leftHand" else "right-hand"
+            if why := motion_grasp_mesh.review(result, trial.stage, hand, plan["load"]):
+                return dict(result, why=why)
         scope = plan["edits"]
         field = plan["hand"]
         was = {p["frame"]: p.get(field) for p in args["poses"]}
