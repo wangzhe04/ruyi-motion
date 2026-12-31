@@ -64,6 +64,25 @@ class OneBody(unittest.TestCase):
                     poses=[dict(frame=0, way="auto"), dict(frame=34, **palms(half, 0)), dict(frame=50, **palms(half, 0)), dict(frame=100, pelvis=dict(position=[0, .99, -.02]), **palms(half, 0))]))
                 self.assertTrue(rows[0]["done"], rows[0])
                 self.assertGreater(bent(poses[50]), 60)
+                # The reason is the way back, not that nothing else gets there.
+                if half > .23:
+                    self.assertIn("Bending down with a step came first, but from there the feet cannot get back to the pelvis that is written at frame 100. Write the steps back too, "
+                                  "or leave that pelvis out", rows[0]["why"])
+                self.assertNotIn("Nothing else that was tried", rows[0]["why"])
+
+    def test_a_step_that_is_given_up_says_what_to_leave_out(self):
+        far = dict(position=[-.15, .7, .9])
+        args = dict(frames=100, poses=[dict(frame=0, way="auto"), dict(frame=20, rightHand=dict(relax=True)), dict(frame=45, rightHand=far), dict(frame=60, rightHand=far),
+                                       dict(frame=68, rightHand=dict(relax=True), pelvis=dict(position=[0, .99, 0]))])
+        why = "Bending down with a step came first, but from there the feet cannot get back to the pelvis that is written at frame 68. Write the steps back too, or leave that pelvis out, and the step is possible."
+        row, = planned(args)[1]
+        self.assertTrue(row["why"].endswith(why), row["why"])
+        self.assertNotIn("steps", row)
+        with motion_rules.by(63):
+            self.assertNotIn("came first", planned(args)[1][0]["why"])
+        del args["poses"][-1]["pelvis"]
+        self.assertEqual(planned(args)[1][0].get("steps"), 1, "The advice holds.")
+        self.assertIn("at frame 90 in time: that takes 1.2 s. Write that pelvis later", ways.given_up(dict(way="stand", needsSeconds=1.2), 90, (5, 60)))
 
     def test_hips_written_a_little_further_out_before_the_reach_are_no_walk(self):
         args = crate(ahead=.62)

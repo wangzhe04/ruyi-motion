@@ -494,7 +494,7 @@ class Request(unittest.TestCase):
             jobs = Path(folder)
             (jobs/"a").mkdir()
             for more, keys, model, said in (({}, {}, True, True), ({}, {}, False, False), (dict(base=dict(source="x")), {}, True, False), ({}, dict(passed=False), True, False),
-                                            ({}, dict(draft=True), True, False), ({}, dict(between=dict(kept=True)), True, False)):
+                                            ({}, dict(draft=True), True, False)):
                 with self.subTest(more=more, keys=keys, model=model):
                     (jobs/"a/request.json").write_text(json.dumps(dict(name="motion_keyframe", args=dict(REACH, **more))), "utf-8")
                     status = dict(id="a", state="done", result=dict(frames=91, keys=dict(dict(schema="k", passed=True, warnings=[]), **keys)))
@@ -510,6 +510,17 @@ class Request(unittest.TestCase):
         for keys, begins in ((dict(warnings=[HOVERS]), "Read the first of warnings before you stop"), (dict(warnings=["Look at the whole."]), "The poses pass")):
             self.assertTrue(self.next_of({}, keys).startswith(begins))
         self.assertIn("The poses pass", self.next_of({}, dict(warnings=[HOVERS])), "What else is left is told as well.")
+
+    def test_a_take_with_a_drawing_says_to_keep_it(self):
+        """Twice an agent changed a pose afterwards, left between out, and delivered the stiff take."""
+        keep = "Keep between in the request whenever you change a pose"
+        for keys, begins in ((dict(between=dict(kept=True)), "Keep between"), (dict(between=dict(kept=False, why="x"), passed=False), "Keep between"),
+                             (dict(between=dict(kept=True), warnings=[HOVERS]), "Read the first of warnings")):
+            with self.subTest(keys=keys):
+                told = self.next_of(dict(between=SAID), keys)
+                self.assertTrue(told.startswith(begins), told)
+                self.assertIn(keep, told)
+        self.assertNotIn(keep, self.next_of({}, {}))
 
     def next_of(self, more, keys):
         with tempfile.TemporaryDirectory() as folder:

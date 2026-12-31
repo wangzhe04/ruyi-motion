@@ -58,11 +58,42 @@ def mend(args):
     return args, said
 
 
+FORM = 'Each is a list of {...}. See motion_guide {"contract":"motion_keyframe","fields":["objects","obstacles","poses"]}.'
+ROWS = dict(poses='{"frame":0}', objects='{"name":"cup","keys":[{"frame":0,"position":[x,y,z]}]}', obstacles='{"name":"table","boxMin":[x,y,z],"boxMax":[x,y,z]}')
+
+
+def odd(args):
+    """Refuse what motion_plan lets through and nobody can read: a number for a list, a list for a name. The sentence says how it is written."""
+    def shown(value):
+        text = repr(value)
+        return text if len(text) <= 60 else text[:57]+"..."
+    for name, row in ROWS.items():
+        if name not in args:
+            continue
+        if not isinstance(args[name], list):
+            raise ValueError(f"{name} is {shown(args[name])}. It has to be a list, for example [{row}].")
+        for i, one in enumerate(args[name]):
+            if not isinstance(one, dict):
+                raise ValueError(f"{name}[{i}] is {shown(one)}. It has to look like {row}.")
+            for field in ("name", "object"):
+                if name != "poses" and field in one and not isinstance(one[field], str):
+                    raise ValueError(f"{name}[{i}].{field} is {shown(one[field])}. It has to be one name in quotes."+(" Write a solid for each object that has it." if field == "object" else ""))
+            if name == "objects" and "keys" in one and not (isinstance(one["keys"], list) and all(isinstance(key, dict) for key in one["keys"])):
+                raise ValueError(f'objects[{i}].keys is {shown(one["keys"])}. It has to be a list, for example [{{"frame":0,"position":[x,y,z]}}].')
+
+
 def told(args):
     """What the answer to a submission says about it at once."""
     from motion_between_request import unmeasured
+    said = mend(args)[1]
+    odd(args)
     # A kit or an earlier take may bring the body along. Then the finished take says it.
-    said, bare = mend(args)[1], None if {"kits", "continues", "sequence"} & args.keys() else unmeasured(args)
+    if {"kits", "continues", "sequence"} & args.keys():
+        return {"readAs": said} if said else {}
+    try:
+        bare = unmeasured(args)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"objects, obstacles or poses are written in a form that nobody can read ({type(error).__name__}). {FORM}") from error
     return {**({"readAs": said} if said else {}), **({"unmeasured": bare} if bare else {})}
 
 

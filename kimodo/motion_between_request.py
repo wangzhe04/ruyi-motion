@@ -35,6 +35,7 @@ def _require(condition, message):
 SAME = "The poses pass, and between them the take still moves stiffly. When you are content with the poses, send the same request once more with "
 NEAR = "{count} left, none over 5 cm. Correct what matters. The drawing works all the same, and between the poses the take still moves stiffly: send the same request once more with "
 KEPT = " Hands, feet, steps and held things keep their places. If that fails a check, you get this take again."
+KEEP = ("Keep between in the request whenever you change a pose or anything else. Without it you get the stiff way between the poses again.")
 LOOK = "hand_in_air", "cup_not_at_lips"                            # Reminders that fail nothing. An agent that stops at passed would not read them.
 FIRST = "Read the first of warnings before you stop: it breaks no limit, and whoever watches will see it. "
 DRAWN = "between {\"text\":\"<what the person does, in English>\"}"
@@ -138,6 +139,8 @@ def offer(status, jobs, drawn):
             return
         if bare := unmeasured(args, keys.get("rules") or 1):
             more["unmeasured"] = bare
+        if "between" in args:
+            more["next"] = KEEP
         left = [] if keys["passed"] else faults(keys)
         near = keys["passed"] or left and max(size for _, size, _ in left) <= SMALL
         if near and "between" not in keys and not {"base", "partners"} & args.keys() and status["result"]["frames"] >= SHORT and drawn():

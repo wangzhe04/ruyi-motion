@@ -10,6 +10,12 @@ import motion_slips as slips
 import plugin
 
 
+class Broken(dict):
+    """A row that nobody foresaw."""
+    def get(self, *_):
+        raise TypeError("unhashable type: 'list'")
+
+
 HAND = dict(position=[-.3, 1.2, .4])
 
 
@@ -93,6 +99,28 @@ class Slips(unittest.TestCase):
         for more in (dict(objects=[drawer], obstacles=[body, table]), dict(objects=[door], obstacles=[body, table]), dict(objects=[held], obstacles=[body, table]), dict(objects=[box], obstacles=[body, table], poses=[dict(frame=0), dict(frame=89)]),
                      dict(objects=[still], obstacles=[body, table]), dict(objects=[box], obstacles=[body])):
             self.assertIsNone(unmeasured(request(**dict(dict(poses=poses), **more)), 63))
+
+    def test_an_odd_shape_is_named_and_shown_as_it_should_be(self):
+        """motion_plan takes them, and then a sentence like "'int' object is not iterable" came back."""
+        body = dict(name="b", object="cup", boxMin=[0, 0, 0], boxMax=[1, 1, 1])
+        cup = dict(name="cup", held=[dict(joint="right-hand", startFrame=9, endFrame=60)])
+        for more, told in ((dict(obstacles=5), r"obstacles is 5\. It has to be a list, for example \[{\"name\":\"table\""), (dict(obstacles=["table"]), r"obstacles\[0\] is 'table'"),
+                           (dict(objects=[cup], obstacles=[dict(body, object=["cup", "lid"])]), r"obstacles\[0\]\.object is \['cup', 'lid'\]\. It has to be one name in quotes\. Write a solid for each"),
+                           (dict(objects=dict(name="cup")), r"objects is {'name': 'cup'}"), (dict(objects=[dict(name=["cup"], held=[1])]), r"objects\[0\]\.name is \['cup'\]"),
+                           (dict(objects=[dict(name="cup", keys=3)]), r"objects\[0\]\.keys is 3"), (dict(poses={}), r"poses is {}\. It has to be a list"),
+                           (dict(poses=[3]), r"poses\[0\] is 3")):
+            with self.subTest(more=more), self.assertRaisesRegex(ValueError, told):
+                slips.told(request(**more))
+        # Whatever else is odd ends in a sentence, too.
+        with self.assertRaisesRegex(ValueError, "in a form that nobody can read .*motion_guide"):
+            slips.told(request(objects=[dict(name="box", keys=[dict(frame=0, position=[0, 0, 0]), dict(frame=9, position=[1, 0, 0])])], poses=[dict(frame=0, leftHand=dict(space="box"))], obstacles=[dict(name={}, object="box")] and [Broken()]))
+        self.assertEqual(slips.told(request(objects=[cup], obstacles=[body])), {})
+        for more in (dict(continues=dict(source="x")), dict(kits=[dict(preset="cup")])):
+            with self.assertRaisesRegex(ValueError, "obstacles is 5"):
+                slips.told(request(obstacles=5, **more))
+        poses = [dict(frame=f, name=str(f), support=["left-foot@ground", "right-foot@ground"]) for f in (0, 40)]
+        with self.assertRaisesRegex(ValueError, "obstacles is 5"):
+            plugin.call("motion_plan", dict(poses=poses, obstacles=5))
 
     def test_an_action_asked_for_as_an_example(self):
         import motion_recipes

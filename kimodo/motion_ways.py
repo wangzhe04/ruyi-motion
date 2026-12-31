@@ -1004,6 +1004,9 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
             again = {k: v for k, v in run.items() if k != "returnTo"}
             other = reach_of(args, stands, again, last, size, left, wish, reserve, rooted=True)
             if other[2] is not None:
+                if motion_rules.rule() >= 64 and "why" in other[0]:
+                    # What was planned first, and why it was given up. "Nothing else gets there" would send the author to look for the fault in the reach.
+                    other[0]["why"] = other[0]["why"].replace(ALONE, "")+given_up(row, poses[run["returnTo"]]["frame"], run.get("late"))
                 run.clear()
                 run.update(again)
                 return other
@@ -1016,6 +1019,15 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
     if other := found["next"]:
         row["next"] = dict(way=other[1], **({"steps": True} if other[2] else {}), price=round(other[0], 2))
     return dict(row, write=write, tried=False), up, way, after, ends
+
+
+ALONE = " Nothing else that was tried gets there."
+
+
+def given_up(row, frame, tight):
+    """Why the feet stay although a step out would have been the first choice."""
+    fix = f" in time: that takes {row['needsSeconds']:.1f} s. Write that pelvis later, or leave it out, and the step is possible." if tight else ". Write the steps back too, or leave that pelvis out, and the step is possible."
+    return f" {NOUN[row['way']]} with a step came first, but from there the feet cannot get back to the pelvis that is written at frame {frame}{fix}"
 
 
 def late(needs, begin, text, part, run=None):
@@ -1034,7 +1046,7 @@ def why(row, found, place, high, seconds, size):
     does += [SAYS[row["way"]]] if row["way"] != "stand" or not does else []
     text = f"{where} A person {' and '.join(does)}."
     if found["next"] is None:
-        return text+" Nothing else that was tried gets there."
+        return text+ALONE
     price, other, steps, items = found["next"]
     more = price-found["price"]
     name = NOUN[other]+(" with a step" if steps else " on the spot" if other == row["way"] else "")
