@@ -2,6 +2,7 @@
 
 - 这是预览版，版本号 `2.5.0-preview.1`，规则 63。已保存的动作仍按做它时的规则核对。用旧请求重做，结果可能和 2.4.0 不同。
 - 在姿势里写 `"way":"auto"`，只给手的位置或看哪里，骨盆、躯干和脚由引擎补上，需要时会踮脚、弯腰、蹲下、单膝跪、迈步或转脚。也可以写 `stand`、`tiptoe`、`bend`、`squat`、`kneel` 指定做法。做了什么、没做成的原因在 `result.keys.ways`。
+- 姿势通过后，把同一个 `motion_keyframe` 请求加上 `"between":{"text":"…"}` 再发一次，模型补出姿势之间的自然动作，手、脚、步子和拿着的东西留在原位。过不了检查就少用一些，或交回原来那版。见 `result.keys.between`。
 - `kimodo_status` 可加 `view="focus"`，先看没达到的目标、互相冲突的写法、帧号和下一步。`view="edits"` 给出试算过的改法。
 - `kimodo_review` 可加 `quick=true`，几张关键画面直接随回答返回，不用 Blender。再加 `film=true` 另出 MP4。
 - `graspFit` 试算抓握：从架子上托盒子（`pickup`、`delayLift`、`draw`、`restage`），单手捏持（`pinch`）。原稿保留，只有试算合格的才给出完整的建议稿。
@@ -22,6 +23,7 @@
 
 - This is a preview, version `2.5.0-preview.1`, rules 63. Saved motions are still checked by the rules they were made with. Making an old request again may give a different result than 2.4.0.
 - Write `"way":"auto"` in a pose and give only where a hand goes or where to look. The engine adds pelvis, trunk and feet, and goes on tiptoe, bends, squats, kneels, steps or turns the feet where people would. `stand`, `tiptoe`, `bend`, `squat` and `kneel` ask for one way. `result.keys.ways` says what was done, and why something was not.
+- When the poses pass, send the same `motion_keyframe` request with `"between":{"text":"…"}`: a model draws natural movement between them, and hands, feet, steps and held things keep their places. If a check fails, less of it is used, or the take of the poses alone comes back. See `result.keys.between`.
 - `kimodo_status` takes `view="focus"` for missed goals, conflicting fields, frames and the next step, and `view="edits"` for changes that were tried.
 - `kimodo_review` takes `quick=true` and returns a few key pictures in the answer, without Blender. Add `film=true` for an MP4.
 - `graspFit` tries out grips: taking a box from a shelf on the palm (`pickup`, `delayLift`, `draw`, `restage`) and a pinch with one hand (`pinch`). The original stays. Only a trial that passes gives a complete proposal.

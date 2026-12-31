@@ -70,6 +70,8 @@ def shown(tools):
             left = pose["left"+limb]
             pose["right"+limb] = dict(type=left["type"], items=left["items"], description=f"Fields as in left{limb}.")
         props["poses"] = dict(props["poses"], items=dict(props["poses"]["items"], properties=pose))
+        if "between" in props:
+            props["between"] = named(props["between"], props["between"]["description"])
         if "kits" in props:
             kit = dict(props["kits"]["items"]["properties"])
             for key in ("anchors", "parts", "sockets"):

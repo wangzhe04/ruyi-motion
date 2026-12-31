@@ -48,10 +48,17 @@ def light(operation, args):
 
 def cpu_task(operation, args):
     """Only isolated, non-model, non-editor workers qualify for the separate CPU queue."""
+    if draws(operation, args):
+        return False
     if operation == "kimodo_review" and args.get("quick"):
         return True
     return light(operation, args) or operation in ("motion_analyze", "motion_audition", "motion_follow", "motion_listen", "motion_fit") or (
         operation in ("motion_compose", "motion_loop", "motion_keyframe", "motion_scene", "motion_perform") and not bakes(operation, args))
+
+
+def draws(operation, args):
+    """Key poses that ask for the movement between them load the model, unless it was drawn before."""
+    return operation == "motion_keyframe" and isinstance(args.get("between"), dict) and "text" in args["between"] and not args.get("draft")
 
 
 def host_task(operation, args):

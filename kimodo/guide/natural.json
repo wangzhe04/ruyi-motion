@@ -4,6 +4,12 @@
   "when": "当动作通则通，却看起来像机器人、像提线木偶，或不动的时候读起来是假的时候读这一篇。",
   "entries": [
     {
+      "id": "draw-between",
+      "do": "只靠关键姿态，中间总会偏硬。姿态通过后，把同一个 motion_keyframe 请求再发一次，加上 between，例如 {\"text\":\"A person waves with the right hand.\"}。模型画出中间的动作，手、脚和道具留在写好的位置。这一步比逐条手工去僵省事，先做它，再看下面各条。手够得着的姿态，躯干没有特定角度就别写 spine，让这一步补上，写了的会照留。",
+      "avoid": "姿态还没通过就加 between：引擎不会去画，只把原来那版交回来。",
+      "check": "看 result.keys.between.kept 和 share，再用 kimodo_review 看片。没用上时 why 会说原因。"
+    },
+    {
       "id": "mechanical-symptoms",
       "do": "把“僵”拆成可查的结构：一起动一起停、匀速、直线、完全镜像、完全静止、通道或单帧错误。先修数据错误和单帧跳动，再修肢体锁死回弹，最后修起停、匀速、对称和静止。",
       "check": "用 motion_analyze 加 craft（如 everyday）看 constant_speed_move、dead_hold 等提示帧段，回同帧画面确认，每轮只改一类。"

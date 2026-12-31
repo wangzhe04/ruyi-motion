@@ -39,7 +39,7 @@ _YAW = dict(type="number", minimum=-720, maximum=720)
 # One pose list serves both tools. The planner reads the body, the rest passes through.
 _REQUEST = ("base", "objects", "obstacles", "contacts", "ballistic", "offsets", "layers", "groundMetres", "blender", "unreal", "glb",
             "rootMotion", "characterScale", "flow", "style", "tempo", "speech", "chains", "face", "draft", "continues", "surface",
-            "surfaceChecks", "surfaceFit", "graspFit", "taskChecks")
+            "surfaceChecks", "surfaceFit", "graspFit", "taskChecks", "between")
 _MUSIC = re.compile(r"danc|music|beat|rhythm|\bbpm\b|choreo|舞|音乐|节拍|踩拍|卡点", re.I)
 _VOICE = re.compile(r"speech|speak|\btalk|present(s|er|ing)?\b|lecture|narrat|says? |演讲|说话|讲解|主持|台词|口播", re.I)
 _AUTHORED = ("pose", "spine", "head", "shoulders", "leftHand", "rightHand", "leftFoot", "rightFoot")
@@ -591,7 +591,13 @@ def _types(args, poses):
 
 
 def _method(args, poses, gaps, models=True):
-    """Which tools. models: is a text model there at all?"""
+    """Which tools. A clip that serves as base moves by itself, and between does not go with it."""
+    made = _tools(args, poses, gaps, models)
+    return dict(made, steps=[step for step in made["steps"] if step is not DRAWN]) if "base" in args else made
+
+
+def _tools(args, poses, gaps, models=True):
+    """models: is a text model there at all?"""
     objects = sorted({place for p in poses for place in _sets(p).values() if place != "ground"})
     steps = {p.get("move") for p in poses} & {"walk", "run", "turn", "jump"}
     if "kits" in args or not models:
@@ -603,16 +609,19 @@ def _method(args, poses, gaps, models=True):
     if objects:
         return dict(use="hybrid", objects=objects, why="Exact places matter: " + ", ".join(objects) + ".", **_pinned(args, poses),
                     steps=["motion_keyframe with these poses: first with draft true for a look, then the take, until it passes",
-                           f"kimodo_generate with result.keys.fewerPins and one short sentence per part. {motion_pins.SAY} Not every pose: then nothing is left for the model to do",
-                           "motion_keyframe again with the chosen clip as base: key hands, feet and the trunk where they left their places, with the poses and contacts of the first step. "
-                           "This third step is part of the method, the model does not know where the things are",
-                           "kimodo_review with views or problems of that last take"])
+                           DRAWN,
+                           "kimodo_review with views or problems of that last take",
+                           f"by hand instead of between: kimodo_generate with result.keys.fewerPins and one short sentence per part. {motion_pins.SAY} "
+                           "Then motion_keyframe again with the chosen clip as base: key hands, feet and the trunk where they left their places"])
     if len(poses) <= 2 and not gaps or steps and len(poses) <= 3:
         return dict(use="text", objects=[], why="An ordinary whole-body action. Text generation does this well.",
                     steps=["search the library first", "kimodo_generate, one short sentence per part"])
     return dict(use="keys", objects=[], why="The order of several poses matters.", **_pinned(args, poses),
-                steps=["motion_keyframe with these poses: first with draft true for a look, then the take", f"optionally kimodo_generate with result.keys.fewerPins. {motion_pins.SAY}",
-                       "then motion_keyframe once more with the chosen clip as base, for hands, feet and trunk"])
+                steps=["motion_keyframe with these poses: first with draft true for a look, then the take, until it passes", DRAWN, "kimodo_review with views or problems of that last take"])
+
+
+DRAWN = ("the same motion_keyframe request once more with between {\"text\":\"what the person does, in English\"}: a model draws the way between the poses, "
+         "which alone looks stiff, and hands, feet and things keep their places")
 
 
 def _pinned(args, poses):

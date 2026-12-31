@@ -258,6 +258,7 @@ PROPERTIES = dict(
                                              "and Godot imports need."),
     unreal=dict(type="boolean", description="Default false. true adds the UE bundle."),
     glb=dict(type="boolean", description="Default false. true adds motion.glb with a skinned figure and the objects, for Godot, Unity, three.js and Blender."),
+    between=dict(type="object"),                               # motion_between.SCHEMA, below
     draft=dict(type="boolean", description="Default false. true solves the request once and stops: a first look at poses and timing within seconds. Nothing is given room or "
                "measured against things, so a draft is never passed and has no score. Send the same request without draft for the take."),
     rootMotion=dict(type="string", enum=["travel", "inPlace", "pelvis"], description="UE only."))
@@ -268,7 +269,12 @@ DESCRIPTION = ("Author full skeleton motion at 30 fps with key poses, contacts a
                "Declare needed props, steps and placements in taskChecks, sliding contact in surfaceChecks. "
                "Poll kimodo_status. Check result.keys.task, wayRequests, warnings and interaction. "
                "See keys.body and keys.where. Look with kimodo_review views or problems. "
-               "For natural in-betweens pass result.keys.fewerPins to kimodo_generate.")
+               "Poses alone move stiffly. When they pass, send the same request once more with between {text: what the person does}: "
+               "a model draws natural movement between them, and hands, feet and things keep their places.")
+
+
+import motion_between_request  # noqa: E402
+PROPERTIES["between"] = motion_between_request.SCHEMA
 
 
 def explain(error):
@@ -364,6 +370,8 @@ def sources(args):
         pose = row.get("pose") if isinstance(row, dict) else None
         if isinstance(pose, dict) and "source" in pose:
             names.append(pose["source"])
+    if isinstance(args.get("between"), dict) and "source" in args["between"]:
+        names.append(args["between"]["source"])
     return names
 
 
@@ -562,6 +570,9 @@ def validate(args, frames=None):
     frames = length(args) if frames is None else frames
     motion_surface_check.validate(args, frames)
     motion_task.validate(args, frames)
+    if "between" in args:
+        import motion_between_request
+        motion_between_request.validate(args, frames)
     if _palm_pose(args):
         _require(motion_rules.rule() >= 44, "objects.held.palmPose requires rules 44 or later.")
         import motion_palm_pose
@@ -869,6 +880,7 @@ def keyframe(job, args, progress):
     from plugin import save
     import motion_keys_solve as solver
     progress("reading key poses")
+    asked = args
     args, native = motion_kit.expand(args), {}
     selection = {}
     base, clip = solver.read_base(args, native, selection=selection)
@@ -937,6 +949,11 @@ def keyframe(job, args, progress):
         if "eased" in stepped:
             keys["eased"] = stepped["eased"]
         surface_advice(original, keys)
+    drawing = []
+    if args.get("between") and not args.get("draft"):
+        import motion_between
+        motion, values, keys, drawing = motion_between.perform(
+            job, original, args, stepped, notes, sourced, detours, ways, motion, values, keys, details, contacts, sk, ground, progress, asked, feedback)
     if feedback:
         keys["wayRequests"] = feedback
     unreal = args.get("unreal", False)
@@ -960,7 +977,8 @@ def keyframe(job, args, progress):
     if beside and "chains" not in args:
         report.update(motion_carry.along(job, [clip], [], values, sk, told, face=False))
     keys["warnings"] += told
-    if heard := [*inherited, *([ROOT_DROPPED] if native and not kept else []), *told]:
+    keys["warnings"] += drawing
+    if heard := [*inherited, *([ROOT_DROPPED] if native and not kept else []), *told, *drawing]:
         keys["notes"] = heard                                  # What only this job can know: it is no measurement, so the check sets it aside.
     if "objects" in args:
         save(job / "objects.json", solver.object_report(args["objects"], frames, solver.carried_by(solver.replay(values, sk), sk, args.get("characterScale", 1.)), solver.motion_flight.floors(args)))
@@ -1400,7 +1418,7 @@ def drafted(args, tracks, sk, ways=None):
     return dict(keys, ways=ways) if ways else keys
 
 
-def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, ways=None, *, selection=None):
+def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, ways=None, *, selection=None, solved=None):
     """The whole report, from the request and the delivered file alone. verify builds it again and compares."""
     import motion_keys_solve as solver
     from motion_edit import placement
@@ -1408,7 +1426,8 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
     if base is None:
         import motion_selfclip
         motion_selfclip.prefetch(tracks, sk, args, published=True)
-    trace = solver.trace(args, base, len(data["root_positions"]), sourced, tracks, detours)
+    # Between two poses a drawn take goes its own way. What was out of reach shows on the way that was solved.
+    trace = solver.trace(args, base, len(data["root_positions"]), sourced, tracks if solved is None else solved, detours)
     keys = solver.report(args, data, sk, trace)
     if "phraseReport" in args:
         keys["phrasing"] = args["phraseReport"]
@@ -1906,7 +1925,16 @@ def _verified(data, args, result):
     passage = bool(args.get("layers", {}).get("passageFit"))
     protect = bool(args.get("layers", {}).get("protectTouches"))
     palm = _palm_pose(args)
-    if seat_fit or "along" in stated or offsets or phrase or braced or panel or passage or protect or palm:
+    drawn = None
+    if "between" in args:
+        import motion_between
+        motion_between.check(stated.get("between"), args)
+        if stated["between"]["kept"]:
+            # The file is measured like any other. Only what was out of reach shows on the take under the drawing, so that one is solved again.
+            args, stepped, drawn = motion_between.under(args, stepped, frames, sourced, sk)
+    else:
+        _require("between" not in stated, "between does not match the request")
+    if drawn is None and (seat_fit or "along" in stated or offsets or phrase or braced or panel or passage or protect or palm):
         import numpy as np
         rebuilt, stepped, found = solved(args, stepped, base, frames, sourced, sk, lambda stage: None)
         if seat_fit:
@@ -1936,7 +1964,9 @@ def _verified(data, args, result):
     leans = known_leans(args, stated, solver.replay(data, sk), sk)
     args, stepped = leaning(args, leans), leaning(stepped, leans)
     details = []
-    keys = assess(args, stepped, notes, data, sk, base, sourced, stated.get("detours", []), details, ways, selection=selection)
+    keys = assess(args, stepped, notes, data, sk, base, sourced, stated.get("detours", []), details, ways, selection=selection, solved=drawn)
+    if "between" in stated:
+        keys["between"] = stated["between"]
     surface_advice(original, keys)
     if feedback:
         keys["wayRequests"] = feedback

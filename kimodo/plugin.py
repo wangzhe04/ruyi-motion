@@ -16,6 +16,7 @@ import uuid
 BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
+import motion_between_request
 import motion_contracts
 import motion_credits
 import motion_film
@@ -752,6 +753,8 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     if view and "scope" in args:
         raise ValueError("scope=masters is a recovery receipt. Omit scope for view=focus or view=edits.")
     result = dispatch(name, args, schema, meta, closed)
+    if name == "kimodo_status" and "scope" not in args:
+        motion_between_request.offer(result, HOME / "jobs", lambda: DEFAULT in ready_models())
     if view:
         import motion_focus
         return motion_focus.show(result, view)
@@ -1188,6 +1191,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
             raise ValueError(f"At most 240 frames: with fps {fps} a film has up to {240/fps:g} seconds. Leave fps out, or film the rest with start.")
     else:
         source(args["source"], {".npz", ".bvh", ".csv"})
+    if rlink.draws(name, args) and DEFAULT not in ready_models():
+        raise ValueError("between needs the motion model, and it is not installed. "+WITHOUT+" Leave between out for the take of the poses alone.")
     if job.parent.resolve() != HOME.resolve() / "jobs":
         raise ValueError("Invalid job directory")
     rlink.refuse_drafts(name, args, HOME)

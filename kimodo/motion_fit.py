@@ -104,8 +104,9 @@ def told(args, read, home):
 
 
 def _whole(request):
-    """Whether the takes are drafts is asked of motion_fit. A performance that was looked at as a draft is fitted like any other."""
-    return {key: value for key, value in request.items() if key != "draft"}
+    """Whether the takes are drafts is asked of motion_fit. A performance that was looked at as a draft is fitted like any other.
+    What was drawn between the poses belongs to the old place. The fitted poses are solved without it, and their own request can ask for it again."""
+    return {key: value for key, value in request.items() if key not in ("draft", "between")}
 
 
 def by_size(choices, spec):

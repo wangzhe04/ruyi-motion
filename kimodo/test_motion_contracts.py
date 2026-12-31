@@ -64,7 +64,7 @@ LEFT_OUT = dict(
     base="sourceFps",
     objects="axis bounce brace ease friction gravity kilograms kind latch leanDegrees lengthMetres limit mechanism path powered radiusMetres spinAxis spinDegreesPerSecond stick stops turning velocity",
     kits="anchors axis engine grip mechanism origin out palm part parts pitchDegrees points row sockets solids steering thick thumb without",
-    obstacles="axis center ghost points thickness turn", contacts="toleranceMetres")
+    obstacles="axis center ghost points thickness turn", contacts="toleranceMetres", between="frame trunk")
 
 
 def counted(tool):

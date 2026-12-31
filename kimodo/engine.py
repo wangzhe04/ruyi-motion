@@ -971,7 +971,7 @@ def work(job):
                 import motion_cpu_placement
                 locks.enter_context(motion_cpu_placement.worker(req, progress))
             progress("loading")
-            if req["name"] not in ("kimodo_generate", "kimodo_score"):
+            if req["name"] not in ("kimodo_generate", "kimodo_score") and not rlink.draws(req["name"], args):
                 light_package()
             if (req["name"] == "motion_keyframe" and not args.get("draft") and "base" not in args
                     and not req.get("expectedSources") and os.environ.get("RUYI_MOTION_GEOMETRY_CACHE", "1") != "0"):

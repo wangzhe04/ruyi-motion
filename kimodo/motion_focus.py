@@ -194,6 +194,8 @@ def focus(status, keys):
         answer["geometryPassed"] = keys.get("passed") if not keys.get("draft") else None
         if keys.get("draft"):
             answer["draft"] = True
+        if keys.get("next"):
+            answer["next"] = keys["next"]
     if task:
         answer["task"] = select(task, "geometryPassed declaredPassed checked unmeasured note")
     elif keys:

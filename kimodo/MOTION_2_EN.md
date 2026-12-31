@@ -1090,11 +1090,18 @@ Check that `kimodo_info.rlink.capabilities.hits`, `objectFlights` and `runGait` 
 
 ### Guide the model's in-betweens with key poses
 
-Hand-authored poses are accurate, and the model's intermediate motion is more natural; the two can be combined. There are three steps:
+Hand-authored poses are accurate, and the model's intermediate motion is more natural; the two can be combined. The short way has two steps:
+
+1. Use `motion_keyframe` to adjust the key poses until they pass.
+2. Once the poses pass, `kimodo_status` names this step in `result.keys.next`: send the same request once more with `"between":{"text":"A person waves with the right hand."}`. The engine solves the poses, asks the model for the movement between them only if they pass, takes half of the drawing without its quick shake, and puts that on the poses. Steps and feet stay as they were. A hand returns to its place wherever a pose gives one, it touches something or stays still between two poses, and what it holds goes along with the upper body. The result is measured against the same request. If it fails, less of the drawing is used in the frames at fault, and if that does not help either, the take of the poses alone is kept. `result.keys.between` says whether the drawing was used, how much of it, and what each sample scored.
+
+For several actions write `text` as `[{"frame":0,"text":"…"},{"frame":84,"text":"…"}]`, each part at least 30 frames long. `samples` is how many drawings to choose from, 2 by default. This needs the motion model and takes minutes; the model is not loaded while the poses do not pass. It does not go together with `base` or `draft`.
+
+To choose a sample yourself, take the steps one by one:
 
 1. Use `motion_keyframe` to adjust the key poses until they pass, and review them.
 2. Pass `result.keys.fewerPins` to `kimodo_generate`. `result.keys.segments` gives the corresponding durations; only fill in the English action description.
-3. Set `base` to the selected clip in `motion_keyframe`. Place the hands, feet and seated pelvis in one request. Set trunk and head angles only where the motion requires them.
+3. Send the first request again with the selected clip as `between.source`. Half of it is used here, too. Or set it as `base` of a new `motion_keyframe` request and place the hands, feet and seated pelvis there. Set trunk and head angles only where the motion requires them.
 
 `fewerPins` chooses the poses to pin by the pace: one every 15 to 30 frames in ordinary actions, every 5 to 8 where it is fast, and rather those in which a hand or foot touches or lets go. `method.pins` of `motion_plan` gives an estimate before anything is made. With every pose pinned (`result.keys.pins`) the result is nearly a copy of the hand-keyed clip, often with more jitter; with only the first and the last one the model takes a short cut. In six measured clips a pin every 30 to 45 frames left the take 20 cm away from the poses, every 15 to 30 frames 8 to 12 cm, every 5 to 8 frames 4 cm.
 
