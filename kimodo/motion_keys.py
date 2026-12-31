@@ -220,7 +220,7 @@ PROPERTIES = dict(
         ["joint", "startFrame", "endFrame"], joint=dict(type="string", enum=list(LIMBS.values())),
         startFrame=FRAME, endFrame=_number(1, MAX_FRAMES, "integer"), object=NAME,
         toleranceMetres=_number(.001, .1)),
-        24, "Keep a hand or foot fixed to the world or to a moving object in [startFrame,endFrame). Windows of one joint do not overlap. No foot on a thing that the body carries."),
+        24, "Keep a hand or foot fixed to the world or to a moving object in [startFrame,endFrame), a foot also at endFrame if the pose there writes the same place. Windows of one joint do not overlap. No foot on a thing that the body carries."),
     ballistic=_list(_object(["startFrame", "endFrame"], startFrame=FRAME, endFrame=FRAME,
                             turn=dict(type="string", enum=["asked", "free"], description="For flips, twists and falls. free: the body turns as its folding makes it, fast in the tuck and slow when "
                                       "stretched. The pelvis angles of the poses at both ends count, those between are not used, and their hands and feet belong in pelvis or chest space. asked (default): it turns by the keys."),

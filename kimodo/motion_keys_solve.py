@@ -73,6 +73,7 @@ ROLL = 1.6                                    # radians that forearm and hand tu
 SPLAY, SCREW, OUT = 35., 15., 40.
 # A held foot turns from here on. A support that moves less than this is rather a slip of the author than a step.
 TURNED, SHUFFLE = 3., .12
+SAME = .005                                    # metres within which two poses write the same place for a foot
 WEAPON = .2                                   # metres from the handle to the tip of what strikes instead of the hand that holds it
 GIRDLE = 3.                                   # degrees per frame that a collarbone moves to help a reach
 REACH_FRAMES = 14, 32                         # time for a hanging hand to reach, up to a metre
@@ -1003,6 +1004,8 @@ class Solver:
                            endFrame=c["endFrame"], toleranceMetres=c.get("toleranceMetres", PIN), declared="contact",
                            **{k: c[k] for k in ("anchor", "turned", "strike", "palm", "swivelDegrees") if k in c})
                       for c in args.get("contacts", ())]
+        self.stays = set()                        # Where a foot stands on although one window ends and the next begins: (joint, frame).
+        self.stand_through()
         self.held = {row["name"] for row in args.get("objects", ()) if "held" in row}
         self.clamps, self.presets, self.gaits, self.rolls, self.surfaced, self.ways = {}, {}, args.get("gait", ()), {}, {}, {}
         self.astray = {}                          # From where each limb of a delivered file ends to the place that is asked of it.
@@ -1622,6 +1625,71 @@ class Solver:
         space = self.space(name)
         return point if space is None else space[0][frame].T @ (point-space[1][frame])
 
+    def stands_on(self, row):
+        """Does the pose at the frame in which this foot contact ends write the place where the foot stands already? Then it belongs to the contact (rules 64). Left
+        out, whatever else it says of the leg, a knee direction or a raised heel, would come about in the single frame before it."""
+        end, key = row["endFrame"], row["joint"].split("-")[0]+"Foot"
+        if (motion_rules.rule() < 64 or not row["joint"].endswith("foot") or end >= self.n or any(a < end <= b for a, b in self.flights)
+                or any(g["startFrame"] < end <= g["endFrame"] for g in self.args.get("gait", ()))):
+            return False
+        specs = {pose["frame"]: pose[key] for pose in self.args["poses"] if key in pose and "auto" not in pose}
+        # The foot stands where the first pose of the window puts it. Without one it came down before, and stays there if the next pose says the same.
+        first = min((f for f in specs if row["startFrame"] <= f < end), default=None)
+        first = max((f for f in specs if f < row["startFrame"]), default=None) if first is None else first
+        if first is None or end not in specs or any({"swings", "by"} & spec.keys() for f, spec in specs.items() if first <= f <= end):
+            return False
+        here, there = specs[first], specs[end]
+        return "position" in here and "position" in there and here.get("space", "world") == row["object"] and self.stays_at(here, there, end)
+
+    def stays_at(self, here, there, frame, within=SAME):
+        """Do two poses write the same place for a foot, or the one where it stands after it has turned on its ball? A place may be written on something else."""
+        name, other = here.get("space", "world"), there.get("space", "world")
+        if any(space != "world" and space not in self.objects for space in (name, other)):
+            return name == other and math.dist(here["position"], there["position"]) <= within
+        spot = np.array(there["position"], float) if name == other else self.local(name, self.place(other, there["position"])[frame], frame)
+        if math.dist(here["position"], spot) <= within:
+            return True
+        if name != other or "yawDegrees" not in here or "yawDegrees" not in there:
+            return False
+        ahead = self.size*(TOE_AHEAD if there.get("pitchDegrees", 0.) >= 0. else -HEEL)
+        first, last = (np.radians(spec["yawDegrees"]) for spec in (here, there))
+        turned = np.array([np.sin(first)-np.sin(last), 0., np.cos(first)-np.cos(last)])*ahead
+        return math.dist(here["position"]+turned, spot) <= max(within, 2*SAME)
+
+    def stand_through(self):
+        """Lengthen each foot contact by the pose at its end. Where the next contact or support goes on from there, joined() makes one stand of the two."""
+        ends = [row for row in self.holds if self.stands_on(row)]
+        specs = {pose["frame"]: pose for pose in self.args["poses"]} if ends else {}
+        for row in ends:
+            joint, end = row["joint"], row["endFrame"]
+            key = joint.split("-")[0]+"Foot"
+
+            def goes_on(after):
+                # A support that ends in another place was a step, and nothing holds the foot from here on.
+                last = specs.get(after["endFrame"]-1, {}).get(key, {})
+                return "position" not in last or self.stays_at(specs[end][key], last, after["endFrame"]-1, 4*PIN)
+            after = [r for r in self.holds if r["joint"] == joint and r["startFrame"] == end]
+            after += [r for r in implied(self.args) if r["joint"] == joint and r["startFrame"] == end and goes_on(r)]
+            if any(r["object"] == row["object"] for r in after):
+                self.stays.add((joint, end))
+            elif not after:                       # What is on something else from here on begins with that pose, as ever.
+                row["endFrame"] += 1
+
+    def joined(self, joint, pending):
+        """A foot that stands on where one window ends and the next one begins has one place and one ball to turn on for both of them."""
+        if not any(name == joint for name, _ in self.stays):
+            return pending
+        rows = []
+        for row, state in sorted(pending, key=lambda one: one[0]["startFrame"]):
+            if rows and (joint, row["startFrame"]) in self.stays:
+                last, stand = rows[-1]
+                if last["endFrame"] == row["startFrame"] and last["object"] == row["object"] and not any(
+                        g["startFrame"] < row["endFrame"] and last["startFrame"] <= g["endFrame"] for g in self.gaits):
+                    rows[-1] = dict(last, endFrame=row["endFrame"], parts=[*last.get("parts", [last]), row]), stand
+                    continue
+            rows.append((row, state))
+        return rows
+
     def windows(self, joint):
         return sorted((c for c in self.holds if c["joint"] == joint), key=lambda row: row["startFrame"])
 
@@ -1689,7 +1757,7 @@ class Solver:
                 pending.append((row, state))
                 self.holds.append(row)
             last = row, state
-        for row, state in pending:
+        for row, state in self.joined(joint, pending):
             a, b = row["startFrame"], row["endFrame"]-1
             mode = next((keys[f][1] for f in sorted(original, reverse=True) if a <= f <= b and f in keys), "smooth")
             # A held foot or hand keeps its place. The knee or elbow still goes where the poses inside ask.
@@ -1728,6 +1796,8 @@ class Solver:
                         keys[first] = state, "smooth"
                     state = self.arrived(journey, joint, state, row["object"])
                     keys[final], keys[b] = (state, "smooth"), (state, keys[b][1])
+            for part in row.get("parts", ()):
+                part.update({k: row[k] for k in ("anchor", "pivot", "stands", "heel") if k in row})
         return keys
 
     def together(self, turned, at):
