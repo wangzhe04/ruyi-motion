@@ -527,6 +527,11 @@ class Request(unittest.TestCase):
         self.assertNotIn("unmeasured", answer(dict(objects=[cup], obstacles=[solid]), passed=True))
         self.assertIn("unmeasured", answer(dict(objects=[cup]), passed=True, between=dict(kept=True)))
         self.assertEqual(request.TARGET, motion_keys.TARGET)
+        # The short view shows the sentence and does not count it as something that it could not read.
+        import motion_focus
+        seen = motion_focus.show(dict(id="a"*32, state="done", stage="done", rlink=dict(checks=[], artifacts=[]), result=dict(frames=91, fps=30, keys=dict(told, targets=[], contacts=[], reach=[], reviewFrames=[]))), "focus")
+        self.assertEqual((seen["unmeasured"], seen["next"]), (told["unmeasured"], told["next"]))
+        self.assertNotIn("unmeasured", json.dumps(seen.get("unreadFields", [])))
 
     def test_the_words_an_agent_reads(self):
         self.assertIs(motion_keys.PROPERTIES["between"], request.SCHEMA)

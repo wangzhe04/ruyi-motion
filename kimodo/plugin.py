@@ -717,7 +717,8 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
             if isinstance(args.get(many), str):
                 args = dict(args, **{many: [args[many]]})
     try:
-        validate(args, schema)
+        # What was sent stays as it is, for the digest that a person agreed to. dispatch mends it for good.
+        validate(motion_slips.mend(args)[0] if name in ("motion_keyframe", "motion_plan") and isinstance(args, dict) else args, schema)
     except ValidationError as exc:
         if name in ("kimodo_status", "kimodo_cancel") and exc.validator == "anyOf":
             raise ValidationError("请填写任务 ID。Give the job ID as id or job.") from None

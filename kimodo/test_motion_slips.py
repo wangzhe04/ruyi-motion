@@ -51,17 +51,19 @@ class Slips(unittest.TestCase):
     def test_the_answer_says_how_it_was_read(self):
         wrong = request(poses=[dict(frame=0, name="stands", support=["left-foot@ground", "right-foot@ground"]),
                                dict(frame=90, name="ends", support=["left-foot@ground", "right-foot@ground"])])
-        self.assertIn("read as 89", plugin.call("motion_plan", dict(wrong, groundMetres="0"))["readAs"][1])
+        self.assertIn("read as 89", plugin.call("motion_plan", dict(wrong, frames="90", groundMetres="0"))["readAs"][2])
+        with self.assertRaisesRegex(ValueError, "frames"):
+            plugin.call("motion_plan", dict(wrong, frames="ninety"))
         seen = {}
 
         def submit(name, args, *rest):
             seen.update(name=name, args=args, digest=rest[-1])
             return dict(id="0"*32, state="running", stage="queued")
-        wrong = request(poses=[dict(frame=0), dict(frame=90, rightHand=dict(HAND, relax=True))])
+        wrong = request(frames="90", groundMetres="0", characterScale="1.1", poses=[dict(frame=0), dict(frame=90, rightHand=dict(HAND, relax=True))])
         with tempfile.TemporaryDirectory() as home, mock.patch.object(plugin, "HOME", Path(home)), mock.patch.object(plugin, "submit", submit):
             told = plugin.call("motion_keyframe", wrong)
-        self.assertEqual((told["id"], len(told["readAs"])), ("0"*32, 2))
-        self.assertEqual(seen["args"]["poses"][-1]["frame"], 89)
+        self.assertEqual((told["id"], len(told["readAs"])), ("0"*32, 5))
+        self.assertEqual((seen["args"]["poses"][-1]["frame"], seen["args"]["frames"], seen["args"]["characterScale"]), (89, 90, 1.1))
         self.assertNotIn("relax", seen["args"]["poses"][-1]["rightHand"])
         self.assertNotIn("unmeasured", told)
         # The person who said yes saw the request as it was sent.
