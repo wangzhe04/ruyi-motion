@@ -4,6 +4,7 @@ from pathlib import Path
 
 SAMPLES, SEED = 2, 42
 WEIGHTS = Path(__file__).resolve().parent/"models"/"trunk.npz"      # Not part of the public package.
+SMALL, TARGET = .05, .02                                           # Metres. Poses whose faults are all smaller than SMALL get their drawing, too. They still do not pass. TARGET is that of motion_keys.
 LONG, SHORT = 300, 30                                              # Frames of one sentence that the model takes.
 SCHEMA = dict(
     type="object", additionalProperties=False,
@@ -29,6 +30,7 @@ def _require(condition, message):
 
 
 SAME = "The poses pass, and between them the take still moves stiffly. When you are content with the poses, send the same request once more with "
+NEAR = "{count} left, none over 5 cm. Correct what matters. The drawing works all the same, and between the poses the take still moves stiffly: send the same request once more with "
 KEPT = " Hands, feet, steps and held things keep their places. If that fails a check, you get this take again."
 DRAWN = "between {\"text\":\"<what the person does, in English>\"}"
 NEXT = SAME+DRAWN+". A model draws natural movement between them, which takes a few minutes."+KEPT
@@ -43,25 +45,65 @@ def _open(poses):
                and not {"spine", "pose", "way"} & row.keys() and not {"pitchDegrees", "rollDegrees"} & row["pelvis"].keys() for row in poses if isinstance(row, dict))
 
 
+def faults(keys):
+    """What keeps a take from passing: rows of what is at fault, by how many metres, and in which frames.
+
+    What no length tells, such as a palm that faces the wrong way or an arm inside the trunk, counts as metres."""
+    from motion_findings import FAILS
+    grave, rows = 9., []
+    for name in ("clearance", "loadClearance", "contacts", "targets", "reach"):
+        for row in keys.get(name) or ():
+            if row.get("passed") is True or name == "reach" and row["maxShortfallMetres"] <= TARGET:
+                continue
+            size = next((row[key] for key in ("depthMetres", "maxDriftMetres", "errorMetres", "maxShortfallMetres") if key in row), grave)
+            if name in ("contacts", "targets") and size <= row["toleranceMetres"]:
+                size = grave
+            rows.append(((name, row.get("part") or row.get("joint"), row.get("obstacle") or row.get("object")), size,
+                         (row["frame"]-2, row["frame"]+3) if "frame" in row else (row["startFrame"], row["endFrame"])))
+    return rows+[(("warning", text, None), grave, None) for text in keys.get("warnings") or () if text.endswith(FAILS)]
+
+
+def bodiless(args):
+    """What is held and has no body, in one sentence. Nothing was measured against it, so passed says little about it."""
+    if not isinstance(args.get("objects"), list):
+        return None
+    solid = {row.get("object") for row in args.get("obstacles") or () if isinstance(row, dict)}
+    names = [row["name"] for row in args["objects"] if isinstance(row, dict) and row.get("held") and row.get("name") not in solid and isinstance(row.get("name"), str)]
+    if not names:
+        return None
+    return (f"{', '.join(names[:4])} {'has' if len(names) == 1 else 'have'} no body. Nothing is measured against it, a hand may hang beside it, and the pictures show no more than a line. Add to obstacles "
+            f'{{"name":"{names[0]}Body","object":"{names[0]}","kind":"body","boxMin":[x,y,z],"boxMax":[x,y,z]}}, in metres from its own origin.')
+
+
 def offer(status, jobs, drawn):
-    """Says in the answer, not in the file, what is left to do for a take of poses that pass. An agent stops at passed: true."""
+    """Says in the answer, not in the file, what is left to do for a take of poses that pass, or nearly. An agent stops at passed: true."""
     result = status.get("result") if status.get("state") == "done" else None
     keys = result.get("keys") if isinstance(result, dict) else None
-    if not isinstance(keys, dict) or keys.get("passed") is not True or keys.get("draft") or "between" in keys:
+    if not isinstance(keys, dict) or type(keys.get("passed")) is not bool or keys.get("draft"):
         return
+    more = {}
     try:
         request = json.loads((jobs/status["id"]/"request.json").read_text("utf-8"))
         args = request["args"]
-        if request["name"] != "motion_keyframe" or {"base", "partners"} & args.keys() or status["result"]["frames"] < SHORT or not drawn():
+        if request["name"] != "motion_keyframe":
             return
+        if bare := bodiless(args):
+            more["unmeasured"] = bare
+        left = [] if keys["passed"] else faults(keys)
+        near = keys["passed"] or left and max(size for _, size, _ in left) <= SMALL
+        if near and "between" not in keys and not {"base", "partners"} & args.keys() and status["result"]["frames"] >= SHORT and drawn():
+            said = QUICK if WEIGHTS.is_file() and _open(args.get("poses", ())) else NEXT
+            more["next"] = said if keys["passed"] else said.replace(SAME, NEAR.format(count="One small fault is" if len(left) == 1 else f"{len(left)} small faults are"))
     except (OSError, ValueError, KeyError, TypeError):
+        pass
+    if not more:
         return
     rows = dict(keys)
     keys.clear()
     for key, value in rows.items():
         keys[key] = value
         if key == "passed":
-            keys["next"] = QUICK if WEIGHTS.is_file() and _open(args.get("poses", ())) else NEXT
+            keys.update(more)
 
 
 def validate(args, frames):

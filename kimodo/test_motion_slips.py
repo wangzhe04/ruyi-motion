@@ -1,0 +1,89 @@
+"""Slips that can be meant in one way only are read that way and told."""
+import copy
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+import motion_hyperlink as rlink
+import motion_slips as slips
+import plugin
+
+HAND = dict(position=[-.3, 1.2, .4])
+
+
+def request(**more):
+    return dict(frames=90, poses=[dict(frame=0), dict(frame=40, rightHand=dict(HAND)), dict(frame=89)]) | more
+
+
+class Slips(unittest.TestCase):
+    def test_a_request_without_a_slip_stays_as_it_is(self):
+        args = request(objects=[dict(name="cup", keys=[dict(frame=0, position=[0, 1, 0]), dict(frame=89, position=[0, 1, 1])])], groundMetres=0)
+        before = copy.deepcopy(args)
+        self.assertEqual(slips.mend(args), (before, []))
+        self.assertEqual(args, before)
+
+    def test_the_last_frame_is_one_less(self):
+        args = request(poses=[dict(frame=0), dict(frame=90)], objects=[dict(name="cup", keys=[dict(frame=0), dict(frame=90)]), dict(name="tray")])
+        before = copy.deepcopy(args)
+        read, said = slips.mend(args)
+        self.assertEqual((read["poses"][-1]["frame"], read["objects"][0]["keys"][-1]["frame"], len(said)), (89, 89, 1))
+        self.assertIn("poses, objects[0].keys", said[0])
+        self.assertEqual(args, before)
+        # Two poses would fall on one frame, one is far outside, or it is not the last one. That is no slip.
+        for rows in ([0, 89, 90], [0, 95], [0, 90, 80]):
+            args = request(poses=[dict(frame=f) for f in rows])
+            self.assertEqual(slips.mend(args), (args, []))
+
+    def test_what_excludes_each_other(self):
+        aim = dict(lookAt=[0, 1, 2], yawDegrees=20)
+        read, said = slips.mend(request(poses=[dict(frame=0, head=aim), dict(frame=20, leftHand=dict(HAND, relax=True), rightHand=dict(relax=True)), dict(frame=60, head=aim)]))
+        self.assertEqual([row.get("head") for row in read["poses"]], [dict(lookAt=[0, 1, 2]), None, dict(lookAt=[0, 1, 2])])
+        self.assertEqual((read["poses"][1]["leftHand"], read["poses"][1]["rightHand"]), (HAND, dict(relax=True)))
+        self.assertIn("poses[1].leftHand", said[0])
+        self.assertIn("poses[0].head, poses[2].head", said[1])
+
+    def test_numbers_that_came_as_text(self):
+        read, said = slips.mend(request(groundMetres="0", characterScale="1.1"))
+        self.assertEqual((read["groundMetres"], read["characterScale"], len(said)), (0, 1.1, 2))
+        self.assertEqual(slips.mend(request(groundMetres="floor")), (request(groundMetres="floor"), []))
+
+    def test_the_answer_says_how_it_was_read(self):
+        wrong = request(poses=[dict(frame=0, name="stands", support=["left-foot@ground", "right-foot@ground"]),
+                               dict(frame=90, name="ends", support=["left-foot@ground", "right-foot@ground"])])
+        self.assertIn("read as 89", plugin.call("motion_plan", dict(wrong, groundMetres="0"))["readAs"][1])
+        seen = {}
+
+        def submit(name, args, *rest):
+            seen.update(name=name, args=args, digest=rest[-1])
+            return dict(id="0"*32, state="running", stage="queued")
+        wrong = request(poses=[dict(frame=0), dict(frame=90, rightHand=dict(HAND, relax=True))])
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(plugin, "HOME", Path(home)), mock.patch.object(plugin, "submit", submit):
+            told = plugin.call("motion_keyframe", wrong)
+        self.assertEqual((told["id"], len(told["readAs"])), ("0"*32, 2))
+        self.assertEqual(seen["args"]["poses"][-1]["frame"], 89)
+        self.assertNotIn("relax", seen["args"]["poses"][-1]["rightHand"])
+        self.assertNotIn("unmeasured", told)
+        # The person who said yes saw the request as it was sent.
+        self.assertEqual(seen["digest"], rlink.request_digest("motion_keyframe", wrong))
+
+    def test_a_held_thing_without_a_body_is_named_at_once(self):
+        cup = dict(name="cup", held=[dict(joint="right-hand", startFrame=9, endFrame=60)])
+        self.assertIn('"object":"cup"', slips.told(request(objects=[cup]))["unmeasured"])
+        self.assertEqual(slips.told(request(objects=[cup], obstacles=[dict(name="b", object="cup")])), {})
+        self.assertEqual(slips.told(request(objects=[cup], kits=[dict(preset="cup")])), {})
+
+    def test_an_action_asked_for_as_an_example(self):
+        import motion_recipes
+        bare = next(row["id"] for row in motion_recipes.recipes() if "example" not in row and row["id"] not in motion_recipes.examples())
+        told = plugin.call("motion_guide", dict(example=bare))
+        self.assertIn("without a whole request", told["readAs"][0])
+        self.assertIn(bare, str(told))
+        named = next(row for row in motion_recipes.recipes() if "example" in row and row["id"] not in motion_recipes.examples())
+        self.assertEqual(slips.example(dict(example=named["id"]))[0], dict(example=named["example"]))
+        with self.assertRaisesRegex(ValueError, "No example called 'nothing-like-it'"):
+            plugin.call("motion_guide", dict(example="nothing-like-it"))
+
+
+if __name__ == "__main__":
+    unittest.main()

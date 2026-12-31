@@ -12,7 +12,7 @@ import traceback
 import numpy as np
 
 import motion_between_request
-from motion_between_request import LONG, SAMPLES, SEED, _require
+from motion_between_request import LONG, SAMPLES, SEED, SMALL, _require, faults
 from motion_edit import solve_limb
 import motion_keys_solve as solver
 
@@ -296,7 +296,6 @@ def resting(r, p, drawn, sk, share):
 # One call: solved poses in, the same take with drawn movement out.
 PART, SHAKE = .5, 5                                                # How much of a drawing is used, and the frames over which its quick shake is taken out.
 MISS = .01                                                         # Metres that a hand may stay away from where the poses have it.
-SMALL = .05                                                        # Metres. Poses whose faults are all smaller get their drawing, too. They still do not pass.
 LEAST = .1                                                         # Of a drawing. With less there is no point in saying that it was used.
 NEEDS = 20                                                         # Gigabytes. Measured: the text encoder asks for 19.6 at once.
 TRIES, WORSE = 3, 8                                                # WORSE: points of the score that the drawing may cost. It passes every check either way.
@@ -356,24 +355,6 @@ def _missed(keys, solved):
         return found | {(name, i): row for name, rows in report.get("task", {}).get("checks", {}).items() for i, row in enumerate(rows)}
     old, new = goals(solved), goals(keys)
     return [row for key, row in new.items() if row.get("passed") is not True and old.get(key, {}).get("passed") is True]
-
-
-def faults(keys):
-    """What keeps a take from passing: rows of what is at fault, by how many metres, and in which frames.
-
-    What no length tells, such as a palm that faces the wrong way or an arm inside the trunk, counts as metres."""
-    from motion_readback import FAILS
-    grave, rows = 9., []
-    for name in ("clearance", "loadClearance", "contacts", "targets", "reach"):
-        for row in keys.get(name) or ():
-            if row.get("passed") is True or name == "reach" and row["maxShortfallMetres"] <= solver.TARGET:
-                continue
-            size = next((row[key] for key in ("depthMetres", "maxDriftMetres", "errorMetres", "maxShortfallMetres") if key in row), grave)
-            if name in ("contacts", "targets") and size <= row["toleranceMetres"]:
-                size = grave
-            rows.append(((name, row.get("part") or row.get("joint"), row.get("obstacle") or row.get("object")), size,
-                         (row["frame"]-2, row["frame"]+3) if "frame" in row else (row["startFrame"], row["endFrame"])))
-    return rows+[(("warning", text, None), grave, None) for text in keys.get("warnings") or () if text.endswith(FAILS)]
 
 
 def _known(row, old):

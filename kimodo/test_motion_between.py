@@ -502,6 +502,32 @@ class Request(unittest.TestCase):
                         self.assertEqual(list(status["result"]["keys"])[:3], ["schema", "passed", "next"])
                         self.assertIn('between {"text"', status["result"]["keys"]["next"])
 
+    def test_a_take_with_small_faults_hears_of_it_too(self):
+        hand = dict(part="right-hand", obstacle="shelf", depthMetres=.03, startFrame=45, endFrame=55)
+        cup = dict(name="cup", held=[dict(joint="right-hand", startFrame=9, endFrame=60)])
+        solid = dict(name="cupBody", object="cup", kind="body", boxMin=[-.04, 0, -.04], boxMax=[.04, .1, .04])
+
+        def answer(args, **keys):
+            with tempfile.TemporaryDirectory() as folder:
+                (Path(folder)/"a").mkdir()
+                (Path(folder)/"a/request.json").write_text(json.dumps(dict(name="motion_keyframe", args=dict(REACH, **args))), "utf-8")
+                status = dict(id="a", state="done", result=dict(frames=91, keys=dict(dict(passed=False, warnings=[]), **keys)))
+                request.offer(status, Path(folder), lambda: True)
+                return status["result"]["keys"]
+        told = answer({}, clearance=[hand])
+        self.assertTrue(told["next"].startswith("One small fault is left"), told["next"])
+        self.assertIn('between {"text"', told["next"])
+        self.assertIn("2 small faults are", answer({}, clearance=[hand, dict(hand, part="left-hand")])["next"])
+        self.assertNotIn("next", answer({}, clearance=[dict(hand, depthMetres=.06)]))
+        self.assertNotIn("next", answer({}, clearance=[hand], warnings=["The left forearm is 0.14 m inside the torso."+motion_keys.motion_readback.FAILS]))
+        # What is held without a body was never measured. The answer says so, whether the take passes or not.
+        told = answer(dict(objects=[cup]), passed=True)
+        self.assertEqual(list(told)[:3], ["passed", "unmeasured", "next"])
+        self.assertIn("cup has no body", told["unmeasured"])
+        self.assertNotIn("unmeasured", answer(dict(objects=[cup], obstacles=[solid]), passed=True))
+        self.assertIn("unmeasured", answer(dict(objects=[cup]), passed=True, between=dict(kept=True)))
+        self.assertEqual(request.TARGET, motion_keys.TARGET)
+
     def test_the_words_an_agent_reads(self):
         self.assertIs(motion_keys.PROPERTIES["between"], request.SCHEMA)
         shown = plugin.hosted().shown["motion_keyframe"]
