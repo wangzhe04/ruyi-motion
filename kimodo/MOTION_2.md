@@ -1040,7 +1040,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - 下一个姿态只写了一只支撑脚时，会用那只脚到位，另一只脚尖点地留在后面。已写好的脚和手不会被改动。
 - `result.keys.steps` 列出每次落脚的帧号。`result.keys.detours` 只在需要时出现，列出手臂改走近路的帧段，看一眼那几帧即可。复核时会重新求解，只有直走真的会甩臂的帧段才算数。
 - 脚站定以后仍可以改膝盖朝向：后面的姿态给同一只脚写 `swivelDegrees`，脚不动，膝盖打开。手握住东西时手肘同理。
-- 两三步也这样写，不要手摆：手摆的脚容易在几帧里窜出去，手臂也常常忘了动。`warnings` 会写 `foot shoots` 和 `Both arms hang still`。从规则 63 起，两只手量到都贴着同一件有形状的东西时，不再提示手臂没摆。
+- 两三步也这样写，不要手摆：手摆的脚容易在几帧里窜出去，手臂也常常忘了动。`warnings` 会写 `foot shoots` 和 `Both arms hang still`。从规则 63 起，两只手量到都贴着同一件有形状、跟着人走的东西时，不再提示手臂没摆。手垂着碰到裙子，或沿着不动的扶手滑过，仍会提示。
 - 只用于几步路的靠近、转身和退开，奔跑见下一节的 `"move":"run"`。较长的行走和上下坡仍建议用 `kimodo_generate` 生成后拼接。
 
 常见错误会在排队前用一行说明，例如 `poses[1].frame is 60 but the clip has 60 frames (0 to 59)`。`expectedSources` 和 `idempotencyKey` 的用法与 `motion_compose` 相同。默认只输出 NPZ 主件，导入 Blender 或 Godot 前传 `"blender":true`，导入 UE 传 `"unreal":true`。引用的来源若是从视频估算的姿态，结果会继续标记为估算来源。
