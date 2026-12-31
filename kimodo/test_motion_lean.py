@@ -88,7 +88,7 @@ class LeanTests(KeyTests):
             with self.subTest(place):
                 _, (result, _, _) = self.reaching(place)
                 text, write = self.lean(result["keys"])
-                self.assertIn("Move the pelvis or the target.", text)
+                self.assertRegex(text, r"Move the (pelvis|target)")
                 self.assertNotIn("Lean", text)
                 self.assertFalse(write)
 

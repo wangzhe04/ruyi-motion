@@ -47,6 +47,7 @@ def _rule(code, pattern, unit=None):
 # The first that matches wins.
 RULES = [_rule(*row) for row in (
     # Reach, hands and feet
+    ("hands_exchanged", r"leftHand and rightHand look exchanged: in every pose that places both, the left palm is on the person's right of the right one, by %v m at frame #", "m"),
     ("out_of_reach_note", r"%p is %v m out of reach at frame #", "m"),
     ("pelvis_followed", r"The pelvis moved %v m in frames # to #\. The %p miss fell from %n(before) to %n(after) m", "m"),
     ("pelvis_held", r"The pelvis stayed on its track because "),

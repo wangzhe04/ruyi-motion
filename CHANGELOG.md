@@ -2,6 +2,9 @@
 
 - 这是预览版，版本号 `2.5.0-preview.1`，规则 63。已保存的动作仍按做它时的规则核对。用旧请求重做，结果可能和 2.4.0 不同。
 - 在姿势里写 `"way":"auto"`，只给手的位置或看哪里，骨盆、躯干和脚由引擎补上，需要时会踮脚、弯腰、蹲下、单膝跪、迈步或转脚。也可以写 `stand`、`tiptoe`、`bend`、`squat`、`kneel` 指定做法。做了什么、没做成的原因在 `result.keys.ways`。
+- 两只手拿同一件东西时，`way` 也能替你找身体：两手相距 0.9 米以内，弯腰、起身都跟着两只手走。走路出发和到达的姿势只写骨盆站哪，引擎补上前倾，脚留在原处。
+- 写了 `steps` 而那个步数会让腿够不着时，引擎多走一步把脚收拢。步数够用时照写的走。
+- 提示直接给数：够不到时写明躯干要前倾几度，或骨盆往哪边移几厘米（两只手只给一个移法，前面有家具挡着就不给）；手陷进箱子时给出该写的坐标；脚跟必须抬起时不再劝你踩平，并说明想踩平要把骨盆往后移多少；东西自己飞走时点名哪些姿势漏写了手。
 - `kimodo_status` 可加 `view="focus"`，先看没达到的目标、互相冲突的写法、帧号和下一步。`view="edits"` 给出试算过的改法。
 - `kimodo_review` 可加 `quick=true`，几张关键画面直接随回答返回，不用 Blender。再加 `film=true` 另出 MP4。
 - `graspFit` 试算抓握：从架子上托盒子（`pickup`、`delayLift`、`draw`、`restage`），单手捏持（`pinch`）。原稿保留，只有试算合格的才给出完整的建议稿。
@@ -14,7 +17,7 @@
 - 两腿长时间穿在一起，而左脚大部分时间在右脚的右边时，报告会说明两种可能：人转了身而脚没跟着迈，就在前一个姿势写 `move=turn`；否则核对 `leftFoot` 和 `rightFoot` 是否写反。它还写出那一帧人的左边是哪个方向，不再劝你把脚分开。
 - `lockFeet` 遇到另一只脚站稳时，把拖步改成抬脚迈步。承重的脚不动，记在 `carries` 里。
 - `motion_find` 按一句话找现成的动作配方和范例。另装真人动作包后也能找真人动作，安装包里不含这个动作包。
-- 新增六个范例：捡起杯子放到桌上、握着杯把拾杯、单腿站立抓脚踝拉伸、手指环握脚踝、单膝跪地擦地、下高车后走向车尾。
+- 新增七个范例：双手把箱子搬到身后的桌上、捡起杯子放到桌上、握着杯把拾杯、单腿站立抓脚踝拉伸、手指环握脚踝、单膝跪地擦地、下高车后走向车尾。
 - 可选的 NVIDIA 加速和多任务并行默认关闭。
 - 每秒动画的求解用时和 2.4.0 的对比见发布说明。
 
@@ -22,6 +25,9 @@
 
 - This is a preview, version `2.5.0-preview.1`, rules 63. Saved motions are still checked by the rules they were made with. Making an old request again may give a different result than 2.4.0.
 - Write `"way":"auto"` in a pose and give only where a hand goes or where to look. The engine adds pelvis, trunk and feet, and goes on tiptoe, bends, squats, kneels, steps or turns the feet where people would. `stand`, `tiptoe`, `bend`, `squat` and `kneel` ask for one way. `result.keys.ways` says what was done, and why something was not.
+- `way` also finds the body when both hands are on one thing, up to 0.9 m apart: it bends and rises with the two of them. Where a walk starts and ends, write only where the pelvis stands. The engine adds the lean and the feet stay.
+- With `steps`, one more step closes the feet where the written number would overreach. Where the number is enough it is kept.
+- Notes give the number to write: how many degrees the trunk has to lean for a hand that stays short, or by how much the pelvis has to move (one move for both hands, none where furniture stands in the way), the place for a hand inside a box, how far back the hips have to go for a flat foot where the heel has to come up, and which poses left the hands out when a thing flies off by itself.
 - `kimodo_status` takes `view="focus"` for missed goals, conflicting fields, frames and the next step, and `view="edits"` for changes that were tried.
 - `kimodo_review` takes `quick=true` and returns a few key pictures in the answer, without Blender. Add `film=true` for an MP4.
 - `graspFit` tries out grips: taking a box from a shelf on the palm (`pickup`, `delayLift`, `draw`, `restage`) and a pinch with one hand (`pinch`). The original stays. Only a trial that passes gives a complete proposal.
@@ -34,6 +40,6 @@
 - When the legs go through each other for a second or more with the left foot mostly on the right side of the right one, the report names both causes: hips that turned while the feet stayed, which need `move=turn` on the pose before, or `leftFoot` and `rightFoot` exchanged. It gives the person's own left at that frame and no longer says to set the feet farther apart.
 - `lockFeet` turns a drag into a step when the other foot stands. A foot that carries the body stays and is listed in `carries`.
 - `motion_find` finds recipes and examples by a sentence. With the separate pack of recordings it finds those too. The package does not hold that pack.
-- Six new examples: a cup from the floor to the table, a mug picked up by its handle, a standing ankle stretch, fingers wrapped around the ankle, wiping the floor on one knee, and leaving a high car towards its rear.
+- Seven new examples: a box carried with both hands to the table behind, a cup from the floor to the table, a mug picked up by its handle, a standing ankle stretch, fingers wrapped around the ankle, wiping the floor on one knee, and leaving a high car towards its rear.
 - The optional NVIDIA helper and jobs side by side are off by default.
 - The release notes compare the time per second of animation with 2.4.0.

@@ -577,7 +577,7 @@ open an umbrella while walking out of a door""".splitlines()
                     "pick up a coin from a box", "pull the door open, step out and close it", "推开玻璃门", "爬下卡车的梯子",
                     "close a drawer", "get into a supercar", "get in and out of the car"]
         examples = motion_recipes.examples()
-        self.assertEqual((len(motion_recipes.recipes()), len(examples)), (94, 34))
+        self.assertEqual((len(motion_recipes.recipes()), len(examples)), (94, 35))
         self.assertIn("ankle-wrap", examples)
         rows = motion_recipes.recipes() + [motion_recipes.example(n) for n in examples]
         poses = [pose(i, str(i), GROUND) for i in (0, 42, 90, 119)]
@@ -674,7 +674,7 @@ open an umbrella while walking out of a door""".splitlines()
         mixed = motion_plan.guide(dict(actions=["get in and out of the car", "enter-driver-seat-car"]))
         self.assertIn("car-full-cycle ", " ".join(mixed["available"]))
         self.assertEqual([r["id"] for r in mixed["recipes"]], ["enter-driver-seat-car"])
-        self.assertLess(len(json.dumps(mixed, ensure_ascii=False)), 9205)
+        self.assertLess(len(json.dumps(mixed, ensure_ascii=False)), 9240)
         entry = motion_recipes.example("enter-driver-seat-car")
         both = motion_plan.guide(dict(actions=[entry["title"], entry["id"]]))
         self.assertEqual(both["examples"][entry["id"]], entry)

@@ -1,0 +1,84 @@
+{
+  "id": "box-to-other-table",
+  "title": "双手把箱子搬到身后的桌上",
+  "aliases": [
+    "carry a box to another table",
+    "carry a box",
+    "move a box from one table to another",
+    "pick up a box with both hands",
+    "搬箱子",
+    "双手搬箱子",
+    "双手搬纸箱",
+    "端箱子转身放下",
+    "把箱子搬到另一张桌上"
+  ],
+  "note": "箱子的路线写在 objects.keys，两只手每个姿势都用 space 跟着箱子，掌心在箱侧外 3 厘米。走路和转身交给 move，弯腰交给第一个姿势的 way:auto，脚、脊柱都不用写。The box follows its own keys. Both hands repeat their place in box space in every pose until they let go. move places the steps, way auto at the first pose bends the body. Leave feet and spine out.",
+  "request": {
+    "frames": 250,
+    "layers": {"breath": {}, "alive": 0.5},
+    "objects": [
+      {
+        "name": "box",
+        "origin": [0, 0.89, 0.6],
+        "keys": [
+          {"frame": 36, "position": [0, 0.89, 0.6], "degrees": 0},
+          {"frame": 58, "position": [0, 1.08, 0.42], "degrees": 0},
+          {"frame": 80, "position": [0.4, 1.08, -0.08], "degrees": 90},
+          {"frame": 102, "position": [0, 1.08, -0.52], "degrees": 180},
+          {"frame": 150, "position": [0, 1.08, -1.72], "degrees": 180},
+          {"frame": 172, "position": [0, 0.89, -1.96], "degrees": 180}
+        ]
+      }
+    ],
+    "obstacles": [
+      {"name": "crate", "object": "box", "boxMin": [-0.2, 0.75, 0.48], "boxMax": [0.2, 1.03, 0.72]},
+      {"name": "table-a", "boxMin": [-0.5, 0.71, 0.42], "boxMax": [0.5, 0.75, 0.95]},
+      {"name": "table-b", "boxMin": [-0.5, 0.71, -2.31], "boxMax": [0.5, 0.75, -1.78]}
+    ],
+    "poses": [
+      {"frame": 0, "way": "auto", "head": {"lookAt": "box"}},
+      {
+        "frame": 26,
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 36,
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 58,
+        "move": "turn",
+        "pelvis": {"position": [0, 0.99, -0.06], "yawDegrees": 0},
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 102,
+        "move": "walk",
+        "pelvis": {"position": [0, 0.99, -0.1], "yawDegrees": 180},
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 150,
+        "pelvis": {"position": [0, 0.99, -1.3], "yawDegrees": 180},
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 172,
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 186,
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {"frame": 212, "leftHand": {"relax": true}, "rightHand": {"relax": true}},
+      {"frame": 236, "head": {"lookAt": [0, 1.55, -4]}}
+    ]
+  }
+}

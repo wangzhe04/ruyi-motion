@@ -4174,6 +4174,10 @@ def holder(args, contacts, joint, frame):
     return ""
 
 
+FIST = .10                                     # metres that a hand closes round
+PALM_OUT = .03                                 # metres from the skin of a thing to the middle of a palm that lies on it
+
+
 def grips(args, tracks, sk):
     """How each thing lies in the hand that takes it: how far its handle is from the palm, and how far askew in the fist."""
     carrier, size, n = carried_by(tracks, sk), args.get("characterScale", 1.), len(tracks["root_positions"])
@@ -4217,6 +4221,23 @@ def grips(args, tracks, sk):
                     rows[-1]["tipAt"] = "little finger"
                 rows[-1]["askewDegrees"] = round(min(leant(hold["joint"][:-5], r[f], v, lean_of(hold))[1] for v in (way, -way)), 1)
     return rows
+
+
+def skin_at(args, tracks, sk, name, joint, frame):
+    """Where on this thing a palm belongs that takes it from the side, in its own space, or its origin. The middle of a crate is no place for a palm. Its side is, a
+    little out for the flesh. A handle stays the place to take: the origin lies outside of the solids, the thing is a rod, or a fist closes round it."""
+    row = next(row for row in args["objects"] if row["name"] == name)
+    skins = [Solid(box) for box in args.get("obstacles", ()) if box.get("object") == name and not box.get("ghost")] if motion_rules.rule() >= 63 and "points" not in row else []
+    carrier, size = carried_by(tracks, sk), args.get("characterScale", 1.)
+    turned, at = tracks_of(args, len(tracks["root_positions"]), carrier)[name]
+    home, p = home_of(row)*size, carrier(joint)[1]
+    if not skins or min(solid.distance(home[None])[0] for solid in skins) > .01*size:
+        return [0, 0, 0]
+    spot = turned[frame].T @ (p[frame]-at[frame])*size+home
+    skin = min(skins, key=lambda solid: solid.distance(spot[None])[0])
+    if np.sort(np.ptp(np.asarray(skin.corners), axis=0))[1] <= FIST*size:
+        return [0, 0, 0]
+    return (((skin.surface(spot[None])+PALM_OUT*size*skin.out(spot[None]))[0]-home).round(2)+0.).tolist()
 
 
 def swung(args, tracks, sk):
@@ -4279,6 +4300,124 @@ def instead(args, trace, tracks, sk, contacts, joint, first, end, peak, folded=F
                                  written=[(part, row["frame"]) for row in args["poses"] for part in (key, "pelvis") if "position" in row.get(part, {})])
 
 
+ANKLE_BENDS, SHIN_LEANS = 48., 40.            # degrees: what an ankle gives at most, and a shin over a flat foot that is still at ease
+
+
+def flat_foot(args, tracks, joint, frame, size):
+    """Why not to put this foot flat, and how far back the hips would have to be for it. "" where a flat foot is fine: the shin leans as far as the ankle would bend."""
+    if motion_rules.rule() < 63:
+        return ""
+    hip, knee, ankle = tracks["posed_joints"][frame, SIDES[joint.split("-")[0]]["leg"][:3]]
+    shin, thigh = float(np.linalg.norm(knee-ankle)), float(np.linalg.norm(hip-knee))
+    leans = float(np.degrees(np.arccos(np.clip((knee-ankle)[1]/shin, -1., 1.))))
+    if leans <= ANKLE_BENDS:
+        return ""
+    text = f"Leave it up: with the foot flat the ankle would bend by {leans:.0f} degrees, people reach about 45."
+    ahead = (knee-ankle)[[0, 2]]/max(float(np.hypot(*(knee-ankle)[[0, 2]])), 1e-9)
+    high = float((hip-ankle)[1])-shin*np.cos(np.radians(SHIN_LEANS))
+    if leans < 90. and abs(high) < thigh:
+        back = float((hip-ankle)[[0, 2]] @ ahead)-(shin*np.sin(np.radians(SHIN_LEANS))-float(np.sqrt(thigh**2-high**2)))
+        import motion_ways
+        at, there = tracks["posed_joints"][frame, 0][[0, 2]], tracks["posed_joints"][frame, 0][[0, 2]]-back*ahead
+        if .02 < back < .4 and not sits(args, frame) and not motion_ways.blocked(motion_ways.solids(args, size), at, there):
+            text += f" If it has to be flat, move the pelvis back by {back*size:.2f} m there and lean the trunk forward to balance it."
+    return text
+
+
+def sits(args, frame):
+    """Whether the pelvis rests on something at this frame."""
+    before = next((row for row in reversed(args["poses"]) if row["frame"] <= frame), {})
+    after = next((row for row in args["poses"] if row["frame"] >= frame), {})
+    return any(part.split("@")[0] == "pelvis" for row in (before, after) for part in row.get("support", ()))
+
+
+def during(args, tracks, side, off, a, b, peak, sk, size):
+    """In which poses a move of the pelvis that was measured at the peak is the right one: where the place and the body are the same as there."""
+    place, root = points(tracks, sk, side+"-hand")+off, tracks["root_positions"]
+    frames = [row["frame"] for row in args["poses"] if a <= row["frame"] < b and motion_lean.goes_along(args, side, row["frame"]) is False]
+    same = [f for f in frames if np.linalg.norm(place[f]-place[peak]) < .04 and np.linalg.norm(root[f]-root[peak]) < .04]
+    if not same:
+        return f" around frame {peak}"
+    return f" in the pose{'s' if len(same) > 1 else ''} at {', '.join(map(str, same[:4]))}{' and so on' if len(same) > 4 else ''}"
+
+
+CROUCH = .5                                    # metres of the reference that a pelvis stays above the ground when nothing but the height of a hand asks for it
+
+
+def nearer(args, tracks, rest, astray, frame, size):
+    """How to bring the shoulders close enough for hands that stay short of their places: (words for the pelvis, words for the target). One move serves both hands.
+    On the level the body comes nearer. A place far below or above what a stretched arm gets needs another height, of the body or of the place."""
+    discs, down, up = [], 0., 0.
+    for side in ("left", "right"):
+        off = astray.get(side+"-hand")
+        if off is None or motion_lean.goes_along(args, side, frame) is not False:
+            continue                                           # What goes along with the body gets no nearer by moving it.
+        arm = SIDES[side]["arm"]
+        way = tracks["posed_joints"][frame, arm[3]]+off[frame]-tracks["posed_joints"][frame, arm[1]]
+        reach = motion_lean.STRAIGHT*float(np.linalg.norm(rest[arm[2]])+np.linalg.norm(rest[arm[3]]))
+        rise, most = float(way[1]), .9*reach
+        down, up = max(down, -rise-most), max(up, rise-most)
+        discs.append((way[[0, 2]], float(np.sqrt(reach**2-min(abs(rise), most)**2))-.01))
+    # The least move into all the circles. Two hands may ask one body for different things: then nothing is said.
+    move = np.zeros(2)
+    for _ in range(60):
+        for middle, radius in discs:
+            gap = middle-move
+            far = float(np.hypot(*gap))
+            if far > radius:
+                move = move+gap*(1.-radius/far)
+    import motion_ways
+    pelvis = tracks["posed_joints"][frame, 0]
+    hips = pelvis[[0, 2]]
+    # So low nobody goes on flat feet. That asks for another way down, and not for a number.
+    if not discs or sits(args, frame) or down > .02 and pelvis[1]-args.get("groundMetres", 0.)/size-down < CROUCH:
+        return "", ""
+    if any(np.hypot(*(middle-move)) > radius+.01 for middle, radius in discs) or motion_ways.blocked(motion_ways.solids(args, size), hips, hips+move):
+        return "", ""                                          # Or something stands where the body would have to go.
+    move, down, up = move*size, down*size, up*size
+    if max(np.hypot(*move), down) > 1. or down > .02 and up > .02:
+        return "", ""
+    vector = [round(float(v), 2)+0. for v in (move[0], -down if down > .02 else 0., move[1])]
+    hips = f" by {vector}{' with a step for the feet' if np.hypot(*move) > .12 else ''}" if max(map(abs, vector)) > .02 else ""
+    return hips, f"{up:.2f} m lower" if up > .02 else ""
+
+
+def hands_exchanged(args, tracks, sk, astray, size):
+    """One sentence if the left hand is on the person's right of the right one wherever the poses put both on the same thing or in the same place of the scene.
+    The arms then go through each other and the belly, and no other note says why. Places on the own body are left alone: folded arms cross."""
+    names, xyz, rows = list(sk.bone_order_names), tracks["posed_joints"], []
+    # Where the hands should be, and not where they got stuck.
+    palms = {side: points(tracks, sk, side+"-hand")+astray.get(side+"-hand", 0.) for side in SIDES}
+    things = {row["name"] for row in args.get("objects", ()) if "points" not in row}       # On a pole one hand goes over the other.
+    for pose in args["poses"]:
+        left, right, f = pose.get("leftHand", {}), pose.get("rightHand", {}), pose["frame"]
+        space = left.get("space", "world")
+        if "position" not in left or "position" not in right or right.get("space", "world") != space or space not in things | {"world"}:
+            continue
+        gap, middle, wide = palms["left"][f]-palms["right"][f], (palms["left"][f]+palms["right"][f])/2, []
+        if abs(gap[1]) > .12:
+            return None                                        # A broom, a rope: one hand is above the other.
+        for part in ("Arm", "Leg"):                            # A chest that turned has its own left.
+            across = xyz[f, names.index("Left"+part)]-xyz[f, names.index("Right"+part)]
+            level = float(np.hypot(across[0], across[2]))
+            if level < .5*np.linalg.norm(across):
+                return None                                    # Lying on the side there is no left in the ground plan.
+            own = across[[0, 2]]/level
+            wide.append(float(gap[[0, 2]] @ own)*size)
+            if (middle-(xyz[f, names.index("Left"+part)]+xyz[f, names.index("Right"+part)])/2)[[0, 2]] @ [-own[1], own[0]] < .05:
+                return None                                    # Behind the back: whoever turns round has them right.
+        rows.append((max(wide), f, own.round(1)+0., space))
+    if len(rows) < 2 or max(row[0] for row in rows) > -.12*size:
+        return None
+    wide, f, own, space = min(rows, key=lambda row: row[0])
+    return (f"leftHand and rightHand look exchanged: in every pose that places both, the left palm is on the person's right of the right one, by {-wide:.2f} m at frame {f}. "
+            f"The person's own left is [{own[0]:.1f}, 0, {own[1]:.1f}] there. Exchange the two places, unless the arms are meant to cross.")
+
+
+ALIKE = 40.                                    # degrees between two looks that one turn of the body serves
+GLANCE = 25.                                   # degrees that the eyes add to a neck without strain
+
+
 def report(args, values, sk, trace):
     """Compact numbers, one-line warnings and the frames worth looking at."""
     tracks, size = replay(values, sk), args.get("characterScale", 1.)
@@ -4323,12 +4462,22 @@ def report(args, values, sk, trace):
                     leaning, write = motion_lean.advice(lean, side, a, b)
                     if write:
                         clamped[-1]["write"] = [dict(poses=write)]
+                hips = aim = ""
+                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and not leaning and not args.get("base") and not args.get("partners") and joint in trace["astray"]:
+                    hips, aim = nearer(args, tracks, offsets_of(sk), trace["astray"], peak, size)
+                # A place too high for the arm needs both, however near the body goes.
+                hips += hips and during(args, tracks, side, trace["astray"][joint], a, b, peak, sk, size)
+                asks = (f"ove the pelvis{hips} and the target {aim}: it takes both." if hips and aim else f"ove the target {aim}." if aim else
+                        f"ove the pelvis{hips}, or the target." if hips else "ove the pelvis or the target.")
+                along = motion_rules.rule() >= 63 and limb == "hand" and not folded and motion_lean.goes_along(args, side, peak)
+                if along:
+                    asks = "ove the target nearer. Its place goes along with the body."
                 # This alone fails the take, so no note on a wrist comes before it, or it is cut off and nobody knows why.
                 warnings.append((-1.-short[peak], f"{names[joint]} is {where} at frame {peak} "
-                                 f"(frames {a} to {b-1}). "+(held+", or move the pelvis." if held else f"It holds {thing!r} and stays at its last place "
+                                 f"(frames {a} to {b-1}). "+(held+(f", or m{asks}" if hips and aim else f", or move the pelvis{hips}.") if held else f"It holds {thing!r} and stays at its last place "
                                                              "while the body goes on. Give it a position with space chest or pelvis there, so that it comes along."
-                                                             if thing else leaning+("Or move the pelvis or the target." if leaning else "Move the pelvis or the target.")+(
-                                                                 " Or leave pelvis, spine and feet out and write way auto: then the engine finds the body." if limb == "hand" and motion_rules.rule() >= 8
+                                                             if thing else leaning+("Or m" if leaning else "M")+asks+(
+                                                                 " Or leave pelvis, spine and feet out and write way auto: then the engine finds the body." if limb == "hand" and motion_rules.rule() >= 8 and not along
                                                                  and not args.get("base") and not args.get("partners") and not any("way" in row for row in args["poses"]) else ""))))
 
     def stretched(joint, frame):
@@ -4387,7 +4536,7 @@ def report(args, values, sk, trace):
                              f"clip starts, or leave snap out and put the hand on the thing: {{\"position\": [0,0,0], \"space\": \"{thing}\"}}."))
         if row["handleToPalmMetres"] > .05 and not (row.get("onItsSide") or row.get("palmOnSolid")):
             warnings.append((-.5, f"The {side} takes {thing!r} at frame {row['startFrame']} from {row['handleToPalmMetres']:.2f} m away, and it floats "
-                             f"beside the palm from then on. Put the hand on it in that pose: {{\"position\": [0,0,0], \"space\": \"{thing}\"}}, or let "
+                             f"beside the palm from then on. Put the hand on it in that pose: {{\"position\": {json.dumps(skin_at(args, tracks, sk, thing, row['joint'], row['startFrame']), separators=(',', ':'))}, \"space\": \"{thing}\"}}, or let "
                              "the hold start when the hand is there. A big thing that is held at its side is fine: give it a box in obstacles."))
         elif row.get("askewDegrees", 0.) > GRIP:
             warnings.append((-.45, f"{thing!r} lies {row['askewDegrees']:.0f} degrees askew in the {side} from frame {row['startFrame']} on. In the pose "
@@ -4455,10 +4604,13 @@ def report(args, values, sk, trace):
                              "Let it step earlier, shorten the step or lower the pelvis key.")
                          + "".join(f" At the take-off at frame {row['startFrame']} it is still {lowered[row['startFrame']]:.2f} m lower, so hands reach less high in that flight."
                                    for row in [row for row in args.get("ballistic", ()) if lowered[row["startFrame"]] > .01][:2])))
+    if motion_rules.rule() >= 63 and not args.get("base") and (text := hands_exchanged(args, tracks, sk, trace["astray"], size)):
+        warnings.append((-1.2, text))
     for joint, (up, _) in trace["heels"].items():
         if up.max() > 5.:
             a, b, peak = max(ranges(up, 1.), key=lambda row: up[row[2]])
-            warnings.append((-.01, f"On the {joint.replace('-', ' ')}, the heel comes up by {up[peak]:.0f} degrees at frame {peak} (frames {a} to {b-1}) to ease the ankle. Set pitchDegrees to 0 to keep the foot flat."))
+            warnings.append((-.01, f"On the {joint.replace('-', ' ')}, the heel comes up by {up[peak]:.0f} degrees at frame {peak} (frames {a} to {b-1}) to ease the ankle. "
+                             f"{flat_foot(args, tracks, joint, peak, size) or 'Set pitchDegrees to 0 to keep the foot flat.'}"))
     stepped = trace["stepped"]*size
     if stepped.max(initial=0.) > EASY*size:
         peak = int(stepped.argmax())
@@ -4500,20 +4652,31 @@ def report(args, values, sk, trace):
             if far > most and not any(first < b and a < last for first, last in leaps(args)):
                 warnings.append((-.3, f"The {side} foot travels {far*size:.2f} m in one step between frames {a} and {b}. "
                                  "Add poses with shorter steps."))
+    missed, eyes, ways = [], 12. if motion_rules.rule() < 63 else GLANCE, {}
     for i, point in trace["gaze"].items():
         frame = trace["late"]("head", args["poses"][i]["frame"])
         turned = tracks["global_rot_mats"][frame, 6]
         ray = point-tracks["posed_joints"][frame, 6]-turned @ EYES
         error = float(np.degrees(np.arccos(np.clip(turned[:, 2] @ ray/max(np.linalg.norm(ray), 1e-9), -1., 1.))))
-        if error > 12.:
+        if error > eyes:
             x, y, z = tracks["global_rot_mats"][frame, 3].T @ ray
             side, tilt = np.degrees(np.arctan2(x, z)), np.degrees(np.arctan2(y, np.hypot(x, z)))
             where, limit, way = ((f"{abs(side):.0f} degrees to the {'left' if side > 0 else 'right'}", NECK_YAW, "Turn")
                                  if abs(side) > NECK_YAW or abs(tilt) <= NECK_PITCH else
                                  (f"{abs(tilt):.0f} degrees {'up' if tilt > 0 else 'down'}", NECK_PITCH, "Tilt"))
-            warnings.append((-.1, f"The head stops {error:.0f} degrees short of lookAt at frame {frame}. The point lies "
-                             f"{where} of the chest, the neck reaches {limit:.0f}. {way} the pelvis or spine {error:.0f} "
-                             "degrees towards it, or choose a point nearer to where the chest faces."))
+            ways[frame] = turned.T @ ray/max(np.linalg.norm(ray), 1e-9)
+            missed.append((error, frame, f". The point lies {where} of the chest, the neck reaches {limit:.0f}. {way} the pelvis or spine {error:.0f} "
+                                         "degrees towards it, or choose a point nearer to where the chest faces."))
+    groups = [[row] for row in missed]
+    if motion_rules.rule() >= 63:
+        groups = []                                            # One look that goes on over many poses is told once. Looks to other sides ask for something else.
+        for row in sorted(missed, reverse=True):
+            same = next((group for group in groups if ways[group[0][1]] @ ways[row[1]] > np.cos(np.radians(ALIKE))), None)
+            same.append(row) if same else groups.append([row])
+    for (error, frame, rest), *others in groups:
+        more = [f"{other[1]} ({other[0]:.0f})" for other in others]
+        warnings.append((-.1, f"The head stops {error:.0f} degrees short of lookAt at frame {frame}"
+                         f"{' (and at '+', '.join(more[:6])+(' and more' if len(more) > 6 else '')+')' if more else ''}{rest}"))
     flights, notes = motion_flight.described(args, tracks, trace["path"])
     warnings.extend(notes)
     warnings.sort(key=lambda row: row[0])

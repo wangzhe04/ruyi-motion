@@ -796,6 +796,13 @@ def carried(scene, window):
                 if hold.get("level") and degrees > FINDINGS["held_tilt"].warning:
                     fix = ("Keep the wrist steady or use hangs:true if the object starts upright." if hand else
                            f"Keep the {joint} upright or attach {name} to a hand with hangs:true.")
+                    other = "left" if joint.startswith("right") else "right"
+                    there = next((p[other+"Hand"] for p in reversed((stage.args or {}).get("poses", ())) if p["frame"] <= f and {"position", "relax"} & p.get(other+"Hand", {}).keys()), {})
+                    # Not somebody who hands it over: the other hand is on it where it tilts, and has no hold of its own.
+                    if hand and motion_rules.rule() >= 63 and there.get("space") == name and not any(h["joint"] == other+"-hand" for h in holds):
+                        # One wrist turns what two hands carry. The thing goes its own way instead, and both hands go with it.
+                        fix = (f"Two hands carry it: take held out, give {name} its own keys with degrees, and write both hands with space {name!r} in every pose. "
+                               "See motion_guide {\"example\":\"box-to-other-table\"}.")
                     found.append(find("held_tilt", "warning", (start, end), f, f"{name} should stay level but tilts {degrees:.1f} degrees at frame {f}.",
                                       fix, value=degrees, part=name, at=at[f], weight=1+degrees/90))
                 if name not in seen and "points" not in thing and not any(s.get("object") == name for s in stage.obstacles):
@@ -1006,6 +1013,27 @@ def _slip(scene, request, touch, palm):
 JUMPS, ALONE, BRAKES, STOPS, FAST = (FINDINGS[kind] for kind in ("part_jumps", "moves_alone", "brakes_alone", "stops_dead", "part_too_fast"))
 
 
+def _left_out(stage, name, start, k):
+    """A pose that does not mention a hand sends it on to its next place. Who put the hands on a thing once and then only moved the thing hears that."""
+    if motion_rules.rule() < 63 or not stage.args or "partners" in stage.args:
+        return ""
+    poses, gone = [p for p in stage.args.get("poses", ()) if "auto" not in p], {}
+    for side in ("leftHand", "rightHand"):
+        told = [(p["frame"], p[side]) for p in poses if {"position", "relax"} & p.get(side, {}).keys()]
+        before = [row for row in told if row[0] <= k]
+        after = [row for row in told if row[0] > k]
+        if before and after and before[-1][1].get("space") == name and (after[0][1].get("space"), after[0][1].get("position")) != (name, before[-1][1].get("position")):
+            frames = [p["frame"] for p in poses if before[-1][0] < p["frame"] < after[0][0]]
+            if frames:
+                gone.setdefault((before[-1][0], after[0][0], tuple(frames)), []).append(side)
+    if not gone:
+        return ""
+    (first, last, frames), sides = max(gone.items(), key=lambda item: len(item[1]))
+    listed = ", ".join(map(str, frames[:8]))+(" and so on" if len(frames) > 8 else "")
+    return (f"{' and '.join(sides)} {'are' if len(sides) > 1 else 'is'} on {name} at frame {first} and left out after that, so {'they go' if len(sides) > 1 else 'it goes'} "
+            f"straight to frame {last}. Write the same position with space {name!r} again at {listed}.")
+
+
 def parts(scene, request):
     """A part moves while something pushes or pulls it, or runs on and slows down. It never starts, speeds up or stops by itself."""
     stage, found = scene.stage, []
@@ -1051,7 +1079,7 @@ def parts(scene, request):
                 found.append(find("moves_alone", severity, (a, b+1), k,
                                   f"{name} {'starts to move' if still else 'speeds up'} by itself: from {unit(start)} at frame {start} to {unit(k)} at frame {k}, and nothing holds or pushes it in "
                                   f"frames {a} to {b} (the nearest palm is {max(0., far)*100:.0f} cm away).",
-                                  f"Hold it with a hand while it gains speed (contacts with object {name}, or hand poses in its space over frames {max(0, start-2)} to {k+2}), or let its keys only lose speed "
+                                  _left_out(stage, name, start, k) or f"Hold it with a hand while it gains speed (contacts with object {name}, or hand poses in its space over frames {max(0, start-2)} to {k+2}), or let its keys only lose speed "
                                   "after the hand has let go.", value=gain.max(), part=name, at=track[k], weight=1.5+gain.max(), wide=2.2))
         for f in range(1, len(speed)):
             # It loses nearly all in one frame. Shut in its latch that is what doors do, if they do not come too fast.

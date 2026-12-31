@@ -327,6 +327,9 @@ ROOM = .24                                     # metres from the middle of the b
 SIDEWAYS = .4                                  # metres of a step to the side or back
 MOST = 24                                      # stretches of one request. Each takes a tenth of a second.
 EASY = .3                                      # steps: nobody needs to hear how to do what costs less
+HINGE = 20                                     # degrees of a lean from which on the hips take a share when both hands reach
+UNEVEN = .25                                   # metres of height between two hands from which on one of them leads
+SPAN = .9                                      # metres between two hands that one body serves at once
 
 
 def turned(v, yaw):
@@ -335,9 +338,9 @@ def turned(v, yaw):
     return np.array((v[0]*c+v[1]*s, v[1]*c-v[0]*s))
 
 
-def stances(args, *, closed=None):
+def stances(args, *, closed=None, stations=None):
     """For every pose where the feet are and which way they point if the request leaves the body open there, else None. What is left out of a pose stays as it was,
-    and between two different places the body is on its way."""
+    and between two different places the body is on its way. stations: filled with the poses that write nothing but where an upright body stands. The trunk is open there."""
     poses, ground = args["poses"], args.get("groundMetres", 0.)
     said = [i for i, p in enumerate(poses) if "position" in p.get("pelvis", {}) or "pose" in p]
     stand, tilt, soles, found = dict(at=np.zeros(2), yaw=0., high=STANDS), {}, {}, []
@@ -374,11 +377,16 @@ def stances(args, *, closed=None):
             stand = dict(stand, at=(np.array(feet[0])+feet[1])[[0, 2]]/2)
         next_pose = next((j for j in said if j > i), None)
         later = where(next_pose) if next_pose is not None else (stand and (*stand["at"], stand["high"]))
-        moves = bool(stand) and (later is None or np.abs(np.array(later)-(*stand["at"], stand["high"])).max() > .02)
+        # Hips that sway by less than a hand's length stay over the feet. Since rules 63 a pose that asks for a way still counts as standing there.
+        sways = .1 if stations is not None else .02
+        moves = bool(stand) and (later is None or np.abs(np.array(later)-(*stand["at"], stand["high"])).max() > sways)
         mine = {"position", "pitchDegrees", "rollDegrees", "anchor"} & pelvis.keys() or {"leanDegrees", "sideDegrees"} & p.get("spine", {}).keys()
         rests = any(part.startswith("pelvis") for part in p.get("support", ()))
         open_ = stand and not (mine or any(tilt.values()) or "pose" in p and p["pose"].get("preset") not in ("stand", "relaxed") or moves or rests or stand["high"] < UPRIGHT
                                or any(a <= p["frame"] <= b for a, b in flights))
+        if stations is not None and stand and "position" in pelvis and not (mine-{"position"} or any(tilt.values()) or "pose" in p or feet or rests or stand["high"] < UPRIGHT
+                                                                            or any(a <= p["frame"] <= b for a, b in flights)):
+            stations[i] = dict(stand, planted="written", feet=soles, faces=True)
         if closed is not None:
             # Keep the source of an inherited lean, low pelvis or moving stance. A zero angle closes just its own pose.
             if "pose" in p:
@@ -419,7 +427,7 @@ def stays(args, i):
     return any(row["joint"].endswith("foot") and row["startFrame"] <= frame and before+1 < row["endFrame"] for row in args.get("contacts", ()))
 
 
-def reaches(args, stands, things, n, asked, *, both=None):
+def reaches(args, stands, things, n, asked, *, both=None, stations=None):
     """Stretches in which one hand has places in the world, the body is open and the other hand has nothing of the kind to do. A hand is only where a pose says so:
     between two such poses it is on its way, and only after the last one it stays. asked: the way of every pose. A stretch ends where that changes."""
     poses = args["poses"]
@@ -447,6 +455,14 @@ def reaches(args, stands, things, n, asked, *, both=None):
         name, a, b = hold.get("object", "world"), hold["startFrame"], hold["endFrame"]
         return name == "world" or name in things and all(b <= len(track) and np.allclose(track[a:b], track[a], rtol=0, atol=1e-6) for track in things[name])
 
+    def of(side, i):
+        """What the poses say about this hand here. Between two places it is on its way, so it only counts where it was just told, stays the same or is held."""
+        j, row = next(((j, row) for j, row in reversed(told[side]) if j <= i), (i, {}))
+        then = next((row for j, row in told[side] if j > i), None)
+        same = then is None or all(then.get(key) == row.get(key) for key in ("space", "position"))
+        frame = poses[i]["frame"]
+        return row if j == i or same or any(h["joint"] == side+"-hand" and h["startFrame"] <= frame < h["endFrame"] for h in windows) else {}
+
     if both is not None:
         # As in free(), the other hand can still be at a target from an earlier pose.
         held = {}
@@ -460,18 +476,27 @@ def reaches(args, stands, things, n, asked, *, both=None):
             if len(held) == 2:
                 both[i] = [held[side] for side in SIDES]
 
-    for side in SIDES:
-        rows, others, k = told[side], told["left" if side == "right" else "right"], -1
-        holds = sorted((h["startFrame"], h["endFrame"]) for h in args.get("contacts", ()) if h["joint"] == side+"-hand" and fixed(h))
+    def fixed_until(side, frame, limit):
+        """Last fixed frame of this hand before its next target, including adjoining support windows."""
+        for a, b in sorted((h["startFrame"], h["endFrame"]) for h in args.get("contacts", ()) if h["joint"] == side+"-hand" and fixed(h)):
+            if a < limit and a <= frame+1 < b:
+                frame = min(b-1, limit)
+        return frame
+    joint = [] if stations is None else list(together(args, stands, stations, told, of, spot, asked, n, fixed_until))
+    joined = {run["keys"][0]: run for run in joint}
 
-        def held_until(frame, limit):
-            """Last fixed frame before the next hand target, including adjoining support windows."""
-            for a, b in holds:
-                if a < limit and a <= frame+1 < b:
-                    frame = min(b-1, limit)
-            return frame
+    for side in SIDES:
+        # A hand that stays when the other one lets go has nothing new to say there, but the body goes on for it alone.
+        rows = sorted([*told[side], *((run["later"], of(side, run["later"])) for run in joint if side in run["stays"])], key=lambda row: row[0])
+        others, k = told["left" if side == "right" else "right"], -1
+
+        def held_until(frame, limit, side=side):
+            return fixed_until(side, frame, limit)
 
         def free(first, last):
+            if stations is not None:                           # A hand that has left its place is no reason to give up the reach of the other one.
+                other = "left" if side == "right" else "right"
+                return all(stands[i] and spot(of(other, i), i) is None for i in range(first, last+1))
             return all(stands[i] and not any(spot(row, i) is not None for _, row in [one for one in others if one[0] <= i][-1:]) for i in range(first, last+1))
         while (k := k+1) < len(rows):
             i, row = rows[k]
@@ -499,9 +524,67 @@ def reaches(args, stands, things, n, asked, *, both=None):
                 until = held_until(end, poses[later]["frame"])
                 if until > end:
                     end = release = until
+            meets = min((j for j in joined if j > i and (later is None or j <= later)), default=None)
+            if meets is not None and np.linalg.norm(joined[meets]["spots"][0][side]-spot(row, i)) < .02:
+                # The other hand comes to it. This one stays, and the body goes from the one stretch into the other.
+                end, later, release = poses[keys[-1]]["frame"], meets, None
             held = [held_until(poses[a]["frame"], poses[b]["frame"]) for a, b in zip(keys, keys[1:])]
-            points = [spot(rows[k][1] if j > i else poses[j][side+"Hand"], j) for j in keys]
+            at = dict(rows)
+            points = [spot(rows[k][1] if j > i else at[j], j) for j in keys]
             yield dict(side=side, wish=wish, keys=keys, points=points, held=held, end=end, later=later, release=release)
+    yield from joint
+
+
+def together(args, stands, stations, told, of, spot, asked, n, fixed_until):
+    """Stretches in which both hands have places near each other: a box, a rail, a bar. One body has to serve both, so it goes to the middle between them.
+    Only where a pose asks for a way. A stretch goes on with what the hands are at, also while it moves, until one of them lets go or the request writes the body.
+    Where a pose writes the place of the body and nothing else about it, as before and after a walk, the feet stay there and only the trunk helps."""
+    poses = args["poses"]
+
+    def at(i):
+        """Where both hands are at this pose, or None."""
+        if not asked[i] or not stands[i] and not (asked[i] == "auto" and i in stations):
+            return None
+        rows = {side: of(side, i) for side in SIDES}
+        spots = {side: spot(row, i) for side, row in rows.items()}
+        if any(p is None for p in spots.values()) or np.linalg.norm(spots["left"]-spots["right"]) > SPAN:
+            return None
+        return spots
+    i, news = 0, {j for side in SIDES for j, _ in told[side]}
+    while i < len(poses):
+        first = at(i)
+        if first is None:
+            i += 1
+            continue
+        keys, spots, stop, before = [i], [first], i+1, first
+        while stands[i] and stop < len(poses) and stands[stop] and asked[stop] == asked[i] and (now := at(stop)) is not None:
+            if stop in news or max(np.linalg.norm(now[side]-before[side]) for side in SIDES) > .02:
+                keys.append(stop)
+                spots.append(now)
+                before = now
+            stop += 1
+        end = poses[stop]["frame"] if stop < len(poses) else n-1
+        # While a hand stays where it is, the body stays too: up to the last pose that still has both, and as long as a contact or an ease keeps them there.
+        last, release, stays, rests = poses[stop-1]["frame"], None, [], [*(poses[b-1]["frame"] for b in keys[1:]), poses[stop-1]["frame"]]
+        if stop < len(poses):
+            there = {side: spot(of(side, stop), stop) for side in SIDES}
+            stays = [side for side in SIDES if stands[stop] and asked[stop] and there[side] is not None and stop not in {j for j, _ in told[side]}]
+            stays = stays if len(stays) == 1 and any(p is None for p in there.values()) else []
+            if poses[stop-1].get("ease") == "hold":
+                last += int(.6*(poses[stop]["frame"]-last))
+            until = max((fixed_until(side, last, poses[stop]["frame"]) for side in SIDES if stop in {j for j, _ in told[side]}), default=last)
+            if until > last:
+                last = release = until
+        # One hand at the floor and one on the own knee: the body goes for the one that asks more of it, the other arm does the rest alone.
+        lows = {side: min(s[side][1] for s in spots) for side in SIDES}
+        lead = min(lows, key=lows.get) if max(abs(s["left"][1]-s["right"][1]) for s in spots) > UNEVEN else None
+        yield dict(side=lead or "right", both=True, wish=asked[i], keys=keys, points=[s[lead] if lead else (s["left"]+s["right"])/2 for s in spots],
+                   apart=None if lead else [float(np.linalg.norm((s["left"]-s["right"])[[0, 2]])) for s in spots],
+                   held=[max([poses[b-1]["frame"], *(fixed_until(side, poses[b-1]["frame"], poses[b]["frame"]) for side in SIDES if np.linalg.norm(then[side]-now[side]) > .02)])
+                         for b, now, then in zip(keys[1:], spots, spots[1:])],
+                   end=last if stop < len(poses) else end, later=stop if stop < len(poses) else None, release=release, stays=stays, spots=spots, rests=rests,
+                   **({} if stands[i] else dict(station=True)))
+        i = stop
 
 
 def solids(args, size):
@@ -524,11 +607,13 @@ def blocked(boxes, start, end):
     return any(row.min() < min(ROOM, row[0])-1e-6 or row[0] == 0 and row[-1] < ROOM for row in far)
 
 
-def footings(points, high, stand, side, seconds, fixed, boxes=()):
+def footings(points, high, stand, side, seconds, fixed, boxes=(), apart=None):
     """Where the feet can go for these targets: stay, step towards them, turn. How far from the shoulder each target is then, and what it costs to face it."""
     sign, local = SIDES[side], np.array([turned(p[[0, 2]]-stand["at"], -stand["yaw"]) for p in points])
+    # apart: metres between two hands with their middle at the point. Then the chest faces the middle, and each arm goes out by what the hands are wider than the shoulders.
+    shoulder, wide = (SHOULDER, 0.) if apart is None else (0., np.maximum(0., np.asarray(apart)/2-SHOULDER))
     bearing = np.degrees(np.arctan2(*local[np.linalg.norm(local, axis=1).round(6).argmax()]))
-    turns = [0.] if fixed or stand["faces"] or abs(bearing) <= 60 else [0., bearing]+[float(np.copysign(90, bearing))]*int(abs(bearing) > 100)
+    turns = [0.] if fixed or stand["faces"] or abs(bearing) <= (60 if apart is None else 30) else [0., bearing]+[float(np.copysign(90, bearing))]*int(abs(bearing) > 100)
     found = []
 
     def faced(degrees):
@@ -536,7 +621,7 @@ def footings(points, high, stand, side, seconds, fixed, boxes=()):
         return [spread(round(float(a), 1), round(lasting(seconds), 6), ("back", "pelvis")) if a > .05 else (0., {}) for a in degrees]
     for turn in turns:
         body = np.array([turned(p, -turn) for p in local])
-        out = body-[sign*SHOULDER, 0.]
+        out = body-[sign*shoulder, 0.]
         far = np.linalg.norm(out, axis=1)
         way = out[far.round(6).argmax()]/max(far.max(), 1e-9)
         shifts = (np.arange(-8, int(20*far.max())+1)*.05).round(2)
@@ -545,18 +630,20 @@ def footings(points, high, stand, side, seconds, fixed, boxes=()):
             if shift and blocked(boxes, stand["at"], at):
                 continue
             left = out-way*shift
-            reach = np.linalg.norm(left, axis=1)
+            reach = np.hypot(np.linalg.norm(left, axis=1), wide)
             if shift and (fixed or abs(shift) < .149 or reach.min() > 1.1 or shift < 0 and far.min() > .35):
                 continue
             # Nothing lies inside the body, but a hand goes to the own ear, mouth or belt: the arm does that alone, wherever the feet are for it.
             inside = (np.abs(body[:, 0]-way[0]*shift) < .25) & (np.abs(left[:, 1]) < .2) & (high < 1.8)
             # An arm swings out to its own side by 80 degrees and across the chest by 35, and a trunk that leans leads by 25.
-            own = inside & (high > .65) & (sign*left[:, 0] > -(SHOULDER+.12)) & (left[:, 1] > -.06)
+            own = inside & (high > .65) & (sign*left[:, 0] > -(shoulder+.12)) & (left[:, 1] > -.06)
             if not found:
                 mine = own                                     # Seen from where one stands: the ear, and not a place in the room that one could go round.
             own, inside = own & mine, inside | mine            # And nobody steps so close to a far thing that it counts as their own ear.
             swing =np.degrees(np.arctan2(sign*left[:, 0], left[:, 1]))
-            aside = {who: np.where(own, 0., degrees) for who, degrees in dict(arm=np.maximum(np.maximum(0, swing-80), -35-swing), trunk=np.maximum(0, np.abs(swing)-25)).items()}
+            # Of two arms one always has to go across.
+            across = np.maximum(np.maximum(0, swing-80), -35-swing) if apart is None else np.maximum(0, np.abs(swing)-35)
+            aside = {who: np.where(own, 0., degrees) for who, degrees in dict(arm=across, trunk=np.maximum(0, np.abs(swing)-25)).items()}
             most = dict(arm=75, trunk=40)
             turned_ = {who: faced(degrees) for who, degrees in aside.items()}
             found.append(dict(shift=float(shift), turn=abs(turn), high=stand["high"], feet={} if shift or turn else stand["feet"], stride=STEP if way[1]*np.sign(shift) > .7 else SIDEWAYS, yaw=stand["yaw"]+turn, ahead=np.where(own, .3, np.where(inside, 0., np.maximum(reach, .2))), at=at,
@@ -621,7 +708,10 @@ def upright(body, place, here, ground):
     up = {"spine": {key: 0. for key in body["spine"]}} if "spine" in body else {}
     heading = dict(yawDegrees=float(here["yaw"]))
     if "pitchDegrees" in body.get("pelvis", {}):
-        up["pelvis"] = dict(position=placed(here, 0., ground+here["high"]), pitchDegrees=0., **(heading if here["yaw"] else {}))
+        there = dict(position=placed(here, 0., ground+here["high"])) if "position" in body["pelvis"] else {}
+        # Hips that turned for a reach turn back with it.
+        turns = motion_rules.rule() >= 63 and body["pelvis"].get("yawDegrees", here["yaw"]) != here["yaw"]
+        up["pelvis"] = dict(there, pitchDegrees=0., **(heading if here["yaw"] and there or turns else {}))
     elif body.get("pelvis", {}).get("yawDegrees", here["yaw"]) != here["yaw"]:
         up["pelvis"] = heading
     return dict(up, **{foot+"Foot": dict(position=place["feet"].get(foot+"Foot") or placed(here, 0., ground, SIDES[foot]*.10), pitchDegrees=0.) for foot in SIDES if foot+"Foot" in body})
@@ -668,14 +758,14 @@ def written(args, run, path, bodies, places, stand, size, left, starts, boxes=()
     (before, last, low), idle = left[:3] if left else ({}, stand, ""), "left" if side == "right" else "right"
     for i, (way, k), body, spot, start, held in zip(run["keys"], path, bodies, run["points"], starts, [*run["held"], run["end"]]):
         place, frame, since = places[k], poses[i]["frame"], int(start) if i else 0
-        above = over(boxes, spot, ground, place)
+        above = None if run.get("both") else over(boxes, spot, ground, place)
         if above and i and i == run["keys"][0] and frame-since >= 24 and not occupied(args, side, i-1):
             put(frame-9, {side+"Hand": dict(position=above)})  # From below it would go through the edge.
         far, spun = float(np.hypot(*(place["at"]-here["at"]))), abs(place["yaw"]-here["yaw"])
         goes = i > 0 and (far > .1 or spun > 1)
         if i > 1 and body and not before:
             put(since, dict(standing(here), **({"spine": dict(leanDegrees=0.)} if "spine" in body else {})))
-        if low and way == "stand" and frame-since >= 24:
+        if low and way == "stand" and frame-since >= 24 and not run.get("both"):
             # Who gets up brings the hand close to the body. On a wide way round the arm would not follow.
             put(since+round(DROP*FPS), {side+"Hand": dict(position=[SIDES[side]*.18, -.12, .30], space="chest")})
         if goes:
@@ -697,21 +787,32 @@ def written(args, run, path, bodies, places, stand, size, left, starts, boxes=()
         if before and not goes:
             # Merge joint fields separately: turning for a new reach still needs the old height and pitch restored.
             put(frame, upright(before, last, here, ground))
-        if (way != "stand" or at_table(boxes, place)) and not occupied(args, idle, i):
+        if (way != "stand" or at_table(boxes, place)) and not run.get("both") and not occupied(args, idle, i):
             # Bent down it hangs, at a table it stays at the hip. On the front knee there is no room for it: the chest lies there.
             rest = dict(position=[SIDES[idle]*.27, -.10, .03], space="pelvis") if way in ("stand", "bend") and at_table(boxes, place) else dict(relax=True)
             put(frame, {idle+"Hand": rest})
             put(frame, body)
         else:
             put(frame, body)
-        if body and held > frame and (i != run["keys"][-1] or run["later"] is not None):
+        if body and held > frame and (i != run["keys"][-1] or run["later"] is not None or run.get("both")):
             put(held, body)                                     # A contact keeps the hand there, and the body with it.
             # A new window with no hand key would take its anchor from the path to the next target.
             # Repeat the same point, unrounded, so the hand cannot jump between adjoining contacts.
-            if any(h["joint"] == side+"-hand" and h.get("object", "world") == "world" and frame < h["startFrame"] <= held < h["endFrame"]
-                   for h in args.get("contacts", ())):
-                rows[held][side+"Hand"] = dict(position=(spot*size).tolist())
-        if way in ("bend", "kneel") and poses[i].get(side+"Hand", {}).get("position", [0, 1, 0])[1]-ground < .08 and "space" not in poses[i][side+"Hand"]:
+            windows = {hand: sorted((h["startFrame"], h["endFrame"]) for h in args.get("contacts", ()) if h["joint"] == hand+"-hand" and h.get("object", "world") == "world") for hand in SIDES}
+            if not run.get("both"):
+                if any(frame < a <= held < b for a, b in windows[side]):
+                    rows[held][side+"Hand"] = dict(position=(spot*size).tolist())
+            else:
+                # Each hand at its own place, in every window that takes over from the last one, also where the other hand stays longer.
+                at = run["keys"].index(i)
+                for hand, place_of in run["spots"][at].items():
+                    stays = max(frame, run["rests"][at])
+                    for a, b in windows[hand]:
+                        if a <= stays+1 and a <= held and b > frame:
+                            if a > frame:
+                                rows.setdefault(min(held, b-1), {})[hand+"Hand"] = dict(position=(place_of*size).tolist())
+                            stays = max(stays, min(held, b-1))
+        if way in ("bend", "kneel") and not run.get("both") and poses[i].get(side+"Hand", {}).get("position", [0, 1, 0])[1]-ground < .08 and "space" not in poses[i][side+"Hand"]:
             # Down at the floor the fingers would hang into it.
             put(frame, {side+"Hand": dict(palm=[0., -1., 0.] if way == "kneel" else placed(dict(at=np.zeros(2), yaw=place["yaw"]), .7, -.7))})
         here, before, last, low = dict(at=place["at"], yaw=place["yaw"], high=stand["high"]), body, place, "" if way == "stand" else way
@@ -726,7 +827,7 @@ def written(args, run, path, bodies, places, stand, size, left, starts, boxes=()
                 for at, stage in between(UP, held, later["frame"], last, side, ground):
                     put(at, stage)
             put(later["frame"], upright(before, last, here, ground))
-            if low and run["wish"] and later.get("way") == "stand" and side+"Hand" not in later:
+            if low and run["wish"] and not run.get("both") and later.get("way") == "stand" and side+"Hand" not in later:
                 # A new target for the other hand replaces the rise with its own, but must keep this release.
                 release = done if "position" in later.get(idle+"Hand", {}) else rows
                 release.setdefault(later["frame"], {})[side+"Hand"] = dict(relax=True)
@@ -813,13 +914,17 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None):
     seconds = (run["end"]-frames[0])/FPS
     guessed = {} if seconds else dict(seconds=V["seconds"])
     load, unknown = load_of(args, side, frames[0], run["end"])
+    pair = run.get("apart") is not None
+    if run.get("both"):
+        others = load_of(args, "left" if side == "right" else "right", frames[0], run["end"])
+        load, unknown = max(load, others[0]), unknown or others[1]
     if unknown:
         guessed["kilograms"] = 0
     seconds = max(seconds, 0.) or V["seconds"]
     ends = np.r_[frames[0], (frames[1:]+frames[:-1])/2, run["end"]]
     shares = np.diff(ends)/(ends[-1]-ends[0]) if ends[-1] > ends[0] else np.ones(1)
     if wish == "kneel" and any(stands[i]["planted"] for i in run["keys"]):
-        return dict(part=side+"-hand", frame=int(frames[0]), way=wish, why="Nobody goes down on a knee while a foot is held or written there."), [], None, stand, None
+        return dict(part="both-hands" if pair else side+"-hand", frame=int(frames[0]), way=wish, why="Nobody goes down on a knee while a foot is held or written there."), [], None, stand, None
     # A step starts at the pose before. Where a clip starts, the body may stand anywhere.
     previous = np.array([poses[i-1]["frame"] if i else frames[0]-99*FPS for i in run["keys"]])
     # A fixed hand delays the whole transition, both within auto and across a change of way.
@@ -828,20 +933,21 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None):
         since[0] = max(since[0], run["afterContact"])
     feet = [stands[i]["planted"] or ("held" if any(stands[j]["planted"] for j in range(before+1, i)) else "") for before, i in zip([run["keys"][0]-1, *run["keys"]], run["keys"])]
     real = np.array([p[1]-ground for p in run["points"]])
-    places = footings(run["points"], real, stand, side, seconds, all(feet), solids(args, size))
+    places = footings(run["points"], real, stand, side, seconds, all(feet), solids(args, size), run.get("apart"))
     if reserve is not None:
         reserve(frames, feet, places)
     high = np.where(real > -.1, np.maximum(real, .08), real)       # A palm on the floor is 8 cm up.
-    found = choose(np.stack([place["ahead"] for place in places], 1), high, seconds, load=load/size**2, places=places, gaps=(frames-since)/FPS, last=last, shares=shares,
-                   ways=[way for way in ([wish] if wish in WAYS else WAYS) if way != "kneel" or not any(feet)], feet=feet, begin=left[2] or None if left else None)
-    row = dict(part=side+"-hand", frame=int(frames[found.get("hard", 0)]), startFrame=int(frames[0]), endFrame=int(run["end"])+1)
+    found = choose(np.stack([place["ahead"] for place in places], 1), high, seconds, load=load/size**2, **(dict(hands=2) if pair else {}), places=places, gaps=(frames-since)/FPS, last=last, shares=shares,
+                   ways=["stand"] if "station" in run else [way for way in ([wish] if wish in WAYS else WAYS) if way != "kneel" or not any(feet)], feet=feet, begin=left[2] or None if left else None)
+    named = "both hands" if pair else f"the {side} hand"
+    row = dict(part="both-hands" if pair else side+"-hand", frame=int(frames[found.get("hard", 0)]), startFrame=int(frames[0]), endFrame=int(run["end"])+1)
     if found["way"] is None:
         missing = f" and stays {found['short']*size:.2f} m short" if found["short"]*size > .005 else ""
         if wish in WAYS:
-            row.update(way="none", shortMetres=round(found["short"]*size, 2), why=f"{NOUN[wish]} does not bring the {side} hand there{missing}. Another way may, so try auto.")
+            row.update(way="none", shortMetres=round(found["short"]*size, 2), why=f"{NOUN[wish]} does not bring {named} there{missing}. Another way may, so try auto.")
             return row, [], None, stand, None
         row.update(way="none", shortMetres=round(found["short"]*size, 2),
-                   why=f"No way that was tried brings the {side} hand there. {NOUN[found['nearest']]} comes nearest{missing}. {TRIED}")
+                   why=f"No way that was tried brings {named} there. {NOUN[found['nearest']]} comes nearest{missing}. {TRIED}")
         return row, [], None, stand, None
     if run.get("explain"):
         # The headline is the hardest target. The actual route may use a different way at every other key.
@@ -854,6 +960,12 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None):
     for m, (w, i) in enumerate(found["path"]):
         table = found["found"][w]
         bodies.append(posed(w, table["posture"][m, i], table["pelvis"][m, i], places[i], side, ground, places[i]["twist"]["arm" if table["upright"][m, i] else "trunk"][m], found["price"] < EASY and np.hypot(places[i]["ahead"][m], STANDS+.4356-high[m]) < .93*ARM))
+    if run.get("both"):
+        # Hips that stay over the feet still tip. A back that does all of it alone looks round.
+        for body in bodies:
+            if (bent := body.get("spine", {}).get("leanDegrees", 0.)) >= HINGE and "pitchDegrees" not in body.get("pelvis", {}):
+                body["pelvis"] = dict(body.get("pelvis", {}), pitchDegrees=.45*bent)
+                body["spine"] = dict(body["spine"], leanDegrees=.55*bent)
     if run.get("explain"):
         run["kept"] = {j: [field(poses[j], part+"."+name) for part, values in body.items() for name in values if name in poses[j].get(part, {})]
                        for j, body in zip(run["keys"], bodies)}
@@ -867,7 +979,7 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None):
             needs = float(travel(far, spun))+(drop(w)*(w not in ("stand", "bend") or spun > 60)+DROP*low if far or spun else drop(w)*(w == "kneel"))
             if needs > (frame-begin)/FPS+1e-6:
                 import motion_kit
-                needs += motion_kit.approach(poses[j], side, args.get("contacts", ()))/FPS
+                needs += max(motion_kit.approach(poses[j], one, args.get("contacts", ())) for one in (SIDES if pair else (side,)))/FPS
                 run["late"] = (j, int(begin))
                 row.update(late(needs, int(begin), row["why"], "hand", run))
                 break
@@ -881,7 +993,7 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None):
             row.update(late(DROP, int(begin), row["why"]+" The body has to rise after the hand lets go.", "hand", run))
             return row, [], None, stand, None
         low = w != "stand"
-    if not return_walk(args, run, after, ends[2], write, row, size):
+    if "station" not in run and not return_walk(args, run, after, ends[2], write, row, size):
         return row, [], None, stand, None
     if not any(bodies) and not write:
         row.pop("why")
@@ -903,7 +1015,7 @@ def late(needs, begin, text, part, run=None):
 
 def why(row, found, place, high, seconds, size):
     """Where the hand goes and for how long, what a person does, and why not the next best."""
-    where = f"The {row['part'].replace('-', ' ')} goes {high:.2f} m high and {(place['ahead'][found['hard']]+abs(place['shift']))*size:.2f} m out for {seconds:.1f} s."
+    where = f"{'Both hands go' if row['part'] == 'both-hands' else 'The '+row['part'].replace('-', ' ')+' goes'} {high:.2f} m high and {(place['ahead'][found['hard']]+abs(place['shift']))*size:.2f} m out for {seconds:.1f} s."
     does = [f"turns the feet by {abs(row['turnDegrees'])} degrees"] if "turnDegrees" in row else []
     does += [f"steps {abs(place['shift'])*size:.2f} m {'nearer' if place['shift'] > 0 else 'back'}"] if "steps" in row else []
     does += [SAYS[row["way"]]] if row["way"] != "stand" or not does else []
@@ -1014,11 +1126,13 @@ def declined(args, written, i, wish, row, run):
                        [field(poses[j], "pelvis.position"), *planted_by(args, written, j)])
     if "shortMetres" in row:
         k = next(j for j in run["keys"] if poses[j]["frame"] == row["frame"])
-        target = run["side"]+"Hand"
-        source = next(p for p in reversed(poses[:k+1]) if "position" in p.get(target, {}))
-        fields = [field(source, target+".position")]
+        fields = []
+        for target in ("leftHand", "rightHand") if run.get("both") else (run["side"]+"Hand",):
+            source = next(p for p in reversed(poses[:k+1]) if "position" in p.get(target, {}))
+            fields.append(field(source, target+".position"))
         feet = unique(item for j in range(run["keys"][0], run["keys"][-1]+1) for item in planted_by(args, written, j))
         fix = "Keep the stance and bring the target closer, or plan a step before the hold." if feet else (
+            "Move this target closer, or leave out pelvis.position here so that the engine places the body." if "station" in run else
             "Move this target closer or put a step before it." if wish == "auto" else "Try way auto at this target or move the target closer.")
         return refusal("No permitted route reaches this target.", fix, fields+feet)
     if row["part"] == "body":
@@ -1082,6 +1196,9 @@ def decisions(feedback, requested, args, rows, runs, closed, both, written):
     poses = args["poses"]
     index, rises = {p["frame"]: i for i, p in enumerate(poses)}, {}
     fallback = {(row["frame"], row["way"]): k for k, row in enumerate(rows) if row["part"] == "body"}
+    # Two targets are no conflict where one body serves them both.
+    served = {i for run in runs if run.get("both") and "wayIndex" in run and rows[run["wayIndex"]].get("done") for i in range(run["keys"][0], len(poses) if run["later"] is None else run["later"])}
+    both = {i: fields for i, fields in both.items() if i not in served}
     selected = {index[row["frame"]]: (k, {}, row["way"]) for k, row in enumerate(rows)
                 if "done" in row and (row["part"] == "head" or row["part"] == "body" and row["way"] == "stand")}
     for run in runs:
@@ -1204,7 +1321,8 @@ def advise(args, size=1., *, feedback=None, requested=None, _retry=(), _reserve=
     # A support that two poses share holds like a contact.
     args = dict(args, contacts=[*args.get("contacts", ()), *motion_keys.implied(args)])
     closed, both = {}, {}
-    poses, stands, rows, last = args["poses"], stances(args, closed=closed if explain else None), [], None
+    stations = {} if wished and motion_rules.rule() >= 63 else None
+    poses, stands, rows, last = args["poses"], stances(args, closed=closed if explain else None, stations=stations), [], None
     asked = wishes(poses)
     if not any(stands) and not wished:
         if explain:
@@ -1220,7 +1338,10 @@ def advise(args, size=1., *, feedback=None, requested=None, _retry=(), _reserve=
             until = min(until, hold["startFrame"] if hold.get("snap") else hold["startFrame"]+1)
         if until < n:
             things[obj["name"]] = tuple(track[:until] for track in things[obj["name"]])
-    runs = list(reaches(args, stands, things, n, asked, both=both if explain else None))
+    runs = list(reaches(args, stands, things, n, asked, both=both if explain else None, stations=stations))
+    for run in runs:
+        if "station" in run:
+            stands[run["keys"][0]] = stations[run["keys"][0]]
     # An arm-only reach leaves no body to restore. Its contact still delays the next reach,
     # even when a named way starts a new stretch or the other hand takes over.
     releases = {}
@@ -1262,7 +1383,7 @@ def advise(args, size=1., *, feedback=None, requested=None, _retry=(), _reserve=
         elif kind:
             row, after = look(args, stands[i], i, *job, size)
         elif many > MOST:
-            row, after = dict(part=job["side"]+"-hand", frame=poses[i]["frame"], way="none", why=f"Only the first {MOST} stretches of a request are worked out."), stands[i]
+            row, after = dict(part="both-hands" if job.get("apart") is not None else job["side"]+"-hand", frame=poses[i]["frame"], way="none", why=f"Only the first {MOST} stretches of a request are worked out."), stands[i]
         else:
             goes_on = left if counts and waiting and waiting[2] == i else None
             job["next"] = min((k for k in starts if k > job["keys"][-1]), default=len(poses))
@@ -1287,12 +1408,12 @@ def advise(args, size=1., *, feedback=None, requested=None, _retry=(), _reserve=
         if write is not None:
             add(row, write)
         if not kind:
-            if row.get("done") and wish in WAYS and wish != "stand":
+            if row.get("done") and wish in WAYS and wish != "stand" and not job.get("both"):
                 named[job["side"], job["later"]] = wish
             previous = named.get((job["side"], i))
             if previous and not wish and row.get("write"):
                 row["why"] += f" This is advice only. The earlier {previous} ended when the hand changed target. To have the body filled in, specify a way at frame {poses[i]['frame']} or use way auto from the start."
-        if ends and ends[2] and row.get("done"):
+        if ends and ends[2] and row.get("done") and not job.get("both"):
             # A bare stand has no reach of its own to report a hand that cannot yet move.
             hand, held = job["side"], job["end"]
             for j in range(i+1, len(poses) if job["later"] is None else job["later"]+1):
@@ -1366,7 +1487,7 @@ def applied(args, rows):
 
 def missed(report, row):
     """How far the hand of this advice stays from its place in a report."""
-    return max((one["maxShortfallMetres"] for one in report.get("reach", ()) if one["joint"] == row["part"] and one["startFrame"] < row["endFrame"] and row["startFrame"] < one["endFrame"]), default=0.)
+    return max((one["maxShortfallMetres"] for one in report.get("reach", ()) if (one["joint"] == row["part"] or row["part"] == "both-hands" and one["joint"].endswith("-hand")) and one["startFrame"] < row["endFrame"] and row["startFrame"] < one["endFrame"]), default=0.)
 
 
 def unverified(row):

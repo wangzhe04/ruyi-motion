@@ -350,6 +350,8 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
     count is how many footfalls it has to have."""
     from motion_keys_solve import MAX_DROP
     best = None
+    # "Three steps and stop" means three steps, and then the feet come together. Where the count has room for that too, it stays exact.
+    closes = rules.rule() >= 63 and (count or 0) > 1 and not last and path.distance >= .1
     check_holds = rules.rule() >= 6 and any(c["joint"].endswith("-foot") for c in scene.args.get("contacts", ()))
     tries = [(PIVOT, more, flip) for more in (range(3) if count is None else sorted(range(-4, 13), key=abs)) for flip in (False, True)]
     if path.distance < .1:
@@ -362,7 +364,7 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
         if best and hurried != (pivot > PIVOT or shorter):
             continue
         order = _order(path, feet, free, last, more, flip, pivot)
-        if order is None or count is not None and best and abs(len(order[1])-count) > best[1][5]:
+        if order is None or count is not None and best and abs(len(order[1])-count) > max(best[1][5], closes and len(order[1]) == count+1):
             continue
         if shorter and (path.longest > (SINGLE if order[0] == 1 else STRIDE) or path.turned.sum() > order[0]*SWIVEL):
             continue
@@ -382,11 +384,13 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
             continue
         # A little deeper looks better than a leg that whips around or a foot inside the other.
         off = 0 if count is None else abs(len(steps)-count)
+        # The same number with a leg that has to overreach is worse than one more step.
+        reaches = off+1.5 if closes and (whip or tracks["deepest"] > 1.5*MAX_DROP or path.longest > STRIDE) else off
         # Try the other foot first if it keeps all the contacts on an equally good set of steps.
         clash = check_holds and any(_held(scene.args, tracks, s, path.frames[0], path.frames[-1]) for s in SIDES)
         if shorter and clash:
             continue
-        cost = (off, bool(hurry), round(max(0., tracks["deepest"]-MAX_DROP), 2), math.ceil(whip/5)+math.ceil(tight/.015), round(deep, 2),
+        cost = (reaches, bool(hurry), round(max(0., tracks["deepest"]-MAX_DROP), 2), math.ceil(whip/5)+math.ceil(tight/.015), round(deep, 2),
                 len(unmet), more, clash, flip)
         if best is None or cost < best[0]:
             best = cost, (tracks, swings, hurry, unmet, room, off)

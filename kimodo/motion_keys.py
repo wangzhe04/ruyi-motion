@@ -79,7 +79,7 @@ KNEE = dict(SWIVEL, description="Turn the knee outwards (+) or inwards (-). 0 is
 # One number bends a whole finger. Three are its knuckle, middle and end joint, for the thumb its base, middle and end.
 CURL = dict(anyOf=[_number(-.3, 1), dict(type="array", minItems=3, maxItems=3, items=_number(-.3, 1))])
 HAND = _object(
-    description="position is the centre of the palm. Offset it from solid handles to leave room for skin. See grip-lift. Not nearer to its own shoulder than 0.2 m, an "
+    description="position is the centre of the palm. Left is +X at yaw 0, so leftHand has the larger x. Offset it from solid handles to leave room for skin. See grip-lift. Not nearer to its own shoulder than 0.2 m, an "
                 "elbow folds no further. Standing at the origin, a phone at the right ear is [-0.13, 1.60, 0.05] with palm inward.",
     position=motion_kit.PLACE, anchor=motion_kit.ANCHOR, offset=motion_kit.OFFSET, hover=motion_kit.HOVER, space=SPACE, swivelDegrees=SWIVEL, palm=dict(anyOf=[dict(type="string", enum=list(PALMS)), XYZ],
                                                              description="Where the palm faces: a word, seen from the pelvis, or a direction in the axes of `space` for a "
@@ -99,7 +99,7 @@ HAND = _object(
     wristSideDegrees=_number(-35, 25, description="+ towards the thumb, - towards the little finger."),
     relax=dict(type="boolean", const=True, description="For a hand that has nothing to do. Let go and return to the base motion or hang down even when bending."))
 FOOT = _object(
-    description="position is the sole under the ankle. On the ground its y equals groundMetres.",
+    description="position is the sole under the ankle. On the ground its y equals groundMetres. Left is +X at yaw 0: leftFoot stands at x 0.1, rightFoot at x -0.1.",
     position=motion_kit.PLACE, anchor=dict(motion_kit.ANCHOR, description="A named place of a kit instead of position: floor, foot-rest, pedal-gas, step, tread3."),
     offset=motion_kit.OFFSET, space=SPACE, swivelDegrees=KNEE,
     yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Defaults to the base heading relative to the pelvis, or slightly outwards."),
@@ -119,11 +119,11 @@ POSE = _object(
                     "consecutive poses list with the same place does not slide between them, if their positions agree too. contacts go first."),
     move=dict(type="string", enum=["walk", "turn", "run", "jump", "slide", "fall", "ride"],
               description="How the body gets to the next pose. walk, turn and run: the engine places the footsteps and swings "
-                          "free arms, give only the pelvis at both ends. Turn with turn, about 30 frames for 90 degrees, or planted feet twist. A run starts from a stand and stops in one: about 3 to 5 m/s, 35 frames to get there. "
+                          "free arms, give only the pelvis at both ends, also sideways or backwards. Turn with turn, about 30 frames for 90 degrees, or planted feet twist. A run starts from a stand and stops in one: about 3 to 5 m/s, 35 frames to get there. "
                           "With one foot in support at an end, or a flight or jump beside it, it is under way there. Write a pose with one foot in support where that foot has to come down, before a jump for example. "
                           "If you write the feet of the steps yourself, run is only a note, like the others."),
-    steps=_number(1, 24, "integer", description="With move walk, turn or run, on the pose where the way starts: exactly this many footfalls until it ends, the one that "
-                                                "closes the feet included. Left out, the engine takes as many as the way needs."),
+    steps=_number(1, 24, "integer", description="With move walk, turn or run, on the pose where the way starts: this many footfalls until it ends, the one that "
+                                                "closes the feet included. If a leg would overreach, the feet close with one more. Left out, the engine takes as many as the way needs."),
     pose=_object(description="Sets every body part at this key, other fields then override it. Use a preset, or "
                              "the joint angles of one frame of an approved NPZ.",
                  preset=dict(type="string", enum=list(PRESETS)), source=SOURCE, frame=_number(0, 9599, "integer"),
@@ -131,7 +131,7 @@ POSE = _object(
                             "its attitude, at the place of this pose."),
                  bodyPart=dict(type="string", enum=list(PARTS)),
                  degrees=dict(type="string", enum=list(DEGREES), description="With source, overrides base.degrees for this pose.")),
-    way=dict(type="string", enum=list(WAYS), description="auto, here and in all later poses: place only one hand or a look and leave out pelvis, spine and feet. The engine "
+    way=dict(type="string", enum=list(WAYS), description="auto, here and in all later poses: place one hand, both hands on one thing, or a look, and leave out pelvis, spine and feet. Where a walk starts or ends pelvis.position alone is fine. The engine "
              "does it as a person would: stretch, go up on the toes, bend, squat, kneel, with steps or a turn. A named way is for this pose only. "
              "What you write counts. See result.keys.wayRequests for each request, skipped fields and fixes. ways lists the actions. Not with base."),
     pelvis=_object(description="People stand at 1.0 with the knees bent 18 degrees. 0.99 bends them 25, 0.975 33, 0.96 40, which looks like a crouch. "
@@ -1495,6 +1495,48 @@ def overlaps(args, tracks, sk, *, limit=24):
     return rows[:limit]
 
 
+CLEARED = .01                                  # metres that a corrected target keeps from the solid
+
+
+def clear_targets(asked, tracks, sk, rows):
+    """For a hand whose own target lies inside a solid, the target to write: by (part, obstacle, peak frame). Whoever is told only a direction in the scene has to
+    turn it into the space of the thing, and mostly gets the sign wrong. Nothing where the hand holds that solid, misses its target anyway or is only passing."""
+    import numpy as np
+    import motion_keys_solve as solver
+    size, found, moving, hands = asked.get("characterScale", 1.), {}, None, {}
+    carried = {box["name"]: box.get("object") for box in asked.get("obstacles", ()) if "name" in box}
+    for row in rows:
+        if row["part"] not in ("left-hand", "right-hand"):
+            continue
+        key, thing = row["part"].split("-")[0]+"Hand", carried.get(row["obstacle"])
+        if any(obj["name"] == thing and any(h["joint"] == row["part"] and h["startFrame"] <= row["peakFrame"] < h["endFrame"] for h in obj.get("held", ())) for obj in asked.get("objects", ())):
+            continue
+        if moving is None:
+            moving = solver.tracks_of(asked, len(tracks["root_positions"]), solver.carried_by(tracks, sk, size))
+        poses = [p for p in asked["poses"] if "position" in p.get(key, {}) and row["startFrame"] <= p["frame"] < row["endFrame"] and p[key].get("space", "world") in ("world", *moving)]
+        if not poses:
+            continue
+        # The way out was measured at the peak. It is the way out for a target only if the hand is at that target there, and not on its way to it.
+        frame = row["peakFrame"]
+        palm = hands.setdefault(key, solver.points(tracks, sk, row["part"])*size)[frame]
+
+        def lies(p):
+            """Turn, middle and target of this pose at the peak, and how far the palm is from it."""
+            name, place = p[key].get("space", "world"), np.array(p[key]["position"], float)
+            r, middle = (np.eye(3), np.zeros(3)) if name == "world" else (moving[name][0][frame], np.asarray(moving[name][1][frame], float))
+            return float(np.linalg.norm(r @ place+middle-palm)), r, name, place
+        off, turned, space, spot = min((lies(p) for p in poses), key=lambda one: one[0])
+        if off > .03*size:
+            continue
+        way = np.array(row["moveMetres"], float)
+        there = spot+turned.T @ (way*(1+CLEARED/max(np.linalg.norm(way), 1e-9)))
+        same = [p["frame"] for p in poses if p[key].get("space", "world") == space and np.allclose(p[key]["position"], spot, atol=1e-6)]
+        text = "["+", ".join(f"{v+0.:.2f}" for v in there.round(2)+0.)+"]"
+        found[row["part"], row["obstacle"], row["peakFrame"]] = (
+            f"Write {key}.position {text}{'' if space == 'world' else f' in space {space!r}'} at {' and '.join(map(str, same[:3]))}{' and so on' if len(same) > 3 else ''}")
+    return found
+
+
 def handled(args, tracks, sk, moving, homes):
     """(thing, side, first, end) of the frames in which the poses put a hand on something: a solid, an object, or None for a contact with the world."""
     import motion_keys_solve as solver
@@ -1729,7 +1771,7 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
     warnings, told = notes+moved+let_go(asked, tracks, sk), keys["warnings"]
     if "obstacles" in args:
         keys["clearance"] = overlaps(asked, tracks, sk)
-        warnings = warnings+motion_readback.warn(keys["clearance"])
+        warnings = warnings+motion_readback.warn(keys["clearance"], targets=clear_targets(asked, tracks, sk, keys["clearance"]) if motion_rules.rule() >= 63 else None)
         keys["passed"] = keys["passed"] and not keys["clearance"]
         keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})
     old = None if base is None else solver.replay(dict(local_rot_mats=base[0], root_positions=base[1]), sk)
