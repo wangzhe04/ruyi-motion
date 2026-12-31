@@ -17,6 +17,7 @@ BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
 import motion_between_request
+import motion_slips
 import motion_contracts
 import motion_credits
 import motion_film
@@ -716,7 +717,8 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
             if isinstance(args.get(many), str):
                 args = dict(args, **{many: [args[many]]})
     try:
-        validate(args, schema)
+        # What was sent stays as it is, for the digest that a person agreed to. dispatch mends it for good.
+        validate(motion_slips.mend(args)[0] if name in ("motion_keyframe", "motion_plan") and isinstance(args, dict) else args, schema)
     except ValidationError as exc:
         if name in ("kimodo_status", "kimodo_cancel") and exc.validator == "anyOf":
             raise ValidationError("请填写任务 ID。Give the job ID as id or job.") from None
@@ -742,7 +744,8 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
             raise ValueError('Give the tool name with fields. 请同时写出工具名。'
                              '{"contract":"motion_keyframe","fields":["poses.leftHand"]}')
         if "contract" not in args:
-            return motion_plan.guide(args)
+            args, said = motion_slips.example(args)
+            return dict(motion_plan.guide(args), **({"readAs": said} if said else {}))
         query = dict(tool=args.pop("contract"), fields=args.pop("fields", []))
         if full:
             require_tool(query["tool"])
@@ -755,14 +758,15 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     if view and "scope" in args:
         raise ValueError("scope=masters is a recovery receipt. Omit scope for view=focus or view=edits.")
     result = dispatch(name, args, schema, meta, closed)
+    said = motion_slips.told(args) if name in ("motion_keyframe", "motion_plan") else {}
     if name == "kimodo_status" and "scope" not in args:
         motion_between_request.offer(result, HOME / "jobs", lambda: DEFAULT in ready_models())
     if view:
         import motion_focus
         return motion_focus.show(result, view)
     if seconds and result["state"] == "running":
-        return poll(result, seconds, meta, closed)
-    return result
+        result = poll(result, seconds, meta, closed)
+    return dict(result, **said) if said else result
 
 
 def poll(receipt, seconds, meta, closed):
@@ -791,6 +795,9 @@ def _trial_status(ident):
 def dispatch(name, args, schema, meta, closed=None):
     authored, asked = args, rlink.asked(args)
     request, given = (rlink.request_digest(name, args), approved(meta)) if name in rlink.SUBMIT else (None, None)
+    if name in ("motion_keyframe", "motion_plan"):
+        # After the digest, which is that of the request as it was sent and approved.
+        args = motion_slips.mend(args)[0]
     if name in ("motion_keyframe", "motion_plan") and args.get("sequence"):
         import motion_trial_request
         expanded = motion_trial_request.expand(args, _trial_status)

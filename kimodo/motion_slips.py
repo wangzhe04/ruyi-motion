@@ -1,0 +1,82 @@
+"""Slips in a request that can be meant in one way only.
+
+Agents spend a call on each refusal, and they have few. In trials with small models one call in six went to one of these. So they are read as they are
+meant, and the answer says how, once for all places. Anything that could mean two things is still refused."""
+import re
+
+NUMBERS = ("frames", "groundMetres", "characterScale")
+HANDS = ("leftHand", "rightHand", "leftFoot", "rightFoot")
+
+
+def _last(rows, frames, where, said):
+    """A clip of 90 frames ends at 89. Many write 90 for its last pose."""
+    if not isinstance(rows, list) or not rows or not isinstance(rows[-1], dict) or rows[-1].get("frame") != frames:
+        return rows
+    before = rows[-2].get("frame") if len(rows) > 1 and isinstance(rows[-2], dict) else -1
+    if type(before) is not int or before >= frames-1:
+        return rows
+    said.append(where)
+    return [*rows[:-1], dict(rows[-1], frame=frames-1)]
+
+
+def mend(args):
+    """The request as it is meant, and what was read differently. What needs no change is returned as it is."""
+    args, said = dict(args), []
+    for name in NUMBERS:
+        if isinstance(args.get(name), str) and re.fullmatch(r"-?\d+(\.\d+)?", args[name].strip()):
+            value = float(args[name])
+            args[name] = int(value) if value.is_integer() else value
+            said.append(f"{name} was read as the number {args[name]}.")
+    frames, late = args.get("frames"), []
+    if type(frames) is int and frames > 1:
+        if "poses" in args:
+            args["poses"] = _last(args["poses"], frames, "poses", late)
+        if isinstance(args.get("objects"), list):
+            args["objects"] = [dict(row, keys=_last(row["keys"], frames, f"objects[{i}].keys", late)) if isinstance(row, dict) and "keys" in row else row
+                               for i, row in enumerate(args["objects"])]
+    if late:
+        said.append(f"The last frame of {', '.join(late)} was read as {frames-1}. A clip of {frames} frames ends there, the first is 0.")
+    if isinstance(args.get("poses"), list):
+        poses, placed, looks = [], [], []
+        for i, row in enumerate(args["poses"]):
+            if isinstance(row, dict):
+                for key in HANDS:
+                    if isinstance(row.get(key), dict) and {"relax", "position"} <= row[key].keys():
+                        row = dict(row, **{key: {k: v for k, v in row[key].items() if k != "relax"}})
+                        placed.append(f"poses[{i}].{key}")
+                head = row.get("head")
+                if isinstance(head, dict) and "lookAt" in head and len(head) > 1:
+                    row = dict(row, head=dict(lookAt=head["lookAt"]))
+                    looks.append(f"poses[{i}].head")
+            poses.append(row)
+        if placed:
+            said.append(f"relax was left out where a position is given: {', '.join(placed)}. A limb takes one of them.")
+        if looks:
+            said.append(f"The angles were left out where lookAt is given: {', '.join(looks)}. A head takes one of them.")
+        if placed or looks:
+            args["poses"] = poses
+    return args, said
+
+
+def told(args):
+    """What the answer to a submission says about it at once."""
+    from motion_between_request import bodiless
+    # A kit or an earlier take may bring the body along. Then the finished take says it.
+    said, bare = mend(args)[1], None if {"kits", "continues", "sequence"} & args.keys() else bodiless(args)
+    return {**({"readAs": said} if said else {}), **({"unmeasured": bare} if bare else {})}
+
+
+def example(args):
+    """A recipe asked for as an example. It has poses to adapt, or names the whole request that belongs to it."""
+    import motion_recipes
+    name = args.get("example")
+    if not isinstance(name, str) or name == "list" or name in motion_recipes.examples():
+        return args, []
+    recipe = next((row for row in motion_recipes.recipes() if row["id"] == name), None)
+    if recipe is None:
+        return args, []
+    rest = {k: v for k, v in args.items() if k != "example"}
+    if "example" in recipe:
+        return dict(rest, example=recipe["example"]), [f"{name} is an action. This is the whole request that belongs to it, {recipe['example']}."]
+    return dict(rest, actions=[name, *(one for one in rest.get("actions", ()) if one != name)]), [
+        f"{name} is an action without a whole request. These are its poses. Adapt them."]

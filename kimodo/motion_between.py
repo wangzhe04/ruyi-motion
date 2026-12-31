@@ -12,7 +12,7 @@ import traceback
 import numpy as np
 
 import motion_between_request
-from motion_between_request import LONG, SAMPLES, SEED, _require
+from motion_between_request import LONG, SAMPLES, SEED, SMALL, _require, faults
 from motion_edit import solve_limb
 import motion_keys_solve as solver
 
@@ -296,7 +296,6 @@ def resting(r, p, drawn, sk, share):
 # One call: solved poses in, the same take with drawn movement out.
 PART, SHAKE = .5, 5                                                # How much of a drawing is used, and the frames over which its quick shake is taken out.
 MISS = .01                                                         # Metres that a hand may stay away from where the poses have it.
-SMALL = .05                                                        # Metres. Poses whose faults are all smaller get their drawing, too. They still do not pass.
 LEAST = .1                                                         # Of a drawing. With less there is no point in saying that it was used.
 NEEDS = 20                                                         # Gigabytes. Measured: the text encoder asks for 19.6 at once.
 TRIES, WORSE = 3, 8                                                # WORSE: points of the score that the drawing may cost. It passes every check either way.
@@ -358,29 +357,20 @@ def _missed(keys, solved):
     return [row for key, row in new.items() if row.get("passed") is not True and old.get(key, {}).get("passed") is True]
 
 
-def faults(keys):
-    """What keeps a take from passing: which part misses what, how many metres at most, and the frames of all of it."""
-    found = {}
-    for name in ("clearance", "loadClearance", "contacts", "targets"):
-        for row in keys.get(name) or ():
-            if row.get("passed") is True:
-                continue
-            what = name, row.get("part") or row.get("joint"), row.get("obstacle") or row.get("object")
-            size = next((row[k] for k in ("depthMetres", "maxDriftMetres", "errorMetres") if k in row), 9.)
-            most, at = found.get(what, (0., []))
-            found[what] = max(most, size), [*at, (row["frame"]-2, row["frame"]+3) if "frame" in row else (row["startFrame"], row["endFrame"])]
-    return found
+def _known(row, old):
+    """The solved take has this fault at the same time, and it is no smaller there."""
+    what, size, at = row
+    return at is not None and any(what == same and size <= most+.002 and there and there[0]-6 <= at[0] and at[1] <= there[1]+6 for same, most, there in old)
 
 
 def _fine(keys, old):
     """A take that passes, or one whose faults are those of the solved take and no larger."""
-    new = faults(keys)
-    return bool(keys["passed"]) or bool(old) and all(what in old and size <= old[what][0]+.002 for what, (size, _) in new.items())
+    return bool(keys["passed"]) or bool(old) and all(_known(row, old) for row in faults(keys))
 
 
 def _offences(keys, details, before, solved, n, small=()):
     """Windows of frames in which the drawing did harm that the solved take did not have. small are the faults that it had."""
-    rows = [at for what, (size, windows) in faults(keys).items() if what not in small or size > small[what][0]+.002 for at in windows]
+    rows = [row[2] for row in faults(keys) if row[2] and not _known(row, small)]
     rows += [(row.get("startFrame", row.get("frame", 0)), row.get("endFrame", row.get("frame", n-1)+1)) for row in _missed(keys, solved)]
     what = lambda row: (row["kind"], str(row.get("part")))  # noqa: E731
     old = [(what(row), *row["frames"]) for row in before if row.get("frames")]
@@ -415,9 +405,9 @@ def choose(keyed, clips, args, frames, at, sk, before, measure, progress=lambda 
     """The drawing that passes the checks of the request with the best score, and what became of each. measure(r, p) returns the report and its details."""
     n, floor = len(keyed["root_positions"]), before[0]["interaction"]["score"]-WORSE
     best, tried = None, []
-    small = {} if before[0]["passed"] else faults(before[0])
+    small = [] if before[0]["passed"] else faults(before[0])
     # Where the poses have a small fault, nothing is drawn. It stays as it is for the author to correct.
-    known = [at for _, windows in small.values() for at in windows]
+    known = [at for _, _, at in small if at]
     for i, drawn in enumerate(clips, 1):
         progress(f"putting drawing {i} of {len(clips)} on the poses")
         turned, away = lost(held or keyed, drawn, frames)
@@ -437,7 +427,7 @@ def choose(keyed, clips, args, frames, at, sk, before, measure, progress=lambda 
             good = _fine(keys, small) and not _missed(keys, before[0]) and not away
             rank = (good and score >= floor and used >= LEAST, good, score, used)
             if row is None or rank > row[0]:
-                row = rank, r, p, dict(sample=i, passed=good, score=score, share=round(used*part, 2))
+                row = rank, r, p, dict(sample=i, passed=bool(keys["passed"]), score=score, share=round(used*part, 2))
                 if not rank[0]:
                     new = [text for text in keys["warnings"] if text not in before[0]["warnings"]]
                     row[3]["why"] = (new[0] if not _fine(keys, small) and new else f"A hand comes {short.max():.2f} m short of its place." if away else
@@ -518,7 +508,7 @@ def perform(job, original, args, stepped, notes, sourced, detours, ways, motion,
     spec, n, beside, doing = args["between"], len(values["root_positions"]), {}, "The poses could not be prepared"
     keep = lambda why, **more: (motion, values, dict(keys, between=dict(kept=False, why=why, **more)), ["between: the take of the poses alone was kept. "+why])  # noqa: E731
     left = faults(keys)
-    if not keys["passed"] and (not left or max(size for size, _ in left.values()) > SMALL):
+    if not keys["passed"] and (not left or max(size for _, size, _ in left) > SMALL):
         return keep("Nothing was drawn, because the poses do not pass yet. Correct the warnings and send the request again with between left in: it is drawn as soon as they pass or no fault is over 5 cm.")
     clips, file, free = None, job/"motion.npz", None
     if "source" in spec:
