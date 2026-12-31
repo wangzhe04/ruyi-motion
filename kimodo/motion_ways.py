@@ -330,6 +330,7 @@ EASY = .3                                      # steps: nobody needs to hear how
 HINGE = 20                                     # degrees of a lean from which on the hips take a share when both hands reach
 UNEVEN = .25                                   # metres of height between two hands from which on one of them leads
 SPAN = .9                                      # metres between two hands that one body serves at once
+SHIFTS = .35                                   # metres: hips written this much further out before a reach, and back after it, are no walk
 
 
 def turned(v, yaw):
@@ -379,7 +380,11 @@ def stances(args, *, closed=None, stations=None):
         later = where(next_pose) if next_pose is not None else (stand and (*stand["at"], stand["high"]))
         # Hips that sway by less than a hand's length stay over the feet. Since rules 63 a pose that asks for a way still counts as standing there.
         sways = .1 if stations is not None else .02
-        moves = bool(stand) and (later is None or np.abs(np.array(later)-(*stand["at"], stand["high"])).max() > sways)
+        gap = np.inf if later is None or not stand else np.abs(np.array(later)-(*stand["at"], stand["high"])).max()
+        moves = bool(stand) and gap > sways
+        if stations is not None and moves and i not in said and gap <= SHIFTS and min(later[2], stand["high"]) >= UPRIGHT:
+            # Somebody wrote the hips a little further out before the reach, and back after it. That is no walk. The feet are where the body stands next.
+            stand, moves = dict(stand, at=np.array(later[:2]), high=later[2]), False
         mine = {"position", "pitchDegrees", "rollDegrees", "anchor"} & pelvis.keys() or {"leanDegrees", "sideDegrees"} & p.get("spine", {}).keys()
         rests = any(part.startswith("pelvis") for part in p.get("support", ()))
         open_ = stand and not (mine or any(tilt.values()) or "pose" in p and p["pose"].get("preset") not in ("stand", "relaxed") or moves or rests or stand["high"] < UPRIGHT
@@ -907,7 +912,7 @@ def return_walk(args, run, after, low, write, row, size):
     return True
 
 
-def reach_of(args, stands, run, last, size, left, wish, reserve=None):
+def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=False):
     """What a body would do for this stretch, what to write for it and for getting up again, the way, where it stands then, and the body it ends with."""
     poses, ground, side = args["poses"], args.get("groundMetres", 0.), run["side"]
     stand, frames = dict(stands[run["keys"][0]], faces=any(stands[i]["faces"] for i in run["keys"])), np.array([poses[i]["frame"] for i in run["keys"]])
@@ -933,7 +938,7 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None):
         since[0] = max(since[0], run["afterContact"])
     feet = [stands[i]["planted"] or ("held" if any(stands[j]["planted"] for j in range(before+1, i)) else "") for before, i in zip([run["keys"][0]-1, *run["keys"]], run["keys"])]
     real = np.array([p[1]-ground for p in run["points"]])
-    places = footings(run["points"], real, stand, side, seconds, all(feet), solids(args, size), run.get("apart"))
+    places = footings(run["points"], real, stand, side, seconds, rooted or all(feet), solids(args, size), run.get("apart"))
     if reserve is not None:
         reserve(frames, feet, places)
     high = np.where(real > -.1, np.maximum(real, .08), real)       # A palm on the floor is 8 cm up.
@@ -994,6 +999,14 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None):
             return row, [], None, stand, None
         low = w != "stand"
     if "station" not in run and not return_walk(args, run, after, ends[2], write, row, size):
+        if steps and not rooted and motion_rules.rule() >= 63:
+            # Without the step out there is nothing to walk back. Another way often costs the same.
+            again = {k: v for k, v in run.items() if k != "returnTo"}
+            other = reach_of(args, stands, again, last, size, left, wish, rooted=True)
+            if other[2] is not None:
+                run.clear()
+                run.update(again)
+                return other
         return row, [], None, stand, None
     if not any(bodies) and not write:
         row.pop("why")
