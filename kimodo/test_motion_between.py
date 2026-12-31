@@ -165,15 +165,27 @@ class Between(unittest.TestCase):
         _, plain, before, _ = self.take(low)
         old = between.faults(plain["keys"])
         self.assertFalse(plain["keys"]["passed"])
-        self.assertLess(max(size for size, _ in old.values()), between.SMALL, old)
+        self.assertLess(max(size for _, size, _ in old), between.SMALL, old)
         _, report, after, _ = self.take(dict(low, between=dict(SAID, samples=1)), drawing(self.home))
         self.assertTrue(report["keys"]["between"]["kept"], report["keys"]["between"])
-        self.assertFalse(report["keys"]["passed"])
+        self.assertEqual((report["keys"]["passed"], report["keys"]["between"]["passed"]), (False, False))
         new = between.faults(report["keys"])
-        self.assertLessEqual(set(new), set(old))
-        for what, (size, _) in new.items():
-            self.assertLess(size, old[what][0]+.003, what)
+        self.assertTrue(new and all(between._known(row, old) for row in new), (new, old))
         self.assertGreater(np.abs(before["local_rot_mats"]-after["local_rot_mats"]).max(), .02)
+
+    def test_what_counts_as_the_same_small_fault(self):
+        hand = lambda depth, a, b: dict(part="right-hand", obstacle="shelf", depthMetres=depth, startFrame=a, endFrame=b)  # noqa: E731
+        old = between.faults(dict(clearance=[hand(.03, 45, 55)]))
+        fine = lambda **keys: between._fine(dict(keys, passed=False), old)  # noqa: E731
+        self.assertTrue(fine(clearance=[hand(.031, 43, 57)]))
+        self.assertFalse(fine(clearance=[hand(.04, 45, 55)]))
+        self.assertFalse(fine(clearance=[hand(.03, 45, 55), hand(.03, 90, 100)]))
+        self.assertFalse(fine(clearance=[hand(.03, 45, 55)], warnings=["The left forearm is 0.14 m inside the torso."+motion_keys.motion_readback.FAILS]))
+        self.assertFalse(fine(clearance=[hand(.03, 45, 55)], reach=[dict(joint="leftHand", startFrame=45, endFrame=55, maxShortfallMetres=.03)]))
+        # A limb that gave up less than the tolerance is no fault. A palm that faces the wrong way is none of a few centimetres.
+        self.assertEqual(between.faults(dict(reach=[dict(joint="leftHand", startFrame=4, endFrame=9, maxShortfallMetres=.01)])), [])
+        turned = dict(frame=50, joint="right-hand", errorMetres=.004, toleranceMetres=.02, passed=False, palmDegrees=70)
+        self.assertGreater(between.faults(dict(targets=[turned]))[0][1], between.SMALL)
 
     def test_a_drawing_of_something_else_is_not_used(self):
         _, _, before, _ = self.take(REACH)
