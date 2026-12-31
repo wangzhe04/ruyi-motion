@@ -93,7 +93,17 @@ SAMPLES = [
       "The left foot is mostly on the right side of the right one. If the hips turned there, write move=turn on the pose before. "
       "Else check whether leftFoot and rightFoot are exchanged. At frame 165 the person's own left is [0.0, 0, -1.0]. The take fails for it.", "legs_through", .06, "m", part="right-thigh", other="left-thigh"),
     # Reach, hands and feet
+    S("leftHand and rightHand look exchanged: in every pose that places both, the left palm is on the person's right of the right one, by 0.40 m at frame 16. "
+      "The person's own left is [1.0, 0, 0.0] there. Exchange the two places, unless the arms are meant to cross.", "hands_exchanged", .4, "m"),
     S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis or the target.", "out_of_reach_note", .2, "m", part="left-hand"),
+    S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis by [0.0, 0.0, 0.26] with a step for the feet, or the target.", "out_of_reach_note", .2, "m", part="left-hand"),
+    S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis by [0.0, 0.0, 0.54] with a step for the feet and the target 0.50 m lower: it takes both.", "out_of_reach_note", .2, "m", part="left-hand"),
+    S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the target 0.30 m lower.", "out_of_reach_note", .2, "m", part="left-hand"),
+    S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the target nearer. Its place goes along with the body.", "out_of_reach_note", .2, "m", part="left-hand"),
+    S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Lean towards it, the hips and feet can stay: write pelvis.pitchDegrees 12, spine.leanDegrees 20 in the poses at 4, 5 and 7. "
+      "Or move the pelvis or the target.", "out_of_reach_note", .2, "m", part="left-hand"),
+    S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Lean towards it, the hips and feet can stay: write spine.leanDegrees 20 in the pose at 5. Or move the pelvis or the target. "
+      "Or leave pelvis, spine and feet out and write way auto: then the engine finds the body.", "out_of_reach_note", .2, "m", part="left-hand"),
     S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis or the target. Or leave pelvis, spine and feet out and write way auto: then the engine finds the body.",
       "out_of_reach_note", .2, "m", part="left-hand"),
     S("The pelvis moved 0.062 m in frames 13 to 47. The left hand miss fell from 0.052 to 0.002 m.",
@@ -124,6 +134,7 @@ SAMPLES = [
     S("The left foot is in support up to frame 30, but its place there is 0.12 m away from where it stands, so it slides or hops. To keep it, write position [0.100, 0.080, 0.200] there: a foot turns over its ball, so a raised "
       "heel or a new yawDegrees moves the place under the ankle. If it should step, leave it out of support while it moves.", "foot_slips", .12, "m", part="left-foot"),
     S("On the left foot, the heel comes up by 29 degrees at frame 25 (frames 5 to 45) to ease the ankle. Set pitchDegrees to 0 to keep the foot flat.", "heel_raised", 29., "degrees", part="left-foot"),
+    S("On the left foot, the heel comes up by 29 degrees at frame 25 (frames 5 to 45) to ease the ankle. Leave it up: with the foot flat the ankle would bend by 74 degrees, people reach about 45. If it has to be flat, move the pelvis back by 0.23 m there and lean the trunk forward to balance it.", "heel_raised", 29., "degrees", part="left-foot"),
     S("The left foot turns on its ball, so at frame 30 it stands 0.09 m from the place that the pose writes, at [0.1, 0.08, 0.2]. Write that place in the poses from there on, give pivot heel, or let the foot step.",
       "foot_pivot_off", .09, "m", part="left-foot"),
     S("The left foot travels 1.40 m in one step between frames 30 and 40. Add poses with shorter steps.", "long_step", 1.4, "m", part="left-foot"),

@@ -108,7 +108,7 @@ _SECTIONS = {
     "门与抽屉（铰链门绕轴，抽屉沿轨道）": "pull-door-through-and-close push-door-enter-light kick-door-open "
                                      "fridge-take-bottle open-low-drawer open-chest-and-loot",
     "拿、搬、放": "pick-up-small-item-floor lift-light-box lift-heavy-box-to-shelf carry-bucket-one-hand "
-                  "carry-plank-on-shoulder carry-crate-together put-box-down-floor grip-lift pick-up-cup pot-to-stove floor-to-table",
+                  "carry-plank-on-shoulder carry-crate-together put-box-down-floor grip-lift pick-up-cup pot-to-stove floor-to-table box-to-other-table",
     "推拉、工具": "push-heavy-crate pull-heavy-object-backward push-cart-and-stop dig-with-shovel "
                   "chop-wood-axe hammer-nail turn-valve-wheel pull-lever",
     "吃喝、穿戴": "cup-pick-drink-return pour-from-kettle eat-with-spoon wash-hands put-on-trousers-standing "

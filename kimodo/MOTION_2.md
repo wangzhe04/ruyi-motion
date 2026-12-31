@@ -836,7 +836,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `pose` 一次设定全身。`preset` 可选 `stand`、`relaxed`、`seated`、`crouch`。也可写 `"pose":{"source":"jobs/<作业ID>/motion.npz","frame":42,"bodyPart":"right-arm"}`，取已认可动作中某一帧的关节角度。借来的姿势默认沿用 `base.degrees`，可单独写 `pose.degrees`。`preset` 自带的弯腰角度与 `spine` 相加，`seated` 加 9 度，`crouch` 加 14 度。
 - `name` 写明这个姿势表达什么，会原样出现在报告里。`support` 写承重部位和位置，如 `left-foot@ground`、`pelvis@seat`。相邻两个姿势写了同一部位和同一位置时，该部位在两者之间不滑动。后一个姿势给出新位置时按迈步处理。明确写出的 `contacts` 始终优先。
 - `contacts` 把手或脚固定在地面、世界或移动物体上，窗口为 `[startFrame,endFrame)`。固定点取窗口内第一个给了位置的姿势，没有时取起始帧的实际位置。`objects` 是门、箱子、剑等刚体的轨迹，预览里画出它的形状，没写形状时画成细杆或小球，同时写入 `objects.json`，引擎可以用它驱动同一扇门。
-- 两只手掌夹着搬箱子：箱子的路线写在 `objects[].keys`，两只手都写 `"space":"箱子的名字"`，掌心留在箱面外约 3 厘米，骨盆和躯干自己写，转身和走路用 `move`。`keys` 里第一个写了 `degrees` 的关键帧之前，箱子一直是那个角度。中途才转的，第一个关键帧就写 `"degrees":0`。
+- 两只手掌夹着搬箱子：箱子的路线写在 `objects[].keys`，两只手都写 `"space":"箱子的名字"`，掌心留在箱面外约 3 厘米，骨盆和躯干交给 `way`，转身和走路用 `move`。`keys` 里第一个写了 `degrees` 的关键帧之前，箱子一直是那个角度。中途才转的，第一个关键帧就写 `"degrees":0`。
 - 拿在手里、背在背上、挂在腰间的东西写 `objects[].held`：`[{"joint":"chest","startFrame":0,"endFrame":27},{"joint":"right-hand","startFrame":27,"endFrame":158}]`。物体从接过的那一刻起跟着该部位移动和转动，两段之间换手不跳，放开后留在原处。`endFrame` 是不再拿着的第一帧。`keys` 写在第一段开始之前，或最后一段结束之后：放下后再滚走、再被推开就写在后面，物体从松手处接着走。`points` 写物体的长边在 0 度时朝哪（从握柄指向尖端）；片段开头就拿在手里的加 `"snap":true`，握柄自动落进掌心。没有 `keys`、`origin` 或 `snap` 就不知道它原来在哪，会被拒绝。
 - 规则 6 在 `interaction.heldTilt` 里给出手、胸或骨盆携带物体时的最大倾角和帧号。写 `"level":true` 时超过 5° 就会警告。三种携带方式都检查是否缺形状。提包可写 `"hangs":true`，原点放在握住提手的位置。松手后只有物体停在空中、四周都没有支撑才会提示悬空。完整范例见 `motion_guide {"example":"pick-up-cup"}` 和 `motion_guide {"example":"pot-to-stove"}`。
 - 换手：新的一段从旧的一段结束的那一帧开始，接的那只手在这一帧写 `"position":[0,0,0],"space":"该物体"`。放下再拿、递过去再递回来都可以这样写。同一时刻左手按在右手拿的东西上、右手又按在左手拿的东西上会被拒绝。脚不能以拿着的东西为 `space`，写世界坐标。拿着东西走开时，手的后续姿势写 `"space":"chest"`，否则手停在原地够不着。
@@ -875,12 +875,13 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
   - 脚绕小腿持续扭转超过 50 度时，提示会建议一个 `yawDegrees`。`ankle_wrung_in_clip` 表示底片已有的扭转，不会让这次编辑失败。
   - 已保存的作业沿用原来的角度设置。重新提交请求时按上述默认值处理。`motion_scene` 中同时写了 `source` 和 `poses` 时，用 `performers.<名字>.degrees` 设置角度含义。
 - **让引擎找身体：`way`**
-  - 在第一个姿势写 `"way":"auto"`，后面的姿势只写要紧的：一只手的位置，或看哪里。没写的骨盆、躯干、脚由引擎照人的做法补上：站着伸手、踮脚、弯腰、蹲、单膝跪，该迈步、该转脚的也会做。
+  - 在第一个姿势写 `"way":"auto"`，后面的姿势只写要紧的：一只手的位置，两只手在同一件东西上的位置，或看哪里。没写的骨盆、躯干、脚由引擎照人的做法补上：站着伸手、踮脚、弯腰、蹲、单膝跪，该迈步、该转脚的也会做。
   - `auto` 从写的那个姿势起一直有效。写 `stand`、`tiptoe`、`bend`、`squat`、`kneel` 就指定做法，只管那一个姿势的事。
   - 比如跪着擦地，想指定一直跪着，就在每次改变手部目标时都写 `kneel`。也可以从一开始写 `auto`，让引擎自己选。没有 `done` 的行只给建议。动作是否通过检查要看 `result.keys.passed`。
   - 引擎补了弯腰、蹲下或单膝跪之后，想起身可以只写 `stand`。先前伸到低处的手如果没写新目标，又没有接触、支撑或持握约束，引擎会给它补 `relax`。手仍须留在原处时，`why` 会说明是哪只手。
   - 只写 `head.lookAt` 时，引擎可以帮身体转向。要指定踮脚、弯腰、蹲下或单膝跪，还要在同一姿势写一只手的目标，否则返回 `done:false`。
   - **你写了的都算数。** 哪个姿势写了骨盆的位置或倾斜、躯干的前倾或侧弯，那里就照你的，引擎不补。
+  - **双手搬东西**（规则 63）：两只手相距 0.9 米以内时，身体朝两手中间去。高度差超过 25 厘米时，身体跟着低的那只手。每个姿势都要写两只手，漏写的姿势里手就松开了。走路出发和到达的姿势可以只写 `pelvis.position` 和 `yawDegrees`，脚留在原处，前倾由引擎补。照 `motion_guide {"example":"box-to-other-table"}` 改最省事。
   - 手要停在一处，两个姿势都写同一个位置，或用 `contacts`。写过一次、后面又写了 `relax` 或别处，手当时就往那边走。
   - 做了什么在 `result.keys.ways`：`done` 为 `true` 表示补上了，`wrote` 是补进去的姿势，`why` 是理由。`done` 为 `false` 时什么也没补，`why` 说缺什么：够不到、来不及、姿势里已经写了身体。
   - 不能和 `base` 一起用，`motion_scene` 里也没有。`motion_fit` 会先按旧尺寸补好再换道具。
@@ -1483,6 +1484,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 
 | 代号 | 意思 | 数据 |
 |---|---|---|
+| `hands_exchanged` | 左右手的位置像是写反了 | `value` (m) |
 | `out_of_reach_note` | 够不着位置 | `value` (m), `part` |
 | `pelvis_followed` | 移动骨盆后偏差变小 | `value` (m), `part`, `after`, `before` |
 | `pelvis_held` | 尝试调整后保留骨盆原轨迹 | – |

@@ -25,7 +25,7 @@ RUNTIME = (
     "guide/examples/grip-lift.json", "guide/examples/ankle-stretch.json", "guide/examples/ankle-wrap.json",
     "motion_geometry_cache.py", "motion_support_path.py", "motion_support_area.py", "motion_cpu_placement.py",
     "motion_focus.py", "motion_trial_request.py", "motion_surface_support.py", "motion_pickup.py",
-    "motion_triangle_box.py", "motion_grasp_mesh.py",
+    "motion_triangle_box.py", "motion_grasp_mesh.py", "motion_lean.py",
     "ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_quality.py", "motion_feet.py", "motion_repose.py",
     "motion_edit.py", "motion_hyperlink.py", "motion_scene.py", "motion_prompt_batch.py",
     "motion_audition.py", "motion_biomechanics.py", "motion_space.py", "motion_carried_box.py",
@@ -62,7 +62,7 @@ RUNTIME = (
     "guide/examples/pull-up-from-bench.json", "guide/examples/ride-together.json",
     "guide/examples/sword-combo-three-hits.json", "guide/examples/backflip-off-box.json",
     "guide/examples/ball-behind-back-spear-throw.json",
-    "guide/examples/pick-up-cup.json", "guide/examples/floor-to-table.json", "guide/examples/pot-to-stove.json",
+    "guide/examples/pick-up-cup.json", "guide/examples/floor-to-table.json", "guide/examples/pot-to-stove.json", "guide/examples/box-to-other-table.json",
     *("guide/actions/" + group + ".json" for group in ("home", "carry", "terrain", "combat", "social")),
     *("guide/" + topic + ".json" for topic in (
         "common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",

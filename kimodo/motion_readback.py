@@ -81,18 +81,20 @@ def _go(move):
     return f"{size:.2f} m " + (("up" if move[1] > 0 else "down") if k == 1 else f"towards {'+' if move[k] > 0 else '-'}{'XYZ'[k]}")
 
 
-def warn(rows, limit=6):
-    """One line per overlap, worst first. Before them one line for a seat that nobody declared: it is behind the others."""
+def warn(rows, limit=6, targets=None):
+    """One line per overlap, worst first. Before them one line for a seat that nobody declared: it is behind the others.
+    targets: what to write instead, by (part, obstacle, peakFrame), where the caller knows it."""
+    targets = targets or {}
     seats = {r["obstacle"]: r for r in reversed(rows) if r.get("seat") and r["part"] == "torso"}
     rows = [*seats.values(), *(r for r in rows if not (r.get("seat") and r["obstacle"] in seats))]
     return [f"{r['part']} is {r['depthMetres']:.2f} m inside '{r['obstacle']}' (frames {r['startFrame']} to {r['endFrame']-1}), and no pose says that it "
             f"carries the body. If the person sits or lies on it, write \"support\": [\"pelvis@{r['obstacle']}\"] in those poses and keep the height: "
             "a seat may give way. Do not raise the body or bend the back for it." if r["obstacle"] in seats and r.get("seat") else
             f"{r['part']} goes right through '{r['obstacle']}' at frame {r['peakFrame']} (frames {r['startFrame']} to {r['endFrame']-1}): it is {r['depthMetres']:.2f} m past the "
-            f"side where it went in. The way back is {_go(r['moveMetres'])}. Move its target to this side, or add a pose that goes around." if r.get("through") else
+            f"side where it went in. The way back is {_go(r['moveMetres'])}. {targets.get((r['part'], r['obstacle'], r['peakFrame']), 'Move its target to this side')}, or add a pose that goes around." if r.get("through") else
             f"{r['part']} is {r['depthMetres']:.2f} m inside '{r['obstacle']}' at frame {r['peakFrame']} "
             f"(frames {r['startFrame']} to {r['endFrame']-1}). The shortest way out is {_go(r['moveMetres'])}. "
-            + _FIX.get(r["part"], "Raise or move its target, or add a pose that goes around.") for r in rows[:limit+len(seats)]]
+            + _FIX.get(r["part"], f"{targets.get((r['part'], r['obstacle'], r['peakFrame']), 'Raise or move its target')}, or add a pose that goes around.") for r in rows[:limit+len(seats)]]
 
 
 def _where(v):
@@ -836,8 +838,8 @@ def striding(tracks, sk, *, scale=1., limit=2, runs=(), loaded=None):
             if loaded and loaded(a, b+1):
                 continue
             notes.append(f"Both arms hang still while the person takes {count} steps between frames {a} and {b}. Let each arm swing with the "
-                         "opposite leg: move=walk on the pose before does it and places the steps, also for two or three of them, "
-                         "unless the poses give the hands a place. "
+                         "opposite leg: move=walk on the pose before does it and places the steps, also for two or three of them"
+                         f"{' and also sideways or backwards' if rules.rule() >= 63 else ''}, unless the poses give the hands a place. "
                          "Ignore this if both hands carry something.")
             break
     return notes
