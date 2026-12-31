@@ -6,7 +6,7 @@
     "drink from a cup while standing",
     "站着端杯子喝水"
   ],
-  "note": "站在 0.95 米高的台面前喝，不是坐着。leanDegrees 0 让杯子在手里不歪，thumb 就是杯口的方向：[0,1,0] 端平，往脸倾就是喝。到嘴边的手写在 space:chest 里，跟着胸口走。来回路上各有一个端平的姿势，水才不洒。换台面高度时，杯子、台面、桌边那五个右手位置和最后看的点一起移。台面 0.8 米以下手腕掰不直，杯子会斜着放下，要坐下或弯腰。The person stands at a top 0.95 m high. The cup stays straight in the fist (leanDegrees 0), so thumb is where its rim points. At the lips the hand is written in chest space. The poses halfway keep it level. For another height move the cup, the top, the five hand places near it and the last look point together. On a top of 0.8 m or less the wrist cannot keep the cup upright, so it ends tilted: sit or bend down there.",
+  "note": "站在 0.95 米高的台面前喝，不是坐着。leanDegrees 0 让杯子在手里不歪，thumb 就是杯口的方向：[0,1,0] 端平，往脸倾就是喝。到嘴边的手写在 space:chest 里，跟着胸口走。来回路上各有一个端平的姿势，水才不洒。换台面高度时，杯子、台面、桌边那五个右手位置和最后看的点一起移。台面 0.8 米以下手腕掰不直，杯子会斜着放下，要弯腰才放得正。The person stands at a top 0.95 m high. The cup stays straight in the fist (leanDegrees 0), so thumb is where its rim points. At the lips the hand is written in chest space. The poses halfway keep it level. For another height move the cup, the top, the five hand places near it and the last look point together. On a top of 0.8 m or less the wrist cannot keep the cup upright, so it ends tilted unless the body bends down.",
   "request": {
     "frames": 242,
     "layers": {"breath": {}, "alive": 1.0},
