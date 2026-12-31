@@ -54,6 +54,30 @@ class OneBody(unittest.TestCase):
         self.assertLess(bent(poses[80]), 30)
         self.assertEqual(bent(poses[125]), 0)
 
+    def test_where_a_step_out_cannot_come_back_the_feet_stay(self):
+        """Bending with a step and squatting cost the same. The step was chosen, found no way back to the written pelvis, and the body stayed upright, 0.7 m short."""
+        args = crate(ahead=.62, near=.45)
+        args["poses"][0]["pelvis"] = dict(position=[0, .99, 0])
+        args["poses"][3]["pelvis"] = dict(position=[0, .99, 0])
+        for half in (.212, .23, .25, .27):
+            with self.subTest(half=half):
+                args["poses"][1:5] = [dict(row, **palms(half, 0)) for row in args["poses"][1:5]]
+                poses, rows, _ = planned(args)
+                self.assertTrue(rows[0]["done"], rows[0])
+                self.assertGreater(bent(poses[45]), 60)
+
+    def test_hips_written_a_little_further_out_before_the_reach_are_no_walk(self):
+        args = crate(ahead=.62)
+        args["poses"].insert(1, dict(frame=18, pelvis=dict(position=[0, .99, .2])))
+        args["poses"][4]["pelvis"] = dict(position=[0, .99, 0])
+        poses, rows, _ = planned(args)
+        self.assertTrue(rows[0]["done"], rows[0])
+        self.assertGreater(bent(poses[45]), 60)
+        self.assertEqual(poses[18]["pelvis"]["position"], [0, .99, .2])
+        # A real walk is still one.
+        args["poses"][1]["pelvis"]["position"] = [0, .99, 1.]
+        self.assertFalse(any(row["done"] and row["frame"] < 80 for row in planned(args)[1]))
+
     def test_rules_62_still_refuse_two_targets(self):
         with motion_rules.by(62):
             poses, rows, feedback = planned(crate())
