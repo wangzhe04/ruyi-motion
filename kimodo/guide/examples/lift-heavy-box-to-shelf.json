@@ -6,7 +6,7 @@
     "pick up a box from the floor and put it on a shelf",
     "把地上的箱子放到架子上"
   ],
-  "note": "箱子从脚前的地上拿起，左转 90 度，走过去放到左边的架上。箱子的路线写在 objects.keys，两只手每个姿势都用 space 跟着箱子。蹲由 way:squat 写，其余的身体由 way:auto 找。箱子先升到架面以上再往里推，最后落下 4 厘米。松手时两手先往旁边让开，再从架上退出来，然后后退一步。架面 1.0 到 1.3 米时，只改箱子最后三个关键帧的 y 和 shelf。再高手就够不到或碰到架子，要另摆身体。走得更远时，走路之后的 pelvis、箱子、shelf 和看的点一起移。The box is taken from the floor ahead, carried round to the left (+X) and put on the shelf there. It follows its own keys, both hands repeat their place in box space until they let go. It rises above the board first, then goes in, then down 4 cm. For a board from 1.0 to 1.3 m high change only the y of the last three keys and the shelf. Higher needs another body. To walk farther, move the pelvis, box, shelf and look points after the walk together.",
+  "note": "箱子从脚前的地上拿起，左转 90 度，走过去放到左边的架上。箱子的路线写在 objects.keys，两只手每个姿势都用 space 跟着箱子。蹲由 way:squat 写，其余的身体由 way:auto 找。箱子先升到架面以上再往里推，最后落下 4 厘米。松手时两手先往旁边让开，再从架上退出来，然后后退一步。架面 1.0 到 1.3 米时，只改箱子最后三个关键帧的 y 和 shelf。再高手就够不到或碰到架子，要另摆身体。走得更远时，走路之后的 pelvis、箱子、shelf 和看的点一起移。The box is taken from the floor ahead, carried round to the left (+X) and put on the shelf there. It follows its own keys, both hands repeat their place in box space until they let go. While the body turns, the box needs its key in the middle of the turn: without it it goes straight, through the body. It rises above the board first, then goes in, then down 4 cm. For a board from 1.0 to 1.3 m high change only the y of the last three keys and the shelf. Higher needs another body. To walk farther, move the pelvis, box, shelf and look points after the walk together.",
   "request": {
     "frames": 300,
     "layers": {"breath": {}, "alive": 1.0},

@@ -427,7 +427,7 @@ def choose(keyed, clips, args, frames, at, sk, before, measure, progress=lambda 
             good = _fine(keys, small) and not _missed(keys, before[0]) and not away
             rank = (good and score >= floor and used >= LEAST, good, score, used)
             if row is None or rank > row[0]:
-                row = rank, r, p, dict(sample=i, passed=bool(keys["passed"]), score=score, share=round(used*part, 2))
+                row = rank, r, p, dict(sample=i, passed=good and bool(keys["passed"]), score=score, share=round(used*part, 2))
                 if not rank[0]:
                     new = [text for text in keys["warnings"] if text not in before[0]["warnings"]]
                     row[3]["why"] = (new[0] if not _fine(keys, small) and new else f"A hand comes {short.max():.2f} m short of its place." if away else

@@ -250,27 +250,22 @@ PROPERTIES = dict(
                                              "trunk is put on its skin, and the elbow turns the forearm out of it. result.keys.surface says "
                                              "by how much. false takes every place as written. Places in the world or on an object always count."),
     characterScale=_number(.4, 2.5, description="Leg length of the target character relative to the reference, from "
-                                                "motion_editor_inspect or an import result. Default 1. Every position "
-                                                "here stays in real metres of the scene, so hands and feet meet objects "
-                                                "of fixed size on that character."),
+                                                "motion_editor_inspect or an import result. Default 1. Positions stay in real metres of the scene."),
     groundMetres=_number(-1000, 1000, description="Height of the floor. Default 0."),
     blender=dict(type="boolean", description="Default false. true adds full.blend and source.fbx, which Blender "
                                              "and Godot imports need."),
     unreal=dict(type="boolean", description="Default false. true adds the UE bundle."),
     glb=dict(type="boolean", description="Default false. true adds motion.glb with a skinned figure and the objects, for Godot, Unity, three.js and Blender."),
     between=dict(type="object"),                               # motion_between.SCHEMA, below
-    draft=dict(type="boolean", description="Default false. true solves the request once and stops: a first look at poses and timing within seconds. Nothing is given room or "
-               "measured against things, so a draft is never passed and has no score. Send the same request without draft for the take."),
+    draft=dict(type="boolean", description="true solves once and stops: a first look at poses and timing within seconds. A draft never passes. Leave it out for the take."),
     rootMotion=dict(type="string", enum=["travel", "inPlace", "pelvis"], description="UE only."))
 DESCRIPTION = ("Author full skeleton motion at 30 fps with key poses, contacts and moving objects. "
-               "Start with the hand alone: {\"poses\":[{\"frame\":0,\"way\":\"auto\"},{\"frame\":45,\"rightHand\":[-0.2,0.1,0.4]},{\"frame\":60,\"rightHand\":[-0.2,0.1,0.4]},"
+               "Start with one hand: {\"poses\":[{\"frame\":0,\"way\":\"auto\"},{\"frame\":45,\"rightHand\":[-0.2,0.1,0.4]},{\"frame\":60,\"rightHand\":[-0.2,0.1,0.4]},"
                "{\"frame\":110,\"rightHand\":{\"relax\":true}}]}. way auto bends, squats, kneels, steps and turns for it. Leave out pelvis, spine, feet. "
                "Kits have named places for cars, doors, chairs, ladders. "
-               "Declare needed props, steps and placements in taskChecks, sliding contact in surfaceChecks. "
-               "Poll kimodo_status. Check result.keys.task, wayRequests, warnings and interaction. "
-               "See keys.body and keys.where. Look with kimodo_review views or problems. "
-               "Poses alone move stiffly. When they pass, send the same request once more with between {text: what the person does}: "
-               "a model draws natural movement between them, and hands, feet and things keep their places.")
+               "State props, steps and places in taskChecks, sliding contact in surfaceChecks. "
+               "Poll kimodo_status. In result.keys check task, wayRequests, warnings, interaction, body, where. Look with kimodo_review. "
+               "When the poses pass, send it once more with between {text: what the person does} for natural movement between them.")
 
 
 import motion_between_request  # noqa: E402

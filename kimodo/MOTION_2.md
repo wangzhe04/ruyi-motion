@@ -1758,6 +1758,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 
 | 代号 | 意思 |
 |---|---|
+| `between_not_used` | 请模型补的动作没有用上，交回的是只有姿势的那版 |
 | `clipping` | 身体部位陷进物件 |
 | `close_shave` | 头几乎擦着边缘过去 |
 | `self_clipping` | 身体部位互相陷入 |

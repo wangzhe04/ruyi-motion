@@ -1749,6 +1749,7 @@ Codes that are put together by a rule:
 
 | Code | Meaning |
 |---|---|
+| `between_not_used` | the movement that a model drew was not used, this is the take of the poses alone |
 | `clipping` | a part of the body inside a thing |
 | `close_shave` | the head passes an edge with hardly any air |
 | `self_clipping` | one part of the body inside another |

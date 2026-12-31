@@ -8,7 +8,7 @@ SMALL, TARGET = .05, .02                                           # Metres. Pos
 LONG, SHORT = 300, 30                                              # Frames of one sentence that the model takes.
 SCHEMA = dict(
     type="object", additionalProperties=False,
-    description="Natural movement between poses that pass, for example {\"text\":\"A person waves with the right hand.\"}. A model draws the way between them, and the take keeps "
+    description="Natural movement between the poses. {\"text\":\"A person waves with the right hand.\"} is enough. A model draws the way between them, and the take keeps "
                 "every written place, all steps and what hands hold. If that fails a check, the take of the poses alone is kept and keys.between says why. Takes minutes. "
                 "source puts a clip from kimodo_generate on the poses instead.",
     properties=dict(
@@ -63,8 +63,27 @@ def faults(keys):
     return rows+[(("warning", text, None), grave, None) for text in keys.get("warnings") or () if text.endswith(FAILS)]
 
 
-def bodiless(args):
-    """What is held and has no body, in one sentence. Nothing was measured against it, so passed says little about it."""
+def unmeasured(args):
+    """What passed does not cover, in a sentence or two: things without a body, and things that hands carry along keys of their own."""
+    return " ".join(text for text in (_bodiless(args), _unchecked(args)) if text) or None
+
+
+def _unchecked(args):
+    """motion_load_clearance follows what is held. A thing with keys of its own goes where they say, also through a table."""
+    if not isinstance(args.get("objects"), list) or not isinstance(args.get("poses"), list):
+        return None
+    carried = {pose[hand]["space"] for pose in args["poses"] if isinstance(pose, dict) for hand in ("leftHand", "rightHand") if isinstance(pose.get(hand), dict) and isinstance(pose[hand].get("space"), str)}
+    names = [row["name"] for row in args["objects"] if isinstance(row, dict) and row.get("name") in carried and not row.get("held") and isinstance(row.get("keys"), list)
+             and any(isinstance(key, dict) and key.get("position") != row["keys"][0].get("position") for key in row["keys"][1:] if isinstance(row["keys"][0], dict))]
+    others = [row.get("name") for row in args.get("obstacles") or () if isinstance(row, dict) and row.get("object") not in names and isinstance(row.get("name"), str)]
+    if not names or not others:
+        return None
+    return (f"Nothing measures {', '.join(names[:3])} against {', '.join(others[:3])} on the way, because {'it moves' if len(names) == 1 else 'they move'} by keys. "
+            "Have it above the edge before the body gets there, and look at the pictures.")
+
+
+def _bodiless(args):
+    """What is held and has no body. Nothing was measured against it, so passed says little about it."""
     if not isinstance(args.get("objects"), list):
         return None
     solid = {row.get("object") for row in args.get("obstacles") or () if isinstance(row, dict)}
@@ -87,7 +106,7 @@ def offer(status, jobs, drawn):
         args = request["args"]
         if request["name"] != "motion_keyframe":
             return
-        if bare := bodiless(args):
+        if bare := unmeasured(args):
             more["unmeasured"] = bare
         left = [] if keys["passed"] else faults(keys)
         near = keys["passed"] or left and max(size for _, size, _ in left) <= SMALL
