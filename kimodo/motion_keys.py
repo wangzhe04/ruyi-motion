@@ -1781,7 +1781,15 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
         keys["hits"], blows = motion_hits.report(found, landing(asked, tracks, sk))
         warnings = warnings+blows
     keys["reviewFrames"] = sorted({*keys["reviewFrames"], *peaks, *spots, *low, *odd})
+    def loaded(a, b):
+        """Measured only when the note would be written. A binding says who moves the thing, not where the hands are."""
+        from motion_around import foreign, of_request
+        import motion_grasp
+        seen = dict(asked, objects=foreign(asked.get("objects", ()), asked.get("contacts", ()))) if asked.get("partners") else asked
+        return motion_grasp.both_hands(of_request(seen, tracks, sk, keys.get("parts")), a, b)
+
     notes, beat = motion_readback.acting(tracks, sk, runs=[(g["startFrame"], g["endFrame"]) for g in args.get("gait", ()) if g.get("run")],
+                                         loaded=loaded if motion_rules.rule() >= 63 and asked.get("objects") and asked.get("obstacles") else None,
                                          **sized(motion_readback.acting, args))
     if base is None:
         notes = motion_readback.by_hand(tracks, sk, planned=planned, **sized(motion_readback.by_hand, args))+notes

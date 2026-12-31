@@ -73,9 +73,9 @@ class Distribution(unittest.TestCase):
             build.verify_reference(build_wheel())
 
     def test_runtime_is_complete_and_source_only(self):
-        self.assertEqual(version(), "2.4.0")
+        self.assertEqual(version(), "2.5.0-preview.1")
         for name in ("MOTION_2.md", "MOTION_2_EN.md", "public/Prepare.cmd"):
-            self.assertIn("Motion Engine "+version().rsplit(".", 1)[0], (HERE/name).read_text("utf8")[:900], name)
+            self.assertIn("Motion Engine "+".".join(version().split(".")[:2]), (HERE/name).read_text("utf8")[:900], name)
         self.assertEqual(len(RUNTIME), len(set(s.lower() for s in RUNTIME)))
         self.assertIn("motion_library.py", RUNTIME)
         self.assertEqual("library/real-motions.zip" in RUNTIME, (HERE/"library/real-motions.zip").is_file())

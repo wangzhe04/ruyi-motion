@@ -13,7 +13,7 @@ const home=fs.mkdtempSync(path.join(os.tmpdir(),'motion-open-')); process.on('ex
 for(const name of ['components','data','profile'])fs.mkdirSync(path.join(home,name));
 Object.assign(process.env,{HOME:path.join(home,'profile'),USERPROFILE:path.join(home,'profile'),APPDATA:path.join(home,'profile'),LOCALAPPDATA:path.join(home,'profile'),
   RUYI_HOME:path.join(home,'data'),RUYI_TOOLBOX_HOME:home,RUYI_HYPERLINK:'1'});
-fs.writeFileSync(path.join(home,'components','kimodo.json'),JSON.stringify({schema:1,id:'kimodo',kind:'mcp',name:'Motion',version:'2.4.0',mcp:{transport:'stdio'},
+fs.writeFileSync(path.join(home,'components','kimodo.json'),JSON.stringify({schema:1,id:'kimodo',kind:'mcp',name:'Motion',version:'2.5.0-preview.1',mcp:{transport:'stdio'},
   run:{command:process.execPath,args:['--version'],cwd:home,env:{}}}));
 const {loadServerInternals}=require(path.resolve(checkout,'dev-harness/lib/server-internals'));
 const app=loadServerInternals(['buildBridgedCatalog','toolOpenEntry','TOOL_OPEN_SCHEMA_CHARS','resolveExternalMcpServers','invalidateToolboxCache','defaultConfig']);

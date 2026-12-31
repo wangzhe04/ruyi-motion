@@ -1,6 +1,6 @@
 {
 "schema": "ruyi.motion.rules.v1",
-"version": 62,
+"version": 63,
 "about": "Every number by which this engine judges a motion. The solver aims by it, `passed` goes by it, the repair works until it holds, and the scores count by it. Other programs may read this file instead of copying numbers. The findings that say so here have their limits in motion_craft.py. Lengths are metres of a body of the reference size (characterScale 1) unless a row says otherwise. `version` goes up whenever a take could be judged differently; a report names the version it was written by in keys.rules, and reports without that are version 2 if they have scoreV2 and 1 if not.",
 "versions": {
  "1": "Engines up to 2.1.0. A hand has 5 cm of room in everything. The field `score` of every engine still goes by this version, so that old and new takes compare.",
@@ -64,7 +64,8 @@
  "59": "Read-only pinch trials on one rigid terminal grip. Explicit gripApproach can ease into an offset while preserving the wrist orientation and checking the fingers on replay.",
  "60": "Protect existing backrest proximity on standalone seat adjustments. Report the blocking backrest or a quiet tail near a backrest separately from the seat.",
  "61": "Use a checked, same-studio reference to resubmit a complete recommended grasp trial. Run ordinary planning, validation and admission on the expanded input.",
- "62": "Check receiving-hand triangles against visible boxes at quarter frames on both solved and exported pinch and palm pickup proposals."
+ "62": "Check receiving-hand triangles against visible boxes at quarter frames on both solved and exported pinch and palm pickup proposals.",
+  "63": "Measure whether both hands are at the same moving object before asking for an arm swing or saying that an open hand holds nothing. Palms below the object or facing each other across it carry it. When the feet stay on each other's side during a long crossing of the legs, ask to check leftFoot and rightFoot and give the person's own left."
 },
 "score": {
  "formula": "A category begins at 1 and is multiplied by 1-lost[severity] for every finding in it, times 100, rounded. The score is mean*(mean of the categories that the take has)+least*(the lowest of them), rounded.",

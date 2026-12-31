@@ -144,6 +144,44 @@ def _hint(point, hand):
             "Moving a bound hand can move the prop with it.")
 
 
+def both_hands(stage, a, b, *, name=None, share=.9):
+    """The name of a thing that goes along with both hands, their skin at its skin or inside it in nearly all frames from a up to b. Else None.
+    It goes by the skin and the visible parts alone, whether the thing is bound to a hand, the hips or its own keys."""
+    b = min(b, stage.n)
+    names = {solid.carrier for solid in stage.placed.solids[:len(stage.obstacles)] if not solid.ghost} & set(stage.moving)
+    for name in sorted(names if name is None else names & {name}):
+        if a >= b or not _goes_along(stage, name, a, b, share):
+            continue
+        # Only these frames: the whole hold may be a hundred times as long.
+        study = Study(stage, [dict(object=name, joint=hand, startFrame=a, endFrame=b) for hand in ("left-hand", "right-hand")], window=(a, b))
+        gaps = [study.measure(name, hand) for hand in ("left-hand", "right-hand")]
+        if all(row is not None for row in gaps):
+            near = np.logical_and(*(row["gap"][a-row["first"]:b-row["first"]] <= REVIEW for row in gaps))
+            if len(near) and near.mean() >= share:
+                return name
+    return None
+
+
+def _goes_along(stage, name, a, b, share):
+    """Both palms keep their spot on a thing that travels, and it is not worn. Hands that slide along a rail or hang beside a skirt carry nothing."""
+    turned, at = (track[a:b] for track in stage.moving[name])
+    palms = [stage.palms[side][0][a:b] for side in ("left", "right")]
+    for palm in palms:
+        local = np.einsum("nji,nj->ni", turned, palm-at)
+        spot = np.median(local, axis=0)
+        slip = np.quantile(np.linalg.norm(local-spot, axis=1), share)
+        travel = np.linalg.norm(np.ptp(turned @ spot+at, axis=0))
+        if slip > .05*stage.size or slip > travel/2 or travel < .01*stage.size:
+            return False
+    # Arms that just hang have the middle of the palms .19 m below the hips and .11 m in front of them. A thing that open hands touch there is worn.
+    # Fists hold it: the handles of a barrow.
+    import motion_interaction
+    if all(np.median(motion_interaction.finger_curl(stage, side)[a:b]) >= motion_interaction.FIST for side in ("left", "right")):
+        return True
+    off = (palms[0]+palms[1])/2-stage.joint("Hips")[a:b]
+    return np.median(np.linalg.norm(off[:, [0, 2]], axis=1)) > .15*stage.size or np.median(off[:, 1]) > .05*stage.size
+
+
 class Study:
     """One distance series per (object, hand), shared by holds, transfers and requested tests."""
 

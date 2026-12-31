@@ -1,51 +1,39 @@
-# 如意动作引擎 2.4.0
+# 如意动作引擎 2.5.0 预览 1
 
-- 规则 6 下，`motion_compose`、`motion_analyze`、`scene` 和 `space` 里的人手坐标都指掌心（距手腕约 8.7 厘米），复用旧手腕坐标前请用 `motion_analyze` 读取同帧的 `targets[].position`，改填掌心坐标。
-- 规则 6 提示手持物缺形状、手提前松开和放下后悬空。报告给出最大倾角及帧号，要求端平时用 `level: true`。新增从地上捡杯子和双手取锅放到灶台的完整范例。
-- 关键姿态会在副本上试解可直接填写的修改。`tried` 给出改善前后的读数，`false` 表示没有验证通过的改法。
-- 关键帧和草稿用 `result.keys.where` 给出掌心、鞋底和骨盆坐标，计划和关键帧都接受三元数组。编辑底片可用 `by` 平移手、脚或骨盆，保留握法和朝向。规则 6 的人手目标、握距和持物检查改用掌心，分析目标另列原手腕误差。
-- 直接调用 MCP 或命令行时，提交和查询任务可用 `wait` 等待最多 50 秒。收到 `running` 后用原 ID 查询。
-- 用 `motion_guide` 的 `kit` 查询预设或类别的点位、用途、坐标方向和默认尺寸。
-- 如意工作台以外的客户端默认收到精简工具清单，用 `--full` 或 `RUYI_MOTION_TOOLS=full` 切换到详细清单。
-- `kimodo_status` 和 `kimodo_cancel` 也接受 `job` 作为 `id` 的别名。
-- 规则 6 下，弯腰时放松的手臂也向下垂，靠近膝盖、地面或座椅时会屈肘。空闲手臂偏离竖直向下超过 60 度时，报告提示 `idle_arm`。底片上的 `relax` 不变。
-- 结构化清单列出疑似滑脚或证据不足。颈部弯曲硬上限逐节检查。编辑后保留加重和延长的问题，选段按重叠区间评分，穿地帧号按源文件计算。关键帧摘要同时给出 `scoreV2`。
-- 导入外来动作时，站不直的静止姿势、拧反的脊柱骨、往侧面弯的肘膝、穿地的脚趾、手和躯干默认修好，换骨架后锁脚最多移 3 厘米。`result.cameIn` 说明进来的是什么。
-- 署名（`credits` 或 `<文件名>.credits.json`）跟着每次剪辑、循环、混合和导出走，写进回执、`CREDITS.txt` 和 GLB 的 `asset.copyright`。
-- 用 `base` 编辑时，`spine`、`head` 和手腕写最终角度，`base.degrees: added` 才是再加几度。
-- 分析和试选可读到 9,600 帧，合成仍限 3,600 帧。试选排除根节点瞬移，匀速快跑不再误报。有脚贴地滑动或滑回原位且接触证据不足时，漂移检查不判通过。角速度标为度/秒。
-- 指定地面时，分析单独提示身体穿地，数值限制仍只看脚部关节。动作检查按源帧率读数，只有实际接触才算支撑。看片拒绝越界帧，输入错误注明位置和改法。
-- 稳脚和单帧编辑共用落脚判断。落脚不确定时，滑动距离写为 `null`。批量生成时，每段都保护指定接触。
-- 脚趾、脚踝、膝和髋最多修正 3 厘米。每秒 30 帧时，逐帧位移的长度和相邻两次位移之差的长度各最多增加 5 毫米。深蹲时脚跟可能抬得少些。
-- 单帧编辑保留循环接缝。目标偏差超过 2 厘米时，回执注明未到位，后续编辑保留实际位置。
-- `motion_guide` 对不上名字时给出全部动作的分组清单，由调用方按意思挑，不再猜。时长提醒只跟点名的动作比。居家、地形、负重、社交、受击五页会按场景推荐。
-- 指南更正了互相矛盾的说法：转身先开哪只脚、开门用哪只手、上下高车。连着做时，一只脚空着也算收好。
-- 椅面高于 0.8 米的车也查先迈哪条腿。身材缩放后，人看的是自己的手，不再看高。脚跟着车走不算滑脚。
-- 在成片上改手的位置，够不到时骨盆会跟着去，再解一次。只有手到了位、别处没变差才留下，回答里会写明。自己写了骨盆或躯干的不动。
-- 复用同一段影片的镜头时，两份读数记录的 `read.start` 要一致。重读同一个人可写 `samePersonAs`。后续的 `whole` 按第一个人的身高算。距离只统计两人都有读数或标注的帧。距离不可信时，查看 `follow.json` 的 `look`。
+- 这是预览版，版本号 `2.5.0-preview.1`，规则 63。已保存的动作仍按做它时的规则核对。用旧请求重做，结果可能和 2.4.0 不同。
+- 在姿势里写 `"way":"auto"`，只给手的位置或看哪里，骨盆、躯干和脚由引擎补上，需要时会踮脚、弯腰、蹲下、单膝跪、迈步或转脚。也可以写 `stand`、`tiptoe`、`bend`、`squat`、`kneel` 指定做法。做了什么、没做成的原因在 `result.keys.ways`。
+- `kimodo_status` 可加 `view="focus"`，先看没达到的目标、互相冲突的写法、帧号和下一步。`view="edits"` 给出试算过的改法。
+- `kimodo_review` 可加 `quick=true`，几张关键画面直接随回答返回，不用 Blender。再加 `film=true` 另出 MP4。
+- `graspFit` 试算抓握：从架子上托盒子（`pickup`、`delayLift`、`draw`、`restage`），单手捏持（`pinch`）。原稿保留，只有试算合格的才给出完整的建议稿。
+- 建议稿可以用 `shortRequest` 原样再交一次，不用抄回整份请求。只在同一个工作区里有效。
+- 规则 62 在给出抓握建议前，按手的三角面检查接物的手有没有切进盒子。只查盒形，每四分之一帧查一次，不改已有作品的判定。
+- 坐下时可试算坐深（`layers.seatFit`）和手放腿上（`layers.lapFit`），写 `"seatFit":"linkedHands"` 两样一起算。已经靠住的椅背会保住，试算不合格就不采用。
+- `taskChecks` 单独核对你点名的要求：手碰到哪、身体碰到哪、脚踩在哪、坐没坐上、走了几步、朝向、过门和相对位置。它和互动分是两回事。
+- 新增检查：手切进另一只手或手臂，手或手臂挡在路上，端着的东西撞上障碍物，脚底相对支撑面移动，膝盖长时间低于地面，坐垫穿过臀部。
+- 规则 63 会量两只手的皮肤是不是都贴着同一件跟着走的东西。双手端着箱子走时，不再提示「手臂没摆」。箱子放在两只朝上的手掌里，或夹在两掌之间，不再说「没东西抓住」。用手背托、手沿着扶手滑过，仍照常提醒。原来的 `score` 不受影响。
+- 两腿长时间穿在一起，而左脚大部分时间在右脚的右边时，报告会先请你核对 `leftFoot` 和 `rightFoot` 是否写反，并写出那一帧人的左边是哪个方向，不再劝你把脚分开。
+- `lockFeet` 遇到另一只脚站稳时，把拖步改成抬脚迈步。承重的脚不动，记在 `carries` 里。
+- `motion_find` 按一句话找现成的动作配方和范例。另装真人动作包后也能找真人动作，安装包里不含这个动作包。
+- 新增六个范例：捡起杯子放到桌上、握着杯把拾杯、单腿站立抓脚踝拉伸、手指环握脚踝、单膝跪地擦地、下高车后走向车尾。
+- 可选的 NVIDIA 加速和多任务并行默认关闭。
+- 每秒动画的求解用时和 2.4.0 的对比见发布说明。
 
-# Ruyi Motion Engine 2.4.0
+# Ruyi Motion Engine 2.5.0 Preview 1
 
-- Under rules 6 the position of a human hand in `motion_compose`, `motion_analyze`, `scene` and `space` is its palm centre, about 8.7 cm from the wrist. Before reusing old wrist coordinates, read `targets[].position` of the same frame with `motion_analyze`.
-- Rules 6 report held things without a shape, hands that let go too early and things left in the air, with the largest tilt and its frame. Write `level: true` for something that must stay level. New complete examples: a cup picked up from the floor, a pot carried to the stove with both hands.
-- `result.keys.where` gives palms, soles and pelvis at key frames. Plans and key frames accept `[x, y, z]`. `by` moves hands, feet or pelvis of an existing motion and keeps grip and orientation.
-- Under rules 6 a relaxed arm hangs down when the body bends, and gives way at the elbow near knee, floor or seat. The report shows `idle_arm` above 60 degrees. `relax` on an existing motion is unchanged.
-- Key poses can be solved again on a copy to test suggested changes. `tried` shows the improvement or `false` when no change was verified.
-- Direct MCP and CLI calls can wait up to 50 seconds on submission or status checks. If the job is still running, poll with the same ID.
-- Ask `motion_guide` with `kit` for a preset or kind's named places, uses, axes and default measurements.
-- Clients outside the Ruyi workbench get the short tool list by default. Use `--full` or `RUYI_MOTION_TOOLS=full` for details.
-- `kimodo_status` and `kimodo_cancel` accept `job` as an alias for `id`.
-- Findings flag suspected foot slides and missing evidence. Hard neck swing maxima cover each segment. Edits report worsening or extended faults. Window scores count overlapping events, floor runs use source frames, and keyframe summaries include `scoreV2`.
-- Imports correct by default a rest pose that does not stand, a spine bone turned the wrong way, elbows and knees that bend sideways, and toes, hands or a trunk in the floor. Feet are held after the change of skeleton by at most 3 cm. `result.cameIn` says what came in.
-- Credits (`credits` or `<file name>.credits.json`) go along with every edit, loop, blend and export, into the receipt, `CREDITS.txt` and `asset.copyright` of a GLB.
-- Edits with `base` take final angles for `spine`, `head` and the wrists. `base.degrees: added` adds to the angle that is there.
-- Analysis and audition read up to 9,600 frames. Composition stays capped at 3,600. Audition excludes root jumps and accepts steady sprints. Drift checks flag missing support evidence during slides, including returns. Angular speed uses degrees/s.
-- With a supplied floor, analysis flags body penetration separately from foot limits. Craft checks use the source rate and measured contacts. Review rejects out-of-range frames. Input errors identify the field and how to fix it.
-- Foot holding and single-frame edits share the same support check. Uncertain support gives `null` slide distances. Every clip in a prompt batch protects requested contacts.
-- Each toe, ankle, knee and hip stays within 3 cm of the model. At 30 fps, frame travel and the length of the difference between successive displacement vectors can each grow by up to 5 mm. Heels may rise less in deep squats.
-- Single-frame edits preserve loop seams. A miss of more than 2 cm is reported. Later edits keep the delivered position.
-- Without a matching name, `motion_guide` returns the grouped index of all actions instead of a guess. Timing advice compares only with an action chosen by name. Five more guide pages are recommended by scene.
-- The guide no longer contradicts itself on the first foot of a turn, the hand for a door and high vehicles. One foot may stay free when the next action follows at once.
-- Vehicles with a seat above 0.8 m are checked for the leading leg. A scaled body looks at its hand and not above it. A foot riding along with a thing does not count as sliding.
-- On an existing clip the pelvis comes along when a hand misses its place, and the take is solved once more. It is kept only if the hand gets there and nothing else gets worse, and the answer says so. A written pelvis or trunk stays.
-- When sharing a film camera, match `read.start` if both readings record it. Use `samePersonAs` for a new reading of the same person. Later `whole` values refer to the first person's height. Distances use frames with readings or marked points for both. Check `look` in `follow.json` for unreliable distances.
+- This is a preview, version `2.5.0-preview.1`, rules 63. Saved motions are still checked by the rules they were made with. Making an old request again may give a different result than 2.4.0.
+- Write `"way":"auto"` in a pose and give only where a hand goes or where to look. The engine adds pelvis, trunk and feet, and goes on tiptoe, bends, squats, kneels, steps or turns the feet where people would. `stand`, `tiptoe`, `bend`, `squat` and `kneel` ask for one way. `result.keys.ways` says what was done, and why something was not.
+- `kimodo_status` takes `view="focus"` for missed goals, conflicting fields, frames and the next step, and `view="edits"` for changes that were tried.
+- `kimodo_review` takes `quick=true` and returns a few key pictures in the answer, without Blender. Add `film=true` for an MP4.
+- `graspFit` tries out grips: taking a box from a shelf on the palm (`pickup`, `delayLift`, `draw`, `restage`) and a pinch with one hand (`pinch`). The original stays. Only a trial that passes gives a complete proposal.
+- Send a proposal again with its `shortRequest` instead of copying the whole request. It works in the same studio only.
+- Before a grip is proposed, rules 62 check the triangles of the receiving hand against boxes. Boxes only, every quarter frame. The verdict on existing work does not change.
+- Sitting down can try the depth of the seat (`layers.seatFit`) and hands on the thighs (`layers.lapFit`), or both together with `"seatFit":"linkedHands"`. A back that already leans on the backrest is kept, and a trial that fails is not used.
+- `taskChecks` test what you name: where a hand or the body touches, where a foot stands, whether the seat carries, the number of steps, facing, doorways and relative places. They are separate from the interaction score.
+- New checks: a hand cutting into the other hand or arm, a hand or arm in the way of something, a carried thing hitting an obstacle, a sole moving over its support, a knee below the floor for some time, a seat through the hips.
+- Rules 63 measure whether the skin of both hands is at one thing that goes along. A box carried with both hands no longer brings the note that the arms do not swing, and a box on two upturned palms or between two palms is no longer said to be held by nothing. The back of a hand and hands that slide along a rail are still told. The original `score` does not change.
+- When the legs go through each other for a second or more with the left foot mostly on the right side of the right one, the report asks to check whether `leftFoot` and `rightFoot` are exchanged and gives the person's own left at that frame. It no longer says to set the feet farther apart.
+- `lockFeet` turns a drag into a step when the other foot stands. A foot that carries the body stays and is listed in `carries`.
+- `motion_find` finds recipes and examples by a sentence. With the separate pack of recordings it finds those too. The package does not hold that pack.
+- Six new examples: a cup from the floor to the table, a mug picked up by its handle, a standing ankle stretch, fingers wrapped around the ankle, wiping the floor on one knee, and leaving a high car towards its rear.
+- The optional NVIDIA helper and jobs side by side are off by default.
+- The release notes compare the time per second of animation with 2.4.0.

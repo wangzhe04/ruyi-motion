@@ -2,23 +2,24 @@
   "id": "floor-to-table",
   "title": "从地上拿起杯子，走过去放到桌上",
   "aliases": ["pick up a cup and put it on the table", "take it from the floor to the table", "把地上的东西拿到桌上", "捡起来放到桌上"],
-  "note": "只写手和杯子，身体由 way auto 找：蹲下、站起、走过去、放下。手要停住就两个姿势写同一个位置。Only the hand and the cup are written, way auto finds the body. A hand stays where two poses give it the same place. Move cup, hand and table together.",
+  "note": "只写手和杯子，身体由 way auto 找：蹲下、站起、走过去、放下。手要停住就两个姿势写同一个位置。杯子跟着手转：放下时手的朝向和拿起时一样，杯子才立得直。Only the hand and the cup are written, way auto finds the body. A hand stays where two poses give it the same place. The cup turns with the hand, so set it down with the hand turned as at the pickup. Move cup, hand and table together.",
   "request": {
     "frames": 250,
+    "layers": {"breath": {}},
     "objects": [{"name": "cup", "origin": [-0.2, 0.1, 0.42], "points": [0, 0.05, 0], "held": [{"joint": "right-hand", "startFrame": 60, "endFrame": 186}]}],
     "obstacles": [
-      {"name": "body", "object": "cup", "shape": "cylinder", "from": [-0.2, 0.05, 0.42], "to": [-0.2, 0.16, 0.42], "radius": 0.035, "kind": "handle"},
+      {"name": "body", "object": "cup", "shape": "cylinder", "from": [-0.2, 0, 0.42], "to": [-0.2, 0.16, 0.42], "radius": 0.035, "kind": "handle"},
       {"name": "table", "boxMin": [-0.6, 0.78, 1.6], "boxMax": [0.6, 0.82, 2.2]}
     ],
     "poses": [
       {"frame": 0, "name": "Stand", "way": "auto", "head": {"lookAt": [0, 1.4, 2.5]}},
       {"frame": 30, "name": "See the cup", "head": {"lookAt": "cup"}},
-      {"frame": 55, "name": "Reach the cup", "rightHand": {"position": [-0.2, 0.1, 0.42], "thumb": [0, 1, 0], "fingers": "grip"}},
-      {"frame": 68, "name": "Close the hand", "rightHand": {"position": [-0.2, 0.1, 0.42], "thumb": [0, 1, 0], "fingers": "grip"}},
-      {"frame": 165, "name": "Set it on the table", "rightHand": {"position": [-0.17, 0.87, 1.72], "thumb": [0, 1, 0], "fingers": "grip"}},
-      {"frame": 185, "name": "Let it stand", "rightHand": {"position": [-0.17, 0.87, 1.72], "thumb": [0, 1, 0], "fingers": "grip"}},
+      {"frame": 55, "name": "Reach the cup", "rightHand": {"position": [-0.2, 0.1, 0.42], "thumb": [-0.13, 0.81, 0.57], "fingers": "grip"}},
+      {"frame": 68, "name": "Close the hand", "rightHand": {"position": [-0.2, 0.1, 0.42], "thumb": [-0.13, 0.81, 0.57], "fingers": "grip"}},
+      {"frame": 165, "name": "Set it on the table", "rightHand": {"position": [-0.17, 0.916, 1.72], "thumb": [-0.2, 0.7, 0.69], "palm": [0.92, -0.15, 0.36], "fingers": "grip"}},
+      {"frame": 185, "name": "Let it stand", "rightHand": {"position": [-0.17, 0.916, 1.72], "thumb": [-0.2, 0.7, 0.69], "palm": [0.92, -0.15, 0.36], "fingers": "grip"}},
       {"frame": 210, "name": "Let go", "rightHand": {"relax": true}},
-      {"frame": 235, "name": "Look up", "head": {"lookAt": [0, 1.4, 4]}}
+      {"frame": 242, "name": "Look up", "head": {"lookAt": [0, 1.4, 4]}}
     ]
   }
 }

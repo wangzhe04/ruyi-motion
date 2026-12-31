@@ -85,6 +85,16 @@ def say(point):
     return "["+", ".join(f"{v:.2f}" for v in np.asarray(point, float)+0.)+"]"
 
 
+def finger_curl(stage, side):
+    """How far the last two joints of the fingers point back towards the wrist, per frame: 0 straight, about 200 in a fist."""
+    cap = side.capitalize()
+    way = stage.turn(cap+"Hand")[:, :, 0]*(1. if side == "left" else -1.)
+    last = np.stack([stage.joint(f"{cap}Hand{finger}End")-stage.joint(f"{cap}Hand{finger}3") for finger in ("Index", "Middle", "Ring", "Pinky")], axis=1)
+    bend = between(last, way[:, None])
+    side_of = (last*stage.palms[side][1][:, None]).sum(axis=-1)
+    return np.where((bend > 90) & (side_of < 0), 360.-bend, bend).mean(axis=1)
+
+
 class Scene:
     """What the checks share: hands and feet, centre of mass, who touches what."""
 
@@ -114,12 +124,7 @@ class Scene:
         mids = np.stack([stage.joint(f"{cap}Hand{finger}{k}") for finger in ("Index", "Middle", "Ring", "Pinky") for k in (3, 4, "End")], axis=1)
         knuckles = np.stack([stage.joint(f"{cap}Hand{finger}2") for finger in ("Index", "Middle", "Ring", "Pinky")], axis=1)
         way = turned[:, :, 0]*sign
-        last = np.stack([stage.joint(f"{cap}Hand{finger}End")-stage.joint(f"{cap}Hand{finger}3") for finger in ("Index", "Middle", "Ring", "Pinky")], axis=1)
-        # How far the last two joints of the fingers point back towards the wrist: 0 straight, about 200 in a fist.
-        bend = between(last, way[:, None])
-        side_of = (last*normal[:, None]).sum(axis=-1)
-        curl = np.where((bend > 90) & (side_of < 0), 360.-bend, bend)
-        return dict(palm=palm, normal=normal, way=way, thumb=turned[:, :, 2], tips=tips, mids=mids, knuckles=knuckles, curl=curl.mean(axis=1), wrist=stage.joint(cap+"Hand"))
+        return dict(palm=palm, normal=normal, way=way, thumb=turned[:, :, 2], tips=tips, mids=mids, knuckles=knuckles, curl=finger_curl(stage, side), wrist=stage.joint(cap+"Hand"))
 
     def local(self, solid, points):
         """Points (frames, 3) or (frames, m, 3) as the solid sees them."""
@@ -472,6 +477,10 @@ def self_clipping(scene, request, before=None, window=None):
         if a.endswith(("leg", "foot")) and b.endswith(("leg", "foot")):
             fix = (f"Lead the moving foot around the other leg with one more pose near frame {f}, set the feet {row['depthMetres']+.03:.2f} m farther apart, or turn a knee "
                    f"out: {side}Foot.swivelDegrees +15.")
+            if motion_rules.rule() >= 63:
+                import motion_readback
+                if exchanged := motion_readback.feet_exchanged(stage.xyz, stage.names, row["startFrame"], row["endFrame"], f):
+                    fix = f"{exchanged} If they are meant to cross, turn a knee out: {side}Foot.swivelDegrees +15."
         elif limb == "hand":
             there = request.place(f, side+"Hand", move*1.2, stage)
             fix = there or f"Move the {side} hand {step_in_words(move*1.2)} {request.where(f)}. A place in pelvis or chest space keeps it on the skin."
@@ -846,6 +855,29 @@ def _home(stage, solid, touch, point):
     return point, ""
 
 
+def _between_hands(scene, solid, a, b, fast):
+    """Open hands carry a thing together if it lies on both palms or is held between them. One palm alone looks as if it held nothing.
+    Both have to be measured at the skin of the thing, which has to be in front of the palm: the back of a hand carries nothing.
+    Two palms flat on the same face of a door do not count."""
+    if solid.carrier is None:
+        return False
+    stage = scene.stage
+    left, right = (scene.hands[side]["normal"][fast] for side in ("left", "right"))
+    under = np.median(np.minimum(left[:, 1], right[:, 1])) > math.cos(math.radians(60))
+    if not under and np.median(between(left, right)) < 120:
+        return False
+    parts = [part for part in stage.placed.solids[:len(stage.obstacles)] if part.carrier == solid.carrier and not part.ghost]
+    if not parts:
+        return False
+    for hand in (scene.hands[side] for side in ("left", "right")):
+        ahead, behind = (np.min([part.distance(scene.local(part, hand["palm"]+way*.02*stage.size*hand["normal"]))[fast] for part in parts], axis=0)
+                         for way in (1, -1))
+        if (ahead < behind).mean() < .9:
+            return False
+    import motion_grasp
+    return motion_grasp.both_hands(stage, a, b, name=solid.carrier) is not None
+
+
 def _press(scene, request, touch):
     """An open hand that moves a door by its face: the palm has to look at it, or fingers have to hold the edge."""
     stage, side, solid, a, b = scene.stage, touch["side"], touch["solid"], touch["start"], touch["end"]
@@ -863,6 +895,9 @@ def _press(scene, request, touch):
                    f"The {side} hand moves {touch['thing']} with open fingers and the palm {push:.0f} degrees away from the way it goes: nothing holds it.",
                    f"To pull, hold something: {side}Hand on a handle or around the edge with fingers \"grip\". To push, turn the palm to the way it goes, thumb up.",
                    value=push, part=side+"-hand", at=hand["palm"][f], weight=1.1, wide=.6)
+    if motion_rules.rule() >= 63 and _between_hands(scene, solid, a, b, fast):
+        warning["_"]["legacy"] = True              # Told nowhere. The original score still has it.
+        return [warning]
     if motion_rules.rule() >= 21 and (stage.args or {}).get("surfaceChecks"):
         import motion_slide
         if span := motion_slide.supported(stage, touch, fast):
@@ -2023,7 +2058,7 @@ def _judge(stage, overlaps, before, window=None, *, baseline=False):
     beside = [*shaves(scene, request, scene.air), *self_clipping(scene, request, None if before is None else (before.turned, before.xyz/before.size), window), *grips(scene, request), *nameless(scene, request),
               *parts(scene, request), *effort(scene, request), *support(scene, request, window), *joints(scene, request, window=window), *flow(scene, request), *eyes(scene, request)]
     old = [[], []] if before is None else _judge(before, None, None, window, baseline=True)[1:]
-    now = [*clearance(scene, request, overlaps), *beside]
+    now = [*clearance(scene, request, overlaps), *(row for row in beside if not row["_"].get("legacy"))]
     if motion_rules.rule() == motion_rules.OLD:
         now = then = settled(now, old[1], window)
     else:

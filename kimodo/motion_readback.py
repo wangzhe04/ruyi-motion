@@ -392,6 +392,22 @@ def legs_through(tracks, sk, *, scale=1., before=None):
     return [dict(row, obstacle=row["other"]) for row in rows if row["depthMetres"] >= rules.at("self.legs")]
 
 
+def feet_exchanged(xyz, names, a, b, f):
+    """What to check if the left foot is on the right side of the right one in nearly all of a crossing of a second or more. Else None.
+    Feet that are set farther apart then cross more. A shorter crossing is a step around the other leg."""
+    import numpy as np
+    across = (xyz[:, names.index("LeftLeg")]-xyz[:, names.index("RightLeg")])[:, [0, 2]]
+    feet = (xyz[:, names.index("LeftFoot")]-xyz[:, names.index("RightFoot")])[:, [0, 2]]
+    # On the side the hips lie on top of each other: what is left of their line in the ground plane is noise.
+    level = np.linalg.norm(across, axis=1) > .5*np.linalg.norm(xyz[:, names.index("LeftLeg")]-xyz[:, names.index("RightLeg")], axis=1)
+    wrong = level & ((across*feet).sum(axis=1) < 0)
+    if b-a < 30 or not wrong[f] or wrong[a:b].mean() < .8:
+        return None
+    left = (across[f]/max(float(np.linalg.norm(across[f])), 1e-9)).round(1)+0.
+    return (f"The left foot is on the right side of the right foot in most of these frames. Check whether leftFoot and rightFoot are exchanged there before "
+            f"widening the stance. At frame {f} the person's own left is the direction [{left[0]:.1f}, 0, {left[1]:.1f}].")
+
+
 def legged(rows, tracks=None, sk=None):
     """One sentence for each time that legs go through each other, the deepest first. They fail a take."""
     told = []
@@ -408,8 +424,11 @@ def legged(rows, tracks=None, sk=None):
         if ((across[:, 0]*feet[:, 0]+across[:, 2]*feet[:, 2]) < 0).all():
             advice = ("The left ankle stays to the right of the right ankle throughout the take. Check the targets of leftFoot and rightFoot before widening the stance. "
                       "Facing +Z, the person's left is +X. Facing -Z, it is -X.")
+    def way(row):
+        return tracks is not None and rules.rule() >= 63 and feet_exchanged(
+            tracks["posed_joints"], list(sk.bone_order_names), row["startFrame"], row["endFrame"], row["peakFrame"]) or advice
     return [f"The {row['where']} is {row['depthMetres']:.2f} m inside the {row['in']} at frame {row['peakFrame']} (frames {row['startFrame']} to {row['endFrame']-1}), measured on the skin. "
-            +advice+FAILS for row in told], [row["peakFrame"] for row in told]
+            +way(row)+FAILS for row in told], [row["peakFrame"] for row in told]
 
 
 def crossing(rows, scale=1.):
@@ -780,8 +799,9 @@ def crouched(tracks, sk, *, planned=(), ground=0., scale=1.):
     return []
 
 
-def striding(tracks, sk, *, scale=1., limit=2, runs=()):
-    """Steps placed by hand that do not look like steps. In 113 takes none that a person approved has one of these."""
+def striding(tracks, sk, *, scale=1., limit=2, runs=(), loaded=None):
+    """Steps placed by hand that do not look like steps. In 113 takes none that a person approved has one of these.
+    loaded(first, end) says whether both hands are measured on one thing that goes along. Such arms have no swing to give."""
     import numpy as np
     rows, notes = [row for row in steps(tracks, sk) if not any(a <= row["startFrame"] and row["endFrame"] <= b+1 for a, b in runs)], []
     # The foot of a planned walk is at most 4.1 times as fast as the hips. A kick is as fast, but high.
@@ -809,6 +829,8 @@ def striding(tracks, sk, *, scale=1., limit=2, runs=()):
             d = (xyz[:, names.index(side+"Hand")]-hips)[a:b+1]
             y.append(np.ptp([z[0]*d[:, 0]-z[1]*d[:, 2], d[:, 1], z[1]*d[:, 0]+z[0]*d[:, 2]], axis=1))
         if max(np.linalg.norm(span) for span in y) < .2:
+            if loaded and loaded(a, b+1):
+                continue
             notes.append(f"Both arms hang still while the person takes {count} steps between frames {a} and {b}. Let each arm swing with the "
                          "opposite leg: move=walk on the pose before does it and places the steps, also for two or three of them, "
                          "unless the poses give the hands a place. "
@@ -817,9 +839,10 @@ def striding(tracks, sk, *, scale=1., limit=2, runs=()):
     return notes
 
 
-def acting(tracks, sk, *, scale=1., runs=()):
+def acting(tracks, sk, *, scale=1., runs=(), loaded=None):
     """Notes on how it moves rather than whether it reaches. They never fail a take. `scale` turns distances into the caller's.
-    runs are the frames of running that the engine planned: there the knees stay bent and a foot is as fast as it has to be."""
+    runs are the frames of running that the engine planned: there the knees stay bent and a foot is as fast as it has to be.
+    loaded: see striding."""
     import numpy as np
     notes, beat = [], rhythm(tracks, sk)
     for row in sideways(tracks, sk):
@@ -828,7 +851,7 @@ def acting(tracks, sk, *, scale=1., runs=()):
                      f"it faces {row['facing']} but goes towards {row['heading']}. People turn first and then walk where they "
                      "face. Set pelvis.yawDegrees to the way it goes, or take it backwards. Keep it only for a guard stance or "
                      "a side step that is meant.")
-    notes += striding(tracks, sk, scale=scale, runs=runs)
+    notes += striding(tracks, sk, scale=scale, runs=runs, loaded=loaded)
     names, xyz = list(sk.bone_order_names), tracks["posed_joints"]
     # Feet set wide apart, as in a lunge or a guard, bend the knees of anybody.
     wide = np.linalg.norm((xyz[:, names.index("LeftFoot")]-xyz[:, names.index("RightFoot")])[:, [0, 2]], axis=1) > .45

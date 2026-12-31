@@ -6,6 +6,9 @@ set -euo pipefail
 [ $# -eq 4 ] || { echo "usage: bash build-motion.sh <source> <output> <seed zip> <python 3.11>"; exit 2; }
 SRC=$(cygpath -m "$1"); OUT=$(cygpath -m "$2"); SEED=$(cygpath -m "$3"); PY311=$(cygpath -m "$4")
 export PYTHONDONTWRITEBYTECODE=1
+# The checks must not see the engine that is registered on this computer. A folder of our own, as in run_tests.py.
+RUYI_TOOLBOX_HOME=$(cygpath -m "$(mktemp -d)"); export RUYI_TOOLBOX_HOME
+trap 'rm -rf "$RUYI_TOOLBOX_HOME"' EXIT
 [ -e "$OUT" ] && [ -n "$(ls -A "$OUT")" ] && { echo "$OUT is not empty"; exit 1; }
 [ "$(sha256sum "$SEED" | cut -d' ' -f1)" = 9d2f93dfea3cd99511d248ac94781b975fa4885e9885f46000c368c897f20256 ] || { echo "wrong seed"; exit 1; }
 uv build "$SRC/motion-reference" --wheel --offline --no-build-isolation -p "$PY311" -o "$OUT/wheels" -q
