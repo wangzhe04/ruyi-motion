@@ -39,8 +39,8 @@ QUICK = (SAME+"between {\"trunk\":true}. In seconds the trunk goes along with th
 def _open(poses):
     """Whether some pose places a hand in the world and says nothing about the trunk. motion_trunk decides it for good, on the solved poses."""
     place = lambda hand: isinstance(hand, list) or isinstance(hand, dict) and "position" in hand and hand.get("space", "world") == "world"  # noqa: E731
-    return any((place(row.get("leftHand")) or place(row.get("rightHand"))) and not {"spine", "pose"} & row.keys()
-               and not (isinstance(row.get("pelvis"), dict) and {"pitchDegrees", "rollDegrees"} & row["pelvis"].keys()) for row in poses if isinstance(row, dict))
+    return any((place(row.get("leftHand")) or place(row.get("rightHand"))) and isinstance(row.get("pelvis"), dict)
+               and not {"spine", "pose", "way"} & row.keys() and not {"pitchDegrees", "rollDegrees"} & row["pelvis"].keys() for row in poses if isinstance(row, dict))
 
 
 def offer(status, jobs, drawn):

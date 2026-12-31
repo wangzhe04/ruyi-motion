@@ -46,7 +46,9 @@ TOOLS = {}
 def offline():
     for name in ("HF_TOKEN", "HF_TOKEN_PATH", "HUGGING_FACE_HUB_TOKEN", "CHECKPOINT_DIR", "HF_MODE",
                  "TRANSFORMERS_CACHE", "HF_ENDPOINT", "TEXT_ENCODER_URL", "TEXT_ENCODERS_DIR",
-                 "HUGGINGFACE_CACHE_DIR", "HUGGINGFACE_HUB_CACHE"):
+                 "HUGGINGFACE_CACHE_DIR", "HUGGINGFACE_HUB_CACHE",
+                 # Everything is read from this disk. Kimi Code starts its servers with [::1] in NO_PROXY, on which httpx stops before a model is loaded.
+                 *(name for proxy in ("NO_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY") for name in (proxy, proxy.lower()))):
         os.environ.pop(name, None)
     os.environ.update(HF_HOME=str(HUB.parent), HF_HUB_CACHE=str(HUB), LOCAL_CACHE="true",
                       HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1",

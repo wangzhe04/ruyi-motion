@@ -272,6 +272,14 @@ class Between(unittest.TestCase):
             self.assertEqual([row["code"] for row in answer["findings"] if row["status"] == "failed" or row["code"].startswith("between")], codes)
             self.assertFalse([name for name in answer["findingsInfo"].get("missing", ()) if "between" in name or "next" in name])
 
+    def test_a_setting_of_the_caller_does_not_stop_the_model(self):
+        """Kimi Code starts its servers with [::1] in NO_PROXY. httpx cannot read that, and the model was reported as missing."""
+        import os
+        import plugin
+        with mock.patch.dict(os.environ, {"NO_PROXY": "localhost,[::1]", "https_proxy": "http://127.0.0.1:9"}):
+            plugin.offline()
+            self.assertFalse([name for name in os.environ if name.upper().endswith("_PROXY")])
+
     def test_too_little_memory_is_called_that(self):
         with mock.patch.object(between, "_left", lambda: 6.):
             _, report, _, _ = self.take(dict(REACH, between=SAID), mock.Mock(side_effect=ValueError("Can't find 'adapter_config.json'")))

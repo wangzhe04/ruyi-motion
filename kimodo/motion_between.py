@@ -566,7 +566,7 @@ def perform(job, original, args, stepped, notes, sourced, detours, ways, motion,
         file.write_bytes(solved)
         said = str(exc)[:300] or type(exc).__name__
         if doing == "The model could not draw" and free is not None and free < NEEDS:
-            said = f"Windows had {free:.0f} GB of memory left, the page file included, and reading the text takes about {NEEDS}. Close other programs and send it again. ({said[:120]})"
+            said = f"{said[:160].rstrip('.')}. Windows had {free:.0f} GB of memory left, the page file included, and reading the text takes about {NEEDS}. Close other programs and send it again"
         return keep(f"{doing}: {said}", **beside)
 
 
