@@ -73,6 +73,11 @@ class OneBody(unittest.TestCase):
         self.assertTrue(rows[0]["done"], rows[0])
         self.assertGreater(bent(poses[45]), 60)
         self.assertEqual(poses[18]["pelvis"]["position"], [0, .99, .2])
+        # Short legs of a walk go on and do not come back. The body is on its way there, and nothing is written into it.
+        legs = crate()
+        legs["frames"] = 200
+        legs["poses"][4:] = [dict(frame=95, pelvis=dict(position=[0, .99, 0]), **palms()), dict(frame=125, **palms()), dict(frame=155, pelvis=dict(position=[0, .99, .33]), **palms())]
+        self.assertEqual(bent(planned(legs)[0][125]), 0)
         # A real walk is still one.
         args["poses"][1]["pelvis"]["position"] = [0, .99, 1.]
         self.assertFalse(any(row["done"] and row["frame"] < 80 for row in planned(args)[1]))

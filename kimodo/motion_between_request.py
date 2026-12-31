@@ -8,7 +8,7 @@ SMALL, TARGET = .05, .02                                           # Metres. Pos
 LONG, SHORT = 300, 30                                              # Frames of one sentence that the model takes.
 SCHEMA = dict(
     type="object", additionalProperties=False,
-    description="Natural movement between poses that pass, for example {\"text\":\"A person waves with the right hand.\"}. A model draws the way between them, and the take keeps "
+    description="Natural movement between the poses. {\"text\":\"A person waves with the right hand.\"} is enough. A model draws the way between them, and the take keeps "
                 "every written place, all steps and what hands hold. If that fails a check, the take of the poses alone is kept and keys.between says why. Takes minutes. "
                 "source puts a clip from kimodo_generate on the poses instead.",
     properties=dict(

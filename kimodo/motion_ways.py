@@ -346,7 +346,7 @@ def stances(args, *, closed=None, stations=None):
     said = [i for i, p in enumerate(poses) if "position" in p.get("pelvis", {}) or "pose" in p]
     stand, tilt, soles, found = dict(at=np.zeros(2), yaw=0., high=STANDS), {}, {}, []
     flights = [(row["startFrame"], row["endFrame"]) for row in args.get("ballistic", ())]
-    tilted, at, height = {}, [], []
+    tilted, at, height, was = {}, [], [], None
 
     def placed_by(pose):
         for key in ("anchor", "position"):
@@ -363,7 +363,7 @@ def stances(args, *, closed=None, stations=None):
     for i, p in enumerate(poses):
         pelvis = p.get("pelvis", {})
         if i in said:
-            spot = where(i)
+            spot, was = where(i), stand
             stand = None if spot is None else dict(at=np.array(spot[:2]), yaw=(stand or dict(yaw=0.))["yaw"], high=spot[2])
         if "pose" in p:
             tilt = {}
@@ -382,7 +382,7 @@ def stances(args, *, closed=None, stations=None):
         sways = .1 if stations is not None else .02
         gap = np.inf if later is None or not stand else np.abs(np.array(later)-(*stand["at"], stand["high"])).max()
         moves = bool(stand) and gap > sways
-        if stations is not None and moves and i not in said and gap <= SHIFTS and min(later[2], stand["high"]) >= UPRIGHT:
+        if stations is not None and moves and i not in said and gap <= SHIFTS and min(later[2], stand["high"]) >= UPRIGHT and was and np.abs(np.array(later)-(*was["at"], was["high"])).max() <= sways:
             # Somebody wrote the hips a little further out before the reach, and back after it. That is no walk. The feet are where the body stands next.
             stand, moves = dict(stand, at=np.array(later[:2]), high=later[2]), False
         mine = {"position", "pitchDegrees", "rollDegrees", "anchor"} & pelvis.keys() or {"leanDegrees", "sideDegrees"} & p.get("spine", {}).keys()
@@ -1002,7 +1002,7 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
         if steps and not rooted and motion_rules.rule() >= 63:
             # Without the step out there is nothing to walk back. Another way often costs the same.
             again = {k: v for k, v in run.items() if k != "returnTo"}
-            other = reach_of(args, stands, again, last, size, left, wish, rooted=True)
+            other = reach_of(args, stands, again, last, size, left, wish, reserve, rooted=True)
             if other[2] is not None:
                 run.clear()
                 run.update(again)
