@@ -496,7 +496,7 @@ def perform(job, original, args, stepped, notes, sourced, detours, ways, motion,
     spec, n, beside, doing = args["between"], len(values["root_positions"]), {}, "The poses could not be prepared"
     keep = lambda why, **more: (motion, values, dict(keys, between=dict(kept=False, why=why, **more)), ["between: the take of the poses alone was kept. "+why])  # noqa: E731
     if not keys["passed"]:
-        return keep("The poses do not pass yet. Get them to pass without between first.")
+        return keep("Nothing was drawn, because the poses do not pass yet. Correct the warnings and send the request again with between left in: it is used as soon as the poses pass.")
     clips, file, free = None, job/"motion.npz", None
     if "source" in spec:
         clip = arrays(source(spec["source"], {".npz"}))
@@ -526,7 +526,7 @@ def perform(job, original, args, stepped, notes, sourced, detours, ways, motion,
             held, filled = leaning(job, original, args, keyed, sk, progress)
             beside["trunk"] = filled
             if held is None and not {"text", "source"} & spec.keys():
-                return keep("Every pose with a placed hand says already how the trunk is held.")
+                return keep("The trunk had nothing to do here: every pose with a placed hand says already how it is held. For natural movement send the request with between {\"text\": the action in English}.")
         at = ties(original, args, frames, held, n)
         if "text" in spec:
             doing, free = "The model could not draw", _left()
