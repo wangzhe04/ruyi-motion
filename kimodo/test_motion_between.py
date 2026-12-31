@@ -449,6 +449,8 @@ class Between(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "between"):
             motion_keys.verify(data, plain, json.loads(json.dumps(report)), new=True)
 
+HOVERS = ("The left hand stays 0.05 m over the thigh in frames 40 to 99 while the person sits, with nothing under it. Lower it by that much: at frame 72 the palm would be at [0.12, 0.60, 0.31]. "
+          "Or layers.lapFit \"left\" lays it down.")
 
 class Request(unittest.TestCase):
     def test_what_does_not_go_together(self):
@@ -501,6 +503,21 @@ class Request(unittest.TestCase):
                     if said:
                         self.assertEqual(list(status["result"]["keys"])[:3], ["schema", "passed", "next"])
                         self.assertIn('between {"text"', status["result"]["keys"]["next"])
+
+    def test_a_reminder_is_named_before_an_agent_stops(self):
+        from motion_said import said
+        self.assertEqual(said(HOVERS)["code"], "hand_in_air")
+        for keys, begins in ((dict(warnings=[HOVERS]), "Read the first of warnings before you stop"), (dict(warnings=["Look at the whole."]), "The poses pass")):
+            self.assertTrue(self.next_of({}, keys).startswith(begins))
+        self.assertIn("The poses pass", self.next_of({}, dict(warnings=[HOVERS])), "What else is left is told as well.")
+
+    def next_of(self, more, keys):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder)/"a").mkdir()
+            (Path(folder)/"a/request.json").write_text(json.dumps(dict(name="motion_keyframe", args=dict(REACH, **more))), "utf-8")
+            status = dict(id="a", state="done", result=dict(frames=91, keys=dict(dict(passed=True, warnings=[]), **keys)))
+            request.offer(status, Path(folder), lambda: True)
+            return status["result"]["keys"]["next"]
 
     def test_a_take_with_small_faults_hears_of_it_too(self):
         hand = dict(part="right-hand", obstacle="shelf", depthMetres=.03, startFrame=45, endFrame=55)

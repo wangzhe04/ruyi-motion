@@ -35,6 +35,8 @@ def _require(condition, message):
 SAME = "The poses pass, and between them the take still moves stiffly. When you are content with the poses, send the same request once more with "
 NEAR = "{count} left, none over 5 cm. Correct what matters. The drawing works all the same, and between the poses the take still moves stiffly: send the same request once more with "
 KEPT = " Hands, feet, steps and held things keep their places. If that fails a check, you get this take again."
+LOOK = "hand_in_air", "cup_not_at_lips"                            # Reminders that fail nothing. An agent that stops at passed would not read them.
+FIRST = "Read the first of warnings before you stop: it breaks no limit, and whoever watches will see it. "
 DRAWN = "between {\"text\":\"<what the person does, in English>\"}"
 NEXT = SAME+DRAWN+". A model draws natural movement between them, which takes a few minutes."+KEPT
 QUICK = (SAME+"between {\"trunk\":true}. In seconds the trunk goes along with the hands as it does in people. Where arms or a walk still look stiff, use "+DRAWN
@@ -141,6 +143,8 @@ def offer(status, jobs, drawn):
         if near and "between" not in keys and not {"base", "partners"} & args.keys() and status["result"]["frames"] >= SHORT and drawn():
             said = QUICK if WEIGHTS.is_file() and _open(args.get("poses", ())) else NEXT
             more["next"] = said if keys["passed"] else said.replace(SAME, NEAR.format(count="One small fault is" if len(left) == 1 else f"{len(left)} small faults are"))
+        if keys["passed"] and any(motion_said.said(text).get("code") in LOOK for text in keys.get("warnings") or () if isinstance(text, str)):
+            more["next"] = FIRST+more.get("next", "")
     except (OSError, ValueError, KeyError, TypeError):
         pass
     if not more:

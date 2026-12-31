@@ -85,6 +85,8 @@ RULES = [_rule(*row) for row in (
     ("thing_inside", r"%p is %v m inside %o (?:at frame|\(frames)", "m"),
     ("load_inside", r"'.+?' on %o is %v m inside '", "m"),
     ("load_cuts_corner", r"%o takes the short way from frame # to #: the body turns by %v degrees", "degrees"),
+    ("hand_in_air", r"The %p stays %v m over the thigh in frames", "m"),
+    ("cup_not_at_lips", r"The request says '.+?', but (?:%o comes|no hand comes) (?:no )?nearer than %v m to the lips", "m"),
     ("legs_through", r"The %p is %v m inside the %q (?:at frame .*measured on the skin|\(frames # to #, most at #\))", "m"),
     ("hand_in_torso", r"The %p is %v m inside the %q at frame # \(frames # to #\)\. Place the hand", "m"),
     ("limbs_through", r"The %p is %v m inside the %q at frame", "m"),

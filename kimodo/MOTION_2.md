@@ -1531,8 +1531,8 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `thing_inside` | 部位陷进物件 | `value` (m), `part`, `object` |
 | `load_inside` | 端着的东西，或按自己 `keys` 移动的东西，陷进了别的物体 | `value` (m), `object` |
 | `load_cuts_corner` | 双手端着的东西在转身时抄近路，穿过或擦过身体 | `value` (degrees), `object` |
-| `value` (m), `part` |
-| `value` (m), `object` |
+| `hand_in_air` | 坐着时，空着的手停在大腿上方，没有放下 | `value` (m), `part` |
+| `cup_not_at_lips` | 请求里说喝，手里的东西一直没到嘴边 | `value` (m), `object` |
 | `legs_through` | 两腿互穿 | `value` (m), `part`, `other` |
 | `hand_in_torso` | 手或前臂陷进躯干（按皮肤量） | `value` (m), `part`, `other` |
 | `limbs_through` | 肢体互穿或陷进身体 | `value` (m), `part`, `other` |

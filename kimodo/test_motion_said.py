@@ -14,7 +14,7 @@ from runtime_payload import RUNTIME
 HERE = Path(__file__).resolve().parent
 # Modules that write sentences for the warnings of a result.
 SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_asset_mend motion_asset_rig motion_asset_unreal motion_carry motion_cast_check motion_cast_files motion_cast_join motion_cast_solve
-    motion_child motion_corner motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_seat_approach motion_steps motion_timeline""".split()
+    motion_child motion_corner motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_reminders motion_seat_approach motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
     engine="hands on what motion_quality says", motion_asset_ue="hands on what motion_child says", motion_editor="hands on what motion_child says", motion_phases="hands on what motion_craft says",
@@ -175,6 +175,12 @@ SAMPLES = [
       'Add {"frame": 50, "position": [0.4, 1.0, -0.2], "degrees": 120} to its keys. Write degrees 240 instead of -120 at frame 70, or it spins back.', "load_cuts_corner", 240, "degrees", object="box"),
     S("'box' takes the short way from frame 30 to 70: the body turns by 240 degrees, and between two of its keys it goes straight, right past the hips at frame 50. It needs a key in between, in front of the body. "
       'Add {"frame": 50, "position": [0.4, 1.0, -0.2], "degrees": 120} to its keys. Write degrees 240 instead of -120 at frame 70, and 360 more in every later key, or it spins back.', "load_cuts_corner", 240, "degrees", object="box"),
+    S("The left hand stays 0.05 m over the thigh in frames 40 to 99 while the person sits, with nothing under it. Lower it by that much: at frame 72 the palm would be at [0.12, 0.60, 0.31]. Or layers.lapFit \"left\" lays it down.",
+      "hand_in_air", .05, "m", part="left-hand"),
+    S("The request says 'drinks', but 'cup' comes no nearer than 0.14 m to the lips. The nearest is frame 62, where the lips are at [0.00, 1.47, 0.18]. Add [0.02, 0.11, -0.06] to rightHand.position, which is written in chest space, at frame 60.", "cup_not_at_lips", .14, "m", object="cup"),
+    S("The request says '喝', but 'cup' comes no nearer than 0.14 m to the lips. The nearest is frame 62, where the lips are at [0.00, 1.47, 0.18]. Add [0.02, 0.11, -0.06] to the position of cup in its keys there.", "cup_not_at_lips", .14, "m", object="cup"),
+    S("The request says 'drinks', but 'cup' comes no nearer than 0.14 m to the lips. The nearest is frame 62, where the lips are at [0.00, 1.47, 0.18]. Move the right hand by [0.02, 0.11, -0.06] there.", "cup_not_at_lips", .14, "m", object="cup"),
+    S("The request says 'sips', but no hand comes nearer than 0.31 m to the lips. The nearest is frame 62, where the lips are at [0.00, 1.47, 0.18]. Bring the right hand there, or give it a cup to drink from.", "cup_not_at_lips", .31, "m"),
     S("'crate' on 'box' is 0.14 m inside 'table-a' at frame 64 (frames 60 to 71), on the way of its own keys. Have box at a height of 1.11 or more, the second number of position, from frame 60 to 71: add a key at 60 and one at 71. "
       "The take fails for it.", "load_inside", .14, "m", object="box"),
     S("'vessel' on 'pot' is 0.04 m inside 'upper' at frame 41 (frames 40 to 45), while the right hand carries it. Pull the whole of pot past the edge of upper before changing height. Add a low or high hand key near frame 41. "

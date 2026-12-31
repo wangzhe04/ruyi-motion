@@ -1497,6 +1497,11 @@ def interaction(args, tracks, sk, base, keys, details=None):
     stage = of_request(args, tracks, sk, keys.get("parts"))
     if motion_rules.rule() >= 10 and args.get("surfaceChecks"):
         keys["surfaceChecks"] = motion_surface_check.report(stage, args["surfaceChecks"])
+    if base is None:
+        import motion_reminders
+        if texts := motion_reminders.told(stage):
+            # Behind what fails the take and before how it looks.
+            keys["warnings"] = sorted([*texts, *keys["warnings"]], key=lambda text: not decisive(text))
     judged = motion_interaction.report(stage, overlaps=keys.get("clearance"), before=before, details=details)
     if motion_rules.rule() >= 10:
         goals = args.get("taskChecks", {})

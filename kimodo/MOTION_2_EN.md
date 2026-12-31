@@ -1522,8 +1522,8 @@ Codes that are put together by a rule:
 | `thing_inside` | a part is inside a thing | `value` (m), `part`, `object` |
 | `load_inside` | a carried thing, or one on `keys` of its own, is inside something | `value` (m), `object` |
 | `load_cuts_corner` | a thing in both hands takes the short way through or past the body while it turns | `value` (degrees), `object` |
-| `value` (m), `part` |
-| `value` (m), `object` |
+| `hand_in_air` | somebody sits and an idle hand stays in the air over the thigh | `value` (m), `part` |
+| `cup_not_at_lips` | the request says drink, and what the hand holds never comes to the lips | `value` (m), `object` |
 | `legs_through` | one leg inside the other | `value` (m), `part`, `other` |
 | `hand_in_torso` | a hand or forearm inside the trunk, measured on the skin | `value` (m), `part`, `other` |
 | `limbs_through` | a limb inside a limb or the body | `value` (m), `part`, `other` |
