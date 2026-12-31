@@ -1,6 +1,9 @@
 """What a request says about the movement between its poses. Standard library only: the server reads it before a job exists."""
 import json
+import math
 from pathlib import Path
+
+import motion_said
 
 SAMPLES, SEED = 2, 42
 WEIGHTS = Path(__file__).resolve().parent/"models"/"trunk.npz"      # Not part of the public package.
@@ -51,6 +54,11 @@ def faults(keys):
     What no length tells, such as a palm that faces the wrong way or an arm inside the trunk, counts as metres."""
     from motion_findings import FAILS
     grave, rows = 9., []
+
+    def measured(text):
+        """Has a row with its depth already? What comes out on the other side of a board is more than its depth says."""
+        code = motion_said.said(text).get("code")
+        return code == "load_inside" and "comes out on the other side" not in text
     for name in ("clearance", "loadClearance", "contacts", "targets", "reach"):
         for row in keys.get(name) or ():
             if row.get("passed") is True or name == "reach" and row["maxShortfallMetres"] <= TARGET:
@@ -60,21 +68,39 @@ def faults(keys):
                 size = grave
             rows.append(((name, row.get("part") or row.get("joint"), row.get("obstacle") or row.get("object")), size,
                          (row["frame"]-2, row["frame"]+3) if "frame" in row else (row["startFrame"], row["endFrame"])))
-    return rows+[(("warning", text, None), grave, None) for text in keys.get("warnings") or () if text.endswith(FAILS)]
+    return rows+[(("warning", text, None), grave, None) for text in keys.get("warnings") or () if text.endswith(FAILS) and not measured(text)]
 
 
-def unmeasured(args):
-    """What passed does not cover, in a sentence or two: things without a body, and things that hands carry along keys of their own."""
-    return " ".join(text for text in (_bodiless(args), _unchecked(args)) if text) or None
+OWN_WAY = 64                                   # From these rules on a thing on keys of its own is measured against what stands around it.
+
+
+def unmeasured(args, rules=OWN_WAY):
+    """What passed does not cover, in a sentence or two: things without a body, and in a take of older rules things that hands carry along keys of their own."""
+    return " ".join(text for text in (_bodiless(args), _unchecked(args) if rules < OWN_WAY else None) if text) or None
+
+
+def _carried(args):
+    """The rows of things that a hand carries along keys of their own."""
+    if not isinstance(args.get("objects"), list) or not isinstance(args.get("poses"), list):
+        return []
+    carried = {pose[hand]["space"] for pose in args["poses"] if isinstance(pose, dict) for hand in ("leftHand", "rightHand") if isinstance(pose.get(hand), dict) and isinstance(pose[hand].get("space"), str)}
+    return [row for row in args["objects"] if isinstance(row, dict) and row.get("name") in carried and not row.get("held") and isinstance(row.get("keys"), list)
+            and any(isinstance(key, dict) and key.get("position") != row["keys"][0].get("position") for key in row["keys"][1:] if isinstance(row["keys"][0], dict))]
+
+
+def _slides(row):
+    """A drawer goes along one level line and does not turn. It runs in its cabinet, and that is no fault."""
+    spots = [key["position"] for key in row["keys"] if isinstance(key, dict) and isinstance(key.get("position"), list) and len(key["position"]) == 3]
+    if row.get("mechanism") or any(isinstance(key, dict) and key.get("degrees") for key in row["keys"]):
+        return bool(row.get("mechanism"))
+    x, y, z = max(([b-a for a, b in zip(spots[0], spot)] for spot in spots), key=lambda way: math.hypot(*way))
+    far = math.hypot(x, y, z)
+    return abs(y) < .05*far and all(math.hypot(*(b-a-sum((q-p)*w for p, q, w in zip(spots[0], spot, (x, y, z)))/far**2*way for a, b, way in zip(spots[0], spot, (x, y, z)))) < .01 for spot in spots)
 
 
 def _unchecked(args):
-    """motion_load_clearance follows what is held. A thing with keys of its own goes where they say, also through a table."""
-    if not isinstance(args.get("objects"), list) or not isinstance(args.get("poses"), list):
-        return None
-    carried = {pose[hand]["space"] for pose in args["poses"] if isinstance(pose, dict) for hand in ("leftHand", "rightHand") if isinstance(pose.get(hand), dict) and isinstance(pose[hand].get("space"), str)}
-    names = [row["name"] for row in args["objects"] if isinstance(row, dict) and row.get("name") in carried and not row.get("held") and isinstance(row.get("keys"), list)
-             and any(isinstance(key, dict) and key.get("position") != row["keys"][0].get("position") for key in row["keys"][1:] if isinstance(row["keys"][0], dict))]
+    """Up to rules 63 motion_load_clearance follows only what is held. A thing with keys of its own goes where they say, also through a table."""
+    names = [row["name"] for row in _carried(args) if not _slides(row)]
     others = [row.get("name") for row in args.get("obstacles") or () if isinstance(row, dict) and row.get("object") not in names and isinstance(row.get("name"), str)]
     if not names or not others:
         return None
@@ -83,11 +109,13 @@ def _unchecked(args):
 
 
 def _bodiless(args):
-    """What is held and has no body. Nothing was measured against it, so passed says little about it."""
+    """What is held or carried and has no body. Nothing was measured against it, so passed says little about it."""
     if not isinstance(args.get("objects"), list):
         return None
     solid = {row.get("object") for row in args.get("obstacles") or () if isinstance(row, dict)}
-    names = [row["name"] for row in args["objects"] if isinstance(row, dict) and row.get("held") and row.get("name") not in solid and isinstance(row.get("name"), str)]
+    # A part of a kit brings its body along. Its row has nothing but the keys.
+    own = [id(row) for row in _carried(args) if "kits" not in args or "origin" in row]
+    names = [row["name"] for row in args["objects"] if isinstance(row, dict) and (row.get("held") or id(row) in own) and row.get("name") not in solid and isinstance(row.get("name"), str)]
     if not names:
         return None
     return (f"{', '.join(names[:4])} {'has' if len(names) == 1 else 'have'} no body. Nothing is measured against it, a hand may hang beside it, and the pictures show no more than a line. Add to obstacles "
@@ -106,7 +134,7 @@ def offer(status, jobs, drawn):
         args = request["args"]
         if request["name"] != "motion_keyframe":
             return
-        if bare := unmeasured(args):
+        if bare := unmeasured(args, keys.get("rules") or 1):
             more["unmeasured"] = bare
         left = [] if keys["passed"] else faults(keys)
         near = keys["passed"] or left and max(size for _, size, _ in left) <= SMALL

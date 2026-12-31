@@ -9,6 +9,7 @@ import motion_hyperlink as rlink
 import motion_slips as slips
 import plugin
 
+
 HAND = dict(position=[-.3, 1.2, .4])
 
 
@@ -75,18 +76,23 @@ class Slips(unittest.TestCase):
         self.assertEqual(slips.told(request(objects=[cup], obstacles=[dict(name="b", object="cup")])), {})
         self.assertEqual(slips.told(request(objects=[cup], kits=[dict(preset="cup")])), {})
 
-    def test_a_thing_on_keys_is_not_checked_on_its_way(self):
+    def test_a_thing_on_keys_is_checked_and_only_old_takes_say_that_it_was_not(self):
+        from motion_between_request import unmeasured
         box = dict(name="box", keys=[dict(frame=0, position=[0, .2, .5]), dict(frame=60, position=[1, 1, 0])])
         table, body = dict(name="table", boxMin=[.8, 0, -.4], boxMax=[1.5, .9, .4]), dict(name="carton", object="box", boxMin=[0, 0, 0], boxMax=[1, 1, 1])
         poses = [dict(frame=0), dict(frame=20, leftHand=dict(space="box", position=[.2, 0, 0])), dict(frame=89)]
-        said = slips.told(request(poses=poses, objects=[box], obstacles=[body, table]))["unmeasured"]
-        self.assertIn("Nothing measures box against table on the way", said)
+        self.assertEqual(slips.told(request(poses=poses, objects=[box], obstacles=[body, table])), {})
+        self.assertIn('"object":"box"', slips.told(request(poses=poses, objects=[box], obstacles=[table]))["unmeasured"])
+        self.assertIn("Nothing measures box against table on the way", unmeasured(request(poses=poses, objects=[box], obstacles=[body, table]), 63))
         # Held things are followed, a thing that nobody carries is none of it, one that stays goes nowhere, and without furniture there is nothing to run into.
         held = dict(box, held=[dict(joint="left-hand", startFrame=20, endFrame=60)])
         still = dict(box, keys=[dict(frame=0, position=[0, .2, .5]), dict(frame=60, position=[0, .2, .5])])
-        for more in (dict(objects=[held], obstacles=[body, table]), dict(objects=[box], obstacles=[body, table], poses=[dict(frame=0), dict(frame=89)]),
+        # A drawer runs in its cabinet: along one level line, or with a mechanism.
+        drawer = dict(box, keys=[dict(frame=0, position=[0, .2, .5]), dict(frame=30, position=[0, .2, .3]), dict(frame=60, position=[0, .2, .1])])
+        door = dict(box, mechanism=dict(kind="slider"))
+        for more in (dict(objects=[drawer], obstacles=[body, table]), dict(objects=[door], obstacles=[body, table]), dict(objects=[held], obstacles=[body, table]), dict(objects=[box], obstacles=[body, table], poses=[dict(frame=0), dict(frame=89)]),
                      dict(objects=[still], obstacles=[body, table]), dict(objects=[box], obstacles=[body])):
-            self.assertEqual(slips.told(request(**dict(dict(poses=poses), **more))), {})
+            self.assertIsNone(unmeasured(request(**dict(dict(poses=poses), **more)), 63))
 
     def test_an_action_asked_for_as_an_example(self):
         import motion_recipes

@@ -238,6 +238,7 @@ def told(text, rows):
     meets = lambda one: frames and (  # noqa: E731
         one.get("frame") == frames[0] or "frames" in one and one["frames"][0] < frames[1] and frames[0] < one["frames"][1])
     thing = re.match(r"(\S+) (?:is [\d.]+ m inside|goes right through) '(.+?)'", text)
+    load = re.match(r"'(.+?)' on '(.+?)' is [\d.]+ m inside '(.+?)' at frame", text)
     inner = re.match(r"(The [a-z]+(?: [a-z]+)?) (?:is|are) [\d.]+ m inside the ", text)
     far = re.match(r"(left|right)(Hand|Foot) .*?(?:out of reach|too close to the|misses its position)", text)
     for one in rows:
@@ -247,6 +248,8 @@ def told(text, rows):
             return one
         if not meets(one):
             continue
+        if load and one["code"] == "load_overlap" and one["text"].startswith(f"{load[1]} on {load[2]} overlaps {load[3]} "):
+            return one
         if thing and one["group"] == "clearance" and thing[2] in one["text"] and one.get("part", thing[1]) == thing[1] and (
                 one.get("frame", frames[0]) == frames[0] or frames[1]-frames[0] > 1):
             return one

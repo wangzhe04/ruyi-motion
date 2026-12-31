@@ -167,6 +167,10 @@ SAMPLES = [
       part="right-foot", object="door"),
     S("left-hand is 0.05 m inside 'table' at frame 4 (frames 3 to 9). The shortest way out is 0.05 up. Raise or move its target, or add a pose that goes around.", "thing_inside", .05, "m", part="left-hand", object="table"),
     S("left-hand is 0.05 m inside 'driver's seat' at frame 4 (frames 3 to 9). The shortest way out is 0.05 up. Raise or move its target, or add a pose that goes around.", "thing_inside", .05, "m", part="left-hand", object="driver's seat"),
+    S("'crate' on 'box' is 0.14 m inside 'table-a' at frame 64 (frames 60 to 71), on the way of its own keys. Have box at a height of 1.11 or more, the second number of position, from frame 60 to 71: add a key at 60 and one at 71. "
+      "The take fails for it.", "load_inside", .14, "m", object="box"),
+    S("'vessel' on 'pot' is 0.04 m inside 'upper' at frame 41 (frames 40 to 45), while the right hand carries it. Pull the whole of pot past the edge of upper before changing height. Add a low or high hand key near frame 41. "
+      "The take fails for it.", "load_inside", .04, "m", object="pot"),
     S("torso is 0.05 m inside 'seat' (frames 3 to 9), and no pose says that it carries the body. If the person sits or lies on it, write \"support\": [\"pelvis@seat\"] in those poses and keep the height: a seat may give way. Do not "
       "raise the body or bend the back for it.", "thing_inside", .05, "m", part="torso", object="seat"),
     S("The left thigh is 0.04 m inside the right shin at frame 12 (frames 10 to 14), measured on the skin. Place the feet farther apart, let the moving foot go around the other leg with one more pose, or turn a knee out with "

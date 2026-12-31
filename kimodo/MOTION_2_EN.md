@@ -829,6 +829,7 @@ Coordinates are in meters, Y is up, the character faces +Z, and +X is the charac
 - `pose` sets the whole body at once. `preset` can be `stand`, `relaxed`, `seated`, `crouch`. You can also write `"pose":{"source":"jobs/<jobID>/motion.npz","frame":42,"bodyPart":"right-arm"}` to take the joint angles of one frame from an accepted motion. A borrowed pose uses `base.degrees` unless you set `pose.degrees`. A preset adds its own bend to `spine` (9° for `seated`, 14° for `crouch`).
 - `name` states what the pose expresses and appears verbatim in the report. `support` writes the weight-bearing body part and location, such as `left-foot@ground`, `pelvis@seat`. When two adjacent poses write the same body part and location, that body part does not slide between them. When the latter pose gives a new location, treat it as a step. Explicitly written `contacts` always take priority.
 - `contacts` pins a hand or foot to the ground, the world, or a moving object, over the window `[startFrame,endFrame)`. The fixed point is taken from the first pose in the window that gives a position; if there is none, it is taken from the actual position at the start frame. `objects` are trajectories of rigid bodies such as doors, boxes, and swords. The preview draws their shape, or a thin bar or small ball without one, and they are also written to `objects.json`. The engine can use them to drive the same door.
+- A thing that moves by its own `keys` is measured against everything on its way (rules 64), if it has a body. More than 2 cm inside something, right through a thin board, or a thin thing that is nearly gone in one, fails the take, and the note gives the frame and the place to write. Write a hollow cabinet or box as boards, not as one solid. A drawer in its own cabinet and a door in its own frame do not count. Give a drawer that is never shut in the take, and a door that slides into a wall, `"mechanism":{"kind":"slider"}`, and a door that shuts in a wall written as one solid `"mechanism":{"kind":"hinge"}`. That covers only the cabinet or the wall where the thing is at first. Whatever else it meets on its way still counts.
 - To carry a box between two palms, write its path in `objects[].keys` and give both hands `"space":"name of the box"`, the palms about 3 cm outside its faces. Leave the pelvis and the trunk to `way`, and use `move` for turns and walks. Before the first key with `degrees` the box already has that angle. If it turns later, write `"degrees":0` in the first key.
 - Items held in the hand, carried on the back, or hanging at the waist are written in `objects[].held`: `[{"joint":"chest","startFrame":0,"endFrame":27},{"joint":"right-hand","startFrame":27,"endFrame":158}]`. From the moment it is picked up, the object moves and rotates with that body part; changing hands between the two segments does not jump, and after release it stays where it is. `endFrame` is the first frame on which it is no longer held. `keys` are written before the start of the first segment or after the end of the last segment: rolling away after being set down, or being pushed away again, is written after it, and the object continues from where it was released. `points` writes which way the object's long edge faces at 0 degrees (from the grip toward the tip); add `"snap":true` if it is already in the hand at the start of the clip, and the grip automatically falls into the palm. Without `keys`, `origin`, or `snap`, there is no way to know where it was originally, and it will be rejected.
 - Rule 6 reports the maximum tilt and its frame in `interaction.heldTilt` for hand, chest and pelvis holds. Set `"level":true` to warn above 5°. All three holds flag missing shapes. For a hanging bag, use `"hangs":true` and place the origin at the grip. A release warns only if the object stays in midair without support on any side. Try `motion_guide {"example":"pick-up-cup"}` or `motion_guide {"example":"pot-to-stove"}`.
@@ -1519,6 +1520,10 @@ Codes that are put together by a rule:
 |---|---|---|
 | `thing_through` | a part goes right through a thing | `value` (m), `part`, `object` |
 | `thing_inside` | a part is inside a thing | `value` (m), `part`, `object` |
+| `load_inside` | a carried thing, or one on `keys` of its own, is inside something | `value` (m), `object` |
+| `value` (degrees), `object` |
+| `value` (m), `part` |
+| `value` (m), `object` |
 | `legs_through` | one leg inside the other | `value` (m), `part`, `other` |
 | `hand_in_torso` | a hand or forearm inside the trunk, measured on the skin | `value` (m), `part`, `other` |
 | `limbs_through` | a limb inside a limb or the body | `value` (m), `part`, `other` |
@@ -1963,7 +1968,7 @@ Codes that are put together by a rule:
 | `grasp_distance` | the hand is separated from the held object or sinks too far into it |
 | `handoff_gap` | the transfer lacks clear evidence of both hands reaching the object together |
 | `hand_path` | check the hand or forearm near an obstacle at the peak frame and consider the suggested local edit |
-| `load_overlap` | a solid on the carried object overlaps an obstacle, possibly between frames |
+| `load_overlap` | a solid on the carried object, or on one that moves by its own `keys`, overlaps an obstacle, possibly between frames |
 | `sole_motion` | the sole moves relative to its support, which may be an intentional shuffle |
 | `surface_unmeasured` | insufficient evidence to measure surface contact |
 | `way_skipped` | an action was skipped, with the frame and any conflicting fields |

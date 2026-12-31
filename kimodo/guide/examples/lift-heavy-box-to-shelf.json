@@ -20,7 +20,7 @@
           {"frame": 104, "position": [0.27, 1.05, 0.27], "degrees": 45},
           {"frame": 120, "position": [0.38, 1.05, 0], "degrees": 90},
           {"frame": 160, "position": [1.2, 1.05, 0], "degrees": 90},
-          {"frame": 196, "position": [1.46, 1.49, 0], "degrees": 90},
+          {"frame": 196, "position": [1.46, 1.52, 0], "degrees": 90},
           {"frame": 214, "position": [1.68, 1.49, 0], "degrees": 90},
           {"frame": 226, "position": [1.68, 1.45, 0], "degrees": 90}
         ]

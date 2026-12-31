@@ -1,11 +1,14 @@
 """Read back the moving load itself. A clear hand does not imply a clear object."""
 from copy import deepcopy
+import re
 import unittest
 
 import numpy as np
 
+import motion_findings
 import motion_keys
-from motion_load_clearance import collisions
+import motion_keys_solve as solver
+from motion_load_clearance import collisions, grave, said
 import motion_rules
 from motion_solids import turned
 from test_motion_keys import KeyTests
@@ -135,6 +138,396 @@ class Sweep(unittest.TestCase):
         self.assertAlmostEqual(row["depthMetres"], .06)
 
 
+def carried(*keys, half=(.2, .14, .12), **more):
+    """A box on keys of its own: (frame, x, y, z, degrees). Its solid is written where it stands first."""
+    first = keys[0][1:4]
+    return dict(objects=[dict(dict(name="box", origin=list(first), keys=[dict(frame=f, position=[x, y, z], degrees=turn) for f, x, y, z, turn in keys]), **more)],
+                obstacles=[box("crate", first, np.array(half), object="box")])
+
+
+def gone(args, frames, *others, **more):
+    args = dict(args, obstacles=[*args["obstacles"], *others])
+    return collisions(args, solver.tracks_of(args, frames, None), frames, **more)
+
+
+TABLE = box("table", [0., .73, .6], np.array([.5, .02, .25]))
+OTHER = dict(TABLE, name="other", boxMin=[-.5, .81, -2.3], boxMax=[.5, .85, -1.8])
+
+
+def followed(args, fix, frames):
+    """The request after somebody did to the letter what the advice says: places at frames, or a height from one frame to another."""
+    args = deepcopy(args)
+    row = args["objects"][0]
+    at = solver.tracks_of(args, frames, None)["box"][1]
+    if named := re.findall(r"position \[([^]]*)\](?: (?:there|at frame (\d+)))|and \[([^]]*)\] at frame (\d+)", fix):
+        places = {int(f or g or re.search(r"Its place at frame (\d+)", fix)[1]): [float(v) for v in (a or b).split(",")] for a, f, b, g in named}
+    else:
+        height, first, last = re.search(r"height of ([\d.]+) or more.* from frame (\d+) to (\d+)", fix).groups()
+        places = {int(f): [float(at[int(f), 0]), float(height), float(at[int(f), 2])] for f in (first, last)}
+        row["keys"] = [key for key in row["keys"] if not int(first) < key["frame"] < int(last)]
+    keys = {key["frame"]: key for key in row["keys"]}
+    if early := re.search(r"be at that height from frame (\d+) on", fix):
+        f, (spot,) = int(early[1]), places.values()
+        places[f] = [float(at[f, 0]), spot[1], float(at[f, 2])]
+    for f, spot in places.items():
+        keys[f] = dict(keys.get(f, {}), frame=f, position=spot)
+    row["keys"] = [keys[f] for f in sorted(keys)]
+    # The solid is written where the thing stands at first, and goes along with it.
+    way = np.array(row["keys"][0]["position"])-row["origin"]
+    row["origin"] = row["keys"][0]["position"]
+    args["obstacles"][0].update({k: (np.array(args["obstacles"][0][k])+way).tolist() for k in ("boxMin", "boxMax")})
+    return args
+
+
+class OwnWay(unittest.TestCase):
+    """Rule 64: a thing that goes by its own keys, without anybody who holds it."""
+
+    def test_the_advice_helps_who_follows_it_to_the_letter(self):
+        side, bench, post = box("wall", [1, 1.25, 0], np.array([.1, 1.25, 5.])), box("bench", [.4, .125, 0], np.array([.2, .125, .6])), box("post", [0, .5, 0], np.array([.05, .5, .05]))
+        for title, way, thing in (("set down in the side of a bench", ((0, -.6, .8, 0, 0), (40, .05, .14, 0, 0)), bench), ("set down in a wall", ((0, 0, 1.4, 0, 0), (40, .76, 1, .2, 0)), side),
+                                  ("along a wall", ((0, .8, 1, -2, 0), (90, .8, 1, 2, 0)), side), ("free at first, then in the wall", ((0, .6, 1, -2, 0), (20, .8, 1, -1, 0), (90, .8, 1, 2, 0)), side),
+                                  ("sunk in a table", ((0, 0, .60, .6, 0), (30, 0, 1.4, .6, 0)), box("table", [0, .375, .6], np.array([.6, .375, .4]))),
+                                  ("level into a post", ((0, -.8, 1, 0, 0), (60, .8, 1, 0, 0)), post), ("a key in the middle", ((0, -.8, 1.2, 0, 0), (30, 0, 1, 0, 0), (60, .8, 1.3, 0, 0)), post)):
+            with self.subTest(title):
+                args = carried(*way)
+                rows = gone(args, 100, thing)
+                self.assertEqual(len(rows), 1)
+                self.assertTrue(grave(rows[0], args), rows)
+                self.assertEqual([row for row in gone(followed(args, rows[0]["fix"], 100), 100, thing) if grave(row, args)], [], rows[0]["fix"])
+
+    def test_what_goes_deep_into_something_solid_is_no_drawer(self):
+        """A box that ended half or more inside a solid once passed, and one that ended a third inside failed."""
+        cabinet = box("cabinet", [0, 1.2, .88], np.array([.22, .4, .32]))
+        for end in (.55, .62, .70, .9):
+            with self.subTest(end=end):
+                row, = gone(carried((10, 0, 1, .42, 0), (40, 0, 1, end, 0), half=(.16, .1, .1)), 50, cabinet)
+                self.assertTrue(grave(row, {}))
+        self.assertIn('If cabinet is hollow, as a shelf, a bin, an oven or a cup is, write it as boards and not as one solid. If box is a drawer of it, give box mechanism {"kind":"slider"}.', row["fix"])
+        # A drawer that is never shut in the take says so by its mechanism.
+        half_open = carried((10, 0, 1, .55, 0), (40, 0, 1, .45, 0), half=(.16, .1, .2))
+        self.assertEqual(len(gone(half_open, 50, cabinet)), 1)
+        half_open["objects"][0]["mechanism"] = dict(kind="slider")
+        self.assertEqual(gone(half_open, 50, cabinet), [])
+
+    def test_what_is_in_something_from_the_start_is_not_free_to_stay_there(self):
+        table = box("table", [0, .375, .6], np.array([.6, .375, .4]))
+        for deep in (.05, .13, .15, .2):
+            row, = gone(carried((0, 0, .89-deep, .6, 0), (30, 0, 1.4, .6, 0)), 40, table)
+            self.assertTrue(grave(row, {}))
+            self.assertIn("in each other from the start", row["fix"])
+        # Something that only trembles where it stands goes nowhere.
+        self.assertEqual(gone(carried((0, 0, .74, .6, 0), (30, .001, .74, .6, 0)), 40, table), [])
+
+    def test_a_thin_thing_through_a_thin_board(self):
+        """Two of them are never two centimetres in each other. What comes out on the other side went through."""
+        shelf, tray = box("shelf", [0, .73, .6], np.array([.5, .01, .3])), (.16, .007, .12)
+        for more in ({}, dict(degrees=20)):
+            row, = gone(carried((0, 0, 1.1, .6, 0), (30, 0, .4, .6, more.get("degrees", 0)), half=tray), 40, shelf)
+            self.assertLess(row["depthMetres"], .02)
+            self.assertTrue(row["through"] and grave(row, {}))
+            self.assertIn("Take box past the edge of shelf first and change its height there", row["fix"])
+            self.assertIn(", and comes out on the other side. It goes through", said([row], {})[0])
+        # Laid on it, taken off it, or down past its edge with a scratch, it does not.
+        for way in (((0, 0, 1.1, .6, 0), (30, 0, .738, .6, 0)), ((0, 0, .738, .6, 0), (30, 0, 1.1, .6, 0)), ((0, 0, 1.1, .19, 0), (30, 0, .4, .19, 0))):
+            self.assertFalse([row for row in gone(carried(*way, half=tray), 40, shelf) if grave(row, {})])
+        # The same in a hand.
+        args = carried((0, 0, 1.1, .6, 0), (30, 0, .4, .6, 0), half=tray)
+        moving = solver.tracks_of(args, 40, None)
+        args["objects"][0].update(held=[dict(joint="left-hand", startFrame=0, endFrame=40)])
+        args["obstacles"].append(shelf)
+        row, = collisions(args, moving, 40)
+        self.assertTrue(row["through"] and grave(row, {}) and row["joint"] == "left-hand")
+        with motion_rules.by(63):
+            self.assertNotIn("through", collisions(args, moving, 40)[0])
+        # A spoon goes into a cup, which is written as a block.
+        args = carried((0, 0, 1.2, 0, 0), (15, 0, 1., 0, 0), (30, 0, 1.2, 0, 0), half=(.003, .08, .003))
+        moving = solver.tracks_of(args, 40, None)
+        args["objects"][0].update(held=[dict(joint="left-hand", startFrame=0, endFrame=40)])
+        args["obstacles"].append(box("cup", [0, .95, 0], np.array([.04, .05, .04])))
+        row, = collisions(args, moving, 40)
+        self.assertTrue(grave(row, args))
+        self.assertIn("If cup is hollow, as a shelf, a bin, an oven or a cup is, write it as boards", row["fix"])
+        with motion_rules.by(63):
+            self.assertNotIn("hollow", collisions(args, moving, 40)[0]["fix"])
+
+    def test_no_plate_slips_through_a_board_between_two_samples(self):
+        """It depended on the height at which the plate began: half of them passed."""
+        shelf, pane = box("shelf", [0, .73, .6], np.array([.5, .01, .3])), box("pane", [0, 1., 0], np.array([.5, .5, .004]))
+        for thick in (.004, .01, .015):
+            for step in range(12):
+                with self.subTest(thick=thick, step=step):
+                    row, = gone(carried((0, 0, 1.1+.004*step, .6, 0), (12, 0, .4, .6, 0), half=(.12, thick/2, .12)), 20, shelf)
+                    self.assertTrue(row["through"] and grave(row, {}))
+                    row, = gone(carried((0, 0, 1., -.5-.004*step, 0), (20, 0, 1., .5, 0), half=(.12, .12, thick/2)), 30, pane)
+                    self.assertTrue(row["through"] and grave(row, {}))
+
+    def test_rods_and_trays_in_a_board(self):
+        """They are too thin to be two centimetres in it, so nothing was told."""
+        shelf = box("shelf", [0, .73, .6], np.array([.5, .01, .3]))
+        way = (0, 0, 1.1, .6, 0), (30, 0, .4, .6, 0)
+        for turn in (0, 35):
+            staff = carried(*((*key[:4], turn) for key in way))
+            staff["obstacles"] = [{"name": "staff", "object": "box", "shape": "cylinder", "from": [-.8, 1.1, .6], "to": [.8, 1.1, .6], "radius": .012}]
+            row, = gone(staff, 40, shelf)
+            self.assertTrue(row["through"] and grave(row, {}))
+        for half in ((.3, .005, .005), (.4, .003, .014), (.01, .01, .01)):
+            row, = gone(carried(*way, half=half), 40, shelf)
+            self.assertTrue(row["through"] and grave(row, {}), half)
+        # Pushed into its front edge, to the middle of it or out at the back.
+        for end in (.6, 1.4):
+            row, = gone(carried((0, 0, .73, 0, 0), (30, 0, .73, end, 0), half=(.16, .0075, .12)), 40, shelf)
+            self.assertTrue(row["swallowed"] and grave(row, {}))
+            self.assertIn(", where hardly anything of it is left to see. ", said([row], {})[0])
+        # Down past the edge of it with a scratch, and a ball that touches a slanted pole.
+        for z in (.177, .188):
+            self.assertFalse([row for row in gone(carried((0, 0, 1.1, z, 0), (40, 0, .4, z, 0), half=(.12, .005, .12)), 60, shelf) if grave(row, {})])
+        ball = carried((0, -.5, 1., .075, 0), (40, .5, 1., .075, 0))
+        ball["obstacles"] = [{"name": "ball", "object": "box", "shape": "capsule", "from": [-.5, 1., .075], "to": [-.5, 1.001, .075], "radius": .05}]
+        self.assertFalse([row for row in gone(ball, 50, {"name": "pole", "shape": "cylinder", "from": [-.4, .6, 0.], "to": [.4, 1.4, 0.], "radius": .03}) if grave(row, {})])
+
+    def test_a_mechanism_opens_no_other_solid(self):
+        """A drawer that said it was one could end in any wall."""
+        cabinet, slider = box("cabinet", [0, .45, .28], np.array([.35, .45, .28])), dict(mechanism=dict(kind="slider"))
+        wall = box("wall", [0, 1.25, -1.2], np.array([2, 1.25, 1.05]))
+        for more in ({}, slider):
+            rows = gone(carried((0, 0, .5, .25, 0), (30, 0, .5, -.15, 0), half=(.3, .1, .25), **more), 40, cabinet, wall)
+            self.assertEqual({row["obstacle"] for row in rows if grave(row, {})}, {"wall"})
+        self.assertNotIn("mechanism", gone(carried((0, 0, .5, .25, 0), (30, 0, .5, -.15, 0), half=(.3, .1, .25), **slider), 40, cabinet, wall)[0]["fix"])
+        block = box("block", [0, 1, .8], np.array([1, 1, .74]))
+        self.assertTrue(grave(gone(carried((0, 0, .3, -1, 0), (40, 0, .3, .36, 0), half=(.2, .3, .3), **slider), 50, block)[0], {}))
+        # A crate that is pushed into a wall until it is flush was never in it before.
+        self.assertTrue(grave(gone(carried((0, 0, .3, -.24, 0), (40, 0, .3, .36, 0), half=(.2, .3, .3)), 50, block)[0], {}))
+        # A sliding door that begins at the wall into which it goes stops anywhere in it.
+        side = box("side", [-.92, 1.2, 0], np.array([.5, 1.2, .1]))
+        for far in (-.35, -.8):
+            self.assertEqual(gone(carried((0, 0, 1, 0, 0), (30, far, 1, 0, 0), half=(.4, 1., .02), **slider), 40, side), [])
+        # So does a door that shuts in a wall without an opening. The wrong way into a cupboard stays wrong.
+        hinge = dict(mechanism=dict(kind="hinge"))
+        door = lambda turns, **more: dict(objects=[dict(name="door", origin=[.4, 0, 0], keys=[dict(frame=30*k, degrees=turn) for k, turn in enumerate(turns)], **more)],  # noqa: E731
+                                          obstacles=[box("leaf", [0, 1, .02], np.array([.4, 1, .02]), object="door")])
+        whole, cupboard = box("whole", [0, 1.2, .05], np.array([2, 1.2, .15])), box("cupboard", [0, 1, -.31], np.array([.42, 1, .3]))
+        self.assertEqual(gone(door((0, -90)), 40, whole), [])
+        row, = gone(door((-90, 0)), 40, whole)
+        self.assertIn('give door mechanism {"kind":"hinge"}', row["fix"])
+        self.assertEqual(gone(door((-90, 0), **hinge), 40, whole), [])
+        for turns in ((0, -90), (-90, 0)):
+            for more in ({}, hinge):
+                row, = gone(door(turns, **more), 40, cupboard)
+                self.assertTrue(grave(row, {}))
+                self.assertNotIn("mechanism", row["fix"])
+
+    def test_the_advice_leads_down_as_well_and_into_nothing_else(self):
+        """It knew only up and aside, and sent a book through the board above it."""
+        upper, lower = box("upper", [0, 1.2, .6], np.array([.5, .01, .3])), box("lower", [0, .8, .6], np.array([.5, .01, .3]))
+        ceiling, top = box("ceiling", [0, 2.55, 0], np.array([3, .05, 3])), box("top", [0, .73, .6], np.array([.6, .02, .4]))
+        for title, way, half, things in (("a book between two boards", ((0, 0, 1.1, 0, 0), (30, 0, 1.105, .6, 0)), (.1, .12, .08), (upper, lower)),
+                                         ("a cup from below", ((0, 0, .9, .6, 0), (30, 0, 1.18, .6, 0)), (.04, .05, .04), (upper, lower)),
+                                         ("a box under a table", ((0, 0, .55, -.3, 0), (30, 0, .55, .6, 0)), (.2, .2, .2), (top,)),
+                                         ("a box at the ceiling", ((0, 0, 1.5, 0, 0), (30, 0, 2.35, 0, 0)), (.2, .2, .2), (ceiling,))):
+            with self.subTest(title):
+                args = carried(*way, half=half)
+                row, = gone(args, 40, *things)
+                self.assertTrue(grave(row, args))
+                self.assertIn(" too high for ", row["fix"])
+                self.assertEqual([r for r in gone(followed(args, row["fix"], 40), 40, *things) if grave(r, args)], [], row["fix"])
+
+    def test_a_cup_that_is_put_into_a_drawer_goes_in_with_it(self):
+        """What it did before it lay there spoiled it: 'cup 0.24 m in cabinet'."""
+        cabinet = box("cabinet", [0, .45, .28], np.array([.35, .45, .28]))
+        args = carried((0, 0, .5, -.1, 0), (40, 0, .5, -.1, 0), (70, 0, .5, .25, 0), half=(.3, .1, .25))
+        args["obstacles"] = [box("bottom", [0, .43, -.1], np.array([.3, .01, .25]), object="box"), box("front", [0, .5, -.36], np.array([.3, .1, .01]), object="box")]
+        for ways, tall in (([(0, [0, .9, -.2]), (30, [0, .5, -.2]), (40, [0, .5, -.2]), (70, [0, .5, .15])], .05), ([(0, [0, .9, -.2]), (30, [0, .5, -.2]), (40, [0, .5, -.2]), (70, [0, .5, .14])], .05),
+                           ([(0, [0, 1.1, -.2]), (30, [0, .7, -.2]), (40, [0, .7, -.2]), (70, [0, .7, .15])], .25)):
+            cup = dict(name="cup", origin=ways[0][1], keys=[dict(frame=f, position=spot) for f, spot in ways])
+            both = dict(args, objects=[*args["objects"], cup], obstacles=[*args["obstacles"], box("mug", ways[0][1], np.array([.04, tall, .04]), object="cup")])
+            rows = [row for row in gone(both, 80, cabinet) if grave(row, both)]
+            self.assertEqual([row["object"] for row in rows], ["cup"] if tall > .1 else [], rows)
+
+    def test_a_load_a_little_inside_is_a_small_fault(self):
+        """The poses still get their drawing. A sentence that only repeats a measured row counted as 9 metres."""
+        from motion_between_request import SMALL, faults
+        args = carried((0, 0, 1.2, 0, 0), (30, 0, 1.2, .4, 0), (50, 0, .86, .6, 0))
+        rows = gone(args, 60, TABLE)
+        fault, = faults(dict(loadClearance=rows, warnings=said(rows, args)))
+        self.assertAlmostEqual(fault[1], .03)
+        self.assertLess(fault[1], SMALL)
+        thin = dict(rows[0], through=True)
+        self.assertGreater(max(size for _, size, _ in faults(dict(loadClearance=[thin], warnings=said([thin], args)))), SMALL)
+
+    def test_other_shapes_and_things_that_stand_still(self):
+        """A ring that met something once ended the whole job with an IndexError."""
+        wall = box("wall", [0, 1.2, 1.3], np.array([1, 1.2, .1]))
+        shapes = dict(ring=dict(center=[0, 1, .45], axis=[0, 0, 1], radius=.1, thickness=.02), cylinder={"from": [0, .95, .45], "to": [0, 1.05, .45], "radius": .1},
+                      capsule={"from": [0, .95, .45], "to": [0, 1.05, .45], "radius": .1}, convex=dict(points=[[x, 1+y, .45+z] for x in (-.1, .1) for y in (-.1, .1) for z in (-.1, .1)]))
+        for shape, form in shapes.items():
+            with self.subTest(shape):
+                args = carried((0, 0, 1, .45, 0), (30, .2, 1.1, 1.3, 0))
+                args["obstacles"] = [dict(name="crate", object="box", shape=shape, **form)]
+                self.assertEqual([row["obstacle"] for row in gone(args, 40, wall)], ["wall"])
+        # What has a name of its own and never moves is furniture.
+        args = carried((0, 0, 1.2, 0, 0), (30, 0, 1.2, .4, 0), (50, 0, .84, .6, 0))
+        args["objects"].append(dict(name="stool", origin=[0, 0, .6]))
+        row, = gone(args, 60, dict(TABLE, object="stool"))
+        self.assertIn("Its place at frame 50 is 0.05 m too low", row["fix"])
+
+    def test_a_box_that_goes_through_the_edge_of_a_table(self):
+        way = (0, 0, .89, .6, 0), (22, 0, 1.08, .42, 0), (44, .4, .98, -.08, 90), (66, 0, .98, -.52, 180), (114, 0, .98, -1.72, 180), (136, 0, .99, -2.02, 180)
+        row, = gone(carried(*way), 140, TABLE, OTHER)
+        self.assertEqual((row["object"], row["solid"], row["obstacle"], row["by"]), ("box", "crate", "other", "keys"))
+        self.assertNotIn("joint", row)
+        self.assertAlmostEqual(row["depthMetres"], .01, delta=.002)
+        way = *way[:3], (66, 0, .90, -.52, 180), (114, 0, .90, -1.72, 180), way[-1]
+        row, = gone(carried(*way), 140, TABLE, OTHER)
+        self.assertGreater(row["depthMetres"], .07)
+        self.assertEqual(gone(followed(carried(*way), row["fix"], 140), 140, TABLE, OTHER), [])
+        with motion_rules.by(63):
+            self.assertEqual(gone(carried(*way), 140, TABLE, OTHER), [])
+
+    def test_a_place_that_is_too_low_and_one_that_is_wrong_from_the_start(self):
+        row, = gone(carried((0, 0, 1.2, 0, 0), (30, 0, 1.2, .4, 0), (50, 0, .84, .6, 0)), 60, TABLE)
+        self.assertIn("Its place at frame 50 is 0.05 m too low for table. Write position [0.00, 0.89, 0.60]", row["fix"])
+        self.assertEqual(gone(carried((0, 0, 1.2, 0, 0), (30, 0, 1.2, .4, 0), (50, 0, .89, .6, 0)), 60, TABLE), [])
+        row, = gone(carried((10, 0, .84, .6, 0), (30, 0, 1.1, .4, 0), (50, 0, 1.1, 0, 0)), 60, TABLE)
+        self.assertIn("in each other from the start", row["fix"])
+        self.assertEqual(row["startFrame"], 10)
+
+    def test_what_is_too_high_to_lift_over_and_a_way_between_two_frames(self):
+        pillar = box("pillar", [0., 1.2, 0.], np.array([.05, 1.2, .05]))
+        row, = gone(carried((0, -.8, 1, 0, 0), (40, .8, 1.1, 0, 45)), 50, pillar)
+        self.assertIn("Take box around pillar", row["fix"])
+        row, = gone(carried((0, -.8, 1, 0, 0), (1, .8, 1.3, 0, 45), half=(.05, .05, .05)), 3, pillar)
+        self.assertEqual(row["betweenFrames"], [0, 1])
+
+    def test_a_drawer_in_its_cabinet(self):
+        block = [box("cabinet", [0, .45, .28], np.array([.35, .45, .28]))]
+        # Drawn a little too tight: a centimetre in its board, half of one in a side.
+        boards = [box("board", [0, .385, .28], np.array([.33, .025, .28])), box("side", [-.31, .45, .28], np.array([.015, .45, .28])), box("lid", [0, .63, .28], np.array([.33, .02, .28]))]
+        shut, out = (0, .5, .25, 0), (0, .5, -.1, 0)
+        for cabinet in (block, boards):
+            for way in ([(10, *shut), (30, *out)], [(10, *out), (30, *shut)], [(10, *shut), (25, *out), (45, *shut)]):
+                with self.subTest(cabinet=cabinet[0]["name"], way=way):
+                    self.assertEqual(gone(carried(*way, half=(.3, .1, .25)), 50, *cabinet), [])
+        # What it carries comes along, and what stands in its way is told.
+        args = carried((10, *shut), (30, *out), half=(.3, .1, .25))
+        args["objects"].append(dict(args["objects"][0], name="cup", origin=[0, .5, .2], keys=[dict(frame=10, position=[0, .5, .2]), dict(frame=30, position=[0, .5, -.15])]))
+        args["obstacles"].append(box("mug", [0, .5, .2], .04, object="cup"))
+        self.assertEqual(gone(args, 50, *block), [])
+        chair = box("chair", [0, .45, -.3], np.array([.2, .45, .1]))
+        rows = gone(args, 50, *block, chair)
+        self.assertEqual({row["obstacle"] for row in rows}, {"chair"})
+        self.assertIn("Write position [0.00, 0.50, 0.05] there", rows[0]["fix"])
+        # A box that is pushed along a table is no drawer.
+        row, = gone(carried((10, 0, .85, .6, 0), (30, .2, .85, .6, 0)), 50, TABLE)
+        self.assertAlmostEqual(row["depthMetres"], .04)
+
+    def test_every_door_and_drawer_of_the_kits_opens_and_shuts(self):
+        import motion_drive
+        import motion_kit
+        from motion_kits import PRESETS
+        parts, wrong = 0, {}
+        for preset in PRESETS:
+            kit = motion_kit.Kit(dict(preset=preset))
+            for name in kit.parts:
+                for share in (1., .5):
+                    row = kit.part(name)
+                    wide = share*abs(row["mechanism"]["limit"])
+                    for way in ((0., wide), (wide, 0.), (0., wide, 0.)):
+                        parts += 1
+                        args = dict(objects=[dict(row, keys=[motion_drive._key(row, 20*k, q) for k, q in enumerate(way)])], obstacles=[kit.solid(solid) for solid in kit.solids])
+                        # A door keeps its size, whoever opens it.
+                        for size in (.5, 1., 2.):
+                            with self.subTest(preset=preset, part=name, way=way, size=size):
+                                self.assertEqual(gone(dict(args, characterScale=size), 50), [])
+                if row["mechanism"]["kind"] == "hinge":
+                    args["objects"][0]["keys"][1]["degrees"] *= -1
+                    wrong[preset] = [row["fix"] for row in gone(args, 50)]
+        self.assertGreater(parts, 50)
+        # The wrong sign of degrees turns a car door into the seat and that of a cupboard into its shelves. A house door has room on both sides.
+        self.assertEqual([preset for preset, rows in wrong.items() if not rows], ["house-door"])
+        self.assertTrue(all("the other way" in text for rows in wrong.values() for text in rows))
+
+    def test_a_door_that_is_only_written_as_a_box(self):
+        door = dict(objects=[dict(name="door", origin=[.4, 0, 0], keys=[dict(frame=5, degrees=0), dict(frame=35, degrees=95)])], obstacles=[box("leaf", [0, 1, .02], np.array([.4, 1, .02]), object="door")])
+        wall, latch = box("wall", [.95, 1.2, .1], np.array([.54, 1.2, .1])), box("latch", [-.95, 1.2, .1], np.array([.54, 1.2, .1]))
+        self.assertEqual(gone(door, 40, wall, latch), [])
+        for middle in ([.35, .4, .6], [.35, .4, -.6]):
+            table = box("table", middle, np.array([.1, .4, .1]))
+            seen = [row["obstacle"] for row in gone(door, 40, wall, latch, table)]
+            back = dict(door, objects=[dict(door["objects"][0], keys=[dict(frame=5, degrees=0), dict(frame=35, degrees=-95)])])
+            self.assertEqual(sorted([*seen, *(row["obstacle"] for row in gone(back, 40, wall, latch, table))]), ["table"])
+
+    def test_who_moves_and_what_was_held_before(self):
+        # Two that meet are told once, two that go together never.
+        first, second = carried((0, -.6, 1, 0, 0), (30, .6, 1.2, 0, 0), half=(.05,)*3), carried((0, .6, 1, 0, 0), (30, -.6, 1.2, 0, 0), half=(.05,)*3)
+        second["objects"][0]["name"], second["obstacles"][0]["object"], second["obstacles"][0]["name"] = "ball", "ball", "skin"
+        both = dict(objects=first["objects"]+second["objects"], obstacles=first["obstacles"]+second["obstacles"])
+        row, = gone(both, 40)
+        self.assertEqual({row["object"], row["otherObject"]}, {"box", "ball"})
+        again = deepcopy(both)
+        again["objects"][1]["keys"] = deepcopy(again["objects"][0]["keys"])
+        for key in again["objects"][1]["keys"]:
+            key["position"][0] += .02
+        again["objects"][1]["origin"] = [-.58, 1, 0]
+        again["obstacles"][1].update(boxMin=[-.63, .95, -.05], boxMax=[-.53, 1.05, .05])
+        self.assertEqual(gone(again, 40), [])
+        # While a hand holds it, the hand is what the row names. A partner's thing is the partner's.
+        args = carried((0, -.6, 1, 0, 0), (30, .6, 1.2, 0, 0))
+        post = box("post", [0., 1., 0.], np.array([.02, 1., .02]))
+        self.assertEqual(len(gone(args, 40, post)), 1)
+        track = solver.tracks_of(args, 40, None)["box"]
+        self.assertEqual(gone(dict(args, objects=[dict(args["objects"][0], track=track)]), 40, post), [])
+
+    def test_a_window_knows_the_whole_way(self):
+        block = box("cabinet", [0, .45, .28], np.array([.35, .45, .28]))
+        args = carried((10, 0, .5, .25, 0), (40, 0, .5, -.3, 0), half=(.3, .1, .25))
+        for window in ((0, 50), (15, 20), (20, 50), (45, 50)):
+            self.assertEqual(gone(args, 50, block, window=window), [])
+        way = carried((0, -.8, 1, 0, 0), (40, .8, 1.1, 0, 45))
+        pillar = box("pillar", [0., 1.2, 0.], np.array([.05, 1.2, .05]))
+        row, = gone(way, 50, pillar)
+        part, = gone(way, 50, pillar, window=(20, 50))
+        self.assertEqual((part["startFrame"], part["endFrame"]), (20, row["endFrame"]))
+        self.assertEqual(gone(way, 50, pillar, window=(40, 50)), [])
+
+
+class OwnWayOfATake(KeyTests):
+    def test_the_take_fails_and_the_advice_mends_it(self):
+        hands = {f"{side}Hand": dict(space="box", position=[x, .06, 0], palm=[-np.sign(x), 0, 0], fingers="open") for side, x in (("left", .18), ("right", -.18))}
+        args = dict(carried((10, -.22, 1.0, .42, 0), (40, .22, 1.0, .42, 0), half=(.15, .1, .1)), frames=60, layers=dict(alive=0),
+                    poses=[dict(frame=0, way="auto", **hands), dict(frame=10, **hands), dict(frame=40, **hands), dict(frame=59, **hands)])
+        # A post between the two places. It is 6 cm higher than the bottom of the box.
+        args["obstacles"].append(box("post", [0., .48, .5], np.array([.03, .48, .03])))
+        old = dict(args, obstacles=args["obstacles"][:1])
+        result, data, _ = self.author(**args)
+        keys = result["keys"]
+        row, = keys["loadClearance"]
+        self.assertGreater(row["depthMetres"], .04)
+        self.assertFalse(keys["passed"])
+        told, = [text for text in keys["warnings"] if text.startswith("'crate' on 'box' is ")]
+        self.assertTrue(told.endswith(motion_keys.motion_readback.FAILS))
+        self.assertIn(row["peakFrame"], keys["reviewFrames"])
+        motion_keys.verify(data, args, result, new=True)
+        found = motion_findings.poses(keys, motion_findings.Left())
+        one, = [item for item in found if item["code"] in ("load_overlap", "load_inside")]
+        self.assertEqual((one["code"], one["status"]), ("load_overlap", "failed"))
+        clear, _, _ = self.author(**old)
+        self.assertTrue(clear["keys"]["passed"], clear["keys"]["warnings"])
+        self.assertNotIn("loadClearance", clear["keys"])
+        height, start, end = re.search(r"take box over it at a height of ([\d.]+) or more, the second number of position, from frame (\d+) to (\d+): add a key at each\.", told).groups()
+        first, last = args["objects"][0]["keys"]
+        lifted = [dict(first, frame=int(f), position=[row["position"][0], float(height), .42]) for f, row in ((start, first), (end, last))]
+        for key in lifted:
+            key["position"][0] = round(-.22+.44*(key["frame"]-10)/30, 3)
+        mended, _, _ = self.author(**dict(args, objects=[dict(args["objects"][0], keys=[first, *lifted, last])]))
+        self.assertTrue(mended["keys"]["passed"], mended["keys"]["warnings"])
+        # By the rules that older works were made with it still passes.
+        with motion_rules.by(63):
+            before, data, _ = self.author(**args)
+            self.assertTrue(before["keys"]["passed"], before["keys"]["warnings"])
+            self.assertNotIn("loadClearance", before["keys"])
+        motion_keys.verify(data, args, before)
+
+
 class Feedback(KeyTests):
     @staticmethod
     def request():
@@ -175,8 +568,15 @@ class Feedback(KeyTests):
         for name in ("local_rot_mats", "root_positions"):
             np.testing.assert_array_equal(first[name], data[name])
         self.assertEqual(keys["wayRequests"], old["keys"]["wayRequests"])
-        self.assertEqual(keys["passed"], old["keys"]["passed"])
+        # From rule 64 on a load this deep inside something fails the take. Until then it was only listed.
+        self.assertEqual((keys["passed"], old["keys"]["passed"]), (False, True))
+        with motion_rules.by(63):
+            listed, _, _ = self.author(**args)
+        self.assertTrue(listed["keys"]["passed"])
+        # They measure the same. The new ones also tell that the cup came up through the front of the board.
+        self.assertEqual(listed["keys"]["loadClearance"], [{key: value for key, value in row.items() if key != "through"} for row in keys["loadClearance"]])
         row = keys["loadClearance"][0]
+        self.assertTrue(row["through"])
         self.assertEqual((row["solid"], row["obstacle"], row["joint"]), ("vessel", "upper", "right-hand"))
         self.assertGreater(row["depthMetres"], .04)
         self.assertIn("upper", row["fix"])

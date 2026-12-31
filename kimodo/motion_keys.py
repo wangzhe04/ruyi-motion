@@ -1444,16 +1444,15 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
                            for row in (note, *note.get("others", ()))]
         else:
             notes = notes+[f"The pelvis stayed on its track because {note['blockedBy']}. Try a step or another clip."]
+    if motion_rules.rule() >= 64:
+        load_clearance(keys, asked, tracks, sk)
     read_back(keys, asked, args, notes, tracks, sk, base, selection=selection)
     if motion_rules.rule() >= 13 and keys.get("clearance"):
         import motion_hand_path
         if guidance := motion_hand_path.diagnose(asked, keys):
             keys["handPath"] = guidance
-    if motion_rules.rule() >= 12 and asked.get("objects") and asked.get("obstacles"):
-        import motion_load_clearance
-        hits = motion_load_clearance.measure(asked, tracks, sk)
-        if hits:
-            keys["loadClearance"] = hits
+    if 12 <= motion_rules.rule() < 64:
+        load_clearance(keys, asked, tracks, sk)
     if spot := placement(data["root_positions"], args.get("characterScale", 1.)):
         keys["placement"] = spot
     keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys, details), motion_rules.rule()
@@ -1463,6 +1462,13 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
         # Here an arm swings over directly, because the straight way of its hand would whirl it around.
         keys["detours"] = trace["detours"]
     return keys
+
+
+def load_clearance(keys, asked, tracks, sk):
+    if asked.get("objects") and asked.get("obstacles"):
+        import motion_load_clearance
+        if hits := motion_load_clearance.measure(asked, tracks, sk):
+            keys["loadClearance"] = hits
 
 
 def interaction(args, tracks, sk, base, keys, details=None):
@@ -1788,6 +1794,11 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
         warnings = warnings+motion_readback.warn(keys["clearance"], targets=clear_targets(asked, tracks, sk, keys["clearance"]) if motion_rules.rule() >= 63 else None)
         keys["passed"] = keys["passed"] and not keys["clearance"]
         keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})
+    if motion_rules.rule() >= 64 and keys.get("loadClearance"):
+        import motion_load_clearance
+        # The sentences that fail the take do the rest further down.
+        warnings = warnings+motion_load_clearance.said(keys["loadClearance"], asked)
+        keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["loadClearance"][:4])})
     old = None if base is None else solver.replay(dict(local_rot_mats=base[0], root_positions=base[1]), sk)
     if old is not None and selection and motion_rules.rule() >= 25:
         import motion_base_edit

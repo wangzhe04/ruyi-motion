@@ -1,4 +1,4 @@
-"""A held rigid object and the other solids of a keyframe take, in scene metres.
+"""A held rigid object and the other solids of a keyframe take, in scene metres. From rule 64 also a thing on its way along its own keys.
 
 Test the delivered transforms, including their translations and turns between keys.
 Separation of oriented boxes and of parallel round sections is exact at a sample.
@@ -9,6 +9,7 @@ from functools import cached_property, lru_cache
 
 import numpy as np
 
+import motion_rules
 from motion_solids import Solid
 from motion_throw import home_of
 
@@ -17,6 +18,22 @@ TOLERANCE = .005                    # reference metres of placement error, above
 SPACING = .02                       # target relative travel between tests, in reference metres
 SUBSTEPS = 12                       # samples per frame at most
 LIMIT = 24
+FAILS = .02                         # reference metres beyond both softnesses from which on a take does not pass
+CREEPS = .005                       # so much deeper than at rest is still the play of a drawer
+HINGE = .10, .08                    # what stands so near to the axis of a door is its frame, and the edge of the leaf may turn so far into it
+ALONG, STRAIGHT = .05, .01          # how far a guided way leaves the level or the plumb, per metre, and the line itself
+SUNK = .5                           # a drawer that is shut is at least so much of its length inside a cabinet that is one solid
+FLUSH = .03, .06                    # and its front ends at the face of the cabinet: so far behind it at most, and with the handle so far before it
+HOLLOW = .05                        # what is thinner is a board, and no cabinet or cup
+WALL = .35                          # metres: as thick as a wall can be. A cupboard is deeper
+OUT = 1.1                           # nobody pulls it farther out than about its length
+KEPT = .05                          # and one that is pushed in was not all the way out: so much of its length was still in the cabinet
+GONE = .8                           # two thin boards are never FAILS in each other. There so much of the thinner one is too much
+RIDES = .10                         # what lies in a drawer stands so far over its top at most
+RATTLES = .005, .02                 # metres and radians within which a thing stays where it is
+LIFT = .6                           # up to here a thing is lifted over what is in its way, else it goes around
+STILL = 1e-5, 1e-5
+GAP = 3                             # frames
 
 
 def norm(v):
@@ -155,7 +172,415 @@ def penetration(a, b, indices):
     return depth
 
 
-def _finding(a, b, hold, times, depth, limit):
+def freely(obj, turn, at):
+    """The steps from frame to frame in which this thing goes by its own keys: nobody holds it, it does not fly, and no partner moves it."""
+    count = len(at)
+    if count < 2 or not obj.get("keys") or "track" in obj or obj.get("foreign"):
+        return np.zeros(max(0, count-1), bool)
+    steps = _moves(turn, at)
+    for row in (*obj.get("held", ()), *obj.get("flights", ())):
+        # The step into a hand and the one out of it belong to neither.
+        steps[max(0, row["startFrame"]-1):row.get("endFrame", count)] = False
+    return steps
+
+
+def _moves(turn, at):
+    return (norm(np.diff(at, axis=0)) > STILL[0]) | (np.abs(np.diff(turn, axis=0)).max(axis=(1, 2)) > STILL[1])
+
+
+def _box(s, turned, half):
+    """A box in place of this solid."""
+    box = Solid.__new__(Solid)
+    box.__dict__.update(row={}, name=s.name, shape="box", carrier=s.carrier, soft=s.soft, kind=None, ghost=False, middle=s.middle, turned=turned, half=half)
+    return box
+
+
+def _block(s, going=None, inner=False):
+    """An oriented box around a solid, or for a round one the box within it. A side of a round one looks along `going`."""
+    if s.shape == "box":
+        return s
+    if s.shape in ("cylinder", "capsule"):
+        from motion_solids import across
+        along = (s.b-s.a)/max(norm(s.b-s.a), 1e-12)
+        one = across(along)[0]
+        if going is not None and norm(flat := going-(going @ along)*along) > 1e-6:
+            one = flat/norm(flat)
+        length = norm(s.b-s.a)/2+(s.radius if s.shape == "capsule" and not inner else 0.)
+        turned, half = np.stack([one, np.cross(along, one), along], axis=1), np.array([s.radius, s.radius, length])*([.5**.5, .5**.5, 1.] if inner else 1.)
+    else:
+        turned, half = np.eye(3), np.ptp(s.corners, axis=0)/2
+    return _box(s, turned, half)
+
+
+def thickness(s):
+    return 2*float(_block(s).half.min())
+
+
+def deep(a, b, indices, scene):
+    """Penetration, and for a round thing askew at least that of the box within it. The points along its middle say little of a rod that is stuck in a board."""
+    depth = penetration(a, b, indices)
+    if "box" != a.s.shape != "convex" and a.s.shape != "ring" or a.s.shape == "box" and b.s.shape in ("cylinder", "capsule"):
+        if b.s.shape in ("box", "cylinder", "capsule"):
+            depth = np.maximum(depth, penetration(Body(_block(a.s, inner=True), scene), Body(_block(b.s, inner=True), scene), indices))
+    return depth
+
+
+def crossings(a, b, active, depth, limit, homes, size):
+    """Where this thing goes in on one side of the other and comes out on the opposite one: (sample, metres, the way in the world).
+
+    Two thin boards are never deep in each other, and a quick one is in the other between two samples only. So this asks on which side it is before and after, and
+    looks closely at what lies between."""
+    if "ring" in (a.s.shape, b.s.shape) or len(active) < 2:
+        return []
+    apart, reach = a.center-b.center, np.broadcast_to(a.half+b.half, a.center.shape)
+    low, high, wide = np.minimum(apart[:-1], apart[1:]), np.maximum(apart[:-1], apart[1:]), np.maximum(reach[:-1], reach[1:])
+    near = active[:-1] & active[1:] & np.all((low < wide) & (high > -wide), axis=1)
+    found, edges = [], np.flatnonzero(np.diff(np.r_[False, near, False].astype(int))).reshape(-1, 2)
+    for first, last in edges:
+        run = np.arange(first, last+1)
+        turn = b.turn[run] if b.s.carrier else np.broadcast_to(b.turn[0], (len(run), 3, 3))
+        seen = np.einsum("nji,nj->ni", turn, apart[run])
+        block = _block(b.s, seen[-1]-seen[0])
+        middle = seen @ block.turned
+        side = np.where((np.abs(middle) > .001*size) & (depth[run] <= limit+1e-7)[:, None], np.sign(middle), 0.)
+        for k in range(3):
+            kept = np.flatnonzero(side[:, k])
+            for i, j in zip(kept, kept[1:]):
+                if side[i, k] != side[j, k] and (hit := _met(a, b, block, k, run[i], run[j], middle[[i, j], k], homes, size)):
+                    found.append(hit)
+    return found
+
+
+def _met(a, b, block, k, start, stop, middle, homes, size):
+    """Do the two touch between these samples, and does it go through more than an edge of the other?"""
+    from scipy.spatial.transform import Rotation
+    thin = max(min(2*float(block.half[k]), thickness(a.s)), .002)
+    fine = int(np.clip(np.ceil(4*abs(middle[1]-middle[0])/thin/(stop-start)), 4, max(4, 512//(stop-start))))
+    t = np.linspace(start, stop, fine*(stop-start)+1)
+    i = np.minimum(t.astype(int), stop-1)
+    f, scene = (t-i)[:, None], {}
+    for body in (a, b):
+        if body.s.carrier:
+            r, home = body.turn, homes[body.s.carrier]
+            p = body.shift+r @ home
+            turn = r[i] @ Rotation.from_rotvec(Rotation.from_matrix(r[i].transpose(0, 2, 1) @ r[i+1]).as_rotvec()*f).as_matrix()
+            scene[body.s.carrier] = turn, p[i]+(p[i+1]-p[i])*f-turn @ home
+    mine, theirs, whole = Body(a.s, scene), Body(b.s, scene), np.arange(len(t))
+    depth = deep(mine, theirs, whole, scene)
+    if depth.max() <= .001*size:
+        return None
+    turn = theirs.turn if b.s.carrier else np.broadcast_to(theirs.turn[0], (len(t), 3, 3))
+    way = np.einsum("nji,nj->ni", turn, mine.center-theirs.center) @ block.turned[:, k]
+    n = int(np.abs(way).argmin())
+    if _aside(a, block, k, np.array([n]), scene)[0] < FAILS*size or "convex" in (a.s.shape, b.s.shape) and depth.max() < .35*thin:
+        return None
+    return int(round(t[n])), float(depth.max()), turn[n] @ block.turned[:, k]*np.sign(middle[1]-middle[0])
+
+
+def _aside(a, block, k, indices, scene):
+    """How far would it have to go aside to miss the other thing? That is how deep it is in one without end along this axis."""
+    endless = _box(block, block.turned, block.half+np.eye(3)[k]*10.)
+    return deep(Body(_block(a.s) if a.s.shape == "convex" else a.s, scene), Body(endless, scene), indices, scene)
+
+
+def _rattles(turn, at, steps, size):
+    """It hardly leaves its place. How it stands there is no matter of its way."""
+    k = np.flatnonzero(steps)
+    frames = np.unique(np.r_[k, k+1])
+    return np.ptp(at[frames], axis=0).max() < RATTLES[0]*size and np.ptp(turn[frames], axis=0).max() < RATTLES[1]
+
+
+class Guide:
+    """How one thing goes in the space of another over the steps in question, and which of its solids belong around it.
+
+    A drawer slides in its cabinet and a door turns in its frame. They are written as plain boxes, often as one solid block, so they overlap by nature. What tells
+    them from a box that somebody carries is the way: level, plumb or about one axis, with nothing else, or a mechanism that the author names."""
+
+    def __init__(self, obj, turn, at, home, steps, size, corners):
+        k = np.flatnonzero(steps)
+        frames = np.unique(np.r_[k, k+1])
+        # Furniture has its size also where a child stands in front of it.
+        self.first, self.last, self.size, self.real, self.home, self.corners = int(k[0]), int(k[-1])+1, size, max(1., size), home, corners
+        turn, at = turn[frames], at[frames]
+        way = at-at[0]
+        far = int(norm(way).argmax())
+        length = float(norm(way[far]))
+        self.ends = self.first, self.last, int(frames[far])
+        self.line = way[far]/length if length > .002*size else None
+        relative = turn[0].T @ turn
+        self.axis = None
+        angles = np.arccos(np.clip((np.trace(relative, axis1=1, axis2=2)-1)/2, -1, 1))
+        if angles.max() > np.radians(1.):
+            from scipy.spatial.transform import Rotation
+            rows = Rotation.from_matrix(relative).as_rotvec()
+            self.axis = rows[angles.argmax()]/norm(rows[angles.argmax()])
+            if norm(np.cross(rows, self.axis)).max() > np.radians(1.):
+                self.axis = None                                          # It tumbles.
+                self.line = np.nan
+        self.mechanism = bool((obj.get("mechanism") or {}).get("kind"))
+        straight = self.line is not None and self.axis is None and np.all(np.isfinite(self.line)) and norm(way-(way @ self.line)[:, None]*self.line).max() < STRAIGHT*size
+        self.level = straight and abs(self.line[1]) < ALONG
+        self.slides = straight and (self.level or abs(self.line[1]) > 1-ALONG) or self.mechanism and self.axis is None
+        self.turns = self.axis is not None and (self.line is None or self.mechanism)
+        self.reach = (float((way @ self.line).min()), float((way @ self.line).max())) if straight else None
+
+    def room(self, a, b, limit, others):
+        """Metres by which this pair may be in each other beyond the usual limit. The bodies have three samples: at rest before the way, after it, and at its far end.
+        The others are all solids that are no part of the thing."""
+        if not (self.slides or self.turns):
+            return 0.
+        if self.slides and self.line is not None and np.all(np.isfinite(self.line)) and (self.level or self.mechanism) and self._at_home(a, b, others):
+            return np.inf
+        on = stands(a, b, 0) and not self.mechanism
+        beside = self.framed(a, b)
+        play = max(0., float(penetration(a, b, np.array([0]))[0])-limit)+CREEPS*self.size
+        if beside and self.mechanism and self._shuts_in(a, b, others):
+            play = max(play, float(penetration(a, b, np.array([1]))[0])-limit+CREEPS*self.size)
+        if not (self.mechanism or beside):
+            # It may be a box that is pushed as well as a drawer on its board, or a cart that stands in the wall. What would fail is told of both.
+            play = min(play, (FAILS-TOLERANCE)*self.size) if not on or self.slides and self.level else 0.
+        return max(play, HINGE[1]*self.real) if beside else play
+
+    def framed(self, a, b):
+        """Does this door turn beside the other solid, as beside its frame?"""
+        return self.turns and not (stands(a, b, 0) and not self.mechanism and abs(self.axis[1]) > .9) and self._beside(a, b)
+
+    def _at_home(self, a, b, others):
+        """Is the other solid the cabinet of this drawer, or the wall into which this door slides? What it only runs into on its way is not, whatever mechanism it has."""
+        along = lambda body, k: body.turn[k if body.s.carrier else 0] @ self.line  # noqa: E731
+        share, metres = sunk(a, b, 0, along(b, 0), self.size)
+        if share < SUNK and any(sunk(a, c, 0, along(b, 0), self.size)[0] >= SUNK for c in others):
+            return False
+        ends = [k for k in range(3) if sunk(a, b, k, along(b, k), self.size)[0] >= SUNK]
+        if not self.mechanism:
+            return any(self._drawer(a, b, k, along(b, k)) and (k == 0 or share >= KEPT) for k in ends)
+        if metres >= -FLUSH[0]*self.real:
+            return True
+        # It comes from outside, but not from far. Then nothing else holds it at first, and its front ends at the face.
+        loose = all(stands(a, c, 0) or penetration(a, c, np.array([0]))[0] < -FLUSH[0]*self.real for c in others)
+        return loose and any(k and self.reach[1]-self.reach[0] <= 1.5*(self._flush(a, b, k, along(b, k)) or 0.) for k in ends)
+
+    def _flush(self, a, b, k, line):
+        """Metres of the whole thing in the cabinet, if at this end of its way its front is at the face of it. None otherwise."""
+        world = lambda body, points, n: points @ body.turn[n if body.s.carrier else 0].T+body.shift[n if body.s.carrier else 0]  # noqa: E731
+        inner = lambda n: b.turn[n if b.s.carrier else 0].T @ (world(a, self.home[None], n)[0]-b.shift[n if b.s.carrier else 0]) @ self.line  # noqa: E731
+        here, (low, high) = inner(k)-inner(0), self.reach
+        if min(here-low, high-here) > STRAIGHT*self.size:
+            return None
+        out = line if here-low < high-here else -line
+        mine, theirs = world(a, self.corners, k) @ out, world(b, b.s.corners, k) @ out
+        inside = min(mine.max(), theirs.max())-max(mine.min(), theirs.min())
+        return inside if -FLUSH[0]*self.real <= mine.max()-theirs.max() <= FLUSH[1]*self.real else None
+
+    def _drawer(self, a, b, k, line):
+        """At this end of its way the front of the whole thing is at the face of the cabinet, and at the other end it is not all the way out of it.
+        A box that somebody carries into a solid block does not keep to this."""
+        inside = self._flush(a, b, k, line)
+        return inside is not None and self.reach[1]-self.reach[0] <= OUT*inside
+
+    def _shuts_in(self, a, b, others):
+        """Does this door end within the other solid, a wall that is written without the opening, and was not shut elsewhere at first?"""
+        axis = a.turn[0] @ self.axis
+        def tall(body, k):  # noqa: E301
+            along = (body.s.corners @ body.turn[k if body.s.carrier else 0].T+body.shift[k if body.s.carrier else 0]) @ axis
+            return along.min(), along.max()
+        corners = a.s.corners @ a.turn[1].T+a.shift[1]-b.shift[1 if b.s.carrier else 0]
+        low, high = tall(a, 0)
+        across = a.turn[1] @ _block(a.s).turned[:, _block(a.s).half.argmin()]
+        wall = np.ptp(b.s.corners @ b.turn[1 if b.s.carrier else 0].T @ across) <= WALL*self.real
+        return wall and b.s.distance(corners @ b.turn[1 if b.s.carrier else 0]).max() < .02*self.real and not any(
+            penetration(a, c, np.array([0]))[0] > -FLUSH[0]*self.real and min(high, tall(c, 0)[1])-max(low, tall(c, 0)[0]) > (high-low)/2 and not self._beside(a, c) for c in others)
+
+    def _beside(self, a, b):
+        """Is the other solid at the axis of this door? Along the part of the axis that the leaf has."""
+        corners = (a.s.corners-self.home) @ self.axis
+        points = self.home+np.linspace(corners.min(), corners.max(), 17)[:, None]*self.axis
+        world = points @ a.turn[0].T+a.shift[0]
+        return float(b.s.distance((world-b.shift[0]) @ b.turn[0]).min()) < HINGE[0]*self.real
+
+
+def _at(body, k):
+    """Middle and half extents of a body at one sample."""
+    k = k if body.s.carrier else 0
+    return body.center[k], body.half[min(k, len(body.half)-1)]
+
+
+def stands(a, b, k):
+    """Does a stand on b at this sample? The top of b is then between the bottom of a and its middle."""
+    (at, half), (under, extent) = _at(a, k), _at(b, k)
+    top = under[1]+extent[1]
+    return at[1]-half[1]-CREEPS <= top <= at[1]
+
+
+def sunk(a, b, k, along, size):
+    """How much of its length a is in b as a drawer is in a solid cabinet, as a share and in metres. Below zero it is as far before it. The whole cross-section has to fit."""
+    i, j = (k if body.s.carrier else 0 for body in (a, b))
+    first, second = a.s.corners @ a.turn[i].T+a.shift[i], b.s.corners @ b.turn[j].T+b.shift[j]
+    side = np.cross(along, [0., 1., 0.] if abs(along[1]) < .9 else [1., 0., 0.])
+    side /= norm(side)
+    for axis in (side, np.cross(along, side)):
+        mine, theirs = first @ axis, second @ axis
+        if mine.min() < theirs.min()-.02*size or mine.max() > theirs.max()+.02*size:
+            return -np.inf, -np.inf
+    mine, theirs = first @ along, second @ along
+    metres = float(min(mine.max(), theirs.max())-max(mine.min(), theirs.min()))
+    return metres/max(float(np.ptp(mine)), 1e-9), metres
+
+
+def _boxed(a, b, indices):
+    """Lowest and highest corner of a at these samples and of b, along the own axes of b, and those axes."""
+    i, j = indices, indices if b.s.carrier else np.zeros(len(indices), int)
+    axes = b.s.turned if b.s.shape == "box" else np.eye(3)
+    world = a.s.corners @ a.turn[i].transpose(0, 2, 1)+(a.shift[i]-b.shift[j])[:, None]
+    mine, theirs = world @ b.turn[j] @ axes, b.s.corners @ axes
+    return mine.min(axis=1), mine.max(axis=1), theirs.min(axis=0), theirs.max(axis=0), axes
+
+
+def _ways_out(a, b, k, passes, came):
+    """Level and plumb ways by which a leaves b at this sample, the likely ones first. What lies over the other thing goes up, and so does what goes on over it.
+    What came from below goes down again."""
+    (at, half), (there, extent) = _at(a, k), _at(b, k)
+    ways = []
+    for axis in (1, 0, 2):
+        for sign in (1., -1.):
+            way = np.zeros(3)
+            way[axis] = there[axis]+sign*(extent[axis]+half[axis])-at[axis]
+            ways.append(way)
+    over = passes or np.all(np.abs(at-there)[[0, 2]] < extent[[0, 2]])
+    def rank(way):  # noqa: E301
+        plumb = over and way[1] and abs(way[1]) <= (LIFT if passes else LIFT/2)
+        return (0 if plumb and way[1]*came >= 0 else 1 if plumb and not came else 2), norm(way)
+    return sorted(ways, key=rank)
+
+
+class Around:
+    """What else is there: tells whether a thing would be free of everything at a sample if it went aside by so much."""
+
+    def __init__(self, owner, solids, placed, size, homes=()):
+        self.size, self.mine = size, [placed(s) for s in solids if s.carrier == owner]
+        self.others = [placed(s) for s in solids if s.carrier != owner and s not in homes]
+
+    def free(self, k, way):
+        for a in self.mine:
+            there = Body(a.s, {a.s.carrier: (a.turn[k:k+1], a.shift[k:k+1]+way)})
+            if way[1] < 0 and (there.center-there.half)[0, 1] < min(0., (a.center[k]-_at(a, k)[1])[1])-TOLERANCE*self.size:
+                return False                                              # Not into the floor.
+            for b in self.others:
+                n = k if b.s.carrier else 0
+                other = Body(b.s, {b.s.carrier: (b.turn[n:n+1], b.shift[n:n+1])})
+                if penetration(there, other, np.array([0]))[0] > TOLERANCE*self.size+a.s.soft+b.s.soft+1e-6:
+                    return False
+        return True
+
+    def out(self, a, b, k, passes=False, came=0.):
+        """The best way out of b that leads into nothing else. Where there is none, the best one."""
+        ways = _ways_out(a, b, k, passes, came)
+        return next((way for way in ways if self.free(k, way)), ways[0])
+
+
+def _own_way(a, b, times, depth, limit, group, places, rest, guide, size, written, through, around, hinge, samples):
+    """What was found about a thing that goes by its own keys, and what to write: the height if it can go over what is in its way, or a better place at the end."""
+    start, stop, name = int(times[group[0]]), int(np.ceil(times[group[-1]]))+1, a.s.carrier
+    peak = group[int(depth[group].argmax())]
+    when = float(times[peak])
+    row = dict(object=name, solid=a.s.name, obstacle=b.s.name, by="keys", startFrame=start, endFrame=stop, peakFrame=int(when),
+               depthMetres=round(float(depth[peak]), 5), toleranceMetres=round(limit, 5), **({} if through is None else {"through": True}))
+    if through is None and (thin := _thin(a.s, b.s, limit, size)):
+        full = group[depth[group] >= thin]
+        # Not only an edge of it.
+        if len(full) and _aside(a, _block(b.s), int(_block(b.s).half.argmin()), full, samples).max() >= FAILS*size:
+            row["swallowed"] = True
+    if when != int(when):
+        row.update(betweenFrames=[int(when), int(when)+1], fraction=round(when-int(when), 4))
+    row["fix"] = _advice(a, b, times, group, places, rest, guide, size, start, stop, int(when), through, written, around)
+    if b.s.carrier:
+        row["otherObject"] = b.s.carrier
+    elif guide.turns:
+        if hinge:
+            row["fix"] += f" If {name} is meant to turn there, on {b.s.name} or in it, give {name} mechanism {{\"kind\":\"hinge\"}}."
+    elif through is None and (hollow := _hollow(a, b, peak, size)):
+        row["fix"] += hollow
+        if guide.level and not guide.mechanism:
+            row["fix"] += f" If {name} is a drawer of it, give {name} mechanism {{\"kind\":\"slider\"}}."
+    return row
+
+
+def _hollow(a, b, k, size):
+    """What it goes into with its whole cross-section may be hollow, and only written as a block. A board is not."""
+    low, high, least, most, _ = _boxed(a, b, np.array([k]))
+    if thickness(b.s) <= HOLLOW*size or ((low[0] >= least-.01*size) & (high[0] <= most+.01*size)).sum() < 2:
+        return ""
+    return f" If {b.s.name} is hollow, as a shelf, a bin, an oven or a cup is, write it as boards and not as one solid."
+
+
+def _thin(one, other, limit, size):
+    """Metres from which on two thin boards are too deep in each other, or None. They never reach FAILS, so there it counts how much of the thinner one is gone."""
+    a, b = thickness(one), thickness(other)
+    return max(GONE*min(a, b), limit+.002*size) if a+b <= 2*(FAILS+TOLERANCE)*size else None
+
+
+def _advice(a, b, times, group, places, rest, guide, size, start, stop, when, through, written, around):
+    name, k = a.s.carrier, group[0]
+    if b.s.carrier and (np.ptp(b.center, axis=0).max() > RATTLES[0]*size or np.ptp(b.turn, axis=0).max() > RATTLES[1]):
+        return f"Move {name} past {b.s.carrier} at another time, or give one of them another way near frame {when}."
+    first, last = (next((n for n in group if times[n] == f), None) for f in rest[:2])
+    if guide.turns and first is None:
+        return f"Turn {name} less far or the other way (the sign of degrees), or move {b.s.name} out of its way."
+    (there, extent), half = _at(b, k), np.broadcast_to(a.half, a.center.shape)
+    low, high = a.center[group][:, 1]-half[group][:, 1], a.center[group][:, 1]+half[group][:, 1]
+    before = max(0, k-1)
+    came = 1. if first is None and (a.center[before]-half[before])[1] >= there[1]+extent[1]-.01*size else -1. if first is None and (a.center[before]+half[before])[1] <= there[1]-extent[1]+.01*size else 0.
+    # Metres by which it has to rise to clear the top, or to sink to pass under the other thing.
+    over, under = float((there[1]+extent[1]-low).max()), float((high-there[1]+extent[1]).max())
+    some = group[np.linspace(0, len(group)-1, min(5, len(group))).astype(int)]
+    goes = lambda way: all(around.free(n, np.array([0., way, 0.])) for n in some)  # noqa: E731
+    sinks = under < over and goes(-under-.02*size) or over <= LIFT*size and under <= LIFT*size and not goes(over+.02*size) and goes(-under-.02*size)
+    if sinks:
+        lifts, height = True, f"{np.floor(100*(float((places[group][:, 1]).min())-under-.02*size)+1e-6)/100:.2f} or less, the second number of position, from frame {start} to {stop-1}"
+    else:
+        lifts, height = over <= LIFT*size, f"{np.ceil(100*(float((places[group][:, 1]+(there[1]+extent[1]-low)).max())+.02*size)-1e-6)/100:.2f} or more, the second number of position, from frame {start} to {stop-1}"
+    # Where a key of its own puts it into the other thing, another place in this key is what helps.
+    inside = [n for n in group if times[n] in written or n in (first, last)]
+    if inside and not (guide.level and first is None and sunk(a, b, inside[-1], guide.line, size)[0] >= SUNK):
+        ways = [(int(times[n]), way, _spot(places[n]+way*(1. if n in (first, last) else 1.+.02*size/norm(way)), way)) for n in inside[:4] for way in (around.out(a, b, n, n not in (first, last), came),)]
+        write = " and ".join(f"{spot} at frame {f}" for f, _, spot in ways)
+        if first is not None:
+            return f"They are in each other from the start. Check the places of {a.s.name} and {b.s.name}, which are written where {name} stands at first, or write position {write}."
+        f, way, spot = ways[0]
+        if len(ways) == 1:
+            return f"Its place at frame {f} is {norm(way):.2f} m too {'low for' if way[1] > 0 else 'high for' if way[1] else 'far into'} {b.s.name}. Write position {spot} there"+(
+                f", and be at that height from frame {start} on: add a key there as well." if way[1] and guide.level and 0 < start < f else ".")
+        return f"Keys of its own put it there. Write position {write}."
+    if guide.slides and guide.level:
+        # A drawer stops, a box that is carried goes higher. Nobody but the author knows which one it is.
+        return f"Let {name} stop before frame {start}, move {b.s.name} out of its way, or take {name} "+(f"{'under' if sinks else 'over'} it at a height of {height}: add a key at each." if lifts else "around it with a key more.")
+    if through is not None and abs(through[1]) > .7:
+        return f"It goes through {b.s.name} from one side to the other. Take {name} past the edge of {b.s.name} first and change its height there: add a key beside it before frame {start}."
+    if lifts:
+        return f"Have {name} at a height of {height}: add a key at {start} and one at {stop-1}."
+    return f"Take {name} around {b.s.name}: add a key beside it near frame {when}."
+
+
+def _spot(p, way):
+    """A place with two digits, rounded on along the way that leads out."""
+    digits = [np.ceil(v*100-1e-6)/100 if w > 0 else np.floor(v*100+1e-6)/100 if w < 0 else round(float(v), 2) for v, w in zip(p, way)]
+    return "["+", ".join(f"{v+0.:.2f}" for v in digits)+"]"
+
+
+def grave(row, args):
+    """Is this deep enough to fail a take, does it come out on the other side, or is a thin thing gone in a thin one? toleranceMetres holds what both materials give way."""
+    return row.get("through", False) or row.get("swallowed", False) or row["depthMetres"]-row["toleranceMetres"] > (FAILS-TOLERANCE)*args.get("characterScale", 1.)
+
+
+def said(rows, args):
+    """The sentences for those that fail the take, worst first."""
+    from motion_findings import FAILS as fails
+    return [f"'{r['solid']}' on '{r['object']}' is {r['depthMetres']:.2f} m inside '{r['obstacle']}' at frame {r['peakFrame']} (frames {r['startFrame']} to {r['endFrame']-1}), "
+            f"{'on the way of its own keys' if r.get('by') == 'keys' else 'while the '+r['joint'].replace('-', ' ')+' carries it'}{', and comes out on the other side' if r.get('through') else ', where hardly anything of it is left to see' if r.get('swallowed') else ''}. {r['fix']} {fails}"
+            for r in rows if grave(r, args)][:4]
+
+
+def _finding(a, b, hold, times, depth, limit, through=False):
     start, stop = int(times[0]), int(np.ceil(times[-1]))+1
     peak = int(depth.argmax())
     when = float(times[peak])
@@ -168,7 +593,7 @@ def _finding(a, b, hold, times, depth, limit):
     if start == hold["startFrame"] and times[0] == start:
         fix = f"Check the pickup pose and the starting positions of {a.s.name} and {b.s.name} at frame {start}."
     row = dict(object=name, solid=a.s.name, obstacle=b.s.name, joint=hold["joint"], startFrame=start, endFrame=stop, peakFrame=int(when),
-               depthMetres=round(float(depth[peak]), 5), toleranceMetres=round(limit, 5), fix=fix)
+               depthMetres=round(float(depth[peak]), 5), toleranceMetres=round(limit, 5), fix=fix, **({"through": True} if through else {}))
     if b.s.carrier:
         row["otherObject"] = b.s.carrier
     if when != int(when):
@@ -177,7 +602,8 @@ def _finding(a, b, hold, times, depth, limit):
 
 
 def collisions(args, moving, count, *, window=None):
-    """Compare each held solid with separate obstacles. A window selects frames of the full tracks, keeping absolute frame numbers."""
+    """Compare each held solid with separate obstacles, and by rule 64 each one that moves by its keys. A window selects frames of the full tracks, keeping absolute
+    frame numbers."""
     start, end = (0, count) if window is None else (max(0, window[0]), min(count, window[1]))
     if start >= end:
         return []
@@ -185,7 +611,9 @@ def collisions(args, moving, count, *, window=None):
     shapes = [Solid(row) for row in args.get("obstacles", ()) if not row.get("ghost")]
     names = {s.carrier for s in shapes if s.carrier in moving}
     objects = {o["name"]: o for o in args.get("objects", ()) if o["name"] in names}
-    if not any(o.get("held") for o in objects.values()) or len({s.carrier for s in shapes}) <= 1:
+    # The way of a thing is judged as a whole, also where a window shows only a part of it.
+    free = {name: steps for name, obj in objects.items() if (steps := freely(obj, *moving[name])).any()} if motion_rules.rule() >= 64 else {}
+    if not free and not any(o.get("held") for o in objects.values()) or len({s.carrier for s in shapes}) <= 1:
         return []
     # Slice before interpolating. The transition into the first frame and out of the last belongs to neither endpoint.
     scene = {name: (moving[name][0][start:end], moving[name][1][start:end], home_of(obj)) for name, obj in objects.items()}
@@ -205,12 +633,16 @@ def collisions(args, moving, count, *, window=None):
             active[(hold["startFrame"] <= times) & (times <= hold["endFrame"]-1)] = i
         spans[name] = active
         snaps[name] = (fraction > 0) & np.isin(frames+1, [h["startFrame"] for h in obj.get("held", ()) if h.get("snap")])
+    homes = {name: home_of(obj) for name, obj in objects.items()}
+
     def rank(row):
         return -row["depthMetres"], row["peakFrame"]
 
     out = []
     for piece in solids:
         owner = piece.carrier
+        if owner in free:
+            out += _keyed(piece, objects, moving, free, solids, placed, spans, snaps, (frames, fraction, times, samples), homes, size)
         if owner is None or not objects[owner].get("held"):
             continue
         a = placed(piece)
@@ -230,26 +662,132 @@ def collisions(args, moving, count, *, window=None):
             ii = np.flatnonzero(possible)
             if not len(ii):
                 continue
-            depth = np.zeros(len(times))
+            depth, passed = np.zeros(len(times)), []
             for first in range(0, len(ii), 1024):
                 part = ii[first:first+1024]
                 depth[part] = penetration(a, b, part)
-            hits = np.flatnonzero(depth > limit+1e-7)
+            if motion_rules.rule() >= 64:
+                # What it goes through while a hand holds it. It changes hands without going anywhere.
+                for hold in np.unique(spans[owner][active]):
+                    passed += crossings(a, b, active & (spans[owner] == hold), depth, limit, homes, size)
+                for n, metres, _ in passed:
+                    depth[n] = max(depth[n], metres, limit+1e-6)
+            hits, passed = np.flatnonzero(depth > limit+1e-7), {n for n, _, _ in passed}
             if not len(hits):
                 continue
             breaks = (np.diff(hits) > 1) | (np.diff(spans[owner][hits]) != 0)
             for group in np.split(hits, np.flatnonzero(breaks)+1):
                 hold = objects[owner]["held"][spans[owner][group[0]]]
-                out.append(_finding(a, b, hold, times[group], depth[group], limit))
+                out.append(_finding(a, b, hold, times[group], depth[group], limit, not passed.isdisjoint(group.tolist())))
+                if motion_rules.rule() >= 64 and other is None and "through" not in out[-1] and grave(out[-1], args):
+                    out[-1]["fix"] += _hollow(a, b, group[int(depth[group].argmax())], size)
                 if len(out) >= 2*LIMIT:
                     out = sorted(out, key=rank)[:LIMIT]
     return sorted(out, key=rank)[:LIMIT]
 
 
+def _seen(name, other, moving):
+    """Turns and places of one thing as they are in the space of another one, or in the scene."""
+    turn, at = moving[name]
+    if other is None:
+        return turn, at
+    r, p = moving[other]
+    return r.transpose(0, 2, 1) @ turn, np.einsum("nji,nj->ni", r, at-p)
+
+
+def _still(frames, objects, moving):
+    """The transforms of all things at some whole frames, as Body wants them."""
+    return {name: (moving[name][0][list(frames)], moving[name][1][list(frames)]-moving[name][0][list(frames)] @ home_of(obj)) for name, obj in objects.items()}
+
+
+def _rides(owner, obstacle, first, last, objects, moving, free, solids, size):
+    """Does this thing lie in a drawer of this very cabinet over these frames, and go along with it?"""
+    for name, own in free.items():
+        if name in (owner, obstacle.carrier):
+            continue
+        turn, at = _seen(owner, name, moving)
+        if np.ptp(at[first:last+1], axis=0).max() > FAILS*size or np.ptp(turn[first:last+1], axis=0).max() > RATTLES[1]:
+            continue
+        parts = [s for s in solids if s.carrier == name]
+        guide = Guide(objects[name], *_seen(name, obstacle.carrier, moving), home_of(objects[name]), own, size, np.concatenate([s.corners for s in parts]))
+        still, there = _still(guide.ends, objects, moving), _still((first, last), objects, moving)
+        spans = [[(body.center[0]-body.half[0], body.center[0]+body.half[0]) for body in (Body(s, there) for s in solids if s.carrier == who)] for who in (owner, name)]
+        (low, high), (least, most) = ((np.min([a for a, _ in span], axis=0), np.max([b for _, b in span], axis=0)) for span in spans)
+        middle = (low+high)/2
+        if high[1] > most[1]+RIDES*guide.real or np.any(middle[[0, 2]] < least[[0, 2]]) or np.any(middle[[0, 2]] > most[[0, 2]]):
+            continue
+        others = [Body(s, still) for s in solids if s.carrier != name and s is not obstacle]
+        if any(np.isinf(guide.room(Body(part, still), Body(obstacle, still), 0., others)) for part in parts):
+            return True
+    return False
+
+
+def _keyed(piece, objects, moving, free, solids, placed, spans, snaps, grid, homes, size):
+    """One solid of a thing that goes by its own keys against everything that is not a part of it."""
+    (frames, fraction, times, samples), owner, out = grid, piece.carrier, []
+    a, home = placed(piece), homes[piece.carrier]
+    places = a.shift+a.turn @ home
+    for obstacle in solids:
+        other = obstacle.carrier
+        if owner == other:
+            continue
+        # Only its own steps count, and only where the two move against each other. What goes along with the other thing, as a cup in a drawer, does not.
+        steps, (seen_turn, seen_at) = free[owner], _seen(owner, other, moving)
+        if other is not None:
+            steps = steps & _moves(seen_turn, seen_at)
+            if other in free and other < owner:
+                steps = steps & ~free[other]                              # The other one has counted it.
+        if not steps.any() or _rattles(seen_turn, seen_at, steps, size):
+            continue
+        # A sample belongs to a step, or to the step before it or after it if it is a whole frame.
+        padded = np.r_[False, steps, False]
+        active = np.where(fraction > 0, padded[np.minimum(frames+1, len(padded)-1)], padded[frames] | padded[np.minimum(frames+1, len(padded)-1)])
+        if other is not None:
+            active &= (spans[other] < 0) & ~snaps[other]                  # What is held counts by itself.
+        b = placed(obstacle)
+        limit = TOLERANCE*size+a.s.soft+b.s.soft
+        depth, ii = np.zeros(len(times)), np.flatnonzero(active & np.all(np.abs(a.center-b.center) < a.half+b.half-limit, axis=1))
+        for k in range(0, len(ii), 1024):
+            depth[ii[k:k+1024]] = deep(a, b, ii[k:k+1024], samples)
+        passed = crossings(a, b, active, depth, limit, homes, size)
+        if depth.max() <= limit+1e-7 and not passed:
+            continue
+        guide = Guide(objects[owner], seen_turn, seen_at, home, steps, size, np.concatenate([s.corners for s in solids if s.carrier == owner]))
+        rest = guide.ends
+        still = _still(rest, objects, moving)
+        one, two, others = Body(piece, still), Body(obstacle, still), [Body(s, still) for s in solids if s.carrier != owner]
+        room = guide.room(one, two, limit, [c for c in others if c.s is not obstacle])
+        if np.isinf(room):
+            continue
+        if guide.framed(one, two):
+            passed = []                                                   # The edge of a leaf goes through a narrow post at its hinge.
+        elif (thin := _thin(piece, obstacle, limit, size)) and not guide.mechanism:
+            room = min(room, thin-limit-1e-6)
+        for n, metres, _ in passed:
+            depth[n] = max(depth[n], metres)
+        ways = {n: way for n, _, way in passed}
+        hits = np.union1d(np.flatnonzero(depth > limit+room+1e-7), np.array(sorted(ways), int))
+        if len(hits):
+            # Between round shapes the depth is a lower bound that flickers. One crossing is told once.
+            apart = np.flatnonzero(np.diff(times[hits]) > GAP)+1
+            # A drawer that runs into a chair may go back into its cabinet, and what lies in it goes along.
+            rides = {name for name in objects if name != owner and np.ptp(_seen(name, owner, moving)[1][np.unique(np.r_[np.flatnonzero(free[owner]), np.flatnonzero(free[owner])+1])], axis=0).max() < FAILS*size}
+            natural = [c.s for c in others if c.s.carrier in rides or c.s.carrier == other and np.isinf(guide.room(one, c, limit, [d for d in others if d is not c]))]
+            around = Around(owner, solids, placed, size, natural)
+            # Would a mechanism say what this door does here? At first it may be in anything that it turns on, and at the end in a wall.
+            hinge = guide.turns and not guide.mechanism and (
+                "ends" if guide.framed(one, two) and depth.max() <= penetration(one, two, np.array([1]))[0]+CREEPS*size and guide._shuts_in(one, two, [c for c in others if c.s is not obstacle]) else "starts")
+            written = {key["frame"] for key in objects[owner]["keys"] if "position" in key}
+            for group in np.split(hits, apart):
+                if not _rides(owner, obstacle, int(times[group[0]]), int(np.ceil(times[group[-1]])), objects, moving, free, solids, size):
+                    out.append(_own_way(a, b, times, depth, limit, group, places, rest, guide, size, written, next((ways[n] for n in group.tolist() if n in ways), None), around, hinge and (hinge == "ends" or times[group[0]] == rest[0]), samples))
+    return out
+
+
 def measure(args, tracks, sk):
     """Use scene metres, the delivered hand and the very same object tracks as the body clearance check."""
     import motion_keys_solve as solver
-    loaded = {obj["name"] for obj in args.get("objects", ()) if obj.get("held")}
+    loaded = {obj["name"] for obj in args.get("objects", ()) if obj.get("held") or motion_rules.rule() >= 64 and obj.get("keys") and "track" not in obj}
     if not loaded or not any(row.get("object") in loaded and not row.get("ghost") for row in args.get("obstacles", ())):
         return []
     count = len(tracks["root_positions"])
