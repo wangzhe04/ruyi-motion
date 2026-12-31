@@ -12,7 +12,7 @@
     "端箱子转身放下",
     "把箱子搬到另一张桌上"
   ],
-  "note": "箱子的路线写在 objects.keys，两只手每个姿势都用 space 跟着箱子，掌心在箱侧外 3 厘米。走路和转身交给 move，弯腰交给第一个姿势的 way:auto，脚、脊柱都不用写。The box follows its own keys. Both hands repeat their place in box space in every pose until they let go. move places the steps, way auto at the first pose bends the body. Leave feet and spine out.",
+  "note": "箱子的路线写在 objects.keys，两只手每个姿势都用 space 跟着箱子，掌心在箱侧外 3 厘米。走路和转身交给 move，弯腰交给第一个姿势的 way:auto，脚、脊柱都不用写。The box follows its own keys. A turn needs a key of the box every 90 degrees or less, in front of the body: else it goes straight, through the body. Both hands repeat their place in box space in every pose until they let go. move places the steps, way auto at the first pose bends the body. Leave feet and spine out.",
   "request": {
     "frames": 250,
     "layers": {"breath": {}, "alive": 0.5},
