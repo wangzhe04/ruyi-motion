@@ -1,0 +1,73 @@
+{
+  "id": "cup-pick-drink-return",
+  "title": "端起杯子喝水再放回桌上",
+  "aliases": [
+    "take the cup, drink and put it back",
+    "drink from a cup while standing",
+    "站着端杯子喝水"
+  ],
+  "note": "站在 0.95 米高的台面前喝，不是坐着。leanDegrees 0 让杯子在手里不歪，thumb 就是杯口的方向：[0,1,0] 端平，往脸倾就是喝。到嘴边的手写在 space:chest 里，跟着胸口走。来回路上各有一个端平的姿势，水才不洒。换台面高度时，杯子、台面、桌边那五个右手位置和最后看的点一起移。台面 0.8 米以下手腕掰不直，杯子会斜着放下，要坐下或弯腰。The person stands at a top 0.95 m high. The cup stays straight in the fist (leanDegrees 0), so thumb is where its rim points. At the lips the hand is written in chest space. The poses halfway keep it level. For another height move the cup, the top, the five hand places near it and the last look point together. On a top of 0.8 m or less the wrist cannot keep the cup upright, so it ends tilted: sit or bend down there.",
+  "request": {
+    "frames": 242,
+    "layers": {"breath": {}, "alive": 1.0},
+    "objects": [
+      {"name": "cup", "origin": [-0.18, 1.005, 0.42], "points": [0, 0.045, 0], "held": [{"joint": "right-hand", "startFrame": 34, "endFrame": 180, "leanDegrees": 0}]}
+    ],
+    "obstacles": [
+      {"name": "body", "object": "cup", "shape": "cylinder", "from": [-0.18, 0.952, 0.42], "to": [-0.18, 1.05, 0.42], "radius": 0.036, "kind": "handle"},
+      {"name": "table", "boxMin": [-0.6, 0.91, 0.27], "boxMax": [0.6, 0.95, 0.87]}
+    ],
+    "poses": [
+      {
+        "frame": 0, "name": "Stand at the table", "way": "auto",
+        "head": {"lookAt": [0, 1.45, 2.5]},
+        "leftHand": {"space": "pelvis", "position": [0.25, -0.2, 0.08], "fingers": "relaxed"}
+      },
+      {"frame": 14, "name": "See the cup", "head": {"lookAt": "cup"}},
+      {"frame": 20, "name": "Hand over the edge", "rightHand": {"position": [-0.24, 1.09, 0.25], "fingers": "open"}},
+      {"frame": 34, "name": "Close on the cup", "rightHand": {"position": [-0.18, 1.005, 0.42], "thumb": [0, 1, 0], "palm": [1, 0, 0], "fingers": "grip"}},
+      {"frame": 52, "name": "Carry it level", "rightHand": {"position": [-0.13, 1.3, 0.33], "thumb": [0, 1, 0], "palm": [1, 0, 0.1], "fingers": "grip"}},
+      {
+        "frame": 74, "name": "Cup at the lips",
+        "spine": {"leanDegrees": 0},
+        "head": {"pitchDegrees": 0},
+        "rightHand": {"space": "chest", "position": [0, 0.345, 0.18], "thumb": [0, 0.94, -0.34], "palm": [1, 0, -0.6], "fingers": "grip"}
+      },
+      {
+        "frame": 94, "name": "Tip the head back and drink",
+        "spine": {"leanDegrees": -5},
+        "head": {"pitchDegrees": -16},
+        "rightHand": {"space": "chest", "position": [0, 0.385, 0.175], "thumb": [0, 0.71, -0.71], "palm": [1, 0, -0.6], "fingers": "grip"}
+      },
+      {
+        "frame": 116, "name": "Swallow",
+        "spine": {"leanDegrees": -8},
+        "head": {"pitchDegrees": -24},
+        "rightHand": {"space": "chest", "position": [0, 0.4, 0.17], "thumb": [0, 0.47, -0.88], "palm": [1, 0, -0.6], "fingers": "grip"}
+      },
+      {
+        "frame": 136, "name": "Off the lips",
+        "spine": {"leanDegrees": 0},
+        "head": {"pitchDegrees": 4},
+        "rightHand": {"space": "chest", "position": [0, 0.335, 0.2], "thumb": [0, 0.94, -0.34], "palm": [1, 0, -0.6], "fingers": "grip"}
+      },
+      {
+        "frame": 156, "name": "Carry it back level",
+        "head": {"lookAt": [-0.18, 0.95, 0.42]},
+        "rightHand": {"position": [-0.13, 1.27, 0.33], "thumb": [0, 1, 0], "palm": [1, 0, 0.1], "fingers": "grip"}
+      },
+      {
+        "frame": 178, "name": "Back on its place",
+        "rightHand": {"position": [-0.18, 1.005, 0.42], "thumb": [0, 1, 0], "palm": [1, 0, 0], "fingers": "grip"}
+      },
+      {"frame": 184, "name": "Let it stand", "rightHand": {"position": [-0.18, 1.005, 0.42], "thumb": [0, 1, 0], "palm": [1, 0, 0], "fingers": "grip"}},
+      {"frame": 198, "name": "Clear of the cup", "rightHand": {"position": [-0.26, 1.11, 0.25], "fingers": "open"}},
+      {
+        "frame": 222, "name": "Hand leaves",
+        "head": {"lookAt": [0, 1.45, 2.5]},
+        "leftHand": {"space": "pelvis", "position": [0.25, -0.2, 0.08], "fingers": "relaxed"},
+        "rightHand": {"relax": true}
+      }
+    ]
+  }
+}

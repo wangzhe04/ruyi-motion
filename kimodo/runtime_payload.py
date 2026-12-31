@@ -63,6 +63,7 @@ RUNTIME = (
     "guide/examples/sword-combo-three-hits.json", "guide/examples/backflip-off-box.json",
     "guide/examples/ball-behind-back-spear-throw.json",
     "guide/examples/pick-up-cup.json", "guide/examples/floor-to-table.json", "guide/examples/pot-to-stove.json", "guide/examples/box-to-other-table.json",
+    "guide/examples/lift-heavy-box-to-shelf.json", "guide/examples/cup-pick-drink-return.json",
     *("guide/actions/" + group + ".json" for group in ("home", "carry", "terrain", "combat", "social")),
     *("guide/" + topic + ".json" for topic in (
         "common-sense", "objects", "body-facts", "durations", "game-style", "home-sense", "load-sense",

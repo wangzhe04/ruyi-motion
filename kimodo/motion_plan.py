@@ -748,7 +748,7 @@ def guide(args):
             return dict(result, examples=examples())
         return dict(result, example=example(args["example"]))
     if "actions" in args:
-        from motion_recipes import find, index
+        from motion_recipes import find, index, nearest
         found = [find(text) for text in args["actions"][:2]]
         rows = [row for matches in found for row in matches]
         tips = []
@@ -758,6 +758,9 @@ def guide(args):
         result["recipes"] = list({r["id"]: r for r in rows if "poses" in r}.values())
         if result["recipes"]:
             tips.append("Pass the `example` field to motion_guide or adapt the poses.")
+            if near := {r["id"]: nearest(r["id"]) for r in result["recipes"] if nearest(r["id"])}:
+                result["nearestExample"] = near
+                tips.append("nearestExample is another action, for how its request is built.")
         if rows:
             tips.append("Check poses and timing with motion_plan.")
         result["use"] = " ".join(tips)

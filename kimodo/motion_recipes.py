@@ -61,6 +61,33 @@ def examples():
     return sorted(p.stem for p in (FOLDER.parent / "examples").glob("*.json"))
 
 
+# What an action without an example of its own can be built like: the example that shows the same contact or the same body.
+_NEAREST = {name: example for example, names in {
+    "floor-to-table": "pick-up-small-item-floor carry-bucket-one-hand fridge-take-bottle open-chest-and-loot",
+    "box-to-other-table": "lift-light-box push-heavy-crate push-cart-and-stop pull-heavy-object-backward",
+    "lift-heavy-box-to-shelf": "put-box-down-floor carry-plank-on-shoulder",
+    "cup-pick-drink-return": "eat-with-spoon pour-from-kettle",
+    "read-bad-news": "type-then-answer-phone",
+    "ground-slide": "tie-shoelaces",
+    "enter-driver-seat-car": "pull-door-through-and-close",
+    "climb-through-window": "wall-vault-one-hand mantle-chest-high-ledge",
+    "get-on-bicycle": "get-on-motorbike",
+    "turn-with-cape": "turn-around-while-walking",
+    "combat-roll-forward": "trip-fall-forward-and-get-up",
+    "slip-hook-stagger": "punch-straight dodge-sidestep-left",
+    "sword-combo-three-hits": "sword-thrust-one-hand hammer-nail",
+    "draw-sword-from-back": "draw-sword chop-wood-axe",
+    "present-three-things": "call-wave-point-far listen-react-talk",
+    "handshake-pass-cup": "hug-person",
+    "pull-up-from-bench": "comfort-hand-on-shoulder",
+}.items() for name in names.split()}
+
+
+def nearest(name):
+    """The example to look at for an action that has none of its own, or None where none comes near."""
+    return _NEAREST.get(name)
+
+
 def example(name):
     """One complete request that was rendered and looked at. Without `tool` in it, it is for motion_keyframe."""
     path = FOLDER.parent / "examples" / (name+".json")
@@ -72,6 +99,8 @@ def example(name):
                 hint = f' For {name}, call motion_guide {{"example":"{recipe["example"]}"}}.'
             else:
                 hint = f' Adapt the poses from motion_guide {{"actions":["{name}"]}}.'
+                if near := nearest(name):
+                    hint += f' The nearest example is {near}.'
         raise ValueError(f"No example called {name!r}.{hint} Known: {known}")
     return json.loads(path.read_text("utf8"))
 

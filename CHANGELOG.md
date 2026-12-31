@@ -18,7 +18,7 @@
 - 两腿长时间穿在一起，而左脚大部分时间在右脚的右边时，报告会说明两种可能：人转了身而脚没跟着迈，就在前一个姿势写 `move=turn`；否则核对 `leftFoot` 和 `rightFoot` 是否写反。它还写出那一帧人的左边是哪个方向，不再劝你把脚分开。
 - `lockFeet` 遇到另一只脚站稳时，把拖步改成抬脚迈步。承重的脚不动，记在 `carries` 里。
 - `motion_find` 按一句话找现成的动作配方和范例。另装真人动作包后也能找真人动作，安装包里不含这个动作包。
-- 新增七个范例：双手把箱子搬到身后的桌上、捡起杯子放到桌上、握着杯把拾杯、单腿站立抓脚踝拉伸、手指环握脚踝、单膝跪地擦地、下高车后走向车尾。
+- 新增九个范例：双手把箱子搬到身后的桌上、把地上的箱子放到齐胸高的架子上、端起杯子喝一口再放回、捡起杯子放到桌上、握着杯把拾杯、单腿站立抓脚踝拉伸、手指环握脚踝、单膝跪地擦地、下高车后走向车尾。
 - 可选的 NVIDIA 加速和多任务并行默认关闭。
 - 每秒动画的求解用时和 2.4.0 的对比见发布说明。
 
@@ -42,6 +42,6 @@
 - When the legs go through each other for a second or more with the left foot mostly on the right side of the right one, the report names both causes: hips that turned while the feet stayed, which need `move=turn` on the pose before, or `leftFoot` and `rightFoot` exchanged. It gives the person's own left at that frame and no longer says to set the feet farther apart.
 - `lockFeet` turns a drag into a step when the other foot stands. A foot that carries the body stays and is listed in `carries`.
 - `motion_find` finds recipes and examples by a sentence. With the separate pack of recordings it finds those too. The package does not hold that pack.
-- Seven new examples: a box carried with both hands to the table behind, a cup from the floor to the table, a mug picked up by its handle, a standing ankle stretch, fingers wrapped around the ankle, wiping the floor on one knee, and leaving a high car towards its rear.
+- Nine new examples: a box carried with both hands to the table behind, a box from the floor onto a chest-high shelf, a cup lifted to the lips and put back, a cup from the floor to the table, a mug picked up by its handle, a standing ankle stretch, fingers wrapped around the ankle, wiping the floor on one knee, and leaving a high car towards its rear.
 - The optional NVIDIA helper and jobs side by side are off by default.
 - The release notes compare the time per second of animation with 2.4.0.

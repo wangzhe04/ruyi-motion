@@ -577,7 +577,7 @@ open an umbrella while walking out of a door""".splitlines()
                     "pick up a coin from a box", "pull the door open, step out and close it", "推开玻璃门", "爬下卡车的梯子",
                     "close a drawer", "get into a supercar", "get in and out of the car"]
         examples = motion_recipes.examples()
-        self.assertEqual((len(motion_recipes.recipes()), len(examples)), (94, 35))
+        self.assertEqual((len(motion_recipes.recipes()), len(examples)), (94, 37))
         self.assertIn("ankle-wrap", examples)
         rows = motion_recipes.recipes() + [motion_recipes.example(n) for n in examples]
         poses = [pose(i, str(i), GROUND) for i in (0, 42, 90, 119)]
@@ -653,6 +653,23 @@ open an umbrella while walking out of a door""".splitlines()
         self.assertEqual(answer["notAnsweredCount"], len(escaped))
         self.assertEqual(answer["recipes"][0]["id"], "handshake")
         self.assertEqual(answer["exampleRefs"], ["ride-together"])
+
+    def test_an_action_without_an_example_names_the_nearest_one(self):
+        rows = {row["id"]: row for row in motion_recipes.recipes()}
+        for name, near in motion_recipes._NEAREST.items():
+            with self.subTest(name):
+                self.assertNotIn("example", rows[name])
+                self.assertIn(near, motion_recipes.examples())
+                answer = motion_plan.guide(dict(actions=[name]))
+                self.assertEqual(answer["nearestExample"], {name: near})
+                self.assertIn("nearestExample", answer["use"])
+                self.assertLessEqual(len(json.dumps(answer, ensure_ascii=False)), 24000)
+                with self.assertRaisesRegex(ValueError, f"The nearest example is {near}\\."):
+                    motion_recipes.example(name)
+        for name in ("lift-heavy-box-to-shelf", "cup-pick-drink-return", "walk-loop"):
+            answer = motion_plan.guide(dict(actions=[name]))
+            self.assertNotIn("nearestExample", answer)
+            self.assertEqual(answer["recipes"][0].get("example"), None if name == "walk-loop" else name)
 
     def test_explicit_choices_and_cycle_duration(self):
         for row in motion_recipes.recipes():

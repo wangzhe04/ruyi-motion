@@ -6,14 +6,16 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 import motion_interaction
 import motion_keys
+import motion_recipes
 import motion_rules
 import motion_steps
 import motion_ways as ways
 from motion_solids import Solid
-from test_motion_keys import KeyTests
+from test_motion_keys import SK, KeyTests
 from test_motion_steps import go, pose
 
 EXAMPLE = json.loads(Path(__file__).with_name("guide").joinpath("examples", "box-to-other-table.json").read_text("utf8"))["request"]
@@ -186,6 +188,35 @@ class Told(KeyTests):
         self.assertTrue(keys["passed"], keys["warnings"])
         self.assertEqual(keys["reach"], [])
         self.assertEqual([row["kind"] for row in keys["interaction"]["worst"] if row["severity"] != "note"], [])
+
+    def test_the_shelf_example_goes_over_the_edge_and_takes_a_step_back(self):
+        args = motion_recipes.example("lift-heavy-box-to-shelf")["request"]
+        keys, _, tracks = self.told(args)
+        self.assertEqual(keys["reach"], [])
+        # Turned to the left, and the last step leads away from the shelf.
+        hips = tracks["posed_joints"][:, 0]
+        self.assertGreater(hips[250, 0]-hips[-1, 0], .2)
+
+    def test_the_cup_example_is_level_on_the_way_and_tipped_at_the_lips(self):
+        args = motion_recipes.example("cup-pick-drink-return")["request"]
+        _, cup, tracks = self.told(args)
+        up = Rotation.from_quat(cup["quaternions"]).as_matrix()[:, 1, 1]
+        self.assertGreater(up[[*range(34, 72), *range(140, 183)]].min(), np.cos(np.radians(22)))
+        self.assertLess(up[100:118].max(), np.cos(np.radians(50)))
+        self.assertGreater(up[-1], .999)
+        np.testing.assert_allclose(cup["positions"][-1], args["objects"][0]["origin"], atol=.005)
+        # The rim stays near the face while the head tips back.
+        head = tracks["posed_joints"][:, SK.bone_order_names.index("Head")]
+        self.assertLess(np.linalg.norm(np.array(cup["positions"])[74:125]-head[74:125], axis=1).max(), .22)
+
+    def told(self, args):
+        """What a shipped example is told, its first thing over time and the body. It passes without a warning."""
+        result, _, tracks = self.author(**copy.deepcopy(args))
+        keys = result["keys"]
+        self.assertTrue(keys["passed"], keys["warnings"])
+        self.assertEqual(keys["warnings"], [])
+        self.assertGreaterEqual(keys["interaction"]["scoreV2"], 95)
+        return keys, json.loads((self.home/"jobs"/f"{self.count:032x}"/"objects.json").read_text("utf8"))["objects"][0], tracks
 
     def test_a_target_inside_the_thing_comes_with_the_one_to_write(self):
         args = crate()

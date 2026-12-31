@@ -1435,6 +1435,7 @@
     "take a sip of water",
     "drink from a mug and put it back"
    ],
+   "example": "cup-pick-drink-return",
    "types": [
     "interaction",
     "everyday"

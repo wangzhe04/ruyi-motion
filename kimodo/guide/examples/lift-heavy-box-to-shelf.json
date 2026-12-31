@@ -1,0 +1,95 @@
+{
+  "id": "lift-heavy-box-to-shelf",
+  "title": "从地上搬起重箱放上齐胸货架",
+  "aliases": [
+    "put a box from the floor on a shelf",
+    "pick up a box from the floor and put it on a shelf",
+    "把地上的箱子放到架子上"
+  ],
+  "note": "箱子从脚前的地上拿起，左转 90 度，走过去放到左边的架上。箱子的路线写在 objects.keys，两只手每个姿势都用 space 跟着箱子。蹲由 way:squat 写，其余的身体由 way:auto 找。箱子先升到架面以上再往里推，最后落下 4 厘米。松手时两手先往旁边让开，再从架上退出来，然后后退一步。架面 1.0 到 1.3 米时，只改箱子最后三个关键帧的 y 和 shelf。再高手就够不到或碰到架子，要另摆身体。走得更远时，走路之后的 pelvis、箱子、shelf 和看的点一起移。The box is taken from the floor ahead, carried round to the left (+X) and put on the shelf there. It follows its own keys, both hands repeat their place in box space until they let go. It rises above the board first, then goes in, then down 4 cm. For a board from 1.0 to 1.3 m high change only the y of the last three keys and the shelf. Higher needs another body. To walk farther, move the pelvis, box, shelf and look points after the walk together.",
+  "request": {
+    "frames": 300,
+    "layers": {"breath": {}, "alive": 1.0},
+    "objects": [
+      {
+        "name": "box",
+        "origin": [0, 0.15, 0.5],
+        "keys": [
+          {"frame": 44, "position": [0, 0.15, 0.5], "degrees": 0},
+          {"frame": 88, "position": [0, 1.05, 0.38], "degrees": 0},
+          {"frame": 104, "position": [0.27, 1.05, 0.27], "degrees": 45},
+          {"frame": 120, "position": [0.38, 1.05, 0], "degrees": 90},
+          {"frame": 160, "position": [1.2, 1.05, 0], "degrees": 90},
+          {"frame": 196, "position": [1.46, 1.49, 0], "degrees": 90},
+          {"frame": 214, "position": [1.68, 1.49, 0], "degrees": 90},
+          {"frame": 226, "position": [1.68, 1.45, 0], "degrees": 90}
+        ]
+      }
+    ],
+    "obstacles": [
+      {"name": "carton", "object": "box", "boxMin": [-0.2, 0, 0.36], "boxMax": [0.2, 0.3, 0.64]},
+      {"name": "shelf", "boxMin": [1.52, 1.26, -0.6], "boxMax": [1.92, 1.3, 0.6]}
+    ],
+    "poses": [
+      {"frame": 0, "name": "Stand in front of the box", "way": "auto", "head": {"lookAt": [0, 0.9, 1.6]}},
+      {"frame": 14, "name": "See the box", "head": {"lookAt": "box"}},
+      {
+        "frame": 38, "name": "Hands on its sides", "way": "squat",
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 44, "name": "Take the weight",
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 88, "name": "Stand up with it", "move": "turn",
+        "pelvis": {"position": [0, 1.0, 0], "yawDegrees": 0},
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 120, "name": "Turned to the left", "move": "walk",
+        "pelvis": {"position": [0, 1.0, 0], "yawDegrees": 90},
+        "head": {"lookAt": [1.72, 1.4, 0]},
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 170, "name": "In front of the shelf",
+        "pelvis": {"position": [0.9, 1.0, 0], "yawDegrees": 90},
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 226, "name": "Set it down",
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 234, "name": "It stands",
+        "leftHand": {"space": "box", "position": [0.23, 0, 0], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.23, 0, 0], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 244, "name": "Hands off",
+        "leftHand": {"space": "box", "position": [0.31, 0.03, -0.06], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.31, 0.03, -0.06], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 256, "name": "Hands out of the shelf", "move": "walk",
+        "pelvis": {"position": [0.9, 1.0, 0], "yawDegrees": 90},
+        "leftHand": {"space": "box", "position": [0.27, 0.04, -0.38], "palm": [-1, 0, 0], "fingers": "open"},
+        "rightHand": {"space": "box", "position": [-0.27, 0.04, -0.38], "palm": [1, 0, 0], "fingers": "open"}
+      },
+      {
+        "frame": 278, "name": "One step back",
+        "pelvis": {"position": [0.6, 1.0, 0], "yawDegrees": 90},
+        "head": {"lookAt": [1.72, 1.5, 0]},
+        "leftHand": {"relax": true},
+        "rightHand": {"relax": true}
+      }
+    ]
+  }
+}
