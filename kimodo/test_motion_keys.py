@@ -1255,7 +1255,7 @@ class GeometryTests(KeyTests):
         row, clamp = keys["targets"][0], keys["reach"][0]
         self.assertFalse(keys["passed"] or row["passed"])
         self.assertRegex(keys["warnings"][0], r"^rightHand is 0\.\d\d m out of reach at frame \d+ .*"
-                                              r"Move the pelvis by \[.*\]( with a step for the feet)?, or the target\. Or leave pelvis, spine and feet out and write way auto: then the engine finds the body\.$")
+                                              r"Move the pelvis by \[.*\]( with a step for the feet)? in the pose at 20, or the target\. Or leave pelvis, spine and feet out and write way auto: then the engine finds the body\.$")
         self.assertTrue(clamp["startFrame"] < 20 < clamp["endFrame"])
         self.assertAlmostEqual(clamp["maxShortfallMetres"], row["errorMetres"], delta=.01)
         self.assertIn(clamp["peakFrame"], keys["reviewFrames"])
