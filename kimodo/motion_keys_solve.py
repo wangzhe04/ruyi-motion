@@ -4287,7 +4287,7 @@ def report(args, values, sk, trace):
     n = len(tracks["root_positions"])
     placed = {row["frame"] for row in args["poses"] if "auto" in row}
     written = [row.get("gesture", row) for row in args["poses"] if "auto" not in row or "gesture" in row]
-    warnings, look, clamped, vital = [], [row["frame"] for row in written], [], []
+    warnings, look, clamped, vital, lean = [], [row["frame"] for row in written], [], [], None
     for joint, short in trace["clamps"].items():
         short = short*size
         for a, b, peak in ranges(short, .005):
@@ -4316,8 +4316,11 @@ def report(args, values, sk, trace):
                     warnings.append((-1.-short[peak], f"{wrong} {better}"))
                     continue
                 leaning = ""
-                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and not args.get("base") and not args.get("partners"):
-                    leaning, write = motion_lean.advice(args, tracks, offsets_of(sk), trace["astray"][joint], side, a, b, peak)
+                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and not held and not args.get("base") and not args.get("partners"):
+                    if lean is None:
+                        lean = motion_lean.plan(args, tracks, offsets_of(sk), trace["astray"], {
+                            (s, row["frame"]) for s in SIDES for row in args["poses"] if holder(args, contacts, s+"-hand", row["frame"])})
+                    leaning, write = motion_lean.advice(lean, side, a, b)
                     if write:
                         clamped[-1]["write"] = [dict(poses=write)]
                 # This alone fails the take, so no note on a wrist comes before it, or it is cut off and nobody knows why.
