@@ -157,6 +157,24 @@ class Between(unittest.TestCase):
         np.testing.assert_array_equal(before["local_rot_mats"], after["local_rot_mats"])
         self.assertTrue(any(text.startswith("between:") for text in report["keys"]["warnings"]))
 
+    def test_a_small_fault_does_not_keep_the_drawing_away(self):
+        """An agent that gives up 3 cm short of passing handed in the stiffest take of all. The fault stays, and is told, but the rest may move."""
+        shelf = dict(name="shelf", kind="body", boxMin=[-.5, .8, .3], boxMax=[.1, .915, .8])
+        low = dict(frames=121, obstacles=[shelf], poses=[dict(frame=0), dict(frame=35, rightHand=dict(position=[-.25, 1.15, .35])), dict(frame=50, rightHand=dict(position=[-.25, .95, .5], palm="down")), dict(frame=70, rightHand=dict(position=[-.25, 1.2, .4])),
+                                                         dict(frame=120, rightHand=dict(relax=True))])
+        _, plain, before, _ = self.take(low)
+        old = between.faults(plain["keys"])
+        self.assertFalse(plain["keys"]["passed"])
+        self.assertLess(max(size for size, _ in old.values()), between.SMALL, old)
+        _, report, after, _ = self.take(dict(low, between=dict(SAID, samples=1)), drawing(self.home))
+        self.assertTrue(report["keys"]["between"]["kept"], report["keys"]["between"])
+        self.assertFalse(report["keys"]["passed"])
+        new = between.faults(report["keys"])
+        self.assertLessEqual(set(new), set(old))
+        for what, (size, _) in new.items():
+            self.assertLess(size, old[what][0]+.003, what)
+        self.assertGreater(np.abs(before["local_rot_mats"]-after["local_rot_mats"]).max(), .02)
+
     def test_a_drawing_of_something_else_is_not_used(self):
         _, _, before, _ = self.take(REACH)
         _, report, after, _ = self.take(dict(REACH, between=SAID), drawing(self.home, off=.6))
@@ -207,6 +225,8 @@ class Between(unittest.TestCase):
         free = dict(poses=REACH["poses"][:1])
         ball = dict(name="ball", held=[dict(joint="right-hand", startFrame=10, endFrame=40)], flights=[dict(startFrame=40, endFrame=60)])
         for more, first, last in ((dict(contacts=[dict(joint="right-hand", startFrame=20, endFrame=30)]), 20, 29), (dict(objects=[ball]), 37, 63),
+                                  # Without endFrame it flies on as it is thrown.
+                                  (dict(objects=[dict(ball, flights=[dict(startFrame=40, velocity=[0, 2, 5])])]), 37, 43),
                                   (dict(taskChecks=dict(touches=[dict(joint="right-hand", object="ball", startFrame=5, endFrame=9)])), 5, 8)):
             with self.subTest(more):
                 place = np.flatnonzero(between.hand_plan(dict(free, **more), keyed, SK, "right", n)[0])

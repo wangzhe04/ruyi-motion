@@ -554,8 +554,11 @@ def poses(keys, left, who=None, part="keys", edited=False, number=None):
     full(keys.get("reach"), 24, part+".reach", left)
     full(keys.get("clearance"), 24, part+".clearance", left)
     spoken(keys.get("warnings"), 0, part+".warnings", left)
-    found += advice(keys.get("warnings"), found, left, who, part+".warnings")
     drawn = keys.get("between")
+    said = keys.get("warnings")
+    if isinstance(drawn, dict) and isinstance(said, list):
+        said = [text for text in said if not str(text).startswith("between: ")]
+    found += advice(said, found, left, who, part+".warnings")
     if isinstance(drawn, dict) and drawn.get("kept") is False and isinstance(drawn.get("why"), str):
         # The refused drawings are no part of this take. That it is the one of the poses alone, somebody should know.
         found.append(row("between_not_used", "flow", "note", "The take of the poses alone was kept. "+cut(drawn["why"])[0], **who))

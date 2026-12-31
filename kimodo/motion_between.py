@@ -125,13 +125,13 @@ def hand_plan(args, keyed, sk, side, n):
                         until = at_mine[i+1][0] if i+1 < len(at_mine) and at_mine[i+1][1] == where else f
                         place[f:min(until+1, hold["endFrame"], n)] = True
         for flight in thing.get("flights", ()):
-            hands = {h["joint"] for h in thing.get("held", ()) if h["endFrame"] == flight["startFrame"] or h["startFrame"] == flight["endFrame"]}
+            hands = {h["joint"] for h in thing.get("held", ()) if h["endFrame"] == flight["startFrame"] or h["startFrame"] == flight.get("endFrame")}
             if hands and joint not in hands:
                 continue
             # A thrown or caught thing meets the hand in one frame, on the path that was worked out for it.
-            for f in (flight["startFrame"], flight["endFrame"]):
-                span = slice(max(0, f-3), min(n, f+4))
-                place[span] = True
+            for f in (flight["startFrame"], flight.get("endFrame")):
+                if f is not None:
+                    place[max(0, f-3):min(n, f+4)] = True
     return place, carry, space
 
 
@@ -296,6 +296,7 @@ def resting(r, p, drawn, sk, share):
 # One call: solved poses in, the same take with drawn movement out.
 PART, SHAKE = .5, 5                                                # How much of a drawing is used, and the frames over which its quick shake is taken out.
 MISS = .01                                                         # Metres that a hand may stay away from where the poses have it.
+SMALL = .05                                                        # Metres. Poses whose faults are all smaller get their drawing, too. They still do not pass.
 LEAST = .1                                                         # Of a drawing. With less there is no point in saying that it was used.
 NEEDS = 20                                                         # Gigabytes. Measured: the text encoder asks for 19.6 at once.
 TRIES, WORSE = 3, 8                                                # WORSE: points of the score that the drawing may cost. It passes every check either way.
@@ -357,11 +358,29 @@ def _missed(keys, solved):
     return [row for key, row in new.items() if row.get("passed") is not True and old.get(key, {}).get("passed") is True]
 
 
-def _offences(keys, details, before, solved, n):
-    """Windows of frames in which the drawing did harm that the solved take did not have."""
-    rows = [(row["startFrame"], row["endFrame"]) for name in ("clearance", "contacts", "loadClearance") for row in keys.get(name) or ()
-            if "startFrame" in row and "endFrame" in row and row.get("passed") is not True]
-    rows += [(row["frame"]-2, row["frame"]+3) for row in keys["targets"] if not row["passed"]]
+def faults(keys):
+    """What keeps a take from passing: which part misses what, how many metres at most, and the frames of all of it."""
+    found = {}
+    for name in ("clearance", "loadClearance", "contacts", "targets"):
+        for row in keys.get(name) or ():
+            if row.get("passed") is True:
+                continue
+            what = name, row.get("part") or row.get("joint"), row.get("obstacle") or row.get("object")
+            size = next((row[k] for k in ("depthMetres", "maxDriftMetres", "errorMetres") if k in row), 9.)
+            most, at = found.get(what, (0., []))
+            found[what] = max(most, size), [*at, (row["frame"]-2, row["frame"]+3) if "frame" in row else (row["startFrame"], row["endFrame"])]
+    return found
+
+
+def _fine(keys, old):
+    """A take that passes, or one whose faults are those of the solved take and no larger."""
+    new = faults(keys)
+    return bool(keys["passed"]) or bool(old) and all(what in old and size <= old[what][0]+.002 for what, (size, _) in new.items())
+
+
+def _offences(keys, details, before, solved, n, small=()):
+    """Windows of frames in which the drawing did harm that the solved take did not have. small are the faults that it had."""
+    rows = [at for what, (size, windows) in faults(keys).items() if what not in small or size > small[what][0]+.002 for at in windows]
     rows += [(row.get("startFrame", row.get("frame", 0)), row.get("endFrame", row.get("frame", n-1)+1)) for row in _missed(keys, solved)]
     what = lambda row: (row["kind"], str(row.get("part")))  # noqa: E731
     old = [(what(row), *row["frames"]) for row in before if row.get("frames")]
@@ -396,6 +415,9 @@ def choose(keyed, clips, args, frames, at, sk, before, measure, progress=lambda 
     """The drawing that passes the checks of the request with the best score, and what became of each. measure(r, p) returns the report and its details."""
     n, floor = len(keyed["root_positions"]), before[0]["interaction"]["score"]-WORSE
     best, tried = None, []
+    small = {} if before[0]["passed"] else faults(before[0])
+    # Where the poses have a small fault, nothing is drawn. It stays as it is for the author to correct.
+    known = [at for _, windows in small.values() for at in windows]
     for i, drawn in enumerate(clips, 1):
         progress(f"putting drawing {i} of {len(clips)} on the poses")
         turned, away = lost(held or keyed, drawn, frames)
@@ -405,23 +427,23 @@ def choose(keyed, clips, args, frames, at, sk, before, measure, progress=lambda 
         part = 1. if drawn is held else PART
         if drawn is not held:
             drawn = gentle(held or keyed, drawn, sk)
-        share, windows, row = np.ones(n), [], None
+        share, windows, row = _less(np.ones(n), known), list(known), None
         for _ in range(TRIES):
             r, p, short = put(keyed, drawn, args, at, sk, share, held)
             keys, details = measure(r, p)
             score, used = keys["interaction"]["score"], float(share.mean())
             # The arm of a trunk that moved away does not get there.
             away = [(int(a), int(b)) for a, b in np.flatnonzero(np.diff(np.r_[False, short > MISS, False])).reshape(-1, 2)]
-            good = bool(keys["passed"]) and not _missed(keys, before[0]) and not away
+            good = _fine(keys, small) and not _missed(keys, before[0]) and not away
             rank = (good and score >= floor and used >= LEAST, good, score, used)
             if row is None or rank > row[0]:
                 row = rank, r, p, dict(sample=i, passed=good, score=score, share=round(used*part, 2))
                 if not rank[0]:
                     new = [text for text in keys["warnings"] if text not in before[0]["warnings"]]
-                    row[3]["why"] = (new[0] if not keys["passed"] and new else f"A hand comes {short.max():.2f} m short of its place." if away else
+                    row[3]["why"] = (new[0] if not _fine(keys, small) and new else f"A hand comes {short.max():.2f} m short of its place." if away else
                                      "It misses a goal of taskChecks or surfaceChecks that the poses reach." if not good else
                                      "Hardly anything of it could be used." if used < LEAST else f"It scores {score}.")
-            more = _offences(keys, details, before[1], before[0], n)+away
+            more = _offences(keys, details, before[1], before[0], n, small)+away
             if not more or used < LEAST:
                 break
             windows += more
@@ -495,8 +517,9 @@ def perform(job, original, args, stepped, notes, sourced, detours, ways, motion,
     from plugin import source
     spec, n, beside, doing = args["between"], len(values["root_positions"]), {}, "The poses could not be prepared"
     keep = lambda why, **more: (motion, values, dict(keys, between=dict(kept=False, why=why, **more)), ["between: the take of the poses alone was kept. "+why])  # noqa: E731
-    if not keys["passed"]:
-        return keep("Nothing was drawn, because the poses do not pass yet. Correct the warnings and send the request again with between left in: it is used as soon as the poses pass.")
+    left = faults(keys)
+    if not keys["passed"] and (not left or max(size for size, _ in left.values()) > SMALL):
+        return keep("Nothing was drawn, because the poses do not pass yet. Correct the warnings and send the request again with between left in: it is drawn as soon as they pass or no fault is over 5 cm.")
     clips, file, free = None, job/"motion.npz", None
     if "source" in spec:
         clip = arrays(source(spec["source"], {".npz"}))
@@ -565,7 +588,7 @@ def perform(job, original, args, stepped, notes, sourced, detours, ways, motion,
         traceback.print_exc()
         file.write_bytes(solved)
         said = str(exc)[:300] or type(exc).__name__
-        if doing == "The model could not draw" and free is not None and free < NEEDS:
+        if doing == "The model could not draw" and free is not None and free < NEEDS and not {"GPU", "CUDA"} & set(said.replace(":", " ").split()):
             said = f"{said[:160].rstrip('.')}. Windows had {free:.0f} GB of memory left, the page file included, and reading the text takes about {NEEDS}. Close other programs and send it again"
         return keep(f"{doing}: {said}", **beside)
 
