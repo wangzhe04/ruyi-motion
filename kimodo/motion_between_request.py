@@ -58,7 +58,7 @@ def faults(keys):
     def measured(text):
         """Has a row with its depth already? What comes out on the other side of a board is more than its depth says."""
         code = motion_said.said(text).get("code")
-        return code == "load_inside" and "comes out on the other side" not in text
+        return code == "load_inside" and "comes out on the other side" not in text or code == "load_cuts_corner" and " m into the " in text
     for name in ("clearance", "loadClearance", "contacts", "targets", "reach"):
         for row in keys.get(name) or ():
             if row.get("passed") is True or name == "reach" and row["maxShortfallMetres"] <= TARGET:

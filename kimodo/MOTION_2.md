@@ -837,7 +837,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - `name` 写明这个姿势表达什么，会原样出现在报告里。`support` 写承重部位和位置，如 `left-foot@ground`、`pelvis@seat`。相邻两个姿势写了同一部位和同一位置时，该部位在两者之间不滑动。后一个姿势给出新位置时按迈步处理。明确写出的 `contacts` 始终优先。
 - `contacts` 把手或脚固定在地面、世界或移动物体上，窗口为 `[startFrame,endFrame)`。脚的窗口在哪一帧结束，那一帧的姿势又写着同一位置，那一帧就也算在内（规则 64）。固定点取窗口内第一个给了位置的姿势，没有时取起始帧的实际位置。`objects` 是门、箱子、剑等刚体的轨迹，预览里画出它的形状，没写形状时画成细杆或小球，同时写入 `objects.json`，引擎可以用它驱动同一扇门。
 - 物体按自己的 `keys` 移动时，引擎会查它路上有没有陷进别的物体（规则 64，物体要有形状）。陷进 2 厘米以上，从薄板的一面穿到另一面，或薄的东西几乎整个没进薄板里，就判不合格，提示写明第几帧、该写到哪里。空心的柜子和箱子用几块板来写，不要写成一整块。抽屉在自己的柜子里滑、门在自己的门框里转不算。整段里一直没关上的抽屉、滑进墙里的门，写 `"mechanism":{"kind":"slider"}`；关进一整块墙里的门，写 `"mechanism":{"kind":"hinge"}`。写了也只放过它一开始所在的那个柜子或那面墙，路上碰到的别的东西照样算。
-- 两只手掌夹着搬箱子：箱子的路线写在 `objects[].keys`，两只手都写 `"space":"箱子的名字"`，掌心留在箱面外约 3 厘米，骨盆和躯干交给 `way`，转身和走路用 `move`。`keys` 里第一个写了 `degrees` 的关键帧之前，箱子一直是那个角度。中途才转的，第一个关键帧就写 `"degrees":0`。
+- 两只手掌夹着搬箱子：箱子的路线写在 `objects[].keys`，两只手都写 `"space":"箱子的名字"`，掌心留在箱面外约 3 厘米，骨盆和躯干交给 `way`，转身和走路用 `move`。`keys` 里第一个写了 `degrees` 的关键帧之前，箱子一直是那个角度。中途才转的，第一个关键帧就写 `"degrees":0`。端着转身超过 90 度时，在转身中间再给箱子加一个关键帧，放在身前。漏了会直穿身体，提示里有该加的那一帧（规则 64）。
 - 拿在手里、背在背上、挂在腰间的东西写 `objects[].held`：`[{"joint":"chest","startFrame":0,"endFrame":27},{"joint":"right-hand","startFrame":27,"endFrame":158}]`。物体从接过的那一刻起跟着该部位移动和转动，两段之间换手不跳，放开后留在原处。`endFrame` 是不再拿着的第一帧。`keys` 写在第一段开始之前，或最后一段结束之后：放下后再滚走、再被推开就写在后面，物体从松手处接着走。`points` 写物体的长边在 0 度时朝哪（从握柄指向尖端）；片段开头就拿在手里的加 `"snap":true`，握柄自动落进掌心。没有 `keys`、`origin` 或 `snap` 就不知道它原来在哪，会被拒绝。
 - 规则 6 在 `interaction.heldTilt` 里给出手、胸或骨盆携带物体时的最大倾角和帧号。写 `"level":true` 时超过 5° 就会警告。三种携带方式都检查是否缺形状。提包可写 `"hangs":true`，原点放在握住提手的位置。松手后只有物体停在空中、四周都没有支撑才会提示悬空。完整范例见 `motion_guide {"example":"pick-up-cup"}` 和 `motion_guide {"example":"pot-to-stove"}`。
 - 换手：新的一段从旧的一段结束的那一帧开始，接的那只手在这一帧写 `"position":[0,0,0],"space":"该物体"`。放下再拿、递过去再递回来都可以这样写。同一时刻左手按在右手拿的东西上、右手又按在左手拿的东西上会被拒绝。脚不能以拿着的东西为 `space`，写世界坐标。拿着东西走开时，手的后续姿势写 `"space":"chest"`，否则手停在原地够不着。
@@ -1530,7 +1530,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `thing_through` | 部位整个穿过物件 | `value` (m), `part`, `object` |
 | `thing_inside` | 部位陷进物件 | `value` (m), `part`, `object` |
 | `load_inside` | 端着的东西，或按自己 `keys` 移动的东西，陷进了别的物体 | `value` (m), `object` |
-| `value` (degrees), `object` |
+| `load_cuts_corner` | 双手端着的东西在转身时抄近路，穿过或擦过身体 | `value` (degrees), `object` |
 | `value` (m), `part` |
 | `value` (m), `object` |
 | `legs_through` | 两腿互穿 | `value` (m), `part`, `other` |

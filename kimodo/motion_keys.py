@@ -1464,6 +1464,18 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
     return keys
 
 
+def corners(asked, tracks, sk, rows, warnings):
+    """The sentences with those about a thing in both hands that cut a turn short, and the overlaps that this does not explain."""
+    import motion_keys_solve as solver
+    if motion_rules.rule() < 64 or asked.get("partners") or not any(len(row.get("keys", ())) > 1 for row in asked.get("objects", ())):
+        return warnings, rows
+    import motion_corner
+    moving = solver.tracks_of(asked, len(tracks["root_positions"]), solver.carried_by(tracks, sk, asked.get("characterScale", 1.)))
+    found = motion_corner.cuts(asked, tracks, moving, rows)
+    known = {id(row) for one in found for row in one["rows"]}
+    return motion_corner.said(found, motion_readback.FAILS)+warnings, [row for row in rows if id(row) not in known]
+
+
 def load_clearance(keys, asked, tracks, sk):
     if asked.get("objects") and asked.get("obstacles"):
         import motion_load_clearance
@@ -1791,9 +1803,12 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
     warnings, told = notes+moved+let_go(asked, tracks, sk), keys["warnings"]
     if "obstacles" in args:
         keys["clearance"] = overlaps(asked, tracks, sk)
-        warnings = warnings+motion_readback.warn(keys["clearance"], targets=clear_targets(asked, tracks, sk, keys["clearance"]) if motion_rules.rule() >= 63 else None)
+        warnings, plain = corners(asked, tracks, sk, keys["clearance"], warnings)
+        warnings = warnings+motion_readback.warn(plain, targets=clear_targets(asked, tracks, sk, keys["clearance"]) if motion_rules.rule() >= 63 else None)
         keys["passed"] = keys["passed"] and not keys["clearance"]
         keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})
+    else:
+        warnings, _ = corners(asked, tracks, sk, [], warnings)
     if motion_rules.rule() >= 64 and keys.get("loadClearance"):
         import motion_load_clearance
         # The sentences that fail the take do the rest further down.

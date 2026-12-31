@@ -14,7 +14,7 @@ from runtime_payload import RUNTIME
 HERE = Path(__file__).resolve().parent
 # Modules that write sentences for the warnings of a result.
 SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_asset_mend motion_asset_rig motion_asset_unreal motion_carry motion_cast_check motion_cast_files motion_cast_join motion_cast_solve
-    motion_child motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_seat_approach motion_steps motion_timeline""".split()
+    motion_child motion_corner motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_seat_approach motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
     engine="hands on what motion_quality says", motion_asset_ue="hands on what motion_child says", motion_editor="hands on what motion_child says", motion_phases="hands on what motion_craft says",
@@ -167,6 +167,14 @@ SAMPLES = [
       part="right-foot", object="door"),
     S("left-hand is 0.05 m inside 'table' at frame 4 (frames 3 to 9). The shortest way out is 0.05 up. Raise or move its target, or add a pose that goes around.", "thing_inside", .05, "m", part="left-hand", object="table"),
     S("left-hand is 0.05 m inside 'driver's seat' at frame 4 (frames 3 to 9). The shortest way out is 0.05 up. Raise or move its target, or add a pose that goes around.", "thing_inside", .05, "m", part="left-hand", object="driver's seat"),
+    S("'box' takes the short way from frame 58 to 102: the body turns by 180 degrees, and between two of its keys it goes straight, 0.21 m into the torso at frame 80. It needs a key in between, in front of the body. "
+      'Add {"frame": 80, "position": [0.4, 1.08, -0.08], "degrees": 90} to its keys. The take fails for it.', "load_cuts_corner", 180, "degrees", object="box"),
+    S("'box' takes the short way from frame 58 to 102: the body turns by 180 degrees, and between two of its keys it goes straight, right past the hips at frame 80. It needs keys in between, in front of the body. "
+      'Add {"frame": 70, "position": [0.4, 1.08, -0.08], "degrees": 60} and {"frame": 90, "position": [0.4, 1.08, -0.3], "degrees": 120} to its keys.', "load_cuts_corner", 180, "degrees", object="box"),
+    S("'box' takes the short way from frame 30 to 70: the body turns by 240 degrees, and between two of its keys it goes straight, right past the hips at frame 50. It needs a key in between, in front of the body. "
+      'Add {"frame": 50, "position": [0.4, 1.0, -0.2], "degrees": 120} to its keys. Write degrees 240 instead of -120 at frame 70, or it spins back.', "load_cuts_corner", 240, "degrees", object="box"),
+    S("'box' takes the short way from frame 30 to 70: the body turns by 240 degrees, and between two of its keys it goes straight, right past the hips at frame 50. It needs a key in between, in front of the body. "
+      'Add {"frame": 50, "position": [0.4, 1.0, -0.2], "degrees": 120} to its keys. Write degrees 240 instead of -120 at frame 70, and 360 more in every later key, or it spins back.', "load_cuts_corner", 240, "degrees", object="box"),
     S("'crate' on 'box' is 0.14 m inside 'table-a' at frame 64 (frames 60 to 71), on the way of its own keys. Have box at a height of 1.11 or more, the second number of position, from frame 60 to 71: add a key at 60 and one at 71. "
       "The take fails for it.", "load_inside", .14, "m", object="box"),
     S("'vessel' on 'pot' is 0.04 m inside 'upper' at frame 41 (frames 40 to 45), while the right hand carries it. Pull the whole of pot past the edge of upper before changing height. Add a low or high hand key near frame 41. "

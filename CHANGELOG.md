@@ -18,6 +18,7 @@
 - 规则 63 会量两只手的皮肤是不是都贴着同一件跟着走的东西。双手端着箱子走时，不再提示「手臂没摆」。箱子放在两只朝上的手掌里，或夹在两掌之间，不再说「没东西抓住」。用手背托、手沿着扶手滑过，仍照常提醒。原来的 `score` 不受影响。
 - 规则 64：东西按自己的 `keys` 移动时，也查它路上有没有陷进家具。陷进 2 厘米以上，从薄板的一面穿到另一面，或薄的东西几乎整个没进薄板里，就判不合格，拿在手里的东西也一样。抽屉在自己的柜子里滑、门在自己的门框里转不算。
 - 脚的 `contacts` 现在包括结束的那一帧。那个姿势里的膝盖朝向和脚跟会慢慢变过去，以前是在一帧里跳过去的。
+- 双手端着东西转身，东西却抄近路穿过身体时，提示会写明原因和第几帧，并给出该加的 `key`。
 - 两腿长时间穿在一起，而左脚大部分时间在右脚的右边时，报告会说明两种可能：人转了身而脚没跟着迈，就在前一个姿势写 `move=turn`；否则核对 `leftFoot` 和 `rightFoot` 是否写反。它还写出那一帧人的左边是哪个方向，不再劝你把脚分开。
 - `lockFeet` 遇到另一只脚站稳时，把拖步改成抬脚迈步。承重的脚不动，记在 `carries` 里。
 - `motion_find` 按一句话找现成的动作配方和范例。另装真人动作包后也能找真人动作，安装包里不含这个动作包。
@@ -45,6 +46,7 @@
 - Rules 63 measure whether the skin of both hands is at one thing that goes along. A box carried with both hands no longer brings the note that the arms do not swing, and a box on two upturned palms or between two palms is no longer said to be held by nothing. The back of a hand and hands that slide along a rail are still told. The original `score` does not change.
 - Rules 64: a thing that moves by its own `keys` is measured against the furniture on its way. More than 2 cm inside something, right through a thin board, or a thin thing that is nearly gone in one, fails the take, also for a thing in the hand. A drawer in its own cabinet and a door in its own frame do not count.
 - A foot in `contacts` now keeps its place through the frame in which the window ends. What that pose says of knee and heel comes about over the whole stretch, no longer within one frame.
+- When the body turns with a thing in both hands and the thing takes the short way through it, the note says so and gives the frame and the `key` to add.
 - When the legs go through each other for a second or more with the left foot mostly on the right side of the right one, the report names both causes: hips that turned while the feet stayed, which need `move=turn` on the pose before, or `leftFoot` and `rightFoot` exchanged. It gives the person's own left at that frame and no longer says to set the feet farther apart.
 - `lockFeet` turns a drag into a step when the other foot stands. A foot that carries the body stays and is listed in `carries`.
 - `motion_find` finds recipes and examples by a sentence. With the separate pack of recordings it finds those too. The package does not hold that pack.
