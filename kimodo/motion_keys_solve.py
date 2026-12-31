@@ -18,6 +18,7 @@ import motion_cpu_placement
 import motion_flight
 import motion_geometry_cache
 import motion_hits
+import motion_lean
 from motion_library import real
 import motion_on_clip
 import motion_readback
@@ -4314,11 +4315,16 @@ def report(args, values, sk, trace):
                     clamped[-1].update(atSeconds=round(peak/FPS, 2), write=write)
                     warnings.append((-1.-short[peak], f"{wrong} {better}"))
                     continue
+                leaning = ""
+                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and not args.get("base") and not args.get("partners"):
+                    leaning, write = motion_lean.advice(args, tracks, offsets_of(sk), trace["astray"][joint], side, a, b, peak)
+                    if write:
+                        clamped[-1]["write"] = [dict(poses=write)]
                 # This alone fails the take, so no note on a wrist comes before it, or it is cut off and nobody knows why.
                 warnings.append((-1.-short[peak], f"{names[joint]} is {where} at frame {peak} "
                                  f"(frames {a} to {b-1}). "+(held+", or move the pelvis." if held else f"It holds {thing!r} and stays at its last place "
                                                              "while the body goes on. Give it a position with space chest or pelvis there, so that it comes along."
-                                                             if thing else "Move the pelvis or the target."+(
+                                                             if thing else leaning+("Or move the pelvis or the target." if leaning else "Move the pelvis or the target.")+(
                                                                  " Or leave pelvis, spine and feet out and write way auto: then the engine finds the body." if limb == "hand" and motion_rules.rule() >= 8
                                                                  and not args.get("base") and not args.get("partners") and not any("way" in row for row in args["poses"]) else ""))))
 

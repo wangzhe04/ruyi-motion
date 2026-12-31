@@ -65,7 +65,7 @@
  "60": "Protect existing backrest proximity on standalone seat adjustments. Report the blocking backrest or a quiet tail near a backrest separately from the seat.",
  "61": "Use a checked, same-studio reference to resubmit a complete recommended grasp trial. Run ordinary planning, validation and admission on the expanded input.",
  "62": "Check receiving-hand triangles against visible boxes at quarter frames on both solved and exported pinch and palm pickup proposals.",
-  "63": "Measure whether both hands are at the same moving object before asking for an arm swing or saying that an open hand holds nothing. Palms below the object or facing each other across it carry it. When the feet stay on each other's side during a long crossing of the legs, ask to check leftFoot and rightFoot and give the person's own left."
+  "63": "Measure whether both hands are at the same moving object before asking for an arm swing or saying that an open hand holds nothing. Palms below the object or facing each other across it carry it. When the feet stay on each other's side during a long crossing of the legs, ask to check leftFoot and rightFoot and give the person's own left. Say by how many degrees the trunk has to lean where a hand is out of reach."
 },
 "score": {
  "formula": "A category begins at 1 and is multiplied by 1-lost[severity] for every finding in it, times 100, rounded. The score is mean*(mean of the categories that the take has)+least*(the lowest of them), rounded.",

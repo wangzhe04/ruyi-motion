@@ -94,6 +94,10 @@ SAMPLES = [
       "Else check whether leftFoot and rightFoot are exchanged. At frame 165 the person's own left is [0.0, 0, -1.0]. The take fails for it.", "legs_through", .06, "m", part="right-thigh", other="left-thigh"),
     # Reach, hands and feet
     S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis or the target.", "out_of_reach_note", .2, "m", part="left-hand"),
+    S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Lean towards it, the hips and feet can stay: write pelvis.pitchDegrees 12, spine.leanDegrees 20 in the poses at 4, 5 and 7. "
+      "Or move the pelvis or the target.", "out_of_reach_note", .2, "m", part="left-hand"),
+    S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Lean towards it, the hips and feet can stay: write spine.leanDegrees 20 in the pose at 5. Or move the pelvis or the target. "
+      "Or leave pelvis, spine and feet out and write way auto: then the engine finds the body.", "out_of_reach_note", .2, "m", part="left-hand"),
     S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis or the target. Or leave pelvis, spine and feet out and write way auto: then the engine finds the body.",
       "out_of_reach_note", .2, "m", part="left-hand"),
     S("The pelvis moved 0.062 m in frames 13 to 47. The left hand miss fell from 0.052 to 0.002 m.",

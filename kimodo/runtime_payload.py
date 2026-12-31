@@ -25,7 +25,7 @@ RUNTIME = (
     "guide/examples/grip-lift.json", "guide/examples/ankle-stretch.json", "guide/examples/ankle-wrap.json",
     "motion_geometry_cache.py", "motion_support_path.py", "motion_support_area.py", "motion_cpu_placement.py",
     "motion_focus.py", "motion_trial_request.py", "motion_surface_support.py", "motion_pickup.py",
-    "motion_triangle_box.py", "motion_grasp_mesh.py",
+    "motion_triangle_box.py", "motion_grasp_mesh.py", "motion_lean.py",
     "ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_quality.py", "motion_feet.py", "motion_repose.py",
     "motion_edit.py", "motion_hyperlink.py", "motion_scene.py", "motion_prompt_batch.py",
     "motion_audition.py", "motion_biomechanics.py", "motion_space.py", "motion_carried_box.py",
