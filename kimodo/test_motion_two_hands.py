@@ -56,15 +56,14 @@ class OneBody(unittest.TestCase):
 
     def test_where_a_step_out_cannot_come_back_the_feet_stay(self):
         """Bending with a step and squatting cost the same. The step was chosen, found no way back to the written pelvis, and the body stayed upright, 0.7 m short."""
-        args = crate(ahead=.62, near=.45)
-        args["poses"][0]["pelvis"] = dict(position=[0, .99, 0])
-        args["poses"][3]["pelvis"] = dict(position=[0, .99, 0])
-        for half in (.212, .23, .25, .27):
+        keys = [dict(frame=50, position=[0, .16, .62], degrees=0), dict(frame=100, position=[0, 1.08, .42], degrees=0)]
+        for half in (.23, .25, .27, .29):
             with self.subTest(half=half):
-                args["poses"][1:5] = [dict(row, **palms(half, 0)) for row in args["poses"][1:5]]
-                poses, rows, _ = planned(args)
+                poses, rows, _ = planned(dict(
+                    frames=130, objects=[dict(name="box", origin=[0, .16, .62], keys=keys)], obstacles=[dict(name="crate", object="box", boxMin=[-.2, 0, .48], boxMax=[.2, .32, .76])],
+                    poses=[dict(frame=0, way="auto"), dict(frame=34, **palms(half, 0)), dict(frame=50, **palms(half, 0)), dict(frame=100, pelvis=dict(position=[0, .99, -.02]), **palms(half, 0))]))
                 self.assertTrue(rows[0]["done"], rows[0])
-                self.assertGreater(bent(poses[45]), 60)
+                self.assertGreater(bent(poses[50]), 60)
 
     def test_hips_written_a_little_further_out_before_the_reach_are_no_walk(self):
         args = crate(ahead=.62)
