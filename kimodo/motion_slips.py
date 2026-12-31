@@ -60,9 +60,9 @@ def mend(args):
 
 def told(args):
     """What the answer to a submission says about it at once."""
-    from motion_between_request import bodiless
+    from motion_between_request import unmeasured
     # A kit or an earlier take may bring the body along. Then the finished take says it.
-    said, bare = mend(args)[1], None if {"kits", "continues", "sequence"} & args.keys() else bodiless(args)
+    said, bare = mend(args)[1], None if {"kits", "continues", "sequence"} & args.keys() else unmeasured(args)
     return {**({"readAs": said} if said else {}), **({"unmeasured": bare} if bare else {})}
 
 
