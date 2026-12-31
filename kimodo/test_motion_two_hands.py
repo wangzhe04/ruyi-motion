@@ -233,6 +233,14 @@ class Told(KeyTests):
         head = tracks["posed_joints"][:, SK.bone_order_names.index("Head")]
         self.assertLess(np.linalg.norm(np.array(cup["positions"])[74:125]-head[74:125], axis=1).max(), .22)
 
+    def test_the_cup_from_the_floor_stands_on_the_table(self):
+        self.author(**copy.deepcopy(motion_recipes.example("floor-to-table")["request"]))
+        cup = json.loads((self.home/"jobs"/f"{self.count:032x}"/"objects.json").read_text("utf8"))["objects"][0]
+        up = Rotation.from_quat(cup["quaternions"]).as_matrix()[:, 1, 1]
+        # It does not turn in the fist while it still stands on the floor.
+        self.assertGreater(up[:69].min(), np.cos(np.radians(2)))
+        self.assertGreater(up[165:].min(), np.cos(np.radians(6)))
+
     def told(self, args):
         """What a shipped example is told, its first thing over time and the body. It passes without a warning."""
         result, _, tracks = self.author(**copy.deepcopy(args))

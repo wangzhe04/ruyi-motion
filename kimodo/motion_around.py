@@ -89,6 +89,20 @@ def of_request(args, data, sk, parts=None):
                  moving=moving, homes={row["name"]: solver.home_of(row) for row in objects}, ground=args.get("groundMetres", 0.), args=args, measured=parts)
 
 
+def as_carried(origin, objects, count):
+    """Where the things that a body carries or throws are, as the take wrote it down. The request alone does not say how far
+    a handle leans in the fist: the solver finds that, up to 50 degrees."""
+    from compose_objects import tracks
+    names = {row["name"] for row in objects if "held" in row or "flights" in row}
+    if not names or not origin.file:
+        return {}
+    try:
+        moving = tracks(origin.file, count)[1]
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return {}                                               # Then as the request has them.
+    return {name: moving[name] for name in names if name in moving}
+
+
 def body_of(data):
     """The 77 joint tracks of any human NPZ."""
     from compose import promote, skeleton
@@ -125,7 +139,8 @@ def of_source(name, data, scene=None, *, ground=None):
             elif origin.operation == "motion_keyframe" and not origin.performer and not ("base" in args and "objects" not in args and origin.file):
                 told = read(report) if report.is_file() else {}
                 stage = of_request(args, tracks, sk, (told.get("keys") or {}).get("parts"))
-                found = dict(size=stage.size, objects=stage.objects, obstacles=stage.obstacles, poses=stage.poses, contacts=stage.contacts, moving=stage.moving,
+                moving = {**stage.moving, **as_carried(origin, stage.objects, n)}
+                found = dict(size=stage.size, objects=stage.objects, obstacles=stage.obstacles, poses=stage.poses, contacts=stage.contacts, moving=moving,
                              homes=stage.homes, ground=stage.ground, args=args, measured=list(stage.measured.values()))
             else:
                 found = things_around(origin, n)

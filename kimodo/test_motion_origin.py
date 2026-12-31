@@ -7,11 +7,14 @@ from unittest.mock import patch
 
 import numpy as np
 from jsonschema import validate
+from scipy.spatial.transform import Rotation
 
 import engine
 import motion_around
+import motion_bench
 import motion_cast_files
 import motion_hyperlink as link
+import motion_interaction
 import motion_keys
 import motion_origin
 import plugin
@@ -125,6 +128,37 @@ class OriginTests(unittest.TestCase):
                 path = self.master(status)
                 around = motion_around.of_source(path, engine.arrays(self.home/path))
                 self.assertEqual([row["name"] for row in around.obstacles], [row["name"] for row in before.obstacles])
+
+    def test_what_a_fist_holds_lies_where_the_take_has_it(self):
+        """A fist lets a handle lean up to 50 degrees, to point where it is asked to. Only the report of the take says how far."""
+        up = dict(position=[0, 0, 0], space="sword", thumb=[0, 1, 0], fingers="grip")
+        for points, leans in (([0, 1, 0], True), ([.3, 0, 0], False)):
+            with self.subTest(points=points):
+                sword = dict(name="sword", points=points, keys=[dict(frame=0, position=[-.2, 1.05, .4])], held=[dict(joint="right-hand", startFrame=15, endFrame=50)])
+                status = self.job("motion_keyframe", dict(frames=60, objects=[sword], poses=[
+                    dict(frame=0, support=FLOOR), dict(frame=15, support=FLOOR, ease="hold", rightHand=up),
+                    dict(frame=45, support=FLOOR, rightHand=dict(position=[-.15, 1.3, .55], thumb=[0, 0, 1], fingers="grip"))]))
+                folder = self.home/"jobs"/status["id"]
+                keys = plugin.read(folder/"edit.json")["keys"]
+                self.assertEqual(max((abs(row[1]) for row in keys["leans"][0]["lean"]), default=0) > 20, leans)
+                thing = plugin.read(folder/"objects.json")["objects"][0]
+                shown = motion_around.of_source(self.master(status), engine.arrays(folder/"motion.npz"))
+                measured, _ = motion_bench.stage_of(folder/"motion.npz", plugin.read(folder/"request.json")["args"])
+                for stage in (shown, measured):
+                    turned, at = stage.moving["sword"]
+                    np.testing.assert_allclose(turned, Rotation.from_quat(thing["quaternions"]).as_matrix(), atol=2e-3)
+                    np.testing.assert_allclose(at, thing["positions"], atol=1e-3)
+                # An old take has no leans in its report, and damaged ones cost neither the scene nor the places.
+                for broken in (dict(keys={k: v for k, v in keys.items() if k != "leans"}), dict(keys=dict(keys, leans=[dict(object="sword", startFrame=15)]))):
+                    plugin.save(folder/"edit.json", broken)
+                    old = motion_around.of_source(self.master(status), engine.arrays(folder/"motion.npz"))
+                    np.testing.assert_array_equal(old.moving["sword"][0], shown.moving["sword"][0])
+                # Without the file of the things the request alone says where they are.
+                (folder/"objects.json").rename(folder/"gone.json")
+                self.assertIn("sword", motion_around.of_source(self.master(status), engine.arrays(folder/"motion.npz")).moving)
+                # Looked at again, the take is told the same as when it was made.
+                again = motion_interaction.report(shown)
+                self.assertEqual({key: again[key] for key in ("score", "scoreV2")}, {key: keys["interaction"][key] for key in ("score", "scoreV2")})
 
     def test_a_performer_brings_what_is_in_its_own_hands(self):
         result = self.compose(self.performer)["result"]

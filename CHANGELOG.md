@@ -8,6 +8,7 @@
 - 姿势通过后，把同一个 `motion_keyframe` 请求加上 `"between":{"text":"…"}` 再发一次，模型补出姿势之间的自然动作，手、脚、步子和拿着的东西留在原位。过不了检查就少用一些，或交回原来那版。见 `result.keys.between`。
 - `kimodo_status` 可加 `view="focus"`，先看没达到的目标、互相冲突的写法、帧号和下一步。`view="edits"` 给出试算过的改法。
 - `kimodo_review` 可加 `quick=true`，几张关键画面直接随回答返回，不用 Blender。再加 `film=true` 另出 MP4。
+- 修好了看图和重新评分里手持物的角度：剑、杯子这类细长的东西会在拳头里倾斜，以前没算进去，能画歪 50 度以上，也会误报穿模。导出的动作和物体文件一直是对的。旧作品重新看图或评分也会按正确的角度来。
 - `graspFit` 试算抓握：从架子上托盒子（`pickup`、`delayLift`、`draw`、`restage`），单手捏持（`pinch`）。原稿保留，只有试算合格的才给出完整的建议稿。
 - 建议稿可以用 `shortRequest` 原样再交一次，不用抄回整份请求。只在同一个工作区里有效。
 - 规则 62 在给出抓握建议前，按手的三角面检查接物的手有没有切进盒子。只查盒形，每四分之一帧查一次，不改已有作品的判定。
@@ -32,6 +33,7 @@
 - When the poses pass, send the same `motion_keyframe` request with `"between":{"text":"…"}`: a model draws natural movement between them, and hands, feet, steps and held things keep their places. If a check fails, less of it is used, or the take of the poses alone comes back. See `result.keys.between`.
 - `kimodo_status` takes `view="focus"` for missed goals, conflicting fields, frames and the next step, and `view="edits"` for changes that were tried.
 - `kimodo_review` takes `quick=true` and returns a few key pictures in the answer, without Blender. Add `film=true` for an MP4.
+- Pictures and scores of a finished motion now show held things at their true angle. A long thing such as a sword or a cup leans in the fist, which was left out before: it could be drawn more than 50 degrees askew and be reported as going through the body. The delivered motion and object files were right all along. Older motions are shown right as well when you look at them again.
 - `graspFit` tries out grips: taking a box from a shelf on the palm (`pickup`, `delayLift`, `draw`, `restage`) and a pinch with one hand (`pinch`). The original stays. Only a trial that passes gives a complete proposal.
 - Send a proposal again with its `shortRequest` instead of copying the whole request. It works in the same studio only.
 - Before a grip is proposed, rules 62 check the triangles of the receiving hand against boxes. Boxes only, every quarter frame. The verdict on existing work does not change.

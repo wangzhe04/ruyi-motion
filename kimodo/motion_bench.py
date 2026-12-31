@@ -316,6 +316,10 @@ def stage_of(path, args):
     import motion_keys_solve as solver
     from compose import skeleton
     args = motion_keys.motion_kit.expand(args)
+    # How far a handle leans in the fist stands in the report beside the take. An old engine knows of no leaning.
+    report = next((path.with_name(name) for name in ("keys.json", "edit.json") if path.with_name(name).is_file()), None)
+    if report and "objects" in args and hasattr(motion_keys, "leaning"):
+        args = motion_keys.leaning(args, (json.loads(report.read_text("utf8")).get("keys") or {}).get("leans"))
     sk = skeleton(77)
     return motion_around.of_request(args, solver.replay(engine.arrays(path), sk), sk), args
 
