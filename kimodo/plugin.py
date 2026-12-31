@@ -104,6 +104,7 @@ def source(name, extensions, limit=64):
     real = motion_library.real(name)
     if (not isinstance(name, str) or not (real or name.startswith(("inbox/", "jobs/", "motions/")))
             or "\\" in name or ":" in name or ".." in name.split("/")):
+        motion_library.meant(name)
         raise ValueError(f"{name!r} is not a path inside the studio. Copy the file into the folder inbox of the studio (root in kimodo_info) "
                          "and call it inbox/<file>. Results are jobs/<job id>/motion.npz.")
     root = HOME.resolve()

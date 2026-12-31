@@ -73,9 +73,8 @@ RUNTIME = (
 )
 
 
+# The recordings have licences of their own and never go into the public package. The offline package for one's own machines takes them along.
 PACK = "library/real-motions.zip"
-if (Path(__file__).parent/PACK).is_file():
-    RUNTIME += (PACK,)
 
 
 # cmd cannot work in a folder of the kind \\server\share, and the engine cannot run from there.

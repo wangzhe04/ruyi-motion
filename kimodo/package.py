@@ -8,7 +8,7 @@ import sys
 import zipfile
 
 from stage_models import manifest
-from runtime_payload import COMMANDS, LICENSES, RUNTIME
+from runtime_payload import COMMANDS, LICENSES, PACK, RUNTIME
 
 SRC = Path(__file__).resolve().parent
 RELEASE = Path(sys.argv[1]).resolve()
@@ -34,7 +34,7 @@ def bundle():
                     or path.parts[1:5] == ("Lib", "site-packages", "viser", "client") and path.parts[5] != "build"):
                 continue
             include(z, path, path.as_posix())
-        for name in (*RUNTIME, "models.json", "README.md"):
+        for name in (*RUNTIME, "models.json", "README.md", *([PACK] if (SRC / PACK).is_file() else ())):
             include(z, SRC / name, name)
         include(z, SRC.parent / "motion-reference/blender_import.py", "blender_import.py")
         for name in LICENSES:

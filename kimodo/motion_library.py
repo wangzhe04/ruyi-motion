@@ -24,6 +24,12 @@ def real(name):
     return isinstance(name, str) and name.startswith("real/") and bool(ID.fullmatch(name[5:]))
 
 
+def meant(name):
+    """Say how a recording is named to who tried and missed it: real/Walk01-0, real/walk01-0.npz."""
+    if isinstance(name, str) and name.startswith("real/") and not real(name):
+        raise ValueError(f"{name[:80]!r} names no recording. Use real/<clip id> exactly as motion_find gives it, without a file name behind it.")
+
+
 def npz(name):
     return isinstance(name, str) and (real(name) if name.startswith("real/") else name.lower().endswith(".npz"))
 
@@ -80,7 +86,7 @@ def _index(file, *_):
                 raise ValueError("Invalid family")
         return clips, said
     except (AttributeError, *DAMAGED) as exc:
-        raise ValueError("The motion library index is damaged or unsupported.") from exc
+        raise ValueError("The motion library index is damaged or unsupported. Reinstall library/real-motions.zip. 真人动作库的文件损坏或版本不符，请重新安装。") from exc
 
 
 def _file():
@@ -413,9 +419,15 @@ def everything(language):
 def find(want, count=3):
     """Return the guide selectors and source names in question order, without opening a recording."""
     from motion_hyperlink import planner
-    file = _file()
-    clips, rows, said, search = _families(*file) if file else ({}, {}, {}, None)
+    clips, rows, said, search, broken = {}, {}, {}, None, None
     guide, ask = _guide() if planner() else ({}, None)
+    try:
+        if file := _file():
+            clips, rows, said, search = _families(*file)
+    except ValueError as exc:
+        if not guide:
+            raise
+        broken = str(exc)                                      # The guide has nothing to do with the pack.
     result, credits = [], {}
     for sentence in want:
         text = _plain(sentence)
@@ -464,4 +476,4 @@ def find(want, count=3):
             item["message"] = (('No recording matches. motion_find {"all":"en"} lists every recorded action.' if clips else "No match.") if english
                                else ('没有找到相符的真人动作。用 motion_find {"all":"zh"} 看全部。' if clips else "没有找到相符的动作。"))
         result.append(item)
-    return dict(readOnly=True, results=result, **({"sources": list(credits)} if credits else {}))
+    return dict(readOnly=True, results=result, **({"sources": list(credits)} if credits else {}), **({"message": broken} if broken else {}))

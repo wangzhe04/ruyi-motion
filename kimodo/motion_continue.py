@@ -48,6 +48,7 @@ def expand(args, home):
     spec = args.pop("continues")
     _require("base" not in args, "continues starts a new take, base edits an old one. Give one of them.")
     path = PurePosixPath(spec["source"].replace("\\", "/"))
+    motion_library.meant(spec["source"])
     if motion_library.real(spec["source"]):
         folder, count = None, motion_library.lookup(spec["source"][5:])["frames"]
     else:
