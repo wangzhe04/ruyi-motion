@@ -5,6 +5,7 @@ from unittest import mock
 import numpy as np
 
 import motion_around
+import motion_findings
 import motion_grasp
 import motion_interaction as interaction
 import motion_keys
@@ -81,12 +82,13 @@ class Evidence(unittest.TestCase):
         self.assertEqual(asked, [(20, 30)]*2)
 
     def test_exchanged_feet_are_named_only_in_a_long_crossing(self):
-        names = ["LeftLeg", "RightLeg", "LeftFoot", "RightFoot"]
-        xyz = np.zeros((60, 4, 3))
+        names = ["LeftLeg", "RightLeg", "LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"]
+        xyz = np.zeros((60, 6, 3))
         xyz[:, 0, 2], xyz[:, 1, 2] = -.1, .1                                       # Facing +X, so the own left is -Z.
         xyz[:, 2, 2], xyz[:, 3, 2] = .2, -.2
+        xyz[:, 4:, 0] = .1                                                         # The toes point the way of the hips.
         text = back.feet_exchanged(xyz, names, 5, 55, 30)
-        self.assertIn("own left is the direction [0.0, 0, -1.0]", text)
+        self.assertIn("own left is [0.0, 0, -1.0]", text)
         self.assertIn("leftFoot and rightFoot", text)
         self.assertIsNone(back.feet_exchanged(xyz, names, 5, 30, 20))              # A step across, not a stance.
         xyz[:30, 2:, 2] *= -1
@@ -94,11 +96,30 @@ class Evidence(unittest.TestCase):
         self.assertIsNone(back.feet_exchanged(xyz, names, 5, 55, 10))
         xyz[:30, 2:, 2] *= -1
         self.assertTrue(back.feet_exchanged(xyz, names, 5, 55, 40))
+        xyz[:, 4:, 0] = -.1                                                        # The hips turned round and the feet stayed.
+        self.assertIsNone(back.feet_exchanged(xyz, names, 5, 55, 40))
+        xyz[:, 4:, 0] = .1
+        self.assertTrue(back.feet_exchanged(xyz, names, 5, 55, 40))
         xyz[:, 0, 1] = .5                                                          # On the side: one hip above the other.
         self.assertIsNone(back.feet_exchanged(xyz, names, 5, 55, 40))
 
 
 class Carried(KeyTests):
+    def test_hips_that_turn_without_the_feet_are_told_to_step(self):
+        feet = {side+"Foot": dict(position=[x, 0, 0]) for side, x in (("left", .1), ("right", -.1))}
+        result, _, _ = self.author(frames=90, poses=[dict(frame=0, pelvis=dict(position=[0, .98, 0]), **feet), dict(frame=40, pelvis=dict(position=[0, .95, 0], yawDegrees=178), **feet),
+                                                     dict(frame=89, pelvis=dict(position=[0, .95, 0], yawDegrees=178), **feet)])
+        words = " ".join(result["keys"]["warnings"])
+        self.assertIn("write move=turn on the pose before", words)
+        # The left foot stands where the right one belongs now, so both may be the cause.
+        self.assertIn("own left is [-1.0, 0, ", words)
+        # The short list for an agent cuts long advice. Both causes have to be in what is left.
+        left = motion_findings.Left()
+        rows = motion_findings.poses(result["keys"], left)
+        told = [row["fix"] for row in rows if row["code"] in ("self_clipping", "legs_through") and "own left is" in row.get("fix", "")]
+        self.assertTrue(told, rows)
+        self.assertTrue(all("move=turn" in fix and "exchanged" in fix for fix in told), told)
+
     def told(self, args):
         result, data, _ = self.author(**args)
         motion_keys.verify(data, args, result, new=True)

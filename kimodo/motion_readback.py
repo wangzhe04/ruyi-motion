@@ -400,12 +400,16 @@ def feet_exchanged(xyz, names, a, b, f):
     feet = (xyz[:, names.index("LeftFoot")]-xyz[:, names.index("RightFoot")])[:, [0, 2]]
     # On the side the hips lie on top of each other: what is left of their line in the ground plane is noise.
     level = np.linalg.norm(across, axis=1) > .5*np.linalg.norm(xyz[:, names.index("LeftLeg")]-xyz[:, names.index("RightLeg")], axis=1)
-    wrong = level & ((across*feet).sum(axis=1) < 0)
+    # Feet that point backwards were left behind by hips that turned. They need steps, not other names.
+    toes = sum(xyz[:, names.index(side+"ToeBase")]-xyz[:, names.index(side+"Foot")] for side in ("Left", "Right"))[:, [0, 2]]
+    along = toes[:, 1]*across[:, 0]-toes[:, 0]*across[:, 1] > 0
+    wrong = level & along & ((across*feet).sum(axis=1) < 0)
     if b-a < 30 or not wrong[f] or wrong[a:b].mean() < .8:
         return None
     left = (across[f]/max(float(np.linalg.norm(across[f])), 1e-9)).round(1)+0.
-    return (f"The left foot is on the right side of the right foot in most of these frames. Check whether leftFoot and rightFoot are exchanged there before "
-            f"widening the stance. At frame {f} the person's own left is the direction [{left[0]:.1f}, 0, {left[1]:.1f}].")
+    # Short enough for a finding, which keeps 300 characters with its prefix.
+    return ("The left foot is mostly on the right side of the right one. If the hips turned there, write move=turn on the pose before. "
+            f"Else check whether leftFoot and rightFoot are exchanged. At frame {f} the person's own left is [{left[0]:.1f}, 0, {left[1]:.1f}].")
 
 
 def legged(rows, tracks=None, sk=None):

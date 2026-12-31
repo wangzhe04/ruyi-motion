@@ -30,7 +30,7 @@ PIECES = """Life added to what the take|Words that this take is speaking|the bod
     Raise the pelvis, or bend|the weight is \0|the torso stays upright|a crouch at frame|in the crouch pelvis|the hands behind the hips|the knees are still bent|frame \0 with the pelvis|the body does not sink|The checks found nothing|NOT CHECKED for clipping
     its trunk leans|a bone of its spine|its hips face|The rest pose of this file is no standing body: \0. Set restSource|No foot stands long enough|The feet were left as they are|This is the skeleton of the engine|This clip goes back to its own
     Estimated pose. Check a native motion instead.|No finger joints. Hand depth uses the wrist only.|Blue left   orange right
-    The left ankle stays to the right of the right ankle|The left foot is on the right side of the right foot|Walk up facing the seat, turn there|Check the chair's yawDegrees. The approach starts
+    The left ankle stays to the right of the right ankle|The left foot is mostly on the right side of the right one|Walk up facing the seat, turn there|Check the chair's yawDegrees. The approach starts
     \0 more notes about things|\0 more warnings are left out|\0 (\0: \0). The motions are delivered""".replace("\n    ", "|").split("|")
 QUIET = "_require", "progress", "ValueError", "RuntimeError", "compile", "match", "search", "sub", "fullmatch", "ask", "tool", "register"
 
@@ -90,8 +90,8 @@ SAMPLES = [
       "The left ankle stays to the right of the right ankle throughout the take. Check the targets of leftFoot and rightFoot before widening the stance. "
       "Facing +Z, the person's left is +X. Facing -Z, it is -X. The take fails for it.", "legs_through", .04, "m", part="left-thigh", other="right-shin"),
     S("The right thigh is 0.06 m inside the left thigh at frame 165 (frames 58 to 261), measured on the skin. "
-      "The left foot is on the right side of the right foot in most of these frames. Check whether leftFoot and rightFoot are exchanged there before widening the stance. "
-      "At frame 165 the person's own left is the direction [0.0, 0, -1.0]. The take fails for it.", "legs_through", .06, "m", part="right-thigh", other="left-thigh"),
+      "The left foot is mostly on the right side of the right one. If the hips turned there, write move=turn on the pose before. "
+      "Else check whether leftFoot and rightFoot are exchanged. At frame 165 the person's own left is [0.0, 0, -1.0]. The take fails for it.", "legs_through", .06, "m", part="right-thigh", other="left-thigh"),
     # Reach, hands and feet
     S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis or the target.", "out_of_reach_note", .2, "m", part="left-hand"),
     S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis or the target. Or leave pelvis, spine and feet out and write way auto: then the engine finds the body.",

@@ -11,7 +11,7 @@
 - `taskChecks` 单独核对你点名的要求：手碰到哪、身体碰到哪、脚踩在哪、坐没坐上、走了几步、朝向、过门和相对位置。它和互动分是两回事。
 - 新增检查：手切进另一只手或手臂，手或手臂挡在路上，端着的东西撞上障碍物，脚底相对支撑面移动，膝盖长时间低于地面，坐垫穿过臀部。
 - 规则 63 会量两只手的皮肤是不是都贴着同一件跟着走的东西。双手端着箱子走时，不再提示「手臂没摆」。箱子放在两只朝上的手掌里，或夹在两掌之间，不再说「没东西抓住」。用手背托、手沿着扶手滑过，仍照常提醒。原来的 `score` 不受影响。
-- 两腿长时间穿在一起，而左脚大部分时间在右脚的右边时，报告会先请你核对 `leftFoot` 和 `rightFoot` 是否写反，并写出那一帧人的左边是哪个方向，不再劝你把脚分开。
+- 两腿长时间穿在一起，而左脚大部分时间在右脚的右边时，报告会说明两种可能：人转了身而脚没跟着迈，就在前一个姿势写 `move=turn`；否则核对 `leftFoot` 和 `rightFoot` 是否写反。它还写出那一帧人的左边是哪个方向，不再劝你把脚分开。
 - `lockFeet` 遇到另一只脚站稳时，把拖步改成抬脚迈步。承重的脚不动，记在 `carries` 里。
 - `motion_find` 按一句话找现成的动作配方和范例。另装真人动作包后也能找真人动作，安装包里不含这个动作包。
 - 新增六个范例：捡起杯子放到桌上、握着杯把拾杯、单腿站立抓脚踝拉伸、手指环握脚踝、单膝跪地擦地、下高车后走向车尾。
@@ -31,7 +31,7 @@
 - `taskChecks` test what you name: where a hand or the body touches, where a foot stands, whether the seat carries, the number of steps, facing, doorways and relative places. They are separate from the interaction score.
 - New checks: a hand cutting into the other hand or arm, a hand or arm in the way of something, a carried thing hitting an obstacle, a sole moving over its support, a knee below the floor for some time, a seat through the hips.
 - Rules 63 measure whether the skin of both hands is at one thing that goes along. A box carried with both hands no longer brings the note that the arms do not swing, and a box on two upturned palms or between two palms is no longer said to be held by nothing. The back of a hand and hands that slide along a rail are still told. The original `score` does not change.
-- When the legs go through each other for a second or more with the left foot mostly on the right side of the right one, the report asks to check whether `leftFoot` and `rightFoot` are exchanged and gives the person's own left at that frame. It no longer says to set the feet farther apart.
+- When the legs go through each other for a second or more with the left foot mostly on the right side of the right one, the report names both causes: hips that turned while the feet stayed, which need `move=turn` on the pose before, or `leftFoot` and `rightFoot` exchanged. It gives the person's own left at that frame and no longer says to set the feet farther apart.
 - `lockFeet` turns a drag into a step when the other foot stands. A foot that carries the body stays and is listed in `carries`.
 - `motion_find` finds recipes and examples by a sentence. With the separate pack of recordings it finds those too. The package does not hold that pack.
 - Six new examples: a cup from the floor to the table, a mug picked up by its handle, a standing ankle stretch, fingers wrapped around the ankle, wiping the floor on one knee, and leaving a high car towards its rear.
