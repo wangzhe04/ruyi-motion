@@ -79,7 +79,7 @@ KNEE = dict(SWIVEL, description="Turn the knee outwards (+) or inwards (-). 0 is
 # One number bends a whole finger. Three are its knuckle, middle and end joint, for the thumb its base, middle and end.
 CURL = dict(anyOf=[_number(-.3, 1), dict(type="array", minItems=3, maxItems=3, items=_number(-.3, 1))])
 HAND = _object(
-    description="position is the centre of the palm. Left is +X at yaw 0: leftHand has the larger x. Offset it from solid handles to leave room for skin. See grip-lift. Not nearer to its own shoulder than 0.2 m, an "
+    description="position is the centre of the palm. Left is +X at yaw 0, so leftHand has the larger x. Offset it from solid handles to leave room for skin. See grip-lift. Not nearer to its own shoulder than 0.2 m, an "
                 "elbow folds no further. Standing at the origin, a phone at the right ear is [-0.13, 1.60, 0.05] with palm inward.",
     position=motion_kit.PLACE, anchor=motion_kit.ANCHOR, offset=motion_kit.OFFSET, hover=motion_kit.HOVER, space=SPACE, swivelDegrees=SWIVEL, palm=dict(anyOf=[dict(type="string", enum=list(PALMS)), XYZ],
                                                              description="Where the palm faces: a word, seen from the pelvis, or a direction in the axes of `space` for a "
@@ -99,7 +99,7 @@ HAND = _object(
     wristSideDegrees=_number(-35, 25, description="+ towards the thumb, - towards the little finger."),
     relax=dict(type="boolean", const=True, description="For a hand that has nothing to do. Let go and return to the base motion or hang down even when bending."))
 FOOT = _object(
-    description="position is the sole under the ankle. On the ground its y equals groundMetres. Left is +X at yaw 0: leftFoot at x 0.1, rightFoot at x -0.1.",
+    description="position is the sole under the ankle. On the ground its y equals groundMetres. Left is +X at yaw 0: leftFoot stands at x 0.1, rightFoot at x -0.1.",
     position=motion_kit.PLACE, anchor=dict(motion_kit.ANCHOR, description="A named place of a kit instead of position: floor, foot-rest, pedal-gas, step, tread3."),
     offset=motion_kit.OFFSET, space=SPACE, swivelDegrees=KNEE,
     yawDegrees=_number(-720, 720, description="Toe direction. 0 is +Z, 90 is +X. Defaults to the base heading relative to the pelvis, or slightly outwards."),
