@@ -720,6 +720,15 @@ def object_report(objects, frames, carrier=None, world=None):
 
 # ---------------------------------------------------------------- limbs
 
+def straight(pace=0.):
+    """How long a leg may get, as a share of its full length: where a planted foot pulls the pelvis down, and from where on the knee opens more slowly.
+    People stand with the straighter knee bent by about 5 degrees. Up to rules 63 nobody got below 16.
+    pace: metres a second that the hip goes over that foot. A leg that somebody passes over quickly keeps its bend, or the knee would snap."""
+    if motion_rules.rule() < 64:
+        return .99, .985
+    return .998-.008*ease(np.clip((pace-.1)/.3, 0., 1.)), .995
+
+
 def reach(distance, full, low, soft, cap, share):
     """Approach full extension gradually, so a knee or elbow cannot snap straight.
 
@@ -2521,7 +2530,7 @@ class Solver:
     def limb_leg(self, side, local, rotation, origin):
         hip, knee, ankle = SIDES[side]["leg"]
         return Limb(rotation, origin+apply(rotation, self.rest[hip]), local[:, hip], local[:, knee],
-                    self.rest[knee], self.rest[ankle], LEG_BEND, [0., 0., 1.], (.985, .9995))
+                    self.rest[knee], self.rest[ankle], LEG_BEND, [0., 0., 1.], (straight()[1], .9995))
 
     def own_foot(self, side, frame):
         """Sole and rotation of a foot that no key has placed yet."""
@@ -2890,8 +2899,10 @@ class Solver:
             for row in self.windows(side+"-foot"):
                 speed[row["startFrame"]:row["endFrame"]] = 0.
             start = self.p+apply(self.r[:, 0], self.rest[hip])
-            full = .99*(np.linalg.norm(self.rest[knee])+np.linalg.norm(self.rest[ankle]))
             gap = start-target
+            pace = np.pad(np.linalg.norm(np.gradient(gap[:, [0, 2]], axis=0), axis=1)*FPS, 6, mode="edge")
+            pace = np.lib.stride_tricks.sliding_window_view(pace, 13).max(axis=1)
+            full = straight(pace)[0]*(np.linalg.norm(self.rest[knee])+np.linalg.norm(self.rest[ankle]))
             level = np.sqrt(np.maximum(0., full**2-gap[:, 0]**2-gap[:, 2]**2))
             # A foot that is written from the body hangs on it. It pulls nothing down, however still it is.
             pull = np.where(speed < .1, np.clip(gap[:, 1]-level, 0., room), 0.)*(1.-self.owned[side])

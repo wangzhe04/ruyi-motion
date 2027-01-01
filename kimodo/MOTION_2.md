@@ -827,7 +827,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 完整的长动作不用从零写。`motion_guide {"example":"enter-driver-seat-car"}` 和 `exit-driver-seat-car` 返回开门上车、下车关门的整份请求，写在车的地点上，换车只改 `kits`。`car-full-cycle` 从走过来到关门走开连成一条，`enter-low-car-sit-first`、`exit-low-car-both-feet`、`car-full-cycle-low`、`enter-tight-gap`、`enter-high-car-climb-in`、`exit-high-car-climb-down`、`car-full-cycle-high` 是低车、窄车位和高车的走法。`climb-through-window` 是翻过腰高的窗台进屋，`get-on-bicycle` 是从左侧跨上自行车，`combat-roll-forward` 是前滚翻起身，`draw-sword-from-back` 是从背后拔剑、双手劈砍，`sword-combo-three-hits` 是三次命中的连斩，`backflip-off-box` 是后空翻，`ball-behind-back-spear-throw` 是抛球背后接住再投矛。改位置和尺寸即可套用，先后顺序和快慢尽量保留，每个姿态的 `support`、`move` 和收尾的走开也照样带上：漏写 `pelvis@seat`，正常的坐姿会被当成插进座椅。配方里有 `example` 字段的都有这样的范例。
 
-坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高约 1.0，写成 0.96 时膝盖已经弯了将近 40 度，看起来像一直半蹲（`motion_plan` 的 `half_squat` 和 `warnings` 里的 `never stands up` 会提醒），坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。`motion_compose` 和 `motion_analyze` 的脚部目标仍取踝关节。
+坐标使用米，Y 向上，角色面朝 +Z，+X 是角色左侧。帧率固定 30 fps，帧号从 0 开始。直立站姿的骨盆高写 1.008，写成 1.0 时膝盖弯 17 度，写成 0.96 时已经弯了将近 40 度，看起来像一直半蹲（`motion_plan` 的 `half_squat` 和 `warnings` 里的 `never stands up` 会提醒），坐下约为座面高加 0.1。`leftHand.position` 是手掌中心，直接填把手或方向盘边缘上的点。`leftFoot.position` 是脚踝正下方的鞋底，踩在地面时 y 等于 `groundMetres`。`motion_compose` 和 `motion_analyze` 的脚部目标仍取踝关节。
 
 ### 怎样规划姿势
 

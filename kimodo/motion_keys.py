@@ -134,7 +134,7 @@ POSE = _object(
     way=dict(type="string", enum=list(WAYS), description="auto, here and in all later poses: place one hand, both hands on one thing, or a look, and leave out pelvis, spine and feet. Where a walk starts or ends pelvis.position alone is fine. The engine "
              "does it as a person would: stretch, go up on the toes, bend, squat, kneel, with steps or a turn. A named way is for this pose only. "
              "What you write counts. See result.keys.wayRequests for each request, skipped fields and fixes. ways lists the actions. Not with base."),
-    pelvis=_object(description="People stand at 1.0 with the knees bent 18 degrees. 0.99 bends them 25, 0.975 33, 0.96 40, which looks like a crouch. "
+    pelvis=_object(description="People stand at 1.008 with the knees bent 9 degrees. 1.0 bends them 17, 0.99 25, 0.975 33, 0.96 40, which looks like a crouch. "
                                "Seated is about 0.55. Yaw 0 faces +Z, 90 faces +X. 0 to 360 is a full turn, 350 to 10 "
                                "is 20 degrees. pitch + tips forward, roll + to the left, both count on like yaw: a forward "
                                "roll is 0, 90, 180, 270, 360, a backward one goes down to -360. Degrees turn as written, "
