@@ -53,6 +53,10 @@ class UprightTests(KeyTests):
         args["poses"][2].update(rightFoot=dict(position=[-.2, 0, 0]))
         self.assertTrue(1.003 < high(args)[2] < 1.008)
 
+    def test_the_switch_leaves_the_life_of_the_take_alone(self):
+        poses = stand()["poses"]
+        self.assertEqual(motion_keys.acted(dict(poses=poses, layers=dict(upright=False)))["layers"], dict(alive=.6, upright=False))
+
     def test_ground_and_size(self):
         small = dict(stand(.3+.7), groundMetres=.3, characterScale=.7)
         low = motion_keys.upright(motion_keys.fit(small))
@@ -71,7 +75,7 @@ class UprightTests(KeyTests):
         self.assertEqual((said["frames"], said["writtenMetres"], said["usedMetres"]), ([0, 20], [1., 1.], [1.008, 1.008]))
         self.assertIn("layers.upright false", said["note"])
         rows = [row for row in motion_findings.build(dict(id="a"*32, state="done", files=[], result=json.loads(json.dumps(result)), rlink=dict(
-            operation="motion_keyframe", checks=[], artifacts=[], seams=[])))["items"] if row["code"] == "stands_upright"]
+            operation="motion_keyframe", checks=[], artifacts=[], seams=[])))["findings"] if row["code"] == "stands_upright"]
         self.assertEqual([(row["status"], row["text"]) for row in rows], [("note", "Who stands has the pelvis at 1.008 m here, not at 1.0 m as written, which bends the knees.")])
         self.assertTrue(motion_keys.verify(saved, args, result, new=True)["passed"])
         self.assertGreater(tracks["root_positions"][10, 1], 1.007)

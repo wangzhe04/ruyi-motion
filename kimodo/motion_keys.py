@@ -332,6 +332,8 @@ def acted(args):
             switches.add("lapFit")
         if motion_rules.rule() >= 31:
             switches.add("protectTouches")
+        if motion_rules.rule() >= 64:
+            switches.add("upright")
         if motion_rules.rule() >= 21 and args.get("layers") and args["layers"].keys() <= switches:
             args = dict(args, layers=dict(alive=.6, **args["layers"]))
         args = dict(dict(layers=dict(alive=.6)), **args)
