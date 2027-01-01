@@ -14,6 +14,7 @@ ALONG = 50.                                    # degrees between the forearm and
 OVER = .16                                     # metres over the rim for the pose before and after: the fingers that point down are clear of it
 NEAR = .15                                     # so far below the rim the palm can be while the forearm is still over it
 RISE, SHORT = .45, .04                         # metres that a hand may be sent up to get over something, and that it still is before it then
+WIDE, CLOSE = .30, 4                           # as narrow as that it has another side that the hand comes down on, and frames before and after the wall for that
 WRITTEN = .85                                  # the cosine from which on the fingers are written to point in. Then the arm is in the way, not the hand
 BENT = .4                                      # share of its full curl from which on a finger belongs to a fist
 ASIDE = .08                                    # metres that the shoulder may be to the side of the opening
@@ -120,8 +121,9 @@ def advice(asked, tracks, sk, rows, targets=()):
             continue
         k = next((k for k in here if mine[k]["open"] and row["obstacle"] in mine[k]["open"]["walls"]), None)
         if k is None:
-            if key not in targets and (place := _over(placed, row, tracks, sk, size, [one["frame"] for one in mine])) is not None:
-                found[key] = f"It is only on its way there: add a pose at {row['peakFrame']} with {side}Hand.position {_text(place)}, above its edge, or go around it."
+            if key not in targets and (places := _over(placed, row, tracks, sk, size, mine)):
+                poses = " and ".join(f"at {f} with {side}Hand.position {_text(place)}" for f, place in places)
+                found[key] = f"It is only on its way there: add {'poses' if len(places) > 1 else 'a pose'} {poses}, above its edge, or go around it."
             continue
         # The whole visit, from the first pose in there to the last. What stands in there beside the hand may be a wall to one pose and not to the next.
         box = mine[k]["open"]
@@ -168,24 +170,32 @@ def advice(asked, tracks, sk, rows, targets=()):
     return found
 
 
-def _over(placed, row, tracks, sk, size, written):
-    """Where a hand that only passes gets over the thing in its way. None where that is far up or where something else is."""
+def _over(placed, row, tracks, sk, size, mine):
+    """Frames and places at which a hand that only passes gets over the thing in its way: before it, and behind it if it stands between two places of the hand. Nothing
+    where that is far up or where something else is."""
     import motion_keys_solve as solver
-    if not row["part"].endswith("hand") or not row.get("through") or any(row["startFrame"] <= frame < row["endFrame"] for frame in written):
-        return None
-    f, tops = row["peakFrame"], {}
-    for s in placed:
-        if not s.ghost:
-            way = placed.way(s, f+1)
-            tops[s.name] = s, way, float((s.corners if way is None else s.corners @ way[0][f].T+way[1][f])[:, 1].max())
+    f = row["peakFrame"]
+    if not row["part"].endswith("hand") or not row.get("through") or any(row["startFrame"] <= one["frame"] < row["endFrame"] for one in mine):
+        return []
+    before, after = next((one for one in reversed(mine) if one["frame"] < f), None), next((one for one in mine if one["frame"] > f), None)
+    solids = {s.name: (s, placed.way(s, f+1)) for s in placed if not s.ghost}
+    far = lambda name, at: float(solids[name][0].distance(at[None] if (way := solids[name][1]) is None else (at[None]-way[1][f]) @ way[0][f])[0])  # noqa: E731
+    wall, way = solids[row["obstacle"]]
+    top = float((wall.corners if way is None else wall.corners @ way[0][f].T+way[1][f])[:, 1].max())
     spot = (solver.points(tracks, sk, row["part"])*size)[f]
+    over = np.array([spot[0], top+OVER*size, spot[2]])
+    if over[1]-spot[1] > RISE*size:
+        return []
     # On the side from which it comes. Right over the thing it would meet it a little earlier, again and again.
     back = np.array(row["moveMetres"], float)*[1., 0., 1.]
-    there = np.array([spot[0], tops[row["obstacle"]][2]+OVER*size, spot[2]])+back*(1+SHORT*size/max(np.linalg.norm(back), SHORT*size))
-    if there[1]-spot[1] > RISE*size:
-        return None
-    free = min(float(s.distance(there[None] if way is None else (there[None]-way[1][f]) @ way[0][f])[0]) for s, way, _ in tops.values())
-    return there if free >= OVER*size-.03*size else None
+    places = [(f, over+back*(1+SHORT*size/max(np.linalg.norm(back), SHORT*size)))]
+    if before and after and not before["open"] and not after["open"] and (after["spot"]-spot) @ back < 0 < (before["spot"]-spot) @ back:
+        out = back/np.linalg.norm(back)
+        behind = next((step for step in np.arange(0., WIDE, .01)*size if far(row["obstacle"], spot-out*step) > SHORT*size), None)
+        if behind is not None:
+            gap = max(CLOSE, round((after["frame"]-before["frame"])/8))
+            places = [(max(f-gap, before["frame"]+1), places[0][1]), (min(f+gap, after["frame"]-1), over-out*(behind+SHORT*size))]
+    return places if all(far(name, at) >= (OVER-.03)*size for _, at in places for name in solids) and len({k for k, _ in places}) == len(places) else []
 
 
 def _step(tracks, sk, side, visit, into, size):

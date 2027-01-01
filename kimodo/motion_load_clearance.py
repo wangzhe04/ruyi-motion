@@ -20,7 +20,9 @@ SUBSTEPS = 12                       # samples per frame at most
 LIMIT = 24
 FAILS = .02                         # reference metres beyond both softnesses from which on a take does not pass
 CREEPS = .005                       # so much deeper than at rest is still the play of a drawer
-FLAT = .998                         # the cosine of 3.6 degrees: a leaf that is shut lies flat
+SILL, SHUTS = .25, np.cos(np.radians(35.))      # a sill is no wider than that, and a leaf is in it only so near to where it comes to rest
+JAMB = .03                          # what is so much farther from the axis than the leaf is thick is no part of its frame
+FLAT, LIES = .998, .985             # the cosines of 3.6 and 10 degrees: a leaf that is shut lies flat, or nearly so in a wall that is written without its opening
 HINGE = .10, .08, .12               # what stands so near to the axis of a door is its frame, the edge of the leaf may turn so far into it, and a leaf is thinner than that
 ALONG, STRAIGHT = .05, .01          # how far a guided way leaves the level or the plumb, per metre, and the line itself
 NEAR = .20, .25                     # the edge, that is the leaf up to here, and no more than this share of it. The rest of it belongs beside the frame and not in it
@@ -197,11 +199,11 @@ def _rims(s):
                 for one in (1., -1.):
                     rows += [(s.middle+one*s.half[i]*s.turned[:, i]+two*s.half[j]*s.turned[:, j], one*s.turned[:, i], two*s.turned[:, j]) for two in (1., -1.)]
         else:
-            met = {}
-            for out, corners in zip(s.hull[0], s.hull[2]):
-                for k in range(3):
-                    met.setdefault(frozenset(tuple(corners[i].round(7)) for i in (k, k-1)), []).append((corners[k], out))
-            rows = [(two[0][0], two[0][1], two[1][1]) for two in met.values() if len(two) == 2 and two[0][1] @ two[1][1] < 1-1e-9]
+            from scipy.spatial import ConvexHull
+            found = ConvexHull(s.points)
+            for one, (corners, sides) in enumerate(zip(found.simplices, found.neighbors)):
+                # Across from corner k is neighbour k, and they share the other two corners.
+                rows += [(s.points[corners[k-1]], found.equations[one, :3], found.equations[two, :3]) for k, two in enumerate(sides) if one < two and found.equations[one, :3] @ found.equations[two, :3] < 1-1e-9]
         s.__dict__["rims"] = [np.array(part) for part in zip(*rows)]
     return s.__dict__["rims"]
 
@@ -222,6 +224,7 @@ def hulls(a, b, indices):
         ways = np.concatenate([faces @ back, np.broadcast_to(sides, (len(part), *sides.shape))], axis=1)
         here, there = ways @ (points @ back+shift[:, None]).transpose(0, 2, 1), ways @ others.T
         least = np.minimum(here.max(axis=2)-there.min(axis=2), there.max(axis=2)-here.min(axis=2)).min(axis=1)
+        depth[first:first+512] = least
         # Two edges meet where the ways between the two faces of one cross those of the other.
         way, u, v = along @ back, one @ back, two @ back
         c, d, e, f = -(way @ three.T), -(way @ four.T), u @ across.T, v @ across.T
@@ -394,7 +397,7 @@ class Guide:
         straight = self.line is not None and self.axis is None and np.all(np.isfinite(self.line)) and norm(way-(way @ self.line)[:, None]*self.line).max() < STRAIGHT*size
         self.level = straight and abs(self.line[1]) < ALONG
         self.slides = straight and (self.level or abs(self.line[1]) > 1-ALONG) or self.mechanism and self.axis is None
-        self.turns = self.axis is not None and (self.line is None or self.mechanism)
+        self.turns = self.axis is not None and self.line is None
         self.reach = (float((way @ self.line).min()), float((way @ self.line).max())) if straight else None
 
     def room(self, a, b, limit, others):
@@ -448,7 +451,8 @@ class Guide:
         return parts
 
     def rests(self, a, b, limit):
-        """Metres by which this leaf may be in the other thing where it comes to rest: it stands in its sill, or it shuts flush into a block that has no recess for it."""
+        """Metres by which this leaf may be in the other thing where it comes to rest: it stands in its sill, or it shuts flush into a block that has no recess for it.
+        A sill is as narrow as a wall. A step that the door is opened over is not."""
         k = 1 if b.s.carrier else 0
         axis = a.turn[1] @ self.axis
         mine, theirs = (a.s.corners @ a.turn[1].T+a.shift[1]) @ axis, (b.s.corners @ b.turn[k].T+b.shift[k]) @ axis
@@ -456,7 +460,9 @@ class Guide:
         ends = (theirs.max()-mine.min(), mine.min()-theirs.min()), (mine.max()-theirs.min(), theirs.max()-mine.max())
         lap = min((reach for reach, beyond in ends if beyond >= (-.005*self.real if abs(self.axis[1]) > .9 else reach-.005*self.real)), default=np.inf)
         block = _block(a.s)
-        flat = self._leaf(a.s) and (b.s.shape != "box" or np.abs((a.turn[1] @ block.turned[:, block.half.argmin()]) @ b.turn[k] @ b.s.turned).max() > FLAT)
+        if np.ptp(b.s.corners @ (a.turn[1] @ block.turned[:, block.half.argmin()] @ b.turn[k])) > SILL*self.real:
+            lap = np.inf
+        flat = self._leaf(a.s) and self._along(a, b, FLAT)
         most = max(lap if lap <= HINGE[1]*self.real else 0., min(HINGE[1]*self.real, thickness(a.s)) if flat else 0.)
         return min(most, float(deep(a, b, np.array([1]))[0]))-limit+CREEPS*self.size
 
@@ -537,6 +543,8 @@ class Guide:
     def _shuts_in(self, a, b, others):
         """Does this door end within the other solid, a wall that is written without the opening, and was not shut elsewhere at first?"""
         axis = a.turn[0] @ self.axis
+        if not self._along(a, b, LIES):
+            return False                                                  # A lid that turns 20 degrees too far is in its box, and not shut.
         def tall(body, k):  # noqa: E301
             along = (body.s.corners @ body.turn[k if body.s.carrier else 0].T+body.shift[k if body.s.carrier else 0]) @ axis
             return along.min(), along.max()
@@ -547,12 +555,22 @@ class Guide:
         return wall and b.s.distance(corners @ b.turn[1 if b.s.carrier else 0]).max() < .02*self.real and not any(
             deep(a, c, np.array([0]))[0] > -FLUSH[0]*self.real and min(high, tall(c, 0)[1])-max(low, tall(c, 0)[0]) > (high-low)/2 and not self._beside(a, c) for c in others)
 
-    def _beside(self, a, b):
+    def _along(self, a, b, least):
+        """Does this leaf lie along a face of the other solid where it comes to rest?"""
+        block = _block(a.s)
+        across = a.turn[1] @ block.turned[:, block.half.argmin()] @ b.turn[1 if b.s.carrier else 0]
+        return b.s.shape in ("box", "convex") and np.abs(_facets(b.s)[1] @ across).max() > least
+
+    def jamb(self, a, b):
+        """Is the other solid right at the axis, where the leaf turns on its own thickness? A pipe a hand's breadth beside it is in the way."""
+        return self._beside(a, b, min(HINGE[0], thickness(a.s)/self.real+JAMB))
+
+    def _beside(self, a, b, within=HINGE[0]):
         """Is the other solid at the axis of this door? Along the part of the axis that the leaf has."""
         corners = (a.s.corners-self.home) @ self.axis
         points = self.home+np.linspace(corners.min(), corners.max(), 17)[:, None]*self.axis
         world = points @ a.turn[0].T+a.shift[0]
-        return float(b.s.distance((world-b.shift[0]) @ b.turn[0]).min()) < HINGE[0]*self.real
+        return float(b.s.distance((world-b.shift[0]) @ b.turn[0]).min()) < within*self.real
 
 
 def _at(body, k):
@@ -964,7 +982,10 @@ def _keyed(piece, objects, moving, free, solids, placed, spans, snaps, grid, hom
             chosen = np.where(fraction > 0, after, padded[frames] | after)
             return chosen if other is None else chosen & (spans[other] < 0) & ~snaps[other]          # What is held counts by itself.
         active = on(steps)
-        whole = active if either is None else on(either)
+        # Where nothing moves for a while, the way goes on after it.
+        way = steps if either is None else either
+        k, n = np.flatnonzero(way), np.arange(len(way))
+        whole = on(way | ~_moves(seen_turn, seen_at) & (n > k[0]) & (n < k[-1]))
         b = placed(obstacle)
         limit = TOLERANCE*size+a.s.soft+b.s.soft
         ii = np.flatnonzero(whole & np.all(np.abs(a.center-b.center) < a.half+b.half-limit, axis=1))
@@ -985,17 +1006,20 @@ def _keyed(piece, objects, moving, free, solids, placed, spans, snaps, grid, hom
         if np.isinf(room) or other in free and _carries(obstacle, piece, moving, objects, steps, still, size, solids, limit):
             continue
         if guide.framed(one, two):
-            # The edge of a leaf goes into a narrow post at its hinge, and through it. The rest of the leaf does not.
-            near, passed = depth, []
+            # The edge of a leaf turns into the post at its hinge. The rest of the leaf does not.
             if (parts := guide.outer(piece)) is not None:
-                depth = np.zeros(len(times))
-                for beyond, more in (through(_like(a, s)) for s in parts):
-                    passed += more
-                    depth = np.maximum(depth, beyond)
-                # The box around a round or slanted leaf reaches farther than the leaf.
-                depth = np.minimum(depth, near)
-                depth = np.where(near > limit+max(room, min(HINGE[1]*guide.real, guide.edge())), near, depth)
-                room = max(room, guide.rests(one, two, limit))
+                if guide.jamb(one, two):
+                    near, depth = depth, np.zeros(len(times))
+                    for beyond, more in (through(_like(a, s)) for s in parts):
+                        passed += more
+                        depth = np.maximum(depth, beyond)
+                    # The box around a round or slanted leaf reaches farther than the leaf.
+                    depth = np.minimum(depth, near)
+                    depth = np.where(near > limit+max(room, min(HINGE[1]*guide.real, guide.edge())), near, depth)
+                n = np.arange(len(times))
+                seen = b.turn[n if b.s.carrier else 0*n].transpose(0, 2, 1) @ a.turn
+                shut = (np.einsum("nij,ij->n", seen, two.turn[1 if b.s.carrier else 0].T @ one.turn[1])-1)/2 > SHUTS
+                room = np.where(shut, max(room, guide.rests(one, two, limit)), room)
             else:
                 # A wheel that turns is nowhere where it was not before.
                 room = max(room, float(deep(one, two, np.array([0]))[0])-limit+CREEPS*size)

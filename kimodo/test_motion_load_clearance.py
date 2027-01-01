@@ -1,5 +1,6 @@
 """Read back the moving load itself. A clear hand does not imply a clear object."""
 from copy import deepcopy
+import itertools
 import re
 import unittest
 
@@ -382,6 +383,7 @@ class OwnWay(unittest.TestCase):
                 with self.subTest(deep=deep_, **more):
                     self.assertEqual(self.hinged(*leaf, 0, 100, others=others, **more), [])
                     self.assertIn("case", self.hinged(*leaf, 0, -90, others=others, **more))
+                    self.assertIn("case", self.hinged(*leaf, 0, -25, others=others, **more))
 
     def test_where_a_leaf_comes_to_rest(self):
         """Up to 8 cm in a wall were free at the end, along the whole leaf and for its handle."""
@@ -402,6 +404,49 @@ class OwnWay(unittest.TestCase):
                 self.assertEqual(sorted({row["obstacle"] for row in gone(args, 50) if grave(row, args)}), ["left", "right"])
                 args["objects"][0]["keys"][2]["degrees"] = 0
                 self.assertEqual(gone(args, 50), [])
+
+    def test_what_stands_near_a_hinge_and_is_no_frame(self):
+        """The room that a leaf has at its axis held for a pipe a hand's breadth beside it, for a step that the door was opened over and for a tube under a lid."""
+        door = [.45, 1, .018], [2.45, 1.01, 0], [2, 0, 0], [0, 1, 0]
+        pipe = lambda radius: {"name": "pipe", "shape": "cylinder", "from": [2.1, 0, -.1], "to": [2.1, 2.3, -.1], "radius": radius}  # noqa: E731
+        jamb, sill = box("jamb", [1.96, 1.02, 0], np.array([.04, 1.02, .055])), box("sill", [2.45, .03, .04], np.array([.5, .03, .06]))
+        step, post = box("step", [2.15, .035, -.42], np.array([.18, .035, .36])), box("post", [2.115, 1.2, -.063], np.array([.055, 1.2, .012]))
+        lid, tube = ([.35, .015, .3], [2, .81, -.3], [2, .81, 0], [1, 0, 0]), {"name": "tube", "shape": "cylinder", "from": [2.2, .79, -.07], "to": [2.2, .79, -.67], "radius": .03}
+        for more in ({}, dict(mechanism=dict(kind="hinge"))):
+            for name, leaf, degrees, others in (("pipe", door, (0, 90), [jamb, pipe(.043)]), ("pipe", door, (0, 90), [jamb, pipe(.03)]), ("post", door, (0, 90), [jamb, post]), ("step", door, (0, 79), [jamb, step]),
+                                                ("", door, (0, 90), [jamb, sill]), ("", door, (0, 90, 0), [jamb, sill])):
+                with self.subTest(name=name, degrees=degrees, **more):
+                    self.assertEqual(self.hinged(*leaf, *degrees, others=others, **more), [name] if name else [])
+            args = dict(objects=[dict(name="lid", origin=lid[2], axis=lid[3], keys=[dict(frame=0, degrees=95), dict(frame=40, degrees=0)], **more)], obstacles=[box("leaf", lid[1], np.array(lid[0]), object="lid"), tube])
+            with self.subTest("lid", **more):
+                self.assertEqual({row["obstacle"] for row in gone(args, 50) if grave(row, args)}, {"tube"})
+
+    def test_a_wheel_that_leaves_its_axle(self):
+        wheel = {"name": "wheel", "object": "wheel", "shape": "cylinder", "from": [2, .3, -.06], "to": [2, .3, .06], "radius": .3}
+        axle = {"name": "axle", "shape": "cylinder", "from": [2, .3, -.2], "to": [2, .3, .2], "radius": .04}
+        args = dict(objects=[dict(name="wheel", origin=[2, .3, 0], axis=[0, 0, 1], mechanism=dict(kind="hinge"), keys=[dict(frame=0, position=[2, .3, 0], degrees=0), dict(frame=20, position=[2, .3, 0], degrees=135)])],
+                    obstacles=[wheel, axle])
+        self.assertEqual(gone(args, 41), [])
+        args["objects"][0]["keys"].append(dict(frame=40, position=[2.8, .3, 0], degrees=0))
+        self.assertTrue([row for row in gone(args, 41) if grave(row, args)])
+
+    def test_a_pause_on_the_way_hides_nothing(self):
+        """Two panels changed sides with three frames of rest in between, and neither half of the way had both sides in it."""
+        for pause in (0, 1, 3, 9):
+            for one, two in (("a", "b"), ("b", "a")):
+                args = dict(objects=[dict(name=one, keys=[dict(frame=0, position=[2, 1, -.1]), dict(frame=20, position=[2, 1, 0])]), dict(name=two, keys=[dict(frame=20+pause, position=[2, 1, 0]), dict(frame=40, position=[2, 1, -.1])])],
+                            obstacles=[box("first", [2, 1, -.1], np.array([.26, .17, .0015]), object=one), box("second", [2, 1, 0], np.array([.25, .23, .0015]), object=two)])
+                with self.subTest(pause=pause, one=one):
+                    self.assertTrue([row for row in gone(args, 50) if grave(row, args)])
+        # One that rests in the middle of a pane.
+        args = carried((0, 0, 1, -.1, 0), (20, 0, 1, 0, 0), (26, 0, 1, 0, 0), (40, 0, 1, .1, 0), half=(.1, .1, .0015))
+        self.assertTrue([row for row in gone(args, 50, box("pane", [0, 1, 0], np.array([.3, .3, .002]))) if grave(row, args)])
+
+    def test_a_hull_with_tiny_edges(self):
+        corners = [[sign[k]*(.14 if k == long else .14-4e-8) for k in range(3)] for sign in itertools.product((1, -1), repeat=3) for long in range(3)]
+        args = dict(objects=[dict(name="block", keys=[dict(frame=0, position=[2, .85, 0]), dict(frame=25, position=[2.5, .85, 0])])],
+                    obstacles=[dict(name="chamfer", object="block", shape="convex", points=(np.array(corners)+[2, .85, 0]).tolist()), box("post", [2.5, .85, 0], np.array([.05, .5, .05]))])
+        self.assertEqual([row["obstacle"] for row in gone(args, 40)], ["post"])
 
     def test_a_wheel_turns_where_it_is(self):
         """The square around it has corners that a wheel does not have."""

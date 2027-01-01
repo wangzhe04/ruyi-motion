@@ -160,6 +160,18 @@ class Takes(KeyTests):
         args["poses"].sort(key=lambda pose: pose["frame"])
         self.assertEqual(self.walls(args), [])
 
+    def test_a_wall_between_two_places_of_the_hand(self):
+        """With one pose before it the hand came down through the wall a little later."""
+        for top in (1.07, 1.25):
+            args = dict(frames=55, layers=dict(alive=0), obstacles=[dict(name="carton-divider", boxMin=[-.25, .77, .34], boxMax=[-.23, top, .58])],
+                        poses=[dict(frame=0, rightHand=dict(position=[-.48, 1.04, .43], fingers="grip")), dict(frame=54, rightHand=dict(position=[0, 1.04, .43], fingers="grip"))])
+            with self.subTest(top=top):
+                told = " ".join(self.walls(args))
+                places = re.findall(r"at (\d+) with rightHand\.position \[(.+?)\]", re.search(r"It is only on its way there: add poses (.+), above its edge, or go around it\.", told)[1])
+                self.assertEqual(len(places), 2)
+                args["poses"][1:1] = [dict(frame=int(f), rightHand=dict(position=[float(v) for v in at.split(", ")])) for f, at in places]
+                self.assertEqual(self.walls(args), [])
+
     def test_a_hand_that_comes_over_the_front_of_a_niche(self):
         args = dict(carton(), frames=121)
         args["obstacles"] = [dict(name=f"carton-{name}", boxMin=low, boxMax=high) for name, low, high in (

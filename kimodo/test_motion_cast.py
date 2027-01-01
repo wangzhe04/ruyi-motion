@@ -468,6 +468,13 @@ class HoldTests(unittest.TestCase):
         self.assertRegex(" ".join(told), "from a's right hand .* from b's left hand ")
         with motion_rules.by(63):
             self.assertEqual(self.floating(args), [])
+        # To move the thing to one of them takes it away from the other.
+        self.assertNotIn("Move the thing", " ".join(told))
+        hands = play(args).actors
+        for name, side, text in zip("ab", ("right", "left"), told):
+            by = np.array(json.loads(text.split("Move that hand by ")[1].split("]")[0]+"]"))
+            spot = body.frame(hands[name].tracks, side+"-hand", 1.)[1][0]+by
+            self.assertLess(np.abs(spot-[0, 1.05, 1.]).max(), .051)
 
     def test_a_finger_on_it_is_enough_and_a_small_person_has_small_hands(self):
         """A scene asked for the palm within 5 cm, whoever it was."""

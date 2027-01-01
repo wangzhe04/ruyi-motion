@@ -4247,6 +4247,7 @@ def holder(args, contacts, joint, frame):
 FLOATS = .05                                    # metres between a thing and the nearest finger from which on nobody believes that this hand holds it
 UNDER = .03                                    # metres from the middle of the palm to the lowest finger of a fist, and a little
 FIST = .10                                     # metres that a hand closes round
+AMID = .02                                      # metres that the empty middle of a thing reaches out of it
 PALM_OUT = .03                                 # metres from the skin of a thing to the middle of a palm that lies on it
 
 
@@ -4279,7 +4280,7 @@ def grips(args, tracks, sk):
             if motion_rules.rule() >= 64 and not hold.get("hangs"):
                 spots = np.concatenate([p[:, None], reaching(tracks, sk, hold["joint"])], axis=1)*size
                 while_held = slice(f, rows[-1]["endFrame"])
-                gap = floats(beside(skins_of(args.get("obstacles", ()), row["name"]), home, row.get("points"), turned[while_held], at[while_held]*size, spots[while_held]))
+                gap = floats(beside(skins_of(args.get("obstacles", ()), row["name"]), home, row.get("points"), turned[while_held], at[while_held]*size, spots[while_held], size))
                 if gap > FLOATS*size:
                     rows[-1]["floatsMetres"] = round(gap, 3)
             if hold.get("snap") and f:
@@ -4301,30 +4302,30 @@ def grips(args, tracks, sk):
     return rows
 
 
-def beside(skins, home, points, turned, at, spots):
+def beside(skins, home, points, turned, at, spots, size=1.):
     """Metres between a held thing and the nearest of these places of a hand, in every frame. None for a thing without a body. All in metres of the scene.
     spots: palm and finger joints, frames x places x 3. points: the long way of the thing from its origin, or None."""
     if not skins or not len(spots):
         return None
     local = (spots-at[:, None]) @ turned
     gaps = [solid.distance(local+home) for solid in skins]
-    corners = np.concatenate([solid.corners for solid in skins])-home
-    # Its origin may be a grip that is not drawn, and a long thing is taken anywhere along its points. The empty middle of a ring or a carton is no grip.
-    if points is not None or not np.all((corners.min(axis=0) < -FLOATS) & (corners.max(axis=0) > FLOATS)) and not _amid(skins, home):
+    # Its origin may be a grip that is not drawn, and a long thing is taken anywhere along its points.
+    if points is not None or not amid(skins, home, size):
         long = np.zeros(3) if points is None else np.array(points, float)
         along = np.clip(local @ long/max(long @ long, 1e-12), 0., 1.)
         gaps.append(np.linalg.norm(local-along[..., None]*long, axis=-1))
     return np.min(gaps, axis=(0, 2))
 
 
-def _amid(skins, home):
-    """Does the origin lie in the hole of a ring?"""
-    return any(solid.shape == "ring" and np.linalg.norm(np.asarray(home)-solid.middle) < solid.radius-solid.rim for solid in skins)
+def amid(skins, home, size=1.):
+    """Does the origin lie between the solids, as in the empty middle of a ring or a carton? That is no grip. A handle that nobody drew is outside of them."""
+    corners = np.concatenate([solid.corners for solid in skins])-home
+    return bool(np.all((corners.min(axis=0) < AMID*size) & (corners.max(axis=0) > -AMID*size)))
 
 
 def floats(gaps):
-    """How far a thing is from the hand that has it. Fingers that come near only when they open again hold nothing."""
-    return 0. if gaps is None else float(np.sort(gaps)[len(gaps)//4])
+    """How far a thing is from the hand that has it, most of the time. Fingers that come near only when they open again hold nothing."""
+    return 0. if gaps is None else float(np.sort(gaps)[(len(gaps)-1)//2])
 
 
 def reaching(tracks, sk, joint):
@@ -4354,13 +4355,17 @@ def _skin_at(args, tracks, sk, row, joint, frame):
     carrier, size = carried_by(tracks, sk), args.get("characterScale", 1.)
     turned, at = tracks_of(args, len(tracks["root_positions"]), carrier)[name]
     home, p = home_of(row)*size, carrier(joint)[1]
-    if not skins or min(solid.distance(home[None])[0] for solid in skins) > .01*size and not (motion_rules.rule() >= 64 and _amid(skins, home)):
+    off = min((solid.distance(home[None])[0] for solid in skins), default=0.)
+    empty = motion_rules.rule() >= 64 and off > .01*size and "points" not in row and amid(skins, home, size)
+    if not skins or off > .01*size and not empty:
         return [0, 0, 0]
     if "points" in row:
         return _lifted(args, skins, turned[frame], at[frame]*size, home, size)
     spot = turned[frame].T @ (p[frame]-at[frame])*size+home
     skin = min(skins, key=lambda solid: solid.distance(spot[None])[0])
     if np.sort(np.ptp(np.asarray(skin.corners), axis=0))[1] <= FIST*size:
+        if empty:
+            return ((skin.surface(spot[None])[0]-home).round(2)+0.).tolist()                   # The rod of its frame, and not what is in the middle of it.
         return _lifted(args, skins, turned[frame], at[frame]*size, home, size) if motion_rules.rule() >= 64 else [0, 0, 0]
     return (((skin.surface(spot[None])+PALM_OUT*size*skin.out(spot[None]))[0]-home).round(2)+0.).tolist()
 
@@ -4371,8 +4376,8 @@ def _lifted(args, skins, turned, at, home, size):
     low = min(float((turned @ (solid.corners-home).T)[1].min()) for solid in skins)
     if low <= (.005-UNDER)*size:
         return [0, 0, 0]
-    under = at-[0., UNDER*size, 0.]
-    if under[1] > args.get("groundMetres", 0.)*size and not any(Solid(box).distance(under[None])[0] < 0. for box in args.get("obstacles", ()) if not box.get("object") and not box.get("ghost")):
+    under = at+np.linspace(low, -UNDER*size, 7)[:, None]*[0., 1., 0.]
+    if under[-1, 1] > args.get("groundMetres", 0.)*size and not any(Solid(box).distance(under).min() < .005*size for box in args.get("obstacles", ()) if not box.get("object") and not box.get("ghost")):
         return [0, 0, 0]                                       # Nothing is under it that the fist could go into.
     return ((turned.T @ [0., math.ceil((UNDER*size+low)*100-1e-6)/100, 0.]).round(2)+0.).tolist()
 

@@ -437,7 +437,7 @@ def _loose(stage, row, hold, part):
     skins = solver.skins_of(stage.boxes, row["name"])
     spots = np.concatenate([palm[:, None], solver.reaching(actor.tracks, skeleton(77), joint)*actor.size], axis=1)[first:end]
     if skins:
-        gap = solver.floats(solver.beside(skins, home, row.get("points"), turned[first:end], at[first:end], spots))
+        gap = solver.floats(solver.beside(skins, home, row.get("points"), turned[first:end], at[first:end], spots, actor.size))
     else:
         # Nothing is known of its size, so the palm belongs to its origin or to the line that it is held by.
         long = np.array(row.get("points", (0., 0., 0.)), float)
@@ -449,8 +449,11 @@ def _loose(stage, row, hold, part):
     near = [solid.surface((spot+home)[None])[0]-home for solid in skins] or [np.zeros(3)]
     shift = turned[first] @ (spot-min(near, key=lambda point: np.linalg.norm(spot-point)))
     write = lambda v: "["+", ".join(f"{x+0.:.3f}" for x in v)+"]"  # noqa: E731
-    return (f"{row['name']!r} floats {gap:.2f} m from {owner}'s {joint.replace('-', ' ')} when its hold begins at frame {first}. The palm is at {write(palm[first])}. "
-            f"Move the thing by {write(shift)} there, its boxes too, or put the hand on it in that pose: space {row['name']!r}.", first)
+    told = f"{row['name']!r} floats {gap:.2f} m from {owner}'s {joint.replace('-', ' ')} when its hold begins at frame {first}. The palm is at {write(palm[first])}. "
+    if "+" in hold["joint"]:
+        # Where it is moved to one of them, it is farther from the other.
+        return told+f"Move that hand by {write(-shift)} in the scene there and in the later poses, or draw the handle that it holds as a box of {row['name']!r}.", first
+    return (f"{told}Move the thing by {write(shift)} there, its boxes too, or put the hand on it in that pose: space {row['name']!r}.", first)
 
 
 def floating(stage):

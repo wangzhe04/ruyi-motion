@@ -94,6 +94,21 @@ class RealUnits(KeyTests):
                 self.assertGreater(keys["held"][0]["floatsMetres"], .05)
                 with motion_rules.by(63):
                     self.assertTrue(self.author(**deepcopy(args))[0]["keys"]["passed"])
+        # A small person has a small carton, and a rim on a pail takes its handle from nobody.
+        small = lambda v: [round(x*.5, 4) for x in v]  # noqa: E731
+        args = dict(frames=60, characterScale=.5, layers=dict(alive=0), objects=[dict(name="load", origin=small([-.25, 1.15, .4]), held=held)], obstacles=[dict(wall, boxMin=small(wall["boxMin"]), boxMax=small(wall["boxMax"])) for wall in walls],
+                    poses=[dict(pose, rightHand=dict(pose["rightHand"], position=small([-.25, 1.12, .4]))) for pose in poses[:1]])
+        self.assertFalse(self.author(**deepcopy(args))[0]["keys"]["passed"])
+        pail = [{"name": "pail", "object": "load", "shape": "cylinder", "from": [-.25, .75, .4], "to": [-.25, .99, .4], "radius": .2}, dict(ring, name="rim", center=[-.25, .99, .4], axis=[0, 1, 0], thickness=.024)]
+        args = dict(frames=60, layers=dict(alive=0), objects=[dict(name="load", origin=[-.25, 1.12, .4], held=held)], obstacles=pail, poses=poses[:1])
+        self.assertTrue(self.author(**deepcopy(args))[0]["keys"]["passed"])
+        # Who does what the note says has the hand on the wall of the carton, and not in the middle of it again.
+        args = dict(frames=60, layers=dict(alive=0), objects=[dict(name="load", origin=[-.25, 1.15, .4], held=held)], obstacles=walls, poses=deepcopy(poses[:1]))
+        told = self.author(**deepcopy(args))[0]["keys"]["warnings"][0]
+        place = json.loads(re.search(r"in that pose: (\{.*?\}), with", told)[1])["position"]
+        args["poses"][0]["rightHand"]["position"] = (np.array(place)+[-.25, 1.15, .4]).tolist()
+        self.assertNotIn("floatsMetres", self.author(**deepcopy(args))[0]["keys"]["held"][0])
+        args = dict(frames=60, layers=dict(alive=0), objects=[dict(name="load", origin=[-.25, 1.008, .4], held=held)], obstacles=[low], poses=poses)
         # A handle that nobody drew lies outside of the head of a hammer, and the handle of a mug is a small ring.
         args["objects"][0]["origin"] = [-.25, 1.12, .4]
         self.assertTrue(self.author(**deepcopy(args))[0]["keys"]["passed"])

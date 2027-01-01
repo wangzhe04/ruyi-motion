@@ -77,6 +77,19 @@ class Corner(unittest.TestCase):
         self.assertEqual(motion_corner.cuts(args, tracks, moving), [])
         self.assertGreater(np.linalg.norm((moving["box"][1]-tracks["root_positions"])[:, [0, 2]], axis=1)[:61].min(), .33)
 
+    def test_the_hips_of_who_walks_on_sway_and_the_box_does_not(self):
+        """The keys for the walk after the turn had the sway of the gait in them: 176, 184, 176 degrees. A hand in the space of the box went into it there."""
+        frames = np.arange(101)
+        yaw = np.interp(frames, [10, 40], [0., 180.])+np.where(frames > 40, 5*np.sin((frames-40)*2*np.pi/24), 0.)
+        hips = np.stack([0.*yaw, np.full(101, .95), -np.interp(frames, [40, 100], [0., 2.])], axis=1)
+        tracks = dict(global_rot_mats=np.array([turned((0., y, 0.)) for y in yaw])[:, None], root_positions=hips)
+        args = around(180, first=10, last=96)
+        args["objects"][0]["keys"][1]["position"] = [0, 1, round(float(hips[96, 2])-.45, 3)]
+        row, = motion_corner.cuts(args, tracks, solver.tracks_of(args, 101, None))
+        later = [key for key in row["keys"] if key["frame"] > 38]
+        self.assertTrue(later)
+        self.assertEqual({key["degrees"] for key in later}, {180})
+
     def test_a_key_that_only_turns_it_is_no_place(self):
         args = around(180, dict(frame=50, degrees=90))
         row, = cuts(args, 180)

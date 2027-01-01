@@ -18,6 +18,7 @@ STEP = 90.                                     # a key for every so many degrees
 MORE = 4                                       # keys that are added where those are not enough, as on a walk that ends in a turn
 WORSE = .02                                    # metres that such a key may bring the thing nearer to the body before the turn or after it
 CLOSE = 3                                      # frames between two keys
+SWAY = 12.                                     # degrees that the hips turn to and fro in a walk
 
 
 def heading(turned):
@@ -129,12 +130,14 @@ def around(args, row, one, two, a, b, way, count):
             last = dict(frame=two["frame"], degrees=round(sign*final, 2)+0., instead=two["degrees"], later=sign*360*whole if any("degrees" in key and key["frame"] > two["frame"] for key in row["keys"]) else 0)
 
     def key(f):
-        part = (way.yaw[f]-way.yaw[a])/turn
-        reach, angle = way.away[a]+part*(way.away[b]-way.away[a]), way.side[a]+part*swing+math.radians(way.yaw[f])
+        # The hips of somebody who walks sway. What is carried straight on keeps its angle.
+        faces = next((way.yaw[end] for end in (a, b) if abs(way.yaw[f]-way.yaw[end]) < SWAY), way.yaw[f])
+        part = (faces-way.yaw[a])/turn
+        reach, angle = way.away[a]+part*(way.away[b]-way.away[a]), way.side[a]+part*swing+math.radians(faces)
         spot = way.hips[f][0]+reach*math.sin(angle), way.at[f][1], way.hips[f][1]+reach*math.cos(angle)
         made = dict(frame=int(f), position=[round(float(v), 2)+0. for v in spot])
         if upright:
-            made["degrees"] = round(sign*(first+(way.yaw[f]-way.yaw[a])+part*(final-first-turn)))+0
+            made["degrees"] = round(sign*(first+(faces-way.yaw[a])+part*(final-first-turn)))+0
         return made
     def tried(frames):
         written = {k["frame"]: dict(k) for k in row["keys"]}
