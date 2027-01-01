@@ -20,7 +20,7 @@ SUBSTEPS = 12                       # samples per frame at most
 LIMIT = 24
 FAILS = .02                         # reference metres beyond both softnesses from which on a take does not pass
 CREEPS = .005                       # so much deeper than at rest is still the play of a drawer
-HINGE = .10, .08                    # what stands so near to the axis of a door is its frame, and the edge of the leaf may turn so far into it
+HINGE = .10, .08, .12               # what stands so near to the axis of a door is its frame, the edge of the leaf may turn so far into it, and a leaf is thinner than that
 ALONG, STRAIGHT = .05, .01          # how far a guided way leaves the level or the plumb, per metre, and the line itself
 NEAR = .15                          # the edge, that is the leaf up to here. The rest of it belongs beside the frame and not in it
 SUNK = .5                           # a drawer that is shut is at least so much of its length inside a cabinet that is one solid
@@ -396,6 +396,8 @@ class Guide:
         play = max(0., float(deep(a, b, np.array([0]))[0])-limit)+CREEPS*self.size
         if beside and self.mechanism and self._shuts_in(a, b, others):
             play = max(play, float(deep(a, b, np.array([1]))[0])-limit+CREEPS*self.size)
+        if beside and on:
+            play = min(play, HINGE[1]*self.real)
         if not (self.mechanism or beside):
             # It may be a box that is pushed as well as a drawer on its board, or a cart that stands in the wall. What would fail is told of both.
             play = min(play, (FAILS-TOLERANCE)*self.size) if not on or self.slides and self.level else 0.
@@ -419,7 +421,14 @@ class Guide:
 
     def framed(self, a, b):
         """Does this door turn beside the other solid, as beside its frame?"""
-        return self.turns and not (stands(a, b, 0) and not self.mechanism and abs(self.axis[1]) > .9) and self._beside(a, b)
+        return self.turns and not (stands(a, b, 0) and not self.mechanism and abs(self.axis[1]) > .9 and not self._leaf(a.s)) and self._beside(a, b)
+
+    def _leaf(self, s):
+        """A board with the axis at its edge is a door, also where nobody says so and its lower edge is in the sill. A box turns about its middle where it stands."""
+        block = _block(s)
+        flat = np.abs(block.turned.T @ self.axis) < .7
+        k = int(np.where(flat, block.half, -1.).argmax())
+        return 2*block.half.min() < HINGE[2]*self.real and block.half[k] > 4*block.half.min() and abs((self.home-block.middle) @ block.turned[:, k]) > block.half[k]-HINGE[0]*self.real
 
     def _at_home(self, a, b, others):
         """Is the other solid the cabinet of this drawer, or the wall into which this door slides? What it only runs into on its way is not, whatever mechanism it has."""

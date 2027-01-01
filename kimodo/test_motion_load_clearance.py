@@ -341,6 +341,20 @@ class OwnWay(unittest.TestCase):
                     self.assertEqual(turn([.4, .9, .01], [.4, 1, 0], [0, 0, 0], [0, 1, 0], -120, pane, **mechanism), ["pane"])
                     self.assertEqual(turn([.4, .9, .01], [.4, 1, 0], [0, 0, 0], [0, 1, 0], 120, pane, **mechanism), [])
 
+    def test_a_door_that_stands_in_its_sill_is_known_by_its_shape(self):
+        """The car of the first published example: a leaf 4 cm in the sill, without a word about a hinge."""
+        sill, pillar = box("sill", [-.07, .305, .25], np.array([.05, .055, .7])), box("pillar", [-.07, .925, .99], np.array([.03, .075, .04]))
+        def swung(half, middle, origin, degrees=-43):  # noqa: E301
+            args = carried((16, *origin, 0), (38, *origin, degrees), (133, *origin, degrees), (144, *origin, 0), axis=[0, 1, 0])
+            args["obstacles"] = [box("leaf", middle, np.array(half), object="box")]
+            return sorted({row["obstacle"] for row in gone(args, 150, sill, pillar) if grave(row, args)})
+        self.assertEqual(swung([.02, .265, .7], [-.04, .585, .25], [-.02, 0, .97]), [])
+        # As deep in it, a box that turns about its middle or about its end is no door.
+        self.assertEqual(swung([.1, .265, .1], [-.04, .585, .25], [-.04, 0, .25]), ["sill"])
+        self.assertEqual(swung([.1, .265, .2], [-.04, .585, .77], [-.04, 0, .97]), ["sill"])
+        # And a board that goes round in its middle, as a turnstile does, has no frame there.
+        self.assertEqual(swung([.02, .265, .6], [-.04, .585, .25], [-.04, 0, .25]), ["sill"])
+
     def test_a_block_that_should_be_hollow_may_be_a_thing_of_its_own(self):
         """A carton that somebody carries off later. 'Move it past the carton at another time' helps nobody who puts something into it."""
         args = carried((0, 0, .8, .5, 0), (40, 0, .1, .5, 0), half=(.1, .015, .075))

@@ -1812,7 +1812,7 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
         targets = clear_targets(asked, tracks, sk, keys["clearance"]) if motion_rules.rule() >= 63 else None
         if motion_rules.rule() >= 64:
             import motion_inside
-            targets.update(motion_inside.advice(asked, tracks, sk, plain))
+            targets.update(motion_inside.advice(asked, tracks, sk, plain, targets))
         warnings = warnings+motion_readback.warn(plain, targets=targets)
         keys["passed"] = keys["passed"] and not keys["clearance"]
         keys["reviewFrames"] = sorted({*keys["reviewFrames"], *(row["peakFrame"] for row in keys["clearance"][:4])})

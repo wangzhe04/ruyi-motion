@@ -90,8 +90,9 @@ def fingers(side, palm, into):
     return palm, np.cross(into, palm)*(1. if side == "right" else -1.)
 
 
-def advice(asked, tracks, sk, rows):
-    """What to write for a hand or an arm that is in the wall of something it reaches into: by (part, obstacle, peak frame). Each text is the rest of the sentence."""
+def advice(asked, tracks, sk, rows, targets=()):
+    """What to write for a hand or an arm that is in the wall of something it reaches into: by (part, obstacle, peak frame). Each text is the rest of the sentence.
+    targets: what is known already, as a place for a hand that was sent into a solid. That stays."""
     import motion_keys_solve as solver
     from motion_load_clearance import thickness
     size, sides, found, told = asked.get("characterScale", 1.), {}, {}, {}
@@ -111,8 +112,8 @@ def advice(asked, tracks, sk, rows):
             next((k for k in range(len(mine)-1, -1, -1) if mine[k]["frame"] < row["startFrame"]), None)) if k is not None]
         if row["part"].endswith("hand") and (deep := next((mine[k] for k in here if row["obstacle"] in mine[k]["in"]), None)):
             if thickness(next(s for s in placed if s.name == row["obstacle"])) > SOLID[0]*size:
-                found[key] = (f"{side}Hand.position at {deep['frame']} lies in it. If {row['obstacle']} is hollow, as a carton, a bin or a cup is, write it as boards and not as "
-                              "one solid. If not, move the target out of it.")
+                hollow = f"If {row['obstacle']} is hollow, as a carton, a bin or a cup is, write it as boards and not as one solid."
+                found[key] = f"{targets[key]}. {hollow}" if key in targets else f"{side}Hand.position at {deep['frame']} lies in it. {hollow} If not, move the target out of it."
             continue
         k = next((k for k in here if mine[k]["open"] and row["obstacle"] in mine[k]["open"]["walls"]), None)
         if k is None:

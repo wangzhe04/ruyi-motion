@@ -160,6 +160,8 @@ class Takes(KeyTests):
         args["obstacles"][1:] = [dict(name="carton-solid", boxMin=[-.15, .6, .33], boxMax=[.25, .86, .67])]
         told = self.walls(args)
         self.assertIn("If carton-solid is hollow, as a carton, a bin or a cup is, write it as boards and not as one solid.", " ".join(told))
+        # The place for the hand, if it is none, is named as before.
+        self.assertRegex(" ".join(told), r"Write rightHand\.position \[.+?\] at 25 and 45\. If carton-solid is hollow")
 
 
 del KeyTests
