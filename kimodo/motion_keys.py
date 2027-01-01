@@ -134,7 +134,7 @@ POSE = _object(
     way=dict(type="string", enum=list(WAYS), description="auto, here and in all later poses: place one hand, both hands on one thing, or a look, and leave out pelvis, spine and feet. Where a walk starts or ends pelvis.position alone is fine. The engine "
              "does it as a person would: stretch, go up on the toes, bend, squat, kneel, with steps or a turn. A named way is for this pose only. "
              "What you write counts. See result.keys.wayRequests for each request, skipped fields and fixes. ways lists the actions. Not with base."),
-    pelvis=_object(description="People stand at 1.008 with the knees bent 9 degrees. 1.0 bends them 17, 0.99 25, 0.975 33, 0.96 40, which looks like a crouch. "
+    pelvis=_object(description="People stand at 1.008, and 0.985 to 1.0075 is taken as that. 0.98 bends the knees 30 degrees, 0.96 40, which looks like a crouch. "
                                "Seated is about 0.55. Yaw 0 faces +Z, 90 faces +X. 0 to 360 is a full turn, 350 to 10 "
                                "is 20 degrees. pitch + tips forward, roll + to the left, both count on like yaw: a forward "
                                "roll is 0, 90, 180, 270, 360, a backward one goes down to -360. Degrees turn as written, "
@@ -243,6 +243,7 @@ PROPERTIES = dict(
         seatFit=dict(enum=[False, True, "linkedHands"], description="Adjust a terminal sit on a level soft box. True keeps explicit hand targets. linkedHands also permits free hand edits. See keys.seatFit."),
         passageFit=dict(type="boolean", description="With taskChecks.passages, try a shoulder turn and small hip shifts on a standalone walk. "
                          "Default false. keys.passageFit lists retained edits, including generated step poses. The checks alone never edit a motion."),
+        upright=dict(type="boolean", description="false keeps a pelvis at the written 0.985 to 1.0075 instead of 1.008. See keys.upright."),
         settle=dict(type="boolean", description="Small damped follow-through where a movement stops."), alive=motion_alive.ALIVE),
     style=motion_alive.STYLE, tempo=motion_timeline.TEMPO, chains=motion_chains.SCHEMA, face=motion_face.SCHEMA,
     speech=dict(motion_timeline.SPEECH, properties=dict(motion_timeline.SPEECH["properties"], gestures=motion_speech.GESTURES, listeners=motion_speech.LISTENERS, heard=motion_speech.HEARD, mouth=motion_face.MOUTH)),
@@ -773,12 +774,53 @@ def chosen(args, *, told=True, feedback=None):
     return (motion_ways.fill(args, rows), rows) if rows else (args, None)
 
 
+STANDING, ABOUT = 1.008, (.985, 1.0075)        # pelvis heights of the reference person: who stands upright, and what requests write for it
+
+
+def upright(args):
+    """The request in reference size with the height of people who stand upright. The manual used to say 1.0 for it, which bends the knees by 17 degrees, and
+    agents write .985 to 1.0. uprightReport tells where. Who stands has both feet on something. In steps that somebody wrote foot by foot the other foot would
+    come off, and both ends of a turn on the spot keep their height, or the body bobs between its short steps."""
+    if motion_rules.rule() < 64 or "base" in args or args.get("layers", {}).get("upright") is False:
+        return args
+    ground, poses, tilt, feet, parts, yaw, rows = args.get("groundMetres", 0.), [], {}, {}, None, 0., []
+    flights = [(row["startFrame"], row["endFrame"]) for row in args.get("ballistic", ())]
+    for i, pose in enumerate(args["poses"]):
+        pelvis, moved = pose.get("pelvis", {}), args["poses"][i-1].get("move") if i else None
+        if "pose" in pose:
+            tilt = {}
+        if "pose" in pose or moved:
+            feet = {}
+        tilt = {**tilt, **{key: pelvis[key] for key in ("pitchDegrees", "rollDegrees") if key in pelvis}}
+        yaw = pelvis.get("yawDegrees", yaw)
+        feet = {**feet, **{side: pose[side+"Foot"]["position"] for side in ("left", "right") if pose.get(side+"Foot", {}).get("space", "world") == "world" and "position" in pose.get(side+"Foot", {})}}
+        parts = [part.split("@")[0] for part in pose["support"]] if "support" in pose else parts
+        high = round(pelvis["position"][1]-ground, 4) if "position" in pelvis and "anchor" not in pelvis else 0.
+        if (ABOUT[0] <= high <= ABOUT[1] and "turn" not in (pose.get("move"), moved) and "source" not in pose.get("pose", {}) and max(map(abs, tilt.values()), default=0.) <= 20
+                and (parts is None or {"left-foot", "right-foot"} <= {*parts} and "pelvis" not in parts) and not any(a <= pose["frame"] <= b for a, b in flights)):
+            (x, _, z), turn, leg = pelvis["position"], math.radians(yaw), .854
+            # A leg that reaches to the side or ahead does not reach as far down.
+            wide = max((math.hypot(x+s*.1*math.cos(turn)-feet[side][0], z-s*.1*math.sin(turn)-feet[side][2]) for side, s in (("left", 1), ("right", -1)) if side in feet), default=0.)
+            used = round(STANDING-leg+math.sqrt(max(0., leg**2-max(0., wide-.03)**2)), 4)
+            if used > high:
+                pose = dict(pose, pelvis=dict(pelvis, position=[x, ground+used, z]))
+                rows.append((pose["frame"], high, used))
+        poses.append(pose)
+    if not rows:
+        return args
+    size = args.get("characterScale", 1.)
+    wrote, used = ([round(size*pick(row[k] for row in rows), 3) for pick in (min, max)] for k in (1, 2))
+    return dict(args, poses=poses, uprightReport=dict(frames=[row[0] for row in rows], writtenMetres=wrote, usedMetres=used, note=(
+        f"Who stands has the pelvis at {used[1]} m here, not at {wrote[0]} m as written, which bends the knees. layers.upright false keeps the written height.")))
+
+
 def walked(args, base, frames, *, loaded=None):
     """The request in reference size with its footsteps, the notes on them, and the poses it takes from clips."""
     import motion_keys_solve as solver
     args = fit(args)
     own, gestures = motion_speech.aside(args["poses"])
-    args = dict(args, poses=own) if gestures else args
+    wrote = dict(args, poses=own) if gestures else args
+    args = upright(wrote)
 
     def sources(request):
         if loaded is None:
@@ -792,7 +834,14 @@ def walked(args, base, frames, *, loaded=None):
         if "pivot" not in stepped:
             break
         # Walking and turning apart from each other. Every turn is only split once, so this comes to an end.
-        args = motion_steps.pivoted(args, stepped["pivot"])
+        pivot = stepped["pivot"]
+        if args is not wrote:
+            i = next(i for i, row in enumerate(wrote["poses"]) if row["frame"] == pivot["start"])
+            x, _, z = pivot["pose"]["pelvis"]["position"]
+            high = sum(row["pelvis"]["position"][1] for row in wrote["poses"][i:i+2])/2
+            pivot = dict(pivot, pose=dict(pivot["pose"], pelvis=dict(pivot["pose"]["pelvis"], position=[x, high, z])))
+        wrote = motion_steps.pivoted(wrote, pivot)
+        args = upright(wrote)
     stepped = motion_speech.among(stepped, gestures)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
     for gesture in written:
@@ -1426,6 +1475,8 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
     keys = solver.report(args, data, sk, trace)
     if "phraseReport" in args:
         keys["phrasing"] = args["phraseReport"]
+    if "uprightReport" in args:
+        keys["upright"] = args["uprightReport"]
     if "bracedStepsReport" in args:
         keys["bracedSteps"] = args["bracedStepsReport"]
     if "panelReachReport" in args:

@@ -21,7 +21,7 @@ FULL, SHORT = plugin.LISTED, plugin.shorter()
 FACTS = (
     ("which way it faces", r"faces \+Z, \+X is its left", r"faces \+Z, \+X is its left"),
     ("Y up, metres", r"World is Y up, metres", r"World is Y up, metres"),
-    ("standing and seated", r"People stand at 1\.008 .*Seated is about 0\.55", r"y is 1\.008 standing and about 0\.55 seated"),
+    ("standing and seated", r"People stand at 1\.008, .*Seated is about 0\.55", r"y is 1\.008 standing and about 0\.55 seated"),
     ("pelvis yaw", r"Yaw 0 faces \+Z, 90 faces \+X", r"pelvis yawDegrees 0 faces \+Z, 90 faces \+X"),
     ("pelvis pitch and roll", r"pitch \+ tips forward, roll \+ to the left", r"pitchDegrees \+ tips forward, rollDegrees \+ leans to the left"),
     ("spine", r"\+ is forward, to the left, turned left", r"spine leanDegrees \+ is forward, sideDegrees \+ to the left, twistDegrees \+ turns left"),

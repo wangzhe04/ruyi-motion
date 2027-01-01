@@ -565,7 +565,9 @@ def poses(keys, left, who=None, part="keys", edited=False, number=None):
     if isinstance(drawn, dict) and drawn.get("kept") is False and isinstance(drawn.get("why"), str):
         # The refused drawings are no part of this take. That it is the one of the poses alone, somebody should know.
         found.append(row("between_not_used", "flow", "note", "The take of the poses alone was kept. "+cut(drawn["why"])[0], **who))
-    return found+rest(part, keys, ("between", "next", "unmeasured", "targets", "contacts", "reach", "clearance", "interaction", "warnings", "ways", "wayRequests", "repairTrials", "handPath", "loadClearance", "grasp", "graspFit", "gripOffsets", "baseEdit", "phrasing", "bracedSteps", "panelReach", "passageFit", "seatFit", "lapFit", "handCrossings", "soleMotion", "task", "surfaceChecks", "surfaceFit", "passed"), left, who)
+    if isinstance(keys.get("upright"), dict) and isinstance(keys["upright"].get("note"), str):
+        found.append(row("stands_upright", "body", "note", keys["upright"]["note"], **who))
+    return found+rest(part, keys, ("between", "upright", "next", "unmeasured", "targets", "contacts", "reach", "clearance", "interaction", "warnings", "ways", "wayRequests", "repairTrials", "handPath", "loadClearance", "grasp", "graspFit", "gripOffsets", "baseEdit", "phrasing", "bracedSteps", "panelReach", "passageFit", "seatFit", "lapFit", "handCrossings", "soleMotion", "task", "surfaceChecks", "surfaceFit", "passed"), left, who)
 
 
 def _local_trials(keys, left, part):
