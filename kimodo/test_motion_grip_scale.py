@@ -102,6 +102,11 @@ class RealUnits(KeyTests):
         args = dict(frames=60, layers=dict(alive=0), objects=[dict(name="load", origin=[-.25, 1., .4], held=held)], obstacles=[dict(name="body", object="load", boxMin=[-.275, .988, .375], boxMax=[-.225, 1.012, .425])],
                     poses=[dict(frame=f, rightHand=up(y, fingers)) for f, y, fingers in ((0, 0, "open"), (30, 0, "open"), (36, .02, "grip"), (59, .18, "grip"))])
         self.assertFalse(self.author(**deepcopy(args))[0]["keys"]["passed"])
+        # Near for one quick moment and then far away for a long slow one: it hangs in the air for two seconds.
+        args.update(frames=90, poses=[dict(frame=f, rightHand=up(y, fingers)) for f, y, fingers in ((0, 0, "open"), (12, .1, "open"), (18, .1, "grip"), (89, .19, "grip"))])
+        args["objects"] = [dict(args["objects"][0], origin=[-.25, 1.023, .4], held=[dict(held[0], endFrame=90)])]
+        args["obstacles"] = [dict(name="body", object="load", boxMin=[-.275, 1.011, .375], boxMax=[-.225, 1.035, .425])]
+        self.assertFalse(self.author(**deepcopy(args))[0]["keys"]["passed"])
         # A small person has a small carton, and a rim on a pail takes its handle from nobody.
         small = lambda v: [round(x*.5, 4) for x in v]  # noqa: E731
         args = dict(frames=60, characterScale=.5, layers=dict(alive=0), objects=[dict(name="load", origin=small([-.25, 1.15, .4]), held=held)], obstacles=[dict(wall, boxMin=small(wall["boxMin"]), boxMax=small(wall["boxMax"])) for wall in walls],

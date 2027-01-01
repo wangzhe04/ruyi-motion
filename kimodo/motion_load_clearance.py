@@ -21,7 +21,7 @@ LIMIT = 24
 FAILS = .02                         # reference metres beyond both softnesses from which on a take does not pass
 CREEPS = .005                       # so much deeper than at rest is still the play of a drawer
 SILL, SHUTS = .25, np.cos(np.radians(35.))      # a sill is no wider than that, and a leaf is in it only so near to where it comes to rest
-BEGINS = .02                        # so far from the axis along the leaf begins what the leaf is hung on or shuts into
+BEGINS = .02, .055                  # so far from the axis along the leaf begins what the leaf is hung on, and the sill or the cabinet that it shuts into
 JAMB = .03                          # what is so much farther from the axis than the leaf is thick is no part of its frame
 FLAT = .998                         # the cosine of 3.6 degrees: a leaf that is shut lies flat
 HINGE = .10, .08, .12               # what stands so near to the axis of a door is its frame, the edge of the leaf may turn so far into it, and a leaf is thinner than that
@@ -374,6 +374,7 @@ class Guide:
     them from a box that somebody carries is the way: level, plumb or about one axis, with nothing else, or a mechanism that the author names."""
 
     def __init__(self, obj, turn, at, home, steps, size, corners):
+        self.others = ()                                                  # all solids that are no part of it, where it is at its ends
         k = np.flatnonzero(steps)
         frames = np.unique(np.r_[k, k+1])
         # Furniture has its size also where a child stands in front of it.
@@ -456,7 +457,7 @@ class Guide:
     def rests(self, a, b, limit):
         """Metres by which this leaf may be in the other thing where it comes to rest: it stands in its sill, or it shuts flush into a block that has no recess for it.
         A sill is as narrow as a wall. A step that the door is opened over is not."""
-        if not self._shut(a, b, 1) or self._begins(a, b, 1) > BEGINS*self.real:
+        if not self._shut(a, b, 1) or self._begins(a, b, 1) > BEGINS[1]*self.real:
             return 0.
         k = 1 if b.s.carrier else 0
         axis = a.turn[1] @ self.axis
@@ -479,24 +480,44 @@ class Guide:
         """Is this a door that stands open at first? What is wider than a sill and has it in it then is a step or a cupboard, whatever mechanism the door has."""
         return self.turns and abs(self.axis[1]) > .9 and self._leaf(a.s) and not self._shut(a, b, 0) and not self._narrow(a, b)
 
-    def _narrow(self, a, b):
+    def _narrow(self, a, b, k=None):
         """Is the other solid no wider than a sill, across the leaf where it is shut?"""
-        block, k = _block(a.s), 0 if self._shut(a, b, 0) else 1
+        block, k = _block(a.s), (0 if self._shut(a, b, 0) else 1) if k is None else k
         return np.ptp(b.s.corners @ (a.turn[k] @ block.turned[:, block.half.argmin()] @ b.turn[k if b.s.carrier else 0])) <= SILL*self.real
 
     def _shut(self, a, b, k):
-        """Is this door shut at its first place (0) or at its last one (1)? It is where it is turned less. Opened as far as it goes, it is in no sill."""
+        """Is this door shut at its first place (0) or at its last one (1)? It is where it is turned less, for doors are drawn shut. Opened as far as it goes, it is in no sill.
+        One that is drawn open tells it by the sill that lies under it at the other end only."""
         angles = [np.trace(b.turn[i if b.s.carrier else 0].T @ a.turn[i]) for i in (0, 1)]
-        return angles[k] >= angles[1-k]-1e-6
+        if abs(angles[0]-angles[1]) <= 1e-6:
+            return True
+        drawn = int(angles[1] > angles[0])
+        if abs(self.axis[1]) > .9 and self._leaf(a.s) and self._sill(a, b, 1-drawn) and not any(self._sill(a, c, drawn, False) for c in (b, *self.others) if c.s is not a.s):
+            drawn = 1-drawn
+        return k == drawn
 
-    def _begins(self, a, b, k):
-        """Metres from the axis at which the other solid begins along the leaf. A frame, a sill and a cabinet begin at the axis, and a rail under a lid does not."""
+    def _sill(self, a, b, k, low=True):
+        """Does the other solid lie along this leaf, from its axis on, as a sill, a wall or a cabinet does? low: only under it or over it, and no wider than a sill."""
+        (start, across, bottom), (stop, over, top), low_b, high_b = self._spans(a, b, k)
+        if self._begins(a, b, k) > BEGINS[1]*self.real or min(stop, high_b[0])-max(0., low_b[0]) < stop/2 or max(low_b[1]-over, across-high_b[1]) > JAMB*self.real:
+            return False
+        return not low or self._narrow(a, b, k) and min(top, high_b[2])-max(bottom, low_b[2]) < (top-bottom)/2
+
+    def _spans(self, a, b, k):
+        """Where this leaf and the other solid begin and end at this end of the way, in metres from the axis: along the leaf, across it and along the axis."""
         block = _block(a.s)
         flat = np.abs(block.turned.T @ self.axis) < .7
         along = block.turned[:, int(np.where(flat, block.half, -1.).argmax())]
-        along = a.turn[k] @ (along*(1. if (block.middle-self.home) @ along >= 0 else -1.))
-        j = k if b.s.carrier else 0
-        return float(((b.s.corners @ b.turn[j].T+b.shift[j]) @ along).min()-(a.turn[k] @ self.home+a.shift[k]) @ along)
+        along = along*(1. if (block.middle-self.home) @ along >= 0 else -1.)
+        ways, j = np.stack([along, np.cross(self.axis, along), self.axis], axis=1), k if b.s.carrier else 0
+        mine = (a.s.corners-self.home) @ ways
+        theirs = (b.s.corners @ b.turn[j].T+b.shift[j]-a.turn[k] @ self.home-a.shift[k]) @ a.turn[k] @ ways
+        return mine.min(axis=0), mine.max(axis=0), theirs.min(axis=0), theirs.max(axis=0)
+
+    def _begins(self, a, b, k):
+        """Metres from the axis at which the other solid begins along the leaf, or ends behind it. A frame, a sill and a cabinet begin at the axis, and a rail under a lid does not."""
+        _, _, low, high = self._spans(a, b, k)
+        return float(max(low[0], -high[0]))
 
     def _leaf(self, s):
         """A board with the axis at its edge is a door, also where nobody says so and its lower edge is in the sill. A box turns about its middle where it stands."""
@@ -590,8 +611,12 @@ class Guide:
         return b.s.shape in ("box", "convex") and np.abs(_facets(b.s)[1] @ across).max() > FLAT
 
     def jamb(self, a, b):
-        """Is the other solid right at the axis, where the leaf turns on its own thickness? A pipe a hand's breadth beside it is in the way."""
-        return self._beside(a, b, min(HINGE[0], thickness(a.s)/self.real+JAMB)) and self._begins(a, b, 0 if self._shut(a, b, 0) else 1) < BEGINS*self.real
+        """Is the other solid right at the axis, where the leaf turns on its own thickness, or does it run along the shut leaf from a little beside it?
+        A pipe a hand's breadth beside the axis or before it is in the way."""
+        k = 0 if self._shut(a, b, 0) else 1
+        (_, low, _), (_, high, _), theirs, beyond = self._spans(a, b, k)
+        return (self._beside(a, b, min(HINGE[0], thickness(a.s)/self.real+JAMB)) and (self._begins(a, b, k) < BEGINS[0]*self.real or self._sill(a, b, k, False))
+                and max(theirs[1]-high, low-beyond[1]) < JAMB*self.real)
 
     def _beside(self, a, b, within=HINGE[0]):
         """Is the other solid at the axis of this door? Along the part of the axis that the leaf has."""
@@ -1030,6 +1055,7 @@ def _keyed(piece, objects, moving, free, solids, placed, spans, snaps, grid, hom
         rest = guide.ends
         still = _still(rest, objects, moving)
         one, two, others = Body(piece, still), Body(obstacle, still), [Body(s, still) for s in solids if s.carrier != owner]
+        guide.others = others
         room = guide.room(one, two, limit, [c for c in others if c.s is not obstacle])
         if np.isinf(room) or other in free and _carries(obstacle, piece, moving, objects, steps, still, size, solids, limit):
             continue

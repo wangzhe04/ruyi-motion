@@ -435,6 +435,24 @@ class OwnWay(unittest.TestCase):
                 with self.subTest(name=name, degrees=degrees, **more):
                     self.assertEqual(self.hinged(*leaf, *degrees, others=[other], **more), [name] if name else [])
 
+    def test_a_frame_that_does_not_begin_at_the_hinge(self):
+        """Who hangs a door writes its sill or its cabinet a few centimetres beside the hinge. A bar that stands before the hinge, or behind it, is no frame."""
+        cuboid = lambda name, low, high: box(name, (np.array(low)+high)/2+[2, 0, 0], (np.array(high)-low)/2)  # noqa: E731
+        door, lid = ([.45, 1.02, .02], [2.45, 1.03, 0], [2, 0, 0], [0, 1, 0]), ([.4, .02, .25], [2, .8, -.25], [2, .8, 0], [1, 0, 0])
+        front, sash = ([.225, .5, .02], [2.225, .9, 0], [2, 0, 0], [0, 1, 0]), ([.18, .45, .02], [2.18, 1.25, 0], [2, .8, 0], [0, 1, 0])
+        sill, cabinet, chest = cuboid("sill", [.03, 0, -.06], [.9, .055, .06]), cuboid("cabinet", [.03, .35, -.01], [.47, 1.45, .6]), cuboid("chest", [-.4, .23, -.5], [.4, .812, -.035])
+        tube = lambda x, z, radius: {"name": "tube", "shape": "cylinder", "from": [2+x, .6, z], "to": [2+x, 2, z], "radius": radius}  # noqa: E731
+        bar = cuboid("bar", [-.4, .855, -.025], [.4, .92, .025])
+        for more in ({}, dict(mechanism=dict(kind="hinge"))):
+            for leaf, degrees, other in ((door, (90, 0), sill), (door, (0, 90), sill), (door, (0, -90), cuboid("sill", [-.06, 0, .03], [.06, .055, .9])),
+                                         (front, (90, 0), cabinet), (lid, (85, 0), chest), (lid, (45, 0), chest)):
+                with self.subTest("own", degrees=degrees, other=other["name"], **more):
+                    self.assertEqual(self.hinged(*leaf, *degrees, others=[other], **more), [])
+            tail = [.25, .4, .02], [2.11, 1.2, 0], [2, .8, 0], [0, 1, 0]
+            for leaf, degrees, other in ((sash, (0, 90, 0), tube(0, -.1, .033)), (tail, (90, 0), tube(-.095, 0, .035)), (([.25, .015, .16], [2, .8, -.16], [2, .8, 0], [1, 0, 0]), (0, 90), bar)):
+                with self.subTest("other", degrees=degrees, other=other["name"], **more):
+                    self.assertEqual(self.hinged(*leaf, *degrees, others=[other], **more), [other["name"]])
+
     def test_a_wheel_that_leaves_its_axle(self):
         wheel = {"name": "wheel", "object": "wheel", "shape": "cylinder", "from": [2, .3, -.06], "to": [2, .3, .06], "radius": .3}
         axle = {"name": "axle", "shape": "cylinder", "from": [2, .3, -.2], "to": [2, .3, .2], "radius": .04}

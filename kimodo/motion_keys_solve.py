@@ -4325,12 +4325,13 @@ def amid(skins, home, size=1.):
 
 
 def floats(gaps, at, size=1.):
-    """How far a thing is from the hand that has it, most of the time that it is on its way. Fingers that come near only before or after that hold nothing."""
+    """How far a thing is from the hand that has it, most of the time, and also most of the time that it is on its way: the larger one counts.
+    Fingers that come near only before or after that hold nothing, and neither do those that were near for one quick moment of a slow way."""
     if gaps is None:
         return 0.
+    most = lambda v: float(np.sort(v)[(len(v)-1)//2])  # noqa: E731
     moves = np.linalg.norm(np.gradient(at, axis=0), axis=1) > MOVES*size if len(at) > 2 else np.zeros(len(at), bool)
-    gaps = np.sort(gaps[moves] if moves.sum() > 2 else gaps)
-    return float(gaps[(len(gaps)-1)//2])
+    return max(most(gaps), most(gaps[moves]) if moves.sum() > 2 else 0.)
 
 
 def reaching(tracks, sk, joint):
