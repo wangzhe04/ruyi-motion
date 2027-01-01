@@ -77,6 +77,17 @@ class RealUnits(KeyTests):
                 args["objects"][0]["held"][0]["hangs"] = True
                 self.assertNotIn("floatsMetres", self.author(**deepcopy(args))[0]["keys"]["held"][0])
 
+    def test_a_thing_that_rests_long_before_it_goes_slowly(self):
+        """The hand lies on it for three seconds, opens, and then it rises by itself at 2.5 mm a frame, or turns where it is."""
+        gaps, still = np.r_[np.zeros(100), np.full(60, .08)], np.tile(np.eye(3), (160, 1, 1))
+        height, angle = np.r_[np.zeros(100), np.arange(60)*.0025], np.radians(np.r_[np.zeros(100), np.arange(60)*1.5])
+        rises = np.stack([0*height, height, 0*height], axis=1)
+        turns = np.stack([np.cos(angle), 0*angle, np.sin(angle), 0*angle, 1+0*angle, 0*angle, -np.sin(angle), 0*angle, np.cos(angle)], axis=1).reshape(-1, 3, 3)
+        for name, at, turned, far in (("rises", rises, still, True), ("turns", 0*rises, turns, True), ("rests", 0*rises, still, False)):
+            with self.subTest(name):
+                self.assertEqual(solver.floats(gaps, at, turned) > solver.FLOATS, far)
+                self.assertEqual(solver.floats(gaps*0, at, turned), 0.)
+
     def test_what_does_not_count_as_a_hand_on_it(self):
         """The empty middle of a ring, and fingers that come near only when they open again."""
         hand = lambda fingers: dict(position=[-.25, 1.12, .4], palm=[1, 0, 0], thumb=[0, 0, 1], fingers=fingers)  # noqa: E731

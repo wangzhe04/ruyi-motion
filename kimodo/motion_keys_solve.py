@@ -4247,7 +4247,7 @@ def holder(args, contacts, joint, frame):
 FLOATS = .05                                    # metres between a thing and the nearest finger from which on nobody believes that this hand holds it
 UNDER = .03                                    # metres from the middle of the palm to the lowest finger of a fist, and a little
 FIST = .10                                     # metres that a hand closes round
-MOVES = .003                                    # metres in a frame from which on a held thing is on its way
+MOVES = .001                                    # metres in a frame from which on a held thing is on its way, also of a place a hand's breadth beside it when it turns
 AMID = .045                                     # metres that the empty middle of a thing reaches out of it. A fist around a handle needs as much above the rim
 PALM_OUT = .03                                 # metres from the skin of a thing to the middle of a palm that lies on it
 
@@ -4281,7 +4281,7 @@ def grips(args, tracks, sk):
             if motion_rules.rule() >= 64 and not hold.get("hangs"):
                 spots = np.concatenate([p[:, None], reaching(tracks, sk, hold["joint"])], axis=1)*size
                 while_held = slice(f, rows[-1]["endFrame"])
-                gap = floats(beside(skins_of(args.get("obstacles", ()), row["name"]), home, row.get("points"), turned[while_held], at[while_held]*size, spots[while_held], size), at[while_held]*size, size)
+                gap = floats(beside(skins_of(args.get("obstacles", ()), row["name"]), home, row.get("points"), turned[while_held], at[while_held]*size, spots[while_held], size), at[while_held]*size, turned[while_held], size)
                 if gap > FLOATS*size:
                     rows[-1]["floatsMetres"] = round(gap, 3)
             if hold.get("snap") and f:
@@ -4324,13 +4324,14 @@ def amid(skins, home, size=1.):
     return bool(np.all((corners.min(axis=0) < AMID*size) & (corners.max(axis=0) > -AMID*size)))
 
 
-def floats(gaps, at, size=1.):
+def floats(gaps, at, turned, size=1.):
     """How far a thing is from the hand that has it, most of the time, and also most of the time that it is on its way: the larger one counts.
     Fingers that come near only before or after that hold nothing, and neither do those that were near for one quick moment of a slow way."""
     if gaps is None:
         return 0.
     most = lambda v: float(np.sort(v)[(len(v)-1)//2])  # noqa: E731
-    moves = np.linalg.norm(np.gradient(at, axis=0), axis=1) > MOVES*size if len(at) > 2 else np.zeros(len(at), bool)
+    speed = lambda v: np.sqrt((np.gradient(v, axis=0)**2).reshape(len(v), -1).sum(axis=1))  # noqa: E731
+    moves = speed(at)+FIST*size*speed(turned)/np.sqrt(2) > MOVES*size if len(at) > 2 else np.zeros(len(at), bool)
     return max(most(gaps), most(gaps[moves]) if moves.sum() > 2 else 0.)
 
 

@@ -453,6 +453,24 @@ class OwnWay(unittest.TestCase):
                 with self.subTest("other", degrees=degrees, other=other["name"], **more):
                     self.assertEqual(self.hinged(*leaf, *degrees, others=[other], **more), [other["name"]])
 
+    def test_what_only_meets_the_middle_of_a_leaf_is_no_frame(self):
+        """A door passed that opened 6 cm into a radiator, a cupboard that shut on a drawer, and a chest that shut on a rail, because they began as near to the hinge as a sill does."""
+        cuboid = lambda name, low, high: box(name, (np.array(low)+high)/2+[2, 0, 0], (np.array(high)-low)/2)  # noqa: E731
+        door, lid, front = ([.45, 1.02, .02], [2.45, 1.03, 0], [2, 0, 0], [0, 1, 0]), ([.4, .02, .25], [2, .8, -.25], [2, .8, 0], [1, 0, 0]), ([.225, .5, .02], [2.225, .9, 0], [2, 0, 0], [0, 1, 0])
+        post, sill = cuboid("post", [.91, 0, -.06], [1.04, 2.1, .06]), cuboid("sill", [-.06, 0, -.9], [.06, .055, -.03])
+        for more in ({}, dict(mechanism=dict(kind="hinge"))):
+            for leaf, degrees, other in ((door, (0, 90), cuboid("radiator", [-.14, .25, -.86], [.02, .95, -.04])), (door, (0, 90), cuboid("shelf", [-.18, 1.1, -.87], [.015, 1.2, -.05])),
+                                         (door, (0, 90), cuboid("step", [-.18, 0, -.88], [.05, .05, -.04])), (front, (90, 0), cuboid("drawer", [.04, .82, -.02], [.44, 1., .28])),
+                                         (front, (90, 0), cuboid("drawer", [0, .82, -.02], [.44, 1., .28])), (lid, (85, 0), cuboid("rail", [.17, .7, -.45], [.23, .82, -.04]))):
+                with self.subTest("other", other=other["name"], **more):
+                    self.assertEqual(self.hinged(*leaf, *degrees, others=[other, post], **more), [other["name"]])
+            # A floor and a ceiling say nothing of where a door is shut, a thin one has a sill too, and one that turns a little before its edge has its post behind that.
+            thin, inset = ([.45, 1.02, .0075], [2.45, 1.03, 0], [2, 0, 0], [0, 1, 0]), ([.4675, 1.02, .03], [2.4325, 1.03, 0], [2, 0, 0], [0, 1, 0])
+            for leaf, degrees, others in ((door, (0, 90), [sill, cuboid("floor", [-3, 0, -3], [3, .005, 3]), cuboid("ceiling", [-3, 2.9, -3], [3, 3, 3])]),
+                                          (thin, (90, 0), [cuboid("sill", [.052, 0, -.06], [.9, .055, .06])]), (inset, (0, 110), [cuboid("jamb", [-.14, 0, -.09], [-.04, 2.1, .09])])):
+                with self.subTest("own", others=[other["name"] for other in others], **more):
+                    self.assertEqual(self.hinged(*leaf, *degrees, others=others, **more), [])
+
     def test_a_wheel_that_leaves_its_axle(self):
         wheel = {"name": "wheel", "object": "wheel", "shape": "cylinder", "from": [2, .3, -.06], "to": [2, .3, .06], "radius": .3}
         axle = {"name": "axle", "shape": "cylinder", "from": [2, .3, -.2], "to": [2, .3, .2], "radius": .04}

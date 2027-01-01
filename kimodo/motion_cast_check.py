@@ -437,7 +437,7 @@ def _loose(stage, row, hold, part):
     skins = solver.skins_of(stage.boxes, row["name"])
     spots = np.concatenate([palm[:, None], solver.reaching(actor.tracks, skeleton(77), joint)*actor.size], axis=1)[first:end]
     if skins:
-        gap = solver.floats(solver.beside(skins, home, row.get("points"), turned[first:end], at[first:end], spots, actor.size), at[first:end], actor.size)
+        gap = solver.floats(solver.beside(skins, home, row.get("points"), turned[first:end], at[first:end], spots, actor.size), at[first:end], turned[first:end], actor.size)
     else:
         # Nothing is known of its size, so the palm belongs to its origin or to the line that it is held by.
         long = np.array(row.get("points", (0., 0., 0.)), float)

@@ -22,6 +22,7 @@ FAILS = .02                         # reference metres beyond both softnesses fr
 CREEPS = .005                       # so much deeper than at rest is still the play of a drawer
 SILL, SHUTS = .25, np.cos(np.radians(35.))      # a sill is no wider than that, and a leaf is in it only so near to where it comes to rest
 BEGINS = .02, .055                  # so far from the axis along the leaf begins what the leaf is hung on, and the sill or the cabinet that it shuts into
+LAP = .055, .20                     # so far along its axis may the end of a leaf stand in the sill that shows where it is shut, and in its own sill, as that of a car, where it is shut
 JAMB = .03                          # what is so much farther from the axis than the leaf is thick is no part of its frame
 FLAT = .998                         # the cosine of 3.6 degrees: a leaf that is shut lies flat
 HINGE = .10, .08, .12               # what stands so near to the axis of a door is its frame, the edge of the leaf may turn so far into it, and a leaf is thinner than that
@@ -457,7 +458,7 @@ class Guide:
     def rests(self, a, b, limit):
         """Metres by which this leaf may be in the other thing where it comes to rest: it stands in its sill, or it shuts flush into a block that has no recess for it.
         A sill is as narrow as a wall. A step that the door is opened over is not."""
-        if not self._shut(a, b, 1) or self._begins(a, b, 1) > BEGINS[1]*self.real:
+        if not self._shut(a, b, 1) or not self._lies(a, b, 1):
             return 0.
         k = 1 if b.s.carrier else 0
         axis = a.turn[1] @ self.axis
@@ -487,21 +488,31 @@ class Guide:
 
     def _shut(self, a, b, k):
         """Is this door shut at its first place (0) or at its last one (1)? It is where it is turned less, for doors are drawn shut. Opened as far as it goes, it is in no sill.
-        One that is drawn open tells it by the sill that lies under it at the other end only."""
+        One that is drawn open tells it by the sill that lies under it at the other end only, unless something at the place where it is drawn says that it is shut there."""
         angles = [np.trace(b.turn[i if b.s.carrier else 0].T @ a.turn[i]) for i in (0, 1)]
         if abs(angles[0]-angles[1]) <= 1e-6:
             return True
         drawn = int(angles[1] > angles[0])
-        if abs(self.axis[1]) > .9 and self._leaf(a.s) and self._sill(a, b, 1-drawn) and not any(self._sill(a, c, drawn, False) for c in (b, *self.others) if c.s is not a.s):
+        if abs(self.axis[1]) > .9 and self._leaf(a.s) and self._lies(a, b, 1-drawn, True) and not self._lies(a, b, drawn) and not any(
+                shows(a, c, drawn) and not shows(a, c, 1-drawn) for c in self.others if c.s is not b.s for shows in (self._lies, self._strikes)):
             drawn = 1-drawn
         return k == drawn
 
-    def _sill(self, a, b, k, low=True):
-        """Does the other solid lie along this leaf, from its axis on, as a sill, a wall or a cabinet does? low: only under it or over it, and no wider than a sill."""
-        (start, across, bottom), (stop, over, top), low_b, high_b = self._spans(a, b, k)
-        if self._begins(a, b, k) > BEGINS[1]*self.real or min(stop, high_b[0])-max(0., low_b[0]) < stop/2 or max(low_b[1]-over, across-high_b[1]) > JAMB*self.real:
+    def _lies(self, a, b, k, sill=False):
+        """Does the other solid lie along this leaf, from its axis on? A sill and a lintel do at an end of it, a wall, a cabinet and a chest over most of it. A radiator, a drawer and a rail only meet
+        the middle of it. sill: only what is at an end, and no wider than a sill."""
+        (start, across, bottom), (stop, over, top), low, high = self._spans(a, b, k)
+        if self._begins(a, b, k) > BEGINS[1]*self.real or min(stop, high[0])-max(0., low[0]) < stop/2 or max(low[1]-over, across-high[1]) > JAMB*self.real:
             return False
-        return not low or self._narrow(a, b, k) and min(top, high_b[2])-max(bottom, low_b[2]) < (top-bottom)/2
+        ends = [lap for lap, beyond in ((high[2]-bottom, bottom-low[2]), (top-low[2], high[2]-top)) if lap >= -LAP[0]*self.real and beyond >= -CREEPS*self.real]
+        if ends and min(ends) <= LAP[not sill]*self.real and (not sill or self._narrow(a, b, k)):
+            return True
+        return not sill and min(top, high[2])-max(bottom, low[2]) >= (top-bottom)/2
+
+    def _strikes(self, a, b, k):
+        """Does the other solid stand where the free edge of this leaf is, as the post does that it shuts against?"""
+        (_, across, bottom), (stop, over, top), low, high = self._spans(a, b, k)
+        return (abs(low[0]-stop) <= BEGINS[1]*self.real and max(low[1]-over, across-high[1]) <= 0. and min(top, high[2])-max(bottom, low[2]) >= (top-bottom)/2)
 
     def _spans(self, a, b, k):
         """Where this leaf and the other solid begin and end at this end of the way, in metres from the axis: along the leaf, across it and along the axis."""
@@ -515,9 +526,10 @@ class Guide:
         return mine.min(axis=0), mine.max(axis=0), theirs.min(axis=0), theirs.max(axis=0)
 
     def _begins(self, a, b, k):
-        """Metres from the axis at which the other solid begins along the leaf, or ends behind it. A frame, a sill and a cabinet begin at the axis, and a rail under a lid does not."""
-        _, _, low, high = self._spans(a, b, k)
-        return float(max(low[0], -high[0]))
+        """Metres from the axis at which the other solid begins along the leaf, or ends behind it. A frame, a sill and a cabinet begin at the axis, and a rail under a lid does not.
+        A leaf that reaches a little behind its axis has its frame behind that."""
+        (behind, _, _), _, low, high = self._spans(a, b, k)
+        return float(max(low[0], -high[0]-(-behind if 0. < -behind <= BEGINS[1]*self.real else 0.)))
 
     def _leaf(self, s):
         """A board with the axis at its edge is a door, also where nobody says so and its lower edge is in the sill. A box turns about its middle where it stands."""
@@ -614,9 +626,11 @@ class Guide:
         """Is the other solid right at the axis, where the leaf turns on its own thickness, or does it run along the shut leaf from a little beside it?
         A pipe a hand's breadth beside the axis or before it is in the way."""
         k = 0 if self._shut(a, b, 0) else 1
-        (_, low, _), (_, high, _), theirs, beyond = self._spans(a, b, k)
-        return (self._beside(a, b, min(HINGE[0], thickness(a.s)/self.real+JAMB)) and (self._begins(a, b, k) < BEGINS[0]*self.real or self._sill(a, b, k, False))
-                and max(theirs[1]-high, low-beyond[1]) < JAMB*self.real)
+        if self._lies(a, b, k):
+            return True
+        (_, low, _), (stop, high, _), theirs, beyond = self._spans(a, b, k)
+        return (self._beside(a, b, min(HINGE[0], thickness(a.s)/self.real+JAMB)) and self._begins(a, b, k) < BEGINS[0]*self.real
+                and max(theirs[1]-high, low-beyond[1]) < JAMB*self.real and min(stop, beyond[0]) < stop/2)
 
     def _beside(self, a, b, within=HINGE[0]):
         """Is the other solid at the axis of this door? Along the part of the axis that the leaf has."""
