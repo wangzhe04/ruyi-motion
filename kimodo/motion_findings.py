@@ -981,7 +981,7 @@ def scene(result, link, left):
 # Fields of a result that the readers above take.
 READ = frozenset(("keys", "interaction", "issues", "candidates", "takes", "notMade", "look", "notFitted", "notesNotUsed", "notesNoLongerGiven", "performers", "touches", "between", "warnings",
                   "problems", "scene", "space", "biomechanics", "craft", "timeMap", "intent", "targets", "status", "passed", "quality", "reviewUnavailable", "recommendedIndex",
-                  "timeMapSuggestion", "footSlide"))
+                  "timeMapSuggestion", "footSlide", "upright"))
 
 
 def foot_slide(one, left, found):
