@@ -5,6 +5,7 @@ meant, and the answer says how, once for all places. Anything that could mean tw
 import re
 
 NUMBERS = ("frames", "groundMetres", "characterScale")
+ALREADY = {"base", "continues", "sequence", "kits"}            # There are things already, and a row may only change one of them.
 HANDS = ("leftHand", "rightHand", "leftFoot", "rightFoot")
 
 
@@ -36,14 +37,25 @@ def mend(args):
                                for i, row in enumerate(args["objects"])]
     if late:
         said.append(f"The last frame of {', '.join(late)} was read as {frames-1}. A clip of {frames} frames ends there, the first is 0.")
+    still = [row for row in args["objects"] if isinstance(row, dict) and isinstance(row.get("origin"), list) and not {"keys", "held", "flights", "track", "mechanism"} & row.keys()
+             ] if isinstance(args.get("objects"), list) and not ALREADY & args.keys() else []
+    if still:
+        # A table, a jar that a hand only leans on. In an edit it could move a thing that is there already.
+        args["objects"] = [dict(row, keys=[dict(frame=0, position=row["origin"])]) if any(row is one for one in still) else row for row in args["objects"]]
+        said.append(f"{', '.join(str(row.get('name')) for row in still)} in objects has an origin and nothing that moves it, so it stands there all the time.")
     if isinstance(args.get("poses"), list):
-        poses, placed, looks = [], [], []
+        poses, placed, looks, eased = [], [], [], []
         for i, row in enumerate(args["poses"]):
             if isinstance(row, dict):
                 for key in HANDS:
                     if isinstance(row.get(key), dict) and {"relax", "position"} <= row[key].keys():
                         row = dict(row, **{key: {k: v for k, v in row[key].items() if k != "relax"}})
                         placed.append(f"poses[{i}].{key}")
+                eases = {str(row[key]["ease"]): row[key]["ease"] for key in (*HANDS, "pelvis") if isinstance(row.get(key), dict) and "ease" in row[key]}
+                if len(eases) == 1 and row.get("ease", *eases.values()) == next(iter(eases.values())):
+                    row = {key: {k: v for k, v in value.items() if k != "ease"} if key in (*HANDS, "pelvis") and isinstance(value, dict) else value for key, value in row.items()}
+                    row["ease"] = next(iter(eases.values()))
+                    eased.append(f"poses[{i}]")
                 head = row.get("head")
                 if isinstance(head, dict) and "lookAt" in head and len(head) > 1:
                     row = dict(row, head=dict(lookAt=head["lookAt"]))
@@ -53,7 +65,9 @@ def mend(args):
             said.append(f"relax was left out where a position is given: {', '.join(placed)}. A limb takes one of them.")
         if looks:
             said.append(f"The angles were left out where lookAt is given: {', '.join(looks)}. A head takes one of them.")
-        if placed or looks:
+        if eased:
+            said.append(f"ease was read as that of the whole pose: {', '.join(eased)}. A single limb has none.")
+        if placed or looks or eased:
             args["poses"] = poses
     return args, said
 

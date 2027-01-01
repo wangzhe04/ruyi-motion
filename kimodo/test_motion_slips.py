@@ -50,6 +50,28 @@ class Slips(unittest.TestCase):
         self.assertIn("poses[1].leftHand", said[0])
         self.assertIn("poses[0].head, poses[2].head", said[1])
 
+    def test_a_thing_that_only_has_an_origin_stands_there(self):
+        args = request(objects=[dict(name="table", origin=[0, .7, .5]), dict(name="cup", origin=[0, .8, .5], held=[dict(joint="right-hand", startFrame=10, endFrame=50)]), dict(name="tray")])
+        before = copy.deepcopy(args)
+        read, said = slips.mend(args)
+        self.assertEqual([row.get("keys") for row in read["objects"]], [[dict(frame=0, position=[0, .7, .5])], None, None])
+        self.assertEqual(said, ["table in objects has an origin and nothing that moves it, so it stands there all the time."])
+        self.assertEqual(args, before)
+        # Where there are things already, the row may move one of them.
+        for name in ("base", "continues", "sequence", "kits"):
+            self.assertEqual(slips.mend(args | {name: {}})[1], [])
+
+    def test_ease_on_a_limb_is_that_of_the_pose(self):
+        args = request(poses=[dict(frame=0, rightHand=dict(HAND, ease="smooth"), leftHand=dict(HAND)), dict(frame=40, ease="smooth", pelvis=dict(position=[0, 1, 0], ease="smooth")), dict(frame=89)])
+        before = copy.deepcopy(args)
+        read, said = slips.mend(args)
+        self.assertEqual(read["poses"], [dict(frame=0, ease="smooth", rightHand=HAND, leftHand=HAND), dict(frame=40, ease="smooth", pelvis=dict(position=[0, 1, 0])), dict(frame=89)])
+        self.assertEqual(said, ["ease was read as that of the whole pose: poses[0], poses[1]. A single limb has none."])
+        self.assertEqual(args, before)
+        # Two hands that want different ones, or a pose that has another: nobody knows which.
+        for pose in (dict(frame=0, rightHand=dict(HAND, ease="smooth"), leftHand=dict(HAND, ease="hold")), dict(frame=0, ease="hold", rightHand=dict(HAND, ease="smooth"))):
+            self.assertEqual(slips.mend(request(poses=[pose, dict(frame=89)])), (request(poses=[pose, dict(frame=89)]), []))
+
     def test_numbers_that_came_as_text(self):
         read, said = slips.mend(request(groundMetres="0", characterScale="1.1"))
         self.assertEqual((read["groundMetres"], read["characterScale"], len(said)), (0, 1.1, 2))
