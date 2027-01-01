@@ -19,6 +19,8 @@
 - 规则 64：东西按自己的 `keys` 移动时，也查它路上有没有陷进家具。陷进 2 厘米以上，从薄板的一面穿到另一面，或薄的东西几乎整个没进薄板里，就判不合格，拿在手里的东西也一样。抽屉在自己的柜子里滑、门在自己的门框里转不算。
 - 脚的 `contacts` 现在包括结束的那一帧。那个姿势里的膝盖朝向和脚跟会慢慢变过去，以前是在一帧里跳过去的。
 - 双手端着东西转身，东西却抄近路穿过身体时，提示会写明原因和第几帧，并给出该加的 `key`。
+- 手伸进敞口的箱子、桶、罐子，小臂却穿过箱壁时，提示会写明手指该朝哪、进出时在口沿上方加哪个姿势，不再叫你把手挪到箱子外面。手把东西放得太低、陷进桌面时，提示给出手该写的坐标。
+- 只写了 `origin` 的物体当作整段停在那里。`ease` 写在手、脚或骨盆里时，当作整个姿势的。两种读法都会在回答里说明。
 - 合格的动作也会提醒两件事：坐着时空着的手停在大腿上方，没有放下；请求里说喝，杯子却没到嘴边。两条都不影响合格。
 - 请求里有 `between` 时，回答会提醒：之后改姿势也要继续带着它。`poses`、`objects`、`obstacles` 写成读不懂的形状时，会说明是哪一处、该怎么写。`way` 放弃迈步时写出真正的原因。
 - 两腿长时间穿在一起，而左脚大部分时间在右脚的右边时，报告会说明两种可能：人转了身而脚没跟着迈，就在前一个姿势写 `move=turn`；否则核对 `leftFoot` 和 `rightFoot` 是否写反。它还写出那一帧人的左边是哪个方向，不再劝你把脚分开。
@@ -50,6 +52,8 @@
 - Rules 64: a thing that moves by its own `keys` is measured against the furniture on its way. More than 2 cm inside something, right through a thin board, or a thin thing that is nearly gone in one, fails the take, also for a thing in the hand. A drawer in its own cabinet and a door in its own frame do not count.
 - A foot in `contacts` now keeps its place through the frame in which the window ends. What that pose says of knee and heel comes about over the whole stretch, no longer within one frame.
 - When the body turns with a thing in both hands and the thing takes the short way through it, the note says so and gives the frame and the `key` to add.
+- When a hand reaches into an open carton, bin or jar and the forearm is in its wall, the note says which way the fingers have to point and which pose over the rim to add. It no longer sends the hand out of the carton. Where the hand puts a thing too low, into the top of a table, the note gives the place for the hand.
+- An object that has only an `origin` stands there all the time. `ease` inside a hand, a foot or the pelvis is read as that of the whole pose. The answer says both.
 - Two things are mentioned in a take that passes: an idle hand in the air over the lap of somebody who sits, and a request to drink in which the cup never comes to the lips. They fail nothing.
 - A request with `between` is told to keep it when a pose changes afterwards. Where `poses`, `objects` or `obstacles` have a shape that cannot be read, the answer names the place and shows how it is written. Where `way` gives up a step, it says the real reason.
 - When the legs go through each other for a second or more with the left foot mostly on the right side of the right one, the report names both causes: hips that turned while the feet stayed, which need `move=turn` on the pose before, or `leftFoot` and `rightFoot` exchanged. It gives the person's own left at that frame and no longer says to set the feet farther apart.
