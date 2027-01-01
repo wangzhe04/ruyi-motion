@@ -130,6 +130,19 @@ class Sweep(unittest.TestCase):
         row, = collisions(args, {"load": motion([.18, .18])}, 2)
         self.assertAlmostEqual(row["depthMetres"], .02)
 
+    def test_a_held_sheet_does_not_slip_through_a_pane_between_two_samples(self):
+        """Where no sample had the two in each other, nothing was asked of the way between them."""
+        for shift in np.linspace(0, .04, 8, endpoint=False):
+            with self.subTest(shift=shift):
+                sheet = box("sheet", [-.6+shift, 0, 0], np.array([.001, .1, .15]), object="load")
+                args = scene(sheet, box("pane", half=np.array([.002, .5, .5])))
+                args["objects"][0].update(origin=[-.6+shift, 0, 0])
+                args["objects"][0]["held"][0].update(endFrame=31)
+                row, = collisions(args, {"load": motion(np.linspace(-.6, .6, 31)+shift)}, 31)
+                self.assertTrue(row["through"] and grave(row, args))
+                with motion_rules.by(63):
+                    self.assertFalse([r for r in collisions(args, {"load": motion(np.linspace(-.6, .6, 31)+shift)}, 31) if "through" in r])
+
     def test_a_held_ladle_that_is_stuck_in_the_wall_of_a_pot(self):
         """Held askew, it pokes out on both sides of a thin wall and goes back the way it came. No point of it is ever deep in the wall."""
         cup = dict(name="cup", object="load", shape="cylinder", radius=.048, **{"from": [0, 0, 0], "to": [0, .03, 0]})
@@ -244,12 +257,107 @@ class OwnWay(unittest.TestCase):
             with self.subTest(end=end):
                 row, = gone(carried((10, 0, 1, .42, 0), (40, 0, 1, end, 0), half=(.16, .1, .1)), 50, cabinet)
                 self.assertTrue(grave(row, {}))
-        self.assertIn('If cabinet is hollow, as a shelf, a bin, an oven or a cup is, write it as boards and not as one solid. If box is a drawer of it, give box mechanism {"kind":"slider"}.', row["fix"])
+        # It ends with its front far behind the face of it. No mechanism makes that right, so none is offered.
+        self.assertIn("If cabinet is hollow, as a shelf, a bin, an oven or a cup is, write it as boards and not as one solid.", row["fix"])
+        self.assertNotIn("mechanism", row["fix"])
         # A drawer that is never shut in the take says so by its mechanism.
         half_open = carried((10, 0, 1, .55, 0), (40, 0, 1, .45, 0), half=(.16, .1, .2))
-        self.assertEqual(len(gone(half_open, 50, cabinet)), 1)
+        row, = gone(half_open, 50, cabinet)
+        self.assertIn('write it as boards and not as one solid. If box is a drawer of it, give box mechanism {"kind":"slider"}.', row["fix"])
         half_open["objects"][0]["mechanism"] = dict(kind="slider")
         self.assertEqual(gone(half_open, 50, cabinet), [])
+
+    def test_a_slider_opens_its_cabinet_and_nothing_else(self):
+        """With a mechanism everything that it touched at first once let it pass, as far as it went."""
+        def pulled(way, **more):
+            args = carried((0, 0, .5, .76, 0), (10, 0, .5, .76, 0), (40, 0, .5, .76+way, 0), half=(.27, .1, .26), axis=[0, 0, 1], **more)
+            return [row["obstacle"] for row in gone(args, 50, box("cabinet", [0, .4, .8], np.array([.3, .4, .3])), box("fridge", [0, .85, .18], np.array([.3, .85, .3]))) if grave(row, args)]
+        slider = dict(mechanism=dict(kind="slider"))
+        for more in ({}, slider):
+            with self.subTest(**more):
+                # The fridge stands 2 cm before the cabinet.
+                self.assertEqual(pulled(-.4, **more), ["fridge"])
+                # The wrong sign: out at the back.
+                self.assertEqual(pulled(.4, **more), ["cabinet"])
+        # A board is no cabinet. What is written inside a shelf is not taken out of it like a drawer.
+        row, = gone(carried((10, 0, .74, .52, 0), (40, 0, .74, .3, 0), half=(.12, .0075, .12)), 50, box("shelf", [0, .74, .6], np.array([.5, .01, .2])))
+        self.assertIn("in each other from the start", row["fix"])
+
+    def test_a_solid_with_slanted_sides_is_measured_by_its_faces(self):
+        """Only its corners and its middle were once looked for in the other thing."""
+        ramp = np.array([[-.15, -.1, -.1], [.15, -.1, -.1], [-.15, -.1, .1], [.15, -.1, .1], [-.15, .1, .1], [.15, .1, .1]])
+        tent = np.array([[-.15, -.1, -.12], [.15, -.1, -.12], [-.15, -.1, .12], [.15, -.1, .12], [-.15, .1, 0], [.15, .1, 0]])
+        def taken(points, *keys):
+            args = carried(*keys)
+            args["obstacles"] = [dict(name="hull", object="box", shape="convex", points=(points+keys[0][1:4]).round(4).tolist())]
+            return args
+        for name, points in dict(ramp=ramp, tent=tent).items():
+            with self.subTest(name):
+                row, = gone(taken(points, (0, .25, 1.2, .55, 0), (40, .25, .4, .55, 0)), 50, box("shelf", [0, .8, .6], np.array([.6, .01, .25])))
+                self.assertTrue(row["through"] and grave(row, {}))
+                # 8 cm too low in the top of a table of 4 cm.
+                row, = gone(taken(points, (0, .25, 1.1, .55, 0), (40, .25, .77, .55, 0)), 50, TABLE)
+                self.assertAlmostEqual(row["depthMetres"], .08, places=3)
+                self.assertTrue(grave(row, {}))
+                self.assertEqual(gone(taken(points, (0, .25, 1.1, .55, 0), (40, .25, .85, .55, 0)), 50, TABLE), [])
+        # Over its slanted side there is room, where a box would be in the way.
+        ball = dict(name="rail", shape="capsule", **{"from": [-.5, 1.06, .53], "to": [.5, 1.06, .53]}, radius=.02)
+        self.assertEqual(gone(taken(ramp, (0, -.4, 1, .6, 0), (40, .4, 1, .6, 0)), 50, ball), [])
+
+    def test_the_depth_of_slanted_solids_is_exact(self):
+        """The shortest way out of each other is that from the middle of the difference of the two to its surface."""
+        from scipy.spatial import ConvexHull
+        from scipy.spatial.transform import Rotation
+        from motion_load_clearance import Body, deep
+        from motion_solids import Solid
+        rng, board = np.random.default_rng(5), np.array([[x, y, z] for x in (-.3, .3) for y in (-.01, .01) for z in (-.2, .2)])
+        met = 0
+        for n in range(40):
+            one, two = rng.uniform(-.2, .2, (rng.integers(4, 14), 3)), board if n % 2 else rng.uniform(-.2, .2, (rng.integers(4, 14), 3))
+            turns, places = Rotation.from_rotvec(rng.uniform(-3, 3, (12, 3))).as_matrix(), rng.uniform(-.2, .2, (12, 3))
+            a, b = Solid(dict(name="a", object="o", shape="convex", points=one.tolist())), Solid(box("b", half=np.array([.3, .01, .2])) if n % 4 == 1 else dict(name="b", shape="convex", points=two.tolist()))
+            depth = deep(Body(a, {"o": (turns, places)}), Body(b, {}), np.arange(12))
+            for k in range(12):
+                apart = ((one @ turns[k].T+places[k])[:, None]-two[None]).reshape(-1, 3)
+                truth = -ConvexHull(apart).equations[:, 3].max()
+                met += truth > 0
+                self.assertAlmostEqual(max(depth[k], 0), max(truth, 0), places=4)
+        self.assertGreater(met, 150)
+
+    def test_only_the_edge_at_its_axis_turns_into_the_frame(self):
+        """The 8 cm of play at a hinge once held for the whole leaf, and for everything that turns on the spot."""
+        def turn(half, middle, origin, axis, degrees, *others, **more):
+            args = carried((0, *origin, 0), (10, *origin, 0), (40, *origin, degrees), axis=axis, **more)
+            args["obstacles"] = [box("leaf", middle, np.array(half), object="box")]
+            return [row["obstacle"] for row in gone(args, 50, *others) if grave(row, args)]
+        counter = box("counter", [0, .45, .6], np.array([.6, .45, .4]))
+        self.assertEqual(turn([.2, .01, .15], [0, .93, .6], [0, .93, .6], [0, 0, 1], 30, counter), ["counter"])
+        self.assertEqual(turn([.2, .01, .15], [0, 1.02, .6], [0, 1.02, .6], [0, 0, 1], 30, counter), [])
+        for mechanism in ({}, dict(mechanism=dict(kind="hinge"))):
+            for thick in (.01, .02, .04):
+                with self.subTest(thick=thick, **mechanism):
+                    # A shower door past the pane at its side.
+                    pane = box("pane", [0, 1, .55], np.array([thick/2, .95, .5]))
+                    self.assertEqual(turn([.4, .9, .01], [.4, 1, 0], [0, 0, 0], [0, 1, 0], -120, pane, **mechanism), ["pane"])
+                    self.assertEqual(turn([.4, .9, .01], [.4, 1, 0], [0, 0, 0], [0, 1, 0], 120, pane, **mechanism), [])
+
+    def test_a_block_that_should_be_hollow_may_be_a_thing_of_its_own(self):
+        """A carton that somebody carries off later. 'Move it past the carton at another time' helps nobody who puts something into it."""
+        args = carried((0, 0, .8, .5, 0), (40, 0, .1, .5, 0), half=(.1, .015, .075))
+        args["objects"].append(dict(name="carton", origin=[0, 0, .5], keys=[dict(frame=50, position=[0, 0, .5]), dict(frame=70, position=[0, .4, .5])]))
+        row = gone(args, 49, box("carton-body", [0, .15, .5], np.array([.2, .15, .15]), object="carton"))[0]
+        self.assertIn("If carton-body is hollow, as a shelf, a bin, an oven or a cup is, write it as boards", row["fix"])
+        self.assertNotIn("at another time", row["fix"])
+
+    def test_it_does_not_matter_what_things_are_called(self):
+        """A drawer that opens while its cabinet still rolls. Of two things that move at once the first in the alphabet was once judged, here as a cabinet that runs into a drawer."""
+        for cart, drawer in (("a-cart", "drawer"), ("cart", "a-drawer")):
+            with self.subTest(cart=cart):
+                args = dict(objects=[dict(name=cart, origin=[0, 0, 0], keys=[dict(frame=0, position=[0, 0, 0]), dict(frame=40, position=[.5, 0, 0])]),
+                                     dict(name=drawer, origin=[0, 0, 0], axis=[0, 0, -1], mechanism=dict(kind="slider"),
+                                          keys=[dict(frame=0, position=[0, 0, 0]), dict(frame=20, position=[.25, 0, 0]), dict(frame=40, position=[.5, 0, -.4])])],
+                            obstacles=[box("body", [0, .4, .8], np.array([.3, .4, .3]), object=cart), box("tray", [0, .5, .76], np.array([.27, .1, .26]), object=drawer)])
+                self.assertEqual(gone(args, 50), [])
 
     def test_what_is_in_something_from_the_start_is_not_free_to_stay_there(self):
         table = box("table", [0, .375, .6], np.array([.6, .375, .4]))

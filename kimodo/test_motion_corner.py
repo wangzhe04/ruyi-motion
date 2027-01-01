@@ -170,6 +170,18 @@ class CornerOfATake(KeyTests):
         mended, _, _ = self.author(**args)
         self.assertTrue(mended["keys"]["passed"], mended["keys"]["warnings"])
 
+    def test_the_example_with_no_key_between_the_lift_and_the_end(self):
+        """Lift, turn around and walk on between two keys. The advice once had keys at 80 and 142 only, and the box set off a metre ahead of the body."""
+        args = deepcopy(EXAMPLE)
+        args["objects"][0]["keys"] = [key for key in args["objects"][0]["keys"] if not 36 < key["frame"] < 172]
+        args.update(layers=dict(alive=0))
+        result, _, _ = self.author(**args)
+        told, = [text for text in result["keys"]["warnings"] if text.startswith("'box' takes the short way from frame 36 to 172")]
+        added = [json.loads(found) for found in re.findall(r"\{[^{}]*\}", told.split(" to its keys.")[0])]
+        args["objects"][0]["keys"] = sorted([*args["objects"][0]["keys"], *added], key=lambda key: key["frame"])
+        mended, _, _ = self.author(**args)
+        self.assertTrue(mended["keys"]["passed"], mended["keys"]["warnings"])
+
     def test_a_box_that_has_no_body(self):
         """Without obstacles nothing is measured. The middle of the box goes through the middle of the body all the same."""
         args = around(180)

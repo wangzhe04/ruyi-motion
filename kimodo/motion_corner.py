@@ -9,6 +9,8 @@ import numpy as np
 
 TURNS = 45.                                    # degrees that the body turns between two keys of the thing
 NEARER = .75                                   # it comes so much nearer to the hips than at both keys
+FARTHER = 1.25                                 # and with the keys that are added it is never so much farther away than at both keys: the arms would not reach it
+ASIDE = math.radians(35.)                      # and never so much to the side of where the arms have it
 INSIDE, THROUGH = .16, .10                     # metres from the middle of the hips: in the trunk, and right through its middle. The last fails a take also where the thing has no body to measure.
 AWAY = .2                                      # nearer than that at a key it is no load in front of the body: a hoop around it, or something on the head
 TRUNK = (-.15, .55)                            # metres over the hips
@@ -49,11 +51,15 @@ class Way:
         """The body turns one way and the thing goes around it the other way: it comes by on the side where it is at neither key."""
         return all(abs(math.remainder(self.side[f]-self.side[end], 2*math.pi)) > math.pi/2 for end in (a, b))
 
-    def worst(self, a, b):
-        """The frame between two keys in which it is most out of its place in front of the body, or None."""
-        least = NEARER*min(self.away[a], self.away[b])
+    def worst(self, a, b, held=None):
+        """The frame between two keys in which it is most out of its place in front of the body, or None. held: the side on which the arms have it, per frame from a on.
+        Then also where it goes ahead of the body or stays behind."""
+        least, most = NEARER*min(self.away[a], self.away[b]), FARTHER*max(self.away[a], self.away[b])
         frames = np.arange(a+1, b)
         short = np.array([self.away[f]/least-(1. if self.behind(f, a, b) else 0.) for f in frames])
+        if held is not None and len(frames):
+            off = np.array([abs(math.remainder(self.side[f]-held[f-a], 2*math.pi)) for f in frames])
+            short = np.minimum(short, np.minimum(most/np.maximum(self.away[frames], 1e-9), ASIDE/np.maximum(off, 1e-9)))
         return int(frames[short.argmin()]) if len(frames) and short.min() < 1. else None
 
 
@@ -137,8 +143,9 @@ def around(args, row, one, two, a, b, way, count):
         return Way(way.yaw, way.hips, track(args, row, [written[f] for f in sorted(written)], count))
     frames = {a+1+int(np.abs(way.yaw[a+1:b]-(way.yaw[a]+k/(parts+1)*turn)).argmin()) for k in range(1, parts+1)}
     now, outside = tried(frames), np.r_[0:a, b+1:count]
+    held = way.side[a]+(way.yaw[a:b+1]-way.yaw[a])/turn*swing
     for _ in range(MORE):
-        worst = now.worst(a, b)
+        worst = now.worst(a, b, held)
         if worst is None or min(abs(worst-f) for f in (*frames, a, b)) < CLOSE:
             break
         # A key close before the last one lets the thing rest there. The body that walks on would then run into it.
