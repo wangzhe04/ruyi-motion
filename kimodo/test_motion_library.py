@@ -103,6 +103,11 @@ class Library(unittest.TestCase):
                 plugin.source(name, {".npz"})
         with self.assertRaisesRegex(ValueError, "takes"):
             plugin.source(NAME, {".wav"})
+        import motion_continue
+        for name in ("real/Pick-1", "real/pick-1.npz", "real/pick-1/motion.npz"):
+            for ask in (lambda: plugin.source(name, {".npz"}), lambda: motion_continue.expand(dict(continues=dict(source=name), poses=[]), self.home)):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "motion_find"):
+                    ask()
         self.pack(version=7)
         with self.assertRaisesRegex(ValueError, "index"):
             library.index()
@@ -195,6 +200,9 @@ class Library(unittest.TestCase):
                                           changes=["retargeted", motion_credits.DONE[manifest["operation"]]]))
             self.assertEqual(motion_credits.of(self.home, f"jobs/{folder.name}/motion.npz"), [credit])
             self.assertIn(CREDIT["by"], (folder/"CREDITS.txt").read_text("utf8"))
+            # A recording that was cut or edited can have a part made again, as the recording itself can.
+            name = f"jobs/{folder.name}/motion.npz"
+            self.assertEqual(plugin.patched_master(name, {name: link.sha256(folder/"motion.npz")})["fidelity"], "retargeted")
 
     def test_review_audition_loop_and_export(self):
         self.job("kimodo_review", source=NAME, viewOnly=True)
@@ -318,11 +326,25 @@ class Library(unittest.TestCase):
                          dict(pick=dict(good["pick"], say=dict(grab=1))), dict(pick=dict(good["pick"], say=["a"]*65)), {"Bad id": good["pick"]}):
             self.pack(version=1, families=families)
             with self.subTest(families=families), self.assertRaisesRegex(ValueError, "damaged or unsupported"):
-                plugin.call("motion_find", dict(want=["坐下"]))
+                plugin.call("motion_find", dict(all="zh"))
         for change in (dict(family=[]), dict(family=None), dict(name="  "), dict(nameEn=3)):
             self.pack(dict(self.row, **change), version=1, families=good)
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "damaged or unsupported"):
-                plugin.call("motion_find", dict(want=["坐下"]))
+                plugin.call("motion_find", dict(all="zh"))
+
+    def test_a_damaged_pack_costs_the_recordings_and_not_the_guide(self):
+        raw = library.PACK.read_bytes()
+        for damaged in (b"", raw[:len(raw)//2], raw[:-20], b"PK"):
+            library.PACK.write_bytes(damaged)
+            with self.subTest(size=len(damaged)):
+                answer = plugin.call("motion_find", dict(want=["pick up a cup from the floor"]))
+                self.assertIn("pick-up-cup", answer["results"][0]["guide"][0])
+                self.assertFalse(answer["results"][0]["clips"])
+                self.assertIn("library/real-motions.zip", answer["message"])
+                with self.assertRaisesRegex(ValueError, "damaged"):
+                    plugin.source(NAME, {".npz"})
+        library.PACK.write_bytes(raw)
+        self.assertNotIn("message", plugin.call("motion_find", dict(want=["捡起 杯子"])))
 
     def test_another_pack_of_the_same_size(self):
         self.assertIn(CREDIT["by"], str(motion_credits.of(self.home, NAME)))
@@ -347,11 +369,14 @@ class Library(unittest.TestCase):
         self.assertEqual([name for _, name in seen], ["AAA", "BBB"])
 
     def test_the_guide_gives_the_exact_entry_first(self):
-        for sentence, key in (("get in the car", "enter-driver-seat-car"), ("get into bed", "lie-down-on-bed"), ("read-bad-news", "read-bad-news")):
+        for sentence, key in (("get in the car", "enter-driver-seat-car"), ("get into bed", "lie-down-on-bed"), ("read-bad-news", "read-bad-news"),
+                              ("get out of a high car and walk to its rear", "exit-high-car-to-rear")):
             first = plugin.call("motion_find", dict(want=[sentence]))["results"][0]["guide"][0]
             self.assertIn(f'"{key}"', first)
             self.assertFalse(first.startswith("≈"))
             self.assertTrue(first.isascii(), first)
+        for sentence in ("下高车后走向车尾", "从越野车下来走到车后面", "climb out of an SUV and go to its trunk"):
+            self.assertIn('"exit-high-car-to-rear"', plugin.call("motion_find", dict(want=[sentence]))["results"][0]["guide"][0])
 
     def test_a_recording_is_not_decoded_for_an_input_that_takes_none(self):
         with patch.object(library, "path", side_effect=AssertionError), self.assertRaisesRegex(ValueError, "takes .wav"):

@@ -21,6 +21,9 @@ models/
 *.gguf
 *.bin
 
+# 真人动作包 —— 绝不进 git（另外发，放进引擎的 library/ 就能用）
+kimodo/library/
+
 # 样例音频 —— 绝不进 git（用 scripts/make-sample.ps1 现生成）
 samples/
 *.wav

@@ -658,6 +658,9 @@ def source_artifact(home, name, digest):
 
 
 def source_fidelity(home, name, digest):
+    from motion_library import real
+    if real(name):
+        return "retargeted"                                    # A recording that was carried over to this skeleton, all 77 joints of it.
     if Path(name).suffix.lower() == ".json":
         return "contains_estimated_pose"
     value = (source_artifact(home, name, digest) or {}).get("fidelity")

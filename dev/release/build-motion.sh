@@ -35,7 +35,7 @@ for name in sorted(shipped):
                 sys.exit(f"{name}.py needs {module}, which the package does not hold: add it to RUNTIME in runtime_payload.py")
 loose = [p.relative_to(src / "kimodo").as_posix() for p in (src / "kimodo/guide").rglob("*.json") if p.relative_to(src / "kimodo").as_posix() not in r.RUNTIME]
 print("guide files left out of the package:", loose or "none")
-bad = [n for n in names if n.startswith(("RuyiMotion/models/", "RuyiMotion/runtime/", "RuyiMotion/studio/", "gated/"))]
+bad = [n for n in names if n.startswith(("RuyiMotion/models/", "RuyiMotion/runtime/", "RuyiMotion/studio/", "RuyiMotion/library/", "gated/"))]
 if bad: sys.exit("private or heavy payload: " + bad[0])
 sha = hashlib.sha256(package.read_bytes()).hexdigest()
 print("OK", package.name, package.stat().st_size, len(names), "entries", sha)

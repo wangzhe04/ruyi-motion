@@ -23,7 +23,8 @@
 - 请求里有 `between` 时，回答会提醒：之后改姿势也要继续带着它。`poses`、`objects`、`obstacles` 写成读不懂的形状时，会说明是哪一处、该怎么写。`way` 放弃迈步时写出真正的原因。
 - 两腿长时间穿在一起，而左脚大部分时间在右脚的右边时，报告会说明两种可能：人转了身而脚没跟着迈，就在前一个姿势写 `move=turn`；否则核对 `leftFoot` 和 `rightFoot` 是否写反。它还写出那一帧人的左边是哪个方向，不再劝你把脚分开。
 - `lockFeet` 遇到另一只脚站稳时，把拖步改成抬脚迈步。承重的脚不动，记在 `carries` 里。
-- `motion_find` 按一句话找现成的动作配方和范例。另装真人动作包后也能找真人动作，安装包里不含这个动作包。
+- `motion_compose` 导出或拼接的动作里，如果一只脚贴着地滑了 4 厘米以上，结果会说是哪只脚、滑多远、第几帧到第几帧，以及用哪个参数改成迈步。
+- `motion_find` 按一句话找现成的动作配方和范例。另装真人动作包后也能找真人动作，找到的 `real/<id>` 可以直接拿来编辑、拼接、放进双人场景、检查、看图和导出，并保留署名。安装包里不含这个动作包。
 - 新增九个范例：双手把箱子搬到身后的桌上、把地上的箱子放到齐胸高的架子上、端起杯子喝一口再放回、捡起杯子放到桌上、握着杯把拾杯、单腿站立抓脚踝拉伸、手指环握脚踝、单膝跪地擦地、下高车后走向车尾。
 - 可选的 NVIDIA 加速和多任务并行默认关闭。
 - 每秒动画的求解用时和 2.4.0 的对比见发布说明。
@@ -53,7 +54,8 @@
 - A request with `between` is told to keep it when a pose changes afterwards. Where `poses`, `objects` or `obstacles` have a shape that cannot be read, the answer names the place and shows how it is written. Where `way` gives up a step, it says the real reason.
 - When the legs go through each other for a second or more with the left foot mostly on the right side of the right one, the report names both causes: hips that turned while the feet stayed, which need `move=turn` on the pose before, or `leftFoot` and `rightFoot` exchanged. It gives the person's own left at that frame and no longer says to set the feet farther apart.
 - `lockFeet` turns a drag into a step when the other foot stands. A foot that carries the body stays and is listed in `carries`.
-- `motion_find` finds recipes and examples by a sentence. With the separate pack of recordings it finds those too. The package does not hold that pack.
+- When a foot slides more than 4 cm over the floor in a motion that `motion_compose` exports or joins, the result says which foot, how far, in which frames, and which setting turns it into a step.
+- `motion_find` finds recipes and examples by a sentence. With the separate pack of recordings it finds those too, and a returned `real/<id>` can be edited, joined, put into a scene for two, measured, reviewed and exported, with its credits kept. The package does not hold that pack.
 - Nine new examples: a box carried with both hands to the table behind, a box from the floor onto a chest-high shelf, a cup lifted to the lips and put back, a cup from the floor to the table, a mug picked up by its handle, a standing ankle stretch, fingers wrapped around the ankle, wiping the floor on one knee, and leaving a high car towards its rear.
 - The optional NVIDIA helper and jobs side by side are off by default.
 - The release notes compare the time per second of animation with 2.4.0.
