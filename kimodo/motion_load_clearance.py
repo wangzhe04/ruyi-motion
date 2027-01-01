@@ -24,6 +24,7 @@ HINGE = .10, .08                    # what stands so near to the axis of a door 
 ALONG, STRAIGHT = .05, .01          # how far a guided way leaves the level or the plumb, per metre, and the line itself
 SUNK = .5                           # a drawer that is shut is at least so much of its length inside a cabinet that is one solid
 FLUSH = .03, .06                    # and its front ends at the face of the cabinet: so far behind it at most, and with the handle so far before it
+SET = .20                              # metres: who puts a thing down deeper than that into a table did not mean the top of it
 HOLLOW = .05                        # what is thinner is a board, and no cabinet or cup
 WALL = .35                          # metres: as thick as a wall can be. A cupboard is deeper
 OUT = 1.1                           # nobody pulls it farther out than about its length
@@ -580,6 +581,33 @@ def said(rows, args):
             for r in rows if grave(r, args)][:4]
 
 
+def _set_down(a, parts, b, hold, times, group, args):
+    """Where the poses of a hand put what it holds into the top of something, what to write instead. To go around a table helps nobody who wants it on there.
+    parts are all solids of the thing: the lowest one counts, so that the sentences about its handle and its body say the same."""
+    if not hold["joint"].endswith("hand"):
+        return None
+    key, size = hold["joint"].split("-")[0]+"Hand", args.get("characterScale", 1.)
+    poses = [(pose["frame"], pose[key]) for pose in args.get("poses", ()) if "position" in pose.get(key, {}) and times[group[0]] <= pose["frame"] <= times[group[-1]]]
+    rows = []
+    for frame, spec in poses:
+        n = group[int(np.abs(times[group]-frame).argmin())]
+        (middle, extent), (at, _) = _at(b, n), _at(a, n)
+        low = min(float((spot := _at(part, n))[0][1]-spot[1][1]) for part in parts)
+        high = max(float((spot := _at(part, n))[0][1]+spot[1][1]) for part in parts)
+        up = float(middle[1]+extent[1])-low
+        if not 0 < up <= min(SET*size, .75*(high-low)) or np.any(np.abs(at-middle)[[0, 2]] > extent[[0, 2]]):
+            return None
+        rows.append((frame, spec, up))
+    if not rows:
+        return None
+    most = max(up for _, _, up in rows)
+    if all(spec.get("space", "world") == "world" and not isinstance(spec["position"][1], str) for _, spec, _ in rows):
+        spots = [(frame, _spot(np.array(spec["position"], float)+[0., most+.001*size, 0.], (0., 1., 0.))) for frame, spec, _ in rows]
+        write = " and ".join(f"{spot} at {', '.join(str(f) for f, other in spots if other == spot)}" for spot in dict.fromkeys(spot for _, spot in spots))
+        return f"The hand puts it {most:.2f} m too low for {b.s.name}. Write {key}.position {write}."
+    return f"The hand puts it {most:.2f} m too low for {b.s.name}. Raise {key}.position by that much at {' and '.join(str(frame) for frame, _, _ in rows)}."
+
+
 def _finding(a, b, hold, times, depth, limit, through=False):
     start, stop = int(times[0]), int(np.ceil(times[-1]))+1
     peak = int(depth.argmax())
@@ -638,7 +666,7 @@ def collisions(args, moving, count, *, window=None):
     def rank(row):
         return -row["depthMetres"], row["peakFrame"]
 
-    out = []
+    out, downs = [], {}
     for piece in solids:
         owner = piece.carrier
         if owner in free:
@@ -665,7 +693,7 @@ def collisions(args, moving, count, *, window=None):
             depth, passed = np.zeros(len(times)), []
             for first in range(0, len(ii), 1024):
                 part = ii[first:first+1024]
-                depth[part] = penetration(a, b, part)
+                depth[part] = deep(a, b, part, samples) if motion_rules.rule() >= 64 else penetration(a, b, part)
             if motion_rules.rule() >= 64:
                 # What it goes through while a hand holds it. It changes hands without going anywhere.
                 for hold in np.unique(spans[owner][active]):
@@ -679,10 +707,17 @@ def collisions(args, moving, count, *, window=None):
             for group in np.split(hits, np.flatnonzero(breaks)+1):
                 hold = objects[owner]["held"][spans[owner][group[0]]]
                 out.append(_finding(a, b, hold, times[group], depth[group], limit, not passed.isdisjoint(group.tolist())))
+                if motion_rules.rule() >= 64 and (fix := _set_down(a, [placed(s) for s in solids if s.carrier == owner], b, hold, times, group, args)):
+                    downs.setdefault((owner, obstacle.name), []).append((out[-1]["startFrame"], out[-1]["endFrame"], fix))
                 if motion_rules.rule() >= 64 and other is None and "through" not in out[-1] and grave(out[-1], args):
                     out[-1]["fix"] += _hollow(a, b, group[int(depth[group].argmax())], size)
                 if len(out) >= 2*LIMIT:
                     out = sorted(out, key=rank)[:LIMIT]
+    for row in out:
+        # Each part of the thing that is in there at that time, also one that is through before the pose.
+        fix = next((fix for start, end, fix in downs.get((row["object"], row["obstacle"]), ()) if row["startFrame"] < end and start < row["endFrame"]), None)
+        if fix and row.get("by") != "keys":
+            row["fix"] = fix
     return sorted(out, key=rank)[:LIMIT]
 
 

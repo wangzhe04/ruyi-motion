@@ -130,6 +130,48 @@ class Sweep(unittest.TestCase):
         row, = collisions(args, {"load": motion([.18, .18])}, 2)
         self.assertAlmostEqual(row["depthMetres"], .02)
 
+    def test_a_held_ladle_that_is_stuck_in_the_wall_of_a_pot(self):
+        """Held askew, it pokes out on both sides of a thin wall and goes back the way it came. No point of it is ever deep in the wall."""
+        cup = dict(name="cup", object="load", shape="cylinder", radius=.048, **{"from": [0, 0, 0], "to": [0, .03, 0]})
+        args = scene(cup, box("wall", [.3, 0, 0], [.01, .12, .2]))
+        args["objects"][0]["held"][0]["endFrame"] = 21
+        moving = {"load": (np.tile(turned((35., 0., 20.)), (21, 1, 1)), motion([.02*min(k, 20-k)+.1 for k in range(21)])[1])}
+        row, = collisions(args, moving, 21)
+        self.assertEqual(row["peakFrame"], 10)
+        self.assertGreater(row["depthMetres"], .03)
+        self.assertTrue(grave(row, args))
+        self.assertIn("The take fails for it.", said([row], args)[0])
+        with motion_rules.by(63):
+            rows = collisions(args, moving, 21)
+        self.assertLess(max(row["depthMetres"] for row in rows), .0111)
+
+    def test_a_hand_that_puts_a_thing_into_the_top_of_a_table_is_told_how_much_higher(self):
+        mug = [box("body", [0, .05, 0], [.04, .05, .04], object="load"), box("grip", [.06, .05, 0], [.01, .02, .01], object="load")]
+        args = scene(*mug, box("table", [0, -.02, 0], [.5, .02, .5]))
+        args["objects"][0].update(origin=[0., 0., 0.])
+        args["objects"][0]["held"][0].update(joint="right-hand", endFrame=40)
+        heights = np.interp(np.arange(40), [0, 15, 25, 39], [.3, -.045, -.045, .3])
+        moving = {"load": (np.tile(np.eye(3), (40, 1, 1)), np.stack([0*heights, heights, 0*heights], axis=1))}
+        place = lambda f, y, **more: dict(frame=f, rightHand=dict(position=[.1, y, .2], **more))  # noqa: E731
+        args["poses"] = [place(0, .4), place(15, .055), place(25, .055), place(39, .4)]
+        rows = collisions(args, moving, 40)
+        self.assertEqual({row["solid"] for row in rows}, {"body", "grip"})
+        # All parts of it say the same.
+        self.assertEqual({row["fix"] for row in rows}, {"The hand puts it 0.04 m too low for table. Write rightHand.position [0.10, 0.11, 0.20] at 15, 25."})
+        with motion_rules.by(63):
+            self.assertIn("past the edge of table", collisions(args, moving, 40)[0]["fix"])
+        # Who follows it has it on the table.
+        higher = {"load": (moving["load"][0], moving["load"][1]+[0., .055, 0.]*((heights < 0)[:, None]))}
+        self.assertFalse([row for row in collisions(args, higher, 40) if grave(row, args)])
+        args["poses"] = [place(0, .4), place(15, .055, space="chest"), place(25, .055), place(39, .4)]
+        self.assertEqual(collisions(args, moving, 40)[0]["fix"], "The hand puts it 0.04 m too low for table. Raise rightHand.position by that much at 15 and 25.")
+        # On the way past, or far under the top, it is another fault.
+        args["poses"] = [place(0, .4), place(39, .4)]
+        self.assertIn("past the edge of table", collisions(args, moving, 40)[0]["fix"])
+        args["poses"] = [place(0, .4), place(15, .055), place(25, .055), place(39, .4)]
+        deep = {"load": (moving["load"][0], moving["load"][1]-[0., .1, 0.]*((heights < 0)[:, None]))}
+        self.assertNotIn("too low", " ".join(row["fix"] for row in collisions(args, deep, 40)))
+
     def test_turning_boxes_can_have_overlapping_bounds_without_touching(self):
         piece = box("blade", half=[.24, .03, .03], object="load")
         args = scene(piece, box("other", [.07, 0., .07], [.24, .03, .03], turn=[0., 45., 0.]))
