@@ -30,7 +30,7 @@ FACTS = {
         graspFit="Trials. pinch for opposed fingers. pickup keeps keys. delayLift retimes Y. draw adds keys. restage may move start. view=edits.",
         surfaceChecks="Ground or obstacle contact. Sliding OK.",
         surfaceFit="insert adds hand keys, palm tries flatter fingers.",
-        poses="Not refused if wrong: metres and degrees, 30 fps. pelvis position y is 1.0 standing and about 0.55 seated, above the floor. pelvis yawDegrees 0 faces +Z, 90 faces +X; "
+        poses="Not refused if wrong: metres and degrees, 30 fps. pelvis position y is 1.008 standing and about 0.55 seated, above the floor. pelvis yawDegrees 0 faces +Z, 90 faces +X; "
               "pitchDegrees + tips forward, rollDegrees + leans to the left. spine leanDegrees + is forward, sideDegrees + to the left, twistDegrees + turns left. head yawDegrees + "
               "turns left, pitchDegrees + looks down, rollDegrees + tilts left. A hand position is the centre of the palm, a foot position the sole under the ankle: on the floor its "
               "y is groundMetres. space is world unless given; pelvis and chest measure [left, up, forward] from that joint, an object name from its origin, turning with it. "

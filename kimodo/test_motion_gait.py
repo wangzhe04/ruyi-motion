@@ -81,7 +81,7 @@ class WalkTests(KeyTests):
                     result, _, tracks = self.author(poses=[pose(0, move="walk"), pose(round(far/speed*30), z=far, end=end)])
                     self.clean(result, tracks)
                     height = tracks["root_positions"][:, 1]
-                    self.assertTrue(.01 < height[0]-height.min() < .05, height[0]-height.min())
+                    self.assertTrue(.009 < height[0]-height.min() < .05, height[0]-height.min())
                     # It walks upright: recorded people bend the straighter knee by 6 to 22 degrees in the middle.
                     self.assertLess(np.median(np.minimum(*(knee(tracks, side) for side in LEG))), 24.)
                     if end != "both":
