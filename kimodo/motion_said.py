@@ -102,6 +102,7 @@ RULES = [_rule(*row) for row in (
     # Holding and letting go
     ("snap_pulls", r"snap pulls %o %v m into the %p within", "m"),
     ("taken_from_afar", r"The %p takes %o at frame # from %v m away", "m"),
+    ("taken_from_afar", r"The %p takes %o at frame #.*?, but neither palm nor fingers touch it: it floats %v m from them", "m"),
     ("askew_in_hand", r"%o lies %v degrees askew in the %p from", "degrees"),
     ("other_way_round", r"%o lies the other way round in the %p from"),
     ("jumps_when_let_go", r"%o jumps when it is let go: .*? at frame #, %v m away", "m"),

@@ -4276,8 +4276,12 @@ def grips(args, tracks, sk):
             if any(Solid(box).distance(spot[None])[0] < .06 for box in args.get("obstacles", ()) if box.get("object") == row["name"]):
                 # Two agents took the old name for a cup that lies on its side.
                 rows[-1]["onItsSide" if motion_rules.rule() < 8 else "palmOnSolid"] = True
-            if motion_rules.rule() >= 64 and not hold.get("hangs") and (gap := apart(args, tracks, sk, row, hold["joint"], f, rows[-1]["endFrame"], objects[row["name"]], p)) > FLOATS*size:
-                rows[-1]["floatsMetres"] = round(gap, 3)
+            if motion_rules.rule() >= 64 and not hold.get("hangs"):
+                spots = np.concatenate([p[:, None], reaching(tracks, sk, hold["joint"])], axis=1)*size
+                while_held = slice(f, rows[-1]["endFrame"])
+                gap = floats(beside(skins_of(args.get("obstacles", ()), row["name"]), home, row.get("points"), turned[while_held], at[while_held]*size, spots[while_held]))
+                if gap > FLOATS*size:
+                    rows[-1]["floatsMetres"] = round(gap, 3)
             if hold.get("snap") and f:
                 jump = float(np.linalg.norm((at[f]-at[f-1])-(p[f]-p[f-1])))*size
                 if jump > .05:
@@ -4297,44 +4301,80 @@ def grips(args, tracks, sk):
     return rows
 
 
-def apart(args, tracks, sk, row, joint, first, end, moved, palm):
-    """Metres between a held thing and the nearest of palm and fingers, when they are nearest to each other in these frames. Zero for a thing without a body."""
-    skins = [Solid(box) for box in args.get("obstacles", ()) if box.get("object") == row["name"] and not box.get("ghost")]
-    names, hand = sk.bone_order_names, joint.split("-")[0].capitalize()+"Hand"
-    fingers = [k for k, bone in enumerate(names) if bone.startswith(hand) and bone != hand]
-    if not skins or not fingers or end <= first:
-        return 0.
-    size, home, (turned, at) = args.get("characterScale", 1.), home_of(row), moved
-    points = np.concatenate([palm[first:end, None], tracks["posed_joints"][first:end][:, fingers]], axis=1)
-    local = (points-at[first:end, None])*size @ turned[first:end]
-    gaps = [solid.distance(local+home*size) for solid in skins]
-    # Its origin may be a grip that is not drawn, and a long thing is taken anywhere along its points.
-    long = np.array(row.get("points", (0., 0., 0.)), float)
-    along = np.clip(local @ long/max(long @ long, 1e-12), 0., 1.)
-    gaps.append(np.linalg.norm(local-along[..., None]*long, axis=-1))
-    return float(np.min(gaps))
+def beside(skins, home, points, turned, at, spots):
+    """Metres between a held thing and the nearest of these places of a hand, in every frame. None for a thing without a body. All in metres of the scene.
+    spots: palm and finger joints, frames x places x 3. points: the long way of the thing from its origin, or None."""
+    if not skins or not len(spots):
+        return None
+    local = (spots-at[:, None]) @ turned
+    gaps = [solid.distance(local+home) for solid in skins]
+    corners = np.concatenate([solid.corners for solid in skins])-home
+    # Its origin may be a grip that is not drawn, and a long thing is taken anywhere along its points. The empty middle of a ring or a carton is no grip.
+    if points is not None or not np.all((corners.min(axis=0) < -FLOATS) & (corners.max(axis=0) > FLOATS)) and not _amid(skins, home):
+        long = np.zeros(3) if points is None else np.array(points, float)
+        along = np.clip(local @ long/max(long @ long, 1e-12), 0., 1.)
+        gaps.append(np.linalg.norm(local-along[..., None]*long, axis=-1))
+    return np.min(gaps, axis=(0, 2))
+
+
+def _amid(skins, home):
+    """Does the origin lie in the hole of a ring?"""
+    return any(solid.shape == "ring" and np.linalg.norm(np.asarray(home)-solid.middle) < solid.radius-solid.rim for solid in skins)
+
+
+def floats(gaps):
+    """How far a thing is from the hand that has it. Fingers that come near only when they open again hold nothing."""
+    return 0. if gaps is None else float(np.sort(gaps)[len(gaps)//4])
+
+
+def reaching(tracks, sk, joint):
+    """The joints of the fingers of this hand in every frame, as the tracks have them."""
+    hand = joint.split("-")[0].capitalize()+"Hand"
+    return tracks["posed_joints"][:, [k for k, bone in enumerate(sk.bone_order_names) if bone.startswith(hand) and bone != hand]]
+
+
+def skins_of(boxes, name):
+    return [Solid(box) for box in boxes if box.get("object") == name and not box.get("ghost")]
 
 
 def skin_at(args, tracks, sk, name, joint, frame):
     """Where on this thing a palm belongs that takes it from the side, in its own space, or its origin. The middle of a crate is no place for a palm. Its side is, a
     little out for the flesh. A handle stays the place to take: the origin lies outside of the solids, the thing is a rod, or a fist closes round it."""
     row = next(row for row in args["objects"] if row["name"] == name)
-    skins = [Solid(box) for box in args.get("obstacles", ()) if box.get("object") == name and not box.get("ghost")] if motion_rules.rule() >= 63 and "points" not in row else []
+    if motion_rules.rule() < 64:
+        return _skin_at(args, tracks, sk, row, joint, frame)
+    spot, hold = _skin_at(args, tracks, sk, row, joint, frame), next((hold for hold in row.get("held", ()) if hold["joint"] == joint and hold["startFrame"] == frame), {})
+    # A grip offset comes on top of what is written.
+    return ((np.array(spot, float)-hold["gripOffsetMetres"]).round(2)+0.).tolist() if "gripOffsetMetres" in hold else spot
+
+
+def _skin_at(args, tracks, sk, row, joint, frame):
+    name = row["name"]
+    skins = skins_of(args.get("obstacles", ()), name) if motion_rules.rule() >= 63 and ("points" not in row or motion_rules.rule() >= 64) else []
     carrier, size = carried_by(tracks, sk), args.get("characterScale", 1.)
     turned, at = tracks_of(args, len(tracks["root_positions"]), carrier)[name]
     home, p = home_of(row)*size, carrier(joint)[1]
-    if not skins or min(solid.distance(home[None])[0] for solid in skins) > .01*size:
+    if not skins or min(solid.distance(home[None])[0] for solid in skins) > .01*size and not (motion_rules.rule() >= 64 and _amid(skins, home)):
         return [0, 0, 0]
+    if "points" in row:
+        return _lifted(args, skins, turned[frame], at[frame]*size, home, size)
     spot = turned[frame].T @ (p[frame]-at[frame])*size+home
     skin = min(skins, key=lambda solid: solid.distance(spot[None])[0])
     if np.sort(np.ptp(np.asarray(skin.corners), axis=0))[1] <= FIST*size:
-        if motion_rules.rule() >= 64:
-            # The lowest finger of a fist is that far under its palm. Around a biscuit that lies on a plate it would be in the plate.
-            low = min(float((turned[frame] @ (solid.corners-home).T)[1].min()) for solid in skins)
-            if low > (.005-UNDER)*size:
-                return ((turned[frame].T @ [0., UNDER*size+low, 0.]).round(2)+0.).tolist()
-        return [0, 0, 0]
+        return _lifted(args, skins, turned[frame], at[frame]*size, home, size) if motion_rules.rule() >= 64 else [0, 0, 0]
     return (((skin.surface(spot[None])+PALM_OUT*size*skin.out(spot[None]))[0]-home).round(2)+0.).tolist()
+
+
+def _lifted(args, skins, turned, at, home, size):
+    """The origin of a thin thing, or as far above it as a fist needs. Its lowest finger is that far under the palm, and around a biscuit that lies on a plate it would
+    be in the plate."""
+    low = min(float((turned @ (solid.corners-home).T)[1].min()) for solid in skins)
+    if low <= (.005-UNDER)*size:
+        return [0, 0, 0]
+    under = at-[0., UNDER*size, 0.]
+    if under[1] > args.get("groundMetres", 0.)*size and not any(Solid(box).distance(under[None])[0] < 0. for box in args.get("obstacles", ()) if not box.get("object") and not box.get("ghost")):
+        return [0, 0, 0]                                       # Nothing is under it that the fist could go into.
+    return ((turned.T @ [0., math.ceil((UNDER*size+low)*100-1e-6)/100, 0.]).round(2)+0.).tolist()
 
 
 def swung(args, tracks, sk):
@@ -4633,7 +4673,11 @@ def report(args, values, sk, trace):
                              f"clip starts, or leave snap out and put the hand on the thing: {{\"position\": [0,0,0], \"space\": \"{thing}\"}}."))
         if "floatsMetres" in row:
             from motion_findings import FAILS
-            warnings.append((-.9, f"The {side} takes {thing!r} at frame {row['startFrame']} from {row['floatsMetres']:.2f} m away: neither palm nor fingers touch it, and it floats beside the hand all the time. "
+            same = [other["startFrame"] for other in held if "floatsMetres" in other and (other["object"], other["joint"]) == (thing, row["joint"])]
+            if row["startFrame"] != same[0]:
+                continue                                      # Told once for this hand and this thing.
+            warnings.append((-9., f"The {side} takes {thing!r} at frame {row['startFrame']}{' (and at '+', '.join(map(str, same[1:7]))+(' and more' if len(same) > 7 else '')+')' if len(same) > 1 else ''}, but neither palm nor "
+                             f"fingers touch it: it floats {row['floatsMetres']:.2f} m from them while it is held. "
                              f"Put the hand on it in that pose: {{\"position\": {json.dumps(skin_at(args, tracks, sk, thing, row['joint'], row['startFrame']), separators=(',', ':'))}, \"space\": \"{thing}\"}}, "
                              f"with fingers \"grip\", and move the later places of this hand by as much. Or let the hold start when the hand is there. {FAILS}"))
         elif row["handleToPalmMetres"] > .05 and not (row.get("onItsSide") or row.get("palmOnSolid")):

@@ -20,11 +20,13 @@ SUBSTEPS = 12                       # samples per frame at most
 LIMIT = 24
 FAILS = .02                         # reference metres beyond both softnesses from which on a take does not pass
 CREEPS = .005                       # so much deeper than at rest is still the play of a drawer
+FLAT = .998                         # the cosine of 3.6 degrees: a leaf that is shut lies flat
 HINGE = .10, .08, .12               # what stands so near to the axis of a door is its frame, the edge of the leaf may turn so far into it, and a leaf is thinner than that
 ALONG, STRAIGHT = .05, .01          # how far a guided way leaves the level or the plumb, per metre, and the line itself
-NEAR = .15                          # the edge, that is the leaf up to here. The rest of it belongs beside the frame and not in it
+NEAR = .20, .25                     # the edge, that is the leaf up to here, and no more than this share of it. The rest of it belongs beside the frame and not in it
 SUNK = .5                           # a drawer that is shut is at least so much of its length inside a cabinet that is one solid
 FLUSH = .03, .06                    # and its front ends at the face of the cabinet: so far behind it at most, and with the handle so far before it
+LOW = .08                              # so far too low also a book or a phone is, which is then wholly in the table
 SET = .20                              # metres: who puts a thing down deeper than that into a table did not mean the top of it
 HOLLOW = .05                        # what is thinner is a board, and no cabinet or cup
 WALL = .35                          # metres: as thick as a wall can be. A cupboard is deeper
@@ -182,41 +184,54 @@ def _directions(rows):
 
 
 def _facets(s):
-    """Corners, ways of the faces and ways of the edges of a box or a hull."""
-    if s.shape == "box":
-        return s.corners, s.turned.T, s.turned.T
-    triangles = s.hull[2]
-    return s.points, _directions(s.hull[0]), _directions(np.concatenate([triangles[:, k]-triangles[:, k-1] for k in range(3)]))
+    """Corners and ways of the faces of a box or a hull."""
+    return (s.corners, s.turned.T) if s.shape == "box" else (s.points, _directions(s.hull[0]))
+
+
+def _rims(s):
+    """Where two faces of a box or a hull meet: a place on each of these edges and the two ways out of the faces."""
+    if "rims" not in s.__dict__:
+        rows = []
+        if s.shape == "box":
+            for i, j in ((0, 1), (0, 2), (1, 2)):
+                for one in (1., -1.):
+                    rows += [(s.middle+one*s.half[i]*s.turned[:, i]+two*s.half[j]*s.turned[:, j], one*s.turned[:, i], two*s.turned[:, j]) for two in (1., -1.)]
+        else:
+            met = {}
+            for out, corners in zip(s.hull[0], s.hull[2]):
+                for k in range(3):
+                    met.setdefault(frozenset(tuple(corners[i].round(7)) for i in (k, k-1)), []).append((corners[k], out))
+            rows = [(two[0][0], two[0][1], two[1][1]) for two in met.values() if len(two) == 2 and two[0][1] @ two[1][1] < 1-1e-9]
+        s.__dict__["rims"] = [np.array(part) for part in zip(*rows)]
+    return s.__dict__["rims"]
 
 
 def hulls(a, b, indices):
-    """How deep two bodies with flat faces are in each other: the shortest way out along every way of a face and across every pair of edges.
+    """How deep two bodies with flat faces are in each other: the shortest way out along every way of a face and across every pair of edges that can meet.
 
     Corners alone say nothing of a wedge that has a board in its middle."""
-    (points, faces, edges), (others, sides, rims) = _facets(a.s), _facets(b.s)
+    (points, faces), (others, sides) = _facets(a.s), _facets(b.s)
+    (on, one, two), (at, three, four) = _rims(a.s), _rims(b.s)
+    along, across = np.cross(two, one), np.cross(four, three)
     depth = np.empty(len(indices))
-
-    def least(part, axes):
-        """The shortest way out along these (n, k, 3), in the axes of b."""
-        j = part if b.s.carrier else np.zeros(len(part), int)
-        i = part if a.s.carrier else np.zeros(len(part), int)
-        turn = b.turn[j].transpose(0, 2, 1) @ a.turn[i]
-        mine = points @ turn.transpose(0, 2, 1)+np.einsum("nji,nj->ni", b.turn[j], a.shift[i]-b.shift[j])[:, None]
-        axes = axes(turn)
-        size = norm(axes)
-        here, there = axes @ mine.transpose(0, 2, 1), axes @ others.T
-        over = np.minimum(here.max(axis=2)-there.min(axis=2), there.max(axis=2)-here.min(axis=2))
-        return np.where(size > 1e-6, over/np.maximum(size, 1e-6), np.inf).min(axis=1)
-    flat = lambda turn: np.concatenate([faces @ turn.transpose(0, 2, 1), np.broadcast_to(sides, (len(turn), *sides.shape))], axis=1)  # noqa: E731
-    across = lambda turn: np.cross((edges @ turn.transpose(0, 2, 1))[:, :, None], rims[None, None]).reshape(len(turn), -1, 3)  # noqa: E731
     for first in range(0, len(indices), 512):
-        depth[first:first+512] = least(indices[first:first+512], flat)
-    # Two hulls of 32 points have thousands of pairs of edges. Only where no face parts them it takes those.
-    close = np.flatnonzero(depth > 0)
-    batch = max(1, 4_000_000//(len(edges)*len(rims)*(len(points)+len(others))))
-    for first in range(0, len(close), batch):
-        part = close[first:first+batch]
-        depth[part] = np.minimum(depth[part], least(indices[part], across))
+        part = indices[first:first+512]
+        j, i = (part if body.s.carrier else np.zeros(len(part), int) for body in (b, a))
+        turn = b.turn[j].transpose(0, 2, 1) @ a.turn[i]
+        back, shift = turn.transpose(0, 2, 1), np.einsum("nji,nj->ni", b.turn[j], a.shift[i]-b.shift[j])
+        ways = np.concatenate([faces @ back, np.broadcast_to(sides, (len(part), *sides.shape))], axis=1)
+        here, there = ways @ (points @ back+shift[:, None]).transpose(0, 2, 1), ways @ others.T
+        least = np.minimum(here.max(axis=2)-there.min(axis=2), there.max(axis=2)-here.min(axis=2)).min(axis=1)
+        # Two edges meet where the ways between the two faces of one cross those of the other.
+        way, u, v = along @ back, one @ back, two @ back
+        c, d, e, f = -(way @ three.T), -(way @ four.T), u @ across.T, v @ across.T
+        n, k, m = np.nonzero((c*d < 0) & (e*f < 0) & (c*f > 0))
+        axis = np.cross(way[n, k], across[m])
+        size = norm(axis)
+        axis *= np.sign(dot(axis, u[n, k]+v[n, k]))[:, None]
+        fine = size > 1e-9
+        np.minimum.at(least, n[fine], (dot(axis, np.einsum("nij,nj->ni", turn[n], on[k])+shift[n]-at[m])[fine]/size[fine]))
+        depth[first:first+512] = least
     return depth
 
 
@@ -283,11 +298,11 @@ def deep(a, b, indices):
     return depth
 
 
-def crossings(a, b, active, depth, limit, homes, size):
+def crossings(a, b, active, depth, limit, homes, size, mine=None):
     """Where this thing goes in on one side of the other and comes out on the opposite one: (sample, metres, the way in the world).
 
     Two thin boards are never deep in each other, and a quick one is in the other between two samples only. So this asks on which side it is before and after, and
-    looks closely at what lies between."""
+    looks closely at what lies between. mine: the samples of which at least one must be in it."""
     if "ring" in (a.s.shape, b.s.shape) or len(active) < 2:
         return []
     apart, reach = a.center-b.center, np.broadcast_to(a.half+b.half, a.center.shape)
@@ -304,7 +319,7 @@ def crossings(a, b, active, depth, limit, homes, size):
         for k in range(3):
             kept = np.flatnonzero(side[:, k])
             for i, j in zip(kept, kept[1:]):
-                if side[i, k] != side[j, k] and (hit := _met(a, b, block, k, run[i], run[j], middle[[i, j], k], homes, size)):
+                if side[i, k] != side[j, k] and (mine is None or mine[run[i]:run[j]+1].any()) and (hit := _met(a, b, block, k, run[i], run[j], middle[[i, j], k], homes, size)):
                     found.append(hit)
     return found
 
@@ -403,21 +418,47 @@ class Guide:
             play = min(play, (FAILS-TOLERANCE)*self.size) if not on or self.slides and self.level else 0.
         return play
 
+    def edge(self):
+        """How far from its axis a leaf is still in its frame. That of a small box is small."""
+        arm = self.corners-self.home
+        return min(NEAR[0]*self.real, NEAR[1]*float(norm(arm-(arm @ self.axis)[:, None]*self.axis).max()))
+
     def outer(self, s):
-        """What of this leaf is not right at its axis, as boxes. Only the edge there may turn into the frame."""
-        block = _block(s)
+        """What of this leaf is not right at its axis, as boxes. Only the edge there may turn into the frame. None for a wheel: it turns where it is."""
+        if s.shape in ("cylinder", "capsule", "ring"):
+            along, on = (s.axis, s.middle) if s.shape == "ring" else ((s.b-s.a)/max(norm(s.b-s.a), 1e-12), s.a)
+            if norm(np.cross(along, self.axis)) < .02 and norm(np.cross(on-self.home, self.axis)) < .005*self.real:
+                return None
+        block, near = _block(s), self.edge()
         ways = block.turned.T
-        flat = np.abs(ways @ self.axis) < .7
-        k = int(np.where(flat, block.half, -1.).argmax())
-        middle, near, parts = float((block.middle-self.home) @ ways[k]), NEAR*self.real, []
-        for low, high in ((max(near, middle-block.half[k]), middle+block.half[k]), (middle-block.half[k], min(-near, middle+block.half[k]))):
-            if high-low > .005*self.real:
-                half = block.half.copy()
-                half[k] = (high-low)/2
-                part = _box(s, block.turned, half)
-                part.middle = block.middle+ways[k]*((low+high)/2-middle)
-                parts.append(part)
+        middle, parts = (block.middle-self.home) @ block.turned, []
+        # First what is beyond the edge along the leaf, then what is beyond it across, as a lid that is taller than deep or a handle.
+        low, high = middle-block.half, middle+block.half
+        for k in sorted((k for k in range(3) if abs(ways[k] @ self.axis) < .7), key=lambda k: -block.half[k]):
+            for start, stop in ((max(near, low[k]), high[k]), (low[k], min(-near, high[k]))):
+                if stop-start > .005*self.real:
+                    a, b = low.copy(), high.copy()
+                    a[k], b[k] = start, stop
+                    part = _box(s, block.turned, (b-a)/2)
+                    part.middle = self.home+block.turned @ ((a+b)/2)
+                    parts.append(part)
+            low[k], high[k] = max(low[k], -near), min(high[k], near)
+            if high[k] <= low[k]:
+                break
         return parts
+
+    def rests(self, a, b, limit):
+        """Metres by which this leaf may be in the other thing where it comes to rest: it stands in its sill, or it shuts flush into a block that has no recess for it."""
+        k = 1 if b.s.carrier else 0
+        axis = a.turn[1] @ self.axis
+        mine, theirs = (a.s.corners @ a.turn[1].T+a.shift[1]) @ axis, (b.s.corners @ b.turn[k].T+b.shift[k]) @ axis
+        # Only its end may be in there. What a lid as wide as the chest goes through is a side of it.
+        ends = (theirs.max()-mine.min(), mine.min()-theirs.min()), (mine.max()-theirs.min(), theirs.max()-mine.max())
+        lap = min((reach for reach, beyond in ends if beyond >= (-.005*self.real if abs(self.axis[1]) > .9 else reach-.005*self.real)), default=np.inf)
+        block = _block(a.s)
+        flat = self._leaf(a.s) and (b.s.shape != "box" or np.abs((a.turn[1] @ block.turned[:, block.half.argmin()]) @ b.turn[k] @ b.s.turned).max() > FLAT)
+        most = max(lap if lap <= HINGE[1]*self.real else 0., min(HINGE[1]*self.real, thickness(a.s)) if flat else 0.)
+        return min(most, float(deep(a, b, np.array([1]))[0]))-limit+CREEPS*self.size
 
     def framed(self, a, b):
         """Does this door turn beside the other solid, as beside its frame?"""
@@ -439,17 +480,17 @@ class Guide:
         ends = [k for k in range(3) if sunk(a, b, k, along(b, k), self.size)[0] >= SUNK]
         if not self.mechanism:
             return thickness(b.s) > HOLLOW*self.size and any(self._drawer(a, b, k, along(b, k)) and (k == 0 or share >= KEPT) for k in ends)
-        if metres > FLUSH[0]*self.real:
+        if share >= SUNK or metres > FLUSH[0]*self.real:
             return self._nearer_out(a, b, along(b, 0))
         if metres >= -FLUSH[0]*self.real and self._wall(b, along(b, 0)):
             return True
         # It comes from outside, but not from far. Then nothing else holds it at first, and its front ends at the face.
         loose = all(stands(a, c, 0) or deep(a, c, np.array([0]))[0] < -FLUSH[0]*self.real for c in others)
-        return loose and any(k and self.reach[1]-self.reach[0] <= 1.5*(self._flush(a, b, k, along(b, k)) or 0.) for k in ends)
+        return loose and self.reach is not None and any(k and self.reach[1]-self.reach[0] <= 1.5*(self._flush(a, b, k, along(b, k)) or 0.) for k in ends)
 
     def _nearer_out(self, a, b, line):
         """It is in there at first. Does it come out on the side to which it is nearer? Out at the back of its cabinet goes no drawer."""
-        mine, theirs = (body.s.corners @ body.turn[0].T+body.shift[0] for body in (a, b))
+        mine, theirs = (corners @ body.turn[0].T+body.shift[0] for corners, body in ((self.corners, a), (b.s.corners, b)))
         ahead, behind = theirs @ line, mine @ line
         gaps = ahead.max()-behind.max(), behind.min()-ahead.min()
         if self.reach is None:
@@ -516,8 +557,14 @@ class Guide:
 
 def _at(body, k):
     """Middle and half extents of a body at one sample."""
-    k = k if body.s.carrier else 0
-    return body.center[k], body.half[min(k, len(body.half)-1)]
+    k, s = k if body.s.carrier else 0, body.s
+    half = body.half[min(k, len(body.half)-1)]
+    if s.shape in ("cylinder", "ring"):
+        # The box that finds what may meet is wider than these are.
+        along = body.turn[min(k, len(body.turn)-1)] @ (s.axis if s.shape == "ring" else (s.b-s.a)/max(norm(s.b-s.a), 1e-12))
+        flat = s.radius*np.sqrt(np.clip(1-along**2, 0., 1.))
+        half = flat+(s.rim if s.shape == "ring" else np.abs(along)*norm(s.b-s.a)/2)
+    return body.center[k], half
 
 
 def stands(a, b, k):
@@ -615,8 +662,8 @@ def _own_way(a, b, times, depth, limit, group, places, rest, guide, size, writte
     elif guide.turns:
         if hinge:
             row["fix"] += f" If {name} is meant to turn there, on {b.s.name} or in it, give {name} mechanism {{\"kind\":\"hinge\"}}."
-    elif through is None and (hollow := _hollow(a, b, peak, size)):
-        row["fix"] += hollow
+    elif through is None:
+        row["fix"] += _hollow(a, b, peak, size) or ""
         if slider:
             row["fix"] += f" If {name} is a drawer of it, give {name} mechanism {{\"kind\":\"slider\"}}."
     return row
@@ -719,7 +766,7 @@ def _set_down(a, parts, b, hold, times, group, args):
         low = min(float((spot := _at(part, n))[0][1]-spot[1][1]) for part in parts)
         high = max(float((spot := _at(part, n))[0][1]+spot[1][1]) for part in parts)
         up = float(middle[1]+extent[1])-low
-        if not 0 < up <= min(SET*size, .75*(high-low)) or np.any(np.abs(at-middle)[[0, 2]] > extent[[0, 2]]):
+        if not 0 < up <= min(SET*size, max(.75*(high-low), LOW*size)) or np.any(np.abs(at-middle)[[0, 2]] > extent[[0, 2]]):
             return None
         rows.append((frame, spec, up))
     if not rows:
@@ -900,23 +947,34 @@ def _keyed(piece, objects, moving, free, solids, placed, spans, snaps, grid, hom
             continue
         # Only its own steps count, and only where the two move against each other. What goes along with the other thing, as a cup in a drawer, does not.
         steps, (seen_turn, seen_at) = free[owner], _seen(owner, other, moving)
+        either = None
         if other is not None:
-            steps = steps & _moves(seen_turn, seen_at)
-            if other in free and first(other) < first(owner):
+            apart = _moves(seen_turn, seen_at)
+            steps = steps & apart
+            if other in free and first(owner) < first(other):
+                either = (steps | free[other]) & apart                    # What begins with one of them may end with the other.
+            elif other in free:
                 steps = steps & ~free[other]                              # The other one has counted it.
         if not steps.any() or _rattles(seen_turn, seen_at, steps, size):
             continue
         # A sample belongs to a step, or to the step before it or after it if it is a whole frame.
-        padded = np.r_[False, steps, False]
-        active = np.where(fraction > 0, padded[np.minimum(frames+1, len(padded)-1)], padded[frames] | padded[np.minimum(frames+1, len(padded)-1)])
-        if other is not None:
-            active &= (spans[other] < 0) & ~snaps[other]                  # What is held counts by itself.
+        def on(steps):
+            padded = np.r_[False, steps, False]
+            after = padded[np.minimum(frames+1, len(padded)-1)]
+            chosen = np.where(fraction > 0, after, padded[frames] | after)
+            return chosen if other is None else chosen & (spans[other] < 0) & ~snaps[other]          # What is held counts by itself.
+        active = on(steps)
+        whole = active if either is None else on(either)
         b = placed(obstacle)
         limit = TOLERANCE*size+a.s.soft+b.s.soft
-        depth, ii = np.zeros(len(times)), np.flatnonzero(active & np.all(np.abs(a.center-b.center) < a.half+b.half-limit, axis=1))
-        for k in range(0, len(ii), 1024):
-            depth[ii[k:k+1024]] = deep(a, b, ii[k:k+1024])
-        passed = crossings(a, b, active, depth, limit, homes, size)
+        ii = np.flatnonzero(whole & np.all(np.abs(a.center-b.center) < a.half+b.half-limit, axis=1))
+
+        def through(a):
+            depth = np.zeros(len(times))
+            for k in range(0, len(ii), 1024):
+                depth[ii[k:k+1024]] = deep(a, b, ii[k:k+1024])
+            return np.where(active, depth, 0.), crossings(a, b, whole, depth, limit, homes, size, active)
+        depth, passed = through(a)
         if depth.max() <= limit+1e-7 and not passed:
             continue
         guide = Guide(objects[owner], seen_turn, seen_at, home, steps, size, np.concatenate([s.corners for s in solids if s.carrier == owner]))
@@ -928,17 +986,19 @@ def _keyed(piece, objects, moving, free, solids, placed, spans, snaps, grid, hom
             continue
         if guide.framed(one, two):
             # The edge of a leaf goes into a narrow post at its hinge, and through it. The rest of the leaf does not.
-            near, depth, passed = depth, np.zeros(len(times)), []
-            for part in (_like(a, s) for s in guide.outer(piece)):
-                beyond = np.zeros(len(times))
-                for k in range(0, len(ii), 1024):
-                    beyond[ii[k:k+1024]] = deep(part, b, ii[k:k+1024])
-                passed += crossings(part, b, active, beyond, limit, homes, size)
-                depth = np.maximum(depth, beyond)
-            depth = np.where(near > limit+max(room, HINGE[1]*guide.real), np.maximum(near, depth), depth)
-            # A door of a car shuts into the sill along its whole length. A lid or a tray that only happens to be a box does not.
-            if guide.mechanism or abs(guide.axis[1]) > .9:
-                room = max(room, min(HINGE[1]*guide.real, float(deep(one, two, np.array([1]))[0])-limit+CREEPS*size))
+            near, passed = depth, []
+            if (parts := guide.outer(piece)) is not None:
+                depth = np.zeros(len(times))
+                for beyond, more in (through(_like(a, s)) for s in parts):
+                    passed += more
+                    depth = np.maximum(depth, beyond)
+                # The box around a round or slanted leaf reaches farther than the leaf.
+                depth = np.minimum(depth, near)
+                depth = np.where(near > limit+max(room, min(HINGE[1]*guide.real, guide.edge())), near, depth)
+                room = max(room, guide.rests(one, two, limit))
+            else:
+                # A wheel that turns is nowhere where it was not before.
+                room = max(room, float(deep(one, two, np.array([0]))[0])-limit+CREEPS*size)
         elif (thin := _thin(piece, obstacle, limit, size)) and not guide.mechanism:
             room = min(room, thin-limit-1e-6)
         for n, metres, _ in passed:

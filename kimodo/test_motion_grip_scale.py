@@ -42,7 +42,7 @@ class RealUnits(KeyTests):
                         self.assertAlmostEqual(actual, (.17 if far else .005)*s, places=4)
                         row, = keys["held"]
                         self.assertEqual(row.get("palmOnSolid", False), actual < .06)
-                        self.assertEqual("floats beside" in " ".join(keys["warnings"]), far)
+                        self.assertEqual("neither palm nor fingers touch it" in " ".join(keys["warnings"]), far)
                         self.assertEqual(motion_keys.verify(data, args, report, new=True)["passed"], not far)
 
     def test_a_thing_that_neither_palm_nor_fingers_touch_is_not_held(self):
@@ -76,6 +76,57 @@ class RealUnits(KeyTests):
                 args["poses"][2:] = [dict(pose, rightHand=at(h, "grip")) for pose, h in zip(args["poses"][2:], (up, up, up+.25))]
                 args["objects"][0]["held"][0]["hangs"] = True
                 self.assertNotIn("floatsMetres", self.author(**deepcopy(args))[0]["keys"]["held"][0])
+
+    def test_what_does_not_count_as_a_hand_on_it(self):
+        """The empty middle of a ring, and fingers that come near only when they open again."""
+        hand = lambda fingers: dict(position=[-.25, 1.12, .4], palm=[1, 0, 0], thumb=[0, 0, 1], fingers=fingers)  # noqa: E731
+        poses = [dict(frame=0, rightHand=hand("grip")), dict(frame=55, rightHand=hand("grip")), dict(frame=59, rightHand=hand("open"))]
+        held = [dict(joint="right-hand", startFrame=0, endFrame=60)]
+        ring = dict(name="body", object="load", shape="ring", center=[-.25, 1.12, .4], axis=[1, 0, 0], radius=.2, thickness=.02)
+        walls = [dict(name=f"wall{k}", object="load", boxMin=low, boxMax=high) for k, (low, high) in enumerate((([-.45, 1., .2], [-.43, 1.3, .6]), ([-.07, 1., .2], [-.05, 1.3, .6]), ([-.43, 1., .2], [-.07, 1.3, .22]), (
+            [-.43, 1., .58], [-.07, 1.3, .6]), ([-.45, .98, .2], [-.05, 1., .6])))]
+        low = dict(name="body", object="load", boxMin=[-.26, .99, .39], boxMax=[-.24, 1.035, .41])
+        for name, origin, solids in (("ring", [-.25, 1.12, .4], [ring]), ("carton", [-.25, 1.15, .4], walls), ("opens", [-.25, 1.008, .4], [low])):
+            args = dict(frames=60, layers=dict(alive=0), objects=[dict(name="load", origin=origin, held=held)], obstacles=solids, poses=poses)
+            with self.subTest(name):
+                keys = self.author(**deepcopy(args))[0]["keys"]
+                self.assertFalse(keys["passed"])
+                self.assertGreater(keys["held"][0]["floatsMetres"], .05)
+                with motion_rules.by(63):
+                    self.assertTrue(self.author(**deepcopy(args))[0]["keys"]["passed"])
+        # A handle that nobody drew lies outside of the head of a hammer, and the handle of a mug is a small ring.
+        args["objects"][0]["origin"] = [-.25, 1.12, .4]
+        self.assertTrue(self.author(**deepcopy(args))[0]["keys"]["passed"])
+        args.update(obstacles=[dict(ring, radius=.03, thickness=.01), {"name": "cup", "object": "load", "shape": "cylinder", "from": [-.25, 1.07, .47], "to": [-.25, 1.17, .47], "radius": .04}])
+        self.assertTrue(self.author(**deepcopy(args))[0]["keys"]["passed"])
+
+    def test_the_place_for_the_hand_knows_what_comes_on_top_and_what_lies_under(self):
+        """Who did what the note said had the fingers in the table: a grip offset moved the hand on, and a rod with points was no thin thing."""
+        at = lambda up, fingers: dict(position=[-.2, .8+up, .42], palm=[1, 0, 0], thumb=[0, 0, 1], fingers=fingers)  # noqa: E731
+        biscuit, rod = dict(boxMin=[-.235, .8, .385], boxMax=[-.165, .824, .455]), dict(boxMin=[-.206, .8, .36], boxMax=[-.194, .812, .6])
+        for solid, half, hold, more, place in ((biscuit, .012, dict(gripOffsetMetres=[0, -.01, 0]), {}, [0, .03, 0]), (rod, .006, {}, dict(points=[0, 0, .18]), [0, .03, 0])):
+            args = dict(frames=70, layers=dict(alive=0), objects=[dict(name="load", origin=[-.2, .8+half, .42], held=[dict(joint="right-hand", startFrame=36, endFrame=70, **hold)], **more)],
+                        obstacles=[dict(name="table", boxMin=[-.6, .76, .2], boxMax=[.3, .8, .7]), dict(solid, name="body", object="load")],
+                        poses=[dict(frame=0, way="auto", rightHand=at(.4, "open")), dict(frame=20, way="auto", rightHand=at(.16, "open")), dict(frame=36, way="auto", rightHand=at(.16, "grip")),
+                               dict(frame=42, way="auto", rightHand=at(.16, "grip")), dict(frame=69, way="auto", rightHand=at(.41, "grip"))])
+            with self.subTest(**more, **hold):
+                told = next(text for text in self.author(**deepcopy(args))[0]["keys"]["warnings"] if "neither palm nor fingers touch it" in text)
+                row = json.loads(re.search(r"in that pose: (\{.*?\}), with", told)[1])
+                np.testing.assert_allclose(row["position"], place, atol=1e-9)
+                for pose, height in zip(args["poses"][2:], (0., 0., .25)):
+                    pose["rightHand"]["position"][1] = .8+half+place[1]+height
+                mended = self.author(**deepcopy(args))[0]["keys"]
+                self.assertTrue(mended["passed"], mended["warnings"])
+
+    def test_a_thing_that_floats_is_told_whatever_else_is_wrong(self):
+        """Ten sentences about a hand out of reach left no room for the one that says why the take fails."""
+        far = lambda f: dict(position=[-.25, 1.12, 1.6] if f % 4 == 2 else [-.25, 1.12, .4], palm=[1, 0, 0], fingers="grip")  # noqa: E731
+        args = dict(frames=60, layers=dict(alive=0), objects=[dict(name="load", origin=[.6, 1., .4], held=[dict(joint="right-hand", startFrame=f, endFrame=f+8) for f in range(0, 48, 8)])],
+                    obstacles=[dict(name="body", object="load", boxMin=[.55, .95, .35], boxMax=[.65, 1.05, .45])], poses=[dict(frame=f, rightHand=far(f)) for f in range(0, 60, 2)])
+        keys = self.author(**args)[0]["keys"]
+        told = [text for text in keys["warnings"] if "neither palm nor fingers touch it" in text]
+        self.assertEqual(len(told), 1)
+        self.assertIn("at frame 0 (and at 8, 16, 24, 32, 40), but", told[0])
 
     def test_legacy_receipt_replays_with_its_own_rule(self):
         args = ordinary(1.25)

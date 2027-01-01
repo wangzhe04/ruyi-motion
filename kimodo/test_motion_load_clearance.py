@@ -185,6 +185,18 @@ class Sweep(unittest.TestCase):
         deep = {"load": (moving["load"][0], moving["load"][1]-[0., .1, 0.]*((heights < 0)[:, None]))}
         self.assertNotIn("too low", " ".join(row["fix"] for row in collisions(args, deep, 40)))
 
+    def test_a_round_or_a_thin_thing_is_put_down_as_high_as_a_box(self):
+        """A mug was sent too high by its radius and hung over the table, and a phone that was wholly in it was told to go around."""
+        table = dict(name="table", boxMin=[-.5, 0, -.5], boxMax=[.5, .08, .5])
+        for name, solid, high in (("mug", {"shape": "cylinder", "from": [.1, .05, .2], "to": [.1, .17, .2], "radius": .04}, .07), ("plate", {"shape": "cylinder", "from": [.1, .05, .2], "to": [.1, .07, .2], "radius": .11}, .07),
+                                  ("phone", dict(boxMin=[.06, .05, .13], boxMax=[.14, .06, .27]), .07)):
+            at = np.array([[.1, .4, .2]]*15+[[.1, .07, .2]]*11+[[.1, .4, .2]]*14)
+            args = dict(objects=[dict(name="thing", origin=[.1, .07, .2], held=[dict(joint="right-hand", startFrame=5, endFrame=35)])], obstacles=[table, dict(solid, name=name, object="thing")],
+                        poses=[dict(frame=f, rightHand=dict(position=at[f].tolist())) for f in (5, 15, 25, 34)])
+            with self.subTest(name):
+                rows = collisions(args, {"thing": (np.array([np.eye(3)]*40), at)}, 40)
+                self.assertEqual({row["fix"] for row in rows}, {"The hand puts it 0.03 m too low for table. Write rightHand.position [0.10, 0.11, 0.20] at 15, 25."})
+
     def test_turning_boxes_can_have_overlapping_bounds_without_touching(self):
         piece = box("blade", half=[.24, .03, .03], object="load")
         args = scene(piece, box("other", [.07, 0., .07], [.24, .03, .03], turn=[0., 45., 0.]))
@@ -354,6 +366,81 @@ class OwnWay(unittest.TestCase):
         self.assertEqual(swung([.1, .265, .2], [-.04, .585, .77], [-.04, 0, .97]), ["sill"])
         # And a board that goes round in its middle, as a turnstile does, has no frame there.
         self.assertEqual(swung([.02, .265, .6], [-.04, .585, .25], [-.04, 0, .25]), ["sill"])
+
+    def hinged(self, half, middle, origin, axis, *degrees, others=(), **more):
+        """The names of what a leaf fails at that turns from one angle to the next."""
+        args = dict(objects=[dict(name="door", origin=origin, axis=axis, keys=[dict(frame=10*(k > 0)+30*k, degrees=angle) for k, angle in enumerate(degrees)], **more)],
+                    obstacles=[box("leaf", middle, np.array(half), object="door"), *others])
+        return sorted({row["obstacle"] for row in gone(args, 50) if grave(row, args)})
+
+    def test_a_small_lid_does_not_turn_through_its_box(self):
+        """All of it lay within 15 cm of its axis, so nothing of it counted: with the wrong sign it went through the box and the table and passed."""
+        for deep_ in (.1, .13, .2):
+            others = box("table", [0, .735, .5], np.array([.5, .025, .35])), box("case", [0, .795, .5], np.array([.1, .035, deep_/2]))
+            leaf = [.1, .003, deep_/2], [0, .833, .5], [0, .83, .5+deep_/2], [1, 0, 0]
+            for more in ({}, dict(mechanism=dict(kind="hinge"))):
+                with self.subTest(deep=deep_, **more):
+                    self.assertEqual(self.hinged(*leaf, 0, 100, others=others, **more), [])
+                    self.assertIn("case", self.hinged(*leaf, 0, -90, others=others, **more))
+
+    def test_where_a_leaf_comes_to_rest(self):
+        """Up to 8 cm in a wall were free at the end, along the whole leaf and for its handle."""
+        leaf, wall = ([.4, 1, .02], [.4, 1, 0], [0, 0, -.02], [0, 1, 0]), box("side", [-.12, 1.25, -1.], np.array([.1, 1.25, 1.]))
+        for more in ({}, dict(mechanism=dict(kind="hinge"))):
+            with self.subTest(**more):
+                self.assertEqual(self.hinged(*leaf, 0, 90, others=[wall], **more), [])
+                self.assertEqual(self.hinged(*leaf, 0, 97, others=[wall], **more), ["side"])
+                # The handle of a cupboard in a corner.
+                handle = box("handle", [-.05, 1.15, .43], np.array([.01, .06, .05]), object="door")
+                self.assertEqual(self.hinged([.198, .34, .01], [-.2, 1.15, .49], [-.4, 0, .48], [0, 1, 0], 0, 90, others=[handle, box("side", [-.52, 1.25, 0], np.array([.1, 1.25, 1.]))], **more), ["side"])
+                # A lid that shuts too far goes through the sides of its chest, which are no thicker than it is.
+                sides = [box(name, [x, .2, .6], np.array([.01, .2, .25])) for name, x in (("left", .39), ("right", -.39))]
+                lid = [.4, .01, .25], [0, .411, .6], [0, .4, .85], [1, 0, 0]
+                self.assertEqual(self.hinged([.4, .01, .25], [0, .411, .6], [0, .4, .85], [1, 0, 0], 100, 0, others=[]), [])
+                turned_ = [dict(frame=0, degrees=0), dict(frame=10, degrees=100), dict(frame=40, degrees=-15)]
+                args = dict(objects=[dict(name="lid", origin=lid[2], axis=lid[3], keys=turned_, **more)], obstacles=[box("leaf", lid[1], np.array(lid[0]), object="lid"), *sides])
+                self.assertEqual(sorted({row["obstacle"] for row in gone(args, 50) if grave(row, args)}), ["left", "right"])
+                args["objects"][0]["keys"][2]["degrees"] = 0
+                self.assertEqual(gone(args, 50), [])
+
+    def test_a_wheel_turns_where_it_is(self):
+        """The square around it has corners that a wheel does not have."""
+        for name, other in (("car", box("car", [0, .9, 1.2], np.array([2., .55, .8]))), ("trough", box("trough", [0, .1, .51], np.array([.6, .2, .3])))):
+            args = dict(objects=[dict(name="wheel", origin=[0, .3, .5], axis=[0, 0, 1], keys=[dict(frame=0, degrees=0), dict(frame=40, degrees=360)])],
+                        obstacles=[{"name": "tyre", "shape": "cylinder", "from": [0, .3, .42], "to": [0, .3, .6], "radius": .3, "object": "wheel"}, other])
+            with self.subTest(name):
+                self.assertEqual(gone(args, 50), [])
+        # One that rolls into something is in there.
+        args["objects"][0]["keys"][1]["position"] = [.9, .3, .5]
+        args["obstacles"][1] = box("car", [1.2, .4, .5], np.array([.3, .4, .3]))
+        self.assertEqual([row["obstacle"] for row in gone(args, 50)], ["car"])
+
+    def test_a_drawer_of_boards_in_a_cabinet_that_is_one_block(self):
+        """Its back is no thicker than a board is, and with the slider that the guide asks for it failed where it passed without."""
+        boards = [box("front", [0, .6, .5], np.array([.27, .09, .008]), object="drawer"), box("back", [0, .6, 1.03], np.array([.25, .07, .008]), object="drawer"),
+                  box("bottom", [0, .53, .77], np.array([.27, .008, .27]), object="drawer")]
+        for start in (0., -.15):
+            args = dict(objects=[dict(name="drawer", origin=[0, 0, start], axis=[0, 0, 1], mechanism=dict(kind="slider"), keys=[dict(frame=0, position=[0, 0, start]), dict(frame=40, position=[0, 0, -.4])])],
+                        obstacles=[box("cabinet", [0, .4, .8], np.array([.3, .4, .3])), *(dict(row, boxMin=(np.array(row["boxMin"])+[0, 0, start]).tolist(), boxMax=(np.array(row["boxMax"])+[0, 0, start]).tolist())
+                                                                                     for row in boards)])
+            with self.subTest(start=start):
+                self.assertEqual(gone(args, 50), [])
+        # In a thin table top it needs the slider, and the note says so.
+        args = dict(objects=[dict(name="drawer", origin=[0, 0, 0], axis=[0, 0, 1], keys=[dict(frame=10, position=[0, 0, 0]), dict(frame=40, position=[0, 0, -.2])])],
+                    obstacles=[box("slab", [0, .72, .6], np.array([.5, .015, .3])), box("tray", [0, .72, .55], np.array([.2, .013, .245]), object="drawer")])
+        row, = gone(args, 50)
+        self.assertIn('give drawer mechanism {"kind":"slider"}', row["fix"])
+        args["objects"][0]["mechanism"] = dict(kind="slider")
+        self.assertEqual(gone(args, 50), [])
+
+    def test_a_way_through_that_begins_with_one_and_ends_with_the_other(self):
+        """A post rises, a board goes through it, and the post stops in the middle of it. Neither of the two saw all of it, and which one was asked went by their names."""
+        for post, board in (("a", "b"), ("z", "a")):
+            args = dict(objects=[dict(name=post, keys=[dict(frame=0, position=[.095, .69, .65]), dict(frame=30, position=[.095, .99, .65])]),
+                                 dict(name=board, keys=[dict(frame=10, position=[.059, .838, .437]), dict(frame=40, position=[.059, .838, .737])])],
+                        obstacles=[dict(name="post", object=post, boxMin=[.085, .39, .64], boxMax=[.105, .99, .66]), dict(name="board", object=board, boxMin=[-.041, .538, .427], boxMax=[.159, 1.138, .447])])
+            with self.subTest(post=post):
+                self.assertTrue([row for row in gone(args, 50) if grave(row, args)])
 
     def test_a_block_that_should_be_hollow_may_be_a_thing_of_its_own(self):
         """A carton that somebody carries off later. 'Move it past the carton at another time' helps nobody who puts something into it."""

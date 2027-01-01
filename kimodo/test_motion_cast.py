@@ -23,6 +23,7 @@ import motion_hyperlink as link
 import motion_keys
 import motion_keys_solve as solver
 import motion_react
+import motion_rules
 import plugin
 from motion_editor import source_manifest
 
@@ -447,6 +448,39 @@ class HoldTests(unittest.TestCase):
         for key in ("boxMin", "boxMax"):
             args["obstacles"][0][key] = np.round(np.array(args["obstacles"][0][key])+shift, 3).tolist()
         self.assertEqual([text for text in check.measure(play(quiet(args)))["warnings"] if "floats" in text], [])
+
+
+    def scene(self, joint, half, at, scale=1., **person):
+        hand = dict(position=(np.array([-.25, 1.12, .4])*scale).tolist(), palm=[1, 0, 0], thumb=[0, 0, 1], fingers=person.pop("fingers", "grip"))
+        args = quiet(pair([pose(0, rightHand=hand), pose(30, rightHand=hand)], frames=40, apart=4.))
+        args["performers"]["a"].update(characterScale=scale, place=dict(position=[0, 0, 0]), **person)
+        return dict(args, objects=[dict(name="load", origin=at, held=[dict(joint=joint, startFrame=0, endFrame=40)])],
+                    obstacles=[dict(name="body", object="load", boxMin=(np.array(at)-half).tolist(), boxMax=(np.array(at)+half).tolist())])
+
+    def floating(self, args):
+        return [text for text in check.measure(play(args))["warnings"] if " floats " in text]
+
+    def test_what_two_carry_is_in_the_hands_of_both(self):
+        """A box that hung in the middle between two people who stood there passed."""
+        args = self.scene("a.right-hand+b.left-hand", .05, [0, 1.05, 1.])
+        told = self.floating(args)
+        self.assertEqual(len(told), 2)
+        self.assertRegex(" ".join(told), "from a's right hand .* from b's left hand ")
+        with motion_rules.by(63):
+            self.assertEqual(self.floating(args), [])
+
+    def test_a_finger_on_it_is_enough_and_a_small_person_has_small_hands(self):
+        """A scene asked for the palm within 5 cm, whoever it was."""
+        args = self.scene("a.right-hand", .01, [-.25, 1.12, .4], fingers="open")
+        tip = play(args).actors["a"].tracks["posed_joints"][0, compose.skeleton(77).bone_order_names.index("RightHandMiddleEnd")]
+        args = self.scene("a.right-hand", .01, tip.tolist(), fingers="open")
+        self.assertEqual(self.floating(args), [])
+        with motion_rules.by(63):
+            self.assertEqual(len(self.floating(args)), 1)
+        small = self.scene("a.right-hand", .01, [-.125, .505, .2], scale=.5)
+        self.assertEqual(len(self.floating(small)), 1)
+        with motion_rules.by(63):
+            self.assertEqual(self.floating(small), [])
 
 
 class RoundTests(unittest.TestCase):

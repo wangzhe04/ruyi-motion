@@ -37,7 +37,7 @@ def mend(args):
                                for i, row in enumerate(args["objects"])]
     if late:
         said.append(f"The last frame of {', '.join(late)} was read as {frames-1}. A clip of {frames} frames ends there, the first is 0.")
-    still = [row for row in args["objects"] if isinstance(row, dict) and isinstance(row.get("origin"), list) and not {"keys", "held", "flights", "track", "mechanism"} & row.keys()
+    still = [row for row in args["objects"] if isinstance(row, dict) and isinstance(row.get("origin"), list) and not {"keys", "held", "flights", "track", "mechanism", "drive"} & row.keys()
              ] if isinstance(args.get("objects"), list) and not ALREADY & args.keys() else []
     if still:
         # A table, a jar that a hand only leans on. In an edit it could move a thing that is there already.

@@ -72,6 +72,18 @@ class Distribution(unittest.TestCase):
         with self.assertRaises(ValueError):
             build.verify_reference(build_wheel())
 
+    def test_no_name_is_given_twice_in_one_module(self):
+        """A second function with the name of a first takes its place, for all who call the first."""
+        twice = []
+        for path in sorted(Path(__file__).parent.glob("*.py")):
+            level = [(path.name, ast.parse(path.read_text(encoding="utf-8")))]
+            while level:
+                where, node = level.pop()
+                names = [row.name for row in node.body if isinstance(row, (ast.FunctionDef, ast.ClassDef)) and not row.decorator_list]
+                twice += [f"{where}: {name}" for name in set(names) if names.count(name) > 1]
+                level += [(f"{where} {row.name}", row) for row in node.body if isinstance(row, ast.ClassDef)]
+        self.assertEqual(twice, [])
+
     def test_runtime_is_complete_and_source_only(self):
         self.assertEqual(version(), "2.5.0-preview.1")
         for name in ("MOTION_2.md", "MOTION_2_EN.md", "public/Prepare.cmd"):

@@ -337,14 +337,14 @@ class Told(KeyTests):
         args = dict(frames=40, objects=[dict(name="box", origin=[-.2, 1., .4], held=[dict(joint="right-hand", startFrame=20, endFrame=40)])],
                     obstacles=[dict(name="crate", object="box", boxMin=[-.4, .85, .25], boxMax=[0, 1.15, .55])],
                     poses=[dict(frame=0), dict(frame=20, rightHand=dict(position=[-.55, 1., .3])), dict(frame=39, rightHand=dict(position=[-.55, 1., .3]))])
-        text = next(t for t in self.author(**args)[0]["keys"]["warnings"] if "floats beside the" in t)
+        text = next(t for t in self.author(**args)[0]["keys"]["warnings"] if "takes 'box' at frame" in t)
         spot = np.array(json.loads(text.split('"position": ')[1].split(', "space"')[0]))
         self.assertAlmostEqual(float(Solid(args["obstacles"][0]).distance((spot+args["objects"][0]["origin"])[None])[0]), .03, delta=.011)
         # A hammer is taken at its handle, where nothing has a shape. A mug fits into a fist.
         for low, high in (([-.3, 1.2, .35], [-.1, 1.26, .45]), ([-.24, .95, .36], [-.16, 1.05, .44])):
             args["obstacles"][0].update(boxMin=low, boxMax=high)
             keys = self.author(**copy.deepcopy(args))[0]["keys"]
-            self.assertIn('{"position": [0,0,0], "space": "box"}', next(t for t in keys["warnings"] if "floats beside the" in t))
+            self.assertIn('{"position": [0,0,0], "space": "box"}', next(t for t in keys["warnings"] if "takes 'box' at frame" in t))
             self.assertNotIn("skinAt", json.dumps(keys))
 
     def test_hands_on_each_others_side_are_told_once(self):

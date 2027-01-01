@@ -7,6 +7,7 @@ import numpy as np
 from compose import FPS, skeleton
 import motion_cast as cast
 import motion_cast_body as body
+import motion_keys_solve as solver
 from motion_keys_solve import EYES, SIDES, apply
 import motion_readback as readback
 import motion_rules as rules
@@ -426,14 +427,45 @@ def things_in(stage, skins):
     return notes
 
 
+def _loose(stage, row, hold, part):
+    """What to say of a hand that does not touch what it holds, alone or with somebody else. None if it does: with the palm or with a finger."""
+    (owner, joint), (turned, at), first, end = part.split("."), stage.now[row["name"]], hold["startFrame"], min(hold["endFrame"], stage.n)
+    if not joint.endswith("hand") or end <= first:
+        return None
+    actor, palm = stage.actors[owner], stage.frame(part)[1]
+    home = np.asarray(home_of(row) if "track" not in row else row["origin"], float)
+    skins = solver.skins_of(stage.boxes, row["name"])
+    spots = np.concatenate([palm[:, None], solver.reaching(actor.tracks, skeleton(77), joint)*actor.size], axis=1)[first:end]
+    if skins:
+        gap = solver.floats(solver.beside(skins, home, row.get("points"), turned[first:end], at[first:end], spots))
+    else:
+        # Nothing is known of its size, so the palm belongs to its origin or to the line that it is held by.
+        long = np.array(row.get("points", (0., 0., 0.)), float)
+        spot = (palm[first]-at[first]) @ turned[first]
+        gap = float(np.linalg.norm(spot-long*np.clip(spot @ long/max(long @ long, 1e-12), 0., 1.))) if "+" not in hold["joint"] else 0.
+    if gap <= solver.FLOATS*actor.size:
+        return None
+    spot = (palm[first]-at[first]) @ turned[first]
+    near = [solid.surface((spot+home)[None])[0]-home for solid in skins] or [np.zeros(3)]
+    shift = turned[first] @ (spot-min(near, key=lambda point: np.linalg.norm(spot-point)))
+    write = lambda v: "["+", ".join(f"{x+0.:.3f}" for x in v)+"]"  # noqa: E731
+    return (f"{row['name']!r} floats {gap:.2f} m from {owner}'s {joint.replace('-', ' ')} when its hold begins at frame {first}. The palm is at {write(palm[first])}. "
+            f"Move the thing by {write(shift)} there, its boxes too, or put the hand on it in that pose: space {row['name']!r}.", first)
+
+
 def floating(stage):
     """Things that are not in the hand that holds them, from the first frame of the hold on."""
     notes = []
     for row in stage.things+stage.props:
         for hold in row.get("held", ()):
-            owner, _, joint = hold["joint"].partition(".")
             f = hold["startFrame"]
-            if "+" in hold["joint"] or not joint.endswith("hand") or hold.get("snap") or f >= stage.n:
+            if hold.get("snap") or f >= stage.n:
+                continue
+            if rules.rule() >= 64 and not hold.get("hangs"):
+                notes += [note for part in hold["joint"].split("+") if (note := _loose(stage, row, hold, part))]
+                continue
+            owner, _, joint = hold["joint"].partition(".")
+            if "+" in hold["joint"] or not joint.endswith("hand"):
                 continue
             (turned, at), palm = stage.now[row["name"]], stage.frame(hold["joint"])[1][f]
             home = np.asarray(home_of(row) if "track" not in row else row["origin"], float)

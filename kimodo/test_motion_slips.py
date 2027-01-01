@@ -61,6 +61,11 @@ class Slips(unittest.TestCase):
         for name in ("base", "continues", "sequence", "kits"):
             self.assertEqual(slips.mend(args | {name: {}})[1], [])
 
+    def test_a_door_that_a_hand_drives_keeps_no_key(self):
+        door = dict(name="door", origin=[-.2, 1., .5], axis=[0, 1, 0], drive=dict(strokes=[dict(to=60, startFrame=10, endFrame=60)]))
+        args = dict(frames=90, poses=[dict(frame=0)], objects=[door])
+        self.assertEqual(slips.mend(args), (args, []))
+
     def test_ease_on_a_limb_is_that_of_the_pose(self):
         args = request(poses=[dict(frame=0, rightHand=dict(HAND, ease="smooth"), leftHand=dict(HAND)), dict(frame=40, ease="smooth", pelvis=dict(position=[0, 1, 0], ease="smooth")), dict(frame=89)])
         before = copy.deepcopy(args)

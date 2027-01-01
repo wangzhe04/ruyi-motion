@@ -103,7 +103,7 @@ class Takes(KeyTests):
         told = self.walls(args)
         first = told[0]
         self.assertIn("rightHand reaches into something open at the top, so let it come in there with the fingers ahead. Write rightHand.thumb [0.00, 0.00, 1.00] and palm [1.00, 0.00, 0.00] "
-                      "in every pose from 25 to 45, and a pose before and after at [-0.03, 0.96, 0.50].", first)
+                      "in every pose from 25 to 45, and a pose before and after at [-0.03, 1.02, 0.50].", first)
         self.assertNotIn("goes around", first)
         self.assertFalse([text for text in told if "Move its target to this side" in text or "Raise or move its target" in text])
         # A wrong side of the carton was what rules 63 named. Saved works keep their sentences.
@@ -125,7 +125,7 @@ class Takes(KeyTests):
         found = re.search(r"Write rightHand.thumb \[(.+?)\] and palm \[(.+?)\] in every pose from 25 to 45, and a pose before and after at \[(.+?)\] in space 'carton'", told[0])
         thumb, palm, over = ([float(v) for v in text.split(", ")] for text in found.groups())
         np.testing.assert_allclose([*thumb, *palm], [-1, 0, 0, 0, 0, 1], atol=.01)
-        np.testing.assert_allclose(over, [0., .36, -.08], atol=.011)
+        np.testing.assert_allclose(over, [0., .42, -.08], atol=.011)
         for pose in args["poses"]:
             pose["rightHand"].update(thumb=thumb, palm=palm)
         self.assertEqual(self.walls(args), [])
@@ -139,9 +139,47 @@ class Takes(KeyTests):
         told = [text for text in self.walls(args) if "reaches into" in text]
         self.assertEqual(len(told), 1)
         self.assertNotIn("rightHand.thumb", told[0])
-        side, step = re.search(r"Bring the shoulder over the opening: it is ([\d.]+) m to the side of it at frame 25\. Move pelvis and feet by \[([\d.]+), 0\.00, -?0\.00\] there, and lean over it", told[0]).groups()
+        side, step = re.search(r"Bring the shoulder over the opening: it is ([\d.]+) m to the side of it at frame 25\. Move pelvis and feet by \[([\d.]+), 0\.00, -?0\.00\] there, and lean over it, "
+                               r"let the palm stay within 0\.15 m of the rim, where it is 0\.18 m now", told[0]).groups()
         self.assertEqual(side, step)
         self.assertGreater(float(step), .15)
+
+    def test_a_hand_that_only_passes_is_told_where_it_gets_over_the_wall(self):
+        """It hangs beside the body at first and goes straight through the near side. To move its target helps nobody who wants it in there."""
+        down = lambda y: dict(position=[-.15, y, .5], palm=[1, 0, 0], thumb=[0, 0, 1])  # noqa: E731
+        args = dict(frames=121, layers=dict(alive=0), obstacles=[dict(TABLE, boxMin=[-.7, .7, .25], boxMax=[.7, .74, .85]), *boards("carton", (-.15, .5), (.17, .15), .74, 1.)])
+        args["poses"] = [dict(frame=0, way="auto"), dict(frame=40, rightHand=down(.9)), dict(frame=70, rightHand=down(.9)), dict(frame=120, rightHand=dict(relax=True))]
+        told = self.walls(args)
+        places = [(int(f), [float(v) for v in at.split(", ")]) for f, at in re.findall(r"It is only on its way there: add a pose at (\d+) with rightHand\.position \[(.+?)\], above its edge, or go around it\.", " ".join(told))]
+        self.assertEqual(len(places), 2, told)
+        self.assertFalse([text for text in self.walls(args, 63) if "only on its way" in text])
+        for frame, at in places:
+            self.assertAlmostEqual(at[1], 1.+.16, delta=.011)
+            self.assertLess(at[2], .35)                       # Before the wall, on the side from which it comes.
+            args["poses"].append(dict(frame=frame, rightHand=dict(position=at)))
+        args["poses"].sort(key=lambda pose: pose["frame"])
+        self.assertEqual(self.walls(args), [])
+
+    def test_a_hand_that_comes_over_the_front_of_a_niche(self):
+        args = dict(carton(), frames=121)
+        args["obstacles"] = [dict(name=f"carton-{name}", boxMin=low, boxMax=high) for name, low, high in (
+            ("bottom", [-.45, .95, .45], [.15, .97, .85]), ("top", [-.45, 1.28, .45], [.15, 1.3, .85]), ("far", [-.45, .97, .83], [.15, 1.28, .85]),
+            ("left", [.13, .97, .45], [.15, 1.28, .83]), ("right", [-.45, .97, .45], [-.43, 1.28, .83]))]
+        flat = lambda at: dict(position=at, palm=[0, -1, 0], thumb=[1, 0, 0])  # noqa: E731
+        args["poses"] = [dict(frame=0), dict(frame=25, rightHand=flat([-.15, 1.5, .35])), dict(frame=45, rightHand=flat([-.15, 1.1, .62])), dict(frame=70, rightHand=flat([-.15, 1.1, .62])),
+                         dict(frame=90, rightHand=flat([-.15, 1.5, .35]))]
+        told = self.walls(args)
+        at = re.search(r"open at the -Z side, but on its way there or back it goes through a wall\. Add a pose before frame 45 and one after 70, both at \[(.+?)\], which is in front of the opening\.", told[0])[1]
+        args["poses"] += [dict(frame=f, rightHand=flat([float(v) for v in at.split(", ")])) for f in (35, 80)]
+        args["poses"].sort(key=lambda pose: pose["frame"])
+        self.assertEqual(self.walls(args), [])
+
+    def test_how_far_a_hand_reaches_is_read_from_its_fingers(self):
+        bent = dict(index=.9, middle=.9, ring=.9, pinky=.9)
+        for fingers, shut in (("open", False), ("relaxed", False), ("point", False), ("grip", True), (dict(shape="open"), False), (dict(spread=.5), False), (dict(shape="grip", thumb=.2), True),
+                              (bent, True), (dict(bent, index=0.), False), (dict(shape="grip", middle=[0., .1, 0.]), False)):
+            with self.subTest(fingers=fingers):
+                self.assertIs(motion_inside._shut(fingers), shut)
 
     def test_how_deep_an_open_hand_and_a_fist_go(self):
         args = carton()
