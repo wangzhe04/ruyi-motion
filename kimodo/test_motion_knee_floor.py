@@ -96,7 +96,7 @@ class StandTests(KeyTests):
         """Recorded people stand with the straighter knee bent by 5 degrees, and nobody here got below 16. A leg that the body passes over quickly keeps its bend."""
         def knee(height):
             stand = [dict(frame=f, support=["left-foot@ground", "right-foot@ground"], pelvis=dict(position=[0, height, 0])) for f in (0, 20)]
-            x, (hip, mid, end) = self.author(poses=stand, frames=30, layers=dict(alive=0))[2]["posed_joints"][10], solver.SIDES["left"]["leg"][:3]
+            x, (hip, mid, end) = self.author(poses=stand, frames=30, layers=dict(alive=0, upright=False))[2]["posed_joints"][10], solver.SIDES["left"]["leg"][:3]
             upper, lower = x[mid]-x[hip], x[end]-x[mid]
             return np.degrees(np.arccos(upper @ lower/np.linalg.norm(upper)/np.linalg.norm(lower)))
         self.assertLess(knee(1.008), 10.)
