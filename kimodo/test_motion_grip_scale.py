@@ -1,5 +1,7 @@
 """The solver stores origins in reference metres, while collision solids stay in scene metres."""
 from copy import deepcopy
+import json
+import re
 
 import numpy as np
 
@@ -41,7 +43,39 @@ class RealUnits(KeyTests):
                         row, = keys["held"]
                         self.assertEqual(row.get("palmOnSolid", False), actual < .06)
                         self.assertEqual("floats beside" in " ".join(keys["warnings"]), far)
-                        self.assertTrue(motion_keys.verify(data, args, report, new=True)["passed"])
+                        self.assertEqual(motion_keys.verify(data, args, report, new=True)["passed"], not far)
+
+    def test_a_thing_that_neither_palm_nor_fingers_touch_is_not_held(self):
+        """A biscuit that hung 9 cm under the fist all the way passed, with a note that nobody reads after that."""
+        at = lambda up, fingers: dict(position=[-.2, .8+up, .42], palm=[1, 0, 0], thumb=[0, 0, 1], fingers=fingers)  # noqa: E731
+        for half, place in ((.012, [0, .02, 0]), (.05, [0, 0, 0])):
+            up = .12+2*half
+            args = dict(frames=70, layers=dict(alive=0), objects=[dict(name="biscuit", origin=[-.2, .8+half, .42], held=[dict(joint="right-hand", startFrame=36, endFrame=70)])],
+                        obstacles=[dict(name="table", boxMin=[-.6, .76, .2], boxMax=[.3, .8, .7]),
+                                   dict(name="body", object="biscuit", boxMin=[-.235, .8, .385], boxMax=[-.165, .8+2*half, .455])],
+                        poses=[dict(frame=0, way="auto", rightHand=at(.4, "open")), dict(frame=20, way="auto", rightHand=at(up, "open")), dict(frame=34, way="auto", rightHand=at(up, "grip")),
+                               dict(frame=42, way="auto", rightHand=at(up, "grip")), dict(frame=69, way="auto", rightHand=at(up+.25, "grip"))])
+            with self.subTest(half=half):
+                with motion_rules.by(63):
+                    self.assertTrue(self.author(**deepcopy(args))[0]["keys"]["passed"])
+                keys = self.author(**deepcopy(args))[0]["keys"]
+                self.assertFalse(keys["passed"])
+                told, = [text for text in keys["warnings"] if "neither palm nor fingers touch it" in text]
+                self.assertTrue(told.endswith("The take fails for it."))
+                self.assertGreater(keys["held"][0]["floatsMetres"], .05)
+                # To the letter, and the lift by as much.
+                row = json.loads(re.search(r"in that pose: (\{.*?\}), with", told)[1])
+                self.assertEqual(row, dict(position=place, space="biscuit"))
+                low = half+row["position"][1]
+                for pose, height in zip(args["poses"][2:], (low, low, low+.25)):
+                    pose["rightHand"]["position"][1] = .8+height
+                mended = self.author(**deepcopy(args))[0]["keys"]
+                self.assertTrue(mended["passed"], mended["warnings"])
+                self.assertNotIn("floatsMetres", mended["held"][0])
+                # A hook that is not drawn carries a bag.
+                args["poses"][2:] = [dict(pose, rightHand=at(h, "grip")) for pose, h in zip(args["poses"][2:], (up, up, up+.25))]
+                args["objects"][0]["held"][0]["hangs"] = True
+                self.assertNotIn("floatsMetres", self.author(**deepcopy(args))[0]["keys"]["held"][0])
 
     def test_legacy_receipt_replays_with_its_own_rule(self):
         args = ordinary(1.25)

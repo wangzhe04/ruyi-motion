@@ -12,7 +12,9 @@ SKIN = .01                                     # so near to a wall the hand lies
 SOLID = .05, .03                               # a block as thick as that, and the target so deep in it: whoever wrote it may have meant a hollow thing
 ALONG = 50.                                    # degrees between the forearm and the way in up to which it comes through the opening
 OVER = .10                                     # metres over the rim for the pose before and after
-TIPS = .12                                     # from the middle of the palm to the tips of the fingers, and a little
+WRITTEN = .85                                  # the cosine from which on the fingers are written to point in. Then the arm is in the way, not the hand
+ASIDE = .08                                    # metres that the shoulder may be to the side of the opening
+TIPS, FIST = .12, .04                          # from the middle of the palm to the tips of the fingers, and a little. And to the lowest finger of a fist
 WORDS = {(1, 1): "top", (1, -1): "underside", (0, 1): "+X side", (0, -1): "-X side", (2, 1): "+Z side", (2, -1): "-Z side"}
 
 
@@ -134,37 +136,57 @@ def advice(asked, tracks, sk, rows):
         xyz = tracks["posed_joints"][[one["frame"] for one in visit]]
         ahead = xyz[:, knuckle]-xyz[:, hand]
         askew = np.degrees(np.arccos(np.clip(ahead @ into/np.linalg.norm(ahead, axis=1), -1., 1.)))
-        if askew.max() <= ALONG:
-            found[key] = (f"{side}Hand reaches into something open at the {name}, and the forearm leans against its wall. Bring the shoulder {'over' if axis == 1 else 'in line with'} the opening "
-                          f"with pelvis and spine, or let the hand stay nearer to the rim.")
+        if askew.max() <= ALONG or all(one["ahead"] is not None and one["ahead"] @ into > WRITTEN for one in visit):
+            found[key] = (f"{side}Hand reaches into something open at the {name}, and the forearm leans against its wall. Bring the shoulder {'over' if axis == 1 else 'in line with'} the opening"
+                          f"{_step(tracks, sk, side, visit, into, size)}, let the hand stay nearer to the rim, or write a thing that is wider or lower.")
             continue
         one = visit[0]
         r, middle = one["space"]
         palm, thumb = fingers(side, one["palm"] if one["palm"] is not None else -tracks["global_rot_mats"][one["frame"], hand][:, 1], into)
         rim = max(float((one["spot"]-v["spot"]) @ into)+v["open"]["rim"] for v in visit)
         over, frames = one["spot"]-into*(rim+OVER*size), [v["frame"] for v in visit]
-        low = min(visit, key=lambda v: v["open"]["deep"])["open"]
+        # A fist has to go deeper than an open hand, or it closes over what lies there.
+        low = next((v for v in sorted(visit, key=lambda v: v["open"]["deep"]) if v["open"]["deep"] < v["reach"]*size), None)
         found[key] = (f"{side}Hand reaches into something open at the {name}, so let it come in there with the fingers ahead. Write {side}Hand.thumb {_text(r.T @ thumb)} and palm {_text(r.T @ palm)} "
                       f"{'at' if len(frames) == 1 else 'in every pose from'} {frames[0]}{'' if len(frames) == 1 else f' to {frames[-1]}'}, and a pose before and after at {_text(r.T @ (over-middle))}"
                       + ("" if one["name"] == "world" else f" in space {one['name']!r}")
-                      + (f". Keep the palm {TIPS*size:.2f} m from {low['bottom'] or 'the ground'}, the fingers reach that far" if low["deep"] < TIPS*size else "")
+                      + (f". Keep the palm {low['reach']*size:.2f} m from {low['open']['bottom'] or 'the ground'}{' while the fingers are open' if low['reach'] == TIPS else ', a fist reaches that far'}" if low else "")
                       + (f". {one['holds'][0]} turns with the hand: give it this thumb from frame {one['holds'][1]} on, or let go of it over the rim." if one["holds"] else "."))
     return found
 
 
+def _step(tracks, sk, side, visit, into, size):
+    """How far the shoulder is to the side of the opening where the hand is deepest in it. A step sideways brings it there. In front is what the thing stands on, so there
+    the trunk leans."""
+    one = min(visit, key=lambda v: v["open"]["deep"])
+    f = one["frame"]
+    across = np.cross([0., 1., 0.], tracks["global_rot_mats"][f, 0][:, 2]*[1., 0., 1.])
+    gap = one["spot"]-tracks["posed_joints"][f, sk.bone_order_names.index(side.capitalize()+"Arm")]*size
+    aside = (gap-into*(gap @ into))*[1., 0., 1.] @ across/max(np.linalg.norm(across), 1e-9)
+    if abs(aside) < ASIDE*size:
+        return " with pelvis and spine"
+    return f": it is {abs(aside):.2f} m to the side of it at frame {f}. Move pelvis and feet by {_text(across/np.linalg.norm(across)*aside)} there, and lean over it"
+
+
 def _targets(asked, tracks, side, placed, moving, size):
     """The written places of one hand in the scene, and what each of them lies in."""
+    shut = False
     # What it takes out of there is no wall, also before it has it.
     takes = {row["name"] for row in asked.get("objects", ()) for hold in row.get("held", ()) if hold["joint"] == side+"-hand"}
     for pose in asked["poses"]:
         spec, f = pose.get(side+"Hand", {}), pose["frame"]
+        shut = spec["fingers"] not in ("open", "relaxed") if "fingers" in spec else shut
         name = spec.get("space", "world")
         if "position" not in spec or name not in ("world", *moving):
             continue
         r, middle = (np.eye(3), np.zeros(3)) if name == "world" else (moving[name][0][f], np.asarray(moving[name][1][f], float))
-        spot, palm = r @ np.array(spec["position"], float)+middle, spec.get("palm")
+        spot, palm, thumb = r @ np.array(spec["position"], float)+middle, spec.get("palm"), spec.get("thumb")
+        ahead = None
+        if isinstance(palm, (list, tuple)) and isinstance(thumb, (list, tuple)):
+            ahead = r @ np.cross(palm, thumb)*(1. if side == "right" else -1.)
+            ahead = ahead/max(np.linalg.norm(ahead), 1e-9)
         holds = [(row["name"], hold["startFrame"]) for row in asked.get("objects", ()) for hold in row.get("held", ()) if hold["joint"] == side+"-hand" and hold["startFrame"] <= f < hold["endFrame"]]
         within = {s.name for s in placed if not s.ghost and s.carrier not in takes and
                   float(s.distance(spot[None] if (way := placed.way(s, f+1)) is None else (spot[None]-way[1][f]) @ way[0][f])[0]) < -SOLID[1]*size}
-        yield dict(frame=f, spot=spot, name=name, space=(r, middle), palm=r @ np.array(palm, float) if isinstance(palm, (list, tuple)) else None,
+        yield dict(frame=f, spot=spot, name=name, space=(r, middle), palm=r @ np.array(palm, float) if isinstance(palm, (list, tuple)) else None, ahead=ahead, reach=FIST if shut else TIPS,
                    holds=next((one for one in holds if one[1] < f), None), open=None if within else opening(placed, spot, f, size, asked.get("groundMetres", 0.), takes), **{"in": within})

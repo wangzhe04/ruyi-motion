@@ -4244,6 +4244,8 @@ def holder(args, contacts, joint, frame):
     return ""
 
 
+FLOATS = .05                                    # metres between a thing and the nearest finger from which on nobody believes that this hand holds it
+UNDER = .03                                    # metres from the middle of the palm to the lowest finger of a fist, and a little
 FIST = .10                                     # metres that a hand closes round
 PALM_OUT = .03                                 # metres from the skin of a thing to the middle of a palm that lies on it
 
@@ -4274,6 +4276,8 @@ def grips(args, tracks, sk):
             if any(Solid(box).distance(spot[None])[0] < .06 for box in args.get("obstacles", ()) if box.get("object") == row["name"]):
                 # Two agents took the old name for a cup that lies on its side.
                 rows[-1]["onItsSide" if motion_rules.rule() < 8 else "palmOnSolid"] = True
+            if motion_rules.rule() >= 64 and not hold.get("hangs") and (gap := apart(args, tracks, sk, row, hold["joint"], f, rows[-1]["endFrame"], objects[row["name"]], p)) > FLOATS*size:
+                rows[-1]["floatsMetres"] = round(gap, 3)
             if hold.get("snap") and f:
                 jump = float(np.linalg.norm((at[f]-at[f-1])-(p[f]-p[f-1])))*size
                 if jump > .05:
@@ -4293,6 +4297,24 @@ def grips(args, tracks, sk):
     return rows
 
 
+def apart(args, tracks, sk, row, joint, first, end, moved, palm):
+    """Metres between a held thing and the nearest of palm and fingers, when they are nearest to each other in these frames. Zero for a thing without a body."""
+    skins = [Solid(box) for box in args.get("obstacles", ()) if box.get("object") == row["name"] and not box.get("ghost")]
+    names, hand = sk.bone_order_names, joint.split("-")[0].capitalize()+"Hand"
+    fingers = [k for k, bone in enumerate(names) if bone.startswith(hand) and bone != hand]
+    if not skins or not fingers or end <= first:
+        return 0.
+    size, home, (turned, at) = args.get("characterScale", 1.), home_of(row), moved
+    points = np.concatenate([palm[first:end, None], tracks["posed_joints"][first:end][:, fingers]], axis=1)
+    local = (points-at[first:end, None])*size @ turned[first:end]
+    gaps = [solid.distance(local+home*size) for solid in skins]
+    # Its origin may be a grip that is not drawn, and a long thing is taken anywhere along its points.
+    long = np.array(row.get("points", (0., 0., 0.)), float)
+    along = np.clip(local @ long/max(long @ long, 1e-12), 0., 1.)
+    gaps.append(np.linalg.norm(local-along[..., None]*long, axis=-1))
+    return float(np.min(gaps))
+
+
 def skin_at(args, tracks, sk, name, joint, frame):
     """Where on this thing a palm belongs that takes it from the side, in its own space, or its origin. The middle of a crate is no place for a palm. Its side is, a
     little out for the flesh. A handle stays the place to take: the origin lies outside of the solids, the thing is a rod, or a fist closes round it."""
@@ -4306,6 +4328,11 @@ def skin_at(args, tracks, sk, name, joint, frame):
     spot = turned[frame].T @ (p[frame]-at[frame])*size+home
     skin = min(skins, key=lambda solid: solid.distance(spot[None])[0])
     if np.sort(np.ptp(np.asarray(skin.corners), axis=0))[1] <= FIST*size:
+        if motion_rules.rule() >= 64:
+            # The lowest finger of a fist is that far under its palm. Around a biscuit that lies on a plate it would be in the plate.
+            low = min(float((turned[frame] @ (solid.corners-home).T)[1].min()) for solid in skins)
+            if low > (.005-UNDER)*size:
+                return ((turned[frame].T @ [0., UNDER*size+low, 0.]).round(2)+0.).tolist()
         return [0, 0, 0]
     return (((skin.surface(spot[None])+PALM_OUT*size*skin.out(spot[None]))[0]-home).round(2)+0.).tolist()
 
@@ -4604,7 +4631,12 @@ def report(args, values, sk, trace):
         if "snapMetres" in row:
             warnings.append((-.5, f"snap pulls {thing!r} {row['snapMetres']:.2f} m into the {side} within frame {row['startFrame']}. Start the hold where the "
                              f"clip starts, or leave snap out and put the hand on the thing: {{\"position\": [0,0,0], \"space\": \"{thing}\"}}."))
-        if row["handleToPalmMetres"] > .05 and not (row.get("onItsSide") or row.get("palmOnSolid")):
+        if "floatsMetres" in row:
+            from motion_findings import FAILS
+            warnings.append((-.9, f"The {side} takes {thing!r} at frame {row['startFrame']} from {row['floatsMetres']:.2f} m away: neither palm nor fingers touch it, and it floats beside the hand all the time. "
+                             f"Put the hand on it in that pose: {{\"position\": {json.dumps(skin_at(args, tracks, sk, thing, row['joint'], row['startFrame']), separators=(',', ':'))}, \"space\": \"{thing}\"}}, "
+                             f"with fingers \"grip\", and move the later places of this hand by as much. Or let the hold start when the hand is there. {FAILS}"))
+        elif row["handleToPalmMetres"] > .05 and not (row.get("onItsSide") or row.get("palmOnSolid")):
             warnings.append((-.5, f"The {side} takes {thing!r} at frame {row['startFrame']} from {row['handleToPalmMetres']:.2f} m away, and it floats "
                              f"beside the palm from then on. Put the hand on it in that pose: {{\"position\": {json.dumps(skin_at(args, tracks, sk, thing, row['joint'], row['startFrame']), separators=(',', ':'))}, \"space\": \"{thing}\"}}, or let "
                              "the hold start when the hand is there. A big thing that is held at its side is fine: give it a box in obstacles."))
@@ -4763,7 +4795,7 @@ def report(args, values, sk, trace):
         surfaced.extend(dict(joint=joint, startFrame=a, endFrame=b, maxMovedMetres=round(float(moved[peak]), 3), peakFrame=peak)
                         for a, b, peak in ranges(moved, .005))
     named = [{k: row[k] for k in ("frame", "name", "support") if k in row} for row in written]
-    return dict(schema=SCHEMA_ID, poses=named, passed=sound(targets, contacts, clamped), **(dict(held=held) if held else {}),
+    return dict(schema=SCHEMA_ID, poses=named, passed=sound(targets, contacts, clamped) and not any("floatsMetres" in row for row in held), **(dict(held=held) if held else {}),
                 warnings=[text for _, text in warnings[:10]], targets=targets, contacts=contacts, reach=clamped,
                 **(dict(surface=surfaced) if surfaced else {}), ballistic=flights, pelvisLoweredMetres=round(float((lowered+stepped).max(initial=0.)), 4),
                 minFootHeightMetres=round(float(low.min()), 4), reviewFrames=frames)

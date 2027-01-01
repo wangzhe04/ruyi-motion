@@ -236,6 +236,8 @@ SAMPLES = [
       part="left-hand", object="cup"),
     S("The leftHand takes 'cup' at frame 30 from 0.12 m away, and it floats beside the palm from then on. Put the hand on it in that pose: {\"position\": [0,0,0], \"space\": \"cup\"}, or let the hold start when the hand is there. A big "
       "thing that is held at its side is fine: give it a box in obstacles.", "taken_from_afar", .12, "m", part="left-hand", object="cup"),
+    S("The leftHand takes 'cup' at frame 30 from 0.12 m away: neither palm nor fingers touch it, and it floats beside the hand all the time. Put the hand on it in that pose: {\"position\": [0,0,0], \"space\": \"cup\"}, with fingers "
+      "\"grip\", and move the later places of this hand by as much. Or let the hold start when the hand is there. The take fails for it.", "taken_from_afar", .12, "m", part="left-hand", object="cup"),
     S("'sword' lies 40 degrees askew in the rightHand from frame 30 on. In the pose that takes it give the hand space 'sword' and thumb = its points, or the opposite for a reversed grip.", "askew_in_hand", 40, "degrees",
       part="right-hand", object="sword"),
     S("\"driver's cup\" lies 40 degrees askew in the rightHand from frame 30 on. In the pose that takes it give the hand space \"driver's cup\" and thumb = its points, or the opposite for a reversed grip.", "askew_in_hand", 40, "degrees",

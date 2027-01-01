@@ -20,6 +20,7 @@
 - 脚的 `contacts` 现在包括结束的那一帧。那个姿势里的膝盖朝向和脚跟会慢慢变过去，以前是在一帧里跳过去的。
 - 双手端着东西转身，东西却抄近路穿过身体时，提示会写明原因和第几帧，并给出该加的 `key`。
 - 手伸进敞口的箱子、桶、罐子，小臂却穿过箱壁时，提示会写明手指该朝哪、进出时在口沿上方加哪个姿势，不再叫你把手挪到箱子外面。手把东西放得太低、陷进桌面时，提示给出手该写的坐标。
+- 规则 64：`held` 的东西有形状，却整段离手掌和手指都超过 5 厘米，判不合格。以前悬在手下面 10 厘米也通过，只有一句提醒。
 - 只写了 `origin` 的物体当作整段停在那里。`ease` 写在手、脚或骨盆里时，当作整个姿势的。两种读法都会在回答里说明。
 - 合格的动作也会提醒两件事：坐着时空着的手停在大腿上方，没有放下；请求里说喝，杯子却没到嘴边。两条都不影响合格。
 - 请求里有 `between` 时，回答会提醒：之后改姿势也要继续带着它。`poses`、`objects`、`obstacles` 写成读不懂的形状时，会说明是哪一处、该怎么写。`way` 放弃迈步时写出真正的原因。
@@ -53,6 +54,7 @@
 - A foot in `contacts` now keeps its place through the frame in which the window ends. What that pose says of knee and heel comes about over the whole stretch, no longer within one frame.
 - When the body turns with a thing in both hands and the thing takes the short way through it, the note says so and gives the frame and the `key` to add.
 - When a hand reaches into an open carton, bin or jar and the forearm is in its wall, the note says which way the fingers have to point and which pose over the rim to add. It no longer sends the hand out of the carton. Where the hand puts a thing too low, into the top of a table, the note gives the place for the hand.
+- Rules 64: a thing with a shape that stays more than 5 cm from palm and fingers all through its `held` fails the take. It used to pass 10 cm under the hand, with only a note.
 - An object that has only an `origin` stands there all the time. `ease` inside a hand, a foot or the pelvis is read as that of the whole pose. The answer says both.
 - Two things are mentioned in a take that passes: an idle hand in the air over the lap of somebody who sits, and a request to drink in which the cup never comes to the lips. They fail nothing.
 - A request with `between` is told to keep it when a pose changes afterwards. Where `poses`, `objects` or `obstacles` have a shape that cannot be read, the answer names the place and shows how it is written. Where `way` gives up a step, it says the real reason.

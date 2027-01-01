@@ -130,6 +130,31 @@ class Takes(KeyTests):
             pose["rightHand"].update(thumb=thumb, palm=palm)
         self.assertEqual(self.walls(args), [])
 
+    def test_who_points_in_already_is_told_about_the_shoulder(self):
+        """It once said to write the very palm and thumb that were written."""
+        args = carton()
+        args["obstacles"] = [TABLE, *boards("carton", (.18, .5), (.09, .09), .6, .9)]
+        for pose, y in zip(args["poses"], (1.1, .72, .72, 1.1)):
+            pose["rightHand"] = dict(position=[.18, y, .5], palm=[1, 0, 0], thumb=[0, 0, 1], fingers="open")
+        told = [text for text in self.walls(args) if "reaches into" in text]
+        self.assertEqual(len(told), 1)
+        self.assertNotIn("rightHand.thumb", told[0])
+        side, step = re.search(r"Bring the shoulder over the opening: it is ([\d.]+) m to the side of it at frame 25\. Move pelvis and feet by \[([\d.]+), 0\.00, -?0\.00\] there, and lean over it", told[0]).groups()
+        self.assertEqual(side, step)
+        self.assertGreater(float(step), .15)
+
+    def test_how_deep_an_open_hand_and_a_fist_go(self):
+        args = carton()
+        for fingers, said in (("open", "Keep the palm 0.12 m from carton-bottom while the fingers are open"), ("grip", None)):
+            for pose in args["poses"]:
+                pose["rightHand"]["fingers"] = fingers
+                if 0 < pose["frame"] < 75:
+                    pose["rightHand"]["position"][1] = .68
+            text = next(text for text in self.walls(args) if "reaches into" in text)
+            with self.subTest(fingers):
+                self.assertIn(said or "Write rightHand.thumb", text)
+                self.assertEqual("Keep the palm" in text, said is not None)
+
     def test_a_carton_that_is_written_as_one_block(self):
         args = carton()
         args["obstacles"][1:] = [dict(name="carton-solid", boxMin=[-.15, .6, .33], boxMax=[.25, .86, .67])]
