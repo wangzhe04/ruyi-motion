@@ -421,6 +421,20 @@ class OwnWay(unittest.TestCase):
             with self.subTest("lid", **more):
                 self.assertEqual({row["obstacle"] for row in gone(args, 50) if grave(row, args)}, {"tube"})
 
+    def test_where_a_leaf_ends_is_not_always_where_it_shuts(self):
+        """The room of a leaf in its sill and its cabinet held for any box that it ended in: a landing that the door opens over, a square rail and a shelf under a lid, a wall beside the door."""
+        cuboid = lambda name, low, high: box(name, (np.array(low)+high)/2+[2, 0, 0], (np.array(high)-low)/2)  # noqa: E731
+        door, lid = ([.45, 1.02, .02], [2.45, 1.03, 0], [2, 0, 0], [0, 1, 0]), ([.35, .015, .3], [2, .81, -.3], [2, .81, 0], [1, 0, 0])
+        flap, thin = ([.4, .02, .325], [2.4, .8, -.325], [2, .8, 0], [1, 0, 0]), ([.45, 1.02, .015], [2.45, 1.03, 0], [2, 0, 0], [0, 1, 0])
+        sash, pipe = ([.18, .45, .02], [2.18, 1.35, 0], [2, .9, 0], [0, 1, 0]), {"name": "pipe", "shape": "cylinder", "from": [2.06, 0, -.06], "to": [2.06, 2.2, -.06], "radius": .03}
+        step, landing = cuboid("step", [-.18, 0, -.88], [.05, .07, -.06]), cuboid("landing", [-.85, 0, -1.03], [.06, .05, -.06])
+        for more in ({}, dict(mechanism=dict(kind="hinge"))):
+            for name, leaf, degrees, other in (("step", door, (0, 90), step), ("step", door, (90, 0), step), ("landing", door, (0, 90), landing), ("pipe", door, (0, 65), pipe),
+                                               ("rail", lid, (95, 0), cuboid("rail", [.17, .76, -.67], [.23, .82, -.07])), ("shelf", flap, (95, 0), cuboid("shelf", [0, .73, -.59], [.8, .82, -.06])),
+                                               ("wall", thin, (0, 98), cuboid("wall", [-.16, 0, -1.03], [0, 2.25, .03])), ("", sash, (0, 95), cuboid("reveal", [-.3, .82, -.11], [0, 1.9, .11]))):
+                with self.subTest(name=name, degrees=degrees, **more):
+                    self.assertEqual(self.hinged(*leaf, *degrees, others=[other], **more), [name] if name else [])
+
     def test_a_wheel_that_leaves_its_axle(self):
         wheel = {"name": "wheel", "object": "wheel", "shape": "cylinder", "from": [2, .3, -.06], "to": [2, .3, .06], "radius": .3}
         axle = {"name": "axle", "shape": "cylinder", "from": [2, .3, -.2], "to": [2, .3, .2], "radius": .04}

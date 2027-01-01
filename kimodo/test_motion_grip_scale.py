@@ -94,6 +94,14 @@ class RealUnits(KeyTests):
                 self.assertGreater(keys["held"][0]["floatsMetres"], .05)
                 with motion_rules.by(63):
                     self.assertTrue(self.author(**deepcopy(args))[0]["keys"]["passed"])
+        # The origin of an empty carton may lie a little above its rim. And a hand that was near before it took anything lifts nothing.
+        flat = [dict(wall, boxMax=[wall["boxMax"][0], min(wall["boxMax"][1], 1.13), wall["boxMax"][2]]) for wall in walls]
+        args = dict(frames=60, layers=dict(alive=0), objects=[dict(name="load", origin=[-.25, 1.15, .4], held=held)], obstacles=flat, poses=poses[:1])
+        self.assertFalse(self.author(**deepcopy(args))[0]["keys"]["passed"])
+        up = lambda y, fingers: dict(hand(fingers), position=[-.25, 1.12+y, .4])  # noqa: E731
+        args = dict(frames=60, layers=dict(alive=0), objects=[dict(name="load", origin=[-.25, 1., .4], held=held)], obstacles=[dict(name="body", object="load", boxMin=[-.275, .988, .375], boxMax=[-.225, 1.012, .425])],
+                    poses=[dict(frame=f, rightHand=up(y, fingers)) for f, y, fingers in ((0, 0, "open"), (30, 0, "open"), (36, .02, "grip"), (59, .18, "grip"))])
+        self.assertFalse(self.author(**deepcopy(args))[0]["keys"]["passed"])
         # A small person has a small carton, and a rim on a pail takes its handle from nobody.
         small = lambda v: [round(x*.5, 4) for x in v]  # noqa: E731
         args = dict(frames=60, characterScale=.5, layers=dict(alive=0), objects=[dict(name="load", origin=small([-.25, 1.15, .4]), held=held)], obstacles=[dict(wall, boxMin=small(wall["boxMin"]), boxMax=small(wall["boxMax"])) for wall in walls],

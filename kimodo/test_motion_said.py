@@ -259,6 +259,8 @@ SAMPLES = [
       "before, and [0.0, 1.0, 0.0] 3 frames after it, or give the flight more frames.", "thing_flies_off", 3.1, "m/s", part="left-hand", object="ball"),
     S("'cup' floats 0.30 m from anna's left hand when its hold begins at frame 5. The palm is at [0.000, 1.000, 0.000]. Move the thing by [0.000, 0.300, 0.000] there, its boxes too, or put the hand on it in that pose: space 'cup'.",
       "thing_floats", .3, "m", part="left-hand", object="cup", person="anna"),
+    S("'trunk' floats 0.10 m from anna's left hand when its hold begins at frame 5. The palm is at [0.000, 1.000, 0.000]. Move that hand by [0.000, 0.000, 0.130] in the scene there and in the later poses, or draw the handle that it holds as a box of 'trunk'.",
+      "thing_floats", .1, "m", part="left-hand", object="trunk", person="anna"),
     S("The base already holds 'cup', 'plate'. Written here again it is placed anew and may lie differently in the hand. Leave objects out to keep it as it is.", "base_things_again"),
     S("The base also has 'cup', which this job leaves out because it has objects of its own. Add it here, or leave objects out.", "base_things_left_out"),
     # Doors, drawers and other parts that move
