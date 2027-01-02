@@ -292,7 +292,24 @@ class Short:
         if between(full):
             out["rules"] = between(full)
         out["fields"], short = {}, []
-        got = {path: at(full, path) for path in dict.fromkeys(args["fields"])}
+        from motion_fields import spelling
+        got = {}
+        for path in dict.fromkeys(args["fields"]):
+            if path == "objects.position" and inside(full, "objects") and inside(inside(full, "objects"), "keys"):
+                path = "objects.keys.position"
+                out.setdefault("readAs", []).append("Read objects.position as objects.keys.position. Use objects.origin for the pivot.")
+            schema, fixed = full, []
+            for part in path.replace("[]", "").split("."):
+                if inside(schema, part) is None:
+                    key = spelling(part, parts(schema))
+                    if not key:
+                        break
+                    out.setdefault("readAs", []).append(f"Read {part} as {key}.")
+                    part = key
+                    path = ".".join([*fixed, key, *path.split(".")[len(fixed)+1:]])
+                fixed.append(part)
+                schema = inside(schema, part)
+            got[path] = at(full, path)
         # The listed form names a part that repeats another one instead of writing it out again. The largest first, until all of them fit.
         for path in sorted(got, key=lambda path: -size(got[path])):
             if sum(map(size, got.values())) <= WHOLE:

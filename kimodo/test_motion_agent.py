@@ -129,9 +129,8 @@ class Admission(unittest.TestCase):
     def test_mixed_refusal_in_the_short_client(self):
         arms = dict(position=[0, 1, 0], thumb=[0, 0, 1], wristDegrees=1)
         poses = [dict(frame=0, wrong=1), dict(frame=10, leftHand=arms), dict(frame=25, rightHand=arms)]
-        with self.assertRaises(ValueError) as caught:
-            plugin.call("motion_keyframe", dict(poses=poses))
-        text = plugin.shorter().refused("motion_keyframe", caught.exception)
+        with patch.object(plugin, "submit", return_value=dict(state="running")):
+            text = " ".join(plugin.call("motion_keyframe", dict(poses=poses))["readAs"])
         for phrase in ("wrong", "poses[1].leftHand", "poses[2].rightHand"):
             self.assertIn(phrase, text)
 

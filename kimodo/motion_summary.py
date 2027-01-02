@@ -4,6 +4,8 @@ The checks of a take look at the body. Whether it is the movement that was asked
 what happened in words that can be held against the request, and first of all what the engine chose where nobody wrote anything.
 """
 import math
+import json
+import time
 
 WORDS = 170                     # of all lines together
 BENT = 30                       # degrees of the back that are worth a line
@@ -91,7 +93,7 @@ def back(stage, written):
            f"You left the trunk to me: the back is {text}{knees} {frames}.")
 
 
-def seats(stage):
+def seats(stage, keys=None):
     """How high somebody sits and how deep the skin is in the seat."""
     import numpy as np
     import motion_skin
@@ -102,6 +104,9 @@ def seats(stage):
             if part == "pelvis" and place:
                 known.setdefault(place, []).append((pose["frame"], min(stage.n, after["frame"] if after else stage.n)))
     for place, spans in known.items():
+        if keys and keys.get("rules", 0) >= 64 and keys.get("body") and not any(
+                "sits on "+place in line["body"] for line in keys["body"]):
+            continue
         data = motion_skin.body()
         under = np.isin(data["owner"], [data["names"].index(name) for name in ("Hips", "LeftLeg", "RightLeg")])
         deep, top = 0., None
@@ -258,26 +263,149 @@ def measure(stage, keys, measured, written=None):
     yaw = math.atan2(front[0], front[2]) if abs(front[1]) <= .8 else math.atan2(-left[2], left[0])
     feet = [e["foot"] for e in measured.events if e["focus"] in ("travel", "level", "turn", "adjust")] if measured else []
     return describe(keys, FPS, stage.root[0], stage.root[-1], math.degrees(yaw), feet, list(objects(stage)),
-                    [*back(stage, written), *seats(stage), *returned(stage, written)], [*free(stage, keys)])
+                    [*back(stage, written), *seats(stage, keys), *returned(stage, written)], [*free(stage, keys)])
+
+
+def sound(status):
+    keys = (status.get("result") or {}).get("keys") or {}
+    task = keys.get("task") or {}
+    declared = task.get("declaredPassed")
+    return (status.get("state") == "done" and not keys.get("draft") and keys.get("passed") is True
+            and task.get("geometryPassed") is not False and not task.get("unmeasured")
+            and (declared is True or declared is None and not task.get("checked"))
+            and keys.get("surfaceChecks", {}).get("passed") is not False
+            and not any(c.get("status") == "failed" for c in status.get("rlink", {}).get("checks", ())))
+
+
+def changes(old, new):
+    """Use only common measured frames in scene metres. No interpolation of key poses."""
+    before, after = old.get("where", {}), new.get("where", {})
+    differences = []
+    for key, name in (("leftHand", "left hand"), ("rightHand", "right hand"), ("pelvis", "hips"),
+                      ("leftFoot", "left foot"), ("rightFoot", "right foot")):
+        previous = dict(zip(before.get("frame", ()), before.get(key, ())))
+        peak = (0., "")
+        for frame, point in zip(after.get("frame", ()), after.get(key, ())):
+            if frame not in previous:
+                continue
+            for d, (negative, positive) in zip((x-y for x, y in zip(point, previous[frame])),
+                                               (("towards -X", "towards +X"), ("lower", "higher"), ("towards -Z", "towards +Z"))):
+                if abs(d) >= .005 and abs(d) > peak[0]:
+                    peak = abs(d), f"{name} {round(abs(d)*100, 1):g} cm {positive if d > 0 else negative} at frame {frame}"
+        if peak[0]:
+            differences.append(peak)
+    counts = [(keys.get("interaction") or {}).get("counts") for keys in (old, new)]
+    verdict = ""
+    if all(counts) and counts[0].keys() == counts[1].keys():
+        delta = sum(counts[1].values())-sum(counts[0].values())
+        verdict = (f"{abs(delta)} finding{'s' if abs(delta) != 1 else ''} {'fewer' if delta < 0 else 'more'}"
+                   if delta else "same finding count")
+    return ", ".join([text for _, text in sorted(differences, reverse=True)[:3]]+([verdict] if verdict else []))
+
+
+def _details(value, path=()):
+    """Every written value with its place. Rows go by their frame or name, so that one more pose moves none of the others."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield from _details(inner, (*path, key))
+    elif isinstance(value, list):
+        for i, inner in enumerate(value):
+            yield from _details(inner, (*path, str(inner.get("frame", inner.get("name", i))) if isinstance(inner, dict) else i))
+    else:
+        yield path, str(value)
+
+
+def details(folder):
+    """What the request of a job says of its movement."""
+    path = folder/"request.json"
+    if path.stat().st_size > 4*1024**2:
+        return set()
+    args = json.loads(path.read_text("utf8"))["args"]
+    return set(_details({k: v for k, v in args.items() if k not in ("layers", "face", "draft", "glb", "blender", "unreal", "expectedSources")}))
+
+
+KIN, BACK = .3, 40      # share of its details that an earlier request has to have in common, and how many jobs are looked at
+
+
+def comparison(status, jobs):
+    """Only an earlier, still verified take of the same movement can be called FINAL. Others may work in this folder, too, or the author has gone on to another piece.
+
+    Of 205 pairs that followed each other in one piece of work three quarters have .3 of their details in common, of 595 pairs out of two pieces 9."""
+    from motion_hyperlink import checked_status
+    operation = status.get("rlink", {}).get("operation")
+    if not operation or status["id"] not in jobs.ids:
+        return
+    candidates = []
+    current = jobs.folder/status["id"]/"status.json"
+    try:
+        cutoff = current.stat().st_mtime_ns
+    except OSError:
+        return
+    for ident in jobs.ids-{status["id"]}:
+        path = jobs.folder/ident/"status.json"
+        try:
+            info = path.stat()
+            if info.st_mtime_ns < cutoff and info.st_size <= 4*1024**2 and path.resolve() == path.absolute():
+                candidates.append((info.st_mtime_ns, ident, path))
+        except OSError:
+            continue
+    try:
+        mine = details(current.parent)
+    except (OSError, AttributeError, ValueError, KeyError, TypeError):
+        return
+    for stamp, ident, path in sorted(candidates, reverse=True)[:BACK]:
+        try:
+            other = details(path.parent)
+            if len(mine & other) < KIN*max(1, min(len(mine), len(other))):
+                continue
+            previous = json.loads(path.read_text("utf8"))
+            if previous.get("id") != ident or previous.get("rlink", {}).get("operation") != operation or not sound(previous):
+                continue
+            if checked_status(path.parent, previous).get("state") != "done":
+                continue
+            minutes = max(0, int((time.time()-stamp/1e9)/60))
+            age = f"{minutes} minute{'s' if minutes != 1 else ''} ago" if minutes else "under a minute ago"
+            delta = changes(previous["result"]["keys"], status["result"]["keys"])
+            if not sound(status):
+                delta = (delta+", " if delta else "")+"this take has open checks"
+            if delta:
+                return f"Against the last sound take (FINAL {ident}, {age}): {delta}."
+            return
+        except (OSError, AttributeError, ValueError, KeyError, TypeError, OverflowError):
+            continue
+
+
+def omitted(folder):
+    """The fields that nobody could read, and that look like a wish for the movement."""
+    try:
+        return [line.partition(": ")[2].rstrip(".") for line in json.loads((folder/"omitted.json").read_text("utf8"))]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
 
 
 def answer(status, jobs, view=None):
     ident = status["id"]
     result = status.get("result") or {}
     keys = result.get("keys") or {}
-    task = keys.get("task") or {}
     intro = {}
     if status.get("state") == "done" and keys and not keys.get("draft"):
-        declared = task.get("declaredPassed")
-        passed = (keys.get("passed") is True and task.get("geometryPassed") is not False
-                  and not task.get("unmeasured") and (declared is True or declared is None and not task.get("checked"))
-                  and keys.get("surfaceChecks", {}).get("passed") is not False
-                  and not any(c.get("status") == "failed" for c in status.get("rlink", {}).get("checks", ())))
-        if passed:
+        if delta := comparison(status, jobs):
+            intro["comparison"] = delta
+        if sound(status):
             # Balance is judged beside the checks. It is only named where nothing was found.
             steady = (keys.get("interaction") or {}).get("scores", {}).get("support") == 100
-            intro["verdict"] = (f"The body is sound: reach, feet, {'balance, ' if steady else ''}nothing gone through (FINAL {ident}). Not checked: whether this is what was asked. "
+            clearance = keys.get("allowedTouch", "nothing gone through")
+            intro["verdict"] = (f"The body is sound: reach, feet, {'balance, ' if steady else ''}{clearance} (FINAL {ident}). Not checked: whether this is what was asked. "
                                 "Compare the lines below with the request, then hand it in or change it.")
+            interaction = keys.get("interaction") or {}
+            scores = {k: v for k, v in interaction.get("scoresV2", {}).items() if v is not None}
+            if keys.get("rules", 0) >= 64 and scores and interaction.get("scoreV2", 100) < 60:
+                low = min(scores, key=scores.get)
+                intro["verdict"] = (f"Geometry passed (FINAL {ident}). Interaction scored {interaction['scoreV2']}/100. "
+                                    f"The lowest mark was {low} at {scores[low]}/100.")
+            if left := omitted(jobs.folder/ident):
+                intro["verdict"] = (f"A part of the request was not understood and is missing in it: {', '.join(left)}. Write that with fields of the contract, or leave it out for good. "
+                                    + intro["verdict"])
         measured = result.get("measured") or describe(keys, result.get("fps", 30), None, None, 0, [], [])
         if measured:
             intro["measured"] = measured
@@ -285,8 +413,9 @@ def answer(status, jobs, view=None):
             more = [" ".join(str(row[k]) for k in ("text", "fix") if row.get(k)) for row in (keys.get("interaction") or {}).get("worst", ())[:2]]
             if more:
                 intro["advice"] = "Not needed if the lines fit: "+" ".join(more)
-            elif not result.get("idleHands"):                   # That has a line of its own, and is something.
-                intro["advice"] = "Nothing else was found that would make it look better."
+            elif not left and not result.get("idleHands") and not keys.get("warnings") and not any(
+                    (keys.get("interaction") or {}).get("counts", {}).values()):
+                intro["advice"] = "Nothing is left to mend."
     if ident in jobs.ids:
         intro["shortId"] = jobs.short(ident)
     if view:

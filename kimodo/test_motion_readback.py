@@ -6,6 +6,7 @@ from scipy.spatial.transform import Rotation
 import compose
 import motion_keys_solve as solver
 import motion_readback as back
+import motion_rules
 from motion_quality import pose_tracks
 
 SK = compose.skeleton(77)
@@ -63,7 +64,8 @@ class ReadbackTest(unittest.TestCase):
         torso = next(r for r in rows if r["part"] == "torso")
         self.assertTrue(20 < torso["startFrame"] < torso["peakFrame"] < torso["endFrame"] < 40)
 
-    def test_a_declared_seat_may_give_way_but_not_hold_the_body_inside(self):
+    @motion_rules.by(63)
+    def test_old_declared_seat_may_give_way_but_not_hold_the_body_inside(self):
         tracks, hips = body(), 1.
         poses = [dict(frame=0, support=["pelvis@seat"])]
         soft = [box("seat", (-.3, .5, -.3), (.3, hips-.08, .3))]
@@ -306,7 +308,8 @@ class ReadbackTest(unittest.TestCase):
         r[:, 0] = Rotation.from_euler("z", -angles[:, None]).as_matrix() @ Rotation.from_euler("x", -90, degrees=True).as_matrix() @ r[:, 0]
         return pose_tracks(r, np.linspace([0, height, 0], [travel, height, 0], frames), SK, 30)
 
-    def test_parts_below_the_floor_and_a_sliding_body_are_named(self):
+    @motion_rules.by(63)
+    def test_old_parts_below_the_floor_and_a_sliding_body_are_named(self):
         self.assertEqual(back.grounded(body(20), SK), ([], []))
         self.assertEqual(back.grounded(self.lying(height=.14), SK), ([], []))
         texts, frames = back.grounded(self.lying(height=.02), SK)
@@ -325,7 +328,8 @@ class ReadbackTest(unittest.TestCase):
         rolls = self.lying(travel=.12*5, turn=5, height=.14)
         self.assertEqual([x for x in back.grounded(rolls, SK)[0] if "slides" in x], [])
 
-    def test_who_climbs_down_has_a_lower_floor(self):
+    @motion_rules.by(63)
+    def test_old_climb_down_has_a_lower_floor(self):
         self.assertEqual(back.grounded(body(20, at=(0, 1, 0), to=(0, -.5, 0)), SK), ([], []))
         # But only there: the same take has been in the floor long before.
         low, down = self.lying(height=.02), body(60, at=(0, .5, 0))

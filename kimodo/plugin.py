@@ -625,6 +625,10 @@ def check_sheet_frames(args, count, *, times=None, notes=None):
 
 def review_request(args, notes):
     """Resolve only an unambiguous single master. Never substitute a pinned scene."""
+    if (args.get("quick") and args["source"].endswith(".npz") and not motion_views.stills(args)
+            and not args.get("viewOnly") and not args.get("film")):
+        args["views"] = [args.get("view", "side")]
+        notes.append("Used a sheet of stills for quick review.")
     match = re.fullmatch(r"jobs/([0-9a-f]{32})/(scene\.json|(?:[0-9]{2}/)?motion\.npz)", args["source"])
     count = None
     if match:
@@ -633,6 +637,9 @@ def review_request(args, notes):
             raise ValueError("Invalid job")
         if match[2] == "scene.json":
             if (job / "scene.json").exists() or args["source"] in args.get("expectedSources", {}):
+                motion_views.scene(args, notes)
+                if args["source"].endswith(".npz"):
+                    return review_request(args, notes)
                 return motion_views.fit(args, notes)
             masters = [job / "motion.npz"] if (job / "motion.npz").is_file() else list(job.glob("[0-9][0-9]/motion.npz"))
             if len(masters) > 1:
@@ -751,11 +758,16 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     extra = TOOLS["motion_keyframe"]["inputSchema"] if name == "motion_plan" and "motion_keyframe" in TOOLS else None
     args = motion_inputs.from_text(args, dict(type="object", properties=shapes), fields, "", extra)
     json.dumps(args, allow_nan=False)
-    args = jobs.expand(args, faults)
-    notes, original = [], None
+    notes, original, changed = [], None, False
     if isinstance(args, dict):
-        from copy import deepcopy
-        original, args = args if name in rlink.SUBMIT else None, deepcopy(args)
+        import motion_fields
+        original = jobs.expand(args, []) if name in rlink.SUBMIT else None
+        if name == "motion_keyframe" and "motion_plan" in TOOLS:
+            shapes = {**motion_plan.SCHEMA, **shapes}
+        args = motion_fields.read(name, args, shapes, extra or schema, notes)
+        args = jobs.expand(args, faults)
+        changed = original is not None and original != args
+        motion_fields.pins(args, notes)
         motion_inputs.guesses(name, args, notes, faults)
         key = args.get("idempotencyKey")
         if valid_key(key) and not motion_inputs.FULL.fullmatch(key):
@@ -805,12 +817,14 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     if name == "motion_scene" and isinstance(args, dict):
         schema = motion_cast.FULL
         errors.extend(Draft202012Validator(schema).iter_errors({k: v for k, v in args.items() if k in schema["properties"]}))
+    if errors or faults:
+        faults[:0] = motion_fields.omitted(notes)
     if errors:
         if len(errors) == 1 and not faults:
             exc = errors[0]
             if name in ("kimodo_status", "kimodo_cancel") and exc.validator == "anyOf":
                 raise ValidationError("请填写任务 ID。Give the job ID as id or job.") from None
-            if name not in ("motion_keyframe", "motion_scene", "motion_perform", "motion_listen", "motion_fit", "motion_follow", "motion_plan", "motion_guide"):
+            if exc.validator != "oneOf" and name not in ("motion_keyframe", "motion_scene", "motion_perform", "motion_listen", "motion_fit", "motion_follow", "motion_plan", "motion_guide"):
                 raise exc
         from motion_keys import explain
         for exc in errors:
@@ -839,29 +853,39 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
         raise ValueError("\n".join(dict.fromkeys(faults)))
     if name == "motion_plan" and extra:
         motion_inputs.plan_shapes(checked, extra)
+    if name in ("motion_plan", "motion_keyframe"):
+        motion_fields.anchors(args, notes)
     if name == "kimodo_review":
         review_request(args, notes)
     if name == "motion_find":
         if ("want" in args) == ("all" in args):
             raise ValueError('Give want or all, for example {"want":["pick up a cup"]} or {"all":"en"}.')
-        return motion_inputs.receipt(motion_library.everything(args["all"]) if "all" in args else motion_library.find(**args), fields)
+        return motion_inputs.receipt(motion_library.everything(args["all"]) if "all" in args else motion_library.find(**args), fields, notes)
     if name == "motion_guide":
         if "fields" in args and "contract" not in args:
             raise ValueError('Give the tool name with fields. 请同时写出工具名。'
                              '{"contract":"motion_keyframe","fields":["poses.leftHand"]}')
         if "contract" not in args:
             args, said = motion_slips.example(args)
-            return motion_inputs.receipt(dict(motion_plan.guide(args), **({"readAs": said} if said else {})), fields)
+            return motion_inputs.receipt(dict(motion_plan.guide(args), **({"readAs": said} if said else {})), fields, notes)
         query = dict(tool=args.pop("contract"), fields=args.pop("fields", []))
         if full:
             require_tool(query["tool"])
         found = (hosted() if workbench else shorter()).guide(query)
         reply = motion_plan.guide(args) if args else dict(schema="ruyi.motion.guide.v1", readOnly=True)
-        return motion_inputs.receipt(reply | found, fields)
+        return motion_inputs.receipt(reply | found, fields, notes)
     # Waiting belongs to this call alone. Keep it out of the request, approval and admission lock.
     seconds = args.pop("wait", 0) if name in rlink.SUBMIT else 0
     view = args.get("view") if name == "kimodo_status" else None
-    result = dispatch(name, args, schema, meta, closed, notes=notes, original=original if notes else None)
+    try:
+        result = dispatch(name, args, schema, meta, closed, notes=notes, original=original if notes or changed else None)
+    except ValueError as exc:
+        if left := motion_fields.omitted(notes) if notes else ():
+            raise ValueError("\n".join([*left, str(exc)])) from exc
+        raise
+    if name in rlink.SUBMIT and notes and "id" in result and (left := [line for line in motion_fields.omitted(notes) if line.startswith(motion_fields.LEFT_OUT[1])]):
+        # Whoever asks for the finished take later has to hear it as well. The receipt alone is soon forgotten.
+        save(HOME / "jobs" / result["id"] / "omitted.json", left)
     said = motion_slips.told(args) if name in ("motion_keyframe", "motion_plan") else {}
     if name == "kimodo_status" and "scope" not in args:
         motion_between_request.offer(result, HOME / "jobs", lambda: DEFAULT in ready_models())
@@ -926,7 +950,12 @@ def dispatch(name, args, schema, meta, closed=None, *, notes=None, original=None
         import motion_sequence
         args = motion_sequence.expand(args)
         authored = motion_keys.timed(motion_continue.expand(args, HOME))
+        if notes is not None:
+            from motion_fields import held_origin
+            held_origin(authored, notes)
         args = motion_keys.prepared(authored)
+        if notes is not None and motion_keys.relative(args) and any(p.get("head") or p.get("spine") for p in args["poses"]):
+            notes.append("Applied by to the base first, then the head and spine changes.")
     if name == "motion_scene":
         args = motion_cast.prepared(args, notes)
     if name == "motion_perform":
@@ -1230,6 +1259,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
                 raise ValueError("Supply groundMetres to measure penetration")
             validate(args)
     elif name in ("motion_analyze", "motion_loop"):
+        if name == "motion_analyze" and args["source"].endswith("/scene.json"):
+            raise ValueError("Analyze one performer at a time. Use "+args["source"][:-len("scene.json")]+"01/motion.npz for the first.")
         source(args["source"], {".npz"})
         if scene := args.get("interaction", {}).get("scene"):
             import motion_origin

@@ -192,6 +192,8 @@ SAMPLES = [
       "The take fails for it.", "load_inside", .04, "m", object="pot"),
     S("torso is 0.05 m inside 'seat' (frames 3 to 9), and no pose says that it carries the body. If the person sits or lies on it, write \"support\": [\"pelvis@seat\"] in those poses and keep the height: a seat may give way. Do not "
       "raise the body or bend the back for it.", "thing_inside", .05, "m", part="torso", object="seat"),
+    S("torso is 0.05 m inside 'seat' (frames 3 to 9), and no pose says that it carries the body. If the person sits or lies on it, write \"support\": [\"pelvis@seat\"] in those poses. Set soft only for a surface that compresses.",
+      "thing_inside", .05, "m", part="torso", object="seat"),
     S("The left thigh is 0.04 m inside the right shin at frame 12 (frames 10 to 14), measured on the skin. Place the feet farther apart, let the moving foot go around the other leg with one more pose, or turn a knee out with "
       "swivelDegrees. In a turn the foot on that side opens first and the other goes around its toes. move=turn places both. The take fails for it.", "legs_through", .04, "m", part="left-thigh", other="right-shin"),
     S("The left thigh is 0.04 m inside the right shin (frames 10 to 14, most at 12). Place the feet farther apart, let the moving foot go around the other leg with one more pose, or turn a knee out with swivelDegrees.", "legs_through",
@@ -476,6 +478,7 @@ class Sentences(unittest.TestCase):
         import motion_inputs
         import motion_summary as summary
         examples = (
+            "Geometry passed (FINAL 012345). Interaction scored 48/100. The lowest mark was joints at 26/100.",
             "Give at least 6 hex digits of a job ID.",
             "Ambiguous job ID. Give more digits.",
             "No job has this ID. Nothing was submitted under it. Closest jobs: 012345, 123456",

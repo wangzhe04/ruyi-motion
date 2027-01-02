@@ -115,8 +115,8 @@ POSE = _object(
     frame=dict(FRAME, description="When, at 30 fps. Or beat, count or word instead."),
     name=dict(type="string", minLength=1, maxLength=160, description="What this pose shows. Echoed in the report."), **motion_timeline.PLACE,
     **{k: dict(type="string", maxLength=400, description="Belongs to motion_plan. Ignored here.") for k in ("role", "purpose")},
-    support=dict(type="array", maxItems=5, uniqueItems=True, items=dict(
-        type="string", pattern="^(left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?$"),
+    support=dict(type="array", maxItems=9, uniqueItems=True, items=dict(
+        type="string", pattern="^((left-foot|right-foot|left-hand|right-hand|pelvis)(@[^@]{1,40})?|(left|right)-(knee|elbow)@ground)$"),
         description="Parts that carry weight here, e.g. left-foot@ground, pelvis@seat. [] in the air. A part that two "
                     "consecutive poses list with the same place does not slide between them, if their positions agree too. contacts go first."),
     move=dict(type="string", enum=["walk", "turn", "run", "jump", "slide", "fall", "ride"],
@@ -157,7 +157,7 @@ POSE = _object(
 for _part in (*LIMBS, "pelvis"):
     POSE["properties"][_part] = dict(POSE["properties"][_part], type=["object", "array"],
                                      items=XYZ["items"], minItems=3, maxItems=3)
-    POSE["properties"][_part]["properties"]["by"] = dict(XYZ, description="With base: move this only by [x,y,z] metres. Alone, no other field.")
+    POSE["properties"][_part]["properties"]["by"] = dict(XYZ, description="Base offset [x,y,z] metres. Head and spine follow.")
 PROPERTIES = dict(
     sequence=motion_sequence.SCHEMA,
     frames=_number(2, MAX_FRAMES, "integer", description="Length at 30 fps. Default ends at the last pose or base."),
@@ -293,6 +293,12 @@ def explain(error):
     for part in error.absolute_path:
         path += f"[{part}]" if isinstance(part, int) else ("." if path else "") + str(part)
     message, size = error.message, error.validator_value
+    if error.validator == "pattern" and ".support[" in path:
+        return f'{path} needs a body part, for example "right-foot@ground" or "right-hand@ground".'
+    if error.validator == "oneOf" and not error.context:
+        return f"{path or 'request'} matches two choices. Give only one."
+    if path == "performers" and error.validator == "minProperties":
+        return "Give performers.a and performers.b with poses or source, or use motion_keyframe for one person."
     if error.validator == "required":
         gone = ", ".join(name for name in size if name not in error.instance)
         message = f"{gone} is missing." + (
@@ -408,7 +414,7 @@ def implied(args):
             continue
         for part, place in shared(poses, i).items():
             foot = part.endswith("foot")
-            if part == "pelvis" or any(c["joint"] == part and c["startFrame"] <= b and a < c["endFrame"]
+            if part not in LIMBS.values() or any(c["joint"] == part and c["startFrame"] <= b and a < c["endFrame"]
                                        for c in args.get("contacts", ())):
                 continue
             if not foot or not any(f["startFrame"] < b and a < f["endFrame"] for f in args.get("ballistic", ())):
@@ -683,12 +689,8 @@ def validate(args, frames=None):
     _ordered(poses, "poses", frames, _require=_require)
     limb_controls(poses, _require)
     if relative(args):
-        _require(not any(args.get(k) for k in ("contacts", "objects", "ballistic", "offsets", "flow", "layers", "style", "tempo", "chains", "face", "speech")),
-                 "by edits only the base. Leave other changes for a separate edit.")
-        for i, pose in enumerate(poses):
-            for key in pose.keys()-{"frame", "name", "ease", "role", "purpose", "support"}:
-                _require((key in LIMBS or key == "pelvis") and set(pose[key]) == {"by"},
-                         f"poses[{i}].{key}: use by alone for hands, feet and pelvis. Make other changes in a separate edit.")
+        from motion_slips import check_edits
+        check(check_edits, args)
     for i, row in enumerate(poses):
         where = f"poses[{i}]"
         _require("steps" not in row or row.get("move") in ("walk", "turn", "run"), f"{where}.steps counts footfalls and needs move walk, turn or run on the same pose.")
@@ -910,6 +912,17 @@ def walked(args, base, frames, *, loaded=None):
     """The request in reference size with its footsteps, the notes on them, and the poses it takes from clips."""
     import motion_keys_solve as solver
     args = fit(args)
+    if motion_rules.rule() >= 64 and "_writtenTwists" in args:
+        # The trunk pass supplies all three angles. Its gestures must not
+        # claim the twist of a walk when they are merged back into the poses.
+        way, quiet = motion_speech.aside(args["poses"])
+        inside = {p["frame"] for p in quiet if any(a.get("move") == "walk" and a["frame"] < p["frame"] < b["frame"]
+                                                    for a, b in zip(way, way[1:]))}
+        args = dict(args, poses=[
+            dict(p, spine={k: v for k, v in p["spine"].items() if k != "twistDegrees"})
+            if "twistDegrees" in p.get("spine", {}) and p["frame"] not in args["_writtenTwists"]
+            and (p["frame"] in inside or p["spine"]["twistDegrees"] == 0) else p
+            for p in args["poses"]])
     own, gestures = motion_speech.aside(args["poses"])
     wrote = dict(args, poses=own) if gestures else args
     args = upright(wrote)
@@ -937,11 +950,18 @@ def walked(args, base, frames, *, loaded=None):
     if "_approaches" in stepped:
         import motion_way_walk
         motion_way_walk.swings(stepped)
+    turns = {}
+    if motion_rules.rule() >= 64 and gestures:
+        # Merge after among(), so a generated twist cannot be mistaken for
+        # an authored one and cancel the other turns of this walk.
+        turns = {p["frame"]: p["spine"] for p in stepped["poses"] if "auto" in p and p.get("spine", {}).keys() == {"twistDegrees"}}
     stepped = motion_idle.hanging(motion_speech.among(stepped, gestures), frames)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
     for gesture in written:
         # A landing and a hand key can share one frame. Measure only the part that was written.
         row = stepped["poses"][at[gesture["frame"]]]
+        if "spine" in gesture and row["frame"] in turns:
+            row["spine"] = {**turns[row["frame"]], **gesture["spine"]}
         if "auto" in row:
             row["gesture"] = gesture
     return stepped, notes, {at[args["poses"][i]["frame"]]: pose for i, pose in sourced.items()}
@@ -1117,6 +1137,8 @@ def keyframe(job, args, progress, *, close=None):
     drawing = []
     if args.get("between") and not args.get("draft"):
         import motion_between
+        if motion_rules.rule() >= 64 and any(p.get("move") == "walk" for p in args["poses"]):
+            args = dict(args, _writtenTwists=[p["frame"] for p in original["poses"] if "twistDegrees" in p.get("spine", {})])
         motion, values, keys, drawing = motion_between.perform(
             job, original, args, stepped, notes, sourced, detours, ways, motion, values, keys, details, contacts, sk, ground, progress, asked, feedback)
     if feedback:
@@ -1144,7 +1166,7 @@ def keyframe(job, args, progress, *, close=None):
             report["measured"] = summary
     if "measured" in report:
         import motion_ways
-        report["measured"] = [*moved, *motion_ways.with_trunk(report["measured"], ways), *([keys["idle"]] if "idle" in keys else [])]
+        report["measured"] = [*moved, *keys.get("supportNotes", ()), *motion_ways.with_trunk(report["measured"], ways), *([keys["idle"]] if "idle" in keys else [])]
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
     inherited, things = things_of_base(args, clip, values, sk, job)
@@ -1425,6 +1447,9 @@ def along(args, stepped, base, frames, sourced, sk, progress, found):
 
 def solved(args, stepped, base, frames, sourced, sk, progress):
     """Apply optional detail passes without changing the whole-body solve cache."""
+    if relative(stepped) and any("head" in p or "spine" in p for p in stepped["poses"]):
+        from motion_slips import two_edits
+        return args, stepped, two_edits(stepped, base, frames)
     if (motion_rules.rule() >= 58 and args.get("layers", {}).get("lapFit") and
             args["layers"].get("seatFit") == "linkedHands"):
         import motion_geometry_cache
@@ -1482,6 +1507,10 @@ def solved(args, stepped, base, frames, sourced, sk, progress):
     if motion_rules.rule() >= 54 and args.get("layers", {}).get("lapFit"):
         import motion_lap_fit
         args, stepped, result = motion_lap_fit.select(args, stepped, base, frames, sourced, sk, result, progress)
+    if motion_rules.rule() >= 64 and base is None:
+        for gait in stepped.get("gait", ()):
+            if gait.get("walking"):
+                motion_steps.extend(gait, *result[:2], sk)
     return args, stepped, result
 
 
@@ -1731,7 +1760,7 @@ def sized(function, args):
     return dict(scale=args.get("characterScale", 1.)) if "scale" in inspect.signature(function).parameters else {}
 
 
-def overlaps(args, tracks, sk, *, limit=24):
+def overlaps(args, tracks, sk, *, limit=24, brushes=None):
     import motion_keys_solve as solver
     if "obstacles" not in args:
         return []
@@ -1742,7 +1771,7 @@ def overlaps(args, tracks, sk, *, limit=24):
                                      fists=[(row["name"], hold["joint"].split("-")[0], hold["startFrame"], hold["endFrame"])
                                             for row in objects for hold in row.get("held", ()) if hold["joint"].endswith("hand")],
                                      touches=handled(args, tracks, sk, moving, homes), ground=args.get("groundMetres", 0.),
-                                     **sized(motion_readback.clearance, args))
+                                     brushes=brushes, **sized(motion_readback.clearance, args))
     return rows[:limit]
 
 
@@ -2015,6 +2044,9 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
     import motion_keys_solve as solver
     size = asked.get("characterScale", 1.)
     points = describe(keys, asked, tracks, sk)
+    if motion_rules.rule() >= 64:
+        import motion_ground
+        motion_ground.describe(keys, asked, tracks, sk, points)
     keys["steps"] = [dict(foot=side, frame=frame) for side, frame in motion_steps.landings(args)]
     parts, moved = moving_parts(asked, tracks, sk, keys["contacts"])
     if parts:
@@ -2024,7 +2056,10 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
         import motion_hand_arrival
         warnings = motion_hand_arrival.check(keys, asked, tracks, sk, points)+warnings
     if "obstacles" in args:
-        keys["clearance"] = overlaps(asked, tracks, sk)
+        brushes = []
+        keys["clearance"] = overlaps(asked, tracks, sk, brushes=brushes)
+        if brushes:
+            keys["allowedTouch"] = max(brushes)[1]
         warnings, plain = corners(asked, tracks, sk, keys["clearance"], warnings)
         targets = clear_targets(asked, tracks, sk, keys["clearance"]) if motion_rules.rule() >= 63 else None
         if motion_rules.rule() >= 64:
@@ -2298,7 +2333,7 @@ def _verified(data, args, result):
                 _require(_same_edits(keys[name], stated.get(name)), f"{name} edits do not match the verified proposal")
         for row, given in zip(keys.get("ways", ()), stated.get("ways", ())):
             _require(_same_edits(row, given), "Ways poses do not match the verified proposal")
-    for name in ("interaction", "rules", "fewerPins"):
+    for name in ("interaction", "rules", "fewerPins", "allowedTouch"):
         if name not in stated:
             keys.pop(name, None)                               # Written by an engine that did not know it yet.
     # `passed` comes last, so that an edited report names the edited part.

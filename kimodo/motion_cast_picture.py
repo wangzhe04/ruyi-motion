@@ -72,10 +72,14 @@ def review(job, args, progress):
     with tempfile.TemporaryDirectory(prefix="ruyi-scene-", dir=job) as tmp:
         tmp = Path(tmp)
         plan = dict(folder=str(folder), fps=fps, film=film if args.get("film", True) else [], sheet=sheet, view=args.get("view", "side"), closeups=closeups(scene), description=args.get("description", ""))
+        if args.get("views"):
+            plan["views"] = args["views"]
         progress("drawing the scene")
         engine = draw(plan, tmp)
         progress.check_cancel() if hasattr(progress, "check_cancel") else None
         summary = dict(film=bool(plan["film"]))
+        if "views" in plan:
+            summary["views"] = plan["views"]
         if notes:
             summary["readAs"] = notes
         summary.update(schema="ruyi.motion.scene.review.v1", engine=engine, source=args["source"], sourceSha256=sha256(path), frameCount=len(plan["film"]) or len(sheet), fps=fps, sourceStart=film[0], sourceEnd=film[-1]+1,
@@ -355,23 +359,27 @@ def draw(plan, folder):
     import cv2
     shown = Shown(Path(plan["folder"]))
     cells = Cells(shown, folder)
-    # Two sides of every frame next to each other.
+    # The requested sides of each frame next to each other.
     frames, second = plan["sheet"], dict(side="front", front="side", back="side", top="side", follow="top")[plan["view"]]
     count = len(frames)
     columns = 1 if count == 1 else 2 if count <= 4 else 3 if count <= 12 else 4
-    size = max(SMALLEST, min(CELL, (SHEET-GAP*2*columns)//(2*columns)))
+    views = plan.get("views", (plan["view"], second))
+    if "views" in plan:
+        columns = min(columns, max(1, SHEET//((SMALLEST+GAP)*len(views))))
+    width = len(views)*columns
+    size = max(SMALLEST, min(CELL, (SHEET-GAP*width)//width))
     # Every line of the sheet has cameras of its own, so that nobody is small because the scene goes far.
     eyes = {}
     for k in range(0, count, columns):
         line = frames[k:k+columns]
-        eyes.update(dict.fromkeys(line, [shown.eye(view, line, loose=.5) for view in (plan["view"], second)]))
+        eyes.update(dict.fromkeys(line, [shown.eye(view, line, loose=.5) for view in views]))
     pairs = [[cells.ask(eye, frame, (size, size)) for eye in eyes[frame]] for frame in frames]
     close = min(CELL, SHEET//4)
     near = [[cells.ask(shown.near(row, turn, tilt), row["frame"], (close, close), names=False) for turn, tilt in ((0, 8), (90, 12), (180, 8), (30, 65))] for row in plan["closeups"]]
     eye = shown.eye(plan["view"], plan["film"], FILM[0]/FILM[1]) if plan["film"] else None
     film = [cells.ask(eye, frame, FILM) for frame in plan["film"]]
     engine = cells.draw()
-    sheet = [np.concatenate((label(cells.picture(one), str(frame)), cells.picture(two)), axis=1) for frame, (one, two) in zip(frames, pairs)]
+    sheet = [np.concatenate([label(cells.picture(one), str(frame)), *map(cells.picture, rest)], axis=1) for frame, (one, *rest) in zip(frames, pairs)]
     cv2.imencode(".png", tiled(sheet, columns))[1].tofile(folder/"sheet.png")
     if near:
         rows = []

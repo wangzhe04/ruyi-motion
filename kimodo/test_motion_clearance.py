@@ -102,8 +102,13 @@ class ClearanceTest(unittest.TestCase):
         t = body(20)
         seat = dict(name="driver-seat", boxMin=[-.3, .5, -.3], boxMax=[.3, float(t["posed_joints"][0, 0, 1])-.10, .3])
         self.assertIn("torso", parts(back.clearance(t, SK, [seat])))
-        self.assertNotIn("torso", parts(back.clearance(t, SK, [seat], None)))
+        with motion_rules.by(63):
+            self.assertNotIn("torso", parts(back.clearance(t, SK, [seat], None)))
+        self.assertIn("torso", parts(back.clearance(t, SK, [seat], None)))
         self.assertIn("torso", parts(back.clearance(t, SK, [dict(seat, name="crate")], None)))
+        self.assertIn("soft", " ".join(back.warn(back.clearance(t, SK, [seat]))))
+        declared = back.clearance(t, SK, [seat], [dict(frame=0, support=["pelvis@driver-seat"])])
+        self.assertNotIn("no pose", " ".join(back.warn(declared)))
 
     def test_a_hand_on_a_surface_sinks_in_less_than_one_around_a_bar(self):
         t = body(20)

@@ -341,10 +341,10 @@ def way_out(limbs, placed, solid, part, moment, ground=None, core=False):
 def allowance(n, solid, part, rests, fists, touches, scale, told=True):
     """Metres that this part may lie in this solid in every frame. Without key poses nobody told what carries the body, and a seat speaks for itself."""
     allowed = np.full(n, max(TOUCH, solid.soft))
-    if not told and part in _SEATED and kind_of(solid) == "seat":
+    if rules.rule() < 64 and not told and part in _SEATED and kind_of(solid) == "seat":
         allowed[:] = np.maximum(allowed, REST*max(1., scale))
     by_hand = part.endswith("hand") and rules.rule() > rules.OLD
-    for who, a, b in rests.get(solid.name, []) if not by_hand else ():
+    for who, a, b in rests.get(solid.name, []) if not by_hand and rules.rule() < 64 else ():
         if who == "pelvis" and part in _SEATED or who == part:
             allowed[max(0, a):b] = np.maximum(allowed[max(0, a):b], REST*max(1., scale))        # a bigger body is also thicker
     if part.endswith("hand"):
@@ -353,6 +353,11 @@ def allowance(n, solid, part, rests, fists, touches, scale, told=True):
         for name, side, a, b in touches or ():
             if side+"-hand" == part and (name == solid.name or name is not None and name == solid.carrier or name is None):
                 allowed[max(0, a-MARGIN):b+MARGIN] = np.maximum(allowed[max(0, a-MARGIN):b+MARGIN], hand_room(solid, True, scale))
+    if rules.rule() >= 64:
+        for name in {solid.name, solid.carrier}:
+            for who, a, b in rests.get(name, ()):
+                if who == part or who == "pelvis" and part in _SEATED:
+                    allowed[max(0, a):b] = max(TOUCH, solid.soft)
     for name, side, a, b in fists:
         # A thing in the fist touches that hand and its forearm, also while the hand comes and goes.
         if name == solid.carrier and part in (side+"-hand", side+"-arm"):
@@ -360,7 +365,7 @@ def allowance(n, solid, part, rests, fists, touches, scale, told=True):
     return allowed
 
 
-def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None, window=None, report_soft=False):
+def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None, window=None, report_soft=False, brushes=None):
     """Deepest overlap per body part and solid, in the units of the tracks, deepest first. poses None: nobody knows what carries the body."""
     told, poses = poses is not None, poses or ()
     limbs, placed = Limbs(tracks, sk, lines, scale), Placed(obstacles, objects, homes)
@@ -402,6 +407,11 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
                 if deepest > max(.02, sinks.get(solid.name, 0.)):
                     sinks[solid.name] = deepest
             over, worst = (depth > allowed[frame]) | out, np.zeros(n)
+            if brushes is not None:
+                light = np.flatnonzero(~over & (allowed[frame] == TOUCH) & (depth >= .005) & (depth <= TOUCH))
+                if len(light):
+                    k = light[depth[light].argmax()]
+                    brushes.append((float(depth[k]), f"the {part.replace('-', ' ')} touches by {100*depth[k]:.1f} cm (allowed) at {solid.name}, frame {frame[k]}"))
             np.maximum.at(worst, frame[over], depth[over])
             for a, b in runs(worst > 0):
                 if window and (b <= window[0] or a >= window[1]):
@@ -427,6 +437,10 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
                 peak, move = moments[k][0], np.array(rows[-1]["moveMetres"])
                 if (part in _SEATED and duration >= 10 and above[peak] and allowed[peak] == TOUCH and depth[k] < REST*max(1., scale)+.04
                         and move[1] > .9*np.linalg.norm(move)):
+                    if rules.rule() >= 64 and (any(name == solid.carrier for name, *_ in fists) or
+                            any(who == "pelvis" and a <= peak < b for name in (solid.name, solid.carrier)
+                                for who, a, b in rests.get(name, ()))):
+                        continue
                     rows[-1]["seat"] = True
     rows.sort(key=lambda r: -r["depthMetres"])
     return (rows, sinks) if report_soft else rows

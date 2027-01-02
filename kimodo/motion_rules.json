@@ -84,10 +84,11 @@
  "reach.touch": {"value": 0.01, "unit": "m", "for": ["passed", "solver"], "means": "Tolerance of a touch between performers that names none."},
 
  "clearance.skin": {"value": 0.02, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "How deep skin and clothes may be in a solid. A solid that is written as soft gives way by its own softness instead, if that is more."},
- "clearance.cushion": {"value": 0.1, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "How deep the parts that rest on something may be in it, as `support` of a pose says. Grows with a bigger body."},
+ "clearance.cushion": {"value": 0.1, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "Depth used to recognise a possible undeclared seat. Through rule 63 this also sets the penetration allowance of a declared support. From rule 64 use clearance.skin or explicit soft."},
  "clearance.fade": {"value": 8, "unit": "frames", "for": ["passed", "repair", "scores"], "means": "How long before and after a support or a hold its room counts already."},
  "clearance.brush": {"value": 0.04, "unit": "m", "for": ["passed", "scores"], "means": "What lasts a single frame and is less deep than this shows nowhere and is not told."},
  "clearance.brushOver": {"value": 0.02, "unit": "m", "for": ["passed", "scores"], "means": "The same where more room is allowed: it has to be this much beyond that room."},
+ "floor.skin": {"value": {"near": 0.08, "warn": 0.02, "fail": 0.04, "frames": 4}, "before": {"63": null}, "unit": "m, frames", "for": ["solver", "passed"], "means": "Bring declared supports within near to the surface. Report sustained skin penetration and fail any deeper than fail, independently of support."},
  "floor.knee": {"value": {"deep": 0.02, "frames": 5, "sole": 0.01}, "before": {"8": null}, "unit": "m, frames, m", "for": ["passed"], "means": "Engineering threshold for a keyframe take. The knee joint centre must be more than this far below the floor for this many consecutive frames, with the lowest sole within the given distance of the floor. The warning quotes the depth of the skin."},
 
  "balance.still": {"value": {"slow": 0.15, "far": 0.04, "frames": 12, "sole": 0.03}, "unit": "m/s, m, frames, m", "for": ["scores"], "means": "Somebody who stands and moves the centre of mass more slowly than this has it at most so far outside of the soles, which are so wide on either side of their middle, for so many frames (since version 64). One of twenty recorded people gets 3 cm out."},
