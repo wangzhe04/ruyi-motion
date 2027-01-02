@@ -727,6 +727,19 @@ def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3, offset=0,
     return [text for *_, text in found], [peak for _, peak, _ in found]
 
 
+def sinks(before, after, sk, *, ground=0., scale=1.):
+    """Whether the later take is the worse one in the floor. Where the skin is measured only what fails a take counts, and only if the earlier take did not fail for
+    the same part as deep: two centimetres of a finger are said in a sentence and are no reason to give up a hand that gets there."""
+    if rules.rule() >= 64:
+        import motion_skin
+        if motion_skin.can(sk, after):
+            import motion_ground
+            old, new = ([(text.split(" is ")[0], -depth*scale) for depth, _, text in motion_ground.below(tracks, ground/scale, scale, 0) if text.endswith(FAILS)]
+                        for tracks in (before, after))
+            return any(not any(part == name and depth <= deep+.01 for name, deep in old) for part, depth in new)
+    return bool(grounded(after, sk, before=before, scale=scale, ground=ground)[0])
+
+
 _BEAT = ("Hips", "Chest", "HeadEnd", "LeftForeArm", "LeftHand", "RightForeArm", "RightHand", "LeftShin", "LeftFoot",
          "RightShin", "RightFoot")
 

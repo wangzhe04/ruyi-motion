@@ -312,11 +312,12 @@ class GroundTests(test_motion_keys.KeyTests):
         self.assertTrue(words[0].endswith(motion_readback.FAILS))
 
     def test_pass_with_a_low_score(self):
+        from pathlib import Path
         from types import SimpleNamespace
         import motion_summary
         interaction = dict(scoreV2=48, scoresV2=dict(joints=17, flow=61, grip=None))
         status = dict(state="done", id="123456", result=dict(keys=dict(rules=64, passed=True, interaction=interaction)))
-        verdict = motion_summary.answer(status, SimpleNamespace(ids=[]))["verdict"]
+        verdict = motion_summary.answer(status, SimpleNamespace(ids=[], folder=Path("nowhere")))["verdict"]
         self.assertEqual(verdict, "Geometry passed (FINAL 123456). Interaction scored 48/100. The lowest mark was joints at 17/100.")
 
     def test_high_and_low_with_a_raised_floor_and_scale(self):

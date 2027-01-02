@@ -294,9 +294,9 @@ def errors(keys):
 
 
 def sunk(before, after, args, sk):
-    """Whether a part of the body goes deeper into the floor for it. Fingers that point down at a low place do, when the hand gets there."""
-    from motion_readback import grounded
-    return bool(grounded(after, sk, before=before, scale=args.get("characterScale", 1.), ground=args.get("groundMetres", 0.))[0])
+    """Whether a part of the body fails in the floor for it. Fingers that point down at a low place do, when the hand gets there."""
+    from motion_readback import sinks
+    return sinks(before, after, sk, scale=args.get("characterScale", 1.), ground=args.get("groundMetres", 0.))
 
 
 def helped(before, after):
