@@ -445,6 +445,25 @@ class ForwardWalkTests(unittest.TestCase):
             np.testing.assert_allclose(old["feet"][side][min(155, f+3)][:3], asked["feet"][side][min(155, g+3)][:3], atol=1e-6)
 
 
+class Forgotten(KeyTests):
+    def test_who_writes_a_way_without_steps_hears_of_move(self):
+        """Both feet stayed 2 m behind, and the answer said only to move the pelvis or the target."""
+        way = lambda *rows, **first: [dict(frame=f, pelvis=dict(position=[0, 1.008, z]), **(first if not f else {})) for f, z in rows]      # noqa: E731
+        keys = self.author(poses=way((0, 0), (90, 2.)))[0]["keys"]
+        self.assertFalse(keys["passed"])
+        self.assertIn("No steps from frame 0 to 90, although the body travels 2.0 m", keys["warnings"][0])
+        self.assertIn('"move":"walk" in the pose at frame 0', keys["warnings"][0])
+        self.assertNotIn("out of reach", str(keys["warnings"]))
+        keys = self.author(poses=way((0, 0), (40, 2.), (90, 4.)))[0]["keys"]
+        self.assertIn('although the body travels 4.0 m: the feet stay where they stand. Write "move":"walk" in the poses at frame 0 and 40', keys["warnings"][0])
+        # What it says helps.
+        self.assertTrue(self.author(poses=way((0, 0), (90, 2.), move="walk"))[0]["keys"]["passed"])
+        # Who leans out over feet that are written hears of the reach as before.
+        poses = way((0, 0), (90, .6))
+        poses[1]["leftFoot"] = dict(position=[.1, 0, 0])
+        self.assertIn("out of reach", str(self.author(poses=poses)[0]["keys"]["warnings"]))
+
+
 class Arrivals(KeyTests):
     def test_a_hand_that_sets_out_before_the_walk_ends_only_has_to_reach_its_place(self):
         """The body brakes longer than it used to. Nine frames before the end the hand was 2.6 cm short of a point on its way that nobody wrote, and the take failed."""
