@@ -380,6 +380,7 @@ def sheet(job, rows):
     from compose import skeleton
     from engine import arrays
     from motion_around import of_request
+    from motion_own_times import as_solved
     from plugin import read
     width, height = 224, 280
     phases = (0, .2, .35, .55, .7, .9)
@@ -393,7 +394,7 @@ def sheet(job, rows):
             continue
         folder = job/f"{i+1:02d}"
         data = arrays(folder/"motion.npz")
-        stage = of_request(read(folder/"request.json")["args"], data, skeleton(77))
+        stage = of_request(as_solved(read(folder/"request.json")["args"], read(folder/"edit.json")["keys"]), data, skeleton(77))
         frames = [round((stage.n-1)*p) for p in phases]
         cells = picture.cells_of(stage, ["front"], frames)
         scratch = folder/"preview"

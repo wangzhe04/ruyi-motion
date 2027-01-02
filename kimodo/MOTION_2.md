@@ -889,6 +889,8 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 - **让引擎找身体：`way`**
   - 在第一个姿势写 `"way":"auto"`，后面的姿势只写要紧的：一只手的位置，两只手在同一件东西上的位置，或看哪里。没写的骨盆、躯干、脚由引擎照人的做法补上：站着伸手、踮脚、弯腰、蹲、单膝跪，该迈步、该转脚的也会做。
   - `auto` 从写的那个姿势起一直有效。写 `stand`、`tiptoe`、`bend`、`squat`、`kneel` 就指定做法，只管那一个姿势的事。
+  - 没有指定脚和骨盆时，`auto` 可以绕过箱柜，在相隔较远的两次伸手之间走几步，转脚朝向侧面的目标。停下时，两脚中点离手腕约半米。时间不够时，所需秒数见 `result.keys.ways` 里的 `needsSeconds`。只差半秒或五分之一以内时，伸手、拿着和放手一起往后挪，挪了多少写在 `measured` 第一行，存下的请求仍是你写的帧号。写了 `tempo`、`speech`、检查项，或者有别的手脚、会动的东西靠这个时间，就不挪。手里还拿着东西时，引擎会提醒，何时放下由你决定。
+  - 手持物或由手带动的部件在手没碰到时移动超过 3 厘米，动作不通过，原因见 `result.keys.unattended`。只写了两个关键帧、又没有其他动作依赖这段时间时，部件可以等手最多 8 帧。两个关键帧都保留，等了哪几帧会在提醒里说。
   - 比如跪着擦地，想指定一直跪着，就在每次改变手部目标时都写 `kneel`。也可以从一开始写 `auto`，让引擎自己选。没有 `done` 的行只给建议。动作是否通过检查要看 `result.keys.passed`。
   - 引擎补了弯腰、蹲下或单膝跪之后，想起身可以只写 `stand`。先前伸到低处的手如果没写新目标，又没有接触、支撑或持握约束，引擎会给它补 `relax`。手仍须留在原处时，`why` 会说明是哪只手。
   - 只写 `head.lookAt` 时，引擎可以帮身体转向。要指定踮脚、弯腰、蹲下或单膝跪，还要在同一姿势写一只手的目标，否则返回 `done:false`。
@@ -902,7 +904,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
   - 姿势里只写了一只手的位置，或只写了看哪里，没写骨盆和躯干时，引擎会说人会怎么做：站着伸手、踮脚、弯腰、蹲、单膝跪，要不要迈步或转脚。**动作本身不变**，这里只给建议。
   - `way` 是做法，`steps` 是走几步，`turnDegrees` 是脚转多少度。`why` 写手去哪、停多久、为什么不用次好的办法。`next` 是次好的办法。没写停多久按 1 秒算，没写重量按 0 公斤算，猜的都写在 `assumed` 里。
   - `write` 是可以直接贴进 `poses` 的几行，按 `frame` 合并。引擎贴上去试过一遍：`tried` 写手原来差多少米、贴了以后差多少米。贴了会带来别的毛病，就不给 `write`。时间不够没试成，`tried` 是 `false`。
-  - 迈步、转身要花时间。来不及时不给 `write`，`needsSeconds` 写要几秒，`why` 写手最早能放在哪一帧。引擎不改你写的时间。
+  - 迈步、转身要花时间。来不及时不给 `write`，`needsSeconds` 写要几秒，`why` 写手最早能放在哪一帧。你写的时间引擎不改，只有两种例外：`auto` 的伸手稍晚一点到，抽屉等手到了才动。两种都写在回答最前面。
   - `way` 为 `none` 表示试过的办法都够不到，`shortMetres` 是还差多少。换手、两只手、撑着东西、坐着、垫高都还没有试。
   - 骨盆的位置和倾斜、躯干的前倾和侧弯、两只脚，写了就按写的来，这里不再出主意。用 `base` 编辑、多人场景、草稿、走路途中、腾空、坐着时也不说。
   - 只算平地，不看障碍物。价目在 `motion_prices.json`，单位是迈一步。关节好坏仍以 `interaction` 为准。
@@ -1484,7 +1486,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - `limit` 是 `value` 超过的上限。`flight_high` 和 `analysis_frame_limit` 的上限从句子里读出，来自报告的条目带报告里的上限。
 - `args.part`：身体部位；`args.other`：它碰到的另一个部位；`args.hand`：拿着物件的手。从句子读出的代号里，它们只用这些名字：`head`、`forehead`、`chin`、`back-of-head`、`neck`、`chest`、`breastbone`、`belly`、`back`、`upper-back`、`lower-back`、`spine`、`torso`、`pelvis`，以及前面加 `left-` 或 `right-` 的 `hand`、`fingers`、`wrist`、`forearm`、`elbow`、`upper-arm`、`arm`、`shoulder`、`chest`、`ribs`、`waist`、`hip`、`thigh`、`knee`、`shin`、`leg`、`ankle`、`foot`、`toes`、`cheek`、`jaw`。来自报告的条目用报告里的名字；`touch_missed`、`touch_note`、`bodies_overlap` 和以前一样前面带人名：`anna.left-hand`。
 - `args.object`：物件。`args.performer`：人；`args.partner`：另一个人。`args.take`：第几个版本。
-- `args.asked`、`needed`、`total`、`turned`、`tilted`、`steps`、`cm`、`way`：见各表。一条最多六个 `args`，其余的在句子里。
+- `args.asked`、`away`、`needed`、`total`、`turned`、`tilted`、`steps`、`cm`、`way`：见各表。一条最多六个 `args`，其余的在句子里。
 
 多数数据是从句子里读出来的，所以旧作业也有；句子里没写的就不给。哪张表都没有的句子是 `code=warning`（问题图是 `problem`，接触备注是 `touch_note`）。GLB 和 3D 播放文件里省掉了什么，写在那个文件的 `notes` 里，不进这份清单。问题图的文字来自交互报告，但不带种类，所以多数是 `problem`；要种类请看 `motion_analyze`。
 
@@ -1571,6 +1573,9 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `askew_in_hand` | 物件在手里歪了 | `value` (degrees), `part`, `object` |
 | `other_way_round` | 物件在手里掉了头 | `part`, `object` |
 | `jumps_when_let_go` | 放手时物件跳动 | `value` (m), `object` |
+| `moves_without_hand` | 东西动了，说好拿着它或推拉它的那只手不在（`away` 是手离它多远） | `value` (m), `part`, `object`, `away` |
+| `no_hand_assigned` | 门或抽屉在动，没说是哪只手 | `value` (m), `part`, `object` |
+| `part_waits` | 门或抽屉等手到了才动 | `part`, `object` |
 | `let_go_moving` | 手还在动时放开（`value` 是手的速度） | `value` (m/s), `part`, `object` |
 | `put_down_beside` | 放回时离拿起处有偏差，或歪了（`tilted` 是歪的度数） | `value` (m), `object`, `tilted` |
 | `thing_ends_below_floor` | 抛出的物件落到地面以下 | `value` (m), `object` |
