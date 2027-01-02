@@ -818,7 +818,7 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
         schema = motion_cast.FULL
         errors.extend(Draft202012Validator(schema).iter_errors({k: v for k, v in args.items() if k in schema["properties"]}))
     if errors or faults:
-        faults[:0] = [line for line in notes if line.startswith(("Left out unknown", "Check these omitted"))]
+        faults[:0] = motion_fields.omitted(notes)
     if errors:
         if len(errors) == 1 and not faults:
             exc = errors[0]
@@ -880,10 +880,12 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     try:
         result = dispatch(name, args, schema, meta, closed, notes=notes, original=original if notes or changed else None)
     except ValueError as exc:
-        omitted = [line for line in notes if line.startswith(("Left out unknown", "Check these omitted"))]
-        if omitted:
-            raise ValueError("\n".join([*omitted, str(exc)])) from exc
+        if left := motion_fields.omitted(notes) if notes else ():
+            raise ValueError("\n".join([*left, str(exc)])) from exc
         raise
+    if name in rlink.SUBMIT and notes and "id" in result and (left := [line for line in motion_fields.omitted(notes) if line.startswith(motion_fields.LEFT_OUT[1])]):
+        # Whoever asks for the finished take later has to hear it as well. The receipt alone is soon forgotten.
+        save(HOME / "jobs" / result["id"] / "omitted.json", left)
     said = motion_slips.told(args) if name in ("motion_keyframe", "motion_plan") else {}
     if name == "kimodo_status" and "scope" not in args:
         motion_between_request.offer(result, HOME / "jobs", lambda: DEFAULT in ready_models())

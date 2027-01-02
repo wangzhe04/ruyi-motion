@@ -412,7 +412,7 @@ class Replay(unittest.TestCase):
         with TemporaryDirectory() as root:
             jobs = Jobs(Path(root).resolve()/"jobs")
 
-            def make(n, count, age, passed=True):
+            def make(n, count, age, passed=True, reach=.4):
                 job = jobs.folder/(str(n)*32)
                 job.mkdir(parents=True)
                 path = f"jobs/{job.name}/motion.npz"
@@ -422,6 +422,10 @@ class Replay(unittest.TestCase):
                 status = dict(id=job.name, state="done", files=[path],
                               result=dict(keys=dict(passed=passed, where=where, interaction=dict(counts=dict(warning=count)))),
                               rlink=dict(schema=link.SCHEMA, profile="motion", operation="motion_keyframe", artifacts=[artifact]))
+                poses = [dict(frame=0), dict(frame=60, rightHand=dict(position=[-.3, 1.-.04*n, reach])), dict(frame=90, rightHand=dict(relax=True))]
+                if reach != .4:
+                    poses = [dict(frame=10, leftHand=dict(position=[reach, 1.5, .1])), dict(frame=75, leftHand=dict(relax=True))]
+                plugin.save(job/"request.json", dict(name="motion_keyframe", args=dict(poses=poses, layers=dict(alive=.6), face=True)))
                 plugin.save(job/"status.json", status)
                 plugin.save(job/"delivery.json", dict(sha256=link.delivery_digest(status)))
                 then = time.time()-age
@@ -432,11 +436,36 @@ class Replay(unittest.TestCase):
             make(3, 2, 60, False)
             invalid = make(4, 0, 120)
             (jobs.folder/invalid["id"]/"motion.npz").write_bytes(b"changed")
+            other = make(5, 1, 30, reach=.7)                     # Newer and sound, but another movement in the same inbox.
             answer = motion_summary.answer(now, jobs)
             for part in (old["id"], "3 minutes ago", "right hand 4 cm lower at frame 60", "hips 2 cm higher", "1 finding fewer"):
                 self.assertIn(part, answer["comparison"])
             self.assertEqual(answer["advice"], "Nothing is left to mend.")
             self.assertNotIn("comparison", motion_summary.answer(old, jobs))
+            self.assertNotIn("comparison", motion_summary.answer(other, jobs))
+
+    def test_a_wish_that_was_left_out_stays_with_the_take(self):
+        """The line stood only on the receipt. The finished take was called sound, with nothing left to mend."""
+        import motion_summary
+        from motion_inputs import Jobs
+        with TemporaryDirectory() as root, patch.object(plugin, "HOME", Path(root).resolve()):
+            ident = "a"*32
+            (plugin.HOME/"jobs"/ident).mkdir(parents=True)
+            with patch.object(plugin, "submit", lambda *_, **__: dict(id=ident, state="running")):
+                plugin.call("motion_keyframe", dict(loop=True, poses=[dict(frame=0), dict(frame=30, chest=dict(leanDegrees=40)), dict(frame=60)]))
+            status = dict(id=ident, state="done", result=dict(keys=dict(passed=True, interaction=dict(counts=dict(warning=0)))))
+            answer = motion_summary.answer(status, Jobs(plugin.HOME/"jobs"))
+            self.assertIn("is missing in it", answer["verdict"])
+            self.assertIn("poses[1].chest", answer["verdict"])
+            self.assertIn("loop", answer["verdict"])
+            self.assertNotIn("advice", answer)
+
+    def test_names_that_everybody_uses_are_read(self):
+        sent = dict(poses=[dict(frame=0, easing="hold"), dict(frame=30, hips=dict(position=[0, .8, 0]), leftFeet=dict(position=[.2, 0, .1]))])
+        with patch.object(plugin, "submit", lambda name, args, *_, **__: dict(id="b"*32, state="running", args=args)):
+            got = plugin.call("motion_keyframe", sent)["args"]["poses"]
+        self.assertEqual(got[0]["ease"], "hold")
+        self.assertEqual((got[1]["pelvis"]["position"], got[1]["leftFoot"]["position"]), ([0, .8, 0], [.2, 0, .1]))
 
 
 if __name__ == "__main__":

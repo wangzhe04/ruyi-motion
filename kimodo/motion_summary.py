@@ -303,8 +303,34 @@ def changes(old, new):
     return ", ".join([text for _, text in sorted(differences, reverse=True)[:3]]+([verdict] if verdict else []))
 
 
+def _details(value, path=()):
+    """Every written value with its place. Rows go by their frame or name, so that one more pose moves none of the others."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield from _details(inner, (*path, key))
+    elif isinstance(value, list):
+        for i, inner in enumerate(value):
+            yield from _details(inner, (*path, str(inner.get("frame", inner.get("name", i))) if isinstance(inner, dict) else i))
+    else:
+        yield path, str(value)
+
+
+def details(folder):
+    """What the request of a job says of its movement."""
+    path = folder/"request.json"
+    if path.stat().st_size > 4*1024**2:
+        return set()
+    args = json.loads(path.read_text("utf8"))["args"]
+    return set(_details({k: v for k, v in args.items() if k not in ("layers", "face", "draft", "glb", "blender", "unreal", "expectedSources")}))
+
+
+KIN, BACK = .3, 40      # share of its details that an earlier request has to have in common, and how many jobs are looked at
+
+
 def comparison(status, jobs):
-    """Only an earlier, still verified take of this operation can be called FINAL."""
+    """Only an earlier, still verified take of the same movement can be called FINAL. Others may work in this folder, too, or the author has gone on to another piece.
+
+    Of 205 pairs that followed each other in one piece of work three quarters have .3 of their details in common, of 595 pairs out of two pieces 9."""
     from motion_hyperlink import checked_status
     operation = status.get("rlink", {}).get("operation")
     if not operation or status["id"] not in jobs.ids:
@@ -323,8 +349,15 @@ def comparison(status, jobs):
                 candidates.append((info.st_mtime_ns, ident, path))
         except OSError:
             continue
-    for stamp, ident, path in sorted(candidates, reverse=True):
+    try:
+        mine = details(current.parent)
+    except (OSError, AttributeError, ValueError, KeyError, TypeError):
+        return
+    for stamp, ident, path in sorted(candidates, reverse=True)[:BACK]:
         try:
+            other = details(path.parent)
+            if len(mine & other) < KIN*max(1, min(len(mine), len(other))):
+                continue
             previous = json.loads(path.read_text("utf8"))
             if previous.get("id") != ident or previous.get("rlink", {}).get("operation") != operation or not sound(previous):
                 continue
@@ -340,6 +373,14 @@ def comparison(status, jobs):
             return
         except (OSError, AttributeError, ValueError, KeyError, TypeError, OverflowError):
             continue
+
+
+def omitted(folder):
+    """The fields that nobody could read, and that look like a wish for the movement."""
+    try:
+        return [line.partition(": ")[2].rstrip(".") for line in json.loads((folder/"omitted.json").read_text("utf8"))]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
 
 
 def answer(status, jobs, view=None):
@@ -362,6 +403,9 @@ def answer(status, jobs, view=None):
                 low = min(scores, key=scores.get)
                 intro["verdict"] = (f"Geometry passed (FINAL {ident}). Interaction scored {interaction['scoreV2']}/100. "
                                     f"The lowest mark was {low} at {scores[low]}/100.")
+            if left := omitted(jobs.folder/ident):
+                intro["verdict"] = (f"A part of the request was not understood and is missing in it: {', '.join(left)}. Write that with fields of the contract, or leave it out for good. "
+                                    + intro["verdict"])
         measured = result.get("measured") or describe(keys, result.get("fps", 30), None, None, 0, [], [])
         if measured:
             intro["measured"] = measured
@@ -369,7 +413,7 @@ def answer(status, jobs, view=None):
             more = [" ".join(str(row[k]) for k in ("text", "fix") if row.get(k)) for row in (keys.get("interaction") or {}).get("worst", ())[:2]]
             if more:
                 intro["advice"] = "Not needed if the lines fit: "+" ".join(more)
-            elif not result.get("idleHands") and not keys.get("warnings") and not any(
+            elif not left and not result.get("idleHands") and not keys.get("warnings") and not any(
                     (keys.get("interaction") or {}).get("counts", {}).values()):
                 intro["advice"] = "Nothing is left to mend."
     if ident in jobs.ids:

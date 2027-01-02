@@ -18,11 +18,16 @@ def _close(a, b):
     return a[i+1:] == b[i+1:] or a[i:i+2] == b[i:i+2][::-1] and a[i+2:] == b[i+2:]
 
 
+def aside(key):
+    """A name by which its author says that it is no part of the movement."""
+    return word(key).endswith(("ignore", "ignored", "dummy", "fix", "note", "placeholder"))
+
+
 def spelling(key, known):
     name = word(key)
-    if name.endswith(("ignore", "ignored", "dummy", "fix", "note", "placeholder")):
+    if aside(key):
         return None
-    aliases = {"pos": "position", "loopblendframes": "blendFrames"}
+    aliases = {"pos": "position", "loopblendframes": "blendFrames", "easing": "ease", "hips": "pelvis", "leftfeet": "leftFoot", "rightfeet": "rightFoot"}
     if aliases.get(name) in known:
         return aliases[name]
     candidates = {k: word(k) for k in known}
@@ -40,8 +45,15 @@ def _wish(value):
         return any(map(_wish, value))
     if isinstance(value, dict):
         return any(k in ("position", "anchor", "place", "space") or _wish(v) for k, v in value.items())
-    return type(value) in (float, int) or isinstance(value, str) and (
+    return value is True or type(value) in (float, int) or isinstance(value, str) and (
         len(value.split()) > 3 or re.search(r"[\d@]|seat|ground|world|door|floor|table|hand|foot", value, re.I))
+
+
+LEFT_OUT = "Left out unknown fields: ", "Check these omitted movement requests: "
+
+
+def omitted(notes):
+    return [line for line in notes if line.startswith(LEFT_OUT)]
 
 
 def _line(rows):
@@ -124,7 +136,7 @@ def read(name, args, shapes, extra, said):
                     renamed.append(f"{here} as {dest}")
                     key = dest
                 else:
-                    if props and _wish(v):
+                    if props and _wish(v) and not aside(key):
                         near = max(props, key=lambda s: SequenceMatcher(None, word(key)[:80], word(s)).ratio())
                         wishes.append(f"{here} (nearest {near})")
                     else:
@@ -147,9 +159,9 @@ def read(name, args, shapes, extra, said):
         rules.append(extra)
     result = visit(args, rules, "", "")
     if dropped:
-        said.append("Left out unknown fields: "+_line(dropped))
+        said.append(LEFT_OUT[0]+_line(dropped))
     if wishes:
-        said.append("Check these omitted movement requests: "+_line(wishes))
+        said.append(LEFT_OUT[1]+_line(wishes))
     if renamed:
         said.append("Read "+_line(renamed))
     return result
