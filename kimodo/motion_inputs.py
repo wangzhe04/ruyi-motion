@@ -90,7 +90,7 @@ def controls(args, said, prefix="", *, scene=False):
             said.append(f"{path}.role {role!r} was "+(f"read as {near[0]}." if near else "left out."))
         for name in ("leftHand", "rightHand"):
             hand = pose.get(name)
-            if isinstance(hand, dict) and ("thumb" in hand or "palm" in hand):
+            if isinstance(hand, dict) and ("thumb" in hand or isinstance(hand.get("palm"), list)):
                 dropped = sorted(hand.keys() & {"wristDegrees", "wristSideDegrees"})
                 if dropped:
                     for field in dropped:

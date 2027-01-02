@@ -3,6 +3,11 @@ from difflib import SequenceMatcher
 import re
 
 
+# Requests that describe a movement, and the question how far one is. Everywhere else an unknown or empty field is refused: an import with verifyOnlyId null
+# would not only look but import, and a field that grants or pins something must never be left out in silence.
+DRAWN = {"motion_keyframe", "motion_plan", "motion_scene", "motion_perform", "motion_fit", "motion_loop", "kimodo_status"}
+
+
 def word(name):
     return re.sub("[-_]", "", name).lower()
 

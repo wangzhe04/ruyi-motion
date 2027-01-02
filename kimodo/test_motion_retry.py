@@ -460,6 +460,24 @@ class Replay(unittest.TestCase):
             self.assertIn("loop", answer["verdict"])
             self.assertNotIn("advice", answer)
 
+    def test_a_palm_by_word_keeps_its_wrist(self):
+        """Only a direction says all of the hand. "down" and a bent wrist go together, and every request that wrote both lost the wrist."""
+        for palm, kept in (("down", True), ("inward", True), ([0, -1, 0], False)):
+            args, told = self.sent(poses=[dict(frame=0), dict(frame=30, leftHand=dict(position=POINT, palm=palm, wristDegrees=25, wristSideDegrees=-5))])
+            with self.subTest(palm=palm):
+                self.assertEqual("wristDegrees" in args["poses"][1]["leftHand"], kept)
+                self.assertEqual("wristSideDegrees" in args["poses"][1]["leftHand"], kept)
+                self.assertEqual("left out wristDegrees" in str(told), not kept)
+        args, told = self.sent(poses=[dict(frame=0), dict(frame=30, leftHand=dict(position=POINT, palm="down", thumb=[0, 1, 0], wristDegrees=25))])
+        self.assertIn("Used thumb and left out wristDegrees", str(told))
+
+    def test_what_changes_a_project_takes_no_unknown_or_empty_field(self):
+        """verifyOnlyId null was left out, and a request that was only to look became an import."""
+        for name, more in (("motion_editor_import", dict(project="show", source="jobs/"+"a"*32+"/motion.npz", expectedRevision="a"*64, expectedSources={}, verifyOnlyId=None)),
+                           ("motion_editor_import", dict(executable="rogue")), ("kimodo_cancel", dict(id="a"*32, scope="masters")), ("motion_compose", dict(clips=[], unknownField=1))):
+            with self.subTest(name), patch.object(plugin, "submit", side_effect=AssertionError("submitted")), self.assertRaises((ValidationError, ValueError)):
+                plugin.call(name, more)
+
     def test_names_that_everybody_uses_are_read(self):
         sent = dict(poses=[dict(frame=0, easing="hold"), dict(frame=30, hips=dict(position=[0, .8, 0]), leftFeet=dict(position=[.2, 0, .1]))])
         with patch.object(plugin, "submit", lambda name, args, *_, **__: dict(id="b"*32, state="running", args=args)):

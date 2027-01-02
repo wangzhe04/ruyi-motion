@@ -764,10 +764,12 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
         original = jobs.expand(args, []) if name in rlink.SUBMIT else None
         if name == "motion_keyframe" and "motion_plan" in TOOLS:
             shapes = {**motion_plan.SCHEMA, **shapes}
-        args = motion_fields.read(name, args, shapes, extra or schema, notes)
+        if name in motion_fields.DRAWN:
+            args = motion_fields.read(name, args, shapes, extra or schema, notes)
         args = jobs.expand(args, faults)
         changed = original is not None and original != args
-        motion_fields.pins(args, notes)
+        if name in motion_fields.DRAWN:
+            motion_fields.pins(args, notes)
         motion_inputs.guesses(name, args, notes, faults)
         key = args.get("idempotencyKey")
         if valid_key(key) and not motion_inputs.FULL.fullmatch(key):
