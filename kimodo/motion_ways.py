@@ -1603,6 +1603,9 @@ def fill(args, rows):
     for row in rows:
         if row.get("done") and "write" in row:
             row["wrote"] = row.pop("write")
+            if motion_rules.rule() >= 64 and row["part"].endswith(("-hand", "-hands")):
+                # The body goes there for this hand. Whoever moves hands afterwards has to leave it in its place.
+                filled.setdefault("_planned", []).append((row["part"], row["startFrame"], row["endFrame"]))
     return filled
 
 

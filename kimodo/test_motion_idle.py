@@ -48,6 +48,33 @@ class BendTests(unittest.TestCase):
         args["poses"][1]["pelvis"]["position"][1] = .90
         self.assertGreater(stepped(args)["poses"][1]["leftHand"]["position"][2], .25)
 
+    def test_a_reach_is_not_idle(self):
+        """Counter, shelf and floor with nothing modelled there, and hands written without fingers. The body bends, and then the place lies near a hanging hand."""
+        rest, seen = dict(relax=True), 0
+        for height in (.9, .75, .62, .45, .3, .1):
+            for who in (("right",), ("left",), ("left", "right")):
+                hands = {side+"Hand": dict(position=[.22*solver.SIDES[side]["sign"], height, .45]) for side in who}
+                free = {side+"Hand": rest for side in who}
+                low = dict(pelvis=dict(position=[0, min(1., height+.3), -.15], pitchDegrees=35), spine=dict(leanDegrees=30))
+                walk = {key: dict(position=[*hand["position"][:2], 2.4]) for key, hand in hands.items()}
+                for name, poses in dict(
+                        auto=[dict(frame=0, way="auto", **free), dict(frame=40, **hands), dict(frame=70, **hands), dict(frame=100, **free)],
+                        written=[dict(frame=0, **free), dict(frame=40, **low, **hands), dict(frame=70, **low, **hands), dict(frame=100, **free)],
+                        walked=[dict(frame=0, way="auto", **free), dict(frame=120, **walk), dict(frame=150, **free)],
+                        **{way: [dict(frame=0), dict(frame=45, way=way, **hands), dict(frame=90, **free)] for way in ("bend", "squat", "kneel")}).items():
+                    with self.subTest(name, height=height, hands=who):
+                        args = motion_keys.prepared(dict(poses=poses, layers=dict(alive=0)))
+                        filled, rows = motion_keys.chosen(args)
+                        seen += any(row.get("done") for row in rows or ())
+                        self.assertNotIn("_idlePoses", motion_keys.walked(filled, None, motion_keys.length(filled))[0])
+        self.assertGreater(seen, 60)
+
+    def test_hands_that_press_on_the_thighs_together_stay(self):
+        hands = {side+"Hand": dict(position=[.13*solver.SIDES[side]["sign"], .64, .25]) for side in ("left", "right")}
+        poses = [dict(frame=f, pelvis=dict(position=[0, .56, 0]), spine=dict(leanDegrees=lean), support=["pelvis@bench"], leftFoot=dict(position=[.12, 0, .42]), rightFoot=dict(position=[-.12, 0, .42]), **hands)
+                 for f, lean in ((0, 33), (30, 46), (60, 40))]
+        self.assertNotIn("_idlePoses", stepped(dict(poses=poses, layers=dict(alive=0))))
+
     def test_a_point_at_standing_height_follows_all_the_way_down(self):
         """Written beside the hip of the stand, it is above the shoulder of who crouches."""
         poses = [dict(frame=0, pelvis=dict(position=[0, 1.008, 0]), leftHand=dict(relax=True)),
@@ -255,7 +282,8 @@ class IdleTests(test_motion_keys.KeyTests):
     def test_the_elbow_does_not_snap_open_when_a_quick_bend_comes_up(self):
         """The hand hangs just above the floor and the body rises 4 cm in one frame."""
         def row(frame, y, z, pitch, lean, hand, ease="smooth"):
-            return dict(frame=frame, pelvis=dict(position=[0, y, z], pitchDegrees=pitch, yawDegrees=0), spine=dict(leanDegrees=lean), leftHand=hand, ease=ease)
+            coin = dict(position=[-.17, .07, .21], palm="down", fingers="grip") if "position" in hand else dict(relax=True)
+            return dict(frame=frame, pelvis=dict(position=[0, y, z], pitchDegrees=pitch, yawDegrees=0), spine=dict(leanDegrees=lean), leftHand=hand, rightHand=coin, ease=ease)
         rest, near = dict(relax=True), dict(position=[.33, .5, .16], palm="inward", fingers="relaxed")
         report, _, tracks = self.author(frames=48, layers=dict(alive=.6), flow=dict(start=True, end=True), poses=[
             row(0, 1.008, 0, 0, 2, rest), row(7, .88, -.07, 32, 38, rest), row(12, .78, -.085, 43, 44, rest), row(17, .69, -.1, 52, 48, near), row(20, .68, -.1, 53, 49, near, "hold"),
@@ -266,6 +294,18 @@ class IdleTests(test_motion_keys.KeyTests):
         one, two = (way/np.linalg.norm(way, axis=1, keepdims=True) for way in bones)
         bend = np.degrees(np.arccos(np.clip((one*two).sum(1), -1, 1)))
         self.assertLess(np.abs(np.diff(bend))[17:30].max(), 16.)
+
+    def test_a_reach_that_is_moved_all_the_same_does_not_pass(self):
+        """The targets of the solver are where the hand was moved to. The check goes by what was written."""
+        args = dict(poses=[dict(frame=0, way="auto", rightHand=dict(relax=True)), dict(frame=40, rightHand=dict(position=[-.22, .62, .5])), dict(frame=80, rightHand=dict(relax=True))], frames=81)
+        report, _, _ = self.author(**args)
+        self.assertTrue(report["keys"]["passed"], report["keys"]["warnings"])
+        self.assertNotIn("idle", report["keys"])
+        with patch.object(motion_idle, "_resting", lambda body, side, *_: [40] if side == "right" else []):
+            report, _, _ = self.author(**args)
+        self.assertFalse(report["keys"]["passed"])
+        self.assertIn("was taken for idle at frame 40", report["keys"]["warnings"][0])
+        self.assertRegex(report["keys"]["idle"], r"From where they were written: right \d+ cm\.$")
 
     def test_the_answer_says_which_written_points_were_moved(self):
         args = motion_keys.prepared(bend())
@@ -280,7 +320,7 @@ class IdleTests(test_motion_keys.KeyTests):
         result, data, tracks = self.author(**args)
         palm = solver.points(tracks, test_motion_keys.SK, "left-hand")
         self.assertGreater(palm[30, 2]-palm[0, 2], .25)
-        self.assertEqual(result["keys"]["idle"], "Idle left hand at frame 30 followed the shoulder. Use contacts to keep the point fixed.")
+        self.assertRegex(result["keys"]["idle"], r"^Idle left hand at frame 30 followed the shoulder\. Use contacts to keep the point fixed\. From where they were written: left \d+ cm\.$")
         self.assertTrue(all(t["passed"] for t in result["keys"]["targets"]))
         motion_keys.verify(data, args, result)
 

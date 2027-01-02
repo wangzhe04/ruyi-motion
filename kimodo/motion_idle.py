@@ -5,6 +5,7 @@ import re
 import motion_rules
 
 SIDES = ("left", "right")
+FRONT = .25                     # Metres before the pelvis. Nobody's hand hangs farther ahead by itself.
 LOW = .06                       # Metres over which a hand stops above the floor.
 UPRIGHT = math.cos(math.radians(20))
 
@@ -74,6 +75,37 @@ def _candidate(hand):
             and hand.get("palm") in (None, "inward", "down"))
 
 
+def _planned(args, side, frame):
+    """Did `way` bring the body to this hand? Then it is the reach itself, however much it looks like a hanging hand afterwards."""
+    return any(part in (side+"-hand", "both-hands") and a <= frame < b for part, a, b in args.get("_planned", ()))
+
+
+def _kept(body, side, f):
+    """The hand of the pose in force at that frame, if it stays in a place until the next one."""
+    rows = [row for row in body.args["poses"] if side+"Hand" in row or "pose" in row]
+    before = next((row for row in reversed(rows) if row["frame"] <= f), {}).get(side+"Hand", {})
+    after = next((row for row in rows if row["frame"] >= f), {}).get(side+"Hand", {})
+    return before if "position" in before and "position" in after else None
+
+
+def _seen(body, side, f, *, plain=False):
+    """Where that hand is from the pelvis of who faces ahead, or None."""
+    hand = _kept(body, side, f)
+    return None if hand is None or plain and not _candidate(hand) else body.heading[f].T @ (body.place(hand.get("space", "world"), hand["position"])[f]-body.p[f])
+
+
+def _works(body, side, f, shoulder, sign):
+    """Has this hand something to do at that frame: a hold, a contact, a grip, or a place away from where it would hang?"""
+    holds = [*body.args.get("contacts", ()), *(h for obj in body.args.get("objects", ()) for h in obj.get("held", ()))]
+    if any(h["joint"] == side+"-hand" and h["startFrame"] <= f < h["endFrame"] for h in holds):
+        return True
+    hand, relative = _kept(body, side, f), _seen(body, side, f)
+    if hand is None or not _candidate(hand) or _planned(body.args, side, f):
+        return hand is not None
+    hanging = [.24*sign, -.18, .10], body.heading[f].T @ (shoulder[f]-body.p[f])+[.06*sign, -.62, .10]
+    return min(math.dist(relative, place) for place in hanging) > .25
+
+
 def _offset(point, a, b):
     """From the closest point of the segment to the palm."""
     import numpy as np
@@ -81,14 +113,14 @@ def _offset(point, a, b):
     return point-a-axis*np.clip((point-a) @ axis/max(axis @ axis, 1e-9), 0., 1.)
 
 
-def _resting(body, side, shoulder, leg, sign):
+def _resting(body, side, shoulder, leg, sign, other, works):
     """Find a low, free hand in the level frame of the pelvis. Judge a bend
     together so that an uncertain point cannot interrupt a moving arm."""
     import numpy as np
     chest, origin = body.chest
     home = np.array([.24*sign, -.18, .10])
     previous = stand = None
-    groups, group, gestures, tasks = [], [], set(), set()
+    groups, group, gestures, tasks, reaches, shared = [], [], set(), set(), set(), set()
     for row in body.args["poses"]:
         f = row["frame"]
         hand = row.get(side+"Hand", {})
@@ -143,13 +175,21 @@ def _resting(body, side, shoulder, leg, sign):
         # A resting run can bridge the two places. A high forward point
         # alone is a reach even if it happens to line up with the shoulder.
         along = np.linalg.norm(_offset(relative[::2], home[::2], drop[::2])) <= .25
-        free = low and across > .06 and not flat and not braced
-        group.append((f, free and (along or beside), near or beside))
+        free = low and across > .06 and not flat and not braced and not _planned(body.args, side, f)
+        # Two plain hands side by side hold, press or lean on something together. One that opens or grips only passes by.
+        place = other(f)
+        pair = place is not None and abs(place[1]-relative[1]) < .12 and abs(place[2]-relative[2]) < .15
+        ahead = relative[2] > FRONT
+        group.append((f, free and not (pair and ahead) and (along or beside), near or beside))
+        if ahead or pair:
+            shared.add(f) if pair else reaches.add(f)
     # A single relaxed key next to an active pose can shape the approach
     # or withdrawal. Keep it with the task until the trunk straightens.
     frames = [p["frame"] for p in body.args["poses"] if side+"Hand" in p]
     adjacent = {f for a, b in zip(frames, frames[1:]) if a in tasks or b in tasks for f in (a, b)}
+    # In front of him a hand is at work itself, unless the other one is and this one only has to be somewhere meanwhile.
     return [f for run in groups if (len(run) > 1 or run[0][0] not in adjacent)
+            and (not any(f in reaches | shared for f, _, _ in run) or any(works(f) for f, _, _ in run if f not in shared))
             and any(rest for _, _, rest in run)
             and all(ok and f not in gestures for f, ok, _ in run) for f, _, _ in run]
 
@@ -219,7 +259,7 @@ def hanging(args, frames):
     if motion_rules.rule() < 64 or "base" in args or any(args.get(k) for k in ("partners", "ballistic", "draft")):
         return args
     import motion_keys_solve as solver
-    rows, notes, paths, body = list(args["poses"]), [], {}, None
+    rows, notes, paths, left, body = list(args["poses"]), [], {}, [], None
     for side in SIDES:
         key = side+"Hand"
         if not any(_candidate(row.get(key, {})) for row in rows) or _busy(args, side, resting=True):
@@ -234,7 +274,9 @@ def hanging(args, frames):
         sign = solver.SIDES[side]["sign"]
         shoulder = body.arm(side).origin
         leg = body.limb_leg(side, body.r, body.r[:, 0], body.p)
-        changed = _resting(body, side, shoulder, leg, sign)
+        who = SIDES[side == "left"]
+        changed = _resting(body, side, shoulder, leg, sign, lambda f, who=who: _seen(body, who, f, plain=True),
+                           lambda f, who=who, at=body.arm(who).origin: _works(body, who, f, at, solver.SIDES[who]["sign"]))
         if not changed:
             continue
         target = _path(body, shoulder, leg.origin+leg.a, sign, changed)
@@ -243,14 +285,35 @@ def hanging(args, frames):
         for i, row in enumerate(rows):
             f = row["frame"]
             if f in changed:
+                left.append((side, f, body.place(row[key].get("space", "world"), row[key]["position"])[f].tolist()))
                 hand = dict(row[key], space="world", position=target[f].tolist(), palm="inward", swings=True)
                 rows[i] = dict(row, **{key: hand})
         paths[side] = target, _weight(body, key, changed)
         notes.append(f"{side} hand at {'frame' if len(changed) == 1 else 'frames'} {', '.join(map(str, changed))} followed the shoulder")
     if not notes:
         return args
-    return dict(args, poses=rows, _idlePaths=paths, _idlePoses=args["poses"],
+    return dict(args, poses=rows, _idlePaths=paths, _idlePoses=args["poses"], _idleFrom=left,
                 idleReport=f"Idle {' and '.join(notes)}. Use contacts to keep the point fixed.")
+
+
+def judge(keys, args, tracks):
+    """Measure the moved hands against the places that were written. The targets of the solver are the new ones, so they say nothing of it.
+
+    What a contact holds or a way was planned for is never moved. Should it happen all the same, the take does not pass."""
+    import numpy as np
+    from motion_keys_solve import SIDES as arms
+    from motion_readback import FAILS
+    size, far = args.get("characterScale", 1.), {}
+    for side, f, point in args["_idleFrom"]:
+        j = arms[side]["arm"][3]
+        palm = tracks["posed_joints"][f, j]+tracks["global_rot_mats"][f, j] @ arms[side]["palm"]
+        gap = float(np.linalg.norm(palm-point))*size
+        far[side] = max(far.get(side, 0.), gap)
+        if gap > .03 and (_planned(args, side, f) or any(
+                c["joint"] == side+"-hand" and c["startFrame"] <= f < c["endFrame"] for c in args.get("contacts", ()))):
+            keys["passed"] = False
+            keys["warnings"] = [f"The {side} hand was taken for idle at frame {f} and hangs {gap:.2f} m from its place. Write fingers or a contact for it.{FAILS}", *keys["warnings"]]
+    keys["idle"] = args["idleReport"]+" From where they were written: "+", ".join(f"{side} {100*gap:.0f} cm" for side, gap in far.items())+"."
 
 
 def guide(life, side, point):
