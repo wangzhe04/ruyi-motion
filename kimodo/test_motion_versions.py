@@ -85,6 +85,24 @@ class Versions(unittest.TestCase):
             self.assertEqual(hold["endFrame"], request["objects"][0]["held"][0]["endFrame"])
             self.assertEqual(hold["endFrame"], request["taskChecks"]["places"][0]["frame"]+1)
 
+    def test_a_place_and_a_way_are_not_mirrored(self):
+        def swaps(*poses, **more):
+            return versions.can_swap(motion_keys.prepared(dict(versions=dict(count=2), poses=list(poses), **more)))
+        hand = dict(frame=30, rightHand=[-.25, 1.2, .4])
+        self.assertTrue(swaps(dict(frame=0), hand))
+        self.assertTrue(swaps(dict(frame=0, pelvis=dict(position=[.03, 1, 0], yawDegrees=10)), dict(hand, head=dict(lookAt=[-.25, 1.2, .4]))))
+        for what, pose in dict(stands=dict(pelvis=dict(position=[1.5, 1, 0])), goes=dict(move="walk", pelvis=dict(position=[-2, 1, 0])),
+                               turns=dict(pelvis=dict(yawDegrees=-90)), looks=dict(head=dict(lookAt=[-3, 1.6, 4]))).items():
+            with self.subTest(what):
+                self.assertFalse(swaps(dict(frame=0), dict(pose, frame=90)))
+        with self.assertRaisesRegex(ValueError, "fixes the side"):
+            versions.validate(dict(versions=dict(count=2, vary=["side"]), poses=[dict(frame=0), dict(frame=30, pelvis=dict(yawDegrees=-90))]))
+
+    def test_music_keeps_its_beat(self):
+        a = motion_keys.prepared(dict(versions=dict(count=4), tempo=dict(bpm=120), poses=[dict(beat=1), dict(beat=5), dict(beat=9)]))
+        for i in range(4):
+            self.assertEqual([p["frame"] for p in versions.variation(a, i, 0, 1)[0]["poses"]], [p["frame"] for p in a["poses"]])
+
     def test_admission_keeps_sides_named_in_a_plan(self):
         with patch.object(plugin, "submit", return_value=dict(state="running")) as submit:
             plugin.call("motion_keyframe", dict(beach(), action="A right-handed beachcomber."))

@@ -9,6 +9,7 @@ KINDS = ("side", "tempo", "pause", "depth", "gaze", "feet", "poses")
 MIN_CM = 4.0
 HELP = ('Write versions as {"count":4,"seed":1,"loop":true} with count 2 to 8, an optional integer seed, '
         'a boolean loop and optionally vary listing unique choices from '+", ".join(KINDS)+'.')
+FIXED = "The request fixes the side, so add another choice to versions.vary."
 SCHEMA = dict(type="object", required=["count"], additionalProperties=False,
               description='2 to 8 checked takes, one sheet and with glb one file per take plus all clips together. Default seed 1. Vary all or list kinds. Loop in place.',
               properties=dict(count=dict(type="integer", minimum=2, maximum=8), seed=dict(type="integer"),
@@ -26,6 +27,8 @@ def validate(args):
         raise ValueError("For versions use checked CPU poses without draft or between.")
     if spec.get("loop") and ("base" in args or (motion_keys.length(args) or 0) < 6):
         raise ValueError("For looping versions write at least six frames of new poses without a base.")
+    if spec.get("vary") == ["side"] and not can_swap(args):
+        raise ValueError(FIXED)
 
 
 def _sided(value):
@@ -46,7 +49,7 @@ def keep_side(args):
         raise ValueError(HELP)
     vary = [k for k in spec.get("vary", KINDS) if k != "side"]
     if not vary:
-        raise ValueError("The request fixes the side, so add another choice to versions.vary.")
+        raise ValueError(FIXED)
     return dict(args, versions=dict(spec, vary=vary))
 
 
@@ -64,6 +67,12 @@ def can_swap(args):
         return False
     for pose in args["poses"]:
         if "source" in pose.get("pose", {}) or _sided([pose.get(k) for k in ("name", "role", "purpose")]):
+            return False
+        # Where somebody stands, which way the walk and the turn go, and what they look at far off belong to the place, not to the hand.
+        pelvis, look = pose.get("pelvis", {}), pose.get("head", {}).get("lookAt")
+        if abs(pelvis.get("position", [0])[0]) > .1 or abs(pelvis.get("yawDegrees", 0)) > 30:
+            return False
+        if isinstance(look, list) and abs(look[0]) > .1 and math.hypot(look[0], look[2]) > 1:
             return False
     for obj in args.get("objects", ()):
         if (_sided(obj["name"]) or obj.get("origin", [0])[0] or obj.get("points", [0])[0]
@@ -99,7 +108,7 @@ def timing(args, kinds, rng, rank, count, amount, loop, taken):
         duration = 1/(1+(speed-1)*amount)
     low, high = max(len(times)-1, math.ceil(last/1.15), 5 if loop else 1), min(motion_keys.MAX_FRAMES-1, math.floor(last/.88))
     target = min(high, max(low, round(last*duration)))
-    if "speech" in args or loop and "tempo" not in kinds:
+    if {"speech", "tempo"} & args.keys() or loop and "tempo" not in kinds:       # Words and music keep their frames.
         # Leave the action alone. Stagger the rest after its last key.
         if loop and last+rank <= high:
             return dict(args, frames=last+rank+1)
@@ -465,7 +474,7 @@ def make(job, args, progress):
     if spec.get("loop") and all("frames" in row for row in rows):
         period = math.lcm(*(row["frames"]-1 for row in rows))
         result.update(repeatFrames=period, repeatSeconds=period/30)
-        verdict += f". Together again after {period/30:,.2f} s"
+        verdict += f". Together again after {period/30:.0f} s" if period <= 3600*30 else ". Never in step"
     if clips:
         result["glb"] = motion_glb.write(job/"motion.glb", *clips[0], clips[1:])
         result["files"].append("motion.glb")
