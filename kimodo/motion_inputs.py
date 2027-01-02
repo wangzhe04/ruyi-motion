@@ -76,8 +76,8 @@ class Jobs:
 
     def resolve(self, value):
         value = value.lower()
-        if FULL.fullmatch(value) and value in self.ids:
-            return value
+        if FULL.fullmatch(value) and (self.folder/value).exists():
+            return value                                        # Without a look at all the other jobs.
         matches = sorted(i for i in self.ids if i.startswith(value))
         if len(matches) == 1 and len(value) >= 6:
             return matches[0]
