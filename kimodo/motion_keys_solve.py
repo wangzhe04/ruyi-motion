@@ -65,6 +65,10 @@ SURFACE = 12                                  # rounds in which a hand finds its
 # all, degrees between the pelvis and a planted foot, degrees a palm may face away, height that still is the floor.
 SNAP, RUN, SPRINT, TWIST, PALM, FLOOR = 45., 3., 10., 75., 60., .05
 NECK_YAW, NECK_PITCH, WRIST = 78., 55., 15.
+# A look down, degrees below the front of the chest: so far the neck goes alone, of the rest it takes this share, and so much the eyes add at most. The chest helps
+# from `bow` on, by this share and no more than that, where no pose says how far it leans. Recorded people who look at the floor have the head 21 degrees below the
+# chest (39 in one of twenty), and the chest 26 degrees down.
+GAZE = dict(neck=20., share=.43, eyes=25., bow=25., bows=.45, most=20.)
 # Degrees that a forearm turns about itself, and how far an elbow may then seem to bend sideways.
 PRONE, ASIDE = 85., 6.
 ROLL = 1.6                                    # radians that forearm and hand turn together to bring a palm round
@@ -989,6 +993,13 @@ class State:
         self.loose = 1.                           # 0 where the request says how the knee turns, 1 where it leaves that open.
 
 
+def folded(down):
+    """Degrees that the neck goes down for a look so far below the front of the chest. The eyes have the rest."""
+    if motion_rules.rule() < 64:
+        return down
+    return np.where(down <= GAZE["neck"], down, np.maximum(GAZE["neck"]+GAZE["share"]*(down-GAZE["neck"]), down-GAZE["eyes"]))
+
+
 # ---------------------------------------------------------------- solver
 
 class Solver:
@@ -1422,6 +1433,7 @@ class Solver:
             breath = breath+self.life.inhale
         self.bent = np.stack((lean, side, twist), axis=1)
         active = np.abs(np.stack((lean, side, twist, breath))).max(axis=0) > 1e-9
+        own = self.r[:, 1:4].copy()
         if active.any():
             if turned is None:
                 turn = vector(body(twist, lean-breath, side)[active])
@@ -1433,6 +1445,11 @@ class Solver:
                     turn[changed] = motion_on_clip.layered(turn[changed], body(*extra[changed].T))
             self.spread(SPINE, turn, active)
         self.chest = chain(self.r[:, 0], self.p, self.r, (1, 2, 3), self.rest)
+        if turned is None and (bow := self.bowed()) is not None:
+            lean, active, self.r[:, 1:4] = lean+bow, active | (bow > 1e-9), own
+            self.bent[:, 0] = lean
+            self.spread(SPINE, vector(body(twist, lean-breath, side)[active]), active)
+            self.chest = chain(self.r[:, 0], self.p, self.r, (1, 2, 3), self.rest)
         self.heading = body(self.yaw)
         self.unmoved = self.r[:, 4:11].copy(), (lean, side, breath)
         self.head(lean, side, breath)
@@ -1521,6 +1538,30 @@ class Solver:
             calm *= ease((last-self.t)/margin+1.) if last+margin < self.n else 1.
         return wave*calm
 
+    def bowed(self):
+        """Degrees that the chest goes down with a look far below it, in every frame. None where no pose needs that, or all of them say how far it leans."""
+        rows = self.args["poses"]
+        # A lean that is written anywhere stays until the next one, and before the first the chest is on its way to it. All of that is the author's.
+        free = {i for i, row in enumerate(rows) if "lookAt" in row.get("head", {}) and "source" not in row.get("pose", {})}
+        if motion_rules.rule() < 64 or self.based or not free or any("leanDegrees" in row.get("spine", {}) for row in rows):
+            return None
+        rotation, origin = self.chest
+        neck, eyes = chain(rotation, origin, self.r, (4, 5, 6), self.rest)
+        eyes, facing, keys = eyes+apply(neck, EYES), apply(inv(rotation) @ neck, [0., 0., 1.]), Keys()
+        own = -np.degrees(np.arcsin(np.clip(facing[:, 1], -1., 1.)))
+        for i, row in enumerate(rows):
+            if "head" not in row and not self.covers(i, 6):
+                continue
+            answer = np.zeros((self.n, 1))
+            if i in free:
+                look = row["head"]["lookAt"]
+                ray = apply(inv(rotation), (self.watched(look) if isinstance(look, str) else np.array(look))-eyes)
+                down = -np.degrees(np.arctan2(ray[:, 1], np.hypot(ray[:, 0], ray[:, 2])))-own
+                answer[:, 0] = np.clip(GAZE["bows"]*(down-GAZE["bow"]), 0., GAZE["most"])
+            keys[row["frame"]] = answer, row.get("ease", "smooth")
+        bow = np.maximum(0., self.blend(keys, part="head")[:, 0])
+        return bow if bow.max() > 1e-9 else None
+
     def head(self, lean, side, breath):
         """Blend every key's own answer over time, so a gaze stays on its point while the body moves."""
         rotation, origin = self.chest
@@ -1529,14 +1570,17 @@ class Solver:
         facing = apply(inv(rotation) @ neck, [0., 0., 1.])
         looking = np.stack((np.degrees(np.arctan2(facing[:, 0], facing[:, 2])),
                             -np.degrees(np.arcsin(np.clip(facing[:, 1], -1., 1.)))), axis=1)
-        keys, self.gaze = Keys(), {}
+        keys, glance, self.gaze = Keys(), Keys(), {}
+        face = self.args.get("face")
+        sees = face is not False and (not isinstance(face, dict) or face.get("eyes", True))   # Who switches the eyes off has them still.
         for i, row in enumerate(self.args["poses"]):
             spec, frame = row.get("head"), row["frame"]
             if spec is None:
                 if self.covers(i, 6):
                     keys[frame] = np.zeros((self.n, 3)), row.get("ease", "smooth")
+                    glance[frame] = keys[frame]
                 continue
-            answer = np.zeros((self.n, 3))
+            answer, aside = np.zeros((self.n, 3)), np.zeros((self.n, 3))
             if "lookAt" in spec:
                 look = self.watched(spec["lookAt"]) if isinstance(spec["lookAt"], str) else np.array(spec["lookAt"])
                 ray = apply(inv(rotation), look-eyes)
@@ -1547,12 +1591,18 @@ class Solver:
                 yaw = np.unwrap(np.arctan2(ray[:, 0], ray[:, 2]))
                 yaw -= 2*np.pi*np.round(yaw[frame]/(2*np.pi))
                 answer[:, 0] = np.clip(np.degrees(yaw)-looking[:, 0], -NECK_YAW, NECK_YAW)
-                answer[:, 1] = np.clip(-np.degrees(np.arctan2(ray[:, 1], np.hypot(ray[:, 0], ray[:, 2])))
-                                       - looking[:, 1], -NECK_PITCH, NECK_PITCH)
+                down = -np.degrees(np.arctan2(ray[:, 1], np.hypot(ray[:, 0], ray[:, 2])))-looking[:, 1]
+                neck = folded(down) if sees else down
+                answer[:, 1] = np.clip(neck, -NECK_PITCH, NECK_PITCH)
+                aside[:, 1] = np.clip(down-neck, 0., GAZE["eyes"])
                 self.gaze[i] = look[frame] if look.ndim > 1 else look
             else:
                 answer[:] = self.nodding(i, spec) if self.exact(i) else [spec.get(k+"Degrees", 0.) for k in ("yaw", "pitch", "roll")]
-            keys[frame] = answer, row.get("ease", "smooth")
+            keys[frame], glance[frame] = (answer, row.get("ease", "smooth")), (aside, row.get("ease", "smooth"))
+        if any(aside.any() for aside, _ in glance.values()):
+            # The eyes have their part, and those of a clip may look down already.
+            lower, own = self.blend(glance, part="head")[:, 1], -np.degrees(np.arcsin(np.clip(self.r[:, 9, 1, 2], -1., 1.)))
+            self.r[:, 9:11] = body(0., np.clip(lower, 0., np.maximum(0., GAZE["eyes"]-own)))[:, None] @ self.r[:, 9:11]
         keyed = any("head" in row for row in self.args["poses"])
         angles = np.zeros((self.n, 3))
         if keyed:
@@ -4644,15 +4694,16 @@ def report(args, values, sk, trace):
                     warnings.append((-1.-short[peak], f"{wrong} {better}"))
                     continue
                 leaning = ""
-                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and not held and not args.get("base") and not args.get("partners"):
+                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and (not held or motion_rules.rule() >= 64) and not args.get("base") and not args.get("partners"):
                     if lean is None:
+                        # Who leans farther keeps the hand on its place as well as who lets go. Up to rules 63 only the second was said.
                         lean = motion_lean.plan(args, tracks, offsets_of(sk), trace["astray"], {
-                            (s, row["frame"]) for s in SIDES for row in args["poses"] if holder(args, contacts, s+"-hand", row["frame"])})
+                            (s, row["frame"]) for s in SIDES for row in args["poses"] if holder(args, contacts, s+"-hand", row["frame"])} if motion_rules.rule() < 64 else ())
                     leaning, write = motion_lean.advice(lean, side, a, b)
                     if write:
                         clamped[-1]["write"] = [dict(poses=write)]
                 hips = aim = ""
-                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and not leaning and not args.get("base") and not args.get("partners") and joint in trace["astray"]:
+                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and (not leaning or motion_rules.rule() >= 64) and not args.get("base") and not args.get("partners") and joint in trace["astray"]:
                     hips, aim = nearer(args, tracks, offsets_of(sk), trace["astray"], peak, size)
                 # A place too high for the arm needs both, however near the body goes.
                 hips += hips and during(args, tracks, side, trace["astray"][joint], a, b, peak, sk, size)
@@ -4663,7 +4714,7 @@ def report(args, values, sk, trace):
                     asks = "ove the target nearer. Its place goes along with the body."
                 # This alone fails the take, so no note on a wrist comes before it, or it is cut off and nobody knows why.
                 warnings.append((-1.-short[peak], f"{names[joint]} is {where} at frame {peak} "
-                                 f"(frames {a} to {b-1}). "+(held+(f", or m{asks}" if hips and aim else f", or move the pelvis{hips}.") if held else f"It holds {thing!r} and stays at its last place "
+                                 f"(frames {a} to {b-1}). "+(leaning+(f"Or m{asks} " if hips or aim else "")+"Or let go: "+held[:1].lower()+held[1:]+"." if held and leaning else held+(f", or m{asks}" if hips and aim else f", or move the pelvis{hips}.") if held else f"It holds {thing!r} and stays at its last place "
                                                              "while the body goes on. Give it a position with space chest or pelvis there, so that it comes along."
                                                              if thing else leaning+("Or m" if leaning else "M")+asks+(
                                                                  " Or leave pelvis, spine and feet out and write way auto: then the engine finds the body." if limb == "hand" and motion_rules.rule() >= 8 and not along

@@ -5,12 +5,14 @@ everything else, as ARKit blendshape names from 0 to 1. No randomness: the same 
 """
 import math
 
+import motion_rules
 import motion_timeline
 
 FPS = 30
 SCHEMA_ID = "ruyi.motion.face.v1"
 JAW, EYES, HEAD, CHEST = 8, (9, 10), 6, 3
 SIDE, UP, OPEN = 28., 20., 20.                # degrees that an eye turns to the side, up or down, and that a jaw opens at most
+DOWN = 25.                                    # degrees that an eye turns down (rules 64)
 _BOTH = ("Left", "Right")
 
 
@@ -134,7 +136,7 @@ def looks(head, points, look_at, seed=11):
             way = np.einsum("nji,nj->ni", head[a:b], np.asarray(at, float)-points[a:b])
             goal[a:b] = _angles(way)
             jumps.append((a, float(np.linalg.norm(goal[a]))))
-    goal = np.clip(goal, [-SIDE, -UP], [SIDE, UP])
+    goal = np.clip(goal, [-SIDE, -UP], [SIDE, UP if motion_rules.rule() < 64 else DOWN])
     # An eye jumps within a frame or two, it does not glide.
     rng, darts, at = np.random.default_rng(seed), np.zeros((n, 2)), 6
     while at < n:
@@ -192,8 +194,10 @@ def over(old, new, args):
 
 
 def gaze_windows(args, n):
-    """(first, end, point) while the poses ask the head to look at a place."""
+    """(first, end, point) while the poses ask the head to look at a place. Since rules 64 a pose that says nothing about the head leaves it where it looks, as the neck does."""
     rows, poses = [], args.get("poses", ())
+    if motion_rules.rule() >= 64:
+        poses = [pose for pose in poses if "head" in pose or "pose" in pose]
     for a, b in zip(poses, [*poses[1:], None]):
         if "lookAt" in a.get("head", {}):
             rows.append((a["frame"], min(n, b["frame"]-3) if b and "head" in b else min(n, b["frame"]) if b else n, a["head"]["lookAt"]))
@@ -213,6 +217,8 @@ def act(r, p, args, sk, seen=None):
     size, style, channels, jumps = args.get("characterScale", 1.), args.get("style", {}), {}, []
     head = tracks["global_rot_mats"][:, HEAD]
     if on["eyes"]:
+        if motion_rules.rule() >= 64:
+            r[:, list(EYES)] = np.eye(3)           # A look far down has turned them already. It comes again below, with all the rest.
         middle = tracks["posed_joints"][:, list(EYES)].mean(axis=1)
         eyes, jumps = looks(head, middle, [(a, b, (seen[at][a:b] if isinstance(at, str) else np.array(at))/size) for a, b, at in gaze_windows(args, n)])
         turned = Rotation.from_euler("YX", eyes, degrees=True).as_matrix()

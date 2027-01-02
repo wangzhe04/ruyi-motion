@@ -103,8 +103,7 @@ def hand_plan(args, keyed, sk, side, n):
             span = slice(c["startFrame"], min(n, c["endFrame"]))
             if c["joint"] == joint or any(h["joint"] == joint and h["startFrame"] < c["endFrame"] and c["startFrame"] < h["endFrame"]
                                           for o in args.get("objects", ()) if o["name"] == c.get("object") for h in o.get("held", ())):
-                place[span] = True
-                space[span] = "world"
+                tied(span, c.get("object"))
     solids = {row["name"]: row.get("object") for row in args.get("obstacles", ())}
     for row in args.get("surfaceChecks", ()):
         if row.get("part") == joint:
@@ -564,7 +563,7 @@ def perform(job, original, args, stepped, notes, sourced, detours, ways, motion,
             new["repairTrials"] = states
         new["pins"], new["segments"] = keys["pins"], keys["segments"]
         new["fewerPins"] = motion_keys.fewer(keys["pins"], args, solver.replay(data, sk), sk)
-        for name in ("leans", "eased", "sceneNotes", "gripOffsets", "graspFit", "surfaceFit"):
+        for name in ("leans", "eased", "reachLean", "sceneNotes", "gripOffsets", "graspFit", "surfaceFit"):
             if name in keys:
                 new[name] = keys[name]
         new["between"] = dict(kept=True, solvedScore=keys["interaction"]["score"], **row, tried=tried, **beside)

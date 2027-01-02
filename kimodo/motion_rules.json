@@ -90,6 +90,7 @@
  "clearance.brushOver": {"value": 0.02, "unit": "m", "for": ["passed", "scores"], "means": "The same where more room is allowed: it has to be this much beyond that room."},
  "floor.knee": {"value": {"deep": 0.02, "frames": 5, "sole": 0.01}, "before": {"8": null}, "unit": "m, frames, m", "for": ["passed"], "means": "Engineering threshold for a keyframe take. The knee joint centre must be more than this far below the floor for this many consecutive frames, with the lowest sole within the given distance of the floor. The warning quotes the depth of the skin."},
 
+ "balance.still": {"value": {"slow": 0.15, "far": 0.04, "frames": 12, "sole": 0.03}, "unit": "m/s, m, frames, m", "for": ["scores"], "means": "Somebody who stands and moves the centre of mass more slowly than this has it at most so far outside of the soles, which are so wide on either side of their middle, for so many frames (since version 64). One of twenty recorded people gets 3 cm out."},
  "hand.onSurface": {"value": 0.022, "before": {"1": 0.05}, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "How deep a hand may be in a surface: a door leaf, a table, a wall. Its skin gives way, and nothing closes around anything."},
  "hand.aroundBar": {"value": 0.05, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "How deep a hand may be in a bar that its fingers close around."},
  "hand.aroundHandle": {"value": 0.07, "unit": "m", "for": ["solver", "passed", "repair", "scores"], "means": "The same for a handle or a steering wheel."},

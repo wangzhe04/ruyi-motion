@@ -113,6 +113,16 @@ class LifeTests(test_motion_keys.KeyTests):
         for key in ("local_rot_mats", "root_positions"):
             np.testing.assert_array_equal(plain[1][key], given[1][key])
 
+    def test_a_clip_that_goes_back_ends_where_it_began(self):
+        """The hands rest at written places. The weight that goes to the other side for them stayed there at the end, 2.4 cm beside the start."""
+        rest = dict(leftHand=dict(position=[.25, .95, .1]), rightHand=dict(position=[-.25, .95, .1]))
+        out = dict(leftHand=dict(position=[.25, 1.25, .3]), rightHand=dict(position=[-.25, 1.25, .3]))
+        poses = [stand(0, **rest), stand(30, **out), stand(60, **rest)]
+        for part in ("sway", "head", "drag"):
+            with self.subTest(part=part):
+                _, _, tracks = self.author(poses=poses, layers=dict(alive={part: .6}))
+                np.testing.assert_allclose(tracks["posed_joints"][-1], tracks["posed_joints"][0], atol=2e-3)
+
     def test_a_hold_lives_and_the_feet_stand(self):
         (dead, _, still), (result, _, lives) = self.both([stand(0), stand(149)], dict(layers=dict(alive=1)))
         head = lambda tracks: float(np.ptp(tracks["posed_joints"][:, 6], axis=0).max())  # noqa: E731
@@ -214,7 +224,7 @@ class LifeTests(test_motion_keys.KeyTests):
         args = dict(poses=poses, contacts=[dict(joint="left-hand", startFrame=30, endFrame=61)])
         plain = self.author(**args)[0]["keys"]
         self.assertTrue(plain["passed"], plain["warnings"])
-        proud = dict(args, style=dict(proud=1), layers=dict(alive=1))
+        proud = dict(args, style=dict(proud=1), layers=dict(alive=1, reachLean=False))
         with patch.object(motion_keys.motion_alive, "relief", lambda rows, n: np.ones(n)):
             self.assertFalse(self.author(**proud)[0]["keys"]["passed"])
         result, data, _ = self.author(**proud)

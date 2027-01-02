@@ -108,6 +108,9 @@ SAMPLES = [
       "Or leave pelvis, spine and feet out and write way auto: then the engine finds the body.", "out_of_reach_note", .2, "m", part="left-hand"),
     S("leftHand is 0.20 m out of reach at frame 5 (frames 2 to 8). Move the pelvis or the target. Or leave pelvis, spine and feet out and write way auto: then the engine finds the body.",
       "out_of_reach_note", .2, "m", part="left-hand"),
+    S("rightHand is 0.02 m out of reach at frame 132 (frames 99 to 132). Lean towards it, the hips and feet can stay: write pelvis.pitchDegrees 5 in the pose at 126. "
+      "Or move the pelvis by [0.01, 0.0, 0.05] in the poses at 108, 126, or the target. Or let go: its contact window 90 to 133 holds it there. End the window before it moves.",
+      "out_of_reach_note", .02, "m", part="right-hand"),
     S("The pelvis moved 0.062 m in frames 13 to 47. The left hand miss fell from 0.052 to 0.002 m.",
       "pelvis_followed", .062, "m", part="left-hand", before=.052, after=.002),
     S("The pelvis stayed on its track because the feet could slide. Try a step or another clip.", "pelvis_held"),

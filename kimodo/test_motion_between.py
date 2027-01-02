@@ -245,6 +245,18 @@ class Between(unittest.TestCase):
                 self.assertEqual((place.min(), place.max()), (first, last))
                 self.assertFalse(between.hand_plan(dict(free, **more), keyed, SK, "left", n)[0].any())
 
+    def test_a_hand_at_a_thing_that_the_chest_carries_goes_along_with_the_chest(self):
+        # The contact is written in the world, but the box is not at rest there: it goes wherever the chest goes, and so does the hand on it.
+        box = lambda holder: dict(poses=[dict(frame=0), dict(frame=40)], objects=[dict(name="box", held=[dict(joint=holder, startFrame=10, endFrame=30)])],  # noqa: E731
+                                  contacts=[dict(joint="right-hand", object="box", startFrame=0, endFrame=41)])
+        keyed = dict(posed_joints=np.zeros((41, 77, 3)))
+        for holder, spaces in (("chest", {"chest"}), ("pelvis", {"pelvis"}), ("left-hand", {"world"})):
+            with self.subTest(holder):
+                place, _, space = between.hand_plan(box(holder), keyed, SK, "right", 41)
+                self.assertTrue(place.all())
+                self.assertEqual(set(space[10:30]), spaces)
+                self.assertEqual({*space[:10], *space[30:]}, {"world"})
+
     def test_a_hand_that_rests_on_a_thigh_stays_on_it(self):
         _, _, data, _ = self.take(dict(frames=61, poses=[dict(frame=f, pose=dict(preset="seated"), leftHand=dict(space="pelvis", position=[.11, 0., .3])) for f in (0, 60)]))
         drawn = solver.replay(data, SK)

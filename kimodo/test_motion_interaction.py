@@ -321,6 +321,32 @@ class Interaction(unittest.TestCase):
         p = (p-hips) @ tip.T+hips
         self.told(stage(r, p, obstacles=box), "off_balance", "weight hangs")
 
+    def test_who_stands_still_beside_the_own_soles_hears_it_early(self):
+        """A body that hangs back from the ankles by 10 degrees. Before, nothing was said up to 10 cm, and the size of a foot came on top of that."""
+        box, soles = [dict(name="far", boxMin=[3, 0, 3], boxMax=[4, 1, 4])], "beside the soles"
+        hips = pose_tracks(*standing(), SK, 30)["posed_joints"][:, NAMES.index("LeftFoot")].mean(axis=0)*[0, 1, 1]
+
+        def leaning(degrees):
+            (r, p), tip = standing(), Rotation.from_euler("x", degrees, degrees=True).as_matrix()
+            r[:, 0] = tip @ r[:, 0]
+            return r, (p-hips) @ tip.T+hips
+        said = lambda what: [row for row in found(what) if row["kind"] == "off_balance"]      # noqa: E731
+        r, p = leaning(-10)
+        row = self.told(stage(r, p, obstacles=box), "off_balance", soles)
+        self.assertEqual(row["severity"], "warning")
+        self.assertIn("towards +Z", row["fix"])
+        self.assertEqual((row["expected"], row["unit"]), ([0, .04], "m"))
+        # The old score compares old and new takes, so it knows nothing of this.
+        new = judge.report(stage(r, p, obstacles=box))
+        with motion_rules.by(63):
+            self.assertEqual(said(stage(r, p, obstacles=box)), [])
+            old = judge.report(stage(r, p, obstacles=box))
+        self.assertEqual((new["score"], new["scores"]), (old["score"], old["scores"]))
+        self.assertLess(new["scoreV2"], old["scoreV2"])
+        # Who has the weight over the feet, goes on or holds on to something that stands there, hears nothing.
+        self.assertEqual(said(stage(*leaning(0), obstacles=box)), [])
+        self.assertEqual(said(stage(r, p+np.arange(len(p))[:, None]*[0., 0., .012], obstacles=box)), [])
+
     def test_balance_severity_uses_the_full_run(self):
         r, p = standing()
         tip = Rotation.from_euler("x", 32, degrees=True).as_matrix()
