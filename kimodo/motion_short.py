@@ -20,6 +20,12 @@ EACH = "items", "additionalProperties"         # the contract of every row of a 
 # What the engine takes without a word although it is wrong: signs, units, what a number counts from, which frame still counts. A refusal tells the rest.
 FACTS = {
     "motion_keyframe": dict(
+        versions="2–8 checked takes and sheet. glb adds single files and a set.",
+        blender="Add full.blend and source.fbx for Blender or Godot.",
+        glb="Add skinned motion.glb with props for three.js, Unity or Godot.",
+        continues="Start at a frame of another job.",
+        offsets="Delay 1–4 frames except contacts and hand targets.",
+        base="Edit a clip. Angles final unless added. Omit swivelDegrees to keep turns.",
         chains="Hair and props follow skin and gravity.",
         style="Mix 0–1. Preserve timing and contacts. Recheck clearance.",
         tempo="Use beat or count for frame. See result.keys.accents.",

@@ -405,6 +405,8 @@ def master_receipt(job, status, digest):
         if type(count) is not int or not 1 <= count <= 8:
             raise ValueError("Invalid master count")
         files = [f"jobs/{job.name}/{i:02d}/motion.npz" for i in range(1, count+1)]
+    elif "versions" in manifest:
+        files = [row["path"] for row in status["result"]["takes"] if "path" in row]
     elif manifest["operation"] == "motion_fit":
         files = [row["path"] for row in status["result"]["takes"]]
     elif manifest["operation"] in ("motion_compose", "motion_loop", "motion_keyframe", "motion_perform", "motion_follow", "kimodo_convert", "motion_asset_import"):
@@ -414,7 +416,8 @@ def master_receipt(job, status, digest):
     if [a["path"] for a in items] != files:
         raise ValueError("Missing master")
     for i, a in enumerate(items):
-        if (a["type"] != "motion.clip" or a.get("candidate", i+1) != i+1
+        expected = int(files[i].split("/")[2]) if "versions" in manifest else i+1
+        if (a["type"] != "motion.clip" or a.get("candidate", expected) != expected
                 or fingerprint(job, a["path"]) != dict(bytes=a["bytes"], sha256=a["sha256"])):
             raise ValueError("Master changed")
     checks = [c for c in manifest["checks"] if c["name"] in (
@@ -531,7 +534,12 @@ def sliding(seams):
 
 def outputs(operation, args, result):
     """Publish only declared outputs. No lock files, logs, scratch files or commands."""
-    if operation == "kimodo_generate":
+    if operation == "motion_keyframe" and "versions" in args:
+        for row in result["takes"]:
+            for name in row.get("files", ()):
+                yield f"{row['take']:02d}/{name}"
+        yield from result["files"]
+    elif operation == "kimodo_generate":
         model = result["model"]
         suffix = "g1-csv.csv" if "-G1-" in model else "amass.npz" if "-SMPLX-" in model else "soma-bvh.bvh"
         for index in range(result["samples"]):
@@ -683,7 +691,10 @@ def timeline(result):
         info["requestedRanges"] = requested
     return info
 
-def describe(job, operation, args, result, hashes):
+def describe(job, operation, args, result, hashes, *, folder=None):
+    if operation == "motion_keyframe" and "versions" in args:
+        import motion_versions
+        return motion_versions.describe(job, args, result, hashes)
     if operation == "motion_scene" or operation in ("motion_compose", "motion_loop", "kimodo_review") and staged(args):
         import motion_cast_files as scenes
         return (scenes.describe_review if operation == "kimodo_review" else scenes.describe)(job, operation, args, result, hashes)
@@ -692,7 +703,9 @@ def describe(job, operation, args, result, hashes):
     if operation == "kimodo_generate" and "promptBatch" in args:
         from motion_prompt_batch import check_candidate, checked_summary
         prompt_batch = checked_summary(args, result)
-    paths = [job / rel for rel in outputs(operation, args, result)]
+    paths = [(folder or job) / rel for rel in outputs(operation, args, result)]
+    if folder:
+        paths.append(folder/"request.json")
     # The viewer file is a service next to a master. A job is complete without it.
     paths += [view for path in paths if path.name == "motion.npz" and (view := path.with_name("view.json")).is_file()]
     review = result.get("review") if operation != "kimodo_review" else None if result.get("viewOnly") else result
@@ -723,7 +736,7 @@ def describe(job, operation, args, result, hashes):
             expected = proof["masterSha256"] if path.name == "motion.npz" else proof["files"][path.name]["sha256"]
             if item["sha256"] != expected:
                 raise ValueError(f"{path.name} changed after Blender readback")
-        if operation in ("kimodo_generate", "motion_fit") and path.parent.parent == job:
+        if (folder or operation in ("kimodo_generate", "motion_fit")) and path.parent.parent == job:
             item["candidate"] = int(path.parent.name)
         if operation == "motion_analyze":
             item.update(sourceSha256=hashes[args["source"]], metrics=result["metrics"])

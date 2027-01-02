@@ -467,7 +467,8 @@ if rlink.ASSETS:
 if "motion_keyframe" in rlink.SUBMIT:
     import motion_continue
     import motion_keys
-    tool("motion_keyframe", motion_keys.DESCRIPTION+" "+motion_contracts.PLAN_FIRST, dict(motion_keys.PROPERTIES), ["poses"])
+    import motion_versions
+    tool("motion_keyframe", motion_keys.DESCRIPTION+" "+motion_contracts.PLAN_FIRST, dict(motion_keys.PROPERTIES, versions=motion_versions.SCHEMA), ["poses"])
 if "motion_scene" in rlink.SUBMIT:
     import motion_cast
     tool("motion_scene", motion_cast.DESCRIPTION, dict(motion_cast.PROPERTIES), ["performers"])
@@ -764,6 +765,8 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
             faults.append(str(exc))
     if name == "motion_keyframe" and "motion_plan" in TOOLS and isinstance(args, dict):
         # motion_plan takes the same request. What only it reads is no mistake here.
+        if "versions" in args:
+            args = motion_versions.keep_side(args)
         args = {k: v for k, v in args.items() if k in schema["properties"] or k not in motion_plan.SCHEMA}
     if name == "motion_plan" and isinstance(args, dict) and "wait" in args:
         # A copied keyframe request may include a wait. Validate it, but never advertise waiting on a read-only plan.
@@ -791,6 +794,8 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
         # The planner reads only complete flights. Unfinished windows still belong to keyframe validation.
         checked = dict(checked, ballistic=motion_plan._flights(checked))
     errors = [e for e in Draft202012Validator(schema).iter_errors(checked) if not (craft_error and "craft" in e.path)]
+    if name == "motion_keyframe" and any(e.path and e.path[0] == "versions" for e in errors):
+        raise ValueError(motion_versions.HELP)
     if name == "motion_scene" and isinstance(args, dict):
         schema = motion_cast.FULL
         errors.extend(Draft202012Validator(schema).iter_errors({k: v for k, v in args.items() if k in schema["properties"]}))
@@ -1259,6 +1264,8 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
         motion_listen.validate(args)
         source(args["source"], {".wav"}, 256)
     elif name == "motion_fit":
+        if "versions" in args.get("request", {}):
+            raise ValueError("Use versions directly in motion_keyframe, outside motion_fit.")
         motion_fit.validate(args, BASE_TOOLS["motion_keyframe"]["inputSchema"], motion_keys.validate)
         if "source" in args:
             source(args["source"], {".npz"})
@@ -1462,11 +1469,11 @@ def client_tools(client, full=False):
 
 
 def image_blocks(payload):
-    """Only completed quick-review sheets, at fixed paths and with matching measured digests."""
+    """Only completed review and version sheets, at fixed paths and with matching measured digests."""
     if not isinstance(payload, dict) or payload.get("state") != "done":
         return []
     result, ident = payload.get("result"), payload.get("id")
-    if not isinstance(result, dict) or "quick" not in result or not isinstance(ident, str) or not re.fullmatch("[0-9a-f]{32}", ident):
+    if not isinstance(result, dict) or not ("quick" in result or "versions" in result) or not isinstance(ident, str) or not re.fullmatch("[0-9a-f]{32}", ident):
         return []
     import base64
     blocks, left = [], 4*1024*1024
@@ -1476,11 +1483,12 @@ def image_blocks(payload):
         if request.resolve() != request:
             return []
         source = read(request)
-        if source.get("name") != "kimodo_review" or source.get("args", {}).get("quick") is not True:
+        versions = source.get("name") == "motion_keyframe" and "versions" in source.get("args", {})
+        if not versions and (source.get("name") != "kimodo_review" or source.get("args", {}).get("quick") is not True):
             return []
         artifacts = payload.get("rlink", {}).get("artifacts", ())
         for file in ("views.png", "problems.png", "sheet.png"):
-            rel = f"motions/{ident}/{file}"
+            rel = f"jobs/{ident}/{file}" if versions else f"motions/{ident}/{file}"
             entry = next((a for a in artifacts if a.get("type") == "image" and a.get("path") == rel), None)
             if not entry or file not in result["files"]:
                 continue
@@ -1545,7 +1553,7 @@ def _serve(full, closed):
             if motion_findings.asked(params.get("_meta")):
                 payload = motion_findings.beside(payload)
             result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
-            if name in ("kimodo_review", "kimodo_status"):
+            if name in ("kimodo_review", "kimodo_status", "motion_keyframe"):
                 result["content"].extend(image_blocks(payload))
             if structured:
                 result["structuredContent"] = payload

@@ -796,7 +796,7 @@ def _score(args, device, progress):
 
 def execute(job, operation, args, progress):
     """Run one operation, then write what goes with its motion: the GLB if asked for, and the file for the player."""
-    if operation == "motion_scene" or rlink.staged(args):
+    if operation == "motion_scene" or rlink.staged(args) or operation == "motion_keyframe" and "versions" in args:
         return operate(job, operation, args, progress)      # A scene writes these files once for all of its performers.
     result = operate(job, operation, args, progress)
     if args.get("glb"):

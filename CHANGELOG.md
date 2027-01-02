@@ -1,5 +1,6 @@
 # 如意动作引擎 2.5.0 预览 1
 
+- `motion_keyframe.versions` 一次做 2 到 8 版，分别求解、检查，按需循环，合看一张图，另可导出多片段 GLB。
 - 循环先报首尾差和脚的横漂，成片提醒软物下陷和空手抬肘。场景一并列出问题，能确定的输入修正和看片选帧都会说明。
 - 这是预览版，版本号 `2.5.0-preview.1`，规则 64。已保存的动作仍按做它时的规则核对。用旧请求重做，结果可能和 2.4.0 不同。
 - 在姿势里写 `"way":"auto"`，只给手的位置或看哪里，骨盆、躯干和脚由引擎补上，需要时会踮脚、弯腰、蹲下、单膝跪、迈步或转脚。也可以写 `stand`、`tiptoe`、`bend`、`squat`、`kneel` 指定做法。做了什么、没做成的原因在 `result.keys.ways`。
@@ -35,6 +36,7 @@
 
 # Ruyi Motion Engine 2.5.0 Preview 1
 
+- `motion_keyframe.versions` makes 2–8 individually solved and checked takes with optional loops, one comparison sheet and optional multi-clip GLB export.
 - Loop verdicts report end gaps and sideways foot drift. Finished takes flag sinking into soft objects and raised idle elbows. Scene faults appear together, and tools explain input and review frame adjustments.
 - This is a preview, version `2.5.0-preview.1`, rules 64. Saved motions are still checked by the rules they were made with. Making an old request again may give a different result than 2.4.0.
 - Write `"way":"auto"` in a pose and give only where a hand goes or where to look. The engine adds pelvis, trunk and feet, and goes on tiptoe, bends, squats, kneels, steps or turns the feet where people would. `stand`, `tiptoe`, `bend`, `squat` and `kneel` ask for one way. `result.keys.ways` says what was done, and why something was not.

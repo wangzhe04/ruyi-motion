@@ -159,6 +159,8 @@ def answer(status, full=None):
     if status.get("state") != "done":
         return status
     intro = {}
+    if "versions" in result and "verdict" in result:
+        intro.update(verdict=result["verdict"], versions=result["versions"])
     loop = result.get("loop")
     if not isinstance(loop, dict):
         loop = {}

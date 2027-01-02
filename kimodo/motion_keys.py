@@ -582,6 +582,9 @@ def limb_controls(poses, _require):
 
 def validate(args, frames=None):
     """Refuse contradictions before a job exists. Reach problems are measured and reported later."""
+    if "versions" in args:
+        import motion_versions
+        motion_versions.validate(args)
     args = motion_kit.expand(motion_sequence.expand(args))
     frames = length(args) if frames is None else frames
     faults = []
@@ -953,8 +956,11 @@ def surface_advice(original, keys):
         keys["surfaceFit"] = motion_surface_fit.propose(original, rounds=rounds, insert=original["surfaceFit"] == "insert")
 
 
-def keyframe(job, args, progress):
+def keyframe(job, args, progress, *, close=None):
     """Solve, measure the saved channels, then publish the same layout as motion_compose."""
+    if "versions" in args:
+        import motion_versions
+        return motion_versions.make(job, args, progress)
     import numpy as np
     import torch
     from compose import FPS, ROOT_DROPPED, derive, export, skeleton
@@ -992,6 +998,8 @@ def keyframe(job, args, progress):
     r = motion_face.calm(r, args) if beside and args.get("face") else r
     r, face = motion_face.act(r, p, args, sk, seen(args, r, p, sk))
     face = motion_face.over(old, face, args)
+    if close:
+        r, p, face = close(r, p, face)
     progress("rebuilding joint and contact tracks")
     motion = derive(r, p, sk, ground, torch.float32)
     labels = solver.contact_labels(stepped, {k: v.numpy() for k, v in motion.items()}, sk, contacts)
@@ -2120,6 +2128,9 @@ def _verified(data, args, result):
     if drawn is None and (seat_fit or "along" in stated or offsets or phrase or braced or panel or passage or protect or palm):
         import numpy as np
         rebuilt, stepped, found = solved(args, stepped, base, frames, sourced, sk, lambda stage: None)
+        if "loop" in result:
+            import motion_versions
+            found = motion_versions.close(found[0], found[1], None)
         if seat_fit:
             args = rebuilt
             _require(("eased" in stepped) == ("eased" in stated) and stepped.get("eased") == stated.get("eased"),
