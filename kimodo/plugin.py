@@ -737,6 +737,7 @@ def require_tool(name):
 def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     """meta is what came with the call beside its arguments. Only an approval in it counts, and only for a submission."""
     from jsonschema import Draft202012Validator, ValidationError, validate
+    import motion_fields
     require_tool(name)
     schema = TOOLS[name]["inputSchema"]
     fields, faults = [], []
@@ -760,7 +761,6 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     json.dumps(args, allow_nan=False)
     notes, original, changed = [], None, False
     if isinstance(args, dict):
-        import motion_fields
         original = jobs.expand(args, []) if name in rlink.SUBMIT else None
         if name == "motion_keyframe" and "motion_plan" in TOOLS:
             shapes = {**motion_plan.SCHEMA, **shapes}
