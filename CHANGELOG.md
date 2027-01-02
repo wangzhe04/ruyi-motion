@@ -29,7 +29,7 @@
 - 规则 64：`held` 的东西有形状，拿着时却离手掌和手指都超过 5 厘米，判不合格。以前悬在手下面 10 厘米也通过，只有一句提醒。双人场景里两个人合拿的东西，两只手都要碰到它。
 - 规则 64：站着的人膝盖几乎伸直，弯约 9 度，以前最少 17 度。骨盆写成 0.985 到 1.0075 的当作站直，按 1.008 来，预设站姿也一样。回执的 `keys.upright` 说明改了哪几个姿势，写 `layers.upright: false` 就保留原来的高度。
 - 规则 64：手只差一点没到时，引擎自己把躯干多转几度，最多 25 度，胯和脚的位置照写的来。只改本来不合格、改完错误变少的动作。回执的 `keys.reachLean` 列出改成的度数，可以直接抄进请求。`layers.reachLean: false` 保留原来的躯干。手有接触窗口或 `support` 时，提示也会先说躯干该写几度。
-- 规则 64：低头看东西时，眼睛和胸口会分担，不再只折脖子。看地上时头比胸低 35 度左右，以前到 55 度。写了 `spine.leanDegrees` 的姿势，躯干照写的来。
+- 规则 64：低头看东西时，眼睛和胸口会分担，不再只折脖子。看地上时头比胸低 35 度左右，以前到 55 度。请求里写了 `spine.leanDegrees`，躯干就照写的来。看地上的东西时按名字看也和按坐标看一样低，以前高 15 度。
 - 规则 64：首尾写成同一个姿势时，身子会回到开头的位置。以前引擎加的重心偏移留在结尾，会差 2 厘米多。
 - 规则 64：人差不多站着不动，重心却在脚底外面 4 厘米以上时，就会提醒，并写明骨盆往哪边挪多少。以前差 10 厘米才说，还给脚多算了 5 厘米。
 - 规则 64：引擎补的深蹲照真人来，膝盖弯得深，躯干前倾 40 度左右，以前到 70 度。`way` 写 `squat` 时，`pelvis.pitchDegrees` 和 `spine.leanDegrees` 可以照自己的意思写，其余由引擎配合；这样够不到时，会说该写几度。
@@ -75,7 +75,7 @@
 - Rules 64: a thing with a shape that is more than 5 cm from palm and fingers while it is `held` fails the take. It used to pass 10 cm under the hand, with only a note. What two people of a scene carry together has to be touched by both hands.
 - Rules 64: people who stand have nearly straight knees, bent by about 9 degrees and no longer by 17 or more. A pelvis written 0.985 to 1.0075 high counts as standing upright and becomes 1.008, and so do the preset stands. `keys.upright` in the receipt names the poses, and `layers.upright: false` keeps the written height.
 - Rules 64: where a hand falls only a little short, the engine turns the trunk on by some degrees, 25 at most. The written places of hips and feet stay. Only a take that fails without it is changed, and only if it has fewer errors afterwards. `keys.reachLean` in the receipt lists the degrees, ready to be written into the request, and `layers.reachLean: false` keeps your own trunk. Hints now also say how far to lean where a contact window or `support` holds the hand.
-- Rules 64: for a look at something low, the eyes and the chest help, so the neck no longer folds alone. Looking at the floor, the head is about 35 degrees below the chest, before up to 55. In a pose with `spine.leanDegrees` the trunk stays as written.
+- Rules 64: for a look at something low, the eyes and the chest help, so the neck no longer folds alone. Looking at the floor, the head is about 35 degrees below the chest, before up to 55. Where a request writes `spine.leanDegrees` the trunk stays as written. A thing on the floor that is looked at by its name is looked at as far down as its place, before 15 degrees too high.
 - Rules 64: a clip whose first and last pose are written the same brings the body back to where it began. Before, the weight shift added by the engine was still there at the end, more than 2 cm off.
 - Rules 64: somebody who stands nearly still with the weight 4 cm or more beside the soles gets a warning that says where to shift the pelvis, and by how much. Before, it took 10 cm, plus 5 for the size of a foot.
 - Rules 64: a squat that the engine fills in is the one of recorded people, with deeper knees and a back that leans by about 40 degrees instead of up to 70. Under `way` `squat` you may write `pelvis.pitchDegrees` and `spine.leanDegrees`, and the engine fits the rest to them. Where that does not reach, the answer says which degrees do.
