@@ -17,6 +17,7 @@ LAST_ROLL = 46.                               # a shorter push off when bringing
 SWAY, TRANSFER = .032, .042                  # metres to the loaded side, and before the first step
 PULSE = .12                                  # share of forward speed gained and lost between landings
 BUILD, BRAKE, SETTLE = 51, 78, 14            # whole ramps, including the slow ends, and rest after the closing step
+BEND = 30.                                   # degrees of travel heading between successive heel strikes
 # Degrees: toes up at the heel strike, heel up when the toes leave, and the same two for a step backwards.
 STRIKE, ROLL, BACK_STRIKE, BACK_ROLL = 18., 54., 26., 16.
 LEG, MAX_ROLL = .994, 68.                     # share of the leg a step may use, before the solver starts to bend it
@@ -263,7 +264,7 @@ class _Path:
                                   + (change-before)*(1-_smooth((1-q)/share(after)*fit)))
         return lambda q: first+change*q
 
-    def _clock(self, spans, shares, ramps=None):
+    def _clock(self, spans, shares, ramps=None, *, steady=False):
         """Progress per frame. Every stretch speeds up, keeps its pace and slows down again."""
         import numpy as np
         spans[0] -= self.wait
@@ -278,6 +279,8 @@ class _Path:
         q, done = [np.zeros(self.wait+1)], 0.
 
         def grown(x, width):
+            if steady:
+                return width*x*x/2
             return width*(x**3-x**4/2)
         for k, (h, share) in enumerate(zip(spans, shares)):
             up, down, a, b = ends[k][0] or min(10., .3*h), ends[k][1] or min(10., .3*h), speed[k], speed[k+1]
@@ -456,7 +459,7 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
     # Keep written footprints and counts. A check may limit a particular
     # landing without ruling out the rhythm of the rest of the walk.
     if (rules.rule() >= 64 and path.forward and not (free or last or hurry)
-            and path.distance > SINGLE and path.turned.sum() <= 115
+            and path.distance > SINGLE
             and not (len(path.frames) == 2 and path.turned.sum() >= SWIVEL and tracks["skin"] < PASSED)
             and len(swings) >= 3):
         options = [] if unmet else [best[2]]
@@ -468,15 +471,23 @@ def _gait(scene, path, feet, final, free, last, ground, wishes=(), count=None):
             revised, steps, rushed = _plan(scene, path, feet, final, free, last, ground, *order, walking=True)
             if rushed or any(step["land"]["land"]-step["leave"]["lift"] < 6 for step in steps):
                 continue
+            # Measure the bend at each weight transfer, without the alternating
+            # hip twist. The same clock drives the whole stretch between rests.
+            headings = [path.yaw[0], *(path.faces(path.q[s["land"]["land"]]) for s in steps), path.yaw[-1]]
+            if np.abs(np.diff(headings)).max() > BEND+1e-6:
+                continue
             if check_holds and any(_held(scene.args, revised, s, path.frames[0], path.frames[-1]) for s in SIDES):
                 continue
             if any(any(row["side"] == side and row["leave"]["lift"] < frame < row["land"]["land"]
                        for row in steps) for frame, side in wishes):
                 continue
             whip, gap, revised["skin"] = _legs(scene, path, revised)
+            # A planted foot fixes the bend plane more tightly than the
+            # leg estimate above. Leave room for the final knee extension.
+            clearance = 0. if path.placed else PASSED
             if (whip <= WHIP and gap >= min(room, APART)-1e-6
                     and np.abs(np.diff(revised["pelvis"][:, 1], 2)).max() < .012
-                    and revised["skin"] >= min(tracks["skin"], PASSED) and revised["deepest"] <= max(EASY, tracks["deepest"])):
+                    and revised["skin"] >= clearance and revised["deepest"] <= max(EASY, tracks["deepest"])):
                 revised["walking"] = True
                 return revised, steps, None, [], gap
     return tracks, swings, hurry, unmet, room
@@ -583,7 +594,11 @@ def _plan(scene, path, feet, final, free, last, ground, n, falls, *, walking=Fal
     def target(side, q, before):
         (x, _, z), facing = path.where(q), path.faces(q)
         wide = SIDES[side]*(WIDTH-(WIDTH-TRACK)*min(1., abs(towards(path.when(q), facing))))
-        if walking and not path.placed and path.turned.sum() > 15:
+        if walking and path.placed and path.along < .98:
+            # Coming out of a planted stance at an angle, the swinging
+            # thigh cuts inside the stance knee. Open the free landings.
+            wide += SIDES[side]*.045
+        elif walking and not path.placed and path.turned.sum() > 15:
             # Give the inside knee room as the other thigh crosses the bend.
             wide += SIDES[side]*.06*min(1., path.turned.sum()/90.)
         # In a turn the inner foot opens further and the outer one does not come all the way round, or their toes meet.
@@ -594,6 +609,7 @@ def _plan(scene, path, feet, final, free, last, ground, n, falls, *, walking=Fal
     # The distance and number of strides are fixed. Lengthening the ramps
     # unconditionally would squeeze all the middle swings into too few frames.
     clock = path.q
+    short = walking and len(path.frames) == 2 and n == 2 and end <= 60
     if walking and len(path.frames) > 2 and not path.changing and not path.checked:
         # A waypoint fixes the time on each side of it. Spend only the
         # spare time of the first and last stretches on starting and stopping.
@@ -603,19 +619,28 @@ def _plan(scene, path, feet, final, free, last, ground, n, falls, *, walking=Fal
         ramps = tuple(min(spans[i]*.6, target, max(8., spare[i])) for i, target in ((0, BUILD), (-1, BRAKE)))
         clock = path._clock(spans, shares, ramps)
     elif walking and len(path.frames) == 2:
-        # A ramp uses half its frames at cruising speed. Reserve a stride
-        # of at least 31 frames and room for the fastest part of the step.
-        cruise = max(15.5*n, 30*path.distance*(1+PULSE)/1.59)
+        # A ramp uses half its frames at cruising speed. Reserve room for
+        # the fastest part of the step, including the pulse over the support.
+        # A two-step crossing pulses only between the two advancing heels.
+        pulse = PULSE/2 if short else PULSE
+        cruise = 30*path.distance*(1+pulse)/1.59
+        if not short:
+            cruise = max(15.5*n, cruise)
         spare = min(end, max(2*min(8., path.up), 2*(end-cruise)))
-        share = min(1., spare/(BUILD+BRAKE))
-        ramps = BUILD*share, BRAKE*share
-        clock = path._clock(np.array([end], float), [1.], ramps)
+        if short:
+            # There is no full stride at cruising speed between these two steps.
+            # Give equal time to accelerating and braking.
+            ramps = (spare/2, spare/2)
+        else:
+            share = min(1., spare/(BUILD+BRAKE))
+            ramps = BUILD*share, BRAKE*share
+        clock = path._clock(np.array([end], float), [1.], ramps, steady=short)
     lands, marks = [], []
     for k, (_, place, q) in enumerate(falls):
         if walking and len(path.frames) == 2 and q < .999:
             # The heel meets the floor about 30 cm ahead of the body.
             step = (place-q)*2
-            lead = min(.62*step, max(.48*step, .31/path.distance))
+            lead = .5*step if short else min(.62*step, max(.48*step, .31/path.distance))
             marks.append(place-lead)
             q = max(0., place-lead-.025*step)
         land = int(np.searchsorted(clock, q-1e-9)) if walking else path.when(q)
@@ -1662,4 +1687,18 @@ def expand(args, scene=None, gestures=()):
             merged[frame] = dict(fields, frame=frame, auto=True)
             merged[frame].setdefault("support", list(BOTH))
     result = dict(args, poses=[{k: v for k, v in merged[f].items() if k not in ("move", "steps")} for f in sorted(merged)], leaps=leaps(args))
+    if gaits and rules.rule() >= 64:
+        # Pasted steps lack the reach intervals of an automatic approach.
+        # The other arm swinging on the walk must not turn a written hold
+        # on either side of it into an idle hand.
+        holds = []
+        for a, b in zip(args["poses"], args["poses"][1:]):
+            for side, other in OTHER.items():
+                key, free = side+"Hand", other+"Hand"
+                hand = a.get(key, {})
+                if ("position" in hand and hand.get("space", "world") == "world"
+                        and b.get(key) == hand and a.get(free, {}).get("relax") and b.get(free, {}).get("relax")):
+                    holds.append((side+"-hand", a["frame"], b["frame"]+1))
+        if holds:
+            result["_planned"] = [*args.get("_planned", ()), *holds]
     return (dict(result, gait=gaits) if gaits else result), notes
