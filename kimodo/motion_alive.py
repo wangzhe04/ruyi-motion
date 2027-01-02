@@ -319,6 +319,7 @@ class Life:
         original = dict(args, poses=args["_idlePoses"]) if "_idlePoses" in args else args
         self.reaches = reaches(original) if self.on else []
         self.p = np.zeros((n, 3))
+        self.clocks = {}                      # the frames in which each hand sets out or arrives, told by the solver
         self.moved = {}                       # how far a hand of the body is from its written place, metres of the scene
         # Outside of flights, and also outside of planned steps, whose pelvis and feet are made for each other.
         self.ground, self.seat = (np.min([np.ones(n), *(ease((np.maximum(a-self.t, self.t-b)+1.)/8.) for a, b in flights)], axis=0)), np.zeros(n)

@@ -41,6 +41,9 @@ def planned(args):
     return {p["frame"]: p for p in filled["poses"]}, rows, feedback
 
 
+DOWN = 45                     # degrees that pelvis and back are bent together for somebody who is down. A squat since rules 64 has 50 to 60, a bend more.
+
+
 def bent(pose):
     return pose.get("pelvis", {}).get("pitchDegrees", 0.)+pose.get("spine", {}).get("leanDegrees", 0.)
 
@@ -50,7 +53,7 @@ class OneBody(unittest.TestCase):
         poses, rows, feedback = planned(crate())
         self.assertEqual([row["part"] for row in rows], ["both-hands"])
         self.assertTrue(rows[0]["done"] and feedback[0]["done"] and "partial" not in feedback[0])
-        self.assertGreater(bent(poses[45]), 60)
+        self.assertGreater(bent(poses[45]), DOWN)
         self.assertLess(bent(poses[80]), 30)
         self.assertEqual(bent(poses[125]), 0)
 
@@ -63,7 +66,7 @@ class OneBody(unittest.TestCase):
                     frames=130, objects=[dict(name="box", origin=[0, .16, .62], keys=keys)], obstacles=[dict(name="crate", object="box", boxMin=[-.2, 0, .48], boxMax=[.2, .32, .76])],
                     poses=[dict(frame=0, way="auto"), dict(frame=34, **palms(half, 0)), dict(frame=50, **palms(half, 0)), dict(frame=100, pelvis=dict(position=[0, .99, -.02]), **palms(half, 0))]))
                 self.assertTrue(rows[0]["done"], rows[0])
-                self.assertGreater(bent(poses[50]), 60)
+                self.assertGreater(bent(poses[50]), DOWN)
                 # The reason is the way back, not that nothing else gets there.
                 if half > .23:
                     self.assertIn("Bending down with a step came first, but from there the feet cannot get back to the pelvis that is written at frame 100. Write the steps back too, "
@@ -90,7 +93,7 @@ class OneBody(unittest.TestCase):
         args["poses"][4]["pelvis"] = dict(position=[0, .99, 0])
         poses, rows, _ = planned(args)
         self.assertTrue(rows[0]["done"], rows[0])
-        self.assertGreater(bent(poses[45]), 60)
+        self.assertGreater(bent(poses[45]), DOWN)
         self.assertEqual(poses[18]["pelvis"]["position"], [0, .99, .2])
         # Short legs of a walk go on and do not come back. The body is on its way there, and nothing is written into it.
         legs = crate()
@@ -113,7 +116,7 @@ class OneBody(unittest.TestCase):
         for row in args["poses"][2:5]:
             del row["leftHand"], row["rightHand"]
         poses, rows, _ = planned(args)
-        self.assertGreater(bent(poses[38]), 60)
+        self.assertGreater(bent(poses[38]), DOWN)
         self.assertEqual([row["frame"] for row in rows], [38])
         self.assertEqual(bent(poses[45]), 0)                  # Nobody stays down with empty hands.
 
@@ -129,8 +132,8 @@ class OneBody(unittest.TestCase):
                                        dict(frame=60, rightHand=dict(position=[-.18, .1, .36])), dict(frame=95, leftHand=dict(relax=True), rightHand=dict(relax=True))])
         poses, rows, _ = planned(args)
         self.assertEqual([(row["part"], row["done"]) for row in rows], [("right-hand", True)]*len(rows))
-        self.assertGreater(bent(poses[45]), 60)
-        self.assertGreater(bent(poses[60]), 60)              # The other hand is on its way to its rest and no reason to give up.
+        self.assertGreater(bent(poses[45]), DOWN)
+        self.assertGreater(bent(poses[60]), DOWN)              # The other hand is on its way to its rest and no reason to give up.
 
     def test_where_the_feet_are_written_only_the_trunk_helps(self):
         poses, rows, _ = planned(EXAMPLE)
@@ -188,14 +191,14 @@ class OneBody(unittest.TestCase):
         poses, rows, _ = planned(self.still(dict(frame=25, rightHand=both["rightHand"]), dict(frame=40, leftHand=both["leftHand"]), dict(frame=55, **both), dict(frame=90, **relax)))
         self.assertEqual([(row["part"], row["done"]) for row in rows], [("right-hand", True), ("both-hands", True)])
         for frame in (25, 40, 55):
-            self.assertGreater(bent(poses[frame]), 60)
+            self.assertGreater(bent(poses[frame]), DOWN)
         self.assertEqual(bent(poses[90]), 0)
 
     def test_one_hand_that_lets_go_does_not_pull_the_other_one_up(self):
         poses, rows, _ = planned(self.still(dict(frame=30, **palms()), dict(frame=60, leftHand=dict(relax=True)), dict(frame=100, head=dict(lookAt=[0, .2, .5]))))
         self.assertEqual([(row["part"], row["done"]) for row in rows], [("both-hands", True), ("right-hand", True)])
         for frame in (30, 60, 100):
-            self.assertGreater(bent(poses[frame]), 60)
+            self.assertGreater(bent(poses[frame]), DOWN)
 
     def test_hips_that_turned_for_a_reach_turn_back(self):
         there = dict(leftHand=dict(position=[.65, .9, .2]), rightHand=dict(position=[.45, .9, .4]))

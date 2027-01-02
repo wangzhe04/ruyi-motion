@@ -3624,6 +3624,7 @@ class Solver:
             swivel, wrist = swivels[i, at]+turned[:, 0], wrists[i, at]+going(lambda k, t: wrists[k+1, t]-wrists[k, t])
             palm = self.lingering(np.where((la > 1e-6) & (lb > 1e-6), facing, a+(b-a)*w[:, None]))
         if self.life.on and lives:
+            self.life.clocks[side] = frames
             point, trail = self.life.hand(side, point, self.chest, *self.body_hand(side, frames, states, i, w), palm)
             wrist = wrist+trail[:, None]*[1., 0.]
         if side in self.args.get("_panelReach", {}) and motion_rules.rule() >= 24:
@@ -4674,7 +4675,7 @@ GLANCE = 25.                                   # degrees that the eyes add to a 
 
 
 def under_way(args, contacts, joint, a, b):
-    """Whether these frames belong to a hand that holds nothing and comes from hanging to a place, or goes back. The points between are of the engine, nobody asked for them.
+    """Whether these frames belong to a hand that holds nothing and is on its way to a place, or back. The points between are of the engine, nobody asked for them.
 
     Who walks up to something reaches out before the body has arrived. The place itself is measured on its own."""
     if motion_rules.rule() < 64 or not joint.endswith("-hand"):
@@ -4683,11 +4684,13 @@ def under_way(args, contacts, joint, a, b):
     if any(row["joint"] == joint and row["startFrame"] < b and a < row["endFrame"] for row in holds):
         return False
     key = joint.split("-")[0]+"Hand"
-    rows = [(row["frame"], "position" in row[key] and not row[key].get("swings")) for row in args["poses"] if key in row]
-    if any(placed and a <= frame < b for frame, placed in rows):
+    rows = [(row["frame"], (row[key].get("space", "world"), row[key]["position"]) if "position" in row[key] and not row[key].get("swings") else None) for row in args["poses"] if key in row]
+    if any(place and a <= frame < b for frame, place in rows):
         return False
-    before, after = [placed for frame, placed in rows if frame < a][-1:], [placed for frame, placed in rows if frame >= b][:1]
-    return (before or [False]) != (after or [False])
+    before, after = next((place for frame, place in reversed(rows) if frame < a), None), next((place for frame, place in rows if frame >= b), None)
+    if before and after:
+        return before[0] != after[0] or math.dist(before[1], after[1]) > .05          # Or it is to stay there, and has to.
+    return bool(before or after)
 
 
 def report(args, values, sk, trace):

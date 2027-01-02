@@ -1170,6 +1170,16 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
             row.update(needsSeconds=round(place["need"]/FPS, 2), why=row["why"]+" "+run["fix"])
             if missing <= max(15, place["need"]*.2):
                 row["delayFrames"] = missing
+            elif not rooted and len(place["route"].path) == 2:
+                # Far too late for a step. Who gets there from where the feet are, by kneeling or bending far, does that.
+                again = {k: v for k, v in run.items() if k not in ("walk", "late", "fix")}
+                other = reach_of(args, stands, again, last, size, left, wish, reserve, rooted=True)
+                if other[2] is not None:
+                    if "why" in other[0]:
+                        other[0]["why"] = other[0]["why"].replace(ALONE, "")+f" A step nearer would take until frame {frames[0]+missing}."
+                    run.clear()
+                    run.update(again)
+                    return other
             return row, [], None, stand, None
     write, up, after, ends = written(args, run, found["path"], bodies, places, stand, size, left, since, boxes)
     after = dict(stand, **after)

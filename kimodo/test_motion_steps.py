@@ -456,6 +456,10 @@ class Arrivals(KeyTests):
         self.assertFalse(solver.under_way(dict(poses=poses), hold, "right-hand", 66, 78))
         self.assertTrue(solver.under_way(dict(poses=poses), [], "right-hand", 66, 78))
         self.assertFalse(solver.under_way(dict(poses=poses), [], "right-hand", 66, 81))
+        # Between two places it is on its way, too. Where it is to stay it has to.
+        there = [dict(frame=60, **at), dict(frame=100, rightHand=dict(position=[-.2, 1.3, 2.3]))]
+        self.assertTrue(solver.under_way(dict(poses=there), [], "right-hand", 70, 80))
+        self.assertFalse(solver.under_way(dict(poses=[there[0], dict(there[0], frame=100)]), [], "right-hand", 70, 80))
         with rules.by(63):
             self.assertFalse(solver.under_way(dict(poses=poses), [], "right-hand", 66, 78))
 

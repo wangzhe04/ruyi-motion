@@ -336,6 +336,18 @@ class IdleTests(test_motion_keys.KeyTests):
         bend = np.degrees(np.arccos(np.clip((one*two).sum(1), -1, 1)))
         self.assertLess(np.abs(np.diff(bend))[17:30].max(), 16.)
 
+    def test_the_hand_that_trails_has_caught_up_when_its_arm_is_free(self):
+        """The arm is down 20 to 30 frames after it let go, however late the next pose is. What was left of the delay then went in one frame, 8 cm or 22 degrees."""
+        for height, ahead in ((.8, .5), (.6, .5), (.3, .45)):
+            hands = {side+"Hand": dict(position=[.15*solver.SIDES[side]["sign"], height, ahead]) for side in ("left", "right")}
+            free = dict(leftHand=dict(relax=True), rightHand=dict(relax=True))
+            args = motion_keys.prepared(dict(poses=[dict(frame=0, way="auto"), dict(frame=60, **hands), dict(frame=90, **hands), dict(frame=150, **free)]))
+            report, _, tracks = self.author(**args)
+            with self.subTest(height=height):
+                self.assertNotIn("pose_jump", [row["kind"] for row in report["keys"]["interaction"]["worst"]])
+                step = np.diff(tracks["posed_joints"][90:140, [solver.SIDES[side]["arm"][3] for side in ("left", "right")]], axis=0)
+                self.assertLess(np.linalg.norm(np.diff(step, axis=0), axis=2).max(), .03)
+
     def test_the_way_behind_the_shoulder_begins_with_the_arm(self):
         """Before a cupboard the idle hand goes behind the shoulder. 41 percent of that way was there at once when the arm set off, 7 to 12 cm in one frame."""
         free = dict(leftHand=dict(relax=True), rightHand=dict(relax=True))

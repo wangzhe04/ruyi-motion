@@ -1578,7 +1578,8 @@ def expand(args, scene=None, gestures=()):
             notes.append(f"{hurry[0]} steps do not fit {between} ({path.distance*args.get('characterScale', 1.):.1f} m, {path.turned.sum():.0f} degrees). "
                          f"Give it about {hurry[1]} frames.")
         level = rules.rule() >= 64 and path.forward and path.turned.sum() < 1. and min(path.written)-ground >= .98-1e-6
-        if (level and not hurry and not last and not _alone(rows[0]) and len(steps) >= 3
+        # The time of an approach was found enough by the one who planned it.
+        if (level and not hurry and not last and not _alone(rows[0]) and len(steps) >= 3 and first not in args.get("_approaches", {})
                 and final_frame-first < 35+max(14.5*(len(steps)-1), 21.2*path.distance)):
             notes.append(f"People usually take {1.15+1.25*path.distance:.1f} seconds to walk from rest to rest {between}.")
         if room < CROSSED:

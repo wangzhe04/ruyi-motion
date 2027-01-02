@@ -225,7 +225,8 @@ class LifeTests(test_motion_keys.KeyTests):
         plain = self.author(**args)[0]["keys"]
         self.assertTrue(plain["passed"], plain["warnings"])
         proud = dict(args, style=dict(proud=1), layers=dict(alive=1, reachLean=False))
-        with patch.object(motion_keys.motion_alive, "relief", lambda rows, n: np.ones(n)):
+        # It is short only on the way there, which is no fault of the take since rules 64. Here it shows that the chest gives way.
+        with patch.object(motion_keys.motion_alive, "relief", lambda rows, n: np.ones(n)), patch("motion_keys_solve.under_way", return_value=False):
             self.assertFalse(self.author(**proud)[0]["keys"]["passed"])
         result, data, _ = self.author(**proud)
         self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])

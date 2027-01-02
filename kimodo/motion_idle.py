@@ -550,6 +550,8 @@ def release(life, side, point):
     for a, b in spans:
         if any(h["startFrame"] < b and h["endFrame"] > a and h["joint"].endswith("-hand") for h in holds):
             continue
+        # The arm is down and free long before a late pose. What is left of the delay then would be gone in one frame.
+        b = min([b, *(int(f) for f in life.clocks.get(side, ()) if f > a)])
         t = np.arange(a, b)
         lag = min(6, (b-a)//3)
         delta = point[np.maximum(t-lag, a)]-point[t]
