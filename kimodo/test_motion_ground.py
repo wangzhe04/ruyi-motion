@@ -26,6 +26,39 @@ def low(tracks, part):
 
 
 class GroundTests(test_motion_keys.KeyTests):
+    def test_sitting_back_over_the_heels(self):
+        def kneel(f, height, z):
+            return dict(frame=f, pelvis=dict(position=[0, height, z]),
+                        leftFoot=dict(position=[.12, 0, -.6], pitchDegrees=72),
+                        rightFoot=dict(position=[-.12, 0, -.6], pitchDegrees=72),
+                        support=["left-knee@ground", "right-knee@ground"])
+
+        for h in (.36, .43):
+            with self.subTest(height=h):
+                poses = [kneel(0, .53, -.08), kneel(32, h, -.515), kneel(115, h, -.515)]
+                result, _, tracks = self.author(poses=poses, layers=dict(alive=.6))
+                if h == .36:
+                    self.assertIn("raised the pelvis", str(result["keys"]["supportNotes"]))
+                turn = test_motion_keys.rotation_steps(tracks["local_rot_mats"])
+                self.assertLess(turn[:, [67, 72]].max(), 12.)
+                for side in ("left", "right"):
+                    _, knee, ankle = test_motion_keys.LEG[side]
+                    xyz = tracks["posed_joints"]
+                    self.assertLess(abs(xyz[:, knee, 0]).max(), .2)
+                    self.assertLess(abs(low(tracks, side+"-leg")[32:]).max(), .01)
+                    self.assertLess(np.ptp(xyz[32:, ankle], axis=0).max(), .005)
+
+    def test_approaching_the_first_knee_contact(self):
+        stand = dict(frame=0, pelvis=dict(position=[0, 1.008, 0]), leftFoot=dict(position=[.11, 0, 0]),
+                     rightFoot=dict(position=[-.11, 0, 0]), support=["left-foot@ground", "right-foot@ground"])
+        down = dict(frame=30, pelvis=dict(position=[0, .53, -.08]), leftFoot=dict(position=[.12, 0, .3]),
+                    rightFoot=dict(position=[-.12, .09, -.5], pitchDegrees=72),
+                    support=["left-foot@ground", "right-knee@ground"])
+        _, _, tracks = self.author(poses=[stand, down], layers=dict(alive=.6))
+        y = tracks["root_positions"][:, 1]
+        self.assertLess(abs(np.diff(y)).max(), .03)
+        self.assertLess(abs(np.diff(y, n=2)).max(), .01)
+
     def test_floor(self):
         args = hold(sit())
         with motion_rules.by(63):
@@ -45,6 +78,29 @@ class GroundTests(test_motion_keys.KeyTests):
         self.assertAlmostEqual(tracks["root_positions"][0, 1], .36, places=4)
         self.assertNotIn("sits on ground", str(result["keys"]["body"]))
         self.assertIn("does not touch", str(result["measured"]))
+
+    def test_crossed_knees_explain_how_to_open_them(self):
+        pose = sit(.12)
+        pose.update(leftFoot=dict(position=[-.12, .05, .32], yawDegrees=-60),
+                    rightFoot=dict(position=[.12, .05, .44], yawDegrees=60),
+                    support=["pelvis@ground", "left-knee@ground"])
+        result, _, _ = self.author(**hold(pose))
+        self.assertRegex(str(result["keys"]["supportNotes"]), r"left knee does not touch.*m above.*leftFoot.swivelDegrees")
+
+    def test_back_of_the_head_has_a_measured_correction(self):
+        import re
+        pose = sit(.08, feet=.42)
+        pose["pelvis"]["pitchDegrees"] = -86
+        pose["head"] = dict(pitchDegrees=8)
+        result, _, tracks = self.author(**hold(pose))
+        notes = result["keys"]["supportNotes"]
+        gap = low(tracks, "head")[0]
+        self.assertGreater(gap, .08)
+        line, = [s for s in notes if "head.pitchDegrees" in s]
+        self.assertIn(f"{gap:.3f} m", line)
+        pose["head"]["pitchDegrees"] = int(re.search(r"head.pitchDegrees (-?\d+)", line)[1])
+        _, _, corrected = self.author(**hold(pose))
+        self.assertLess(abs(low(corrected, "head")[0]), .01)
 
     def test_plane_is_fixed_even_without_support(self):
         for height, passed in ((.14, False), (.155, True)):
@@ -69,6 +125,57 @@ class GroundTests(test_motion_keys.KeyTests):
                 seat_skin = motion_seat_support.patch().points_at(tracks["global_rot_mats"], tracks["posed_joints"])
                 self.assertLess(abs(seat_skin[..., 1].min(axis=1)-.4).max(), .01)
 
+    def test_rising_past_the_edge_does_not_start_by_sinking(self):
+        bench = dict(name="bench", boxMin=[-.5, .25, -.4], boxMax=[.5, .5, 0.])
+        poses = []
+        for f, y, z in ((0, .60, -.01), (24, .60, -.01), (28, .635, .045), (36, .75, .105), (56, .985, .23)):
+            p = sit(y, "bench", .35)
+            p["pelvis"]["position"][2] = z
+            if f > 24:
+                p["support"] = p["support"][1:]
+            poses.append(dict(p, frame=f, leftHand=dict(relax=True), rightHand=dict(relax=True)))
+        _, _, tracks = self.author(poses=poses, obstacles=[bench], layers=dict(alive=0))
+        y = tracks["root_positions"][:, 1]
+        self.assertGreaterEqual(y[24:37].min(), y[24]-.001)
+        self.assertLess(abs(np.diff(y, n=2)).max(), .01)
+
+    def test_sliding_onto_a_narrow_seat(self):
+        seat = dict(name="rail", boxMin=[-.075, .58, -.2], boxMax=[.075, .84, .2])
+        poses = []
+        for f, x in ((0, .4), (12, .32), (18, .17), (24, .06), (28, 0.), (45, 0.)):
+            p = sit(.94, "rail", .25)
+            p["pelvis"]["position"][0] = x
+            if f < 28:
+                p["support"] = []
+            poses.append(dict(p, frame=f, leftHand=dict(relax=True), rightHand=dict(relax=True)))
+        _, _, tracks = self.author(poses=poses, obstacles=[seat], layers=dict(alive=0))
+        y = tracks["root_positions"][:, 1]
+        self.assertGreater(y[28], .97)
+        self.assertLess(abs(np.diff(y)).max(), .025)
+        self.assertLess(abs(np.diff(y, n=2)).max(), .012)
+
+    def test_slow_rise_keeps_the_lift_until_the_hips_clear(self):
+        import motion_ground
+        y = np.linspace(.60, .75, 46)
+        gap = np.full(len(y), np.inf)
+        gap[:3] = y[:3]-.70
+        rows = [dict(frame=0, support=["pelvis@seat"]), dict(frame=6), dict(frame=45)]
+        height = y+motion_ground._seat_lift(rows, "pelvis@seat", gap, 1., y)
+        self.assertGreaterEqual(height.min(), .699)
+        self.assertGreaterEqual(np.diff(height).min(), -.001)
+        self.assertAlmostEqual(height[-1], y[-1])
+
+    def test_a_level_slide_does_not_lift_the_distant_approach(self):
+        import motion_ground
+        y = np.full(70, .60)
+        gap = np.full(len(y), np.inf)
+        gap[40:] = -.08
+        rows = [dict(frame=0), dict(frame=40, support=["pelvis@seat"]), dict(frame=69, support=["pelvis@seat"])]
+        lift = motion_ground._seat_lift(rows, "pelvis@seat", gap, 1., y)
+        self.assertAlmostEqual(lift[:30].max(), 0.)
+        self.assertGreater(lift[40], .078)
+        self.assertLess(abs(np.diff(lift)).max(), .015)
+
     def test_motion_without_a_hand(self):
         obj = dict(name="crate", origin=[1., .6, .5], keys=[dict(frame=0, position=[1., .6, .5]), dict(frame=15, position=[1.05, .6, .5])])
         result, _, _ = self.author(**hold({}, objects=[obj]))
@@ -77,6 +184,33 @@ class GroundTests(test_motion_keys.KeyTests):
         obj["keys"] = [dict(frame=0, degrees=0), dict(frame=15, degrees=30)]
         result, _, _ = self.author(**hold({}, objects=[obj]))
         self.assertIn("nearest hand", str(result["measured"]))
+
+    def test_picking_up_a_book_from_a_low_seat(self):
+        seat = dict(name="stool", kind="seat", boxMin=[-.19, .33, -.18], boxMax=[.19, .38, .18], soft=.02)
+        pose = sit(.495, "stool", .28)
+        pose.update(pelvis=dict(position=[.02, .495, 0], pitchDegrees=5),
+                    spine=dict(leanDegrees=50, sideDegrees=12, twistDegrees=11),
+                    shoulders=dict(left=dict(forwardDegrees=20, raiseDegrees=-8)))
+        book = dict(name="book", origin=[.42, .05, .38],
+                    held=[dict(joint="left-hand", startFrame=16, endFrame=43, hangs=True)])
+        poses = [dict(pose, frame=f, leftHand=dict(position=[.42, y, .38], fingers="grip", palm=[0, -1, 0]))
+                 for f, y in ((0, .16), (16, .06), (30, .19), (44, .24))]
+        _, _, tracks = self.author(poses=poses, obstacles=[seat], objects=[book], layers=dict(alive=0))
+        palm = solver.points(tracks, test_motion_keys.SK, "left-hand")
+        self.assertGreater(tracks["root_positions"][16, 1], .54)
+        self.assertLess(np.linalg.norm(palm[16]-poses[1]["leftHand"]["position"]), .01)
+        _, held = solver.object_tracks([book], len(palm), solver.carried_by(tracks, test_motion_keys.SK))["book"]
+        self.assertLess(np.linalg.norm(palm[16:43]-held[16:43], axis=1).max(), .02)
+
+        # A grip above a thin cover can meet its position tolerance yet miss the solid.
+        cover = dict(name="cover", object="book", boxMin=[.2, 0., .28], boxMax=[.49, .018, .49])
+        book["origin"] = [.48, .052, .4]
+        poses[1]["leftHand"] = dict(position=[.505, .075, .4], fingers="grip", palm=[-1, 0, 0],
+                                    swivelDegrees=20, thumb=[0, 1, 0])
+        result, _, tracks = self.author(poses=poses, obstacles=[seat, cover], objects=[book], layers=dict(alive=0))
+        self.assertLess(result["keys"]["grasp"]["holds"][0]["closestMetres"], .005)
+        palm = solver.points(tracks, test_motion_keys.SK, "left-hand")
+        self.assertLess(np.linalg.norm(palm[16]-poses[1]["leftHand"]["position"]), .02)
 
     def test_hand_stays_down_through_a_sit_and_rise(self):
         pose = sit(.11, feet=.44)
@@ -120,6 +254,27 @@ class GroundTests(test_motion_keys.KeyTests):
         _, _, tracks = self.author(**args)
         skin = motion_skin.all_of("left-hand", tracks["global_rot_mats"], tracks["posed_joints"])
         self.assertGreaterEqual(Solid(edge).distance(skin).min(), 0.)
+
+    def test_free_arm_hangs_beside_an_opening_drawer(self):
+        poses = []
+        for f, height, tilt, lean in ((0, 1., 0, 3), (48, .87, 25, 16), (80, .69, 40, 24),
+                                      (92, .69, 40, 24), (140, .69, 36, 22)):
+            z = {48: .01, 80: .04, 92: .04}.get(f, 0.)
+            poses.append(dict(frame=f, pelvis=dict(position=[-.02, height, z], pitchDegrees=tilt),
+                              spine=dict(leanDegrees=lean), leftFoot=dict(position=[.15, 0, .03]),
+                              rightFoot=dict(position=[-.18, 0, .17]),
+                              leftHand=dict(relax=True) if f < 80 else dict(position=[.24, .61, .26]),
+                              rightHand=dict(position=[-.1, .32, .5], fingers="grip") if f >= 80 else dict(relax=True)))
+        edge = dict(name="panel", boxMin=[-.47, .41, .62], boxMax=[.27, .88, .8])
+        drawer = dict(name="drawer", origin=[0, .3, .66], keys=[dict(frame=92, position=[0, .3, .66]),
+                                                                dict(frame=140, position=[0, .3, .42])])
+        face = dict(name="front", object="drawer", boxMin=[-.43, .19, .645], boxMax=[.23, .41, .67])
+        result, _, tracks = self.author(poses=poses, obstacles=[edge, face], objects=[drawer], layers=dict(alive=.6))
+        xyz = tracks["posed_joints"]
+        arm = xyz[:, 13]-xyz[:, 12]
+        angle = np.degrees(np.arccos(-arm[:, 1]/np.linalg.norm(arm, axis=1)))
+        self.assertLess(angle[80:].max(), 55.)
+        self.assertFalse(any(hit["part"].startswith("left-") for hit in result["keys"]["clearance"]))
 
     def test_lying_on_back_side_and_belly(self):
         for pitch, roll in ((-90, 0), (0, 90), (90, 0)):

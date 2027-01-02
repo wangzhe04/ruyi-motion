@@ -207,7 +207,7 @@ def _resting(body, side, shoulder, leg, sign, other, works):
             and all(ok and f not in gestures for f, ok, _ in run) for f, _, _ in run]
 
 
-def _path(body, shoulder, knee, sign, frames):
+def _path(body, shoulder, knee, sign, frames, behind=False):
     """Use a level shoulder offset throughout the bend. Route the arm past
     the knee or beside a solid, keeping one offset through neighbouring keys."""
     import numpy as np
@@ -221,7 +221,8 @@ def _path(body, shoulder, knee, sign, frames):
     # A small bend lets the forearm point down and slightly forward.
     offsets = [(x, z) for x in np.arange(0., .31, .04) for z in (.08, 0., -.08, -.16)]
     at = np.asarray(frames)
-    for extra, ahead in sorted(offsets, key=lambda pair: math.hypot(pair[0], pair[1]-.08)):
+    preferred = -.16 if behind else .08
+    for extra, ahead in sorted(offsets, key=lambda pair: math.hypot(pair[0], pair[1]-preferred)):
         out = np.minimum(.38, width+extra)
         fall = np.sqrt(.622**2-out**2-ahead**2)
         target = shoulder+across*out[:, None]+ahead*forward
@@ -240,7 +241,7 @@ def _path(body, shoulder, knee, sign, frames):
             return target
 
 
-def _weight(body, key, changed):
+def _weight(body, key, changed, behind=False):
     """Ease transitions on the hand clock, following unkeyed bends in between."""
     import numpy as np
     from motion_alive import ease
@@ -250,7 +251,7 @@ def _weight(body, key, changed):
     released = {p["frame"] for p in rows if p.get(key, {}).get("relax")}
     # A released arm can wait until the last part of an approach.
     # Leave it on its reference curve until it starts to move.
-    approach = REACH_FRAMES[0]
+    approach = REACH_FRAMES[1 if behind else 0]
     knots = list(gain)
     if knots[0] > 0 and gain[knots[0]]:
         gain[max(0, knots[0]-approach)] = 0.          # Until then nobody wrote a place for it, either.
@@ -269,7 +270,7 @@ def _weight(body, key, changed):
     return ease(np.interp(body.t, knots, [gain[f] for f in knots]))[:, None]
 
 
-def hanging(args, frames):
+def hanging(args, frames, *, behind=False):
     """Move resting keys with the shoulder, without pulling the shoulder towards the hand."""
     if motion_rules.rule() < 64 or "base" in args or any(args.get(k) for k in ("partners", "ballistic", "draft")):
         return args
@@ -286,6 +287,8 @@ def hanging(args, frames):
             body.heading = solver.body(body.yaw)
             body.legs_before_chest()
             body.torso()
+            import motion_ground
+            motion_ground.seated(body)
         sign = solver.SIDES[side]["sign"]
         shoulder = body.arm(side).origin
         leg = body.limb_leg(side, body.r, body.r[:, 0], body.p)
@@ -294,7 +297,7 @@ def hanging(args, frames):
                            lambda f, who=who, at=body.arm(who).origin: _works(body, who, f, at, solver.SIDES[who]["sign"]))
         if not changed:
             continue
-        target = _path(body, shoulder, leg.origin+leg.a, sign, changed)
+        target = _path(body, shoulder, leg.origin+leg.a, sign, changed, behind)
         if target is None:
             continue
         for i, row in enumerate(rows):
@@ -303,7 +306,7 @@ def hanging(args, frames):
                 left.append((side, f, body.place(row[key].get("space", "world"), row[key]["position"])[f].tolist(), row[key]["position"]))
                 hand = dict(row[key], space="world", position=target[f].tolist(), palm="inward", swings=True)
                 rows[i] = dict(row, **{key: hand})
-        paths[side] = target, _weight(body, key, changed)
+        paths[side] = target, _weight(body, key, changed, behind)
         notes.append(f"{side} hand at {'frame' if len(changed) == 1 else 'frames'} {', '.join(map(str, changed))} followed the shoulder")
     if not notes:
         return args
@@ -317,8 +320,16 @@ def hanging(args, frames):
         world, xyz = solver.forward(r, p, body.sk, body.rest)
         tracks = dict(global_rot_mats=world, posed_joints=xyz, root_positions=p, local_rot_mats=r)
         parts = {side+"-"+part for side in paths for part in ("arm", "hand")}
-        if any(row["part"] in parts for row in motion_keys.overlaps(trial, tracks, body.sk, limit=None)):
-            return args
+        for side, (_, weight) in paths.items():
+            _, shoulder, elbow, _ = solver.SIDES[side]["arm"]
+            if ((weight[:, 0] == 1.) & (xyz[:, elbow, 1] >= xyz[:, shoulder, 1])).any():
+                break
+        else:
+            if not any(row["part"] in parts for row in motion_keys.overlaps(trial, tracks, body.sk, limit=None)):
+                return trial
+        # Fingers can catch the edge during the approach, even when the
+        # hanging palm itself clears it. Try behind the shoulder once.
+        return args if behind else hanging(args, frames, behind=True)
     return trial
 
 
