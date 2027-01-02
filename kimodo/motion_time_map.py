@@ -1,4 +1,5 @@
 """Guarded, source-absolute retiming of one motion. Admission uses only the standard library."""
+import json
 import math
 
 from motion_library import npz
@@ -24,7 +25,41 @@ SCHEMA = dict(type="object", additionalProperties=False, required=["startFrame",
                                                                                     exclusiveMaximum=3599))))))
 
 
-def segments(spec):
+def _repair(spec, interval):
+    """Keep every source cue if a single timing change suffices. Otherwise reduce the shifts together."""
+    keys = spec["keys"]
+    frames = [spec["startFrame"], *(k["frame"] for k in keys), spec["endFrame"]-1]
+
+    def legal(candidate):
+        try:
+            segments(candidate, suggest=False)
+            return True
+        except ValueError:
+            return False
+
+    # Only the four knots defining this segment and its tangents can fix it.
+    moves = []
+    for i in range(max(0, interval-2), min(len(keys), interval+2)):
+        moves.extend((abs(f-frames[i+1]), i, f) for f in range(frames[i]+1, frames[i+2]) if f != frames[i+1])
+    for _, i, frame in sorted(moves):
+        candidate = dict(spec, keys=[*keys[:i], dict(keys[i], frame=frame), *keys[i+1:]])
+        if legal(candidate):
+            return candidate
+
+    def reduced(fraction):
+        return dict(spec, keys=[dict(frame=x, sourceFrame=round(x+fraction*(key["sourceFrame"]-x), 7))
+                                for x, key in zip(frames[1:], keys)])
+    low, high = 0., 1.
+    for _ in range(32):
+        mid = (low+high)/2
+        if legal(reduced(mid)):
+            low = mid
+        else:
+            high = mid
+    return reduced(low)
+
+
+def segments(spec, *, suggest=True):
     """Monotone Hermite interpolation with harmonic internal tangents and unit boundary rates.
 
     Check the analytic derivative over every interval, including between samples. A
@@ -44,10 +79,13 @@ def segments(spec):
         frame, sample = key["frame"], key["sourceFrame"]
         if (type(frame) is not int or type(sample) not in (int, float)
                 or not knots[-1][0] < frame < b or not a < sample < b or sample < knots[-1][1]):
-            raise ValueError("Use increasing frames and non-decreasing source frames inside the pinned endpoints")
+            if type(frame) is int and type(sample) in (int, float) and math.isfinite(sample) and a < frame and sample-a > 2*(frame-a):
+                raise ValueError(f"From {a} to source frame {sample:g} needs at least {math.ceil((sample-a)/2)+1} frames at 2x including both ends. "
+                                 "timeMap keeps both endpoints fixed. Use clips[0].speed to shorten the whole clip.")
+            raise ValueError(f"After frame {knots[-1][0]} use a later frame below {b} and a sourceFrame at least {knots[-1][1]:g} inside ({a}, {b}).")
         knots.append((frame, sample))
     if all(x == y for x, y in knots):
-        raise ValueError("The time map must request a change")
+        raise ValueError("The time map makes no change. Omit timeMap or move a sourceFrame.")
     knots.append((b, b))
     h = [x-u for (u, _), (x, _) in zip(knots, knots[1:])]
     slopes = [(y-v)/width for ((_, v), (_, y)), width in zip(zip(knots, knots[1:]), h)]
@@ -59,14 +97,29 @@ def segments(spec):
     tangents.append(1.)
     parts = []
     bounds = tangents.copy()
+    worst = (0., 0, 0.)
     for i, width in enumerate(h):
         m, n = tangents[i:i+2]
         c, d = 3*slopes[i]-2*m-n, m+n-2*slopes[i]
         if d and 0 < (u := -c/(3*d)) < 1:
             bounds.append(m+u*(2*c+u*3*d))
+            worst = max(worst, (abs(bounds[-1]-1), i, bounds[-1]))
+        worst = max(worst, (abs(m-1), i, m), (abs(n-1), i, n))
         parts.append((*knots[i], width, m, c, d))
     if min(bounds) < -TOLERANCE or max(bounds) > 2.+TOLERANCE:
-        raise ValueError("The continuous time map must stay between 0 and 2 times source playback speed")
+        _, i, rate = worst
+        x, y = knots[i]
+        stop, target = knots[i+1]
+        need = math.ceil((target-y)/2)
+        message = (f"Between frames {x} and {stop} playback reaches {rate:.6g}x (allowed 0 to 2x). "
+                   f"At 2x this stretch needs at least {need} frame intervals.")
+        if suggest:
+            repaired = _repair(spec, i)
+            frames = [a, *(key["frame"] for key in repaired["keys"]), b]
+            if frames[i+1]-frames[i] > need:
+                message += f" Use {frames[i+1]-frames[i]} with easing."
+            message += "\nTry "+json.dumps({"timeMap": repaired}, separators=(",", ":"))
+        raise ValueError(message)
     return parts, max(0., min(bounds)), min(2., max(bounds))
 
 
@@ -86,9 +139,12 @@ def validate(args, hashes=None):
     ground = args.get("groundMetres")
     if type(ground) not in (float, int) or not -10000 <= ground <= 10000:
         raise ValueError("Supply groundMetres for the time map floor check")
+    if ("expectedFrames" in args and isinstance(args["timeMap"], dict) and type(args["timeMap"].get("endFrame")) is int
+            and args["timeMap"]["endFrame"] > args["expectedFrames"]):
+        end = args["timeMap"]["endFrame"]
+        raise ValueError(f"timeMap keeps the full length and needs expectedFrames of at least {end}. "
+                         f"To shorten {end} frames use clips[0].speed instead. At 2x the shortest length is {math.ceil((end-1)/2)+1} frames.")
     segments(args["timeMap"])
-    if "expectedFrames" in args and args["timeMap"]["endFrame"] > args["expectedFrames"]:
-        raise ValueError("Time map exceeds expectedFrames")
 
 
 def curve(spec, frames):

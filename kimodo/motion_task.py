@@ -70,8 +70,8 @@ SCHEMA = dict(type="object", minProperties=1, additionalProperties=False,
     steps=_list("Count landings. Set evidence=travel for level steps with weight transfer, excluding pivots, turns in place and sliding.",
                 ["count", *WINDOW], count=dict(type="integer", minimum=0, maximum=MAX_FRAMES),
                 evidence=dict(type="string", enum=["travel"]), **WINDOW),
-    places=_list("Where the object origin, a palm centre or pelvis must be, in world metres. Give either object or joint. Default tolerance 0.02 m.",
-                 ["frame", "position"], frame=FRAME, object=NAME, joint=dict(type="string", enum=["left-hand", "right-hand", "pelvis"]),
+    places=_list("Where the object origin, palm centre, sole under the ankle or pelvis must be, in world metres. Give either object or joint. Default tolerance 0.02 m.",
+                 ["frame", "position"], frame=FRAME, object=NAME, joint=dict(type="string", enum=["left-hand", "right-hand", "left-foot", "right-foot", "pelvis"]),
                  position=POINT, toleranceMetres=dict(type="number", minimum=.001, maximum=1)),
     relative=_list("Check one joint (hand = palm centre) or one object origin on every frame. "
                    "space=start uses the initial pelvis origin and yaw. Other spaces follow that joint's current origin and yaw. Y stays up. "
@@ -264,6 +264,10 @@ def _place(stage, row):
         at = stage.moving[row["object"]][1][f]
     elif row["joint"] == "pelvis":
         at = stage.root[f]
+    elif row["joint"].endswith("-foot"):
+        from motion_keys_solve import points
+        sample = dict(posed_joints=stage.xyz[f:f+1]/stage.size, global_rot_mats=stage.turned[f:f+1])
+        at = points(sample, stage.sk, row["joint"])[0]*stage.size
     else:
         at = stage.palms[row["joint"].split("-")[0]][0][f]
     delta = np.asarray(row["position"])-at

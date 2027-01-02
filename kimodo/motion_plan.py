@@ -818,26 +818,44 @@ def needs_support(poses):
         yield not automatic and "way" not in pose
 
 
+def _standing(pose, ground):
+    feet = []
+    for side in ("left", "right"):
+        foot = pose.get(side+"Foot", {})
+        if not isinstance(foot, dict) or foot.get("space", "world") != "world" or not _numbers(foot.get("position")):
+            return
+        y = foot["position"][1]
+        if y < ground or foot.get("pitchDegrees"):
+            return
+        if y == ground:
+            feet.append(side+"-foot@ground")
+    if feet:
+        return feet
+
+
 def plan(args, models=True):
     """Deterministic advice. An empty list means complete enough to block out, never that it will look good. models: is a text model installed?"""
     args = positions(args)
-    given, asked = [], args["poses"]
+    given, asked = [], list(args["poses"])
     automatic = any(pose.get("way") == "auto" for pose in asked)
-    missing = []
+    missing, inferred = [], []
     for i, (pose, manual) in enumerate(zip(asked, needs_support(asked))):
         defaults = {"name": f"pose {i+1}"}
         if not manual:
             # The engine finds the body for it, so the plan asks for no more than what is wanted.
             defaults["support"] = ["left-foot@ground", "right-foot@ground"]
+        elif "support" not in pose and type(args.get("groundMetres", 0.)) in (int, float):
+            if feet := _standing(pose, args.get("groundMetres", 0.)):
+                asked[i] = pose = dict(pose, support=feet)
+                inferred.append(i)
         given.append({**defaults, **pose})
         for key in ("frame", "support"):
             if key not in given[-1]:
                 at = f" (frame {pose['frame']})" if "frame" in pose else ""
                 missing.append(f"poses[{i}].{key}{at}")
     if missing:
-        raise ValueError(", ".join(missing)+" missing. Each manual pose needs frame and support. "
-                         'List only what carries weight, e.g. ["left-foot@ground","right-foot@ground"] standing, '
-                         'include "pelvis@seat" when seated, [] only in flight.')
+        raise ValueError(f'{missing[0]} is missing, so give each manual pose a frame and what carries its weight, '
+                         'for example "support":["left-foot@ground","right-foot@ground"] when standing.')
     args = dict(args, poses=given)
     poses = [_plain(p) for p in _placed(args)]
     args = dict(args, poses=poses)
@@ -876,7 +894,8 @@ def plan(args, models=True):
     from motion_scene_layout import advice as structure
     seats = structure(dict(args, poses=asked))
     walks = any(p.get("move") in ("walk", "turn") for p in poses)
-    return dict(schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
+    return dict(**({"readAs": [f"Read support from feet on the ground in {len(inferred)} manual poses."]} if inferred else {}),
+                schema=VERSION, readOnly=True, ready=not must, missing=must, gaps=gaps[:24], gapCount=len(gaps),
                 recipes=known, **({} if known else dict(recipeHint='Timing: no recipe chosen. Browse motion_guide {"example":"list"} for complete requests or {"actions":["index"]} for recipes.')),
                 method=method, **advice(args, asked), **({"sceneNotes": seats} if seats else {}),
                 read=_read(args, poses, method, gaps), accept={t: ACCEPT[t] for t in args.get("types", ())},

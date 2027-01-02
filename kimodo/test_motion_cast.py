@@ -138,9 +138,10 @@ class RequestTests(unittest.TestCase):
             spec["poses"][-1]["frame"] = 1600
         with self.assertRaisesRegex(ValueError, "at most 1500 frames, the last pose is at 1600\\. .*"+recipe):
             cast.validate(args)
-        with self.assertRaises(ValueError) as caught:
-            plugin.call("motion_scene", dict(pair(), characterScale=9000))
-        self.assertNotIn("motion_compose", str(caught.exception))
+        with patch.object(plugin, "submit", return_value=dict(state="running")):
+            answer = plugin.call("motion_scene", dict(pair(), characterScale=9000))
+        self.assertIn("characterScale", answer["readAs"][0])
+        self.assertNotIn("motion_compose", answer["readAs"][0])
 
     def test_two_performers_cannot_begin_in_one_place(self):
         alone = dict(poses=[pose(0), pose(29)])
@@ -173,8 +174,8 @@ class RequestTests(unittest.TestCase):
         args["performers"]["a"]["poses"][0]["pelvs"] = {}
         validate(args, shown)
         with tempfile.TemporaryDirectory() as tmp, patch.object(plugin, "HOME", Path(tmp)):
-            with self.assertRaisesRegex(ValueError, "performers.a.poses\\[0\\]: Unknown field pelvs"):
-                plugin.call("motion_scene", args)
+            with patch.object(plugin, "submit", return_value=dict(state="running")):
+                self.assertIn("pelvs as pelvis", plugin.call("motion_scene", args)["readAs"][0])
         whole = plugin.typed_arguments(pair(frames=61.), cast.FULL)
         self.assertIs(type(whole["frames"]), int)
         # Reading a request leaves it alone: a body that is placed in the scene twice must not move twice.

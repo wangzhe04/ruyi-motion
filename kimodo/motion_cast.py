@@ -348,14 +348,15 @@ def validate(args):
     things = [row["name"] for row in args.get("objects", ())]
     ends = [pose["frame"]+1 for spec in people.values() for pose in spec.get("poses", ())]
     frames = args.get("frames") or (max(ends) if ends and not any("source" in spec for spec in people.values()) else None)
-    _require(len(people) > 1 or args.get("reactions"), "One performer alone is a job for motion_keyframe. Add a partner under performers, or reactions.")
+    _require(len(people) > 1 or args.get("reactions"), "One performer alone needs motion_keyframe. For a scene add a partner under performers with poses or source, or write reactions.")
+    missing = set()
     for name, spec in people.items():
         where = f"performers.{name}"
         _require("poses" in spec or "source" in spec, f"{where} needs poses, or source with a finished motion.npz.")
         _require("source" in spec or not {"startFrame", "sourceStart", "sourceEnd", "degrees"} & spec.keys(), f"{where}.startFrame, sourceStart, sourceEnd and degrees belong to source.")
         _require("source" not in spec or npz(spec["source"]), f"{where}.source must be a motion.npz.")
         _require(spec.get("sourceStart", 0) < spec.get("sourceEnd", 9600), f"{where}.sourceEnd must be after sourceStart.")
-        _require("source" not in spec or "ballistic" not in spec, f"{where}.ballistic belongs to poses without a source.")
+        _require("source" not in spec or "ballistic" not in spec, f"{where}.ballistic needs new poses. Remove source to make the jump or remove ballistic to keep the recorded path.")
         unresolved = False
         for i, pose in enumerate(spec.get("poses", ())):
             named = [key for key in (*keys.LIMBS, "pelvis") if {"anchor", "offset", "hover"} & pose.get(key, {}).keys() or any(isinstance(v, str) for v in pose.get(key, {}).get("position", ()))]
@@ -363,6 +364,12 @@ def validate(args):
             _require(not named, f"{where}.poses[{i}].{', '.join(named)} names a place of a kit. Add kits to the scene, for example [{{\"preset\": \"sedan\", \"sides\": \"both\"}}], and write kit for this performer.")
         for text, place in _places(args, name, spec):
             if "." in text:
+                partner = text.partition(".")[0]
+                if place.endswith(".lookAt") and partner not in people:
+                    if partner not in missing:
+                        faults.append(f"{place} names {text!r}. Add performers.{partner} or use an existing performer ({', '.join(people)}) or [x,y,z].")
+                        missing.add(partner)
+                    continue
                 check(split, text, args, place, own=name)
             elif place.endswith((".lookAt", ".pelvis.space")):
                 known = [*things, *(() if place.endswith("space") else ())]

@@ -9,6 +9,26 @@ ALREADY = {"base", "continues", "sequence", "kits"}            # There are thing
 HANDS = ("leftHand", "rightHand", "leftFoot", "rightFoot")
 
 
+def check_edits(args):
+    extra = ("contacts", "objects", "ballistic", "offsets", "flow", "style", "tempo", "chains", "face", "speech")
+    common = {"frame", "name", "ease", "role", "purpose", "support", "spine", "head"}
+    layers = args.get("layers", {})
+    simple = layers.keys() <= {"alive"} and any(p.get("head") or p.get("spine") for p in args["poses"])
+    if layers and not simple or any(args.get(k) for k in extra) or any(
+            k not in (*HANDS, "pelvis") or not isinstance(p[k], dict) or set(p[k]) != {"by"}
+            for p in args["poses"] for k in p.keys()-common):
+        raise ValueError("Edit the base with by alone first, then use that motion.npz as base for the other changes.")
+
+
+def two_edits(args, base, frames):
+    """Match the float32 channels read by an edit of the first edit's NPZ."""
+    import motion_keys_solve as solver
+    shifted = solver.shifted(args, base, frames)
+    after = tuple(channel.astype("float32").astype(float) for channel in shifted[:2])
+    changes = [{k: v for k, v in pose.items() if k not in (*HANDS, "pelvis")} for pose in args["poses"]]
+    return solver.solve(dict(args, poses=changes), after, frames, {})
+
+
 def _last(rows, frames, where, said):
     """A clip of 90 frames ends at 89. Many write 90 for its last pose."""
     if not isinstance(rows, list) or not rows or not isinstance(rows[-1], dict) or rows[-1].get("frame") != frames:

@@ -65,6 +65,8 @@ def craft(spec, path, said):
     if path.startswith("phases["):
         common.difference_update(WHOLE_CLIP)
     if len(common) != 1:
+        if missing == ["effector"]:
+            raise ValueError(f'{path}.effector needs burst or multi. Write {path}.types as ["burst"] for a strike or ["multi"] for a partner.')
         choices = ", ".join(f"{path}.{key} needs {' or '.join(OWNERS[key])}" for key in missing)
         raise ValueError(f"{choices}. Choose the intended types in {path}.types.")
     kind, = common
@@ -88,25 +90,36 @@ def controls(args, said, prefix="", *, scene=False):
             said.append(f"{path}.role {role!r} was "+(f"read as {near[0]}." if near else "left out."))
         for name in ("leftHand", "rightHand"):
             hand = pose.get(name)
-            if isinstance(hand, dict) and isinstance(hand.get("palm"), list) and "thumb" not in hand:
+            if isinstance(hand, dict) and ("thumb" in hand or "palm" in hand):
                 dropped = sorted(hand.keys() & {"wristDegrees", "wristSideDegrees"})
                 if dropped:
                     for field in dropped:
                         del hand[field]
-                    palms.setdefault(", ".join(dropped), []).append(f"{path}.{name}")
+                    palms.setdefault(("thumb" if "thumb" in hand else "palm", ", ".join(dropped)), []).append(f"{path}.{name}")
         head = pose.get("head")
         if scene and isinstance(head, dict) and "lookAt" in head and head.keys() & {"yawDegrees", "pitchDegrees"}:
             head.pop("yawDegrees", None)
             head.pop("pitchDegrees", None)
             looks.append(f"{path}.head")
-    for dropped, where in palms.items():
-        said.append(f"Used palm and left out {dropped} in {', '.join(where)}.")
+    for (aim, dropped), where in palms.items():
+        places = ", ".join(where) if len(where) <= 3 else f"{where[0]} through {where[-1]} ({len(where)} hands)"
+        said.append(f"Used {aim} and left out {dropped} in {places}.")
     if looks:
         said.append(f"Used lookAt and left out yaw and pitch in {', '.join(looks)}. Roll stays.")
 
 
 def guesses(name, args, said, faults):
+    if name == "motion_analyze" and isinstance(args.get("interaction"), dict):
+        import motion_fields
+        motion_fields.checks(args["interaction"], said)
+    if name == "motion_fit" and isinstance(args.get("request"), dict):
+        guesses("motion_keyframe", args["request"], said, faults)
     if name in ("motion_keyframe", "motion_plan"):
+        import motion_fields
+        motion_fields.checks(args, said)
+        if args.get("draft") is True and args.get("glb") is True:
+            del args["glb"]
+            said.append("Left out glb for the draft. Ask for glb with the take.")
         controls(args, said)
     elif name == "motion_scene" and isinstance(args.get("performers"), dict):
         ways = []
@@ -158,7 +171,7 @@ def receipt(result, fields, said=()):
         notes = [*result.get("readAs", ())]
         if fields:
             notes.append(f"Read {', '.join(fields)} from text as JSON.")
-        return dict(result, readAs=[*notes, *said])
+        return {"readAs": [*notes, *said], **{k: v for k, v in result.items() if k != "readAs"}}
     return result
 
 
@@ -275,7 +288,7 @@ class Jobs:
             for key, item in value.items():
                 here = f"{path}.{key}" if path else key
                 if field == "expectedSources":
-                    key = self.expand(key, faults, "source", here)
+                    key = self.expand(key, [], "source", here)
                     if key in result:
                         faults.append(f"{here}: duplicate source after expanding job IDs.")
                 result[key] = self.expand(item, faults, key, here)

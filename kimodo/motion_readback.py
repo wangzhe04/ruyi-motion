@@ -81,7 +81,7 @@ def exclude_touches(stage, joint, free):
 
 
 @motion_geometry_cache.remember("clearance")
-def clearance(tracks, sk, obstacles, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None, report_soft=False):
+def clearance(tracks, sk, obstacles, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None, report_soft=False, brushes=None):
     """Deepest overlap per body part and solid, in the units of the tracks. `scale` is the size of this body.
 
     `objects` maps a name to its rotation and position per frame. `fists` are (object, side, first, end) of what a hand holds,
@@ -89,7 +89,7 @@ def clearance(tracks, sk, obstacles, poses=(), objects=None, *, homes=None, fist
     """
     import motion_clearance
     return motion_clearance.measure(tracks, sk, obstacles, _BODY, _runs, poses, objects, homes=homes, fists=fists, touches=touches,
-                                    scale=scale, ground=ground, report_soft=report_soft)
+                                    scale=scale, ground=ground, report_soft=report_soft, brushes=brushes)
 
 
 _FIX = dict(head="Bend the spine, lean back or lower the pelvis before that frame.", torso="Move the pelvis path around it.")

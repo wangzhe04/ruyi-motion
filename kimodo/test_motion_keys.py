@@ -97,6 +97,21 @@ class KeyTests(unittest.TestCase):
 
 
 class PositionTests(KeyTests):
+    def test_two_edits_in_one(self):
+        source, _, _ = self.walk(40)
+        base = dict(source=source, degrees="written")
+        hand = dict(by=[0, .03, .02])
+        changes = dict(head=dict(yawDegrees=10), spine=dict(leanDegrees=4))
+        self.author(base=base, poses=[dict(frame=16, rightHand=hand)])
+        previous = f"jobs/{self.count:032x}/motion.npz"
+        for more in ({}, dict(layers=dict(alive=.5))):
+            _, expected, _ = self.author(base=dict(base, source=previous), poses=[dict(frame=16, **changes)], **more)
+            mixed = dict(base=base, poses=[dict(frame=16, rightHand=hand, **changes)], **more)
+            result, data, _ = self.author(**mixed)
+            for name in expected:
+                np.testing.assert_array_equal(data[name], expected[name], err_msg=name)
+            motion_keys.verify(data, mixed, result)
+
     def test_salute_uses_the_palm_for_distance_to_the_head(self):
         xyz = np.zeros((2, 77, 3))
         xyz[:, 42, 0] = .34
@@ -198,7 +213,7 @@ class PositionTests(KeyTests):
         with self.assertRaisesRegex(ValueError, "by"):
             motion_keys.validate(dict(base=base, poses=[dict(frame=14, leftHand=dict(position=[0, 1, 0], by=step))]))
         for more in (dict(tempo=dict(bpm=120)), dict(flow=dict(ease="linear"))):
-            with self.subTest(more=more), self.assertRaisesRegex(ValueError, "by edits only the base"):
+            with self.subTest(more=more), self.assertRaisesRegex(ValueError, "by alone first"):
                 motion_keys.validate(dict(args, **more))
 
     def test_analyze_hand_and_keep_wrist(self):

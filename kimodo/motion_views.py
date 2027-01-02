@@ -127,6 +127,24 @@ def fit(args, notes=None):
 DEFAULT = 6                                    # frames of a sheet of views when none are named
 
 
+def scene(args, notes):
+    """Named cameras can frame everyone. A close-up camera needs a particular body."""
+    views = args.get("views", ())
+    if args.get("problems") or "keyMoments" in args or any(v not in NAMES[:5] for v in views):
+        if args["source"] in args.get("expectedSources", {}):
+            raise ValueError("For close-ups use the performer's 01/motion.npz and its own expectedSources hash.")
+        args["source"] = args["source"][:-len("scene.json")]+"01/motion.npz"
+        notes.append("This camera needs one body. Used performer 01 for the review.")
+        return
+    if args.pop("quick", False):
+        args.setdefault("film", False)
+        notes.append("Used the scene sheet for quick review.")
+    if views:
+        args.setdefault("film", False)
+        args.setdefault("view", views[0])
+        notes.append("Showing everyone in sheet.png from "+", ".join(views)+".")
+
+
 def check_frames(args, count, notes=None):
     """Frames of still pictures count in the whole clip."""
     if count is None or "frames" not in args:
