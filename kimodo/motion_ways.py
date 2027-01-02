@@ -512,6 +512,11 @@ def reaches(args, stands, things, n, asked, *, both=None, stations=None):
                 stays = "way" not in poses[rows[k+1][0]] and np.linalg.norm(there-spot(row, i)) < .02
                 if not stays and asked[rows[k+1][0]] != wish:
                     break                                      # A named way is for its pose, and for as long as the hand stays there.
+                if (motion_rules.rule() >= 64 and wish == "auto" and not stands[i]["feet"] and
+                        row.get("space", "world") == rows[k+1][1].get("space", "world") == "world" and
+                        np.linalg.norm((there-spot(row, i))[[0, 2]]) > 1.5 and not any(
+                            p.keys() & {"pelvis", "steps", "move", "leftFoot", "rightFoot"} for p in poses[i:rows[k+1][0]+1])):
+                    break                                      # Distinct work sites need independent approach directions.
                 k += 1
                 i, row = rows[k]
                 keys.append(i)
@@ -778,7 +783,14 @@ def written(args, run, path, bodies, places, stand, size, left, starts, boxes=()
                 since += round(DROP*FPS)                       # First up, then away.
                 put(since, upright(before, last, here, ground))
             put(since, dict(standing(here), move="walk" if far > .1 else "turn"))
-            if way != "stand" and (way != "bend" or spun > 60):
+            if "path" in place:
+                from motion_way_walk import corners
+                arrival = frame-place["approach"]
+                for at, corner in corners(place, since, arrival):
+                    put(at, dict(standing(corner), move="walk"))
+                since = arrival
+                put(since, standing(place))
+            elif way != "stand" and (way != "bend" or spun > 60):
                 # Nobody goes down with the legs still crossing. The feet arrive first.
                 on_foot = travel(far, spun)
                 since += round(float(on_foot/(on_foot+drop(way)))*(frame-since))
@@ -938,12 +950,24 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
         since[0] = max(since[0], run["afterContact"])
     feet = [stands[i]["planted"] or ("held" if any(stands[j]["planted"] for j in range(before+1, i)) else "") for before, i in zip([run["keys"][0]-1, *run["keys"]], run["keys"])]
     real = np.array([p[1]-ground for p in run["points"]])
-    places = footings(run["points"], real, stand, side, seconds, rooted or all(feet), solids(args, size), run.get("apart"))
+    boxes = solids(args, size)
+    places = footings(run["points"], real, stand, side, seconds, rooted or all(feet), boxes, run.get("apart"))
     if reserve is not None:
         reserve(frames, feet, places)
     high = np.where(real > -.1, np.maximum(real, .08), real)       # A palm on the floor is 8 cm up.
-    found = choose(np.stack([place["ahead"] for place in places], 1), high, seconds, load=load/size**2, **(dict(hands=2) if pair else {}), places=places, gaps=(frames-since)/FPS, last=last, shares=shares,
-                   ways=["stand"] if "station" in run else [way for way in ([wish] if wish in WAYS else WAYS) if way != "kneel" or not any(feet)], feet=feet, begin=left[2] or None if left else None)
+    def plan(options):
+        return choose(np.stack([place["ahead"] for place in options], 1), high, seconds, load=load/size**2, **(dict(hands=2) if pair else {}), places=options, gaps=(frames-since)/FPS, last=last, shares=shares,
+                      ways=["stand"] if "station" in run else [way for way in ([wish] if wish in WAYS else WAYS) if way != "kneel" or not any(feet)], feet=feet, begin=left[2] or None if left else None)
+
+    found = plan(places)
+    if motion_rules.rule() >= 64 and not (rooted or any(feet) or reserve):
+        from motion_way_walk import approach
+        available = frames[0]-since[0]-int(DROP*FPS if left and left[2] else 0)
+        candidate = approach(args, run, stand, real, seconds, boxes, available)
+        if candidate and (available >= candidate["need"] or found["way"] is None or found["hurried"]):
+            trial = plan([candidate])
+            if trial["way"] is not None:
+                found, places = trial, [candidate]
     named = "both hands" if pair else f"the {side} hand"
     row = dict(part="both-hands" if pair else side+"-hand", frame=int(frames[found.get("hard", 0)]), startFrame=int(frames[0]), endFrame=int(run["end"])+1)
     if found["way"] is None:
@@ -974,9 +998,16 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
     if run.get("explain"):
         run["kept"] = {j: [field(poses[j], part+"."+name) for part, values in body.items() for name in values if name in poses[j].get(part, {})]
                        for j, body in zip(run["keys"], bodies)}
-    write, up, after, ends = written(args, run, found["path"], bodies, places, stand, size, left, since, solids(args, size))
+    write, up, after, ends = written(args, run, found["path"], bodies, places, stand, size, left, since, boxes)
     after = dict(stand, **after)
     row["why"] = why(row, found, place, real[found["hard"]]*size, seconds, size)
+    if "path" in place:
+        if len(place["path"]) > 2:
+            row["why"] = f"Walk {place['shift']*size:.2f} m around the obstacles, then face the target at frame {frames[0]}."
+        if available < place["need"]:
+            run["late"] = (run["keys"][0], int(since[0]))
+            row.update(late((place["need"]+frames[0]-since[0]-available)/FPS, int(since[0]), row["why"], "hand", run))
+            return row, [], None, stand, None
     if found["hurried"]:
         here, low = dict(shift=0., turn=0.), bool(left and left[2])
         for (w, i), begin, frame, j in zip(found["path"], since, frames, run["keys"]):
@@ -1415,6 +1446,11 @@ def advise(args, size=1., *, feedback=None, requested=None, _retry=(), _reserve=
             job["retry"] = i in _retry
             job["explain"] = explain
             row, up, way, after, ends = reach_of(args, stands, job, last, size, goes_on, wish, _reserve)
+            if motion_rules.rule() >= 64 and wish == "auto" and job.get("both"):
+                from motion_way_walk import busy
+                if note := busy(args, job):
+                    row["why"] = (row.get("why", "")+" "+note).strip()
+                    row["done"] = way is not None
             last = way if counts else last
             if waiting and counts:
                 no_rise = goes_on and goes_on[2] and "needsSeconds" in row and poses[i]["frame"]-goes_on[3] < DROP*FPS
@@ -1429,7 +1465,7 @@ def advise(args, size=1., *, feedback=None, requested=None, _retry=(), _reserve=
         write = row.pop("write", None)
         if wish:
             row.pop("tried", None)
-            row["done"] = write is not None or "why" not in row          # An arm that does it alone needs nothing.
+            row.setdefault("done", write is not None or "why" not in row)  # An arm that does it alone needs nothing.
         if write is not None:
             add(row, write)
         if not kind:
