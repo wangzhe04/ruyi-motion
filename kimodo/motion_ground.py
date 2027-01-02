@@ -532,6 +532,16 @@ def _gently(lift, step=.004):
     return np.where(up > np.maximum(lift, 0.), up, lift)
 
 
+def _loose(body, side):
+    """1 where nobody gave this hand a place, 0 at a place or in a contact. relax leaves it to the engine as much as silence does, and then it must not hang into the floor."""
+    key = side+"Hand"
+    rows = [(p["frame"], float("position" not in p[key] or bool(p[key].get("swings")))) for p in body.args["poses"] if key in p]
+    free = np.interp(body.t, *zip(*rows)) if rows else np.ones(body.n)
+    for row in body.windows(side+"-hand"):
+        free[row["startFrame"]:row["endFrame"]] = 0.
+    return free
+
+
 def delivered(body):
     """Who sits or lies on the floor was moved there after the limbs. What is read back goes by the height that the file has, or a hand beside the hips looks out of reach by as much."""
     if "pelvis@ground" in _supports(body.args):
@@ -560,7 +570,8 @@ def rest(body):
         # unoccupied arm can go underneath a body rolling onto its side.
         for side in ("left", "right"):
             joint = side+"-hand"
-            if joint+"@ground" in supports or not any(side+"Hand" in p for p in body.args["poses"]):
+            loose = _loose(body, side)
+            if joint+"@ground" in supports or loose.any():
                 gap = motion_skin.all_of(joint, world, xyz)[:, :, 1].min(axis=1)-body.ground
                 lift = np.zeros_like(body.p)
                 if joint+"@ground" in supports and not iteration:
@@ -571,7 +582,7 @@ def rest(body):
                     reachable = np.where(short & (gap > 0.), np.inf, gap)
                     lift[:, 1] = np.maximum(-gap, _curve(body.args["poses"], joint+"@ground", reachable, body.size))
                 else:
-                    lift[:, 1] = np.maximum(-gap, 0.)
+                    lift[:, 1] = np.maximum(-gap, 0.)*(1. if joint+"@ground" in supports else loose)
                 if abs(lift).max() > .001:
                     lift[:, 1] = _gently(lift[:, 1])
                     solve_limb(body.r, dict(global_rot_mats=world, posed_joints=xyz), body.sk, joint, lift)
