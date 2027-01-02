@@ -69,6 +69,7 @@ def main():
     cli.add_argument("--part", help="1/4: the first of four parts")
     cli.add_argument("--times", type=Path, help="write the seconds of every unit to this file")
     args = cli.parse_args()
+    sys.stdout.reconfigure(errors="backslashreplace")      # A runner on GitHub prints in cp1252, and a fault is told in the words of any library.
     known = args.group[0] if args.group[0] in ("fast", "slow", "all") else None
     chosen = units(known or "all", args.group[1:] if known else args.group)
     if args.part:

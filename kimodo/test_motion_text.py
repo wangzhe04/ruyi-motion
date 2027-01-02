@@ -13,6 +13,7 @@ import engine
 try:
     import torch
     from kimodo.model.llm2vec import LLM2VecEncoder
+    from kimodo.model.llm2vec import llm2vec
     from kimodo.model.llm2vec.models.bidirectional_llama import LlamaBiModel
     from kimodo.sanitize import sanitize_texts
     from peft import LoraConfig, PeftModel
@@ -23,7 +24,8 @@ except (ImportError, OSError) as exc:
     unavailable = f"Requires the motion model runtime: {exc}"
 else:
     import motion_text as mt
-    unavailable = None
+    # Kimodo as it comes asks the network for the adapters' base model. An installation has it with the change of prepare_runtime.py, GitHub has not.
+    unavailable = None if "Ruyi Windows build" in Path(llm2vec.__file__).read_text("utf8") else "Requires Kimodo as prepare_runtime.py leaves it"
 
 
 WIDTH = 32
