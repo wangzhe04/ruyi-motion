@@ -39,7 +39,7 @@ _YAW = dict(type="number", minimum=-720, maximum=720)
 # One pose list serves both tools. The planner reads the body, the rest passes through.
 _REQUEST = ("base", "objects", "obstacles", "contacts", "ballistic", "offsets", "layers", "groundMetres", "blender", "unreal", "glb",
             "rootMotion", "characterScale", "flow", "style", "tempo", "speech", "chains", "face", "draft", "continues", "surface",
-            "surfaceChecks", "surfaceFit", "graspFit", "taskChecks", "between")
+            "surfaceChecks", "surfaceFit", "graspFit", "taskChecks", "between", "versions")
 _MUSIC = re.compile(r"danc|music|beat|rhythm|\bbpm\b|choreo|舞|音乐|节拍|踩拍|卡点", re.I)
 _VOICE = re.compile(r"speech|speak|\btalk|present(s|er|ing)?\b|lecture|narrat|says? |演讲|说话|讲解|主持|台词|口播", re.I)
 _AUTHORED = ("pose", "spine", "head", "shoulders", "leftHand", "rightHand", "leftFoot", "rightFoot")
