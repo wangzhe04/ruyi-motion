@@ -15,7 +15,7 @@ import motion_rules
 import motion_steps
 import motion_ways as ways
 from motion_solids import Solid
-from test_motion_keys import SK, KeyTests
+from test_motion_keys import SK, KeyTests, older_legs
 from test_motion_steps import go, pose
 
 EXAMPLE = json.loads(Path(__file__).with_name("guide").joinpath("examples", "box-to-other-table.json").read_text("utf8"))["request"]
@@ -288,6 +288,7 @@ class Told(KeyTests):
                 row[side+"Hand"]["position"] = spot
         self.assertFalse([row for row in self.author(**args)[0]["keys"]["clearance"] if row["part"].endswith("hand")])
 
+    @older_legs()                       # From a stand of today the left hand is deepest later, on the table.
     def test_the_way_out_of_an_approach_is_not_told_for_the_target(self):
         args = copy.deepcopy(EXAMPLE)
         for row in args["poses"]:
