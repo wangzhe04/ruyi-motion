@@ -4,7 +4,7 @@ values without the prose. A refusal explains the rest. Standard library only."""
 
 SHARED = dict(
     priority="Waiting order in this studio. Default normal.",
-    idempotencyKey="Unique key of this request. Use it again only to repeat the identical call.",
+    idempotencyKey="Short name. Reuse only for identical retries.",
     expectedSources="{path: SHA-256} of sources that must not have changed.")
 # Where a field is explained, and the tools that only name it.
 ELSEWHERE = {

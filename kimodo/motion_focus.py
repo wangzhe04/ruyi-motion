@@ -184,12 +184,12 @@ def body_contact(rows):
         yield note
 
 
-def focus(status, keys):
+def focus(status, keys, intro=None):
     result = status["result"]
     interaction = keys.get("interaction") or result.get("interaction") or {}
     task = keys.get("task") or interaction.get("task") or {}
     body = keys or interaction
-    answer = base(status, "focus")
+    answer = {**(intro or {}), **base(status, "focus")}
     if keys:
         answer["geometryPassed"] = keys.get("passed") if not keys.get("draft") else None
         if keys.get("draft"):
@@ -417,7 +417,7 @@ def focus(status, keys):
     return answer
 
 
-def show(status, view):
+def show(status, view, intro=None):
     if status.get("state") not in ("done", "partial") or not isinstance(status.get("result"), dict) or not isinstance(status.get("rlink"), dict):
         return status
     try:
@@ -425,7 +425,7 @@ def show(status, view):
         if view == "edits":
             return suggestions(status, keys)
         if view == "focus":
-            return focus(status, keys)
+            return focus(status, keys, intro)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError, ArithmeticError):
         return dict(id=status["id"], state=status["state"], view=view, findingsComplete=False,
                     error="This report could not be summarized. Read the full status.", full=dict(tool="kimodo_status", id=status["id"]))

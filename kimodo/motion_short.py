@@ -106,7 +106,7 @@ def written(schema, depth=9, separator=", "):
         return " or ".join(dict.fromkeys(written(row, depth, separator) for row in schema["anyOf"]))
     kind = schema.get("type")
     if isinstance(kind, list):
-        return " or ".join(written(dict(schema, type=t), depth, separator) if t == "object" else "[x,y,z]" for t in kind)
+        return " or ".join(written(dict(schema, type=t), depth, separator) if t != "array" else "[x,y,z]" for t in kind)
     if kind == "object" or "properties" in schema:
         props = schema.get("properties")
         if not props:
@@ -222,8 +222,6 @@ class Short:
         for key, value in schema["properties"].items():
             if key in BY_HOSTS and key not in schema.get("required", ()):
                 props[key] = skeleton(value, 0)
-            elif name == "motion_plan" and value.keys() == {"description"}:
-                props[key] = dict(description="See motion_keyframe")
             else:
                 facts = FACTS.get(name, {}).get(key, "")
                 if name == "motion_keyframe" and facts and key != "poses":
@@ -314,14 +312,14 @@ class Short:
     def refused(self, name, exc):
         """The engine's own words about a request that its contract does not allow, and where to read on. None if it was about something else."""
         from jsonschema import ValidationError
-        broken = exc if isinstance(exc, ValidationError) else exc.__context__
+        broken = exc if isinstance(exc, ValidationError) else exc.__cause__ or exc.__context__
         text = str(exc)
         if not isinstance(broken, ValidationError):
             # A rule that no schema can say begins with the field that it is about. Anything else, like a missing file, has nothing to do with the contract.
             word = re.match(r"[A-Za-z]\w*", text)
             if type(exc) is not ValueError or name not in self.tools or not word or word[0] not in self.rules(name).get("properties", {}):
                 return None
-            return text[:700].rstrip(". ")+". "+self.see(name, word[0])
+            return (text if "\n" in text else text[:700]).rstrip(". ")+". "+self.see(name, word[0])
         if exc is broken:
             where = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in exc.absolute_path).lstrip(".") or "request"
             text = f"{where}: {exc.message[:300]}"
@@ -332,7 +330,7 @@ class Short:
                 text += f". The rule: {rule if len(rule) <= 500 else rule[:500]+' (cut)'}"
         if name == "motion_fit" and text.startswith("request."):
             name = "motion_keyframe"                   # motion_fit only says that it is a whole request of that tool.
-        return text[:700].rstrip(". ")+". "+self.see(name, *self.path(name, broken))
+        return (text if "\n" in text else text[:700]).rstrip(". ")+". "+self.see(name, *self.path(name, broken))
 
     def path(self, name, error):
         """The field that a refusal is about, as motion_contract takes it."""

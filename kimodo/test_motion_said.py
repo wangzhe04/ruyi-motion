@@ -454,7 +454,49 @@ SAMPLES = [
 ]
 
 
+# Admission lists these alongside other faults. They never appear in a take's warnings.
+REFUSALS = ("obstacles[1].name 'desk' is used twice", "obstacles[2].object 'cup' is not in objects")
+
+
 class Sentences(unittest.TestCase):
+    def test_agent_answers_have_examples(self):
+        # These describe input or measurements. They are not warnings with a finding code.
+        import motion_inputs
+        import motion_summary as summary
+        examples = (
+            "Give at least 6 hex digits of a job ID.",
+            "Ambiguous job ID. Give more digits.",
+            "No job has this ID. Nothing was submitted under it. Closest jobs: 012345, 123456",
+            "expectedSources.jobs/012345/motion.npz: duplicate source after expanding job IDs.",
+            "Read objects, obstacles from text as JSON.",
+            "Passed. Hand in FINAL 0123456789abcdef0123456789abcdef",
+            "Further edits are optional.",
+            "Optional review of the first warning may help spot a visible issue.",
+            "The poses pass. For an optional variation, repeat with between.",
+            "Keep between in the request whenever you change a pose during optional edits.",
+            "After a pass, edits in result.keys.interaction are optional.",
+            "Optional after passing, repeat with between.",
+            "Optional manual alternative to between.",
+            "They moved 1.9 m straight ahead.",
+            "They moved 1.9 m straight back.",
+            "They moved 1.4 m 45 degrees to the right of their starting direction.",
+            "They began facing 35 degrees to the right of scene forward.",
+            "Footfalls (2) were right, left.",
+            "Footfalls (14) were 7 left and 7 right, left first.",
+            "The right hand touched the drawer for 1.63 s.",
+            "The left hand tracked the cup for 1 s.",
+            "The book ends on the left thigh, 6 cm from the right thigh at (0.00, 0.62, 0.15) m.",
+            "The book ends on both thighs at (0.00, 0.62, 0.15) m.",
+            "The book ends on desk at (0.00, 0.62, 0.15) m.",
+            "The book ends at (0.00, 0.62, 0.15) m.",
+        )
+        for name in ("motion_inputs", "motion_summary"):
+            for line, template in written(name):
+                self.assertTrue(any(fits(template, example) for example in examples), (name, line, template))
+        self.assertIn(motion_inputs.receipt({}, ["objects", "obstacles"])["readAs"][0], examples)
+        for rests, gaps in (([], [0., .06]), ([], [0., .001]), (["desk"], []), ([], [])):
+            self.assertIn(summary.ending("book", [0, .62, .15], rests, gaps), examples)
+
     def test_every_sentence_of_the_source_has_an_example(self):
         needed, missing, seen = set(), [], 0
         for name in SAID_IN:
@@ -464,7 +506,7 @@ class Sentences(unittest.TestCase):
                     needed.add(piece)
                     continue
                 seen += 1
-                if not any(fits(text, sample) for sample, _ in SAMPLES):
+                if not any(fits(text, sample) for sample, _ in SAMPLES) and not any(fits(text, sample) for sample in REFUSALS):
                     missing.append(f"{name}:{line} {text!r}")
         self.assertEqual(missing, [])
         self.assertGreater(seen, 180)

@@ -70,14 +70,18 @@ class Views(unittest.TestCase):
     def test_original_and_host_receipt_unmodified(self):
         status = job()
         original = deepcopy(status)
-        self.assertEqual(self.poll(status), original)
+        reply = self.poll(status)
+        self.assertEqual({k: reply[k] for k in original}, original)
+        self.assertEqual(reply["shortId"], "222222")
         report = self.poll(status, view="focus")
         self.assertNotIn("rlink", report)
         self.assertTrue(report["geometryPassed"])
         self.assertIsNone(report["task"]["declaredPassed"])
         self.assertEqual(report["preview"]["source"], original["rlink"]["artifacts"][0]["path"])
         self.assertEqual(status, original)
-        self.assertEqual(self.poll(status), original)
+        reply = self.poll(status)
+        self.assertEqual({k: reply[k] for k in original}, original)
+        self.assertEqual(reply["shortId"], "222222")
 
     def test_near_but_crossing_is_a_disjoint_count(self):
         status = job()

@@ -32,12 +32,12 @@ def _require(condition, message):
         raise ValueError(message)
 
 
-SAME = "The poses pass, and between them the take still moves stiffly. When you are content with the poses, send the same request once more with "
+SAME = "The poses pass. For an optional variation, repeat with "
 NEAR = "{count} left, none over 5 cm. Correct what matters. The drawing works all the same, and between the poses the take still moves stiffly: send the same request once more with "
 KEPT = " Hands, feet, steps and held things keep their places. If that fails a check, you get this take again."
-KEEP = ("Keep between in the request whenever you change a pose or anything else. Without it you get the stiff way between the poses again.")
+KEEP = ("Keep between in the request whenever you change a pose during optional edits.")
 LOOK = "hand_in_air", "cup_not_at_lips"                            # Reminders that fail nothing. An agent that stops at passed would not read them.
-FIRST = "Read the first of warnings before you stop: it breaks no limit, and whoever watches will see it. "
+FIRST = "Optional review of the first warning may help spot a visible issue. "
 DRAWN = "between {\"text\":\"<what the person does, in English>\"}"
 NEXT = SAME+DRAWN+". A model draws natural movement between them, which takes a few minutes."+KEPT
 QUICK = (SAME+"between {\"trunk\":true}. In seconds the trunk goes along with the hands as it does in people. Where arms or a walk still look stiff, use "+DRAWN
@@ -126,7 +126,7 @@ def _bodiless(args):
 
 
 def offer(status, jobs, drawn):
-    """Says in the answer, not in the file, what is left to do for a take of poses that pass, or nearly. An agent stops at passed: true."""
+    """Says in the answer, not in the file, what is left to do for a take of poses that pass, or nearly. Further work after a pass is optional."""
     result = status.get("result") if status.get("state") == "done" else None
     keys = result.get("keys") if isinstance(result, dict) else None
     if not isinstance(keys, dict) or type(keys.get("passed")) is not bool or keys.get("draft"):

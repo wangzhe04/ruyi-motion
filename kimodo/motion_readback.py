@@ -30,14 +30,20 @@ _TOUCH = rules.at("clearance.skin")
 
 
 def validate(rows, objects=()):
-    names = set()
+    names, faults = set(), []
     for i, row in enumerate(rows):
-        motion_solids.validate(row, f"obstacles[{i}]")
+        try:
+            motion_solids.validate(row, f"obstacles[{i}]")
+        except ValueError as exc:
+            faults.append(str(exc))
+            continue
         if row["name"] in names:
-            raise ValueError(f"obstacles[{i}].name '{row['name']}' is used twice")
+            faults.append(f"obstacles[{i}].name '{row['name']}' is used twice")
         if "object" in row and row["object"] not in objects:
-            raise ValueError(f"obstacles[{i}].object '{row['object']}' is not in objects")
+            faults.append(f"obstacles[{i}].object '{row['object']}' is not in objects")
         names.add(row["name"])
+    if faults:
+        raise ValueError("\n".join(faults))
 
 
 def _index(sk):

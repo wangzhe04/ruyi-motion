@@ -67,7 +67,7 @@ _PERFORMER = dict(
     degrees=dict(type="string", enum=list(keys.DEGREES), description="With source, angles work as in motion_keyframe base.degrees."),
     sourceStart=_number(0, 9599, "integer"), sourceEnd=_number(3, 9600, "integer"),
     contacts=dict(type="array", items=dict(type="object"), maxItems=24, description="As in motion_keyframe. object may be a place on a partner."),
-    **{name: dict({} if name == "face" else dict(type="boolean" if name == "surface" else "number" if name == "characterScale" else "array" if name in ("ballistic", "offsets", "chains") else "object"),
+    **{name: dict(type=["boolean", "object"] if name == "face" else keys.PROPERTIES[name]["type"],
                   description="As in motion_keyframe.") for name in _OWN if name != "contacts"})
 STRENGTH = _number(.05, 1, description="0.2 is a nudge, 0.5 a solid hit, 1 throws the body off its feet's place.")
 STEP = dict(anyOf=[dict(type="boolean"), _number(0, 1.5)], description="Balance step. Default true: from a strength of about 0.4 the feet catch the body. false keeps them "

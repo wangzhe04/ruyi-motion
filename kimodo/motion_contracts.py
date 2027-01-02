@@ -104,7 +104,7 @@ WORDS = {
         "frames": "",
         "continues": "{source*,frame}",
         "ballistic": "{startFrame*: last on the ground, endFrame*: landing}",
-        "between": "Passed? Resend with {text: action}: natural movement. source,samples,seed",
+        "between": "Optional. Resend with {text: action} for flow. source,samples,seed",
         "layers": "{alive,protectTouches,phrasing,bracedSteps,panelReach,passageFit,seatFit:true|linkedHands,lapFit:both,settle,breath:{amplitudeDegrees,periodSeconds}}",
         "style": "{tired,heavy,proud,nervous,exaggerated: 0..1}",
         "draft": "No checks.",

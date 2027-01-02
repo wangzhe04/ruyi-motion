@@ -55,13 +55,12 @@ def validate(args, schema, check):
     _require(len(given) == 1, f"Give exactly one of source, example and request, got {', '.join(given) or 'none'}.")
     _require("kits" in args, "kits is missing: the things to fit it to, for example [{\"preset\": \"suv\"}].")
     if "request" in args:
-        from jsonschema import ValidationError, validate as valid
+        from jsonschema import Draft202012Validator
         from motion_keys import explain
         _require("wait" not in args["request"], "request.wait is invalid. Move wait to the outer motion_fit call.")
-        try:
-            valid(args["request"], schema)
-        except ValidationError as error:
-            raise ValueError("request."+explain(error)) from None
+        errors = list(Draft202012Validator(schema).iter_errors(args["request"]))
+        if errors:
+            raise ValueError("\n".join(dict.fromkeys("request."+explain(e) for e in errors))) from errors[0]
         check(args["request"])
     if "example" in args:
         from motion_recipes import example

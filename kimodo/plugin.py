@@ -25,6 +25,7 @@ import motion_findings
 import motion_hyperlink as rlink
 import motion_library
 import motion_listing
+import motion_inputs
 from motion_quality import LIMITS, quality_policy, requirements
 import motion_rules
 import motion_short
@@ -107,6 +108,9 @@ def source(name, extensions, limit=64):
         motion_library.meant(name)
         raise ValueError(f"{name!r} is not a path inside the studio. Copy the file into the folder inbox of the studio (root in kimodo_info) "
                          "and call it inbox/<file>. Results are jobs/<job id>/motion.npz.")
+    if match := re.match(r"jobs/([a-fA-F0-9]{6,31})/", name):
+        ident = motion_inputs.Jobs(HOME / "jobs").resolve(match[1])
+        name = f"jobs/{ident}/"+name[match.end():]
     root = HOME.resolve()
     if name in rlink.snapshots:
         path = rlink.snapshots[name]
@@ -155,8 +159,8 @@ def tool(name, description, props, required=()):
     if name in rlink.SUBMIT:
         props.update(
             priority=dict(type="string", enum=["interactive", "normal", "background"],
-                          description="Optional waiting order in this studio. Default normal. Cannot interrupt or reprioritize an existing job."),
-            idempotencyKey=dict(ID, description="Optional unique request key, 32 lowercase hex digits. Reuse ONLY for identical retries."),
+                          description="Queue priority, normally normal. Cannot change an existing job."),
+            idempotencyKey=dict(type="string", minLength=1, maxLength=128, pattern=r"\S", description="Short name. Reuse only for identical retries."),
             expectedSources=dict(type="object", maxProperties=65, propertyNames=dict(maxLength=512),
                                  additionalProperties=dict(type="string", pattern="^[a-f0-9]{64}$"),
                                  description="Bind any declared source path to its expected SHA-256."))
@@ -187,6 +191,7 @@ FOOT_LOCK = dict(BOOL, default=False, description="Hold planted human feet. Step
 FILE = string("Studio path, e.g. inbox/a.npz or jobs/<id>/motion.npz, or real/<id>.")
 STUDIO_FILE = string("Path relative to the studio in kimodo_info.")
 ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
+JOB_REF = dict(type="string", pattern="^[a-fA-F0-9]{6,32}$")
 WAIT = number(0, 50)
 TYPES = ("root2d", "fullbody", "left-hand", "right-hand", "left-foot", "right-foot", "end-effector")
 FORMATS = ("kimodo", "soma-bvh", "g1-csv", "amass")
@@ -474,19 +479,19 @@ if "motion_fit" in rlink.SUBMIT:
 if "motion_follow" in rlink.SUBMIT:
     import motion_follow
     tool("motion_follow", motion_follow.DESCRIPTION, dict(motion_follow.PROPERTIES), ["source"])
-STATUS = ("Poll a job. Optionally wait up to {seconds} seconds. Returns relative artifact names. "
+STATUS = ("Poll by id or unique prefix (6+ digits). Wait up to {seconds} s. "
           "Use view=focus to see missed goals, conflicts, frames and next edits first. Use view=edits for complete proposed edit sets. "
           "Omit view for the full verified receipt. "
           "Only for recovery, scope=masters derives a separate receipt for all motion NPZ masters. Other outputs "
           "remain unverified. Rebuild previews using kimodo_review with expectedSources.")
 tool("kimodo_status", STATUS.format(seconds=15),
-     {"id": ID, "wait": number(0, 15), "scope": enum("masters"), "view": enum("focus", "edits")}, ["id"])
-tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["id"])
+     {"id": JOB_REF, "wait": number(0, 15), "scope": enum("masters"), "view": enum("focus", "edits")}, ["id"])
+tool("kimodo_cancel", "Request cancellation of one running job.", {"id": JOB_REF}, ["id"])
 PROJECT = {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}
 if rlink.planner():
     import motion_plan
-    tool("motion_plan", "Check poses and timing. Give frame, support and pelvis for manual poses. With way auto, leave the body to the solver. "
-         "Get examples from motion_guide. Only motion_keyframe checks the full request. Read-only.",
+    tool("motion_plan", "Check timing and poses. Give frame, support and pelvis or use way auto. "
+         "Read-only. Full checks in motion_keyframe.",
          motion_plan.SCHEMA, ["poses"])
     tool("motion_guide", "Use actions for the index or named poses, example for a whole request, contract for the full tool schema. Read-only. "
          "For tool selection and examples ask topics=['engine']; for FBX, Blender, "
@@ -509,7 +514,7 @@ tool("motion_editor_import", "WRITE to a locally authorized Blender/Godot/UE pro
      "For recovery inspect the current revision, then use verifyOnlyId and a new "
      "request key to verify an existing import without creating a second asset.", {
          "project": PROJECT, "expectedRevision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-         "verifyOnlyId": dict(ID, description="Original motion_editor_import job id, requires editorVerifyOnly capability."),
+         "verifyOnlyId": dict(JOB_REF, description="Original motion_editor_import job id, requires editorVerifyOnly capability."),
          "source": STUDIO_FILE}, ["source", "expectedSources", "project", "expectedRevision"])
 tool("motion_editor_playback", "WRITE a new action set into a locally granted Godot project. Supply 2–24 "
      "imported animations in playback order and bind each editor.json to its SHA-256 using expectedSources. "
@@ -519,7 +524,7 @@ tool("motion_editor_playback", "WRITE a new action set into a locally granted Go
              type="object", additionalProperties=False, required=["name", "asset", "source"], properties={
                  "name": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,47}$"},
                  "asset": {"type": "string", "pattern": "^Ruyi_[a-f0-9]{32}$"},
-                 "source": {"type": "string", "pattern": r"^jobs/[a-f0-9]{32}/editor\.json$"}})),
+                 "source": {"type": "string", "pattern": r"^jobs/[a-f0-9]{6,32}/editor\.json$"}})),
          "blendFrames": dict(number(0, 120), default=6)},
      ["project", "expectedRevision", "actions", "expectedSources"])
 
@@ -687,12 +692,36 @@ def require_tool(name):
 
 def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     """meta is what came with the call beside its arguments. Only an approval in it counts, and only for a submission."""
-    from jsonschema import ValidationError, validate
-    json.dumps(args, allow_nan=False)
+    from jsonschema import Draft202012Validator, ValidationError, validate
     require_tool(name)
     schema = TOOLS[name]["inputSchema"]
+    fields, faults = [], []
+    jobs = motion_inputs.Jobs(HOME / "jobs")
+    shapes = dict(schema["properties"])
+    if name == "motion_scene":
+        shapes.update(motion_cast.FULL["properties"])
+    if name == "motion_fit":
+        shapes["request"] = BASE_TOOLS["motion_keyframe"]["inputSchema"]
+    if "craft" in shapes:
+        shapes["craft"] = CRAFT
+        if "phases" in shapes:
+            phase = shapes["phases"]["items"]
+            shapes["phases"] = dict(shapes["phases"], items=dict(phase, properties={**phase["properties"], "craft": CRAFT}))
+    if name == "motion_guide":
+        shapes.update(action=shapes["actions"], topic=shapes["topics"])
+    if name == "motion_find":
+        shapes.update(query=shapes["want"], text=shapes["want"])
+    extra = TOOLS["motion_keyframe"]["inputSchema"] if name == "motion_plan" and "motion_keyframe" in TOOLS else None
+    args = motion_inputs.from_text(args, dict(type="object", properties=shapes), fields, "", extra)
+    json.dumps(args, allow_nan=False)
+    args = jobs.expand(args, faults)
+    if name == "kimodo_status" and isinstance(args, dict) and args.get("view") and "scope" in args:
+        faults.append("scope=masters is a recovery receipt. Omit scope for view=focus or view=edits.")
     if "craft" in schema["properties"]:
-        args = checked_craft(args)
+        try:
+            args = checked_craft(args)
+        except ValueError as exc:
+            faults.append(str(exc))
     if name == "motion_keyframe" and "motion_plan" in TOOLS and isinstance(args, dict):
         # motion_plan takes the same request. What only it reads is no mistake here.
         args = {k: v for k, v in args.items() if k in schema["properties"] or k not in motion_plan.SCHEMA}
@@ -702,14 +731,14 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
         try:
             validate(args.pop("wait"), WAIT)
         except ValidationError as exc:
-            raise ValueError("wait: "+exc.message) from None
+            faults.append("wait: "+exc.message)
     if name == "motion_find" and isinstance(args, dict):
         # A single search has no ordering ambiguity. Keep the normal validation for conflicting fields.
         terms = args.keys() & {"want", "query", "text", "all"}
         if len(terms) == 1 and "all" not in terms:
             field = next(iter(terms))
-            if isinstance(args[field], str):
-                args = {**{k: v for k, v in args.items() if k != field}, "want": [args[field]]}
+            if isinstance(args[field], str) or field in fields and isinstance(args[field], list):
+                args = {**{k: v for k, v in args.items() if k != field}, "want": [args[field]] if isinstance(args[field], str) else args[field]}
     if name == "motion_guide" and isinstance(args, dict):
         # One of them is often asked for as a word instead of a list.
         for one, many in (("action", "actions"), ("topic", "topics")):
@@ -717,64 +746,78 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
                 args = {many if k == one else k: v for k, v in args.items()}
             if isinstance(args.get(many), str):
                 args = dict(args, **{many: [args[many]]})
-    try:
-        # What was sent stays as it is, for the digest that a person agreed to. dispatch mends it for good.
-        validate(motion_slips.mend(args)[0] if name in ("motion_keyframe", "motion_plan") and isinstance(args, dict) else args, schema)
-    except ValidationError as exc:
-        if name in ("kimodo_status", "kimodo_cancel") and exc.validator == "anyOf":
-            raise ValidationError("请填写任务 ID。Give the job ID as id or job.") from None
-        if name not in ("motion_keyframe", "motion_scene", "motion_perform", "motion_listen", "motion_fit", "motion_follow", "motion_plan", "motion_guide"):
-            raise
-        from motion_keys import explain
-        raise ValueError(explain(exc)+(motion_cast.longer(exc) if name == "motion_scene" else "")) from None
-    if name == "motion_scene":
-        # The list of tools shows the poses once, in motion_keyframe. Here they meet their full rules.
-        try:
-            validate({k: v for k, v in args.items() if k in motion_cast.FULL["properties"]}, motion_cast.FULL)
-        except ValidationError as exc:
-            from motion_keys import explain
-            raise ValueError(explain(exc)+motion_cast.longer(exc)) from None
+    checked = motion_slips.mend(args)[0] if name in ("motion_keyframe", "motion_plan") and isinstance(args, dict) else args
+    if name == "motion_plan" and isinstance(checked, dict) and "ballistic" in checked:
+        # The planner reads only complete flights. Unfinished windows still belong to keyframe validation.
+        checked = dict(checked, ballistic=motion_plan._flights(checked))
+    errors = list(Draft202012Validator(schema).iter_errors(checked))
+    if name == "motion_scene" and isinstance(args, dict):
         schema = motion_cast.FULL
+        errors.extend(Draft202012Validator(schema).iter_errors({k: v for k, v in args.items() if k in schema["properties"]}))
+    if errors:
+        if len(errors) == 1 and not faults:
+            exc = errors[0]
+            if name in ("kimodo_status", "kimodo_cancel") and exc.validator == "anyOf":
+                raise ValidationError("请填写任务 ID。Give the job ID as id or job.") from None
+            if name not in ("motion_keyframe", "motion_scene", "motion_perform", "motion_listen", "motion_fit", "motion_follow", "motion_plan", "motion_guide"):
+                raise exc
+        from motion_keys import explain
+        for exc in errors:
+            if name == "motion_plan" and exc.validator == "type" and list(exc.path) in (["objects"], ["obstacles"]):
+                try:
+                    motion_slips.odd({exc.path[0]: exc.instance})
+                except ValueError as problem:
+                    faults.append(str(problem))
+                    continue
+            faults.append(explain(exc)+(motion_cast.longer(exc) if name == "motion_scene" else ""))
+        if name == "motion_keyframe" and isinstance(checked, dict) and isinstance(checked.get("poses"), list):
+            motion_keys.limb_controls(checked["poses"], lambda ok, message: None if ok else faults.append(message))
+        raise ValueError("\n".join(dict.fromkeys(faults))) from errors[0]
+    if faults:
+        raise ValueError("\n".join(dict.fromkeys(faults)))
     args = typed_arguments(args, schema)
     if name == "motion_find":
         if ("want" in args) == ("all" in args):
             raise ValueError('Give want or all, for example {"want":["pick up a cup"]} or {"all":"en"}.')
-        return motion_library.everything(args["all"]) if "all" in args else motion_library.find(**args)
+        return motion_inputs.receipt(motion_library.everything(args["all"]) if "all" in args else motion_library.find(**args), fields)
     if name == "motion_guide":
         if "fields" in args and "contract" not in args:
             raise ValueError('Give the tool name with fields. 请同时写出工具名。'
                              '{"contract":"motion_keyframe","fields":["poses.leftHand"]}')
         if "contract" not in args:
             args, said = motion_slips.example(args)
-            return dict(motion_plan.guide(args), **({"readAs": said} if said else {}))
+            return motion_inputs.receipt(dict(motion_plan.guide(args), **({"readAs": said} if said else {})), fields)
         query = dict(tool=args.pop("contract"), fields=args.pop("fields", []))
         if full:
             require_tool(query["tool"])
         found = (hosted() if workbench else shorter()).guide(query)
         reply = motion_plan.guide(args) if args else dict(schema="ruyi.motion.guide.v1", readOnly=True)
-        return reply | found
+        return motion_inputs.receipt(reply | found, fields)
     # Waiting belongs to this call alone. Keep it out of the request, approval and admission lock.
     seconds = args.pop("wait", 0) if name in rlink.SUBMIT else 0
     view = args.get("view") if name == "kimodo_status" else None
-    if view and "scope" in args:
-        raise ValueError("scope=masters is a recovery receipt. Omit scope for view=focus or view=edits.")
     result = dispatch(name, args, schema, meta, closed)
     said = motion_slips.told(args) if name in ("motion_keyframe", "motion_plan") else {}
     if name == "kimodo_status" and "scope" not in args:
         motion_between_request.offer(result, HOME / "jobs", lambda: DEFAULT in ready_models())
-    if view:
-        import motion_focus
-        return motion_focus.show(result, view)
     if seconds and result["state"] == "running":
         result = poll(result, seconds, meta, closed)
-    return dict(result, **said) if said else result
+    if name == "kimodo_info" and result.get("recent"):
+        result["shortIds"] = [jobs.short(ident) for ident in result["recent"]]
+    if "id" in result and "scope" not in args:
+        import motion_summary
+        if name in rlink.SUBMIT:
+            jobs = motion_inputs.Jobs(HOME / "jobs")  # Admission may have added another matching prefix.
+        result = motion_summary.answer(result, jobs, view)
+    return motion_inputs.receipt(dict(result, **said) if said else result, fields)
 
 
 def poll(receipt, seconds, meta, closed):
     """A failed status check leaves the submission in effect."""
     ident = receipt["id"]
     try:
-        return call("kimodo_status", dict(id=ident, wait=seconds), meta, closed=closed)
+        result = call("kimodo_status", dict(id=ident, wait=seconds), meta, closed=closed)
+        return dict(result, readAs=receipt["readAs"]) if "readAs" in receipt else result
     except Exception as exc:
         return dict(receipt, pollError=reason(exc), next=f'Check kimodo_status {{"id": "{ident}"}}. Do not resubmit.')
 
@@ -786,6 +829,7 @@ def _trial_status(ident):
     job = HOME / "jobs" / ident
     record = job / "status.json"
     if record.resolve() != HOME.resolve() / "jobs" / ident / "status.json" or not record.is_file():
+        motion_inputs.Jobs(HOME / "jobs").resolve(ident)
         raise ValueError("No completed trial here. Open the original studio or submit the complete candidate.")
     status = read(record)
     if status.get("id") != ident or status.get("state") != "done":
@@ -898,7 +942,7 @@ def dispatch(name, args, schema, meta, closed=None):
         return submit(name, args, expected, HOME / "jobs" / uuid.uuid4().hex, priority, authored, asked, request)
 
     from filelock import FileLock
-    if not re.fullmatch(ID["pattern"], key):
+    if not valid_key(key):
         raise ValueError("Invalid idempotencyKey")
     # One short lock per studio covers admission only. A crashed server can never
     # silently resubmit a partially accepted operation with the same key.
@@ -949,18 +993,22 @@ def job_id(key):
     return hashlib.sha256(("ruyi.hyperlink.v1/motion/" + key).encode()).hexdigest()[:32]
 
 
+def valid_key(key):
+    return isinstance(key, str) and 1 <= len(key) <= 128 and bool(key.strip())
+
+
 def turned_down(params):
     """No job exists under the key of a failed submission, so its host need not look for one."""
     args = params.get("arguments") if isinstance(params, dict) and params.get("name") in rlink.SUBMIT else None
     key = args.get("idempotencyKey") if isinstance(args, dict) else None
-    return isinstance(key, str) and bool(re.fullmatch(ID["pattern"], key)) and not (HOME / "jobs" / job_id(key)).exists()
+    return valid_key(key) and not (HOME / "jobs" / job_id(key)).exists()
 
 
 def reason(exc):
     """An operating system error carries full local paths. The file's name is enough for the caller."""
     if isinstance(exc, OSError) and exc.strerror:
         return exc.strerror + (": " + Path(str(exc.filename)).name if exc.filename else "")
-    return str(exc)[:800]
+    return str(exc) if isinstance(exc, ValueError) and "\n" in str(exc) else str(exc)[:800]
 
 
 def never_started(job):
@@ -1013,16 +1061,19 @@ def patched_master(origin, expected):
 
 
 def submit(name, args, expected, job, priority="normal", authored=None, asked=None, digest=None):
+    faults = []
     for i, row in enumerate(() if name in rlink.ASSETS else args.get("scene", ())):
         start, end = row.get("startFrame", 0), row.get("endFrame", 9600)
         if start >= end:
-            raise ValueError(f"scene[{i}].startFrame is {start} and endFrame is {end}. "
-                             "Set endFrame above startFrame. The end is exclusive.")
+            faults.append(f"scene[{i}].startFrame is {start} and endFrame is {end}. "
+                          "Set endFrame above startFrame. The end is exclusive.")
         if "boxMin" in row:
             for axis, (low, high) in enumerate(zip(row["boxMin"], row["boxMax"])):
                 if low >= high:
-                    raise ValueError(f"scene[{i}].boxMin[{axis}] is {low} and boxMax[{axis}] is {high}. "
-                                     f"Set the lower {'XYZ'[axis]} bound below the upper bound.")
+                    faults.append(f"scene[{i}].boxMin[{axis}] is {low} and boxMax[{axis}] is {high}. "
+                                  f"Set the lower {'XYZ'[axis]} bound below the upper bound.")
+    if faults:
+        raise ValueError("\n".join(faults))
     if "space" in args:
         from motion_space import validate as validate_space
         validate_space(args["space"])
@@ -1300,7 +1351,7 @@ def public_tools(tools):
         schema["dependentSchemas"] = dict(schema["dependentSchemas"], timeMap=dict(timing, propertyNames=dict(enum=[*allowed, "wait"])))
     for name in ("kimodo_status", "kimodo_cancel"):
         schema = tools[name]["inputSchema"]
-        props = dict(schema["properties"], job=dict(ID, description="Alias for id. Give either one. 与 id 二选一。"))
+        props = dict(schema["properties"], job=dict(JOB_REF, description="Alias for id."))
         if name == "kimodo_status":
             props["wait"] = WAIT
         out[name] = dict(tools[name], inputSchema=dict(schema, properties=props, required=[],
@@ -1417,7 +1468,9 @@ def _serve(full, closed):
             if receipt is not None:
                 payload = poll(receipt, args["wait"], params.get("_meta"), closed)
             elif name == motion_short.ASK and brief and name in brief.shown:
-                payload = brief.contract(args)
+                fields = []
+                args = motion_inputs.from_text(args, motion_short.CONTRACT["inputSchema"], fields)
+                payload = motion_inputs.receipt(brief.contract(args), fields)
             elif name == "motion_guide":
                 payload = call(name, args, params.get("_meta"), workbench=isinstance(brief, motion_contracts.Shown), full=full)
             elif request is not None and waiting(params):

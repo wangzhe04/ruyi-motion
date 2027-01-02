@@ -266,7 +266,7 @@ DESCRIPTION = ("Author full skeleton motion at 30 fps with key poses, contacts a
                "Kits have named places for cars, doors, chairs, ladders. "
                "State props, steps and places in taskChecks, sliding contact in surfaceChecks. "
                "Poll kimodo_status. In result.keys check task, wayRequests, warnings, interaction, body, where. Look with kimodo_review. "
-               "When the poses pass, send it once more with between {text: what the person does} for natural movement between them.")
+               "After a pass, between {text: what the person does} is optional.")
 
 
 import motion_between_request  # noqa: E402
@@ -281,7 +281,11 @@ def explain(error):
         meant = [e for e in error.context if e.relative_schema_path[0] not in others]
         if not meant:
             break
-        error = meant[0]
+        branch = meant[0].relative_schema_path[0]
+        chosen = [e for e in meant if e.relative_schema_path[0] == branch]
+        if len(chosen) > 1:
+            return "\n".join(dict.fromkeys(map(explain, chosen)))
+        error = chosen[0]
     path = ""
     for part in error.absolute_path:
         path += f"[{part}]" if isinstance(part, int) else ("." if path else "") + str(part)
@@ -292,7 +296,7 @@ def explain(error):
             ' Write the key poses you plan, {"poses": [{"frame": 0, "name": "stands"}, ...]}. motion_guide has recipes to start from.'
             if gone == "poses" else "")
     if error.validator == "anyOf" and all("type" in form for form in size):
-        message = f"{error.instance!r} is not {' or '.join(form['type'] for form in size)}"
+        message = f"{error.instance!r} is not {' or '.join(str(form['type']) for form in size)}"
     if error.validator in ("maxItems", "minItems", "maxLength", "minLength"):
         message = (f"has {len(error.instance)} {'items' if 'Items' in error.validator else 'characters'}, "
                    f"{'at most' if error.validator.startswith('max') else 'at least'} {size}")
@@ -458,7 +462,7 @@ def _require(condition, message):
         raise ValueError(message)
 
 
-def _ordered(rows, where, frames):
+def _ordered(rows, where, frames, *, _require=_require):
     last = -1
     for i, row in enumerate(rows):
         frame = row["frame"]
@@ -468,7 +472,7 @@ def _ordered(rows, where, frames):
         last = frame
 
 
-def _windows(rows, where, frames, *, exclusive):
+def _windows(rows, where, frames, *, exclusive, _require=_require):
     for i, row in enumerate(rows):
         a, b = row["startFrame"], row["endFrame"]
         _require(b >= a+2, f"{where}[{i}] needs endFrame at least 2 after startFrame, got {a} to {b}.")
@@ -476,12 +480,12 @@ def _windows(rows, where, frames, *, exclusive):
         _require(limit is None or b <= limit, f"{where}[{i}].endFrame is {b}, the largest allowed value is {limit}.")
 
 
-def _grip(args, i, row, frames):
+def _grip(args, i, row, frames, *, _require=_require):
     """Who holds an object when, and that nothing else says where it is meanwhile."""
     where, held = f"objects[{i}]", row.get("held", [])
     _require(held or row.get("keys") or row.get("flights"), f"{where} needs keys that place it, held or flights.")
     _require(math.hypot(*row.get("points", (0, 1, 0))) > 1e-6, f"{where}.points must not be zero.")
-    _windows(held, where+".held", frames, exclusive=True)
+    _windows(held, where+".held", frames, exclusive=True, _require=_require)
     for a, b in zip(held, held[1:]):
         _require(a["startFrame"] < b["startFrame"], f"{where}.held must be in the order of its frames, got {a['startFrame']} before {b['startFrame']}.")
         _require(a["endFrame"] <= b["startFrame"], f"{where}.held: frame {b['startFrame']} belongs to two holds. One part holds it at a time, the "
@@ -562,19 +566,45 @@ def _palm_pose(args):
     return any("palmPose" in h for obj in args.get("objects", ()) for h in obj.get("held", ()))
 
 
+def limb_controls(poses, _require):
+    """Check independent control conflicts even when another field failed the schema."""
+    for i, pose in enumerate(poses):
+        if not isinstance(pose, dict):
+            continue
+        for key in LIMBS:
+            limb = pose.get(key)
+            if not isinstance(limb, dict):
+                continue
+            aimed = "thumb" if "thumb" in limb else "a palm direction" if isinstance(limb.get("palm"), list) else None
+            _require(aimed is None or not {"wristDegrees", "wristSideDegrees"} & limb.keys(),
+                     f"poses[{i}].{key} takes {aimed} or wrist degrees, not both. {'thumb' if aimed == 'thumb' else 'It'} works the wrist itself.")
+
+
 def validate(args, frames=None):
     """Refuse contradictions before a job exists. Reach problems are measured and reported later."""
     args = motion_kit.expand(motion_sequence.expand(args))
     frames = length(args) if frames is None else frames
-    motion_surface_check.validate(args, frames)
-    motion_task.validate(args, frames)
+    faults = []
+
+    def _require(condition, message):
+        if not condition:
+            faults.append(message)
+
+    def check(function, *values, **options):
+        try:
+            function(*values, **options)
+        except ValueError as error:
+            faults.append(str(error))
+
+    check(motion_surface_check.validate, args, frames)
+    check(motion_task.validate, args, frames)
     if "between" in args:
         import motion_between_request
-        motion_between_request.validate(args, frames)
+        check(motion_between_request.validate, args, frames)
     if _palm_pose(args):
         _require(motion_rules.rule() >= 44, "objects.held.palmPose requires rules 44 or later.")
         import motion_palm_pose
-        motion_palm_pose.validate(args, frames)
+        check(motion_palm_pose.validate, args, frames)
     if "protectTouches" in args.get("layers", {}):
         _require(motion_rules.rule() >= 31 and type(args["layers"]["protectTouches"]) is bool,
                  "Use boolean layers.protectTouches under rules 31 or later.")
@@ -638,13 +668,14 @@ def validate(args, frames=None):
         _require(row["name"] not in SPACES and names.count(row["name"]) == 1,
                  f"objects[{i}].name {row['name']!r} is reserved or used twice.")
         _require(math.hypot(*row.get("axis", (0, 1, 0))) > 1e-6, f"objects[{i}].axis must not be zero.")
-        _ordered(row.get("keys", ()), f"objects[{i}].keys", frames)
+        _ordered(row.get("keys", ()), f"objects[{i}].keys", frames, _require=_require)
         for j, key in enumerate(row.get("keys", ())):
             _require("degrees" in key or "position" in key, f"objects[{i}].keys[{j}] needs degrees or position.")
-        _grip(args, i, row, frames)
+        _grip(args, i, row, frames, _require=_require)
     known = ", ".join(names) or "none"
     poses = args["poses"]
-    _ordered(poses, "poses", frames)
+    _ordered(poses, "poses", frames, _require=_require)
+    limb_controls(poses, _require)
     if relative(args):
         _require(not any(args.get(k) for k in ("contacts", "objects", "ballistic", "offsets", "flow", "layers", "style", "tempo", "chains", "face", "speech")),
                  "by edits only the base. Leave other changes for a separate edit.")
@@ -678,20 +709,17 @@ def validate(args, frames=None):
             _require("position" in limb or not extra, f"{where}.{key}.{(extra or [''])[0]} needs position.")
             _require("relax" not in limb or "position" not in limb, f"{where}.{key} takes relax or position, not both.")
             _require("thumb" not in limb or math.hypot(*limb["thumb"]) > 1e-6, f"{where}.{key}.thumb must not be zero.")
-            aimed = "thumb" if "thumb" in limb else "a palm direction" if isinstance(limb.get("palm"), list) else None
-            _require(aimed is None or not {"wristDegrees", "wristSideDegrees"} & limb.keys(),
-                     f"{where}.{key} takes {aimed} or wrist degrees, not both. {'thumb' if aimed == 'thumb' else 'It'} works the wrist itself.")
-            _require(aimed != "a palm direction" or math.hypot(*limb["palm"]) > 1e-6, f"{where}.{key}.palm must not be zero.")
+            _require("thumb" in limb or not isinstance(limb.get("palm"), list) or math.hypot(*limb["palm"]) > 1e-6, f"{where}.{key}.palm must not be zero.")
             space = limb.get("space", "world")
             _require(space in SPACES or space in names,
                      f"{where}.{key}.space is {space!r}. Use world, pelvis, chest or an object name ({known}).")
             _require(not key.endswith("Foot") or space in SPACES[1:] or TIPS[0] <= limb.get("pitchDegrees", 0) <= TIPS[1],
                      f"{where}.{key}.pitchDegrees is {limb.get('pitchDegrees')}, allowed are {TIPS[0]} to {TIPS[1]}. "
                      "For a foot in the air of a body that rolls over, use space pelvis.")
-    _crossed_hands(args)
+    check(_crossed_hands, args)
     contacts = args.get("contacts", [])
-    _windows(contacts, "contacts", frames, exclusive=True)
-    _windows(args.get("ballistic", []), "ballistic", frames, exclusive=False)
+    _windows(contacts, "contacts", frames, exclusive=True, _require=_require)
+    _windows(args.get("ballistic", []), "ballistic", frames, exclusive=False, _require=_require)
     flights = sorted((row["startFrame"], row["endFrame"]) for row in args.get("ballistic", []))
     _require(all(a[1] < b[0]+1 for a, b in zip(flights, flights[1:])), "ballistic windows overlap.")
     for i, row in enumerate(contacts):
@@ -706,16 +734,17 @@ def validate(args, frames=None):
                 _require(row["endFrame"] <= a+1 or row["startFrame"] >= b,
                          f"contacts[{i}] holds {row['joint']} on the ground during the flight {a} to {b}. "
                          f"End it at {a+1} or start it at {b}.")
-    motion_hits.validate(args, frames)
-    motion_throw.validate(args, frames)
-    motion_readback.validate(args.get("obstacles", ()), names)
-    _boxed(args)
+    check(motion_hits.validate, args, frames)
+    check(motion_throw.validate, args, frames)
+    check(motion_readback.validate, args.get("obstacles", ()), names)
+    if not faults:  # Solid geometry depends on valid objects, holds and shapes.
+        check(_boxed, args)
     parts = [row["part"] for row in args.get("offsets", [])]
     _require(len(parts) == len(set(parts)), "offsets names the same part twice.")
     _require("base" not in args or not any("way" in row for row in poses), "way chooses the body of a new motion. With base write pelvis or spine yourself.")
     base = args.get("base", {})
     _require(base.get("startFrame", 0) < base.get("endFrame", 9600), "base.endFrame must be after startFrame.")
-    motion_timeline.check(args)
+    check(motion_timeline.check, args)
     if _grip_offsets(args):
         _require(motion_rules.rule() >= 17 and not args.get("draft"), "gripOffsetMetres needs a full take under rules 17 or later.")
         for obj in objects:
@@ -728,10 +757,12 @@ def validate(args, frames=None):
                     _require(isinstance(delta, list) and len(delta) == 3 and all(type(v) in (int, float) and math.isfinite(v) for v in delta)
                              and math.hypot(*delta) <= .02+1.e-12, "gripOffsetMetres needs three local coordinates within 0.02 m.")
         import motion_grasp_offset
-        motion_grasp_offset.validate(args)
-    motion_face.validate(args)
+        check(motion_grasp_offset.validate, args)
+    check(motion_face.validate, args)
     if "chains" in args:
-        motion_chains.validate(args["chains"])
+        check(motion_chains.validate, args["chains"])
+    if faults:
+        raise ValueError("\n".join(dict.fromkeys(faults)))
 
 
 def pins(name, args, frames):
@@ -973,11 +1004,13 @@ def keyframe(job, args, progress):
     with timed(progress, "exportMs"):
         save_kimodo_npz(str(job / "motion.npz"), motion)
     values = arrays(job / "motion.npz")
+    readout = {}
     if args.get("draft"):
         keys = drafted(args, solver.replay(values, sk), sk, ways)
     else:
         details = []
-        keys = assess(args, stepped, notes, values, sk, base, sourced, detours, details, ways, selection=selection)
+        keys = assess(args, stepped, notes, values, sk, base, sourced, detours, details, ways, selection=selection,
+                      readout=readout if "between" not in args else None)
         if motion_rules.rule() >= 6 and (details or "ways" in keys):
             import motion_fixes
             loaded, seconds = {stepped["poses"][i]["frame"]: pose for i, pose in sourced.items()}, monotonic()-started
@@ -1016,6 +1049,15 @@ def keyframe(job, args, progress):
                   rootMotion=args.get("rootMotion", "travel"), unreal=unreal,
                   metrics=evidence(values, sk, ground=ground, contact_source="authored_and_measured"),
                   profile=motion_profile(values, sk, FPS), keys=keys)
+    report.update(readout)
+    if "between" in args and not keys.get("draft"):
+        # A between-pose pass can replace the motion after assessment. Read only the delivered tracks.
+        import motion_landings
+        import motion_summary
+        from motion_around import of_request
+        stage = of_request(args, solver.replay(values, sk), sk, keys.get("parts"))
+        if summary := motion_summary.measure(stage, keys, motion_landings.measure(stage)):
+            report["measured"] = summary
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
     inherited, things = things_of_base(args, clip, values, sk, job)
@@ -1471,7 +1513,7 @@ def drafted(args, tracks, sk, ways=None):
     return dict(keys, ways=ways) if ways else keys
 
 
-def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, ways=None, *, selection=None, solved=None):
+def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, ways=None, *, selection=None, solved=None, readout=None):
     """The whole report, from the request and the delivered file alone. verify builds it again and compares."""
     import motion_keys_solve as solver
     from motion_edit import placement
@@ -1515,7 +1557,7 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
         load_clearance(keys, asked, tracks, sk)
     if spot := placement(data["root_positions"], args.get("characterScale", 1.)):
         keys["placement"] = spot
-    keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys, details), motion_rules.rule()
+    keys["interaction"], keys["rules"] = interaction(asked, tracks, sk, base, keys, details, readout=readout), motion_rules.rule()
     if ways:
         keys["ways"] = ways
     if trace["detours"]:
@@ -1543,7 +1585,7 @@ def load_clearance(keys, asked, tracks, sk):
             keys["loadClearance"] = hits
 
 
-def interaction(args, tracks, sk, base, keys, details=None):
+def interaction(args, tracks, sk, base, keys, details=None, *, readout=None):
     """How the take reads to an animator: scores, and the worst three things with what to write. It never fails a take."""
     import motion_interaction
     from motion_around import Stage, foreign, of_request
@@ -1569,6 +1611,10 @@ def interaction(args, tracks, sk, base, keys, details=None):
         measured = motion_task.soles(stage, keys)
         keys["task"] = motion_task.report(stage, keys, goals, judged.get("propSupport", {}), study, measured,
                                           scan_seats=motion_rules.rule() >= 40)
+        if readout is not None and measured is not ...:
+            import motion_summary
+            if summary := motion_summary.measure(stage, keys, measured):
+                readout["measured"] = summary
     return judged
 
 
