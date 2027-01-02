@@ -26,7 +26,7 @@
   "tiptoe": {"start": 0.3, "range": [6, 40], "knee": 10, "shares": {"pelvis": [0, 0.11], "back": [-10, 0], "heel": [0, 1], "collarAhead": [-3, 0.58], "collarUp": [-3, 1.05]}},
   "bend": {"start": 0.15, "range": [36, 132], "knee": 30, "shares": {"pelvis": [-5, 0.54], "back": [5, 0.46], "collarAhead": [8, 0.05], "collarUp": [-22, 0.32]}},
   "squat": {"start": 0.6, "range": [30, 100], "knee": 120, "shares": {"pelvis": [-8, 0.5], "back": [8, 0.5], "heel": [12, 0], "collarAhead": [5, 0.11], "collarUp": [-25, 0.41]},
-    "people": {"range": [8, 62], "knee": [95, 0.8, 140]}},
+    "people": {"range": [8, 62], "knee": [95, 0.8, 135]}},
   "kneel": {"start": 2.4, "perSecond": 0.04, "seconds": 0.8, "range": [5, 80], "shares": {"thigh": [28, -0.44], "pelvis": [11, 0.73], "back": [-11, 0.27], "collarAhead": [-1, 0.15], "collarUp": [4, -0.11]}}
  },
  "values": {

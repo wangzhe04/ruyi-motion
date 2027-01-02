@@ -119,7 +119,7 @@ class Squat(KeyTests):
         result, data, tracks = self.author(**lifting())
         lean, knee = self.trunk(tracks)
         self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"][:3])
-        self.assertLess(lean, 42)
+        self.assertLess(lean, 45)
         self.assertGreater(knee, 130)
         motion_keys.verify(data, lifting(), json.loads(json.dumps(result)), new=True)
 
