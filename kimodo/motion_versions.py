@@ -442,12 +442,14 @@ def make(job, args, progress):
         made = _draw(job, args, progress, executor)
     rows = [row for row, _ in made]
     pairs = distances([points for _, points in made])
-    clips = []
+    clips, told = [], None
     for row in rows:
         if "path" not in row:
             continue
         folder = job/f'{row["take"]:02d}'
         report, request = read(folder/"edit.json"), read(folder/"request.json")["args"]
+        if row["passed"] and told is None:
+            told = [f'Take {row["take"]}: {text}' for text in report.get("measured", ())[:4]]
         row["files"] = ["request.json", *link.outputs("motion_keyframe", request, report)]
         if spec.get("loop"):
             row["gapCm"] = report["loop"]["after"]["poseGapMetres"]*100*request.get("characterScale", 1.)
@@ -468,7 +470,7 @@ def make(job, args, progress):
                 row["glb"] = row["path"][:-3]+"glb"
                 clips.append(clip)
     passed = sum(row["passed"] for row in rows)
-    verdict = f"{count} versions, "+("all sound" if passed == count else f"{passed} sound")
+    verdict = f"{count} versions, "+("the bodies of all are sound" if passed == count else f"{passed} with a sound body")
     result = dict(count=count, seed=spec.get("seed", 1), passed=passed, takes=rows, distances=pairs, minimumCm=MIN_CM,
                   files=["sheet.png"], sheet=f"jobs/{job.name}/sheet.png")
     if spec.get("loop") and all("frames" in row for row in rows):
@@ -483,10 +485,11 @@ def make(job, args, progress):
         verdict += ". sheet.png"
     resets = sorted({name for row in rows for name in row.get("resetProps", ())})
     if resets:
-        verdict += ". Reset on repeat — "+", ".join(resets)
+        verdict += f". At each repeat {', '.join(resets)} jump{'s' if len(resets) == 1 else ''} back to the start"
+    verdict += ". Not checked: whether this is what was asked. Compare the sheet with the request"
     progress("drawing the versions together")
     sheet(job, rows)
-    result.update(verdict=verdict+".", versions=[line(row) for row in rows])
+    result.update(verdict=verdict+".", versions=[line(row) for row in rows], **({"measured": told} if told else {}))
     return result
 
 

@@ -170,7 +170,7 @@ def answer(status, full=None):
         return status
     intro = {}
     if "versions" in result and "verdict" in result:
-        intro.update(verdict=result["verdict"], versions=result["versions"])
+        intro.update({key: result[key] for key in ("verdict", "versions", "measured") if key in result})
     loop = result.get("loop") or result.get("loopCheck")
     if not isinstance(loop, dict):
         loop = {}

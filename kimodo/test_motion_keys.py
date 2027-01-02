@@ -723,9 +723,9 @@ class GeometryTests(KeyTests):
         result, data, tracks = self.author(**args)
         keys = result["keys"]
         self.assertTrue(keys["passed"], keys["warnings"])
-        self.assertIn("1.9 m straight ahead", result["measured"])
-        self.assertIn("left", result["measured"])
-        self.assertIn("right", result["measured"])
+        self.assertIn("1.9 m straight ahead", " ".join(result["measured"]))
+        self.assertIn("left", " ".join(result["measured"]))
+        self.assertIn("right", " ".join(result["measured"]))
         self.assertEqual((keys["clearance"], [row["frame"] for row in keys["body"]]), ([], [0, 75]))
         self.assertIn(f"pelvis {data['root_positions'][75, 1]:.2f} high", keys["body"][1]["body"])
         self.assertGreaterEqual(len(keys["steps"]), 3)

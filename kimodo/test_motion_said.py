@@ -17,7 +17,7 @@ SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_as
     motion_child motion_corner motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_reminders motion_seat_approach motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
-    motion_inputs="admission receipts", plugin="admission receipts", motion_cast="touch receipts", motion_views="picture receipts",
+    motion_inputs="admission receipts", plugin="admission receipts", motion_versions="what a version changed", motion_cast="touch receipts", motion_views="picture receipts",
     motion_cast_picture="frame receipts", motion_findings="structured rows",
     engine="hands on what motion_quality says", motion_asset_ue="hands on what motion_child says", motion_editor="hands on what motion_child says", motion_phases="hands on what motion_craft says",
     motion_glb="writes the notes of the file, which are no warnings", motion_take="writes the notes of view.json", motion_view="writes the notes of view.json", motion_craft="its notes have a kind",
