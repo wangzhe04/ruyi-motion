@@ -63,8 +63,25 @@ def _runs(mask, gap=4):
     return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
 
 
+def exclude_touches(stage, joint, free):
+    """Exclude skin contact even when nobody wrote a hold or a support."""
+    import numpy as np
+    import motion_skin
+    frames = np.flatnonzero(free)
+    for first in range(0, len(frames), 64):
+        at = frames[first:first+64]
+        skin = motion_skin.all_of(joint, stage.turned[at], stage.xyz[at], stage.size)
+        free[at] &= skin[:, :, 1].min(axis=1) > stage.ground+.005
+        for solid in stage.placed:
+            if solid.ghost:
+                continue
+            way = stage.placed.way(solid, stage.n)
+            points = skin if way is None else np.einsum("nji,nmj->nmi", way[0][at], skin-way[1][at, None])
+            free[at] &= solid.distance(points).min(axis=1) > .005
+
+
 @motion_geometry_cache.remember("clearance")
-def clearance(tracks, sk, obstacles, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None):
+def clearance(tracks, sk, obstacles, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None, report_soft=False):
     """Deepest overlap per body part and solid, in the units of the tracks. `scale` is the size of this body.
 
     `objects` maps a name to its rotation and position per frame. `fists` are (object, side, first, end) of what a hand holds,
@@ -72,7 +89,7 @@ def clearance(tracks, sk, obstacles, poses=(), objects=None, *, homes=None, fist
     """
     import motion_clearance
     return motion_clearance.measure(tracks, sk, obstacles, _BODY, _runs, poses, objects, homes=homes, fists=fists, touches=touches,
-                                    scale=scale, ground=ground)
+                                    scale=scale, ground=ground, report_soft=report_soft)
 
 
 _FIX = dict(head="Bend the spine, lean back or lower the pelvis before that frame.", torso="Move the pelvis path around it.")

@@ -22,31 +22,28 @@ class SheetFrameTests(unittest.TestCase):
         # A clip that ends first ends the film.
         self.assertEqual(plugin.review_window(dict(start=1, seconds=5), 60), (30, 59))
 
-    def test_a_frame_outside_is_refused_with_the_valid_range(self):
-        plugin.check_sheet_frames(dict(frames=[0, 30, 69]), 70)
+    def test_frames_after_the_film_use_its_last_sample(self):
         near = dict(seconds=2, frames=[60, 62, 65])
-        with self.assertRaisesRegex(ValueError, "Frame 60 .*frames 0 to 59"):
-            plugin.check_sheet_frames(near, 300)
-        self.assertEqual(near["frames"], [60, 62, 65])
+        notes = []
+        self.assertEqual(plugin.check_sheet_frames(near, 300, notes=notes), [59])
+        self.assertEqual(near["frames"], [59])
+        self.assertEqual(len(notes), 3)
         for frames in ([0, 69, 70, 72], [90], [3, 500]):
-            with self.assertRaisesRegex(ValueError, r"not in the film\. It shows frames 0 to 69\. Ask for frames in that range"):
-                plugin.check_sheet_frames(dict(frames=frames), 70)
+            self.assertEqual(plugin.check_sheet_frames(dict(frames=frames), 70)[-1], 69)
         with self.assertRaisesRegex(ValueError, "Frame 29 is not in the film. It shows frames 30 to 44"):
             plugin.check_sheet_frames(dict(frames=[29], start=1, seconds=.5), 300)
         with self.assertRaisesRegex(ValueError, "Frame 60 .*frames 0 to 59"):
             plugin.check_sheet_frames(dict(frames=[60], start=2), 60)
 
     def test_film_ends_before_the_frame_count(self):
-        with self.assertRaisesRegex(ValueError, "Frame 123 .*frames 0 to 122"):
-            plugin.check_sheet_frames(dict(frames=[123]), 123)
+        self.assertEqual(plugin.check_sheet_frames(dict(frames=[123]), 123), [122])
         self.assertEqual(plugin.review_window(dict(fps=60), 70), (0, 69))
 
-    def test_sheet_refuses_frames_between_film_samples(self):
+    def test_sheet_uses_nearest_film_samples(self):
         for frames in ([1], [0, 1, 2]):
             with self.subTest(frames=frames):
                 args = dict(sourceFps=60, fps=30, frames=frames)
-                with self.assertRaisesRegex(ValueError, "Frame 1 .*fps=60"):
-                    plugin.check_sheet_frames(args, 60)
+                self.assertEqual(plugin.check_sheet_frames(dict(args), 60), [0] if len(frames) == 1 else [0, 1])
                 self.assertEqual(plugin.check_sheet_frames(dict(args, fps=60), 60), frames)
         self.assertEqual(plugin.check_sheet_frames(dict(sourceFps=60, fps=30, frames=[4, 0, 2]), 60), [0, 1, 2])
 
@@ -69,11 +66,17 @@ class SheetFrameTests(unittest.TestCase):
               self.assertRaisesRegex(ValueError, "Frame 48 is start 2.00")):
             plugin.submit("kimodo_review", args, {}, None)
 
-    def test_the_tool_takes_view_and_up_to_sixteen_frames(self):
+    def test_the_tool_accepts_longer_lists_and_shows_sixteen_frames(self):
         from jsonschema import ValidationError, validate
         schema = plugin.TOOLS["kimodo_review"]["inputSchema"]
         validate(dict(source="a.npz", view="follow", frames=list(range(16))), schema)
-        for bad in (dict(view="left"), dict(frames=list(range(17))), dict(frames=[]), dict(frames=[-1]), dict(frames=[1.5])):
+        request = dict(source="a.npz", frames=list(range(35)))
+        validate(request, schema)
+        notes = []
+        plugin.review_request(request, notes)
+        self.assertEqual((len(request["frames"]), request["frames"][-1]), (16, 34))
+        self.assertIn("16", notes[0])
+        for bad in (dict(view="left"), dict(frames=[]), dict(frames=[-1]), dict(frames=[1.5])):
             with self.assertRaises(ValidationError):
                 validate(dict(source="a.npz", **bad), schema)
 

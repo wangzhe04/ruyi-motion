@@ -41,7 +41,7 @@ DESCRIPTIONS = {
         "importing into a project, set unreal=true for Unreal or blender=true for Blender. G1 clips combine only with G1 and cannot export to Unreal. Poll kimodo_status "
         "and check result.warnings.",
     "motion_scene":
-        "Make people shake hands, pass a cup, fight or carry a box together. Give each person poses or a clip. Metres, degrees, 30 fps. * is required. Two shake hands: "
+        "Make people shake hands, pass a cup, fight or carry a box together. Give each person poses or a clip. In scenes use pelvis, spine and feet instead of way. Metres, degrees, 30 fps. * is required. Two shake hands: "
         '{"performers":{"a":{"place":{"position":[0,0,-0.45]},"poses":[{"frame":0},{"frame":75}]},"b":{"place":{"position":[0,0,0.45],"yawDegrees":180},'
         '"poses":[{"frame":0},{"frame":75}]}},"touches":[{"who":"a.right-hand","on":"b.right-hand","as":"shake","startFrame":25,"endFrame":55}]}. '
         "A hold ends just before endFrame. You get one motion.npz per person with a shared clock and origin. Use jobs/<id>/scene.json "
@@ -51,7 +51,7 @@ DESCRIPTIONS = {
         "Make a motion repeat smoothly at 30 fps. Use one motion.npz or jobs/<id>/scene.json for everyone together. The last frame of the source window becomes the "
         "first pose of the next round. End the window on a frame that repeats the first pose. If none does, use searchFrames with one 30 fps motion.npz. Set loopMode to "
         "travel to keep horizontal movement or inPlace to remove it. The loop includes the closing pose, so periodFrames is one less than the window length. To play "
-        "several rounds, use repeat on the clip in motion_compose. Poll kimodo_status.",
+        "several rounds, use repeat on the clip in motion_compose. Poll kimodo_status for the end gap and sideways drift of planted feet.",
     "motion_asset_import":
         "Turn one inspected humanoid clip into an editable motion. You get motion.npz on the SOMA skeleton with 77 joints at 30 fps. If several clips match, copy "
         "action, slot and armature exactly from the inspection. Blender and Unreal exports are off by default. Poll kimodo_status, then check the motion with "
@@ -77,7 +77,7 @@ WORDS = {
         "poses.move": "The way starts here. walk,turn,run: pelvis at both ends and no feet, the engine places the steps.",
         "poses.pelvis": "{position: y 1.0 standing, 0.55 seated; yawDegrees 0 faces +Z, 90 +X; pitchDegrees + tips forward; rollDegrees + leans left; anchor,offset}",
         "poses.spine": "{leanDegrees + forward, sideDegrees + left, twistDegrees + left}",
-        "poses.head": "{lookAt: xyz/name} or {yawDegrees + left, pitchDegrees + down, rollDegrees + left}",
+        "poses.head": "{lookAt: xyz/name or yawDegrees + left, pitchDegrees + down, rollDegrees + left}",
         "poses.leftHand": "{position: centre of the palm, anchor, offset, hover, swivelDegrees + elbow out, wristDegrees + to the palm, wristSideDegrees + to thumb}",
         "poses.leftHand.space": "world if left out; pelvis, chest: [left, up, forward] or object.",
         "poses.leftHand.palm": "Word from pelvis. [x,y,z]: in space.",
@@ -126,7 +126,7 @@ WORDS = {
         "performers": "Map each short name (a, b) to one person. With place, write each as if alone at the origin facing +Z, +X to their left.",
         "performers[]": "{sourceStart, sourceEnd, contacts, ballistic, offsets, layers, surface, characterScale, style, tempo, speech, chains, face}",
         "performers.place": "Sets their place: {position: [x,y,z], yawDegrees: 0 faces +Z, 90 +X}. Objects, obstacles, places on partners and space 'scene' stay in scene metres.",
-        "performers.poses": "As in motion_keyframe, same units and signs. For space or lookAt you can use b.left-shoulder, b.head, b.right-hand.",
+        "performers.poses": "As in motion_keyframe except way and by. For space or lookAt you can use b.left-shoulder, b.head, b.right-hand.",
         "performers.kit": "Use the kit name instead of place. Pose at the origin. For a car named car with sides set to both, use car-left or car-right.",
         "performers.mirror": "true: the poses are written for the left side of the kit, and this person is on its right one.",
         "performers.source": "A finished motion.npz instead of poses. With both, poses edit it.",

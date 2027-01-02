@@ -17,6 +17,8 @@ SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_as
     motion_child motion_corner motion_drive motion_flight motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_reminders motion_seat_approach motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
+    motion_inputs="admission receipts", plugin="admission receipts", motion_cast="touch receipts", motion_views="picture receipts",
+    motion_cast_picture="frame receipts", motion_findings="structured rows",
     engine="hands on what motion_quality says", motion_asset_ue="hands on what motion_child says", motion_editor="hands on what motion_child says", motion_phases="hands on what motion_craft says",
     motion_glb="writes the notes of the file, which are no warnings", motion_take="writes the notes of view.json", motion_view="writes the notes of view.json", motion_craft="its notes have a kind",
     motion_interaction="its findings have a kind", motion_follow="its places have a kind", motion_follow_room="its camera warnings become look rows with a kind",
@@ -469,6 +471,16 @@ class Sentences(unittest.TestCase):
             "No job has this ID. Nothing was submitted under it. Closest jobs: 012345, 123456",
             "expectedSources.jobs/012345/motion.npz: duplicate source after expanding job IDs.",
             "Read objects, obstacles from text as JSON.",
+            "Used poses[0].leftHand.palm and left out wristDegrees.",
+            "Used performers.b.poses[7].head.lookAt and left out yaw and pitch. Roll stays.",
+            "performers.d.poses[4].way is not for scenes. Write pelvis.position, spine.leanDegrees and foot positions instead.",
+            "Read clips[0].repeat 1 as playing once.",
+            "Left out clips[0].blendFrames because the first clip has no incoming transition.",
+            "In place. Ends differ by 0.0 cm and 0.0 degrees. Sideways drift of planted feet is 4.1 cm.",
+            "Does not loop. In place. Choose matching start and end poses with motion_loop.",
+            "Loop unverified. In place. Choose a window with planted feet.",
+            "Does not loop cleanly. In place. Choose a straighter stride with less sideways drift.",
+            "He sinks 3.2 cm into the stool because you wrote soft.",
             "Passed. Hand in FINAL 0123456789abcdef0123456789abcdef",
             "Further edits are optional.",
             "Optional review of the first warning may help spot a visible issue.",

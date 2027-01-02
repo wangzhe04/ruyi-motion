@@ -57,14 +57,14 @@ def mend(args):
                     row["ease"] = next(iter(eases.values()))
                     eased.append(f"poses[{i}]")
                 head = row.get("head")
-                if isinstance(head, dict) and "lookAt" in head and len(head) > 1:
-                    row = dict(row, head=dict(lookAt=head["lookAt"]))
+                if isinstance(head, dict) and "lookAt" in head and {"pitchDegrees", "yawDegrees"} & head.keys():
+                    row = dict(row, head={k: v for k, v in head.items() if k not in ("pitchDegrees", "yawDegrees")})
                     looks.append(f"poses[{i}].head")
             poses.append(row)
         if placed:
             said.append(f"relax was left out where a position is given: {', '.join(placed)}. A limb takes one of them.")
         if looks:
-            said.append(f"The angles were left out where lookAt is given: {', '.join(looks)}. A head takes one of them.")
+            said.append(f"Yaw and pitch were left out where lookAt is given: {', '.join(looks)}. Roll stays.")
         if eased:
             said.append(f"ease was read as that of the whole pose: {', '.join(eased)}. A single limb has none.")
         if placed or looks or eased:

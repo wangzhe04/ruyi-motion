@@ -56,7 +56,7 @@ SCHEMA = dict(
 
 def _brief(text, types):
     """The full schema costs 3 KB in every chat turn, so the other tools only name the types."""
-    return dict(type="object", required=["types"], description=text, properties=dict(
+    return dict(type="object", minProperties=1, description=text, properties=dict(
         types=dict(type="array", items=dict(type="string", enum=list(types)))))
 
 

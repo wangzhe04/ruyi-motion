@@ -125,7 +125,7 @@ class Admission(unittest.TestCase):
             self.assertIn(field, str(caught.exception))
 
     def test_mixed_refusal_in_the_short_client(self):
-        arms = dict(position=[0, 1, 0], palm=[0, 0, 1], wristDegrees=1)
+        arms = dict(position=[0, 1, 0], thumb=[0, 0, 1], wristDegrees=1)
         poses = [dict(frame=0, wrong=1), dict(frame=10, leftHand=arms), dict(frame=25, rightHand=arms)]
         with self.assertRaises(ValueError) as caught:
             plugin.call("motion_keyframe", dict(poses=poses))

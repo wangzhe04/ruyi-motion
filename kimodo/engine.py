@@ -707,9 +707,9 @@ def film(job, path, args):
                        facing="auto", rig="reference", description="")
         options.update(args, source=local)
         clip = prepare_preview_clip(folder / local, options) if path.suffix.lower() == ".npz" else None
+        notes = []
         if clip is not None:
-            # Before Blender starts: a frame that is not in the film is refused at once.
-            check_sheet_frames(args, clip[0])
+            check_sheet_frames(args, clip[0], notes=notes)
             options.update({k: args[k] for k in ("frames",) if k in args})
         scene = review_scene(args.get("source"), clip[0]) if clip is not None else None
         if scene:
@@ -753,6 +753,8 @@ def film(job, path, args):
             aligned = rate == summary["fps"] and abs(first-round(first)) < 1e-8 and stop-start == summary["frameCount"]
             summary.update(sourceSha256=digest, sourceStart=start, sourceEnd=stop,
                            sourceFps=rate, frameAligned=aligned)
+        if notes:
+            summary["readAs"] = notes
         if drawn and "sheet" not in summary:
             summary["sheet"] = dict(file="sheet.png", **drawn)
         save(folder / "report.json", report)

@@ -22,9 +22,9 @@ MOST = 6                                       # rows of close-ups
 LONGEST = 600                                  # frames of a scene that is filmed as a whole
 
 
-def wanted(args, scene):
+def wanted(args, scene, notes=None):
     """The frames of the film and of the sheet, in frames of the scene."""
-    from plugin import film_fps, review_times, sheet_frames
+    from plugin import film_fps, review_times, check_sheet_frames
     fps, count = film_fps(args), scene["frames"]
     # Left alone, all of the scene is shown. A film of one clip stops earlier.
     seconds = args.get("seconds", min(8, 240/fps) if "start" in args or count > LONGEST else count/30)
@@ -34,7 +34,9 @@ def wanted(args, scene):
     if "frames" in args:
         # Stills alone, with no time asked for, come from the whole scene.
         whole = args.get("film") is False and not {"start", "seconds"} & set(args)
-        sheet = sheet_frames(args["frames"], 0 if whole else film[0], count-1 if whole else film[-1], count)
+        selection = dict(args)
+        check_sheet_frames(selection, count, times=range(count) if whole else film, notes=notes)
+        sheet = selection["frames"]
     else:
         even = np.linspace(film[0], film[-1], min(12, len(film))).round().astype(int).tolist()
         # Moments that matter move the nearest of the even ones.
@@ -64,7 +66,8 @@ def review(job, args, progress):
     from plugin import HOME, save, source
     path = source(args["source"], {".json"}, 128)
     folder, scene = opened(args["source"])
-    fps, film, sheet = wanted(args, scene)
+    notes = []
+    fps, film, sheet = wanted(args, scene, notes)
     target = HOME/"motions"/job.name
     with tempfile.TemporaryDirectory(prefix="ruyi-scene-", dir=job) as tmp:
         tmp = Path(tmp)
@@ -73,6 +76,8 @@ def review(job, args, progress):
         engine = draw(plan, tmp)
         progress.check_cancel() if hasattr(progress, "check_cancel") else None
         summary = dict(film=bool(plan["film"]))
+        if notes:
+            summary["readAs"] = notes
         summary.update(schema="ruyi.motion.scene.review.v1", engine=engine, source=args["source"], sourceSha256=sha256(path), frameCount=len(plan["film"]) or len(sheet), fps=fps, sourceStart=film[0], sourceEnd=film[-1]+1,
                        sourceFps=30, frameAligned=fps == 30, performers=[row["name"] for row in scene["performers"]], sheetFrames=sheet, view=plan["view"], closeups=[dict(row, frame=row["frame"]) for row in plan["closeups"]])
         save(tmp/"report.json", dict(summary=summary))

@@ -69,10 +69,9 @@ def play(args):
 
 
 class RequestTests(unittest.TestCase):
-    def test_scene_sheet_refuses_frames_outside_the_film(self):
+    def test_scene_sheet_refuses_frames_before_the_film(self):
         scene = dict(frames=40, touches=[])
-        with self.assertRaisesRegex(ValueError, "Frame 40 .*frames 0 to 39"):
-            picture.wanted(dict(frames=[39, 40, 42]), scene)
+        self.assertEqual(picture.wanted(dict(frames=[39, 40, 42]), scene)[2], [39])
         with self.assertRaisesRegex(ValueError, "Frame 0 .*frames 15 to 29"):
             picture.wanted(dict(start=.5, seconds=.5, frames=[0]), scene)
         self.assertEqual(picture.wanted(dict(fps=60, frames=[39]), scene)[1][-1], 39)
@@ -82,10 +81,8 @@ class RequestTests(unittest.TestCase):
         for count, frame in ((63, 62), (603, 592)):
             scene = dict(frames=count, touches=[])
             self.assertEqual(picture.wanted(dict(film=False, fps=24, frames=[frame]), scene)[2], [frame])
-            with self.assertRaisesRegex(ValueError, "Frame %d" % count):
-                picture.wanted(dict(film=False, frames=[count]), scene)
-        with self.assertRaises(ValueError):
-            picture.wanted(dict(film=False, start=0, seconds=1, frames=[62]), dict(frames=63, touches=[]))
+            self.assertEqual(picture.wanted(dict(film=False, frames=[count]), scene)[2], [count-1])
+        self.assertEqual(picture.wanted(dict(film=False, start=0, seconds=1, frames=[62]), dict(frames=63, touches=[]))[2], [29])
 
     def refuse(self, text, args):
         with self.assertRaisesRegex(ValueError, text):
@@ -920,6 +917,7 @@ class JobTests(unittest.TestCase):
         stroll = self.job("motion_scene", dict(performers=dict(a=dict(place=dict(position=[-.28, 0, 0]), poses=walk()), b=dict(place=dict(position=[.28, 0, 0]), poses=walk())), touches=[
             touch("a.left-hand", "b.right-hand", 0, 81)]))
         loop = self.job("motion_loop", dict(source=stroll["result"]["scene"], startFrame=20, endFrame=51, loopMode="travel"))
+        self.assertIn("sidewaysDriftMetres", loop["result"]["loop"]["after"])
         self.assertTrue(loop["result"]["touches"][0]["passed"])
         ways = []
         for k in (0, 1):

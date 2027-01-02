@@ -46,10 +46,152 @@ def from_text(value, schema, fields, path="", *extra):
     return value
 
 
-def receipt(result, fields):
-    if fields:
-        return dict(result, readAs=[*result.get("readAs", ()), f"Read {', '.join(fields)} from text as JSON."])
+def rows(value):
+    if isinstance(value, list):
+        for i, row in enumerate(value):
+            if isinstance(row, dict):
+                yield i, row
+
+
+def craft(spec, path, said):
+    from motion_craft import OWNERS, WHOLE_CLIP
+    types = spec.get("types", [])
+    if not isinstance(types, list) or not all(isinstance(t, str) for t in types):
+        return
+    missing = [k for k in ("keyFrame", "cueFrame", "effector") if k in spec and set(OWNERS[k]).isdisjoint(types)]
+    if not missing:
+        return
+    common = set.intersection(*(set(OWNERS[k]) for k in missing))
+    if path.startswith("phases["):
+        common.difference_update(WHOLE_CLIP)
+    if len(common) != 1:
+        choices = ", ".join(f"{path}.{key} needs {' or '.join(OWNERS[key])}" for key in missing)
+        raise ValueError(f"{choices}. Choose the intended types in {path}.types.")
+    kind, = common
+    spec["types"] = [*types, kind]
+    said.append(f"Added {kind} to {path}.types for {', '.join(missing)}.")
+
+
+def controls(args, said, prefix="", *, scene=False):
+    from difflib import get_close_matches
+    from motion_plan import ROLES
+    for i, pose in rows(args.get("poses")):
+        path = f"{prefix}poses[{i}]"
+        role = pose.get("role")
+        if isinstance(role, str) and role not in ROLES:
+            near = get_close_matches(role.lower(), ROLES, n=1, cutoff=.8)
+            if near:
+                pose["role"] = near[0]
+            else:
+                del pose["role"]
+            said.append(f"{path}.role {role!r} was "+(f"read as {near[0]}." if near else "left out."))
+        for name in ("leftHand", "rightHand"):
+            hand = pose.get(name)
+            if isinstance(hand, dict) and isinstance(hand.get("palm"), list) and "thumb" not in hand:
+                dropped = sorted(hand.keys() & {"wristDegrees", "wristSideDegrees"})
+                if dropped:
+                    for field in dropped:
+                        del hand[field]
+                    said.append(f"Used {path}.{name}.palm and left out {', '.join(dropped)}.")
+        head = pose.get("head")
+        if scene and isinstance(head, dict) and "lookAt" in head and head.keys() & {"yawDegrees", "pitchDegrees"}:
+            head.pop("yawDegrees", None)
+            head.pop("pitchDegrees", None)
+            said.append(f"Used {path}.head.lookAt and left out yaw and pitch. Roll stays.")
+
+
+def guesses(name, args, said, faults):
+    if name in ("motion_keyframe", "motion_plan"):
+        controls(args, said)
+    elif name == "motion_scene" and isinstance(args.get("performers"), dict):
+        for who, person in args["performers"].items():
+            if not isinstance(person, dict):
+                continue
+            prefix = f"performers.{who}."
+            controls(person, said, prefix, scene=True)
+            for i, pose in rows(person.get("poses")):
+                if "way" in pose:
+                    del pose["way"]
+                    faults.append(f"{prefix}poses[{i}].way is not for scenes. Write pelvis.position, spine.leanDegrees and foot positions instead.")
+    elif name == "motion_compose":
+        for i, clip in rows(args.get("clips")):
+            if type(clip.get("repeat")) in (int, float) and clip["repeat"] == 1:
+                del clip["repeat"]
+                said.append(f"Read clips[{i}].repeat 1 as playing once.")
+            if i == 0 and "blendFrames" in clip:
+                del clip["blendFrames"]
+                said.append("Left out clips[0].blendFrames because the first clip has no incoming transition.")
+
+
+def plan_shapes(args, contract):
+    """The planner borrows nested fields, but accepts incomplete ideas and xyz shorthand."""
+    from jsonschema import Draft202012Validator
+    from motion_keys import explain
+    from motion_slips import odd
+    odd(args)
+    faults = []
+    for error in Draft202012Validator(contract).iter_errors(args):
+        path = list(error.path)
+        if len(path) < 2 or path[0] == "ballistic":
+            continue
+        if path[0] == "poses" and len(path) == 3 and path[2] in ("pelvis", "leftHand", "rightHand", "leftFoot", "rightFoot", "hit"):
+            continue
+        required = path[0] in ("speech", "tempo", "kits") and error.validator == "required"
+        if required or error.validator in ("type", "anyOf", "minItems", "maxItems"):
+            faults.append(explain(error))
+    if faults:
+        raise ValueError("\n".join(dict.fromkeys(faults)))
+
+
+def receipt(result, fields, said=()):
+    if fields or said:
+        notes = [*result.get("readAs", ())]
+        if fields:
+            notes.append(f"Read {', '.join(fields)} from text as JSON.")
+        return dict(result, readAs=[*notes, *said])
     return result
+
+
+def answer(status, full=None):
+    """Put observations before the job payload, including in a waited submission."""
+    full = full or status
+    result = full.get("result") or {}
+    if status.get("state") != "done":
+        return status
+    intro = {}
+    loop = result.get("loop")
+    if not isinstance(loop, dict):
+        loop = {}
+    evidence = loop.get("after", loop)
+    if isinstance(evidence, dict) and "sidewaysDriftMetres" in evidence:
+        gap = max(evidence["rootGapMetres"], evidence["footGapMetres"], evidence.get("poseGapMetres", 0.))
+        angle, drift = evidence["rotationGapDegrees"], evidence["sidewaysDriftMetres"]
+        mode = "In place" if evidence["mode"] == "inPlace" else "Travel"
+        measured = "unknown" if drift is None else f"{drift*100:.1f} cm"
+        summary = f"{mode}. Ends differ by {gap*100:.1f} cm and {angle:.1f} degrees. Sideways drift of planted feet is {measured}."
+        if gap > .02 or angle > 5:
+            verdict = "Does not loop. "+summary+" Choose matching start and end poses with motion_loop."
+        elif drift is None:
+            verdict = "Loop unverified. "+summary+" Choose a window with planted feet."
+        elif drift > .03:
+            verdict = "Does not loop cleanly. "+summary+" Choose a straighter stride with less sideways drift."
+        else:
+            analysis = full.get("rlink", {}).get("operation") == "motion_analyze" or "sourceStart" in result
+            failed = (result.get("passed") is False or result.get("status") in ("failed", "inconclusive")
+                      or any(c.get("status") == "failed" for c in full.get("rlink", {}).get("checks", ())))
+            verdict = ("Loop passed." if failed else "Passed." if analysis else f'Passed. Hand in FINAL {full["id"]}.')+" "+summary
+            if not failed:
+                intro["advice"] = "Further edits are optional."
+        intro = dict(verdict=verdict, **intro)
+    if depths := result.get("softDepths"):
+        intro["soft"] = " ".join(f"He sinks {depth*100:.1f} cm into the {name} because you wrote soft." for name, depth in depths.items())
+    if notes := result.get("idleHands"):
+        intro["posture"] = " ".join(note["text"]+" "+note["fix"] for note in notes)
+    if result.get("readAs") and "readAs" not in status:
+        intro["readAs"] = result["readAs"]
+    if "verdict" in status:
+        intro = {"verdict": status["verdict"], **intro}
+    return {**intro, **status}
 
 
 FILES = {"source", "previous", "cameraPath", "constraintFile", "restSource", "buffers",

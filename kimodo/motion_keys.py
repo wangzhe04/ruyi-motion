@@ -695,7 +695,7 @@ def validate(args, frames=None):
             _require(not pose.get("place") or pose.get("bodyPart", "fullbody") == "fullbody", f"{where}.pose.place needs the whole body. Leave bodyPart out.")
             _require("source" not in pose or npz(pose["source"]),
                      f"{where}.pose.source must be a Kimodo NPZ.")
-        _require("lookAt" not in head or len(head) == 1, f"{where}.head takes lookAt or angles, not both.")
+        _require("lookAt" not in head or head.keys() <= {"lookAt", "rollDegrees"}, f"{where}.head takes lookAt or angles, not both.")
         _require(not isinstance(head.get("lookAt"), str) or head["lookAt"] in names, f"{where}.head.lookAt is {head.get('lookAt')!r}. Write [x,y,z] or an object name ({', '.join(names) or 'none'}).")
         _require("position" not in pelvis or pelvis["position"][1] > ground,
                  f"{where}.pelvis.position y is {pelvis.get('position', [0, 0])[1]}, at or below the floor. "
@@ -1056,6 +1056,8 @@ def keyframe(job, args, progress):
         import motion_summary
         from motion_around import of_request
         stage = of_request(args, solver.replay(values, sk), sk, keys.get("parts"))
+        import motion_findings
+        motion_findings.finished(report, args, stage, keys)
         if summary := motion_summary.measure(stage, keys, motion_landings.measure(stage)):
             report["measured"] = summary
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
@@ -1611,6 +1613,9 @@ def interaction(args, tracks, sk, base, keys, details=None, *, readout=None):
         measured = motion_task.soles(stage, keys)
         keys["task"] = motion_task.report(stage, keys, goals, judged.get("propSupport", {}), study, measured,
                                           scan_seats=motion_rules.rule() >= 40)
+        if readout is not None:
+            import motion_findings
+            motion_findings.finished(readout, args, stage, keys)
         if readout is not None and measured is not ...:
             import motion_summary
             if summary := motion_summary.measure(stage, keys, measured):

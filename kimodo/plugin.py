@@ -282,7 +282,7 @@ tool("kimodo_review", "Look at a take. TO JUDGE A MOTION WITH THINGS IN IT write
      "and three quarters from the front on the right, with the real skin (left limbs blue, right orange) and, for a motion_keyframe job or what was joined from one, its obstacles and objects. "
      "A robot or a request with rig gets a 15 point figure. The film is motions/<id>/review.mp4. "
      "Next to it is sheet.png, named as an artifact of the job: 12 frames spread over the film in a grid, each with its source frame number (frame 0 first, sourceFps defaults to 30), "
-     "from both sides. It is for agents that cannot open a video. frames: up to 16 source frames to show instead, as the solver's report names them. A frame outside the film is refused with the valid range. "
+     "from both sides. It is for agents that cannot open a video. frames: up to 16 source frames to show instead, as the solver's report names them. Later frames use the last sample. Between samples the nearest wins. "
      "view picks the right side of the film: front (default, three quarters), side, back, top, or follow, which goes round with the body's heading, smoothed, so a turn does not hide the hands. "
      "view does not apply to video sources and is not needed with views. "
      "jobs/<id>/scene.json of a motion_scene job shows everybody, each in an own colour, with their things: view is then the left half of every cell and another side the right half, "
@@ -292,8 +292,8 @@ tool("kimodo_review", "Look at a take. TO JUDGE A MOTION WITH THINGS IN IT write
          "rig": enum("reference", "hero", "compact"), "facing": enum("auto", "front", "back"),
          "description": string("Label"), "passes": number(0, 3), "step": number(1, 60),
          "focusSeconds": number(0, 10, "number"), "view": enum("front", "side", "back", "top", "follow"),
-         "frames": dict(type="array", items=number(0, 10000000), minItems=1, maxItems=16,
-                        description="Source frames for sheet.png instead of an even spread."),
+         "frames": dict(type="array", items=number(0, 10000000), minItems=1, maxItems=9600,
+                        description="Source frames. Shows up to 16, evenly chosen to fit 36 pictures across views."),
          "viewOnly": dict(BOOL, description="Default false. true makes no film: only view.json, the file of the 3D player, for a whole motion.npz within a second or two. "
                                             "New masters bring theirs along, so this is for older ones, for files in inbox and for several motions together."),
          "others": dict(OTHERS, description=OTHERS["description"]+" Only with viewOnly."),
@@ -356,9 +356,9 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
              "sourceFps": number(1, 240, "number"),
              "speed": dict(number(.25, 4, "number"), description="Playback speed of this clip after startFrame and endFrame. "
                            "Not with timeMap. Frames you write in targets, scene and craft count in the output."),
-             "repeat": dict(number(2, 20), description="Play this closed loop so many times in a row, exactly, without a fade. "
+             "repeat": dict(number(1, 20), description="1 plays once. Higher values repeat a closed loop without a fade. "
                             "For the whole motion.npz of motion_loop, not with timeMap. (frames-1)*repeat+1 frames."),
-             "blendFrames": dict(number(3, 120), description="Override overlap into this clip after resampling.")},
+             "blendFrames": dict(number(3, 120), description="Overlap into this clip after resampling. Ignored on the first clip.")},
              required=["source"], additionalProperties=False), 24),
          "blendFrames": number(3, 120), "stabilizeFeet": BOOL,
          "alignHeading": dict(BOOL, default=True, description="Turn each clip to go on where the one before it was heading: by the "
@@ -401,8 +401,11 @@ if (BASE / "motion_biomechanics.py").is_file():
                                              "properties": {"kind": {"const": "hard"}}}}}}}}}]
 if (BASE / "motion_craft.py").is_file():
     from motion_craft import BRIEF as CRAFT_TYPES, SCHEMA as CRAFT
+    # A client may validate before calling. Keep the internal craft contract strict.
+    CRAFT_INPUT = {k: v for k, v in CRAFT.items() if k != "required"}
+    CRAFT_INPUT["anyOf"] = [dict(required=fields) for fields in (["types"], ["keyFrame"], ["cueFrame", "effector"])]
     for operation in ("motion_compose", "motion_loop", "motion_analyze"):
-        TOOLS[operation]["inputSchema"]["properties"]["craft"] = CRAFT if operation == "motion_analyze" else CRAFT_TYPES
+        TOOLS[operation]["inputSchema"]["properties"]["craft"] = CRAFT_INPUT if operation == "motion_analyze" else CRAFT_TYPES
 TOOLS["kimodo_generate"]["inputSchema"].update({
     "if": {"not": {"anyOf": [dict(required=[k]) for k in ("space", "scene", "biomechanics")]}},
     "then": {"properties": {"quality": {"anyOf": [dict(required=[k]) for k in LIMITS]}}}})
@@ -595,38 +598,62 @@ def review_window(args, count, *, times=None):
     return first, math.floor(times[-1]) if times else first-1
 
 
-def sheet_frames(frames, first, last, count):
-    """Keep every requested source frame inside the film window."""
-    for n in frames:
-        if first > last:
-            raise ValueError(f"Frame {n} is not in the film. Change start and seconds to include source frames 0 to {count-1}.")
-        if not first <= n <= last:
-            raise ValueError(f"Frame {n} is not in the film. It shows frames {first} to {last}. "
-                             "Ask for frames in that range, or change start and seconds.")
-    return sorted(set(frames))
-
-
-def check_sheet_frames(args, count, *, times=None):
-    """Clip sheets reuse film images. Return the film index of each requested pose."""
+def check_sheet_frames(args, count, *, times=None, notes=None):
+    """Select the nearest film sample. A tie goes to the earlier picture."""
     if "frames" not in args:
         return
     if times is None:
         times = review_times(args, count)
     first, last = review_window(args, count, times=times)
-    frames = sheet_frames(args["frames"], first, last, count)
-    indices = []
-    for n in frames:
-        if n not in times:
-            rate = args.get("sourceFps", 30)
-            retry = dict(args, fps=rate)
-            if rate in (24, 25, 30, 60) and round(args.get("seconds", 0)*rate) <= 240 and set(frames) <= set(review_times(retry, count)):
-                hint = f"Use fps={rate:g}."
-            else:
-                hint = 'For exact stills of a human NPZ, use views=["front","side"] without film. For an even spread, omit frames.'
-            raise ValueError(f"Frame {n} falls between film samples at {film_fps(args)} fps. {hint}")
-        indices.append(times.index(n))
-    args["frames"] = frames
-    return indices
+    indices = set()
+    for n in sorted(set(args["frames"])):
+        if not len(times):
+            raise ValueError(f"Frame {n} is not in the film. Change start and seconds to include source frames 0 to {count-1}.")
+        if n < first and n < times[0]:
+            raise ValueError(f"Frame {n} is not in the film. It shows frames {first} to {last}. Ask for frames in that range, or change start and seconds.")
+        k = min(range(len(times)), key=lambda i: abs(times[i]-n))
+        if notes is not None and times[k] != n:
+            notes.append(f"Used film sample {times[k]:g} for frame {n}.")
+        indices.add(k)
+    picked = sorted(indices)
+    args["frames"] = [round(times[k]) for k in picked]
+    return picked
+
+
+def review_request(args, notes):
+    """Resolve only an unambiguous single master. Never substitute a pinned scene."""
+    match = re.fullmatch(r"jobs/([0-9a-f]{32})/(scene\.json|(?:[0-9]{2}/)?motion\.npz)", args["source"])
+    count = None
+    if match:
+        job = HOME / "jobs" / match[1]
+        if job.resolve() != HOME.resolve() / "jobs" / match[1]:
+            raise ValueError("Invalid job")
+        if match[2] == "scene.json":
+            if (job / "scene.json").exists() or args["source"] in args.get("expectedSources", {}):
+                return motion_views.fit(args, notes)
+            masters = [job / "motion.npz"] if (job / "motion.npz").is_file() else list(job.glob("[0-9][0-9]/motion.npz"))
+            if len(masters) > 1:
+                raise ValueError("This job has several takes. Choose one motion.npz from kimodo_status.")
+            if not masters:
+                return motion_views.fit(args, notes)
+            relative = masters[0].relative_to(job).as_posix()
+            args["source"] = f"jobs/{match[1]}/{relative}"
+            notes.append(f"This job has no scene.json. Used {relative}.")
+        folder = (HOME / args["source"]).parent
+        if "frames" in args and folder.resolve() == folder:
+            for file in ("edit.json", "report.json"):
+                report = folder / file
+                if report.is_file() and report.resolve().parent == folder:
+                    count = read(report).get("frames")
+                    if type(count) is int:
+                        break
+    if type(count) is int and count > 0:
+        args["frames"] = sorted(set(args["frames"]))
+        if motion_views.stills(args):
+            motion_views.check_frames(args, count, notes)
+        elif not args.get("viewOnly"):
+            check_sheet_frames(args, count, notes=notes)
+    motion_views.fit(args, notes)
 
 
 def typed_arguments(value, schema):
@@ -644,19 +671,21 @@ def typed_arguments(value, schema):
     return value
 
 
-def checked_craft(args):
+def checked_craft(args, said):
     """Most tools list only the craft types. All of them meet the full rules and answer with the same short errors."""
     from motion_craft import validate as validate_craft
-    def checked(row, phase=None):
+    def checked(row, phase=None, path="craft"):
         if not isinstance(row, dict) or "craft" not in row:
             return row
         spec = typed_arguments(row["craft"], CRAFT)
+        if isinstance(spec, dict):
+            motion_inputs.craft(spec, path, said)
         validate_craft(spec, phase=phase)
         return dict(row, craft=spec)
     args = checked(args)
     if isinstance(args, dict) and isinstance(args.get("phases"), list):
         # Real phase bounds are checked with the phases themselves.
-        args = dict(args, phases=[checked(row, (0, 9600)) for row in args["phases"]])
+        args = dict(args, phases=[checked(row, (0, 9600), f"phases[{i}].craft") for i, row in enumerate(args["phases"])])
     return args
 
 
@@ -715,12 +744,23 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     args = motion_inputs.from_text(args, dict(type="object", properties=shapes), fields, "", extra)
     json.dumps(args, allow_nan=False)
     args = jobs.expand(args, faults)
+    notes, original = [], None
+    if isinstance(args, dict):
+        if name in rlink.SUBMIT:
+            from copy import deepcopy
+            original = deepcopy(args)
+        motion_inputs.guesses(name, args, notes, faults)
+        key = args.get("idempotencyKey")
+        if valid_key(key) and not motion_inputs.FULL.fullmatch(key):
+            notes.append(f"Hashed idempotencyKey to job {job_id(key)}. Reuse the same key for an identical retry.")
     if name == "kimodo_status" and isinstance(args, dict) and args.get("view") and "scope" in args:
         faults.append("scope=masters is a recovery receipt. Omit scope for view=focus or view=edits.")
+    craft_error = False
     if "craft" in schema["properties"]:
         try:
-            args = checked_craft(args)
+            args = checked_craft(args, notes)
         except ValueError as exc:
+            craft_error = True
             faults.append(str(exc))
     if name == "motion_keyframe" and "motion_plan" in TOOLS and isinstance(args, dict):
         # motion_plan takes the same request. What only it reads is no mistake here.
@@ -750,7 +790,7 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     if name == "motion_plan" and isinstance(checked, dict) and "ballistic" in checked:
         # The planner reads only complete flights. Unfinished windows still belong to keyframe validation.
         checked = dict(checked, ballistic=motion_plan._flights(checked))
-    errors = list(Draft202012Validator(schema).iter_errors(checked))
+    errors = [e for e in Draft202012Validator(schema).iter_errors(checked) if not (craft_error and "craft" in e.path)]
     if name == "motion_scene" and isinstance(args, dict):
         schema = motion_cast.FULL
         errors.extend(Draft202012Validator(schema).iter_errors({k: v for k, v in args.items() if k in schema["properties"]}))
@@ -769,13 +809,27 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
                 except ValueError as problem:
                     faults.append(str(problem))
                     continue
+            if name == "motion_plan" and list(exc.path) == ["face"] and exc.instance in ("true", "false"):
+                faults.append(f"Write face as {exc.instance} without quotes, or give a face object.")
+                continue
             faults.append(explain(exc)+(motion_cast.longer(exc) if name == "motion_scene" else ""))
         if name == "motion_keyframe" and isinstance(checked, dict) and isinstance(checked.get("poses"), list):
             motion_keys.limb_controls(checked["poses"], lambda ok, message: None if ok else faults.append(message))
+        if name == "motion_scene":
+            faults.extend(motion_cast.other_faults(args, errors))
         raise ValueError("\n".join(dict.fromkeys(faults))) from errors[0]
+    args = typed_arguments(args, schema)
+    if name == "motion_scene" and faults:
+        try:
+            motion_cast.validate(motion_cast.prepared(args, notes))
+        except ValueError as exc:
+            faults.extend(str(exc).splitlines())
     if faults:
         raise ValueError("\n".join(dict.fromkeys(faults)))
-    args = typed_arguments(args, schema)
+    if name == "motion_plan" and extra:
+        motion_inputs.plan_shapes(checked, extra)
+    if name == "kimodo_review":
+        review_request(args, notes)
     if name == "motion_find":
         if ("want" in args) == ("all" in args):
             raise ValueError('Give want or all, for example {"want":["pick up a cup"]} or {"all":"en"}.')
@@ -796,7 +850,7 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
     # Waiting belongs to this call alone. Keep it out of the request, approval and admission lock.
     seconds = args.pop("wait", 0) if name in rlink.SUBMIT else 0
     view = args.get("view") if name == "kimodo_status" else None
-    result = dispatch(name, args, schema, meta, closed)
+    result = dispatch(name, args, schema, meta, closed, notes=notes, original=original if notes else None)
     said = motion_slips.told(args) if name in ("motion_keyframe", "motion_plan") else {}
     if name == "kimodo_status" and "scope" not in args:
         motion_between_request.offer(result, HOME / "jobs", lambda: DEFAULT in ready_models())
@@ -808,8 +862,8 @@ def call(name, args, meta=None, *, workbench=False, full=False, closed=None):
         import motion_summary
         if name in rlink.SUBMIT:
             jobs = motion_inputs.Jobs(HOME / "jobs")  # Admission may have added another matching prefix.
-        result = motion_summary.answer(result, jobs, view)
-    return motion_inputs.receipt(dict(result, **said) if said else result, fields)
+        result = motion_inputs.answer(motion_summary.answer(result, jobs, view), result)
+    return motion_inputs.receipt(dict(result, **said) if said else result, fields, notes)
 
 
 def poll(receipt, seconds, meta, closed):
@@ -837,9 +891,10 @@ def _trial_status(ident):
     return rlink.checked_status(job, status)
 
 
-def dispatch(name, args, schema, meta, closed=None):
-    authored, asked = args, rlink.asked(args)
-    request, given = (rlink.request_digest(name, args), approved(meta)) if name in rlink.SUBMIT else (None, None)
+def dispatch(name, args, schema, meta, closed=None, *, notes=None, original=None):
+    written = typed_arguments(original, schema) if original is not None else args
+    authored, asked = args, rlink.asked(written)
+    request, given = (rlink.request_digest(name, written), approved(meta)) if name in rlink.SUBMIT else (None, None)
     if name in ("motion_keyframe", "motion_plan"):
         # After the digest, which is that of the request as it was sent and approved.
         args = motion_slips.mend(args)[0]
@@ -862,7 +917,7 @@ def dispatch(name, args, schema, meta, closed=None):
         authored = motion_keys.timed(motion_continue.expand(args, HOME))
         args = motion_keys.prepared(authored)
     if name == "motion_scene":
-        args = motion_cast.prepared(args)
+        args = motion_cast.prepared(args, notes)
     if name == "motion_perform":
         args = motion_perform.prepared(args)
     if name == "motion_plan":
@@ -1245,8 +1300,7 @@ def submit(name, args, expected, job, priority="normal", authored=None, asked=No
                                  f"Frame {args['start']:g} is start {retry}.")
         if motion_views.stills(args):
             motion_views.check_frames(args, read(report).get("frames") if path.name == "motion.npz" and report.is_file() else None)
-        elif args.get("frames") and path.name == "motion.npz" and report.is_file() and type(read(report).get("frames")) is int:
-            check_sheet_frames(args, read(report)["frames"])
+
         fps = film_fps(args)
         if round(args.get("seconds", 2) * fps) > 240 and (args.get("film") or not motion_views.stills(args)):
             raise ValueError(f"At most 240 frames: with fps {fps} a film has up to {240/fps:g} seconds. Leave fps out, or film the rest with start.")

@@ -1969,6 +1969,7 @@ Codes that are put together by a rule:
 | `intent_conflict` | looks unlike the asked movement |
 | `grasp_distance` | the hand is separated from the held object or sinks too far into it |
 | `handoff_gap` | the transfer lacks clear evidence of both hands reaching the object together |
+| `idle_elbow` | an idle elbow rises more than 8 cm above the shoulder while the hand hangs below it. Write relax for that hand |
 | `hand_path` | check the hand or forearm near an obstacle at the peak frame and consider the suggested local edit |
 | `load_overlap` | a solid on the carried object, or on one that moves by its own `keys`, overlaps an obstacle, possibly between frames |
 | `sole_motion` | the sole moves relative to its support, which may be an intentional shuffle |

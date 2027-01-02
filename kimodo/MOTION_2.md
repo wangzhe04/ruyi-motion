@@ -1978,6 +1978,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `intent_conflict` | 不像要求的动作 |
 | `grasp_distance` | 握持时手部皮肤离物体太远或陷入太深 |
 | `handoff_gap` | 换手前后未确认双手同时贴近物件 |
+| `idle_elbow` | 空闲的手低于肘，肘却比肩高出 8 厘米以上。给这只手写 relax 让它垂下 |
 | `hand_path` | 手或前臂经过障碍物附近，检查峰值帧和建议的局部改法 |
 | `load_overlap` | 随身物件，或按自己 `keys` 移动的物件，碰撞体和障碍物重叠，可能发生在两帧之间 |
 | `sole_motion` | 脚底相对支撑面移动，请检查是否刻意拖步 |
