@@ -123,6 +123,15 @@ class Squat(KeyTests):
         self.assertGreater(knee, 130)
         motion_keys.verify(data, lifting(), json.loads(json.dumps(result)), new=True)
 
+    def test_who_is_down_stays_with_one_squat(self):
+        """The lowest of these places is only reached with the back of before. The hips came up 9 cm for it in 4 frames and went down again."""
+        hand = lambda frame, y, **more: dict(frame=frame, rightHand=dict(position=[-.15, y, .48], palm="down", **more))  # noqa: E731
+        _, _, tracks = self.author(frames=130, poses=[dict(frame=0, way="auto"), hand(40, .14), hand(50, .075, wristDegrees=-25), hand(66, .075, wristDegrees=-25), hand(78, .2),
+                                                      dict(frame=110, rightHand=dict(relax=True))])
+        high = tracks["posed_joints"][40:78, 0, 1]
+        self.assertLess(high.max(), .7)
+        self.assertLess(np.ptp(high), .04, high.round(2).tolist())
+
     def test_a_lean_that_is_written_is_a_wish_that_the_squat_works_with(self):
         for more in (dict(spine=dict(leanDegrees=10)), dict(spine=dict(leanDegrees=20)), dict(pelvis=dict(pitchDegrees=30)),
                      dict(pelvis=dict(pitchDegrees=30), spine=dict(leanDegrees=6))):

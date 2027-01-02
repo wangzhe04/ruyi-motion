@@ -215,8 +215,10 @@ def tables(ahead, high, tau, force, hands, places, trunk=None, people=True):
         if people and own is None and shape(way) is not WAYS[way]:
             # When somebody squats was fitted to people once, with the squat of that time. How it is done does not change when.
             before = cheapest(way, known[:, 0]-off, known[:, 1], known[:, 2], force, hands, top, people=False)
-            # What only a bent back reaches is still reached with one.
+            # What only a bent back reaches is still reached with one, and then for the whole stay: nobody changes from one squat to the other while being down.
             stoops = (before["price"] < NEVER) & (found["price"] >= NEVER)
+            stoops = np.broadcast_to(stoops[where.ravel()].reshape(ahead.shape).any(0), ahead.shape).ravel()
+            stoops = (np.bincount(where.ravel(), stoops, len(known)) > 0) & (before["price"] < NEVER)
             found = {key: np.where(stoops.reshape(-1, *[1]*(value.ndim-1)), before[key], value) for key, value in found.items()}
             reached = before["price"] < NEVER
             found["price"], found["hips"] = np.where(reached, before["price"], found["price"]), np.where(reached, before["pelvis"][:, 1], found["pelvis"][:, 1])
