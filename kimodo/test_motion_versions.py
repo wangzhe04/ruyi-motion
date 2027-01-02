@@ -213,7 +213,11 @@ class Versions(unittest.TestCase):
         plugin.save(folder/"delivery.json", dict(sha256=plugin.rlink.delivery_digest(status)))
         self.assertEqual(plugin.rlink.checked_status(folder, status)["state"], "done")
         self.assertEqual(len(plugin.rlink.checked_status(folder, status, masters=True)["files"]), 4)
-        self.assertEqual(list(plugin.motion_inputs.answer(status))[:2], ["verdict", "versions"])
+        said = plugin.motion_inputs.answer(status)
+        self.assertEqual(list(said)[:3], ["verdict", "versions", "measured"])
+        for words in ("Never in step", "At each repeat shell jumps back", "Not checked: whether this is what was asked"):
+            self.assertIn(words, said["verdict"])
+        self.assertRegex(said["measured"][0], "^Take 1: ")
         self.assertEqual(len(plugin.image_blocks(status)), 1)
         self.assertEqual(len(list(plugin.rlink.outputs("motion_keyframe", args, result))), len(status["files"])-4)
         doc, _ = motion_glb.read((folder/"motion.glb").read_bytes())
