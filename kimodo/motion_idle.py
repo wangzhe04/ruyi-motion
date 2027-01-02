@@ -344,7 +344,7 @@ def guide(life, side, point):
 
 
 def advice(args, tracks):
-    """An optional release for a placed hand whose elbow actually stands high."""
+    """An optional release for a placed hand whose elbow actually stands high. Level with the shoulder it also is in any good swing."""
     if motion_rules.rule() < 64 or "base" in args:
         return
     from motion_keys_solve import SIDES as arms
@@ -354,7 +354,7 @@ def advice(args, tracks):
         _, upper, lower, wrist = arms[side]["arm"]
         for row in args["poses"]:
             f = row["frame"]
-            if (_candidate(row.get(key, {})) and xyz[f, lower, 1] > xyz[f, upper, 1]
+            if (_candidate(row.get(key, {})) and xyz[f, lower, 1] > xyz[f, upper, 1]+.08
                     and xyz[f, wrist, 1] < xyz[f, lower, 1]-.05):
                 return (f'The {side} elbow stands above the shoulder at frame {f}. '
                         f'If the placement is optional, use "{key}":{{"relax":true}} to let the arm hang.')

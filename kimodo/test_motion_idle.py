@@ -246,10 +246,11 @@ class BendTests(unittest.TestCase):
     def test_high_placed_arm_has_one_release_hint(self):
         args = bend()
         xyz = np.zeros((61, 77, 3))
-        xyz[30, test_motion_keys.ARM["left"], 1] = [1., 1.06, .83]
+        xyz[30, test_motion_keys.ARM["left"], 1] = [1., 1.10, .83]
         self.assertIn('"leftHand":{"relax":true}', motion_idle.advice(args, dict(posed_joints=xyz)))
-        xyz[30, test_motion_keys.ARM["left"][1], 1] = .95
-        self.assertIsNone(motion_idle.advice(args, dict(posed_joints=xyz)))
+        for height in (1.06, .95):
+            xyz[30, test_motion_keys.ARM["left"][1], 1] = height
+            self.assertIsNone(motion_idle.advice(args, dict(posed_joints=xyz)))
 
 
     def test_other_hand_is_busy_only_after_both_arms_are_free(self):
