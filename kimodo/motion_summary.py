@@ -283,7 +283,10 @@ def answer(status, jobs, view=None):
             intro["measured"] = measured
         if "verdict" in intro:
             more = [" ".join(str(row[k]) for k in ("text", "fix") if row.get(k)) for row in (keys.get("interaction") or {}).get("worst", ())[:2]]
-            intro["advice"] = "Not needed if the lines fit: "+" ".join(more) if more else "Nothing else was found that would make it look better."
+            if more:
+                intro["advice"] = "Not needed if the lines fit: "+" ".join(more)
+            elif not result.get("idleHands"):                   # That has a line of its own, and is something.
+                intro["advice"] = "Nothing else was found that would make it look better."
     if ident in jobs.ids:
         intro["shortId"] = jobs.short(ident)
     if view:

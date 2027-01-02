@@ -207,6 +207,14 @@ class Answers(unittest.TestCase):
         self.assertEqual(note["args"]["part"], "left-elbow")
         self.assertIn("relax", note["fix"])
 
+    def test_a_raised_elbow_is_not_nothing(self):
+        row = dict(text="At frame 20 the left elbow is 14.5 cm above the shoulder.", fix="Let it hang.")
+        for rows in ([], [row]):
+            status = dict(id=self.ident, state="done", result=dict(keys=dict(passed=True), **({"idleHands": rows} if rows else {})))
+            with patch.object(plugin, "dispatch", return_value=status):
+                reply = plugin.call("kimodo_status", dict(id=self.ident))
+            self.assertEqual(("advice" in reply, "posture" in reply), (not rows, bool(rows)))
+
     def test_idle(self):
         sk = SimpleNamespace(bone_order_names=["LeftArm","LeftForeArm","LeftHand","RightArm","RightForeArm","RightHand"])
         points = np.zeros((20,6,3))
