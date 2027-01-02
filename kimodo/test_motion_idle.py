@@ -9,13 +9,22 @@ import motion_idle
 import motion_keys
 import motion_keys_solve as solver
 import motion_rules
+import motion_ways
 import test_motion_keys
+from test_motion_way_path import pull
 
 
 def bend(point=(.26, .82, .08)):
     return dict(poses=[dict(frame=f, pelvis=dict(position=[0, 1.008, 0], pitchDegrees=p),
                             leftHand=dict(position=list(point))) for f, p in ((0, 0), (30, 50), (60, 0))],
                 layers=dict(alive=0))
+
+
+def taking(args):
+    """The right hand takes something meanwhile. Alone, a hand that comes to a place may well be the reach itself."""
+    for row in args["poses"][1:-1]:
+        row["rightHand"] = dict(position=[-.3, .5, .55], fingers="grip")
+    return args
 
 
 def stepped(args):
@@ -69,6 +78,28 @@ class BendTests(unittest.TestCase):
                         self.assertNotIn("_idlePoses", motion_keys.walked(filled, None, motion_keys.length(filled))[0])
         self.assertEqual(seen, 20)                               # All but the four whose body is written.
 
+    def test_the_advice_of_the_engine_keeps_the_hand_in_its_place(self):
+        """Whoever pastes what the engine offers gets a written body, and the place may lie near the hip then."""
+        tried = 0
+        for x, y, z in ((.6, .8, -.3), (-.2, .8, 0.), (-.35, .8, .15), (-.6, .8, .75), (.4, .8, -.45)):
+            hand = dict(rightHand=dict(position=[x, y, z]))
+            args = motion_keys.prepared(dict(poses=[dict(frame=0), dict(frame=60, **hand), dict(frame=90, **hand), dict(frame=150, rightHand=dict(relax=True))]))
+            advice = [row for row in motion_ways.advise(motion_keys.fit(args)) if "write" in row]
+            tried += bool(advice)
+            args = motion_keys.prepared(motion_ways.applied(args, advice))
+            with self.subTest(x=x, z=z):
+                self.assertNotIn("_idlePoses", motion_keys.walked(args, None, motion_keys.length(args))[0])
+        self.assertEqual(tried, 5)
+
+    def test_an_arm_that_nobody_placed_before_eases_into_hanging(self):
+        """It jumped by 17 degrees where its approach began, and for that a good way out from under a board was thrown away."""
+        args = motion_keys.prepared(pull(left=True, yaw=45., height=.8))
+        filled, _ = motion_keys.chosen(args)
+        paths = motion_keys.walked(filled, None, 181)[0]["_idlePaths"]
+        weight = paths["right"][1][:, 0]
+        self.assertEqual(weight[0], 0.)
+        self.assertLess(np.abs(np.diff(weight[:40])).max(), .2)
+
     def test_hands_that_press_on_the_thighs_together_stay(self):
         hands = {side+"Hand": dict(position=[.13*solver.SIDES[side]["sign"], .64, .25]) for side in ("left", "right")}
         poses = [dict(frame=f, pelvis=dict(position=[0, .56, 0]), spine=dict(leanDegrees=lean), support=["pelvis@bench"], leftFoot=dict(position=[.12, 0, .42]), rightFoot=dict(position=[-.12, 0, .42]), **hands)
@@ -80,7 +111,7 @@ class BendTests(unittest.TestCase):
         poses = [dict(frame=0, pelvis=dict(position=[0, 1.008, 0]), leftHand=dict(relax=True)),
                  dict(frame=30, pelvis=dict(position=[0, .45, -.1], pitchDegrees=30), spine=dict(leanDegrees=40), leftHand=dict(position=[.2, .96, .06], fingers="relaxed")),
                  dict(frame=60, pelvis=dict(position=[0, 1.008, 0], pitchDegrees=0), spine=dict(leanDegrees=0), leftHand=dict(relax=True))]
-        hand = stepped(dict(poses=poses, layers=dict(alive=0)))["poses"][1]["leftHand"]
+        hand = stepped(taking(dict(poses=poses, layers=dict(alive=0))))["poses"][1]["leftHand"]
         self.assertLess(hand["position"][1], .5)
         # Farther out it is a reach.
         reach = dict(position=[.55, .96, .06])
@@ -118,7 +149,7 @@ class BendTests(unittest.TestCase):
             row.update(pelvis=dict(position=[0., .86+.04*i, 0.], pitchDegrees=25),
                        spine=dict(leanDegrees=28))
             row["leftHand"]["position"] = [.28, .68+.04*i, .08]
-        for row in stepped(args)["poses"]:
+        for row in stepped(taking(args))["poses"]:
             self.assertGreater(row["leftHand"]["position"][2], .25)
 
     def test_pelvis_space_and_the_other_hands_contact(self):
@@ -159,6 +190,7 @@ class BendTests(unittest.TestCase):
                  dict(frame=24, pelvis=dict(position=[-.10, .68, .35], pitchDegrees=40),
                       leftHand=dict(position=[.1, .70, .20])),
                  dict(frame=50, pelvis=dict(position=[-.12, .44, .5], pitchDegrees=42))]
+        poses[2]["rightHand"] = dict(position=[-.15, .05, .9], fingers="grip")          # Still on its way there at frame 24.
         hand = stepped(dict(poses=poses))["poses"][1]["leftHand"]
         self.assertGreater(hand["position"][2], .4)
 
@@ -168,7 +200,8 @@ class BendTests(unittest.TestCase):
             args["poses"][i]["leftHand"] = dict(relax=True)
         args["poses"][1].update(pelvis=dict(position=[0, .72, 0], pitchDegrees=30),
                                 spine=dict(leanDegrees=35))
-        hand = stepped(args)["poses"][1]["leftHand"]
+        self.assertEqual(stepped(args)["poses"][1]["leftHand"], args["poses"][1]["leftHand"])
+        hand = stepped(taking(args))["poses"][1]["leftHand"]
         self.assertGreater(hand["position"][2], .35)
         self.assertEqual(hand["palm"], "inward")
 
@@ -191,7 +224,7 @@ class BendTests(unittest.TestCase):
         args = dict(bend(), offsets=[dict(part="head", frames=2)])
         hand = args["poses"][1]["leftHand"]
         hand.update(position=[.34, .79, .16], swivelDegrees=10)
-        result = stepped(args)["poses"][1]["leftHand"]
+        result = stepped(taking(args))["poses"][1]["leftHand"]
         self.assertEqual(result["swivelDegrees"], 10)
         self.assertGreater(result["position"][2], .3)
 
@@ -269,7 +302,7 @@ class IdleTests(test_motion_keys.KeyTests):
                                          (12, .50, 22, 46, [.20, .34, .30]),
                                          (24, .60, 18, 34, [.24, .45, .28])):
             poses.append(dict(frame=f, pelvis=dict(position=[-.10, y, .08], yawDegrees=-15, pitchDegrees=pitch),
-                              spine=dict(leanDegrees=lean), leftHand=dict(position=point),
+                              spine=dict(leanDegrees=lean), leftHand=dict(position=point), rightHand=dict(position=[-.28, .12, .5], fingers="grip"),
                               leftFoot=dict(position=[.11, 0., 0.]), rightFoot=dict(position=[-.21, 0., .21])))
         args = dict(poses=poses, layers=dict(alive=.6))
         result, data, tracks = self.author(**args)
@@ -407,7 +440,7 @@ class IdleTests(test_motion_keys.KeyTests):
     def test_low_hand_in_a_bent_wait_has_a_downward_forearm(self):
         args = bend([.24, .62, .23])
         for p in args["poses"]:
-            p.update(pelvis=dict(position=[0, .74, 0], pitchDegrees=38), spine=dict(leanDegrees=23))
+            p.update(pelvis=dict(position=[0, .74, 0], pitchDegrees=38), spine=dict(leanDegrees=23), rightHand=dict(position=[-.3, .5, .55], fingers="grip"))
         result, data, tracks = self.author(**args)
         xyz = tracks["posed_joints"]
         shoulder, elbow, wrist = (xyz[:, j] for j in test_motion_keys.ARM["left"])

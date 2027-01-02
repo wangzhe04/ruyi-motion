@@ -1612,7 +1612,7 @@ def assess(asked, args, notes, data, sk, base, sourced, detours, details=None, w
     if "uprightReport" in args:
         keys["upright"] = args["uprightReport"]
     if "idleReport" in args:
-        motion_idle.judge(keys, args, tracks)
+        motion_idle.judge(keys, asked, args, tracks)
     if "bracedStepsReport" in args:
         keys["bracedSteps"] = args["bracedStepsReport"]
     if "panelReachReport" in args:
