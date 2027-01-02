@@ -121,13 +121,15 @@ def routes(start, goals, boxes, facing, turns, scale):
             yield Route(path, distance, room, turns[k], pivot, before, after, int(np.ceil(walk)), ways.SIDEWAYS if side else ways.STEP)
 
 
-def approach(args, run, stand, real, seconds, boxes, available):
-    """One destination. Choose a stance facing the work, including along the near edge of a table."""
+def approach(args, run, stand, real, seconds, boxes, available, several=False):
+    """One destination. Choose a stance facing the work, including along the near edge of a table.
+
+    several: the hand goes on to other places from there, as when a thing is taken and lifted. Whoever plans with this stance tries all of them."""
     poses, first = args["poses"], run["keys"][0]
     if (not first or run["wish"] != "auto" or stand["feet"] or stand["faces"] or run.get("station")
             or any(p.keys() & {"move", "steps", "pelvis", "leftFoot", "rightFoot"} or
                    any(s.startswith("pelvis") for s in p.get("support", ())) for p in poses[:run["keys"][-1]+1])
-            or poses[first-1].get("ease") == "hold" or any(np.linalg.norm(p-run["points"][0]) > .02 for p in run["points"][1:])):
+            or poses[first-1].get("ease") == "hold" or not several and any(np.linalg.norm(p-run["points"][0]) > .02 for p in run["points"][1:])):
         return None
     goal, start = run["points"][0][[0, 2]], stand["at"]
     local = ways.turned(goal-start, -stand["yaw"])
@@ -451,8 +453,12 @@ def occupied(args, pose, run):
                 continue
             # Moving a grip after its pickup can itself be the intended
             # carry. A different object, contact or fresh grip is new work.
-            pickup = any(p["frame"] == hold["startFrame"] and "position" in p.get(side+"Hand", {}) for p in args["poses"])
-            if pickup and space == "world" and hand.get("fingers") != "grip" and not any(
+            keys = [(p["frame"], p[side+"Hand"]) for p in args["poses"] if side+"Hand" in p and p["frame"] <= frame]
+            pickup = next((h for f, h in reversed(keys) if f <= hold["startFrame"]), {})
+            since = [h.get("fingers") for f, h in keys if f > hold["startFrame"]]
+            kept = "grip" not in since or pickup.get("fingers") == "grip" and since.count("grip") == len(since)
+            other = any(thing is not obj and "origin" in thing and np.linalg.norm(np.subtract(thing["origin"], hand["position"])) < .15 for thing in args["objects"])
+            if "position" in pickup and space == "world" and kept and not other and not any(
                     c["joint"] == hold["joint"] and c["startFrame"] == frame for c in args.get("contacts", ())):
                 continue
             return f"At frame {frame} the {side} hand still holds {obj['name']!r}. Put it down first or carry it with the other hand."

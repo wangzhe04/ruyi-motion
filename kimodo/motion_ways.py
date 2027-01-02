@@ -1108,7 +1108,8 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
         from motion_way_walk import approach, pace
         release = 18 if (left or "afterContact" in run) and not (run.get("apart") and max(run["apart"]) > SPAN) else 0
         available = frames[0]-since[0]-release
-        candidate = approach(args, run, stand, real, seconds, boxes, available)
+        # Steps straight ahead found a way for a hand that goes on from there. Where they did not, something may stand between, and he walks round it.
+        candidate = approach(args, run, stand, real, seconds, boxes, available, several=found["way"] is None)
         if candidate:
             pace(candidate, int(frames[0]-since[0]), release, size, left and left[2])
             trial = plan([candidate], ["squat"] if candidate["low"] else None)
