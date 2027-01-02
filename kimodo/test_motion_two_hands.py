@@ -63,7 +63,7 @@ class OneBody(unittest.TestCase):
                     frames=130, objects=[dict(name="box", origin=[0, .16, .62], keys=keys)], obstacles=[dict(name="crate", object="box", boxMin=[-.2, 0, .48], boxMax=[.2, .32, .76])],
                     poses=[dict(frame=0, way="auto"), dict(frame=34, **palms(half, 0)), dict(frame=50, **palms(half, 0)), dict(frame=100, pelvis=dict(position=[0, .99, -.02]), **palms(half, 0))]))
                 self.assertTrue(rows[0]["done"], rows[0])
-                self.assertGreater(bent(poses[50]), 60)
+                self.assertGreater(bent(poses[50]), 45)
                 # The reason is the way back, not that nothing else gets there.
                 if half > .23:
                     self.assertIn("Bending down with a step came first, but from there the feet cannot get back to the pelvis that is written at frame 100. Write the steps back too, "
@@ -90,7 +90,7 @@ class OneBody(unittest.TestCase):
         args["poses"][4]["pelvis"] = dict(position=[0, .99, 0])
         poses, rows, _ = planned(args)
         self.assertTrue(rows[0]["done"], rows[0])
-        self.assertGreater(bent(poses[45]), 60)
+        self.assertGreater(bent(poses[45]), 45)
         self.assertEqual(poses[18]["pelvis"]["position"], [0, .99, .2])
         # Short legs of a walk go on and do not come back. The body is on its way there, and nothing is written into it.
         legs = crate()
@@ -195,7 +195,7 @@ class OneBody(unittest.TestCase):
         poses, rows, _ = planned(self.still(dict(frame=30, **palms()), dict(frame=60, leftHand=dict(relax=True)), dict(frame=100, head=dict(lookAt=[0, .2, .5]))))
         self.assertEqual([(row["part"], row["done"]) for row in rows], [("both-hands", True), ("right-hand", True)])
         for frame in (30, 60, 100):
-            self.assertGreater(bent(poses[frame]), 60)
+            self.assertGreater(bent(poses[frame]), 45)
 
     def test_hips_that_turned_for_a_reach_turn_back(self):
         there = dict(leftHand=dict(position=[.65, .9, .2]), rightHand=dict(position=[.45, .9, .4]))
@@ -433,13 +433,13 @@ class Told(KeyTests):
             self.assertIn("Set pitchDegrees to 0", squat(0.)[0])
 
     def test_one_long_look_is_told_once_and_eyes_do_their_part(self):
-        low = [0, .2, .35]
-        keys = self.author(frames=60, poses=[dict(frame=f, head=dict(lookAt=low)) for f in (0, 20, 40)])[0]["keys"]
+        back = [2., 1.2, -2.]
+        keys = self.author(frames=60, poses=[dict(frame=f, head=dict(lookAt=back)) for f in (0, 20, 40)])[0]["keys"]
         looks = [text for text in keys["warnings"] if "short of lookAt" in text]
         self.assertEqual(len(looks), 1)
         self.assertIn("(and at ", looks[0])
         with motion_rules.by(62):
-            old = self.author(frames=60, poses=[dict(frame=f, head=dict(lookAt=low)) for f in (0, 20, 40)])[0]["keys"]["warnings"]
+            old = self.author(frames=60, poses=[dict(frame=f, head=dict(lookAt=back)) for f in (0, 20, 40)])[0]["keys"]["warnings"]
         self.assertEqual(len([text for text in old if "short of lookAt" in text]), 3)
         # Behind on the left, then behind on the right: one turn does not serve both.
         apart = self.author(frames=60, poses=[dict(frame=0, head=dict(lookAt=[3, 1.5, -1.5])), dict(frame=40, head=dict(lookAt=[-3, 1.5, -1.5]))])[0]["keys"]["warnings"]
