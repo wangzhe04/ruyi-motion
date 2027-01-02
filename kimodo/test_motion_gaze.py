@@ -74,6 +74,32 @@ class GazeTests(KeyTests):
             self.assertAlmostEqual(new[2], new[1], delta=.1)
             self.assertGreater(new[1]-new[0], 42.)
 
+    def test_nobody_hears_of_a_look_that_the_eyes_bring_there(self):
+        """The neck stops 25 degrees above a place on the floor and the eyes do the rest. It was said that the head misses it."""
+        for down in (.3, .45, .7):
+            result, _, _ = self.author(**looking([0, 0, down+.25], spine=dict(leanDegrees=12)))
+            self.assertFalse([text for text in result["keys"]["warnings"] if "short of lookAt" in text])
+        result, _, _ = self.author(**looking([0, 0, -1.5], spine=dict(leanDegrees=12)))
+        self.assertTrue([text for text in result["keys"]["warnings"] if "short of lookAt" in text])
+
+    def test_the_neck_stops_where_people_stop(self):
+        """Something before the own feet, with the trunk written upright: the neck went 46 degrees down for it."""
+        result, _, tracks = self.author(**looking([.3, .05, .36], spine=dict(leanDegrees=0)))
+        turned = tracks["global_rot_mats"][60]
+        self.assertLess(down(turned, motion_face.HEAD)-down(turned, motion_face.CHEST), 39.5)
+        self.assertFalse([text for text in result["keys"]["warnings"] if "short of lookAt" in text])
+
+    def test_a_thing_is_looked_at_like_a_place(self):
+        """A look at a thing by its name went 15 degrees less far down than one at the same place."""
+        args = looking([0, .1, .5], spine=dict(leanDegrees=8))
+        place, miss, _ = self.split(args)
+        for pose in args["poses"][1:]:
+            pose["head"] = dict(lookAt="box")
+        _, _, tracks = self.author(**args, objects=[dict(name="box", keys=[dict(frame=0, position=[0, .1, .5])])])
+        turned = tracks["global_rot_mats"][60]
+        self.assertLess(miss, 9.)
+        np.testing.assert_allclose([down(turned, j) for j in (motion_face.CHEST, motion_face.HEAD, motion_face.EYES[0])], place, atol=1.)
+
     def test_the_eyes_stay_low_as_long_as_the_neck_does(self):
         args = dict(poses=[dict(frame=0, head=dict(lookAt=[0, .15, .45])), dict(frame=20), dict(frame=40)], layers=dict(alive=0))
         for face in ({}, dict(face=True)):
@@ -110,8 +136,9 @@ class GazeTests(KeyTests):
         at = np.arange(-60., 120., .5)
         neck = solver.folded(at)
         np.testing.assert_array_equal(neck[at <= 20.], at[at <= 20.])
-        self.assertTrue((np.diff(neck) > 0).all() and (np.diff(neck) <= .5+1e-9).all())
-        self.assertLessEqual((at-neck).max(), solver.GAZE["eyes"]+1e-9)
+        self.assertTrue((np.diff(neck) >= 0).all() and (np.diff(neck) <= .5+1e-9).all())
+        self.assertTrue((np.diff(neck[neck < solver.GAZE["stops"]]) > 0).all())
+        self.assertLessEqual((at-neck).max(), solver.GAZE["eyes"]+solver.GAZE["near"]+1e-9)
         with rules.by(63):
             np.testing.assert_array_equal(solver.folded(at), at)
 

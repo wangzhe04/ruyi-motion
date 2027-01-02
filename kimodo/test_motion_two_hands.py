@@ -436,13 +436,13 @@ class Told(KeyTests):
             self.assertIn("Set pitchDegrees to 0", squat(0.)[0])
 
     def test_one_long_look_is_told_once_and_eyes_do_their_part(self):
-        low = [0, .2, .35]
-        keys = self.author(frames=60, poses=[dict(frame=f, head=dict(lookAt=low)) for f in (0, 20, 40)])[0]["keys"]
+        back = [2., 1.2, -2.]
+        keys = self.author(frames=60, poses=[dict(frame=f, head=dict(lookAt=back)) for f in (0, 20, 40)])[0]["keys"]
         looks = [text for text in keys["warnings"] if "short of lookAt" in text]
         self.assertEqual(len(looks), 1)
         self.assertIn("(and at ", looks[0])
         with motion_rules.by(62):
-            old = self.author(frames=60, poses=[dict(frame=f, head=dict(lookAt=low)) for f in (0, 20, 40)])[0]["keys"]["warnings"]
+            old = self.author(frames=60, poses=[dict(frame=f, head=dict(lookAt=back)) for f in (0, 20, 40)])[0]["keys"]["warnings"]
         self.assertEqual(len([text for text in old if "short of lookAt" in text]), 3)
         # Behind on the left, then behind on the right: one turn does not serve both.
         apart = self.author(frames=60, poses=[dict(frame=0, head=dict(lookAt=[3, 1.5, -1.5])), dict(frame=40, head=dict(lookAt=[-3, 1.5, -1.5]))])[0]["keys"]["warnings"]

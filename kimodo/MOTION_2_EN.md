@@ -1262,7 +1262,7 @@ If a new motion has no `layers`, the engine writes `"layers":{"alive":0.6}` and 
 - `head` leads a turn or a reach and settles a little after the chest. When a hand reaches into the scene, the eyes and head look there first, then the shoulder and weight follow. The hips still arrive on time. The added settling fades at both ends, including the join of a loop, and respects contacts, checks, targets and hits. Clips timed by `tempo` keep their existing motion.
 - Use `"ease":"hold"` to wait before moving or `"role":"hold"` to keep the added settling out of a strong pose until the next key. The existing breath and sway can continue. `holdFrames` alone extends a pose and allows life to continue.
 
-For a look at something low, the eyes share whatever goes beyond 20 degrees, up to 25 of them. If the pose leaves out `spine.leanDegrees`, the chest bends up to 20 degrees as well. A written lean stays as written (rules 64).
+For a look at something low, the eyes share whatever goes beyond 20 degrees, up to 25 of them. If no pose of the request writes `spine.leanDegrees`, the chest bends up to 20 degrees as well. Once one does, the trunk is all yours. With `face` `false` or its `eyes` off the eyes stay, and the neck does all of it (rules 64).
 
 The engine keeps the motion between `head` keys. After the pose following the last head angle, the head can lead a turn or a reach again. A final `lookAt` keeps tracking its target. Set `layers.alive.head` to 0 to disable automatic looks.
 

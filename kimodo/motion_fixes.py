@@ -163,7 +163,10 @@ def _alike(a, b):
 
 
 def _no_worse(row, prior):
-    return _alike(row, prior) and judge.ORDER[row["severity"]] >= judge.ORDER[prior["severity"]] and amount(row) <= amount(prior)
+    less = judge.ORDER[row["severity"]]-judge.ORDER[prior["severity"]]
+    # A note about a joint counts from what is easy, a warning from the limit. Who comes back from the one to the other is better off, whatever the numbers say.
+    eased = motion_rules.rule() >= 64 and less > 0 and row["kind"].startswith("joint_")
+    return _alike(row, prior) and less >= 0 and (eased or amount(row) <= amount(prior))
 
 
 def remaining(row, old, new):

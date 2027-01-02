@@ -67,8 +67,8 @@ SNAP, RUN, SPRINT, TWIST, PALM, FLOOR = 45., 3., 10., 75., 60., .05
 NECK_YAW, NECK_PITCH, WRIST = 78., 55., 15.
 # A look down, degrees below the front of the chest: so far the neck goes alone, of the rest it takes this share, and so much the eyes add at most. The chest helps
 # from `bow` on, by this share and no more than that, where no pose says how far it leans. Recorded people who look at the floor have the head 21 degrees below the
-# chest (39 in one of twenty), and the chest 26 degrees down.
-GAZE = dict(neck=20., share=.43, eyes=25., bow=25., bows=.45, most=20.)
+# chest (39 in one of twenty), and the chest 26 degrees down. So at `stops` the neck waits until the eyes are `near` degrees short of the place, and only then goes on.
+GAZE = dict(neck=20., share=.43, eyes=25., bow=25., bows=.45, most=20., stops=38., near=12.)
 # Degrees that a forearm turns about itself, and how far an elbow may then seem to bend sideways.
 PRONE, ASIDE = 85., 6.
 ROLL = 1.6                                    # radians that forearm and hand turn together to bring a palm round
@@ -997,7 +997,10 @@ def folded(down):
     """Degrees that the neck goes down for a look so far below the front of the chest. The eyes have the rest."""
     if motion_rules.rule() < 64:
         return down
-    return np.where(down <= GAZE["neck"], down, np.maximum(GAZE["neck"]+GAZE["share"]*(down-GAZE["neck"]), down-GAZE["eyes"]))
+    neck = np.maximum(GAZE["neck"]+GAZE["share"]*(down-GAZE["neck"]), down-GAZE["eyes"])
+    # Nineteen of twenty recorded people stop there. What lies before the own feet is seen a little above its middle, before the neck goes farther.
+    neck = np.where(neck <= GAZE["stops"], neck, np.maximum(GAZE["stops"], neck-GAZE["near"]))
+    return np.where(down <= GAZE["neck"], down, neck)
 
 
 # ---------------------------------------------------------------- solver
@@ -1584,6 +1587,7 @@ class Solver:
             if "lookAt" in spec:
                 look = self.watched(spec["lookAt"]) if isinstance(spec["lookAt"], str) else np.array(spec["lookAt"])
                 ray = apply(inv(rotation), look-eyes)
+                drop = -np.degrees(np.arctan2(ray[:, 1], np.hypot(ray[:, 0], ray[:, 2])))
                 if isinstance(spec["lookAt"], str):
                     # Something that moves may pass straight above or below. There the head tips and does not spin round.
                     far = np.linalg.norm(ray, axis=1)
@@ -1591,7 +1595,8 @@ class Solver:
                 yaw = np.unwrap(np.arctan2(ray[:, 0], ray[:, 2]))
                 yaw -= 2*np.pi*np.round(yaw[frame]/(2*np.pi))
                 answer[:, 0] = np.clip(np.degrees(yaw)-looking[:, 0], -NECK_YAW, NECK_YAW)
-                down = -np.degrees(np.arctan2(ray[:, 1], np.hypot(ray[:, 0], ray[:, 2])))-looking[:, 1]
+                # That is only about turning. It also made every look at a thing on the floor end 15 degrees too high.
+                down = (drop if motion_rules.rule() >= 64 else -np.degrees(np.arctan2(ray[:, 1], np.hypot(ray[:, 0], ray[:, 2]))))-looking[:, 1]
                 neck = folded(down) if sees else down
                 answer[:, 1] = np.clip(neck, -NECK_PITCH, NECK_PITCH)
                 aside[:, 1] = np.clip(down-neck, 0., GAZE["eyes"])
@@ -4944,8 +4949,12 @@ def report(args, values, sk, trace):
         frame = trace["late"]("head", args["poses"][i]["frame"])
         turned = tracks["global_rot_mats"][frame, 6]
         ray = point-tracks["posed_joints"][frame, 6]-turned @ EYES
-        error = float(np.degrees(np.arccos(np.clip(turned[:, 2] @ ray/max(np.linalg.norm(ray), 1e-9), -1., 1.))))
-        if error > eyes:
+        error, beside = (float(np.degrees(np.arccos(np.clip(ahead @ ray/max(np.linalg.norm(ray), 1e-9), -1., 1.)))) for ahead in (turned[:, 2], tracks["global_rot_mats"][frame, 9, :, 2]))
+        if motion_rules.rule() >= 64 and error > eyes:
+            error, eyes_still = beside, 18.                    # The eyes have gone down for it themselves. What they still miss counts.
+        else:
+            eyes_still = eyes
+        if error > eyes_still:
             x, y, z = tracks["global_rot_mats"][frame, 3].T @ ray
             side, tilt = np.degrees(np.arctan2(x, z)), np.degrees(np.arctan2(y, np.hypot(x, z)))
             where, limit, way = ((f"{abs(side):.0f} degrees to the {'left' if side > 0 else 'right'}", NECK_YAW, "Turn")

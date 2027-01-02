@@ -211,10 +211,14 @@ class ReachTests(KeyTests):
             bent = dict(sits, spine=dict(leanDegrees=62, sideDegrees=12, twistDegrees=16))
             hand = dict(position=[.47, y, .4], palm=[-1, 0, 0], thumb=[0, 0, 1])
             return dict(frames=80, poses=[dict(sits, frame=0, spine=dict(leanDegrees=20)), dict(bent, frame=40, leftHand=hand), dict(bent, frame=70)])
-        down, above = (self.author(**low(y))[0]["keys"] for y in (.03, .06))
+        down, above, edge = (self.author(**low(y))[0]["keys"] for y in (.03, .06, .05))
         self.assertIn("reachLean", above)
         self.assertNotIn("reachLean", down)
         self.assertTrue(any(text.startswith("leftHand is") for text in down["warnings"]), down["warnings"])
+        # Fingers up to 4 cm in the floor get a sentence and fail nothing. The whole lean was thrown away for them.
+        self.assertIn("reachLean", edge)
+        self.assertTrue(edge["passed"])
+        self.assertTrue(any("left hand is 0.03" in text for text in edge["warnings"]), edge["warnings"])
 
     def test_sizes_and_floors(self):
         for size, floor in ((.8, 0.), (1.2, .3)):

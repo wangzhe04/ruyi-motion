@@ -1400,7 +1400,7 @@ def worse(args, sk, base, old, new, windows):
             return "an obstacle is in the way"
     if (motion_readback.legs_through(after, sk, before=before, scale=size)
             or motion_readback.pressed(after, sk, before=before, scale=size)[0]
-            or motion_readback.grounded(after, sk, before=before, scale=size, ground=args.get("groundMetres", 0.))[0]
+            or motion_readback.sinks(before, after, sk, scale=size, ground=args.get("groundMetres", 0.))
             or any(t.endswith(motion_readback.FAILS) for t in motion_readback.tangled(after, sk, before=before["posed_joints"], scale=size)[0])):
         return "the body loses clearance"
 

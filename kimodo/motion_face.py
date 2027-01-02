@@ -200,7 +200,8 @@ def gaze_windows(args, n):
         poses = [pose for pose in poses if "head" in pose or "pose" in pose]
     for a, b in zip(poses, [*poses[1:], None]):
         if "lookAt" in a.get("head", {}):
-            rows.append((a["frame"], min(n, b["frame"]-3) if b and "head" in b else min(n, b["frame"]) if b else n, a["head"]["lookAt"]))
+            # The eyes are there first: when the pose comes the look has arrived.
+            rows.append((max(0, a["frame"]-3) if motion_rules.rule() >= 64 else a["frame"], min(n, b["frame"]-3) if b and "head" in b else min(n, b["frame"]) if b else n, a["head"]["lookAt"]))
     return [row for row in rows if row[1]-row[0] >= 3]
 
 

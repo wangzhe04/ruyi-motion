@@ -142,6 +142,16 @@ class Trials(unittest.TestCase):
             self.assertGreater(fixes.amount(small), 0)
             self.assertFalse(fixes._no_worse(large, small))
 
+    def test_a_joint_that_comes_back_from_a_warning_to_a_note_is_no_worse(self):
+        """104 degrees are 4 beyond the limit, 88 are 8 beyond what is easy. The smaller turn was taken for the worse one."""
+        far, near = (judge.find("joint_forearm", severity, (86, 150), 120, "Turned.", "Turn it back.", part="left-hand", value=value, expected=[-edge, edge], unit="degrees")
+                     for severity, value, edge in (("warning", -104., 100), ("note", -88., 80)))
+        self.assertGreater(fixes.amount(near), fixes.amount(far))
+        self.assertTrue(fixes._no_worse(near, far))
+        self.assertFalse(fixes._no_worse(far, near))
+        with motion_rules.by(63):
+            self.assertFalse(fixes._no_worse(near, far))
+
     def test_frames_are_not_compared_with_metres(self):
         off, loose = (judge.find("held_hand_off", "warning", frames, 2, "Fault.", "Fix.", part="bag", **more)
                       for frames, more in (((0, 10), dict(value=2., expected=[0, .05])), ((2, 3), {})))
