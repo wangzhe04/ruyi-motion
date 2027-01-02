@@ -67,8 +67,8 @@ SNAP, RUN, SPRINT, TWIST, PALM, FLOOR = 45., 3., 10., 75., 60., .05
 NECK_YAW, NECK_PITCH, WRIST = 78., 55., 15.
 # A look down, degrees below the front of the chest: so far the neck goes alone, of the rest it takes this share, and so much the eyes add at most. The chest helps
 # from `bow` on, by this share and no more than that, where no pose says how far it leans. Recorded people who look at the floor have the head 21 degrees below the
-# chest (39 in one of twenty), and the chest 26 degrees down.
-GAZE = dict(neck=20., share=.43, eyes=25., bow=25., bows=.45, most=20.)
+# chest (39 in one of twenty), and the chest 26 degrees down. So at `stops` the neck waits until the eyes are `near` degrees short of the place, and only then goes on.
+GAZE = dict(neck=20., share=.43, eyes=25., bow=25., bows=.45, most=20., stops=38., near=12.)
 # Degrees that a forearm turns about itself, and how far an elbow may then seem to bend sideways.
 PRONE, ASIDE = 85., 6.
 ROLL = 1.6                                    # radians that forearm and hand turn together to bring a palm round
@@ -997,7 +997,10 @@ def folded(down):
     """Degrees that the neck goes down for a look so far below the front of the chest. The eyes have the rest."""
     if motion_rules.rule() < 64:
         return down
-    return np.where(down <= GAZE["neck"], down, np.maximum(GAZE["neck"]+GAZE["share"]*(down-GAZE["neck"]), down-GAZE["eyes"]))
+    neck = np.maximum(GAZE["neck"]+GAZE["share"]*(down-GAZE["neck"]), down-GAZE["eyes"])
+    # Nineteen of twenty recorded people stop there. What lies before the own feet is seen a little above its middle, before the neck goes farther.
+    neck = np.where(neck <= GAZE["stops"], neck, np.maximum(GAZE["stops"], neck-GAZE["near"]))
+    return np.where(down <= GAZE["neck"], down, neck)
 
 
 # ---------------------------------------------------------------- solver
