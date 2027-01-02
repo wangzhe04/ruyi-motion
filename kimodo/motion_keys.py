@@ -924,6 +924,10 @@ def walked(args, base, frames, *, loaded=None):
             pivot = dict(pivot, pose=dict(pivot["pose"], pelvis=dict(pivot["pose"]["pelvis"], position=[x, high, z])))
         wrote = motion_steps.pivoted(wrote, pivot)
         args = upright(wrote)
+    if motion_rules.rule() >= 64 and gestures:
+        # A lean on the frame of a footfall leaves the walking twist intact.
+        turns = {p["frame"]: p["spine"] for p in stepped["poses"] if "auto" in p and p.get("spine", {}).keys() == {"twistDegrees"}}
+        gestures = [dict(p, spine={**turns[p["frame"]], **p["spine"]}) if "spine" in p and p["frame"] in turns else p for p in gestures]
     stepped = motion_speech.among(stepped, gestures)
     at = {row["frame"]: i for i, row in enumerate(stepped["poses"])}
     for gesture in written:
