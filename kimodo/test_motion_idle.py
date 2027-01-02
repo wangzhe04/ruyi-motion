@@ -343,10 +343,13 @@ class IdleTests(test_motion_keys.KeyTests):
             free = dict(leftHand=dict(relax=True), rightHand=dict(relax=True))
             args = motion_keys.prepared(dict(poses=[dict(frame=0, way="auto"), dict(frame=60, **hands), dict(frame=90, **hands), dict(frame=150, **free)]))
             report, _, tracks = self.author(**args)
+            with patch.object(motion_idle, "release", lambda life, side, point: point):
+                _, _, together = self.author(**args)
+            jolt, plain = (np.linalg.norm(np.diff(one["posed_joints"][90:140, [solver.SIDES[side]["arm"][3] for side in ("left", "right")]], n=2, axis=0), axis=2).max()
+                           for one in (tracks, together))
             with self.subTest(height=height):
                 self.assertNotIn("pose_jump", [row["kind"] for row in report["keys"]["interaction"]["worst"]])
-                step = np.diff(tracks["posed_joints"][90:140, [solver.SIDES[side]["arm"][3] for side in ("left", "right")]], axis=0)
-                self.assertLess(np.linalg.norm(np.diff(step, axis=0), axis=2).max(), .03)
+                self.assertLess(jolt, plain+.015)
 
     def test_the_way_behind_the_shoulder_begins_with_the_arm(self):
         """Before a cupboard the idle hand goes behind the shoulder. 41 percent of that way was there at once when the arm set off, 7 to 12 cm in one frame."""

@@ -273,13 +273,16 @@ class Replay(unittest.TestCase):
         from motion_time_map import segments
         done = {5, 21, 48}
         told = {1, 2, 3, 6, 9, 10, 19, 20, 22, 25, 27, 29, 30, 32, 35, 40, 41, 42, 43, 46, 47, 49,
-                50, 52, 55, 56, 58, 59, 61, 62, 63, 64, 65, 66, 67, 69, 74, 81, 85, 88, 89, 93}
+                50, 52, 55, 56, 58, 59, 61, 67, 69, 74, 81, 85, 88, 89, 93}
         replies = list(replay())
         self.assertEqual(len(replies), 95)
         for i, tool, outcome, answer in replies:
             with self.subTest(case=i, tool=tool):
                 self.assertEqual(outcome, "done" if i in done else "told" if i in told else "refused", answer)
                 self.assertNotIn("is valid under each of", answer)
+                if 62 <= i <= 66:
+                    # Pinned to another file than the one that is used. Which of the two was meant only the author knows.
+                    self.assertIn(f"inbox/source{i}.npz", answer)
                 if 13 <= i <= 16:
                     self.assertRegex(answer, r"Between frames \d+ and \d+ .*x .*at least \d+ frame")
                     segments(json.loads(answer.split(" Try ")[1])["timeMap"])
@@ -470,6 +473,18 @@ class Replay(unittest.TestCase):
                 self.assertEqual("left out wristDegrees" in str(told), not kept)
         args, told = self.sent(poses=[dict(frame=0), dict(frame=30, leftHand=dict(position=POINT, palm="down", thumb=[0, 1, 0], wristDegrees=25))])
         self.assertIn("Used thumb and left out wristDegrees", str(told))
+
+    def test_a_pin_is_left_out_only_where_nothing_is_lost(self):
+        """A pin for another file than the one that is used was left out, and the file came into the solver unchecked."""
+        import motion_fields
+        other, used, pin = "inbox/other.npz", "inbox/walk.npz", "a"*64
+        for base, expected, kept in ((used, {other: pin}, {other: pin}), (used, {used: pin, other: pin}, {used: pin}), (None, {other: pin}, None)):
+            args = dict(poses=[dict(frame=0)], expectedSources=dict(expected), **(dict(base=dict(source=base)) if base else {}))
+            said = []
+            motion_fields.pins(args, said)
+            with self.subTest(base=base, expected=sorted(expected)):
+                self.assertEqual(args.get("expectedSources"), kept)
+                self.assertEqual(bool(said), kept != expected)
 
     def test_what_changes_a_project_takes_no_unknown_or_empty_field(self):
         """verifyOnlyId null was left out, and a request that was only to look became an import."""

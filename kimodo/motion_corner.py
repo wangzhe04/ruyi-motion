@@ -7,6 +7,8 @@ import math
 
 import numpy as np
 
+import motion_rules
+
 TURNS = 45.                                    # degrees that the body turns between two keys of the thing
 NEARER = .75                                   # it comes so much nearer to the hips than at both keys
 FARTHER = 1.25                                 # and with the keys that are added it is never so much farther away than at both keys: the arms would not reach it
@@ -145,6 +147,10 @@ def around(args, row, one, two, a, b, way, count):
             written[f] = {**written.get(f, {}), **key(f)}
         return Way(way.yaw, way.hips, track(args, row, [written[f] for f in sorted(written)], count))
     frames = {a+1+int(np.abs(way.yaw[a+1:b]-(way.yaw[a]+k/(parts+1)*turn)).argmin()) for k in range(1, parts+1)}
+    if motion_rules.rule() >= 64:
+        # Where a walk sets out the body gathers speed. Between two keys a thing goes evenly, and would be ahead of it by more than an arm.
+        for f in (pose["frame"] for pose in args["poses"] if pose.get("move") in ("walk", "run") and a < pose["frame"] < b):
+            frames = {frame for frame in frames if abs(frame-f) >= CLOSE} | {f}
     now, outside = tried(frames), np.r_[0:a, b+1:count]
     held = way.side[a]+(way.yaw[a:b+1]-way.yaw[a])/turn*swing
     for _ in range(MORE):

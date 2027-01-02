@@ -385,6 +385,16 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
         seat = placed.local(solid, hips)[:, 0]
         # Sitting or lying on it, not leaning over it from the side.
         above = ((seat > low-.1) & (seat < high+.1))[:, [0, 2]].all(axis=1) & (seat[:, 1] > high[1]-.05)
+        supported = np.zeros(n, bool)
+        if rules.rule() >= 64 and limbs.skin:
+            for name in (solid.name, solid.carrier):
+                for who, a, b in rests.get(name, ()):
+                    if who == "pelvis":
+                        supported[max(0, a):b] = above[max(0, a):b]
+            if supported.any():
+                import motion_ground
+                if not motion_ground._fitted(solid):
+                    supported &= motion_ground._astride(solid, placed, limbs.xyz)
         for part in limbs.parts:
             found = depths(limbs, solid, placed, part, local)
             if found is None:
@@ -407,6 +417,11 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
                 if deepest > max(.02, sinks.get(solid.name, 0.)):
                     sinks[solid.name] = deepest
             over, worst = (depth > allowed[frame]) | out, np.zeros(n)
+            if part in _SEATED and supported.any():
+                # Only contact around the pelvis can wrap a narrow top or
+                # settle into a fitted cushion. Check each subframe separately.
+                near = np.linalg.norm(spot-seat[frame], axis=1) < .32*scale
+                over &= ~(supported[frame] & near & (depth <= REST*scale))
             if brushes is not None:
                 light = np.flatnonzero(~over & (allowed[frame] == TOUCH) & (depth >= .005) & (depth <= TOUCH))
                 if len(light):
