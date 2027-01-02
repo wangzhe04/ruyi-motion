@@ -320,8 +320,17 @@ class GroundTests(test_motion_keys.KeyTests):
         self.assertTrue(motion_readback.grounded(tracks, test_motion_keys.SK, scale=1.5)[0][0].endswith(motion_readback.FAILS))
         self.assertEqual(motion_readback.grounded(tracks, test_motion_keys.SK, scale=.6)[0], [])
         xyz[8, :, 1] -= y+.045
-        words = motion_readback.grounded(tracks, test_motion_keys.SK, before=tracks)[0]
+        words = motion_readback.grounded(tracks, test_motion_keys.SK)[0]
         self.assertIn("frames 8 to 8", words[0])
+        self.assertTrue(words[0].endswith(motion_readback.FAILS))
+        # Who edits a clip hears what it brought along, and fails only for what the edit adds. Generated clips often have their feet in the floor.
+        brought = dict(tracks, posed_joints=xyz.copy())
+        words = motion_readback.grounded(tracks, test_motion_keys.SK, before=brought)[0]
+        self.assertIn("frames 8 to 8", words[0])
+        self.assertFalse(any(text.endswith(motion_readback.FAILS) for text in words))
+        xyz[6, :, 1] -= y+.06
+        words = motion_readback.grounded(tracks, test_motion_keys.SK, before=brought)[0]
+        self.assertIn("frames 6 to 6", words[0])
         self.assertTrue(words[0].endswith(motion_readback.FAILS))
 
     def test_pass_with_a_low_score(self):

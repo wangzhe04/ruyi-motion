@@ -14,11 +14,8 @@ def _height(patch, world, xyz):
     return patch.points_at(world[:, :, 1:2], xyz[:, :, 1:2])[:, :, 0]
 
 
-def below(tracks, ground, scale, offset):
-    """Every vertex, in bounded batches. Keep simultaneous faults on different limbs separate."""
-    from motion_readback import FAILS, _runs
-    from motion_keys_solve import points
-    limit = motion_rules.at("floor.skin")
+def _depths(tracks, ground):
+    """How deep each part is below the floor in every frame, and its lowest vertex."""
     xyz, world = tracks["posed_joints"], tracks["global_rot_mats"]
     data, patch = motion_skin.body(), motion_skin.whole()
     depth = np.empty((len(xyz), len(motion_skin.PARTS)))
@@ -31,13 +28,31 @@ def below(tracks, ground, scale, offset):
             k = ids[y[:, ids].argmin(axis=1)]
             depth[span, i] = ground-y[np.arange(len(y)), k]
             vertex[span, i] = k
+    return depth, vertex
+
+
+def below(tracks, ground, scale, offset, before=None):
+    """Every vertex, in bounded batches. Keep simultaneous faults on different limbs separate.
+
+    before: the clip that is edited. What it brought along is told and fails nothing."""
+    from motion_readback import FAILS, _runs
+    from motion_keys_solve import points
+    limit, data, xyz = motion_rules.at("floor.skin"), motion_skin.body(), tracks["posed_joints"]
+    whole, vertex = _depths(tracks, ground)
+    own = np.zeros(whole.shape, bool)
+    if before is not None:
+        old = _depths(before, ground)[0]
+        n = min(len(whole), len(old))
+        own[:n] = whole[:n] <= old[:n]+.01
     found = []
-    for i, part in enumerate(motion_skin.PARTS):
+    for i, part, brought in ((i, part, brought) for i, part in enumerate(motion_skin.PARTS) for brought in ((False, True) if own[:, i].any() else (False,))):
+        depth = np.where(own == brought, whole, -1.)
         for first, last in _runs(depth[:, i]*scale > limit["warn"], gap=0):
             f = first+int(depth[first:last, i].argmax())
             d = depth[f, i]
-            fail = d*scale > limit["fail"]
-            if not fail and last-first < limit["frames"]:
+            deep = d*scale > limit["fail"]
+            fail = deep and not brought
+            if not deep and last-first < limit["frames"]:
                 continue
             k = vertex[f, i]
             name = motion_skin.spot_of(data["names"][data["owner"][k]])

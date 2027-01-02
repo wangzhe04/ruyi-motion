@@ -698,7 +698,7 @@ def grounded(tracks, sk, *, ground=0., scale=1., before=None, limit=3, offset=0,
         import motion_skin
         if motion_skin.can(sk, tracks):
             import motion_ground
-            found = motion_ground.below(tracks, ground, scale, offset)
+            found = motion_ground.below(tracks, ground, scale, offset, before)
             under = {}
     knee = rules.at("floor.knee") if on_floor is not None and not fixed else None
     for (side, part), depth in under.items():

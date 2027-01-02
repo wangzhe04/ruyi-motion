@@ -147,6 +147,9 @@ def read(name, args, shapes, extra, said):
                     else:
                         dropped.append(here)
                     continue
+            if key == "craft":
+                out[key] = v                                     # Has words of its own for what is wrong in it, the same for every tool.
+                continue
             child = props.get(key, more)
             if child and field != "expectedSources":
                 v = visit(v, child, here, key)
