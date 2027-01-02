@@ -4644,15 +4644,16 @@ def report(args, values, sk, trace):
                     warnings.append((-1.-short[peak], f"{wrong} {better}"))
                     continue
                 leaning = ""
-                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and not held and not args.get("base") and not args.get("partners"):
+                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and (not held or motion_rules.rule() >= 64) and not args.get("base") and not args.get("partners"):
                     if lean is None:
+                        # Who leans farther keeps the hand on its place as well as who lets go. Up to rules 63 only the second was said.
                         lean = motion_lean.plan(args, tracks, offsets_of(sk), trace["astray"], {
-                            (s, row["frame"]) for s in SIDES for row in args["poses"] if holder(args, contacts, s+"-hand", row["frame"])})
+                            (s, row["frame"]) for s in SIDES for row in args["poses"] if holder(args, contacts, s+"-hand", row["frame"])} if motion_rules.rule() < 64 else ())
                     leaning, write = motion_lean.advice(lean, side, a, b)
                     if write:
                         clamped[-1]["write"] = [dict(poses=write)]
                 hips = aim = ""
-                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and not leaning and not args.get("base") and not args.get("partners") and joint in trace["astray"]:
+                if motion_rules.rule() >= 63 and limb == "hand" and not folded and not thing and (not leaning or motion_rules.rule() >= 64) and not args.get("base") and not args.get("partners") and joint in trace["astray"]:
                     hips, aim = nearer(args, tracks, offsets_of(sk), trace["astray"], peak, size)
                 # A place too high for the arm needs both, however near the body goes.
                 hips += hips and during(args, tracks, side, trace["astray"][joint], a, b, peak, sk, size)
@@ -4663,7 +4664,7 @@ def report(args, values, sk, trace):
                     asks = "ove the target nearer. Its place goes along with the body."
                 # This alone fails the take, so no note on a wrist comes before it, or it is cut off and nobody knows why.
                 warnings.append((-1.-short[peak], f"{names[joint]} is {where} at frame {peak} "
-                                 f"(frames {a} to {b-1}). "+(held+(f", or m{asks}" if hips and aim else f", or move the pelvis{hips}.") if held else f"It holds {thing!r} and stays at its last place "
+                                 f"(frames {a} to {b-1}). "+(leaning+(f"Or m{asks} " if hips or aim else "")+"Or let go: "+held[:1].lower()+held[1:]+"." if held and leaning else held+(f", or m{asks}" if hips and aim else f", or move the pelvis{hips}.") if held else f"It holds {thing!r} and stays at its last place "
                                                              "while the body goes on. Give it a position with space chest or pelvis there, so that it comes along."
                                                              if thing else leaning+("Or m" if leaning else "M")+asks+(
                                                                  " Or leave pelvis, spine and feet out and write way auto: then the engine finds the body." if limb == "hand" and motion_rules.rule() >= 8 and not along

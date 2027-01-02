@@ -910,6 +910,7 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 ### 怎样读结果
 
 - `result.keys.warnings` 列出最多 12 条可直接处理的提示，够不到和穿模在前，表演方面的提醒在后，如「leftHand is 0.04 m out of reach at frame 16 (frames 11 to 59). Move the pelvis or the target.」够不到时不会拉长骨骼，会交付最接近的结果并如实报告。手脚被接触窗口或 `support` 留在原处时，提示会写明是哪个窗口或哪几个姿势。
+- 手只差一点就到时，引擎自己把躯干多转几度，胯和脚的位置照你写的，旁边半秒内的姿势跟着转一部分。最多转 25 度，也不超过真人够那个位置时弯的角度。只有本来不合格、转了以后错误变少的动作才改。回执的 `keys.reachLean.poses` 列出改过的姿势和整数度数，抄进请求会得到同一个动作。姿势里的身体是引擎按 `way` 找的，就不用抄。`layers.reachLean: false` 保留你写的躯干。转了也不够时，提示写出躯干该写几度，或胯该挪多少。
 - 数值合格但仍值得看的情况也会提示：某个关节一帧内转动超过 45 度，骨盆在地面上快于 3 米每秒，脚没动而骨盆已转开 75 度以上，手掌朝向偏离要求 60 度以上。关节突变的前后两帧会列入 `reviewFrames`。这些提示不影响 `passed`。
 - 手有接触且指定了 `palm` 时，`contacts[].palmDegrees` 是接触中间帧 `palmFrame` 的掌心朝向偏差。方向向量按指定的 `space` 计算。偏差超过 60 度时可能提示，仍优先保证手的位置。可调整 `swivelDegrees` 或转身。
 - `targets` 是每个手脚目标的误差，容差 0.02 米。`contacts` 是每个固定窗口的最大漂移，默认容差 0.01 米，`declared` 区分明确接触和由 `support` 推出的接触。任何一项未通过，回执的 `effector_targets` 即为 `failed`。数值从落盘后的文件重新计算。写了 `palm` 的手带有 `palmDegrees`，表示手掌实际朝向与要求相差的角度。位置优先，朝向做不到时保留位置。
@@ -1777,6 +1778,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | 代号 | 意思 |
 |---|---|
 | `between_not_used` | 请模型补的动作没有用上，交回的是只有姿势的那版 |
+| `trunk_turns_on` | 手差一点没到，引擎让躯干多转了几度，写明哪个姿势写成了几度、怎样保留原来的 |
 | `stands_upright` | 写成 0.985 到 1.0075 的站高按站直来了，说明写的是多少、用的是多少、怎样保留原来的 |
 | `clipping` | 身体部位陷进物件 |
 | `close_shave` | 头几乎擦着边缘过去 |

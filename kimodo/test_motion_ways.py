@@ -405,7 +405,8 @@ class Takes(KeyTests):
         return result, data, rows, better["keys"]
 
     def holds(self, args, way):
-        result, _, rows, better = self.pasted(args)
+        # By leaning on, the trunk could make up for a few centimetres. Here the way has to do it.
+        result, _, rows, better = self.pasted(dict(args, layers=dict(args.get("layers", {}), reachLean=False)))
         row, = rows
         self.assertEqual(row["way"], way)
         self.assertFalse(result["keys"]["passed"])

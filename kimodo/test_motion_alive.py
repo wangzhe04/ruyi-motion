@@ -214,7 +214,7 @@ class LifeTests(test_motion_keys.KeyTests):
         args = dict(poses=poses, contacts=[dict(joint="left-hand", startFrame=30, endFrame=61)])
         plain = self.author(**args)[0]["keys"]
         self.assertTrue(plain["passed"], plain["warnings"])
-        proud = dict(args, style=dict(proud=1), layers=dict(alive=1))
+        proud = dict(args, style=dict(proud=1), layers=dict(alive=1, reachLean=False))
         with patch.object(motion_keys.motion_alive, "relief", lambda rows, n: np.ones(n)):
             self.assertFalse(self.author(**proud)[0]["keys"]["passed"])
         result, data, _ = self.author(**proud)

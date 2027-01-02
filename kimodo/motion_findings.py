@@ -567,7 +567,9 @@ def poses(keys, left, who=None, part="keys", edited=False, number=None):
         found.append(row("between_not_used", "flow", "note", "The take of the poses alone was kept. "+cut(drawn["why"])[0], **who))
     if isinstance(keys.get("upright"), dict) and isinstance(keys["upright"].get("note"), str):
         found.append(row("stands_upright", "body", "note", keys["upright"]["note"], **who))
-    return found+rest(part, keys, ("between", "upright", "next", "unmeasured", "targets", "contacts", "reach", "clearance", "interaction", "warnings", "ways", "wayRequests", "repairTrials", "handPath", "loadClearance", "grasp", "graspFit", "gripOffsets", "baseEdit", "phrasing", "bracedSteps", "panelReach", "passageFit", "seatFit", "lapFit", "handCrossings", "soleMotion", "task", "surfaceChecks", "surfaceFit", "passed"), left, who)
+    if isinstance(keys.get("reachLean"), dict) and isinstance(keys["reachLean"].get("note"), str):
+        found.append(row("trunk_turns_on", "body", "note", keys["reachLean"]["note"], **who))
+    return found+rest(part, keys, ("between", "upright", "reachLean", "next", "unmeasured", "targets", "contacts", "reach", "clearance", "interaction", "warnings", "ways", "wayRequests", "repairTrials", "handPath", "loadClearance", "grasp", "graspFit", "gripOffsets", "baseEdit", "phrasing", "bracedSteps", "panelReach", "passageFit", "seatFit", "lapFit", "handCrossings", "soleMotion", "task", "surfaceChecks", "surfaceFit", "passed"), left, who)
 
 
 def _local_trials(keys, left, part):
@@ -981,7 +983,7 @@ def scene(result, link, left):
 # Fields of a result that the readers above take.
 READ = frozenset(("idleHands", "keys", "interaction", "issues", "candidates", "takes", "notMade", "look", "notFitted", "notesNotUsed", "notesNoLongerGiven", "performers", "touches", "between", "warnings",
                   "problems", "scene", "space", "biomechanics", "craft", "timeMap", "intent", "targets", "status", "passed", "quality", "reviewUnavailable", "recommendedIndex",
-                  "timeMapSuggestion", "footSlide", "upright"))
+                  "timeMapSuggestion", "footSlide", "upright", "reachLean"))
 
 
 def foot_slide(one, left, found):

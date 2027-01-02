@@ -588,7 +588,7 @@ class RealMetreTests(KeyTests):
                 # Further and further from the shoulder, until the arm of this character is too short.
                 goal = [.17*size, 1.43*size, far*size]
                 start = dict(frame=0, pelvis=dict(position=[0., size, 0.]))
-                args = dict(characterScale=size, poses=[start, dict(start, frame=40, leftHand=dict(position=goal))])
+                args = dict(characterScale=size, layers=dict(reachLean=False), poses=[start, dict(start, frame=40, leftHand=dict(position=goal))])
                 with self.subTest(size=size, far=far):
                     result, data, tracks = self.author(**args)
                     keys, row = result["keys"], result["keys"]["targets"][0]
@@ -609,13 +609,13 @@ class RealMetreTests(KeyTests):
                 poses = [dict(frame=0, pelvis=dict(position=[0., size, 0.]), leftHand=dict(position=place)),
                          dict(frame=40, pelvis=dict(position=[0., size, -.35*size]))]
                 held = dict(joint="left-hand", startFrame=0, endFrame=41, toleranceMetres=.1)
-                keys = self.author(characterScale=size, poses=poses, contacts=[held])[0]["keys"]
+                keys = self.author(characterScale=size, poses=poses, contacts=[held], layers=dict(reachLean=False))[0]["keys"]
                 row = next(row for row in keys["contacts"] if row["joint"] == "left-hand")
                 np.testing.assert_allclose(row["anchor"], place, atol=1e-6)
                 error = row["maxDriftMetres"]
                 self.assertGreater(error, .05*size)
                 tight = dict(held, toleranceMetres=min(.1, round(error*.9, 4)))
-                keys = self.author(characterScale=size, poses=poses, contacts=[tight])[0]["keys"]
+                keys = self.author(characterScale=size, poses=poses, contacts=[tight], layers=dict(reachLean=False))[0]["keys"]
                 self.assertFalse(next(row for row in keys["contacts"] if row["joint"] == "left-hand")["passed"])
 
     def test_a_bigger_character_falls_like_everything_else(self):
@@ -641,7 +641,7 @@ class ReceiptTests(KeyTests):
         rows = [dict(frame=10*i, pelvis=dict(position=[0., 1., 0.]),
                      leftHand=dict(position=[.17, 1.43, .8 if i % 2 else .4])) for i in range(31)]
         with patch.object(solver, "suspicious", lambda *a: []):
-            keys = self.author(poses=rows)[0]["keys"]
+            keys = self.author(poses=rows, layers=dict(reachLean=False))[0]["keys"]
         self.assertEqual(sum(row["maxShortfallMetres"] > motion_keys.TARGET for row in keys["reach"]), 15)
         self.assertEqual(len(keys["reviewFrames"]), 16)
 

@@ -5,6 +5,7 @@ import json
 import math
 import re
 from time import monotonic
+from types import SimpleNamespace
 
 import motion_alive
 import motion_carry
@@ -243,6 +244,7 @@ PROPERTIES = dict(
         seatFit=dict(enum=[False, True, "linkedHands"], description="Adjust a terminal sit on a level soft box. True keeps explicit hand targets. linkedHands also permits free hand edits. See keys.seatFit."),
         passageFit=dict(type="boolean", description="With taskChecks.passages, try a shoulder turn and small hip shifts on a standalone walk. "
                          "Default false. keys.passageFit lists retained edits, including generated step poses. The checks alone never edit a motion."),
+        reachLean=dict(type="boolean", description="false keeps the trunk as written where a hand falls short. Otherwise it turns on up to 25 degrees. See keys.reachLean."),
         upright=dict(type="boolean", description="false keeps a pelvis at the written 0.985 to 1.0075 instead of 1.008. See keys.upright."),
         settle=dict(type="boolean", description="Small damped follow-through where a movement stops."), alive=motion_alive.ALIVE),
     style=motion_alive.STYLE, tempo=motion_timeline.TEMPO, chains=motion_chains.SCHEMA, face=motion_face.SCHEMA,
@@ -337,7 +339,7 @@ def acted(args):
         if motion_rules.rule() >= 31:
             switches.add("protectTouches")
         if motion_rules.rule() >= 64:
-            switches.add("upright")
+            switches |= {"upright", "reachLean"}
         if motion_rules.rule() >= 21 and args.get("layers") and args["layers"].keys() <= switches:
             args = dict(args, layers=dict(alive=.6, **args["layers"]))
         args = dict(dict(layers=dict(alive=.6)), **args)
@@ -1026,38 +1028,55 @@ def keyframe(job, args, progress, *, close=None):
     original, started = args, monotonic()
     feedback = []
     args, ways = chosen(args, feedback=feedback)
-    stepped, notes, sourced = walked(args, base, frames)
-    sk, ground = skeleton(77), stepped.get("groundMetres", 0.)
-    progress("solving bodies, hands and contacts")
-    args, stepped, (r, p, contacts, detours, leans) = solved(args, stepped, base, frames, sourced, sk, progress)
-    args, stepped = leaning(args, leans), leaning(stepped, leans)
-    # An edit keeps the face and the loose parts of its base, unless it makes them anew.
-    beside, told = bool(clip) and motion_carry.has(clip["source"]), []
+    sk, ground = skeleton(77), args.get("groundMetres", 0.)/args.get("characterScale", 1.)
+    beside = bool(clip) and motion_carry.has(clip["source"])
+    told = []
     old = motion_carry.faces([clip], [], frames, told) if beside and args.get("face") is not False else None
-    r = motion_face.calm(r, args) if beside and args.get("face") else r
-    r, face = motion_face.act(r, p, args, sk, seen(args, r, p, sk))
-    face = motion_face.over(old, face, args)
-    if close:
-        r, p, face = close(r, p, face)
-    progress("rebuilding joint and contact tracks")
-    motion = derive(r, p, sk, ground, torch.float32)
-    labels = solver.contact_labels(stepped, {k: v.numpy() for k, v in motion.items()}, sk, contacts)
-    if clip:
-        labels = solver.kept_labels(labels, motion["posed_joints"].numpy(), clip, feet=sk if relative(args) else None)
-    motion["foot_contacts"] = torch.as_tensor(labels, dtype=motion["foot_contacts"].dtype)
-    kept = native and frames == len(base[1]) and np.allclose(p, base[1], rtol=0., atol=1e-6)
-    if kept:
-        motion.update({key: torch.from_numpy(track) for key, track in native.items()})
-    with timed(progress, "exportMs"):
-        save_kimodo_npz(str(job / "motion.npz"), motion)
-    values = arrays(job / "motion.npz")
-    readout = dict(written=original["poses"])                     # The ways fill in what nobody wrote, and the summary says which is which.
-    if args.get("draft"):
-        keys = drafted(args, solver.replay(values, sk), sk, ways)
-    else:
-        details = []
-        keys = assess(args, stepped, notes, values, sk, base, sourced, detours, details, ways, selection=selection,
-                      readout=readout if "between" not in args else None)
+    written = original["poses"]                                    # The ways fill in what nobody wrote, and the summary says which is which.
+
+    def made(args, name="motion.npz"):
+        """The solved take of this request as a file, and its report."""
+        stepped, notes, sourced = walked(args, base, frames)
+        progress("solving bodies, hands and contacts")
+        args, stepped, (r, p, contacts, detours, leans) = solved(args, stepped, base, frames, sourced, sk, progress)
+        args, stepped = leaning(args, leans), leaning(stepped, leans)
+        # An edit keeps the face and the loose parts of its base, unless it makes them anew.
+        r = motion_face.calm(r, args) if beside and args.get("face") else r
+        r, face = motion_face.act(r, p, args, sk, seen(args, r, p, sk))
+        face = motion_face.over(old, face, args)
+        if close:
+            r, p, face = close(r, p, face)
+        progress("rebuilding joint and contact tracks")
+        motion = derive(r, p, sk, ground, torch.float32)
+        labels = solver.contact_labels(stepped, {k: v.numpy() for k, v in motion.items()}, sk, contacts)
+        if clip:
+            labels = solver.kept_labels(labels, motion["posed_joints"].numpy(), clip, feet=sk if relative(args) else None)
+        motion["foot_contacts"] = torch.as_tensor(labels, dtype=motion["foot_contacts"].dtype)
+        kept = native and frames == len(base[1]) and np.allclose(p, base[1], rtol=0., atol=1e-6)
+        if kept:
+            motion.update({key: torch.from_numpy(track) for key, track in native.items()})
+        with timed(progress, "exportMs"):
+            save_kimodo_npz(str(job / name), motion)
+        values, details, readout = arrays(job / name), [], dict(written=written)
+        keys = (drafted(args, solver.replay(values, sk), sk, ways) if args.get("draft") else
+                assess(args, stepped, notes, values, sk, base, sourced, detours, details, ways, selection=selection, readout=readout if "between" not in args else None))
+        return SimpleNamespace(args=args, stepped=stepped, notes=notes, sourced=sourced, contacts=contacts, detours=detours, leans=leans, face=face, motion=motion, kept=kept,
+                               values=values, keys=keys, details=details, readout=readout)
+    import motion_reach
+    take, lent = made(args), None
+    if motion_reach.short(args, take.keys):
+        if found := motion_reach.propose(args, sk):
+            other = made(motion_reach.merged(args, found["poses"]), "reach.npz")
+            if motion_reach.helped(take.keys, other.keys):
+                take, lent, original = other, found, motion_reach.kept(original, args, found["poses"])
+                (job / "reach.npz").replace(job / "motion.npz")
+            else:
+                (job / "reach.npz").unlink()
+    args, stepped, notes, sourced, contacts, detours, leans = take.args, take.stepped, take.notes, take.sourced, take.contacts, take.detours, take.leans
+    face, motion, kept, values, keys, details, readout = take.face, take.motion, take.kept, take.values, take.keys, take.details, take.readout
+    if not args.get("draft"):
+        if lent:
+            keys[motion_reach.SWITCH] = lent
         if motion_rules.rule() >= 6 and (details or "ways" in keys):
             import motion_fixes
             loaded, seconds = {stepped["poses"][i]["frame"]: pose for i, pose in sourced.items()}, monotonic()-started
@@ -1106,7 +1125,7 @@ def keyframe(job, args, progress, *, close=None):
         stage = of_request(args, solver.replay(values, sk), sk, keys.get("parts"))
         import motion_findings
         motion_findings.finished(report, args, stage, keys)
-        if summary := motion_summary.measure(stage, keys, motion_landings.measure(stage), original["poses"]):
+        if summary := motion_summary.measure(stage, keys, motion_landings.measure(stage), written):
             report["measured"] = summary
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
@@ -2138,7 +2157,12 @@ def _verified(data, args, result):
                  and all(alike(keys[name], stated[name]) for name in keys if name != "warnings"), "Draft does not match the delivered motion")
         return dict(schema=SCHEMA_ID, draft=True, passed=False, poses=len(args["poses"]), overlaps=None, targets=0, failedTargets=0, contacts=0, failedContacts=0, outOfReach=None,
                     maxTargetErrorMetres=None, maxContactDriftMetres=None)
-    selection = {}
+    selection, lent = {}, stated.get("reachLean")
+    if lent is not None:
+        import motion_reach
+        # The trunk that the engine turned on. The take is measured against the request with these degrees in it.
+        rows = motion_reach.check(lent, args, sk)
+        original, args = motion_reach.kept(original, args, rows), motion_reach.merged(args, rows)
     base, _ = solver.read_base(args, selection=selection)
     stepped, notes, sourced = walked(args, base, frames)
     seat_fit = motion_rules.rule() >= 46 and bool(args.get("layers", {}).get("seatFit"))
@@ -2201,6 +2225,8 @@ def _verified(data, args, result):
     keys = assess(args, stepped, notes, data, sk, base, sourced, stated.get("detours", []), details, ways, selection=selection, solved=drawn)
     if "between" in stated:
         keys["between"] = stated["between"]
+    if lent is not None:
+        keys["reachLean"] = lent
     surface_advice(original, keys)
     if feedback:
         keys["wayRequests"] = feedback

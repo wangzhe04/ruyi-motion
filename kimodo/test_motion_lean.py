@@ -33,7 +33,7 @@ class LeanTests(KeyTests):
         """Standing with the pelvis written down, and the right hand sent to these places."""
         poses = [{"frame": 0, "pelvis": {"position": [0, 1., 0]}}]
         poses += [{"frame": 20+12*i, "pelvis": {"position": [0, 1., 0]}, "rightHand": {"position": place}} for i, place in enumerate(places)]
-        return poses, self.author(frames=frames, poses=poses, **more)
+        return poses, self.author(**{"frames": frames, "poses": poses, "layers": {"reachLean": False}, **more})
 
     def lean(self, keys, side="right"):
         text = next((text for text in keys["warnings"] if text.startswith(side+"Hand is ")), "")
@@ -58,7 +58,7 @@ class LeanTests(KeyTests):
         self.assertFalse(keys["passed"])
         text, write = self.lean(keys)
         self.assertRegex(text, r"^rightHand is 0\.\d\d m out of reach at frame \d+ \(frames \d+ to \d+\)\. Lean towards it, the hips and feet can stay: write .*"
-                               r"(pelvis\.pitchDegrees|spine\.leanDegrees) \d+.* in the pose at 20\. Or move the pelvis or the target\.")
+                               r"(pelvis\.pitchDegrees|spine\.leanDegrees) \d+.* in the pose at 20\. Or move the pelvis by \[[^]]+\] [^.]*, or the target\.")
         self.assertEqual([row["frame"] for row in write], [20])
         for part, name, value in re.findall(r"(pelvis|spine)\.(\w+) (-?\d+)", text):
             self.assertEqual(write[0][part][name], int(value))
