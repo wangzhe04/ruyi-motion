@@ -39,7 +39,7 @@
 - 规则 64：低头看东西时，眼睛和胸口会分担，不再只折脖子。看地上时头比胸低 35 度左右，以前到 55 度。请求里写了 `spine.leanDegrees`，躯干就照写的来。看地上的东西时按名字看也和按坐标看一样低，以前高 15 度。
 - 规则 64：首尾写成同一个姿势时，身子会回到开头的位置。以前引擎加的重心偏移留在结尾，会差 2 厘米多。
 - 规则 64：人差不多站着不动，重心却在脚底外面 4 厘米以上时，就会提醒，并写明骨盆往哪边挪多少。以前差 10 厘米才说，还给脚多算了 5 厘米。
-- 规则 64：引擎补的深蹲照真人来，膝盖弯得深，躯干前倾 40 度左右，以前到 70 度。`way` 写 `squat` 时，`pelvis.pitchDegrees` 和 `spine.leanDegrees` 可以照自己的意思写，其余由引擎配合；这样够不到时，会说该写几度。
+- 规则 64：引擎补的深蹲照真人来，膝盖弯得深，躯干前倾 40 度左右，以前到 70 度。手要够得很低很远、这样够不到时，仍像以前那样多弯腰，这一次蹲着的全程都用同一种姿势。`way` 写 `squat` 时，`pelvis.pitchDegrees` 和 `spine.leanDegrees` 可以照自己的意思写，其余由引擎配合；这样够不到时，会说该写几度。
 - 只写了 `origin` 的物体当作整段停在那里。`ease` 写在手、脚或骨盆里时，当作整个姿势的。两种读法都会在回答里说明。
 - 合格的动作也会提醒两件事：坐着时空着的手停在大腿上方，没有放下；请求里说喝，杯子却没到嘴边。两条都不影响合格。
 - 请求里有 `between` 时，回答会提醒：之后改姿势也要继续带着它。`poses`、`objects`、`obstacles` 写成读不懂的形状时，会说明是哪一处、该怎么写。`way` 放弃迈步时写出真正的原因。
@@ -91,7 +91,7 @@
 - Rules 64: for a look at something low, the eyes and the chest help, so the neck no longer folds alone. Looking at the floor, the head is about 35 degrees below the chest, before up to 55. Where a request writes `spine.leanDegrees` the trunk stays as written. A thing on the floor that is looked at by its name is looked at as far down as its place, before 15 degrees too high.
 - Rules 64: a clip whose first and last pose are written the same brings the body back to where it began. Before, the weight shift added by the engine was still there at the end, more than 2 cm off.
 - Rules 64: somebody who stands nearly still with the weight 4 cm or more beside the soles gets a warning that says where to shift the pelvis, and by how much. Before, it took 10 cm, plus 5 for the size of a foot.
-- Rules 64: a squat that the engine fills in is the one of recorded people, with deeper knees and a back that leans by about 40 degrees instead of up to 70. Under `way` `squat` you may write `pelvis.pitchDegrees` and `spine.leanDegrees`, and the engine fits the rest to them. Where that does not reach, the answer says which degrees do.
+- Rules 64: a squat that the engine fills in is the one of recorded people, with deeper knees and a back that leans by about 40 degrees instead of up to 70. Where a place is too low and too far out for that, the back bends as before, and it does so for the whole stay. Under `way` `squat` you may write `pelvis.pitchDegrees` and `spine.leanDegrees`, and the engine fits the rest to them. Where that does not reach, the answer says which degrees do.
 - An object that has only an `origin` stands there all the time. `ease` inside a hand, a foot or the pelvis is read as that of the whole pose. The answer says both.
 - Two things are mentioned in a take that passes: an idle hand in the air over the lap of somebody who sits, and a request to drink in which the cup never comes to the lips. They fail nothing.
 - A request with `between` is told to keep it when a pose changes afterwards. Where `poses`, `objects` or `obstacles` have a shape that cannot be read, the answer names the place and shows how it is written. Where `way` gives up a step, it says the real reason.
