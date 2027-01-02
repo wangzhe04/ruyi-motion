@@ -38,6 +38,13 @@ def retimed(request, old, new):
     def new_frame(f):
         return int(round(float(np.interp(f, *order)))) if f <= order[0][-1] else int(f+order[1][-1]-order[0][-1])
 
+    return remap(request, places, new_frame)
+
+
+def remap(request, places, new_frame):
+    """Move poses, handoffs, contacts and checks together, or keep the original timing."""
+    frames = [pose["frame"] for pose in request["poses"]]
+
     def windows(rows, contacts=False):
         # A handoff is one boundary. An isolated release still includes its last held sample.
         starts = {(row["joint"] if contacts else None, row["startFrame"]): new_frame(row["startFrame"]) for row in rows}

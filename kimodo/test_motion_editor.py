@@ -474,7 +474,7 @@ class EditorTests(unittest.TestCase):
 
     def test_recovery_schema_and_unknown_original(self):
         for invalid in ("../bad", "f", 1234, True, None):
-            with self.assertRaises(ValidationError):
+            with self.assertRaises((ValidationError, ValueError)):
                 plugin.call("motion_editor_import", dict(self.args, expectedSources=self.hashes,
                                                          verifyOnlyId=invalid))
         with self.assertRaises((ValueError, OSError)):

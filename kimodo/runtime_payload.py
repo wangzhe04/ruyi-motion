@@ -5,7 +5,7 @@ import ast
 # License texts and the map of which file uses which; every engine bundle ships all three.
 LICENSES = ("LICENSE", "LICENSE-APACHE", "LICENSING.md")
 RUNTIME = (
-    "motion_library.py", "motion_base_edit.py", "motion_grip_layout.py", "motion_scene_layout.py",
+    "motion_library.py", "motion_text.py", "motion_base_edit.py", "motion_grip_layout.py", "motion_scene_layout.py", "motion_versions.py",
     "motion_acceleration.py", "motion_selfclip_cuda.py", "motion_cpu_slots.py", "motion_landings.py", "motion_relative.py",
     "motion_surface_check.py", "motion_surface_fit.py", "motion_surface_trace.py", "motion_surface_palm.py", "motion_prop_support.py", "motion_task.py",
     "motion_way_path.py", "motion_seat_approach.py", "motion_load_clearance.py", "motion_corner.py", "motion_inside.py", "motion_reminders.py", "motion_hand_path.py", "motion_grasp.py", "motion_grasp_fit.py",
@@ -31,7 +31,7 @@ RUNTIME = (
     "motion_audition.py", "motion_biomechanics.py", "motion_space.py", "motion_carried_box.py",
     "motion_reference_profile.py", "motion_intent.py", "motion_trajectory.py", "motion_phases.py", "motion_gestures.py",
     "motion_step.py", "motion_footprint.py", "motion_time_map.py", "motion_time_suggestion.py",
-    "motion_queue.py", "motion_pose_pins.py", "motion_plan.py", "motion_pins.py", "motion_between.py", "motion_between_request.py", "motion_slips.py", "motion_trunk.py", "motion_recipes.py", "motion_keys.py",
+    "motion_queue.py", "motion_pose_pins.py", "motion_plan.py", "motion_pins.py", "motion_between.py", "motion_between_request.py", "motion_slips.py", "motion_inputs.py", "motion_summary.py", "motion_trunk.py", "motion_recipes.py", "motion_keys.py",
     "motion_keys_solve.py", "motion_idle.py", "motion_kit.py", "motion_kits.py", "motion_drive.py", "motion_continue.py", "motion_fit.py", "motion_fit_repair.py", "motion_fit_solve.py", "motion_craft.py",
     "motion_readback.py", "motion_steps.py", "motion_surface.py", "motion_surface_near.py", "motion_join.py",
     "motion_solids.py", "motion_rules.py", "motion_rules.json", "motion_prices.json", "motion_ways.py", "motion_skin.py", "motion_clearance.py", "motion_selfclip.py", "motion_around.py", "motion_interaction.py", "motion_fixes.py", "motion_findings.py", "motion_said.py",

@@ -368,6 +368,11 @@ def perform(job, args, progress):
     report = dict(skeleton=sk.name, joints=77, fps=FPS, frames=n, clips=[dict(clip, frames=n)], seams=[], inputs=[clip["input"]], rootMotion=args.get("rootMotion", "travel"),
                   unreal=args.get("unreal", False), metrics=evidence(values, sk, ground=ground), profile=motion_profile(values, sk, FPS),
                   kept={name: round(value, 4) for name, value in kept.items()}, handsKnown=known, warnings=notes)
+    from motion_origin import loop_mode
+    if mode := loop_mode(args["source"]):
+        # Under a name of its own: with loop in its receipt a take is delivered as a closed cycle.
+        from motion_quality import cycle_evidence
+        report["loopCheck"] = cycle_evidence(values, sk, FPS, mode)
     if size != 1.:
         report["characterScale"] = size
     if moved:

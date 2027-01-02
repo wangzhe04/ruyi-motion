@@ -251,13 +251,21 @@ def run_model(args, progress, run, *, role="motion", estimate=2048):
             progress("GPU memory preflight")
             estimate = compute.setting("RUYI_MOTION_ESTIMATE_MIB", estimate, 65536) or estimate
             encoder = os.environ.get("TEXT_ENCODER_DEVICE", "cpu")
-            if encoder != "cpu":
-                estimate += 16384
-            budget = compute.preflight(torch, estimate)
-            if (not budget["fits"] and encoder != "cpu" and requested == "auto"):
+            # Drawing streams one layer. Scoring and the editor still load the whole encoder.
+            drawing = "segments" in args
+            extra = 2048 if drawing else 16384
+            if encoder != "cpu" and drawing:
+                # Preflight measures the current card only.
+                supported = encoder in ("auto", "cuda", "cuda:0") and torch.cuda.is_bf16_supported(including_emulation=False)
+                encoder = "cuda" if supported else "cpu"
+                os.environ["TEXT_ENCODER_DEVICE"] = encoder
+                if not supported:
+                    report["encoderFallback"] = "cpu"
+            budget = compute.preflight(torch, estimate + (extra if encoder != "cpu" else 0))
+            if not budget["fits"] and encoder != "cpu" and (drawing or requested == "auto"):
                 os.environ["TEXT_ENCODER_DEVICE"] = "cpu"
                 report["encoderFallback"] = "cpu"
-                budget = compute.preflight(torch, estimate - 16384)
+                budget = compute.preflight(torch, estimate)
             report.update(budget)
             if budget["fits"]:
                 report["device"] = "cuda"
@@ -336,12 +344,30 @@ def generate(job, args, progress):
     return result
 
 
+def _drawing_encoder(segments, progress, device):
+    """Kimodo asks for one segment at a time. Prepare the group on the first call."""
+    encoder = None
+
+    def encode(texts):
+        nonlocal encoder
+        if encoder is None:
+            from motion_text import TextEncoder
+            from plugin import HUB
+            encoder = TextEncoder(HUB, HOME, device)
+            encoder.prepare([segment["text"] for segment in segments], progress)
+        return encoder(texts)
+
+    return encode
+
+
 def _generate(args, progress, device):
     from kimodo import load_model
     model_name = args.get("model", DEFAULT)
     progress("loading " + model_name + " / " + device)
     with timed(progress, "modelLoadMs"):
-        model = load_model(model_name, device=device)
+        target = os.environ.get("TEXT_ENCODER_DEVICE", "cpu") if device == "cuda" else "cpu"
+        encoder = _drawing_encoder(args["segments"], progress, target)
+        model = load_model(model_name, device=device, text_encoder=encoder)
     if "promptBatch" in args:
         from functools import partial
         from motion_prompt_batch import generate as generate_prompts
@@ -707,9 +733,9 @@ def film(job, path, args):
                        facing="auto", rig="reference", description="")
         options.update(args, source=local)
         clip = prepare_preview_clip(folder / local, options) if path.suffix.lower() == ".npz" else None
+        notes = []
         if clip is not None:
-            # Before Blender starts: a frame that is not in the film is refused at once.
-            check_sheet_frames(args, clip[0])
+            check_sheet_frames(args, clip[0], notes=notes)
             options.update({k: args[k] for k in ("frames",) if k in args})
         scene = review_scene(args.get("source"), clip[0]) if clip is not None else None
         if scene:
@@ -753,6 +779,8 @@ def film(job, path, args):
             aligned = rate == summary["fps"] and abs(first-round(first)) < 1e-8 and stop-start == summary["frameCount"]
             summary.update(sourceSha256=digest, sourceStart=start, sourceEnd=stop,
                            sourceFps=rate, frameAligned=aligned)
+        if notes:
+            summary["readAs"] = notes
         if drawn and "sheet" not in summary:
             summary["sheet"] = dict(file="sheet.png", **drawn)
         save(folder / "report.json", report)
@@ -794,7 +822,7 @@ def _score(args, device, progress):
 
 def execute(job, operation, args, progress):
     """Run one operation, then write what goes with its motion: the GLB if asked for, and the file for the player."""
-    if operation == "motion_scene" or rlink.staged(args):
+    if operation == "motion_scene" or rlink.staged(args) or operation == "motion_keyframe" and "versions" in args:
         return operate(job, operation, args, progress)      # A scene writes these files once for all of its performers.
     result = operate(job, operation, args, progress)
     if args.get("glb"):

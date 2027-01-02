@@ -93,15 +93,18 @@ def validate(args, frames=None):
     task = args["taskChecks"]
     if not isinstance(task, dict) or not task or task.keys()-set(FIELDS):
         raise ValueError("taskChecks needs at least one of "+", ".join(FIELDS)+".")
+    faults = []
     for field, rows in task.items():
         schema = SCHEMA["properties"][field]
         if not isinstance(rows, list) or not 1 <= len(rows) <= schema["maxItems"]:
-            raise ValueError(f"taskChecks.{field} needs 1 to {schema['maxItems']} checks.")
+            faults.append(f"taskChecks.{field} needs 1 to {schema['maxItems']} checks.")
+            continue
         if field == "solids":
             if any(not isinstance(k, str) or not k.strip() for k in rows) or len(rows) != len(set(rows)):
-                raise ValueError("taskChecks.solids needs distinct names.")
+                faults.append("taskChecks.solids needs distinct names.")
             continue
-        for i, row in enumerate(rows):
+
+        def check(i, row):
             where, item = f"taskChecks.{field}[{i}]", schema["items"]
             if not isinstance(row, dict) or set(item["required"])-row.keys() or row.keys()-item["properties"].keys():
                 raise ValueError(f"{where} needs "+", ".join(item["required"])+".")
@@ -203,6 +206,14 @@ def validate(args, frames=None):
                     raise ValueError(f"{where} needs 0 <= startFrame < endFrame <= the clip length.")
             elif type(row["frame"]) is not int or not 0 <= row["frame"] < (frames or MAX_FRAMES):
                 raise ValueError(f"{where}.frame must lie within the clip.")
+
+        for i, row in enumerate(rows):
+            try:
+                check(i, row)
+            except ValueError as exc:
+                faults.append(str(exc))
+    if faults:
+        raise ValueError("\n".join(faults))
 
 
 def _solid(stage, name):

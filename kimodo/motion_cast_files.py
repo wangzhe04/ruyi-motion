@@ -301,6 +301,15 @@ def deliver(job, args, stage, progress, notes=(), more=None):
     reactions = [dict({k: blow[k] for k in ("performer", "frame", "part", "strength", "touch") if k in blow}, kind=blow.get("kind", "hit"), **blow["told"], poses=as_poses(stage, blow)) for blow in stage.blows]
     scene = dict(schema=cast.SCHEMA_ID, fps=FPS, frames=stage.n, groundMetres=stage.ground, performers=performers, touches=found["touches"], between=found["between"], looks=found["looks"],
                  reactions=reactions, objects=things, obstacles=stage.boxes, rounds=len(stage.rounds), **(more or {}))
+    if "loop" in scene:
+        from motion_quality import cycle_evidence
+        mode = scene["loop"]["mode"]
+        cycles = [(cycle_evidence(values[actor.name], sk, FPS, mode), actor.size) for actor in stage.actors.values()]
+        worst = {field: max(row[field]*size for row, size in cycles)
+                 for field in ("poseGapMetres", "rootGapMetres", "footGapMetres")}
+        drift = [row["sidewaysDriftMetres"]*size for row, size in cycles if row["sidewaysDriftMetres"] is not None]
+        scene["loop"]["after"] = dict(worst, mode=mode, rotationGapDegrees=max(row["rotationGapDegrees"] for row, _ in cycles),
+                                      sidewaysDriftMetres=max(drift) if len(drift) == len(cycles) else None)
     warnings = [*notes, *problems, *found["warnings"]]
     scene["warnings"], scene["reviewFrames"] = warnings, sorted({*found["reviewFrames"], *(blow["frame"]+7 for blow in stage.blows if blow["frame"]+7 < stage.n)})
     scene["passed"] = bool(found["passed"] and all(row["keys"]["passed"] for row in performers))

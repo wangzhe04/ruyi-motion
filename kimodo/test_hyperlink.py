@@ -221,7 +221,7 @@ class HyperLinkTests(unittest.TestCase):
         self.job.mkdir()
         old = dict(id=self.key, state="done", files=["jobs/old/motion.npz"])
         plugin.save(self.job / "status.json", old)
-        self.assertEqual(plugin.call("kimodo_status", dict(id=self.key)), old)
+        self.assertEqual(plugin.call("kimodo_status", dict(id=self.key)), dict(old, shortId=self.key[:6]))
 
     def test_protocol_negotiation(self):
         for version in ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"):

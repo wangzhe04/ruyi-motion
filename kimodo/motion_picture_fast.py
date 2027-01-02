@@ -298,7 +298,7 @@ def render(folder, arrays, plan, info, *, stream=False):
             yield im
 
     cause = None
-    if os.getenv("RUYI_MOTION_SOFTWARE") != "1":
+    if not info.get("software") and os.getenv("RUYI_MOTION_SOFTWARE") != "1":
         try:
             p = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(folder.resolve())],
                                cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

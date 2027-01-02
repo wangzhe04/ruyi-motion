@@ -73,12 +73,19 @@ def validate(args, frames=None):
     rows = args["surfaceChecks"]
     if not isinstance(rows, list) or not 1 <= len(rows) <= SCHEMA["maxItems"]:
         raise ValueError("surfaceChecks needs 1 to 24 checks.")
+    faults = []
     for i, row in enumerate(rows):
-        _check(row, i, MAX_FRAMES if frames is None else min(MAX_FRAMES, frames))
+        try:
+            _check(row, i, MAX_FRAMES if frames is None else min(MAX_FRAMES, frames))
+        except ValueError as exc:
+            faults.append(str(exc))
+            continue
         try:
             _obstacle(row, args.get("obstacles", ()))
         except ValueError as exc:
-            raise ValueError(f"surfaceChecks[{i}] {exc}") from exc
+            faults.append(f"surfaceChecks[{i}] {exc}")
+    if faults:
+        raise ValueError("\n".join(faults))
 
 
 def _bottom(solid, way, a, b, ground):

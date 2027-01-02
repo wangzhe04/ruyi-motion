@@ -93,7 +93,7 @@ PROPERTIES = dict(
                                       "form, a list with one row per frame: {frame, eye [x, y, z], look [x, y, z], roll, fov}. 30 rows per second counted like the readings, metres, Y up, "
                                       "floor at 0, fov in degrees from the top to the bottom of the picture that was read, roll as in cameras. After a crop look goes through the middle of the part that was read, "
                                       "and fov is that of the part. A shot with a path keeps its place in that world, so a second person of the film with the lens.json of the first one stands in the same room."),
-    samePersonAs=dict(type="string", pattern="^[a-f0-9]{32}$", description="Only with cameraPath: the id of a job in that room that copied this same person from other readings. Without it a "
+    samePersonAs=dict(type="string", pattern="^[a-fA-F0-9]{6,32}$", description="Only with cameraPath: the id of a job in that room that copied this same person from other readings. Without it a "
                       "second copy of a person is refused, because a reader easily takes the wrong one of two people"),
     proportions=dict(type="object", additionalProperties=False, properties={
         **{k: _number(.6, 1.5) for k in ("leg", "arm", "shoulders", "hips", "neck")},

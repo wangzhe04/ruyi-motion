@@ -31,8 +31,11 @@ class MotionMoments(unittest.TestCase):
         for options in (dict(views=[]), dict(frames=[1, 3]), dict(quick=False), dict(keyMoments=2), dict(keyMoments=True)):
             with self.assertRaisesRegex(ValueError, "keyMoments"):
                 motion_views.validate(args(**options), ".npz")
-        with self.assertRaisesRegex(ValueError, "48 pictures"):
-            motion_views.validate(args(12, views=["front", "side", "top", "head"]), ".npz")
+        # Four views of twelve moments are 48 pictures and 36 fit. The sheet takes nine, and the caller is told.
+        many, notes = args(12, views=["front", "side", "top", "head"]), []
+        motion_views.fit(many, notes)
+        self.assertEqual(many["keyMoments"], 9)
+        self.assertIn("36 pictures", notes[0])
         with self.assertRaisesRegex(ValueError, "human motion.npz"):
             motion_views.validate(args(), ".mp4")
         motion_views.validate(dict(views=["front"], frames=[0, 2]), ".npz")

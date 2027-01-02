@@ -741,6 +741,16 @@ The existing assets contain no real punches, kicks, or throws; the `burst` thres
 
 ## Gait alignment and loop creation
 
+### Several takes of one movement
+
+Add `"versions":{"count":4,"seed":1,"loop":true},"glb":true` to a `motion_keyframe` request. Choose 2–8 takes. The seed defaults to 1. Omit `loop` for ordinary takes. For in-place loops start and end in the same stance. Leave room to rest at both ends. The period is `(frames-1)/30` seconds and `result.repeatSeconds` gives the joint repeat. A released prop can reset when the character repeats.
+
+Use `"vary":["tempo","side"]` inside `versions` to limit the changes. The full list is `tempo` (0.88–1.15×), `pause`, `side`, `depth`, `gaze`, `feet` (unspecified stance) and `poses` (hold a free key). A side in a pose name, a check or an asymmetric scene prevents mirroring. Holds, contacts and checks follow the timing. Each take gets up to three retries. `result.distances` compares all 77 joints at 101 equal phases after matching the initial hips and heading. The 4 cm minimum is a working estimate. Look for failed or similar takes in the first lines of `kimodo_status`.
+
+Compare columns in `sheet.png`. Each numbered folder has its own `motion.npz`, request and checks in `edit.json`. With `glb`, each folder also has a skinned `motion.glb` with props. The job's `motion.glb` holds all character clips on one rig. Use full CPU poses without `draft` or `between`. A base edit keeps its timing and cannot use `versions.loop`.
+
+### Aligning clips and closing one take
+
 `motion_compose` supports setting `phaseSearchFrames` within the original overlap segment (default 0, maximum 30). It selects the fade-in and fade-out period based on both sides' predicted support feet, pose, and speed difference, preserving the interval length and source mapping. The seam's `phase.startFrame` and `phase.endExclusive` record the actual blend interval. `scoreBefore` and `scoreAfter` are only used to compare windows within the same seam. A separate `boundary` contains the peak values for the one frame on each side outside the seam, to help locate boundary jitter. Use `expectedFrames` to lock the output length of the whole segment.
 
 `motion_loop` creates a loop from a single NPZ. The following example requests a 61-frame final clip, allows removing up to 8 frames from each side, and preserves horizontal movement. Use `expectedSources` to fix the original motion version.
@@ -1102,6 +1112,8 @@ Hand-authored poses are accurate, and the model's intermediate motion is more na
 2. Once the poses pass, `kimodo_status` names this step in `result.keys.next`: send the same request once more with `"between":{"text":"A person waves with the right hand."}`. The engine solves the poses, asks the model for the movement between them only if they pass or no fault is larger than 5 cm, takes half of the drawing without its quick shake, and puts that on the poses. Steps and feet stay as they were. A hand returns to its place wherever a pose gives one, it touches something or stays still between two poses, and what it holds goes along with the upper body. The result is measured against the same request. If it fails, less of the drawing is used in the frames at fault, and if that does not help either, the take of the poses alone is kept. A small fault stays as it is and `passed` stays false, so correct it and send the request again. Give the places of two hands on one thing in the space of that thing, or the drawing may move them apart. `result.keys.between` says whether the drawing was used, how much of it, and what each sample scored.
 
 For several actions write `text` as `[{"frame":0,"text":"…"},{"frame":84,"text":"…"}]`, each part at least 30 frames long. `samples` is how many drawings to choose from, 2 by default. This needs the motion model and takes minutes; the model is not loaded while the poses do not pass. It does not go together with `base` or `draft`.
+
+`kimodo_generate` and `between` read the text model one layer at a time. Allow about 4 GiB of free memory for text in addition to the motion model, including the page file on Windows. All sentences in a request share one pass. When you revise a motion, the studio can reuse cached features for unchanged sentences.
 
 To choose a sample yourself, take the steps one by one:
 
@@ -1972,6 +1984,7 @@ Codes that are put together by a rule:
 | `intent_conflict` | looks unlike the asked movement |
 | `grasp_distance` | the hand is separated from the held object or sinks too far into it |
 | `handoff_gap` | the transfer lacks clear evidence of both hands reaching the object together |
+| `idle_elbow` | an idle elbow rises more than 8 cm above the shoulder while the hand hangs below it. Write relax for that hand |
 | `hand_path` | check the hand or forearm near an obstacle at the peak frame and consider the suggested local edit |
 | `load_overlap` | a solid on the carried object, or on one that moves by its own `keys`, overlaps an obstacle, possibly between frames |
 | `sole_motion` | the sole moves relative to its support, which may be an intentional shuffle |

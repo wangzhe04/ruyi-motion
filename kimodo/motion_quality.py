@@ -319,6 +319,36 @@ def candidate_checks(data, requested, fps, *, edit=None, ground=None):
     return result, failed
 
 
+def lateral_drift(feet, contact, data, sk, mode):
+    """Measure the range across the walk, never the backwards stroke of an in-place step.
+
+    The planted feet of a walk in place go back along the line that is walked. People face some degrees beside it, and who walks
+    sideways far beside it, so the hips only say where the side is when nobody walks."""
+    import numpy as np
+    flat = feet[:, :, [0, 2]]
+    if mode == "inPlace":
+        # On a treadmill horizontal speed is high even at full support. Follow each
+        # ankle/toe near its own low point, separating successive plants at lift-off.
+        y = feet[:, :, 1]
+        low = y.min(axis=0)
+        contact = (y <= low+.02) & (low <= low.min()+.09)
+        strokes = [flat[b-1, channel]-flat[a, channel] for channel, a, b in support_runs(contact)]
+        way = np.sum(strokes, axis=0) if strokes else np.zeros(2)
+        if (length := np.linalg.norm(way)) > .1*max(1, len(strokes)):
+            # A foot that skims the floor the other way is in the air.
+            contact = contact & (np.gradient(flat, axis=0) @ way > 0)
+            across = flat @ (way[::-1]*[-1., 1.]/length)
+            return max((float(np.ptp(across[a:b, channel])) for channel, a, b in support_runs(contact)), default=None)
+    if contact is None:
+        return None
+    heading = heading_tracks(data, sk) if hasattr(sk, "hip_joint_idx") else None
+    side = heading[0].mean(axis=0) if heading is not None else np.array([1., 0.])
+    if np.linalg.norm(side) < .5:
+        return None
+    across = flat @ (side/np.linalg.norm(side))
+    return max((float(np.ptp(across[a:b, channel])) for channel, a, b in support_runs(contact)), default=None)
+
+
 def cycle_evidence(data, sk, fps, mode):
     """Compare a terminal closure key with the first key and discrete endpoint velocities."""
     import numpy as np
@@ -336,7 +366,10 @@ def cycle_evidence(data, sk, fps, mode):
     last = Rotation.from_matrix(r[-2].swapaxes(-1, -2) @ r[-1]).as_rotvec()
     foot, contact = contact_tracks(data, sk)
     phase = int((contact[0] != contact[-1]).sum()) if contact is not None else None
-    return dict(mode=mode, travelMetres=travel.tolist(), rootGapMetres=float(np.linalg.norm(p[-1]-p[0]-travel)),
+    xyz = data["posed_joints"]
+    return dict(mode=mode, sidewaysDriftMetres=lateral_drift(foot, contact, data, sk, mode),
+                poseGapMetres=float(np.linalg.norm(xyz[-1]-xyz[0]-travel, axis=-1).max()),
+                travelMetres=travel.tolist(), rootGapMetres=float(np.linalg.norm(p[-1]-p[0]-travel)),
                 rootVelocityGapMetresPerSecond=float(np.linalg.norm(delta[0]-delta[-1]) * fps),
                 rotationGapDegrees=float(np.degrees(gap.max())), contactMismatchChannels=phase,
                 angularVelocityGapDegreesPerSecond=float(np.degrees(np.linalg.norm(first-last, axis=1).max()) * fps),
@@ -613,8 +646,9 @@ def analyze_tracks(data, sk, rate, args, offset, *, probe=None, accents=()):
             report["bodyFloor"] = dict(advisoryOnly=True, notes=notes, frames=frames)
             if sk.name == "smplx22":
                 report["bodyFloor"]["unavailable"] = "No finger joints. Hand depth uses the wrist only."
-    if "loopMode" in args:
-        report["loop"] = cycle_evidence(data, sk, rate, args["loopMode"])
+    if "loopMode" in args or "loop" in args.get("craft", {}).get("types", ()):
+        away = math.hypot(*(p[-1]-p[0])[[0, 2]]) > .25
+        report["loop"] = cycle_evidence(data, sk, rate, args.get("loopMode", "travel" if away else "inPlace"))
     craft = None
     if "craft" in args:
         import motion_craft
@@ -656,6 +690,10 @@ def analyze(job, args, progress, *, persist=True, probe=None):
     """Read a source-rate interval and publish a separate, non-destructive motion report."""
     from plugin import save
     data, sk, rate, offset = analysis_input(args, progress)
+    if not {"startFrame", "endFrame", "loopMode"} & args.keys() and probe is None:
+        from motion_origin import loop_mode
+        if mode := loop_mode(args.get("source")):
+            args = dict(args, loopMode=mode)
     report = analyze_tracks(data, sk, rate, args, offset, probe=probe)
     if persist:
         save(job / "analysis.json", report)

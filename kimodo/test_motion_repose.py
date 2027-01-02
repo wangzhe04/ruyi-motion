@@ -119,7 +119,9 @@ class Questions(unittest.TestCase):
             root[neighbour, 0] += .01
             q[neighbour, sk.bone_order_names.index("LeftArm")] = turned(4.) @ q[neighbour, sk.bone_order_names.index("LeftArm")]
             result = edit.joined(data, dict(local_rot_mats=q, root_positions=root), np.zeros(3))
-            self.assertEqual(cycle_evidence(result, sk, 30, "inPlace"), cycle_evidence(data, sk, 30, "inPlace"))
+            # The drift of the feet is that of the whole clip. All the rest is measured at the two ends.
+            after, before = ({k: v for k, v in cycle_evidence(x, sk, 30, "inPlace").items() if k != "sidewaysDriftMetres"} for x in (result, data))
+            self.assertEqual(after, before)
             for key in data:
                 edge = [0, 1, -2, -1]
                 self.assertEqual(data[key][edge].tobytes(), result[key][edge].tobytes(), key)

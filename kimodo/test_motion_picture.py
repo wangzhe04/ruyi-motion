@@ -140,15 +140,19 @@ class PictureTest(unittest.TestCase):
         for args, words in ((dict(views=["front"]), "need a motion.npz"), (dict(film=False), "nothing would be made")):
             with self.assertRaisesRegex(ValueError, words):
                 views.validate(args, ".mp4")
-        with self.assertRaisesRegex(ValueError, "at most 36 fit"):
-            views.validate(dict(views=["front", "top", "side"], frames=list(range(16))), ".npz")
+        request = dict(views=["front", "top", "side"], frames=list(range(16)))
+        views.validate(request, ".npz")
+        self.assertEqual(len(request["frames"]), 12)
         with self.assertRaisesRegex(ValueError, "needs a target"):
             views.validate(dict(views=[dict(position=[1, 1, 1])]), ".npz")
-        for frame in (40, 41, 80, -1):
+        for frame in (40, 41, 80):
             args = dict(views=["front"], frames=[3, frame])
-            with self.assertRaisesRegex(ValueError, "frames 0 to 39"):
-                views.check_frames(args, 40)
-            self.assertEqual(args["frames"], [3, frame])
+            views.check_frames(args, 40)
+            self.assertEqual(args["frames"], [3, 39])
+        args = dict(views=["front"], frames=[3, -1])
+        with self.assertRaisesRegex(ValueError, "frames 0 to 39"):
+            views.check_frames(args, 40)
+        self.assertEqual(args["frames"], [3, -1])
         from jsonschema import ValidationError, validate
         schema = plugin.TOOLS["kimodo_review"]["inputSchema"]
         validate(dict(source="jobs/a/motion.npz", views=["front", dict(target="left-hand", yawDegrees=20, widthMetres=.6)], problems=True, film=True), schema)
@@ -206,8 +210,8 @@ class PictureTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "sampled"):
                 picture.film(".", None, options, 123)
             np.testing.assert_allclose(sample.call_args.args[1], np.arange(123))
-            # Eight seconds at 60 fps would exceed the film limit. Exact stills still fit.
-            with self.assertRaisesRegex(ValueError, "Frame 1 .*views="):
+            # Frame 1 uses the earlier of the two equally near samples.
+            with self.assertRaisesRegex(RuntimeError, "sampled"):
                 picture.film(".", None, dict(options, sourceFps=60, frames=[0, 1, 2]), 60)
 
     def test_the_film_shows_what_the_checks_say(self):

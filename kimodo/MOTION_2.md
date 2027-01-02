@@ -748,6 +748,16 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 
 ## 步态对齐与循环制作
 
+### 同一动作做几版
+
+在 `motion_keyframe` 请求里加 `"versions":{"count":4,"seed":1,"loop":true},"glb":true`，一次做 2 到 8 版。种子默认是 1，不循环就省略 `loop`。做原地循环时，首尾写相同的站姿，留出停顿。每版周期是 `(frames-1)/30` 秒，`result.repeatSeconds` 是所有版本一起重复的秒数。人物重新开始时，已放下的道具可能回到原处。
+
+只想变速度和左右，就在 `versions` 里写 `"vary":["tempo","side"]`。默认还变停顿 `pause`、俯身深浅 `depth`、起初看向哪里 `gaze`、没写定的站位 `feet` 和无接触姿势的停留 `poses`。速度在 0.88 到 1.15 倍之间。姿势名或检查指定左右、场景不对称时不镜像。握持、接触和检查随时间一起移动。每版最多重试三次。`result.distances` 给出两两差距，先对齐起始骨盆和朝向，再按进度等分取 101 个时刻，算 77 个关节的平均距离。下限暂取 4 厘米。没通过或太相像的版本在 `kimodo_status` 开头说明。
+
+`sheet.png` 每列一版。编号目录各有 `motion.npz`、请求和写在 `edit.json` 里的检查结果。加 `glb` 后每版各有带道具的 `motion.glb`，任务目录的 `motion.glb` 在一套骨架上收齐所有人物动画。用完整的 CPU 姿势请求，省略 `draft` 和 `between`。编辑 `base` 时保留原时间，不能加 `versions.loop`。
+
+### 对齐片段和制作单段循环
+
 `motion_compose` 支持在原本的重叠段内设置 `phaseSearchFrames`（默认 0，上限 30）。根据双方预测支撑脚、姿势和速度差挑选淡入淡出时段，保留区间长度和源映射。接缝的 `phase.startFrame`、`phase.endExclusive` 记录实际混合区间，`scoreBefore`、`scoreAfter` 仅用来比较同一接缝内的窗口。另有 `boundary` 包含接缝外各一帧的峰值，便于定位边界抖动。可以用 `expectedFrames` 锁定整段输出长度。
 
 `motion_loop` 对单个 NPZ 制作循环。以下示例要求 61 帧成片，允许在两侧各去掉不超过 8 帧，保留水平移动。可配合 `expectedSources` 固定原始动作版本。
@@ -1111,6 +1121,8 @@ Agent 应先确认角色、动作意图和场景任务一致，再读取少量�
 2. 姿态通过后，`kimodo_status` 会在 `result.keys.next` 里提醒这一步：把同一个请求再发一次，加上 `"between":{"text":"A person waves with the right hand."}`。引擎先解出姿态，通过了，或只剩 5 厘米以内的小毛病，才请模型画中间，再取画出动作的一半、去掉快抖，套回姿态上：步子和脚照原样，手在写了位置、碰着东西或两个姿态之间停住的帧回到原位，拿着的东西跟着上身走。套完照原请求检查一遍。过不了就在出问题的那几帧少用一些模型，还不行就保留只有姿态的那版。`result.keys.between` 写明用上了没有、用了多少、每个样本得了几分。
 
 几件事先后做，`text` 写成 `[{"frame":0,"text":"…"},{"frame":84,"text":"…"}]`，每段至少 30 帧。`samples` 是画几个来挑，默认 2。需要安装动作模型，要几分钟；姿态还差得多时不会去加载模型。带着小毛病画的，毛病原样留着，`passed` 仍是 false，照提示改好再发一次。双手拿着的东西，手的位置写在那件东西的坐标里，两手才不会跟着上身错开。不能和 `base` 或 `draft` 一起用。
+
+`kimodo_generate` 和 `between` 逐层读取文字模型。除了动作模型，建议再留约 4 GiB 可用内存（Windows 上含分页文件）。同一批里几句话一起读，改动作时重复的句子可以复用工作室里缓存的结果。
 
 想自己挑样片时分开做：
 
@@ -1981,6 +1993,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `intent_conflict` | 不像要求的动作 |
 | `grasp_distance` | 握持时手部皮肤离物体太远或陷入太深 |
 | `handoff_gap` | 换手前后未确认双手同时贴近物件 |
+| `idle_elbow` | 空闲的手低于肘，肘却比肩高出 8 厘米以上。给这只手写 relax 让它垂下 |
 | `hand_path` | 手或前臂经过障碍物附近，检查峰值帧和建议的局部改法 |
 | `load_overlap` | 随身物件，或按自己 `keys` 移动的物件，碰撞体和障碍物重叠，可能发生在两帧之间 |
 | `sole_motion` | 脚底相对支撑面移动，请检查是否刻意拖步 |
