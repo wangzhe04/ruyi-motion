@@ -90,6 +90,13 @@ class BendTests(unittest.TestCase):
             with self.subTest(x=x, z=z):
                 self.assertNotIn("_idlePoses", motion_keys.walked(args, None, motion_keys.length(args))[0])
         self.assertEqual(tried, 5)
+        # Taken from the floor and carried to a table. The arm that swings on the way there has nothing to do.
+        low, table = (dict(rightHand=dict(position=place)) for place in ([-.17, .1, .4], [-.17, .85, 1.7]))
+        args = motion_keys.prepared(dict(poses=[dict(frame=0), dict(frame=50, **low), dict(frame=65, **low), dict(frame=160, **table), dict(frame=180, **table), dict(frame=230, rightHand=dict(relax=True))]))
+        args = motion_keys.prepared(motion_ways.applied(args, motion_ways.advise(motion_keys.fit(args))))
+        done = motion_keys.walked(args, None, motion_keys.length(args))[0]
+        self.assertTrue(any(pose.get("leftHand", {}).get("swings") for pose in done["poses"]))
+        self.assertNotIn("_idlePoses", done)
 
     def test_an_arm_that_nobody_placed_before_eases_into_hanging(self):
         """It jumped by 17 degrees where its approach began, and for that a good way out from under a board was thrown away."""
