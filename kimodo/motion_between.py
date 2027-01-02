@@ -578,7 +578,7 @@ def perform(job, original, args, stepped, notes, sourced, detours, ways, motion,
         traceback.print_exc()
         file.write_bytes(solved)
         said = str(exc)[:300] or type(exc).__name__
-        if doing == "The model could not draw" and free is not None and free < NEEDS and not {"GPU", "CUDA"} & set(said.replace(":", " ").split()):
+        if doing == "The model could not draw" and free is not None and free < NEEDS and not said.startswith("Memory ran out") and not {"GPU", "CUDA"} & set(said.replace(":", " ").split()):
             said = f"{said[:160].rstrip('.')}. Windows had {free:.0f} GiB of memory left, the page file included. Allow about {NEEDS} GiB for text in addition to the motion model. Close other programs and send it again"
         return keep(f"{doing}: {said}", **beside)
 

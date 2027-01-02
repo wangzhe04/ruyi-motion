@@ -146,6 +146,48 @@ class Text(unittest.TestCase):
             finally:
                 ref.write_text("one", encoding="ascii")
 
+    def test_changed_files_under_the_same_revision_are_read_again(self):
+        encoder = self.encoder()
+        encoder("walks")
+        weights = self.folders[mt.SUPERVISED]/"adapter_model.safetensors"
+        saved = weights.stat()
+        os.utime(weights, ns=(saved.st_atime_ns, saved.st_mtime_ns+10**9))
+        try:
+            with mock.patch.object(mt, "_encode", wraps=mt._encode) as encode:
+                self.encoder()("walks")
+                encode.assert_called_once()
+        finally:
+            os.utime(weights, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+
+    def test_a_file_that_is_cut_off_is_named_before_anything_is_read(self):
+        weights = self.folders[mt.MNTP]/"adapter_model.safetensors"
+        whole = weights.read_bytes()
+        for left in (4, 60, len(whole)-10):
+            with self.subTest(left=left):
+                weights.write_bytes(whole[:left])
+                try:
+                    encoder, stages = self.encoder(), []
+                    with self.assertRaisesRegex(ValueError, "adapter_model.safetensors .*Install the models again"):
+                        encoder.prepare(["walks"], stages.append)
+                finally:
+                    weights.write_bytes(whole)
+                self.assertEqual((stages, encoder.store.folder.exists()), ([], False))
+
+    def test_the_end_of_memory_has_words_and_leaves_nothing_behind(self):
+        load = mt._load_layer
+        for text, error in (("walks", MemoryError()), ("waves", RuntimeError("[enforce fail at alloc_cpu.cpp:121] DefaultCPUAllocator: not enough memory: you tried to allocate 8 bytes."))):
+            with self.subTest(error):
+                encoder = self.encoder()
+
+                def second(layer, number, *rest):
+                    if number:
+                        raise error
+                    return load(layer, number, *rest)
+                with mock.patch.object(mt, "_load_layer", second), self.assertRaisesRegex(MemoryError, "4 GiB.*Close other programs"):
+                    encoder(text)
+                self.assertFalse(encoder.store.path(text).exists())
+                self.assertEqual(encoder(text)[0].shape, (1, WIDTH))
+
     def test_limit_and_failed_publication(self):
         encoder = self.encoder()
         with mock.patch.object(mt, "KEEP", 2):

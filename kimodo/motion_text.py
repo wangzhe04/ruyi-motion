@@ -23,6 +23,11 @@ SUPERVISED = MNTP + "-supervised"
 VERSION = 1
 KEEP = 1024  # About 16 MiB for 4096 floats per sentence.
 DTYPES = {"BF16": torch.bfloat16, "F16": torch.float16, "F32": torch.float32}
+NO_ROOM = "Memory ran out while the text model was read"
+
+
+def broken(path):
+    return ValueError(f"{path.name} of the text model is cut off or damaged. Install the models again.")
 
 
 class Weights:
@@ -31,18 +36,22 @@ class Weights:
     def __init__(self, folder):
         self.index = {}
         for path in sorted(folder.glob("*.safetensors")):
-            with path.open("rb") as stream:
-                size, = struct.unpack("<Q", stream.read(8))
-                if size > 100_000_000:
-                    raise ValueError("Invalid safetensors header")
-                header = json.loads(stream.read(size))
-            header.pop("__metadata__", None)
-            for name, entry in header.items():
-                start, end = entry["data_offsets"]
-                dtype, shape = DTYPES[entry["dtype"]], entry["shape"]
-                if end-start != math.prod(shape)*dtype.itemsize:
-                    raise ValueError(f"Invalid size for {name}")
-                self.index[name] = path, 8+size+start, dtype, shape
+            try:
+                with path.open("rb") as stream:
+                    size, = struct.unpack("<Q", stream.read(8))
+                    if size > 100_000_000:
+                        raise ValueError("Invalid safetensors header")
+                    header = json.loads(stream.read(size))
+                header.pop("__metadata__", None)
+                for name, entry in header.items():
+                    start, end = entry["data_offsets"]
+                    dtype, shape = DTYPES[entry["dtype"]], entry["shape"]
+                    # A download that broke off is found here, before minutes of reading.
+                    if end-start != math.prod(shape)*dtype.itemsize or 8+size+end > path.stat().st_size:
+                        raise ValueError(f"Invalid size for {name}")
+                    self.index[name] = path, 8+size+start, dtype, shape
+            except (struct.error, LookupError, TypeError, ValueError) as exc:
+                raise broken(path) from exc
 
     def read(self, name, rows=None):
         """Read a complete weight or the requested rows of the token embedding."""
@@ -52,7 +61,7 @@ class Weights:
                 stream.seek(offset)
                 data = bytearray(math.prod(shape)*dtype.itemsize)
                 if stream.readinto(data) != len(data):
-                    raise EOFError(name)
+                    raise broken(path)
             else:
                 count, width = shape
                 stride = width*dtype.itemsize
@@ -64,7 +73,7 @@ class Weights:
                         raise IndexError("Token outside vocabulary")
                     stream.seek(offset+row*stride)
                     if stream.readinto(view[i*stride:(i+1)*stride]) != stride:
-                        raise EOFError(name)
+                        raise broken(path)
         return torch.frombuffer(data, dtype=dtype).reshape(shape)
 
 
@@ -226,8 +235,12 @@ class TextEncoder:
         for name in (BASE, MNTP, SUPERVISED):
             root = hub / ("models--"+name.replace("/", "--"))
             revision = (root/"refs/main").read_text("ascii").strip()
-            models.append((name, revision))
-            self.folders.append(root/"snapshots"/revision)
+            folder = root/"snapshots"/revision
+            # Files that were put in by hand or repaired have another size or date under the same revision.
+            files = [(path.name, path.stat().st_size, path.stat().st_mtime_ns) for path in sorted(folder.glob("*"))
+                     if path.suffix in (".safetensors", ".json")]
+            models.append((name, revision, files))
+            self.folders.append(folder)
         self.store = FeatureStore(home/"embeddings/motion-text", models, device, width)
         self.features = {}
 
@@ -245,7 +258,13 @@ class TextEncoder:
             else:
                 self.features[text] = vector
         if missing:
-            vectors = _encode(self.folders, missing, self.device, progress)
+            try:
+                vectors = _encode(self.folders, missing, self.device, progress)
+            except (MemoryError, RuntimeError) as exc:
+                # Python gives no words with a MemoryError, and torch those of its allocator.
+                if isinstance(exc, MemoryError) or "not enough memory" in str(exc):
+                    raise MemoryError(NO_ROOM+". It takes about 4 GiB beside the motion model. Close other programs and send the request again.") from exc
+                raise
             for text, vector in zip(missing, vectors, strict=True):
                 if vector.shape != (self.llm_dim,):
                     raise ValueError("Wrong LLM2Vec feature width")
