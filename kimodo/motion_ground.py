@@ -272,8 +272,13 @@ def _hand_room(body, side, shoulder, reach):
     return room
 
 
-def _limit(body, xyz, dy, *, solved):
-    """Preserve world contacts. Legs are solved before the seat, arms before the floor."""
+SINK = .006             # metres a frame by which a lift gives way before a limb is planted
+
+
+def _limit(body, xyz, dy, moved, *, solved):
+    """Preserve world contacts. Legs are solved before the seat, arms before the floor.
+
+    moved: the lift of the rounds before. The whole of it has to give way in time, or the hips drop in the frame in which a foot is put down."""
     from motion_keys_solve import SIDES
     if not (dy > 0.).any():
         return dy
@@ -299,7 +304,14 @@ def _limit(body, xyz, dy, *, solved):
             spare = _room(xyz[:, top]-xyz[:, end], .995*full)
             fixed &= _stays(body, side, limb) > 0.
             room[fixed] = np.minimum(room[fixed], spare[fixed])
-    return np.minimum(dy, room)
+    if (dy <= room).all():
+        return dy
+    most = np.where(room < dy, moved+room, np.inf)
+    for order in (slice(None), slice(None, None, -1)):
+        y = most[order]
+        for k in range(1, len(y)):
+            y[k] = min(y[k], y[k-1]+SINK)
+    return np.minimum(moved+dy, most)-moved
 
 
 def _move(body, world, xyz, dy, *, hands=True):
@@ -510,7 +522,7 @@ def seated(body):
             for s in seats:
                 gap = _seat_gap(world, xyz, s.split("@")[1], placed, body.size, body.ground)
                 dy += _seat_lift(body.args["poses"], s, gap-moved, body.size, before)
-            dy = _limit(body, xyz, dy, solved=False)
+            dy = _limit(body, xyz, dy, moved, solved=False)
             if abs(dy).max() <= .001:
                 break
             _move(body, world, xyz, dy, hands=False)
@@ -557,12 +569,13 @@ def rest(body):
     # Declared knees were solved with the feet. Never swivel them again to
     # hide a residual depth, including when a seat limits the available lift.
     bends = ("elbow",) if any(s.endswith("-knee@ground") for s in supports) else ("knee", "elbow")
+    before = body.p[:, 1].copy()
     for iteration in range(4):
         world, xyz = forward(body.r, body.p, body.sk, body.rest)
         if "pelvis@ground" in supports:
             gap = _seat_gap(world, xyz, "ground", (), body.size, body.ground)
             dy = _curve(body.args["poses"], "pelvis@ground", gap, body.size)
-            dy = _limit(body, xyz, dy, solved=True)
+            dy = _limit(body, xyz, dy, body.p[:, 1]-before, solved=True)
             if abs(dy).max() > .001:
                 _move(body, world, xyz, dy)
                 world, xyz = forward(body.r, body.p, body.sk, body.rest)

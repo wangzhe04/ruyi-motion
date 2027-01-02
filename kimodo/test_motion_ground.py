@@ -337,6 +337,19 @@ class GroundTests(test_motion_keys.KeyTests):
         self.assertLess(angle[80:].max(), 55.)
         self.assertFalse(any(hit["part"].startswith("left-") for hit in result["keys"]["clearance"]))
 
+    def test_a_foot_that_is_planted_later_does_not_pull_the_hips_down_at_once(self):
+        """Somebody on a narrow wall puts a foot down at frame 55. The hips may not be higher than that leg allows, and came down by 12 cm in that one frame."""
+        for wide, high in ((.1, .9), (.07, .8)):
+            for more in (dict(support=["left-foot@ground"]), dict(contacts=[dict(joint="left-foot", startFrame=55, endFrame=91)])):
+                there = dict(position=[0, round(high+.12, 3), 0])
+                foot = more.get("support", [])
+                poses = [dict(frame=0, pelvis=dict(position=[0, 1.008, 0])), dict(frame=30, pelvis=there, support=["pelvis@perch"]),
+                         *(dict(frame=f, pelvis=there, support=["pelvis@perch", *foot]) for f in (55, 90))]
+                args = dict(frames=91, layers=dict(alive=0), poses=poses, obstacles=[dict(name="perch", boxMin=[-wide, 0, -.2], boxMax=[wide, high, .2])], contacts=more.get("contacts", []))
+                _, _, tracks = self.author(**{key: value for key, value in args.items() if value})
+                with self.subTest(wide=wide, by=next(iter(more))):
+                    self.assertLess(np.abs(np.diff(tracks["root_positions"][:, 1], n=2)).max(), .012)
+
     def test_released_hands_of_somebody_on_the_floor_lie_on_it(self):
         """relax was taken for a written place, so these arms were not held up, and the take failed for hands that the engine had put 4 to 7 cm into the floor itself."""
         for said in (dict(relax=True), None):
