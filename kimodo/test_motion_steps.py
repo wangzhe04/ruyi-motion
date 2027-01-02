@@ -243,6 +243,81 @@ class ForwardWalkTests(unittest.TestCase):
             args, _ = go(pose(0, move="walk"), pose(35, z=.935, yaw=yaw, move="walk"), pose(61, z=1.495))
             self.assertAlmostEqual(args["gait"][0]["pelvis"][35][2], .935, delta=.005)
 
+    def test_a_long_bend_is_judged_one_step_at_a_time(self):
+        for sign in (-1, 1):
+            rows = [pose(30*i, x=sign*1.4*(1-np.cos(a)), z=1.4*np.sin(a),
+                         yaw=sign*30*i, move="walk") for i, a in enumerate(np.linspace(0, np.pi, 7))]
+            gait = go(*rows)[0]["gait"][0]
+            self.assertTrue(gait.get("walking"))
+            for row in rows:
+                np.testing.assert_allclose(gait["pelvis"][row["frame"]][::2],
+                                           row["pelvis"]["position"][::2], atol=.001)
+            with rules.by(63):
+                self.assertNotIn("walking", go(*rows)[0]["gait"][0])
+
+    def test_a_sharp_bend_is_not_diluted_by_straight_steps(self):
+        rows = [pose(0, move="walk"), pose(80, z=2., move="walk"),
+                pose(95, x=.2, z=2.2, yaw=90, move="walk"), pose(180, x=2.4, z=2.2, yaw=90)]
+        self.assertNotIn("walking", go(*rows)[0]["gait"][0])
+
+    def test_two_steps_between_stands_allow_time_at_both_ends(self):
+        for distance, span in ((.9, 38), (1.12, 39), (1., 50)):
+            gait = go(pose(0), pose(30, move="walk"), pose(30+span, z=distance),
+                      pose(110, z=distance))[0]["gait"][0]
+            self.assertTrue(gait.get("walking"))
+            self.assertEqual(len(gait["falls"]), 3)
+            self.assertLess(30*np.diff(np.array(gait["pelvis"])[:, 2]).max(), 1.6)
+            # Measure horizontal speed including the transfer of weight.
+            # Smooth positions over five frames and speed over nine.
+            p = np.pad(np.array(gait["pelvis"])[:, ::2], ((10, 10), (0, 0)), mode="edge")
+            p = np.stack([np.convolve(axis, np.ones(5)/5, "valid") for axis in p.T], axis=1)
+            speed = np.convolve(np.linalg.norm(np.gradient(p, axis=0), axis=1)*30, np.ones(9)/9, "valid")
+            for v in (speed, speed[::-1]):
+                top = np.quantile(v[v > .35], .8)
+                self.assertGreaterEqual(np.argmax(v > .85*top)-np.argmax(v >= .15*top)+1, 11)
+
+    def test_diagonal_departure_keeps_the_thighs_apart(self):
+        import motion_keys
+        import motion_keys_solve as solver
+        import motion_selfclip
+        sk = solver.skeleton(77)
+        feet = dict(leftFoot=dict(position=[.1, 0., 0.]), rightFoot=dict(position=[-.1, 0., 0.]))
+        low = pose(0, **feet)
+        low["pelvis"]["position"][1] = .62
+        rows = [low, pose(32, move="walk", **feet), pose(129, x=.76, z=1.52),
+                pose(147, x=.76, z=1.52, rightHand=dict(position=[.6, 1.7, 2.]))]
+        args = dict(poses=rows, layers=dict(alive=0))
+        planned, _, source = motion_keys.walked(args, None, 148)
+        gait = planned["gait"][0]
+        for side in steps.SIDES:
+            np.testing.assert_allclose(gait["feet"][side][0][:3], feet[side+"Foot"]["position"])
+        r, p = motion_keys.solved(args, planned, None, 148, source, sk, lambda *a: None)[2][:2]
+        g, xyz = solver.forward(r, p, sk, solver.offsets_of(sk))
+        self.assertFalse(motion_selfclip.measure(g[32:], xyz[32:], pairs=(("left-leg", "right-leg"),)))
+
+    def test_walking_away_from_a_turn_leaves_room_for_the_swing(self):
+        rows = [pose(0, move="turn", steps=4), pose(39, yaw=-141, move="walk"),
+                pose(77, x=-.06, z=-.97, yaw=-158)]
+        gait = go(*rows)[0]["gait"][-1]
+        self.assertTrue(gait.get("walking"))
+        self.assertGreaterEqual(steps._gap(gait["feet"]["left"], gait["feet"]["right"]).min(), steps.APART)
+
+    def test_a_free_arm_swing_does_not_release_the_other_hands_reach(self):
+        import motion_keys
+
+        def reach(frame, point, z, pitch, lean):
+            return dict(frame=frame, rightHand=dict(position=point), leftHand=dict(relax=True),
+                        pelvis=dict(position=[0., .95, z], pitchDegrees=pitch),
+                        spine=dict(leanDegrees=lean))
+
+        low, high = [-.3, .5, .35], [-.17, .85, 1.7]
+        rows = [pose(0), reach(50, low, -.1, 38, 41), reach(65, low, -.1, 38, 41),
+                pose(80, move="walk"), reach(160, high, 1.15, 16, 23), reach(180, high, 1.15, 16, 23)]
+        planned = motion_keys.walked(dict(poses=rows), None, 181)[0]
+        at = {row["frame"]: row for row in planned["poses"]}
+        for frame, target in ((50, low), (65, low), (160, high), (180, high)):
+            self.assertEqual(at[frame]["rightHand"]["position"], target)
+
     def test_solved_knee_gives_then_extends_without_moving_the_foot(self):
         import motion_keys
         import motion_keys_solve as solver
