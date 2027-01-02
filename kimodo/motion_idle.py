@@ -86,11 +86,13 @@ def _resting(body, side, shoulder, leg, sign):
     import numpy as np
     chest, origin = body.chest
     home = np.array([.24*sign, -.18, .10])
-    previous = None
+    previous = stand = None
     groups, group, gestures, tasks = [], [], set(), set()
     for row in body.args["poses"]:
         f = row["frame"]
         hand = row.get(side+"Hand", {})
+        if chest[f, 1, 1] >= UPRIGHT:
+            stand = f
         if "position" not in hand:
             if hand.get("relax") or "pose" in row:
                 previous = None
@@ -122,7 +124,10 @@ def _resting(body, side, shoulder, leg, sign):
         # In a squat a hand can stay at hip height while the shoulder goes
         # forward, or descend with it. Allow the space between these paths.
         near = min(math.dist(relative, home), math.dist(relative, drop)) <= .25
-        low = point[1] < shoulder[f, 1] and relative[1] < .15
+        # Written beside the hip of the stand before, and he has gone down since. Then it may be higher than the shoulder.
+        left = (stand is not None and body.p[stand, 1]-body.p[f, 1] > .2
+                and math.dist(body.heading[stand].T @ (point-body.p[stand]), home) <= .25)
+        low = left or point[1] < shoulder[f, 1] and relative[1] < .15
         across = sign*relative[0]
         beside = .10 < across and np.max(np.abs((relative-home)[::2])) <= .27
         # A palm laid flat against a thigh or knee, or set against the hip
@@ -132,7 +137,7 @@ def _resting(body, side, shoulder, leg, sign):
         thigh = np.linalg.norm(gap)
         seated = any(s.partition("@")[0] == "pelvis" for s in row.get("support", ()))
         flat = hand.get("palm") == "down" and (seated and thigh <= .20 or thigh <= .15 and gap[1] > .65*thigh)
-        braced = (relative[1] > -.08 and
+        braced = (not left and relative[1] > -.08 and
                   (thigh <= .13 or np.linalg.norm(_offset(point, body.p[f], origin[f])) <= .19))
         # A resting run can bridge the two places. A high forward point
         # alone is a reach even if it happens to line up with the shoulder.

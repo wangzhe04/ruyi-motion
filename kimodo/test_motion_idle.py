@@ -48,6 +48,17 @@ class BendTests(unittest.TestCase):
         args["poses"][1]["pelvis"]["position"][1] = .90
         self.assertGreater(stepped(args)["poses"][1]["leftHand"]["position"][2], .25)
 
+    def test_a_point_at_standing_height_follows_all_the_way_down(self):
+        """Written beside the hip of the stand, it is above the shoulder of who crouches."""
+        poses = [dict(frame=0, pelvis=dict(position=[0, 1.008, 0]), leftHand=dict(relax=True)),
+                 dict(frame=30, pelvis=dict(position=[0, .45, -.1], pitchDegrees=30), spine=dict(leanDegrees=40), leftHand=dict(position=[.2, .96, .06], fingers="relaxed")),
+                 dict(frame=60, pelvis=dict(position=[0, 1.008, 0], pitchDegrees=0), spine=dict(leanDegrees=0), leftHand=dict(relax=True))]
+        hand = stepped(dict(poses=poses, layers=dict(alive=0)))["poses"][1]["leftHand"]
+        self.assertLess(hand["position"][1], .5)
+        # Farther out it is a reach.
+        reach = dict(position=[.55, .96, .06])
+        self.assertEqual(stepped(dict(poses=[poses[0], dict(poses[1], leftHand=reach), poses[2]], layers=dict(alive=0)))["poses"][1]["leftHand"], reach)
+
     def test_contact_role_and_purpose_can_belong_to_the_other_hand(self):
         for detail in (dict(role="contact"), dict(purpose="右手拿杯子")):
             args = bend()
@@ -240,6 +251,14 @@ class IdleTests(test_motion_keys.KeyTests):
         self.assertGreater(palm[12, 2], .40)
         self.assertGreater(palm[12, 1], .12)
         motion_keys.verify(data, args, result)
+
+    def test_the_answer_says_which_written_points_were_moved(self):
+        args = motion_keys.prepared(bend())
+        job = self.home/"jobs"/("d"*32)
+        job.mkdir(parents=True)
+        report = motion_keys.keyframe(job, args, lambda stage: None)
+        self.assertEqual(report["measured"][-1], report["keys"]["idle"])
+        self.assertIn("frame 30", report["measured"][-1])
 
     def test_bent_arm_follows_the_shoulder_and_the_receipt_replays(self):
         args = bend()
