@@ -1110,6 +1110,8 @@ def keyframe(job, args, progress, *, close=None):
                   profile=motion_profile(values, sk, FPS), keys=keys)
     readout.pop("written", None)
     report.update(readout)
+    # First of all what the engine changed in the times that were written.
+    moved = [row["why"] for row in ways or () if "delayedFrom" in row]+list(args.get("waits", ()))
     if "between" in args and not keys.get("draft"):
         # A between-pose pass can replace the motion after assessment. Read only the delivered tracks.
         import motion_landings
@@ -1120,6 +1122,8 @@ def keyframe(job, args, progress, *, close=None):
         motion_findings.finished(report, args, stage, keys)
         if summary := motion_summary.measure(stage, keys, motion_landings.measure(stage), original["poses"]):
             report["measured"] = summary
+    if moved and "measured" in report:
+        report["measured"] = [*moved, *report["measured"]]
     if hands := hand_windows(stepped, keys["contacts"], values, sk):
         report["hands"] = hands
     inherited, things = things_of_base(args, clip, values, sk, job)

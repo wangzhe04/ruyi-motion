@@ -1474,7 +1474,7 @@ When a host asks for the list of conclusions (`_meta["ruyi.hyperlink/host"] = {"
 - `limit` gives the upper bound exceeded by `value`. The sentences for `flight_high` and `analysis_frame_limit` include it. Rows from reports use the limit in the report.
 - `args.part`: the part of the body, `args.other`: the other part that it meets, `args.hand`: the hand that holds the thing. In the codes read from sentences they are always one of these names: `head`, `forehead`, `chin`, `back-of-head`, `neck`, `chest`, `breastbone`, `belly`, `back`, `upper-back`, `lower-back`, `spine`, `torso`, `pelvis`, and with `left-` or `right-` in front `hand`, `fingers`, `wrist`, `forearm`, `elbow`, `upper-arm`, `arm`, `shoulder`, `chest`, `ribs`, `waist`, `hip`, `thigh`, `knee`, `shin`, `leg`, `ankle`, `foot`, `toes`, `cheek`, `jaw`. Rows from reports have the names of the report; `touch_missed`, `touch_note` and `bodies_overlap` have the person in front, as before: `anna.left-hand`.
 - `args.object`: the thing. `args.performer`: the person, `args.partner`: the other person. `args.take`: the take.
-- `args.asked`, `needed`, `total`, `turned`, `tilted`, `steps`, `cm`, `way`: see the tables. A row has at most six `args`; what else there was is in the sentence.
+- `args.asked`, `away`, `needed`, `total`, `turned`, `tilted`, `steps`, `cm`, `way`: see the tables. A row has at most six `args`; what else there was is in the sentence.
 
 Most of the data are read from the sentence, so old jobs have them too; what a sentence does not say is not given. A sentence that no table knows has `code=warning` (`problem` for a problem sheet, `touch_note` for a touch). What a GLB or a file for the 3D player leaves out stands in the `notes` of that file and is no row of the list. The texts of a problem sheet are those of the interaction report without its kinds, so most of them are `problem`; `motion_analyze` has the kinds.
 
@@ -1561,6 +1561,9 @@ Codes that are put together by a rule:
 | `askew_in_hand` | a thing lies askew in the hand | `value` (degrees), `part`, `object` |
 | `other_way_round` | a thing lies the other way round in the hand | `part`, `object` |
 | `jumps_when_let_go` | a thing jumps when let go | `value` (m), `object` |
+| `moves_without_hand` | a thing moved while the hand that holds or drives it was elsewhere (`away`: how far) | `value` (m), `part`, `object`, `away` |
+| `no_hand_assigned` | a door or drawer moves and no hand is named for it | `value` (m), `part`, `object` |
+| `part_waits` | a door or drawer waits until the hand is there | `part`, `object` |
 | `let_go_moving` | let go while the hand still moves (`value`: speed of the hand) | `value` (m/s), `part`, `object` |
 | `put_down_beside` | put down beside where it was taken, or tilted (`tilted`: degrees) | `value` (m), `object`, `tilted` |
 | `thing_ends_below_floor` | a thrown thing ends below the floor | `value` (m), `object` |

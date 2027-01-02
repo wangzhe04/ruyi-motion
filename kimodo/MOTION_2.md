@@ -1483,7 +1483,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 - `limit` 是 `value` 超过的上限。`flight_high` 和 `analysis_frame_limit` 的上限从句子里读出，来自报告的条目带报告里的上限。
 - `args.part`：身体部位；`args.other`：它碰到的另一个部位；`args.hand`：拿着物件的手。从句子读出的代号里，它们只用这些名字：`head`、`forehead`、`chin`、`back-of-head`、`neck`、`chest`、`breastbone`、`belly`、`back`、`upper-back`、`lower-back`、`spine`、`torso`、`pelvis`，以及前面加 `left-` 或 `right-` 的 `hand`、`fingers`、`wrist`、`forearm`、`elbow`、`upper-arm`、`arm`、`shoulder`、`chest`、`ribs`、`waist`、`hip`、`thigh`、`knee`、`shin`、`leg`、`ankle`、`foot`、`toes`、`cheek`、`jaw`。来自报告的条目用报告里的名字；`touch_missed`、`touch_note`、`bodies_overlap` 和以前一样前面带人名：`anna.left-hand`。
 - `args.object`：物件。`args.performer`：人；`args.partner`：另一个人。`args.take`：第几个版本。
-- `args.asked`、`needed`、`total`、`turned`、`tilted`、`steps`、`cm`、`way`：见各表。一条最多六个 `args`，其余的在句子里。
+- `args.asked`、`away`、`needed`、`total`、`turned`、`tilted`、`steps`、`cm`、`way`：见各表。一条最多六个 `args`，其余的在句子里。
 
 多数数据是从句子里读出来的，所以旧作业也有；句子里没写的就不给。哪张表都没有的句子是 `code=warning`（问题图是 `problem`，接触备注是 `touch_note`）。GLB 和 3D 播放文件里省掉了什么，写在那个文件的 `notes` 里，不进这份清单。问题图的文字来自交互报告，但不带种类，所以多数是 `problem`；要种类请看 `motion_analyze`。
 
@@ -1570,6 +1570,9 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `askew_in_hand` | 物件在手里歪了 | `value` (degrees), `part`, `object` |
 | `other_way_round` | 物件在手里掉了头 | `part`, `object` |
 | `jumps_when_let_go` | 放手时物件跳动 | `value` (m), `object` |
+| `moves_without_hand` | 东西动了，说好拿着它或推拉它的那只手不在（`away` 是手离它多远） | `value` (m), `part`, `object`, `away` |
+| `no_hand_assigned` | 门或抽屉在动，没说是哪只手 | `value` (m), `part`, `object` |
+| `part_waits` | 门或抽屉等手到了才动 | `part`, `object` |
 | `let_go_moving` | 手还在动时放开（`value` 是手的速度） | `value` (m/s), `part`, `object` |
 | `put_down_beside` | 放回时离拿起处有偏差，或歪了（`tilted` 是歪的度数） | `value` (m), `object`, `tilted` |
 | `thing_ends_below_floor` | 抛出的物件落到地面以下 | `value` (m), `object` |

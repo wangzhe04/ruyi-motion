@@ -1059,7 +1059,7 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
         gap = int(frames[0]-since[0])
         missing = place["need"]-gap
         if missing > 0:
-            row["why"] = f"He needs {place['need']/FPS:.2f} s to get there ({missing/FPS:.2f} s more), so there is no time."
+            row["why"] = f"They need {place['need']/FPS:.2f} s to get there ({missing/FPS:.2f} s more), so there is no time."
             if "afterContact" in run:
                 row["why"] += f" The {side} hand cannot leave before frame {since[0]+1}."
             run["late"] = (run["keys"][0], int(since[0]))

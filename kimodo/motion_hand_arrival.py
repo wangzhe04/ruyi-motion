@@ -14,13 +14,35 @@ def contacts(args, name):
     return [c for c in (*args.get("contacts", ()), *implied(args)) if c.get("object") == name]
 
 
+def clocked(args, *fields):
+    """Does something in the request name times of its own? A drawing does when its text has parts. One text goes with the poses wherever they are,
+    and the same request with and without it has to be the same take."""
+    text = (args.get("between") or {}).get("text")
+    return any(args.get(k) for k in fields) or isinstance(text, list) and len(text) > 1
+
+
+def as_solved(args, keys):
+    """The request with the times of the finished take: what an automatic walk put off, and the parts that waited for a hand. The stored request has
+    those of the author. Whoever reads the take again needs these, or finds a hand away from a thing that it holds."""
+    if keys.get("rules", 0) < 64 or "base" in args or not args.get("poses"):
+        return args
+    if args.get("objects"):
+        args = {k: v for k, v in wait(args).items() if k != "waits"}
+    for row in keys.get("ways") or ():
+        if "delayedFrom" in row:
+            from motion_way_walk import delayed
+            late = row["startFrame"]-row["delayedFrom"]
+            args, _ = delayed(args, dict(row, startFrame=row["delayedFrom"], endFrame=row["endFrame"]-late, delayFrames=late)) or (args, None)
+    return args
+
+
 def wait(args):
     """Add a stationary interval before a single independent pull. Never move a written key.
 
     Dense samples of a drive, another limb on the part, explicit easing or an
     outside timing constraint leave no freedom to change the interpolation.
     """
-    if any(args.get(k) for k in ("base", "partners", "tempo", "speech", "hits", "chains", "between", "surfaceChecks", "taskChecks")):
+    if clocked(args, "base", "partners", "tempo", "speech", "hits", "chains", "surfaceChecks", "taskChecks"):
         return args
     objects, notes = [], []
     for obj in args["objects"]:
@@ -73,12 +95,47 @@ def missing(name, joint, first, path, gaps, fix):
             return finding(name, joint, first+i, gaps[i], distance[lost[0]], fix)
 
 
-def carried(args, obj, moving, palms, tracks, sk):
-    """A shape may be taken by its side, a long handle anywhere along its length."""
+def away(args, obj, turned, at, spots):
+    """Metres from these places to the thing in every frame, and whether anybody said how big it is.
+
+    Taken by its side or anywhere along its length. A ball without a solid has the radius that it flies with."""
+    size = args.get("characterScale", 1.)
+    gaps = solver.beside(solver.skins_of(args.get("obstacles", ()), obj["name"]), solver.home_of(obj), obj.get("points"), turned, at, spots, size)
+    if gaps is not None:
+        return gaps, True
+    radius = max((f.get("radiusMetres", 0.) for f in obj.get("flights", ())), default=0.)
+    gap = line((spots-at[:, None]) @ turned, [[0., 0., 0.], obj.get("points", [0., 0., 0.])]).min(1)
+    return np.maximum(0., gap-radius), bool("points" in obj or radius)
+
+
+def line(points, places):
+    """Metres from each point to the way through these places."""
+    places = np.asarray(places, float)
+    rows = [np.linalg.norm(points-places[0], axis=-1)]
+    for a, b in zip(places, places[1:]):
+        way = b-a
+        along = np.clip((points-a) @ way/max(way @ way, 1e-12), 0., 1.)
+        rows.append(np.linalg.norm(points-a-along[..., None]*way, axis=-1))
+    return np.min(rows, axis=0)
+
+
+def under(args, obj, joint, a, b, moving, spots):
+    """The same gaps for what lies on another thing in this hand, such as a cup on a tray. The hand then has to be on the lower one."""
+    skins, home = solver.skins_of(args.get("obstacles", ()), obj["name"]), solver.home_of(obj)
+    corners = np.concatenate([s.corners for s in skins])-home if skins else np.zeros((1, 3))
+    turned, at = (track[a:b] for track in moving[obj["name"]])
+    corners = at[:, None]+corners @ turned.transpose(0, 2, 1)
+    for other in args["objects"]:
+        if other is obj or not any(h["joint"] == joint and h["startFrame"] <= a and h["endFrame"] >= b for h in other.get("held", ())):
+            continue
+        way = [track[a:b] for track in moving[other["name"]]]
+        yield np.maximum(away(args, other, *way, corners)[0], away(args, other, *way, spots)[0])
+
+
+def carried(args, obj, things, palms, tracks, sk):
+    """Does the hand that is said to hold it go along with it?"""
     name, size = obj["name"], args.get("characterScale", 1.)
-    turned, at = moving
-    skins = solver.skins_of(args.get("obstacles", ()), name)
-    home = solver.home_of(obj)
+    turned, at = things[name]
     for k, hold in enumerate(obj["held"]):
         joint, a, b = hold["joint"], hold["startFrame"], min(len(at), hold["endFrame"])
         if joint not in HANDS or a >= b or hold.get("passed"):
@@ -98,14 +155,12 @@ def carried(args, obj, moving, palms, tracks, sk):
                 continue
         tips = solver.reaching(tracks, sk, joint)[a:b]*size
         spots = np.concatenate((palm[a:b, None], tips), axis=1)
-        gaps = solver.beside(skins, home, obj.get("points"), turned[a:b], at[a:b], spots, size)
-        if gaps is None:
-            local = (spots-at[a:b, None]) @ turned[a:b]
-            long = np.array(obj.get("points", [0., 0., 0.]))
-            along = np.clip((local @ long)/max(long @ long, 1e-12), 0., 1.)
-            gaps = np.linalg.norm(local-along[..., None]*long, axis=2).min(1)
-        if row := missing(name, joint, a, at[a:b], gaps, "Put the hand on the grip before starting held, or start the hold later."):
-            yield row
+        gaps, known = away(args, obj, turned[a:b], at[a:b], spots)
+        gaps = np.min([gaps, *under(args, obj, joint, a, b, things, spots)], axis=0)
+        if row := missing(name, joint, a, at[a:b], gaps, "Put the hand on the grip before starting held, or start the hold later."
+                          if known else "Give points or a solid in obstacles, so that its size is known, or put the hand on its origin."):
+            # The hand may well be at the side of a crate whose size nobody wrote.
+            yield row if known else dict(row, advisory=True)
 
 
 def unassigned(args, obj, moving, palms):
@@ -155,12 +210,10 @@ def part(args, obj, moving, palms):
         joint, a, b = hold["joint"], hold["startFrame"], min(len(at), hold["endFrame"])
         if joint not in HANDS or a >= b:
             continue
-        local = next((v for f, v in targets[joint] if a <= f < b), None)
-        if local is None:
-            # Without a named grip a contact takes its place from the hand.
-            local = turned[a].T @ (palms[HANDS[joint]][a]-at[a])
-        path = at[:b]+turned[:b] @ local
-        gaps = np.linalg.norm(palms[HANDS[joint]][:b]-path, axis=1)
+        # Without a named grip a contact takes its place from the hand. A hand that pushes on may slide from one named place to the next.
+        places = [v for f, v in targets[joint] if a <= f < b] or [turned[a].T @ (palms[HANDS[joint]][a]-at[a])]
+        path = at[:b]+turned[:b] @ np.asarray(places[0], float)
+        gaps = line(np.einsum("nji,nj->ni", turned[:b], palms[HANDS[joint]][:b]-at[:b]), places)
         first = a if k else 0
         if row := missing(name, joint, first, path[first:], gaps[first:],
                           "Reach the handle before it starts moving, or delay the opening keys."):
@@ -176,7 +229,7 @@ def check(keys, args, tracks, sk, points):
     rows = []
     for obj in args["objects"]:
         if obj.get("held"):
-            rows.extend(carried(args, obj, moving[obj["name"]], points, tracks, sk))
+            rows.extend(carried(args, obj, moving, points, tracks, sk))
         elif "mechanism" in obj and not obj["mechanism"].get("powered") and obj.get("keys"):
             rows.extend(part(args, obj, moving[obj["name"]], points))
     if rows:

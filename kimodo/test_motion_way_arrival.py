@@ -112,10 +112,52 @@ class SuccessiveTests(KeyTests):
         filled, rows = motion_keys.chosen(args)
         self.assertEqual(args, original)
         self.assertEqual(filled["objects"][0]["held"][0], dict(joint="right-hand", startFrame=99, endFrame=115))
-        self.assertEqual(rows[-1]["why"], "He needs 0.3 s more: the cup is taken at frame 99 instead of 90. Write frame 99 or later to have it as planned.")
+        self.assertEqual(rows[-1]["why"], "They need 0.3 s more: the cup is taken at frame 99 instead of 90. Write frame 99 or later to have it as planned.")
         result, data, tracks = self.author(**args)
         self.assertLess(np.linalg.norm(palms(tracks)[99, 1]-args["objects"][0]["origin"]), .05)
         motion_keys.verify(data, args, result)
+
+    def test_whoever_reads_the_take_again_has_its_own_times(self):
+        import json
+        from unittest.mock import patch
+        import engine
+        import motion_around
+        import motion_take
+        import plugin
+        from test_motion_way_walk import drawer
+        cup = successive("right", 90, -.16, 2.2)
+        cup["poses"][1]["frame"] = 25
+        cup["objects"] = [dict(name="cup", origin=[-.16, .94, 2.2], held=[dict(joint="right-hand", startFrame=90, endFrame=106)])]
+        for args, name, said in ((cup, "cup", "the cup is taken at frame 99 instead of 90"), (drawer(18), "drawer", "waits from frame 10 to frame 18")):
+            with self.subTest(name), patch.object(plugin, "HOME", self.home), patch.object(engine, "HOME", self.home):
+                job = self.home/"jobs"/(("a" if name == "cup" else "b")*32)
+                job.mkdir(parents=True)
+                args = motion_keys.prepared(deepcopy(args))
+                report = motion_keys.keyframe(job, args, lambda stage: None)
+                # What was changed in the author's times comes before everything else.
+                self.assertIn(said, report["measured"][0])
+                plugin.save(job/"request.json", dict(name="motion_keyframe", args=args))
+                plugin.save(job/"edit.json", report)
+                self.assertEqual(json.loads((job/"request.json").read_text("utf8"))["args"], args)
+                stage = motion_around.of_source(f"jobs/{job.name}/motion.npz", engine.arrays(job/"motion.npz"))
+                saved = motion_take.load(job/"motion.npz", folder=job, args=args, result=report)
+                thing, = (row for row in saved["things"] if row["name"] == name)
+                np.testing.assert_allclose(stage.moving[name][1], thing["at"], atol=1e-4)
+                if name == "cup":
+                    self.assertEqual([hold[2:4] for hold in stage.holds()], [(99, 115)])
+                    self.assertEqual([(hold["startFrame"], hold["endFrame"]) for hold in thing["held"]], [(99, 115)])
+
+    def test_a_drawing_goes_on_the_same_times(self):
+        """The same request is sent once more with between, and its text has no frames."""
+        from test_motion_way_walk import drawer
+        for args in (successive("right", 102, -.16, 2.2), drawer(18)):
+            want = motion_keys.chosen(deepcopy(args))[0]
+            for spec in (dict(text="They take it."), dict(trunk=True), dict(source="jobs/a/drawing-1.npz")):
+                got = motion_keys.chosen(dict(deepcopy(args), between=spec))[0]
+                self.assertEqual([p["frame"] for p in got["poses"]], [p["frame"] for p in want["poses"]])
+                self.assertEqual(got.get("objects"), want.get("objects"))
+            parts = [dict(frame=0, text="They go there."), dict(frame=60, text="They take it.")]
+            self.assertNotEqual(motion_keys.chosen(dict(deepcopy(args), between=dict(text=parts)))[0], dict(want, between=dict(text=parts)))
 
     def test_fixed_timing_and_too_little_time(self):
         for frame, more in ((70, {}), (102, dict(tempo=dict(bpm=120))), (102, dict(frames=103))):
@@ -125,7 +167,7 @@ class SuccessiveTests(KeyTests):
                 args["poses"].pop()
             filled, rows = motion_keys.chosen(args)
             self.assertFalse(rows[-1]["done"])
-            self.assertIn("He needs 2.47 s", rows[-1]["why"])
+            self.assertIn("They need 2.47 s", rows[-1]["why"])
             self.assertFalse(any(p.get("move") for p in filled["poses"]))
         with motion_rules.by(63):
             old = successive("right", 105, -.16, 2.2)

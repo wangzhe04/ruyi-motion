@@ -1,4 +1,4 @@
-﻿"""Automatic approaches and the hand that actually moves a prop."""
+"""Automatic approaches and the hand that actually moves a prop."""
 from copy import deepcopy
 
 import numpy as np
@@ -6,7 +6,7 @@ import numpy as np
 import motion_keys
 import motion_keys_solve as solver
 import motion_rules
-from test_motion_keys import KeyTests
+from test_motion_keys import KeyTests, SK
 
 
 def reach(point, frame=130, **more):
@@ -192,6 +192,52 @@ class Arrival(KeyTests):
                 self.assertGreater(row["gapMetres"], .03)
                 self.assertIn("frame", row["why"])
                 motion_keys.verify(data, args, result)
+
+    def found(self, **args):
+        """What the check says about a take, without the rest of it."""
+        from motion_hand_arrival import check
+        args = motion_keys.prepared(args)
+        _, data, tracks = self.author(**args, draft=True)
+        keys = dict(reviewFrames=[])
+        palms = {side+"Hand": tracks["posed_joints"][:, spec["arm"][3]]+tracks["global_rot_mats"][:, spec["arm"][3]] @ spec["palm"] for side, spec in solver.SIDES.items()}
+        check(keys, args, tracks, SK, palms)
+        return keys.get("unattended", [])
+
+    def test_a_ball_on_the_palm_is_held(self):
+        """Its origin is its middle, one radius above the skin."""
+        up = lambda f, y: dict(frame=f, rightHand=dict(position=[-.17, y, .36], palm="up", fingers="open"))  # noqa: E731
+        ball = dict(name="ball", origin=[-.17, 1.1, .36], held=[dict(joint="right-hand", startFrame=0, endFrame=25)], flights=[dict(startFrame=25, radiusMetres=.04)])
+        poses = [up(0, 1.06), up(24, 1.3), dict(frame=60, rightHand=dict(relax=True))]
+        self.assertEqual(self.found(poses=poses, objects=[ball]), [])
+
+    def test_a_cup_on_a_tray_goes_with_the_hand_under_the_tray(self):
+        under = lambda f, y: dict(frame=f, leftHand=dict(position=[.2, y, .4], palm="up"))  # noqa: E731
+        hold = [dict(joint="left-hand", startFrame=0, endFrame=41)]
+        cup = dict(name="body", object="cup", boxMin=[.27, 1.04, .47], boxMax=[.33, 1.13, .53])
+        args = dict(poses=[under(0, 1.), under(40, 1.3)], objects=[dict(name="tray", origin=[.2, 1.02, .4], held=hold), dict(name="cup", origin=[.3, 1.09, .5], held=hold)],
+                    obstacles=[dict(name="plate", object="tray", boxMin=[0, 1.01, .2], boxMax=[.4, 1.04, .6]), cup])
+        self.assertEqual(self.found(**args), [])
+        # Beside the tray nothing carries it.
+        cup.update(boxMin=[.57, 1.04, .47], boxMax=[.63, 1.13, .53])
+        args["objects"][1]["origin"] = [.6, 1.09, .5]
+        self.assertEqual([row["object"] for row in self.found(**args)], ["cup"])
+
+    def test_the_size_of_a_thing_that_nobody_wrote_fails_nothing(self):
+        sides = lambda f, y: dict(frame=f, leftHand=dict(position=[.2, y, .42], palm=[-1, 0, 0]), rightHand=dict(position=[-.2, y, .42], palm=[1, 0, 0]))  # noqa: E731
+        args = dict(poses=[sides(0, .95), sides(40, 1.15)], objects=[dict(name="crate", origin=[0, .95, .42], held=[dict(joint="right-hand", startFrame=0, endFrame=41)])])
+        result, _, _ = self.author(**args)
+        self.assertTrue(result["keys"]["passed"], result["keys"]["warnings"])
+        row, = result["keys"]["unattended"]
+        self.assertIn("size", row["fix"])
+
+    def test_a_hand_slides_along_the_leaf_it_pushes(self):
+        from motion_hand_arrival import part
+        door = dict(name="door", mechanism=dict(kind="hinge"), origin=[0, 0, 0], keys=[dict(frame=0, degrees=0), dict(frame=40, degrees=30)])
+        args = dict(poses=[dict(frame=0, rightHand=dict(position=[.3, 1, 0], space="door")), dict(frame=40, rightHand=dict(position=[.7, 1, 0], space="door"))], objects=[door])
+        turned, at = moving = solver.tracks_of(args, 41)["door"]
+        palm = at+np.einsum("nij,nj->ni", turned, np.linspace([.3, 1, 0], [.7, 1, 0], 41))
+        self.assertEqual(list(part(args, door, moving, dict(leftHand=palm+1., rightHand=palm))), [])
+        self.assertEqual(len(list(part(args, door, moving, dict(leftHand=palm+1., rightHand=palm+[0, .1, 0])))), 1)
 
     def test_change_of_hands(self):
         args = dict(poses=[dict(frame=0, leftHand=[.3, 1, .35], rightHand=[-.3, 1, .35]),

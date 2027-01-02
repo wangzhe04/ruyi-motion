@@ -235,11 +235,12 @@ def delayed(args, row):
     """Move an independent hand target, its hold and release as one unit.
     A clock, another part of the body or a driven object owns its own time.
     """
+    from motion_hand_arrival import clocked
     from motion_timeline import MAX_FRAMES
 
     if (row["part"] not in ("left-hand", "right-hand") or
-            any(args.get(k) for k in ("base", "partners", "tempo", "speech", "hits", "chains", "between",
-                                      "surfaceChecks", "taskChecks", "ballistic", "offsets", "flow", "rhythm"))):
+            clocked(args, "base", "partners", "tempo", "speech", "hits", "chains",
+                    "surfaceChecks", "taskChecks", "ballistic", "offsets", "flow", "rhythm")):
         return
     hand = row["part"].split("-")[0]+"Hand"
     first, delta = row["startFrame"], row["delayFrames"]
@@ -323,7 +324,7 @@ def retime(args, rows, feedback):
         if (at := row.get("startFrame")) in changes:
             first, action = changes[at]
             seconds = f"{(at-first)/ways.FPS:.2f}".rstrip("0").rstrip(".")
-            row.update(delayedFrom=first, why=f"He needs {seconds} s more: {action} at frame {at} instead of {first}. Write frame {at} or later to have it as planned.")
+            row.update(delayedFrom=first, why=f"They need {seconds} s more: {action} at frame {at} instead of {first}. Write frame {at} or later to have it as planned.")
     return result
 
 
