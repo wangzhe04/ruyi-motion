@@ -1644,6 +1644,7 @@ python -m ruyi_motion_reference read clip.mp4 readings.npz --start 3 --seconds 2
 | `steps_need_pelvis` | 没放步子：走路的姿势里缺骨盆位置 | – |
 | `steps_flight_inside` | 没放步子：走路中间有腾空 | – |
 | `steps_no_way` | 没放步子：骨盆既不移动也不转 | – |
+| `walk_hurried` | 走得比平常人快，`value` 是常人从站到站要的秒数 | `value` (s) |
 | `steps_do_not_fit` | 帧数里放不下这些步（`value` 是步数，`needed` 是要的帧数） | `value` (steps), `needed` |
 | `step_count_differs` | 步数和要求的不同（`value` 步，要求 `asked` 步） | `value` (steps), `asked` |
 | `steps_count_misplaced` | steps 写错了姿势 | – |

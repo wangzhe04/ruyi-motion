@@ -141,6 +141,7 @@ RULES = [_rule(*row) for row in (
     ("steps_need_pelvis", r"No steps between frames # and #: every pose of a walk"),
     ("steps_flight_inside", r"No steps between frames # and #: a flight lies inside"),
     ("steps_no_way", r"No steps between frames # and #: the pelvis neither travels nor turns"),
+    ("walk_hurried", r"People usually take %v seconds to walk from rest to rest between frames # and #\.", "s"),
     ("steps_do_not_fit", r"%v steps do not fit between frames # and # .*?Give it about %n(needed) frames", "steps"),
     ("step_count_differs", r"%v (?:running )?steps between frames # and #, not %n(asked)\b", "steps"),
     ("steps_count_misplaced", r"steps counts the whole way between"),

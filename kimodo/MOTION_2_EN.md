@@ -1635,6 +1635,7 @@ Codes that are put together by a rule:
 | `steps_need_pelvis` | no steps: a pose of the walk has no place for the pelvis | – |
 | `steps_flight_inside` | no steps: a flight lies inside the walk | – |
 | `steps_no_way` | no steps: the pelvis neither travels nor turns | – |
+| `walk_hurried` | faster than people walk from rest to rest, `value` is the time that they take | `value` (s) |
 | `steps_do_not_fit` | the steps do not fit into the frames (`value`: steps, `needed`: frames) | `value` (steps), `needed` |
 | `step_count_differs` | another number of steps than asked for (`value` instead of `asked`) | `value` (steps), `asked` |
 | `steps_count_misplaced` | steps stands on the wrong pose | – |

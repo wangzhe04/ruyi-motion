@@ -445,10 +445,10 @@ class Asked(unittest.TestCase):
 
     def test_a_refusal_says_where_to_read_on(self):
         with self.assertRaises(ValueError) as caught:
-            plugin.call("motion_keyframe", dict(poses=[dict(frame=0, leftHand=dict(positon=[0, 0, 0]))]))
+            plugin.call("motion_keyframe", dict(poses=[dict(frame=0, leftHand=dict(position="there")), dict(frame=30)]))
         said = plugin.hosted().refused("motion_keyframe", caught.exception)
         at = said.index("See motion_guide ")
-        self.assertIn("positon", said[:at])
+        self.assertIn("leftHand.position", said[:at])
         answer = plugin.call("motion_guide", json.loads(said[at+len("See motion_guide "):-1]))
         self.assertIn("position", answer["fields"]["poses.leftHand"]["properties"])
 

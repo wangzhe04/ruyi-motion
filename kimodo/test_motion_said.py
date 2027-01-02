@@ -255,6 +255,7 @@ SAMPLES = [
       part="right-hand", object="drawer", away=.168),
     S("No hand is assigned to 'door'. At frame 12 the nearest palm (left-hand) is 0.640 m from the part. Add a hand contact or set mechanism.powered if it moves on its own.", "no_hand_assigned", .64, "m",
       part="left-hand", object="door"),
+    S("People usually take 4.0 seconds to walk from rest to rest between frames 0 and 80.", "walk_hurried", 4., "s"),
     S("The left hand was taken for idle at frame 40 and hangs 0.22 m from its place. Write fingers or a contact for it. The take fails for it.", "hand_taken_for_idle", .22, "m", part="left-hand"),
     S('The left elbow stands above the shoulder at frame 30. If the placement is optional, use "leftHand":{"relax":true} to let the arm hang.', "elbow_above_shoulder", part="left-elbow"),
     S("'drawer' waits from frame 10 to frame 18 for the right hand.", "part_waits", part="right-hand", object="drawer"),
@@ -469,7 +470,9 @@ SAMPLES = [
 
 
 # Admission lists these alongside other faults. They never appear in a take's warnings.
-REFUSALS = ("obstacles[1].name 'desk' is used twice", "obstacles[2].object 'cup' is not in objects")
+REFUSALS = ("obstacles[1].name 'desk' is used twice", "obstacles[2].object 'cup' is not in objects",
+            'poses[1].support[0] needs a body part, for example "right-foot@ground" or "right-hand@ground".', "contacts[0] matches two choices. Give only one.",
+            "Give performers.a and performers.b with poses or source, or use motion_keyframe for one person.")
 
 
 class Sentences(unittest.TestCase):
@@ -485,6 +488,9 @@ class Sentences(unittest.TestCase):
             "expectedSources.jobs/012345/motion.npz: duplicate source after expanding job IDs.",
             "Read objects, obstacles from text as JSON.",
             "Used palm and left out wristDegrees in poses[0].leftHand.",
+            "Left out glb for the draft. Ask for glb with the take.",
+            "Against the last sound take (FINAL 0123456789abcdef0123456789abcdef, 3 minutes ago): right hand 4 cm lower at frame 60, 1 finding fewer.",
+            "A part of the request was not understood and is missing in it: poses[1].chest (nearest accent). Write that with fields of the contract, or leave it out for good. ",
             "Used lookAt and left out yaw and pitch in performers.b.poses[7].head. Roll stays.",
             "way is not for scenes. Write pelvis.position, spine.leanDegrees and foot positions instead of performers.d.poses[4].way.",
             "Read clips[0].repeat 1 as playing once.",

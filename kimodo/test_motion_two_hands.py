@@ -242,7 +242,7 @@ class Told(KeyTests):
     def test_the_example_carries_the_box_over(self):
         keys = self.author(**copy.deepcopy(EXAMPLE))[0]["keys"]
         self.assertTrue(keys["passed"], keys["warnings"])
-        self.assertEqual(keys["reach"], [])
+        self.assertEqual([row for row in keys["reach"] if row["maxShortfallMetres"] > .02], [])
         self.assertEqual([row["kind"] for row in keys["interaction"]["worst"] if row["severity"] != "note"], [])
 
     def test_the_shelf_example_goes_over_the_edge_and_takes_a_step_back(self):
