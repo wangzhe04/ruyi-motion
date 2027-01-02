@@ -1,7 +1,7 @@
 # 如意动作引擎 2.5.0 预览 1
 
 - 这是预览版，版本号 `2.5.0-preview.1`，规则 64。已保存的动作仍按做它时的规则核对。用旧请求重做，结果可能和 2.4.0 不同。
-- 弯腰时，反复写在胯旁的闲手可以跟着肩膀走，全程弯腰或用骨盆坐标也适用。意图不明时可以只调肘，保留掌心位置（见 `keys.idle`）。闲手和搬东西的手随呼吸微动，两臂摆动或收回时略有先后。
+- 弯腰时，闲手随肩膀自然下垂，掌心朝内。`keys.idle` 列出调整的手和帧。接触、抓持、检查、目标和手势优先。闲手和搬东西的手随呼吸微动，两臂摆动或收回时略有先后。
 - 在姿势里写 `"way":"auto"`，只给手的位置或看哪里，骨盆、躯干和脚由引擎补上，需要时会踮脚、弯腰、蹲下、单膝跪、迈步或转脚。也可以写 `stand`、`tiptoe`、`bend`、`squat`、`kneel` 指定做法。做了什么、没做成的原因在 `result.keys.ways`。
 - 两只手拿同一件东西时，`way` 也能替你找身体：两手相距 0.9 米以内，弯腰、起身都跟着两只手走。走路出发和到达的姿势只写骨盆站哪，引擎补上前倾，脚留在原处。
 - 写了 `steps` 而那个步数会让腿够不着时，引擎多走一步把脚收拢。步数够用时照写的走。
@@ -37,7 +37,7 @@
 # Ruyi Motion Engine 2.5.0 Preview 1
 
 - This is a preview, version `2.5.0-preview.1`, rules 64. Saved motions are still checked by the rules they were made with. Making an old request again may give a different result than 2.4.0.
-- Idle hands can follow the shoulder even in a sustained bend or with a resting point in pelvis space. When the placement is ambiguous, only the elbow adjusts (see `keys.idle`). Resting and carrying hands can move with the breath, and one arm can trail the other during a swing or release.
+- During a bend, idle hands follow the shoulder with the palm turned inward. `keys.idle` lists the hands and frames adjusted. Contacts, holds, checks, targets and gestures take priority. Resting and carrying hands can move with the breath, and one arm can trail the other during a swing or release.
 - Write `"way":"auto"` in a pose and give only where a hand goes or where to look. The engine adds pelvis, trunk and feet, and goes on tiptoe, bends, squats, kneels, steps or turns the feet where people would. `stand`, `tiptoe`, `bend`, `squat` and `kneel` ask for one way. `result.keys.ways` says what was done, and why something was not.
 - `way` also finds the body when both hands are on one thing, up to 0.9 m apart: it bends and rises with the two of them. Where a walk starts and ends, write only where the pelvis stands. The engine adds the lean and the feet stay.
 - With `steps`, one more step closes the feet where the written number would overreach. Where the number is enough it is kept.

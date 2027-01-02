@@ -8,7 +8,7 @@ SIDES = ("left", "right")
 UPRIGHT = math.cos(math.radians(20))
 
 
-def _busy(args, side, carrying=False, *, windows=True):
+def _busy(args, side, carrying=False, *, windows=True, resting=False):
     """A named constraint wins even if only one frame of the hand is measured."""
     joint = side+"-hand"
     if windows and any(c["joint"] == joint for c in args.get("contacts", ())):
@@ -19,10 +19,16 @@ def _busy(args, side, carrying=False, *, windows=True):
         purpose = p.get("purpose", "").lower()
         described = (opposite in purpose or re.search(r"\b"+other+r"\b", purpose)) and not (
             own in purpose or re.search(r"\b"+side+r"\b", purpose))
+        if resting:
+            text = purpose+" "+p.get("name", "").lower()
+            if own+"手" in text or re.search(r"\b"+side+r"[ -](hand|palm|arm|fingers?)\b", text):
+                return True
         contact = p.get("role", "").lower() == "contact"
         if contact and not purpose:
             active = p.get(other+"Hand", {})
             described = "anchor" in active or "thumb" in active or active.get("fingers") == "grip"
+            if resting and active.get("fingers", "relaxed") != "relaxed":
+                described = True
         if (any(s.partition("@")[0] == joint for s in p.get("support", ())) or
                 (purpose or contact) and not described or p.get("hit") or "source" in p.get("pose", {})):
             return True
@@ -32,7 +38,8 @@ def _busy(args, side, carrying=False, *, windows=True):
     checks = [*args.get("targets", ()), *args.get("surfaceChecks", ())]
     for rows in args.get("taskChecks", {}).values():
         checks.extend(row for row in rows if isinstance(row, dict))
-    return any(joint in (r.get("joint"), r.get("part")) or carrying and "object" in r for r in checks)
+    parts = (joint, side+"-elbow") if resting else (joint,)
+    return any(r.get("joint") in parts or r.get("part") in parts or carrying and "object" in r for r in checks)
 
 
 def _clear(args, point, objects, gap=.12):
@@ -40,7 +47,7 @@ def _clear(args, point, objects, gap=.12):
     import numpy as np
     from motion_solids import known
     size = args.get("characterScale", 1.)
-    if np.min(np.asarray(point)[..., 1]) <= args.get("groundMetres", 0.)+.12:
+    if np.min(np.asarray(point)[..., 1]) <= args.get("groundMetres", 0.)+gap:
         return False
     if any(np.linalg.norm(at-point, axis=1).min() <= gap for _, at in objects.values()):
         return False
@@ -59,164 +66,209 @@ def _plain(hand, space="world"):
             hand.get("fingers", "relaxed") == "relaxed" and hand.keys() <= {"space", "position", "fingers"})
 
 
-def _beside(hand):
-    """A palm direction may be intentional even when the elbow is unspecified."""
-    return ("position" in hand and hand.get("space", "world") in ("world", "pelvis") and
-            hand.get("fingers", "relaxed") == "relaxed" and
-            hand.keys() <= {"space", "position", "fingers", "palm"})
+def _candidate(hand):
+    return ("position" in hand and hand.get("space", "world") in ("world", "pelvis", "chest")
+            and hand.get("fingers", "relaxed") == "relaxed"
+            and hand.keys() <= {"space", "position", "fingers", "palm", "swivelDegrees"}
+            and hand.get("palm") in (None, "inward", "down"))
 
 
-def _touches(body, leg, f, point):
-    """Thigh and knee capsule, hips and back, with room for six cm above the skin."""
+def _offset(point, a, b):
+    """From the closest point of the segment to the palm."""
     import numpy as np
-    a = leg.a[f]
-    d = point-leg.origin[f]
-    if np.linalg.norm(d-a*np.clip(d @ a/(a @ a), 0., 1.)) <= .14:
-        return True
-    return body.life.clear((body.chest[0][f].T @ (point-body.chest[1][f]))[None])[0] < 1.
+    axis = b-a
+    return point-a-axis*np.clip((point-a) @ axis/max(axis @ axis, 1e-9), 0., 1.)
 
 
-def _rest(body, limb, leg, sign, run):
-    """Compare in the level frame of the pelvis. A squat can translate all the
-    points together, and the pelvis space itself can pitch with the trunk."""
+def _resting(body, side, shoulder, leg, sign):
+    """Find a low, free hand in the level frame of the pelvis. Judge a bend
+    together so that an uncertain point cannot interrupt a moving arm."""
     import numpy as np
-    if len(run) < 2 or any("palm" in h for _, h in run):
-        return {}
-    offset = np.array([.054*sign, -.627, .109])
-    home = np.array([.22*sign, -.19, .11])
-    local, standing = [], []
-    fixed = all(_plain(h) and math.dist(h["position"], run[0][1]["position"]) <= .03 for _, h in run)
-    for f, h in run:
-        point = body.place(h.get("space", "world"), h["position"])[f]
-        relative = body.heading[f].T @ (point-body.p[f])
-        if h.get("space") == "pelvis":
-            relative = np.asarray(h["position"])
-        if (relative[0]*sign < .19 or relative[2] < -.04 or math.dist(relative, home) > .18
-                or _touches(body, leg, f, point) or not _clear(body.args, point, body.objects, .085)):
-            return {}
-        local.append(relative)
-        if body.chest[0][f, 1, 1] >= UPRIGHT:
-            standing.append(body.heading[f].T @ (point-limb.origin[f]))
-    # Small variations of a resting point are common. A separately animated
-    # excursion or a reach forward without a standing reference is ambiguous.
-    if not standing and max(v[2] for v in local) > .21:
-        return {}
-    if not fixed and np.linalg.norm(np.ptp(local, axis=0)) > (.04 if standing else .10):
-        return {}
-    rest = np.mean(standing, axis=0) if standing else offset+np.mean(local, axis=0)-home
-    low = not standing and min(limb.origin[f, 1] for f, _ in run) < body.ground+.9
-    moved = {}
-    for f, h in run:
-        if body.chest[0][f, 1, 1] >= UPRIGHT:
+    chest, origin = body.chest
+    home = np.array([.24*sign, -.18, .10])
+    previous = None
+    groups, group, gestures, tasks = [], [], set(), set()
+    for row in body.args["poses"]:
+        f = row["frame"]
+        hand = row.get(side+"Hand", {})
+        if "position" not in hand:
+            if hand.get("relax") or "pose" in row:
+                previous = None
+                group = []
             continue
-        target = limb.origin[f]+body.heading[f] @ rest
-        if low:
-            # In a deep squat the hand must still clear the knee while the
-            # body rises. Keep its lateral clearance in the initial stance.
-            point = body.place(h.get("space", "world"), h["position"])[f]
-            limits = np.array([.02, .06, .15])
-            shift = body.heading[0].T @ (target-point)
-            target = point+body.heading[0] @ np.clip(.7*shift, -limits, limits)
-        target[1] = max(target[1], body.ground+.16)
-        if (_touches(body, leg, f, target) or not _clear(body.args, target, body.objects, .085)
-                or math.dist(target, limb.origin[f]) > .66):
-            return {}
-        moved[f] = dict(h, space="world", position=target.tolist())
-    return moved
+        point = body.place(hand.get("space", "world"), hand["position"])[f]
+        local = chest[f].T @ (point-origin[f])
+        if previous is not None:
+            g, last = previous
+            if (math.dist(local, last) > .15 and math.dist(origin[f], origin[g]) < .05
+                    and np.linalg.norm(chest[f]-chest[g]) < .20):
+                gestures.update((g, f))
+        previous = f, local
+        if chest[f, 1, 1] >= UPRIGHT:
+            group = []
+            continue
+        if not _candidate(hand) or hand.get("space") == "chest" and local[1] >= 0.:
+            tasks.add(f)
+            group = []
+            continue
+        if not group:
+            groups.append(group)
+        # Four centimetres outside the skin, measured from the palm centre.
+        if not _clear(body.args, point, body.objects, .065):
+            group.append((f, False, False))
+            continue
+        relative = body.heading[f].T @ (point-body.p[f])
+        drop = body.heading[f].T @ (shoulder[f]-body.p[f])+[.06*sign, -.62, .10]
+        # In a squat a hand can stay at hip height while the shoulder goes
+        # forward, or descend with it. Allow the space between these paths.
+        near = min(math.dist(relative, home), math.dist(relative, drop)) <= .25
+        low = point[1] < shoulder[f, 1] and relative[1] < .15
+        across = sign*relative[0]
+        beside = .10 < across and np.max(np.abs((relative-home)[::2])) <= .27
+        # A palm laid flat against a thigh or knee, or set against the hip
+        # or back. Brushing the leg on the way down is not a placement.
+        hip = leg.origin[f]
+        gap = _offset(point, hip, hip+leg.a[f])
+        thigh = np.linalg.norm(gap)
+        seated = any(s.partition("@")[0] == "pelvis" for s in row.get("support", ()))
+        flat = hand.get("palm") == "down" and (seated and thigh <= .20 or thigh <= .15 and gap[1] > .65*thigh)
+        braced = (relative[1] > -.08 and
+                  (thigh <= .13 or np.linalg.norm(_offset(point, body.p[f], origin[f])) <= .19))
+        # A resting run can bridge the two places. A high forward point
+        # alone is a reach even if it happens to line up with the shoulder.
+        along = np.linalg.norm(_offset(relative[::2], home[::2], drop[::2])) <= .25
+        free = low and across > .06 and not flat and not braced
+        group.append((f, free and (along or beside), near or beside))
+    # A single relaxed key next to an active pose can shape the approach
+    # or withdrawal. Keep it with the task until the trunk straightens.
+    frames = [p["frame"] for p in body.args["poses"] if side+"Hand" in p]
+    adjacent = {f for a, b in zip(frames, frames[1:]) if a in tasks or b in tasks for f in (a, b)}
+    return [f for run in groups if (len(run) > 1 or run[0][0] not in adjacent)
+            and any(rest for _, _, rest in run)
+            and all(ok and f not in gestures for f, ok, _ in run) for f, _, _ in run]
 
 
-def _elbow(body, limb, side, f, h):
-    """For an ambiguous low hand, keep the palm and swivel the elbow down and out."""
+def _path(body, shoulder, knee, sign, frames):
+    """Use a level shoulder offset throughout the bend. Route the arm past
+    the knee or beside a solid, keeping one offset through neighbouring keys."""
     import numpy as np
-    from motion_keys_solve import SIDES as arms
-    sign = arms[side]["sign"]
-    if body.chest[0][f, 1, 1] >= UPRIGHT:
-        return
-    point = body.place(h.get("space", "world"), h["position"])[f]
-    x, y, z = body.heading[f].T @ (point-body.p[f])
-    balance = .28 < sign*x < .43 and -.20 < z < .15 and 0. < y < .16 and _plain(h)
-    if not balance and not (body.p[f, 1] < body.ground+.90 and .09 < sign*x < .43
-                            and -.26 < y < .12 and -.20 < z < .39):
-        return
-    if not _clear(body.args, point, body.objects, .07):
-        return
-    # Estimate the wrist along the line to the palm, as in obstacle avoidance.
-    angles = np.arange(0., 121., 5.)
-    arm = limb.at(np.full(len(angles), f))
-    delta = point-limb.origin[f]
-    wrist = point-delta*(.085/max(.085, np.linalg.norm(delta)))
-    top = arm.solve(wrist, np.radians(angles*sign), 1.)[0]
-    height = (top @ body.rest[arms[side]["arm"][2]])[:, 1]
-    # When the shoulder passes over the palm, halfway through a turn can
-    # raise the elbow higher than either end. Keep the same side of the
-    # bend through neighbouring poses while the arm is still folded.
-    choice = np.argmin(np.maximum(height, -.16)+angles*.0003)
-    if (balance or z < -.07) and height[-1] < -.09 and height[0] > -.14:
-        return 110.
-    if height[0] > -.14 and choice:
-        return float(angles[choice])
-    if (balance or height[0] > -.20 and (y < 0. or height[0] > -.16)) and height[-1] < -.065:
-        return 0.
+    from motion_alive import soft
+    from motion_solids import known
+    across = body.heading[:, :, 0]*sign
+    forward = body.heading[:, :, 2]
+    width = np.maximum(.09, np.sum((knee-shoulder)*across, axis=1)+.16)
+    width = soft(width, 5, body.life.loop)
+    # The palm is about 64 cm from the shoulder at full extension.
+    # A small bend lets the forearm point down and slightly forward.
+    offsets = [(x, z) for x in np.arange(0., .31, .04) for z in (.08, 0., -.08, -.16)]
+    at = np.asarray(frames)
+    for extra, ahead in sorted(offsets, key=lambda pair: math.hypot(pair[0], pair[1]-.08)):
+        out = np.minimum(.38, width+extra)
+        fall = np.sqrt(.622**2-out**2-ahead**2)
+        target = shoulder+across*out[:, None]+ahead*forward
+        target[:, 1] = np.maximum(shoulder[:, 1]-fall, body.ground+.15)
+        path = np.stack([shoulder[at]+(target[at]-shoulder[at])*w for w in (.45, .7, .9, 1., 1.16)], axis=1)
+        for row in body.args.get("obstacles", ()):
+            local = path
+            if row.get("object") in body.objects:
+                turn, point = body.objects[row["object"]]
+                local = (path-point[at, None]) @ turn[at]+point[0]
+            if known(row).distance(local*body.size, within=.09*body.size).min() <= .07*body.size:
+                break
+        else:
+            return target
+
+
+def _weight(body, key, changed):
+    """Ease transitions on the hand clock, following unkeyed bends in between."""
+    import numpy as np
+    from motion_alive import ease
+    from motion_keys_solve import REACH_FRAMES
+    rows = body.args["poses"]
+    gain = {p["frame"]: float(p["frame"] in changed) for p in rows if key in p or "pose" in p}
+    released = {p["frame"] for p in rows if p.get(key, {}).get("relax")}
+    # A released arm can wait until the last part of an approach.
+    # Leave it on its reference curve until it starts to move.
+    approach = REACH_FRAMES[0]
+    knots = list(gain)
+    for a, b in zip(knots, knots[1:]):
+        if gain[a] == gain[b]:
+            continue
+        if a in released or b in released:
+            if b-a > approach:
+                gain[b-approach if a in released else a+approach] = 0.
+        else:
+            for row in rows:
+                f = row["frame"]
+                if a < f < b and ("pelvis" in row or "spine" in row) and body.chest[0][f, 1, 1] < UPRIGHT:
+                    gain[f] = 1.
+    knots = sorted(gain)
+    return ease(np.interp(body.t, knots, [gain[f] for f in knots]))[:, None]
 
 
 def hanging(args, frames):
-    """Move only repeated resting palms. Keep uncertain points and lower the elbow."""
-    if motion_rules.rule() < 64 or "base" in args or any(args.get(k) for k in ("partners", "ballistic", "draft", "offsets")):
+    """Move resting keys with the shoulder, without pulling the shoulder towards the hand."""
+    if motion_rules.rule() < 64 or "base" in args or any(args.get(k) for k in ("partners", "ballistic", "draft")):
         return args
     import motion_keys_solve as solver
-    rows, notes, body = list(args["poses"]), [], None
+    rows, notes, paths, body = list(args["poses"]), [], {}, None
     for side in SIDES:
         key = side+"Hand"
-        places = [(row["frame"], row.get(key, {})) for row in rows if key in row or "pose" in row]
-        if (not any(_beside(h) for _, h in places) or _busy(args, side, windows=False)
-                or places[0][1].get("space", "world") not in ("world", "pelvis")):
+        if not any(_candidate(row.get(key, {})) for row in rows) or _busy(args, side, resting=True):
             continue
         if body is None:
-            body = solver.Solver(dict(args, layers={}, style={}), None, frames, {})
+            body = solver.Solver(args, None, frames, {})
             body.pelvis()
             body.joints()
             body.heading = solver.body(body.yaw)
             body.legs_before_chest()
             body.torso()
-        limb, sign = body.arm(side), solver.SIDES[side]["sign"]
+        sign = solver.SIDES[side]["sign"]
+        shoulder = body.arm(side).origin
         leg = body.limb_leg(side, body.r, body.r[:, 0], body.p)
-        busy = _busy(args, side)
-        changed, turned, run = {}, {}, []
-        for f, hand in [*places, (frames, {})]:
-            if _beside(hand):
-                run.append((f, hand))
-                continue
-            if not run:
-                continue
-            if not busy:
-                changed.update(_rest(body, limb, leg, sign, run))
-            # An initial brace, then both arms free, then a later contact.
-            # A later grip still forbids changing any of the written points.
-            before_contact = (hand.get("relax") and run[0][0] == 0 and
-                              all(c["startFrame"] > f for c in body.holds if c["joint"] == side+"-hand") and
-                              not any(h["joint"] == side+"-hand" for obj in args.get("objects", ()) for h in obj.get("held", ())))
-            if not busy or before_contact:
-                angles = [None if at in changed else _elbow(body, limb, side, at, h) for at, h in run]
-                for j, (at, h) in enumerate(run):
-                    angle = angles[j]
-                    if angle == 0.:
-                        angle = max(v or 0. for v in angles[max(0, j-1):j+2])
-                        if body.chest[0][at, 1, 1] > .78:
-                            angle = min(angle, 75.)
-                    if angle:
-                        turned[at] = dict(h, swivelDegrees=angle)
-            run = []
+        changed = _resting(body, side, shoulder, leg, sign)
+        if not changed:
+            continue
+        target = _path(body, shoulder, leg.origin+leg.a, sign, changed)
+        if target is None:
+            continue
         for i, row in enumerate(rows):
             f = row["frame"]
-            if f in changed or f in turned:
-                rows[i] = dict(row, **{key: changed.get(f) or turned[f]})
-        if changed:
-            notes.append(f"{side} hand at {'frame' if len(changed) == 1 else 'frames'} {', '.join(map(str, changed))} followed the shoulder")
-        if turned:
-            notes.append(f"{side} hand stayed in place with the elbow turned out at frames {', '.join(map(str, turned))}")
+            if f in changed:
+                hand = dict(row[key], space="world", position=target[f].tolist(), palm="inward", swings=True)
+                rows[i] = dict(row, **{key: hand})
+        paths[side] = target, _weight(body, key, changed)
+        notes.append(f"{side} hand at {'frame' if len(changed) == 1 else 'frames'} {', '.join(map(str, changed))} followed the shoulder")
     if not notes:
         return args
-    return dict(args, poses=rows, idleReport=f"Idle {' and '.join(notes)}. Use contacts to keep the point fixed.")
+    return dict(args, poses=rows, _idlePaths=paths, _idlePoses=args["poses"],
+                idleReport=f"Idle {' and '.join(notes)}. Use contacts to keep the point fixed.")
+
+
+def guide(life, side, point):
+    """Follow the actual shoulder curve between keys, fading into the authored approach and release."""
+    path = life.args.get("_idlePaths", {}).get(side)
+    if path is None:
+        return point
+    target, weight = path
+    return point+(target-point)*weight
+
+
+def advice(args, tracks):
+    """An optional release for a placed hand whose elbow actually stands high."""
+    if motion_rules.rule() < 64 or "base" in args:
+        return
+    from motion_keys_solve import SIDES as arms
+    xyz = tracks["posed_joints"]
+    for side in SIDES:
+        key = side+"Hand"
+        _, upper, lower, wrist = arms[side]["arm"]
+        for row in args["poses"]:
+            f = row["frame"]
+            if (_candidate(row.get(key, {})) and xyz[f, lower, 1] > xyz[f, upper, 1]
+                    and xyz[f, wrist, 1] < xyz[f, lower, 1]-.05):
+                return (f'The {side} elbow stands above the shoulder at frame {f}. '
+                        f'If the placement is optional, use "{key}":{{"relax":true}} to let the arm hang.')
 
 
 def _room(life, side, point, chest):

@@ -79,7 +79,8 @@ def idle_arm(args, side, n, *, reference=False):
     from motion_readback import _closed
     key, joint, t = side+"Hand", side+"-hand", np.arange(n)
     keys = {}
-    for row in args["poses"]:
+    poses = args.get("_idlePoses", args["poses"]) if reference else args["poses"]
+    for row in poses:
         hand, pose = row.get(key, {}), row.get("pose", {})
         if reference and "position" in hand and not hand.get("swings"):
             keys[row["frame"]] = 1.
@@ -283,7 +284,8 @@ class Life:
         """clock are the frames of the request that every delivered frame shows, if something else has changed them already."""
         import numpy as np
         self.args, self.n, self.t, self.poses = args, n, np.arange(n, dtype=float), args.get("poses", ())
-        self.spec, self.look, self.on = spec_of(args), look_of(args), wanted(args)
+        self.spec, self.look = spec_of(args), look_of(args)
+        self.on = wanted(args) or bool(args.get("_idlePaths"))
         self.loop = closed(self.poses)
         flights, planned = ([(row["startFrame"], row["endFrame"]) for row in args.get(key, ())] for key in ("ballistic", "gait"))
         self.still = [*flights, *planned]
@@ -306,7 +308,9 @@ class Life:
         if self.on and motion_rules.rule() >= 18 and args.get("layers", {}).get("phrasing"):
             import motion_phrasing
             self.phrase = motion_phrasing.plan(args, self.clock, self.gain, self.still, self.loop)
-        self.reaches = reaches(args) if self.on else []
+        # Moving a resting palm must not cue another reach, look or weight shift.
+        original = dict(args, poses=args["_idlePoses"]) if "_idlePoses" in args else args
+        self.reaches = reaches(original) if self.on else []
         self.p = np.zeros((n, 3))
         self.moved = {}                       # how far a hand of the body is from its written place, metres of the scene
         # Outside of flights, and also outside of planned steps, whose pelvis and feet are made for each other.
@@ -591,7 +595,7 @@ class Life:
         """Where a hand of the body really is, and how its wrist gives way. chest is (rotation, origin), mine says how much of each frame belongs
         to the body, and beside how much of that is a place that was given beside the pelvis."""
         import numpy as np
-        point = motion_idle.release(self, side, point)
+        point = motion_idle.guide(self, side, motion_idle.release(self, side, point))
         if not self.on or not (mine > 0).any():
             return motion_idle.breathe(self, side, point, chest), np.zeros(self.n)
         rotation, origin = chest

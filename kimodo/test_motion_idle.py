@@ -1,5 +1,6 @@
 """Idle hands on a bend, on the breath and in a pair."""
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -53,10 +54,13 @@ class BendTests(unittest.TestCase):
             args["poses"][1].update(rightHand=dict(position=[-.35, .65, .41], fingers="grip"), **detail)
             self.assertGreater(stepped(args)["poses"][1]["leftHand"]["position"][2], .25)
 
-    def test_keep_a_deliberate_move_even_when_both_endpoints_are_near_rest(self):
-        args = bend([.25, .82, .08])
-        args["poses"][1]["leftHand"]["position"] = [.36, .82, .08]
+    def test_gesture_with_a_still_trunk_keeps_both_points(self):
+        args = bend()
+        for row in args["poses"]:
+            row["pelvis"]["pitchDegrees"] = 45
+        args["poses"][1]["leftHand"]["position"][0] += .17
         self.assertEqual(stepped(args)["poses"], args["poses"])
+
 
     def test_a_rail_a_check_and_a_held_object_protect_a_bent_wait(self):
         hold = dict(joint="left-hand", startFrame=0, endFrame=61)
@@ -94,7 +98,7 @@ class BendTests(unittest.TestCase):
         args["obstacles"] = [dict(boxMin=[.46, .70, .01], boxMax=[.60, .9, .15])]
         self.assertGreater(stepped(args)["poses"][1]["leftHand"]["position"][2], .25)
 
-    def test_seated_hand_above_thigh_only_turns_the_elbow(self):
+    def test_flat_palm_on_seated_thigh_stays(self):
         args = bend()
         hand = dict(space="pelvis", position=[-.20, .08, .26], palm="down", fingers="relaxed")
         for row in args["poses"]:
@@ -102,7 +106,6 @@ class BendTests(unittest.TestCase):
             row.update(pelvis=dict(position=[0, .53, 0], pitchDegrees=14), spine=dict(leanDegrees=66, sideDegrees=11),
                        rightFoot=dict(position=[-.17, 0, .35]), rightHand=hand)
         result = stepped(args)["poses"][1]["rightHand"].copy()
-        self.assertGreater(result.pop("swivelDegrees", 0), 0)
         self.assertEqual(result, hand)
 
     def test_explicit_breath_on_unwritten_arms(self):
@@ -119,31 +122,64 @@ class BendTests(unittest.TestCase):
                       leftHand=dict(position=[.1, .70, .20])),
                  dict(frame=50, pelvis=dict(position=[-.12, .44, .5], pitchDegrees=42))]
         hand = stepped(dict(poses=poses))["poses"][1]["leftHand"]
-        self.assertEqual(hand["position"], [.1, .7, .2])
-        self.assertGreater(hand.get("swivelDegrees", 0), 0)
+        self.assertGreater(hand["position"][2], .4)
 
-    def test_single_low_point_is_ambiguous(self):
+    def test_single_low_point_follows_between_releases(self):
         args = bend([.22, .62, .24])
         for i in (0, 2):
             args["poses"][i]["leftHand"] = dict(relax=True)
         args["poses"][1].update(pelvis=dict(position=[0, .72, 0], pitchDegrees=30),
                                 spine=dict(leanDegrees=35))
         hand = stepped(args)["poses"][1]["leftHand"]
-        self.assertEqual(hand["position"], [.22, .62, .24])
-        self.assertGreater(hand.get("swivelDegrees", 0), 0)
+        self.assertGreater(hand["position"][2], .35)
+        self.assertEqual(hand["palm"], "inward")
 
-    def test_body_balance_reach_and_explicit_elbow(self):
-        for point in ([.13, .57, .12], [.17, .90, .08], [.18, 1., -.10], [.19, 1.12, -.21],
-                      [.54, .85, .1], [.10, .72, .24]):
-            args = bend(point)
-            for row in stepped(args)["poses"]:
-                self.assertEqual(row["leftHand"]["position"], list(point))
-        for extra in (dict(leftHand=dict(position=[.41, .83, .08])),
-                      dict(leftHand=dict(position=[.26, .82, .08], swivelDegrees=10)),
-                      dict(purpose="Left hand balances"), dict(support=["left-hand@rail"])):
+    def test_authored_orientation_and_a_reach_stay(self):
+        for extra in (dict(palm=[1., 0., 0.]), dict(fingers="point"), dict(wristDegrees=15),
+                      dict(palm="up"), dict(position=[.54, .85, .1])):
             args = bend()
-            args["poses"][1].update(extra)
+            args["poses"][1]["leftHand"].update(extra)
             self.assertEqual(stepped(args)["poses"], args["poses"])
+
+    def test_hand_task_in_pose_name_and_elbow_check(self):
+        for detail in ("Left hand braces on the rail", "左手撑住膝盖"):
+            args = bend()
+            args["poses"][1]["name"] = detail
+            self.assertEqual(stepped(args)["poses"], args["poses"])
+        args = dict(bend(), taskChecks=dict(relative=[dict(joint="left-elbow")]))
+        self.assertEqual(stepped(args)["poses"], args["poses"])
+
+    def test_small_variations_and_head_delay_do_not_pin_the_arm(self):
+        args = dict(bend(), offsets=[dict(part="head", frames=2)])
+        hand = args["poses"][1]["leftHand"]
+        hand.update(position=[.34, .79, .16], swivelDegrees=10)
+        result = stepped(args)["poses"][1]["leftHand"]
+        self.assertEqual(result["swivelDegrees"], 10)
+        self.assertGreater(result["position"][2], .3)
+
+    def test_a_chest_space_rest_follows_on_either_side(self):
+        for side, sign in (("left", 1.), ("right", -1.)):
+            args = bend()
+            for row in args["poses"]:
+                row.pop("leftHand")
+                row[side+"Hand"] = dict(position=[.24*sign, -.36, .12], space="chest")
+            hand = stepped(args)["poses"][1][side+"Hand"]
+            self.assertEqual(hand["space"], "world")
+            self.assertGreater(hand["position"][2], .3)
+
+    def test_the_approach_to_a_grip_stays_with_the_working_hand(self):
+        args = bend()
+        args["poses"].insert(2, dict(frame=40, leftHand=dict(position=[.35, .62, .4], fingers="grip")))
+        self.assertEqual(stepped(args)["poses"], args["poses"])
+
+    def test_high_placed_arm_has_one_release_hint(self):
+        args = bend()
+        xyz = np.zeros((61, 77, 3))
+        xyz[30, test_motion_keys.ARM["left"], 1] = [1., 1.06, .83]
+        self.assertIn('"leftHand":{"relax":true}', motion_idle.advice(args, dict(posed_joints=xyz)))
+        xyz[30, test_motion_keys.ARM["left"][1], 1] = .95
+        self.assertIsNone(motion_idle.advice(args, dict(posed_joints=xyz)))
+
 
     def test_other_hand_is_busy_only_after_both_arms_are_free(self):
         poses = [dict(frame=0, leftHand=dict(relax=True), rightHand=dict(relax=True)),
@@ -202,7 +238,6 @@ class IdleTests(test_motion_keys.KeyTests):
         self.assertIn("followed the shoulder", result["keys"]["idle"])
         palm = solver.points(tracks, test_motion_keys.SK, "left-hand")
         self.assertGreater(palm[12, 2], .40)
-        self.assertLessEqual(palm[12, 2], .451)
         self.assertGreater(palm[12, 1], .12)
         motion_keys.verify(data, args, result)
 
@@ -215,18 +250,47 @@ class IdleTests(test_motion_keys.KeyTests):
         self.assertTrue(all(t["passed"] for t in result["keys"]["targets"]))
         motion_keys.verify(data, args, result)
 
+    def test_sparse_rest_tracks_the_moving_shoulder_between_keys(self):
+        args = bend()
+        args["poses"][1]["leftHand"]["palm"] = "inward"
+        args["poses"].insert(2, dict(frame=42, pelvis=dict(position=[0, .91, .11], pitchDegrees=60)))
+        result, data, tracks = self.author(**args)
+        xyz = tracks["posed_joints"]
+        shoulder, _, wrist = (xyz[:, j] for j in test_motion_keys.ARM["left"])
+        palm = solver.points(tracks, test_motion_keys.SK, "left-hand")
+        self.assertLess(np.linalg.norm((palm-shoulder)[42]-(palm-shoulder)[30]), .08)
+        self.assertLess(np.linalg.norm(np.diff(wrist, axis=0), axis=1).max(),
+                        1.3*np.linalg.norm(np.diff(shoulder, axis=0), axis=1).max())
+        self.assertEqual(len([t for t in result["keys"]["targets"] if t["joint"] == "left-hand"]), 3)
+        motion_keys.verify(data, args, result)
+
+    def test_releasing_the_idle_hand_does_not_move_the_working_side(self):
+        args = dict(bend(), layers=dict(alive=.5))
+        for row in args["poses"]:
+            row["rightHand"] = dict(position=[-.28, .92, .44], fingers="grip")
+        with patch.object(motion_idle, "hanging", lambda args, frames: args):
+            before, _, original = self.author(**args)
+        after, data, tracks = self.author(**args)
+        self.assertIn("left hand", after["keys"]["idle"])
+        arm = test_motion_keys.ARM["right"]
+        np.testing.assert_allclose(original["root_positions"], tracks["root_positions"], atol=1e-6)
+        np.testing.assert_allclose(original["posed_joints"][:, arm], tracks["posed_joints"][:, arm], atol=1e-6)
+        self.assertEqual([t for t in before["keys"]["targets"] if t["joint"] == "right-hand"],
+                         [t for t in after["keys"]["targets"] if t["joint"] == "right-hand"])
+        motion_keys.verify(data, args, after)
+
     def test_written_or_measured_points_stay(self):
         for field in (dict(contacts=[dict(joint="left-hand", startFrame=0, endFrame=61)]),
                       dict(objects=[dict(name="bag", origin=[.3, .82, .08])]),
                       dict(objects=[dict(name="bag", held=[dict(joint="left-hand", startFrame=20, endFrame=40)])]),
-                      dict(obstacles=[dict(boxMin=[.34, .7, 0], boxMax=[.5, 1., .3])]),
+                      dict(obstacles=[dict(boxMin=[.29, .7, 0], boxMax=[.5, 1., .3])]),
                       dict(surfaceChecks=[dict(part="left-hand", startFrame=25, endFrame=35)]),
                       dict(taskChecks=dict(places=[dict(joint="left-hand", frame=30)])),
                       dict(targets=[dict(joint="left-hand", frame=30)])):
             args = dict(bend(), **field)
             self.assertEqual(stepped(args)["poses"], args["poses"])
         for extra in (dict(role="contact"), dict(purpose="press a button"), dict(support=["left-hand"]),
-                      dict(leftHand=dict(position=[.31, .82, .08])), dict(leftHand=dict(position=[.26, .82, .08], palm="down"))):
+                      dict(leftHand=dict(position=[.26, .82, .08], palm="forward"))):
             args = bend()
             args["poses"][1].update(extra)
             self.assertEqual(stepped(args)["poses"], args["poses"])
@@ -266,14 +330,21 @@ class IdleTests(test_motion_keys.KeyTests):
         self.assertGreater(drift(track).max(), .003)
         np.testing.assert_allclose(drift(track), drift(track, "right"), atol=1e-12)
 
-    def test_a_bent_wait_without_upright_reference_keeps_its_target(self):
+    def test_low_hand_in_a_bent_wait_has_a_downward_forearm(self):
         args = bend([.24, .62, .23])
         for p in args["poses"]:
             p.update(pelvis=dict(position=[0, .74, 0], pitchDegrees=38), spine=dict(leanDegrees=23))
-        rows = stepped(args)["poses"]
-        for p in rows:
-            self.assertEqual(p["leftHand"]["position"], [.24, .62, .23])
-            self.assertGreater(p["leftHand"].get("swivelDegrees", 0), 0)
+        result, data, tracks = self.author(**args)
+        xyz = tracks["posed_joints"]
+        shoulder, elbow, wrist = (xyz[:, j] for j in test_motion_keys.ARM["left"])
+        arm = wrist-elbow
+        angle = np.degrees(np.arccos(-arm[:, 1]/np.linalg.norm(arm, axis=1)))
+        self.assertLess(angle.max(), 30.)
+        self.assertGreater(arm[:, 2].min(), .01)
+        self.assertLess((elbow-shoulder)[:, 1].max(), -.2)
+        self.assertTrue(all(t["passed"] for t in result["keys"]["targets"]))
+        motion_keys.verify(data, args, result)
+
 
     def test_life_off_contacts_and_checks(self):
         hold = dict(joint="left-hand", startFrame=0, endFrame=121)

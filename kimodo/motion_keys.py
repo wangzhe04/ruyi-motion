@@ -1346,7 +1346,19 @@ def solved(args, stepped, base, frames, sourced, sk, progress):
             and not any(args.get("layers", {}).get(k) for k in ("bracedSteps", "panelReach", "passageFit", "phrasing"))
             and not _grip_offsets(args)):
         arms = {}
-    args, stepped, result = _solved(args, stepped, base, frames, sourced, sk, progress, soft_arms=arms)
+    if "_idlePoses" in stepped and motion_alive.wanted(args):
+        # Keep the easing chosen for the working hand, feet and props.
+        # Otherwise moving the idle arm can move a contact on the other side.
+        import motion_keys_solve as solver
+        written = dict(stepped, poses=stepped["_idlePoses"])
+        for field in ("_idlePoses", "_idlePaths", "idleReport"):
+            del written[field]
+        args, written, _ = _solved(args, written, base, frames, sourced, sk, progress)
+        if "eased" in written:
+            stepped = dict(stepped, eased=written["eased"])
+        result = solver.solve(stepped, base, frames, sourced, soft_arms=arms)
+    else:
+        args, stepped, result = _solved(args, stepped, base, frames, sourced, sk, progress, soft_arms=arms)
     if arms:
         import motion_arm_clearance
         result = (motion_arm_clearance.finish(stepped, arms, sk, *result[:2]), *result[1:])
@@ -1965,6 +1977,9 @@ def read_back(keys, asked, args, notes, tracks, sk, base=None, *, selection=None
         warnings = warnings+[f"frames {len(tracks['root_positions'])} leaves out the last {len(base[1])-len(tracks['root_positions'])} frames of base. "
                              "Leave frames out to keep the whole clip."]
     warnings = warnings+stalled(asked, tracks, sk)
+    if not any("relax" in line for line in warnings):
+        if hint := motion_idle.advice(args, tracks):
+            warnings.append(hint)
     if any("flights" in row for row in asked.get("objects", ())):
         n = len(tracks["root_positions"])
         keys["flights"], thrown = solver.motion_flight.told(asked, solver.tracks_of(asked, n, solver.carried_by(tracks, sk, size)))
