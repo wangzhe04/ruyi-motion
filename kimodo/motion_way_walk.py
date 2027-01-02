@@ -133,19 +133,22 @@ def approach(args, run, stand, real, seconds, boxes, available):
     local = ways.turned(goal-start, -stand["yaw"])
     bearing = np.degrees(np.arctan2(*local))
     far = np.linalg.norm(local)
-    if far < .35 or far < .85 and abs(bearing) <= 45 or not -.1 <= real[0] <= 1.75:
-        return None
     # Targets are palms. The wrist is several centimetres nearer, especially for a low reach.
     low = real[0] < .55 and any(top > .5 and np.linalg.norm(np.maximum(0., np.maximum(lo-goal, goal-hi))) < .26
                                 for lo, hi, top in boxes)
-    forward = .68 if low else .55 if real[0] < .8 else .50
+    wide = bool(run.get("apart")) and max(run["apart"]) > ways.SPAN
+    if far < .35 or far < .85 and abs(bearing) <= 45 and not (low or wide) or not -.1 <= real[0] <= 1.75:
+        return None
+    # A wide grip needs both shoulders close. Under a ledge, keep an
+    # additional head radius behind the lip through the bottom of the squat.
+    forward = .36 if wide else .76 if low else .55 if real[0] < .8 else .50
     arm = 0. if run.get("apart") else ways.SIDES[run["side"]]*ways.SHOULDER
     direct = bearing-np.degrees(np.arctan2(arm, forward))
     direct = wrap(direct)
     # Prefer the present facing for a forward reach. Along a table the direct
     # approach may be inside the table, so try the other sides of the target.
-    turns = [0.] if abs(bearing) <= 45 else [direct]
-    if boxes:
+    turns = [0.] if wide or abs(bearing) <= 45 else [direct]
+    if boxes and not wide:
         turns += [angle for angle in (0., direct, -90., 90., 180.) if angle not in turns]
     goals = [goal-ways.turned((arm, forward), stand["yaw"]+turn) for turn in turns]
     for end in goals:
@@ -190,15 +193,138 @@ def approach(args, run, stand, real, seconds, boxes, available):
             route.pivot = np.sign(across)*55.
             route.before = route.after = 20
             route.walk = straight
-    place.update(shift=distance, turn=abs(turn), stride=route.stride, route=route, approach=settle,
+    place.update(shift=distance, turn=abs(turn), stride=route.stride, route=route, approach=settle, wide=wide,
                  startYaw=stand["yaw"]+route.pivot, low=low or real[0] < .35 and run.get("both", False))
-    place["need"] = route.frames+settle
-    if available >= place["need"]:
-        span = int(available-settle-route.before-route.after)
-        extra = extra_frames(place, span, args.get("characterScale", 1.))
-        if extra:
-            place["need"] = int(available)+extra
     return place
+
+
+def pace(place, gap, release, scale, rising):
+    """Keep the ordinary arrival when it fits. Otherwise overlap the reach
+    with braking, leaving the gait's full acceleration and braking ramps.
+    Count from the preceding target, including time to free the hand.
+    """
+    route, settle = place["route"], place["approach"]
+    turns = route.before+route.after
+    span = gap-release-settle-turns
+    if span >= route.walk and not extra_frames(place, span, scale):
+        place.update(release=release, need=release+settle+route.frames)
+        return
+
+    # From a stand the hand can come back during the weight transfer.
+    # A squat still needs time to rise and a low target needs the knees.
+    release = min(release, 18 if rising else 14)
+    overlap = 4 if settle == 32 else 10
+    walk = route.walk
+    if route.stride == ways.STEP:
+        # At most 1.5 m/s on the centre line, with room for lateral sway.
+        # Time the actual curves below instead of charging every bend alike.
+        distance = route.distance
+        walk = int(np.ceil(max(min(18., 20*distance)+20*distance*max(1., scale),
+                               10+.19*abs(route.turn-route.pivot))))
+        if len(route.path) == 2 and walk < route.walk:
+            # Two turning steps at each end, 22 cm of travel apiece.
+            walk = max(walk, 38+int(np.ceil(22*(distance-.44)*max(1., scale))))
+    place["overlap"] = overlap
+    span = max(walk, gap-release-turns-settle+overlap)
+    span += extra_frames(place, span, scale)
+    need = span+turns+release+settle-overlap
+    place.update(release=release, approach=settle-overlap, need=need)
+
+
+def delayed(args, row):
+    """Move an independent hand target, its hold and release as one unit.
+    A clock, another part of the body or a driven object owns its own time.
+    """
+    from motion_timeline import MAX_FRAMES
+
+    if (row["part"] not in ("left-hand", "right-hand") or
+            any(args.get(k) for k in ("base", "partners", "tempo", "speech", "hits", "chains", "between",
+                                      "surfaceChecks", "taskChecks", "ballistic", "offsets", "flow", "rhythm"))):
+        return
+    hand = row["part"].split("-")[0]+"Hand"
+    first, delta = row["startFrame"], row["delayFrames"]
+    poses = list(args["poses"])
+    i = next(i for i, p in enumerate(poses) if p["frame"] == first)
+    target = poses[i].get(hand, {})
+    if "position" not in target or poses[i-1].get("ease") == "hold":
+        return
+    limit = args.get("frames", MAX_FRAMES)
+    for j in range(i, len(poses)):
+        p = poses[j]
+        if j > i and p["frame"] >= row["endFrame"] and not p.get(hand, {}).get("relax"):
+            break
+        shared = p.keys()-{"frame", "name", "role", "purpose", "way", hand}
+        if p.get(hand, {}).get("relax") and (shared or p["frame"]+delta >= limit) and p["frame"]-poses[j-1]["frame"] >= 18:
+            break
+        if shared or p.get("way", "auto") != "auto":
+            return
+        poses[j] = dict(p, frame=p["frame"]+delta)
+        if p.get(hand, {}).get("relax"):
+            break
+    if poses[-1]["frame"] >= limit or any(a["frame"] >= b["frame"] for a, b in zip(poses, poses[1:])):
+        return
+    moved = dict(args, poses=poses)
+    end = args.get("frames", poses[-1]["frame"]+1)
+    name = None
+    for obj in args.get("objects", ()):
+        if obj.keys() & {"mechanism", "keys", "flights", "track", "drive"}:
+            return
+        if obj.get("held"):
+            if name or len(obj["held"]) != 1:
+                return
+            hold = obj["held"][0]
+            if (hold["joint"] != row["part"] or hold["startFrame"] != first or hold["endFrame"]+delta > end
+                    or hold.keys() & {"palmPose", "passed", "snap"}):
+                return
+            name = obj["name"]
+            shifted = dict(hold, startFrame=first+delta, endFrame=hold["endFrame"]+delta)
+            moved["objects"] = [dict(o, held=[shifted]) if o is obj else o for o in args["objects"]]
+    if target.get("space", "world") not in ("world", name):
+        return
+    if args.get("contacts"):
+        contacts = []
+        for c in args["contacts"]:
+            if c["endFrame"] <= first:
+                contacts.append(c)
+            elif c["joint"] == row["part"] and c["startFrame"] == first and c["endFrame"]+delta <= end:
+                contacts.append(dict(c, startFrame=first+delta, endFrame=c["endFrame"]+delta))
+            else:
+                return
+        moved["contacts"] = contacts
+    action = f"the {name} is taken" if name else f"the {row['part'].replace('-', ' ')} arrives"
+    return moved, action
+
+
+def retime(args, rows, feedback):
+    """Replan from the new times. Never sacrifice a later successful reach."""
+    import motion_keys
+
+    result, changes, tried_at = None, {}, set()
+    for _ in range(len(rows)):
+        row = next((r for r in rows if "delayFrames" in r and not r.get("done") and r["startFrame"] not in tried_at), None)
+        if not row:
+            break
+        tried_at.add(row["startFrame"])
+        if not (trial := delayed(args, row)):
+            continue
+        moved, action = trial
+        report = [] if feedback is not None else None
+        filled, tried = motion_keys.chosen(moved, feedback=report, _retry=False)
+        first, delta = row["startFrame"], row["delayFrames"]
+        at = first+delta
+        done = {r.get("startFrame") for r in tried or () if r.get("done")}
+        if at not in done or any(r.get("startFrame") not in done for r in rows if r.get("done")):
+            continue
+        changes[at] = first, action
+        args, rows, result = moved, tried, (filled, tried)
+        if feedback is not None:
+            feedback[:] = report
+    for row in rows:
+        if (at := row.get("startFrame")) in changes:
+            first, action = changes[at]
+            seconds = f"{(at-first)/ways.FPS:.2f}".rstrip("0").rstrip(".")
+            row.update(delayedFrom=first, why=f"He needs {seconds} s more: {action} at frame {at} instead of {first}. Write frame {at} or later to have it as planned.")
+    return result
 
 
 def extra_frames(place, span, scale):
@@ -253,7 +379,7 @@ def corners(place, start, end):
                 # room to walk forward at a normal pace.
                 heading = place["yaw"]+np.clip(heading-place["yaw"], -68., 68.)
                 fraction = .22/length[0]
-                span = int(np.clip((end-start-25*(length[0]-.44))/2, 16, 24))
+                span = int(np.clip((end-start-25*(length[0]-.44))/2, 19 if place.get("overlap") else 16, 24))
             yield start+span, dict(at=path[0]+fraction*delta[0], yaw=heading)
             yield end-span, dict(at=path[-1]-fraction*delta[0], yaw=heading)
         return
@@ -302,6 +428,8 @@ def swings(stepped):
     """
     poses = {p["frame"]: p for p in stepped["poses"]}
     for gait in stepped.get("gait", ()):
+        if early := stepped.get("_early", {}).get(gait["endFrame"]):
+            anticipate(poses, gait, early)
         first = gait["startFrame"]
         if first not in stepped["_approaches"]:
             continue
@@ -330,6 +458,36 @@ def swings(stepped):
                 else:
                     swing = (z-.08)*(1.12 if peak < 1.3 and not stepped.get("obstacles") else 1.)
                     hand["position"] = [x, y, float(.08+np.clip(swing, -arc, arc))]
+    if "_early" in stepped:
+        stepped["poses"] = [poses[t] for t in sorted(poses)]
+
+
+def anticipate(poses, gait, row):
+    """Move only generated rests, measured from the actual last landing.
+    Do this after expansion so an arm cue cannot split a walk in two.
+    """
+    if not gait["falls"]:
+        return
+    end, land = gait["endFrame"], gait["falls"][-1][1]
+    start = gait["startFrame"]
+    goal = poses[row["startFrame"]]
+    if (goal.get("spine", {}).get("leanDegrees") and land-4 > start
+            and poses[end].get("spine", {}).get("leanDegrees") == 0):
+        at = land-4
+        cue = poses.setdefault(at, dict(frame=at, auto=True))
+        cue["spine"] = dict({"leanDegrees": 0.}, **cue.get("spine", {}))
+        poses[end]["spine"] = {k: v for k, v in poses[end]["spine"].items() if k != "leanDegrees"}
+    for side, sign in ways.SIDES.items():
+        key = side+"Hand"
+        at = land-row["walk"]["overlap"]
+        if (at <= start or row["part"] not in (side+"-hand", "both-hands") or "position" not in goal.get(key, {}) or
+                any(key in pose and not pose[key].get("swings") for t, pose in poses.items() if at <= t < end) or
+                poses[end].get(key) != dict(relax=True)):
+            continue
+        for t, pose in poses.items():
+            if t == end or start < t < end and t > at-8 and pose.get(key, {}).get("swings"):
+                pose.pop(key, None)
+        poses.setdefault(at, dict(frame=at, auto=True))[key] = dict(space="pelvis", position=[sign*.21, -.18, .12], swings=True)
 
 
 def busy(args, run):

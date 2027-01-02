@@ -558,8 +558,16 @@ def together(args, stands, stations, told, of, spot, asked, n, fixed_until):
             return None
         rows = {side: of(side, i) for side in SIDES}
         spots = {side: spot(row, i) for side, row in rows.items()}
-        if any(p is None for p in spots.values()) or np.linalg.norm(spots["left"]-spots["right"]) > SPAN:
+        if any(p is None for p in spots.values()):
             return None
+        span = spots["left"]-spots["right"]
+        if np.linalg.norm(span) > SPAN:
+            if (motion_rules.rule() < 64 or asked[i] != "auto" or not stands[i] or stands[i]["planted"]
+                    or not i or abs(span[1]) > UNEVEN or np.linalg.norm(span) > 1.10
+                    or turned(span[[0, 2]], -stands[i]["yaw"])[0] < .8
+                    or not any((prev := spot(of(side, i-1), i-1)) is not None and
+                               np.linalg.norm(prev-spots[side]) < .02 for side in SIDES)):
+                return None
         return spots
     i, news = 0, {j for side in SIDES for j, _ in told[side]}
     while i < len(poses):
@@ -789,6 +797,12 @@ def written(args, run, path, bodies, places, stand, size, left, starts, boxes=()
                 patch = standing(facing)
                 patch["pelvis"].update(yawDegrees=float(facing["yaw"]), pitchDegrees=0.)
                 patch["spine"] = dict(leanDegrees=0.)
+                if place["wide"]:
+                    # The first hand stays on its mark through the side step.
+                    # Straightening up here would pull it off the surface.
+                    patch["spine"] = before.get("spine", {}) if move else body.get("spine", {})
+                    if not move:
+                        patch["pelvis"].update(pitchDegrees=body.get("pelvis", {}).get("pitchDegrees", 0.))
                 if move:
                     patch["move"] = move
                 put(at, patch)
@@ -819,7 +833,7 @@ def written(args, run, path, bodies, places, stand, size, left, starts, boxes=()
                         put(arrival, {arm+"Hand": dict(relax=True)})
             since = arrival
             walking(since, place)
-            if place["approach"] >= 32:
+            if place["approach"]+place.get("overlap", 0) >= 32:
                 low_hands(args, run, place, ground, put)
         elif goes:
             if low:
@@ -997,12 +1011,12 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
 
     found = plan(places)
     if motion_rules.rule() >= 64 and not (rooted or any(feet) or reserve):
-        from motion_way_walk import approach
-        release = 18 if left or "afterContact" in run else 0
+        from motion_way_walk import approach, pace
+        release = 18 if (left or "afterContact" in run) and not (run.get("apart") and max(run["apart"]) > SPAN) else 0
         available = frames[0]-since[0]-release
         candidate = approach(args, run, stand, real, seconds, boxes, available)
         if candidate:
-            candidate["release"] = release
+            pace(candidate, int(frames[0]-since[0]), release, size, left and left[2])
             trial = plan([candidate], ["squat"] if candidate["low"] else None)
             if trial["way"] is None and candidate["low"]:
                 trial = plan([candidate])
@@ -1042,12 +1056,17 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
     if "route" in place:
         if len(place["route"].path) > 2:
             row["why"] = f"Walk {place['shift']*size:.2f} m around the obstacles, then face the target at frame {frames[0]}."
-        if available < place["need"]:
-            row["why"] += f" Allow {(place['need']-available)/FPS:.2f} s more to finish the steps before reaching."
+        gap = int(frames[0]-since[0])
+        missing = place["need"]-gap
+        if missing > 0:
+            row["why"] = f"He needs {place['need']/FPS:.2f} s to get there ({missing/FPS:.2f} s more), so there is no time."
             if "afterContact" in run:
                 row["why"] += f" The {side} hand cannot leave before frame {since[0]+1}."
             run["late"] = (run["keys"][0], int(since[0]))
-            row.update(late((place["need"]+frames[0]-since[0]-available)/FPS, int(since[0]), row["why"], "hand", run))
+            run["fix"] = f"Write the hand at frame {frames[0]+missing} or later."
+            row.update(needsSeconds=round(place["need"]/FPS, 2), why=row["why"]+" "+run["fix"])
+            if missing <= max(15, place["need"]*.2):
+                row["delayFrames"] = missing
             return row, [], None, stand, None
     write, up, after, ends = written(args, run, found["path"], bodies, places, stand, size, left, since, boxes)
     after = dict(stand, **after)
@@ -1094,6 +1113,8 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
         row["next"] = dict(way=other[1], **({"steps": True} if other[2] else {}), price=round(other[0], 2))
     if "walk" in run:
         row["walk"] = dict(frame=run["walk"], roomMetres=place["route"].room)
+        if "overlap" in place:
+            row["walk"].update(arrival=int(frames[0])-place["approach"], overlap=place["overlap"])
     return dict(row, write=write, tried=False), up, way, after, ends
 
 
@@ -1576,6 +1597,9 @@ def fill(args, rows):
     walks = {row["walk"]["frame"]: row["walk"]["roomMetres"] for row in rows if row.get("done") and "walk" in row}
     if walks:
         filled["_approaches"] = walks
+        early = {row["walk"]["arrival"]: row for row in rows if row.get("done") and "overlap" in row.get("walk", {})}
+        if early:
+            filled["_early"] = early
     for row in rows:
         if row.get("done") and "write" in row:
             row["wrote"] = row.pop("write")

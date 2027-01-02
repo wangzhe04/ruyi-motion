@@ -753,7 +753,7 @@ def fewer(rows, args, tracks, sk):
     return [dict(row, frames=motion_pins.spread(row["frames"], fast, touched)) for row in rows]
 
 
-def chosen(args, *, told=True, feedback=None):
+def chosen(args, *, told=True, feedback=None, _retry=True):
     """The request with the body wherever a pose leaves it to the engine by `way`, and what a body would do in the other places. That is asked once, before
     any step is planned. told=False: only what the poses ask for, while a change is tried."""
     if motion_rules.rule() >= 64 and args.get("objects"):
@@ -773,6 +773,10 @@ def chosen(args, *, told=True, feedback=None):
     if feedback is not None and motion_rules.rule() >= 10 and any("way" in row for row in small["poses"]):
         options = dict(feedback=feedback, requested=small["poses"])
     rows = motion_ways.advise(dict(small, poses=own), args.get("characterScale", 1.), **options)
+    if _retry and rows and any("delayFrames" in row for row in rows):
+        import motion_way_walk
+        if later := motion_way_walk.retime(args, rows, feedback):
+            return later
     if rows and motion_rules.rule() >= 11:
         import motion_way_path
         rows = motion_way_path.guard(args, rows, feedback)
@@ -995,6 +999,8 @@ def keyframe(job, args, progress):
     original, started = args, monotonic()
     feedback = []
     args, ways = chosen(args, feedback=feedback)
+    if base is None and any("delayedFrom" in row for row in ways or ()):
+        frames = length(args)
     stepped, notes, sourced = walked(args, base, frames)
     sk, ground = skeleton(77), stepped.get("groundMetres", 0.)
     progress("solving bodies, hands and contacts")
@@ -1513,6 +1519,10 @@ def drafted(args, tracks, sk, ways=None):
     rows = [row for row in args["poses"] if "auto" not in row]
     keys = dict(schema=SCHEMA_ID, draft=True, passed=False, rules=motion_rules.rule(), targets=[], contacts=[], reach=[], reviewFrames=sorted({row["frame"] for row in rows})[:24], warnings=[DRAFT])
     describe(keys, args, tracks, sk)
+    if (motion_rules.rule() >= 64 and ways and args.get("obstacles") and any(p.get("way") == "auto" for p in rows)
+            and any(p[h]["position"][1]-args.get("groundMetres", 0.) < .55*args.get("characterScale", 1.)
+                    for p in rows for h in ("leftHand", "rightHand") if "position" in p.get(h, {}) and p[h].get("space", "world") == "world")):
+        keys["warnings"] += motion_readback.warn([hit for hit in overlaps(args, tracks, sk) if hit["part"] == "head"])
     return dict(keys, ways=ways) if ways else keys
 
 

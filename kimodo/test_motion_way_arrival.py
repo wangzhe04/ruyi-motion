@@ -1,8 +1,11 @@
 """Automatic approaches, measured from the delivered skeleton."""
+from copy import deepcopy
+
 import numpy as np
 
 import motion_keys
 import motion_keys_solve as solver
+import motion_rules
 from test_motion_keys import KeyTests, SK
 
 
@@ -50,6 +53,120 @@ def scenes():
 def palms(tracks):
     return np.stack([tracks["posed_joints"][:, j]+tracks["global_rot_mats"][:, j] @ solver.SIDES[side]["palm"]
                      for side, j in (("left", 14), ("right", 42))], axis=1)
+
+
+def successive(side, frame, x, z, pause=0, third=None, obstacle=None):
+    hand = side+"Hand"
+    args = scene([x, .94, z], frame, side)
+    poses = args["poses"]
+    poses.insert(1, dict(frame=36, **{hand: dict(position=[.16 if side == "left" else -.16, .94, .5])}))
+    if pause:
+        poses.insert(2, dict(frame=36+pause, **{hand: dict(relax=True)}))
+    if third:
+        x, z, frame = third
+        poses.insert(-1, dict(frame=frame, **{hand: dict(position=[x, .94, z])}))
+    poses[-1]["frame"] = frame+32
+    if obstacle:
+        args["obstacles"] = [obstacle]
+    return args
+
+
+class SuccessiveTests(KeyTests):
+    def test_two_and_three_work_sites(self):
+        desk = box("desk", [-3, .71, .43], [3, .8, 1.2])
+        for args in (
+                successive("right", 119, -.16, 2.2),
+                successive("left", 128, .16, 2.5, third=(0., 4.3, 222)),
+                successive("right", 105, -.16, 2.2),
+                successive("left", 175, .16, 2.2, third=(.16, 4.2, 320)),
+                successive("right", 108, -.16, 1.3, 18),
+                successive("left", 134, .16, -1.65),
+                successive("right", 207, -.16, -1.5, third=(1., -2.2, 310)),
+                successive("left", 136, 1.86, .5, 20, obstacle=desk),
+                successive("right", 185, -2.16, .5, 20, (-.46, .5, 315), desk),
+                successive("right", 225, -.16, 3.5, 18, obstacle=box("post", [-.5, 0, 1.25], [.7, 1.55, 2])),
+                successive("left", 167, .16, 3.3, obstacle=box("post", [-.4, 0, 1.25], [.4, 1.55, 2])),
+                successive("right", 116, -1.86, .5, third=(-3.56, .5, 210))):
+            with self.subTest(target=args["poses"][-2]):
+                result, _, tracks = self.author(**args, draft=True)
+                rows = result["keys"]["ways"]
+                self.assertTrue(all(row["done"] for row in rows), rows)
+                when = {r["delayedFrom"]: r["startFrame"] for r in rows if "delayedFrom" in r}
+                hands = palms(tracks)
+                for pose in args["poses"]:
+                    for k, hand in enumerate(("leftHand", "rightHand")):
+                        if "position" in pose.get(hand, {}):
+                            f = pose["frame"]
+                            self.assertLess(np.linalg.norm(hands[when.get(f, f), k]-pose[hand]["position"]), .05)
+                            self.assertLess(np.linalg.norm(hands[f, k]-pose[hand]["position"]), .05)
+                path = tracks["root_positions"][:, [0, 2]]
+                self.assertLessEqual(30*np.linalg.norm(np.diff(path, axis=0), axis=1).max(), 1.6)
+                self.assertLess(30*np.linalg.norm(np.diff(hands, axis=0), axis=2).max(), 2.5)
+
+    def test_pickup_and_release_move_together_and_replay(self):
+        args = successive("right", 90, -.16, 2.2)
+        args["poses"][1]["frame"] = 25
+        args["objects"] = [dict(name="cup", origin=[-.16, .94, 2.2],
+                                held=[dict(joint="right-hand", startFrame=90, endFrame=106)])]
+        original = deepcopy(args)
+        filled, rows = motion_keys.chosen(args)
+        self.assertEqual(args, original)
+        self.assertEqual(filled["objects"][0]["held"][0], dict(joint="right-hand", startFrame=99, endFrame=115))
+        self.assertEqual(rows[-1]["why"], "He needs 0.3 s more: the cup is taken at frame 99 instead of 90. Write frame 99 or later to have it as planned.")
+        result, data, tracks = self.author(**args)
+        self.assertLess(np.linalg.norm(palms(tracks)[99, 1]-args["objects"][0]["origin"]), .05)
+        motion_keys.verify(data, args, result)
+
+    def test_fixed_timing_and_too_little_time(self):
+        for frame, more in ((70, {}), (102, dict(tempo=dict(bpm=120))), (102, dict(frames=103))):
+            args = successive("right", frame, -.16, 2.2)
+            args.update(more)
+            if "frames" in args:
+                args["poses"].pop()
+            filled, rows = motion_keys.chosen(args)
+            self.assertFalse(rows[-1]["done"])
+            self.assertIn("He needs 2.47 s", rows[-1]["why"])
+            self.assertFalse(any(p.get("move") for p in filled["poses"]))
+        with motion_rules.by(63):
+            old = successive("right", 105, -.16, 2.2)
+            self.assertNotIn("delayedFrom", str(motion_keys.chosen(old)))
+
+    def test_overlap_is_measured_from_the_last_footfall(self):
+        for frame in (119, 175):
+            args = successive("right", frame, -.16, 2.2)
+            filled, rows = motion_keys.chosen(args)
+            stepped, notes, _ = motion_keys.walked(filled, None, motion_keys.length(filled))
+            self.assertFalse(notes)
+            walk = rows[-1]["walk"]
+            if frame == 175:
+                self.assertNotIn("overlap", walk)
+                continue
+            gait, = stepped["gait"]
+            land = gait["falls"][-1][1]
+            self.assertLessEqual(walk["overlap"], 10)
+            at = {p["frame"]: p for p in stepped["poses"]}
+            self.assertTrue(at[land-10]["rightHand"]["swings"])
+            self.assertEqual(at[land-4]["spine"]["leanDegrees"], 0)
+            self.assertNotIn("leanDegrees", at[gait["endFrame"]]["spine"])
+
+    def test_side_step_with_one_hand_still_in_contact(self):
+        for k, side, other, sign in ((1, "right", "left", 1), (0, "left", "right", -1)):
+            fixed, new = [-.16*sign, .94, .46], [.79*sign, .94, .46]
+            args = dict(poses=[dict(frame=0, way="auto"), dict(frame=38, **{side+"Hand": dict(position=fixed)}),
+                               dict(frame=90, **{other+"Hand": dict(position=new)}),
+                               dict(frame=126, leftHand=dict(relax=True), rightHand=dict(relax=True))],
+                        contacts=[dict(joint=side+"-hand", startFrame=38, endFrame=96)])
+            _, _, tracks = self.author(**args, draft=True)
+            hands = palms(tracks)
+            self.assertLess(np.linalg.norm(hands[38:96, k]-fixed, axis=1).max(), .025)
+            self.assertLess(np.linalg.norm(hands[90, 1-k]-new), .025)
+
+    def test_head_under_a_deep_ledge(self):
+        for height, depth in ((.15, .16), (.25, .22), (.32, .18)):
+            args = scene([-.16, height, 2.2], 128, "right", box("ledge", [-1, .65, 2.2-depth], [1, 1.14, 2.7]))
+            _, _, tracks = self.author(**args, draft=True)
+            self.assertLess(np.linalg.norm(palms(tracks)[128, 1]-[-.16, height, 2.2]), .05)
+            self.assertFalse([r for r in motion_keys.overlaps(args, tracks, SK) if r["part"] == "head"])
 
 
 class ArrivalTests(KeyTests):
