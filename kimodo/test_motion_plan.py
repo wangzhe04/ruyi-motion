@@ -38,10 +38,11 @@ class PlanTest(unittest.TestCase):
         before = json.dumps(rows)
         self.assertEqual(plan(rows)["poses"], rows)
         self.assertEqual(json.dumps(rows), before)
-        with self.assertRaisesRegex(ValueError, r"poses\[0\].support \(frame 0\).*poses\[2\].support \(frame 42\).*pelvis@seat"):
+        with self.assertRaisesRegex(ValueError, r"poses\[0\].support \(frame 0\).*left-foot@ground"):
             plan([dict(frame=0), rows[1], dict(frame=42)])
-        with self.assertRaisesRegex(ValueError, r"poses\[19\].support"):
+        with self.assertRaisesRegex(ValueError, r"poses\[0\].support") as error:
             plan([dict(frame=i) for i in range(20)])
+        self.assertNotIn("poses[1]", str(error.exception))
         self.assertEqual(plan([dict(frame=0, way="auto"), dict(frame=17)])["poses"][1], dict(frame=17))
 
     def setUp(self):
@@ -422,7 +423,7 @@ class PlanTest(unittest.TestCase):
 
     def test_bad_input_is_refused_with_a_short_reason(self):
         for poses, extra, text in (
-                ([pose(5, "a", GROUND), pose(5, "b", GROUND)], {}, "time order"),
+                ([pose(5, "a", GROUND), pose(4, "b", GROUND)], {}, "time order"),
                 ([pose(0, "a", GROUND), pose(40, "b", GROUND)], dict(frames=30), "below frames"),
                 ([pose(0, "a", ["left-hand@cup"], contacts=["left-hand@door"])], {}, "two places")):
             with self.subTest(text), self.assertRaisesRegex(ValueError, text):
@@ -441,8 +442,7 @@ class PlanTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "actions: has 13 items, at most 12"):
             plugin.call("motion_guide", dict(actions=[f"wave {i}" for i in range(13)]))
         self.assertEqual(plugin.call("motion_guide", dict(topic="burst")), plugin.call("motion_guide", dict(topics=["burst"])))
-        with self.assertRaisesRegex(ValueError, r"poses\[0\]: Unknown field feet. Allowed: "):
-            plan([dict(pose(0, "a", GROUND), feet=[])])
+        self.assertIn("poses[0].feet", plan([dict(pose(0, "a", GROUND), feet=[])])["readAs"][0])
         self.assertTrue(plan(CAR, characterScale=1.1, objects=[], obstacles=[])["ready"])
 
     def test_malformed_kits_name_the_field_before_resolving_places(self):

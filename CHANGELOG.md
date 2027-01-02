@@ -1,5 +1,7 @@
 # 如意动作引擎 2.5.0 预览 1
 
+- 工具会说明字段纠错和省略，给出可粘贴的时间映射，支持多人同框看图、脚底位置检查，并与上一次通过检查的动作对比。
+
 - 动作做完先说查了什么、没查什么：身子没毛病，是不是要的那件事请对着请求看。下面几行是量出来的：去了哪、躯干弯了多少（没写的注明是引擎定的）、坐多高陷多深、首尾差几厘米、手碰了什么、东西停在哪。任务 ID 写前六位就行。
 - `motion_keyframe.versions` 一次做 2 到 8 版，分别求解、检查，按需循环，合看一张图，另可导出多片段 GLB。
 - 循环先报首尾差和脚的横漂，成片提醒软物下陷和空手抬肘。场景一并列出问题，能确定的输入修正和看片选帧都会说明。
@@ -40,6 +42,8 @@
 - 每秒动画的求解用时和 2.4.0 的对比见发布说明。
 
 # Ruyi Motion Engine 2.5.0 Preview 1
+
+- Tools explain corrected and omitted fields, suggest pasteable time maps, show whole scenes from named views, check sole positions and compare measured changes with the last sound take.
 
 - A finished take says what was checked and what was not: the body is sound, and whether it is the movement you asked for is yours to compare. Measured lines follow: where the person went, how far the back is bent (and that the engine chose it where you wrote nothing), the height and depth of a seat, the gap between the first and the last pose, what the hands touched and where things ended. The first six digits of a job ID are enough.
 - `motion_keyframe.versions` makes 2–8 individually solved and checked takes with optional loops, one comparison sheet and optional multi-clip GLB export.

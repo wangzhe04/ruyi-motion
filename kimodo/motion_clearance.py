@@ -360,7 +360,7 @@ def allowance(n, solid, part, rests, fists, touches, scale, told=True):
     return allowed
 
 
-def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None, window=None, report_soft=False):
+def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes=None, fists=(), touches=None, scale=1., ground=None, window=None, report_soft=False, brushes=None):
     """Deepest overlap per body part and solid, in the units of the tracks, deepest first. poses None: nobody knows what carries the body."""
     told, poses = poses is not None, poses or ()
     limbs, placed = Limbs(tracks, sk, lines, scale), Placed(obstacles, objects, homes)
@@ -402,6 +402,11 @@ def measure(tracks, sk, obstacles, lines, runs, poses=(), objects=None, *, homes
                 if deepest > max(.02, sinks.get(solid.name, 0.)):
                     sinks[solid.name] = deepest
             over, worst = (depth > allowed[frame]) | out, np.zeros(n)
+            if brushes is not None:
+                light = np.flatnonzero(~over & (allowed[frame] == TOUCH) & (depth >= .005) & (depth <= TOUCH))
+                if len(light):
+                    k = light[depth[light].argmax()]
+                    brushes.append((float(depth[k]), f"the {part.replace('-', ' ')} touches by {100*depth[k]:.1f} cm (allowed) at {solid.name}, frame {frame[k]}"))
             np.maximum.at(worst, frame[over], depth[over])
             for a, b in runs(worst > 0):
                 if window and (b <= window[0] or a >= window[1]):

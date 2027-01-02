@@ -511,7 +511,9 @@ def admit(name, args):
         source(path, {".json"})
         _, scene = opened(path)
     if name == "kimodo_review":
-        used = ("source", "seconds", "start", "fps", "view", "frames", "film", "description")
+        used = ("source", "seconds", "start", "fps", "view", "frames", "film", "description", "views")
+        if any(v not in ("front", "side", "back", "top", "follow") for v in args.get("views", ())):
+            raise ValueError("A close-up in views is for one person. Use 01/motion.npz with views or problems.")
         if extra := sorted(args.keys()-set(used)):
             more = f" jobs/{Path(names[0]).parts[1]}/view.json is there already for the 3D player." if "viewOnly" in extra else ""
             raise ValueError(f"{', '.join(extra)} is for one person. The review of a whole scene takes {', '.join(used)} and always gives closeups.png of every touch, "
@@ -526,7 +528,8 @@ def admit(name, args):
                "motion_loop": ("source", "startFrame", "endFrame", "loopMode", "blendFrames", "expectedFrames", "blender", "unreal", "glb", "rootMotion", "groundMetres")}[name]
     extra = sorted(args.keys()-set(allowed))
     if extra:
-        raise ValueError(f"{', '.join(extra)} works on one performer. For whole scenes {name} takes {', '.join(allowed)}. Edit a performer with motion_scene and source first.")
+        verb = "works" if len(extra) == 1 else "work"
+        raise ValueError(f"{', '.join(extra)} {verb} on one performer. Leave those options out for the whole scene or edit one performer's motion.npz first.")
 
 
 def describe_review(job, operation, args, result, hashes):

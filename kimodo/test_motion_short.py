@@ -240,14 +240,15 @@ class ShortList(unittest.TestCase):
         for name in plugin.TOOLS:
             for args in (dict(tool=name), dict(tool=name, fields=list(plugin.TOOLS[name]["inputSchema"]["properties"]))):
                 self.assertLess(short.size(ask(args)), 60000, name)
-        for wrong, text in ((dict(tool="motion_key"), "There is no tool 'motion_key'"), (dict(tool="motion_keyframe", fields=["poses.leftHnd"]), "poses has no field 'leftHnd'. It has: .*leftHand"),
+        self.assertIn("poses.leftHand", ask(dict(tool="motion_keyframe", fields=["poses.leftHnd"]))["fields"])
+        for wrong, text in ((dict(tool="motion_key"), "There is no tool 'motion_key'"), (dict(tool="motion_keyframe", fields=["poses.leftWing"]), "poses has no field 'leftWing'. It has: .*leftHand"),
                             (dict(fields=["poses"]), "Write"), (dict(tool="motion_keyframe", field=["x"]), "Write"), (dict(tool="motion_keyframe", fields=[1]), "Write")):
             with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, text):
                 ask(wrong)
 
     def test_a_refusal_says_where_to_read_on(self):
-        for name, args, text, field in (("motion_keyframe", dict(poses=[dict(frame=0, leftHand=dict(positon=[0, 0, 0]))]), "positon", "poses.leftHand"),
-                                        ("motion_analyze", dict(sourc="x"), "sourc", None)):
+        for name, args, text, field in (("motion_keyframe", dict(poses=[dict(frame=0, leftHand=dict(position=[0]))]), "position", "poses.leftHand.position"),
+                                        ("motion_analyze", dict(source=7), "source", "source")):
             try:
                 plugin.call(name, args)
                 self.fail("was accepted")
@@ -261,8 +262,8 @@ class ShortList(unittest.TestCase):
         self.assertIn('See motion_contract {"tool": "motion_keyframe", "fields": ["offsets"]}.', SHORT.refused("motion_keyframe", ValueError("offsets names the same part twice.")))
         # A whole request inside another one has its contract at the tool that it belongs to.
         with self.assertRaises(ValueError) as caught:
-            plugin.call("motion_fit", dict(request=dict(poses=[dict(frame=0, leftHand=dict(positoin=[0, 1, 0]))]), kits=[dict(preset="suv")]))
-        self.assertIn('See motion_contract {"tool": "motion_keyframe", "fields": ["poses.leftHand"]}.', SHORT.refused("motion_fit", caught.exception))
+            plugin.call("motion_fit", dict(request=dict(poses=[dict(frame=0, leftHand=dict(position=[0]))]), kits=[dict(preset="suv")]))
+        self.assertIn('See motion_contract {"tool": "motion_keyframe", "fields": ["poses.leftHand.position"]}.', SHORT.refused("motion_fit", caught.exception))
 
 
 class Server(unittest.TestCase):
@@ -272,7 +273,7 @@ class Server(unittest.TestCase):
             code = f"import sys,runpy; sys.argv=['plugin.py','serve',*{list(flags)!r}]; sys.path.insert(0,{str(HERE)!r}); import motion_warm; motion_warm.Ready=lambda *a: type('R',(),dict(close=lambda s:None,prepare=lambda s:None))(); runpy.run_path({str(HERE/'plugin.py')!r}, run_name='__main__')"
             lines = [dict(id=1, method="initialize", params=dict(protocolVersion="2025-06-18", clientInfo=dict(name=client, version="1"))), dict(id=2, method="tools/list"),
                      dict(id=3, method="tools/call", params=dict(name="motion_contract", arguments=dict(tool="kimodo_status"))),
-                     dict(id=4, method="tools/call", params=dict(name="motion_analyze", arguments=dict(sourc="x"))),
+                     dict(id=4, method="tools/call", params=dict(name="motion_analyze", arguments={})),
                      dict(id=5, method="tools/call", params=dict(name="motion_guide", arguments=dict(contract="kimodo_status"))),
                      dict(id=6, method="tools/call", params=dict(name="motion_guide", arguments=dict(contract="motion_keyframe", fields=["poses.leftHand"])))]
             done = subprocess.run([sys.executable, "-B", "-X", "utf8", "-c", code], input="".join(json.dumps(dict(jsonrpc="2.0", **row))+"\n" for row in lines).encode(), capture_output=True, cwd=home,
