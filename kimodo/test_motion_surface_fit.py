@@ -130,6 +130,7 @@ class SurfaceFit(KeyTests):
                                 keys=[dict(frame=0, degrees=-25), dict(frame=13, degrees=25)])]
         args["obstacles"] = [dict(name="shelf", object="carrier", boxMin=[-.6, .872, .28], boxMax=[0., .92, .68], ghost=True)]
         args["surfaceChecks"][0].update(surface="shelf", face="top")
+        args["layers"] = dict(args.get("layers", {}), upright=False)               # The carrier tilts so far that the wrist just does it from here.
         got = fit.propose(args)
         self.assertTrue(got["recommended"] and got["surfacesPassed"], got)
         for edit in got["edits"]:
