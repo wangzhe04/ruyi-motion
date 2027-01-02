@@ -1094,7 +1094,7 @@ def reach_of(args, stands, run, last, size, left, wish, reserve=None, rooted=Fal
     if "station" not in run and not return_walk(args, run, after, ends[2], write, row, size):
         if steps and not rooted and motion_rules.rule() >= 63:
             # Without the step out there is nothing to walk back. Another way often costs the same.
-            again = {k: v for k, v in run.items() if k != "returnTo"}
+            again = {k: v for k, v in run.items() if k not in ("returnTo", "walk")}
             other = reach_of(args, stands, again, last, size, left, wish, reserve, rooted=True)
             if other[2] is not None:
                 if motion_rules.rule() >= 64 and "why" in other[0]:
