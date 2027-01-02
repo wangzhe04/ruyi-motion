@@ -25,7 +25,7 @@ class Origin:
         self.args = self.request.get("args", {}) if isinstance(self.request, dict) else {}
         self.operation = self.request.get("name") if isinstance(self.request, dict) else None
         if self.operation == "motion_keyframe" and not self.performer:
-            from motion_hand_arrival import as_solved
+            from motion_own_times import as_solved
             try:
                 self.args = as_solved(self.args, json.loads((folder/"edit.json").read_text("utf8"))["keys"])
             except (OSError, ValueError, LookupError, TypeError, AttributeError):

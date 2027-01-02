@@ -380,7 +380,7 @@ def sheet(job, rows):
     from compose import skeleton
     from engine import arrays
     from motion_around import of_request
-    from motion_hand_arrival import as_solved
+    from motion_own_times import as_solved
     from plugin import read
     width, height = 224, 280
     phases = (0, .2, .35, .55, .7, .9)

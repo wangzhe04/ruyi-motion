@@ -2,86 +2,10 @@
 import numpy as np
 
 import motion_keys_solve as solver
+from motion_own_times import HANDS, contacts
 from motion_readback import FAILS
 
 LIMIT = .03                            # scene metres, independent of the character's height
-HANDS = {"left-hand": "leftHand", "right-hand": "rightHand"}
-
-
-def contacts(args, name):
-    """Keep the requested attachment, even when the solved hand never got there."""
-    from motion_keys import implied
-    return [c for c in (*args.get("contacts", ()), *implied(args)) if c.get("object") == name]
-
-
-def clocked(args, *fields):
-    """Does something in the request name times of its own? A drawing does when its text has parts. One text goes with the poses wherever they are,
-    and the same request with and without it has to be the same take."""
-    text = (args.get("between") or {}).get("text")
-    return any(args.get(k) for k in fields) or isinstance(text, list) and len(text) > 1
-
-
-def moves(obj):
-    """(first, last) frame of each pair of keys between which a thing goes somewhere. A jar that only stands there has one key, or the same twice."""
-    keys = obj.get("keys", ())
-    return [(a["frame"], b["frame"]) for a, b in zip(keys, keys[1:]) if any(a.get(k) != b.get(k) for k in ("position", "degrees"))]
-
-
-def as_solved(args, keys):
-    """The request with the times of the finished take: what an automatic walk put off, and the parts that waited for a hand. The stored request has
-    those of the author. Whoever reads the take again needs these, or finds a hand away from a thing that it holds."""
-    if keys.get("rules", 0) < 64 or "base" in args or not args.get("poses"):
-        return args
-    if args.get("objects"):
-        args = {k: v for k, v in wait(args).items() if k != "waits"}
-    for row in keys.get("ways") or ():
-        if "delayedFrom" in row:
-            from motion_way_walk import delayed
-            late = row["startFrame"]-row["delayedFrom"]
-            args, _ = delayed(args, dict(row, startFrame=row["delayedFrom"], endFrame=row["endFrame"]-late, delayFrames=late)) or (args, None)
-    return args
-
-
-def wait(args):
-    """Add a stationary interval before a single independent pull. Never move a written key.
-
-    Dense samples of a drive, another limb on the part, explicit easing or an
-    outside timing constraint leave no freedom to change the interpolation.
-    """
-    if clocked(args, "base", "partners", "tempo", "speech", "hits", "chains", "surfaceChecks", "taskChecks"):
-        return args
-    objects, notes = [], []
-    for obj in args["objects"]:
-        objects.append(obj)
-        keys, name = obj.get("keys", ()), obj["name"]
-        if ("mechanism" not in obj or obj["mechanism"].get("powered") or len(keys) < 2 or
-                any(k in obj for k in ("held", "flights", "track")) or any("ease" in key for key in keys)):
-            continue
-        changes = [i for i, (a, b) in enumerate(zip(keys, keys[1:]), 1)
-                   if any(a.get(k) != b.get(k) for k in ("position", "degrees"))]
-        if len(changes) != 1:
-            continue
-        holds = contacts(args, name)
-        if len(holds) != 1 or holds[0]["joint"] not in HANDS:
-            continue
-        hold = holds[0]
-        index = changes[0]
-        first, last = keys[index-1:index+1]
-        start, at, end = first["frame"], hold["startFrame"], last["frame"]
-        if not (0 < at-start <= 8 and at+2 <= end < hold["endFrame"] and first.keys() == last.keys()):
-            continue
-        if any(a < end and b > start for other in args["objects"] if "mechanism" not in other for a, b in moves(other)):
-            continue                                            # What lies in the drawer was written to move along with it.
-        hand = HANDS[hold["joint"]]
-        if not any(p["frame"] == at and p.get(hand, {}).get("space") == name and "position" in p[hand] for p in args["poses"]):
-            continue
-        if any(p.get("head", {}).get("lookAt") == name or
-               any(p.get(key, {}).get("space") == name and (key != hand or at < p["frame"] < end)
-                   for key in ("leftHand", "rightHand", "leftFoot", "rightFoot")) for p in args["poses"]):
-            continue
-        objects[-1] = dict(obj, keys=[*keys[:index], dict(first, frame=at), *keys[index:]])
-        notes.append(f"{name!r} waits from frame {start} to frame {at} for the {hold['joint'].replace('-', ' ')}.")
-    return dict(args, objects=objects, waits=notes) if notes else args
 
 
 def finding(name, joint, frame, gap, moved, fix):

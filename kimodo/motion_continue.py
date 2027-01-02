@@ -63,7 +63,7 @@ def expand(args, home):
     plain = saved.get("args", {}) if isinstance(saved.get("args", {}).get("poses"), list) else {}
     named = saved.get("authored") or plain
     if plain and (folder/"edit.json").is_file():
-        from motion_hand_arrival import as_solved
+        from motion_own_times import as_solved
         keys = json.loads((folder/"edit.json").read_text("utf8")).get("keys") or {}
         plain, named = as_solved(plain, keys), as_solved(named, keys)
     first = dict(frame=0, name="goes on", pose=dict(source=str(path), frame=frame, place=True))

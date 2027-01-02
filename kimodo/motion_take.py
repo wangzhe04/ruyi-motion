@@ -408,7 +408,7 @@ def load(path, *, name=None, sha256=None, folder=None, args=None, result=None, c
     from engine import arrays
     data, notes, args, result = arrays(path), [], args or {}, result or {}
     if args.get("poses") and isinstance(result.get("keys"), dict):
-        from motion_hand_arrival import as_solved
+        from motion_own_times import as_solved
         args = as_solved(args, result["keys"])
     frames, size, around, films = len(data.get("root_positions", ())), 1., [], []
     if frames > LONGEST:

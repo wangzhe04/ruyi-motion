@@ -231,74 +231,10 @@ def pace(place, gap, release, scale, rising):
     place.update(release=release, approach=settle-overlap, need=need)
 
 
-def delayed(args, row):
-    """Move an independent hand target, its hold and release as one unit.
-    A clock, another part of the body or a driven object owns its own time.
-    """
-    from motion_hand_arrival import clocked, moves
-    from motion_timeline import MAX_FRAMES
-
-    if (row["part"] not in ("left-hand", "right-hand") or
-            clocked(args, "base", "partners", "tempo", "speech", "hits", "chains",
-                    "surfaceChecks", "taskChecks", "ballistic", "offsets", "flow", "rhythm")):
-        return
-    hand = row["part"].split("-")[0]+"Hand"
-    first, delta = row["startFrame"], row["delayFrames"]
-    poses = list(args["poses"])
-    i = next(i for i, p in enumerate(poses) if p["frame"] == first)
-    target = poses[i].get(hand, {})
-    if "position" not in target or poses[i-1].get("ease") == "hold":
-        return
-    limit = args.get("frames", MAX_FRAMES)
-    for j in range(i, len(poses)):
-        p = poses[j]
-        if j > i and p["frame"] >= row["endFrame"] and not p.get(hand, {}).get("relax"):
-            break
-        shared = p.keys()-{"frame", "name", "role", "purpose", "way", hand}
-        if p.get(hand, {}).get("relax") and (shared or p["frame"]+delta >= limit) and p["frame"]-poses[j-1]["frame"] >= 18:
-            break
-        if shared or p.get("way", "auto") != "auto":
-            return
-        poses[j] = dict(p, frame=p["frame"]+delta)
-        if p.get(hand, {}).get("relax"):
-            break
-    if poses[-1]["frame"] >= limit or any(a["frame"] >= b["frame"] for a, b in zip(poses, poses[1:])):
-        return
-    moved = dict(args, poses=poses)
-    end = args.get("frames", poses[-1]["frame"]+1)
-    name = None
-    for obj in args.get("objects", ()):
-        if obj.keys() & {"mechanism", "flights", "track", "drive"} or moves(obj):
-            return
-        if obj.get("held"):
-            if name or len(obj["held"]) != 1:
-                return
-            hold = obj["held"][0]
-            if (hold["joint"] != row["part"] or hold["startFrame"] != first or hold["endFrame"]+delta > end
-                    or hold.keys() & {"palmPose", "passed", "snap"}):
-                return
-            name = obj["name"]
-            shifted = dict(hold, startFrame=first+delta, endFrame=hold["endFrame"]+delta)
-            moved["objects"] = [dict(o, held=[shifted]) if o is obj else o for o in args["objects"]]
-    if target.get("space", "world") not in ("world", name):
-        return
-    if args.get("contacts"):
-        contacts = []
-        for c in args["contacts"]:
-            if c["endFrame"] <= first:
-                contacts.append(c)
-            elif c["joint"] == row["part"] and c["startFrame"] == first and c["endFrame"]+delta <= end:
-                contacts.append(dict(c, startFrame=first+delta, endFrame=c["endFrame"]+delta))
-            else:
-                return
-        moved["contacts"] = contacts
-    action = f"the {name} is taken" if name else f"the {row['part'].replace('-', ' ')} arrives"
-    return moved, action
-
-
 def retime(args, rows, feedback):
     """Replan from the new times. Never sacrifice a later successful reach."""
     import motion_keys
+    from motion_own_times import delayed
 
     result, changes, tried_at = None, {}, set()
     for _ in range(len(rows)):

@@ -791,8 +791,8 @@ def chosen(args, *, told=True, feedback=None, _retry=True):
     """The request with the body wherever a pose leaves it to the engine by `way`, and what a body would do in the other places. That is asked once, before
     any step is planned. told=False: only what the poses ask for, while a change is tried."""
     if motion_rules.rule() >= 64 and args.get("objects"):
-        import motion_hand_arrival
-        args = motion_hand_arrival.wait(args)
+        import motion_own_times
+        args = motion_own_times.wait(args)
     if motion_rules.rule() < 8 or "base" in args or not told and not any("way" in pose for pose in args["poses"]):
         return args, None
     import motion_ways

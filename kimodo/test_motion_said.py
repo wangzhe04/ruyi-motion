@@ -14,7 +14,7 @@ from runtime_payload import RUNTIME
 HERE = Path(__file__).resolve().parent
 # Modules that write sentences for the warnings of a result.
 SAID_IN = """compose compose_objects motion_asset motion_asset_blender motion_asset_mend motion_asset_rig motion_asset_unreal motion_carry motion_cast_check motion_cast_files motion_cast_join motion_cast_solve
-    motion_child motion_corner motion_drive motion_flight motion_hand_arrival motion_hits motion_keys motion_keys_solve motion_on_clip motion_perform motion_picture motion_quality motion_readback motion_reminders motion_seat_approach motion_steps motion_timeline""".split()
+    motion_child motion_corner motion_drive motion_flight motion_hand_arrival motion_hits motion_keys motion_keys_solve motion_on_clip motion_own_times motion_perform motion_picture motion_quality motion_readback motion_reminders motion_seat_approach motion_steps motion_timeline""".split()
 # Modules with lists of these names, too, and why none of their sentences needs a code of the table.
 NOT_SAID = dict(
     motion_inputs="admission receipts", plugin="admission receipts", motion_versions="what a version changed", motion_cast="touch receipts", motion_views="picture receipts",

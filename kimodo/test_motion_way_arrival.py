@@ -147,6 +147,16 @@ class SuccessiveTests(KeyTests):
                     self.assertEqual([hold[2:4] for hold in stage.holds()], [(99, 115)])
                     self.assertEqual([(hold["startFrame"], hold["endFrame"]) for hold in thing["held"]], [(99, 115)])
 
+    def test_the_program_that_answers_stays_small(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        code = ("import sys; from motion_own_times import as_solved; hand = dict(position=[0, 1, .5]); "
+                "args = dict(poses=[dict(frame=0), dict(frame=90, rightHand=hand), dict(frame=120, rightHand=dict(relax=True))], objects=[dict(name='cup', origin=[0, 1, .5], held=[dict(joint='right-hand', startFrame=90, endFrame=100)])]); "
+                "row = dict(part='right-hand', startFrame=99, endFrame=100, delayedFrom=90); "
+                "moved = as_solved(args, dict(rules=64, ways=[row])); assert moved['objects'][0]['held'][0]['startFrame'] == 99, moved; raise SystemExit('numpy' in sys.modules)")
+        self.assertEqual(subprocess.run([sys.executable, "-B", "-c", code], cwd=Path(motion_keys.__file__).parent).returncode, 0)
+
     def test_a_jar_that_stands_there_puts_nothing_in_the_way(self):
         args = successive("right", 102, -.16, 2.2)
         args["objects"] = [dict(name="jar", origin=[1, .8, 2], keys=[dict(frame=0, position=[1, .8, 2])])]
